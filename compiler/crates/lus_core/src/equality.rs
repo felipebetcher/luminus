@@ -1,17 +1,17 @@
-//! The equality of `lang.md` 1.5: `Eq(a, b)` is a claim computed from the
+//! The equality of `lang.md` 1.5: `Equal(a, b)` is a claim computed from the
 //! type of its two sides once the head of that type is known.
 //!
-//! `Eq` stays the former of the prelude, applied to the type and the two
+//! `Equal` stays the former of the prelude, applied to the type and the two
 //! sides, and `.Refl` its constructor. What it computes to is asked where
-//! it is needed, and never by evaluation: conversion asks it where an `Eq`
-//! meets another form or another `Eq` it is not found equal to, and the
-//! elaborator where a function, a tuple, a call or a field meets an `Eq`.
-//! So a hypothesis `Eq(e, .C(fields))` stays an `Eq` wherever it is read.
+//! it is needed, and never by evaluation: conversion asks it where an `Equal`
+//! meets another form or another `Equal` it is not found equal to, and the
+//! elaborator where a function, a tuple, a call or a field meets an `Equal`.
+//! So a hypothesis `Equal(e, .C(fields))` stays an `Equal` wherever it is read.
 //!
 //! The rows, in the order they are tried, with `T` forced:
 //!
 //! - a claim: `Unit`;
-//! - a function type `function (x: A) -> B`: `0 function (x: A) -> Eq(a(x),
+//! - a function type `function (x: A) -> B`: `0 function (x: A) -> Equal(a(x),
 //!   b(x))`, over the binders of `T` as they are written;
 //! - `prop Type`, or any sort where both sides are claims: `(to: function
 //!   (p: a) -> b, back: function (q: b) -> a)`;
@@ -49,7 +49,7 @@ use crate::value::{Env, Head, Value};
 /// names its fields.
 pub type EqNames = [Name; 4];
 
-/// What `Eq(ty, left, right)` computes to at `depth`, or `None` where no
+/// What `Equal(ty, left, right)` computes to at `depth`, or `None` where no
 /// row of the table applies.
 ///
 /// # Cost
@@ -213,7 +213,7 @@ pub fn unfold_eq<'r>(
     eval_at(cx, &env, term, rec).map(Some)
 }
 
-/// The type of the field `field` of `proof`, a proof of `Eq(ty, left,
+/// The type of the field `field` of `proof`, a proof of `Equal(ty, left,
 /// right)`, where the equality computes to a tuple: the equality of that
 /// field of the two sides, read without writing a term. `None` where it
 /// computes to no tuple. Where the field's type mentions an earlier field,
@@ -302,12 +302,12 @@ pub fn field_of_eq<'r>(
     )))
 }
 
-/// The rows of `Eq` between two function types and between two tuple
+/// The rows of `Equal` between two function types and between two tuple
 /// types (`lang.md` 1.5), written as terms. Every term is placed by the
 /// absolute levels of the variables it names, so a term moved under new
 /// binders and `let`s keeps naming what it named.
 struct Rows {
-    /// The former `Eq`.
+    /// The former `Equal`.
     eq: TypeConId,
     /// The sort the two types are compared at, written where the equality
     /// stands; every equality of the row is at it.
@@ -356,7 +356,7 @@ impl Rows {
         cx.store_mut().add(Term::App(head, args), Origin::CHECKER)
     }
 
-    /// `Eq(sort, one, other)` at `depth`.
+    /// `Equal(sort, one, other)` at `depth`.
     fn equation(
         &self,
         cx: &mut Cx<'_>,
@@ -705,7 +705,7 @@ fn term_of_former(cx: &mut Cx<'_>, id: TypeConId) -> TermId {
     cx.store_mut().add(Term::TypeCon(id), Origin::CHECKER)
 }
 
-/// `Eq(ty, left, right)` as a term.
+/// `Equal(ty, left, right)` as a term.
 fn equation(cx: &mut Cx<'_>, eq: TypeConId, parts: [TermId; 3]) -> TermId {
     let head = cx.store_mut().add(Term::TypeCon(eq), Origin::CHECKER);
     let args = cx.store_mut().add_terms(&parts);

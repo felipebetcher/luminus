@@ -9,7 +9,7 @@
 //! comes out is a chain of lemma applications that the core checks like any
 //! other term, and nothing here is trusted.
 //!
-//! When 3.1 decides neither `Eq(i, j)` nor its negation at a read over a
+//! When 3.1 decides neither `Equal(i, j)` nor its negation at a read over a
 //! write, [`reach`] checks the goal twice, once under each, and it holds when
 //! both sides give the constructor it needs. A read in a goal of another
 //! shape is the value both sides give, when they give one. More than [`MAX_SPLITS`] such
@@ -183,7 +183,7 @@ pub struct ContentNames {
     pub nil: CtorId,
     /// `List.Cons`.
     pub cons: CtorId,
-    /// `eq_nat`, whose `Dec` the proof of a split takes apart.
+    /// `eq_nat`, whose `Decision` the proof of a split takes apart.
     pub eq_nat: GlobalId,
     /// The lemmas, in the order of [`Lemma::ALL`].
     pub lemmas: [GlobalId; 16],
@@ -423,7 +423,7 @@ impl<'a, 'r> Scope<'a, 'r> {
 pub enum Rule {
     /// A lemma of the prelude.
     Lemma(Lemma),
-    /// An `Eq` hypothesis in scope, by its number, which gives the content a
+    /// An `Equal` hypothesis in scope, by its number, which gives the content a
     /// constructor at its head (`lang.md` 3.2).
     Hypothesis(u32),
     /// Computation: the term computes to a constructor, and `Refl` proves it.
@@ -436,7 +436,7 @@ pub enum Rule {
 /// A condition a step needed, decided by 3.1.
 #[derive(Clone, Debug)]
 pub struct Side<'r> {
-    /// What was decided: `Lt`, `Le`, `Eq(Nat, ..)` or `Not(Eq(Nat, ..))`.
+    /// What was decided: `Lt`, `Le`, `Equal(Nat, ..)` or `Not(Equal(Nat, ..))`.
     pub goal: Value<'r>,
     /// The decided term, in the scope of the step.
     pub proof: TermId,
@@ -458,7 +458,7 @@ pub struct Step<'r> {
     pub contractum: Value<'r>,
     /// The type of both.
     pub ty: Value<'r>,
-    /// A term of `Eq(ty, redex, contractum)`: the lemma applied to its
+    /// A term of `Equal(ty, redex, contractum)`: the lemma applied to its
     /// arguments and its decided conditions.
     pub proof: TermId,
 }
@@ -825,7 +825,7 @@ impl<'r> Run<'_, '_, 'r> {
                 at_k
             } else {
                 // `content_at(upd, j)` is `content_at(upd, k)` by `cong` over the
-                // decided `Eq(j, k)`, and that is `w` by the lemma at `k`.
+                // decided `Equal(j, k)`, and that is `w` by the lemma at `k`.
                 sides.push(Side {
                     goal: equal,
                     proof: same_proof,
@@ -1148,7 +1148,7 @@ impl<'r> Run<'_, '_, 'r> {
         Ok(Some(read))
     }
 
-    /// A list with no constructor at its head, rewritten by an `Eq`
+    /// A list with no constructor at its head, rewritten by an `Equal`
     /// hypothesis in scope whose other side has one (`lang.md` 3.2).
     fn by_hypothesis(
         &mut self,
@@ -1298,7 +1298,7 @@ impl<'r> Run<'_, '_, 'r> {
             return Ok(None);
         };
         // The hypotheses 3.1 makes of the others are read after them
-        // (`lang.md` 3.1): `Eq(nat(k), nat(j))` of an `Eq(k, j)` at `u64` is
+        // (`lang.md` 3.1): `Equal(nat(k), nat(j))` of an `Equal(k, j)` at `u64` is
         // what a write at `j` and a read at `k` are decided the same cell by.
         // They are made only for a condition that does not hold without
         // them, so a decided term holds them only where it needs them.
@@ -1698,7 +1698,7 @@ fn within<'r>(cx: &mut Cx<'r>, depth: Lvl, value: &Value<'r>) -> Result<Option<T
     }
 }
 
-/// `(A, a, b)` when the type is `Eq(A, a, b)`.
+/// `(A, a, b)` when the type is `Equal(A, a, b)`.
 fn sides_of_eq<'r>(
     cx: &Cx<'r>,
     ty: &Value<'r>,
@@ -1725,7 +1725,7 @@ fn convertible<'r>(
     converts_unsolved(cx, scope.levels, depth, a, b)
 }
 
-/// `Refl` at a value: `Eq(T, left, right)` keeps the type and the left side
+/// `Refl` at a value: `Equal(T, left, right)` keeps the type and the left side
 /// as parameters, and `Refl` has no field, so every argument but the first
 /// is that side.
 fn refl<'r>(
@@ -2048,7 +2048,7 @@ fn type_of_value<'r>(
 
 // ---- the proof over the steps -----------------------------------------------------
 
-/// The term of `Eq(A, normal.from, normal.term)`: each step lifted to the whole
+/// The term of `Equal(A, normal.from, normal.term)`: each step lifted to the whole
 /// term by `cong` over its path, joined with `trans`, and `Refl` when there
 /// is no step. `None` when a lemma of equality is missing from the prelude.
 pub fn proof_of<'r>(
@@ -2107,7 +2107,7 @@ fn chain<'r>(
 
 /// What the steps prove of every `content_at` and every `length` under
 /// `values`, the outermost ones (`lang.md` 3.1, "Contents"): the read as it
-/// was written, the equation `Eq(A, read, normal)` between it and what the
+/// was written, the equation `Equal(A, read, normal)` between it and what the
 /// steps bring it to, and the term of that equation, a chain of lemmas of the
 /// prelude. A read the steps leave as it is gives nothing, and a read that
 /// stands in two values gives one equation.
@@ -2259,7 +2259,7 @@ pub enum Tree<'r> {
     Leaf {
         /// The steps that brought it there.
         normal: Normal<'r>,
-        /// The term of `Eq(A, normal.from, normal.term)`, in the scope of
+        /// The term of `Equal(A, normal.from, normal.term)`, in the scope of
         /// the leaf: the scope of the question with one binder more for each
         /// split above it, the hypothesis of that split.
         proof: TermId,
@@ -2270,9 +2270,9 @@ pub enum Tree<'r> {
         left: Value<'r>,
         /// The index read.
         right: Value<'r>,
-        /// Under a binder of `Eq(Nat, left, right)`.
+        /// Under a binder of `Equal(Nat, left, right)`.
         same: Box<Tree<'r>>,
-        /// Under a binder of `Not(Eq(Nat, left, right))`.
+        /// Under a binder of `Not(Equal(Nat, left, right))`.
         other: Box<Tree<'r>>,
     },
 }
@@ -2309,7 +2309,7 @@ pub enum Reach<'r> {
 pub struct Joined<'r> {
     /// The normal form, in the scope of the question.
     pub term: Value<'r>,
-    /// A term of `Eq(A, from, term)` in the scope of the question: an erased
+    /// A term of `Equal(A, from, term)` in the scope of the question: an erased
     /// `match` on `eq_nat` of the indices at each split, whose branches are
     /// the two sides under their hypotheses.
     pub proof: TermId,
@@ -2378,11 +2378,11 @@ fn joined<'r>(
     }))
 }
 
-/// A term of `Eq(A, term, target)` in the scope of the question, when every
+/// A term of `Equal(A, term, target)` in the scope of the question, when every
 /// leaf of `tree`, a tree [`reach`] gave for `term`, converts to `target`
 /// under the hypotheses of its splits (`lang.md` 3.1). At a split it is an
 /// erased `match eq_nat(left, right)` whose `.Yes` branch is the side under
-/// `Eq(left, right)` and whose `.No` branch the side under its negation, each
+/// `Equal(left, right)` and whose `.No` branch the side under its negation, each
 /// binding its hypothesis as the field of the branch.
 pub fn join<'r>(
     cx: &mut Cx<'r>,
@@ -2511,8 +2511,8 @@ fn decision_of<'r>(
 
 /// Runs `inside` under the binders of one side of a split, the ones its
 /// branch of the `match` on `eq_nat(left, right)` has: the field of the
-/// constructor, `Eq(left, right)` or its negation, and then the hypothesis
-/// of the branch, `Eq(eq_nat(left, right), .Yes(field))` or `.No`, as every
+/// constructor, `Equal(left, right)` or its negation, and then the hypothesis
+/// of the branch, `Equal(eq_nat(left, right), .Yes(field))` or `.No`, as every
 /// branch has (`lang.md` 2.6). Both are hypotheses of the side.
 fn under_split<'r, T>(
     cx: &mut Cx<'r>,
@@ -2536,23 +2536,23 @@ fn under_split<'r, T>(
 /// equation it owes needs to be written.
 struct DecisionBranch<'r> {
     ctor: CtorId,
-    /// `Eq` of the prelude.
+    /// `Equal` of the prelude.
     eq: TypeConId,
-    /// The type of the decision, `Dec(P)`.
+    /// The type of the decision, `Decision(P)`.
     decision: Value<'r>,
     /// Its parameter `P`.
     of: Value<'r>,
 }
 
 impl<'r> DecisionBranch<'r> {
-    /// `Eq(Dec(P), scrutinee, .C(field))`: the hypothesis of the branch.
+    /// `Equal(Decision(P), scrutinee, .C(field))`: the hypothesis of the branch.
     fn equation(&self, region: &'r Region, scrutinee: &Value<'r>, field: Value<'r>) -> Value<'r> {
         let taken = Value::Ctor(self.ctor, region.run(vec![self.of, field]));
         Value::TypeCon(self.eq, region.run(vec![self.decision, *scrutinee, taken]))
     }
 }
 
-/// The two branches of a `match` on `decision`, a `Dec`: `Yes` first and
+/// The two branches of a `match` on `decision`, a `Decision`: `Yes` first and
 /// `No` second, the order the prelude declares them in.
 fn decision_branches<'r>(
     cx: &mut Cx<'r>,
@@ -2585,7 +2585,7 @@ fn decision_branches<'r>(
     Ok([branch(*yes), branch(*no)])
 }
 
-/// `Eq(Nat, left, right)`, or its negation.
+/// `Equal(Nat, left, right)`, or its negation.
 fn split_hypothesis<'r>(
     cx: &mut Cx<'r>,
     scope: &mut Scope<'_, 'r>,
@@ -2609,7 +2609,7 @@ fn split_hypothesis<'r>(
 
 /// `match scrutinee { .Yes(proof) { yes } .No(refutation) { no } }` of type
 /// `goal`, erased. Each body stands under the field of its constructor and
-/// then the hypothesis of its branch, `Eq(scrutinee, .C(field))`.
+/// then the hypothesis of its branch, `Equal(scrutinee, .C(field))`.
 fn decision_match<'r>(
     cx: &mut Cx<'r>,
     scope: &mut Scope<'_, 'r>,
@@ -2746,7 +2746,7 @@ fn under<'r, T>(
 
 /// A read of cell `i` of `cells` (`lang.md` 3.1): when the 3.2 closure of
 /// `content_at(cells, i)`, after the steps, holds `.Init(v)`, the value `v` and a
-/// term of `Eq(Content(T), content_at(cells, i), .Init(v))`.
+/// term of `Equal(Content(T), content_at(cells, i), .Init(v))`.
 ///
 /// A read that needs a split is full when every side gives `.Init` of one
 /// value, and the proof is then the `match` of [`join`]. A read whose value
@@ -2815,7 +2815,7 @@ pub fn full_content<'r>(
             Reach::Holds { joined: None, .. } | Reach::Fails { .. } => {}
         }
     }
-    // The closure over the `Eq` hypotheses may give the normal form a
+    // The closure over the `Equal` hypotheses may give the normal form a
     // constructor the steps did not (`lang.md` 3.2).
     let Some((v, found, closed)) = closure_init(cx, scope, &normal.term)? else {
         return Ok(None);
@@ -2847,7 +2847,7 @@ pub(crate) fn init_value<'r>(
     })
 }
 
-/// A term `.Init(v)` equal to `term` by the `Eq` hypotheses in scope, with
+/// A term `.Init(v)` equal to `term` by the `Equal` hypotheses in scope, with
 /// `v`, that term, and the proof of the equality.
 fn closure_init<'r>(
     cx: &mut Cx<'r>,
@@ -2928,7 +2928,7 @@ fn closure_init<'r>(
     Ok(None)
 }
 
-/// A hypothesis `Eq(A, left, right)` with both sides brought to normal form
+/// A hypothesis `Equal(A, left, right)` with both sides brought to normal form
 /// by the steps, as 3.2 reads every hypothesis (`lang.md` 3.2): the two normal
 /// forms and a proof that they are equal, `sym` of the steps on the left, the
 /// hypothesis, then the steps on the right. `None` when a lemma of equality

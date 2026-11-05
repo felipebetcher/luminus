@@ -1,7 +1,7 @@
 // The write of `size` mends the access to `op` (lang.md 2.10). The shell's
-// `whole` proves `Eq(nat(asked.size), asked.n)`, which is not the type the
+// `whole` proves `Equal(nat(asked.size), asked.n)`, which is not the type the
 // field has at the new `size`, so the shell does not keep it: it is decided
-// again, and nothing proves `Eq(7, asked.n)`.
+// again, and nothing proves `Equal(7, asked.n)`.
 
 (Ref, Access) = std.memory;
 

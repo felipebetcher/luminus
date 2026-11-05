@@ -1,6 +1,6 @@
 // A value of type `Span(a, a)` used where `Span(.Succ(a), a)` is expected: the
 // two types are one former at arguments that differ, so the checker owes
-// `Eq(a, .Succ(a))` (lang.md 3.4). No number is its own successor, so the
+// `Equal(a, .Succ(a))` (lang.md 3.4). No number is its own successor, so the
 // error is the ordinary type mismatch, with the equation it could not prove
 // and the counterexample under it.
 

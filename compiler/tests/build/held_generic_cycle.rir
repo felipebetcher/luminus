@@ -1,5 +1,5 @@
 variant ptr_test { equal; differ; }
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol memcpy(ptr, const ptr, i64) -> ptr
 symbol puts(const ptr) -> int
 symbol memmove(ptr, const ptr, i64) -> ptr
@@ -32,7 +32,7 @@ b3():
     v14 = slot [i64; 6000]
     v15 = call main_dping_d1(v0, v2, v10, v14)
     v16 = const 7
-    v17 = compare eq i64 v15, v16 : Dec
+    v17 = compare eq i64 v15, v16 : Decision
     switch v17 { Yes => b4, No => b5 }
 b4():
     v18 = string s0
@@ -63,7 +63,7 @@ b9():
     v36 = slot [i32; 6000]
     v37 = call main_dping_d2(v22, v24, v32, v36)
     v38 = const i32 3
-    v39 = compare eq i32 v37, v38 : Dec
+    v39 = compare eq i32 v37, v38 : Decision
     switch v39 { Yes => b10, No => b11 }
 b10():
     v40 = string s2
@@ -94,7 +94,7 @@ b15():
     v58 = slot [i32; 5000]
     v59 = call main_dswap_d3(v46, v45, v54, v58)
     v60 = const 0
-    v61 = compare eq i64 v59, v60 : Dec
+    v61 = compare eq i64 v59, v60 : Decision
     switch v61 { Yes => b16, No => b17 }
 b16():
     v62 = string s4
@@ -114,7 +114,7 @@ b0(v0: i64, v1: ptr, v2: i64, v3: ptr):
     v5 = sizeof [i64; 5000]
     v6 = callsymbol memcpy(v4, v1, v5)
     v7 = const 0
-    v8 = compare eq i64 v2, v7 : Dec
+    v8 = compare eq i64 v2, v7 : Decision
     switch v8 { Yes => b1, No => b2 }
 b1():
     v9 = const 4999
@@ -149,7 +149,7 @@ b0(v0: i32, v1: ptr, v2: i64, v3: ptr):
     v5 = sizeof [i32; 5000]
     v6 = callsymbol memcpy(v4, v1, v5)
     v7 = const 0
-    v8 = compare eq i64 v2, v7 : Dec
+    v8 = compare eq i64 v2, v7 : Decision
     switch v8 { Yes => b1, No => b2 }
 b1():
     v9 = const 4999
@@ -184,7 +184,7 @@ b0(v0: ptr, v1: i32, v2: i64, v3: ptr):
     v5 = sizeof [i64; 5000]
     v6 = callsymbol memcpy(v4, v0, v5)
     v7 = const 0
-    v8 = compare eq i64 v2, v7 : Dec
+    v8 = compare eq i64 v2, v7 : Decision
     switch v8 { Yes => b1, No => b2 }
 b1():
     return v2
@@ -219,7 +219,7 @@ b0(v0: i64, v1: ptr, v2: i64, v3: ptr):
     v5 = sizeof [i64; 6000]
     v6 = callsymbol memcpy(v4, v1, v5)
     v7 = const 0
-    v8 = compare eq i64 v2, v7 : Dec
+    v8 = compare eq i64 v2, v7 : Decision
     switch v8 { Yes => b1, No => b2 }
 b1():
     v9 = const 5999
@@ -254,7 +254,7 @@ b0(v0: i32, v1: ptr, v2: i64, v3: ptr):
     v5 = sizeof [i32; 6000]
     v6 = callsymbol memcpy(v4, v1, v5)
     v7 = const 0
-    v8 = compare eq i64 v2, v7 : Dec
+    v8 = compare eq i64 v2, v7 : Decision
     switch v8 { Yes => b1, No => b2 }
 b1():
     v9 = const 5999
@@ -289,7 +289,7 @@ b0(v0: ptr, v1: i64, v2: i64, v3: ptr):
     v5 = sizeof [i32; 5000]
     v6 = callsymbol memcpy(v4, v0, v5)
     v7 = const 0
-    v8 = compare eq i64 v2, v7 : Dec
+    v8 = compare eq i64 v2, v7 : Decision
     switch v8 { Yes => b1, No => b2 }
 b1():
     return v2

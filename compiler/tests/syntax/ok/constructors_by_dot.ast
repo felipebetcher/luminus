@@ -10,7 +10,7 @@
         (binder value
           (type
             (name T)))))))
-(def (pub) Eq
+(def (pub) Equal
   (mark ghost
     (type_def
       (params
@@ -96,7 +96,7 @@
         (name u64)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (name u64))
         (arg

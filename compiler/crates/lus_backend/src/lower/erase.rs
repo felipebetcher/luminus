@@ -333,7 +333,7 @@ impl<'r> Scope<'r> {
             }
         }
         // The core brought the hypotheses into scope after the fields. Each
-        // is an `Eq`, of class `ghost`: nothing at runtime, and no runtime
+        // is an `Equal`, of class `ghost`: nothing at runtime, and no runtime
         // position names it (`lang.md` 2.6).
         for _ in &entered.hypotheses {
             self.slots.push(Slot {

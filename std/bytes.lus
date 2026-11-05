@@ -1917,12 +1917,12 @@ pub value_at = function (T: Type, raw: Ref(Array(Byte, size(T)))) -> Ref(T) {
 };
 
 pub value_at_bytes_of = function (T: Type, at: Ref(T))
-    -> Eq(value_at(raw = bytes_of(at), T = T), at) {
+    -> Equal(value_at(raw = bytes_of(at), T = T), at) {
     trans(retype_retype(Array(Byte, size(T)), T, at, bytes_fit(T), fits_bytes(T), _), retype_same(_, at = at))
 };
 
 pub bytes_of_value_at = function (T: Type, raw: Ref(Array(Byte, size(T))))
-    -> Eq(bytes_of(at = value_at(raw, T = T)), raw) {
+    -> Equal(bytes_of(at = value_at(raw, T = T)), raw) {
     trans(retype_retype(T, Array(Byte, size(T)), raw, fits_bytes(T), bytes_fit(T), _), retype_same(_, at = raw))
 };
 

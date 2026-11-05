@@ -174,12 +174,12 @@ pub enum Term {
     /// parts are in the store under the id.
     Form(FormId),
     /// `cast(A, B, e, x)`, the primitive of `lang.md` 1.5: a value `x` of
-    /// `A` given the type `B` along a proof `e` of `Eq(A, B)` at a sort. The
+    /// `A` given the type `B` along a proof `e` of `Equal(A, B)` at a sort. The
     /// run holds the four parts in that order, read by
     /// [`crate::store::TermStore::cast`]. It compiles to `x`: nothing runs.
     Cast(Range<TermId>),
     /// `ap(F, a, b, e)`: the proof that `F(a)` and `F(b)` are equal at the
-    /// sort `F` gives, from a proof `e` of `Eq(a, b)` (`lang.md` 1.5). It
+    /// sort `F` gives, from a proof `e` of `Equal(a, b)` (`lang.md` 1.5). It
     /// is the proof a cast that the checker writes is along. It has no level
     /// of its own: its type is read off `F`. The run holds the four parts in
     /// that order, read by [`crate::store::TermStore::ap`]. It is erased.
@@ -195,7 +195,7 @@ pub struct ApData {
     pub left: TermId,
     /// `b`, of the same type.
     pub right: TermId,
-    /// A proof of `Eq(a, b)`. No rule reads it.
+    /// A proof of `Equal(a, b)`. No rule reads it.
     pub eq: TermId,
 }
 
@@ -206,7 +206,7 @@ pub struct CastData {
     pub from: TermId,
     /// `B`, the type the cast gives it.
     pub to: TermId,
-    /// A proof of `Eq(A, B)` at the sort of the two. No rule reads it.
+    /// A proof of `Equal(A, B)` at the sort of the two. No rule reads it.
     pub eq: TermId,
     /// The value cast.
     pub value: TermId,
@@ -292,7 +292,7 @@ pub enum Form {
     /// and the value, as the address has them.
     ValueFrozen(TermId, TermId),
     /// A list given for an array, with the proof that it is as long as the
-    /// array: the list, then a proof of `Eq(length(list), n)` (`lang.md`
+    /// array: the list, then a proof of `Equal(length(list), n)` (`lang.md`
     /// 2.10). It stands in an erased position only, and is the list: the
     /// proof is carried and nothing computes on it.
     Sized(TermId, TermId),

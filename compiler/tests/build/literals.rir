@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 variant ptr_test { equal; differ; }
 layout Pair = struct { i64, [i64; 3] }
 symbol puts(const ptr) -> int
@@ -38,7 +38,7 @@ b0():
     v12 = load v11 : i64
     v13 = call main_dfrom__constant(v12)
     v14 = const 3
-    v15 = compare eq i64 v13, v14 : Dec
+    v15 = compare eq i64 v13, v14 : Decision
     switch v15 { Yes => b1, No => b2 }
 b1():
     v16 = string s0
@@ -51,7 +51,7 @@ b2():
 b3():
     v20 = call main_dfrom__local(v12)
     v21 = const 4
-    v22 = compare eq i64 v20, v21 : Dec
+    v22 = compare eq i64 v20, v21 : Decision
     switch v22 { Yes => b4, No => b5 }
 b4():
     v23 = string s2
@@ -64,7 +64,7 @@ b5():
 b6():
     v27 = call main_dfrom__copy(v12)
     v28 = const 5
-    v29 = compare eq i64 v27, v28 : Dec
+    v29 = compare eq i64 v27, v28 : Decision
     switch v29 { Yes => b7, No => b8 }
 b7():
     v30 = string s4
@@ -77,7 +77,7 @@ b8():
 b9():
     v34 = call main_dfrom__record(v9)
     v35 = const 6
-    v36 = compare eq i64 v34, v35 : Dec
+    v36 = compare eq i64 v34, v35 : Decision
     switch v36 { Yes => b10, No => b11 }
 b10():
     v37 = string s6
@@ -90,7 +90,7 @@ b11():
 b12():
     v41 = call main_dbig(v12)
     v42 = const 7
-    v43 = compare eq i64 v41, v42 : Dec
+    v43 = compare eq i64 v41, v42 : Decision
     switch v43 { Yes => b13, No => b14 }
 b13():
     v44 = string s8
@@ -105,7 +105,7 @@ b15():
     v49 = elemaddr inbounds v48, i32, v9
     v50 = load v49 : i32
     v51 = const i32 20
-    v52 = compare eq i32 v50, v51 : Dec
+    v52 = compare eq i32 v50, v51 : Decision
     switch v52 { Yes => b16, No => b17 }
 b16():
     v53 = string s10

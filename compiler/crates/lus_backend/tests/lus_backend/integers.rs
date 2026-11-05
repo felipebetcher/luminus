@@ -972,7 +972,7 @@ fn read(text: &str) -> Program {
 /// integers, an array of `i16`, and a constant of static data of each: every
 /// leaf is stored, loaded and compared, and the size of each place is the one
 /// C gives it.
-const MEMORY: &str = r#"variant Dec { yes; no; }
+const MEMORY: &str = r#"variant Decision { yes; no; }
 variant Narrow { small(i8, i32); short(i16); none; }
 layout Mixed = struct { i8, i16, i32, i64, i8 }
 layout Held = struct { i16, Narrow, i8 }
@@ -990,7 +990,7 @@ b0(v0: i64):
 
 function same8(v0: i8, v1: i8, v2: i64) -> () {
 b0(v0: i8, v1: i8, v2: i64):
-    v3 = compare eq i8 v0, v1 : Dec
+    v3 = compare eq i8 v0, v1 : Decision
     switch v3 { yes => b1, no => b2 }
 b1():
     return
@@ -1001,7 +1001,7 @@ b2():
 
 function same16(v0: i16, v1: i16, v2: i64) -> () {
 b0(v0: i16, v1: i16, v2: i64):
-    v3 = compare eq i16 v0, v1 : Dec
+    v3 = compare eq i16 v0, v1 : Decision
     switch v3 { yes => b1, no => b2 }
 b1():
     return
@@ -1012,7 +1012,7 @@ b2():
 
 function same32(v0: i32, v1: i32, v2: i64) -> () {
 b0(v0: i32, v1: i32, v2: i64):
-    v3 = compare eq i32 v0, v1 : Dec
+    v3 = compare eq i32 v0, v1 : Decision
     switch v3 { yes => b1, no => b2 }
 b1():
     return
@@ -1023,7 +1023,7 @@ b2():
 
 function same64(v0: i64, v1: i64, v2: i64) -> () {
 b0(v0: i64, v1: i64, v2: i64):
-    v3 = compare eq i64 v0, v1 : Dec
+    v3 = compare eq i64 v0, v1 : Decision
     switch v3 { yes => b1, no => b2 }
 b1():
     return
@@ -1864,7 +1864,7 @@ fn binary_rows(signed: bool) -> Vec<(IntegerRow, Binary)> {
                 Compare::LessEqualUnsigned
             }),
         ),
-        (IntegerRow::Eq, Binary::Compare(Compare::Equal)),
+        (IntegerRow::Equal, Binary::Compare(Compare::Equal)),
         (IntegerRow::Ne, Binary::Compare(Compare::NotEqual)),
         (IntegerRow::AddWrap, Binary::Int(IntOp::Add(Wrap::May))),
         (IntegerRow::SubWrap, Binary::Int(IntOp::Sub(Wrap::May))),

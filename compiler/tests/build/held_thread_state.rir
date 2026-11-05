@@ -1,7 +1,7 @@
 variant ptr_test { equal; differ; }
 variant Result_held { Ok(ptr); Error(tuple); }
 variant Result_tag { Ok; Error; }
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 layout tuple = struct { [i64; 5000] }
 layout thread = struct { i64, i64, code, [i64; 5000] }
 layout thread_head = struct { i64, i64 }
@@ -80,7 +80,7 @@ b9():
     v41 = load v40 : i64
     callsymbol free(v38)
     v42 = const 9
-    v43 = compare eq i64 v41, v42 : Dec
+    v43 = compare eq i64 v41, v42 : Decision
     switch v43 { Yes => b11, No => b12 }
 b10():
     v48 = const 8
@@ -90,7 +90,7 @@ b10():
     v52 = callsymbol memcpy(v50, v49, v51)
     v56 = call main_dlast(v50)
     v57 = const 9
-    v58 = compare eq i64 v56, v57 : Dec
+    v58 = compare eq i64 v56, v57 : Decision
     switch v58 { Yes => b15, No => b16 }
 b11():
     v44 = string s0

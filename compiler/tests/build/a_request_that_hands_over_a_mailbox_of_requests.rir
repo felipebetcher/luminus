@@ -2,7 +2,7 @@ variant niche Option_ptr { None; Some(ptr); }
 variant Op_i64_ptr { Ping(i64); Hand(ptr); }
 variant Option_Op_i64_ptr { None; Some(Op_i64_ptr); }
 variant ptr_test { equal; differ; }
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol malloc(i64) -> ptr
 symbol exit(int)
 symbol puts(const ptr) -> int
@@ -51,7 +51,7 @@ b9(v17: Op_i64_ptr):
     switch v17 { Ping => b10, Hand => b11 }
 b10(v19: i64):
     v21 = const 7
-    v22 = compare eq i64 v19, v21 : Dec
+    v22 = compare eq i64 v19, v21 : Decision
     switch v22 { Yes => b12, No => b13 }
 b11(v20: ptr):
     v27 = const 1

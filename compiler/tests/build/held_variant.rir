@@ -1,7 +1,7 @@
 variant ptr_test { equal; differ; }
 variant Option_held { None; Some([i64; 5000]); }
 variant Option_tag { None; Some; }
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol memcpy(ptr, const ptr, i64) -> ptr
 symbol puts(const ptr) -> int
 string s0 = "the array of a held option ends in 7"
@@ -49,7 +49,7 @@ b3():
     v17 = callsymbol memcpy(v15, v1, v16)
     v18 = call main_dpick(v12)
     v19 = const 7
-    v20 = compare eq i64 v18, v19 : Dec
+    v20 = compare eq i64 v18, v19 : Decision
     switch v20 { Yes => b4, No => b5 }
 b4():
     v21 = string s0
@@ -70,7 +70,7 @@ b0():
     store v0, v1
     v2 = call main_dpick(v0)
     v3 = const 0
-    v4 = compare eq i64 v2, v3 : Dec
+    v4 = compare eq i64 v2, v3 : Decision
     switch v4 { Yes => b1, No => b2 }
 b1():
     v5 = string s2
@@ -110,7 +110,7 @@ b3():
     v17 = callsymbol memcpy(v15, v1, v16)
     v18 = call main_dpick(v12)
     v19 = const 9
-    v20 = compare eq i64 v18, v19 : Dec
+    v20 = compare eq i64 v18, v19 : Decision
     switch v20 { Yes => b4, No => b5 }
 b4():
     v21 = string s4
@@ -129,7 +129,7 @@ b0():
     v0 = data d0
     v1 = call main_dpick(v0)
     v2 = const 5
-    v3 = compare eq i64 v1, v2 : Dec
+    v3 = compare eq i64 v1, v2 : Decision
     switch v3 { Yes => b1, No => b2 }
 b1():
     v4 = string s6

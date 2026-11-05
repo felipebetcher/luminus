@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol puts(const ptr) -> int
 symbol exit(int)
 string s0 = "the second read is 7"
@@ -13,7 +13,7 @@ b0():
     store v2, v1
     v3 = call main_dboth(v1, v2)
     v4 = const 8
-    v5 = compare eq i64 v3, v4 : Dec
+    v5 = compare eq i64 v3, v4 : Decision
     switch v5 { Yes => b1, No => b2 }
 b1():
     v6 = string s0

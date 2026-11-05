@@ -5,7 +5,7 @@
 //! prelude, one argument at a time, left to right. The step for position `i`
 //! takes the family `function (x) { F(b1, .., x, .., an); }` — the arguments
 //! before `i` already replaced, the ones after not yet — and owes
-//! `Eq(Ti, ai, bi)`, which the checker decides by 3.1 and 3.2.
+//! `Equal(Ti, ai, bi)`, which the checker decides by 3.1 and 3.2.
 //!
 //! It runs only where `check` would report the ordinary type mismatch, and only
 //! when both types are fully known: an unknown left in either is a type that

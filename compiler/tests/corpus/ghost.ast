@@ -65,7 +65,7 @@
                     (name M)))
                 (result
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (call
                         (name join)
@@ -101,7 +101,7 @@
                     (name M)))
                 (result
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (call
                         (name join)
@@ -149,7 +149,7 @@
                     (name M)))
                 (result
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (call
                         (name join)
@@ -170,7 +170,7 @@
                     (name M)))
                 (result
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (call
                         (name core)
@@ -195,7 +195,7 @@
                     (name M)))
                 (result
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (call
                         (name core)
@@ -703,7 +703,7 @@
                     (name S)))
                 (result
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (call
                         (name join)
@@ -739,7 +739,7 @@
                     (name S)))
                 (result
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (call
                         (name join)
@@ -762,7 +762,7 @@
                     (name S)))
                 (result
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (call
                         (name join)
@@ -1446,7 +1446,7 @@
       (binder twice
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (call
                 (path
@@ -1620,7 +1620,7 @@
             (name V)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name variable_join)
@@ -1725,7 +1725,7 @@
             (name V)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name variable_join)
@@ -1833,7 +1833,7 @@
         (name Nat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name add)
@@ -1872,7 +1872,7 @@
         (name Nat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name add)
@@ -1919,10 +1919,10 @@
     (binder same
       (type
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name x))
               (arg
@@ -1967,10 +1967,10 @@
                 (name V)))
             (result
               (call
-                (name Dec)
+                (name Decision)
                 (arg
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (name a))
                     (arg
@@ -2056,10 +2056,10 @@
     (binder d
       (type
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name x))
               (arg
@@ -2067,14 +2067,14 @@
     (binder same
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name x))
           (arg
             (name y)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name pick)
@@ -2121,10 +2121,10 @@
     (binder d
       (type
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name x))
               (arg
@@ -2135,14 +2135,14 @@
           (name Not)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name x))
               (arg
                 (name y)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name pick)
@@ -2186,10 +2186,10 @@
     (binder d
       (type
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name x))
               (arg
@@ -2197,17 +2197,17 @@
     (binder e
       (type
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name y))
               (arg
                 (name x)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name pick)
@@ -2298,10 +2298,10 @@
                 (name V)))
             (result
               (call
-                (name Dec)
+                (name Decision)
                 (arg
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (name a))
                     (arg
@@ -2315,17 +2315,17 @@
     (binder d
       (type
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name x))
               (arg
                 (name y)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name agreed_join)
@@ -2375,10 +2375,10 @@
                 (name V)))
             (result
               (call
-                (name Dec)
+                (name Decision)
                 (arg
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (name a))
                     (arg
@@ -2392,17 +2392,17 @@
     (binder d
       (type
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name x))
               (arg
                 (name y)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name agreed_join)
@@ -2449,10 +2449,10 @@
                 (name V)))
             (result
               (call
-                (name Dec)
+                (name Decision)
                 (arg
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (name a))
                     (arg
@@ -2469,10 +2469,10 @@
     (binder d
       (type
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name x))
               (arg
@@ -2480,17 +2480,17 @@
     (binder e
       (type
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name y))
               (arg
                 (name z)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name agreed_join)
@@ -2631,10 +2631,10 @@
                 (name V)))
             (result
               (call
-                (name Dec)
+                (name Decision)
                 (arg
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (name a))
                     (arg
@@ -2659,7 +2659,7 @@
             (name V)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name agreed_join)
@@ -2807,10 +2807,10 @@
                 (name V)))
             (result
               (call
-                (name Dec)
+                (name Decision)
                 (arg
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (name a))
                     (arg
@@ -2829,7 +2829,7 @@
             (name V)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name agreed_join)
@@ -2960,10 +2960,10 @@
                 (name V)))
             (result
               (call
-                (name Dec)
+                (name Decision)
                 (arg
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (name a))
                     (arg
@@ -2977,14 +2977,14 @@
     (binder same
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name x))
           (arg
             (name y)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name agreed_join)
@@ -3036,10 +3036,10 @@
                 (name V)))
             (result
               (call
-                (name Dec)
+                (name Decision)
                 (arg
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (name a))
                     (arg
@@ -3056,14 +3056,14 @@
           (name Not)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name x))
               (arg
                 (name y)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name agreed_join)
@@ -3112,10 +3112,10 @@
                 (name V)))
             (result
               (call
-                (name Dec)
+                (name Decision)
                 (arg
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (name a))
                     (arg
@@ -3132,7 +3132,7 @@
           (name Not)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name agreed_join)
@@ -3152,7 +3152,7 @@
                 (ctor Clash)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (name x))
         (arg
@@ -3213,10 +3213,10 @@
                 (name V)))
             (result
               (call
-                (name Dec)
+                (name Decision)
                 (arg
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (name a))
                     (arg
@@ -3229,7 +3229,7 @@
             (name V)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name agreed_join)
@@ -3340,7 +3340,7 @@
         (name AtLeast)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name at_least_join)
@@ -3406,7 +3406,7 @@
         (name AtLeast)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name at_least_join)
@@ -3450,7 +3450,7 @@
         (name AtLeast)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name at_least_join)
@@ -3483,7 +3483,7 @@
         (name AtLeast)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name at_least_join)
@@ -3541,7 +3541,7 @@
                     (name F)))
                 (result
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (call
                         (name join)
@@ -3577,7 +3577,7 @@
                     (name F)))
                 (result
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (call
                         (name join)
@@ -3724,10 +3724,10 @@
                 (name V)))
             (result
               (call
-                (name Dec)
+                (name Decision)
                 (arg
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (name a))
                     (arg
@@ -3868,10 +3868,10 @@
           (name Unit)))
       (result
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name a))
               (arg
@@ -3920,10 +3920,10 @@
           (name Positive)))
       (result
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name a))
               (arg
@@ -4176,7 +4176,7 @@
                 (binder same
                   (type
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (call
                           (name at)
@@ -4189,7 +4189,7 @@
                             (name b)))))))
                 (result
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (name a))
                     (arg
@@ -4430,7 +4430,7 @@
     (binder same
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (path
               (name Positive)
@@ -4481,7 +4481,7 @@
     (binder same
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name low_bit)
@@ -4498,7 +4498,7 @@
                 (name q)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (name p))
         (arg
@@ -4612,7 +4612,7 @@
     (binder same
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name low_bit)
@@ -4629,7 +4629,7 @@
                 (name q)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (name r))
         (arg
@@ -4709,7 +4709,7 @@
     (binder same
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name bits_of_nat)
@@ -4726,7 +4726,7 @@
                 (name fb)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (name a))
         (arg
@@ -4895,7 +4895,7 @@
     (binder same
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name positive_of_nat)
@@ -4908,7 +4908,7 @@
                 (name b)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (name a))
         (arg
@@ -4941,7 +4941,7 @@
     (binder same
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name positive_of_int)
@@ -4954,7 +4954,7 @@
                 (name y)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (name x))
         (arg
@@ -4983,7 +4983,7 @@
                           (name inner)
                           (type
                             (call
-                              (name Eq)
+                              (name Equal)
                               (arg
                                 (call
                                   (name positive_of_nat)
@@ -5054,7 +5054,7 @@
                           (name inner)
                           (type
                             (call
-                              (name Eq)
+                              (name Equal)
                               (arg
                                 (call
                                   (name positive_of_nat)
@@ -6417,7 +6417,7 @@
             (name F)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name left_of)
@@ -6561,7 +6561,7 @@
             (name F)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name value_of)
@@ -6705,7 +6705,7 @@
             (name F)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name right_of)
@@ -6872,7 +6872,7 @@
     (binder left
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name l1))
           (arg
@@ -6880,7 +6880,7 @@
     (binder value
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name o1))
           (arg
@@ -6888,14 +6888,14 @@
     (binder right
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name r1))
           (arg
             (name r2)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name node)
@@ -6937,7 +6937,7 @@
             (name F)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name node)
@@ -7076,7 +7076,7 @@
             (name F)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name map_join)
@@ -7258,7 +7258,7 @@
             (name F)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name left_of)
@@ -7382,7 +7382,7 @@
             (name F)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name value_of)
@@ -7506,7 +7506,7 @@
             (name F)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name right_of)
@@ -7617,7 +7617,7 @@
             (name F)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name option_join)
@@ -7676,7 +7676,7 @@
             (name F)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name option_join)
@@ -7793,7 +7793,7 @@
             (name F)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name option_join)
@@ -7888,7 +7888,7 @@
             (name F)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name join_node)
@@ -8112,7 +8112,7 @@
             (name F)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name map_join)
@@ -8178,7 +8178,7 @@
             (name F)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name map_join)
@@ -8593,7 +8593,7 @@
             (name F)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name map_join)
@@ -9481,7 +9481,7 @@
             (name F)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name map_join)
@@ -9574,7 +9574,7 @@
             (name F)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name map_join)
@@ -9651,7 +9651,7 @@
             (name F)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name map_join)
@@ -9690,7 +9690,7 @@
               (name F)))
           (result
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (path
@@ -9710,7 +9710,7 @@
             (name F)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name join_node)
@@ -9793,7 +9793,7 @@
                   (name middle)
                   (type
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (name both))
                       (arg
@@ -9849,7 +9849,7 @@
                   (name middle)
                   (type
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (name both))
                       (arg
@@ -9969,7 +9969,7 @@
                   (name middle)
                   (type
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (name both))
                       (arg
@@ -10032,7 +10032,7 @@
                   (name middle)
                   (type
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (name both))
                       (arg
@@ -10087,7 +10087,7 @@
               (name F)))
           (result
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (path
@@ -10109,7 +10109,7 @@
             (name F)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name map_join)
@@ -10182,7 +10182,7 @@
         (name Positive)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name find)
@@ -10319,7 +10319,7 @@
         (name Positive)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name find)
@@ -10386,7 +10386,7 @@
         (name F)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name find)
@@ -10473,14 +10473,14 @@
           (name Not)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name at))
               (arg
                 (name other)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name find)
@@ -10792,7 +10792,7 @@
             (name F)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name find)
@@ -10961,14 +10961,14 @@
           (name Not)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name at))
               (arg
                 (name other)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name find)
@@ -11448,7 +11448,7 @@
         (name Positive)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name find)
@@ -11544,7 +11544,7 @@
         (name Positive)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name below)
@@ -11646,7 +11646,7 @@
     (binder here
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name below)
@@ -11658,7 +11658,7 @@
             (name m)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name below)
@@ -11730,7 +11730,7 @@
     (binder here
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name below)
@@ -11742,7 +11742,7 @@
             (name m)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name below)
@@ -11997,7 +11997,7 @@
             (name F)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name find)
@@ -12140,7 +12140,7 @@
               (name Positive)))
           (result
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name find)
@@ -12161,7 +12161,7 @@
     (binder empty
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name below)
@@ -12182,7 +12182,7 @@
     (binder there
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name below)
@@ -12194,7 +12194,7 @@
             (name other)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name below)
@@ -12284,7 +12284,7 @@
                   (name bad)
                   (type
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (call
                           (path
@@ -12334,7 +12334,7 @@
               (name Positive)))
           (result
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name find)
@@ -12355,7 +12355,7 @@
     (binder left
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name below)
@@ -12389,7 +12389,7 @@
     (binder right
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name below)
@@ -12422,7 +12422,7 @@
                         (ctor One)))))))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name below)
@@ -12526,7 +12526,7 @@
           (name l)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name left_of)
@@ -12552,7 +12552,7 @@
           (name v)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name value_of)
@@ -12578,7 +12578,7 @@
           (name r)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name right_of)
@@ -12667,7 +12667,7 @@
               (name Positive)))
           (result
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name find)
@@ -12694,7 +12694,7 @@
     (binder here
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name below)
@@ -12709,7 +12709,7 @@
                 (name n)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name below)
@@ -13374,7 +13374,7 @@
         (name K)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name map_lookup)
@@ -13446,7 +13446,7 @@
         (name K)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name map_lookup)
@@ -13527,7 +13527,7 @@
         (name F)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name map_lookup)
@@ -13595,14 +13595,14 @@
           (name Not)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name key))
               (arg
                 (name other)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name map_lookup)
@@ -13822,7 +13822,7 @@
         (name F)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name map_lookup)
@@ -13903,14 +13903,14 @@
           (name Not)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name key))
               (arg
                 (name other)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name map_lookup)
@@ -14035,7 +14035,7 @@
         (name K)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name map_lookup)
@@ -14105,14 +14105,14 @@
           (name Not)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name key))
               (arg
                 (name other)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name map_lookup)
@@ -14237,7 +14237,7 @@
               (name Positive)))
           (result
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name map_find)
@@ -14254,7 +14254,7 @@
                     (name at)))))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (name a))
         (arg
@@ -14348,7 +14348,7 @@
             (name K)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name map_join)
@@ -14986,10 +14986,10 @@
                 (name V)))
             (result
               (call
-                (name Dec)
+                (name Decision)
                 (arg
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (name a))
                     (arg
@@ -15004,7 +15004,7 @@
             (name V)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name map_join)
@@ -15053,7 +15053,7 @@
             (name K)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name map_join)

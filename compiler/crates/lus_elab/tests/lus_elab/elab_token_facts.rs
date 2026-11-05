@@ -398,7 +398,7 @@ fn an_access_beside_the_frozen_of_its_cell_is_below_one() {
 fn an_access_holds_what_the_frozen_of_its_cell_says() {
     let binders = "at: Ref(u64), x: ghost u64, y: ghost u64, p: memory.Part";
     let access = "access: Access(at, x, part = p)";
-    let goal = "Eq(.Init(x), .Init(y), T = Content(u64))";
+    let goal = "Equal(.Init(x), .Init(y), T = Content(u64))";
     let held = run(&stating_with(
         &format!("{binders}, pinned: memory.Frozen(at, y)"),
         access,
@@ -517,7 +517,7 @@ fn two_cells(left: &str, right: &str, goal: &str) -> String {
 /// both is decided by the fact, in either order.
 #[test]
 fn two_whole_accesses_are_at_two_addresses() {
-    for goal in ["Not(Eq(p, q))", "Not(Eq(q, p))"] {
+    for goal in ["Not(Equal(p, q))", "Not(Equal(q, p))"] {
         let held = run(&two_cells("Access(p, x)", "Access(q, y)", goal));
         assert_eq!(held.errors, Vec::new(), "{}", held.dump);
         assert_eq!(held.dump.matches("= apart(u64").count(), 1, "{}", held.dump);
@@ -528,7 +528,7 @@ fn two_whole_accesses_are_at_two_addresses() {
 /// addresses, and the fact of the pair decides it (`lang.md` 4.6).
 #[test]
 fn a_binder_left_out_that_names_two_addresses_reads_their_pair() {
-    let text = "pub extern differ: function (a: Ref(u64), b: Ref(u64), apart: Not(Eq(a, b))) -> u64;\n\
+    let text = "pub extern differ: function (a: Ref(u64), b: Ref(u64), apart: Not(Equal(a, b))) -> u64;\n\
                 pub probe = function (p: Ref(u64), q: Ref(u64), x: ghost u64, y: ghost u64,\n\
                 \x20                    left: Access(p, x), right: Access(q, y))\n\
                 \x20   -> (got: u64, left, right) {\n\
@@ -556,7 +556,7 @@ fn given_back(left: &str, right: &str, goal: &str) -> String {
 /// of the exit, before the result takes them (`lang.md` 4.6).
 #[test]
 fn a_result_that_gives_two_tokens_back_reads_their_pair() {
-    for goal in ["Not(Eq(p, q))", "Not(Eq(q, p))"] {
+    for goal in ["Not(Equal(p, q))", "Not(Equal(q, p))"] {
         let held = run(&given_back("Access(p, x)", "Access(q, y)", goal));
         assert_eq!(held.errors, Vec::new(), "{}", held.dump);
         assert_eq!(held.dump.matches("= apart(u64").count(), 1, "{}", held.dump);
@@ -569,7 +569,7 @@ fn a_result_that_gives_two_tokens_back_reads_their_pair() {
 fn a_call_that_takes_two_tokens_reads_their_pair_first() {
     let text = "pub extern differ: function (a: Ref(u64), b: Ref(u64), x: ghost u64, y: ghost u64,\n\
                 \x20                           left: Access(a, x), right: Access(b, y),\n\
-                \x20                           apart: Not(Eq(a, b))) -> (left, right);\n\
+                \x20                           apart: Not(Equal(a, b))) -> (left, right);\n\
                 pub probe = function (p: Ref(u64), q: Ref(u64), x: ghost u64, y: ghost u64,\n\
                 \x20                    left: Access(p, x), right: Access(q, y))\n\
                 \x20   -> (left, right) {\n\
@@ -585,8 +585,8 @@ fn a_call_that_takes_two_tokens_reads_their_pair_first() {
 #[test]
 fn a_result_reads_no_pair_where_it_is_not_decided_or_not_named() {
     for (left, right, goal) in [
-        ("Access(p, x, 1/2)", "Access(q, y, 1/2)", "Not(Eq(p, q))"),
-        ("Access(p, x)", "Access(q, y)", "Not(Eq(p, r))"),
+        ("Access(p, x, 1/2)", "Access(q, y, 1/2)", "Not(Equal(p, q))"),
+        ("Access(p, x)", "Access(q, y)", "Not(Equal(p, r))"),
     ] {
         let bare = run(&given_back(left, right, goal));
         assert_eq!(codes(&bare), ["LUS3002"], "{:?}", bare.errors);
@@ -598,7 +598,7 @@ fn a_result_reads_no_pair_where_it_is_not_decided_or_not_named() {
 /// do not sum above 1, nothing says that the addresses differ.
 #[test]
 fn two_addresses_are_not_apart_without_two_parts_above_one() {
-    let goal = "Not(Eq(p, q))";
+    let goal = "Not(Equal(p, q))";
     for (left, right) in [
         ("Access(p, x)", "ghost Access(q, y)"),
         ("Access(p, x, 1/2)", "Access(q, y, 1/2)"),
@@ -648,7 +648,7 @@ fn a_goal_that_holds_by_its_own_terms_reads_no_pair() {
 /// second only mentioned nothing says so.
 #[test]
 fn two_accesses_at_one_address_hold_one_content() {
-    let goal = "Eq(.Init(x), .Init(y), T = Content(u64))";
+    let goal = "Equal(.Init(x), .Init(y), T = Content(u64))";
     let held = run(&two_cells("Access(p, x, 1/2)", "Access(p, y, 1/2)", goal));
     assert_eq!(held.errors, Vec::new(), "{}", held.dump);
     assert_eq!(held.dump.matches("= agree(u64").count(), 1, "{}", held.dump);
@@ -673,7 +673,7 @@ fn tied(right: &str, more: &str, result: &str, body: &str) -> String {
          \x20   0\n\
          }};\n\
          pub probe = function (p: Ref(u64), q: Ref(u64), r: Ref(u64), x: ghost u64, y: ghost u64,\n\
-         \x20                    tied: Eq(r, q), left: Access(p, x), right: {right}{more})\n\
+         \x20                    tied: Equal(r, q), left: Access(p, x), right: {right}{more})\n\
          \x20   -> ({result}) {{\n\
          {body}\
          }};\n"
@@ -681,12 +681,12 @@ fn tied(right: &str, more: &str, result: &str, body: &str) -> String {
 }
 
 /// The closure reads a hypothesis that two values differ (`lang.md` 3.2):
-/// from `Not(Eq(p, q))`, which `apart` gives, and `Eq(r, q)`, the address
+/// from `Not(Equal(p, q))`, which `apart` gives, and `Equal(r, q)`, the address
 /// `p` is not `r`. With the second access only mentioned nothing says so.
 #[test]
 fn an_address_tied_to_a_second_token_is_apart_from_the_first() {
-    let goal = "fact: Not(Eq(p, r))";
-    let body = "    fact: Not(Eq(p, r)) = _;\n    (fact)\n";
+    let goal = "fact: Not(Equal(p, r))";
+    let body = "    fact: Not(Equal(p, r)) = _;\n    (fact)\n";
     let held = run(&tied(
         "Access(q, y)",
         "",
@@ -711,7 +711,7 @@ fn two_whole_accesses_at_one_address_are_a_contradiction() {
     let program = |right: &str, back: &str| {
         format!(
             "pub probe = function (p: Ref(u64), q: Ref(u64), x: ghost u64, y: ghost u64, a: u64, b: u64,\n\
-             \x20                    same: Eq(p, q), left: Access(p, x), right: {right})\n\
+             \x20                    same: Equal(p, q), left: Access(p, x), right: {right})\n\
              \x20   -> (fact: a == b, left{back}) {{\n\
              \x20   fact: a == b = _;\n\
              \x20   (fact)\n\
@@ -783,7 +783,7 @@ fn two_accesses_at_one_address_hold_one_value() {
 fn the_contradiction_of_two_whole_accesses_proves_empty() {
     let out = run(
         "pub probe = function (p: Ref(u64), q: Ref(u64), x: ghost u64, y: ghost u64, a: u64,\n\
-         \x20                    same: Eq(p, q), left: Access(p, x), right: Access(q, y))\n\
+         \x20                    same: Equal(p, q), left: Access(p, x), right: Access(q, y))\n\
          \x20   -> (fact: nat(a) < 1, left, right) {\n\
          \x20   none: Empty = _;\n\
          \x20   fact: nat(a) < 1 = _;\n\

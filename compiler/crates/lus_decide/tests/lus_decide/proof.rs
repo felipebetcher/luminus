@@ -2,12 +2,12 @@
 //! have the types of their goals (`lang.md` 3.2).
 //!
 //! Everything here is written against the pieces of `prelude.lus` a decided
-//! equality needs: `Eq` with `refl`, `sym`, `trans` and `cong`, with the
+//! equality needs: `Equal` with `refl`, `sym`, `trans` and `cong`, with the
 //! parameter lists the library writes. The lemmas are declared by their types
 //! alone, since only their types are read here.
 //!
 //! Every proof term is checked the same way: its type is read with `type_of`
-//! and compared with `Eq(T, a, b)` by conversion.
+//! and compared with `Equal(T, a, b)` by conversion.
 
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
@@ -35,19 +35,19 @@ mod local {
     pub const C: u32 = 2;
     /// `d: Nat`.
     pub const D: u32 = 3;
-    /// `hab: Eq(Nat, a, b)`.
+    /// `hab: Equal(Nat, a, b)`.
     pub const HAB: u32 = 4;
-    /// `hbc: Eq(Nat, b, c)`.
+    /// `hbc: Equal(Nat, b, c)`.
     pub const HBC: u32 = 5;
-    /// `hac: Eq(Nat, a, c)`.
+    /// `hac: Equal(Nat, a, c)`.
     pub const HAC: u32 = 6;
-    /// `hbd: Eq(Nat, b, d)`.
+    /// `hbd: Equal(Nat, b, d)`.
     pub const HBD: u32 = 7;
-    /// `hcd: Eq(Nat, c, d)`.
+    /// `hcd: Equal(Nat, c, d)`.
     pub const HCD: u32 = 8;
-    /// `haf: Eq(Nat, a, f(zero))`.
+    /// `haf: Equal(Nat, a, f(zero))`.
     pub const HAF: u32 = 9;
-    /// `hfd: Eq(Nat, f(succ(zero)), d)`.
+    /// `hfd: Equal(Nat, f(succ(zero)), d)`.
     pub const HFD: u32 = 10;
     /// `p: Below(a)`, the argument of `pick` that its first one is under.
     pub const P: u32 = 11;
@@ -55,10 +55,10 @@ mod local {
     pub const Q: u32 = 12;
     /// `r: Below(c)`.
     pub const R: u32 = 13;
-    /// `hff: Eq(function (n: Nat) -> Nat, f, f2)`, an equality between two
+    /// `hff: Equal(function (n: Nat) -> Nat, f, f2)`, an equality between two
     /// functions.
     pub const HFF: u32 = 14;
-    /// `hcb: Eq(Nat, c, b)`, which is `hbc` written the other way round.
+    /// `hcb: Equal(Nat, c, b)`, which is `hbc` written the other way round.
     pub const HCB: u32 = 15;
     /// How many locals there are.
     pub const COUNT: u32 = 16;
@@ -126,7 +126,7 @@ impl<'r> Fixture<'r> {
         let left_param = b.binder(Mark::Many, "left", under_t);
         let under_left = b.var(1);
         let right_index = b.binder(Mark::Many, "right", under_left);
-        let eq = b.declare_type("Eq", &[t_param, left_param], &[right_index]);
+        let eq = b.declare_type("Equal", &[t_param, left_param], &[right_index]);
         let left_again = b.var(0);
         b.declare_ctor(eq, "refl", &[], &[left_again]);
 
@@ -281,7 +281,7 @@ impl<'r> Fixture<'r> {
         Value::var(Lvl(level))
     }
 
-    /// `Eq(T, a, b)` as a term.
+    /// `Equal(T, a, b)` as a term.
     fn eq_type(&mut self, ty: TermId, a: TermId, b: TermId) -> TermId {
         self.app(Term::TypeCon(self.eq), &[ty, a, b])
     }
@@ -422,7 +422,7 @@ impl<'r> Fixture<'r> {
         );
     }
 
-    /// The proof of two nodes being equal, checked against `Eq(Nat, a, b)`.
+    /// The proof of two nodes being equal, checked against `Equal(Nat, a, b)`.
     fn proved(&mut self, closure: &mut Closure, terms: &Terms<'r>, from: Node, to: Node) -> TermId {
         let term = self
             .proof(closure, terms, from, to)
@@ -441,7 +441,7 @@ impl<'r> Fixture<'r> {
     }
 }
 
-/// `sym = function (T: Type, a: T, b: T, eq: Eq(T, a, b)) -> Eq(T, b, a);`
+/// `sym = function (T: Type, a: T, b: T, eq: Equal(T, a, b)) -> Equal(T, b, a);`
 fn declare_sym(b: &mut Builder, eq: TypeConId) -> GlobalId {
     let sort = b.sort();
     let t = b.erased("T", sort);
@@ -460,7 +460,7 @@ fn declare_sym(b: &mut Builder, eq: TypeConId) -> GlobalId {
     b.declare("sym", ty)
 }
 
-/// `trans = function (T: Type, a: T, b: T, c: T, ab: Eq(T, a, b), bc: Eq(T, b, c)) -> Eq(T, a, c);`
+/// `trans = function (T: Type, a: T, b: T, c: T, ab: Equal(T, a, b), bc: Equal(T, b, c)) -> Equal(T, a, c);`
 fn declare_trans(b: &mut Builder, eq: TypeConId) -> GlobalId {
     let sort = b.sort();
     let t = b.erased("T", sort);
@@ -485,7 +485,7 @@ fn declare_trans(b: &mut Builder, eq: TypeConId) -> GlobalId {
     b.declare("trans", ty)
 }
 
-/// `cong = function (A: Type, B: Type, f: function (x: A) -> B, a: A, b: A, eq: Eq(A, a, b))
+/// `cong = function (A: Type, B: Type, f: function (x: A) -> B, a: A, b: A, eq: Equal(A, a, b))
 /// -> Eq(B, f(a), f(b));`
 fn declare_cong(b: &mut Builder, eq: TypeConId) -> GlobalId {
     let sort = b.sort();
@@ -531,7 +531,7 @@ struct Library {
 fn local_types(b: &mut Builder, library: &Library) -> Vec<TermId> {
     let (eq, nat) = (library.eq, library.nat);
     let mut types = vec![nat, nat, nat, nat];
-    // `Eq(Nat, x, y)` where `x` and `y` are locals, seen from where the
+    // `Equal(Nat, x, y)` where `x` and `y` are locals, seen from where the
     // hypothesis stands.
     let equation = |b: &mut Builder, at: u32, left: u32, right: u32| {
         let head = b.type_con(eq);
@@ -544,7 +544,7 @@ fn local_types(b: &mut Builder, library: &Library) -> Vec<TermId> {
     types.push(equation(b, local::HAC, local::A, local::C));
     types.push(equation(b, local::HBD, local::B, local::D));
     types.push(equation(b, local::HCD, local::C, local::D));
-    // `haf: Eq(Nat, a, f(zero))` and `hfd: Eq(Nat, f(succ(zero)), d)`: the two
+    // `haf: Equal(Nat, a, f(zero))` and `hfd: Equal(Nat, f(succ(zero)), d)`: the two
     // ends of what decided arithmetic proves in the middle.
     let head = b.type_con(eq);
     let a = b.var(local::HAF - local::A - 1);
@@ -565,7 +565,7 @@ fn local_types(b: &mut Builder, library: &Library) -> Vec<TermId> {
         let subject = b.var(at - of - 1);
         types.push(b.app(head, &[subject]));
     }
-    // `hff: Eq(function (n: Nat) -> Nat, f, f2)`: an equality between what is
+    // `hff: Equal(function (n: Nat) -> Nat, f, f2)`: an equality between what is
     // called, not between an argument.
     let head = b.type_con(eq);
     let left = b.global(library.f);
@@ -757,7 +757,7 @@ fn congruence_is_taken_only_where_nothing_depends_on_the_argument() {
     let node = fixture.node(&mut closure, &mut terms, call);
     assert_eq!(flags(&closure, node), vec![false, false, true, false, true]);
 
-    // `Eq(T, left, right)`: the type of `left` mentions `T`.
+    // `Equal(T, left, right)`: the type of `left` mentions `T`.
     let (a, b) = (fixture.var(local::A), fixture.var(local::B));
     let equation = fixture.eq_type(nat, a, b);
     let node = fixture.node(&mut closure, &mut terms, equation);

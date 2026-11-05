@@ -22,7 +22,7 @@ enum Taken {
 }
 
 /// `match scrutinee { (names) => body }` of the type `motive`, with the
-/// hypothesis of its branch, `Eq(ty, scrutinee, ty{names})` (`lang.md`
+/// hypothesis of its branch, `Equal(ty, scrutinee, ty{names})` (`lang.md`
 /// 2.6). `scope` holds the names the terms read.
 fn taken_apart(
     fm: &mut Fm,

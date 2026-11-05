@@ -3122,7 +3122,7 @@ mod rules {
         };
         assert_eq!(answer(true), Err(Why::Class));
         // A field of class `ghost` is no runtime field: `free type` stands on a
-        // type whose structural class is `ghost`, as `Dec` does.
+        // type whose structural class is `ghost`, as `Decision` does.
         assert_eq!(answer(false), Ok(()));
     }
 

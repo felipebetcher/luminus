@@ -67,7 +67,7 @@
         (binder next
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)

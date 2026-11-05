@@ -52,7 +52,7 @@ pub filled_of = function (
     xs: List(T),
     long: length(xs) == n,
     cells: ghost Array(T, n),
-    whole: Eq(cells, contents(xs), T = List(Content(T))),
+    whole: Equal(cells, contents(xs), T = List(Content(T))),
     solid: Solid(T),
 ) -> Filled(cells) {
     same = array_eq(whole, a = cells, b = contents(xs));
@@ -88,7 +88,7 @@ pub random_u64 = function (
         xs_ok: i == length(xs),
         i_ok: nat(i) <= nat(count),
         cells: ghost Array(u64, count),
-        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(u64))),
+        cells_ok: Equal(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(u64))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {
@@ -123,7 +123,7 @@ pub random_u8 = function (
         xs_ok: i == length(xs),
         i_ok: nat(i) <= nat(count),
         cells: ghost Array(u8, count),
-        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(u8))),
+        cells_ok: Equal(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(u8))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {
@@ -160,7 +160,7 @@ pub random_u32 = function (
         xs_ok: i == length(xs),
         i_ok: nat(i) <= nat(count),
         cells: ghost Array(u32, count),
-        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(u32))),
+        cells_ok: Equal(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(u32))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {

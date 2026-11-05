@@ -135,7 +135,7 @@
                 (binder whole
                   (type
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (call
                           (name nat)
@@ -207,7 +207,7 @@
                     (binder prefix
                       (type
                         (call
-                          (name Eq)
+                          (name Equal)
                           (arg
                             (call
                               (name take)
@@ -864,7 +864,7 @@
                 (name cells)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name update)
@@ -1056,7 +1056,7 @@
     (binder whole
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -1128,7 +1128,7 @@
         (binder prefix
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name take)
@@ -1205,7 +1205,7 @@
               (binder long
                 (type
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (call
                         (name length)
@@ -1269,7 +1269,7 @@
             (loop_state long
               (type
                 (call
-                  (name Eq)
+                  (name Equal)
                   (arg
                     (call
                       (name length)
@@ -1984,7 +1984,7 @@
               (name Result)
               (arg
                 (call
-                  (name Eq)
+                  (name Equal)
                   (arg
                     (call
                       (name nat)
@@ -2275,7 +2275,7 @@
     (binder whole
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)

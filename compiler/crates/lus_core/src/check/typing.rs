@@ -427,7 +427,7 @@ pub fn type_of_at<'r>(
             // is needed and not only its type.
             let env = *locals.env();
             let value = eval_at(cx, &env, base, next)?;
-            // A proof of an `Eq` that computes to a tuple has the fields of
+            // A proof of an `Equal` that computes to a tuple has the fields of
             // the tuple the table writes (`lang.md` 1.5).
             let types = Some(locals.scope_types());
             let row = cx.with_scope_types(types, locals.depth(), |cx| {
@@ -514,7 +514,7 @@ pub fn type_of_at<'r>(
             eval_at(cx, &Env::empty(), data.goal, next)
         }
         // `cast(A, B, e, x)`: `A` and `B` types of one sort, `e` a proof of
-        // `Eq(A, B)` at it, `x` of `A`; the cast is of `B` (`lang.md` 1.5).
+        // `Equal(A, B)` at it, `x` of `A`; the cast is of `B` (`lang.md` 1.5).
         Term::Cast(parts) => {
             let data = cx.store().cast(parts).ok_or(CoreError::BadId)?;
             let sort = type_of_at(cx, levels, locals, data.from, next)?;
@@ -536,8 +536,8 @@ pub fn type_of_at<'r>(
             Ok(to)
         }
         // `ap(F, a, b, e)`: `F` a function of one binder `x: T` whose result
-        // is a sort `S`, `a` and `b` of `T`, `e` a proof of `Eq(T, a, b)`;
-        // the `ap` proves `Eq(S, F(a), F(b))`, at no level of its own
+        // is a sort `S`, `a` and `b` of `T`, `e` a proof of `Equal(T, a, b)`;
+        // the `ap` proves `Equal(S, F(a), F(b))`, at no level of its own
         // (`lang.md` 1.5).
         Term::Ap(parts) => {
             let data = cx.store().ap(parts).ok_or(CoreError::BadId)?;
@@ -662,7 +662,7 @@ fn proof_type<'r>(
 
 /// The type of a list given for an array with the proof of its length
 /// (`lang.md` 2.10): `Array(T, n)`, where the list is a `List(Content(T))`
-/// and the proof an `Eq(length(list), n)`.
+/// and the proof an `Equal(length(list), n)`.
 fn sized_type<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
@@ -1070,14 +1070,14 @@ fn is_content_of_array<'r>(
 
 /// Whether a list of items of type `item` is decided to have `len` items
 /// (`lang.md` 2.10): its length as [`content_length`] reads it converts
-/// with `len`, or a local in scope is an `Eq` between the two; and so for
+/// with `len`, or a local in scope is an `Equal` between the two; and so for
 /// `length` of the list as it stands, which is what a proof in scope is
 /// most often about.
 ///
 /// # Cost
 ///
 /// Up to two decided equalities, each one conversion and then a scan of every
-/// binder in scope: it forces the type of each, and for each `Eq` among them it
+/// binder in scope: it forces the type of each, and for each `Equal` among them it
 /// converts up to four times. Before the first it reads the list with
 /// [`content_length`].
 ///
@@ -1403,7 +1403,7 @@ fn call_args<'r>(value: &Value<'r>, global: GlobalId) -> Option<Args<'r>> {
 }
 
 /// True when two values are decided equal (`lang.md` 3.1): they convert, or
-/// a local in scope is an `Eq` between them, either way round.
+/// a local in scope is an `Equal` between them, either way round.
 fn decided_equal<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
@@ -1443,7 +1443,7 @@ fn decided_equal<'r>(
 /// Whether two types have one layout (`lang.md` 4.6): the same type once the
 /// erased parameters that size nothing are removed, with every array length
 /// in them decided equal: the two convert, or an
-/// `Eq` in scope says so (`lang.md` 3.1). Two types that convert have one
+/// `Equal` in scope says so (`lang.md` 3.1). Two types that convert have one
 /// layout. Both types stand under the binders of `locals`.
 ///
 /// # Cost
@@ -1839,12 +1839,12 @@ fn is_erased<'r>(
 ///
 /// # Cost
 ///
-/// What `ty` computes to where it is an `Eq` whose row is a tuple
+/// What `ty` computes to where it is an `Equal` whose row is a tuple
 /// (`lang.md` 1.5); `None` for any other type.
 ///
 /// # Cost
 ///
-/// One force, and for an `Eq` one [`crate::equality::unfold_eq`].
+/// One force, and for an `Equal` one [`crate::equality::unfold_eq`].
 fn equality_row<'r>(
     cx: &mut Cx<'r>,
     depth: Lvl,
@@ -1907,7 +1907,7 @@ pub fn field_type_at<'r>(
     }
     let next = rec.saturating_add(1);
     let forced = force_at(cx, *base_type, next)?;
-    // A proof of `Eq` that computes to a tuple has the fields of that
+    // A proof of `Equal` that computes to a tuple has the fields of that
     // tuple, each the equality of a field of the two sides (`lang.md` 1.5).
     if let Value::TypeCon(id, args) = &forced
         && cx.signature().builtins().type_con(Known::PreludeEq) == Some(*id)
@@ -2184,7 +2184,7 @@ pub struct Entered {
     /// gave it one.
     pub scrutinee: Option<Lvl>,
     /// The hypotheses of the branch, after its fields, in order. Each is an
-    /// `Eq`, erased, of class `Zero`, and bound with no definition (`lang.md`
+    /// `Equal`, erased, of class `Zero`, and bound with no definition (`lang.md`
     /// 2.6).
     pub hypotheses: Vec<Lvl>,
 }
@@ -2200,17 +2200,17 @@ pub struct Entered {
 /// last, when the scrutinee is a variable that nothing has defined yet. The
 /// equations are the constructor's result indices against the indices of the
 /// scrutinee's type. The hypotheses of the branch come into scope after all
-/// of that, each an erased `Eq` with no definition.
+/// of that, each an erased `Equal` with no definition.
 ///
 /// A `No` here is `CoreError::Unreachable`: the indices rule the constructor
 /// out, which only a copy of a checked body with values for its keys meets
 /// (`lang.md` 2.15), and the branch cannot be reached in it. At an `Open`
 /// the scrutinee keeps no definition, as it and the constructor have types
 /// with different indices. The hypotheses are exactly the ones the branch
-/// owes, in order: `Eq(T, e, .C(fields))` when every equation held,
-/// `Eq(T, e, (fields))` for a tuple, and the equations left open, up to the
+/// owes, in order: `Equal(T, e, .C(fields))` when every equation held,
+/// `Equal(T, e, (fields))` for a tuple, and the equations left open, up to the
 /// first whose two sides have two types, when one stayed open; a program
-/// with no `Eq` states none. A written list may also be what the
+/// with no `Equal` states none. A written list may also be what the
 /// unification leaves of it, read as it reads the equations of the branch,
 /// which is what a copy of a body for a key's value has: see
 /// [`branch_hypotheses`]. Any other list is `CoreError::Malformed`.
@@ -2463,7 +2463,7 @@ fn open_branch<'r>(
     let whole = matches!(taken, Taken::Whole(_));
     let mut refines = None;
     let owed = match taken {
-        // The one hypothesis `Eq(e, .C(fields))`, or `Eq(e, (fields))` for a
+        // The one hypothesis `Equal(e, .C(fields))`, or `Equal(e, (fields))` for a
         // tuple, at the scrutinee's type (`lang.md` 2.6). Its left side is
         // the value the scrutinee had.
         Taken::Whole(applied) => {
@@ -2589,7 +2589,7 @@ enum Taken<'r> {
     Open(Vec<Equation<'r>>),
 }
 
-/// One hypothesis a branch owes: `Eq(ty, left, right)`.
+/// One hypothesis a branch owes: `Equal(ty, left, right)`.
 struct Owed<'r> {
     ty: Value<'r>,
     left: Value<'r>,
@@ -2620,10 +2620,10 @@ struct Equation<'r> {
 
 /// The hypotheses of a branch come into scope after its fields, each under
 /// the fields and the hypotheses before it (`lang.md` 2.6). Each has to be a
-/// type, and that type exactly the `Eq` the branch owes, in order: `owed`.
+/// type, and that type exactly the `Equal` the branch owes, in order: `owed`.
 /// Evaluation gives each the proof `.Refl` when a constructor reaches the
-/// branch, which only an `Eq` has. A hypothesis is a proof, erased, so it is
-/// bound with no definition and nothing runs it. A program with no `Eq` can
+/// branch, which only an `Equal` has. A hypothesis is a proof, erased, so it is
+/// bound with no definition and nothing runs it. A program with no `Equal` can
 /// state none, and its branches have none.
 ///
 /// A body is checked once, generic in its keys, and a copy of it for a key
@@ -2635,7 +2635,7 @@ struct Equation<'r> {
 /// equations of the branch: see [`left_open`]. What stays open has to be
 /// exactly what is owed. Where every equation of the branch held on a type
 /// with indices and nothing written stays open, the written equations stand
-/// for the `Eq` of the constructor, which a body with an open equation
+/// for the `Equal` of the constructor, which a body with an open equation
 /// never names.
 fn branch_hypotheses<'r>(
     cx: &mut Cx<'r>,
@@ -2681,7 +2681,7 @@ fn branch_hypotheses<'r>(
     Err(CoreError::Malformed)
 }
 
-/// One written hypothesis, read: `Eq(of, left, right)` at `depth`.
+/// One written hypothesis, read: `Equal(of, left, right)` at `depth`.
 struct Read<'r> {
     of: Value<'r>,
     left: Value<'r>,
@@ -2690,8 +2690,8 @@ struct Read<'r> {
 }
 
 /// Brings each hypothesis into scope after the ones before it, read as the
-/// `Eq` its type has to be. With `typed`, each side of the `Eq` is checked
-/// against the type it names: typing reads the type an `Eq` declares and
+/// `Equal` its type has to be. With `typed`, each side of the `Equal` is checked
+/// against the type it names: typing reads the type an `Equal` declares and
 /// not its arguments.
 #[allow(clippy::too_many_arguments)]
 fn read_hypotheses<'r>(
@@ -2810,7 +2810,7 @@ fn left_open<'r>(
         .collect())
 }
 
-/// Whether the two sides of `written`, an `Eq(T, l, r)` that evaluates to
+/// Whether the two sides of `written`, an `Equal(T, l, r)` that evaluates to
 /// one at `of`, are values of `T`.
 fn sides_typed<'r>(
     cx: &mut Cx<'r>,

@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol puts(const ptr) -> int
 string s0 = "the counter is 3"
 string s1 = "the counter is wrong"
@@ -12,7 +12,7 @@ b0():
     v0 = data d0
     v1 = load v0 : i64
     v2 = const 3
-    v3 = compare eq i64 v1, v2 : Dec
+    v3 = compare eq i64 v1, v2 : Decision
     switch v3 { Yes => b1, No => b2 }
 b1():
     v4 = string s0

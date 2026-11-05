@@ -86,10 +86,10 @@
 //! its former and the leaves of each constructor, with the layout of each
 //! field where one is a struct, an array or at alignment 1, since memory
 //! lays a constructor out as a struct of its fields (`lang.md` 5). So
-//! `Dec(Eq(u64, 1, 2))` and `Dec(Eq(u64, 3, 4))` are one variant. A struct
+//! `Decision(Equal(u64, 1, 2))` and `Decision(Equal(u64, 3, 4))` are one variant. A struct
 //! is kept by its former, or `tuple`, and the layout of each field. A
 //! variant is named after its former when no constructor holds a leaf
-//! (`Dec`), and after its former and its leaves otherwise (`Option_i64`); a
+//! (`Decision`), and after its former and its leaves otherwise (`Option_i64`); a
 //! struct after its former. The names go
 //! through the rewriting of `names.rs`, and a name that is taken gets `_1`,
 //! `_2`, and so on until it is free.

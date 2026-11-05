@@ -161,7 +161,7 @@ fn a_match_on_nat_takes_both_branches() {
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body("f"),
-        "function (n: Nat) { match n as _ return Nat { Zero with (_: ghost Eq(Nat, n, Zero)) => n, Succ(p) with (_: ghost Eq(Nat, n, Succ(p))) => p, }; }"
+        "function (n: Nat) { match n as _ return Nat { Zero with (_: ghost Equal(Nat, n, Zero)) => n, Succ(p) with (_: ghost Equal(Nat, n, Succ(p))) => p, }; }"
     );
 }
 
@@ -180,7 +180,7 @@ fn the_branches_of_the_term_are_in_declaration_order() {
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body("f"),
-        "function (n: Nat) { match n as _ return Nat { Zero with (_: ghost Eq(Nat, n, Zero)) => n, Succ(p) with (_: ghost Eq(Nat, n, Succ(p))) => p, }; }"
+        "function (n: Nat) { match n as _ return Nat { Zero with (_: ghost Equal(Nat, n, Zero)) => n, Succ(p) with (_: ghost Equal(Nat, n, Succ(p))) => p, }; }"
     );
 }
 
@@ -199,7 +199,7 @@ fn a_catch_all_by_name_takes_the_constructors_that_are_left() {
     // transparent binding and computes nothing a second time.
     assert_eq!(
         out.body("f"),
-        "function (c: Color) { match c as _ return Color { Red with (_: ghost Eq(Color, c, Red)) => c, _ => { rest: Color = c; rest; }, }; }"
+        "function (c: Color) { match c as _ return Color { Red with (_: ghost Equal(Color, c, Red)) => c, _ => { rest: Color = c; rest; }, }; }"
     );
 }
 
@@ -216,7 +216,7 @@ fn a_catch_all_by_underscore_binds_nothing() {
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body("f"),
-        "function (c: Color) { match c as _ return Color { Red with (_: ghost Eq(Color, c, Red)) => Green, _ => c, }; }"
+        "function (c: Color) { match c as _ return Color { Red with (_: ghost Equal(Color, c, Red)) => Green, _ => c, }; }"
     );
 }
 
@@ -505,7 +505,7 @@ fn a_branch_body_of_the_length_before_the_refinement_does_not_fit() {
 
 #[test]
 fn matching_refl_rewrites_the_goal() {
-    // The body has type `Eq(a, a)`, which only fits `Eq(a, b)` once the
+    // The body has type `Equal(a, a)`, which only fits `Equal(a, b)` once the
     // branch has taught the checker that `b` is `a`.
     let out = main(
         "f = function (a: Nat, b: Nat, e: a == b) -> a == b {\n\
@@ -519,7 +519,7 @@ fn matching_refl_rewrites_the_goal() {
 
 #[test]
 fn without_the_refinement_the_same_body_does_not_fit() {
-    // `same(x = a): Eq(a, a)` where `Eq(a, b)` is asked for and no branch
+    // `same(x = a): Equal(a, a)` where `Equal(a, b)` is asked for and no branch
     // taught anything.
     let out = main(
         "f = function (a: Nat, b: Nat) -> a == b {\n\
@@ -563,7 +563,7 @@ fn an_implicit_field_is_left_out_of_a_pattern_and_may_be_bound_by_name() {
     let body = out.body("f");
     assert!(
         body.contains(
-            "LeStep(rest, j: j) with (_: ghost Eq(Le(m, n), p, LeStep(m, j, rest))) => j"
+            "LeStep(rest, j: j) with (_: ghost Equal(Le(m, n), p, LeStep(m, j, rest))) => j"
         ),
         "{body}"
     );
@@ -583,7 +583,7 @@ fn an_implicit_field_left_out_is_still_bound() {
     let body = out.body("f");
     assert!(
         body.contains(
-            "LeStep(rest, p.k: p.k) with (_: ghost Eq(Le(m, n), p, LeStep(m, p.k, rest))) => m"
+            "LeStep(rest, p.k: p.k) with (_: ghost Equal(Le(m, n), p, LeStep(m, p.k, rest))) => m"
         ),
         "{body}"
     );
@@ -605,7 +605,7 @@ fn a_field_by_a_name_that_is_no_field_is_an_error() {
 
 #[test]
 fn a_nested_pattern_is_a_match_around_the_branch_body() {
-    // `Eq` has one constructor and it fits, so the nested binding is the only
+    // `Equal` has one constructor and it fits, so the nested binding is the only
     // case and needs no `else`.
     let out = main(
         "f = function (a: Nat, b: Nat, o: Option(a == b)) -> Nat {\n\
@@ -619,8 +619,8 @@ fn a_nested_pattern_is_a_match_around_the_branch_body() {
     let body = out.body("f");
     assert!(
         body.contains(concat!(
-            "Some(_) with (_'1: ghost Eq(Option(Eq(Nat, a, b)), o, Some(Eq(Nat, a, b), _))) => ",
-            "match _ as _'2 return Nat { Refl with (_'2: ghost Eq(Eq(Nat, a, b), _, Refl(Nat, a))) => a, }"
+            "Some(_) with (_'1: ghost Equal(Option(Equal(Nat, a, b)), o, Some(Equal(Nat, a, b), _))) => ",
+            "match _ as _'2 return Nat { Refl with (_'2: ghost Equal(Equal(Nat, a, b), _, Refl(Nat, a))) => a, }"
         )),
         "{body}"
     );
@@ -658,7 +658,7 @@ fn a_binding_that_is_the_only_case_takes_the_value_apart() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
     assert!(
-        body.contains("match e as _ return Eq(Nat, a, b) { Refl with (_: ghost Eq(Eq(Nat, a, b), e, Refl(Nat, a))) => same(Nat, a), }"),
+        body.contains("match e as _ return Equal(Nat, a, b) { Refl with (_: ghost Equal(Equal(Nat, a, b), e, Refl(Nat, a))) => same(Nat, a), }"),
         "{body}"
     );
 }
@@ -688,7 +688,7 @@ fn a_binding_with_an_else_covers_the_other_constructors() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
     assert!(
-        body.contains("match n as _ return Nat { Zero with (_: ghost Eq(Nat, n, Zero)) => 0, Succ(p) with (_: ghost Eq(Nat, n, Succ(p))) => p, }"),
+        body.contains("match n as _ return Nat { Zero with (_: ghost Equal(Nat, n, Zero)) => 0, Succ(p) with (_: ghost Equal(Nat, n, Succ(p))) => p, }"),
         "{body}"
     );
 }
@@ -756,7 +756,7 @@ fn a_match_on_a_tuple_binds_every_field() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
     assert!(
-        body.contains("match p as _ return Nat { (a, b) with (_: ghost Eq((a'1: Nat, b'1: Nat), p, (a, b))) => a, }"),
+        body.contains("match p as _ return Nat { (a, b) with (_: ghost Equal((a'1: Nat, b'1: Nat), p, (a, b))) => a, }"),
         "{body}"
     );
 }
@@ -787,7 +787,7 @@ fn a_tuple_pattern_of_one_entry_binds_that_field_alone() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
     assert!(
-        body.contains("match u as _ return Heap { (g, u.left) with (_: ghost Eq((got: Heap, left: Heap), u, (g, u.left))) => g, }"),
+        body.contains("match u as _ return Heap { (g, u.left) with (_: ghost Equal((got: Heap, left: Heap), u, (g, u.left))) => g, }"),
         "{body}"
     );
     // `name = name` is allowed there, since `(got)` is no pattern.
@@ -1028,7 +1028,7 @@ fn line_of(source: &str, offset: u32) -> u32 {
 // read the codes and the dump of `main.lus`.
 
 /// The prelude of every test, in the grammar of `lang.md` 2.4: `Nat`, `Le`,
-/// `Is`, `Eq` and `Vec` of `Nat` are of class `ghost`, `Option` and `Pair` hold
+/// `Is`, `Equal` and `Vec` of `Nat` are of class `ghost`, `Option` and `Pair` hold
 /// runtime values. `up` is `.Succ` behind a name, so an index written with it
 /// still unifies with a constructor; `add` is recursive, so a call of it on
 /// variables is stuck.
@@ -1051,7 +1051,7 @@ pub add = function (a: Nat, b: Nat) -> Nat {
     }
 };
 pub Empty = type { };
-pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
+pub Equal = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
 pub Vec = type (T: Type, len: Nat) {
     pub Nil: Self(T, .Zero),
     pub Cons(k: Nat, head: T, tail: Self(T, k)): Self(T, .Succ(k)),
@@ -1204,7 +1204,7 @@ fn as_names_the_whole_value_the_pattern_takes_apart() {
     assert!(out.codes().is_empty(), "{:?}", out.errors);
     assert!(
         out.dump
-            .contains("Succ(p) with (_: ghost Eq(Nat, n, Succ(p))) => Succ(p)"),
+            .contains("Succ(p) with (_: ghost Equal(Nat, n, Succ(p))) => Succ(p)"),
         "{}",
         out.dump
     );
@@ -1430,7 +1430,7 @@ fn a_mismatch_in_a_branch_prints_the_scrutinee_it_refined() {
 
 #[test]
 fn a_mismatch_where_the_expected_type_keeps_the_scrutinee_says_so() {
-    // `Eq(i, i)` with `i: Is(add(a, b))` does not check with `add(a, b)` read
+    // `Equal(i, i)` with `i: Is(add(a, b))` does not check with `add(a, b)` read
     // as a constructor, so it keeps the scrutinee.
     let out = checked(
         "f = ghost function (a: Nat, b: Nat, i: Is(a + b)) -> i == i {\n\

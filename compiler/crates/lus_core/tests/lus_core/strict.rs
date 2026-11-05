@@ -20,7 +20,7 @@ use lus_testkit::with_big_stack;
 // ---- the fixture -----------------------------------------------------------
 
 /// `Nat` in binary with `add` and `sub`, and the pieces of `machine.lus`
-/// the equations read: `u64`, `nat`, `Lt`, `Eq`, `Dec`, `Result`, the keys
+/// the equations read: `u64`, `nat`, `Lt`, `Equal`, `Decision`, `Result`, the keys
 /// `Sign` and `Width`, the operations `add_exact`, `sub_exact`, `lt` and
 /// `eq` and the checked form `add_checked` (`lang.md` 2.11 and 2.12), and the
 /// decided holes of the proofs their equations give on literals. The
@@ -99,14 +99,14 @@ impl Fx {
         let left = b.erased("left", t_in_left);
         let t_in_right = b.var(1);
         let right = b.erased("right", t_in_right);
-        let eq = b.declare_type("Eq", &[t, left], &[right]);
+        let eq = b.declare_type("Equal", &[t, left], &[right]);
         let left_in_refl = b.var(0);
         let refl = b.declare_ctor(eq, "refl", &[], &[left_in_refl]);
 
         // Dec = free type (P: ghost Type) { yes(ghost proof: P), no(ghost refutation: Not(P)) };
         let sort = b.sort_of(SortClass::Zero);
         let prop = b.erased("P", sort);
-        let dec = b.declare_type_of("Dec", &[prop], &[], Some(Class::Many));
+        let dec = b.declare_type_of("Decision", &[prop], &[], Some(Class::Many));
         let p_var = b.var(0);
         let proof = b.erased("proof", p_var);
         let yes = b.declare_ctor(dec, "yes", &[proof], &[]);
@@ -245,7 +245,7 @@ impl Fx {
         self.b.app(head, &[a, b])
     }
 
-    /// `(value: u64, ghost eq: Eq(Nat, nat(value), sides))`.
+    /// `(value: u64, ghost eq: Equal(Nat, nat(value), sides))`.
     fn pair_type(&mut self, name: &str, sides: impl FnOnce(&mut Fx) -> TermId) -> TermId {
         let word = self.word();
         let value = self.b.binder(Mark::Many, name, word);
@@ -1153,8 +1153,8 @@ fn a_rule_that_gives_a_decision_writes_back_its_proof() {
         [print(less), print(same), print(over)],
         [
             "yes(Lt(3, 4), _)",
-            "yes(Eq(u64, 5, 5), refl(u64, 5))",
-            "error((sum: u64, eq: ghost Eq(Nat, nat(W64, sum), 18446744073709551616)), \
+            "yes(Equal(u64, 5, 5), refl(u64, 5))",
+            "error((sum: u64, eq: ghost Equal(Nat, nat(W64, sum), 18446744073709551616)), \
              Lt(18446744073709551615, 1), _)",
         ]
     );

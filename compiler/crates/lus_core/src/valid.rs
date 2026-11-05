@@ -35,7 +35,7 @@
 //! The bytes are read as far as they are known: a list written out, the
 //! `contents` of a list of bytes, an `append`, a `replicate`, and
 //! `to_bytes(value)` by the layout of the type of `value`. Where the length
-//! of a part is no number, `Eq(length(bytes), size(T))` is owed first, and
+//! of a part is no number, `Equal(length(bytes), size(T))` is owed first, and
 //! who asks proves it by `lang.md` 3.1. The bytes before that part are read
 //! at their place. The place of what follows is not known, and those bytes
 //! are a value only where the type asks no more of them than to be full.
@@ -70,7 +70,7 @@ pub enum Valid<'r> {
     /// It is not decided.
     Open(Fails<'r>),
     /// The length of a part of the bytes is no number, and
-    /// `Eq(length(bytes), size(T))` is owed before they are read (`lang.md`
+    /// `Equal(length(bytes), size(T))` is owed before they are read (`lang.md`
     /// 3.5, "The length").
     Length(Length<'r>),
     /// The bytes are a value of the type once each of these is proved: a
@@ -277,7 +277,7 @@ pub fn kept_goal<'r>(
 /// `levels` takes the edges that comparing two sorts records.
 ///
 /// Bytes with a part whose length is no number are read once `long` says
-/// that `Eq(length(bytes), size(T))` is proved. Until then the answer is
+/// that `Equal(length(bytes), size(T))` is proved. Until then the answer is
 /// that length, which is owed first.
 ///
 /// `held` says, by level, which variables are held in the program: an array

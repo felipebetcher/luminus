@@ -1,4 +1,4 @@
-variant Dec { yes; no; }
+variant Decision { yes; no; }
 variant OptionU64 { some(i64); none; }
 variant Pushed { ok(ptr, i64, i64); error(ptr, i64, i64, i64); }
 symbol malloc(i64) -> ptr
@@ -20,7 +20,7 @@ b2(v8: i64):
 b3(v11: i64):
     v12 = callsymbol malloc(v11)
     v13 = null
-    v14 = equal v12, v13 : Dec
+    v14 = equal v12, v13 : Decision
     switch v14 { yes => b6, no => b4 }
 b4():
     v15 = int mulnuw i64 v1, v9

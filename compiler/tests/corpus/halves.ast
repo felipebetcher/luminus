@@ -64,7 +64,7 @@
     (binder long
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name length)
@@ -86,7 +86,7 @@
     (binder count_ok
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -218,7 +218,7 @@
     (binder long
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name length)

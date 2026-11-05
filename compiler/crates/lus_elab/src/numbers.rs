@@ -3,7 +3,7 @@
 //!
 //! Where a type is expected a comparison is its claim: `a < b` is
 //! `Less(a, b)` on two integers of one type, `Lt(a, b)` on two `Nat`, and
-//! `a == b` is `Eq(a, b)`. Where a `Nat` or an `Int` is expected, `+`, `-`,
+//! `a == b` is `Equal(a, b)`. Where a `Nat` or an `Int` is expected, `+`, `-`,
 //! `*`, `/` and `%` are the functions of those numbers, with no width, and
 //! an operand of a machine type is read by `nat` or `int`. Any other
 //! operator is the machine's: the call of its extern, bound in front of its
@@ -433,7 +433,7 @@ fn read_claim_operands<'r>(ctx: &mut Ctx<'_, 'r>, operands: &mut [Operand<'r>; 2
         return Ok(());
     }
     // The right one is checked against the type of the left one, as the
-    // second argument of `Eq` is; where it is of another type, a `Nat`
+    // second argument of `Equal` is; where it is of another type, a `Nat`
     // beside a word, it is read alone.
     if let Some((_, ty)) = lhs.read {
         let checkpoint = ctx.checkpoint();
@@ -825,7 +825,7 @@ fn type_here<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, Value<'r>> {
 }
 
 /// A comparison of two numbers where a type is expected: `Lt` and `Le` of
-/// `Nat`, `IntLt` and `IntLe` of `Int`, and `Eq` of either.
+/// `Nat`, `IntLt` and `IntLe` of `Int`, and `Equal` of either.
 fn number_claim<'r>(
     ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
@@ -875,8 +875,8 @@ fn negated<'r>(ctx: &mut Ctx<'_, 'r>, claim: TermId, origin: Origin) -> Elab<'r,
 }
 
 /// A comparison of two values of `ty` where a type is expected: the claim
-/// its `Dec` decides in code on an integer type, a float type and an
-/// address, the orders of `memory.lus` on a part, and `Eq` of any other
+/// its `Decision` decides in code on an integer type, a float type and an
+/// address, the orders of `memory.lus` on a part, and `Equal` of any other
 /// type.
 fn typed_claim<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -1375,7 +1375,7 @@ fn former_of<'r>(
 
 /// LUS2046 for a call of a function or a claim that an operator is the
 /// spelling of, where the operator would make the same term: `add(a, b)`
-/// where a `Nat` is expected, `Lt(a, b)` and `Eq(a, b)` where a type is.
+/// where a `Nat` is expected, `Lt(a, b)` and `Equal(a, b)` where a type is.
 /// The call is checked already, and stays as it is.
 ///
 /// # Called by
@@ -1420,7 +1420,7 @@ pub(crate) fn spelled_call<'r>(
         return Ok(());
     }
     if op == BinOp::Ne {
-        // `Not(Eq(a, b))` is `a != b`, and `Not(Same(a, b))` too.
+        // `Not(Equal(a, b))` is `a != b`, and `Not(Same(a, b))` too.
         let [inner] = values.as_slice() else {
             return Ok(());
         };
@@ -1542,7 +1542,7 @@ fn typed_alone<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> bool {
     }
 }
 
-/// Whether `Eq(a, b)` is what `a == b` makes: `==` of two floats and of two
+/// Whether `Equal(a, b)` is what `a == b` makes: `==` of two floats and of two
 /// addresses makes another claim (`lang.md` 2.12).
 fn plain_equation<'r>(ctx: &mut Ctx<'_, 'r>, matched: &Matched<'r>) -> Elab<'r, bool> {
     let Some(ty) = matched.values.first() else {
@@ -1552,7 +1552,7 @@ fn plain_equation<'r>(ctx: &mut Ctx<'_, 'r>, matched: &Matched<'r>) -> Elab<'r, 
     Ok(precision_of(ctx, &forced)?.is_none() && pointee_of(ctx, &forced)?.is_none())
 }
 
-/// The two sides of `Eq(a, b)`, `Same(a, b)` or `a == b` written as the
+/// The two sides of `Equal(a, b)`, `Same(a, b)` or `a == b` written as the
 /// argument of `Not`, when it is one whose equation `==` makes.
 fn spelled_equation<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Option<(ExprId, ExprId)> {
     match ctx.expr(expr) {
@@ -1579,7 +1579,7 @@ fn spelled_equation<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Option<(ExprId, 
             let [a, b] = written.as_slice() else {
                 return None;
             };
-            // `Eq` of two floats or two addresses is no `==`: its own
+            // `Equal` of two floats or two addresses is no `==`: its own
             // spelling was not noted where it stands.
             let at = ctx.expr_loc(expr);
             if eq && !ctx.spelled_at(at, false) {

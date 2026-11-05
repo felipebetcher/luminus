@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 layout Grid = struct { i64, [[i64; 2]; 2] }
 symbol puts(const ptr) -> int
 symbol exit(int)
@@ -50,7 +50,7 @@ b0():
     v32 = load v31 : i64
     v33 = call main_dconstant()
     v34 = const 3
-    v35 = compare eq i64 v33, v34 : Dec
+    v35 = compare eq i64 v33, v34 : Decision
     switch v35 { Yes => b1, No => b2 }
 b1():
     v36 = string s0
@@ -62,7 +62,7 @@ b2():
     jump b3()
 b3():
     v40 = const 9
-    v41 = compare eq i64 v32, v40 : Dec
+    v41 = compare eq i64 v32, v40 : Decision
     switch v41 { Yes => b4, No => b5 }
 b4():
     v42 = string s2

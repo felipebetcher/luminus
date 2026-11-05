@@ -351,7 +351,7 @@ fn a_bound_a_rational_does_not_carry_pins_no_difference() {
 
 // ---- an equality between parts ---------------------------------------------------
 
-/// `PartLe(p, q)` and `PartLe(q, p)`, and the negated goal `Eq(p, q)`, which
+/// `PartLe(p, q)` and `PartLe(q, p)`, and the negated goal `Equal(p, q)`, which
 /// is a difference.
 fn each_at_most_the_other() -> Problem {
     let mut problem = parts(

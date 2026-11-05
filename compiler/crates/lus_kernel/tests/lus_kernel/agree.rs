@@ -376,7 +376,7 @@ fn typing(findings: &mut Findings) {
         let a_value = p.b.erased("a", a_ty);
         let a_ty_again = p.b.var(1);
         let b_index = p.b.binder(Mark::Many, "b", a_ty_again);
-        let eq = p.b.declare_type("Eq", &[a_param, a_value], &[b_index]);
+        let eq = p.b.declare_type("Equal", &[a_param, a_value], &[b_index]);
         let a_in_result = p.b.var(0);
         let refl = p.b.declare_ctor(eq, "refl", &[], &[a_in_result]);
         let term = p.b.ctor(refl);
@@ -779,7 +779,7 @@ fn matching(findings: &mut Findings) {
     // The hypothesis of a branch is read before the branch refines the
     // scrutinee (`lang.md` 2.6): under [f, x], `b = f(x); y = b;
     // match b { zero with (g) => 0, succ(k) with (h) => k }`, where `g` and
-    // `h` say `Eq(Nat, e, zero)` and `Eq(Nat, e, succ(k))` with `e` the value
+    // `h` say `Equal(Nat, e, zero)` and `Equal(Nat, e, succ(k))` with `e` the value
     // `f(x)`, the name `b` or the name `y`. Each is the value `b` had, so
     // both checkers type all three. With `e` the constructor the branch
     // reads, the hypothesis says nothing of `b`, and both refuse it.
@@ -797,7 +797,7 @@ fn matching(findings: &mut Findings) {
         let t_again = p.b.var(1);
         let right_index = p.b.erased("right", t_again);
         let eq =
-            p.b.declare_type("Eq", &[t_param, left_param], &[right_index]);
+            p.b.declare_type("Equal", &[t_param, left_param], &[right_index]);
         let left_in_result = p.b.var(0);
         p.b.declare_ctor(eq, "refl", &[], &[left_in_result]);
         p.b.signature
@@ -837,7 +837,7 @@ fn matching(findings: &mut Findings) {
             &[(p.zero, zero_body), (p.succ, succ_body)],
         );
         let on_b = p.b.with_hypotheses(on_b, 1, &[h]);
-        // The branch `zero` owes `Eq(Nat, e, zero)`, under [f, x, b, y].
+        // The branch `zero` owes `Equal(Nat, e, zero)`, under [f, x, b, y].
         let left_zero = match left_of {
             0 => {
                 let f = p.b.var(3);

@@ -15,13 +15,13 @@
 
 (Host, puts) = std.effects;
 (
-    f32, f64, bits_of, bits_inj, to_bits, from_bits, sign_bit, class_of, Before, NotAfter, Same, negate, abs,
+    f32, f64, bits_of, bits_inj, to_bits, from_bits, sign_bit, class_of, Before, BeforeOrSame, Same, negate, abs,
     copysign, is_negative, is_nan, is_infinite, is_zero, is_subnormal, less, less_equal, equal,
     to_integer, from_integer, sum, difference, product, quotient, square_root, fused_multiply_add, Gives, difference_outcome,
     to_precision,
 ) = std.floats;
 
-round_trip = function (x: f64) -> (y: f64, same: Eq(y, x)) {
+round_trip = function (x: f64) -> (y: f64, same: Equal(y, x)) {
     (bits = b, same = read) = to_bits(x);
     (x = y, same = made) = from_bits(bits = b, precision = .Double);
     (y, same = bits_inj(trans(made, read)))
@@ -60,8 +60,8 @@ no_number = function (x: f64, infinite: bits_of(x) == 9218868437227405312)
     )
 };
 
-// 1 for `.Yes` and 0 for `.No`, so that a type states which one a `Dec` is.
-answer = function (P: ghost Type, decided: Dec(P)) -> u64 {
+// 1 for `.Yes` and 0 for `.No`, so that a type states which one a `Decision` is.
+answer = function (P: ghost Type, decided: Decision(P)) -> u64 {
     match decided { .Yes { 1 } .No { 0 } }
 };
 
@@ -160,18 +160,18 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     // A test and a comparison on literals compute too, to `.Yes` or `.No`
     // with its proof: 0.3 is before 0.1 + 0.2, -0.0 is the same as +0.0, a
     // NaN is after nothing, and 1.0 / 0.0 is an infinity and no NaN.
-    before: Dec(three_tenths < sum_of_tenths) = const less(a = three_tenths, b = sum_of_tenths);
+    before: Decision(three_tenths < sum_of_tenths) = const less(a = three_tenths, b = sum_of_tenths);
     is_before: nat(answer(decided = before)) == 1 = _;
     minus_zero: f64 = -0.0;
     zero: f64 = 0.0;
-    zeros: Dec(minus_zero == zero) = const equal(a = minus_zero, b = zero);
+    zeros: Decision(minus_zero == zero) = const equal(a = minus_zero, b = zero);
     are_same: nat(answer(decided = zeros)) == 1 = _;
     nan: f64 = from_bits(bits = 9221120237041090561, precision = .Double).x;
-    unordered: Dec(nan <= three_tenths) = const less_equal(a = nan, b = three_tenths);
+    unordered: Decision(nan <= three_tenths) = const less_equal(a = nan, b = three_tenths);
     not_before: nat(answer(decided = unordered)) == 0 = _;
-    infinite_class: Dec(class_of(.Double, bits_of(infinity)) == .Infinite) = const is_infinite(x = infinity);
+    infinite_class: Decision(class_of(.Double, bits_of(infinity)) == .Infinite) = const is_infinite(x = infinity);
     is_infinity: nat(answer(decided = infinite_class)) == 1 = _;
-    nan_class: Dec(class_of(.Double, bits_of(infinity)) == .Nan) = const is_nan(x = infinity);
+    nan_class: Decision(class_of(.Double, bits_of(infinity)) == .Nan) = const is_nan(x = infinity);
     no_nan: nat(answer(decided = nan_class)) == 0 = _;
     // A conversion computes on literals too: 0.1 rounds to the f32 nearest
     // it, which widens with no rounding to an f64 that is not 0.1.

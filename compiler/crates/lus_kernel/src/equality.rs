@@ -1,13 +1,13 @@
-//! `Eq(a, b)` computed from the type of its two sides (`lang.md` 1.5). The
-//! prelude's `Eq` is a former of claims, and once the head of the type of
+//! `Equal(a, b)` computed from the type of its two sides (`lang.md` 1.5). The
+//! prelude's `Equal` is a former of claims, and once the head of the type of
 //! the two sides is known it stands for another claim: the equality of two
 //! functions at every point, of two claims each implying the other, of two
 //! tuples or two values of one constructor field by field, and `Empty` for
-//! two constructors or two formers that differ. Conversion reads an `Eq`
+//! two constructors or two formers that differ. Conversion reads an `Equal`
 //! as it stands first, and as what it stands for where that does not tell;
 //! typing reads it so where a proof is called or projected.
 //!
-//! What is not computed this far stays `Eq` as written: two sides one of
+//! What is not computed this far stays `Equal` as written: two sides one of
 //! which is stuck, a tuple or a constructor one of whose fields has a type
 //! that names an earlier field, two function types, two applications of one
 //! former, and integers, floats, addresses and other declared types but for
@@ -26,14 +26,14 @@ use crate::typing::Context;
 use crate::value::{Closure, Few, Made, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
-/// True when `id` is the prelude's `Eq`.
+/// True when `id` is the prelude's `Equal`.
 pub(crate) fn is_eq<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> bool {
     kernel.signature.builtins().type_con(Known::PreludeEq) == Some(id)
 }
 
 /// What `value`, in weak head normal form in `cx`, stands for when it is an
-/// `Eq` the table of `lang.md` 1.5 computes; `None` for any other value, and
-/// for an `Eq` that is stuck.
+/// `Equal` the table of `lang.md` 1.5 computes; `None` for any other value, and
+/// for an `Equal` that is stuck.
 ///
 /// # Cost
 ///
@@ -52,7 +52,7 @@ pub(crate) fn unfolded<S: Terms>(
     if !is_eq(kernel, *id) {
         return Ok(None);
     }
-    // An `Eq` given fewer than its three arguments is a function that
+    // An `Equal` given fewer than its three arguments is a function that
     // waits for the others, and stands for nothing yet.
     let [of, left, right] = args.as_slice() else {
         return Ok(None);
@@ -325,7 +325,7 @@ fn empty<S: Terms>(kernel: &Kernel<'_, S>) -> Option<Value> {
     former(kernel, Known::PreludeEmpty)
 }
 
-/// `Eq(of, left, right)`.
+/// `Equal(of, left, right)`.
 fn eq(id: TypeConId, of: Value, left: Value, right: Value) -> Value {
     Value::new(ValueKind::TypeCon(
         id,
@@ -333,7 +333,7 @@ fn eq(id: TypeConId, of: Value, left: Value, right: Value) -> Value {
     ))
 }
 
-/// Two functions are equal at every point: `function (x: A) -> Eq(B, a(x),
+/// Two functions are equal at every point: `function (x: A) -> Equal(B, a(x),
 /// b(x))`, over the binders of their type as written there, and erased.
 fn pointwise<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -405,7 +405,7 @@ fn both_ways<S: Terms>(
     ))))
 }
 
-/// The names of the two sides of `Eq`, which name the binders it makes: a
+/// The names of the two sides of `Equal`, which name the binders it makes: a
 /// name is for printing only.
 fn sides<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> (Name, Name) {
     let params = kernel
@@ -456,7 +456,7 @@ fn components<S: Terms>(
 }
 
 /// Two values of the fields of `telescope`, `left` and `right`, equal
-/// field by field: the tuple type of `Eq(T_i, left_i, right_i)`, each named
+/// field by field: the tuple type of `Equal(T_i, left_i, right_i)`, each named
 /// as its field. Where the type of a field names earlier fields, its two
 /// sides have two types: the left one is cast to the right one's type, and
 /// the two are compared at that type. No proof of the cast is built: no
@@ -641,7 +641,7 @@ fn formers<S: Terms>(
 }
 
 /// Two literals of an integer type that differ are not equal; any other two
-/// values of a type the table does not take apart leave `Eq` stuck.
+/// values of a type the table does not take apart leave `Equal` stuck.
 fn literals<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     left: &Value,
@@ -718,13 +718,13 @@ pub(crate) fn former_field<S: Terms>(
     Ok(Some(eq(*id, of.clone(), tuple(mine), tuple(theirs))))
 }
 
-/// `ty` in weak head normal form, and what it stands for when it is an `Eq`
+/// `ty` in weak head normal form, and what it stands for when it is an `Equal`
 /// the table computes: what typing reads where a proof is called or
 /// projected (`lang.md` 1.5).
 ///
 /// # Cost
 ///
-/// One `whnf`, and one [`unfolded`] and one `whnf` for each `Eq` the table
+/// One `whnf`, and one [`unfolded`] and one `whnf` for each `Equal` the table
 /// computes on the way.
 ///
 /// # Called by

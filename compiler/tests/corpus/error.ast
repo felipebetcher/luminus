@@ -351,7 +351,7 @@
         (binder exact
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name value)
@@ -476,7 +476,7 @@
         (binder rounded
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name value)
@@ -581,7 +581,7 @@
         (name f64)))
     (result
       (call
-        (name Dec)
+        (name Decision)
         (arg
           (call
             (name Finite)

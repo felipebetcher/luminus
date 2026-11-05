@@ -1,6 +1,6 @@
 //! Claims and the equality that computes from its type (`lang.md` 1.3,
 //! rule 4, and 1.5): two proofs of one claim are one value, a `match` on a
-//! proof gives no data out of it, `Eq` computes where a function, a tuple or
+//! proof gives no data out of it, `Equal` computes where a function, a tuple or
 //! another form meets it, and a cast along a proof computes where its two
 //! sides are one. Each program is written over `std/` as it is.
 

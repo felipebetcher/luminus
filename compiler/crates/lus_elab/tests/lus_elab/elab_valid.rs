@@ -186,7 +186,7 @@ fn numbers_are_an_empty_array_of_cells_of_no_size() {
     );
 }
 
-/// The hole owes `Eq(length(bytes), size(T))` first (`lang.md` 3.5, "The
+/// The hole owes `Equal(length(bytes), size(T))` first (`lang.md` 3.5, "The
 /// length"), and nothing in scope says how many the numbers are.
 #[test]
 fn numbers_of_no_known_length_are_no_integer() {

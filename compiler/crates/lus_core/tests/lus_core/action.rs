@@ -75,7 +75,7 @@ impl World {
         let left = t.b.written(Written::None, "left", under_t);
         let under_left = t.b.var(1);
         let right = t.b.written(Written::None, "right", under_left);
-        let eq = t.b.declare_type("Eq", &[param, left], &[right]);
+        let eq = t.b.declare_type("Equal", &[param, left], &[right]);
         let same = t.b.var(0);
         t.b.declare_ctor(eq, "Refl", &[], &[same]);
         t.b.signature

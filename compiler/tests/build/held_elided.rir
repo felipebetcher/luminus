@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 variant ptr_test { equal; differ; }
 symbol memcpy(ptr, const ptr, i64) -> ptr
 symbol puts(const ptr) -> int
@@ -28,7 +28,7 @@ b0(v0: i64):
     call main_dchanged(v0, v5)
     v12 = call main_dlast(v1)
     v13 = const 4
-    v14 = compare eq i64 v12, v13 : Dec
+    v14 = compare eq i64 v12, v13 : Decision
     switch v14 { Yes => b1, No => b2 }
 b1():
     v15 = string s0
@@ -41,7 +41,7 @@ b2():
 b3():
     v22 = call main_dfirst(v5)
     v23 = const 9
-    v24 = compare eq i64 v22, v23 : Dec
+    v24 = compare eq i64 v22, v23 : Decision
     switch v24 { Yes => b4, No => b5 }
 b4():
     v25 = string s2
@@ -54,7 +54,7 @@ b5():
 b6():
     v32 = call main_dlast(v5)
     v33 = const 4
-    v34 = compare eq i64 v32, v33 : Dec
+    v34 = compare eq i64 v32, v33 : Decision
     switch v34 { Yes => b7, No => b8 }
 b7():
     v35 = string s4
@@ -88,7 +88,7 @@ b12():
     store v55, v54
     v59 = call main_dfirst(v50)
     v60 = const 7
-    v61 = compare eq i64 v59, v60 : Dec
+    v61 = compare eq i64 v59, v60 : Decision
     switch v61 { Yes => b13, No => b14 }
 b13():
     v62 = string s6
@@ -101,7 +101,7 @@ b14():
 b15():
     v69 = call main_dfirst(v39)
     v70 = const 4
-    v71 = compare eq i64 v69, v70 : Dec
+    v71 = compare eq i64 v69, v70 : Decision
     switch v71 { Yes => b16, No => b17 }
 b16():
     v72 = string s8

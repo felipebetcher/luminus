@@ -1199,7 +1199,7 @@ impl<'a> Printer<'a> {
             Some(id) => builtins.type_con(known) == Some(id),
             None => global.is_some() && builtins.global(known) == global,
         };
-        // `Not(Eq(a, b))` is `a != b`.
+        // `Not(Equal(a, b))` is `a != b`.
         if is(Known::PreludeNot) {
             let [claim] = args else {
                 return None;
@@ -1221,7 +1221,7 @@ impl<'a> Printer<'a> {
             };
             Some([*args.get(at)?, *args.get(at.checked_add(1)?)?])
         };
-        // `Eq(T, a, b)` is of numbers where `T` is one; `==` of two
+        // `Equal(T, a, b)` is of numbers where `T` is one; `==` of two
         // addresses is the equation of their numbers.
         if is(Known::PreludeEq) {
             let operands = two(false)?;

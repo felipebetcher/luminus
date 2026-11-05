@@ -1280,7 +1280,7 @@ fn tuple_of_value_and_equation<'r>(
     let erased = ctx.position() == Position::Erased;
     ctx.set_in_front(expr, Some(InFront::Operator(level, erased)));
     // The branch that takes the tuple apart has the hypothesis
-    // `Eq(v, (value, equation))` after its fields, as every branch has
+    // `Equal(v, (value, equation))` after its fields, as every branch has
     // (`lang.md` 2.6). What it says is in scope by the fields already, so it
     // is no fact a hole lists.
     let hypotheses = match ctx.cx().signature().builtins().type_con(Known::PreludeEq) {
@@ -1661,7 +1661,7 @@ pub fn literal_quotient<'r>(
 
 /// An operator of the machine in an erased position where no statement
 /// stands to bind it in front of (`lang.md` 2.12): the call of its extern,
-/// erased where it is. A comparison is its `Dec`, and any other operator
+/// erased where it is. A comparison is its `Decision`, and any other operator
 /// the first field of its call, whose equation nothing after it reads.
 /// In a position that runs it is LUS2016: a binding there would run.
 ///

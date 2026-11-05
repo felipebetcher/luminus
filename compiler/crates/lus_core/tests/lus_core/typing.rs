@@ -364,14 +364,14 @@ fn the_indices_of_a_constructor_may_repeat_a_parameter() {
     // The index stands under the parameters: `A` is index 1.
     let a_ty_again = p.b.var(1);
     let b_index = p.b.written(Written::None, "b", a_ty_again);
-    let eq = p.b.declare_type("Eq", &[a_param, a_value], &[b_index]);
+    let eq = p.b.declare_type("Equal", &[a_param, a_value], &[b_index]);
     let a_in_result = p.b.var(0);
     let refl = p.b.declare_ctor(eq, "refl", &[], &[a_in_result]);
     let term = p.b.ctor(refl);
     let mut run = Run::of(p, &region);
     assert_eq!(
         run.type_text(term),
-        "function (A: ghost Type, a: ghost A) -> Eq(A, a, a)"
+        "function (A: ghost Type, a: ghost A) -> Equal(A, a, a)"
     );
 }
 
@@ -1029,7 +1029,7 @@ fn vect_of_sum(w: &mut WithEq, vect: &Vect, t: TermId) -> TermId {
     w.p.b.app(head, &[t, sum])
 }
 
-/// `Eq(Nat, add(1, 2), right)`, `right` made where the equation stands.
+/// `Equal(Nat, add(1, 2), right)`, `right` made where the equation stands.
 fn sum_is(w: &mut WithEq, right: impl FnOnce(&mut WithEq) -> TermId) -> TermId {
     let nat_ty = w.p.nat_ty;
     let sum = one_and_two(w);
@@ -1046,7 +1046,7 @@ fn succ_k(w: &mut WithEq) -> TermId {
 #[test]
 fn a_copy_where_an_open_equation_now_holds_keeps_its_written_hypothesis() {
     let v = Some(Lvl(1));
-    // The body's hypothesis `Eq(Nat, add(1, 2), succ(k))`: under the values
+    // The body's hypothesis `Equal(Nat, add(1, 2), succ(k))`: under the values
     // the unification now solves it, `k` is `2`, and its two sides convert
     // (`lang.md` 2.6, 2.15). The scrutinee is the constructor in the branch.
     assert_eq!(
@@ -1057,7 +1057,7 @@ fn a_copy_where_an_open_equation_now_holds_keeps_its_written_hypothesis() {
         Ok(v)
     );
     // What a body checked with the values owes is taken as before:
-    // `Eq(Vect(T, add(1, 2)), v, vcons(T, k, head, tail))`, under `above`
+    // `Equal(Vect(T, add(1, 2)), v, vcons(T, k, head, tail))`, under `above`
     // more binders.
     let owed = |w: &mut WithEq, vect: &Vect, above: u32| {
         let t = w.p.b.var(above + 4);
@@ -1096,7 +1096,7 @@ fn a_copy_where_an_open_equation_now_holds_keeps_its_written_hypothesis() {
         }),
         Err(CoreError::Malformed)
     );
-    // Two sides that convert but are no values of the type the `Eq` names.
+    // Two sides that convert but are no values of the type the `Equal` names.
     assert_eq!(
         copy_of_vect(1, |w, _| {
             let word_ty = w.p.b.type_con(w.word);
@@ -1211,7 +1211,7 @@ struct Paired {
     pair_ty: TermId,
 }
 
-/// `Eq(Nat, add(c, d), right)` under `[c, d, x, m, k]` and `above` more
+/// `Equal(Nat, add(c, d), right)` under `[c, d, x, m, k]` and `above` more
 /// binders, `right` made there.
 fn sum_of_c_and_d_is(
     w: &mut WithEq,
@@ -1226,7 +1226,7 @@ fn sum_of_c_and_d_is(
     w.eq_of(nat_ty, sum, right)
 }
 
-/// `Eq(Pair, pair(first, add(c, d)), pair(succ(m), right))` under
+/// `Equal(Pair, pair(first, add(c, d)), pair(succ(m), right))` under
 /// `[c, d, x, m, k]`, `first` and `right` made there.
 fn pair_is(
     w: &mut WithEq,
@@ -1333,7 +1333,7 @@ fn a_branch_that_index_unification_cannot_settle_is_malformed() {
 #[test]
 fn a_branch_of_a_program_with_no_eq_owes_no_hypothesis() {
     let region = Region::new();
-    // The same `match` where the program has no `Eq`: no hypothesis can be
+    // The same `match` where the program has no `Equal`: no hypothesis can be
     // stated, so the branch owes none and opens with its equation left open.
     let (mut run, term) = stuck_on_vect(&region, false);
     let entered = run.enter(term, 0, &[]);
@@ -1344,7 +1344,7 @@ fn a_branch_of_a_program_with_no_eq_owes_no_hypothesis() {
 
 /// `match v { vnil => 0; }` with no hypothesis on the branch, under
 /// `[T, a, b, v]` with `v: Vect(T, add(a, b))`, in a prelude with or without
-/// `Eq`.
+/// `Equal`.
 fn stuck_on_vect(region: &Region, eq: bool) -> (Run<'_>, TermId) {
     let mut p = if eq { with_eq().p } else { Prelude::new(true) };
     let vect = declare_vect(&mut p);
@@ -1413,7 +1413,7 @@ fn a_branch_that_index_unification_cannot_settle_opens_with_its_hypothesis() {
         panic!("the branch lost its hypothesis");
     };
     let h_use = run.at(h);
-    assert_eq!(run.type_text(h_use), "Eq(Nat, add(a, b), 0)");
+    assert_eq!(run.type_text(h_use), "Equal(Nat, add(a, b), 0)");
     run.leave(entered);
 }
 
@@ -1457,7 +1457,7 @@ fn two_indices_open(make: impl FnOnce(&mut WithEq) -> Vec<Binder>) -> Result<(),
     Ok(())
 }
 
-/// `Eq(Nat, add(a, b), succ(k))` under `[a, b, c, x, k]` and `above` more
+/// `Equal(Nat, add(a, b), succ(k))` under `[a, b, c, x, k]` and `above` more
 /// binders.
 fn sum_is_succ_k(w: &mut WithEq, above: u32) -> TermId {
     let nat_ty = w.p.nat_ty;
@@ -1469,7 +1469,7 @@ fn sum_is_succ_k(w: &mut WithEq, above: u32) -> TermId {
     w.eq_of(nat_ty, sum, succ_k)
 }
 
-/// `Eq(Nat, c, zero)` under `[a, b, c, x, k]` and `above` more binders.
+/// `Equal(Nat, c, zero)` under `[a, b, c, x, k]` and `above` more binders.
 fn c_is_zero(w: &mut WithEq, above: u32) -> TermId {
     let nat_ty = w.p.nat_ty;
     let c = w.p.b.var(above + 2);
@@ -1584,7 +1584,7 @@ fn dependent_indices_open(make: impl FnOnce(&mut WithEq) -> Vec<Binder>) -> Resu
 #[test]
 fn a_later_equation_of_two_types_is_dropped_with_every_one_after_it() {
     // `t = tag(m)` equates a `Tag(add(a, b))` with a `Tag(succ(m))`, so the
-    // branch owes `Eq(Nat, add(a, b), succ(m))` alone (`lang.md` 2.6).
+    // branch owes `Equal(Nat, add(a, b), succ(m))` alone (`lang.md` 2.6).
     let first = |w: &mut WithEq| {
         let nat_ty = w.p.nat_ty;
         let a = w.p.b.var(4);
@@ -1650,7 +1650,7 @@ fn tuple_opens(make: impl FnOnce(&mut WithEq, TermId) -> Vec<Binder>) -> Result<
 
 #[test]
 fn a_tuple_branch_owes_the_eq_of_its_tuple() {
-    // `Eq((len: Nat, data: Vect(Nat, len)), v, (len, data))`.
+    // `Equal((len: Nat, data: Vect(Nat, len)), v, (len, data))`.
     let right = |w: &mut WithEq, tuple_ty: TermId| {
         let v = w.p.b.var(2);
         let len = w.p.b.var(1);
@@ -1667,7 +1667,7 @@ fn a_tuple_branch_owes_the_eq_of_its_tuple() {
     );
     // None at all.
     assert_eq!(tuple_opens(|_, _| Vec::new()), Err(CoreError::Malformed));
-    // An `Eq` of one of its fields.
+    // An `Equal` of one of its fields.
     assert_eq!(
         tuple_opens(|w, _| {
             let nat_ty = w.p.nat_ty;
@@ -1803,10 +1803,10 @@ fn a_binding_taken_apart_is_its_constructor_in_the_whole_branch() {
 }
 
 /// A hypothesis is checked before the branch refines the scrutinee, so one
-/// that names a binding names the value it had: `Eq(b, succ(k))` and
-/// `Eq(y, succ(k))`, with `y = b`, are both owed as `Eq(f(x), succ(k))`. In
+/// that names a binding names the value it had: `Equal(b, succ(k))` and
+/// `Equal(y, succ(k))`, with `y = b`, are both owed as `Equal(f(x), succ(k))`. In
 /// the body each is read as every type there is: through the refinement,
-/// `Eq(succ(k), succ(k))`, while one written on the value `f(x)` keeps it
+/// `Equal(succ(k), succ(k))`, while one written on the value `f(x)` keeps it
 /// (`lang.md` 2.6).
 #[test]
 fn a_hypothesis_is_checked_before_the_refinement_and_read_through_it() {
@@ -1814,9 +1814,9 @@ fn a_hypothesis_is_checked_before_the_refinement_and_read_through_it() {
     // Under [f, x, b, y, k]: `f` is index 4, `x` index 3, `b` index 2 and
     // `y` index 1.
     for (index, read) in [
-        (None, "Eq(Nat, f(x), succ(k))"),
-        (Some(2), "Eq(Nat, succ(k), succ(k))"),
-        (Some(1), "Eq(Nat, succ(k), succ(k))"),
+        (None, "Equal(Nat, f(x), succ(k))"),
+        (Some(2), "Equal(Nat, succ(k), succ(k))"),
+        (Some(1), "Equal(Nat, succ(k), succ(k))"),
     ] {
         let (mut run, term, b, y) = on_a_binding(&region, |w| match index {
             Some(index) => w.p.b.var(index),
@@ -1993,7 +1993,7 @@ fn going_into_a_branch_stops_at_the_depth_limit() {
 
 // ---- the hypotheses of a branch ----------------------------------------------
 
-/// The prelude with `Eq` as the builtin, and a `free type Word` with one
+/// The prelude with `Equal` as the builtin, and a `free type Word` with one
 /// constructor of no field: a value that runs and may be used any number of
 /// times.
 struct WithEq {
@@ -2012,7 +2012,7 @@ fn with_eq() -> WithEq {
     let left = p.b.erased("left", t_var);
     let t_again = p.b.var(1);
     let right = p.b.erased("right", t_again);
-    let eq = p.b.declare_type("Eq", &[t_param, left], &[right]);
+    let eq = p.b.declare_type("Equal", &[t_param, left], &[right]);
     let left_in_result = p.b.var(0);
     let refl = p.b.declare_ctor(eq, "refl", &[], &[left_in_result]);
     p.b.signature
@@ -2024,13 +2024,13 @@ fn with_eq() -> WithEq {
 }
 
 impl WithEq {
-    /// `Eq(T, left, right)`.
+    /// `Equal(T, left, right)`.
     fn eq_of(&mut self, of: TermId, left: TermId, right: TermId) -> TermId {
         let head = self.p.b.type_con(self.eq);
         self.p.b.app(head, &[of, left, right])
     }
 
-    /// `Eq(Nat, n, succ(m))` under `[n, m]` and `depth` more binders.
+    /// `Equal(Nat, n, succ(m))` under `[n, m]` and `depth` more binders.
     fn n_is_succ_m(&mut self, depth: u32) -> TermId {
         let nat_ty = self.p.nat_ty;
         let n = self.p.b.var(depth.saturating_add(1));
@@ -2066,11 +2066,11 @@ fn a_hypothesis_is_bound_after_the_fields_at_its_eq() {
     let region = Region::new();
     let mut w = with_eq();
     let nat_ty = w.p.nat_ty;
-    // `h: Eq(Nat, n, succ(m))` under [n, m]: the one hypothesis the branch
+    // `h: Equal(Nat, n, succ(m))` under [n, m]: the one hypothesis the branch
     // of `succ` owes (`lang.md` 2.6).
     let h_ty = w.n_is_succ_m(0);
     let h = w.p.b.erased("h", h_ty);
-    // The body is `h` itself, where the motive asks for its `Eq`.
+    // The body is `h` itself, where the motive asks for its `Equal`.
     let body = w.p.b.var(0);
     let zero_body = w.p.b.nat_lit(0);
     let motive = w.n_is_succ_m(0);
@@ -2089,11 +2089,11 @@ fn a_hypothesis_is_bound_after_the_fields_at_its_eq() {
     // It is a variable: it has no definition, and nothing runs it.
     assert!(run.locals.definition(h).is_none());
     let h_use = run.at(h);
-    assert_eq!(run.type_text(h_use), "Eq(Nat, n, succ(m))");
+    assert_eq!(run.type_text(h_use), "Equal(Nat, n, succ(m))");
     // The body is typed under it.
     assert_eq!(
         run.type_text_under_defs(body_of(&run, term, 1)),
-        "Eq(Nat, succ(m), succ(m))"
+        "Equal(Nat, succ(m), succ(m))"
     );
     run.leave(entered);
     assert_eq!(run.locals.len(), 1);
@@ -2126,7 +2126,7 @@ fn succ_branch_opens(make: impl FnOnce(&mut WithEq) -> Vec<Binder>) -> Result<()
 
 #[test]
 fn a_solved_branch_owes_exactly_the_eq_of_its_constructor() {
-    // `Eq(Nat, n, succ(m))` is what the branch owes.
+    // `Equal(Nat, n, succ(m))` is what the branch owes.
     assert_eq!(
         succ_branch_opens(|w| {
             let ty = w.n_is_succ_m(0);
@@ -2134,7 +2134,7 @@ fn a_solved_branch_owes_exactly_the_eq_of_its_constructor() {
         }),
         Ok(())
     );
-    // None at all, when the program has an `Eq`.
+    // None at all, when the program has an `Equal`.
     assert_eq!(succ_branch_opens(|_| Vec::new()), Err(CoreError::Malformed));
     // The same one twice.
     assert_eq!(
@@ -2146,8 +2146,8 @@ fn a_solved_branch_owes_exactly_the_eq_of_its_constructor() {
         Err(CoreError::Malformed)
     );
     // The constructor on its left side: the hypothesis is read before the
-    // branch refines `n`, so it owes `Eq(n, succ(m))`, and
-    // `Eq(succ(m), succ(m))` says nothing of `n` (`lang.md` 2.6).
+    // branch refines `n`, so it owes `Equal(n, succ(m))`, and
+    // `Equal(succ(m), succ(m))` says nothing of `n` (`lang.md` 2.6).
     assert_eq!(
         succ_branch_opens(|w| {
             let nat_ty = w.p.nat_ty;
@@ -2188,7 +2188,7 @@ fn a_hypothesis_whose_type_is_not_a_type_or_not_an_eq_is_refused() {
     for which in 0..2 {
         let mut w = with_eq();
         let nat_ty = w.p.nat_ty;
-        // `h: m`, a number, or `h: Nat`, a type that is no `Eq`.
+        // `h: m`, a number, or `h: Nat`, a type that is no `Equal`.
         let ty = match which {
             0 => w.p.b.var(0),
             _ => w.p.b.type_con(w.p.nat),
@@ -2228,7 +2228,7 @@ fn a_constructor_that_reaches_a_branch_gives_each_hypothesis_refl() {
         term,
     ));
     // `refl(Nat, 3)`: the constructor applied to the two parameters of the
-    // `Eq`, its type and its left side.
+    // `Equal`, its type and its left side.
     let Value::Ctor(ctor, args) = taken else {
         panic!("the branch did not give its proof");
     };
@@ -2286,7 +2286,7 @@ fn a_body_that_ignores_its_hypothesis_owes_nothing_for_it() {
 
 #[test]
 fn a_hypothesis_is_used_in_an_erased_position_and_not_at_runtime() {
-    // `pick(h, w)` with `pick: function (ghost e: Eq(Nat, zero, zero), w: Word)
+    // `pick(h, w)` with `pick: function (ghost e: Equal(Nat, zero, zero), w: Word)
     // -> Word`: the hypothesis stands where the parameter is erased.
     let codes = usage_of(|w| {
         let nat_ty = w.p.nat_ty;
@@ -2798,7 +2798,7 @@ fn a_term_nested_past_the_limit_is_too_deep_and_not_a_crash() {
 
 // ---- arrays, lists of contents and layouts ---------------------------------
 
-/// The memory fixture with `Eq(T, left, right)` and its `refl`, and `Unit`.
+/// The memory fixture with `Equal(T, left, right)` and its `refl`, and `Unit`.
 struct Cells {
     m: Memory,
 }
@@ -2811,7 +2811,7 @@ fn cells() -> Cells {
     let left = m.b.erased("left", t_var);
     let t_again = m.b.var(1);
     let right = m.b.erased("right", t_again);
-    let eq = m.b.declare_type("Eq", &[t_param, left], &[right]);
+    let eq = m.b.declare_type("Equal", &[t_param, left], &[right]);
     let left_in_result = m.b.var(0);
     let _ = m.b.declare_ctor(eq, "refl", &[], &[left_in_result]);
     m.b.signature

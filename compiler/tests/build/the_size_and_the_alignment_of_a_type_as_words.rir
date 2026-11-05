@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 layout Pair = struct { i64, i8 }
 symbol puts(const ptr) -> int
 string s0 = "a Pair is 16 bytes"
@@ -14,7 +14,7 @@ b0():
     v1 = const 8
     v2 = const 3
     v3 = const 16
-    v4 = compare eq i64 v0, v3 : Dec
+    v4 = compare eq i64 v0, v3 : Decision
     switch v4 { Yes => b1, No => b2 }
 b1():
     v5 = string s0
@@ -26,7 +26,7 @@ b2():
     jump b3()
 b3():
     v9 = const 8
-    v10 = compare eq i64 v1, v9 : Dec
+    v10 = compare eq i64 v1, v9 : Decision
     switch v10 { Yes => b4, No => b5 }
 b4():
     v11 = string s2
@@ -38,7 +38,7 @@ b5():
     jump b6()
 b6():
     v15 = const 3
-    v16 = compare eq i64 v2, v15 : Dec
+    v16 = compare eq i64 v2, v15 : Decision
     switch v16 { Yes => b7, No => b8 }
 b7():
     v17 = string s4

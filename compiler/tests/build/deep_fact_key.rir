@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol puts(const ptr) -> int
 string s0 = "one"
 string s1 = "other"
@@ -14,7 +14,7 @@ function main_dtest(v0: i64) -> () total {
 b0(v0: i64):
     v1 = call main_df(v0)
     v2 = const 1
-    v3 = compare eq i64 v1, v2 : Dec
+    v3 = compare eq i64 v1, v2 : Decision
     switch v3 { Yes => b1, No => b2 }
 b1():
     v4 = string s0
@@ -33,7 +33,7 @@ b0(v0: i64):
     v1 = const 26
     v2 = int lshr i64 v0, v1
     v3 = const 6268809593410401455
-    v4 = compare ult i64 v2, v3 : Dec
+    v4 = compare ult i64 v2, v3 : Decision
     switch v4 { Yes => b1, No => b2 }
 b1():
     return v2

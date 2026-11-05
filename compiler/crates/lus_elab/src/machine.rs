@@ -1699,7 +1699,7 @@ impl<'a> Gen<'a> {
         let same = self.sym(&format!("same#{at}"));
         let request_type = self.request_type();
         let want_binder = self.binder("want", request_type);
-        let eq = self.name("Eq");
+        let eq = self.name("Equal");
         let want_name = self.name("want");
         let hole = self.expr(Expr::Hole);
         let args = [self.arg(None, want_name), self.arg(None, hole)];
@@ -2731,7 +2731,7 @@ struct Field {
 }
 
 /// The definition of a kept local bound to a value, kept erased beside it:
-/// `field: ghost Eq(of, value)` (`lang.md` 2.5).
+/// `field: ghost Equal(of, value)` (`lang.md` 2.5).
 #[derive(Clone, Copy)]
 struct Equation {
     /// The level of the local.
@@ -5542,12 +5542,12 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             }
         }
         for eq in &stop.eqs {
-            let head = self.tree.name("Eq");
+            let head = self.tree.name("Equal");
             let of = self.tree.name_of(eq.of);
             let value = self.core_of(eq.value, eq.level, reach.clone());
             let list = [self.tree.arg(None, of), self.tree.arg(None, value)];
             let ty = self.tree.call(head, &list);
-            // `Eq` is of class `ghost`, its one constructor holding nothing:
+            // `Equal` is of class `ghost`, its one constructor holding nothing:
             // a field holds it erased with no mark (`lang.md` 1.2).
             fields.push(self.tree.binder_of(eq.field, ty));
         }
@@ -5569,7 +5569,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                         by.insert(*named, how.clone());
                     }
                 }
-                let head = self.tree.name("Eq");
+                let head = self.tree.name("Equal");
                 let of = self.tree.name(&format!("fa#{at}"));
                 let value = self.core_of(args.term, args.level, Rc::new(by));
                 let list = [self.tree.arg(None, of), self.tree.arg(None, value)];
@@ -5637,7 +5637,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             .collect();
         let ctor = self.tree.ctor("Kinded");
         let right = self.tree.call(ctor, &list);
-        let head = self.tree.name("Eq");
+        let head = self.tree.name("Equal");
         let list = [self.tree.arg(None, right), self.tree.arg(None, left)];
         let ty = self.tree.call(head, &list);
         fields.push(self.tree.binder(&format!("fq#{at}"), ty));
@@ -8050,7 +8050,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     }
 
     /// Whether a type is a fact the checker decides where a stop leaves it
-    /// out (`lang.md` 3.1): `Eq` over `Nat` or `Int`, `Le`, or a proposition
+    /// out (`lang.md` 3.1): `Equal` over `Nat` or `Int`, `Le`, or a proposition
     /// a function gives, `Lt`, `Not`, or one of `machine.lus` on integers,
     /// which are those over numbers. Another proof, a fuel or the equation
     /// a branch leaves of a value that is no number, is no such fact.
@@ -8062,7 +8062,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             return false;
         };
         let builtins = cx.signature().builtins();
-        // `Eq` written in a signature is the global the prelude defines it
+        // `Equal` written in a signature is the global the prelude defines it
         // by, a function to the type: the same equation.
         let is_eq = |head: TermId| match store.term(head) {
             Some(Term::TypeCon(id)) => builtins.type_con(Known::PreludeEq) == Some(id),
@@ -8118,7 +8118,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             .iter()
             .rev()
             .find(|(_, local)| local.sym == Some(same));
-        // The checker wrote its type, `Eq(want, _)`: the hole is the request.
+        // The checker wrote its type, `Equal(want, _)`: the hole is the request.
         let Some((level, local)) = found else {
             return (want, depth);
         };
@@ -8959,7 +8959,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 .is_ok_and(|levels| levels.iter().any(|level| *level < keys))
     }
 
-    /// `f#i: Eq(value, args#.p)` for each parameter the state keeps, each
+    /// `f#i: Equal(value, args#.p)` for each parameter the state keeps, each
     /// the field `values` names, equal to its argument; a token is left
     /// out (see [`Lowering::param_equated`]). A type of the frame names a
     /// parameter as its argument (`lang.md` 4.11), so both sides of each
@@ -8981,7 +8981,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             };
             let left = self.tree.name_of(*value);
             let right = self.arg_of(param);
-            let head = self.tree.name("Eq");
+            let head = self.tree.name("Equal");
             let list = [self.tree.arg(None, left), self.tree.arg(None, right)];
             let ty = self.tree.call(head, &list);
             eqs.push(self.tree.binder(&format!("f#{}", EQS + index), ty));
@@ -9027,7 +9027,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             .collect()
     }
 
-    /// `Eq((p = value, ...), (p = args#.p, ...), T = (p: P, ...))`: the
+    /// `Equal((p = value, ...), (p = args#.p, ...), T = (p: P, ...))`: the
     /// parameters the state keeps, each the field `values` names, equal to
     /// the arguments; a token is left out (see [`Lowering::param_equated`]).
     /// A parameter the state does not keep is not read, and its type may
@@ -9086,7 +9086,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         let left = self.tree.tuple(&left);
         let right = self.tree.tuple(&right);
         let ty = self.tree.tuple_type(&fields);
-        let eq = self.tree.name("Eq");
+        let eq = self.tree.name("Equal");
         let list = [
             self.tree.arg(None, left),
             self.tree.arg(None, right),
@@ -9486,7 +9486,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             self.tree.call(head, &[arg])
         };
         let fresh_ty = {
-            let eq = self.tree.name("Eq");
+            let eq = self.tree.name("Equal");
             let frame = self.tree.name(FRAME_AT);
             let asked = self.asks_at(names, frame, "state");
             let none = self.tree.ctor("None");
@@ -10796,7 +10796,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             self.tree.call(kids, &list)
         };
         binders.push(self.tree.binder("kids", kids));
-        // `ka#k: Eq(F.Awaiting(a#k, at#.c#j.frame.ref, s#k), .Some(value = w#k))`:
+        // `ka#k: Equal(F.Awaiting(a#k, at#.c#j.frame.ref, s#k), .Some(value = w#k))`:
         // what the child waits on in its slot is what the state keeps.
         let asks = {
             let asks = self.child_asks(machine, reach, at);
@@ -10804,7 +10804,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             let some = self.tree.ctor("Some");
             let arg = self.tree.arg(Some("value"), asked);
             let some = self.tree.call(some, &[arg]);
-            let eq = self.tree.name("Eq");
+            let eq = self.tree.name("Equal");
             let list = [self.tree.arg(None, asks), self.tree.arg(None, some)];
             self.tree.call(eq, &list)
         };

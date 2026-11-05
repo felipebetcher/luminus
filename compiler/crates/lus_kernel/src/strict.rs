@@ -1917,7 +1917,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                 .iter()
                 .find(|branch| branch.ctor.is_none())
                 .map(|branch| (branch, fields.to_vec())),
-            // A proof of a type of one constructor with no field, `Eq`, is
+            // A proof of a type of one constructor with no field, `Equal`, is
             // taken apart with nothing to read: its branch is the only one
             // (`lang.md` 2.6), and the proof, erased, is never run.
             _ => match self.only_ctor(data.type_con) {

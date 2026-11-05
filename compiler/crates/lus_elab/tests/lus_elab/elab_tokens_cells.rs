@@ -26,7 +26,7 @@ pub Empty = type { };
 pub Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
 };
-pub Eq = type (T: Type, left: T, right: T) {
+pub Equal = type (T: Type, left: T, right: T) {
     pub Refl: Self(left, left),
 };
 pub sym = function (T: Type, a: T, b: T, eq: a == b) -> b == a {
@@ -414,14 +414,14 @@ fn a_string_literal_comes_with_its_frozen() {
     );
 }
 
-/// An access is found at an address that an `Eq` in scope proves the one
+/// An access is found at an address that an `Equal` in scope proves the one
 /// asked (`lang.md` 4.6): the token is cast along the proof, and cast back
 /// where the result asks it at its own address.
 #[test]
 fn an_access_is_found_at_an_address_proved_the_same() {
     let out = accepted(
         "an_access_is_found_at_an_address_proved_the_same",
-        "pub through = function (p: Ref(u64), q: Ref(u64), x: ghost u64, same: Eq(q, p), access: Access(p, x))\n\
+        "pub through = function (p: Ref(u64), q: Ref(u64), x: ghost u64, same: Equal(q, p), access: Access(p, x))\n\
          \x20   -> (got: u64, access: Access(p, x)) {\n\
          \x20   value = q.deref;\n\
          \x20   (got = value)\n\

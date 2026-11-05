@@ -55,7 +55,7 @@ once = function (a: f64, b: f64, c: f64, finite_a: Finite(.Double, bits_of(a)), 
 };
 
 // Whether a float is finite, from the tests of its class.
-finite = function (x: f64) -> Dec(Finite(.Double, bits_of(x))) {
+finite = function (x: f64) -> Decision(Finite(.Double, bits_of(x))) {
     match is_nan(x) {
         .Yes(proof = nan) { .No(refutation = function (own) { class_finite(.Double, bits_of(x), own).nan(nan) }) }
         .No(refutation = nan) {

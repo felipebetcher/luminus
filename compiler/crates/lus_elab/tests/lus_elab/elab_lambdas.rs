@@ -11,7 +11,7 @@ use lus_elab::{passes, top};
 /// The prelude, with `Objective` as the library declares it.
 const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      pub Unit = ghost type { pub Unit };\n\
-     pub Eq = type (T: Type, left: T, right: T) {\n\
+     pub Equal = type (T: Type, left: T, right: T) {\n\
      \x20   pub Refl: Self(left, left),\n\
      };\n\
      pub extern Objective: function (P: Type) -> ghost Type;\n";
@@ -51,7 +51,7 @@ const ATOMIC: &str = "pub extern View: ghost Type;\n\
      pub Open = ghost type (S: ghost Type) { pub Open(empty: S, plain: Objective(S)) };\n";
 
 /// The names of the library a test writes bare.
-const NAMES: &str = "(Nat, Eq, Objective) = std.prelude;\n\
+const NAMES: &str = "(Nat, Equal, Objective) = std.prelude;\n\
      (u64, add) = std.machine;\n\
      (View, Token, Fact, In, ViewLe, At, at_elim, at_step) = std.atomic;\n\
      (Inside, family, apply, run, lemma, Sealed, Open) = std.atomic;\n";

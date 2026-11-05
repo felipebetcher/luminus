@@ -241,9 +241,9 @@ fn every_class_of_a_sort_prints_in_front_of_type() {
     );
 }
 
-/// `match n { zero => 0, succ(m) with (h: Eq(Nat, n, succ(m))) => m }` under
+/// `match n { zero => 0, succ(m) with (h: Equal(Nat, n, succ(m))) => m }` under
 /// `n`, where the second branch has the hypothesis it owes (`lang.md` 2.6).
-/// `Eq` is declared here and made the builtin.
+/// `Equal` is declared here and made the builtin.
 fn with_hypothesis(p: &mut Prelude) -> TermId {
     // Eq = type Eq(T: Type, left: T, right: T) { refl: Eq(T, left, left); };
     let sort = p.b.sort();
@@ -252,7 +252,7 @@ fn with_hypothesis(p: &mut Prelude) -> TermId {
     let left = p.b.erased("left", t_var);
     let t_again = p.b.var(1);
     let right = p.b.erased("right", t_again);
-    let eq = p.b.declare_type("Eq", &[t_param, left], &[right]);
+    let eq = p.b.declare_type("Equal", &[t_param, left], &[right]);
     let left_in_result = p.b.var(0);
     p.b.declare_ctor(eq, "refl", &[], &[left_in_result]);
     p.b.signature
@@ -295,7 +295,7 @@ fn a_branch_prints_its_hypotheses_after_its_pattern() {
     );
     assert_eq!(
         text,
-        "match n { zero => 0, succ(pred) with (h: ghost Eq(Nat, n, succ(pred))) => pred, }"
+        "match n { zero => 0, succ(pred) with (h: ghost Equal(Nat, n, succ(pred))) => pred, }"
     );
 }
 

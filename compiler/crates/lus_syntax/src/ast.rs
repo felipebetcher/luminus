@@ -192,7 +192,7 @@ pub enum BinOp {
 }
 
 impl BinOp {
-    /// Whether it is one of the six comparisons, which give a `Dec` in code
+    /// Whether it is one of the six comparisons, which give a `Decision` in code
     /// and are a claim where a type is expected.
     pub fn compares(self) -> bool {
         matches!(
@@ -444,7 +444,7 @@ pub const MACHINE_NAMES: &[&str] = &[
     "None",
     "Some",
     "Unit",
-    "Eq",
+    "Equal",
     "Type",
     "Refl",
     "Start",

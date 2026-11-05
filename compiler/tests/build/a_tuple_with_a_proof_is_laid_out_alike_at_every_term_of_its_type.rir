@@ -1,5 +1,5 @@
 variant Option_i64 { None; Some(i64); }
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 variant Option_i64_tag { None; Some; }
 symbol exit(int)
 
@@ -11,14 +11,14 @@ b0():
     store v2, v1
     v3 = call main_dfilled(v2)
     v4 = const 7
-    v5 = compare eq i64 v3, v4 : Dec
+    v5 = compare eq i64 v3, v4 : Decision
     switch v5 { Yes => b1, No => b2 }
 b1():
     v6 = make Option_i64.None()
     store v2, v6
     v7 = call main_dfilled(v2)
     v8 = const 0
-    v9 = compare eq i64 v7, v8 : Dec
+    v9 = compare eq i64 v7, v8 : Decision
     switch v9 { Yes => b3, No => b4 }
 b2():
     v12 = const 1

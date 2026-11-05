@@ -1266,14 +1266,14 @@ fn mentions<'r>(cx: &Cx<'r>, term: TermId, ix: u32, rec: u32) -> Result<bool, Co
 
 /// The proof term behind each reason the caller gave the closure.
 ///
-/// `hypotheses[i]` is the term of `Reason::Hypothesis(i)`: an `Eq` hypothesis
-/// in scope, whose type is `Eq(T, a, b)` with `a` and `b` in the order the
+/// `hypotheses[i]` is the term of `Reason::Hypothesis(i)`: an `Equal` hypothesis
+/// in scope, whose type is `Equal(T, a, b)` with `a` and `b` in the order the
 /// caller wrote them in its `merge`. `arithmetic[i]` is the same for
-/// `Reason::Arithmetic(i)`, a decided term of `Eq(Nat, a, b)`
+/// `Reason::Arithmetic(i)`, a decided term of `Equal(Nat, a, b)`
 /// (`lang.md` 3.1).
 #[derive(Clone, Default, Debug)]
 pub struct Reasons {
-    /// The `Eq` hypothesis behind each `Reason::Hypothesis`.
+    /// The `Equal` hypothesis behind each `Reason::Hypothesis`.
     pub hypotheses: Vec<TermId>,
     /// The decided term behind each `Reason::Arithmetic`.
     pub arithmetic: Vec<TermId>,
@@ -1384,8 +1384,8 @@ struct Proofs<'a, 'r> {
     sym: GlobalId,
     trans: GlobalId,
     cong: GlobalId,
-    /// The constructor of `Eq` and how many arguments it takes, when the
-    /// checker knows `Eq`.
+    /// The constructor of `Equal` and how many arguments it takes, when the
+    /// checker knows `Equal`.
     refl: Option<(CtorId, u32)>,
 }
 
@@ -1445,8 +1445,8 @@ impl<'r> Proofs<'_, 'r> {
     }
 }
 
-/// The constructor of `Eq` and how many arguments it takes, when the checker
-/// knows `Eq` and that constructor has no field.
+/// The constructor of `Equal` and how many arguments it takes, when the checker
+/// knows `Equal` and that constructor has no field.
 pub(crate) fn refl_of<'r>(cx: &Cx<'r>, eq: Option<TypeConId>) -> Option<(CtorId, u32)> {
     let decl = cx.signature().type_con(eq?)?;
     let params = cx.store().telescope_len(decl.params);
@@ -1459,7 +1459,7 @@ pub(crate) fn refl_of<'r>(cx: &Cx<'r>, eq: Option<TypeConId>) -> Option<(CtorId,
 }
 
 /// `refl` at a term, which proves it equal to itself, from what
-/// [`refl_of`] found. `Eq(T, left, right)` keeps the type and the left side
+/// [`refl_of`] found. `Equal(T, left, right)` keeps the type and the left side
 /// as parameters, and `refl` has no field: every argument but the first is
 /// that side.
 pub(crate) fn refl_at<'r>(
@@ -2631,7 +2631,7 @@ fn at_declared<'r>(
 }
 
 /// Whether the proof `made` is an equation at the type `ty`: its type is
-/// `Eq(X, a, b)` with `X` convertible with `ty`.
+/// `Equal(X, a, b)` with `X` convertible with `ty`.
 ///
 /// # Cost
 ///

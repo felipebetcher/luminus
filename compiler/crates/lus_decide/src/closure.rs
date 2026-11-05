@@ -1,6 +1,6 @@
 //! Congruence closure with a proof forest (`lang.md` 3.2).
 //!
-//! A hole of type `Eq(T, a, b)` is decided by the `Eq` hypotheses in scope, up
+//! A hole of type `Equal(T, a, b)` is decided by the `Equal` hypotheses in scope, up
 //! to symmetry, transitivity and congruence. This module is that decision, over
 //! a table of its own. The caller brings both sides and every hypothesis to
 //! normal form, numbers the atoms, curries each application into one-argument
@@ -70,7 +70,7 @@ pub enum Shape {
 /// arithmetic answers and reads the number back out of a [`Step`].
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Reason {
-    /// An `Eq` hypothesis in scope (`lang.md` 3.1), or a term the caller made
+    /// An `Equal` hypothesis in scope (`lang.md` 3.1), or a term the caller made
     /// of them, such as `refl` of a call that computes to the other side.
     Hypothesis(u32),
     /// Two `Nat` terms that decided arithmetic proved equal (`lang.md` 3.2).

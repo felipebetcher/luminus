@@ -1,5 +1,5 @@
 // A `match` on a call: no refinement reaches `add(n, 1)`, so the
-// `Eq(add(n, 1), .C(fields))` of each branch is read (lang.md 3.1,
+// `Equal(add(n, 1), .C(fields))` of each branch is read (lang.md 3.1,
 // "Hypotheses"). It refutes the branch `.Zero`, and it alone proves that the
 // field of `.Succ` is `n`.
 

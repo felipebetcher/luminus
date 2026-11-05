@@ -375,7 +375,7 @@ pub Agreed = ghost type (V: Type) {
 };
 
 // Two values with the decision of their equality.
-pick = function (V: Type, x: V, y: V, same: Dec(x == y)) -> Agreed(V) {
+pick = function (V: Type, x: V, y: V, same: Decision(x == y)) -> Agreed(V) {
     match same {
         .Yes { .Known(x) }
         .No { .Clash }
@@ -384,7 +384,7 @@ pick = function (V: Type, x: V, y: V, same: Dec(x == y)) -> Agreed(V) {
 
 pub agreed_join = function (
     V: Type,
-    eq: ghost function (a: V, b: V) -> Dec(a == b),
+    eq: ghost function (a: V, b: V) -> Decision(a == b),
     a: Agreed(V),
     b: Agreed(V),
 ) -> Agreed(V) {
@@ -405,7 +405,7 @@ pick_same = function (
     V: Type,
     x: V,
     y: V,
-    d: Dec(x == y),
+    d: Decision(x == y),
     same: x == y,
 ) -> pick(d) == .Known(x) {
     match d {
@@ -418,7 +418,7 @@ pick_differ = function (
     V: Type,
     x: V,
     y: V,
-    d: Dec(x == y),
+    d: Decision(x == y),
     differ: x != y,
 ) -> pick(d) == .Clash {
     match d {
@@ -431,8 +431,8 @@ pick_swap = function (
     V: Type,
     x: V,
     y: V,
-    d: Dec(x == y),
-    e: Dec(y == x),
+    d: Decision(x == y),
+    e: Decision(y == x),
 ) -> pick(d) == pick(e) {
     match d {
         .Yes(proof = same) {
@@ -452,10 +452,10 @@ pick_swap = function (
 
 pick_free = function (
     V: Type,
-    eq: ghost function (a: V, b: V) -> Dec(a == b),
+    eq: ghost function (a: V, b: V) -> Decision(a == b),
     x: V,
     y: V,
-    d: Dec(x == y),
+    d: Decision(x == y),
 )
     -> agreed_join(eq, pick(d), .Free) == pick(d) {
     match d {
@@ -466,10 +466,10 @@ pick_free = function (
 
 pick_clash = function (
     V: Type,
-    eq: ghost function (a: V, b: V) -> Dec(a == b),
+    eq: ghost function (a: V, b: V) -> Decision(a == b),
     x: V,
     y: V,
-    d: Dec(x == y),
+    d: Decision(x == y),
 )
     -> agreed_join(eq, pick(d), .Clash) == .Clash {
     match d {
@@ -481,12 +481,12 @@ pick_clash = function (
 // The three values of a join of three, with the two decisions it takes.
 pick_assoc = function (
     V: Type,
-    eq: ghost function (a: V, b: V) -> Dec(a == b),
+    eq: ghost function (a: V, b: V) -> Decision(a == b),
     x: V,
     y: V,
     z: V,
-    d: Dec(x == y),
-    e: Dec(y == z),
+    d: Decision(x == y),
+    e: Decision(y == z),
 ) -> agreed_join(eq, pick(d), .Known(z)) == agreed_join(eq, .Known(x), pick(e)) {
     match d {
         .Yes(proof = first) {
@@ -520,7 +520,7 @@ pick_assoc = function (
 
 pub agreed_assoc = function (
     V: Type,
-    eq: ghost function (a: V, b: V) -> Dec(a == b),
+    eq: ghost function (a: V, b: V) -> Decision(a == b),
     a: Agreed(V),
     b: Agreed(V),
     c: Agreed(V),
@@ -546,7 +546,7 @@ pub agreed_assoc = function (
 
 pub agreed_comm = function (
     V: Type,
-    eq: ghost function (a: V, b: V) -> Dec(a == b),
+    eq: ghost function (a: V, b: V) -> Decision(a == b),
     a: Agreed(V),
     b: Agreed(V),
 ) -> agreed_join(eq, a, b) == agreed_join(eq, b, a) {
@@ -567,7 +567,7 @@ pub agreed_comm = function (
 // differ clash.
 pub agreed_same = function (
     V: Type,
-    eq: ghost function (a: V, b: V) -> Dec(a == b),
+    eq: ghost function (a: V, b: V) -> Decision(a == b),
     x: V,
     y: V,
     same: x == y,
@@ -577,7 +577,7 @@ pub agreed_same = function (
 
 pub agreed_clash = function (
     V: Type,
-    eq: ghost function (a: V, b: V) -> Dec(a == b),
+    eq: ghost function (a: V, b: V) -> Decision(a == b),
     x: V,
     y: V,
     differ: x != y,
@@ -588,7 +588,7 @@ pub agreed_clash = function (
 // Two values whose join does not clash are one.
 pub agreed_known_same = function (
     V: Type,
-    eq: ghost function (a: V, b: V) -> Dec(a == b),
+    eq: ghost function (a: V, b: V) -> Decision(a == b),
     x: V,
     y: V,
     valid: agreed_join(eq, .Known(x), .Known(y)) != .Clash,
@@ -600,7 +600,7 @@ pub agreed_known_same = function (
 };
 
 // A piece joins itself to itself: its holder cuts it in two.
-pub agreed_twice = function (V: Type, eq: ghost function (a: V, b: V) -> Dec(a == b), a: Agreed(V))
+pub agreed_twice = function (V: Type, eq: ghost function (a: V, b: V) -> Decision(a == b), a: Agreed(V))
     -> agreed_join(eq, a, a) == a {
     match a {
         .Free { .Refl }
@@ -685,7 +685,7 @@ pub count_joins: Joins(Nat) = .Joins(
 
 pub agreed_joins = function (
     V: Type,
-    eq: ghost function (a: V, b: V) -> Dec(a == b),
+    eq: ghost function (a: V, b: V) -> Decision(a == b),
 ) -> Joins(Agreed(V)) {
     .Joins(
         function (a, b) { agreed_join(eq, a, b) },
@@ -701,7 +701,7 @@ pub at_least_joins: Joins(AtLeast) = .Joins(
 );
 
 // The decision of equality of Unit, for a set of values agreed on.
-pub eq_unit = ghost function (a: Unit, b: Unit) -> Dec(a == b) {
+pub eq_unit = ghost function (a: Unit, b: Unit) -> Decision(a == b) {
     match a { .Unit { match b { .Unit { .Yes(proof = .Refl) } } } }
 };
 
@@ -723,7 +723,7 @@ pub Positive = ghost type {
 };
 
 // Whether two keys are one.
-pub eq_positive = ghost function (a: Positive, b: Positive) -> Dec(a == b) {
+pub eq_positive = ghost function (a: Positive, b: Positive) -> Decision(a == b) {
     match a {
         .One {
             match b {
@@ -2200,7 +2200,7 @@ pub AgreedSet = function (K: Type) -> ghost Type { Map(K, Agreed(Unit)) };
 pub agreed_map_twice = function (
     K: Type,
     V: Type,
-    eq: ghost function (a: V, b: V) -> Dec(a == b),
+    eq: ghost function (a: V, b: V) -> Decision(a == b),
     a: AgreedMap(K, V),
 ) -> map_join(agreed_joins(eq), a, a) == a {
     map_twice(agreed_joins(eq), function () { agreed_twice(eq) }, a = a)

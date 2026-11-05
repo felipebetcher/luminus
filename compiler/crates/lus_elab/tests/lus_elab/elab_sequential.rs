@@ -196,7 +196,7 @@ fn a_compare_and_exchange_leaves_the_state_swapped() {
     accepted(&format!(
         "\
 take = function ({BINDERS}
-) -> (found: u64, ok: Dec(found == 0), same: found == value,
+) -> (found: u64, ok: Decision(found == 0), same: found == value,
       cell: SeqCell(at, id, atomic.swapped(value, desired = 1, ok)), seen, mask) {{
     (found, ok, same = was, seen = lent, saw = here) = atomic.seq_compare_exchange(
         at,

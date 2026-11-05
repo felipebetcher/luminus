@@ -69,7 +69,7 @@ fn type_def() {
     snap(
         "type_def",
         "Option = type (T: free Type) {\n    pub None,\n    pub Some(value: T),\n};\n\
-         Eq = ghost type (T: Type, a: T, b: T) { Refl: Self(T, a, a) };\n\
+         Equal = ghost type (T: Type, a: T, b: T) { Refl: Self(T, a, a) };\n\
          Empty = type { };\n",
     );
 }

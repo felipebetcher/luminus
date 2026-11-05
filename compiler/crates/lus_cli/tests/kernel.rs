@@ -544,7 +544,7 @@ fn the_kernel_admits_what_stands_while_an_atomic_invariant_is_open() {
             "prelude.lus",
             "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
              pub Unit = ghost type { pub Unit };\n\
-             pub Eq = prop type (T: Type, left: T, right: T) {\n\
+             pub Equal = prop type (T: Type, left: T, right: T) {\n\
              \x20   pub Refl: Self(left, left),\n\
              };\n",
         ),
@@ -596,7 +596,7 @@ fn the_kernel_admits_what_stands_while_an_atomic_invariant_is_open() {
              \x20   -> (prophecy: Prophecy);\n",
         ),
     ];
-    let names = "(Nat, Eq) = std.prelude;\n\
+    let names = "(Nat, Equal) = std.prelude;\n\
          (u64, work) = std.machine;\n\
          (ThreadId, Name, Token, Held, Bound, Mask, Invariant, Opened, open, close, step, wrap)\n\
          \x20   = std.invariant;\n\
@@ -764,7 +764,7 @@ fn the_kernel_computes_closed_numbers_in_binary() {
     );
 }
 
-/// `eq` and `lt` on two literals are one side of their `Dec` (`lang.md`
+/// `eq` and `lt` on two literals are one side of their `Decision` (`lang.md`
 /// 2.11), so a `match` on one takes its branch: each way, and by the
 /// values on a signed type.
 fn the_kernel_takes_the_branch_of_a_comparison_of_two_literals() {
@@ -1381,7 +1381,7 @@ fn a_goal_waits_only_on_an_unknown_it_reads() {
         "(Ref, Access) = std.memory;\n\
          pick = function (T: free Type, n: u64) -> Option(T) { match n == 0 { .Yes { .None } .No { .None } } };\n\
          take = function (o: u64, k: u64) -> u64 { k };\n\
-         get = function (v: Ref(u64), w: Ref(u64), same: Eq(v, w), x: ghost u64, access: Access(w, x), n: u64)\n\
+         get = function (v: Ref(u64), w: Ref(u64), same: Equal(v, w), x: ghost u64, access: Access(w, x), n: u64)\n\
          \x20   -> (y: u64, access: Access(w, x)) {\n\
          \x20   .Some(value = got) = pick(n) else { .None { (y = 0) } };\n\
          \x20   y = v.deref;\n\
@@ -1599,7 +1599,7 @@ fn a_read_whose_sides_hold_two_values_is_full() {
 /// Two indices that are fields of tuples, with their bounds as fields
 /// beside them: the steps of the contents read those bounds as the
 /// hypotheses of a hole are read, through the fields (`lang.md` 3.1), and
-/// the read at `a.i` holds on both sides of `Eq(a.i, b.i)`.
+/// the read at `a.i` holds on both sides of `Equal(a.i, b.i)`.
 fn a_bound_in_a_field_is_a_fact_of_the_steps_of_the_contents() {
     accepted_over_the_library(
         "bound_in_a_field",

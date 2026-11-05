@@ -47,7 +47,7 @@ pub absurd = function (T: Type, e: Empty) -> T { match e { } };
 // computes from the type of its sides, so two functions equal at every point
 // are equal. A `match` on a proof of it takes its branch where its two sides
 // are one, whatever the proof is.
-pub Eq = prop type (T: Type, left: T, right: T) {
+pub Equal = prop type (T: Type, left: T, right: T) {
     pub Refl: Self(left, left),
 };
 
@@ -153,7 +153,7 @@ pub Result = type (T: Type, E: Type) {
 // A decision that runs about an erased proposition. Both fields are erased,
 // and `free` before `type` says that the tag runs: in the program Dec(P) is a
 // boolean whose meaning the checker remembers.
-pub Dec = free type (P: ghost Type) {
+pub Decision = free type (P: ghost Type) {
     pub Yes(proof: P),
     pub No(refutation: Not(P)),
 };

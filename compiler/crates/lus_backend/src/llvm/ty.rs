@@ -412,7 +412,7 @@ mod tests {
         symbol_declaration(program, &layouts(program), symbol)
     }
 
-    /// A program with `Dec` of two constructors, `Colour` of three, and
+    /// A program with `Decision` of two constructors, `Colour` of three, and
     /// `OptionI64` whose first constructor holds a word.
     fn program() -> Program {
         let mut program = Program::new();
@@ -423,7 +423,7 @@ mod tests {
         };
         program.variants = vec![
             VariantDef {
-                name: "Dec".to_string(),
+                name: "Decision".to_string(),
                 ctors: vec![bare("yes"), bare("no")],
                 untagged: false,
                 tagged: None,

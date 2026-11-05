@@ -216,7 +216,7 @@ pub fn array_as_content<'r>(
 pub enum Length<'r> {
     /// It has `n` items by conversion.
     Held,
-    /// 3.1 proves that it has `n` items: the proof of `Eq(length(list), n)`,
+    /// 3.1 proves that it has `n` items: the proof of `Equal(length(list), n)`,
     /// which the list then carries (`lang.md` 2.10).
     Proved(TermId),
     /// Its length is read and is not decided equal to `n`: the length as it
@@ -229,7 +229,7 @@ pub enum Length<'r> {
 
 /// Whether a list given where an `Array(T, n)` is asked has `n` items
 /// (`lang.md` 2.10): `length` of the list converts with `n`, or 3.1 proves
-/// `Eq(length(list), n)` from the facts in scope, with the steps of the
+/// `Equal(length(list), n)` from the facts in scope, with the steps of the
 /// contents reading the length through what builds the list. The proof is
 /// what the list then carries. `cells` is the type of the list.
 ///
@@ -335,7 +335,7 @@ pub fn open_lengths<'r>(ctx: &mut Ctx<'_, 'r>, value: &Value<'r>) -> Elab<'r, Ve
 
 /// A fresh unknown for an erased binder of type `Array(T, n)`, as the list
 /// it stands for with the proof of its length (`lang.md` 2.10): an unknown
-/// for the list, and a hole of `Eq(length(list), n)`, decided as a proof the
+/// for the list, and a hole of `Equal(length(list), n)`, decided as a proof the
 /// call left out is, or first where a hole whose goal holds it is decided
 /// (`lang.md` 3.1, "When"). Whatever the unknown is solved to, every term
 /// that names the binder names the proof with it. `None` for a binder of any
@@ -386,7 +386,7 @@ pub fn sized_meta<'r>(
 /// scope of the call: `term`, whose value is `value`. Where `ty` is an
 /// `Array(T, n)` and the argument a list whose `length` does not convert
 /// with `n`, the list carries the proof of its length (`lang.md` 2.10): a
-/// hole of `Eq(length(list), n)`, decided as a proof the call left out is,
+/// hole of `Equal(length(list), n)`, decided as a proof the call left out is,
 /// or first where a hole whose goal holds it is decided (`lang.md` 3.1,
 /// "When"). The argument may still be an unknown here, and its length is
 /// owed then too.
@@ -509,7 +509,7 @@ pub(crate) fn while_opened<'r>(
     made
 }
 
-/// The proof of `Eq(now, held)`, where an opening in scope brought the
+/// The proof of `Equal(now, held)`, where an opening in scope brought the
 /// content `held` of a cell to `now`. `None` where none did.
 pub(crate) fn opened_back<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -1984,7 +1984,7 @@ fn arm_field<'r>(
 
 /// The constructor of the innermost branch in scope of a `match` on a value
 /// of the variant `variant` (`lang.md` 2.10): the right side of its
-/// hypothesis `Eq(v, .C(fields))`, a local the branch brought into scope.
+/// hypothesis `Equal(v, .C(fields))`, a local the branch brought into scope.
 fn branch_constructor<'r>(
     ctx: &mut Ctx<'_, 'r>,
     variant: &Value<'r>,
@@ -3749,7 +3749,7 @@ fn facts_of<'r>(
     facts: &mut Vec<(TermId, Value<'r>)>,
 ) -> Elab<'r, ()> {
     // The type is asked as it is written: `Not` is a definition that gives a
-    // function type, and forced it is no goal form, so `Not(Eq(i, j))` would
+    // function type, and forced it is no goal form, so `Not(Equal(i, j))` would
     // not tell a read over a write at `i` that the indices differ.
     if crate::holes::goal_kind(ctx.cx(), ty, 0).is_some() {
         facts.push((term, *ty));
@@ -5146,7 +5146,7 @@ fn erased_content<'r>(
 /// Whether two arguments of a request and of a candidate are the same,
 /// beyond conversion.
 pub enum Same<'r> {
-    /// The goal `Eq` of the two is proved: the token is cast along the
+    /// The goal `Equal` of the two is proved: the token is cast along the
     /// proof.
     Proved(TermId),
     /// They are proved apart.
@@ -5363,7 +5363,7 @@ fn covered<'r>(
 }
 
 /// Whether an address that is asked is the address of a candidate, where
-/// conversion does not say (`lang.md` 4.6): the goal `Eq` of the two is
+/// conversion does not say (`lang.md` 4.6): the goal `Equal` of the two is
 /// asked where the statement stands, and then that they are apart. `ty` is
 /// their type, a `Ref`.
 pub fn same_address<'r>(
@@ -5411,7 +5411,7 @@ pub fn same_address<'r>(
     })))
 }
 
-/// [`same_address`] up to the goal `Eq` of the two: its answer where the
+/// [`same_address`] up to the goal `Equal` of the two: its answer where the
 /// two are apart or one by what is written, or where the goal is proved,
 /// waits or runs into a limit; otherwise the goal, which is not proved. A
 /// caller that reads only whether the two are one has its answer there.
@@ -5805,7 +5805,7 @@ pub enum Along {
 }
 
 /// Compares one argument that a request fixes with the candidate's, by
-/// conversion and then by the goal `Eq` of the two. Two full contents of an
+/// conversion and then by the goal `Equal` of the two. Two full contents of an
 /// array are compared as the lists they hold: a list has a length that 3.1
 /// reads, and a variable that stands for the content of an array has none
 /// by itself (`lang.md` 2.10).

@@ -508,7 +508,7 @@ pub fn misfit<'r>(
 }
 
 /// Whether a type that stands under `locals` is a claim (rule 4 of
-/// `lang.md` 1.3): a `prop type`, `Eq` among them, a call of a former or a variable
+/// `lang.md` 1.3): a `prop type`, `Equal` among them, a call of a former or a variable
 /// whose type ends in `prop Type`, a projection to a field whose type ends
 /// so, a function type whose result is a claim, a tuple of claims, and a
 /// `match` that does not reduce whose branches are claims. A cast of a type

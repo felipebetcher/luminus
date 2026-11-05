@@ -29,14 +29,14 @@ pub Empty = type { };
 pub Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
 };
-pub Eq = type (T: Type, left: T, right: T) {
+pub Equal = type (T: Type, left: T, right: T) {
     pub Refl: Self(left, left),
 };
 pub Option = type (T: Type) {
     pub None,
     pub Some(value: T),
 };
-pub Dec = free type (P: ghost Type) {
+pub Decision = free type (P: ghost Type) {
     pub Yes(proof: P),
     pub No(refutation: Not(P)),
 };
@@ -69,7 +69,7 @@ pub Full = ghost type (T: Type, content: Content(T)) {
 const MACHINE: &str = crate::machine!(
     "\
 pub extern nat: function (width: Width, x: Integer(.Unsigned, width)) -> Nat;
-pub extern equal: function (a: u64, b: u64) -> Dec(a == b);
+pub extern equal: function (a: u64, b: u64) -> Decision(a == b);
 "
 );
 
@@ -516,8 +516,8 @@ fn an_erased_function_gives_an_address() {
     let out = accepted(
         "an_erased_function_gives_an_address",
         "pub extern first: function (T: linear Type, at: Ref(T))\n\
-         \x20   -> (cell: Ref(T), same: Eq(cell, at_cell(at, 0)));\n\
-         pub same_cell = function (at: Ref(u64)) -> (cell: Ref(u64), same: Eq(cell, at_cell(at, 0))) {\n\
+         \x20   -> (cell: Ref(T), same: Equal(cell, at_cell(at, 0)));\n\
+         pub same_cell = function (at: Ref(u64)) -> (cell: Ref(u64), same: Equal(cell, at_cell(at, 0))) {\n\
          \x20   first(at)\n\
          };\n",
     );

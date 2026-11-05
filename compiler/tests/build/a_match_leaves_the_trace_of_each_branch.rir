@@ -1,5 +1,5 @@
 variant Pick { First; Second; }
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol puts(const ptr) -> int
 string s0 = "first"
 string s1 = "second"
@@ -56,7 +56,7 @@ b3():
 function main_dby__value(v0: i64) -> () total {
 b0(v0: i64):
     v1 = const 2
-    v2 = compare eq i64 v0, v1 : Dec
+    v2 = compare eq i64 v0, v1 : Decision
     switch v2 { Yes => b1, No => b2 }
 b1():
     v3 = string s4

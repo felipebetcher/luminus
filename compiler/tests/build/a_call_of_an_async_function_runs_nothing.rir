@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol puts(const ptr) -> int
 string s0 = "the future holds its arguments, and nothing ran"
 string s1 = "the future holds other arguments"
@@ -8,7 +8,7 @@ b0():
     v0 = const 3
     v1 = call main_dnap_x23_future(v0)
     v2 = const 3
-    v3 = compare eq i64 v1, v2 : Dec
+    v3 = compare eq i64 v1, v2 : Decision
     switch v3 { Yes => b1, No => b2 }
 b1():
     v4 = string s0

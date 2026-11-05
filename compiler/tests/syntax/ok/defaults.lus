@@ -14,7 +14,7 @@ pub extern malloc: Allocator(heap);
 pub Bounded = (len: u64, bound: Nat = pow2(64), fits: Lt(nat(len), bound));
 
 pub Tagged = type (T: free Type) {
-    Tagged(value: T, same: Eq(T, value, value) = .Refl),
+    Tagged(value: T, same: Equal(T, value, value) = .Refl),
 };
 
 pub walk = function (node: u64, rest: List(u64), fuel: Acc(Nat, Lt, length(rest)) = wf_nat()) -> u64 {

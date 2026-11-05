@@ -851,7 +851,7 @@ impl<'r> Unifier<'r> {
     /// each pair of arguments, since a `type` former gives two types that are
     /// the same only at the same arguments (`lang.md` 2.4). So it is reported
     /// as those, and each one that waits on the meta is listed: the two sides
-    /// of an `Eq` are two equations. A declared function is not taken apart,
+    /// of an `Equal` are two equations. A declared function is not taken apart,
     /// since two calls of it may be equal at different arguments.
     fn record_waiting(&mut self, cx: &mut Cx<'r>) {
         let mut out = Vec::with_capacity(self.postponed.len());
@@ -1087,7 +1087,7 @@ fn pinned_parts<'r>(
 /// The pairs of arguments of two instances of one `type` former, left to
 /// right, or `None` when the two values are not that.
 fn former_parts<'r>(cx: &mut Cx<'r>, left: &Value<'r>, right: &Value<'r>) -> Option<Parts<'r>> {
-    // `Eq(a, b)` is a call of the definition whose value is the `type`, so
+    // `Equal(a, b)` is a call of the definition whose value is the `type`, so
     // the two are forced all the way to the former.
     let left = force(cx, *left).ok()?;
     let right = force(cx, *right).ok()?;

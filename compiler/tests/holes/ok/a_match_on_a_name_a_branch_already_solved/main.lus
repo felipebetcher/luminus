@@ -1,7 +1,7 @@
 // The branch `.VCons` solves `n` as `.Succ(k)`, and that equality is applied
 // to the whole context (lang.md 2.6). A second `match` on `n` then takes
 // apart that value: `n` stays `.Succ(k)` in both of its branches, and each
-// branch has the hypothesis `Eq(n, .C(fields))` about it.
+// branch has the hypothesis `Equal(n, .C(fields))` about it.
 //
 // So in the `.Zero` branch the index `half(n)` is `half(.Succ(k))`, which is
 // stuck: the two index equations of `.Both` are the hypotheses of the branch.

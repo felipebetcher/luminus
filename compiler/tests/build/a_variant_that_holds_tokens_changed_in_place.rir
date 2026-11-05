@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 variant niche Option_ptr { None; Some(ptr); }
 variant ptr_test { equal; differ; }
 variant niche Slot_ptr { Empty; Boxed(ptr); }
@@ -15,7 +15,7 @@ function main_dmain() -> () {
 b0():
     v0, v1 = call main_drun()
     v2 = const 42
-    v3 = compare eq i64 v0, v2 : Dec
+    v3 = compare eq i64 v0, v2 : Decision
     switch v3 { Yes => b1, No => b2 }
 b1():
     v4 = string s0
@@ -27,7 +27,7 @@ b2():
     jump b3()
 b3():
     v8 = const 0
-    v9 = compare eq i64 v1, v8 : Dec
+    v9 = compare eq i64 v1, v8 : Decision
     switch v9 { Yes => b4, No => b5 }
 b4():
     v10 = string s2
@@ -83,7 +83,7 @@ b2(v1: ptr):
     v3 = load v0 : ptr
     v4 = load v3 : i64
     v5 = const 100
-    v6 = compare ult i64 v4, v5 : Dec
+    v6 = compare ult i64 v4, v5 : Decision
     switch v6 { Yes => b3, No => b4 }
 b3():
     v7 = const 1

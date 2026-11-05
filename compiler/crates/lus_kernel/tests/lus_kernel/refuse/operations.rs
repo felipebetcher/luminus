@@ -262,7 +262,7 @@ impl World {
         [sign, width, a, b]
     }
 
-    /// `(result: Integer(sign, width), same: Eq(result, other))` under
+    /// `(result: Integer(sign, width), same: Equal(result, other))` under
     /// `depth` binders of which the first two are `sign` and `width`.
     /// `other` is the variable that many binders back from `same`: zero is
     /// `result` itself, an equation that always holds.
@@ -638,7 +638,7 @@ fn a_shift_by_a_count_that_is_not_below_the_width_stays_stuck() {
 
 #[test]
 fn the_result_is_built_only_when_its_equation_holds() {
-    // `same: Eq(result, a)` holds of `a + 0`, and of no other sum.
+    // `same: Equal(result, a)` holds of `a + 0`, and of no other sum.
     let declared = |world: &mut World| {
         let operands = world.operands();
         let result = world.pair(4, 2);
@@ -690,7 +690,7 @@ fn an_extern_the_signature_does_not_name_stays_stuck() {
 
 // ---- lt and eq -------------------------------------------------------------------
 
-/// `Dec`, `lt` and `eq` of the library, with the proofs their equations
+/// `Decision`, `lt` and `eq` of the library, with the proofs their equations
 /// give on literals.
 struct Decisions {
     world: World,
@@ -712,7 +712,7 @@ impl Decisions {
         let fx = &mut world.m.fx;
         let sort = fx.sort();
         let p = fx.erased("P", sort);
-        let dec = fx.b.declare_type("Dec", &[p], &[]);
+        let dec = fx.b.declare_type("Decision", &[p], &[]);
         let p_var = fx.var(0);
         let proof = fx.erased("proof", p_var);
         let yes = fx.b.declare_ctor(dec, "Yes", &[proof], &[]);
@@ -747,7 +747,7 @@ impl Decisions {
         let eq_ty = fx.b.pi(&operands, decided);
         let eq = fx.declare("eq", eq_ty, None, GlobalKind::Extern, false);
 
-        // The proofs: the proposition of each `Dec` and its negation, under
+        // The proofs: the proposition of each `Decision` and its negation, under
         // the binders of the extern.
         let hole = |fx: &mut crate::fixture::Fx, body: TermId| {
             let goal = fx.b.pi(&operands, body);
@@ -828,7 +828,7 @@ impl Decisions {
         self.world.same(of, found, wanted)
     }
 
-    /// `Eq(Integer(sign, width), a, b)` at `ty`, with the type of the two.
+    /// `Equal(Integer(sign, width), a, b)` at `ty`, with the type of the two.
     fn equal(&mut self, ty: IntegerType, a: i128, b: i128) -> (TermId, TermId) {
         let of = self.world.m.ty(ty);
         let a = self.world.lit(ty, a);
@@ -887,11 +887,11 @@ fn eq_on_two_equal_literals_is_yes_of_refl() {
         let (equal, of) = d.equal(ty, value, value);
         let fx = &mut d.world.m.fx;
         let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
-            panic!("the fixture has Eq");
+            panic!("the fixture has Equal");
         };
         let refl = fx.b.signature.type_con(eq).map(|decl| decl.ctors.clone());
         let Some(&[refl]) = refl.as_deref() else {
-            panic!("Eq has one constructor");
+            panic!("Equal has one constructor");
         };
         let literal = d.world.lit(ty, value);
         let proof = d.world.m.fx.ctor_app(refl, &[of, literal]);
@@ -1080,11 +1080,11 @@ impl Checked {
         let same = fx.erased("same", equation);
         let pair = fx.b.tuple_ty(&[first, same]);
         let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
-            panic!("the fixture has Eq");
+            panic!("the fixture has Equal");
         };
         let refl = fx.b.signature.type_con(eq).map(|decl| decl.ctors.clone());
         let Some(&[refl]) = refl.as_deref() else {
-            panic!("Eq has one constructor");
+            panic!("Equal has one constructor");
         };
         let literal = self.world.lit(ty, wanted);
         let fx = &mut self.world.m.fx;
@@ -1230,7 +1230,7 @@ impl Conversions {
             .call(id, &[from_sign, from_width, sign, width, x])
     }
 
-    /// `(to: T, same: Eq(to, to))` at the target `to`, closed.
+    /// `(to: T, same: Equal(to, to))` at the target `to`, closed.
     fn pair(&mut self, to: IntegerType) -> TermId {
         let of = self.world.m.ty(to);
         let fx = &mut self.world.m.fx;
@@ -1310,11 +1310,11 @@ fn a_checked_conversion_is_some_of_the_value_or_none() {
     let of = c.world.m.ty(I16);
     let fx = &mut c.world.m.fx;
     let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
-        panic!("the fixture has Eq");
+        panic!("the fixture has Equal");
     };
     let refl = fx.b.signature.type_con(eq).map(|decl| decl.ctors.clone());
     let Some(&[refl]) = refl.as_deref() else {
-        panic!("Eq has one constructor");
+        panic!("Equal has one constructor");
     };
     let literal = c.world.lit(I16, 200);
     let fx = &mut c.world.m.fx;

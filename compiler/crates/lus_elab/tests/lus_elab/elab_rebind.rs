@@ -17,7 +17,7 @@ use lus_elab::{dump, top};
 const PRELUDE: &str = "\
 pub Nat = free type { pub Zero, pub Succ(pred: Self) };
 
-pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
+pub Equal = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
 
 pub Option = type (T: free Type) { pub None, pub Some(value: T) };
 
@@ -182,7 +182,7 @@ fn two_fields_that_depend_on_each_other_are_replaced_one_after_the_other() {
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body(),
-        "go = function (v: Vec(Nat, 3)) { { _: Nat = four; { _'1: Eq(Nat, four, four) = four_is_four; Vec(Nat, four, _, v.items, _'1); }; }; }"
+        "go = function (v: Vec(Nat, 3)) { { _: Nat = four; { _'1: Equal(Nat, four, four) = four_is_four; Vec(Nat, four, _, v.items, _'1); }; }; }"
     );
 }
 

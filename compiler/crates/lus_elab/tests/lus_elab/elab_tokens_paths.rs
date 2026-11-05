@@ -24,7 +24,7 @@ const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      pub Bool = free type { pub False, pub True };\n\
      pub Empty = type { };\n\
      pub Content = ghost type (T: Type) { pub Uninit, pub Init(value: T) };\n\
-     pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };\n";
+     pub Equal = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };\n";
 
 /// The machine: `u64` and one value of it, a number that runs, which a
 /// loop counts down, and a type with three constructors.

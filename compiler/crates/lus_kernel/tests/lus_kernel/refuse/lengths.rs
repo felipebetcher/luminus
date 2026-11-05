@@ -47,7 +47,7 @@ enum X {
     Cons(Box<X>),
     /// `.Succ(n)`.
     Succ(Box<X>),
-    /// `Eq(Nat, left, right)`.
+    /// `Equal(Nat, left, right)`.
     Eq(Box<X>, Box<X>),
     /// `Le(left, right)`.
     Le(Box<X>, Box<X>),
@@ -368,7 +368,7 @@ impl Lists {
 }
 
 /// The first binders of every case: `n: Nat`, `cells: List(Content(u64))`
-/// and `whole: Eq(length(cells), n)`, at the levels `N`, `CELLS` and 2, with
+/// and `whole: Equal(length(cells), n)`, at the levels `N`, `CELLS` and 2, with
 /// `more` after them.
 fn over_cells(l: &Lists, more: Vec<X>) -> Vec<X> {
     let mut binders = vec![X::Nat, list(cell()), eq(l.len(cell(), v(CELLS)), v(N))];
@@ -417,7 +417,7 @@ fn a_list_whose_length_nothing_decides_is_no_content_of_an_array() {
 
 #[test]
 fn an_erased_field_of_a_tuple_in_scope_states_the_length_of_a_list() {
-    // `n: Nat`, `pair: (cells: List(Content(u64)), whole: Eq(length(cells), n))`.
+    // `n: Nat`, `pair: (cells: List(Content(u64)), whole: Equal(length(cells), n))`.
     // The fact is a field of `pair`, and the list is the field before it
     // (`lang.md` 3.1).
     let case = || {
@@ -473,7 +473,7 @@ fn an_erased_field_of_a_record_with_a_parameter_left_out_states_a_length() {
 /// One list given for an array of `length`, under the binders of
 /// [`over_cells`] and `more`, as `build` makes the three on a fresh fixture.
 /// Bare it is refused, since the kernel reads no length off it. With a proof
-/// of `Eq(length(list), length)`, a binder after `more`, it is accepted;
+/// of `Equal(length(list), length)`, a binder after `more`, it is accepted;
 /// and refused at another length, or with the proof of the length of another
 /// list, `whole`.
 #[track_caller]
@@ -499,7 +499,7 @@ fn carried(build: fn(&mut Lists) -> (Vec<X>, X, X)) {
 
 #[test]
 fn an_append_carries_the_proof_of_its_length() {
-    // `m: Nat`, `more: List(Content(u64))`, `other: Eq(length(more), m)`.
+    // `m: Nat`, `more: List(Content(u64))`, `other: Equal(length(more), m)`.
     carried(|l| {
         let more = vec![X::Nat, list(cell()), eq(l.len(cell(), v(B)), v(A))];
         let given = X::Call(l.append, vec![cell(), v(CELLS), v(B)]);
@@ -654,7 +654,7 @@ fn an_array_in_scope_under_a_list_function_is_the_list_of_its_cells() {
 
 #[test]
 fn an_array_in_scope_given_at_another_length_is_cast_by_the_checker() {
-    // `m: Nat`, `a: ghost Array(u64, m)`, `same: Eq(m, n)`. Two array types
+    // `m: Nat`, `a: ghost Array(u64, m)`, `same: Equal(m, n)`. Two array types
     // are one by conversion only: where 3.1 proves their lengths equal, the
     // checker writes the cast (`lang.md` 3.4), and a term without it is no
     // value of the other type.
@@ -699,7 +699,7 @@ fn a_list_literal_bound_as_an_array_is_the_contents_of_its_items_in_a_type() {
                 .and_then(|eq| l.m.fx.b.signature.type_con(eq))
                 .and_then(|decl| decl.ctors.first().copied())
         else {
-            panic!("the fixture has Eq");
+            panic!("the fixture has Equal");
         };
         let proof = l.m.fx.ctor_app(refl, &[cells, x]);
         let proof = l.m.fx.here(proof);

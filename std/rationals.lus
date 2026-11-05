@@ -751,7 +751,7 @@ pub rat_le_antisym = function (x: Rat, y: Rat, xy: RatLe(x, y), yx: RatLe(y, x))
 };
 
 // The order is total: a decision of x <= y, and y < x where it fails.
-pub rat_le_dec = ghost function (x: Rat, y: Rat) -> Dec(RatLe(x, y)) {
+pub rat_le_dec = ghost function (x: Rat, y: Rat) -> Decision(RatLe(x, y)) {
     int_le_dec(rat_top(x) * .NonNeg(rat_bottom(y)), rat_top(y) * .NonNeg(rat_bottom(x)))
 };
 

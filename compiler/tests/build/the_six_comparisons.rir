@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol puts(const ptr) -> int
 string s0 = "< or <= is wrong"
 string s1 = "> or >= is wrong"
@@ -60,7 +60,7 @@ b0():
     v36 = call main_dle(v31, v34)
     v37 = int addnuw i64 v35, v36
     v38 = const 2
-    v39 = compare eq i64 v37, v38 : Dec
+    v39 = compare eq i64 v37, v38 : Decision
     switch v39 { Yes => b1, No => b2 }
 b1():
     jump b3()
@@ -85,7 +85,7 @@ b3():
     v55 = call main_dge(v50, v53)
     v56 = int addnuw i64 v54, v55
     v57 = const 1
-    v58 = compare eq i64 v56, v57 : Dec
+    v58 = compare eq i64 v56, v57 : Decision
     switch v58 { Yes => b4, No => b5 }
 b4():
     jump b6()
@@ -110,7 +110,7 @@ b6():
     v74 = call main_dne(v69, v72)
     v75 = int addnuw i64 v73, v74
     v76 = const 1
-    v77 = compare eq i64 v75, v76 : Dec
+    v77 = compare eq i64 v75, v76 : Decision
     switch v77 { Yes => b7, No => b8 }
 b7():
     jump b9()
@@ -135,7 +135,7 @@ b9():
     v93 = call main_dsle(v88, v91)
     v94 = int addnuw i64 v92, v93
     v95 = const 2
-    v96 = compare eq i64 v94, v95 : Dec
+    v96 = compare eq i64 v94, v95 : Decision
     switch v96 { Yes => b10, No => b11 }
 b10():
     jump b12()
@@ -160,7 +160,7 @@ b12():
     v112 = call main_dsge(v107, v110)
     v113 = int addnuw i64 v111, v112
     v114 = const 1
-    v115 = compare eq i64 v113, v114 : Dec
+    v115 = compare eq i64 v113, v114 : Decision
     switch v115 { Yes => b13, No => b14 }
 b13():
     jump b15()
@@ -185,7 +185,7 @@ b15():
     v131 = call main_dfge(v126, v129)
     v132 = int addnuw i64 v130, v131
     v133 = const 2
-    v134 = compare eq i64 v132, v133 : Dec
+    v134 = compare eq i64 v132, v133 : Decision
     switch v134 { Yes => b16, No => b17 }
 b16():
     jump b18()
@@ -210,7 +210,7 @@ b18():
     v150 = call main_dfne(v145, v148)
     v151 = int addnuw i64 v149, v150
     v152 = const 1
-    v153 = compare eq i64 v151, v152 : Dec
+    v153 = compare eq i64 v151, v152 : Decision
     switch v153 { Yes => b19, No => b20 }
 b19():
     jump b21()
@@ -221,7 +221,7 @@ b20():
 b21():
     v156 = call main_dapart_d14(v2, v2)
     v157 = const 0
-    v158 = compare eq i64 v156, v157 : Dec
+    v158 = compare eq i64 v156, v157 : Decision
     switch v158 { Yes => b22, No => b23 }
 b22():
     jump b24()
@@ -238,7 +238,7 @@ b24():
     v166 = load v165 : i64
     v167 = call main_dgap(v163, v166)
     v168 = const 2
-    v169 = compare eq i64 v167, v168 : Dec
+    v169 = compare eq i64 v167, v168 : Decision
     switch v169 { Yes => b25, No => b26 }
 b25():
     jump b27()
@@ -247,7 +247,7 @@ b26():
     v171 = callsymbol puts(v170)
     jump b27()
 b27():
-    v172 = make Dec.Yes()
+    v172 = make Decision.Yes()
     switch v172 { Yes => b28, No => b29 }
 b28():
     jump b30()
@@ -256,7 +256,7 @@ b29():
     v174 = callsymbol puts(v173)
     jump b30()
 b30():
-    v175 = make Dec.No()
+    v175 = make Decision.No()
     switch v175 { Yes => b31, No => b32 }
 b31():
     v176 = string s10
@@ -272,7 +272,7 @@ b33():
 
 function main_dlt(v0: i64, v1: i64) -> (i64) total {
 b0(v0: i64, v1: i64):
-    v2 = compare ult i64 v0, v1 : Dec
+    v2 = compare ult i64 v0, v1 : Decision
     switch v2 { Yes => b1, No => b2 }
 b1():
     v3 = const 1
@@ -284,7 +284,7 @@ b2():
 
 function main_dle(v0: i64, v1: i64) -> (i64) total {
 b0(v0: i64, v1: i64):
-    v2 = compare ule i64 v0, v1 : Dec
+    v2 = compare ule i64 v0, v1 : Decision
     switch v2 { Yes => b1, No => b2 }
 b1():
     v3 = const 1
@@ -296,7 +296,7 @@ b2():
 
 function main_dgt(v0: i64, v1: i64) -> (i64) total {
 b0(v0: i64, v1: i64):
-    v2 = compare ult i64 v1, v0 : Dec
+    v2 = compare ult i64 v1, v0 : Decision
     switch v2 { Yes => b1, No => b2 }
 b1():
     v3 = const 1
@@ -308,7 +308,7 @@ b2():
 
 function main_dge(v0: i64, v1: i64) -> (i64) total {
 b0(v0: i64, v1: i64):
-    v2 = compare ule i64 v1, v0 : Dec
+    v2 = compare ule i64 v1, v0 : Decision
     switch v2 { Yes => b1, No => b2 }
 b1():
     v3 = const 1
@@ -320,7 +320,7 @@ b2():
 
 function main_deq(v0: i64, v1: i64) -> (i64) total {
 b0(v0: i64, v1: i64):
-    v2 = compare eq i64 v0, v1 : Dec
+    v2 = compare eq i64 v0, v1 : Decision
     switch v2 { Yes => b1, No => b2 }
 b1():
     v3 = const 1
@@ -332,7 +332,7 @@ b2():
 
 function main_dne(v0: i64, v1: i64) -> (i64) total {
 b0(v0: i64, v1: i64):
-    v2 = compare ne i64 v0, v1 : Dec
+    v2 = compare ne i64 v0, v1 : Decision
     switch v2 { Yes => b1, No => b2 }
 b1():
     v3 = const 1
@@ -344,7 +344,7 @@ b2():
 
 function main_dslt(v0: i32, v1: i32) -> (i64) total {
 b0(v0: i32, v1: i32):
-    v2 = compare slt i32 v0, v1 : Dec
+    v2 = compare slt i32 v0, v1 : Decision
     switch v2 { Yes => b1, No => b2 }
 b1():
     v3 = const 1
@@ -356,7 +356,7 @@ b2():
 
 function main_dsle(v0: i32, v1: i32) -> (i64) total {
 b0(v0: i32, v1: i32):
-    v2 = compare sle i32 v0, v1 : Dec
+    v2 = compare sle i32 v0, v1 : Decision
     switch v2 { Yes => b1, No => b2 }
 b1():
     v3 = const 1
@@ -368,7 +368,7 @@ b2():
 
 function main_dsgt(v0: i32, v1: i32) -> (i64) total {
 b0(v0: i32, v1: i32):
-    v2 = compare slt i32 v1, v0 : Dec
+    v2 = compare slt i32 v1, v0 : Decision
     switch v2 { Yes => b1, No => b2 }
 b1():
     v3 = const 1
@@ -380,7 +380,7 @@ b2():
 
 function main_dsge(v0: i32, v1: i32) -> (i64) total {
 b0(v0: i32, v1: i32):
-    v2 = compare sle i32 v1, v0 : Dec
+    v2 = compare sle i32 v1, v0 : Decision
     switch v2 { Yes => b1, No => b2 }
 b1():
     v3 = const 1
@@ -392,7 +392,7 @@ b2():
 
 function main_dfgt(v0: f64, v1: f64) -> (i64) total {
 b0(v0: f64, v1: f64):
-    v2 = fcompare olt f64 v1, v0 : Dec
+    v2 = fcompare olt f64 v1, v0 : Decision
     switch v2 { Yes => b1, No => b2 }
 b1():
     v3 = const 1
@@ -404,7 +404,7 @@ b2():
 
 function main_dfge(v0: f64, v1: f64) -> (i64) total {
 b0(v0: f64, v1: f64):
-    v2 = fcompare ole f64 v1, v0 : Dec
+    v2 = fcompare ole f64 v1, v0 : Decision
     switch v2 { Yes => b1, No => b2 }
 b1():
     v3 = const 1
@@ -416,7 +416,7 @@ b2():
 
 function main_dfne(v0: f64, v1: f64) -> (i64) total {
 b0(v0: f64, v1: f64):
-    v2 = fcompare une f64 v0, v1 : Dec
+    v2 = fcompare une f64 v0, v1 : Decision
     switch v2 { Yes => b1, No => b2 }
 b1():
     v3 = const 1
@@ -428,7 +428,7 @@ b2():
 
 function main_dapart_d14(v0: ptr nonnull, v1: ptr nonnull) -> (i64) total {
 b0(v0: ptr, v1: ptr):
-    v2 = unequal v0, v1 : Dec
+    v2 = unequal v0, v1 : Decision
     switch v2 { Yes => b1, No => b2 }
 b1():
     v3 = const 1
@@ -440,7 +440,7 @@ b2():
 
 function main_dgap(v0: i64, v1: i64) -> (i64) total {
 b0(v0: i64, v1: i64):
-    v2 = compare ult i64 v0, v1 : Dec
+    v2 = compare ult i64 v0, v1 : Decision
     switch v2 { Yes => b1, No => b2 }
 b1():
     v3 = call main_dbelow(v0, v1)

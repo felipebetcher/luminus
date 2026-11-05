@@ -3762,7 +3762,7 @@ fn machine_of(builtins: &lus_core::signature::Builtins, id: GlobalId) -> Option<
         Named::ALL.get(at).copied().map(Machine::Named)
     };
     // `from_bits` of a literal is a float literal: it has no equation. A
-    // test or a comparison gives a `Dec`, as `lt` does.
+    // test or a comparison gives a `Decision`, as `lt` does.
     let float = || {
         let at = builtins
             .globals(Known::FLOATS)
@@ -4163,7 +4163,7 @@ pub(crate) fn refl_tuple<S: Terms>(
     Ok(Some(Value::new(ValueKind::Tuple(fields))))
 }
 
-/// `.Refl` of the equality `ty`, when `ty` is the prelude's `Eq` and its one
+/// `.Refl` of the equality `ty`, when `ty` is the prelude's `Equal` and its one
 /// constructor, at the parameters of `ty`, has the indices of `ty`: the sides
 /// convert.
 ///

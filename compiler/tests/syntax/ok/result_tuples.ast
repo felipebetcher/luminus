@@ -68,7 +68,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name copy))
               (arg

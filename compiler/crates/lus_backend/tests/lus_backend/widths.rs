@@ -76,7 +76,7 @@ struct Lib {
     widths: [CtorId; 4],
     /// `Integer` of `machine.lus`.
     integer: GlobalId,
-    /// `Dec = type { Yes, No }`, what a comparison gives. The proofs its
+    /// `Decision = type { Yes, No }`, what a comparison gives. The proofs its
     /// constructors hold in `prelude.lus` are erased, and left out here.
     dec: TypeConId,
     yes: CtorId,
@@ -132,7 +132,7 @@ impl Lib {
         let integer = b.declare("Integer", ty);
         named.insert(integer, "machine.Integer".to_string());
 
-        let dec = b.declare_type_of("Dec", &[], &[], Some(Class::Many));
+        let dec = b.declare_type_of("Decision", &[], &[], Some(Class::Many));
         let yes = b.declare_ctor(dec, "Yes", &[], &[]);
         let no = b.declare_ctor(dec, "No", &[], &[]);
         let dec_ty = b.type_con(dec);

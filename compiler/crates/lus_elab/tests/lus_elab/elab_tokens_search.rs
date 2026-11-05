@@ -24,7 +24,7 @@ use lus_testkit::{repo_root, snapshot};
 const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      pub Unit = free type { pub Unit };\n\
      pub Bool = free type { pub False, pub True };\n\
-     pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };\n\
+     pub Equal = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };\n\
      pub sym = function (T: Type, a: T, b: T, eq: a == b) -> b == a {\n\
      \x20   match eq { .Refl { .Refl } }\n\
      };\n\

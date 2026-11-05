@@ -32,7 +32,7 @@ fn forms(text: &str) -> Out {
 /// for the tests of tuples and blocks.
 const WRITTEN: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      pub Unit = free type { pub Unit };\n\
-     pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };\n\
+     pub Equal = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };\n\
      pub extern Vec: function (T: ghost Type, n: Nat) -> ghost Type;\n\
      pub extern Heap: linear Type;\n";
 
@@ -262,7 +262,7 @@ fn a_tuple_value_may_stand_where_a_dependent_field_needs_it() {
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
-        "sized : (got: u64, same: Eq(u64, got, one))\nsized = (one, Refl(u64, one))\n"
+        "sized : (got: u64, same: Equal(u64, got, one))\nsized = (one, Refl(u64, one))\n"
     );
 }
 
@@ -853,10 +853,10 @@ fn records(text: &str) -> Out {
 
 // ---- prefixes, classes and roles --------------------------------------------
 
-/// A prelude in the grammar of classes on types: `Nat` and `Eq` are of class
+/// A prelude in the grammar of classes on types: `Nat` and `Equal` are of class
 /// `ghost`, `Box` has the class of what it holds, `Heap` is a token.
 const CLASSES: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-     pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };\n\
+     pub Equal = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };\n\
      pub Box = type (T: Type) { pub Box(value: T) };\n\
      pub extern Heap: linear Type;\n\
      pub extern Region: ghost Type;\n";

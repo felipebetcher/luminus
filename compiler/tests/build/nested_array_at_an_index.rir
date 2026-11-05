@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 variant u64_checked { value(i64); overflow; }
 variant Result_i64 { Ok(i64); Error; }
 symbol exit(int)
@@ -35,7 +35,7 @@ b0():
     jump b1(v21, v22)
 b1(v23: i64, v24: i64):
     v25 = const 2
-    v26 = compare ult i64 v23, v25 : Dec
+    v26 = compare ult i64 v23, v25 : Decision
     switch v26 { Yes => b2, No => b3 }
 b2():
     v27 = elemaddr inbounds v4, [i64; 2], v23

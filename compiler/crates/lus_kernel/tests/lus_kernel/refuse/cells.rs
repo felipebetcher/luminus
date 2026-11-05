@@ -435,7 +435,7 @@ enum Given {
     RepeatThree,
     /// `cells`, a list of contents nothing is known of.
     Unknown,
-    /// `cells`, with `same: Eq(Nat, length(cells), 2)` in scope.
+    /// `cells`, with `same: Equal(Nat, length(cells), 2)` in scope.
     Proved,
     /// `others`, a list of contents of `Unit`.
     OtherElement,

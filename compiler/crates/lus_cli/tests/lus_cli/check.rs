@@ -1398,7 +1398,7 @@ pub written = function (j: u64, inside: nat(j) < 3) -> u64 {
 // ---- the hypothesis of a branch ------------------------------------------------
 
 /// The hypothesis of a branch is read before the branch refines the
-/// scrutinee, so `Eq(d, .Some(g))` names the value `d` had (`lang.md` 2.6).
+/// scrutinee, so `Equal(d, .Some(g))` names the value `d` had (`lang.md` 2.6).
 /// That value holds a closure whose body binds a call that is no term,
 /// which no copy of it would be (rule 6 of `lang.md` 1.3), and only its name
 /// says it; inside the branch `d` is `.Some(g)`.

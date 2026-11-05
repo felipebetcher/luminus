@@ -1,5 +1,5 @@
 variant ptr_test { equal; differ; }
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol memcpy(ptr, const ptr, i64) -> ptr
 symbol memmove(ptr, const ptr, i64) -> ptr
 symbol puts(const ptr) -> int
@@ -42,7 +42,7 @@ b3():
     jump b4(v12)
 b4(v16: i64):
     v20 = const 3
-    v21 = compare ult i64 v16, v20 : Dec
+    v21 = compare ult i64 v16, v20 : Decision
     switch v21 { Yes => b5, No => b6 }
 b5():
     v25 = const 1
@@ -53,7 +53,7 @@ b6():
     jump b7(v32)
 b7(v33: i64):
     v34 = const 7
-    v35 = compare eq i64 v33, v34 : Dec
+    v35 = compare eq i64 v33, v34 : Decision
     switch v35 { Yes => b8, No => b9 }
 b8():
     v36 = string s0
@@ -88,7 +88,7 @@ b3():
     jump b4(v12)
 b4(v16: i64):
     v20 = const 3
-    v21 = compare ult i64 v16, v20 : Dec
+    v21 = compare ult i64 v16, v20 : Decision
     switch v21 { Yes => b5, No => b6 }
 b5():
     v22 = const 1
@@ -115,7 +115,7 @@ b9():
     jump b4(v23)
 b10(v38: i64):
     v39 = const 2
-    v40 = compare eq i64 v38, v39 : Dec
+    v40 = compare eq i64 v38, v39 : Decision
     switch v40 { Yes => b11, No => b12 }
 b11():
     v41 = string s2
@@ -165,7 +165,7 @@ b6():
     jump b7(v24)
 b7(v37: i64):
     v44 = const 3
-    v45 = compare ult i64 v37, v44 : Dec
+    v45 = compare ult i64 v37, v44 : Decision
     switch v45 { Yes => b8, No => b9 }
 b8():
     v52 = const 1
@@ -183,7 +183,7 @@ b9():
     jump b10(v67)
 b10(v68: i64):
     v69 = const 2
-    v70 = compare eq i64 v68, v69 : Dec
+    v70 = compare eq i64 v68, v69 : Decision
     switch v70 { Yes => b11, No => b12 }
 b11():
     v71 = string s4
@@ -217,7 +217,7 @@ b3():
     v9 = const 3
     v10 = call main_ddown(v1, v9)
     v11 = const 0
-    v12 = compare eq i64 v10, v11 : Dec
+    v12 = compare eq i64 v10, v11 : Decision
     switch v12 { Yes => b4, No => b5 }
 b4():
     v13 = string s6
@@ -254,7 +254,7 @@ b0(v0: ptr, v1: i64):
     v3 = sizeof [i64; 5000]
     v4 = callsymbol memcpy(v2, v0, v3)
     v5 = const 0
-    v6 = compare eq i64 v1, v5 : Dec
+    v6 = compare eq i64 v1, v5 : Decision
     switch v6 { Yes => b1, No => b2 }
 b1():
     return v1

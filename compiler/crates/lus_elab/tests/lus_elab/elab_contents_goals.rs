@@ -194,7 +194,7 @@ fn two_contents_of_an_array_equal_cell_by_cell_are_equal_at_the_array() {
     let out = passes(
         "two_contents_of_an_array_equal_cell_by_cell_are_equal_at_the_array",
         "same = function (a: u64, b: u64, c: u64, h: b == c)\n\
-         \x20   -> Eq([a, b], [a, c], T = Content(Array(u64, 2))) {\n\
+         \x20   -> Equal([a, b], [a, c], T = Content(Array(u64, 2))) {\n\
          \x20   _\n\
          };\n",
         &[],

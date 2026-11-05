@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 layout tuple = struct { i8, [i64; 0] }
 layout tuple_1 = struct { tuple, i8 }
 symbol outer_sum(tuple_1) -> i64
@@ -26,7 +26,7 @@ b0():
     v10 = load v9 : i8
     v11 = callsymbol outer_sum(tuple_1{v8, v10})
     v12 = const 1027
-    v13 = compare eq i64 v11, v12 : Dec
+    v13 = compare eq i64 v11, v12 : Decision
     switch v13 { Yes => b1, No => b2 }
 b1():
     v14 = string s0
@@ -42,7 +42,7 @@ b3():
     v20, v21 = callsymbol outer_of(v18, v19)
     v22 = call main_dsum(v20, v21)
     v23 = const 1
-    v24 = compare eq i64 v22, v23 : Dec
+    v24 = compare eq i64 v22, v23 : Decision
     switch v24 { Yes => b4, No => b5 }
 b4():
     v25 = string s2
@@ -68,7 +68,7 @@ b0(v0: i8, v1: i8):
     v7 = fieldaddr v6, tuple, 0
     v8 = load v7 : i8
     v9 = const i8 5
-    v10 = compare eq i8 v8, v9 : Dec
+    v10 = compare eq i8 v8, v9 : Decision
     v11 = fieldaddr v2, tuple_1, 0
     v12 = fieldaddr v11, tuple, 0
     v13 = load v12 : i8
@@ -77,7 +77,7 @@ b1():
     v14 = fieldaddr v2, tuple_1, 1
     v15 = load v14 : i8
     v16 = const i8 6
-    v17 = compare eq i8 v15, v16 : Dec
+    v17 = compare eq i8 v15, v16 : Decision
     v18 = fieldaddr v2, tuple_1, 0
     v19 = fieldaddr v18, tuple, 0
     v20 = load v19 : i8

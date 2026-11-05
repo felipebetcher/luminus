@@ -256,14 +256,14 @@ fn a_runtime_constructor_takes_its_runtime_field_by_name_or_pun() {
 
 #[test]
 fn a_runtime_constructor_with_only_implicit_fields_takes_no_hole() {
-    // `Dec` is a `free type`: `proof` is implicit, found or given by name, and
+    // `Decision` is a `free type`: `proof` is implicit, found or given by name, and
     // `_` in its place is "leave it out", even though no field is named
     // (`lang.md` 2.3).
-    let given = "pub f = function (x: u64) -> Dec(x == x) { .Yes(proof = .Refl) };\n";
+    let given = "pub f = function (x: u64) -> Decision(x == x) { .Yes(proof = .Refl) };\n";
     assert_eq!(codes_of_source(given), Vec::<String>::new());
-    let hole = "pub f = function (x: u64) -> Dec(x == x) { .Yes(proof = _) };\n";
+    let hole = "pub f = function (x: u64) -> Decision(x == x) { .Yes(proof = _) };\n";
     assert_eq!(codes_of_source(hole), vec!["LUS2020"]);
-    let bare_hole = "pub f = function (x: u64) -> Dec(x == x) { .Yes(_) };\n";
+    let bare_hole = "pub f = function (x: u64) -> Decision(x == x) { .Yes(_) };\n";
     assert_eq!(codes_of_source(bare_hole), vec!["LUS2020"]);
 }
 

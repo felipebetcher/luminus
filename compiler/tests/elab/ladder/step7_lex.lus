@@ -47,7 +47,7 @@ pub absurd = function (T: Type, e: Empty) -> T { match e { } };
 // computes from the type of its sides, so two functions equal at every point
 // are equal. A `match` on a proof of it takes its branch where its two sides
 // are one, whatever the proof is.
-pub Eq = prop type (T: Type, left: T, right: T) {
+pub Equal = prop type (T: Type, left: T, right: T) {
     pub Refl: Self(left, left),
 };
 
@@ -153,7 +153,7 @@ pub Result = type (T: Type, E: Type) {
 // A decision that runs about an erased proposition. Both fields are erased,
 // and `free` before `type` says that the tag runs: in the program Dec(P) is a
 // boolean whose meaning the checker remembers.
-pub Dec = free type (P: ghost Type) {
+pub Decision = free type (P: ghost Type) {
     pub Yes(proof: P),
     pub No(refutation: Not(P)),
 };
@@ -658,7 +658,7 @@ pub trailing_zeros_below = function (
 };
 
 // A decision about a and b is one about their successors.
-eq_succ = ghost function (a: Nat, b: Nat, known: Dec(a == b)) -> Dec(Nat.Succ(a) == Nat.Succ(b)) {
+eq_succ = ghost function (a: Nat, b: Nat, known: Decision(a == b)) -> Decision(Nat.Succ(a) == Nat.Succ(b)) {
     match known {
         .Yes(proof = same) { .Yes }
         .No(refutation = differ) { .No(refutation = function (same) { absurd() }) }
@@ -669,7 +669,7 @@ eq_succ = ghost function (a: Nat, b: Nat, known: Dec(a == b)) -> Dec(Nat.Succ(a)
 // proof left out is decided from the equations of the branches (lang.md 3.1).
 // The steps of the contents split on an equality of two indices with it
 // (lang.md 3.1).
-pub eq_nat = ghost function (a: Nat, b: Nat) -> Dec(a == b) {
+pub eq_nat = ghost function (a: Nat, b: Nat) -> Decision(a == b) {
     match a {
         .Zero {
             match b {
@@ -931,7 +931,7 @@ pub magnitude = function (x: Int) -> Nat {
 // Whether two integers are equal: of one constructor, and of equal numbers in
 // it. Each refutation left to a hole is decided from the equations of its
 // branch (lang.md 3.1).
-pub eq_int = ghost function (x: Int, y: Int) -> Dec(x == y) {
+pub eq_int = ghost function (x: Int, y: Int) -> Decision(x == y) {
     match x {
         .NonNeg(a) {
             match y {
@@ -1424,7 +1424,7 @@ pub int_mul_lt_cancel = function (x: Int, y: Int, k: Nat, pos: 0 < k, lt: x * .N
 };
 
 // Whether one integer is at most another.
-pub int_le_dec = ghost function (x: Int, y: Int) -> Dec(x <= y) {
+pub int_le_dec = ghost function (x: Int, y: Int) -> Decision(x <= y) {
     match y - x {
         .NonNeg(k) { .Yes }
         .Neg(k) { .No(refutation = function (le) { absurd() }) }

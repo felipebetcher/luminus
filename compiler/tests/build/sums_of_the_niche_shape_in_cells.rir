@@ -1,7 +1,7 @@
 variant Error_i32 { A0; A1; A2; A3; A4; A5; A6; A7; A8; A9; A10; A11; A12; A13; A14; A15; A16; A17; A18; A19; Other(i32); }
 variant Stopped_Error_i32 { Failed(Error_i32); Cancelled; TimedOut; }
 variant Result_Stopped_Error_i32 { Ok; Error(Stopped_Error_i32); }
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 variant Result_Stopped_Error_i32_tag { Ok; Error; }
 variant niche_test { equal; differ; }
 variant Stopped_Error_i32_tag { Failed; Cancelled; TimedOut; }
@@ -15,7 +15,7 @@ b0():
     store v1, v0
     v2 = call main_dwhich(v1)
     v3 = const 1
-    v4 = compare eq i64 v2, v3 : Dec
+    v4 = compare eq i64 v2, v3 : Decision
     switch v4 { Yes => b1, No => b2 }
 b1():
     v5 = make Stopped_Error_i32.Cancelled()
@@ -23,7 +23,7 @@ b1():
     store v1, v6
     v7 = call main_dwhich(v1)
     v8 = const 4
-    v9 = compare eq i64 v7, v8 : Dec
+    v9 = compare eq i64 v7, v8 : Decision
     switch v9 { Yes => b3, No => b4 }
 b2():
     v33 = const 1
@@ -35,7 +35,7 @@ b3():
     store v1, v11
     v12 = call main_dwhich(v1)
     v13 = const 5
-    v14 = compare eq i64 v12, v13 : Dec
+    v14 = compare eq i64 v12, v13 : Decision
     switch v14 { Yes => b5, No => b6 }
 b4():
     v32 = const 2
@@ -49,7 +49,7 @@ b5():
     store v1, v18
     v19 = call main_dwhich(v1)
     v20 = const 2
-    v21 = compare eq i64 v19, v20 : Dec
+    v21 = compare eq i64 v19, v20 : Decision
     switch v21 { Yes => b7, No => b8 }
 b6():
     v31 = const 3
@@ -62,7 +62,7 @@ b7():
     store v1, v24
     v25 = call main_dwhich(v1)
     v26 = const 3
-    v27 = compare eq i64 v25, v26 : Dec
+    v27 = compare eq i64 v25, v26 : Decision
     switch v27 { Yes => b9, No => b10 }
 b8():
     v30 = const 4

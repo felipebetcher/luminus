@@ -49,7 +49,7 @@ fn a_token_found_by_a_proof_of_its_argument_needs_the_cast_of_the_prelude() {
         (
             "lib/prelude.lus",
             "pub Unit = ghost type { pub Unit };\n\
-             pub Eq = type (T: Type, left: T, right: T) {\n\
+             pub Equal = type (T: Type, left: T, right: T) {\n\
              \x20   pub Refl: Self(left, left),\n\
              };\n\
              pub Nat = type {\n\

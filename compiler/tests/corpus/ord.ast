@@ -30,7 +30,7 @@
                     (name T)))
                 (result
                   (call
-                    (name Dec)
+                    (name Decision)
                     (arg
                       (call
                         (name less)
@@ -49,10 +49,10 @@
                     (name T)))
                 (result
                   (call
-                    (name Dec)
+                    (name Decision)
                     (arg
                       (call
-                        (name Eq)
+                        (name Equal)
                         (arg
                           (name a))
                         (arg
@@ -118,7 +118,7 @@
                       (name Not)
                       (arg
                         (call
-                          (name Eq)
+                          (name Equal)
                           (arg
                             (name a))
                           (arg

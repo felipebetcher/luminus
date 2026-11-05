@@ -177,14 +177,14 @@ impl<'r> Fx<'_, 'r> {
         ok(convert(self.cx, self.levels, at, a, b, &mut NoSolving)).is_equal()
     }
 
-    /// Checks that the core types `proof` as `Eq(A, from, to)`, `A` the type
+    /// Checks that the core types `proof` as `Equal(A, from, to)`, `A` the type
     /// of `from`.
     fn typed(&mut self, proof: TermId, from: &Value<'r>, to: &Value<'r>) {
         let proved = ok(type_of(self.cx, self.levels, &mut self.locals, proof));
         let depth = self.locals.depth();
         let from_term = ok(quote(self.cx, depth, from, QuoteMode::Folded));
         let ty = ok(type_of(self.cx, self.levels, &mut self.locals, from_term));
-        let eq = set(self.b.type_con(Known::PreludeEq), "Eq");
+        let eq = set(self.b.type_con(Known::PreludeEq), "Equal");
         let head = self.cx.store_mut().add(Term::TypeCon(eq), Origin::CHECKER);
         let args = [
             ok(quote(self.cx, depth, &ty, QuoteMode::Folded)),

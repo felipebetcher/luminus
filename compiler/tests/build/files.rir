@@ -1,5 +1,5 @@
 variant niche Option_ptr { None; Some(ptr); }
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol fopen(ptr, ptr) -> Option_ptr
 symbol puts(const ptr) -> int
 symbol fclose(ptr) -> i32
@@ -22,7 +22,7 @@ b1():
 b2(v3: ptr):
     v6 = callsymbol fclose(v3)
     v7 = const i32 0
-    v8 = compare eq i32 v6, v7 : Dec
+    v8 = compare eq i32 v6, v7 : Decision
     switch v8 { Yes => b3, No => b4 }
 b3():
     v9 = string s3

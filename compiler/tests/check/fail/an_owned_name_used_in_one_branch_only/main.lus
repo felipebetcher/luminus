@@ -6,7 +6,7 @@
 
 Heap = linear type { Heap };
 
-bad = function (heap: Heap, d: Dec(Nat.Zero == Nat.Zero)) -> Option(Heap) {
+bad = function (heap: Heap, d: Decision(Nat.Zero == Nat.Zero)) -> Option(Heap) {
     match d {
         .Yes { .Some(value = heap) }
         .No { .None }   //~ ERROR LUS4001

@@ -13,7 +13,7 @@ pub Empty = type { };
 pub Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
 };
-pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
+pub Equal = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
 pub sym = function (T: Type, a: T, b: T, eq: a == b) -> b == a {
     match eq {
         .Refl { .Refl }
@@ -49,7 +49,7 @@ pub Le = type (m: Nat, n: Nat) {
     pub LeStep(k: Nat, rest: Self(m, k)): Self(m, .Succ(k)),
 };
 pub Lt = function (m: Nat, n: Nat) -> Type { .Succ(m) <= n };
-pub Dec = free type (P: ghost Type) { pub Yes(proof: P), pub No(refutation: Not(P)) };
+pub Decision = free type (P: ghost Type) { pub Yes(proof: P), pub No(refutation: Not(P)) };
 pub extern add: function (a: Nat, b: Nat) -> Nat;
 pub extern sub: function (a: Nat, b: Nat) -> Nat;
 pub extern mul: function (a: Nat, b: Nat) -> Nat;
@@ -340,23 +340,23 @@ pub extern lt: function (
     width: const Width,
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> Dec(a < b);
+) -> Decision(a < b);
 pub extern le: function (
     sign: const Sign,
     width: const Width,
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> Dec(a <= b);
+) -> Decision(a <= b);
 pub extern eq: function (
     sign: const Sign,
     width: const Width,
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> Dec(a == b);
+) -> Decision(a == b);
 pub extern ne: function (
     sign: const Sign,
     width: const Width,
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> Dec(a != b);
+) -> Decision(a != b);
 ";

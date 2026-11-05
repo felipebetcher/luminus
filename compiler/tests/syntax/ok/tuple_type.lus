@@ -4,4 +4,4 @@
 
 Opened = (world: World, heap: Heap);
 
-Taken = (got: u64, same: Eq(got, stored));
+Taken = (got: u64, same: Equal(got, stored));

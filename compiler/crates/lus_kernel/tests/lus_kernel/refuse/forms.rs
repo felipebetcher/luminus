@@ -264,7 +264,7 @@ pub struct Fm {
     /// type of `tag` mentions the parameter.
     pub stack: TypeConId,
     pub stack_of: CtorId,
-    /// `Tagged = type { Tagged(n: u64, same: ghost Eq(n, n)) }`: its erased field
+    /// `Tagged = type { Tagged(n: u64, same: ghost Equal(n, n)) }`: its erased field
     /// has a type that mentions the other.
     pub tagged: TypeConId,
     pub tagged_of: CtorId,
@@ -664,12 +664,12 @@ impl Fm {
         call(E::Global(self.c.shell), &[ty, at, content, part, taken])
     }
 
-    /// `Eq(ty, left, right)`.
+    /// `Equal(ty, left, right)`.
     pub fn eq(&self, ty: E, left: E, right: E) -> E {
         call(E::Con(self.c.eq), &[ty, left, right])
     }
 
-    /// `.Refl`, of `Eq(ty, value, value)`.
+    /// `.Refl`, of `Equal(ty, value, value)`.
     pub fn refl(&self, ty: E, value: E) -> E {
         call(E::Ctor(self.c.refl), &[ty, value])
     }
@@ -1767,7 +1767,7 @@ pub fn proof_of_whole(how: Proof) -> Certificate {
 /// ```
 /// A `Keeper` holds a token with no part, so its access is cut only when
 /// it is whole. The part `q` is the whole by the two orders, and the hole of
-/// `Eq(q, 1)` is decided from them: its problem is `q - 1 >= 0`,
+/// `Equal(q, 1)` is decided from them: its problem is `q - 1 >= 0`,
 /// `1 - q >= 0`, the difference `q - 1` and `q > 0` (`lang.md` 3.1), and
 /// its certificate ends at the difference with the two facts in hand.
 ///
@@ -1900,7 +1900,7 @@ pub fn through() -> (Fm, GlobalId) {
 ///     mend(.Tagged(5, <a proof>), c.shell, w.access)
 /// };
 /// ```
-/// The erased field of the content is a proof of `Eq(5, 5)`: `.Refl` at
+/// The erased field of the content is a proof of `Equal(5, 5)`: `.Refl` at
 /// `proved`.
 pub fn tagged(proved: u64) -> (Fm, GlobalId) {
     let mut fm = Fm::new();
@@ -1954,7 +1954,7 @@ pub fn tagged(proved: u64) -> (Fm, GlobalId) {
 /// ```
 /// The shell holds `.Tagged(6, .Refl)`, and `n` is written 5. The erased
 /// field of the content is `.Refl` at `proved`: at 6 it is the proof the
-/// shell holds, of `Eq(6, 6)`, which is not the type of the field at the new
+/// shell holds, of `Equal(6, 6)`, which is not the type of the field at the new
 /// `n`.
 pub fn retagged(proved: u64) -> (Fm, GlobalId) {
     let mut fm = Fm::new();

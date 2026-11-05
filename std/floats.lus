@@ -86,7 +86,7 @@ pub extern bits_inj: function (
     a: Float(precision),
     b: Float(precision),
     same: bits_of(a) == bits_of(b),
-) -> Eq(a, b);
+) -> Equal(a, b);
 
 // ---- The fields ------------------------------------------------------------
 // Each reads the bits `b` of a float as a Nat below pow2 of its width.
@@ -167,23 +167,23 @@ pub extern copysign: function (precision: const Precision, x: Float(precision), 
 // Whether the sign bit of `x` is set: of -0.0 and of a NaN with its sign set
 // too.
 pub extern is_negative: function (precision: const Precision, x: Float(precision))
-    -> Dec(sign_bit(precision, bits_of(x)) == 1);
+    -> Decision(sign_bit(precision, bits_of(x)) == 1);
 
 // ---- The classes -----------------------------------------------------------
 // Each reads the fields, whatever the sign. The proof or the refutation is
 // free: Dec is a tag.
 
 pub extern is_nan: function (precision: const Precision, x: Float(precision))
-    -> Dec(class_of(precision, bits_of(x)) == .Nan);
+    -> Decision(class_of(precision, bits_of(x)) == .Nan);
 
 pub extern is_infinite: function (precision: const Precision, x: Float(precision))
-    -> Dec(class_of(precision, bits_of(x)) == .Infinite);
+    -> Decision(class_of(precision, bits_of(x)) == .Infinite);
 
 pub extern is_zero: function (precision: const Precision, x: Float(precision))
-    -> Dec(class_of(precision, bits_of(x)) == .Zero);
+    -> Decision(class_of(precision, bits_of(x)) == .Zero);
 
 pub extern is_subnormal: function (precision: const Precision, x: Float(precision))
-    -> Dec(class_of(precision, bits_of(x)) == .Subnormal);
+    -> Decision(class_of(precision, bits_of(x)) == .Subnormal);
 
 // ---- The order -------------------------------------------------------------
 // Two floats that are not NaN are in the order of their keys. The bits below
@@ -211,7 +211,7 @@ pub Before = function (precision: Precision, a: Float(precision), b: Float(preci
     )
 };
 
-pub NotAfter = function (precision: Precision, a: Float(precision), b: Float(precision)) -> ghost Type {
+pub BeforeOrSame = function (precision: Precision, a: Float(precision), b: Float(precision)) -> ghost Type {
     (
         ordered: Ordered(a, b),
         less: order_key(precision, bits_of(a)) <= order_key(precision, bits_of(b)),
@@ -228,16 +228,16 @@ pub Same = function (precision: Precision, a: Float(precision), b: Float(precisi
 // a < b, a <= b and a == b, each false where either is a NaN, and a != b,
 // true there. a > b is less of b and a, and a >= b is less_equal of them.
 pub extern less: function (precision: const Precision, a: Float(precision), b: Float(precision))
-    -> Dec(a < b);
+    -> Decision(a < b);
 
 pub extern less_equal: function (precision: const Precision, a: Float(precision), b: Float(precision))
-    -> Dec(a <= b);
+    -> Decision(a <= b);
 
 pub extern equal: function (precision: const Precision, a: Float(precision), b: Float(precision))
-    -> Dec(a == b);
+    -> Decision(a == b);
 
 pub extern not_equal: function (precision: const Precision, a: Float(precision), b: Float(precision))
-    -> Dec(a != b);
+    -> Decision(a != b);
 
 // ---- Conversions -----------------------------------------------------------
 

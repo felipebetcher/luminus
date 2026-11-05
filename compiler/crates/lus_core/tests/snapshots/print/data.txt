@@ -8,7 +8,7 @@
 ghost (first: Nat, second: Nat)
 
 -- a tuple type whose field names an earlier one
-function (stored: ghost Nat) -> (got: linear Nat, same: ghost Eq(Nat, got, stored))
+function (stored: ghost Nat) -> (got: linear Nat, same: ghost Equal(Nat, got, stored))
 
 -- a tuple value
 (1, 2)

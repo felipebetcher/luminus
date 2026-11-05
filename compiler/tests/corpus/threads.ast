@@ -148,7 +148,7 @@
                     (binder same
                       (type
                         (call
-                          (name Eq)
+                          (name Equal)
                           (arg
                             (name back))
                           (arg

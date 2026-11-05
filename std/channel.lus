@@ -60,7 +60,7 @@ invariant = std.invariant;
 // ---- The slots of the ring -------------------------------------------------
 
 // The slot after slot `i`, given whether it is the last of the ring.
-step_at = function (n: Nat, i: Nat, last: Dec(.Succ(i) == n)) -> Nat {
+step_at = function (n: Nat, i: Nat, last: Decision(.Succ(i) == n)) -> Nat {
     match last {
         .Yes { 0 }
         .No { .Succ(i) }
@@ -83,7 +83,7 @@ pub slot_of = function (n: Nat, p: Nat) -> Nat {
     }
 };
 
-step_at_inside = function (n: Nat, i: Nat, last: Dec(.Succ(i) == n), inside: i < n) -> step_at(last) < n {
+step_at_inside = function (n: Nat, i: Nat, last: Decision(.Succ(i) == n), inside: i < n) -> step_at(last) < n {
     match last {
         .Yes { _ }
         .No { _ }
@@ -98,7 +98,7 @@ pub slot_inside = function (n: Nat, p: Nat, some: 0 < n) -> slot_of(n, p) < n {
     }
 };
 
-step_at_next = function (n: Nat, i: Nat, last: Dec(.Succ(i) == n), more: .Succ(i) < n) -> step_at(last) == .Succ(i) {
+step_at_next = function (n: Nat, i: Nat, last: Decision(.Succ(i) == n), more: .Succ(i) < n) -> step_at(last) == .Succ(i) {
     match last {
         .Yes(proof = at_end) {
             .Refl = at_end;
@@ -272,7 +272,7 @@ prepend = tracked function (
     (run = joined)
 };
 
-step_at_last = function (n: Nat, i: Nat, last: Dec(.Succ(i) == n), at_end: .Succ(i) == n) -> step_at(last) == 0 {
+step_at_last = function (n: Nat, i: Nat, last: Decision(.Succ(i) == n), at_end: .Succ(i) == n) -> step_at(last) == 0 {
     match last {
         .Yes { .Refl }
         .No(refutation = more) { match more(at_end) { } }
@@ -1259,7 +1259,7 @@ settle_flag = tracked function (
     last: Write,
     here: View,
     found: ghost u64,
-    ok: Dec(found == 0),
+    ok: Decision(found == 0),
     saw: In(here),
     m: ghost u64,
     waits: Waits(flag, id, m),
@@ -1312,7 +1312,7 @@ set_rx_waits = function (
     mask: Mask(thread, bound),
 ) -> (
     found: ghost u64,
-    ok: Dec(found == 0),
+    ok: Decision(found == 0),
     got: match ok {
         .Yes { (waits: Waits(at.rx_waits.ref, names.ids.rxw, 1)) }
         .No { (waits: Waits(at.rx_waits.ref, names.ids.rxw, m)) }
@@ -1420,7 +1420,7 @@ set_tx_waits = function (
     mask: Mask(thread, bound),
 ) -> (
     found: ghost u64,
-    ok: Dec(found == 0),
+    ok: Decision(found == 0),
     got: match ok {
         .Yes { (waits: Waits(at.tx_waits.ref, names.ids.txw, 1)) }
         .No { (waits: Waits(at.tx_waits.ref, names.ids.txw, m)) }
@@ -1940,14 +1940,14 @@ published = tracked function (
 };
 
 // A cell of the ring that holds a message, as a message of its slot.
-pack = tracked function (T: linear Type, n: Nat, slots: Ref(Array(T, n)), k: Nat, cell: Ref(T), cell_at: Eq(cell, at_cell(slots, k)), item: ghost T, access: Access(cell, .Init(item)))
+pack = tracked function (T: linear Type, n: Nat, slots: Ref(Array(T, n)), k: Nat, cell: Ref(T), cell_at: Equal(cell, at_cell(slots, k)), item: ghost T, access: Access(cell, .Init(item)))
     -> (message: Message(slots, k)) {
     .Refl = cell_at;
     (message = (item = item, access = access))
 };
 
 // An empty cell of the ring, at the address its index gives.
-unpack_empty = tracked function (T: linear Type, n: Nat, slots: Ref(Array(T, n)), k: Nat, cell: Ref(T), cell_at: Eq(cell, at_cell(slots, k)), access: Access(at_cell(slots, k), .Uninit))
+unpack_empty = tracked function (T: linear Type, n: Nat, slots: Ref(Array(T, n)), k: Nat, cell: Ref(T), cell_at: Equal(cell, at_cell(slots, k)), access: Access(at_cell(slots, k), .Uninit))
     -> (access: Access(cell, .Uninit)) {
     .Refl = cell_at;
     (access)
@@ -2505,7 +2505,7 @@ moved_stage = tracked function (
 };
 
 // A message of the ring at the address its index gives.
-unpack_full = tracked function (T: linear Type, n: Nat, slots: Ref(Array(T, n)), k: Nat, cell: Ref(T), cell_at: Eq(cell, at_cell(slots, k)), message: Message(slots, k))
+unpack_full = tracked function (T: linear Type, n: Nat, slots: Ref(Array(T, n)), k: Nat, cell: Ref(T), cell_at: Equal(cell, at_cell(slots, k)), message: Message(slots, k))
     -> (item: ghost T, access: Access(cell, .Init(item))) {
     .Refl = cell_at;
     (item = item, access = access) = message;
@@ -2513,7 +2513,7 @@ unpack_full = tracked function (T: linear Type, n: Nat, slots: Ref(Array(T, n)),
 };
 
 // An empty cell of the ring at its address, as the cell of its slot.
-repack_empty = tracked function (T: linear Type, n: Nat, slots: Ref(Array(T, n)), k: Nat, cell: Ref(T), cell_at: Eq(cell, at_cell(slots, k)), access: Access(cell, .Uninit))
+repack_empty = tracked function (T: linear Type, n: Nat, slots: Ref(Array(T, n)), k: Nat, cell: Ref(T), cell_at: Equal(cell, at_cell(slots, k)), access: Access(cell, .Uninit))
     -> (access: Access(at_cell(slots, k), .Uninit)) {
     .Refl = cell_at;
     (access)

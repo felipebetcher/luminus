@@ -1,5 +1,5 @@
-// An `Eq` between terms that are not `Nat` identifies atoms: with
-// `Eq(a, b)` over `u64` in scope, `nat(a)` and `nat(b)` are one unknown
+// An `Equal` between terms that are not `Nat` identifies atoms: with
+// `Equal(a, b)` over `u64` in scope, `nat(a)` and `nat(b)` are one unknown
 // (lang.md 3.1).
 // The one hole is `small`, which the call leaves out. Its goal is
 // `Le(nat(a), nat(b))` and it reads the hypothesis `known`. Without `known`

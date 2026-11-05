@@ -386,8 +386,8 @@ fn two_halves_given_to_two_calls_are_mended_as_they_were_cut() {
         "two_halves_given_to_two_calls_are_mended_as_they_were_cut",
         &format!(
             "{LOOK}pub halves = function (buf: Ref(Array(u64, 4)), cells: ghost Array(u64, 4), access: Access(buf, cells),\n\
-             \x20                      left: Ref(Array(u64, 2)), is_left: Eq(left, at_offset(buf, 0, count = 2)),\n\
-             \x20                      right: Ref(Array(u64, 2)), is_right: Eq(right, at_offset(buf, 2, count = 2)))\n\
+             \x20                      left: Ref(Array(u64, 2)), is_left: Equal(left, at_offset(buf, 0, count = 2)),\n\
+             \x20                      right: Ref(Array(u64, 2)), is_right: Equal(right, at_offset(buf, 2, count = 2)))\n\
              \x20   -> (access: Access(buf, cells)) {{\n\
              \x20   look_at(at = left);\n\
              \x20   look_at(at = right);\n\
@@ -409,8 +409,8 @@ fn two_halves_written_by_two_calls_are_mended_into_the_two_contents() {
         "two_halves_written_by_two_calls_are_mended_into_the_two_contents",
         &format!(
             "{CLEAR}pub halves = function (buf: Ref(Array(u64, 4)), cells: ghost Array(u64, 4), access: Access(buf, cells),\n\
-             \x20                      left: Ref(Array(u64, 2)), is_left: Eq(left, at_offset(buf, 0, count = 2)),\n\
-             \x20                      right: Ref(Array(u64, 2)), is_right: Eq(right, at_offset(buf, 2, count = 2)))\n\
+             \x20                      left: Ref(Array(u64, 2)), is_left: Equal(left, at_offset(buf, 0, count = 2)),\n\
+             \x20                      right: Ref(Array(u64, 2)), is_right: Equal(right, at_offset(buf, 2, count = 2)))\n\
              \x20   -> (access: Access(buf, append([.Init(0); 2], [.Init(0); 2], T = Content(u64)))) {{\n\
              \x20   clear(at = left);\n\
              \x20   clear(at = right);\n\
@@ -435,7 +435,7 @@ fn a_range_in_the_middle_given_to_a_call_is_mended_as_it_was_cut() {
         "a_range_in_the_middle_given_to_a_call_is_mended_as_it_was_cut",
         &format!(
             "{LOOK}pub middle = function (buf: Ref(Array(u64, 4)), cells: ghost Array(u64, 4), access: Access(buf, cells),\n\
-             \x20                      mid: Ref(Array(u64, 2)), is_mid: Eq(mid, at_offset(buf, 1, count = 2)))\n\
+             \x20                      mid: Ref(Array(u64, 2)), is_mid: Equal(mid, at_offset(buf, 1, count = 2)))\n\
              \x20   -> (access: Access(buf, cells)) {{\n\
              \x20   look_at(at = mid);\n\
              }};\n"
@@ -459,7 +459,7 @@ fn a_range_in_the_middle_written_by_a_call_is_mended_around_what_it_left() {
         "a_range_in_the_middle_written_by_a_call_is_mended_around_what_it_left",
         &format!(
             "{CLEAR}pub middle = function (buf: Ref(Array(u64, 4)), cells: ghost Array(u64, 4), access: Access(buf, cells),\n\
-             \x20                      mid: Ref(Array(u64, 2)), is_mid: Eq(mid, at_offset(buf, 1, count = 2)))\n\
+             \x20                      mid: Ref(Array(u64, 2)), is_mid: Equal(mid, at_offset(buf, 1, count = 2)))\n\
              \x20   -> (access: Access(buf, append(take(1, cells), append([.Init(0); 2], drop(3, cells), T = Content(u64))))) {{\n\
              \x20   clear(at = mid);\n\
              }};\n"
@@ -543,11 +543,11 @@ fn two_ranges_that_start_at_numbers_decided_equal_are_one_address() {
     let out = passes(
         "two_ranges_that_start_at_numbers_decided_equal_are_one_address",
         "pub same = function (n: Nat, a: Ref(Array(u64, n)), k: Nat, c: Nat)\n\
-         \x20   -> Eq(at_offset(a, k + 1, count = c), at_offset(a, .Succ(k), count = c)) {\n\
+         \x20   -> Equal(at_offset(a, k + 1, count = c), at_offset(a, .Succ(k), count = c)) {\n\
          \x20   _\n\
          };\n\
          pub inner = function (n: Nat, a: Ref(Array(u64, n)), k: Nat, c: Nat)\n\
-         \x20   -> Eq(at_offset(at_offset(a, k, count = sub(n, k)), 1, count = c), at_offset(a, .Succ(k), count = c)) {\n\
+         \x20   -> Equal(at_offset(at_offset(a, k, count = sub(n, k)), 1, count = c), at_offset(a, .Succ(k), count = c)) {\n\
          \x20   law = memory.offset_of_offset(a, k, sub(n, k), 1, c);\n\
          \x20   _\n\
          };\n",
@@ -564,7 +564,7 @@ fn two_ranges_that_start_at_numbers_nothing_relates_are_not_one_address() {
         "two_ranges_that_start_at_numbers_nothing_relates_are_not_one_address",
         "LUS3002",
         "pub same = function (n: Nat, a: Ref(Array(u64, n)), k: Nat, j: Nat, c: Nat)\n\
-         \x20   -> Eq(at_offset(a, j, count = c), at_offset(a, k, count = c)) {\n\
+         \x20   -> Equal(at_offset(a, j, count = c), at_offset(a, k, count = c)) {\n\
          \x20   _\n\
          };\n",
     );
@@ -643,7 +643,7 @@ fn a_read_whose_side_of_a_split_is_not_full_shows_that_side() {
     );
 }
 
-/// A hypothesis `Not(Eq(i, j))` decides that the index written is not the
+/// A hypothesis `Not(Equal(i, j))` decides that the index written is not the
 /// one read (`lang.md` 3.1), so the read is not split: the cell read is the
 /// one of `cells`, which nothing says is full (LUS4005), and no side of a
 /// split is named.
@@ -709,8 +709,8 @@ fn a_read_through_the_address_of_a_field_of_an_element() {
     assert!(out.dump.contains("as_array(Pair,"), "{}", out.dump);
 }
 
-/// A write at `j` and a read at `k`, with `Eq(k, j)` at `u64` in scope: 3.1
-/// reads `Eq(nat(k), nat(j))`, a hypothesis it makes of that one, and the
+/// A write at `j` and a read at `k`, with `Equal(k, j)` at `u64` in scope: 3.1
+/// reads `Equal(nat(k), nat(j))`, a hypothesis it makes of that one, and the
 /// step of the read over the write decides the two indices equal with it
 /// (`lang.md` 3.1). The value read is the one written.
 #[test]

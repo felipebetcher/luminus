@@ -13,7 +13,7 @@
 // the address the last cell holds and read at the field itself.
 // `static_addresses.c` defines the two symbols.
 
-variant Dec { yes; no; }
+variant Decision { yes; no; }
 layout Pair = struct { i32, i64 }
 symbol putchar(int) -> int
 declared gate: i64
@@ -37,11 +37,11 @@ b0(v0: i64):
     jump b1(v0, v1)
 b1(v2: i64, v3: i64):
     v4 = const 10
-    v5 = compare ult i64 v2, v4 : Dec
+    v5 = compare ult i64 v2, v4 : Decision
     switch v5 { yes => b2, no => b3 }
 b2():
     v6 = const 0
-    v7 = compare eq i64 v3, v6 : Dec
+    v7 = compare eq i64 v3, v6 : Decision
     switch v7 { yes => b4, no => b5 }
 b3():
     v8 = int subnuw i64 v2, v4

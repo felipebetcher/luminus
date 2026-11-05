@@ -345,7 +345,7 @@ fn the_address_of_a_register_of_a_block_is_a_value_form() {
         "pub Registers = type { Registers(status: u64, data: u64) };\n\
          pub extern BLOCK: Ref(Registers);\n\
          pub status_at = BLOCK.status.ref;\n\
-         pub same: Eq(status_at, BLOCK.status.ref) = .Refl;\n\
+         pub same: Equal(status_at, BLOCK.status.ref) = .Refl;\n\
          pub data_at = function () -> Ref(u64) {\n\
          \x20   BLOCK.data.ref\n\
          };\n",

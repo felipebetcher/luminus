@@ -1,6 +1,6 @@
 variant Shape_i8_i64_i64 { Empty; Narrow(i8); Wide(i64, i64); }
 variant ptr_test { equal; differ; }
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 variant niche Link_ptr { End; Next(ptr); }
 symbol puts(const ptr) -> int
 symbol exit(int)
@@ -46,7 +46,7 @@ b3():
     v20 = load v19 : byte
     v21 = numberof v20
     v22 = const i8 7
-    v23 = compare eq i8 v21, v22 : Dec
+    v23 = compare eq i8 v21, v22 : Decision
     switch v23 { Yes => b4, No => b5 }
 b4():
     v24 = string s0
@@ -62,7 +62,7 @@ b6():
     v30 = load v29 : byte
     v31 = numberof v30
     v32 = const i8 9
-    v33 = compare eq i8 v31, v32 : Dec
+    v33 = compare eq i8 v31, v32 : Decision
     switch v33 { Yes => b7, No => b8 }
 b7():
     v34 = string s2
@@ -115,7 +115,7 @@ b16():
     jump b17(v62, v63)
 b17(v64: i64, v65: i8):
     v66 = const 8
-    v67 = compare ult i64 v64, v66 : Dec
+    v67 = compare ult i64 v64, v66 : Decision
     switch v67 { Yes => b18, No => b19 }
 b18():
     v68 = elemaddr inbounds v52, byte, v64
@@ -129,7 +129,7 @@ b19():
     jump b20(v65)
 b20(v74: i8):
     v75 = const i8 0
-    v76 = compare eq i8 v74, v75 : Dec
+    v76 = compare eq i8 v74, v75 : Decision
     switch v76 { Yes => b21, No => b22 }
 b21():
     v77 = string s7

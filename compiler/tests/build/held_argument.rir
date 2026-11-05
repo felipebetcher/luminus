@@ -1,5 +1,5 @@
 variant ptr_test { equal; differ; }
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 layout tuple = struct { [i64; 5000] }
 symbol memcpy(ptr, const ptr, i64) -> ptr
 symbol puts(const ptr) -> int
@@ -34,7 +34,7 @@ b2():
 b3():
     v12 = call main_dlast(v1)
     v13 = const 7
-    v14 = compare eq i64 v12, v13 : Dec
+    v14 = compare eq i64 v12, v13 : Decision
     switch v14 { Yes => b4, No => b5 }
 b4():
     v15 = string s0
@@ -70,7 +70,7 @@ b3():
     v28 = elemaddr inbounds v1, i64, v27
     v29 = load v28 : i64
     v30 = const 9
-    v31 = compare eq i64 v29, v30 : Dec
+    v31 = compare eq i64 v29, v30 : Decision
     switch v31 { Yes => b4, No => b5 }
 b4():
     v32 = string s2

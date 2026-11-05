@@ -3,4 +3,4 @@ roles argument(x named)
 argument = function (x: u64) { { make(): (token: Token) = make(); spend(make().token, x); }; }
 scrutinee : function (x: u64) -> u64
 roles scrutinee(x named)
-scrutinee = function (x: u64) { { make(): (token: Token) = make(); match make() as _ return u64 { (held) with (_: ghost Eq((token: Token), make(), (held))) => spend(held, x), }; }; }
+scrutinee = function (x: u64) { { make(): (token: Token) = make(); match make() as _ return u64 { (held) with (_: ghost Equal((token: Token), make(), (held))) => spend(held, x), }; }; }

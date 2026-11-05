@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol puts(const ptr) -> int
 symbol exit(int)
 string s0 = "the first read found 1"
@@ -21,7 +21,7 @@ b0():
     store v6, v1
     v7, v8, v9 = call main_dthree(v2, v2, v2)
     v10 = const 1
-    v11 = compare eq i64 v7, v10 : Dec
+    v11 = compare eq i64 v7, v10 : Decision
     switch v11 { Yes => b1, No => b2 }
 b1():
     v12 = string s0
@@ -33,7 +33,7 @@ b2():
     jump b3()
 b3():
     v16 = const 2
-    v17 = compare eq i64 v8, v16 : Dec
+    v17 = compare eq i64 v8, v16 : Decision
     switch v17 { Yes => b4, No => b5 }
 b4():
     v18 = string s2
@@ -45,7 +45,7 @@ b5():
     jump b6()
 b6():
     v22 = const 1
-    v23 = compare eq i64 v9, v22 : Dec
+    v23 = compare eq i64 v9, v22 : Decision
     switch v23 { Yes => b7, No => b8 }
 b7():
     v24 = string s4

@@ -2,7 +2,7 @@
 //! full when it is `.Init(v)` of some `v`.
 //!
 //! The goal holds when the steps of the contents, and then the closure over
-//! the `Eq` hypotheses in scope, bring the content to a constructor `.Init`
+//! the `Equal` hypotheses in scope, bring the content to a constructor `.Init`
 //! ([`contents::full_content`]). The proof is then the one constructor of `Full`,
 //! `.Full(v): Full(.Init(v))`, carried along the equation the steps proved by
 //! `cast` of the prelude. So what comes out is a term the core types like any
@@ -74,7 +74,7 @@ pub struct Found<'r> {
     pub content: Value<'r>,
     /// The value it holds.
     pub value: Value<'r>,
-    /// The proof of `Eq(content, .Init(value))`.
+    /// The proof of `Equal(content, .Init(value))`.
     pub same: TermId,
     /// How many binders the terms stand under.
     pub depth: Lvl,
@@ -126,7 +126,7 @@ pub fn proof<'r>(
     let family = cx
         .store_mut()
         .add(Term::Lam(telescope, family), Origin::CHECKER);
-    // The steps proved `Eq(content, .Init(v))`, and the cast goes from
+    // The steps proved `Equal(content, .Init(v))`, and the cast goes from
     // `.Init(v)` to the content.
     let back = app(cx, Term::Global(sym), &[of, written, from, same]);
     let args = [of, from, written, family, proved, back];

@@ -3,7 +3,7 @@ std/prelude.lus
   Empty: erased
   Not: erased
   absurd: not erased
-  Eq: erased
+  Equal: erased
   sym: erased
   trans: erased
   cong: erased
@@ -12,7 +12,7 @@ std/prelude.lus
   cast_with: not erased
   Option: erased
   Result: erased
-  Dec: erased
+  Decision: erased
   Maybe: erased
   Bool: erased
   Splits: not erased

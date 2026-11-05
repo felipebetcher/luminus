@@ -30,7 +30,7 @@ pub Nat = type {
     pub Succ(pred: Self),
 };
 
-pub Eq = type (T: Type, left: T, right: T) {
+pub Equal = type (T: Type, left: T, right: T) {
     pub Refl: Self(left, left),
 };
 
@@ -211,7 +211,7 @@ fn eq_keeps_its_type_and_its_left_side_and_makes_the_right_one_an_index() {
     // `left`, and `left` where `right` stands.
     let out = main("");
     assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(out.type_of("Eq"), Some((2, 1)));
+    assert_eq!(out.type_of("Equal"), Some((2, 1)));
 }
 
 #[test]
@@ -430,17 +430,17 @@ fn a_name_that_is_no_implicit_field_is_an_error() {
 
 #[test]
 fn refl_makes_the_two_sides_of_an_equality_equal() {
-    let out = main("pub p: Eq(.Succ(.Zero), .Succ(.Zero), T = Nat) = .Refl;\n");
+    let out = main("pub p: Equal(.Succ(.Zero), .Succ(.Zero), T = Nat) = .Refl;\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
-        "p : Eq(Nat, Succ(Zero), Succ(Zero))\np = Refl(Nat, 1)\n"
+        "p : Equal(Nat, Succ(Zero), Succ(Zero))\np = Refl(Nat, 1)\n"
     );
 }
 
 #[test]
 fn refl_between_two_sides_that_differ_is_a_mismatch() {
-    let out = main("pub bad: Eq(.Zero, .Succ(.Zero), T = Nat) = .Refl;\n");
+    let out = main("pub bad: Equal(.Zero, .Succ(.Zero), T = Nat) = .Refl;\n");
     assert_eq!(out.codes(), vec!["LUS2001"]);
 }
 
@@ -451,11 +451,11 @@ fn a_literal_and_the_constructors_of_nat_are_one_value() {
     // `Nat`, `Zero` and `Succ` of the module `prelude` are the builtins
     // (`lang.md` 2.11), so `.Succ(.Zero)` and `1` are the same value and
     // `.Refl` holds between them.
-    let out = main("pub p: Eq(.Succ(.Zero), 1, T = Nat) = .Refl;\n");
+    let out = main("pub p: Equal(.Succ(.Zero), 1, T = Nat) = .Refl;\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     // `.Refl` needs its two sides to be one value, and they are: the
     // parameter it took from the expected type is the number.
-    assert_eq!(out.dump, "p : Eq(Nat, Succ(Zero), 1)\np = Refl(Nat, 1)\n");
+    assert_eq!(out.dump, "p : Equal(Nat, Succ(Zero), 1)\np = Refl(Nat, 1)\n");
 }
 
 #[test]
@@ -478,7 +478,7 @@ fn the_constructors_of_nat_make_closed_numbers() {
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
-        "n : Nat\nn = Succ(Succ(Succ(Zero)))\np : Eq(Nat, n, 3)\np = Refl(Nat, n)\n"
+        "n : Nat\nn = Succ(Succ(Succ(Zero)))\np : Equal(Nat, n, 3)\np = Refl(Nat, n)\n"
     );
 }
 
@@ -706,7 +706,7 @@ fn a_type_that_failed_keeps_its_name_and_has_no_constructor() {
 #[test]
 fn the_same_input_gives_the_same_text() {
     let text = "pub x: Option(Nat) = .Some(value = .Zero);\n\
-                pub p: Eq(.Succ(.Zero), 1, T = Nat) = .Refl;\n\
+                pub p: Equal(.Succ(.Zero), 1, T = Nat) = .Refl;\n\
                 pub bad: Nat = .Unit;\n";
     let first = main(text);
     let second = main(text);
@@ -806,11 +806,11 @@ fn with_classes(text: &str) -> (Vec<String>, String) {
 #[test]
 fn a_type_is_an_erased_callee_and_a_parameter_a_later_one_names_is_implicit() {
     let (codes, roles) =
-        with_classes("Eq = type (T: Type, left: T, right: T) { Refl: Self(left, left) };\n");
+        with_classes("Equal = type (T: Type, left: T, right: T) { Refl: Self(left, left) };\n");
     assert!(codes.is_empty(), "{codes:?}");
     assert_eq!(
         roles,
-        "Eq(T implicit, left positional, right positional)\nEq.Refl()\n"
+        "Equal(T implicit, left positional, right positional)\nEq.Refl()\n"
     );
 }
 
@@ -845,15 +845,15 @@ fn the_constructors_of_a_runtime_type_name_their_runtime_fields() {
 
 #[test]
 fn a_mark_before_type_declares_its_class() {
-    // `Dec` is structurally `ghost` and declared `free`; `List` holds runtime
+    // `Decision` is structurally `ghost` and declared `free`; `List` holds runtime
     // fields and is declared `ghost`, so its constructors are positional.
     let (codes, roles) = with_classes(
-        "Dec = free type (P: ghost Type) { Yes(proof: P), No };\n\
+        "Decision = free type (P: ghost Type) { Yes(proof: P), No };\n\
          List = ghost type (T: Type) { Nil, Cons(head: T, tail: Self(T)) };\n\
          Fd = linear type { Fd(raw: Region) };\n",
     );
     assert!(codes.is_empty(), "{codes:?}");
-    assert!(roles.contains("Dec.Yes(proof implicit)\n"), "{roles}");
+    assert!(roles.contains("Decision.Yes(proof implicit)\n"), "{roles}");
     assert!(
         roles.contains("List.Cons(head positional, tail positional)\n"),
         "{roles}"

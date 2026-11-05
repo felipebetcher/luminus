@@ -15,7 +15,7 @@ via = function (n: u64, ops: const Ops) -> u64 {
 };
 
 same = function (n: u64, o: const Ops) -> u64 {
-    t: Eq(via(n = 1, ops = o), via(n = 1, ops = o)) = .Refl;   //~ ERROR LUS4021
+    t: Equal(via(n = 1, ops = o), via(n = 1, ops = o)) = .Refl;   //~ ERROR LUS4021
     n
 };
 
@@ -29,6 +29,6 @@ by_pattern = function (n: u64, ops: const Ops) -> u64 {
 };
 
 kept = function (n: u64, o: const Ops) -> u64 {
-    t: Eq(by_pattern(n = 1, ops = o), by_pattern(n = 1, ops = o)) = .Refl;   //~ ERROR LUS4021
+    t: Equal(by_pattern(n = 1, ops = o), by_pattern(n = 1, ops = o)) = .Refl;   //~ ERROR LUS4021
     n
 };

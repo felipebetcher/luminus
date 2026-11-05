@@ -5,8 +5,8 @@
 //! and the failing one says why: the field that has a size, or the two
 //! constructors whose results unify or may unify.
 //!
-//! The types are the ones `lang.md` 3.3 names: `Eq`, `Acc`, `Unit`, `Empty`,
-//! `Le`, `Dec`, `Nat`, `List`, and a `Chain`-like type that holds itself.
+//! The types are the ones `lang.md` 3.3 names: `Equal`, `Acc`, `Unit`, `Empty`,
+//! `Le`, `Decision`, `Nat`, `List`, and a `Chain`-like type that holds itself.
 
 use lus_core::check::nosize::{
     NoSize, SizeReason, SizedField, UnifyingCtors, covers, is_hypothesis, no_size, no_size_at,
@@ -332,7 +332,7 @@ fn a_field_of_a_tuple_stands_under_the_fields_before_it() {
 #[test]
 fn a_type_of_one_constructor_with_erased_fields_has_no_size() {
     let region = Region::new();
-    // `Eq(T, left, right)` with `refl: Eq(T, left, left)`: one constructor,
+    // `Equal(T, left, right)` with `refl: Equal(T, left, left)`: one constructor,
     // no field, nothing to tell apart.
     let mut b = Builder::new();
     let (_, byte_ty) = extern_type(&mut b, "Byte");
@@ -342,7 +342,7 @@ fn a_type_of_one_constructor_with_erased_fields_has_no_size() {
     let left = b.written(Written::Ghost, "left", carrier);
     let carrier = b.var(1);
     let right = b.written(Written::Ghost, "right", carrier);
-    let id = b.declare_type("Eq", &[t, left], &[right]);
+    let id = b.declare_type("Equal", &[t, left], &[right]);
     let same = b.var(0);
     b.declare_ctor(id, "refl", &[], &[same]);
     let former = b.type_con(id);
@@ -376,13 +376,13 @@ fn a_type_of_one_constructor_of_no_field_has_no_size() {
 #[test]
 fn two_constructors_with_the_same_result_take_a_tag() {
     let region = Region::new();
-    // `Dec(P)`: both fields are erased, and `yes` and `no` have one result
+    // `Decision(P)`: both fields are erased, and `yes` and `no` have one result
     // type, so it takes a tag to tell them apart (`lang.md` 3.3).
     let mut b = Builder::new();
     let (_, byte_ty) = extern_type(&mut b, "Byte");
     let sort = b.sort();
     let p = b.erased("P", sort);
-    let id = b.declare_type("Dec", &[p], &[]);
+    let id = b.declare_type("Decision", &[p], &[]);
     let claim = b.var(0);
     let proof = b.written(Written::Ghost, "proof", claim);
     let yes = b.declare_ctor(id, "yes", &[proof], &[]);

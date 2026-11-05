@@ -115,7 +115,7 @@ fn run(text: &str) -> Out {
 /// The second `convert` owes a goal under the branches of the first: the
 /// one that took `(to, same)` apart defined locals, so the goal is closed
 /// over the locals it needs, and the hypothesis of that branch is one of
-/// them. Its type is an `Eq` at a tuple type whose `same` mentions its
+/// them. Its type is an `Equal` at a tuple type whose `same` mentions its
 /// `to`. Written at its new place, that `to` has the number of a local a
 /// branch defined, and it is still the field.
 #[test]

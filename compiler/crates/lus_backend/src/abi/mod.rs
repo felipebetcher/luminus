@@ -1092,7 +1092,7 @@ mod tests {
         let mut program = Program::new();
         program.variants = vec![
             VariantDef {
-                name: "Dec".to_string(),
+                name: "Decision".to_string(),
                 ctors: vec![bare("yes"), bare("no")],
                 untagged: false,
                 tagged: None,

@@ -1907,7 +1907,7 @@ pub fn note_known<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, found: Found) -> bool
 }
 
 /// The decided holes the equations of `lang.md` 2.15 give their proofs by:
-/// for `lt`, `le` and `ne` the proposition of the `Dec` and its negation,
+/// for `lt`, `le` and `ne` the proposition of the `Decision` and its negation,
 /// for `eq` the negation, and for each checked form the refutation its `.Error` carries.
 /// Of `floats.lus`, a comparison has both, and a test, whose claim is an
 /// equation that `.Refl` proves, the negation. Each goal is the extern's own

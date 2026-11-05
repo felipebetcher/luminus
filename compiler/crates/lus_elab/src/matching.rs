@@ -1461,7 +1461,7 @@ fn inductive<'r>(
             return Err(data_out_of_a_match(ctx, &shape.subject.ty, &whole, at));
         }
     }
-    // A `match` on a proof of `Eq` whose branch is cast along it is the
+    // A `match` on a proof of `Equal` whose branch is cast along it is the
     // primitive cast, where the branch refines a variable that neither its
     // body nor the motive names (`lang.md` 1.5).
     if place.is_none()
@@ -1485,7 +1485,7 @@ fn inductive<'r>(
     Ok(ctx.add(Term::Match(id), at))
 }
 
-/// The primitive cast a `match` on a proof of `Eq(T, a, b)` is, where its
+/// The primitive cast a `match` on a proof of `Equal(T, a, b)` is, where its
 /// one branch refined `b` to `a`, or `a` to `b`: `cast(F(a), F(b), ap(F,
 /// a, b, e), body)`, with `F` the motive read as a function of the refined
 /// side, and the other way with `sym` (`lang.md` 1.5). `None` where
@@ -1843,7 +1843,7 @@ enum Answer<'r> {
 }
 
 /// One equation of indices, as a branch whose unification stopped keeps it:
-/// `Eq(ty, scrutinee, ctor)`. Each side has its own type, read where its
+/// `Equal(ty, scrutinee, ctor)`. Each side has its own type, read where its
 /// telescope puts it: once an equation stays open, a later one whose type
 /// mentions it can have two sides of two types (`lang.md` 2.6).
 #[derive(Clone)]
@@ -2190,7 +2190,7 @@ fn branch<'r>(
             Answer::No(..) => return Err(ElabError::Core(CoreError::Malformed)),
             // A branch whose unification stopped does not refine the
             // scrutinee to its constructor, and its hypotheses are the
-            // equations left open, not `Eq(e, .C(fields))`, which would equate
+            // equations left open, not `Equal(e, .C(fields))`, which would equate
             // values of two different types (`lang.md` 2.6).
             Answer::Open(_, _, kept) => {
                 let owed = kept
@@ -2832,7 +2832,7 @@ fn define_scrutinee<'r>(
 /// at the address states `.C` (`lang.md` 2.10). A content `.Init(x)` whose
 /// `x` the branch defines as `.C(fields)` states it already. Any other, a
 /// path as `want.op`, is cast along what 3.2 reads of the hypothesis of the
-/// branch, `Eq(x, .C(fields))`: the two contents are equal, and the body has
+/// branch, `Equal(x, .C(fields))`: the two contents are equal, and the body has
 /// the access at `.Init(.C(fields))`. A shell the tag was read through is
 /// cast the same way.
 fn stated_in_branch<'r>(
@@ -2914,7 +2914,7 @@ fn refines_the_name<'r>(ctx: &Ctx<'_, 'r>, shape: &Shape<'_, 'r>) -> bool {
         .is_some_and(|level| ctx.cx().def(level).is_none())
 }
 
-/// One hypothesis a branch has: `Eq(ty, left, right)`.
+/// One hypothesis a branch has: `Equal(ty, left, right)`.
 struct Owed<'r> {
     ty: Value<'r>,
     left: Value<'r>,
@@ -2928,10 +2928,10 @@ struct Owed<'r> {
 /// Brings the hypotheses of a branch into scope after its fields, as erased
 /// locals with no name the program can write, and gives their binders for
 /// the core term (`lang.md` 2.6). A hole reads each one, and an error lists
-/// it by the pattern of its branch (`lang.md` 3.1). A program with no `Eq`
+/// it by the pattern of its branch (`lang.md` 3.1). A program with no `Equal`
 /// can state none, and its branches have none.
 ///
-/// The left side of `Eq(e, .C(fields))` is the value the scrutinee had where
+/// The left side of `Equal(e, .C(fields))` is the value the scrutinee had where
 /// the `match` stands, not the name the branch refines: the hypothesis speaks
 /// of that value (`lang.md` 2.6), and for a scrutinee that is not a path it is
 /// the call itself, which is what a hole needs to read. No refinement reaches
@@ -2943,12 +2943,12 @@ struct Owed<'r> {
 /// value. The core term then names the path the `Match` takes apart, a name
 /// that stands for the value it had where the hypotheses are checked, before
 /// the branch refines it. In the body that name is the constructor, so the
-/// hypothesis is read there as `Eq(.C(fields), .C(fields))`, and the local
+/// hypothesis is read there as `Equal(.C(fields), .C(fields))`, and the local
 /// has that type too (`lang.md` 2.6).
 ///
 /// Where the body has the scrutinee as the constructor, a variable the
 /// branch refines or a binding whose value computes to the constructor,
-/// `Eq(e, .C(fields))` reads `Eq(.C(fields), .C(fields))`: the binder stays
+/// `Equal(e, .C(fields))` reads `Equal(.C(fields), .C(fields))`: the binder stays
 /// in the branch and no hole reads it (`lang.md` 3.1, "Hypotheses").
 fn push_hypotheses<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -2992,7 +2992,7 @@ fn hypotheses_at<'r>(
         };
         let name = ctx.no_name();
         ctx.push_bound(None, name, ty, Some(Mark::Erased));
-        // Only the `Eq(e, .C(fields))` of the branch has a path: an index
+        // Only the `Equal(e, .C(fields))` of the branch has a path: an index
         // equation left open is read wherever it stands.
         ctx.set_anonymous(if refined && one.written.is_some() {
             Anonymous::Refined(at)

@@ -20,7 +20,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name y))
               (arg
@@ -231,7 +231,7 @@
           (name Not)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -299,7 +299,7 @@
           (name Not)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -371,7 +371,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name y))
               (arg
@@ -479,7 +479,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name add)
@@ -628,7 +628,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name add)
@@ -1305,7 +1305,7 @@
           (name known)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name add)

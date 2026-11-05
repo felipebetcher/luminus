@@ -11,7 +11,7 @@
         (binder value
           (type
             (name T)))))))
-(def Eq
+(def Equal
   (mark ghost
     (type_def
       (params

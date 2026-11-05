@@ -1,5 +1,5 @@
 //! A list given where an erased `Array(T, n)` is expected owes its length
-//! (`lang.md` 2.10): the checker decides `Eq(length(list), n)` by 3.1 and
+//! (`lang.md` 2.10): the checker decides `Equal(length(list), n)` by 3.1 and
 //! keeps the proof with the list, and the kernel reads no length off a list.
 //! It checks the proof the list carries, and the pair is typed as the array
 //! of the length that proof states. A list given bare is of length `n` only
@@ -35,14 +35,14 @@ pub Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
 };
 pub absurd = function (T: Type, e: Empty) -> T { match e { } };
-pub Eq = prop type (T: Type, left: T, right: T) {
+pub Equal = prop type (T: Type, left: T, right: T) {
     pub Refl: Self(left, left),
 };
 pub Option = type (T: Type) {
     pub None,
     pub Some(value: T),
 };
-pub Dec = free type (P: ghost Type) {
+pub Decision = free type (P: ghost Type) {
     pub Yes(proof: P),
     pub No(refutation: Not(P)),
 };
@@ -144,13 +144,13 @@ pub le_pred_both = function (m: Nat, n: Nat, le: Le(.Succ(m), .Succ(n))) -> m <=
 pub lt_pred = function (a: Nat, b: Nat, lt: Lt(.Succ(a), .Succ(b))) -> a < b {
     le_pred_both(lt)
 };
-eq_succ = ghost function (a: Nat, b: Nat, known: Dec(a == b)) -> Dec(Nat.Succ(a) == Nat.Succ(b)) {
+eq_succ = ghost function (a: Nat, b: Nat, known: Decision(a == b)) -> Decision(Nat.Succ(a) == Nat.Succ(b)) {
     match known {
         .Yes(proof = same) { .Yes }
         .No(refutation = differ) { .No(refutation = function (same) { absurd() }) }
     }
 };
-pub eq_nat = ghost function (a: Nat, b: Nat) -> Dec(a == b) {
+pub eq_nat = ghost function (a: Nat, b: Nat) -> Decision(a == b) {
     match a {
         .Zero {
             match b {
@@ -897,7 +897,7 @@ fn owes_its_length(text: &str, bare: Bare) {
 #[test]
 fn an_empty_list_carries_the_proof_of_its_own_length_and_of_no_other_equation() {
     // `lang.md` 2.10: `.Nil` given for `a: ghost Array(T, n)` carries a proof
-    // of `Eq(length(.Nil), n)`. `zero` proves `Eq(n, 0)`, the same fact
+    // of `Equal(length(.Nil), n)`. `zero` proves `Equal(n, 0)`, the same fact
     // with its sides swapped, and it is no proof of that length. Bare,
     // `.Nil` is `0` long by computation, and `zero` decides it `n`.
     let text = "\

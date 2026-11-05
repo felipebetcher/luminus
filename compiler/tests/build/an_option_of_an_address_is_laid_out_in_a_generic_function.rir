@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 variant niche Option_ptr { None; Some(ptr); }
 symbol puts(const ptr) -> int
 symbol exit(int)
@@ -11,7 +11,7 @@ function main_dmain() -> () {
 b0():
     v0 = call main_dnone__back_d1()
     v1 = const 1
-    v2 = compare eq i64 v0, v1 : Dec
+    v2 = compare eq i64 v0, v1 : Decision
     switch v2 { Yes => b1, No => b2 }
 b1():
     v3 = string s0
@@ -24,7 +24,7 @@ b2():
 b3():
     v7 = call main_dnone__back_d2()
     v8 = const 1
-    v9 = compare eq i64 v7, v8 : Dec
+    v9 = compare eq i64 v7, v8 : Decision
     switch v9 { Yes => b4, No => b5 }
 b4():
     v10 = string s2

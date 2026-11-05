@@ -50,7 +50,7 @@
           (name untagged)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name rem)
@@ -98,7 +98,7 @@
           (name set)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)

@@ -86,7 +86,7 @@ pub extern align_word: function (T: Type) -> (n: usize, same: n == align(T));
 pub extern retype: function (T: Type, U: Type, at: Ref(T), fits: size(U) <= size(T)) -> Ref(U);
 
 pub extern retype_same: function (T: Type, at: Ref(T), fits: size(T) <= size(T))
-    -> Eq(retype(at, U = T, fits = fits), at);
+    -> Equal(retype(at, U = T, fits = fits), at);
 
 pub extern retype_retype: function (
     T: Type,
@@ -96,7 +96,7 @@ pub extern retype_retype: function (
     first: size(U) <= size(T),
     second: size(V) <= size(U),
     both: size(V) <= size(T),
-) -> Eq(
+) -> Equal(
     retype(at = retype(at, U = U, fits = first), U = V, fits = second),
     retype(at, U = V, fits = both),
 );
@@ -818,7 +818,7 @@ pub at_cell = ghost function (T: linear Type, n: Nat, at: Ref(Array(T, n)), i: N
 };
 
 pub extern index: function (T: linear Type, n: Nat, at: Ref(Array(T, n)), i: usize, inside: i < n)
-    -> (cell: Ref(T), same: Eq(cell, at_cell(at, i)));
+    -> (cell: Ref(T), same: Equal(cell, at_cell(at, i)));
 
 pub extern slice: function (
     T: linear Type,
@@ -829,7 +829,7 @@ pub extern slice: function (
     fits: from + count <= n,
 ) -> (
     piece: Ref(Array(T, count)),
-    same: Eq(piece, at_offset(at, from, count = count)),
+    same: Equal(piece, at_offset(at, from, count = count)),
 );
 
 // The laws of addresses. A range of a range is a range of the array, a cell of
@@ -848,7 +848,7 @@ pub extern offset_of_offset: function (
     m: Nat,
     j: Nat,
     k: Nat,
-) -> Eq(at_offset(at_offset(at, i, count = m), j, count = k), at_offset(at, i + j, count = k));
+) -> Equal(at_offset(at_offset(at, i, count = m), j, count = k), at_offset(at, i + j, count = k));
 
 pub cell_of_offset = function (
     T: linear Type,
@@ -857,12 +857,12 @@ pub cell_of_offset = function (
     i: Nat,
     m: Nat,
     j: Nat,
-) -> Eq(at_cell(at_offset(at, i, count = m), j), at_cell(at, i + j)) {
+) -> Equal(at_cell(at_offset(at, i, count = m), j), at_cell(at, i + j)) {
     cong(function (range) { retype(at = range, U = T, fits = cell_fits(T)) }, offset_of_offset(at, i, m, j, 1))
 };
 
 pub extern offset_whole: function (T: linear Type, n: Nat, at: Ref(Array(T, n)))
-    -> Eq(at_offset(at, 0, count = n), at);
+    -> Equal(at_offset(at, 0, count = n), at);
 
 // ---- The number of an address ----------------------------------------------
 // An address is an allocation and a number. Four functions go between an
@@ -896,11 +896,11 @@ pub extern address_offset: function (
 // two allocations are never equal, whatever their numbers, so it decides
 // nothing of the addresses themselves (lang.md 2.12).
 pub extern eq_ref: function (T: Type, a: Ref(T), b: Ref(T))
-    -> Dec(address(at = a) == address(at = b));
+    -> Decision(address(at = a) == address(at = b));
 
 // `a != b` on two addresses, the same comparison the other way.
 pub extern ne_ref: function (T: Type, a: Ref(T), b: Ref(T))
-    -> Dec(address(at = a) != address(at = b));
+    -> Decision(address(at = a) != address(at = b));
 
 // The address of the same allocation at another number: a byte offset by the
 // difference. It is how a tag is kept in the low bits of an address and taken
@@ -925,7 +925,7 @@ pub extern with_address_same: function (
     at: Ref(T),
     not_null: nat(address(at)) != 0,
     fits: address(at) + size(T) < pow2(64),
-) -> Eq(with_address(at, a = address(at), not_null = not_null, fits = fits).to, at);
+) -> Equal(with_address(at, a = address(at), not_null = not_null, fits = fits).to, at);
 
 pub extern with_address_twice: function (
     T: Type,
@@ -936,7 +936,7 @@ pub extern with_address_twice: function (
     first_fits: a + size(T) < pow2(64),
     second: nat(b) != 0,
     second_fits: b + size(T) < pow2(64),
-) -> Eq(
+) -> Equal(
     with_address(
         at = with_address(at, a, not_null = first, fits = first_fits).to,
         a = b,
@@ -958,7 +958,7 @@ pub with_address_back = function (
     second: nat(b) != 0,
     second_fits: b + size(T) < pow2(64),
     same: nat(b) == nat(address(at)),
-) -> Eq(
+) -> Equal(
     with_address(
         at = with_address(at, a, not_null = first, fits = first_fits).to,
         a = b,
@@ -1009,7 +1009,7 @@ pub extern from_exposed: function (
     exposed: Exposed(at),
     same: nat(a) == nat(address(at)),
     access: Access(at, content, part),
-) -> (back: Ref(T), is: Eq(back, at), access);
+) -> (back: Ref(T), is: Equal(back, at), access);
 
 // ---- The right to free -----------------------------------------------------
 // The memory the C library gives back to C's `free` is of two kinds: what
@@ -1574,10 +1574,10 @@ pub extern apart: tracked function (
     sized: 0 < size(T),
     left: Access(a, x, p),
     right: Access(b, y, q),
-) -> (left, right, fact: Not(Eq(a, b)));
+) -> (left, right, fact: Not(Equal(a, b)));
 
 // Whether `a` is at most `b`. Recursion is on `a`.
-le_nat = ghost function (a: Nat, b: Nat) -> Dec(a <= b) {
+le_nat = ghost function (a: Nat, b: Nat) -> Decision(a <= b) {
     match a {
         .Zero { .Yes(proof = le_zero(n = b)) }
         .Succ(a1) {
@@ -1607,7 +1607,7 @@ meet_address = function (
     j: Nat,
     k: Nat,
     starts: i <= j,
-) -> Eq(
+) -> Equal(
     at_offset(
         at_offset(at_offset(at, i, count = m), sub(j, i), count = sub(m, sub(j, i))),
         0,
@@ -1642,7 +1642,7 @@ apart_first = tracked function (
     second: 0 < k,
     left: Access(a, x, p),
     right: Access(b, y, q),
-) -> (left, right, fact: Not(Eq(at_offset(a, 0, count = 1), at_offset(b, 0, count = 1)))) {
+) -> (left, right, fact: Not(Equal(at_offset(a, 0, count = 1), at_offset(b, 0, count = 1)))) {
     (left = one, right = ones) = cut(at = a, cells = x, part = p, k = 1, access = left);
     (left = other, right = others) = cut(at = b, cells = y, part = q, k = 1, access = right);
     (left = one_back, right = other_back, fact = differ) = apart(

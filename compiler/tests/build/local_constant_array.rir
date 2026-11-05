@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol puts(const ptr) -> int
 string s0 = "through the address"
 string s1 = "wrong"
@@ -22,7 +22,7 @@ b0():
     v6 = load v5 : i64
     v7 = call main_dat__ref(v6)
     v8 = const 3
-    v9 = compare eq i64 v7, v8 : Dec
+    v9 = compare eq i64 v7, v8 : Decision
     switch v9 { Yes => b1, No => b2 }
 b1():
     v10 = string s0
@@ -35,7 +35,7 @@ b2():
 b3():
     v14 = call main_din__place(v6)
     v15 = const 30
-    v16 = compare eq i64 v14, v15 : Dec
+    v16 = compare eq i64 v14, v15 : Decision
     switch v16 { Yes => b4, No => b5 }
 b4():
     v17 = string s2
@@ -48,7 +48,7 @@ b5():
 b6():
     v21 = call main_dclosed(v6)
     v22 = const 6
-    v23 = compare eq i64 v21, v22 : Dec
+    v23 = compare eq i64 v21, v22 : Decision
     switch v23 { Yes => b7, No => b8 }
 b7():
     v24 = string s4

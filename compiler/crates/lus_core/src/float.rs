@@ -147,7 +147,7 @@ impl FloatOp {
         FloatOp::ToPrecision,
     ];
 
-    /// The tests and the comparisons: each gives a `Dec`, which on literals
+    /// The tests and the comparisons: each gives a `Decision`, which on literals
     /// is `.Yes` or `.No` with its proof (`lang.md` 2.15). The order is that
     /// of `Equations::float_no`.
     pub const DECIDED: [FloatOp; 9] = [

@@ -517,7 +517,7 @@ pub lend = function (
     objective: Objective(T),
 ) -> (
     element: Ref(T),
-    same: Eq(element, at_cell(held.buf, index)),
+    same: Equal(element, at_cell(held.buf, index)),
     piece: Access(element, nth(held.items, index, in_bounds)),
     back: Trade(
         Access(element, nth(held.items, index, in_bounds)),

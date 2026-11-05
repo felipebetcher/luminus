@@ -643,7 +643,7 @@ fn an_int_at_a_width_that_is_not_closed_is_an_atom_with_no_bound() {
 
 #[test]
 fn the_functions_of_int_are_read_and_none_is_truncated() {
-    // `function (x: Int) -> Eq(Int, int_sub(int_add(x, 3), int_neg(-3)), x)`:
+    // `function (x: Int) -> Equal(Int, int_sub(int_add(x, 3), int_neg(-3)), x)`:
     // the negated goal is the difference `x + 3 - 3 - x`, the term `ghost`.
     let back = |ints: &mut Ints| {
         let int = ints.int();
@@ -789,7 +789,7 @@ fn the_orders_of_int_and_their_negations_are_goals() {
 
 #[test]
 fn an_equation_of_two_int_is_two_facts_and_its_negation_a_difference() {
-    // `h: Eq(Int, x, y)` is `x - y >= 0`, then `y - x >= 0`. Fact 2 is the
+    // `h: Equal(Int, x, y)` is `x - y >= 0`, then `y - x >= 0`. Fact 2 is the
     // negation of `IntLe(x, y)`, `x - y - 1 >= 0`.
     let equal = of_two(&|ints, x, y| ints.eq_int(x, y), &|ints, x, y| {
         ints.int_le(x, y)
@@ -819,8 +819,8 @@ fn an_equation_of_two_int_is_two_facts_and_its_negation_a_difference() {
     };
     holds(&pinned, ends(p(1), p(0)));
     refused(&pinned, ends(p(0), p(1)));
-    // `h: Not(Eq(Int, x, y))` is the difference `x - y`, and states no fact:
-    // the negation of `Not(Eq(Int, y, x))` is facts 0 and 1, `y - x >= 0`
+    // `h: Not(Equal(Int, x, y))` is the difference `x - y`, and states no fact:
+    // the negation of `Not(Equal(Int, y, x))` is facts 0 and 1, `y - x >= 0`
     // and then `x - y >= 0`.
     let differ = of_two(
         &|ints, x, y| {
@@ -895,7 +895,7 @@ fn a_product_by_a_literal_is_the_other_side_times_it() {
 
 #[test]
 fn a_product_of_int_by_a_literal_of_either_sign_is_read() {
-    // `function (x: Int) -> Eq(Int, int_mul(x, -2), int_neg(int_add(x, x)))`:
+    // `function (x: Int) -> Equal(Int, int_mul(x, -2), int_neg(int_add(x, x)))`:
     // the negated goal is the difference `-2x + 2x`, the term `ghost`.
     let doubled = |by: Option<i64>, left: bool| {
         move |ints: &mut Ints| {
@@ -1017,7 +1017,7 @@ fn a_div_by_a_literal_is_one_unknown_between_two_multiples() {
 
 #[test]
 fn a_rem_shares_the_quotient_of_the_div_by_the_same_literal() {
-    // `Eq(Nat, add(mul(3, div(a, 3)), rem(a, 3)), a)`: `rem(a, 3)` is
+    // `Equal(Nat, add(mul(3, div(a, 3)), rem(a, 3)), a)`: `rem(a, 3)` is
     // `a - 3q` of the same `q`, so the negated goal is the term `ghost`.
     let whole = |by: u64| {
         move |ints: &mut Ints| {
@@ -1304,7 +1304,7 @@ fn an_int_rem_has_the_sign_of_what_is_divided() {
 
 #[test]
 fn an_int_div_by_a_literal_below_zero_is_minus_the_shared_quotient() {
-    // `Eq(Int, int_div(x, -2), int_neg(int_div(x, 2)))`: the two literals
+    // `Equal(Int, int_div(x, -2), int_neg(int_div(x, 2)))`: the two literals
     // are at the same distance from zero, so the two share one `q`, and the
     // negated goal is the term `ghost`.
     let minus = |by: i64| {
@@ -1322,7 +1322,7 @@ fn an_int_div_by_a_literal_below_zero_is_minus_the_shared_quotient() {
     holds(&minus(-2), same_term());
     refused(&minus(-3), same_term());
     refused(&minus(2), same_term());
-    // `Eq(Int, int_rem(x, -2), int_rem(x, 2))`: the remainder is `x - 2q`
+    // `Equal(Int, int_rem(x, -2), int_rem(x, 2))`: the remainder is `x - 2q`
     // for both.
     let rest = of_int(&|ints, x| {
         let of = x(ints);
@@ -1433,7 +1433,7 @@ fn a_neg_of_what_is_not_closed_is_read_over_the_term_of_its_field() {
     );
     // `IntLe(.Neg(n), -2)` fails at `n = 0`: the negated goal is `-n >= 0`.
     refused(&below(-2, false), below_zero(&[p(0), u(0)]));
-    // `Eq(Int, .Neg(add(n, 1)), int_sub(.Neg(n), 1))`: both are `-n - 2`.
+    // `Equal(Int, .Neg(add(n, 1)), int_sub(.Neg(n), 1))`: both are `-n - 2`.
     let moved = |ints: &mut Ints| {
         let nat = ints.nat();
         let (n, one) = (ints.var(0), ints.lit(1));
@@ -1506,7 +1506,7 @@ fn an_int_of_an_unsigned_type_at_a_width_that_is_not_closed_is_the_unknown_of_it
 
 // ---- a number first ----------------------------------------------------------------------
 
-/// `function (a: Nat) -> Eq(Nat, call, expected)`, where the call names no
+/// `function (a: Nat) -> Equal(Nat, call, expected)`, where the call names no
 /// local.
 fn is_the_number(call: fn(&mut Ints) -> TermId, expected: u64) -> impl Fn(&mut Ints) -> Stated {
     move |ints: &mut Ints| {
@@ -1594,7 +1594,7 @@ fn floor_with_a_body(ints: &mut Ints) -> GlobalId {
 
 #[test]
 fn an_int_floor_by_zero_is_the_number_its_body_gives() {
-    // `Eq(Int, int_floor(5, 0), 7)`: the call is on closed numbers, so it is
+    // `Equal(Int, int_floor(5, 0), 7)`: the call is on closed numbers, so it is
     // the number the function computes to, and the rule by zero is not
     // asked.
     let closed = |expected: i64| {
@@ -1610,7 +1610,7 @@ fn an_int_floor_by_zero_is_the_number_its_body_gives() {
     };
     holds(&closed(7), same_term());
     refused(&closed(0), same_term());
-    // `Eq(Int, int_floor(x, 0), 7)`: by zero no rule reads the call, so it
+    // `Equal(Int, int_floor(x, 0), 7)`: by zero no rule reads the call, so it
     // is read through its definition where conversion reduces it. This body
     // takes nothing apart, so the call is `.NonNeg(add(0, 7))`, which is
     // `7`, whatever `x` is (`lang.md` 3.1).
@@ -1683,7 +1683,7 @@ fn a_call_that_computes_to_a_call_a_rule_reads_is_read_by_that_rule() {
     // atom, and nothing holds it above `n`.
     refused(&below(false), below_zero(&[p(0), u(0)]));
     refused(&below(false), below_zero(&[p(0), u(0), u(1)]));
-    // `function (x: Int) -> Eq(Int, twice(x), int_mul(2, x))`: the same over
+    // `function (x: Int) -> Equal(Int, twice(x), int_mul(2, x))`: the same over
     // `Int`, where both sides are `2u - 2v`.
     let equal = |with_body: bool| {
         move |ints: &mut Ints| {

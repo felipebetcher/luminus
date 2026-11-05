@@ -402,15 +402,15 @@ fn a_mend_at_part_1_takes_a_content_with_a_proof_in_an_erased_field() {
 #[test]
 fn a_mend_to_a_content_with_a_wrong_proof_is_refused_by_both() {
     // The erased field of `.Tagged(5, proof)` is `.Refl` at 6, of
-    // `Eq(6, 6)`, where the field has the type `Eq(5, 5)` (`lang.md` 2.10).
+    // `Equal(6, 6)`, where the field has the type `Equal(5, 5)` (`lang.md` 2.10).
     both_refuse(forms::tagged(6), Why::Mismatch);
 }
 
 #[test]
 fn a_mend_keeps_the_proof_of_its_shell_only_where_the_type_is_the_same() {
     // The shell holds `.Tagged(6, .Refl)` and `n` is written 5: the proof
-    // the shell holds is of `Eq(6, 6)`, and the field at the new `n` asks
-    // `Eq(5, 5)` (`lang.md` 2.10).
+    // the shell holds is of `Equal(6, 6)`, and the field at the new `n` asks
+    // `Equal(5, 5)` (`lang.md` 2.10).
     both_accept(forms::retagged(5));
     both_refuse(forms::retagged(6), Why::Mismatch);
 }
@@ -536,7 +536,7 @@ fn a_hole_over_parts_with_the_certificate_of_another_goal_is_refused() {
 }
 
 /// The goal of the hole of `forms::whole_by_proof`, as the checker is
-/// asked it: `Eq(q, 1)` from `PartLe(1, q)` and `PartLe(q, 1)`.
+/// asked it: `Equal(q, 1)` from `PartLe(1, q)` and `PartLe(q, 1)`.
 fn checker_reads_whole(fm: &mut Fm, how: Proof) -> Problem {
     let Some(part_le) = fm.c.b.signature.builtins().global(Known::MemoryPartLe) else {
         panic!("the fixture declares `PartLe`");

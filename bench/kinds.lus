@@ -41,7 +41,7 @@ classes = function (
         xs_ok: i == length(xs),
         i_ok: nat(i) <= nat(count),
         cells: ghost Array(Class, count),
-        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(Class))),
+        cells_ok: Equal(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(Class))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {

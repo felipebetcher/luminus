@@ -246,7 +246,7 @@ impl Checks {
 
     /// The whole program.
     fn text(&self) -> String {
-        let mut out = String::from("variant Dec { yes; no; }\nsymbol exit(int)\n\n");
+        let mut out = String::from("variant Decision { yes; no; }\nsymbol exit(int)\n\n");
         out.push_str(
             "function fail(v0: i64) -> () {\nb0(v0: i64):\n    callsymbol exit(v0)\n    unreachable\n}\n\n",
         );
@@ -254,7 +254,7 @@ impl Checks {
             out.push_str(&format!(
                 "function same{width}(v0: i{width}, v1: i{width}, v2: i64) -> () {{\n\
                  b0(v0: i{width}, v1: i{width}, v2: i64):\n\
-                 \x20   v3 = compare eq i{width} v0, v1 : Dec\n\
+                 \x20   v3 = compare eq i{width} v0, v1 : Decision\n\
                  \x20   switch v3 {{ yes => b1, no => b2 }}\n\
                  b1():\n    return\n\
                  b2():\n    call fail(v2)\n    unreachable\n}}\n\n"
@@ -283,7 +283,7 @@ fn int_of(ty: &str) -> &'static str {
 }
 
 /// A function that gives 1 where a test or a comparison of floats of the
-/// type holds and 0 where it does not: the `Dec` it gives as a number.
+/// type holds and 0 where it does not: the `Decision` it gives as a number.
 fn decision_function(name: &str, ty: &str, op: &str, binary: bool) -> String {
     let (params, operands) = match binary {
         true => (format!("v0: {ty}, v1: {ty}"), "v0, v1"),
@@ -291,7 +291,7 @@ fn decision_function(name: &str, ty: &str, op: &str, binary: bool) -> String {
     };
     format!(
         "function {name}({params}) -> (i64) {{\nb0({params}):\n\
-         \x20   v2 = {op} {ty} {operands} : Dec\n\
+         \x20   v2 = {op} {ty} {operands} : Decision\n\
          \x20   switch v2 {{ yes => b1, no => b2 }}\n\
          b1():\n    v3 = const 1\n    return v3\n\
          b2():\n    v4 = const 0\n    return v4\n}}\n"
@@ -871,7 +871,7 @@ fn a_product_and_a_sum_are_two_instructions_and_never_one_fma() {
 /// The errors of a program of one function, `run`, of these lines.
 fn refused(params: &str, body: &str) -> Vec<RirErrorKind> {
     let text = format!(
-        "variant Dec {{ yes; no; }}\n\nfunction run({params}) -> () {{\nb0({params}):\n{body}    return\n}}\n"
+        "variant Decision {{ yes; no; }}\n\nfunction run({params}) -> () {{\nb0({params}):\n{body}    return\n}}\n"
     );
     let program = match parse_program(&text) {
         Ok(program) => program,
@@ -890,7 +890,7 @@ fn refused(params: &str, body: &str) -> Vec<RirErrorKind> {
 /// is changed to name the type `ty`: the text form names no other.
 fn refused_at(params: &str, line: &str, ty: Ty) -> Vec<RirErrorKind> {
     let text = format!(
-        "variant Dec {{ yes; no; }}\n\nfunction run({params}) -> () {{\nb0({params}):\n{line}    return\n}}\n"
+        "variant Decision {{ yes; no; }}\n\nfunction run({params}) -> () {{\nb0({params}):\n{line}    return\n}}\n"
     );
     let mut program = match parse_program(&text) {
         Ok(program) => program,
@@ -929,10 +929,10 @@ fn an_instruction_on_floats_takes_a_float_type() {
     );
     let lines = [
         ("v0: f64", "    v1 = sign fneg f64 v0\n"),
-        ("v0: f64", "    v1 = ftest nan f64 v0 : Dec\n"),
+        ("v0: f64", "    v1 = ftest nan f64 v0 : Decision\n"),
         (
             "v0: f64, v1: f64",
-            "    v2 = fcompare olt f64 v0, v1 : Dec\n",
+            "    v2 = fcompare olt f64 v0, v1 : Decision\n",
         ),
         ("v0: f64", "    v1 = fptoint signed f64 to i32 v0\n"),
         ("v0: f64, v1: f64", "    v2 = farith fadd f64 v0, v1\n"),
@@ -948,7 +948,7 @@ fn an_instruction_on_floats_takes_a_float_type() {
 fn the_text_form_reads_a_float_type_where_an_instruction_on_floats_names_one() {
     for line in [
         "    v1 = sign fneg i64 v0\n",
-        "    v1 = ftest nan i64 v0 : Dec\n",
+        "    v1 = ftest nan i64 v0 : Decision\n",
         "    v1 = inttofp i64 to i32 v0\n",
     ] {
         let text = format!("function run(v0: i64) -> () {{\nb0(v0: i64):\n{line}    return\n}}\n");

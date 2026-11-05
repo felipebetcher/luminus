@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol open(ptr, signed i32, ...) -> i32
 symbol puts(const ptr) -> int
 symbol __error() -> ptr
@@ -15,7 +15,7 @@ b0():
     v2 = callsymbol open(v0, v1)
     v3 = call main_derror__number()
     v4 = const i32 0
-    v5 = compare slt i32 v2, v4 : Dec
+    v5 = compare slt i32 v2, v4 : Decision
     switch v5 { Yes => b1, No => b2 }
 b1():
     v6 = string s1
@@ -27,7 +27,7 @@ b2():
     jump b3()
 b3():
     v10 = const i32 2
-    v11 = compare eq i32 v3, v10 : Dec
+    v11 = compare eq i32 v3, v10 : Decision
     switch v11 { Yes => b4, No => b5 }
 b4():
     v12 = string s3

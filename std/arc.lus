@@ -473,7 +473,7 @@ Block = type (T: free Type) {
 
 // The rule of the count, by whether a value is zero. It is stated on the
 // decision, so that a proof takes the two cases of it.
-phase_of = function (value: u64, zero: Dec(value == 0)) -> Phase {
+phase_of = function (value: u64, zero: Decision(value == 0)) -> Phase {
     match zero {
         .Yes { .Final }
         .No { .Open }
@@ -485,7 +485,7 @@ count_rule = function (value: u64) -> Phase {
 };
 
 // A value above zero is .Open: what a write of the count owes of its state.
-open_above = function (value: u64, zero: Dec(value == 0), some: 0 < nat(value))
+open_above = function (value: u64, zero: Decision(value == 0), some: 0 < nat(value))
     -> phase_of(zero) == .Open {
     match zero {
         .Yes(proof = is_zero) {
@@ -496,7 +496,7 @@ open_above = function (value: u64, zero: Dec(value == 0), some: 0 < nat(value))
 };
 
 // Zero is .Final: a write of zero is the last.
-final_at = function (value: u64, zero: Dec(value == 0), at_zero: nat(value) == 0)
+final_at = function (value: u64, zero: Decision(value == 0), at_zero: nat(value) == 0)
     -> phase_of(zero) == .Final {
     match zero {
         .Yes { .Refl }
@@ -506,7 +506,7 @@ final_at = function (value: u64, zero: Dec(value == 0), at_zero: nat(value) == 0
 
 // No value of the count is .Held: what an add or a subtract owes of the rule
 // (lang.md 4.10).
-not_held = function (value: u64, zero: Dec(value == 0), held: phase_of(zero) == .Held)
+not_held = function (value: u64, zero: Decision(value == 0), held: phase_of(zero) == .Held)
     -> Empty {
     match zero {
         .Yes { match held { } }
@@ -528,7 +528,7 @@ no_turn = tracked function (
     value: ghost u64,
     w: Write,
     v: View,
-    zero: ghost Dec(value == 0),
+    zero: ghost Decision(value == 0),
     turn: At(match phase_of(zero) { .Held { Turn(at, id, w) } .Open { Unit } .Final { Unit } }, v),
 ) {
     match zero {
@@ -847,7 +847,7 @@ one_more = tracked function (
     found: ghost u64,
     some: 0 < nat(guess),
     grew: more == guess + 1,
-    ok: Dec(found == guess),
+    ok: Decision(found == guess),
     held: At(Guards(block, id, handles, name, value, count), view(last)),
     handle: Handle(handles, mine),
     outcome: tracked Exchanged(

@@ -1,7 +1,7 @@
 variant niche Running_ptr { Started(ptr); Done; }
 variant Result_ptr_ptr_ptr_ptr { Ok(ptr); Error(tuple_1); }
 variant ptr_test { equal; differ; }
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 layout tuple = struct { ptr, ptr, ptr }
 layout tuple_1 = struct { tuple }
 layout thread = struct { i64, code, tuple }
@@ -91,7 +91,7 @@ b0(v0: ptr, v1: ptr, v2: ptr):
 b1():
     v3 = atomicload acquire v0
     v4 = const 2
-    v5 = compare ult i64 v3, v4 : Dec
+    v5 = compare ult i64 v3, v4 : Decision
     switch v5 { Yes => b2, No => b3 }
 b2():
     jump b1()

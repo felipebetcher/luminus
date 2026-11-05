@@ -10,6 +10,6 @@ extern count : tracked function (x: Int) -> (tok: Count(x))
 roles count(x implicit)
 extern uncount : tracked function (x: Int, tok: Count(x)) -> Unit
 roles uncount(x implicit, tok found)
-f : tracked function (x: Int, y: Int, same: Eq(Int, x, y)) -> Unit
+f : tracked function (x: Int, y: Int, same: Equal(Int, x, y)) -> Unit
 roles f(x implicit, y implicit, same implicit)
-f = function (x: Int, y: Int, same: Eq(Int, x, y)) { { count(x = x): (tok: Count(x)) = count(x); uncount(y, cast(Int, x, y, function (x'1: Int) { Count(x'1); }, count(x = x).tok, _)); }; }
+f = function (x: Int, y: Int, same: Equal(Int, x, y)) { { count(x = x): (tok: Count(x)) = count(x); uncount(y, cast(Int, x, y, function (x'1: Int) { Count(x'1); }, count(x = x).tok, _)); }; }

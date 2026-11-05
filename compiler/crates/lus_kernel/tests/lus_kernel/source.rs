@@ -19,14 +19,14 @@ pub Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
 };
 pub absurd = function (T: Type, e: Empty) -> T { match e { } };
-pub Eq = prop type (T: Type, left: T, right: T) {
+pub Equal = prop type (T: Type, left: T, right: T) {
     pub Refl: Self(left, left),
 };
 pub Option = type (T: Type) {
     pub None,
     pub Some(value: T),
 };
-pub Dec = free type (P: ghost Type) {
+pub Decision = free type (P: ghost Type) {
     pub Yes(proof: P),
     pub No(refutation: Not(P)),
 };
@@ -128,13 +128,13 @@ pub le_pred_both = function (m: Nat, n: Nat, le: Le(.Succ(m), .Succ(n))) -> m <=
 pub lt_pred = function (a: Nat, b: Nat, lt: Lt(.Succ(a), .Succ(b))) -> a < b {
     le_pred_both(lt)
 };
-eq_succ = ghost function (a: Nat, b: Nat, known: Dec(a == b)) -> Dec(Nat.Succ(a) == Nat.Succ(b)) {
+eq_succ = ghost function (a: Nat, b: Nat, known: Decision(a == b)) -> Decision(Nat.Succ(a) == Nat.Succ(b)) {
     match known {
         .Yes(proof = same) { .Yes }
         .No(refutation = differ) { .No(refutation = function (same) { absurd() }) }
     }
 };
-pub eq_nat = ghost function (a: Nat, b: Nat) -> Dec(a == b) {
+pub eq_nat = ghost function (a: Nat, b: Nat) -> Decision(a == b) {
     match a {
         .Zero {
             match b {
@@ -831,7 +831,7 @@ fn one_binding_of_a_call_through_a_parameter_is_one_value() {
          \x20   a = k(.Zero);\n\
          \x20   same: a == a = .Refl;\n\
          \x20   b = { c = k(.Zero); c };\n\
-         \x20   again: Eq(b, b) = .Refl;\n\
+         \x20   again: Equal(b, b) = .Refl;\n\
          \x20   b\n\
          };\n",
     );
@@ -1005,9 +1005,9 @@ fn wrong_length_over(prelude: &str, text: &str) {
 
 #[test]
 fn an_empty_list_is_no_content_of_an_array_of_five_cells() {
-    // `array_len` gives `Eq(length(a), n)` of any erased array (`lang.md`
+    // `array_len` gives `Equal(length(a), n)` of any erased array (`lang.md`
     // 2.10), so a list of another length given for one proves a false
-    // equation: `.Nil` for five cells proves `Eq(0, 5)`.
+    // equation: `.Nil` for five cells proves `Equal(0, 5)`.
     wrong_length(
         "pub extern array_len: function (T: linear Type, n: Nat, a: ghost Array(T, n)) -> length(a) == n;\n\
          pub f = function (T: linear Type, n: Nat, five: n == 5) -> 0 == n {\n\
@@ -1509,9 +1509,9 @@ fn a_read_of_a_cell_whose_content_is_a_match_is_accepted() {
             "(Ref, Access) = std.memory;\n\
              pick = function (first: Ref(u64), second: Ref(u64), x: ghost u64, y: ghost u64,\n\
              \x20   left: Access(first, x, part = _), right: Access(second, y, part = _),\n\
-             \x20   is_second: Dec(nat(x) < nat(y)))\n\
+             \x20   is_second: Decision(nat(x) < nat(y)))\n\
              \x20   -> (larger: Ref(u64),\n\
-             \x20       same: Eq(larger, match is_second { .Yes { second } .No { first } }),\n\
+             \x20       same: Equal(larger, match is_second { .Yes { second } .No { first } }),\n\
              \x20       left, right) {\n\
              \x20   match is_second {\n\
              \x20       .Yes { (larger = second, same = .Refl) }\n\
@@ -1519,7 +1519,7 @@ fn a_read_of_a_cell_whose_content_is_a_match_is_accepted() {
              \x20   }\n\
              };\n\
              use_it = function (a: Ref(u64), b: Ref(u64), x: ghost u64, y: ghost u64,\n\
-             \x20   left: Access(a, x), right: Access(b, y), is_second: Dec(nat(x) < nat(y)))\n\
+             \x20   left: Access(a, x), right: Access(b, y), is_second: Decision(nat(x) < nat(y)))\n\
              \x20   -> (value: u64, left, right) {\n\
              \x20   (larger) = pick(first = a, second = b, is_second);\n\
              \x20   value = larger.deref;\n\
@@ -1738,11 +1738,11 @@ fn a_call_through_a_parameter_of_a_lambda_named_in_a_type_is_a_term() {
     // a type. A parameter that a term in an erased position binds is held
     // at `ghost`, so the call through `g` there is a term.
     let text = "pub extern decide: function (\n\
-                \x20   test: function (g: function (y: u64) -> Dec(y == 0), v: u64) -> u64,\n\
+                \x20   test: function (g: function (y: u64) -> Decision(y == 0), v: u64) -> u64,\n\
                 \x20   v: u64,\n\
-                ) -> Dec(v == 0);\n\
+                ) -> Decision(v == 0);\n\
                 pub use_it = function (n: u64) -> u64 {\n\
-                \x20   d = decide(test = function (g: function (y: u64) -> Dec(y == 0), v: u64) -> u64 {\n\
+                \x20   d = decide(test = function (g: function (y: u64) -> Decision(y == 0), v: u64) -> u64 {\n\
                 \x20       match g(y = v) { .Yes { 0 } .No { 1 } }\n\
                 \x20   }, v = n);\n\
                 \x20   match d { .Yes { 0 } .No { 1 } }\n\

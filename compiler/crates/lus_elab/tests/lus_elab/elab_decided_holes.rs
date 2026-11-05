@@ -199,7 +199,7 @@ fn a_goal_of_function_type_is_decided_under_its_parameters() {
 }
 
 /// Goals of function type with hypotheses the checker makes of the scope: a
-/// `Not(Eq)` between two integers, and an `Eq` between two that makes two
+/// `Not(Equal)` between two integers, and an `Equal` between two that makes two
 /// atoms equal. The parameter of the goal is read after them.
 const MADE_BEFORE_THE_PARAMETER: &str = "\
 pub differ = function (x: u16, y: u16, d: u16, other: x != y, nz: nat(d) != 0) -> u16 {
@@ -268,9 +268,9 @@ fn a_call_that_is_stuck_is_an_atom() {
     assert_eq!(codes, vec!["LUS3001"]);
 }
 
-/// An `Eq` in scope between an integer and a literal says what the number
+/// An `Equal` in scope between an integer and a literal says what the number
 /// of the integer is (`lang.md` 3.1): the `yes` branch of `==` against a
-/// literal knows it, by itself and through another `Eq` of the scope. On a
+/// literal knows it, by itself and through another `Equal` of the scope. On a
 /// signed type it is `int` that is known.
 #[test]
 fn an_integer_that_is_a_literal_has_the_number_of_the_literal() {

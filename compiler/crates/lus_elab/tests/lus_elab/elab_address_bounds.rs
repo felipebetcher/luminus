@@ -271,7 +271,7 @@ fn the_address_of_an_element_in_a_type_is_the_cell_a_cut_names() {
          };\n\
          pub table: Array(u64, 4) = [1, 2, 3, 4];\n\
          pub named = function (i: u64, inside: nat(i) < 4)\n\
-         \x20   -> (same: Eq(table[i].ref, at_cell(table.ref, i))) {\n\
+         \x20   -> (same: Equal(table[i].ref, at_cell(table.ref, i))) {\n\
          \x20   (same = .Refl)\n\
          };\n",
     );
@@ -313,7 +313,7 @@ fn the_addresses_inside_a_cell_ask_no_access() {
 fn an_exposed_address_comes_back_with_no_bound_to_prove() {
     accepted(
         "pub round = function (at: Ref(Pair), x: ghost Pair, access: Access(at, x, part = _))\n\
-         \x20   -> (back: Ref(Pair), is: Eq(back, at), access) {\n\
+         \x20   -> (back: Ref(Pair), is: Equal(back, at), access) {\n\
          \x20   (number) = memory.expose(at);\n\
          \x20   (back, is = is) = memory.from_exposed(a = number, at = at);\n\
          \x20   (back, is = is)\n\

@@ -1,4 +1,4 @@
-//! The hypothesis of a branch, `Eq(e, .C(fields))` (`lang.md` 2.6), is
+//! The hypothesis of a branch, `Equal(e, .C(fields))` (`lang.md` 2.6), is
 //! checked in the scope of the `match` with the fields of the branch, before
 //! the branch refines the scrutinee, and read in the body through the
 //! refinement. Where the value of the scrutinee has a term of its own, the

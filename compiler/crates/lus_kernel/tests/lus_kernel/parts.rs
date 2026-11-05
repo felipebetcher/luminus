@@ -88,14 +88,14 @@ impl Fixture {
         let left = p.b.binder(Mark::Many, "left", first);
         let second = p.b.var(1);
         let right = p.b.binder(Mark::Many, "right", second);
-        let eq_con = p.b.declare_type("Eq", &[ty_param, left, right], &[]);
+        let eq_con = p.b.declare_type("Equal", &[ty_param, left, right], &[]);
         let sort = p.b.sort();
         let ty = p.b.pi(&[ty_param, left, right], sort);
         let head = p.b.type_con(eq_con);
         let args = [p.b.var(2), p.b.var(1), p.b.var(0)];
         let body = p.b.app(head, &args);
         let body = p.b.lam(&[ty_param, left, right], body);
-        let eq = p.b.define("Eq", ty, body);
+        let eq = p.b.define("Equal", ty, body);
 
         // Empty = type { }; Not = function (P: Type) -> Type { .. };
         let empty_con = p.b.declare_type("Empty", &[], &[]);
@@ -602,7 +602,7 @@ fn two_parts_in_a_strict_order_are_not_equal() {
     let known = Prop::Lt(name(P), name(Q));
     let goal = not(Prop::Eq(name(P), name(Q)));
     let problem = proved_of(&goal, &[known]);
-    // The negation of `Not(Eq(p, q))` is `Eq(p, q)`: two facts, not strict.
+    // The negation of `Not(Equal(p, q))` is `Equal(p, q)`: two facts, not strict.
     assert_eq!(problem.differ, Vec::new());
     assert_eq!(problem.strict, BTreeSet::from([0, 3, 4]));
 }

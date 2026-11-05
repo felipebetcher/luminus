@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 variant Option_i64 { None; Some(i64); }
 symbol puts(const ptr) -> int
 string s0 = "xor in a block"
@@ -33,7 +33,7 @@ b0():
     v12 = load v11 : i64
     v13 = call main_dxored(v9, v12)
     v14 = const 6
-    v15 = compare eq i64 v13, v14 : Dec
+    v15 = compare eq i64 v13, v14 : Decision
     switch v15 { Yes => b1, No => b2 }
 b1():
     v16 = string s0
@@ -46,7 +46,7 @@ b2():
 b3():
     v20 = call main_dsummed(v9, v12)
     v21 = const 22
-    v22 = compare eq i64 v20, v21 : Dec
+    v22 = compare eq i64 v20, v21 : Decision
     switch v22 { Yes => b4, No => b5 }
 b4():
     v23 = string s2
@@ -60,7 +60,7 @@ b6():
     v27 = make Option_i64.Some(v9)
     v28 = call main_dpicked(v27, v12)
     v29 = const 10
-    v30 = compare eq i64 v28, v29 : Dec
+    v30 = compare eq i64 v28, v29 : Decision
     switch v30 { Yes => b7, No => b8 }
 b7():
     v31 = string s4
@@ -74,7 +74,7 @@ b9():
     v35 = make Option_i64.None()
     v36 = call main_dpicked(v35, v12)
     v37 = const 1
-    v38 = compare eq i64 v36, v37 : Dec
+    v38 = compare eq i64 v36, v37 : Decision
     switch v38 { Yes => b10, No => b11 }
 b10():
     v39 = string s6
@@ -88,7 +88,7 @@ b12():
     v43 = make Option_i64.Some(v9)
     v44 = call main_dexited(v43, v12)
     v45 = const 2
-    v46 = compare eq i64 v44, v45 : Dec
+    v46 = compare eq i64 v44, v45 : Decision
     switch v46 { Yes => b13, No => b14 }
 b13():
     v47 = string s8
@@ -102,7 +102,7 @@ b15():
     v51 = make Option_i64.None()
     v52 = call main_dexited(v51, v12)
     v53 = const 1
-    v54 = compare eq i64 v52, v53 : Dec
+    v54 = compare eq i64 v52, v53 : Decision
     switch v54 { Yes => b16, No => b17 }
 b16():
     v55 = string s10

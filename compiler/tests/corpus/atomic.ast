@@ -3107,7 +3107,7 @@
                   (binder final
                     (type
                       (call
-                        (name Eq)
+                        (name Equal)
                         (arg
                           (call
                             (name rule)
@@ -3120,7 +3120,7 @@
                       (binder same
                         (type
                           (call
-                            (name Eq)
+                            (name Equal)
                             (arg
                               (name r))
                             (arg
@@ -3128,7 +3128,7 @@
                       (binder value
                         (type
                           (call
-                            (name Eq)
+                            (name Equal)
                             (arg
                               (name got))
                             (arg
@@ -3195,7 +3195,7 @@
             (binder same
               (type
                 (call
-                  (name Eq)
+                  (name Equal)
                   (arg
                     (name r))
                   (arg
@@ -3203,7 +3203,7 @@
             (binder held
               (type
                 (call
-                  (name Eq)
+                  (name Equal)
                   (arg
                     (call
                       (name rule)
@@ -3752,10 +3752,10 @@
     (binder ok
       (type
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name found))
               (arg
@@ -3775,7 +3775,7 @@
                     (binder same
                       (type
                         (call
-                          (name Eq)
+                          (name Equal)
                           (arg
                             (name value))
                           (arg
@@ -3976,7 +3976,7 @@
       (binder open
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (call
                 (name rule)
@@ -4040,10 +4040,10 @@
           (binder ok
             (type
               (call
-                (name Dec)
+                (name Decision)
                 (arg
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (name found))
                     (arg
@@ -4296,7 +4296,7 @@
       (binder open
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (call
                 (name rule)
@@ -4315,7 +4315,7 @@
                 (name Not)
                 (arg
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (call
                         (name rule)
@@ -4395,7 +4395,7 @@
           (binder same
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name old))
                 (arg
@@ -4407,7 +4407,7 @@
           (binder updated
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name nat)
@@ -4733,7 +4733,7 @@
           (binder same
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name got))
                 (arg
@@ -4901,10 +4901,10 @@
     (binder ok
       (type
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name found))
               (arg
@@ -5002,10 +5002,10 @@
           (binder ok
             (type
               (call
-                (name Dec)
+                (name Decision)
                 (arg
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (name found))
                     (arg
@@ -5013,7 +5013,7 @@
           (binder same
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name found))
                 (arg
@@ -5161,7 +5161,7 @@
           (binder same
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name old))
                 (arg
@@ -5173,7 +5173,7 @@
           (binder updated
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name nat)
@@ -5540,7 +5540,7 @@
             (binder same
               (type
                 (call
-                  (name Eq)
+                  (name Equal)
                   (arg
                     (name r))
                   (arg
@@ -5548,7 +5548,7 @@
             (binder value
               (type
                 (call
-                  (name Eq)
+                  (name Equal)
                   (arg
                     (name mine))
                   (arg

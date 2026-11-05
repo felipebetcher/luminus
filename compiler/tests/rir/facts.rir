@@ -10,7 +10,7 @@
 // are 16 bytes to read. `total` is what a measure left behind.
 // What it prints: 42, which is twice the sum of 3 and 18.
 
-variant Dec { yes; no; }
+variant Decision { yes; no; }
 layout Pair = struct { i64, i64 }
 symbol malloc(i64) -> ptr
 symbol free(ptr)
@@ -57,11 +57,11 @@ b0(v0: i64):
     jump b1(v0, v1)
 b1(v2: i64, v3: i64):
     v4 = const 10
-    v5 = compare ult i64 v2, v4 : Dec
+    v5 = compare ult i64 v2, v4 : Decision
     switch v5 { yes => b2, no => b3 }
 b2():
     v6 = const 0
-    v7 = compare eq i64 v3, v6 : Dec
+    v7 = compare eq i64 v3, v6 : Decision
     switch v7 { yes => b4, no => b5 }
 b3():
     v8 = int subnuw i64 v2, v4
@@ -92,7 +92,7 @@ b0():
     v0 = sizeof Pair
     v1 = callsymbol malloc(v0)
     v2 = null
-    v3 = equal v1, v2 : Dec
+    v3 = equal v1, v2 : Decision
     switch v3 { yes => b1, no => b2 }
 b1():
     v4 = string s0

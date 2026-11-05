@@ -894,14 +894,14 @@ fn shapes<S: Terms>(
             }
             Ok(Answer::Equal)
         }
-        // Two `Eq`s are compared by their arguments, as two applications of
+        // Two `Equal`s are compared by their arguments, as two applications of
         // one former are: what both stand for would take two values of data
         // apart as deep as they go.
         (V::TypeCon(one, a), V::TypeCon(other, b)) if one == other => {
             let declared = former_telescope(kernel, *one);
             values_declared(kernel, depth, a, b, mode, &mut |_| Ok(declared.clone()))
         }
-        // An `Eq` against any other form stands for the claim its type
+        // An `Equal` against any other form stands for the claim its type
         // computes (`lang.md` 1.5).
         (V::TypeCon(id, _), _) | (_, V::TypeCon(id, _)) if crate::equality::is_eq(kernel, *id) => {
             equalities(kernel, depth, left, right, mode, Answer::Different)
@@ -1024,8 +1024,8 @@ fn shapes<S: Terms>(
     }
 }
 
-/// Two values one of which at least is an `Eq`, which compared as they
-/// stand gave `found`: each `Eq` is read as the claim it stands for
+/// Two values one of which at least is an `Equal`, which compared as they
+/// stand gave `found`: each `Equal` is read as the claim it stands for
 /// (`lang.md` 1.5), and the two are compared again where one changed. In
 /// the mode that unfolds nothing, a change could only be told by computing,
 /// so the answer is then `Unknown`.

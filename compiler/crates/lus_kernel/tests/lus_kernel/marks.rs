@@ -82,7 +82,7 @@ impl Fx {
         let left = b.erased("left", t_in_left);
         let t_in_right = b.var(1);
         let right = b.erased("right", t_in_right);
-        let eq = b.declare_type("Eq", &[t, left], &[right]);
+        let eq = b.declare_type("Equal", &[t, left], &[right]);
         let left_in_refl = b.var(0);
         let refl = b.declare_ctor(eq, "refl", &[], &[left_in_refl]);
         // Nat = type Nat { zero; succ(pred: Nat); };
@@ -204,7 +204,7 @@ impl Fx {
         self.b.tuple_ty(&[a, b])
     }
 
-    /// `Eq(T, left, right)`.
+    /// `Equal(T, left, right)`.
     fn eq_of(&mut self, ty: TermId, left: TermId, right: TermId) -> TermId {
         let head = self.b.type_con(self.eq);
         self.b.app(head, &[ty, left, right])
@@ -429,7 +429,7 @@ fn an_owned_parameter_used_twice_on_a_path_that_never_returns_is_refused() {
     assert_eq!(fx.check(f), refused(f, Why::Marks));
 }
 
-/// `function (x: Token, p: ghost Eq(Token, x, x)) -> Token { x }`: `x` in the type
+/// `function (x: Token, p: ghost Equal(Token, x, x)) -> Token { x }`: `x` in the type
 /// of `p` is its erased shadow and counts nothing (`lang.md` 1.3, rule 1).
 #[test]
 fn an_owned_parameter_in_a_type_counts_nothing() {
@@ -447,7 +447,7 @@ fn an_owned_parameter_in_a_type_counts_nothing() {
 
 // ---- an erased parameter ------------------------------------------------------
 
-/// `function (n: ghost u64, x: u64, v: Eq(u64, n, x)) -> u64 { x }`: `n` is only
+/// `function (n: ghost u64, x: u64, v: Equal(u64, n, x)) -> u64 { x }`: `n` is only
 /// in types, and `v` is of class `ghost` with nothing written.
 #[test]
 fn an_erased_parameter_used_in_types_only_passes() {
@@ -476,7 +476,7 @@ fn an_erased_parameter_used_at_runtime_is_refused_at_the_use() {
     assert_eq!(fx.check(f), refused(f, Why::Marks));
 }
 
-/// `f = function (n: u64) -> Eq(u64, n, n) { refl }`: a proof has class `ghost`
+/// `f = function (n: u64) -> Equal(u64, n, n) { refl }`: a proof has class `ghost`
 /// with nothing written (`lang.md` 4.3), so `f` is erased by its type
 /// (1.2), and a table that says it runs is refused, since it ends. Erased,
 /// it passes, and a runtime caller that binds its result at class `ghost` does
@@ -496,7 +496,7 @@ fn a_definition_whose_type_is_erased_said_to_run_is_refused() {
     let value = fx.b.lam(&[n], body);
     let value = fx.at(value, HERE);
     let f = fx.b.define("f", ty, value);
-    // `g = function (m: u64) -> u64 { y: Eq(u64, m, m) = f(m); m }`.
+    // `g = function (m: u64) -> u64 { y: Equal(u64, m, m) = f(m); m }`.
     let m = fx.plain("m", u64);
     let head = fx.b.global(f);
     let m_use = fx.var(0);
@@ -1029,7 +1029,7 @@ fn a_lambda_may_call_the_local_function_around_it() {
 
 // ---- rule 5 of `lang.md` 1.3 ---------------------------------------------------------
 
-/// `function (e: Eq(u64, 0, 0), n: u64) -> u64 { match e { refl => n } }`:
+/// `function (e: Equal(u64, 0, 0), n: u64) -> u64 { match e { refl => n } }`:
 /// one constructor with no runtime field, so nothing is looked at.
 #[test]
 fn a_runtime_match_on_an_erased_equality_passes() {
@@ -1610,7 +1610,7 @@ fn a_lambda_whose_expected_result_is_zero_type_gives_a_ghost_type() {
     let (fx, rel, f) = relation_given(true);
     assert_eq!(fx.check(rel), Ok(()));
     assert_eq!(typed(&fx, f), refused(f, Why::Class));
-    // `Eq(u64, a, b)` is of class `ghost`: it fits, and `p` is a proof.
+    // `Equal(u64, a, b)` is of class `ghost`: it fits, and `p` is a proof.
     let (fx, _, f) = relation_given(false);
     assert_eq!(typed(&fx, f), Ok(()));
 }
@@ -1976,7 +1976,7 @@ fn a_function_that_runs_takes_apart_a_token_of_one_constructor() {
 
 // ---- a function whose result is a type ------------------------------------------
 
-/// `Read = function (state: Token) -> Type { Eq(Token, state, state) };`,
+/// `Read = function (state: Token) -> Type { Equal(Token, state, state) };`,
 /// with the place of its value at `HERE`.
 fn type_former(fx: &mut Fx) -> GlobalId {
     let token = fx.token_ty();
@@ -2045,7 +2045,7 @@ fn a_call_of_a_function_to_a_type_bound_in_a_body_uses_nothing() {
     }
 }
 
-/// `fact = function (state: Token) -> Eq(Unit, unit, unit) { y: Unit =
+/// `fact = function (state: Token) -> Equal(Unit, unit, unit) { y: Unit =
 /// drop(state); refl };`: its result is of class `ghost` and is no type, and
 /// `state` is of a type used once, so it runs (`lang.md` 1.2) and a table
 /// that says it is erased is refused. It counts `state`: the body that

@@ -1327,19 +1327,19 @@ impl Held {
 enum Prop {
     /// `Le(a, b)`: `b - a >= 0`.
     Le(Value, Value),
-    /// `Eq(Nat, a, b)`.
+    /// `Equal(Nat, a, b)`.
     Eq(Value, Value),
     /// `IntLe(x, y)`: `y - x >= 0`.
     IntLe(Value, Value),
     /// `IntLt(x, y)`: `y - x - 1 >= 0`.
     IntLt(Value, Value),
-    /// `Eq(Int, x, y)`.
+    /// `Equal(Int, x, y)`.
     IntEq(Value, Value),
     /// `PartLe(p, q)`: `q - p >= 0`.
     PartLe(Value, Value),
     /// `PartLt(p, q)`: `q - p > 0`.
     PartLt(Value, Value),
-    /// `Eq(Part, p, q)`.
+    /// `Equal(Part, p, q)`.
     PartEq(Value, Value),
     /// `Not` of one of those.
     Not(Box<Prop>),
@@ -1413,7 +1413,7 @@ enum Share {
 /// when it is met, before the fact that met it, and the two guarded facts of
 /// a `sub` go to `guarded` then. The bound of each atom whose normal form is
 /// `nat(x)` comes after every other fact, in the order the atoms were met,
-/// even when the bound was learned later, on a merge. `Eq(a, b)` is
+/// even when the bound was learned later, on a merge. `Equal(a, b)` is
 /// `a - b >= 0` and then `b - a >= 0`.
 ///
 /// A term of type `Int` may be below zero and no unknown is. An atom of that
@@ -1515,11 +1515,11 @@ fn translate<S: Terms>(
     Ok(Some(work.problem))
 }
 
-/// Reads a type as a proposition of the fragment: `Le`, `Lt`, `Eq` at
-/// `Nat`, `IntLe`, `IntLt`, `Eq` at `Int`, `PartLe`, `PartLt`, `Eq` at
+/// Reads a type as a proposition of the fragment: `Le`, `Lt`, `Equal` at
+/// `Nat`, `IntLe`, `IntLt`, `Equal` at `Int`, `PartLe`, `PartLt`, `Equal` at
 /// `Part`, and `Not` of one of those. The orders of `Int` are functions
 /// with a body, so each is read where its call stands, before it unfolds. An
-/// `Eq` at another type, and its `Not`, state no fact. What they say of
+/// `Equal` at another type, and its `Not`, state no fact. What they say of
 /// numbers is stated by hypotheses the checker makes, each with its proof:
 /// they are among the hypotheses the hole holds, after those of the scope,
 /// and are read here as any other is (`lang.md` 3.1).
@@ -1649,7 +1649,7 @@ impl Translation {
     /// Reads a hypothesis `function (g: G) -> R` as a guarded fact
     /// (`lang.md` 3.1). It has one parameter. `G` is `Lt` or `Le` over `Nat`
     /// or `Int`, and the guard is `G` said as "at least zero". `R` is `Lt`,
-    /// `Le` or `Eq` over `Nat` or `Int` and says nothing of `g`, and its
+    /// `Le` or `Equal` over `Nat` or `Int` and says nothing of `g`, and its
     /// facts, none strict, are the terms. The two sides of `G` are read
     /// first, then those of `R`, and the guarded fact is stated after what
     /// they stated on the way. A type of any other form states nothing and
@@ -1733,13 +1733,13 @@ impl Translation {
         Ok(())
     }
 
-    /// States a proposition as facts: `Le(a, b)` is `b - a >= 0`, `Eq` is
-    /// two of those, `Not(Le(a, b))` is `a - b - 1 >= 0`, and `Not(Eq(a, b))`
+    /// States a proposition as facts: `Le(a, b)` is `b - a >= 0`, `Equal` is
+    /// two of those, `Not(Le(a, b))` is `a - b - 1 >= 0`, and `Not(Equal(a, b))`
     /// is `a - b != 0`.
     ///
     /// Over parts nothing is added to make an order strict: `PartLt(p, q)`
     /// is the strict fact `q - p > 0`, `Not(PartLe(p, q))` is `p - q > 0`,
-    /// and `Not(PartLt(p, q))` is `p - q >= 0`. `Eq(p, q)` is `t >= 0` and
+    /// and `Not(PartLt(p, q))` is `p - q >= 0`. `Equal(p, q)` is `t >= 0` and
     /// then `-t >= 0`, with `t` the whole term of `p - q`. The two sides are
     /// read as they are written, `p` and then `q`, whichever is taken from
     /// the other.

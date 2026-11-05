@@ -25,10 +25,10 @@ use lus_testkit::{repo_root, snapshot, with_big_stack};
 /// The eight steps of the prelude, in order, with what each one adds.
 const LADDER: &[(&str, &str)] = &[
     ("step1_unit", "Unit, Empty, Not, absurd"),
-    ("step2_equality", "Eq, sym, trans, cong, cast"),
+    ("step2_equality", "Equal, sym, trans, cong, cast"),
     (
         "step3_option",
-        "Option, Result, Dec, Maybe, Bool, NoSize, Splits, Objective",
+        "Option, Result, Decision, Maybe, Bool, NoSize, Splits, Objective",
     ),
     ("step4_nat", "Nat and its functions, up to bitwise"),
     ("step5_le", "Le, Lt, their lemmas and eq_nat"),

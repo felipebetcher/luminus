@@ -277,7 +277,7 @@ impl Operation {
         Operation::Ne,
     ];
 
-    /// Whether it is a comparison, which gives a `Dec` and no equation.
+    /// Whether it is a comparison, which gives a `Decision` and no equation.
     ///
     /// # Cost
     ///

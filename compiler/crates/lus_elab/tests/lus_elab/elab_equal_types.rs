@@ -3,7 +3,7 @@
 //! A value of type `A` used where `B` is expected, with `A` and `B` the same
 //! type former at arguments that differ, is wrapped in `cast` of the prelude
 //! and the checker owes one equation for each differing argument. These tests
-//! run against the real `std/`, so `Nat`, `add`, `sub`, `Eq` and `cast`
+//! run against the real `std/`, so `Nat`, `add`, `sub`, `Equal` and `cast`
 //! are the ones the library defines.
 
 use crate::std_lib;
@@ -503,7 +503,7 @@ pub probe = function (a: Nat, b: Nat, flag: Option(u64), s: Span(a + b, b)) -> u
 
 #[test]
 fn a_constructor_call_is_cast() {
-    // `.Refl` gives `Eq(a, a)` where `Eq(a, b)` is asked for, and the
+    // `.Refl` gives `Equal(a, a)` where `Equal(a, b)` is asked for, and the
     // hypothesis makes the two indices equal (`lang.md` 3.2 and 3.4).
     let out = run("\
 pub probe = function (a: Nat, b: Nat, same: a == b) -> a == b {

@@ -2083,7 +2083,7 @@ fn below_a_part_that_is_no_literal_a_token_comes_out_at_the_product() {
 
 #[test]
 fn a_cut_of_an_access_at_a_part_that_is_no_literal_is_refused() {
-    // The access is at a part `q` nothing is known of. With `Eq(q, 1)` and
+    // The access is at a part `q` nothing is known of. With `Equal(q, 1)` and
     // the access cast along it, the cut is that of a whole access.
     let mut w = World::new();
     let mut body = Body::default();

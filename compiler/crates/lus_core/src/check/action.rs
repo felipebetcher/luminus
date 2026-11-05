@@ -35,7 +35,7 @@
 //!
 //! **A function value that is not known** is one the program holds. A
 //! variable held at `ghost` only mentions a function and holds no code address,
-//! so a call through it in an erased position is a term: `Eq(f(a), f(b))`
+//! so a call through it in an erased position is a term: `Equal(f(a), f(b))`
 //! in the type of `cong` is one.
 //!
 //! Evaluation reads the signature, so [`fill_actions`] writes its answers

@@ -26,7 +26,7 @@ of our own where one exists, and a module with unsafe is run under Miri
 | No SMT solver | `lang.md` 3.1 promises a proof or a counterexample. A writer cannot tell a wrong proof from a solver that gave up. |
 | A search is not trusted; what it finds is checked | The arithmetic search gives a certificate, the equality search a term, the steps on contents a chain of lemmas of the prelude. The searches are a crate of their own, `lus_decide`; the checker of certificates is `lus_core::arith::certificate`, and the kernel has one of its own. |
 | The arithmetic search is the Omega test with both shadows, and Fourier-Motzkin for rational unknowns | `lang.md` 3.1 promises two outcomes, with atoms that have no upper bound, such as `length(items)`. Omega is complete there. The certificate does not name the search, so the search can be replaced. |
-| The checker knows the library by name | `Nat`, `Eq`, `Ref`, `Access` and the rest are definitions of `std/`. `lus_core::library` is the one table of the 364 names of `std/` the compiler knows; the elaborator fills `Builtins` from it as the library defines each, and a rule whose name is not set does not fire. |
+| The checker knows the library by name | `Nat`, `Equal`, `Ref`, `Access` and the rest are definitions of `std/`. `lus_core::library` is the one table of the 364 names of `std/` the compiler knows; the elaborator fills `Builtins` from it as the library defines each, and a rule whose name is not set does not fire. |
 | Same input, same output | Every limit is a count, never a time. The one clock is the time `lus run` gives the program it starts, a year. Diagnostics are ordered by module and position (section 5). |
 | Targets: macOS arm64 and Linux x86-64 | One of each instruction set and of each C ABI. `musttail` works on both. A build for the other target stops at the object file. |
 | Crates from outside: `num-bigint`, and in tests `serde_json` and `libtest-mimic` | The snapshot helper, the two outputs of a diagnostic and the argument parser are each a page, which is less than the cost of a dependency whose interface moves. No parser generator, no SMT binding, no e-graph library. |
@@ -382,8 +382,8 @@ no counterexample (`holes.rs` `not_decided`).
 
 | Goal | Procedure | Evidence |
 |---|---|---|
-| `Le`, `Lt`, `Eq` over numbers, parts and sizes, and `Not` of one (3.1) | `lus_core::arith::translate` reads the problem; `lus_decide::omega` and `fourier` search | the certificate with the problem it was found for |
-| `Eq(T, ..)` at another `T` (3.2) | `lus_decide::closure`, then `proof` | a term of `trans`, `sym` and `cong` |
+| `Le`, `Lt`, `Equal` over numbers, parts and sizes, and `Not` of one (3.1) | `lus_core::arith::translate` reads the problem; `lus_decide::omega` and `fourier` search | the certificate with the problem it was found for |
+| `Equal(T, ..)` at another `T` (3.2) | `lus_decide::closure`, then `proof` | a term of `trans`, `sym` and `cong` |
 | `Full(content)`, contents of arrays (3.1) | `lus_decide::contents`, `full` | a term over lemmas of the prelude |
 | `Filled(value)` (3.1) | `lus_core::filled` | a term: lemmas of the prelude, `held` of a value in hand, computation |
 | `NoSize(T)` (3.3) | `lus_core::check::nosize` | a term: `.Refl` where `size(T)` computes to 0, or a fact in scope read at the arguments that make `T` |
@@ -552,7 +552,7 @@ each part whose two sides convert is dropped, two applications of one
 constructor, or two tuples, are split into their fields, and the first part
 that does neither stops the reading. What is left has to be exactly what
 the branch owes now; where nothing is left and every equation held, the
-written equations stand for the `Eq` of the constructor. Where unification
+written equations stand for the `Equal` of the constructor. Where unification
 now refutes the constructor, the answer is `CoreError::Unreachable`, not
 `Malformed`: the branch cannot be reached in that copy, and the lowering
 may drop it. `tokens` gives the type of each form of memory. `nosize` is
@@ -915,7 +915,7 @@ behaviour is a bug of the checker.
 | The same, and nothing writes through it | `alias` | `readonly` | not written |
 | The function holds the cell of the parameter from entry to exit, or gives a binder back in place | `alias`, and the layout | `dereferenceable(n)` | not written |
 | A definition that ends, calls only functions that end, calls nothing through a code address and never `exit` | 2.8, then the calls of the whole program | `mustprogress willreturn` | not written |
-| An unsigned parameter, or a word of a record it takes, is a power of two | a binder or a field beside it of type `Eq(nat(x), pow2(k))` | `llvm.assume(ctpop(x) == 1)` at the entry | no assume |
+| An unsigned parameter, or a word of a record it takes, is a power of two | a binder or a field beside it of type `Equal(nat(x), pow2(k))` | `llvm.assume(ctpop(x) == 1)` at the entry | no assume |
 
 What is not a fact of a proof stays in both modes: `noundef` on every
 parameter and result but a `byte` and what comes back from C, `nounwind`,
@@ -1080,7 +1080,7 @@ right to use it is a token, `Access(T, at, content, part)`.
 | `Bytes(s)`, `Frozen(s)` | A string literal: its bytes, the `Str` it is in an erased position, and the fact `Frozen` that nobody writes or frees them |
 | `ConstantRef(g)`, `ConstantFrozen(g)` | `.ref` of a constant: the address of its value in read-only static data, and the fact `Frozen` of it |
 | `ValueRef(T, v)`, `ValueFrozen(T, v)` | `.ref` of a key or of a local constant: the address of that closed value of type `T` in read-only static data, which each instance of the body holds, and the fact `Frozen` of it. The value is checked against `T`, and the value form of an array is its list (`lang.md` 2.15). Two of one value are one address |
-| `Sized(list, proof)` | A list given for an array, with the proof of `Eq(length(list), n)` (`lang.md` 2.10). It stands in an erased position only, and computes to the list |
+| `Sized(list, proof)` | A list given for an array, with the proof of `Equal(length(list), n)` (`lang.md` 2.10). It stands in an erased position only, and computes to the list |
 
 `Cell`, `End`, `Cut` and `Mend` make or take a token, so each stands in
 code only, as a call that is no term does. The shell is what a cut leaves

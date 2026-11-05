@@ -13,8 +13,8 @@ sums = function (n: Nat, k: Nat) -> Nat {
 
 claims = function (i: u64, n: Nat, x: u64, y: u64,
                    below: Lt(nat(i), n),   //~ ERROR LUS2046
-                   same: Eq(x, y),   //~ ERROR LUS2046
-                   apart: Not(Eq(x, y))) -> u64 {   //~ ERROR LUS2046
+                   same: Equal(x, y),   //~ ERROR LUS2046
+                   apart: Not(Equal(x, y))) -> u64 {   //~ ERROR LUS2046
     x
 };
 

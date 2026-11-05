@@ -5177,8 +5177,8 @@ fn spelling<'r>(
     Ok(None)
 }
 
-/// `updated_alike` of the prelude: from a proof of `Eq(from, to)`, one of
-/// `Eq(update(from, index, value), update(to, index, value))`. A lemma and
+/// `updated_alike` of the prelude: from a proof of `Equal(from, to)`, one of
+/// `Equal(update(from, index, value), update(to, index, value))`. A lemma and
 /// no `cong`: a function over the list would capture `value`, which may
 /// hold facts of one thread (`lang.md` 2.5).
 fn under_update<'r>(
@@ -5215,8 +5215,8 @@ fn lemma_call<'r>(
     ctx.add(Term::App(head, range), origin)
 }
 
-/// `mend_same` of the prelude: from a proof of `Eq(from, to)` between two
-/// contents, one of `Eq(append(front, .Cons(from, tail)), append(front,
+/// `mend_same` of the prelude: from a proof of `Equal(from, to)` between two
+/// contents, one of `Equal(append(front, .Cons(from, tail)), append(front,
 /// .Cons(to, tail)))`, the pieces around a cell. A lemma and no `cong`: a
 /// function over the cell would capture the list, whose contents may hold
 /// facts of one thread (`lang.md` 2.5).
@@ -5243,7 +5243,7 @@ fn over_cell<'r>(
 }
 
 /// `trans` of the prelude between two proofs over lists of contents:
-/// `Eq(a, b)` and `Eq(b, c)` give `Eq(a, c)`. `None` where the prelude has
+/// `Equal(a, b)` and `Equal(b, c)` give `Equal(a, c)`. `None` where the prelude has
 /// no `trans`.
 fn joined<'r>(
     ctx: &mut Ctx<'_, 'r>,

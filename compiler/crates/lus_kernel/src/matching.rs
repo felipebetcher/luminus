@@ -8,7 +8,7 @@
 //! fields of both constructors as the only variables it may solve.
 //!
 //! Every branch stands under its hypotheses, erased binders after its fields
-//! (`lang.md` 2.6): the `Eq` between the scrutinee and the constructor it
+//! (`lang.md` 2.6): the `Equal` between the scrutinee and the constructor it
 //! took, or, where the unification stopped, the equation that stopped it and
 //! every one after it, up to the first whose two sides have types that do
 //! not convert. The kernel checks that they are exactly those.
@@ -660,7 +660,7 @@ fn check_body<S: Terms>(
     checked
 }
 
-/// One hypothesis a branch owes: `Eq(ty, left, right)`. An index equation
+/// One hypothesis a branch owes: `Equal(ty, left, right)`. An index equation
 /// leaves the type out; its sides decide it, since such a hypothesis is
 /// typed.
 struct Owed {
@@ -670,14 +670,14 @@ struct Owed {
 }
 
 /// The context `cx` of a branch's body with its hypotheses bound after it,
-/// erased binders with no definition, once each is exactly the `Eq` the
+/// erased binders with no definition, once each is exactly the `Equal` the
 /// branch owes, in order (`lang.md` 2.6). Each is read in `scope`, the scope
 /// of the `match` with the fields of the branch, before the branch refines
 /// the scrutinee, so a binding it names is the value the binding had there;
 /// the levels of the two contexts are the same. In the body it is read as
 /// every type there is, under what the branch defines, so a binding the
 /// branch refines is its constructor in it too. A hypothesis that owes
-/// `Eq(e, .C(fields))` has `e` typed as written and the rest read by its
+/// `Equal(e, .C(fields))` has `e` typed as written and the rest read by its
 /// value: the type of `e` and `.C` at the fields were found with the
 /// `match`. An index equation states a type no part of the `match` gives,
 /// so it is typed whole. A hypothesis of another type is `Why::Mismatch` at
@@ -694,7 +694,7 @@ fn hypotheses<S: Terms>(
         return Err(kernel.refuse(at, Why::Malformed));
     };
     let list = list.to_vec();
-    // With no `Eq` in the program no hypothesis can be stated, and a branch
+    // With no `Equal` in the program no hypothesis can be stated, and a branch
     // owes none.
     let Some(eq) = kernel.signature.builtins().type_con(Known::PreludeEq) else {
         if list.is_empty() {
@@ -752,7 +752,7 @@ fn hypotheses<S: Terms>(
     Ok(inner)
 }
 
-/// The term `e` of a hypothesis written `Eq(T, e, c)`, or `None` when the
+/// The term `e` of a hypothesis written `Equal(T, e, c)`, or `None` when the
 /// hypothesis is written as anything else.
 fn scrutinee_side<S: Terms>(
     kernel: &Kernel<'_, S>,
@@ -773,7 +773,7 @@ fn scrutinee_side<S: Terms>(
 /// `env`, the environment of the `match` with the fields after it: each is
 /// `refl`, since a value that reduced to the constructor is equal to it,
 /// and its type's indices are the constructor's. A hypothesis whose type is
-/// not an `Eq` is `Why::Malformed` at `at`.
+/// not an `Equal` is `Why::Malformed` at `at`.
 ///
 /// # Cost
 ///

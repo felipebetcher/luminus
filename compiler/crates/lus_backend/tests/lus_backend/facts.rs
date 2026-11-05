@@ -44,7 +44,7 @@ fn ir(name: &str, text: &str, target: Target, facts: bool) -> String {
 /// address of a field and one of an element, a constructor a proof ruled out
 /// and an end control never gets to.
 const EVERY_FACT: &str = r#"
-variant Dec { yes; no; }
+variant Decision { yes; no; }
 variant Wide { full(i64, ptr, i64); empty; }
 layout Pair = struct { i64, i64 }
 symbol malloc(i64) -> ptr
@@ -84,7 +84,7 @@ b0(v0: ptr):
 function walk(v0: ptr noalias nonnull deref 16, v1: i64) -> (Wide) cycle 0 {
 b0(v0: ptr, v1: i64):
     v2 = const 0
-    v3 = compare eq i64 v1, v2 : Dec
+    v3 = compare eq i64 v1, v2 : Decision
     switch v3 { yes => b1, no => b2 }
 b1():
     v4 = make Wide.full(v1, v0, v1)
@@ -128,7 +128,7 @@ b0():
     v0 = sizeof Pair
     v1 = callsymbol malloc(v0)
     v2 = null
-    v3 = equal v1, v2 : Dec
+    v3 = equal v1, v2 : Decision
     switch v3 { yes => b1, no => b2 }
 b1():
     v4 = const 1

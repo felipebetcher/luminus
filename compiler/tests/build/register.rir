@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol puts(const ptr) -> int
 declared environ: i64
 string s0 = "the register holds what was written"
@@ -12,7 +12,7 @@ b0():
     store volatile v2, v1
     v3 = declared environ
     v4 = load volatile v3 : i64
-    v5 = compare eq i64 v1, v4 : Dec
+    v5 = compare eq i64 v1, v4 : Decision
     switch v5 { Yes => b1, No => b2 }
 b1():
     v6 = string s0

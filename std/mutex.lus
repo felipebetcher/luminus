@@ -191,7 +191,7 @@ settle = tracked function (
     last: Write,
     here: View,
     found: ghost u64,
-    ok: Dec(found == 0),
+    ok: Decision(found == 0),
     saw: In(here),
     held: At(Guarded(P, book, tickets, old), view(last)),
     ticket: Tickets(book, tickets, 1),
@@ -352,7 +352,7 @@ pub try_lock = function (
     mask: Mask(thread, bound),
 ) -> (
     found: ghost u64,
-    ok: Dec(found == 0),
+    ok: Decision(found == 0),
     got: match ok {
         .Yes { (inner: P, guard: Guard(flag, id)) }
         .No { (ticket: Tickets(book, tickets, 1)) }

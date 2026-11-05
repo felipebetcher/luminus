@@ -233,7 +233,7 @@ fn a_field_of_a_field_cuts_both_records_and_mends_both() {
 fn a_record_is_cut_at_an_address_proved_the_same() {
     let out = passes(
         "a_record_is_cut_at_an_address_proved_the_same",
-        "pub get = function (p: Ref(Point), q: Ref(Point), old: ghost Point, same: Eq(q, p), access: Access(p, old))\n\
+        "pub get = function (p: Ref(Point), q: Ref(Point), old: ghost Point, same: Equal(q, p), access: Access(p, old))\n\
          \x20   -> (got: u64, access: Access(p, old)) {\n\
          \x20   value = q.x;\n\
          \x20   (got = value)\n\
@@ -756,7 +756,7 @@ Rest = function (s: Ref(Stack), held: ghost Stack, index: Nat, in_bounds: index 
 const LEND: &str = "\
 pub lend = function (s: Ref(Stack), held: ghost Stack, access: Access(s, held), index: u64,
                      in_bounds: index < length(held.items))
-    -> (element: Ref(u64), same: Eq(element, at_cell(held.buf, index)),
+    -> (element: Ref(u64), same: Equal(element, at_cell(held.buf, index)),
         piece: Access(element, nth(held.items, index, in_bounds)),
         back: Trade(Access(element, nth(held.items, index, in_bounds)), Access(s, held))) {
     buf = s.buf;

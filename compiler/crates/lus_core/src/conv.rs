@@ -1025,7 +1025,7 @@ impl<'r> Conversion<'_, 'r> {
         self.shapes(at, left, right)
     }
 
-    /// The parts of an application of `Eq`: its type and its two sides.
+    /// The parts of an application of `Equal`: its type and its two sides.
     fn equality_parts(&self, value: &Value<'r>) -> Option<[Value<'r>; 3]> {
         let Value::TypeCon(id, args) = value else {
             return None;
@@ -1039,10 +1039,10 @@ impl<'r> Conversion<'_, 'r> {
         }
     }
 
-    /// Two values of which one at least is an `Eq`, compared by what the
-    /// `Eq` computes to (`lang.md` 1.5): two of them by their arguments
+    /// Two values of which one at least is an `Equal`, compared by what the
+    /// `Equal` computes to (`lang.md` 1.5): two of them by their arguments
     /// first, and then by what each computes to. `None` where neither side
-    /// is an `Eq`, or no `Eq` computes and the arguments say the answer.
+    /// is an `Equal`, or no `Equal` computes and the arguments say the answer.
     fn equalities(
         &mut self,
         at: At,

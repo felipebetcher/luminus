@@ -83,8 +83,8 @@ fn a_comparison_is_a_dec_of_the_order_and_of_the_equation_at_either_sign() {
             _ => "int(a) < int(b)",
         };
         let out = run(&format!(
-            "pub less = function (a: {name}, b: {name}) -> Dec({order}) {{ a < b }};\n\
-             pub same = function (a: {name}, b: {name}) -> Dec(a == b) {{ a == b }};\n"
+            "pub less = function (a: {name}, b: {name}) -> Decision({order}) {{ a < b }};\n\
+             pub same = function (a: {name}, b: {name}) -> Decision(a == b) {{ a == b }};\n"
         ));
         assert_eq!(codes(&out), none(), "{name}");
         let less = format!("lt({sign}, {width}, a, b)");
@@ -139,7 +139,7 @@ fn a_literal_operand_that_does_not_fit_the_type_of_the_other_is_refused() {
 
 #[test]
 fn two_literals_give_no_sign_and_no_width() {
-    let out = run("pub f = function (a: u8) -> Dec(Lt(1, 2)) { 1 < 2 };\n");
+    let out = run("pub f = function (a: u8) -> Decision(Lt(1, 2)) { 1 < 2 };\n");
     assert_eq!(out.codes(), vec!["LUS2002"]);
 }
 
@@ -505,7 +505,7 @@ fn the_order_of_a_signed_type_is_decided() {
 
 #[test]
 fn two_integers_that_are_equal_have_one_value() {
-    // An `Eq` between two integers identifies their values (`lang.md` 3.1),
+    // An `Equal` between two integers identifies their values (`lang.md` 3.1),
     // on an unsigned type and on a signed one.
     for (name, sign, _, _) in TYPES {
         let value = match sign {
@@ -651,7 +651,7 @@ const MEMORY: &str = "\
 pub extern Ref: function (T: linear Type) -> free Type;
 pub extern address: function (T: linear Type, at: Ref(T)) -> u64;
 pub extern eq_ref: function (T: linear Type, a: Ref(T), b: Ref(T))
-    -> Dec(address(at = a) == address(at = b));
+    -> Decision(address(at = a) == address(at = b));
 ";
 
 #[test]
@@ -664,7 +664,7 @@ fn two_addresses_are_compared_by_their_numbers() {
             "main.lus",
             "(Ref, address) = std.memory;\n\
              pub same = function (a: Ref(u8), b: Ref(u8))\n\
-             \x20   -> Dec(address(at = a) == address(at = b)) { a == b };\n",
+             \x20   -> Decision(address(at = a) == address(at = b)) { a == b };\n",
         ),
     ]);
     assert_eq!(codes(&out), none());

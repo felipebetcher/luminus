@@ -4,9 +4,9 @@
 // constructor (lang.md 2.6). That hypothesis speaks of `d` as the program
 // wrote it, and the mention of the runtime `h` inside the lambda is LUS4004.
 
-pub extern decide: function (test: function (v: u64) -> u64, v: u64) -> Dec(v == 0);
+pub extern decide: function (test: function (v: u64) -> u64, v: u64) -> Decision(v == 0);
 
-pub f = function (n: u64, h: function (y: u64) -> Dec(y == 0)) -> u64 {
+pub f = function (n: u64, h: function (y: u64) -> Decision(y == 0)) -> u64 {
     d = decide(test = function (v: u64) -> u64 { match h(y = v) { .Yes { 0 } .No { 1 } } }, v = n);   //~ ERROR LUS4004
     match d { .Yes { 0 } .No { 1 } }
 };

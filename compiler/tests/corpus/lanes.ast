@@ -115,7 +115,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -187,7 +187,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name one))
               (arg
@@ -237,7 +237,7 @@
                         (ctor X8)))))))
             (result
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name lane)
@@ -296,7 +296,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -431,7 +431,7 @@
     (binder before
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name int_before)
@@ -473,7 +473,7 @@
         (binder set
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name lane)
@@ -542,7 +542,7 @@
         (binder third
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name lane)
@@ -593,7 +593,7 @@
         (binder last
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name lane)
@@ -678,7 +678,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name lane)
@@ -734,7 +734,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name lane)
@@ -803,7 +803,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name w))
               (arg
@@ -875,7 +875,7 @@
                         (ctor X4)))))))
             (result
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name lane)

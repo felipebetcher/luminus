@@ -162,7 +162,7 @@ impl Fx {
         let left = b.erased("left", t_in_left);
         let t_in_right = b.var(1);
         let right = b.erased("right", t_in_right);
-        let eq = b.declare_type("Eq", &[t, left], &[right]);
+        let eq = b.declare_type("Equal", &[t, left], &[right]);
         let left_in_refl = b.var(0);
         let _ = b.declare_ctor(eq, "refl", &[], &[left_in_refl]);
 
@@ -499,10 +499,10 @@ impl Fx {
         self.ctor_app(self.succ, &[term])
     }
 
-    /// `Eq(ty, a, b)`.
+    /// `Equal(ty, a, b)`.
     pub fn eq_of(&mut self, ty: TermId, a: TermId, b: TermId) -> TermId {
         let Some(eq) = self.b.signature.builtins().type_con(Known::PreludeEq) else {
-            panic!("the fixture has Eq");
+            panic!("the fixture has Equal");
         };
         self.type_app(eq, &[ty, a, b])
     }
@@ -792,7 +792,7 @@ pub fn count(fx: &mut Fx) -> Count {
 }
 
 /// The hypotheses of a `match` on the `Count` at index `at` where it
-/// stands: `Eq(Count, n, stop)` for the first branch and `Eq(Count, n,
+/// stands: `Equal(Count, n, stop)` for the first branch and `Equal(Count, n,
 /// more(k))` for the second.
 pub fn count_hypotheses(fx: &mut Fx, count: &Count, matched: TermId, at: u32) -> TermId {
     let (ty, n_here, taken) = (fx.b.type_con(count.ty), fx.var(at), fx.ctor(count.stop));
@@ -808,9 +808,9 @@ pub fn count_hypotheses(fx: &mut Fx, count: &Count, matched: TermId, at: u32) ->
 
 // ---- the hypothesis of a branch --------------------------------------------
 
-/// The same `match` with every branch given its hypothesis, the `Eq` between
+/// The same `match` with every branch given its hypothesis, the `Equal` between
 /// the scrutinee and what the branch takes it apart into (`lang.md` 2.6):
-/// `Eq(T, e, c(params, fields))`, or the tuple of the fields for the branch
+/// `Equal(T, e, c(params, fields))`, or the tuple of the fields for the branch
 /// of a tuple. `scrutinee_ty` is `T`, the type of the scrutinee where the
 /// `match` stands, a type former applied to its arguments or bare. Each body
 /// was written under the fields alone and is read again under the
@@ -823,7 +823,7 @@ pub fn with_eq(b: &mut Builder, term: TermId, scrutinee_ty: TermId) -> TermId {
         panic!("the store does not hold that match");
     };
     let Some(eq) = b.signature.builtins().type_con(Known::PreludeEq) else {
-        panic!("with_eq needs Eq");
+        panic!("with_eq needs Equal");
     };
     let origin = b.store.origin(term).unwrap_or(Origin::CHECKER);
     let (head, args) = match b.store.term(scrutinee_ty) {

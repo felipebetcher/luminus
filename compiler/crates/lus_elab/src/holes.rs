@@ -6,18 +6,18 @@
 //! answers with a term or with an error that shows why the goal does not
 //! hold.
 //!
-//! **What a goal form is.** A type whose head is `Le`, `Lt`, `Eq`, `Lex` or
+//! **What a goal form is.** A type whose head is `Le`, `Lt`, `Equal`, `Lex` or
 //! `NoSize` of the prelude, or `Not` of a goal form. The head is read twice,
-//! because the prelude states these five as five different things: `Le`, `Eq`
+//! because the prelude states these five as five different things: `Le`, `Equal`
 //! and `Lex` are definitions whose body is a type former, `Lt` and `Not` are
 //! functions, and `NoSize` is an `axiom`. `Not` has to be seen before
 //! anything is unfolded, since it gives a function type, and `Le` has to be
 //! seen after, since the name of the definition hides the type former.
 //!
-//! **Which procedure decides which goal.** `Le`, `Lt`, `Eq(Nat, ..)` and a
+//! **Which procedure decides which goal.** `Le`, `Lt`, `Equal(Nat, ..)` and a
 //! `Not` of one are linear arithmetic (3.1): the goal is negated, the
 //! hypotheses are read as inequalities, and a certificate refutes the lot.
-//! `Eq(T, ..)` at another `T` is congruence closure (3.2) and leaves a proof
+//! `Equal(T, ..)` at another `T` is congruence closure (3.2) and leaves a proof
 //! term of `trans`, `sym` and `cong`. `NoSize(T)` is a walk over `T` (3.3).
 //! `Lex` is decided as its two cases (2.8), and one of them has to hold.
 //!
@@ -105,9 +105,9 @@ use crate::unify::HoleSolver;
 /// its error code is.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum GoalKind {
-    /// `Le`, `Lt`, `Eq(Nat, ..)` or `Lex`, or a `Not` of one: LUS3001.
+    /// `Le`, `Lt`, `Equal(Nat, ..)` or `Lex`, or a `Not` of one: LUS3001.
     Arithmetic,
-    /// `Eq` at another type, or a `Not` of it: LUS3002.
+    /// `Equal` at another type, or a `Not` of it: LUS3002.
     Equality,
     /// `NoSize`: LUS3003.
     Layout,
@@ -415,7 +415,7 @@ fn read_of_a_fact<'r>(
     read: &mut Vec<Value<'r>>,
 ) -> Result<(), CoreError> {
     // A hypothesis that says a read is a constructor has brought it
-    // there: `Eq(.Init(got), content_at(cells, i))`, which a read at
+    // there: `Equal(.Init(got), content_at(cells, i))`, which a read at
     // an index leaves, asks no step.
     if let Some((_, left, right)) = sides_of_equation(cx, known)? {
         for (one, other) in [(&left, &right), (&right, &left)] {
@@ -1043,7 +1043,7 @@ struct Scope<'r> {
     /// the reading. So a goal not proved under a limit is LUS9002, and its
     /// error says which limit bit (`lang.md` 3.1).
     notes: RefCell<Vec<String>>,
-    /// What every `Not(Eq(u64, a, b))` in scope says about numbers, read once
+    /// What every `Not(Equal(u64, a, b))` in scope says about numbers, read once
     /// so that every goal of the hole names the same proof terms.
     differ: RefCell<Option<Facts<'r>>>,
     /// The facts every goal of a depth is refuted under, once its bounds
@@ -2695,7 +2695,7 @@ impl<'r> Decide<'_, 'r> {
         })
     }
 
-    /// A goal `Eq(T, a, b)` at a `T` that is not `Nat` (`lang.md` 3.2):
+    /// A goal `Equal(T, a, b)` at a `T` that is not `Nat` (`lang.md` 3.2):
     /// congruence closure over the equalities in scope, with the arithmetic
     /// asked about each pair of `Nat` leaves.
     ///
@@ -2798,7 +2798,7 @@ impl<'r> Decide<'_, 'r> {
             Ok(_) | Err(CoreError::TooDeep) => return Ok(None),
             Err(error) => return Err(error),
         }
-        // `.Refl` takes the parameters of `Eq`: the type, then the left side
+        // `.Refl` takes the parameters of `Equal`: the type, then the left side
         // for each one after it, since it has no field.
         let ty = quote(cx, scope.depth, ty, QuoteMode::Folded)?;
         let side = quote(cx, scope.depth, left, QuoteMode::Folded)?;
@@ -4395,7 +4395,7 @@ impl<'r> Decide<'_, 'r> {
                 ));
             }
         };
-        // `lang.md` 3.1: an `Eq` between terms that are not `Nat` identifies
+        // `lang.md` 3.1: an `Equal` between terms that are not `Nat` identifies
         // atoms, so the closure is asked which of them are one before the
         // problem is built again. A goal the problem proves as it was read
         // needs none of them, since a proof from fewer facts is a proof.
@@ -4598,7 +4598,7 @@ impl<'r> Decide<'_, 'r> {
         }
     }
 
-    /// What every hypothesis `Not(Eq(u64, a, b))` in scope says about numbers:
+    /// What every hypothesis `Not(Equal(u64, a, b))` in scope says about numbers:
     /// `nat(a)` and `nat(b)` differ (`lang.md` 3.1). It is the `no` branch of
     /// `==`, and without this reading a loop that runs while two numbers
     /// differ has nothing to show that it ends. Between two values of a
@@ -4687,7 +4687,7 @@ impl<'r> Decide<'_, 'r> {
         Ok(found)
     }
 
-    /// What every hypothesis `Not(Not(Eq(u64, a, b)))` in scope says about
+    /// What every hypothesis `Not(Not(Equal(u64, a, b)))` in scope says about
     /// numbers: `nat(a)` and `nat(b)` are equal (`lang.md` 3.1). It is the
     /// `.No` branch of `!=`. Between two values of a signed type it is
     /// `int(a)` and `int(b)` that are equal.
@@ -4755,7 +4755,7 @@ impl<'r> Decide<'_, 'r> {
         Ok(found)
     }
 
-    /// What every hypothesis `Eq(u64, a, n)` in scope with a literal on one
+    /// What every hypothesis `Equal(u64, a, n)` in scope with a literal on one
     /// side says about numbers: `nat(a)` is the number of the literal
     /// (`lang.md` 3.1). It is the `yes` branch of `==` against a literal. A
     /// literal is no atom, so the closure identifies it with none. Between
@@ -4833,11 +4833,11 @@ impl<'r> Decide<'_, 'r> {
         Ok(found)
     }
 
-    /// The `Eq(Nat, a, b)` facts that the closure proves between two atoms of
+    /// The `Equal(Nat, a, b)` facts that the closure proves between two atoms of
     /// a problem, then those between an atom and the closed value the
     /// closure read modulo evaluation proves it is, each with the proof term
     /// that stands behind it. Of an atom of type `Int` the fact is an
-    /// `Eq(Int, a, b)`.
+    /// `Equal(Int, a, b)`.
     fn identified_atoms(
         &self,
         cx: &mut Cx<'r>,
@@ -5281,7 +5281,7 @@ impl<'r> Decide<'_, 'r> {
     }
 
     /// What an equation says of the fields of its two sides, where one side
-    /// is written with its fields: `Eq(e, (a, b))`, the hypothesis of the
+    /// is written with its fields: `Equal(e, (a, b))`, the hypothesis of the
     /// branch that took `e` apart (`lang.md` 2.6), says that `e.first` is
     /// `a`. It is congruence at the field (`lang.md` 3.2), and the field of
     /// the side written out is the value by computation, so the equation of
@@ -5849,7 +5849,7 @@ impl<'r> Decide<'_, 'r> {
                 found.push(*from);
             }
         }
-        // A `Not(Eq)` states a difference and no fact, and `Empty` reads it too.
+        // A `Not(Equal)` states a difference and no fact, and `Empty` reads it too.
         if every {
             for from in translated.differ_from.iter().flatten() {
                 if !found.contains(from) {
@@ -6391,7 +6391,7 @@ fn terms_of<'r>(facts: &Facts<'r>) -> Vec<TermId> {
     facts.iter().map(|(term, _)| *term).collect()
 }
 
-/// `Eq(Nat, length, size)` for bytes with parts whose length is no number:
+/// `Equal(Nat, length, size)` for bytes with parts whose length is no number:
 /// the lengths of those parts and the count of the others, added up, against
 /// the size of the type (`lang.md` 3.5, "The length").
 fn length_goal<'r>(cx: &mut Cx<'r>, length: &Length<'r>) -> Result<Option<Value<'r>>, CoreError> {
@@ -6645,7 +6645,7 @@ fn locals_of<'r>(region: &'r Region, scope: &Scope<'r>, depth: Lvl) -> Locals<'r
     locals
 }
 
-/// `Eq(T, a, b)` as a value.
+/// `Equal(T, a, b)` as a value.
 fn equation<'r>(cx: &Cx<'r>, ty: &Value<'r>, left: &Value<'r>, right: &Value<'r>) -> Value<'r> {
     match cx.signature().builtins().type_con(Known::PreludeEq) {
         Some(eq) => Value::TypeCon(eq, cx.region().run(vec![*ty, *left, *right])),
@@ -6793,7 +6793,7 @@ fn negated_claim<'r>(cx: &mut Cx<'r>, ty: &Value<'r>) -> Result<Option<Value<'r>
     Ok(args.first().cloned())
 }
 
-/// `Eq(Nat, nat(a), nat(b))` as a term of a scope of `depth` binders. `keys`
+/// `Equal(Nat, nat(a), nat(b))` as a term of a scope of `depth` binders. `keys`
 /// is what `nat` takes before each integer.
 fn numbers_equal<'r>(
     cx: &mut Cx<'r>,
@@ -6820,7 +6820,7 @@ fn numbers_equal<'r>(
     Ok(cx.store_mut().add(Term::App(head, args), Origin::CHECKER))
 }
 
-/// `Not(Eq(Nat, nat(a), nat(b)))` as a term of a scope of `depth` binders.
+/// `Not(Equal(Nat, nat(a), nat(b)))` as a term of a scope of `depth` binders.
 fn numbers_differ<'r>(
     cx: &mut Cx<'r>,
     names: (GlobalId, TypeConId, TypeConId),
@@ -8917,7 +8917,7 @@ pub(crate) fn decides_a_hole<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Optio
 /// The head is read twice. First as the source wrote it, with nothing
 /// unfolded: `Not` is a definition that gives a function type, so unfolding it
 /// would lose the one name that says what it is. Then in head normal form:
-/// `Le` and `Eq` are definitions whose body is the type former, and `Lt` is
+/// `Le` and `Equal` are definitions whose body is the type former, and `Lt` is
 /// one that gives `Le`, so nothing but the forced head names them.
 ///
 /// A type the checker cannot force is no goal form. Forcing a type that is
@@ -9080,9 +9080,9 @@ fn type_con_kind(builtins: &Builtins, id: TypeConId) -> Option<GoalKind> {
 
 /// What a goal really is, once its head is read (`lang.md` section 3).
 enum Shape<'r> {
-    /// `Le`, `Lt`, `Eq(Nat, ..)`, or a `Not` of one: linear arithmetic.
+    /// `Le`, `Lt`, `Equal(Nat, ..)`, or a `Not` of one: linear arithmetic.
     Arithmetic,
-    /// `Eq(T, a, b)` at a `T` that is not `Nat`: congruence closure.
+    /// `Equal(T, a, b)` at a `T` that is not `Nat`: congruence closure.
     Equality {
         ty: Value<'r>,
         left: Value<'r>,
@@ -9148,7 +9148,7 @@ fn shape_of<'r>(cx: &mut Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Option<Shap
                 return Ok(None);
             }
             return Ok(match shape_of(cx, &inner, rec.saturating_add(1))? {
-                // `Not(Le(a, b))` and `Not(Eq(Nat, a, b))` are read as
+                // `Not(Le(a, b))` and `Not(Equal(Nat, a, b))` are read as
                 // inequalities (`lang.md` 3.1).
                 Some(Shape::Arithmetic) => Some(Shape::Arithmetic),
                 Some(Shape::Equality { .. }) | Some(Shape::NotEquality) => Some(Shape::NotEquality),
@@ -9902,10 +9902,10 @@ impl<'r> Decide<'_, 'r> {
             return Ok(());
         }
         if one != two {
-            // match proof { }: no constructor of `Eq` fits two constructors.
+            // match proof { }: no constructor of `Equal` fits two constructors.
             let motive = cx.store_mut().add(Term::TypeCon(empty), Origin::CHECKER);
             let branches = cx.store_mut().add_branches(&[]);
-            // A proof of `Eq` is taken apart by the type it is of
+            // A proof of `Equal` is taken apart by the type it is of
             // (`lang.md` 1.5).
             let stated = equation(cx, &built.ty, &built.left, &built.right);
             let of = quote(cx, depth, &stated, QuoteMode::Folded)?;
@@ -10203,10 +10203,10 @@ fn constructed_type<'r>(
 }
 
 impl<'r> Decide<'_, 'r> {
-    /// A goal `Not(Eq(T, a, b))` at a type that is no number
+    /// A goal `Not(Equal(T, a, b))` at a type that is no number
     /// (`lang.md` 3.2). It is a function type from the equation to `Empty`,
-    /// so it is decided under its parameter: with `Eq(T, a, b)` among the
-    /// hypotheses, a hypothesis `Not(Eq(T, c, d))` whose two sides the
+    /// so it is decided under its parameter: with `Equal(T, a, b)` among the
+    /// hypotheses, a hypothesis `Not(Equal(T, c, d))` whose two sides the
     /// closure makes equal gives `Empty`. The proof is the function of the
     /// equation that applies that hypothesis to the chain of the closure.
     fn not_equality_hole(
@@ -10274,7 +10274,7 @@ impl<'r> Decide<'_, 'r> {
     }
 
     /// A proof of `Empty` under the binders of the scope, from a
-    /// hypothesis `Not(Eq(T, c, d))` whose two sides the closure proves
+    /// hypothesis `Not(Equal(T, c, d))` whose two sides the closure proves
     /// equal: the hypothesis applied to that proof (`lang.md` 3.2).
     fn by_a_difference(
         &self,
@@ -10308,7 +10308,7 @@ impl<'r> Decide<'_, 'r> {
         Ok(None)
     }
 
-    /// The proof of `Empty` from a hypothesis `Not(Eq(T, c, d))` in scope
+    /// The proof of `Empty` from a hypothesis `Not(Equal(T, c, d))` in scope
     /// whose two sides one closure makes equal: the hypothesis applied to
     /// the chain of the closure between them.
     fn differences_of_the_closure(
@@ -10359,7 +10359,7 @@ impl<'r> Decide<'_, 'r> {
     }
 }
 
-/// The type and the two sides of `Not(Eq(T, a, b))`, where a type is one:
+/// The type and the two sides of `Not(Equal(T, a, b))`, where a type is one:
 /// written with `Not`, or as the function type from the equation to
 /// `Empty` that `Not` is.
 fn differing<'r>(

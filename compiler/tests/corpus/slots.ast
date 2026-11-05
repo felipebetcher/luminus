@@ -77,10 +77,10 @@
           (name u64)))
       (result
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name a))
               (arg
@@ -171,7 +171,7 @@
         (name Table)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name table_join)
@@ -250,7 +250,7 @@
         (name Table)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name table_join)
@@ -308,7 +308,7 @@
         (name Table)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name table_join)
@@ -640,7 +640,7 @@
             (name u64)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (path
@@ -788,14 +788,14 @@
           (name Not)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name slot))
               (arg
                 (name other)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (path
@@ -1743,7 +1743,7 @@
                     (name y)))))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (name x))
         (arg
@@ -1856,7 +1856,7 @@
         (name u64)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name table_join)
@@ -1916,7 +1916,7 @@
 (def far_here
   (type
     (call
-      (name Eq)
+      (name Equal)
       (arg
         (call
           (path
@@ -1940,7 +1940,7 @@
 (def far_next
   (type
     (call
-      (name Eq)
+      (name Equal)
       (arg
         (call
           (path
@@ -2213,7 +2213,7 @@
     (binder long
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name length)

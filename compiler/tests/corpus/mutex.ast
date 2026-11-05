@@ -232,7 +232,7 @@
           (binder zero
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name state))
                 (arg
@@ -252,7 +252,7 @@
           (binder busy
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name rule)
@@ -683,10 +683,10 @@
       (binder ok
         (type
           (call
-            (name Dec)
+            (name Decision)
             (arg
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name found))
                 (arg
@@ -1360,10 +1360,10 @@
         (binder ok
           (type
             (call
-              (name Dec)
+              (name Decision)
               (arg
                 (call
-                  (name Eq)
+                  (name Equal)
                   (arg
                     (name found))
                   (arg
@@ -1580,7 +1580,7 @@
           (binder busy
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name rule)
@@ -1631,7 +1631,7 @@
       (binder busy
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (call
                 (name rule)
@@ -1978,7 +1978,7 @@
           (binder zero
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name state))
                 (arg
@@ -2161,7 +2161,7 @@
           (binder zero
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name state))
                 (arg

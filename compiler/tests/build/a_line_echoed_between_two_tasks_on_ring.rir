@@ -13,7 +13,7 @@ variant SleepMail_i64_Shielded_Result_Stopped_Error_i32 { Asked(Bound); Replied(
 variant SpawnMail_ptr_code_code_ptr_i64_Shielded_i64 { Asked(SpawnOp, Bound); Replied(i64); }
 variant YieldMail_i64_Shielded_Result_Stopped_Error_i32 { Asked(Bound); Replied(Result_Stopped_Error_i32); }
 variant ptr_test { equal; differ; }
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 variant Option_i32_ptr_ptr_i32_i32_i32_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr_i32_1 { None; Some(Ringing); }
 variant Option_i32_ptr_ptr_i32_i32_i32 { None; Some(tuple_1); }
 variant Result_i32_Error_i32 { Ok(i32); Error(Error_i32); }
@@ -190,7 +190,7 @@ b7(v24: ptr):
     v41 = fieldaddr v24, TaskCell, 1
     v42 = load v41 : i64
     v43 = const 2
-    v44 = compare eq i64 v42, v43 : Dec
+    v44 = compare eq i64 v42, v43 : Decision
     switch v44 { Yes => b8, No => b9 }
 b8():
     v45 = string s0
@@ -362,7 +362,7 @@ b0():
 function std_dring_dmake__tables(v0: i64) -> (Option_i64_ptr_ptr_ptr_ptr_ptr_ptr_ptr) total {
 b0(v0: i64):
     v1 = const 4294967296
-    v2 = compare ult i64 v0, v1 : Dec
+    v2 = compare ult i64 v0, v1 : Decision
     switch v2 { Yes => b1, No => b2 }
 b1():
     v3 = call std_dring_dmake__empty_d26(v0)
@@ -472,13 +472,13 @@ b0(v0: i32):
 function std_dring_dreread(v0: i32, v1: ptr nonnull, v2: ptr nonnull, v3: i32, v4: i32, v5: i32, v6: i64, v7: i64, v8: i64) -> (i32, i32, i32) {
 b0(v0: i32, v1: ptr, v2: ptr, v3: i32, v4: i32, v5: i32, v6: i64, v7: i64, v8: i64):
     v9 = const 0
-    v10 = compare eq i64 v6, v9 : Dec
+    v10 = compare eq i64 v6, v9 : Decision
     switch v10 { Yes => b1, No => b2 }
 b1():
     return v3, v4, v5
 b2():
     v11 = const 1
-    v12 = compare eq i64 v6, v11 : Dec
+    v12 = compare eq i64 v6, v11 : Decision
     switch v12 { Yes => b3, No => b4 }
 b3():
     v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26 = call std_dring_ddoor__read(v7, v8)
@@ -538,11 +538,11 @@ b2(v33: Wake):
     switch v37 { Done => b5, Wait => b6 }
 b3(v34: Wake):
     v98 = const 0
-    v99 = compare eq i64 v31, v98 : Dec
+    v99 = compare eq i64 v31, v98 : Decision
     switch v99 { Yes => b33, No => b34 }
 b4(v35: OpKind, v36: ptr):
     v141 = const 0
-    v142 = compare eq i64 v31, v141 : Dec
+    v142 = compare eq i64 v31, v141 : Decision
     switch v142 { Yes => b39, No => b40 }
 b5():
     v40, v41, v42, v43 = call std_dring_ddrain(v2, v3, v4, v23, v24, v25, v22, v26, v9, v10)
@@ -555,7 +555,7 @@ b7():
     call std_ddriver_dreply__in_d36(v39, v46)
     v47, v48, v49, v50 = call std_dring_dqueued__of(v22)
     v51 = const 0
-    v52 = compare eq i64 v31, v51 : Dec
+    v52 = compare eq i64 v31, v51 : Decision
     switch v52 { Yes => b22, No => b23 }
 b8():
     v57 = const 1
@@ -601,7 +601,7 @@ b25():
     v67 = const 64
     v68 = int and i64 v65, v67
     v69 = const 0
-    v70 = compare eq i64 v68, v69 : Dec
+    v70 = compare eq i64 v68, v69 : Decision
     switch v70 { Yes => b27, No => b28 }
 b26():
     v96 = make Rooted_Wake_Wake_OpKind_ptr.Sleeping(v38, v39)
@@ -615,7 +615,7 @@ b27():
 b28():
     v86, v87, v88, v89 = call std_dring_dqueued__of(v62)
     v90 = const 0
-    v91 = compare eq i64 v31, v90 : Dec
+    v91 = compare eq i64 v31, v90 : Decision
     switch v91 { Yes => b30, No => b31 }
 b29(v74: Rooted_Wake_Wake_OpKind_ptr, v75: ptr, v76: i32, v77: i32, v78: i32, v79: i64, v80: i64, v81: i64, v82: i64, v83: i64, v84: i64, v85: i64):
     jump b1(v74, v75, v76, v77, v78, v79, v80, v81, v82, v83, v84, v85)
@@ -630,12 +630,12 @@ b32(v92: i64):
     jump b29(v94, v86, v59, v60, v61, v26, v27, v28, v29, v95, v92, v32)
 b33():
     v100 = const 0
-    v101 = compare eq i64 v32, v100 : Dec
+    v101 = compare eq i64 v32, v100 : Decision
     switch v101 { Yes => b35, No => b36 }
 b34():
     v122, v123, v124 = call std_dring_dunqueue(v22)
     v125 = const 18446744073709551615
-    v126 = compare ult i64 v123, v125 : Dec
+    v126 = compare ult i64 v123, v125 : Decision
     switch v126 { Yes => b37, No => b38 }
 b35():
     v102 = const 18446744073709551615
@@ -665,24 +665,24 @@ b38():
     v140 = const 0
     jump b29(v139, v122, v23, v24, v25, v26, v27, v28, v29, v30, v140, v32)
 b39():
-    v143 = compare ult i64 v27, v26 : Dec
+    v143 = compare ult i64 v27, v26 : Decision
     switch v143 { Yes => b41, No => b42 }
 b40():
     v290, v291, v292 = call std_dring_dunqueue(v22)
     v293 = const 18446744073709551615
-    v294 = compare ult i64 v291, v293 : Dec
+    v294 = compare ult i64 v291, v293 : Decision
     switch v294 { Yes => b86, No => b87 }
 b41():
     v144 = const 1
     jump b43(v144)
 b42():
-    v146 = compare eq i64 v27, v26 : Dec
+    v146 = compare eq i64 v27, v26 : Decision
     switch v146 { Yes => b44, No => b45 }
 b43(v145: i64):
     v149 = const 1
     v150 = int and i64 v30, v149
     v151 = const 0
-    v152 = compare eq i64 v150, v151 : Dec
+    v152 = compare eq i64 v150, v151 : Decision
     switch v152 { Yes => b46, No => b47 }
 b44():
     v147 = const 1
@@ -702,19 +702,19 @@ b47():
     jump b48(v159)
 b48(v156: i64):
     v160 = const 0
-    v161 = compare eq i64 v32, v160 : Dec
+    v161 = compare eq i64 v32, v160 : Decision
     switch v161 { Yes => b49, No => b50 }
 b49():
     v162 = const 0
     v163 = call std_dring_dtouch__asked(v35, v36, v162, v9)
     v164 = int or i64 v156, v163
     v165 = const 0
-    v166 = compare eq i64 v164, v165 : Dec
+    v166 = compare eq i64 v164, v165 : Decision
     switch v166 { Yes => b51, No => b52 }
 b50():
     v216, v217, v218, v219 = call std_dring_dqueued__of(v22)
     v220 = const 0
-    v221 = compare eq i64 v156, v220 : Dec
+    v221 = compare eq i64 v156, v220 : Decision
     switch v221 { Yes => b72, No => b73 }
 b51():
     v167 = const 1
@@ -724,7 +724,7 @@ b52():
     jump b53(v169)
 b53(v168: i64):
     v170 = const 1
-    v171 = compare eq i64 v168, v170 : Dec
+    v171 = compare eq i64 v168, v170 : Decision
     switch v171 { Yes => b54, No => b55 }
 b54():
     v172 = const 1
@@ -735,7 +735,7 @@ b55():
     jump b56(v175)
 b56(v174: i64):
     v176 = const 0
-    v177 = compare eq i64 v174, v176 : Dec
+    v177 = compare eq i64 v174, v176 : Decision
     switch v177 { Yes => b57, No => b58 }
 b57():
     jump b59(v168)
@@ -745,7 +745,7 @@ b58():
 b59(v178: i64):
     v180 = call std_dring_dheld__of(v30)
     v181 = const 18446744073709551615
-    v182 = compare eq i64 v27, v181 : Dec
+    v182 = compare eq i64 v27, v181 : Decision
     switch v182 { Yes => b60, No => b61 }
 b60():
     jump b62(v180)
@@ -755,7 +755,7 @@ b61():
 b62(v183: i64):
     v185, v186, v187, v188, v189, v190, v191 = call std_dring_dlook__out(v2, v3, v4, v23, v24, v25, v22, v27, v178, v183, v180, v26, v9, v10)
     v192 = const 1
-    v193 = compare eq i64 v168, v192 : Dec
+    v193 = compare eq i64 v168, v192 : Decision
     switch v193 { Yes => b63, No => b64 }
 b63():
     v194 = const 2
@@ -768,7 +768,7 @@ b65(v196: i64):
     v198 = int or i64 v163, v174
     v199 = int or i64 v198, v196
     v200 = const 0
-    v201 = compare eq i64 v199, v200 : Dec
+    v201 = compare eq i64 v199, v200 : Decision
     switch v201 { Yes => b66, No => b67 }
 b66():
     v202 = const 0
@@ -780,7 +780,7 @@ b68(v203: i64):
     v205 = const 8
     v206 = int and i64 v190, v205
     v207 = const 0
-    v208 = compare eq i64 v206, v207 : Dec
+    v208 = compare eq i64 v206, v207 : Decision
     switch v208 { Yes => b69, No => b70 }
 b69():
     jump b71(v30)
@@ -802,17 +802,17 @@ b73():
     v224 = const 1
     v225 = int and i64 v30, v224
     v226 = const 0
-    v227 = compare eq i64 v225, v226 : Dec
+    v227 = compare eq i64 v225, v226 : Decision
     switch v227 { Yes => b74, No => b75 }
 b74():
     v228 = const 1
-    v229 = compare eq i64 v145, v228 : Dec
+    v229 = compare eq i64 v145, v228 : Decision
     switch v229 { Yes => b76, No => b77 }
 b75():
     v258 = const 8
     v259 = int and i64 v30, v258
     v260 = const 0
-    v261 = compare eq i64 v259, v260 : Dec
+    v261 = compare eq i64 v259, v260 : Decision
     switch v261 { Yes => b82, No => b83 }
 b76():
     v230 = make Stopped_Error_i32.TimedOut()
@@ -932,7 +932,7 @@ b0(v0: ptr, v1: i64):
     v2 = const 0
     jump b1(v2)
 b1(v3: i64):
-    v4 = compare ult i64 v3, v1 : Dec
+    v4 = compare ult i64 v3, v1 : Decision
     switch v4 { Yes => b2, No => b3 }
 b2():
     v5 = elemaddr inbounds v0, Seat_ptr_code_ptr_ptr_code_ptr_ptr_code_ptr_OpKind_ptr, v3
@@ -1081,7 +1081,7 @@ b1():
     v29 = call std_during_dword(v0, v1, v2, v28)
     v30 = int sub i32 v23, v29
     v31 = const i32 256
-    v32 = compare ult i32 v30, v31 : Dec
+    v32 = compare ult i32 v30, v31 : Decision
     switch v32 { Yes => b3, No => b4 }
 b2(v27: Error_i32):
     v48 = make Result_Error_i32.Error(v27)
@@ -1133,17 +1133,17 @@ b0(v0: i32, v1: ptr, v2: ptr, v3: i32, v4: i32, v5: i32, v6: ptr, v7: i64, v8: i
     jump b1(v6, v3, v4, v5, v7, v10)
 b1(v11: ptr, v12: i32, v13: i32, v14: i32, v15: i64, v16: i64):
     v17 = const 0
-    v18 = compare eq i64 v16, v17 : Dec
+    v18 = compare eq i64 v16, v17 : Decision
     switch v18 { Yes => b2, No => b3 }
 b2():
     v19, v20 = call std_dring_dlive__tasks(v11)
     v21 = const 0
-    v22 = compare eq i64 v20, v21 : Dec
+    v22 = compare eq i64 v20, v21 : Decision
     switch v22 { Yes => b4, No => b5 }
 b3():
     v38, v39, v40 = call std_dring_dunqueue(v11)
     v41 = const 18446744073709551615
-    v42 = compare ult i64 v39, v41 : Dec
+    v42 = compare ult i64 v39, v41 : Decision
     switch v42 { Yes => b6, No => b7 }
 b4():
     return v12, v13, v14, v19
@@ -1198,7 +1198,7 @@ b0(v0: ptr):
     v3 = fieldaddr v0, Run, 14
     v4 = load v3 : i64
     v5 = const 0
-    v6 = compare eq i64 v4, v5 : Dec
+    v6 = compare eq i64 v4, v5 : Decision
     switch v6 { Yes => b1, No => b2 }
 b1():
     v7 = const 0
@@ -1210,7 +1210,7 @@ b3(v8: i64):
     v10 = fieldaddr v0, Run, 12
     v11 = load v10 : i64
     v12 = const 18446744073709551615
-    v13 = compare eq i64 v11, v12 : Dec
+    v13 = compare eq i64 v11, v12 : Decision
     switch v13 { Yes => b4, No => b5 }
 b4():
     jump b6(v8)
@@ -1309,7 +1309,7 @@ b0(v0: i32, v1: ptr, v2: ptr, v3: i32, v4: i32, v5: i32, v6: ptr, v7: i64, v8: i
     v15, v16 = call std_dring_dtouch__bells(v6, v14, v12)
     v17, v18, v19, v20 = call std_dring_dqueued__of(v15)
     v21 = const 0
-    v22 = compare eq i64 v18, v21 : Dec
+    v22 = compare eq i64 v18, v21 : Decision
     switch v22 { Yes => b1, No => b2 }
 b1():
     jump b3(v8)
@@ -1318,18 +1318,18 @@ b2():
     jump b3(v24)
 b3(v23: i64):
     v25 = const 1
-    v26 = compare eq i64 v23, v25 : Dec
+    v26 = compare eq i64 v23, v25 : Decision
     switch v26 { Yes => b4, No => b5 }
 b4():
     v27 = const 1
     v28, v29 = call std_dring_dtouch__bells(v17, v27, v12)
     v30 = const 0
-    v31 = compare eq i64 v29, v30 : Dec
+    v31 = compare eq i64 v29, v30 : Decision
     switch v31 { Yes => b6, No => b7 }
 b5():
     v45 = int or i64 v19, v9
     v46 = const 0
-    v47 = compare eq i64 v45, v46 : Dec
+    v47 = compare eq i64 v45, v46 : Decision
     switch v47 { Yes => b9, No => b10 }
 b6():
     jump b8(v7)
@@ -1362,7 +1362,7 @@ b0(v0: ptr):
     v5 = fieldaddr v0, Run, 13
     v6 = load v5 : i64
     v7 = const 0
-    v8 = compare eq i64 v2, v7 : Dec
+    v8 = compare eq i64 v2, v7 : Decision
     switch v8 { Yes => b1, No => b2 }
 b1():
     v9 = const 18446744073709551615
@@ -1384,7 +1384,7 @@ b2():
     v22 = const 512
     v23 = int and i64 v18, v22
     v24 = const 0
-    v25 = compare eq i64 v23, v24 : Dec
+    v25 = compare eq i64 v23, v24 : Decision
     switch v25 { Yes => b3, No => b4 }
 b3():
     v26 = const 0
@@ -1396,7 +1396,7 @@ b5(v27: i64):
     v29 = const 128
     v30 = int and i64 v18, v29
     v31 = const 0
-    v32 = compare eq i64 v30, v31 : Dec
+    v32 = compare eq i64 v30, v31 : Decision
     switch v32 { Yes => b6, No => b7 }
 b6():
     v33 = const 0
@@ -1445,16 +1445,16 @@ b4(v19: ptr, v20: code, v21: ptr, v22: OpKind, v23: ptr):
     v48 = const 1
     v49 = int and i64 v45, v48
     v50 = const 0
-    v51 = compare eq i64 v49, v50 : Dec
+    v51 = compare eq i64 v49, v50 : Decision
     switch v51 { Yes => b5, No => b6 }
 b5():
-    v52 = compare ult i64 v9, v43 : Dec
+    v52 = compare ult i64 v9, v43 : Decision
     switch v52 { Yes => b7, No => b8 }
 b6():
     v73 = const 8
     v74 = int and i64 v45, v73
     v75 = const 0
-    v76 = compare eq i64 v74, v75 : Dec
+    v76 = compare eq i64 v74, v75 : Decision
     switch v76 { Yes => b9, No => b10 }
 b7():
     v53 = call std_dring_dretry(v22, v23, v9, v47)
@@ -1467,7 +1467,7 @@ b8():
     v67, v68, v69, v70, v71, v72 = call std_dring_dresume_d83(v0, v1, v2, v3, v4, v5, v44, v7, v8, v19, v20, v21, v22, v23, v66)
     return v67, v68, v69, v70, v71, v72
 b9():
-    v77 = compare ult i64 v9, v43 : Dec
+    v77 = compare ult i64 v9, v43 : Decision
     switch v77 { Yes => b11, No => b12 }
 b10():
     v94 = call std_dring_dresult__of(v45)
@@ -1499,14 +1499,14 @@ b12():
 function std_dring_dends__wake(v0: ptr nonnull, v1: i64, v2: i64, v3: i64) -> (ptr, i64) {
 b0(v0: ptr, v1: i64, v2: i64, v3: i64):
     v4 = const 1
-    v5 = compare eq i64 v1, v4 : Dec
+    v5 = compare eq i64 v1, v4 : Decision
     switch v5 { Yes => b1, No => b2 }
 b1():
     v6 = const 9223372036854775808
     v7 = int and i64 v2, v6
     v8 = int xor i64 v2, v7
     v9 = const 2
-    v10 = compare ult i64 v8, v9 : Dec
+    v10 = compare ult i64 v8, v9 : Decision
     switch v10 { Yes => b3, No => b4 }
 b2():
     v49 = const 0
@@ -1524,7 +1524,7 @@ b5(v12: i64):
     v18, v19 = call std_dring_dused(v16)
     v20, v21 = call std_dring_drooming__of(v18)
     v22 = const 0
-    v23 = compare eq i64 v3, v22 : Dec
+    v23 = compare eq i64 v3, v22 : Decision
     switch v23 { Yes => b6, No => b7 }
 b6():
     v24 = const 0
@@ -1534,7 +1534,7 @@ b7():
     jump b8(v26)
 b8(v25: i64):
     v27 = const 0
-    v28 = compare eq i64 v21, v27 : Dec
+    v28 = compare eq i64 v21, v27 : Decision
     switch v28 { Yes => b9, No => b10 }
 b9():
     v29 = int or i64 v17, v25
@@ -1543,14 +1543,14 @@ b10():
     v30 = const 0
     jump b11(v30, v20)
 b11(v31: i64, v32: ptr):
-    v33 = compare ult i64 v31, v19 : Dec
+    v33 = compare ult i64 v31, v19 : Decision
     switch v33 { Yes => b12, No => b13 }
 b12():
     v34, v35 = call std_dring_dmark__of(v32, v31)
     v36 = const 512
     v37 = int and i64 v35, v36
     v38 = const 0
-    v39 = compare eq i64 v37, v38 : Dec
+    v39 = compare eq i64 v37, v38 : Decision
     switch v39 { Yes => b14, No => b15 }
 b13():
     v48 = int or i64 v17, v25
@@ -1611,7 +1611,7 @@ b0(v0: i64):
     v1 = const 9
     v2 = int and i64 v0, v1
     v3 = const 1
-    v4 = compare eq i64 v2, v3 : Dec
+    v4 = compare eq i64 v2, v3 : Decision
     switch v4 { Yes => b1, No => b2 }
 b1():
     v5 = const 1
@@ -1871,7 +1871,7 @@ b2():
     v20 = elemaddr inbounds v1, byte, v19
     v21 = fieldaddr v20, Bound, 0
     v22 = load v21 : i64
-    v23 = compare ult i64 v2, v22 : Dec
+    v23 = compare ult i64 v2, v22 : Decision
     v24 = const 8
     v25 = elemaddr inbounds v1, byte, v24
     v26 = fieldaddr v25, Bound, 0
@@ -2016,7 +2016,7 @@ b3():
     v14 = elemaddr inbounds v8, byte, v13
     v15, v16 = call std_dring_dtake__seat(v6)
     v17 = const 18446744073709551615
-    v18 = compare ult i64 v16, v17 : Dec
+    v18 = compare ult i64 v16, v17 : Decision
     switch v18 { Yes => b18, No => b19 }
 b4():
     v55 = make Tried.Waiting()
@@ -2099,7 +2099,7 @@ b0(v0: i32, v1: ptr, v2: ptr, v3: i32, v4: i32, v5: i32, v6: i64, v7: i64, v8: i
     v9 = const 1
     v10 = int and i64 v7, v9
     v11 = const 0
-    v12 = compare eq i64 v10, v11 : Dec
+    v12 = compare eq i64 v10, v11 : Decision
     switch v12 { Yes => b1, No => b2 }
 b1():
     return v3, v4, v5, v7
@@ -2107,7 +2107,7 @@ b2():
     v13 = const 10
     v14 = int and i64 v7, v13
     v15 = const 0
-    v16 = compare eq i64 v14, v15 : Dec
+    v16 = compare eq i64 v14, v15 : Decision
     switch v16 { Yes => b3, No => b4 }
 b3():
     v17 = const 9223372036854775808
@@ -2184,7 +2184,7 @@ b3():
     v79 = const 8
     v80 = elemaddr inbounds v1, byte, v79
     v81 = const i32 0
-    v82 = compare slt i32 v2, v81 : Dec
+    v82 = compare slt i32 v2, v81 : Decision
     switch v82 { Yes => b32, No => b33 }
 b4():
     v120 = const 8
@@ -2204,7 +2204,7 @@ b4():
     v134 = const 24
     v135 = elemaddr inbounds v1, byte, v134
     v136 = const i32 0
-    v137 = compare slt i32 v2, v136 : Dec
+    v137 = compare slt i32 v2, v136 : Decision
     switch v137 { Yes => b69, No => b70 }
 b5():
     v147 = const 8
@@ -2220,7 +2220,7 @@ b5():
     v157 = const 16
     v158 = elemaddr inbounds v1, byte, v157
     v159 = const i32 0
-    v160 = compare slt i32 v2, v159 : Dec
+    v160 = compare slt i32 v2, v159 : Decision
     switch v160 { Yes => b74, No => b75 }
 b6():
     v166 = make Tried.Waiting()
@@ -2281,7 +2281,7 @@ b27():
     v69 = make Result_i64_Stopped_Error_i32.Error(v68)
     jump b29(v69)
 b28(v67: i64):
-    v71 = compare ult i64 v50, v67 : Dec
+    v71 = compare ult i64 v50, v67 : Decision
     switch v71 { Yes => b30, No => b31 }
 b29(v70: Result_i64_Stopped_Error_i32):
     v76 = call std_dring_dreplied_d94(v1, v70)
@@ -2433,7 +2433,7 @@ b0(v0: i64):
     v1 = const 2
     v2 = int and i64 v0, v1
     v3 = const 0
-    v4 = compare eq i64 v2, v3 : Dec
+    v4 = compare eq i64 v2, v3 : Decision
     switch v4 { Yes => b1, No => b2 }
 b1():
     v5 = make Option_Stopped_Error_i32.None()
@@ -2442,7 +2442,7 @@ b2():
     v6 = const 4
     v7 = int and i64 v0, v6
     v8 = const 0
-    v9 = compare eq i64 v7, v8 : Dec
+    v9 = compare eq i64 v7, v8 : Decision
     switch v9 { Yes => b3, No => b4 }
 b3():
     v10 = make Stopped_Error_i32.Cancelled()
@@ -2487,7 +2487,7 @@ b1(v6: i32, v7: i32, v8: i32):
 b2():
     v16, v17, v18, v19 = call std_dring_dreap__door(v0, v1, v2, v11, v12, v13)
     v20 = const 0
-    v21 = compare eq i64 v19, v20 : Dec
+    v21 = compare eq i64 v19, v20 : Decision
     switch v21 { Yes => b4, No => b5 }
 b3(v15: Error_i32):
     v22 = string s6
@@ -2512,7 +2512,7 @@ b0(v0: ptr, v1: i64, v2: i64):
     v3 = const 0
     jump b1(v3)
 b1(v4: i64):
-    v5 = compare ult i64 v4, v1 : Dec
+    v5 = compare ult i64 v4, v1 : Decision
     switch v5 { Yes => b2, No => b3 }
 b2():
     v6 = elemaddr inbounds v0, i64, v4
@@ -2543,7 +2543,7 @@ b0(v0: i32, v1: ptr, v2: ptr, v3: i64):
 function std_during_dmake__room(v0: i32, v1: ptr nonnull, v2: ptr nonnull, v3: i32, v4: i32, v5: i32, v6: i32) -> (i32, i32, i32, Result_Error_i32) {
 b0(v0: i32, v1: ptr, v2: ptr, v3: i32, v4: i32, v5: i32, v6: i32):
     v7 = const i32 256
-    v8 = compare ult i32 v6, v7 : Dec
+    v8 = compare ult i32 v6, v7 : Decision
     switch v8 { Yes => b1, No => b2 }
 b1():
     v9 = make Result_Error_i32.Ok()
@@ -2792,14 +2792,14 @@ b0(v0: ptr):
     v1 = fieldaddr v0, Run, 10
     v2 = load v1 : i64
     v3 = const 0
-    v4 = compare eq i64 v2, v3 : Dec
+    v4 = compare eq i64 v2, v3 : Decision
     switch v4 { Yes => b1, No => b2 }
 b1():
     v5 = fieldaddr v0, Run, 11
     v6 = load v5 : i64
     v7 = fieldaddr v0, Run, 6
     v8 = load v7 : i64
-    v9 = compare ult i64 v6, v8 : Dec
+    v9 = compare ult i64 v6, v8 : Decision
     v10 = fieldaddr v0, Run, 6
     v11 = load v10 : i64
     switch v9 { Yes => b3, No => b4 }
@@ -2828,7 +2828,7 @@ b0(v0: i64):
     v1 = const 1
     v2 = int add i64 v0, v1
     v3 = const 1
-    v4 = compare ult i64 v3, v2 : Dec
+    v4 = compare ult i64 v3, v2 : Decision
     switch v4 { Yes => b1, No => b2 }
 b1():
     return v2
@@ -3304,7 +3304,7 @@ b3():
     v14 = elemaddr inbounds v8, byte, v13
     v15, v16 = call std_dring_dtake__seat(v6)
     v17 = const 18446744073709551615
-    v18 = compare ult i64 v16, v17 : Dec
+    v18 = compare ult i64 v16, v17 : Decision
     switch v18 { Yes => b18, No => b19 }
 b4():
     v55 = const 8
@@ -3338,7 +3338,7 @@ b5():
     v88 = elemaddr inbounds v8, byte, v87
     v89, v90 = call std_dring_dlive__tasks(v6)
     v91 = const 0
-    v92 = compare eq i64 v90, v91 : Dec
+    v92 = compare eq i64 v90, v91 : Decision
     switch v92 { Yes => b22, No => b23 }
 b6():
     v100 = const 8
@@ -3590,7 +3590,7 @@ b10():
     v235 = load v234 : ptr
     v236 = call std_ddriver_dpark__waiter(v235, v9)
     v237 = const 1
-    v238 = compare eq i64 v236, v237 : Dec
+    v238 = compare eq i64 v236, v237 : Decision
     switch v238 { Yes => b19, No => b20 }
 b11():
     v251 = make Tried.Waiting()
@@ -3645,7 +3645,7 @@ function std_dring_dtouch__bells(v0: ptr nonnull, v1: i64, v2: i64) -> (ptr, i64
 b0(v0: ptr, v1: i64, v2: i64):
     v3, v4 = call std_dring_dbells__of(v0)
     v5 = const 0
-    v6 = compare eq i64 v4, v5 : Dec
+    v6 = compare eq i64 v4, v5 : Decision
     switch v6 { Yes => b1, No => b2 }
 b1():
     v7 = const 0
@@ -3656,14 +3656,14 @@ b2():
     v11 = const 0
     jump b3(v10, v8, v11)
 b3(v12: i64, v13: ptr, v14: i64):
-    v15 = compare ult i64 v12, v9 : Dec
+    v15 = compare ult i64 v12, v9 : Decision
     switch v15 { Yes => b4, No => b5 }
 b4():
     v16, v17 = call std_dring_dmark__of(v13, v12)
     v18 = const 128
     v19 = int and i64 v17, v18
     v20 = const 0
-    v21 = compare eq i64 v19, v20 : Dec
+    v21 = compare eq i64 v19, v20 : Decision
     switch v21 { Yes => b6, No => b7 }
 b5():
     return v13, v14
@@ -3674,7 +3674,7 @@ b6():
 b7():
     v24, v25 = call std_dring_dtouch__sleeper(v16, v12, v1, v2)
     v26 = const 0
-    v27 = compare eq i64 v25, v26 : Dec
+    v27 = compare eq i64 v25, v26 : Decision
     switch v27 { Yes => b8, No => b9 }
 b8():
     v28 = const 1
@@ -3700,7 +3700,7 @@ b0(v0: i32, v1: ptr, v2: ptr, v3: i32, v4: i32, v5: i32, v6: ptr, v7: i64, v8: i
     switch v15 { Ok => b1, Error => b2 }
 b1(v16: i64):
     v18 = const 0
-    v19 = compare eq i64 v13, v18 : Dec
+    v19 = compare eq i64 v13, v18 : Decision
     switch v19 { Yes => b3, No => b4 }
 b2(v17: Error_i32):
     v51 = string s9
@@ -3709,7 +3709,7 @@ b2(v17: Error_i32):
     callsymbol exit(v53)
     unreachable
 b3():
-    v20 = compare ult i64 v16, v12 : Dec
+    v20 = compare ult i64 v16, v12 : Decision
     switch v20 { Yes => b5, No => b6 }
 b4():
     v24 = const i32 0
@@ -3939,7 +3939,7 @@ b0(v0: ptr, v1: i64, v2: i64):
     v7 = fieldaddr v0, Run, 3
     v8 = load v7 : ptr
     call std_dring_dput__in(v8, v4, v1, v2)
-    v9 = compare ult i64 v2, v6 : Dec
+    v9 = compare ult i64 v2, v6 : Decision
     switch v9 { Yes => b1, No => b2 }
 b1():
     jump b3(v2)
@@ -3975,11 +3975,11 @@ b0(v0: ptr, v1: i64, v2: i64):
 function std_dring_dwake(v0: ptr nonnull, v1: i64, v2: i64) -> (ptr, i64) total {
 b0(v0: ptr, v1: i64, v2: i64):
     v3 = const 2
-    v4 = compare ult i64 v1, v3 : Dec
+    v4 = compare ult i64 v1, v3 : Decision
     switch v4 { Yes => b1, No => b2 }
 b1():
     v5 = const 1
-    v6 = compare eq i64 v1, v5 : Dec
+    v6 = compare eq i64 v1, v5 : Decision
     switch v6 { Yes => b3, No => b4 }
 b2():
     v10 = const 2
@@ -4040,7 +4040,7 @@ b0(v0: ptr, v1: i64, v2: i64):
     v10 = const 16
     v11 = int and i64 v9, v10
     v12 = const 0
-    v13 = compare eq i64 v11, v12 : Dec
+    v13 = compare eq i64 v11, v12 : Decision
     switch v13 { Yes => b1, No => b2 }
 b1():
     v14 = fieldaddr v0, Run, 2
@@ -4054,7 +4054,7 @@ b1():
     v21 = int add i64 v4, v20
     store v19, v21
     v22 = const 0
-    v23 = compare eq i64 v4, v22 : Dec
+    v23 = compare eq i64 v4, v22 : Decision
     switch v23 { Yes => b3, No => b4 }
 b2():
     v31 = fieldaddr v0, Run, 2
@@ -4089,14 +4089,14 @@ b0(v0: ptr, v1: i64, v2: i64):
     v8 = elemaddr inbounds v0, byte, v7
     v9 = load v8 : ptr
     v10 = const 0
-    v11 = compare eq i64 v1, v10 : Dec
+    v11 = compare eq i64 v1, v10 : Decision
     switch v11 { Yes => b1, No => b2 }
 b1():
     v12 = callsymbol lus_bell_rang(v9)
     jump b3(v12)
 b2():
     v14 = const 1
-    v15 = compare eq i64 v1, v14 : Dec
+    v15 = compare eq i64 v1, v14 : Decision
     switch v15 { Yes => b4, No => b5 }
 b3(v13: i64):
     return v13
@@ -4162,7 +4162,7 @@ b0(v0: Shielded, v1: i64, v2: Stopped_Error_i32):
     switch v0 { Yes => b1, No => b2 }
 b1():
     v3 = const 18446744073709551615
-    v4 = compare eq i64 v1, v3 : Dec
+    v4 = compare eq i64 v1, v3 : Decision
     switch v4 { Yes => b3, No => b4 }
 b2():
     v7 = make Result_Stopped_Error_i32_1.Ok(v2)
@@ -4183,7 +4183,7 @@ b1(v4: i64):
     v6 = int and i64 v4, v5
     v7 = int or i64 v6, v2
     v8 = const 1
-    v9 = compare eq i64 v7, v8 : Dec
+    v9 = compare eq i64 v7, v8 : Decision
     switch v9 { Yes => b2, No => b3 }
 b2():
     v10 = make Error_i32.InvalidArgument()
@@ -4206,7 +4206,7 @@ b5():
     switch v21 { None => b7, Some => b8 }
 b6(v16: i64):
     v31 = const 1
-    v32 = compare eq i64 v16, v31 : Dec
+    v32 = compare eq i64 v16, v31 : Decision
     switch v32 { Yes => b9, No => b10 }
 b7():
     v23 = make Option_ptr.None()
@@ -4232,13 +4232,13 @@ b10():
     v37 = const 9223372036854775808
     v38 = int and i64 v16, v37
     v39 = int xor i64 v16, v38
-    v40 = compare eq i64 v39, v2 : Dec
+    v40 = compare eq i64 v39, v2 : Decision
     switch v40 { Yes => b11, No => b12 }
 b11():
     v41 = make Option_Result_Stopped_Error_i32.None()
     return v41
 b12():
-    v42 = compare eq i64 v39, v3 : Dec
+    v42 = compare eq i64 v39, v3 : Decision
     switch v42 { Yes => b13, No => b14 }
 b13():
     jump b1(v16)
@@ -4271,12 +4271,12 @@ b0(v0: ptr):
     v3 = fieldaddr v0, Run, 11
     v4 = load v3 : i64
     v5 = const 0
-    v6 = compare eq i64 v2, v5 : Dec
+    v6 = compare eq i64 v2, v5 : Decision
     switch v6 { Yes => b1, No => b2 }
 b1():
     v7 = fieldaddr v0, Run, 6
     v8 = load v7 : i64
-    v9 = compare ult i64 v4, v8 : Dec
+    v9 = compare ult i64 v4, v8 : Decision
     switch v9 { Yes => b3, No => b4 }
 b2():
     v32 = const 1
@@ -4374,7 +4374,7 @@ b0(v0: i32):
     store v3, v2
     v4 = call std_dsystem_dtake__connection_d181(v0, v1, v3)
     v5 = const i32 0
-    v6 = compare slt i32 v4, v5 : Dec
+    v6 = compare slt i32 v4, v5 : Decision
     switch v6 { Yes => b1, No => b2 }
 b1():
     v7 = call std_dsystem_dlast__os__error()
@@ -4416,12 +4416,12 @@ b0(v0: i32):
     v6 = const i32 4103
     v7 = callsymbol getsockopt(v0, v5, v6, v2, v4)
     v8 = const i32 0
-    v9 = compare eq i32 v7, v8 : Dec
+    v9 = compare eq i32 v7, v8 : Decision
     switch v9 { Yes => b1, No => b2 }
 b1():
     v10 = load v2 : i32
     v11 = const i32 0
-    v12 = compare eq i32 v10, v11 : Dec
+    v12 = compare eq i32 v10, v11 : Decision
     switch v12 { Yes => b3, No => b4 }
 b2():
     v17 = call std_dsystem_dlast__os__error()
@@ -4478,7 +4478,7 @@ b0(v0: i32, v1: i16, v2: i32, v3: i64):
 function std_dpoller_dchanged(v0: i32) -> (Result_Error_i32) {
 b0(v0: i32):
     v1 = const i32 0
-    v2 = compare slt i32 v0, v1 : Dec
+    v2 = compare slt i32 v0, v1 : Decision
     switch v2 { Yes => b1, No => b2 }
 b1():
     v3 = call std_dsystem_dlast__os__error()
@@ -4492,7 +4492,7 @@ b2():
 function std_during_denter(v0: i32, v1: ptr nonnull, v2: ptr nonnull, v3: i32, v4: i32, v5: i32, v6: i32, v7: i64) -> (i32, i32, i32, Result_Error_i32) {
 b0(v0: i32, v1: ptr, v2: ptr, v3: i32, v4: i32, v5: i32, v6: i32, v7: i64):
     v8 = const i32 0
-    v9 = compare eq i32 v6, v8 : Dec
+    v9 = compare eq i32 v6, v8 : Decision
     switch v9 { Yes => b1, No => b2 }
 b1():
     jump b3(v7)
@@ -4529,7 +4529,7 @@ b3(v10: i64):
     v35 = const 24
     v36 = callsymbol syscall(v32, v31, v29, v30, v33, v34, v35)
     v37 = const 0
-    v38 = compare slt i64 v36, v37 : Dec
+    v38 = compare slt i64 v36, v37 : Decision
     switch v38 { Yes => b6, No => b7 }
 b4(v13: i64):
     jump b3(v13)
@@ -4540,14 +4540,14 @@ b6():
     switch v39 { NotPermitted => b11, NotFound => b12, Interrupted => b8, InputOutput => b13, BadDescriptor => b14, WouldBlock => b15, OutOfMemory => b16, PermissionDenied => b17, AlreadyExists => b18, NotADirectory => b19, IsADirectory => b20, InvalidArgument => b21, TooManyFilesInSystem => b22, TooManyOpenFiles => b23, NoSpaceLeft => b24, ReadOnlyFileSystem => b25, BrokenPipe => b26, NameTooLong => b27, SymbolicLinkLoop => b28, InProgress => b29, AddressInUse => b30, AddressNotAvailable => b31, NetworkUnreachable => b32, ConnectionAborted => b33, ConnectionReset => b34, NotConnected => b35, TimedOut => b36, ConnectionRefused => b37, HostUnreachable => b38, Other => b9 }
 b7():
     v50 = convert signed i64 to i32 v36
-    v51 = compare ult i32 v50, v4 : Dec
+    v51 = compare ult i32 v50, v4 : Decision
     switch v51 { Yes => b43, No => b44 }
 b8():
     v41 = make Result_Error_i32.Ok()
     return v3, v4, v5, v41
 b9(v40: i32):
     v42 = const i32 62
-    v43 = compare eq i32 v40, v42 : Dec
+    v43 = compare eq i32 v40, v42 : Decision
     switch v43 { Yes => b39, No => b40 }
 b10():
     v49 = make Result_Error_i32.Error(v39)
@@ -4613,7 +4613,7 @@ b39():
     return v3, v4, v5, v44
 b40():
     v45 = const i32 16
-    v46 = compare eq i32 v40, v45 : Dec
+    v46 = compare eq i32 v40, v45 : Decision
     switch v46 { Yes => b41, No => b42 }
 b41():
     v47 = make Result_Error_i32.Ok()
@@ -4643,7 +4643,7 @@ b2():
     return v11, v12, v13, v10
 b3(v15: i64, v16: i32):
     v17 = const 0
-    v18 = compare eq i64 v15, v17 : Dec
+    v18 = compare eq i64 v15, v17 : Decision
     switch v18 { Yes => b4, No => b5 }
 b4():
     v19 = const 1
@@ -4669,7 +4669,7 @@ b0(v0: i8, v1: i32, v2: i64, v3: i64, v4: i32, v5: i32, v6: i64):
 function std_during_dlength__of(v0: i64) -> (i32) total {
 b0(v0: i64):
     v1 = const 4294967295
-    v2 = compare ult i64 v0, v1 : Dec
+    v2 = compare ult i64 v0, v1 : Decision
     switch v2 { Yes => b1, No => b2 }
 b1():
     v3 = convert i64 to i32 v0
@@ -4725,7 +4725,7 @@ function std_dsystem_dclose__descriptor(v0: i32) -> (Result_Error_i32) {
 b0(v0: i32):
     v1 = callsymbol close(v0)
     v2 = const i32 0
-    v3 = compare eq i32 v1, v2 : Dec
+    v3 = compare eq i32 v1, v2 : Decision
     switch v3 { Yes => b1, No => b2 }
 b1():
     v4 = make Result_Error_i32.Ok()
@@ -4908,7 +4908,7 @@ function main_dboth_x23_after3(v0: ptr nonnull, v1: ptr nonnull, v2: i32, v3: i6
 b0(v0: ptr, v1: ptr, v2: i32, v3: i64, v4: ptr, v5: ptr, v6: i64, v7: Result_Stopped_Error_i32):
     v8 = call main_dread__line(v2)
     v9 = const 1
-    v10 = compare eq i64 v8, v9 : Dec
+    v10 = compare eq i64 v8, v9 : Decision
     switch v10 { Yes => b1, No => b2 }
 b1():
     v11 = string s13
@@ -4988,7 +4988,7 @@ b0(v0: i32, v1: i32, v2: i16):
     v14 = const i32 16
     v15 = callsymbol connect(v0, v8, v14)
     v16 = const i32 0
-    v17 = compare eq i32 v15, v16 : Dec
+    v17 = compare eq i32 v15, v16 : Decision
     switch v17 { Yes => b1, No => b2 }
 b1():
     v18 = make Connecting.Connected()
@@ -5070,7 +5070,7 @@ b0(v0: ptr):
     jump b1(v1)
 b1(v2: i64):
     v3 = const 9223372036854775808
-    v4 = compare ult i64 v2, v3 : Dec
+    v4 = compare ult i64 v2, v3 : Decision
     switch v4 { Yes => b2, No => b3 }
 b2():
     v5 = const 9223372036854775808
@@ -5085,7 +5085,7 @@ b5():
     return
 b6(v8: i64):
     v9 = const 1
-    v10 = compare eq i64 v8, v9 : Dec
+    v10 = compare eq i64 v8, v9 : Decision
     switch v10 { Yes => b7, No => b8 }
 b7():
     return
@@ -5096,7 +5096,7 @@ b8():
 function std_dring_dseat__below(v0: ptr nonnull, v1: i64) -> (ptr, Maybe) total {
 b0(v0: ptr, v1: i64):
     v2, v3 = call std_dring_dused(v0)
-    v4 = compare ult i64 v1, v3 : Dec
+    v4 = compare ult i64 v1, v3 : Decision
     switch v4 { Yes => b1, No => b2 }
 b1():
     v5 = make Maybe.Yes()
@@ -5133,20 +5133,20 @@ b7():
     switch v27 { Yes => b9, No => b10 }
 b8(v29: i64):
     v37 = const 1
-    v38 = compare eq i64 v29, v37 : Dec
+    v38 = compare eq i64 v29, v37 : Decision
     switch v38 { Yes => b15, No => b16 }
 b9():
     v30 = const 0
     jump b8(v30)
 b10():
     v31 = const 0
-    v32 = compare eq i64 v8, v31 : Dec
+    v32 = compare eq i64 v8, v31 : Decision
     switch v32 { Yes => b11, No => b12 }
 b11():
     v33 = const 1
     jump b8(v33)
 b12():
-    v34 = compare eq i64 v8, v23 : Dec
+    v34 = compare eq i64 v8, v23 : Decision
     switch v34 { Yes => b13, No => b14 }
 b13():
     v35 = const 1
@@ -5159,7 +5159,7 @@ b15():
     v41 = const 1
     v42 = int and i64 v40, v41
     v43 = const 0
-    v44 = compare eq i64 v42, v43 : Dec
+    v44 = compare eq i64 v42, v43 : Decision
     switch v44 { Yes => b17, No => b18 }
 b16():
     v66 = make Seat_ptr_code_ptr_ptr_code_ptr_ptr_code_ptr_OpKind_ptr.Asleep(v12, v13, v14, v15, v16)
@@ -5206,7 +5206,7 @@ b0(v0: i32, v1: ptr, v2: ptr, v3: i32, v4: i32, v5: i32, v6: ptr):
     v9 = const 0
     jump b1(v9, v7, v3, v4, v5)
 b1(v10: i64, v11: ptr, v12: i32, v13: i32, v14: i32):
-    v15 = compare ult i64 v10, v8 : Dec
+    v15 = compare ult i64 v10, v8 : Decision
     switch v15 { Yes => b2, No => b3 }
 b2():
     v16 = const 0
@@ -5268,7 +5268,7 @@ function std_ddriver_dpark__waiter(v0: ptr nonnull, v1: i64) -> (i64) total {
 b0(v0: ptr, v1: i64):
     v2 = fieldaddr v0, GroupHead, 0
     v3 = const 1
-    v4, v5 = atomicexchange seqcell seqcell v2, v3, v1 : Dec
+    v4, v5 = atomicexchange seqcell seqcell v2, v3, v1 : Decision
     switch v5 { Yes => b1, No => b2 }
 b1():
     v6 = const 1
@@ -5303,7 +5303,7 @@ function std_dring_dnearest(v0: ptr nonnull, v1: i64) -> (ptr, i64) total {
 b0(v0: ptr, v1: i64):
     v2 = fieldaddr v0, Run, 12
     v3 = load v2 : i64
-    v4 = compare ult i64 v3, v1 : Dec
+    v4 = compare ult i64 v3, v1 : Decision
     switch v4 { Yes => b1, No => b2 }
 b1():
     jump b3(v3)
@@ -5317,7 +5317,7 @@ function std_during_dposted(v0: i32, v1: ptr nonnull, v2: ptr nonnull, v3: i32, 
 b0(v0: i32, v1: ptr, v2: ptr, v3: i32, v4: i32, v5: i32):
     v6 = const 3
     v7 = call std_during_dword(v0, v1, v2, v6)
-    v8 = compare eq i32 v7, v5 : Dec
+    v8 = compare eq i32 v7, v5 : Decision
     switch v8 { Yes => b1, No => b2 }
 b1():
     v9 = const 0
@@ -5333,7 +5333,7 @@ b0(v0: Clock):
     v2 = call std_dsystem_dclock__number(v0)
     v3 = callsymbol clock_gettime(v2, v1)
     v4 = const i32 0
-    v5 = compare eq i32 v3, v4 : Dec
+    v5 = compare eq i32 v3, v4 : Decision
     switch v5 { Yes => b1, No => b2 }
 b1():
     v6 = const 0
@@ -5361,14 +5361,14 @@ b4(v13: i64):
 function std_dring_denter__when(v0: i32, v1: ptr nonnull, v2: ptr nonnull, v3: i32, v4: i32, v5: i32, v6: i32, v7: i64, v8: i64) -> (i32, i32, i32, Result_Error_i32) {
 b0(v0: i32, v1: ptr, v2: ptr, v3: i32, v4: i32, v5: i32, v6: i32, v7: i64, v8: i64):
     v9 = const i32 0
-    v10 = compare eq i32 v6, v9 : Dec
+    v10 = compare eq i32 v6, v9 : Decision
     switch v10 { Yes => b1, No => b2 }
 b1():
     v11 = call std_during_dpending(v3, v4, v5)
     v12 = convert i32 to i64 v11
     v13 = int or i64 v12, v8
     v14 = const 0
-    v15 = compare eq i64 v13, v14 : Dec
+    v15 = compare eq i64 v13, v14 : Decision
     switch v15 { Yes => b3, No => b4 }
 b2():
     v23, v24, v25, v26 = call std_during_denter(v0, v1, v2, v3, v4, v5, v6, v7)
@@ -5398,11 +5398,11 @@ b3(v21: i64, v22: i32):
     v23 = const 9223372036854775808
     v24 = int and i64 v21, v23
     v25 = const 0
-    v26 = compare eq i64 v24, v25 : Dec
+    v26 = compare eq i64 v24, v25 : Decision
     switch v26 { Yes => b4, No => b5 }
 b4():
     v27 = const 1
-    v28 = compare eq i64 v21, v27 : Dec
+    v28 = compare eq i64 v21, v27 : Decision
     switch v28 { Yes => b6, No => b7 }
 b5():
     jump b13(v17, v18, v19, v13, v14, v15, v16)
@@ -5414,15 +5414,15 @@ b6():
     jump b13(v17, v18, v19, v13, v30, v32, v16)
 b7():
     v33 = const 0
-    v34 = compare eq i64 v21, v33 : Dec
+    v34 = compare eq i64 v21, v33 : Decision
     switch v34 { Yes => b8, No => b9 }
 b8():
     v35 = const i32 0
-    v36 = compare slt i32 v22, v35 : Dec
+    v36 = compare slt i32 v22, v35 : Decision
     switch v36 { Yes => b10, No => b11 }
 b9():
     v47 = const 2
-    v48 = compare ult i64 v21, v47 : Dec
+    v48 = compare ult i64 v21, v47 : Decision
     switch v48 { Yes => b14, No => b15 }
 b10():
     v37 = const 2
@@ -5456,7 +5456,7 @@ function std_dring_dexpire(v0: ptr nonnull, v1: i64) -> (ptr nonnull) {
 b0(v0: ptr, v1: i64):
     v2, v3 = call std_dring_dused(v0)
     v4, v5 = call std_dring_dsoonest__of(v2)
-    v6 = compare ult i64 v1, v5 : Dec
+    v6 = compare ult i64 v1, v5 : Decision
     switch v6 { Yes => b1, No => b2 }
 b1():
     return v4
@@ -5465,17 +5465,17 @@ b2():
     v8 = const 18446744073709551615
     jump b3(v7, v4, v8)
 b3(v9: i64, v10: ptr, v11: i64):
-    v12 = compare ult i64 v9, v3 : Dec
+    v12 = compare ult i64 v9, v3 : Decision
     switch v12 { Yes => b4, No => b5 }
 b4():
     v13, v14 = call std_dring_duntil__of(v10, v9)
-    v15 = compare ult i64 v1, v14 : Dec
+    v15 = compare ult i64 v1, v14 : Decision
     switch v15 { Yes => b6, No => b7 }
 b5():
     v28 = call std_dring_dset__soonest(v10, v11)
     return v28
 b6():
-    v16 = compare ult i64 v14, v11 : Dec
+    v16 = compare ult i64 v14, v11 : Decision
     switch v16 { Yes => b8, No => b9 }
 b7():
     v24 = const 0
@@ -5519,7 +5519,7 @@ b0(v0: ptr):
     jump b1(v1)
 b1(v2: i64):
     v3 = const 1
-    v4, v5 = atomicexchange acqrel acquire v0, v2, v3 : Dec
+    v4, v5 = atomicexchange acqrel acquire v0, v2, v3 : Decision
     switch v5 { Yes => b2, No => b3 }
 b2():
     return v2
@@ -5541,7 +5541,7 @@ b0(v0: ptr, v1: i64):
     v10 = load v9 : ptr
     v11 = const 0
     call std_dring_dput__in(v10, v5, v1, v11)
-    v12 = compare ult i64 v3, v5 : Dec
+    v12 = compare ult i64 v3, v5 : Decision
     switch v12 { Yes => b1, No => b2 }
 b1():
     v13 = fieldaddr v0, Run, 4
@@ -5559,7 +5559,7 @@ b2():
 function std_dring_dwaiter__woken(v0: ptr nonnull, v1: i64) -> (ptr nonnull) total {
 b0(v0: ptr, v1: i64):
     v2 = const 2
-    v3 = compare ult i64 v2, v1 : Dec
+    v3 = compare ult i64 v2, v1 : Decision
     switch v3 { Yes => b1, No => b2 }
 b1():
     v4 = const 3
@@ -5573,7 +5573,7 @@ b3():
     v10 = const 32
     v11 = int and i64 v9, v10
     v12 = const 0
-    v13 = compare eq i64 v11, v12 : Dec
+    v13 = compare eq i64 v11, v12 : Decision
     switch v13 { Yes => b5, No => b6 }
 b4():
     return v6
@@ -5599,7 +5599,7 @@ b1():
     v27 = const 256
     v28 = int and i64 v22, v27
     v29 = const 0
-    v30 = compare eq i64 v28, v29 : Dec
+    v30 = compare eq i64 v28, v29 : Decision
     switch v30 { Yes => b3, No => b4 }
 b2():
     v37 = make Seat_ptr_code_ptr_ptr_code_ptr_ptr_code_ptr_OpKind_ptr.Asleep(v8, v9, v10, v11, v12)
@@ -5652,7 +5652,7 @@ b0(v0: ptr, v1: i64, v2: i64):
     v15 = int and i64 v13, v14
     v16 = const 512
     v17 = int and i64 v9, v16
-    v18 = compare eq i64 v15, v17 : Dec
+    v18 = compare eq i64 v15, v17 : Decision
     switch v18 { Yes => b1, No => b2 }
 b1():
     v19 = const 0
@@ -5666,7 +5666,7 @@ b3(v20: i64):
     v24 = int and i64 v22, v23
     v25 = const 128
     v26 = int and i64 v9, v25
-    v27 = compare eq i64 v24, v26 : Dec
+    v27 = compare eq i64 v24, v26 : Decision
     switch v27 { Yes => b4, No => b5 }
 b4():
     v28 = const 0
@@ -5742,14 +5742,14 @@ b0(v0: ptr, v1: Result_Stopped_Error_i32):
 
 function std_ddriver_dmeet_d170(v0: ptr nonnull, v1: i64, v2: i64) -> (Met_i64) total {
 b0(v0: ptr, v1: i64, v2: i64):
-    v3, v4 = atomicexchange relaxed acquire v0, v1, v2 : Dec
+    v3, v4 = atomicexchange relaxed acquire v0, v1, v2 : Decision
     switch v4 { Yes => b1, No => b2 }
 b1():
     v5 = make Met_i64.Waiting()
     jump b3(v5)
 b2():
     v7 = const 1
-    v8 = compare eq i64 v3, v7 : Dec
+    v8 = compare eq i64 v3, v7 : Decision
     switch v8 { Yes => b4, No => b5 }
 b3(v6: Met_i64):
     return v6
@@ -5829,203 +5829,203 @@ b0(v0: ptr, v1: i64):
 function std_dsystem_derror__of(v0: i32) -> (Error_i32) total {
 b0(v0: i32):
     v1 = const i32 1
-    v2 = compare eq i32 v0, v1 : Dec
+    v2 = compare eq i32 v0, v1 : Decision
     switch v2 { Yes => b1, No => b2 }
 b1():
     v3 = make Error_i32.NotPermitted()
     return v3
 b2():
     v4 = const i32 2
-    v5 = compare eq i32 v0, v4 : Dec
+    v5 = compare eq i32 v0, v4 : Decision
     switch v5 { Yes => b3, No => b4 }
 b3():
     v6 = make Error_i32.NotFound()
     return v6
 b4():
     v7 = const i32 4
-    v8 = compare eq i32 v0, v7 : Dec
+    v8 = compare eq i32 v0, v7 : Decision
     switch v8 { Yes => b5, No => b6 }
 b5():
     v9 = make Error_i32.Interrupted()
     return v9
 b6():
     v10 = const i32 5
-    v11 = compare eq i32 v0, v10 : Dec
+    v11 = compare eq i32 v0, v10 : Decision
     switch v11 { Yes => b7, No => b8 }
 b7():
     v12 = make Error_i32.InputOutput()
     return v12
 b8():
     v13 = const i32 9
-    v14 = compare eq i32 v0, v13 : Dec
+    v14 = compare eq i32 v0, v13 : Decision
     switch v14 { Yes => b9, No => b10 }
 b9():
     v15 = make Error_i32.BadDescriptor()
     return v15
 b10():
     v16 = const i32 35
-    v17 = compare eq i32 v0, v16 : Dec
+    v17 = compare eq i32 v0, v16 : Decision
     switch v17 { Yes => b11, No => b12 }
 b11():
     v18 = make Error_i32.WouldBlock()
     return v18
 b12():
     v19 = const i32 12
-    v20 = compare eq i32 v0, v19 : Dec
+    v20 = compare eq i32 v0, v19 : Decision
     switch v20 { Yes => b13, No => b14 }
 b13():
     v21 = make Error_i32.OutOfMemory()
     return v21
 b14():
     v22 = const i32 13
-    v23 = compare eq i32 v0, v22 : Dec
+    v23 = compare eq i32 v0, v22 : Decision
     switch v23 { Yes => b15, No => b16 }
 b15():
     v24 = make Error_i32.PermissionDenied()
     return v24
 b16():
     v25 = const i32 17
-    v26 = compare eq i32 v0, v25 : Dec
+    v26 = compare eq i32 v0, v25 : Decision
     switch v26 { Yes => b17, No => b18 }
 b17():
     v27 = make Error_i32.AlreadyExists()
     return v27
 b18():
     v28 = const i32 20
-    v29 = compare eq i32 v0, v28 : Dec
+    v29 = compare eq i32 v0, v28 : Decision
     switch v29 { Yes => b19, No => b20 }
 b19():
     v30 = make Error_i32.NotADirectory()
     return v30
 b20():
     v31 = const i32 21
-    v32 = compare eq i32 v0, v31 : Dec
+    v32 = compare eq i32 v0, v31 : Decision
     switch v32 { Yes => b21, No => b22 }
 b21():
     v33 = make Error_i32.IsADirectory()
     return v33
 b22():
     v34 = const i32 22
-    v35 = compare eq i32 v0, v34 : Dec
+    v35 = compare eq i32 v0, v34 : Decision
     switch v35 { Yes => b23, No => b24 }
 b23():
     v36 = make Error_i32.InvalidArgument()
     return v36
 b24():
     v37 = const i32 23
-    v38 = compare eq i32 v0, v37 : Dec
+    v38 = compare eq i32 v0, v37 : Decision
     switch v38 { Yes => b25, No => b26 }
 b25():
     v39 = make Error_i32.TooManyFilesInSystem()
     return v39
 b26():
     v40 = const i32 24
-    v41 = compare eq i32 v0, v40 : Dec
+    v41 = compare eq i32 v0, v40 : Decision
     switch v41 { Yes => b27, No => b28 }
 b27():
     v42 = make Error_i32.TooManyOpenFiles()
     return v42
 b28():
     v43 = const i32 28
-    v44 = compare eq i32 v0, v43 : Dec
+    v44 = compare eq i32 v0, v43 : Decision
     switch v44 { Yes => b29, No => b30 }
 b29():
     v45 = make Error_i32.NoSpaceLeft()
     return v45
 b30():
     v46 = const i32 30
-    v47 = compare eq i32 v0, v46 : Dec
+    v47 = compare eq i32 v0, v46 : Decision
     switch v47 { Yes => b31, No => b32 }
 b31():
     v48 = make Error_i32.ReadOnlyFileSystem()
     return v48
 b32():
     v49 = const i32 32
-    v50 = compare eq i32 v0, v49 : Dec
+    v50 = compare eq i32 v0, v49 : Decision
     switch v50 { Yes => b33, No => b34 }
 b33():
     v51 = make Error_i32.BrokenPipe()
     return v51
 b34():
     v52 = const i32 63
-    v53 = compare eq i32 v0, v52 : Dec
+    v53 = compare eq i32 v0, v52 : Decision
     switch v53 { Yes => b35, No => b36 }
 b35():
     v54 = make Error_i32.NameTooLong()
     return v54
 b36():
     v55 = const i32 62
-    v56 = compare eq i32 v0, v55 : Dec
+    v56 = compare eq i32 v0, v55 : Decision
     switch v56 { Yes => b37, No => b38 }
 b37():
     v57 = make Error_i32.SymbolicLinkLoop()
     return v57
 b38():
     v58 = const i32 36
-    v59 = compare eq i32 v0, v58 : Dec
+    v59 = compare eq i32 v0, v58 : Decision
     switch v59 { Yes => b39, No => b40 }
 b39():
     v60 = make Error_i32.InProgress()
     return v60
 b40():
     v61 = const i32 48
-    v62 = compare eq i32 v0, v61 : Dec
+    v62 = compare eq i32 v0, v61 : Decision
     switch v62 { Yes => b41, No => b42 }
 b41():
     v63 = make Error_i32.AddressInUse()
     return v63
 b42():
     v64 = const i32 49
-    v65 = compare eq i32 v0, v64 : Dec
+    v65 = compare eq i32 v0, v64 : Decision
     switch v65 { Yes => b43, No => b44 }
 b43():
     v66 = make Error_i32.AddressNotAvailable()
     return v66
 b44():
     v67 = const i32 51
-    v68 = compare eq i32 v0, v67 : Dec
+    v68 = compare eq i32 v0, v67 : Decision
     switch v68 { Yes => b45, No => b46 }
 b45():
     v69 = make Error_i32.NetworkUnreachable()
     return v69
 b46():
     v70 = const i32 53
-    v71 = compare eq i32 v0, v70 : Dec
+    v71 = compare eq i32 v0, v70 : Decision
     switch v71 { Yes => b47, No => b48 }
 b47():
     v72 = make Error_i32.ConnectionAborted()
     return v72
 b48():
     v73 = const i32 54
-    v74 = compare eq i32 v0, v73 : Dec
+    v74 = compare eq i32 v0, v73 : Decision
     switch v74 { Yes => b49, No => b50 }
 b49():
     v75 = make Error_i32.ConnectionReset()
     return v75
 b50():
     v76 = const i32 57
-    v77 = compare eq i32 v0, v76 : Dec
+    v77 = compare eq i32 v0, v76 : Decision
     switch v77 { Yes => b51, No => b52 }
 b51():
     v78 = make Error_i32.NotConnected()
     return v78
 b52():
     v79 = const i32 60
-    v80 = compare eq i32 v0, v79 : Dec
+    v80 = compare eq i32 v0, v79 : Decision
     switch v80 { Yes => b53, No => b54 }
 b53():
     v81 = make Error_i32.TimedOut()
     return v81
 b54():
     v82 = const i32 61
-    v83 = compare eq i32 v0, v82 : Dec
+    v83 = compare eq i32 v0, v82 : Decision
     switch v83 { Yes => b55, No => b56 }
 b55():
     v84 = make Error_i32.ConnectionRefused()
     return v84
 b56():
     v85 = const i32 65
-    v86 = compare eq i32 v0, v85 : Dec
+    v86 = compare eq i32 v0, v85 : Decision
     switch v86 { Yes => b57, No => b58 }
 b57():
     v87 = make Error_i32.HostUnreachable()
@@ -6061,13 +6061,13 @@ b0(v0: i32):
     v1 = const i32 4130
     v2 = call std_dsystem_dset__option(v0, v1)
     v3 = const i32 0
-    v4 = compare eq i32 v2, v3 : Dec
+    v4 = compare eq i32 v2, v3 : Decision
     switch v4 { Yes => b1, No => b2 }
 b1():
     v5 = const i32 4
     v6 = call std_dsystem_dmark__nonblocking(v0, v5)
     v7 = const i32 0
-    v8 = compare eq i32 v6, v7 : Dec
+    v8 = compare eq i32 v6, v7 : Decision
     switch v8 { Yes => b3, No => b4 }
 b2():
     v13 = call std_dsystem_dlast__os__error()
@@ -6103,7 +6103,7 @@ b3(v5: i64):
     v6 = const 1000000000
     v7 = int udiv i64 v5, v6
     v8 = const 2147483648
-    v9 = compare ult i64 v7, v8 : Dec
+    v9 = compare ult i64 v7, v8 : Decision
     switch v9 { Yes => b4, No => b5 }
 b4():
     jump b6(v7)
@@ -6122,7 +6122,7 @@ function std_during_dreap(v0: i32, v1: ptr nonnull, v2: ptr nonnull, v3: i32, v4
 b0(v0: i32, v1: ptr, v2: ptr, v3: i32, v4: i32, v5: i32):
     v6 = const 3
     v7 = call std_during_dword(v0, v1, v2, v6)
-    v8 = compare eq i32 v7, v5 : Dec
+    v8 = compare eq i32 v7, v5 : Decision
     switch v8 { Yes => b1, No => b2 }
 b1():
     v9 = make Option_i64_i32.None()
@@ -6164,7 +6164,7 @@ b1(v4: i32):
     v6 = const i32 4
     v7 = call std_dsystem_dset__option(v4, v6)
     v8 = const i32 0
-    v9 = compare eq i32 v7, v8 : Dec
+    v9 = compare eq i32 v7, v8 : Decision
     switch v9 { Yes => b3, No => b4 }
 b2(v5: Error_i32):
     v35 = make Result_i32_Error_i32.Error(v5)
@@ -6185,7 +6185,7 @@ b3():
     v21 = const i32 16
     v22 = callsymbol bind(v4, v15, v21)
     v23 = const i32 0
-    v24 = compare eq i32 v22, v23 : Dec
+    v24 = compare eq i32 v22, v23 : Decision
     switch v24 { Yes => b5, No => b6 }
 b4():
     v33 = call std_dsystem_dfail__closing(v4)
@@ -6194,7 +6194,7 @@ b4():
 b5():
     v25 = callsymbol listen(v4, v2)
     v26 = const i32 0
-    v27 = compare eq i32 v25, v26 : Dec
+    v27 = compare eq i32 v25, v26 : Decision
     switch v27 { Yes => b7, No => b8 }
 b6():
     v31 = call std_dsystem_dfail__closing(v4)
@@ -6217,7 +6217,7 @@ b0(v0: i32):
     store v3, v2
     v4 = callsymbol getsockname(v0, v1, v3)
     v5 = const i32 0
-    v6 = compare eq i32 v4, v5 : Dec
+    v6 = compare eq i32 v4, v5 : Decision
     switch v6 { Yes => b1, No => b2 }
 b1():
     v7 = const 0
@@ -6248,7 +6248,7 @@ b0():
     v2 = const i32 0
     v3 = callsymbol socket(v0, v1, v2)
     v4 = const i32 0
-    v5 = compare slt i32 v3, v4 : Dec
+    v5 = compare slt i32 v3, v4 : Decision
     switch v5 { Yes => b1, No => b2 }
 b1():
     v6 = call std_dsystem_dlast__os__error()
@@ -6540,7 +6540,7 @@ b0(v0: i32):
     switch v36 { Ok => b1, Error => b2 }
 b1(v37: i64):
     v39 = const 5
-    v40 = compare eq i64 v37, v39 : Dec
+    v40 = compare eq i64 v37, v39 : Decision
     switch v40 { Yes => b3, No => b4 }
 b2(v38: Error_i32):
     v55 = const 0
@@ -6550,7 +6550,7 @@ b3():
     v42 = elemaddr inbounds v2, i8, v41
     v43 = load v42 : i8
     v44 = const i8 112
-    v45 = compare eq i8 v43, v44 : Dec
+    v45 = compare eq i8 v43, v44 : Decision
     switch v45 { Yes => b5, No => b6 }
 b4():
     v54 = const 0
@@ -6560,7 +6560,7 @@ b5():
     v47 = elemaddr inbounds v2, i8, v46
     v48 = load v47 : i8
     v49 = const i8 10
-    v50 = compare eq i8 v48, v49 : Dec
+    v50 = compare eq i8 v48, v49 : Decision
     switch v50 { Yes => b7, No => b8 }
 b6():
     v53 = const 0
@@ -6773,11 +6773,11 @@ b0(v0: i64, v1: i64):
     v2 = convert signed i64 to i64 v0
     v3 = convert signed i64 to i64 v1
     v4 = const 18446744073
-    v5 = compare ult i64 v2, v4 : Dec
+    v5 = compare ult i64 v2, v4 : Decision
     switch v5 { Yes => b1, No => b2 }
 b1():
     v6 = const 1000000000
-    v7 = compare ult i64 v3, v6 : Dec
+    v7 = compare ult i64 v3, v6 : Decision
     switch v7 { Yes => b3, No => b4 }
 b2():
     v13 = make Option_i64.None()
@@ -6824,7 +6824,7 @@ b0(v0: ptr, v1: i64):
     v9 = const 16
     v10 = int and i64 v8, v9
     v11 = const 0
-    v12 = compare eq i64 v10, v11 : Dec
+    v12 = compare eq i64 v10, v11 : Decision
     switch v12 { Yes => b1, No => b2 }
 b1():
     v13 = fieldaddr v0, Run, 2
@@ -6837,7 +6837,7 @@ b1():
     v19 = int add i64 v3, v18
     store v17, v19
     v20 = const 0
-    v21 = compare eq i64 v3, v20 : Dec
+    v21 = compare eq i64 v3, v20 : Decision
     switch v21 { Yes => b3, No => b4 }
 b2():
     return v0
@@ -6864,7 +6864,7 @@ b0(v0: ptr):
     v2 = const 9223372036854775808
     v3 = int and i64 v1, v2
     v4 = const 0
-    v5 = compare eq i64 v3, v4 : Dec
+    v5 = compare eq i64 v3, v4 : Decision
     switch v5 { Yes => b1, No => b2 }
 b1():
     v6 = make Stop.Go()
@@ -6891,7 +6891,7 @@ b0(v0: i32, v1: i32):
     v3 = const i32 0
     v4 = callsymbol fcntl(v0, v2, v3)
     v5 = const i32 0
-    v6 = compare slt i32 v4, v5 : Dec
+    v6 = compare slt i32 v4, v5 : Decision
     switch v6 { Yes => b1, No => b2 }
 b1():
     return v4
@@ -6937,13 +6937,13 @@ b0(v0: i32):
     v1 = const i32 4130
     v2 = call std_dsystem_dset__option(v0, v1)
     v3 = const i32 0
-    v4 = compare eq i32 v2, v3 : Dec
+    v4 = compare eq i32 v2, v3 : Decision
     switch v4 { Yes => b1, No => b2 }
 b1():
     v5 = const i32 4
     v6 = call std_dsystem_dmark__nonblocking(v0, v5)
     v7 = const i32 0
-    v8 = compare eq i32 v6, v7 : Dec
+    v8 = compare eq i32 v6, v7 : Decision
     switch v8 { Yes => b3, No => b4 }
 b2():
     v13 = call std_dsystem_dlast__os__error()
@@ -7077,7 +7077,7 @@ b3(v10: i64):
     v18 = call std_dsystem_dclose__descriptor(v3)
     v19 = call std_dsystem_dclose__descriptor(v2)
     v20 = const 5
-    v21 = compare eq i64 v4, v20 : Dec
+    v21 = compare eq i64 v4, v20 : Decision
     switch v21 { Yes => b8, No => b9 }
 b4():
     v12 = string s19
@@ -8101,7 +8101,7 @@ b0(v0: i64, v1: Shielded, v2: Result_Stopped_Error_i32):
 function std_ddriver_dsleep__on__group(v0: ptr nonnull, v1: i64) -> () {
 b0(v0: ptr, v1: i64):
     v2 = const 18446744073709551615
-    v3 = compare eq i64 v1, v2 : Dec
+    v3 = compare eq i64 v1, v2 : Decision
     switch v3 { Yes => b1, No => b2 }
 b1():
     v4 = const 1000000
@@ -8112,7 +8112,7 @@ b2():
     switch v7 { Ok => b4, Error => b5 }
 b3(v5: i64):
     v17 = const 0
-    v18 = compare eq i64 v5, v17 : Dec
+    v18 = compare eq i64 v5, v17 : Decision
     switch v18 { Yes => b10, No => b11 }
 b4(v8: i64):
     v10 = call std_dsystem_delapsed(v8, v1)
@@ -8125,7 +8125,7 @@ b6():
     jump b3(v12)
 b7(v11: i64):
     v13 = const 1000000
-    v14 = compare ult i64 v11, v13 : Dec
+    v14 = compare ult i64 v11, v13 : Decision
     switch v14 { Yes => b8, No => b9 }
 b8():
     jump b3(v11)
@@ -8136,7 +8136,7 @@ b10():
     return
 b11():
     v19 = const 1000
-    v20 = compare ult i64 v5, v19 : Dec
+    v20 = compare ult i64 v5, v19 : Decision
     switch v20 { Yes => b12, No => b13 }
 b12():
     v21 = const 1
@@ -8156,7 +8156,7 @@ b14(v22: i64):
 function std_dsystem_dwait__until(v0: i32, v1: Interest, v2: i64) -> (Result_Readiness_Error_i32) {
 b0(v0: i32, v1: Interest, v2: i64):
     v3 = const 18446744073709551615
-    v4 = compare eq i64 v2, v3 : Dec
+    v4 = compare eq i64 v2, v3 : Decision
     switch v4 { Yes => b1, No => b2 }
 b1():
     v5 = call std_dsystem_devents__of(v1)
@@ -8190,7 +8190,7 @@ b9():
     v19 = call std_dsystem_dnow(v18)
     switch v19 { Ok => b10, Error => b11 }
 b10(v20: i64):
-    v22 = compare ult i64 v20, v2 : Dec
+    v22 = compare ult i64 v20, v2 : Decision
     switch v22 { Yes => b12, No => b13 }
 b11(v21: Error_i32):
     v25 = make Result_Readiness_Error_i32.Error(v21)
@@ -8220,7 +8220,7 @@ b0(v0: i64):
     store v10, v7
     v11 = callsymbol nanosleep(v3, v8)
     v12 = const i32 0
-    v13 = compare eq i32 v11, v12 : Dec
+    v13 = compare eq i32 v11, v12 : Decision
     switch v13 { Yes => b1, No => b2 }
 b1():
     v14 = make Result_Error_i32_i64.Ok()
@@ -8265,7 +8265,7 @@ b0():
 function std_ddriver_dwaited_d272(v0: ptr nonnull, v1: i64) -> (Probed) {
 b0(v0: ptr, v1: i64):
     v2 = const 18446744073709551615
-    v3 = compare eq i64 v1, v2 : Dec
+    v3 = compare eq i64 v1, v2 : Decision
     switch v3 { Yes => b1, No => b2 }
 b1():
     v4 = make Probed.Ended()
@@ -8283,7 +8283,7 @@ b5():
     v8 = call std_dsystem_dnow(v7)
     switch v8 { Ok => b6, Error => b7 }
 b6(v9: i64):
-    v11 = compare ult i64 v9, v1 : Dec
+    v11 = compare ult i64 v9, v1 : Decision
     switch v11 { Yes => b8, No => b9 }
 b7(v10: Error_i32):
     v18 = make Probed.Running()
@@ -8291,7 +8291,7 @@ b7(v10: Error_i32):
 b8():
     v12 = const 1000000
     v13 = call std_dsystem_dafter(v9, v12)
-    v14 = compare ult i64 v13, v1 : Dec
+    v14 = compare ult i64 v13, v1 : Decision
     switch v14 { Yes => b10, No => b11 }
 b9():
     v17 = make Probed.Running()
@@ -8368,7 +8368,7 @@ b2(v3: Stopped_Error_i32):
     switch v0 { Yes => b3, No => b4 }
 b3():
     v5 = const 18446744073709551615
-    v6 = compare eq i64 v1, v5 : Dec
+    v6 = compare eq i64 v1, v5 : Decision
     switch v6 { Yes => b5, No => b6 }
 b4():
     v10 = make Result_Stopped_Error_i32.Error(v3)
@@ -8428,7 +8428,7 @@ b0(v0: i32, v1: i16, v2: i32):
     v8 = const i32 1
     v9 = callsymbol poll(v4, v8, v2)
     v10 = const i32 0
-    v11 = compare slt i32 v9, v10 : Dec
+    v11 = compare slt i32 v9, v10 : Decision
     switch v11 { Yes => b1, No => b2 }
 b1():
     v12 = call std_dsystem_dlast__os__error()
@@ -8436,7 +8436,7 @@ b1():
     return v13
 b2():
     v14 = const i32 0
-    v15 = compare eq i32 v9, v14 : Dec
+    v15 = compare eq i32 v9, v14 : Decision
     switch v15 { Yes => b3, No => b4 }
 b3():
     v16 = make Readiness.TimedOut()
@@ -8451,7 +8451,7 @@ b4():
 function std_dsystem_dtimeout__to(v0: i64, v1: i64) -> (i32) total {
 b0(v0: i64, v1: i64):
     v2 = const 18446744073709551615
-    v3 = compare eq i64 v1, v2 : Dec
+    v3 = compare eq i64 v1, v2 : Decision
     switch v3 { Yes => b1, No => b2 }
 b1():
     v4 = const i32 4294967295
@@ -8466,13 +8466,13 @@ b4(v6: i64):
     v8 = const 1000000
     v9 = int udiv i64 v6, v8
     v10 = const 2147483647
-    v11 = compare ult i64 v9, v10 : Dec
+    v11 = compare ult i64 v9, v10 : Decision
     switch v11 { Yes => b5, No => b6 }
 b5():
     v12 = const 1000000
     v13 = int urem i64 v6, v12
     v14 = const 0
-    v15 = compare eq i64 v13, v14 : Dec
+    v15 = compare eq i64 v13, v14 : Decision
     switch v15 { Yes => b7, No => b8 }
 b6():
     v19 = const 2147483647

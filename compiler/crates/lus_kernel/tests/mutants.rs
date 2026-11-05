@@ -77,8 +77,8 @@ enum Mutation {
     DropPositive,
     MayNotEndFalse,
     DropHypothesisOfBranch,
-    /// A branch whose unification solved every equation given the `Eq` of
-    /// each index in place of the `Eq` of the scrutinee and its
+    /// A branch whose unification solved every equation given the `Equal` of
+    /// each index in place of the `Equal` of the scrutinee and its
     /// constructor (`lang.md` 2.6).
     IndexEquationsForSolved,
     SwapArgs,
@@ -2211,7 +2211,7 @@ fn mentions(store: &TermStore, term: TermId, type_con: TypeConId) -> bool {
             .any(|(_, part, _)| mentions(store, part, type_con))
 }
 
-/// The head and the three arguments of a hypothesis written `Eq(A, l, r)`,
+/// The head and the three arguments of a hypothesis written `Equal(A, l, r)`,
 /// an application of a type former to three arguments.
 fn equation(store: &TermStore, ty: TermId) -> Option<(TermId, [TermId; 3])> {
     let Some(Term::App(head, args)) = store.term(ty) else {
@@ -2227,14 +2227,14 @@ fn equation(store: &TermStore, ty: TermId) -> Option<(TermId, [TermId; 3])> {
 }
 
 /// What the index equations of a branch are made of: a constructor branch
-/// whose one hypothesis is `Eq(T(params, indices), e, .C(fields))`, as a
+/// whose one hypothesis is `Equal(T(params, indices), e, .C(fields))`, as a
 /// branch whose unification solved every equation has it, on a type with at
 /// least one index. Every term is one the walk below can move, with no
 /// binder in it.
 struct IndexParts {
     /// The one hypothesis.
     binder: Binder,
-    /// The head of its `Eq`.
+    /// The head of its `Equal`.
     head: TermId,
     /// The parameters of `T`, in the scope of the hypothesis.
     params: Vec<TermId>,
@@ -2355,8 +2355,8 @@ fn shifted(store: &mut TermStore, term: TermId, by: u32, depth: u32) -> Option<T
     moved(store, term, &env)
 }
 
-/// The `Eq` of each index of the branch of `parts`, read under `by` more
-/// binders than its hypothesis: `Eq(I, index, result)`, with `I` the type
+/// The `Equal` of each index of the branch of `parts`, read under `by` more
+/// binders than its hypothesis: `Equal(I, index, result)`, with `I` the type
 /// of the index at the indices of `T` before it.
 fn index_equations(
     store: &mut TermStore,
@@ -3153,7 +3153,7 @@ fn the_hypotheses_of_a_branch_are_mutated() {
 /// `Count = type Count(n: Nat) { at_zero: Count(zero); at_succ(k: Nat):
 /// Count(succ(k)); }` and `function (n: Nat, c: Count(n)) -> Nat { match c
 /// { at_zero => zero, at_succ(k) => k } }`. Each branch solves `n`, so its
-/// hypothesis is `Eq(Count(zero), c, at_zero)` or `Eq(Count(succ(k)), c,
+/// hypothesis is `Equal(Count(zero), c, at_zero)` or `Equal(Count(succ(k)), c,
 /// at_succ(k))`, the type read under what it solved. Given the `Eq` of its
 /// index in place of that one, it is refused (`lang.md` 2.6).
 fn a_solved_branch_given_its_index_equations_is_refused() {

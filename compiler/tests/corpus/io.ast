@@ -83,7 +83,7 @@
     (binder same
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name s))
           (arg
@@ -102,7 +102,7 @@
     (binder at
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name piece))
           (arg
@@ -116,7 +116,7 @@
                 (name s)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name cast)
@@ -254,7 +254,7 @@
         (binder whole
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -276,7 +276,7 @@
         (binder on
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name piece))
               (arg
@@ -325,7 +325,7 @@
         (binder is
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name cells))
               (arg
@@ -405,7 +405,7 @@
           (name counted)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -646,7 +646,7 @@
     (binder on
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name piece))
           (arg
@@ -749,7 +749,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name now))
               (arg
@@ -948,7 +948,7 @@
     (binder on
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name piece))
           (arg
@@ -997,7 +997,7 @@
     (binder is
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name cells))
           (arg
@@ -1959,7 +1959,7 @@
         (binder ends
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name add)
@@ -2092,7 +2092,7 @@
     (binder long
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name length)

@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol puts(const ptr) -> int
 string s0 = "the tag is set"
 string s1 = "the cell is read through the address"
@@ -26,7 +26,7 @@ b0():
     v16 = offset v7, v15
     v17 = load v16 : i64
     v18 = const 42
-    v19 = compare eq i64 v17, v18 : Dec
+    v19 = compare eq i64 v17, v18 : Decision
     switch v19 { Yes => b1, No => b2 }
 b1():
     v20 = string s1

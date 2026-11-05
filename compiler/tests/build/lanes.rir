@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol puts(const ptr) -> int
 string s0 = "every operation was used"
 string s1 = "an operation is wrong"
@@ -58,7 +58,7 @@ b0():
     v45 = call examples_dlanes_dwrong(v25, v28, v31, v34, v37)
     v46 = int or i64 v45, v44
     v47 = const 0
-    v48 = compare eq i64 v46, v47 : Dec
+    v48 = compare eq i64 v46, v47 : Decision
     switch v48 { Yes => b1, No => b2 }
 b1():
     v49 = string s0
@@ -136,8 +136,8 @@ b0(v0: i32, v1: i32):
     v37 = extract i32x4 v35, v36
     v38 = const 3
     v39 = extract i32x4 v35, v38
-    v40 = compare eq i32 v37, v1 : Dec
-    v41 = compare eq i32 v39, v0 : Dec
+    v40 = compare eq i32 v37, v1 : Decision
+    v41 = compare eq i32 v39, v0 : Decision
     switch v40 { Yes => b1, No => b2 }
 b1():
     v42 = const 0
@@ -159,7 +159,7 @@ b6(v46: i64):
     v50 = const 16
     v51 = int urem i64 v49, v50
     v52 = const 0
-    v53 = compare eq i64 v51, v52 : Dec
+    v53 = compare eq i64 v51, v52 : Decision
     switch v53 { Yes => b7, No => b8 }
 b7():
     v54 = const 4
@@ -174,7 +174,7 @@ b7():
     v62 = reduce add i32x4 v61
     v63 = int xor i32 v33, v62
     v64 = const i32 52
-    v65 = compare eq i32 v63, v64 : Dec
+    v65 = compare eq i32 v63, v64 : Decision
     switch v65 { Yes => b9, No => b10 }
 b8():
     v70 = const 4
@@ -189,7 +189,7 @@ b8():
     v78 = reduce add i32x4 v77
     v79 = int xor i32 v33, v78
     v80 = const i32 52
-    v81 = compare eq i32 v79, v80 : Dec
+    v81 = compare eq i32 v79, v80 : Decision
     switch v81 { Yes => b12, No => b13 }
 b9():
     v66 = const 0
@@ -261,7 +261,7 @@ b0(v0: i32, v1: i32, v2: i32, v3: i64, v4: i8):
     v50 = call examples_dlanes_dstepped(v0)
     v51 = call examples_dlanes_dfirst(v10)
     v52 = const i32 4294967292
-    v53 = compare eq i32 v51, v52 : Dec
+    v53 = compare eq i32 v51, v52 : Decision
     switch v53 { Yes => b1, No => b2 }
 b1():
     v54 = const 0
@@ -272,7 +272,7 @@ b2():
 b3(v55: i64):
     v57 = call examples_dlanes_dfirst(v11)
     v58 = const i32 60
-    v59 = compare eq i32 v57, v58 : Dec
+    v59 = compare eq i32 v57, v58 : Decision
     switch v59 { Yes => b4, No => b5 }
 b4():
     v60 = const 0
@@ -284,7 +284,7 @@ b6(v61: i64):
     v63 = int or i64 v55, v61
     v64 = call examples_dlanes_dfirst(v12)
     v65 = const i32 6
-    v66 = compare eq i32 v64, v65 : Dec
+    v66 = compare eq i32 v64, v65 : Decision
     switch v66 { Yes => b7, No => b8 }
 b7():
     v67 = const 0
@@ -296,7 +296,7 @@ b9(v68: i64):
     v70 = int or i64 v63, v68
     v71 = call examples_dlanes_dfirst(v13)
     v72 = const i32 10
-    v73 = compare eq i32 v71, v72 : Dec
+    v73 = compare eq i32 v71, v72 : Decision
     switch v73 { Yes => b10, No => b11 }
 b10():
     v74 = const 0
@@ -308,7 +308,7 @@ b12(v75: i64):
     v77 = int or i64 v70, v75
     v78 = call examples_dlanes_dfirst(v14)
     v79 = const i32 2
-    v80 = compare eq i32 v78, v79 : Dec
+    v80 = compare eq i32 v78, v79 : Decision
     switch v80 { Yes => b13, No => b14 }
 b13():
     v81 = const 0
@@ -320,7 +320,7 @@ b15(v82: i64):
     v84 = int or i64 v77, v82
     v85 = call examples_dlanes_dfirst(v15)
     v86 = const i32 14
-    v87 = compare eq i32 v85, v86 : Dec
+    v87 = compare eq i32 v85, v86 : Decision
     switch v87 { Yes => b16, No => b17 }
 b16():
     v88 = const 0
@@ -332,7 +332,7 @@ b18(v89: i64):
     v91 = int or i64 v84, v89
     v92 = call examples_dlanes_dfirst(v16)
     v93 = const i32 12
-    v94 = compare eq i32 v92, v93 : Dec
+    v94 = compare eq i32 v92, v93 : Decision
     switch v94 { Yes => b19, No => b20 }
 b19():
     v95 = const 0
@@ -344,7 +344,7 @@ b21(v96: i64):
     v98 = int or i64 v91, v96
     v99 = call examples_dlanes_dfirst(v17)
     v100 = const i32 4294967289
-    v101 = compare eq i32 v99, v100 : Dec
+    v101 = compare eq i32 v99, v100 : Decision
     switch v101 { Yes => b22, No => b23 }
 b22():
     v102 = const 0
@@ -356,7 +356,7 @@ b24(v103: i64):
     v105 = int or i64 v98, v103
     v106 = call examples_dlanes_dfirst(v18)
     v107 = const i32 48
-    v108 = compare eq i32 v106, v107 : Dec
+    v108 = compare eq i32 v106, v107 : Decision
     switch v108 { Yes => b25, No => b26 }
 b25():
     v109 = const 0
@@ -368,7 +368,7 @@ b27(v110: i64):
     v112 = int or i64 v105, v110
     v113 = call examples_dlanes_dfirst(v19)
     v114 = const i32 48
-    v115 = compare eq i32 v113, v114 : Dec
+    v115 = compare eq i32 v113, v114 : Decision
     switch v115 { Yes => b28, No => b29 }
 b28():
     v116 = const 0
@@ -380,7 +380,7 @@ b30(v117: i64):
     v119 = int or i64 v112, v117
     v120 = call examples_dlanes_dfirst(v20)
     v121 = const i32 3221225472
-    v122 = compare eq i32 v120, v121 : Dec
+    v122 = compare eq i32 v120, v121 : Decision
     switch v122 { Yes => b31, No => b32 }
 b31():
     v123 = const 0
@@ -392,7 +392,7 @@ b33(v124: i64):
     v126 = int or i64 v119, v124
     v127 = call examples_dlanes_dfirst__signed(v23)
     v128 = const i32 4294967292
-    v129 = compare eq i32 v127, v128 : Dec
+    v129 = compare eq i32 v127, v128 : Decision
     switch v129 { Yes => b34, No => b35 }
 b34():
     v130 = const 0
@@ -404,7 +404,7 @@ b36(v131: i64):
     v133 = int or i64 v126, v131
     v134 = call examples_dlanes_dfirst(v24)
     v135 = const i32 2
-    v136 = compare eq i32 v134, v135 : Dec
+    v136 = compare eq i32 v134, v135 : Decision
     switch v136 { Yes => b37, No => b38 }
 b37():
     v137 = const 0
@@ -416,7 +416,7 @@ b39(v138: i64):
     v140 = int or i64 v133, v138
     v141 = call examples_dlanes_dfirst(v25)
     v142 = const i32 29
-    v143 = compare eq i32 v141, v142 : Dec
+    v143 = compare eq i32 v141, v142 : Decision
     switch v143 { Yes => b40, No => b41 }
 b40():
     v144 = const 0
@@ -428,7 +428,7 @@ b42(v145: i64):
     v147 = int or i64 v140, v145
     v148 = call examples_dlanes_dfirst(v26)
     v149 = const i32 1
-    v150 = compare eq i32 v148, v149 : Dec
+    v150 = compare eq i32 v148, v149 : Decision
     switch v150 { Yes => b43, No => b44 }
 b43():
     v151 = const 0
@@ -440,7 +440,7 @@ b45(v152: i64):
     v154 = int or i64 v147, v152
     v155 = call examples_dlanes_dfirst(v27)
     v156 = const i32 100663296
-    v157 = compare eq i32 v155, v156 : Dec
+    v157 = compare eq i32 v155, v156 : Decision
     switch v157 { Yes => b46, No => b47 }
 b46():
     v158 = const 0
@@ -452,7 +452,7 @@ b48(v159: i64):
     v161 = int or i64 v154, v159
     v162 = call examples_dlanes_dfirst(v28)
     v163 = const i32 1610612736
-    v164 = compare eq i32 v162, v163 : Dec
+    v164 = compare eq i32 v162, v163 : Decision
     switch v164 { Yes => b49, No => b50 }
 b49():
     v165 = const 0
@@ -464,7 +464,7 @@ b51(v166: i64):
     v168 = int or i64 v161, v166
     v169 = call examples_dlanes_dfirst(v29)
     v170 = const i32 4294967295
-    v171 = compare eq i32 v169, v170 : Dec
+    v171 = compare eq i32 v169, v170 : Decision
     switch v171 { Yes => b52, No => b53 }
 b52():
     v172 = const 0
@@ -476,7 +476,7 @@ b54(v173: i64):
     v175 = int or i64 v168, v173
     v176 = call examples_dlanes_dfirst(v30)
     v177 = const i32 0
-    v178 = compare eq i32 v176, v177 : Dec
+    v178 = compare eq i32 v176, v177 : Decision
     switch v178 { Yes => b55, No => b56 }
 b55():
     v179 = const 0
@@ -488,7 +488,7 @@ b57(v180: i64):
     v182 = int or i64 v175, v180
     v183 = call examples_dlanes_dfirst(v31)
     v184 = const i32 6
-    v185 = compare eq i32 v183, v184 : Dec
+    v185 = compare eq i32 v183, v184 : Decision
     switch v185 { Yes => b58, No => b59 }
 b58():
     v186 = const 0
@@ -500,7 +500,7 @@ b60(v187: i64):
     v189 = int or i64 v182, v187
     v190 = call examples_dlanes_dfirst(v32)
     v191 = const i32 10
-    v192 = compare eq i32 v190, v191 : Dec
+    v192 = compare eq i32 v190, v191 : Decision
     switch v192 { Yes => b61, No => b62 }
 b61():
     v193 = const 0
@@ -511,7 +511,7 @@ b62():
 b63(v194: i64):
     v196 = int or i64 v189, v194
     v197 = const i32 28
-    v198 = compare eq i32 v33, v197 : Dec
+    v198 = compare eq i32 v33, v197 : Decision
     switch v198 { Yes => b64, No => b65 }
 b64():
     v199 = const 0
@@ -522,7 +522,7 @@ b65():
 b66(v200: i64):
     v202 = int or i64 v196, v200
     v203 = const i32 2
-    v204 = compare eq i32 v34, v203 : Dec
+    v204 = compare eq i32 v34, v203 : Decision
     switch v204 { Yes => b67, No => b68 }
 b67():
     v205 = const 0
@@ -533,7 +533,7 @@ b68():
 b69(v206: i64):
     v208 = int or i64 v202, v206
     v209 = const i32 14
-    v210 = compare eq i32 v35, v209 : Dec
+    v210 = compare eq i32 v35, v209 : Decision
     switch v210 { Yes => b70, No => b71 }
 b70():
     v211 = const 0
@@ -544,7 +544,7 @@ b71():
 b72(v212: i64):
     v214 = int or i64 v208, v212
     v215 = const i32 12
-    v216 = compare eq i32 v36, v215 : Dec
+    v216 = compare eq i32 v36, v215 : Decision
     switch v216 { Yes => b73, No => b74 }
 b73():
     v217 = const 0
@@ -555,7 +555,7 @@ b74():
 b75(v218: i64):
     v220 = int or i64 v214, v218
     v221 = const i32 6
-    v222 = compare eq i32 v37, v221 : Dec
+    v222 = compare eq i32 v37, v221 : Decision
     switch v222 { Yes => b76, No => b77 }
 b76():
     v223 = const 0
@@ -566,7 +566,7 @@ b77():
 b78(v224: i64):
     v226 = int or i64 v220, v224
     v227 = const i32 10
-    v228 = compare eq i32 v38, v227 : Dec
+    v228 = compare eq i32 v38, v227 : Decision
     switch v228 { Yes => b79, No => b80 }
 b79():
     v229 = const 0
@@ -577,7 +577,7 @@ b80():
 b81(v230: i64):
     v232 = int or i64 v226, v230
     v233 = const 18446744073709551611
-    v234 = compare eq i64 v40, v233 : Dec
+    v234 = compare eq i64 v40, v233 : Decision
     switch v234 { Yes => b82, No => b83 }
 b82():
     v235 = const 0
@@ -588,7 +588,7 @@ b83():
 b84(v236: i64):
     v238 = int or i64 v232, v236
     v239 = const i8 64
-    v240 = compare eq i8 v43, v239 : Dec
+    v240 = compare eq i8 v43, v239 : Decision
     switch v240 { Yes => b85, No => b86 }
 b85():
     v241 = const 0
@@ -599,7 +599,7 @@ b86():
 b87(v242: i64):
     v244 = int or i64 v238, v242
     v245 = const i8 240
-    v246 = compare eq i8 v46, v245 : Dec
+    v246 = compare eq i8 v46, v245 : Decision
     switch v246 { Yes => b88, No => b89 }
 b88():
     v247 = const 0
@@ -610,7 +610,7 @@ b89():
 b90(v248: i64):
     v250 = int or i64 v244, v248
     v251 = const i32 6
-    v252 = compare eq i32 v49, v251 : Dec
+    v252 = compare eq i32 v49, v251 : Decision
     switch v252 { Yes => b91, No => b92 }
 b91():
     v253 = const 0
@@ -622,7 +622,7 @@ b93(v254: i64):
     v256 = int or i64 v250, v254
     v257 = call examples_dlanes_dfirst(v50)
     v258 = const i32 7
-    v259 = compare eq i32 v257, v258 : Dec
+    v259 = compare eq i32 v257, v258 : Decision
     switch v259 { Yes => b94, No => b95 }
 b94():
     v260 = const 0

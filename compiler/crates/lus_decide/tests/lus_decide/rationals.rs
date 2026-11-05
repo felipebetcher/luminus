@@ -160,7 +160,7 @@ fn two_parts_at_most_one_may_sum_to_more_than_one() {
 
 #[test]
 fn two_parts_each_at_most_the_other_are_equal() {
-    // `PartLe(p, q)` and `PartLe(q, p)` give `Eq(p, q)`, whose negation is
+    // `PartLe(p, q)` and `PartLe(q, p)` give `Equal(p, q)`, whose negation is
     // the difference `p != q`. It takes the split in three and `End::Differ`.
     let mut problem = parts(
         2,
@@ -198,7 +198,7 @@ fn a_part_strictly_between_zero_and_one_is_a_fraction() {
 #[test]
 fn equalities_with_no_coefficient_of_one_give_their_unknowns_exactly() {
     // `3p = 2q`, `5q = 7r` and `7r = 1`: `q` is a fifth and `p` is two
-    // fifteenths, and the goal `Eq(p, 2/15)` holds.
+    // fifteenths, and the goal `Equal(p, 2/15)` holds.
     let mut facts = Vec::new();
     facts.extend(same(&lin(0, &[(0, 3)]), &lin(0, &[(1, 2)])));
     facts.extend(same(&lin(0, &[(1, 5)]), &lin(0, &[(2, 7)])));
@@ -377,7 +377,7 @@ fn a_strict_fact_that_is_already_false_is_refuted_on_its_own() {
 
 #[test]
 fn a_difference_that_is_zero_whatever_the_parts_are_is_refuted() {
-    // `Not(Eq(p, p))` reads as `0 != 0`.
+    // `Not(Equal(p, p))` reads as `0 != 0`.
     let mut problem = parts(1, vec![part(0)]);
     problem.differ.push(lin(0, &[]));
     proved(&problem);
@@ -387,7 +387,7 @@ fn a_difference_that_is_zero_whatever_the_parts_are_is_refuted() {
 
 #[test]
 fn a_difference_moves_a_part_off_the_end_of_its_range() {
-    // `p <= 1` and `Not(Eq(p, 1))`: the closed end is taken first, the
+    // `p <= 1` and `Not(Equal(p, 1))`: the closed end is taken first, the
     // difference refuses it, and the part is found below it.
     let mut problem = parts(1, vec![part(0), weak(lin(1, &[(0, -1)]))]);
     problem.differ.push(lin(-1, &[(0, 1)]));

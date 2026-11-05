@@ -185,7 +185,7 @@ pub start_rule = function (value: u64) -> Phase { .Open };
 // The phase of each value: 1 is final, every other value is open to a
 // compare and exchange. It is stated on the decision, so that a proof takes
 // its two cases (arc.lus).
-end_phase = function (value: u64, one: Dec(value == 1)) -> Phase {
+end_phase = function (value: u64, one: Decision(value == 1)) -> Phase {
     match one {
         .Yes { .Final }
         .No { .Open }
@@ -198,7 +198,7 @@ pub end_rule = function (value: u64) -> Phase {
 
 // A value other than 1 is open: what a compare and exchange that writes it
 // owes.
-open_at = function (value: u64, one: Dec(value == 1), other: value != 1) -> end_phase(one) == .Open {
+open_at = function (value: u64, one: Decision(value == 1), other: value != 1) -> end_phase(one) == .Open {
     match one {
         .Yes(proof = is_one) { match other(is_one) { } }
         .No { .Refl }
@@ -210,7 +210,7 @@ pub end_open = function (value: u64, other: value != 1) -> end_rule(value) == .O
 };
 
 // 1 is final, and no other value is.
-end_final = function (value: u64, one: Dec(value == 1), final: end_phase(one) == .Final) -> value == 1 {
+end_final = function (value: u64, one: Decision(value == 1), final: end_phase(one) == .Final) -> value == 1 {
     match one {
         .Yes(proof = is_one) { is_one }
         .No { match final { } }
@@ -224,7 +224,7 @@ no_turn = tracked function (
     value: ghost u64,
     w: Write,
     v: View,
-    one: ghost Dec(value == 1),
+    one: ghost Decision(value == 1),
     turn: At(match end_phase(one) { .Held { atomic.Turn(at, id, w) } .Open { Unit } .Final { Unit } }, v),
 ) {
     match one {
@@ -465,7 +465,7 @@ end_settle = tracked function (
     v: View,
     here: View,
     found: ghost u64,
-    ok: Dec(found == expected),
+    ok: Decision(found == expected),
     saw: In(here),
     after: atomic.ViewLe(v, here),
     held: At(Ending(Done, word, id, child, old), view(last)),
@@ -660,7 +660,7 @@ meet_settle = tracked function (
     last: Write,
     here: View,
     found: ghost u64,
-    ok: Dec(found == expected),
+    ok: Decision(found == expected),
     saw: In(here),
     held: At(Ending(Done, word, id, child, old), view(last)),
     outcome: tracked atomic.Exchanged(
@@ -1008,7 +1008,7 @@ pub Promised = tracked type (Done: function (m: Name, w: View) -> ghost Type, he
 // field of a request whose type took `Done` would have no layout, since the
 // request binds `Done` (lang.md section 5).
 pub Child = type (Done: function (m: Name, w: View) -> ghost Type, head: Ref(Header)) {
-    pub Child(place: Ref(Header), here: Eq(place, head), key: u64, held: Promised(Done, head)),
+    pub Child(place: Ref(Header), here: Equal(place, head), key: u64, held: Promised(Done, head)),
 };
 
 // The header's words that a spawn hands its driver empty: none. The `link`
@@ -1224,11 +1224,11 @@ pub SleepOp = free type { pub Sleep };
 pub YieldOp = free type { pub Yield };
 
 pub JoinOp = type {
-    pub Join(Done: function (m: Name, w: View) -> ghost Type, head: ghost Ref(Header), place: Ref(Header), here: Eq(place, head), key: u64, held: Promised(Done, head)),
+    pub Join(Done: function (m: Name, w: View) -> ghost Type, head: ghost Ref(Header), place: Ref(Header), here: Equal(place, head), key: u64, held: Promised(Done, head)),
 };
 
 pub CancelOp = type {
-    pub Cancel(Done: function (m: Name, w: View) -> ghost Type, head: ghost Ref(Header), place: Ref(Header), here: Eq(place, head), key: u64, held: Promised(Done, head)),
+    pub Cancel(Done: function (m: Name, w: View) -> ghost Type, head: ghost Ref(Header), place: Ref(Header), here: Equal(place, head), key: u64, held: Promised(Done, head)),
 };
 
 pub JoinNextOp = type {
@@ -1364,7 +1364,7 @@ pub JoinReply = type (asked: JoinOp, by: Bound) {
         Done: function (m: Name, w: View) -> ghost Type,
         head: ghost Ref(Header),
         place: ghost Ref(Header),
-        here: Eq(place, head),
+        here: Equal(place, head),
         given: ghost Promised(Done, head),
         bound: ghost Bound,
         key: u64,
@@ -1378,7 +1378,7 @@ pub CancelReply = type (asked: CancelOp, by: Bound) {
         Done: function (m: Name, w: View) -> ghost Type,
         head: ghost Ref(Header),
         place: ghost Ref(Header),
-        here: Eq(place, head),
+        here: Equal(place, head),
         given: ghost Promised(Done, head),
         bound: ghost Bound,
         key: u64,
@@ -1690,7 +1690,7 @@ pub StepOf = function (
 ) -> Type {
     function (
         at: Ref(Array(u8, size)),
-        same: Eq(at, cell),
+        same: Equal(at, cell),
         thread: ThreadId,
         root: Mask(thread, .Top),
         woken: Woken(n, v, Parked, thread),
@@ -1710,7 +1710,7 @@ pub StepOf = function (
 pub RunOf = function (size: Nat, cell: Ref(Array(u8, size)), n: Name, v: View, Done: function (m: Name, w: View) -> ghost Type) -> Type {
     function (
         at: Ref(Array(u8, size)),
-        same: Eq(at, cell),
+        same: Equal(at, cell),
         thread: ThreadId,
         root: Mask(thread, .Top),
         may: Blocking,
@@ -1826,8 +1826,8 @@ pub Op = type {
         ender: Ender(Done, head.waiter.ref),
         waiter: Waiter(Done, head.waiter.ref),
     ),
-    pub Join(Done: function (m: Name, w: View) -> ghost Type, head: ghost Ref(Header), place: Ref(Header), here: Eq(place, head), key: u64, held: Promised(Done, head)),
-    pub Cancel(Done: function (m: Name, w: View) -> ghost Type, head: ghost Ref(Header), place: Ref(Header), here: Eq(place, head), key: u64, held: Promised(Done, head)),
+    pub Join(Done: function (m: Name, w: View) -> ghost Type, head: ghost Ref(Header), place: Ref(Header), here: Equal(place, head), key: u64, held: Promised(Done, head)),
+    pub Cancel(Done: function (m: Name, w: View) -> ghost Type, head: ghost Ref(Header), place: Ref(Header), here: Equal(place, head), key: u64, held: Promised(Done, head)),
     // The wait of a group until a member ends: the look of `join_next` of
     // group.lus found none ended. The group's head is where its members set
     // their bits and read `waiter`, which the loan lets the driver write.
@@ -2926,8 +2926,8 @@ pub cell_of = function (
     args: ghost F.Args,
     at: Ref(TaskCell(F, args)),
     word: Ref(Array(u8, size(TaskCell(F, args)))),
-    same: Eq(word, memory.retype(at, U = Array(u8, size(TaskCell(F, args))))),
-) -> Eq(memory.retype(at = word, U = TaskCell(F, args)), at) {
+    same: Equal(word, memory.retype(at, U = Array(u8, size(TaskCell(F, args))))),
+) -> Equal(memory.retype(at = word, U = TaskCell(F, args)), at) {
     .Refl = same;
     twice = memory.retype_retype(Array(u8, size(TaskCell(F, args))), TaskCell(F, args), at, _, _, _);
     once = memory.retype_same(_, at = at);
@@ -2935,12 +2935,12 @@ pub cell_of = function (
 };
 
 // The tokens of a cell, at an address equal to it.
-started_at = tracked function (F: ghost Machine, args: ghost F.Args, at: ghost Ref(TaskCell(F, args)), back: ghost Ref(TaskCell(F, args)), is: Eq(back, at), held: Started(at))
+started_at = tracked function (F: ghost Machine, args: ghost F.Args, at: ghost Ref(TaskCell(F, args)), back: ghost Ref(TaskCell(F, args)), is: Equal(back, at), held: Started(at))
     -> (held: Started(back)) {
     .Refl = is;
 };
 
-closed_at = tracked function (F: ghost Machine, args: ghost F.Args, at: ghost Ref(TaskCell(F, args)), back: ghost Ref(TaskCell(F, args)), is: Eq(back, at), held: Closed(back))
+closed_at = tracked function (F: ghost Machine, args: ghost F.Args, at: ghost Ref(TaskCell(F, args)), back: ghost Ref(TaskCell(F, args)), is: Equal(back, at), held: Closed(back))
     -> (held: Closed(at)) {
     .Refl = is;
 };
@@ -2953,7 +2953,7 @@ asleep_at = tracked function (
     s: Name,
     wake: Name,
     thread: ThreadId,
-    is: Eq(back, at),
+    is: Equal(back, at),
     held: Asleep(at, s, wake, thread),
 ) -> (held: Asleep(back, s, wake, thread)) {
     .Refl = is;
@@ -2967,7 +2967,7 @@ slept_at = tracked function (
     s: Name,
     wake: Name,
     thread: ThreadId,
-    is: Eq(back, at),
+    is: Equal(back, at),
     held: Asleep(back, s, wake, thread),
 ) -> (held: Asleep(at, s, wake, thread)) {
     .Refl = is;
@@ -3023,7 +3023,7 @@ pub join_ended = function (
     Done: function (m: Name, w: View) -> ghost Type,
     head: ghost Ref(Header),
     place: Ref(Header),
-    here: Eq(place, head),
+    here: Equal(place, head),
     held: Promised(Done, head),
     thread: ThreadId,
     root: Mask(thread, .Top),
@@ -3221,7 +3221,7 @@ join_thread = function (
     Done: function (m: Name, w: View) -> ghost Type,
     head: ghost Ref(Header),
     place: Ref(Header),
-    here: Eq(place, head),
+    here: Equal(place, head),
     held: Promised(Done, head),
     until: Instant,
     thread: ThreadId,
@@ -3792,7 +3792,7 @@ pub JoinLaid = ghost type (asked: JoinOp, now: JoinOp) {
         Done: function (m: Name, w: View) -> ghost Type,
         head: Ref(Header),
         place: Ref(Header),
-        here: Eq(place, head),
+        here: Equal(place, head),
         key: u64,
         given: Promised(Done, head),
         held: Promised(Done, head),
@@ -3809,7 +3809,7 @@ pub laid_join = function (
     Done: function (m: Name, w: View) -> ghost Type,
     head: ghost Ref(Header),
     place: ghost Ref(Header),
-    here: Eq(place, head),
+    here: Equal(place, head),
     key: ghost u64,
     held: ghost Promised(Done, head),
     laid: JoinLaid(asked, .Join(place, key, Done = Done, head = head, here = here, held = held)),
@@ -3827,7 +3827,7 @@ pub join_again = function (
     Done: function (m: Name, w: View) -> ghost Type,
     head: ghost Ref(Header),
     place: ghost Ref(Header),
-    here: Eq(place, head),
+    here: Equal(place, head),
     key: ghost u64,
     held: ghost Promised(Done, head),
     laid: JoinLaid(asked, .Join(place, key, Done = Done, head = head, here = here, held = held)),
@@ -4266,7 +4266,7 @@ run_task = function (
     n: Name,
     fact: Invariant(n, At(Started(at), v), .Atomic, level_of(F, args)),
     word: Ref(Array(u8, size(TaskCell(F, args)))),
-    same: Eq(word, memory.retype(at, U = Array(u8, size(TaskCell(F, args))))),
+    same: Equal(word, memory.retype(at, U = Array(u8, size(TaskCell(F, args))))),
     thread: ThreadId,
     root: Mask(thread, .Top),
     may: Blocking,
@@ -4655,7 +4655,7 @@ stepped_from = function (
     args: ghost F.Args,
     at: ghost Ref(TaskCell(F, args)),
     cell: Ref(TaskCell(F, args)),
-    is: Eq(cell, at),
+    is: Equal(cell, at),
     thread: ThreadId,
     root: Mask(thread, .Top),
     shell: Shell(cell, .Uninit),
@@ -4757,7 +4757,7 @@ step_task = function (
     n: Name,
     fact: Invariant(n, At(Started(at), v), .Atomic, level_of(F, args)),
     word: Ref(Array(u8, size(TaskCell(F, args)))),
-    same: Eq(word, memory.retype(at, U = Array(u8, size(TaskCell(F, args))))),
+    same: Equal(word, memory.retype(at, U = Array(u8, size(TaskCell(F, args))))),
     thread: ThreadId,
     root: Mask(thread, .Top),
     plain: NoMask(F.State(args)),
@@ -5044,7 +5044,7 @@ pub cancel = function (Done: function (m: Name, w: View) -> ghost Type, head: gh
 };
 
 // An empty cell at an address equal to another is the empty cell there.
-moved = tracked function (T: Type, a: Ref(T), b: Ref(T), same: Eq(a, b), access: Access(a, .Uninit)) -> (access: Access(b, .Uninit)) {
+moved = tracked function (T: Type, a: Ref(T), b: Ref(T), same: Equal(a, b), access: Access(a, .Uninit)) -> (access: Access(b, .Uninit)) {
     .Refl = same;
     (access)
 };
@@ -6023,7 +6023,7 @@ pub GroupIds = ghost type { pub GroupIds(g: Name, eids: List(Name), wg: Name, wi
 pub Member = ghost type (A: Type) { pub Member(args: A, part: Part, capturable: Capturable(A)) };
 
 // A list whose tail is equal is equal.
-cons_eq = function (A: Type, head: A, a: List(A), b: List(A), same: a == b) -> Eq(.Cons(head, a), .Cons(head, b), T = List(A)) {
+cons_eq = function (A: Type, head: A, a: List(A), b: List(A), same: a == b) -> Equal(.Cons(head, a), .Cons(head, b), T = List(A)) {
     .Refl = same;
     .Refl
 };
@@ -6198,7 +6198,7 @@ lost = tracked function (T: tracked Type, token: T, never: Empty) {
 };
 
 // A cell's access at an address equal to it, whatever it holds.
-moved_any = tracked function (T: Type, a: Ref(T), b: Ref(T), same: Eq(a, b), content: Content(T), access: Access(a, content)) -> (access: Access(b, content)) {
+moved_any = tracked function (T: Type, a: Ref(T), b: Ref(T), same: Equal(a, b), content: Content(T), access: Access(a, content)) -> (access: Access(b, content)) {
     .Refl = same;
     (access)
 };
@@ -6294,21 +6294,21 @@ pub SeenOut = tracked type (part: Part, w: Nat, base: Ref(Array(u64, w)), eids: 
 
 // Cell `t` of the words after the first is cell `t + 1` of the words.
 word_next = function (k: Nat, base: Ref(Array(u64, k)), t: Nat)
-    -> Eq(memory.at_cell(memory.at_offset(base, 1, count = sub(k, 1)), t), memory.at_cell(base, .Succ(t))) {
+    -> Equal(memory.at_cell(memory.at_offset(base, 1, count = sub(k, 1)), t), memory.at_cell(base, .Succ(t))) {
     memory.cell_of_offset(base, 1, sub(k, 1), t)
 };
 
-word_first = function (base: Ref(Array(u64, 1))) -> Eq(memory.at_cell(memory.at_offset(base, 0, count = 1), 0), memory.at_cell(base, 0)) {
+word_first = function (base: Ref(Array(u64, 1))) -> Equal(memory.at_cell(memory.at_offset(base, 0, count = 1), 0), memory.at_cell(base, 0)) {
     memory.cell_of_offset(base, 0, 1, 0)
 };
 
 // A sequential cell, and a Seen of it, at an address equal to its own.
-cell_moved = tracked function (a: ghost Ref(u64), b: ghost Ref(u64), same: Eq(a, b), id: Name, v: ghost u64, cell: SeqCell(a, id, v)) -> (cell: SeqCell(b, id, v)) {
+cell_moved = tracked function (a: ghost Ref(u64), b: ghost Ref(u64), same: Equal(a, b), id: Name, v: ghost u64, cell: SeqCell(a, id, v)) -> (cell: SeqCell(b, id, v)) {
     .Refl = same;
     (cell)
 };
 
-seen_moved = tracked function (a: ghost Ref(u64), b: ghost Ref(u64), same: Eq(a, b), id: Name, part: Part, seen: Seen(a, id, part)) -> (seen: Seen(b, id, part)) {
+seen_moved = tracked function (a: ghost Ref(u64), b: ghost Ref(u64), same: Equal(a, b), id: Name, part: Part, seen: Seen(a, id, part)) -> (seen: Seen(b, id, part)) {
     .Refl = same;
     (seen)
 };
@@ -6766,7 +6766,7 @@ seat_moved = tracked function (
     from: ghost Ref(TaskCell(F = F)),
     to: ghost Ref(TaskCell(F = F)),
     m: Option(Member(F.Args)),
-    same: Eq(from, to),
+    same: Equal(from, to),
     seat: SeatOf(front, ids, from, m, F = F),
 ) -> (seat: SeatOf(front, ids, to, m, F = F)) {
     .Refl = same;
@@ -6775,14 +6775,14 @@ seat_moved = tracked function (
 
 // Cell `t` of the seats after the first is cell `t + 1` of the seats.
 next_cell = function (F: Machine, n: Nat, base: Ref(Array(TaskCell(F = F), n)), t: Nat)
-    -> Eq(memory.at_cell(memory.at_offset(base, 1, count = sub(n, 1)), t), memory.at_cell(base, .Succ(t))) {
+    -> Equal(memory.at_cell(memory.at_offset(base, 1, count = sub(n, 1)), t), memory.at_cell(base, .Succ(t))) {
     step = memory.cell_of_offset(base, 1, sub(n, 1), t);
     one: 1 + t == Nat.Succ(t) = _;
     trans(step, cong(function (k) { memory.at_cell(base, k) }, one))
 };
 
 first_cell = function (F: Machine, n: Nat, base: Ref(Array(TaskCell(F = F), n)))
-    -> Eq(memory.at_cell(memory.at_offset(base, 0, count = 1), 0), memory.at_cell(base, 0)) {
+    -> Equal(memory.at_cell(memory.at_offset(base, 0, count = 1), 0), memory.at_cell(base, 0)) {
     memory.cell_of_offset(base, 0, 1, 0)
 };
 
@@ -6978,7 +6978,7 @@ pub group_at = tracked function (
     a: Ref(GroupCell(F, n)),
     b: Ref(GroupCell(F, n)),
     members: List(Option(F.Args)),
-    same: Eq(a, b),
+    same: Equal(a, b),
     group: Group(a, members),
 ) -> (group: Group(b, members)) {
     .Refl = same;
@@ -7852,8 +7852,8 @@ seat_of = function (
     F: Machine,
     cell: Ref(TaskCell(F = F)),
     word: Ref(Array(u8, size(TaskCell(F = F)))),
-    same: Eq(word, memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F))))),
-) -> Eq(memory.retype(at = word, U = TaskCell(F = F)), cell) {
+    same: Equal(word, memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F))))),
+) -> Equal(memory.retype(at = word, U = TaskCell(F = F)), cell) {
     .Refl = same;
     twice = memory.retype_retype(Array(u8, size(TaskCell(F = F))), TaskCell(F = F), cell, _, _, _);
     once = memory.retype_same(_, at = cell);
@@ -7869,7 +7869,7 @@ member_started_at = tracked function (
     front: ghost Ref(GroupFront(cap)),
     ids: GroupIds,
     part: Part,
-    is: Eq(back, cell),
+    is: Equal(back, cell),
     held: MemberStarted(args, cell, front, ids, part, F = F),
 ) -> (held: MemberStarted(args, back, front, ids, part, F = F)) {
     .Refl = is;
@@ -7884,7 +7884,7 @@ member_closed_at = tracked function (
     front: ghost Ref(GroupFront(cap)),
     ids: GroupIds,
     part: Part,
-    is: Eq(back, cell),
+    is: Equal(back, cell),
     held: MemberClosed(args, back, front, ids, part, F = F),
 ) -> (held: MemberClosed(args, cell, front, ids, part, F = F)) {
     .Refl = is;
@@ -7898,7 +7898,7 @@ right_at = tracked function (
     b: ghost Ref(GroupFront(n)),
     ids: GroupIds,
     part: Part,
-    same: Eq(a, b),
+    same: Equal(a, b),
     words: WordsFact(a, ids),
     right: Right(a, ids, part),
 ) -> (words: WordsFact(b, ids), right: Right(b, ids, part)) {
@@ -7928,7 +7928,7 @@ member_end = function (
     root: Mask(thread, .Top),
 ) -> (wake: u64, root: Mask(thread, .Top), run: Access(run_slot(h = seat.header.ref, n = cap), .Init(front)), words: WordsFact(front, ids), right: Right(front, ids, part)) {
     (got = group, same = was) = memory.read(at = run_slot(h = seat.header.ref, n = cap), access = run);
-    is_cell: Eq(front, group) = _;
+    is_cell: Equal(front, group) = _;
     // The seat's index, from the addresses: the seats follow the front, one
     // cell each, and what pads the first one is less than a cell. It is a
     // hint: a joiner that finds the bit takes the member's end from its end
@@ -8067,7 +8067,7 @@ run_member = function (
     n: Name,
     fact: Invariant(n, At(MemberStarted(args, cell, front, ids, part, F = F), v), .Atomic, level_of(F, args)),
     word: Ref(Array(u8, size(TaskCell(F = F)))),
-    same: Eq(word, memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F))))),
+    same: Equal(word, memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F))))),
     thread: ThreadId,
     root: Mask(thread, .Top),
     may: Blocking,
@@ -8193,7 +8193,7 @@ member_asleep_at = tracked function (
     s: Name,
     wake: Name,
     thread: ThreadId,
-    is: Eq(back, cell),
+    is: Equal(back, cell),
     held: MemberAsleep(args, cell, front, ids, part, s, wake, thread, F = F),
 ) -> (held: MemberAsleep(args, back, front, ids, part, s, wake, thread, F = F)) {
     .Refl = is;
@@ -8211,7 +8211,7 @@ member_slept_at = tracked function (
     s: Name,
     wake: Name,
     thread: ThreadId,
-    is: Eq(back, cell),
+    is: Equal(back, cell),
     held: MemberAsleep(args, back, front, ids, part, s, wake, thread, F = F),
 ) -> (held: MemberAsleep(args, cell, front, ids, part, s, wake, thread, F = F)) {
     .Refl = is;
@@ -8226,7 +8226,7 @@ member_stepped_from = function (
     args: ghost F.Args,
     cell: ghost Ref(TaskCell(F = F)),
     seat: Ref(TaskCell(F = F)),
-    is: Eq(seat, cell),
+    is: Equal(seat, cell),
     front: ghost Ref(GroupFront(cap)),
     ids: GroupIds,
     part: Part,
@@ -8360,7 +8360,7 @@ step_member = function (
     n: Name,
     fact: Invariant(n, At(MemberStarted(args, cell, front, ids, part, F = F), v), .Atomic, level_of(F, args)),
     word: Ref(Array(u8, size(TaskCell(F = F)))),
-    same: Eq(word, memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F))))),
+    same: Equal(word, memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F))))),
     thread: ThreadId,
     root: Mask(thread, .Top),
     plain: NoMask(F.State(args)),
@@ -8791,7 +8791,7 @@ pub place = function (
         (
             s: u64,
             cell: Ref(TaskCell(F = F)),
-            at_seat: Eq(cell, memory.at_cell(at.seats.ref, s)),
+            at_seat: Equal(cell, memory.at_cell(at.seats.ref, s)),
             ids: GroupIds,
             kept: Part,
             sid: Name,
@@ -8952,7 +8952,7 @@ pub placed = function (
     capturable: Capturable(F.Args),
     s: u64,
     cell: ghost Ref(TaskCell(F = F)),
-    at_seat: Eq(cell, memory.at_cell(at.seats.ref, s)),
+    at_seat: Equal(cell, memory.at_cell(at.seats.ref, s)),
     ids: GroupIds,
     kept: Part,
     placing: Placing(at, members, args, capturable, s, ids, kept, F = F, n = n),
@@ -9120,7 +9120,7 @@ pub Joining = tracked type (
         inside: s < length(slots),
         is: seat_at(slots, s) == .Some(value = held),
         same_args: held.args == args,
-        at_seat: Eq(cell, memory.at_cell(at.seats.ref, s)),
+        at_seat: Equal(cell, memory.at_cell(at.seats.ref, s)),
         rest: Without(at.front.ref, ids, at.seats.ref, slots, s, F = F, len = n),
         cshell: Shell(cell, .Uninit, T = TaskCell(F, args)),
         header: Access(cell.header.ref, .Uninit),
@@ -9153,7 +9153,7 @@ pub Away = tracked type (
         sum: total(kept, slots) == 1,
         inside: s < length(slots),
         is: seat_at(slots, s) == .Some(value = m),
-        at_seat: Eq(cell, memory.at_cell(at.seats.ref, s)),
+        at_seat: Equal(cell, memory.at_cell(at.seats.ref, s)),
         rest: Without(at.front.ref, ids, at.seats.ref, slots, s, F = F, len = n),
     ),
 };
@@ -9278,7 +9278,7 @@ unjoined = function (
     m: Member(F.Args),
     is: seat_at(l, s) == .Some(value = m),
     cell: ghost Ref(TaskCell(F = F)),
-    at_seat: Eq(cell, memory.at_cell(at.seats.ref, s)),
+    at_seat: Equal(cell, memory.at_cell(at.seats.ref, s)),
     rest: Without(at.front.ref, ids, at.seats.ref, l, s, F = F, len = n),
     promised: Promised(member_done(m.args, cell, at.front.ref, ids, m.part, m.capturable, F = F), cell.header.ref),
 ) -> (next: Next(at, members, F = F, n = n)) {

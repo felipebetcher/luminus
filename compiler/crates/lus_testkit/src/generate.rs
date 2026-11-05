@@ -1417,10 +1417,10 @@ impl Writer {
     n: Nat,
     items: List({ty_name}),
     values: Ref(Array({ty_name}, n)),
-    long: Eq(length(items), n),
+    long: Equal(length(items), n),
     read: Access(values, items),
     count: u64,
-    count_ok: Eq(nat(count), n),
+    count_ok: Equal(nat(count), n),
     seed: {ty_name},
 ) -> (total: {ty_name}, read) {{
     loop (i: u64 = 0, total: {ty_name} = seed) {{

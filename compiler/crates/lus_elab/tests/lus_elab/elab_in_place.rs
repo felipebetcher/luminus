@@ -625,10 +625,10 @@ const UNDER_AN_UNKNOWN_BINDER: &str = "\
 (Ref, Access) = std.memory;
 pub extern fresh: function (T: Type, done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), made: Option(T));
 pub extern keep: function (o: Option(u64)) -> u64;
-pub probe = function (done: List(Event), host: Host(done), at: Ref(u64), b: Ref(u64), same: Eq(at, b), v: ghost u64,
+pub probe = function (done: List(Event), host: Host(done), at: Ref(u64), b: Ref(u64), same: Equal(at, b), v: ghost u64,
                       access: Access(b, .Init(v))) -> (host: Host(append(_, done)), got: u64, access) {
     (made) = fresh();
-    back: Eq(b, at) = _;
+    back: Equal(b, at) = _;
     got = at.deref;
     kept = keep(o = made);
     (got)

@@ -1,6 +1,6 @@
 variant Option_i64_i64_ptr { None; Some(Vec); }
 variant Maybe { Yes; No; }
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 variant niche Option_ptr { None; Some(ptr); }
 variant u64_checked { value(i64); overflow; }
 variant Result_i64 { Ok(i64); Error; }
@@ -69,7 +69,7 @@ b5():
     v21 = call std_dvec_dget_d4(v7, v20)
     v22 = int addnuw i64 v19, v21
     v23 = const 16
-    v24 = compare eq i64 v22, v23 : Dec
+    v24 = compare eq i64 v22, v23 : Decision
     switch v24 { Yes => b7, No => b8 }
 b6():
     v38 = string s3
@@ -128,7 +128,7 @@ b0(v0: ptr):
     v2 = load v1 : i64
     v3 = fieldaddr v0, Vec, 1
     v4 = load v3 : i64
-    v5 = compare ult i64 v2, v4 : Dec
+    v5 = compare ult i64 v2, v4 : Decision
     switch v5 { Yes => b1, No => b2 }
 b1():
     v6 = make Maybe.Yes()

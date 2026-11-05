@@ -1,5 +1,5 @@
 variant tagged(i8) Slot8_ptr { Empty; Full(ptr); }
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 variant tagged(i16) Slot16_ptr { Empty; Full(ptr); }
 variant ptr_test { equal; differ; }
 variant tagged(i8) Slot8_ptr_tag { Empty; Full; }
@@ -22,7 +22,7 @@ b0():
     store v7, v3
     v8 = call main_dfull(v5)
     v9 = const 1
-    v10 = compare eq i64 v8, v9 : Dec
+    v10 = compare eq i64 v8, v9 : Decision
     switch v10 { Yes => b1, No => b2 }
 b1():
     v11 = make Slot16_ptr.Full(v1)
@@ -30,7 +30,7 @@ b1():
     store v12, v11
     v13 = call main_dwhich(v12)
     v14 = const 1
-    v15 = compare eq i64 v13, v14 : Dec
+    v15 = compare eq i64 v13, v14 : Decision
     switch v15 { Yes => b3, No => b4 }
 b2():
     v71 = const 1
@@ -62,7 +62,7 @@ b7():
     v28 = load v27 : byte
     v29 = numberof v28
     v30 = const i8 1
-    v31 = compare eq i8 v29, v30 : Dec
+    v31 = compare eq i8 v29, v30 : Decision
     switch v31 { Yes => b8, No => b9 }
 b8():
     v32 = const 1
@@ -70,7 +70,7 @@ b8():
     v34 = load v33 : byte
     v35 = numberof v34
     v36 = const i8 0
-    v37 = compare eq i8 v35, v36 : Dec
+    v37 = compare eq i8 v35, v36 : Decision
     switch v37 { Yes => b10, No => b11 }
 b9():
     v69 = const 3
@@ -81,7 +81,7 @@ b10():
     store v12, v38
     v39 = call main_dwhich(v12)
     v40 = const 0
-    v41 = compare eq i64 v39, v40 : Dec
+    v41 = compare eq i64 v39, v40 : Decision
     switch v41 { Yes => b12, No => b13 }
 b11():
     v68 = const 4
@@ -113,7 +113,7 @@ b16():
     v54 = load v53 : byte
     v55 = numberof v54
     v56 = const i8 0
-    v57 = compare eq i8 v55, v56 : Dec
+    v57 = compare eq i8 v55, v56 : Decision
     switch v57 { Yes => b17, No => b18 }
 b17():
     v58 = const 1
@@ -121,7 +121,7 @@ b17():
     v60 = load v59 : byte
     v61 = numberof v60
     v62 = const i8 0
-    v63 = compare eq i8 v61, v62 : Dec
+    v63 = compare eq i8 v61, v62 : Decision
     switch v63 { Yes => b19, No => b20 }
 b18():
     v66 = const 6

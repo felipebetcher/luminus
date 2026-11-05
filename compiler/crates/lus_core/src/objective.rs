@@ -1,6 +1,6 @@
 //! `Objective` (`lang.md` 3.8): whether a type depends on what a thread
 //! has seen. It is decided by looking at the type, and no class is
-//! objective by itself: `Dec(In(v))` is of class `free` and holds a fact of
+//! objective by itself: `Decision(In(v))` is of class `free` and holds a fact of
 //! one thread.
 //!
 //! - an `At(Q, v)` is objective, whatever `Q` is;

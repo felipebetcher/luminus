@@ -2128,7 +2128,7 @@ mod machine {
     use lus_core::testing::Prelude;
 
     /// `Nat` in binary with `add` and `sub`, and the pieces of `machine.lus`
-    /// the equations read: `u64`, `nat`, `Lt`, `Eq`, `Dec`, `Result`, `Sign`,
+    /// the equations read: `u64`, `nat`, `Lt`, `Equal`, `Decision`, `Result`, `Sign`,
     /// `Width`, the five externs that compute, and the decided holes of the
     /// proofs their equations give on literals. The operands are of `u64`:
     /// the rules read the literals and never the type of an operand.
@@ -2203,14 +2203,14 @@ mod machine {
             let left = b.erased("left", t_in_left);
             let t_in_right = b.var(1);
             let right = b.erased("right", t_in_right);
-            let eq = b.declare_type("Eq", &[t, left], &[right]);
+            let eq = b.declare_type("Equal", &[t, left], &[right]);
             let left_in_refl = b.var(0);
             let refl = b.declare_ctor(eq, "refl", &[], &[left_in_refl]);
 
             // Dec = free type (P: ghost Type) { yes(ghost proof: P), no(ghost refutation: Not(P)) };
             let sort = b.sort_of(SortClass::Zero);
             let prop = b.erased("P", sort);
-            let dec = b.declare_type_of("Dec", &[prop], &[], Some(Class::Many));
+            let dec = b.declare_type_of("Decision", &[prop], &[], Some(Class::Many));
             let p_var = b.var(0);
             let proof = b.erased("proof", p_var);
             let yes = b.declare_ctor(dec, "yes", &[proof], &[]);
@@ -2341,7 +2341,7 @@ mod machine {
             self.p.b.app(head, &[a, b])
         }
 
-        /// `(value: u64, ghost eq: Eq(Nat, nat(value), sides))`.
+        /// `(value: u64, ghost eq: Equal(Nat, nat(value), sides))`.
         fn pair_type(&mut self, name: &str, sides: impl FnOnce(&mut Fx) -> TermId) -> TermId {
             let word = self.word();
             let value = self.p.b.binder(Mark::Many, name, word);

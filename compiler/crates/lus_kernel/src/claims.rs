@@ -244,7 +244,7 @@ fn claims(sort: SortClass) -> bool {
 }
 
 /// True when the former `id` declares its types claims: a `prop type`, as
-/// `Eq` of the prelude is (`lang.md` 1.3, rule 4; 1.5).
+/// `Equal` of the prelude is (`lang.md` 1.3, rule 4; 1.5).
 fn declared_claim<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> bool {
     kernel.signature.type_con(id).is_some_and(|decl| decl.claim)
 }

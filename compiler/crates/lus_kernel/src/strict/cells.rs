@@ -951,7 +951,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         )))))
     }
 
-    /// `.Refl` of `Eq(Ref(ty), place, place)`, the equation `index` gives
+    /// `.Refl` of `Equal(Ref(ty), place, place)`, the equation `index` gives
     /// for the address `place` of a cell of type `ty`.
     fn cell_equation(&mut self, ty: &Value, place: &Value) -> Result<Option<Value>, Refusal> {
         let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);

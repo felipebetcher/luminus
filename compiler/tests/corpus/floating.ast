@@ -28,7 +28,7 @@
     (field_pat
       (name Before))
     (field_pat
-      (name NotAfter))
+      (name BeforeOrSame))
     (field_pat
       (name Same))
     (field_pat
@@ -91,7 +91,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name y))
               (arg
@@ -147,7 +147,7 @@
         (binder clear
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name sign_bit)
@@ -192,7 +192,7 @@
         (binder sign
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name sign_bit)
@@ -252,7 +252,7 @@
         (name Not)
         (arg
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (call
                 (name class_of)
@@ -281,7 +281,7 @@
     (binder infinite
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name bits_of)
@@ -297,7 +297,7 @@
         (binder nan
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name class_of)
@@ -369,7 +369,7 @@
     (binder decided
       (type
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (name P)))))
     (result
@@ -939,7 +939,7 @@
                             (name Not)
                             (arg
                               (call
-                                (name Eq)
+                                (name Equal)
                                 (arg
                                   (call
                                     (name class_of)
@@ -1243,7 +1243,7 @@
           (name rounded_up)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name bits_of)
@@ -1281,7 +1281,7 @@
           (name saturated_low)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -1299,7 +1299,7 @@
           (name written)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name bits_of)
@@ -1325,7 +1325,7 @@
           (name after)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name bits_of)
@@ -1354,7 +1354,7 @@
           (name rounded_third)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name bits_of)
@@ -1375,7 +1375,7 @@
           (name infinite)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name bits_of)
@@ -1388,7 +1388,7 @@
           (name before)
           (type
             (call
-              (name Dec)
+              (name Decision)
               (arg
                 (call
                   (name Before)
@@ -1407,7 +1407,7 @@
           (name is_before)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -1433,7 +1433,7 @@
           (name zeros)
           (type
             (call
-              (name Dec)
+              (name Decision)
               (arg
                 (call
                   (name Same)
@@ -1452,7 +1452,7 @@
           (name are_same)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -1480,10 +1480,10 @@
           (name unordered)
           (type
             (call
-              (name Dec)
+              (name Decision)
               (arg
                 (call
-                  (name NotAfter)
+                  (name BeforeOrSame)
                   (arg
                     (name nan))
                   (arg
@@ -1499,7 +1499,7 @@
           (name not_before)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -1515,10 +1515,10 @@
           (name infinite_class)
           (type
             (call
-              (name Dec)
+              (name Decision)
               (arg
                 (call
-                  (name Eq)
+                  (name Equal)
                   (arg
                     (call
                       (name class_of)
@@ -1540,7 +1540,7 @@
           (name is_infinity)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -1556,10 +1556,10 @@
           (name nan_class)
           (type
             (call
-              (name Dec)
+              (name Decision)
               (arg
                 (call
-                  (name Eq)
+                  (name Equal)
                   (arg
                     (call
                       (name class_of)
@@ -1581,7 +1581,7 @@
           (name no_nan)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -1610,7 +1610,7 @@
           (name rounded_tenth)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name bits_of)
@@ -1636,7 +1636,7 @@
           (name exact)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name bits_of)

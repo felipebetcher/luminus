@@ -1,8 +1,8 @@
-error[LUS3003]: `NoSize` fails: `Dec(Unit)` has a size: `Yes` and `No` have result types that unify, so a tag tells them apart
- --> compiler/tests/holes/fail/no_size_of_a_type_with_two_constructors/main.lus:8:27
+error[LUS3003]: `NoSize` fails: `Decision(Unit)` has a size: `Yes` and `No` have result types that unify, so a tag tells them apart
+ --> compiler/tests/holes/fail/no_size_of_a_type_with_two_constructors/main.lus:8:32
   |
-8 | flat: NoSize(Dec(Unit)) = _;   //~ ERROR LUS3003
-  |                           ^
-  = type: Dec(Unit)
+8 | flat: NoSize(Decision(Unit)) = _;   //~ ERROR LUS3003
+  |                                ^
+  = type: Decision(Unit)
   = reason: `Yes` and `No` have result types that unify, so a tag tells them apart
 1 error

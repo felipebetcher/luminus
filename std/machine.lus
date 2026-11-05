@@ -528,28 +528,28 @@ pub extern lt: function (
     width: const Width,
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> Dec(a < b);
+) -> Decision(a < b);
 
 pub extern le: function (
     sign: const Sign,
     width: const Width,
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> Dec(a <= b);
+) -> Decision(a <= b);
 
 pub extern eq: function (
     sign: const Sign,
     width: const Width,
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> Dec(a == b);
+) -> Decision(a == b);
 
 pub extern ne: function (
     sign: const Sign,
     width: const Width,
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> Dec(a != b);
+) -> Decision(a != b);
 
 // ---- The wrapping forms ----------------------------------------------------
 // They owe nothing, and give the value modulo pow2 of the width. They are

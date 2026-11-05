@@ -387,7 +387,7 @@ export out() = f
 fn with_f(rest: &str) -> String {
     format!(
         "\
-variant Dec {{ yes; no; }}
+variant Decision {{ yes; no; }}
 layout Pair = struct {{ i64, i64 }}
 layout Holder = struct {{ i64, code }}
 

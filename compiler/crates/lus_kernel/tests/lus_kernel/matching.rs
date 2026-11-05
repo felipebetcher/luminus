@@ -473,24 +473,24 @@ fn branches_out_of_constructor_order_are_refused() {
 
 // ---- the scrutinee is its constructor in its branch --------------------------------
 
-/// `function (free x: Nat) -> Eq(Nat, x, x) { match x as s return Eq(Nat, x, s)
+/// `function (free x: Nat) -> Equal(Nat, x, x) { match x as s return Equal(Nat, x, s)
 /// { zero => refl(Nat, zero), succ(p) => refl(Nat, x) } }`. The
-/// motive at `zero` is `Eq(Nat, x, zero)`, which is `refl`'s type only when
+/// motive at `zero` is `Equal(Nat, x, zero)`, which is `refl`'s type only when
 /// `x` is `zero` in that branch. With `wrong` the `succ` branch gives
-/// `refl(Nat, p)`, of type `Eq(Nat, p, p)`, where `Eq(Nat, x, succ(p))` is
+/// `refl(Nat, p)`, of type `Equal(Nat, p, p)`, where `Equal(Nat, x, succ(p))` is
 /// asked; without it, `refl(Nat, x)`, which fits once `x` is `succ(p)`.
 fn same_as_itself(wrong: bool) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
     let eq = fx.b.signature.builtins().type_con(Known::PreludeEq);
     let Some(eq) = eq else {
-        panic!("the fixture has Eq");
+        panic!("the fixture has Equal");
     };
     let refl =
         fx.b.signature
             .type_con(eq)
             .and_then(|decl| decl.ctors.first().copied());
     let Some(refl) = refl else {
-        panic!("Eq has refl");
+        panic!("Equal has refl");
     };
     let nat = fx.nat_ty();
     let x = fx.many("x", nat);
@@ -538,31 +538,31 @@ fn a_scrutinee_that_is_a_variable_is_its_constructor_in_the_branch() {
     refused(&fx, global, Why::Mismatch);
 }
 
-/// `function (free x: Nat) -> Eq(Nat, x, x) { match x as s return Eq(Nat, s, s)
+/// `function (free x: Nat) -> Equal(Nat, x, x) { match x as s return Equal(Nat, s, s)
 /// { zero => refl(Nat, zero), succ(p) => match x return Eq(Nat, x, succ(p)) {
 /// zero => refl(Nat, x), succ(q) => refl(Nat, x) } } }`. The outer branch
 /// defines `x` as `succ(p)`, and the inner `match` takes apart that value:
 /// `x` stays `succ(p)` in both of its branches (`lang.md` 2.6), so each
 /// `refl(Nat, x)` has the type the motive asks for. With `wrong` the inner
-/// `succ(q)` branch gives `refl(Nat, q)`, of type `Eq(Nat, q, q)`.
+/// `succ(q)` branch gives `refl(Nat, q)`, of type `Equal(Nat, q, q)`.
 fn matched_twice(wrong: bool) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
     let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
-        panic!("the fixture has Eq");
+        panic!("the fixture has Equal");
     };
     let Some(refl) =
         fx.b.signature
             .type_con(eq)
             .and_then(|decl| decl.ctors.first().copied())
     else {
-        panic!("Eq has refl");
+        panic!("Equal has refl");
     };
     let nat = fx.nat_ty();
     let x = fx.many("x", nat);
     let x_in_result = fx.var(0);
     let result = fx.type_app(eq, &[nat, x_in_result, x_in_result]);
     let ty = fx.b.pi(&[x], result);
-    // The inner motive stands under [x, p, s]: `Eq(Nat, x, succ(p))`.
+    // The inner motive stands under [x, p, s]: `Equal(Nat, x, succ(p))`.
     let x_in_inner = fx.var(2);
     let p_in_inner = fx.var(1);
     let succ_p = fx.succ_of(p_in_inner);
@@ -685,23 +685,23 @@ fn a_match_on_nat_has_a_branch_for_zero_and_for_succ() {
 
 // ---- a scrutinee that is a binding ------------------------------------------------
 
-/// `function (x: Nat) -> Eq(Nat, succ(x), succ(x)) { s: Nat = succ(x); match
+/// `function (x: Nat) -> Equal(Nat, succ(x), succ(x)) { s: Nat = succ(x); match
 /// s as t return Eq(Nat, s, t) { zero => refl(Nat, zero), succ(p) =>
 /// refl(Nat, succ(p)) } }`. The binding `s` stands for `succ(x)`, and each
 /// branch refines it to the constructor it takes (`lang.md` 2.6), so the
-/// motive at `zero` is `Eq(Nat, zero, zero)`.
+/// motive at `zero` is `Equal(Nat, zero, zero)`.
 #[test]
 fn a_scrutinee_bound_by_a_let_is_its_constructor_in_the_branch() {
     let mut fx = Fx::new();
     let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
-        panic!("the fixture has Eq");
+        panic!("the fixture has Equal");
     };
     let Some(refl) =
         fx.b.signature
             .type_con(eq)
             .and_then(|decl| decl.ctors.first().copied())
     else {
-        panic!("Eq has refl");
+        panic!("Equal has refl");
     };
     let nat = fx.nat_ty();
     let x = fx.erased("x", nat);
@@ -739,24 +739,24 @@ fn a_scrutinee_bound_by_a_let_is_its_constructor_in_the_branch() {
     accepted(&fx, global);
 }
 
-/// `function (free x: Nat) -> Eq(Nat, succ(x), succ(x)) { let s = succ(x); match
+/// `function (free x: Nat) -> Equal(Nat, succ(x), succ(x)) { let s = succ(x); match
 /// s { zero => refl(Nat, zero), succ(p) => match s { zero => refl(Nat, zero),
 /// succ(q) => { let w: Eq(Nat, q, x) = refl(Nat, x); refl(Nat, succ(q)) } } }
 /// }`. The binding is `succ(x)`, so each branch of the `succ` pattern takes
 /// the field to be `x` and defines nothing again (`lang.md` 2.6, 2.7): the
 /// inner branch has `q` as `x`. With `wrong` the annotation of `w` is
-/// `Eq(Nat, q, succ(x))`, which `refl(Nat, x)` does not have.
+/// `Equal(Nat, q, succ(x))`, which `refl(Nat, x)` does not have.
 fn binding_matched_twice(wrong: bool) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
     let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
-        panic!("the fixture has Eq");
+        panic!("the fixture has Equal");
     };
     let Some(refl) =
         fx.b.signature
             .type_con(eq)
             .and_then(|decl| decl.ctors.first().copied())
     else {
-        panic!("Eq has refl");
+        panic!("Equal has refl");
     };
     let nat = fx.nat_ty();
     let x = fx.many("x", nat);
@@ -834,14 +834,14 @@ fn a_binding_matched_twice_is_its_value_in_both_matches() {
 fn a_value_read_in_a_branch_on_its_binding(named: bool) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
     let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
-        panic!("the fixture has Eq");
+        panic!("the fixture has Equal");
     };
     let Some(refl) =
         fx.b.signature
             .type_con(eq)
             .and_then(|decl| decl.ctors.first().copied())
     else {
-        panic!("Eq has refl");
+        panic!("Equal has refl");
     };
     let nat = fx.nat_ty();
     // `stuck`: its branches stand under [n] and [n, m], its motive under
@@ -999,8 +999,8 @@ enum Hyps {
 /// `function (k: Nat, * u: U(f(k), zero)) -> Nat { match u { d1(a) => zero,
 /// d2(c) => zero } }`, or with the `d1` branch alone. The first equation of
 /// each is open, so each branch has it and the one after it as hypotheses:
-/// `Eq(Nat, f(k), f(a))` and `Eq(Nat, zero, zero)` for `d1`,
-/// `Eq(Nat, f(k), succ(c))` and `Eq(Nat, zero, 1)` for `d2` (`lang.md` 2.6).
+/// `Equal(Nat, f(k), f(a))` and `Equal(Nat, zero, zero)` for `d1`,
+/// `Equal(Nat, f(k), succ(c))` and `Equal(Nat, zero, 1)` for `d2` (`lang.md` 2.6).
 /// `hyps` says what the `d2` branch has instead; the `d1` branch always has
 /// its own.
 fn on_stuck(both: bool, hyps: Hyps) -> (Fx, GlobalId, CtorId) {
@@ -1052,7 +1052,7 @@ fn on_stuck(both: bool, hyps: Hyps) -> (Fx, GlobalId, CtorId) {
             Hyps::FirstOnly => vec![fx.erased("h", open)],
             Hyps::Nothing => Vec::new(),
             Hyps::OutOfOrder => {
-                // `Eq(Nat, zero, 1)` under [k, u, c], and the open one under
+                // `Equal(Nat, zero, 1)` under [k, u, c], and the open one under
                 // [k, u, c, h], where `k` is one further out.
                 let k_later = fx.var(3);
                 let f_k_later = fx.call(stuck.f, &[k_later]);
@@ -1095,7 +1095,7 @@ fn the_open_equation_and_the_ones_after_it_are_the_hypotheses_of_the_branch() {
     refused(&fx, global, Why::Mismatch);
 }
 
-/// `function (k: Nat, * u: U(f(k), zero)) -> Eq(U(f(k), zero), u, u) {
+/// `function (k: Nat, * u: U(f(k), zero)) -> Equal(U(f(k), zero), u, u) {
 /// match u as s return Eq(U(f(k), zero), s, s) { d1(a) => refl(.., u),
 /// d2(c) => refl(.., u) } }`. The first equation of each constructor is open,
 /// so the scrutinee is not refined in its branch, and each body has the
@@ -1105,7 +1105,7 @@ fn a_branch_whose_equation_stayed_open_has_the_motive_at_the_scrutinee() {
     let mut fx = Fx::new();
     let stuck = stuck(&mut fx);
     let Some(refl) = refl_of(&fx) else {
-        panic!("Eq has refl");
+        panic!("Equal has refl");
     };
     let nat = fx.nat_ty();
     let k = fx.erased("k", nat);
@@ -1159,7 +1159,7 @@ fn a_branch_whose_equation_stayed_open_has_the_motive_at_the_scrutinee() {
 
 // ---- the hypothesis of a branch ------------------------------------------------
 
-/// `refl`, the one constructor of `Eq`.
+/// `refl`, the one constructor of `Equal`.
 fn refl_of(fx: &Fx) -> Option<CtorId> {
     let eq = fx.b.signature.builtins().type_con(Known::PreludeEq)?;
     fx.b.signature
@@ -1167,9 +1167,9 @@ fn refl_of(fx: &Fx) -> Option<CtorId> {
         .and_then(|decl| decl.ctors.first().copied())
 }
 
-/// `function (x: Nat) -> Eq(Nat, f(x), f(x)) { match f(x) as s return
+/// `function (x: Nat) -> Equal(Nat, f(x), f(x)) { match f(x) as s return
 /// Eq(Nat, f(x), s) { zero => h, succ(p) => h } }`, where `h` is the
-/// hypothesis of each branch, `Eq(Nat, f(x), zero)` and `Eq(Nat, f(x),
+/// hypothesis of each branch, `Equal(Nat, f(x), zero)` and `Equal(Nat, f(x),
 /// succ(p))`: the scrutinee is no name, so nothing is refined, and what the
 /// branch knows of it is its hypothesis (`lang.md` 2.6).
 #[test]
@@ -1210,14 +1210,14 @@ fn a_branch_reads_its_hypothesis() {
     accepted(&fx, global);
 }
 
-/// `match 3 as s return Eq(Nat, 3, s) { zero => h, succ(p) => h }`: taken on
+/// `match 3 as s return Equal(Nat, 3, s) { zero => h, succ(p) => h }`: taken on
 /// its constructor, the `match` gives each hypothesis `refl`, since the value
 /// it took apart is the constructor.
 #[test]
 fn a_match_that_computes_gives_its_hypothesis_refl() {
     let mut fx = Fx::new();
     let Some(refl) = refl_of(&fx) else {
-        panic!("Eq has refl");
+        panic!("Equal has refl");
     };
     let nat = fx.nat_ty();
     let three = fx.lit(3);
@@ -1256,21 +1256,21 @@ fn a_match_that_computes_gives_its_hypothesis_refl() {
 
 // ---- a scrutinee that is a bound tuple ------------------------------------------
 
-/// `function (a: Nat, b: Nat) -> Eq(Nat, a, a) { t: tuple(a: Nat, b: Nat) =
+/// `function (a: Nat, b: Nat) -> Equal(Nat, a, a) { t: tuple(a: Nat, b: Nat) =
 /// (a, b); match t { (x, y) => refl(Nat, x) } }`. The binding `t` is its
 /// value (`lang.md` 2.7), so `x` is `a` and `y` is `b`. With `wrong` the
-/// result is `Eq(Nat, b, b)`, which `x` does not give.
+/// result is `Equal(Nat, b, b)`, which `x` does not give.
 fn bound_pair(wrong: bool) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
     let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
-        panic!("the fixture has Eq");
+        panic!("the fixture has Equal");
     };
     let Some(refl) =
         fx.b.signature
             .type_con(eq)
             .and_then(|decl| decl.ctors.first().copied())
     else {
-        panic!("Eq has refl");
+        panic!("Equal has refl");
     };
     let nat = fx.nat_ty();
     let a = fx.many("a", nat);
@@ -1386,7 +1386,7 @@ fn the_work_of_a_run_of_statements_grows_with_their_number() {
 }
 
 /// `function (n: Nat, k: Nat) -> Nat { match n { zero => k, succ(p) => p } }`
-/// with the type of each hypothesis `Eq(T, n, .C(fields))` written as
+/// with the type of each hypothesis `Equal(T, n, .C(fields))` written as
 /// `written`, a closed term.
 fn hypothesis_written_as(written: impl Fn(&mut Fx) -> TermId) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
@@ -1414,7 +1414,7 @@ fn hypothesis_written_as(written: impl Fn(&mut Fx) -> TermId) -> (Fx, GlobalId) 
 #[test]
 fn the_type_of_a_hypothesis_is_read_by_its_value() {
     // `(function (x: Nat) -> Type { Nat })(Type)` is no well typed term,
-    // and its value is `Nat`: the `Eq` the branch owes (`lang.md` 2.6).
+    // and its value is `Nat`: the `Equal` the branch owes (`lang.md` 2.6).
     let (fx, global) = hypothesis_written_as(|fx| {
         let nat = fx.nat_ty();
         let x = fx.many("x", nat);

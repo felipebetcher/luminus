@@ -12,7 +12,7 @@
 // tested once for a closed number, so the reading grows with `n` and stays
 // far from the limit of LUS9002 (lang.md section 8).
 
-(Nat, Eq) = std.prelude;
+(Nat, Equal) = std.prelude;
 
 sum = function (n: Nat, x: Nat) -> Nat {
     match n {

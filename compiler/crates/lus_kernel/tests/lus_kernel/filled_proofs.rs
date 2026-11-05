@@ -139,7 +139,7 @@ fn the_proofs_the_checker_wrote_are_accepted_and_others_are_refused() {
         builtins.type_con(Known::PreludeEq),
         builtins.ctor(Known::PreludeBoolCtorNo),
     ) else {
-        panic!("the prelude declares `Eq` and `Bool`");
+        panic!("the prelude declares `Equal` and `Bool`");
     };
     let refl = program
         .signature

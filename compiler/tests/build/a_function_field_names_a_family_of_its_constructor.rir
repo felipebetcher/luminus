@@ -1,5 +1,5 @@
 variant Maybe { Yes; No; }
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol puts(const ptr) -> int
 string s0 = "the test ran through its field"
 string s1 = "the test said no"
@@ -27,7 +27,7 @@ b3():
 function main_dbelow__ten(v0: i64) -> (Maybe) total {
 b0(v0: i64):
     v1 = const 10
-    v2 = compare ult i64 v0, v1 : Dec
+    v2 = compare ult i64 v0, v1 : Decision
     switch v2 { Yes => b1, No => b2 }
 b1():
     v3 = make Maybe.Yes()

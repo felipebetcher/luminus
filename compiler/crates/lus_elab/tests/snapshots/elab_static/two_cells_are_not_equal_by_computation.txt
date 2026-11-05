@@ -1,7 +1,7 @@
 error[LUS2001]: type mismatch: expected `left == right`, found `left == left`
  --> main.lus:6:29
   |
-6 | pub same: Eq(left, right) = .Refl;
+6 | pub same: Equal(left, right) = .Refl;
   |                             ^^^^^
   = expected: left == right
   = found: left == left

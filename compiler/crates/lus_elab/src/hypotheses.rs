@@ -94,7 +94,7 @@ pub enum Anonymous {
     /// A hypothesis of a `match` branch (`lang.md` 2.6), at the place its
     /// pattern is written.
     Branch(Loc),
-    /// The `Eq(e, .C(fields))` of a branch whose body has the scrutinee as
+    /// The `Equal(e, .C(fields))` of a branch whose body has the scrutinee as
     /// the constructor, at the place its pattern is written. It says a value
     /// is itself, and no hole reads it (`lang.md` 3.1, "Hypotheses").
     Refined(Loc),

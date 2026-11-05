@@ -870,7 +870,7 @@ fn nat_loop(fx: &mut Fx, broken: bool) -> lus_core::ids::TermId {
     fx.b.app(fix, &[zero])
 }
 
-/// `Eq(Nat, zero, loop)`, a type that holds the loop.
+/// `Equal(Nat, zero, loop)`, a type that holds the loop.
 fn equal_to_loop(fx: &mut Fx, broken: bool) -> lus_core::ids::TermId {
     let nat = fx.nat_ty();
     let zero = fx.ctor(fx.zero);
@@ -903,7 +903,7 @@ fn a_structural_loop_in_a_default_passes() {
     in_a_default(false).accepted();
 }
 
-/// `extern g: function (free x: Nat, ghost p: Eq(Nat, zero, loop)) -> Nat;`, or a
+/// `extern g: function (free x: Nat, ghost p: Equal(Nat, zero, loop)) -> Nat;`, or a
 /// forward declaration of the same type whose definition comes after it.
 fn in_a_declared_type(broken: bool, forward: bool) -> Case {
     let mut fx = Fx::new();
@@ -947,7 +947,7 @@ fn a_structural_loop_in_the_type_of_a_forward_declaration_passes() {
     in_a_declared_type(false, true).accepted();
 }
 
-/// `pub f: function (free x: Nat, ghost p: Eq(Nat, zero, loop)) -> Nat = function
+/// `pub f: function (free x: Nat, ghost p: Equal(Nat, zero, loop)) -> Nat = function
 /// (free x: Nat, ghost p: Eq(Nat, zero, loop)) -> Nat { x };`: the loop is in the
 /// written type of a definition that has a body.
 fn in_the_written_type(broken: bool) -> Case {
@@ -974,7 +974,7 @@ fn a_structural_loop_in_the_written_type_of_a_definition_passes() {
     in_the_written_type(false).accepted();
 }
 
-/// `T = type T { mk(ghost f: Eq(Nat, zero, loop)); };`
+/// `T = type T { mk(ghost f: Equal(Nat, zero, loop)); };`
 fn in_a_field(broken: bool) -> Case {
     let mut fx = Fx::new();
     let t = fx.b.declare_type("T", &[], &[]);

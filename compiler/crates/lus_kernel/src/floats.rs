@@ -296,8 +296,8 @@ fn order_key(precision: Precision, b: u128) -> u128 {
 
 /// Whether the claim of a test or a comparison holds of the bits, as
 /// `floats.lus` states it: a test is an equation of `class_of` or of
-/// `sign_bit`, and `Before`, `NotAfter` and `Same` are `Ordered`, neither a
-/// NaN, and `Lt`, `Le` or `Eq` of the two keys.
+/// `sign_bit`, and `Before`, `BeforeOrSame` and `Same` are `Ordered`, neither a
+/// NaN, and `Lt`, `Le` or `Equal` of the two keys.
 fn claim(op: FloatOp, precision: Precision, operands: &[u128]) -> Option<bool> {
     let ordered = |a: u128, b: u128| {
         class_of(precision, a) != ClassOf::Nan && class_of(precision, b) != ClassOf::Nan
@@ -784,7 +784,7 @@ mod arithmetic {
 /// The operation `op`, the extern `id`, on `args`: on float literals, and
 /// on an integer literal for `from_integer`, the float or the integer it
 /// gives with `.Refl`. A float it gives is `from_bits(p, n).x` of its bits.
-/// A test or a comparison is `.Yes` or `.No` of its `Dec`: a test that holds
+/// A test or a comparison is `.Yes` or `.No` of its `Decision`: a test that holds
 /// with `.Refl`, built only when the two sides of its equation convert, and
 /// any other answer with the decided hole of `Builtins.equations` for it,
 /// applied to the keys and the operands, which typing accepts on literals

@@ -67,7 +67,7 @@
 //! and `slice` are that address alone. The one of `index` is in bounds, and
 //! the one of `slice` may be one past the end.
 //!
-//! **Variants.** A decision (`Dec`), an `Option` and a `Result` are the
+//! **Variants.** A decision (`Decision`), an `Option` and a `Result` are the
 //! variants that the table of leaves makes for the result type at this call,
 //! so a value of the result is the same variant everywhere in the program.
 //! The overflow of `add_checked` and `mul_checked`, and the test of an
@@ -89,7 +89,7 @@
 //! operation of `rmw` is a key too, and chooses the add or the subtract.
 //! The cell, the part of the `Seen`, the turn and the mask are tokens, and
 //! the views and the facts are erased, so `load` gives one word and
-//! `compare_exchange` the word that was there and the tag of its `Dec`.
+//! `compare_exchange` the word that was there and the tag of its `Decision`.
 //! `seq_load`, `seq_store`, `seq_compare_exchange` and `seq_rmw` are the
 //! same instructions over a sequential cell: they take no order, and each
 //! is at `seq_cst` in the one order of the accesses of sequential cells,
@@ -2624,7 +2624,7 @@ impl<'r> Ask<'_, '_, 'r> {
         })
     }
 
-    /// The decision variant of the call's result: a `Dec` is one leaf.
+    /// The decision variant of the call's result: a `Decision` is one leaf.
     fn decision(&mut self) -> Result<VariantId, LowerError> {
         let result = *self.call.result;
         match self.leaves_of(&result)?.as_slice() {
@@ -2633,7 +2633,7 @@ impl<'r> Ask<'_, '_, 'r> {
         }
     }
 
-    /// The result of `compare_exchange`: the word found, then its `Dec`,
+    /// The result of `compare_exchange`: the word found, then its `Decision`,
     /// which is one tag.
     fn found_and_decision(&mut self) -> Result<VariantId, LowerError> {
         let result = *self.call.result;

@@ -175,7 +175,7 @@ fn a_type_of_class_many_is_read_field_by_field() {
     let mut b = Builder::new();
     let (seen, seen_ty) = declared(&mut b, "In", SortClass::Zero);
     b.signature.set_objective(seen, false);
-    let dec = b.declare_type_of("Dec", &[], &[], Some(Class::Many));
+    let dec = b.declare_type_of("Decision", &[], &[], Some(Class::Many));
     let proof = b.erased("proof", seen_ty);
     b.declare_ctor(dec, "Yes", &[proof], &[]);
     b.declare_ctor(dec, "No", &[], &[]);

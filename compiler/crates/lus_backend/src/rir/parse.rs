@@ -4058,7 +4058,7 @@ mod tests {
 
     #[test]
     fn a_line_may_end_with_a_carriage_return() {
-        let program = parse_program("variant Dec { yes; no; }\r\n").expect("the line reads");
+        let program = parse_program("variant Decision { yes; no; }\r\n").expect("the line reads");
         assert_eq!(program.variants.len(), 1);
     }
 
@@ -4144,7 +4144,7 @@ mod tests {
 
     #[test]
     fn an_unknown_constructor_is_reported() {
-        let text = "variant Dec { yes; no; }\nfunction f() -> () {\nb0():\n    v0 = make Dec.maybe()\n    return\n}\n";
+        let text = "variant Decision { yes; no; }\nfunction f() -> () {\nb0():\n    v0 = make Decision.maybe()\n    return\n}\n";
         let (line, column, message) = one_error(text);
         assert_eq!((line, column), (4, 19));
         assert!(message.contains("maybe"), "{message}");
@@ -4166,7 +4166,7 @@ mod tests {
 
     #[test]
     fn a_broken_head_skips_the_whole_function() {
-        let text = "function f( -> () {\nb0():\n    v0 = frob\n}\nvariant Dec { yes; no; }\n";
+        let text = "function f( -> () {\nb0():\n    v0 = frob\n}\nvariant Decision { yes; no; }\n";
         let found = errors_of(text);
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found.first().is_some_and(|error| error.line == 1));
@@ -4220,7 +4220,7 @@ mod tests {
         let (_, _, message) = one_error("data d0: code = { code f }\n");
         assert!(message.contains("no function is named `f`"), "{message}");
         let (_, _, message) =
-            one_error("variant Dec { yes; no; }\ndata d0: Dec = { Dec.maybe() }\n");
+            one_error("variant Decision { yes; no; }\ndata d0: Decision = { Decision.maybe() }\n");
         assert!(message.contains("no constructor `maybe`"), "{message}");
         let (_, _, message) =
             one_error("function f() -> (ptr) {\nb0():\n    v0 = data d0\n    return v0\n}\n");
@@ -4246,7 +4246,7 @@ mod tests {
 
     #[test]
     fn a_name_that_is_defined_twice_is_reported() {
-        let text = "variant Dec { yes; no; }\nvariant Dec { a; b; }\n";
+        let text = "variant Decision { yes; no; }\nvariant Decision { a; b; }\n";
         let (line, column, _) = one_error(text);
         assert_eq!((line, column), (2, 9));
     }
@@ -4506,7 +4506,7 @@ mod tests {
 
     #[test]
     fn a_switch_arm_may_be_written_by_its_number() {
-        let text = "variant Dec { yes; no; }\nfunction f(v0: i64) -> () {\nb0(v0: i64):\n    v1 = compare ult i64 v0, v0 : Dec\n    switch v1 { 0 => b1, 1 => b1 }\nb1():\n    return\n}\n";
+        let text = "variant Decision { yes; no; }\nfunction f(v0: i64) -> () {\nb0(v0: i64):\n    v1 = compare ult i64 v0, v0 : Decision\n    switch v1 { 0 => b1, 1 => b1 }\nb1():\n    return\n}\n";
         let program = parse_program(text).expect("the switch reads");
         let function = program
             .function(FuncId::new(0))

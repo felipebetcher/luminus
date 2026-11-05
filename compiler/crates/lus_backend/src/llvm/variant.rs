@@ -596,7 +596,7 @@ mod tests {
         program.variants = vec![
             // 0: a decision.
             VariantDef {
-                name: "Dec".to_string(),
+                name: "Decision".to_string(),
                 ctors: vec![ctor("yes", vec![]), ctor("no", vec![])],
                 untagged: false,
                 tagged: None,

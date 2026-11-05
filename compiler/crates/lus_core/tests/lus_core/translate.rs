@@ -49,13 +49,13 @@ struct Fixture {
     le_con: TypeConId,
     /// `Lt`, the definition whose body is `Le(succ(m), n)`.
     lt: GlobalId,
-    /// `Eq`, the definition whose body is the type former.
+    /// `Equal`, the definition whose body is the type former.
     eq: GlobalId,
     /// `Not`, the definition whose body is a function type.
     not: GlobalId,
     /// `size`, an axiom whose one argument is a type.
     size: GlobalId,
-    /// `List`, to write an `Eq` at a type that is not `Nat`.
+    /// `List`, to write an `Equal` at a type that is not `Nat`.
     list: TypeConId,
     /// The term `Nat`.
     nat_ty: TermId,
@@ -128,11 +128,11 @@ impl Fixture {
         let left = p.b.binder(Mark::Many, "left", first);
         let second = p.b.var(1);
         let right = p.b.binder(Mark::Many, "right", second);
-        let eq_con = p.b.declare_type("Eq", &[ty_param, left, right], &[]);
+        let eq_con = p.b.declare_type("Equal", &[ty_param, left, right], &[]);
         let sort = p.b.sort();
         let ty = p.b.pi(&[ty_param, left, right], sort);
         let body = p.b.type_con(eq_con);
-        let eq = p.b.define("Eq", ty, body);
+        let eq = p.b.define("Equal", ty, body);
 
         // Empty = type { }; Not = function (P: Type) -> Type { .. };
         let empty_con = p.b.declare_type("Empty", &[], &[]);
@@ -153,7 +153,7 @@ impl Fixture {
         let ty = p.b.pi(&[measured], nat_ty);
         let size = p.b.declare("size", ty);
 
-        // List(T), for an `Eq` at a type that is not `Nat`.
+        // List(T), for an `Equal` at a type that is not `Nat`.
         let sort = p.b.sort();
         let item = p.b.binder(Mark::Many, "T", sort);
         let list = p.b.declare_type("List", &[item], &[]);
@@ -268,13 +268,13 @@ impl Fixture {
         self.p.call(self.lt, &[a, b])
     }
 
-    /// `Eq(Nat, a, b)`.
+    /// `Equal(Nat, a, b)`.
     fn eq_nat(&mut self, a: TermId, b: TermId) -> TermId {
         let ty = self.nat_ty;
         self.p.call(self.eq, &[ty, a, b])
     }
 
-    /// `Eq(T, a, b)` at any type.
+    /// `Equal(T, a, b)` at any type.
     fn eq_at(&mut self, ty: TermId, a: TermId, b: TermId) -> TermId {
         self.p.call(self.eq, &[ty, a, b])
     }
@@ -330,7 +330,7 @@ impl Fixture {
         self.p.call(self.part_lt, &[p, q])
     }
 
-    /// `Eq(Part, p, q)`.
+    /// `Equal(Part, p, q)`.
     fn eq_part(&mut self, p: TermId, q: TermId) -> TermId {
         let ty = self.part_ty;
         self.p.call(self.eq, &[ty, p, q])
@@ -609,7 +609,7 @@ fn not_eq_at_nat_as_a_hypothesis_is_a_difference() {
     assert_eq!(out.facts, vec![None, None, None]);
 }
 
-/// `Not(Not(Eq(a, b)))`, what the `.No` branch of `!=` gives, is read as
+/// `Not(Not(Equal(a, b)))`, what the `.No` branch of `!=` gives, is read as
 /// the equation: a claim of the fragment is decidable (`lang.md` 3.1).
 #[test]
 fn a_double_negation_as_a_hypothesis_is_the_claim() {
@@ -1009,7 +1009,7 @@ fn an_eq_at_another_type_as_a_goal_is_out_of_the_fragment() {
     };
     assert_eq!(
         reason,
-        "an `Eq` at a type that is not `Nat`, `Int` or `Part`"
+        "an `Equal` at a type that is not `Nat`, `Int` or `Part`"
     );
 }
 
@@ -1029,7 +1029,7 @@ fn a_not_of_an_eq_at_another_type_as_a_goal_says_so() {
     };
     assert_eq!(
         reason,
-        "`Not` of an `Eq` at a type that is not `Nat`, `Int` or `Part`"
+        "`Not` of an `Equal` at a type that is not `Nat`, `Int` or `Part`"
     );
 }
 
@@ -1523,7 +1523,7 @@ fn the_not_of_an_order_of_parts_turns_it_around_and_adds_nothing() {
 #[test]
 fn an_equation_between_parts_is_two_facts_and_its_not_is_a_difference() {
     let region = Region::new();
-    // `Eq(Part, part_sum(p, q), 1)` is `p + q - 1 >= 0` and its negation.
+    // `Equal(Part, part_sum(p, q), 1)` is `p + q - 1 >= 0` and its negation.
     let mut f = Fixture::new();
     let (p, q, one) = (f.var(1), f.var(0), f.part(1, 1));
     let sum = f.part_sum(p, q);
@@ -1577,7 +1577,7 @@ fn a_fact_over_parts_is_multiplied_by_the_least_common_multiple_and_no_more() {
 #[test]
 fn a_product_with_a_literal_is_a_multiple_and_half_of_it_is_the_same_term() {
     let region = Region::new();
-    // `Eq(Part, part_of(1/2, p), part_half(p))`: both sides are `p/2`, so the
+    // `Equal(Part, part_of(1/2, p), part_half(p))`: both sides are `p/2`, so the
     // goal negated is the difference `0`, over the one unknown `p`.
     let mut f = Fixture::new();
     let (half, p, again) = (f.part(1, 2), f.var(0), f.var(0));
@@ -1776,7 +1776,7 @@ fn terms_read_after_the_hypotheses_share_their_unknowns() {
     let (x, y, z) = (f.var(0), f.var(1), f.var(2));
     let (a, b, c) = (f.nat_of(x), f.nat_of(y), f.nat_of(z));
     let hypothesis = f.eq_nat(a, b);
-    // `nat(x)`, `succ(nat(y))` and `nat(z)`, each named by `Eq(Nat, t, t)`.
+    // `nat(x)`, `succ(nat(y))` and `nat(z)`, each named by `Equal(Nat, t, t)`.
     let succ = f.p.successor(b);
     let terms = [f.eq_nat(a, a), f.eq_nat(succ, succ), f.eq_nat(c, c)];
     let (mut cx, mut levels) = f.take_cx(&region);

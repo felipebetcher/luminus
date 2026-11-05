@@ -130,12 +130,12 @@ fn a_cell_that_each_branch_fills_inside_a_block_is_full_after_it() {
 #[test]
 fn a_match_whose_branches_never_return_owes_no_token() {
     accepted(&format!(
-        "{EXIT}main = function (done: List(Event), host: Host(done), c: Dec(Unit)) -> (host: Host(append(_, done))) {{\n    \
+        "{EXIT}main = function (done: List(Event), host: Host(done), c: Decision(Unit)) -> (host: Host(append(_, done))) {{\n    \
          puts(text = \"b\");\n    \
          match c {{ .Yes {{ match halt() {{ }} }} .No {{ match halt() {{ }} }} }}\n}};\n"
     ));
     accepted(&format!(
-        "{EXIT}main = function (done: List(Event), host: Host(done), c: Dec(Unit)) -> (host: Host(append(_, done))) {{\n    \
+        "{EXIT}main = function (done: List(Event), host: Host(done), c: Decision(Unit)) -> (host: Host(append(_, done))) {{\n    \
          match c {{ .Yes {{ match halt() {{ }} }} .No {{ puts(text = \"n\"); }} }};\n    \
          puts(text = \"b\");\n}};\n"
     ));

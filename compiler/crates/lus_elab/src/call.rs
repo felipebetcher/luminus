@@ -234,7 +234,7 @@ fn call<'r>(
         }
         None => (fun, fun_ty),
     };
-    // A proof of `Eq` at a function type is a function: it is applied at
+    // A proof of `Equal` at a function type is a function: it is applied at
     // every point (`lang.md` 1.5).
     let fun_ty = match ctx.unfold_equality(&fun_ty)? {
         Some(computed) => computed,

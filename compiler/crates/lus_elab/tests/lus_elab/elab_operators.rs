@@ -87,17 +87,17 @@ const MID: &str = "\
     function (lower: u64, upper: u64, ok: Le(nat(W64, lower), nat(W64, upper))) { \
     { _: (diff: Integer(Unsigned, W64), same: Is(Unsigned, W64, Sub, diff, upper, lower)) = \
     sub_exact(Unsigned, W64, upper, lower, _, Unit); match _ as _'1 return u64 { (diff, same) with \
-    (_'1: ghost Eq((diff'1: Integer(Unsigned, W64), same'1: Is(Unsigned, W64, Sub, diff'1, upper, lower)), \
+    (_'1: ghost Equal((diff'1: Integer(Unsigned, W64), same'1: Is(Unsigned, W64, Sub, diff'1, upper, lower)), \
     _, (diff, same))) => \
     { _'2: (quotient: Integer(Unsigned, W64), same'1: Is(Unsigned, W64, Div, quotient, diff, 2)) = \
     div_exact(Unsigned, W64, diff, 2, _, Unit); \
     match _'2 as _'3 return u64 { (quotient, same'1) with \
-    (_'3: ghost Eq((quotient'1: Integer(Unsigned, W64), same'2: Is(Unsigned, W64, Div, quotient'1, diff, 2)), \
+    (_'3: ghost Equal((quotient'1: Integer(Unsigned, W64), same'2: Is(Unsigned, W64, Div, quotient'1, diff, 2)), \
     _'2, (quotient, same'1))) => \
     { _'4: (sum: Integer(Unsigned, W64), same'2: Is(Unsigned, W64, Add, sum, lower, quotient)) = \
     add_exact(Unsigned, W64, lower, quotient, _, Unit); \
     match _'4 as _'5 return u64 { (mid, same'2) with \
-    (_'5: ghost Eq((sum: Integer(Unsigned, W64), same'3: Is(Unsigned, W64, Add, sum, lower, quotient)), \
+    (_'5: ghost Equal((sum: Integer(Unsigned, W64), same'3: Is(Unsigned, W64, Add, sum, lower, quotient)), \
     _'4, (mid, same'2))) => \
     mid, }; }, }; }, }; }; }";
 
@@ -126,7 +126,7 @@ pub mid = function (lower: u64, upper: u64, ok: nat(lower) <= nat(upper)) -> u64
 #[test]
 fn an_operator_of_one_value_is_a_binding_and_one_of_a_tuple_is_a_match() {
     let out = run("\
-pub compare = function (a: u64, b: u64) -> Dec(nat(a) < nat(b)) {
+pub compare = function (a: u64, b: u64) -> Decision(nat(a) < nat(b)) {
     answer = a < b;
     answer
 };
@@ -156,7 +156,7 @@ pub grow = function (a: u64, b: u64) -> u64 {
     );
     assert!(
         body.contains(concat!(
-            "(sum, same) with (_'1: ghost Eq((sum'1: Integer(Unsigned, W64), ",
+            "(sum, same) with (_'1: ghost Equal((sum'1: Integer(Unsigned, W64), ",
             "same'1: Is(Unsigned, W64, Add, sum'1, a, b)), _, (sum, same))) =>"
         )),
         "{body}"
@@ -170,7 +170,7 @@ fn an_operator_gives_its_keys_as_the_value_forms_its_operand_type_computes_to() 
     // not the call.
     let out = run("\
 pub wide = function () -> Width { .W64 };
-pub same = function (a: Integer(.Unsigned, wide()), b: Integer(.Unsigned, wide())) -> Dec(a == b) {
+pub same = function (a: Integer(.Unsigned, wide()), b: Integer(.Unsigned, wide())) -> Decision(a == b) {
     a == b
 };
 ");
@@ -197,7 +197,7 @@ pub grow = function (a: u64, b: u64) -> u64 {
     let body = body(&out, "grow");
     assert!(
         body.contains(concat!(
-            "(total, same) with (_'1: ghost Eq((sum: Integer(Unsigned, W64), ",
+            "(total, same) with (_'1: ghost Equal((sum: Integer(Unsigned, W64), ",
             "same'1: Is(Unsigned, W64, Add, sum, a, b)), _, (total, same))) => total"
         )),
         "{body}"
@@ -232,7 +232,7 @@ pub use_it = function (a: u64, b: u64) -> u64 {
     let body = body(&out, "use_it");
     assert!(
         body.contains(concat!(
-            "(sum, same) with (_'1: ghost Eq((sum'1: Integer(Unsigned, W64), ",
+            "(sum, same) with (_'1: ghost Equal((sum'1: Integer(Unsigned, W64), ",
             "same'1: Is(Unsigned, W64, Add, sum'1, a, b)), _, (sum, same))) =>"
         )),
         "{body}"
@@ -242,10 +242,10 @@ pub use_it = function (a: u64, b: u64) -> u64 {
 
 #[test]
 fn a_comparison_keeps_the_binding_the_source_wrote() {
-    // `<` gives a `Dec`, which a binding may take apart, so its value is the
+    // `<` gives a `Decision`, which a binding may take apart, so its value is the
     // nameless local and the statement of the source stands.
     let out = run("\
-pub compare = function (a: u64, b: u64) -> Dec(nat(a) < nat(b)) {
+pub compare = function (a: u64, b: u64) -> Decision(nat(a) < nat(b)) {
     answer = a < b;
     answer
 };
@@ -253,7 +253,7 @@ pub compare = function (a: u64, b: u64) -> Dec(nat(a) < nat(b)) {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "compare");
     assert!(
-        body.contains("answer: Dec(Less(Unsigned, W64, a, b)) ="),
+        body.contains("answer: Decision(Less(Unsigned, W64, a, b)) ="),
         "{body}"
     );
 }
@@ -592,7 +592,7 @@ pub bad = function (a: u64, b: u64) -> u64 {
     assert_eq!(out.codes(), vec!["LUS2001"]);
     let found = out.field("found");
     assert!(
-        found.first().is_some_and(|text| text.starts_with("Dec(")),
+        found.first().is_some_and(|text| text.starts_with("Decision(")),
         "{found:?}"
     );
 }

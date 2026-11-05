@@ -1,5 +1,5 @@
 // A `match` on a parameter: the branch refines `n` to `.Succ(k)`, so its
-// `Eq(n, .Succ(k))` is `Eq(.Succ(k), .Succ(k))` in the body and no hole
+// `Equal(n, .Succ(k))` is `Equal(.Succ(k), .Succ(k))` in the body and no hole
 // reads it (lang.md 3.1, "Hypotheses"). The hole is decided from `below`,
 // which the refinement reads as `Lt(.Succ(k), 5)`.
 

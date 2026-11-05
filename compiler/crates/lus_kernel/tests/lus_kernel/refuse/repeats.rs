@@ -52,14 +52,14 @@ impl Repeats {
             builtins.ctor(Known::PreludeContentCtorInit),
             builtins.type_con(Known::PreludeEq),
         ) else {
-            panic!("the fixture has replicate, Content and Eq");
+            panic!("the fixture has replicate, Content and Equal");
         };
         let refl = match m.fx.b.signature.type_con(eq) {
             Some(decl) => match decl.ctors.as_slice() {
                 [refl] => *refl,
-                _ => panic!("Eq has one constructor"),
+                _ => panic!("Equal has one constructor"),
             },
-            None => panic!("the fixture has Eq"),
+            None => panic!("the fixture has Equal"),
         };
 
         // length: function (T: Type, items: List(T)) -> Nat
@@ -194,7 +194,7 @@ impl Repeats {
         self.m.uninit_of(word)
     }
 
-    /// `claim: Eq(ty, call, value) = .Refl`, the `.Refl` of `call`.
+    /// `claim: Equal(ty, call, value) = .Refl`, the `.Refl` of `call`.
     fn claim(mut self, ty: TermId, call: TermId, value: TermId) -> Case {
         let claimed = self.m.fx.eq_of(ty, call, value);
         let refl = self.m.fx.ctor_app(self.refl, &[ty, call]);
@@ -204,7 +204,7 @@ impl Repeats {
     }
 }
 
-/// `claim: Eq(Nat, length([.Init(7); count]), claimed) = .Refl`.
+/// `claim: Equal(Nat, length([.Init(7); count]), claimed) = .Refl`.
 fn length_case(count: u64, claimed: u64) -> Case {
     let mut r = Repeats::new();
     let word = r.m.word();
@@ -226,7 +226,7 @@ fn a_long_repeat_is_not_one_cell_longer_than_its_count() {
     length_case(LONG, LONG + 1).refused_in(lus_kernel::Why::Mismatch);
 }
 
-/// `claim: Eq(Content(u64), content_at([.Init(7); count], index), value) =
+/// `claim: Equal(Content(u64), content_at([.Init(7); count], index), value) =
 /// .Refl`, with `value` the full cell or the empty one.
 fn content_case(count: u64, index: u64, full: bool) -> Case {
     let mut r = Repeats::new();
@@ -262,7 +262,7 @@ fn a_cell_of_a_long_repeat_below_its_count_is_not_empty() {
 
 // ---- writes over a repeat --------------------------------------------------------
 
-/// `claim: Eq(Content(u64), content_at(<writes over [.Init(7); count]>,
+/// `claim: Equal(Content(u64), content_at(<writes over [.Init(7); count]>,
 /// index), value) = .Refl`, with `value` `.Init(claimed)`, or the empty cell
 /// for `None`.
 fn written_case(count: u64, writes: &[(u64, u64)], index: u64, claimed: Option<u64>) -> Case {
@@ -325,7 +325,7 @@ fn a_cell_that_was_written_is_not_the_old_copy() {
     written_case(LONG, &[(4, 3), (5, 9)], 4, Some(7)).refused_in(lus_kernel::Why::Mismatch);
 }
 
-/// `claim: Eq(Nat, length(<writes over [.Init(7); count]>), claimed) =
+/// `claim: Equal(Nat, length(<writes over [.Init(7); count]>), claimed) =
 /// .Refl`.
 fn written_length_case(count: u64, writes: &[(u64, u64)], claimed: u64) -> Case {
     let mut r = Repeats::new();
@@ -346,7 +346,7 @@ fn the_length_of_writes_over_a_long_repeat_is_its_count() {
     written_length_case(LONG, &writes, LONG + 1).refused_in(lus_kernel::Why::Mismatch);
 }
 
-/// `claim: Eq(List(Content(u64)), <one>, <other>) = .Refl`, each side
+/// `claim: Equal(List(Content(u64)), <one>, <other>) = .Refl`, each side
 /// writes over `[.Init(7); count]`.
 fn same_cells_case(count: u64, one: &[(u64, u64)], other: &[(u64, u64)]) -> Case {
     let mut r = Repeats::new();
@@ -389,7 +389,7 @@ fn writes_over_every_cell_are_equal_whatever_the_copies_under_them() {
     r.claim(ty, left, right).accepted();
 }
 
-/// `claim: Eq(List(Content(u64)), contents(u64, [7; count]),
+/// `claim: Equal(List(Content(u64)), contents(u64, [7; count]),
 /// [.Init(copy); count]) = .Refl`.
 fn contents_case(count: u64, copy: u64) -> Case {
     let mut r = Repeats::new();

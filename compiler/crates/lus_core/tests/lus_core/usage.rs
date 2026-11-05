@@ -1416,7 +1416,7 @@ fn the_type_of_a_hypothesis_is_read_under_the_binders_before_it() {
     let left = s.b.written(Written::None, "left", under_t);
     let under_left = s.b.var(1);
     let right = s.b.written(Written::None, "right", under_left);
-    let eq = s.b.declare_type("Eq", &[param, left], &[right]);
+    let eq = s.b.declare_type("Equal", &[param, left], &[right]);
     let same = s.b.var(0);
     s.b.declare_ctor(eq, "Refl", &[], &[same]);
     s.b.signature

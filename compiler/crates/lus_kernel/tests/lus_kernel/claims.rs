@@ -1,6 +1,6 @@
 //! Claims and the observational equality (`lang.md` 1.3 rule 4, 1.5): two
 //! values of a claim, or of a type that is all there is of its values, are
-//! one; a function whose type ends in a claim never unfolds; `Eq` stands
+//! one; a function whose type ends in a claim never unfolds; `Equal` stands
 //! for what the type of its two sides computes; eta for tuples and
 //! records. Each rule has a program the kernel accepts by it, and one
 //! beside it that the rule does not reach.
@@ -62,17 +62,17 @@ fn on_a_proof(fx: &mut Fx, matched: TermId, of: TermId) -> TermId {
     crate::fixture::with_eq(&mut fx.b, term, of)
 }
 
-/// `refl` of the fixture's `Eq`.
+/// `refl` of the fixture's `Equal`.
 fn refl(fx: &Fx) -> CtorId {
     let eq = fx.b.signature.builtins().type_con(Known::PreludeEq);
     let decl = eq.and_then(|eq| fx.b.signature.type_con(eq));
     match decl.and_then(|decl| decl.ctors.first().copied()) {
         Some(refl) => refl,
-        None => panic!("the fixture has Eq and refl"),
+        None => panic!("the fixture has Equal and refl"),
     }
 }
 
-/// `Refl(ty, value)`, at `HERE`: a proof of `Eq(ty, value, value)`.
+/// `Refl(ty, value)`, at `HERE`: a proof of `Equal(ty, value, value)`.
 fn refl_of(fx: &mut Fx, ty: TermId, value: TermId) -> TermId {
     let refl = refl(fx);
     let made = fx.ctor_app(refl, &[ty, value]);
@@ -161,7 +161,7 @@ fn two_numbers_given_to_a_binder_of_data_are_two() {
 }
 
 /// `Box: function (n: Nat) -> <sort>`, declared, a former of `<sort>`, and
-/// `use` of a `Box(n)`: `g` proves `Eq(Nat, use(n, a), use(n, b))` by
+/// `use` of a `Box(n)`: `g` proves `Equal(Nat, use(n, a), use(n, b))` by
 /// `Refl`.
 fn former_of(sort: SortClass) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
@@ -250,7 +250,7 @@ fn a_function_whose_type_ends_in_a_claim_is_a_lemma() {
 }
 
 /// `g = function (<binders>) -> <result> { <body> }`, with `Empty` known to
-/// the checker, as the table of `Eq` reads it.
+/// the checker, as the table of `Equal` reads it.
 fn proves(
     build: impl Fn(&mut Fx) -> (Vec<lus_core::term::Binder>, TermId, TermId),
 ) -> (Fx, GlobalId) {
@@ -268,7 +268,7 @@ fn proves(
 
 #[test]
 fn two_constructors_that_differ_are_not_equal() {
-    // `function (e: Eq(Nat, 0, 1)) -> Empty { e }`.
+    // `function (e: Equal(Nat, 0, 1)) -> Empty { e }`.
     let (fx, g) = proves(|fx| {
         let nat = fx.nat_ty();
         let zero = fx.ctor(fx.zero);
@@ -287,7 +287,7 @@ fn two_constructors_that_differ_are_not_equal() {
 
 #[test]
 fn an_equality_of_one_constructor_is_the_tuple_of_its_fields() {
-    // `function (m: Nat, n: Nat, e: Eq(Nat, succ(m), succ(n))) -> Eq(Nat, m,
+    // `function (m: Nat, n: Nat, e: Equal(Nat, succ(m), succ(n))) -> Equal(Nat, m,
     // n) { e.0 }`.
     let (fx, g) = proves(|fx| {
         let nat = fx.nat_ty();
@@ -352,7 +352,7 @@ fn an_equality_of_two_functions_is_their_equality_at_every_point() {
 
 #[test]
 fn an_equality_of_two_numbers_written_out_is_no_function() {
-    // `function (e: Eq(Nat, 0, 0)) -> Empty { e }`: two equal constructors
+    // `function (e: Equal(Nat, 0, 0)) -> Empty { e }`: two equal constructors
     // with no field give the empty tuple, which is no `Empty`.
     let (fx, g) = proves(|fx| {
         let nat = fx.nat_ty();
@@ -371,7 +371,7 @@ fn an_equality_of_two_numbers_written_out_is_no_function() {
 
 #[test]
 fn two_values_of_a_type_of_one_constructor_with_no_field_are_one() {
-    // `function (a: Unit, b: Unit) -> Eq(Unit, a, b) { Refl(Unit, a) }`.
+    // `function (a: Unit, b: Unit) -> Equal(Unit, a, b) { Refl(Unit, a) }`.
     let (fx, g) = proves(|fx| {
         let unit = fx.b.signature.builtins().type_con(Known::PreludeUnit);
         let Some(unit) = unit else {
@@ -597,7 +597,7 @@ fn from_nat(fx: &mut Fx, result: TermId) -> TermId {
 
 #[test]
 fn an_equality_of_two_function_types_is_one_of_their_binders_and_results() {
-    // `function (e: Eq(Type, Nat -> Nat, Nat -> Unit)) -> (Eq(Type, Nat,
+    // `function (e: Equal(Type, Nat -> Nat, Nat -> Unit)) -> (Equal(Type, Nat,
     // Nat), function (y: Nat) -> Eq(Type, Nat, Unit)) { e }`.
     let (fx, g) = proves(|fx| {
         let Some(unit) = fx.b.signature.builtins().type_con(Known::PreludeUnit) else {
@@ -631,7 +631,7 @@ fn an_equality_of_two_function_types_is_one_of_their_binders_and_results() {
 
 #[test]
 fn two_tuple_types_of_two_lengths_are_not_equal() {
-    // `function (e: Eq(Type, (a: Nat), (a: Nat, b: Nat))) -> Empty { e }`.
+    // `function (e: Equal(Type, (a: Nat), (a: Nat, b: Nat))) -> Empty { e }`.
     let (fx, g) = proves(|fx| {
         let sort = fx.sort();
         let nat = fx.nat_ty();
@@ -653,7 +653,7 @@ fn two_tuple_types_of_two_lengths_are_not_equal() {
 
 #[test]
 fn an_equality_of_one_former_gives_the_equality_of_the_fields_of_each_constructor() {
-    // `function (e: Eq(Type, Le(0, 1), Le(2, 3))) -> Eq(Type, (k: Nat, rest:
+    // `function (e: Equal(Type, Le(0, 1), Le(2, 3))) -> Equal(Type, (k: Nat, rest:
     // Le(0, k)), (k: Nat, rest: Le(2, k))) { e.1 }`: the field of
     // `le_step`, at the parameters of each side.
     let (fx, g) = proves(|fx| {
@@ -687,7 +687,7 @@ fn an_equality_of_one_former_gives_the_equality_of_the_fields_of_each_constructo
 
 #[test]
 fn a_field_whose_type_names_an_earlier_field_is_compared_after_a_cast() {
-    // `function (n: Nat, m: Nat, p: Le(0, n), q: Le(0, m), h: Eq(Type,
+    // `function (n: Nat, m: Nat, p: Le(0, n), q: Le(0, m), h: Equal(Type,
     // Le(0, n), Le(0, m)), e: Eq((x: Nat, y: Le(0, x)), (n, p), (m, q))) ->
     // Eq(Le(0, m), cast(Le(0, n), Le(0, m), h, p), q) { e.1 }`.
     let (fx, g) = proves(|fx| {
@@ -754,7 +754,7 @@ fn a_field_whose_type_names_an_earlier_field_is_compared_after_a_cast() {
 
 #[test]
 fn a_field_of_a_cast_that_waits_waits_with_it() {
-    // `function (n: Nat, m: Nat, h: Eq(Type, (k: Nat, y: Le(n, k)), (k: Nat,
+    // `function (n: Nat, m: Nat, h: Equal(Type, (k: Nat, y: Le(n, k)), (k: Nat,
     // y: Le(m, k))), p: (k: Nat, y: Le(n, k))) -> Le(m, c.k) { c.y }`, with
     // `c` the cast of `p` along `h`. A variable is no tuple, so the cast
     // waits, and the field `k` the type of `c.y` reads waits on it.
@@ -807,7 +807,7 @@ fn a_field_of_a_cast_that_waits_waits_with_it() {
     says(fx, g, true, Why::Mismatch);
 }
 
-/// `function (n: Nat, m: Nat, e: Eq(Nat, n, <right>)) -> Eq(Type, Le(0, n),
+/// `function (n: Nat, m: Nat, e: Equal(Nat, n, <right>)) -> Equal(Type, Le(0, n),
 /// Le(0, m)) { ap(function (x: Nat) { Le(0, x) }, n, m, e) }`, with
 /// `<right>` `m`, or `n` where `e` proves the wrong equality.
 fn ap_over(right_is_m: bool) -> (Fx, GlobalId) {
@@ -955,7 +955,7 @@ fn small(fx: &mut Fx) -> TypeConId {
     id
 }
 
-/// `function (i: Nat, j: Nat, p: Small(i), q: Small(j), e: Eq(Nat, i,
+/// `function (i: Nat, j: Nat, p: Small(i), q: Small(j), e: Equal(Nat, i,
 /// <right>)) -> Eq((n: Nat, proof: Small(n)), (i, p), (j, q)) { (e,
 /// Unit.Unit) }`, the tuple written at `(n: Eq(Nat, i, <right>), proof:
 /// Unit)`: the equality of the second fields is at a claim, so it is `Unit`
@@ -1027,7 +1027,7 @@ fn the_equality_of_the_other_fields_is_still_owed() {
     says(fx, g, false, Why::Mismatch);
 }
 
-/// `function (e: Eq(Type, ghost function (x: Nat) -> <R>, function (x: Nat)
+/// `function (e: Equal(Type, ghost function (x: Nat) -> <R>, function (x: Nat)
 /// -> <R>)) -> Empty { e }`, with `T: Type` before `e` where `variable`
 /// holds: `<R>` is given under the binders and `x`, so `T` is at 1 there.
 fn of_two_kinds(variable: bool, result: impl Fn(&mut Fx) -> TermId) -> (Fx, GlobalId) {

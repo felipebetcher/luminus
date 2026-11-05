@@ -3,7 +3,7 @@
 //! it says about a goal it cannot decide.
 //!
 //! Every test runs against the real `std/`, so `Nat`, `add`, `sub`,
-//! `half`, `nat`, `Le`, `Lt`, `Eq`, `Lex`, `NoSize` and the lemmas `trans`,
+//! `half`, `nat`, `Le`, `Lt`, `Equal`, `Lex`, `NoSize` and the lemmas `trans`,
 //! `sym` and `cong` are the ones the library defines.
 
 use std::sync::OnceLock;
@@ -366,7 +366,7 @@ fn a_hole_of_lt_is_decided_although_lt_is_a_definition() {
 
 #[test]
 fn a_hole_of_an_equality_between_two_nat_terms_is_decided_by_arithmetic() {
-    // `Eq` over `Nat` is two inequalities and no congruence (`lang.md` 3.1).
+    // `Equal` over `Nat` is two inequalities and no congruence (`lang.md` 3.1).
     let out = with_goal("a + b == b + a");
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
@@ -396,7 +396,7 @@ fn a_hole_that_needs_a_truncated_sub_and_a_half_is_decided() {
 
 // ---- decided equality (lang.md 3.2) -----------------------------------------
 
-/// A lemma over lists, so that the goal is an `Eq` at a type that is not
+/// A lemma over lists, so that the goal is an `Equal` at a type that is not
 /// `Nat` and the closure has to decide it.
 const LISTS: &str = "\
 pub extern lemma: function (
@@ -500,7 +500,7 @@ fn a_goal_the_computed_reading_cannot_decide_is_read_again_folded() {
     // the folded reading decides it, with `big` in the proof.
     let out = run("\
 pub deep = function (other: List(Nat), big: other == replicate(16384, 0))
-    -> Eq(.Cons(1, other), .Cons(1, replicate(16384, 0)), T = List(Nat)) {
+    -> Equal(.Cons(1, other), .Cons(1, replicate(16384, 0)), T = List(Nat)) {
     _
 };
 ");
@@ -718,7 +718,7 @@ pub above = function (a: u64, b: u64, fits: a + b < pow2(64)) -> u64 {
 /// A runtime decision that brings a proof into scope, and a lemma that wants
 /// one (`lang.md` section 3).
 const A_DECISION: &str = "\
-pub extern decide_le: function (a: Nat, b: Nat) -> Dec(a <= b);
+pub extern decide_le: function (a: Nat, b: Nat) -> Decision(a <= b);
 pub extern lemma: function (a: Nat, b: Nat, proof: a <= b) -> u64;
 ";
 
@@ -1079,7 +1079,7 @@ pub flat: NoSize(Heavy) = _;
 
 #[test]
 fn no_size_that_fails_names_the_two_constructors_whose_results_unify() {
-    let out = run("pub flat: NoSize(Dec(Unit)) = _;\n");
+    let out = run("pub flat: NoSize(Decision(Unit)) = _;\n");
     assert_eq!(out.only().code.to_string(), "LUS3003");
     let reason = out.field("reason");
     assert!(reason.contains("Yes"), "{reason}");
@@ -1115,7 +1115,7 @@ pub use_it = function (m: Nat, n: Nat, one: m <= n, two: n <= m) -> u64 {{
     assert!(body_of(&out, "use_it").contains("cong("), "{}", out.dump);
     assert_eq!(
         out.decided,
-        vec!["function (m: Nat, n: Nat, one: Le(m, n), two: Le(n, m)) -> Eq(m, n)"]
+        vec!["function (m: Nat, n: Nat, one: Le(m, n), two: Le(n, m)) -> Equal(m, n)"]
     );
 }
 
@@ -1140,7 +1140,7 @@ pub use_it = function (T: Type, known: NoSize(T)) -> Nat {
 
 #[test]
 fn a_refutation_of_an_equality_of_two_u64_says_their_numbers_differ() {
-    // The `.No` branch of `==` gives `Not(Eq(a, b))` over `u64`, which a hole
+    // The `.No` branch of `==` gives `Not(Equal(a, b))` over `u64`, which a hole
     // reads as "`nat(a)` and `nat(b)` differ" (`lang.md` 3.1). `nat_inj` of
     // `machine.lus` is the assumption behind that reading.
     let out = run("\
@@ -1174,7 +1174,7 @@ pub to_zero = function (n: u64) -> u64 {
 #[test]
 fn an_argument_that_is_a_call_is_put_to_arithmetic() {
     // Two `Nat` arguments in the same position count as equal when 3.1
-    // decides their `Eq` (`lang.md` 3.2), and an argument that is itself a
+    // decides their `Equal` (`lang.md` 3.2), and an argument that is itself a
     // call is one of them: `nat(x)` and `nat(y)` are a call each, and the two
     // bounds in scope say they are one number.
     let out = run(&format!(
@@ -1358,7 +1358,7 @@ pub use_it = function (a: Nat, b: Nat, known: a < b) -> u64 {
 
 #[test]
 fn the_proof_that_two_numbers_differ_has_the_type_it_states() {
-    // `differ: Not(Eq(n, 0))` over `u64` is read as "nat(n) is not nat(0)",
+    // `differ: Not(Equal(n, 0))` over `u64` is read as "nat(n) is not nat(0)",
     // and the fact carries a proof of that through `nat_inj` (`lang.md` 3.1).
     // The parameter of that proof stands where the goal's binders do, and its
     // type is an equation at `Nat`.
@@ -1385,8 +1385,8 @@ pub use_it = function (n: u64, differ: n != 0) -> Nat {
     assert_eq!(
         found,
         vec![(
-            "function (_: ghost Eq(nat(n), 0)) { differ(nat_inj(_)); }".to_string(),
-            Some("function (_: ghost Eq(nat(n), 0)) -> Empty".to_string()),
+            "function (_: ghost Equal(nat(n), 0)) { differ(nat_inj(_)); }".to_string(),
+            Some("function (_: ghost Equal(nat(n), 0)) -> Empty".to_string()),
         )]
     );
 }
@@ -1576,7 +1576,7 @@ pub grow = function (n: Nat, v: Vect(n)) -> Nat {
 
 #[test]
 fn the_locals_of_a_closed_goal_stand_where_each_type_reads_only_earlier_ones() {
-    // The type of `zero` is `Eq(n, .Zero)` and a branch made `n` be
+    // The type of `zero` is `Equal(n, .Zero)` and a branch made `n` be
     // `.Succ(k)`, with `k` a field bound after `zero`. The dead branch reads
     // `zero`, so `k` has to come before `zero` in the closed goal.
     let out = run("\

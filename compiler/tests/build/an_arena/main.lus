@@ -40,7 +40,7 @@ Info = ghost type {
     Info(lo: Nat, k: Nat, cell: Nat),
 };
 
-info_eq = ghost function (a: Info, b: Info) -> Dec(a == b) {
+info_eq = ghost function (a: Info, b: Info) -> Decision(a == b) {
     .Info(la, ka, ca) = a;
     .Info(lb, kb, cb) = b;
     match eq_nat(a = la, b = lb) {
@@ -1484,7 +1484,7 @@ State = type (inst: Id) {
         top: u64,
         out: u64,
         size: u64,
-        at_block: Eq(base, inst.block),
+        at_block: Equal(base, inst.block),
         sized: size == inst.words,
         chunks: List(Chunk),
         spans: span(chunks) == top,
@@ -1531,7 +1531,7 @@ Owned = tracked type (inst: Id, T: Type, at: Ref(T), part: Part) {
     Owned(
         i: Nat,
         info: Info,
-        here: Eq(at, cell_of(inst.block, info, T = T)),
+        here: Equal(at, cell_of(inst.block, info, T = T)),
         sized: info.cell == size(T),
         inside: info.lo + info.k <= inst.words,
         fits: size(T) <= size(Array(u64, info.k)),
@@ -1680,8 +1680,8 @@ recount = function (
     t: Nat,
     same: s == t,
     piece: Ref(Array(Byte, s)),
-    at: Eq(piece, at_offset(whole, 0, count = s)),
-) -> Eq(
+    at: Equal(piece, at_offset(whole, 0, count = s)),
+) -> Equal(
     cast(value = piece, Family = function (c: Nat) -> Type { Ref(Array(Byte, c)) }, eq = same),
     at_offset(whole, 0, count = t),
 ) {
@@ -1751,11 +1751,11 @@ carve_top = function (
                 T = U,
             );
             info: Info = .Info(top, k, size(U));
-            on_block: Eq(range, at_offset(inst.block, top, count = k)) = trans(
+            on_block: Equal(range, at_offset(inst.block, top, count = k)) = trans(
                 sliced,
                 cong(function (b) { at_offset(b, top, count = k) }, at_block),
             );
-            here: Eq(at, cell_of(inst.block, info, T = U)) = cong(
+            here: Equal(at, cell_of(inst.block, info, T = U)) = cong(
                 function (r) { bytes.value_at(raw = r, T = U) },
                 recount(
                     bytes.bytes_of(at = at_offset(inst.block, top, count = k)),

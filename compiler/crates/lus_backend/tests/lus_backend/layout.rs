@@ -195,7 +195,7 @@ fn every_scalar_is_one_word_on_both_targets() {
 
 /// The program every test below reads: a struct, a struct that holds another,
 /// a struct with no field, four variants and a struct that holds a variant.
-const PROGRAM: &str = r#"variant Dec { yes; no; }
+const PROGRAM: &str = r#"variant Decision { yes; no; }
 variant OptionI64 { some(i64); none; }
 variant Shape { small(i64); big(i64, i64, i64); }
 variant Inner { x(i64, i64); y; }

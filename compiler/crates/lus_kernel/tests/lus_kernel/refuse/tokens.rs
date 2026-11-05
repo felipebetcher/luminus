@@ -1,7 +1,7 @@
 //! The program the tests of the four classes start from (`lang.md` 1.1): a
 //! declared type of each class, `Option`, the `ghost type` `List`, a record of
 //! bytes and a token, functions of each kind, and what a test needs beside
-//! them: `Eq`, a `Bool` that runs, and three tracked declarations. A test
+//! them: `Equal`, a `Bool` that runs, and three tracked declarations. A test
 //! adds its definitions, says the kind of each and which are actions, and
 //! asks the kernel about the whole program.
 //!
@@ -23,7 +23,7 @@ pub const HERE: Origin = Origin(7);
 pub struct Tk {
     /// The declarations of the four classes.
     pub t: Tokens,
-    /// `Eq = type (T: Type, left: T, right: T) { Refl: Self(left, left) }`.
+    /// `Equal = type (T: Type, left: T, right: T) { Refl: Self(left, left) }`.
     pub eq: TypeConId,
     /// `.Refl`.
     pub refl: CtorId,
@@ -58,7 +58,7 @@ impl Tk {
         let left = b.erased("left", ty_in_left);
         let ty_in_right = b.var(1);
         let right = b.erased("right", ty_in_right);
-        let eq = b.declare_type("Eq", &[ty, left], &[right]);
+        let eq = b.declare_type("Equal", &[ty, left], &[right]);
         let left_in_refl = b.var(0);
         let refl = b.declare_ctor(eq, "Refl", &[], &[left_in_refl]);
         b.signature
@@ -142,13 +142,13 @@ impl Tk {
         self.t.b.type_con(self.boolean)
     }
 
-    /// `Eq(ty, left, right)`.
+    /// `Equal(ty, left, right)`.
     pub fn eq_of(&mut self, ty: TermId, left: TermId, right: TermId) -> TermId {
         let head = self.t.b.type_con(self.eq);
         self.t.b.app(head, &[ty, left, right])
     }
 
-    /// `.Refl`, of `Eq(ty, value, value)`.
+    /// `.Refl`, of `Equal(ty, value, value)`.
     pub fn refl_of(&mut self, ty: TermId, value: TermId) -> TermId {
         let head = self.t.b.ctor(self.refl);
         self.t.b.app(head, &[ty, value])

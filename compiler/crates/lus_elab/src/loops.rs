@@ -2684,7 +2684,7 @@ fn open_fuel<'r>(
         whole.push(Value::var(level));
         names.push(field.name);
     }
-    // The branch has the hypothesis `Eq(fuel, .Acc(below))` after its field,
+    // The branch has the hypothesis `Equal(fuel, .Acc(below))` after its field,
     // as every branch has (`lang.md` 2.6). It says nothing a hole reads.
     let hypotheses = match ctx.cx().signature().builtins().type_con(Known::PreludeEq) {
         Some(eq) => {

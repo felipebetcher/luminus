@@ -696,7 +696,7 @@ fn has_proof<S: Terms>(
 }
 
 /// True when two array lengths are decided equal: they convert, or a proof of
-/// `Eq(Nat, n, m)` is in scope (`lang.md` 3.1).
+/// `Equal(Nat, n, m)` is in scope (`lang.md` 3.1).
 fn length_decided<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -711,7 +711,7 @@ fn length_decided<S: Terms>(
 }
 
 /// True when two values of the type `ty` are decided equal: they convert, or
-/// a proof of `Eq(ty, n, m)` either way round is in scope (`lang.md` 3.1).
+/// a proof of `Equal(ty, n, m)` either way round is in scope (`lang.md` 3.1).
 fn decided_equal<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,

@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 layout tuple = struct { [i64; 5000], i64 }
 symbol puts(const ptr) -> int
 symbol memcpy(ptr, const ptr, i64) -> ptr
@@ -23,7 +23,7 @@ b0():
     v0 = data d0
     v1 = call main_dlast(v0)
     v2 = const 7
-    v3 = compare eq i64 v1, v2 : Dec
+    v3 = compare eq i64 v1, v2 : Decision
     switch v3 { Yes => b1, No => b2 }
 b1():
     v4 = string s0
@@ -45,7 +45,7 @@ b0():
     v3 = load v2 : i64
     v4 = call main_dlast(v1)
     v5 = const 9
-    v6 = compare eq i64 v4, v5 : Dec
+    v6 = compare eq i64 v4, v5 : Decision
     switch v6 { Yes => b1, No => b2 }
 b1():
     v7 = string s2
@@ -62,7 +62,7 @@ b3():
     v14 = load v13 : i64
     v15 = call main_dcount__of(v12, v14)
     v16 = const 5000
-    v17 = compare eq i64 v15, v16 : Dec
+    v17 = compare eq i64 v15, v16 : Decision
     switch v17 { Yes => b4, No => b5 }
 b4():
     v18 = string s4

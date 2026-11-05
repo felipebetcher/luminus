@@ -18,12 +18,12 @@
 //!
 //! **What the heads are read as.** `Le(a, b)` is `b - a >= 0`. `Lt(a, b)` is
 //! a definition whose body is `Le(succ(a), b)`, so forcing it is all it takes.
-//! `Eq(Nat, a, b)` is two facts. `Not(P)` is a definition whose body is a
+//! `Equal(Nat, a, b)` is two facts. `Not(P)` is a definition whose body is a
 //! function type, so it has to be seen before anything is unfolded, exactly as
 //! `lang.md` 3.1 lists it.
 //!
 //! **What an integer is.** `IntLe(x, y)` is `y - x >= 0` and `IntLt(x, y)` is
-//! `y - x - 1 >= 0`. `Eq(Int, x, y)` is two facts. A term of type `Int` is
+//! `y - x - 1 >= 0`. `Equal(Int, x, y)` is two facts. A term of type `Int` is
 //! read as one of type `Nat` is, with no "at least zero". An unknown of the
 //! integer sort stands for a natural number, so a term of type `Int` that no
 //! rule interprets is the difference of two unknowns, which is any integer
@@ -33,7 +33,7 @@
 //! `x` of an unsigned type is the unknown of `nat(x)`, at any width.
 //!
 //! **What a part is.** `PartLe(p, q)` is `q - p >= 0` and `PartLt(p, q)` is
-//! `q - p > 0`, strict: between two rationals there is no next one. `Eq(Part,
+//! `q - p > 0`, strict: between two rationals there is no next one. `Equal(Part,
 //! p, q)` is two facts. A term of type `Part` is a sum of unknowns with
 //! fractions as coefficients, and a statement over parts is multiplied by the
 //! least common multiple of its denominators before it is stated, so that a
@@ -95,7 +95,7 @@ pub struct Translated<'r> {
     /// what an interpreted head or a `nat` atom means.
     pub facts: Vec<Option<u32>>,
     /// The same for each of `problem.differ`, which is where a
-    /// `Not(Eq(Nat, a, b))` went.
+    /// `Not(Equal(Nat, a, b))` went.
     ///
     pub differ_from: Vec<Option<u32>>,
     /// The same for each of `problem.guarded`: the hypothesis of function
@@ -463,12 +463,12 @@ impl<'r> Kept<'r> {
 }
 
 /// The hypotheses in scope as a problem, with terms read after them: each
-/// term is given as the proposition `Eq(T, t, t)` at its own type of numbers,
+/// term is given as the proposition `Equal(T, t, t)` at its own type of numbers,
 /// and what comes back is how `t` reads, which is how a goal that names `t`
 /// reads it. The problem holds the hypotheses, what the heads of the terms
 /// mean and the bound of each atom, and no fact of the terms themselves.
 ///
-/// A model of that problem gives each term a number. A goal `Eq(T, a, b)`
+/// A model of that problem gives each term a number. A goal `Equal(T, a, b)`
 /// over two of the terms, read under the same hypotheses, is a problem whose
 /// every fact but the negated goal is one of this one, so where the model
 /// gives `a` and `b` two numbers, that model satisfies the negated goal too,
@@ -566,19 +566,19 @@ struct Read<'r> {
 enum Prop<'r> {
     /// `Le(a, b)`, which is `a <= b`.
     Le(Value<'r>, Value<'r>),
-    /// `Eq(Nat, a, b)`.
+    /// `Equal(Nat, a, b)`.
     Eq(Value<'r>, Value<'r>),
     /// `IntLe(x, y)`, which is `x <= y` between two integers.
     IntLe(Value<'r>, Value<'r>),
     /// `IntLt(x, y)`, which is `x < y` between two integers.
     IntLt(Value<'r>, Value<'r>),
-    /// `Eq(Int, x, y)`.
+    /// `Equal(Int, x, y)`.
     IntEq(Value<'r>, Value<'r>),
     /// `PartLe(p, q)`, which is `p <= q`.
     PartLe(Value<'r>, Value<'r>),
     /// `PartLt(p, q)`, which is `p < q`.
     PartLt(Value<'r>, Value<'r>),
-    /// `Eq(Part, p, q)`.
+    /// `Equal(Part, p, q)`.
     PartEq(Value<'r>, Value<'r>),
 }
 
@@ -976,7 +976,7 @@ impl<'a, 'r> Translation<'a, 'r> {
     ///
     /// The head is read twice, as `lang.md` 3.1 states the forms: `Not` is a
     /// definition whose body is a function type, so it is gone once anything
-    /// is unfolded, while `Le`, `Lt` and `Eq` are definitions whose body is
+    /// is unfolded, while `Le`, `Lt` and `Equal` are definitions whose body is
     /// the type former, so only the forced head names them.
     fn read_prop(
         &mut self,
@@ -1053,7 +1053,7 @@ impl<'a, 'r> Translation<'a, 'r> {
     ///
     /// `Le(a, b)` is `b - a >= 0` and its `Not` is `a - b - 1 >= 0`, because
     /// an unknown is a natural number and "not less or equal" is "greater",
-    /// which on whole numbers is "greater by at least one". `Eq(Nat, a, b)`
+    /// which on whole numbers is "greater by at least one". `Equal(Nat, a, b)`
     /// is `a - b >= 0` and `b - a >= 0`, and its `Not` is `a - b != 0`.
     ///
     /// Over `Int` the orders are read the same way, on whole numbers of
@@ -2799,7 +2799,7 @@ fn number_shape<'r>(builtins: &Builtins, value: &Value<'r>) -> Option<Shape<'r>>
     }
 }
 
-/// True when this type is `Nat`. `Eq` at anything else is not read here:
+/// True when this type is `Nat`. `Equal` at anything else is not read here:
 /// `lang.md` 3.1 gives it to decided equality instead.
 fn is_nat<'r>(cx: &Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<bool, CoreError> {
     Ok(match force_at(cx, *ty, 0)? {
@@ -3004,12 +3004,12 @@ fn why_not<'r>(cx: &mut Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<S
         &forced,
         Value::TypeCon(id, args) if builtins.type_con(Known::PreludeEq) == Some(*id) && args.len() == 3
     );
-    let forms = "`Le`, `Lt`, `IntLe`, `IntLt`, `PartLe`, `PartLt`, an `Eq` over `Nat`, \
+    let forms = "`Le`, `Lt`, `IntLe`, `IntLt`, `PartLe`, `PartLt`, an `Equal` over `Nat`, \
                  `Int` or `Part`, or `Not` of one of those";
     let types = "`Nat`, `Int` or `Part`";
     Ok(match (negated, at_another_type) {
-        (false, true) => format!("an `Eq` at a type that is not {types}"),
-        (true, true) => format!("`Not` of an `Eq` at a type that is not {types}"),
+        (false, true) => format!("an `Equal` at a type that is not {types}"),
+        (true, true) => format!("`Not` of an `Equal` at a type that is not {types}"),
         (false, false) => format!("not {forms}"),
         (true, false) => format!("`Not` of a proposition that is not {forms}"),
     })

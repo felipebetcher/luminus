@@ -423,7 +423,7 @@ impl Computed {
     }
 }
 
-/// The proofs the equations of `lang.md` 2.15 put in a `Dec` or a `Result`
+/// The proofs the equations of `lang.md` 2.15 put in a `Decision` or a `Result`
 /// of a machine extern applied to literals. Each is a decided hole whose goal
 /// is a function of the extern's parameters, so the proof at one call is it
 /// applied to the literals: the equation is part of what the `extern`

@@ -290,7 +290,7 @@ fn a_hypothesis_at_another_type_does_not_prove_the_goal() {
     let out = with(
         "\
 main = function (T: Type, n: Nat, a: ghost Array(T, n), b: ghost Array(T, n),
-                 same: Eq(a, b, T = List(Content(T)))) -> a == b {
+                 same: Equal(a, b, T = List(Content(T)))) -> a == b {
     .Refl
 };
 ",

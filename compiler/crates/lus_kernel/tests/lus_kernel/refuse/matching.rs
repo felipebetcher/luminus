@@ -274,11 +274,11 @@ fn a_branch_that_has_the_motive_at_its_constructor_passes() {
 /// What the `succ` branch of [`hypothesis`] has as hypotheses.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Given {
-    /// `Eq(Nat, n, succ(pred))`, its own.
+    /// `Equal(Nat, n, succ(pred))`, its own.
     Own,
-    /// `Eq(Nat, n, zero)`, the one of the other constructor.
+    /// `Equal(Nat, n, zero)`, the one of the other constructor.
     OtherCtor,
-    /// `Eq(Nat, pred, succ(pred))`, about another value than the scrutinee.
+    /// `Equal(Nat, pred, succ(pred))`, about another value than the scrutinee.
     OtherValue,
     /// None.
     Nothing,
@@ -288,7 +288,7 @@ enum Given {
 
 /// `function (free n: Nat) -> Nat { match n { zero => zero, succ(pred) => pred }
 /// }` with the `zero` branch given its own hypothesis and the `succ` branch
-/// given what `given` says. Every branch has the hypothesis `Eq(e,
+/// given what `given` says. Every branch has the hypothesis `Equal(e,
 /// .C(fields))` between the scrutinee and its constructor (`lang.md` 2.6).
 /// The hypothesis a test breaks is at `HERE`, and so is the `match`.
 fn hypothesis(given: Given) -> Case {
@@ -388,7 +388,7 @@ fn a_branch_with_a_hypothesis_too_many_is_refused() {
 enum Open {
     /// The open equation and the one after it.
     Kept,
-    /// The `Eq` between the scrutinee and the constructor, which would
+    /// The `Equal` between the scrutinee and the constructor, which would
     /// equate values of two types, in the place of the open equation.
     CtorEq,
     /// The open equation alone.
@@ -399,7 +399,7 @@ enum Open {
 /// Nat) { mk(c: Nat): Two(succ(c), 1); }`, and `function (k: Nat, * t:
 /// Two(f(k), zero)) -> Nat { match t { mk(c) => zero } }`. `f(k) = succ(c)`
 /// is open, so the branch is required and its hypotheses are that equation
-/// and `zero = 1` after it, not the `Eq` of the scrutinee and `mk(c)`
+/// and `zero = 1` after it, not the `Equal` of the scrutinee and `mk(c)`
 /// (`lang.md` 2.6).
 fn open_equation(given: Open) -> Case {
     let mut fx = Fx::new();
@@ -586,7 +586,7 @@ fn a_branch_that_keeps_an_equation_after_one_of_two_types_is_refused() {
 
 // ---- a hypothesis is erased ---------------------------------------------------
 
-/// `keep: function (a: ghost Bool, b: ghost Bool, linear p: Eq(Bool, a, b)) -> u64 { 0
+/// `keep: function (a: ghost Bool, b: ghost Bool, linear p: Equal(Bool, a, b)) -> u64 { 0
 /// }`, `neg: function (x: Bool) -> Bool { match x { yes => no, no => yes }
 /// }`, and `function (free c: Bool) -> u64 { match neg(c) { yes =>
 /// keep(neg(c), yes, same), no => 0 } }`, `same` the hypothesis of the
@@ -597,9 +597,9 @@ fn a_branch_that_keeps_an_equation_after_one_of_two_types_is_refused() {
 /// the value the hypothesis speaks of.
 ///
 /// With `named`, the scrutinee is `c` itself, in the `match`, in the
-/// hypothesis `Eq(Bool, c, yes)` and in the call `keep(c, yes, same)`. The
+/// hypothesis `Equal(Bool, c, yes)` and in the call `keep(c, yes, same)`. The
 /// hypothesis is checked where `c` is the value it had, and read in the
-/// body, where `c` is `yes`, as the call reads it: `Eq(Bool, yes, yes)`.
+/// body, where `c` is `yes`, as the call reads it: `Equal(Bool, yes, yes)`.
 fn hypothesis_at_runtime(runtime: bool, named: bool) -> Case {
     let mut fx = Fx::new();
     let boolean = fx.b.type_con(fx.boolean);
@@ -739,20 +739,20 @@ fn a_decided_hole_with_its_certificate_passes() {
 /// ```
 ///
 /// The goal of the hole is `Le(a, a)` under `a`, `b`, `e` and
-/// `k: pick(a, b, refl(Nat, a))`. `refl(Nat, a)` is an `Eq(Nat, a, b)` in
+/// `k: pick(a, b, refl(Nat, a))`. `refl(Nat, a)` is an `Equal(Nat, a, b)` in
 /// the branch, where `b` is `a`, and nowhere else: with `outside`, the hole
 /// stands in place of the `match`. That proof is at `HERE`.
 fn goal_under_a_refinement(outside: bool) -> Case {
     let mut fx = Fx::new();
     let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
-        panic!("the fixture has Eq");
+        panic!("the fixture has Equal");
     };
     let Some(refl) =
         fx.b.signature
             .type_con(eq)
             .and_then(|decl| decl.ctors.first().copied())
     else {
-        panic!("Eq has refl");
+        panic!("Equal has refl");
     };
     let nat = fx.nat_ty();
     // pick, whose body is under [m, n, p].
@@ -871,7 +871,7 @@ fn the_certificate_of_its_own_goal_passes() {
 // ---- a Lex case owes what it says -------------------------------------------
 
 /// `Lex(Nat, Nat, Lt, Lt, (2, 1), (3, 5))`, proved by its second case, whose
-/// fields are holes of `Eq(Nat, 2, 3)`, which cannot be proved, and of
+/// fields are holes of `Equal(Nat, 2, 3)`, which cannot be proved, and of
 /// `Lt(1, 5)`, against its first case, whose field is a hole of `Lt(2, 3)`
 /// (`lang.md` 2.8). The proof is the constructor, typed as any term.
 fn lex_case(broken: bool) -> Case {
@@ -898,7 +898,7 @@ fn lex_case(broken: bool) -> Case {
             fx.b.signature
                 .builtins()
                 .type_con(Known::PreludeEq)
-                .unwrap_or_else(|| panic!("`Eq` is declared"));
+                .unwrap_or_else(|| panic!("`Equal` is declared"));
         let same = fx.type_app(eq, &[nat, two, three]);
         let smaller = lt(&mut fx, one, five);
         (fx.lex_second, vec![same, smaller])

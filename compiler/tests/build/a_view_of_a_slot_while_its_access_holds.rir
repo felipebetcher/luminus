@@ -1,6 +1,6 @@
 variant niche Option_ptr { None; Some(ptr); }
 variant ptr_test { equal; differ; }
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 layout Header = struct { i64, i64, i64 }
 layout TaskCell = struct { Header, i64, i64 }
 layout tuple = struct { TaskCell }
@@ -62,7 +62,7 @@ b5(v7: ptr):
     v30 = fieldaddr v7, Parent, 1
     v31 = call main_dstate__of(v30)
     v32 = const 7
-    v33 = compare eq i64 v31, v32 : Dec
+    v33 = compare eq i64 v31, v32 : Decision
     switch v33 { Yes => b6, No => b7 }
 b6():
     v34 = string s0

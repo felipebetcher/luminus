@@ -1,6 +1,6 @@
 variant Block_held { Small(i32); Large(i8, [i64; 5000], i32); }
 variant Block_tag { Small; Large; }
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 variant ptr_test { equal; differ; }
 symbol puts(const ptr) -> int
 symbol memcpy(ptr, const ptr, i64) -> ptr
@@ -36,7 +36,7 @@ b0():
     v15 = const 0
     v16 = call main_dcell(v14, v15)
     v17 = const 42
-    v18 = compare eq i64 v16, v17 : Dec
+    v18 = compare eq i64 v16, v17 : Decision
     switch v18 { Yes => b1, No => b2 }
 b1():
     v19 = string s0
@@ -50,7 +50,7 @@ b3():
     v23 = const 4999
     v24 = call main_dcell(v14, v23)
     v25 = const 42
-    v26 = compare eq i64 v24, v25 : Dec
+    v26 = compare eq i64 v24, v25 : Decision
     switch v26 { Yes => b4, No => b5 }
 b4():
     v27 = string s2
@@ -63,7 +63,7 @@ b5():
 b6():
     v31 = call main_daround(v14)
     v32 = const 10
-    v33 = compare eq i64 v31, v32 : Dec
+    v33 = compare eq i64 v31, v32 : Decision
     switch v33 { Yes => b7, No => b8 }
 b7():
     v34 = string s4
@@ -79,7 +79,7 @@ b9():
     v39 = const 0
     v40 = call main_dcell(v38, v39)
     v41 = const 7
-    v42 = compare eq i64 v40, v41 : Dec
+    v42 = compare eq i64 v40, v41 : Decision
     switch v42 { Yes => b10, No => b11 }
 b10():
     v43 = string s6

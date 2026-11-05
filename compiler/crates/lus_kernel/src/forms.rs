@@ -71,7 +71,7 @@ impl From<TypeConId> for Former {
 
 /// A list given for an array with the proof of its length (`lang.md`
 /// 2.10). It stands in an erased position only. The list is a
-/// `List(Content(T))` and the proof proves `Eq(length(list), n)`, and the
+/// `List(Content(T))` and the proof proves `Equal(length(list), n)`, and the
 /// form is then an `Array(T, n)`.
 fn sized_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,

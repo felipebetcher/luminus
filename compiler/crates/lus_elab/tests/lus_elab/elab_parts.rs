@@ -1,4 +1,4 @@
-//! Holes over parts (`lang.md` 3.1): `PartLe`, `PartLt` and an `Eq` between
+//! Holes over parts (`lang.md` 3.1): `PartLe`, `PartLt` and an `Equal` between
 //! two parts are goal forms, a hypothesis of one of them in scope is read,
 //! and a hole that fails shows a part for each atom, as `m/n`.
 //!
@@ -12,7 +12,7 @@ use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_elab::{ReportedHole, holes, top};
 
 /// The prelude of these tests: the two types every test library has, and
-/// `Eq`, `Empty` and `Not` as the library writes them.
+/// `Equal`, `Empty` and `Not` as the library writes them.
 const PRELUDE: &str = "\
 pub Nat = type {
     pub Zero,
@@ -23,7 +23,7 @@ pub Empty = type { };
 pub Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
 };
-pub Eq = type (T: Type, left: T, right: T) {
+pub Equal = type (T: Type, left: T, right: T) {
     pub Refl: Self(left, left),
 };
 ";

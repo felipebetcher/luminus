@@ -1,5 +1,5 @@
 variant ptr_test { equal; differ; }
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 layout tuple = struct { [i64; 3000], [i64; 3000] }
 symbol memset(ptr, int, i64) -> ptr
 symbol memcpy(ptr, const ptr, i64) -> ptr
@@ -32,7 +32,7 @@ b2():
 b3():
     v21 = call main_dlast(v2)
     v22 = const 7
-    v23 = compare eq i64 v21, v22 : Dec
+    v23 = compare eq i64 v21, v22 : Decision
     switch v23 { Yes => b4, No => b5 }
 b4():
     v24 = string s0

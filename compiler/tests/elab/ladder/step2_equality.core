@@ -8,26 +8,26 @@ Not = function (P: Type) { function (proof: P) -> Empty; }
 absurd : function (T: Type, e: Empty) -> T
 roles absurd(T implicit, e implicit)
 absurd = function (T: Type, e: Empty) { match e as _ return T { }; }
-Eq erased : function (T: Type, left: T, right: T) -> Type
-roles Eq(T implicit, left positional, right positional)
-Eq = function (T: Type, left: T, right: T) { Eq(T, left, right); }
-sym erased : function (T: Type, a: T, b: T, eq: Eq(T, a, b)) -> Eq(T, b, a)
+Equal erased : function (T: Type, left: T, right: T) -> Type
+roles Equal(T implicit, left positional, right positional)
+Equal = function (T: Type, left: T, right: T) { Equal(T, left, right); }
+sym erased : function (T: Type, a: T, b: T, eq: Equal(T, a, b)) -> Equal(T, b, a)
 roles sym(T implicit, a implicit, b implicit, eq positional)
-sym = function (T: Type, a: T, b: T, eq: Eq(T, a, b)) { match eq as _ return Eq(T, b, a) { Refl with (_: ghost Eq(Eq(T, a, b), eq, Refl(T, a))) => Refl(T, b), }; }
-trans erased : function (T: Type, a: T, b: T, c: T, ab: Eq(T, a, b), bc: Eq(T, b, c)) -> Eq(T, a, c)
+sym = function (T: Type, a: T, b: T, eq: Equal(T, a, b)) { match eq as _ return Equal(T, b, a) { Refl with (_: ghost Equal(Equal(T, a, b), eq, Refl(T, a))) => Refl(T, b), }; }
+trans erased : function (T: Type, a: T, b: T, c: T, ab: Equal(T, a, b), bc: Equal(T, b, c)) -> Equal(T, a, c)
 roles trans(T implicit, a implicit, b implicit, c implicit, ab positional, bc positional)
-trans = function (T: Type, a: T, b: T, c: T, ab: Eq(T, a, b), bc: Eq(T, b, c)) { match bc as _ return Eq(T, a, c) { Refl with (_: ghost Eq(Eq(T, b, c), bc, Refl(T, b))) => ab, }; }
-cong erased : function (A: Type, B: Type, f: ghost function (x: A) -> B, a: A, b: A, eq: Eq(A, a, b)) -> Eq(B, f(a), f(b))
+trans = function (T: Type, a: T, b: T, c: T, ab: Equal(T, a, b), bc: Equal(T, b, c)) { match bc as _ return Equal(T, a, c) { Refl with (_: ghost Equal(Equal(T, b, c), bc, Refl(T, b))) => ab, }; }
+cong erased : function (A: Type, B: Type, f: ghost function (x: A) -> B, a: A, b: A, eq: Equal(A, a, b)) -> Equal(B, f(a), f(b))
 roles cong(A implicit, B implicit, f positional, a implicit, b implicit, eq positional)
-cong = function (A: Type, B: Type, f: ghost function (x: A) -> B, a: A, b: A, eq: Eq(A, a, b)) { match eq as _ return Eq(B, f(a), f(b)) { Refl with (_: ghost Eq(Eq(A, a, b), eq, Refl(A, a))) => Refl(B, f(a)), }; }
-cast : function (T: Type, from: ghost T, to: ghost T, Family: function (x: T) -> Type, value: Family(from), eq: Eq(T, from, to)) -> Family(to)
+cong = function (A: Type, B: Type, f: ghost function (x: A) -> B, a: A, b: A, eq: Equal(A, a, b)) { match eq as _ return Equal(B, f(a), f(b)) { Refl with (_: ghost Equal(Equal(A, a, b), eq, Refl(A, a))) => Refl(B, f(a)), }; }
+cast : function (T: Type, from: ghost T, to: ghost T, Family: function (x: T) -> Type, value: Family(from), eq: Equal(T, from, to)) -> Family(to)
 roles cast(T implicit, from implicit, to implicit, Family implicit, value named, eq implicit)
-cast = function (T: Type, from: ghost T, to: ghost T, Family: function (x: T) -> Type, value: Family(from), eq: Eq(T, from, to)) { cast({ _: T = from; Family(_); }, { _: T = to; Family(_); }, ap(function (_: T) { Family(_); }, from, to, eq), value); }
-cong_with erased : function (H: Type, A: function (held: H) -> Type, B: function (held: H) -> Type, f: ghost function (held: H, x: A(held)) -> B(held), held: ghost H, a: A(held), b: A(held), eq: Eq(A(held), a, b)) -> Eq(B(held), f(held, a), f(held, b))
+cast = function (T: Type, from: ghost T, to: ghost T, Family: function (x: T) -> Type, value: Family(from), eq: Equal(T, from, to)) { cast({ _: T = from; Family(_); }, { _: T = to; Family(_); }, ap(function (_: T) { Family(_); }, from, to, eq), value); }
+cong_with erased : function (H: Type, A: function (held: H) -> Type, B: function (held: H) -> Type, f: ghost function (held: H, x: A(held)) -> B(held), held: ghost H, a: A(held), b: A(held), eq: Equal(A(held), a, b)) -> Equal(B(held), f(held, a), f(held, b))
 roles cong_with(H implicit, A positional, B positional, f positional, held positional, a implicit, b implicit, eq positional)
-cong_with = function (H: Type, A: function (held: H) -> Type, B: function (held: H) -> Type, f: ghost function (held: H, x: A(held)) -> B(held), held: ghost H, a: A(held), b: A(held), eq: Eq(A(held), a, b)) { match eq as _ return Eq(B(held), f(held, a), f(held, b)) { Refl with (_: ghost Eq(Eq(A(held), a, b), eq, Refl(A(held), a))) => Refl(B(held), f(held, a)), }; }
-cast_with : function (H: Type, T: function (held: H) -> Type, Family: function (held: H, x: T(held)) -> Type, held: ghost H, from: ghost T(held), to: ghost T(held), value: Family(held, from), eq: Eq(T(held), from, to)) -> Family(held, to)
+cong_with = function (H: Type, A: function (held: H) -> Type, B: function (held: H) -> Type, f: ghost function (held: H, x: A(held)) -> B(held), held: ghost H, a: A(held), b: A(held), eq: Equal(A(held), a, b)) { match eq as _ return Equal(B(held), f(held, a), f(held, b)) { Refl with (_: ghost Equal(Equal(A(held), a, b), eq, Refl(A(held), a))) => Refl(B(held), f(held, a)), }; }
+cast_with : function (H: Type, T: function (held: H) -> Type, Family: function (held: H, x: T(held)) -> Type, held: ghost H, from: ghost T(held), to: ghost T(held), value: Family(held, from), eq: Equal(T(held), from, to)) -> Family(held, to)
 roles cast_with(H implicit, T implicit, Family implicit, held implicit, from implicit, to implicit, value named, eq implicit)
-cast_with = function (H: Type, T: function (held: H) -> Type, Family: function (held: H, x: T(held)) -> Type, held: ghost H, from: ghost T(held), to: ghost T(held), value: Family(held, from), eq: Eq(T(held), from, to)) { cast({ _: T(held) = from; Family(held, _); }, { _: T(held) = to; Family(held, _); }, ap(function (_: (held'1: (held'1: H), _: (function (held'2: (held'2: H)) { T(held'2.held); })(held'1))) { (function (held'1: (held'1: H), _'1: T(held'1.held)) { Family(held'1.held, _'1); })(_.held, _._); }, ((held), from), ((held), to), (Refl((held'1: H), (held)), eq)), value); }
+cast_with = function (H: Type, T: function (held: H) -> Type, Family: function (held: H, x: T(held)) -> Type, held: ghost H, from: ghost T(held), to: ghost T(held), value: Family(held, from), eq: Equal(T(held), from, to)) { cast({ _: T(held) = from; Family(held, _); }, { _: T(held) = to; Family(held, _); }, ap(function (_: (held'1: (held'1: H), _: (function (held'2: (held'2: H)) { T(held'2.held); })(held'1))) { (function (held'1: (held'1: H), _'1: T(held'1.held)) { Family(held'1.held, _'1); })(_.held, _._); }, ((held), from), ((held), to), (Refl((held'1: H), (held)), eq)), value); }
 roles Unit.Unit()
-roles Eq.Refl()
+roles Equal.Refl()

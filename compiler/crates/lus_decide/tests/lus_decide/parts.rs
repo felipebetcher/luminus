@@ -86,11 +86,11 @@ impl Fixture {
         let left = p.b.binder(Mark::Many, "left", first);
         let second = p.b.var(1);
         let right = p.b.binder(Mark::Many, "right", second);
-        let eq_con = p.b.declare_type("Eq", &[ty_param, left, right], &[]);
+        let eq_con = p.b.declare_type("Equal", &[ty_param, left, right], &[]);
         let sort = p.b.sort();
         let ty = p.b.pi(&[ty_param, left, right], sort);
         let body = p.b.type_con(eq_con);
-        let eq = p.b.define("Eq", ty, body);
+        let eq = p.b.define("Equal", ty, body);
 
         // Empty = type { }; Not = function (P: Type) -> Type { .. };
         let empty_con = p.b.declare_type("Empty", &[], &[]);

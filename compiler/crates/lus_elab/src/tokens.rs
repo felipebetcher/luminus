@@ -2757,7 +2757,7 @@ fn arguments<'r>(
 
 /// Whether a candidate answers a request for an `Access` (`lang.md` 4.6):
 /// the address chooses it, and its content and its part are then compared
-/// with the ones the request fixes, by conversion and by the goal `Eq` of
+/// with the ones the request fixes, by conversion and by the goal `Equal` of
 /// the two. A candidate at the address that holds another content or
 /// another part is chosen and does not answer.
 fn access_answers<'r>(
@@ -2859,7 +2859,7 @@ fn access_answers<'r>(
 /// Whether a candidate answers a request for an `Alloc`, a `Stake` or a
 /// `Seen` (`lang.md` 4.6): every argument but the part says which token is
 /// asked, and the part is then compared with the one the request fixes, by
-/// conversion and by the goal `Eq` of the two. A candidate that is the
+/// conversion and by the goal `Equal` of the two. A candidate that is the
 /// token asked at another part is chosen and does not answer: it is split,
 /// or joined with another part.
 fn parted_answers<'r>(
@@ -2912,7 +2912,7 @@ fn parted_answers<'r>(
 /// the two convert. It is the one place that says two arguments are the
 /// same, an address among them (`lang.md` 4.6).
 ///
-/// An address is the same as another when the goal `Eq` of the two is
+/// An address is the same as another when the goal `Equal` of the two is
 /// proved where the statement stands: the token is then cast along the
 /// proof. One that is proved apart is another, and one that is neither
 /// stops the search (LUS4008).

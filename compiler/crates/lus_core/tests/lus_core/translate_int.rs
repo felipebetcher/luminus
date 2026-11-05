@@ -38,7 +38,7 @@ struct Fixture {
     /// `.NonNeg` and `.Neg` of `Int`.
     non_neg: CtorId,
     neg: CtorId,
-    /// `Le` and `Eq`, the type formers.
+    /// `Le` and `Equal`, the type formers.
     le: TypeConId,
     eq: TypeConId,
     /// `Not`, the definition whose body is a function type.
@@ -109,7 +109,7 @@ impl Fixture {
         let left = p.b.binder(Mark::Many, "left", first);
         let second = p.b.var(1);
         let right = p.b.binder(Mark::Many, "right", second);
-        let eq = p.b.declare_type("Eq", &[ty_param, left, right], &[]);
+        let eq = p.b.declare_type("Equal", &[ty_param, left, right], &[]);
 
         // Empty = type { }; Not = function (P: Type) -> Type { .. };
         let empty_con = p.b.declare_type("Empty", &[], &[]);
@@ -309,14 +309,14 @@ impl Fixture {
         self.p.call(self.int_lt, &[x, y])
     }
 
-    /// `Eq(Int, x, y)`.
+    /// `Equal(Int, x, y)`.
     fn eq_int(&mut self, x: TermId, y: TermId) -> TermId {
         let ty = self.int_ty;
         let head = self.p.b.type_con(self.eq);
         self.p.b.app(head, &[ty, x, y])
     }
 
-    /// `Eq(Nat, a, b)`.
+    /// `Equal(Nat, a, b)`.
     fn eq_nat(&mut self, a: TermId, b: TermId) -> TermId {
         let ty = self.nat_ty;
         let head = self.p.b.type_con(self.eq);

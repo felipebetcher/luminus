@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol puts(const ptr) -> int
 string s0 = "the dependent loop turned five times"
 string s1 = "the dependent loop turned another count"
@@ -27,7 +27,7 @@ b0():
     v13 = const 5
     v14 = call main_ddependent(v4, v13)
     v15 = const 5
-    v16 = compare eq i64 v14, v15 : Dec
+    v16 = compare eq i64 v14, v15 : Decision
     switch v16 { Yes => b1, No => b2 }
 b1():
     v17 = string s0
@@ -42,7 +42,7 @@ b3():
     v22 = int add i64 v14, v21
     v23 = call main_dplain(v22)
     v24 = const 10
-    v25 = compare eq i64 v23, v24 : Dec
+    v25 = compare eq i64 v23, v24 : Decision
     switch v25 { Yes => b4, No => b5 }
 b4():
     v26 = string s2
@@ -61,12 +61,12 @@ b0(v0: ptr, v1: i64):
     v2 = const 0
     jump b1(v2)
 b1(v3: i64):
-    v4 = compare ult i64 v3, v1 : Dec
+    v4 = compare ult i64 v3, v1 : Decision
     switch v4 { Yes => b2, No => b3 }
 b2():
     call main_dtouch(v0)
     v5 = const 100
-    v6 = compare ult i64 v3, v5 : Dec
+    v6 = compare ult i64 v3, v5 : Decision
     switch v6 { Yes => b4, No => b5 }
 b3():
     jump b6(v3)
@@ -86,11 +86,11 @@ b0(v0: i64):
     jump b1(v1, v0)
 b1(v2: i64, v3: i64):
     v4 = const 3
-    v5 = compare ult i64 v2, v4 : Dec
+    v5 = compare ult i64 v2, v4 : Decision
     switch v5 { Yes => b2, No => b3 }
 b2():
     v6 = const 0
-    v7 = compare ult i64 v6, v3 : Dec
+    v7 = compare ult i64 v6, v3 : Decision
     switch v7 { Yes => b4, No => b5 }
 b3():
     jump b6(v2, v3)

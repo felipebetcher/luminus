@@ -1,4 +1,4 @@
-// The six comparisons in code (lang.md 2.12): each gives a `Dec` of its claim,
+// The six comparisons in code (lang.md 2.12): each gives a `Decision` of its claim,
 // on an unsigned and a signed type, on floats, and `!=` on two addresses.
 // `>` and `>=` are `lt` and `le` of the operands the other way round, and a
 // comparison of constants is computed by the checker. Every input is read

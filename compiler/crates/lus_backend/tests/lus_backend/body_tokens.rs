@@ -175,7 +175,7 @@ struct World {
     /// `extern discard: tracked function (T: Type, at: Ref(T), content:
     /// Content(T), part: Part, access: Access(at, content, part)) -> Unit`.
     discard: GlobalId,
-    /// `Dec = type { Yes, No }`, what a comparison gives. The proofs its
+    /// `Decision = type { Yes, No }`, what a comparison gives. The proofs its
     /// constructors hold in `prelude.lus` are erased, and left out here.
     dec: TypeConId,
     yes: CtorId,
@@ -656,7 +656,7 @@ impl World {
         let ty = c.b.pi_of(&sig.binders, unit_ty, PiClass::Tracked);
         let discard = c.b.declare("discard", ty);
 
-        let dec = c.b.declare_type_of("Dec", &[], &[], Some(Class::Many));
+        let dec = c.b.declare_type_of("Decision", &[], &[], Some(Class::Many));
         let yes = c.b.declare_ctor(dec, "Yes", &[], &[]);
         let no = c.b.declare_ctor(dec, "No", &[], &[]);
         let dec_ty = c.b.type_con(dec);
@@ -681,7 +681,7 @@ impl World {
         let add = c.b.declare("add_exact", ty);
 
         let builtins = c.b.signature.builtins_mut();
-        // With no `Eq` known to the checker a branch of a `match` states no
+        // With no `Equal` known to the checker a branch of a `match` states no
         // hypothesis (`lang.md` 2.6), so a test writes its branches bare.
         builtins.clear(Known::PreludeEq);
         builtins.set(Known::EffectsHost, Found::Global(host));

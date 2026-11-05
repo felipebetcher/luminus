@@ -475,7 +475,7 @@ fn a_call_and_a_lambda_raise_the_same_two_errors() {
 /// over it puts nothing in the context first.
 const ORDER: &str = "\
 pub Nat = type { pub Zero, pub Succ(pred: Self) };
-pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
+pub Equal = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
 pub List = ghost type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };
 pub Boxed = free type (n: Nat) { pub Boxed };
 pub extern cong: function (T: Type, U: Type, f: function (x: T) -> U,
@@ -530,11 +530,11 @@ fn a_lambda_before_the_argument_that_types_it_knows_what_the_expected_type_fixed
          pub extern xs: List(Nat);\n\
          pub extern ys: List(Nat);\n\
          pub extern same: xs == ys;\n\
-         pub both: Eq(.Cons(head, xs), .Cons(head, ys), T = List(Nat))\n\
+         pub both: Equal(.Cons(head, xs), .Cons(head, ys), T = List(Nat))\n\
          \x20   = cong(function (x) { .Cons(head, x) }, same);\n",
     );
     assert_eq!(codes, Vec::<String>::new(), "{messages:?}");
-    assert!(dump.contains("both : Eq("), "{dump}");
+    assert!(dump.contains("both : Equal("), "{dump}");
 }
 
 #[test]
@@ -543,7 +543,7 @@ fn an_argument_by_name_is_known_when_a_positional_one_is_compared() {
     // the named argument `x` is `Family(from)`, so the implicit one has to
     // be known before `x` is compared.
     let (codes, messages, _) = with_order(
-        "pub extern same_zero: Eq(.Zero, .Zero, T = Nat);\n\
+        "pub extern same_zero: Equal(.Zero, .Zero, T = Nat);\n\
          pub moved = function (a_box: Boxed(.Zero)) -> Boxed(.Zero) {\n\
          \x20   cast(x = a_box, Family = function (n) { Boxed(n) }, e = same_zero)\n\
          };\n",
@@ -641,7 +641,7 @@ fn a_name_that_is_no_constructor_never_waits() {
 const SHOW: &str = "\
 pub Nat = type { pub Zero, pub Succ(pred: Self) };
 pub List = ghost type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };
-pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
+pub Equal = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
 pub Colour = free type { pub Red, pub Blue };
 pub Flag = free type { pub Red, pub Green };
 pub add = function (a: Nat, b: Nat) -> Nat {
@@ -745,7 +745,7 @@ fn a_difference_under_a_binder_is_written_under_that_binder() {
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!(found[0].code.to_string(), "LUS2001");
     let difference = elab_lib::field(&found[0], "difference");
-    // The two types of the mismatch are the whole `Eq(..)`, because section
+    // The two types of the mismatch are the whole `Equal(..)`, because section
     // 3.4 compares them as one former at arguments that differ, so the path
     // names the argument first and then the place inside it.
     assert!(
@@ -1095,7 +1095,7 @@ fn an_implicit_is_fixed_by_a_later_positional_argument() {
 
 #[test]
 fn an_equation_that_only_waits_is_cannot_infer_with_that_equation() {
-    // `Eq` is a `type`, so an equation between two of its instances is one
+    // `Equal` is a `type`, so an equation between two of its instances is one
     // equation for each argument; a declared function would not be taken
     // apart, since two calls of it may be equal on different arguments.
     // `cong` is given `_` for `f`, and `?f(x)` is no pattern: the scope of
@@ -1104,12 +1104,12 @@ fn an_equation_that_only_waits_is_cannot_infer_with_that_equation() {
     // LUS2002 for the unknown, with the equations that wait on it
     // (`lang.md` 2.3). A call of `cong` writes `f`.
     let out = with_calls(
-        "pub Eq = ghost type (T: Type, a: T, b: T) { };\n\
+        "pub Equal = ghost type (T: Type, a: T, b: T) { };\n\
          pub extern h: function (x: Nat) -> Nat;\n\
-         pub extern same: function (y: Nat) -> Eq(y, y);\n\
+         pub extern same: function (y: Nat) -> Equal(y, y);\n\
          pub extern cong: function (T: Type, U: Type, f: function (z: T) -> U,\n\
-         \x20   a: T, b: T, e: Eq(a, b)) -> Eq(f(z = a), f(z = b));\n\
-         pub g = function (x: Nat) -> Eq(h(x), h(x)) {\n\
+         \x20   a: T, b: T, e: Equal(a, b)) -> Equal(f(z = a), f(z = b));\n\
+         pub g = function (x: Nat) -> Equal(h(x), h(x)) {\n\
          \x20   cong(_, same(y = x))\n\
          };\n",
     );
@@ -1132,10 +1132,10 @@ fn a_runtime_hole_under_no_definition_is_still_solved() {
     // then solves it under the definitions that were in force here. There is
     // none, so the hole is solved as any other.
     let out = with_calls(
-        "pub extern Eq: function (T: Type, a: T, b: T) -> ghost Type;\n\
+        "pub extern Equal: function (T: Type, a: T, b: T) -> ghost Type;\n\
          pub same_nat = function (n: Nat) -> Nat { n };\n\
-         pub extern same: function (y: Nat) -> Eq(y, y);\n\
-         pub extern uses: function (a: Nat, e: Eq(same_nat(a), one)) -> Nat;\n\
+         pub extern same: function (y: Nat) -> Equal(y, y);\n\
+         pub extern uses: function (a: Nat, e: Equal(same_nat(a), one)) -> Nat;\n\
          pub n: Nat = uses(_, same(y = one));\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -1213,12 +1213,12 @@ fn the_signature_of_a_test_is_read_from_the_parser() {
 
 // ---- an equation that waits on a call ---------------------------------------
 
-/// A prelude with `Eq`, and a machine module whose `nat` reads a `u64` as a
+/// A prelude with `Equal`, and a machine module whose `nat` reads a `u64` as a
 /// `Nat`, so that `nat(1)` is the number `1` (`lang.md` 2.11).
 const WITH_NAT: &str = "\
 pub extern Nat: ghost Type;
 pub extern Unit: free Type;
-pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
+pub Equal = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
 ";
 
 /// The machine module of those runs.
@@ -1315,7 +1315,7 @@ pub half = function (n: Nat) -> Nat {
         }
     }
 };
-pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
+pub Equal = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
 ";
 
 /// One file over that prelude, with `nat` of the module `machine`.

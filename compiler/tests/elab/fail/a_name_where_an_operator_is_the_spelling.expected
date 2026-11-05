@@ -22,19 +22,19 @@ error[LUS2046]: a name written where an operator is the spelling: write `nat(i) 
    = operator: <
    = replacement: nat(i) < n
 
-error[LUS2046]: a name written where an operator is the spelling: write `x == y`: `==` is the spelling of `Eq(x, y)`
+error[LUS2046]: a name written where an operator is the spelling: write `x == y`: `==` is the spelling of `Equal(x, y)`
   --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:16:26
    |
-16 |                    same: Eq(x, y),   //~ ERROR LUS2046
-   |                          ^^^^^^^^
+16 |                    same: Equal(x, y),   //~ ERROR LUS2046
+   |                          ^^^^^^^^^^^
    = operator: ==
    = replacement: x == y
 
-error[LUS2046]: a name written where an operator is the spelling: write `x != y`: `!=` is the spelling of `Not(Eq(x, y))`
+error[LUS2046]: a name written where an operator is the spelling: write `x != y`: `!=` is the spelling of `Not(Equal(x, y))`
   --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:17:27
    |
-17 |                    apart: Not(Eq(x, y))) -> u64 {   //~ ERROR LUS2046
-   |                           ^^^^^^^^^^^^^
+17 |                    apart: Not(Equal(x, y))) -> u64 {   //~ ERROR LUS2046
+   |                           ^^^^^^^^^^^^^^^^
    = operator: !=
    = replacement: x != y
 

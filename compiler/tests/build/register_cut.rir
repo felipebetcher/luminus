@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 layout Block = struct { i32, i32 }
 symbol puts(const ptr) -> int
 declared REGS: [i32; 8]
@@ -157,7 +157,7 @@ b0():
     v110, v111 = call main_dpeek()
     v112, v113, v114 = call main_dboth()
     v115 = const i32 13
-    v116 = compare eq i32 v3, v115 : Dec
+    v116 = compare eq i32 v3, v115 : Decision
     switch v116 { Yes => b1, No => b2 }
 b1():
     v117 = string s0
@@ -172,7 +172,7 @@ b3():
     v122 = elemaddr inbounds v20, i32, v121
     v123 = load v122 : i32
     v124 = const i32 13
-    v125 = compare eq i32 v123, v124 : Dec
+    v125 = compare eq i32 v123, v124 : Decision
     switch v125 { Yes => b4, No => b5 }
 b4():
     v126 = string s2
@@ -187,7 +187,7 @@ b6():
     v131 = elemaddr inbounds v58, i32, v130
     v132 = load v131 : i32
     v133 = const i32 50
-    v134 = compare eq i32 v132, v133 : Dec
+    v134 = compare eq i32 v132, v133 : Decision
     switch v134 { Yes => b7, No => b8 }
 b7():
     v135 = string s4
@@ -199,7 +199,7 @@ b8():
     jump b9()
 b9():
     v139 = const i32 5
-    v140 = compare eq i32 v102, v139 : Dec
+    v140 = compare eq i32 v102, v139 : Decision
     switch v140 { Yes => b10, No => b11 }
 b10():
     v141 = string s6
@@ -211,7 +211,7 @@ b11():
     jump b12()
 b12():
     v145 = const i32 6
-    v146 = compare eq i32 v112, v145 : Dec
+    v146 = compare eq i32 v112, v145 : Decision
     switch v146 { Yes => b13, No => b14 }
 b13():
     v147 = string s8
@@ -223,7 +223,7 @@ b14():
     jump b15()
 b15():
     v151 = const i32 40
-    v152 = compare eq i32 v114, v151 : Dec
+    v152 = compare eq i32 v114, v151 : Decision
     switch v152 { Yes => b16, No => b17 }
 b16():
     v153 = string s10
@@ -235,7 +235,7 @@ b17():
     jump b18()
 b18():
     v157 = const i32 6
-    v158 = compare eq i32 v110, v157 : Dec
+    v158 = compare eq i32 v110, v157 : Decision
     switch v158 { Yes => b19, No => b20 }
 b19():
     v159 = string s12

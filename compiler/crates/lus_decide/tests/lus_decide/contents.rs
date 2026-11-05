@@ -1,7 +1,7 @@
 //! The steps of the contents (`lang.md` 3.1, "Contents").
 //!
 //! Every test is written against a small signature that declares what the
-//! steps read: `Nat`, `Le`, `Lt`, `Not`, `Eq` with `sym`, `trans` and `cong`,
+//! steps read: `Nat`, `Le`, `Lt`, `Not`, `Equal` with `sym`, `trans` and `cong`,
 //! `List` and `Cell`, the functions of the prelude over them, and the sixteen
 //! lemmas. The functions and the lemmas are declared and not defined, as the
 //! steps only ever read their calls and apply the lemmas. Each proof term a
@@ -165,7 +165,7 @@ impl Sig {
         let left = b.binder(Mark::Many, "left", t_var);
         let t_var = b.var(1);
         let right = b.binder(Mark::Many, "right", t_var);
-        let eq = b.declare_type("Eq", &[t_param, left], &[right]);
+        let eq = b.declare_type("Equal", &[t_param, left], &[right]);
         let left_var = b.var(0);
         b.declare_ctor(eq, "Refl", &[], &[left_var]);
         let sort = b.sort();
@@ -232,7 +232,7 @@ impl Sig {
         // Dec(P) { Yes(proof: P), No(refutation: Not(P)) }
         let sort = s.b.sort();
         let p_param = s.b.erased("P", sort);
-        s.dec = s.b.declare_type("Dec", &[p_param], &[]);
+        s.dec = s.b.declare_type("Decision", &[p_param], &[]);
         let p_var = s.b.var(0);
         let proof = s.b.binder(Mark::Erased, "proof", p_var);
         s.b.declare_ctor(s.dec, "Yes", &[proof], &[]);
@@ -889,7 +889,7 @@ impl<'r> Fx<'r> {
         self.typed(proof, &from, &to);
     }
 
-    /// Checks that `proof` has the type `Eq(A, from, to)` for the `A` of
+    /// Checks that `proof` has the type `Equal(A, from, to)` for the `A` of
     /// `from`.
     fn typed(&mut self, proof: TermId, from: &Value<'r>, to: &Value<'r>) {
         let proved = ok(type_of(
@@ -1243,7 +1243,7 @@ fn a_read_over_a_write_at_another_index_is_the_cell_before() {
 /// A condition that names no binder, and that its own terms do not decide,
 /// still reads the hypotheses in scope: the read at `j` over a write at
 /// `k`, two numbers the signature declares and does not define, takes
-/// `Not(Eq(k, j))` from `h` (`lang.md` 3.1).
+/// `Not(Equal(k, j))` from `h` (`lang.md` 3.1).
 #[test]
 fn a_closed_condition_its_terms_do_not_decide_reads_the_hypotheses() {
     let region = Region::new();
@@ -1347,7 +1347,7 @@ fn leaves_typed<'r>(fx: &mut Fx<'r>, w: &W, tree: &Tree<'r>) -> usize {
                 let before = fx.locals.len();
                 fx.locals.push_bound(ty);
                 // The branch of the split states what it matched:
-                // `Eq(Dec(P), eq_nat(a, b), .Yes(field))`, or `.No`.
+                // `Equal(Decision(P), eq_nat(a, b), .Yes(field))`, or `.No`.
                 let matched = {
                     let d = fx.locals.depth();
                     let (a, b) = (
@@ -1373,7 +1373,7 @@ fn leaves_typed<'r>(fx: &mut Fx<'r>, w: &W, tree: &Tree<'r>) -> usize {
                         .type_con(w.dec)
                         .map(|decl| decl.ctors.to_vec());
                     let Some(&[yes, no]) = ctors.as_deref() else {
-                        panic!("Dec has two constructors");
+                        panic!("Decision has two constructors");
                     };
                     let store = fx.cx.store_mut();
                     let ctor = store.add(

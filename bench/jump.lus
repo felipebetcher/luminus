@@ -40,7 +40,7 @@ links = function (
         xs_ok: i == length(xs),
         i_ok: nat(i) <= nat(count),
         cells: ghost Array(Link(count), count),
-        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(Link(count)))),
+        cells_ok: Equal(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(Link(count)))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {

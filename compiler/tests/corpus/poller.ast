@@ -123,7 +123,7 @@
         (binder size
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name size)
@@ -137,7 +137,7 @@
         (binder align
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (path
@@ -165,7 +165,7 @@
         (binder size
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name size)
@@ -179,7 +179,7 @@
         (binder align
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (path
@@ -2925,7 +2925,7 @@
     (binder whole
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)

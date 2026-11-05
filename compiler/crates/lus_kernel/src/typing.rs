@@ -1554,8 +1554,8 @@ fn fits<S: Terms>(
 /// The type of `ap(family, left, right, eq)`, the proof that a family of
 /// types gives equal types at equal values (`lang.md` 1.5): `family` is a
 /// function of one binder `x: T` to a sort `S`, `left` and `right` are
-/// values of `T`, and `eq` proves `Eq(T, left, right)`; `ap` proves
-/// `Eq(S, family(left), family(right))`. The equality at `S` is the
+/// values of `T`, and `eq` proves `Equal(T, left, right)`; `ap` proves
+/// `Equal(S, family(left), family(right))`. The equality at `S` is the
 /// primitive one at every level, so it asks no level of its own. Every part
 /// stands erased.
 ///
@@ -1614,7 +1614,7 @@ fn ap_type<S: Terms>(
 }
 
 /// The type of `cast(A, B, e, x)` (`lang.md` 1.5): `A` and `B` are types,
-/// `e` proves `Eq(A, B)` at the sort of `A`, and `x` is a value of `A`; the
+/// `e` proves `Equal(A, B)` at the sort of `A`, and `x` is a value of `A`; the
 /// cast is a value of `B`. The types and the proof stand erased.
 fn cast_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,

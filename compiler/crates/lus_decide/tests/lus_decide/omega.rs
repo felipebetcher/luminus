@@ -3,7 +3,7 @@
 //!
 //! The problems here are written by hand the way the checker reads them:
 //! `Le(a, b)` is `b - a >= 0`, `Lt(a, b)` is `b - a - 1 >= 0`, `Not(Le(a, b))`
-//! is `a - b - 1 >= 0`, an `Eq(Nat, a, b)` is two facts, and a truncated `sub`
+//! is `a - b - 1 >= 0`, an `Equal(Nat, a, b)` is two facts, and a truncated `sub`
 //! is an unknown with two guarded facts.
 //!
 //! Every answer is read back: a proof goes through the trusted checker again,
@@ -139,7 +139,7 @@ fn every_capacity_is_at_least_zero() {
 #[test]
 fn a_vector_that_is_not_full_has_room() {
     // `Lt(nat(len), nat(cap))` under `Le(nat(len), nat(cap))` and
-    // `Not(Eq(Nat, nat(len), nat(cap)))`, which is what the `no` branch of
+    // `Not(Equal(Nat, nat(len), nat(cap)))`, which is what the `no` branch of
     // `==` leaves behind. It takes the split in three and `End::Differ`.
     let problem = Problem {
         unknowns: 2,
@@ -551,7 +551,7 @@ fn a_fact_that_is_already_false_is_refuted_on_its_own() {
 
 #[test]
 fn a_difference_that_is_zero_whatever_the_unknowns_are_is_refuted() {
-    // `Not(Eq(Nat, a, a))` reads as `0 != 0`, which nothing meets.
+    // `Not(Equal(Nat, a, a))` reads as `0 != 0`, which nothing meets.
     let problem = Problem {
         unknowns: 1,
         differ: vec![lin(0, &[])],

@@ -37,7 +37,7 @@ places = function (
         xs_ok: i == length(xs),
         i_ok: nat(i) <= nat(count),
         cells: ghost Array(Place(count), count),
-        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(Place(count)))),
+        cells_ok: Equal(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(Place(count)))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {

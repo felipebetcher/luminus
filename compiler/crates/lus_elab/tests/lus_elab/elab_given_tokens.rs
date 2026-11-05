@@ -10,11 +10,11 @@ use std_lib::run;
 fn a_token_given_by_name_is_cast_along_a_proof_of_its_address() {
     let out = run(
         "pub extern take4: function (p: Ref(u64), a: Access(p, .Init(4))) -> (a);\n\
-         pub named = function (base: Ref(Array(u64, 2)), left: Ref(u64), same: Eq(left, at_cell(base, 0)),\n\
+         pub named = function (base: Ref(Array(u64, 2)), left: Ref(u64), same: Equal(left, at_cell(base, 0)),\n\
          \x20                    a: Access(at_cell(base, 0), .Init(4))) -> (a: Access(left, .Init(4))) {\n\
          \x20   take4(p = left, a = a);\n\
          };\n\
-         pub found = function (base: Ref(Array(u64, 2)), left: Ref(u64), same: Eq(left, at_cell(base, 0)),\n\
+         pub found = function (base: Ref(Array(u64, 2)), left: Ref(u64), same: Equal(left, at_cell(base, 0)),\n\
          \x20                    a: Access(at_cell(base, 0), .Init(4))) -> (a: Access(left, .Init(4))) {\n\
          \x20   take4(p = left);\n\
          };\n",

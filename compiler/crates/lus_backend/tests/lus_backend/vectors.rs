@@ -292,7 +292,7 @@ impl Checks {
     /// The whole program.
     fn text(&mut self) -> String {
         self.section();
-        let mut out = String::from("variant Dec { yes; no; }\nsymbol exit(int)\n");
+        let mut out = String::from("variant Decision { yes; no; }\nsymbol exit(int)\n");
         for line in &self.head {
             out.push_str(line);
             out.push('\n');
@@ -304,7 +304,7 @@ impl Checks {
             out.push_str(&format!(
                 "function same{width}(v0: i{width}, v1: i{width}, v2: i64) -> () {{\n\
                  b0(v0: i{width}, v1: i{width}, v2: i64):\n\
-                 \x20   v3 = compare eq i{width} v0, v1 : Dec\n\
+                 \x20   v3 = compare eq i{width} v0, v1 : Decision\n\
                  \x20   switch v3 {{ yes => b1, no => b2 }}\n\
                  b1():\n    return\n\
                  b2():\n    call fail(v2)\n    unreachable\n}}\n\n"
@@ -966,7 +966,7 @@ fn a_vector_constant_is_one_constant_of_llvm() {
 /// The errors of a program of one function, `run`, of these lines.
 fn refused(params: &str, body: &str) -> Vec<RirErrorKind> {
     let text = format!(
-        "variant Dec {{ yes; no; }}\n\nfunction run({params}) -> () {{\nb0({params}):\n{body}    return\n}}\n"
+        "variant Decision {{ yes; no; }}\n\nfunction run({params}) -> () {{\nb0({params}):\n{body}    return\n}}\n"
     );
     let program = match parse_program(&text) {
         Ok(program) => program,

@@ -176,7 +176,7 @@ range_at = tracked function (
     n: Nat,
     at: Ref(Array(u64, m)),
     from: Nat,
-    same: Eq(at, memory.at_offset(base, from, count = m)),
+    same: Equal(at, memory.at_offset(base, from, count = m)),
     long: m == n,
     cells: ghost Array(u64, m),
     filled: Filled(cells),
@@ -272,7 +272,7 @@ quarters = tracked function (whole: Access(data, start))
 };
 
 // An access at an address equal to its own.
-moved = tracked function (T: Type, a: Ref(T), b: Ref(T), same: Eq(a, b), content: Content(T), access: Access(a, content)) -> (access: Access(b, content)) {
+moved = tracked function (T: Type, a: Ref(T), b: Ref(T), same: Equal(a, b), content: Content(T), access: Access(a, content)) -> (access: Access(b, content)) {
     .Refl = same;
     (access)
 };

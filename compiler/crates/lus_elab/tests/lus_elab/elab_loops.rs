@@ -810,7 +810,7 @@ pub f = function (x: u64, k: Nat = loop (n: Nat = .Succ(.Zero)) { self(n = n) })
 
 const IN_AN_EXTERN: &str = "\
 pub zero: Nat = .Zero;
-extern g: function (x: u64, p: Eq(zero, loop (i: u64 = 0) { self(i) })) -> u64;
+extern g: function (x: u64, p: Equal(zero, loop (i: u64 = 0) { self(i) })) -> u64;
 ";
 
 #[test]
@@ -1122,7 +1122,7 @@ fn a_loop_that_is_an_action_by_its_type_is_bound_as_a_new_value() {
         let Some((_, after)) = body.split_once("match done.b") else {
             panic!("{name}: no match on done.b: {body}");
         };
-        assert!(after.contains("Eq(Pend, done.b, Mk)"), "{name}: {body}");
+        assert!(after.contains("Equal(Pend, done.b, Mk)"), "{name}: {body}");
         assert!(!after.contains("loop"), "{name}: {body}");
     }
 }

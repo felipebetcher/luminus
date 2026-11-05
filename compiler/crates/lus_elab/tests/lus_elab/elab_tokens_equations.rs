@@ -31,9 +31,9 @@ pub extern moved_back: function (
     a: u64,
     not_null: nat(a) != 0,
     same: nat(a) == nat(number(at)),
-) -> Eq(moved(at, a, not_null = not_null).to, at);
+) -> Equal(moved(at, a, not_null = not_null).to, at);
 pub extern from_number: function (a: u64, at: ghost Ref(u64), same: nat(a) == nat(number(at)))
-    -> (back: Ref(u64), is: Eq(back, at));
+    -> (back: Ref(u64), is: Equal(back, at));
 ";
 
 fn passes(name: &str, text: &str, refusals: &[&str]) -> Out {
@@ -152,7 +152,7 @@ fn an_equation_under_a_field_of_a_call_answers_the_request() {
          \x20   first: nat(a) != 0,\n\
          \x20   second: nat(b) != 0,\n\
          \x20   same: nat(b) == nat(number(at)),\n\
-         ) -> Eq(moved(at = moved(at, a, not_null = first).to, a = b, not_null = second).to, at);\n\
+         ) -> Equal(moved(at = moved(at, a, not_null = first).to, a = b, not_null = second).to, at);\n\
          pub through = function (\n\
          \x20   p: Ref(u64),\n\
          \x20   a: u64,\n\

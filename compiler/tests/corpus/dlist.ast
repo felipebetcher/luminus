@@ -349,7 +349,7 @@
           (binder holds
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (path
                     (name entry)
@@ -448,7 +448,7 @@
                 (name Node)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name first_or)
@@ -535,7 +535,7 @@
               (name inst))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name last_or)
@@ -618,7 +618,7 @@
     (binder none
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name last_or)
@@ -741,7 +741,7 @@
     (binder holds
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (path
               (name last)
@@ -941,7 +941,7 @@
           (binder same
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name items))
                 (arg
@@ -971,7 +971,7 @@
           (binder holds
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (path
                     (name last)
@@ -1260,14 +1260,14 @@
     (binder same
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name a))
           (arg
             (name b)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name snoc)
@@ -1341,7 +1341,7 @@
           (binder same
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name nodes))
                 (arg
@@ -1450,7 +1450,7 @@
           (binder same
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (ctor Cons)
@@ -1626,7 +1626,7 @@
       (binder starts
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (call
                 (name first_or)
@@ -1653,7 +1653,7 @@
           (binder empty
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name items))
                 (arg
@@ -1727,7 +1727,7 @@
       (binder ends
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (call
                 (name last_or)
@@ -1754,7 +1754,7 @@
           (binder empty
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name items))
                 (arg
@@ -1843,7 +1843,7 @@
       (binder starts
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (call
                 (name first_or)
@@ -1927,7 +1927,7 @@
           (binder same
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name items))
                 (arg
@@ -1940,7 +1940,7 @@
           (binder ends
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name last_or)
@@ -2063,7 +2063,7 @@
       (binder ends
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (call
                 (name last_or)
@@ -2147,7 +2147,7 @@
           (binder same
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name items))
                 (arg
@@ -2160,7 +2160,7 @@
           (binder starts
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name first_or)
@@ -2423,7 +2423,7 @@
         (binder first
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name head))
               (arg
@@ -2436,7 +2436,7 @@
         (binder last
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name tail))
               (arg
@@ -2857,7 +2857,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name got))
               (arg
@@ -3569,7 +3569,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name items))
               (arg

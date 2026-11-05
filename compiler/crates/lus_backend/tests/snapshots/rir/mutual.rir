@@ -1,4 +1,4 @@
-variant Dec { yes; no; }
+variant Decision { yes; no; }
 
 function start() -> () {
 b0():
@@ -10,7 +10,7 @@ b0():
 function even(v0: i64) -> (i64) cycle 0 {
 b0(v0: i64):
     v1 = const 0
-    v2 = compare eq i64 v0, v1 : Dec
+    v2 = compare eq i64 v0, v1 : Decision
     switch v2 { yes => b1, no => b2 }
 b1():
     v3 = const 1
@@ -24,7 +24,7 @@ b2():
 function odd(v0: i64) -> (i64) cycle 0 {
 b0(v0: i64):
     v1 = const 0
-    v2 = compare eq i64 v0, v1 : Dec
+    v2 = compare eq i64 v0, v1 : Decision
     switch v2 { yes => b1, no => b2 }
 b1():
     v3 = const 0

@@ -7,7 +7,7 @@
 //! and the integers of `machine.lus` (`lang.md` 2.11).
 //!
 //! The programs are written in the core with no library under them. `u64`,
-//! `Ref`, a token, a fact and `Dec` are declared here, and each extern of the
+//! `Ref`, a token, a fact and `Decision` are declared here, and each extern of the
 //! library is declared under its qualified name, and is that name of the
 //! table of the library, with the binders its file gives it, in order, since the table reads an argument by its place. The
 //! type of a binder that is not in the program is the simplest there is: a
@@ -96,7 +96,7 @@ struct Hand {
     /// `Fact`, and `fact`, the one value of it a test names.
     fact_ty: TermId,
     fact: GlobalId,
-    /// `Dec = type { Yes, No }`.
+    /// `Decision = type { Yes, No }`.
     dec: TypeConId,
     yes: CtorId,
     no: CtorId,
@@ -150,7 +150,7 @@ impl Hand {
         let fact_id = b.declare("Fact", zero);
         let fact_ty = b.global(fact_id);
         let fact = b.declare("fact", fact_ty);
-        let dec = b.declare_type_of("Dec", &[], &[], Some(Class::Many));
+        let dec = b.declare_type_of("Decision", &[], &[], Some(Class::Many));
         let yes = b.declare_ctor(dec, "Yes", &[], &[]);
         let no = b.declare_ctor(dec, "No", &[], &[]);
         let order = b.declare_type_of("Order", &[], &[], Some(Class::Zero));
@@ -230,7 +230,7 @@ impl Hand {
         self.b.app(head, &[ty])
     }
 
-    /// `Dec`.
+    /// `Decision`.
     fn dec_ty(&mut self) -> TermId {
         self.b.type_con(self.dec)
     }
@@ -636,7 +636,7 @@ struct Atomic {
     /// What `store` gives: tokens and facts.
     stored: TermId,
     compare_exchange: GlobalId,
-    /// `(found: u64, ok: Dec, ..)`.
+    /// `(found: u64, ok: Decision, ..)`.
     exchanged: TermId,
     rmw: GlobalId,
     /// `(old: u64, ..)`.
@@ -958,13 +958,13 @@ impl Hand {
     }
 }
 
-/// The `Dec` of a lowered program.
+/// The `Decision` of a lowered program.
 fn dec_of(program: &Program) -> VariantId {
     let index = program
         .variants
         .iter()
-        .position(|variant| variant.name == "Dec")
-        .expect("the program has a Dec");
+        .position(|variant| variant.name == "Decision")
+        .expect("the program has a Decision");
     VariantId::new(index as u32)
 }
 
@@ -1396,7 +1396,7 @@ fn the_x86_assembly_has_no_branch_after_a_load() {
 /// Each instruction that writes a sequential cell, and each at `.Sequential`
 /// and at a weaker order over a `Cell`, then a plain store to another cell,
 /// which Arm would be free to do first.
-const STORE_THEN_STORE: &str = "variant Dec { Yes; No; }
+const STORE_THEN_STORE: &str = "variant Decision { Yes; No; }
 
 function put(v0: ptr, v1: ptr) -> () {
 b0(v0: ptr, v1: ptr):
@@ -1442,7 +1442,7 @@ function swap(v0: ptr, v1: ptr) -> (i64) {
 b0(v0: ptr, v1: ptr):
     v2 = const 1
     v3 = const 2
-    v4, v5 = atomicexchange seqcell seqcell v0, v2, v3 : Dec
+    v4, v5 = atomicexchange seqcell seqcell v0, v2, v3 : Decision
     store v1, v2
     return v4
 }
@@ -1451,7 +1451,7 @@ function swapped(v0: ptr, v1: ptr) -> (i64) {
 b0(v0: ptr, v1: ptr):
     v2 = const 1
     v3 = const 2
-    v4, v5 = atomicexchange acqrel seqcst v0, v2, v3 : Dec
+    v4, v5 = atomicexchange acqrel seqcst v0, v2, v3 : Decision
     store v1, v2
     return v4
 }
@@ -1476,7 +1476,7 @@ function cellswap(v0: ptr, v1: ptr) -> (i64) {
 b0(v0: ptr, v1: ptr):
     v2 = const 1
     v3 = const 2
-    v4, v5 = atomicexchange seqcst seqcst v0, v2, v3 : Dec
+    v4, v5 = atomicexchange seqcst seqcst v0, v2, v3 : Decision
     store v1, v2
     return v4
 }
@@ -1612,7 +1612,7 @@ fn the_x86_assembly_has_an_exchange_for_a_store_at_sequential_and_no_barrier() {
 /// load at `.Sequential` of a `Cell`, which Arm would be free to do before
 /// the plain load. A read of a sequential cell needs a barrier there, and
 /// the load of a `Cell` none.
-const LOAD_THEN_READ: &str = "variant Dec { Yes; No; }
+const LOAD_THEN_READ: &str = "variant Decision { Yes; No; }
 
 function get(v0: ptr, v1: ptr) -> (i64, i64) {
 b0(v0: ptr, v1: ptr):
@@ -1625,7 +1625,7 @@ function swap(v0: ptr, v1: ptr) -> (i64, i64) {
 b0(v0: ptr, v1: ptr):
     v2 = load v1 : i64
     v3 = const 1
-    v4, v5 = atomicexchange seqcell seqcell v0, v2, v3 : Dec
+    v4, v5 = atomicexchange seqcell seqcell v0, v2, v3 : Decision
     return v2, v4
 }
 
@@ -2219,7 +2219,7 @@ fn the_interpreter_refuses_a_second_join_of_one_thread() {
 
 /// Threads made and never joined until one is not made: the status is how
 /// many were.
-const UNTIL_NONE: &str = "variant Dec { yes; no; }
+const UNTIL_NONE: &str = "variant Decision { yes; no; }
 symbol exit(int)
 
 function worker(v0: ptr) -> () {
@@ -2235,7 +2235,7 @@ b0():
 b1(v2: i64):
     v3 = threadcreate v0, worker, v0
     v4 = const 0
-    v5 = compare eq i64 v3, v4 : Dec
+    v5 = compare eq i64 v3, v4 : Decision
     switch v5 { yes => b2, no => b3 }
 b2():
     v6 = const 1

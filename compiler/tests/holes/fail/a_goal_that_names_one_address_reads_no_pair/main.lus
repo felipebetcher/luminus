@@ -6,5 +6,5 @@
 
 both = function (a: Ref(u64), b: Ref(u64), c: Ref(u64), x: ghost u64, y: ghost u64,
                  left: Access(a, x), right: Access(b, y))
-    -> (left, right, apart: Not(Eq(a, c))) {   //~ ERROR LUS3002
+    -> (left, right, apart: Not(Equal(a, c))) {   //~ ERROR LUS3002
 };

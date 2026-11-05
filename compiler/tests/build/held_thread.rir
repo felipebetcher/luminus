@@ -1,6 +1,6 @@
 variant Result_ptr_i64 { Ok(ptr); Error(i64); }
 variant ptr_test { equal; differ; }
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 layout tuple = struct { [i64; 5000] }
 layout thread = struct { i64, tuple, code, i64 }
 layout thread_head = struct { i64, [i64; 5000] }
@@ -51,7 +51,7 @@ b6(v14: ptr):
     callsymbol free(v14)
     v27 = call main_dlast(v18)
     v28 = const 7
-    v29 = compare eq i64 v27, v28 : Dec
+    v29 = compare eq i64 v27, v28 : Decision
     switch v29 { Yes => b8, No => b9 }
 b7(v15: i64):
     v34 = string s2

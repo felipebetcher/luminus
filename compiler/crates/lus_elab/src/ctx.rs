@@ -2452,13 +2452,13 @@ impl<'s, 'r> Ctx<'s, 'r> {
         level
     }
 
-    /// What a type that is an `Eq` computes to, by the table of `lang.md`
+    /// What a type that is an `Equal` computes to, by the table of `lang.md`
     /// 1.5, where a function, a tuple, a call or a field meets it; `None`
-    /// for any other type, and for an `Eq` that does not compute.
+    /// for any other type, and for an `Equal` that does not compute.
     ///
     /// # Cost
     ///
-    /// One force of the type, and where it is an `Eq` one
+    /// One force of the type, and where it is an `Equal` one
     /// [`lus_core::equality::unfold_eq`].
     pub fn unfold_equality(&mut self, ty: &Value<'r>) -> Elab<'r, Option<Value<'r>>> {
         let forced = self.force(ty)?;

@@ -1,6 +1,6 @@
 variant niche Option_ptr { None; Some(ptr); }
 variant ptr_test { equal; differ; }
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol malloc(i64) -> ptr
 symbol exit(int)
 symbol free(ptr)
@@ -47,7 +47,7 @@ b8():
     v19 = load v7 : i64
     v20 = load v7 : i64
     callsymbol free(v7)
-    v21 = compare eq i64 v19, v20 : Dec
+    v21 = compare eq i64 v19, v20 : Decision
     switch v21 { Yes => b9, No => b10 }
 b9():
     v22 = string s0

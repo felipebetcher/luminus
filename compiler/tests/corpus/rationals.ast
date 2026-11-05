@@ -649,7 +649,7 @@
             (name n)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_fraction)
@@ -709,7 +709,7 @@
             (name n)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_fraction)
@@ -760,7 +760,7 @@
         (name Rat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_fraction)
@@ -900,7 +900,7 @@
             (name d)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name int_mul)
@@ -1074,7 +1074,7 @@
     (binder cross
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name int_mul)
@@ -1097,7 +1097,7 @@
                     (name d1)))))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_fraction)
@@ -1180,7 +1180,7 @@
                                           (name same)
                                           (type
                                             (call
-                                              (name Eq)
+                                              (name Equal)
                                               (arg
                                                 (call
                                                   (name mul)
@@ -1266,7 +1266,7 @@
                           (name same)
                           (type
                             (call
-                              (name Eq)
+                              (name Equal)
                               (arg
                                 (call
                                   (name mul)
@@ -1356,7 +1356,7 @@
     (binder first
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name int_mul)
@@ -1380,7 +1380,7 @@
     (binder second
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name int_mul)
@@ -1403,7 +1403,7 @@
                     (name d2)))))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name int_mul)
@@ -1803,7 +1803,7 @@
     (binder first
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name int_mul)
@@ -1827,7 +1827,7 @@
     (binder second
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name int_mul)
@@ -1850,7 +1850,7 @@
                     (name d2)))))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name int_mul)
@@ -2060,7 +2060,7 @@
     (binder first
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name int_mul)
@@ -2084,7 +2084,7 @@
     (binder second
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name int_mul)
@@ -2572,7 +2572,7 @@
     (binder first
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name int_mul)
@@ -2596,7 +2596,7 @@
     (binder second
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name int_mul)
@@ -3069,7 +3069,7 @@
             (name d2)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_add)
@@ -3337,7 +3337,7 @@
             (name d2)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_mul)
@@ -4176,7 +4176,7 @@
             (name k)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_fraction)
@@ -4255,7 +4255,7 @@
           (name cross)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name int_mul)
@@ -4339,7 +4339,7 @@
         (name Rat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_add)
@@ -4394,7 +4394,7 @@
           (name tops)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name int_add)
@@ -4483,7 +4483,7 @@
         (name Rat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_add)
@@ -4499,7 +4499,7 @@
           (name tops)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name int_add)
@@ -4539,7 +4539,7 @@
           (name bottoms)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name mul)
@@ -4621,7 +4621,7 @@
         (name Rat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_add)
@@ -4678,7 +4678,7 @@
                   (name zero)
                   (type
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (call
                           (name int_add)
@@ -4770,7 +4770,7 @@
                   (name zero)
                   (type
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (call
                           (name int_add)
@@ -4841,7 +4841,7 @@
         (name Rat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_add)
@@ -5256,7 +5256,7 @@
           (name tops)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name left_top))
               (arg
@@ -5344,7 +5344,7 @@
         (name Rat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_mul)
@@ -5451,7 +5451,7 @@
         (name Rat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_mul)
@@ -5470,7 +5470,7 @@
           (name tops)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name int_mul)
@@ -5494,7 +5494,7 @@
           (name bottoms)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name mul)
@@ -5576,7 +5576,7 @@
         (name Rat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_mul)
@@ -5592,7 +5592,7 @@
           (name tops)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name int_mul)
@@ -5645,7 +5645,7 @@
         (name Rat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_mul)
@@ -5959,7 +5959,7 @@
         (name Rat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_mul)
@@ -6466,7 +6466,7 @@
           (name tops)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name sum))
               (arg
@@ -6598,7 +6598,7 @@
           (name bottoms)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name mul)
@@ -6779,14 +6779,14 @@
           (name Not)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name x))
               (arg
                 (ctor Zero)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_mul)
@@ -6877,7 +6877,7 @@
                   (name cross)
                   (type
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (call
                           (name int_mul)
@@ -7052,7 +7052,7 @@
                   (name product)
                   (type
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (call
                           (name int_mul)
@@ -7091,7 +7091,7 @@
                   (name cross)
                   (type
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (call
                           (name int_mul)
@@ -7235,14 +7235,14 @@
           (name Not)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name y))
               (arg
                 (ctor Zero)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_mul)
@@ -8311,7 +8311,7 @@
             (name x)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (name x))
         (arg
@@ -8322,7 +8322,7 @@
           (name cross)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name int_mul)
@@ -8424,7 +8424,7 @@
           (name Rat)))
       (result
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
               (name RatLe)
@@ -9678,7 +9678,7 @@
         (name Rat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_top)
@@ -9728,7 +9728,7 @@
         (name Rat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_bottom)
@@ -9775,7 +9775,7 @@
         (name Rat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_neg)
@@ -9822,7 +9822,7 @@
         (name Nat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_neg)
@@ -9885,7 +9885,7 @@
         (name Rat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_abs)
@@ -9935,7 +9935,7 @@
         (name Rat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_mul)
@@ -9986,7 +9986,7 @@
           (name zero)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name int_add)
@@ -10036,7 +10036,7 @@
           (name flip)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name int_mul)
@@ -10195,7 +10195,7 @@
         (name Rat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_mul)
@@ -10290,7 +10290,7 @@
         (name Rat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_mul)
@@ -10449,7 +10449,7 @@
         (name Rat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_sub)
@@ -10589,7 +10589,7 @@
             (name x)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_abs)
@@ -10645,7 +10645,7 @@
             (ctor Zero)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_abs)
@@ -10759,7 +10759,7 @@
         (name Rat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_mul)
@@ -10804,7 +10804,7 @@
             (name w)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_abs)
@@ -11297,7 +11297,7 @@
         (name Rat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_inverse)
@@ -11366,7 +11366,7 @@
             (name d)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_inverse)
@@ -11556,7 +11556,7 @@
     (binder same
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name rat_fraction)
@@ -11573,7 +11573,7 @@
                 (name d2)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name int_mul)
@@ -11732,7 +11732,7 @@
             (name d)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_abs)
@@ -11875,7 +11875,7 @@
                   (name turned)
                   (type
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (call
                           (name rat_fraction)
@@ -11969,7 +11969,7 @@
         (name Int)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_add)
@@ -12015,7 +12015,7 @@
           (name tops)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name int_add)
@@ -12080,7 +12080,7 @@
         (name Int)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_sub)
@@ -12158,7 +12158,7 @@
         (name Int)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name rat_mul)
@@ -12209,7 +12209,7 @@
         (name Int)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name int_mul)
@@ -12236,7 +12236,7 @@
           (name zero)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name int_add)
@@ -12607,7 +12607,7 @@
                   (name top)
                   (type
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (call
                           (name rat_top)
@@ -12623,7 +12623,7 @@
                   (name spelled)
                   (type
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (call
                           (name rat_fraction)
@@ -12750,7 +12750,7 @@
                   (name top)
                   (type
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (call
                           (name rat_top)
@@ -12791,7 +12791,7 @@
                   (name spelled)
                   (type
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (call
                           (name rat_fraction)
@@ -12833,7 +12833,7 @@
                   (name turned)
                   (type
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (call
                           (name rat_neg)

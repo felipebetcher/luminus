@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 variant Option_i8 { None; Some(i8); }
 variant i8_checked { value(i8); overflow; }
 variant Result_i8 { Ok(i8); Error; }
@@ -90,7 +90,7 @@ b0():
     v51 = load v50 : i8
     v52 = call examples_dwidths_dmix(v48, v51)
     v53 = const i8 207
-    v54 = compare eq i8 v52, v53 : Dec
+    v54 = compare eq i8 v52, v53 : Decision
     switch v54 { Yes => b1, No => b2 }
 b1():
     jump b3()
@@ -104,7 +104,7 @@ b3():
     v59 = load v58 : i16
     v60 = call examples_dwidths_dswap(v59)
     v61 = const i16 13330
-    v62 = compare eq i16 v60, v61 : Dec
+    v62 = compare eq i16 v60, v61 : Decision
     switch v62 { Yes => b4, No => b5 }
 b4():
     jump b6()
@@ -118,7 +118,7 @@ b6():
     v67 = load v66 : i32
     v68 = call examples_dwidths_dwhole(v67)
     v69 = const i32 1234567
-    v70 = compare eq i32 v68, v69 : Dec
+    v70 = compare eq i32 v68, v69 : Decision
     switch v70 { Yes => b7, No => b8 }
 b7():
     jump b9()
@@ -135,7 +135,7 @@ b9():
     v78 = load v77 : i64
     v79 = call examples_dwidths_dmiddle(v75, v78)
     v80 = const 15
-    v81 = compare eq i64 v79, v80 : Dec
+    v81 = compare eq i64 v79, v80 : Decision
     switch v81 { Yes => b10, No => b11 }
 b10():
     jump b12()
@@ -149,7 +149,7 @@ b12():
     v86 = load v85 : i8
     v87 = call examples_dwidths_dnegate(v86)
     v88 = const i8 5
-    v89 = compare eq i8 v87, v88 : Dec
+    v89 = compare eq i8 v87, v88 : Decision
     switch v89 { Yes => b13, No => b14 }
 b13():
     jump b15()
@@ -166,7 +166,7 @@ b15():
     v97 = load v96 : i16
     v98 = call examples_dwidths_dlarger(v94, v97)
     v99 = const i16 7
-    v100 = compare eq i16 v98, v99 : Dec
+    v100 = compare eq i16 v98, v99 : Decision
     switch v100 { Yes => b16, No => b17 }
 b16():
     jump b18()
@@ -180,7 +180,7 @@ b18():
     v105 = load v104 : i32
     v106 = call examples_dwidths_dhalf__up(v105)
     v107 = const i32 4294967292
-    v108 = compare eq i32 v106, v107 : Dec
+    v108 = compare eq i32 v106, v107 : Decision
     switch v108 { Yes => b19, No => b20 }
 b19():
     jump b21()
@@ -194,7 +194,7 @@ b21():
     v113 = load v112 : i32
     v114 = call examples_dwidths_ddouble(v113)
     v115 = const 18446744073709551602
-    v116 = compare eq i64 v114, v115 : Dec
+    v116 = compare eq i64 v114, v115 : Decision
     switch v116 { Yes => b22, No => b23 }
 b22():
     jump b24()
@@ -208,7 +208,7 @@ b24():
     v121 = load v120 : i8
     v122 = convert i8 to i64 v121
     v123 = const 202
-    v124 = compare eq i64 v122, v123 : Dec
+    v124 = compare eq i64 v122, v123 : Decision
     switch v124 { Yes => b25, No => b26 }
 b25():
     jump b27()
@@ -222,7 +222,7 @@ b27():
     v129 = load v128 : i64
     v130 = convert i64 to i16 v129
     v131 = const i16 300
-    v132 = compare eq i16 v130, v131 : Dec
+    v132 = compare eq i16 v130, v131 : Decision
     switch v132 { Yes => b28, No => b29 }
 b28():
     jump b30()
@@ -256,7 +256,7 @@ b36():
     v148 = load v147 : i32
     v149 = call examples_dwidths_dindex__of(v148)
     v150 = const 7
-    v151 = compare eq i64 v149, v150 : Dec
+    v151 = compare eq i64 v149, v150 : Decision
     switch v151 { Yes => b37, No => b38 }
 b37():
     jump b39()
@@ -290,7 +290,7 @@ b45():
     v167 = load v166 : i32
     v168 = convert signed i32 to i8 v167
     v169 = const i8 249
-    v170 = compare eq i8 v168, v169 : Dec
+    v170 = compare eq i8 v168, v169 : Decision
     switch v170 { Yes => b46, No => b47 }
 b46():
     jump b48()
@@ -307,7 +307,7 @@ b48():
     v178 = load v177 : i8
     v179 = int add i8 v175, v178
     v180 = const i8 9
-    v181 = compare eq i8 v179, v180 : Dec
+    v181 = compare eq i8 v179, v180 : Decision
     switch v181 { Yes => b49, No => b50 }
 b49():
     jump b51()
@@ -393,7 +393,7 @@ b0(v0: i8):
 
 function examples_dwidths_dlarger(v0: i16, v1: i16) -> (i16) total {
 b0(v0: i16, v1: i16):
-    v2 = compare slt i16 v0, v1 : Dec
+    v2 = compare slt i16 v0, v1 : Decision
     switch v2 { Yes => b1, No => b2 }
 b1():
     return v1

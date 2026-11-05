@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol open(ptr, signed i32, ...) -> i32
 symbol puts(const ptr) -> int
 symbol fcntl(signed i32, signed i32, ...) -> i32
@@ -24,7 +24,7 @@ b0():
     v2 = const i32 420
     v3 = callsymbol open(v0, v1, v2)
     v4 = const i32 0
-    v5 = compare slt i32 v3, v4 : Dec
+    v5 = compare slt i32 v3, v4 : Decision
     switch v5 { Yes => b1, No => b2 }
 b1():
     v6 = string s1
@@ -38,7 +38,7 @@ b3():
     v10 = const i32 1
     v11 = callsymbol fcntl(v3, v10)
     v12 = const i32 0
-    v13 = compare eq i32 v11, v12 : Dec
+    v13 = compare eq i32 v11, v12 : Decision
     switch v13 { Yes => b4, No => b5 }
 b4():
     v14 = string s3
@@ -53,7 +53,7 @@ b6():
     v19 = const i32 1
     v20 = callsymbol fcntl(v3, v18, v19)
     v21 = const i32 0
-    v22 = compare eq i32 v20, v21 : Dec
+    v22 = compare eq i32 v20, v21 : Decision
     switch v22 { Yes => b7, No => b8 }
 b7():
     v23 = string s5
@@ -68,7 +68,7 @@ b9():
     v28 = string s7
     v29 = callsymbol fcntl(v3, v27, v28)
     v30 = const i32 1
-    v31 = compare eq i32 v29, v30 : Dec
+    v31 = compare eq i32 v29, v30 : Decision
     switch v31 { Yes => b10, No => b11 }
 b10():
     v32 = string s8
@@ -83,7 +83,7 @@ b12():
     v37 = const i32 0
     v38 = callsymbol open(v36, v37)
     v39 = const i32 0
-    v40 = compare slt i32 v38, v39 : Dec
+    v40 = compare slt i32 v38, v39 : Decision
     switch v40 { Yes => b13, No => b14 }
 b13():
     v41 = string s11

@@ -145,7 +145,7 @@ fn check_form<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, expected: &Value<'r>) -> 
             ForContent::AsIs => {}
         }
     }
-    // A function or a tuple where an `Eq` is expected proves what the `Eq`
+    // A function or a tuple where an `Equal` is expected proves what the `Equal`
     // computes to: two functions are equal at every point, two claims when
     // each implies the other (`lang.md` 1.5).
     if matches!(ctx.expr(expr), Expr::Lambda { .. } | Expr::Tuple(_))

@@ -79,7 +79,7 @@ impl Prelude {
         let left = builder.erased("left", t_var);
         let t_again = builder.var(1);
         let right = builder.erased("right", t_again);
-        let eq = builder.declare_type("Eq", &[t_param, left], &[right]);
+        let eq = builder.declare_type("Equal", &[t_param, left], &[right]);
         // refl: Eq(T, left, left), under the parameters.
         let left_in_result = builder.var(0);
         let refl = builder.declare_ctor(eq, "refl", &[], &[left_in_result]);

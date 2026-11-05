@@ -2430,7 +2430,7 @@ fn bound_by_its_operator<'r>(ctx: &Ctx<'_, 'r>, stmt: StmtId) -> bool {
 /// nothing.
 ///
 /// A declared type, an `else`, or a pattern that is no plain name each make the
-/// statement more than the operator, and a comparison gives a `Dec`, whose
+/// statement more than the operator, and a comparison gives a `Decision`, whose
 /// binding may take the value apart. Those keep the statement of their own.
 fn operator_binding<'r>(ctx: &Ctx<'_, 'r>, stmt: StmtId) -> Option<(ExprId, Ident)> {
     let (name, value) = match ctx.stmt(stmt) {

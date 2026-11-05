@@ -1103,7 +1103,7 @@ impl<'r> Build<'_, 'r> {
         })
     }
 
-    /// `Eq(to_bytes(item), bytes)`, where the bytes read as `item` and are
+    /// `Equal(to_bytes(item), bytes)`, where the bytes read as `item` and are
     /// `.Uninit` where its layout leaves a byte free: `exact_to_bytes`.
     fn exact(&mut self, left: &Value<'r>, right: &Value<'r>) -> Result<Option<TermId>, CoreError> {
         let Some(to_bytes) = self.cx.signature().builtins().global(Known::BytesToBytes) else {
@@ -1222,7 +1222,7 @@ impl<'r> Build<'_, 'r> {
         eval_at(self.cx, &env, closure.body, self.depth)
     }
 
-    /// Whether `goal`, an `Eq(b, .Yes)`, has a `b` that computes to a
+    /// Whether `goal`, an `Equal(b, .Yes)`, has a `b` that computes to a
     /// constructor, which is then `.No`.
     fn computes_to_no(&mut self, goal: &Value<'r>) -> Result<bool, CoreError> {
         let Value::TypeCon(_, args) = self.force(goal, Unfolding::Yes)? else {

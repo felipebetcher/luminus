@@ -205,11 +205,11 @@ fn a_value_made_in_a_block_the_entry_does_not_reach_is_out_of_scope() {
 }
 
 /// A `switch` that goes two ways, with a block for each side and a join.
-const BRANCHES: &str = "variant Dec { yes; no; }
+const BRANCHES: &str = "variant Decision { yes; no; }
 
 function f(v0: i64) -> (i64) {
 b0(v0: i64):
-    v1 = compare ult i64 v0, v0 : Dec
+    v1 = compare ult i64 v0, v0 : Decision
     switch v1 { yes => b1, no => b2 }
 b1():
     v2 = const 1
@@ -263,11 +263,11 @@ fn a_value_of_one_branch_is_not_below_the_join() {
 #[test]
 fn a_value_that_the_branches_pass_on_is_in_scope_below_the_join() {
     clean(
-        "variant Dec { yes; no; }
+        "variant Decision { yes; no; }
 
 function f(v0: i64) -> (i64) {
 b0(v0: i64):
-    v1 = compare ult i64 v0, v0 : Dec
+    v1 = compare ult i64 v0, v0 : Decision
     switch v1 { yes => b1, no => b2 }
 b1():
     v2 = const 1
@@ -283,14 +283,14 @@ b3(v4: i64):
 }
 
 /// A loop whose body uses a value made before the loop.
-const LOOP: &str = "variant Dec { yes; no; }
+const LOOP: &str = "variant Decision { yes; no; }
 
 function f(v0: i64) -> (i64) {
 b0(v0: i64):
     v1 = const 0
     jump b1(v1)
 b1(v2: i64):
-    v3 = compare ult i64 v2, v0 : Dec
+    v3 = compare ult i64 v2, v0 : Decision
     switch v3 { yes => b2, no => b3 }
 b2():
     v4 = const 1
@@ -309,8 +309,8 @@ fn the_body_of_a_loop_sees_what_was_made_before_it() {
 #[test]
 fn the_header_of_a_loop_does_not_see_what_its_body_makes() {
     let text = LOOP.replace(
-        "v3 = compare ult i64 v2, v0 : Dec",
-        "v3 = compare ult i64 v5, v0 : Dec",
+        "v3 = compare ult i64 v2, v0 : Decision",
+        "v3 = compare ult i64 v5, v0 : Decision",
     );
     let found = errors(&text);
     assert_eq!(
@@ -832,14 +832,14 @@ fn what_is_no_code_address_still_crosses_to_c() {
     // An address, a machine word, C's `int`, a struct of them, and a variant
     // of two constructors all cross, with fields or without.
     clean(
-        "variant Dec { yes; no; }
+        "variant Decision { yes; no; }
 variant OptionI64 { some(i64); none; }
 variant Tree { node(ptr, OptionI64); leaf(i64); }
 layout Pair = struct { i64, ptr }
 layout Deep = struct { Pair, i64 }
-layout Holder = struct { Tree, Dec }
+layout Holder = struct { Tree, Decision }
 symbol puts(ptr) -> int
-symbol take(Pair, Dec, i64, int)
+symbol take(Pair, Decision, i64, int)
 symbol give(Deep) -> ptr
 symbol hold(Holder) -> OptionI64
 ",
@@ -1058,7 +1058,7 @@ fn the_facts_of_the_parameters_are_none_or_one_for_each() {
 /// A program with one block, around the instructions of a test.
 fn around(insts: &str) -> String {
     format!(
-        "variant Dec {{ yes; no; }}
+        "variant Decision {{ yes; no; }}
 variant OptionI64 {{ some(i64); none; }}
 variant Option3 {{ some(i64); none; extra; }}
 layout Node = struct {{ i64, ptr }}
@@ -1146,7 +1146,7 @@ fn an_atomic_instruction_is_at_an_order_it_admits() {
     refused("    atomicstore acquire v1, v0\n", Order::Acquire);
     refused("    atomicstore acqrel v1, v0\n", Order::AcquireRelease);
     refused(
-        "    v2, v3 = atomicexchange seqcst release v1, v0, v0 : Dec\n",
+        "    v2, v3 = atomicexchange seqcst release v1, v0, v0 : Decision\n",
         Order::Release,
     );
     refused("    fence relaxed\n", Order::Relaxed);
@@ -1169,7 +1169,7 @@ fn an_atomic_instruction_is_at_an_order_it_admits() {
         let order = order.text();
         let (found, ok) = (value(), value());
         every.push_str(&format!(
-            "    v{found}, v{ok} = atomicexchange {order} relaxed v1, v0, v0 : Dec\n"
+            "    v{found}, v{ok} = atomicexchange {order} relaxed v1, v0, v0 : Decision\n"
         ));
         every.push_str(&format!("    v{} = atomicadd {order} v1, v0\n", value()));
         every.push_str(&format!("    v{} = atomicsub {order} v1, v0\n", value()));
@@ -1207,7 +1207,7 @@ fn an_atomic_instruction_is_on_an_address_and_machine_words() {
         wrong(1, Ty::I64, Ty::Ptr)
     );
     assert_eq!(
-        one_around("    v2, v3 = atomicexchange seqcst seqcst v1, v0, v1 : Dec\n"),
+        one_around("    v2, v3 = atomicexchange seqcst seqcst v1, v0, v1 : Decision\n"),
         wrong(1, Ty::I64, Ty::Ptr)
     );
     assert_eq!(
@@ -1459,7 +1459,7 @@ fn a_thread_is_made_on_two_addresses_and_joined_by_its_word() {
 #[test]
 fn a_checked_operation_names_an_option() {
     assert_eq!(
-        one_around("    v2 = checked add i64 v0, v0 : Dec\n"),
+        one_around("    v2 = checked add i64 v0, v0 : Decision\n"),
         at(
             Some(0),
             Some(0),
@@ -1471,7 +1471,7 @@ fn a_checked_operation_names_an_option() {
         )
     );
     assert_eq!(
-        one_around("    v2 = checked mul i64 v0, v0 : Dec\n"),
+        one_around("    v2 = checked mul i64 v0, v0 : Decision\n"),
         at(
             Some(0),
             Some(0),
@@ -1523,7 +1523,7 @@ fn a_comparison_names_a_decision() {
 #[test]
 fn less_is_on_two_machine_words() {
     // Both operands are wrong, and both are reported.
-    let found = errors(&around("    v2 = compare ult i64 v1, v1 : Dec\n"));
+    let found = errors(&around("    v2 = compare ult i64 v1, v1 : Decision\n"));
     let want = at(
         Some(0),
         Some(0),
@@ -1540,7 +1540,7 @@ fn less_is_on_two_machine_words() {
 #[test]
 fn equal_is_on_two_addresses() {
     assert_eq!(
-        one_around("    v2 = equal v1, v0 : Dec\n"),
+        one_around("    v2 = equal v1, v0 : Decision\n"),
         at(
             Some(0),
             Some(0),
@@ -1552,14 +1552,14 @@ fn equal_is_on_two_addresses() {
             }
         )
     );
-    clean(&around("    v2 = compare eq i64 v0, v0 : Dec\n"));
-    clean(&around("    v2 = equal v1, v1 : Dec\n"));
+    clean(&around("    v2 = compare eq i64 v0, v0 : Decision\n"));
+    clean(&around("    v2 = equal v1, v1 : Decision\n"));
 }
 
 #[test]
 fn equal_is_on_no_variant() {
     let found = errors(&around(
-        "    v2 = compare ult i64 v0, v0 : Dec\n    v3 = equal v2, v2 : Dec\n",
+        "    v2 = compare ult i64 v0, v0 : Decision\n    v3 = equal v2, v2 : Decision\n",
     ));
     // Both operands are addresses.
     let want = at(
@@ -2043,12 +2043,12 @@ fn nothing_goes_back_to_the_entry_block() {
 fn no_arm_of_a_switch_goes_to_the_entry_block() {
     // The entry takes nothing, so that the arm that goes to it is wrong in
     // this one way alone.
-    let text = "variant Dec { yes; no; }
+    let text = "variant Decision { yes; no; }
 
 function f() -> () {
 b0():
     v0 = const 1
-    v1 = compare ult i64 v0, v0 : Dec
+    v1 = compare ult i64 v0, v0 : Decision
     switch v1 { yes => b0, no => b1 }
 b1():
     return
@@ -2105,7 +2105,7 @@ fn a_switch_is_on_a_variant() {
 
 #[test]
 fn a_switch_names_a_constructor_its_variant_has() {
-    let text = "variant Dec { yes; no; }\n\nfunction f(v0: i64) -> () {\nb0(v0: i64):\n    v1 = compare ult i64 v0, v0 : Dec\n    switch v1 { 0 => b1, 4 => b1 }\nb1():\n    return\n}\n";
+    let text = "variant Decision { yes; no; }\n\nfunction f(v0: i64) -> () {\nb0(v0: i64):\n    v1 = compare ult i64 v0, v0 : Decision\n    switch v1 { 0 => b1, 4 => b1 }\nb1():\n    return\n}\n";
     assert_eq!(
         one(text),
         at(
@@ -2122,7 +2122,7 @@ fn a_switch_names_a_constructor_its_variant_has() {
 
 #[test]
 fn a_switch_names_a_constructor_at_most_once() {
-    let text = "variant Dec { yes; no; }\n\nfunction f(v0: i64) -> () {\nb0(v0: i64):\n    v1 = compare ult i64 v0, v0 : Dec\n    switch v1 { yes => b1, yes => b1 }\nb1():\n    return\n}\n";
+    let text = "variant Decision { yes; no; }\n\nfunction f(v0: i64) -> () {\nb0(v0: i64):\n    v1 = compare ult i64 v0, v0 : Decision\n    switch v1 { yes => b1, yes => b1 }\nb1():\n    return\n}\n";
     assert_eq!(
         one(text),
         at(
@@ -2414,7 +2414,7 @@ fn a_variant_the_program_does_not_have_is_reported() {
 
 #[test]
 fn a_constructor_the_variant_does_not_have_is_reported() {
-    let text = "variant Dec { yes; no; }\n";
+    let text = "variant Decision { yes; no; }\n";
     let mut built = program(text);
     built.functions.push(Function {
         name: "f".to_string(),
@@ -2786,7 +2786,7 @@ fn describe_writes_an_id_the_program_does_not_have_with_a_question_mark() {
 // ---- arrays, the stack and the niche --------------------------------------
 
 /// The head of every program of the stack below.
-const STACK_HEAD: &str = "variant Dec { yes; no; }\nvariant niche Link { next(ptr); end; }\n";
+const STACK_HEAD: &str = "variant Decision { yes; no; }\nvariant niche Link { next(ptr); end; }\n";
 
 /// A program of the stack: the head, then the function.
 fn stack_program(body: &str) -> String {
@@ -2806,7 +2806,7 @@ b0(v0: i64):
     v1 = alloca i64, v0
     v2 = const 0
     v3 = elemaddr inbounds v1, i64, v2
-    v4 = compare ult i64 v2, v0 : Dec
+    v4 = compare ult i64 v2, v0 : Decision
     switch v4 { yes => b1, no => b2 }
 b1():
     store v3, v0
@@ -2886,7 +2886,7 @@ b0(v0: i64, v1: ptr):
     jump b1(v1)
 b1(v2: ptr):
     v3 = alloca i64, v0
-    v4 = compare ult i64 v0, v0 : Dec
+    v4 = compare ult i64 v0, v0 : Decision
     switch v4 { yes => b2, no => b3 }
 b2():
     jump b1(v3)
@@ -2902,7 +2902,7 @@ fn the_address_of_an_array_on_the_stack_reaches_a_join_its_block_does_not_domina
     clean(&stack_program(
         "function f(v0: i64, v1: ptr) -> () {
 b0(v0: i64, v1: ptr):
-    v2 = compare ult i64 v0, v0 : Dec
+    v2 = compare ult i64 v0, v0 : Decision
     switch v2 { yes => b1, no => b2 }
 b1():
     v3 = alloca i64, v0
@@ -2931,7 +2931,7 @@ fn the_field_of_an_arm_on_a_variant_that_holds_the_array_goes_past_its_blocks() 
 b0(v0: i64):
     jump b1()
 b1():
-    v1 = compare ult i64 v0, v0 : Dec
+    v1 = compare ult i64 v0, v0 : Decision
     switch v1 { yes => b2, no => b4 }
 b2():
     v2 = alloca i64, v0
@@ -2959,7 +2959,7 @@ b1(v1: i64):
     v2 = slot [i64; 2]
     v3 = slot i64
     store v3, v2
-    v4 = compare ult i64 v1, v0 : Dec
+    v4 = compare ult i64 v1, v0 : Decision
     switch v4 { yes => b2, no => b3 }
 b2():
     jump b1(v1)
@@ -2980,7 +2980,7 @@ b0():
     v0 = slot i64
     v1 = fieldaddr v0, Pair, 0
     v2 = null
-    v3 = equal v2, v2 : Dec
+    v3 = equal v2, v2 : Decision
     switch v3 { yes => b1, no => b2 }
 b1():
     return v1
@@ -3147,7 +3147,7 @@ b1(v1: ptr, v2: i64):
     v3 = alloca i64, v2
     v4 = call id(v3)
     v5 = const 0
-    v6 = compare ult i64 v5, v2 : Dec
+    v6 = compare ult i64 v5, v2 : Decision
     switch v6 {{ yes => b2, no => b3 }}
 b2():
     jump b1(v4, v5)
@@ -3205,7 +3205,7 @@ b2(v4: i64):
 b0(v0: i64):
     jump b1()
 b1():
-    v1 = compare ult i64 v0, v0 : Dec
+    v1 = compare ult i64 v0, v0 : Decision
     switch v1 {{ yes => b2, no => b3 }}
 b2():
     v2 = alloca i64, v0
@@ -3214,7 +3214,7 @@ b2():
 b3():
     v4 = null
     v7 = const 0
-    v8 = compare ult i64 v0, v0 : Dec
+    v8 = compare ult i64 v0, v0 : Decision
     switch v8 {{ yes => b4, no => b7 }}
 b4():
     jump b5(v4)

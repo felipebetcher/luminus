@@ -14,8 +14,8 @@ driver = std.driver;
 (Descriptor, Waits, Open, Stopped) = std.system;
 
 // A range at one count is the range at a count equal to it.
-recount = function (n: Nat, buffer: Ref(Array(u8, n)), from: Nat, s: Nat, t: Nat, same: s == t, piece: Ref(Array(u8, s)), at: Eq(piece, at_offset(buffer, from, count = s)))
-    -> Eq(cast(value = piece, Family = function (c: Nat) -> Type { Ref(Array(u8, c)) }, eq = same), at_offset(buffer, from, count = t)) {
+recount = function (n: Nat, buffer: Ref(Array(u8, n)), from: Nat, s: Nat, t: Nat, same: s == t, piece: Ref(Array(u8, s)), at: Equal(piece, at_offset(buffer, from, count = s)))
+    -> Equal(cast(value = piece, Family = function (c: Nat) -> Type { Ref(Array(u8, c)) }, eq = same), at_offset(buffer, from, count = t)) {
     match same {
         .Refl { at }
     }
@@ -32,7 +32,7 @@ cut_from = function (
     within: nat(from) <= nat(size),
 ) -> (
     piece: Ref(Array(u8, sub(size, from))),
-    on: Eq(piece, at_offset(buffer, from, count = sub(size, from))),
+    on: Equal(piece, at_offset(buffer, from, count = sub(size, from))),
     cells: ghost Array(u8, sub(size, from)),
     is: cells == drop(from, contents(items)),
     full: Filled(cells),
@@ -57,7 +57,7 @@ mend_from = function (
     from: usize,
     within: nat(from) <= nat(size),
     piece: Ref(Array(u8, sub(size, from))),
-    on: Eq(piece, at_offset(buffer, from, count = sub(size, from))),
+    on: Equal(piece, at_offset(buffer, from, count = sub(size, from))),
     cells: ghost Array(u8, sub(size, from)),
     is: cells == drop(from, contents(items)),
     front: Access(at_offset(buffer, 0, count = from), take(from, contents(items))),

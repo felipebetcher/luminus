@@ -124,7 +124,7 @@ fn a_search_step_with_the_order_of_u64_as_its_key_elaborates() {
 fn a_key_given_a_runtime_order_names_the_instance_in_scope() {
     let text = format!(
         "{PROBE}\npub given = function (at: function (i: u64) -> u64, \
-         same: function (a: u64, b: u64) -> Dec(a == b)) -> Option(u64) {{\n    \
+         same: function (a: u64, b: u64) -> Decision(a == b)) -> Option(u64) {{\n    \
          probe(at, lower = 0, upper = 9, key = 5, ord = .Ord(\n        lt = function (a, b) {{ a < b }},\n        eq = same,\n    ))\n}};\n"
     );
     let errors = own_errors(&text);
@@ -249,8 +249,8 @@ pub unsigned = function (x: u64) -> u64 {
     y: u64 = 7;
     sum = const { y + 4 };
     mixed = const { xor(a = { y * 6 } / 4 % 4, b = xor(a = shift_right(a = shift_left(a = y, b = 3).result, b = 1).result, b = 5).result).result };
-    one: Eq(sum, 11, T = u64) = .Refl;
-    two: Eq(mixed, 27, T = u64) = .Refl;
+    one: Equal(sum, 11, T = u64) = .Refl;
+    two: Equal(mixed, 27, T = u64) = .Refl;
     xor(a = sum, b = x).result
 };
 
@@ -258,8 +258,8 @@ pub signed = function (x: i8) -> i8 {
     y: i8 = -7;
     sum = const { y + 2 };
     shifted = const { shift_right(a = y, b = 1).result };
-    one: Eq(sum, -5, T = i8) = .Refl;
-    two: Eq(shifted, -4, T = i8) = .Refl;
+    one: Equal(sum, -5, T = i8) = .Refl;
+    two: Equal(shifted, -4, T = i8) = .Refl;
     xor(a = sum, b = x).result
 };
 ";
@@ -275,8 +275,8 @@ pub signed = function (x: i8) -> i8 {
     y: i8 = -7;
     quotient = const { y / 2 };
     remainder = const { y % 2 };
-    one: Eq(quotient, -3, T = i8) = .Refl;
-    two: Eq(remainder, -1, T = i8) = .Refl;
+    one: Equal(quotient, -3, T = i8) = .Refl;
+    two: Equal(remainder, -1, T = i8) = .Refl;
     xor(a = quotient, b = x).result
 };
 ";
@@ -344,7 +344,7 @@ fn const_computes_a_wrapping_form_modulo_the_width() {
 pub unsigned = function (x: u8) -> u8 {
     y: u8 = 250;
     sum = const { add_wrap(a = y, b = 10).sum };
-    one: Eq(sum, 4, T = u8) = .Refl;
+    one: Equal(sum, 4, T = u8) = .Refl;
     xor(a = sum, b = x).result
 };
 
@@ -352,8 +352,8 @@ pub signed = function (x: i8) -> i8 {
     y: i8 = -128;
     diff = const { sub_wrap(a = y, b = 1).diff };
     product = const { mul_wrap(a = y, b = 3).product };
-    one: Eq(diff, 127, T = i8) = .Refl;
-    two: Eq(product, -128, T = i8) = .Refl;
+    one: Equal(diff, 127, T = i8) = .Refl;
+    two: Equal(product, -128, T = i8) = .Refl;
     xor(a = diff, b = x).result
 };
 ";
@@ -401,8 +401,8 @@ pub conversions = function (x: i8) -> i8 {
     low: u8 = 7;
     wrapped: i8 = const { convert_wrap(x = y, sign = .Signed, width = .W8).to };
     kept: i8 = const { convert(x = low, sign = .Signed, width = .W8).to };
-    one: Eq(wrapped, -6, T = i8) = .Refl;
-    two: Eq(kept, 7, T = i8) = .Refl;
+    one: Equal(wrapped, -6, T = i8) = .Refl;
+    two: Equal(kept, 7, T = i8) = .Refl;
     xor(a = wrapped, b = x).result
 };
 
@@ -438,15 +438,15 @@ fn an_operation_in_a_branch_of_a_match_checks() {
     // What `/` and `%` owe is a `Not`, a function type, decided under its
     // own parameter in a branch that defined a name (`lang.md` 2.6, 2.12).
     let text = "\
-pub quotient = function (o: Dec(Unit), v: u64) -> u64 {
+pub quotient = function (o: Decision(Unit), v: u64) -> u64 {
     match o { .Yes { v / 2 } .No { 0 } }
 };
 
-pub remainder = function (o: Dec(Unit), v: u64) -> u64 {
+pub remainder = function (o: Decision(Unit), v: u64) -> u64 {
     match o { .Yes { v % 2 } .No { 0 } }
 };
 
-pub wrapped = function (o: Dec(Unit), v: u64) -> u64 {
+pub wrapped = function (o: Decision(Unit), v: u64) -> u64 {
     match o { .Yes { add_wrap(a = v, b = 2).sum } .No { 0 } }
 };
 

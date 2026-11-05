@@ -67,7 +67,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nth)
@@ -263,7 +263,7 @@
     (binder count_ok
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)

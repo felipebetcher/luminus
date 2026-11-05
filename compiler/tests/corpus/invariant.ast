@@ -311,7 +311,7 @@
               (block
                 (tail
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (name owner))
                     (arg

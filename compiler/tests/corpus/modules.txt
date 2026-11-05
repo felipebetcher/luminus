@@ -7,7 +7,7 @@ module std.prelude
   item pub Empty def after 1
   item pub Not def after 2
   item pub absurd def after 3
-  item pub Eq def after 4
+  item pub Equal def after 4
   item pub sym def after 5
   item pub trans def after 6
   item pub cong def after 7
@@ -16,7 +16,7 @@ module std.prelude
   item pub cast_with def after 10
   item pub Option def after 11
   item pub Result def after 12
-  item pub Dec def after 13
+  item pub Decision def after 13
   item pub Maybe def after 14
   item pub Bool def after 15
   item pub Splits extern after 16
@@ -1563,7 +1563,7 @@ module std.floats
   item pub order_key def after 28
   item pub Ordered def after 29
   item pub Before def after 30
-  item pub NotAfter def after 31
+  item pub BeforeOrSame def after 31
   item pub Same def after 32
   item pub less extern after 33
   item pub less_equal extern after 34
@@ -1634,7 +1634,7 @@ module examples.floating
   bound sign_bit = floats.sign_bit
   bound class_of = floats.class_of
   bound Before = floats.Before
-  bound NotAfter = floats.NotAfter
+  bound BeforeOrSame = floats.BeforeOrSame
   bound Same = floats.Same
   bound negate = floats.negate
   bound abs = floats.abs

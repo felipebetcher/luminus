@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol puts(const ptr) -> int
 string s0 = "ten"
 string s1 = "wrong"
@@ -22,7 +22,7 @@ b0():
     v13 = int addnuw i64 v12, v8
     v14 = int addnuw i64 v13, v11
     v15 = const 10
-    v16 = compare eq i64 v14, v15 : Dec
+    v16 = compare eq i64 v14, v15 : Decision
     switch v16 { Yes => b1, No => b2 }
 b1():
     v17 = string s0
@@ -57,7 +57,7 @@ b0(v0: i64):
     v1 = const 0
     jump b1(v1)
 b1(v2: i64):
-    v3 = compare ult i64 v2, v0 : Dec
+    v3 = compare ult i64 v2, v0 : Decision
     switch v3 { Yes => b2, No => b3 }
 b2():
     v4 = const 1

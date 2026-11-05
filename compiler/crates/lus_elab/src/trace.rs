@@ -55,7 +55,7 @@ pub(crate) struct Did<'r> {
     /// The events in front of `done`, newest first, under the locals in
     /// scope.
     pub did: Value<'r>,
-    /// The proof of `Eq(held, append(did, done))`.
+    /// The proof of `Equal(held, append(did, done))`.
     pub proof: Option<TermId>,
 }
 
@@ -653,7 +653,7 @@ fn cases<'r>(
     let list = ctx.add(Term::Match(list), at.origin);
     let did = ctx.eval_in(&at.env, list)?;
     // `append` is stuck on the `match`, so even where each branch converts
-    // the whole needs the proof by cases. Each branch proves `Eq(held,
+    // the whole needs the proof by cases. Each branch proves `Equal(held,
     // append(did, done))` where the `match` refines the variable, so the
     // motive names no binder of its own (`lang.md` 2.6).
     let Some(eq) = ctx.cx().signature().builtins().type_con(Known::PreludeEq) else {

@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol puts(const ptr) -> int
 string s0 = "one cell"
 string s1 = "two cells"
@@ -18,7 +18,7 @@ b0():
 
 function examples_dsame__cell_dreport(v0: ptr nonnull, v1: ptr nonnull) -> () total {
 b0(v0: ptr, v1: ptr):
-    v2 = equal v0, v1 : Dec
+    v2 = equal v0, v1 : Decision
     switch v2 { Yes => b1, No => b2 }
 b1():
     v3 = string s0

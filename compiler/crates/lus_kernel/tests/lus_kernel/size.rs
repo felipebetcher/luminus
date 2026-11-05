@@ -176,7 +176,7 @@ fn a_type_with_one_constructor_and_no_runtime_field_has_no_size() {
 #[test]
 fn two_constructors_whose_results_unify_take_a_tag() {
     let mut fx = Fx::new();
-    // `Dec`-like: a `free type` of two constructors of one result type and no
+    // `Decision`-like: a `free type` of two constructors of one result type and no
     // runtime field is its tag.
     let token = fx.b.global(fx.token);
     let choice =
@@ -663,7 +663,7 @@ impl Machine {
         found.unwrap_or_else(|refusal| panic!("the layout refused with {refusal:?}"))
     }
 
-    /// The problem the kernel reads `Eq(Nat, measured, number)` as, under
+    /// The problem the kernel reads `Equal(Nat, measured, number)` as, under
     /// locals of the types `scope`.
     fn reads(&mut self, scope: &[TermId], measured: TermId, number: u64) -> Problem {
         let nat = self.fx.nat_ty();
@@ -1001,7 +1001,7 @@ fn a_type_whose_constructors_have_no_field_in_the_program_is_the_tag_alone() {
     let colour = plain_type(&mut m.fx, "Colour", &[&[], &[], &[]]);
     let colour = m.fx.b.type_con(colour);
     assert_eq!(m.laid(colour), Some((0, 1)));
-    // A field that is erased has no representation: `Dec(P)` is one byte.
+    // A field that is erased has no representation: `Decision(P)` is one byte.
     let word = m.unsigned(3);
     let ty =
         m.fx.b
@@ -1505,7 +1505,7 @@ fn a_type_that_is_not_closed_has_no_layout_but_by_its_head() {
 
 #[test]
 fn the_size_and_the_alignment_of_a_closed_type_are_numbers_to_the_arithmetic() {
-    // `Eq(size(Padded), 24)` and `Eq(align(Padded), 8)` have no unknown,
+    // `Equal(size(Padded), 24)` and `Equal(align(Padded), 8)` have no unknown,
     // and are decided (`lang.md` 2.10, 3.1).
     let mut m = Machine::new();
     let (tag, word) = (m.unsigned(0), m.unsigned(3));
@@ -1724,7 +1724,7 @@ fn a_remainder_by_the_alignment_of_a_type_that_is_not_closed_is_an_atom() {
 fn a_size_is_a_literal_where_a_rule_asks_for_one() {
     // Under `x: Nat`: `mul(x, size(u64))` is eight times `x`, and
     // `rem(add(mul(x, size(u64)), 3), add(align(u64), align(u64)))` is a
-    // remainder by sixteen. So `Eq(rem(mul(x, size(u64)), align(u64)), 0)`
+    // remainder by sixteen. So `Equal(rem(mul(x, size(u64)), align(u64)), 0)`
     // is decided, and with `3` added to the product its negation is.
     let (mut m, [add, mul, rem]) = with_arithmetic();
     let nat = m.fx.nat_ty();

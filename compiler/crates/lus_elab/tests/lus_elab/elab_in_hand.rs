@@ -469,7 +469,7 @@ fn an_index_of_a_call_bound_first_is_read() {
 #[test]
 fn an_index_in_a_type_is_refused() {
     refused(
-        "pub any = function (a: Array(u64, 3), i: u64, inside: nat(i) < 3, zero: Eq(a[i], 0)) -> u64 {\n\
+        "pub any = function (a: Array(u64, 3), i: u64, inside: nat(i) < 3, zero: Equal(a[i], 0)) -> u64 {\n\
          \x20   a[i]\n\
          };\n",
         "LUS2011",

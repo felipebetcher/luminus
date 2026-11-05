@@ -153,8 +153,8 @@ table! {
     PreludeExactDiv: "prelude" "exact_div" Global;
     PreludeExactRem: "prelude" "exact_rem" Global;
     ///
-    /// `Eq` of the prelude, a `type`.
-    PreludeEq: "prelude" "Eq" Type;
+    /// `Equal` of the prelude, a `type`.
+    PreludeEq: "prelude" "Equal" Type;
     ///
     /// Its one constructor.
     PreludeEqCtorRefl: "prelude" "Refl" Ctor(PreludeEq);
@@ -554,7 +554,7 @@ table! {
     MachinePattern: "machine" "pattern" Global;
     ///
     /// `nat_inj` of `machine.lus`, a lemma that reads an equality of two
-    /// `u64` from the equality of their numbers: what `Not(Eq(u64, a, b))`
+    /// `u64` from the equality of their numbers: what `Not(Equal(u64, a, b))`
     /// means to decided arithmetic (`lang.md` 3.1).
     MachineNatInj: "machine" "nat_inj" Global;
     ///
@@ -563,7 +563,7 @@ table! {
     /// sign and the width before them, and a signed type cites it.
     MachineIntInj: "machine" "int_inj" Global;
     ///
-    /// `nat_not_differ` of `machine.lus`, a lemma that reads `Not(Not(Eq(a,
+    /// `nat_not_differ` of `machine.lus`, a lemma that reads `Not(Not(Equal(a,
     /// b)))` of two values of an unsigned type as the equality of their
     /// numbers: what the `.No` branch of `!=` means to decided arithmetic
     /// (`lang.md` 3.1).
@@ -655,10 +655,10 @@ table! {
     /// a float literal, its bits (`lang.md` 2.11).
     FloatsBitsOf: "floats" "bits_of" Global;
     ///
-    /// `Before`, `NotAfter` and `Same` of `floats.lus`, the claims of
+    /// `Before`, `BeforeOrSame` and `Same` of `floats.lus`, the claims of
     /// `a < b`, `a <= b` and `a == b` on two floats (`lang.md` 2.12).
     FloatsBefore: "floats" "Before" Global;
-    FloatsNotAfter: "floats" "NotAfter" Global;
+    FloatsNotAfter: "floats" "BeforeOrSame" Global;
     FloatsSame: "floats" "Same" Global;
     FloatsToBits: "floats" "to_bits" Global;
     FloatsFromBits: "floats" "from_bits" Global;

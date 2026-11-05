@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol puts(const ptr) -> int
 string s0 = "every operation was used"
 string s1 = "an operation is wrong"
@@ -76,7 +76,7 @@ b0():
     v59 = load v58 : i64
     v60 = call examples_dbits_dwrong(v35, v38, v41, v44, v47, v50, v53, v56, v59)
     v61 = const 0
-    v62 = compare eq i64 v60, v61 : Dec
+    v62 = compare eq i64 v60, v61 : Decision
     switch v62 { Yes => b1, No => b2 }
 b1():
     v63 = string s0
@@ -93,7 +93,7 @@ b3():
 function examples_dbits_dwrong(v0: i8, v1: i8, v2: i8, v3: i16, v4: i32, v5: i32, v6: i64, v7: i64, v8: i64) -> (i64) total {
 b0(v0: i8, v1: i8, v2: i8, v3: i16, v4: i32, v5: i32, v6: i64, v7: i64, v8: i64):
     v9 = call examples_dbits_dtwice(v4)
-    v10 = compare ult i8 v1, v0 : Dec
+    v10 = compare ult i8 v1, v0 : Decision
     switch v10 { Yes => b1, No => b2 }
 b1():
     v11 = call examples_dbits_dclamp(v2, v1, v0)
@@ -104,7 +104,7 @@ b2():
 b3(v12: i8):
     v14 = call examples_dbits_dtally(v0, v1, v2, v0)
     v15 = const 0
-    v16 = compare eq i64 v6, v15 : Dec
+    v16 = compare eq i64 v6, v15 : Decision
     switch v16 { Yes => b4, No => b5 }
 b4():
     v17 = const 0
@@ -114,7 +114,7 @@ b5():
     jump b6(v19)
 b6(v18: i64):
     v20 = const i32 0
-    v21 = compare eq i32 v4, v20 : Dec
+    v21 = compare eq i32 v4, v20 : Decision
     switch v21 { Yes => b7, No => b8 }
 b7():
     v22 = const i32 0
@@ -130,7 +130,7 @@ b9(v23: i32):
     v34 = unary bswap i16 v3
     v35 = unary bitreverse i16 v3
     v36 = const i32 4660
-    v37 = compare eq i32 v9, v36 : Dec
+    v37 = compare eq i32 v9, v36 : Decision
     switch v37 { Yes => b10, No => b11 }
 b10():
     v38 = const 0
@@ -140,7 +140,7 @@ b11():
     jump b12(v40)
 b12(v39: i64):
     v41 = const i8 202
-    v42 = compare eq i8 v12, v41 : Dec
+    v42 = compare eq i8 v12, v41 : Decision
     switch v42 { Yes => b13, No => b14 }
 b13():
     v43 = const 0
@@ -151,7 +151,7 @@ b14():
 b15(v44: i64):
     v46 = int or i64 v39, v44
     v47 = const 1
-    v48 = compare eq i64 v14, v47 : Dec
+    v48 = compare eq i64 v14, v47 : Decision
     switch v48 { Yes => b16, No => b17 }
 b16():
     v49 = const 0
@@ -162,7 +162,7 @@ b17():
 b18(v50: i64):
     v52 = int or i64 v46, v50
     v53 = const 11529215046068469760
-    v54 = compare eq i64 v18, v53 : Dec
+    v54 = compare eq i64 v18, v53 : Decision
     switch v54 { Yes => b19, No => b20 }
 b19():
     v55 = const 0
@@ -173,7 +173,7 @@ b20():
 b21(v56: i64):
     v58 = int or i64 v52, v56
     v59 = const i32 1165
-    v60 = compare eq i32 v23, v59 : Dec
+    v60 = compare eq i32 v23, v59 : Decision
     switch v60 { Yes => b22, No => b23 }
 b22():
     v61 = const 0
@@ -184,7 +184,7 @@ b23():
 b24(v62: i64):
     v64 = int or i64 v58, v62
     v65 = const i32 2147483649
-    v66 = compare eq i32 v25, v65 : Dec
+    v66 = compare eq i32 v25, v65 : Decision
     switch v66 { Yes => b25, No => b26 }
 b25():
     v67 = const 0
@@ -195,7 +195,7 @@ b26():
 b27(v68: i64):
     v70 = int or i64 v64, v68
     v71 = const 9
-    v72 = compare eq i64 v27, v71 : Dec
+    v72 = compare eq i64 v27, v71 : Decision
     switch v72 { Yes => b28, No => b29 }
 b28():
     v73 = const 0
@@ -206,7 +206,7 @@ b29():
 b30(v74: i64):
     v76 = int or i64 v70, v74
     v77 = const 18446744073709551606
-    v78 = compare eq i64 v26, v77 : Dec
+    v78 = compare eq i64 v26, v77 : Decision
     switch v78 { Yes => b31, No => b32 }
 b31():
     v79 = const 0
@@ -217,7 +217,7 @@ b32():
 b33(v80: i64):
     v82 = int or i64 v76, v80
     v83 = const 0
-    v84 = compare eq i64 v28, v83 : Dec
+    v84 = compare eq i64 v28, v83 : Decision
     switch v84 { Yes => b34, No => b35 }
 b34():
     v85 = const 0
@@ -228,7 +228,7 @@ b35():
 b36(v86: i64):
     v88 = int or i64 v82, v86
     v89 = const 12
-    v90 = compare eq i64 v29, v89 : Dec
+    v90 = compare eq i64 v29, v89 : Decision
     switch v90 { Yes => b37, No => b38 }
 b37():
     v91 = const 0
@@ -239,7 +239,7 @@ b38():
 b39(v92: i64):
     v94 = int or i64 v88, v92
     v95 = const 2
-    v96 = compare eq i64 v31, v95 : Dec
+    v96 = compare eq i64 v31, v95 : Decision
     switch v96 { Yes => b40, No => b41 }
 b40():
     v97 = const 0
@@ -250,7 +250,7 @@ b41():
 b42(v98: i64):
     v100 = int or i64 v94, v98
     v101 = const 8
-    v102 = compare eq i64 v32, v101 : Dec
+    v102 = compare eq i64 v32, v101 : Decision
     switch v102 { Yes => b43, No => b44 }
 b43():
     v103 = const 0
@@ -261,7 +261,7 @@ b44():
 b45(v104: i64):
     v106 = int or i64 v100, v104
     v107 = const i16 13330
-    v108 = compare eq i16 v34, v107 : Dec
+    v108 = compare eq i16 v34, v107 : Decision
     switch v108 { Yes => b46, No => b47 }
 b46():
     v109 = const 0
@@ -272,7 +272,7 @@ b47():
 b48(v110: i64):
     v112 = int or i64 v106, v110
     v113 = const i16 11336
-    v114 = compare eq i16 v35, v113 : Dec
+    v114 = compare eq i16 v35, v113 : Decision
     switch v114 { Yes => b49, No => b50 }
 b49():
     v115 = const 0

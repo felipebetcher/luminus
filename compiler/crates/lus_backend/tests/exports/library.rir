@@ -14,7 +14,7 @@
 // What it stands for: a `pub` definition of the root module is a C symbol,
 // and a second name of one function is an alias of the first (lang.md 5).
 
-variant Dec { yes; no; }
+variant Decision { yes; no; }
 variant Shape { dot; box(i64, i64); }
 layout Pair = struct { i64, i64 }
 layout Triple = struct { i64, i64, i64 }
@@ -54,14 +54,14 @@ b0(v0: i16):
     return v2
 }
 
-function below(v0: i64, v1: i64) -> (Dec) {
+function below(v0: i64, v1: i64) -> (Decision) {
 b0(v0: i64, v1: i64):
-    v2 = compare ult i64 v0, v1 : Dec
+    v2 = compare ult i64 v0, v1 : Decision
     return v2
 }
 
-function pick(v0: Dec, v1: i64, v2: i64) -> (i64) {
-b0(v0: Dec, v1: i64, v2: i64):
+function pick(v0: Decision, v1: i64, v2: i64) -> (i64) {
+b0(v0: Decision, v1: i64, v2: i64):
     switch v0 { yes => b1, no => b2 }
 b1():
     return v1
@@ -149,8 +149,8 @@ export lus_swap(Pair) -> Pair = swap
 export lus_rotate(Triple) -> Triple = rotate
 export lus_bump(Small) -> Small = bump
 export lus_halve(signed i16) -> signed i16 = halve
-export lus_below(i64, i64) -> Dec = below
-export lus_pick(Dec, i64, i64) -> i64 = pick
+export lus_below(i64, i64) -> Decision = below
+export lus_pick(Decision, i64, i64) -> i64 = pick
 export lus_area(Shape) -> i64 = area
 export lus_square(i64) -> Shape = square
 export lus_through(Mixed) -> Mixed = through

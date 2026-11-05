@@ -90,7 +90,7 @@ fn the_address_of_a_key_holds_its_value() {
          pub twice = function (n: const u64) -> u64 {\n\
          \x20   p = n.ref;\n\
          \x20   q = n.ref;\n\
-         \x20   one: Eq(p, q) = .Refl;\n\
+         \x20   one: Equal(p, q) = .Refl;\n\
          \x20   p.deref\n\
          };\n",
     );

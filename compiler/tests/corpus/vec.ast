@@ -89,7 +89,7 @@
         (binder len_ok
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -329,7 +329,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -416,7 +416,7 @@
               (name inst))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name nat)
@@ -519,7 +519,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name got))
               (arg
@@ -838,7 +838,7 @@
               (name Maybe)
               (arg
                 (call
-                  (name Eq)
+                  (name Equal)
                   (arg
                     (call
                       (name nat)
@@ -1483,7 +1483,7 @@
         (binder kept
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name capacity)
@@ -2363,7 +2363,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name element))
               (arg

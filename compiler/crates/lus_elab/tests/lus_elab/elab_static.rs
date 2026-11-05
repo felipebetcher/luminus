@@ -140,7 +140,7 @@ fn two_cells_are_not_equal_by_computation() {
         "LUS2001",
         "pub left = memory.static(value = 0, T = u64);\n\
          pub right = memory.static(value = 0, T = u64);\n\
-         pub same: Eq(left, right) = .Refl;\n",
+         pub same: Equal(left, right) = .Refl;\n",
     );
 }
 
@@ -276,7 +276,7 @@ fn an_address_inside_a_static_cell_is_a_definition_at_the_top_level() {
     let text = format!(
         "{PLACES}\
          pub left_at = cell.left.ref;\n\
-         pub same: Eq(left_at, cell.left.ref) = .Refl;\n\
+         pub same: Equal(left_at, cell.left.ref) = .Refl;\n\
          pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
          \x20   mut left_at.deref = 9;\n\
          \x20   got = left_at.deref;\n\
@@ -353,7 +353,7 @@ fn an_element_of_a_constant_at_a_closed_index_is_read_through_its_address() {
     let text = format!(
         "{PLACES}\
          pub third_at = table[2].ref;\n\
-         pub same: Eq(third_at, table[2].ref) = .Refl;\n\
+         pub same: Equal(third_at, table[2].ref) = .Refl;\n\
          pub third = function () -> u64 {{\n\
          \x20   at = table[2].ref;\n\
          \x20   at.deref\n\

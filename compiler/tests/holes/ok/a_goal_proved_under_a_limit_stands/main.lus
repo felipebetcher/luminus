@@ -1,7 +1,7 @@
 // A goal proved from what was read holds where a limit kept something else
 // from the reading: a proof from fewer facts is a proof (lang.md 3.1).
 
-(Nat, Eq, Le, List) = std.prelude;
+(Nat, Equal, Le, List) = std.prelude;
 
 pub Four = type (limit: Nat) { pub Four(fits: 5 <= limit) };
 pub Three = type (limit: Nat) { pub Three(down: Four(limit)) };

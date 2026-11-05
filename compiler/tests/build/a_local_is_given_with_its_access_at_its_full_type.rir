@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 layout Held = struct { i64, i64 }
 layout tuple = struct { Held }
 symbol puts(const ptr) -> int
@@ -27,7 +27,7 @@ b0():
     v13 = fieldaddr v12, Held, 1
     v14 = load v13 : i64
     v15 = const 9
-    v16 = compare eq i64 v7, v15 : Dec
+    v16 = compare eq i64 v7, v15 : Decision
     switch v16 { Yes => b1, No => b2 }
 b1():
     v17 = string s0
@@ -39,7 +39,7 @@ b2():
     jump b3()
 b3():
     v21 = const 3
-    v22 = compare eq i64 v8, v21 : Dec
+    v22 = compare eq i64 v8, v21 : Decision
     switch v22 { Yes => b4, No => b5 }
 b4():
     v23 = string s2

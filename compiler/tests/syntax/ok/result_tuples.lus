@@ -12,7 +12,7 @@ main = function (host: Host) -> (host) {
 };
 
 show = function (at: Ref(u64), value: ghost u64, read: Access(at, value, part = _))
-    -> (copy: u64, same: Eq(copy, value), read) {
+    -> (copy: u64, same: Equal(copy, value), read) {
     (copy = at.deref)
 };
 

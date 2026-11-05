@@ -3999,7 +3999,7 @@ fn float_literal<'r>(
 /// The equation of an operation an operator stands for, at the type of its
 /// operands (`lang.md` 2.11 and 2.12): on two literals of one integer type
 /// it is the value the operation gives, with `.Refl` for its equation, or
-/// the side of the `Dec` a comparison decides.
+/// the side of the `Decision` a comparison decides.
 ///
 /// The arguments are the sign, the width, the two operands, and then what
 /// the operation owes, which is never read. Where what is owed does not
@@ -4498,7 +4498,7 @@ fn conversion_call<'r>(
     }
 }
 
-/// What a `Dec` of an equation holds.
+/// What a `Decision` of an equation holds.
 enum Proof {
     /// `.Yes` of the decided hole applied to the literals.
     Held(Option<DecidedId>),
@@ -4543,12 +4543,12 @@ fn decided_proof<'r>(
     ))
 }
 
-/// `.Refl` of an equality type, when the type is `Eq` of the prelude.
+/// `.Refl` of an equality type, when the type is `Equal` of the prelude.
 ///
 /// # Cost
 ///
 /// One [`force_at`] of the type and a clone of its parameters: linear in the
-/// parameters of `Eq`.
+/// parameters of `Equal`.
 ///
 /// # Mirrors
 ///
@@ -4583,7 +4583,7 @@ pub(crate) fn refl_of<'r>(
 }
 
 /// A pair of a value and the `.Refl` its second field asks for, of this tuple
-/// type: `(sum, .Refl)` of `(sum: u64, eq: Eq(nat(sum), ...))`. The equality
+/// type: `(sum, .Refl)` of `(sum: u64, eq: Equal(nat(sum), ...))`. The equality
 /// holds by computation once the value is a literal, which is what the
 /// equation says.
 fn pair_with_refl<'r>(
@@ -4616,10 +4616,10 @@ fn tuple_with_refl<'r>(
     if firsts.len() != values.len() {
         return Ok(None);
     }
-    // `.Refl` holds the parameters of `Eq` and never its index, the other
+    // `.Refl` holds the parameters of `Equal` and never its index, the other
     // side of the equation, so the index is not computed: a `const` pays it
     // at every turn of a loop that adds (`lang.md` 2.15). The head is read
-    // as a value, since a module may name `Eq` through a path.
+    // as a value, since a module may name `Equal` through a path.
     if let Some(Term::App(head, args)) = cx.store.term(last.ty)
         && last.default.is_none()
     {
@@ -4667,7 +4667,7 @@ fn tuple_with_refl<'r>(
 }
 
 /// The two constructors of a type of two, in declaration order, with the
-/// arguments of the type: `Dec` and `Result` of the prelude.
+/// arguments of the type: `Decision` and `Result` of the prelude.
 fn two_ctors<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Option<(CtorId, CtorId, Args<'r>)> {
     let Value::TypeCon(id, applied) = ty else {
         return None;
@@ -4679,7 +4679,7 @@ fn two_ctors<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Option<(CtorId, CtorId, Args<'r
     }
 }
 
-/// `.Yes` or `.No` of the `Dec` the extern returns.
+/// `.Yes` or `.No` of the `Decision` the extern returns.
 fn decision<'r>(
     cx: &Cx<'r>,
     id: GlobalId,
@@ -5131,8 +5131,8 @@ fn take_branch<'r>(
 /// `env`, the environment of a `match` with the fields of the branch taken
 /// after it, extended with the proofs of the branch's hypotheses. A value
 /// that reduced to the constructor is equal to it, and its indices are the
-/// constructor's, so each proof is `.Refl` of its `Eq` (`lang.md` 2.6). A
-/// hypothesis whose type is not an `Eq` is a term that cannot be.
+/// constructor's, so each proof is `.Refl` of its `Equal` (`lang.md` 2.6). A
+/// hypothesis whose type is not an `Equal` is a term that cannot be.
 ///
 /// # Cost
 ///
@@ -5156,7 +5156,7 @@ pub(crate) fn branch_proofs<'r>(
     branch_proofs_or(cx, env, hypotheses, None, depth)
 }
 
-/// [`branch_proofs`], where a hypothesis that is no `Eq` of two sides that
+/// [`branch_proofs`], where a hypothesis that is no `Equal` of two sides that
 /// are one takes `otherwise` as its proof, where one is given: the branch of
 /// a constructor under a cast, whose equations hold by the cast.
 fn branch_proofs_or<'r>(

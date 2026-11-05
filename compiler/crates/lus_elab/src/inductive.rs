@@ -1483,7 +1483,7 @@ pub fn apply_constructor<'r>(
     };
     // Between choosing the constructor and checking its fields: the indices of the constructor's
     // result meet the indices of the expected type. `refl` against
-    // `Eq(T, a, b)` makes `a` and `b` equal here.
+    // `Equal(T, a, b)` makes `a` and `b` equal here.
     // Whether an index of the result differs from the one the expected type
     // asks for, which makes the two types one former at arguments that differ
     // and so a cast of `lang.md` 3.4 around the whole call.

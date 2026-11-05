@@ -345,7 +345,7 @@ fn a_value_that_holds_an_action_and_calls_none_is_no_action() {
     tk.refused_for(held, Why::Actions(held));
 }
 
-/// `f = function (heap: Heap, same: Eq(u64, <call>, <call>)) -> u64 {
+/// `f = function (heap: Heap, same: Equal(u64, <call>, <call>)) -> u64 {
 /// spend(heap) }`, where the call is `spend(heap)` or `plus(1, 2)`: a call of
 /// an action cannot stand in a type.
 fn call_in_a_type(broken: bool) -> (Tk, GlobalId) {
@@ -755,7 +755,7 @@ fn a_loop_over_a_value_used_once_never_unfolds() {
     tk.refused(f, Why::Mismatch);
 }
 
-/// `first = function (T: Type, x: T) -> Eq(T, second(T, x), x) { Refl }`,
+/// `first = function (T: Type, x: T) -> Equal(T, second(T, x), x) { Refl }`,
 /// then `second = function (T: Type, x: T) -> T { loop (s: <mark> T = x) {
 /// s } }`. `first` is typed before `second`, and unfolds it. Written
 /// `tracked`, the state is used once whatever `T` is, so the loop is an
@@ -913,7 +913,7 @@ fn a_loop_over_a_tracked_type_inside_a_plain_function_never_unfolds() {
     tk.refused(f, Why::Mismatch);
 }
 
-/// `g = function (same: Eq(u64, loop (s = <first>) { 0 }, 0)) -> u64 { 0 }`,
+/// `g = function (same: Equal(u64, loop (s = <first>) { 0 }, 0)) -> u64 { 0 }`,
 /// with the state a `u64` from `ghost` or a `Pend` from `.Mk`. A loop over
 /// numbers is a term and reduces in a type. A loop whose state holds a token
 /// is an action by its type, and stands where code does only (rule 6 of
@@ -1111,7 +1111,7 @@ fn a_definition_that_runs_a_loop_that_gives_a_token_is_an_action() {
     tk.refused_for(g, Why::Actions(g));
 }
 
-/// `f = function (heap: Heap) -> u64 { pinned: <0> Eq(u64, 0, 0) = loop (i:
+/// `f = function (heap: Heap) -> u64 { pinned: <0> Equal(u64, 0, 0) = loop (i:
 /// u64 = 0) { a: u64 = loop (s: Pend = .Mk) { <take s apart>; 0 }; Refl };
 /// spend(heap) }`. The outer loop gives a fact, and it is an action since the loop it
 /// runs is one by its type. With nothing written the binding stands where
@@ -1235,7 +1235,7 @@ fn a_loop_with_no_state_that_gives_a_value_used_once_never_unfolds() {
     tk.refused(f, Why::Mismatch);
 }
 
-/// `g = function (x: <ty>, same: Eq(<ty>, loop () { x }, x)) -> u64 { <use
+/// `g = function (x: <ty>, same: Equal(<ty>, loop () { x }, x)) -> u64 { <use
 /// x> }`: a loop with no state that gives a token is an action, and stands
 /// in no type.
 fn stateless_loop_in_a_type(token: bool) -> (Tk, GlobalId) {
@@ -1283,7 +1283,7 @@ fn a_loop_with_no_state_that_gives_a_token_in_a_type_is_refused() {
 }
 
 /// `noisy = function (n: u64) -> u64 { spend(fresh()) };` is an action by its
-/// body, and it never unfolds: `Eq(u64, noisy(1), <right>)` holds by `Refl`
+/// body, and it never unfolds: `Equal(u64, noisy(1), <right>)` holds by `Refl`
 /// for no `right`, where the same over `same = function (x: u64) -> u64 { x
 /// }` holds for `linear`.
 #[test]
@@ -1302,7 +1302,7 @@ fn a_call_of_an_action_never_unfolds() {
         if action {
             tk.action(callee);
         }
-        // `f = function () -> u64 { got: u64 = callee(1); same: Eq(u64, got,
+        // `f = function () -> u64 { got: u64 = callee(1); same: Equal(u64, got,
         // 1) = Refl; got }`.
         let one = tk.lit(1);
         let call = tk.call(callee, &[one]);
@@ -1365,7 +1365,7 @@ fn apply(tk: &mut Tk) -> GlobalId {
 }
 
 /// `noisy` is an action whose type is that of a function of its argument.
-/// `held: Eq(u64, apply(noisy, 1), apply(noisy, 1)) = Refl;`: an argument
+/// `held: Equal(u64, apply(noisy, 1), apply(noisy, 1)) = Refl;`: an argument
 /// that holds a code address holds no action, or the call is no term.
 #[test]
 fn a_call_that_is_given_an_action_is_no_term() {
@@ -1409,7 +1409,7 @@ fn word_function(tk: &mut Tk, action: bool) -> GlobalId {
     }
 }
 
-/// `held: Eq(u64, <call>, <call>) = Refl;`, with `call` built afresh for each
+/// `held: Equal(u64, <call>, <call>) = Refl;`, with `call` built afresh for each
 /// side and for the witness.
 fn same_call(tk: &mut Tk, call: &dyn Fn(&mut Tk) -> TermId) -> GlobalId {
     let u64 = tk.t.u64_ty;
@@ -1422,7 +1422,7 @@ fn same_call(tk: &mut Tk, call: &dyn Fn(&mut Tk) -> TermId) -> GlobalId {
     tk.define("held", proof_ty, proof, Kind::Erased)
 }
 
-/// `kept: function (x: u64) -> u64 = <noisy or same>;` and `held: Eq(u64,
+/// `kept: function (x: u64) -> u64 = <noisy or same>;` and `held: Equal(u64,
 /// apply(kept, 1), apply(kept, 1)) = Refl;`. With `noisy`, `kept` mentions
 /// an action where it runs, so it is one, and the argument `kept` holds it.
 fn given_a_name(action: bool) -> (Tk, GlobalId) {
@@ -1545,7 +1545,7 @@ fn a_call_given_a_key_of_functions_of_their_arguments_is_a_term() {
     key_passed_on(false).0.accepted();
 }
 
-/// `g = function (f: <0> function (x: u64) -> u64, same: Eq(u64, f(1), f(1)))
+/// `g = function (f: <0> function (x: u64) -> u64, same: Equal(u64, f(1), f(1)))
 /// -> u64 { 0 }`: a call through a function value that is not known is no
 /// term, so it cannot stand in a type. A function held at `ghost` is closed, so a
 /// call through it is a term.
@@ -1580,7 +1580,7 @@ fn a_call_through_a_function_held_at_zero_is_a_term() {
     call_through_a_parameter(Written::Ghost).0.accepted();
 }
 
-/// `g = function (f: function (x: u64) -> u64, same: Eq(u64, f(1), f(1))) ->
+/// `g = function (f: function (x: u64) -> u64, same: Equal(u64, f(1), f(1))) ->
 /// <result> { <body> }`: an erased function holds every binder at `ghost`, so
 /// the type of a binder may call through an earlier one, which is closed
 /// (`lang.md` 1.2, rule 6 of 1.3). With a fact for a result and no binder
@@ -1703,7 +1703,7 @@ fn a_binder_of_an_erased_function_is_held_at_zero() {
     tk.accepted();
 }
 
-/// `g = function (f: function (x: u64) -> u64, same: Eq(u64, apply(f, 1),
+/// `g = function (f: function (x: u64) -> u64, same: Equal(u64, apply(f, 1),
 /// apply(f, 1))) -> u64 { 0 }`: `apply` is no action, and the code address it
 /// is given is not closed, so the call is no term.
 #[test]
@@ -1855,7 +1855,7 @@ fn a_call_of_a_function_that_runs_and_is_no_action_from_a_tracked_function_passe
     tk.accepted();
 }
 
-/// `t = tracked function (heap: Heap, n: u64, same: Eq(u64, n, 0)) ->
+/// `t = tracked function (heap: Heap, n: u64, same: Equal(u64, n, 0)) ->
 /// <result> { match same { Refl => <call> } }`, where the call is
 /// `spend(heap)`, which runs, or `renew(heap, 0)`, which is tracked. The
 /// branch makes `n` the number `0`, and it is still the body of a tracked

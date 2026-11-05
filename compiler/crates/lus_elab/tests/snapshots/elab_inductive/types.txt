@@ -4,9 +4,9 @@ Empty : Type
 Empty = Empty
 Nat : Type
 Nat = Nat
-Eq : function (T: Type, left: T, right: T) -> Type
-roles Eq(T implicit, left positional, right positional)
-Eq = function (T: Type, left: T, right: T) { Eq(T, left, right); }
+Equal : function (T: Type, left: T, right: T) -> Type
+roles Equal(T implicit, left positional, right positional)
+Equal = function (T: Type, left: T, right: T) { Equal(T, left, right); }
 Le : function (m: Nat, n: Nat) -> Type
 roles Le(m positional, n positional)
 Le = function (m: Nat, n: Nat) { Le(m, n); }
@@ -24,7 +24,7 @@ roles add(a positional, b positional)
 roles Unit.Unit()
 roles Nat.Zero()
 roles Nat.Succ(pred positional)
-roles Eq.Refl()
+roles Equal.Refl()
 roles Le.LeRefl()
 roles Le.LeStep(k implicit, rest positional)
 roles Option.None()

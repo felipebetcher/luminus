@@ -12,4 +12,4 @@ grow = function (n: Nat) -> Nat {
     }
 };
 
-p: Eq(grow(20000), 20000) = .Refl;   //~ ERROR LUS9002
+p: Equal(grow(20000), 20000) = .Refl;   //~ ERROR LUS9002

@@ -6,7 +6,7 @@
 //!
 //! An extern of `machine.lus` that computes, on literals, reduces to the
 //! value its equation names. An operation an operator stands for gives its
-//! result with `.Refl`, or one side of a `Dec`. A wrapping form gives the
+//! result with `.Refl`, or one side of a `Decision`. A wrapping form gives the
 //! result modulo `pow2` of the width. A checked form gives `.Ok` of what
 //! its operator gives, and `.Error` where the literals break what the
 //! operator owes. A conversion gives the value in the target, and
@@ -395,7 +395,7 @@ pub(crate) fn misses(operation: Operation, ty: IntegerType, a: i128, b: i128) ->
 /// equation that applies: an operand that is no literal, two literals of
 /// two types, or literals that break what the operation owes.
 ///
-/// `lt` and `eq` are one side of their `Dec`. The proof `.Yes` or `.No`
+/// `lt` and `eq` are one side of their `Decision`. The proof `.Yes` or `.No`
 /// holds is the decided hole of `Builtins.equations` for that answer,
 /// applied to the keys and the operands, which typing accepts on literals
 /// that satisfy it only. Two equal literals are `.Yes(.Refl)`.
@@ -403,7 +403,7 @@ pub(crate) fn misses(operation: Operation, ty: IntegerType, a: i128, b: i128) ->
 /// # Cost
 ///
 /// One [`operands`] and one [`crate::eval::result_type`]. Then a comparison
-/// builds its `Dec` with [`crate::eval::decide`], or with
+/// builds its `Decision` with [`crate::eval::decide`], or with
 /// [`crate::eval::decide_same`] for equal literals, which is one [`whnf`] and
 /// one conversion. Any other operation builds `.Refl` with
 /// [`crate::eval::refl_pair`], one conversion of the equation. The arithmetic

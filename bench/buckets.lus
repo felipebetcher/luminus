@@ -43,7 +43,7 @@ widths = function (
         xs_ok: i == length(xs),
         i_ok: nat(i) <= nat(count),
         cells: ghost Array(Width, count),
-        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(Width))),
+        cells_ok: Equal(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(Width))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {
@@ -75,7 +75,7 @@ zeros = function (
         xs_ok: i == length(xs),
         i_ok: nat(i) <= 2048,
         cells: ghost Array(u64, 2048),
-        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(2048, i)]), T = List(Content(u64))),
+        cells_ok: Equal(cells, append(contents(xs), [.Uninit; sub(2048, i)]), T = List(Content(u64))),
         access: Access(counters, cells),
     ) {
         .Yes = i < 2048 else {

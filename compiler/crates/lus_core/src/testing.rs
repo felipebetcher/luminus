@@ -1476,7 +1476,7 @@ pub struct Cells {
     pub unit_ty: TermId,
     /// `.Unit`.
     pub unit_of: CtorId,
-    /// `Eq = type (T: Type, left: T, right: T) { Refl: Self(left, left) }`.
+    /// `Equal = type (T: Type, left: T, right: T) { Refl: Self(left, left) }`.
     pub eq: TypeConId,
     /// `.Refl`.
     pub refl: CtorId,
@@ -1566,7 +1566,7 @@ impl Cells {
         let left = b.written(Written::None, "left", under_t);
         let under_left = b.var(1);
         let right = b.written(Written::None, "right", under_left);
-        let eq = b.declare_type("Eq", &[param, left], &[right]);
+        let eq = b.declare_type("Equal", &[param, left], &[right]);
         let same = b.var(0);
         let refl = b.declare_ctor(eq, "Refl", &[], &[same]);
 
@@ -1764,7 +1764,7 @@ impl Cells {
             let ty = b.app(head, &[cell, held]);
             t.bind(b, "full", ty);
         };
-        // `got: T`, then `same: Eq(Content(T), .Init(got), content)`: what
+        // `got: T`, then `same: Equal(Content(T), .Init(got), content)`: what
         // a read gives before its access.
         let with_got = |b: &mut Builder, t: &mut Binders| {
             let cell = t.var(b, "T");

@@ -1,5 +1,5 @@
 variant S_i64_i64_i64 { A(i64, i64); B(i64); }
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 variant S_i64_i64_i64_tag { A; B; }
 symbol puts(const ptr) -> int
 string s0 = "the shell read .A"
@@ -20,7 +20,7 @@ b0():
     store v5, v6
     v7 = call main_dkind(v3)
     v8 = const 1
-    v9 = compare eq i64 v7, v8 : Dec
+    v9 = compare eq i64 v7, v8 : Decision
     switch v9 { Yes => b1, No => b2 }
 b1():
     v10 = string s0
@@ -35,7 +35,7 @@ b3():
     v15 = elemaddr inbounds v3, byte, v14
     v16 = load v15 : i64
     v17 = const 5
-    v18 = compare eq i64 v16, v17 : Dec
+    v18 = compare eq i64 v16, v17 : Decision
     switch v18 { Yes => b4, No => b5 }
 b4():
     v19 = string s2

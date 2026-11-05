@@ -1,5 +1,5 @@
 -- the type of sym
-function (T: ghost Type, a: ghost T, b: ghost T, eq: ghost Eq(T, a, b)) -> Eq(T, b, a)
+function (T: ghost Type, a: ghost T, b: ghost T, eq: ghost Equal(T, a, b)) -> Equal(T, b, a)
 
 -- a call of sym
 sym(?1)
@@ -8,7 +8,7 @@ sym(?1)
 sym(Nat, Nat, Nat, ?1)
 
 -- the body of sym
-function (eq: ghost Eq(Nat, zero, zero)) { match eq { refl => refl, }; }
+function (eq: ghost Equal(Nat, zero, zero)) { match eq { refl => refl, }; }
 
 -- add
 function add(a: Nat, b: Nat) -> Nat { match a { zero => b, succ(pred) => succ(add(pred, b)), }; }

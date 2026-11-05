@@ -26,7 +26,7 @@ const HERE: Origin = Origin(9);
 // ---- the fixture -----------------------------------------------------------------
 
 /// `Nat` of the prelude, and the pieces of `machine.lus` the equations
-/// read: `Sign`, `Width`, `Integer`, `Eq`, `Dec`, `Result`, the operations
+/// read: `Sign`, `Width`, `Integer`, `Equal`, `Decision`, `Result`, the operations
 /// `lt`, `eq`, `add_exact` and `sub_exact`, known by their slots, and the
 /// decided holes of the proofs the equations of `lt` and `eq` give on
 /// literals. The operations take the two keys and the two operands only:
@@ -51,7 +51,7 @@ struct Fx {
     ok: CtorId,
     error: CtorId,
     lt: GlobalId,
-    /// `eq`, the operation, beside `Eq`, the type.
+    /// `eq`, the operation, beside `Equal`, the type.
     equal: GlobalId,
     add: GlobalId,
     sub: GlobalId,
@@ -106,14 +106,14 @@ impl Fx {
         let left = b.erased("left", t_in_left);
         let t_in_right = b.var(1);
         let right = b.erased("right", t_in_right);
-        let eq = b.declare_type("Eq", &[t, left], &[right]);
+        let eq = b.declare_type("Equal", &[t, left], &[right]);
         let left_in_refl = b.var(0);
         let refl = b.declare_ctor(eq, "refl", &[], &[left_in_refl]);
 
         // Dec = free type (P: ghost Type) { yes(ghost proof: P), no(ghost refutation: Not(P)) };
         let sort = b.sort_of(SortClass::Zero);
         let prop = b.erased("P", sort);
-        let dec = b.declare_type_of("Dec", &[prop], &[], Some(Class::Many));
+        let dec = b.declare_type_of("Decision", &[prop], &[], Some(Class::Many));
         let p_var = b.var(0);
         let proof = b.erased("proof", p_var);
         let yes = b.declare_ctor(dec, "yes", &[proof], &[]);
@@ -209,7 +209,7 @@ impl Fx {
         self.b.app(head, &vars)
     }
 
-    /// `Eq(Integer(sign, width), a, b)` under the binders of an operation.
+    /// `Equal(Integer(sign, width), a, b)` under the binders of an operation.
     fn equal_under_operands(&mut self) -> TermId {
         let (sign, width) = (self.b.var(3), self.b.var(2));
         let of = self.integer_of(sign, width);
@@ -327,13 +327,13 @@ impl Fx {
         self.b.app(head, &[term])
     }
 
-    /// `Dec(term)`.
+    /// `Decision(term)`.
     fn dec_of(&mut self, term: TermId) -> TermId {
         let head = self.b.type_con(self.dec);
         self.b.app(head, &[term])
     }
 
-    /// `Eq(ty, left, right)`.
+    /// `Equal(ty, left, right)`.
     fn eq_of(&mut self, ty: TermId, left: TermId, right: TermId) -> TermId {
         let head = self.b.type_con(self.eq);
         self.b.app(head, &[ty, left, right])
@@ -1020,7 +1020,7 @@ fn a_pattern_binds_closed_names_from_a_closed_value_only() {
                 body,
             }];
             let matched = fx.b.match_full(pair, None, "pair", motive, &arms, None);
-            // The branch has the hypothesis `Eq(pair, (a, c))` after its
+            // The branch has the hypothesis `Equal(pair, (a, c))` after its
             // fields (`lang.md` 2.6), under [x, k, g, a, c].
             let first = if runtime { fx.b.var(4) } else { fx.lit(3) };
             let second = if runtime { fx.b.var(4) } else { fx.lit(4) };
@@ -1029,7 +1029,7 @@ fn a_pattern_binds_closed_names_from_a_closed_value_only() {
             let c = fx.b.var(0);
             let fields = fx.b.tuple(ty, &[a, c]);
             let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
-                panic!("the prelude has Eq");
+                panic!("the prelude has Equal");
             };
             let eq = fx.b.type_con(eq);
             let same = fx.b.app(eq, &[ty, pair, fields]);
@@ -1495,7 +1495,7 @@ fn a_pattern_on_a_closed_constructor_binds_closed_names() {
             ];
             let matched =
                 fx.b.match_full(scrutinee, Some(result), "r", motive, &arms, None);
-            // Each branch has the hypothesis `Eq(r, .C(field))` after its
+            // Each branch has the hypothesis `Equal(r, .C(field))` after its
             // field (`lang.md` 2.6), under [x, k, g, field].
             let mut matched = matched;
             for (branch, ctor) in [(0, fx.ok), (1, fx.error)] {
@@ -1662,7 +1662,7 @@ fn a_ghost_taken_from_eq_on_equal_literals_is_refl() {
     let text = "\
 pub probe = function (x: u64) -> u64 {
     three: u64 = 3;
-    pf: Eq(three, 3, T = u64) = match eq(a = three, b = 3) {
+    pf: Equal(three, 3, T = u64) = match eq(a = three, b = 3) {
         .Yes(proof = proof) { proof }
         .No { .Refl }
     };
@@ -1809,7 +1809,7 @@ fn a_binding_that_may_not_end_is_run_even_when_it_is_erased() {
 #[test]
 fn max_through_a_key_of_an_order_is_accepted() {
     // `ord.less(a, b)` is of class `ghost`: the field `less` of `Ord(T)` gives a
-    // `ghost Type`, and `Dec` asks for one (`lang.md` 4.7).
+    // `ghost Type`, and `Decision` asks for one (`lang.md` 4.7).
     let text = "\
 pub pick = function (x: u64) -> u64 {
     std.ord.max(a = x, b = 4, ord = std.ord.of_u64)

@@ -275,8 +275,8 @@ fn a_type_that_names_itself_in_the_length_of_an_array_is_refused() {
 
 // ---- the parameters a layout depends on --------------------------------------
 
-/// `Eq = type (T: Type, x: T, y: T)`, set as the builtin a fact is read
-/// with, and the term `Eq(Nat, left, right)`.
+/// `Equal = type (T: Type, x: T, y: T)`, set as the builtin a fact is read
+/// with, and the term `Equal(Nat, left, right)`.
 fn nat_eq(s: &mut Setup, left: TermId, right: TermId) -> TermId {
     let sort = s.m.b.sort();
     let t = s.m.b.erased("T", sort);
@@ -286,7 +286,7 @@ fn nat_eq(s: &mut Setup, left: TermId, right: TermId) -> TermId {
     let y = s.m.b.erased("y", y_ty);
     let eq =
         s.m.b
-            .declare_type_of("Eq", &[t, x, y], &[], Some(Class::Zero));
+            .declare_type_of("Equal", &[t, x, y], &[], Some(Class::Zero));
     s.m.b
         .signature
         .builtins_mut()

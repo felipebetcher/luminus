@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 layout Pair = struct { i64, i64 }
 symbol puts(const ptr) -> int
 symbol exit(int)
@@ -28,7 +28,7 @@ b0():
     v13 = fieldaddr v12, Pair, 1
     v14 = load v13 : i64
     v15 = const 5
-    v16 = compare eq i64 v2, v15 : Dec
+    v16 = compare eq i64 v2, v15 : Decision
     switch v16 { Yes => b1, No => b2 }
 b1():
     v17 = string s0

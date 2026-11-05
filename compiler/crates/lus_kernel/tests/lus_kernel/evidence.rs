@@ -7,7 +7,7 @@
 //! The problem a goal is read as numbers the facts of the hypotheses first,
 //! in order, then the facts of the negated goal, then the bound of each atom
 //! `nat(x)`; an unknown is numbered when it is first met, the two facts of a
-//! `half` are stated right then, and `Eq(a, b)` is `a - b >= 0` then
+//! `half` are stated right then, and `Equal(a, b)` is `a - b >= 0` then
 //! `b - a >= 0`. The goal `Empty` has no negation, and its problem is the
 //! facts of the hypotheses alone (`lang.md` 3.1). The certificates below are
 //! written against that numbering.
@@ -435,14 +435,14 @@ fn a_hypothesis_is_numbered_before_the_negated_goal() {
 
 #[test]
 fn an_equality_of_two_u64_states_no_fact() {
-    // `function (x: u64, y: u64, h: Eq(u64, x, y)) -> Eq(Nat, nat(x),
+    // `function (x: u64, y: u64, h: Equal(u64, x, y)) -> Equal(Nat, nat(x),
     // nat(y))`. An equation at `u64` states no fact: what it says of the
-    // numbers comes as a hypothesis `Eq(Nat, nat(x), nat(y))`. So the
+    // numbers comes as a hypothesis `Equal(Nat, nat(x), nat(y))`. So the
     // problem is the negated goal `nat(x) - nat(y) != 0` and the two bounds,
     // and nothing ends it.
     let mut ar = arith();
     let Some(eq) = ar.fx.b.signature.builtins().type_con(Known::PreludeEq) else {
-        panic!("the fixture has Eq");
+        panic!("the fixture has Equal");
     };
     let u64 = ar.fx.u64_ty();
     let x = ar.fx.erased("x", u64);
@@ -466,7 +466,7 @@ fn an_equality_of_two_u64_states_no_fact() {
     // difference to zero.
     let mut ar = arith();
     let Some(eq) = ar.fx.b.signature.builtins().type_con(Known::PreludeEq) else {
-        panic!("the fixture has Eq");
+        panic!("the fixture has Equal");
     };
     let u64 = ar.fx.u64_ty();
     let nat = ar.fx.nat_ty();
@@ -658,13 +658,13 @@ fn a_nat_op_at_sub_is_the_truncated_difference() {
 
 #[test]
 fn an_equation_states_its_left_side_minus_its_right_first() {
-    // `function (a: Nat, b: Nat, h: Eq(Nat, a, b)) -> Le(a, b)`: fact 0 is
+    // `function (a: Nat, b: Nat, h: Equal(Nat, a, b)) -> Le(a, b)`: fact 0 is
     // `a - b >= 0`, fact 1 `b - a >= 0`, fact 2 the negated goal
     // `a - b - 1 >= 0`. Facts 1 and 2 sum to `-1 >= 0`; facts 0 and 2 do not.
     fn lemma_with(parts: &[FactRef]) -> (Arith, GlobalId) {
         let mut ar = arith();
         let Some(eq) = ar.fx.b.signature.builtins().type_con(Known::PreludeEq) else {
-            panic!("the fixture has Eq");
+            panic!("the fixture has Equal");
         };
         let nat = ar.fx.nat_ty();
         let a = ar.fx.erased("a", nat);
@@ -796,13 +796,13 @@ fn lt_of(ar: &mut Arith, m: u64, n: u64) -> TermId {
     fx.b.app(head, &[m, n])
 }
 
-/// `Eq(Nat, m, n)` of two literals.
+/// `Equal(Nat, m, n)` of two literals.
 fn eq_of(ar: &mut Arith, m: u64, n: u64) -> TermId {
     let fx = &mut ar.fx;
     let nat = fx.nat_ty();
     let (m, n) = (fx.lit(m), fx.lit(n));
     let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
-        panic!("the fixture declares `Eq`");
+        panic!("the fixture declares `Equal`");
     };
     fx.type_app(eq, &[nat, m, n])
 }
@@ -827,7 +827,7 @@ fn lex_lemma(
     ar.fx.define("lemma", goal, body, true)
 }
 
-/// The certificate of `Eq(Nat, k, k)`: its negation is `0 != 0`, and the sum
+/// The certificate of `Equal(Nat, k, k)`: its negation is `0 != 0`, and the sum
 /// of nothing is `0 >= 0` both ways.
 fn same_number() -> Certificate {
     add_then(
@@ -861,7 +861,7 @@ fn a_lex_first_case_owes_the_first_measure_going_down() {
 
 #[test]
 fn a_lex_second_case_owes_the_same_first_and_a_smaller_second() {
-    // `Eq(Nat, 3, 3)`, then `Lt(1, 5)`, negated as `2 - 5 - 1 >= 0`.
+    // `Equal(Nat, 3, 3)`, then `Lt(1, 5)`, negated as `2 - 5 - 1 >= 0`.
     let mut ar = arith();
     let goal = lex_goal(&mut ar, [3, 1], [3, 5]);
     let (same, smaller) = (eq_of(&mut ar, 3, 3), lt_of(&mut ar, 1, 5));
@@ -1419,7 +1419,7 @@ pub met_twice = function (x: u64, h: len_nat(x) <= len_nat(x)) -> u64 {
 
 #[test]
 fn a_hole_under_a_match_on_a_recursive_call_is_checked() {
-    // The hole reads the hypothesis `Eq(Nat, self(k), .Succ(j))` of its
+    // The hole reads the hypothesis `Equal(Nat, self(k), .Succ(j))` of its
     // branch; the call there is no call of the recursion (`lang.md` 2.6,
     // 2.8).
     let text = "\
@@ -1544,7 +1544,7 @@ fn a_call_no_rule_reads_is_read_through_its_definition_by_both_checkers() {
     // is no literal, `length` of a `.Cons`, `int_mod` of a `.Neg`, `mul` of
     // a `.Succ`, and `rem` by a `.Succ`.
     let text = "\
-(Nat, Int, Eq, Le, Lt, IntLe, List, length, mul, rem, int_floor, int_mod, div) = std.prelude;
+(Nat, Int, Equal, Le, Lt, IntLe, List, length, mul, rem, int_floor, int_mod, div) = std.prelude;
 pub a = function (y: Nat) -> int_floor(.NonNeg(y), 0) == 0 { _ };
 pub b = function (y: Nat, m: Nat) -> int_floor(.NonNeg(y), .Succ(m)) == .NonNeg(div(y, .Succ(m))) { _ };
 pub c = function (x: u64, l: List(u64)) -> length(l) < length(.Cons(x, l)) { _ };

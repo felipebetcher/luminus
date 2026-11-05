@@ -1080,7 +1080,7 @@ fn woken(stale: bool) -> (Fm, GlobalId) {
     };
 
     // The `match` stands under the parameters and `r`. Each branch has the
-    // hypothesis `Eq(Seat, old, .C(fields))` (`lang.md` 2.6).
+    // hypothesis `Equal(Seat, old, .C(fields))` (`lang.md` 2.6).
     let mut scope = Scope::new();
     scope.push_all(&["p", "old", "access", "r"]);
     let depth = scope.len();

@@ -296,7 +296,7 @@ pub(crate) fn field_by_name<'r>(
     base: &Value<'r>,
     field: Ident,
 ) -> Elab<'r, Field<'r>> {
-    // A proof of `Eq` at a tuple type, or between two claims, has the
+    // A proof of `Equal` at a tuple type, or between two claims, has the
     // fields of what it computes to (`lang.md` 1.5).
     let forced = match ctx.unfold_equality(base_ty)? {
         Some(computed) => ctx.force(&computed)?,

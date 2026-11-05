@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 layout Pair = struct { i64, [i64; 3] }
 symbol puts(const ptr) -> int
 symbol exit(int)
@@ -21,7 +21,7 @@ b0():
     v5 = const 1
     v6 = call main_dnth(v5)
     v7 = const 2
-    v8 = compare eq i64 v1, v7 : Dec
+    v8 = compare eq i64 v1, v7 : Decision
     switch v8 { Yes => b1, No => b2 }
 b1():
     v9 = string s0
@@ -33,7 +33,7 @@ b2():
     jump b3()
 b3():
     v13 = const 4
-    v14 = compare eq i64 v3, v13 : Dec
+    v14 = compare eq i64 v3, v13 : Decision
     switch v14 { Yes => b4, No => b5 }
 b4():
     v15 = string s2
@@ -45,7 +45,7 @@ b5():
     jump b6()
 b6():
     v19 = const 4
-    v20 = compare eq i64 v4, v19 : Dec
+    v20 = compare eq i64 v4, v19 : Decision
     switch v20 { Yes => b7, No => b8 }
 b7():
     v21 = string s4

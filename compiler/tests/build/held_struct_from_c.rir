@@ -1,5 +1,5 @@
 variant untagged Pick_held { Wide(i64, i64); Narrow(i32); }
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 variant ptr_test { equal; differ; }
 layout tuple = struct { [i64; 3000], [i64; 3000] }
 layout tuple_1 = struct { i64, [i64; 5000] }
@@ -155,7 +155,7 @@ function main_dmain() -> () {
 b0():
     v0 = callsymbol drive()
     v1 = const 6
-    v2 = compare eq i64 v0, v1 : Dec
+    v2 = compare eq i64 v0, v1 : Decision
     switch v2 { Yes => b1, No => b2 }
 b1():
     v3 = string s0

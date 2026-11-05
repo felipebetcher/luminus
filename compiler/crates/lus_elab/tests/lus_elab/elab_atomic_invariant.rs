@@ -11,7 +11,7 @@ use lus_elab::{passes, top};
 /// The prelude: the numbers, equality, and a type with a tag.
 const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      pub Unit = ghost type { pub Unit };\n\
-     pub Eq = type (T: Type, left: T, right: T) {\n\
+     pub Equal = type (T: Type, left: T, right: T) {\n\
      \x20   pub Refl: Self(left, left),\n\
      };\n\
      pub Flag = free type { pub Yes, pub No };\n\
@@ -79,7 +79,7 @@ const PROPHECY: &str = "pub extern Prophecy: tracked Type;\n\
      pub extern resolve: function (value: u64, prophecy: Prophecy) -> (prophecy: Prophecy);\n";
 
 /// The names of the library a test writes bare.
-const NAMES: &str = "(Nat, Eq, Flag) = std.prelude;\n\
+const NAMES: &str = "(Nat, Equal, Flag) = std.prelude;\n\
      (u64, work) = std.machine;\n\
      (ThreadId, Name, Kind, Token, Held, Mask, Invariant, Opened, open, close, step, wrap, pass)\n\
      \x20   = std.invariant;\n\

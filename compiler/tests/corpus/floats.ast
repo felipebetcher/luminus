@@ -144,7 +144,7 @@
           (binder same
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name nat)
@@ -184,7 +184,7 @@
           (binder same
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name bits_of)
@@ -216,7 +216,7 @@
       (binder same
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (call
                 (name bits_of)
@@ -229,7 +229,7 @@
                   (name b)))))))
       (result
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name a))
           (arg
@@ -510,7 +510,7 @@
           (binder same
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name bits_of)
@@ -567,7 +567,7 @@
           (binder same
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name bits_of)
@@ -613,7 +613,7 @@
           (binder same
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name bits_of)
@@ -665,10 +665,10 @@
               (name precision)))))
       (result
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name sign_bit)
@@ -696,10 +696,10 @@
               (name precision)))))
       (result
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name class_of)
@@ -727,10 +727,10 @@
               (name precision)))))
       (result
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name class_of)
@@ -758,10 +758,10 @@
               (name precision)))))
       (result
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name class_of)
@@ -789,10 +789,10 @@
               (name precision)))))
       (result
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name class_of)
@@ -889,7 +889,7 @@
                   (name Not)
                   (arg
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (call
                           (name class_of)
@@ -908,7 +908,7 @@
                   (name Not)
                   (arg
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (call
                           (name class_of)
@@ -977,7 +977,7 @@
                           (name bits_of)
                           (arg
                             (name b)))))))))))))))
-(def (pub) NotAfter
+(def (pub) BeforeOrSame
   (function
     (binder precision
       (type
@@ -1068,7 +1068,7 @@
             (binder same
               (type
                 (call
-                  (name Eq)
+                  (name Equal)
                   (arg
                     (call
                       (name order_key)
@@ -1110,7 +1110,7 @@
               (name precision)))))
       (result
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
               (name Before)
@@ -1139,10 +1139,10 @@
               (name precision)))))
       (result
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
-              (name NotAfter)
+              (name BeforeOrSame)
               (arg
                 (name a))
               (arg
@@ -1168,7 +1168,7 @@
               (name precision)))))
       (result
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
               (name Same)
@@ -1807,7 +1807,7 @@
           (binder same
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name int)
@@ -1861,7 +1861,7 @@
           (binder same
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name bits_of)
@@ -2941,7 +2941,7 @@
               (block
                 (tail
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (name b))
                     (arg
@@ -2951,7 +2951,7 @@
               (block
                 (tail
                   (call
-                    (name Eq)
+                    (name Equal)
                     (arg
                       (call
                         (name class_of)

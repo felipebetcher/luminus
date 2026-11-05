@@ -125,7 +125,7 @@ fn a_run_is_the_same_every_time() {
 /// A program that prints each word it is given as one digit, for the tests
 /// below. It is prepended to each of their texts.
 const DIGIT: &str = "
-variant Dec { yes; no; }
+variant Decision { yes; no; }
 variant OptionI64 { some(i64); none; }
 variant Mixed { both(i64, ptr); swapped(ptr, i64); }
 variant Deep { outer(OptionI64); nothing; }
@@ -175,7 +175,7 @@ b0():
     v8 = const 2
     v9 = elemaddr v1, i64, v8
     v10 = load v9 : ptr
-    v11 = equal v10, v1 : Dec
+    v11 = equal v10, v1 : Decision
     switch v11 { yes => b1, no => b6 }
 b1():
     v12 = make Mixed.swapped(v1, v5)
@@ -189,7 +189,7 @@ b2(v16: i64, v17: ptr):
     unreachable
 b3(v18: ptr, v19: i64):
     call digit(v19)
-    v20 = equal v18, v1 : Dec
+    v20 = equal v18, v1 : Decision
     switch v20 { yes => b4, no => b5 }
 b4():
     v21 = string s0
@@ -805,13 +805,13 @@ fn a_tail_call_never_grows_the_stack() {
     let turns = MOST_FRAMES * 2;
     let text = format!(
         "
-variant Dec {{ yes; no; }}
+variant Decision {{ yes; no; }}
 symbol exit(int)
 
 function spin(v0: i64) -> () cycle 0 {{
 b0(v0: i64):
     v1 = const 0
-    v2 = compare eq i64 v0, v1 : Dec
+    v2 = compare eq i64 v0, v1 : Decision
     switch v2 {{ yes => b1, no => b2 }}
 b1():
     return
@@ -908,7 +908,7 @@ b0():
     v0 = const 18446744073709551615
     v1 = callsymbol malloc(v0)
     v2 = null
-    v3 = equal v1, v2 : Dec
+    v3 = equal v1, v2 : Decision
     switch v3 { yes => b1, no => b2 }
 b1():
     v4 = const 1
@@ -1187,7 +1187,7 @@ function pick(v0: i64) -> (OptionI64) {
 b0(v0: i64):
     call digit(v0)
     v1 = const 5
-    v2 = compare ult i64 v0, v1 : Dec
+    v2 = compare ult i64 v0, v1 : Decision
     switch v2 { yes => b1, no => b2 }
 b1():
     v3 = make OptionI64.some(v0)
@@ -1300,7 +1300,7 @@ main = start
 #[test]
 fn an_alloca_that_runs_again_ends_the_array_it_made_before() {
     let error = failure(
-        "variant Dec { yes; no; }
+        "variant Decision { yes; no; }
 symbol malloc(i64) -> ptr
 
 function keep(v0: ptr, v1: ptr) -> () {
@@ -1318,7 +1318,7 @@ b0():
 b1(v3: i64):
     v4 = const 1
     v5 = alloca i64, v4
-    v6 = compare eq i64 v3, v2 : Dec
+    v6 = compare eq i64 v3, v2 : Decision
     switch v6 { yes => b2, no => b3 }
 b2():
     call keep(v1, v5)
@@ -1387,12 +1387,12 @@ fn a_cycle_of_tail_calls_that_makes_an_array_at_each_turn_fills_the_stack_of_the
     // One frame at a time, far from the depth bound: the memory the arrays
     // took is never given back, so that a use after their end is caught, and
     // it is the memory that runs out.
-    let text = "variant Dec { yes; no; }
+    let text = "variant Decision { yes; no; }
 
 function f(v0: i64) -> (i64) cycle 0 {
 b0(v0: i64):
     v1 = const 0
-    v2 = compare eq i64 v0, v1 : Dec
+    v2 = compare eq i64 v0, v1 : Decision
     switch v2 { yes => b1, no => b2 }
 b1():
     return v0

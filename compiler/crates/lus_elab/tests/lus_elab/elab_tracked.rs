@@ -20,7 +20,7 @@ use lus_testkit::{repo_root, snapshot};
 /// The prelude, as the library writes it.
 const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      pub Unit = free type { pub Unit };\n\
-     pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };\n";
+     pub Equal = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };\n";
 
 /// The machine: `u64` and one value of it.
 const MACHINE: &str = crate::machine!("pub one: u64 = 1;\n");

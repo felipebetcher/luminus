@@ -17,7 +17,7 @@ roles set_aside(done implicit, host found)
 set_aside = function (done: List(Event), host: Host(done)) { (Aside(done, Nil(Event), host)); }
 take_back : tracked function (done: List(Event), aside: Aside(done)) -> (_: ghost List(Event), host: Host(append(Event, _, done)))
 roles take_back(done implicit, aside found)
-take_back = function (done: List(Event), aside: Aside(done)) { match aside as _ return (_'1: ghost List(Event), host: Host(append(Event, _'1, done))) { Aside(back, aside.ran: aside.ran) with (_: ghost Eq(Aside(done), aside, Aside(done, aside.ran, back))) => (aside.ran, cast(List(Event), append(Event, aside.ran, done), append(Event, aside.ran, done), function (done'1: List(Event)) { Host(done'1); }, back, append_same(Event, aside.ran, done, done, Refl(List(Event), done)))), }; }
+take_back = function (done: List(Event), aside: Aside(done)) { match aside as _ return (_'1: ghost List(Event), host: Host(append(Event, _'1, done))) { Aside(back, aside.ran: aside.ran) with (_: ghost Equal(Aside(done), aside, Aside(done, aside.ran, back))) => (aside.ran, cast(List(Event), append(Event, aside.ran, done), append(Event, aside.ran, done), function (done'1: List(Event)) { Host(done'1); }, back, append_same(Event, aside.ran, done, done, Refl(List(Event), done)))), }; }
 put_back : tracked function (done: List(Event), ran: List(Event), host: Host(append(Event, ran, done))) -> (aside: Aside(done))
 roles put_back(done implicit, ran implicit, host found)
 put_back = function (done: List(Event), ran: List(Event), host: Host(append(Event, ran, done))) { (Aside(done, ran, host)); }
@@ -26,7 +26,7 @@ roles open_heap(done implicit, host found)
 open_heap = function (done: List(Event), host: Host(done)) { (host, Heap(heap_instance)); }
 close_heap : tracked function (done: List(Event), host: Host(done), heap: Heap(heap_instance)) -> (host'1: Host(done))
 roles close_heap(done implicit, host found, heap found)
-close_heap = function (done: List(Event), host: Host(done), heap: Heap(heap_instance)) { match heap as _ return (host'1: Host(done)) { Heap with (_: ghost Eq(Heap(heap_instance), heap, Heap(heap_instance))) => (host), }; }
+close_heap = function (done: List(Event), host: Host(done), heap: Heap(heap_instance)) { match heap as _ return (host'1: Host(done)) { Heap with (_: ghost Equal(Heap(heap_instance), heap, Heap(heap_instance))) => (host), }; }
 extern Blocking : tracked Type
 Exited erased : Type
 Exited = Exited

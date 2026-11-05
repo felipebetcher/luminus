@@ -11,9 +11,9 @@
 
 pick = function (first: Ref(u64), second: Ref(u64), x: ghost u64, y: ghost u64,
                  left: Access(first, x, part = _), right: Access(second, y, part = _))
-    -> (is_second: Dec(nat(x) < nat(y)),
+    -> (is_second: Decision(nat(x) < nat(y)),
         larger: Ref(u64),
-        same: Eq(larger, match is_second { .Yes { second } .No { first } }),
+        same: Equal(larger, match is_second { .Yes { second } .No { first } }),
         left, right) {
     match first.deref < second.deref {
         .Yes { (is_second = .Yes, larger = second, same = .Refl) }

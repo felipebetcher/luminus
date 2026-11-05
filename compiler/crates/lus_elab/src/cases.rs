@@ -46,7 +46,7 @@
 //! What the split reads, the address asked and the types of the tokens, is
 //! read with the scrutinee as the binding, so it reduces under each case. A
 //! token whose type names the scrutinee is cast there along the hypothesis
-//! of the branch, `Eq(s, .C(fields))`, to its type read so. No branch
+//! of the branch, `Equal(s, .C(fields))`, to its type read so. No branch
 //! defines such a scrutinee, so an equation that ties an address to a
 //! `match` on it does not reduce under the cases: where it ties the address
 //! asked, the cases answer the address it is tied to, and the request asked
@@ -146,7 +146,7 @@ struct Bound<'r> {
     ty: Value<'r>,
     /// The binding.
     level: Lvl,
-    /// The hypothesis of the case, `Eq(value, .C(fields))`, where index
+    /// The hypothesis of the case, `Equal(value, .C(fields))`, where index
     /// unification held and the binding is that constructor.
     hypothesis: Option<Lvl>,
 }
@@ -528,7 +528,7 @@ fn field_types<'r>(
 /// The type of the scrutinee of a `match`, as a term where it stands: the
 /// core reads it as it reads any term's, where every binder of the term on
 /// the way has its type, and otherwise the hypothesis of a branch states
-/// it, `Eq(T, scrutinee, .C(fields))`.
+/// it, `Equal(T, scrutinee, .C(fields))`.
 fn scrutinee_type<'r>(
     ctx: &mut Ctx<'_, 'r>,
     inside: &Inside<'r>,
@@ -651,7 +651,7 @@ fn is_path<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> bool {
 
 /// The move that answers a request of type `asked` whose address
 /// `question` could not decide, where the search under the cases does
-/// (`lang.md` 4.6). `question` is `Eq(ty, held, at)`, of the address of a
+/// (`lang.md` 4.6). `question` is `Equal(ty, held, at)`, of the address of a
 /// candidate and the address asked. More than eight scrutinees is LUS9006.
 pub fn by_case<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -1205,7 +1205,7 @@ fn read_in_case<'r>(
 
 /// A token of type `ty` as a case gives it: cast to its type read with
 /// each scrutinee bound around the case as its binding, along the
-/// hypothesis of the case, `Eq(s, .C(fields))`. Where index unification
+/// hypothesis of the case, `Equal(s, .C(fields))`. Where index unification
 /// stopped, the binding is not defined and stands for the scrutinee, so
 /// the type read so is the same and nothing is cast (`lang.md` 2.6).
 fn token_in_case<'r>(

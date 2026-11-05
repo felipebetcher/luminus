@@ -4,7 +4,7 @@ Registers = Registers
 extern BLOCK : Ref(Registers)
 status_at : Ref(u64)
 status_at = { BLOCK.status.ref: Ref(u64) = BLOCK.status.ref; BLOCK.status.ref; }
-same : Eq(Ref(u64), status_at, BLOCK.status.ref)
+same : Equal(Ref(u64), status_at, BLOCK.status.ref)
 same = Refl(Ref(u64), status_at)
 data_at : function () -> Ref(u64)
 roles data_at()

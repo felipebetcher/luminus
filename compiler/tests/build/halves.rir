@@ -2,7 +2,7 @@ variant Result_ptr_ptr { Ok(ptr); Error(ptr); }
 variant ptr_test { equal; differ; }
 variant u64_checked { value(i64); overflow; }
 variant Result_i64 { Ok(i64); Error; }
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 layout thread = struct { i64, i64, code, ptr }
 layout thread_head = struct { i64, i64 }
 symbol malloc(i64) -> ptr
@@ -141,7 +141,7 @@ b0(v0: ptr, v1: i64):
     v3 = const 0
     jump b1(v2, v3)
 b1(v4: i64, v5: i64):
-    v6 = compare ult i64 v4, v1 : Dec
+    v6 = compare ult i64 v4, v1 : Decision
     switch v6 { Yes => b2, No => b3 }
 b2():
     v7 = elemaddr inbounds v0, i64, v4

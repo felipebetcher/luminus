@@ -764,7 +764,7 @@ pub Exchanged = function (
     released: View,
     now: View,
     found: u64,
-    ok: Dec(found == expected),
+    ok: Decision(found == expected),
 ) -> Type {
     match ok {
         .Yes {
@@ -815,7 +815,7 @@ pub extern compare_exchange: function (
     mask: Mask(thread, bound),
 ) -> (
     found: u64,
-    ok: Dec(found == expected),
+    ok: Decision(found == expected),
     now: View,
     seen: At(Seen(at, id, part), now),
     saw: In(now),
@@ -1033,7 +1033,7 @@ pub swapped = function (
     expected: ghost u64,
     desired: u64,
     found: ghost u64,
-    ok: Dec(found == expected),
+    ok: Decision(found == expected),
 ) -> u64 {
     match ok {
         .Yes { desired }
@@ -1059,7 +1059,7 @@ pub extern seq_compare_exchange: function (
     mask: Mask(thread, bound),
 ) -> (
     found: u64,
-    ok: Dec(found == expected),
+    ok: Decision(found == expected),
     same: found == value,
     now: View,
     cell: SeqCell(at, id, swapped(value, desired, ok)),

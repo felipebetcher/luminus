@@ -1,4 +1,4 @@
-// An equality hole is congruence closure over the `Eq` hypotheses in scope,
+// An equality hole is congruence closure over the `Equal` hypotheses in scope,
 // and the closure computes nothing of its own (lang.md 3.2). No rule about
 // `List` is built in.
 // `append(items, .Nil)` and `items` are equal, but only by induction on the

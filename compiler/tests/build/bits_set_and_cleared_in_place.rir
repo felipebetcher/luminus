@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol exit(int)
 symbol puts(const ptr) -> int
 string s0 = "the or found 5"
@@ -21,7 +21,7 @@ b0(v0: ptr):
     v1 = const 2
     v2 = atomicor seqcell v0, v1
     v3 = const 5
-    v4 = compare eq i64 v2, v3 : Dec
+    v4 = compare eq i64 v2, v3 : Decision
     switch v4 { Yes => b1, No => b2 }
 b1():
     v5 = string s0
@@ -35,7 +35,7 @@ b3():
     v9 = const 18446744073709551611
     v10 = atomicand seqcell v0, v9
     v11 = const 7
-    v12 = compare eq i64 v10, v11 : Dec
+    v12 = compare eq i64 v10, v11 : Decision
     switch v12 { Yes => b4, No => b5 }
 b4():
     v13 = string s2

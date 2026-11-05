@@ -10,6 +10,6 @@ extern count : tracked function (x: Int) -> (tok: Count(x))
 roles count(x implicit)
 extern uncount : tracked function (x: Int, tok: Count(x)) -> Unit
 roles uncount(x implicit, tok found)
-f : tracked function (a: Nat, b: Nat, same: Eq(Nat, a, b)) -> Unit
+f : tracked function (a: Nat, b: Nat, same: Equal(Nat, a, b)) -> Unit
 roles f(a implicit, b implicit, same implicit)
-f = function (a: Nat, b: Nat, same: Eq(Nat, a, b)) { { make(n = a): (tok: Tok(a)) = make(a); take(b, cast(Nat, a, b, function (n: Nat) { Tok(n); }, make(n = a).tok, _)); }; }
+f = function (a: Nat, b: Nat, same: Equal(Nat, a, b)) { { make(n = a): (tok: Tok(a)) = make(a); take(b, cast(Nat, a, b, function (n: Nat) { Tok(n); }, make(n = a).tok, _)); }; }

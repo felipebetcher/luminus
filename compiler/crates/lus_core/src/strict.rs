@@ -1763,7 +1763,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             },
             Value::Tuple(_, fields) => (None, fields.to_vec()),
             other => {
-                // A proof of a type of one constructor with no field, `Eq`,
+                // A proof of a type of one constructor with no field, `Equal`,
                 // is taken apart with nothing to read: its branch is the
                 // only one (`lang.md` 2.6).
                 if let Some((ctor, 0)) = self.only_ctor(data.type_con)? {

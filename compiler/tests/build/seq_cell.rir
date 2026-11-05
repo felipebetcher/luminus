@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 symbol puts(const ptr) -> int
 symbol exit(int)
 string s0 = "5 is swapped for 9"
@@ -13,7 +13,7 @@ b0():
     atomicstore seqcell v1, v2
     v3 = const 5
     v4 = const 9
-    v5, v6 = atomicexchange seqcell seqcell v1, v3, v4 : Dec
+    v5, v6 = atomicexchange seqcell seqcell v1, v3, v4 : Decision
     switch v6 { Yes => b1, No => b2 }
 b1():
     v7 = string s0
@@ -24,7 +24,7 @@ b2():
 b3():
     v9 = const 5
     v10 = const 1
-    v11, v12 = atomicexchange seqcell seqcell v1, v9, v10 : Dec
+    v11, v12 = atomicexchange seqcell seqcell v1, v9, v10 : Decision
     switch v12 { Yes => b4, No => b5 }
 b4():
     unreachable

@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 variant i32_checked { value(i32); overflow; }
 variant Result_i32 { Ok(i32); Error; }
 symbol exit(int)
@@ -12,7 +12,7 @@ b0():
     jump b1(v0, v1)
 b1(v2: i64, v3: i32):
     v4 = const 3
-    v5 = compare ult i64 v2, v4 : Dec
+    v5 = compare ult i64 v2, v4 : Decision
     switch v5 { Yes => b2, No => b3 }
 b2():
     v6 = call main_dpick_d1(v2)

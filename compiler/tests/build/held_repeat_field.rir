@@ -1,5 +1,5 @@
 variant ptr_test { equal; differ; }
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 variant Mixed_held { Pairs(i8, [tuple_1; 700]); Bytes([i8; 5000]); }
 variant Mixed_tag { Pairs; Bytes; }
 layout tuple = struct { i16, [i32; 2100], [i32; 2100] }
@@ -47,7 +47,7 @@ b3():
     v16 = callsymbol memset(v13, v15, v14)
     v23 = call main_drows__ends(v3)
     v24 = const 4294967286
-    v25 = compare eq i64 v23, v24 : Dec
+    v25 = compare eq i64 v23, v24 : Decision
     switch v25 { Yes => b4, No => b5 }
 b4():
     v26 = string s0
@@ -92,7 +92,7 @@ b2():
 b3():
     v18 = call main_dpick(v3)
     v19 = const 72623859790382862
-    v20 = compare eq i64 v18, v19 : Dec
+    v20 = compare eq i64 v18, v19 : Decision
     switch v20 { Yes => b4, No => b5 }
 b4():
     v21 = string s2

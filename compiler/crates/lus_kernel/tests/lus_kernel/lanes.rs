@@ -221,7 +221,7 @@ impl Simd {
 #[test]
 fn each_lane_of_a_vector_literal_is_its_item() {
     // v: u64x4 = [10, 20, 30, 40]; lane(v, i) is item i, and
-    // `Eq(lane(v, 2), 30)` holds by conversion.
+    // `Equal(lane(v, 2), 30)` holds by conversion.
     let mut s = Simd::new();
     let x4 = s.lanes(4);
     let v = s.literal(x4, &[10, 20, 30, 40]);

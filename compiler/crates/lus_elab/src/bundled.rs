@@ -59,7 +59,7 @@ pub fn ap_call<'r>(ctx: &mut Ctx<'_, 'r>, args: [TermId; 5], origin: Origin) -> 
     Ok(closed::ap(cx, levels, &scope, args, origin)?)
 }
 
-/// What closes the family of an `ap` that the table of `Eq` writes where
+/// What closes the family of an `ap` that the table of `Equal` writes where
 /// the checker stands, as `cong` and `cast` are closed (`lang.md` 2.5).
 pub struct Closer<'a, 'r> {
     /// The levels the closing reads.

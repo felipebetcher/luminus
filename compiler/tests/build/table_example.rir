@@ -1,4 +1,4 @@
-variant Dec { Yes; No; }
+variant Decision { Yes; No; }
 variant Option_i64 { None; Some(i64); }
 symbol puts(const ptr) -> int
 string s0 = "2 to the 5 is 32"
@@ -24,7 +24,7 @@ b0():
     v9 = load v8 : i64
     v10 = call examples_dtable_dpower(v9)
     v11 = const 32
-    v12 = compare eq i64 v10, v11 : Dec
+    v12 = compare eq i64 v10, v11 : Decision
     switch v12 { Yes => b1, No => b2 }
 b1():
     v13 = string s0
@@ -46,7 +46,7 @@ b4():
     jump b6()
 b5(v21: i64):
     v24 = const 5
-    v25 = compare eq i64 v21, v24 : Dec
+    v25 = compare eq i64 v21, v24 : Decision
     switch v25 { Yes => b7, No => b8 }
 b6():
     return
@@ -77,12 +77,12 @@ b0(v0: i64):
     jump b1(v2)
 b1(v3: i64):
     v4 = const 8
-    v5 = compare ult i64 v3, v4 : Dec
+    v5 = compare ult i64 v3, v4 : Decision
     switch v5 { Yes => b2, No => b3 }
 b2():
     v6 = elemaddr inbounds v1, i64, v3
     v7 = load v6 : i64
-    v8 = compare eq i64 v7, v0 : Dec
+    v8 = compare eq i64 v7, v0 : Decision
     switch v8 { Yes => b4, No => b5 }
 b3():
     v12 = make Option_i64.None()

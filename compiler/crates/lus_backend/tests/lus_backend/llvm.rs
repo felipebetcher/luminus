@@ -1131,7 +1131,7 @@ fn an_equal_of_two_types_is_broken() {
     );
 }
 
-/// `Dec`, a variant of two constructors that hold nothing.
+/// `Decision`, a variant of two constructors that hold nothing.
 fn decision() -> VariantDef {
     VariantDef {
         name: "Dec".to_string(),

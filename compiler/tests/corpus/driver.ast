@@ -753,10 +753,10 @@
     (binder one
       (type
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name value))
               (arg
@@ -805,10 +805,10 @@
     (binder one
       (type
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name value))
               (arg
@@ -819,14 +819,14 @@
           (name Not)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name value))
               (arg
                 (number 1)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name end_phase)
@@ -867,14 +867,14 @@
           (name Not)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name value))
               (arg
                 (number 1)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name end_rule)
@@ -904,10 +904,10 @@
     (binder one
       (type
         (call
-          (name Dec)
+          (name Decision)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name value))
               (arg
@@ -915,7 +915,7 @@
     (binder final
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name end_phase)
@@ -925,7 +925,7 @@
             (ctor Final)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (name value))
         (arg
@@ -976,10 +976,10 @@
         (type
           (mark ghost
             (call
-              (name Dec)
+              (name Decision)
               (arg
                 (call
-                  (name Eq)
+                  (name Equal)
                   (arg
                     (name value))
                   (arg
@@ -1081,7 +1081,7 @@
           (binder open
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name end_rule)
@@ -1122,7 +1122,7 @@
           (binder one
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name state))
                 (arg
@@ -2023,7 +2023,7 @@
       (binder mine
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name book))
             (arg
@@ -2199,7 +2199,7 @@
             (name Not)
             (arg
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name state))
                 (arg
@@ -2439,7 +2439,7 @@
             (name Not)
             (arg
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name expected))
                 (arg
@@ -2464,10 +2464,10 @@
       (binder ok
         (type
           (call
-            (name Dec)
+            (name Decision)
             (arg
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name found))
                 (arg
@@ -2677,7 +2677,7 @@
                               (name Not)
                               (arg
                                 (call
-                                  (name Eq)
+                                  (name Equal)
                                   (arg
                                     (name found))
                                   (arg
@@ -3063,7 +3063,7 @@
     (binder two
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name value))
           (arg
@@ -3073,7 +3073,7 @@
         (name Not)
         (arg
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name value))
             (arg
@@ -3085,7 +3085,7 @@
             (binder e
               (type
                 (call
-                  (name Eq)
+                  (name Equal)
                   (arg
                     (name value))
                   (arg
@@ -3145,7 +3145,7 @@
     (binder zero
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name value))
           (arg
@@ -3155,7 +3155,7 @@
         (name Not)
         (arg
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name value))
             (arg
@@ -3167,7 +3167,7 @@
             (binder e
               (type
                 (call
-                  (name Eq)
+                  (name Equal)
                   (arg
                     (name value))
                   (arg
@@ -3309,7 +3309,7 @@
                   (name Not)
                   (arg
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (name expected))
                       (arg
@@ -3635,7 +3635,7 @@
             (name Not)
             (arg
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name expected))
                 (arg
@@ -3646,7 +3646,7 @@
             (name Not)
             (arg
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name desired))
                 (arg
@@ -3668,10 +3668,10 @@
       (binder ok
         (type
           (call
-            (name Dec)
+            (name Decision)
             (arg
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name found))
                 (arg
@@ -4016,7 +4016,7 @@
           (name Not)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name expected))
               (arg
@@ -4027,7 +4027,7 @@
           (name Not)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name desired))
               (arg
@@ -5160,7 +5160,7 @@
                   (name Not)
                   (arg
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (name expected))
                       (arg
@@ -5221,7 +5221,7 @@
                         (binder e
                           (type
                             (call
-                              (name Eq)
+                              (name Equal)
                               (arg
                                 (name desired))
                               (arg
@@ -5610,7 +5610,7 @@
       (block
         (tail
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name value))
             (arg
@@ -5712,7 +5712,7 @@
         (binder here
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name place))
               (arg
@@ -5771,7 +5771,7 @@
           (binder alone
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name lane))
                 (arg
@@ -5800,7 +5800,7 @@
                     (name Not)
                     (arg
                       (call
-                        (name Eq)
+                        (name Equal)
                         (arg
                           (name until))
                         (arg
@@ -6567,7 +6567,7 @@
         (binder whole
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -6772,7 +6772,7 @@
         (binder here
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name place))
               (arg
@@ -6820,7 +6820,7 @@
         (binder here
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name place))
               (arg
@@ -6954,7 +6954,7 @@
         (binder whole
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -7036,7 +7036,7 @@
         (binder prefix
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name take)
@@ -7146,7 +7146,7 @@
         (binder whole
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -7730,7 +7730,7 @@
         (binder here
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name place))
               (arg
@@ -7843,7 +7843,7 @@
         (binder here
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name place))
               (arg
@@ -10726,7 +10726,7 @@
             (binder same
               (type
                 (call
-                  (name Eq)
+                  (name Equal)
                   (arg
                     (name at))
                   (arg
@@ -10833,7 +10833,7 @@
             (binder same
               (type
                 (call
-                  (name Eq)
+                  (name Equal)
                   (arg
                     (name at))
                   (arg
@@ -11388,7 +11388,7 @@
         (binder whole
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -11734,7 +11734,7 @@
         (binder here
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name place))
               (arg
@@ -11780,7 +11780,7 @@
         (binder here
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name place))
               (arg
@@ -13469,7 +13469,7 @@
     (binder same
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name from))
           (arg
@@ -13510,7 +13510,7 @@
       (binder same
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name from))
             (arg
@@ -13545,7 +13545,7 @@
       (binder same
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name from))
             (arg
@@ -13646,7 +13646,7 @@
       (binder same
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name from))
             (arg
@@ -13708,7 +13708,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name kinded)
@@ -14476,7 +14476,7 @@
       (binder is
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (call
                 (name kind_of)
@@ -14511,7 +14511,7 @@
     (binder is
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name kind_of)
@@ -14530,7 +14530,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name AskedOf)
@@ -16315,7 +16315,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name want))
               (arg
@@ -16358,7 +16358,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name want))
               (arg
@@ -16391,7 +16391,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name want))
               (arg
@@ -16439,7 +16439,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name want))
               (arg
@@ -16496,7 +16496,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name want))
               (arg
@@ -16556,7 +16556,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name want))
               (arg
@@ -16629,7 +16629,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name want))
               (arg
@@ -16731,7 +16731,7 @@
         (binder none
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name asked))
               (arg
@@ -16761,7 +16761,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name asked))
               (arg
@@ -16811,7 +16811,7 @@
     (binder same
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name asked))
           (arg
@@ -17185,7 +17185,7 @@
                     (binder asks
                       (type
                         (call
-                          (name Eq)
+                          (name Equal)
                           (arg
                             (call
                               (name Awaiting)
@@ -17422,7 +17422,7 @@
                     (binder fresh
                       (type
                         (call
-                          (name Eq)
+                          (name Equal)
                           (arg
                             (call
                               (name Awaiting)
@@ -17851,7 +17851,7 @@
         (binder fresh
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (path
@@ -17933,7 +17933,7 @@
     (binder same
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name values))
           (arg
@@ -17980,7 +17980,7 @@
         (binder fresh
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (path
@@ -18301,7 +18301,7 @@
           (binder same
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name args))
                 (arg
@@ -18491,7 +18491,7 @@
           (binder fresh
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (path
@@ -18769,7 +18769,7 @@
           (binder fresh
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (path
@@ -19110,7 +19110,7 @@
           (binder asks
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (path
@@ -19437,7 +19437,7 @@
     (binder same
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name word))
           (arg
@@ -19464,7 +19464,7 @@
                             (name args)))))))))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (path
@@ -19579,7 +19579,7 @@
       (binder is
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name back))
             (arg
@@ -19643,7 +19643,7 @@
       (binder is
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name back))
             (arg
@@ -19716,7 +19716,7 @@
       (binder is
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name back))
             (arg
@@ -19801,7 +19801,7 @@
       (binder is
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name back))
             (arg
@@ -20033,7 +20033,7 @@
     (binder same
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (path
@@ -20050,7 +20050,7 @@
                 (name b)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (name b))
         (arg
@@ -20092,7 +20092,7 @@
     (binder here
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name place))
           (arg
@@ -21430,7 +21430,7 @@
     (binder here
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name place))
           (arg
@@ -21728,7 +21728,7 @@
       (binder at_span
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name span_at))
             (arg
@@ -24091,7 +24091,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name taken))
               (arg
@@ -24099,7 +24099,7 @@
         (binder also
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name within))
               (arg
@@ -24843,7 +24843,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name until))
               (arg
@@ -24969,7 +24969,7 @@
           (binder whole
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name nat)
@@ -25135,7 +25135,7 @@
       (binder whole
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (call
                 (name nat)
@@ -25218,7 +25218,7 @@
           (binder was
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name asked))
                 (arg
@@ -25341,7 +25341,7 @@
           (binder here
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name place))
                 (arg
@@ -25433,7 +25433,7 @@
     (binder here
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name place))
           (arg
@@ -25486,7 +25486,7 @@
         (binder was
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name asked))
               (arg
@@ -25565,7 +25565,7 @@
     (binder here
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name place))
           (arg
@@ -25819,7 +25819,7 @@
         (binder was
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name asked))
               (arg
@@ -28342,7 +28342,7 @@
     (binder fresh
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (path
@@ -29050,7 +29050,7 @@
     (binder same
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name word))
           (arg
@@ -32075,7 +32075,7 @@
     (binder is
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name cell))
           (arg
@@ -33004,7 +33004,7 @@
     (binder same
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name word))
           (arg
@@ -34988,7 +34988,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name want))
               (arg
@@ -35277,7 +35277,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name want))
               (arg
@@ -35383,7 +35383,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name want))
               (arg
@@ -35473,7 +35473,7 @@
       (binder same
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name a))
             (arg
@@ -35979,7 +35979,7 @@
         (name Nat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name bit_at)
@@ -36121,7 +36121,7 @@
             (name w)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name bit_at)
@@ -36172,7 +36172,7 @@
                           (name unfold)
                           (type
                             (call
-                              (name Eq)
+                              (name Equal)
                               (arg
                                 (call
                                   (name trailing_zeros)
@@ -36210,7 +36210,7 @@
                                   (name low)
                                   (type
                                     (call
-                                      (name Eq)
+                                      (name Equal)
                                       (arg
                                         (call
                                           (name rem)
@@ -36225,7 +36225,7 @@
                                   (name step)
                                   (type
                                     (call
-                                      (name Eq)
+                                      (name Equal)
                                       (arg
                                         (call
                                           (name trailing_zeros)
@@ -36313,7 +36313,7 @@
                                   (name low)
                                   (type
                                     (call
-                                      (name Eq)
+                                      (name Equal)
                                       (arg
                                         (call
                                           (name rem)
@@ -36328,7 +36328,7 @@
                                   (name step)
                                   (type
                                     (call
-                                      (name Eq)
+                                      (name Equal)
                                       (arg
                                         (call
                                           (name trailing_zeros)
@@ -36426,7 +36426,7 @@
         (name Nat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name bitwise)
@@ -36526,7 +36526,7 @@
             (name w)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name bit_at)
@@ -36649,7 +36649,7 @@
                           (name down)
                           (type
                             (call
-                              (name Eq)
+                              (name Equal)
                               (arg
                                 (call
                                   (name half)
@@ -36747,7 +36747,7 @@
     (binder one
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name bit_at)
@@ -36771,7 +36771,7 @@
         (binder left
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name bit_at)
@@ -36784,7 +36784,7 @@
         (binder right
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name bit_at)
@@ -36839,7 +36839,7 @@
                   (name zero)
                   (type
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (call
                           (name bit_at)
@@ -36854,7 +36854,7 @@
                   (name none)
                   (type
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (call
                           (name both)
@@ -36909,7 +36909,7 @@
                   (name single)
                   (type
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (call
                           (name bit_at)
@@ -36924,7 +36924,7 @@
                   (name other)
                   (type
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (call
                           (name both)
@@ -37219,7 +37219,7 @@
                 (name w)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name bit_at)
@@ -37301,7 +37301,7 @@
                           (name down)
                           (type
                             (call
-                              (name Eq)
+                              (name Equal)
                               (arg
                                 (call
                                   (name half)
@@ -37598,7 +37598,7 @@
                 (name l)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name seat_at)
@@ -37691,14 +37691,14 @@
           (name Not)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name i))
               (arg
                 (name s)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name seat_at)
@@ -37847,7 +37847,7 @@
             (name A)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name length)
@@ -37932,7 +37932,7 @@
         (name Nat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name length)
@@ -38147,7 +38147,7 @@
         (name Nat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name bit_at)
@@ -38215,7 +38215,7 @@
                           (name down)
                           (type
                             (call
-                              (name Eq)
+                              (name Equal)
                               (arg
                                 (call
                                   (name half)
@@ -38375,7 +38375,7 @@
         (name Nat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name lmask)
@@ -38444,7 +38444,7 @@
                 (name l)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name taken_at)
@@ -38524,7 +38524,7 @@
     (binder one
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name taken_at)
@@ -38550,7 +38550,7 @@
         (binder held
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name taken)
@@ -38651,7 +38651,7 @@
     (binder zero
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name taken_at)
@@ -38663,7 +38663,7 @@
             (number 0)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name seat_at)
@@ -38763,7 +38763,7 @@
     (binder zero
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name taken_at)
@@ -38775,7 +38775,7 @@
             (number 0)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name lmask)
@@ -38885,7 +38885,7 @@
     (binder one
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name taken_at)
@@ -38897,7 +38897,7 @@
             (number 1)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name add)
@@ -39020,7 +39020,7 @@
                     (binder head
                       (type
                         (call
-                          (name Eq)
+                          (name Equal)
                           (arg
                             (name m))
                           (arg
@@ -39048,7 +39048,7 @@
     (binder zero
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name lmask)
@@ -39334,7 +39334,7 @@
           (binder eq
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name a))
                 (arg
@@ -39496,7 +39496,7 @@
         (name Nat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name taken_at)
@@ -39592,7 +39592,7 @@
             (name m)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name taken_at)
@@ -39700,7 +39700,7 @@
             (number 64)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name bit_at)
@@ -39965,7 +39965,7 @@
     (binder split
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name s))
           (arg
@@ -39977,7 +39977,7 @@
                 (name t)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name drop)
@@ -40097,7 +40097,7 @@
             (name k)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name drop)
@@ -40207,7 +40207,7 @@
             (name A)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name take)
@@ -40334,7 +40334,7 @@
             (name b)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name take)
@@ -40453,7 +40453,7 @@
     (binder split
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name s))
           (arg
@@ -40470,7 +40470,7 @@
                 (name b)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name chunk)
@@ -40600,7 +40600,7 @@
     (binder split
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name s))
           (arg
@@ -40625,7 +40625,7 @@
             (number 64)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name taken_at)
@@ -40717,7 +40717,7 @@
     (binder split
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name s))
           (arg
@@ -40873,7 +40873,7 @@
                 (number 64)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name chunk)
@@ -40977,7 +40977,7 @@
             (name s)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name chunk)
@@ -41274,7 +41274,7 @@
             (name l)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name lmask)
@@ -41555,7 +41555,7 @@
     (binder same
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name a))
           (arg
@@ -41621,7 +41621,7 @@
           (binder at
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name c))
                 (arg
@@ -41632,7 +41632,7 @@
           (binder worth
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name nat)
@@ -41716,7 +41716,7 @@
           (binder next
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name k))
                 (arg
@@ -41787,7 +41787,7 @@
     (binder same
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name a))
           (arg
@@ -41844,7 +41844,7 @@
     (binder same
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name a))
           (arg
@@ -41852,7 +41852,7 @@
     (binder worth
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -41870,7 +41870,7 @@
                     (name a)))))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name nat)
@@ -42466,7 +42466,7 @@
     (binder worth
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -42604,7 +42604,7 @@
                           (name kept)
                           (type
                             (call
-                              (name Eq)
+                              (name Equal)
                               (arg
                                 (call
                                   (name nat)
@@ -42862,14 +42862,14 @@
     (binder same
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name a))
           (arg
             (name b)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (ctor Cons)
@@ -43026,7 +43026,7 @@
                 (name A)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name args_of)
@@ -43125,7 +43125,7 @@
         (name Nat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name seat_at)
@@ -43195,7 +43195,7 @@
         (name Nat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name args_of)
@@ -43409,7 +43409,7 @@
         (name Part)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name part_sum)
@@ -43445,7 +43445,7 @@
         (name Part)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name part_sum)
@@ -43490,7 +43490,7 @@
                     (name A)))))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name total)
@@ -43639,7 +43639,7 @@
     (binder empty
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name seat_at)
@@ -43651,7 +43651,7 @@
             (ctor None)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name total)
@@ -43822,7 +43822,7 @@
     (binder there
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name seat_at)
@@ -43837,7 +43837,7 @@
                 (name held)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name total)
@@ -44004,7 +44004,7 @@
             (name l)))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name total)
@@ -44088,7 +44088,7 @@
       (binder same
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name a))
             (arg
@@ -45053,7 +45053,7 @@
         (name Nat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (path
@@ -45124,7 +45124,7 @@
                 (number 1)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (path
@@ -45187,7 +45187,7 @@
       (binder same
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name a))
             (arg
@@ -45250,7 +45250,7 @@
       (binder same
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name a))
             (arg
@@ -48009,7 +48009,7 @@
           (binder fresh
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (path
@@ -48518,7 +48518,7 @@
           (binder asks
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (path
@@ -49432,7 +49432,7 @@
       (binder same
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name from))
             (arg
@@ -49503,7 +49503,7 @@
         (name Nat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (path
@@ -49564,7 +49564,7 @@
           (name one)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name add)
@@ -49629,7 +49629,7 @@
                 (name n)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (path
@@ -50562,7 +50562,7 @@
       (binder long
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (call
                 (name length)
@@ -50915,7 +50915,7 @@
           (binder counted
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name nat)
@@ -51069,7 +51069,7 @@
           (binder named
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name args_of)
@@ -51080,7 +51080,7 @@
           (binder long
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name length)
@@ -51091,7 +51091,7 @@
           (binder sum
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name total)
@@ -51168,7 +51168,7 @@
       (binder same
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name a))
             (arg
@@ -51214,7 +51214,7 @@
         (binder ends_whole
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -51276,7 +51276,7 @@
     (binder whole
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -51519,7 +51519,7 @@
     (binder counted
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -52203,7 +52203,7 @@
           (name back)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name kept))
               (arg
@@ -52540,7 +52540,7 @@
         (binder whole
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -53548,7 +53548,7 @@
         (binder split
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -53611,7 +53611,7 @@
         (binder bit
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name taken_at)
@@ -53651,7 +53651,7 @@
     (binder split
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name s))
           (arg
@@ -53680,7 +53680,7 @@
     (binder worth
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -53698,7 +53698,7 @@
                     (name j)))))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name bit_at)
@@ -53725,7 +53725,7 @@
           (name moved)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name bit_at)
@@ -53801,7 +53801,7 @@
     (binder got
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (ctor Init)
@@ -53812,7 +53812,7 @@
     (binder at
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name c))
           (arg
@@ -53822,7 +53822,7 @@
                 (name m)))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name nat)
@@ -53870,7 +53870,7 @@
     (binder is
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -53896,7 +53896,7 @@
     (binder one
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name bit_at)
@@ -53914,7 +53914,7 @@
         (binder left
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name bit_at)
@@ -53930,7 +53930,7 @@
         (binder right
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name bit_at)
@@ -53949,7 +53949,7 @@
           (name moved)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name bit_at)
@@ -54074,7 +54074,7 @@
     (binder long
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name length)
@@ -54091,7 +54091,7 @@
     (binder whole
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -54315,7 +54315,7 @@
                           (name split)
                           (type
                             (call
-                              (name Eq)
+                              (name Equal)
                               (arg
                                 (call
                                   (name nat)
@@ -54361,7 +54361,7 @@
                                   (name at_lowest)
                                   (type
                                     (call
-                                      (name Eq)
+                                      (name Equal)
                                       (arg
                                         (call
                                           (name nat)
@@ -54437,7 +54437,7 @@
                                   (name complement)
                                   (type
                                     (call
-                                      (name Eq)
+                                      (name Equal)
                                       (arg
                                         (call
                                           (name nat)
@@ -54488,7 +54488,7 @@
                                   (name clear)
                                   (type
                                     (call
-                                      (name Eq)
+                                      (name Equal)
                                       (arg
                                         (call
                                           (name bit_at)
@@ -54698,7 +54698,7 @@
     (binder worth
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -54723,7 +54723,7 @@
     (binder ready_is
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -54755,7 +54755,7 @@
     (binder pick_is
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -54784,7 +54784,7 @@
           (name Not)
           (arg
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name pick))
               (arg
@@ -54828,7 +54828,7 @@
               (name Not)
               (arg
                 (call
-                  (name Eq)
+                  (name Equal)
                   (arg
                     (call
                       (name nat)
@@ -54882,7 +54882,7 @@
           (name at_lowest)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -54997,7 +54997,7 @@
           (name split)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -55055,7 +55055,7 @@
           (name live_one)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name taken_at)
@@ -55165,7 +55165,7 @@
         (binder worth
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -55187,7 +55187,7 @@
         (binder ready_is
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -55213,7 +55213,7 @@
         (binder pick_is
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -55242,7 +55242,7 @@
               (name Not)
               (arg
                 (call
-                  (name Eq)
+                  (name Equal)
                   (arg
                     (name pick))
                   (arg
@@ -55278,7 +55278,7 @@
     (binder ends_whole
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -55565,7 +55565,7 @@
     (binder ends_whole
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -56412,7 +56412,7 @@
     (binder whole
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -56443,7 +56443,7 @@
     (binder ends_whole
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -57133,7 +57133,7 @@
     (binder whole
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -57164,7 +57164,7 @@
     (binder ends_whole
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -57505,7 +57505,7 @@
     (binder whole
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -57536,7 +57536,7 @@
     (binder ends_whole
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -57811,7 +57811,7 @@
     (binder whole
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -57853,7 +57853,7 @@
     (binder ends_whole
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -58395,7 +58395,7 @@
     (binder whole
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -58426,7 +58426,7 @@
     (binder ends_whole
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -58785,7 +58785,7 @@
     (binder whole
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -58994,7 +58994,7 @@
                   (name zero)
                   (type
                     (call
-                      (name Eq)
+                      (name Equal)
                       (arg
                         (call
                           (name lmask)
@@ -59144,7 +59144,7 @@
     (binder whole
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -59401,7 +59401,7 @@
                           (name at_lowest)
                           (type
                             (call
-                              (name Eq)
+                              (name Equal)
                               (arg
                                 (call
                                   (name nat)
@@ -59491,7 +59491,7 @@
                           (name split)
                           (type
                             (call
-                              (name Eq)
+                              (name Equal)
                               (arg
                                 (call
                                   (name nat)
@@ -59554,7 +59554,7 @@
                           (name live_one)
                           (type
                             (call
-                              (name Eq)
+                              (name Equal)
                               (arg
                                 (call
                                   (name taken_at)
@@ -59650,7 +59650,7 @@
     (binder same
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name word))
           (arg
@@ -59675,7 +59675,7 @@
                             (name F)))))))))))))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (path
@@ -59799,7 +59799,7 @@
       (binder is
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name back))
             (arg
@@ -59898,7 +59898,7 @@
       (binder is
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name back))
             (arg
@@ -59977,7 +59977,7 @@
       (binder same
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name a))
             (arg
@@ -60195,7 +60195,7 @@
           (name is_cell)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name front))
               (arg
@@ -61308,7 +61308,7 @@
     (binder same
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name word))
           (arg
@@ -62354,7 +62354,7 @@
       (binder is
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name back))
             (arg
@@ -62474,7 +62474,7 @@
       (binder is
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name back))
             (arg
@@ -62568,7 +62568,7 @@
     (binder is
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name seat))
           (arg
@@ -63686,7 +63686,7 @@
     (binder same
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name word))
           (arg
@@ -65899,7 +65899,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name want))
               (arg
@@ -66225,7 +66225,7 @@
       (binder none
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name m))
             (arg
@@ -66287,7 +66287,7 @@
         (binder worth
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -66425,7 +66425,7 @@
     (binder worth
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name nat)
@@ -66635,7 +66635,7 @@
           (binder named
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name args_of)
@@ -66646,7 +66646,7 @@
           (binder long
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name length)
@@ -66657,7 +66657,7 @@
           (binder sum
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name total)
@@ -66684,7 +66684,7 @@
           (binder zero
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name taken_at)
@@ -66700,7 +66700,7 @@
           (binder none
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name seat_at)
@@ -67073,7 +67073,7 @@
                   (binder at_seat
                     (type
                       (call
-                        (name Eq)
+                        (name Equal)
                         (arg
                           (name cell))
                         (arg
@@ -67484,7 +67484,7 @@
           (name counted_limit)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -68122,7 +68122,7 @@
     (binder at_seat
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name cell))
           (arg
@@ -68477,7 +68477,7 @@
           (name split)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -68656,7 +68656,7 @@
           (name new_worth)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -68782,7 +68782,7 @@
           (name whole_back)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name total)
@@ -69053,7 +69053,7 @@
       (binder held
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (call
                 (name taken)
@@ -69069,7 +69069,7 @@
           (binder is
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name m))
                 (arg
@@ -69154,7 +69154,7 @@
       (binder is
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name m))
             (arg
@@ -69273,7 +69273,7 @@
       (binder is
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name m))
             (arg
@@ -69465,7 +69465,7 @@
           (binder named
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name args_of)
@@ -69476,7 +69476,7 @@
           (binder long
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name length)
@@ -69487,7 +69487,7 @@
           (binder sum
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name total)
@@ -69514,7 +69514,7 @@
           (binder is
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name seat_at)
@@ -69533,7 +69533,7 @@
           (binder same_args
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (path
                     (name held)
@@ -69543,7 +69543,7 @@
           (binder at_seat
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name cell))
                 (arg
@@ -69796,7 +69796,7 @@
           (binder named
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name args_of)
@@ -69807,7 +69807,7 @@
           (binder long
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name length)
@@ -69818,7 +69818,7 @@
           (binder sum
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name total)
@@ -69845,7 +69845,7 @@
           (binder is
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name seat_at)
@@ -69864,7 +69864,7 @@
           (binder at_seat
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (name cell))
                 (arg
@@ -69963,7 +69963,7 @@
         (binder there
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name seat_at)
@@ -70153,7 +70153,7 @@
         (name Nat)))
     (result
       (call
-        (name Eq)
+        (name Equal)
         (arg
           (call
             (name reseat)
@@ -70285,7 +70285,7 @@
       (binder same
         (type
           (call
-            (name Eq)
+            (name Equal)
             (arg
               (name from))
             (arg
@@ -70781,7 +70781,7 @@
     (binder named
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name args_of)
@@ -70792,7 +70792,7 @@
     (binder long
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name length)
@@ -70803,7 +70803,7 @@
     (binder sum
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name total)
@@ -70841,7 +70841,7 @@
     (binder is
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (call
               (name seat_at)
@@ -70870,7 +70870,7 @@
     (binder at_seat
       (type
         (call
-          (name Eq)
+          (name Equal)
           (arg
             (name cell))
           (arg
@@ -73014,7 +73014,7 @@
           (name live_one)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name taken_at)
@@ -73100,7 +73100,7 @@
           (name split)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -73289,7 +73289,7 @@
           (name new_worth)
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (call
                   (name nat)
@@ -74288,7 +74288,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name want))
               (arg
@@ -74446,7 +74446,7 @@
           (binder named
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name args_of)
@@ -74457,7 +74457,7 @@
           (binder long
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name length)
@@ -74468,7 +74468,7 @@
           (binder sum
             (type
               (call
-                (name Eq)
+                (name Equal)
                 (arg
                   (call
                     (name total)
@@ -75654,7 +75654,7 @@
         (binder same
           (type
             (call
-              (name Eq)
+              (name Equal)
               (arg
                 (name want))
               (arg
