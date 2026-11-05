@@ -492,15 +492,18 @@ position that runs or is tracked is reported at the mention (LUS4002).
      parameters and the fields before it.
 
    A field whose type is a type parameter that the indices do not fix,
-   `value: T`, makes the former ask `Objective(T)` at each use, a hole
-   decided at the `T` of the use: `Sorted(Less, items)` over any `T` holds
-   only propositions and checks, and an existential `Exists(T, P)` with a
-   witness of `T` asks `Objective(T)` where it is written. Any other field
-   is an error at the declaration (LUS2047), which says what to write: a
-   `ghost type`, whose values are not objective by their sort, or the fact
-   stated about the view value, with its `In(v)` held beside it and not in
-   the proposition. So `Squash(Access(at, value))` is refused: taken apart
-   twice, it would give the token twice.
+   `value: T`, is objective where the former has a parameter `objective:
+   Objective(T)`, a fact in scope at the declaration. A parameter of a
+   former whose type is `Objective` is implicit: a call leaves it out, and
+   it is a hole decided at the `T` of the use. So an existential `Exists(T,
+   objective, P)` with a witness of `T` asks `Objective(T)` where it is
+   written, and `Sorted` over any `T`, whose items its indices fix, asks
+   nothing. Any other field is an error at the declaration (LUS2047), which
+   says what to write: a `ghost type`, whose values are not objective by
+   their sort; the fact stated about the view value, with its `In(v)` held
+   beside it and not in the proposition; or, for a type parameter, the
+   parameter `objective: Objective(T)`. So `Squash(Access(at, value))` is
+   refused: taken apart twice, it would give the token twice.
 
    No fact of a thread is a proposition: `In`, `Acquires` and `Releases`
    are `ghost`, and `Seen`, `Turn` and `Access` are `tracked` (section
@@ -2144,10 +2147,12 @@ stands behind a function value is true at every view, and a function value
 is objective: it goes to another thread in a field, in the state of `spawn`
 or in a content, as it is.
 
-**Capture by the result.** A lambda of a `ghost function` type whose
-result type is objective, decided under its binders with the facts in
-scope, may mention any variable of its scope, a fact of the thread
-included. A fact of a thread holds at every view above the one it was had
+**Capture by the result.** A lambda whose place gives it a `ghost
+function` type, and whose result type is objective, decided under its
+binders with the facts in scope, may mention any variable of its scope, a
+fact of the thread included. A lambda whose type its place does not give,
+one in a type or in an erased term with no type expected, captures by the
+rules above. A fact of a thread holds at every view above the one it was had
 at (section 4.10), and a value of an objective type is the same at every
 view. So such a function, made at one view, holds at every view: used at
 a view `w`, its argument holds at the join of `w` and the view it was made
@@ -14519,7 +14524,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2044 | what lives across an `await` cannot be kept | One text for each cause, naming the value, the field and the line of the `await`, once, then why and the fix: a token in a field that nothing after the `await` names, "`held` cannot live across this `await`: its field `held.listen` is a token that nothing after it names", fix "name `held` after the `await`, which keeps it whole, or take it apart before it"; a value whose type names what the driver gives, "`same` cannot live across this `await`: its type names `done`, which the driver gives again at each step", fix "use `same` before the `await`, or make it again after it from what the driver gives there"; a request that names it, "this request names `host`, which the driver gives the step again where it resumes"; code after a loop that awaits that names what the loop binds, "the code after the loop at line 6 names `count`, which the loop binds", fix "give the `count` of the loop another name"; a request that names a fact a pattern left out, "this request names the `proof` that `.Yes` leaves out at line 18, which has no name", fix "name it where it is bound, `.Yes(proof = below) = i < n`, and leave the argument that reads it out" (section 2.5). |
 | LUS2045 | data taken out of a proof | The proposition, and what was taken out of it: "this `match` on a proof of `Reach(a, b)` gives a `Natural`: which constructor proved a proposition is no data, so it gives a proposition or refutes", and "this reads data out of a proof of `Holds(xs)`: only a field that is a proposition is read". The fix is a `ghost type` for the data (rule 4 of 1.3). |
 | LUS2046 | a second spelling of what an operator, a name or the table writes | What to write and why: "write `a + b`: `+` is the spelling of `natural_sum(a, b)`", "write `a < b`: `<` is the spelling of `Less(a, b)` at `u64`", "write `a < b`: `decide(Less(a, b))` is what `<` decides", "write `i`: `<` reads `i` by `natural`", "write `capacity`: where a `Natural` is expected, `capacity` is read by `natural`", "leave `decidable_order` out: the table gives `u64` that instance", "write `order.Less(a, b)`: the instance is passed, and its field is the relation", "write `Less`: this lambda is `Less` at `u64`", the text that replaces the call, the argument or the lambda, grouped in `{ }` where what stands around it would bind otherwise (sections 2.12, 4.7). The definition is checked as the name says, so every one is reported. |
-| LUS2047 | a field of a proposition is not objective | The constructor, the field and its type, and the part of the type that is not objective, with what to write: declare the type a `ghost type`, or state the fact about the view value and hold the `In(v)` beside it, out of the proposition (section 1.3, rule 4). A field whose type is a type parameter is no error: the former asks `Objective` of that parameter at each use. |
+| LUS2047 | a field of a proposition is not objective | The constructor, the field and its type, and the part of the type that is not objective, with what to write: declare the type a `ghost type`, or state the fact about the view value and hold the `In(v)` beside it, out of the proposition (section 1.3, rule 4). For a field whose type is a type parameter, the fix is the parameter `objective: Objective(T)` on the former, which a call leaves out. |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. A goal that is a function type to a proposition is decided under its parameters, and is shown as it was asked, with no parameter among the hypotheses: `NotZero(b)`, not the `Empty` left under them. A goal that 3.1 does not read as arithmetic: the goal and why. A `Lexicographic` that goes down by neither case: the counterexample of each (section 2.8). A list given as the content of an array: its length and the length the array owes. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found, or the field of a record asked whole whose cell holds another value (section 4.6). A `Not` of an equality that congruence closure proves no difference of: the note that a lemma proves it. |
 | LUS3003 | `NoSize` fails | The field that has a size, the two constructors whose results unify or may unify, or that the layout of the type is not known where the hole stands. |
