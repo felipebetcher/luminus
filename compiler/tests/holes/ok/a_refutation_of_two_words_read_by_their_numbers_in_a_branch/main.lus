@@ -1,0 +1,8 @@
+// In the `.No` branch the refutation of `value == 0` is read by the numbers
+// of the two words, a fact the checker makes with its proof, and `at_zero`
+// contradicts it (lang.md 3.1). That proof is a function of the type `Not`
+// gives, binder for binder and mark for mark (lang.md 2.5), so whoever
+// checks the decided hole reads the fact as the checker did.
+f = function (value: u64 = _, zero: Decision(value == 0), at_zero: natural(value) == 0) -> value == value {
+    match zero { .Yes { .Reflexivity } .No { absurd() } }
+};
