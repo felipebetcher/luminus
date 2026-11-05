@@ -651,9 +651,28 @@ count. The constraints of a whole program form one graph, and the program
 is accepted when no cycle of the graph goes through a `<` (LUS2006). A type
 the checker writes is a type of the program, and its constraints are in the
 graph: the type of a binding that the source left to inference, and the
-type of the cell of a local with an address. There
-is no level polymorphism: a definition has one level for each `Type` in it,
-the same at every use. Levels are erased with the types.
+type of the cell of a local with an address.
+
+A top-level definition is polymorphic in its levels, and no level is
+written. Its own levels are the levels made in its statement that its type
+and its body name, or that a copy made in its statement names, and that no
+decided hole names. It has a scheme when it has a body and own levels, was
+not declared ahead, is no cell of static memory and no name of the library
+the checker knows, and its statement made no `type` and no other definition
+but copies. The scheme is what its check said of its own levels: each
+constraint between two of them, or between one of them and another level,
+along a path through levels that the check made and that no term names,
+strict when one step of it is. A copy of a definition is the definition with
+each own level renamed to a new one, each mention of itself made a mention
+of the copy, each copy its statement made copied at the renamed levels, and
+its scheme put on the new levels. A copy is its definition but for the level
+of each sort and for the copies it names, and it is checked as a definition.
+A statement is checked with each definition it mentions at the levels that
+definition was checked at. When the statement closes a cycle through a `<`,
+it is checked again with each mention of a definition that has a scheme made
+a new copy of it, and a cycle then is LUS2006. A type former and its
+constructors have one level at every use. Levels are erased with the types:
+a copy runs as the definition it copies.
 
 A mark on `Type` does not change its level. Two sorts are compared by level
 alone, and whether `X` belongs to `c Type` is decided by the class of `X`
