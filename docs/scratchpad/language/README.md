@@ -2,9 +2,10 @@
 
 What this round decides: the words that mark how a value is used, a sort of
 claims, `prop`, an observational equality, operators and comparisons in
-types, and the rules of `lang.md` that refuse sound programs. Compatibility is
-no criterion: `std/` and `examples/` are rewritten to whatever the language
-becomes. Nothing is open: every point below is decided and not written yet.
+types, the names of the operations, and the rules of `lang.md` that refuse
+sound programs. Compatibility is no criterion: `std/` and `examples/` are
+rewritten to whatever the language becomes. Nothing is open: every point
+below is decided and not written yet.
 
 ## Marks are words
 
@@ -29,9 +30,9 @@ becomes. Nothing is open: every point below is decided and not written yet.
   `erased`: `tracked` and `prop` are erased too.
 
 ```
-pub Dec    = free type (P: prop Type) { pub Yes(proof: P), pub No(refutation: Not(P)) };
-pub Buffer = linear type { ... };
-Total      = ghost type { ... };
+pub Decision = free type (P: prop Type) { pub Yes(proof: P), pub No(refutation: Not(P)) };
+pub Buffer   = linear type { ... };
+Total        = ghost type { ... };
 
 fill = function (T: free Type, value: ghost u64,
                  access: tracked Access(at, value), F: const Machine) -> ...
@@ -65,17 +66,18 @@ A `prop` is a claim: what matters is that a value exists, not which one.
   propositions it either stops computing or lets checking diverge
   (Felicissimo et al., LICS 2026): a fuel has to compute at closed
   arguments, and checking has to end.
-- In `std/`: `Eq` (below), `Le` and so `Lt`, `Empty`, `Not`, the facts of
-  `atomic.lus` such as `ViewLe`. Not `Acc`, `Dec`, `Order`, nor ghost data
-  such as `List` and `Nat`.
-- `Le` is a function by recursion on the numbers, as Agda's `Prop`
-  recommends: `Le(.Zero, n)` is `Unit`, `Le(.Succ(m), .Zero)` is `Empty`,
-  `Le(.Succ(m), .Succ(n))` is `Le(m, n)`. It has no index, its match is
-  never restricted, and `le_pred_both`, `lt_pred` and `le_of_succ_le` are
-  conversion. A call of a lemma of `Le` names its numbers, as one of `Lt`
-  does now.
-- How to choose: a claim (`Le`, `Sorted`, `Reach`, `Aligned`) is a `prop`.
-  A thing a program computes with (`Path`, `Acc`, a ghost list) is `ghost`.
+- In `std/`: `Equal` (below), `LessEqual` and so `Less`, `Empty`, `Not`,
+  the facts of `atomic.lus` such as `ViewLe`. Not `Acc`, `Decision`,
+  `MemoryOrder`, nor ghost data such as `List` and `Nat`.
+- `LessEqual` is a function by recursion on the numbers, as Agda's `Prop`
+  recommends: `LessEqual(.Zero, n)` is `Unit`, `LessEqual(.Succ(m), .Zero)`
+  is `Empty`, `LessEqual(.Succ(m), .Succ(n))` is `LessEqual(m, n)`. It has
+  no index, its match is never restricted, and `le_pred_both`, `lt_pred`
+  and `le_of_succ_le` are conversion. A call of a lemma of `LessEqual`
+  names its numbers, as one of `Lt` does now.
+- How to choose: a claim (`LessEqual`, `Sorted`, `Reach`, `Aligned`) is a
+  `prop`. A thing a program computes with (`Path`, `Acc`, a ghost list) is
+  `ghost`.
 - What it buys: `nth_same` and its call in `vec.lus` go; a proof kept in a
   value is one value whatever the proof (`Holds` in
   `examples/binary_search.lus`); a relation by rules (`Reach`, `Perm`)
@@ -90,16 +92,17 @@ A `prop` is a claim: what matters is that a value exists, not which one.
 
 ## Equality is observational
 
-`Eq` stops being a declared type. This is CIC^obs (Pujet, Leray, Tabareau
-2025), the equality of Pujet and Tabareau 2022 with Cast-Refl.
+`Equal`, now `Eq`, stops being a declared type. This is CIC^obs (Pujet,
+Leray, Tabareau 2025), the equality of Pujet and Tabareau 2022 with
+Cast-Refl.
 
-- `Eq(a, b)` is a `prop` computed from the type of `a` and `b`: two
+- `Equal(a, b)` is a `prop` computed from the type of `a` and `b`: two
   functions pointwise, two `prop`s each implying the other, a constructor
   against the same one field by field and against another `Empty`, tuples
   and records field by field, `Type` by the structure of the two types, a
   quotient by its relation. Type formers are injective only in the weak
   form of the paper: full injectivity is inconsistent (2025, 2.3).
-- `.Refl` proves `Eq(a, a)`. Uniqueness of identity proofs holds by
+- `.Refl` proves `Equal(a, a)`. Uniqueness of identity proofs holds by
   irrelevance, so the K rule of index unification (2.6) stays.
 - `cast` is primitive and computes on the structure of the two types.
   Cast-Refl is a rule of conversion: a `cast` between two convertible
@@ -126,10 +129,11 @@ Each has a set model and a decision procedure.
 
 - An equation proved in the library may be declared a rule of
   computation: `length(append(xs, ys))` computes to
-  `add(length(xs), length(ys))`. A rule carries its proof `Eq(lhs, rhs)`,
-  where Agda's `--rewriting` and Rocq's rewrite rules take any rule. The
-  checker checks confluence by the triangle criterion and termination
-  (Cockx, Tabareau, Winterhalter, POPL 2021; Leray et al., ITP 2024).
+  `sum(length(xs), length(ys))`. A rule carries its proof
+  `Equal(lhs, rhs)`, where Agda's `--rewriting` and Rocq's rewrite rules
+  take any rule. The checker checks confluence by the triangle criterion
+  and termination (Cockx, Tabareau, Winterhalter, POPL 2021; Leray et al.,
+  ITP 2024).
 - Conversion decides linear arithmetic over `Nat` and `Int` with no
   hypothesis: `Array(T, a + b)` and `Array(T, b + a)` are one type (CoqMT:
   Strub 2010; Jouannaud, Strub 2017). An equality that needs a hypothesis
@@ -146,7 +150,7 @@ Each has a set model and a decision procedure.
 ```
 Bag = Quotient(Array(u64, 3), Permutation);
 bag: Bag = .Class(items);
-total = match bag { .Class(items) { sum(items) } };    // accepted, with a lemma that sum ignores order
+all = match bag { .Class(items) { total(items) } };    // accepted, with a lemma that total ignores order
 first = match bag { .Class(items) { items[0] } };      // refused: the first item depends on the order
 ```
 
@@ -168,26 +172,53 @@ extensionalities (Diaconescu). `std/` never imports the module.
 
 ## Comparisons and operators
 
+- Operators take the numbers of the language and addresses, nothing else:
+  `Nat`, `Int` and `Part` where nothing runs, the eight integer types and
+  the two float types, and `==` and `!=` on two `Ref(T)`. No declared type
+  and no generic `T` takes one, so an operator is never a hidden call
+  (2.12).
 - No `!`, `&&` or `||`. A short circuit is a branch, and an operator is one
   instruction bound in front of its statement (2.12). Tests chain with a
   binding with exits: `.Yes = i < count else { .No { .None } };`.
 - Six comparisons: `<`, `<=`, `>`, `>=`, `==`, `!=`, each one instruction
-  (`icmp ult`, `ule`, `ugt`, `uge`, `eq`, `ne` on unsigned operands), each
-  giving a `Dec` of its claim. Operands run left to right, so `f() > g()`
-  and `g() < f()` are two programs.
-- Where a type is expected, a comparison is the claim: `a < b` is
-  `Less(a, b)`, `a <= b` is `Le`, `a > b` is `Less(b, a)`, `a >= b` is
-  `Le(b, a)`, `a == b` is `Eq(a, b)`, `a != b` is `Not(Eq(a, b))`. Today
-  a comparison in a type is LUS2016 (2.12).
+  (`icmp ult`, `ule`, `ugt`, `uge`, `eq`, `ne` on unsigned operands).
+  Operands run left to right, so `f() > g()` and `g() < f()` are two
+  programs.
+- An operator is one term wherever it stands. `a + b` is the number
+  `sum(a, b)`, and `a < b` is the claim `Less(a, b)`. Where a type is
+  expected the claim is that type. In code that runs the claim is decided:
+  `a < b` is `decide(Less(a, b))`, a `Decision(Less(a, b))`, and the proof
+  its `.Yes` carries has the type the claim is. Today a comparison in a
+  type is LUS2016 (2.12).
+- The claims: `a < b` is `Less(a, b)`, `a <= b` is `LessEqual(a, b)`,
+  `a > b` is `Less(b, a)`, `a >= b` is `LessEqual(b, a)`, `a == b` is
+  `Equal(a, b)`, `a != b` is `Not(Equal(a, b))`.
+- The claim of a comparison is what its code decides. On floats `a == b`
+  is `Same(a, b)` and `a < b` is `Before(a, b)`, the comparisons of IEEE
+  754: `0.0 == -0.0` holds and `Equal(0.0, -0.0)` does not. On two
+  `Ref(T)`, `a == b` is `Equal(address(at = a), address(at = b))`.
+- `decide(P)` is a form of the checker with a fixed table, as an operator
+  is: each entry is an `extern` of `machine.lus`, `floats.lus` or
+  `memory.lus`, one instruction. A program writes it only where no
+  operator serves, `decide(InRange(i))` with `InRange(i)` defined as
+  `i < count`. A claim outside the table is an error:
+  `decide(Equal(f, g))` of two functions.
 - Where `Nat` or `Int` is expected, `+`, `-`, `*`, `/` and `%` are the
   functions of those numbers, with no width, and an operand of a machine
   type is read by `nat` or `int`. Where `u64` is expected, an operator is
   the machine's, erased where its position is. The position says whether
   it runs; the expected type says which operation it is.
+- In a type, two operands that give no type are `Nat`, or `Int` where one
+  is negative: `1 < 2` is `Less` of `Nat`. A machine operand beside a
+  `Nat` or an `Int` is read by `nat` or `int`, and a `Nat` beside an `Int`
+  by `.NonNeg`: each reading is injective. In code two literals stay
+  LUS2002 and two types stay a type error, since there the width matters.
 - `-` on `Nat` owes `b <= a`, as in code; `/` and `%` owe a divisor that is
   not zero. Nothing else is owed: there is no width.
-- The operator is the one spelling: `add(x, y)`, `Lt(a, b)` or `nat(cap)`
-  where an operator serves is an error that names the operator.
+- The operator is the one spelling: `sum(x, y)`, `Less(a, b)`,
+  `decide(Less(a, b))` or `nat(cap)` where an operator serves is an error
+  that names the operator. A name stands unapplied where no operator can:
+  `Sorted(Less, items)`, `fold(items, sum)`.
 - The bitwise operators leave the language. `and`, `or`, `xor`, `not`,
   `shift_left` and `shift_right` are functions of `machine.lus`, as
   `rotate_left` and `popcount` are (Gleam, Elm and Roc have no bitwise
@@ -198,6 +229,81 @@ extensionalities (Diaconescu). `std/` never imports the module.
 buf: Ref(Array(T, cap)) = joined;    // no cast: the proof of len <= cap is inside `-`
 n = len + 1;                         // runs: a u64 sum that owes that it fits
 m: Nat = len + 1;                    // erased: the number nat(len) + 1
+.Yes(proof = inside) = i < count else { .No { .None } };   // runs: decide(Less(i, count))
+// from here inside: Less(i, count), the type `i < count` is where a type is expected
+```
+
+## Names
+
+A name is whole words, as `allocate`, `square_root` and `shift_left` are
+already. An abbreviation has two readings (`rem`, `div`), and the naming
+guidelines of Swift and .NET refuse one. A type, and so a claim, starts
+with a capital; a function that gives a value does not.
+
+| Now | Name |
+|---|---|
+| `Eq`, `Dec` | `Equal`, `Decision` |
+| `Lt`, `Le`, `IntLt`, `IntLe`, `PartLt`, `PartLe` | `Less`, `LessEqual`, in the module of each number |
+| `add`, `sub`, `mul`, `div`, `rem` of `Nat`, `int_add` and the rest, `part_sum`, `add_exact` and the rest | `sum`, `difference`, `product`, `quotient`, `remainder`, in the module of each number |
+| `add_wrap`, `add_checked` and the rest | `wrapping_sum`, `checked_sum` and the rest |
+| `lesser` and `greater` of `Nat`, `min`, `max` | `minimum`, `maximum` |
+| `lt`, `le`, `eq`, `ne`, `eq_ref`, `ne_ref` | `decide_less`, `decide_less_equal`, `decide_equal`, `decide_not_equal`: entries of `decide`, which a program never names |
+| `Ord` | `Order`; the `Order` of `atomic.lus` becomes `MemoryOrder`, as C++ names it |
+
+- The arithmetic names are nouns: the five exist as nouns, `remainder`
+  has no verb, and the float externs are named so already.
+- Each number has its own `Less` and `sum`, with its types as implicit
+  binders found from the operands, as the sign and the width of `lt` are
+  now. The operator takes the module from the type of an operand. Written
+  out, the name in scope is meant, or the module is written:
+  `machine.Less(a, b)`.
+
+## Traits of operations
+
+`std/` declares one trait per operation: `Addition`, `Subtraction`,
+`Multiplication`, `Division`, `Remainder`, `Order` (`<`, `<=`, `>`, `>=`
+from one relation) and `Equality` (decides `Equal` in code). A type
+implements the ones it has: a vector has `Addition` and no
+`Multiplication`.
+
+- An instance is passed as a key, as in 4.7, with no new word and no
+  search. Where the type is a number of the language the checker fills the
+  key from a fixed table, as it takes an operator's extern. Writing the
+  key the table gives is an error, one spelling.
+- A generic body calls the field by name: no operator takes a `T`.
+- What an operation owes is a field, `Owes`, nothing by default.
+  `Addition(u64)` owes `Fits`. A generic function that adds asks for a
+  hypothesis decided at the call, so a total over `u64` is refused with
+  its counterexample and one over `Nat` passes.
+- Floats have no `Order` and no `Equality`, as Rust's `f64` is neither
+  `Ord` nor `Eq`: NaN. `Ref(T)` has no `Equality`: its `==` decides the
+  equality of two numbers.
+- The table covers these traits only. A trait a program declares is always
+  passed.
+
+```
+pub Addition = free type (T: Type) {
+    pub Addition(
+        Owes: function (a: T, b: T) -> prop Type = function (a, b) { Unit },
+        sum: function (a: T, b: T, owes: Owes(a, b)) -> T,
+    ),
+};
+
+pub of_addition: Addition(Vec3) = .Addition(
+    sum = function (a, b, owes) { .Vec3(x = a.x + b.x, y = a.y + b.y, z = a.z + b.z) },
+);
+
+pub total = function (
+    T: free Type,
+    addition: const Addition(T),
+    never_owes: function (a: T, b: T) -> addition.Owes(a, b),
+    zero: T,
+    items: List(T),
+) -> T { ... addition.sum(a = so_far, b = item) ... };
+
+count = total(items = sizes, zero = 0);                                    // Nat: from the table
+moved = total(items = moves, zero = origin, addition = vec3.of_addition);  // Vec3: passed
+bytes = total(items = lengths, zero = 0);                                  // u64: refused, 2^63 + 2^63
 ```
 
 ## Floats
@@ -215,11 +321,11 @@ In this round:
 2. Congruence at a dependent position (3.2, LUS3002).
 3. A path on a type of one constructor that refines an index (2.10,
    LUS2011).
-4. Injectivity and disjointness of constructors: computation of `Eq`.
+4. Injectivity and disjointness of constructors: computation of `Equal`.
 5. Floats to C: above.
 6. Level polymorphism, inferred per definition with no variable written
    (1.4, LUS2006). `std/` worked around its absence three times.
-7. Function extensionality: a theorem of `Eq`.
+7. Function extensionality: a theorem of `Equal`.
 8. Each said to be needed by no program yet: a spec over a call through a
    function value (LUS4021), the bound of `nat(x)` at an open width (3.1),
    positivity through a type function (LUS5004), a tag over one decided
@@ -232,6 +338,8 @@ LUS1012, LUS2037, LUS4016 each keep one way to write a thing.
 
 ## Not in this round
 
+- Operators on a declared type or a generic `T`, and an instance found for
+  a declared type: overloading.
 - Callbacks to C (LUS6011).
 - A task chosen at run time, an explicit boxed task, and the two async
   restrictions: two causes of LUS2044 (2.5), an async function that awaits
@@ -240,9 +348,10 @@ LUS1012, LUS2037, LUS4016 each keep one way to write a thing.
 ## Order of work
 
 1. The words, `allocate` and `deallocate`, the bits by name: mechanical.
-2. `prop`, the observational equality, tokens, `Le`, and rules 1 to 4, in
-   the checker and in the kernel, the kernel from `lang.md`.
-3. Comparisons and operators in types, one spelling.
+2. `prop`, the observational equality, tokens, `LessEqual`, and rules 1 to
+   4, in the checker and in the kernel, the kernel from `lang.md`.
+3. Comparisons and operators in types, `decide`, one spelling, the names,
+   and the traits of operations with their table.
 4. The extensions of conversion, the arithmetic after its cost is measured.
 5. The classical module, floats, levels, and rule 8.
 
@@ -257,8 +366,16 @@ LUS1012, LUS2037, LUS4016 each keep one way to write a thing.
 - Agda, `Prop`: https://agda.readthedocs.io/en/latest/language/prop.html
 - Lean, axioms and computation:
   https://lean-lang.org/theorem_proving_in_lean4/axioms_and_computation.html
+- Lean, decidable propositions and `decide`:
+  https://lean-lang.org/theorem_proving_in_lean4/type_classes.html
 - Rocq, the logic and its axioms:
   https://github.com/rocq-prover/rocq/wiki/The-Logic-of-Coq
+- Rust, one trait per operator:
+  https://doc.rust-lang.org/stable/core/ops/trait.Add.html
+- Swift, API design guidelines:
+  https://www.swift.org/documentation/api-design-guidelines/
+- .NET, general naming conventions:
+  https://learn.microsoft.com/dotnet/standard/design-guidelines/general-naming-conventions
 - Pujet, Tabareau, "Observational Equality: Now For Good", POPL 2022:
   https://pujet.fr/pdf/OTT_now_for_good.pdf
 - Pujet, "Impredicative Observational Equality", POPL 2023:
