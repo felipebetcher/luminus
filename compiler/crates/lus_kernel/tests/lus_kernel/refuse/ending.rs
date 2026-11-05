@@ -263,15 +263,29 @@ fn view(fx: &mut Fx) -> (TypeConId, CtorId, CtorId, GlobalId) {
     (view, at_zero, at_succ, global)
 }
 
+/// `external less_than_successor: function (k: Natural) -> NaturalLess(k, successor(k));`.
+/// `NaturalLess(k, successor(k))` computes to `NaturalLessOrEqual(k, k)`, which waits on
+/// `k` (`lang.md` 1.3), so its proof is a lemma, given here with no body.
+fn less_than_successor(fx: &mut Fx) -> GlobalId {
+    let nat = fx.nat_ty();
+    let k = fx.erased("k", nat);
+    let k_in_result = fx.var(0);
+    let succ_k = fx.succ_of(k_in_result);
+    let result = fx.lt_of(k_in_result, succ_k);
+    let ty = fx.b.pi(&[k], result);
+    fx.declare("less_than_successor", ty, None, GlobalKind::Extern, true)
+}
+
 /// `g = function (free n: Natural, f0: Accessible(Natural, NaturalLess, n)) -> Natural { loop l(free i: Natural =
 /// n, fuel: Acc(Natural, NaturalLess, i) = f0) -> Natural { acc(below) = fuel; v = view(i);
 /// match v { at_zero => zero, at_succ(k) => l(i, fuel) } } }`, a loop with
 /// its fuel written as a state (`lang.md` 2.14), against the call
-/// `l(k, below(k, view_less_or_equal_is_reflexive(successor(k))))`. The fuel itself is no piece of the
+/// `l(k, below(k, less_than_successor(k)))`. The fuel itself is no piece of the
 /// fuel; `below(..)` is.
 fn on_fuel(broken: bool) -> Case {
     let mut fx = Fx::new();
     let (view_ty, at_zero, at_succ, view) = view(&mut fx);
+    let lemma = less_than_successor(&mut fx);
     let nat = fx.nat_ty();
     let less = fx.b.global(fx.lt);
 
@@ -296,8 +310,7 @@ fn on_fuel(broken: bool) -> Case {
         fx.b.app(itself, &[i_use, fuel_use])
     } else {
         let k = fx.var(0);
-        let succ_k = fx.succ_of(k);
-        let proof = fx.ctor_app(fx.le_refl, &[succ_k]);
+        let proof = fx.call(lemma, &[k]);
         let below = fx.var(2);
         let next_fuel = fx.b.app(below, &[k, proof]);
         fx.b.app(itself, &[k, next_fuel])
@@ -449,11 +462,12 @@ fn a_jump_that_does_not_go_down_on_the_outer_measure_is_refused() {
 /// -> Natural { acc(below) = fuel; v = view(m); match v { at_zero => zero,
 /// at_succ(k) => call } }(n, wf_nat(n)) };`, the shape a fuel the checker
 /// infers on a function has (`lang.md` 2.14). The call is `g(k, below(k,
-/// view_less_or_equal_is_reflexive(succ(k))))`, against `f(k)`: the outer `Fix` takes no fuel, and
+/// less_than_successor(k)))`, against `f(k)`: the outer `Fix` takes no fuel, and
 /// `k` is no piece of `n`.
 fn function_fuel(broken: bool) -> Case {
     let mut fx = Fx::new();
     let (view_ty, at_zero, at_succ, view) = view(&mut fx);
+    let lemma = less_than_successor(&mut fx);
     let nat = fx.nat_ty();
     let less = fx.b.global(fx.lt);
 
@@ -478,8 +492,7 @@ fn function_fuel(broken: bool) -> Case {
     } else {
         let itself = fx.var(3);
         let k = fx.var(0);
-        let succ_k = fx.succ_of(k);
-        let proof = fx.ctor_app(fx.le_refl, &[succ_k]);
+        let proof = fx.call(lemma, &[k]);
         let below = fx.var(2);
         let next_fuel = fx.b.app(below, &[k, proof]);
         fx.b.app(itself, &[k, next_fuel])

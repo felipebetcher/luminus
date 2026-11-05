@@ -24,6 +24,7 @@ use lus_core::ids::{GlobalId, Lvl, Mark, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::library::{Found, Known};
 use lus_core::region::Region;
+use lus_core::term::SortClass;
 use lus_core::testing::Prelude;
 use lus_core::value::{Env as CoreEnv, Value as CoreValue};
 use lus_decide::omega::{Decision, decide};
@@ -67,13 +68,18 @@ impl Fixture {
         let mut p = Prelude::new(true);
         let nat_ty = p.nat_ty;
 
-        // NaturalLessOrEqual = type (m: Natural, n: Natural) { .. }; NaturalLess(m, n) = NaturalLessOrEqual(succ(m), n).
+        // NaturalLessOrEqual: function (m: Natural, n: Natural) -> proposition Type,
+        // declared with no body: the reading takes it by its head, before
+        // it unfolds (`lang.md` 3.1).
+        // NaturalLess(m, n) = NaturalLessOrEqual(succ(m), n).
         let m = p.b.binder(Mark::Many, "m", nat_ty);
         let n = p.b.binder(Mark::Many, "n", nat_ty);
-        let le_con = p.b.declare_type("NaturalLessOrEqual", &[m, n], &[]);
-        let sort = p.b.sort();
+        let sort = p.b.sort_of(SortClass::Prop);
         let ty = p.b.pi(&[m, n], sort);
-        let head = p.b.type_con(le_con);
+        let le = p.b.declare("NaturalLessOrEqual", ty);
+        let sort = p.b.sort_of(SortClass::Prop);
+        let ty = p.b.pi(&[m, n], sort);
+        let head = p.b.global(le);
         let small = p.b.var(1);
         let small = p.successor(small);
         let big = p.b.var(0);
@@ -141,7 +147,7 @@ impl Fixture {
         let array = p.b.declare("Array", ty);
 
         let builtins = p.b.signature.builtins_mut();
-        builtins.set(Known::PreludeLe, Found::Type(le_con));
+        builtins.set(Known::PreludeLe, Found::Global(le));
         builtins.set(Known::PreludeLt, Found::Global(lt));
         builtins.set(Known::PreludeEq, Found::Type(eq_con));
         builtins.set(Known::PreludeEmpty, Found::Type(empty_con));

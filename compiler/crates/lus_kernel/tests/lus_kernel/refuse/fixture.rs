@@ -17,7 +17,7 @@ use lus_core::ids::{
     Class, CtorId, GlobalId, Ix, LevelId, Mark, Origin, TelescopeId, TermId, TypeConId,
 };
 use lus_core::library::{Found, Known};
-use lus_core::signature::GlobalKind;
+use lus_core::signature::{GlobalKind, TypeConDecl};
 use lus_core::store::{Evidence, Refutation};
 use lus_core::term::{
     Binder, DecidedData, FixKind, Form, LetData, MatchData, Range, SortClass, Term, Unfold,
@@ -63,12 +63,16 @@ pub struct Fx {
     pub no: CtorId,
     /// `Empty`, with no constructor.
     pub empty: TypeConId,
-    /// `NaturalLessOrEqual(m: Natural, n: Natural)`: `m` is a parameter and `n` an index.
-    pub le: TypeConId,
-    /// `view_less_or_equal_is_reflexive: NaturalLessOrEqual(m, m)`.
-    pub le_refl: CtorId,
+    /// `NaturalLessOrEqual(m: Natural, n: Natural) -> proposition Type`, a function by
+    /// recursion on its two numbers (`lang.md` 1.3, 3.1).
+    pub le: GlobalId,
     /// `NaturalLess(m, n)`, the function that gives `NaturalLessOrEqual(successor(m), n)`.
     pub lt: GlobalId,
+    /// `AtMost(m: Natural, n: Natural)`, an order written as a type with
+    /// constructors: `m` is a parameter and `n` an index.
+    pub at_most: TypeConId,
+    /// `at_most_reflexive: AtMost(m, m)`.
+    pub at_most_reflexive: CtorId,
     /// `Lexicographic` of the prelude, over two tuples.
     pub lex: TypeConId,
     /// `lex_first`: the first measure goes down.
@@ -118,43 +122,6 @@ impl Fx {
         let yes = b.declare_ctor(boolean, "yes", &[], &[]);
         let no = b.declare_ctor(boolean, "no", &[], &[]);
 
-        // NaturalLessOrEqual = type NaturalLessOrEqual(m: Natural, n: Natural) {
-        //     view_less_or_equal_is_reflexive: NaturalLessOrEqual(m, m);
-        //     le_step(k: Natural, rest: NaturalLessOrEqual(m, k)): NaturalLessOrEqual(m, succ(k));
-        // };
-        let m = b.erased("m", nat_ty);
-        let n = b.erased("n", nat_ty);
-        let le = b.declare_type("NaturalLessOrEqual", &[m], &[n]);
-        let m_in_refl = b.var(0);
-        let le_refl = b.declare_ctor(le, "view_less_or_equal_is_reflexive", &[], &[m_in_refl]);
-        let k = b.erased("k", nat_ty);
-        // `rest` stands under [m, k].
-        let le_head = b.type_con(le);
-        let m_in_rest = b.var(1);
-        let k_in_rest = b.var(0);
-        let rest_ty = b.app(le_head, &[m_in_rest, k_in_rest]);
-        let rest = b.erased("rest", rest_ty);
-        // The result index stands under [m, k, rest].
-        let succ_head = b.ctor(succ);
-        let k_in_result = b.var(1);
-        let succ_k = b.app(succ_head, &[k_in_result]);
-        let _ = b.declare_ctor(le, "le_step", &[k, rest], &[succ_k]);
-
-        // NaturalLess = function (m: Natural, n: Natural) -> Type { NaturalLessOrEqual(succ(m), n); };
-        let sort = b.sort();
-        let lt_ty = b.pi(&[m, n], sort);
-        let succ_head = b.ctor(succ);
-        let m_in_lt = b.var(1);
-        let succ_m = b.app(succ_head, &[m_in_lt]);
-        let n_in_lt = b.var(0);
-        let le_head = b.type_con(le);
-        let lt_body = b.app(le_head, &[succ_m, n_in_lt]);
-        let lt_value = b.lam(&[m, n], lt_body);
-        let lt = b.define("NaturalLess", lt_ty, lt_value);
-        order.push(lt);
-        // A function to `Type` is erased (`lang.md` 1.3, rule 3).
-        erased.push(true);
-
         // Eq = type Eq(T: Type, left: T, right: T) { refl: Eq(T, left, left); };
         let sort = b.sort();
         let t = b.erased("T", sort);
@@ -165,6 +132,97 @@ impl Fx {
         let eq = b.declare_type("Equal", &[t, left], &[right]);
         let left_in_refl = b.var(0);
         let _ = b.declare_ctor(eq, "refl", &[], &[left_in_refl]);
+        // Each branch of a `match` owes its `Equal` (`lang.md` 2.6), so it is
+        // known before the first `match` below is built.
+        b.signature
+            .builtins_mut()
+            .set(Known::PreludeEq, Found::Type(eq));
+
+        // The two claims `NaturalLessOrEqual` gives at closed numbers. The
+        // prelude's `Unit` and `Empty` are claims (`lang.md` 1.3, rule 4);
+        // the fixture's are not, so the order gives two of its own.
+        // Holds = proposition type { holds; }; Fails = proposition type { };
+        let holds = proposition(&mut b, "Holds");
+        let _ = b.declare_ctor(holds, "holds", &[], &[]);
+        let fails = proposition(&mut b, "Fails");
+
+        // NaturalLessOrEqual = function (m: Natural, n: Natural) -> proposition Type {
+        //     match m {
+        //         zero { Holds }
+        //         successor(p) { match n { zero { Fails } successor(q) { self(p, q) } } }
+        //     }
+        // };
+        let m = b.erased("m", nat_ty);
+        let n = b.erased("n", nat_ty);
+        // One sort for the type, the local function and both motives, so
+        // that they stand at one level.
+        let claims = b.sort_of(SortClass::Prop);
+        let le_ty = b.pi(&[m, n], claims);
+        // The call on the predecessors, under [m, n, self, p, q].
+        let itself = b.var(2);
+        let p_in_step = b.var(1);
+        let q_in_step = b.var(0);
+        let step = b.app(itself, &[p_in_step, q_in_step]);
+        // The `match` on `n`, under [m, n, self, p].
+        let fails_ty = b.type_con(fails);
+        let n_in_inner = b.var(2);
+        let on_n = b.match_on(n_in_inner, nat, claims, &[(zero, fails_ty), (succ, step)]);
+        let on_n = with_eq(&mut b, on_n, nat_ty);
+        // The `match` on `m`, under [m, n, self].
+        let holds_ty = b.type_con(holds);
+        let m_in_outer = b.var(2);
+        let on_m = b.match_on(m_in_outer, nat, claims, &[(zero, holds_ty), (succ, on_n)]);
+        let on_m = with_eq(&mut b, on_m, nat_ty);
+        let le_value = b.fix(
+            "NaturalLessOrEqual",
+            &[m, n],
+            claims,
+            on_m,
+            Unfold::Transparent,
+        );
+        let le = b.define("NaturalLessOrEqual", le_ty, le_value);
+        order.push(le);
+        // A function to `proposition Type` is erased (`lang.md` 1.3, rule 3).
+        erased.push(true);
+
+        // NaturalLess = function (m: Natural, n: Natural) -> proposition Type {
+        //     NaturalLessOrEqual(succ(m), n)
+        // };
+        let claims = b.sort_of(SortClass::Prop);
+        let lt_ty = b.pi(&[m, n], claims);
+        let succ_head = b.ctor(succ);
+        let m_in_lt = b.var(1);
+        let succ_m = b.app(succ_head, &[m_in_lt]);
+        let n_in_lt = b.var(0);
+        let le_head = b.global(le);
+        let lt_body = b.app(le_head, &[succ_m, n_in_lt]);
+        let lt_value = b.lam(&[m, n], lt_body);
+        let lt = b.define("NaturalLess", lt_ty, lt_value);
+        order.push(lt);
+        // A function to `proposition Type` is erased (`lang.md` 1.3, rule 3).
+        erased.push(true);
+
+        // An order written as a type with constructors, for the rules of a
+        // type with an index:
+        // AtMost = type AtMost(m: Natural, n: Natural) {
+        //     at_most_reflexive: AtMost(m, m);
+        //     at_most_step(k: Natural, rest: AtMost(m, k)): AtMost(m, succ(k));
+        // };
+        let at_most = b.declare_type("AtMost", &[m], &[n]);
+        let m_in_refl = b.var(0);
+        let at_most_reflexive = b.declare_ctor(at_most, "at_most_reflexive", &[], &[m_in_refl]);
+        let k = b.erased("k", nat_ty);
+        // `rest` stands under [m, k].
+        let at_most_head = b.type_con(at_most);
+        let m_in_rest = b.var(1);
+        let k_in_rest = b.var(0);
+        let rest_ty = b.app(at_most_head, &[m_in_rest, k_in_rest]);
+        let rest = b.erased("rest", rest_ty);
+        // The result index stands under [m, k, rest].
+        let succ_head = b.ctor(succ);
+        let k_in_result = b.var(1);
+        let succ_k = b.app(succ_head, &[k_in_result]);
+        let _ = b.declare_ctor(at_most, "at_most_step", &[k, rest], &[succ_k]);
 
         // Lexicographic = type (
         //     A: Type, B: Type,
@@ -343,9 +401,8 @@ impl Fx {
         builtins.set(Known::PreludeNat, Found::Type(nat));
         builtins.set(Known::PreludeNatCtorZero, Found::Ctor(zero));
         builtins.set(Known::PreludeNatCtorSucc, Found::Ctor(succ));
-        builtins.set(Known::PreludeLe, Found::Type(le));
+        builtins.set(Known::PreludeLe, Found::Global(le));
         builtins.set(Known::PreludeLt, Found::Global(lt));
-        builtins.set(Known::PreludeEq, Found::Type(eq));
         builtins.set(Known::PreludeLex, Found::Type(lex));
         builtins.set(Known::PreludeLexCtorFirst, Found::Ctor(lex_first));
         builtins.set(Known::PreludeLexCtorSecond, Found::Ctor(lex_second));
@@ -367,8 +424,9 @@ impl Fx {
             no,
             empty,
             le,
-            le_refl,
             lt,
+            at_most,
+            at_most_reflexive,
             lex,
             lex_first,
             lex_second,
@@ -509,7 +567,12 @@ impl Fx {
 
     /// `NaturalLessOrEqual(a, b)`.
     pub fn le_of(&mut self, a: TermId, b: TermId) -> TermId {
-        self.type_app(self.le, &[a, b])
+        self.call(self.le, &[a, b])
+    }
+
+    /// `AtMost(a, b)`.
+    pub fn at_most_of(&mut self, a: TermId, b: TermId) -> TermId {
+        self.type_app(self.at_most, &[a, b])
     }
 
     /// `NaturalLess(a, b)`.
@@ -770,6 +833,25 @@ impl Case {
             ),
         }
     }
+}
+
+/// A `proposition type` of that name, with no parameter, no index and no
+/// constructor yet: a claim (`lang.md` 1.3, rule 4).
+fn proposition(b: &mut Builder, name: &str) -> TypeConId {
+    let name = b.name(name);
+    let params = b.telescope(&[]);
+    let indices = b.telescope(&[]);
+    let level = b.level();
+    b.signature.add_type_con(TypeConDecl {
+        name,
+        params,
+        indices,
+        level,
+        class: Some(Class::Zero),
+        claim: true,
+        ctors: Vec::new(),
+        tagged: None,
+    })
 }
 
 // ---- a count that runs -----------------------------------------------------

@@ -511,20 +511,14 @@ fn open_goal<S: Terms>(
     let mut parameters = Vec::new();
     let mut conclusion = goal.clone();
     let mut given = Some(args).filter(|args| !args.is_empty());
-    let builtins = kernel.signature.builtins();
-    let orders = [
-        builtins.global(Known::PreludeIntLe),
-        builtins.global(Known::PreludeIntLt),
-        builtins.global(Known::MemoryPartLe),
-        builtins.global(Known::MemoryPartLt),
-    ];
+    let orders = orders(kernel);
     loop {
         if given.is_none() && is_not(kernel, &conclusion) {
             break;
         }
-        // An order of `Integer` or of `Part` is a function with a body, and it
-        // is a goal where its call stands (`lang.md` 3.1): it is not
-        // unfolded.
+        // An order of `Natural`, of `Integer` or of `Part` is a function with
+        // a body, and it is a goal where its call stands (`lang.md` 3.1): it
+        // is not unfolded.
         let normal = whnf_to(kernel, &conclusion, &orders)?;
         let ValueKind::Pi(telescope, closure, _) = normal.kind() else {
             if given.is_some() {
@@ -621,15 +615,86 @@ fn premise<S: Terms>(kernel: &mut Kernel<'_, S>, goal: &Value) -> Result<Option<
     {
         return Ok(Some(inner.clone()));
     }
-    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
-    let orders = [
+    let orders = orders(kernel);
+    let normal = whnf_to(kernel, goal, &orders)?;
+    negation(kernel, &normal)
+}
+
+/// The orders that are read where their call stands, before they unfold:
+/// `NaturalLessOrEqual`, which the prelude defines by recursion on its two
+/// numbers, and the orders of `Integer` and of `Part`, functions with a body
+/// (`lang.md` 3.1). `NaturalLess` is not among them: it unfolds to
+/// `NaturalLessOrEqual` of the successor, which is read.
+///
+/// # Cost
+///
+/// Five lookups in the table of known names.
+///
+/// # Called by
+///
+/// [`open_goal`], [`premise`], [`read_proposition`].
+pub(crate) fn orders<S: Terms>(kernel: &Kernel<'_, S>) -> [Option<GlobalId>; 5] {
+    let builtins = kernel.signature.builtins();
+    [
+        builtins.global(Known::PreludeLe),
         builtins.global(Known::PreludeIntLe),
         builtins.global(Known::PreludeIntLt),
         builtins.global(Known::MemoryPartLe),
         builtins.global(Known::MemoryPartLt),
-    ];
-    let normal = whnf_to(kernel, goal, &orders)?;
-    negation(kernel, &normal)
+    ]
+}
+
+/// The two numbers of `value` when it is a call of `NaturalLessOrEqual`, read
+/// at its head before it unfolds (`lang.md` 1.3, 3.1). The prelude defines it
+/// by recursion, and what it computes to at a constructor, `Unit`, `Empty` or
+/// the order of the predecessors, is no longer the order: a reader that asks
+/// for the order asks for the call. A call of `NaturalLess`
+/// is read as the call it unfolds to, `NaturalLessOrEqual(.Successor(a), b)`.
+///
+/// # Cost
+///
+/// One [`whnf_to`] that stops at the call, and two clones.
+///
+/// # Called by
+///
+/// [`crate::depth::goal_on_depth`], `crate::formation::depth_at_most`.
+pub(crate) fn natural_at_most<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    value: &Value,
+) -> Result<Option<(Value, Value)>, Refusal> {
+    let Some(le) = kernel.signature.builtins().global(Known::PreludeLe) else {
+        return Ok(None);
+    };
+    let normal = whnf_to(kernel, value, &[Some(le)])?;
+    Ok(match normal.kind() {
+        ValueKind::Global(id, spine) if *id == le => match spine.as_slice() {
+            [Elim::App(args)] => match args.as_slice() {
+                [a, b] => Some((a.clone(), b.clone())),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// The call `NaturalLessOrEqual(a, b)`, or `None` where the prelude does not
+/// define it.
+///
+/// # Cost
+///
+/// Builds one value.
+///
+/// # Called by
+///
+/// [`crate::depth::below`].
+pub(crate) fn natural_at_most_call<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    a: Value,
+    b: Value,
+) -> Option<Value> {
+    let le = kernel.signature.builtins().global(Known::PreludeLe)?;
+    Some(Value::new(ValueKind::Global(le, few![Elim::App(few![a, b])])))
 }
 
 /// True when `value` is a call of `Not` of the prelude.
@@ -1554,16 +1619,8 @@ fn read_proposition<S: Terms>(
             Some(prop) => Some(Prop::Not(Box::new(prop))),
         });
     }
-    let normal = whnf_to(
-        kernel,
-        ty,
-        &[
-            builtins.global(Known::PreludeIntLe),
-            builtins.global(Known::PreludeIntLt),
-            builtins.global(Known::MemoryPartLe),
-            builtins.global(Known::MemoryPartLt),
-        ],
-    )?;
+    let orders = orders(kernel);
+    let normal = whnf_to(kernel, ty, &orders)?;
     let prop = match normal.kind() {
         ValueKind::Global(id, spine)
             if Some(*id) == builtins.global(Known::PreludeIntLe)
@@ -1580,10 +1637,14 @@ fn read_proposition<S: Terms>(
                 _ => None,
             }
         }
-        // `NaturalLess(a, b)` computes to `NaturalLessOrEqual(successor(a), b)`.
-        ValueKind::TypeCon(id, args) if Some(*id) == builtins.type_con(Known::PreludeLe) => {
-            match args.as_slice() {
-                [a, b] => Some(Prop::Le(a.clone(), b.clone())),
+        // `NaturalLess(a, b)` computes to `NaturalLessOrEqual(successor(a), b)`,
+        // whose call is read before it unfolds by recursion.
+        ValueKind::Global(id, spine) if Some(*id) == builtins.global(Known::PreludeLe) => {
+            match spine.as_slice() {
+                [Elim::App(args)] => match args.as_slice() {
+                    [a, b] => Some(Prop::Le(a.clone(), b.clone())),
+                    _ => None,
+                },
                 _ => None,
             }
         }

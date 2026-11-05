@@ -200,17 +200,17 @@ fn two_constructors_whose_results_unify_take_a_tag() {
 
 #[test]
 fn an_applied_type_reads_its_constructors_at_its_parameters() {
-    // `NaturalLessOrEqual(zero, n)` and `NaturalLessOrEqual(m, n)`, for a variable `m`, are not in the
+    // `AtMost(zero, n)` and `AtMost(m, n)`, for a variable `m`, are not in the
     // program, so neither has a byte, whether its constructors unify or not.
     let mut fx = Fx::new();
     let zero = fx.ctor(fx.zero);
     let three = fx.lit(3);
-    let known_first = fx.le_of(zero, three);
+    let known_first = fx.at_most_of(zero, three);
     assert!(flat(&fx, known_first));
     let m_var = fx.var(0);
     let three = fx.lit(3);
-    let body = fx.le_of(m_var, three);
-    // Under one variable `m`, the judgment is asked of `NaturalLessOrEqual(m, 3)`.
+    let body = fx.at_most_of(m_var, three);
+    // Under one variable `m`, the judgment is asked of `AtMost(m, 3)`.
     let nat = fx.b.type_con(fx.nat);
     let info = fx.info();
     let mut kernel = Kernel::new(&fx.b.store, &fx.b.signature, &info);
@@ -2248,9 +2248,9 @@ fn a_proof_that_an_integer_is_above_zero_frees_zero() {
     let maybe = m.fx.type_app(option, &[nonzero]);
     assert_eq!(m.laid(maybe), Some((8, 8)));
     assert_eq!(niche_of(&closed(&m, maybe)), (1, 0, 8, 0));
-    // `NaturalLessOrEqual(1, natural(n))` of a `u8`, `NaturalLessOrEqual` written as the type it is: `Option`
-    // of it is one byte, and takes the one value left out, so `Option` of
-    // that takes a tag, two bytes.
+    // `NaturalLessOrEqual(1, natural(n))` of a `u8`: `Option` of it is one byte, and
+    // takes the one value left out, so `Option` of that takes a tag, two
+    // bytes.
     let byte = m.unsigned(0);
     let one = m.fx.lit(1);
     let ok = proof(&mut m, nat, Shape::AtLeast, 0, 0, one);
@@ -2271,12 +2271,11 @@ fn a_proof_that_an_integer_is_above_zero_frees_zero() {
 }
 
 /// A global over `(m: Natural, n: Natural)` whose body is `function (m, n) { body }`,
-/// `body` under the two binders, as the elaborator writes a `type` with
-/// parameters: `NaturalLessOrEqual` is the global `function (m, n) { NaturalLessOrEqual(m, n) }`.
+/// `body` under the two binders.
 fn over_two(m: &mut Machine, name: &str, body: TermId) -> GlobalId {
     let nat_ty = m.fx.nat_ty();
     let binders = [m.fx.erased("m", nat_ty), m.fx.erased("n", nat_ty)];
-    let sort = m.fx.sort();
+    let sort = m.fx.b.sort_of(SortClass::Prop);
     let ty = m.fx.b.pi(&binders, sort);
     let lam = m.fx.b.lam(&binders, body);
     m.fx.define(name, ty, lam, true)
@@ -2287,14 +2286,14 @@ fn bounds_by(
     m: &mut Machine,
     nat: GlobalId,
     name: &str,
-    head: GlobalId,
+    head: TermId,
 ) -> Option<(u64, u32, u64, u64)> {
     let byte = m.unsigned(0);
     let one = m.fx.lit(1);
     let width = m.fx.ctor(m.widths[0]);
     let field = m.fx.var(0);
     let of = m.fx.call(nat, &[width, field]);
-    let ok = m.fx.call(head, &[one, of]);
+    let ok = m.fx.b.app(head, &[one, of]);
     let ty = plain_type(
         &mut m.fx,
         name,
@@ -2305,33 +2304,41 @@ fn bounds_by(
 }
 
 #[test]
-fn le_is_read_by_the_name_of_its_definition_as_well_as_by_its_former() {
-    // A source `NaturalLessOrEqual(a, b)` is the global `NaturalLessOrEqual`, whose body is the type former
-    // applied to the binders of a function, called with `a` and `b`
-    // (`lang.md` section 5).
+fn le_is_read_by_its_own_name_alone() {
+    // A source `NaturalLessOrEqual(a, b)` is a call of the global `NaturalLessOrEqual`
+    // of the prelude, a function by recursion on its two numbers, and the
+    // bound is read off that call as it is written (`lang.md` 1.3, section
+    // 5).
     let (mut m, nat) = with_nat();
-    let (second, first) = (m.fx.var(0), m.fx.var(1));
-    let applied = m.fx.type_app(m.fx.le, &[first, second]);
-    let named = over_two(&mut m, "NaturalLessOrEqual", applied);
+    let named = m.fx.b.global(m.fx.le);
     assert_eq!(bounds_by(&mut m, nat, "Named", named), Some((0, 1, 1, 255)));
-    // A global whose body is the bare former is read so too.
-    let nat_ty = m.fx.nat_ty();
-    let binders = [m.fx.erased("m", nat_ty), m.fx.erased("n", nat_ty)];
-    let sort = m.fx.sort();
-    let ty = m.fx.b.pi(&binders, sort);
-    let former = m.fx.b.type_con(m.fx.le);
-    let bare = m.fx.define("LeBare", ty, former, true);
-    assert_eq!(bounds_by(&mut m, nat, "Bare", bare), Some((0, 1, 1, 255)));
-    // The former with its arguments turned is `Ge`, no `NaturalLessOrEqual`.
+    // Another global with the same type and body is not the one the prelude
+    // declares.
+    let Some(decl) = m.fx.b.signature.global(m.fx.le).copied() else {
+        panic!("the fixture declares `NaturalLessOrEqual`");
+    };
+    let Some(body) = decl.body else {
+        panic!("`NaturalLessOrEqual` has a body");
+    };
+    let again = m.fx.define("LessOrEqualAgain", decl.ty, body, true);
+    let again = m.fx.b.global(again);
+    assert_eq!(bounds_by(&mut m, nat, "Again", again), None);
+    // Nor is a global whose body calls it on its binders in order: the
+    // layout reads the name as written, and unfolds nothing.
     let (second, first) = (m.fx.var(0), m.fx.var(1));
-    let turned = m.fx.type_app(m.fx.le, &[second, first]);
+    let in_order = m.fx.le_of(first, second);
+    let wrapped = over_two(&mut m, "Wrapped", in_order);
+    let wrapped = m.fx.b.global(wrapped);
+    assert_eq!(bounds_by(&mut m, nat, "Wrapped", wrapped), None);
+    // Nor is the call with its arguments turned, behind a name: that is `Ge`.
+    let (second, first) = (m.fx.var(0), m.fx.var(1));
+    let turned = m.fx.le_of(second, first);
     let turned = over_two(&mut m, "Ge", turned);
+    let turned = m.fx.b.global(turned);
     assert_eq!(bounds_by(&mut m, nat, "Turned", turned), None);
-    // A global whose body is another former is no `NaturalLessOrEqual`.
-    let other = plain_type(&mut m.fx, "NotLe", &[&[]]);
-    let other = m.fx.b.type_con(other);
-    let unrelated = over_two(&mut m, "Unrelated", other);
-    assert_eq!(bounds_by(&mut m, nat, "Unbounded", unrelated), None);
+    // Nor is a type former that states the same order with constructors.
+    let former = m.fx.b.type_con(m.fx.at_most);
+    assert_eq!(bounds_by(&mut m, nat, "Former", former), None);
 }
 
 /// What the kernel refuses of the definitions named in `names`, of `text`

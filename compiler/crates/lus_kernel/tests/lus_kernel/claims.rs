@@ -653,23 +653,23 @@ fn two_tuple_types_of_two_lengths_are_not_equal() {
 
 #[test]
 fn an_equality_of_one_former_gives_the_equality_of_the_fields_of_each_constructor() {
-    // `function (e: Equal(Type, NaturalLessOrEqual(0, 1), NaturalLessOrEqual(2, 3))) -> Equal(Type, (k: Natural, rest:
-    // NaturalLessOrEqual(0, k)), (k: Natural, rest: NaturalLessOrEqual(2, k))) { e.1 }`: the field of
-    // `le_step`, at the parameters of each side.
+    // `function (e: Equal(Type, AtMost(0, 1), AtMost(2, 3))) -> Equal(Type, (k: Natural, rest:
+    // AtMost(0, k)), (k: Natural, rest: AtMost(2, k))) { e.1 }`: the field of
+    // `at_most_step`, at the parameters of each side.
     let (fx, g) = proves(|fx| {
-        let le = fx.le;
+        let at_most = fx.at_most;
         let sort = fx.sort();
         let (zero, one) = (fx.lit(0), fx.lit(1));
-        let left = fx.type_app(le, &[zero, one]);
+        let left = fx.type_app(at_most, &[zero, one]);
         let (two, three) = (fx.lit(2), fx.lit(3));
-        let right = fx.type_app(le, &[two, three]);
+        let right = fx.type_app(at_most, &[two, three]);
         let ty = fx.eq_of(sort, left, right);
         let e = fx.erased("e", ty);
         let fields = |fx: &mut Fx, m: u64| {
             let nat = fx.nat_ty();
             let k = fx.erased("k", nat);
             let (m, k_at) = (fx.lit(m), fx.var(0));
-            let rest_ty = fx.type_app(le, &[m, k_at]);
+            let rest_ty = fx.type_app(at_most, &[m, k_at]);
             let rest = fx.erased("rest", rest_ty);
             fx.b.tuple_ty(&[k, rest])
         };
@@ -677,7 +677,7 @@ fn an_equality_of_one_former_gives_the_equality_of_the_fields_of_each_constructo
         let (mine, theirs) = (fields(fx, 0), fields(fx, 2));
         let result = fx.eq_of(sort, mine, theirs);
         let at = fx.var(0);
-        let name = fx.b.name("le_step");
+        let name = fx.b.name("at_most_step");
         let read = fx.b.add(Term::Proj(at, 1, name));
         let body = fx.here(read);
         (vec![e], result, body)
@@ -687,35 +687,35 @@ fn an_equality_of_one_former_gives_the_equality_of_the_fields_of_each_constructo
 
 #[test]
 fn a_field_whose_type_names_an_earlier_field_is_compared_after_a_cast() {
-    // `function (n: Natural, m: Natural, p: NaturalLessOrEqual(0, n), q: NaturalLessOrEqual(0, m), h: Equal(Type,
-    // NaturalLessOrEqual(0, n), NaturalLessOrEqual(0, m)), e: Eq((x: Natural, y: NaturalLessOrEqual(0, x)), (n, p), (m, q))) ->
-    // Eq(NaturalLessOrEqual(0, m), cast(NaturalLessOrEqual(0, n), NaturalLessOrEqual(0, m), h, p), q) { e.1 }`.
+    // `function (n: Natural, m: Natural, p: AtMost(0, n), q: AtMost(0, m), h: Equal(Type,
+    // AtMost(0, n), AtMost(0, m)), e: Eq((x: Natural, y: AtMost(0, x)), (n, p), (m, q))) ->
+    // Eq(AtMost(0, m), cast(AtMost(0, n), AtMost(0, m), h, p), q) { e.1 }`.
     let (fx, g) = proves(|fx| {
-        let le = fx.le;
-        let le_of = |fx: &mut Fx, at: u32| {
+        let at_most = fx.at_most;
+        let at_most_of = |fx: &mut Fx, at: u32| {
             let (zero, index) = (fx.lit(0), fx.var(at));
-            fx.type_app(le, &[zero, index])
+            fx.type_app(at_most, &[zero, index])
         };
         let nat = fx.nat_ty();
         let n = fx.erased("n", nat);
         let nat = fx.nat_ty();
         let m = fx.erased("m", nat);
         // Under [n, m].
-        let ty = le_of(fx, 1);
+        let ty = at_most_of(fx, 1);
         let p = fx.erased("p", ty);
         // Under [n, m, p].
-        let ty = le_of(fx, 1);
+        let ty = at_most_of(fx, 1);
         let q = fx.erased("q", ty);
         // Under [n, m, p, q].
         let sort = fx.sort();
-        let (one, other) = (le_of(fx, 3), le_of(fx, 2));
+        let (one, other) = (at_most_of(fx, 3), at_most_of(fx, 2));
         let ty = fx.eq_of(sort, one, other);
         let h = fx.erased("h", ty);
         // Under [n, m, p, q, h]: the tuple type and its two values.
         let pair_ty = |fx: &mut Fx| {
             let nat = fx.nat_ty();
             let x = fx.erased("x", nat);
-            let field = le_of(fx, 0);
+            let field = at_most_of(fx, 0);
             let y = fx.erased("y", field);
             fx.b.tuple_ty(&[x, y])
         };
@@ -729,7 +729,7 @@ fn a_field_whose_type_names_an_earlier_field_is_compared_after_a_cast() {
         let ty = fx.eq_of(ty, left, right);
         let e = fx.erased("e", ty);
         // Under [n, m, p, q, h, e].
-        let (from, to) = (le_of(fx, 5), le_of(fx, 4));
+        let (from, to) = (at_most_of(fx, 5), at_most_of(fx, 4));
         let (h_at, p_at) = (fx.var(1), fx.var(3));
         let cast = fx.b.store.add_cast(
             lus_core::term::CastData {
@@ -740,7 +740,7 @@ fn a_field_whose_type_names_an_earlier_field_is_compared_after_a_cast() {
             },
             Origin::CHECKER,
         );
-        let ty = le_of(fx, 4);
+        let ty = at_most_of(fx, 4);
         let q_at = fx.var(2);
         let result = fx.eq_of(ty, cast, q_at);
         let e_at = fx.var(0);
@@ -754,17 +754,17 @@ fn a_field_whose_type_names_an_earlier_field_is_compared_after_a_cast() {
 
 #[test]
 fn a_field_of_a_cast_that_waits_waits_with_it() {
-    // `function (n: Natural, m: Natural, h: Equal(Type, (k: Natural, y: NaturalLessOrEqual(n, k)), (k: Natural,
-    // y: NaturalLessOrEqual(m, k))), p: (k: Natural, y: NaturalLessOrEqual(n, k))) -> NaturalLessOrEqual(m, c.k) { c.y }`, with
+    // `function (n: Natural, m: Natural, h: Equal(Type, (k: Natural, y: AtMost(n, k)), (k: Natural,
+    // y: AtMost(m, k))), p: (k: Natural, y: AtMost(n, k))) -> AtMost(m, c.k) { c.y }`, with
     // `c` the cast of `p` along `h`. A variable is no tuple, so the cast
     // waits, and the field `k` the type of `c.y` reads waits on it.
     let (fx, g) = proves(|fx| {
-        // `(k: Natural, y: NaturalLessOrEqual(<bound>, k))`, with `<bound>` the variable at `at`.
+        // `(k: Natural, y: AtMost(<bound>, k))`, with `<bound>` the variable at `at`.
         let pair = |fx: &mut Fx, at: u32| {
             let nat = fx.nat_ty();
             let k = fx.erased("k", nat);
             let (bound, k_at) = (fx.var(at + 1), fx.var(0));
-            let field = fx.le_of(bound, k_at);
+            let field = fx.at_most_of(bound, k_at);
             let y = fx.erased("y", field);
             fx.b.tuple_ty(&[k, y])
         };
@@ -798,7 +798,7 @@ fn a_field_of_a_cast_that_waits_waits_with_it() {
         let read = cast(fx, 0);
         let k = fx.b.proj(read, 0, "k");
         let m_at = fx.var(2);
-        let result = fx.le_of(m_at, k);
+        let result = fx.at_most_of(m_at, k);
         let read = cast(fx, 0);
         let y = fx.b.proj(read, 1, "y");
         let body = fx.here(y);
@@ -807,8 +807,8 @@ fn a_field_of_a_cast_that_waits_waits_with_it() {
     says(fx, g, true, Why::Mismatch);
 }
 
-/// `function (n: Natural, m: Natural, e: Equal(Natural, n, <right>)) -> Equal(Type, NaturalLessOrEqual(0, n),
-/// NaturalLessOrEqual(0, m)) { ap(function (x: Natural) { NaturalLessOrEqual(0, x) }, n, m, e) }`, with
+/// `function (n: Natural, m: Natural, e: Equal(Natural, n, <right>)) -> Equal(Type, AtMost(0, n),
+/// AtMost(0, m)) { ap(function (x: Natural) { AtMost(0, x) }, n, m, e) }`, with
 /// `<right>` `m`, or `n` where `e` proves the wrong equality.
 fn ap_over(right_is_m: bool) -> (Fx, GlobalId) {
     proves(|fx| {
@@ -823,16 +823,16 @@ fn ap_over(right_is_m: bool) -> (Fx, GlobalId) {
         let ty = fx.eq_of(nat, n_at, right);
         let e = fx.erased("e", ty);
         // Under [n, m, e].
-        let le_at = |fx: &mut Fx, at: u32| {
+        let at_most_at = |fx: &mut Fx, at: u32| {
             let (zero, index) = (fx.lit(0), fx.var(at));
-            fx.le_of(zero, index)
+            fx.at_most_of(zero, index)
         };
         let sort = fx.sort();
-        let (left, right) = (le_at(fx, 2), le_at(fx, 1));
+        let (left, right) = (at_most_at(fx, 2), at_most_at(fx, 1));
         let result = fx.eq_of(sort, left, right);
         let nat = fx.nat_ty();
         let x = fx.erased("x", nat);
-        let body = le_at(fx, 0);
+        let body = at_most_at(fx, 0);
         let family = fx.b.lam(&[x], body);
         let (left, right, eq) = (fx.var(2), fx.var(1), fx.var(0));
         let ap = fx.b.store.add_ap(

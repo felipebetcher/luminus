@@ -21,9 +21,9 @@ use lus_core::store::Terms;
 ///
 /// # Cost
 ///
-/// Three [`crate::eval::whnf`] calls, one each on the goal, on its first
-/// argument and on the argument of `.Successor`; it clones two values. It does not
-/// walk a term.
+/// One [`crate::arith::natural_at_most`] of the goal and two [`crate::eval::whnf`]
+/// calls, on its first argument and on the argument of `.Successor`; it clones
+/// two values. It does not walk a term.
 ///
 /// # Called by
 ///
@@ -33,20 +33,16 @@ pub(crate) fn goal_on_depth<S: Terms>(
     goal: &Value,
 ) -> Result<Option<(Value, Value)>, Refusal> {
     let builtins = lus_core::signature::Signature::builtins(kernel.signature);
-    let (Some(le), Some(succ), Some(depth)) = (
-        builtins.type_con(Known::PreludeLe),
+    let (Some(succ), Some(depth)) = (
         builtins.ctor(Known::PreludeNatCtorSucc),
         builtins.global(Known::PreludeDepth),
     ) else {
         return Ok(None);
     };
-    let normal = whnf(kernel, goal)?;
-    let (above, level) = match normal.kind() {
-        ValueKind::TypeCon(id, args) if *id == le => match args.as_slice() {
-            [above, level] => (above.clone(), level.clone()),
-            _ => return Ok(None),
-        },
-        _ => return Ok(None),
+    // `NaturalLessOrEqual` is read at its call, before it unfolds by
+    // recursion on its numbers (`lang.md` 1.3).
+    let Some((above, level)) = crate::arith::natural_at_most(kernel, goal)? else {
+        return Ok(None);
     };
     let above = whnf(kernel, &above)?;
     let of = match above.kind() {
@@ -79,13 +75,9 @@ pub(crate) fn goal_on_depth<S: Terms>(
 ///
 /// `crate::arith::prove_depth`.
 pub(crate) fn below<S: Terms>(kernel: &Kernel<'_, S>, bound: Value, level: Value) -> Option<Value> {
-    let builtins = kernel.signature.builtins();
-    let (le, succ) = (
-        builtins.type_con(Known::PreludeLe)?,
-        builtins.ctor(Known::PreludeNatCtorSucc)?,
-    );
+    let succ = kernel.signature.builtins().ctor(Known::PreludeNatCtorSucc)?;
     let above = Value::new(ValueKind::Ctor(succ, few![bound]));
-    Some(Value::new(ValueKind::TypeCon(le, few![above, level])))
+    crate::arith::natural_at_most_call(kernel, above, level)
 }
 
 /// The bounds the type `ty`, under the locals of `cx`, reaches by the rules

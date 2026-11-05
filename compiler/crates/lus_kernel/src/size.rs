@@ -1984,8 +1984,8 @@ fn unsigned<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Re
 /// `NaturalLessOrEqual(natural(f), c)`, `NaturalLess(c, natural(f))` or `NaturalLessOrEqual(c, natural(f))`, `f` that field and `c`
 /// a numeral, leaves `0 ..= c - 1`, `0 ..= c`, `c + 1 ..= 2^bits - 1` or
 /// `c ..= 2^bits - 1`, and several leave what they all leave. `NaturalLess` and `NaturalLessOrEqual`
-/// are of class `ghost`, so such a field is held at `ghost`. `NaturalLess` is its definition;
-/// `NaturalLessOrEqual` is the type former, or the global a source `NaturalLessOrEqual` is ([`names_le`]).
+/// are propositions, so such a field is held at `ghost`. Each is read as the
+/// call it is written, a global ([`names_le`]).
 ///
 /// Only the declaration is read, as it is written: a bound that is a
 /// parameter of the type, or that only a value put in would make a numeral,
@@ -2090,39 +2090,11 @@ fn bound<S: Terms>(kernel: &Kernel<'_, S>, ty: TermId, ix: Ix) -> Option<Bound> 
     None
 }
 
-/// Whether `term`, as written, names the type former `NaturalLessOrEqual` of the prelude:
-/// the former itself, or the global a source `NaturalLessOrEqual` is, whose body is the
-/// former, bare or applied to every binder of a function around it, in order
-/// (`lang.md` section 5).
+/// Whether `term`, as written, names `NaturalLessOrEqual` of the prelude, a
+/// function by recursion on its two numbers (`lang.md` 1.3, section 5).
 fn names_le<S: Terms>(kernel: &Kernel<'_, S>, term: Term) -> bool {
-    let store = kernel.store;
-    let le = kernel.signature.builtins().type_con(Known::PreludeLe);
-    let is_le = |term: Option<Term>| matches!(term, Some(Term::TypeCon(id)) if Some(id) == le);
-    if is_le(Some(term)) {
-        return true;
-    }
-    let Term::Global(id) = term else {
-        return false;
-    };
-    let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body) else {
-        return false;
-    };
-    match store.term(body) {
-        Some(Term::Lam(telescope, inner)) => {
-            let Some(Term::App(head, args)) = store.term(inner) else {
-                return false;
-            };
-            let count = store.telescope_len(telescope);
-            let args = store.terms(args);
-            is_le(store.term(head))
-                && u32::try_from(args.len()) == Ok(count)
-                && args.iter().enumerate().all(|(at, &arg)| {
-                    let ix = count - 1 - u32::try_from(at).unwrap_or(u32::MAX);
-                    store.term(arg) == Some(Term::Var(Ix(ix)))
-                })
-        }
-        found => is_le(found),
-    }
+    let le = kernel.signature.builtins().global(Known::PreludeLe);
+    matches!(term, Term::Global(id) if Some(id) == le)
 }
 
 /// The least multiple of `by` that is at least `offset`. An alignment is

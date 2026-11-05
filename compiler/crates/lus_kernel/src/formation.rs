@@ -1130,20 +1130,12 @@ fn depth_at_most<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     fact: &Value,
 ) -> Result<Option<(Value, Value)>, Refusal> {
-    let builtins = kernel.signature.builtins();
-    let Some(le) = builtins.type_con(Known::PreludeLe) else {
+    // `NaturalLessOrEqual` is read at its call, before it unfolds by
+    // recursion on its numbers (`lang.md` 1.3).
+    let Some((left, bound)) = crate::arith::natural_at_most(kernel, fact)? else {
         return Ok(None);
     };
-    let normal = whnf(kernel, fact)?;
-    let ValueKind::TypeCon(id, args) = normal.kind() else {
-        return Ok(None);
-    };
-    let [left, bound] = args.as_slice() else {
-        return Ok(None);
-    };
-    if *id != le {
-        return Ok(None);
-    }
+    let (left, bound) = (&left, &bound);
     if let Some(of) = depth_argument(kernel, left)? {
         return Ok(Some((of, bound.clone())));
     }

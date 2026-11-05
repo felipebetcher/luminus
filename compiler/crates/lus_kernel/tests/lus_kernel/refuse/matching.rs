@@ -220,29 +220,30 @@ fn a_catch_all_that_stands_for_a_constructor_passes() {
 
 // ---- a branch has the motive at its constructor -----------------------------
 
-/// `function (free n: Natural) -> NaturalLessOrEqual(n, n) { match n as s return NaturalLessOrEqual(s, s) {
-/// zero => view_less_or_equal_is_reflexive(zero), succ(p) => view_less_or_equal_is_reflexive(p) } }`, against the branch
-/// `view_less_or_equal_is_reflexive(successor(p))`. The motive at `successor(p)` is `NaturalLessOrEqual(successor(p), successor(p))`.
+/// `function (free n: Natural) -> AtMost(n, n) { match n as s return AtMost(s, s) {
+/// zero => at_most_reflexive(zero), succ(p) => at_most_reflexive(p) } }`, against the branch
+/// `at_most_reflexive(successor(p))`. The motive at `successor(p)` is `AtMost(successor(p),
+/// successor(p))`.
 fn branch_type(broken: bool) -> Case {
     let mut fx = Fx::new();
     let nat = fx.nat_ty();
     let n = fx.many("n", nat);
     let n_in_result = fx.var(0);
-    let result = fx.le_of(n_in_result, n_in_result);
+    let result = fx.at_most_of(n_in_result, n_in_result);
     let ty = fx.b.pi(&[n], result);
     // The motive stands under [n, s].
     let s = fx.var(0);
-    let motive = fx.le_of(s, s);
+    let motive = fx.at_most_of(s, s);
     // Under [n].
     let zero = fx.ctor(fx.zero);
-    let zero_body = fx.ctor_app(fx.le_refl, &[zero]);
+    let zero_body = fx.ctor_app(fx.at_most_reflexive, &[zero]);
     // Under [n, p].
     let p = fx.var(0);
     let succ_body = if broken {
-        fx.ctor_app(fx.le_refl, &[p])
+        fx.ctor_app(fx.at_most_reflexive, &[p])
     } else {
         let succ_p = fx.succ_of(p);
-        fx.ctor_app(fx.le_refl, &[succ_p])
+        fx.ctor_app(fx.at_most_reflexive, &[succ_p])
     };
     let succ_body = fx.here(succ_body);
     let scrutinee = fx.var(0);

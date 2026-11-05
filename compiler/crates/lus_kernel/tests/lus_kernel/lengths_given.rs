@@ -29,8 +29,8 @@ type Change<'a> = &'a (dyn Fn(&mut TermStore, &mut Signature, Find) + Sync);
 
 /// The prelude, as far as the programs go.
 const PRELUDE: &str = "\
-public Unit = free type { public Unit };
-public Empty = type { };
+public Unit = proposition type { public Unit };
+public Empty = proposition type { };
 public Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
 };
@@ -67,11 +67,18 @@ public sub = function (a: Natural, b: Natural) -> Natural {
         }
     }
 };
-public NaturalLessOrEqual = type (m: Natural, n: Natural) {
-    public LessOrEqualReflexive: Self(m, m),
-    public LessOrEqualStep(k: Natural, rest: Self(m, k)): Self(m, .Successor(k)),
+public NaturalLessOrEqual = function (m: Natural, n: Natural) -> proposition Type {
+    match m {
+        .Zero { Unit }
+        .Successor(m1) {
+            match n {
+                .Zero { Empty }
+                .Successor(n1) { self(m1, n1) }
+            }
+        }
+    }
 };
-public NaturalLess = function (m: Natural, n: Natural) -> Type {
+public NaturalLess = function (m: Natural, n: Natural) -> proposition Type {
     .Successor(m) <= n
 };
 public half = function (n: Natural) -> Natural {
@@ -129,20 +136,11 @@ public cong = function (A: Type, B: Type, f: ghost function (x: A) -> B, a: A, b
         .Reflexivity { .Reflexivity }
     }
 };
-public dropping_successor_keeps_less_or_equal = function (m: Natural, n: Natural, less_or_equal: .Successor(m) <= n) -> m <= n {
-    match less_or_equal {
-        .LessOrEqualReflexive { .LessOrEqualStep(.LessOrEqualReflexive) }
-        .LessOrEqualStep(rest) { .LessOrEqualStep(self(rest)) }
-    }
-};
 public predecessor_keeps_less_or_equal = function (m: Natural, n: Natural, less_or_equal: NaturalLessOrEqual(.Successor(m), .Successor(n))) -> m <= n {
-    match less_or_equal {
-        .LessOrEqualReflexive { .LessOrEqualReflexive }
-        .LessOrEqualStep(rest) { dropping_successor_keeps_less_or_equal(rest) }
-    }
+    less_or_equal
 };
 public predecessor_keeps_less = function (a: Natural, b: Natural, less: NaturalLess(.Successor(a), .Successor(b))) -> a < b {
-    predecessor_keeps_less_or_equal(less)
+    less
 };
 equal_successor = ghost function (a: Natural, b: Natural, known: Decision(a == b)) -> Decision(Natural.Successor(a) == Natural.Successor(b)) {
     match known {

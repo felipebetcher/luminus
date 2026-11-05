@@ -1544,7 +1544,7 @@ fn a_call_no_rule_reads_is_read_through_its_definition_by_both_checkers() {
     // is no literal, `length` of a `.Prepend`, `modulo` of a `.Negative`, `natural_product` of
     // a `.Successor`, and `natural_total_remainder` by a `.Successor`.
     let text = "\
-(Natural, Integer, Equal, NaturalLessOrEqual, NaturalLess, IntegerLessOrEqual, List, length, natural_product, rem, int_floor, int_mod, div) = std.prelude;
+(Natural, Integer, Equal, IntegerLessOrEqual, List, length, natural_product, rem, int_floor, int_mod, div) = std.prelude;
 public a = function (y: Natural) -> int_floor(.NonNeg(y), 0) == 0 { _ };
 public b = function (y: Natural, m: Natural) -> int_floor(.NonNeg(y), .Successor(m)) == .NonNeg(div(y, .Successor(m))) { _ };
 public c = function (x: u64, l: List(u64)) -> length(l) < length(.Prepend(x, l)) { _ };
