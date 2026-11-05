@@ -2882,9 +2882,12 @@ fn is_nat<'r>(cx: &Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<bool, 
 /// `NaturalLessOrEqual` is a definition by recursion on `a`, then on `b` (`lang.md`
 /// 2.11), so a forced one at an open `a` is a `match` that names nothing, and
 /// one at closed numbers is `Unit` or `Empty`. The call is read where it
-/// stands instead: `NaturalLess(a, b)` is `NaturalLessOrEqual(successor(a), b)` after one
-/// step, and `MachineIntegerLess(sign, width, x, y)` of `machine.lus` at an unsigned type
-/// reaches it in a few.
+/// stands instead. `NaturalLess(a, b)` is read by its own head as
+/// `NaturalLessOrEqual(.Successor(a), b)`, which is what one step of it gives: at two
+/// closed numbers that step computes the order itself, to `Unit` or
+/// `Empty`, and would leave no call to read (`lang.md` 2.11).
+/// `MachineIntegerLess(sign, width, x, y)` of `machine.lus` at an unsigned type reaches
+/// one of the two in a few steps.
 ///
 /// # Cost
 ///
@@ -2900,8 +2903,21 @@ pub fn nat_order<'r>(
     ty: &Value<'r>,
 ) -> Result<Option<(Value<'r>, Value<'r>)>, CoreError> {
     let builtins = *cx.signature().builtins();
-    let orders = (builtins.global(Known::PreludeLe), None);
-    Ok(order_call(cx, ty, orders)?.map(|(_, left, right)| (left, right)))
+    let orders = (
+        builtins.global(Known::PreludeLe),
+        builtins.global(Known::PreludeLt),
+    );
+    let Some((strict, left, right)) = order_call(cx, ty, orders)? else {
+        return Ok(None);
+    };
+    if !strict {
+        return Ok(Some((left, right)));
+    }
+    let Some(successor) = builtins.ctor(Known::PreludeNatCtorSucc) else {
+        return Ok(None);
+    };
+    let after = Value::Ctor(successor, cx.region().run(vec![left]));
+    Ok(Some((after, right)))
 }
 
 /// The two sides of `MachineIntegerLessOrEqual(x, y)` or `MachineIntegerLess(x, y)`, with true for the strict
