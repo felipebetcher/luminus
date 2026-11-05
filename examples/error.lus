@@ -6,13 +6,13 @@
 //   once       a b + c  a fused multiply-add is a b + c rounded once
 
 (Host, puts) = std.effects;
-(f64, bits_of, value, Finite, from_bits, float_sum, float_difference, fused_multiply_add, is_nan, is_infinite, round, Mode) = std.floats;
+(f64, bits_of, value, Finite, from_bits, fused_multiply_add, is_nan, is_infinite, round, Mode) = std.floats;
 (Rational, RationalLessOrEqual, rational_absolute, rational_difference, rational_sum, rational_product, rational_fraction, rational_of_integer) = std.rationals;
 (unit_roundoff, finite_is_neither_nan_nor_infinite, neither_nan_nor_infinite_is_finite, sum_error_is_always_relative, sterbenz_difference_is_exact, fused_multiply_add_rounds_once) = std.rounding;
 
 // The sum, and where it is finite, its error bound.
 bounded = function (a: f64, b: f64, finite_a: Finite(.Double, bits_of(a)), finite_b: Finite(.Double, bits_of(b))) -> f64 {
-    (result = r, same = same) = float_sum(a, b);
+    (sum = r, same = same) = a + b;
     match is_nan(x = r) {
         .Yes { r }
         .No(refutation = nan) {
@@ -40,7 +40,7 @@ cancelled = function (
     low: RationalLessOrEqual(rational_product(value(.Double, bits_of(b)), rational_fraction(1, 2)), value(.Double, bits_of(a))),
     high: RationalLessOrEqual(value(.Double, bits_of(a)), rational_product(value(.Double, bits_of(b)), rational_of_integer(2))),
 ) -> (r: f64, exact: value(.Double, bits_of(r)) == rational_difference(value(.Double, bits_of(a)), value(.Double, bits_of(b)))) {
-    (result = r, same = same) = float_difference(a, b);
+    (difference = r, same = same) = a - b;
     (r, exact = sterbenz_difference_is_exact(a, b, r, same, finite_a, finite_b, low, high).value)
 };
 

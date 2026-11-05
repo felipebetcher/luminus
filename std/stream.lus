@@ -224,7 +224,7 @@ read_memory = function (
     start = at.start;
     end = at.end;
     data = stream.data;
-    (result = count) = machine_integer_minimum(a = end - start, b = size);
+    (minimum = count) = minimum(a = end - start, b = size);
     read: (
         got: List(u8),
         long: length(got) == count,
@@ -274,7 +274,7 @@ write_memory = function (
     at = stream.span;
     end = at.end;
     data = stream.data;
-    (result = taken) = machine_integer_minimum(a = stream.size - end, b = count);
+    (minimum = taken) = minimum(a = stream.size - end, b = count);
     .No = taken == 0 else {
         .Yes {
             match count == 0 {
@@ -440,7 +440,7 @@ public copy = function (
         .Yes = moved < limit else {
             .No { (moved, result = .Ok(value = .Unit)) }
         };
-        (result = asked) = machine_integer_minimum(a = limit - moved, b = size);
+        (minimum = asked) = minimum(a = limit - moved, b = size);
         (piece) = slice(at = buffer, from = 0, count = asked);
         (result = got) = R.read(stream = reader, buffer = piece, size = asked, waits = reader_waits);
         match got {

@@ -26,8 +26,8 @@ twice = function (x: u32) -> (y: u32, same: y == x) {
 
 clamp = function (x: u8, low: u8, high: u8, ordered: natural(low) <= natural(high))
     -> (r: u8, above: natural(low) <= natural(r), below: natural(r) <= natural(high)) {
-    (result = raised) = machine_integer_maximum(a = x, b = low);
-    (result = r) = machine_integer_minimum(a = raised, b = high);
+    (maximum = raised) = maximum(a = x, b = low);
+    (minimum = r) = minimum(a = raised, b = high);
     (r)
 };
 

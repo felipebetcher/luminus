@@ -12,7 +12,7 @@
 // Nothing here needs the compiler: a step is a function of the type of
 // `Machine.step`, written by hand.
 
-(Pointer, Access, Shell, Heap, size, Part, part_sum, part_half) = std.memory;
+(Pointer, Access, Shell, Heap, size, Part, part_half) = std.memory;
 memory = std.memory;
 (Event, Host, Blocking, Exited, exit, fork_host, join_host, Aside, set_aside, take_back, put_back) = std.effects;
 (ThreadId, Mask, Invariant, Stake, Permanent, Kind) = std.invariant;
@@ -193,7 +193,7 @@ end_phase = function (value: u64, one: Decision(value == 1)) -> Phase {
 };
 
 public end_rule = function (value: u64) -> Phase {
-    end_phase(decide_machine_integer_equal(a = value, b = 1))
+    end_phase(value == 1)
 };
 
 // A value other than 1 is open: what a compare and exchange that writes it
@@ -206,7 +206,7 @@ phase_other_than_one_is_open = function (value: u64, one: Decision(value == 1), 
 };
 
 public end_other_than_one_is_open = function (value: u64, other: value != 1) -> end_rule(value) == .Open {
-    phase_other_than_one_is_open(decide_machine_integer_equal(a = value, b = 1), other)
+    phase_other_than_one_is_open(value == 1, other)
 };
 
 // 1 is final, and no other value is.
@@ -522,7 +522,7 @@ end_settle = tracked function (
             (saw = seen_v) = atomic.in_mono(less_or_equal = after, saw = saw);
             (held = (task = t, ticket = k)) = atomic.at_elimination(saw = seen_v, kept = gift);
             (held = s) = atomic.at_elimination(saw = saw, kept = lent);
-            match decide_machine_integer_equal(a = found, b = 1) {
+            match found == 1 {
                 .Yes(proof = is_one) {
                     .Reflexivity = is_one;
                     (cell = c_last, fact = last_of) = atomic.wrote_last(at = word, r = r, got = 1, cell = c, wrote = wrote);
@@ -691,7 +691,7 @@ meet_settle = tracked function (
         .Yes {
             (same = was, next = written, cell = c, above = carried, turn = left) = outcome;
             .Reflexivity = was;
-            no_turn(at = word, one = decide_machine_integer_equal(a = desired, b = 1), turn = left);
+            no_turn(at = word, one = desired == 1, turn = left);
             (kept = moved) = atomic.at_mono(less_or_equal = carried, kept = held);
             (kept = now_held) = atomic.at_step(
                 Q = Ending(Done, word, id, child, desired),
@@ -5808,36 +5808,6 @@ public chunk = function (A: Type, l: List(Option(A)), j: Natural) -> List(Option
     take(64, drop(j * 64, l))
 };
 
-// Which of two numbers is the smaller, or that they are the same.
-Order3 = ghost type (a: Natural, b: Natural) {
-    MachineIntegerLess(less: a < b),
-    Same(equal: a == b),
-    More(gt: b < a),
-};
-
-compare3 = function (a: Natural, b: Natural) -> Order3(a, b) {
-    match a {
-        .Zero {
-            match b {
-                .Zero { .Same(.Reflexivity) }
-                .Successor(_) { .MachineIntegerLess(_) }
-            }
-        }
-        .Successor(a1) {
-            match b {
-                .Zero { .More(_) }
-                .Successor(b1) {
-                    match self(a = a1, b = b1) {
-                        .MachineIntegerLess(less) { .MachineIntegerLess(_) }
-                        .Same(equal) { .Same(congruence(function (k) { Natural.Successor(k) }, equal)) }
-                        .More(gt) { .More(_) }
-                    }
-                }
-            }
-        }
-    }
-};
-
 // Seat `k + t` is seat `t` past the first `k`.
 dropping_seats_shifts_taken = function (A: Type, l: List(Option(A)), k: Natural, t: Natural) -> taken_at(l, k + t) == taken_at(drop(k, l), t) {
     match k {
@@ -6283,36 +6253,36 @@ total = function (A: Type, kept: Part, l: List(Option(Member(A)))) -> Part {
         .Prepend(m, r) {
             match m {
                 .None { self(kept, r) }
-                .Some(value = held) { part_sum(held.part, self(kept, r)) }
+                .Some(value = held) { held.part + self(kept, r) }
             }
         }
     }
 };
 
-part_sum_swaps_first_two = function (a: Part, b: Part, c: Part) -> part_sum(a, part_sum(b, c)) == part_sum(b, part_sum(a, c)) {
+part_sum_swaps_first_two = function (a: Part, b: Part, c: Part) -> a + { b + c } == b + { a + c } {
     _
 };
 
-two_halves_sum_to_whole = function (k: Part) -> part_sum(part_half(k), part_half(k)) == k {
+two_halves_sum_to_whole = function (k: Part) -> part_half(k) + part_half(k) == k {
     _
 };
 
 part_added_to_start_adds_to_total = function (A: Type, p: Part, k: Part, l: List(Option(Member(A))))
-    -> total(part_sum(p, k), l) == part_sum(p, total(k, l)) {
+    -> total(p + k, l) == p + total(k, l) {
     match l {
         .Nil { .Reflexivity }
         .Prepend(m, r) {
             rest = self(p, k, r);
             match m {
                 .None { rest }
-                .Some(value = held) { transitivity(congruence(function (x) { part_sum(held.part, x) }, rest), part_sum_swaps_first_two(held.part, p, total(k, r))) }
+                .Some(value = held) { transitivity(congruence(function (x) { held.part + x }, rest), part_sum_swaps_first_two(held.part, p, total(k, r))) }
             }
         }
     }
 };
 
 filling_seat_adds_its_part_to_total = function (A: Type, k: Part, l: List(Option(Member(A))), s: Natural, held: Member(A), inside: s < length(l), empty: seat_at(l, s) == .None)
-    -> total(k, reseat(l, s, .Some(value = held))) == part_sum(held.part, total(k, l)) {
+    -> total(k, reseat(l, s, .Some(value = held))) == held.part + total(k, l) {
     match l {
         .Nil { absurd() }
         .Prepend(m, r) {
@@ -6326,7 +6296,7 @@ filling_seat_adds_its_part_to_total = function (A: Type, k: Part, l: List(Option
                     match m {
                         .None { rest }
                         .Some(value = other) {
-                            transitivity(congruence(function (x) { part_sum(other.part, x) }, rest), part_sum_swaps_first_two(other.part, held.part, total(k, r)))
+                            transitivity(congruence(function (x) { other.part + x }, rest), part_sum_swaps_first_two(other.part, held.part, total(k, r)))
                         }
                     }
                 }
@@ -6336,7 +6306,7 @@ filling_seat_adds_its_part_to_total = function (A: Type, k: Part, l: List(Option
 };
 
 freeing_seat_removes_its_part_from_total = function (A: Type, k: Part, l: List(Option(Member(A))), s: Natural, held: Member(A), there: seat_at(l, s) == .Some(value = held))
-    -> total(k, l) == part_sum(held.part, total(k, reseat(l, s, .None))) {
+    -> total(k, l) == held.part + total(k, reseat(l, s, .None)) {
     match l {
         .Nil { absurd() }
         .Prepend(m, r) {
@@ -6351,7 +6321,7 @@ freeing_seat_removes_its_part_from_total = function (A: Type, k: Part, l: List(O
                         .None { rest }
                         .Some(value = other) {
                             transitivity(
-                                congruence(function (x) { part_sum(other.part, x) }, rest),
+                                congruence(function (x) { other.part + x }, rest),
                                 part_sum_swaps_first_two(other.part, held.part, total(k, reseat(r, t, .None))),
                             )
                         }
@@ -6611,7 +6581,7 @@ put_seen = tracked function (
 };
 
 // The Seen of every word in two parts, and back.
-split_seens = tracked function (k: Natural, base: ghost Pointer(Array(u64, k)), eids: List(Name), p: Part, q: Part, seens: EndSeen(part_sum(p, q), base, eids, w = k))
+split_seens = tracked function (k: Natural, base: ghost Pointer(Array(u64, k)), eids: List(Name), p: Part, q: Part, seens: EndSeen(p + q, base, eids, w = k))
     -> (left: EndSeen(p, base, eids, w = k), right: EndSeen(q, base, eids, w = k)) {
     match seens {
         .LastSeen(id = id, seen = here) {
@@ -6627,7 +6597,7 @@ split_seens = tracked function (k: Natural, base: ghost Pointer(Array(u64, k)), 
 };
 
 join_seens = tracked function (k: Natural, base: ghost Pointer(Array(u64, k)), eids: List(Name), p: Part, q: Part, left: EndSeen(p, base, eids, w = k), right: EndSeen(q, base, eids, w = k))
-    -> (seens: EndSeen(part_sum(p, q), base, eids, w = k)) {
+    -> (seens: EndSeen(p + q, base, eids, w = k)) {
     match left {
         .LastSeen(id = id, seen = mine) {
             .LastSeen(seen = theirs) = right else {
@@ -9202,7 +9172,7 @@ public placed = function (
     mutable at.front.head.held = members_next;
     more_parts = filling_seat_adds_its_part_to_total(half, l, s, joined, inside, none);
     shifted = part_added_to_start_adds_to_total(half, half, l);
-    whole_back: total(part_sum(half, half), l) == total(kept, l) = congruence(function (p) { total(p, l) }, two_halves_sum_to_whole(k = kept));
+    whole_back: total(half + half, l) == total(kept, l) = congruence(function (p) { total(p, l) }, two_halves_sum_to_whole(k = kept));
     (
         group = .Group(
             slots = reseat(l, s, .Some(value = joined)),
@@ -9301,7 +9271,7 @@ public Joining = tracked type (
         words: WordsFact(at.front.pointer, ids),
         old: Part,
         held: ghost Member(F.Arguments),
-        right: Right(at.front.pointer, ids, part_sum(held.part, old)),
+        right: Right(at.front.pointer, ids, held.part + old),
         named: arguments_of(slots) == members,
         long: length(slots) == n,
         sum: total(old, slots) == 1,
@@ -9887,7 +9857,7 @@ public release = function (
             ),
             ids = ids,
             words = shared,
-            kept = part_sum(m.part, old),
+            kept = m.part + old,
             right = joined,
             named = transitivity(arguments_of_reseat_is_reseat_of_arguments(l, s, .None), congruence(function (k) { reseat(k, s, .None) }, named)),
             long = transitivity(reseat_keeps_length(l, s, .None), long),

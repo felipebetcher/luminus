@@ -6,8 +6,8 @@
 // through its lanes: `lane(v, i)` is the Natural of the bits of lane `i`, as
 // `pattern(x)` is of an integer, and exists only in erased positions. Every
 // operation states its result lane by lane, as a function of those of its
-// operands: a statement of the form `function (i: Natural, below: NaturalLess(i,
-// count(lanes))) -> ...` holds of each lane below the count. The statement of
+// operands: a statement of the form `function (i: Natural, below: i <
+// count(lanes)) -> ...` holds of each lane below the count. The statement of
 // each lane is that of the scalar operation of machine.lus, over the same
 // functions of Natural and Integer, so a vector is checked once for every count of
 // lanes.

@@ -183,7 +183,7 @@ public part_fraction = function (top: Natural, bottom: Natural) -> Part {
 
 // The sum of two parts, the half of a part, and the product of two: the part
 // `inner` of a token held inside a content whose access has part `outer`.
-public part_sum = function (p: Part, q: Part) -> Part {
+part_sum = function (p: Part, q: Part) -> Part {
     part_fraction(
         part_top(p) * part_bottom(q) + part_top(q) * part_bottom(p),
         part_bottom(p) * part_bottom(q),
@@ -194,7 +194,7 @@ public part_half = function (p: Part) -> Part {
     part_fraction(part_top(p), 2 * part_bottom(p))
 };
 
-public part_product = function (outer: Part, inner: Part) -> Part {
+part_product = function (outer: Part, inner: Part) -> Part {
     part_fraction(
         part_top(outer) * part_top(inner),
         part_bottom(outer) * part_bottom(inner),
@@ -349,7 +349,7 @@ above_of_keeps_ratio = function (fuel: Natural, t: Natural, b: Natural, positive
                             spread = natural_product_distributes_over_left_sum(.Successor(w) * T, B, b);
                             one = natural_product_is_associative(.Successor(w), T, b);
                             two = natural_product_is_commutative(T, b);
-                            three = congruence(function (n) { natural_product(.Successor(w), n) }, two);
+                            three = congruence(function (n: Natural) { .Successor(w) * n }, two);
                             four = natural_product_is_associative(.Successor(w), b, T);
                             five = natural_product_distributes_over_left_sum(.Successor(w) * b, .Successor(r), T);
                             six = natural_product_is_commutative(B, b);
@@ -895,11 +895,11 @@ public external address_offset: function (
 // `a == b` on two addresses: one comparison of their numbers. Two addresses of
 // two allocations are never equal, whatever their numbers, so it decides
 // nothing of the addresses themselves (lang.md 2.12).
-public external decide_address_equal: function (T: Type, a: Pointer(T), b: Pointer(T))
+external decide_address_equal: function (T: Type, a: Pointer(T), b: Pointer(T))
     -> Decision(address(at = a) == address(at = b));
 
 // `a != b` on two addresses, the same comparison the other way.
-public external decide_address_not_equal: function (T: Type, a: Pointer(T), b: Pointer(T))
+external decide_address_not_equal: function (T: Type, a: Pointer(T), b: Pointer(T))
     -> Decision(address(at = a) != address(at = b));
 
 // The address of the same allocation at another number: a byte offset by the
@@ -1073,7 +1073,7 @@ public external split_allocation: tracked function (
     by: Region,
     p: Part,
     q: Part,
-    allocation: Allocation(at, by, part_sum(p, q)),
+    allocation: Allocation(at, by, p + q),
 ) -> (left: Allocation(at, by, p), right: Allocation(at, by, q));
 
 public external join_allocation: tracked function (
@@ -1084,7 +1084,7 @@ public external join_allocation: tracked function (
     q: Part,
     left: Allocation(at, by, p),
     right: Allocation(at, by, q),
-) -> (allocation: Allocation(at, by, part_sum(p, q)));
+) -> (allocation: Allocation(at, by, p + q));
 
 // ---- The C allocator -------------------------------------------------------
 // Each takes the Heap and gives it back as `state`, and a call names only what
@@ -1278,7 +1278,7 @@ public Allocator = free type {
             at: Pointer(T),
             p: Part,
             q: Part,
-            allocation: Owned(instance, at, part_sum(p, q)),
+            allocation: Owned(instance, at, p + q),
         ) -> (left: Owned(instance, at, p), right: Owned(instance, at, q)),
         join: tracked function (
             instance: Instance,
@@ -1288,7 +1288,7 @@ public Allocator = free type {
             q: Part,
             left: Owned(instance, at, p),
             right: Owned(instance, at, q),
-        ) -> (allocation: Owned(instance, at, part_sum(p, q))),
+        ) -> (allocation: Owned(instance, at, p + q)),
         leak: tracked function (instance: Instance, T: Type, at: Pointer(T), part: Part, allocation: Owned(instance, at, part)),
         plain: function (instance: Instance, T: Type, at: Pointer(T), part: Part, plain: NoMask(T))
             -> NoMask(Owned(instance, at, part)),
@@ -1316,7 +1316,7 @@ heap_split = tracked function (
     at: Pointer(T),
     p: Part,
     q: Part,
-    allocation: Allocation(at, heap, part_sum(p, q)),
+    allocation: Allocation(at, heap, p + q),
 ) -> (left: Allocation(at, heap, p), right: Allocation(at, heap, q)) {
     split_allocation(at, by = heap, p = p, q = q)
 };
@@ -1329,7 +1329,7 @@ heap_join = tracked function (
     q: Part,
     left: Allocation(at, heap, p),
     right: Allocation(at, heap, q),
-) -> (allocation: Allocation(at, heap, part_sum(p, q))) {
+) -> (allocation: Allocation(at, heap, p + q)) {
     join_allocation(at, by = heap, p = p, q = q)
 };
 
@@ -1440,7 +1440,7 @@ public external split_part: tracked function (
     p: Part,
     q: Part,
     splits: Splits(T),
-    access: Access(at, content, part_sum(p, q)),
+    access: Access(at, content, p + q),
 ) -> (left: Access(at, content, p), right: Access(at, content, q));
 
 public external join_part: tracked function (
@@ -1451,7 +1451,7 @@ public external join_part: tracked function (
     q: Part,
     left: Access(at, content, p),
     right: Access(at, content, q),
-) -> (access: Access(at, content, part_sum(p, q)));
+) -> (access: Access(at, content, p + q));
 
 // By range: an access to an array is cut at `k` into the accesses to its first
 // `k` cells and to the rest, whose contents are the `take` and the `drop` of
@@ -1570,7 +1570,7 @@ public external apart: tracked function (
     y: Content(T),
     p: Part,
     q: Part,
-    above: 1 < part_sum(p, q),
+    above: 1 < p + q,
     sized: 0 < size(T),
     left: Access(a, x, p),
     right: Access(b, y, q),
@@ -1636,7 +1636,7 @@ arrays_with_parts_above_whole_start_apart = tracked function (
     y: ghost Array(T, k),
     p: Part,
     q: Part,
-    above: 1 < part_sum(p, q),
+    above: 1 < p + q,
     sized: 0 < size(T),
     first: 0 < m,
     second: 0 < k,
@@ -1671,7 +1671,7 @@ meet_apart = tracked function (
     y: ghost Array(T, k),
     p: Part,
     q: Part,
-    above: 1 < part_sum(p, q),
+    above: 1 < p + q,
     sized: 0 < size(T),
     second: 0 < k,
     starts: i <= j,
@@ -1718,20 +1718,20 @@ public held_ranges_do_not_overlap = tracked function (
     y: ghost Array(T, k),
     p: Part,
     q: Part,
-    above: 1 < part_sum(p, q),
+    above: 1 < p + q,
     sized: 0 < size(T),
     first: 0 < m,
     second: 0 < k,
     left: Access(at_offset(at, i, count = m), x, p),
     right: Access(at_offset(at, j, count = k), y, q),
 ) -> (left, right, fact: function (meet: j < i + m) -> j + k <= i) {
-    match less_or_equal_natural(a = j + k, b = i) {
+    match j + k <= i {
         .Yes(proof = before) { (fact = function (meet) { before }) }
         .No(refutation = after) {
-            match less_or_equal_natural(a = i + m, b = j) {
+            match i + m <= j {
                 .Yes(proof = past) { (fact = function (meet) { absurd() }) }
                 .No(refutation = met) {
-                    match less_or_equal_natural(a = i, b = j) {
+                    match i <= j {
                         .Yes(proof = starts) {
                             (left = back, right = other, never = contra) = meet_apart(
                                 at,
@@ -1839,7 +1839,9 @@ public external placed: tracked function (
 );
 
 // ---- Instances --------------------------------------------------------------
-// The arithmetic of parts, which the table gives (lang.md 4.7).
+// The order and the arithmetic of parts, which the table gives (lang.md 4.7).
+// The laws of the order are holes: a hole reads a claim on parts as one on
+// rationals (lang.md 3.1).
 
 addition_of_part: Addition(Part) = .Addition(sum = function (p, q) { part_sum(p, q) });
 multiplication_of_part: Multiplication(Part) = .Multiplication(product = function (p, q) { part_product(p, q) });

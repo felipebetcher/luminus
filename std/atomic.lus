@@ -30,7 +30,7 @@
 // is not turned here.
 
 (Name) = std.logical;
-(Pointer, Part, part_sum, Access) = std.memory;
+(Pointer, Part, Access) = std.memory;
 (ThreadId, Bound, Mask) = std.invariant;
 
 // ---- Orders ----------------------------------------------------------------
@@ -103,7 +103,7 @@ time_in = function (stamps: List(Stamp), at: Natural) -> Natural {
         .Nil { 0 }
         .Prepend(first, rest) {
             later = self(rest, at);
-            match decide_natural_equal(a = first.at, b = at) {
+            match first.at == at {
                 .Yes { later + truncated_difference(first.time, later) }
                 .No { later }
             }
@@ -169,25 +169,25 @@ public natural_less_or_equal_is_transitive = tracked function (
 // The step of `time_in` at one stamp keeps the order of the time after it,
 // and is above it.
 time_step_mono = function (first: Stamp, at: Natural, x: Natural, y: Natural, less_or_equal: x <= y)
-    -> match decide_natural_equal(a = first.at, b = at) {
+    -> match first.at == at {
             .Yes { x + truncated_difference(first.time, x) }
             .No { x }
-        } <= match decide_natural_equal(a = first.at, b = at) {
+        } <= match first.at == at {
             .Yes { y + truncated_difference(first.time, y) }
             .No { y }
         } {
-    match decide_natural_equal(a = first.at, b = at) {
+    match first.at == at {
         .Yes { _ }
         .No { _ }
     }
 };
 
 stamp_step_keeps_lower_bound = function (first: Stamp, at: Natural, z: Natural, x: Natural, less_or_equal: z <= x)
-    -> z <= match decide_natural_equal(a = first.at, b = at) {
+    -> z <= match first.at == at {
         .Yes { x + truncated_difference(first.time, x) }
         .No { x }
     } {
-    match decide_natural_equal(a = first.at, b = at) {
+    match first.at == at {
         .Yes { _ }
         .No { _ }
     }
@@ -579,7 +579,7 @@ public external split_seen: tracked function (
     id: Name,
     p: Part,
     q: Part,
-    seen: Seen(at, id, part_sum(p, q)),
+    seen: Seen(at, id, p + q),
 ) -> (left: Seen(at, id, p), right: Seen(at, id, q));
 
 public external join_seen: tracked function (
@@ -589,7 +589,7 @@ public external join_seen: tracked function (
     q: Part,
     left: Seen(at, id, p),
     right: Seen(at, id, q),
-) -> (seen: Seen(at, id, part_sum(p, q)));
+) -> (seen: Seen(at, id, p + q));
 
 // The whole Seen has seen the last write.
 public external whole_seen: tracked function (

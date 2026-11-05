@@ -41,14 +41,14 @@ atomic = std.atomic;
 (Phase, Write, View, Cell, Seen, Turn, At, In, Exchanged, view, none) = std.atomic;
 
 // ---- The tickets -----------------------------------------------------------
-// The tickets are ghost state: a counter, whose pieces join by `natural_sum` (lang.md
-// 4.9). The number of tickets is a parameter of the Law, and the invariant of
+// The tickets are ghost state: a counter, whose pieces join by `sum`, the `+`
+// of Natural (lang.md 4.9). The number of tickets is a parameter of the Law, and the invariant of
 // the Law keeps every state at or below it. A ticket moves and is never made,
 // so there is no step.
 
 public issued = function (total: Natural) -> logical.Law(Natural) {
     .Law(
-        natural_sum,
+        sum,
         0,
         function (count) { count <= total },
         function (from, to) { Empty },
@@ -72,7 +72,7 @@ public Tickets = function (book: Name, total: Natural, count: Natural) -> tracke
 // of `unlock`: a compare and exchange that leaves 1 gives the Turn to its
 // thread.
 public rule = function (value: u64) -> Phase {
-    match decide_machine_integer_equal(a = value, b = 0) {
+    match value == 0 {
         .Yes { .Open }
         .No { .Held }
     }

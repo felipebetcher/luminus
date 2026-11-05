@@ -25,16 +25,19 @@
 // function of its arguments, and a call of one may stand in a type (lang.md
 // 1.3, rule 6). On literals the operations reduce (lang.md 2.15).
 //
-// The operators of lang.md 2.12 are these externs:
-//   +  machine_integer_sum     *  machine_integer_product     <   lt
-//   -  machine_integer_difference     /  machine_integer_quotient     ==  eq
-//                    %  machine_integer_remainder
-// The operations of bits have no operator: `and`, `or`, `xor`, `not`,
-// `shift_left` and `shift_right` are called by name.
+// The operators of lang.md 2.12 are these externs, private to this file:
+//   +  machine_integer_sum          <    decide_machine_integer_less
+//   -  machine_integer_difference   <=   decide_machine_integer_less_or_equal
+//   *  machine_integer_product      ==   decide_machine_integer_equal
+//   /  machine_integer_quotient     !=   decide_machine_integer_not_equal
+//   %  machine_integer_remainder
+// A program writes the operator, and `minimum(a, b)` and `maximum(a, b)` of the
+// prelude, which are `machine_integer_minimum` and `machine_integer_maximum` at
+// these types. The operations of bits have no operator: `and`, `or`, `xor`,
+// `not`, `shift_left` and `shift_right` are called by name.
 // An operator leaves what is owed as holes, which the checker decides (lang.md
-// 3.1), and so does a call by name: `machine_integer_sum(a, b)`. Where both operands are
-// literals nothing gives the keys, and the call writes them: `checked_sum(a =
-// 1, b = 2, sign = .Signed, width = .Bits32)`.
+// 3.1). Where both operands are literals nothing gives the keys, and a call
+// writes them: `checked_sum(a = 1, b = 2, sign = .Signed, width = .Bits32)`.
 
 // ---- The types -------------------------------------------------------------
 
@@ -125,7 +128,7 @@ public external integer_injective: function (
     same: integer(a) == integer(b),
 ) -> a == b;
 
-// One more than n is its successor: `natural_sum` counts down its first operand.
+// One more than n is its successor: the sum of Natural counts down its first operand.
 sum_with_one_is_successor = function (n: Natural) -> n + 1 == Natural.Successor(n) {
     match n {
         .Zero { .Reflexivity }
@@ -140,7 +143,7 @@ public unsigned_value_is_below_power_of_two = function (width: Width, x: Machine
     -> x < power_of_two(bits(width)) {
     below = cast(
         value = integer_range_high(x),
-        Family = function (v) { IntegerLess(v, .NonNegative(power_of_two(bits(width)))) },
+        Family = function (v: Integer) { v < .NonNegative(power_of_two(bits(width))) },
         equal = integer_natural(x),
     );
     cast(value = below, Family = function (k) { k <= power_of_two(bits(width)) }, equal = sum_with_one_is_successor(n = x))
@@ -168,7 +171,7 @@ public not_differing_unsigned_are_equal_naturals = function (
     b: MachineInteger(.Unsigned, width),
     same: Not(a != b),
 ) -> natural(a) == natural(b) {
-    match decide_natural_equal(a = a, b = b) {
+    match natural(a) == natural(b) {
         .Yes(proof = equal) { equal }
         .No(refutation = differ) {
             absurd(e = same(function (p) { differ(congruence(function (x) { natural(x) }, p)) }))
@@ -183,7 +186,7 @@ public not_differing_values_are_equal_integers = function (
     b: MachineInteger(sign, width),
     same: Not(a != b),
 ) -> integer(a) == integer(b) {
-    match decide_integer_equal(x = a, y = b) {
+    match integer(a) == integer(b) {
         .Yes(proof = equal) { equal }
         .No(refutation = differ) {
             absurd(e = same(function (p) { differ(congruence(function (x) { integer(x) }, p)) }))
@@ -302,16 +305,16 @@ public Misses = function (
 };
 
 // The order of two integers of one type: `a < b`, and `a <= b`.
-public MachineIntegerLess = function (sign: Sign, width: Width, a: MachineInteger(sign, width), b: MachineInteger(sign, width))
-    -> ghost Type {
+MachineIntegerLess = function (sign: Sign, width: Width, a: MachineInteger(sign, width), b: MachineInteger(sign, width))
+    -> proposition Type {
     match sign {
         .Unsigned { natural(a) < natural(b) }
         .Signed { integer(a) < integer(b) }
     }
 };
 
-public MachineIntegerLessOrEqual = function (sign: Sign, width: Width, a: MachineInteger(sign, width), b: MachineInteger(sign, width))
-    -> ghost Type {
+MachineIntegerLessOrEqual = function (sign: Sign, width: Width, a: MachineInteger(sign, width), b: MachineInteger(sign, width))
+    -> proposition Type {
     match sign {
         .Unsigned { natural(a) <= natural(b) }
         .Signed { integer(a) <= integer(b) }
@@ -406,7 +409,7 @@ public ShiftedRight = function (
 // ---- The operators ---------------------------------------------------------
 
 // a + b, given that it fits.
-public external machine_integer_sum: function (
+external machine_integer_sum: function (
     sign: constant Sign,
     width: constant Width,
     a: MachineInteger(sign, width),
@@ -416,7 +419,7 @@ public external machine_integer_sum: function (
 ) -> (sum: MachineInteger(sign, width), same: Is(.Sum, sum, a, b));
 
 // a - b, given that it fits: on an unsigned type, that b is not above a.
-public external machine_integer_difference: function (
+external machine_integer_difference: function (
     sign: constant Sign,
     width: constant Width,
     a: MachineInteger(sign, width),
@@ -428,7 +431,7 @@ public external machine_integer_difference: function (
 // a * b, given that it fits. A product of two values that are not closed is an
 // atom to a hole: it takes a proof in scope that bounds it, or the program
 // calls mul_checked.
-public external machine_integer_product: function (
+external machine_integer_product: function (
     sign: constant Sign,
     width: constant Width,
     a: MachineInteger(sign, width),
@@ -439,7 +442,7 @@ public external machine_integer_product: function (
 
 // a / b and a % b. On a signed type the quotient is rounded towards zero and
 // the remainder has the sign of `a`.
-public external machine_integer_quotient: function (
+external machine_integer_quotient: function (
     sign: constant Sign,
     width: constant Width,
     a: MachineInteger(sign, width),
@@ -448,7 +451,7 @@ public external machine_integer_quotient: function (
     divides: Divides(a, b),
 ) -> (quotient: MachineInteger(sign, width), same: Is(.Quotient, quotient, a, b));
 
-public external machine_integer_remainder: function (
+external machine_integer_remainder: function (
     sign: constant Sign,
     width: constant Width,
     a: MachineInteger(sign, width),
@@ -517,28 +520,28 @@ public external shift_right: function (
 // One comparison. The proof or the refutation is free: Dec is a tag. `a > b`
 // is `less` of `b` and `a`, and `a >= b` is `less_or_equal` of them: the operands are
 // bound in the order they are written before the comparison (lang.md 2.12).
-public external decide_machine_integer_less: function (
+external decide_machine_integer_less: function (
     sign: constant Sign,
     width: constant Width,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
 ) -> Decision(a < b);
 
-public external decide_machine_integer_less_or_equal: function (
+external decide_machine_integer_less_or_equal: function (
     sign: constant Sign,
     width: constant Width,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
 ) -> Decision(a <= b);
 
-public external decide_machine_integer_equal: function (
+external decide_machine_integer_equal: function (
     sign: constant Sign,
     width: constant Width,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
 ) -> Decision(a == b);
 
-public external decide_machine_integer_not_equal: function (
+external decide_machine_integer_not_equal: function (
     sign: constant Sign,
     width: constant Width,
     a: MachineInteger(sign, width),
@@ -725,19 +728,19 @@ public external reverse_bits: function (sign: constant Sign, width: constant Wid
     same: pattern(result) == reverse_digits(1, bits(width), pattern(a)),
 );
 
-public external machine_integer_minimum: function (
+external machine_integer_minimum: function (
     sign: constant Sign,
     width: constant Width,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
-) -> (result: MachineInteger(sign, width), same: Minimum(result, a, b));
+) -> (minimum: MachineInteger(sign, width), same: Minimum(minimum, a, b));
 
-public external machine_integer_maximum: function (
+external machine_integer_maximum: function (
     sign: constant Sign,
     width: constant Width,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
-) -> (result: MachineInteger(sign, width), same: Maximum(result, a, b));
+) -> (maximum: MachineInteger(sign, width), same: Maximum(maximum, a, b));
 
 // The bits of `a` turned by the count `b`, modulo the width: those pushed past
 // one end come back at the other. The bits of `b` are its count, so on a
@@ -845,11 +848,20 @@ public external wrapping_convert: function (
 ) -> (to: MachineInteger(sign, width), same: pattern(to) == modulo(x, power_of_two(bits(width))));
 
 // ---- Instances ------------------------------------------------------------
-// The order, the equality and the arithmetic of each integer type, which the
-// table gives (lang.md 4.7). Each comparison is one instruction, and what an
-// operation owes is what its operator owes (lang.md 2.12).
+// The order, the equality and the arithmetic of the integer types, which the
+// table gives (lang.md 4.7). Each is a function of the sign and the width, so
+// the table gives it at `MachineInteger(sign, width)` with the keys open as
+// well as at `u64`. Each comparison is one instruction, and what an operation
+// owes is what its operator owes (lang.md 2.12).
 
-decide_order_of_u8 = function (a: u8, b: u8) -> Comparison(a < b, a == b, b < a) {
+// At most two comparisons. The `.Greater` of two values neither below nor
+// equal is a hole.
+decide_order_of_machine_integer = function (
+    sign: constant Sign,
+    width: constant Width,
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
+) -> Comparison(a < b, a == b, b < a) {
     match a < b {
         .Yes(proof = less) { .Less(proof = less) }
         .No(refutation = not_less) {
@@ -860,423 +872,89 @@ decide_order_of_u8 = function (a: u8, b: u8) -> Comparison(a < b, a == b, b < a)
         }
     }
 };
-decidable_order_of_u8: DecidableOrder(u8) = .DecidableOrder(
-    decide = decide_order_of_u8,
-    order = .Order(
-        function (a, b) { a < b },
-        function (a, b) { a <= b },
-        _,
-        _,
-        function (a = a, b = b) { decide_order_of_u8(a, b) },
-        _,
-        _,
-    ),
-);
-order_of_u8: Order(u8) = decidable_order_of_u8.order;
-decidable_equality_of_u8: DecidableEquality(u8) = .DecidableEquality(decide = function (a, b) { a == b });
-addition_of_u8: Addition(u8) = .Addition(
-    sum = function (a, b, owes = (fits, under)) { a + b },
-    Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
-);
-subtraction_of_u8: Subtraction(u8) = .Subtraction(
-    difference = function (a, b, owes = (fits, under)) { a - b },
-    Owes = function (a, b) { (fits: Fits(.Difference, a, b), under: Under(.Difference, a, b)) },
-);
-multiplication_of_u8: Multiplication(u8) = .Multiplication(
-    product = function (a, b, owes = (fits, under)) { a * b },
-    Owes = function (a, b) { (fits: Fits(.Product, a, b), under: Under(.Product, a, b)) },
-);
-u8_exact_quotient = function (a: u8, b: u8, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> u8 {
-    (nonzero, divides) = owes;
-    machine_integer_quotient(a, b, not_zero = nonzero, divides = divides).quotient
-};
-division_of_u8: Division(u8) = .Division(
-    quotient = u8_exact_quotient,
-    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
-);
-u8_exact_remainder = function (a: u8, b: u8, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> u8 {
-    (nonzero, divides) = owes;
-    machine_integer_remainder(a, b, not_zero = nonzero, divides = divides).remainder
-};
-remainder_of_u8: Remainder(u8) = .Remainder(
-    remainder = u8_exact_remainder,
-    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
-);
 
-decide_order_of_u16 = function (a: u16, b: u16) -> Comparison(a < b, a == b, b < a) {
-    match a < b {
-        .Yes(proof = less) { .Less(proof = less) }
-        .No(refutation = not_less) {
-            match a == b {
-                .Yes(proof = same) { .Equal(proof = same) }
-                .No(refutation = differ) { .Greater }
-            }
-        }
-    }
-};
-decidable_order_of_u16: DecidableOrder(u16) = .DecidableOrder(
-    decide = decide_order_of_u16,
-    order = .Order(
+public order_of_machine_integer = function (sign: constant Sign, width: constant Width) -> Order(MachineInteger(sign, width)) {
+    .Order(
         function (a, b) { a < b },
         function (a, b) { a <= b },
         _,
         _,
-        function (a = a, b = b) { decide_order_of_u16(a, b) },
+        function (a = a, b = b) { decide_order_of_machine_integer(a, b) },
         _,
         _,
-    ),
-);
-order_of_u16: Order(u16) = decidable_order_of_u16.order;
-decidable_equality_of_u16: DecidableEquality(u16) = .DecidableEquality(decide = function (a, b) { a == b });
-addition_of_u16: Addition(u16) = .Addition(
-    sum = function (a, b, owes = (fits, under)) { a + b },
-    Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
-);
-subtraction_of_u16: Subtraction(u16) = .Subtraction(
-    difference = function (a, b, owes = (fits, under)) { a - b },
-    Owes = function (a, b) { (fits: Fits(.Difference, a, b), under: Under(.Difference, a, b)) },
-);
-multiplication_of_u16: Multiplication(u16) = .Multiplication(
-    product = function (a, b, owes = (fits, under)) { a * b },
-    Owes = function (a, b) { (fits: Fits(.Product, a, b), under: Under(.Product, a, b)) },
-);
-u16_exact_quotient = function (a: u16, b: u16, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> u16 {
-    (nonzero, divides) = owes;
-    machine_integer_quotient(a, b, not_zero = nonzero, divides = divides).quotient
+    )
 };
-division_of_u16: Division(u16) = .Division(
-    quotient = u16_exact_quotient,
-    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
-);
-u16_exact_remainder = function (a: u16, b: u16, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> u16 {
-    (nonzero, divides) = owes;
-    machine_integer_remainder(a, b, not_zero = nonzero, divides = divides).remainder
-};
-remainder_of_u16: Remainder(u16) = .Remainder(
-    remainder = u16_exact_remainder,
-    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
-);
 
-decide_order_of_u32 = function (a: u32, b: u32) -> Comparison(a < b, a == b, b < a) {
-    match a < b {
-        .Yes(proof = less) { .Less(proof = less) }
-        .No(refutation = not_less) {
-            match a == b {
-                .Yes(proof = same) { .Equal(proof = same) }
-                .No(refutation = differ) { .Greater }
-            }
-        }
-    }
+public decidable_order_of_machine_integer = function (sign: constant Sign, width: constant Width)
+    -> DecidableOrder(MachineInteger(sign, width)) {
+    .DecidableOrder(
+        decide = function (a, b) { decide_order_of_machine_integer(a, b) },
+        order = order_of_machine_integer(sign = sign, width = width),
+    )
 };
-decidable_order_of_u32: DecidableOrder(u32) = .DecidableOrder(
-    decide = decide_order_of_u32,
-    order = .Order(
-        function (a, b) { a < b },
-        function (a, b) { a <= b },
-        _,
-        _,
-        function (a = a, b = b) { decide_order_of_u32(a, b) },
-        _,
-        _,
-    ),
-);
-order_of_u32: Order(u32) = decidable_order_of_u32.order;
-decidable_equality_of_u32: DecidableEquality(u32) = .DecidableEquality(decide = function (a, b) { a == b });
-addition_of_u32: Addition(u32) = .Addition(
-    sum = function (a, b, owes = (fits, under)) { a + b },
-    Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
-);
-subtraction_of_u32: Subtraction(u32) = .Subtraction(
-    difference = function (a, b, owes = (fits, under)) { a - b },
-    Owes = function (a, b) { (fits: Fits(.Difference, a, b), under: Under(.Difference, a, b)) },
-);
-multiplication_of_u32: Multiplication(u32) = .Multiplication(
-    product = function (a, b, owes = (fits, under)) { a * b },
-    Owes = function (a, b) { (fits: Fits(.Product, a, b), under: Under(.Product, a, b)) },
-);
-u32_exact_quotient = function (a: u32, b: u32, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> u32 {
-    (nonzero, divides) = owes;
-    machine_integer_quotient(a, b, not_zero = nonzero, divides = divides).quotient
-};
-division_of_u32: Division(u32) = .Division(
-    quotient = u32_exact_quotient,
-    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
-);
-u32_exact_remainder = function (a: u32, b: u32, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> u32 {
-    (nonzero, divides) = owes;
-    machine_integer_remainder(a, b, not_zero = nonzero, divides = divides).remainder
-};
-remainder_of_u32: Remainder(u32) = .Remainder(
-    remainder = u32_exact_remainder,
-    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
-);
 
-decide_order_of_u64 = function (a: u64, b: u64) -> Comparison(a < b, a == b, b < a) {
-    match a < b {
-        .Yes(proof = less) { .Less(proof = less) }
-        .No(refutation = not_less) {
-            match a == b {
-                .Yes(proof = same) { .Equal(proof = same) }
-                .No(refutation = differ) { .Greater }
-            }
-        }
-    }
+public decidable_equality_of_machine_integer = function (sign: constant Sign, width: constant Width)
+    -> DecidableEquality(MachineInteger(sign, width)) {
+    .DecidableEquality(decide = function (a, b) { a == b })
 };
-decidable_order_of_u64: DecidableOrder(u64) = .DecidableOrder(
-    decide = decide_order_of_u64,
-    order = .Order(
-        function (a, b) { a < b },
-        function (a, b) { a <= b },
-        _,
-        _,
-        function (a = a, b = b) { decide_order_of_u64(a, b) },
-        _,
-        _,
-    ),
-);
-order_of_u64: Order(u64) = decidable_order_of_u64.order;
-decidable_equality_of_u64: DecidableEquality(u64) = .DecidableEquality(decide = function (a, b) { a == b });
-addition_of_u64: Addition(u64) = .Addition(
-    sum = function (a, b, owes = (fits, under)) { a + b },
-    Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
-);
-subtraction_of_u64: Subtraction(u64) = .Subtraction(
-    difference = function (a, b, owes = (fits, under)) { a - b },
-    Owes = function (a, b) { (fits: Fits(.Difference, a, b), under: Under(.Difference, a, b)) },
-);
-multiplication_of_u64: Multiplication(u64) = .Multiplication(
-    product = function (a, b, owes = (fits, under)) { a * b },
-    Owes = function (a, b) { (fits: Fits(.Product, a, b), under: Under(.Product, a, b)) },
-);
-u64_exact_quotient = function (a: u64, b: u64, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> u64 {
-    (nonzero, divides) = owes;
-    machine_integer_quotient(a, b, not_zero = nonzero, divides = divides).quotient
-};
-division_of_u64: Division(u64) = .Division(
-    quotient = u64_exact_quotient,
-    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
-);
-u64_exact_remainder = function (a: u64, b: u64, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> u64 {
-    (nonzero, divides) = owes;
-    machine_integer_remainder(a, b, not_zero = nonzero, divides = divides).remainder
-};
-remainder_of_u64: Remainder(u64) = .Remainder(
-    remainder = u64_exact_remainder,
-    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
-);
 
-decide_order_of_i8 = function (a: i8, b: i8) -> Comparison(a < b, a == b, b < a) {
-    match a < b {
-        .Yes(proof = less) { .Less(proof = less) }
-        .No(refutation = not_less) {
-            match a == b {
-                .Yes(proof = same) { .Equal(proof = same) }
-                .No(refutation = differ) { .Greater }
-            }
-        }
-    }
+public addition_of_machine_integer = function (sign: constant Sign, width: constant Width) -> Addition(MachineInteger(sign, width)) {
+    .Addition(
+        sum = function (a, b, owes = (fits, under)) { a + b },
+        Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
+    )
 };
-decidable_order_of_i8: DecidableOrder(i8) = .DecidableOrder(
-    decide = decide_order_of_i8,
-    order = .Order(
-        function (a, b) { a < b },
-        function (a, b) { a <= b },
-        _,
-        _,
-        function (a = a, b = b) { decide_order_of_i8(a, b) },
-        _,
-        _,
-    ),
-);
-order_of_i8: Order(i8) = decidable_order_of_i8.order;
-decidable_equality_of_i8: DecidableEquality(i8) = .DecidableEquality(decide = function (a, b) { a == b });
-addition_of_i8: Addition(i8) = .Addition(
-    sum = function (a, b, owes = (fits, under)) { a + b },
-    Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
-);
-subtraction_of_i8: Subtraction(i8) = .Subtraction(
-    difference = function (a, b, owes = (fits, under)) { a - b },
-    Owes = function (a, b) { (fits: Fits(.Difference, a, b), under: Under(.Difference, a, b)) },
-);
-multiplication_of_i8: Multiplication(i8) = .Multiplication(
-    product = function (a, b, owes = (fits, under)) { a * b },
-    Owes = function (a, b) { (fits: Fits(.Product, a, b), under: Under(.Product, a, b)) },
-);
-i8_exact_quotient = function (a: i8, b: i8, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> i8 {
-    (nonzero, divides) = owes;
-    machine_integer_quotient(a, b, not_zero = nonzero, divides = divides).quotient
-};
-division_of_i8: Division(i8) = .Division(
-    quotient = i8_exact_quotient,
-    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
-);
-i8_exact_remainder = function (a: i8, b: i8, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> i8 {
-    (nonzero, divides) = owes;
-    machine_integer_remainder(a, b, not_zero = nonzero, divides = divides).remainder
-};
-remainder_of_i8: Remainder(i8) = .Remainder(
-    remainder = i8_exact_remainder,
-    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
-);
 
-decide_order_of_i16 = function (a: i16, b: i16) -> Comparison(a < b, a == b, b < a) {
-    match a < b {
-        .Yes(proof = less) { .Less(proof = less) }
-        .No(refutation = not_less) {
-            match a == b {
-                .Yes(proof = same) { .Equal(proof = same) }
-                .No(refutation = differ) { .Greater }
-            }
-        }
-    }
+public subtraction_of_machine_integer = function (sign: constant Sign, width: constant Width) -> Subtraction(MachineInteger(sign, width)) {
+    .Subtraction(
+        difference = function (a, b, owes = (fits, under)) { a - b },
+        Owes = function (a, b) { (fits: Fits(.Difference, a, b), under: Under(.Difference, a, b)) },
+    )
 };
-decidable_order_of_i16: DecidableOrder(i16) = .DecidableOrder(
-    decide = decide_order_of_i16,
-    order = .Order(
-        function (a, b) { a < b },
-        function (a, b) { a <= b },
-        _,
-        _,
-        function (a = a, b = b) { decide_order_of_i16(a, b) },
-        _,
-        _,
-    ),
-);
-order_of_i16: Order(i16) = decidable_order_of_i16.order;
-decidable_equality_of_i16: DecidableEquality(i16) = .DecidableEquality(decide = function (a, b) { a == b });
-addition_of_i16: Addition(i16) = .Addition(
-    sum = function (a, b, owes = (fits, under)) { a + b },
-    Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
-);
-subtraction_of_i16: Subtraction(i16) = .Subtraction(
-    difference = function (a, b, owes = (fits, under)) { a - b },
-    Owes = function (a, b) { (fits: Fits(.Difference, a, b), under: Under(.Difference, a, b)) },
-);
-multiplication_of_i16: Multiplication(i16) = .Multiplication(
-    product = function (a, b, owes = (fits, under)) { a * b },
-    Owes = function (a, b) { (fits: Fits(.Product, a, b), under: Under(.Product, a, b)) },
-);
-i16_exact_quotient = function (a: i16, b: i16, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> i16 {
-    (nonzero, divides) = owes;
-    machine_integer_quotient(a, b, not_zero = nonzero, divides = divides).quotient
-};
-division_of_i16: Division(i16) = .Division(
-    quotient = i16_exact_quotient,
-    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
-);
-i16_exact_remainder = function (a: i16, b: i16, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> i16 {
-    (nonzero, divides) = owes;
-    machine_integer_remainder(a, b, not_zero = nonzero, divides = divides).remainder
-};
-remainder_of_i16: Remainder(i16) = .Remainder(
-    remainder = i16_exact_remainder,
-    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
-);
 
-decide_order_of_i32 = function (a: i32, b: i32) -> Comparison(a < b, a == b, b < a) {
-    match a < b {
-        .Yes(proof = less) { .Less(proof = less) }
-        .No(refutation = not_less) {
-            match a == b {
-                .Yes(proof = same) { .Equal(proof = same) }
-                .No(refutation = differ) { .Greater }
-            }
-        }
-    }
+public multiplication_of_machine_integer = function (sign: constant Sign, width: constant Width)
+    -> Multiplication(MachineInteger(sign, width)) {
+    .Multiplication(
+        product = function (a, b, owes = (fits, under)) { a * b },
+        Owes = function (a, b) { (fits: Fits(.Product, a, b), under: Under(.Product, a, b)) },
+    )
 };
-decidable_order_of_i32: DecidableOrder(i32) = .DecidableOrder(
-    decide = decide_order_of_i32,
-    order = .Order(
-        function (a, b) { a < b },
-        function (a, b) { a <= b },
-        _,
-        _,
-        function (a = a, b = b) { decide_order_of_i32(a, b) },
-        _,
-        _,
-    ),
-);
-order_of_i32: Order(i32) = decidable_order_of_i32.order;
-decidable_equality_of_i32: DecidableEquality(i32) = .DecidableEquality(decide = function (a, b) { a == b });
-addition_of_i32: Addition(i32) = .Addition(
-    sum = function (a, b, owes = (fits, under)) { a + b },
-    Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
-);
-subtraction_of_i32: Subtraction(i32) = .Subtraction(
-    difference = function (a, b, owes = (fits, under)) { a - b },
-    Owes = function (a, b) { (fits: Fits(.Difference, a, b), under: Under(.Difference, a, b)) },
-);
-multiplication_of_i32: Multiplication(i32) = .Multiplication(
-    product = function (a, b, owes = (fits, under)) { a * b },
-    Owes = function (a, b) { (fits: Fits(.Product, a, b), under: Under(.Product, a, b)) },
-);
-i32_exact_quotient = function (a: i32, b: i32, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> i32 {
-    (nonzero, divides) = owes;
-    machine_integer_quotient(a, b, not_zero = nonzero, divides = divides).quotient
-};
-division_of_i32: Division(i32) = .Division(
-    quotient = i32_exact_quotient,
-    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
-);
-i32_exact_remainder = function (a: i32, b: i32, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> i32 {
-    (nonzero, divides) = owes;
-    machine_integer_remainder(a, b, not_zero = nonzero, divides = divides).remainder
-};
-remainder_of_i32: Remainder(i32) = .Remainder(
-    remainder = i32_exact_remainder,
-    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
-);
 
-decide_order_of_i64 = function (a: i64, b: i64) -> Comparison(a < b, a == b, b < a) {
-    match a < b {
-        .Yes(proof = less) { .Less(proof = less) }
-        .No(refutation = not_less) {
-            match a == b {
-                .Yes(proof = same) { .Equal(proof = same) }
-                .No(refutation = differ) { .Greater }
-            }
-        }
-    }
-};
-decidable_order_of_i64: DecidableOrder(i64) = .DecidableOrder(
-    decide = decide_order_of_i64,
-    order = .Order(
-        function (a, b) { a < b },
-        function (a, b) { a <= b },
-        _,
-        _,
-        function (a = a, b = b) { decide_order_of_i64(a, b) },
-        _,
-        _,
-    ),
-);
-order_of_i64: Order(i64) = decidable_order_of_i64.order;
-decidable_equality_of_i64: DecidableEquality(i64) = .DecidableEquality(decide = function (a, b) { a == b });
-addition_of_i64: Addition(i64) = .Addition(
-    sum = function (a, b, owes = (fits, under)) { a + b },
-    Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
-);
-subtraction_of_i64: Subtraction(i64) = .Subtraction(
-    difference = function (a, b, owes = (fits, under)) { a - b },
-    Owes = function (a, b) { (fits: Fits(.Difference, a, b), under: Under(.Difference, a, b)) },
-);
-multiplication_of_i64: Multiplication(i64) = .Multiplication(
-    product = function (a, b, owes = (fits, under)) { a * b },
-    Owes = function (a, b) { (fits: Fits(.Product, a, b), under: Under(.Product, a, b)) },
-);
-i64_exact_quotient = function (a: i64, b: i64, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> i64 {
+// The quotient and the remainder with what each owes taken apart: the
+// divisor is not zero, and on a signed type the one quotient that does not
+// fit is not asked.
+exact_quotient = function (
+    sign: constant Sign,
+    width: constant Width,
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
+    owes: (nonzero: NotZero(b), divides: Divides(a, b)),
+) -> MachineInteger(sign, width) {
     (nonzero, divides) = owes;
     machine_integer_quotient(a, b, not_zero = nonzero, divides = divides).quotient
 };
-division_of_i64: Division(i64) = .Division(
-    quotient = i64_exact_quotient,
-    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
-);
-i64_exact_remainder = function (a: i64, b: i64, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> i64 {
+
+exact_remainder = function (
+    sign: constant Sign,
+    width: constant Width,
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
+    owes: (nonzero: NotZero(b), divides: Divides(a, b)),
+) -> MachineInteger(sign, width) {
     (nonzero, divides) = owes;
     machine_integer_remainder(a, b, not_zero = nonzero, divides = divides).remainder
 };
-remainder_of_i64: Remainder(i64) = .Remainder(
-    remainder = i64_exact_remainder,
-    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
-);
+
+public division_of_machine_integer = function (sign: constant Sign, width: constant Width) -> Division(MachineInteger(sign, width)) {
+    .Division(
+        quotient = function (a, b, owes = owes) { exact_quotient(a, b, owes = owes) },
+        Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
+    )
+};
+
+public remainder_of_machine_integer = function (sign: constant Sign, width: constant Width) -> Remainder(MachineInteger(sign, width)) {
+    .Remainder(
+        remainder = function (a, b, owes = owes) { exact_remainder(a, b, owes = owes) },
+        Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
+    )
+};

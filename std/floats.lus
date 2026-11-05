@@ -227,16 +227,16 @@ public Same = function (precision: Precision, a: Float(precision), b: Float(prec
 
 // a < b, a <= b and a == b, each false where either is a NaN, and a != b,
 // true there. a > b is less of b and a, and a >= b is less_equal of them.
-public external decide_before: function (precision: constant Precision, a: Float(precision), b: Float(precision))
+external decide_before: function (precision: constant Precision, a: Float(precision), b: Float(precision))
     -> Decision(a < b);
 
-public external decide_before_or_same: function (precision: constant Precision, a: Float(precision), b: Float(precision))
+external decide_before_or_same: function (precision: constant Precision, a: Float(precision), b: Float(precision))
     -> Decision(a <= b);
 
-public external decide_same: function (precision: constant Precision, a: Float(precision), b: Float(precision))
+external decide_same: function (precision: constant Precision, a: Float(precision), b: Float(precision))
     -> Decision(a == b);
 
-public external decide_not_same: function (precision: constant Precision, a: Float(precision), b: Float(precision))
+external decide_not_same: function (precision: constant Precision, a: Float(precision), b: Float(precision))
     -> Decision(a != b);
 
 // ---- Conversions -----------------------------------------------------------
@@ -862,22 +862,22 @@ public fused_outcome = function (precision: Precision, a: Natural, b: Natural, c
 // result, an infinity or a zero by the rules of IEEE-754, or any NaN. On
 // literals whose outcome is bits, each computes (lang.md 2.15).
 
-public external float_sum: function (precision: constant Precision, a: Float(precision), b: Float(precision))
-    -> (result: Float(precision), same: Gives(precision, sum_outcome(precision, bits_of(a), bits_of(b)), bits_of(result)));
+external float_sum: function (precision: constant Precision, a: Float(precision), b: Float(precision))
+    -> (sum: Float(precision), same: Gives(precision, sum_outcome(precision, bits_of(a), bits_of(b)), bits_of(sum)));
 
-public external float_difference: function (precision: constant Precision, a: Float(precision), b: Float(precision)) -> (
-    result: Float(precision),
-    same: Gives(precision, difference_outcome(precision, bits_of(a), bits_of(b)), bits_of(result)),
+external float_difference: function (precision: constant Precision, a: Float(precision), b: Float(precision)) -> (
+    difference: Float(precision),
+    same: Gives(precision, difference_outcome(precision, bits_of(a), bits_of(b)), bits_of(difference)),
 );
 
-public external float_product: function (precision: constant Precision, a: Float(precision), b: Float(precision)) -> (
-    result: Float(precision),
-    same: Gives(precision, product_outcome(precision, bits_of(a), bits_of(b)), bits_of(result)),
+external float_product: function (precision: constant Precision, a: Float(precision), b: Float(precision)) -> (
+    product: Float(precision),
+    same: Gives(precision, product_outcome(precision, bits_of(a), bits_of(b)), bits_of(product)),
 );
 
-public external float_quotient: function (precision: constant Precision, a: Float(precision), b: Float(precision)) -> (
-    result: Float(precision),
-    same: Gives(precision, quotient_outcome(precision, bits_of(a), bits_of(b)), bits_of(result)),
+external float_quotient: function (precision: constant Precision, a: Float(precision), b: Float(precision)) -> (
+    quotient: Float(precision),
+    same: Gives(precision, quotient_outcome(precision, bits_of(a), bits_of(b)), bits_of(quotient)),
 );
 
 public external square_root: function (precision: constant Precision, x: Float(precision))
@@ -901,16 +901,23 @@ public external to_precision: function (from: constant Precision, precision: con
     -> (result: Float(precision), same: Gives(precision, converted_outcome(from, precision, bits_of(x)), bits_of(result)));
 
 // ---- Instances ------------------------------------------------------------
-// The arithmetic of each float type, which the table gives (lang.md 4.7). A
-// float operation rounds and owes nothing. Floats have no order trait: the
-// `<=` of IEEE 754 is no order.
+// The arithmetic of the float types, which the table gives (lang.md 4.7). Each
+// is a function of the precision, so the table gives it at `Float(precision)`
+// with the precision open as well as at `f64`. A float operation rounds and
+// owes nothing. Floats have no order trait: the `<=` of IEEE 754 is no order.
 
-addition_of_f32: Addition(f32) = .Addition(sum = function (a, b) { a + b });
-subtraction_of_f32: Subtraction(f32) = .Subtraction(difference = function (a, b) { a - b });
-multiplication_of_f32: Multiplication(f32) = .Multiplication(product = function (a, b) { a * b });
-division_of_f32: Division(f32) = .Division(quotient = function (a, b) { a / b });
+public addition_of_float = function (precision: constant Precision) -> Addition(Float(precision)) {
+    .Addition(sum = function (a, b) { a + b })
+};
 
-addition_of_f64: Addition(f64) = .Addition(sum = function (a, b) { a + b });
-subtraction_of_f64: Subtraction(f64) = .Subtraction(difference = function (a, b) { a - b });
-multiplication_of_f64: Multiplication(f64) = .Multiplication(product = function (a, b) { a * b });
-division_of_f64: Division(f64) = .Division(quotient = function (a, b) { a / b });
+public subtraction_of_float = function (precision: constant Precision) -> Subtraction(Float(precision)) {
+    .Subtraction(difference = function (a, b) { a - b })
+};
+
+public multiplication_of_float = function (precision: constant Precision) -> Multiplication(Float(precision)) {
+    .Multiplication(product = function (a, b) { a * b })
+};
+
+public division_of_float = function (precision: constant Precision) -> Division(Float(precision)) {
+    .Division(quotient = function (a, b) { a / b })
+};

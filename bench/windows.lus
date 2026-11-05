@@ -5,7 +5,7 @@
 //
 // What the types say and C does not: an offset and the index within the
 // window add up to less than the count, so the 32-bit sum does not wrap, and
-// its extension to 64 bits is the sum of the extensions: `natural_sum nuw` (lang.md
+// its extension to 64 bits is the sum of the extensions: `add nuw` (lang.md
 // 2.12). In C a sum of two `uint32_t` may wrap, so LLVM vectorizes the window
 // behind a test that it does not. Adding in 64 bits, `(uint64_t)start + i`,
 // says the same in C.

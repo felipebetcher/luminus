@@ -1,7 +1,7 @@
 // same_cell.lus
 // Whether two addresses are the same one.
 //
-// `memory.decide_address_equal` compares the numbers of two addresses with one instruction,
+// `from == to` of two addresses compares their numbers with one instruction,
 // and reads no cell. It decides that their numbers are equal, and nothing of
 // the addresses themselves: two allocations may have equal numbers, as one
 // that ended and one made after it (lang.md 2.12). So it answers what a
@@ -16,7 +16,7 @@ memory = std.memory;
 (Pointer) = std.memory;
 
 report = function (done: List(Event), host: Host(done), from: Pointer(u64), to: Pointer(u64)) -> (host: Host(append(_, done))) {
-    match memory.decide_address_equal(a = from, b = to) {
+    match from == to {
         .Yes { puts(text = "one cell"); }
         .No { puts(text = "two cells"); }
     };

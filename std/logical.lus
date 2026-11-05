@@ -344,16 +344,8 @@ public variable_join_is_commutative = function (V: Type, a: Variable(V), b: Vari
 
 // ---- A counter -------------------------------------------------------------
 // A field of the state that is a number whose join adds: what two pieces have
-// counted between them. Its join is `natural_sum` of the prelude, whose laws decided
-// arithmetic proves (lang.md 3.1), and zero is the piece that holds nothing.
-
-public counter_sum_is_associative = function (a: Natural, b: Natural, c: Natural) -> a + b + c == a + { b + c } {
-    _
-};
-
-public counter_sum_is_commutative = function (a: Natural, b: Natural) -> a + b == b + a {
-    _
-};
+// counted between them. Its join is `sum`, the `+` of Natural, whose laws a
+// hole proves (lang.md 3.1), and zero is the piece that holds nothing.
 
 // ---- A value agreed on -----------------------------------------------------
 // A field that, once set, is known for ever: every holder of it holds the
@@ -788,7 +780,7 @@ low_bit = function (r: Natural, rest: Positive) -> Positive {
 // n + 1 in binary, one bit at each step: m + 2 is 2 * (half(m) + 1) + rem(m,
 // 2). So the key of n has as many steps as n has bits, and a lookup at a
 // closed key computes in the checker. The fuel is written, and only passed on.
-bits_of_natural = function (n: Natural, fuel: Accessible(NaturalLess, n) = every_natural_is_accessible()) -> Positive {
+bits_of_natural = function (n: Natural, fuel: Accessible(Less, n) = every_natural_is_accessible()) -> Positive {
     match n {
         .Zero { .One }
         .Successor(m) { low_bit(natural_total_remainder(m, 2), self(n = half(m), fuel = fuel.below(_))) }
@@ -879,8 +871,8 @@ equal_low_bits_give_equal_bit = function (
 equal_bits_give_equal_naturals = function (
     a: Natural,
     b: Natural,
-    fa: Accessible(NaturalLess, a),
-    fb: Accessible(NaturalLess, b),
+    fa: Accessible(Less, a),
+    fb: Accessible(Less, b),
     same: bits_of_natural(n = a, fuel = fa) == bits_of_natural(n = b, fuel = fb),
 ) -> a == b {
     match a {

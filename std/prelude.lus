@@ -17,7 +17,8 @@
 // the type of a later parameter or in the result, bare or under a constructor
 // or a type, is implicit: the checker finds it, and the call names it when it
 // cannot. An occurrence under a defined function does not count: `index` in
-// `NaturalLess(index, length(items))` stays positional. A call of a function that runs
+// `index < length(items)` stays positional, and so do `m` and `n` in `m <= n` of
+// two Natural, which is a function by recursion. A call of a function that runs
 // names its binders in the program, and its tokens and its erased binders are
 // found (lang.md 2.3).
 //
@@ -133,7 +134,7 @@ public cast_with = function (
 
 // ---- Option and decisions --------------------------------------------------
 // Option and Result have the class of what they hold: Option(u64) is copied,
-// Option(NaturalLess(a, b)) is erased, and an Option of a token is used once and is in
+// Option(a < b) is erased, and an Option of a token is used once and is in
 // the program, since only its tag says which of the two it is (lang.md 2.4).
 // Dec and Maybe are of class `free` whatever they hold: their tag runs and their
 // proofs are erased.
@@ -208,16 +209,19 @@ public external NoMask: function (S: Type) -> ghost Type;
 // declared unary and the checker keeps closed values in binary, so `3` and
 // .Successor(.Successor(.Successor(.Zero))) are the same value.
 //
-// add, sub and half are the functions a hole `_` interprets (lang.md 3.1), with
-// div and rem by a literal, and pow2 at a closed width is a closed number to
-// it. The lemmas about NaturalLessOrEqual below are proved by hand. New code writes `_`.
+// `+`, `truncated_difference` and `half` are the functions a hole `_` interprets (lang.md
+// 3.1), with the quotient and the remainder by a literal, and `power_of_two` at a
+// closed width is a closed number to it. A fact of linear arithmetic over
+// Natural is a hole: no lemma states one. The definitions of the operators
+// and of the orders are private to this module: a program writes `a + b` and
+// `a <= b` (lang.md 2.12).
 
 public Natural = type {
     public Zero,
     public Successor(predecessor: Self),
 };
 
-public natural_sum = function (a: Natural, b: Natural) -> Natural {
+natural_sum = function (a: Natural, b: Natural) -> Natural {
     match a {
         .Zero { b }
         .Successor(a1) { .Successor(self(a1, b)) }
@@ -264,7 +268,7 @@ public power_of_two = function (w: Natural) -> Natural {
 
 // The product. It is the spec of `*`, and a product of two numbers that are
 // not closed is an atom to a hole (lang.md 3.1).
-public natural_product = function (a: Natural, b: Natural) -> Natural {
+natural_product = function (a: Natural, b: Natural) -> Natural {
     match a {
         .Zero { .Zero }
         .Successor(a1) { b + self(a1, b) }
@@ -461,15 +465,15 @@ public NaturalLess = function (m: Natural, n: Natural) -> Type {
 // (lang.md 2.12). Each owes what the machine's owes and keeps the proof in its
 // term: `b <= a`, and a divisor that is not zero. Each computes as `truncated_difference`,
 // `natural_total_quotient` and `natural_total_remainder`, which are total and are called by name.
-public natural_difference = function (a: Natural, b: Natural, fits: b <= a) -> Natural {
+natural_difference = function (a: Natural, b: Natural, fits: b <= a) -> Natural {
     truncated_difference(a, b)
 };
 
-public natural_quotient = function (a: Natural, b: Natural, nonzero: b != 0) -> Natural {
+natural_quotient = function (a: Natural, b: Natural, nonzero: b != 0) -> Natural {
     natural_total_quotient(a, b)
 };
 
-public natural_remainder = function (a: Natural, b: Natural, nonzero: b != 0) -> Natural {
+natural_remainder = function (a: Natural, b: Natural, nonzero: b != 0) -> Natural {
     natural_total_remainder(a, b)
 };
 
@@ -669,7 +673,7 @@ equal_successor = ghost function (a: Natural, b: Natural, known: Decision(a == b
 // proof left out is decided from the equations of the branches (lang.md 3.1).
 // The steps of the contents split on an equality of two indices with it
 // (lang.md 3.1).
-public decide_natural_equal = ghost function (a: Natural, b: Natural) -> Decision(a == b) {
+decide_natural_equal = ghost function (a: Natural, b: Natural) -> Decision(a == b) {
     match a {
         .Zero {
             match b {
@@ -684,6 +688,24 @@ public decide_natural_equal = ghost function (a: Natural, b: Natural) -> Decisio
             }
         }
     }
+};
+
+// Whether one number is at most another, and below it. Recursion is on both:
+// a step of one successor is conversion, as it is of `NaturalLessOrEqual`.
+decide_natural_less_or_equal = ghost function (a: Natural, b: Natural) -> Decision(a <= b) {
+    match a {
+        .Zero { .Yes(proof = .Unit) }
+        .Successor(a1) {
+            match b {
+                .Zero { .No(refutation = function (at_most) { match at_most { } }) }
+                .Successor(b1) { self(a1, b1) }
+            }
+        }
+    }
+};
+
+decide_natural_less = ghost function (a: Natural, b: Natural) -> Decision(a < b) {
+    decide_natural_less_or_equal(.Successor(a), b)
 };
 
 // ---- Products and quotients -----------------------------------------------
@@ -931,12 +953,12 @@ public magnitude = function (x: Integer) -> Natural {
 // Whether two integers are equal: of one constructor, and of equal numbers in
 // it. Each refutation left to a hole is decided from the equations of its
 // branch (lang.md 3.1).
-public decide_integer_equal = ghost function (x: Integer, y: Integer) -> Decision(x == y) {
-    match x {
-        .NonNegative(a) {
-            match y {
-                .NonNegative(b) {
-                    match decide_natural_equal(a = a, b = b) {
+decide_integer_equal = ghost function (a: Integer, b: Integer) -> Decision(a == b) {
+    match a {
+        .NonNegative(m) {
+            match b {
+                .NonNegative(n) {
+                    match m == n {
                         .Yes(proof = same) { .Yes(proof = congruence(function (n) { Integer.NonNegative(n) }, same)) }
                         .No(refutation = differ) { .No(refutation = function (same) { differ(_) }) }
                     }
@@ -945,10 +967,10 @@ public decide_integer_equal = ghost function (x: Integer, y: Integer) -> Decisio
             }
         }
         .Negative(p) {
-            match y {
-                .NonNegative(b) { .No(refutation = function (same) { absurd() }) }
+            match b {
+                .NonNegative(n) { .No(refutation = function (same) { absurd() }) }
                 .Negative(q) {
-                    match decide_natural_equal(a = p, b = q) {
+                    match p == q {
                         .Yes(proof = same) { .Yes(proof = congruence(function (n) { Integer.Negative(n) }, same)) }
                         .No(refutation = differ) { .No(refutation = function (same) { differ(_) }) }
                     }
@@ -958,7 +980,7 @@ public decide_integer_equal = ghost function (x: Integer, y: Integer) -> Decisio
     }
 };
 
-public integer_sum = function (x: Integer, y: Integer) -> Integer {
+integer_sum = function (x: Integer, y: Integer) -> Integer {
     match x {
         .NonNegative(a) {
             match y {
@@ -975,11 +997,11 @@ public integer_sum = function (x: Integer, y: Integer) -> Integer {
     }
 };
 
-public integer_difference = function (x: Integer, y: Integer) -> Integer {
+integer_difference = function (x: Integer, y: Integer) -> Integer {
     x + integer_negation(y)
 };
 
-public integer_product = function (x: Integer, y: Integer) -> Integer {
+integer_product = function (x: Integer, y: Integer) -> Integer {
     match x {
         .NonNegative(a) {
             match y {
@@ -1100,11 +1122,11 @@ public IntegerLess = function (x: Integer, y: Integer) -> ghost Type {
 
 // What `x / y` and `x % y` stand for where an `Integer` is expected: `integer_total_quotient`
 // and `integer_total_remainder` with the proof that `y` is not zero (lang.md 2.12).
-public integer_quotient = function (x: Integer, y: Integer, nonzero: y != 0) -> Integer {
+integer_quotient = function (x: Integer, y: Integer, nonzero: y != 0) -> Integer {
     integer_total_quotient(x, y)
 };
 
-public integer_remainder = function (x: Integer, y: Integer, nonzero: y != 0) -> Integer {
+integer_remainder = function (x: Integer, y: Integer, nonzero: y != 0) -> Integer {
     integer_total_remainder(x, y)
 };
 
@@ -1409,7 +1431,7 @@ public integer_positive_factor_cancels_from_less = function (x: Integer, y: Inte
             match d {
                 .Zero {
                     same: y == x = _;
-                    times = congruence(function (u) { integer_product(u, .NonNegative(k)) }, same);
+                    times = congruence(function (u) { u * .NonNegative(k) }, same);
                     absurd()
                 }
                 .Successor(e) { _ }
@@ -1423,12 +1445,16 @@ public integer_positive_factor_cancels_from_less = function (x: Integer, y: Inte
     }
 };
 
-// Whether one integer is at most another.
-public decide_integer_less_or_equal = ghost function (x: Integer, y: Integer) -> Decision(x <= y) {
-    match y - x {
+// Whether one integer is at most another, and below it.
+decide_integer_less_or_equal = ghost function (a: Integer, b: Integer) -> Decision(a <= b) {
+    match b - a {
         .NonNegative(k) { .Yes }
         .Negative(k) { .No(refutation = function (less_or_equal) { absurd() }) }
     }
+};
+
+decide_integer_less = ghost function (a: Integer, b: Integer) -> Decision(a < b) {
+    decide_integer_less_or_equal(a + 1, b)
 };
 
 // ---- Orders and operations ------------------------------------------------
@@ -1543,10 +1569,10 @@ decide_order_of_natural = ghost function (a: Natural, b: Natural) -> Comparison(
 
 // Which of two integers is below the other.
 decide_order_of_integer = ghost function (x: Integer, y: Integer) -> Comparison(x < y, x == y, y < x) {
-    match decide_integer_equal(x = x, y = y) {
+    match x == y {
         .Yes(proof = same) { .Equal(proof = same) }
         .No(refutation = differ) {
-            match decide_integer_less_or_equal(x, y) {
+            match x <= y {
                 .Yes(proof = at_most) { .Less }
                 .No(refutation = above) { .Greater }
             }
@@ -1563,12 +1589,25 @@ public decide_not = function (P: ghost Type, decided: Decision(P), objective: Ob
     }
 };
 
-// The instances of the numbers of the prelude, which the table gives.
-order_of_natural: Order(Natural) = .Order(NaturalLess, NaturalLessOrEqual, _, _, decide_order_of_natural, _, _);
-order_of_integer: Order(Integer) = .Order(IntegerLess, IntegerLessOrEqual, _, _, decide_order_of_integer, _, _);
+// A claim of `decide`'s table that is not refuted holds: its decision is
+// `.Yes`, since the `.No` would refute the refutation. The checker reads
+// `Not(Not(P))` so through it for each such claim, and the `.No` of `!=` keeps
+// its fact (lang.md 2.12).
+public decided_is_double_negation = function (P: proposition Type, decision: Decision(P), twice: Not(Not(P))) -> P {
+    match decision {
+        .Yes(proof = holds) { holds }
+        .No(refutation = refuted) { match twice(refuted) { } }
+    }
+};
 
-addition_of_natural: Addition(Natural) = .Addition(sum = function (a, b) { a + b });
-subtraction_of_natural: Subtraction(Natural) = .Subtraction(
+// The instances of the numbers of the prelude, which the table gives. A
+// program never writes one: where the table fills the binder, writing its
+// instance is LUS2046 (lang.md 4.7).
+public order_of_natural: Order(Natural) = .Order(NaturalLess, NaturalLessOrEqual, _, _, decide_order_of_natural, _, _);
+public order_of_integer: Order(Integer) = .Order(IntegerLess, IntegerLessOrEqual, _, _, decide_order_of_integer, _, _);
+
+public addition_of_natural: Addition(Natural) = .Addition(sum = function (a, b) { a + b });
+public subtraction_of_natural: Subtraction(Natural) = .Subtraction(
     difference = function (a, b, owes = fits) { a - b },
     Owes = function (a, b) { b <= a },
 );
@@ -1582,10 +1621,10 @@ remainder_of_natural: Remainder(Natural) = .Remainder(
     Owes = function (a, b) { b != 0 },
 );
 
-addition_of_integer: Addition(Integer) = .Addition(sum = function (a, b) { a + b });
-subtraction_of_integer: Subtraction(Integer) = .Subtraction(difference = function (a, b) { a - b });
-multiplication_of_integer: Multiplication(Integer) = .Multiplication(product = function (a, b) { a * b });
-division_of_integer: Division(Integer) = .Division(
+public addition_of_integer: Addition(Integer) = .Addition(sum = function (a, b) { a + b });
+public subtraction_of_integer: Subtraction(Integer) = .Subtraction(difference = function (a, b) { a - b });
+public multiplication_of_integer: Multiplication(Integer) = .Multiplication(product = function (a, b) { a * b });
+public division_of_integer: Division(Integer) = .Division(
     quotient = function (a, b, owes = nonzero) { a / b },
     Owes = function (a, b) { b != 0 },
 );
@@ -1664,16 +1703,17 @@ public Accessible = ghost type (T: Type, less: function (small: T, big: T) -> gh
 // a closed number computes at every step: a recursion that the checker gives
 // a fuel computes at closed arguments (lang.md 2.14), and one whose measure
 // is not closed stops where the fuel is taken apart.
-public every_natural_below_is_accessible = function (n: Natural, m: Natural, smaller: m < n) -> Accessible(NaturalLess, m) {
+public every_natural_below_is_accessible = function (n: Natural, m: Natural, smaller: m < n) -> Accessible(Less, m) {
     match n {
         .Zero { match smaller { } }
         .Successor(n1) { .Accessible(function (lower) { self(n1, _) }) }
     }
 };
 
-// Every Natural is accessible. A fuel parameter starts here: `fuel: Accessible(NaturalLess, m) =
-// wf_nat()`, and a call from outside leaves it out.
-public every_natural_is_accessible = function (n: Natural) -> Accessible(NaturalLess, n) {
+// Every Natural is accessible. A fuel parameter starts here: `fuel: Accessible(Less, m) =
+// every_natural_is_accessible()`, and a call from outside leaves it out. `Less` stands
+// unapplied: its instance is the order of Natural, from the table (lang.md 4.7).
+public every_natural_is_accessible = function (n: Natural) -> Accessible(Less, n) {
     .Accessible(function (smaller) { every_natural_below_is_accessible(n, smaller) })
 };
 

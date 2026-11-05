@@ -34,7 +34,7 @@ owned: Joins(Variable(u64)) = logical.variable_joins();
 
 // Whether two settings are one: the comparison of two u64.
 same = ghost function (a: u64, b: u64) -> Decision(a == b) {
-    decide_machine_integer_equal(a, b)
+    a == b
 };
 
 Table = ghost type {

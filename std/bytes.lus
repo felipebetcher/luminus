@@ -1104,7 +1104,7 @@ public niche_value_reads_from_window = function (
 
 // A value is read from `bytes` at `at` where the parts of its layout lie
 // apart, and the bytes serialize gives of it from `from` on are a window of
-// `bytes` at `natural_sum(from, at)`. `from` is 0 but for a link of a chain of
+// `bytes` at `from + at`. `from` is 0 but for a link of a chain of
 // fields, and then `at` is where its record starts.
 public value_reads_from_its_window = function (
     layout: Layout,
@@ -1664,7 +1664,7 @@ public niche_value_is_exact_window = function (
 
 // A value read from `bytes` at `at`, where the parts of its layout lie apart
 // and every byte it leaves free is .Uninitialized, is what serialize gives of it:
-// the bytes from `from` on are the window of `bytes` at `natural_sum(from, at)`. The
+// the bytes from `from` on are the window of `bytes` at `from + at`. The
 // numbers are those of value_reads_from_its_window.
 public value_is_exact_window = function (
     layout: Layout,

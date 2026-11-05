@@ -37,7 +37,7 @@
 logical = std.logical;
 (Name, Variable, Admits) = std.logical;
 memory = std.memory;
-(Pointer, Part, part_sum, part_half, Access, Allocation, Shell, Heap) = std.memory;
+(Pointer, Part, part_half, Access, Allocation, Shell, Heap) = std.memory;
 invariant = std.invariant;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
 atomic = std.atomic;
@@ -72,7 +72,7 @@ units_join = function (a: Units, b: Units) -> Units {
         .Units(m, p) {
             match b {
                 .Nothing { a }
-                .Units(n, q) { .Units(.Successor(m + n), part_sum(p, q)) }
+                .Units(n, q) { .Units(.Successor(m + n), p + q) }
             }
         }
     }
@@ -172,7 +172,7 @@ Moves = ghost type (from: Pieces, to: Pieces) {
         .Pieces(.Held(.Total(.Successor(handles), out)), .Units(1, q)),
     ),
     Drop(others: Natural, rest: Part, q: Part): Self(
-        .Pieces(.Held(.Total(.Successor(.Successor(others)), part_sum(q, rest))), .Units(0, q)),
+        .Pieces(.Held(.Total(.Successor(.Successor(others)), q + rest)), .Units(0, q)),
         .Pieces(.Held(.Total(.Successor(others), rest)), .Nothing),
     ),
     Last(out: Part, q: Part): Self(
@@ -291,7 +291,7 @@ With = ghost type (handles: Natural, out: Part, q: Part) {
         others: Natural,
         rest: Part,
         many: handles == others + 2,
-        sum: out == part_sum(q, rest),
+        sum: out == q + rest,
     ),
 };
 
@@ -409,14 +409,14 @@ dropping_handle_decrements_count = tracked function (
     more: 1 < handles,
     count: Count(id, handles, out),
     handle: Handle(id, q),
-) -> (rest: Part, sum: out == part_sum(q, rest), count: Count(id, truncated_difference(handles, 1), rest)) {
+) -> (rest: Part, sum: out == q + rest, count: Count(id, truncated_difference(handles, 1), rest)) {
     (both = joined, told = said) = weigh(count = count);
     .Others(others, left, many, parts) = said else {
         .Only(one, all) { match absurd(T = Empty) { } }
     };
     (token = fewer) = logical.step(
         law = counts,
-        from = .Pieces(.Held(.Total(.Successor(.Successor(others)), part_sum(q, left))), .Units(0, q)),
+        from = .Pieces(.Held(.Total(.Successor(.Successor(others)), q + left)), .Units(0, q)),
         by = .Drop(rest = left),
         token = joined,
     );
@@ -481,7 +481,7 @@ phase_of = function (value: u64, zero: Decision(value == 0)) -> Phase {
 };
 
 count_rule = function (value: u64) -> Phase {
-    phase_of(decide_machine_integer_equal(a = value, b = 0))
+    phase_of(value == 0)
 };
 
 // A value above zero is .Open: what a write of the count owes of its state.
@@ -516,7 +516,7 @@ not_held = function (value: u64, zero: Decision(value == 0), held: phase_of(zero
 
 count_rule_is_never_held = function (value: u64) -> count_rule(value) != .Held {
     function (held: count_rule(value) == .Held) -> Empty {
-        not_held(decide_machine_integer_equal(a = value, b = 0), held)
+        not_held(value == 0, held)
     }
 };
 
@@ -563,7 +563,7 @@ Left = tracked type (T: free Type, block: Pointer(Block(T)), id: Name, name: Nam
     Whole(whole: out == 1),
     Dropped(
         rest: Part,
-        sum: part_sum(out, rest) == 1,
+        sum: out + rest == 1,
         parts: Parts(block, id, name, value, rest),
     ),
 };
@@ -813,7 +813,7 @@ read_under_handle_is_positive = tracked function (
     (fact = is_last) = atomic.wrote_last(at = block.count.pointer);
     .No = found == 0 else {
         .Yes {
-            (_, zeroed) = is_last(zero_value_is_final(decide_machine_integer_equal(a = found, b = 0), _));
+            (_, zeroed) = is_last(zero_value_is_final(found == 0, _));
             match absurd(T = Empty) { }
         }
     };
@@ -915,7 +915,7 @@ one_more = tracked function (
                 at = block.count.pointer,
                 id = id,
                 w = written,
-                zero = decide_machine_integer_equal(a = more, b = 0),
+                zero = more == 0,
             );
             (got = (first = one))
         }
@@ -985,7 +985,7 @@ public clone = function (
             desired = more,
             success = .Relaxed,
             failure = .Relaxed,
-            open = positive_value_is_open(decide_machine_integer_equal(a = guess, b = 0), _),
+            open = positive_value_is_open(guess == 0, _),
             saw = start,
         );
         // The two cases, before the close.
@@ -1107,7 +1107,7 @@ one_less = tracked function (
                     match absurd(T = Empty) { }
                 }
                 .Live(count = length_field_counts_items, left = dropped) {
-                    match decide_machine_integer_equal(a = old, b = 1) {
+                    match old == 1 {
                         .Yes(proof = is_last) {
                             .Reflexivity = is_last;
                             // The part of this handle is the sum of the parts
@@ -1139,7 +1139,7 @@ one_less = tracked function (
                                         left = .Live(
                                             out = others,
                                             count = fewer,
-                                            left = .Dropped(rest = part_sum(mine, before)),
+                                            left = .Dropped(rest = mine + before),
                                         ),
                                         right = .More(more = more),
                                     ))
@@ -1156,7 +1156,7 @@ one_less = tracked function (
         at = block.count.pointer,
         id = id,
         w = next,
-        zero = decide_machine_integer_equal(a = after, b = 0),
+        zero = after == 0,
     );
     (held = fresh)
 };
@@ -1224,7 +1224,7 @@ finish = tracked function (
     guards: Guards(block, id, handles, name, value, final),
 ) -> (cell) {
     (fact = is_last) = atomic.wrote_last(at = block.count.pointer);
-    (_, zeroed) = is_last(zero_value_is_final(decide_machine_integer_equal(a = after, b = 0), at_zero));
+    (_, zeroed) = is_last(zero_value_is_final(after == 0, at_zero));
     match guards {
         .Live { match absurd(T = Empty) { } }
         .Over(count = dead) { count_end(count = dead); }
@@ -1272,7 +1272,7 @@ public drop = function (
         operation = .Difference,
         order = .Release,
         released = none,
-        open = positive_value_is_open(decide_machine_integer_equal(a = count, b = 0), _),
+        open = positive_value_is_open(count == 0, _),
         count_rule_is_never_held = count_rule_is_never_held,
         did = .Unit,
     );

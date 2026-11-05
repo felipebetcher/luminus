@@ -21,7 +21,7 @@
 // thread is closed.
 
 (Name) = std.logical;
-(Pointer, Part, part_sum) = std.memory;
+(Pointer, Part) = std.memory;
 
 // ---- Threads ---------------------------------------------------------------
 // The identity of a thread. It is erased, and nobody builds one: `first` is
@@ -64,7 +64,7 @@ public Bound = ghost type {
 };
 
 // A level below a bound. Where the bound is known the type is Unit, which the
-// checker builds, or `NaturalLess(level, b)`, which it decides: a call leaves `above`
+// checker builds, or `level < b`, which it decides: a call leaves `above`
 // out at .Top.
 public Below = function (level: Natural, bound: Bound) -> ghost Type {
     match bound {
@@ -103,7 +103,7 @@ public external split_stake: tracked function (
     name: Name,
     p: Part,
     q: Part,
-    stake: Stake(name, part_sum(p, q)),
+    stake: Stake(name, p + q),
 ) -> (left: Stake(name, p), right: Stake(name, q));
 
 public external join_stake: tracked function (
@@ -112,7 +112,7 @@ public external join_stake: tracked function (
     q: Part,
     left: Stake(name, p),
     right: Stake(name, q),
-) -> (stake: Stake(name, part_sum(p, q)));
+) -> (stake: Stake(name, p + q));
 
 // ---- The five moves --------------------------------------------------------
 
