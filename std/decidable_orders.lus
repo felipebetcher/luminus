@@ -136,23 +136,28 @@ public from = function (
 
 // Whether two values are equal, read off the `.Equal` case of the order: in
 // the other two cases a value below the other is not it. The refutation is a
-// lambda that names the two values, so `objective` says that a value of `T`
-// holds no fact of a thread (lang.md 2.5).
+// lambda that captures the two values and the claim that one is below the
+// other, so `objective` says that a value of `T` holds no fact of a thread,
+// and `claims_objective` says it of each claim of the order, which its type
+// does not show (lang.md 2.5, 3.8).
 equality_decide = function (
     T: free Type,
     decidable_order: constant DecidableOrder(T),
     objective: Objective(T),
+    claims_objective: function (a: T, b: T) -> Objective(decidable_order.order.Less(a, b)),
     a: T,
     b: T,
 ) -> Decision(a == b) {
     match decidable_order.decide(a, b) {
         .Less(proof = less) {
+            less_objective = claims_objective(a, b);
             .No(refutation = function (same) {
                 decidable_order.order.irreflexive(b, orders.equal_left_keeps_less(b, less, same, order = decidable_order.order))
             })
         }
         .Equal(proof = same) { .Yes(proof = same) }
         .Greater(proof = greater) {
+            greater_objective = claims_objective(b, a);
             .No(refutation = function (same) {
                 decidable_order.order.irreflexive(b, orders.equal_right_keeps_less(b, greater, same, order = decidable_order.order))
             })
@@ -161,15 +166,16 @@ equality_decide = function (
 };
 
 // The equality an order decides, for a function that asks only whether two
-// values are one. A call writes `_` for `objective`, and the checker decides
-// it at `T`.
+// values are one. A call writes `_` for `objective` and `claims_objective`,
+// and the checker decides them at `T`.
 public equality = function (
     T: free Type,
     decidable_order: constant DecidableOrder(T),
     objective: Objective(T),
+    claims_objective: function (a: T, b: T) -> Objective(decidable_order.order.Less(a, b)),
 ) -> DecidableEquality(T) {
     .DecidableEquality(decide = function (a, b) {
-        equality_decide(a, b, decidable_order = decidable_order, objective = objective)
+        equality_decide(a, b, decidable_order = decidable_order, objective = objective, claims_objective = claims_objective)
     })
 };
 
