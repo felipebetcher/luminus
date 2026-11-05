@@ -3404,11 +3404,15 @@ impl Rule {
 }
 
 /// `NaturalLessOrEqual` or `NaturalLess` of two numbers that each carry a
-/// closed offset, `x + k` and `y + j` or a tower of `.Successor`, with the
-/// common part taken off both in one step: `x + k <= y + j` is `x <= y + (j -
-/// k)` where `j >= k`, and `x + (k - j) <= y` otherwise. These are the
-/// propositions that unfolding the recursion on `.Successor` reaches, one unit
-/// at a time; here the units go in binary (`lang.md` 2.11). `None` where a
+/// closed offset, with the common part taken off both in one step:
+/// `NaturalLessOrEqual(.Successor^k(x), .Successor^j(y))` is
+/// `NaturalLessOrEqual(.Successor^(k - j)(x), y)` where `k >= j`, and the
+/// other way round. An offset is what unfolding turns into `.Successor`: a
+/// tower of `.Successor`, and `natural_sum(k, x)` with `k` closed, since
+/// `natural_sum` recurses on its first number. So the step is the one the
+/// recursion of the order takes `j` times, one unit at a time, and gives the
+/// proposition it reaches, taken in binary (`lang.md` 2.11). `natural_sum(x,
+/// k)` with `x` open is stuck and walks nothing: 3.1 reads it. `None` where a
 /// side carries no offset: the call unfolds as any other.
 ///
 /// # Cost
@@ -3446,8 +3450,9 @@ fn common_offset<'r>(
 }
 
 /// What a number is past its closed offset, and the offset: `x` and `k` for
-/// `natural_sum(x, k)` or `natural_sum(k, x)` with `k` closed, for a tower of `.Successor`
-/// over `x`, and for a mix of the two; no base for a closed number.
+/// `natural_sum(k, x)` with `k` closed, which unfolds to `k` of `.Successor` over
+/// `x`, for a tower of `.Successor` over `x`, and for a mix of the two; no
+/// base for a closed number.
 fn offset_of<'r>(
     cx: &Cx<'r>,
     value: Value<'r>,
@@ -3481,27 +3486,23 @@ fn offset_of<'r>(
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok((Some(current), offset));
                 };
-                let [one, other] = args.as_ref() else {
+                let [first, second] = args.as_ref() else {
                     return Ok((Some(current), offset));
                 };
-                if let Some(number) = number_of(cx, *other, step)? {
-                    offset = nat::add(&offset, &number);
-                    current = *one;
-                } else if let Some(number) = number_of(cx, *one, step)? {
-                    offset = nat::add(&offset, &number);
-                    current = *other;
-                } else {
+                let Some(number) = number_of(cx, *first, step)? else {
                     return Ok((Some(current), offset));
-                }
+                };
+                offset = nat::add(&offset, &number);
+                current = *second;
             }
             _ => return Ok((Some(current), offset)),
         }
     }
 }
 
-/// A number with a closed offset put back: `natural_sum(base, offset)`, the base
-/// alone where the offset is zero, and the offset alone where there is no
-/// base.
+/// A number with a closed offset put back: `natural_sum(offset, base)`, which
+/// unfolds to the offset's `.Successor` over the base, the base alone where
+/// the offset is zero, and the offset alone where there is no base.
 fn with_offset<'r>(
     cx: &Cx<'r>,
     base: Option<Value<'r>>,
@@ -3522,7 +3523,7 @@ fn with_offset<'r>(
     apply_at(
         cx,
         sum,
-        cx.region().run(vec![base, number]),
+        cx.region().run(vec![number, base]),
         depth.saturating_add(1),
     )
 }
