@@ -1,0 +1,93 @@
+// The six comparisons in code (lang.md 2.12): each gives a `Dec` of its claim,
+// on an unsigned and a signed type, on floats, and `!=` on two addresses.
+// `>` and `>=` are `lt` and `le` of the operands the other way round, and a
+// comparison of constants is computed by the checker. Every input is read
+// from an array in the frame, so no comparison is a closed computation.
+
+(Host, puts) = std.effects;
+(Ref) = std.memory;
+(f64) = std.floats;
+
+lt = function (a: u64, b: u64) -> u64 { match a < b { .Yes { 1 } .No { 0 } } };
+le = function (a: u64, b: u64) -> u64 { match a <= b { .Yes { 1 } .No { 0 } } };
+gt = function (a: u64, b: u64) -> u64 { match a > b { .Yes { 1 } .No { 0 } } };
+ge = function (a: u64, b: u64) -> u64 { match a >= b { .Yes { 1 } .No { 0 } } };
+eq = function (a: u64, b: u64) -> u64 { match a == b { .Yes { 1 } .No { 0 } } };
+ne = function (a: u64, b: u64) -> u64 { match a != b { .Yes { 1 } .No { 0 } } };
+
+// -3 is below 5 as an i32, and its bits are above them as a u32.
+slt = function (a: i32, b: i32) -> u64 { match a < b { .Yes { 1 } .No { 0 } } };
+sle = function (a: i32, b: i32) -> u64 { match a <= b { .Yes { 1 } .No { 0 } } };
+sgt = function (a: i32, b: i32) -> u64 { match a > b { .Yes { 1 } .No { 0 } } };
+sge = function (a: i32, b: i32) -> u64 { match a >= b { .Yes { 1 } .No { 0 } } };
+
+// `!=` is true where either float is a NaN; the other five are false there.
+fgt = function (a: f64, b: f64) -> u64 { match a > b { .Yes { 1 } .No { 0 } } };
+fge = function (a: f64, b: f64) -> u64 { match a >= b { .Yes { 1 } .No { 0 } } };
+fne = function (a: f64, b: f64) -> u64 { match a != b { .Yes { 1 } .No { 0 } } };
+
+apart = function (T: Type, p: Ref(T), q: Ref(T)) -> u64 { match p != q { .Yes { 1 } .No { 0 } } };
+
+// A proof from a comparison in code is the claim the same comparison writes
+// in a type.
+below = function (i: u64, n: u64, ok: n > i) -> u64 { n - i };
+
+gap = function (i: u64, n: u64) -> u64 {
+    match n > i {
+        .Yes(proof = ok) { below(i, n, ok = ok) }
+        .No { 0 }
+    }
+};
+
+limit: u64 = 3;
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    words: Array(u64, 2) = [3, 5];
+    ints: Array(i32, 2) = [-3, 5];
+    floats: Array(f64, 2) = [1.5, 2.5];
+    match lt(a = words[0], b = words[1]) + le(a = words[1], b = words[1]) == 2 {
+        .Yes { }
+        .No { puts(text = "< or <= is wrong"); }
+    };
+    match gt(a = words[0], b = words[1]) + ge(a = words[1], b = words[0]) == 1 {
+        .Yes { }
+        .No { puts(text = "> or >= is wrong"); }
+    };
+    match eq(a = words[0], b = words[1]) + ne(a = words[0], b = words[1]) == 1 {
+        .Yes { }
+        .No { puts(text = "== or != is wrong"); }
+    };
+    match slt(a = ints[0], b = ints[1]) + sle(a = ints[0], b = ints[0]) == 2 {
+        .Yes { }
+        .No { puts(text = "signed < or <= is wrong"); }
+    };
+    match sgt(a = ints[0], b = ints[1]) + sge(a = ints[1], b = ints[0]) == 1 {
+        .Yes { }
+        .No { puts(text = "signed > or >= is wrong"); }
+    };
+    match fgt(a = floats[1], b = floats[0]) + fge(a = floats[0], b = floats[0]) == 2 {
+        .Yes { }
+        .No { puts(text = "float > or >= is wrong"); }
+    };
+    match fne(a = floats[0], b = floats[1]) + fne(a = floats[0], b = floats[0]) == 1 {
+        .Yes { }
+        .No { puts(text = "float != is wrong"); }
+    };
+    match apart(p = words.ref, q = words.ref) == 0 {
+        .Yes { }
+        .No { puts(text = "!= of one address is wrong"); }
+    };
+    match gap(i = words[0], n = words[1]) == 2 {
+        .Yes { }
+        .No { puts(text = "the proof of > is wrong"); }
+    };
+    match const { limit > 2 } {
+        .Yes { }
+        .No { puts(text = "> of constants is wrong"); }
+    };
+    match const { limit != 3 } {
+        .Yes { puts(text = "!= of constants is wrong"); }
+        .No { }
+    };
+    puts(text = "every comparison holds");
+};

@@ -1,7 +1,0 @@
-error[LUS2016]: an operator cannot be used here: in an erased position, with no statement of its own to put it in front of
- --> compiler/tests/elab/fail/an_operator_in_a_type/main.lus:7:45
-  |
-7 | extern half_eq: function (a: u64) -> Eq(nat(a / 2), half(nat(a)));   //~ ERROR LUS2016
-  |                                             ^^^^^
-  = reason: in an erased position, with no statement of its own to put it in front of
-1 error

@@ -1,0 +1,48 @@
+error[LUS2046]: a name written where an operator is the spelling: write `n + mul(k, 2)`: `+` is the spelling of `add(n, mul(k, 2))`
+ --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:8:5
+  |
+8 |     add(n, mul(k, 2))   //~ ERROR LUS2046
+  |     ^^^^^^^^^^^^^^^^^
+  = operator: +
+  = replacement: n + mul(k, 2)
+
+error[LUS2046]: a name written where an operator is the spelling: write `k * 2`: `*` is the spelling of `mul(k, 2)`
+ --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:8:12
+  |
+8 |     add(n, mul(k, 2))   //~ ERROR LUS2046
+  |            ^^^^^^^^^
+  = operator: *
+  = replacement: k * 2
+
+error[LUS2046]: a name written where an operator is the spelling: write `nat(i) < n`: `<` is the spelling of `Lt(nat(i), n)`
+  --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:12:27
+   |
+12 |                    below: Lt(nat(i), n),   //~ ERROR LUS2046
+   |                           ^^^^^^^^^^^^^
+   = operator: <
+   = replacement: nat(i) < n
+
+error[LUS2046]: a name written where an operator is the spelling: write `x == y`: `==` is the spelling of `Eq(x, y)`
+  --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:13:26
+   |
+13 |                    same: Eq(x, y),   //~ ERROR LUS2046
+   |                          ^^^^^^^^
+   = operator: ==
+   = replacement: x == y
+
+error[LUS2046]: a name written where an operator is the spelling: write `x != y`: `!=` is the spelling of `Not(Eq(x, y))`
+  --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:14:27
+   |
+14 |                    apart: Not(Eq(x, y))) -> u64 {   //~ ERROR LUS2046
+   |                           ^^^^^^^^^^^^^
+   = operator: !=
+   = replacement: x != y
+
+error[LUS2046]: a name written where an operator is the spelling: write `i`: `<` is the spelling of `nat(i)`
+  --> compiler/tests/elab/fail/a_name_where_an_operator_is_the_spelling/main.lus:18:41
+   |
+18 | read = function (i: u64, n: Nat, below: nat(i) < n) -> u64 {   //~ ERROR LUS2046
+   |                                         ^^^^^^
+   = operator: <
+   = replacement: i
+6 errors

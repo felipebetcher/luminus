@@ -1,0 +1,38 @@
+hole compiler/tests/holes/ok/operators_in_types/main.lus:10:55
+  goal Le(nat(len), nat(cap))
+  hypothesis cap_ok: LessEqual(len, cap)
+  decided
+hole compiler/tests/holes/ok/operators_in_types/main.lus:11:36
+  goal Eq(add(nat(len), exact_sub(_)), nat(cap))
+  hypothesis cap_ok: LessEqual(len, cap)
+  decided
+hole compiler/tests/holes/ok/operators_in_types/main.lus:16:57
+  goal Le(len, cap)
+  hypothesis cap_ok: Le(len, cap)
+  decided
+hole compiler/tests/holes/ok/operators_in_types/main.lus:17:31
+  goal Eq(add(len, exact_sub(_)), cap)
+  hypothesis cap_ok: Le(len, cap)
+  decided
+hole compiler/tests/holes/ok/operators_in_types/main.lus:26:9
+  goal Fits(Add, len, 1)
+  hypothesis small: Less(len, 100)
+  hypothesis same: Eq(add(nat(len), 1), add(nat(len), 1))
+  decided
+hole compiler/tests/holes/ok/operators_in_types/main.lus:39:62
+  goal Le(p, add(q, 1))
+  hypothesis pq: Le(p, q)
+  decided
+hole compiler/tests/holes/ok/operators_in_types/main.lus:42:17
+  goal Le(add(nat(x), 1), add(nat(y), 1))
+  hypothesis xy: LessEqual(x, y)
+  decided
+hole compiler/tests/holes/ok/operators_in_types/main.lus:47:31
+  goal Not(Eq(2, 0))
+  decided
+hole compiler/tests/holes/ok/operators_in_types/main.lus:47:43
+  goal Not(Eq(2, 0))
+  decided
+hole compiler/tests/holes/ok/operators_in_types/main.lus:47:56
+  goal Eq(add(mul(exact_div(n, 2, _), 2), exact_rem(n, 2, _)), n)
+  decided

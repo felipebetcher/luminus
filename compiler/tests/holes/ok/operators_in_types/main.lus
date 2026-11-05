@@ -1,0 +1,47 @@
+// Operators where a number or a type is expected (lang.md 2.12). A comparison
+// in a type is its claim, and an operator of arithmetic there is the function
+// of a number, with no width: an operand of a machine type is read by `nat`.
+// `-` on `Nat` owes `len <= cap`, which `cap_ok` gives, and keeps that proof
+// in its term; 3.4 casts `joined` to the length `cap`.
+
+(Ref) = std.memory;
+
+joined_words = function (T: Type, len: u64, cap: u64, cap_ok: len <= cap,
+                         joined: Ref(Array(T, len + { cap - len }))) -> Ref(Array(T, nat(cap))) {
+    buf: Ref(Array(T, nat(cap))) = joined;
+    buf
+};
+
+joined_numbers = function (T: Type, len: Nat, cap: Nat, cap_ok: len <= cap,
+                           joined: Ref(Array(T, len + { cap - len }))) -> Ref(Array(T, cap)) {
+    buf: Ref(Array(T, cap)) = joined;
+    buf
+};
+
+// The same operator runs where a `u64` is expected, and owes that the sum
+// fits; where a `Nat` is expected it is the number, and owes nothing.
+sums = function (len: u64, small: len < 100) -> u64 {
+    m: Nat = len + 1;
+    same: m == len + 1 = .Refl;
+    n = len + 1;
+    n
+};
+
+// Each claim, over words, over numbers, and over both.
+claims = function (a: u64, b: u64, x: Nat, y: Nat, i: i32, j: i32,
+                   one: a < b, two: a <= b, three: b > a, four: b >= a,
+                   five: x + 1 <= y, six: a + 1 <= y, seven: i + 1 <= j, eight: a != b) -> u64 {
+    a
+};
+
+// A lemma whose numbers are given by operators in code: they are erased with
+// the arguments, and nothing of them runs.
+step = function (p: Nat, q: Nat, pq: p <= q) -> p <= q + 1 { _ };
+
+calls = function (x: u64, y: u64, xy: x <= y) -> u64 {
+    fact = step(_, p = x + 1, q = y + 1);
+    x
+};
+
+// `/` and `%` on numbers owe a divisor that is not zero.
+halves = function (n: Nat) -> n / 2 * 2 + n % 2 == n { _ };

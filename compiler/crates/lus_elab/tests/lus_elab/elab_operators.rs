@@ -15,17 +15,17 @@ use machine_lib::{MACHINE, PRELUDE};
 ///
 /// This file is about where the bindings of an operator go, and the programs
 /// below are written with no bound on their sums, so the real
-/// `Lt(add(nat(a), nat(b)), pow2(64))` would be a counterexample in every one
-/// of them and no core term would come out (`lang.md` 3.1). The obligation is
-/// still an argument the operator leaves as a hole, which is what the
-/// bindings are read for.
+/// `a + b < pow2(64)` would be a counterexample in every one of them and no
+/// core term would come out (`lang.md` 3.1). The obligation is still an
+/// argument the operator leaves as a hole, which is what the bindings are
+/// read for.
 fn machine() -> String {
-    let real = "_ { Lt(nat_op(op, nat(a), nat(b)), pow2(bits(width))) }";
+    let real = "_ { nat_op(op, nat(a), nat(b)) < pow2(bits(width)) }";
     assert!(
         MACHINE.contains(real),
         "the machine module of `machine_lib` changed"
     );
-    MACHINE.replace(real, "_ { Le(nat(a), nat_op(op, nat(a), nat(b))) }")
+    MACHINE.replace(real, "_ { a <= nat_op(op, nat(a), nat(b)) }")
 }
 
 /// The module a string literal takes its type from.
@@ -104,7 +104,7 @@ const MID: &str = "\
 #[test]
 fn the_mid_point_of_a_range_is_the_three_bindings_of_the_reference() {
     let out = run("\
-pub mid = function (lower: u64, upper: u64, ok: Le(nat(lower), nat(upper))) -> u64 {
+pub mid = function (lower: u64, upper: u64, ok: nat(lower) <= nat(upper)) -> u64 {
     mid = lower + { upper - lower } / 2;
     mid
 };
@@ -126,7 +126,7 @@ pub mid = function (lower: u64, upper: u64, ok: Le(nat(lower), nat(upper))) -> u
 #[test]
 fn an_operator_of_one_value_is_a_binding_and_one_of_a_tuple_is_a_match() {
     let out = run("\
-pub compare = function (a: u64, b: u64) -> Dec(Lt(nat(a), nat(b))) {
+pub compare = function (a: u64, b: u64) -> Dec(nat(a) < nat(b)) {
     answer = a < b;
     answer
 };
@@ -170,7 +170,7 @@ fn an_operator_gives_its_keys_as_the_value_forms_its_operand_type_computes_to() 
     // not the call.
     let out = run("\
 pub wide = function () -> Width { .W64 };
-pub same = function (a: Integer(.Unsigned, wide()), b: Integer(.Unsigned, wide())) -> Dec(Eq(a, b)) {
+pub same = function (a: Integer(.Unsigned, wide()), b: Integer(.Unsigned, wide())) -> Dec(a == b) {
     a == b
 };
 ");
@@ -245,7 +245,7 @@ fn a_comparison_keeps_the_binding_the_source_wrote() {
     // `<` gives a `Dec`, which a binding may take apart, so its value is the
     // nameless local and the statement of the source stands.
     let out = run("\
-pub compare = function (a: u64, b: u64) -> Dec(Lt(nat(a), nat(b))) {
+pub compare = function (a: u64, b: u64) -> Dec(nat(a) < nat(b)) {
     answer = a < b;
     answer
 };
@@ -501,61 +501,56 @@ pub use_it = function (a: u64, b: u64) -> u64 {
     );
 }
 
-// ---- where an operator cannot be used ---------------------------------------
-
-/// The reason LUS2016 carries when there is no statement to hoist in front of.
-const NO_STATEMENT: &str =
-    "in an erased position, with no statement of its own to put it in front of";
+// ---- where no statement stands to bind an operator --------------------------
 
 #[test]
-fn an_operator_in_a_type_cannot_be_used() {
+fn a_comparison_in_a_type_is_its_claim() {
+    // `a + a` in a claim is the sum of the numbers, and `<=` there is `Le`
+    // of them (`lang.md` 2.12).
     let out = run("\
-pub bad = function (a: u64, ok: Le(nat(a + a), nat(a))) -> u64 {
+pub good = function (a: u64, ok: a + a <= a) -> u64 {
     a
 };
 ");
-    assert_eq!(out.codes(), vec!["LUS2016"]);
-    assert_eq!(out.field("reason"), vec![NO_STATEMENT.to_string()]);
+    assert_eq!(out.codes(), Vec::<String>::new());
 }
 
 #[test]
-fn an_operator_in_an_erased_argument_cannot_be_used() {
+fn an_operator_in_an_erased_argument_is_its_call_where_it_stands() {
     // `x` is written `ghost`, so its argument stands in an erased position
-    // (`lang.md` 1.2).
+    // (`lang.md` 1.2), where the sum is its extern's call, erased with it.
     let out = run("\
 pub lemma = function (x: ghost u64, y: u64) -> u64 { y };
-pub bad = function (a: u64) -> u64 {
+pub good = function (a: u64) -> u64 {
     lemma(y = a, x = a + a)
 };
 ");
-    assert_eq!(out.codes(), vec!["LUS2016"]);
-    assert_eq!(out.field("reason"), vec![NO_STATEMENT.to_string()]);
+    assert_eq!(out.codes(), Vec::<String>::new());
 }
 
 #[test]
-fn an_operator_in_the_declared_type_of_a_binding_cannot_be_used() {
+fn an_operator_in_the_declared_type_of_a_binding_is_a_claim_over_numbers() {
     let out = run("\
-pub bad = function (a: u64, ok: Le(nat(a), nat(a))) -> u64 {
-    same: Le(nat(a + a), nat(a)) = ok;
+pub good = function (a: u64, ok: a <= a) -> u64 {
+    same: a <= a = ok;
     a
 };
 ");
-    assert_eq!(out.codes(), vec!["LUS2016"]);
-    assert_eq!(out.field("reason"), vec![NO_STATEMENT.to_string()]);
+    assert_eq!(out.codes(), Vec::<String>::new());
 }
 
 #[test]
-fn an_operator_as_the_erased_value_of_a_binding_cannot_be_used() {
+fn an_operator_as_the_erased_value_of_a_binding_is_not_bound_in_front() {
     // The binding is a statement that runs: a sum bound in front of it would
-    // run for a value nothing uses (`lang.md` 2.12).
+    // run for a value nothing uses, so it stands where it is written
+    // (`lang.md` 2.12).
     let out = run("\
-pub bad = function (a: u64) -> u64 {
+pub good = function (a: u64) -> u64 {
     p: ghost u64 = a + a;
     a
 };
 ");
-    assert_eq!(out.codes(), vec!["LUS2016"]);
-    assert_eq!(out.field("reason"), vec![NO_STATEMENT.to_string()]);
+    assert_eq!(out.codes(), Vec::<String>::new());
 }
 
 #[test]
@@ -568,7 +563,7 @@ pub good = function (a: u64) -> u64 {
     p: ghost u64 = { z: u64 = a + a; z + a };
     a
 };
-pub typed = function (a: u64, ok: Le(nat({ z: u64 = a + a; z }), nat(a))) -> u64 {
+pub typed = function (a: u64, ok: nat({ z: u64 = a + a; z }) <= nat(a)) -> u64 {
     a
 };
 ");
@@ -607,7 +602,7 @@ pub bad = function (a: u64, b: u64) -> u64 {
 #[test]
 fn the_equation_of_a_sum_is_a_hypothesis_of_every_later_hole() {
     let out = run("\
-pub lemma = function (x: u64, y: u64, proof: Le(nat(y), nat(x))) -> u64 { x };
+pub lemma = function (x: u64, y: u64, proof: nat(y) <= nat(x)) -> u64 { x };
 pub use_it = function (a: u64, b: u64) -> u64 {
     sum = a + b;
     lemma(x = sum, y = a)
