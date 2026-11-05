@@ -1,6 +1,6 @@
 // A field of a `proposition type` whose type is a type parameter that no index
 // fixes is objective only where the former has the parameter `objective:
-// Objective(A)` (lang.md 1.3, rule 4). With none, `value: A` may be a token or a
+// Objective(A) = _` (lang.md 1.3, rule 4). With none, `value: A` may be a token or a
 // fact of a thread at a use, and the declaration is LUS2047. The twin writes
 // the parameter, and the use at a token fails instead
 // (holes/fail/a_squash_of_a_token).

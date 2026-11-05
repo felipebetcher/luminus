@@ -1,14 +1,14 @@
 // The witness of `Exists` is a value of `T` that no index fixes, so the former
-// has the parameter `objective: Objective(T)`, which a call leaves out: a hole
-// decided at the `T` of the use (lang.md 1.3, rule 4; 3.8). A `Natural` is objective. The twin, a witness that
+// has the parameter `objective: Objective(T) = _`, which a call leaves out and
+// the checker decides at the `T` of the use (lang.md 1.3, rule 4; 2.3; 3.8). A `Natural` is objective. The twin, a witness that
 // is a fact of a thread, is LUS3007
 // (holes/fail/an_existential_over_a_fact_of_a_thread).
 
-Exists = proposition type (T: Type, objective: Objective(T), P: function (x: T) -> proposition Type) {
+Exists = proposition type (T: Type, objective: Objective(T) = _, P: function (x: T) -> proposition Type) {
     Exists(witness: T, proof: P(witness)),
 };
 
-above = function (n: Natural, big: 3 < n) -> Exists(Natural, function (x) { x < n }) {
+above = function (n: Natural, big: 3 < n) -> Exists(function (x: Natural) { x < n }) {
     .Exists(3, big)
 };
 
