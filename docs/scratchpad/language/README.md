@@ -595,6 +595,86 @@ moved = total(items = moves, zero = origin, addition = vec3.of_addition);  // Ve
 bytes = total(items = lengths, zero = 0);                                  // u64: refused, 2^63 + 2^63
 ```
 
+## Objectivity of propositions and captures
+
+Decided. A thread-relative fact (`In`, `Acquires`, `Releases`) is an
+observation, not a statement, and stays `ghost`.
+
+- A proposition is objective by its sort, so `order.Less(a, b)`, a variable
+  `P: proposition Type` or a stuck call that gives one needs no fact. No
+  thread fact is a proposition; reduction keeps the sort; no squash turns a
+  type that is not objective into a proposition; an `external` that gives
+  `proposition Type` promises it.
+- Each field of a `proposition type` is a proposition, a value fixed by the
+  constructor's result indices (as a variable or under constructors only,
+  Lean's criterion), or of an objective type. A field of a type parameter
+  that is not fixed makes the former ask `Objective(T)` at each use, decided
+  as a hole. Anything else is refused at the declaration: write `ghost type`,
+  or state the fact of the view value and carry `In(v)` beside it.
+- An erased lambda whose result type is objective may mention anything of
+  its scope. Thread facts are monotone in the view, so `A -> B` with `B`
+  objective is the same at every view (iRC11's Kripke reading). Every thread
+  fact, now and later, is monotone. A lambda whose result is not objective
+  keeps LUS4028.
+- Function types stay objective: no modes. Rejected:
+  - a law of objectivity per trait, which covers only the traits that carry it;
+  - a parameter on each generic function, which spreads through every signature;
+  - modes à la Rust or OCaml, which in a theory with proof irrelevance sit on
+    every binder, need mode polymorphism, and meet the opaque case again at
+    the crossing.
+- Sources: iRC11 (POPL 2020) and Iris `pure_objective`; ATS `prop`/`view`;
+  Rocq SProp and Lean's subsingleton criterion.
+
+## How a call fills its binders
+
+Decided: what is implicit is read off the declaration alone; nothing is
+inferred from where a binder occurs.
+
+1. **A function that runs.** A binder that runs is written by name. Every
+   other binder (types, proofs, tokens, facts, keys) is implicit by its
+   class, with no mark: the checker finds it, or the call writes it by name
+   after the named entries, in the order of the declaration.
+2. **A type former or an erased function.** Every binder is positional, in
+   order, and `_` in a place asks the checker this once. A binder with a
+   default, `= _` or `= e`, is implicit: left out, or written by name after
+   the positional entries. `= _` is found by the checker at each call, as
+   `_` is: by unification, a decision of section 3, the table, or search.
+   `nth = ghost function (T: Type = _, items: List(T), ...)`.
+
+This replaces the occurrence rule ("left out where it occurs later, not under
+a defined function"), the found binders, the propositions of the call, the
+eight traits of the table and the implicit `Objective` parameter of a former.
+As in Lean (`{T}`), Agda and Rocq, implicitness is written. Rejected: names
+everywhere, which bloat every type; `= _` on the binders of functions that
+run, which their classes settle; inference from occurrence, which writers
+get wrong.
+
+Which binders are implicit is no part of a function type: conversion
+ignores it, as Lean 4 and Rocq do, and a call reads the roles of the type
+it goes through.
+
+Still to do, after this round:
+- `std/` marks `= _` every binder the old rule left out. A binder every
+  call writes becomes positional, as the rule asks, by a rewrite of the
+  compiler that sees every call once every module checks: a count of the
+  calls the checker read missed the modules that failed, and made
+  positional binders those calls leave out.
+- `lus check --fix`: each error of spelling carries its fix as an edit, and
+  the option applies them. The Luminus sources of the tests leave the
+  strings of `lus_elab`'s tests for `.lus` files, a snapshot is written
+  again by `--bless`, and most fixtures mark only the code and the line.
+- A cast put off now reads its types with no definition run, and the
+  driver's `within = within` is cast. Before that fix, its cast came to
+  nothing and the equation it held went back to the unifier, which in the
+  driver raised no error and left the term with no cast for the kernel to
+  refuse, where a file of a few lines of the same shape gets LUS2001. Why
+  the released equation raised nothing there is not known yet.
+- A decided hole writes a hypothesis at the type the decision read it at
+  only where that type is not its fact's, as for a binding that reads
+  another proof. Writing a local at its read type made the kernel refuse
+  the term inside a branch, and why is not known yet; no case that needs
+  it was found.
+
 ## Floats
 
 - A float crosses to C in the registers the C convention of the target
