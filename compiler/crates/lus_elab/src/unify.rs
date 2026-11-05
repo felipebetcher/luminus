@@ -323,6 +323,12 @@ impl<'r> From<Failed<'r>> for EndError<'r> {
 /// waiting, and `None` when it left none. `reported` is set only at the end of a
 /// definition, by `record_waiting`. The whole unifier is `Clone`, and a
 /// [`crate::ctx::Ctx::checkpoint`] copies it with its waiting equations.
+///
+/// A waiting equation leaves `postponed` only where conversion finds it
+/// true, or where a cast of `lang.md` 3.4 that covers it was made. One a pass
+/// finds false is kept in `failed`, and every pass after gives its error
+/// again, so the definition ends with it whatever a caller did with the
+/// error the first time.
 #[derive(Clone, Default)]
 pub struct Unifier<'r> {
     postponed: Vec<Postponed<'r>>,
@@ -340,6 +346,14 @@ pub struct Unifier<'r> {
     /// The equations that wait at the end of the definition, as LUS2002
     /// lists them, each with the metas it mentions.
     reported: Vec<Postponed<'r>>,
+    /// The first waiting equation a pass found false, as its error.
+    ///
+    /// The error comes out of the [`Unifier::unify`] whose solution ran the
+    /// pass, and that call's caller reads it as about its own two values: one
+    /// that goes on from such an error, as a speculative comparison does,
+    /// would otherwise lose an equation that does not hold, and the value
+    /// would stand at its place with no cast (`lang.md` 3.4).
+    failed: Option<Box<Mismatch<'r>>>,
 }
 
 impl<'r> Unifier<'r> {
@@ -367,6 +381,7 @@ impl<'r> Unifier<'r> {
             first_meta: self.first_meta,
             runtime: Rc::default(),
             reported: Vec::new(),
+            failed: None,
         }
     }
 
@@ -386,6 +401,7 @@ impl<'r> Unifier<'r> {
         self.postponed.clear();
         self.runtime = Rc::default();
         self.reported.clear();
+        self.failed = None;
     }
 
     /// Notes where a `Runtime` meta was made. The elaborator calls this for
@@ -749,6 +765,19 @@ impl<'r> Unifier<'r> {
         self.postponed.iter().any(|equation| equation.mark == mark)
     }
 
+    /// The error of the waiting equation a pass found false, when one was.
+    ///
+    /// # Cost
+    ///
+    /// A copy of the error.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx::solve_for`.
+    pub fn failed(&self) -> Option<Box<Mismatch<'r>>> {
+        self.failed.clone()
+    }
+
     /// Takes back one equation that waits.
     ///
     /// It is what a cast of `lang.md` 3.4 does once it has wrapped the value:
@@ -887,7 +916,13 @@ impl<'r> Unifier<'r> {
     /// Tries every waiting equation again, oldest first, until a whole pass
     /// solves nothing. Each one is tried under the local definitions that were
     /// in force where it was made.
+    ///
+    /// An equation found false is kept in `failed` and is the error of this
+    /// pass and of every pass after it.
     fn round(&mut self, cx: &mut Cx<'r>, levels: &mut LevelGraph) -> Result<(), Failed<'r>> {
+        if let Some(failed) = &self.failed {
+            return Err(Failed::Mismatch(failed.clone()));
+        }
         loop {
             let mut solved = false;
             let mut failure = None;
@@ -959,6 +994,9 @@ impl<'r> Unifier<'r> {
             }
             self.postponed = kept;
             if let Some(failure) = failure {
+                if let Failed::Mismatch(mismatch) = &failure {
+                    self.failed = Some(mismatch.clone());
+                }
                 return Err(failure);
             }
             if !solved {

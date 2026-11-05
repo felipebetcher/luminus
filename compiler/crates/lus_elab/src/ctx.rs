@@ -5409,7 +5409,10 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// It is one equation like any other, so the unifier does the renaming and
     /// the scope check. An unknown that another equation already gave a value
     /// is left with it: the two stand for one and the same value of the
-    /// source, and the error of the definition is not this one.
+    /// source, and the error of the definition is not this one. The solution
+    /// may decide an equation that waited on it, and one it decides false is
+    /// the error of the definition: the type of a value against its place,
+    /// held by a cast that was not made, is one.
     ///
     /// # Cost
     ///
@@ -5441,7 +5444,11 @@ impl<'s, 'r> Ctx<'s, 'r> {
             }
         };
         match self.unify(origin, &value, stands_for) {
-            Ok(()) | Err(ElabError::Mismatch(_)) => Ok(()),
+            Ok(()) => Ok(()),
+            Err(ElabError::Mismatch(_)) => match self.unifier.failed() {
+                Some(failed) => Err(ElabError::Mismatch(failed)),
+                None => Ok(()),
+            },
             Err(other) => Err(other),
         }
     }
