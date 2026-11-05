@@ -308,36 +308,52 @@ with a capital; a function that gives a value does not.
 | the total `sub`, `div` and `rem` of `Nat`, which give 0, 0 and `a` where the operator owes | `truncated_difference`, `total_quotient`, `total_remainder` |
 | `int_floor`, `int_mod` | `floored_quotient`, `modulo` |
 | `add_wrap`, `add_checked` and their kin | `wrapping_sum`, `checked_sum` and their kin |
-| `min`, `max` of `machine.lus` | `minimum`, `maximum`, functions of `DecidableOrder` (below) |
+| `min`, `max` of `machine.lus` | `minimum`, `maximum`: one function each, over a `DecidableOrder` (below) |
+| `lesser`, `greater`, `int_lesser`, `int_greater` | `nat_minimum`, `nat_maximum`, `int_minimum`, `int_maximum` |
 | `lt`, `le`, `eq`, `ne` of `machine.lus`, `eq_ref`, `ne_ref`, the `less`, `less_equal`, `equal`, `not_equal` of `floats.lus`, `eq_nat`, `int_le_dec` and their kin | entries of `decide`, named `decide_` and the claim, `decide_less`, `decide_same`, which a program never names |
 | `NotAfter` | `BeforeOrSame` |
 | `Ord` | `Order` and `DecidableOrder` (below); the `Order` of `atomic.lus` becomes `MemoryOrder`, as C++ names it |
 
-- The arithmetic names are nouns: the five exist as nouns, `remainder`
-  has no verb, and the float externs are named so already.
-- `lesser`, `greater`, `int_lesser` and `int_greater` stay: whole words,
-  the specification functions of the least and the greatest of two `Nat`
-  and two `Int` that 3.1 reads (2.11). A function of one number that no
-  trait holds takes the number's name as prefix, as `int_lesser` does.
+- **One pattern per kind of name.**
+  - An operation is a noun, the same at every number and in every trait:
+    `sum`, `minimum`. The five of arithmetic exist as nouns, `remainder`
+    has no verb, and the float externs are named so already. Where `Nat` and `Int` each have a function that no
+    trait holds, the number's name comes first: `nat_minimum`,
+    `int_minimum`, the specification functions of the least of two numbers
+    that 3.1 reads (2.11). A function that only one number has needs no
+    prefix: `truncated_difference`, `floored_quotient`.
+  - What decides is named `decide`: the form `decide(P)`, the operation of
+    every trait `DecidableX`, and, with what it decides after it, the entries
+    of the table (`decide_less`) and a module's function
+    (`vec.decide_order`).
+  - A trait is a noun, and the parameter or field that holds one is the
+    trait's name in lower case: `addition: Addition(T)`, `order: Order(T)`,
+    `decidable_order: DecidableOrder(T)`; where a function takes two, they
+    are named by their role, `pair(first, second)`, `key_order`. An
+    instance is `of_` and the trait's name, in the module of its type:
+    `point.of_decidable_order`.
+  - A claim, and any field whose value is a type, starts with a capital:
+    `Less`, `Owes`.
 - **One function per operation.** `Less`, `LessEqual`, `sum`,
-  `difference`, `product`, `quotient` and `remainder` are each one function
-  of the prelude that reads an instance of its trait. It is the operation
-  where the table fills the instance: `Less(i, count)` is `i < count`, and
-  the name stands unapplied, `Sorted(Less, items)`. An instance a program
-  passes is read by its field: `o.Less(a, b)`, `addition.sum(...)`, and
-  `Less(a, b, order = o)` is LUS2046 naming `o.Less`.
+  `difference`, `product`, `quotient`, `remainder`, `minimum` and `maximum`
+  are each one function of the prelude that reads an instance of its trait.
+  Each is the operation where the table fills the instance:
+  `Less(i, count)` is `i < count`, and the name stands unapplied,
+  `Sorted(Less, items)`. An instance a program passes is read by its field:
+  `order.Less(a, b)`, `addition.sum(...)`, and `Less(a, b, order = order)`
+  is LUS2046 naming `order.Less`. `minimum` and `maximum` are written once
+  over a `DecidableOrder`, from its `decide`: no type writes them, and at
+  the integer types they compile to the `min` and `max` instructions.
 - What a name means at a number is a field of that number's instance, which
   no other name reaches: the `LessEqual` of `Nat` by recursion, and its
   `Less` from it, are fields of `Order(Nat)`. So `std.prelude` and
   `std.machine`, both in scope bare (2.9), hold one `Less` between them.
   An operator elaborates to that field's value at the number, so a
   comparison costs no unfolding of the function that reads the instance.
-- **Instances and modules.** An instance a program writes is named `of_`
-  and its trait, in the module of its type: `point.of_order`. A program
-  never writes the table's instances (LUS2046). The builders of `Order`
-  are in the module `order` and those of `DecidableOrder` in
-  `decidable_order`; a parameter that holds one is named `ordering`, since
-  a parameter named as a module hides it (4.7).
+- **Instances and modules.** A program never writes the table's
+  instances (LUS2046). The builders of `Order` are in the module `orders`
+  and those of `DecidableOrder` in `decidable_orders`, plural, so that a
+  parameter named after its trait hides no module (4.7).
 
 ## Traits of operations
 
@@ -394,41 +410,41 @@ passes.
   `LessEqual` to `Less`, in goal form. Every ordered type has one, whether
   its values run or not. `trichotomy` is what lets a proof split on two
   values without the classical module, so antisymmetry, the laws of a
-  pair and of a list, and `order.partial` are proved once, generically.
+  pair and of a list, and `orders.partial` are proved once, generically.
   `rat_le_dec` of `rationals.lus` is such a function.
 - `DecidableOrder(T)`, `free`, over `T: free Type`: `order: Order(T)` and
-  `compare`, which runs. A type whose values are copyable data writes this
+  `decide`, which runs. A type whose values are copyable data writes this
   one, and its claims read the `Order` inside. A type whose values do not
   run writes `Order` alone: no code holds its values. Each ordered type
   writes one instance.
 - `PartialOrder(T)`, `ghost`, for an order that is not total, sets by
   inclusion: `Less`; `LessEqual`, by default `Or(Less(a, b), Equal(a, b))`;
   `irreflexive`, `transitive`, and the laws that tie `LessEqual` to `Less`
-  and `Equal`, in goal form. `order.partial(o)` gives the `PartialOrder` of
+  and `Equal`, in goal form. `orders.partial(order)` gives the `PartialOrder` of
   an `Order`, its laws proved from `trichotomy`, for a lemma about partial
   orders. A partial order that runs is decided by a function by name; no
   generic algorithm takes one.
 
-`compare` takes two values and gives `Comparison(Less(a, b), Equal(a, b),
+`decide` takes two values and gives `Comparison(Less(a, b), Equal(a, b),
 Less(b, a))`, one case with its proof. It holds no token, so it is a term:
 it runs under `const`, stands in a type, and a proof may call it. The
-builders of `decidable_order` take `trichotomy` from it, so a type that
+builders of `decidable_orders` take `trichotomy` from it, so a type that
 runs never writes `trichotomy`. Its proofs come from the comparisons of
 numbers it calls and from `Equal` of a record, computed field by field; a
 case given the wrong proof does not check. The prelude declares
 `Comparison`, `free` as `Decision` is so that its tag runs, and `Or`, a
-`prop`. `minimum` and `maximum` are functions of `decidable_order` that
-read a `DecidableOrder`; at the integer types they are the `min` and `max`
-instructions.
+`prop`. The form `decide(Less(a, b))` and the field `decide` are one
+word for one act: the form decides a claim from the table, the field
+decides for its instance.
 
 **Data in memory.** A `Vec` is indexed by its items and used once, so no
 `DecidableOrder` has it as carrier. Its order is that of its contents,
-`order.lexicographic(item)` over `List(T)`, and
-`vec.compare(left, right, item)` reads both through their addresses with
+`orders.list(item)` over `List(T)`, and
+`vec.decide_order(left, right, item)` reads both through their addresses with
 read accesses and gives the `Comparison` of `left.items` and
 `right.items`. Text is ordered the same way. A function that takes tokens
 is an action (4.5), so such a comparison runs in code only. `std/` names
-its function type once, `CompareInPlace(T, order)`, so every container
+its function type once, `InPlaceDecider(T, order)`, so every container
 keyed by data in memory takes the same kind of value, with the tokens in
 its type (4.5).
 
@@ -437,20 +453,20 @@ what it gives is a value form, usable as an instance, through which a call
 is direct (2.15). It takes its parts as binders the table fills, so the
 order of a number is never written:
 
-- `lexicographic(item)`, in `order`: lists item by item. The first
+- `list(item)`, in `orders`: lists item by item, lexicographic. The first
   difference decides, and a list that ends first comes first.
 - `pair(first, second)`, in both modules: two values. The first decides,
   and on a tie the second.
-- `by_key(key, of_key)`, in both modules: the order of a key computed from
+- `by_key(key, key_order)`, in both modules: the order of a key computed from
   the value, with the key's order and a proof that the key tells any two
   values apart, found where conversion shows it. `Point` is ordered by the
   pair `(x, y)`, and eta of records shows that the pair tells two points
   apart.
-- `reversed(of)`, in both modules: the opposite order, as Rust's
+- `reversed(order)`, in both modules: the opposite order, as Rust's
   `Reverse`, Haskell's `Down` and Mathlib's `OrderDual`: a descending
   sort, a heap of the largest.
 
-The builders of `decidable_order` also build `DecidableEquality`. Rust's
+The builders of `decidable_orders` also build `DecidableEquality`. Rust's
 `derive(Ord)`, Mathlib's `LinearOrder.lift'` and Haskell's `comparing` do
 this job. An order no piece builds proves its laws by hand, where in Rust
 a wrong order breaks `sort` with no error.
@@ -486,21 +502,23 @@ pub Order = ghost type (T: Type) {
 pub DecidableOrder = free type (T: free Type) {
     pub DecidableOrder(
         order: Order(T),
-        compare: function (a: T, b: T) -> Comparison(order.Less(a, b), Equal(a, b), order.Less(b, a)),
+        decide: function (a: T, b: T) -> Comparison(order.Less(a, b), Equal(a, b), order.Less(b, a)),
     ),
 };
 
 // money.lus: values that do not run, ordered by cents; the order of Int from the table
-pub of_order: Order(Money) = order.by_key(key = function (m) { m.cents });
+pub of_order: Order(Money) = orders.by_key(key = function (m) { m.cents });
 
 // point.lus: copyable values, ordered by x and then y; the orders of u64 from the table
-pub of_order: DecidableOrder(Point) = decidable_order.by_key(
+pub of_decidable_order: DecidableOrder(Point) = decidable_orders.by_key(
     key = function (p) { (p.x, p.y) },
-    of_key = decidable_order.pair(),
+    key_order = decidable_orders.pair(),
 );
 
-fact: Sorted(point.of_order.order.Less, points)            // a claim reads the Order inside
-result = vec.compare(left = name.ref, right = other.ref);  // text: the order of u8 from the table
+fact: Sorted(point.of_decidable_order.order.Less, points)       // a claim reads the Order inside
+result = vec.decide_order(left = name.ref, right = other.ref);  // text: the order of u8 from the table
+smaller = minimum(a = x, b = y);                                 // u64: the table fills it
+closer = minimum(a = p, b = q, decidable_order = point.of_decidable_order);
 
 pub total = function (
     T: free Type,
