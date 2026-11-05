@@ -8245,6 +8245,15 @@ fn unknown_read<'r>(
     Ok(None)
 }
 
+/// Whether two types are one term at `depth`. The store writes a term once,
+/// so two equal types quote to one id; a type that does not quote counts as
+/// another.
+fn same_type<'r>(cx: &mut Cx<'r>, depth: Lvl, one: &Value<'r>, other: &Value<'r>) -> bool {
+    let one = quote(cx, depth, one, QuoteMode::Folded);
+    let other = quote(cx, depth, other, QuoteMode::Folded);
+    matches!((one, other), (Ok(one), Ok(other)) if one == other)
+}
+
 /// Whether a term is a variable, or fields of one: its type is the one its
 /// binder declares.
 fn is_a_path<'r>(cx: &Cx<'r>, term: TermId) -> bool {
@@ -8300,13 +8309,19 @@ fn closing<'r>(
             continue;
         }
         let held = scope.facts.iter().take(scope.held);
-        let (proof, declared) = match held.into_iter().find(|fact| fact.term == term) {
-            Some(fact) => (fact.value, Some(read_at.unwrap_or(fact.ty))),
-            // A local is written at the type it was read at too, where the
-            // decision says: one bound to another proof is typed by its
-            // value where the binding is read again.
+        // `retyped` says that the hypothesis is written at a type of its own:
+        // the one the decision read, where it is not the type of the fact
+        // that holds the proof. A proof held at the type it was read at is
+        // written as it is, a variable with no binding around it.
+        let (proof, declared, retyped) = match held.into_iter().find(|fact| fact.term == term) {
+            Some(fact) => match read_at {
+                Some(ty) if !same_type(cx, depth, &ty, &fact.ty) => (fact.value, Some(ty), true),
+                _ => (fact.value, Some(fact.ty), false),
+            },
+            // A local that no held fact holds is written by its value, at the
+            // type its binder declares.
             None => match value_of(cx, scope.arity, term) {
-                Some(value) => (value, read_at),
+                Some(value) => (value, None, false),
                 None => return Ok(None),
             },
         };
@@ -8327,7 +8342,7 @@ fn closing<'r>(
         // read by the type the binding declares: the term holds the value
         // under that type (`lang.md` section 3, "The locals").
         let written = match declared {
-            Some(ty) if read_at.is_some() || !is_a_path(cx, written) => {
+            Some(ty) if retyped || !is_a_path(cx, written) => {
                 let ty = unfolded(cx, at, &read, &ty)?;
                 // The binding writes the declared type, so every local the
                 // type names is kept, though the value reads none of it: a
