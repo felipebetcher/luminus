@@ -788,7 +788,7 @@ where two related values are one value. `Related` is any function `function
 `Bag = Quotient(Permutation)`. A value is made by `.Class(value)`, and the
 program holds the value with no tag, as a type of one constructor and one
 field is held (section 5). Two classes are equal where their values are
-`Equivalent(T, Related, u, v)`, the least equivalence that holds `Related`,
+`Equivalent(Related, u, v)`, the least equivalence that holds `Related`,
 a `proposition` of the prelude with the constructors `.Step(related)`,
 `.Same`, `.Back(forth)` and `.Through(first, then)`: an equality is an
 equivalence, so the relation need not be one. `.Class` is no record: eta does

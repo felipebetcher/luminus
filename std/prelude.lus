@@ -143,7 +143,7 @@ public cast_with = function (
 // whose result is a `Computes` is a rule: conversion reads `from` as `to`
 // wherever the two sides were found different, as it reads a definition
 // (lang.md 1.5). The lemma is its proof.
-public Computes = function (T: Type, from: T, to: T) -> proposition Type {
+public Computes = function (T: Type = _, from: T, to: T) -> proposition Type {
     from == to
 };
 
@@ -155,15 +155,15 @@ public Computes = function (T: Type, from: T, to: T) -> proposition Type {
 // for two related values. Two classes are Equal where their values are
 // Equivalent: the least equivalence that holds Related, so any relation will
 // do.
-public Quotient = type (T: Type, Related: function (a: T, b: T) -> proposition Type) {
+public Quotient = type (T: Type = _, Related: function (a: T, b: T) -> proposition Type) {
     public Class(value: T),
 };
 
-public Equivalent = proposition type (T: Type, Related: function (a: T, b: T) -> proposition Type, a: T, b: T) {
-    public Step(x: T, y: T, related: Related(x, y)): Self(Related, x, y),
-    public Same(x: T): Self(Related, x, x),
-    public Back(x: T, y: T, forth: Self(Related, y, x)): Self(Related, x, y),
-    public Through(x: T, y: T, z: T, first: Self(Related, x, y), then: Self(Related, y, z)): Self(Related, x, z),
+public Equivalent = proposition type (T: Type = _, Related: function (a: T, b: T) -> proposition Type, a: T, b: T) {
+    public Step(x: T = _, y: T = _, related: Related(x, y)): Self(Related, x, y),
+    public Same(x: T = _): Self(Related, x, x),
+    public Back(x: T = _, y: T = _, forth: Self(Related, y, x)): Self(Related, x, y),
+    public Through(x: T = _, y: T = _, z: T = _, first: Self(Related, x, y), then: Self(Related, y, z)): Self(Related, x, z),
 };
 
 // ---- Option and decisions --------------------------------------------------
