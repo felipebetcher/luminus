@@ -1,10 +1,12 @@
-error[LUS2009]: no binder of that name: `alloc` is not a binder of this constructor
-   --> compiler/tests/check/fail/an_allocator_without_a_split_of_its_token/main.lus:105:5
+error[LUS2002]: cannot infer: cannot infer `split`; write `split = ...`
+   --> compiler/tests/check/fail/an_allocator_without_a_split_of_its_token/main.lus:104:19
     |
-105 |     alloc = hand_out,
-    |     ^^^^^
-    = name: alloc
-    = binders: Instance, State, Owned, Fits, allocate, allocate_array, resize, deallocate, deallocate_array, split, join, leak, plain, objective, shallow, objective_instance, home
+104 | none: Allocator = .Allocator(   //~ ERROR LUS2002
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = type: tracked function (inst: Name, T: Type, at: Ref(T), p: Part, q: Part, alloc: Whole(inst, at, part_sum(p, q))) -> (left: Whole(inst, at, p), right: Whole(inst, at, q))
+    = unknown: ?9
+    = binder: split
+    = write: split = ...
 
 error[LUS2001]: type mismatch: expected `tracked function (inst: Name, T: Type, at: Ref(T), p: Part, q: Part, alloc: Whole(inst, at, part_sum(p, q))) -> (left: Whole(inst, at, p), right: Whole(inst, at, q))`, found `tracked function (inst: Name, T: Type, at: Ref(T), p: Part, q: Part, alloc: Whole(inst, at, part_sum(p, q))) -> (alloc'1: Whole(inst, at, part_sum(p, q)))`
    --> compiler/tests/check/fail/an_allocator_without_a_split_of_its_token/main.lus:129:13

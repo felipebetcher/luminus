@@ -1599,20 +1599,22 @@ module std.floats
   item pub zero_of def after 64
   item pub sign_xor def after 65
   item pub nearest def after 66
-  item pub sum_outcome def after 67
-  item pub difference_outcome def after 68
-  item pub product_outcome def after 69
-  item pub quotient_outcome def after 70
-  item pub isqrt def after 71
-  item pub root_bits def after 72
-  item pub root_outcome def after 73
-  item pub fused_outcome def after 74
-  item pub sum extern after 75
-  item pub difference extern after 76
-  item pub product extern after 77
-  item pub quotient extern after 78
-  item pub square_root extern after 79
-  item pub fused_multiply_add extern after 80
+  item pub converted_outcome def after 67
+  item pub sum_outcome def after 68
+  item pub difference_outcome def after 69
+  item pub product_outcome def after 70
+  item pub quotient_outcome def after 71
+  item pub isqrt def after 72
+  item pub root_bits def after 73
+  item pub root_outcome def after 74
+  item pub fused_outcome def after 75
+  item pub sum extern after 76
+  item pub difference extern after 77
+  item pub product extern after 78
+  item pub quotient extern after 79
+  item pub square_root extern after 80
+  item pub fused_multiply_add extern after 81
+  item pub to_precision extern after 82
 module examples.floating
   path examples/floating.lus
   state ok
@@ -1632,6 +1634,8 @@ module examples.floating
   bound sign_bit = floats.sign_bit
   bound class_of = floats.class_of
   bound Before = floats.Before
+  bound NotAfter = floats.NotAfter
+  bound Same = floats.Same
   bound negate = floats.negate
   bound abs = floats.abs
   bound copysign = floats.copysign
@@ -1653,14 +1657,16 @@ module examples.floating
   bound fused_multiply_add = floats.fused_multiply_add
   bound Gives = floats.Gives
   bound difference_outcome = floats.difference_outcome
+  bound to_precision = floats.to_precision
   item round_trip def after 2
   item magnitude def after 3
   item signed def after 4
   item number def after 5
   item no_number def after 6
-  item mean def after 7
-  item wrong def after 8
-  item main def after 9
+  item answer def after 7
+  item mean def after 8
+  item wrong def after 9
+  item main def after 10
 module std.rounding
   path std/rounding.lus
   state ok
