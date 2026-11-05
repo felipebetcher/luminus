@@ -1,0 +1,18 @@
+// `Small` is `Type` at a level of its own, and `Big: Small = Small` gives it
+// as a value of itself: one mention is `Type`, the other its type, one level
+// above. Each mention of a definition in `main` is a copy of it at levels of
+// its own (lang.md 1.4), so the two levels are two and no cycle closes. The
+// copy of `identity` is the function `identity`: levels are erased, and the
+// program calls it as it is written.
+
+(Host, puts) = std.effects;
+
+identity = function (T: Type, x: T) -> T { x };
+Small = Type;
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    Big: Small = Small;
+    numbers: Array(u64, 1) = [2];
+    at = identity(x = numbers.pointer);
+    puts(text = "two levels");
+};
