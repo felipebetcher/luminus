@@ -1362,4 +1362,3 @@ fn self_global<'r>(ctx: &mut Ctx<'_, 'r>, pi: TermId) -> Elab<'r, GlobalId> {
     ctx.set_definition_global(global);
     Ok(global)
 }
-

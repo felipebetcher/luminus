@@ -3619,7 +3619,10 @@ fn common_offset<S: Terms>(
     };
     let left = with_offset(add, left_base, left_offset - &common);
     let right = with_offset(add, right_base, right_offset - &common);
-    Ok(Some(Value::new(ValueKind::Global(order, few![Elim::App(few![left, right])]))))
+    Ok(Some(Value::new(ValueKind::Global(
+        order,
+        few![Elim::App(few![left, right])],
+    ))))
 }
 
 /// What a number is past its closed offset, and the offset: `x` and `k` for

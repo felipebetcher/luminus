@@ -387,7 +387,8 @@ impl<'f> Walk<'f> {
         }
         // A proposition reaches no `Mask`: a proof of it is erased and gives
         // no token, so no bound of it is read (`lang.md` 3.6, rule 4 of 1.3).
-        if matches!(self.judgment, Judgment::Depth(..)) && crate::claims::is_claim(kernel, cx, ty)? {
+        if matches!(self.judgment, Judgment::Depth(..)) && crate::claims::is_claim(kernel, cx, ty)?
+        {
             return Ok(true);
         }
         let normal = whnf(kernel, ty)?;

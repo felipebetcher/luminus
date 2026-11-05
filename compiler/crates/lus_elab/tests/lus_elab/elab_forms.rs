@@ -971,9 +971,8 @@ fn a_runtime_function_names_its_runtime_binders_and_leaves_out_the_erased_ones()
 
 #[test]
 fn an_erased_function_takes_its_binders_by_position_but_the_ones_with_a_default() {
-    let out = classes(
-        "external sym: function (a: Natural = _, b: Natural = _, e: a == b) -> b == a;\n",
-    );
+    let out =
+        classes("external sym: function (a: Natural = _, b: Natural = _, e: a == b) -> b == a;\n");
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert_eq!(out.roles, "sym(a implicit, b implicit, e positional)\n");
 }

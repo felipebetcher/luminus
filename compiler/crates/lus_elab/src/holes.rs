@@ -8315,7 +8315,8 @@ fn closing<'r>(
             _ => None,
         };
         if retyped.is_none()
-            && let Some((written, names_parameter, mentions)) = read.proofs.borrow().get(&term).cloned()
+            && let Some((written, names_parameter, mentions)) =
+                read.proofs.borrow().get(&term).cloned()
         {
             waiting.extend(mentions);
             proofs.push((written, names_parameter));

@@ -85,7 +85,8 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, item: ItemRef, window: Window) -> Elab<'
         // reports.
         let _ = lus_core::check::written::check_group(cx, levels, &[global]);
     }
-    if !ctx.level_copies() && lus_core::instance::closes_cycle(ctx.levels(), window.edges as usize) {
+    if !ctx.level_copies() && lus_core::instance::closes_cycle(ctx.levels(), window.edges as usize)
+    {
         return Ok(Closed::Again);
     }
     let signature = ctx.cx().signature();

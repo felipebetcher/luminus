@@ -1425,8 +1425,10 @@ fn a_number_not_known_is_kept_below_part_one() {
          \x20   -> bytes.Kept(u8, [.Initialized(bytes.number(n))], p) { _ };\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
-    let out = run("public proof = function (p: memory.Part = _, b: Byte = _)\n\
-         \x20   -> bytes.Kept(u8, [.Initialized(b)], p) { _ };\n");
+    let out = run(
+        "public proof = function (p: memory.Part = _, b: Byte = _)\n\
+         \x20   -> bytes.Kept(u8, [.Initialized(b)], p) { _ };\n",
+    );
     assert_eq!(out.codes, vec!["LUS3005".to_string()], "{}", out.text);
 }
 
