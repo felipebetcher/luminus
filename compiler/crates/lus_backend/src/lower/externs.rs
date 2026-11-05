@@ -2704,7 +2704,7 @@ impl<'r> Ask<'_, '_, 'r> {
                 .ok_or_else(|| self.internal("a key names a constructor the signature lacks"))?;
             let Some(op) = Rmw::ALL
                 .into_iter()
-                .find(|op| name.eq_ignore_ascii_case(op.text()))
+                .find(|op| name == op.constructor())
             else {
                 continue;
             };

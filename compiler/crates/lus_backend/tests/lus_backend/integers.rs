@@ -1864,7 +1864,7 @@ fn binary_rows(signed: bool) -> Vec<(IntegerRow, Binary)> {
                 Compare::LessEqualUnsigned
             }),
         ),
-        (IntegerRow::Equal, Binary::Compare(Compare::Equal)),
+        (IntegerRow::Eq, Binary::Compare(Compare::Equal)),
         (IntegerRow::Ne, Binary::Compare(Compare::NotEqual)),
         (IntegerRow::AddWrap, Binary::Int(IntOp::Add(Wrap::May))),
         (IntegerRow::SubWrap, Binary::Int(IntOp::Sub(Wrap::May))),

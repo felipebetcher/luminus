@@ -4144,7 +4144,7 @@ mod tests {
 
     #[test]
     fn an_unknown_constructor_is_reported() {
-        let text = "variant Decision { yes; no; }\nfunction f() -> () {\nb0():\n    v0 = make Decision.maybe()\n    return\n}\n";
+        let text = "variant Dec { yes; no; }\nfunction f() -> () {\nb0():\n    v0 = make Dec.maybe()\n    return\n}\n";
         let (line, column, message) = one_error(text);
         assert_eq!((line, column), (4, 19));
         assert!(message.contains("maybe"), "{message}");

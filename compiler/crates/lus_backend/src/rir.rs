@@ -877,7 +877,7 @@ impl ReduceOp {
 pub enum Rmw {
     /// `add`, which wraps.
     Add,
-    /// `truncated_difference`, which wraps.
+    /// `sub`, which wraps.
     Sub,
     /// `or`, bit by bit.
     Or,
@@ -888,6 +888,16 @@ pub enum Rmw {
 impl Rmw {
     /// Every operation, in the order `atomic.lus` declares them.
     pub const ALL: [Rmw; 4] = [Rmw::Add, Rmw::Sub, Rmw::Or, Rmw::And];
+
+    /// The constructor of `Rmw` of `atomic.lus` that names it.
+    pub fn constructor(self) -> &'static str {
+        match self {
+            Rmw::Add => "Sum",
+            Rmw::Sub => "Difference",
+            Rmw::Or => "Or",
+            Rmw::And => "And",
+        }
+    }
 
     /// Its name in LLVM, and in the text form after `atomic`.
     pub fn text(self) -> &'static str {

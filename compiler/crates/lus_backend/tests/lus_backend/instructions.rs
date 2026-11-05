@@ -166,7 +166,7 @@ impl Hand {
         }
         let rmw = b.declare_type_of("Rmw", &[], &[], Some(Class::Zero));
         let mut rmws = BTreeMap::new();
-        for name in ["Add", "Sub"] {
+        for name in ["Sum", "Difference"] {
             rmws.insert(name, b.declare_ctor(rmw, name, &[], &[]));
         }
         let (sort, other) = (b.sort(), b.sort());
@@ -245,7 +245,7 @@ impl Hand {
     fn rmw_of(&mut self, sub: bool) -> TermId {
         let ctor = *self
             .rmws
-            .get(if sub { "Sub" } else { "Add" })
+            .get(if sub { "Difference" } else { "Sum" })
             .expect("an operation");
         self.b.ctor(ctor)
     }
@@ -4040,7 +4040,7 @@ impl Machine {
         // div_checked(sign, width, a, b) -> Result(Integer(sign, width), Fact)
         let quotient = machine.of(hand, 3, 2);
         let result = hand.result_of(quotient, fact);
-        machine.div_checked = hand.function_of("machine.div_checked", &binders[..4], result);
+        machine.div_checked = hand.function_of("machine.checked_quotient", &binders[..4], result);
         // convert_wrap(from_sign, from_width, to_sign, to_width, x:
         // Integer(from_sign, from_width))
         //     -> (bits: Integer(to_sign, to_width), same: ghost Fact)
@@ -4049,7 +4049,7 @@ impl Machine {
         let bits = machine.operand(hand, "bits", 2, 1);
         let same = hand.b.erased("same", fact);
         let result = hand.b.tuple_ty(&[bits, same]);
-        machine.convert_wrap = hand.function_of("machine.convert_wrap", &binders, result);
+        machine.convert_wrap = hand.function_of("machine.wrapping_convert", &binders, result);
         machine
     }
 

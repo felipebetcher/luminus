@@ -246,7 +246,7 @@ fn a_variant_whose_constructors_have_no_field_is_its_tag_of_one_byte() {
     // no field is the tag alone.
     let program = read(PROGRAM);
     let found = layouts(&program, Target::Arm64Apple);
-    let dec = variant_layout(&program, &found, "Dec");
+    let dec = variant_layout(&program, &found, "Decision");
     assert_eq!(dec.size_align(), SizeAlign::new(1, 1));
     assert_eq!(dec.tag_offset, 0);
     assert_eq!(dec.tag_size, 1);

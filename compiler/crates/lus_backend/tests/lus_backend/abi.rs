@@ -1585,7 +1585,7 @@ fn clang_ir(target: Target) -> String {
 // Reading a module.
 
 /// One `declare` line, taken apart: what it gives back and what it takes.
-#[derive(Clone, PartialEq, Equal, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 struct Signature {
     /// The LLVM result type.
     result: String,
