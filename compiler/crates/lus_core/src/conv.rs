@@ -732,8 +732,12 @@ impl<'r> Conversion<'_, 'r> {
         };
         match (&left, &right) {
             (Value::Rigid(..), Value::Rigid(..)) => {
-                return Ok(match (one_of(&left)?, one_of(&right)?) {
-                    (Some(one), Some(other)) if same_one(&one, &other) => Some(Conv::Equal),
+                // The other side is read only where this one has one value.
+                let Some(one) = one_of(&left)? else {
+                    return Ok(None);
+                };
+                return Ok(match one_of(&right)? {
+                    Some(other) if same_one(&one, &other) => Some(Conv::Equal),
                     _ => None,
                 });
             }

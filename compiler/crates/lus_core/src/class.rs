@@ -2399,17 +2399,34 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
                 self.close(fresh.len());
                 found?
             }
+            // A field at a time, each under the ones before: the first that
+            // is no claim ends it, and the fields after it are not read.
             Value::TupleTy(closure, _) => {
-                let fresh = self.open(&closure, next)?;
-                let opened = fresh.len();
-                let first = self.inner.len().saturating_sub(opened);
-                let types: Vec<Option<Value<'r>>> = self.inner[first..].to_vec();
+                let binders = self
+                    .cx
+                    .store()
+                    .telescope(closure.telescope)
+                    .ok_or(CoreError::BadId)?
+                    .to_vec();
+                let mut env = closure.env;
+                let mut opened = 0;
                 let mut all = Ok(true);
-                for ty in types {
-                    match ty.map(|ty| self.claim(ty, next)).unwrap_or(Ok(false)) {
-                        Ok(true) => {}
-                        other => {
-                            all = other;
+                for binder in &binders {
+                    let field = eval_at(self.cx, &env, binder.ty, next)
+                        .and_then(|ty| self.claim(ty, next).map(|claim| (ty, claim)));
+                    match field {
+                        Ok((ty, true)) => {
+                            let var = Value::var(self.level());
+                            env = env.push(self.cx.region(), var);
+                            self.inner.push(Some(ty));
+                            opened += 1;
+                        }
+                        Ok((_, false)) => {
+                            all = Ok(false);
+                            break;
+                        }
+                        Err(error) => {
+                            all = Err(error);
                             break;
                         }
                     }
