@@ -1887,7 +1887,7 @@ impl<'r> Conversion<'_, 'r> {
         };
 
         let mut places = Places::default();
-        let binders = self.binders(at, here, &left_closure, &right_closure, false)?;
+        let binders = self.binders(at, here, &left_closure, &right_closure)?;
         if let Some(settled) = places.add(binders) {
             return Ok(settled);
         }
@@ -2244,7 +2244,7 @@ impl<'r> Conversion<'_, 'r> {
                 if some(left_closure) != some(right_closure) {
                     return Ok(self.different(left, right));
                 }
-                self.binders(at, (left, right), left_closure, right_closure, true)
+                self.binders(at, (left, right), left_closure, right_closure)
             }
             // The type a tuple was written with is not compared, and it is
             // read only where two fields differ: a field it declares a claim
@@ -2481,7 +2481,7 @@ impl<'r> Conversion<'_, 'r> {
         left: &Closure<'r>,
         right: &Closure<'r>,
     ) -> Result<Conv<'r>, CoreError> {
-        let binders = self.binders(at, here, left, right, false)?;
+        let binders = self.binders(at, here, left, right)?;
         let mut places = Places::default();
         if let Some(settled) = places.add(binders) {
             return Ok(settled);
@@ -2500,21 +2500,16 @@ impl<'r> Conversion<'_, 'r> {
     }
 
     /// The binders of two telescopes, under the same fresh variables. The
-    /// written marks, the implicit flags and the keys must be equal; the
-    /// names, the roles and the defaults are not compared.
-    ///
-    /// `fields` is for the fields of two tuple types, which are the same
-    /// types in the same order (`lang.md` 2.13). Whether a field is left
-    /// out follows from its mark and from the class of its type, and a
-    /// field of a type variable is read at each instance (`lang.md` 1.2):
-    /// the flag is not compared there.
+    /// written marks and the keys must be equal; the names, the implicit
+    /// flags, the roles and the defaults are not compared. Which binders a
+    /// call leaves out is read off the type the call goes through, and
+    /// decides nothing that is erased (`lang.md` 2.3).
     fn binders(
         &mut self,
         at: At,
         here: (&Value<'r>, &Value<'r>),
         left: &Closure<'r>,
         right: &Closure<'r>,
-        fields: bool,
     ) -> Result<Conv<'r>, CoreError> {
         let count = self.cx.store().telescope_len(left.telescope);
         if count != self.cx.store().telescope_len(right.telescope) {
@@ -2532,7 +2527,7 @@ impl<'r> Conversion<'_, 'r> {
         for (place, (left, right)) in left.iter().zip(right.iter()).enumerate() {
             let place = index(place);
             let answer = self.step(Step::Binder(place), |run| {
-                run.binder(at.under(place), here, left, right, fields)
+                run.binder(at.under(place), here, left, right)
             })?;
             if let Some(found) = places.add(answer) {
                 settled = Some(found);
@@ -2552,12 +2547,8 @@ impl<'r> Conversion<'_, 'r> {
         here: (&Value<'r>, &Value<'r>),
         left: &OpenBinder<'r>,
         right: &OpenBinder<'r>,
-        fields: bool,
     ) -> Result<Conv<'r>, CoreError> {
-        if left.written != right.written
-            || (!fields && left.implicit != right.implicit)
-            || left.key != right.key
-        {
+        if left.written != right.written || left.key != right.key {
             return Ok(self.different(here.0, here.1));
         }
         self.values(at, &left.ty, &right.ty)

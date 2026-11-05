@@ -482,7 +482,9 @@ pub enum Role {
 ///
 /// In a telescope the `ty` of binder `i` stands under binders `0..i`, and
 /// `default` stands under the same binders as `ty`. Conversion reads `ty`,
-/// `written` and `implicit` and ignores `role` and `default`.
+/// `written` and `key`, and ignores `implicit`, `role` and `default`: which
+/// binders a call leaves out is read off the type it goes through
+/// (`lang.md` 2.3).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Binder {
     /// The name, for printing only.
@@ -492,7 +494,7 @@ pub struct Binder {
     /// The mark written at the head of the type, when one was.
     pub written: Written,
     /// True when a caller leaves this argument out and the checker infers it
-    /// (`lang.md` 2.3).
+    /// (`lang.md` 2.3). Conversion does not read it.
     pub implicit: bool,
     /// How a call gives its argument. Conversion does not read it.
     pub role: Role,
