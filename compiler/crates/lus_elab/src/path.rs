@@ -4,7 +4,7 @@
 //! settles that before this is called.
 //!
 //! What is left is `base.field` on a value: a field of a tuple, a field of a
-//! value whose type has exactly one constructor that refines no index
+//! value whose type has exactly one constructor, which may refine an index
 //! (`lang.md` 2.10), or the self name of a tuple type, whose fields are
 //! variables of the context and no projection at all.
 //!
@@ -351,9 +351,8 @@ fn tuple_fields<'r>(
     Ok(fields_from(&open))
 }
 
-/// The fields of a value whose type has exactly one constructor, visible here,
-/// whose result is the type applied to its own parameters (`lang.md` 2.10).
-/// `None` when the type is not one of those.
+/// The fields of a value whose type has exactly one constructor, visible here
+/// (`lang.md` 2.10). `None` when the type is not one of those.
 fn record_fields<'r>(
     ctx: &mut Ctx<'_, 'r>,
     type_con: TypeConId,
@@ -392,11 +391,9 @@ pub(crate) fn record_closure<'r>(
     let Some(decl) = ctx.cx().signature().ctor(only) else {
         return Ok(None);
     };
-    // A constructor that refines an index says more about the value than a
-    // projection can give back, so such a value is taken apart with a binding.
-    if !decl.result_indices.is_empty() {
-        return Ok(None);
-    }
+    // A constructor that refines an index takes a path too: its fields name
+    // the parameters and never the indices, so the path reads the field and
+    // not the equation of the index (`lang.md` 2.10).
     let fields = decl.fields;
     let Some(owner) = ctx.cx().signature().type_con(type_con) else {
         return Ok(None);
@@ -406,7 +403,7 @@ pub(crate) fn record_closure<'r>(
         return Err(ElabError::Core(CoreError::Malformed));
     }
     // The fields of a constructor stand under the parameters of its type, and
-    // the expected type carries those.
+    // the expected type carries those first, before its indices.
     let env = Env::empty().extend(ctx.cx().region(), args.iter().take(params).cloned());
     let body = ctx.add(Term::Ctor(only), Origin::CHECKER);
     Ok(Some(Closure {
@@ -452,6 +449,42 @@ pub(crate) fn the_one_constructor<'r>(ctx: &Ctx<'_, 'r>, type_con: TypeConId) ->
         return None;
     };
     ctx.ctor_is_visible(type_con, only).then_some(only)
+}
+
+/// Whether a type has exactly one constructor and that constructor refines
+/// an index. A path the program writes reads its fields, but its cell is not
+/// cut, and neither the search of `lang.md` 4.6 nor the hypotheses of 3.1 go
+/// into it on their own (`lang.md` 2.10, 3.1, 4.6).
+pub(crate) fn refines_an_index<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> bool {
+    let Value::TypeCon(type_con, _) = ty else {
+        return false;
+    };
+    let signature = ctx.cx().signature();
+    let Some(decl) = signature.type_con(*type_con) else {
+        return false;
+    };
+    let [only] = decl.ctors[..] else {
+        return false;
+    };
+    signature
+        .ctor(only)
+        .is_some_and(|ctor| !ctor.result_indices.is_empty())
+}
+
+/// The fields the checker reads on its own in a value of this type, for the
+/// hypotheses of `lang.md` 3.1: those of a tuple, or of a type of one
+/// constructor that refines no index. Through a path a field of one that
+/// refines an index is not tied to the indices of the value, so a binding
+/// puts its fields in reach (`lang.md` 2.10). `None` for any other type.
+pub(crate) fn searched_fields<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    forced: &Value<'r>,
+    base: &Value<'r>,
+) -> Elab<'r, Option<Vec<Field<'r>>>> {
+    if refines_an_index(ctx, forced) {
+        return Ok(None);
+    }
+    fields_of(ctx, forced, base)
 }
 
 /// LUS2045 on a field of a proof whose type is no claim (rule 4 of
@@ -515,14 +548,12 @@ fn is_path<'r>(ctx: &Ctx<'_, 'r>, term: TermId, depth: u32) -> bool {
 }
 
 /// The names of the fields a value of this type has, when a path is allowed on
-/// it at all. A type with two constructors, or one whose constructor refines
-/// an index, has none to offer.
+/// it at all. A type with two constructors has none to offer.
 fn field_names<'r>(ctx: &mut Ctx<'_, 'r>, forced: &Value<'r>) -> Vec<String> {
     let telescope = match forced {
         Value::TupleTy(closure, _) => Some(closure.telescope),
         Value::TypeCon(type_con, _) => the_one_constructor(ctx, *type_con)
             .and_then(|ctor| ctx.cx().signature().ctor(ctor))
-            .filter(|decl| decl.result_indices.is_empty())
             .map(|decl| decl.fields),
         _ => None,
     };

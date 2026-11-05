@@ -4931,14 +4931,16 @@ pub fn project<'r>(
 ///
 /// One [`see_through_local`] of the value, then constant for a tuple or a
 /// constructor (a lookup of the field; a constructor reads the signature once
-/// for its arity). A stuck value pushes the projection on its spine, which
-/// copies a spine of two or more; a glued value gets a new cell that is not
-/// run.
+/// for its arity). A constructor under a cast costs one
+/// [`field_under_cast`]. A stuck value pushes the projection on its spine,
+/// which copies a spine of two or more; a glued value gets a new cell that is
+/// not run.
 ///
 /// # Mirrors
 ///
 /// `lus_kernel::eval::project` checks this again: the projection of a field
-/// from a tuple or a constructor (`lang.md` 2.13).
+/// from a tuple, a constructor or a constructor under a cast (`lang.md` 1.5,
+/// 2.10, 2.13).
 ///
 /// # Called by
 ///
@@ -4962,6 +4964,16 @@ pub fn project_at<'r>(
             let (params, _) = ctor_arity(cx, id)?;
             at(&args, params.saturating_add(field as usize))
         }
+        // A constructor under a cast gives its field cast along the cast,
+        // as the branch of a `match` reads it, whatever the indices the cast
+        // gives it (`lang.md` 1.5 and 2.10).
+        Value::Rigid(Head::Cast(cast), spine)
+            if spine.is_empty()
+                && let Some(found) =
+                    field_under_cast(cx, cast, field, depth.saturating_add(1))? =>
+        {
+            Ok(found)
+        }
         Value::Rigid(head, mut spine) => {
             spine.push(cx.region(), Elim::Proj(field, name));
             Ok(Value::Rigid(head, spine))
@@ -4979,6 +4991,35 @@ pub fn project_at<'r>(
         // for a tuple and for a type with one constructor (2.10).
         _ => Err(CoreError::Malformed),
     }
+}
+
+/// The field `field` of a constructor under a cast between two applications
+/// of its `type`: the field at the target's parameters, cast along the
+/// cast's equality, as [`under_cast`] gives the branch of a `match` its
+/// fields. `None` where the value cast is no constructor of that `type`.
+///
+/// # Cost
+///
+/// One [`cast_constructor`], which casts every field up to the last, since
+/// the type of a field stands on the fields before it.
+fn field_under_cast<'r>(
+    cx: &Cx<'r>,
+    cast: &CastValue<'r>,
+    field: u32,
+    depth: u32,
+) -> Result<Option<Value<'r>>, CoreError> {
+    let Value::Ctor(ctor, args) = force_at(cx, cast.value, depth)? else {
+        return Ok(None);
+    };
+    let from = force_at(cx, cast.from, depth)?;
+    let to = force_at(cx, cast.to, depth)?;
+    let Some((Value::Ctor(_, whole), _)) =
+        cast_constructor(cx, (&from, &to), cast.eq, (ctor, &args), depth)?
+    else {
+        return Ok(None);
+    };
+    let (params, _) = ctor_arity(cx, ctor)?;
+    at(&whole, params.saturating_add(field as usize)).map(Some)
 }
 
 /// How many parameters the type of this constructor takes, and how many

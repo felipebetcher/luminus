@@ -769,13 +769,19 @@ fn a_field_that_a_record_does_not_have_offers_the_ones_it_has() {
 }
 
 #[test]
-fn a_path_on_a_type_whose_constructor_refines_an_index_is_no_field() {
-    // `Only: Self(.Zero)` refines the index of `Same`, so a path is not
-    // allowed on it (`lang.md` 2.10): such a value is taken apart with a
-    // binding.
-    let out = records("public bad: u64 = same.got;\n");
+fn a_path_on_a_type_whose_constructor_refines_an_index_is_a_projection() {
+    // `Only: Self(.Zero)` refines the index of `Same`, and a path reads its
+    // field all the same: the type of `got` names no index (`lang.md` 2.10).
+    let out = records("public n: u64 = same.got;\n");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(out.dump, "n : u64\nn = same.got\n");
+}
+
+#[test]
+fn a_field_that_a_type_whose_constructor_refines_an_index_does_not_have_offers_the_ones_it_has() {
+    let out = records("public bad: u64 = same.lost;\n");
     assert_eq!(out.codes(), vec!["LUS2011"]);
-    assert_eq!(out.field("fields"), Vec::<String>::new());
+    assert_eq!(out.field("fields"), vec!["got"]);
 }
 
 #[test]

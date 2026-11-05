@@ -1823,7 +1823,9 @@ pub fn held_at<'r>(ctx: &mut Ctx<'_, 'r>, root: Lvl, fields: &[u32]) -> Elab<'r,
     let mut ty = local.ty;
     for number in fields {
         let forced = ctx.force(&ty)?;
-        let Some(binders) = record_binders(ctx, &forced) else {
+        // The path is the program's, so it goes into a record whose
+        // constructor refines an index as into any other (`lang.md` 2.10).
+        let Some(binders) = record_binders(ctx, &forced, Reach::Path) else {
             return Ok(None);
         };
         let Some(found) = crate::path::fields_of(ctx, &forced, &value)? else {
@@ -1891,16 +1893,29 @@ pub fn held_in<'r>(
     })
 }
 
+/// Who goes into the fields of a value: a path the program wrote, or the
+/// search, which goes on its own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// A path the program wrote, which goes into any record (`lang.md` 2.10).
+    Path,
+    /// The search, which goes into a record whose constructor refines no
+    /// index: through a path a field of one that refines an index is not
+    /// tied to the indices of the value, and a binding puts it in reach
+    /// (`lang.md` 4.6).
+    Search,
+}
+
 /// The binders of the fields a path reaches in a value of this type: a
-/// tuple type, or a type with one constructor, visible here, that refines
-/// no index (`lang.md` 2.10).
-fn record_binders<'r>(ctx: &Ctx<'_, 'r>, forced: &Value<'r>) -> Option<Vec<Binder>> {
+/// tuple type, or a type with one constructor, visible here, which the
+/// search reaches only where it refines no index (`lang.md` 2.10, 4.6).
+fn record_binders<'r>(ctx: &Ctx<'_, 'r>, forced: &Value<'r>, reach: Reach) -> Option<Vec<Binder>> {
     let telescope = match forced {
         Value::TupleTy(closure, _) => closure.telescope,
         Value::TypeCon(type_con, _) => {
             let ctor = crate::path::the_one_constructor(ctx, *type_con)?;
             let decl = ctx.cx().signature().ctor(ctor)?;
-            if !decl.result_indices.is_empty() {
+            if reach == Reach::Search && !decl.result_indices.is_empty() {
                 return None;
             }
             decl.fields
@@ -2017,7 +2032,7 @@ fn walk<'r>(
     if held != Some(Held::Program) {
         out.candidates.push(node.clone());
     }
-    let Some(binders) = record_binders(ctx, &forced) else {
+    let Some(binders) = record_binders(ctx, &forced, Reach::Search) else {
         if let (Some(Held::Tracked), Value::TypeCon(type_con, _)) = (held, &forced) {
             out.wholes.push(Whole {
                 at: node,
@@ -2153,7 +2168,8 @@ fn written_once(file: lus_diag::span::FileId, text: &str) -> Option<String> {
 }
 
 /// Whether a value of this type holds a token where it stands in the
-/// program: it is one, or it is a record with a field that is one.
+/// program: it is one, or it is a record the search goes into with a field
+/// that is one (`lang.md` 4.6).
 ///
 /// # Cost
 ///
@@ -2168,7 +2184,7 @@ pub fn gives_tokens<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool>
         return Ok(true);
     }
     let forced = ctx.force(ty)?;
-    let Some(binders) = record_binders(ctx, &forced) else {
+    let Some(binders) = record_binders(ctx, &forced, Reach::Search) else {
         return Ok(false);
     };
     Ok(binders

@@ -454,8 +454,9 @@ pub(crate) fn whole<'r>(
 
 /// A record of a declared type: the one constructor of that type applied to
 /// the fields as they are now. The parameters are unknowns, so the type may
-/// come back at other parameters, and a field that does not fit under them is
-/// LUS2001 at this use (`lang.md` 2.10).
+/// come back at other parameters, and at the indices the constructor fixes at
+/// the fields. A field that does not fit under them is LUS2001 at this use
+/// (`lang.md` 2.10).
 fn record_whole<'r>(
     ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
@@ -472,9 +473,10 @@ fn record_whole<'r>(
     let Some(owner) = ctx.cx().signature().type_con(type_con).cloned() else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    // A constructor that refines an index takes no path, so the arguments of
-    // the type are its parameters and nothing else.
-    if !decl.result_indices.is_empty() || args.len() != telescope_len(ctx, owner.params) {
+    // The arguments of the type are its parameters and then its indices.
+    let indices = ctx.cx().store().terms(decl.result_indices).to_vec();
+    let arity = telescope_len(ctx, owner.params).saturating_add(indices.len());
+    if args.len() != arity {
         return Err(ElabError::Core(CoreError::Malformed));
     }
     let param_binders = telescope(ctx, owner.params)?;
@@ -509,10 +511,13 @@ fn record_whole<'r>(
     }
 
     let head = ctx.add(Term::Ctor(only), origin);
-    let values: Args = ctx
-        .cx()
-        .region()
-        .run(params.iter().map(|(_, value)| *value));
+    // A constructor that refines an index builds a value at the index it
+    // fixes at its fields as they are now (`lang.md` 2.10).
+    let mut values: Vec<Value> = params.iter().map(|(_, value)| *value).collect();
+    for index in indices {
+        values.push(ctx.eval_in(&env, index)?);
+    }
+    let values: Args = ctx.cx().region().run(values);
     let ty = Value::TypeCon(type_con, values);
     if terms.is_empty() {
         return Ok((head, ty));
