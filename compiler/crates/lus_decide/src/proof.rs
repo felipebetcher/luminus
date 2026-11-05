@@ -1049,14 +1049,15 @@ fn congruent_positions<'r>(cx: &Cx<'r>, kind: HeadKind) -> Result<Positions, Cor
             }
         }
     }
-    let claims = match deps.iter().any(|named| !named.is_empty()) {
-        true => {
-            let mut claims = claim_binders(cx, &declared.types)?;
-            for (claim, named) in claims.iter_mut().zip(&named) {
-                *claim &= !*named;
-            }
-            claims
-        }
+    // Only a binder whose type names an earlier one can be carried, so only
+    // such a binder is asked whether it is a claim.
+    let asked: Vec<bool> = deps
+        .iter()
+        .zip(&named)
+        .map(|(before, named)| !before.is_empty() && !*named)
+        .collect();
+    let claims = match asked.contains(&true) {
+        true => claim_binders(cx, &declared.types, &asked)?,
         false => vec![false; count],
     };
     // A claim is carried only where it depends on a position that is
@@ -1195,10 +1196,14 @@ fn telescope_types<'r>(cx: &Cx<'r>, telescope: TelescopeId) -> Result<Vec<TermId
 }
 
 /// Binder by binder, whether its type is a claim, read under the binders
-/// before it. A type that cannot be read is no claim, and neither is any
-/// binder after it: fewer claims carried is a hole not closed, never a wrong
-/// proof.
-fn claim_binders<'r>(cx: &Cx<'r>, types: &[TermId]) -> Result<Vec<bool>, CoreError> {
+/// before it, for the binders `asked` names; any other is no claim. A type
+/// that cannot be read is no claim, and neither is any binder after it:
+/// fewer claims carried is a hole not closed, never a wrong proof.
+fn claim_binders<'r>(
+    cx: &Cx<'r>,
+    types: &[TermId],
+    asked: &[bool],
+) -> Result<Vec<bool>, CoreError> {
     let mut opened: Vec<Value<'r>> = Vec::with_capacity(types.len());
     let mut claims = vec![false; types.len()];
     for (at, ty) in types.iter().enumerate() {
@@ -1209,9 +1214,15 @@ fn claim_binders<'r>(cx: &Cx<'r>, types: &[TermId]) -> Result<Vec<bool>, CoreErr
         let Ok(value) = eval_at(cx, &env, *ty, 0) else {
             break;
         };
-        let locals = lus_core::class::Locals::Types(&opened);
-        let Ok(claim) = lus_core::class::is_claim(cx, locals, &value) else {
-            break;
+        let claim = match asked.get(at).copied().unwrap_or(false) {
+            true => {
+                let locals = lus_core::class::Locals::Types(&opened);
+                let Ok(claim) = lus_core::class::is_claim(cx, locals, &value) else {
+                    break;
+                };
+                claim
+            }
+            false => false,
         };
         if let Some(slot) = claims.get_mut(at) {
             *slot = claim;
