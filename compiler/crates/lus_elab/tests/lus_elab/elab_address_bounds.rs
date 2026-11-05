@@ -149,7 +149,7 @@ fn an_address_whose_field_would_be_null_is_refused() {
          \x20   (to = top) = memory.with_address(at, a = 18446744073709551608);\n\
          \x20   (found = .Some(value = top.second.ref))\n\
          };\n",
-        "Lt(18446744073709551624, 18446744073709551616)",
+        "18446744073709551624 < 18446744073709551616",
     );
 }
 
@@ -158,7 +158,7 @@ fn an_address_whose_field_would_be_null_is_refused() {
 #[test]
 fn a_number_that_is_only_not_zero_is_no_address() {
     unproved(
-        "pub moved = function (T: Type, at: Ref(T), a: u64, some: Lt(0, nat(a))) -> (to: Ref(T)) {\n\
+        "pub moved = function (T: Type, at: Ref(T), a: u64, some: 0 < nat(a)) -> (to: Ref(T)) {\n\
          \x20   (to) = memory.with_address(at, a);\n\
          \x20   (to)\n\
          };\n",
@@ -175,8 +175,8 @@ fn a_number_whose_cell_ends_inside_is_an_address() {
          \x20   T: Type,\n\
          \x20   at: Ref(T),\n\
          \x20   a: u64,\n\
-         \x20   some: Lt(0, nat(a)),\n\
-         \x20   fits: Lt(add(nat(a), memory.size(T)), pow2(64)),\n\
+         \x20   some: 0 < nat(a),\n\
+         \x20   fits: a + memory.size(T) < pow2(64),\n\
          ) -> (to: Ref(T)) {\n\
          \x20   (to) = memory.with_address(at, a);\n\
          \x20   (to)\n\
@@ -191,7 +191,7 @@ fn a_number_whose_cell_ends_inside_is_an_address() {
 fn a_tag_in_the_low_bit_goes_in_and_comes_out() {
     accepted(
         "pub through = function (at: Ref(u64), x: ghost u64, access: Access(at, x))\n\
-         \x20   -> (value: u64, same: Eq(value, x), access) {\n\
+         \x20   -> (value: u64, same: value == x, access) {\n\
          \x20   number = memory.address(at);\n\
          \x20   tagged_number = number + 1;\n\
          \x20   (to = tagged) = memory.with_address(at, a = tagged_number);\n\
@@ -210,19 +210,19 @@ fn a_tag_in_the_low_bit_goes_in_and_comes_out() {
 #[test]
 fn a_tag_with_no_access_in_scope_is_refused() {
     let out = run(
-        "pub tag = function (at: Ref(u64), room: Lt(nat(memory.address(at)), 1000)) -> (to: Ref(u64)) {\n\
+        "pub tag = function (at: Ref(u64), room: nat(memory.address(at)) < 1000) -> (to: Ref(u64)) {\n\
          \x20   (to) = memory.with_address(at, a = memory.address(at) + 1);\n\
          \x20   (to)\n\
          };\n",
     );
     assert_eq!(out.errors, Vec::new());
     unproved(
-        "pub tag = function (at: Ref(u64), below: Lt(nat(memory.address(at)), 18446744073709551615))\n\
+        "pub tag = function (at: Ref(u64), below: nat(memory.address(at)) < 18446744073709551615)\n\
          \x20   -> (to: Ref(u64)) {\n\
          \x20   (to) = memory.with_address(at, a = memory.address(at) + 1);\n\
          \x20   (to)\n\
          };\n",
-        "Lt(add(nat(sum), memory.size(u64)), 18446744073709551616)",
+        "sum + memory.size(u64) < 18446744073709551616",
     );
 }
 
@@ -235,15 +235,15 @@ fn the_address_of_an_element_one_past_the_end_is_refused() {
          \x20   (cell) = memory.index(at, i = 4);\n\
          \x20   (cell)\n\
          };\n",
-        "Lt(4, 4)",
+        "4 < 4",
     );
     unproved(
-        "pub last = function (n: Nat, at: Ref(Array(Pair, n)), i: u64, within: Le(nat(i), n))\n\
+        "pub last = function (n: Nat, at: Ref(Array(Pair, n)), i: u64, within: i <= n)\n\
          \x20   -> (cell: Ref(Pair)) {\n\
          \x20   (cell) = memory.index(at, i);\n\
          \x20   (cell)\n\
          };\n",
-        "Lt(nat(i), n)",
+        "i < n",
     );
 }
 
@@ -256,7 +256,7 @@ fn the_address_of_an_element_one_past_the_end_is_refused() {
 fn the_address_of_an_element_in_a_type_is_the_cell_a_cut_names() {
     accepted(
         "at_cell = memory.at_cell;\n\
-         pub touch = function (n: Nat, buf: Ref(Array(u64, n)), i: u64, inside: Lt(nat(i), n),\n\
+         pub touch = function (n: Nat, buf: Ref(Array(u64, n)), i: u64, inside: i < n,\n\
          \x20   c: Content(u64), access: Access(buf[i].ref, c)) -> (access) {\n\
          \x20   (access)\n\
          };\n\
@@ -265,13 +265,13 @@ fn the_address_of_an_element_in_a_type_is_the_cell_a_cut_names() {
          \x20   touch(buf = pair.ref, i = 1, c = .Init(4));\n\
          \x20   pair[1]\n\
          };\n\
-         pub second = function (n: Nat, buf: Ref(Array(Pair, n)), i: u64, inside: Lt(nat(i), n),\n\
+         pub second = function (n: Nat, buf: Ref(Array(Pair, n)), i: u64, inside: i < n,\n\
          \x20   c: Content(u64), access: Access(buf[i].second.ref, c)) -> (access) {\n\
          \x20   (access)\n\
          };\n\
          pub table: Array(u64, 4) = [1, 2, 3, 4];\n\
-         pub named = function (i: u64, inside: Lt(nat(i), 4))\n\
-         \x20   -> (same: Eq(table[i].ref, at_cell(table.ref, nat(i)))) {\n\
+         pub named = function (i: u64, inside: nat(i) < 4)\n\
+         \x20   -> (same: Eq(table[i].ref, at_cell(table.ref, i))) {\n\
          \x20   (same = .Refl)\n\
          };\n",
     );
@@ -286,7 +286,7 @@ fn the_address_of_an_element_in_a_type_owes_its_bound() {
          \x20   c: Content(u64), access: Access(buf[i].ref, c)) -> (access) {\n\
          \x20   (access)\n\
          };\n",
-        "Lt(nat(i), n)",
+        "i < n",
     );
 }
 

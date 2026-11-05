@@ -83,7 +83,7 @@ fn a_literal_at_a_sign_that_is_no_key_cannot_be_typed() {
 fn the_address_of_a_key_holds_its_value() {
     accepted(
         "(Ref) = std.memory;\n\
-         pub read = function (n: const u64) -> (got: u64, same: Eq(got, n)) {\n\
+         pub read = function (n: const u64) -> (got: u64, same: got == n) {\n\
          \x20   p = n.ref;\n\
          \x20   (got = p.deref)\n\
          };\n\
@@ -101,12 +101,12 @@ fn the_address_of_a_key_holds_its_value() {
 fn the_address_of_a_local_constant_and_of_a_field_of_a_key() {
     accepted(
         "(Ref) = std.memory;\n\
-         pub local = function (a: u64) -> (got: u64, same: Eq(got, 40)) {\n\
+         pub local = function (a: u64) -> (got: u64, same: got == 40) {\n\
          \x20   k: const u64 = 40;\n\
          \x20   q = k.ref;\n\
          \x20   (got = q.deref)\n\
          };\n\
-         pub right = function (pair: const (left: u64, right: u64)) -> (got: u64, same: Eq(got, pair.right)) {\n\
+         pub right = function (pair: const (left: u64, right: u64)) -> (got: u64, same: got == pair.right) {\n\
          \x20   q = pair.right.ref;\n\
          \x20   (got = q.deref)\n\
          };\n",

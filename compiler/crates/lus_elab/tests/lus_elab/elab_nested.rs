@@ -150,7 +150,7 @@ fn a_block_that_binds_a_call_that_is_no_term_is_a_new_value() {
     let opaque = run(
         "probe = function (g: function (x: u64) -> u64) -> u64 {\n    \
          p: (left: u64, right: u64) = { a = g(x = 1); (left = a, right = a) };\n    \
-         same: Eq(p.left, p.right) = .Refl;\n    \
+         same: p.left == p.right = .Refl;\n    \
          p.left\n};\n",
     );
     assert_eq!(opaque.codes, vec!["LUS2001".to_string()], "{}", opaque.text);
@@ -171,7 +171,7 @@ fn a_match_whose_branch_binds_a_call_that_is_no_term_is_a_new_value() {
          .Yes { a = g(x = 1); (left = a, right = a) }\n        \
          .No { (left = 0, right = 0) }\n    \
          };\n    \
-         same: Eq(p, p) = .Refl;\n    \
+         same: p == p = .Refl;\n    \
          p.left\n};\n",
     );
 }
@@ -191,7 +191,7 @@ fn a_block_that_writes_an_outer_local_with_a_value_that_runs() {
          x: u64 = 0;\n    \
          { mut x = xor(a, b).result; };\n    \
          x\n};\n\
-         pub summed = function (a: u64, b: u64, ok: Lt(add(nat(a), nat(b)), pow2(64))) -> u64 {\n    \
+         pub summed = function (a: u64, b: u64, ok: a + b < pow2(64)) -> u64 {\n    \
          x: u64 = 0;\n    \
          { mut x = a + b; };\n    \
          x\n};\n",
@@ -255,7 +255,7 @@ fn a_block_with_a_binding_with_exits_writes_an_outer_local() {
 
 /// A type whose argument is a number of the program, so that a write may
 /// change the type of a local of it (`lang.md` 2.7).
-const HOLDS: &str = "Holds = type (k: Nat) { Holds(v: u64, same: Eq(nat(v), k)) };\n";
+const HOLDS: &str = "Holds = type (k: Nat) { Holds(v: u64, same: v == k) };\n";
 
 /// A block, a `match` and a block whose write stands in a branch of a
 /// binding each change the type of a local from outside them: the local
@@ -268,12 +268,12 @@ fn a_write_that_changes_the_type_of_an_outer_local_leaves_with_that_type() {
          pub block = function (a: u64, b: u64) -> u64 {{\n    \
          q = Holds.Holds(v = a, same = .Refl);\n    \
          {{ mut q = Holds.Holds(v = b, same = .Refl); }};\n    \
-         known: Eq(nat(q.v), nat(b)) = q.same;\n    \
+         known: nat(q.v) == nat(b) = q.same;\n    \
          q.v\n}};\n\
          pub inside = function (a: u64, b: u64) -> u64 {{\n    \
          q = Holds.Holds(v = a, same = .Refl);\n    \
          y: u64 = xor(a = 1, b = {{ mut q = Holds.Holds(v = b, same = .Refl); b }}).result;\n    \
-         known: Eq(nat(q.v), nat(b)) = q.same;\n    \
+         known: nat(q.v) == nat(b) = q.same;\n    \
          xor(a = y, b = q.v).result\n}};\n\
          pub branches = function (a: u64, b: u64) -> u64 {{\n    \
          q = Holds.Holds(v = a, same = .Refl);\n    \
@@ -281,13 +281,13 @@ fn a_write_that_changes_the_type_of_an_outer_local_leaves_with_that_type() {
          .Yes {{ mut q = Holds.Holds(v = b, same = .Refl); }}\n        \
          .No {{ mut q = Holds.Holds(v = b, same = .Refl); }}\n    \
          }};\n    \
-         known: Eq(nat(q.v), nat(b)) = q.same;\n    \
+         known: nat(q.v) == nat(b) = q.same;\n    \
          q.v\n}};\n\
          pub after_a_pattern = function (a: u64, b: u64, c: Option(u64)) -> u64 {{\n    \
          q = Holds.Holds(v = a, same = .Refl);\n    \
          {{ .Some(value = v) = c else {{ .None {{ mut q = Holds.Holds(v = b, same = .Refl); }} }}; \
          mut q = Holds.Holds(v = b, same = .Refl); }};\n    \
-         known: Eq(nat(q.v), nat(b)) = q.same;\n    \
+         known: nat(q.v) == nat(b) = q.same;\n    \
          q.v\n}};\n"
     ));
 }
@@ -355,9 +355,9 @@ fn a_change_inside_an_erased_value_is_bound_in_front_there() {
          some: Option(u64) = .Some(value = 5);\n\
          pub f = function (a: u64, b: u64, c: Option(u64)) -> u64 {\n    \
          p: ghost u64 = { y: u64 = a; mut y = b; y };\n    \
-         same: Eq(p, b) = .Refl;\n    \
+         same: p == b = .Refl;\n    \
          q: ghost u64 = { y: u64 = 7; match some { .Some(value = v) { mut y = v; } .None { } }; y };\n    \
-         five: Eq(q, 5) = .Refl;\n    \
+         five: q == 5 = .Refl;\n    \
          r: ghost u64 = { y: u64 = a; z: u64 = id(n = match c { .Some(value = v) { mut y = v; v } .None { a } }); y };\n    \
          s: ghost u64 = { y: u64 = a; z: u64 = id(n = { mut y = 3; y }); y };\n    \
          a\n};\n",
@@ -373,7 +373,7 @@ fn an_operator_in_a_statement_of_an_erased_block_is_bound_in_front_of_it() {
     accepted(
         "pub f = function (a: u64, b: u64) -> u64 {\n    \
          p: ghost u64 = { z: u64 = xor(a, b).result; xor(a = z, b = 1).result };\n    \
-         q: Eq({ z: u64 = xor(a, b = 1).result; z }, { y: u64 = xor(a, b = 1).result; y }) = .Refl;\n    \
+         q: { z: u64 = xor(a, b = 1).result; z } == { y: u64 = xor(a, b = 1).result; y } = .Refl;\n    \
          a\n};\n",
     );
 }

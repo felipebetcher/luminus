@@ -71,17 +71,14 @@ impl Out {
         self.holes.iter().map(|hole| hole.goal.clone()).collect()
     }
 
-    /// Checks that the run owed one equation for each pair of sides, in order.
-    /// A goal is read by its two sides only, so that the type of the
-    /// equation, which a message leaves out (`lang.md` 2.3), is not asked.
-    fn owes(&self, sides: &[&str]) {
+    /// Checks that the run owed each equation, in order, as a message writes
+    /// it (`lang.md` 2.12): its two sides, and no type, which a message
+    /// leaves out (`lang.md` 2.3).
+    fn owes(&self, equations: &[&str]) {
         let goals = self.goals();
-        assert_eq!(goals.len(), sides.len(), "{goals:?}");
-        for (goal, pair) in goals.iter().zip(sides) {
-            assert!(
-                goal.starts_with("Eq(") && goal.ends_with(&format!("{pair})")),
-                "{goal} is not the equation {pair}"
-            );
+        assert_eq!(goals.len(), equations.len(), "{goals:?}");
+        for (goal, equation) in goals.iter().zip(equations) {
+            assert_eq!(goal, equation, "{goal} is not the equation {equation}");
         }
     }
 
@@ -200,13 +197,13 @@ fn a_value_whose_index_differs_by_arithmetic_is_cast() {
     // `add(a, b)` against `add(b, a)` is linear arithmetic (`lang.md` 3.1).
     let out = with_span(
         "\
-pub probe = function (a: Nat, b: Nat, s: Span(add(a, b), b)) -> u64 {
-    width_of(s, c = add(b, a), d = b)
+pub probe = function (a: Nat, b: Nat, s: Span(a + b, b)) -> u64 {
+    width_of(s, c = b + a, d = b)
 };
 ",
     );
     assert!(out.is_clean(), "{:#?}", out.shown());
-    out.owes(&["add(a, b), add(b, a)"]);
+    out.owes(&["a + b == b + a"]);
     assert!(out.all_decided(), "{:?}", out.goals());
     // The family of `lang.md` 3.4 replaces the one argument that differs and
     // keeps the ones after it.
@@ -225,12 +222,12 @@ fn a_length_under_an_address_is_cast() {
     let out = run("\
 (Ref) = std.memory;
 
-pub probe = function (a: Nat, b: Nat, at: Ref(Array(u64, add(a, b)))) -> Ref(Array(u64, add(b, a))) {
+pub probe = function (a: Nat, b: Nat, at: Ref(Array(u64, a + b))) -> Ref(Array(u64, b + a)) {
     at
 };
 ");
     assert!(out.is_clean(), "{:#?}", out.shown());
-    out.owes(&["add(a, b), add(b, a)"]);
+    out.owes(&["a + b == b + a"]);
     assert!(out.all_decided(), "{:?}", out.goals());
     let body = out.body("probe");
     assert!(body.contains("cast(Nat, add(a, b), add(b, a)"), "{body}");
@@ -244,14 +241,14 @@ pub probe = function (a: Nat, b: Nat, at: Ref(Array(u64, add(a, b)))) -> Ref(Arr
 fn a_length_under_an_address_is_cast_as_the_kernel_reads_it() {
     let out = std_lib::run_main(
         "(Ref) = std.memory;\n\
-         pub join = function (T: Type, len: u64, cap: u64, cap_ok: Le(nat(len), nat(cap)),\n\
-         \x20                   joined: Ref(Array(T, add(nat(len), sub(nat(cap), nat(len))))))\n\
-         \x20   -> Ref(Array(T, nat(cap))) {\n\
-         \x20   buf: Ref(Array(T, nat(cap))) = joined;\n\
+         pub join = function (T: Type, len: u64, cap: u64, cap_ok: nat(len) <= nat(cap),\n\
+         \x20                   joined: Ref(Array(T, len + sub(cap, len))))\n\
+         \x20   -> Ref(Array(T, cap)) {\n\
+         \x20   buf: Ref(Array(T, cap)) = joined;\n\
          \x20   buf\n\
          };\n\
-         pub erased = ghost function (T: Type, a: Nat, b: Nat, items: Array(T, add(a, b)))\n\
-         \x20   -> Array(T, add(b, a)) {\n\
+         pub erased = ghost function (T: Type, a: Nat, b: Nat, items: Array(T, a + b))\n\
+         \x20   -> Array(T, b + a) {\n\
          \x20   items\n\
          };\n",
     );
@@ -266,13 +263,13 @@ fn a_cast_is_taken_at_two_positions_left_to_right() {
     // the second family already holds the first replacement (`lang.md` 3.4).
     let out = with_span(
         "\
-pub probe = function (a: Nat, b: Nat, s: Span(add(a, b), add(a, b))) -> u64 {
-    width_of(s, c = add(b, a), d = add(b, a))
+pub probe = function (a: Nat, b: Nat, s: Span(a + b, a + b)) -> u64 {
+    width_of(s, c = b + a, d = b + a)
 };
 ",
     );
     assert!(out.is_clean(), "{:#?}", out.shown());
-    out.owes(&["add(a, b), add(b, a)", "add(a, b), add(b, a)"]);
+    out.owes(&["a + b == b + a", "a + b == b + a"]);
     assert!(out.all_decided(), "{:?}", out.goals());
     let body = out.body("probe");
     assert!(
@@ -319,17 +316,17 @@ fn a_position_a_later_argument_depends_on_takes_no_cast() {
     // of `ok` mentions the position (`lang.md` 3.4), so the checker tries
     // nothing else and the program writes the `cast` itself.
     let out = run("\
-pub extern Room: function (n: Nat, ok: Le(n, n)) -> free Type;
-pub extern room_of: function (n: Nat, ok: Le(n, n), r: Room(ok)) -> u64;
+pub extern Room: function (n: Nat, ok: n <= n) -> free Type;
+pub extern room_of: function (n: Nat, ok: n <= n, r: Room(ok)) -> u64;
 
 pub probe = function (
     a: Nat,
     b: Nat,
-    one: Le(add(a, b), add(a, b)),
-    two: Le(add(b, a), add(b, a)),
+    one: a + b <= a + b,
+    two: b + a <= b + a,
     r: Room(one),
 ) -> u64 {
-    room_of(r, n = add(b, a), ok = two)
+    room_of(r, n = b + a, ok = two)
 };
 ");
     assert_eq!(out.only().code.to_string(), "LUS2001", "{:?}", out.shown());
@@ -349,8 +346,8 @@ fn a_tuple_type_and_a_function_type_are_compared_as_they_are() {
     // `lang.md` 3.4: neither is a type former applied to arguments, so the
     // error is the ordinary mismatch.
     let tuple = run("\
-pub probe = function (a: u64) -> (one: u64, two: Nat) {
-    (one = a, two = a)
+pub probe = function (a: u64, b: i64) -> (one: u64, two: Nat) {
+    (one = a, two = b)
 };
 ");
     assert_eq!(
@@ -405,8 +402,7 @@ pub probe = function (a: Nat, s: Span(a, a)) -> u64 {
     assert!(
         notes.iter().any(
             |note| note.contains("the equation section 3.4 could not prove")
-                && note.contains("a, ")
-                && note.contains("Succ(a))")
+                && note.contains("a == Succ(a)")
         ),
         "{notes:?}"
     );
@@ -426,14 +422,14 @@ fn a_cast_waits_for_the_argument_that_fixes_the_type() {
     let out = run("\
 pub extern Room: function (n: Nat) -> free Type;
 pub extern Tag: function (n: Nat) -> free Type;
-extern probe: function (n: Nat, r: Room(add(n, .Zero)), t: Tag(n)) -> u64;
+extern probe: function (n: Nat, r: Room(n + .Zero), t: Tag(n)) -> u64;
 
 pub use_it = function (a: Nat, r: Room(a), t: Tag(a)) -> u64 {
     probe(r, t)
 };
 ");
     assert!(out.is_clean(), "{:#?}", out.shown());
-    out.owes(&["a, add(a, 0)"]);
+    out.owes(&["a == a + 0"]);
     assert!(out.all_decided(), "{:?}", out.goals());
     let body = out.body("use_it");
     assert!(body.contains("cast(Nat, a, add(a, 0)"), "{body}");
@@ -450,8 +446,8 @@ fn a_cast_around_an_owned_value_is_one_use_of_it() {
 pub extern Held: function (n: Nat) -> linear Type;
 extern hold: function (n: Nat, h: Held(n)) -> u64;
 
-pub probe = function (a: Nat, b: Nat, h: Held(add(a, b))) -> u64 {
-    hold(h, n = add(b, a))
+pub probe = function (a: Nat, b: Nat, h: Held(a + b)) -> u64 {
+    hold(h, n = b + a)
 };
 ",
     );
@@ -468,17 +464,17 @@ fn a_call_used_as_a_value_is_cast() {
     // is what the cast wraps, exactly as a name bound to it would be.
     let out = with_span(
         "\
-make2 = function (c: Nat, d: Nat, w: u64) -> Span(add(c, d), d) {
+make2 = function (c: Nat, d: Nat, w: u64) -> Span(c + d, d) {
     .Span(width = w)
 };
 
 pub probe = function (a: Nat, b: Nat, w: u64) -> u64 {
-    width_of(s = make2(w, c = a, d = b), c = add(b, a), d = b)
+    width_of(s = make2(w, c = a, d = b), c = b + a, d = b)
 };
 ",
     );
     assert!(out.is_clean(), "{:#?}", out.shown());
-    out.owes(&["add(a, b), add(b, a)"]);
+    out.owes(&["a + b == b + a"]);
     assert!(out.all_decided(), "{:?}", out.goals());
     assert!(
         out.body("probe").contains("cast(Nat, add(a, b), add(b, a)"),
@@ -494,13 +490,13 @@ fn a_match_used_as_a_value_is_cast() {
     // cast to it (`lang.md` 3.4). The scrutinee refines nothing in either type.
     let out = with_span(
         "\
-pub probe = function (a: Nat, b: Nat, flag: Option(u64), s: Span(add(a, b), b)) -> u64 {
-    width_of(s = match flag { .None { s } .Some(value) { s } }, c = add(b, a), d = b)
+pub probe = function (a: Nat, b: Nat, flag: Option(u64), s: Span(a + b, b)) -> u64 {
+    width_of(s = match flag { .None { s } .Some(value) { s } }, c = b + a, d = b)
 };
 ",
     );
     assert!(out.is_clean(), "{:#?}", out.shown());
-    out.owes(&["add(a, b), add(b, a)", "add(a, b), add(b, a)"]);
+    out.owes(&["a + b == b + a", "a + b == b + a"]);
     assert!(out.all_decided(), "{:?}", out.goals());
     assert!(out.body("probe").contains("cast("), "{}", out.body("probe"));
 }
@@ -510,12 +506,12 @@ fn a_constructor_call_is_cast() {
     // `.Refl` gives `Eq(a, a)` where `Eq(a, b)` is asked for, and the
     // hypothesis makes the two indices equal (`lang.md` 3.2 and 3.4).
     let out = run("\
-pub probe = function (a: Nat, b: Nat, same: Eq(a, b)) -> Eq(a, b) {
+pub probe = function (a: Nat, b: Nat, same: a == b) -> a == b {
     .Refl
 };
 ");
     assert!(out.is_clean(), "{:#?}", out.shown());
-    out.owes(&["a, b"]);
+    out.owes(&["a == b"]);
     assert!(out.all_decided(), "{:?}", out.goals());
     assert!(out.body("probe").contains("cast("), "{}", out.body("probe"));
 }
@@ -540,8 +536,7 @@ pub probe = function (a: Nat, s: Span(a, a)) -> u64 {
     assert!(
         notes.iter().any(
             |note| note.contains("the equation section 3.4 could not prove")
-                && note.contains("a, ")
-                && note.contains("Succ(a))")
+                && note.contains("a == Succ(a)")
         ),
         "{notes:?}"
     );
@@ -614,8 +609,8 @@ fn a_family_that_names_a_value_of_a_type_variable_takes_it_as_a_binder() {
     // family takes it from a tuple and the cast is `cast_with` (3.4).
     let out = run(&format!(
         "{TAG}
-pub probe = function (T: Type, item: ghost T, a: Nat, b: Nat, t: Tag(item, add(a, b))) -> u64 {{
-    width_of_tag(t, item = item, n = add(b, a))
+pub probe = function (T: Type, item: ghost T, a: Nat, b: Nat, t: Tag(item, a + b)) -> u64 {{
+    width_of_tag(t, item = item, n = b + a)
 }};
 "
     ));
@@ -631,8 +626,8 @@ fn a_family_whose_values_are_objective_stays_as_it_is() {
     // A `Nat` holds no fact of a thread, so the family may name `item`.
     let out = run(&format!(
         "{TAG}
-pub probe = function (item: Nat, a: Nat, b: Nat, t: Tag(item, add(a, b))) -> u64 {{
-    width_of_tag(t, item = item, n = add(b, a))
+pub probe = function (item: Nat, a: Nat, b: Nat, t: Tag(item, a + b)) -> u64 {{
+    width_of_tag(t, item = item, n = b + a)
 }};
 "
     ));
@@ -649,9 +644,9 @@ fn a_family_takes_the_field_it_names_and_not_the_whole_variable() {
     let out = run(&format!(
         "{TAG}
 pub probe = function (
-    T: Type, pair: (n: u64, item: T), a: Nat, b: Nat, t: Tag(pair.item, add(a, b)),
+    T: Type, pair: (n: u64, item: T), a: Nat, b: Nat, t: Tag(pair.item, a + b),
 ) -> u64 {{
-    width_of_tag(t, item = pair.item, n = add(b, a))
+    width_of_tag(t, item = pair.item, n = b + a)
 }};
 "
     ));
@@ -668,8 +663,8 @@ pub probe = function (
 fn a_family_closed_over_a_value_checks_in_the_kernel() {
     let out = std_lib::run_main(&format!(
         "{TAG}
-pub probe = function (T: Type, item: ghost T, a: Nat, b: Nat, t: Tag(item, add(a, b))) -> u64 {{
-    width_of_tag(t, item = item, n = add(b, a))
+pub probe = function (T: Type, item: ghost T, a: Nat, b: Nat, t: Tag(item, a + b)) -> u64 {{
+    width_of_tag(t, item = item, n = b + a)
 }};
 "
     ));
@@ -684,8 +679,8 @@ pub probe = function (T: Type, item: ghost T, a: Nat, b: Nat, t: Tag(item, add(a
 #[test]
 fn a_proof_of_a_hole_closes_its_cong_over_what_it_would_capture() {
     let out = std_lib::run_main(
-        "pub probe = function (T: Type, item: ghost T, a: List(T), b: List(T), same: Eq(a, b))\n\
-         \x20   -> Eq(List.Cons(item, a), List.Cons(item, b)) {\n\
+        "pub probe = function (T: Type, item: ghost T, a: List(T), b: List(T), same: a == b)\n\
+         \x20   -> List.Cons(item, a) == List.Cons(item, b) {\n\
          \x20   _\n\
          };\n",
     );

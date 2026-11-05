@@ -3,7 +3,7 @@ error[LUS3001]: an arithmetic hole fails: this list is given as the content of `
   |
 6 |     (left: Access(at_offset(at, 0, count = k), take(k, cells)))
   |                                                ^^^^^^^^^^^^^^
-  = goal: Eq(sub(n, sub(n, k)), k)
+  = goal: sub(n, sub(n, k)) == k
   = hypotheses: 
   = counterexample: n = 0, k = 1
   = length: sub(n, sub(n, k))

@@ -460,7 +460,7 @@ fn the_kernel_checks_a_hole_on_depth() {
              \x20   pub LeRefl: Self(m, m),\n\
              \x20   pub LeStep(k: Nat, rest: Self(m, k)): Self(m, .Succ(k)),\n\
              };\n\
-             pub Lt = function (m: Nat, n: Nat) -> Type { Le(.Succ(m), n) };\n\
+             pub Lt = function (m: Nat, n: Nat) -> Type { .Succ(m) <= n };\n\
              pub extern depth: function (P: Type) -> Nat;\n",
         ),
         ("machine.lus", machine!()),
@@ -476,7 +476,7 @@ fn the_kernel_checks_a_hole_on_depth() {
              \x20   Both(token: Token, trade: Trade(Nat, Nat, 2)),\n\
              };\n\
              pub extern keep: tracked function (P: tracked Type, level: Nat,\n\
-             \x20   deep: Lt(depth(P), level), held: P) -> (held: P);\n",
+             \x20   deep: depth(P) < level, held: P) -> (held: P);\n",
         ),
     ];
     let main = "(ThreadId, Token, Mask, Both, keep) = std.invariant;\n\
@@ -504,7 +504,7 @@ fn the_kernel_checks_the_depth_of_a_type_that_holds_itself() {
              \x20   pub LeRefl: Self(m, m),\n\
              \x20   pub LeStep(k: Nat, rest: Self(m, k)): Self(m, .Succ(k)),\n\
              };\n\
-             pub Lt = function (m: Nat, n: Nat) -> Type { Le(.Succ(m), n) };\n\
+             pub Lt = function (m: Nat, n: Nat) -> Type { .Succ(m) <= n };\n\
              pub extern depth: function (P: Type) -> Nat;\n",
         ),
         ("machine.lus", machine!()),
@@ -520,7 +520,7 @@ fn the_kernel_checks_the_depth_of_a_type_that_holds_itself() {
              \x20   Step(m: Trade(Nat, Nat, n), other: Self(t, 9)),\n\
              };\n\
              pub extern keep: tracked function (P: tracked Type, level: Nat,\n\
-             \x20   deep: Lt(depth(P), level), held: P) -> (held: P);\n",
+             \x20   deep: depth(P) < level, held: P) -> (held: P);\n",
         ),
     ];
     let main = "(ThreadId, Mask, Far, keep) = std.invariant;\n\
@@ -607,7 +607,7 @@ fn the_kernel_admits_what_stands_while_an_atomic_invariant_is_open() {
             "{names}\
              read = function (cell: u64, name: Name, level: Nat, thread: ThreadId, bound: Bound,\n\
              \x20   shared: Invariant(name, .Atomic, level), top: Mask(thread, bound),\n\
-             \x20   same: Eq(cell, cell), prophecy: Prophecy)\n\
+             \x20   same: cell == cell, prophecy: Prophecy)\n\
              \x20   -> (value: u64, told: Prophecy, mask: Mask(thread, bound)) {{\n\
              \x20   first = work(a = cell);\n\
              \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
@@ -719,9 +719,9 @@ fn accepted_over_the_library(name: &'static str, main: &'static str) {
 /// that hole proves and not the scope around it.
 fn the_kernel_checks_three_hundred_holes_of_one_function() {
     let mut main =
-        String::from("steps = function (start: u64, small: Lt(nat(start), 1000)) -> u64 {\n");
+        String::from("steps = function (start: u64, small: nat(start) < 1000) -> u64 {\n");
     for at in 1..=300 {
-        main.push_str(&format!("    p{at}: Lt(nat(start), {}) = _;\n", 1000 + at));
+        main.push_str(&format!("    p{at}: nat(start) < {} = _;\n", 1000 + at));
     }
     main.push_str("    start\n};\n");
     let codes =
@@ -735,15 +735,15 @@ fn the_kernel_checks_three_hundred_holes_of_one_function() {
 fn the_kernel_reads_nat_and_int_of_a_literal() {
     accepted_over_the_library(
         "literal_values",
-        "byte: Eq(nat(5, width = .W8), 5) = .Refl;\n\
-         short: Eq(nat(65535, width = .W16), 65535) = .Refl;\n\
-         word: Eq(nat(4294967295, width = .W32), 4294967295) = .Refl;\n\
-         long: Eq(nat(18446744073709551615, width = .W64), 18446744073709551615) = .Refl;\n\
-         minus: Eq(int(-5, sign = .Signed, width = .W8), -5) = .Refl;\n\
-         lowest: Eq(int(-9223372036854775808, sign = .Signed, width = .W64), int_low(.W64))\n\
+        "byte: nat(5, width = .W8) == 5 = .Refl;\n\
+         short: nat(65535, width = .W16) == 65535 = .Refl;\n\
+         word: nat(4294967295, width = .W32) == 4294967295 = .Refl;\n\
+         long: nat(18446744073709551615, width = .W64) == 18446744073709551615 = .Refl;\n\
+         minus: int(-5, sign = .Signed, width = .W8) == -5 = .Refl;\n\
+         lowest: int(-9223372036854775808, sign = .Signed, width = .W64) == int_low(.W64)\n\
          \x20   = .Refl;\n\
-         plus: Eq(int(7, sign = .Unsigned, width = .W16), 7) = .Refl;\n\
-         same: Eq(int(7, sign = .Unsigned, width = .W16), .NonNeg(nat(7, width = .W16)))\n\
+         plus: int(7, sign = .Unsigned, width = .W16) == 7 = .Refl;\n\
+         same: int(7, sign = .Unsigned, width = .W16) == .NonNeg(nat(7, width = .W16))\n\
          \x20   = .Refl;\n",
     );
 }
@@ -754,14 +754,13 @@ fn the_kernel_reads_nat_and_int_of_a_literal() {
 fn the_kernel_computes_closed_numbers_in_binary() {
     accepted_over_the_library(
         "closed_numbers",
-        "top: Eq(pow2(bits(.W64)), 18446744073709551616) = .Refl;\n\
-         high: Eq(int_high(.W64), 9223372036854775808) = .Refl;\n\
-         far: Eq(int_sub(.NonNeg(5), .NonNeg(18446744073709551616)),\n\
-         \x20   .Neg(18446744073709551610)) = .Refl;\n\
-         product: Eq(mul(40, 40), 1600) = .Refl;\n\
-         quotient: Eq(div(1000, 3), 333) = .Refl;\n\
-         remainder: Eq(rem(1000, 3), 1) = .Refl;\n\
-         bits_of: Eq(bitwise(.Xor, 8, 202, 15), 197) = .Refl;\n",
+        "top: pow2(bits(.W64)) == 18446744073709551616 = .Refl;\n\
+         high: int_high(.W64) == 9223372036854775808 = .Refl;\n\
+         far: int_sub(.NonNeg(5), .NonNeg(18446744073709551616)) == .Neg(18446744073709551610) = .Refl;\n\
+         product: mul(40, 40) == 1600 = .Refl;\n\
+         quotient: div(1000, 3) == 333 = .Refl;\n\
+         remainder: rem(1000, 3) == 1 = .Refl;\n\
+         bits_of: bitwise(.Xor, 8, 202, 15) == 197 = .Refl;\n",
     );
 }
 
@@ -772,13 +771,13 @@ fn the_kernel_takes_the_branch_of_a_comparison_of_two_literals() {
     accepted_over_the_library(
         "literal_comparisons",
         "zero = function (v: u8) -> Nat { match eq(a = v, b = 0) { .Yes { 1 } .No { 2 } } };\n\
-         equal: Eq(zero(0), 1) = .Refl;\n\
-         other: Eq(zero(3), 2) = .Refl;\n\
+         equal: zero(0) == 1 = .Refl;\n\
+         other: zero(3) == 2 = .Refl;\n\
          negative = function (v: i8) -> Nat {\n\
          \x20   match lt(a = v, b = 0) { .Yes { 1 } .No { 2 } }\n\
          };\n\
-         below: Eq(negative(-1), 1) = .Refl;\n\
-         above: Eq(negative(0), 2) = .Refl;\n",
+         below: negative(-1) == 1 = .Refl;\n\
+         above: negative(0) == 2 = .Refl;\n",
     );
 }
 
@@ -788,16 +787,16 @@ fn the_kernel_takes_the_branch_of_a_comparison_of_two_literals() {
 fn the_kernel_reduces_an_operation_on_two_literals() {
     accepted_over_the_library(
         "literal_operations",
-        "sum = function (v: u8, w: u8, room: Lt(add(nat(v), nat(w)), 256)) -> Nat {\n\
-         \x20   nat(add_exact(a = v, b = w).sum)\n\
+        "sum = function (v: u8, w: u8, room: nat(v) + nat(w) < 256) -> Nat {\n\
+         \x20   add_exact(a = v, b = w).sum\n\
          };\n\
-         seven: Eq(sum(3, 4, _), 7) = .Refl;\n\
-         product = function (v: u32, w: u32, room: Lt(mul(nat(v), nat(w)), pow2(32))) -> Nat {\n\
-         \x20   nat(mul_exact(a = v, b = w).product)\n\
+         seven: sum(3, 4, _) == 7 = .Refl;\n\
+         product = function (v: u32, w: u32, room: v * w < pow2(32)) -> Nat {\n\
+         \x20   mul_exact(a = v, b = w).product\n\
          };\n\
-         million: Eq(product(1000, 1000, _), 1000000) = .Refl;\n\
-         mixed = function (v: u8, w: u8) -> Nat { nat(xor(a = v, b = w).result) };\n\
-         bits_of: Eq(mixed(202, 15), 197) = .Refl;\n",
+         million: product(1000, 1000, _) == 1000000 = .Refl;\n\
+         mixed = function (v: u8, w: u8) -> Nat { xor(a = v, b = w).result };\n\
+         bits_of: mixed(202, 15) == 197 = .Refl;\n",
     );
 }
 
@@ -810,14 +809,14 @@ fn the_kernel_takes_the_branch_of_a_checked_form_on_two_literals() {
         "sum = function (v: u8, w: u8) -> Nat {\n\
          \x20   match add_checked(a = v, b = w) { .Ok { 1 } .Error { 2 } }\n\
          };\n\
-         fits: Eq(sum(200, 55), 1) = .Refl;\n\
-         misses: Eq(sum(250, 15), 2) = .Refl;\n\
+         fits: sum(200, 55) == 1 = .Refl;\n\
+         misses: sum(250, 15) == 2 = .Refl;\n\
          quotient = function (v: i8, w: i8) -> Nat {\n\
          \x20   match div_checked(a = v, b = w) { .Ok { 1 } .Error { 2 } }\n\
          };\n\
-         divides: Eq(quotient(-7, 2), 1) = .Refl;\n\
-         by_zero: Eq(quotient(-7, 0), 2) = .Refl;\n\
-         lowest: Eq(quotient(-128, -1), 2) = .Refl;\n",
+         divides: quotient(-7, 2) == 1 = .Refl;\n\
+         by_zero: quotient(-7, 0) == 2 = .Refl;\n\
+         lowest: quotient(-128, -1) == 2 = .Refl;\n",
     );
 }
 
@@ -831,16 +830,16 @@ fn the_kernel_names_a_literal_through_its_cast() {
     accepted_over_the_library(
         "literal_cast",
         "memory = std.memory;\n\
-         items = function (n: Nat, same: Eq(n, 2), a: u64) -> u64 {\n\
+         items = function (n: Nat, same: n == 2, a: u64) -> u64 {\n\
          \x20   cells: Array(u64, n) = [a, a];\n\
          \x20   a\n\
          };\n\
-         repeated = function (n: Nat, same: Eq(n, 2), a: u64) -> u64 {\n\
+         repeated = function (n: Nat, same: n == 2, a: u64) -> u64 {\n\
          \x20   cells: Array(u64, n) = [a; 2];\n\
          \x20   a\n\
          };\n\
          Tag = type (T: Type, item: T) { Tag(width: u64) };\n\
-         tagged = function (T: Type, item: ghost T, n: Nat, same: Eq(n, 2), t: Tag(item)) -> u64 {\n\
+         tagged = function (T: Type, item: ghost T, n: Nat, same: n == 2, t: Tag(item)) -> u64 {\n\
          \x20   cells: Array(Tag(item), n) = [t, t];\n\
          \x20   t.width\n\
          };\n",
@@ -854,13 +853,13 @@ fn the_kernel_names_a_literal_through_its_cast() {
 fn the_kernel_checks_that_a_sum_fits_at_every_width() {
     accepted_over_the_library(
         "sums_that_fit",
-        "long = function (x: u64, y: u64, room: Lt(add(nat(x), nat(y)), 100)) -> u64 {\n\
+        "long = function (x: u64, y: u64, room: nat(x) + nat(y) < 100) -> u64 {\n\
          \x20   x + y\n\
          };\n\
-         byte = function (x: u8, y: u8, room: Lt(add(nat(x), nat(y)), 100)) -> u8 {\n\
+         byte = function (x: u8, y: u8, room: nat(x) + nat(y) < 100) -> u8 {\n\
          \x20   x + y\n\
          };\n\
-         gap = function (x: u64, y: u64, ordered: Le(nat(y), nat(x))) -> u64 {\n\
+         gap = function (x: u64, y: u64, ordered: nat(y) <= nat(x)) -> u64 {\n\
          \x20   x - y\n\
          };\n",
     );
@@ -876,19 +875,19 @@ fn the_kernel_checks_the_order_of_a_signed_type() {
         "signed_order",
         "(Ord) = std.ord;\n\
          mine: Ord(i8) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });\n\
-         chain = function (a: i32, b: i32, c: i32, ab: IntLt(int(a), int(b)),\n\
-         \x20   bc: IntLe(int(b), int(c))) -> Unit {\n\
-         \x20   ac: IntLt(int(a), int(c)) = _;\n\
+         chain = function (a: i32, b: i32, c: i32, ab: int(a) < int(b),\n\
+         \x20   bc: int(b) <= int(c)) -> Unit {\n\
+         \x20   ac: int(a) < int(c) = _;\n\
          \x20   .Unit\n\
          };\n\
          bounds = function (x: i64) -> Unit {\n\
-         \x20   low: IntLe(int_low(.W64), int(x)) = _;\n\
-         \x20   high: IntLt(int(x), int_high(.W64)) = _;\n\
+         \x20   low: int_low(.W64) <= x = _;\n\
+         \x20   high: x < int_high(.W64) = _;\n\
          \x20   .Unit\n\
          };\n\
          unsigned = function (x: u16) -> Unit {\n\
-         \x20   same: Eq(int(x), .NonNeg(nat(x))) = _;\n\
-         \x20   high: IntLt(int(x), 65536) = _;\n\
+         \x20   same: int(x) == .NonNeg(x) = _;\n\
+         \x20   high: int(x) < 65536 = _;\n\
          \x20   .Unit\n\
          };\n",
     );
@@ -903,14 +902,14 @@ fn the_kernel_checks_that_a_signed_sum_fits() {
         "signed_sum",
         "sum = function (\n\
          \x20   x: i8, y: i8,\n\
-         \x20   x_low: IntLe(-10, int(x)), x_high: IntLe(int(x), 10),\n\
-         \x20   y_low: IntLe(-10, int(y)), y_high: IntLe(int(y), 10),\n\
+         \x20   x_low: -10 <= int(x), x_high: int(x) <= 10,\n\
+         \x20   y_low: -10 <= int(y), y_high: int(y) <= 10,\n\
          ) -> i8 {\n\
          \x20   x + y\n\
          };\n\
-         scaled = function (x: i32, low: IntLe(-1000, int(x)), high: IntLe(int(x), 1000)) -> i32 {\n\
+         scaled = function (x: i32, low: -1000 <= int(x), high: int(x) <= 1000) -> i32 {\n\
          \x20   by = x * -5;\n\
-         \x20   bound: IntLe(-5000, int(by)) = _;\n\
+         \x20   bound: -5000 <= int(by) = _;\n\
          \x20   by\n\
          };\n",
     );
@@ -925,46 +924,46 @@ fn the_kernel_checks_a_quotient_by_a_literal() {
         "quotients",
         "half = function (x: u64) -> u64 {\n\
          \x20   h = x / 2;\n\
-         \x20   below: Le(nat(h), nat(x)) = _;\n\
+         \x20   below: nat(h) <= nat(x) = _;\n\
          \x20   h\n\
          };\n\
          third = function (x: u32) -> u32 {\n\
          \x20   q = x / 3;\n\
-         \x20   below: Le(mul(3, nat(q)), nat(x)) = _;\n\
+         \x20   below: 3 * q <= x = _;\n\
          \x20   q\n\
          };\n\
          rest = function (x: u32) -> u32 {\n\
          \x20   r = x % 8;\n\
-         \x20   below: Lt(nat(r), 8) = _;\n\
+         \x20   below: nat(r) < 8 = _;\n\
          \x20   r\n\
          };\n\
          signed_half = function (x: i16) -> i16 {\n\
          \x20   h = x / 2;\n\
-         \x20   low: IntLe(-16384, int(h)) = _;\n\
-         \x20   high: IntLe(int(h), 16383) = _;\n\
+         \x20   low: -16384 <= int(h) = _;\n\
+         \x20   high: int(h) <= 16383 = _;\n\
          \x20   h\n\
          };\n\
          signed_third = function (x: i16) -> i16 {\n\
          \x20   q = x / -3;\n\
-         \x20   low: IntLe(-10922, int(q)) = _;\n\
-         \x20   high: IntLe(int(q), 10922) = _;\n\
+         \x20   low: -10922 <= int(q) = _;\n\
+         \x20   high: int(q) <= 10922 = _;\n\
          \x20   q\n\
          };\n\
          signed_rest = function (x: i16) -> i16 {\n\
          \x20   r = x % 4;\n\
-         \x20   low: IntLe(-3, int(r)) = _;\n\
-         \x20   high: IntLe(int(r), 3) = _;\n\
+         \x20   low: -3 <= int(r) = _;\n\
+         \x20   high: int(r) <= 3 = _;\n\
          \x20   r\n\
          };\n\
          shifted = function (x: i32) -> i32 {\n\
          \x20   (result = h) = shift_right(a = x, b = 3);\n\
-         \x20   low: IntLe(-268435456, int(h)) = _;\n\
+         \x20   low: -268435456 <= int(h) = _;\n\
          \x20   h\n\
          };\n\
-         floored = function (x: Int, at: IntLe(-7, x)) -> Unit {\n\
-         \x20   low: IntLe(-4, int_floor(x, 2)) = _;\n\
-         \x20   bit: Lt(int_mod(x, 2), 2) = _;\n\
-         \x20   whole: Eq(int_add(int_mul(int_floor(x, 2), 2), .NonNeg(int_mod(x, 2))), x) = _;\n\
+         floored = function (x: Int, at: -7 <= x) -> Unit {\n\
+         \x20   low: -4 <= int_floor(x, 2) = _;\n\
+         \x20   bit: int_mod(x, 2) < 2 = _;\n\
+         \x20   whole: int_floor(x, 2) * 2 + .NonNeg(int_mod(x, 2)) == x = _;\n\
          \x20   .Unit\n\
          };\n",
     );
@@ -976,14 +975,14 @@ fn the_kernel_checks_a_quotient_by_a_literal() {
 fn the_kernel_checks_a_sum_with_a_difference() {
     accepted_over_the_library(
         "sum_with_difference",
-        "back = function (lower: u64, upper: u64, low: Lt(nat(lower), nat(upper))) -> u64 {\n\
+        "back = function (lower: u64, upper: u64, low: nat(lower) < nat(upper)) -> u64 {\n\
          \x20   w = upper - lower;\n\
          \x20   lower + w\n\
          };\n\
-         middle = function (lower: u64, upper: u64, low: Lt(nat(lower), nat(upper))) -> u64 {\n\
+         middle = function (lower: u64, upper: u64, low: nat(lower) < nat(upper)) -> u64 {\n\
          \x20   w = upper - lower;\n\
          \x20   m = lower + w / 2;\n\
-         \x20   below: Lt(nat(m), nat(upper)) = _;\n\
+         \x20   below: nat(m) < nat(upper) = _;\n\
          \x20   m\n\
          };\n",
     );
@@ -996,15 +995,15 @@ fn the_kernel_checks_a_sum_with_a_difference() {
 fn the_kernel_reads_the_parameters_of_a_goal_after_the_hypotheses() {
     accepted_over_the_library(
         "parameters_of_a_goal",
-        "pub third = function (x: u16, small: Lt(nat(x), 100)) -> u16 { x / 3 };\n\
-         pub padded = function (x: u16, small: Lt(nat(x), 100), pad: u16) -> u16 { x / 3 };\n\
+        "pub third = function (x: u16, small: nat(x) < 100) -> u16 { x / 3 };\n\
+         pub padded = function (x: u16, small: nat(x) < 100, pad: u16) -> u16 { x / 3 };\n\
          pub differ = function (\n\
-         \x20   x: u16, y: u16, d: u16, other: Not(Eq(x, y)), nz: Not(Eq(nat(d), 0)),\n\
+         \x20   x: u16, y: u16, d: u16, other: x != y, nz: nat(d) != 0,\n\
          ) -> u16 { x / d };\n\
-         pub equal = function (x: u16, y: u16, same: Eq(x, y), above: Lt(0, nat(y))) -> u16 {\n\
+         pub equal = function (x: u16, y: u16, same: x == y, above: 0 < nat(y)) -> u16 {\n\
          \x20   7 / x\n\
          };\n\
-         kept: function (n: Nat, p: Lt(n, 3)) -> Lt(n, 5) = _;\n",
+         kept: function (n: Nat, p: n < 3) -> n < 5 = _;\n",
     );
 }
 
@@ -1025,9 +1024,9 @@ fn the_kernel_reads_two_holes_of_one_goal_under_two_scopes_as_one_term() {
          \x20   values: Ref(Array(T, length(items))),\n\
          \x20   read: Access(values, items, part = _),\n\
          \x20   i: u64,\n\
-         \x20   ok: Lt(nat(i), length(items)),\n\
-         ) -> (got: T, same: Eq(got, nth(items, nat(i), ok)), read) {\n\
-         \x20   any_bound = nth_same(items, nat(i), ok, _);\n\
+         \x20   ok: i < length(items),\n\
+         ) -> (got: T, same: got == nth(items, i, ok), read) {\n\
+         \x20   any_bound = nth_same(items, i, ok, _);\n\
          \x20   (got = values[i])\n\
          };\n",
     );
@@ -1052,10 +1051,10 @@ fn two_holes_whose_goals_differ_close_nothing() {
              \x20   read: Access(values, items, part = _),\n\
              \x20   i: u64,\n\
              \x20   j: u64,\n\
-             \x20   ok: Lt(nat(i), length(items)),\n\
-             \x20   other: Lt(nat(j), length(items)),\n\
-             ) -> (got: T, same: Eq(got, nth(items, nat(j), other)), read) {\n\
-             \x20   any_bound = nth_same(items, nat(j), other, _);\n\
+             \x20   ok: i < length(items),\n\
+             \x20   other: j < length(items),\n\
+             ) -> (got: T, same: got == nth(items, j, other), read) {\n\
+             \x20   any_bound = nth_same(items, j, other, _);\n\
              \x20   (got = values[i])\n\
              };\n",
         )
@@ -1080,8 +1079,8 @@ fn the_kernel_reads_the_goal_of_a_hole_under_what_a_match_refined() {
          \x20   read: Access(values, items, part = _),\n\
          \x20   i: u64,\n\
          \x20   j: u64,\n\
-         \x20   oki: Lt(nat(i), length(items)),\n\
-         \x20   okj: Lt(nat(j), length(items)),\n\
+         \x20   oki: i < length(items),\n\
+         \x20   okj: j < length(items),\n\
          ) -> (first: T, second: T, read) {\n\
          \x20   (first = values[i], second = values[j])\n\
          };\n",
@@ -1097,10 +1096,10 @@ pub Stack = type (items: List(u64)) {
     Stack(
         len: u64,
         cap: u64,
-        buf: Ref(Array(u64, nat(cap))),
-        len_ok: Eq(nat(len), length(items)),
-        cap_ok: Le(nat(len), nat(cap)),
-        buf_access: Access(buf, append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
+        buf: Ref(Array(u64, cap)),
+        len_ok: len == length(items),
+        cap_ok: nat(len) <= nat(cap),
+        buf_access: Access(buf, append(contents(items), [.Uninit; sub(cap, len)])),
     ),
 };
 ";
@@ -1146,7 +1145,7 @@ fn an_alloca_is_the_cell_of_a_local_that_ends_with_its_block() {
          \x20   alloca(count = n / 2, T = u64);\n\
          \x20   n\n\
          };\n\
-         pub written = function (n: u64, some: Lt(0, nat(n))) -> u64 {\n\
+         pub written = function (n: u64, some: 0 < nat(n)) -> u64 {\n\
          \x20   (at) = alloca(count = n, T = u64);\n\
          \x20   mut at[0] = 7;\n\
          \x20   at[0]\n\
@@ -1160,7 +1159,7 @@ fn an_alloca_is_the_cell_of_a_local_that_ends_with_its_block() {
          \x20       }\n\
          \x20   }\n\
          };\n\
-         pub outlives = function (n: u64) -> Ref(Array(u64, nat(n))) {\n\
+         pub outlives = function (n: u64) -> Ref(Array(u64, n)) {\n\
          \x20   alloca(count = n, T = u64).at\n\
          };\n",
     );
@@ -1294,9 +1293,9 @@ fn a_list_given_for_an_array_in_an_erased_field_owes_its_length() {
          (size) = std.memory;\n\
          pub valid_cells = function (\n\
          \x20   T: free Type, n: Nat, bytes: List(Content(Byte)), cells: List(Content(T)),\n\
-         \x20   long: Eq(length(cells), n),\n\
-         \x20   keeps: Eq(whole(layout(Array(T, n))), .Yes),\n\
-         \x20   bytes_long: Eq(length(bytes), size(Array(T, n))),\n\
+         \x20   long: length(cells) == n,\n\
+         \x20   keeps: whole(layout(Array(T, n))) == .Yes,\n\
+         \x20   bytes_long: length(bytes) == size(Array(T, n)),\n\
          \x20   filled: FilledCells(cells),\n\
          \x20   bounded: OnCells(function (cell) { BoundedRep(layout(T), cell) }, rep_cells(cells)),\n\
          \x20   read: Reads(layout(Array(T, n)), rep_cells(cells), bytes, 0),\n\
@@ -1329,9 +1328,9 @@ fn a_write_at_an_index_after_a_move_out_keeps_the_proof_of_the_move_out() {
 fn a_proof_bound_in_a_block_is_read_by_its_declared_type() {
     accepted_over_the_library(
         "proof_bound_in_a_block",
-        "pub f = function (k1: Nat, s: Nat, at: Nat, n: Nat, room: Le(add(at, mul(.Succ(k1), s)), n))\n\
-         \x20   -> Le(add(at, s), n) {\n\
-         \x20   step: Eq(mul(.Succ(k1), s), add(s, mul(k1, s))) = .Refl;\n\
+        "pub f = function (k1: Nat, s: Nat, at: Nat, n: Nat, room: at + .Succ(k1) * s <= n)\n\
+         \x20   -> at + s <= n {\n\
+         \x20   step: .Succ(k1) * s == s + k1 * s = .Refl;\n\
          \x20   _\n\
          };\n",
     );
@@ -1479,7 +1478,7 @@ fn a_read_inside_a_cell_of_an_array_in_hand_opens_its_content() {
         "(Ref) = std.memory;\n\
          pub P = type { pub P(x: u64, y: u64) };\n\
          pub last = function (rows: Array(Array(u64, 4), 2)) -> u64 { rows[1][3] };\n\
-         pub at = function (i: u64, inside: Lt(nat(i), 2), rows: Array(Array(u64, 4), 2)) -> u64 {\n\
+         pub at = function (i: u64, inside: nat(i) < 2, rows: Array(Array(u64, 4), 2)) -> u64 {\n\
          \x20   rows[i][3]\n\
          };\n\
          pub second = function (ps: Array(P, 2)) -> u64 { ps[1].y };\n",
@@ -1541,7 +1540,7 @@ fn a_range_based_at_an_offset_is_mended_where_it_is_asked() {
         "(Ref, Access, Part, at_offset) = std.memory;\n\
          memory = std.memory;\n\
          pub again = tracked function (\n\
-         \x20   T: linear Type, n: Nat, at: Ref(Array(T, n)), i: Nat, m: Nat, k: Nat, within: Le(k, m),\n\
+         \x20   T: linear Type, n: Nat, at: Ref(Array(T, n)), i: Nat, m: Nat, k: Nat, within: k <= m,\n\
          \x20   x: ghost Array(T, m), p: Part,\n\
          \x20   left: Access(at_offset(at, i, count = m), x, p),\n\
          ) -> (left) {\n\
@@ -1564,7 +1563,7 @@ fn a_range_of_a_range_cut_elsewhere_is_mended_and_cut_again() {
          look = tracked function (T: linear Type, at: Ref(Array(T, 2)), x: ghost Array(T, 2), p: Part, access: Access(at, x, p))\n\
          \x20   -> (access: Access(at, x, p)) {};\n\
          pub again = tracked function (\n\
-         \x20   T: linear Type, n: Nat, at: Ref(Array(T, n)), i: Nat, m: Nat, two: Le(2, m),\n\
+         \x20   T: linear Type, n: Nat, at: Ref(Array(T, n)), i: Nat, m: Nat, two: 2 <= m,\n\
          \x20   x: ghost Array(T, m), p: Part,\n\
          \x20   left: Access(at_offset(at, i, count = m), x, p),\n\
          ) -> (left) {\n\
@@ -1587,7 +1586,7 @@ fn a_read_whose_sides_hold_two_values_is_full() {
          \x20   cells: ghost Array(u64, 4),\n\
          \x20   access: Access(at, cells),\n\
          \x20   i: u64, j: u64,\n\
-         \x20   ii: Lt(nat(i), 4), jj: Lt(nat(j), 4),\n\
+         \x20   ii: nat(i) < 4, jj: nat(j) < 4,\n\
          ) -> (got: u64, now: ghost Array(u64, 4), access: Access(at, now)) {\n\
          \x20   mut at[i] = 1;\n\
          \x20   mut at[j] = 2;\n\
@@ -1609,8 +1608,8 @@ fn a_bound_in_a_field_is_a_fact_of_the_steps_of_the_contents() {
          \x20   at: Ref(Array(u64, 4)),\n\
          \x20   cells: ghost Array(u64, 4),\n\
          \x20   access: Access(at, cells),\n\
-         \x20   a: (i: u64, ok: Lt(nat(i), 4)),\n\
-         \x20   b: (i: u64, ok: Lt(nat(i), 4)),\n\
+         \x20   a: (i: u64, ok: nat(i) < 4),\n\
+         \x20   b: (i: u64, ok: nat(i) < 4),\n\
          ) -> (got: u64, now: ghost Array(u64, 4), access: Access(at, now)) {\n\
          \x20   mut at[a.i] = 1;\n\
          \x20   mut at[b.i] = 1;\n\
@@ -1640,7 +1639,7 @@ fn an_array_read_inside_a_cell_is_given_back_as_it_was() {
          \x20   items: List(Array(u64, 2)),\n\
          \x20   values: Ref(Array(Array(u64, 2), length(items))),\n\
          \x20   read: Access(values, contents(items)),\n\
-         \x20   big: Lt(1, length(items)),\n\
+         \x20   big: 1 < length(items),\n\
          \x20   solid: Solid(Array(u64, 2)),\n\
          ) -> (got: u64, read) {\n\
          \x20   got = values[1][0];\n\
@@ -1740,7 +1739,7 @@ fn the_length_of_an_erased_array_is_known_with_no_import() {
     accepted_over_the_library(
         "array_length_with_no_import",
         "joined = function (n: Nat, cells: ghost Array(u64, n), m: Nat, a: ghost Array(u64, m)) -> Unit {\n\
-         \x20   b: ghost Array(u64, add(n, m)) = append(cells, a);\n\
+         \x20   b: ghost Array(u64, n + m) = append(cells, a);\n\
          \x20   .Unit\n\
          };\n",
     );
@@ -1755,11 +1754,11 @@ fn an_array_in_an_erased_function_is_a_list_and_no_cell() {
         "(Ref) = std.memory;\n\
          local = function () -> Unit {\n\
          \x20   x: Array(u64, 2) = [1, 2];\n\
-         \x20   same: Eq(contents([1, 2], T = u64), x) = .Refl;\n\
+         \x20   same: contents([1, 2], T = u64) == x = .Refl;\n\
          \x20   .Unit\n\
          };\n\
-         param = function (x: Array(u64, 2), given: Eq(x, [1, 2]))\n\
-         \x20   -> Eq(contents([1, 2], T = u64), x) {\n\
+         param = function (x: Array(u64, 2), given: x == [1, 2])\n\
+         \x20   -> contents([1, 2], T = u64) == x {\n\
          \x20   .Refl = given;\n\
          \x20   .Refl\n\
          };\n",

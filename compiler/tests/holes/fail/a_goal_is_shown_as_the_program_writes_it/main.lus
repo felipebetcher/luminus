@@ -1,0 +1,13 @@
+// A message writes a term as the program writes it (lang.md 2.12): the goal
+// of this hole is shown `x + y < n`, with `nat` left out where `<` reads its
+// operand so, and `nat(x) + 1 <= 4`, where it does not.
+
+sum = function (x: u64, y: u64, n: Nat) -> Unit {
+    below: x + y < n = _;   //~ ERROR LUS3001
+    .Unit
+};
+
+small = function (x: u64) -> Unit {
+    four: nat(x) + 1 <= 4 = _;   //~ ERROR LUS3001
+    .Unit
+};

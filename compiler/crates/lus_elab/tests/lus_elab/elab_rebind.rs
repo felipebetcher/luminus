@@ -24,7 +24,7 @@ pub Option = type (T: free Type) { pub None, pub Some(value: T) };
 pub Bag = type (T: free Type) { pub Bag(size: Nat) };
 
 pub Vec = type (T: free Type, n: Nat) {
-    pub Vec(len: Nat, items: Bag(T), ok: Eq(len, n)),
+    pub Vec(len: Nat, items: Bag(T), ok: len == n),
 };
 
 pub Box = type (T: free Type, n: Nat) { pub Box(inner: Vec(T, n), tag: Nat) };
@@ -39,7 +39,7 @@ pub Holder = type { pub Holder(inner: (first: Nat, second: Nat), tag: Nat) };
 
 pub four: Nat = .Succ(pred = .Zero);
 pub five: Nat = .Succ(pred = four);
-pub extern four_is_four: Eq(four, four);
+pub extern four_is_four: four == four;
 pub a_bag: Bag(Nat) = .Bag(size = four);
 pub extern pair: function () -> (first: Nat, second: Nat);
 pub extern maybe: function () -> Option(Nat);

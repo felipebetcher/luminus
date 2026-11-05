@@ -155,7 +155,7 @@ fn a_prophecy_is_made_resolved_and_ended() {
     accepted(
         "\
 foresee = function (x: u64)
-    -> (y: u64, future: List(u64), rest: List(u64), told: Eq(future, .Cons(y, rest))) {
+    -> (y: u64, future: List(u64), rest: List(u64), told: future == .Cons(y, rest)) {
     (values = future) = prophecy.new(V = u64);
     y = x + 0;
     (rest = later, same = said) = prophecy.resolve(value = y);
@@ -176,7 +176,7 @@ two = function (x: u64, y: u64) -> (
     last: u64,
     future: List(u64),
     rest: List(u64),
-    told: Eq(future, .Cons(x, .Cons(y, rest))),
+    told: future == .Cons(x, .Cons(y, rest)),
 ) {
     (values = future) = prophecy.new(V = u64);
     (same = one) = prophecy.resolve(value = x);
@@ -202,13 +202,13 @@ first = ghost function (values: List(u64)) -> u64 {
     }
 };
 
-kept = function (values: List(u64), got: u64, rest: List(u64), told: Eq(values, .Cons(got, rest)))
-    -> Eq(first(values), got) {
+kept = function (values: List(u64), got: u64, rest: List(u64), told: values == .Cons(got, rest))
+    -> first(values) == got {
     .Refl = told;
     .Refl
 };
 
-foresee = function (x: u64) -> (y: u64, will: ghost u64, same: Eq(will, y)) {
+foresee = function (x: u64) -> (y: u64, will: ghost u64, same: will == y) {
     (values = future) = prophecy.new(V = u64);
     will: ghost u64 = first(future);
     (same = said) = prophecy.resolve(value = x);

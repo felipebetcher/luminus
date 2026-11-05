@@ -168,7 +168,7 @@ fn a_value_read_has_no_fact() {
     let out = fails(
         "a_value_read_has_no_fact",
         "LUS3001",
-        "pub zero = function (held: Device(UART0)) -> (x: u64, zero: Eq(nat(x), 0), held) {\n\
+        "pub zero = function (held: Device(UART0)) -> (x: u64, zero: nat(x) == 0, held) {\n\
          \x20   got = device.read(at = UART0).got;\n\
          \x20   (x = got)\n\
          };\n",
@@ -184,7 +184,7 @@ fn two_reads_of_one_register_are_not_known_to_agree() {
         "two_reads_of_one_register_are_not_known_to_agree",
         "LUS3001",
         "pub twice = function (held: Device(UART0))\n\
-         \x20   -> (x: u64, y: u64, same: Eq(nat(x), nat(y)), held) {\n\
+         \x20   -> (x: u64, y: u64, same: nat(x) == nat(y), held) {\n\
          \x20   first = device.read(at = UART0).got;\n\
          \x20   second = device.read(at = UART0).got;\n\
          \x20   (x = first, y = second)\n\
@@ -938,7 +938,7 @@ fn a_register_read_at_a_proved_index_is_mended_into_the_array() {
          reset = function (held: Device(REGS)) -> (held) {{\n\
          \x20   device.write(at = REGS[0].ref, value = 0);\n\
          }};\n\
-         peek = function (i: u64, below: Lt(nat(i), 4), held: Device(REGS)) -> (got: u64, held) {{\n\
+         peek = function (i: u64, below: nat(i) < 4, held: Device(REGS)) -> (got: u64, held) {{\n\
          \x20   seen = device.read(at = REGS[i].ref).got;\n\
          \x20   (got = seen)\n\
          }};\n\

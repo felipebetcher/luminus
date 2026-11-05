@@ -198,7 +198,7 @@ fn a_call_through_a_parameter_that_takes_and_gives_nothing_used_once_reduces_in_
                 \x20   f(x = f(x = n))\n\
                 };\n\
                 used = function (n: u64) -> u64 {\n\
-                \x20   same: Eq(twice(f = flip, n = 1), 1) = .Refl;\n\
+                \x20   same: twice(f = flip, n = 1) == 1 = .Refl;\n\
                 \x20   n\n\
                 };\n";
     let refused = kernel_says("twice", text, &["flip", "twice", "used"], &|_, _, _| {});

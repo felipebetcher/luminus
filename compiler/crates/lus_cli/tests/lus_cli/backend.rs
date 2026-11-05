@@ -543,7 +543,7 @@ poke = function (at: Ref(Array(u64, 2)), held: Device(at)) -> (held) {
     device.write(at = at[1].ref, value = 9);
 };
 
-peek = function (i: u64, below: Lt(nat(i), 4), held: Device(REGS)) -> (got: u64, held) {
+peek = function (i: u64, below: nat(i) < 4, held: Device(REGS)) -> (got: u64, held) {
     seen = device.read(at = REGS[i].ref).got;
     (got = seen)
 };

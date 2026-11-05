@@ -1,10 +1,10 @@
 hole compiler/tests/holes/ok/two_indices_that_need_equal_types/main.lus:26:14
-  goal Eq(a, c)
-  hypothesis first: Eq(a, c)
-  hypothesis second: Eq(b, d)
+  goal a == c
+  hypothesis first: a == c
+  hypothesis second: b == d
   decided
 hole compiler/tests/holes/ok/two_indices_that_need_equal_types/main.lus:26:14
-  goal Eq(b, d)
-  hypothesis first: Eq(a, c)
-  hypothesis second: Eq(b, d)
+  goal b == d
+  hypothesis first: a == c
+  hypothesis second: b == d
   decided

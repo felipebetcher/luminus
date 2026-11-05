@@ -124,7 +124,7 @@ fn a_search_step_with_the_order_of_u64_as_its_key_elaborates() {
 fn a_key_given_a_runtime_order_names_the_instance_in_scope() {
     let text = format!(
         "{PROBE}\npub given = function (at: function (i: u64) -> u64, \
-         same: function (a: u64, b: u64) -> Dec(Eq(a, b))) -> Option(u64) {{\n    \
+         same: function (a: u64, b: u64) -> Dec(a == b)) -> Option(u64) {{\n    \
          probe(at, lower = 0, upper = 9, key = 5, ord = .Ord(\n        lt = function (a, b) {{ a < b }},\n        eq = same,\n    ))\n}};\n"
     );
     let errors = own_errors(&text);
@@ -384,12 +384,12 @@ pub sides = const { checked(x = 7) };
     // and `by_zero` is `.Error`: the proof that `sides` is 1 holds by
     // computation exactly when each took that side.
     assert_eq!(
-        own_errors(&format!("{text}pub took: Eq(sides, 1) = .Refl;\n")),
+        own_errors(&format!("{text}pub took: sides == 1 = .Refl;\n")),
         Vec::<String>::new()
     );
     assert_eq!(
-        own_errors(&format!("{text}pub took: Eq(sides, 7) = .Refl;\n")),
-        vec!["LUS2001: expected `Eq(sides, 7)`, found `Eq(sides, sides)`".to_string()]
+        own_errors(&format!("{text}pub took: sides == 7 = .Refl;\n")),
+        vec!["LUS2001: expected `sides == 7`, found `sides == sides`".to_string()]
     );
 }
 
@@ -408,9 +408,9 @@ pub conversions = function (x: i8) -> i8 {
 
 pub checked = function (x: u64) -> u64 {
     y: u64 = 250;
-    narrow: Option((to: i8, same: Eq(int(to), int(y)))) =
+    narrow: Option((to: i8, same: int(to) == int(y))) =
         const { convert_checked(x = y, sign = .Signed, width = .W8) };
-    wide: Option((to: i16, same: Eq(int(to), int(y)))) =
+    wide: Option((to: i16, same: int(to) == int(y))) =
         const { convert_checked(x = y, sign = .Signed, width = .W16) };
     match narrow {
         .Some { x }
@@ -684,15 +684,15 @@ fn an_array_constant_in_a_type_is_the_list_of_the_contents_of_its_cells() {
     let text = "\
 table: Array(u64, 3) = [1, 2, 3];
 rep: Array(u64, 4) = [7; 4];
-first: Eq(content_at(table, 0), .Init(1)) = _;
-third: Eq(content_at(table, 2), .Init(3)) = _;
-long: Eq(length(table), 3) = _;
-some: Eq(content_at(rep, 3), .Init(7)) = _;
+first: content_at(table, 0) == .Init(1) = _;
+third: content_at(table, 2) == .Init(3) = _;
+long: length(table) == 3 = _;
+some: content_at(rep, 3) == .Init(7) = _;
 ";
     assert_eq!(own_errors(text), Vec::<String>::new());
     let wrong = "\
 table: Array(u64, 3) = [1, 2, 3];
-first: Eq(content_at(table, 0), .Init(2)) = _;
+first: content_at(table, 0) == .Init(2) = _;
 ";
     let errors = own_errors(wrong);
     assert_eq!(errors.len(), 1, "{errors:?}");
@@ -706,7 +706,7 @@ fn an_erased_local_array_has_no_cell() {
     let text = "\
 pub probe = function (x: u64) -> u64 {
     items: ghost Array(u64, 8) = [0; 8];
-    same: Eq(items, items) = .Refl;
+    same: items == items = .Refl;
     x
 };
 ";
@@ -727,7 +727,7 @@ f = function () -> const u64 {
     v
 };
 k = f();
-seen: Eq(k, 3) = .Refl;
+seen: k == 3 = .Refl;
 g = function () -> const u64 {
     cells: Array(u64, 3) = [1, 2, 3];
     e = cells[1].ref;
@@ -735,7 +735,7 @@ g = function () -> const u64 {
     cells[0] + cells[1] + cells[2]
 };
 m = g();
-written: Eq(m, 13) = .Refl;
+written: m == 13 = .Refl;
 ";
     assert_eq!(own_errors(text), Vec::<String>::new());
 }
@@ -754,7 +754,7 @@ f = function () -> const u64 {
     v
 };
 k = f();
-seen: Eq(k, 2) = .Refl;
+seen: k == 2 = .Refl;
 g = function () -> const u64 {
     pt: Point = .Point(x = 1, y = 2);
     q = pt.x.ref;
@@ -763,7 +763,7 @@ g = function () -> const u64 {
     x * 10 + y
 };
 m = g();
-written: Eq(m, 52) = .Refl;
+written: m == 52 = .Refl;
 ";
     assert_eq!(own_errors(text), Vec::<String>::new());
 }
@@ -774,7 +774,7 @@ fn a_function_the_checker_runs_reads_a_field_whose_type_names_another() {
     // of it gives that (`lang.md` 2.10).
     let text = "\
 (Ref) = std.memory;
-Block = type { Block(cap: u64, buf: Ref(Array(u64, nat(cap)))) };
+Block = type { Block(cap: u64, buf: Ref(Array(u64, cap))) };
 f = function () -> const u64 {
     cells: Array(u64, 2) = [5, 6];
     block: Block = .Block(cap = 2, buf = cells.ref);
@@ -783,7 +783,7 @@ f = function () -> const u64 {
     block.cap
 };
 k = f();
-seen: Eq(k, 2) = .Refl;
+seen: k == 2 = .Refl;
 ";
     assert_eq!(own_errors(text), Vec::<String>::new());
 }
@@ -813,7 +813,7 @@ k = f();
     // (`lang.md` 2.15).
     let text = "\
 memory = std.memory;
-pub extern past: function (i: u64) -> Lt(nat(i), 4);
+pub extern past: function (i: u64) -> nat(i) < 4;
 f = function () -> const u64 {
     cells: Array(u64, 4) = [1, 2, 3, 4];
     e = memory.index(at = cells.ref, i = 4, inside = past(4)).cell;
@@ -855,7 +855,7 @@ k = f();
 /// A key of array type, read by the result type of its function.
 const FIRST: &str = "\
 pub first = function (indices: const Array(u32, 4))
-    -> (x: u32, same: Eq(.Init(x), content_at(indices, 0))) {
+    -> (x: u32, same: .Init(x) == content_at(indices, 0)) {
     (x = indices[0])
 };
 ";
@@ -903,7 +903,7 @@ pub below = function (cells: List(Content(u32)), bound: Nat) -> Bool {
             match cell {
                 .Uninit { .No }
                 .Init(p) {
-                    match sub(bound, nat(p)) {
+                    match sub(bound, p) {
                         .Zero { .No }
                         .Succ(_) { self(rest, bound) }
                     }
@@ -920,14 +920,14 @@ fn a_proof_over_a_literal_given_to_an_array_is_decided_on_its_cells() {
     // its full cells, for a key and for a binder that runs alike.
     for key in ["const ", ""] {
         let text = format!(
-            "{BELOW}pub f = function (xs: {key}Array(u32, 2), inside: Eq(below(xs, 8), .Yes)) \
+            "{BELOW}pub f = function (xs: {key}Array(u32, 2), inside: below(xs, 8) == .Yes) \
              -> u32 {{ xs[0] }};\npub use_it = function () -> u32 {{ f(xs = [1, 2]) }};\n"
         );
         assert_eq!(own_errors(&text), Vec::<String>::new(), "{key}");
     }
     // An index past the bound is refused by the same computation.
     let text = format!(
-        "{BELOW}pub f = function (xs: const Array(u32, 2), inside: Eq(below(xs, 8), .Yes)) \
+        "{BELOW}pub f = function (xs: const Array(u32, 2), inside: below(xs, 8) == .Yes) \
          -> u32 {{ xs[0] }};\npub use_it = function () -> u32 {{ f(xs = [1, 9]) }};\n"
     );
     assert!(!own_errors(&text).is_empty());

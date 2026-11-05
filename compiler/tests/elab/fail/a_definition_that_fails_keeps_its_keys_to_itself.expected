@@ -5,5 +5,5 @@ error[LUS1004]: unknown name: `nope` is not a name in scope
   |     ^^^^
   = name: nope
   = where: case.main
-  = closest: not
+  = closest: ne, not
 1 error

@@ -1,3 +1,3 @@
 hole compiler/tests/holes/ok/a_hole_in_a_branch_of_a_vector/main.lus:14:31
-  goal Lt(0, add(Succ(v.k), 1))
+  goal 0 < Succ(v.k) + 1
   decided

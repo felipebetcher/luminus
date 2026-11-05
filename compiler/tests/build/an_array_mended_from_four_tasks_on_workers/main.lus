@@ -53,7 +53,7 @@ Range = tracked type (k: Nat, w: Where) {
 
 // Doubles the four numbers of range `k` in place, and gives their sum. The
 // sum wraps, though these never reach it.
-twice = function (k: u64, range: Range(nat(k), .Home)) -> (total: u64, range: Range(nat(k), .Home)) {
+twice = function (k: u64, range: Range(k, .Home)) -> (total: u64, range: Range(k, .Home)) {
     .Back(inside = inside, cells = cells, filled = filled, access = access) = range;
     (piece = values, same = at_range) = memory.slice(at = data, from = 4 * k, count = 4);
     loop (
@@ -90,7 +90,7 @@ Homes = tracked type (n: Nat) {
 // The member: it yields once, so it is a task that waits, then doubles its
 // range. Its result is typed by its arguments: the access comes back to the
 // range `k` it was given.
-scale = async function (k: u64, range: Range(nat(k), .Home)) -> (total: u64, range: Range(nat(k), .Home)) {
+scale = async function (k: u64, range: Range(k, .Home)) -> (total: u64, range: Range(k, .Home)) {
     .Yield(result = yielded) = driver.yield_now().await;
     (total, range = doubled) = twice(k, range = range);
     (total, range = doubled)
@@ -377,9 +377,9 @@ Lost = tracked type {
 
 // The whole array where the four ranges are back, or what is back where one
 // is not.
-finish = function (total: u64, back: u64, homes: Homes(nat(back)), end: End) -> Result((total: u64, whole: Whole), Lost) {
-    .Yes = back == 4 else { .No { .Error(reason = .Lost(n = nat(back), homes = homes, end = end)) } };
-    (whole = mended) = gather(n = nat(back), homes = homes, end = end);
+finish = function (total: u64, back: u64, homes: Homes(back), end: End) -> Result((total: u64, whole: Whole), Lost) {
+    .Yes = back == 4 else { .No { .Error(reason = .Lost(n = back, homes = homes, end = end)) } };
+    (whole = mended) = gather(n = back, homes = homes, end = end);
     .Ok(value = (total, whole = mended))
 };
 
@@ -530,7 +530,7 @@ collect = async function (gc: Ref(GroupCell(scale, 4)), owned: Alloc(gc), starte
     loop (
         total: u64 = 0,
         back: u64 = 0,
-        homes: Homes(nat(back)) = .Homes(w0 = .Away, w1 = .Away, w2 = .Away, w3 = .Away, r0 = .Out, r1 = .Out, r2 = .Out, r3 = .Out),
+        homes: Homes(back) = .Homes(w0 = .Away, w1 = .Away, w2 = .Away, w3 = .Away, r0 = .Out, r1 = .Out, r2 = .Out, r3 = .Out),
         ran: List(Event) = .Nil,
         held: Held(gc) = started,
         ending: End = end,
@@ -547,7 +547,7 @@ collect = async function (gc: Ref(GroupCell(scale, 4)), owned: Alloc(gc), starte
                 // The range comes back at the `k` of the arguments its seat
                 // held: `put` finds its place among the four. `room` keeps
                 // `back + 1` from wrapping.
-                (homes = more, below = room) = put(n = nat(back), k = nat(got_args.k), homes = homes, back = r);
+                (homes = more, below = room) = put(n = back, k = got_args.k, homes = homes, back = r);
                 puts(text = "a range came back");
                 (sum = sum) = add_wrap(a = total, b = range_sum);
                 self(total = sum, back = back + 1, homes = more, held = .Held(group = released))

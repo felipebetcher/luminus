@@ -62,7 +62,7 @@ fn a_token_found_by_a_proof_of_its_argument_needs_the_cast_of_the_prelude() {
             "main.lus",
             "pub extern Tok: function (n: Nat) -> tracked Type;\n\
              pub extern spend: function (n: Nat, t: Tok(n)) -> Unit;\n\
-             pub f = function (a: Nat, b: Nat, same: Eq(a, b), t: Tok(a)) -> Unit {\n\
+             pub f = function (a: Nat, b: Nat, same: a == b, t: Tok(a)) -> Unit {\n\
              \x20   spend(n = b)\n\
              };\n",
         ),

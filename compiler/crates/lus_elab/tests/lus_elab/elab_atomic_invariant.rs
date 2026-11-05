@@ -168,7 +168,7 @@ fn stands_at(shown: &str, line: &str) {
 #[test]
 fn one_instruction_passes_with_tracked_calls_and_erased_statements_around_it() {
     passes(&format!(
-        "read = function ({}, same: Eq(cell, cell))\n\
+        "read = function ({}, same: cell == cell)\n\
          \x20   -> (value: u64, mask: Mask(thread, bound)) {{\n\
          \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
          \x20   (inside = stepped) = step(inside = held);\n\

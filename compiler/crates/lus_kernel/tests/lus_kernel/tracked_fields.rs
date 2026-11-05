@@ -147,7 +147,7 @@ fn picking(held: &str) -> String {
          Pair = type {{ Pair(f: function (x: u64) -> u64, tok: Tok) }};\n\
          pick = function (p: {held}Pair) -> (tok: Tok) {{\n\
          \x20   .Pair(f, tok = tok) = p;\n\
-         \x20   same: Eq(f(x = 1), f(x = 1)) = .Refl;\n\
+         \x20   same: f(x = 1) == f(x = 1) = .Refl;\n\
          \x20   (tok)\n\
          }};\n"
     )

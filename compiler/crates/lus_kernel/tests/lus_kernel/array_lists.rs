@@ -234,7 +234,7 @@ fn a_list_literal_bound_as_an_array_is_the_contents_of_its_items_in_a_type() {
 const NAMED: &str = "\
 named = function () -> Unit {
     x: Array(u64, 2) = [1, 2];
-    fact: Eq(x, contents([1, 2], T = u64)) = .Refl;
+    fact: x == contents([1, 2], T = u64) = .Refl;
     .Unit
 };
 ";
@@ -268,7 +268,7 @@ fn a_list_literal_named_by_a_type_is_no_other_list() {
 const JOINED: &str = "\
 (Ref, Access) = std.memory;
 extern joined: function (n: Nat, cells: ghost Array(u64, n), m: Nat, a: ghost Array(u64, m),
-    at: Ref(Array(u64, add(n, m)))) -> (access: Access(at, append(cells, a)));
+    at: Ref(Array(u64, n + m))) -> (access: Access(at, append(cells, a)));
 ";
 
 /// The one list given with the proof of its length in the type of `id`:
@@ -331,7 +331,7 @@ fn an_array_in_scope_under_a_list_function_is_the_list_of_its_cells() {
 /// `a: ghost Array(u64, m)` is bound as an `Array(u64, n)`, and `same` proves
 /// the lengths equal.
 const GIVEN: &str = "\
-given = function (n: Nat, m: Nat, a: ghost Array(u64, m), same: Eq(m, n)) -> Unit {
+given = function (n: Nat, m: Nat, a: ghost Array(u64, m), same: m == n) -> Unit {
     b: ghost Array(u64, n) = a;
     .Unit
 };

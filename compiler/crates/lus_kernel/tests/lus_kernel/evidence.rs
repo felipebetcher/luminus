@@ -1371,17 +1371,17 @@ fn over_the_library<T: Send>(
 #[test]
 fn a_hole_of_function_type_is_checked_with_the_certificate_the_checker_stores() {
     let with_h = "\
-use_it = function (a: Nat, b: Nat, f: function (c: Nat) -> Le(a, add(a, c)), x: u64) -> u64 {
+use_it = function (a: Nat, b: Nat, f: function (c: Nat) -> a <= a + c, x: u64) -> u64 {
     0
 };
 
-pub probe = function (a: Nat, b: Nat, h: Le(a, b), x: u64) -> u64 {
+pub probe = function (a: Nat, b: Nat, h: a <= b, x: u64) -> u64 {
     use_it(x, a = a, b = b)
 };
 ";
     assert_eq!(through_the_checker("function-hole", with_h), Ok(()));
     let alone = "\
-use_it = function (a: Nat, b: Nat, f: function (c: Nat) -> Le(a, add(a, c)), x: u64) -> u64 {
+use_it = function (a: Nat, b: Nat, f: function (c: Nat) -> a <= a + c, x: u64) -> u64 {
     0
 };
 
@@ -1398,20 +1398,20 @@ fn every_atom_whose_normal_form_is_nat_is_bounded() {
     // is (`lang.md` 3.1, "Built in"). In `met_twice` the atom is met first
     // as `len_nat(x)`, in the hypothesis, and then as `nat(x)`.
     let text = "\
-needlt = function (m: Nat, n: Nat, p: Lt(m, n), x: u64) -> u64 {
+needlt = function (m: Nat, n: Nat, p: m < n, x: u64) -> u64 {
     0
 };
 
 pub len_nat = function (x: u64) -> Nat {
-    nat(x)
+    x
 };
 
 pub through_a_definition = function (x: u64) -> u64 {
     needlt(x, m = len_nat(x), n = pow2(64))
 };
 
-pub met_twice = function (x: u64, h: Le(len_nat(x), len_nat(x))) -> u64 {
-    needlt(x, m = nat(x), n = pow2(64))
+pub met_twice = function (x: u64, h: len_nat(x) <= len_nat(x)) -> u64 {
+    needlt(x, m = x, n = pow2(64))
 };
 ";
     assert_eq!(through_the_checker("nat-bound", text), Ok(()));
@@ -1429,7 +1429,7 @@ g = function (n: Nat) -> Nat {
         .Succ(k) {
             match self(k) {
                 .Zero { 1 }
-                .Succ(j) { fact: Lt(j, add(j, 1)) = _; j }
+                .Succ(j) { fact: j < j + 1 = _; j }
             }
         }
     }
@@ -1444,11 +1444,11 @@ fn a_product_of_a_succ_is_read_through_its_definition_by_both_checkers() {
     // it is `add(s, mul(k1, s))` (`lang.md` 3.1). So `room` alone gives the
     // goal, and the step holds with no hypothesis.
     let text = "\
-pub f = function (k1: Nat, s: Nat, at: Nat, n: Nat, room: Le(add(at, mul(.Succ(k1), s)), n)) -> Le(add(at, s), n) {
+pub f = function (k1: Nat, s: Nat, at: Nat, n: Nat, room: at + .Succ(k1) * s <= n) -> at + s <= n {
     _
 };
 
-pub step = function (k1: Nat, s: Nat) -> Eq(mul(.Succ(k1), s), add(s, mul(k1, s))) {
+pub step = function (k1: Nat, s: Nat) -> .Succ(k1) * s == s + k1 * s {
     _
 };
 ";
@@ -1461,15 +1461,15 @@ fn pow2_of_a_succ_is_read_through_its_definition_by_both_checkers() {
     // reads it and conversion reduces it to the sum of two `pow2(k)`
     // (`lang.md` 3.1), as a side of its own or inside a `.Succ`.
     let text = "\
-pub twice = function (k: Nat) -> Eq(pow2(.Succ(k)), add(pow2(k), pow2(k))) {
+pub twice = function (k: Nat) -> pow2(.Succ(k)) == pow2(k) + pow2(k) {
     _
 };
 
-pub under_succ = function (k: Nat, n: Nat, h: Lt(pow2(.Succ(k)), n)) -> Le(.Succ(add(pow2(k), pow2(k))), n) {
+pub under_succ = function (k: Nat, n: Nat, h: pow2(.Succ(k)) < n) -> .Succ(pow2(k) + pow2(k)) <= n {
     _
 };
 
-pub closed = function (n: Nat, h: Le(pow2(add(2, 1)), n)) -> Le(8, n) {
+pub closed = function (n: Nat, h: pow2(2 + 1) <= n) -> 8 <= n {
     _
 };
 ";
@@ -1486,19 +1486,19 @@ fn the_kernel_reads_a_named_function_no_rule_fits_through_its_definition_until_i
     // `mul(.Succ(k), s)` is `add(s, mul(k, s))`: `s`, the atom `mul(k, s)`
     // and `n`. `pow2(.Succ(k))` is twice the atom `pow2(k)`, then `n`.
     let text = "\
-pub open_product = function (a: Nat, b: Nat, n: Nat, h: Le(mul(a, b), n)) -> Le(mul(a, b), n) {
+pub open_product = function (a: Nat, b: Nat, n: Nat, h: a * b <= n) -> a * b <= n {
     _
 };
 
-pub open_power = function (w: Nat, n: Nat, h: Le(pow2(w), n)) -> Le(pow2(w), n) {
+pub open_power = function (w: Nat, n: Nat, h: pow2(w) <= n) -> pow2(w) <= n {
     _
 };
 
-pub product = function (k: Nat, s: Nat, n: Nat, h: Le(mul(.Succ(k), s), n)) -> Le(mul(.Succ(k), s), n) {
+pub product = function (k: Nat, s: Nat, n: Nat, h: .Succ(k) * s <= n) -> .Succ(k) * s <= n {
     _
 };
 
-pub power = function (k: Nat, n: Nat, h: Le(pow2(.Succ(k)), n)) -> Le(pow2(.Succ(k)), n) {
+pub power = function (k: Nat, n: Nat, h: pow2(.Succ(k)) <= n) -> pow2(.Succ(k)) <= n {
     _
 };
 ";
@@ -1545,12 +1545,12 @@ fn a_call_no_rule_reads_is_read_through_its_definition_by_both_checkers() {
     // a `.Succ`, and `rem` by a `.Succ`.
     let text = "\
 (Nat, Int, Eq, Le, Lt, IntLe, List, length, mul, rem, int_floor, int_mod, div) = std.prelude;
-pub a = function (y: Nat) -> Eq(int_floor(.NonNeg(y), 0), 0) { _ };
-pub b = function (y: Nat, m: Nat) -> Eq(int_floor(.NonNeg(y), .Succ(m)), .NonNeg(div(y, .Succ(m)))) { _ };
-pub c = function (x: u64, l: List(u64)) -> Lt(length(l), length(.Cons(x, l))) { _ };
-pub d = function (p: Nat, m: Nat) -> Le(int_mod(.Neg(p), m), m) { _ };
-pub e = function (a: Nat, b: Nat) -> Le(b, mul(.Succ(a), b)) { _ };
-pub f = function (a: Nat, m: Nat) -> Lt(rem(a, .Succ(m)), .Succ(m)) { _ };
+pub a = function (y: Nat) -> int_floor(.NonNeg(y), 0) == 0 { _ };
+pub b = function (y: Nat, m: Nat) -> int_floor(.NonNeg(y), .Succ(m)) == .NonNeg(div(y, .Succ(m))) { _ };
+pub c = function (x: u64, l: List(u64)) -> length(l) < length(.Cons(x, l)) { _ };
+pub d = function (p: Nat, m: Nat) -> int_mod(.Neg(p), m) <= m { _ };
+pub e = function (a: Nat, b: Nat) -> b <= .Succ(a) * b { _ };
+pub f = function (a: Nat, m: Nat) -> rem(a, .Succ(m)) < .Succ(m) { _ };
 ";
     assert_eq!(through_the_checker("through-definition", text), Ok(()));
 }

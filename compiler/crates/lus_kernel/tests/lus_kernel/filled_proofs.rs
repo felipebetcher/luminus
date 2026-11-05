@@ -18,10 +18,10 @@ use lus_elab::{DiskFiles, collect, load};
 /// two lists side by side.
 const PROGRAM: &str = "\
 pub written = function (a: u64, b: u64) -> Filled([a, b], T = Array(u64, 2)) { _ };
-pub listed = function (items: List(u64), long: Eq(length(items), 3))
+pub listed = function (items: List(u64), long: length(items) == 3)
     -> Filled(contents(items), T = Array(u64, 3)) { _ };
 pub joined = function (left: List(u64), right: List(u64),
-                       one: Eq(length(left), 1), two: Eq(length(right), 2))
+                       one: length(left) == 1, two: length(right) == 2)
     -> Filled(append(contents(left), contents(right)), T = Array(u64, 3)) { _ };
 ";
 

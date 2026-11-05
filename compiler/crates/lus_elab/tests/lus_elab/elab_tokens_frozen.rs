@@ -79,7 +79,7 @@ fn a_cell_is_read_through_a_frozen() {
     let out = passes(
         "a_cell_is_read_through_a_frozen",
         "pub get = function (cell: Ref(u64), held: ghost u64, pinned: Frozen(cell, held))\n\
-         \x20   -> (got: u64, same: Eq(got, held)) {\n\
+         \x20   -> (got: u64, same: got == held) {\n\
          \x20   value = cell.deref;\n\
          \x20   (got = value, same = .Refl)\n\
          };\n",
@@ -113,7 +113,7 @@ fn a_constant_is_read_through_the_frozen_of_its_address() {
         "a_constant_is_read_through_the_frozen_of_its_address",
         "limit: u64 = 4096;\n\
          \n\
-         pub get = function (seed: u64) -> (got: u64, same: Eq(got, 4096)) {\n\
+         pub get = function (seed: u64) -> (got: u64, same: got == 4096) {\n\
          \x20   at = limit.ref;\n\
          \x20   value = at.deref;\n\
          \x20   (got = value, same = .Refl)\n\
@@ -133,12 +133,12 @@ fn a_table_is_read_at_an_index_from_two_functions() {
         "a_table_is_read_at_an_index_from_two_functions",
         "table: Array(u64, 4) = [1, 2, 4, 8];\n\
          \n\
-         pub power = function (index: u64, inside: Lt(nat(index), 4)) -> u64 {\n\
+         pub power = function (index: u64, inside: nat(index) < 4) -> u64 {\n\
          \x20   entry = table.ref;\n\
          \x20   entry[index]\n\
          };\n\
          \n\
-         pub second = function (seed: u64) -> (got: u64, same: Eq(got, 2)) {\n\
+         pub second = function (seed: u64) -> (got: u64, same: got == 2) {\n\
          \x20   entry = table.ref;\n\
          \x20   value = entry[1];\n\
          \x20   (got = value, same = .Refl)\n\
@@ -158,7 +158,7 @@ fn the_reads_of_a_top_level_constant_name_it_and_not_its_list() {
         "the_reads_of_a_top_level_constant_name_it_and_not_its_list",
         "table: Array(u64, 64) = [0, 7, 14, 21, 28, 35, 42, 49, 56, 63, 70, 77, 84, 91, 98, 105, 112, 119, 126, 133, 140, 147, 154, 161, 168, 175, 182, 189, 196, 203, 210, 217, 224, 231, 238, 245, 1, 8, 15, 22, 29, 36, 43, 50, 57, 64, 71, 78, 85, 92, 99, 106, 113, 120, 127, 134, 141, 148, 155, 162, 169, 176, 183, 190];\n\
          \n\
-         pub four = function (seed: u64) -> (got: u64, same: Eq(got, 7)) {\n\
+         pub four = function (seed: u64) -> (got: u64, same: got == 7) {\n\
          \x20   entry = table.ref;\n\
          \x20   one = entry[1];\n\
          \x20   two = entry[2];\n\
@@ -204,7 +204,7 @@ fn the_fact_of_the_address_of_a_key_names_the_key() {
 fn the_fact_of_the_address_of_a_local_constant_holds_its_value() {
     let out = passes(
         "the_fact_of_the_address_of_a_local_constant_holds_its_value",
-        "pub second = function (seed: u64) -> (got: u64, same: Eq(got, 2)) {\n\
+        "pub second = function (seed: u64) -> (got: u64, same: got == 2) {\n\
          \x20   table: const Array(u64, 4) = [1, 2, 4, 8];\n\
          \x20   entry = table.ref;\n\
          \x20   value = entry[1];\n\

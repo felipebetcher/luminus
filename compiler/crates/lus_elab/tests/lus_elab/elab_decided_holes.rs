@@ -128,10 +128,10 @@ sum_of = function (
     n: Nat,
     items: List(u64),
     values: Ref(Array(u64, n)),
-    long: Eq(length(items), n),
+    long: length(items) == n,
     read: Access(values, items, part = _),
     count: u64,
-    count_ok: Eq(nat(count), n),
+    count_ok: count == n,
 ) -> (total: Option(u64), read) {
     loop (i: u64 = 0, total: u64 = 0) {
         .Yes = i < count else {
@@ -165,13 +165,13 @@ get = function (
     n: Nat,
     items: List(T),
     values: Ref(Array(T, n)),
-    long: Eq(length(items), n),
+    long: length(items) == n,
     read: Access(values, items, part = _),
     index: u64,
-    in_bounds: Lt(nat(index), length(items)),
+    in_bounds: index < length(items),
     solid: Solid(T),
-) -> (got: T, same: Eq(got, nth(items, nat(index), in_bounds)), read) {
-    any_bound = nth_same(items, nat(index), in_bounds, _);
+) -> (got: T, same: got == nth(items, index, in_bounds), read) {
+    any_bound = nth_same(items, index, in_bounds, _);
     (got = values[index])
 };
 ";
@@ -187,8 +187,8 @@ fn a_bound_a_read_decides_is_the_hole_of_a_lemma_stated_before_it() {
 /// is a hypothesis read after `small`, which the scope gives
 /// (`lang.md` 3.1). The second writes one more name after `small`.
 const UNDER_A_PARAMETER: &str = "\
-pub third = function (x: u16, small: Lt(nat(x), 100)) -> u16 { x / 3 };
-pub padded = function (x: u16, small: Lt(nat(x), 100), pad: u16) -> u16 { x / 3 };
+pub third = function (x: u16, small: nat(x) < 100) -> u16 { x / 3 };
+pub padded = function (x: u16, small: nat(x) < 100, pad: u16) -> u16 { x / 3 };
 ";
 
 #[test]
@@ -202,11 +202,11 @@ fn a_goal_of_function_type_is_decided_under_its_parameters() {
 /// `Not(Eq)` between two integers, and an `Eq` between two that makes two
 /// atoms equal. The parameter of the goal is read after them.
 const MADE_BEFORE_THE_PARAMETER: &str = "\
-pub differ = function (x: u16, y: u16, d: u16, other: Not(Eq(x, y)), nz: Not(Eq(nat(d), 0))) -> u16 {
+pub differ = function (x: u16, y: u16, d: u16, other: x != y, nz: nat(d) != 0) -> u16 {
     x / d
 };
-pub equal = function (x: u16, y: u16, same: Eq(x, y), above: Lt(0, nat(y))) -> u16 { 7 / x };
-kept: function (n: Nat, p: Lt(n, 3)) -> Lt(n, 5) = _;
+pub equal = function (x: u16, y: u16, same: x == y, above: 0 < nat(y)) -> u16 { 7 / x };
+kept: function (n: Nat, p: n < 3) -> n < 5 = _;
 ";
 
 #[test]
@@ -220,7 +220,7 @@ fn the_hypotheses_the_checker_makes_come_before_the_parameters() {
 /// a counterexample, as any goal is.
 #[test]
 fn a_goal_of_function_type_that_does_not_hold_is_refused() {
-    let left = run("lost: function (n: Nat, p: Lt(n, 3)) -> Lt(n, 2) = _;\n");
+    let left = run("lost: function (n: Nat, p: n < 3) -> n < 2 = _;\n");
     let codes: Vec<&str> = left.errors.iter().map(|(code, _)| code.as_str()).collect();
     assert_eq!(codes, vec!["LUS3001"]);
 }
@@ -230,9 +230,9 @@ fn a_goal_of_function_type_that_does_not_hold_is_refused() {
 #[test]
 fn a_call_of_closed_numbers_is_decided_as_its_number() {
     let left = run("\
-floor: Eq(int_floor(5, 0), 0) = _;
-quotient: Eq(div(7, 2), 3) = _;
-truncated: Eq(sub(3, 5), 0) = _;
+floor: int_floor(5, 0) == 0 = _;
+quotient: div(7, 2) == 3 = _;
+truncated: sub(3, 5) == 0 = _;
 ");
     assert_eq!(left.errors, Vec::<(String, String)>::new());
 }
@@ -248,12 +248,12 @@ truncated: Eq(sub(3, 5), 0) = _;
 #[test]
 fn a_call_no_rule_reads_is_read_through_its_definition_where_it_reduces() {
     let left = run("\
-pub by_zero = function (y: Nat) -> Eq(int_floor(.NonNeg(y), 0), 0) { _ };
-pub by_a_term = function (y: Nat, m: Nat) -> Eq(int_floor(.NonNeg(y), .Succ(m)), .NonNeg(div(y, .Succ(m)))) { _ };
-pub one_more = function (x: u64, l: List(u64)) -> Lt(length(l), length(.Cons(x, l))) { _ };
-pub left_of_floor = function (p: Nat, m: Nat) -> Le(int_mod(.Neg(p), m), m) { _ };
-pub product = function (a: Nat, b: Nat) -> Le(b, mul(.Succ(a), b)) { _ };
-pub remainder = function (a: Nat, m: Nat) -> Lt(rem(a, .Succ(m)), .Succ(m)) { _ };
+pub by_zero = function (y: Nat) -> int_floor(.NonNeg(y), 0) == 0 { _ };
+pub by_a_term = function (y: Nat, m: Nat) -> int_floor(.NonNeg(y), .Succ(m)) == .NonNeg(div(y, .Succ(m))) { _ };
+pub one_more = function (x: u64, l: List(u64)) -> length(l) < length(.Cons(x, l)) { _ };
+pub left_of_floor = function (p: Nat, m: Nat) -> int_mod(.Neg(p), m) <= m { _ };
+pub product = function (a: Nat, b: Nat) -> b <= .Succ(a) * b { _ };
+pub remainder = function (a: Nat, m: Nat) -> rem(a, .Succ(m)) < .Succ(m) { _ };
 ");
     assert_eq!(left.errors, Vec::<(String, String)>::new());
 }
@@ -263,7 +263,7 @@ pub remainder = function (a: Nat, m: Nat) -> Lt(rem(a, .Succ(m)), .Succ(m)) { _ 
 /// variable says nothing of its number.
 #[test]
 fn a_call_that_is_stuck_is_an_atom() {
-    let left = run("pub stuck = function (x: Int) -> Eq(int_floor(x, 0), 0) { _ };\n");
+    let left = run("pub stuck = function (x: Int) -> int_floor(x, 0) == 0 { _ };\n");
     let codes: Vec<&str> = left.errors.iter().map(|(code, _)| code.as_str()).collect();
     assert_eq!(codes, vec!["LUS3001"]);
 }
@@ -278,22 +278,22 @@ fn an_integer_that_is_a_literal_has_the_number_of_the_literal() {
 pub direct = function (x: u64) -> u64 {
     match x == 5 {
         .Yes {
-            shown: Eq(nat(x), 5) = _;
+            shown: nat(x) == 5 = _;
             x
         }
         .No { x }
     }
 };
-pub through = function (x: u64, y: ghost u64, was: Eq(x, y), n: Nat, taken: Eq(n, sub(nat(y), 1))) -> u64 {
+pub through = function (x: u64, y: ghost u64, was: x == y, n: Nat, taken: n == sub(y, 1)) -> u64 {
     match x == 1 {
         .Yes {
-            shown: Eq(n, 0) = _;
+            shown: n == 0 = _;
             x
         }
         .No { x }
     }
 };
-pub signed = function (x: i32, same: Eq(x, -3)) -> IntLt(int(x), 0) { _ };
+pub signed = function (x: i32, same: x == -3) -> int(x) < 0 { _ };
 ");
     assert_eq!(left.errors, Vec::<(String, String)>::new());
     assert_eq!(left.with_unknowns, Vec::<String>::new());

@@ -21,7 +21,7 @@ make = tracked function (i: Nat) -> (t: Ticket(i)) {
 };
 
 // The member: it yields once, and gives its item back with its ticket.
-hold = async function (x: u32, t: Ticket(nat(x))) -> (v: u32, t: Ticket(nat(x))) {
+hold = async function (x: u32, t: Ticket(x)) -> (v: u32, t: Ticket(x)) {
     .Yield(result = yielded) = driver.yield_now().await;
     (v = x, t = t)
 };
@@ -41,7 +41,7 @@ spread = async function (gc: Ref(GroupCell(hold, 2)), opened: Group(gc, driver.e
     ) unbounded {
         .Held(seated = seated, group = group) = held;
         .Yes(proof = fits) = item < 2 else { .No { (n = item, held = .Held(group = group)) } };
-        (t = tk) = make(i = nat(item));
+        (t = tk) = make(i = item);
         (placed = got) = driver.place(at = gc, fut = hold(x = item, t = tk), F = hold, n = 2, group = group);
         .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
             .Error(reason = (fut = back, group = full)) {

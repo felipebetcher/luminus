@@ -69,7 +69,7 @@ map = async function (gc: Ref(GroupCell(quarter, 4)), owned: Alloc(gc), opened: 
                         ).await;
                         (group = again) = driver.placed(at = gc, s, F = quarter, n = 4, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
                         puts(text = "a range is out");
-                        self(item = item + 1, total, held = .Held(seated = driver.reseat(seated, nat(s), .Some(value = (range = item))), group = again))
+                        self(item = item + 1, total, held = .Held(seated = driver.reseat(seated, s, .Some(value = (range = item))), group = again))
                     }
                     // Both seats are taken: the future is taken apart, and
                     // the turn joins one.
@@ -82,7 +82,7 @@ map = async function (gc: Ref(GroupCell(quarter, 4)), owned: Alloc(gc), opened: 
                                 (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = quarter.Output(got_args), access = finished);
                                 puts(text = "a range came back");
                                 (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = quarter, n = 4, args = got_args, joining = joining, result = emptied);
-                                self(item, total = add_wrap(a = total, b = value).sum, held = .Held(seated = driver.reseat(seated, nat(done_seat), .None), group = released))
+                                self(item, total = add_wrap(a = total, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
                             }
                             .NotYet(group = waiting) { self(item, total, held = .Held(seated = seated, group = waiting)) }
                             .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
@@ -103,7 +103,7 @@ map = async function (gc: Ref(GroupCell(quarter, 4)), owned: Alloc(gc), opened: 
                         (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = quarter.Output(got_args), access = finished);
                         puts(text = "a range came back");
                         (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = quarter, n = 4, args = got_args, joining = joining, result = emptied);
-                        self(item, total = add_wrap(a = total, b = value).sum, held = .Held(seated = driver.reseat(seated, nat(done_seat), .None), group = released))
+                        self(item, total = add_wrap(a = total, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
                     }
                     .NotYet(group = waiting) { self(item, total, held = .Held(seated = seated, group = waiting)) }
                     .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {

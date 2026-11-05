@@ -320,12 +320,12 @@ fn an_address_loaded_from_a_table_is_read_through_the_frozen_beside_it() {
          Bound = function (i: Nat) -> Type {\n\
          \x20   (\n\
          \x20       at: Ref(u64),\n\
-         \x20       same: Eq(.Init(at), content_at(contents([low.ref, high.ref]), i)),\n\
+         \x20       same: .Init(at) == content_at(contents([low.ref, high.ref]), i),\n\
          \x20       value: u64,\n\
          \x20       frozen: Frozen(at, .Init(value)),\n\
          \x20   )\n\
          };\n\
-         bound_frozen = ghost function (i: Nat, below: Lt(i, 2)) -> Bound(i) {\n\
+         bound_frozen = ghost function (i: Nat, below: i < 2) -> Bound(i) {\n\
          \x20   match i {\n\
          \x20       .Zero { (at = low.ref, value = low) }\n\
          \x20       .Succ(j) {\n\
@@ -336,10 +336,10 @@ fn an_address_loaded_from_a_table_is_read_through_the_frozen_beside_it() {
          \x20       }\n\
          \x20   }\n\
          };\n\
-         pub bound = function (index: u64, inside: Lt(nat(index), 2)) -> u64 {\n\
+         pub bound = function (index: u64, inside: nat(index) < 2) -> u64 {\n\
          \x20   entry = bounds.ref;\n\
          \x20   at = entry[index];\n\
-         \x20   found: ghost Bound(nat(index)) = bound_frozen(nat(index), inside);\n\
+         \x20   found: ghost Bound(index) = bound_frozen(index, inside);\n\
          \x20   at.deref\n\
          };\n",
     );

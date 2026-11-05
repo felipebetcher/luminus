@@ -29,7 +29,7 @@ pub extern peek: function (at: Ref(u64), c: Content(u64), access: Access(at, c, 
 const PICK: &str = "\
 pick = function (first: Ref(u64), second: Ref(u64), x: ghost u64, y: ghost u64,
                  left: Access(first, x, part = _), right: Access(second, y, part = _),
-                 is_second: Dec(Lt(nat(x), nat(y))))
+                 is_second: Dec(nat(x) < nat(y)))
     -> (larger: Ref(u64),
         same: Eq(larger, match is_second { .Yes { second } .No { first } }),
         left, right) {
@@ -61,7 +61,7 @@ fn a_request_whose_address_is_a_match_is_answered_under_each_case() {
         "pub larger = function (first: Ref(u64), second: Ref(u64), third: Ref(u64),\n\
          \x20                     x: ghost u64, y: ghost u64, z: ghost u64,\n\
          \x20                     left: Access(first, x), right: Access(second, y),\n\
-         \x20                     other: Access(third, z), is_second: Dec(Lt(nat(x), nat(y))))\n\
+         \x20                     other: Access(third, z), is_second: Dec(nat(x) < nat(y)))\n\
          \x20   -> (value: u64, left, right, other) {\n\
          \x20   at = match is_second { .Yes { second } .No { first } };\n\
          \x20   (value = got) = peek(at);\n\
@@ -87,7 +87,7 @@ fn a_read_whose_address_is_a_match_reads_the_content_each_case_has() {
         "a_read_whose_address_is_a_match_reads_the_content_each_case_has",
         "pub larger = function (first: Ref(u64), second: Ref(u64), x: ghost u64, y: ghost u64,\n\
          \x20                     left: Access(first, x, part = _), right: Access(second, y, part = _),\n\
-         \x20                     is_second: Dec(Lt(nat(x), nat(y))))\n\
+         \x20                     is_second: Dec(nat(x) < nat(y)))\n\
          \x20   -> (value: u64, left, right) {\n\
          \x20   at = match is_second { .Yes { second } .No { first } };\n\
          \x20   got = at.deref;\n\
@@ -113,7 +113,7 @@ fn an_address_an_equation_ties_to_a_match_is_answered_under_each_case() {
         "an_address_an_equation_ties_to_a_match_is_answered_under_each_case",
         "pub use_it = function (first: Ref(u64), second: Ref(u64), x: ghost u64, y: ghost u64,\n\
          \x20                     left: Access(first, x), right: Access(second, y),\n\
-         \x20                     is_second: Dec(Lt(nat(x), nat(y))))\n\
+         \x20                     is_second: Dec(nat(x) < nat(y)))\n\
          \x20   -> (value: u64, left, right) {\n\
          \x20   (larger) = pick(first, second, is_second);\n\
          \x20   (value = got) = peek(at = larger);\n\
@@ -131,7 +131,7 @@ fn the_read_of_the_example_finds_the_access_under_each_case() {
         "the_read_of_the_example_finds_the_access_under_each_case",
         "pub use_it = function (a: Ref(u64), b: Ref(u64), x: ghost u64, y: ghost u64,\n\
          \x20                     left: Access(a, x), right: Access(b, y),\n\
-         \x20                     is_second: Dec(Lt(nat(x), nat(y))))\n\
+         \x20                     is_second: Dec(nat(x) < nat(y)))\n\
          \x20   -> (value: u64, left, right) {\n\
          \x20   (larger) = pick(first = a, second = b, is_second);\n\
          \x20   value = larger.deref;\n\
@@ -149,7 +149,7 @@ fn an_address_stuck_on_two_locals_is_split_on_each() {
         "an_address_stuck_on_two_locals_is_split_on_each",
         "pub three = function (p: Ref(u64), q: Ref(u64), r: Ref(u64), x: ghost u64, y: ghost u64, z: ghost u64,\n\
          \x20                    one: Access(p, x), two: Access(q, y), three: Access(r, z),\n\
-         \x20                    outer: Dec(Lt(nat(x), nat(y))), inner: Dec(Lt(nat(y), nat(z))))\n\
+         \x20                    outer: Dec(nat(x) < nat(y)), inner: Dec(nat(y) < nat(z)))\n\
          \x20   -> (value: u64, one, two, three) {\n\
          \x20   at = match outer { .Yes { match inner { .Yes { r } .No { q } } } .No { p } };\n\
          \x20   (value = got) = peek(at);\n\
@@ -171,7 +171,7 @@ fn a_read_whose_case_is_not_full_shows_that_case() {
         "LUS4005",
         "pub larger = function (first: Ref(u64), second: Ref(u64), x: ghost u64,\n\
          \x20                     left: Access(first, x), right: Access(second, .Uninit),\n\
-         \x20                     is_second: Dec(Lt(nat(x), 5)))\n\
+         \x20                     is_second: Dec(nat(x) < 5))\n\
          \x20   -> (value: u64, left, right) {\n\
          \x20   at = match is_second { .Yes { second } .No { first } };\n\
          \x20   got = at.deref;\n\
@@ -269,7 +269,7 @@ fn an_address_stuck_on_a_local_then_on_a_call_is_split_on_each() {
         "an_address_stuck_on_a_local_then_on_a_call_is_split_on_each",
         "pub three = function (p: Ref(u64), q: Ref(u64), r: Ref(u64), x: ghost u64, y: ghost u64, z: ghost u64,\n\
          \x20                    one: Access(p, x), two: Access(q, y), three: Access(r, z),\n\
-         \x20                    outer: Dec(Lt(nat(x), nat(y))), n: u64, m: u64)\n\
+         \x20                    outer: Dec(nat(x) < nat(y)), n: u64, m: u64)\n\
          \x20   -> (value: u64, one, two, three) {\n\
          \x20   at = match outer { .Yes { match n < m { .Yes { r } .No { q } } } .No { p } };\n\
          \x20   (value = got) = peek(at);\n\
@@ -287,7 +287,7 @@ fn an_address_stuck_on_a_local_then_on_a_call_is_split_on_each() {
 fn a_scrutinee_that_holds_a_function_is_split_on_its_binding() {
     let out = passes(
         "a_scrutinee_that_holds_a_function_is_split_on_its_binding",
-        "pub extern decide: function (test: function (v: u64) -> u64, v: u64) -> Dec(Eq(v, 0));\n\
+        "pub extern decide: function (test: function (v: u64) -> u64, v: u64) -> Dec(v == 0);\n\
          pub larger = function (first: Ref(u64), second: Ref(u64), x: ghost u64, y: ghost u64,\n\
          \x20                     left: Access(first, x), right: Access(second, y), n: u64)\n\
          \x20   -> (value: u64, left, right) {\n\
@@ -307,7 +307,7 @@ fn a_scrutinee_that_holds_a_function_is_split_on_its_binding() {
 fn a_scrutinee_that_holds_a_function_the_statement_writes_is_split_on() {
     passes(
         "a_scrutinee_that_holds_a_function_the_statement_writes_is_split_on",
-        "pub extern decide: function (test: function (v: u64) -> u64, v: u64) -> Dec(Eq(v, 0));\n\
+        "pub extern decide: function (test: function (v: u64) -> u64, v: u64) -> Dec(v == 0);\n\
          pub larger = function (first: Ref(u64), second: Ref(u64), x: ghost u64, y: ghost u64,\n\
          \x20                     left: Access(first, x), right: Access(second, y), n: u64)\n\
          \x20   -> (value: u64, left, right) {\n\
@@ -328,10 +328,10 @@ fn a_scrutinee_that_holds_a_function_the_statement_writes_is_split_on() {
 fn a_scrutinee_whose_call_takes_a_hole_is_split_on_its_binding() {
     passes(
         "a_scrutinee_whose_call_takes_a_hole_is_split_on_its_binding",
-        "pub extern decide: function (v: u64, small: Lt(nat(v), 10)) -> Dec(Eq(v, 0));\n\
+        "pub extern decide: function (v: u64, small: nat(v) < 10) -> Dec(v == 0);\n\
          pub larger = function (first: Ref(u64), second: Ref(u64), x: ghost u64, y: ghost u64,\n\
          \x20                     left: Access(first, x), right: Access(second, y), n: u64,\n\
-         \x20                     ok: Lt(nat(n), 10))\n\
+         \x20                     ok: nat(n) < 10)\n\
          \x20   -> (value: u64, left, right) {\n\
          \x20   (value = got) = peek(at = match decide(v = n) { .Yes { second } .No { first } });\n\
          \x20   (value = got)\n\
@@ -347,7 +347,7 @@ fn a_scrutinee_whose_call_takes_a_hole_is_split_on_its_binding() {
 fn a_scrutinee_that_calls_a_definition_is_split_on_its_binding() {
     passes(
         "a_scrutinee_that_calls_a_definition_is_split_on_its_binding",
-        "decide = function (v: u64) -> Dec(Eq(v, 0)) { v == 0 };\n\
+        "decide = function (v: u64) -> Dec(v == 0) { v == 0 };\n\
          pub larger = function (first: Ref(u64), second: Ref(u64), x: ghost u64, y: ghost u64,\n\
          \x20                     left: Access(first, x), right: Access(second, y), n: u64)\n\
          \x20   -> (value: u64, left, right) {\n\
@@ -367,7 +367,7 @@ fn a_scrutinee_that_calls_a_definition_is_split_on_its_binding() {
 fn a_scrutinee_that_holds_a_function_whose_body_binds_a_value_is_split_on() {
     let out = passes(
         "a_scrutinee_that_holds_a_function_whose_body_binds_a_value_is_split_on",
-        "pub extern decide: function (test: function (v: u64) -> u64, v: u64) -> Dec(Eq(v, 0));\n\
+        "pub extern decide: function (test: function (v: u64) -> u64, v: u64) -> Dec(v == 0);\n\
          pub larger = function (first: Ref(u64), second: Ref(u64), x: ghost u64, y: ghost u64,\n\
          \x20                     left: Access(first, x), right: Access(second, y), n: u64)\n\
          \x20   -> (value: u64, left, right) {\n\
@@ -385,7 +385,7 @@ fn a_scrutinee_that_holds_a_function_whose_body_binds_a_value_is_split_on() {
 fn a_scrutinee_that_holds_such_a_function_the_statement_writes_is_split_on() {
     passes(
         "a_scrutinee_that_holds_such_a_function_the_statement_writes_is_split_on",
-        "pub extern decide: function (test: function (v: u64) -> u64, v: u64) -> Dec(Eq(v, 0));\n\
+        "pub extern decide: function (test: function (v: u64) -> u64, v: u64) -> Dec(v == 0);\n\
          pub larger = function (first: Ref(u64), second: Ref(u64), x: ghost u64, y: ghost u64,\n\
          \x20                     left: Access(first, x), right: Access(second, y), n: u64)\n\
          \x20   -> (value: u64, left, right) {\n\
@@ -404,7 +404,7 @@ fn a_scrutinee_that_holds_such_a_function_the_statement_writes_is_split_on() {
 fn a_scrutinee_bound_to_a_name_before_is_split_on_through_that_name() {
     passes(
         "a_scrutinee_bound_to_a_name_before_is_split_on_through_that_name",
-        "pub extern decide: function (test: function (v: u64) -> u64, v: u64) -> Dec(Eq(v, 0));\n\
+        "pub extern decide: function (test: function (v: u64) -> u64, v: u64) -> Dec(v == 0);\n\
          pub larger = function (first: Ref(u64), second: Ref(u64), x: ghost u64, y: ghost u64,\n\
          \x20                     left: Access(first, x), right: Access(second, y), n: u64)\n\
          \x20   -> (value: u64, left, right) {\n\
@@ -424,7 +424,7 @@ fn an_address_stuck_on_more_than_eight_locals_is_a_limit_of_the_compiler() {
     let mut params = String::new();
     let mut address = String::from("second");
     for number in (1..=9).rev() {
-        params.push_str(&format!(" d{number}: Dec(Lt(nat(x), nat(y))),"));
+        params.push_str(&format!(" d{number}: Dec(nat(x) < nat(y)),"));
         address = format!("match d{number} {{ .Yes {{ {address} }} .No {{ first }} }}");
     }
     fails(

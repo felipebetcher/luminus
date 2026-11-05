@@ -72,7 +72,7 @@ pub Le = type (m: Nat, n: Nat) {
     pub LeStep(k: Nat, rest: Self(m, k)): Self(m, .Succ(k)),
 };
 pub Lt = function (m: Nat, n: Nat) -> Type {
-    Le(.Succ(m), n)
+    .Succ(m) <= n
 };
 pub half = function (n: Nat) -> Nat {
     match n {
@@ -101,12 +101,12 @@ pub replicate = function (T: Type, count: Nat, item: T) -> List(T) {
         .Succ(rest) { .Cons(item, self(rest, item)) }
     }
 };
-pub sym = function (T: Type, a: T, b: T, eq: Eq(a, b)) -> Eq(b, a) {
+pub sym = function (T: Type, a: T, b: T, eq: a == b) -> b == a {
     match eq {
         .Refl { .Refl }
     }
 };
-pub trans = function (T: Type, a: T, b: T, c: T, ab: Eq(a, b), bc: Eq(b, c)) -> Eq(a, c) {
+pub trans = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {
     match bc {
         .Refl { ab }
     }
@@ -117,40 +117,40 @@ pub cast = function (
     to: ghost T,
     Family: function (x: T) -> Type,
     value: Family(from),
-    eq: Eq(from, to),
+    eq: from == to,
 ) -> Family(to) {
     match eq {
         .Refl { value }
     }
 };
-pub cong = function (A: Type, B: Type, f: ghost function (x: A) -> B, a: A, b: A, eq: Eq(a, b))
-    -> Eq(f(a), f(b)) {
+pub cong = function (A: Type, B: Type, f: ghost function (x: A) -> B, a: A, b: A, eq: a == b)
+    -> f(a) == f(b) {
     match eq {
         .Refl { .Refl }
     }
 };
-pub le_of_succ_le = function (m: Nat, n: Nat, le: Le(.Succ(m), n)) -> Le(m, n) {
+pub le_of_succ_le = function (m: Nat, n: Nat, le: .Succ(m) <= n) -> m <= n {
     match le {
         .LeRefl { .LeStep(.LeRefl) }
         .LeStep(rest) { .LeStep(self(rest)) }
     }
 };
-pub le_pred_both = function (m: Nat, n: Nat, le: Le(.Succ(m), .Succ(n))) -> Le(m, n) {
+pub le_pred_both = function (m: Nat, n: Nat, le: Le(.Succ(m), .Succ(n))) -> m <= n {
     match le {
         .LeRefl { .LeRefl }
         .LeStep(rest) { le_of_succ_le(rest) }
     }
 };
-pub lt_pred = function (a: Nat, b: Nat, lt: Lt(.Succ(a), .Succ(b))) -> Lt(a, b) {
+pub lt_pred = function (a: Nat, b: Nat, lt: Lt(.Succ(a), .Succ(b))) -> a < b {
     le_pred_both(lt)
 };
-eq_succ = ghost function (a: Nat, b: Nat, known: Dec(Eq(a, b))) -> Dec(Eq(Nat.Succ(a), Nat.Succ(b))) {
+eq_succ = ghost function (a: Nat, b: Nat, known: Dec(a == b)) -> Dec(Nat.Succ(a) == Nat.Succ(b)) {
     match known {
         .Yes(proof = same) { .Yes }
         .No(refutation = differ) { .No(refutation = function (same) { absurd() }) }
     }
 };
-pub eq_nat = ghost function (a: Nat, b: Nat) -> Dec(Eq(a, b)) {
+pub eq_nat = ghost function (a: Nat, b: Nat) -> Dec(a == b) {
     match a {
         .Zero {
             match b {
@@ -209,7 +209,7 @@ pub nth = ghost function (
     T: Type,
     items: List(T),
     index: Nat,
-    in_bounds: Lt(index, length(items)),
+    in_bounds: index < length(items),
 ) -> T {
     match items {
         .Nil { match in_bounds { } }
@@ -222,21 +222,21 @@ pub nth = ghost function (
     }
 };
 pub length_append = function (T: Type, left: List(T), right: List(T))
-    -> Eq(length(append(left, right)), add(length(left), length(right))) {
+    -> length(append(left, right)) == length(left) + length(right) {
     match left {
         .Nil { .Refl }
         .Cons(_, tail) { cong(function (n) { .Succ(n) }, self(tail, right)) }
     }
 };
 pub length_replicate = function (T: Type, count: Nat, item: T)
-    -> Eq(length(replicate(count, item)), count) {
+    -> length(replicate(count, item)) == count {
     match count {
         .Zero { .Refl }
         .Succ(count1) { cong(function (n) { .Succ(n) }, self(item, count = count1)) }
     }
 };
-pub length_take = function (T: Type, items: List(T), count: Nat, fits: Le(count, length(items)))
-    -> Eq(length(take(count, items)), count) {
+pub length_take = function (T: Type, items: List(T), count: Nat, fits: count <= length(items))
+    -> length(take(count, items)) == count {
     match count {
         .Zero { .Refl }
         .Succ(count1) {
@@ -250,7 +250,7 @@ pub length_take = function (T: Type, items: List(T), count: Nat, fits: Le(count,
     }
 };
 pub length_take_any = function (T: Type, items: List(T), count: Nat)
-    -> Eq(length(take(count, items)), sub(length(items), sub(length(items), count))) {
+    -> length(take(count, items)) == sub(length(items), sub(length(items), count)) {
     match count {
         .Zero { _ }
         .Succ(count1) {
@@ -265,7 +265,7 @@ pub length_take_any = function (T: Type, items: List(T), count: Nat)
     }
 };
 pub length_drop = function (T: Type, items: List(T), count: Nat)
-    -> Eq(length(drop(count, items)), sub(length(items), count)) {
+    -> length(drop(count, items)) == sub(length(items), count) {
     match count {
         .Zero { .Refl }
         .Succ(count1) {
@@ -277,7 +277,7 @@ pub length_drop = function (T: Type, items: List(T), count: Nat)
     }
 };
 pub length_set_nth = function (T: Type, items: List(T), i: Nat, value: T)
-    -> Eq(length(set_nth(items, i, value)), length(items)) {
+    -> length(set_nth(items, i, value)) == length(items) {
     match items {
         .Nil { .Refl }
         .Cons(_, tail) {
@@ -326,8 +326,8 @@ pub content_at_update_same = function (
     c: List(Content(T)),
     i: Nat,
     value: Content(T),
-    in_range: Lt(i, length(c)),
-) -> Eq(content_at(update(c, i, value), i), value) {
+    in_range: i < length(c),
+) -> content_at(update(c, i, value), i) == value {
     match c {
         .Nil { match in_range { } }
         .Cons(_, tail) {
@@ -344,8 +344,8 @@ pub content_at_update_other = function (
     i: Nat,
     j: Nat,
     value: Content(T),
-    other: Not(Eq(i, j)),
-) -> Eq(content_at(update(c, i, value), j), content_at(c, j)) {
+    other: i != j,
+) -> content_at(update(c, i, value), j) == content_at(c, j) {
     match c {
         .Nil { .Refl }
         .Cons(_, tail) {
@@ -371,8 +371,8 @@ pub content_at_append_left = function (
     left: List(Content(T)),
     right: List(Content(T)),
     i: Nat,
-    in_left: Lt(i, length(left)),
-) -> Eq(content_at(append(left, right), i), content_at(left, i)) {
+    in_left: i < length(left),
+) -> content_at(append(left, right), i) == content_at(left, i) {
     match left {
         .Nil { match in_left { } }
         .Cons(_, tail) {
@@ -388,8 +388,8 @@ pub content_at_append_right = function (
     left: List(Content(T)),
     right: List(Content(T)),
     i: Nat,
-    past: Le(length(left), i),
-) -> Eq(content_at(append(left, right), i), content_at(right, sub(i, length(left)))) {
+    past: length(left) <= i,
+) -> content_at(append(left, right), i) == content_at(right, sub(i, length(left))) {
     match left {
         .Nil { .Refl }
         .Cons(_, tail) {
@@ -400,8 +400,8 @@ pub content_at_append_right = function (
         }
     }
 };
-pub content_at_replicate = function (T: Type, n: Nat, value: Content(T), i: Nat, in_range: Lt(i, n))
-    -> Eq(content_at(replicate(n, value), i), value) {
+pub content_at_replicate = function (T: Type, n: Nat, value: Content(T), i: Nat, in_range: i < n)
+    -> content_at(replicate(n, value), i) == value {
     match n {
         .Zero { match in_range { } }
         .Succ(n1) {
@@ -412,8 +412,8 @@ pub content_at_replicate = function (T: Type, n: Nat, value: Content(T), i: Nat,
         }
     }
 };
-pub content_at_contents = function (T: Type, items: List(T), i: Nat, in_bounds: Lt(i, length(items)))
-    -> Eq(content_at(contents(items), i), .Init(nth(items, i, in_bounds))) {
+pub content_at_contents = function (T: Type, items: List(T), i: Nat, in_bounds: i < length(items))
+    -> content_at(contents(items), i) == .Init(nth(items, i, in_bounds)) {
     match items {
         .Nil { match in_bounds { } }
         .Cons(_, tail) {
@@ -424,8 +424,8 @@ pub content_at_contents = function (T: Type, items: List(T), i: Nat, in_bounds: 
         }
     }
 };
-pub content_at_take = function (T: Type, c: List(Content(T)), n: Nat, i: Nat, in_range: Lt(i, n))
-    -> Eq(content_at(take(n, c), i), content_at(c, i)) {
+pub content_at_take = function (T: Type, c: List(Content(T)), n: Nat, i: Nat, in_range: i < n)
+    -> content_at(take(n, c), i) == content_at(c, i) {
     match n {
         .Zero { match in_range { } }
         .Succ(n1) {
@@ -442,7 +442,7 @@ pub content_at_take = function (T: Type, c: List(Content(T)), n: Nat, i: Nat, in
     }
 };
 pub content_at_drop = function (T: Type, c: List(Content(T)), n: Nat, i: Nat)
-    -> Eq(content_at(drop(n, c), i), content_at(c, add(n, i))) {
+    -> content_at(drop(n, c), i) == content_at(c, n + i) {
     match n {
         .Zero { .Refl }
         .Succ(n1) {
@@ -454,7 +454,7 @@ pub content_at_drop = function (T: Type, c: List(Content(T)), n: Nat, i: Nat)
     }
 };
 pub length_update = function (T: Type, c: List(Content(T)), i: Nat, value: Content(T))
-    -> Eq(length(update(c, i, value)), length(c)) {
+    -> length(update(c, i, value)) == length(c) {
     match c {
         .Nil { .Refl }
         .Cons(_, tail) {
@@ -466,14 +466,14 @@ pub length_update = function (T: Type, c: List(Content(T)), i: Nat, value: Conte
     }
 };
 pub length_contents = function (T: Type, items: List(T))
-    -> Eq(length(contents(items)), length(items)) {
+    -> length(contents(items)) == length(items) {
     match items {
         .Nil { .Refl }
         .Cons(_, tail) { cong(function (n) { .Succ(n) }, self(tail)) }
     }
 };
-pub cons_same = function (T: Type, head: T, a: List(T), b: List(T), same: Eq(a, b))
-    -> Eq(List.Cons(head, a), List.Cons(head, b)) {
+pub cons_same = function (T: Type, head: T, a: List(T), b: List(T), same: a == b)
+    -> List.Cons(head, a) == List.Cons(head, b) {
     match same {
         .Refl { .Refl }
     }
@@ -484,11 +484,8 @@ pub set_nth_append = function (
     spare: List(Content(T)),
     i: Nat,
     value: T,
-    in_range: Lt(i, length(items)),
-) -> Eq(
-    update(append(contents(items), spare), i, .Init(value)),
-    append(contents(set_nth(items, i, value)), spare),
-) {
+    in_range: i < length(items),
+) -> update(append(contents(items), spare), i, .Init(value)) == append(contents(set_nth(items, i, value)), spare) {
     match items {
         .Nil { match in_range { } }
         .Cons(head, tail) {
@@ -544,14 +541,14 @@ pub extern read: function (
     part: Part,
     full: Full(content),
     access: Access(at, content, part),
-) -> (got: T, same: Eq(.Init(got), content), access);
+) -> (got: T, same: .Init(got) == content, access);
 pub extern move_out: function (
     T: linear Type,
     at: Ref(T),
     content: Content(T),
     full: Full(content),
     access: Access(at, content),
-) -> (got: T, same: Eq(.Init(got), content), access: Access(at, .Uninit));
+) -> (got: T, same: .Init(got) == content, access: Access(at, .Uninit));
 pub extern write: function (T: linear Type, at: Ref(T), access: Access(at, .Uninit), value: T)
     -> (access: Access(at, value));
 pub extern forget: tracked function (
@@ -846,7 +843,7 @@ fn given_bare(store: &mut TermStore, signature: &Signature, find: Find) {
     }
 }
 
-/// The level of `whole: Eq(length(cells), n)` among the binders of `f`.
+/// The level of `whole: length(cells) == n` among the binders of `f`.
 const WHOLE: u32 = 3;
 
 /// A declared function over `T`, `n` and a list `cells` of `n` contents of
@@ -854,7 +851,7 @@ const WHOLE: u32 = 3;
 fn over_cells(rest: &str) -> String {
     format!(
         "pub extern f: function (T: linear Type, n: Nat, cells: List(Content(T)),\n\
-         \x20   whole: Eq(length(cells), n), {rest};\n"
+         \x20   whole: length(cells) == n, {rest};\n"
     )
 }
 
@@ -904,8 +901,8 @@ fn an_empty_list_carries_the_proof_of_its_own_length_and_of_no_other_equation() 
     // with its sides swapped, and it is no proof of that length. Bare,
     // `.Nil` is `0` long by computation, and `zero` decides it `n`.
     let text = "\
-pub extern array_len: function (T: linear Type, n: Nat, a: ghost Array(T, n)) -> Eq(length(a), n);
-pub f = function (T: linear Type, n: Nat, zero: Eq(n, 0)) -> Eq(0, n) {
+pub extern array_len: function (T: linear Type, n: Nat, a: ghost Array(T, n)) -> length(a) == n;
+pub f = function (T: linear Type, n: Nat, zero: n == 0) -> 0 == n {
     array_len(.Nil, T = T, n = n)
 };
 ";
@@ -940,8 +937,8 @@ fn an_append_is_as_long_as_its_two_lists() {
     // `lang.md` 2.10: the sum of the two lengths, by `length_append`.
     owes_its_length(
         &over_cells(
-            "m: Nat, more: List(Content(T)), other: Eq(length(more), m),\n\
-             \x20   at: Ref(Array(T, add(m, n))), access: Access(at, append(cells, more))) -> (access)",
+            "m: Nat, more: List(Content(T)), other: length(more) == m,\n\
+             \x20   at: Ref(Array(T, m + n)), access: Access(at, append(cells, more))) -> (access)",
         ),
         Bare::Refused,
     );
@@ -952,7 +949,7 @@ fn a_repeat_is_as_long_as_its_count() {
     // `lang.md` 2.10: `[e; k]` is `k` long, by `length_replicate`.
     owes_its_length(
         &over_cells(
-            "k: Nat, at: Ref(Array(T, add(n, k))),\n\
+            "k: Nat, at: Ref(Array(T, n + k)),\n\
              \x20   access: Access(at, append(cells, [.Uninit; k]))) -> (access)",
         ),
         Bare::Refused,
@@ -965,7 +962,7 @@ fn a_take_that_fits_is_as_long_as_its_count() {
     // from is as long as its count.
     owes_its_length(
         &over_cells(
-            "k: Nat, fits: Le(k, n), at: Ref(Array(T, k)),\n\
+            "k: Nat, fits: k <= n, at: Ref(Array(T, k)),\n\
              \x20   access: Access(at, take(k, cells))) -> (access)",
         ),
         Bare::Refused,
@@ -985,7 +982,7 @@ fn a_drop_is_as_long_as_what_is_left_and_truncates() {
     );
     owes_its_length(
         &over_cells(
-            "k: Nat, r: Nat, fits: Le(k, n), sum: Eq(add(r, k), n), at: Ref(Array(T, r)),\n\
+            "k: Nat, r: Nat, fits: k <= n, sum: r + k == n, at: Ref(Array(T, r)),\n\
              \x20   access: Access(at, drop(k, cells))) -> (access)",
         ),
         Bare::Refused,
@@ -1010,7 +1007,7 @@ fn the_contents_of_a_list_with_one_item_set_are_as_long_as_the_list() {
     // `whole` states the length of `items` here.
     owes_its_length(
         "pub extern f: function (T: linear Type, n: Nat, items: List(T),\n\
-         \x20   whole: Eq(length(items), n), i: Nat, value: T, at: Ref(Array(T, n)),\n\
+         \x20   whole: length(items) == n, i: Nat, value: T, at: Ref(Array(T, n)),\n\
          \x20   access: Access(at, contents(set_nth(items, i, value)))) -> (access);\n",
         Bare::Refused,
     );
@@ -1022,7 +1019,7 @@ fn a_range_of_an_array_is_a_take_of_a_drop() {
     // order.
     owes_its_length(
         &over_cells(
-            "from: Nat, count: Nat, fits: Le(add(from, count), n), at: Ref(Array(T, count)),\n\
+            "from: Nat, count: Nat, fits: from + count <= n, at: Ref(Array(T, count)),\n\
              \x20   access: Access(at, take(count, drop(from, cells)))) -> (access)",
         ),
         Bare::Refused,
@@ -1034,10 +1031,10 @@ fn an_array_mended_with_a_range_changed_keeps_its_length() {
     // `lang.md` 2.10: `from`, `count` and what is left make `n`.
     owes_its_length(
         &over_cells(
-            "from: Nat, count: Nat, range: List(Content(T)), other: Eq(length(range), count),\n\
-             \x20   fits: Le(add(from, count), n), at: Ref(Array(T, n)),\n\
+            "from: Nat, count: Nat, range: List(Content(T)), other: length(range) == count,\n\
+             \x20   fits: from + count <= n, at: Ref(Array(T, n)),\n\
              \x20   access: Access(at, append(take(from, cells), append(range, \
-             drop(add(from, count), cells))))) -> (access)",
+             drop(from + count, cells))))) -> (access)",
         ),
         Bare::Refused,
     );
@@ -1050,7 +1047,7 @@ fn a_list_a_function_the_checker_does_not_know_gives_has_no_length_but_by_a_fact
     let text = format!(
         "pub extern shuffle: function (T: Type, items: List(T)) -> List(T);\n{}",
         over_cells(
-            "same: Eq(length(shuffle(cells)), n), at: Ref(Array(T, n)),\n\
+            "same: length(shuffle(cells)) == n, at: Ref(Array(T, n)),\n\
              \x20   access: Access(at, shuffle(cells))) -> (access)"
         )
     );
@@ -1065,8 +1062,8 @@ fn a_length_is_read_by_an_equation_only_by_the_checker() {
     // the prelude states that equation.
     owes_its_length(
         &over_cells(
-            "m: Nat, more: List(Content(T)), other: Eq(length(more), m),\n\
-             \x20   at: Ref(Array(T, add(n, m))), access: Access(at, append(cells, more))) -> (access)",
+            "m: Nat, more: List(Content(T)), other: length(more) == m,\n\
+             \x20   at: Ref(Array(T, n + m)), access: Access(at, append(cells, more))) -> (access)",
         ),
         Bare::Refused,
     );
@@ -1083,7 +1080,7 @@ fn a_declared_equation_of_a_length_is_trusted_alike_by_both_checkers() {
     assert!(start < end);
     let other = format!(
         "{}pub extern length_update: function (T: Type, c: List(Content(T)), i: Nat,\n\
-         \x20   value: Content(T)) -> Eq(length(update(c, i, value)), .Succ(length(c)));\n{}",
+         \x20   value: Content(T)) -> length(update(c, i, value)) == .Succ(length(c));\n{}",
         &PRELUDE[..start],
         &PRELUDE[end..]
     );

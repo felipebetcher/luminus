@@ -488,7 +488,7 @@ fn an_access_outside_static_memory_is_not_left_by_main() {
 #[test]
 fn the_access_mentioned_in_a_type_is_refused() {
     let text = format!(
-        "{PROGRAM}\nSame = ghost type {{ Same(held: ghost Access(counter, 0), same: Eq(held, held)) }};\n"
+        "{PROGRAM}\nSame = ghost type {{ Same(held: ghost Access(counter, 0), same: held == held) }};\n"
     );
     assert_eq!(kernel_says_of(&text, &[], &|_, _, _| {}), Vec::new());
     let refused = kernel_says_of(&text, &[], &|store, signature, find| {

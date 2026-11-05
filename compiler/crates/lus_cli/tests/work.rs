@@ -140,9 +140,9 @@ fn checked_once_whatever_the_branches_before_it((count, most): (usize, u64)) {
 /// asks the checker for one more bound of the same number.
 fn decided(count: usize) -> String {
     let mut text =
-        String::from("steps = function (start: u64, small: Lt(nat(start), 1000)) -> u64 {\n");
+        String::from("steps = function (start: u64, small: nat(start) < 1000) -> u64 {\n");
     for at in 1..=count {
-        text.push_str(&format!("    p{at}: Lt(nat(start), {}) = _;\n", 1000 + at));
+        text.push_str(&format!("    p{at}: nat(start) < {} = _;\n", 1000 + at));
     }
     text.push_str("    start\n};\n");
     text
@@ -189,12 +189,12 @@ fn costs_what_it_reads_and_not_what_the_scope_holds((count, most): (usize, u64))
 /// atom with the goal of any hole, nor with the fact of another statement.
 fn apart(count: usize) -> String {
     let mut text =
-        String::from("steps = function (start: u64, small: Lt(nat(start), 1000)) -> u64 {\n");
+        String::from("steps = function (start: u64, small: nat(start) < 1000) -> u64 {\n");
     for at in 1..=count {
         text.push_str(&format!(
-            "    q{at} = le_zero(n = mul(nat(start), add(nat(start), {at})));\n"
+            "    q{at} = le_zero(n = start * {{ start + {at} }});\n"
         ));
-        text.push_str(&format!("    p{at}: Lt(nat(start), {}) = _;\n", 1000 + at));
+        text.push_str(&format!("    p{at}: nat(start) < {} = _;\n", 1000 + at));
     }
     text.push_str("    start\n};\n");
     text
@@ -239,10 +239,10 @@ pub Vec = type (T: linear Type, items: List(T), A: Allocator = memory.malloc, in
     Vec(
         len: u64,
         cap: u64,
-        buf: Ref(Array(T, nat(cap))),
-        len_ok: Eq(nat(len), length(items)),
-        cap_ok: Le(nat(len), nat(cap)),
-        buf_access: Access(buf, append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
+        buf: Ref(Array(T, cap)),
+        len_ok: len == length(items),
+        cap_ok: nat(len) <= nat(cap),
+        buf_access: Access(buf, append(contents(items), [.Uninit; sub(cap, len)])),
         alloc: A.Owned(inst, buf, 1),
     ),
 };
@@ -260,7 +260,7 @@ pub grow = function (
     state,
     after: ghost Vec(held.items, A = A, inst = inst),
     access: Access(vector, after),
-    room: Maybe(Lt(nat(after.len), nat(after.cap))),
+    room: Maybe(nat(after.len) < nat(after.cap)),
 ) {
     len = vector.len;
     cap = vector.cap;
@@ -271,20 +271,20 @@ pub grow = function (
         .Error { (state, room = .No) }
     };
     bigger = double + 1;
-    cells = append(contents(held.items), [.Uninit; sub(nat(cap), nat(len))]);
-    nothing_dropped = drop_past(cells, .Uninit, _, n = nat(bigger));
-    all_kept = take_past(_, list = cells, n = nat(bigger));
+    cells = append(contents(held.items), [.Uninit; sub(cap, len)]);
+    nothing_dropped = drop_past(cells, .Uninit, _, n = bigger);
+    all_kept = take_past(_, list = cells, n = bigger);
     regrouped = append_assoc(
         contents(held.items),
-        [.Uninit; sub(nat(cap), nat(len))],
-        [.Uninit; sub(nat(bigger), nat(cap))],
+        [.Uninit; sub(cap, len)],
+        [.Uninit; sub(bigger, cap)],
     );
     joined = replicate_split(
         .Uninit,
         _,
         T = Content(T),
-        count = sub(nat(bigger), nat(len)),
-        first = sub(nat(cap), nat(len)),
+        count = sub(bigger, len),
+        first = sub(cap, len),
     );
     buf = vector.buf;
     (state = resized, made = moved) = A.resize(state, at = buf, count = bigger, inst = inst, fits = fits);
@@ -299,8 +299,8 @@ pub grow = function (
             .Some(value = (at = fresh)) = got else {
                 .None { (state = given, room = .No) }
             };
-            fresh_front = take_replicate(.Uninit, _, T = Content(T), m = nat(cap), n = nat(bigger));
-            fresh_back = drop_replicate(nat(cap), nat(bigger), .Uninit, T = Content(T));
+            fresh_front = take_replicate(.Uninit, _, T = Content(T), m = cap, n = bigger);
+            fresh_back = drop_replicate(cap, bigger, .Uninit, T = Content(T));
             (piece = front, same = front_at) = memory.slice(at = fresh, from = 0, count = cap);
             memory.move_array(count = cap, source = buf, target = front);
             (state = taken) = A.deallocate_array(state = given, at = buf, inst = inst);
@@ -339,7 +339,7 @@ fn a_definition_with_many_facts_in_scope_stays_within_the_work_of_one() {
 fn read_again(count: usize) -> String {
     let mut text = String::from(
         "table: Array(u64, 2) = [0, 1];\n\
-         read = function (i: u64, below: Lt(nat(i), 2)) -> u64 {\n",
+         read = function (i: u64, below: nat(i) < 2) -> u64 {\n",
     );
     for read in 0..count {
         text.push_str(&format!("    a{read} = table[i];\n"));

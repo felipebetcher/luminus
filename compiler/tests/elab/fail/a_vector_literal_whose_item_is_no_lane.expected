@@ -6,7 +6,7 @@ error[LUS2001]: type mismatch: expected `Integer(Unsigned, W32)`, found `u64`
   = expected: Integer(Unsigned, W32)
   = found: u64
   = difference: at = argument 1, expected = W32, found = W64
-note: the equation section 3.4 could not prove: `Eq(W64, W32)`
+note: the equation section 3.4 could not prove: `W64 == W32`
  --> compiler/tests/elab/fail/a_vector_literal_whose_item_is_no_lane/main.lus:7:23
 note: this hole has to prove `W64` equal to `W32`
  --> compiler/tests/elab/fail/a_vector_literal_whose_item_is_no_lane/main.lus:7:23

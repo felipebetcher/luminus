@@ -46,7 +46,7 @@ fn a_field_is_read_and_the_record_is_mended_as_it_was() {
 fn a_record_in_a_heap_cell_is_written_field_by_field_and_read_whole() {
     let out = passes(
         "a_record_in_a_heap_cell_is_written_field_by_field_and_read_whole",
-        "pub build = function (state: Heap) -> (state, first: u64, same: Eq(first, 3)) {\n\
+        "pub build = function (state: Heap) -> (state, first: u64, same: first == 3) {\n\
          \x20   .Some(value = (at = p)) = memory.allocate(T = Point).made else {\n\
          \x20       .None { (first = 3, same = .Refl) }\n\
          \x20   };\n\
@@ -119,7 +119,7 @@ fn a_field_of_a_content_of_a_some_type_is_written_and_mended() {
          \x20   seven(at = p.count.ref);\n\
          };\n\
          pub written = function (p: Ref(Rows(T = u64)), c: ghost Rows(T = u64), access: Access(p, c))\n\
-         \x20   -> (after: ghost Rows(T = u64), access: Access(p, after), same: Eq(after.items, c.items)) {\n\
+         \x20   -> (after: ghost Rows(T = u64), access: Access(p, after), same: after.items == c.items) {\n\
          \x20   mut p.count = 7;\n\
          \x20   (same = .Refl)\n\
          };\n",
@@ -134,8 +134,8 @@ fn a_field_is_read_and_written_and_the_result_finds_what_it_holds() {
     passes(
         "a_field_is_read_and_written_and_the_result_finds_what_it_holds",
         "pub move_right = function (p: Ref(Point), old: ghost Point, write: Access(p, old),\n\
-         \x20                      fits: Lt(add(nat(old.x), 1), pow2(64)))\n\
-         \x20   -> (x: ghost u64, moved: Eq(nat(x), add(nat(old.x), 1)), write: Access(p, .Point(x, y = old.y))) {\n\
+         \x20                      fits: old.x + 1 < pow2(64))\n\
+         \x20   -> (x: ghost u64, moved: x == old.x + 1, write: Access(p, .Point(x, y = old.y))) {\n\
          \x20   mut p.x = p.x + 1;\n\
          };\n",
     );
@@ -150,10 +150,10 @@ fn a_fact_of_a_record_is_decided_again_after_a_write() {
     let out = passes(
         "a_fact_of_a_record_is_decided_again_after_a_write",
         "pub Counted = type {\n\
-         \x20   Counted(count: u64, at: Ref(u64), held: ghost u64, access: Access(at, held), ok: Eq(held, count)),\n\
+         \x20   Counted(count: u64, at: Ref(u64), held: ghost u64, access: Access(at, held), ok: held == count),\n\
          };\n\
          pub set = function (c: Ref(Counted), old: ghost Counted, access: Access(c, old))\n\
-         \x20   -> (after: ghost Counted, access: Access(c, after), same: Eq(after.count, 5)) {\n\
+         \x20   -> (after: ghost Counted, access: Access(c, after), same: after.count == 5) {\n\
          \x20   mut c.count = 5;\n\
          \x20   at = c.at;\n\
          \x20   mut at.deref = 5;\n\
@@ -176,7 +176,7 @@ fn a_fact_of_a_record_that_fails_names_its_field() {
         "a_fact_of_a_record_that_fails_names_its_field",
         "LUS3002",
         "pub Counted = type {\n\
-         \x20   Counted(count: u64, at: Ref(u64), held: ghost u64, access: Access(at, held), ok: Eq(held, count)),\n\
+         \x20   Counted(count: u64, at: Ref(u64), held: ghost u64, access: Access(at, held), ok: held == count),\n\
          };\n\
          pub set = function (c: Ref(Counted), old: ghost Counted, access: Access(c, old), other: u64)\n\
          \x20   -> (after: ghost Counted, access: Access(c, after)) {\n\
@@ -194,7 +194,7 @@ fn a_fact_of_a_record_that_fails_names_its_field() {
 fn a_local_record_is_written_through_the_address_of_a_field() {
     let out = passes(
         "a_local_record_is_written_through_the_address_of_a_field",
-        "pub demo = function () -> (got: u64, same: Eq(got, 5)) {\n\
+        "pub demo = function () -> (got: u64, same: got == 5) {\n\
          \x20   point: Point = .Point(x = 1, y = 2);\n\
          \x20   p = point.ref;\n\
          \x20   mut p.x = 5;\n\
@@ -263,7 +263,7 @@ fn a_record_is_mended_beside_an_access_not_proved_apart() {
 
 /// A record whose field mentions another: the address of a block of `n`
 /// cells.
-const PAIR: &str = "pub Pair = type { Pair(n: u64, at: Ref(Array(u64, nat(n)))) };\n";
+const PAIR: &str = "pub Pair = type { Pair(n: u64, at: Ref(Array(u64, n))) };\n";
 
 /// The cell of a field whose type mentions another field takes a value of
 /// that type at any value of the other (`lang.md` 2.10): the two fields
@@ -274,7 +274,7 @@ fn a_field_that_mentions_another_is_written_while_the_other_stands() {
     let out = passes(
         "a_field_that_mentions_another_is_written_while_the_other_stands",
         &format!(
-            "{PAIR}pub swap_in = function (p: Ref(Pair), old: ghost Pair, access: Access(p, old), m: u64, to: Ref(Array(u64, nat(m))))\n\
+            "{PAIR}pub swap_in = function (p: Ref(Pair), old: ghost Pair, access: Access(p, old), m: u64, to: Ref(Array(u64, m)))\n\
              \x20   -> (access: Access(p, .Pair(n = m, at = to))) {{\n\
              \x20   mut p.at = to;\n\
              \x20   mut p.n = m;\n\
@@ -296,7 +296,7 @@ fn a_field_that_mentions_another_is_read_at_the_type_of_the_field() {
         "a_field_that_mentions_another_is_read_at_the_type_of_the_field",
         &format!(
             "{PAIR}pub first = function (p: Ref(Pair), old: ghost Pair, access: Access(p, old))\n\
-             \x20   -> (at: Ref(Array(u64, nat(old.n))), access) {{\n\
+             \x20   -> (at: Ref(Array(u64, old.n)), access) {{\n\
              \x20   found = p.at;\n\
              \x20   (at = found)\n\
              }};\n"
@@ -312,10 +312,10 @@ pub Stack = type (items: List(u64)) {
     Stack(
         len: u64,
         cap: u64,
-        buf: Ref(Array(u64, nat(cap))),
-        len_ok: Eq(nat(len), length(items)),
-        cap_ok: Le(nat(len), nat(cap)),
-        buf_access: Access(buf, append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
+        buf: Ref(Array(u64, cap)),
+        len_ok: len == length(items),
+        cap_ok: nat(len) <= nat(cap),
+        buf_access: Access(buf, append(contents(items), [.Uninit; sub(cap, len)])),
     ),
 };
 ";
@@ -352,11 +352,11 @@ fn a_field_whose_content_needs_an_equation_in_scope_is_cast_along_it() {
         "a_field_whose_content_needs_an_equation_in_scope_is_cast_along_it",
         &format!(
             "{STACK}pub set = function (s: Ref(Stack), held: ghost Stack, access: Access(s, held), index: u64, value: u64,\n\
-             \x20                  in_bounds: Lt(nat(index), length(held.items)))\n\
-             \x20   -> (after: ghost Stack(set_nth(held.items, nat(index), value)), access: Access(s, after)) {{\n\
+             \x20                  in_bounds: index < length(held.items))\n\
+             \x20   -> (after: ghost Stack(set_nth(held.items, index, value)), access: Access(s, after)) {{\n\
              \x20   mut s.buf[index] = value;\n\
-             \x20   same_len = length_set_nth(held.items, nat(index), value);\n\
-             \x20   stored = set_nth_append(held.items, [.Uninit; sub(nat(held.cap), nat(held.len))], nat(index), value, in_bounds);\n\
+             \x20   same_len = length_set_nth(held.items, index, value);\n\
+             \x20   stored = set_nth_append(held.items, [.Uninit; sub(held.cap, held.len)], index, value, in_bounds);\n\
              }};\n"
         ),
         &[],
@@ -378,11 +378,11 @@ fn an_equation_in_scope_whose_proof_holds_a_hole_is_read_by_the_mend() {
         "an_equation_in_scope_whose_proof_holds_a_hole_is_read_by_the_mend",
         &format!(
             "{STACK}pub set = function (s: Ref(Stack), held: ghost Stack, access: Access(s, held), index: u64, value: u64,\n\
-             \x20                  in_bounds: Lt(nat(index), length(held.items)))\n\
-             \x20   -> (after: ghost Stack(set_nth(held.items, nat(index), value)), access: Access(s, after)) {{\n\
+             \x20                  in_bounds: index < length(held.items))\n\
+             \x20   -> (after: ghost Stack(set_nth(held.items, index, value)), access: Access(s, after)) {{\n\
              \x20   mut s.buf[index] = value;\n\
-             \x20   same_len = length_set_nth(held.items, nat(index), value);\n\
-             \x20   stored = set_nth_append(held.items, [.Uninit; sub(nat(held.cap), nat(held.len))], nat(index), value, _);\n\
+             \x20   same_len = length_set_nth(held.items, index, value);\n\
+             \x20   stored = set_nth_append(held.items, [.Uninit; sub(held.cap, held.len)], index, value, _);\n\
              }};\n"
         ),
         &[],
@@ -398,15 +398,15 @@ fn a_hole_that_fails_in_an_equation_the_mend_needs_is_the_error() {
         "LUS3001",
         &format!(
             "{STACK}pub set = function (s: Ref(Stack), held: ghost Stack, access: Access(s, held), index: u64, value: u64,\n\
-             \x20                  in_cap: Lt(nat(index), nat(held.cap)))\n\
-             \x20   -> (after: ghost Stack(set_nth(held.items, nat(index), value)), access: Access(s, after)) {{\n\
+             \x20                  in_cap: nat(index) < nat(held.cap))\n\
+             \x20   -> (after: ghost Stack(set_nth(held.items, index, value)), access: Access(s, after)) {{\n\
              \x20   mut s.buf[index] = value;\n\
-             \x20   same_len = length_set_nth(held.items, nat(index), value);\n\
-             \x20   stored = set_nth_append(held.items, [.Uninit; sub(nat(held.cap), nat(held.len))], nat(index), value, _);\n\
+             \x20   same_len = length_set_nth(held.items, index, value);\n\
+             \x20   stored = set_nth_append(held.items, [.Uninit; sub(held.cap, held.len)], index, value, _);\n\
              }};\n"
         ),
     );
-    assert!(out.text.contains("Lt(nat(index), length("), "{}", out.text);
+    assert!(out.text.contains("index < length("), "{}", out.text);
 }
 
 // ---- what is refused ------------------------------------------------------------
@@ -580,7 +580,7 @@ fn a_record_cut_by_field_is_forgotten_field_by_field_where_it_is_freed() {
     let out = passes(
         "a_record_cut_by_field_is_forgotten_field_by_field_where_it_is_freed",
         "pub take = function (state: Heap, p: Ref(Point), old: ghost Point, access: Access(p, old), alloc: Alloc(p))\n\
-         \x20   -> (state, got: u64, same: Eq(got, old.x)) {\n\
+         \x20   -> (state, got: u64, same: got == old.x) {\n\
          \x20   got = p.x;\n\
          \x20   memory.deallocate(at = p);\n\
          \x20   (got)\n\
@@ -631,7 +631,7 @@ fn a_result_left_out_is_found_by_the_mend_at_an_exit_inside_a_branch() {
         &format!(
             "{STACK}pub room = function (state: Heap, s: Ref(Stack), held: ghost Stack, access: Access(s, held))\n\
              \x20   -> (state, after: ghost Stack(held.items), access: Access(s, after),\n\
-             \x20       room: Maybe(Lt(nat(after.len), nat(after.cap)))) {{\n\
+             \x20       room: Maybe(nat(after.len) < nat(after.cap))) {{\n\
              \x20   len = s.len;\n\
              \x20   cap = s.cap;\n\
              \x20   .No = len < cap else {{\n\
@@ -692,7 +692,7 @@ fn a_result_left_out_at_an_exit_after_a_store_owes_the_facts_of_the_record() {
     );
     assert!(
         out.text
-            .contains("`buf_access` asks the cell to hold `append(held.items, replicate(sub(nat(held.cap), 0), Uninit))`"),
+            .contains("`buf_access` asks the cell to hold `append(held.items, replicate(sub(held.cap, 0), Uninit))`"),
         "{}",
         out.text
     );
@@ -715,7 +715,7 @@ pub extern make: tracked function (
 /// lent: the cells of its fields and its shell, and the block before the
 /// cell and after it, each written at an address of the block.
 const REST: &str = "\
-Rest = function (s: Ref(Stack), held: ghost Stack, index: Nat, in_bounds: Lt(index, length(held.items)))
+Rest = function (s: Ref(Stack), held: ghost Stack, index: Nat, in_bounds: index < length(held.items))
     -> tracked Type {
     (
         len_cell: Access(s.len.ref, held.len),
@@ -724,11 +724,11 @@ Rest = function (s: Ref(Stack), held: ghost Stack, index: Nat, in_bounds: Lt(ind
         shell: memory.Shell(s, held),
         left: Access(
             at_offset(held.buf, 0, count = index),
-            take(index, append(contents(held.items), [.Uninit; sub(nat(held.cap), nat(held.len))])),
+            take(index, append(contents(held.items), [.Uninit; sub(held.cap, held.len)])),
         ),
         right: Access(
-            at_offset(held.buf, .Succ(index), count = sub(sub(nat(held.cap), index), 1)),
-            drop(.Succ(index), append(contents(held.items), [.Uninit; sub(nat(held.cap), nat(held.len))])),
+            at_offset(held.buf, .Succ(index), count = sub(sub(held.cap, index), 1)),
+            drop(.Succ(index), append(contents(held.items), [.Uninit; sub(held.cap, held.len)])),
         ),
     )
 };
@@ -736,7 +736,7 @@ Rest = function (s: Ref(Stack), held: ghost Stack, index: Nat, in_bounds: Lt(ind
 
 /// The same with the block after the cell left out.
 const REST_NO_BACK: &str = "\
-Rest = function (s: Ref(Stack), held: ghost Stack, index: Nat, in_bounds: Lt(index, length(held.items)))
+Rest = function (s: Ref(Stack), held: ghost Stack, index: Nat, in_bounds: index < length(held.items))
     -> tracked Type {
     (
         len_cell: Access(s.len.ref, held.len),
@@ -745,7 +745,7 @@ Rest = function (s: Ref(Stack), held: ghost Stack, index: Nat, in_bounds: Lt(ind
         shell: memory.Shell(s, held),
         left: Access(
             at_offset(held.buf, 0, count = index),
-            take(index, append(contents(held.items), [.Uninit; sub(nat(held.cap), nat(held.len))])),
+            take(index, append(contents(held.items), [.Uninit; sub(held.cap, held.len)])),
         ),
     )
 };
@@ -755,20 +755,20 @@ Rest = function (s: Ref(Stack), held: ghost Stack, index: Nat, in_bounds: Lt(ind
 /// `Stack`, over one of the two `Rest` above.
 const LEND: &str = "\
 pub lend = function (s: Ref(Stack), held: ghost Stack, access: Access(s, held), index: u64,
-                     in_bounds: Lt(nat(index), length(held.items)))
-    -> (element: Ref(u64), same: Eq(element, at_cell(held.buf, nat(index))),
-        piece: Access(element, nth(held.items, nat(index), in_bounds)),
-        back: Trade(Access(element, nth(held.items, nat(index), in_bounds)), Access(s, held))) {
+                     in_bounds: index < length(held.items))
+    -> (element: Ref(u64), same: Eq(element, at_cell(held.buf, index)),
+        piece: Access(element, nth(held.items, index, in_bounds)),
+        back: Trade(Access(element, nth(held.items, index, in_bounds)), Access(s, held))) {
     buf = s.buf;
     (cell = element, same = cell_at) = memory.index(at = buf, i = index);
-    item: ghost u64 = nth(held.items, nat(index), in_bounds);
-    cells = append(contents(held.items), [.Uninit; sub(nat(held.cap), nat(held.len))]);
-    any_bound = nth_same(held.items, nat(index), in_bounds, _);
-    unchanged = update_same(nat(index), c = cells);
+    item: ghost u64 = nth(held.items, index, in_bounds);
+    cells = append(contents(held.items), [.Uninit; sub(held.cap, held.len)]);
+    any_bound = nth_same(held.items, index, in_bounds, _);
+    unchanged = update_same(index, c = cells);
     make(
         Give = Access(element, item),
         Get = Access(s, held),
-        Kept = Rest(s, held, nat(index), in_bounds),
+        Kept = Rest(s, held, index, in_bounds),
         step = function () { },
     );
     (element)

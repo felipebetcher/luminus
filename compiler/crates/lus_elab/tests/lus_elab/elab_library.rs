@@ -52,7 +52,7 @@ fn a_term_inside_a_list_is_shown_under_the_names_around_it() {
 fn a_type_in_a_body_over_a_parameter_is_built_and_used() {
     let dump = accepted(
         "pub h = function (x: u64) -> u64 {\n\
-         \x20   Box = type { Box(inner: u64, same: Eq(inner, x)) };\n\
+         \x20   Box = type { Box(inner: u64, same: inner == x) };\n\
          \x20   b: Box = .Box(inner = x, same = .Refl);\n\
          \x20   b.inner\n\
          };\n",
@@ -105,11 +105,11 @@ fn a_cycle_of_forward_declarations_writes_its_fuel() {
         "{text}"
     );
     accepted(
-        "down: function (n: u64, fuel: Acc(Lt, nat(n)) = wf_nat()) -> u64;\n\
-         up = function (n: u64, fuel: Acc(Lt, nat(n)) = wf_nat()) -> u64 {\n\
+        "down: function (n: u64, fuel: Acc(Lt, n) = wf_nat()) -> u64;\n\
+         up = function (n: u64, fuel: Acc(Lt, n) = wf_nat()) -> u64 {\n\
          \x20   match n == 0 { .Yes { 0 } .No { down(n = n - 1, fuel = fuel.below(_)) } }\n\
          };\n\
-         down = function (n: u64, fuel: Acc(Lt, nat(n)) = wf_nat()) -> u64 {\n\
+         down = function (n: u64, fuel: Acc(Lt, n) = wf_nat()) -> u64 {\n\
          \x20   match n == 0 { .Yes { 0 } .No { up(n = n - 1, fuel = fuel.below(_)) } }\n\
          };\n\
          start = function (n: u64) -> u64 { up(n) };\n",

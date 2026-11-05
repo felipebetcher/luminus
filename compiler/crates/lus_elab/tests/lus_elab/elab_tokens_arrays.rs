@@ -30,8 +30,8 @@ fn a_read_and_a_write_at_an_index_leave_the_content_updated() {
     let out = passes(
         "a_read_and_a_write_at_an_index_leave_the_content_updated",
         "pub store = function (n: Nat, a: Ref(Array(u64, n)), cells: ghost Array(u64, n), access: Access(a, cells),\n\
-         \x20                     i: u64, inside: Lt(nat(i), n), v: u64)\n\
-         \x20   -> (got: u64, same: Eq(got, v), access: Access(a, update(cells, nat(i), v))) {\n\
+         \x20                     i: u64, inside: i < n, v: u64)\n\
+         \x20   -> (got: u64, same: got == v, access: Access(a, update(cells, i, v))) {\n\
          \x20   mut a[i] = v;\n\
          \x20   back = a[i];\n\
          \x20   (got = back, same = .Refl)\n\
@@ -57,8 +57,8 @@ fn a_read_at_an_index_is_the_item_of_the_list_at_that_index() {
     let out = passes(
         "a_read_at_an_index_is_the_item_of_the_list_at_that_index",
         "pub get = function (T: free Type, solid: Solid(T), items: List(T), values: Ref(Array(T, length(items))),\n\
-         \x20                   read: Access(values, items, part = _), i: u64, inside: Lt(nat(i), length(items)))\n\
-         \x20   -> (got: T, bound: Lt(nat(i), length(items)), same: Eq(got, nth(items, nat(i), bound)), read) {\n\
+         \x20                   read: Access(values, items, part = _), i: u64, inside: i < length(items))\n\
+         \x20   -> (got: T, bound: i < length(items), same: got == nth(items, i, bound), read) {\n\
          \x20   v = values[i];\n\
          \x20   (got = v, same = .Refl)\n\
          };\n",
@@ -75,10 +75,10 @@ fn a_read_through_the_items_is_the_item_under_a_bound_left_out() {
     let out = passes(
         "a_read_through_the_items_is_the_item_under_a_bound_left_out",
         "pub Holds = type (T: Type, items: List(T), key: T, index: u64) {\n\
-         \x20   pub Holds(in_bounds: Lt(nat(index), length(items)), same: Eq(nth(items, nat(index), in_bounds), key)),\n\
+         \x20   pub Holds(in_bounds: index < length(items), same: nth(items, index, in_bounds) == key),\n\
          };\n\
          pub get = function (T: free Type, solid: Solid(T), items: List(T), values: Ref(Array(T, length(items))),\n\
-         \x20                   read: Access(values, items, part = _), i: u64, inside: Lt(nat(i), length(items)))\n\
+         \x20                   read: Access(values, items, part = _), i: u64, inside: i < length(items))\n\
          \x20   -> (got: T, holds: Holds(items, got, i), read) {\n\
          \x20   v = values[i];\n\
          \x20   (got = v, holds = .Holds(_, .Refl))\n\
@@ -96,12 +96,12 @@ fn a_read_through_the_items_is_the_item_under_a_bound_left_out() {
 fn a_read_on_the_left_of_an_append_is_the_item_of_the_list() {
     let out = passes(
         "a_read_on_the_left_of_an_append_is_the_item_of_the_list",
-        "pub get = function (T: free Type, solid: Solid(T), items: List(T), spare: Nat, values: Ref(Array(T, add(length(items), spare))),\n\
+        "pub get = function (T: free Type, solid: Solid(T), items: List(T), spare: Nat, values: Ref(Array(T, length(items) + spare)),\n\
          \x20                   read: Access(values, append(contents(items), [.Uninit; spare]), part = _),\n\
-         \x20                   i: u64, inside: Lt(nat(i), length(items)))\n\
-         \x20   -> (got: T, same: Eq(got, nth(items, nat(i), inside)), read) {\n\
+         \x20                   i: u64, inside: i < length(items))\n\
+         \x20   -> (got: T, same: got == nth(items, i, inside), read) {\n\
          \x20   v = values[i];\n\
-         \x20   (got = v, same = nth_same(items, nat(i), _, inside))\n\
+         \x20   (got = v, same = nth_same(items, i, _, inside))\n\
          };\n",
         &[],
     );
@@ -118,20 +118,16 @@ fn a_read_at_an_index_not_known_below_the_length_is_refused() {
     let out = fails(
         "a_read_at_an_index_not_known_below_the_length_is_refused",
         "LUS4005",
-        "pub get = function (T: free Type, solid: Solid(T), items: List(T), spare: Nat, values: Ref(Array(T, add(length(items), spare))),\n\
+        "pub get = function (T: free Type, solid: Solid(T), items: List(T), spare: Nat, values: Ref(Array(T, length(items) + spare)),\n\
          \x20                   read: Access(values, append(contents(items), [.Uninit; spare]), part = _),\n\
-         \x20                   i: u64, inside: Lt(nat(i), add(length(items), spare)))\n\
+         \x20                   i: u64, inside: i < length(items) + spare)\n\
          \x20   -> (got: T, read) {\n\
          \x20   v = values[i];\n\
          \x20   (got = v)\n\
          };\n",
     );
     assert!(out.text.contains("`values[..]`"), "{}", out.text);
-    assert!(
-        out.text.contains("`Lt(nat(i), length(items))`"),
-        "{}",
-        out.text
-    );
+    assert!(out.text.contains("`i < length(items)`"), "{}", out.text);
 }
 
 /// A read past the items, where the cells are `.Uninit`, is LUS4005
@@ -142,9 +138,9 @@ fn a_read_on_the_right_of_an_append_is_an_empty_cell() {
     let out = fails(
         "a_read_on_the_right_of_an_append_is_an_empty_cell",
         "LUS4005",
-        "pub get = function (T: free Type, solid: Solid(T), items: List(T), spare: Nat, values: Ref(Array(T, add(length(items), spare))),\n\
+        "pub get = function (T: free Type, solid: Solid(T), items: List(T), spare: Nat, values: Ref(Array(T, length(items) + spare)),\n\
          \x20                   read: Access(values, append(contents(items), [.Uninit; spare]), part = _),\n\
-         \x20                   i: u64, past: Le(length(items), nat(i)), inside: Lt(nat(i), add(length(items), spare)))\n\
+         \x20                   i: u64, past: length(items) <= i, inside: i < length(items) + spare)\n\
          \x20   -> (got: T, read) {\n\
          \x20   v = values[i];\n\
          \x20   (got = v)\n\
@@ -160,7 +156,7 @@ fn a_read_on_the_right_of_an_append_is_an_empty_cell() {
 fn a_local_array_holds_its_cells_and_is_read_at_an_index() {
     let out = passes(
         "a_local_array_holds_its_cells_and_is_read_at_an_index",
-        "pub second = function () -> (got: u64, same: Eq(got, 4)) {\n\
+        "pub second = function () -> (got: u64, same: got == 4) {\n\
          \x20   pair: Array(u64, 2) = [3, 4];\n\
          \x20   value = pair[1];\n\
          \x20   (got = value, same = .Refl)\n\
@@ -183,7 +179,7 @@ fn a_local_array_holds_its_cells_and_is_read_at_an_index() {
 fn a_block_is_cleared_by_forgetting_each_full_cell() {
     let out = passes(
         "a_block_is_cleared_by_forgetting_each_full_cell",
-        "pub block = function (state: Heap) -> (state, got: u64, same: Eq(got, 10)) {\n\
+        "pub block = function (state: Heap) -> (state, got: u64, same: got == 10) {\n\
          \x20   .Some(value = (at = buf)) = memory.allocate_array(count = 4, T = u64).made else {\n\
          \x20       .None { (got = 10, same = .Refl) }\n\
          \x20   };\n\
@@ -250,12 +246,12 @@ fn the_address_of_an_element_cuts_the_array_around_one_cell() {
         "the_address_of_an_element_cuts_the_array_around_one_cell",
         &format!(
             "{KEEP}pub around = function (n: Nat, buf: Ref(Array(u64, n)), cells: ghost Array(u64, n), access: Access(buf, cells),\n\
-             \x20                      i: u64, inside: Lt(nat(i), n))\n\
+             \x20                      i: u64, inside: i < n)\n\
              \x20   -> (\n\
-             \x20       front: Access(at_offset(buf, 0, count = nat(i)), take(nat(i), cells)),\n\
+             \x20       front: Access(at_offset(buf, 0, count = i), take(i, cells)),\n\
              \x20       back: Access(\n\
-             \x20           at_offset(at_offset(buf, nat(i), count = sub(n, nat(i))), 1, count = sub(sub(n, nat(i)), 1)),\n\
-             \x20           drop(.Succ(nat(i)), cells),\n\
+             \x20           at_offset(at_offset(buf, i, count = sub(n, i)), 1, count = sub(sub(n, i), 1)),\n\
+             \x20           drop(.Succ(i), cells),\n\
              \x20       ),\n\
              \x20   ) {{\n\
              \x20   keep(at = buf[i].ref);\n\
@@ -283,8 +279,8 @@ fn a_cell_written_by_a_call_is_mended_into_the_array_updated() {
         "a_cell_written_by_a_call_is_mended_into_the_array_updated",
         &format!(
             "{SEVEN}pub write = function (n: Nat, buf: Ref(Array(u64, n)), cells: ghost Array(u64, n), access: Access(buf, cells),\n\
-             \x20                     i: u64, inside: Lt(nat(i), n))\n\
-             \x20   -> (access: Access(buf, update(cells, nat(i), 7))) {{\n\
+             \x20                     i: u64, inside: i < n)\n\
+             \x20   -> (access: Access(buf, update(cells, i, 7))) {{\n\
              \x20   seven(at = buf[i].ref);\n\
              }};\n"
         ),
@@ -317,8 +313,8 @@ fn a_cell_at_an_end_of_its_array_is_mended_into_the_array() {
              \x20   seven(at = buf[1].ref);\n\
              }};\n\
              pub only = function (buf: Ref(Array(u64, 1)), cells: ghost Array(u64, 1), access: Access(buf, cells),\n\
-             \x20                    i: u64, inside: Lt(nat(i), 1))\n\
-             \x20   -> (access: Access(buf, update(cells, nat(i), 7))) {{\n\
+             \x20                    i: u64, inside: nat(i) < 1)\n\
+             \x20   -> (access: Access(buf, update(cells, i, 7))) {{\n\
              \x20   seven(at = buf[i].ref);\n\
              }};\n"
         ),
@@ -335,8 +331,8 @@ fn two_cells_written_one_by_one_are_mended_into_the_whole() {
         "two_cells_written_one_by_one_are_mended_into_the_whole",
         &format!(
             "{SEVEN}pub two = function (n: Nat, buf: Ref(Array(u64, n)), cells: ghost Array(u64, n), access: Access(buf, cells),\n\
-             \x20                   i: u64, j: u64, inside: Lt(nat(j), n), apart: Lt(nat(i), nat(j)))\n\
-             \x20   -> (access: Access(buf, update(update(cells, nat(i), 7), nat(j), 7))) {{\n\
+             \x20                   i: u64, j: u64, inside: j < n, apart: nat(i) < nat(j))\n\
+             \x20   -> (access: Access(buf, update(update(cells, i, 7), j, 7))) {{\n\
              \x20   seven(at = buf[i].ref);\n\
              \x20   seven(at = buf[j].ref);\n\
              }};\n"
@@ -355,8 +351,8 @@ fn a_cell_written_by_a_call_is_read_at_its_index() {
         "a_cell_written_by_a_call_is_read_at_its_index",
         &format!(
             "{SEVEN}pub write = function (n: Nat, buf: Ref(Array(u64, n)), cells: ghost Array(u64, n), access: Access(buf, cells),\n\
-             \x20                     i: u64, inside: Lt(nat(i), n))\n\
-             \x20   -> (got: u64, same: Eq(got, 7), access: Access(buf, update(cells, nat(i), 7))) {{\n\
+             \x20                     i: u64, inside: i < n)\n\
+             \x20   -> (got: u64, same: got == 7, access: Access(buf, update(cells, i, 7))) {{\n\
              \x20   seven(at = buf[i].ref);\n\
              \x20   back = buf[i];\n\
              \x20   (got = back, same = .Refl)\n\
@@ -488,7 +484,7 @@ fn two_indices_neither_equal_nor_apart_are_refused() {
         "LUS4008",
         &format!(
             "{KEEP}pub other = function (n: Nat, buf: Ref(Array(u64, n)), x: Content(u64), i: u64, j: u64,\n\
-             \x20                     within: Le(nat(j), n), access: Access(at_cell(buf, nat(i)), x)) {{\n\
+             \x20                     within: j <= n, access: Access(at_cell(buf, i), x)) {{\n\
              \x20   keep(at = buf[j].ref);\n\
              }};\n"
         ),
@@ -528,7 +524,7 @@ fn a_read_of_a_cell_stuck_on_its_array_names_the_array_and_no_case() {
         "a_read_of_a_cell_stuck_on_its_array_names_the_array_and_no_case",
         "LUS4005",
         "pub look = function (n: Nat, at: Ref(Array(u64, n)), cells: ghost Array(u64, n), access: Access(at, cells),\n\
-         \x20                    j: u64, inside: Lt(nat(j), n), full: Full(content_at(cells, nat(j))))\n\
+         \x20                    j: u64, inside: j < n, full: Full(content_at(cells, j)))\n\
          \x20   -> (got: u64, access: Access(at, _)) {\n\
          \x20   back = at[j];\n\
          \x20   (got = back)\n\
@@ -547,7 +543,7 @@ fn two_ranges_that_start_at_numbers_decided_equal_are_one_address() {
     let out = passes(
         "two_ranges_that_start_at_numbers_decided_equal_are_one_address",
         "pub same = function (n: Nat, a: Ref(Array(u64, n)), k: Nat, c: Nat)\n\
-         \x20   -> Eq(at_offset(a, add(k, 1), count = c), at_offset(a, .Succ(k), count = c)) {\n\
+         \x20   -> Eq(at_offset(a, k + 1, count = c), at_offset(a, .Succ(k), count = c)) {\n\
          \x20   _\n\
          };\n\
          pub inner = function (n: Nat, a: Ref(Array(u64, n)), k: Nat, c: Nat)\n\
@@ -581,12 +577,12 @@ fn writes_then_a_read(count: usize) -> String {
     let mut binders = String::new();
     let mut writes = String::new();
     for at in 0..count {
-        binders.push_str(&format!("i{at}: u64, in{at}: Lt(nat(i{at}), n), "));
+        binders.push_str(&format!("i{at}: u64, in{at}: i{at} < n, "));
         writes.push_str(&format!("    mut a[i{at}] = 0;\n"));
     }
     format!(
         "pub store = function (n: Nat, a: Ref(Array(u64, n)), access: Access(a, [0; n]),\n\
-         \x20                     {binders}j: u64, inside: Lt(nat(j), n))\n\
+         \x20                     {binders}j: u64, inside: j < n)\n\
          \x20   -> (got: u64, access: Access(a, _)) {{\n\
          {writes}\
          \x20   back = a[j];\n\
@@ -633,7 +629,7 @@ fn a_read_whose_side_of_a_split_is_not_full_shows_that_side() {
         "a_read_whose_side_of_a_split_is_not_full_shows_that_side",
         "LUS4008",
         "pub store = function (n: Nat, a: Ref(Array(u64, n)), cells: ghost Array(u64, n), access: Access(a, cells),\n\
-         \x20                     i: u64, in_i: Lt(nat(i), n), j: u64, in_j: Lt(nat(j), n))\n\
+         \x20                     i: u64, in_i: i < n, j: u64, in_j: j < n)\n\
          \x20   -> (got: u64, access: Access(a, _)) {\n\
          \x20   mut a[i] = 0;\n\
          \x20   back = a[j];\n\
@@ -657,7 +653,7 @@ fn a_read_after_a_write_at_an_index_known_to_differ_is_not_split() {
         "a_read_after_a_write_at_an_index_known_to_differ_is_not_split",
         "LUS4005",
         "pub store = function (n: Nat, a: Ref(Array(u64, n)), cells: ghost Array(u64, n), access: Access(a, cells),\n\
-         \x20                     i: u64, in_i: Lt(nat(i), n), j: u64, in_j: Lt(nat(j), n), apart: Not(Eq(i, j)))\n\
+         \x20                     i: u64, in_i: i < n, j: u64, in_j: j < n, apart: i != j)\n\
          \x20   -> (got: u64, access: Access(a, _)) {\n\
          \x20   mut a[i] = 0;\n\
          \x20   back = a[j];\n\
@@ -678,7 +674,7 @@ fn a_read_through_the_address_of_an_element_of_a_local_array() {
         let out = passes(
             &name,
             &format!(
-                "pub element = function () -> (got: u64, same: Eq(got, {value})) {{\n\
+                "pub element = function () -> (got: u64, same: got == {value}) {{\n\
                  \x20   cells: Array(u64, 2) = [5, 32];\n\
                  \x20   p = cells[{index}].ref;\n\
                  \x20   x = p.deref;\n\
@@ -701,7 +697,7 @@ fn a_read_through_the_address_of_a_field_of_an_element() {
     let out = passes(
         "a_read_through_the_address_of_a_field_of_an_element",
         "Pair = type { Pair(x: u64, y: u64) };\n\
-         pub second = function () -> (got: u64, same: Eq(got, 4)) {\n\
+         pub second = function () -> (got: u64, same: got == 4) {\n\
          \x20   pairs: Array(Pair, 2) = [.Pair(x = 1, y = 2), .Pair(x = 3, y = 4)];\n\
          \x20   p = pairs[1].y.ref;\n\
          \x20   v = p.deref;\n\
@@ -722,8 +718,8 @@ fn a_read_at_an_index_equal_to_the_one_written_reads_what_was_written() {
     let out = passes(
         "a_read_at_an_index_equal_to_the_one_written_reads_what_was_written",
         "plain = function (at: Ref(Array(u64, 4)), cells: ghost Array(u64, 4), access: Access(at, cells),\n\
-         \x20                j: u64, k: u64, same: Eq(k, j), jj: Lt(nat(j), 4), kk: Lt(nat(k), 4))\n\
-         \x20   -> (got: u64, same_value: Eq(got, 7), access: Access(at, _)) {\n\
+         \x20                j: u64, k: u64, same: k == j, jj: nat(j) < 4, kk: nat(k) < 4)\n\
+         \x20   -> (got: u64, same_value: got == 7, access: Access(at, _)) {\n\
          \x20   mut at[j] = 7;\n\
          \x20   v = at[k];\n\
          \x20   (got = v, same_value = .Refl)\n\
@@ -742,8 +738,8 @@ fn a_read_at_a_field_equal_to_the_index_written_reads_what_was_written() {
         "a_read_at_a_field_equal_to_the_index_written_reads_what_was_written",
         "Meta = type { Meta(len: u64) };\n\
          field = function (at: Ref(Array(u64, 4)), cells: ghost Array(u64, 4), access: Access(at, cells),\n\
-         \x20                held: Meta, len: u64, same: Eq(len, held.len), inside: Lt(nat(held.len), 4))\n\
-         \x20   -> (got: u64, same_value: Eq(got, 7), access: Access(at, _)) {\n\
+         \x20                held: Meta, len: u64, same: len == held.len, inside: nat(held.len) < 4)\n\
+         \x20   -> (got: u64, same_value: got == 7, access: Access(at, _)) {\n\
          \x20   mut at[len] = 7;\n\
          \x20   v = at[held.len];\n\
          \x20   (got = v, same_value = .Refl)\n\
@@ -781,7 +777,7 @@ fn a_cell_of_a_constant_array_of_arrays_is_read_at_an_index_that_runs() {
     passes(
         "a_cell_of_a_constant_array_of_arrays_is_read_at_an_index_that_runs",
         "grid: Array(Array(u64, 2), 2) = [[1, 2], [3, 4]];\n\
-         pub second = function (i: u64, inside: Lt(nat(i), 2)) -> u64 { grid[i][1] };\n",
+         pub second = function (i: u64, inside: nat(i) < 2) -> u64 { grid[i][1] };\n",
         &[],
     );
 }
@@ -797,7 +793,7 @@ fn the_address_of_a_cell_of_an_array_field_of_a_constant_is_read() {
         "pub Pair = free type { pub Pair(first: u64, rest: Array(u64, 3)) };\n\
          pair: Pair = .Pair(first = 1, rest = [2, 3, 4]);\n\
          pub last = function () -> u64 { at = pair.rest[2].ref; at.deref };\n\
-         pub nth = function (j: u64, inside: Lt(nat(j), 3)) -> u64 { at = pair.rest[j].ref; at.deref };\n",
+         pub nth = function (j: u64, inside: nat(j) < 3) -> u64 { at = pair.rest[j].ref; at.deref };\n",
         &[],
     );
 }

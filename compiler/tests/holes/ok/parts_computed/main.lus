@@ -11,4 +11,4 @@ quarter = function () -> part_half(1/2) == 1/4 { .Refl };
 product = function () -> part_of(2/3, 3/4) == 1/2 { .Refl };
 same = function () -> part_of(1, 2/4) == 1/2 { .Refl };
 long = function () -> part_sum(5/7, 13/11) == 146/77 { .Refl };
-order = function () -> PartLt(part_of(1/3, 1/2), 1/5) { _ };
+order = function () -> part_of(1/3, 1/2) < 1/5 { _ };

@@ -25,14 +25,14 @@ pub extern Cell: function (
 pub Rmw = ghost type { pub Add, pub Sub };
 pub rmw_value = function (op: Rmw, value: Nat, by: Nat) -> Nat {
     match op {
-        .Add { add(value, by) }
+        .Add { value + by }
         .Sub { sub(value, by) }
     }
 };
 pub RmwFits = function (op: Rmw, value: Nat, by: Nat) -> ghost Type {
     match op {
-        .Add { Lt(add(value, by), pow2(64)) }
-        .Sub { Le(by, value) }
+        .Add { value + by < pow2(64) }
+        .Sub { by <= value }
     }
 };
 pub extern rmw: function (
@@ -42,15 +42,15 @@ pub extern rmw: function (
     id: Name,
     rule: function (value: u64) -> Phase,
     value: ghost u64,
-    open: Eq(rule(value), .Open),
-    never_held: function (any: u64) -> Not(Eq(rule(any), .Held)),
-    fits: RmwFits(op, nat(value), nat(by)),
+    open: rule(value) == .Open,
+    never_held: function (any: u64) -> rule(any) != .Held,
+    fits: RmwFits(op, value, by),
     cell: Cell(at, id, rule, value),
 ) -> (
     old: u64,
-    same: Eq(old, value),
+    same: old == value,
     new: ghost u64,
-    updated: Eq(nat(new), rmw_value(op, nat(value), nat(by))),
+    updated: new == rmw_value(op, value, by),
     cell: Cell(at, id, rule, new),
 );
 ";
@@ -64,7 +64,7 @@ atomic = std.atomic;
 
 pub counter = function (value: u64) -> Phase { .Open };
 
-pub flag_of = function (value: u64, zero: Dec(Eq(value, 0))) -> Phase {
+pub flag_of = function (value: u64, zero: Dec(value == 0)) -> Phase {
     match zero {
         .Yes { .Open }
         .No { .Held }
@@ -75,8 +75,8 @@ pub flag = function (value: u64) -> Phase {
     flag_of(eq(a = value, b = 0))
 };
 
-flag_open = function (value: u64, zero: Dec(Eq(value, 0)), clear: Eq(value, 0))
-    -> Eq(flag_of(zero), .Open) {
+flag_open = function (value: u64, zero: Dec(value == 0), clear: value == 0)
+    -> flag_of(zero) == .Open {
     match zero {
         .Yes { .Refl }
         .No(refutation = taken) { match taken(clear) { } }
@@ -110,8 +110,8 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
 fn an_add_on_a_counter_is_accepted() {
     let out = passes(
         "an_add_on_a_counter_is_accepted",
-        "never_held = function (value: u64) -> Not(Eq(counter(value), .Held)) {\n\
-         \x20   function (held: Eq(counter(value), .Held)) -> Empty {\n\
+        "never_held = function (value: u64) -> counter(value) != .Held {\n\
+         \x20   function (held: counter(value) == .Held) -> Empty {\n\
          \x20       match held { }\n\
          \x20   }\n\
          };\n\
@@ -120,7 +120,7 @@ fn an_add_on_a_counter_is_accepted() {
          \x20   at: Ref(u64),\n\
          \x20   id: Name,\n\
          \x20   value: ghost u64,\n\
-         \x20   room: Lt(add(nat(value), 1), pow2(64)),\n\
+         \x20   room: value + 1 < pow2(64),\n\
          \x20   cell: Cell(at, id, counter, value),\n\
          ) -> (old: u64, new: ghost u64, cell: Cell(at, id, counter, new)) {\n\
          \x20   (old, new = after) = atomic.rmw(\n\
@@ -170,7 +170,7 @@ fn no_lemma_says_that_the_flag_of_a_mutex_is_never_held() {
     fails(
         "no_lemma_says_that_the_flag_of_a_mutex_is_never_held",
         "LUS2014",
-        "not_held = function (value: u64, zero: Dec(Eq(value, 0)), held: Eq(flag_of(zero), .Held))\n\
+        "not_held = function (value: u64, zero: Dec(value == 0), held: flag_of(zero) == .Held)\n\
          \x20   -> Empty {\n\
          \x20   match zero {\n\
          \x20       .Yes { match held { } }\n\

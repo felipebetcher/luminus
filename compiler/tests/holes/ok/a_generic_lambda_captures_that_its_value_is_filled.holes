@@ -1,28 +1,28 @@
 hole compiler/tests/holes/ok/a_generic_lambda_captures_that_its_value_is_filled/main.lus:22:63
-  goal Lt(t, length(slots))
+  goal t < length(slots)
   hypothesis filled: Filled(item)
-  hypothesis within: Lt(t, n)
+  hypothesis within: t < n
   hypothesis capturable: Capturable(T)
-  hypothesis lt: Lt(t, n)
-  hypothesis same: Eq(t, t)
-  hypothesis the hypothesis of the branch `.Yes(proof = same)` at line 20: Eq(eq_nat(a = t, b = t), Yes)
+  hypothesis lt: t < n
+  hypothesis same: t == t
+  hypothesis the hypothesis of the branch `.Yes(proof = same)` at line 20: eq_nat(a = t, b = t) == Yes
   decided
 hole compiler/tests/holes/ok/a_generic_lambda_captures_that_its_value_is_filled/main.lus:35:63
-  goal Lt(t, length(slots))
+  goal t < length(slots)
   hypothesis filled: Filled(item)
-  hypothesis within: Lt(t, n)
+  hypothesis within: t < n
   hypothesis capturable: Capturable(T)
-  hypothesis lt: Lt(t, n)
-  hypothesis same: Eq(t, t)
-  hypothesis the hypothesis of the branch `.Yes(proof = same)` at line 33: Eq(eq_nat(a = t, b = t), Yes)
+  hypothesis lt: t < n
+  hypothesis same: t == t
+  hypothesis the hypothesis of the branch `.Yes(proof = same)` at line 33: eq_nat(a = t, b = t) == Yes
   decided
 hole compiler/tests/holes/ok/a_generic_lambda_captures_that_its_value_is_filled/main.lus:16:110
-  goal Eq(length(slots), n)
+  goal length(slots) == n
   hypothesis filled: Filled(item)
   decided
 hole compiler/tests/holes/ok/a_generic_lambda_captures_that_its_value_is_filled/main.lus:16:169
-  goal Eq(length(update(slots, t, item)), n)
+  goal length(update(slots, t, item)) == n
   hypothesis filled: Filled(item)
-  hypothesis within: Lt(t, n)
+  hypothesis within: t < n
   hypothesis capturable: Capturable(T)
   decided

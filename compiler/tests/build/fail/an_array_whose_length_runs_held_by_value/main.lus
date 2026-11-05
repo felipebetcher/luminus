@@ -5,7 +5,7 @@
 
 (Host, exit, Exited) = std.effects;
 
-first = function (count: u64, xs: Array(u64, nat(count))) -> u64 {   //~ ERROR LUS6002
+first = function (count: u64, xs: Array(u64, count)) -> u64 {   //~ ERROR LUS6002
     0
 };
 

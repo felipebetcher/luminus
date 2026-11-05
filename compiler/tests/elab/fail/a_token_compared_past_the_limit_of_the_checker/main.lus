@@ -10,11 +10,11 @@ memory = std.memory;
 Tail = type (words: Nat, block: Ref(Array(u64, words))) {
     Tail(
         top: u64,
-        tail: Access(at_offset(block, nat(top), count = sub(words, nat(top))), [.Uninit; sub(words, nat(top))]),
+        tail: Access(at_offset(block, top, count = sub(words, top)), [.Uninit; sub(words, top)]),
     ),
 };
 
-open = function (count: usize, heap: Heap) -> (heap, made: Option((block: Ref(Array(u64, nat(count))), held: Tail(block), alloc: Alloc(block)))) {
+open = function (count: usize, heap: Heap) -> (heap, made: Option((block: Ref(Array(u64, count)), held: Tail(block), alloc: Alloc(block)))) {
     .Some(value = (at = block)) = memory.allocate_array(count, T = u64).made else {
         .None { (made = .None) }
     };

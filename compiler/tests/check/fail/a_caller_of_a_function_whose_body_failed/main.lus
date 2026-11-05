@@ -10,6 +10,6 @@ broken = function (n: u64) -> u64 {
     Unit   //~ ERROR LUS2001
 };
 
-caller = function (n: u64) -> Nat {
+caller = function (n: u64) -> i64 {
     broken(n)   //~ ERROR LUS2001
 };

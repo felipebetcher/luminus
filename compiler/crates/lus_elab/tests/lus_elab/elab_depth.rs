@@ -15,7 +15,7 @@ const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      \x20   pub LeRefl: Self(m, m),\n\
      \x20   pub LeStep(k: Nat, rest: Self(m, k)): Self(m, .Succ(k)),\n\
      };\n\
-     pub Lt = function (m: Nat, n: Nat) -> Type { Le(.Succ(m), n) };\n\
+     pub Lt = function (m: Nat, n: Nat) -> Type { .Succ(m) <= n };\n\
      pub extern depth: function (P: Type) -> Nat;\n";
 
 /// The machine: `u64`.
@@ -38,10 +38,10 @@ const INVARIANT: &str = "(Trade) = std.trade;\n\
      pub Both = tracked type (t: ThreadId) {\n\
      \x20   Both(token: Token, trade: Trade(Nat, Nat, 2)),\n\
      };\n\
-     pub extern keep: tracked function (P: tracked Type, level: Nat, deep: Lt(depth(P), level),\n\
+     pub extern keep: tracked function (P: tracked Type, level: Nat, deep: depth(P) < level,\n\
      \x20   held: P) -> (held: P);\n\
      pub extern make: tracked function (P: function (n: Nat) -> tracked Type, level: Nat,\n\
-     \x20   deep: function (n: Nat) -> Lt(depth(P(n)), level), token: Token) -> (token: Token);\n";
+     \x20   deep: function (n: Nat) -> depth(P(n)) < level, token: Token) -> (token: Token);\n";
 
 /// The names of the library a test writes bare.
 const NAMES: &str = "(Nat, Le, Lt, depth) = std.prelude;\n\
@@ -182,11 +182,11 @@ fn a_type_variable_is_an_atom() {
     );
     assert!(text.contains("reaches: P"), "{text}");
     passes(
-        "closed = tracked function (P: tracked Type, n: Nat, deep: Lt(depth(P), n), held: P)\n\
+        "closed = tracked function (P: tracked Type, n: Nat, deep: depth(P) < n, held: P)\n\
          \x20   -> (held: P) {\n\
          \x20   keep(level = n, held = held)\n\
          };\n\
-         under = tracked function (P: tracked Type, n: Nat, deep: Lt(depth(P), n), held: Wrap(P))\n\
+         under = tracked function (P: tracked Type, n: Nat, deep: depth(P) < n, held: Wrap(P))\n\
          \x20   -> (held: Wrap(P)) {\n\
          \x20   keep(level = n, held = held)\n\
          };\n",
@@ -341,14 +341,14 @@ fn a_bound_that_a_field_gives_is_below_no_level() {
 #[test]
 fn depth_is_computed_in_any_goal_of_arithmetic() {
     passes(
-        "one = function (t: ThreadId) -> Le(3, depth(Mask(t, .At(3)))) { _ };\n\
-         none = function () -> Le(depth(Token), 0) { _ };\n\
-         most = function (t: ThreadId) -> Le(depth((a: Mask(t, .At(2)), b: Mask(t, .At(5)))), 5) { _ };\n\
-         least = function (t: ThreadId) -> Le(5, depth((a: Mask(t, .At(2)), b: Mask(t, .At(5))))) { _ };\n\
+        "one = function (t: ThreadId) -> 3 <= depth(Mask(t, .At(3))) { _ };\n\
+         none = function () -> depth(Token) <= 0 { _ };\n\
+         most = function (t: ThreadId) -> depth((a: Mask(t, .At(2)), b: Mask(t, .At(5)))) <= 5 { _ };\n\
+         least = function (t: ThreadId) -> 5 <= depth((a: Mask(t, .At(2)), b: Mask(t, .At(5)))) { _ };\n\
          either = function (t: ThreadId, k: Nat, m: Nat)\n\
-         \x20   -> Le(k, depth((a: Mask(t, .At(k)), b: Mask(t, .At(m))))) { _ };\n\
-         below = function (t: ThreadId, k: Nat, m: Nat, small: Le(k, 4), smaller: Le(m, 4))\n\
-         \x20   -> Le(depth((a: Mask(t, .At(k)), b: Mask(t, .At(m)))), 4) { _ };\n",
+         \x20   -> k <= depth((a: Mask(t, .At(k)), b: Mask(t, .At(m)))) { _ };\n\
+         below = function (t: ThreadId, k: Nat, m: Nat, small: k <= 4, smaller: m <= 4)\n\
+         \x20   -> depth((a: Mask(t, .At(k)), b: Mask(t, .At(m)))) <= 4 { _ };\n",
     );
 }
 
@@ -359,8 +359,8 @@ fn depth_is_computed_in_any_goal_of_arithmetic() {
 fn the_depth_of_two_bounds_is_their_larger() {
     fails(
         "LUS3001",
-        "open = function (t: ThreadId, k: Nat, m: Nat, small: Le(k, 4))\n\
-         \x20   -> Le(depth((a: Mask(t, .At(k)), b: Mask(t, .At(m)))), 4) { _ };\n",
+        "open = function (t: ThreadId, k: Nat, m: Nat, small: k <= 4)\n\
+         \x20   -> depth((a: Mask(t, .At(k)), b: Mask(t, .At(m)))) <= 4 { _ };\n",
     );
 }
 
@@ -370,7 +370,7 @@ fn the_depth_of_two_bounds_is_their_larger() {
 fn depth_of_a_type_variable_is_an_atom_in_any_goal() {
     fails(
         "LUS3001",
-        "open = function (P: tracked Type) -> Le(depth(P), 0) { _ };\n",
+        "open = function (P: tracked Type) -> depth(P) <= 0 { _ };\n",
     );
-    passes("same = function (P: tracked Type) -> Le(depth(P), depth(P)) { _ };\n");
+    passes("same = function (P: tracked Type) -> depth(P) <= depth(P) { _ };\n");
 }

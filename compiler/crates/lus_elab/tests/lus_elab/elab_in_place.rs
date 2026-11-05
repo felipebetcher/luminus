@@ -423,11 +423,11 @@ fn proof_of(ctx: &Ctx, term: TermId) -> Proof {
 const BEFORE_AND_AFTER: &str = "\
 pub extern use_it: function (i: u64) -> u64;
 pub probe = function (i: u64, n: u64) -> u64 {
-    early: Lt(nat(i), add(nat(n), 1)) = _;
+    early: i < n + 1 = _;
     .Yes(proof = low) = i < n else {
         .No { 0 }
     };
-    late: Lt(nat(i), add(nat(n), 1)) = _;
+    late: i < n + 1 = _;
     use_it(i)
 };
 ";
@@ -451,7 +451,7 @@ fn the_same_goal_one_statement_earlier_is_refuted_with_its_counterexample() {
     let out = run(BEFORE_AND_AFTER);
     let error = out.refuted_at(3);
     assert_eq!(error.code, "LUS3001");
-    assert_eq!(error.field("goal"), "Lt(nat(i), add(nat(n), 1))");
+    assert_eq!(error.field("goal"), "i < n + 1");
     assert_eq!(error.field("counterexample"), "nat(i) = 1, nat(n) = 0");
     // The hole written there fails at the end as it failed in place.
     assert_eq!(
@@ -473,7 +473,7 @@ fn a_hole_whose_goal_holds_no_unknown_is_decided_where_it_stands() {
 pub extern use_it: function (i: u64) -> u64;
 pub probe = function (i: u64, j: u64) -> u64 {
     .Yes = i < j else { .No { i } };
-    below: Less(i, j) = _;
+    below: i < j = _;
     use_it(i)
 };
 ",
@@ -521,10 +521,10 @@ pub probe = function (
     xs: List(u64),
     ys: List(u64),
     zs: List(u64),
-    one: Eq(xs, ys),
-    two: Eq(ys, zs),
+    one: xs == ys,
+    two: ys == zs,
 ) -> u64 {
-    same: Eq(xs, zs) = _;
+    same: xs == zs = _;
     use_it(xs = xs)
 };
 ");
@@ -578,12 +578,12 @@ fn a_hypothesis_that_mentions_an_unknown_is_set_aside_and_reported() {
     // `known` states `i < m` for an `m` nothing has fixed at line 5, and it
     // is the one hypothesis the goal could rest on.
     let out = run("\
-pub extern small: ghost function (i: u64, m: Nat) -> Lt(nat(i), m);
+pub extern small: ghost function (i: u64, m: Nat) -> i < m;
 pub extern use_it: function (i: u64) -> u64;
 pub probe = function (i: u64) -> u64 {
     known = small(i, _);
-    wanted: Le(nat(i), 12) = _;
-    fixes: Lt(nat(i), 12) = known;
+    wanted: nat(i) <= 12 = _;
+    fixes: nat(i) < 12 = known;
     use_it(i)
 };
 ");
@@ -658,7 +658,7 @@ pub probe = function (i: u64, n: u64) -> u64 {
     .Yes(proof = low) = i < n else {
         .No { 0 }
     };
-    late: Lt(nat(i), add(nat(n), 1)) = _;
+    late: i < n + 1 = _;
     use_it(i)
 };
 ");
@@ -677,7 +677,7 @@ pub probe = ghost function (m: Nat) -> Nat {
     match m {
         .Zero { 0 }
         .Succ(k) {
-            fact: Lt(k, m) = _;
+            fact: k < m = _;
             k
         }
     }
@@ -704,7 +704,7 @@ fn chain_of_subs(length: u32) -> String {
         "\
 pub extern use_it: function (i: u64) -> u64;
 pub probe = function (i: u64, a: Nat, b: Nat) -> u64 {{
-{chain}    deep: Le({last}, a) = _;
+{chain}    deep: {last} <= a = _;
     use_it(i)
 }};
 "
@@ -746,9 +746,9 @@ fn a_goal_that_passes_the_budget_is_a_limit_of_the_compiler_at_the_end() {
 fn a_goal_of_terms_whose_equality_passes_the_budget_is_a_limit_of_the_compiler() {
     let text = "\
 pub extern use_it: function (i: u64) -> u64;
-pub probe = function (i: u64, a: Nat, b: Nat, none: Eq(b, 0)) -> u64 {
+pub probe = function (i: u64, a: Nat, b: Nat, none: b == 0) -> u64 {
     d = sub(sub(a, b), b);
-    same: Eq(Option.Some(value = d), Option.Some(value = a)) = _;
+    same: Option.Some(value = d) == Option.Some(value = a) = _;
     use_it(i)
 };
 ";

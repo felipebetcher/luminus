@@ -87,7 +87,7 @@ drain = async function (
                 (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = echo.Output(got_args), access = finished);
                 puts(text = "the task ended");
                 (group = released) = driver.release(at = gc, s = seat, cell = done_cell, F = echo, n = 1, args = got_args, joining = joining, result = emptied);
-                self(wait = 0, total = value, held = .Held(seated = driver.reseat(seated, nat(seat), .None), group = released))
+                self(wait = 0, total = value, held = .Held(seated = driver.reseat(seated, seat, .None), group = released))
             }
             .NotYet(group = waiting) { self(wait = 1, total, held = .Held(seated = seated, group = waiting)) }
             // A member that ran on a thread of its own is joined, and its
@@ -132,10 +132,10 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
             .Error(reason = exit(status = 1))
         }
     };
-    .Some(value = (at = second_root)) = memory.allocate(T = TaskCell(drain, (gc, owned = owned, first = driver.reseat(driver.empty_seats(1, A = echo.Args), nat(placed), .Some(value = (x = 21))), started = spawned))).made else {
+    .Some(value = (at = second_root)) = memory.allocate(T = TaskCell(drain, (gc, owned = owned, first = driver.reseat(driver.empty_seats(1, A = echo.Args), placed, .Some(value = (x = 21))), started = spawned))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = again)) = driver.block_on(fut = drain(gc, owned = owned, first = driver.reseat(driver.empty_seats(1, A = echo.Args), nat(placed), .Some(value = (x = 21))), started = spawned), at = second_root, rt = between, D = evented) else {
+    .Ok(value = (rt = again)) = driver.block_on(fut = drain(gc, owned = owned, first = driver.reseat(driver.empty_seats(1, A = echo.Args), placed, .Some(value = (x = 21))), started = spawned), at = second_root, rt = between, D = evented) else {
         .Error(reason) { .Error(reason) }
     };
     match second_root.result == 21 {

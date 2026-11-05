@@ -28,8 +28,8 @@ hand_out_array = function (T: linear Type, inst: Name, state: Heap, count: usize
     -> (
         state,
         made: Option((
-            at: Ref(Array(T, nat(count))),
-            access: Access(at, [.Uninit; nat(count)]),
+            at: Ref(Array(T, count)),
+            access: Access(at, [.Uninit; count]),
             alloc: Whole(inst, at, 1),
         )),
     ) {
@@ -47,7 +47,7 @@ resize = function (
     at: Ref(Array(T, n)),
     cells: ghost Array(T, n),
     count: usize,
-    spare: drop(nat(count), cells) == [.Uninit; sub(n, nat(count))],
+    spare: drop(count, cells) == [.Uninit; sub(n, count)],
     access: Access(at, cells),
     alloc: Whole(inst, at, 1),
     fits: Unit,
@@ -55,8 +55,8 @@ resize = function (
     state,
     made: Result(
         (
-            to: Ref(Array(T, nat(count))),
-            access: Access(to, append(take(nat(count), cells), [.Uninit; sub(nat(count), n)])),
+            to: Ref(Array(T, count)),
+            access: Access(to, append(take(count, cells), [.Uninit; sub(count, n)])),
             alloc: Whole(inst, to, 1),
         ),
         (access: Access(at, cells), alloc: Whole(inst, at, 1)),

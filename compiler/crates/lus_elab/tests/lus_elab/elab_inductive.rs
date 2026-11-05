@@ -474,7 +474,7 @@ fn a_literal_against_a_nat_of_another_module_is_no_builtin() {
 
 #[test]
 fn the_constructors_of_nat_make_closed_numbers() {
-    let out = main("pub n: Nat = .Succ(.Succ(.Succ(.Zero)));\npub p: Eq(n, 3) = .Refl;\n");
+    let out = main("pub n: Nat = .Succ(.Succ(.Succ(.Zero)));\npub p: n == 3 = .Refl;\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
@@ -739,7 +739,7 @@ fn the_dump_of_constructors_is_pinned() {
          pub empty: Vec(Nat, .Zero) = .VNil;\n\
          pub two: Vec(Nat, .Succ(.Zero)) = .VCons(head = one, tail = .VNil);\n\
          pub proof: Le(.Zero, .Succ(.Zero)) = .LeStep(.LeRefl);\n\
-         pub same: Eq(one, 1) = .Refl;\n",
+         pub same: one == 1 = .Refl;\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     lus_testkit::snapshot(&snapshot_path("constructors"), &out.dump);

@@ -6,8 +6,8 @@
 (Ref, Access) = std.memory;
 memory = std.memory;
 
-first = function (k: usize, base: Ref(Array(u64, nat(k))), access: Access(base, replicate(nat(k), Content.Init(0))))
-    -> (got: u64, access: Access(base, replicate(nat(k), Content.Init(0)))) {
+first = function (k: usize, base: Ref(Array(u64, k)), access: Access(base, replicate(k, Content.Init(0))))
+    -> (got: u64, access: Access(base, replicate(k, Content.Init(0)))) {
     .Yes = 0 < k else { .No { (got = 0, access = access) } };
     (got = value, access = back) = memory.read_at(at = base, i = 0, access = access);
     (got = value, access = back)

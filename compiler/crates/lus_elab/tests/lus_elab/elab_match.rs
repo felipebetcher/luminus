@@ -239,7 +239,7 @@ fn a_scrutinee_that_is_a_call_is_bound_by_a_binding_first() {
     // The `Match` of the core is always on a path (lang.md 2.6).
     let out = main(
         "f = function (a: Nat, b: Nat) -> Nat {\n\
-         \x20   match add(a, b) {\n\
+         \x20   match a + b {\n\
          \x20       .Zero { a }\n\
          \x20       .Succ(p) { p }\n\
          \x20   }\n\
@@ -248,7 +248,7 @@ fn a_scrutinee_that_is_a_call_is_bound_by_a_binding_first() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
     assert!(
-        body.contains("{ add(a, b): Nat = add(a, b); match add(a, b) as _ return Nat {"),
+        body.contains("{ a + b: Nat = add(a, b); match a + b as _ return Nat {"),
         "{body}"
     );
 }
@@ -380,7 +380,7 @@ fn a_match_on_an_extern_type_has_nothing_to_look_at() {
 fn a_branch_the_indices_rule_out_is_unreachable() {
     // `.LeRefl: Le(m, m)`, so for `Le(up(n), .Zero)` its index would make
     // `.Succ(n)` equal to `.Zero`, and two constructors never unify.
-    let source = "f = function (n: Nat, p: Le(up(n), .Zero)) -> Nat {\n\
+    let source = "f = function (n: Nat, p: up(n) <= .Zero) -> Nat {\n\
                   \x20   match p {\n\
                   \x20       .LeRefl { n }\n\
                   \x20   }\n\
@@ -397,7 +397,7 @@ fn a_match_on_an_impossible_proof_needs_no_branch_at_all() {
     // Neither `.LeRefl` nor `.LeStep` can fit `Le(up(n), .Zero)`, so the `match`
     // has no branch and control never gets past it.
     let out = main(
-        "f = function (n: Nat, p: Le(up(n), .Zero)) -> Nat {\n\
+        "f = function (n: Nat, p: up(n) <= .Zero) -> Nat {\n\
          \x20   match p { }\n\
          };\n",
     );
@@ -412,7 +412,7 @@ fn a_match_on_an_impossible_proof_needs_no_branch_at_all() {
 #[test]
 fn a_closed_number_in_an_index_counts_as_a_constructor() {
     let out = main(
-        "f = function (n: Nat, p: Le(up(n), 0)) -> Nat {\n\
+        "f = function (n: Nat, p: up(n) <= 0) -> Nat {\n\
          \x20   match p { }\n\
          };\n",
     );
@@ -434,7 +434,7 @@ fn an_index_that_is_a_stuck_call_keeps_its_branch() {
     // `add` is recursive, so `add(a, b)` against `ghost` stops the unification
     // of `.LeRefl`: the branch is required, with the equation as its
     // hypothesis (lang.md 2.6).
-    let text = "f = function (a: Nat, b: Nat, p: Le(0, add(a, b))) -> Nat {\n\
+    let text = "f = function (a: Nat, b: Nat, p: 0 <= a + b) -> Nat {\n\
                 \x20   match p {\n";
     let out = main(&format!(
         "{text}        .LeRefl {{ a }}\n        .LeStep(rest) {{ a }}\n    }}\n}};\n"
@@ -508,7 +508,7 @@ fn matching_refl_rewrites_the_goal() {
     // The body has type `Eq(a, a)`, which only fits `Eq(a, b)` once the
     // branch has taught the checker that `b` is `a`.
     let out = main(
-        "f = function (a: Nat, b: Nat, e: Eq(a, b)) -> Eq(a, b) {\n\
+        "f = function (a: Nat, b: Nat, e: a == b) -> a == b {\n\
          \x20   match e {\n\
          \x20       .Refl { same(x = a) }\n\
          \x20   }\n\
@@ -522,7 +522,7 @@ fn without_the_refinement_the_same_body_does_not_fit() {
     // `same(x = a): Eq(a, a)` where `Eq(a, b)` is asked for and no branch
     // taught anything.
     let out = main(
-        "f = function (a: Nat, b: Nat) -> Eq(a, b) {\n\
+        "f = function (a: Nat, b: Nat) -> a == b {\n\
          \x20   same(x = a)\n\
          };\n",
     );
@@ -552,7 +552,7 @@ fn a_match_with_no_type_to_go_by_takes_one_from_its_branches() {
 #[test]
 fn an_implicit_field_is_left_out_of_a_pattern_and_may_be_bound_by_name() {
     let out = main(
-        "f = function (m: Nat, n: Nat, p: Le(m, n)) -> Nat {\n\
+        "f = function (m: Nat, n: Nat, p: m <= n) -> Nat {\n\
          \x20   match p {\n\
          \x20       .LeRefl { m }\n\
          \x20       .LeStep(rest, k = j) { j }\n\
@@ -572,7 +572,7 @@ fn an_implicit_field_is_left_out_of_a_pattern_and_may_be_bound_by_name() {
 #[test]
 fn an_implicit_field_left_out_is_still_bound() {
     let out = main(
-        "f = function (m: Nat, n: Nat, p: Le(m, n)) -> Nat {\n\
+        "f = function (m: Nat, n: Nat, p: m <= n) -> Nat {\n\
          \x20   match p {\n\
          \x20       .LeRefl { m }\n\
          \x20       .LeStep(rest) { m }\n\
@@ -592,7 +592,7 @@ fn an_implicit_field_left_out_is_still_bound() {
 #[test]
 fn a_field_by_a_name_that_is_no_field_is_an_error() {
     let out = main(
-        "f = function (m: Nat, n: Nat, p: Le(m, n)) -> Nat {\n\
+        "f = function (m: Nat, n: Nat, p: m <= n) -> Nat {\n\
          \x20   match p {\n\
          \x20       .LeRefl { m }\n\
          \x20       .LeStep(rest, j = j) { m }\n\
@@ -608,7 +608,7 @@ fn a_nested_pattern_is_a_match_around_the_branch_body() {
     // `Eq` has one constructor and it fits, so the nested binding is the only
     // case and needs no `else`.
     let out = main(
-        "f = function (a: Nat, b: Nat, o: Option(Eq(a, b))) -> Nat {\n\
+        "f = function (a: Nat, b: Nat, o: Option(a == b)) -> Nat {\n\
          \x20   match o {\n\
          \x20       .None { a }\n\
          \x20       .Some(value = .Refl) { a }\n\
@@ -650,7 +650,7 @@ fn a_nested_pattern_that_leaves_a_case_open_names_it() {
 #[test]
 fn a_binding_that_is_the_only_case_takes_the_value_apart() {
     let out = main(
-        "f = function (a: Nat, b: Nat, e: Eq(a, b)) -> Eq(a, b) {\n\
+        "f = function (a: Nat, b: Nat, e: a == b) -> a == b {\n\
          \x20   .Refl = e;\n\
          \x20   same(x = a)\n\
          };\n",
@@ -698,7 +698,7 @@ fn a_binding_whose_index_is_a_stuck_call_is_the_only_case() {
     // `ghost` against `add(a, b)` stops the unification, so `.Refl` has a branch
     // and it is the only one (lang.md 2.6 and 2.7).
     let out = main(
-        "f = function (a: Nat, b: Nat, e: Eq(0, add(a, b))) -> Nat {\n\
+        "f = function (a: Nat, b: Nat, e: 0 == a + b) -> Nat {\n\
          \x20   .Refl = e;\n\
          \x20   a\n\
          };\n",
@@ -730,7 +730,7 @@ fn an_equation_postponed_inside_a_branch_is_solved_after_it() {
     // side, so it waits; the pinned step of `lang.md` 2.3 settles it at the
     // end of the definition, long after the branch was left.
     let out = main(
-        "f = function (a: Nat, b: Nat, n: Nat, e: Eq(add(a, b), add(a, b))) -> Nat {\n\
+        "f = function (a: Nat, b: Nat, n: Nat, e: a + b == a + b) -> Nat {\n\
          \x20   match n {\n\
          \x20       .Zero { a }\n\
          \x20       .Succ(p) { told(_, _, e) }\n\
@@ -910,7 +910,7 @@ fn a_second_branch_for_a_real_constructor_names_the_first() {
 fn a_catch_all_where_nothing_fits_blames_no_branch() {
     // No constructor of `Le(up(n), .Zero)` fits, so the catch-all can never be
     // taken and there is no earlier branch to point at.
-    let source = "f = function (n: Nat, p: Le(up(n), .Zero)) -> Nat {\n\
+    let source = "f = function (n: Nat, p: up(n) <= .Zero) -> Nat {\n\
                   \x20   match p {\n\
                   \x20       rest { n }\n\
                   \x20   }\n\
@@ -1057,9 +1057,9 @@ pub Vec = type (T: Type, len: Nat) {
     pub Cons(k: Nat, head: T, tail: Self(T, k)): Self(T, .Succ(k)),
 };
 pub up = function (n: Nat) -> Nat { .Succ(n) };
-pub same = function (T: Type, x: T) -> Eq(x, x) { .Refl };
+pub same = function (T: Type, x: T) -> x == x { .Refl };
 pub extern rebuild: function (T: Type, k: Nat, head: T, tail: Vec(T, k)) -> Vec(T, up(k));
-pub extern told: function (l: Nat, r: Nat, e: Eq(add(l, r), add(l, r))) -> Nat;
+pub extern told: function (l: Nat, r: Nat, e: l + r == l + r) -> Nat;
 pub extern Copy: function (T: Type) -> ghost Type;
 ";
 
@@ -1118,7 +1118,7 @@ fn on_option(branches: &str) -> Typed {
 /// The same on a proof of `Le(m, n)`, in an erased function.
 fn on_le(branches: &str) -> Typed {
     typed(&format!(
-        "f = ghost function (m: Nat, n: Nat, le: Le(m, n)) -> Nat {{\n    match le {{\n{branches}\n    }}\n}};\n"
+        "f = ghost function (m: Nat, n: Nat, le: m <= n) -> Nat {{\n    match le {{\n{branches}\n    }}\n}};\n"
     ))
 }
 
@@ -1281,7 +1281,7 @@ fn a_scrutinee_that_is_not_a_path_is_abstracted_in_the_expected_type() {
     // Each branch is checked against `Is` of its constructor, which only the
     // abstraction of `add(a, b)` gives.
     let out = typed(
-        "f = ghost function (a: Nat, b: Nat) -> Is(add(a, b)) {\n    match add(a, b) {\n        .Zero { .IsZero }\n        .Succ(k) { .IsSucc(k = k) }\n    }\n};\n",
+        "f = ghost function (a: Nat, b: Nat) -> Is(a + b) {\n    match a + b {\n        .Zero { .IsZero }\n        .Succ(k) { .IsSucc(k = k) }\n    }\n};\n",
     );
     assert!(out.codes().is_empty(), "{:?}", out.errors);
 }
@@ -1290,7 +1290,7 @@ fn a_scrutinee_that_is_not_a_path_is_abstracted_in_the_expected_type() {
 fn an_index_no_rule_settles_leaves_the_branch_required() {
     // `add(a, b)` against `.Zero` and `.Succ(k)` is open: both branches are
     // needed.
-    let text = "f = ghost function (a: Nat, b: Nat, i: Is(add(a, b))) -> Nat {\n    match i {\n";
+    let text = "f = ghost function (a: Nat, b: Nat, i: Is(a + b)) -> Nat {\n    match i {\n";
     let out = typed(&format!(
         "{text}        .IsZero {{ .Zero }}\n        .IsSucc(k = j) {{ j }}\n    }}\n}};\n"
     ));
@@ -1341,7 +1341,7 @@ fn a_path_scrutinee_is_refined_in_the_expected_type() {
 fn a_name_bound_to_a_value_is_refined_in_the_expected_type() {
     let out = typed(
         "f = ghost function (a: Nat, b: Nat) -> Nat {\n\
-         \x20   x = add(a, b);\n\
+         \x20   x = a + b;\n\
          \x20   p: Is(x) = match x {\n\
          \x20       .Zero { .IsZero }\n\
          \x20       .Succ(k) { .IsSucc(k = k) }\n\
@@ -1353,7 +1353,7 @@ fn a_name_bound_to_a_value_is_refined_in_the_expected_type() {
     // Refined, the branch is checked against its constructor.
     let out = typed(
         "f = ghost function (a: Nat, b: Nat) -> Nat {\n\
-         \x20   x = add(a, b);\n\
+         \x20   x = a + b;\n\
          \x20   p: Is(x) = match x {\n\
          \x20       .Zero { .IsSucc(k = .Zero) }\n\
          \x20       .Succ(k) { .IsSucc(k = k) }\n\
@@ -1369,8 +1369,8 @@ fn the_scrutinee_is_abstracted_under_the_binders_of_the_expected_type() {
     // In a tuple type and in a function type the scrutinee stands under
     // binders of its own.
     let out = typed(
-        "f = ghost function (a: Nat, b: Nat) -> (k: Nat, p: Is(add(a, b))) {\n\
-         \x20   match add(a, b) {\n\
+        "f = ghost function (a: Nat, b: Nat) -> (k: Nat, p: Is(a + b)) {\n\
+         \x20   match a + b {\n\
          \x20       .Zero { (.Zero, .IsZero) }\n\
          \x20       .Succ(j) { (.Zero, .IsSucc(k = j)) }\n\
          \x20   }\n\
@@ -1379,7 +1379,7 @@ fn the_scrutinee_is_abstracted_under_the_binders_of_the_expected_type() {
     assert!(out.codes().is_empty(), "{:?}", out.errors);
     let out = typed(
         "f = ghost function (a: Nat, b: Nat) -> Nat {\n\
-         \x20   g: function (u: Nat) -> Is(add(a, b)) = match add(a, b) {\n\
+         \x20   g: function (u: Nat) -> Is(a + b) = match a + b {\n\
          \x20       .Zero { function (u) { .IsZero } }\n\
          \x20       .Succ(j) { function (u) { .IsSucc(k = j) } }\n\
          \x20   };\n\
@@ -1390,7 +1390,7 @@ fn the_scrutinee_is_abstracted_under_the_binders_of_the_expected_type() {
     // The branches are still checked against their own constructor.
     let out = typed(
         "f = ghost function (a: Nat, b: Nat) -> Nat {\n\
-         \x20   g: function (u: Nat) -> Is(add(a, b)) = match add(a, b) {\n\
+         \x20   g: function (u: Nat) -> Is(a + b) = match a + b {\n\
          \x20       .Zero { function (u) { .IsSucc(k = .Zero) } }\n\
          \x20       .Succ(j) { function (u) { .IsZero } }\n\
          \x20   };\n\
@@ -1400,7 +1400,7 @@ fn the_scrutinee_is_abstracted_under_the_binders_of_the_expected_type() {
     assert_eq!(out.codes(), vec!["LUS2001"]);
     let out = typed(
         "f = ghost function (a: Nat, b: Nat) -> Nat {\n\
-         \x20   g: (k: Nat, p: Is(add(a, b))) = match add(a, b) {\n\
+         \x20   g: (k: Nat, p: Is(a + b)) = match a + b {\n\
          \x20       .Zero { (.Zero, .IsSucc(k = .Zero)) }\n\
          \x20       .Succ(j) { (.Zero, .IsZero) }\n\
          \x20   };\n\
@@ -1413,8 +1413,8 @@ fn the_scrutinee_is_abstracted_under_the_binders_of_the_expected_type() {
 #[test]
 fn a_mismatch_in_a_branch_prints_the_scrutinee_it_refined() {
     let out = typed(
-        "f = ghost function (a: Nat, b: Nat) -> Is(add(a, b)) {\n\
-         \x20   match add(a, b) {\n\
+        "f = ghost function (a: Nat, b: Nat) -> Is(a + b) {\n\
+         \x20   match a + b {\n\
          \x20       .Zero { .IsSucc(k = .Zero) }\n\
          \x20       .Succ(k) { .IsSucc(k = k) }\n\
          \x20   }\n\
@@ -1422,7 +1422,7 @@ fn a_mismatch_in_a_branch_prints_the_scrutinee_it_refined() {
     );
     assert_eq!(out.codes(), vec!["LUS2001"]);
     assert!(
-        out.message().contains("expected `Is(add(a, b))`"),
+        out.message().contains("expected `Is(a + b)`"),
         "{}",
         out.message()
     );
@@ -1433,8 +1433,8 @@ fn a_mismatch_where_the_expected_type_keeps_the_scrutinee_says_so() {
     // `Eq(i, i)` with `i: Is(add(a, b))` does not check with `add(a, b)` read
     // as a constructor, so it keeps the scrutinee.
     let out = checked(
-        "f = ghost function (a: Nat, b: Nat, i: Is(add(a, b))) -> Eq(i, i) {\n\
-         \x20   match add(a, b) {\n\
+        "f = ghost function (a: Nat, b: Nat, i: Is(a + b)) -> i == i {\n\
+         \x20   match a + b {\n\
          \x20       .Zero { a }\n\
          \x20       .Succ(k) { .Refl }\n\
          \x20   }\n\

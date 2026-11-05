@@ -20,12 +20,12 @@ use machine_lib::{MACHINE, PRELUDE};
 /// argument the operator leaves as a hole, which is what the bindings are
 /// read for.
 fn machine() -> String {
-    let real = "_ { nat_op(op, nat(a), nat(b)) < pow2(bits(width)) }";
+    let real = "_ { nat_op(op, a, b) < pow2(bits(width)) }";
     assert!(
         MACHINE.contains(real),
         "the machine module of `machine_lib` changed"
     );
-    MACHINE.replace(real, "_ { a <= nat_op(op, nat(a), nat(b)) }")
+    MACHINE.replace(real, "_ { a <= nat_op(op, a, b) }")
 }
 
 /// The module a string literal takes its type from.
@@ -614,7 +614,7 @@ pub use_it = function (a: u64, b: u64) -> u64 {
         out.goals(),
         vec![
             "Fits(Add, a, b)".to_string(),
-            "Le(nat(a), nat(sum))".to_string(),
+            "nat(a) <= nat(sum)".to_string(),
         ]
     );
     let later = out.open_holes.last().map(|hole| hole.hypotheses.clone());

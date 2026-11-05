@@ -10,8 +10,8 @@ use std_lib::run;
 /// Two equal lists stay equal under the same head, by `with`.
 fn lemma(with: &str) -> String {
     format!(
-        "again = function (T: Type, head: T, a: List(T), b: List(T), same: Eq(a, b))\n\
-         \x20   -> Eq(List.Cons(head, a), List.Cons(head, b)) {{\n\
+        "again = function (T: Type, head: T, a: List(T), b: List(T), same: a == b)\n\
+         \x20   -> List.Cons(head, a) == List.Cons(head, b) {{\n\
          \x20   {with}\n\
          }};\n"
     )

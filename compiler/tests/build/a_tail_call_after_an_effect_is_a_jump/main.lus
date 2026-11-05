@@ -8,10 +8,10 @@
 
 extern tick: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) = "getpid";
 
-count: function (done: List(Event), host: Host(done), values: Array(u64, 5000), n: u64, fuel: Acc(Lt, nat(n)))
+count: function (done: List(Event), host: Host(done), values: Array(u64, 5000), n: u64, fuel: Acc(Lt, n))
     -> (host: Host(append(_, done)));
 
-count = function (done: List(Event), host: Host(done), values: Array(u64, 5000), n: u64, fuel: Acc(Lt, nat(n)))
+count = function (done: List(Event), host: Host(done), values: Array(u64, 5000), n: u64, fuel: Acc(Lt, n))
     -> (host: Host(append(_, done))) {
     match n == 0 {
         .Yes { puts(text = "done"); }

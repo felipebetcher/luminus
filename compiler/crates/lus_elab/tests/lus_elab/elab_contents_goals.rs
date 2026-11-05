@@ -26,10 +26,10 @@ pub Stack = type (T: linear Type, items: List(T)) {
     Stack(
         len: u64,
         cap: u64,
-        buf: Ref(Array(T, nat(cap))),
-        len_ok: Eq(nat(len), length(items)),
-        cap_ok: Le(nat(len), nat(cap)),
-        buf_access: Access(buf, append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
+        buf: Ref(Array(T, cap)),
+        len_ok: len == length(items),
+        cap_ok: nat(len) <= nat(cap),
+        buf_access: Access(buf, append(contents(items), [.Uninit; sub(cap, len)])),
         alloc: Alloc(buf),
     ),
 };
@@ -45,11 +45,10 @@ fn a_goal_of_arithmetic_reads_the_length_of_a_content_by_the_steps() {
     let out = passes(
         "a_goal_of_arithmetic_reads_the_length_of_a_content_by_the_steps",
         "pub fits = function (T: Type, items: List(T), len: u64, cap: u64, bigger: u64,\n\
-         \x20                    len_ok: Eq(nat(len), length(items)), cap_ok: Le(nat(len), nat(cap)),\n\
-         \x20                    more: Lt(nat(cap), nat(bigger)))\n\
-         \x20   -> (kept: Eq(take(nat(bigger), append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),\n\
-         \x20                append(contents(items), [.Uninit; sub(nat(cap), nat(len))]))) {\n\
-         \x20   (kept = take_past(_, list = append(contents(items), [.Uninit; sub(nat(cap), nat(len))]), n = nat(bigger)))\n\
+         \x20                    len_ok: len == length(items), cap_ok: nat(len) <= nat(cap),\n\
+         \x20                    more: nat(cap) < nat(bigger))\n\
+         \x20   -> (kept: take(bigger, append(contents(items), [.Uninit; sub(cap, len)])) == append(contents(items), [.Uninit; sub(cap, len)])) {\n\
+         \x20   (kept = take_past(_, list = append(contents(items), [.Uninit; sub(cap, len)]), n = bigger))\n\
          };\n",
         &[],
     );
@@ -64,11 +63,10 @@ fn a_length_of_a_content_that_the_facts_do_not_bound_is_refused() {
         "a_length_of_a_content_that_the_facts_do_not_bound_is_refused",
         "LUS3001",
         "pub fits = function (T: Type, items: List(T), len: u64, cap: u64, bigger: u64,\n\
-         \x20                    len_ok: Eq(nat(len), length(items)), cap_ok: Le(nat(len), nat(cap)),\n\
-         \x20                    more: Lt(nat(len), nat(bigger)))\n\
-         \x20   -> (kept: Eq(take(nat(bigger), append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),\n\
-         \x20                append(contents(items), [.Uninit; sub(nat(cap), nat(len))]))) {\n\
-         \x20   (kept = take_past(_, list = append(contents(items), [.Uninit; sub(nat(cap), nat(len))]), n = nat(bigger)))\n\
+         \x20                    len_ok: len == length(items), cap_ok: nat(len) <= nat(cap),\n\
+         \x20                    more: nat(len) < nat(bigger))\n\
+         \x20   -> (kept: take(bigger, append(contents(items), [.Uninit; sub(cap, len)])) == append(contents(items), [.Uninit; sub(cap, len)])) {\n\
+         \x20   (kept = take_past(_, list = append(contents(items), [.Uninit; sub(cap, len)]), n = bigger))\n\
          };\n",
     );
     assert!(out.text.contains("counterexample"), "{}", out.text);
@@ -83,10 +81,10 @@ fn a_length_of_a_content_that_the_facts_do_not_bound_is_refused() {
 fn a_store_past_the_items_finds_the_cell_empty_by_the_steps() {
     let out = passes(
         "a_store_past_the_items_finds_the_cell_empty_by_the_steps",
-        "pub put = function (T: linear Type, items: List(T), spare: Nat, buf: Ref(Array(T, add(length(items), spare))),\n\
+        "pub put = function (T: linear Type, items: List(T), spare: Nat, buf: Ref(Array(T, length(items) + spare)),\n\
          \x20                   access: Access(buf, append(contents(items), [.Uninit; spare])),\n\
-         \x20                   i: u64, at_end: Eq(nat(i), length(items)), room: Lt(0, spare), item: T)\n\
-         \x20   -> (access: Access(buf, update(append(contents(items), [.Uninit; spare]), nat(i), .Init(item)))) {\n\
+         \x20                   i: u64, at_end: i == length(items), room: 0 < spare, item: T)\n\
+         \x20   -> (access: Access(buf, update(append(contents(items), [.Uninit; spare]), i, .Init(item)))) {\n\
          \x20   mut buf[i] = item;\n\
          };\n",
         &[],
@@ -107,10 +105,10 @@ fn a_store_at_an_index_not_known_past_the_items_is_refused() {
     let out = fails(
         "a_store_at_an_index_not_known_past_the_items_is_refused",
         "LUS3002",
-        "pub put = function (T: linear Type, items: List(T), spare: Nat, buf: Ref(Array(T, add(length(items), spare))),\n\
+        "pub put = function (T: linear Type, items: List(T), spare: Nat, buf: Ref(Array(T, length(items) + spare)),\n\
          \x20                   access: Access(buf, append(contents(items), [.Uninit; spare])),\n\
-         \x20                   i: u64, inside: Lt(nat(i), add(length(items), spare)), item: T)\n\
-         \x20   -> (access: Access(buf, update(append(contents(items), [.Uninit; spare]), nat(i), .Init(item)))) {\n\
+         \x20                   i: u64, inside: i < length(items) + spare, item: T)\n\
+         \x20   -> (access: Access(buf, update(append(contents(items), [.Uninit; spare]), i, .Init(item)))) {\n\
          \x20   mut buf[i] = item;\n\
          };\n",
     );
@@ -150,9 +148,9 @@ fn the_block_of_an_empty_record_is_as_many_empty_cells_as_it_has() {
 fn an_access_written_as_an_argument_is_cast_over_the_array() {
     let out = passes(
         "an_access_written_as_an_argument_is_cast_over_the_array",
-        "pub end = function (T: linear Type, state: Heap, cap: u64, len: u64, none: Eq(nat(len), 0),\n\
-         \x20                   buf: Ref(Array(T, nat(cap))),\n\
-         \x20                   access: Access(buf, [.Uninit; sub(nat(cap), nat(len))]), alloc: Alloc(buf))\n\
+        "pub end = function (T: linear Type, state: Heap, cap: u64, len: u64, none: nat(len) == 0,\n\
+         \x20                   buf: Ref(Array(T, cap)),\n\
+         \x20                   access: Access(buf, [.Uninit; sub(cap, len)]), alloc: Alloc(buf))\n\
          \x20   -> (state) {\n\
          \x20   memory.deallocate_array(at = buf, access = access);\n\
          };\n",
@@ -195,7 +193,7 @@ fn the_block_of_a_record_with_items_is_not_empty_cells() {
 fn two_contents_of_an_array_equal_cell_by_cell_are_equal_at_the_array() {
     let out = passes(
         "two_contents_of_an_array_equal_cell_by_cell_are_equal_at_the_array",
-        "same = function (a: u64, b: u64, c: u64, h: Eq(b, c))\n\
+        "same = function (a: u64, b: u64, c: u64, h: b == c)\n\
          \x20   -> Eq([a, b], [a, c], T = Content(Array(u64, 2))) {\n\
          \x20   _\n\
          };\n",

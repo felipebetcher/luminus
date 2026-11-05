@@ -374,10 +374,10 @@ pub Row = type (T: linear Type, items: List(T)) {
     Row(
         len: u64,
         cap: u64,
-        buf: Ref(Array(T, nat(cap))),
-        len_ok: Eq(nat(len), length(items)),
-        cap_ok: Le(nat(len), nat(cap)),
-        buf_access: Access(buf, append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
+        buf: Ref(Array(T, cap)),
+        len_ok: len == length(items),
+        cap_ok: nat(len) <= nat(cap),
+        buf_access: Access(buf, append(contents(items), [.Uninit; sub(cap, len)])),
     ),
 };
 ";
@@ -396,9 +396,9 @@ fn a_read_through_a_field_of_a_record_held_at_any_part_goes_through_the_token_in
             "{READERS}{BLOCK}pub get = function (\n\
              \x20   T: free Type, solid: Solid(T), row: Ref(Row(T = T)), held: ghost Row(T = T),\n\
              \x20   read: Access(row, held, part = _),\n\
-             \x20   index: u64, in_bounds: Lt(nat(index), length(held.items)),\n\
-             ) -> (got: T, same: Eq(got, nth(held.items, nat(index), in_bounds)), read) {{\n\
-             \x20   any_bound = nth_same(held.items, nat(index), in_bounds, _);\n\
+             \x20   index: u64, in_bounds: index < length(held.items),\n\
+             ) -> (got: T, same: got == nth(held.items, index, in_bounds), read) {{\n\
+             \x20   any_bound = nth_same(held.items, index, in_bounds, _);\n\
              \x20   (got = row.buf[index])\n\
              }};\n"
         ),
@@ -419,7 +419,7 @@ fn a_read_through_the_token_inside_of_a_cell_not_known_full_is_refused() {
             "{BLOCK}pub get = function (\n\
              \x20   T: free Type, solid: Solid(T), row: Ref(Row(T = T)), held: ghost Row(T = T),\n\
              \x20   read: Access(row, held, part = _),\n\
-             \x20   index: u64, in_block: Lt(nat(index), nat(held.cap)),\n\
+             \x20   index: u64, in_block: nat(index) < nat(held.cap),\n\
              ) -> (got: T, read) {{\n\
              \x20   (got = row.buf[index])\n\
              }};\n"

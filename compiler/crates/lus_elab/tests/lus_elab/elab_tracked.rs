@@ -402,7 +402,7 @@ fn a_pattern_of_one_bare_entry_binds_the_field_of_that_name() {
     accepted(
         "a_pattern_of_one_bare_entry_binds_the_field_of_that_name",
         "Is = type (x: u64) { Is };\n\
-         pair = function (x: u64) -> (got: u64, same: Eq(got, x)) { (got = x, same = .Refl) };\n\
+         pair = function (x: u64) -> (got: u64, same: got == x) { (got = x, same = .Refl) };\n\
          first = function (x: u64) -> u64 { (got) = pair(x); got };\n\
          facts = function (x: u64) -> ghost (a: Is(x), b: Is(x)) { (.Is, .Is) };\n\
          second = function (x: u64) -> Is(x) { (b) = facts(x = x); b };\n\
@@ -418,7 +418,7 @@ fn a_pattern_of_one_bare_entry_that_names_no_field_is_refused() {
     refused(
         "a_pattern_of_one_bare_entry_that_names_no_field_is_refused",
         "LUS2011",
-        "pair = function (x: u64) -> (got: u64, same: Eq(got, x)) { (got = x, same = .Refl) };\n\
+        "pair = function (x: u64) -> (got: u64, same: got == x) { (got = x, same = .Refl) };\n\
          first = function (x: u64) -> u64 { (gto) = pair(x); x };\n",
     );
 }
@@ -559,7 +559,7 @@ fn a_type_former_with_a_parameter_used_once_is_an_erased_callee() {
     let out = accepted(
         "a_type_former_with_a_parameter_used_once_is_an_erased_callee",
         "extern Handle: linear Type;\n\
-         Kept = ghost type (h: Handle, n: u64) { Kept(same: Eq(n, n)) };\n\
+         Kept = ghost type (h: Handle, n: u64) { Kept(same: n == n) };\n\
          keep = function (h: ghost Handle, n: u64, kept: Kept(h, n)) -> Kept(h, n) { kept };\n",
     );
     assert!(
@@ -866,7 +866,7 @@ fn a_former_of_a_declared_sort_is_checked_branch_by_branch() {
     );
     passes(
         "Is = function (x: u64) -> ghost Type {\n\
-         \x20   match side(x) { .Left { Fact } .Right { Eq(x, x) } }\n\
+         \x20   match side(x) { .Left { Fact } .Right { x == x } }\n\
          };\n\
          extern shown: function (x: u64) -> Proof(Is(x));\n",
     );
@@ -899,7 +899,7 @@ fn a_branch_that_the_declared_sort_does_not_hold_is_refused() {
 fn a_match_given_for_a_binder_of_a_marked_sort_is_checked_branch_by_branch() {
     passes(
         "extern shown: function (x: u64) \
-         -> Proof(match side(x) { .Left { Fact } .Right { Eq(x, x) } });\n",
+         -> Proof(match side(x) { .Left { Fact } .Right { x == x } });\n",
     );
     let text = fails(
         "LUS2019",
@@ -931,7 +931,7 @@ fn a_call_of_a_former_declared_of_bare_type_counts_as_one() {
 fn a_binder_whose_type_is_a_match_is_held_at_the_class_the_branches_share() {
     passes(
         "quiet = tracked function (x: u64, \
-         seen: match side(x) { .Left { Fact } .Right { Eq(x, x) } }) {\n\
+         seen: match side(x) { .Left { Fact } .Right { x == x } }) {\n\
          };\n",
     );
     let text = fails(
@@ -1395,7 +1395,7 @@ fn a_field_left_out_under_as_leaves_the_branch_in_the_value_of_the_name() {
         "extern Counted: function (n: Nat) -> tracked Type;\n\
          Guard = tracked type (state: Nat) {\n\
          \x20   Live(out: Nat, count: Counted(out)),\n\
-         \x20   Over(zero: Eq(state, .Zero)),\n\
+         \x20   Over(zero: state == .Zero),\n\
          };\n\
          keep = tracked function (state: Nat, guard: Guard(state)) -> (got: Guard(state)) {\n\
          \x20   match guard {\n\

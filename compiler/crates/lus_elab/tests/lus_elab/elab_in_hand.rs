@@ -160,7 +160,7 @@ fn the_bytes_of_an_erased_array_are_not_an_integer() {
 #[test]
 fn a_local_literal_is_read_at_an_index_not_known() {
     accepted(
-        "pub pick = function (i: u64, inside: Lt(nat(i), 3)) -> u64 {\n\
+        "pub pick = function (i: u64, inside: nat(i) < 3) -> u64 {\n\
          \x20   cells: Array(u64, 3) = [2, 3, 4];\n\
          \x20   cells[i]\n\
          };\n",
@@ -185,7 +185,7 @@ fn a_copy_of_a_local_literal_is_read() {
 fn a_constant_copied_into_a_local_is_read_at_an_index_not_known() {
     accepted(
         "table: Array(u64, 3) = [1, 2, 3];\n\
-         pub pick = function (i: u64, inside: Lt(nat(i), 3)) -> u64 {\n\
+         pub pick = function (i: u64, inside: nat(i) < 3) -> u64 {\n\
          \x20   copy: Array(u64, 3) = table;\n\
          \x20   copy[i]\n\
          };\n",
@@ -203,7 +203,7 @@ fn an_array_in_a_record_written_out_is_read_by_index() {
          \x20   copy: Pair = .Pair(first = 1, rest = [2, 3, 4]);\n\
          \x20   copy.rest[1]\n\
          };\n\
-         pub copied = function (i: u64, inside: Lt(nat(i), 3)) -> u64 {\n\
+         pub copied = function (i: u64, inside: nat(i) < 3) -> u64 {\n\
          \x20   copy = pair;\n\
          \x20   copy.rest[i]\n\
          };\n",
@@ -218,7 +218,7 @@ fn an_array_in_a_tuple_or_in_a_literal_is_read_by_index() {
          \x20   both: (first: u64, rest: Array(u64, 2)) = (first = 1, rest = [5, 6]);\n\
          \x20   both.rest[1]\n\
          };\n\
-         pub nested = function (i: u64, inside: Lt(nat(i), 2)) -> u64 {\n\
+         pub nested = function (i: u64, inside: nat(i) < 2) -> u64 {\n\
          \x20   rows: Array(Array(u64, 2), 2) = [[1, 2], [3, 4]];\n\
          \x20   row = rows[1];\n\
          \x20   row[i]\n\
@@ -232,9 +232,9 @@ fn an_array_in_a_tuple_or_in_a_literal_is_read_by_index() {
 #[test]
 fn a_repeat_of_a_count_not_known_is_spelled_one_way() {
     accepted(
-        "pub zero = function (n: u64, at: Ref(Array(u64, nat(n))), old: ghost Array(u64, nat(n)), access: Access(at, old))\n\
-         \x20   -> (access: Access(at, [0; nat(n)])) {\n\
-         \x20   mut at.deref = [0; nat(n)];\n\
+        "pub zero = function (n: u64, at: Ref(Array(u64, n)), old: ghost Array(u64, n), access: Access(at, old))\n\
+         \x20   -> (access: Access(at, [0; n])) {\n\
+         \x20   mut at.deref = [0; n];\n\
          };\n",
     );
 }
@@ -309,7 +309,7 @@ fn a_parameter_of_an_erased_function_is_not_in_hand() {
 #[test]
 fn a_parameter_is_read_at_an_index_not_known() {
     accepted(
-        "pub pick = function (cells: Array(u64, 3), i: u64, inside: Lt(nat(i), 3)) -> u64 {\n\
+        "pub pick = function (cells: Array(u64, 3), i: u64, inside: nat(i) < 3) -> u64 {\n\
          \x20   cells[i]\n\
          };\n",
     );
@@ -325,7 +325,7 @@ fn an_array_a_call_gave_is_read_by_index() {
          \x20   xs = give().x;\n\
          \x20   (got = xs[1])\n\
          };\n\
-         pub pick = function (done: List(Event), host: Host(done), i: u64, inside: Lt(nat(i), 3)) -> (got: u64, host: Host(append(_, done))) {\n\
+         pub pick = function (done: List(Event), host: Host(done), i: u64, inside: nat(i) < 3) -> (got: u64, host: Host(append(_, done))) {\n\
          \x20   xs = give().x;\n\
          \x20   (got = xs[i])\n\
          };\n",
@@ -346,7 +346,7 @@ fn a_field_of_a_call_given_values_is_read_by_index() {
          \x20   counted = counted_of(count = n);\n\
          \x20   xor(a = counted.count, b = counted.items[4999]).result\n\
          };\n\
-         pub any = function (n: u64, i: u64, inside: Lt(nat(i), 5000)) -> u64 {\n\
+         pub any = function (n: u64, i: u64, inside: nat(i) < 5000) -> u64 {\n\
          \x20   counted = counted_of(count = n);\n\
          \x20   counted.items[i]\n\
          };\n",
@@ -396,7 +396,7 @@ fn absurd_at_an_array_type_is_not_in_hand() {
 #[test]
 fn the_address_of_a_key_is_read_at_an_index_not_known() {
     accepted(
-        "pub pick = function (i: u64, inside: Lt(nat(i), 3), table: const Array(u64, 3)) -> u64 {\n\
+        "pub pick = function (i: u64, inside: nat(i) < 3, table: const Array(u64, 3)) -> u64 {\n\
          \x20   p = table.ref;\n\
          \x20   p[i]\n\
          };\n",
@@ -408,14 +408,14 @@ fn the_address_of_a_key_is_read_at_an_index_not_known() {
 #[test]
 fn a_constant_is_read_by_index_in_place() {
     accepted(
-        "pub pick = function (i: u64, inside: Lt(nat(i), 3), table: const Array(u64, 3)) -> u64 {\n\
+        "pub pick = function (i: u64, inside: nat(i) < 3, table: const Array(u64, 3)) -> u64 {\n\
          \x20   table[i]\n\
          };\n\
          pub second = function (table: const Array(u64, 3)) -> u64 {\n\
          \x20   table[1]\n\
          };\n\
          table: Array(u64, 3) = [1, 2, 3];\n\
-         pub top = function (i: u64, inside: Lt(nat(i), 3)) -> u64 {\n\
+         pub top = function (i: u64, inside: nat(i) < 3) -> u64 {\n\
          \x20   table[i]\n\
          };\n\
          pub last = function () -> u64 {\n\
@@ -429,7 +429,7 @@ fn a_constant_is_read_by_index_in_place() {
 #[test]
 fn an_element_of_an_element_is_read_by_two_index_steps() {
     accepted(
-        "pub direct = function (i: u64, inside: Lt(nat(i), 2)) -> u64 {\n\
+        "pub direct = function (i: u64, inside: nat(i) < 2) -> u64 {\n\
          \x20   rows: Array(Array(u64, 2), 2) = [[1, 2], [3, 4]];\n\
          \x20   rows[1][i]\n\
          };\n",
@@ -444,7 +444,7 @@ fn an_element_of_an_element_is_read_by_two_index_steps() {
 fn an_index_of_a_call_is_refused() {
     refused(
         "pub give = function (n: u64) -> Array(u64, 3) { [n; 3] };\n\
-         pub any = function (n: u64, i: u64, inside: Lt(nat(i), 3)) -> u64 {\n\
+         pub any = function (n: u64, i: u64, inside: nat(i) < 3) -> u64 {\n\
          \x20   give(n)[i]\n\
          };\n",
         "LUS2038",
@@ -457,7 +457,7 @@ fn an_index_of_a_call_is_refused() {
 fn an_index_of_a_call_bound_first_is_read() {
     accepted(
         "pub give = function (n: u64) -> Array(u64, 3) { [n; 3] };\n\
-         pub any = function (n: u64, i: u64, inside: Lt(nat(i), 3)) -> u64 {\n\
+         pub any = function (n: u64, i: u64, inside: nat(i) < 3) -> u64 {\n\
          \x20   cells = give(n);\n\
          \x20   cells[i]\n\
          };\n",
@@ -469,7 +469,7 @@ fn an_index_of_a_call_bound_first_is_read() {
 #[test]
 fn an_index_in_a_type_is_refused() {
     refused(
-        "pub any = function (a: Array(u64, 3), i: u64, inside: Lt(nat(i), 3), zero: Eq(a[i], 0)) -> u64 {\n\
+        "pub any = function (a: Array(u64, 3), i: u64, inside: nat(i) < 3, zero: Eq(a[i], 0)) -> u64 {\n\
          \x20   a[i]\n\
          };\n",
         "LUS2011",

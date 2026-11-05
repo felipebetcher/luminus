@@ -1,6 +1,6 @@
 hole compiler/tests/holes/ok/const_scan/main.lus:13:47
   goal NotZero(2)
-  hypothesis proof: Eq(2, 0)
+  hypothesis proof: 2 == 0
   decided
 hole compiler/tests/holes/ok/const_scan/main.lus:27:22
   goal Fits(Add, 4000, 96)

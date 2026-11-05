@@ -410,7 +410,7 @@ pieces_unit = function (a: Pieces) -> pieces_join(.Pieces(.Free, .Nothing, .Noth
 Out = ghost type (chunks: List(Chunk), infos: Map(Nat, Agreed(Info)), i: Nat, q: Part) {
     Out(
         info: Info,
-        le: PartLe(q, 1),
+        le: q <= 1,
         known: map_lookup(nat_key, infos, i) == .Some(value = .Known(info)),
         away: chunk_at(chunks, i) == .Some(value = .Away(info)),
     ),
@@ -1493,8 +1493,8 @@ State = type (inst: Id) {
         below: top <= inst.words,
         holds: Holds(inst.block, chunks, 0),
         tail: Access(
-            at_offset(inst.block, nat(top), count = sub(inst.words, nat(top))),
-            [.Uninit; sub(inst.words, nat(top))],
+            at_offset(inst.block, top, count = sub(inst.words, top)),
+            [.Uninit; sub(inst.words, top)],
         ),
         alloc: Alloc(inst.block),
         token: Token(book, inst.name, .Pieces(.Held(chunks), .Nothing, .Nothing)),
@@ -1564,7 +1564,7 @@ open = function (count: usize, heap: Heap) -> (heap, made: Option((inst: Id, are
     (name = name, token = token) = logical.start(law = book, state = .Pieces(.Held(.Nil), .Nothing, .Nothing), holds = nothing_out);
     tail = cast(
         value = cells,
-        Family = function (a: Ref(Array(u64, nat(count)))) -> tracked Type { Access(a, [.Uninit; nat(count)]) },
+        Family = function (a: Ref(Array(u64, count))) -> tracked Type { Access(a, [.Uninit; count]) },
         eq = sym(memory.offset_whole(at = block)),
     );
     inst: Id = .Id(name, block);
@@ -1611,8 +1611,8 @@ close = function (inst: Id, arena: State(inst), heap: Heap) -> (heap, left: Resu
             (all = mended) = mend_all(
                 lo = 0,
                 chunks = chunks,
-                at = nat(top),
-                m = sub(inst.words, nat(top)),
+                at = top,
+                m = sub(inst.words, top),
                 n = inst.words,
                 ends = sym(spans),
                 none = none,
@@ -1659,7 +1659,7 @@ close = function (inst: Id, arena: State(inst), heap: Heap) -> (heap, left: Resu
 };
 
 // The words of a cell of `n` bytes: `n` rounded up to words, and one at least.
-words_for = function (n: u64) -> (k: u64, wide: 0 < nat(k), fits: n <= size(Array(u64, nat(k)))) {
+words_for = function (n: u64) -> (k: u64, wide: 0 < nat(k), fits: n <= size(Array(u64, k))) {
     q = n / 8;
     match n % 8 == 0 {
         .Yes(proof = even) {
@@ -1750,43 +1750,43 @@ carve_top = function (
                 raw = cast(value = front_bytes, Family = function (c: Nat) -> Type { Ref(Array(Byte, c)) }, eq = bytes_n),
                 T = U,
             );
-            info: Info = .Info(nat(top), nat(k), size(U));
-            on_block: Eq(range, at_offset(inst.block, nat(top), count = nat(k))) = trans(
+            info: Info = .Info(top, k, size(U));
+            on_block: Eq(range, at_offset(inst.block, top, count = k)) = trans(
                 sliced,
-                cong(function (b) { at_offset(b, nat(top), count = nat(k)) }, at_block),
+                cong(function (b) { at_offset(b, top, count = k) }, at_block),
             );
             here: Eq(at, cell_of(inst.block, info, T = U)) = cong(
                 function (r) { bytes.value_at(raw = r, T = U) },
                 recount(
-                    bytes.bytes_of(at = at_offset(inst.block, nat(top), count = nat(k))),
+                    bytes.bytes_of(at = at_offset(inst.block, top, count = k)),
                     bytes_n,
-                    trans(cut_at, cong(function (x) { at_offset(bytes.bytes_of(at = x), 0, count = nat(n)) }, on_block)),
+                    trans(cut_at, cong(function (x) { at_offset(bytes.bytes_of(at = x), 0, count = n) }, on_block)),
                 ),
             );
-            within: k <= sub(inst.words, nat(top)) = _;
+            within: k <= sub(inst.words, top) = _;
             (left = front, right = back) = memory.cut(
-                at = at_offset(inst.block, nat(top), count = sub(inst.words, nat(top))),
-                k = nat(k),
+                at = at_offset(inst.block, top, count = sub(inst.words, top)),
+                k = k,
                 within = within,
                 access = tail,
             );
             start: top + 0 == top = _;
             front_at = trans(
-                memory.offset_of_offset(inst.block, nat(top), sub(inst.words, nat(top)), 0, nat(k)),
-                cong(function (x) { at_offset(inst.block, x, count = nat(k)) }, start),
+                memory.offset_of_offset(inst.block, top, sub(inst.words, top), 0, k),
+                cong(function (x) { at_offset(inst.block, x, count = k) }, start),
             );
             words = cast(
                 value = front,
-                Family = function (a: Ref(Array(u64, nat(k)))) -> tracked Type {
-                    Access(a, take(nat(k), [.Uninit; sub(inst.words, nat(top))], T = Content(u64)))
+                Family = function (a: Ref(Array(u64, k))) -> tracked Type {
+                    Access(a, take(k, [.Uninit; sub(inst.words, top)], T = Content(u64)))
                 },
                 eq = front_at,
             );
             some = take_replicate(.Uninit, within, T = Content(u64));
-            (aligned = at_words) = memory.placed(at = at_offset(inst.block, nat(top), count = nat(k)));
-            sized_cell: size(U) <= size(Array(u64, nat(k))) = _;
+            (aligned = at_words) = memory.placed(at = at_offset(inst.block, top, count = k));
+            sized_cell: size(U) <= size(Array(u64, k)) = _;
             (cell = made, slack = slack) = carve(
-                range = at_offset(inst.block, nat(top), count = nat(k)),
+                range = at_offset(inst.block, top, count = k),
                 T = U,
                 fits = sized_cell,
                 whole = whole,
@@ -1795,8 +1795,8 @@ carve_top = function (
             (holds = grown) = extend(
                 lo = 0,
                 chunks = chunks,
-                at = nat(top),
-                k = nat(k),
+                at = top,
+                k = k,
                 cell = size(U),
                 ends = sym(spans),
                 wide = wide,
@@ -1818,37 +1818,37 @@ carve_top = function (
             );
             next = top + k;
             more = out + 1;
-            past: sub(sub(inst.words, nat(top)), nat(k)) + 0 == sub(inst.words, nat(next)) = _;
+            past: sub(sub(inst.words, top), k) + 0 == sub(inst.words, next) = _;
             rest_at = memory.offset_of_offset(
                 inst.block,
-                nat(top),
-                sub(inst.words, nat(top)),
-                nat(k),
-                sub(sub(inst.words, nat(top)), nat(k)),
+                top,
+                sub(inst.words, top),
+                k,
+                sub(sub(inst.words, top), k),
             );
             moved: top + k == next = _;
-            left_words: sub(sub(inst.words, nat(top)), nat(k)) == sub(inst.words, nat(next)) = _;
+            left_words: sub(sub(inst.words, top), k) == sub(inst.words, next) = _;
             rest = cast(
                 value = back,
-                Family = function (a: Ref(Array(u64, sub(sub(inst.words, nat(top)), nat(k))))) -> tracked Type {
-                    Access(a, drop(nat(k), [.Uninit; sub(inst.words, nat(top))], T = Content(u64)))
+                Family = function (a: Ref(Array(u64, sub(sub(inst.words, top), k)))) -> tracked Type {
+                    Access(a, drop(k, [.Uninit; sub(inst.words, top)], T = Content(u64)))
                 },
                 eq = rest_at,
             );
-            gone = drop_replicate(nat(k), sub(inst.words, nat(top)), .Uninit, T = Content(u64));
+            gone = drop_replicate(k, sub(inst.words, top), .Uninit, T = Content(u64));
             rest_at_next = cast(
                 value = rest,
                 Family = function (x: Nat) -> tracked Type {
                     Access(
-                        at_offset(inst.block, x, count = sub(sub(inst.words, nat(top)), nat(k))),
-                        [.Uninit; sub(sub(inst.words, nat(top)), nat(k))],
+                        at_offset(inst.block, x, count = sub(sub(inst.words, top), k)),
+                        [.Uninit; sub(sub(inst.words, top), k)],
                     )
                 },
                 eq = moved,
             );
             new_tail = cast(
                 value = rest_at_next,
-                Family = function (c: Nat) -> tracked Type { Access(at_offset(inst.block, nat(next), count = c), [.Uninit; c]) },
+                Family = function (c: Nat) -> tracked Type { Access(at_offset(inst.block, next, count = c), [.Uninit; c]) },
                 eq = left_words,
             );
             grew = span_snoc(chunks, info);
@@ -1897,8 +1897,8 @@ arena_alloc_array = function (T: linear Type, inst: Id, state: State(inst), coun
     -> (
         state,
         made: Option((
-            at: Ref(Array(T, nat(count))),
-            access: Access(at, [.Uninit; nat(count)]),
+            at: Ref(Array(T, count)),
+            access: Access(at, [.Uninit; count]),
             alloc: Owned(inst, at, 1),
         )),
     ) {
@@ -1910,9 +1910,9 @@ arena_alloc_array = function (T: linear Type, inst: Id, state: State(inst), coun
     (state = after, made = got) = carve_top(
         state,
         n,
-        U = Array(T, nat(count)),
+        U = Array(T, count),
         bytes_n = trans(times, cong(function (x) { count * x }, each_bytes)),
-        whole = bytes.whole_array(layout(T), nat(count), whole, sized),
+        whole = bytes.whole_array(layout(T), count, whole, sized),
         divides = divides,
     );
     .Some(value = (at = cells, access = empty, alloc = owned)) = got else {
@@ -1931,7 +1931,7 @@ arena_resize = function (
     at: Ref(Array(T, n)),
     cells: ghost Array(T, n),
     count: usize,
-    spare: drop(nat(count), cells) == [.Uninit; sub(n, nat(count))],
+    spare: drop(count, cells) == [.Uninit; sub(n, count)],
     access: Access(at, cells),
     alloc: Owned(inst, at, 1),
     fits: Fits(T),
@@ -1939,8 +1939,8 @@ arena_resize = function (
     state,
     made: Result(
         (
-            to: Ref(Array(T, nat(count))),
-            access: Access(to, append(take(nat(count), cells), [.Uninit; sub(nat(count), n)])),
+            to: Ref(Array(T, count)),
+            access: Access(to, append(take(count, cells), [.Uninit; sub(count, n)])),
             alloc: Owned(inst, to, 1),
         ),
         (access: Access(at, cells), alloc: Owned(inst, at, 1)),

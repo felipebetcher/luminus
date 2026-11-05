@@ -1,8 +1,8 @@
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `Eq(nat(device.read(at = UART0).got), 0)`, and these numbers break it
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `nat(device.read(at = UART0).got) == 0`, and these numbers break it
  --> main.lus:9:5
   |
 9 |     (x = got)
   |     ^^^^^^^^^
-  = goal: Eq(nat(device.read(at = UART0).got), 0)
+  = goal: nat(device.read(at = UART0).got) == 0
   = hypotheses: 
   = counterexample: nat(device.read(at = UART0).got) = 1

@@ -29,12 +29,12 @@ pub Not = function (P: Type) -> Type {
 pub Eq = type (T: Type, left: T, right: T) {
     pub Refl: Self(left, left),
 };
-pub sym = function (T: Type, a: T, b: T, eq: Eq(a, b)) -> Eq(b, a) {
+pub sym = function (T: Type, a: T, b: T, eq: a == b) -> b == a {
     match eq {
         .Refl { .Refl }
     }
 };
-pub trans = function (T: Type, a: T, b: T, c: T, ab: Eq(a, b), bc: Eq(b, c)) -> Eq(a, c) {
+pub trans = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {
     match bc {
         .Refl { ab }
     }
@@ -45,8 +45,8 @@ pub cong = function (
     f: ghost function (x: A) -> B,
     a: A,
     b: A,
-    eq: Eq(a, b),
-) -> Eq(f(a), f(b)) {
+    eq: a == b,
+) -> f(a) == f(b) {
     match eq {
         .Refl { .Refl }
     }
@@ -57,7 +57,7 @@ pub cast = function (
     to: ghost T,
     Family: function (x: T) -> Type,
     value: Family(from),
-    eq: Eq(from, to),
+    eq: from == to,
 ) -> Family(to) {
     match eq {
         .Refl { value }
@@ -107,14 +107,14 @@ pub extern read: function (
     part: Part,
     full: Full(content),
     access: Access(at, content, part),
-) -> (got: T, same: Eq(.Init(got), content), access);
+) -> (got: T, same: .Init(got) == content, access);
 pub extern move_out: function (
     T: linear Type,
     at: Ref(T),
     content: Content(T),
     full: Full(content),
     access: Access(at, content),
-) -> (got: T, same: Eq(.Init(got), content), access: Access(at, .Uninit));
+) -> (got: T, same: .Init(got) == content, access: Access(at, .Uninit));
 pub extern write: function (T: linear Type, at: Ref(T), access: Access(at, .Uninit), value: T)
     -> (access: Access(at, value));
 pub extern Region: ghost Type;
@@ -324,7 +324,7 @@ fn a_cell_is_allocated_written_read_and_freed() {
 fn a_value_read_is_the_content_by_conversion() {
     let out = accepted(
         "a_value_read_is_the_content_by_conversion",
-        "pub known = function () -> (got: u64, same: Eq(got, 7)) {\n\
+        "pub known = function () -> (got: u64, same: got == 7) {\n\
          \x20   x: u64 = 7;\n\
          \x20   p = x.ref;\n\
          \x20   value = p.deref;\n\
@@ -575,9 +575,9 @@ fn two_addresses_neither_the_same_nor_apart_are_refused() {
         "two_addresses_neither_the_same_nor_apart_are_refused",
         "LUS4008",
         "pub extern slot: function (base: Ref(u64), i: Nat) -> Ref(u64);\n\
-         pub other = function (base: Ref(u64), i: u64, j: u64, x: ghost u64, access: Access(slot(base, i = nat(i)), x))\n\
-         \x20   -> (got: u64, access: Access(slot(base, i = nat(i)), x)) {\n\
-         \x20   q = slot(base, i = nat(j));\n\
+         pub other = function (base: Ref(u64), i: u64, j: u64, x: ghost u64, access: Access(slot(base, i = i), x))\n\
+         \x20   -> (got: u64, access: Access(slot(base, i = i), x)) {\n\
+         \x20   q = slot(base, i = j);\n\
          \x20   value = q.deref;\n\
          \x20   (got = value)\n\
          };\n",

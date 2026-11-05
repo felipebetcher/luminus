@@ -141,7 +141,7 @@ fn no_fact(store: &mut TermStore, signature: &Signature, name: GlobalId, number:
 fn capturing(name: &str, sort: &str, extra: &str) -> String {
     format!(
         "{name} = function (T: {sort}, item: ghost T, {extra})\n\
-         \x20   -> Eq(function (y: u64) -> T {{ item }}, function (y: u64) -> T {{ item }}) {{\n\
+         \x20   -> {{ function (y: u64) -> T {{ item }} }} == {{ function (y: u64) -> T {{ item }} }} {{\n\
          \x20   .Refl\n\
          }};\n"
     )
@@ -230,14 +230,14 @@ seen = function (v: View) -> Type { (host: Host(.Nil), seen: In(v)) };
 const TOKENED: &str = "\
 (View, In) = std.atomic;
 (Host) = std.effects;
-Fact = function (v: View) -> ghost Type { Eq(v, v) };
+Fact = function (v: View) -> ghost Type { v == v };
 Real = function (v: View) -> ghost Type { In(v) };
 kept = function (rec: ghost (n: u64, host: Host(.Nil)))
-    -> Eq(function (y: Eq(rec, rec)) -> u64 { 0 }, function (y: Eq(rec, rec)) -> u64 { 0 }) {
+    -> { function (y: rec == rec) -> u64 { 0 } } == { function (y: rec == rec) -> u64 { 0 } } {
     .Refl
 };
 faced = function (v: View, rec: ghost (host: Host(.Nil), seen: Fact(v)))
-    -> Eq(function (y: Eq(rec, rec)) -> u64 { 0 }, function (y: Eq(rec, rec)) -> u64 { 0 }) {
+    -> { function (y: rec == rec) -> u64 { 0 } } == { function (y: rec == rec) -> u64 { 0 } } {
     .Refl
 };
 ";
@@ -334,8 +334,8 @@ fn judged(text: &str, names: &[&str], judge: Judge) -> Vec<bool> {
 /// and the hole of its body is decided from `small` alone.
 const HOLED: &str = "\
 (View, In) = std.atomic;
-Below = function (n: u64) -> Type { function (y: u64) -> Lt(nat(n), 5) };
-holed = function (v: View, seen: In(v), n: u64, small: Lt(nat(n), 4)) -> Below(n) {
+Below = function (n: u64) -> Type { function (y: u64) -> nat(n) < 5 };
+holed = function (v: View, seen: In(v), n: u64, small: nat(n) < 4) -> Below(n) {
     function (y) { _ }
 };
 ";
@@ -433,8 +433,8 @@ fn a_hole_in_a_lambda_that_names_a_field_of_a_local_mentions_that_field() {
     // core it wrote all the same.
     let text = "\
 (View, In) = std.atomic;
-Below = function (n: u64) -> Type { function (y: u64) -> Lt(nat(n), 5) };
-fielded = function (v: View, pair: (n: u64, seen: In(v)), small: Lt(nat(pair.n), 4))
+Below = function (n: u64) -> Type { function (y: u64) -> nat(n) < 5 };
+fielded = function (v: View, pair: (n: u64, seen: In(v)), small: nat(pair.n) < 4)
     -> Below(pair.n) {
     function (y) { _ }
 };

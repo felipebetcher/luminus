@@ -1,18 +1,18 @@
 hole compiler/tests/holes/ok/an_atom_the_closure_proves_equal_to_a_closed_value_is_that_value/main.lus:15:42
-  goal Eq(length(p.items), 4)
-  hypothesis p.same: Eq(p.items, [1, 2, 3, 4])
-  hypothesis the hypothesis of the branch `.Refl` at line 14: Eq([1, 2, 3, 4], p.items)
+  goal length(p.items) == 4
+  hypothesis p.same: p.items == [1, 2, 3, 4]
+  hypothesis the hypothesis of the branch `.Refl` at line 14: [1, 2, 3, 4] == p.items
   decided
 hole compiler/tests/holes/ok/an_atom_the_closure_proves_equal_to_a_closed_value_is_that_value/main.lus:22:5
-  goal Le(length(items), 2)
-  hypothesis same: Eq(items, [x, 2])
+  goal length(items) <= 2
+  hypothesis same: items == [x, 2]
   decided
 hole compiler/tests/holes/ok/an_atom_the_closure_proves_equal_to_a_closed_value_is_that_value/main.lus:31:5
-  goal Eq(length(append(items, more)), 3)
-  hypothesis one: Eq(items, [1, 2])
-  hypothesis two: Eq(more, [3])
+  goal length(append(items, more)) == 3
+  hypothesis one: items == [1, 2]
+  hypothesis two: more == [3]
   decided
 hole compiler/tests/holes/ok/an_atom_the_closure_proves_equal_to_a_closed_value_is_that_value/main.lus:35:5
-  goal Le(p.count, 4)
-  hypothesis same: Eq(p, (4, 2))
+  goal p.count <= 4
+  hypothesis same: p == (4, 2)
   decided

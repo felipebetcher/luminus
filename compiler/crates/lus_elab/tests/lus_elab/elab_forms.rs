@@ -133,7 +133,7 @@ fn a_tuple_value_of_one_written_entry_leaves_the_found_fields_out() {
     // `lang.md` 2.13: `(got = x)` writes the runtime field and leaves out
     // the erased one, which the checker finds.
     let out = written(
-        "pub f = function (x: u64, k: Nat) -> (got: u64, same: Eq(k, k)) {\n\
+        "pub f = function (x: u64, k: Nat) -> (got: u64, same: k == k) {\n\
          \x20   (got = x)\n\
          };\n",
     );
@@ -258,7 +258,7 @@ fn a_block_with_no_value_where_the_prelude_has_no_unit_names_it() {
 
 #[test]
 fn a_tuple_value_may_stand_where_a_dependent_field_needs_it() {
-    let out = written("pub sized: (got: u64, same: Eq(got, one)) = (got = one, same = .Refl);\n");
+    let out = written("pub sized: (got: u64, same: got == one) = (got = one, same = .Refl);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
@@ -713,7 +713,7 @@ fn a_local_function_that_calls_itself_keeps_its_mark() {
          \x20   pick = ghost function (m: Nat) -> u64 {\n\
          \x20       match m { .Zero { one } .Succ(k) { self(k) } }\n\
          \x20   };\n\
-         \x20   same: Eq(pick(n), pick(n)) = .Refl;\n\
+         \x20   same: pick(n) == pick(n) = .Refl;\n\
          \x20   one\n\
          };\n",
     );
@@ -957,7 +957,7 @@ fn a_runtime_function_names_its_runtime_binders_and_leaves_out_the_erased_ones()
 
 #[test]
 fn an_erased_function_takes_its_binders_by_position_but_the_ones_found_later() {
-    let out = classes("extern sym: function (a: Nat, b: Nat, e: Eq(a, b)) -> Eq(b, a);\n");
+    let out = classes("extern sym: function (a: Nat, b: Nat, e: a == b) -> b == a;\n");
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert_eq!(out.roles, "sym(a implicit, b implicit, e positional)\n");
 }
@@ -966,7 +966,7 @@ fn an_erased_function_takes_its_binders_by_position_but_the_ones_found_later() {
 fn an_occurrence_under_a_defined_function_is_not_found() {
     let out = classes(
         "Id = function (n: Nat) -> Nat { n };\n\
-         extern g: function (m: Nat, n: Nat, p: Eq(Id(n), m)) -> Eq(m, m);\n",
+         extern g: function (m: Nat, n: Nat, p: Id(n) == m) -> m == m;\n",
     );
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert!(
@@ -1140,9 +1140,9 @@ fn a_declared_function_that_gives_a_value_is_no_former() {
         "extern nat: function (x: u64) -> Nat;\n\
          g: function (n: Nat) -> Nat;\n\
          extern h: ghost function (n: Nat) -> Nat;\n\
-         extern f: function (x: u64, y: u64, e: Eq(nat(x), nat(y))) -> Nat;\n\
-         extern k: function (x: Nat, y: Nat, e: Eq(g(x), g(y))) -> Nat;\n\
-         extern m: function (x: Nat, y: Nat, e: Eq(h(x), h(y))) -> Nat;\n\
+         extern f: function (x: u64, y: u64, e: nat(x) == nat(y)) -> Nat;\n\
+         extern k: function (x: Nat, y: Nat, e: g(x) == g(y)) -> Nat;\n\
+         extern m: function (x: Nat, y: Nat, e: h(x) == h(y)) -> Nat;\n\
          g = function (n: Nat) -> Nat { n };\n",
     );
     assert!(out.errors.is_empty(), "{:?}", out.errors);
@@ -1341,7 +1341,7 @@ fn a_type_declared_ahead_names_itself() {
 const CALLEES: &str = "pub f = function (a: u64, b: u64) -> u64 { a };\n\
      pub h = function (T: Type, a: T) -> T { a };\n\
      pub k = function (T: Type, n: u64) -> u64 { n };\n\
-     pub e = function (a: Nat, b: Nat) -> Eq(a, a) { .Refl };\n";
+     pub e = function (a: Nat, b: Nat) -> a == a { .Refl };\n";
 
 /// A run of [`CALLEES`] and one more definition, which writes the call.
 fn called(text: &str) -> Out {
@@ -1433,7 +1433,7 @@ fn a_hole_for_a_named_entry_shows_the_value_to_write() {
 #[test]
 fn a_hole_inside_the_value_of_an_erased_binder_is_a_hole() {
     let pair = "pub Pair = type { pub Pair(a: u64, b: u64) };\n\
-         pub f = function (x: u64, v: ghost Pair, same: Eq(v, .Pair(a = one, b = one))) -> u64 { x };\n";
+         pub f = function (x: u64, v: ghost Pair, same: v == .Pair(a = one, b = one)) -> u64 { x };\n";
     let out = written(&format!(
         "{pair}pub g = function (n: u64) -> u64 {{ f(x = n, v = .Pair(a = _, b = one), same = .Refl) }};\n"
     ));
@@ -1453,10 +1453,10 @@ fn a_name_that_is_no_binder_lists_the_binders() {
 
 #[test]
 fn an_erased_callee_takes_its_positional_binders_by_position() {
-    let out = called("pub g = function (m: Nat) -> Eq(m, m) { e(m) };\n");
+    let out = called("pub g = function (m: Nat) -> m == m { e(m) };\n");
     assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
     let (code, message) = one_error(&called(
-        "pub g = function (m: Nat) -> Eq(m, m) { e(b = m) };\n",
+        "pub g = function (m: Nat) -> m == m { e(b = m) };\n",
     ));
     assert_eq!(code, "LUS2020");
     assert!(
@@ -1467,7 +1467,7 @@ fn an_erased_callee_takes_its_positional_binders_by_position() {
 
 #[test]
 fn a_constructor_with_every_entry_left_out_is_written_bare() {
-    let (code, message) = one_error(&written("pub r: Eq(one, one) = .Refl();\n"));
+    let (code, message) = one_error(&written("pub r: one == one = .Refl();\n"));
     assert_eq!(code, "LUS2020");
     assert!(message.contains("write `.Refl`"), "{message}");
 }

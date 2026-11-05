@@ -15,8 +15,8 @@ fn a_hole_that_reads_a_fact_of_the_scope_makes_that_fact_a_parameter() {
     let out: Out = accepted(
         FILE,
         "a_hole_that_reads_a_fact_of_the_scope_makes_that_fact_a_parameter",
-        "pub f = function (k: u64, small: Lt(nat(k), 10)) -> Type {\n\
-         \x20   Holder = type { Hold(cells: Array(u64, nat(add_exact(a = k, b = 1).sum))) };\n\
+        "pub f = function (k: u64, small: nat(k) < 10) -> Type {\n\
+         \x20   Holder = type { Hold(cells: Array(u64, add_exact(a = k, b = 1).sum)) };\n\
          \x20   Holder\n\
          };\n",
     );
@@ -32,8 +32,8 @@ fn a_fact_of_no_local_is_read_through_its_parameter() {
         FILE,
         "a_fact_of_no_local_is_read_through_its_parameter",
         "pub extern size_of: function (n: u64) -> u64;\n\
-         pub f = function (ok: Lt(nat(size_of(n = 3)), 10)) -> Type {\n\
-         \x20   Holder = type { Hold(cells: Array(u64, nat(add_exact(a = size_of(n = 3), b = 1).sum))) };\n\
+         pub f = function (ok: nat(size_of(n = 3)) < 10) -> Type {\n\
+         \x20   Holder = type { Hold(cells: Array(u64, add_exact(a = size_of(n = 3), b = 1).sum)) };\n\
          \x20   Holder\n\
          };\n",
     );
@@ -49,7 +49,7 @@ fn a_hole_of_the_type_that_fails_is_the_error_of_the_hole() {
         "a_hole_of_the_type_that_fails_is_the_error_of_the_hole",
         "LUS3001",
         "pub f = function (k: u64) -> Type {\n\
-         \x20   Holder = type { Hold(cells: Array(u64, nat(add_exact(a = k, b = 1).sum))) };\n\
+         \x20   Holder = type { Hold(cells: Array(u64, add_exact(a = k, b = 1).sum)) };\n\
          \x20   Holder\n\
          };\n",
     );
@@ -65,8 +65,8 @@ fn the_same_type_for_a_parameter_is_decided_at_the_end_of_the_definition() {
         "the_same_type_for_a_parameter_is_decided_at_the_end_of_the_definition",
         "pub g = function (\n\
          \x20   k: u64,\n\
-         \x20   small: Lt(nat(k), 10),\n\
-         \x20   cells: ghost Array(u64, nat(add_exact(a = k, b = 1).sum)),\n\
+         \x20   small: nat(k) < 10,\n\
+         \x20   cells: ghost Array(u64, add_exact(a = k, b = 1).sum),\n\
          ) -> Unit {\n\
          \x20   .Unit\n\
          };\n",

@@ -1647,7 +1647,7 @@ fn a_ghost_taken_from_a_decision_on_literals_is_its_proof() {
 pub probe = function (x: u64) -> u64 {
     three: u64 = 3;
     four: u64 = 4;
-    pf: Lt(nat(three), nat(four)) = match lt(a = three, b = four) {
+    pf: nat(three) < nat(four) = match lt(a = three, b = four) {
         .Yes(proof = proof) { proof }
         .No { _ }
     };

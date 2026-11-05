@@ -160,7 +160,7 @@ fn the_instructions_over_a_sequential_cell_name_its_state() {
     accepted(&format!(
         "\
 read = function ({BINDERS}
-) -> (got: u64, same: Eq(got, value), cell, seen, mask) {{
+) -> (got: u64, same: got == value, cell, seen, mask) {{
     (got, same = read, seen = lent, saw = here) = atomic.seq_load(at, saw = saw);
     atomic.at_elim(saw = here, kept = lent);
     (got, same = read)
@@ -173,9 +173,9 @@ write = function ({BINDERS}
 }};
 
 bump = function ({BINDERS}
-    small: Lt(nat(value), 10),
-) -> (old: u64, same: Eq(old, value), new: ghost u64, cell: SeqCell(at, id, new),
-      added: Eq(nat(new), add(nat(value), 1)), seen, mask) {{
+    small: nat(value) < 10,
+) -> (old: u64, same: old == value, new: ghost u64, cell: SeqCell(at, id, new),
+      added: new == value + 1, seen, mask) {{
     (old, same = was, new = sum, updated = grew, seen = lent, saw = here) = atomic.seq_rmw(
         at,
         by = 1,
@@ -196,7 +196,7 @@ fn a_compare_and_exchange_leaves_the_state_swapped() {
     accepted(&format!(
         "\
 take = function ({BINDERS}
-) -> (found: u64, ok: Dec(Eq(found, 0)), same: Eq(found, value),
+) -> (found: u64, ok: Dec(found == 0), same: found == value,
       cell: SeqCell(at, id, atomic.swapped(value, desired = 1, ok)), seen, mask) {{
     (found, ok, same = was, seen = lent, saw = here) = atomic.seq_compare_exchange(
         at,

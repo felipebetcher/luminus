@@ -10,7 +10,7 @@ Pair = free type (T: free Type) {
 
 extern byte_in: function () -> u8;
 
-grow = function (T: free Type, n: u64, x: T, fuel: Acc(Lt, nat(n)) = wf_nat()) -> u64 {
+grow = function (T: free Type, n: u64, x: T, fuel: Acc(Lt, n) = wf_nat()) -> u64 {
     .Yes = 0 < n else {
         .No { 0 }
     };

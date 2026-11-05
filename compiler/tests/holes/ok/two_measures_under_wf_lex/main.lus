@@ -19,7 +19,7 @@ pub scan = function (rows: u64, cols: u64) -> u64 {
             wf_nat,
             _,
             _,
-            pair = (first = sub(nat(rows), nat(row)), second = sub(nat(cols), nat(col))),
+            pair = (first = sub(rows, row), second = sub(cols, col)),
         ),
     ) {
         .Yes(proof = more_rows) = row < rows else {

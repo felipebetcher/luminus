@@ -322,7 +322,7 @@ enter = tracked function (
     room: Room(c, idc, one, two, a, b),
     up: Mark(one.up),
 ) -> (flag: Flag(one, a), room: Room(c, idc, one, two, a, b), entry: Entry(c, idc, one, got)) {
-    match eq_nat(a = nat(got), b = 0) {
+    match eq_nat(a = got, b = 0) {
         .No(refutation = busy) {
             (flag = flag, room = room, entry = .Stay(up = up, busy = busy))
         }

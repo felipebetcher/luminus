@@ -205,7 +205,7 @@ serve = async function (
                         (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = handle, n = 2, args = got_args, joining = joining, result = emptied);
                         (sum = lines) = add_wrap(a = echoed, b = did);
                         (sum = ends) = add_wrap(a = closed, b = 1);
-                        self(stopping, live = less(live), echoed = lines, closed = ends, held = .Held(seated = driver.reseat(seated, nat(done_seat), .None), group = released))
+                        self(stopping, live = less(live), echoed = lines, closed = ends, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
                     }
                     // No live member has ended yet: the turn waits until one
                     // does, and looks again.

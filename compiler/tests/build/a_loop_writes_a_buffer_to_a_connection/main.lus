@@ -18,11 +18,11 @@ system = std.system;
 pushes = async function (
     file: Descriptor,
     size: usize,
-    buffer: Ref(Array(u8, nat(size))),
+    buffer: Ref(Array(u8, size)),
     items: List(u8),
     long: length(items) == size,
     within: nat(size) <= nat(size),
-    full: Filled(contents(items), T = Array(u8, nat(size))),
+    full: Filled(contents(items), T = Array(u8, size)),
     bound: Bound,
     open: Open(file, .NonBlocking),
     access: Access(buffer, items),
@@ -30,7 +30,7 @@ pushes = async function (
     loop (turns: u64 = 2, writes: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, done)), usable: Open(file, .NonBlocking), whole: Access(buffer, items)) unbounded {
         .Yes = 0 < turns else { .No { (writes, open = usable, access = whole) } };
         next = turns - 1;
-        asked: Request = .Request(op = .Write(file, buffer, count = size, waits = .NonBlocking, open = usable, nonblocking = .Unit, n = nat(size), cells = contents(items), access = whole, within = within, full = full), bound);
+        asked: Request = .Request(op = .Write(file, buffer, count = size, waits = .NonBlocking, open = usable, nonblocking = .Unit, n = size, cells = contents(items), access = whole, within = within, full = full), bound);
         reply = asked.await;
         .Write(result = went, open = back, access = given) = reply;
         match went {

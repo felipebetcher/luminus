@@ -13,6 +13,6 @@ Slot = function (n: Nat) -> Type {
     }
 };
 
-claim = function (x: ghost u64) -> NoSize(Slot(nat(x))) {
+claim = function (x: ghost u64) -> NoSize(Slot(x)) {
     _   //~ ERROR LUS3003
 };

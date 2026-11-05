@@ -7,7 +7,7 @@
 shrinks = function (
     n: u64,
     positive: 0 < nat(n),
-    smaller: half(nat(n)) < n,
+    smaller: half(n) < n,
 ) -> u64 {
     n
 };

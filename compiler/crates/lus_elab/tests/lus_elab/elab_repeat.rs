@@ -10,7 +10,7 @@ use std_lib::{run, run_main};
 /// The count of a repeat is its length, by computation.
 #[test]
 fn the_length_of_a_long_repeat_is_its_count() {
-    let out = run("seven: Nat = 7;\nlong: Eq(length(replicate(100000, seven)), 100000) = .Refl;\n");
+    let out = run("seven: Nat = 7;\nlong: length(replicate(100000, seven)) == 100000 = .Refl;\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
 }
@@ -19,8 +19,8 @@ fn the_length_of_a_long_repeat_is_its_count() {
 #[test]
 fn a_cell_of_a_long_repeat_is_its_item() {
     let out = run("cell: Content(Nat) = .Init(7);\n\
-         first: Eq(content_at(replicate(100000, cell), 0), .Init(7)) = .Refl;\n\
-         last: Eq(content_at(replicate(100000, cell), 99999), .Init(7)) = .Refl;\n");
+         first: content_at(replicate(100000, cell), 0) == .Init(7) = .Refl;\n\
+         last: content_at(replicate(100000, cell), 99999) == .Init(7) = .Refl;\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
 }
@@ -30,7 +30,7 @@ fn a_cell_of_a_long_repeat_is_its_item() {
 #[test]
 fn a_cell_past_a_long_repeat_is_uninit() {
     let out = run("cell: Content(Nat) = .Init(7);\n\
-         past: Eq(content_at(replicate(100000, cell), 100000), .Uninit) = .Refl;\n");
+         past: content_at(replicate(100000, cell), 100000) == .Uninit = .Refl;\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
 }
@@ -39,16 +39,15 @@ fn a_cell_past_a_long_repeat_is_uninit() {
 #[test]
 fn a_cell_past_a_long_repeat_is_not_its_item() {
     let out = run("cell: Content(Nat) = .Init(7);\n\
-         past: Eq(content_at(replicate(100000, cell), 100000), .Init(7)) = .Refl;\n");
+         past: content_at(replicate(100000, cell), 100000) == .Init(7) = .Refl;\n");
     assert_eq!(out.codes, vec!["LUS2001".to_string()], "{}", out.text);
 }
 
 /// Two repeats of different counts are different lists.
 #[test]
 fn repeats_of_two_counts_differ() {
-    let out = run(
-        "seven: Nat = 7;\ntwo: Eq(replicate(100000, seven), replicate(99999, seven)) = .Refl;\n",
-    );
+    let out =
+        run("seven: Nat = 7;\ntwo: replicate(100000, seven) == replicate(99999, seven) = .Refl;\n");
     assert_eq!(out.codes, vec!["LUS2001".to_string()], "{}", out.text);
 }
 
@@ -59,7 +58,7 @@ fn a_local_repeat_of_a_hundred_thousand_cells_is_written_and_read() {
     let out = run_main(
         "(Host, exit, Exited) = std.effects;\n\
          \n\
-         big = function (i: u64, inside: Lt(nat(i), 100000)) -> u64 {\n\
+         big = function (i: u64, inside: nat(i) < 100000) -> u64 {\n\
          \x20   xs: Array(u64, 100000) = [0; 100000];\n\
          \x20   mut xs[i] = 7;\n\
          \x20   xs[i]\n\
@@ -144,6 +143,6 @@ fn a_long_repeat_given_back_is_read_at_its_last_cell() {
 fn a_written_cell_is_not_the_copy() {
     let out = run("cell: Content(Nat) = .Init(7);\n\
          other: Content(Nat) = .Init(3);\n\
-         written: Eq(content_at(update(replicate(100000, cell), 99999, other), 99999), cell) = .Refl;\n");
+         written: content_at(update(replicate(100000, cell), 99999, other), 99999) == cell = .Refl;\n");
     assert_eq!(out.codes, vec!["LUS2001".to_string()], "{}", out.text);
 }

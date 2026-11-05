@@ -31,12 +31,12 @@ probe = function (
     spare: Nat,
     index: Nat,
     x: T,
-    in_bounds: Lt(index, length(items)),
+    in_bounds: index < length(items),
     j: Nat,
     cut: Nat,
-    fits: Le(cut, length(items)),
-    in_left: Lt(j, cut),
-) -> Eq(index, index) {
+    fits: cut <= length(items),
+    in_left: j < cut,
+) -> index == index {
     .Refl
 };
 ";

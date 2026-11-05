@@ -175,11 +175,11 @@ fn a_function_that_fills_an_array_in_a_loop_is_computed_again() {
 fn a_literal_given_to_a_key_at_a_length_only_arithmetic_decides_is_a_value_form() {
     let text = "(Ref) = std.memory;
 
-pick = function (n: Nat, table: const Array(u32, n), at: u64, in_range: Lt(nat(at), n)) -> u32 {
+pick = function (n: Nat, table: const Array(u32, n), at: u64, in_range: at < n) -> u32 {
     table[at]
 };
 
-use_it = function (n: Nat, two: Eq(n, 2), x: u32) -> u32 {
+use_it = function (n: Nat, two: n == 2, x: u32) -> u32 {
     xor(a = x, b = pick(at = 1, n = n, table = [5, 6])).result
 };
 ";
@@ -193,11 +193,11 @@ use_it = function (n: Nat, two: Eq(n, 2), x: u32) -> u32 {
 fn a_nested_literal_given_to_a_key_at_a_length_only_arithmetic_decides_is_a_value_form() {
     let text = "(Ref) = std.memory;
 
-pick = function (n: Nat, table: const Array(Array(u32, n), 2), at: u64, in_range: Lt(nat(at), n)) -> u32 {
+pick = function (n: Nat, table: const Array(Array(u32, n), 2), at: u64, in_range: at < n) -> u32 {
     table[1][at]
 };
 
-use_it = function (n: Nat, two: Eq(n, 2), x: u32) -> u32 {
+use_it = function (n: Nat, two: n == 2, x: u32) -> u32 {
     xor(a = x, b = pick(at = 1, n = n, table = [[1, 2], [3, 4]])).result
 };
 ";

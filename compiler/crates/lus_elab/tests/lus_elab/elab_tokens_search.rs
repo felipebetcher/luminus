@@ -25,14 +25,14 @@ const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      pub Unit = free type { pub Unit };\n\
      pub Bool = free type { pub False, pub True };\n\
      pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };\n\
-     pub sym = function (T: Type, a: T, b: T, eq: Eq(a, b)) -> Eq(b, a) {\n\
+     pub sym = function (T: Type, a: T, b: T, eq: a == b) -> b == a {\n\
      \x20   match eq { .Refl { .Refl } }\n\
      };\n\
-     pub trans = function (T: Type, a: T, b: T, c: T, ab: Eq(a, b), bc: Eq(b, c)) -> Eq(a, c) {\n\
+     pub trans = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {\n\
      \x20   match bc { .Refl { ab } }\n\
      };\n\
-     pub cong = function (A: Type, B: Type, f: ghost function (x: A) -> B, a: A, b: A, eq: Eq(a, b))\n\
-     \x20   -> Eq(f(a), f(b)) {\n\
+     pub cong = function (A: Type, B: Type, f: ghost function (x: A) -> B, a: A, b: A, eq: a == b)\n\
+     \x20   -> f(a) == f(b) {\n\
      \x20   match eq { .Refl { .Refl } }\n\
      };\n";
 
@@ -87,7 +87,7 @@ const TOKENS: &str = "pub extern Token: tracked Type;\n\
      pub extern open: tracked function (token: Token) -> (token, other: Other);\n\
      pub extern close: tracked function (token: Token, other: Other) -> (token);\n\
      pub extern decide: function (x: u64) -> Bool;\n\
-     pub extern known: tracked function (token: Token, x: u64) -> (token, same: Eq(x, one));\n\
+     pub extern known: tracked function (token: Token, x: u64) -> (token, same: x == one);\n\
      pub extern with: tracked function (token: Token, step: tracked function (token: Token) -> (other: Other))\n\
      \x20   -> (other: Other);\n\
      pub extern swap: tracked function (token: Token) -> (other: Other);\n\
@@ -624,7 +624,7 @@ fn a_tracked_lambda_finds_the_tokens_it_is_given() {
 fn a_fact_a_statement_gives_is_a_hypothesis() {
     accepted(
         "a_fact_a_statement_gives_is_a_hypothesis",
-        "learn = tracked function (x: u64, token: Token) -> (token, fact: Eq(x, one)) {\n\
+        "learn = tracked function (x: u64, token: Token) -> (token, fact: x == one) {\n\
          \x20   known(x);\n\
          };\n",
     );

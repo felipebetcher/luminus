@@ -340,7 +340,10 @@ macro_rules! oracle {
                 }
                 Binary::Compare(Compare::LessUnsigned) => Expect::Holds(ua < ub),
                 Binary::Compare(Compare::LessSigned) => Expect::Holds(ia < ib),
+                Binary::Compare(Compare::LessEqualUnsigned) => Expect::Holds(ua <= ub),
+                Binary::Compare(Compare::LessEqualSigned) => Expect::Holds(ia <= ib),
                 Binary::Compare(Compare::Equal) => Expect::Holds(ua == ub),
+                Binary::Compare(Compare::NotEqual) => Expect::Holds(ua != ub),
             }
         }
     };
@@ -1853,7 +1856,16 @@ fn binary_rows(signed: bool) -> Vec<(IntegerRow, Binary)> {
                 Compare::LessUnsigned
             }),
         ),
+        (
+            IntegerRow::Le,
+            Binary::Compare(if signed {
+                Compare::LessEqualSigned
+            } else {
+                Compare::LessEqualUnsigned
+            }),
+        ),
         (IntegerRow::Eq, Binary::Compare(Compare::Equal)),
+        (IntegerRow::Ne, Binary::Compare(Compare::NotEqual)),
         (IntegerRow::AddWrap, Binary::Int(IntOp::Add(Wrap::May))),
         (IntegerRow::SubWrap, Binary::Int(IntOp::Sub(Wrap::May))),
         (IntegerRow::MulWrap, Binary::Int(IntOp::Mul(Wrap::May))),
@@ -2041,7 +2053,7 @@ fn each_row_on_two_integers_is_the_one_instruction_its_keys_choose() {
     let region = Region::new();
     let mut rows = Rows::new(&region);
     let functions = binary_row_functions(&mut rows);
-    assert_eq!(functions.len(), 26 * 8);
+    assert_eq!(functions.len(), 28 * 8);
     let program = finished(rows, None);
     checked_text(&program);
     for found in &functions {

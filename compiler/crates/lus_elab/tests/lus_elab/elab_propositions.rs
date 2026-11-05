@@ -118,7 +118,7 @@ extern Fits: function (a: Nat, b: Nat) -> ghost Type;
 extern needs: function (a: Nat, b: Nat, fits: Fits(a, b), x: u64) -> u64;
 extern count: function (n: Nat, x: u64) -> u64;
 extern witness: function (a: Nat, b: Nat, fits: Fits(a, b), x: u64)
-    -> (got: u64, kept: Eq(fits, fits));
+    -> (got: u64, kept: fits == fits);
 Holds = ghost type (a: Nat) { Holds(b: Nat, fits: Fits(a, b)) };
 weaken = function (a: Nat, holds: Holds(a)) -> Holds(a) { holds };
 ";
@@ -287,8 +287,8 @@ main = function (a: Nat, b: Nat, h: Fits(a, b), x: u64) -> (got: u64, fits: Fits
 fn a_goal_form_is_decided_and_not_searched() {
     accepted(&with(
         "\
-extern below: function (a: Nat, b: Nat, le: Le(a, b), x: u64) -> u64;
-main = function (a: Nat, b: Nat, c: Nat, ab: Le(a, b), bc: Le(b, c), x: u64) -> u64 {
+extern below: function (a: Nat, b: Nat, le: a <= b, x: u64) -> u64;
+main = function (a: Nat, b: Nat, c: Nat, ab: a <= b, bc: b <= c, x: u64) -> u64 {
     below(x, a = a, b = c)
 };
 ",

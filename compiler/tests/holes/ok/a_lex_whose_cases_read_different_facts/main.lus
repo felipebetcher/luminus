@@ -8,6 +8,6 @@
 // `Lex(Lt, Lt, (first = nat(y), second = a), (first = nat(x), second = b))`.
 
 pub use_it = function (x: u64, y: u64, a: Nat, b: Nat, same: x == y, less: a < b) -> Nat {
-    goes_down: Lex(Lt, Lt, (first = nat(y), second = a), (first = nat(x), second = b)) = _;
+    goes_down: Lex(Lt, Lt, (first = y, second = a), (first = x, second = b)) = _;
     a
 };

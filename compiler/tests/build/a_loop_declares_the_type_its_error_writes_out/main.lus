@@ -18,8 +18,8 @@ twice = function (room: Ref(Array(u8, 4)), content: ghost Array(u8, 4), access: 
 };
 
 // `bytes` holds `nat(n)`, which the type of `cells` names.
-expression = function (n: u64, cells: Array(u8, nat(n))) -> u64 {
-    held: (bytes: Nat, cells: Array(u8, bytes)) = (cells, bytes = nat(n));
+expression = function (n: u64, cells: Array(u8, n)) -> u64 {
+    held: (bytes: Nat, cells: Array(u8, bytes)) = (cells, bytes = n);
     n
 };
 

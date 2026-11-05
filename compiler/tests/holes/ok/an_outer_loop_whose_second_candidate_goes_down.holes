@@ -1,39 +1,39 @@
 hole compiler/tests/holes/ok/an_outer_loop_whose_second_candidate_goes_down/main.lus:15:22
   goal Fits(Add, j, 1)
-  hypothesis more: Less(i, n)
-  hypothesis the hypothesis of the branch `.Yes(proof = more)` at line 11: Eq(lt(a = i, b = n), Yes)
-  hypothesis left: Less(0, r)
-  hypothesis the hypothesis of the branch `.Yes(proof = left)` at line 12: Eq(lt(a = 0, b = r), Yes)
-  hypothesis inside: Less(j, r)
-  hypothesis the hypothesis of the branch `.Yes(proof = inside)` at line 14: Eq(lt(a = j, b = r), Yes)
+  hypothesis more: i < n
+  hypothesis the hypothesis of the branch `.Yes(proof = more)` at line 11: lt(a = i, b = n) == Yes
+  hypothesis left: 0 < r
+  hypothesis the hypothesis of the branch `.Yes(proof = left)` at line 12: lt(a = 0, b = r) == Yes
+  hypothesis inside: j < r
+  hypothesis the hypothesis of the branch `.Yes(proof = inside)` at line 14: lt(a = j, b = r) == Yes
   decided
 hole compiler/tests/holes/ok/an_outer_loop_whose_second_candidate_goes_down/main.lus:14:67
   goal NotZero(2)
-  hypothesis more: Less(i, n)
-  hypothesis the hypothesis of the branch `.Yes(proof = more)` at line 11: Eq(lt(a = i, b = n), Yes)
-  hypothesis left: Less(0, r)
-  hypothesis the hypothesis of the branch `.Yes(proof = left)` at line 12: Eq(lt(a = 0, b = r), Yes)
-  hypothesis the `refutation` that `.No` leaves out at line 14: Not(Less(j, r))
-  hypothesis the hypothesis of the branch `.No` at line 14: Eq(lt(a = j, b = r), No)
-  hypothesis proof: Eq(2, 0)
+  hypothesis more: i < n
+  hypothesis the hypothesis of the branch `.Yes(proof = more)` at line 11: lt(a = i, b = n) == Yes
+  hypothesis left: 0 < r
+  hypothesis the hypothesis of the branch `.Yes(proof = left)` at line 12: lt(a = 0, b = r) == Yes
+  hypothesis the `refutation` that `.No` leaves out at line 14: Not(j < r)
+  hypothesis the hypothesis of the branch `.No` at line 14: lt(a = j, b = r) == No
+  hypothesis proof: 2 == 0
   decided
 hole compiler/tests/holes/ok/an_outer_loop_whose_second_candidate_goes_down/main.lus:15:13
-  goal Lt(sub(nat(r), nat(sum)), sub(nat(r), nat(j)))
-  hypothesis more: Less(i, n)
-  hypothesis the hypothesis of the branch `.Yes(proof = more)` at line 11: Eq(lt(a = i, b = n), Yes)
-  hypothesis left: Less(0, r)
-  hypothesis the hypothesis of the branch `.Yes(proof = left)` at line 12: Eq(lt(a = 0, b = r), Yes)
-  hypothesis inside: Less(j, r)
-  hypothesis the hypothesis of the branch `.Yes(proof = inside)` at line 14: Eq(lt(a = j, b = r), Yes)
+  goal sub(r, sum) < sub(r, j)
+  hypothesis more: i < n
+  hypothesis the hypothesis of the branch `.Yes(proof = more)` at line 11: lt(a = i, b = n) == Yes
+  hypothesis left: 0 < r
+  hypothesis the hypothesis of the branch `.Yes(proof = left)` at line 12: lt(a = 0, b = r) == Yes
+  hypothesis inside: j < r
+  hypothesis the hypothesis of the branch `.Yes(proof = inside)` at line 14: lt(a = j, b = r) == Yes
   hypothesis the `same` of `j + 1` at line 15: Is(Add, sum, j, 1)
   decided
 hole compiler/tests/holes/ok/an_outer_loop_whose_second_candidate_goes_down/main.lus:14:55
-  goal Lt(sub(nat(quotient), 0), sub(nat(r), 0))
-  hypothesis more: Less(i, n)
-  hypothesis the hypothesis of the branch `.Yes(proof = more)` at line 11: Eq(lt(a = i, b = n), Yes)
-  hypothesis left: Less(0, r)
-  hypothesis the hypothesis of the branch `.Yes(proof = left)` at line 12: Eq(lt(a = 0, b = r), Yes)
-  hypothesis the `refutation` that `.No` leaves out at line 14: Not(Less(j, r))
-  hypothesis the hypothesis of the branch `.No` at line 14: Eq(lt(a = j, b = r), No)
+  goal sub(quotient, 0) < sub(r, 0)
+  hypothesis more: i < n
+  hypothesis the hypothesis of the branch `.Yes(proof = more)` at line 11: lt(a = i, b = n) == Yes
+  hypothesis left: 0 < r
+  hypothesis the hypothesis of the branch `.Yes(proof = left)` at line 12: lt(a = 0, b = r) == Yes
+  hypothesis the `refutation` that `.No` leaves out at line 14: Not(j < r)
+  hypothesis the hypothesis of the branch `.No` at line 14: lt(a = j, b = r) == No
   hypothesis the `same` of `r / 2` at line 14: Is(Div, quotient, r, 2)
   decided

@@ -1,4 +1,4 @@
 hole compiler/tests/holes/ok/a_hole_in_a_branch_that_defined_nothing/main.lus:12:20
-  goal Le(m, n)
-  hypothesis small: Lt(m, n)
+  goal m <= n
+  hypothesis small: m < n
   decided

@@ -479,9 +479,9 @@ pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
 pub List = ghost type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };
 pub Boxed = free type (n: Nat) { pub Boxed };
 pub extern cong: function (T: Type, U: Type, f: function (x: T) -> U,
-    a: T, b: T, e: Eq(a, b)) -> Eq(f(x = a), f(x = b));
+    a: T, b: T, e: a == b) -> f(x = a) == f(x = b);
 pub extern cast: function (Family: function (n: Nat) -> free Type, from: Nat, to: Nat,
-    e: Eq(from, to), x: Family(from)) -> Family(to);
+    e: from == to, x: Family(from)) -> Family(to);
 pub extern id: function (T: Type, x: T) -> T;
 ";
 
@@ -529,7 +529,7 @@ fn a_lambda_before_the_argument_that_types_it_knows_what_the_expected_type_fixed
         "pub extern head: Nat;\n\
          pub extern xs: List(Nat);\n\
          pub extern ys: List(Nat);\n\
-         pub extern same: Eq(xs, ys);\n\
+         pub extern same: xs == ys;\n\
          pub both: Eq(.Cons(head, xs), .Cons(head, ys), T = List(Nat))\n\
          \x20   = cong(function (x) { .Cons(head, x) }, same);\n",
     );
@@ -709,7 +709,7 @@ fn cannot_infer_shows_the_type_of_the_hole_and_not_the_type_of_the_unknown() {
     let found = errors_of_show(
         "pub bad = function (a: Nat, b: Nat, c: Nat,\n\
          \x20   d: Nat, e: Nat, f: Nat) -> Nat {\n\
-         \x20   add(a, _)\n\
+         \x20   a + _\n\
          };\n",
     );
     assert_eq!(found.len(), 1, "{found:#?}");
@@ -723,7 +723,7 @@ fn a_mismatch_shows_the_two_types_as_they_stood() {
     // delta and the error showed the `match` of the callee.
     let found = errors_of_show(
         "pub bad = function (T: Type, x: List(T), y: List(T))\n\
-         \x20   -> Eq(length(append(x, y)), add(length(y), length(x))) {\n\
+         \x20   -> length(append(x, y)) == length(y) + length(x) {\n\
          \x20   .Refl\n\
          };\n",
     );
@@ -732,7 +732,7 @@ fn a_mismatch_shows_the_two_types_as_they_stood() {
     let expected = elab_lib::field(&found[0], "expected").join(" ");
     let seen = elab_lib::field(&found[0], "found").join(" ");
     let both = format!("{expected} {seen}");
-    assert!(both.contains("add(length(y), length(x))"), "{both}");
+    assert!(both.contains("length(y) + length(x)"), "{both}");
     assert!(both.contains("length(append(x, y))"), "{both}");
     assert!(!both.contains("match"), "no body of a callee: {both}");
 }
@@ -741,7 +741,7 @@ fn a_mismatch_shows_the_two_types_as_they_stood() {
 fn a_difference_under_a_binder_is_written_under_that_binder() {
     // `one` is `n` and `other` is `.Succ(n)`, so the two sides differ under
     // the binder of the lambda.
-    let found = errors_of_show("pub bad: Eq(one, other) = .Refl;\n");
+    let found = errors_of_show("pub bad: one == other = .Refl;\n");
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!(found[0].code.to_string(), "LUS2001");
     let difference = elab_lib::field(&found[0], "difference");
@@ -1235,7 +1235,7 @@ const A_COUNT: &str = "\
 pub extern Holder: function (n: u64) -> ghost Type;
 pub extern one: Holder(1);
 pub extern two: Holder(2);
-pub extern cell: function (n: u64, ok: Eq(nat(n), 1), h: Holder(n)) -> Nat;
+pub extern cell: function (n: u64, ok: nat(n) == 1, h: Holder(n)) -> Nat;
 ";
 
 /// One file over that prelude and that machine.
@@ -1274,7 +1274,7 @@ fn a_mismatch_never_shows_one_text_twice() {
     // reader nothing, so both are written out with everything they hold.
     let found = errors_of_show(
         "\
-pub extern tag: function (n: Nat, ok: Eq(n, n)) -> Nat;
+pub extern tag: function (n: Nat, ok: n == n) -> Nat;
 pub extern Holds: function (m: Nat) -> ghost Type;
 pub extern at_zero: Holds(tag(.Refl, n = .Zero));
 pub at_one: Holds(tag(.Refl, n = .Succ(.Zero))) = at_zero;
@@ -1335,7 +1335,7 @@ fn a_rule_of_the_language_fires_under_the_match_that_waited_on_it() {
     // runs on the number the rule gives.
     let out = with_arithmetic(
         "\
-pub want = function (n: u64, p: Eq(half(nat(n)), 1), m: Eq(n, 2)) -> Nat { 0 };
+pub want = function (n: u64, p: half(n) == 1, m: n == 2) -> Nat { 0 };
 pub ok = function () -> Nat { want(.Refl, .Refl) };
 ",
     );
@@ -1348,7 +1348,7 @@ fn the_same_holds_for_a_call_that_stands_under_the_match() {
     // branch is a call of `add` again: the whole chain runs once `?n` is `linear`.
     let out = with_arithmetic(
         "\
-pub want = function (n: u64, p: Eq(add(nat(n), 1), 2), m: Eq(n, 1)) -> Nat { 0 };
+pub want = function (n: u64, p: nat(n) + 1 == 2, m: n == 1) -> Nat { 0 };
 pub ok = function () -> Nat { want(.Refl, .Refl) };
 ",
     );

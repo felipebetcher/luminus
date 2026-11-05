@@ -10,7 +10,7 @@ Kit = free type {
 };
 
 Held = type (K: Kit) {
-    Held(n: u64, gate: K.Gate(nat(n))),
+    Held(n: u64, gate: K.Gate(n)),
 };
 
 pass = function (

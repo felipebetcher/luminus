@@ -128,7 +128,7 @@ fn with_goal(goal: &str) -> Out {
     run(&format!(
         "\
 pub extern lemma: function (p: Part, proof: {goal}) -> u64;
-pub use_it = function (p: Part, small: PartLe(p, 1/2)) -> u64 {{
+pub use_it = function (p: Part, small: p <= 1/2) -> u64 {{
     lemma(p = p)
 }};
 "
@@ -138,21 +138,21 @@ pub use_it = function (p: Part, small: PartLe(p, 1/2)) -> u64 {{
 #[test]
 fn a_hole_of_an_order_of_parts_is_filled_from_a_hypothesis_in_scope() {
     // `PartLe(p, 1/2)` gives `PartLe(p, 1)`.
-    let out = with_goal("PartLe(p, 1)");
+    let out = with_goal("p <= 1");
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
-    assert_eq!(out.goals(), vec!["PartLe(p, 1)"]);
+    assert_eq!(out.goals(), vec!["p <= 1"]);
 }
 
 #[test]
 fn a_hole_of_a_strict_order_and_of_a_difference_of_parts_is_filled() {
-    let out = with_goal("PartLt(part_half(p), 1)");
+    let out = with_goal("part_half(p) < 1");
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
-    let out = with_goal("Not(Eq(p, 1))");
+    let out = with_goal("p != 1");
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
-    let out = with_goal("Eq(part_sum(part_half(p), part_of(1/2, p)), p)");
+    let out = with_goal("part_sum(part_half(p), part_of(1/2, p)) == p");
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
 }
@@ -160,9 +160,9 @@ fn a_hole_of_a_strict_order_and_of_a_difference_of_parts_is_filled() {
 #[test]
 fn a_hole_over_parts_that_fails_shows_the_part_that_breaks_it() {
     // `PartLe(p, 1/2)` does not give `PartLt(p, 1/2)`: `p` is a half.
-    let out = with_goal("PartLt(p, 1/2)");
+    let out = with_goal("p < 1/2");
     assert_eq!(out.only().code.to_string(), "LUS3001");
-    assert_eq!(out.field("goal"), "PartLt(p, 1/2)");
+    assert_eq!(out.field("goal"), "p < 1/2");
     assert_eq!(out.field("counterexample"), "p = 1/2");
     assert_eq!(out.field("hypotheses"), "small");
 }
@@ -171,7 +171,7 @@ fn a_hole_over_parts_that_fails_shows_the_part_that_breaks_it() {
 fn a_product_of_two_parts_is_one_unknown_in_either_order() {
     // `part_of(p, q)` and `part_of(q, p)` are one unknown (`lang.md` 3.1).
     let out = run("\
-pub extern lemma: function (p: Part, q: Part, proof: PartLe(part_of(p, q), part_of(q, p))) -> u64;
+pub extern lemma: function (p: Part, q: Part, proof: part_of(p, q) <= part_of(q, p)) -> u64;
 pub use_it = function (p: Part, q: Part) -> u64 {
     lemma(p = p, q = q)
 };
@@ -180,7 +180,7 @@ pub use_it = function (p: Part, q: Part) -> u64 {
     assert!(out.all_decided(), "{:?}", out.goals());
     // Two products of different parts are still two.
     let out = run("\
-pub extern lemma: function (p: Part, q: Part, proof: PartLe(part_of(p, q), part_of(p, p))) -> u64;
+pub extern lemma: function (p: Part, q: Part, proof: part_of(p, q) <= part_of(p, p)) -> u64;
 pub use_it = function (p: Part, q: Part) -> u64 {
     lemma(p = p, q = q)
 };
@@ -192,7 +192,7 @@ pub use_it = function (p: Part, q: Part) -> u64 {
 fn a_product_of_two_parts_is_shown_with_the_part_it_is_given() {
     // Nothing ties the product to `p`, so it is above `p` in the
     // counterexample, and it is listed as it is written.
-    let out = with_goal("PartLe(part_of(p, p), p)");
+    let out = with_goal("part_of(p, p) <= p");
     assert_eq!(out.only().code.to_string(), "LUS3001");
     let text = out.field("counterexample");
     assert!(text.contains("part_of(p, p) = "), "{text}");

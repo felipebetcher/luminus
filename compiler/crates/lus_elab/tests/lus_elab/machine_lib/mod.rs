@@ -123,8 +123,8 @@ pub int_low = function (width: Width) -> Int { int_diff(.Zero, pow2(sub(bits(wid
 pub int_high = function (width: Width) -> Int { .NonNeg(pow2(sub(bits(width), 1))) };
 pub pattern = function (sign: Sign, width: Width, x: Integer(sign, width)) -> Nat {
     match sign {
-        .Unsigned { nat(x) }
-        .Signed { int_mod(int(x), pow2(bits(width))) }
+        .Unsigned { x }
+        .Signed { int_mod(x, pow2(bits(width))) }
     }
 };
 pub Arith = ghost type { pub Add, pub Sub, pub Mul, pub Div, pub Rem };
@@ -155,8 +155,8 @@ pub Is = function (
     b: Integer(sign, width),
 ) -> ghost Type {
     match sign {
-        .Unsigned { result == nat_op(op, nat(a), nat(b)) }
-        .Signed { result == int_op(op, int(a), int(b)) }
+        .Unsigned { result == nat_op(op, a, b) }
+        .Signed { result == int_op(op, a, b) }
     }
 };
 pub Fits = function (
@@ -170,10 +170,10 @@ pub Fits = function (
         .Unsigned {
             match op {
                 .Sub { nat(b) <= nat(a) }
-                _ { nat_op(op, nat(a), nat(b)) < pow2(bits(width)) }
+                _ { nat_op(op, a, b) < pow2(bits(width)) }
             }
         }
-        .Signed { int_low(width) <= int_op(op, int(a), int(b)) }
+        .Signed { int_low(width) <= int_op(op, a, b) }
     }
 };
 pub Under = function (
@@ -185,7 +185,7 @@ pub Under = function (
 ) -> ghost Type {
     match sign {
         .Unsigned { Unit }
-        .Signed { int_op(op, int(a), int(b)) < int_high(width) }
+        .Signed { int_op(op, a, b) < int_high(width) }
     }
 };
 pub Less = function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width))
@@ -233,8 +233,8 @@ pub Shifts = function (sign: Sign, width: Width, b: Integer(sign, width)) -> gho
 };
 pub shift = function (sign: Sign, width: Width, b: Integer(sign, width)) -> Nat {
     match sign {
-        .Unsigned { nat(b) }
-        .Signed { magnitude(int(b)) }
+        .Unsigned { b }
+        .Signed { magnitude(b) }
     }
 };
 pub ShiftedRight = function (
@@ -245,8 +245,8 @@ pub ShiftedRight = function (
     b: Integer(sign, width),
 ) -> ghost Type {
     match sign {
-        .Unsigned { result == div(nat(a), pow2(shift(b))) }
-        .Signed { result == int_floor(int(a), pow2(shift(b))) }
+        .Unsigned { result == div(a, pow2(shift(b))) }
+        .Signed { result == int_floor(a, pow2(shift(b))) }
     }
 };
 pub extern add_exact: function (

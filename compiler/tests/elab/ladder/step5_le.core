@@ -115,6 +115,15 @@ Le = function (m: Nat, n: Nat) { Le(m, n); }
 Lt erased : function (m: Nat, n: Nat) -> Type
 roles Lt(m positional, n positional)
 Lt = function (m: Nat, n: Nat) { Le(Succ(m), n); }
+exact_sub erased : function (a: Nat, b: Nat, fits: Le(b, a)) -> Nat
+roles exact_sub(a implicit, b implicit, fits positional)
+exact_sub = function (a: Nat, b: Nat, fits: Le(b, a)) { sub(a, b); }
+exact_div erased : function (a: Nat, b: Nat, nonzero: Not(Eq(Nat, b, 0))) -> Nat
+roles exact_div(a positional, b positional, nonzero positional)
+exact_div = function (a: Nat, b: Nat, nonzero: Not(Eq(Nat, b, 0))) { div(a, b); }
+exact_rem erased : function (a: Nat, b: Nat, nonzero: Not(Eq(Nat, b, 0))) -> Nat
+roles exact_rem(a positional, b positional, nonzero positional)
+exact_rem = function (a: Nat, b: Nat, nonzero: Not(Eq(Nat, b, 0))) { rem(a, b); }
 le_zero erased : function (n: Nat) -> Le(Zero, n)
 roles le_zero(n implicit)
 le_zero = function (n: Nat) { match n as _ return Le(0, n) { Zero with (_: ghost Eq(Nat, n, Zero)) => LeRefl(0), Succ(pred) with (_: ghost Eq(Nat, n, Succ(pred))) => LeStep(0, pred, le_zero(pred)), }; }

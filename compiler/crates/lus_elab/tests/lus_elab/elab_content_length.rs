@@ -24,7 +24,7 @@ fn a_take_is_the_content_of_a_piece_under_its_bound() {
     passes(
         "a_take_is_the_content_of_a_piece_under_its_bound",
         "pub Left = function (T: linear Type, n: Nat, at: Ref(Array(T, n)), cells: ghost Array(T, n),\n\
-         \x20                    k: Nat, fits: Le(k, n)) -> tracked Type {\n\
+         \x20                    k: Nat, fits: k <= n) -> tracked Type {\n\
          \x20   (left: Access(at_offset(at, 0, count = k), take(k, cells)))\n\
          };\n",
         &[],
@@ -60,7 +60,7 @@ fn a_drop_is_the_content_of_a_piece_under_its_bound() {
     passes(
         "a_drop_is_the_content_of_a_piece_under_its_bound",
         "pub Right = function (T: linear Type, n: Nat, at: Ref(Array(T, n)), cells: ghost Array(T, n),\n\
-         \x20                     k: Nat, m: Nat, whole: Eq(add(k, m), n)) -> tracked Type {\n\
+         \x20                     k: Nat, m: Nat, whole: k + m == n) -> tracked Type {\n\
          \x20   (right: Access(at_offset(at, k, count = m), drop(k, cells)))\n\
          };\n",
         &[],
@@ -114,7 +114,7 @@ fn a_named_list_in_a_tuple_type_has_the_length_an_entry_states() {
     passes(
         "a_named_list_in_a_tuple_type_has_the_length_an_entry_states",
         "pub Held = function (at: Ref(Array(u64, 8))) -> tracked Type {\n\
-         \x20   (items: List(u64), full: Eq(length(items), 8), access: Access(at, items))\n\
+         \x20   (items: List(u64), full: length(items) == 8, access: Access(at, items))\n\
          };\n",
         &[],
     );
@@ -136,7 +136,7 @@ fn an_erased_array_in_a_tuple_type_owes_nothing() {
 /// What a list of contents is built from, and the law of its length.
 const CELLS_OF: &str = "\
 pub extern cells_of: function (n: Nat, item: u64) -> List(Content(u64));\n\
-pub extern cells_len: function (n: Nat, item: u64) -> Eq(length(cells_of(n, item)), n);\n";
+pub extern cells_len: function (n: Nat, item: u64) -> length(cells_of(n, item)) == n;\n";
 
 /// The body of an erased function is an erased position (`lang.md` 1.1), so
 /// an `Array(T, n)` it gives is the list of its contents. The value of a

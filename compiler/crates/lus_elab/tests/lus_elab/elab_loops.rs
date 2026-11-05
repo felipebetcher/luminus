@@ -208,10 +208,7 @@ fn a_loop_that_is_not_structural_gets_the_fuel_of_its_measure() {
     // nothing behind.
     assert_eq!(
         out.goals(),
-        vec![
-            "Fits(Add, lower, 1)",
-            "Lt(sub(nat(upper), nat(sum)), sub(nat(upper), nat(lower)))",
-        ]
+        vec!["Fits(Add, lower, 1)", "sub(upper, sum) < sub(upper, lower)",]
     );
 }
 
@@ -224,7 +221,7 @@ pub count_up = function (upper: u64) -> u64 {
         .Yes(proof = nonempty) = lower < upper else {
             .No { lower }
         };
-        fact: Le(nat(lower), nat(upper)) = _;
+        fact: nat(lower) <= nat(upper) = _;
         self(lower = lower + 1, upper)
     }
 };
@@ -302,7 +299,7 @@ fn a_rewind_leaves_no_trace_of_the_first_attempt() {
     assert_eq!(
         goals
             .iter()
-            .filter(|goal| goal.as_str() == "Le(nat(lower), nat(upper))")
+            .filter(|goal| goal.as_str() == "nat(lower) <= nat(upper)")
             .count(),
         1,
         "{goals:?}"
@@ -514,11 +511,11 @@ fn an_inner_loop_in_tail_position_jumps_to_the_outer_one() {
     assert_eq!(passes(NESTED), Vec::<String>::new());
     let goals = out.goals();
     assert!(
-        goals.contains(&"Lt(sub(nat(n), nat(sum)), sub(nat(n), nat(i)))".to_string()),
+        goals.contains(&"sub(n, sum) < sub(n, i)".to_string()),
         "{goals:?}"
     );
     assert!(
-        goals.contains(&"Lt(sub(nat(m), nat(sum)), sub(nat(m), nat(j)))".to_string()),
+        goals.contains(&"sub(m, sum) < sub(m, j)".to_string()),
         "{goals:?}"
     );
 }
@@ -573,7 +570,7 @@ fn a_state_variable_with_no_value_reads_the_record_a_rebind_opened() {
 /// from turn to turn, and the loop is structural on it (`lang.md` 2.14).
 const A_WRITTEN_FUEL: &str = "\
 pub count_up = function (count: u64) -> u64 {
-    loop (i: u64 = 0, fuel = wf_nat(n = sub(nat(count), nat(i)))) {
+    loop (i: u64 = 0, fuel = wf_nat(n = sub(count, i))) {
         .Yes(proof = more) = i < count else { .No { i } };
         self(i = i + 1, fuel = fuel.below(_))
     }
@@ -644,7 +641,7 @@ fn a_loop_with_no_exit_and_no_type_cannot_be_inferred() {
 /// entry and at every `self`, by unification and by 3.1 (`lang.md` 2.14).
 const INVARIANT: &str = "\
 pub fill = function (m: Nat) -> Nat {
-    loop (k: Nat = m, j: Nat = .Zero, inv: Eq(add(k, j), m)) {
+    loop (k: Nat = m, j: Nat = .Zero, inv: k + j == m) {
         match k {
             .Zero { j }
             .Succ(rest) { self(k = rest, j = .Succ(j)) }
@@ -752,7 +749,7 @@ fn a_state_s_own_name_in_its_start_value_is_the_outer_one() {
 /// every `self` (`lang.md` 2.14).
 const FOUND_STATE: &str = "\
 pub walk = function (count: u64, other: u64) -> u64 {
-    loop (x = count, other, same: Eq(x, x)) unbounded {
+    loop (x = count, other, same: x == x) unbounded {
         match x < other {
             .Yes { x }
             .No { self(x, other) }
@@ -844,7 +841,7 @@ fn a_loop_with_a_measure_in_a_default_gets_its_fuel() {
     let out = run(A_MEASURE_IN_A_DEFAULT);
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert_eq!(passes(A_MEASURE_IN_A_DEFAULT), Vec::<String>::new());
-    assert_eq!(out.goals(), vec!["Lt(half(Succ(m)), Succ(m))"]);
+    assert_eq!(out.goals(), vec!["half(Succ(m)) < Succ(m)"]);
 }
 
 /// A loop that never ends, in the type of a proof the body gives: the
@@ -854,7 +851,7 @@ const FORCED_IN_THE_BODY: &str = "\
 zero: u64 = 0;
 
 pub f = function (x: u64) -> u64 {
-    p: Eq(zero, loop (i: u64 = x) { self(i) }) = .Refl;
+    p: zero == loop (i: u64 = x) { self(i) } = .Refl;
     x
 };
 ";
@@ -877,7 +874,7 @@ bits = function (n: Nat) -> Nat {
     }
 };
 
-two: Eq(bits(5), 2) = .Refl;
+two: bits(5) == 2 = .Refl;
 
 count = function (from: u64) -> u64 {
     loop (i: u64 = from, k: u64 = 0) {
@@ -886,7 +883,7 @@ count = function (from: u64) -> u64 {
     }
 };
 
-one: Eq(count(from = 0), 1) = .Refl;
+one: count(from = 0) == 1 = .Refl;
 ";
 
 #[test]
@@ -901,7 +898,7 @@ fn a_recursion_with_an_inferred_measure_computes_at_closed_arguments() {
 const MENTIONS_ONE_THAT_FAILED: &str = "\
 bad = function (x: u64) -> u64 { loop (i: u64 = x) { self(i) } };
 
-p: Eq(bad(x = 3), 3) = .Refl;
+p: bad(x = 3) == 3 = .Refl;
 ";
 
 /// A write in the body to a local from outside with no address, whole or a

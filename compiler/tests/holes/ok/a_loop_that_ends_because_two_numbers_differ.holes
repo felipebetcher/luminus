@@ -1,11 +1,11 @@
 hole compiler/tests/holes/ok/a_loop_that_ends_because_two_numbers_differ/main.lus:16:18
   goal Fits(Sub, n, 1)
-  hypothesis differ: Not(Eq(n, 0))
-  hypothesis the hypothesis of the branch `.No(refutation = differ)` at line 13: Eq(eq(a = n, b = 0), No)
+  hypothesis differ: n != 0
+  hypothesis the hypothesis of the branch `.No(refutation = differ)` at line 13: eq(a = n, b = 0) == No
   decided
 hole compiler/tests/holes/ok/a_loop_that_ends_because_two_numbers_differ/main.lus:16:9
-  goal Lt(nat(diff), nat(n))
-  hypothesis differ: Not(Eq(n, 0))
-  hypothesis the hypothesis of the branch `.No(refutation = differ)` at line 13: Eq(eq(a = n, b = 0), No)
+  goal nat(diff) < nat(n)
+  hypothesis differ: n != 0
+  hypothesis the hypothesis of the branch `.No(refutation = differ)` at line 13: eq(a = n, b = 0) == No
   hypothesis the `same` of `n - 1` at line 16: Is(Sub, diff, n, 1)
   decided

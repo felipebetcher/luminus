@@ -1011,7 +1011,7 @@ const SIZE_OF_A_RUNNING_LENGTH: &str = "\
 (Host) = std.effects;
 (size_word) = std.memory;
 bytes_of = function (count: u64) -> u64 {
-    (n) = size_word(T = Array(u64, nat(count)));
+    (n) = size_word(T = Array(u64, count));
     n
 };
 main = function (host: Host(.Nil)) -> (host: Host(_)) {

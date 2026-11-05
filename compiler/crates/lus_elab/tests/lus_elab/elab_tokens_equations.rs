@@ -24,15 +24,15 @@ const FILE: &str = "elab_tokens_equations";
 /// The declarations every program here starts with.
 const ADDRESSES: &str = "\
 pub extern number: function (at: Ref(u64)) -> u64;
-pub extern moved: function (at: Ref(u64), a: u64, not_null: Not(Eq(nat(a), 0)))
-    -> (to: Ref(u64), same: Eq(number(at = to), a));
+pub extern moved: function (at: Ref(u64), a: u64, not_null: nat(a) != 0)
+    -> (to: Ref(u64), same: number(at = to) == a);
 pub extern moved_back: function (
     at: Ref(u64),
     a: u64,
-    not_null: Not(Eq(nat(a), 0)),
-    same: Eq(nat(a), nat(number(at))),
+    not_null: nat(a) != 0,
+    same: nat(a) == nat(number(at)),
 ) -> Eq(moved(at, a, not_null = not_null).to, at);
-pub extern from_number: function (a: u64, at: ghost Ref(u64), same: Eq(nat(a), nat(number(at))))
+pub extern from_number: function (a: u64, at: ghost Ref(u64), same: nat(a) == nat(number(at)))
     -> (back: Ref(u64), is: Eq(back, at));
 ";
 
@@ -54,8 +54,8 @@ fn an_equation_bound_to_a_name_answers_the_request() {
          \x20   p: Ref(u64),\n\
          \x20   a: u64,\n\
          \x20   x: ghost u64,\n\
-         \x20   not_null: Not(Eq(nat(a), 0)),\n\
-         \x20   same: Eq(nat(a), nat(number(at = p))),\n\
+         \x20   not_null: nat(a) != 0,\n\
+         \x20   same: nat(a) == nat(number(at = p)),\n\
          \x20   access: Access(p, x),\n\
          ) -> (got: u64, access: Access(p, x)) {\n\
          \x20   (to = q) = moved(at = p, a, not_null = not_null);\n\
@@ -97,8 +97,8 @@ fn an_equation_whose_proof_holds_a_hole_answers_the_request() {
          \x20   p: Ref(u64),\n\
          \x20   a: u64,\n\
          \x20   x: ghost u64,\n\
-         \x20   not_null: Not(Eq(nat(a), 0)),\n\
-         \x20   same: Eq(nat(a), nat(number(at = p))),\n\
+         \x20   not_null: nat(a) != 0,\n\
+         \x20   same: nat(a) == nat(number(at = p)),\n\
          \x20   access: Access(p, x),\n\
          ) -> (got: u64, access: Access(p, x)) {\n\
          \x20   (to = q) = moved(at = p, a, not_null = not_null);\n\
@@ -123,8 +123,8 @@ fn two_holes_of_one_goal_are_one_proof_in_the_equation() {
          \x20   p: Ref(u64),\n\
          \x20   a: u64,\n\
          \x20   x: ghost u64,\n\
-         \x20   above: Lt(0, nat(a)),\n\
-         \x20   same: Eq(nat(a), nat(number(at = p))),\n\
+         \x20   above: 0 < nat(a),\n\
+         \x20   same: nat(a) == nat(number(at = p)),\n\
          \x20   access: Access(p, x),\n\
          ) -> (got: u64, access: Access(p, x)) {\n\
          \x20   (to = q) = moved(at = p, a);\n\
@@ -149,18 +149,18 @@ fn an_equation_under_a_field_of_a_call_answers_the_request() {
          \x20   at: Ref(u64),\n\
          \x20   a: u64,\n\
          \x20   b: u64,\n\
-         \x20   first: Not(Eq(nat(a), 0)),\n\
-         \x20   second: Not(Eq(nat(b), 0)),\n\
-         \x20   same: Eq(nat(b), nat(number(at))),\n\
+         \x20   first: nat(a) != 0,\n\
+         \x20   second: nat(b) != 0,\n\
+         \x20   same: nat(b) == nat(number(at)),\n\
          ) -> Eq(moved(at = moved(at, a, not_null = first).to, a = b, not_null = second).to, at);\n\
          pub through = function (\n\
          \x20   p: Ref(u64),\n\
          \x20   a: u64,\n\
          \x20   b: u64,\n\
          \x20   x: ghost u64,\n\
-         \x20   first: Not(Eq(nat(a), 0)),\n\
-         \x20   second: Not(Eq(nat(b), 0)),\n\
-         \x20   same: Eq(nat(b), nat(number(at = p))),\n\
+         \x20   first: nat(a) != 0,\n\
+         \x20   second: nat(b) != 0,\n\
+         \x20   same: nat(b) == nat(number(at = p)),\n\
          \x20   access: Access(p, x),\n\
          ) -> (got: u64, access: Access(p, x)) {\n\
          \x20   (to = tagged) = moved(at = p, a, not_null = first);\n\
@@ -186,7 +186,7 @@ fn a_hole_of_the_equation_that_fails_is_the_error() {
          \x20   p: Ref(u64),\n\
          \x20   a: u64,\n\
          \x20   x: ghost u64,\n\
-         \x20   same: Eq(nat(a), nat(number(at = p))),\n\
+         \x20   same: nat(a) == nat(number(at = p)),\n\
          \x20   access: Access(p, x),\n\
          ) -> (got: u64, access: Access(p, x)) {\n\
          \x20   (to = q) = moved(at = p, a);\n\
@@ -195,7 +195,7 @@ fn a_hole_of_the_equation_that_fails_is_the_error() {
          \x20   (got = value)\n\
          };\n",
     );
-    assert!(out.text.contains("Not(Eq(nat(a), 0))"), "{}", out.text);
+    assert!(out.text.contains("nat(a) != 0"), "{}", out.text);
 }
 
 /// With no equation in scope nothing says that `q` is the address of the
@@ -206,7 +206,7 @@ fn an_address_with_no_equation_is_not_known_to_be_the_one_held() {
     let out = fails(
         "an_address_with_no_equation_is_not_known_to_be_the_one_held",
         "LUS4008",
-        "pub through = function (a: u64, not_null: Not(Eq(nat(a), 0))) -> (got: u64) {\n\
+        "pub through = function (a: u64, not_null: nat(a) != 0) -> (got: u64) {\n\
          \x20   cell: u64 = 7;\n\
          \x20   p = cell.ref;\n\
          \x20   (to = q) = moved(at = p, a, not_null = not_null);\n\

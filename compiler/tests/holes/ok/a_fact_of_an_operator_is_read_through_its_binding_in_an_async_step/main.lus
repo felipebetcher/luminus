@@ -28,7 +28,7 @@ short: Duration = 1000000;
 // `long` says that the items are as many as the cells (lang.md 2.10).
 largest_later = async function (
     n: u64,
-    values: Ref(Array(u64, nat(n))),
+    values: Ref(Array(u64, n)),
     items: List(u64),
     long: length(items) == n,
     access: Access(values, items),

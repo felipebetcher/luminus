@@ -153,8 +153,8 @@ Content = function (
         got_2: Nat,
         cell_1: SeqCell(f1, id_1, value_1),
         cell_2: SeqCell(f2, id_2, value_2),
-        slot_1: Slot(idle_1, stored_1, read_1, nat(value_1), got_1),
-        slot_2: Slot(idle_2, stored_2, read_2, nat(value_2), got_2),
+        slot_1: Slot(idle_1, stored_1, read_1, value_1, got_1),
+        slot_2: Slot(idle_2, stored_2, read_2, value_2, got_2),
         spare: Spare(crown, got_1, got_2),
     )
 };
@@ -563,7 +563,7 @@ Second = (state: State, mine: Mark(state.idle_2));
 Back = function (state: State, read: Name) -> Type {
     (
         got: u64,
-        outcome: Crown(state.crown, nat(got)),
+        outcome: Crown(state.crown, got),
         paid: Mark(read),
         stake: Stake(state.name, 1/2),
         seen_1: Seen(state.f1, state.id_1, 1/2),
@@ -608,19 +608,19 @@ run_first = function (first: First, thread: ThreadId, done: List(Event), host: H
         saw = view_1,
     );
     (slot = read_slot, mark = marked, unread = fresh) = take_read(
-        got = nat(loaded),
+        got = loaded,
         slot = slot,
         mine = stored,
     );
     (spare = left, outcome = crown) = crown_first(
-        got = nat(loaded),
+        got = loaded,
         spare = spare,
         unread = fresh,
         other = other,
     );
     invariant.close(
         handle = fact,
-        inside = (value_1 = flag, value_2 = theirs, got_1 = nat(loaded), got_2 = got_theirs,
+        inside = (value_1 = flag, value_2 = theirs, got_1 = loaded, got_2 = got_theirs,
                   slot_1 = read_slot, slot_2 = other, spare = left),
     );
     atomic.at_elim(saw = here_2, kept = lent_2);
@@ -653,19 +653,19 @@ run_second = function (second: Second, thread: ThreadId, done: List(Event), host
         saw = view_1,
     );
     (slot = read_slot, mark = marked, unread = fresh) = take_read(
-        got = nat(loaded),
+        got = loaded,
         slot = slot,
         mine = stored,
     );
     (spare = left, outcome = crown) = crown_second(
-        got = nat(loaded),
+        got = loaded,
         spare = spare,
         unread = fresh,
         other = other,
     );
     invariant.close(
         handle = fact,
-        inside = (value_1 = theirs, value_2 = flag, got_1 = got_theirs, got_2 = nat(loaded),
+        inside = (value_1 = theirs, value_2 = flag, got_1 = got_theirs, got_2 = loaded,
                   slot_1 = other, slot_2 = read_slot, spare = left),
     );
     atomic.at_elim(saw = here_2, kept = lent_2);

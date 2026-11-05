@@ -19,11 +19,11 @@ memory = std.memory;
 bytes = std.bytes;
 (Valid, Unaligned) = std.bytes;
 pub Pair = type { pub Pair(low: u8, high: u32), };
-pub Proved = type { pub Proved(n: u64, small: Lt(nat(n), 10)), };
+pub Proved = type { pub Proved(n: u64, small: nat(n) < 10), };
 pub Held = type (at: Ref(u64)) { pub Held(n: u64, access: Access(at, .Init(n))), };
 pub Shape = type { pub Dot, pub Line(length: u8), pub Box(width: u32, height: u32), };
 pub Link = type { pub Null, pub At(at: Ref(u64)), };
-pub Checked = type { pub Sure(n: u8, small: Lt(nat(n), 10)), pub Not, };
+pub Checked = type { pub Sure(n: u8, small: nat(n) < 10), pub Not, };
 ";
 
 fn run(text: &str) -> Out {
@@ -139,7 +139,7 @@ fn a_piece_of_an_address_is_no_byte_of_an_integer() {
 #[test]
 fn numbers_are_an_integer() {
     accepted(
-        "values: List(u8), long: Eq(length(bytes.numbers(values)), 8)",
+        "values: List(u8), long: length(bytes.numbers(values)) == 8",
         "u64",
         "contents(bytes.numbers(values))",
     );
@@ -150,7 +150,7 @@ fn numbers_are_an_integer() {
 #[test]
 fn numbers_are_an_array_by_the_proof_at_its_element() {
     let out = run(&hole(
-        "values: List(u8), long: Eq(length(bytes.numbers(values)), 6)",
+        "values: List(u8), long: length(bytes.numbers(values)) == 6",
         "Array(u16, 3)",
         "contents(bytes.numbers(values))",
     ));
@@ -169,7 +169,7 @@ fn numbers_are_an_array_by_the_proof_at_its_element() {
 #[test]
 fn numbers_of_another_length_are_no_array() {
     refused(
-        "values: List(u8), long: Eq(length(bytes.numbers(values)), 4)",
+        "values: List(u8), long: length(bytes.numbers(values)) == 4",
         "Array(u16, 3)",
         "contents(bytes.numbers(values))",
         &["these bytes are not known to be as many as `Array(u16, 3)` has"],
@@ -180,7 +180,7 @@ fn numbers_of_another_length_are_no_array() {
 #[test]
 fn numbers_are_an_empty_array_of_cells_of_no_size() {
     accepted(
-        "values: List(u8), long: Eq(length(bytes.numbers(values)), 0)",
+        "values: List(u8), long: length(bytes.numbers(values)) == 0",
         "Array(Array(u8, 0), 0)",
         "contents(bytes.numbers(values))",
     );
@@ -205,7 +205,7 @@ fn numbers_of_no_known_length_are_no_integer() {
 #[test]
 fn numbers_of_another_length_are_no_integer() {
     refused(
-        "values: List(u8), long: Eq(length(bytes.numbers(values)), 4)",
+        "values: List(u8), long: length(bytes.numbers(values)) == 4",
         "u64",
         "contents(bytes.numbers(values))",
         &["these bytes are not known to be as many as `u64` has"],
@@ -216,7 +216,7 @@ fn numbers_of_another_length_are_no_integer() {
 #[test]
 fn the_length_is_read_from_a_fact_of_a_statement() {
     let out = run("pub proof = function (values: List(u8), \
-         known: function () -> Eq(length(bytes.numbers(values)), 8))\n\
+         known: function () -> length(bytes.numbers(values)) == 8)\n\
          \x20   -> Valid(u64, contents(bytes.numbers(values))) {\n\
          \x20   long = known();\n\
          \x20   _\n\
@@ -231,7 +231,7 @@ fn the_length_is_read_from_a_fact_of_a_statement() {
 fn bytes_before_a_part_of_no_known_length_are_read_at_their_place() {
     let list = format!("append({}, contents(bytes.numbers(values)))", pieces(0, 1));
     held(
-        "at: Ref(u64), values: List(u8), long: Eq(length(bytes.numbers(values)), 8)",
+        "at: Ref(u64), values: List(u8), long: length(bytes.numbers(values)) == 8",
         "(next: Ref(u64), count: u64)",
         &list,
     );
@@ -239,13 +239,13 @@ fn bytes_before_a_part_of_no_known_length_are_read_at_their_place() {
     // integer is made of them, though every byte is a number.
     refused(
         "a: u8, n: Nat, values: List(u8), \
-         long: Eq(add(n, length(bytes.numbers(values))), 6)",
+         long: n + length(bytes.numbers(values)) == 6",
         "(low: u16, high: u16, rest: u32)",
         "append([.Init(bytes.number(n = a)); 2], append([.Init(bytes.number(n = a)); n], contents(bytes.numbers(values))))",
         &["no value of it is read from them"],
     );
     refused(
-        "a: u8, values: List(u8), long: Eq(length(bytes.numbers(values)), 8)",
+        "a: u8, values: List(u8), long: length(bytes.numbers(values)) == 8",
         "(count: u64, next: Ref(u64))",
         "append([.Init(bytes.number(n = a)); 8], contents(bytes.numbers(values)))",
         &[
@@ -272,7 +272,7 @@ fn an_empty_byte_is_no_byte_of_an_integer() {
 #[test]
 fn bytes_that_nothing_says_are_full_are_no_integer() {
     refused(
-        "cells: List(Content(Byte)), long: Eq(length(cells), 2)",
+        "cells: List(Content(Byte)), long: length(cells) == 2",
         "u16",
         "cells",
         &["`cells` is not known to be full"],
@@ -499,7 +499,7 @@ fn a_type_with_a_tracked_field_is_no_type_of_bytes() {
 #[test]
 fn an_empty_byte_with_no_place_is_not_decided() {
     refused(
-        "values: List(u8), long: Eq(length(bytes.numbers(values)), 3)",
+        "values: List(u8), long: length(bytes.numbers(values)) == 3",
         "(low: u8, high: u16)",
         "append(contents(bytes.numbers(values)), [.Uninit])",
         &["the length of `bytes.numbers(values)` is no number"],
@@ -629,7 +629,7 @@ fn the_tag_is_read_from_closed_numbers() {
         &["byte 0 is not known to be a number"],
     );
     refused(
-        "values: List(u8), long: Eq(length(bytes.numbers(values)), 12)",
+        "values: List(u8), long: length(bytes.numbers(values)) == 12",
         "Shape",
         "contents(bytes.numbers(values))",
         &["the length of `bytes.numbers(values)` is no number"],
@@ -811,8 +811,8 @@ fn an_address_not_in_hand_owes_its_bound() {
         &["nothing says that it is not null"],
     );
     accepted(
-        "at: Ref(u64), low: Lt(0, nat(memory.address(at))), \
-         high: Lt(add(nat(memory.address(at)), 8), pow2(64))",
+        "at: Ref(u64), low: 0 < nat(memory.address(at)), \
+         high: memory.address(at) + 8 < pow2(64)",
         "Ref(u64)",
         &pieces(0, 1),
     );
@@ -928,22 +928,22 @@ fn an_address_read_at_a_larger_type_owes_its_bound() {
 #[test]
 fn the_bound_of_an_address_is_read_from_a_fact() {
     held(
-        "at: Ref(u8), fits: Lt(add(nat(memory.address(at)), 8), pow2(64))",
+        "at: Ref(u8), fits: memory.address(at) + 8 < pow2(64)",
         "Ref(u64)",
         &pieces(0, 1),
     );
     held(
-        "at: Ref(u8), fits: Lt(add(nat(memory.address(at)), 16), pow2(64))",
+        "at: Ref(u8), fits: memory.address(at) + 16 < pow2(64)",
         "(first: Ref(u64), second: Option(Ref(Array(u8, 12))))",
         &format!("append({}, {})", pieces(0, 1), pieces(0, 1)),
     );
     held(
-        "T: Type, at: Ref(u8), fits: Lt(add(nat(memory.address(at)), memory.size(T)), pow2(64))",
+        "T: Type, at: Ref(u8), fits: memory.address(at) + memory.size(T) < pow2(64)",
         "Ref(T)",
         &pieces(0, 1),
     );
     refused(
-        "at: Ref(u8), fits: Lt(add(nat(memory.address(at)), 4), pow2(64))",
+        "at: Ref(u8), fits: memory.address(at) + 4 < pow2(64)",
         "Ref(u64)",
         &pieces(0, 1),
         &["a cell of `u64` ends below `2^64`"],
@@ -1015,7 +1015,7 @@ fn the_bytes_of_an_array_whose_cells_are_full_are_full() {
     // The cells of a list of values are not read one by one: the bytes of
     // their values are not known to be numbers. `numbers` of the list are.
     refused(
-        "values: List(u8), long: Eq(length(values), 4)",
+        "values: List(u8), long: length(values) == 4",
         "u32",
         "bytes.to_bytes(contents(values), T = Array(u8, 4))",
         &["byte 0 is not known to be a number"],
@@ -1039,7 +1039,7 @@ fn the_bytes_of_an_array_whose_cells_are_full_are_full() {
 #[test]
 fn the_cells_after_contents_in_the_first_part_of_an_array_are_not_known() {
     refused(
-        "values: List(u8), long: Eq(length(values), 3)",
+        "values: List(u8), long: length(values) == 3",
         "u32",
         "bytes.to_bytes(append(contents(values), [.Uninit]), T = Array(u8, 4))",
         &["is not known to be full"],
@@ -1061,7 +1061,7 @@ fn an_address_held_in_a_field_is_read_at_no_larger_type() {
         ],
     );
     held(
-        "at: Ref(u8), count: u64, fits: Lt(add(nat(memory.address(at)), 8), pow2(64))",
+        "at: Ref(u8), count: u64, fits: memory.address(at) + 8 < pow2(64)",
         "(length: u64, link: Ref(u64))",
         "bytes.to_bytes((count, next = at), T = (count: u64, next: Ref(u8)))",
     );
@@ -1130,7 +1130,7 @@ fn the_bytes_of_a_value_are_valid_at_its_type() {
         "T: Type, item: T",
         "T",
         "bytes.to_bytes(item)",
-        &["nothing proves `Eq(bytes.whole(layout(T)), Yes)`"],
+        &["nothing proves `bytes.whole(layout(T)) == Yes`"],
     );
     refused(
         "item: Option(u64)",
@@ -1238,13 +1238,13 @@ fn a_hole_of_valid_in_the_content_of_a_cell_is_a_binder_in_front() {
     let out = run(
         "pub extern peek: function (at: Ref(u64), held: ghost u64, part: memory.Part,\n\
          \x20                          access: Access(at, held, part))\n\
-         \x20   -> (count: u64, same: Eq(count, held), access);\n\
+         \x20   -> (count: u64, same: count == held, access);\n\
          pub extern fill: function (at: Ref(u64), held: ghost u64, access: Access(at, held))\n\
-         \x20   -> (values: List(u8), long: Eq(length(bytes.numbers(values)), memory.size(u64)),\n\
+         \x20   -> (values: List(u8), long: length(bytes.numbers(values)) == memory.size(u64),\n\
          \x20       access: Access(at, bytes.from_bytes(_, T = u64,\n\
          \x20                                           bytes = contents(bytes.numbers(values)))));\n\
          pub held = function (word: Ref(u64), values: List(u8),\n\
-         \x20                    long: Eq(length(bytes.numbers(values)), memory.size(u64)),\n\
+         \x20                    long: length(bytes.numbers(values)) == memory.size(u64),\n\
          \x20                    access: Access(word, bytes.from_bytes(_, T = u64,\n\
          \x20                        bytes = contents(bytes.numbers(values)))))\n\
          \x20   -> (count: u64, access: Access(word, _)) {\n\
@@ -1365,7 +1365,7 @@ fn an_erased_field_of_a_value_has_no_bytes() {
     // `Checked` is the byte of `n` alone: `.Sure` is the constructor its
     // niche holds.
     accepted(
-        "n: u8, small: Lt(nat(n), 10)",
+        "n: u8, small: nat(n) < 10",
         "u8",
         "bytes.to_bytes(Checked.Sure(n, small = small))",
     );

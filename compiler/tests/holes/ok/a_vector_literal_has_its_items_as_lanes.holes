@@ -1,180 +1,180 @@
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:9:16
-  goal Lt(1, std.simd.count(X4))
+  goal 1 < std.simd.count(X4)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:9:16
-  goal Lt(2, std.simd.count(X4))
+  goal 2 < std.simd.count(X4)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:9:16
-  goal Lt(3, std.simd.count(X4))
+  goal 3 < std.simd.count(X4)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:16:16
-  goal Lt(1, std.simd.count(X8))
+  goal 1 < std.simd.count(X8)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:16:16
-  goal Lt(2, std.simd.count(X8))
+  goal 2 < std.simd.count(X8)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:16:16
-  goal Lt(3, std.simd.count(X8))
+  goal 3 < std.simd.count(X8)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:16:16
-  goal Lt(4, std.simd.count(X8))
+  goal 4 < std.simd.count(X8)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:16:16
-  goal Lt(5, std.simd.count(X8))
+  goal 5 < std.simd.count(X8)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:16:16
-  goal Lt(6, std.simd.count(X8))
+  goal 6 < std.simd.count(X8)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:16:16
-  goal Lt(7, std.simd.count(X8))
+  goal 7 < std.simd.count(X8)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:17:5
-  goal Eq(pattern(x), pattern(x))
+  goal pattern(x) == pattern(x)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:22:16
-  goal Lt(1, std.simd.count(X16))
+  goal 1 < std.simd.count(X16)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:22:16
-  goal Lt(2, std.simd.count(X16))
+  goal 2 < std.simd.count(X16)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:22:16
-  goal Lt(3, std.simd.count(X16))
+  goal 3 < std.simd.count(X16)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:22:16
-  goal Lt(4, std.simd.count(X16))
+  goal 4 < std.simd.count(X16)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:22:16
-  goal Lt(5, std.simd.count(X16))
+  goal 5 < std.simd.count(X16)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:22:16
-  goal Lt(6, std.simd.count(X16))
+  goal 6 < std.simd.count(X16)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:22:16
-  goal Lt(7, std.simd.count(X16))
+  goal 7 < std.simd.count(X16)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:22:16
-  goal Lt(8, std.simd.count(X16))
+  goal 8 < std.simd.count(X16)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:22:16
-  goal Lt(9, std.simd.count(X16))
+  goal 9 < std.simd.count(X16)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:22:16
-  goal Lt(10, std.simd.count(X16))
+  goal 10 < std.simd.count(X16)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:22:16
-  goal Lt(11, std.simd.count(X16))
+  goal 11 < std.simd.count(X16)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:22:16
-  goal Lt(12, std.simd.count(X16))
+  goal 12 < std.simd.count(X16)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:22:16
-  goal Lt(13, std.simd.count(X16))
+  goal 13 < std.simd.count(X16)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:22:16
-  goal Lt(14, std.simd.count(X16))
+  goal 14 < std.simd.count(X16)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:22:16
-  goal Lt(15, std.simd.count(X16))
+  goal 15 < std.simd.count(X16)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:23:32
-  goal Le(pattern(255), 255)
+  goal pattern(255) <= 255
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:29:16
-  goal Lt(1, std.simd.count(X2))
+  goal 1 < std.simd.count(X2)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(1, std.simd.count(X32))
+  goal 1 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(2, std.simd.count(X32))
+  goal 2 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(3, std.simd.count(X32))
+  goal 3 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(4, std.simd.count(X32))
+  goal 4 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(5, std.simd.count(X32))
+  goal 5 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(6, std.simd.count(X32))
+  goal 6 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(7, std.simd.count(X32))
+  goal 7 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(8, std.simd.count(X32))
+  goal 8 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(9, std.simd.count(X32))
+  goal 9 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(10, std.simd.count(X32))
+  goal 10 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(11, std.simd.count(X32))
+  goal 11 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(12, std.simd.count(X32))
+  goal 12 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(13, std.simd.count(X32))
+  goal 13 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(14, std.simd.count(X32))
+  goal 14 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(15, std.simd.count(X32))
+  goal 15 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(16, std.simd.count(X32))
+  goal 16 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(17, std.simd.count(X32))
+  goal 17 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(18, std.simd.count(X32))
+  goal 18 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(19, std.simd.count(X32))
+  goal 19 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(20, std.simd.count(X32))
+  goal 20 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(21, std.simd.count(X32))
+  goal 21 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(22, std.simd.count(X32))
+  goal 22 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(23, std.simd.count(X32))
+  goal 23 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(24, std.simd.count(X32))
+  goal 24 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(25, std.simd.count(X32))
+  goal 25 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(26, std.simd.count(X32))
+  goal 26 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(27, std.simd.count(X32))
+  goal 27 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(28, std.simd.count(X32))
+  goal 28 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(29, std.simd.count(X32))
+  goal 29 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(30, std.simd.count(X32))
+  goal 30 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
-  goal Lt(31, std.simd.count(X32))
+  goal 31 < std.simd.count(X32)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:39:29
-  goal Eq(pattern(x), nat(x))
+  goal pattern(x) == x
   decided

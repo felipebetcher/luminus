@@ -2403,10 +2403,10 @@ fn kernel_refuses(name: &str, text: &str, names: &[&str]) -> Vec<(String, lus_ke
 const SMALL: &str = "\
 (size) = std.memory;
 
-Small = type { pub Small(n: u8, low: Le(3, nat(n))) };
+Small = type { pub Small(n: u8, low: 3 <= nat(n)) };
 
-one = function () -> Eq(size(Option(Small)), 1) { .Refl };
-twice = function () -> Eq(size(Option(Option(Small))), 1) { .Refl };
+one = function () -> size(Option(Small)) == 1 { .Refl };
+twice = function () -> size(Option(Option(Small))) == 1 { .Refl };
 ";
 
 #[test]

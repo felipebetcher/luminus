@@ -73,7 +73,7 @@ watch = async function (gc: Ref(GroupCell(slow, 1)), owned: Alloc(gc), opened: G
                     waiter = waiter,
                 ).await;
                 (group = again) = driver.placed(at = gc, s, F = slow, n = 1, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
-                self(item = 1, stopped, total, held = .Held(seated = driver.reseat(seated, nat(s), .Some(value = (turns = 2))), group = again))
+                self(item = 1, stopped, total, held = .Held(seated = driver.reseat(seated, s, .Some(value = (turns = 2))), group = again))
             }
             .No {
                 // Before the stop, the join ends at the deadline, or with a
@@ -96,7 +96,7 @@ watch = async function (gc: Ref(GroupCell(slow, 1)), owned: Alloc(gc), opened: G
                             .Yes { puts(text = "the task ended before its deadline"); }
                             .No { puts(text = "the stopped task ended"); }
                         };
-                        self(item, stopped, total = value, held = .Held(seated = driver.reseat(seated, nat(done_seat), .None), group = released))
+                        self(item, stopped, total = value, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
                     }
                     .NotYet(group = waiting) {
                         match stopped == 0 {

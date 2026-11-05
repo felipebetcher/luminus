@@ -473,7 +473,7 @@ fn a_mend_of_a_device_at_another_address_is_refused() {
 #[test]
 fn the_device_mentioned_in_a_type_is_refused() {
     let text = format!(
-        "{PROGRAM}\nSame = ghost type {{ Same(held: ghost Device(UART0), same: Eq(held, held)) }};\n"
+        "{PROGRAM}\nSame = ghost type {{ Same(held: ghost Device(UART0), same: held == held) }};\n"
     );
     assert_eq!(kernel_says_of(&text, &|_, _, _| {}), Vec::new());
     let refused = kernel_says_of(&text, &|store, signature, find| {
@@ -539,7 +539,7 @@ fn a_mask_stored_in_a_field_is_refused() {
 (Event, Host) = std.effects;
 (ThreadId, Bound) = std.invariant;
 Keep = tracked type (thread: ThreadId, bound: Bound) {
-    Keep(m: Unit, t: Eq(thread, thread), b: Eq(bound, bound)),
+    Keep(m: Unit, t: thread == thread, b: bound == bound),
 };
 pub main = function (host: Host(.Nil)) -> (host: Host(_)) {
 };

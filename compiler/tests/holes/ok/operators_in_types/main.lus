@@ -2,13 +2,14 @@
 // in a type is its claim, and an operator of arithmetic there is the function
 // of a number, with no width: an operand of a machine type is read by `nat`.
 // `-` on `Nat` owes `len <= cap`, which `cap_ok` gives, and keeps that proof
-// in its term; 3.4 casts `joined` to the length `cap`.
+// in its term; 3.4 casts `joined` to the length `cap`. A word where a `Nat`
+// is expected, the length `cap`, is read by `nat` as an operand is.
 
-(Ref) = std.memory;
+(Ref, Part) = std.memory;
 
 joined_words = function (T: Type, len: u64, cap: u64, cap_ok: len <= cap,
-                         joined: Ref(Array(T, len + { cap - len }))) -> Ref(Array(T, nat(cap))) {
-    buf: Ref(Array(T, nat(cap))) = joined;
+                         joined: Ref(Array(T, len + { cap - len }))) -> Ref(Array(T, cap)) {
+    buf: Ref(Array(T, cap)) = joined;
     buf
 };
 
@@ -45,3 +46,22 @@ calls = function (x: u64, y: u64, xy: x <= y) -> u64 {
 
 // `/` and `%` on numbers owe a divisor that is not zero.
 halves = function (n: Nat) -> n / 2 * 2 + n % 2 == n { _ };
+
+// The `.No` branch of `!=` says that the two are equal: on words, that their
+// numbers are, and on numbers, the equation itself (lang.md 3.1).
+meet = function (x: u64, y: u64, n: Nat, below: x < n) -> u64 {
+    .No = x != y else { .Yes { x } };
+    fits: y < n = _;
+    y
+};
+
+meet_signed = function (x: i32, y: i32) -> i32 {
+    .No = x != y else { .Yes { x } };
+    same: int(x) == int(y) = _;
+    y
+};
+
+again = function (a: Nat, b: Nat, kept: Not(a != b), lower: a < 5) -> b < 5 { _ };
+
+// The orders of parts are `<` and `<=`.
+parts = function (p: Part, q: Part, below: p < q, top: q <= 1) -> p < 1 { _ };

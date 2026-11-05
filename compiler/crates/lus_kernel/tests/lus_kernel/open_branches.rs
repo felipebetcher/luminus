@@ -361,10 +361,10 @@ ends = function (pair: Pair, done: List(Event), host: Host(done), may: Blocking)
     (result = got)
 };
 
-word = function () -> Eq(size(Thread(u64)), 8) { .Refl };
-paired = function () -> Eq(size(Pair), 16) { .Refl };
-maybe = function () -> Eq(size(Option(Thread(u64))), 8) { .Refl };
-laid = function () -> Eq(layout(Thread(u64)), .Scalar(.Address, 8, 8)) { .Refl };
+word = function () -> size(Thread(u64)) == 8 { .Refl };
+paired = function () -> size(Pair) == 16 { .Refl };
+maybe = function () -> size(Option(Thread(u64))) == 8 { .Refl };
+laid = function () -> layout(Thread(u64)) == .Scalar(.Address, 8, 8) { .Refl };
 ";
 
 #[test]

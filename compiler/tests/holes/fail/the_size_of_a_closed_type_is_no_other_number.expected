@@ -1,73 +1,73 @@
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `Eq(size(Padded), 15)`, which is false as it stands
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `size(Padded) == 15`, which is false as it stands
   --> compiler/tests/holes/fail/the_size_of_a_closed_type_is_no_other_number/main.lus:26:39
    |
 26 | pub padded_size: size(Padded) == 15 = _;   //~ ERROR LUS3001
    |                                       ^
-   = goal: Eq(size(Padded), 15)
+   = goal: size(Padded) == 15
    = hypotheses: 
 
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `Eq(align(Padded), 1)`, which is false as it stands
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `align(Padded) == 1`, which is false as it stands
   --> compiler/tests/holes/fail/the_size_of_a_closed_type_is_no_other_number/main.lus:27:40
    |
 27 | pub padded_align: align(Padded) == 1 = _;   //~ ERROR LUS3001
    |                                        ^
-   = goal: Eq(align(Padded), 1)
+   = goal: align(Padded) == 1
    = hypotheses: 
 
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `Eq(size((a: u8, b: u32, c: u16)), 7)`, which is false as it stands
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `size((a: u8, b: u32, c: u16)) == 7`, which is false as it stands
   --> compiler/tests/holes/fail/the_size_of_a_closed_type_is_no_other_number/main.lus:28:54
    |
 28 | pub tuple_size: size((a: u8, b: u32, c: u16)) == 7 = _;   //~ ERROR LUS3001
    |                                                      ^
-   = goal: Eq(size((a: u8, b: u32, c: u16)), 7)
+   = goal: size((a: u8, b: u32, c: u16)) == 7
    = hypotheses: 
 
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `Eq(size(Proved), 12)`, which is false as it stands
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `size(Proved) == 12`, which is false as it stands
   --> compiler/tests/holes/fail/the_size_of_a_closed_type_is_no_other_number/main.lus:29:39
    |
 29 | pub proved_size: size(Proved) == 12 = _;   //~ ERROR LUS3001
    |                                       ^
-   = goal: Eq(size(Proved), 12)
+   = goal: size(Proved) == 12
    = hypotheses: 
 
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `Eq(size(Shape), 17)`, which is false as it stands
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `size(Shape) == 17`, which is false as it stands
   --> compiler/tests/holes/fail/the_size_of_a_closed_type_is_no_other_number/main.lus:30:37
    |
 30 | pub shape_size: size(Shape) == 17 = _;   //~ ERROR LUS3001
    |                                     ^
-   = goal: Eq(size(Shape), 17)
+   = goal: size(Shape) == 17
    = hypotheses: 
 
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `Eq(align(Shape), 1)`, which is false as it stands
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `align(Shape) == 1`, which is false as it stands
   --> compiler/tests/holes/fail/the_size_of_a_closed_type_is_no_other_number/main.lus:31:38
    |
 31 | pub shape_align: align(Shape) == 1 = _;   //~ ERROR LUS3001
    |                                      ^
-   = goal: Eq(align(Shape), 1)
+   = goal: align(Shape) == 1
    = hypotheses: 
 
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `Eq(size(Link), 16)`, which is false as it stands
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `size(Link) == 16`, which is false as it stands
   --> compiler/tests/holes/fail/the_size_of_a_closed_type_is_no_other_number/main.lus:32:35
    |
 32 | pub link_size: size(Link) == 16 = _;   //~ ERROR LUS3001
    |                                   ^
-   = goal: Eq(size(Link), 16)
+   = goal: size(Link) == 16
    = hypotheses: 
 
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `Eq(size(Nested), 33)`, which is false as it stands
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `size(Nested) == 33`, which is false as it stands
   --> compiler/tests/holes/fail/the_size_of_a_closed_type_is_no_other_number/main.lus:33:39
    |
 33 | pub nested_size: size(Nested) == 33 = _;   //~ ERROR LUS3001
    |                                       ^
-   = goal: Eq(size(Nested), 33)
+   = goal: size(Nested) == 33
    = hypotheses: 
 
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `Le(count, 24)`, and these numbers break it
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `count <= 24`, and these numbers break it
   --> compiler/tests/holes/fail/the_size_of_a_closed_type_is_no_other_number/main.lus:36:82
    |
 36 | pub inside = function (count: Nat, fits: size(Padded) <= count) -> count <= 24 { _ };   //~ ERROR LUS3001
    |                                                                                  ^
-   = goal: Le(count, 24)
+   = goal: count <= 24
    = hypotheses: fits
    = counterexample: count = 25
 9 errors

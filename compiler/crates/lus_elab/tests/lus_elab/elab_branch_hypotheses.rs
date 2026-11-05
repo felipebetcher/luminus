@@ -44,7 +44,7 @@ fn a_hypothesis_on_a_call_decides_a_goal_on_that_call_in_the_body() {
          pub f = function (i: u64, n: u64) -> u64 {\n\
          \x20   match i < n {\n\
          \x20       .Yes(proof = p) {\n\
-         \x20           same: Eq(lt(a = i, b = n), .Yes(proof = p)) = _;\n\
+         \x20           same: lt(a = i, b = n) == .Yes(proof = p) = _;\n\
          \x20           i\n\
          \x20       }\n\
          \x20       .No { n }\n\

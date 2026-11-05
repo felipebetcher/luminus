@@ -14,7 +14,7 @@ twice = function (room: Ref(Array(u8, 4)), content: ghost Array(u8, 4), access: 
 };
 
 // `bytes` holds `nat(n)`, which the type of `cells` names.
-expression = function (n: u64, cells: Array(u8, nat(n))) -> u64 {
+expression = function (n: u64, cells: Array(u8, n)) -> u64 {
     held = (bytes = nat(n), cells = cells);   //~ ERROR LUS2002
     n
 };

@@ -338,8 +338,8 @@ fn a_fact_in_a_field_is_read_only_where_its_constructor_is_visible() {
 #[test]
 fn a_decided_hole_inside_a_lambda_does_not_capture_the_scope() {
     passes(
-        "extern flip: tracked function (a: Nat, b: Nat, same: Eq(b, a)) -> Fact;\n\
-         fine = tracked function (v: View, w: View, a: Nat, b: Nat, known: Eq(a, b),\n\
+        "extern flip: tracked function (a: Nat, b: Nat, same: b == a) -> Fact;\n\
+         fine = tracked function (v: View, w: View, a: Nat, b: Nat, known: a == b,\n\
          \x20   seen: In(v), stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
          \x20       shown = flip(a = a, b = b);\n\
@@ -359,7 +359,7 @@ fn a_lambda_that_names_a_field_of_a_local_captures_that_field() {
             "open = tracked function (v: View, w: View, pair: (n: Nat, seen: In(v)),\n\
              \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {{\n\
              \x20   at_step(held = stamped, step = function (held = inner) {{\n\
-             \x20       same: Eq(pair.{field}, pair.{field}) = .Refl;\n\
+             \x20       same: pair.{field} == pair.{field} = .Refl;\n\
              \x20       (given = inner)\n\
              \x20   }});\n\
              }};\n"
@@ -376,7 +376,7 @@ fn a_lambda_that_names_a_field_of_a_local_captures_that_field() {
 #[test]
 fn a_hole_in_a_lambda_that_names_a_field_of_a_local_mentions_that_field() {
     passes(
-        "extern proves: tracked function (x: Nat, f: function (y: Nat) -> Eq(x, x)) -> Fact;\n\
+        "extern proves: tracked function (x: Nat, f: function (y: Nat) -> x == x) -> Fact;\n\
          open = tracked function (v: View, pair: (n: Nat, seen: In(v))) -> Fact {\n\
          \x20   proves(x = pair.n, f = function (y) { _ })\n\
          };\n",
@@ -418,7 +418,7 @@ fn a_capture_of_a_variable_of_a_class_not_known_needs_the_fact_in_scope() {
         "open = tracked function (T: Type, head: ghost T, v: View, w: View,\n\
          \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
-         \x20       same: Eq(head, head) = .Refl;\n\
+         \x20       same: head == head = .Refl;\n\
          \x20       (given = inner)\n\
          \x20   });\n\
          };\n",
@@ -429,7 +429,7 @@ fn a_capture_of_a_variable_of_a_class_not_known_needs_the_fact_in_scope() {
         "closed = tracked function (T: Type, objective: Objective(T), head: ghost T, v: View, w: View,\n\
          \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
-         \x20       same: Eq(head, head) = .Refl;\n\
+         \x20       same: head == head = .Refl;\n\
          \x20       (given = inner)\n\
          \x20   });\n\
          };\n",
@@ -446,7 +446,7 @@ fn a_capture_of_a_variable_of_a_type_that_runs_needs_the_fact_in_scope() {
         "copied = tracked function (T: free Type, head: ghost T, v: View, w: View,\n\
          \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
-         \x20       same: Eq(head, head) = .Refl;\n\
+         \x20       same: head == head = .Refl;\n\
          \x20       (given = inner)\n\
          \x20   });\n\
          };\n",
@@ -456,7 +456,7 @@ fn a_capture_of_a_variable_of_a_type_that_runs_needs_the_fact_in_scope() {
         "copied = tracked function (T: free Type, objective: Objective(T), head: ghost T, v: View,\n\
          \x20   w: View, stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
-         \x20       same: Eq(head, head) = .Refl;\n\
+         \x20       same: head == head = .Refl;\n\
          \x20       (given = inner)\n\
          \x20   });\n\
          };\n",
@@ -474,7 +474,7 @@ fn a_tuple_that_holds_a_fact_of_its_thread_is_not_captured_whatever_its_class() 
                 "open = tracked function (v: View, w: View, both: ghost {ty},\n\
                  \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {{\n\
                  \x20   at_step(held = stamped, step = function (held = inner) {{\n\
-                 \x20       same: Eq(both, both) = .Refl;\n\
+                 \x20       same: both == both = .Refl;\n\
                  \x20       (given = inner)\n\
                  \x20   }});\n\
                  }};\n"
@@ -493,7 +493,7 @@ fn a_call_at_a_known_type_writes_no_fact_of_objective() {
         "copied = tracked function (T: free Type, objective: Objective(T), head: ghost T, v: View,\n\
          \x20   w: View, stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
-         \x20       same: Eq(head, head) = .Refl;\n\
+         \x20       same: head == head = .Refl;\n\
          \x20       (given = inner)\n\
          \x20   });\n\
          };\n\
@@ -514,7 +514,7 @@ fn a_capture_of_a_variable_of_a_tracked_sort_needs_the_fact_in_scope() {
         "open = tracked function (T: tracked Type, head: ghost T, v: View, w: View,\n\
          \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
-         \x20       same: Eq(head, head) = .Refl;\n\
+         \x20       same: head == head = .Refl;\n\
          \x20       (given = inner)\n\
          \x20   });\n\
          };\n",
@@ -524,7 +524,7 @@ fn a_capture_of_a_variable_of_a_tracked_sort_needs_the_fact_in_scope() {
         "closed = tracked function (T: tracked Type, objective: Objective(T), head: ghost T,\n\
          \x20   v: View, w: View, stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
-         \x20       same: Eq(head, head) = .Refl;\n\
+         \x20       same: head == head = .Refl;\n\
          \x20       (given = inner)\n\
          \x20   });\n\
          };\n",
@@ -539,7 +539,7 @@ fn a_capture_of_a_variable_of_a_sort_in_the_program_needs_the_fact_in_scope() {
         "held = tracked function (T: linear Type, head: ghost T, v: View, w: View,\n\
          \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
-         \x20       same: Eq(head, head) = .Refl;\n\
+         \x20       same: head == head = .Refl;\n\
          \x20       (given = inner)\n\
          \x20   });\n\
          };\n",
@@ -570,10 +570,10 @@ fn a_lambda_in_an_erased_function_captures_no_field_of_a_class_not_known() {
     let text = fails(
         "LUS4028",
         "Box = ghost type (T: Type) { pub Box(item: T) };\n\
-         inside = function (T: Type, b: Box(T)) -> Eq(b, b) {\n\
+         inside = function (T: Type, b: Box(T)) -> b == b {\n\
          \x20   match b {\n\
          \x20       .Box(item) {\n\
-         \x20           f = function (n: Nat) -> Eq(item, item) { .Refl };\n\
+         \x20           f = function (n: Nat) -> item == item { .Refl };\n\
          \x20           .Refl\n\
          \x20       }\n\
          \x20   }\n\
@@ -582,10 +582,10 @@ fn a_lambda_in_an_erased_function_captures_no_field_of_a_class_not_known() {
     assert!(text.contains("variable: item"), "{text}");
     passes(
         "Box = ghost type (T: Type) { pub Box(item: T) };\n\
-         inside = function (T: Type, objective: Objective(T), b: Box(T)) -> Eq(b, b) {\n\
+         inside = function (T: Type, objective: Objective(T), b: Box(T)) -> b == b {\n\
          \x20   match b {\n\
          \x20       .Box(item) {\n\
-         \x20           f = function (n: Nat) -> Eq(item, item) { .Refl };\n\
+         \x20           f = function (n: Nat) -> item == item { .Refl };\n\
          \x20           .Refl\n\
          \x20       }\n\
          \x20   }\n\
@@ -601,8 +601,8 @@ fn a_lambda_in_an_erased_function_captures_no_field_of_a_class_not_known() {
 fn a_lambda_whose_binder_type_mentions_a_fact_of_its_thread_captures_it() {
     let text = fails(
         "LUS4028",
-        "binder = function (v: View, seen: In(v)) -> (f: function (p: Eq(seen, seen)) -> Unit) {\n\
-         \x20   (f = function (p: Eq(seen, seen)) { .Unit })\n\
+        "binder = function (v: View, seen: In(v)) -> (f: function (p: seen == seen) -> Unit) {\n\
+         \x20   (f = function (p: seen == seen) { .Unit })\n\
          };\n",
     );
     assert!(text.contains("variable: seen"), "{text}");
@@ -615,7 +615,7 @@ fn a_local_function_whose_binder_type_mentions_a_fact_of_its_thread_captures_it(
     let text = fails(
         "LUS4028",
         "local = tracked function (v: View, seen: In(v)) {\n\
-         \x20   inner = function (p: Eq(seen, seen)) -> Unit { .Unit };\n\
+         \x20   inner = function (p: seen == seen) -> Unit { .Unit };\n\
          };\n",
     );
     assert!(text.contains("variable: seen"), "{text}");
@@ -627,15 +627,15 @@ fn a_local_function_whose_binder_type_mentions_a_fact_of_its_thread_captures_it(
 fn a_binder_type_over_a_type_variable_needs_the_fact_in_scope() {
     let text = fails(
         "LUS4028",
-        "open = function (T: Type, x: T) -> (f: function (p: Eq(x, x)) -> Unit) {\n\
-         \x20   (f = function (p: Eq(x, x)) { .Unit })\n\
+        "open = function (T: Type, x: T) -> (f: function (p: x == x) -> Unit) {\n\
+         \x20   (f = function (p: x == x) { .Unit })\n\
          };\n",
     );
     assert!(text.contains("variable: x"), "{text}");
     passes(
         "closed = function (T: Type, objective: Objective(T), x: T)\n\
-         \x20   -> (f: function (p: Eq(x, x)) -> Unit) {\n\
-         \x20   (f = function (p: Eq(x, x)) { .Unit })\n\
+         \x20   -> (f: function (p: x == x) -> Unit) {\n\
+         \x20   (f = function (p: x == x) { .Unit })\n\
          };\n",
     );
 }
@@ -671,15 +671,15 @@ fn a_tuple_type_over_a_type_variable_is_the_tuple_type_of_its_instance() {
 fn a_captured_token_is_held_at_zero_and_a_captured_fact_is_not_objective() {
     passes(
         "Holder = tracked type { pub Holder(n: u64, token: Token) };\n\
-         token = function (h: ghost Holder) -> (f: function (p: Eq(h, h)) -> Unit) {\n\
-         \x20   (f = function (p: Eq(h, h)) { .Unit })\n\
+         token = function (h: ghost Holder) -> (f: function (p: h == h) -> Unit) {\n\
+         \x20   (f = function (p: h == h) { .Unit })\n\
          };\n",
     );
     let text = fails(
         "LUS4028",
         "Mixed = tracked type (v: View) { pub Mixed(token: Token, seen: In(v)) };\n\
-         fact = function (v: View, m: ghost Mixed(v)) -> (f: function (p: Eq(m, m)) -> Unit) {\n\
-         \x20   (f = function (p: Eq(m, m)) { .Unit })\n\
+         fact = function (v: View, m: ghost Mixed(v)) -> (f: function (p: m == m) -> Unit) {\n\
+         \x20   (f = function (p: m == m) { .Unit })\n\
          };\n",
     );
     assert!(text.contains("variable: m"), "{text}");

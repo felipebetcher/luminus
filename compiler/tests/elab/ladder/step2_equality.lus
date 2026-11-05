@@ -51,13 +51,13 @@ pub Eq = prop type (T: Type, left: T, right: T) {
     pub Refl: Self(left, left),
 };
 
-pub sym = function (T: Type, a: T, b: T, eq: Eq(a, b)) -> Eq(b, a) {
+pub sym = function (T: Type, a: T, b: T, eq: a == b) -> b == a {
     match eq {
         .Refl { .Refl }
     }
 };
 
-pub trans = function (T: Type, a: T, b: T, c: T, ab: Eq(a, b), bc: Eq(b, c)) -> Eq(a, c) {
+pub trans = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {
     match bc {
         .Refl { ab }
     }
@@ -72,8 +72,8 @@ pub cong = function (
     f: ghost function (x: A) -> B,
     a: A,
     b: A,
-    eq: Eq(a, b),
-) -> Eq(f(a), f(b)) {
+    eq: a == b,
+) -> f(a) == f(b) {
     match eq {
         .Refl { .Refl }
     }
@@ -90,7 +90,7 @@ pub cast = function (
     to: ghost T,
     Family: function (x: T) -> Type,
     value: Family(from),
-    eq: Eq(from, to),
+    eq: from == to,
 ) -> Family(to) {
     match eq {
         .Refl { value }
@@ -109,8 +109,8 @@ pub cong_with = function (
     held: ghost H,
     a: A(held),
     b: A(held),
-    eq: Eq(a, b),
-) -> Eq(f(held, a), f(held, b)) {
+    eq: a == b,
+) -> f(held, a) == f(held, b) {
     match eq {
         .Refl { .Refl }
     }
@@ -124,7 +124,7 @@ pub cast_with = function (
     from: ghost T(held),
     to: ghost T(held),
     value: Family(held, from),
-    eq: Eq(from, to),
+    eq: from == to,
 ) -> Family(held, to) {
     match eq {
         .Refl { value }

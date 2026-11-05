@@ -4,8 +4,8 @@ error[LUS5005]: cannot prove that it ends: no state of this loop goes down struc
 10 |     loop (n) {   //~ ERROR LUS5005
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = structural: n
-   = tried: measure = nat(n), goal = Lt(nat(n), nat(n)), counterexample = nat(n) = 0
-note: with `nat(n)` this call owes `Lt(nat(n), nat(n))`: nat(n) = 0 breaks it
+   = tried: measure = nat(n), goal = nat(n) < nat(n), counterexample = nat(n) = 0
+note: with `nat(n)` this call owes `nat(n) < nat(n)`: nat(n) = 0 breaks it
   --> compiler/tests/holes/fail/a_measure_that_no_candidate_finds/main.lus:11:9
 note: write a `fuel`, or `unbounded` on a loop
   --> compiler/tests/holes/fail/a_measure_that_no_candidate_finds/main.lus:10:5

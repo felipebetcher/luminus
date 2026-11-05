@@ -348,10 +348,10 @@ pub use_it = function (a: Nat, b: Nat) -> u64 {{
 #[test]
 fn a_hole_of_le_is_decided_and_leaves_a_hole_in_the_core() {
     // `a <= a + b` holds for every pair of natural numbers.
-    let out = with_goal("Le(a, add(a, b))");
+    let out = with_goal("a <= a + b");
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
-    assert_eq!(out.goals(), vec!["Le(a, add(a, b))"]);
+    assert_eq!(out.goals(), vec!["a <= a + b"]);
     // A decided hole prints as a bare `_` (`lang.md` 3.1).
     let body = body_of(&out, "use_it");
     assert!(body.contains("lemma(a, b, _)"), "{body}");
@@ -359,7 +359,7 @@ fn a_hole_of_le_is_decided_and_leaves_a_hole_in_the_core() {
 
 #[test]
 fn a_hole_of_lt_is_decided_although_lt_is_a_definition() {
-    let out = with_goal("Lt(a, .Succ(add(a, b)))");
+    let out = with_goal("a < .Succ(a + b)");
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
 }
@@ -367,21 +367,21 @@ fn a_hole_of_lt_is_decided_although_lt_is_a_definition() {
 #[test]
 fn a_hole_of_an_equality_between_two_nat_terms_is_decided_by_arithmetic() {
     // `Eq` over `Nat` is two inequalities and no congruence (`lang.md` 3.1).
-    let out = with_goal("Eq(add(a, b), add(b, a))");
+    let out = with_goal("a + b == b + a");
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
 }
 
 #[test]
 fn a_hole_of_a_not_of_an_inequality_is_decided() {
-    let out = with_goal("Not(Le(.Succ(a), a))");
+    let out = with_goal("Not(.Succ(a) <= a)");
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
 }
 
 #[test]
 fn a_hole_of_a_not_of_an_equality_between_two_nat_terms_is_decided() {
-    let out = with_goal("Not(Eq(a, .Succ(a)))");
+    let out = with_goal("a != .Succ(a)");
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
 }
@@ -389,7 +389,7 @@ fn a_hole_of_a_not_of_an_equality_between_two_nat_terms_is_decided() {
 #[test]
 fn a_hole_that_needs_a_truncated_sub_and_a_half_is_decided() {
     // `sub` is truncated and `half` is two facts (`lang.md` 3.1).
-    let out = with_goal("Le(half(sub(a, b)), a)");
+    let out = with_goal("half(sub(a, b)) <= a");
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
 }
@@ -402,7 +402,7 @@ const LISTS: &str = "\
 pub extern lemma: function (
     xs: List(u64),
     ys: List(u64),
-    proof: Eq(xs, ys),
+    proof: xs == ys,
 ) -> u64;
 ";
 
@@ -410,7 +410,7 @@ pub extern lemma: function (
 fn an_equality_at_another_type_is_decided_from_a_hypothesis() {
     let out = run(&format!(
         "{LISTS}
-pub use_it = function (xs: List(u64), ys: List(u64), known: Eq(xs, ys)) -> u64 {{
+pub use_it = function (xs: List(u64), ys: List(u64), known: xs == ys) -> u64 {{
     lemma(xs = xs, ys = ys)
 }};
 "
@@ -428,7 +428,7 @@ fn an_equality_at_another_type_is_decided_by_congruence() {
     // closes the goal from an equality between the heads (`lang.md` 3.2).
     let out = run(&format!(
         "{LISTS}
-pub use_it = function (a: u64, b: u64, xs: List(u64), known: Eq(a, b)) -> u64 {{
+pub use_it = function (a: u64, b: u64, xs: List(u64), known: a == b) -> u64 {{
     lemma(xs = .Cons(a, xs), ys = .Cons(b, xs))
 }};
 "
@@ -453,7 +453,7 @@ pub use_it = function (
     a: u64,
     xs: List(u64),
     other: List(Nat),
-    big: Eq(other, replicate(16384, 0)),
+    big: other == replicate(16384, 0),
 ) -> u64 {{
     lemma(xs = append(.Cons(a, .Nil), xs), ys = .Cons(a, xs))
 }};
@@ -478,11 +478,11 @@ fn a_function_that_ends_in_years_is_cut_short() {
 pub twice = function (w: Nat) -> Nat {
     match w {
         .Zero { 1 }
-        .Succ(w1) { add(self(w1), self(w1)) }
+        .Succ(w1) { self(w1) + self(w1) }
     }
 };
 
-pub small = function (x: Nat, below: Lt(x, twice(64))) -> Lt(x, .Succ(twice(64))) { _ };
+pub small = function (x: Nat, below: x < twice(64)) -> x < .Succ(twice(64)) { _ };
 ");
     let codes: Vec<String> = out
         .diagnostics
@@ -499,7 +499,7 @@ fn a_goal_the_computed_reading_cannot_decide_is_read_again_folded() {
     // joins `other` with that call, and `.Cons(1, _)` of both is congruence:
     // the folded reading decides it, with `big` in the proof.
     let out = run("\
-pub deep = function (other: List(Nat), big: Eq(other, replicate(16384, 0)))
+pub deep = function (other: List(Nat), big: other == replicate(16384, 0))
     -> Eq(.Cons(1, other), .Cons(1, replicate(16384, 0)), T = List(Nat)) {
     _
 };
@@ -531,7 +531,7 @@ pub flat: NoSize(Heap) = _;
 fn a_hole_of_no_size_of_a_record_of_erased_fields_is_decided() {
     let out = run("\
 pub Witness = type (n: Nat) {
-    pub Witness(small: Le(0, n), same: Eq(n, n)),
+    pub Witness(small: 0 <= n, same: n == n),
 };
 
 pub flat: NoSize(Witness(3)) = _;
@@ -546,7 +546,7 @@ fn a_hole_of_a_function_type_to_no_size_is_decided_under_its_parameter() {
     // in the goal a reader sees (`lang.md` section 3).
     let out = run("\
 pub Witness = type (n: Nat) {
-    pub Witness(same: Eq(n, n)),
+    pub Witness(same: n == n),
 };
 
 pub flat: function (shares: Nat) -> NoSize(Witness(shares)) = _;
@@ -563,7 +563,7 @@ pub flat: function (shares: Nat) -> NoSize(Witness(shares)) = _;
 /// A lemma that takes a `Lex` over two `Nat` measures, both ordered by `Lt`
 /// through a definition of its own.
 const LEX: &str = "\
-pub less = function (m: Nat, n: Nat) -> Type { Lt(m, n) };
+pub less = function (m: Nat, n: Nat) -> Type { m < n };
 ";
 
 #[test]
@@ -628,13 +628,13 @@ pub use_it = function (a: Nat, b: Nat) -> u64 {{
 // ---- what a hole reads out of the scope (lang.md 3.1) ------------------------
 
 /// A lemma that wants `a <= b`.
-const LE: &str = "pub extern lemma: function (a: Nat, b: Nat, proof: Le(a, b)) -> u64;\n";
+const LE: &str = "pub extern lemma: function (a: Nat, b: Nat, proof: a <= b) -> u64;\n";
 
 #[test]
 fn an_erased_local_of_a_goal_form_is_a_hypothesis() {
     let out = run(&format!(
         "{LE}
-pub use_it = function (a: Nat, b: Nat, known: Le(a, b), other: Nat) -> u64 {{
+pub use_it = function (a: Nat, b: Nat, known: a <= b, other: Nat) -> u64 {{
     lemma(a = a, b = b)
 }};
 "
@@ -642,17 +642,17 @@ pub use_it = function (a: Nat, b: Nat, known: Le(a, b), other: Nat) -> u64 {{
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
     // Only what is of a goal form is read; `other: Nat` says nothing.
-    assert_eq!(out.hypotheses(0), vec!["known: Le(a, b)".to_string()]);
+    assert_eq!(out.hypotheses(0), vec!["known: a <= b".to_string()]);
 }
 
 #[test]
 fn an_erased_field_of_a_record_in_scope_is_a_hypothesis_by_path() {
     let out = run("\
 pub Bounded = type (limit: Nat) {
-    pub Bounded(value: u64, value_ok: Le(nat(value), limit)),
+    pub Bounded(value: u64, value_ok: value <= limit),
 };
 
-pub extern lemma: function (n: u64, limit: Nat, small: Lt(nat(n), .Succ(limit))) -> u64;
+pub extern lemma: function (n: u64, limit: Nat, small: nat(n) < .Succ(limit)) -> u64;
 
 pub use_it = function (limit: Nat, box: Bounded(limit)) -> u64 {
     lemma(n = box.value, limit = limit)
@@ -662,7 +662,7 @@ pub use_it = function (limit: Nat, box: Bounded(limit)) -> u64 {
     assert!(out.all_decided(), "{:?}", out.goals());
     assert_eq!(
         out.hypotheses(0),
-        vec!["box.value_ok: Le(nat(box.value), limit)".to_string()]
+        vec!["box.value_ok: box.value <= limit".to_string()]
     );
 }
 
@@ -672,14 +672,14 @@ fn a_field_of_a_field_of_a_record_in_scope_is_a_hypothesis_by_path() {
     // path (`lang.md` 2.10).
     let out = run("\
 pub Inner = type (limit: Nat) {
-    pub Inner(value: u64, value_ok: Le(nat(value), limit)),
+    pub Inner(value: u64, value_ok: value <= limit),
 };
 
 pub Outer = type (limit: Nat) {
     pub Outer(box: Inner(limit)),
 };
 
-pub extern lemma: function (n: u64, limit: Nat, small: Lt(nat(n), .Succ(limit))) -> u64;
+pub extern lemma: function (n: u64, limit: Nat, small: nat(n) < .Succ(limit)) -> u64;
 
 pub use_it = function (limit: Nat, wrap: Outer(limit)) -> u64 {
     lemma(n = wrap.box.value, limit = limit)
@@ -689,7 +689,7 @@ pub use_it = function (limit: Nat, wrap: Outer(limit)) -> u64 {
     assert!(out.all_decided(), "{:?}", out.goals());
     assert_eq!(
         out.hypotheses(0),
-        vec!["wrap.box.value_ok: Le(nat(wrap.box.value), limit)".to_string()]
+        vec!["wrap.box.value_ok: wrap.box.value <= limit".to_string()]
     );
 }
 
@@ -699,9 +699,9 @@ fn the_equation_an_operator_leaves_behind_is_a_hypothesis_named_by_the_operator(
     // (`lang.md` 2.12), which every later hole reads. The program has no name
     // for it, so it is listed by the operator (`lang.md` 3.1).
     let out = run("\
-pub above = function (a: u64, b: u64, fits: Lt(add(nat(a), nat(b)), pow2(64))) -> u64 {
+pub above = function (a: u64, b: u64, fits: a + b < pow2(64)) -> u64 {
     sum = a + b;
-    grown: Le(nat(a), nat(sum)) = _;
+    grown: nat(a) <= nat(sum) = _;
     sum
 };
 ");
@@ -718,8 +718,8 @@ pub above = function (a: u64, b: u64, fits: Lt(add(nat(a), nat(b)), pow2(64))) -
 /// A runtime decision that brings a proof into scope, and a lemma that wants
 /// one (`lang.md` section 3).
 const A_DECISION: &str = "\
-pub extern decide_le: function (a: Nat, b: Nat) -> Dec(Le(a, b));
-pub extern lemma: function (a: Nat, b: Nat, proof: Le(a, b)) -> u64;
+pub extern decide_le: function (a: Nat, b: Nat) -> Dec(a <= b);
+pub extern lemma: function (a: Nat, b: Nat, proof: a <= b) -> u64;
 ";
 
 #[test]
@@ -740,8 +740,8 @@ pub probe = function (a: Nat, b: Nat) -> u64 {{
     assert_eq!(
         named.hypotheses(0),
         vec![
-            "small: Le(a, b)".to_string(),
-            "the hypothesis of the branch `.Yes(proof = small)` at line 5: Eq(decide_le(a = a, b = b), Yes)"
+            "small: a <= b".to_string(),
+            "the hypothesis of the branch `.Yes(proof = small)` at line 5: decide_le(a = a, b = b) == Yes"
                 .to_string(),
         ]
     );
@@ -759,8 +759,8 @@ pub probe = function (a: Nat, b: Nat) -> u64 {{
     assert_eq!(
         nameless.hypotheses(0),
         vec![
-            "the `proof` that `.Yes` leaves out at line 5: Le(a, b)".to_string(),
-            "the hypothesis of the branch `.Yes` at line 5: Eq(decide_le(a = a, b = b), Yes)"
+            "the `proof` that `.Yes` leaves out at line 5: a <= b".to_string(),
+            "the hypothesis of the branch `.Yes` at line 5: decide_le(a = a, b = b) == Yes"
                 .to_string(),
         ]
     );
@@ -773,7 +773,7 @@ fn a_fact_matched_with_an_underscore_is_a_hypothesis_with_no_name() {
     // and `_` discards one (`lang.md` 2.6).
     let out = run(&format!(
         "{LE}
-pub extern both: function (a: Nat, b: Nat) -> (low: Le(a, b), high: Le(b, a));
+pub extern both: function (a: Nat, b: Nat) -> (low: a <= b, high: b <= a);
 pub use_it = function (a: Nat, b: Nat) -> u64 {{
     (_, high) = both(a = a, b = b);
     lemma(a = a, b = b)
@@ -785,10 +785,10 @@ pub use_it = function (a: Nat, b: Nat) -> u64 {{
     assert_eq!(
         out.hypotheses(0),
         vec![
-            "the `low` bound by `_` at line 5: Le(a, b)".to_string(),
-            "high: Le(b, a)".to_string(),
+            "the `low` bound by `_` at line 5: a <= b".to_string(),
+            "high: b <= a".to_string(),
             "the hypothesis of the branch `(_, high)` at line 5: \
-             Eq(both(a = a, b = b), (the `low` bound by `_` at line 5, high))"
+             both(a = a, b = b) == (the `low` bound by `_` at line 5, high)"
                 .to_string(),
         ]
     );
@@ -800,7 +800,7 @@ fn a_fact_under_a_nested_underscore_is_a_hypothesis_with_no_name() {
     let out = run(&format!(
         "{LE}
 pub Boxed = type (a: Nat, b: Nat) {{
-    pub Boxed(value: u64, both: (low: Le(a, b), high: Le(b, a))),
+    pub Boxed(value: u64, both: (low: a <= b, high: b <= a)),
 }};
 
 pub use_it = function (a: Nat, b: Nat, box: Boxed(a, b)) -> u64 {{
@@ -815,13 +815,13 @@ pub use_it = function (a: Nat, b: Nat, box: Boxed(a, b)) -> u64 {{
     assert!(
         found
             .iter()
-            .any(|text| text == "the `low` bound by `_` at line 8: Le(a, b)"),
+            .any(|text| text == "the `low` bound by `_` at line 8: a <= b"),
         "{found:?}"
     );
 }
 
 /// A lemma that states a fact and runs nothing.
-const A_FACT: &str = "pub extern grows: function (a: Nat) -> Le(a, add(a, 1));\n";
+const A_FACT: &str = "pub extern grows: function (a: Nat) -> a <= a + 1;\n";
 
 #[test]
 fn the_fact_a_statement_leaves_is_a_hypothesis_with_no_name() {
@@ -831,7 +831,7 @@ fn the_fact_a_statement_leaves_is_a_hypothesis_with_no_name() {
         "{A_FACT}{LE}
 pub use_it = function (a: Nat) -> u64 {{
     grows(a = a);
-    lemma(a = a, b = add(a, 1))
+    lemma(a = a, b = a + 1)
 }};
 "
     ));
@@ -839,7 +839,7 @@ pub use_it = function (a: Nat) -> u64 {{
     assert!(out.all_decided(), "{:?}", out.goals());
     assert_eq!(
         out.hypotheses(0),
-        vec!["the fact `grows(a = a)` at line 5: Le(a, add(a, 1))".to_string()]
+        vec!["the fact `grows(a = a)` at line 5: a <= a + 1".to_string()]
     );
 }
 
@@ -850,7 +850,7 @@ fn a_fact_bound_to_an_underscore_is_a_hypothesis_with_no_name() {
         "{A_FACT}{LE}
 pub use_it = function (a: Nat) -> u64 {{
     _ = grows(a = a);
-    lemma(a = a, b = add(a, 1))
+    lemma(a = a, b = a + 1)
 }};
 "
     ));
@@ -858,7 +858,7 @@ pub use_it = function (a: Nat) -> u64 {{
     assert!(out.all_decided(), "{:?}", out.goals());
     assert_eq!(
         out.hypotheses(0),
-        vec!["the fact `grows(a = a)` at line 5: Le(a, add(a, 1))".to_string()]
+        vec!["the fact `grows(a = a)` at line 5: a <= a + 1".to_string()]
     );
 }
 
@@ -928,7 +928,7 @@ fn an_equality_hole_that_fails_lists_a_fact_with_no_name_by_its_origin() {
     // LUS3002 lists the facts in scope the same way (`lang.md` 3.1).
     let out = run(&format!(
         "{A_FACT}
-pub same = function (a: Nat, items: List(u64)) -> Eq(append(items, .Nil), items) {{
+pub same = function (a: Nat, items: List(u64)) -> append(items, .Nil) == items {{
     grows(a = a);
     _
 }};
@@ -944,7 +944,7 @@ fn a_goal_is_read_under_what_a_match_branch_refines() {
     // `.Succ(length(tail))` there (`lang.md` 2.6).
     let out = run("\
 pub trim = function (items: List(u64)) -> Nat {
-    got: (size: Nat, ok: Le(size, length(items))) = match items {
+    got: (size: Nat, ok: size <= length(items)) = match items {
         .Nil { (_, size = 0) }
         .Cons(head, tail) { (_, size = length(tail)) }
     };
@@ -962,9 +962,9 @@ fn the_second_hole_of_a_definition_reads_its_own_scope() {
     // in and nothing of that failure.
     let out = run(&format!(
         "{LE}
-pub use_it = function (a: Nat, b: Nat, known: Le(b, a)) -> u64 {{
+pub use_it = function (a: Nat, b: Nat, known: b <= a) -> u64 {{
     first = lemma(a = a, b = b);
-    second: Le(b, add(b, a)) = _;
+    second: b <= b + a = _;
     first
 }};
 "
@@ -978,10 +978,10 @@ pub use_it = function (a: Nat, b: Nat, known: Le(b, a)) -> u64 {{
             .position(|found| found == goal)
             .unwrap_or_else(|| panic!("no hole of `{goal}` in {:?}", out.goals()))
     };
-    let (failed, second) = (at("Le(a, b)"), at("Le(b, add(b, a))"));
+    let (failed, second) = (at("a <= b"), at("b <= b + a"));
     assert!(!out.holes[failed].is_decided(), "{:?}", out.goals());
     assert!(out.holes[second].is_decided(), "{:?}", out.goals());
-    assert_eq!(out.hypotheses(second), vec!["known: Le(b, a)".to_string()]);
+    assert_eq!(out.hypotheses(second), vec!["known: b <= a".to_string()]);
     // One error for the definition, and it is the hole that failed.
     assert_eq!(out.only().code.to_string(), "LUS3001");
 }
@@ -990,9 +990,9 @@ pub use_it = function (a: Nat, b: Nat, known: Le(b, a)) -> u64 {{
 
 #[test]
 fn an_arithmetic_hole_that_fails_shows_a_counterexample() {
-    let out = with_goal("Le(b, a)");
+    let out = with_goal("b <= a");
     assert_eq!(out.only().code.to_string(), "LUS3001");
-    assert_eq!(out.field("goal"), "Le(b, a)");
+    assert_eq!(out.field("goal"), "b <= a");
     assert_eq!(out.field("counterexample"), "b = 1, a = 0");
 }
 
@@ -1006,7 +1006,7 @@ fn a_goal_outside_the_fragment_is_a_counterexample_over_an_opaque_atom() {
 pub extern lemma: function (
     xs: List(u64),
     ys: List(u64),
-    proof: Le(length(xs), length(append(xs, ys))),
+    proof: length(xs) <= length(append(xs, ys)),
 ) -> u64;
 pub use_it = function (xs: List(u64), ys: List(u64)) -> u64 {
     lemma(xs = xs, ys = ys)
@@ -1022,7 +1022,7 @@ fn an_equality_hole_that_fails_shows_the_two_forms_and_the_difference() {
     // No rule about `List` is built in, so `append(items, .Nil)` and `items`
     // differ at their heads (`lang.md` 3.2).
     let out = run("\
-pub same = function (items: List(u64)) -> Eq(append(items, .Nil), items) {
+pub same = function (items: List(u64)) -> append(items, .Nil) == items {
     _
 };
 ");
@@ -1042,10 +1042,10 @@ pub read_twice = function (
     items: List(u64),
     i: Nat,
     j: Nat,
-    same: Eq(i, j),
-    fi: Lt(i, length(items)),
-    fj: Lt(j, length(items)),
-) -> Eq(nth(items, i, fi), nth(items, j, fj)) {
+    same: i == j,
+    fi: i < length(items),
+    fj: j < length(items),
+) -> nth(items, i, fi) == nth(items, j, fj) {
     _
 };
 ");
@@ -1057,10 +1057,7 @@ pub read_twice = function (
         "{:?}",
         out.notes()
     );
-    assert_eq!(
-        out.field("lemma"),
-        "Eq(nth(items, i, fi), nth(items, j, fj))"
-    );
+    assert_eq!(out.field("lemma"), "nth(items, i, fi) == nth(items, j, fj)");
 }
 
 #[test]
@@ -1096,7 +1093,7 @@ fn no_size_that_fails_names_the_two_constructors_whose_results_unify() {
 /// has to decide it.
 const THROUGH_A_FUNCTION: &str = "\
 extern f: function (n: Nat) -> List(u64);
-extern lemma: function (xs: List(u64), ys: List(u64), same: Eq(xs, ys)) -> u64;
+extern lemma: function (xs: List(u64), ys: List(u64), same: xs == ys) -> u64;
 ";
 
 #[test]
@@ -1108,7 +1105,7 @@ fn the_goal_of_an_arithmetic_leaf_names_the_type_of_every_binder() {
     // would not be the type of that application.
     let out = run(&format!(
         "{THROUGH_A_FUNCTION}
-pub use_it = function (m: Nat, n: Nat, one: Le(m, n), two: Le(n, m)) -> u64 {{
+pub use_it = function (m: Nat, n: Nat, one: m <= n, two: n <= m) -> u64 {{
     lemma(xs = f(m), ys = f(n))
 }};
 "
@@ -1147,8 +1144,8 @@ fn a_refutation_of_an_equality_of_two_u64_says_their_numbers_differ() {
     // reads as "`nat(a)` and `nat(b)` differ" (`lang.md` 3.1). `nat_inj` of
     // `machine.lus` is the assumption behind that reading.
     let out = run("\
-keep = function (a: u64, b: u64, d: Not(Eq(nat(a), nat(b)))) -> u64 { a };
-pub probe = function (a: u64, b: u64, differ: Not(Eq(a, b))) -> u64 {
+keep = function (a: u64, b: u64, d: nat(a) != nat(b)) -> u64 { a };
+pub probe = function (a: u64, b: u64, differ: a != b) -> u64 {
     keep(a, b)
 };
 ");
@@ -1185,10 +1182,10 @@ fn an_argument_that_is_a_call_is_put_to_arithmetic() {
 pub use_it = function (
     x: u64,
     y: u64,
-    one: Le(nat(x), nat(y)),
-    two: Le(nat(y), nat(x)),
+    one: nat(x) <= nat(y),
+    two: nat(y) <= nat(x),
 ) -> u64 {{
-    lemma(xs = f(nat(x)), ys = f(nat(y)))
+    lemma(xs = f(x), ys = f(y))
 }};
 "
     ));
@@ -1206,11 +1203,11 @@ fn a_hole_reads_every_hypothesis_of_its_scope() {
     // hundred that say nothing of it.
     let mut binders = String::new();
     for at in 0..300 {
-        binders.push_str(&format!(", h{at}: Le(a, a)"));
+        binders.push_str(&format!(", h{at}: a <= a"));
     }
     let out = run(&format!(
         "{LE}
-pub use_it = function (a: Nat, b: Nat{binders}, known: Le(a, b)) -> u64 {{
+pub use_it = function (a: Nat, b: Nat{binders}, known: a <= b) -> u64 {{
     lemma(a = a, b = b)
 }};
 "
@@ -1225,7 +1222,7 @@ fn a_hole_with_every_hypothesis_read_has_no_note() {
     // so the error has nothing to say of a limit.
     let mut binders = String::new();
     for at in 0..300 {
-        binders.push_str(&format!(", h{at}: Le(a, a)"));
+        binders.push_str(&format!(", h{at}: a <= a"));
     }
     let out = run(&format!(
         "{LE}
@@ -1246,7 +1243,7 @@ fn a_hole_that_did_not_look_deep_enough_into_a_record_is_not_decided() {
     // says which fields were left out.
     let out = run(&format!(
         "{LE}
-pub Four = type (limit: Nat) {{ pub Four(fits: Le(0, limit)) }};
+pub Four = type (limit: Nat) {{ pub Four(fits: 0 <= limit) }};
 pub Three = type (limit: Nat) {{ pub Three(down: Four(limit)) }};
 pub Two = type (limit: Nat) {{ pub Two(down: Three(limit)) }};
 pub One = type (limit: Nat) {{ pub One(down: Two(limit)) }};
@@ -1340,15 +1337,15 @@ fn a_hypothesis_bound_to_a_decided_hole_is_stored_with_that_hole_solved() {
     // is left in it. The second hole holds the one hypothesis its
     // certificate names (`lang.md` section 3).
     let out = run("\
-pub extern lemma: function (a: Nat, b: Nat, proof: Lt(a, b)) -> u64;
-pub use_it = function (a: Nat, b: Nat, known: Lt(a, b)) -> u64 {
-    fits: Le(a, b) = _;
+pub extern lemma: function (a: Nat, b: Nat, proof: a < b) -> u64;
+pub use_it = function (a: Nat, b: Nat, known: a < b) -> u64 {
+    fits: a <= b = _;
     lemma(a = a, b = b)
 };
 ");
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
-    assert_eq!(out.hypotheses(1), vec!["known: Lt(a, b)", "fits: Le(a, b)"]);
+    assert_eq!(out.hypotheses(1), vec!["known: a < b", "fits: a <= b"]);
     let with_meta: Vec<&Stored> = out
         .stored
         .iter()
@@ -1366,8 +1363,8 @@ fn the_proof_that_two_numbers_differ_has_the_type_it_states() {
     // The parameter of that proof stands where the goal's binders do, and its
     // type is an equation at `Nat`.
     let out = run("\
-pub use_it = function (n: u64, differ: Not(Eq(n, 0))) -> Nat {
-    small: Le(1, nat(n)) = _;
+pub use_it = function (n: u64, differ: n != 0) -> Nat {
+    small: 1 <= nat(n) = _;
     .Zero
 };
 ");
@@ -1399,7 +1396,7 @@ fn a_lex_hole_is_its_constructor_and_each_field_stores_what_it_reads() {
     // A decided `Lex` is `.LexSecond` of a decided hole for each field
     // (`lang.md` 2.8 and 3.1): the equation reads `same`, the order `less`.
     let out = run("\
-pub use_it = function (a: Nat, b: Nat, c: Nat, d: Nat, same: Eq(a, c), less: Lt(b, d)) -> Nat {
+pub use_it = function (a: Nat, b: Nat, c: Nat, d: Nat, same: a == c, less: b < d) -> Nat {
     goes_down: Lex(Lt, Lt, (first = a, second = b), (first = c, second = d)) = _;
     a
 };
@@ -1423,8 +1420,8 @@ fn the_fields_of_a_lex_hole_read_different_facts() {
     // to be one, which the closure finds from `same` (`lang.md` 3.2); the
     // field that says the second goes down needs `less` alone.
     let out = run("\
-pub use_it = function (x: u64, y: u64, a: Nat, b: Nat, same: Eq(x, y), less: Lt(a, b)) -> Nat {
-    goes_down: Lex(Lt, Lt, (first = nat(y), second = a), (first = nat(x), second = b)) = _;
+pub use_it = function (x: u64, y: u64, a: Nat, b: Nat, same: x == y, less: a < b) -> Nat {
+    goes_down: Lex(Lt, Lt, (first = y, second = a), (first = x, second = b)) = _;
     a
 };
 ");
@@ -1480,10 +1477,10 @@ pub Tag = type (n: Nat) {
 pub Pair = type (n: Nat, t: Tag(n)) {
     Mk(m: Nat): Self(.T(k = m), n = .Succ(m)),
 };
-pub f = function (a: Nat, b: Nat, t: Tag(add(a, b)), x: Pair(t, n = add(a, b))) -> Nat {
+pub f = function (a: Nat, b: Nat, t: Tag(a + b), x: Pair(t, n = a + b)) -> Nat {
     match x {
         .Mk(m = m) {
-            fact: Lt(m, add(a, b)) = _;
+            fact: m < a + b = _;
             m
         }
     }
@@ -1493,10 +1490,7 @@ pub f = function (a: Nat, b: Nat, t: Tag(add(a, b)), x: Pair(t, n = add(a, b))) 
     assert!(out.all_decided(), "{:?}", out.goals());
     assert_eq!(
         out.hypotheses(0),
-        vec![
-            "the hypothesis of the branch `.Mk(m = m)` at line 9: Eq(add(a, b), Succ(m))"
-                .to_string()
-        ]
+        vec!["the hypothesis of the branch `.Mk(m = m)` at line 9: a + b == Succ(m)".to_string()]
     );
 }
 
@@ -1508,10 +1502,10 @@ fn a_later_index_of_one_type_after_a_stuck_one_is_a_hypothesis_too() {
 pub Two = type (i: Nat, j: Nat) {
     Mk(k: Nat): Self(.Succ(k), .Zero),
 };
-pub f = function (a: Nat, b: Nat, c: Nat, x: Two(add(a, b), c)) -> Nat {
+pub f = function (a: Nat, b: Nat, c: Nat, x: Two(a + b, c)) -> Nat {
     match x {
         .Mk(k = k) {
-            fact: Lt(c, add(a, b)) = _;
+            fact: c < a + b = _;
             k
         }
     }
@@ -1522,9 +1516,8 @@ pub f = function (a: Nat, b: Nat, c: Nat, x: Two(add(a, b), c)) -> Nat {
     assert_eq!(
         out.hypotheses(0),
         vec![
-            "the hypothesis of the branch `.Mk(k = k)` at line 6: Eq(add(a, b), Succ(k))"
-                .to_string(),
-            "the hypothesis of the branch `.Mk(k = k)` at line 6: Eq(c, 0)".to_string(),
+            "the hypothesis of the branch `.Mk(k = k)` at line 6: a + b == Succ(k)".to_string(),
+            "the hypothesis of the branch `.Mk(k = k)` at line 6: c == 0".to_string(),
         ]
     );
 }
@@ -1564,7 +1557,7 @@ pub grow = function (n: Nat, v: Vect(n)) -> Nat {
     match v {
         .VNil { 0 }
         .VCons(x, t) {
-            fact: Lt(0, add(n, 1)) = _;
+            fact: 0 < n + 1 = _;
             x
         }
     }
@@ -1591,7 +1584,7 @@ pub Vect = type (n: Nat) {
     VNil: Self(.Zero),
     VCons(k: Nat, head: Nat, tail: Self(k)): Self(.Succ(k)),
 };
-pub same = function (n: Nat, v: Vect(n), zero: Eq(n, .Zero)) -> Vect(n) {
+pub same = function (n: Nat, v: Vect(n), zero: n == .Zero) -> Vect(n) {
     match v {
         .VNil { .VNil }
         .VCons(x, t) { absurd() }
@@ -1611,8 +1604,8 @@ pub same = function (n: Nat, v: Vect(n), zero: Eq(n, .Zero)) -> Vect(n) {
 #[test]
 fn a_hole_in_a_branch_that_defined_nothing_is_closed_over_every_local() {
     let out = run("\
-pub kept = function (n: Nat, m: Nat, small: Lt(m, n)) -> Nat {
-    fact: Le(m, n) = _;
+pub kept = function (n: Nat, m: Nat, small: m < n) -> Nat {
+    fact: m <= n = _;
     n
 };
 ");

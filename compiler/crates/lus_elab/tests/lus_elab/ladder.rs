@@ -98,7 +98,7 @@ fn the_same_step_gives_the_same_bytes_twice() {
 /// which the end of the definition has to write out.
 const IMPLICIT_IN_A_FIELD: &str = "
 pub Sized = ghost type (T: Type, n: Nat) {
-    pub Whole(items: List(T), same: Eq(length(items), length(items))): Self(T, length(items)),
+    pub Whole(items: List(T), same: length(items) == length(items)): Self(T, length(items)),
     pub Joined(left: List(T), right: List(T)): Self(T, length(append(left, right))),
 };
 ";

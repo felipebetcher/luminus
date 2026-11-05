@@ -1,13 +1,13 @@
 hole compiler/tests/holes/ok/a_key_given_a_const_over_a_key/main.lus:11:35
   goal NotZero(2)
-  hypothesis proof: Eq(2, 0)
+  hypothesis proof: 2 == 0
   decided
 hole compiler/tests/holes/ok/a_key_given_a_const_over_a_key/main.lus:14:17
   goal NotZero(2)
-  hypothesis proof: Eq(2, 0)
+  hypothesis proof: 2 == 0
   decided
 hole compiler/tests/holes/ok/a_key_given_a_const_over_a_key/main.lus:29:25
   goal Fits(Add, x, 1)
-  hypothesis the `proof` that `.Yes` leaves out at line 29: Less(x, 10)
-  hypothesis the hypothesis of the branch `.Yes` at line 29: Eq(lt(a = x, b = 10), Yes)
+  hypothesis the `proof` that `.Yes` leaves out at line 29: x < 10
+  hypothesis the hypothesis of the branch `.Yes` at line 29: lt(a = x, b = 10) == Yes
   decided

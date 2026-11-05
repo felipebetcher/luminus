@@ -26,10 +26,10 @@ wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> 
 // Sleeps, then fills the first two bytes of the buffer and gives their sum.
 fill_later = async function (
     n: u64,
-    buffer: Ref(Array(u8, nat(n))),
-    cells: ghost Array(u8, nat(n)),
+    buffer: Ref(Array(u8, n)),
+    cells: ghost Array(u8, n),
     access: Access(buffer, cells),
-) -> (sum: u8, after: ghost Array(u8, nat(n)), access: Access(buffer, after)) {
+) -> (sum: u8, after: ghost Array(u8, n), access: Access(buffer, after)) {
     (until) = wake_at(duration = short);
     .Sleep(result = slept) = driver.sleep_until(until).await;
     match slept {

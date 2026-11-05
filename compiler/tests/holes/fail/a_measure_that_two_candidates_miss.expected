@@ -4,10 +4,10 @@ error[LUS5005]: cannot prove that it ends: no state of this loop goes down struc
 9 |     loop (n: u64 = 0) {   //~ ERROR LUS5005
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = structural: n
-  = tried: measure = sub(nat(limit), nat(n)), goal = Lt(sub(nat(limit), nat(n)), sub(nat(limit), nat(n))), counterexample = nat(n) = 0, nat(limit) = 1, measure = nat(n), goal = Lt(nat(n), nat(n)), counterexample = nat(n) = 0, nat(limit) = 1
-note: with `sub(nat(limit), nat(n))` this call owes `Lt(sub(nat(limit), nat(n)), sub(nat(limit), nat(n)))`: nat(n) = 0, nat(limit) = 1 breaks it
+  = tried: measure = sub(limit, n), goal = sub(limit, n) < sub(limit, n), counterexample = nat(n) = 0, nat(limit) = 1, measure = nat(n), goal = nat(n) < nat(n), counterexample = nat(n) = 0, nat(limit) = 1
+note: with `sub(limit, n)` this call owes `sub(limit, n) < sub(limit, n)`: nat(n) = 0, nat(limit) = 1 breaks it
  --> compiler/tests/holes/fail/a_measure_that_two_candidates_miss/main.lus:13:9
-note: with `nat(n)` this call owes `Lt(nat(n), nat(n))`: nat(n) = 0, nat(limit) = 1 breaks it
+note: with `nat(n)` this call owes `nat(n) < nat(n)`: nat(n) = 0, nat(limit) = 1 breaks it
  --> compiler/tests/holes/fail/a_measure_that_two_candidates_miss/main.lus:13:9
 note: write a `fuel`, or `unbounded` on a loop
  --> compiler/tests/holes/fail/a_measure_that_two_candidates_miss/main.lus:9:5

@@ -27,7 +27,7 @@ fn go(facts: &str) -> String {
          \x20   host: Host(done),\n\
          \x20   run: function (state: S, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)\n\
          \x20       -> (host: Host(append(_, done)), root, may, result: R(state)),\n\
-         ) -> (host: Host(append(_, done)), made: Result(threads.Thread(R(state)), (back: S, same: Eq(back, state)))) {{\n\
+         ) -> (host: Host(append(_, done)), made: Result(threads.Thread(R(state)), (back: S, same: back == state))) {{\n\
          \x20   (made) = threads.spawn(state, run);\n\
          \x20   (made)\n\
          }};\n"
@@ -68,7 +68,7 @@ fn a_state_that_holds_a_mask_is_refused() {
          \x20   host: Host(done),\n\
          \x20   run: function (state: Kept(thread), t: ThreadId, done: List(Event), host: Host(done), root: Mask(t, .Top), may: Blocking)\n\
          \x20       -> (host: Host(append(_, done)), root, may, result: Back(thread, state)),\n\
-         ) -> (host: Host(append(_, done)), made: Result(threads.Thread(Back(thread, state)), (back: Kept(thread), same: Eq(back, state)))) {{\n\
+         ) -> (host: Host(append(_, done)), made: Result(threads.Thread(Back(thread, state)), (back: Kept(thread), same: back == state))) {{\n\
          \x20   (made) = threads.spawn(state, run);\n\
          \x20   (made)\n\
          }};\n"

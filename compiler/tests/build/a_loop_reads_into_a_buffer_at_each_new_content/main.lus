@@ -21,18 +21,18 @@ system = std.system;
 pulls = async function (
     file: Descriptor,
     size: usize,
-    buffer: Ref(Array(u8, nat(size))),
+    buffer: Ref(Array(u8, size)),
     items: List(u8),
     long: length(items) == size,
     bound: Bound,
     open: Open(file, .NonBlocking),
     access: Access(buffer, items),
-) -> (last: usize, after: ghost Array(u8, nat(size)), full: Filled(after), open: Open(file, .NonBlocking), access: Access(buffer, after)) {
-    first: ghost Array(u8, nat(size)) = contents(items);
+) -> (last: usize, after: ghost Array(u8, size), full: Filled(after), open: Open(file, .NonBlocking), access: Access(buffer, after)) {
+    first: ghost Array(u8, size) = contents(items);
     loop (
         turns: u64 = 2,
         last: usize = 0,
-        content: ghost Array(u8, nat(size)) = first,
+        content: ghost Array(u8, size) = first,
         full: Filled(content),
         ran: List(Event) = .Nil,
         host: Host(append(ran, done)),
@@ -42,7 +42,7 @@ pulls = async function (
         .Yes = 0 < turns else { .No { (last, after = content, full = full, open = usable, access = whole) } };
         next = turns - 1;
         asked: Request = .Request(
-            op = .Read(file, buffer, size, waits = .NonBlocking, open = usable, nonblocking = .Unit, n = nat(size), before = content, access = whole, whole = .Refl, full = full),
+            op = .Read(file, buffer, size, waits = .NonBlocking, open = usable, nonblocking = .Unit, n = size, before = content, access = whole, whole = .Refl, full = full),
             bound,
         );
         reply = asked.await;

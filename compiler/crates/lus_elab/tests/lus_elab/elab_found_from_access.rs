@@ -21,7 +21,7 @@ fn passes(text: &str) -> Out {
 /// writes. The fact `long` stands before the access, so the unknown is met
 /// under `length` first, where nothing finds it.
 const FIRST: &str = "\
-pub first = function (n: Nat, items: List(u64), values: Ref(Array(u64, n)), long: Eq(length(items), n),
+pub first = function (n: Nat, items: List(u64), values: Ref(Array(u64, n)), long: length(items) == n,
                       read: Access(values, items, part = _), seed: u64) -> (total: u64, read) {
     (total = seed)
 };
@@ -34,7 +34,7 @@ pub first = function (n: Nat, items: List(u64), values: Ref(Array(u64, n)), long
 fn the_items_under_contents_are_found_from_the_access_that_answers() {
     let out = passes(&format!(
         "{FIRST}\
-         pub over = function (values: Ref(Array(u64, 4)), items: List(u64), long: Eq(length(items), 4),\n\
+         pub over = function (values: Ref(Array(u64, 4)), items: List(u64), long: length(items) == 4,\n\
          \x20                    read: Access(values, items), seed: u64) -> (total: u64, read) {{\n\
          \x20   (total) = first(values, seed);\n\
          \x20   (total)\n\
@@ -50,7 +50,7 @@ fn the_items_under_contents_are_found_from_the_access_that_answers() {
 fn the_items_are_found_from_an_access_that_has_no_name() {
     passes(&format!(
         "{FIRST}\
-         pub Half = (values: Ref(Array(u64, 4)), items: List(u64), long: Eq(length(items), 4),\n\
+         pub Half = (values: Ref(Array(u64, 4)), items: List(u64), long: length(items) == 4,\n\
          \x20           read: Access(values, items));\n\
          pub over = function (state: Half, seed: u64)\n\
          \x20   -> (total: u64, read: Access(state.values, state.items)) {{\n\
@@ -86,7 +86,7 @@ fn a_family_called_with_a_binder_is_found_from_the_function_given() {
     let out = passes(
         "pub extern launch: function (S: Type, R: function (state: S) -> Type, state: S,\n\
          \x20                            run: function (state: S) -> R(state)) -> R(state);\n\
-         pub Twice = function (n: u64) -> Type { (a: u64, same: Eq(a, n)) };\n\
+         pub Twice = function (n: u64) -> Type { (a: u64, same: a == n) };\n\
          pub twice = function (n: u64) -> Twice(n) { (a = n, same = .Refl) };\n\
          pub both = function (k: u64) -> Twice(k) { launch(state = k, run = twice) };\n",
     );

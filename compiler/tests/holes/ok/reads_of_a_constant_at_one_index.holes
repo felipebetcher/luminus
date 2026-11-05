@@ -1,350 +1,350 @@
 hole compiler/tests/holes/ok/reads_of_a_constant_at_one_index/main.lus:10:10
-  goal Lt(nat(i), 2)
-  hypothesis below: Lt(nat(i), 2)
+  goal nat(i) < 2
+  hypothesis below: nat(i) < 2
   decided
 hole compiler/tests/holes/ok/reads_of_a_constant_at_one_index/main.lus:11:10
-  goal Lt(nat(i), 2)
-  hypothesis below: Lt(nat(i), 2)
-  hypothesis table[..].same: Eq(table[..].got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 10: Eq(table[..].got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 10: Eq(content_at(table, nat(i)), table[..].got)
+  goal nat(i) < 2
+  hypothesis below: nat(i) < 2
+  hypothesis table[..].same: table[..].got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 10: table[..].got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 10: content_at(table, i) == table[..].got
   decided
 hole compiler/tests/holes/ok/reads_of_a_constant_at_one_index/main.lus:12:10
-  goal Lt(nat(i), 2)
-  hypothesis below: Lt(nat(i), 2)
-  hypothesis table[..].same: Eq(table[..]'1.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 10: Eq(table[..].got'1, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 10: Eq(content_at(table, nat(i)), table[..].got'1)
-  hypothesis table[..].same: Eq(table[..].got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 11: Eq(table[..]'1.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 11: Eq(content_at(table, nat(i)), table[..]'1.got)
+  goal nat(i) < 2
+  hypothesis below: nat(i) < 2
+  hypothesis table[..].same: table[..]'1.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 10: table[..].got'1 == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 10: content_at(table, i) == table[..].got'1
+  hypothesis table[..].same: table[..].got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 11: table[..]'1.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 11: content_at(table, i) == table[..]'1.got
   decided
 hole compiler/tests/holes/ok/reads_of_a_constant_at_one_index/main.lus:13:10
-  goal Lt(nat(i), 2)
-  hypothesis below: Lt(nat(i), 2)
-  hypothesis table[..].same: Eq(table[..]'2.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 10: Eq(table[..].got'2, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 10: Eq(content_at(table, nat(i)), table[..].got'2)
-  hypothesis table[..].same: Eq(table[..]'1.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 11: Eq(table[..]'2.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 11: Eq(content_at(table, nat(i)), table[..]'2.got)
-  hypothesis table[..].same: Eq(table[..].got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 12: Eq(table[..]'2.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 12: Eq(content_at(table, nat(i)), table[..]'2.got)
+  goal nat(i) < 2
+  hypothesis below: nat(i) < 2
+  hypothesis table[..].same: table[..]'2.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 10: table[..].got'2 == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 10: content_at(table, i) == table[..].got'2
+  hypothesis table[..].same: table[..]'1.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 11: table[..]'2.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 11: content_at(table, i) == table[..]'2.got
+  hypothesis table[..].same: table[..].got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 12: table[..]'2.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 12: content_at(table, i) == table[..]'2.got
   decided
 hole compiler/tests/holes/ok/reads_of_a_constant_at_one_index/main.lus:14:10
-  goal Lt(nat(i), 2)
-  hypothesis below: Lt(nat(i), 2)
-  hypothesis table[..].same: Eq(table[..]'3.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 10: Eq(table[..].got'3, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 10: Eq(content_at(table, nat(i)), table[..].got'3)
-  hypothesis table[..].same: Eq(table[..]'2.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 11: Eq(table[..]'3.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 11: Eq(content_at(table, nat(i)), table[..]'3.got)
-  hypothesis table[..].same: Eq(table[..]'1.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 12: Eq(table[..]'3.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 12: Eq(content_at(table, nat(i)), table[..]'3.got)
-  hypothesis table[..].same: Eq(table[..].got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 13: Eq(table[..]'3.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 13: Eq(content_at(table, nat(i)), table[..]'3.got)
+  goal nat(i) < 2
+  hypothesis below: nat(i) < 2
+  hypothesis table[..].same: table[..]'3.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 10: table[..].got'3 == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 10: content_at(table, i) == table[..].got'3
+  hypothesis table[..].same: table[..]'2.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 11: table[..]'3.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 11: content_at(table, i) == table[..]'3.got
+  hypothesis table[..].same: table[..]'1.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 12: table[..]'3.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 12: content_at(table, i) == table[..]'3.got
+  hypothesis table[..].same: table[..].got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 13: table[..]'3.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 13: content_at(table, i) == table[..]'3.got
   decided
 hole compiler/tests/holes/ok/reads_of_a_constant_at_one_index/main.lus:15:10
-  goal Lt(nat(i), 2)
-  hypothesis below: Lt(nat(i), 2)
-  hypothesis table[..].same: Eq(table[..]'4.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 10: Eq(table[..].got'4, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 10: Eq(content_at(table, nat(i)), table[..].got'4)
-  hypothesis table[..].same: Eq(table[..]'3.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 11: Eq(table[..]'4.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 11: Eq(content_at(table, nat(i)), table[..]'4.got)
-  hypothesis table[..].same: Eq(table[..]'2.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 12: Eq(table[..]'4.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 12: Eq(content_at(table, nat(i)), table[..]'4.got)
-  hypothesis table[..].same: Eq(table[..]'1.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 13: Eq(table[..]'4.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 13: Eq(content_at(table, nat(i)), table[..]'4.got)
-  hypothesis table[..].same: Eq(table[..].got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 14: Eq(table[..]'4.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 14: Eq(content_at(table, nat(i)), table[..]'4.got)
+  goal nat(i) < 2
+  hypothesis below: nat(i) < 2
+  hypothesis table[..].same: table[..]'4.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 10: table[..].got'4 == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 10: content_at(table, i) == table[..].got'4
+  hypothesis table[..].same: table[..]'3.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 11: table[..]'4.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 11: content_at(table, i) == table[..]'4.got
+  hypothesis table[..].same: table[..]'2.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 12: table[..]'4.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 12: content_at(table, i) == table[..]'4.got
+  hypothesis table[..].same: table[..]'1.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 13: table[..]'4.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 13: content_at(table, i) == table[..]'4.got
+  hypothesis table[..].same: table[..].got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 14: table[..]'4.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 14: content_at(table, i) == table[..]'4.got
   decided
 hole compiler/tests/holes/ok/reads_of_a_constant_at_one_index/main.lus:16:10
-  goal Lt(nat(i), 2)
-  hypothesis below: Lt(nat(i), 2)
-  hypothesis table[..].same: Eq(table[..]'5.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 10: Eq(table[..].got'5, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 10: Eq(content_at(table, nat(i)), table[..].got'5)
-  hypothesis table[..].same: Eq(table[..]'4.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 11: Eq(table[..]'5.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 11: Eq(content_at(table, nat(i)), table[..]'5.got)
-  hypothesis table[..].same: Eq(table[..]'3.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 12: Eq(table[..]'5.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 12: Eq(content_at(table, nat(i)), table[..]'5.got)
-  hypothesis table[..].same: Eq(table[..]'2.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 13: Eq(table[..]'5.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 13: Eq(content_at(table, nat(i)), table[..]'5.got)
-  hypothesis table[..].same: Eq(table[..]'1.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 14: Eq(table[..]'5.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 14: Eq(content_at(table, nat(i)), table[..]'5.got)
-  hypothesis table[..].same: Eq(table[..].got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 15: Eq(table[..]'5.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 15: Eq(content_at(table, nat(i)), table[..]'5.got)
+  goal nat(i) < 2
+  hypothesis below: nat(i) < 2
+  hypothesis table[..].same: table[..]'5.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 10: table[..].got'5 == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 10: content_at(table, i) == table[..].got'5
+  hypothesis table[..].same: table[..]'4.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 11: table[..]'5.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 11: content_at(table, i) == table[..]'5.got
+  hypothesis table[..].same: table[..]'3.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 12: table[..]'5.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 12: content_at(table, i) == table[..]'5.got
+  hypothesis table[..].same: table[..]'2.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 13: table[..]'5.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 13: content_at(table, i) == table[..]'5.got
+  hypothesis table[..].same: table[..]'1.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 14: table[..]'5.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 14: content_at(table, i) == table[..]'5.got
+  hypothesis table[..].same: table[..].got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 15: table[..]'5.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 15: content_at(table, i) == table[..]'5.got
   decided
 hole compiler/tests/holes/ok/reads_of_a_constant_at_one_index/main.lus:17:10
-  goal Lt(nat(i), 2)
-  hypothesis below: Lt(nat(i), 2)
-  hypothesis table[..].same: Eq(table[..]'6.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 10: Eq(table[..].got'6, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 10: Eq(content_at(table, nat(i)), table[..].got'6)
-  hypothesis table[..].same: Eq(table[..]'5.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 11: Eq(table[..]'6.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 11: Eq(content_at(table, nat(i)), table[..]'6.got)
-  hypothesis table[..].same: Eq(table[..]'4.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 12: Eq(table[..]'6.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 12: Eq(content_at(table, nat(i)), table[..]'6.got)
-  hypothesis table[..].same: Eq(table[..]'3.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 13: Eq(table[..]'6.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 13: Eq(content_at(table, nat(i)), table[..]'6.got)
-  hypothesis table[..].same: Eq(table[..]'2.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 14: Eq(table[..]'6.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 14: Eq(content_at(table, nat(i)), table[..]'6.got)
-  hypothesis table[..].same: Eq(table[..]'1.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 15: Eq(table[..]'6.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 15: Eq(content_at(table, nat(i)), table[..]'6.got)
-  hypothesis table[..].same: Eq(table[..].got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 16: Eq(table[..]'6.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 16: Eq(content_at(table, nat(i)), table[..]'6.got)
+  goal nat(i) < 2
+  hypothesis below: nat(i) < 2
+  hypothesis table[..].same: table[..]'6.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 10: table[..].got'6 == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 10: content_at(table, i) == table[..].got'6
+  hypothesis table[..].same: table[..]'5.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 11: table[..]'6.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 11: content_at(table, i) == table[..]'6.got
+  hypothesis table[..].same: table[..]'4.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 12: table[..]'6.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 12: content_at(table, i) == table[..]'6.got
+  hypothesis table[..].same: table[..]'3.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 13: table[..]'6.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 13: content_at(table, i) == table[..]'6.got
+  hypothesis table[..].same: table[..]'2.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 14: table[..]'6.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 14: content_at(table, i) == table[..]'6.got
+  hypothesis table[..].same: table[..]'1.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 15: table[..]'6.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 15: content_at(table, i) == table[..]'6.got
+  hypothesis table[..].same: table[..].got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 16: table[..]'6.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 16: content_at(table, i) == table[..]'6.got
   decided
 hole compiler/tests/holes/ok/reads_of_a_constant_at_one_index/main.lus:18:10
-  goal Lt(nat(i), 2)
-  hypothesis below: Lt(nat(i), 2)
-  hypothesis table[..].same: Eq(table[..]'7.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 10: Eq(table[..].got'7, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 10: Eq(content_at(table, nat(i)), table[..].got'7)
-  hypothesis table[..].same: Eq(table[..]'6.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 11: Eq(table[..]'7.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 11: Eq(content_at(table, nat(i)), table[..]'7.got)
-  hypothesis table[..].same: Eq(table[..]'5.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 12: Eq(table[..]'7.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 12: Eq(content_at(table, nat(i)), table[..]'7.got)
-  hypothesis table[..].same: Eq(table[..]'4.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 13: Eq(table[..]'7.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 13: Eq(content_at(table, nat(i)), table[..]'7.got)
-  hypothesis table[..].same: Eq(table[..]'3.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 14: Eq(table[..]'7.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 14: Eq(content_at(table, nat(i)), table[..]'7.got)
-  hypothesis table[..].same: Eq(table[..]'2.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 15: Eq(table[..]'7.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 15: Eq(content_at(table, nat(i)), table[..]'7.got)
-  hypothesis table[..].same: Eq(table[..]'1.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 16: Eq(table[..]'7.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 16: Eq(content_at(table, nat(i)), table[..]'7.got)
-  hypothesis table[..].same: Eq(table[..].got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 17: Eq(table[..]'7.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 17: Eq(content_at(table, nat(i)), table[..]'7.got)
+  goal nat(i) < 2
+  hypothesis below: nat(i) < 2
+  hypothesis table[..].same: table[..]'7.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 10: table[..].got'7 == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 10: content_at(table, i) == table[..].got'7
+  hypothesis table[..].same: table[..]'6.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 11: table[..]'7.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 11: content_at(table, i) == table[..]'7.got
+  hypothesis table[..].same: table[..]'5.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 12: table[..]'7.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 12: content_at(table, i) == table[..]'7.got
+  hypothesis table[..].same: table[..]'4.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 13: table[..]'7.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 13: content_at(table, i) == table[..]'7.got
+  hypothesis table[..].same: table[..]'3.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 14: table[..]'7.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 14: content_at(table, i) == table[..]'7.got
+  hypothesis table[..].same: table[..]'2.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 15: table[..]'7.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 15: content_at(table, i) == table[..]'7.got
+  hypothesis table[..].same: table[..]'1.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 16: table[..]'7.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 16: content_at(table, i) == table[..]'7.got
+  hypothesis table[..].same: table[..].got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 17: table[..]'7.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 17: content_at(table, i) == table[..]'7.got
   decided
 hole compiler/tests/holes/ok/reads_of_a_constant_at_one_index/main.lus:19:10
-  goal Lt(nat(i), 2)
-  hypothesis below: Lt(nat(i), 2)
-  hypothesis table[..].same: Eq(table[..]'8.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 10: Eq(table[..].got'8, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 10: Eq(content_at(table, nat(i)), table[..].got'8)
-  hypothesis table[..].same: Eq(table[..]'7.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 11: Eq(table[..]'8.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 11: Eq(content_at(table, nat(i)), table[..]'8.got)
-  hypothesis table[..].same: Eq(table[..]'6.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 12: Eq(table[..]'8.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 12: Eq(content_at(table, nat(i)), table[..]'8.got)
-  hypothesis table[..].same: Eq(table[..]'5.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 13: Eq(table[..]'8.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 13: Eq(content_at(table, nat(i)), table[..]'8.got)
-  hypothesis table[..].same: Eq(table[..]'4.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 14: Eq(table[..]'8.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 14: Eq(content_at(table, nat(i)), table[..]'8.got)
-  hypothesis table[..].same: Eq(table[..]'3.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 15: Eq(table[..]'8.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 15: Eq(content_at(table, nat(i)), table[..]'8.got)
-  hypothesis table[..].same: Eq(table[..]'2.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 16: Eq(table[..]'8.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 16: Eq(content_at(table, nat(i)), table[..]'8.got)
-  hypothesis table[..].same: Eq(table[..]'1.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 17: Eq(table[..]'8.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 17: Eq(content_at(table, nat(i)), table[..]'8.got)
-  hypothesis table[..].same: Eq(table[..].got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 18: Eq(table[..]'8.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 18: Eq(content_at(table, nat(i)), table[..]'8.got)
+  goal nat(i) < 2
+  hypothesis below: nat(i) < 2
+  hypothesis table[..].same: table[..]'8.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 10: table[..].got'8 == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 10: content_at(table, i) == table[..].got'8
+  hypothesis table[..].same: table[..]'7.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 11: table[..]'8.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 11: content_at(table, i) == table[..]'8.got
+  hypothesis table[..].same: table[..]'6.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 12: table[..]'8.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 12: content_at(table, i) == table[..]'8.got
+  hypothesis table[..].same: table[..]'5.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 13: table[..]'8.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 13: content_at(table, i) == table[..]'8.got
+  hypothesis table[..].same: table[..]'4.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 14: table[..]'8.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 14: content_at(table, i) == table[..]'8.got
+  hypothesis table[..].same: table[..]'3.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 15: table[..]'8.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 15: content_at(table, i) == table[..]'8.got
+  hypothesis table[..].same: table[..]'2.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 16: table[..]'8.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 16: content_at(table, i) == table[..]'8.got
+  hypothesis table[..].same: table[..]'1.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 17: table[..]'8.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 17: content_at(table, i) == table[..]'8.got
+  hypothesis table[..].same: table[..].got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 18: table[..]'8.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 18: content_at(table, i) == table[..]'8.got
   decided
 hole compiler/tests/holes/ok/reads_of_a_constant_at_one_index/main.lus:10:10
-  goal Eq(length(table), 2)
-  hypothesis below: Lt(nat(i), 2)
+  goal length(table) == 2
+  hypothesis below: nat(i) < 2
   decided
 hole compiler/tests/holes/ok/reads_of_a_constant_at_one_index/main.lus:11:10
-  goal Eq(length(table), 2)
-  hypothesis below: Lt(nat(i), 2)
-  hypothesis table[..].same: Eq(table[..].got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 10: Eq(table[..].got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 10: Eq(content_at(table, nat(i)), table[..].got)
+  goal length(table) == 2
+  hypothesis below: nat(i) < 2
+  hypothesis table[..].same: table[..].got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 10: table[..].got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 10: content_at(table, i) == table[..].got
   decided
 hole compiler/tests/holes/ok/reads_of_a_constant_at_one_index/main.lus:12:10
-  goal Eq(length(table), 2)
-  hypothesis below: Lt(nat(i), 2)
-  hypothesis table[..].same: Eq(table[..]'1.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 10: Eq(table[..].got'1, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 10: Eq(content_at(table, nat(i)), table[..].got'1)
-  hypothesis table[..].same: Eq(table[..].got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 11: Eq(table[..]'1.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 11: Eq(content_at(table, nat(i)), table[..]'1.got)
+  goal length(table) == 2
+  hypothesis below: nat(i) < 2
+  hypothesis table[..].same: table[..]'1.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 10: table[..].got'1 == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 10: content_at(table, i) == table[..].got'1
+  hypothesis table[..].same: table[..].got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 11: table[..]'1.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 11: content_at(table, i) == table[..]'1.got
   decided
 hole compiler/tests/holes/ok/reads_of_a_constant_at_one_index/main.lus:13:10
-  goal Eq(length(table), 2)
-  hypothesis below: Lt(nat(i), 2)
-  hypothesis table[..].same: Eq(table[..]'2.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 10: Eq(table[..].got'2, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 10: Eq(content_at(table, nat(i)), table[..].got'2)
-  hypothesis table[..].same: Eq(table[..]'1.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 11: Eq(table[..]'2.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 11: Eq(content_at(table, nat(i)), table[..]'2.got)
-  hypothesis table[..].same: Eq(table[..].got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 12: Eq(table[..]'2.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 12: Eq(content_at(table, nat(i)), table[..]'2.got)
+  goal length(table) == 2
+  hypothesis below: nat(i) < 2
+  hypothesis table[..].same: table[..]'2.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 10: table[..].got'2 == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 10: content_at(table, i) == table[..].got'2
+  hypothesis table[..].same: table[..]'1.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 11: table[..]'2.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 11: content_at(table, i) == table[..]'2.got
+  hypothesis table[..].same: table[..].got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 12: table[..]'2.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 12: content_at(table, i) == table[..]'2.got
   decided
 hole compiler/tests/holes/ok/reads_of_a_constant_at_one_index/main.lus:14:10
-  goal Eq(length(table), 2)
-  hypothesis below: Lt(nat(i), 2)
-  hypothesis table[..].same: Eq(table[..]'3.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 10: Eq(table[..].got'3, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 10: Eq(content_at(table, nat(i)), table[..].got'3)
-  hypothesis table[..].same: Eq(table[..]'2.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 11: Eq(table[..]'3.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 11: Eq(content_at(table, nat(i)), table[..]'3.got)
-  hypothesis table[..].same: Eq(table[..]'1.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 12: Eq(table[..]'3.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 12: Eq(content_at(table, nat(i)), table[..]'3.got)
-  hypothesis table[..].same: Eq(table[..].got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 13: Eq(table[..]'3.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 13: Eq(content_at(table, nat(i)), table[..]'3.got)
+  goal length(table) == 2
+  hypothesis below: nat(i) < 2
+  hypothesis table[..].same: table[..]'3.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 10: table[..].got'3 == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 10: content_at(table, i) == table[..].got'3
+  hypothesis table[..].same: table[..]'2.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 11: table[..]'3.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 11: content_at(table, i) == table[..]'3.got
+  hypothesis table[..].same: table[..]'1.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 12: table[..]'3.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 12: content_at(table, i) == table[..]'3.got
+  hypothesis table[..].same: table[..].got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 13: table[..]'3.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 13: content_at(table, i) == table[..]'3.got
   decided
 hole compiler/tests/holes/ok/reads_of_a_constant_at_one_index/main.lus:15:10
-  goal Eq(length(table), 2)
-  hypothesis below: Lt(nat(i), 2)
-  hypothesis table[..].same: Eq(table[..]'4.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 10: Eq(table[..].got'4, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 10: Eq(content_at(table, nat(i)), table[..].got'4)
-  hypothesis table[..].same: Eq(table[..]'3.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 11: Eq(table[..]'4.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 11: Eq(content_at(table, nat(i)), table[..]'4.got)
-  hypothesis table[..].same: Eq(table[..]'2.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 12: Eq(table[..]'4.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 12: Eq(content_at(table, nat(i)), table[..]'4.got)
-  hypothesis table[..].same: Eq(table[..]'1.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 13: Eq(table[..]'4.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 13: Eq(content_at(table, nat(i)), table[..]'4.got)
-  hypothesis table[..].same: Eq(table[..].got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 14: Eq(table[..]'4.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 14: Eq(content_at(table, nat(i)), table[..]'4.got)
+  goal length(table) == 2
+  hypothesis below: nat(i) < 2
+  hypothesis table[..].same: table[..]'4.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 10: table[..].got'4 == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 10: content_at(table, i) == table[..].got'4
+  hypothesis table[..].same: table[..]'3.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 11: table[..]'4.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 11: content_at(table, i) == table[..]'4.got
+  hypothesis table[..].same: table[..]'2.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 12: table[..]'4.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 12: content_at(table, i) == table[..]'4.got
+  hypothesis table[..].same: table[..]'1.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 13: table[..]'4.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 13: content_at(table, i) == table[..]'4.got
+  hypothesis table[..].same: table[..].got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 14: table[..]'4.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 14: content_at(table, i) == table[..]'4.got
   decided
 hole compiler/tests/holes/ok/reads_of_a_constant_at_one_index/main.lus:16:10
-  goal Eq(length(table), 2)
-  hypothesis below: Lt(nat(i), 2)
-  hypothesis table[..].same: Eq(table[..]'5.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 10: Eq(table[..].got'5, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 10: Eq(content_at(table, nat(i)), table[..].got'5)
-  hypothesis table[..].same: Eq(table[..]'4.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 11: Eq(table[..]'5.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 11: Eq(content_at(table, nat(i)), table[..]'5.got)
-  hypothesis table[..].same: Eq(table[..]'3.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 12: Eq(table[..]'5.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 12: Eq(content_at(table, nat(i)), table[..]'5.got)
-  hypothesis table[..].same: Eq(table[..]'2.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 13: Eq(table[..]'5.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 13: Eq(content_at(table, nat(i)), table[..]'5.got)
-  hypothesis table[..].same: Eq(table[..]'1.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 14: Eq(table[..]'5.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 14: Eq(content_at(table, nat(i)), table[..]'5.got)
-  hypothesis table[..].same: Eq(table[..].got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 15: Eq(table[..]'5.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 15: Eq(content_at(table, nat(i)), table[..]'5.got)
+  goal length(table) == 2
+  hypothesis below: nat(i) < 2
+  hypothesis table[..].same: table[..]'5.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 10: table[..].got'5 == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 10: content_at(table, i) == table[..].got'5
+  hypothesis table[..].same: table[..]'4.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 11: table[..]'5.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 11: content_at(table, i) == table[..]'5.got
+  hypothesis table[..].same: table[..]'3.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 12: table[..]'5.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 12: content_at(table, i) == table[..]'5.got
+  hypothesis table[..].same: table[..]'2.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 13: table[..]'5.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 13: content_at(table, i) == table[..]'5.got
+  hypothesis table[..].same: table[..]'1.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 14: table[..]'5.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 14: content_at(table, i) == table[..]'5.got
+  hypothesis table[..].same: table[..].got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 15: table[..]'5.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 15: content_at(table, i) == table[..]'5.got
   decided
 hole compiler/tests/holes/ok/reads_of_a_constant_at_one_index/main.lus:17:10
-  goal Eq(length(table), 2)
-  hypothesis below: Lt(nat(i), 2)
-  hypothesis table[..].same: Eq(table[..]'6.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 10: Eq(table[..].got'6, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 10: Eq(content_at(table, nat(i)), table[..].got'6)
-  hypothesis table[..].same: Eq(table[..]'5.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 11: Eq(table[..]'6.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 11: Eq(content_at(table, nat(i)), table[..]'6.got)
-  hypothesis table[..].same: Eq(table[..]'4.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 12: Eq(table[..]'6.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 12: Eq(content_at(table, nat(i)), table[..]'6.got)
-  hypothesis table[..].same: Eq(table[..]'3.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 13: Eq(table[..]'6.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 13: Eq(content_at(table, nat(i)), table[..]'6.got)
-  hypothesis table[..].same: Eq(table[..]'2.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 14: Eq(table[..]'6.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 14: Eq(content_at(table, nat(i)), table[..]'6.got)
-  hypothesis table[..].same: Eq(table[..]'1.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 15: Eq(table[..]'6.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 15: Eq(content_at(table, nat(i)), table[..]'6.got)
-  hypothesis table[..].same: Eq(table[..].got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 16: Eq(table[..]'6.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 16: Eq(content_at(table, nat(i)), table[..]'6.got)
+  goal length(table) == 2
+  hypothesis below: nat(i) < 2
+  hypothesis table[..].same: table[..]'6.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 10: table[..].got'6 == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 10: content_at(table, i) == table[..].got'6
+  hypothesis table[..].same: table[..]'5.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 11: table[..]'6.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 11: content_at(table, i) == table[..]'6.got
+  hypothesis table[..].same: table[..]'4.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 12: table[..]'6.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 12: content_at(table, i) == table[..]'6.got
+  hypothesis table[..].same: table[..]'3.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 13: table[..]'6.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 13: content_at(table, i) == table[..]'6.got
+  hypothesis table[..].same: table[..]'2.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 14: table[..]'6.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 14: content_at(table, i) == table[..]'6.got
+  hypothesis table[..].same: table[..]'1.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 15: table[..]'6.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 15: content_at(table, i) == table[..]'6.got
+  hypothesis table[..].same: table[..].got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 16: table[..]'6.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 16: content_at(table, i) == table[..]'6.got
   decided
 hole compiler/tests/holes/ok/reads_of_a_constant_at_one_index/main.lus:18:10
-  goal Eq(length(table), 2)
-  hypothesis below: Lt(nat(i), 2)
-  hypothesis table[..].same: Eq(table[..]'7.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 10: Eq(table[..].got'7, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 10: Eq(content_at(table, nat(i)), table[..].got'7)
-  hypothesis table[..].same: Eq(table[..]'6.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 11: Eq(table[..]'7.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 11: Eq(content_at(table, nat(i)), table[..]'7.got)
-  hypothesis table[..].same: Eq(table[..]'5.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 12: Eq(table[..]'7.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 12: Eq(content_at(table, nat(i)), table[..]'7.got)
-  hypothesis table[..].same: Eq(table[..]'4.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 13: Eq(table[..]'7.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 13: Eq(content_at(table, nat(i)), table[..]'7.got)
-  hypothesis table[..].same: Eq(table[..]'3.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 14: Eq(table[..]'7.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 14: Eq(content_at(table, nat(i)), table[..]'7.got)
-  hypothesis table[..].same: Eq(table[..]'2.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 15: Eq(table[..]'7.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 15: Eq(content_at(table, nat(i)), table[..]'7.got)
-  hypothesis table[..].same: Eq(table[..]'1.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 16: Eq(table[..]'7.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 16: Eq(content_at(table, nat(i)), table[..]'7.got)
-  hypothesis table[..].same: Eq(table[..].got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 17: Eq(table[..]'7.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 17: Eq(content_at(table, nat(i)), table[..]'7.got)
+  goal length(table) == 2
+  hypothesis below: nat(i) < 2
+  hypothesis table[..].same: table[..]'7.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 10: table[..].got'7 == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 10: content_at(table, i) == table[..].got'7
+  hypothesis table[..].same: table[..]'6.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 11: table[..]'7.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 11: content_at(table, i) == table[..]'7.got
+  hypothesis table[..].same: table[..]'5.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 12: table[..]'7.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 12: content_at(table, i) == table[..]'7.got
+  hypothesis table[..].same: table[..]'4.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 13: table[..]'7.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 13: content_at(table, i) == table[..]'7.got
+  hypothesis table[..].same: table[..]'3.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 14: table[..]'7.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 14: content_at(table, i) == table[..]'7.got
+  hypothesis table[..].same: table[..]'2.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 15: table[..]'7.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 15: content_at(table, i) == table[..]'7.got
+  hypothesis table[..].same: table[..]'1.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 16: table[..]'7.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 16: content_at(table, i) == table[..]'7.got
+  hypothesis table[..].same: table[..].got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 17: table[..]'7.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 17: content_at(table, i) == table[..]'7.got
   decided
 hole compiler/tests/holes/ok/reads_of_a_constant_at_one_index/main.lus:19:10
-  goal Eq(length(table), 2)
-  hypothesis below: Lt(nat(i), 2)
-  hypothesis table[..].same: Eq(table[..]'8.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 10: Eq(table[..].got'8, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 10: Eq(content_at(table, nat(i)), table[..].got'8)
-  hypothesis table[..].same: Eq(table[..]'7.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 11: Eq(table[..]'8.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 11: Eq(content_at(table, nat(i)), table[..]'8.got)
-  hypothesis table[..].same: Eq(table[..]'6.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 12: Eq(table[..]'8.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 12: Eq(content_at(table, nat(i)), table[..]'8.got)
-  hypothesis table[..].same: Eq(table[..]'5.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 13: Eq(table[..]'8.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 13: Eq(content_at(table, nat(i)), table[..]'8.got)
-  hypothesis table[..].same: Eq(table[..]'4.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 14: Eq(table[..]'8.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 14: Eq(content_at(table, nat(i)), table[..]'8.got)
-  hypothesis table[..].same: Eq(table[..]'3.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 15: Eq(table[..]'8.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 15: Eq(content_at(table, nat(i)), table[..]'8.got)
-  hypothesis table[..].same: Eq(table[..]'2.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 16: Eq(table[..]'8.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 16: Eq(content_at(table, nat(i)), table[..]'8.got)
-  hypothesis table[..].same: Eq(table[..]'1.got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 17: Eq(table[..]'8.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 17: Eq(content_at(table, nat(i)), table[..]'8.got)
-  hypothesis table[..].same: Eq(table[..].got, content_at(table, nat(i)))
-  hypothesis the `same` of `table[i]` at line 18: Eq(table[..]'8.got, content_at(table, nat(i)))
-  hypothesis the hypothesis of the branch `table[i]` at line 18: Eq(content_at(table, nat(i)), table[..]'8.got)
+  goal length(table) == 2
+  hypothesis below: nat(i) < 2
+  hypothesis table[..].same: table[..]'8.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 10: table[..].got'8 == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 10: content_at(table, i) == table[..].got'8
+  hypothesis table[..].same: table[..]'7.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 11: table[..]'8.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 11: content_at(table, i) == table[..]'8.got
+  hypothesis table[..].same: table[..]'6.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 12: table[..]'8.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 12: content_at(table, i) == table[..]'8.got
+  hypothesis table[..].same: table[..]'5.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 13: table[..]'8.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 13: content_at(table, i) == table[..]'8.got
+  hypothesis table[..].same: table[..]'4.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 14: table[..]'8.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 14: content_at(table, i) == table[..]'8.got
+  hypothesis table[..].same: table[..]'3.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 15: table[..]'8.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 15: content_at(table, i) == table[..]'8.got
+  hypothesis table[..].same: table[..]'2.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 16: table[..]'8.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 16: content_at(table, i) == table[..]'8.got
+  hypothesis table[..].same: table[..]'1.got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 17: table[..]'8.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 17: content_at(table, i) == table[..]'8.got
+  hypothesis table[..].same: table[..].got == content_at(table, i)
+  hypothesis the `same` of `table[i]` at line 18: table[..]'8.got == content_at(table, i)
+  hypothesis the hypothesis of the branch `table[i]` at line 18: content_at(table, i) == table[..]'8.got
   decided

@@ -8,7 +8,7 @@
 
 Rules = free type { Rules(Inv: function (state: Option(Part)) -> ghost Type) };
 
-rules: Rules = .Rules(Inv = function (state) { match state { .None { Unit } .Some(value = p) { PartLe(p, 1) } } });
+rules: Rules = .Rules(Inv = function (state) { match state { .None { Unit } .Some(value = p) { p <= 1 } } });
 
 one = function (k: u64) -> u64 {
     h: rules.Inv(.Some(value = 1)) = _;

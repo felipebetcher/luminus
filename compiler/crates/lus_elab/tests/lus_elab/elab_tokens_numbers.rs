@@ -36,7 +36,7 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
 fn a_nat_that_an_equation_proves_equal_answers_the_request() {
     let out = passes(
         "a_nat_that_an_equation_proves_equal_answers_the_request",
-        "pub f = tracked function (a: Nat, b: Nat, same: Eq(a, b)) -> Unit {\n\
+        "pub f = tracked function (a: Nat, b: Nat, same: a == b) -> Unit {\n\
          \x20   make(n = a);\n\
          \x20   take(n = b)\n\
          };\n",
@@ -49,7 +49,7 @@ fn a_nat_that_an_equation_proves_equal_answers_the_request() {
 fn a_nat_that_arithmetic_proves_equal_answers_the_request() {
     let out = passes(
         "a_nat_that_arithmetic_proves_equal_answers_the_request",
-        "pub f = tracked function (a: Nat, b: Nat, up: Le(a, b), down: Le(b, a)) -> Unit {\n\
+        "pub f = tracked function (a: Nat, b: Nat, up: a <= b, down: b <= a) -> Unit {\n\
          \x20   make(n = a);\n\
          \x20   take(n = b)\n\
          };\n",
@@ -62,7 +62,7 @@ fn a_nat_that_arithmetic_proves_equal_answers_the_request() {
 fn an_int_that_an_equation_proves_equal_answers_the_request() {
     let out = passes(
         "an_int_that_an_equation_proves_equal_answers_the_request",
-        "pub f = tracked function (x: Int, y: Int, same: Eq(x, y)) -> Unit {\n\
+        "pub f = tracked function (x: Int, y: Int, same: x == y) -> Unit {\n\
          \x20   count(x = x);\n\
          \x20   uncount(x = y)\n\
          };\n",
@@ -76,7 +76,7 @@ fn an_int_that_an_equation_proves_equal_answers_the_request() {
 fn a_nat_not_proved_equal_is_another_token() {
     passes(
         "a_nat_not_proved_equal_is_another_token",
-        "pub f = tracked function (a: Nat, b: Nat, c: Nat, same: Eq(a, b)) -> Unit {\n\
+        "pub f = tracked function (a: Nat, b: Nat, c: Nat, same: a == b) -> Unit {\n\
          \x20   make(n = a);\n\
          \x20   make(n = c);\n\
          \x20   take(n = b);\n\
@@ -106,7 +106,7 @@ fn two_nats_proved_equal_are_two_answers() {
     fails(
         "two_nats_proved_equal_are_two_answers",
         "LUS4020",
-        "pub f = tracked function (a: Nat, b: Nat, c: Nat, one: Eq(a, b), other: Eq(c, b))\n\
+        "pub f = tracked function (a: Nat, b: Nat, c: Nat, one: a == b, other: c == b)\n\
          \x20   -> Unit {\n\
          \x20   make(n = a);\n\
          \x20   make(n = c);\n\

@@ -25,14 +25,14 @@ fn codes(text: &str) -> Out {
 #[test]
 fn a_cell_of_an_array_of_a_length_not_closed_is_forgotten_before_the_free() {
     clean(
-        "pub block = function (state: Heap, count: u64, more: Lt(0, nat(count))) -> (state) {\n\
+        "pub block = function (state: Heap, count: u64, more: 0 < nat(count)) -> (state) {\n\
          \x20   .Some(value = (at = buf)) = memory.allocate_array(count, T = u64).made else {\n\
          \x20       .None { }\n\
          \x20   };\n\
          \x20   mut buf[0] = 10;\n\
          \x20   memory.deallocate_array(at = buf);\n\
          };\n\
-         pub block2 = function (state: Heap, count: u64, i: u64, inside: Lt(nat(i), nat(count))) -> (state) {\n\
+         pub block2 = function (state: Heap, count: u64, i: u64, inside: nat(i) < nat(count)) -> (state) {\n\
          \x20   .Some(value = (at = buf)) = memory.allocate_array(count, T = u64).made else {\n\
          \x20       .None { }\n\
          \x20   };\n\
@@ -83,7 +83,7 @@ fn requests_of_one_access_in_one_call_split_it_and_join_it() {
 #[test]
 fn a_cell_and_a_field_are_read_through_a_frozen() {
     clean(
-        "pub demo = function (p: Ref(u64), v: u64, pinned: Frozen(p, v)) -> (got: u64, same: Eq(got, v)) {\n\
+        "pub demo = function (p: Ref(u64), v: u64, pinned: Frozen(p, v)) -> (got: u64, same: got == v) {\n\
          \x20   x = p.deref;\n\
          \x20   (got = x, same = .Refl)\n\
          };\n\
@@ -170,7 +170,7 @@ fn local_functions_that_call_themselves_keep_their_mark() {
          \x20   zero = ghost function (m: Nat) -> u64 {\n\
          \x20       match m { .Zero { 0 } .Succ(k) { self(k) } }\n\
          \x20   };\n\
-         \x20   same: Eq(zero(n), zero(n)) = .Refl;\n\
+         \x20   same: zero(n) == zero(n) = .Refl;\n\
          \x20   7\n\
          };\n\
          pub demo2 = tracked function (n: Nat, p: Pending(n)) -> (p: Pending(.Zero)) {\n\
@@ -283,7 +283,7 @@ fn a_constant_given_what_the_checker_cannot_compute_says_why() {
 #[test]
 fn the_length_of_a_list_a_proof_writes_out_is_decided() {
     clean(
-        "pub four = function (items: List(u64), a: u64, is: Eq(items, [a, a, a, a])) -> Eq(length(items), 4) {\n\
+        "pub four = function (items: List(u64), a: u64, is: items == [a, a, a, a]) -> length(items) == 4 {\n\
          \x20   .Refl = is;\n\
          \x20   _\n\
          };\n",

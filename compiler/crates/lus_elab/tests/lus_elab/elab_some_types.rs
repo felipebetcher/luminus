@@ -69,7 +69,7 @@ pub Full = ghost type (T: Type, content: Content(T)) {
 const MACHINE: &str = crate::machine!(
     "\
 pub extern nat: function (width: Width, x: Integer(.Unsigned, width)) -> Nat;
-pub extern equal: function (a: u64, b: u64) -> Dec(Eq(a, b));
+pub extern equal: function (a: u64, b: u64) -> Dec(a == b);
 "
 );
 
@@ -91,14 +91,14 @@ pub extern read: function (
     part: Part,
     full: Full(content),
     access: Access(at, content, part),
-) -> (got: T, same: Eq(.Init(got), content), access);
+) -> (got: T, same: .Init(got) == content, access);
 pub extern move_out: function (
     T: linear Type,
     at: Ref(T),
     content: Content(T),
     full: Full(content),
     access: Access(at, content),
-) -> (got: T, same: Eq(.Init(got), content), access: Access(at, .Uninit));
+) -> (got: T, same: .Init(got) == content, access: Access(at, .Uninit));
 pub extern write: function (T: linear Type, at: Ref(T), access: Access(at, .Uninit), value: T)
     -> (access: Access(at, value));
 pub extern forget: tracked function (
@@ -125,7 +125,7 @@ pub extern at_cell: ghost function (T: linear Type, at: Ref(T), i: Nat) -> Ref(T
 const SHELF: &str = "\
 (Region, heap) = std.memory;
 pub Shelf = type (T: free Type, items: List(T), id: Region = heap) {
-    pub Shelf(len: u64, len_ok: Eq(nat(len), length(items))),
+    pub Shelf(len: u64, len_ok: len == length(items)),
 };
 pub Keeper = free type (id: Region) {
     pub Keeper(State: tracked Type, touch: function (state: State, x: u64) -> (state, got: u64)),
@@ -268,7 +268,7 @@ fn a_parameter_left_out_is_reached_by_its_name() {
     let out = accepted(
         "a_parameter_left_out_is_reached_by_its_name",
         "pub same = function (T: free Type, held: ghost Shelf(T = T))\n\
-         \x20   -> Eq(nat(held.len), length(held.items)) {\n\
+         \x20   -> held.len == length(held.items) {\n\
          \x20   held.len_ok\n\
          };\n",
     );

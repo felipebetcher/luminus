@@ -2704,7 +2704,7 @@ impl Numbers {
         let address = hand.function_of("memory.address", &binders, word);
 
         // pub extern with_address: function (T: Type, at: Ref(T), a: u64,
-        //     not_null: Not(Eq(nat(a), 0)), fits: Lt(add(nat(a), size(T)), pow2(64)))
+        //     not_null: nat(a) != 0, fits: Lt(add(nat(a), size(T)), pow2(64)))
         //     -> (to: Ref(T), same: Eq(address(to), a));
         let mut binders = with_cell(hand, "at", false);
         binders.push(hand.binder("a", Word));

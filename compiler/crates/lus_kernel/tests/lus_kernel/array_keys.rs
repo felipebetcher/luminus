@@ -125,7 +125,7 @@ fn consts(store: &TermStore, signature: &Signature, id: GlobalId) -> Vec<TermId>
 /// literal.
 const FIRST: &str = "\
 first = function (indices: const Array(u32, 4))
-    -> (x: u32, same: Eq(.Init(x), content_at(indices, 0))) {
+    -> (x: u32, same: .Init(x) == content_at(indices, 0)) {
     (x = indices[0])
 };
 given = function () -> u32 {
@@ -146,7 +146,7 @@ fn a_key_given_a_literal_is_the_list_of_its_full_cells_in_the_result() {
 /// The same key given a constant bound to the literal.
 const BOUND: &str = "\
 first = function (indices: const Array(u32, 4))
-    -> (x: u32, same: Eq(.Init(x), content_at(indices, 0))) {
+    -> (x: u32, same: .Init(x) == content_at(indices, 0)) {
     (x = indices[0])
 };
 bound = function () -> u32 {
@@ -200,7 +200,7 @@ below = function (cells: List(Content(u32)), bound: Nat) -> Bool {
             match cell {
                 .Uninit { .No }
                 .Init(p) {
-                    match sub(bound, nat(p)) {
+                    match sub(bound, p) {
                         .Zero { .No }
                         .Succ(_) { self(rest, bound) }
                     }
@@ -212,8 +212,8 @@ below = function (cells: List(Content(u32)), bound: Nat) -> Bool {
 extern pick: function (
     indices: const Array(u32, 4),
     v: u64,
-    inside: Eq(below(indices, 8), .Yes),
-) -> (got: u32, same: Eq(.Init(got), content_at(indices, 1)));
+    inside: below(indices, 8) == .Yes,
+) -> (got: u32, same: .Init(got) == content_at(indices, 1));
 picked = function (v: u64) -> u32 {
     (got, same = fact) = pick(v, indices = [0, 4, 1, 5]);
     got

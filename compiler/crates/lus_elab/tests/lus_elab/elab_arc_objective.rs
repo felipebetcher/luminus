@@ -17,7 +17,7 @@ fn wrap(facts: &str) -> String {
          \x20   state: Heap,\n\
          \x20   thread: ThreadId,\n\
          \x20   bound: Bound,\n\
-         \x20   shallow: Lt(depth(T), 1),\n\
+         \x20   shallow: depth(T) < 1,\n\
          \x20   plain: NoMask(T),\n\
          {facts}\
          \x20   above: Below(1, bound),\n\

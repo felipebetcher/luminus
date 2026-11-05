@@ -470,15 +470,15 @@ pub Le = type (m: Nat, n: Nat) {
 /// The proof is a binder of class `ghost` of a runtime callee, so the call leaves
 /// it out and the checker decides it (`lang.md` 2.3).
 const ONE_HOLE: &str = "\
-pub extern needs_le: function (a: Nat, b: Nat, proof: Le(a, b)) -> Nat;
-pub probe = function (a: Nat, b: Nat, known: Le(a, b)) -> Nat {
+pub extern needs_le: function (a: Nat, b: Nat, proof: a <= b) -> Nat;
+pub probe = function (a: Nat, b: Nat, known: a <= b) -> Nat {
     needs_le(a, b)
 };
 ";
 
 /// The same hole with nothing in scope that decides it.
 const NO_HYPOTHESIS: &str = "\
-pub extern needs_le: function (a: Nat, b: Nat, proof: Le(a, b)) -> Nat;
+pub extern needs_le: function (a: Nat, b: Nat, proof: a <= b) -> Nat;
 pub probe = function (a: Nat, b: Nat) -> Nat {
     needs_le(a, b)
 };
@@ -530,7 +530,7 @@ fn a_hole_the_checker_cannot_decide_is_an_error_with_a_counterexample() {
     let (status, out, err) = check_with(&dir, lus_cli::Settings::default());
     assert_eq!(status, 1, "{out}{err}");
     assert!(out.contains("error[LUS3001]"), "{out}");
-    assert!(out.contains("goal: Le(a, b)"), "{out}");
+    assert!(out.contains("goal: a <= b"), "{out}");
     assert!(out.contains("counterexample: "), "{out}");
     assert!(out.contains("a = 1"), "{out}");
     assert!(out.contains("b = 0"), "{out}");
@@ -542,8 +542,8 @@ fn dump_holes_says_that_a_decided_hole_is_decided() {
     let dir = with_a_hole("decided_hole_dump");
     let (status, out, err) = dump("holes", &dir, "main.lus");
     assert_eq!(status, 0, "{err}");
-    assert!(out.contains("  goal Le(a, b)"), "{out}");
-    assert!(out.contains("  hypothesis known: Le(a, b)"), "{out}");
+    assert!(out.contains("  goal a <= b"), "{out}");
+    assert!(out.contains("  hypothesis known: a <= b"), "{out}");
     assert!(out.contains("  decided\n"), "{out}");
 }
 
@@ -1173,7 +1173,7 @@ fn a_zero_mark_on_a_type_of_class_zero_is_refused() {
         ),
         (
             "zero_on_a_proposition",
-            "pub f = function (x: u64, small: ghost Lt(nat(x), 9)) -> u64 { x };\n",
+            "pub f = function (x: u64, small: ghost { nat(x) < 9 }) -> u64 { x };\n",
         ),
         (
             "zero_on_a_list_of_numbers",
@@ -1198,7 +1198,7 @@ fn a_zero_mark_on_a_type_of_class_zero_is_refused() {
 #[test]
 fn a_zero_mark_on_a_type_that_may_hold_something_is_accepted() {
     let text = "\
-pub f = function (held: ghost u64, x: u64, same: Eq(x, held)) -> u64 { x };
+pub f = function (held: ghost u64, x: u64, same: x == held) -> u64 { x };
 pub g = function (T: Type, items: ghost List(T), x: u64) -> u64 { x };
 pub h = function (n: Nat, items: List(u64), x: u64) -> u64 {
     m: Nat = .Succ(n);
@@ -1242,7 +1242,7 @@ fn a_declared_address_an_erased_constant_and_a_function_are_accepted() {
 pub extern ticks: Ref(u64);
 pub extern limit: Nat;
 pub extern step: function (x: u64) -> u64;
-pub below = function (x: u64, small: Lt(nat(x), limit)) -> u64 { step(x) };
+pub below = function (x: u64, small: x < limit) -> u64 { step(x) };
 ";
     let (status, out, _) = check_on_the_library("declared_address", text);
     assert_eq!(status, 0, "{out}");
@@ -1384,8 +1384,8 @@ pub pair: Pair = .Pair(first = 1, rest = [2, 3, 4]);
 pub first = function () -> u64 { p: const Pair = pair; p.first };
 pub unused = function () -> u64 { p: const Pair = pair; 0 };
 pub second = function () -> u64 { p: const Pair = pair; p.rest[1] };
-pub any = function (j: u64, inside: Lt(nat(j), 3)) -> u64 { p: const Pair = pair; p.rest[j] };
-pub written = function (j: u64, inside: Lt(nat(j), 3)) -> u64 {
+pub any = function (j: u64, inside: nat(j) < 3) -> u64 { p: const Pair = pair; p.rest[j] };
+pub written = function (j: u64, inside: nat(j) < 3) -> u64 {
     p: const Pair = .Pair(first = 1, rest = [2, 3, 4]);
     p.rest[j]
 };
@@ -1500,13 +1500,13 @@ fn a_type_binder_on_an_erased_function_value_is_accepted() {
 extern word_in: function () -> u64;
 same = ghost function (T: Type, x: T) -> T { x };
 on_type = function (a: u64, f: ghost function (T: Type, x: T) -> T) -> u64 {
-    t: Eq(f(a, T = u64), f(a, T = u64)) = .Refl;
+    t: f(a, T = u64) == f(a, T = u64) = .Refl;
     a
 };
 Word = function (n: u64) -> Type { u64 };
 made = ghost function (F: function (n: u64) -> Type, x: F(0)) -> F(0) { x };
 on_family = function (a: u64, f: ghost function (F: function (n: u64) -> Type, x: F(0)) -> F(0)) -> u64 {
-    t: Eq(f(Word, a), f(Word, a)) = .Refl;
+    t: f(Word, a) == f(Word, a) = .Refl;
     a
 };
 pub main = function (host: Host(.Nil)) -> Exited {
@@ -1645,7 +1645,7 @@ found = function (depth: u64) -> (n: u64) {
     }
 };
 outer = function (depth: u64) -> u64 {
-    written = function (d: u64, fuel: Acc(Lt, nat(d)) = wf_nat()) -> (n: u64) {
+    written = function (d: u64, fuel: Acc(Lt, d) = wf_nat()) -> (n: u64) {
         match d == 0 {
             .Yes { (n = 0) }
             .No { (n = m) = self(d = d - 1, fuel = fuel.below(_)); (n = m) }
@@ -1760,11 +1760,8 @@ swapped = function (a0: Ref(Array(u64, 4)), a0_access: Access(a0, [.Uninit; 4]),
 fn a_hole_of_a_lemma_is_decided_where_a_loop_with_a_found_measure_needs_it() {
     let text = "\
 (Ref, Access) = std.memory;
-step_of = function (T: Type, item: T, k: Nat, next: Nat, grown: Eq(next, .Succ(k)),
-                    spare: Nat, rest: Nat, room: Eq(spare, .Succ(rest))) -> Eq(
-    update(append(replicate(k, .Init(item)), replicate(spare, .Uninit)), k, .Init(item)),
-    append(replicate(next, .Init(item)), replicate(rest, .Uninit)),
-) {
+step_of = function (T: Type, item: T, k: Nat, next: Nat, grown: next == .Succ(k),
+                    spare: Nat, rest: Nat, room: spare == .Succ(rest)) -> update(append(replicate(k, .Init(item)), replicate(spare, .Uninit)), k, .Init(item)) == append(replicate(next, .Init(item)), replicate(rest, .Uninit)) {
     .Refl = grown;
     .Refl = room;
     match k {
@@ -1775,17 +1772,17 @@ step_of = function (T: Type, item: T, k: Nat, next: Nat, grown: Eq(next, .Succ(k
     }
 };
 fill = function (n: Nat, buffer: Ref(Array(u64, n)), access: Access(buffer, [.Uninit; n]),
-                 count: u64, same: Eq(nat(count), n), value: u64)
-    -> (i: u64, i_ok: Le(nat(i), n), access: Access(buffer, append([Content.Init(value); nat(i)], [.Uninit; sub(n, nat(i))]))) {
+                 count: u64, same: count == n, value: u64)
+    -> (i: u64, i_ok: i <= n, access: Access(buffer, append([Content.Init(value); i], [.Uninit; sub(n, i)]))) {
     loop (
         i: u64 = 0,
-        i_ok: Le(nat(i), n),
-        access: Access(buffer, append([Content.Init(value); nat(i)], [.Uninit; sub(n, nat(i))])),
+        i_ok: i <= n,
+        access: Access(buffer, append([Content.Init(value); i], [.Uninit; sub(n, i)])),
     ) {
         .Yes = i < count else { .No { (i) } };
         mut buffer[i] = value;
         next = i + 1;
-        step = step_of(value, _, _, k = nat(i), next = nat(next), spare = sub(n, nat(i)), rest = sub(n, nat(next)));
+        step = step_of(value, _, _, k = i, next = next, spare = sub(n, i), rest = sub(n, next));
         self(i = next)
     }
 };
@@ -1807,17 +1804,17 @@ fn a_read_at_a_product_by_a_width_equal_to_a_literal_is_decided() {
 (Ref, Access) = std.memory;
 get = function (
     count: u64,
-    count_ok: Eq(nat(count), 16384),
+    count_ok: nat(count) == 16384,
     dim: u64,
-    dim_ok: Eq(nat(dim), 128),
-    left: Ref(Array(u64, nat(count))),
-    first: ghost Array(u64, nat(count)),
+    dim_ok: nat(dim) == 128,
+    left: Ref(Array(u64, count)),
+    first: ghost Array(u64, count),
     first_filled: Filled(first),
     read_a: Access(left, first),
     i: u64,
-    i_ok: Lt(nat(i), 128),
+    i_ok: nat(i) < 128,
     k: u64,
-    k_ok: Lt(nat(k), 128),
+    k_ok: nat(k) < 128,
 ) -> (read_a, value: u64) {
     (value = left[i * dim + k])
 };
@@ -1839,12 +1836,12 @@ get = function (
 fn a_token_in_the_value_of_a_loop_that_captures_is_found_under_its_binding() {
     let text = "\
 (Ref, Access) = std.memory;
-Held = tracked type (size: usize, data: Ref(Array(u8, nat(size)))) {
-    Held(cells: ghost Array(u8, nat(size)), full: Filled(cells), stored: Access(data, cells)),
+Held = tracked type (size: usize, data: Ref(Array(u8, size))) {
+    Held(cells: ghost Array(u8, size), full: Filled(cells), stored: Access(data, cells)),
 };
 copy = function (
     size: usize,
-    data: Ref(Array(u8, nat(size))),
+    data: Ref(Array(u8, size)),
     open: Held(size, data),
     n: Nat,
     buffer: Ref(Array(u8, n)),
@@ -1852,14 +1849,14 @@ copy = function (
     access: Access(buffer, from),
     full: Filled(from),
     count: usize,
-    within: Le(nat(count), n),
-    fits: Le(nat(count), nat(size)),
+    within: count <= n,
+    fits: nat(count) <= nat(size),
 ) -> (open, access) {
     .Held = open;
-    done: (now: ghost Array(u8, nat(size)), filled: Filled(now), stored: Access(data, now)) = loop (
+    done: (now: ghost Array(u8, size), filled: Filled(now), stored: Access(data, now)) = loop (
         i: usize = 0,
-        below: Le(nat(i), nat(count)),
-        now: ghost Array(u8, nat(size)),
+        below: nat(i) <= nat(count),
+        now: ghost Array(u8, size),
         filled: Filled(now) = _,
         stored: Access(data, now),
     ) {

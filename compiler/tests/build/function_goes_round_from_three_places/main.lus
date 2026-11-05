@@ -16,7 +16,7 @@ turns = function (n: u64) -> u64 {
         i: u64,
         found: u64,
         found_ok: nat(found) <= nat(i),
-        fuel: Acc(Lt, sub(nat(n), nat(i))) = wf_nat(),
+        fuel: Acc(Lt, sub(n, i)) = wf_nat(),
     ) -> u64 {
         .Yes = i < n else { .No { found } };
         match i % 3 == 0 {

@@ -3,7 +3,7 @@ error[LUS3001]: an arithmetic hole fails: this list is given as the content of `
   |
 5 |     (items: List(u64), access: Access(at, items))
   |                                           ^^^^^
-  = goal: Eq(length(items), 8)
+  = goal: length(items) == 8
   = hypotheses: 
   = counterexample: length(items) = 0
   = length: length(items)

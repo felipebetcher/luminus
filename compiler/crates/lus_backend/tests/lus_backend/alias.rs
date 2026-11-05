@@ -171,7 +171,7 @@ at = function (
     values: Ref(Array(u64, length(items))),
     r: Access(values, items, part = _),
     i: u64,
-    inside: Lt(nat(i), length(items)),
+    inside: i < length(items),
 ) -> (got: u64, r) {
     (got = values[i])
 };
@@ -179,16 +179,16 @@ at = function (
 // A write at an index is `forget_at`, `write_at` and a `cast` of the access.
 set = function (
     n: u64,
-    values: Ref(Array(u64, nat(n))),
-    cells: ghost Array(u64, nat(n)),
+    values: Ref(Array(u64, n)),
+    cells: ghost Array(u64, n),
     w: Access(values, cells),
     i: u64,
-    inside: Lt(nat(i), nat(n)),
-) -> (w: Access(values, update(cells, nat(i), .Init(3)))) {
+    inside: nat(i) < nat(n),
+) -> (w: Access(values, update(cells, i, .Init(3)))) {
     mut values[i] = 3;
 };
 
-moved = function (p: Ref(u64), a: Content(u64), b: Content(u64), same: Eq(a, b), w: Access(p, a)) -> (w: Access(p, 9)) {
+moved = function (p: Ref(u64), a: Content(u64), b: Content(u64), same: a == b, w: Access(p, a)) -> (w: Access(p, 9)) {
     moved = cast(value = w, Family = function (x) { Access(p, x) }, eq = same);
     mut p.deref = 9;
 };

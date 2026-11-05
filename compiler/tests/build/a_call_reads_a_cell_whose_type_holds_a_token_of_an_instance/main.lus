@@ -14,7 +14,7 @@ Open = tracked type (n: Nat) { Open };
 
 kit: Kit = .Kit(Gate = Open);
 
-Held = type (items: Nat, K: Kit = kit) { Held(n: u64, m: u64, gate: K.Gate(nat(n))) };
+Held = type (items: Nat, K: Kit = kit) { Held(n: u64, m: u64, gate: K.Gate(n)) };
 
 last = function (K: ghost Kit, at: Ref(Held(K = K)), held: ghost Held(K = K), read: Access(at, held))
     -> (m: u64, read) {

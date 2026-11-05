@@ -7,6 +7,6 @@ error[LUS3006]: the depth of a type is not below a level: `Loop(No)` reaches `Tr
    = level: 3
    = reaches: Trade(Unit, Unit, 5)
    = field: rest.x
-   = goal: Lt(5, 3)
+   = goal: 5 < 3
    = hypotheses: 
 1 error

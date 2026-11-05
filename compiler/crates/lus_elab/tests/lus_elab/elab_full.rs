@@ -76,7 +76,7 @@ fn an_array_of_empty_cells_is_not_read_whole() {
 fn an_array_stated_full_is_read_whole() {
     accepted(
         "pub whole = function (at: Ref(Array(u8, 4)), values: List(u8),\n\
-         \x20                      long: Eq(length(values), 4), access: Access(at, contents(values)))\n\
+         \x20                      long: length(values) == 4, access: Access(at, contents(values)))\n\
          \x20   -> (got: Array(u8, 4), access) {\n\
          \x20   got = at.deref;\n\
          \x20   (got)\n\
@@ -100,7 +100,7 @@ fn an_array_updated_over_cells_not_known_is_read_whole_where_they_are_filled() {
     accepted(
         "pub said = function (n: Nat, at: Ref(Array(u8, n)), cells: ghost Array(u8, n), filled: Filled(cells),\n\
          \x20                     access: Access(at, cells), i: u64, j: u64,\n\
-         \x20                     ii: Lt(nat(i), n), jj: Lt(nat(j), n))\n\
+         \x20                     ii: i < n, jj: j < n)\n\
          \x20   -> (got: Array(u8, n), access: Access(at, _)) {\n\
          \x20   mut at[i] = 1;\n\
          \x20   mut at[j] = 2;\n\
@@ -134,7 +134,7 @@ fn a_record_with_an_array_field_is_read_whole_where_the_field_is_full() {
     );
     accepted(
         "pub whole = function (at: Ref(Rec), n: ghost u64, values: List(u8),\n\
-         \x20                      long: Eq(length(values), 4),\n\
+         \x20                      long: length(values) == 4,\n\
          \x20                      access: Access(at, .Rec(n, rest = contents(values))))\n\
          \x20   -> (got: Rec, access) {\n\
          \x20   got = at.deref;\n\
@@ -211,7 +211,7 @@ fn a_hole_of_filled_is_decided_by_the_type_and_the_value() {
 fn contents_is_filled_where_a_fact_says_it_of_every_value() {
     accepted(
         "pub six = function (T: Type, solid: Solid(T), items: ghost List(T),\n\
-         \x20   long: Eq(length(items), 2))\n\
+         \x20   long: length(items) == 2)\n\
          \x20   -> Filled(contents(items), T = Array(T, 2)) { _ };\n",
     );
 }
@@ -243,7 +243,7 @@ fn a_former_met_again_at_other_arguments_is_not_decided() {
 #[test]
 fn a_fact_at_another_type_says_nothing_of_the_cells() {
     refused(
-        "pub bad = function (xs: List(Content(Array(u8, 1))), long: Eq(length(xs), 1))\n\
+        "pub bad = function (xs: List(Content(Array(u8, 1))), long: length(xs) == 1)\n\
          \x20   -> Filled(xs, T = Array(Array(u8, 1), 1)) {\n\
          \x20   known: Filled(xs) = _;\n\
          \x20   _\n\
@@ -251,7 +251,7 @@ fn a_fact_at_another_type_says_nothing_of_the_cells() {
         &["the cells of `xs` are not written out"],
     );
     accepted(
-        "pub good = function (xs: List(Content(Array(u8, 1))), long: Eq(length(xs), 1),\n\
+        "pub good = function (xs: List(Content(Array(u8, 1))), long: length(xs) == 1,\n\
          \x20                     known: Filled(xs, T = Array(Array(u8, 1), 1)))\n\
          \x20   -> Filled(append(xs, []), T = Array(Array(u8, 1), 1)) { _ };\n",
     );

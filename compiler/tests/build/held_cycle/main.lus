@@ -9,17 +9,17 @@
 
 last = function (values: Array(u64, 5000)) -> u64 { values[4999] };
 
-ping: function (values: Array(u64, 5000), n: u64, fuel: Acc(Lt, nat(n))) -> u64;
-pong: function (values: Array(u64, 6000), n: u64, fuel: Acc(Lt, nat(n))) -> u64;
+ping: function (values: Array(u64, 5000), n: u64, fuel: Acc(Lt, n)) -> u64;
+pong: function (values: Array(u64, 6000), n: u64, fuel: Acc(Lt, n)) -> u64;
 
-ping = function (values: Array(u64, 5000), n: u64, fuel: Acc(Lt, nat(n))) -> u64 {
+ping = function (values: Array(u64, 5000), n: u64, fuel: Acc(Lt, n)) -> u64 {
     match n == 0 {
         .Yes { last(values) }
         .No { pong(values = [n; 6000], n = n - 1, fuel = fuel.below(_)) }
     }
 };
 
-pong = function (values: Array(u64, 6000), n: u64, fuel: Acc(Lt, nat(n))) -> u64 {
+pong = function (values: Array(u64, 6000), n: u64, fuel: Acc(Lt, n)) -> u64 {
     match n == 0 {
         .Yes { n }
         .No { ping(values = [n; 5000], n = n - 1, fuel = fuel.below(_)) }

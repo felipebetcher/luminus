@@ -135,8 +135,8 @@ fn refused(out: &Out, code: &str, says: &str) {
 fn a_constructor_is_injective() {
     accepted(&with(
         "\
-main = function (a: u64, b: u64, h: Eq(Option.Some(value = a), Option.Some(value = b)))
-    -> Eq(a, b) {
+main = function (a: u64, b: u64, h: Option.Some(value = a) == Option.Some(value = b))
+    -> a == b {
     _
 };
 ",
@@ -150,8 +150,8 @@ fn a_field_written_with_a_constructor_gives_its_own_fields() {
     accepted(&with(
         "\
 main = function (a: u64, b: u64, c: u64, d: u64, rest: List(u64), more: List(u64),
-                 h: Eq(List.Cons(a, .Cons(c, rest)), List.Cons(b, .Cons(d, more))))
-    -> (heads: Eq(c, d), tails: Eq(rest, more)) {
+                 h: List.Cons(a, .Cons(c, rest)) == List.Cons(b, .Cons(d, more)))
+    -> (heads: c == d, tails: rest == more) {
     (_, _)
 };
 ",
@@ -164,8 +164,8 @@ main = function (a: u64, b: u64, c: u64, d: u64, rest: List(u64), more: List(u64
 fn two_constructors_that_the_hypotheses_make_equal_give_their_fields() {
     accepted(&with(
         "\
-main = function (x: Option(u64), a: u64, b: u64, h: Eq(x, .Some(value = a)),
-                 k: Eq(x, .Some(value = b))) -> Eq(a, b) {
+main = function (x: Option(u64), a: u64, b: u64, h: x == .Some(value = a),
+                 k: x == .Some(value = b)) -> a == b {
     _
 };
 ",
@@ -178,17 +178,17 @@ main = function (x: Option(u64), a: u64, b: u64, h: Eq(x, .Some(value = a)),
 fn two_different_constructors_prove_any_goal() {
     accepted(&with(
         "\
-equal = function (x: Option(u64), a: u64, c: u64, d: u64, h: Eq(x, .Some(value = a)),
-                  k: Eq(x, .None)) -> Eq(c, d) {
+equal = function (x: Option(u64), a: u64, c: u64, d: u64, h: x == .Some(value = a),
+                  k: x == .None) -> c == d {
     _
 };
 
-below = function (x: Option(u64), a: u64, n: Nat, h: Eq(x, .Some(value = a)),
-                  k: Eq(x, .None)) -> Lt(n, 0) {
+below = function (x: Option(u64), a: u64, n: Nat, h: x == .Some(value = a),
+                  k: x == .None) -> n < 0 {
     _
 };
 
-direct = function (a: u64, n: Nat, h: Eq(Option.Some(value = a), Option.None)) -> Lt(n, 0) {
+direct = function (a: u64, n: Nat, h: Option.Some(value = a) == Option.None) -> n < 0 {
     _
 };
 ",
@@ -201,7 +201,7 @@ direct = function (a: u64, n: Nat, h: Eq(Option.Some(value = a), Option.None)) -
 fn a_branch_under_a_contradiction_is_closed_by_a_match_on_empty() {
     accepted(&with(
         "\
-main = function (x: Option(u64), a: u64, h: Eq(x, .Some(value = a)), k: Eq(x, .None)) -> u64 {
+main = function (x: Option(u64), a: u64, h: x == .Some(value = a), k: x == .None) -> u64 {
     absurd: Empty = _;
     match absurd { }
 };
@@ -216,7 +216,7 @@ fn a_function_call_is_not_injective() {
     let out = with(
         "\
 extern f: function (x: u64) -> Option(u64);
-main = function (a: u64, b: u64, h: Eq(f(x = a), f(x = b))) -> Eq(a, b) {
+main = function (a: u64, b: u64, h: f(x = a) == f(x = b)) -> a == b {
     _
 };
 ",
@@ -229,8 +229,8 @@ main = function (a: u64, b: u64, h: Eq(f(x = a), f(x = b))) -> Eq(a, b) {
 fn one_constructor_is_no_contradiction() {
     let out = with(
         "\
-main = function (a: u64, b: u64, c: u64, h: Eq(Option.Some(value = a), Option.Some(value = b)))
-    -> Eq(a, c) {
+main = function (a: u64, b: u64, c: u64, h: Option.Some(value = a) == Option.Some(value = b))
+    -> a == c {
     _
 };
 ",
@@ -244,8 +244,8 @@ main = function (a: u64, b: u64, c: u64, h: Eq(Option.Some(value = a), Option.So
 fn a_field_equation_is_a_hypothesis_of_decided_arithmetic() {
     accepted(&with(
         "\
-main = function (n: u64, m: u64, h: Eq(Option.Some(value = n), Option.Some(value = m)))
-    -> Le(nat(n), nat(m)) {
+main = function (n: u64, m: u64, h: Option.Some(value = n) == Option.Some(value = m))
+    -> nat(n) <= nat(m) {
     _
 };
 ",
@@ -260,8 +260,8 @@ fn a_parameter_of_the_goal_is_read_by_its_constructors() {
     let out = with(
         "\
 main = function (n: u64, m: u64) -> Unit {
-    step: function (h: Eq(Option.Some(value = n), Option.Some(value = m)))
-        -> Le(nat(n), nat(m)) = _;
+    step: function (h: Option.Some(value = n) == Option.Some(value = m))
+        -> nat(n) <= nat(m) = _;
     .Unit
 };
 ",
@@ -290,7 +290,7 @@ fn a_hypothesis_at_another_type_does_not_prove_the_goal() {
     let out = with(
         "\
 main = function (T: Type, n: Nat, a: ghost Array(T, n), b: ghost Array(T, n),
-                 same: Eq(a, b, T = List(Content(T)))) -> Eq(a, b) {
+                 same: Eq(a, b, T = List(Content(T)))) -> a == b {
     .Refl
 };
 ",

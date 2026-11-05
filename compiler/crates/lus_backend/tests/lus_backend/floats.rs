@@ -439,6 +439,7 @@ fn compare_oracle(op: FloatCompare, ty: &str, a: u64, b: u64) -> bool {
         FloatCompare::Less => x < y,
         FloatCompare::LessEqual => x <= y,
         FloatCompare::Equal => x == y,
+        FloatCompare::NotEqual => x != y,
     }
 }
 

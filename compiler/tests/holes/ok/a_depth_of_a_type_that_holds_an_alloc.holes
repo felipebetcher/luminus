@@ -1,17 +1,17 @@
 hole compiler/tests/holes/ok/a_depth_of_a_type_that_holds_an_alloc/main.lus:12:50
-  goal Lt(depth(Alloc(at, part = part)), level)
-  hypothesis under: Lt(depth(T), level)
+  goal depth(Alloc(at, part = part)) < level
+  hypothesis under: depth(T) < level
   decided
 hole compiler/tests/holes/ok/a_depth_of_a_type_that_holds_an_alloc/main.lus:17:35
-  goal Lt(depth(Box(T)), level)
-  hypothesis under: Lt(depth(T), level)
+  goal depth(Box(T)) < level
+  hypothesis under: depth(T) < level
   decided
 hole compiler/tests/holes/ok/a_depth_of_a_type_that_holds_an_alloc/main.lus:22:54
-  goal Eq(depth(Alloc(at, part = part)), depth(T))
+  goal depth(Alloc(at, part = part)) == depth(T)
   decided
 hole compiler/tests/holes/ok/a_depth_of_a_type_that_holds_an_alloc/main.lus:27:70
-  goal Le(depth((a: Alloc(at, part = part), b: Box(T))), depth(T))
+  goal depth((a: Alloc(at, part = part), b: Box(T))) <= depth(T)
   decided
 hole compiler/tests/holes/ok/a_depth_of_a_type_that_holds_an_alloc/main.lus:32:47
-  goal Eq(depth(Alloc(at, part = part)), 0)
+  goal depth(Alloc(at, part = part)) == 0
   decided

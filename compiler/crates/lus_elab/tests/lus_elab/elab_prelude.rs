@@ -183,8 +183,8 @@ fn the_prelude_and_the_machine_module_elaborate_with_no_error() {
 /// so the answer is `Stuck`, the equation waits, and the argument `eq` solves
 /// `?m`.
 const STUCK_ON_A_VARIABLE: &str = "\
-diverges = function (T: Type, left: List(T), a: Nat, b: Nat, eq: Eq(a, b))
-    -> Eq(append(left, take(a, left)), append(left, take(b, left))) {
+diverges = function (T: Type, left: List(T), a: Nat, b: Nat, eq: a == b)
+    -> append(left, take(a, left)) == append(left, take(b, left)) {
     cong(function (n) { append(left, take(n, left)) }, eq)
 };
 ";
@@ -259,11 +259,11 @@ fn a_runtime_constructor_with_only_implicit_fields_takes_no_hole() {
     // `Dec` is a `free type`: `proof` is implicit, found or given by name, and
     // `_` in its place is "leave it out", even though no field is named
     // (`lang.md` 2.3).
-    let given = "pub f = function (x: u64) -> Dec(Eq(x, x)) { .Yes(proof = .Refl) };\n";
+    let given = "pub f = function (x: u64) -> Dec(x == x) { .Yes(proof = .Refl) };\n";
     assert_eq!(codes_of_source(given), Vec::<String>::new());
-    let hole = "pub f = function (x: u64) -> Dec(Eq(x, x)) { .Yes(proof = _) };\n";
+    let hole = "pub f = function (x: u64) -> Dec(x == x) { .Yes(proof = _) };\n";
     assert_eq!(codes_of_source(hole), vec!["LUS2020"]);
-    let bare_hole = "pub f = function (x: u64) -> Dec(Eq(x, x)) { .Yes(_) };\n";
+    let bare_hole = "pub f = function (x: u64) -> Dec(x == x) { .Yes(_) };\n";
     assert_eq!(codes_of_source(bare_hole), vec!["LUS2020"]);
 }
 

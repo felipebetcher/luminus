@@ -1,5 +1,5 @@
-hole compiler/tests/holes/ok/a_lex_whose_cases_read_different_facts/main.lus:11:90
+hole compiler/tests/holes/ok/a_lex_whose_cases_read_different_facts/main.lus:11:80
   goal Lex(Lt, Lt, (nat(y), a), (nat(x), b))
-  hypothesis same: Eq(x, y)
-  hypothesis less: Lt(a, b)
+  hypothesis same: x == y
+  hypothesis less: a < b
   decided
