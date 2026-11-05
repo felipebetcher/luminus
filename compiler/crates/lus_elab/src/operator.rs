@@ -44,8 +44,12 @@ pub fn binary<'r>(
     // bound in front of a statement that runs would run, and a type or an
     // erased argument holds no statement of its own.
     let erased = ctx.position() == Position::Erased;
+    // A binding in front of a statement that runs, of an operator in an
+    // erased position, would run for a value nothing uses: the point is read
+    // again with the operator where it stands (`lang.md` 2.12).
     let level = match ctx.in_front(expr) {
         Some(InFront::Operator(level, bound_erased)) if bound_erased || !erased => Some(level),
+        Some(InFront::Operator(..)) => return Err(read_again(ctx, expr)),
         _ => None,
     };
     // Where a number or a type is expected, an operator is no operator of
@@ -65,14 +69,7 @@ pub fn binary<'r>(
     };
     let machine = machine || of_numbers;
     if level.is_some() && !machine {
-        let at = ctx.expr_loc(expr);
-        return Err(ElabError::Bind(Box::new(crate::error::Unbound {
-            call: expr,
-            otherwise: no_statement_diagnostic(at),
-            failed: None,
-            owned: false,
-            operator: true,
-        })));
+        return Err(read_again(ctx, expr));
     }
     let Some(level) = level else {
         // `m/n` of two literals is bound by no hoist point: it may be a
@@ -159,6 +156,19 @@ pub(crate) fn literal<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Option<lus_cor
 /// LUS2016: an operator in a place that no binding stands in front of.
 pub(crate) fn no_statement<'r>(at: Loc) -> ElabError<'r> {
     cannot_be_used(at, NO_STATEMENT.to_string(), NO_STATEMENT)
+}
+
+/// What makes the point that bound an operator in front read it again
+/// where it stands. Where no point does, it is LUS2016.
+fn read_again<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> ElabError<'r> {
+    let at = ctx.expr_loc(expr);
+    ElabError::Bind(Box::new(crate::error::Unbound {
+        call: expr,
+        otherwise: no_statement_diagnostic(at),
+        failed: None,
+        owned: false,
+        operator: true,
+    }))
 }
 
 /// The same, as a diagnostic.

@@ -354,24 +354,6 @@ pub fn binds_before<'r>(ctx: &mut Ctx<'_, 'r>, value: ExprId) -> bool {
     !bound_by(ctx, ast, &[value], false).is_empty()
 }
 
-/// Whether an expression is a constructor, applied or not, through blocks
-/// that only group.
-fn is_a_constructor(ast: &Ast, expr: ExprId) -> bool {
-    let mut own = expr;
-    for _ in 0..lus_core::error::MAX_DEPTH {
-        match *ast.expr(own) {
-            Expr::Block {
-                stmts,
-                tail: Some(inner),
-            } if stmts.is_empty() => own = inner,
-            Expr::Ctor(_) => return true,
-            Expr::Call { head, .. } => return matches!(ast.expr(head), Expr::Ctor(_)),
-            _ => return false,
-        }
-    }
-    false
-}
-
 /// Whether an expression is an operator, through blocks that only group.
 fn is_an_operator(ast: &Ast, expr: ExprId) -> bool {
     let mut own = expr;
@@ -595,12 +577,12 @@ fn operators<'r>(
         // expected it is read where it stands (`operator::binary`).
         Expr::Binary { .. } if crate::memory::is_fraction(ctx, expr) => {}
         // An operator where a number or a type is expected stands where it
-        // is written, and so does one with a constructor as an operand,
-        // which no integer type has (`lang.md` 2.12).
+        // is written, and so does one with a constructor of `Nat` or of
+        // `Int` as an operand, which no integer type has (`lang.md` 2.12).
         Expr::Binary { lhs, rhs, .. }
             if ctx.left_operator(expr)
-                || is_a_constructor(ast, lhs)
-                || is_a_constructor(ast, rhs) => {}
+                || crate::numbers::number_constructor(ctx, lhs)
+                || crate::numbers::number_constructor(ctx, rhs) => {}
         Expr::Binary { lhs, rhs, .. } => {
             operators(ctx, ast, lhs, actions, found);
             operators(ctx, ast, rhs, actions, found);

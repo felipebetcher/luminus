@@ -634,7 +634,7 @@ pub rat_mul_inverse = function (x: Rat, some: x != .Zero) -> rat_mul(x, rat_inve
             q = part_fraction(B, T);
             known = part_fraction_cross(B, T, part_bottom_pos(p), part_top_pos(p));
             turn = mul_comm(part_top(q), T);
-            cross: int_mul(.NonNeg(T * part_top(q)), .NonNeg(1)) == int_mul(.NonNeg(1), .NonNeg(B * part_bottom(q))) = _;
+            cross: int_mul(.NonNeg(T * part_top(q)), .NonNeg(1)) == .NonNeg(1) * .NonNeg(B * part_bottom(q)) = _;
             rat_fraction_eq(
                 .NonNeg(T * part_top(q)), B * part_bottom(q), .NonNeg(1), 1,
                 mul_pos(B, part_bottom(q), part_bottom_pos(p), part_bottom_pos(q)), _, cross,
@@ -648,7 +648,7 @@ pub rat_mul_inverse = function (x: Rat, some: x != .Zero) -> rat_mul(x, rat_inve
             turn = mul_comm(part_top(q), T);
             split = int_mul_diff(0, T, 0, part_top(q));
             product: int_diff(0, T) * int_diff(0, part_top(q)) == .NonNeg(T * part_top(q)) = _;
-            cross: int_mul(.NonNeg(T * part_top(q)), .NonNeg(1)) == int_mul(.NonNeg(1), .NonNeg(B * part_bottom(q))) = _;
+            cross: int_mul(.NonNeg(T * part_top(q)), .NonNeg(1)) == .NonNeg(1) * .NonNeg(B * part_bottom(q)) = _;
             trans(
                 cong(function (n) { rat_fraction(n, B * part_bottom(q)) }, product),
                 rat_fraction_eq(
@@ -1081,12 +1081,12 @@ pub rat_fraction_cross_eq = function (
 pub rat_abs_fraction = function (n: Int, d: Nat, pos: 0 < d) -> rat_abs(rat_fraction(n, d)) == rat_fraction(.NonNeg(magnitude(n)), d) {
     match n {
         .NonNeg(a) {
-            cross: int_mul(0, .NonNeg(d)) <= int_mul(.NonNeg(a), .NonNeg(1)) = _;
+            cross: int_mul(0, .NonNeg(d)) <= .NonNeg(a) * .NonNeg(1) = _;
             rat_abs_nonneg(rat_le_fraction(0, 1, .NonNeg(a), d, _, pos, cross))
         }
         .Neg(p) {
             X = rat_fraction(.NonNeg(.Succ(p)), d);
-            cross: int_mul(0, .NonNeg(d)) <= int_mul(.NonNeg(.Succ(p)), .NonNeg(1)) = _;
+            cross: int_mul(0, .NonNeg(d)) <= .NonNeg(.Succ(p)) * .NonNeg(1) = _;
             turned: rat_fraction(.Neg(p), d) == rat_neg(X) = sym(rat_fraction_neg(.NonNeg(.Succ(p)), d));
             trans(cong(function (v) { rat_abs(v) }, turned), trans(rat_abs_neg(X), rat_abs_nonneg(rat_le_fraction(0, 1, .NonNeg(.Succ(p)), d, _, pos, cross))))
         }
@@ -1141,7 +1141,7 @@ pub rat_half_le_double = function (y: Rat, le: RatLe(rat_mul(y, rat_fraction(1, 
         .NonNeg(a) {
             top: rat_top(y) == .NonNeg(a) = _;
             spelled: rat_fraction(.NonNeg(a), rat_bottom(y)) == y = trans(cong(function (t) { rat_fraction(t, rat_bottom(y)) }, sym(top)), whole);
-            cross: int_mul(0, .NonNeg(rat_bottom(y))) <= int_mul(.NonNeg(a), .NonNeg(1)) = _;
+            cross: int_mul(0, .NonNeg(rat_bottom(y))) <= .NonNeg(a) * .NonNeg(1) = _;
             cast(value = rat_le_fraction(0, 1, .NonNeg(a), rat_bottom(y), _, pos, cross), Family = function (v) { RatLe(.Zero, v) }, eq = spelled)
         }
         .Neg(p) {

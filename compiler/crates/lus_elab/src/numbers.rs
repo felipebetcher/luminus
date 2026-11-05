@@ -356,6 +356,20 @@ fn constructor_number<'r>(
     Ok(None)
 }
 
+/// Whether an expression is a constructor of `Nat` or of `Int`, applied or
+/// not, by its name.
+pub(crate) fn number_constructor<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> bool {
+    let Some(name) = constructor_name(ctx, expr, 0) else {
+        return false;
+    };
+    [Number::Nat, Number::Int].into_iter().any(|number| {
+        let Ok(ty) = number_type(ctx, expr, number) else {
+            return false;
+        };
+        matches!(crate::names::constructor_of(ctx, &ty, name), Ok(Some(_)))
+    })
+}
+
 /// The name of the constructor an expression is, applied or not, through
 /// blocks that only group.
 fn constructor_name<'r>(
@@ -380,11 +394,12 @@ fn constructor_name<'r>(
     }
 }
 
-/// Infers each operand of a claim that has a type of its own, the left one
-/// first. Where the left one cannot be read alone, the right one is read
-/// first and the left one is checked against its type: the order the two
-/// are written in does not decide whether a claim checks, as it does not
-/// for the arguments of a call (`lang.md` 2.3).
+/// Reads each operand of a claim that has a type of its own, the left one
+/// first, and the right one against the type of the left one where it is
+/// of that type. Where the left one cannot be read alone, the right one is
+/// read first and the left one is checked against its type: the order the
+/// two are written in does not decide whether a claim checks, as it does
+/// not for the arguments of a call (`lang.md` 2.3).
 fn read_claim_operands<'r>(ctx: &mut Ctx<'_, 'r>, operands: &mut [Operand<'r>; 2]) -> Elab<'r, ()> {
     let [lhs, rhs] = operands;
     if lhs.shape == Shape::Typed {
@@ -406,21 +421,26 @@ fn read_claim_operands<'r>(ctx: &mut Ctx<'_, 'r>, operands: &mut [Operand<'r>; 2
             }
         }
     }
-    if rhs.shape == Shape::Typed {
+    if rhs.shape != Shape::Typed {
+        return Ok(());
+    }
+    // The right one is checked against the type of the left one, as the
+    // second argument of `Eq` is; where it is of another type, a `Nat`
+    // beside a word, it is read alone.
+    if let Some((_, ty)) = lhs.read {
         let checkpoint = ctx.checkpoint();
-        match crate::expr::infer(ctx, rhs.expr) {
-            Ok(read) => rhs.read = Some(read),
+        match crate::expr::check(ctx, rhs.expr, &ty) {
+            Ok(term) => {
+                rhs.read = Some((term, ty));
+                return Ok(());
+            }
             Err(error @ (ElabError::Move(_) | ElabError::Bind(_) | ElabError::NotChecked(_))) => {
                 return Err(error);
             }
-            // The left one gives the type the right one is checked against.
-            Err(_) if lhs.read.is_some() => {
-                ctx.rewind(checkpoint);
-                rhs.shape = Shape::Untyped;
-            }
-            Err(error) => return Err(error),
+            Err(_) => ctx.rewind(checkpoint),
         }
     }
+    rhs.read = Some(crate::expr::infer(ctx, rhs.expr)?);
     Ok(())
 }
 
@@ -488,10 +508,10 @@ fn missing<'r>(at: lus_diag::span::Loc, known: Known) -> ElabError<'r> {
 }
 
 /// A function or a claim of the library called on `given`, as a call of it
-/// by its name is elaborated: each term goes to the next binder that is
-/// written, by position or by name, and every other binder is left out, an unknown, a key found
-/// from the types, or a proof the operator owes, which is a hole decided
-/// where it stands (`lang.md` 2.3, 2.12 and 3.1). A declared type is called
+/// by its name is elaborated: the terms go to the binders a call writes, and
+/// every other binder is left out, an unknown, a key found from the types,
+/// or a proof the operator owes, which is a hole decided where it stands
+/// (`lang.md` 2.3, 2.12 and 3.1). A declared type is called
 /// through the global that names it, as its name is.
 fn applied<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -512,19 +532,30 @@ fn applied<'r>(
     let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
-    let names: Vec<String> = ctx
+    // The terms are the numbers or the claims a call writes: the binders
+    // before the proof that the five functions that owe one take last, and
+    // the last binders of every other, after an unknown type or a key.
+    let binders = ctx
         .cx()
         .store()
         .telescope(closure.telescope)
         .ok_or(CoreError::BadId)?
+        .to_vec();
+    let owes = matches!(
+        known,
+        Known::PreludeExactSub
+            | Known::PreludeExactDiv
+            | Known::PreludeExactRem
+            | Known::PreludeIntExactDiv
+            | Known::PreludeIntExactRem
+    );
+    let taken = match owes {
+        true => binders.get(..given.len()),
+        false => binders.get(binders.len().saturating_sub(given.len())..),
+    };
+    let names: Vec<String> = taken
+        .unwrap_or_default()
         .iter()
-        .filter(|binder| {
-            matches!(
-                binder.role,
-                lus_core::term::Role::Positional | lus_core::term::Role::Named
-            )
-        })
-        .take(given.len())
         .map(|binder| ctx.text_of(binder.name))
         .collect();
     if names.len() != given.len() {
@@ -915,6 +946,9 @@ fn shape<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, rec: u32) -> Shape {
     }
     let next = rec.saturating_add(1);
     match ctx.expr(expr) {
+        // `m/n` of two literals takes its type from its place: a part, or
+        // the quotient of the integer type there (`lang.md` 2.11).
+        Expr::Binary { .. } if crate::memory::is_fraction(ctx, expr) => Shape::Untyped,
         Expr::Binary { op, .. } if !op.compares() => Shape::Arithmetic,
         Expr::Number(_)
         | Expr::Negative(_)

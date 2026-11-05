@@ -1297,7 +1297,7 @@ pub dyadic_step = function (m: Nat, s: Nat, P: Nat) -> rat_fraction(.NonNeg(m * 
             left = cong(function (k) { k * pow2(sub(P, s)) }, left_top);
             right = cong(function (k) { k * pow2(sub(P, .Succ(s))) }, right_top);
             whole = cong(function (k) { m * k }, bottom);
-            cross: int_mul(.NonNeg(m * pow2(sub(.Succ(s), P))), .NonNeg(pow2(sub(P, s)))) == int_mul(.NonNeg(2 * m * pow2(sub(s, P))), .NonNeg(pow2(sub(P, .Succ(s))))) = _;
+            cross: int_mul(.NonNeg(m * pow2(sub(.Succ(s), P))), .NonNeg(pow2(sub(P, s)))) == .NonNeg(2 * m * pow2(sub(s, P))) * .NonNeg(pow2(sub(P, .Succ(s)))) = _;
             rat_fraction_eq(
                 .NonNeg(m * pow2(sub(.Succ(s), P))),
                 pow2(sub(P, .Succ(s))),
@@ -1517,7 +1517,7 @@ scaled_fraction = function (precision: Precision, n: Nat, d: Nat, some_d: 0 < d)
     left = cong(function (k) { n * k }, trans(l1, cong(function (k) { d * k }, l2)));
     right = trans(cong(function (k) { k * d }, r1), trans(r2, cong(function (k) { n * k }, r3)));
     flat: n * { d * pow2(sub(field_of(precision, n, d), point_of(precision))) * pow2(sub(point_of(precision), field_of(precision, n, d))) } == n * pow2(sub(point_of(precision), field_of(precision, n, d))) * pow2(sub(field_of(precision, n, d), point_of(precision))) * d = trans(left, sym(right));
-    cross: int_mul(.NonNeg(n), .NonNeg(d * pow2(sub(field_of(precision, n, d), point_of(precision))) * pow2(sub(point_of(precision), field_of(precision, n, d))))) == int_mul(.NonNeg(n * pow2(sub(point_of(precision), field_of(precision, n, d))) * pow2(sub(field_of(precision, n, d), point_of(precision)))), .NonNeg(d)) = cong(function (k) { Int.NonNeg(k) }, flat);
+    cross: int_mul(.NonNeg(n), .NonNeg(d * pow2(sub(field_of(precision, n, d), point_of(precision))) * pow2(sub(point_of(precision), field_of(precision, n, d))))) == .NonNeg(n * pow2(sub(point_of(precision), field_of(precision, n, d))) * pow2(sub(field_of(precision, n, d), point_of(precision)))) * .NonNeg(d) = cong(function (k) { Int.NonNeg(k) }, flat);
     same = rat_fraction_eq(.NonNeg(n), d, .NonNeg(n * pow2(sub(point_of(precision), field_of(precision, n, d))) * pow2(sub(field_of(precision, n, d), point_of(precision)))), d * pow2(sub(field_of(precision, n, d), point_of(precision))) * pow2(sub(point_of(precision), field_of(precision, n, d))), some_d, mul_pos(d * pow2(sub(field_of(precision, n, d), point_of(precision))), pow2(sub(point_of(precision), field_of(precision, n, d))), pos_b, pos_a), cross);
     trans(same, sym(product))
 };
@@ -1583,7 +1583,7 @@ magnitude_half = function (
         cong(function (v) { rat_sub(v, rat_fraction(.NonNeg(n), d)) }, kept),
         trans(cong(function (x) { rat_sub(rat_mul(rat_fraction(.NonNeg(div(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))) + round_increment(.Nearest, negative, div(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))), rem(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))), d * pow2(sub(field_of(precision, n, d), point_of(precision))))), 1), rat_fraction(.NonNeg(pow2(sub(field_of(precision, n, d), point_of(precision)))), pow2(sub(point_of(precision), field_of(precision, n, d))))), x) }, scaled), sym(rat_sub_mul(rat_fraction(.NonNeg(div(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))) + round_increment(.Nearest, negative, div(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))), rem(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))), d * pow2(sub(field_of(precision, n, d), point_of(precision))))), 1), rat_fraction(.NonNeg(n * pow2(sub(point_of(precision), field_of(precision, n, d)))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))), rat_fraction(.NonNeg(pow2(sub(field_of(precision, n, d), point_of(precision)))), pow2(sub(point_of(precision), field_of(precision, n, d))))))),
     );
-    w_cross: int_mul(0, .NonNeg(pow2(sub(point_of(precision), field_of(precision, n, d))))) <= int_mul(.NonNeg(pow2(sub(field_of(precision, n, d), point_of(precision)))), .NonNeg(1)) = _;
+    w_cross: int_mul(0, .NonNeg(pow2(sub(point_of(precision), field_of(precision, n, d))))) <= .NonNeg(pow2(sub(field_of(precision, n, d), point_of(precision)))) * .NonNeg(1) = _;
     w_pos: RatLe(.Zero, rat_fraction(.NonNeg(pow2(sub(field_of(precision, n, d), point_of(precision)))), pow2(sub(point_of(precision), field_of(precision, n, d))))) = rat_le_fraction(0, 1, .NonNeg(pow2(sub(field_of(precision, n, d), point_of(precision)))), pow2(sub(point_of(precision), field_of(precision, n, d))), _, pos_a, w_cross);
     bound = rat_le_mul(rat_abs(rat_sub(rat_fraction(.NonNeg(div(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))) + round_increment(.Nearest, negative, div(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))), rem(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))), d * pow2(sub(field_of(precision, n, d), point_of(precision))))), 1), rat_fraction(.NonNeg(n * pow2(sub(point_of(precision), field_of(precision, n, d)))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))))), rat_fraction(1, 2), rat_fraction(.NonNeg(pow2(sub(field_of(precision, n, d), point_of(precision)))), pow2(sub(point_of(precision), field_of(precision, n, d)))), kept_half(precision, negative, n, d, some_d), w_pos);
     magnitude = trans(cong(function (v) { rat_abs(v) }, diff), rat_abs_mul(rat_sub(rat_fraction(.NonNeg(div(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))) + round_increment(.Nearest, negative, div(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))), rem(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))), d * pow2(sub(field_of(precision, n, d), point_of(precision))))), 1), rat_fraction(.NonNeg(n * pow2(sub(point_of(precision), field_of(precision, n, d)))), d * pow2(sub(field_of(precision, n, d), point_of(precision))))), rat_fraction(.NonNeg(pow2(sub(field_of(precision, n, d), point_of(precision)))), pow2(sub(point_of(precision), field_of(precision, n, d)))), w_pos));
@@ -1602,7 +1602,7 @@ half_normal = function (precision: Precision, n: Nat, d: Nat, some_d: 0 < d, ful
     cross: int_mul(1, .NonNeg(d * pow2(sub(field_of(precision, n, d), point_of(precision))) * pow2(.Succ(fraction_bits(precision))))) <= int_mul(.NonNeg(n * pow2(sub(point_of(precision), field_of(precision, n, d)))), 1) * .NonNeg(2) = _;
     above = rat_le_fraction(1, 2, .NonNeg(n * pow2(sub(point_of(precision), field_of(precision, n, d)))) * 1, d * pow2(sub(field_of(precision, n, d), point_of(precision))) * pow2(.Succ(fraction_bits(precision))), _, pos_bk, cross);
     at_least: RatLe(rat_fraction(1, 2), rat_mul(rat_fraction(.NonNeg(n * pow2(sub(point_of(precision), field_of(precision, n, d)))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))), U)) = cast(value = above, Family = function (v) { RatLe(rat_fraction(1, 2), v) }, eq = sym(product));
-    w_cross: int_mul(0, .NonNeg(pow2(sub(point_of(precision), field_of(precision, n, d))))) <= int_mul(.NonNeg(pow2(sub(field_of(precision, n, d), point_of(precision)))), .NonNeg(1)) = _;
+    w_cross: int_mul(0, .NonNeg(pow2(sub(point_of(precision), field_of(precision, n, d))))) <= .NonNeg(pow2(sub(field_of(precision, n, d), point_of(precision)))) * .NonNeg(1) = _;
     w_pos: RatLe(.Zero, rat_fraction(.NonNeg(pow2(sub(field_of(precision, n, d), point_of(precision)))), pow2(sub(point_of(precision), field_of(precision, n, d))))) = rat_le_fraction(0, 1, .NonNeg(pow2(sub(field_of(precision, n, d), point_of(precision)))), pow2(sub(point_of(precision), field_of(precision, n, d))), _, pos_a, w_cross);
     scaled = rat_le_mul(rat_fraction(1, 2), rat_mul(rat_fraction(.NonNeg(n * pow2(sub(point_of(precision), field_of(precision, n, d)))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))), U), rat_fraction(.NonNeg(pow2(sub(field_of(precision, n, d), point_of(precision)))), pow2(sub(point_of(precision), field_of(precision, n, d)))), at_least, w_pos);
     order = trans(
@@ -1647,11 +1647,11 @@ pub magnitude_error = function (
     U = unit_roundoff(precision);
     H = half_least(precision);
     err = magnitude_half(precision, negative, n, d, some_n, some_d, fits);
-    x_cross: int_mul(0, .NonNeg(d)) <= int_mul(.NonNeg(n), .NonNeg(1)) = _;
+    x_cross: int_mul(0, .NonNeg(d)) <= .NonNeg(n) * .NonNeg(1) = _;
     x_pos: RatLe(.Zero, rat_fraction(.NonNeg(n), d)) = rat_le_fraction(0, 1, .NonNeg(n), d, _, some_d, x_cross);
-    u_cross: int_mul(0, .NonNeg(pow2(.Succ(fraction_bits(precision))))) <= int_mul(1, .NonNeg(1)) = _;
+    u_cross: int_mul(0, .NonNeg(pow2(.Succ(fraction_bits(precision))))) <= 1 * .NonNeg(1) = _;
     u_pos: RatLe(.Zero, U) = rat_le_fraction(0, 1, 1, pow2(.Succ(fraction_bits(precision))), _, pow2_pos(.Succ(fraction_bits(precision))), u_cross);
-    h_cross: int_mul(0, .NonNeg(pow2(point_of(precision)))) <= int_mul(1, .NonNeg(1)) = _;
+    h_cross: int_mul(0, .NonNeg(pow2(point_of(precision)))) <= 1 * .NonNeg(1) = _;
     h_pos: RatLe(.Zero, H) = rat_le_fraction(0, 1, 1, pow2(point_of(precision)), _, pow2_pos(point_of(precision)), h_cross);
     xu_pos = rat_mul_nonneg(rat_fraction(.NonNeg(n), d), U, x_pos, u_pos);
     match sub(d * pow2(sub(field_of(precision, n, d), point_of(precision))) * pow2(fraction_bits(precision)), n * pow2(sub(point_of(precision), field_of(precision, n, d)))) {
@@ -1859,9 +1859,9 @@ error_nonneg = function (precision: Precision, x: Rat)
     -> RatLe(.Zero, rat_add(rat_mul(rat_abs(x), unit_roundoff(precision)), half_least(precision))) {
     U = unit_roundoff(precision);
     H = half_least(precision);
-    u_cross: int_mul(0, .NonNeg(pow2(.Succ(fraction_bits(precision))))) <= int_mul(1, .NonNeg(1)) = _;
+    u_cross: int_mul(0, .NonNeg(pow2(.Succ(fraction_bits(precision))))) <= 1 * .NonNeg(1) = _;
     u_pos: RatLe(.Zero, U) = rat_le_fraction(0, 1, 1, pow2(.Succ(fraction_bits(precision))), _, pow2_pos(.Succ(fraction_bits(precision))), u_cross);
-    h_cross: int_mul(0, .NonNeg(pow2(point_of(precision)))) <= int_mul(1, .NonNeg(1)) = _;
+    h_cross: int_mul(0, .NonNeg(pow2(point_of(precision)))) <= 1 * .NonNeg(1) = _;
     h_pos: RatLe(.Zero, H) = rat_le_fraction(0, 1, 1, pow2(point_of(precision)), _, pow2_pos(point_of(precision)), h_cross);
     abs_pos: RatLe(.Zero, rat_abs(x)) = match x {
         .Zero { rat_le_refl(.Zero) }
@@ -1887,7 +1887,7 @@ error_nonneg = function (precision: Precision, x: Rat)
 
 // A fraction of a numerator at or above zero is at or above zero.
 pub fraction_nonneg = function (a: Nat, d: Nat, some_d: 0 < d) -> RatLe(.Zero, rat_fraction(.NonNeg(a), d)) {
-    cross: int_mul(0, .NonNeg(d)) <= int_mul(.NonNeg(a), .NonNeg(1)) = _;
+    cross: int_mul(0, .NonNeg(d)) <= .NonNeg(a) * .NonNeg(1) = _;
     rat_le_fraction(0, 1, .NonNeg(a), d, _, some_d, cross)
 };
 
@@ -2403,7 +2403,7 @@ pub magnitude_exact = function (
     c2 = cong(function (k) { { div(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, div(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))), rem(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))) } * k }, mul_comm(pow2(sub(field_of(precision, n, d), point_of(precision))), d));
     c3 = cong(function (k) { k * { d * pow2(sub(field_of(precision, n, d), point_of(precision))) } }, kept);
     flat: { div(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, div(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))), rem(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))) } * pow2(sub(field_of(precision, n, d), point_of(precision))) * d == n * pow2(sub(point_of(precision), field_of(precision, n, d))) = trans(c1, trans(c2, trans(c3, sym(top))));
-    cross: int_mul(.NonNeg({ div(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, div(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))), rem(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))) } * pow2(sub(field_of(precision, n, d), point_of(precision)))), .NonNeg(d)) == int_mul(.NonNeg(n), .NonNeg(pow2(sub(point_of(precision), field_of(precision, n, d))))) = cong(function (k) { Int.NonNeg(k) }, flat);
+    cross: int_mul(.NonNeg({ div(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, div(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))), rem(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))) } * pow2(sub(field_of(precision, n, d), point_of(precision)))), .NonNeg(d)) == .NonNeg(n) * .NonNeg(pow2(sub(point_of(precision), field_of(precision, n, d)))) = cong(function (k) { Int.NonNeg(k) }, flat);
     same = rat_fraction_eq(.NonNeg({ div(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, div(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))), rem(n * pow2(sub(point_of(precision), field_of(precision, n, d))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))), d * pow2(sub(field_of(precision, n, d), point_of(precision)))) } * pow2(sub(field_of(precision, n, d), point_of(precision)))), pow2(sub(point_of(precision), field_of(precision, n, d))), .NonNeg(n), d, pow2_pos(sub(point_of(precision), field_of(precision, n, d))), some_d, cross);
     (within, small, kept, fits, trans(at, same))
 };
@@ -4998,7 +4998,7 @@ pub sterbenz = function (
     vy = value(precision, bits_of(y));
     // y and x are at or above zero.
     y_nonneg = rat_half_le_double(vy, rat_le_trans(rat_mul(vy, half), vx, rat_mul(vy, two), low, high));
-    half_cross: int_mul(0, .NonNeg(2)) <= int_mul(1, .NonNeg(1)) = _;
+    half_cross: int_mul(0, .NonNeg(2)) <= 1 * .NonNeg(1) = _;
     half_nonneg = rat_le_fraction(0, 1, 1, 2, _, _, half_cross);
     x_nonneg = rat_le_trans(.Zero, rat_mul(vy, half), vx, rat_mul_nonneg(vy, half, y_nonneg, half_nonneg), low);
     sx = value_nonneg_scaled(x, finite_x, x_nonneg);
@@ -5156,7 +5156,7 @@ pub rat_add_same = function (n1: Int, n2: Int, d: Nat, pos: 0 < d)
 // The error is zero where the result is the exact value.
 exact_error = function (precision: Precision, r: Nat, exact: Rat, same: value(precision, r) == exact)
     -> RatLe(rat_abs(rat_sub(value(precision, r), exact)), rat_mul(rat_abs(exact), unit_roundoff(precision))) {
-    u_cross: int_mul(0, .NonNeg(pow2(.Succ(fraction_bits(precision))))) <= int_mul(1, .NonNeg(1)) = _;
+    u_cross: int_mul(0, .NonNeg(pow2(.Succ(fraction_bits(precision))))) <= 1 * .NonNeg(1) = _;
     u_pos: RatLe(.Zero, unit_roundoff(precision)) = rat_le_fraction(0, 1, 1, pow2(.Succ(fraction_bits(precision))), _, pow2_pos(.Succ(fraction_bits(precision))), u_cross);
     abs_pos: RatLe(.Zero, rat_abs(exact)) = match exact {
         .Zero { rat_le_refl(.Zero) }
@@ -5567,7 +5567,7 @@ midpoint_low = function (
     nat: n * n * W < T * { d * d } = _;
     e1: int_mul(.NonNeg(n * n), .NonNeg(W)) == .NonNeg(n * n * W) = .Refl;
     e2: int_mul(.NonNeg(T), .NonNeg(d * d)) == .NonNeg(T * { d * d }) = .Refl;
-    cross: int_mul(.NonNeg(n * n), .NonNeg(W)) < int_mul(.NonNeg(T), .NonNeg(d * d)) = _;
+    cross: int_mul(.NonNeg(n * n), .NonNeg(W)) < .NonNeg(T) * .NonNeg(d * d) = _;
     made = rat_lt_fraction(.NonNeg(n * n), d * d, .NonNeg(T), W, mul_pos(d, d, pos_d, pos_d), pos_w, cross);
     cast(value = made, Family = function (v) { RatLt(v, rat_fraction(.NonNeg(T), W)) }, eq = sym(square))
 };
@@ -5609,7 +5609,7 @@ midpoint_high = function (
     nat: T * { d * d } < n * n * W = _;
     e1: int_mul(.NonNeg(n * n), .NonNeg(W)) == .NonNeg(n * n * W) = .Refl;
     e2: int_mul(.NonNeg(T), .NonNeg(d * d)) == .NonNeg(T * { d * d }) = .Refl;
-    cross: int_mul(.NonNeg(T), .NonNeg(d * d)) < int_mul(.NonNeg(n * n), .NonNeg(W)) = _;
+    cross: int_mul(.NonNeg(T), .NonNeg(d * d)) < .NonNeg(n * n) * .NonNeg(W) = _;
     made = rat_lt_fraction(.NonNeg(T), W, .NonNeg(n * n), d * d, pos_w, mul_pos(d, d, pos_d, pos_d), cross);
     cast(value = made, Family = function (v) { RatLt(rat_fraction(.NonNeg(T), W), v) }, eq = sym(square))
 };
@@ -5949,7 +5949,7 @@ twice_fraction = function (K: Nat, g: Nat, e: Nat, pos: 0 < e)
     five = mul_assoc(2, e, KG);
     six = mul_comm(e, KG);
     nat: KG * { 2 * e } == 2 * K * g * e = _;
-    cross: int_mul(.NonNeg(KG), .NonNeg(2 * e)) == int_mul(.NonNeg(2 * K * g), .NonNeg(e)) = cong(
+    cross: int_mul(.NonNeg(KG), .NonNeg(2 * e)) == .NonNeg(2 * K * g) * .NonNeg(e) = cong(
         function (k) { Int.NonNeg(k) },
         nat,
     );
@@ -5964,7 +5964,7 @@ half_step = function (m: Nat, F: Nat, P: Nat) -> rat_fraction(.NonNeg(m * pow2(s
     left = cong(function (k) { m * pow2(sub(F, P)) * k }, two);
     moved = shift_same(m, sub(F, P), .Succ(v), sub(.Succ(F), P), sub(P, F), _);
     nat = trans(left, moved);
-    cross: int_mul(.NonNeg(m * pow2(sub(F, P))), .NonNeg(2 * pow2(v))) == int_mul(.NonNeg(m * pow2(sub(.Succ(F), P))), .NonNeg(pow2(sub(P, F)))) = cong(function (k) { Int.NonNeg(k) }, nat);
+    cross: int_mul(.NonNeg(m * pow2(sub(F, P))), .NonNeg(2 * pow2(v))) == .NonNeg(m * pow2(sub(.Succ(F), P))) * .NonNeg(pow2(sub(P, F))) = cong(function (k) { Int.NonNeg(k) }, nat);
     pos = pow2_pos(v);
     rat_fraction_eq(
         .NonNeg(m * pow2(sub(F, P))),
