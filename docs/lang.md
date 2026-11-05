@@ -820,6 +820,25 @@ of a lemma, a variable, a function. That is Cast-Reflexivity at the indices. So
 `cast(Family, value, equal)` is `value` wherever its two sides are convertible,
 whatever `equal` is.
 
+**Arithmetic.** Two numbers of `Natural`, or two of `Integer`, are
+convertible where they are one linear form. A number reads as a constant
+and a sum of atoms, each with a coefficient: a literal and `.Zero` are
+constants, `.Successor(m)` is `m + 1`, `.NonNegative(m)` is `m` and
+`.Negative(p)` is `-(p + 1)`; `+` adds, the `-` of `Integer` and
+`signed_difference` subtract, `integer_negation` negates, and a `*` of
+which one side reads as a closed number scales the other. The `-` of
+`Natural`, `natural_difference(a, b, p)`, is `a - b` exactly: it holds the
+proof `p` of `b <= a` (section 2.12), so it is never truncated, and the
+bound is what makes the reading hold. Anything else is an atom, and two
+atoms are one where they convert. Two forms are one where their constants
+are equal and every atom has one coefficient on both sides. The rule is
+tried where the two are found different as they stand and one of them
+reads a `+`, a `-` or a `*`; it reads no hypothesis of the scope. So
+`Array(T, a + b)` and `Array(T, b + a)` are one type, and `len + { cap -
+len }` converts to `cap`. An equality that needs a hypothesis,
+`Array(T, n)` against `Array(T, m)` with `Equal(n, m)` in scope, is a
+`cast` (section 3.4).
+
 **A bound.** The checker compares within a bound of the compiler. A
 comparison that reaches it is refused with an error that says so, never
 accepted.
@@ -7830,16 +7849,17 @@ and `Array(T, m)` against `Array(U, n)` and `MachineInteger(s, w)` against `Mach
 v)` into two, as it does a `type`.
 
 ```
-// joined: Pointer(Array(T, count + { capacity - count })), and capacity_ok: count <= capacity in scope
+// joined: Pointer(Array(T, count + extra)), and same: count + extra == capacity in scope
 buffer: Pointer(Array(T, capacity)) = joined;
 ```
 
 The binding wants a `Pointer(Array(T, capacity))`, whose length reads `capacity` by
 `natural` (section 2.12). Unification takes `Pointer` and
 `Array` apart, and the two lengths then differ: `natural(capacity)` against
-`natural_sum(natural(count), natural_difference(natural(capacity), natural(count), _))`, the length that
-`count + { capacity - count }` writes. That is arithmetic with `capacity_ok` in scope, and
-the checker inserts the cast. Nothing runs either way: a `cast`
+`natural_sum(natural(count), natural(extra))`. That is arithmetic with `same` in scope, and
+the checker inserts the cast. Where no hypothesis is needed there is no cast: `count +
+{ capacity - count }` converts to `capacity`, as the `-` holds its bound (section 1.5).
+Nothing runs either way: a `cast`
 compiles to its argument (section 5). `cast` is still written where the target
 type is written nowhere.
 

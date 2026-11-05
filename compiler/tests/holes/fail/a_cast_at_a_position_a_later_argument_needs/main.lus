@@ -11,9 +11,10 @@ external room_of: function (n: Natural, ok: n <= n, r: Room(ok)) -> u64;
 public probe = function (
     a: Natural,
     b: Natural,
-    one: a + b <= a + b,
-    two: b + a <= b + a,
+    same: a == b,
+    one: a <= a,
+    two: b <= b,
     r: Room(one),
 ) -> u64 {
-    room_of(r, n = b + a, ok = two)   //~ ERROR LUS2001
+    room_of(r, n = b, ok = two)   //~ ERROR LUS2001
 };

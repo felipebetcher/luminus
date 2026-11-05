@@ -44,6 +44,10 @@
 //! attempt, and the work is at most twice the work of comparing the unfolded
 //! forms. This is the scheme of smalltt.
 
+mod linear;
+
+pub(crate) use linear::reads_call;
+
 use crate::region::Region;
 use std::fmt;
 
@@ -602,9 +606,23 @@ impl<'r> Conversion<'_, 'r> {
         left: &Value<'r>,
         right: &Value<'r>,
     ) -> Result<Conv<'r>, CoreError> {
+        let mark = self.mark();
         let found = self.values_as_they_are(at, left, right)?;
         if !matches!(found, Conv::Different { .. }) {
             return Ok(found);
+        }
+        // Two numbers that are one by linear arithmetic (`lang.md` 1.5). The
+        // answer rests on the atoms alone: the level equalities of the
+        // comparison that failed are taken back.
+        if at.mode != ConvMode::Rigid && !self.reading_bound {
+            let failed = self.mark();
+            if self.arithmetic(at, left, right)? == Some(true) {
+                let atoms: Vec<_> = self.pending.drain(failed.pending..).collect();
+                self.take_back(mark);
+                self.pending.extend(atoms);
+                return Ok(Conv::Equal);
+            }
+            self.take_back(failed);
         }
         if !self.reading_bound && at.mode != ConvMode::Rigid && self.cx.has_bound_values() {
             let read_left = self.read_bound(at, left)?;
@@ -1504,7 +1522,9 @@ impl<'r> Conversion<'_, 'r> {
             // Where an unknown stands in them the arguments are not compared
             // so, since an equation solved there would hold whether the
             // calls are the same or not.
-            if !holds_unknown(self.cx, left, at.rec)? && !holds_unknown(self.cx, right, at.rec)? {
+            let unknown =
+                holds_unknown(self.cx, left, at.rec)? || holds_unknown(self.cx, right, at.rec)?;
+            if !unknown {
                 let mark = self.mark();
                 let full = self.glued(
                     at,
@@ -1517,7 +1537,39 @@ impl<'r> Conversion<'_, 'r> {
                 }
                 self.take_back(mark);
             }
-            return self.unfolded_kept(at, left, right);
+            let unfolded = self.unfolded_kept(at, left, right)?;
+            // Where an unknown kept the arguments from being compared, they
+            // are compared with nothing solved once unfolding finds the
+            // calls different: two calls of equal arguments are one, as the
+            // kernel finds them, and arithmetic may make arguments equal
+            // that unfold apart (`lang.md` 1.5).
+            if unknown && matches!(unfolded, Conv::Different { .. }) {
+                let mut run = Conversion {
+                    cx: &mut *self.cx,
+                    levels: &mut *self.levels,
+                    flex: &mut NoSolving,
+                    path: Vec::new(),
+                    under: Vec::new(),
+                    pending: Vec::new(),
+                    reading_bound: self.reading_bound,
+                    same: IdMap::default(),
+                    found: Vec::new(),
+                    asked: 0,
+                    apart: IdMap::default(),
+                };
+                let args = run.glued(
+                    at,
+                    (left, right),
+                    (left_head, left_spine),
+                    (right_head, right_spine),
+                )?;
+                if args.is_equal() {
+                    let pending = std::mem::take(&mut run.pending);
+                    self.pending.extend(pending);
+                    return Ok(Conv::Equal);
+                }
+            }
+            return Ok(unfolded);
         }
         if at.mode == ConvMode::Rigid {
             return Ok(self.different(left, right));

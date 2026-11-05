@@ -396,7 +396,18 @@ fn compare_values<S: Terms>(
     right: &Value,
     mode: Mode,
 ) -> Result<Answer, Refusal> {
+    let levels = kernel.cache.levels.len();
     let found = compare_forms(kernel, depth, left, right, mode)?;
+    // Two numbers one by linear arithmetic (`lang.md` 1.5): the answer
+    // rests on the atoms, and the levels the failed comparison found go.
+    if found == Answer::Different && mode == Mode::Unfold {
+        let failed = kernel.cache.levels.len();
+        if crate::linear::one_number(kernel, depth, (left, right), full)? == Some(true) {
+            kernel.cache.levels.drain(levels..failed);
+            return Ok(Answer::Equal);
+        }
+        kernel.cache.levels.truncate(failed);
+    }
     if found != Answer::Different
         || kernel.cache.bound_values.is_empty()
         || kernel.cache.reading_bound
@@ -415,6 +426,16 @@ fn compare_values<S: Terms>(
     let left = read_left.unwrap_or_else(|| left.clone());
     let right = read_right.unwrap_or_else(|| right.clone());
     compare(kernel, depth, &left, &right, mode)
+}
+
+/// The full comparison of two atoms of a number.
+fn full<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    left: &Value,
+    right: &Value,
+) -> Result<Answer, Refusal> {
+    compare(kernel, depth, left, right, Mode::Unfold)
 }
 
 /// [`compare_values`], with every value read as it is.

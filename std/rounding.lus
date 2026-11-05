@@ -4748,8 +4748,7 @@ public small_integer_fused_multiply_add_is_exact = function (
 // the two with the lesser scale bounds it.
 
 public product_distributes_over_difference = function (a: Natural, b: Natural, c: Natural) -> truncated_difference(a, b) * c == truncated_difference(a * c, b * c) {
-    // A match on a term the goal does not hold, so that it keeps its shape.
-    match truncated_difference(a + 0, b) {
+    match truncated_difference(a, b) {
         .Zero {
             less_or_equal: a <= b = _;
             more = natural_product_keeps_less_or_equal(a, b, c, less_or_equal);
@@ -4758,8 +4757,8 @@ public product_distributes_over_difference = function (a: Natural, b: Natural, c
             _
         }
         .Successor(k) {
-            whole: a == b + truncated_difference(a, b) = _;
-            spread = transitivity(congruence(function (k) { k * c }, whole), natural_product_distributes_over_left_sum(b, truncated_difference(a, b), c));
+            whole: a == b + .Successor(k) = _;
+            spread = transitivity(congruence(function (n) { n * c }, whole), natural_product_distributes_over_left_sum(b, .Successor(k), c));
             _
         }
     }

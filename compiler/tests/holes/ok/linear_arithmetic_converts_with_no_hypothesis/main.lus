@@ -1,0 +1,19 @@
+// Two numbers that are one linear form convert, with no hypothesis and no
+// cast (lang.md 1.5): a sum in either order, a product by a literal, a
+// difference of `Integer`, and the `-` of `Natural`, which holds its bound.
+
+swapped = function (T: Type, a: Natural, b: Natural, items: Array(T, a + b)) -> Array(T, b + a) {
+    items
+};
+
+joined = function (T: Type, len: Natural, cap: Natural, fits: len <= cap, items: Array(T, len + { cap - len })) -> Array(T, cap) {
+    items
+};
+
+shifted = function (x: Integer, y: Integer) -> x + y - x == y {
+    .Reflexivity
+};
+
+twice = function (n: Natural) -> 2 * n == n + n {
+    .Reflexivity
+};

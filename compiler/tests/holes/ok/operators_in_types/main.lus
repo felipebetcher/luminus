@@ -2,7 +2,7 @@
 // in a type is its claim, and an operator of arithmetic there is the function
 // of a number, with no width: an operand of a machine type is read by `natural`.
 // `-` on `Natural` owes `count <= capacity`, which `capacity_ok` gives, and keeps that proof
-// in its term; 3.4 casts `joined` to the length `capacity`. A word where a `Natural`
+// in its term, so `joined` is of the length `capacity` with no cast (lang.md 1.5). A word where a `Natural`
 // is expected, the length `capacity`, is read by `natural` as an operand is.
 
 (Pointer, Part) = std.memory;
