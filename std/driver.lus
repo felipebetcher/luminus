@@ -2567,7 +2567,7 @@ public write_in_front_stays_in_front = function (T: Type, a: List(Content(T)), r
         .Prepend(head, tail) {
             match i {
                 .Zero { .Reflexivity }
-                .Successor(i1) { prepend_same(self(tail, r, i1, v, predecessor_keeps_less(_, _, inside)), head = head) }
+                .Successor(i1) { prepend_same(self(tail, r, i1, v, inside), head = head) }
             }
         }
     }
@@ -2604,7 +2604,7 @@ public emptying_next_cell_extends_wiped_front = function (T: Type, c: List(Conte
         .Prepend(head, tail) {
             match i {
                 .Zero { .Reflexivity }
-                .Successor(j) { prepend_same(self(tail, r, .Reflexivity, predecessor_keeps_less(_, _, inside), i = j, next = .Successor(j)), head = .Uninitialized) }
+                .Successor(j) { prepend_same(self(tail, r, .Reflexivity, inside, i = j, next = .Successor(j)), head = .Uninitialized) }
             }
         }
     }
@@ -2618,7 +2618,7 @@ public cell_past_wiped_front_is_original = function (T: Type, c: List(Content(T)
         .Prepend(_, tail) {
             match i {
                 .Zero { .Reflexivity }
-                .Successor(j) { self(tail, r, j, predecessor_keeps_less(_, _, inside)) }
+                .Successor(j) { self(tail, r, j, inside) }
             }
         }
     }
@@ -2698,8 +2698,8 @@ public all_below_holds_for_larger_bound = function (cells: List(Content(u64)), b
         .Nil { .Unit }
         .Prepend(cell, rest) {
             match cell {
-                .Uninitialized { (.Unit, self(rest, all.tail, more)) }
-                .Initialized(value) { (natural_less_or_equal_is_transitive(all.head, more), self(rest, all.tail, more)) }
+                .Uninitialized { (.Unit, self(rest, _, _, all.tail, more)) }
+                .Initialized(value) { (_, self(rest, _, _, all.tail, more)) }
             }
         }
     }
@@ -5450,7 +5450,7 @@ power_of_two_keeps_order = function (s: Natural, n: Natural, less: s <= n) -> po
                 }
                 .Successor(t) {
                     step: t <= m = _;
-                    self(step);
+                    self(_, _, step);
                     _
                 }
             }
@@ -5852,7 +5852,7 @@ length_of_take_is_at_most_count = function (T: Type, l: List(T), m: Natural) -> 
             match l {
                 .Nil { _ }
                 .Prepend(x, r) {
-                    rest = self(r, m = m1);
+                    rest = self(r, m1);
                     _
                 }
             }
@@ -5863,7 +5863,7 @@ length_of_take_is_at_most_count = function (T: Type, l: List(T), m: Natural) -> 
 // A word of a mask is a word.
 mask_word_fits_64_bits = function (A: Type, l: List(Option(A)), j: Natural) -> taken_mask(chunk(l, j)) < power_of_two(64) {
     small = mask_is_below_two_to_length(chunk(l, j));
-    capacity = power_of_two_keeps_order(length_of_take_is_at_most_count(drop(j * 64, l), m = 64));
+    capacity = power_of_two_keeps_order(_, _, length_of_take_is_at_most_count(drop(j * 64, l), 64));
     _
 };
 
@@ -5927,7 +5927,7 @@ take_before_reseat_is_take = function (A: Type, l: List(Option(A)), m: Natural, 
                 .Prepend(y, r) {
                     match b {
                         .Zero { absurd() }
-                        .Successor(t) { prepend_same(self(r, x, _, m = m1, b = t), head = y) }
+                        .Successor(t) { prepend_same(self(r, m1, t, x, _), head = y) }
                     }
                 }
             }
@@ -5970,7 +5970,7 @@ word_before_changed_seat_is_unchanged = function (A: Type, l: List(Option(A)), k
     -> chunk(reseat(l, s, x), k) == chunk(l, k) {
     t = truncated_difference(s, k * 64);
     far: 64 <= t = _;
-    transitivity(congruence(function (c) { take(64, c) }, drop_of_reseat_is_shifted_reseat(l, k * 64, t, x, _, s = s)), take_before_reseat_is_take(drop(k * 64, l), x, far, m = 64, b = t))
+    transitivity(congruence(function (c) { take(64, c) }, drop_of_reseat_is_shifted_reseat(l, k * 64, t, x, _, s = s)), take_before_reseat_is_take(drop(k * 64, l), 64, t, x, far))
 };
 
 take_of_free_seats_is_free = function (A: Type, l: List(Option(A)), m: Natural, empty: AllFree(l)) -> AllFree(take(m, l)) {
@@ -6042,7 +6042,7 @@ free_prefix_past_length_frees_all = function (A: Type, l: List(Option(A)), k: Na
                 .Zero { absurd() }
                 .Successor(k1) {
                     (head, rest) = empty;
-                    (head, self(r, rest, _, k = k1))
+                    (head, self(r, k1, rest, _))
                 }
             }
         }
@@ -6146,9 +6146,9 @@ rewritten_word_keeps_masked_past_offset = function (
             match i {
                 .Zero { .Word(.Reflexivity, .LiveWord(.Reflexivity, worth, m = v), reseat_before_words_keeps_them_masked(s, x, more, _), k = .Successor(j)) }
                 .Successor(i1) {
-                    kept: m == taken_mask(chunk(reseat(l, s, x), j)) = transitivity(old, symmetry(congruence(function (y) { taken_mask(y) }, word_before_changed_seat_is_unchanged(l, j, x, _, s = s))));
+                    kept: m == taken_mask(chunk(reseat(l, s, x), j)) = transitivity(old, symmetry(congruence(function (y) { taken_mask(y) }, word_before_changed_seat_is_unchanged(l, j, s, x, _))));
                     moved = word_mask_moves_to_equal_index(v, reseat(l, s, x), _, worth, a = i + j, b = i1 + .Successor(j));
-                    .Word(.Reflexivity, .LiveWord(at, kept, m = m), self(i1, more, _, _, _, x, v, moved, s = s), k = .Successor(j))
+                    .Word(.Reflexivity, .LiveWord(at, kept, m = m), self(i1, more, _, s, _, _, x, v, moved), k = .Successor(j))
                 }
             }
         }
@@ -7943,7 +7943,7 @@ drained = function (
     live: Access(place, cells),
 ) -> (drain: Drain(l, A = A), live: Access(place, cells)) {
     loop (j: u64 = 0, empty: AllFree(take(j * 64, l)) = .Unit, live: Access(place, cells) = live) {
-        .Yes = j < words else { .No { (drain = .Empty(empty = free_prefix_past_length_frees_all(l, empty, _, k = j * 64)), live = live) } };
+        .Yes = j < words else { .No { (drain = .Empty(empty = free_prefix_past_length_frees_all(l, j * 64, empty, _)), live = live) } };
         within: j < w = _;
         .LiveWord(is, worth, m = m) = masked_cell_is_live_word(masked, _, i = j);
         (got = word, same = got_is, access = live_back) = memory.read_at(at = place, i = j, inside = within, access = live);
@@ -8879,7 +8879,7 @@ rewritten_word_keeps_masked = function (
     v: u64,
     worth: v == taken_mask(chunk(reseat(l, s, x), i)),
 ) -> Masked(reseat(l, s, x), update(cells, i, .Initialized(v)), 0) {
-    rewritten_word_keeps_masked_past_offset(i, masked, inside, _, _, x, v, word_mask_moves_to_equal_index(v, reseat(l, s, x), _, worth, a = i, b = i + 0), s = s)
+    rewritten_word_keeps_masked_past_offset(i, masked, inside, s, _, _, x, v, word_mask_moves_to_equal_index(v, reseat(l, s, x), _, worth, a = i, b = i + 0))
 };
 
 // ---- Spawning into a group -------------------------------------------------
@@ -9178,7 +9178,7 @@ public placed = function (
             slots = reseat(l, s, .Some(value = joined)),
             front = .Front(
                 cells = update(cells, j, .Initialized(fresh)),
-                masked = rewritten_word_keeps_masked(masked, j, _, _, _, .Some(value = joined), fresh, new_worth, s = s),
+                masked = rewritten_word_keeps_masked(masked, j, _, s, _, _, .Some(value = joined), fresh, new_worth),
                 length_field_counts_items = length_field_counts_items,
                 some = some,
             ),
@@ -9851,7 +9851,7 @@ public release = function (
             slots = reseat(l, s, .None),
             front = .Front(
                 cells = update(cells, j, .Initialized(fresh)),
-                masked = rewritten_word_keeps_masked(masked, j, _, _, _, .None, fresh, new_worth, s = s),
+                masked = rewritten_word_keeps_masked(masked, j, _, s, _, _, .None, fresh, new_worth),
                 length_field_counts_items = length_field_counts_items,
                 some = some,
             ),

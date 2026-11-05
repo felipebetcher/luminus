@@ -125,9 +125,9 @@ public join = function (a: View, b: View) -> View {
 };
 
 // Every write of `a` is in `b`: at each location, `b` has seen as late a time.
-// It is a type of its own over that order, so a call that is given one finds
+// It is a claim of its own over that order, so a call that is given one finds
 // the two views by unification.
-public ViewLessOrEqual = ghost type (a: View, b: View) {
+public ViewLessOrEqual = proposition type (a: View, b: View) {
     public ViewLessOrEqual(at_each: function (at: Natural) -> time_at(a, at) <= time_at(b, at)),
 };
 public external In: function (v: View) -> ghost Type;
@@ -147,7 +147,7 @@ public Released = function (P: tracked Type, thread: ThreadId) -> tracked Type {
     (v: View, did: Releases(v, thread), kept: At(P, v))
 };
 
-// The order of views is an order: each location is ordered by `NaturalLessOrEqual`.
+// The order of views is an order: each location is ordered by `<=` of Natural.
 public view_less_or_equal_is_reflexive = tracked function (a: View) -> (less_or_equal: ViewLessOrEqual(a, a)) {
     (less_or_equal = .ViewLessOrEqual(function (at) { _ }))
 };
@@ -200,7 +200,7 @@ append_sees_time_of_left = function (left: List(Stamp), right: List(Stamp), at: 
     match left {
         .Nil { _ }
         .Prepend(first, rest) {
-            time_step_mono(first, at, self(rest, right, at))
+            time_step_mono(first, at, _, _, self(rest, right, at))
         }
     }
 };
@@ -210,7 +210,7 @@ append_sees_time_of_right = function (left: List(Stamp), right: List(Stamp), at:
     match left {
         .Nil { _ }
         .Prepend(first, rest) {
-            stamp_step_keeps_lower_bound(first, at, self(rest, right, at))
+            stamp_step_keeps_lower_bound(first, at, _, _, self(rest, right, at))
         }
     }
 };

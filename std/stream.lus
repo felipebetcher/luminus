@@ -186,7 +186,7 @@ store_after_received_adds_byte = function (
             match got {
                 .Nil { .Reflexivity }
                 .Prepend(head, tail) {
-                    prepend_same(self(tail, byte, rest, predecessor_keeps_less(_, _, inside)), head = .Initialized(head))
+                    prepend_same(self(tail, byte, rest, inside), head = .Initialized(head))
                 }
             }
         }

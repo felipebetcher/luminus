@@ -634,7 +634,7 @@ public rational_product_with_inverse_is_one = function (x: Rational, some: x != 
             q = part_fraction(B, T);
             known = part_fraction_keeps_ratio(B, T, part_bottom_is_positive(p), part_top_is_positive(p));
             turn = natural_product_is_commutative(part_top(q), T);
-            cross: integer_product(.NonNegative(T * part_top(q)), .NonNegative(1)) == .NonNegative(1) * .NonNegative(B * part_bottom(q)) = _;
+            cross: .NonNegative(T * part_top(q)) * .NonNegative(1) == .NonNegative(1) * .NonNegative(B * part_bottom(q)) = _;
             equal_cross_products_give_equal_fractions(
                 .NonNegative(T * part_top(q)), B * part_bottom(q), .NonNegative(1), 1,
                 natural_product_of_positives_is_positive(B, part_bottom(q), part_bottom_is_positive(p), part_bottom_is_positive(q)), _, cross,
@@ -648,7 +648,7 @@ public rational_product_with_inverse_is_one = function (x: Rational, some: x != 
             turn = natural_product_is_commutative(part_top(q), T);
             split = product_of_differences_expands(0, T, 0, part_top(q));
             product: signed_difference(0, T) * signed_difference(0, part_top(q)) == .NonNegative(T * part_top(q)) = _;
-            cross: integer_product(.NonNegative(T * part_top(q)), .NonNegative(1)) == .NonNegative(1) * .NonNegative(B * part_bottom(q)) = _;
+            cross: .NonNegative(T * part_top(q)) * .NonNegative(1) == .NonNegative(1) * .NonNegative(B * part_bottom(q)) = _;
             transitivity(
                 congruence(function (n) { rational_fraction(n, B * part_bottom(q)) }, product),
                 equal_cross_products_give_equal_fractions(
@@ -752,7 +752,7 @@ public rational_less_or_equal_is_antisymmetric = function (x: Rational, y: Ratio
 
 // The order is total: a decision of x <= y, and y < x where it fails.
 public decide_less_or_equal = ghost function (x: Rational, y: Rational) -> Decision(RationalLessOrEqual(x, y)) {
-    decide_integer_less_or_equal(rational_top(x) * .NonNegative(rational_bottom(y)), rational_top(y) * .NonNegative(rational_bottom(x)))
+    rational_top(x) * .NonNegative(rational_bottom(y)) <= rational_top(y) * .NonNegative(rational_bottom(x))
 };
 
 public rational_not_less_or_equal_gives_reverse_less = function (x: Rational, y: Rational, not: Not(RationalLessOrEqual(x, y))) -> RationalLess(y, x) {

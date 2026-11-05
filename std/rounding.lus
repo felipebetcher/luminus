@@ -64,7 +64,7 @@ public common_factor_cancels_from_less = function (a: Natural, b: Natural, c: Na
     match truncated_difference(b, a) {
         .Zero {
             less_or_equal: b <= a = _;
-            more = natural_product_keeps_less_or_equal(c, less_or_equal);
+            more = natural_product_keeps_less_or_equal(b, a, c, less_or_equal);
             absurd()
         }
         .Successor(e) { _ }
@@ -161,8 +161,8 @@ length_below_step_bounds_high_number = function (
     );
     power = congruence(function (m) { power_of_two(m) }, step);
     whole = power_of_two_of_sum_is_product(power_of_two(k1), Lh);
-    up = natural_product_keeps_less_or_equal(H, below);
-    down = natural_product_keeps_less_or_equal(H, above);
+    up = natural_product_keeps_less_or_equal(_, _, H, below);
+    down = natural_product_keeps_less_or_equal(power_of_two(length_below(.Successor(k1), n)), 2 * n, H, above);
     twice = natural_product_is_associative(2, high, H);
     flip = natural_product_is_commutative(power_of_two(Lh), H);
     (_, _)
@@ -243,7 +243,7 @@ high_part_leaves_enough_fuel = function (
     high = natural_total_quotient(n, H);
     split = quotient_and_remainder_rebuild_dividend(H, power_of_two_is_positive(power_of_two(k)), a = n);
     wide = power_of_two_of_positive_is_at_least_two(power_of_two(k), power_of_two_is_positive(k));
-    twice = natural_product_keeps_less_or_equal(high, wide);
+    twice = natural_product_keeps_less_or_equal(_, _, high, wide);
     turn = natural_product_is_commutative(H, high);
     _
 };
@@ -278,8 +278,8 @@ length_fuel_step_bounds_high_number = function (
     );
     power = congruence(function (m) { power_of_two(m) }, step);
     whole = power_of_two_of_sum_is_product(power_of_two(k), Lh);
-    up = natural_product_keeps_less_or_equal(H, below);
-    down = natural_product_keeps_less_or_equal(H, above);
+    up = natural_product_keeps_less_or_equal(_, _, H, below);
+    down = natural_product_keeps_less_or_equal(power_of_two(length_fuel(k, .Successor(rest), n)), 2 * n, H, above);
     twice = natural_product_is_associative(2, high, H);
     flip = natural_product_is_commutative(power_of_two(Lh), H);
     (_, _)
@@ -299,7 +299,7 @@ public length_fuel_bounds_number = function (k: Natural, fuel: Natural, n: Natur
                 }
                 .Successor(h1) {
                     known: natural_total_quotient(n, power_of_two(power_of_two(k))) == .Successor(h1) = _;
-                    inner = self(k, _, high_part_leaves_enough_fuel(k, known, enough));
+                    inner = self(k, _, _, _, high_part_leaves_enough_fuel(k, _, n, known, enough));
                     length_fuel_step_bounds_high_number(k, rest, n, known, inner.below, inner.above)
                 }
             }
@@ -311,7 +311,7 @@ public length_of_bounds_number = function (n: Natural, some: 0 < n) -> (
     below: n < power_of_two(length_of(n)),
     above: power_of_two(length_of(n)) <= 2 * n,
 ) {
-    length_fuel_bounds_number(16, some, .LessOrEqualReflexive, fuel = n, n = n)
+    length_fuel_bounds_number(16, n, n, some, _)
 };
 
 // ---- Shifts ----------------------------------------------------------------
@@ -323,7 +323,7 @@ public power_of_two_keeps_order = function (a: Natural, b: Natural, less_or_equa
     more = power_of_two_is_positive(truncated_difference(b, a));
     same: a + truncated_difference(b, a) == b = _;
     power = congruence(function (m) { power_of_two(m) }, same);
-    least = natural_product_keeps_less_or_equal(power_of_two(a), more);
+    least = natural_product_keeps_less_or_equal(_, _, power_of_two(a), more);
     turn = natural_product_is_commutative(1, power_of_two(a));
     flip = natural_product_is_commutative(power_of_two(truncated_difference(b, a)), power_of_two(a));
     _
@@ -376,11 +376,11 @@ binary_logarithm_bounds_move_to_equal_difference = function (
     a = shifts_of_equal_total_are_equal(d, u, w, L, v, same);
     b = shifts_of_equal_total_are_equal(n, v, w, w, v, _);
     c = shifts_of_equal_total_are_equal(d, .Successor(u), w, .Successor(L), v, _);
-    lifted_low = natural_product_keeps_less_or_equal(power_of_two(v), low);
+    lifted_low = natural_product_keeps_less_or_equal(d * power_of_two(u), n * power_of_two(v), power_of_two(v), low);
     lifted_high = natural_product_by_positive_keeps_less(n * power_of_two(w), d * power_of_two(.Successor(L)), power_of_two(v), high, power_of_two_is_positive(v));
     first: d * power_of_two(u) * power_of_two(w) <= n * power_of_two(v) * power_of_two(w) = _;
     second: n * power_of_two(v) * power_of_two(w) < d * power_of_two(.Successor(u)) * power_of_two(w) = _;
-    (natural_positive_factor_cancels_from_less_or_equal(power_of_two(w), first, positive), common_factor_cancels_from_less(n * power_of_two(v), d * power_of_two(.Successor(u)), power_of_two(w), second))
+    (natural_positive_factor_cancels_from_less_or_equal(_, _, power_of_two(w), first, positive), common_factor_cancels_from_less(n * power_of_two(v), d * power_of_two(.Successor(u)), power_of_two(w), second))
 };
 
 // The two shifted numbers binary_logarithm compares are in the order of
@@ -451,8 +451,8 @@ public binary_logarithm_bounds_ratio = function (
     // d 2^L < 2^S 2^L <= 2 n 2^S, and n 2^S < 2^L 2^S <= 2 d 2^L.
     d_small = natural_product_by_positive_keeps_less(d, power_of_two(S), power_of_two(L), ld.below, pl);
     n_small = natural_product_by_positive_keeps_less(n, power_of_two(L), power_of_two(S), ln.below, ps);
-    n_wide = natural_product_keeps_less_or_equal(power_of_two(S), ln.above);
-    d_wide = natural_product_keeps_less_or_equal(power_of_two(L), ld.above);
+    n_wide = natural_product_keeps_less_or_equal(_, _, power_of_two(S), ln.above);
+    d_wide = natural_product_keeps_less_or_equal(_, _, power_of_two(L), ld.above);
     turn = natural_product_is_commutative(power_of_two(S), power_of_two(L));
     twice_n = natural_product_is_associative(2, n, power_of_two(S));
     twice_d = natural_product_is_associative(2, d, power_of_two(L));
@@ -465,7 +465,7 @@ public binary_logarithm_bounds_ratio = function (
             // d 2^L <= n 2^S
             order: d * power_of_two(L) <= n * power_of_two(S) = match truncated_difference(L, S) {
                 .Zero {
-                    lift = natural_product_keeps_less_or_equal(power_of_two(L), not);
+                    lift = natural_product_keeps_less_or_equal(Y, X, power_of_two(L), not);
                     flat: truncated_difference(L, S) == 0 = _;
                     one = congruence(function (m) { power_of_two(m) }, flat);
                     y_is: Y == d = _;
@@ -474,7 +474,7 @@ public binary_logarithm_bounds_ratio = function (
                     _
                 }
                 .Successor(_) {
-                    lift = natural_product_keeps_less_or_equal(power_of_two(S), not);
+                    lift = natural_product_keeps_less_or_equal(Y, X, power_of_two(S), not);
                     flat: truncated_difference(S, L) == 0 = _;
                     one = congruence(function (m) { power_of_two(m) }, flat);
                     x_is: X == n = _;
@@ -529,7 +529,7 @@ public shift_twice_is_shift_by_sum = function (a: Natural, x: Natural, y: Natura
 };
 
 public shift_grows_with_exponent = function (a: Natural, x: Natural, y: Natural, less_or_equal: x <= y) -> a * power_of_two(x) <= a * power_of_two(y) {
-    step = natural_product_keeps_less_or_equal(a, power_of_two_keeps_order(less_or_equal));
+    step = natural_product_keeps_less_or_equal(_, _, a, power_of_two_keeps_order(x, y, less_or_equal));
     one = natural_product_is_commutative(power_of_two(x), a);
     two = natural_product_is_commutative(power_of_two(y), a);
     _
@@ -550,10 +550,10 @@ binary_logarithm_bounds_cannot_be_apart = function (
     less_or_equal: .Successor(u) + v0 <= u0 + v,
 ) -> Empty {
     a = natural_product_by_positive_keeps_less(n * power_of_two(v), d * power_of_two(.Successor(u)), power_of_two(v0), high, power_of_two_is_positive(v0));
-    b = natural_product_keeps_less_or_equal(power_of_two(v), low0);
+    b = natural_product_keeps_less_or_equal(d * power_of_two(u0), n * power_of_two(v0), power_of_two(v), low0);
     c1 = shift_twice_is_shift_by_sum(d, .Successor(u), v0);
     c2 = shift_twice_is_shift_by_sum(d, u0, v);
-    c3 = shift_grows_with_exponent(d, less_or_equal);
+    c3 = shift_grows_with_exponent(d, .Successor(u) + v0, u0 + v, less_or_equal);
     e = shifts_of_equal_total_are_equal(n, v, v0, v0, v, _);
     _
 };
@@ -614,7 +614,7 @@ public binary_logarithm_reads_only_ratio = function (
     // of n1 / d1 times d1 d2 is that of n2 / d2.
     moved = function (u: Natural, v: Natural, at: binary_logarithm(n1, d1) == signed_difference(u, v)) -> binary_logarithm(n1, d1) == binary_logarithm(n2, d2) {
         known = binary_logarithm_bounds_ratio(n1, d1, u, v, some_n1, some_d1, at);
-        low1 = natural_product_keeps_less_or_equal(d2, known.low);
+        low1 = natural_product_keeps_less_or_equal(_, _, d2, known.low);
         high1 = natural_product_by_positive_keeps_less(n1 * power_of_two(v), d1 * power_of_two(.Successor(u)), d2, known.high, some_d2);
         n_side = transitivity(product_swaps_last_two_factors(n1, power_of_two(v), d2), transitivity(congruence(function (m) { m * power_of_two(v) }, cross), product_swaps_last_two_factors(n2, d1, power_of_two(v))));
         d_low = transitivity(product_swaps_last_two_factors(d1, power_of_two(u), d2), transitivity(congruence(function (m) { m * power_of_two(u) }, natural_product_is_commutative(d1, d2)), product_swaps_last_two_factors(d2, d1, power_of_two(u))));
@@ -622,7 +622,7 @@ public binary_logarithm_reads_only_ratio = function (
             product_swaps_last_two_factors(d1, power_of_two(.Successor(u)), d2),
             transitivity(congruence(function (m) { m * power_of_two(.Successor(u)) }, natural_product_is_commutative(d1, d2)), product_swaps_last_two_factors(d2, d1, power_of_two(.Successor(u)))),
         );
-        low2 = natural_positive_factor_cancels_from_less_or_equal(d1, _, some_d1, a = d2 * power_of_two(u), b = n2 * power_of_two(v));
+        low2 = natural_positive_factor_cancels_from_less_or_equal(d2 * power_of_two(u), n2 * power_of_two(v), d1, _, some_d1);
         high2 = common_factor_cancels_from_less(n2 * power_of_two(v), d2 * power_of_two(.Successor(u)), d1, _);
         transitivity(at, symmetry(ratio_bounds_give_binary_logarithm(n2, d2, u, v, some_n2, some_d2, low2, high2)))
     };
@@ -648,7 +648,7 @@ public shifts_keep_less_with_room = function (
     lifted = natural_product_by_positive_keeps_less(a * power_of_two(x), b * power_of_two(y), power_of_two(x2), less, power_of_two_is_positive(x2));
     left = shifts_of_equal_total_are_equal(a, x, x2, x2, x, _);
     right = shift_twice_is_shift_by_sum(b, y, x2);
-    wider = shift_grows_with_exponent(b, room);
+    wider = shift_grows_with_exponent(b, y + x2, y2 + x, room);
     back = shift_twice_is_shift_by_sum(b, y2, x);
     common_factor_cancels_from_less(a * power_of_two(x2), b * power_of_two(y2), power_of_two(x), _)
 };
@@ -663,12 +663,12 @@ public shifts_keep_at_most_with_room = function (
     room: y + x2 <= y2 + x,
     less_or_equal: a * power_of_two(x) <= b * power_of_two(y),
 ) -> a * power_of_two(x2) <= b * power_of_two(y2) {
-    lifted = natural_product_keeps_less_or_equal(power_of_two(x2), less_or_equal);
+    lifted = natural_product_keeps_less_or_equal(a * power_of_two(x), b * power_of_two(y), power_of_two(x2), less_or_equal);
     left = shifts_of_equal_total_are_equal(a, x, x2, x2, x, _);
     right = shift_twice_is_shift_by_sum(b, y, x2);
-    wider = shift_grows_with_exponent(b, room);
+    wider = shift_grows_with_exponent(b, y + x2, y2 + x, room);
     back = shift_twice_is_shift_by_sum(b, y2, x);
-    natural_positive_factor_cancels_from_less_or_equal(power_of_two(x), _, power_of_two_is_positive(x), a = a * power_of_two(x2), b = b * power_of_two(y2))
+    natural_positive_factor_cancels_from_less_or_equal(a * power_of_two(x2), b * power_of_two(y2), power_of_two(x), _, power_of_two_is_positive(x))
 };
 
 // ---- The exponent field of a result ----------------------------------------
@@ -1297,7 +1297,7 @@ public dyadic_at_next_scale_is_double = function (m: Natural, s: Natural, P: Nat
             left = congruence(function (k) { k * power_of_two(truncated_difference(P, s)) }, left_top);
             right = congruence(function (k) { k * power_of_two(truncated_difference(P, .Successor(s))) }, right_top);
             whole = congruence(function (k) { m * k }, bottom);
-            cross: integer_product(.NonNegative(m * power_of_two(truncated_difference(.Successor(s), P))), .NonNegative(power_of_two(truncated_difference(P, s)))) == .NonNegative(2 * m * power_of_two(truncated_difference(s, P))) * .NonNegative(power_of_two(truncated_difference(P, .Successor(s)))) = _;
+            cross: .NonNegative(m * power_of_two(truncated_difference(.Successor(s), P))) * .NonNegative(power_of_two(truncated_difference(P, s))) == .NonNegative(2 * m * power_of_two(truncated_difference(s, P))) * .NonNegative(power_of_two(truncated_difference(P, .Successor(s)))) = _;
             equal_cross_products_give_equal_fractions(
                 .NonNegative(m * power_of_two(truncated_difference(.Successor(s), P))),
                 power_of_two(truncated_difference(P, .Successor(s))),
@@ -1458,7 +1458,7 @@ public rounded_magnitude_value_is_kept_digits_scaled = function (
     match truncated_difference(power_of_two(fraction_bits(precision)), natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))))) {
         .Zero {
             least: power_of_two(fraction_bits(precision)) <= natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) = _;
-            transitivity(first, value_of_kept_digits_at_field(precision, one, least, most, fits))
+            transitivity(first, value_of_kept_digits_at_field(precision, _, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), one, least, most, fits))
         }
         .Successor(_) {
             // Below 2^fraction_bits the digits are a subnormal number: the
@@ -1517,7 +1517,7 @@ ratio_is_scaled_ratio_times_unit = function (precision: Precision, n: Natural, d
     left = congruence(function (k) { n * k }, transitivity(l1, congruence(function (k) { d * k }, l2)));
     right = transitivity(congruence(function (k) { k * d }, r1), transitivity(r2, congruence(function (k) { n * k }, r3)));
     flat: n * { d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))) * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))) } == n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))) * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))) * d = transitivity(left, symmetry(right));
-    cross: integer_product(.NonNegative(n), .NonNegative(d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))) * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))))) == .NonNegative(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))) * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) * .NonNegative(d) = congruence(function (k) { Integer.NonNegative(k) }, flat);
+    cross: .NonNegative(n) * .NonNegative(d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))) * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d)))) == .NonNegative(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))) * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) * .NonNegative(d) = congruence(function (k) { Integer.NonNegative(k) }, flat);
     same = equal_cross_products_give_equal_fractions(.NonNegative(n), d, .NonNegative(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))) * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))) * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), some_d, natural_product_of_positives_is_positive(d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))), power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), positive_b, positive_a), cross);
     transitivity(same, symmetry(product))
 };
@@ -1538,7 +1538,7 @@ nearest_kept_digits_are_within_half = function (precision: Precision, negative: 
     close = nearest_increment_is_within_half(negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))), split.below);
     spread = natural_product_distributes_over_left_sum(natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), round_increment(.Nearest, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))));
     negated = rational_negation_of_fraction_negates_top(.NonNegative(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))));
-    z = integer_product(.NonNegative(natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + round_increment(.Nearest, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))))), .NonNegative(d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))))) + integer_negation(.NonNegative(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))))) * .NonNegative(1);
+    z = .NonNegative(natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + round_increment(.Nearest, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))))) * .NonNegative(d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + integer_negation(.NonNegative(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))))) * .NonNegative(1);
     D = 1 * { d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))) };
     positive_d: 0 < D = _;
     sum = rational_sum_of_fractions_is_cross_sum(.NonNegative(natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + round_increment(.Nearest, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))))), 1, integer_negation(.NonNegative(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))), _, positive_b);
@@ -2037,7 +2037,7 @@ normal_ratio_has_normal_logarithm = function (
 ) -> v + 1 <= u + bias(precision) {
     known = binary_logarithm_bounds_ratio(n, d, u, v, some_n, some_d, at);
     G = truncated_difference(bias(precision), 1);
-    high = natural_product_keeps_less_or_equal(power_of_two(.Successor(u)), normal);
+    high = natural_product_keeps_less_or_equal(d, n * power_of_two(truncated_difference(bias(precision), 1)), power_of_two(.Successor(u)), normal);
     shifted = shift_twice_is_shift_by_sum(n, G, .Successor(u));
     match truncated_difference(v + 1, u + bias(precision)) {
         .Zero { _ }
@@ -2047,7 +2047,7 @@ normal_ratio_has_normal_logarithm = function (
                 .Double { _ }
             };
             less_or_equal: G + .Successor(u) <= v = _;
-            lower = shift_grows_with_exponent(n, less_or_equal);
+            lower = shift_grows_with_exponent(n, G + .Successor(u), v, less_or_equal);
             absurd()
         }
     }
@@ -2064,12 +2064,12 @@ public normal_ratio_has_all_digits = function (
     match binary_logarithm(n, d) {
         .NonNegative(a) {
             at: binary_logarithm(n, d) == signed_difference(a, 0) = _;
-            exact = normal_field_is_biased_logarithm(precision, n, d, a, 0, at, normal_ratio_has_normal_logarithm(precision, n, a, 0, some_n, some_d, at, normal));
+            exact = normal_field_is_biased_logarithm(precision, n, d, a, 0, at, normal_ratio_has_normal_logarithm(precision, n, d, a, 0, some_n, some_d, at, normal));
             scaled_ratio_has_all_digits_given_logarithm(precision, n, d, a, 0, some_n, some_d, at, exact)
         }
         .Negative(p) {
             at: binary_logarithm(n, d) == signed_difference(0, .Successor(p)) = _;
-            exact = normal_field_is_biased_logarithm(precision, n, d, 0, .Successor(p), at, normal_ratio_has_normal_logarithm(precision, n, 0, .Successor(p), some_n, some_d, at, normal));
+            exact = normal_field_is_biased_logarithm(precision, n, d, 0, .Successor(p), at, normal_ratio_has_normal_logarithm(precision, n, d, 0, .Successor(p), some_n, some_d, at, normal));
             scaled_ratio_has_all_digits_given_logarithm(precision, n, d, 0, .Successor(p), some_n, some_d, at, exact)
         }
     }
@@ -2085,7 +2085,7 @@ normal_fraction_gives_natural_bound = function (precision: Precision, a: Natural
     -> d <= a * power_of_two(truncated_difference(bias(precision), 1)) {
     L = power_of_two(truncated_difference(bias(precision), 1));
     cross = fraction_less_or_equal_gives_cross_less_or_equal(1, L, .NonNegative(a), d, power_of_two_is_positive(truncated_difference(bias(precision), 1)), some_d, normal);
-    product: integer_product(.NonNegative(a), .NonNegative(L)) == .NonNegative(a * L) = .Reflexivity;
+    product: .NonNegative(a) * .NonNegative(L) == .NonNegative(a * L) = .Reflexivity;
     _
 };
 
@@ -2118,7 +2118,7 @@ public normal_rounded_fraction_error_is_relative = function (
                         equal = whole,
                     );
                     fits = nearest_fits(precision, 0, a, d, finite);
-                    full = normal_ratio_has_all_digits(precision, a, _, some_d, normal_fraction_gives_natural_bound(precision, a, some_d, own));
+                    full = normal_ratio_has_all_digits(precision, a, _, _, some_d, normal_fraction_gives_natural_bound(precision, a, _, some_d, own));
                     err = nearest_normal_magnitude_error_is_relative(precision, 0, a, d, _, some_d, fits, full);
                     cast(
                         value = err,
@@ -2147,7 +2147,7 @@ public normal_rounded_fraction_error_is_relative = function (
                 Family = function (v) { RationalLessOrEqual(least_normal(precision), v) },
                 equal = parts.magnitude,
             );
-            full = normal_ratio_has_all_digits(precision, a, _, some_d, normal_fraction_gives_natural_bound(precision, a, some_d, magnitude));
+            full = normal_ratio_has_all_digits(precision, a, _, _, some_d, normal_fraction_gives_natural_bound(precision, a, _, some_d, magnitude));
             err = nearest_normal_magnitude_error_is_relative(precision, 1, a, d, _, some_d, fits, full);
             first = cast(value = err, Family = function (v) { RationalLessOrEqual(v, rational_product(X, unit_roundoff(precision))) }, equal = symmetry(parts.error));
             cast(
@@ -2196,7 +2196,7 @@ public less_shift_gives_less_exponent = function (a: Natural, x: Natural, y: Nat
         .Zero { _ }
         .Successor(_) {
             less_or_equal: y <= x = _;
-            back = shift_grows_with_exponent(a, less_or_equal);
+            back = shift_grows_with_exponent(a, y, x, less_or_equal);
             absurd()
         }
     }
@@ -2221,7 +2221,7 @@ representable_field_bound_from_logarithm = function (
     known = binary_logarithm_bounds_ratio(n, d, u, v, some_n, some_d, at);
     K = .Successor(fraction_bits(precision)) + e;
     // d 2^(u + point) <= n 2^(v + point) = m 2^e d 2^v < d 2^(K + v).
-    low = natural_product_keeps_less_or_equal(power_of_two(point_of(precision)), known.low);
+    low = natural_product_keeps_less_or_equal(_, _, power_of_two(point_of(precision)), known.low);
     l1 = shift_twice_is_shift_by_sum(d, u, point_of(precision));
     l2 = shift_twice_is_shift_by_sum(n, v, point_of(precision));
     l3 = product_swaps_last_two_factors(n, power_of_two(v), power_of_two(point_of(precision)));
@@ -2258,8 +2258,8 @@ representable_field_is_at_most_exponent = function (
     one: 1 <= e,
 ) -> field_of(precision, n, d) <= e {
     match binary_logarithm(n, d) {
-        .NonNegative(a) { representable_field_bound_from_logarithm(precision, n, d, a, 0, m, some_n, some_d, _, rep, digits, one) }
-        .Negative(p) { representable_field_bound_from_logarithm(precision, n, d, 0, .Successor(p), m, some_n, some_d, _, rep, digits, one) }
+        .NonNegative(a) { representable_field_bound_from_logarithm(precision, n, d, a, 0, m, e, some_n, some_d, _, rep, digits, one) }
+        .Negative(p) { representable_field_bound_from_logarithm(precision, n, d, 0, .Successor(p), m, e, some_n, some_d, _, rep, digits, one) }
     }
 };
 
@@ -2351,8 +2351,8 @@ public every_mode_keeps_representable_magnitude = function (
     value: value(precision, round_magnitude(precision, mode, negative, n, d)) == rational_fraction(.NonNegative(n), d),
 ) {
     M = m * power_of_two(truncated_difference(e, field_of(precision, n, d)));
-    within = representable_field_is_at_most_exponent(precision, n, d, m, some_n, some_d, rep, digits, one);
-    top = representable_ratio_leaves_no_remainder(precision, n, d, m, rep, within);
+    within = representable_field_is_at_most_exponent(precision, n, d, m, e, some_n, some_d, rep, digits, one);
+    top = representable_ratio_leaves_no_remainder(precision, n, d, m, e, rep, within);
     positive_b = natural_product_of_positives_is_positive(d, power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))), some_d, power_of_two_is_positive(truncated_difference(field_of(precision, n, d), point_of(precision))));
     parts = quotient_and_remainder_are_unique(d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))), positive_b, _, a = n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), q = M, r = 0);
     gone = congruence(function (r) { round_increment(mode, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), r, d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) }, parts.remainder);
@@ -2373,11 +2373,11 @@ public every_mode_keeps_representable_magnitude = function (
         .Zero {
             // M at least 2^fraction_bits: 2^(fraction_bits + field) <= m 2^e,
             // so the field is below exponent_top.
-            least = natural_product_keeps_less_or_equal(power_of_two(field_of(precision, n, d)), _, a = power_of_two(fraction_bits(precision)), b = M);
+            least = natural_product_keeps_less_or_equal(power_of_two(fraction_bits(precision)), M, power_of_two(field_of(precision, n, d)), _);
             joined = power_of_two_of_sum_is_product(fraction_bits(precision), field_of(precision, n, d));
             order: 1 * power_of_two(fraction_bits(precision) + field_of(precision, n, d)) < 1 * power_of_two(exponent_top(precision) + fraction_bits(precision)) = _;
             below_top = less_shift_gives_less_exponent(1, fraction_bits(precision) + field_of(precision, n, d), exponent_top(precision) + fraction_bits(precision), order);
-            inside = kept_bits_are_below_infinity(precision, M, low_field, below_top, small);
+            inside = kept_bits_are_below_infinity(precision, _, M, low_field, below_top, small);
             congruence_bits = congruence(function (k) { truncated_difference(field_of(precision, n, d), 1) * power_of_two(fraction_bits(precision)) + k }, kept);
             _
         }
@@ -2388,7 +2388,7 @@ public every_mode_keeps_representable_magnitude = function (
                 .Successor(_) {
                     full = scaled_ratio_above_field_one_has_all_digits(precision, n, d, some_n, some_d, _);
                     times = natural_product_is_commutative(power_of_two(fraction_bits(precision)), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))));
-                    more = natural_positive_factor_cancels_from_less_or_equal(d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))), _, positive_b, a = power_of_two(fraction_bits(precision)), b = M);
+                    more = natural_positive_factor_cancels_from_less_or_equal(power_of_two(fraction_bits(precision)), M, d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))), _, positive_b);
                     absurd()
                 }
             };
@@ -2403,7 +2403,7 @@ public every_mode_keeps_representable_magnitude = function (
     c2 = congruence(function (k) { { natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) } * k }, natural_product_is_commutative(power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))), d));
     c3 = congruence(function (k) { k * { d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))) } }, kept);
     flat: { natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) } * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision))) * d == n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))) = transitivity(c1, transitivity(c2, transitivity(c3, symmetry(top))));
-    cross: integer_product(.NonNegative({ natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) } * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), .NonNegative(d)) == .NonNegative(n) * .NonNegative(power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d)))) = congruence(function (k) { Integer.NonNegative(k) }, flat);
+    cross: .NonNegative({ natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) } * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) * .NonNegative(d) == .NonNegative(n) * .NonNegative(power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d)))) = congruence(function (k) { Integer.NonNegative(k) }, flat);
     same = equal_cross_products_give_equal_fractions(.NonNegative({ natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) } * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), .NonNegative(n), d, power_of_two_is_positive(truncated_difference(point_of(precision), field_of(precision, n, d))), some_d, cross);
     (within, small, kept, fits, transitivity(at, same))
 };
@@ -2747,7 +2747,7 @@ public nearest_matches_rounded_fraction = function (
         .NonNegative(a) {
             match a {
                 .Zero {
-                    zero = signed_zero_has_zero_value(precision, bit);
+                    zero = signed_zero_has_zero_value(precision, sign, bit);
                     (
                         transitivity(congruence(function (b) { value(precision, b) }, gives), zero.value),
                         function (own) { zero.finite },
@@ -2790,7 +2790,7 @@ public nearest_error_is_bounded = function (
     at: exact == rational_fraction(n, d),
     finite: Finite(precision, r),
 ) -> RationalLessOrEqual(rational_absolute(rational_difference(value(precision, r), exact)), rational_sum(rational_product(rational_absolute(exact), unit_roundoff(precision)), half_least(precision))) {
-    made = nearest_matches_rounded_fraction(precision, n, d, bit, r, gives);
+    made = nearest_matches_rounded_fraction(precision, sign, n, d, bit, r, gives);
     err = rounded_fraction_error_is_bounded(precision, n, d, positive, made.finite(finite));
     first = cast(
         value = err,
@@ -2818,7 +2818,7 @@ public normal_nearest_error_is_relative = function (
     finite: Finite(precision, r),
     normal: RationalLessOrEqual(least_normal(precision), rational_absolute(exact)),
 ) -> RationalLessOrEqual(rational_absolute(rational_difference(value(precision, r), exact)), rational_product(rational_absolute(exact), unit_roundoff(precision))) {
-    made = nearest_matches_rounded_fraction(precision, n, d, bit, r, gives);
+    made = nearest_matches_rounded_fraction(precision, sign, n, d, bit, r, gives);
     own = cast(value = normal, Family = function (x) { RationalLessOrEqual(least_normal(precision), rational_absolute(x)) }, equal = at);
     err = normal_rounded_fraction_error_is_relative(precision, n, d, positive, made.finite(finite), own);
     first = cast(
@@ -2846,7 +2846,7 @@ public nearest_rounds_exact_result_once = function (
     exact: Rational,
     at: exact == rational_fraction(n, d),
 ) -> value(precision, r) == value(precision, round(precision, .Nearest, exact)) {
-    made = nearest_matches_rounded_fraction(precision, n, d, bit, r, gives);
+    made = nearest_matches_rounded_fraction(precision, sign, n, d, bit, r, gives);
     once = rounded_fraction_is_rounded_rational(precision, .Nearest, n, d, positive);
     transitivity(
         made.value,
@@ -3363,7 +3363,7 @@ finite_sum_is_nearest_of_exact_fraction = function (
     gives: Gives(precision, nearest(precision, sign_bit(precision, bits_of(x)) * sign_bit(precision, bits_of(y)), value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, bits_of(y))) + value_top(precision, bits_of(y)) * .NonNegative(value_bottom(precision, bits_of(x))), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y))), bits_of(result)),
     at: rational_sum(value(precision, bits_of(x)), value(precision, bits_of(y))) == rational_fraction(value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, bits_of(y))) + value_top(precision, bits_of(y)) * .NonNegative(value_bottom(precision, bits_of(x))), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y))),
 ) {
-    bit = product_of_bits_is_at_most_one(sign_bit_is_at_most_one(x), sign_bit_is_at_most_one(y));
+    bit = product_of_bits_is_at_most_one(_, _, sign_bit_is_at_most_one(x), sign_bit_is_at_most_one(y));
     positive = natural_product_of_positives_is_positive(value_bottom(precision, bits_of(x)), value_bottom(precision, bits_of(y)), power_of_two_is_positive(truncated_difference(point_of(precision), scale(precision, bits_of(x)))), power_of_two_is_positive(truncated_difference(point_of(precision), scale(precision, bits_of(y)))));
     gives = cast(value = same, Family = function (o) { Gives(precision, o, bits_of(result)) }, equal = finite_sum_outcome_is_nearest(precision, bits_of(x), bits_of(y), finite_x, finite_y));
     at = rational_sum_of_fractions_is_cross_sum(value_top(precision, bits_of(x)), value_bottom(precision, bits_of(x)), value_top(precision, bits_of(y)), value_bottom(precision, bits_of(y)), power_of_two_is_positive(truncated_difference(point_of(precision), scale(precision, bits_of(x)))), power_of_two_is_positive(truncated_difference(point_of(precision), scale(precision, bits_of(y)))));
@@ -3381,7 +3381,7 @@ public sum_is_exact_sum_rounded_once = function (
     finite_y: Finite(precision, bits_of(y)),
 ) -> value(precision, bits_of(result)) == value(precision, round(precision, .Nearest, rational_sum(value(precision, bits_of(x)), value(precision, bits_of(y))))) {
     parts = finite_sum_is_nearest_of_exact_fraction(x, y, result, same, finite_x, finite_y);
-    nearest_rounds_exact_result_once(precision, value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, bits_of(y))) + value_top(precision, bits_of(y)) * .NonNegative(value_bottom(precision, bits_of(x))), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at)
+    nearest_rounds_exact_result_once(precision, _, value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, bits_of(y))) + value_top(precision, bits_of(y)) * .NonNegative(value_bottom(precision, bits_of(x))), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at)
 };
 
 // Its error, where it is finite: at most the exact sum times the unit
@@ -3397,7 +3397,7 @@ public sum_error_is_bounded = function (
     finite: Finite(precision, bits_of(result)),
 ) -> RationalLessOrEqual(rational_absolute(rational_difference(value(precision, bits_of(result)), rational_sum(value(precision, bits_of(x)), value(precision, bits_of(y))))), rational_sum(rational_product(rational_absolute(rational_sum(value(precision, bits_of(x)), value(precision, bits_of(y)))), unit_roundoff(precision)), half_least(precision))) {
     parts = finite_sum_is_nearest_of_exact_fraction(x, y, result, same, finite_x, finite_y);
-    nearest_error_is_bounded(precision, value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, bits_of(y))) + value_top(precision, bits_of(y)) * .NonNegative(value_bottom(precision, bits_of(x))), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite)
+    nearest_error_is_bounded(precision, _, value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, bits_of(y))) + value_top(precision, bits_of(y)) * .NonNegative(value_bottom(precision, bits_of(x))), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite)
 };
 
 // Its error where the exact sum is at least the least normal number in
@@ -3414,7 +3414,7 @@ public normal_sum_error_is_relative = function (
     normal: RationalLessOrEqual(least_normal(precision), rational_absolute(rational_sum(value(precision, bits_of(x)), value(precision, bits_of(y))))),
 ) -> RationalLessOrEqual(rational_absolute(rational_difference(value(precision, bits_of(result)), rational_sum(value(precision, bits_of(x)), value(precision, bits_of(y))))), rational_product(rational_absolute(rational_sum(value(precision, bits_of(x)), value(precision, bits_of(y)))), unit_roundoff(precision))) {
     parts = finite_sum_is_nearest_of_exact_fraction(x, y, result, same, finite_x, finite_y);
-    normal_nearest_error_is_relative(precision, value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, bits_of(y))) + value_top(precision, bits_of(y)) * .NonNegative(value_bottom(precision, bits_of(x))), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite, normal)
+    normal_nearest_error_is_relative(precision, _, value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, bits_of(y))) + value_top(precision, bits_of(y)) * .NonNegative(value_bottom(precision, bits_of(x))), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite, normal)
 };
 
 // What `difference` gives of finite floats: `nearest` of the exact difference, which is
@@ -3435,7 +3435,7 @@ finite_difference_is_nearest_of_exact_fraction = function (
 ) {
     flip = flipping_sign_bit_negates_value(precision, bits_of(y), float_bits_fit_in_width(y));
     finite_flip: Finite(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))) = cast(value = finite_y, Family = function (e) { e < exponent_top(precision) }, equal = symmetry(flip.exponent));
-    bit = product_of_bits_is_at_most_one(sign_bit_is_at_most_one(x), flip.sign);
+    bit = product_of_bits_is_at_most_one(_, _, sign_bit_is_at_most_one(x), flip.sign);
     positive = natural_product_of_positives_is_positive(value_bottom(precision, bits_of(x)), value_bottom(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))), power_of_two_is_positive(truncated_difference(point_of(precision), scale(precision, bits_of(x)))), power_of_two_is_positive(truncated_difference(point_of(precision), scale(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))))));
     gives = cast(value = same, Family = function (o) { Gives(precision, o, bits_of(result)) }, equal = finite_sum_outcome_is_nearest(precision, bits_of(x), natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision)))), finite_x, finite_flip));
     turned = congruence(function (v) { rational_sum(value(precision, bits_of(x)), v) }, symmetry(flip.value));
@@ -3455,7 +3455,7 @@ public difference_is_exact_difference_rounded_once = function (
     finite_y: Finite(precision, bits_of(y)),
 ) -> value(precision, bits_of(result)) == value(precision, round(precision, .Nearest, rational_difference(value(precision, bits_of(x)), value(precision, bits_of(y))))) {
     parts = finite_difference_is_nearest_of_exact_fraction(x, y, result, same, finite_x, finite_y);
-    nearest_rounds_exact_result_once(precision, value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision)))))) + value_top(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))) * .NonNegative(value_bottom(precision, bits_of(x))), value_bottom(precision, bits_of(x)) * value_bottom(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at)
+    nearest_rounds_exact_result_once(precision, _, value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision)))))) + value_top(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))) * .NonNegative(value_bottom(precision, bits_of(x))), value_bottom(precision, bits_of(x)) * value_bottom(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at)
 };
 
 // Its error, where it is finite: at most the exact difference times the unit
@@ -3471,7 +3471,7 @@ public difference_error_is_bounded = function (
     finite: Finite(precision, bits_of(result)),
 ) -> RationalLessOrEqual(rational_absolute(rational_difference(value(precision, bits_of(result)), rational_difference(value(precision, bits_of(x)), value(precision, bits_of(y))))), rational_sum(rational_product(rational_absolute(rational_difference(value(precision, bits_of(x)), value(precision, bits_of(y)))), unit_roundoff(precision)), half_least(precision))) {
     parts = finite_difference_is_nearest_of_exact_fraction(x, y, result, same, finite_x, finite_y);
-    nearest_error_is_bounded(precision, value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision)))))) + value_top(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))) * .NonNegative(value_bottom(precision, bits_of(x))), value_bottom(precision, bits_of(x)) * value_bottom(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite)
+    nearest_error_is_bounded(precision, _, value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision)))))) + value_top(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))) * .NonNegative(value_bottom(precision, bits_of(x))), value_bottom(precision, bits_of(x)) * value_bottom(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite)
 };
 
 // Its error where the exact difference is at least the least normal number in
@@ -3488,7 +3488,7 @@ public normal_difference_error_is_relative = function (
     normal: RationalLessOrEqual(least_normal(precision), rational_absolute(rational_difference(value(precision, bits_of(x)), value(precision, bits_of(y))))),
 ) -> RationalLessOrEqual(rational_absolute(rational_difference(value(precision, bits_of(result)), rational_difference(value(precision, bits_of(x)), value(precision, bits_of(y))))), rational_product(rational_absolute(rational_difference(value(precision, bits_of(x)), value(precision, bits_of(y)))), unit_roundoff(precision))) {
     parts = finite_difference_is_nearest_of_exact_fraction(x, y, result, same, finite_x, finite_y);
-    normal_nearest_error_is_relative(precision, value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision)))))) + value_top(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))) * .NonNegative(value_bottom(precision, bits_of(x))), value_bottom(precision, bits_of(x)) * value_bottom(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite, normal)
+    normal_nearest_error_is_relative(precision, _, value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision)))))) + value_top(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))) * .NonNegative(value_bottom(precision, bits_of(x))), value_bottom(precision, bits_of(x)) * value_bottom(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite, normal)
 };
 
 // What `product` gives of finite floats: `nearest` of the exact product, which is
@@ -3525,7 +3525,7 @@ public product_is_exact_product_rounded_once = function (
     finite_y: Finite(precision, bits_of(y)),
 ) -> value(precision, bits_of(result)) == value(precision, round(precision, .Nearest, rational_product(value(precision, bits_of(x)), value(precision, bits_of(y))))) {
     parts = finite_product_is_nearest_of_exact_fraction(x, y, result, same, finite_x, finite_y);
-    nearest_rounds_exact_result_once(precision, value_top(precision, bits_of(x)) * value_top(precision, bits_of(y)), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at)
+    nearest_rounds_exact_result_once(precision, _, value_top(precision, bits_of(x)) * value_top(precision, bits_of(y)), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at)
 };
 
 // Its error, where it is finite: at most the exact product times the unit
@@ -3541,7 +3541,7 @@ public product_error_is_bounded = function (
     finite: Finite(precision, bits_of(result)),
 ) -> RationalLessOrEqual(rational_absolute(rational_difference(value(precision, bits_of(result)), rational_product(value(precision, bits_of(x)), value(precision, bits_of(y))))), rational_sum(rational_product(rational_absolute(rational_product(value(precision, bits_of(x)), value(precision, bits_of(y)))), unit_roundoff(precision)), half_least(precision))) {
     parts = finite_product_is_nearest_of_exact_fraction(x, y, result, same, finite_x, finite_y);
-    nearest_error_is_bounded(precision, value_top(precision, bits_of(x)) * value_top(precision, bits_of(y)), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite)
+    nearest_error_is_bounded(precision, _, value_top(precision, bits_of(x)) * value_top(precision, bits_of(y)), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite)
 };
 
 // Its error where the exact product is at least the least normal number in
@@ -3558,7 +3558,7 @@ public normal_product_error_is_relative = function (
     normal: RationalLessOrEqual(least_normal(precision), rational_absolute(rational_product(value(precision, bits_of(x)), value(precision, bits_of(y))))),
 ) -> RationalLessOrEqual(rational_absolute(rational_difference(value(precision, bits_of(result)), rational_product(value(precision, bits_of(x)), value(precision, bits_of(y))))), rational_product(rational_absolute(rational_product(value(precision, bits_of(x)), value(precision, bits_of(y)))), unit_roundoff(precision))) {
     parts = finite_product_is_nearest_of_exact_fraction(x, y, result, same, finite_x, finite_y);
-    normal_nearest_error_is_relative(precision, value_top(precision, bits_of(x)) * value_top(precision, bits_of(y)), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite, normal)
+    normal_nearest_error_is_relative(precision, _, value_top(precision, bits_of(x)) * value_top(precision, bits_of(y)), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite, normal)
 };
 
 // ---- Quotients ---------------------------------------------------------------
@@ -3907,7 +3907,7 @@ public quotient_is_exact_quotient_rounded_once = function (
     nonzero: class_of(precision, bits_of(y)) != .Zero,
 ) -> value(precision, bits_of(result)) == value(precision, round(precision, .Nearest, rational_quotient(value(precision, bits_of(x)), value(precision, bits_of(y))))) {
     parts = finite_quotient_is_nearest_of_exact_fraction(x, y, result, same, finite_x, finite_y, nonzero);
-    nearest_rounds_exact_result_once(precision, match sign_bit(precision, bits_of(y)) { .Zero { value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, bits_of(y))) } .Successor(_) { integer_negation(value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, bits_of(y)))) } }, value_bottom(precision, bits_of(x)) * magnitude(value_top(precision, bits_of(y))), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at)
+    nearest_rounds_exact_result_once(precision, _, match sign_bit(precision, bits_of(y)) { .Zero { value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, bits_of(y))) } .Successor(_) { integer_negation(value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, bits_of(y)))) } }, value_bottom(precision, bits_of(x)) * magnitude(value_top(precision, bits_of(y))), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at)
 };
 
 // Its error, where it is finite: at most the exact quotient times the unit
@@ -3924,7 +3924,7 @@ public quotient_error_is_bounded = function (
     finite: Finite(precision, bits_of(result)),
 ) -> RationalLessOrEqual(rational_absolute(rational_difference(value(precision, bits_of(result)), rational_quotient(value(precision, bits_of(x)), value(precision, bits_of(y))))), rational_sum(rational_product(rational_absolute(rational_quotient(value(precision, bits_of(x)), value(precision, bits_of(y)))), unit_roundoff(precision)), half_least(precision))) {
     parts = finite_quotient_is_nearest_of_exact_fraction(x, y, result, same, finite_x, finite_y, nonzero);
-    nearest_error_is_bounded(precision, match sign_bit(precision, bits_of(y)) { .Zero { value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, bits_of(y))) } .Successor(_) { integer_negation(value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, bits_of(y)))) } }, value_bottom(precision, bits_of(x)) * magnitude(value_top(precision, bits_of(y))), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite)
+    nearest_error_is_bounded(precision, _, match sign_bit(precision, bits_of(y)) { .Zero { value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, bits_of(y))) } .Successor(_) { integer_negation(value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, bits_of(y)))) } }, value_bottom(precision, bits_of(x)) * magnitude(value_top(precision, bits_of(y))), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite)
 };
 
 // Its error where the exact quotient is at least the least normal number in
@@ -3942,7 +3942,7 @@ public normal_quotient_error_is_relative = function (
     normal: RationalLessOrEqual(least_normal(precision), rational_absolute(rational_quotient(value(precision, bits_of(x)), value(precision, bits_of(y))))),
 ) -> RationalLessOrEqual(rational_absolute(rational_difference(value(precision, bits_of(result)), rational_quotient(value(precision, bits_of(x)), value(precision, bits_of(y))))), rational_product(rational_absolute(rational_quotient(value(precision, bits_of(x)), value(precision, bits_of(y)))), unit_roundoff(precision))) {
     parts = finite_quotient_is_nearest_of_exact_fraction(x, y, result, same, finite_x, finite_y, nonzero);
-    normal_nearest_error_is_relative(precision, match sign_bit(precision, bits_of(y)) { .Zero { value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, bits_of(y))) } .Successor(_) { integer_negation(value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, bits_of(y)))) } }, value_bottom(precision, bits_of(x)) * magnitude(value_top(precision, bits_of(y))), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite, normal)
+    normal_nearest_error_is_relative(precision, _, match sign_bit(precision, bits_of(y)) { .Zero { value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, bits_of(y))) } .Successor(_) { integer_negation(value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, bits_of(y)))) } }, value_bottom(precision, bits_of(x)) * magnitude(value_top(precision, bits_of(y))), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite, normal)
 };
 
 // ---- Fused multiply-add ------------------------------------------------------
@@ -4222,7 +4222,7 @@ finite_fused_is_nearest_of_exact_fraction = function (
     at: rational_sum(rational_product(value(precision, bits_of(x)), value(precision, bits_of(y))), value(precision, bits_of(z))) == rational_fraction(value_top(precision, bits_of(x)) * value_top(precision, bits_of(y)) * .NonNegative(value_bottom(precision, bits_of(z))) + value_top(precision, bits_of(z)) * .NonNegative(value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y))), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)) * value_bottom(precision, bits_of(z))),
 ) {
     xor: sign_xor(precision, bits_of(x), bits_of(y)) <= 1 = _;
-    bit = product_of_bits_is_at_most_one(xor, sign_bit_is_at_most_one(z));
+    bit = product_of_bits_is_at_most_one(sign_xor(precision, bits_of(x), bits_of(y)), _, xor, sign_bit_is_at_most_one(z));
     positive_ab = natural_product_of_positives_is_positive(value_bottom(precision, bits_of(x)), value_bottom(precision, bits_of(y)), power_of_two_is_positive(truncated_difference(point_of(precision), scale(precision, bits_of(x)))), power_of_two_is_positive(truncated_difference(point_of(precision), scale(precision, bits_of(y)))));
     positive = natural_product_of_positives_is_positive(value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)), value_bottom(precision, bits_of(z)), positive_ab, power_of_two_is_positive(truncated_difference(point_of(precision), scale(precision, bits_of(z)))));
     gives = cast(value = same, Family = function (o) { Gives(precision, o, bits_of(result)) }, equal = finite_fused_outcome_is_nearest(precision, bits_of(x), bits_of(y), bits_of(z), finite_x, finite_y, finite_z));
@@ -4246,7 +4246,7 @@ public fused_multiply_add_rounds_once = function (
     finite_z: Finite(precision, bits_of(z)),
 ) -> value(precision, bits_of(result)) == value(precision, round(precision, .Nearest, rational_sum(rational_product(value(precision, bits_of(x)), value(precision, bits_of(y))), value(precision, bits_of(z))))) {
     parts = finite_fused_is_nearest_of_exact_fraction(x, y, z, result, same, finite_x, finite_y, finite_z);
-    nearest_rounds_exact_result_once(precision, value_top(precision, bits_of(x)) * value_top(precision, bits_of(y)) * .NonNegative(value_bottom(precision, bits_of(z))) + value_top(precision, bits_of(z)) * .NonNegative(value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y))), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)) * value_bottom(precision, bits_of(z)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at)
+    nearest_rounds_exact_result_once(precision, _, value_top(precision, bits_of(x)) * value_top(precision, bits_of(y)) * .NonNegative(value_bottom(precision, bits_of(z))) + value_top(precision, bits_of(z)) * .NonNegative(value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y))), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)) * value_bottom(precision, bits_of(z)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at)
 };
 
 // Its error, where it is finite: at most the exact x y + z times the unit
@@ -4264,7 +4264,7 @@ public fused_multiply_add_error_is_bounded = function (
     finite: Finite(precision, bits_of(result)),
 ) -> RationalLessOrEqual(rational_absolute(rational_difference(value(precision, bits_of(result)), rational_sum(rational_product(value(precision, bits_of(x)), value(precision, bits_of(y))), value(precision, bits_of(z))))), rational_sum(rational_product(rational_absolute(rational_sum(rational_product(value(precision, bits_of(x)), value(precision, bits_of(y))), value(precision, bits_of(z)))), unit_roundoff(precision)), half_least(precision))) {
     parts = finite_fused_is_nearest_of_exact_fraction(x, y, z, result, same, finite_x, finite_y, finite_z);
-    nearest_error_is_bounded(precision, value_top(precision, bits_of(x)) * value_top(precision, bits_of(y)) * .NonNegative(value_bottom(precision, bits_of(z))) + value_top(precision, bits_of(z)) * .NonNegative(value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y))), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)) * value_bottom(precision, bits_of(z)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite)
+    nearest_error_is_bounded(precision, _, value_top(precision, bits_of(x)) * value_top(precision, bits_of(y)) * .NonNegative(value_bottom(precision, bits_of(z))) + value_top(precision, bits_of(z)) * .NonNegative(value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y))), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)) * value_bottom(precision, bits_of(z)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite)
 };
 
 // Its error where the exact x y + z is at least the least normal number in
@@ -4283,7 +4283,7 @@ public normal_fused_multiply_add_error_is_relative = function (
     normal: RationalLessOrEqual(least_normal(precision), rational_absolute(rational_sum(rational_product(value(precision, bits_of(x)), value(precision, bits_of(y))), value(precision, bits_of(z))))),
 ) -> RationalLessOrEqual(rational_absolute(rational_difference(value(precision, bits_of(result)), rational_sum(rational_product(value(precision, bits_of(x)), value(precision, bits_of(y))), value(precision, bits_of(z))))), rational_product(rational_absolute(rational_sum(rational_product(value(precision, bits_of(x)), value(precision, bits_of(y))), value(precision, bits_of(z)))), unit_roundoff(precision))) {
     parts = finite_fused_is_nearest_of_exact_fraction(x, y, z, result, same, finite_x, finite_y, finite_z);
-    normal_nearest_error_is_relative(precision, value_top(precision, bits_of(x)) * value_top(precision, bits_of(y)) * .NonNegative(value_bottom(precision, bits_of(z))) + value_top(precision, bits_of(z)) * .NonNegative(value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y))), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)) * value_bottom(precision, bits_of(z)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite, normal)
+    normal_nearest_error_is_relative(precision, _, value_top(precision, bits_of(x)) * value_top(precision, bits_of(y)) * .NonNegative(value_bottom(precision, bits_of(z))) + value_top(precision, bits_of(z)) * .NonNegative(value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y))), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)) * value_bottom(precision, bits_of(z)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite, normal)
 };
 
 // ---- Exact roundings ---------------------------------------------------------
@@ -4376,7 +4376,7 @@ public representable_rational_rounds_to_itself = function (
                         magnitude,
                     );
                     cross = dyadic_fraction_cross_multiplies(precision, a, d, m, e, positive, own);
-                    made = every_mode_keeps_representable_magnitude(precision, mode, 0, a, d, m, _, positive, cross, digits, one, range);
+                    made = every_mode_keeps_representable_magnitude(precision, mode, 0, a, d, m, e, _, positive, cross, digits, one, range);
                     at = rounded_magnitude_bits_are_kept_digits(precision, mode, 0, a, d, made.fits);
                     rx: round(precision, mode, x) == round_magnitude(precision, mode, 0, a, d) = congruence(
                         function (t) { round_fraction(precision, mode, t, d) },
@@ -4402,7 +4402,7 @@ public representable_rational_rounds_to_itself = function (
                 transitivity(congruence(function (v) { rational_absolute(v) }, turned), rep),
             );
             cross = dyadic_fraction_cross_multiplies(precision, a, d, m, e, positive, magnitude);
-            made = every_mode_keeps_representable_magnitude(precision, mode, 1, a, d, m, _, positive, cross, digits, one, range);
+            made = every_mode_keeps_representable_magnitude(precision, mode, 1, a, d, m, e, _, positive, cross, digits, one, range);
             at = rounded_magnitude_bits_are_kept_digits(precision, mode, 1, a, d, made.fits);
             r = round_magnitude(precision, mode, 1, a, d);
             top_sign: exponent_top(precision) * power_of_two(fraction_bits(precision)) < sign_place(precision) = match precision {
@@ -4476,14 +4476,14 @@ public float_magnitude_rounds_to_own_bits = function (
     start: M * power_of_two(0) < 1 * power_of_two(.Successor(fraction_bits(precision))) = _;
     range = shifts_keep_less_with_room(M, 0, 1, .Successor(fraction_bits(precision)), S, exponent_top(precision) + fraction_bits(precision), _, start);
     wide: M * power_of_two(S) < power_of_two(exponent_top(precision) + fraction_bits(precision)) = _;
-    made = every_mode_keeps_representable_magnitude(precision, mode, negative, significand(precision, b) * power_of_two(truncated_difference(scale(precision, b), point_of(precision))), power_of_two(truncated_difference(point_of(precision), scale(precision, b))), M, positive_g, power_of_two_is_positive(truncated_difference(point_of(precision), S)), rep, digits.below, digits.one, wide);
+    made = every_mode_keeps_representable_magnitude(precision, mode, negative, significand(precision, b) * power_of_two(truncated_difference(scale(precision, b), point_of(precision))), power_of_two(truncated_difference(point_of(precision), scale(precision, b))), M, _, positive_g, power_of_two_is_positive(truncated_difference(point_of(precision), S)), rep, digits.below, digits.one, wide);
     F = field_of(precision, significand(precision, b) * power_of_two(truncated_difference(scale(precision, b), point_of(precision))), power_of_two(truncated_difference(point_of(precision), scale(precision, b))));
     same: F == S = match truncated_difference(S, F) {
         .Zero { _ }
         .Successor(_) {
             low_f = field_is_at_least_one(precision, significand(precision, b) * power_of_two(truncated_difference(scale(precision, b), point_of(precision))), power_of_two(truncated_difference(point_of(precision), scale(precision, b))));
             least = digits.normal(_);
-            more = shift_grows_with_exponent(M, _, x = 1, y = truncated_difference(S, F));
+            more = shift_grows_with_exponent(M, 1, truncated_difference(S, F), _);
             absurd()
         }
     };
@@ -4587,7 +4587,7 @@ public nearest_of_representable_is_exact = function (
     finite: Finite(precision, round(precision, .Nearest, exact)),
     same: value(precision, round(precision, .Nearest, exact)) == exact,
 ) -> (finite: Finite(precision, r), value: value(precision, r) == exact) {
-    made = nearest_matches_rounded_fraction(precision, n, d, bit, r, gives);
+    made = nearest_matches_rounded_fraction(precision, sign, n, d, bit, r, gives);
     once = transitivity(rounded_fraction_is_rounded_rational(precision, .Nearest, n, d, positive), congruence(function (x) { round(precision, .Nearest, x) }, symmetry(at)));
     own = cast(value = finite, Family = function (b) { Finite(precision, b) }, equal = symmetry(once));
     value = transitivity(made.value, transitivity(congruence(function (b) { value(precision, b) }, once), same));
@@ -4618,7 +4618,7 @@ public small_integer_rounds_to_itself = function (precision: Precision, mode: Mo
     range = shifts_keep_less_with_room(m, 0, 1, .Successor(fraction_bits(precision)), point_of(precision), exponent_top(precision) + fraction_bits(precision), _, start);
     wide: m * power_of_two(point_of(precision)) < power_of_two(exponent_top(precision) + fraction_bits(precision)) = _;
     pp = point_is_above_one(precision);
-    representable_rational_rounds_to_itself(precision, mode, m, rep, small, _, wide)
+    representable_rational_rounds_to_itself(precision, mode, m, _, rep, small, _, wide)
 };
 
 // The sum of floats that are integers i and j is exact where the exact
@@ -4645,7 +4645,7 @@ public small_integer_sum_is_exact = function (
     made = small_integer_rounds_to_itself(precision, .Nearest, i + j, small);
     finite = cast(value = made.finite, Family = function (v) { Finite(precision, round(precision, .Nearest, v)) }, equal = symmetry(exact));
     value = cast(value = made.value, Family = function (v) { value(precision, round(precision, .Nearest, v)) == v }, equal = symmetry(exact));
-    got = nearest_of_representable_is_exact(precision, value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, bits_of(y))) + value_top(precision, bits_of(y)) * .NonNegative(value_bottom(precision, bits_of(x))), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite, value);
+    got = nearest_of_representable_is_exact(precision, _, value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, bits_of(y))) + value_top(precision, bits_of(y)) * .NonNegative(value_bottom(precision, bits_of(x))), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite, value);
     (got.finite, transitivity(got.value, exact))
 };
 
@@ -4673,7 +4673,7 @@ public small_integer_difference_is_exact = function (
     made = small_integer_rounds_to_itself(precision, .Nearest, i - j, small);
     finite = cast(value = made.finite, Family = function (v) { Finite(precision, round(precision, .Nearest, v)) }, equal = symmetry(exact));
     value = cast(value = made.value, Family = function (v) { value(precision, round(precision, .Nearest, v)) == v }, equal = symmetry(exact));
-    got = nearest_of_representable_is_exact(precision, value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision)))))) + value_top(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))) * .NonNegative(value_bottom(precision, bits_of(x))), value_bottom(precision, bits_of(x)) * value_bottom(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite, value);
+    got = nearest_of_representable_is_exact(precision, _, value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision)))))) + value_top(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))) * .NonNegative(value_bottom(precision, bits_of(x))), value_bottom(precision, bits_of(x)) * value_bottom(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite, value);
     (got.finite, transitivity(got.value, exact))
 };
 
@@ -4701,7 +4701,7 @@ public small_integer_product_is_exact = function (
     made = small_integer_rounds_to_itself(precision, .Nearest, i * j, small);
     finite = cast(value = made.finite, Family = function (v) { Finite(precision, round(precision, .Nearest, v)) }, equal = symmetry(exact));
     value = cast(value = made.value, Family = function (v) { value(precision, round(precision, .Nearest, v)) == v }, equal = symmetry(exact));
-    got = nearest_of_representable_is_exact(precision, value_top(precision, bits_of(x)) * value_top(precision, bits_of(y)), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite, value);
+    got = nearest_of_representable_is_exact(precision, _, value_top(precision, bits_of(x)) * value_top(precision, bits_of(y)), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite, value);
     (got.finite, transitivity(got.value, exact))
 };
 
@@ -4737,7 +4737,7 @@ public small_integer_fused_multiply_add_is_exact = function (
     made = small_integer_rounds_to_itself(precision, .Nearest, i * j + k, small);
     finite = cast(value = made.finite, Family = function (v) { Finite(precision, round(precision, .Nearest, v)) }, equal = symmetry(exact));
     value = cast(value = made.value, Family = function (v) { value(precision, round(precision, .Nearest, v)) == v }, equal = symmetry(exact));
-    got = nearest_of_representable_is_exact(precision, value_top(precision, bits_of(x)) * value_top(precision, bits_of(y)) * .NonNegative(value_bottom(precision, bits_of(z))) + value_top(precision, bits_of(z)) * .NonNegative(value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y))), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)) * value_bottom(precision, bits_of(z)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite, value);
+    got = nearest_of_representable_is_exact(precision, _, value_top(precision, bits_of(x)) * value_top(precision, bits_of(y)) * .NonNegative(value_bottom(precision, bits_of(z))) + value_top(precision, bits_of(z)) * .NonNegative(value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y))), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)) * value_bottom(precision, bits_of(z)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, finite, value);
     (got.finite, transitivity(got.value, exact))
 };
 
@@ -4752,7 +4752,7 @@ public product_distributes_over_difference = function (a: Natural, b: Natural, c
     match truncated_difference(a + 0, b) {
         .Zero {
             less_or_equal: a <= b = _;
-            more = natural_product_keeps_less_or_equal(c, less_or_equal);
+            more = natural_product_keeps_less_or_equal(a, b, c, less_or_equal);
             none: truncated_difference(a, b) == 0 = _;
             gone = congruence(function (k) { k * c }, none);
             _
@@ -4825,7 +4825,7 @@ sterbenz_difference_fits_in_digits = function (
                     // 2^fraction_bits, so B' is at least 2^(fraction_bits + 1),
                     // past Ma = A'.
                     least = normal_b(_);
-                    wide = shift_grows_with_exponent(Mb, _, x = 1, y = truncated_difference(Sb, e));
+                    wide = shift_grows_with_exponent(Mb, 1, truncated_difference(Sb, e), _);
                     absurd()
                 }
             }
@@ -4865,15 +4865,15 @@ public sterbenz_holds_for_naturals = function (
     eb = transitivity(shift_twice_is_shift_by_sum(Mb, truncated_difference(Sb, natural_minimum(Sa, Sb)), natural_minimum(Sa, Sb)), congruence(function (k) { Mb * power_of_two(k) }, back_b));
     twice_a = natural_product_is_associative(2, Ma * power_of_two(truncated_difference(Sa, natural_minimum(Sa, Sb))), power_of_two(natural_minimum(Sa, Sb)));
     twice_b = natural_product_is_associative(2, Mb * power_of_two(truncated_difference(Sb, natural_minimum(Sa, Sb))), power_of_two(natural_minimum(Sa, Sb)));
-    low_p = natural_positive_factor_cancels_from_less_or_equal(power_of_two(natural_minimum(Sa, Sb)), _, power_of_two_is_positive(natural_minimum(Sa, Sb)), a = Mb * power_of_two(truncated_difference(Sb, natural_minimum(Sa, Sb))), b = 2 * { Ma * power_of_two(truncated_difference(Sa, natural_minimum(Sa, Sb))) });
-    high_p = natural_positive_factor_cancels_from_less_or_equal(power_of_two(natural_minimum(Sa, Sb)), _, power_of_two_is_positive(natural_minimum(Sa, Sb)), a = Ma * power_of_two(truncated_difference(Sa, natural_minimum(Sa, Sb))), b = 2 * { Mb * power_of_two(truncated_difference(Sb, natural_minimum(Sa, Sb))) });
+    low_p = natural_positive_factor_cancels_from_less_or_equal(Mb * power_of_two(truncated_difference(Sb, natural_minimum(Sa, Sb))), 2 * { Ma * power_of_two(truncated_difference(Sa, natural_minimum(Sa, Sb))) }, power_of_two(natural_minimum(Sa, Sb)), _, power_of_two_is_positive(natural_minimum(Sa, Sb)));
+    high_p = natural_positive_factor_cancels_from_less_or_equal(Ma * power_of_two(truncated_difference(Sa, natural_minimum(Sa, Sb))), 2 * { Mb * power_of_two(truncated_difference(Sb, natural_minimum(Sa, Sb))) }, power_of_two(natural_minimum(Sa, Sb)), _, power_of_two_is_positive(natural_minimum(Sa, Sb)));
     spread = natural_product_distributes_over_left_sum(truncated_difference(Ma * power_of_two(truncated_difference(Sa, natural_minimum(Sa, Sb))), Mb * power_of_two(truncated_difference(Sb, natural_minimum(Sa, Sb)))), truncated_difference(Mb * power_of_two(truncated_difference(Sb, natural_minimum(Sa, Sb))), Ma * power_of_two(truncated_difference(Sa, natural_minimum(Sa, Sb)))), power_of_two(natural_minimum(Sa, Sb)));
     s1 = product_distributes_over_difference(Ma * power_of_two(truncated_difference(Sa, natural_minimum(Sa, Sb))), Mb * power_of_two(truncated_difference(Sb, natural_minimum(Sa, Sb))), power_of_two(natural_minimum(Sa, Sb)));
     s2 = product_distributes_over_difference(Mb * power_of_two(truncated_difference(Sb, natural_minimum(Sa, Sb))), Ma * power_of_two(truncated_difference(Sa, natural_minimum(Sa, Sb))), power_of_two(natural_minimum(Sa, Sb)));
     shape: { truncated_difference(Ma * power_of_two(truncated_difference(Sa, natural_minimum(Sa, Sb))), Mb * power_of_two(truncated_difference(Sb, natural_minimum(Sa, Sb)))) + truncated_difference(Mb * power_of_two(truncated_difference(Sb, natural_minimum(Sa, Sb))), Ma * power_of_two(truncated_difference(Sa, natural_minimum(Sa, Sb)))) } * power_of_two(natural_minimum(Sa, Sb)) == truncated_difference(Ma * power_of_two(Sa), Mb * power_of_two(Sb)) + truncated_difference(Mb * power_of_two(Sb), Ma * power_of_two(Sa)) = _;
     small: truncated_difference(Ma * power_of_two(truncated_difference(Sa, natural_minimum(Sa, Sb))), Mb * power_of_two(truncated_difference(Sb, natural_minimum(Sa, Sb)))) + truncated_difference(Mb * power_of_two(truncated_difference(Sb, natural_minimum(Sa, Sb))), Ma * power_of_two(truncated_difference(Sa, natural_minimum(Sa, Sb)))) < power_of_two(.Successor(fraction_bits(precision))) = match truncated_difference(Mb * power_of_two(truncated_difference(Sb, natural_minimum(Sa, Sb))) + 0, Ma * power_of_two(truncated_difference(Sa, natural_minimum(Sa, Sb)))) {
         .Zero {
-            side = sterbenz_difference_fits_in_digits(precision, Ma, Sb, digits_a, digits_b, normal_b, one_a, _, high_p);
+            side = sterbenz_difference_fits_in_digits(precision, Ma, Sa, Mb, Sb, digits_a, digits_b, normal_b, one_a, _, high_p);
             _
         }
         .Successor(_) {
@@ -4889,7 +4889,7 @@ public sterbenz_holds_for_naturals = function (
                 Family = function (k) { Mb * power_of_two(truncated_difference(Sb, k)) <= 2 * { Ma * power_of_two(truncated_difference(Sa, k)) } },
                 equal = symmetry(turn),
             );
-            side = sterbenz_difference_fits_in_digits(precision, Mb, Sa, digits_b, digits_a, normal_a, one_b, order, within);
+            side = sterbenz_difference_fits_in_digits(precision, Mb, Sb, Ma, Sa, digits_b, digits_a, normal_a, one_b, order, within);
             moved = cast(
                 value = side,
                 Family = function (k) { truncated_difference(Mb * power_of_two(truncated_difference(Sb, k)), Ma * power_of_two(truncated_difference(Sa, k))) < power_of_two(.Successor(fraction_bits(precision))) },
@@ -5016,15 +5016,15 @@ public sterbenz_difference_is_exact = function (
         .NonNegative(significand(precision, bits_of(y)) * power_of_two(scale(precision, bits_of(y)))) * 1, Q * 2, .NonNegative(significand(precision, bits_of(x)) * power_of_two(scale(precision, bits_of(x)))), Q, _, positive_q,
         cast(value = low_scaled, Family = function (v) { RationalLessOrEqual(v, rational_fraction(.NonNegative(significand(precision, bits_of(x)) * power_of_two(scale(precision, bits_of(x)))), Q)) }, equal = m1),
     );
-    l1: integer_product(.NonNegative(significand(precision, bits_of(y)) * power_of_two(scale(precision, bits_of(y)))), 1) * .NonNegative(Q) == .NonNegative(significand(precision, bits_of(y)) * power_of_two(scale(precision, bits_of(y))) * 1 * Q) = .Reflexivity;
-    l2: integer_product(.NonNegative(significand(precision, bits_of(x)) * power_of_two(scale(precision, bits_of(x)))), .NonNegative(Q * 2)) == .NonNegative(significand(precision, bits_of(x)) * power_of_two(scale(precision, bits_of(x))) * { Q * 2 }) = .Reflexivity;
+    l1: .NonNegative(significand(precision, bits_of(y)) * power_of_two(scale(precision, bits_of(y)))) * 1 * .NonNegative(Q) == .NonNegative(significand(precision, bits_of(y)) * power_of_two(scale(precision, bits_of(y))) * 1 * Q) = .Reflexivity;
+    l2: .NonNegative(significand(precision, bits_of(x)) * power_of_two(scale(precision, bits_of(x)))) * .NonNegative(Q * 2) == .NonNegative(significand(precision, bits_of(x)) * power_of_two(scale(precision, bits_of(x))) * { Q * 2 }) = .Reflexivity;
     l3: significand(precision, bits_of(y)) * power_of_two(scale(precision, bits_of(y))) * 1 == significand(precision, bits_of(y)) * power_of_two(scale(precision, bits_of(y))) = _;
     l4 = congruence(function (k) { k * Q }, l3);
     l5: Q * 2 == power_of_two(.Successor(point_of(precision))) = _;
     l6 = congruence(function (k) { significand(precision, bits_of(x)) * power_of_two(scale(precision, bits_of(x))) * k }, l5);
     l7 = shift_by_successor_is_double(significand(precision, bits_of(x)) * power_of_two(scale(precision, bits_of(x))), point_of(precision));
     l8 = natural_product_is_associative(2, significand(precision, bits_of(x)) * power_of_two(scale(precision, bits_of(x))), Q);
-    low_natural = natural_positive_factor_cancels_from_less_or_equal(Q, _, positive_q, a = significand(precision, bits_of(y)) * power_of_two(scale(precision, bits_of(y))), b = 2 * { significand(precision, bits_of(x)) * power_of_two(scale(precision, bits_of(x))) });
+    low_natural = natural_positive_factor_cancels_from_less_or_equal(significand(precision, bits_of(y)) * power_of_two(scale(precision, bits_of(y))), 2 * { significand(precision, bits_of(x)) * power_of_two(scale(precision, bits_of(x))) }, Q, _, positive_q);
     high_scaled: RationalLessOrEqual(rational_fraction(.NonNegative(significand(precision, bits_of(x)) * power_of_two(scale(precision, bits_of(x)))), Q), rational_product(rational_fraction(.NonNegative(significand(precision, bits_of(y)) * power_of_two(scale(precision, bits_of(y)))), Q), two)) = cast(
         value = cast(value = high, Family = function (v) { RationalLessOrEqual(vx, rational_product(v, two)) }, equal = sy),
         Family = function (v) { RationalLessOrEqual(v, rational_product(rational_fraction(.NonNegative(significand(precision, bits_of(y)) * power_of_two(scale(precision, bits_of(y)))), Q), two)) },
@@ -5035,8 +5035,8 @@ public sterbenz_difference_is_exact = function (
         .NonNegative(significand(precision, bits_of(x)) * power_of_two(scale(precision, bits_of(x)))), Q, .NonNegative(significand(precision, bits_of(y)) * power_of_two(scale(precision, bits_of(y)))) * 2, Q * 1, positive_q, _,
         cast(value = high_scaled, Family = function (v) { RationalLessOrEqual(rational_fraction(.NonNegative(significand(precision, bits_of(x)) * power_of_two(scale(precision, bits_of(x)))), Q), v) }, equal = m2),
     );
-    h1: integer_product(.NonNegative(significand(precision, bits_of(x)) * power_of_two(scale(precision, bits_of(x)))), .NonNegative(Q * 1)) == .NonNegative(significand(precision, bits_of(x)) * power_of_two(scale(precision, bits_of(x))) * { Q * 1 }) = .Reflexivity;
-    h2: integer_product(.NonNegative(significand(precision, bits_of(y)) * power_of_two(scale(precision, bits_of(y)))), 2) * .NonNegative(Q) == .NonNegative(significand(precision, bits_of(y)) * power_of_two(scale(precision, bits_of(y))) * 2 * Q) = .Reflexivity;
+    h1: .NonNegative(significand(precision, bits_of(x)) * power_of_two(scale(precision, bits_of(x)))) * .NonNegative(Q * 1) == .NonNegative(significand(precision, bits_of(x)) * power_of_two(scale(precision, bits_of(x))) * { Q * 1 }) = .Reflexivity;
+    h2: .NonNegative(significand(precision, bits_of(y)) * power_of_two(scale(precision, bits_of(y)))) * 2 * .NonNegative(Q) == .NonNegative(significand(precision, bits_of(y)) * power_of_two(scale(precision, bits_of(y))) * 2 * Q) = .Reflexivity;
     h3: Q * 1 == Q = _;
     h4 = congruence(function (k) { significand(precision, bits_of(x)) * power_of_two(scale(precision, bits_of(x))) * k }, h3);
     h5 = natural_product_is_associative(significand(precision, bits_of(y)) * power_of_two(scale(precision, bits_of(y))), 2, Q);
@@ -5044,10 +5044,10 @@ public sterbenz_difference_is_exact = function (
     h7 = congruence(function (k) { significand(precision, bits_of(y)) * power_of_two(scale(precision, bits_of(y))) * k }, h6);
     h8 = shift_by_successor_is_double(significand(precision, bits_of(y)) * power_of_two(scale(precision, bits_of(y))), point_of(precision));
     h9 = natural_product_is_associative(2, significand(precision, bits_of(y)) * power_of_two(scale(precision, bits_of(y))), Q);
-    high_natural = natural_positive_factor_cancels_from_less_or_equal(Q, _, positive_q, a = significand(precision, bits_of(x)) * power_of_two(scale(precision, bits_of(x))), b = 2 * { significand(precision, bits_of(y)) * power_of_two(scale(precision, bits_of(y))) });
+    high_natural = natural_positive_factor_cancels_from_less_or_equal(significand(precision, bits_of(x)) * power_of_two(scale(precision, bits_of(x))), 2 * { significand(precision, bits_of(y)) * power_of_two(scale(precision, bits_of(y))) }, Q, _, positive_q);
     dx = finite_digits_are_bounded(precision, bits_of(x), finite_x);
     dy = finite_digits_are_bounded(precision, bits_of(y), finite_y);
-    core = sterbenz_holds_for_naturals(precision, dx.below, dy.below, dx.normal, dy.normal, dx.one, dy.one, low_natural, high_natural);
+    core = sterbenz_holds_for_naturals(precision, _, _, _, _, dx.below, dy.below, dx.normal, dy.normal, dx.one, dy.one, low_natural, high_natural);
     // |x - y| = |A - B| / 2^point = m 2^e / 2^point.
     negated = congruence(function (v) { rational_sum(rational_fraction(.NonNegative(significand(precision, bits_of(x)) * power_of_two(scale(precision, bits_of(x)))), Q), v) }, rational_negation_of_fraction_negates_top(.NonNegative(significand(precision, bits_of(y)) * power_of_two(scale(precision, bits_of(y)))), Q));
     diff1 = transitivity(congruence(function (v) { rational_difference(v, vy) }, sx), congruence(function (v) { rational_difference(rational_fraction(.NonNegative(significand(precision, bits_of(x)) * power_of_two(scale(precision, bits_of(x)))), Q), v) }, sy));
@@ -5077,9 +5077,9 @@ public sterbenz_difference_is_exact = function (
     start: { truncated_difference(significand(precision, bits_of(x)) * power_of_two(truncated_difference(scale(precision, bits_of(x)), natural_minimum(scale(precision, bits_of(x)), scale(precision, bits_of(y))))), significand(precision, bits_of(y)) * power_of_two(truncated_difference(scale(precision, bits_of(y)), natural_minimum(scale(precision, bits_of(x)), scale(precision, bits_of(y)))))) + truncated_difference(significand(precision, bits_of(y)) * power_of_two(truncated_difference(scale(precision, bits_of(y)), natural_minimum(scale(precision, bits_of(x)), scale(precision, bits_of(y))))), significand(precision, bits_of(x)) * power_of_two(truncated_difference(scale(precision, bits_of(x)), natural_minimum(scale(precision, bits_of(x)), scale(precision, bits_of(y)))))) } * power_of_two(0) < 1 * power_of_two(.Successor(fraction_bits(precision))) = _;
     range = shifts_keep_less_with_room(truncated_difference(significand(precision, bits_of(x)) * power_of_two(truncated_difference(scale(precision, bits_of(x)), natural_minimum(scale(precision, bits_of(x)), scale(precision, bits_of(y))))), significand(precision, bits_of(y)) * power_of_two(truncated_difference(scale(precision, bits_of(y)), natural_minimum(scale(precision, bits_of(x)), scale(precision, bits_of(y)))))) + truncated_difference(significand(precision, bits_of(y)) * power_of_two(truncated_difference(scale(precision, bits_of(y)), natural_minimum(scale(precision, bits_of(x)), scale(precision, bits_of(y))))), significand(precision, bits_of(x)) * power_of_two(truncated_difference(scale(precision, bits_of(x)), natural_minimum(scale(precision, bits_of(x)), scale(precision, bits_of(y)))))), 0, 1, .Successor(fraction_bits(precision)), natural_minimum(scale(precision, bits_of(x)), scale(precision, bits_of(y))), exponent_top(precision) + fraction_bits(precision), _, start);
     wide: { truncated_difference(significand(precision, bits_of(x)) * power_of_two(truncated_difference(scale(precision, bits_of(x)), natural_minimum(scale(precision, bits_of(x)), scale(precision, bits_of(y))))), significand(precision, bits_of(y)) * power_of_two(truncated_difference(scale(precision, bits_of(y)), natural_minimum(scale(precision, bits_of(x)), scale(precision, bits_of(y)))))) + truncated_difference(significand(precision, bits_of(y)) * power_of_two(truncated_difference(scale(precision, bits_of(y)), natural_minimum(scale(precision, bits_of(x)), scale(precision, bits_of(y))))), significand(precision, bits_of(x)) * power_of_two(truncated_difference(scale(precision, bits_of(x)), natural_minimum(scale(precision, bits_of(x)), scale(precision, bits_of(y)))))) } * power_of_two(natural_minimum(scale(precision, bits_of(x)), scale(precision, bits_of(y)))) < power_of_two(exponent_top(precision) + fraction_bits(precision)) = _;
-    made = representable_rational_rounds_to_itself(precision, .Nearest, truncated_difference(significand(precision, bits_of(x)) * power_of_two(truncated_difference(scale(precision, bits_of(x)), natural_minimum(scale(precision, bits_of(x)), scale(precision, bits_of(y))))), significand(precision, bits_of(y)) * power_of_two(truncated_difference(scale(precision, bits_of(y)), natural_minimum(scale(precision, bits_of(x)), scale(precision, bits_of(y)))))) + truncated_difference(significand(precision, bits_of(y)) * power_of_two(truncated_difference(scale(precision, bits_of(y)), natural_minimum(scale(precision, bits_of(x)), scale(precision, bits_of(y))))), significand(precision, bits_of(x)) * power_of_two(truncated_difference(scale(precision, bits_of(x)), natural_minimum(scale(precision, bits_of(x)), scale(precision, bits_of(y)))))), rep, core.small, one, wide);
+    made = representable_rational_rounds_to_itself(precision, .Nearest, truncated_difference(significand(precision, bits_of(x)) * power_of_two(truncated_difference(scale(precision, bits_of(x)), natural_minimum(scale(precision, bits_of(x)), scale(precision, bits_of(y))))), significand(precision, bits_of(y)) * power_of_two(truncated_difference(scale(precision, bits_of(y)), natural_minimum(scale(precision, bits_of(x)), scale(precision, bits_of(y)))))) + truncated_difference(significand(precision, bits_of(y)) * power_of_two(truncated_difference(scale(precision, bits_of(y)), natural_minimum(scale(precision, bits_of(x)), scale(precision, bits_of(y))))), significand(precision, bits_of(x)) * power_of_two(truncated_difference(scale(precision, bits_of(x)), natural_minimum(scale(precision, bits_of(x)), scale(precision, bits_of(y)))))), natural_minimum(scale(precision, bits_of(x)), scale(precision, bits_of(y))), rep, core.small, one, wide);
     parts = finite_difference_is_nearest_of_exact_fraction(x, y, result, same, finite_x, finite_y);
-    got = nearest_of_representable_is_exact(precision, value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision)))))) + value_top(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))) * .NonNegative(value_bottom(precision, bits_of(x))), value_bottom(precision, bits_of(x)) * value_bottom(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, made.finite, made.value);
+    got = nearest_of_representable_is_exact(precision, _, value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision)))))) + value_top(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))) * .NonNegative(value_bottom(precision, bits_of(x))), value_bottom(precision, bits_of(x)) * value_bottom(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, made.finite, made.value);
     (got.finite, got.value)
 };
 
@@ -5120,7 +5120,7 @@ public subnormal_grid_rational_rounds_to_itself = function (
     magnitude_is = transitivity(congruence(function (v) { rational_absolute(v) }, at), rational_absolute_of_fraction_drops_sign(W, power_of_two(truncated_difference(point_of(precision), 1)), positive_q));
     own = cast(value = small, Family = function (v) { RationalLess(v, least_normal(precision)) }, equal = magnitude_is);
     cross = fraction_less_gives_cross_less(.NonNegative(m), power_of_two(truncated_difference(point_of(precision), 1)), 1, power_of_two(G), positive_q, power_of_two_is_positive(G), own);
-    product: integer_product(.NonNegative(m), .NonNegative(power_of_two(G))) == .NonNegative(m * power_of_two(G)) = .Reflexivity;
+    product: .NonNegative(m) * .NonNegative(power_of_two(G)) == .NonNegative(m * power_of_two(G)) = .Reflexivity;
     split = power_of_two_of_sum_is_product(G, fraction_bits(precision));
     whole: G + fraction_bits(precision) == truncated_difference(point_of(precision), 1) = match precision {
         .Single { _ }
@@ -5142,7 +5142,7 @@ public subnormal_grid_rational_rounds_to_itself = function (
     start: m * power_of_two(0) < 1 * power_of_two(.Successor(fraction_bits(precision))) = _;
     range = shifts_keep_less_with_room(m, 0, 1, .Successor(fraction_bits(precision)), 1, exponent_top(precision) + fraction_bits(precision), _, start);
     wide: m * power_of_two(1) < power_of_two(exponent_top(precision) + fraction_bits(precision)) = _;
-    representable_rational_rounds_to_itself(precision, mode, m, rep, _, _, wide)
+    representable_rational_rounds_to_itself(precision, mode, m, _, rep, _, _, wide)
 };
 
 // Two fractions over one denominator add their numerators.
@@ -5199,7 +5199,7 @@ public sum_error_is_always_relative = function (
     );
             made = subnormal_grid_rational_rounds_to_itself(precision, .Nearest, W, over, small);
             parts = finite_sum_is_nearest_of_exact_fraction(x, y, result, same, finite_x, finite_y);
-            got = nearest_of_representable_is_exact(precision, value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, bits_of(y))) + value_top(precision, bits_of(y)) * .NonNegative(value_bottom(precision, bits_of(x))), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, made.finite, made.value);
+            got = nearest_of_representable_is_exact(precision, _, value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, bits_of(y))) + value_top(precision, bits_of(y)) * .NonNegative(value_bottom(precision, bits_of(x))), value_bottom(precision, bits_of(x)) * value_bottom(precision, bits_of(y)), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, made.finite, made.value);
             exact_result_meets_relative_bound(precision, bits_of(result), got.value)
         }
     }
@@ -5231,7 +5231,7 @@ public difference_error_is_always_relative = function (
     );
             made = subnormal_grid_rational_rounds_to_itself(precision, .Nearest, W, over, small);
             parts = finite_difference_is_nearest_of_exact_fraction(x, y, result, same, finite_x, finite_y);
-            got = nearest_of_representable_is_exact(precision, value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision)))))) + value_top(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))) * .NonNegative(value_bottom(precision, bits_of(x))), value_bottom(precision, bits_of(x)) * value_bottom(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, made.finite, made.value);
+            got = nearest_of_representable_is_exact(precision, _, value_top(precision, bits_of(x)) * .NonNegative(value_bottom(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision)))))) + value_top(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))) * .NonNegative(value_bottom(precision, bits_of(x))), value_bottom(precision, bits_of(x)) * value_bottom(precision, natural_total_remainder(bits_of(y) + sign_place(precision), power_of_two(bits(width_of(precision))))), parts.positive, parts.bit, bits_of(result), parts.gives, parts.at, made.finite, made.value);
             exact_result_meets_relative_bound(precision, bits_of(result), got.value)
         }
     }
@@ -5456,10 +5456,10 @@ public integer_square_root_bounds_number = function (k: Natural, x: Natural, fit
         .Zero { (_, _) }
         .Successor(k1) {
             r = integer_square_root(k1, natural_total_quotient(x, 4));
-            rest = self(k1, quarter_fits_in_two_fewer_bits(k1, x, fits), x = natural_total_quotient(x, 4));
+            rest = self(k1, natural_total_quotient(x, 4), quarter_fits_in_two_fewer_bits(k1, x, fits));
             match truncated_difference(x + 1, { 2 * r + 1 } * { 2 * r + 1 }) {
-                .Zero { integer_square_root_step_adds_zero_bit(k1, rest.low, _, x = x) }
-                .Successor(z) { integer_square_root_step_adds_one_bit(k1, rest.high, _, x = x, z = z) }
+                .Zero { integer_square_root_step_adds_zero_bit(k1, x, rest.low, _) }
+                .Successor(z) { integer_square_root_step_adds_one_bit(k1, x, rest.high, _, z = z) }
             }
         }
     }
@@ -5481,8 +5481,8 @@ public natural_fractions_subtract_over_common_denominator = function (a: Natural
     negation = rational_negation_of_fraction_negates_top(.NonNegative(b), d);
     first: rational_difference(rational_fraction(.NonNegative(a), d), rational_fraction(.NonNegative(b), d)) == rational_sum(rational_fraction(.NonNegative(a), d), rational_fraction(integer_negation(.NonNegative(b)), d)) = congruence(function (y) { rational_sum(rational_fraction(.NonNegative(a), d), y) }, negation);
     second = rational_sum_of_fractions_is_cross_sum(.NonNegative(a), d, integer_negation(.NonNegative(b)), d, positive, positive);
-    N = integer_product(.NonNegative(a), .NonNegative(d)) + integer_negation(.NonNegative(b)) * .NonNegative(d);
-    e1: integer_product(.NonNegative(a), .NonNegative(d)) == .NonNegative(a * d) = .Reflexivity;
+    N = .NonNegative(a) * .NonNegative(d) + integer_negation(.NonNegative(b)) * .NonNegative(d);
+    e1: .NonNegative(a) * .NonNegative(d) == .NonNegative(a * d) = .Reflexivity;
     e2 = negation_times_natural_is_negated_product(b, d);
     spread = natural_product_distributes_over_left_sum(truncated_difference(a, b), b, d);
     back: truncated_difference(a, b) + b == a = _;
@@ -5492,7 +5492,7 @@ public natural_fractions_subtract_over_common_denominator = function (a: Natural
     e3: .NonNegative(truncated_difference(a, b) * d) * .NonNegative(d) == .NonNegative(truncated_difference(a, b) * d * d) = .Reflexivity;
     e4: .NonNegative(truncated_difference(a, b)) * .NonNegative(d * d) == .NonNegative(truncated_difference(a, b) * { d * d }) = .Reflexivity;
     associative = natural_product_is_associative(truncated_difference(a, b), d, d);
-    cross: N * .NonNegative(d) == integer_product(.NonNegative(truncated_difference(a, b)), .NonNegative(d * d)) = _;
+    cross: N * .NonNegative(d) == .NonNegative(truncated_difference(a, b)) * .NonNegative(d * d) = _;
     third = equal_cross_products_give_equal_fractions(N, d * d, .NonNegative(truncated_difference(a, b)), d, natural_product_of_positives_is_positive(d, d, positive, positive), positive, cross);
     transitivity(first, transitivity(second, third))
 };
@@ -5500,16 +5500,16 @@ public natural_fractions_subtract_over_common_denominator = function (a: Natural
 // a / d + b / d is (a + b) / d.
 public natural_fractions_add_over_common_denominator = function (a: Natural, b: Natural, d: Natural, positive: 0 < d) -> rational_sum(rational_fraction(.NonNegative(a), d), rational_fraction(.NonNegative(b), d)) == rational_fraction(.NonNegative(a + b), d) {
     first = rational_sum_of_fractions_is_cross_sum(.NonNegative(a), d, .NonNegative(b), d, positive, positive);
-    N = integer_product(.NonNegative(a), .NonNegative(d)) + .NonNegative(b) * .NonNegative(d);
-    e1: integer_product(.NonNegative(a), .NonNegative(d)) == .NonNegative(a * d) = .Reflexivity;
-    e2: integer_product(.NonNegative(b), .NonNegative(d)) == .NonNegative(b * d) = .Reflexivity;
+    N = .NonNegative(a) * .NonNegative(d) + .NonNegative(b) * .NonNegative(d);
+    e1: .NonNegative(a) * .NonNegative(d) == .NonNegative(a * d) = .Reflexivity;
+    e2: .NonNegative(b) * .NonNegative(d) == .NonNegative(b * d) = .Reflexivity;
     spread = natural_product_distributes_over_left_sum(a, b, d);
     sum: N == .NonNegative({ a + b } * d) = _;
     lifted = congruence(function (z: Integer) { z * .NonNegative(d) }, sum);
     e3: .NonNegative({ a + b } * d) * .NonNegative(d) == .NonNegative({ a + b } * d * d) = .Reflexivity;
     e4: .NonNegative(a + b) * .NonNegative(d * d) == .NonNegative({ a + b } * { d * d }) = .Reflexivity;
     associative = natural_product_is_associative(a + b, d, d);
-    cross: N * .NonNegative(d) == integer_product(.NonNegative(a + b), .NonNegative(d * d)) = _;
+    cross: N * .NonNegative(d) == .NonNegative(a + b) * .NonNegative(d * d) = _;
     second = equal_cross_products_give_equal_fractions(N, d * d, .NonNegative(a + b), d, natural_product_of_positives_is_positive(d, d, positive, positive), positive, cross);
     transitivity(first, second)
 };
@@ -5547,9 +5547,9 @@ lower_midpoint_square_is_below = function (
 ) {
     d = 2 * e;
     positive_d: 0 < d = _;
-    more = natural_product_keeps_less_or_equal(g, one);
+    more = natural_product_keeps_less_or_equal(1, c, g, one);
     less_or_equal: g <= c * g = _;
-    difference = natural_fractions_subtract_over_common_denominator(d, positive_d, less_or_equal, a = c * g, b = g);
+    difference = natural_fractions_subtract_over_common_denominator(c * g, g, d, positive_d, less_or_equal);
     n = truncated_difference(c * g, g);
     square = transitivity(congruence(function (z) { rational_product(z, z) }, difference), square_of_fraction_squares_both_sides(n, d, positive_d));
     spread = natural_product_distributes_over_left_sum(truncated_difference(c, 1), 1, g);
@@ -5565,9 +5565,9 @@ lower_midpoint_square_is_below = function (
     positive_gw = natural_product_of_positives_is_positive(G2, W, natural_product_of_positives_is_positive(g, g, positive_g, positive_g), positive_w);
     less = natural_product_by_positive_keeps_less(Z, Y, G2 * W, low, positive_gw);
     natural: n * n * W < T * { d * d } = _;
-    e1: integer_product(.NonNegative(n * n), .NonNegative(W)) == .NonNegative(n * n * W) = .Reflexivity;
-    e2: integer_product(.NonNegative(T), .NonNegative(d * d)) == .NonNegative(T * { d * d }) = .Reflexivity;
-    cross: integer_product(.NonNegative(n * n), .NonNegative(W)) < .NonNegative(T) * .NonNegative(d * d) = _;
+    e1: .NonNegative(n * n) * .NonNegative(W) == .NonNegative(n * n * W) = .Reflexivity;
+    e2: .NonNegative(T) * .NonNegative(d * d) == .NonNegative(T * { d * d }) = .Reflexivity;
+    cross: .NonNegative(n * n) * .NonNegative(W) < .NonNegative(T) * .NonNegative(d * d) = _;
     made = cross_less_gives_fraction_less(.NonNegative(n * n), d * d, .NonNegative(T), W, natural_product_of_positives_is_positive(d, d, positive_d, positive_d), positive_w, cross);
     cast(value = made, Family = function (v) { RationalLess(v, rational_fraction(.NonNegative(T), W)) }, equal = symmetry(square))
 };
@@ -5607,9 +5607,9 @@ upper_midpoint_square_is_above = function (
     positive_gw = natural_product_of_positives_is_positive(G2, W, natural_product_of_positives_is_positive(g, g, positive_g, positive_g), positive_w);
     less = natural_product_by_positive_keeps_less(Y, Z, G2 * W, high, positive_gw);
     natural: T * { d * d } < n * n * W = _;
-    e1: integer_product(.NonNegative(n * n), .NonNegative(W)) == .NonNegative(n * n * W) = .Reflexivity;
-    e2: integer_product(.NonNegative(T), .NonNegative(d * d)) == .NonNegative(T * { d * d }) = .Reflexivity;
-    cross: integer_product(.NonNegative(T), .NonNegative(d * d)) < .NonNegative(n * n) * .NonNegative(W) = _;
+    e1: .NonNegative(n * n) * .NonNegative(W) == .NonNegative(n * n * W) = .Reflexivity;
+    e2: .NonNegative(T) * .NonNegative(d * d) == .NonNegative(T * { d * d }) = .Reflexivity;
+    cross: .NonNegative(T) * .NonNegative(d * d) < .NonNegative(n * n) * .NonNegative(W) = _;
     made = cross_less_gives_fraction_less(.NonNegative(T), W, .NonNegative(n * n), d * d, positive_w, natural_product_of_positives_is_positive(d, d, positive_d, positive_d), cross);
     cast(value = made, Family = function (v) { RationalLess(rational_fraction(.NonNegative(T), W), v) }, equal = symmetry(square))
 };
@@ -5690,7 +5690,7 @@ significand_length_is_one_to_digits = function (
         .Zero { _ }
         .Successor(_) {
             over: .Successor(.Successor(fraction_bits(precision))) <= length_of(M) = _;
-            wide = power_of_two_keeps_order(over);
+            wide = power_of_two_keeps_order(.Successor(.Successor(fraction_bits(precision))), length_of(M), over);
             absurd()
         }
     };
@@ -5741,13 +5741,13 @@ root_floor_bounds_scaled_input = function (
     fb = fraction_bits(precision);
     q = root_floor(precision, a);
     window = root_shift_and_square_in_window(precision, a, clear, finite, nonzero);
-    spec = integer_square_root_bounds_number(fb + 1, window.high, x = root_square(precision, a));
+    spec = integer_square_root_bounds_number(fb + 1, root_square(precision, a), window.high);
     least: power_of_two(fb) <= q = match truncated_difference(power_of_two(fb), q) {
         .Zero { _ }
         .Successor(_) {
             less_or_equal: q + 1 <= power_of_two(fb) = _;
-            one = natural_product_keeps_less_or_equal(q + 1, less_or_equal);
-            two = natural_product_keeps_less_or_equal(power_of_two(fb), less_or_equal);
+            one = natural_product_keeps_less_or_equal(q + 1, power_of_two(fb), q + 1, less_or_equal);
+            two = natural_product_keeps_less_or_equal(q + 1, power_of_two(fb), power_of_two(fb), less_or_equal);
             turn = natural_product_is_commutative(power_of_two(fb), q + 1);
             double: 2 * fb == fb + fb = _;
             square = transitivity(congruence(function (k) { power_of_two(k) }, double), power_of_two_of_sum_is_product(fb, fb));
@@ -5757,8 +5757,8 @@ root_floor_bounds_scaled_input = function (
     most: q < power_of_two(.Successor(fb)) = match truncated_difference(power_of_two(.Successor(fb)), q) {
         .Zero {
             ge: power_of_two(.Successor(fb)) <= q = _;
-            one = natural_product_keeps_less_or_equal(q, ge);
-            two = natural_product_keeps_less_or_equal(power_of_two(.Successor(fb)), ge);
+            one = natural_product_keeps_less_or_equal(power_of_two(.Successor(fb)), q, q, ge);
+            two = natural_product_keeps_less_or_equal(power_of_two(.Successor(fb)), q, power_of_two(.Successor(fb)), ge);
             turn = natural_product_is_commutative(q, power_of_two(.Successor(fb)));
             double: 2 * { fb + 1 } == .Successor(fb) + .Successor(fb) = _;
             square = transitivity(congruence(function (k) { power_of_two(k) }, double), power_of_two_of_sum_is_product(.Successor(fb), .Successor(fb)));
@@ -5910,7 +5910,7 @@ predecessor_inside_binade_keeps_scale = function (
     least: power_of_two(fb) <= K1 = _;
     below: K1 < power_of_two(.Successor(fb)) = _;
     fits1: G * power_of_two(fb) + K1 < exponent_top(precision) * power_of_two(fb) = _;
-    inner = kept_bits_scale_is_next_field(precision, least, below, fits1, G = G, K = K1);
+    inner = kept_bits_scale_is_next_field(precision, K1, least, below, fits1, G = G);
     transitivity(congruence(function (b) { scale(precision, b) }, same), inner)
 };
 
@@ -5933,7 +5933,7 @@ predecessor_at_binade_bottom_drops_scale = function (
     least: power_of_two(fb) <= K1 = _;
     below: K1 < power_of_two(.Successor(fb)) = _;
     fits1: G1 * power_of_two(fb) + K1 < exponent_top(precision) * power_of_two(fb) = _;
-    inner = kept_bits_scale_is_next_field(precision, least, below, fits1, G = G1, K = K1);
+    inner = kept_bits_scale_is_next_field(precision, K1, least, below, fits1, G = G1);
     last: .Successor(G1) == G = _;
     transitivity(congruence(function (b) { scale(precision, b) }, same), transitivity(inner, last))
 };
@@ -5949,7 +5949,7 @@ doubling_both_sides_keeps_fraction = function (K: Natural, g: Natural, e: Natura
     five = natural_product_is_associative(2, e, KG);
     six = natural_product_is_commutative(e, KG);
     natural: KG * { 2 * e } == 2 * K * g * e = _;
-    cross: integer_product(.NonNegative(KG), .NonNegative(2 * e)) == .NonNegative(2 * K * g) * .NonNegative(e) = congruence(
+    cross: .NonNegative(KG) * .NonNegative(2 * e) == .NonNegative(2 * K * g) * .NonNegative(e) = congruence(
         function (k) { Integer.NonNegative(k) },
         natural,
     );
@@ -5964,7 +5964,7 @@ dyadic_is_half_of_next_scale = function (m: Natural, F: Natural, P: Natural) -> 
     left = congruence(function (k) { m * power_of_two(truncated_difference(F, P)) * k }, two);
     moved = shifts_of_equal_total_are_equal(m, truncated_difference(F, P), .Successor(v), truncated_difference(.Successor(F), P), truncated_difference(P, F), _);
     natural = transitivity(left, moved);
-    cross: integer_product(.NonNegative(m * power_of_two(truncated_difference(F, P))), .NonNegative(2 * power_of_two(v))) == .NonNegative(m * power_of_two(truncated_difference(.Successor(F), P))) * .NonNegative(power_of_two(truncated_difference(P, F))) = congruence(function (k) { Integer.NonNegative(k) }, natural);
+    cross: .NonNegative(m * power_of_two(truncated_difference(F, P))) * .NonNegative(2 * power_of_two(v)) == .NonNegative(m * power_of_two(truncated_difference(.Successor(F), P))) * .NonNegative(power_of_two(truncated_difference(P, F))) = congruence(function (k) { Integer.NonNegative(k) }, natural);
     positive = power_of_two_is_positive(v);
     equal_cross_products_give_equal_fractions(
         .NonNegative(m * power_of_two(truncated_difference(F, P))),
@@ -6151,10 +6151,7 @@ root_above_lower_midpoint_inside_binade = function (
         equal = symmetry(four),
     );
     one: 1 <= 2 * K = _;
-    down = lower_midpoint_square_is_below(
-        power_of_two(u), power_of_two(v), M * power_of_two(truncated_difference(S, P)), power_of_two(truncated_difference(P, S)), Y, power_of_two_is_positive(u), power_of_two_is_positive(v), power_of_two_is_positive(truncated_difference(P, S)), one, scaled, low_y,
-        c = 2 * K,
-    );
+    down = lower_midpoint_square_is_below(2 * K, power_of_two(u), power_of_two(v), M * power_of_two(truncated_difference(S, P)), power_of_two(truncated_difference(P, S)), Y, power_of_two_is_positive(u), power_of_two_is_positive(v), power_of_two_is_positive(truncated_difference(P, S)), one, scaled, low_y);
     lower_midpoint_order_respects_equality(value_r, half_below, value_a, down)
 };
 
@@ -6213,10 +6210,7 @@ root_above_lower_midpoint_at_binade_bottom = function (
         equal = symmetry(sixteen),
     );
     one: 1 <= c = _;
-    down = lower_midpoint_square_is_below(
-        power_of_two(u), power_of_two(v), M * power_of_two(truncated_difference(S, P)), power_of_two(truncated_difference(P, S)), Y, power_of_two_is_positive(u), power_of_two_is_positive(v), power_of_two_is_positive(truncated_difference(P, S)), one, scaled, low_y,
-        c = c,
-    );
+    down = lower_midpoint_square_is_below(c, power_of_two(u), power_of_two(v), M * power_of_two(truncated_difference(S, P)), power_of_two(truncated_difference(P, S)), Y, power_of_two_is_positive(u), power_of_two_is_positive(v), power_of_two_is_positive(truncated_difference(P, S)), one, scaled, low_y);
     lower_midpoint_order_respects_equality(value_r, half_below, value_a, down)
 };
 
@@ -6255,7 +6249,7 @@ root_high_inside = function (
     scale_r: scale(precision, r) == .Successor(G) = kept_bits_scale_is_next_field(precision, K, made.least, below, made.fits, G = G);
     one_f: 1 <= .Successor(G) = _;
     most_k: K <= power_of_two(.Successor(fb)) = _;
-    kept_value = value_of_kept_digits_at_field(precision, one_f, made.least, most_k, made.fits, F = .Successor(G), K = K);
+    kept_value = value_of_kept_digits_at_field(precision, .Successor(G), K, one_f, made.least, most_k, made.fits);
     value_r: value(precision, r) == rational_fraction(.NonNegative(2 * K * power_of_two(u)), 2 * power_of_two(v)) = transitivity(
         kept_value,
         doubling_both_sides_keeps_fraction(K, power_of_two(u), power_of_two(v), power_of_two_is_positive(v)),
@@ -6377,7 +6371,7 @@ root_kept_floor = function (
     is = transitivity(bit, flat);
     none: truncated_difference(X, q * q) <= q = _;
     one: 1 <= q = _;
-    mid = small_remainder_keeps_floor_nearest(floor.low, none, one, q = q, X = X);
+    mid = small_remainder_keeps_floor_nearest(q, X, floor.low, none, one);
     high = cast(
         value = mid.high,
         Family = function (k: Natural) { 4 * X < { 2 * k + 1 } * { 2 * k + 1 } },

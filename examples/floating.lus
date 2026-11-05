@@ -4,11 +4,11 @@
 //   round_trip  to_bits from_bits  f64  the bits of a float give it back
 //   magnitude   abs                f64  the sign bit of the result is clear
 //   signed      copysign           f32  the sign bit is the one of `y`
-//   number      less               f64  a float before another is no NaN
-//   no_number   difference         f64  an infinity less itself is a NaN
+//   number      <                  f64  a float before another is no NaN
+//   no_number   -                  f64  an infinity less itself is a NaN
 //   mean        + /                f64  the operators, and a literal
-// `negation`, the tests, `less_equal`, `equal`, `to_integer`, `from_integer`,
-// `to_precision`, the arithmetic and its operators are used in `wrong`, on bits no checker
+// `negation`, the tests, `<=`, `==`, `to_integer`, `from_integer`,
+// `to_precision` and the operators are used in `wrong`, on bits no checker
 // knows, and several of them on literals in `main`: on literals each
 // computes, a float or an integer with its equation, a test or a comparison
 // to `.Yes` or `.No` with its proof.

@@ -25,15 +25,20 @@
 // Every lemma here has a body. The only assumptions of the library are its
 // `external` declarations.
 
-// Unit has one value, which holds nothing. It is of class `ghost`, and `ghost` before
-// `type` says so of a type with no field: where a type is chosen by a `match`,
-// the branch that holds no token and no fact is Unit, and a binder of that
-// type takes nothing and gives nothing (lang.md 4.8, 4.10).
-public Unit = ghost type { public Unit };
-public Empty = type { };
+// Unit has one value, which holds nothing: it is the proposition that holds,
+// and `proposition` before `type` says so (lang.md 1.1). A proposition is held
+// as a value of class `ghost` is, so where a type is chosen by a `match`, the
+// branch that holds no token and no fact is Unit, and a binder of that type
+// takes nothing and gives nothing (lang.md 4.8, 4.10).
+public Unit = proposition type { public Unit };
 
-// Not(P) is the type of functions from a proof of P to the empty type.
-public Not = function (P: Type) -> Type {
+// The proposition that does not hold. A `match` on it with no branch gives
+// any value (lang.md 1.3, rule 4).
+public Empty = proposition type { };
+
+// Not(P) is the type of functions from a proof of P to the empty type: a
+// claim, whatever P is.
+public Not = function (P: Type) -> proposition Type {
     function (proof: P) -> Empty
 };
 
@@ -450,14 +455,28 @@ public rotation = function (w: Natural, s: Natural, n: Natural) -> Natural {
     natural_total_remainder(n, power_of_two(truncated_difference(w, s))) * power_of_two(s) + natural_total_quotient(n, power_of_two(truncated_difference(w, s)))
 };
 
-// NaturalLessOrEqual(m, n): m <= n. `m` is a parameter (same in every constructor), `n` an index.
-public NaturalLessOrEqual = type (m: Natural, n: Natural) {
-    public LessOrEqualReflexive: Self(m, m),
-    public LessOrEqualStep(k: Natural, rest: Self(m, k)): Self(m, .Successor(k)),
+// `m <= n`, by recursion on the two numbers: zero is at most any number, no
+// successor is at most zero, and two successors are as their predecessors
+// are. It is a claim with no index, so a proof of it is taken apart by
+// computing it, and a step of one successor is conversion: the claim of two
+// successors is that of their predecessors. It is private: a program writes
+// `m <= n`, which is it at two Natural (lang.md 2.12). A call of a lemma names
+// the numbers of a `<=` it takes, since nothing is found under a function
+// (lang.md 2.3).
+NaturalLessOrEqual = function (m: Natural, n: Natural) -> proposition Type {
+    match m {
+        .Zero { Unit }
+        .Successor(m1) {
+            match n {
+                .Zero { Empty }
+                .Successor(n1) { self(m1, n1) }
+            }
+        }
+    }
 };
 
-// NaturalLess(m, n): m < n, defined as m + 1 <= n.
-public NaturalLess = function (m: Natural, n: Natural) -> Type {
+// `m < n`, which is `m + 1 <= n`.
+NaturalLess = function (m: Natural, n: Natural) -> proposition Type {
     .Successor(m) <= n
 };
 
@@ -477,88 +496,15 @@ natural_remainder = function (a: Natural, b: Natural, nonzero: b != 0) -> Natura
     natural_total_remainder(a, b)
 };
 
-public zero_is_at_most_every_natural = function (n: Natural) -> .Zero <= n {
-    match n {
-        .Zero { .LessOrEqualReflexive }
-        .Successor(predecessor) { .LessOrEqualStep(self()) }
-    }
-};
-
-public successor_keeps_less_or_equal = function (m: Natural, n: Natural, less_or_equal: m <= n) -> NaturalLessOrEqual(.Successor(m), .Successor(n)) {
-    match less_or_equal {
-        .LessOrEqualReflexive { .LessOrEqualReflexive }
-        .LessOrEqualStep(rest) { .LessOrEqualStep(self(rest)) }
-    }
-};
-
-public natural_less_or_equal_is_transitive = function (a: Natural, b: Natural, c: Natural, ab: a <= b, bc: b <= c) -> a <= c {
-    match bc {
-        .LessOrEqualReflexive { ab }
-        .LessOrEqualStep(rest) { .LessOrEqualStep(self(ab, rest)) }
-    }
-};
-
-public dropping_successor_keeps_less_or_equal = function (m: Natural, n: Natural, less_or_equal: .Successor(m) <= n) -> m <= n {
-    match less_or_equal {
-        .LessOrEqualReflexive { .LessOrEqualStep(.LessOrEqualReflexive) }
-        .LessOrEqualStep(rest) { .LessOrEqualStep(self(rest)) }
-    }
-};
-
-public predecessor_keeps_less_or_equal = function (m: Natural, n: Natural, less_or_equal: NaturalLessOrEqual(.Successor(m), .Successor(n))) -> m <= n {
-    match less_or_equal {
-        .LessOrEqualReflexive { .LessOrEqualReflexive }
-        .LessOrEqualStep(rest) { dropping_successor_keeps_less_or_equal(rest) }
-    }
-};
-
-// `a` and `b` occur only under NaturalLess, a defined function, so they are positional:
-// predecessor_keeps_less(_, _, lt) lets unification find them.
-public predecessor_keeps_less = function (a: Natural, b: Natural, less: NaturalLess(.Successor(a), .Successor(b))) -> a < b {
-    predecessor_keeps_less_or_equal(less)
-};
-
-// a < b and b < c give a + 1 < c.
-public less_chain_gives_successor_less = function (a: Natural, b: Natural, c: Natural, ab: a < b, bc: b < c)
-    -> .Successor(a) < c {
-    natural_less_or_equal_is_transitive(successor_keeps_less_or_equal(ab), bc)
-};
-
-// a < b and s = a + 1 give s <= b.
-public less_gives_successor_less_or_equal = function (a: Natural, b: Natural, s: Natural, less: a < b, equal: s == .Successor(a)) -> s <= b {
-    match equal {
-        .Reflexivity { less }
-    }
-};
-
-// With len < cap, cap - len is one more than cap - (len + 1).
-public difference_with_successor_is_one_less = function (count: Natural, capacity: Natural, has_room: count < capacity)
-    -> truncated_difference(capacity, count) == .Successor(truncated_difference(capacity, .Successor(count))) {
-    match count {
-        .Zero {
-            match capacity {
-                .Zero { match has_room { } }
-                .Successor(cap1) { .Reflexivity }
-            }
-        }
-        .Successor(len1) {
-            match capacity {
-                .Zero { match has_room { } }
-                .Successor(cap1) { self(len1, cap1, predecessor_keeps_less_or_equal(has_room)) }
-            }
-        }
-    }
-};
-
 // The ones of `w` bits are at most `w`.
 public ones_are_at_most_width = function (w: Natural, n: Natural) -> ones(w, n) <= w {
     match n {
-        .Zero { zero_is_at_most_every_natural() }
+        .Zero { .Unit }
         .Successor(m) {
             match w {
-                .Zero { .LessOrEqualReflexive }
+                .Zero { .Unit }
                 .Successor(w1) {
-                    rest: ones(w1, half(n)) <= w1 = self(half(n), w = w1);
+                    rest: ones(w1, half(n)) <= w1 = self(w1, half(n));
                     _
                 }
             }
@@ -774,19 +720,26 @@ public natural_product_swaps_middle_factors = function (a: Natural, b: Natural, 
     transitivity(one, transitivity(six, symmetry(five)))
 };
 
-// A product by more grows with it.
+// A product by more grows with it. Recursion is on both factors that differ:
+// `0 * c` is zero, and of two successors the products are `c` more than those
+// of their predecessors.
 public natural_product_keeps_less_or_equal = function (a: Natural, b: Natural, c: Natural, less_or_equal: a <= b) -> a * c <= b * c {
-    match less_or_equal {
-        .LessOrEqualReflexive { .LessOrEqualReflexive }
-        .LessOrEqualStep(rest) {
-            below = self(c, rest);
-            _
+    match a {
+        .Zero { _ }
+        .Successor(a1) {
+            match b {
+                .Zero { match less_or_equal { } }
+                .Successor(b1) {
+                    below = self(a1, b1, c, less_or_equal);
+                    _
+                }
+            }
         }
     }
 };
 
 public natural_product_by_positive_keeps_less = function (a: Natural, b: Natural, c: Natural, less: a < b, positive: 0 < c) -> a * c < b * c {
-    less_or_equal: .Successor(a) * c <= b * c = natural_product_keeps_less_or_equal(c, less);
+    less_or_equal: .Successor(a) * c <= b * c = natural_product_keeps_less_or_equal(.Successor(a), b, c, less);
     _
 };
 
@@ -794,22 +747,19 @@ public natural_product_by_positive_keeps_less = function (a: Natural, b: Natural
 // factors.
 public natural_positive_factor_cancels_from_less_or_equal = function (a: Natural, b: Natural, c: Natural, less_or_equal: a * c <= b * c, positive: 0 < c) -> a <= b {
     match a {
-        .Zero { zero_is_at_most_every_natural() }
+        .Zero { .Unit }
         .Successor(a1) {
             match b {
                 .Zero { absurd() }
-                .Successor(b1) {
-                    rest = self(c, _, positive);
-                    successor_keeps_less_or_equal(rest)
-                }
+                .Successor(b1) { self(a1, b1, c, _, positive) }
             }
         }
     }
 };
 
 public natural_positive_factor_cancels_from_equality = function (a: Natural, b: Natural, c: Natural, same: a * c == b * c, positive: 0 < c) -> a == b {
-    one: a <= b = natural_positive_factor_cancels_from_less_or_equal(c, _, positive);
-    two: b <= a = natural_positive_factor_cancels_from_less_or_equal(c, _, positive);
+    one: a <= b = natural_positive_factor_cancels_from_less_or_equal(a, b, c, _, positive);
+    two: b <= a = natural_positive_factor_cancels_from_less_or_equal(b, a, c, _, positive);
     _
 };
 
@@ -832,11 +782,11 @@ counting_division_keeps_invariant = function (a: Natural, d: Natural, q: Natural
         .Successor(a1) {
             match u {
                 .Zero {
-                    rest = self(a1, .Successor(q), .LessOrEqualReflexive, d = d, u = d);
+                    rest = self(a1, d, .Successor(q), d, _);
                     (_, rest.below)
                 }
                 .Successor(u1) {
-                    rest = self(a1, q, dropping_successor_keeps_less_or_equal(within));
+                    rest = self(a1, d, q, u1, _);
                     (_, rest.below)
                 }
             }
@@ -852,7 +802,7 @@ public quotient_and_remainder_rebuild_dividend = function (a: Natural, b: Natura
     match b {
         .Zero { absurd() }
         .Successor(d) {
-            length_field_counts_items = counting_division_keeps_invariant(a, 0, .LessOrEqualReflexive, d = d, u = d);
+            counted = counting_division_keeps_invariant(a, d, 0, d, _);
             (_, _)
         }
     }
@@ -874,14 +824,14 @@ public quotient_and_remainder_are_unique = function (a: Natural, b: Natural, q: 
                 }
                 .Successor(k) {
                     ge: .Successor(natural_total_quotient(a, b)) <= q = _;
-                    more = natural_product_keeps_less_or_equal(b, ge);
+                    more = natural_product_keeps_less_or_equal(.Successor(natural_total_quotient(a, b)), q, b, ge);
                     absurd()
                 }
             }
         }
         .Successor(k) {
             ge: .Successor(q) <= natural_total_quotient(a, b) = _;
-            more = natural_product_keeps_less_or_equal(b, ge);
+            more = natural_product_keeps_less_or_equal(.Successor(q), natural_total_quotient(a, b), b, ge);
             absurd()
         }
     }
@@ -1099,7 +1049,7 @@ public integer_maximum = function (x: Integer, y: Integer) -> Integer {
 
 // The orders. A number below zero is below every other, and two of them are in
 // the order opposite to that of their `predecessor`.
-public IntegerLessOrEqual = function (x: Integer, y: Integer) -> ghost Type {
+IntegerLessOrEqual = function (x: Integer, y: Integer) -> proposition Type {
     match x {
         .NonNegative(a) {
             match y {
@@ -1116,7 +1066,7 @@ public IntegerLessOrEqual = function (x: Integer, y: Integer) -> ghost Type {
     }
 };
 
-public IntegerLess = function (x: Integer, y: Integer) -> ghost Type {
+IntegerLess = function (x: Integer, y: Integer) -> proposition Type {
     x + 1 <= y
 };
 
@@ -1393,7 +1343,7 @@ public integer_product_by_natural_keeps_less_or_equal = function (x: Integer, y:
     x_parts = integer_is_difference_of_its_parts(x = x);
     y_parts = integer_is_difference_of_its_parts(x = y);
     sums: px + ny <= py + nx = _;
-    scaled = natural_product_keeps_less_or_equal(k, sums);
+    scaled = natural_product_keeps_less_or_equal(px + ny, py + nx, k, sums);
     one = natural_product_distributes_over_left_sum(px, ny, k);
     two = natural_product_distributes_over_left_sum(py, nx, k);
     _
@@ -1412,7 +1362,7 @@ public integer_positive_factor_cancels_from_less_or_equal = function (x: Integer
     one = natural_product_distributes_over_left_sum(px, ny, k);
     two = natural_product_distributes_over_left_sum(py, nx, k);
     scaled: { px + ny } * k <= { py + nx } * k = _;
-    sums = natural_positive_factor_cancels_from_less_or_equal(k, scaled, positive);
+    sums = natural_positive_factor_cancels_from_less_or_equal(px + ny, py + nx, k, scaled, positive);
     _
 };
 
@@ -1472,8 +1422,9 @@ public Comparison = free type (Smaller: ghost Type, Same: ghost Type, Larger: gh
     public Greater(proof: Larger),
 };
 
-// One of two claims.
-public Or = ghost type (A: ghost Type, B: ghost Type) {
+// One of two claims. It is a claim itself: which of the two holds is no
+// data, and a `match` on a proof of it gives a proof (lang.md 1.3, rule 4).
+public Or = proposition type (A: proposition Type, B: proposition Type) {
     public Left(proof: A),
     public Right(proof: B),
 };
@@ -1611,12 +1562,12 @@ public subtraction_of_natural: Subtraction(Natural) = .Subtraction(
     difference = function (a, b, owes = fits) { a - b },
     Owes = function (a, b) { b <= a },
 );
-multiplication_of_natural: Multiplication(Natural) = .Multiplication(product = function (a, b) { a * b });
-division_of_natural: Division(Natural) = .Division(
+public multiplication_of_natural: Multiplication(Natural) = .Multiplication(product = function (a, b) { a * b });
+public division_of_natural: Division(Natural) = .Division(
     quotient = function (a, b, owes = nonzero) { a / b },
     Owes = function (a, b) { b != 0 },
 );
-remainder_of_natural: Remainder(Natural) = .Remainder(
+public remainder_of_natural: Remainder(Natural) = .Remainder(
     remainder = function (a, b, owes = nonzero) { a % b },
     Owes = function (a, b) { b != 0 },
 );
@@ -1628,7 +1579,7 @@ public division_of_integer: Division(Integer) = .Division(
     quotient = function (a, b, owes = nonzero) { a / b },
     Owes = function (a, b) { b != 0 },
 );
-remainder_of_integer: Remainder(Integer) = .Remainder(
+public remainder_of_integer: Remainder(Integer) = .Remainder(
     remainder = function (a, b, owes = nonzero) { a % b },
     Owes = function (a, b) { b != 0 },
 );
@@ -1636,8 +1587,8 @@ remainder_of_integer: Remainder(Integer) = .Remainder(
 // One function for each operation, which reads an instance of its trait.
 // Where the table fills the instance, the name is the operator written out,
 // and it stands unapplied: `Sorted(Less, items)`.
-public Less = function (T: Type, order: constant Order(T), a: T, b: T) -> ghost Type { order.Less(a, b) };
-public LessOrEqual = function (T: Type, order: constant Order(T), a: T, b: T) -> ghost Type {
+public Less = function (T: Type, order: constant Order(T), a: T, b: T) -> proposition Type { order.Less(a, b) };
+public LessOrEqual = function (T: Type, order: constant Order(T), a: T, b: T) -> proposition Type {
     order.LessOrEqual(a, b)
 };
 
@@ -1873,8 +1824,10 @@ public set_nth = function (T: Type, items: List(T), i: Natural, value: T) -> Lis
 };
 
 // The element at `index`. The proof makes the .Nil case impossible:
-// NaturalLess(index, .Zero) is NaturalLessOrEqual(.Successor(index), .Zero), which no constructor of NaturalLessOrEqual
-// produces, so the empty match is accepted.
+// `index < 0` computes to `Empty`, so the empty match is accepted. Of a
+// successor, the bound of `index` in `items` is that of its predecessor in
+// the tail, by conversion. Two reads of one index with two proofs of the
+// bound are one element: the proofs are one value (lang.md 1.1).
 public nth = ghost function (
     T: Type,
     items: List(T),
@@ -1886,27 +1839,7 @@ public nth = ghost function (
         .Prepend(head, tail) {
             match index {
                 .Zero { head }
-                .Successor(index1) { self(tail, index1, predecessor_keeps_less(_, _, in_bounds)) }
-            }
-        }
-    }
-};
-
-// nth does not depend on which proof of the bound it was given. Two reads of the
-// same index speak of two proofs, and this is what makes them the same element.
-public element_ignores_bound_proof = function (
-    T: Type,
-    items: List(T),
-    index: Natural,
-    first: index < length(items),
-    second: index < length(items),
-) -> nth(items, index, first) == nth(items, index, second) {
-    match items {
-        .Nil { match first { } }
-        .Prepend(head, tail) {
-            match index {
-                .Zero { .Reflexivity }
-                .Successor(index1) { self(tail, index1, predecessor_keeps_less(_, _, first), predecessor_keeps_less(_, _, second)) }
+                .Successor(index1) { self(tail, index1, in_bounds) }
             }
         }
     }
@@ -1997,7 +1930,7 @@ public length_of_take_is_count = function (
             match items {
                 .Nil { match fits { } }
                 .Prepend(_, tail) {
-                    congruence(function (n) { .Successor(n) }, self(tail, predecessor_keeps_less_or_equal(fits)))
+                    congruence(function (n) { .Successor(n) }, self(tail, fits))
                 }
             }
         }
@@ -2061,7 +1994,7 @@ public replicate_splits_at_any_point = function (T: Type, item: T, count: Natura
             match count {
                 .Zero { match fits { } }
                 .Successor(count1) {
-                    prepend_same(self(item, predecessor_keeps_less_or_equal(fits)), head = item)
+                    prepend_same(self(item, _, _, fits), head = item)
                 }
             }
         }
@@ -2113,7 +2046,7 @@ public take_of_replicate_is_shorter_replicate = function (T: Type, m: Natural, n
             match n {
                 .Zero { match fits { } }
                 .Successor(n1) {
-                    prepend_same(self(item, predecessor_keeps_less_or_equal(fits)), head = item)
+                    prepend_same(self(_, _, item, fits), head = item)
                 }
             }
         }
@@ -2149,7 +2082,7 @@ public take_past_end_is_whole_list = function (T: Type, list: List(T), n: Natura
             match list {
                 .Nil { .Reflexivity }
                 .Prepend(head, tail) {
-                    prepend_same(self(predecessor_keeps_less_or_equal(past), list = tail), head = head)
+                    prepend_same(self(_, past, list = tail), head = head)
                 }
             }
         }
@@ -2168,7 +2101,7 @@ public drop_past_end_is_empty = function (T: Type, list: List(T), n: Natural, it
         .Successor(n1) {
             match list {
                 .Nil { .Reflexivity }
-                .Prepend(_, tail) { self(tail, item, predecessor_keeps_less_or_equal(past)) }
+                .Prepend(_, tail) { self(tail, _, item, past) }
             }
         }
     }
@@ -2496,7 +2429,7 @@ public update_writes_its_index = function (
         .Prepend(_, tail) {
             match i {
                 .Zero { .Reflexivity }
-                .Successor(i1) { self(tail, i1, predecessor_keeps_less(_, _, in_range)) }
+                .Successor(i1) { self(tail, i1, in_range) }
             }
         }
     }
@@ -2544,7 +2477,7 @@ public append_keeps_left_contents = function (
         .Prepend(_, tail) {
             match i {
                 .Zero { .Reflexivity }
-                .Successor(i1) { self(tail, right, i1, predecessor_keeps_less(_, _, in_left)) }
+                .Successor(i1) { self(tail, right, i1, in_left) }
             }
         }
     }
@@ -2562,7 +2495,7 @@ public append_shifts_right_contents = function (
         .Prepend(_, tail) {
             match i {
                 .Zero { match past { } }
-                .Successor(i1) { self(tail, right, predecessor_keeps_less_or_equal(past)) }
+                .Successor(i1) { self(tail, right, _, past) }
             }
         }
     }
@@ -2575,7 +2508,7 @@ public every_content_of_replicate_is_value = function (T: Type, n: Natural, valu
         .Successor(n1) {
             match i {
                 .Zero { .Reflexivity }
-                .Successor(i1) { self(n1, i1, predecessor_keeps_less(_, _, in_range)) }
+                .Successor(i1) { self(n1, i1, in_range) }
             }
         }
     }
@@ -2589,7 +2522,7 @@ public contents_hold_initialized_elements = function (T: Type, items: List(T), i
         .Prepend(_, tail) {
             match i {
                 .Zero { .Reflexivity }
-                .Successor(i1) { self(tail, i1, predecessor_keeps_less(_, _, in_bounds)) }
+                .Successor(i1) { self(tail, i1, in_bounds) }
             }
         }
     }
@@ -2606,7 +2539,7 @@ public take_keeps_contents_below_count = function (T: Type, c: List(Content(T)),
                 .Prepend(_, tail) {
                     match i {
                         .Zero { .Reflexivity }
-                        .Successor(i1) { self(tail, n1, i1, predecessor_keeps_less(_, _, in_range)) }
+                        .Successor(i1) { self(tail, n1, i1, in_range) }
                     }
                 }
             }
@@ -2664,7 +2597,7 @@ public update_inside_items_sets_element = function (
                 .Zero { .Reflexivity }
                 .Successor(i1) {
                     prepend_same(
-                        self(tail, spare, i1, value, predecessor_keeps_less(_, _, in_range)),
+                        self(tail, spare, i1, value, in_range),
                         head = .Initialized(head),
                     )
                 }
@@ -2955,7 +2888,7 @@ public element_of_filled_contents_is_filled = function (
         .Prepend(head, tail) {
             match index {
                 .Zero { all.head }
-                .Successor(index1) { self(tail, index1, predecessor_keeps_less(_, _, in_bounds), all.tail) }
+                .Successor(index1) { self(tail, index1, in_bounds, all.tail) }
             }
         }
     }
@@ -2978,7 +2911,7 @@ public content_of_filled_cells_is_full = function (
                 .Initialized(_) {
                     match at {
                         .Zero { .Full(all.head) }
-                        .Successor(at1) { self(rest, at1, all.tail, predecessor_keeps_less(_, _, inside)) }
+                        .Successor(at1) { self(rest, at1, all.tail, inside) }
                     }
                 }
             }
@@ -3010,7 +2943,7 @@ public take_of_longer_take_is_take = function (T: Type, items: List(T), m: Natur
                     match items {
                         .Nil { .Reflexivity }
                         .Prepend(head, tail) {
-                            prepend_same(self(tail, predecessor_keeps_less_or_equal(fits)), head = head)
+                            prepend_same(self(tail, _, _, fits), head = head)
                         }
                     }
                 }
@@ -3080,7 +3013,7 @@ public drop_at_index_starts_with_its_content = function (T: Type, c: List(Conten
         .Prepend(_, tail) {
             match i {
                 .Zero { .Reflexivity }
-                .Successor(i1) { self(tail, i1, predecessor_keeps_less(_, _, inside)) }
+                .Successor(i1) { self(tail, i1, inside) }
             }
         }
     }
@@ -3095,7 +3028,7 @@ public one_cell_at_index_is_its_content = function (T: Type, c: List(Content(T))
         .Prepend(_, tail) {
             match i {
                 .Zero { .Reflexivity }
-                .Successor(i1) { self(tail, i1, predecessor_keeps_less(_, _, inside)) }
+                .Successor(i1) { self(tail, i1, inside) }
             }
         }
     }
@@ -3137,7 +3070,7 @@ public pieces_around_cell_rebuild_list = function (T: Type, c: List(Content(T)),
             match i {
                 .Zero { .Reflexivity }
                 .Successor(i1) {
-                    prepend_same(self(i1, predecessor_keeps_less(_, _, inside), c = tail), head = head)
+                    prepend_same(self(i1, inside, c = tail), head = head)
                 }
             }
         }
@@ -3159,7 +3092,7 @@ public pieces_around_new_value_are_update = function (
             match i {
                 .Zero { .Reflexivity }
                 .Successor(i1) {
-                    prepend_same(self(tail, i1, value, predecessor_keeps_less(_, _, inside)), head = head)
+                    prepend_same(self(tail, i1, value, inside), head = head)
                 }
             }
         }
@@ -3184,7 +3117,7 @@ public update_after_cell_moves_into_pieces = function (
             match i {
                 .Zero { .Reflexivity }
                 .Successor(i1) {
-                    prepend_same(self(tail, i1, value, rest, m, later, predecessor_keeps_less(_, _, inside)), head = head)
+                    prepend_same(self(tail, i1, value, rest, m, later, inside), head = head)
                 }
             }
         }

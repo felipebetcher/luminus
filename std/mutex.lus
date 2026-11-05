@@ -53,8 +53,8 @@ public issued = function (total: Natural) -> logical.Law(Natural) {
         function (count) { count <= total },
         function (from, to) { Empty },
         _,
-        logical.counter_sum_is_associative,
-        logical.counter_sum_is_commutative,
+        _,
+        _,
         _,
         function (from, to, rest, step, invariant_holds) { match step { } },
     )

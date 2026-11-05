@@ -12,7 +12,6 @@
 // it found. The two calls below are one of each answer.
 
 (Event, Host, puts) = std.effects;
-memory = std.memory;
 (Pointer) = std.memory;
 
 report = function (done: List(Event), host: Host(done), from: Pointer(u64), to: Pointer(u64)) -> (host: Host(append(_, done))) {

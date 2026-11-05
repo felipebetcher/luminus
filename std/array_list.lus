@@ -100,7 +100,7 @@ public size = function (
     instance: A.Instance,
     vector: Pointer(ArrayList(T = T, A = A, instance = instance)),
     held: ghost ArrayList(T = T, A = A, instance = instance),
-    read: Access(vector, held),
+    read: Access(vector, held, part = _),
 ) -> (count: u64, same: count == length(held.items), read) {
     (count = vector.count)
 };
@@ -112,7 +112,7 @@ public size = function (
 // a fact it carries and no `grow` per element:
 //
 //   .Yes = vec.reserve(vector = numbers.ref, extra = n).room else { .No { ... } };
-//   loop (..., room: NaturalLessOrEqual(add(length(items), natural(left)), vec.capacity(held))) {
+//   loop (..., room: length(items) + left <= array_list.capacity(held)) {
 //       vec.counted(held);
 //       vec.push(vector = numbers.ref, item = x);
 //       ...
@@ -152,9 +152,8 @@ public get = function (
     solid: Solid(T),
 ) -> (got: T, same: got == nth(held.items, index, in_bounds), read) {
     // The cell at `index` is inside the items, so it holds their element there,
-    // under the bound the checker decided for it. nth does not depend on the
-    // bound, and this says so for `in_bounds`.
-    any_bound = element_ignores_bound_proof(held.items, index, in_bounds, _);
+    // under the bound the checker decided for it. Two proofs of the bound are
+    // one value, so that element is `nth` under `in_bounds` (lang.md 1.1).
     (got = vector.buffer[index])
 };
 
@@ -218,22 +217,16 @@ resize_to = function (
     cells = append(contents(held.items), [.Uninitialized; truncated_difference(capacity, count)]);
     // Resizing to more cells drops none: what lies past the end of the content
     // is nothing, and the empty cells asked for are none.
-    nothing_dropped = drop_past_end_is_empty(cells, .Uninitialized, _, n = bigger);
+    nothing_dropped = drop_past_end_is_empty(cells, bigger, .Uninitialized, _);
     // What resize keeps is the whole content, and the cells that a bigger block
     // adds join the empty ones the content already ends with.
-    all_kept = take_past_end_is_whole_list(_, list = cells, n = bigger);
+    all_kept = take_past_end_is_whole_list(bigger, _, list = cells);
     regrouped = append_is_associative(
         contents(held.items),
         [.Uninitialized; truncated_difference(capacity, count)],
         [.Uninitialized; truncated_difference(bigger, capacity)],
     );
-    joined = replicate_splits_at_any_point(
-        .Uninitialized,
-        _,
-        T = Content(T),
-        count = truncated_difference(bigger, count),
-        first = truncated_difference(capacity, count),
-    );
+    joined = replicate_splits_at_any_point(.Uninitialized, truncated_difference(bigger, count), truncated_difference(capacity, count), _, T = Content(T));
     buffer = vector.buffer;
     (state = resized, made = moved) = A.resize(state, at = buffer, count = bigger, instance = instance, fits = fits);
     match moved {
@@ -260,7 +253,7 @@ resize_to = function (
             };
             // The new block is cut at cap: its first cap cells are empty, and
             // take the old block; the others stay empty.
-            fresh_front = take_of_replicate_is_shorter_replicate(.Uninitialized, _, T = Content(T), m = capacity, n = bigger);
+            fresh_front = take_of_replicate_is_shorter_replicate(capacity, bigger, .Uninitialized, _, T = Content(T));
             fresh_back = drop_of_replicate_is_shorter_replicate(capacity, bigger, .Uninitialized, T = Content(T));
             (piece = front) = memory.slice(at = fresh, from = 0, count = capacity);
             // The source is the access proved at `buffer`, and the target the
@@ -532,7 +525,6 @@ public lend = function (
     // The cell at `index` holds the item, as in `get`. It comes back holding
     // the item, so the block mended around it holds what it held: a cell
     // written with its own content leaves the list as it was.
-    any_bound = element_ignores_bound_proof(held.items, index, in_bounds, _);
     unchanged = writing_own_content_changes_nothing(index, c = cells);
     // The right to free the block is the token of `A`, which nothing reads
     // here. Its laws are in the record, and in scope as facts they say of it

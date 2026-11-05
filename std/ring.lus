@@ -1427,7 +1427,7 @@ link_grow = function (
             full = append_keeps_cells_filled(cells, .Prepend(Content.Initialized(value), .Nil), filled, (.Unit, .Unit)),
             allocation = owned,
         ),
-        below = append_below_bound_keeps_all_below(cells, next, value, all_below_holds_for_larger_bound(cells, under, more), inside),
+        below = append_below_bound_keeps_all_below(cells, next, value, all_below_holds_for_larger_bound(cells, fresh, next, under, more), inside),
     ))
 };
 
@@ -1741,7 +1741,7 @@ take_seat = function (thread: ThreadId, places: ghost Places(thread), f: ghost u
                             spare = grown_spare,
                             flights = grown_flights,
                             seated = grown,
-                            in_use = .InUse(_, function (busy) { natural_less_or_equal_is_transitive(front_in(busy), more) }, function (busy) { natural_less_or_equal_is_transitive(tail_in(busy), more) }),
+                            in_use = .InUse(_, function (busy) { _ }, function (busy) { _ }),
                         ),
                         seat = fresh,
                         g = next,

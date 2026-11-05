@@ -201,12 +201,14 @@ part_product = function (outer: Part, inner: Part) -> Part {
     )
 };
 
-// The orders, by cross products.
-public PartLessOrEqual = function (p: Part, q: Part) -> ghost Type {
+// The orders, by cross products. These, `part_sum` and `part_product` are
+// private: a program writes `p + q`, `p * q`, `p <= q` and `p < q`, which are
+// they at two parts (lang.md 2.12).
+PartLessOrEqual = function (p: Part, q: Part) -> proposition Type {
     part_top(p) * part_bottom(q) <= part_top(q) * part_bottom(p)
 };
 
-public PartLess = function (p: Part, q: Part) -> ghost Type {
+PartLess = function (p: Part, q: Part) -> proposition Type {
     part_top(p) * part_bottom(q) < part_top(q) * part_bottom(p)
 };
 
@@ -330,14 +332,14 @@ above_of_keeps_ratio = function (fuel: Natural, t: Natural, b: Natural, positive
                         }
                         .Successor(k) {
                             small: natural_total_quotient(t, b) <= 1 = _;
-                            bound = natural_product_keeps_less_or_equal(b, small);
+                            bound = natural_product_keeps_less_or_equal(natural_total_quotient(t, b), 1, b, small);
                             absurd()
                         }
                     }
                 }
                 .Successor(r) {
                     step = above_of_inexact_division_is_more(less, t, b, _, r = r);
-                    inner = self(b, _, known.below, _, fuel = less, b = .Successor(r));
+                    inner = self(less, b, .Successor(r), _, known.below, _);
                     rest = above_of(less, b, .Successor(r));
                     T = above_fraction(rest).top;
                     B = above_fraction(rest).bottom;
@@ -405,7 +407,7 @@ public part_fraction_keeps_ratio = function (t: Natural, b: Natural, above: 0 < 
             rest = above_of(b, b, .Successor(r));
             T = above_fraction(rest).top;
             B = above_fraction(rest).bottom;
-            inner = above_of_keeps_ratio(b, _, known.below, _, fuel = b, b = .Successor(r));
+            inner = above_of_keeps_ratio(b, b, .Successor(r), _, known.below, _);
             q = natural_total_quotient(t, b);
             spread = natural_product_distributes_over_left_sum(q * T, B, b);
             one = natural_product_is_associative(q, T, b);
@@ -440,7 +442,7 @@ above_of_ignores_enough_fuel = function (f: Natural, g: Natural, t: Natural, b: 
                     match natural_total_remainder(t, b) {
                         .Zero { transitivity(above_of_exact_division_is_last(f1, t, b, _), symmetry(above_of_exact_division_is_last(g1, t, b, _))) }
                         .Successor(r) {
-                            inner = self(b, _, _, _, f = f1, g = g1, b = .Successor(r));
+                            inner = self(f1, g1, b, .Successor(r), _, _, _);
                             transitivity(
                                 above_of_inexact_division_is_more(f1, t, b, _, r = r),
                                 transitivity(
@@ -532,7 +534,7 @@ public part_fraction_ignores_common_factor = function (k: Natural, t: Natural, b
             times = congruence(function (n) { k * n }, some);
             big = scaled_remainder_is_positive(k, t, b, factor, some);
             one_less_or_equal: 1 <= k = _;
-            at_least = natural_product_keeps_less_or_equal(b, one_less_or_equal);
+            at_least = natural_product_keeps_less_or_equal(1, k, b, one_less_or_equal);
             match k * .Successor(r) {
                 .Zero { absurd() }
                 .Successor(m) {
@@ -541,7 +543,7 @@ public part_fraction_ignores_common_factor = function (k: Natural, t: Natural, b
                         congruence(function (n) { above_of(k * b, k * b, n) }, named),
                         transitivity(
                             above_of_ignores_common_factor(k * b, k, b, .Successor(r), factor, _),
-                            above_of_ignores_enough_fuel(b, _, _, _, f = k * b, g = b, b = .Successor(r)),
+                            above_of_ignores_enough_fuel(k * b, b, b, .Successor(r), _, _, _),
                         ),
                     );
                     transitivity(
@@ -583,7 +585,7 @@ above_of_its_fraction_is_itself = function (a: Above, f: Natural, enough: above_
                             named: B == .Successor(b1) = _;
                             left: natural_total_remainder(.Successor(n) * T + B, T) == .Successor(b1) = _;
                             whole: truncated_difference(natural_total_quotient(.Successor(n) * T + B, T), 1) == n = _;
-                            back = self(_, a = rest, f = f1);
+                            back = self(f1, _, a = rest);
                             transitivity(
                                 above_of_inexact_division_is_more(f1, .Successor(n) * T + B, T, left, r = b1),
                                 transitivity(
@@ -619,7 +621,7 @@ public part_fraction_rebuilds_part = function (p: Part) -> part_fraction(part_to
                 .Successor(b1) {
                     named: B == .Successor(b1) = _;
                     left: natural_total_remainder(w * T + B, T) == .Successor(b1) = _;
-                    back = above_of_its_fraction_is_itself(_, a = rest, f = T);
+                    back = above_of_its_fraction_is_itself(T, _, a = rest);
                     transitivity(
                         part_fraction_of_inexact_division_is_fraction(w * T + B, T, left, r = b1),
                         transitivity(
@@ -1576,26 +1578,6 @@ public external apart: tracked function (
     right: Access(b, y, q),
 ) -> (left, right, fact: Not(Equal(a, b)));
 
-// Whether `a` is at most `b`. Recursion is on `a`.
-less_or_equal_natural = ghost function (a: Natural, b: Natural) -> Decision(a <= b) {
-    match a {
-        .Zero { .Yes(proof = zero_is_at_most_every_natural(n = b)) }
-        .Successor(a1) {
-            match b {
-                .Zero { .No(refutation = function (less_or_equal) { absurd() }) }
-                .Successor(b1) {
-                    match self(a = a1, b = b1) {
-                        .Yes(proof = less_or_equal) { .Yes(proof = successor_keeps_less_or_equal(less_or_equal)) }
-                        .No(refutation = not) {
-                            .No(refutation = function (less_or_equal) { not(predecessor_keeps_less_or_equal(less_or_equal)) })
-                        }
-                    }
-                }
-            }
-        }
-    }
-};
-
 // The first cell of a range that starts at `j`, at or after `i`, is the cell
 // at `j - i` of the range that starts at `i`.
 offset_into_range_meets_later_start = function (
@@ -1696,7 +1678,7 @@ meet_apart = tracked function (
         left = rest,
         right = right,
     );
-    (right = right_back, never = differ(offset_into_range_meets_later_start(at, m, k, starts)))
+    (right = right_back, never = differ(offset_into_range_meets_later_start(at, i, m, j, k, starts)))
 };
 
 // The same of two ranges of one array, neither of them empty: they do not meet.
