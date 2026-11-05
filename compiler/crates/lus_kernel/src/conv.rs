@@ -839,8 +839,7 @@ fn shapes<S: Terms>(
     use ValueKind as V;
     match (left.kind(), right.kind()) {
         (V::Lam(one, c), V::Lam(other, d)) => {
-            let (found, vars, types) =
-                telescopes(kernel, depth, one, other, Roles::Compared, mode)?;
+            let (found, vars, types) = telescopes(kernel, depth, one, other, mode)?;
             if found != Answer::Equal {
                 return Ok(found);
             }
@@ -886,8 +885,7 @@ fn shapes<S: Terms>(
             Ok(Answer::Different)
         }
         (V::Pi(one, c, _), V::Pi(other, d, _)) => {
-            let (found, vars, types) =
-                telescopes(kernel, depth, one, other, Roles::Compared, mode)?;
+            let (found, vars, types) = telescopes(kernel, depth, one, other, mode)?;
             if found != Answer::Equal {
                 return Ok(found);
             }
@@ -917,7 +915,7 @@ fn shapes<S: Terms>(
         // type, and is no part of the type: `(left: P, right: Q)` at a fact
         // for `Q` is the tuple type written with that fact (`lang.md` 2.13).
         (V::TupleTy(one, _), V::TupleTy(other, _)) => {
-            Ok(telescopes(kernel, depth, one, other, Roles::Left, mode)?.0)
+            Ok(telescopes(kernel, depth, one, other, mode)?.0)
         }
         // Two sorts are compared by level alone: the class of a sort selects
         // types and is never a matter of conversion (`lang.md` 1.4).
@@ -1247,28 +1245,17 @@ fn deeper(depth: Lvl, count: usize) -> Lvl {
         .saturating_add(u32::try_from(count).unwrap_or(u32::MAX)))
 }
 
-/// Whether two binders have to agree on being implicit to be the same.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Roles {
-    /// The binders of a function: an implicit binder and one that is written
-    /// are two binders.
-    Compared,
-    /// The fields of a tuple type: how a field is given is no part of the
-    /// type (`lang.md` 2.13).
-    Left,
-}
-
 /// Two telescopes, binder by binder: the same number of binders, the same
-/// mark on each, the same `implicit` where `roles` compares it, and
-/// convertible types, each under fresh variables for the binders before it.
-/// The names do not count. The fresh variables are returned with the answer,
-/// for what stands under the binders.
+/// mark on each, and convertible types, each under fresh variables for the
+/// binders before it. The names, the defaults and which binders are
+/// implicit do not count: a call reads the roles of the type it goes
+/// through (`lang.md` 2.3). The fresh variables are returned with the
+/// answer, for what stands under the binders.
 fn telescopes<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     one: &Telescope,
     other: &Telescope,
-    roles: Roles,
     mode: Mode,
 ) -> Result<(Answer, Vec<Value>, Vec<Value>), Refusal> {
     let left = binders(kernel, one, Origin::CHECKER)?;
@@ -1279,8 +1266,7 @@ fn telescopes<S: Terms>(
     let vars = fresh(depth, left.len());
     let mut types = Vec::with_capacity(left.len());
     for (at, (a, b)) in left.iter().zip(&right).enumerate() {
-        let role = roles == Roles::Left || a.implicit == b.implicit;
-        if a.written != b.written || !role || a.key != b.key {
+        if a.written != b.written || a.key != b.key {
             return Ok((Answer::Different, vars, types));
         }
         let earlier = vars.get(..at).unwrap_or(&[]);
@@ -1821,7 +1807,7 @@ fn fixes<S: Terms>(
     }
     let left = Telescope::of_term(e.clone(), a.telescope);
     let right = Telescope::of_term(f.clone(), b.telescope);
-    let (found, vars, types) = telescopes(kernel, depth, &left, &right, Roles::Compared, mode)?;
+    let (found, vars, types) = telescopes(kernel, depth, &left, &right, mode)?;
     if found != Answer::Equal {
         return Ok(found);
     }
