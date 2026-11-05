@@ -154,12 +154,15 @@ public Computes = function (T: Type = _, from: T, to: T) -> proposition Type {
 // holds the value with no tag. A `match` reads it where its result is the same
 // for two related values. Two classes are Equal where their values are
 // Equivalent: the least equivalence that holds Related, so any relation will
-// do.
-public Quotient = type (T: Type = _, Related: function (a: T, b: T) -> proposition Type) {
+// do. A step of Equivalent holds a value of T, so `objective` says that a
+// value holds no fact of a thread; a call leaves it out and the checker
+// decides it at T (lang.md 1.3, rule 4). Quotient holds it too, for the
+// Equivalent that the equality of two classes computes to.
+public Quotient = type (T: Type = _, Related: function (a: T, b: T) -> proposition Type, objective: Objective(T) = _) {
     public Class(value: T),
 };
 
-public Equivalent = proposition type (T: Type = _, Related: function (a: T, b: T) -> proposition Type, a: T, b: T) {
+public Equivalent = proposition type (T: Type = _, Related: function (a: T, b: T) -> proposition Type, objective: Objective(T) = _, a: T, b: T) {
     public Step(x: T = _, y: T = _, related: Related(x, y)): Self(Related, x, y),
     public Same(x: T = _): Self(Related, x, x),
     public Back(x: T = _, y: T = _, forth: Self(Related, y, x)): Self(Related, x, y),
