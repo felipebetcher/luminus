@@ -300,7 +300,7 @@ declared `ghost`. A function is erased, is tracked, or runs:
   with `T: Type`, does not make it run: `symmetry` of the prelude, `function (T:
   Type = _, a: T = _, b: T = _, eq: Equal(a, b)) -> Equal(b, a)`, is erased. An erased
   function counts nothing: every binder is held at `ghost`, whatever its type.
-  `function (a: u64 = _, b: u64 = _, same: Equal(natural(a), natural(b))) -> Equal(a, b)`, the
+  `function (a: u64, b: u64, same: Equal(natural(a), natural(b))) -> Equal(a, b)`, the
   type of `equal_naturals_give_equal_unsigned` at `u64`, writes no mark on `a` and `b`. A binder of a type
   known to be used once in a `ghost function` writes its `ghost` (LUS2018). `ghost
   function` on a function that its result erases already is an error too
@@ -8205,7 +8205,7 @@ the rules of `Valid`. `same` holds by computation where the bytes are
 
 ```
 public Pads = function (layout: Layout, value: Rep(layout), bytes: List(Content(Byte)), at: Natural) -> ghost Type { .. };
-public read_and_padded_bytes_are_to_bytes = function (T: Type = _, item: T, bytes: List(Content(Byte)) = _,
+public read_and_padded_bytes_are_to_bytes = function (T: Type = _, item: T, bytes: List(Content(Byte)),
     whole: Equal(whole(layout(T)), .Yes), long: length(bytes) == size(T),
     read: Reads(layout(T), rep(item), bytes, 0), pads: Pads(layout(T), rep(item), bytes, 0))
     -> Equal(to_bytes(item), bytes) { .. };
@@ -10039,7 +10039,7 @@ public Order = ghost type (T: Type) {
         LessOrEqual: function (a: T, b: T) -> proposition Type = function (a, b) { Not(Less(b, a)) },
         irreflexive: function (a: T, less: Less(a, a)) -> Empty,
         transitive: function (a: T, b: T, c: T, ab: Less(a, b), bc: Less(b, c)) -> Less(a, c),
-        trichotomy: ghost function (a: T = _, b: T = _) -> Comparison(Less(a, b), a == b, Less(b, a)),
+        trichotomy: ghost function (a: T, b: T) -> Comparison(Less(a, b), a == b, Less(b, a)),
         to_less_or_equal: function (a: T, b: T, no_less: Not(Less(b, a))) -> LessOrEqual(a, b),
         from_less_or_equal: function (a: T, b: T, at_most: LessOrEqual(a, b)) -> Not(Less(b, a)),
     ),
@@ -10059,7 +10059,7 @@ public PartialOrder = ghost type (T: Type) {
         irreflexive: function (a: T, less: Less(a, a)) -> Empty,
         transitive: function (a: T, b: T, c: T, ab: Less(a, b), bc: Less(b, c)) -> Less(a, c),
         to_less_or_equal: function (a: T = _, b: T = _, either: Or(Less(a, b), a == b)) -> LessOrEqual(a, b),
-        from_less_or_equal: function (a: T = _, b: T = _, at_most: LessOrEqual(a, b)) -> Or(Less(a, b), a == b),
+        from_less_or_equal: function (a: T, b: T, at_most: LessOrEqual(a, b)) -> Or(Less(a, b), a == b),
     ),
 };
 
@@ -10964,7 +10964,7 @@ public Algebra = ghost type (M: ghost Type) {
         associative: function (a: M, b: M, c: M) -> Equal(join(join(a, b), c), join(a, join(b, c))),
         commutative: function (a: M, b: M) -> Equal(join(a, b), join(b, a)),
         valid_part: function (a: M, b: M, valid: Valid(join(a, b))) -> Valid(a),
-        core_left: function (a: M = _) -> Equal(join(core(a), a), a),
+        core_left: function (a: M) -> Equal(join(core(a), a), a),
         core_twice: function (a: M) -> Equal(core(core(a)), core(a)),
         core_grows: function (a: M, b: M) -> Equal(core(join(a, b)), join(core(a), core_more(a, b))),
     ),
@@ -11059,7 +11059,7 @@ public Law = ghost type (S: ghost Type) {
         plain: Objective(S),
         associative: function (a: S, b: S, c: S) -> Equal(join(join(a, b), c), join(a, join(b, c))),
         commutative: function (a: S, b: S) -> Equal(join(a, b), join(b, a)),
-        unit: function (a: S = _) -> Equal(join(empty, a), a),
+        unit: function (a: S) -> Equal(join(empty, a), a),
         keeps: function (from: S, to: S, rest: S, step: Step(from, to), invariant_holds: Invariant(join(from, rest)))
             -> Invariant(join(to, rest)),
     ),
@@ -11114,7 +11114,7 @@ kinds, each with its join and its laws, proved:
   `Law` of one counter.
 - `Agreed(V)` is a value set once and known for ever, with three
   constructors: `.Free`, `.Known(value)` and `.Clash`. `agreed_join(equal, a,
-  b)` takes `eq: ghost function (a: V = _, b: V = _) -> Decision(Equal(a, b))`. Two `.Known` of
+  b)` takes `eq: ghost function (a: V, b: V) -> Decision(Equal(a, b))`. Two `.Known` of
   equal values join to the first, `agreed_join_of_equal_is_known`, and two of values that
   differ join to `.Clash`, `agreed_join_of_different_is_clash`. Two `.Known` whose join is not
   `.Clash` hold equal values, `agreed_without_clash_gives_equal`. `agreed_join_is_associative` and
