@@ -137,8 +137,9 @@ table! {
     /// with (`lang.md` 2.11).
     PreludeIntDiff: "prelude" "signed_difference" Global;
     ///
-    /// `NaturalLessOrEqual` of the prelude, a `type`.
-    PreludeLe: "prelude" "NaturalLessOrEqual" Type;
+    /// `NaturalLessOrEqual` of the prelude, a function by recursion on both
+    /// numbers whose value is `Unit` or `Empty` at closed numbers.
+    PreludeLe: "prelude" "NaturalLessOrEqual" Global;
     ///
     /// `NaturalLess` of the prelude, a function that gives `NaturalLessOrEqual(successor(m), n)`.
     PreludeLt: "prelude" "NaturalLess" Global;
@@ -1319,7 +1320,8 @@ table! {
     PreludeDivision: "prelude" "Division" Type;
     PreludeRemainder: "prelude" "Remainder" Type;
     ///
-    /// The instances the table gives, one for each number and trait.
+    /// The instances the table gives at `Natural`, `Integer` and `Part`, one
+    /// for each number and trait.
     PreludeNatOrder: "prelude" "order_of_natural" Global;
     PreludeNatAddition: "prelude" "addition_of_natural" Global;
     PreludeNatSubtraction: "prelude" "subtraction_of_natural" Global;
@@ -1332,80 +1334,64 @@ table! {
     PreludeIntMultiplication: "prelude" "multiplication_of_integer" Global;
     PreludeIntDivision: "prelude" "division_of_integer" Global;
     PreludeIntRemainder: "prelude" "remainder_of_integer" Global;
+    MemoryPartOrder: "memory" "order_of_part" Global;
     MemoryPartAddition: "memory" "addition_of_part" Global;
     MemoryPartMultiplication: "memory" "multiplication_of_part" Global;
-    MachineU8Order: "machine" "order_of_u8" Global;
-    MachineU8DecidableOrder: "machine" "decidable_order_of_u8" Global;
-    MachineU8DecidableEquality: "machine" "decidable_equality_of_u8" Global;
-    MachineU8Addition: "machine" "addition_of_u8" Global;
-    MachineU8Subtraction: "machine" "subtraction_of_u8" Global;
-    MachineU8Multiplication: "machine" "multiplication_of_u8" Global;
-    MachineU8Division: "machine" "division_of_u8" Global;
-    MachineU8Remainder: "machine" "remainder_of_u8" Global;
-    MachineU16Order: "machine" "order_of_u16" Global;
-    MachineU16DecidableOrder: "machine" "decidable_order_of_u16" Global;
-    MachineU16DecidableEquality: "machine" "decidable_equality_of_u16" Global;
-    MachineU16Addition: "machine" "addition_of_u16" Global;
-    MachineU16Subtraction: "machine" "subtraction_of_u16" Global;
-    MachineU16Multiplication: "machine" "multiplication_of_u16" Global;
-    MachineU16Division: "machine" "division_of_u16" Global;
-    MachineU16Remainder: "machine" "remainder_of_u16" Global;
-    MachineU32Order: "machine" "order_of_u32" Global;
-    MachineU32DecidableOrder: "machine" "decidable_order_of_u32" Global;
-    MachineU32DecidableEquality: "machine" "decidable_equality_of_u32" Global;
-    MachineU32Addition: "machine" "addition_of_u32" Global;
-    MachineU32Subtraction: "machine" "subtraction_of_u32" Global;
-    MachineU32Multiplication: "machine" "multiplication_of_u32" Global;
-    MachineU32Division: "machine" "division_of_u32" Global;
-    MachineU32Remainder: "machine" "remainder_of_u32" Global;
-    MachineU64Order: "machine" "order_of_u64" Global;
-    MachineU64DecidableOrder: "machine" "decidable_order_of_u64" Global;
-    MachineU64DecidableEquality: "machine" "decidable_equality_of_u64" Global;
-    MachineU64Addition: "machine" "addition_of_u64" Global;
-    MachineU64Subtraction: "machine" "subtraction_of_u64" Global;
-    MachineU64Multiplication: "machine" "multiplication_of_u64" Global;
-    MachineU64Division: "machine" "division_of_u64" Global;
-    MachineU64Remainder: "machine" "remainder_of_u64" Global;
-    MachineI8Order: "machine" "order_of_i8" Global;
-    MachineI8DecidableOrder: "machine" "decidable_order_of_i8" Global;
-    MachineI8DecidableEquality: "machine" "decidable_equality_of_i8" Global;
-    MachineI8Addition: "machine" "addition_of_i8" Global;
-    MachineI8Subtraction: "machine" "subtraction_of_i8" Global;
-    MachineI8Multiplication: "machine" "multiplication_of_i8" Global;
-    MachineI8Division: "machine" "division_of_i8" Global;
-    MachineI8Remainder: "machine" "remainder_of_i8" Global;
-    MachineI16Order: "machine" "order_of_i16" Global;
-    MachineI16DecidableOrder: "machine" "decidable_order_of_i16" Global;
-    MachineI16DecidableEquality: "machine" "decidable_equality_of_i16" Global;
-    MachineI16Addition: "machine" "addition_of_i16" Global;
-    MachineI16Subtraction: "machine" "subtraction_of_i16" Global;
-    MachineI16Multiplication: "machine" "multiplication_of_i16" Global;
-    MachineI16Division: "machine" "division_of_i16" Global;
-    MachineI16Remainder: "machine" "remainder_of_i16" Global;
-    MachineI32Order: "machine" "order_of_i32" Global;
-    MachineI32DecidableOrder: "machine" "decidable_order_of_i32" Global;
-    MachineI32DecidableEquality: "machine" "decidable_equality_of_i32" Global;
-    MachineI32Addition: "machine" "addition_of_i32" Global;
-    MachineI32Subtraction: "machine" "subtraction_of_i32" Global;
-    MachineI32Multiplication: "machine" "multiplication_of_i32" Global;
-    MachineI32Division: "machine" "division_of_i32" Global;
-    MachineI32Remainder: "machine" "remainder_of_i32" Global;
-    MachineI64Order: "machine" "order_of_i64" Global;
-    MachineI64DecidableOrder: "machine" "decidable_order_of_i64" Global;
-    MachineI64DecidableEquality: "machine" "decidable_equality_of_i64" Global;
-    MachineI64Addition: "machine" "addition_of_i64" Global;
-    MachineI64Subtraction: "machine" "subtraction_of_i64" Global;
-    MachineI64Multiplication: "machine" "multiplication_of_i64" Global;
-    MachineI64Division: "machine" "division_of_i64" Global;
-    MachineI64Remainder: "machine" "remainder_of_i64" Global;
-    FloatsF32Addition: "floats" "addition_of_f32" Global;
-    FloatsF32Subtraction: "floats" "subtraction_of_f32" Global;
-    FloatsF32Multiplication: "floats" "multiplication_of_f32" Global;
-    FloatsF32Division: "floats" "division_of_f32" Global;
-    FloatsF64Addition: "floats" "addition_of_f64" Global;
-    FloatsF64Subtraction: "floats" "subtraction_of_f64" Global;
-    FloatsF64Multiplication: "floats" "multiplication_of_f64" Global;
-    FloatsF64Division: "floats" "division_of_f64" Global;
+    ///
+    /// The instances the table gives at the integer types: each a function
+    /// of the sign and the width, so the table fills at open keys too
+    /// (`lang.md` 4.7).
+    MachineOrder: "machine" "order_of_machine_integer" Global;
+    MachineDecidableOrder: "machine" "decidable_order_of_machine_integer" Global;
+    MachineDecidableEquality: "machine" "decidable_equality_of_machine_integer" Global;
+    MachineAddition: "machine" "addition_of_machine_integer" Global;
+    MachineSubtraction: "machine" "subtraction_of_machine_integer" Global;
+    MachineMultiplication: "machine" "multiplication_of_machine_integer" Global;
+    MachineDivision: "machine" "division_of_machine_integer" Global;
+    MachineRemainder: "machine" "remainder_of_machine_integer" Global;
+    ///
+    /// The instances the table gives at the float types, each a function of
+    /// the precision.
+    FloatsAddition: "floats" "addition_of_float" Global;
+    FloatsSubtraction: "floats" "subtraction_of_float" Global;
+    FloatsMultiplication: "floats" "multiplication_of_float" Global;
+    FloatsDivision: "floats" "division_of_float" Global;
+    ///
+    /// The entries of `decide` at `Natural`, `Integer` and `Part`: ghost
+    /// functions by recursion, each of the binders `a` and `b` (`lang.md`
+    /// 2.12).
+    PreludeDecideNaturalLess: "prelude" "decide_natural_less" Global;
+    PreludeDecideNaturalLessOrEqual: "prelude" "decide_natural_less_or_equal" Global;
+    PreludeDecideIntegerLess: "prelude" "decide_integer_less" Global;
+    PreludeDecideIntegerLessOrEqual: "prelude" "decide_integer_less_or_equal" Global;
+    MemoryDecidePartEqual: "memory" "decide_part_equal" Global;
+    MemoryDecidePartLess: "memory" "decide_part_less" Global;
+    MemoryDecidePartLessOrEqual: "memory" "decide_part_less_or_equal" Global;
+    ///
+    /// The functions of the prelude that read an instance of their trait,
+    /// one for each operation. Where the table fills the instance, each is
+    /// the operation itself, and writing it so is LUS2046 (`lang.md` 2.12).
+    PreludeLess: "prelude" "Less" Global;
+    PreludeLessOrEqual: "prelude" "LessOrEqual" Global;
+    PreludeSum: "prelude" "sum" Global;
+    PreludeDifference: "prelude" "difference" Global;
+    PreludeProduct: "prelude" "product" Global;
+    PreludeQuotient: "prelude" "quotient" Global;
+    PreludeRemainderOf: "prelude" "remainder" Global;
+    PreludeMinimum: "prelude" "minimum" Global;
+    PreludeMaximum: "prelude" "maximum" Global;
+    ///
+    /// `natural_minimum` and `natural_maximum` of the prelude, which 3.1
+    /// reads the value of `machine_integer_minimum` and
+    /// `machine_integer_maximum` as at an unsigned type.
+    PreludeNaturalMinimum: "prelude" "natural_minimum" Global;
+    PreludeNaturalMaximum: "prelude" "natural_maximum" Global;
+    ///
+    /// `decided_is_double_negation` of the prelude: `P` from a decision of
+    /// `P` and a proof of `Not(Not(P))`. A hole of a proposition of the
+    /// table of `decide` with its double negation in scope is decided by
+    /// it (`lang.md` 2.12, 3.1).
+    PreludeDecidedIsDoubleNegation: "prelude" "decided_is_double_negation" Global;
 }
 
 impl Known {
