@@ -9,7 +9,6 @@
 // so the optimizer folds this whole program to one `puts`: the function is
 // read from the IR, not from this `main`.
 
-ord = std.ord;
 search = examples.binary_search;
 (Host, puts) = std.effects;
 
@@ -17,12 +16,11 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     // An array is a local with an address, and its whole access is in scope
     // from here (lang.md 2.10).
     numbers: Array(u64, 2) = [1, 2];
-    in_order: search.Sorted(ord.of_u64.less, [1, 2]) = .Step(_, .One);
+    in_order: search.Sorted(Less, [1, 2]) = .Step(_, .One);
     (found = place) = search.binary_search(
         values = numbers.pointer,
         count = 2,
         key = 2,
-        ord = ord.of_u64,
         sorted = in_order,
     );
     match place {

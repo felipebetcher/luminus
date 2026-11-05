@@ -36,7 +36,8 @@ is reached by a path, `std.array_list`.
 | `std/device.lus` | the registers of the hardware |
 | `std/effects.lus` | the host, and what opens from it |
 | `std/system.lus` | the operating system: errors, files, time, the environment and TCP sockets, over its C functions |
-| `std/ord.lus` | a total order, as a trait |
+| `std/orders.lus` | orders built from orders: reversed, by a key, of pairs, of lists, and the partial order of an order |
+| `std/decidable_orders.lus` | orders that run, built from orders that run, and the equality an order decides |
 | `std/stream.lus` | a stream of bytes, as a trait, over a file, a TCP socket or an array in memory, and a copy between any two |
 | `std/array_list.lus` | a growable array |
 | `std/chain.lus` | a linked stack of `u64` |

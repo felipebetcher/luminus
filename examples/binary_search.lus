@@ -8,9 +8,10 @@
 // the new state, so in shape it is the C file's bsearch_r, and it compiles to
 // the jump of the C file's bsearch.
 //
-// The search is generic: any T with an order, which it takes as a key, so it is
-// compiled once per order and its comparisons are direct calls (lang.md 4.7).
-// At u64 it is the same code as a search written for u64.
+// The search is generic: any T with an order that runs, a `DecidableOrder`,
+// which it takes as a key, so it is compiled once per order and its
+// comparison is a direct call (lang.md 4.7). At u64 the table gives the order,
+// and it is the same code as a search written for u64.
 //
 // As in the C file, the array is behind an address and its length is a number
 // beside it. The right to read it is a token, a part of the access to the
@@ -30,8 +31,6 @@
 // What it does not say: that .None means the key is absent. That needs the
 // array sorted, which the search asks for and does not use yet.
 
-ord = std.ord;
-Ord = std.ord.Ord;
 (Pointer, Access) = std.memory;
 (Host, puts, exit, Exited) = std.effects;
 
@@ -51,8 +50,8 @@ public Found = function (T: Type, items: List(T), key: T) -> Type {
 };
 
 // No item is below the one before it, by `less`. Equal items may follow each
-// other.
-public Sorted = ghost type (T: Type, less: function (a: T, b: T) -> ghost Type, items: List(T)) {
+// other. It is a claim: which steps prove it is no data.
+public Sorted = proposition type (T: Type, less: function (a: T, b: T) -> proposition Type, items: List(T)) {
     public Nil: Self(less, .Nil),
     public One(item: T): Self(less, .Prepend(item, .Nil)),
     public Step(
@@ -86,7 +85,8 @@ public Sorted = ghost type (T: Type, less: function (a: T, b: T) -> ghost Type, 
 //
 // The value read is the content of its cell, by conversion (lang.md 2.10): the
 // content at `mid` is the item of `items` at that index, so `probe` is that
-// item, and the proof that `equal` gives is the one `Holds` asks.
+// item, and the proof that the `.Equal` of `decide` gives is the one `Holds`
+// asks.
 //
 // The loop recurses on no parameter, so the checker finds the measure itself,
 // the width of the range, from the test that leaves (lang.md 2.14). Each
@@ -102,8 +102,8 @@ public binary_search = function (
     count: u64,
     count_ok: count == length(items),
     key: T,
-    ord: constant Ord(T),
-    sorted: Sorted(ord.less, items),
+    decidable_order: constant DecidableOrder(T),
+    sorted: Sorted(decidable_order.order.Less, items),
     solid: Solid(T),
 ) -> (found: Found(items, key), read) {
     place: Found(items, key) = loop (
@@ -116,16 +116,12 @@ public binary_search = function (
         };
         mid = lower + { upper - lower } / 2;
         probe = values[mid];
-        match ord.equal(a = probe, b = key) {
-            .Yes(proof = same) {
+        match decidable_order.decide(a = probe, b = key) {
+            .Equal(proof = same) {
                 .Some(value = (index = mid, holds = .Holds(_, same)))
             }
-            .No {
-                match ord.lt(a = key, b = probe) {
-                    .Yes { self(lower, upper = mid) }
-                    .No { self(lower = mid + 1, upper) }
-                }
-            }
+            .Greater { self(lower, upper = mid) }
+            .Less { self(lower = mid + 1, upper) }
         }
     };
     // `read` is in scope as it was taken, and the result finds it here.
@@ -153,14 +149,14 @@ main = function (host: Host(.Nil)) -> Exited {
     // where the cell ends.
     numbers: Array(u64, 9) = [0, 1, 2, 2, 4, 65, 83, 99, 782];
     // The numbers are in order: each step compares two literals, which the
-    // checker decides. `items` of the search is found from this type.
-    in_order: Sorted(ord.of_u64.less, [0, 1, 2, 2, 4, 65, 83, 99, 782]) =
+    // checker decides. `items` of the search is found from this type, and
+    // `Less` stands unapplied, the order of u64 from the table.
+    in_order: Sorted(Less, [0, 1, 2, 2, 4, 65, 83, 99, 782]) =
         .Step(_, .Step(_, .Step(_, .Step(_, .Step(_, .Step(_, .Step(_, .Step(_, .One))))))));
     (found = two) = binary_search(
         values = numbers.pointer,
         count = 9,
         key = 2,
-        ord = ord.of_u64,
         sorted = in_order,
     );
     status: u64 = match two {
@@ -177,7 +173,6 @@ main = function (host: Host(.Nil)) -> Exited {
         values = numbers.pointer,
         count = 9,
         key = 5,
-        ord = ord.of_u64,
         sorted = in_order,
     );
     match five {
@@ -193,8 +188,8 @@ main = function (host: Host(.Nil)) -> Exited {
 // check and no overflow check. The operators are instructions, not calls
 // (lang.md section 5), and so is the read: one load at the offset of `mid`
 // cells from `values`, which is one address that does not change and stays in
-// a register. The comparisons of the order are direct calls to the two
-// functions of the instance, one compare each at u64, and inlining them is the
-// optimizer's job, as it is for a small function in C. `read` is a token: it
+// a register. The comparison of the order is a direct call to `decide` of the
+// instance, two compares at u64, and inlining it is the optimizer's job, as it
+// is for a small function in C. `read` is a token: it
 // is in no register and no frame, and finding it is no instruction. Found is a
 // tag and an index. Holds, Sorted, the measure and every proof are gone.
