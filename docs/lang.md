@@ -6701,7 +6701,9 @@ and `PartLess(p, q)` one in `memory.lus`, and it is not unfolded: each is a goal
 form where its call stands. `NaturalLessOrEqual` computes by recursion on its
 numbers (section 1.3), to `Unit`, `Empty` or the order of the predecessors,
 and none of those says the order of other numbers, so its call is read.
-`NaturalLess(a, b)` unfolds to `NaturalLessOrEqual(.Successor(a), b)`, which is read. Only when the head as
+`NaturalLess(a, b)` is read at its call too, as `NaturalLessOrEqual(.Successor(a), b)`:
+at two closed numbers the step that unfolds it computes to `Unit` or `Empty`
+(section 2.11), which no rule reads. Only when the head as
 written is no goal form is the proposition computed, and the result read if
 its head is one. It is computed one call at a time, and read as soon as its
 head is a goal form: a call of a definition whose body is `PartLessOrEqual(p, q)`
