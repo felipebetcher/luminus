@@ -50,10 +50,8 @@ public Found = function (T: Type = _, items: List(T), key: T) -> Type {
 };
 
 // No item is below the one before it, by `less`. Equal items may follow each
-// other. It is a claim: which steps prove it is no data. Its steps hold items
-// of `T`, so `objective` says that an item holds no fact of a thread, which a
-// call leaves out and the checker decides at `T` (lang.md 1.3, rule 4).
-public Sorted = proposition type (T: Type = _, less: function (a: T, b: T) -> proposition Type, items: List(T), objective: Objective(T) = _) {
+// other. It is a claim: which steps prove it is no data.
+public Sorted = proposition type (T: Type = _, less: function (a: T, b: T) -> proposition Type, items: List(T)) {
     public Nil: Self(less, .Nil),
     public One(item: T): Self(less, .Prepend(item, .Nil)),
     public Step(
