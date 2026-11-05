@@ -5,7 +5,7 @@
 
 (Host, exit, Exited) = std.effects;
 
-Width = (size: u64, k: Nat, power: size == pow2(k), some: 0 < nat(size));
+Width = (size: u64, k: Nat, power: size == power_of_two(k), some: 0 < nat(size));
 
 low = function (x: u64, width: Width) -> u64 {
     (size, some = some) = width;
@@ -16,7 +16,7 @@ low_of = function (
     x: u64,
     size: u64,
     k: Nat,
-    power: size == pow2(k),
+    power: size == power_of_two(k),
     some: 0 < nat(size),
 ) -> u64 {
     x % size
@@ -27,5 +27,5 @@ main = function (host: Host(.Nil)) -> Exited {
     x = inputs[0];
     a = low(x, width = (size = 256, k = 8));
     b = low_of(x, size = 32, k = 5);
-    exit(status = add_wrap(a, b).sum)
+    exit(status = wrapping_sum(a, b).sum)
 };

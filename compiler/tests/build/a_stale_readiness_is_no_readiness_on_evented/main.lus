@@ -212,7 +212,7 @@ both = async function () -> u64 {
     (got = served) = memory.move_out(at = cell.result.ref);
     memory.deallocate(at = cell, state = after_alloc);
     close_heap();
-    (sum = did) = add_wrap(a = served, b = timed_out);
+    (sum = did) = wrapping_sum(a = served, b = timed_out);
     did
 };
 

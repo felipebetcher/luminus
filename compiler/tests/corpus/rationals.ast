@@ -21,7 +21,7 @@
   (path
     (name std)
     memory))
-(def (pub) Rat
+(def (pub) Rational
   (mark ghost
     (type_def
       (ctor_decl (pub) Zero)
@@ -30,7 +30,7 @@
           (binder part
             (type
               (name Part)))))
-      (ctor_decl (pub) Neg
+      (ctor_decl (pub) Negative
         (fields
           (binder part
             (type
@@ -39,7 +39,7 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (name Int))
     (body
@@ -60,21 +60,21 @@
               (block
                 (tail
                   (call
-                    (ctor NonNeg)
+                    (ctor NonNegative)
                     (arg
                       (call
                         (name part_top)
                         (arg
                           (name p))))))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name p))))
               (block
                 (tail
                   (call
-                    (name int_diff)
+                    (name int_difference)
                     (arg
                       (number 0))
                     (arg
@@ -86,7 +86,7 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (name Nat))
     (body
@@ -111,7 +111,7 @@
                     (arg
                       (name p))))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name p))))
@@ -130,14 +130,14 @@
       (type
         (name Nat)))
     (result
-      (name Rat))
+      (name Rational))
     (body
       (block
         (tail
           (match
             (name top)
             (branch
-              (ctor NonNeg
+              (ctor NonNegative
                 (fields
                   (field_pat
                     (name n))))
@@ -167,14 +167,14 @@
                                 (arg
                                   (name bottom))))))))))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name p))))
               (block
                 (tail
                   (call
-                    (ctor Neg)
+                    (ctor Negative)
                     (arg
                       (call
                         (name part_fraction)
@@ -191,7 +191,7 @@
       (type
         (name Int)))
     (result
-      (name Rat))
+      (name Rational))
     (body
       (block
         (tail
@@ -205,9 +205,9 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (result
-      (name Rat))
+      (name Rational))
     (body
       (block
         (tail
@@ -226,11 +226,11 @@
               (block
                 (tail
                   (call
-                    (ctor Neg)
+                    (ctor Negative)
                     (arg
                       (name p))))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name p))))
@@ -244,9 +244,9 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (result
-      (name Rat))
+      (name Rational))
     (body
       (block
         (tail
@@ -269,7 +269,7 @@
                     (arg
                       (name p))))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name p))))
@@ -283,12 +283,12 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (result
-      (name Rat))
+      (name Rational))
     (body
       (block
         (tail
@@ -307,7 +307,7 @@
                           (name x))))
                     (arg
                       (call
-                        (ctor NonNeg)
+                        (ctor NonNegative)
                         (arg
                           (call
                             (name rat_bottom)
@@ -323,7 +323,7 @@
                           (name y))))
                     (arg
                       (call
-                        (ctor NonNeg)
+                        (ctor NonNegative)
                         (arg
                           (call
                             (name rat_bottom)
@@ -346,12 +346,12 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (result
-      (name Rat))
+      (name Rational))
     (body
       (block
         (tail
@@ -368,12 +368,12 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (result
-      (name Rat))
+      (name Rational))
     (body
       (block
         (tail
@@ -409,9 +409,9 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (result
-      (name Rat))
+      (name Rational))
     (body
       (block
         (tail
@@ -445,14 +445,14 @@
                             (arg
                               (name p))))))))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name p))))
               (block
                 (tail
                   (call
-                    (ctor Neg)
+                    (ctor Negative)
                     (arg
                       (call
                         (name part_fraction)
@@ -470,12 +470,12 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (result
-      (name Rat))
+      (name Rational))
     (body
       (block
         (tail
@@ -488,14 +488,14 @@
                 (name rat_inverse)
                 (arg
                   (name y))))))))))
-(def (pub) RatLe
+(def (pub) RationalLessOrEqual
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (mark ghost
         (type)))
@@ -514,7 +514,7 @@
                       (name x))))
                 (arg
                   (call
-                    (ctor NonNeg)
+                    (ctor NonNegative)
                     (arg
                       (call
                         (name rat_bottom)
@@ -530,7 +530,7 @@
                       (name y))))
                 (arg
                   (call
-                    (ctor NonNeg)
+                    (ctor NonNegative)
                     (arg
                       (call
                         (name rat_bottom)
@@ -540,10 +540,10 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (mark ghost
         (type)))
@@ -562,7 +562,7 @@
                       (name x))))
                 (arg
                   (call
-                    (ctor NonNeg)
+                    (ctor NonNegative)
                     (arg
                       (call
                         (name rat_bottom)
@@ -578,7 +578,7 @@
                       (name y))))
                 (arg
                   (call
-                    (ctor NonNeg)
+                    (ctor NonNegative)
                     (arg
                       (call
                         (name rat_bottom)
@@ -588,7 +588,7 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (call
         (name Lt)
@@ -621,7 +621,7 @@
                     (arg
                       (name p))))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name p))))
@@ -655,7 +655,7 @@
             (name rat_fraction)
             (arg
               (call
-                (ctor NonNeg)
+                (ctor NonNegative)
                 (arg
                   (name n))))
             (arg
@@ -663,7 +663,7 @@
         (arg
           (call
             (path
-              (name Rat)
+              (name Rational)
               Pos)
             (arg
               (call
@@ -715,7 +715,7 @@
             (name rat_fraction)
             (arg
               (call
-                (name int_diff)
+                (name int_difference)
                 (arg
                   (number 0))
                 (arg
@@ -725,8 +725,8 @@
         (arg
           (call
             (path
-              (name Rat)
-              Neg)
+              (name Rational)
+              Negative)
             (arg
               (call
                 (name part_fraction)
@@ -757,7 +757,7 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (call
         (name Equal)
@@ -794,7 +794,7 @@
               (block
                 (tail
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
                         (name fraction_pos)
@@ -815,7 +815,7 @@
                               (name p))))))
                     (arg
                       (call
-                        (name cong)
+                        (name congruence)
                         (arg
                           (lambda
                             (field_pat
@@ -825,7 +825,7 @@
                                 (tail
                                   (call
                                     (path
-                                      (name Rat)
+                                      (name Rational)
                                       Pos)
                                     (arg
                                       (name q))))))))
@@ -835,14 +835,14 @@
                             (arg p
                               (name p))))))))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name p))))
               (block
                 (tail
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
                         (name fraction_neg)
@@ -863,7 +863,7 @@
                               (name p))))))
                     (arg
                       (call
-                        (name cong)
+                        (name congruence)
                         (arg
                           (lambda
                             (field_pat
@@ -873,8 +873,8 @@
                                 (tail
                                   (call
                                     (path
-                                      (name Rat)
-                                      Neg)
+                                      (name Rational)
+                                      Negative)
                                     (arg
                                       (name q))))))))
                         (arg
@@ -916,7 +916,7 @@
                       (name d))))))
             (arg
               (call
-                (ctor NonNeg)
+                (ctor NonNegative)
                 (arg
                   (name d))))))
         (arg
@@ -926,7 +926,7 @@
               (name n))
             (arg
               (call
-                (ctor NonNeg)
+                (ctor NonNegative)
                 (arg
                   (call
                     (name rat_bottom)
@@ -943,7 +943,7 @@
           (match
             (name n)
             (branch
-              (ctor NonNeg
+              (ctor NonNegative
                 (fields
                   (field_pat
                     (name a))))
@@ -976,7 +976,7 @@
                               (name pos))))
                         (tail
                           (call
-                            (name cong)
+                            (name congruence)
                             (arg
                               (lambda
                                 (field_pat
@@ -987,13 +987,13 @@
                                       (call
                                         (path
                                           (name Int)
-                                          NonNeg)
+                                          NonNegative)
                                         (arg
                                           (name k))))))))
                             (arg
                               (name known))))))))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name p))))
@@ -1082,7 +1082,7 @@
                 (name n1))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name d2))))))
           (arg
@@ -1092,7 +1092,7 @@
                 (name n2))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name d1)))))))))
     (result
@@ -1118,7 +1118,7 @@
           (match
             (name n1)
             (branch
-              (ctor NonNeg
+              (ctor NonNegative
                 (fields
                   (field_pat
                     (name a1))))
@@ -1127,7 +1127,7 @@
                   (match
                     (name n2)
                     (branch
-                      (ctor NonNeg
+                      (ctor NonNegative
                         (fields
                           (field_pat
                             (name a2))))
@@ -1198,7 +1198,7 @@
                                           (hole))
                                         (tail
                                           (call
-                                            (name cong)
+                                            (name congruence)
                                             (arg
                                               (lambda
                                                 (field_pat
@@ -1208,7 +1208,7 @@
                                                     (tail
                                                       (call
                                                         (path
-                                                          (name Rat)
+                                                          (name Rational)
                                                           Pos)
                                                         (arg
                                                           (name q))))))))
@@ -1230,7 +1230,7 @@
                                                 (arg
                                                   (name same))))))))))))))))
                     (branch
-                      (ctor Neg
+                      (ctor Negative
                         (fields
                           (field_pat
                             (name p2))))
@@ -1239,7 +1239,7 @@
                           (call
                             (name absurd)))))))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name p1))))
@@ -1248,7 +1248,7 @@
                   (match
                     (name n2)
                     (branch
-                      (ctor NonNeg
+                      (ctor NonNegative
                         (fields
                           (field_pat
                             (name a2))))
@@ -1257,7 +1257,7 @@
                           (call
                             (name absurd)))))
                     (branch
-                      (ctor Neg
+                      (ctor Negative
                         (fields
                           (field_pat
                             (name p2))))
@@ -1290,7 +1290,7 @@
                           (hole))
                         (tail
                           (call
-                            (name cong)
+                            (name congruence)
                             (arg
                               (lambda
                                 (field_pat
@@ -1300,8 +1300,8 @@
                                     (tail
                                       (call
                                         (path
-                                          (name Rat)
-                                          Neg)
+                                          (name Rational)
+                                          Negative)
                                         (arg
                                           (name q))))))))
                             (arg
@@ -1364,7 +1364,7 @@
                 (name n1))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name e1))))))
           (arg
@@ -1374,7 +1374,7 @@
                 (name m1))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name d1)))))))))
     (binder second
@@ -1388,7 +1388,7 @@
                 (name n2))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name e2))))))
           (arg
@@ -1398,7 +1398,7 @@
                 (name m2))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name d2)))))))))
     (result
@@ -1417,7 +1417,7 @@
                       (name n1))
                     (arg
                       (call
-                        (ctor NonNeg)
+                        (ctor NonNegative)
                         (arg
                           (name d2))))))
                 (arg
@@ -1427,12 +1427,12 @@
                       (name n2))
                     (arg
                       (call
-                        (ctor NonNeg)
+                        (ctor NonNegative)
                         (arg
                           (name d1))))))))
             (arg
               (call
-                (ctor NonNeg)
+                (ctor NonNegative)
                 (arg
                   (call
                     (name mul)
@@ -1453,7 +1453,7 @@
                       (name m1))
                     (arg
                       (call
-                        (ctor NonNeg)
+                        (ctor NonNegative)
                         (arg
                           (name e2))))))
                 (arg
@@ -1463,12 +1463,12 @@
                       (name m2))
                     (arg
                       (call
-                        (ctor NonNeg)
+                        (ctor NonNegative)
                         (arg
                           (name e1))))))))
             (arg
               (call
-                (ctor NonNeg)
+                (ctor NonNegative)
                 (arg
                   (call
                     (name mul)
@@ -1483,7 +1483,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name d1))))
         (let
@@ -1491,7 +1491,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name d2))))
         (let
@@ -1499,7 +1499,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name e1))))
         (let
@@ -1507,7 +1507,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name e2))))
         (let
@@ -1550,7 +1550,7 @@
         (let
           (name l2)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -1574,7 +1574,7 @@
         (let
           (name l3)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -1615,7 +1615,7 @@
         (let
           (name l5)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -1676,7 +1676,7 @@
         (let
           (name r2)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -1705,7 +1705,7 @@
         (let
           (name r3)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -1746,7 +1746,7 @@
         (let
           (name r5)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -1811,7 +1811,7 @@
                 (name n1))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name e1))))))
           (arg
@@ -1821,7 +1821,7 @@
                 (name m1))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name d1)))))))))
     (binder second
@@ -1835,7 +1835,7 @@
                 (name n2))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name e2))))))
           (arg
@@ -1845,7 +1845,7 @@
                 (name m2))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name d2)))))))))
     (result
@@ -1863,7 +1863,7 @@
                   (name n2))))
             (arg
               (call
-                (ctor NonNeg)
+                (ctor NonNegative)
                 (arg
                   (call
                     (name mul)
@@ -1883,7 +1883,7 @@
                   (name m2))))
             (arg
               (call
-                (ctor NonNeg)
+                (ctor NonNegative)
                 (arg
                   (call
                     (name mul)
@@ -1898,7 +1898,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name d1))))
         (let
@@ -1906,7 +1906,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name d2))))
         (let
@@ -1914,7 +1914,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name e1))))
         (let
@@ -1922,7 +1922,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name e2))))
         (let
@@ -1940,7 +1940,7 @@
         (let
           (name two)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -1964,7 +1964,7 @@
         (let
           (name three)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -2068,7 +2068,7 @@
                 (name n1))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name e1))))))
           (arg
@@ -2078,7 +2078,7 @@
                 (name m1))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name d1)))))))))
     (binder second
@@ -2092,7 +2092,7 @@
                 (name n2))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name e2))))))
           (arg
@@ -2102,7 +2102,7 @@
                 (name m2))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name d2)))))))))
     (binder le
@@ -2116,7 +2116,7 @@
                 (name n1))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name d2))))))
           (arg
@@ -2126,7 +2126,7 @@
                 (name n2))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name d1)))))))))
     (result
@@ -2139,7 +2139,7 @@
               (name m1))
             (arg
               (call
-                (ctor NonNeg)
+                (ctor NonNegative)
                 (arg
                   (name e2))))))
         (arg
@@ -2149,7 +2149,7 @@
               (name m2))
             (arg
               (call
-                (ctor NonNeg)
+                (ctor NonNegative)
                 (arg
                   (name e1))))))))
     (body
@@ -2159,7 +2159,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name d1))))
         (let
@@ -2167,7 +2167,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name d2))))
         (let
@@ -2175,7 +2175,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name e1))))
         (let
@@ -2183,7 +2183,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name e2))))
         (let
@@ -2228,7 +2228,7 @@
         (let
           (name l2)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -2252,7 +2252,7 @@
         (let
           (name l3)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -2293,7 +2293,7 @@
         (let
           (name l5)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -2329,7 +2329,7 @@
         (let
           (name r2)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -2358,7 +2358,7 @@
         (let
           (name r3)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -2399,7 +2399,7 @@
         (let
           (name r5)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -2454,7 +2454,7 @@
                         (name E2))))
                   (arg
                     (call
-                      (ctor NonNeg)
+                      (ctor NonNegative)
                       (arg
                         (call
                           (name mul)
@@ -2474,7 +2474,7 @@
                         (name E1))))
                   (arg
                     (call
-                      (ctor NonNeg)
+                      (ctor NonNegative)
                       (arg
                         (call
                           (name mul)
@@ -2580,7 +2580,7 @@
                 (name n1))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name e1))))))
           (arg
@@ -2590,7 +2590,7 @@
                 (name m1))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name d1)))))))))
     (binder second
@@ -2604,7 +2604,7 @@
                 (name n2))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name e2))))))
           (arg
@@ -2614,7 +2614,7 @@
                 (name m2))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name d2)))))))))
     (binder lt
@@ -2628,7 +2628,7 @@
                 (name n1))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name d2))))))
           (arg
@@ -2638,7 +2638,7 @@
                 (name n2))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name d1)))))))))
     (result
@@ -2651,7 +2651,7 @@
               (name m1))
             (arg
               (call
-                (ctor NonNeg)
+                (ctor NonNegative)
                 (arg
                   (name e2))))))
         (arg
@@ -2661,7 +2661,7 @@
               (name m2))
             (arg
               (call
-                (ctor NonNeg)
+                (ctor NonNegative)
                 (arg
                   (name e1))))))))
     (body
@@ -2671,7 +2671,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name d1))))
         (let
@@ -2679,7 +2679,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name d2))))
         (let
@@ -2687,7 +2687,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name e1))))
         (let
@@ -2695,7 +2695,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name e2))))
         (let
@@ -2754,7 +2754,7 @@
         (let
           (name l2)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -2778,7 +2778,7 @@
         (let
           (name l3)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -2819,7 +2819,7 @@
         (let
           (name l5)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -2855,7 +2855,7 @@
         (let
           (name r2)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -2884,7 +2884,7 @@
         (let
           (name r3)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -2925,7 +2925,7 @@
         (let
           (name r5)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -2980,7 +2980,7 @@
                         (name E2))))
                   (arg
                     (call
-                      (ctor NonNeg)
+                      (ctor NonNegative)
                       (arg
                         (call
                           (name mul)
@@ -3000,7 +3000,7 @@
                         (name E1))))
                   (arg
                     (call
-                      (ctor NonNeg)
+                      (ctor NonNegative)
                       (arg
                         (call
                           (name mul)
@@ -3100,7 +3100,7 @@
                       (name n1))
                     (arg
                       (call
-                        (ctor NonNeg)
+                        (ctor NonNegative)
                         (arg
                           (name d2))))))
                 (arg
@@ -3110,7 +3110,7 @@
                       (name n2))
                     (arg
                       (call
-                        (ctor NonNeg)
+                        (ctor NonNegative)
                         (arg
                           (name d1))))))))
             (arg
@@ -3204,7 +3204,7 @@
                           (name a))))
                     (arg
                       (call
-                        (ctor NonNeg)
+                        (ctor NonNegative)
                         (arg
                           (call
                             (name rat_bottom)
@@ -3220,7 +3220,7 @@
                           (name b))))
                     (arg
                       (call
-                        (ctor NonNeg)
+                        (ctor NonNegative)
                         (arg
                           (call
                             (name rat_bottom)
@@ -3249,7 +3249,7 @@
                       (name n1))
                     (arg
                       (call
-                        (ctor NonNeg)
+                        (ctor NonNegative)
                         (arg
                           (name d2))))))
                 (arg
@@ -3259,7 +3259,7 @@
                       (name n2))
                     (arg
                       (call
-                        (ctor NonNeg)
+                        (ctor NonNegative)
                         (arg
                           (name d1))))))))
             (arg
@@ -3560,7 +3560,7 @@
                 (name n1))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name d2))))))
           (arg
@@ -3570,12 +3570,12 @@
                 (name n2))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name d1)))))))))
     (result
       (call
-        (name RatLe)
+        (name RationalLessOrEqual)
         (arg
           (call
             (name rat_fraction)
@@ -3655,7 +3655,7 @@
                   (name b))))
             (arg
               (call
-                (name sym)
+                (name symmetry)
                 (arg
                   (call
                     (name rat_fraction_cross)
@@ -3667,7 +3667,7 @@
                       (name pos1))))))
             (arg
               (call
-                (name sym)
+                (name symmetry)
                 (arg
                   (call
                     (name rat_fraction_cross)
@@ -3712,7 +3712,7 @@
     (binder le
       (type
         (call
-          (name RatLe)
+          (name RationalLessOrEqual)
           (arg
             (call
               (name rat_fraction)
@@ -3737,7 +3737,7 @@
               (name n1))
             (arg
               (call
-                (ctor NonNeg)
+                (ctor NonNegative)
                 (arg
                   (name d2))))))
         (arg
@@ -3747,7 +3747,7 @@
               (name n2))
             (arg
               (call
-                (ctor NonNeg)
+                (ctor NonNegative)
                 (arg
                   (name d1))))))))
     (body
@@ -3874,7 +3874,7 @@
                 (name n1))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name d2))))))
           (arg
@@ -3884,7 +3884,7 @@
                 (name n2))
               (arg
                 (call
-                  (ctor NonNeg)
+                  (ctor NonNegative)
                   (arg
                     (name d1)))))))))
     (result
@@ -3969,7 +3969,7 @@
                   (name b))))
             (arg
               (call
-                (name sym)
+                (name symmetry)
                 (arg
                   (call
                     (name rat_fraction_cross)
@@ -3981,7 +3981,7 @@
                       (name pos1))))))
             (arg
               (call
-                (name sym)
+                (name symmetry)
                 (arg
                   (call
                     (name rat_fraction_cross)
@@ -4051,7 +4051,7 @@
               (name n1))
             (arg
               (call
-                (ctor NonNeg)
+                (ctor NonNegative)
                 (arg
                   (name d2))))))
         (arg
@@ -4061,7 +4061,7 @@
               (name n2))
             (arg
               (call
-                (ctor NonNeg)
+                (ctor NonNegative)
                 (arg
                   (name d1))))))))
     (body
@@ -4187,7 +4187,7 @@
                   (name n))
                 (arg
                   (call
-                    (ctor NonNeg)
+                    (ctor NonNegative)
                     (arg
                       (name k))))))
             (arg
@@ -4214,18 +4214,18 @@
               (name n))
             (arg
               (call
-                (ctor NonNeg)
+                (ctor NonNegative)
                 (arg
                   (name k))))
             (arg
               (call
-                (ctor NonNeg)
+                (ctor NonNegative)
                 (arg
                   (name d))))))
         (let
           (name two)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -4241,7 +4241,7 @@
                           (call
                             (path
                               (name Int)
-                              NonNeg)
+                              NonNegative)
                             (arg
                               (name v))))))))))
             (arg
@@ -4266,12 +4266,12 @@
                         (name n))
                       (arg
                         (call
-                          (ctor NonNeg)
+                          (ctor NonNegative)
                           (arg
                             (name k))))))
                   (arg
                     (call
-                      (ctor NonNeg)
+                      (ctor NonNegative)
                       (arg
                         (name d))))))
               (arg
@@ -4281,7 +4281,7 @@
                     (name n))
                   (arg
                     (call
-                      (ctor NonNeg)
+                      (ctor NonNegative)
                       (arg
                         (call
                           (name mul)
@@ -4300,7 +4300,7 @@
                   (name n))
                 (arg
                   (call
-                    (ctor NonNeg)
+                    (ctor NonNegative)
                     (arg
                       (name k))))))
             (arg
@@ -4333,10 +4333,10 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (call
         (name Equal)
@@ -4367,7 +4367,7 @@
                   (name x))))
             (arg
               (call
-                (ctor NonNeg)
+                (ctor NonNegative)
                 (arg
                   (call
                     (name rat_bottom)
@@ -4384,7 +4384,7 @@
                   (name y))))
             (arg
               (call
-                (ctor NonNeg)
+                (ctor NonNegative)
                 (arg
                   (call
                     (name rat_bottom)
@@ -4412,10 +4412,10 @@
           (hole))
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
-                (name cong)
+                (name congruence)
                 (arg
                   (lambda
                     (field_pat
@@ -4444,7 +4444,7 @@
                   (name tops))))
             (arg
               (call
-                (name cong)
+                (name congruence)
                 (arg
                   (lambda
                     (field_pat
@@ -4480,7 +4480,7 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (call
         (name Equal)
@@ -4513,7 +4513,7 @@
                             (name x))))
                       (arg
                         (call
-                          (ctor NonNeg)
+                          (ctor NonNegative)
                           (arg
                             (number 1))))))
                   (arg
@@ -4523,7 +4523,7 @@
                         (number 0))
                       (arg
                         (call
-                          (ctor NonNeg)
+                          (ctor NonNegative)
                           (arg
                             (call
                               (name rat_bottom)
@@ -4558,10 +4558,10 @@
           (hole))
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
-                (name cong)
+                (name congruence)
                 (arg
                   (lambda
                     (field_pat
@@ -4587,10 +4587,10 @@
                   (name tops))))
             (arg
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -4618,7 +4618,7 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (call
         (name Equal)
@@ -4687,12 +4687,12 @@
                               (name int_mul)
                               (arg
                                 (call
-                                  (ctor NonNeg)
+                                  (ctor NonNegative)
                                   (arg
                                     (name T))))
                               (arg
                                 (call
-                                  (ctor NonNeg)
+                                  (ctor NonNegative)
                                   (arg
                                     (name B))))))
                           (arg
@@ -4700,14 +4700,14 @@
                               (name int_mul)
                               (arg
                                 (call
-                                  (name int_diff)
+                                  (name int_difference)
                                   (arg
                                     (number 0))
                                   (arg
                                     (name T))))
                               (arg
                                 (call
-                                  (ctor NonNeg)
+                                  (ctor NonNegative)
                                   (arg
                                     (name B))))))))
                       (arg
@@ -4715,7 +4715,7 @@
                   (hole))
                 (tail
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -4737,7 +4737,7 @@
                     (arg
                       (name zero))))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name p))))
@@ -4779,14 +4779,14 @@
                               (name int_mul)
                               (arg
                                 (call
-                                  (name int_diff)
+                                  (name int_difference)
                                   (arg
                                     (number 0))
                                   (arg
                                     (name T))))
                               (arg
                                 (call
-                                  (ctor NonNeg)
+                                  (ctor NonNegative)
                                   (arg
                                     (name B))))))
                           (arg
@@ -4794,12 +4794,12 @@
                               (name int_mul)
                               (arg
                                 (call
-                                  (ctor NonNeg)
+                                  (ctor NonNegative)
                                   (arg
                                     (name T))))
                               (arg
                                 (call
-                                  (ctor NonNeg)
+                                  (ctor NonNegative)
                                   (arg
                                     (name B))))))))
                       (arg
@@ -4807,7 +4807,7 @@
                   (hole))
                 (tail
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -4832,13 +4832,13 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (binder z
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (call
         (name Equal)
@@ -4909,7 +4909,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name bx))))
         (let
@@ -4917,7 +4917,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name by))))
         (let
@@ -4925,7 +4925,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name bz))))
         (let
@@ -4967,10 +4967,10 @@
         (let
           (name left)
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
-                (name cong)
+                (name congruence)
                 (arg
                   (lambda
                     (field_pat
@@ -4991,7 +4991,7 @@
                               (name w))))))))
                 (arg
                   (call
-                    (name sym)
+                    (name symmetry)
                     (arg
                       (call
                         (name rat_fraction_top_bottom)
@@ -5038,10 +5038,10 @@
         (let
           (name right)
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
-                (name cong)
+                (name congruence)
                 (arg
                   (lambda
                     (field_pat
@@ -5062,7 +5062,7 @@
                                   (name z))))))))))
                 (arg
                   (call
-                    (name sym)
+                    (name symmetry)
                     (arg
                       (call
                         (name rat_fraction_top_bottom)
@@ -5179,7 +5179,7 @@
         (let
           (name a4)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -5218,7 +5218,7 @@
                   (name tz))
                 (arg
                   (call
-                    (ctor NonNeg)
+                    (ctor NonNegative)
                     (arg
                       (call
                         (name mul)
@@ -5237,7 +5237,7 @@
                   (name tx))
                 (arg
                   (call
-                    (ctor NonNeg)
+                    (ctor NonNegative)
                     (arg
                       (call
                         (name mul)
@@ -5274,15 +5274,15 @@
               (name bz))))
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (name left))
             (arg
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -5310,10 +5310,10 @@
                       (name tops))))
                 (arg
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
-                        (name cong)
+                        (name congruence)
                         (arg
                           (lambda
                             (field_pat
@@ -5331,17 +5331,17 @@
                           (name bottoms))))
                     (arg
                       (call
-                        (name sym)
+                        (name symmetry)
                         (arg
                           (name right))))))))))))))
 (def (pub) rat_mul_comm
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (call
         (name Equal)
@@ -5363,10 +5363,10 @@
       (block
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
-                (name cong)
+                (name congruence)
                 (arg
                   (lambda
                     (field_pat
@@ -5406,7 +5406,7 @@
                           (name y))))))))
             (arg
               (call
-                (name cong)
+                (name congruence)
                 (arg
                   (lambda
                     (field_pat
@@ -5448,7 +5448,7 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (call
         (name Equal)
@@ -5481,7 +5481,7 @@
                         (name x))))
                   (arg
                     (call
-                      (ctor NonNeg)
+                      (ctor NonNegative)
                       (arg
                         (number 1))))))
               (arg
@@ -5513,10 +5513,10 @@
           (hole))
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
-                (name cong)
+                (name congruence)
                 (arg
                   (lambda
                     (field_pat
@@ -5542,10 +5542,10 @@
                   (name tops))))
             (arg
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -5573,7 +5573,7 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (call
         (name Equal)
@@ -5608,7 +5608,7 @@
           (hole))
         (tail
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -5636,13 +5636,13 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (binder z
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (call
         (name Equal)
@@ -5711,10 +5711,10 @@
         (let
           (name left)
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
-                (name cong)
+                (name congruence)
                 (arg
                   (lambda
                     (field_pat
@@ -5735,7 +5735,7 @@
                               (name w))))))))
                 (arg
                   (call
-                    (name sym)
+                    (name symmetry)
                     (arg
                       (call
                         (name rat_fraction_top_bottom)
@@ -5787,10 +5787,10 @@
         (let
           (name right)
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
-                (name cong)
+                (name congruence)
                 (arg
                   (lambda
                     (field_pat
@@ -5811,7 +5811,7 @@
                                   (name z))))))))))
                 (arg
                   (call
-                    (name sym)
+                    (name symmetry)
                     (arg
                       (call
                         (name rat_fraction_top_bottom)
@@ -5862,15 +5862,15 @@
                           (name z))))))))))
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (name left))
             (arg
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -5905,10 +5905,10 @@
                           (name tz))))))
                 (arg
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
-                        (name cong)
+                        (name congruence)
                         (arg
                           (lambda
                             (field_pat
@@ -5943,20 +5943,20 @@
                               (name bz))))))
                     (arg
                       (call
-                        (name sym)
+                        (name symmetry)
                         (arg
                           (name right))))))))))))))
 (def (pub) rat_mul_add
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (binder z
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (call
         (name Equal)
@@ -6032,7 +6032,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name bx))))
         (let
@@ -6040,7 +6040,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name by))))
         (let
@@ -6048,7 +6048,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name bz))))
         (let
@@ -6090,10 +6090,10 @@
         (let
           (name left)
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
-                (name cong)
+                (name congruence)
                 (arg
                   (lambda
                     (field_pat
@@ -6114,7 +6114,7 @@
                                   (name z))))))))))
                 (arg
                   (call
-                    (name sym)
+                    (name symmetry)
                     (arg
                       (call
                         (name rat_fraction_top_bottom)
@@ -6266,7 +6266,7 @@
         (let
           (name e2)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -6300,7 +6300,7 @@
         (let
           (name e4)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -6339,7 +6339,7 @@
         (let
           (name f2)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -6373,7 +6373,7 @@
         (let
           (name f4)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -6415,7 +6415,7 @@
                       (name ty))))
                 (arg
                   (call
-                    (ctor NonNeg)
+                    (ctor NonNegative)
                     (arg
                       (call
                         (name mul)
@@ -6435,7 +6435,7 @@
                       (name tz))))
                 (arg
                   (call
-                    (ctor NonNeg)
+                    (ctor NonNegative)
                     (arg
                       (call
                         (name mul)
@@ -6446,7 +6446,7 @@
         (let
           (name d3)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -6518,7 +6518,7 @@
         (let
           (name g4)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -6565,7 +6565,7 @@
         (let
           (name g7)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -6581,15 +6581,15 @@
                           (name v))))))))
             (arg
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (call
-                    (name sym)
+                    (name symmetry)
                     (arg
                       (name g2))))
                 (arg
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (name g4))
                     (arg
@@ -6688,23 +6688,23 @@
               (name px))))
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (name left))
             (arg
               (call
-                (name sym)
+                (name symmetry)
                 (arg
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (name right))
                     (arg
                       (call
-                        (name trans)
+                        (name transitivity)
                         (arg
                           (call
-                            (name cong)
+                            (name congruence)
                             (arg
                               (lambda
                                 (field_pat
@@ -6737,10 +6737,10 @@
                               (name tops))))
                         (arg
                           (call
-                            (name trans)
+                            (name transitivity)
                             (arg
                               (call
-                                (name cong)
+                                (name congruence)
                                 (arg
                                   (lambda
                                     (field_pat
@@ -6772,7 +6772,7 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder some
       (type
         (call
@@ -6883,7 +6883,7 @@
                           (name int_mul)
                           (arg
                             (call
-                              (ctor NonNeg)
+                              (ctor NonNegative)
                               (arg
                                 (call
                                   (name mul)
@@ -6896,7 +6896,7 @@
                                         (name q))))))))
                           (arg
                             (call
-                              (ctor NonNeg)
+                              (ctor NonNegative)
                               (arg
                                 (number 1))))))
                       (arg
@@ -6904,12 +6904,12 @@
                           (name int_mul)
                           (arg
                             (call
-                              (ctor NonNeg)
+                              (ctor NonNegative)
                               (arg
                                 (number 1))))
                           (arg
                             (call
-                              (ctor NonNeg)
+                              (ctor NonNegative)
                               (arg
                                 (call
                                   (name mul)
@@ -6926,7 +6926,7 @@
                     (name rat_fraction_eq)
                     (arg
                       (call
-                        (ctor NonNeg)
+                        (ctor NonNegative)
                         (arg
                           (call
                             (name mul)
@@ -6949,7 +6949,7 @@
                               (name q))))))
                     (arg
                       (call
-                        (ctor NonNeg)
+                        (ctor NonNegative)
                         (arg
                           (number 1))))
                     (arg
@@ -6979,7 +6979,7 @@
                     (arg
                       (name cross))))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name p))))
@@ -7058,14 +7058,14 @@
                           (name int_mul)
                           (arg
                             (call
-                              (name int_diff)
+                              (name int_difference)
                               (arg
                                 (number 0))
                               (arg
                                 (name T))))
                           (arg
                             (call
-                              (name int_diff)
+                              (name int_difference)
                               (arg
                                 (number 0))
                               (arg
@@ -7075,7 +7075,7 @@
                                     (name q))))))))
                       (arg
                         (call
-                          (ctor NonNeg)
+                          (ctor NonNegative)
                           (arg
                             (call
                               (name mul)
@@ -7097,7 +7097,7 @@
                           (name int_mul)
                           (arg
                             (call
-                              (ctor NonNeg)
+                              (ctor NonNegative)
                               (arg
                                 (call
                                   (name mul)
@@ -7110,7 +7110,7 @@
                                         (name q))))))))
                           (arg
                             (call
-                              (ctor NonNeg)
+                              (ctor NonNegative)
                               (arg
                                 (number 1))))))
                       (arg
@@ -7118,12 +7118,12 @@
                           (name int_mul)
                           (arg
                             (call
-                              (ctor NonNeg)
+                              (ctor NonNegative)
                               (arg
                                 (number 1))))
                           (arg
                             (call
-                              (ctor NonNeg)
+                              (ctor NonNegative)
                               (arg
                                 (call
                                   (name mul)
@@ -7137,10 +7137,10 @@
                   (hole))
                 (tail
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
-                        (name cong)
+                        (name congruence)
                         (arg
                           (lambda
                             (field_pat
@@ -7169,7 +7169,7 @@
                         (name rat_fraction_eq)
                         (arg
                           (call
-                            (ctor NonNeg)
+                            (ctor NonNegative)
                             (arg
                               (call
                                 (name mul)
@@ -7192,7 +7192,7 @@
                                   (name q))))))
                         (arg
                           (call
-                            (ctor NonNeg)
+                            (ctor NonNegative)
                             (arg
                               (number 1))))
                         (arg
@@ -7225,10 +7225,10 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (binder some
       (type
         (call
@@ -7261,7 +7261,7 @@
       (block
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
                 (name rat_mul_assoc)
@@ -7276,10 +7276,10 @@
                   (name y))))
             (arg
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -7295,7 +7295,7 @@
                                   (name v))))))))
                     (arg
                       (call
-                        (name trans)
+                        (name transitivity)
                         (arg
                           (call
                             (name rat_mul_comm)
@@ -7322,10 +7322,10 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (call
-        (name RatLe)
+        (name RationalLessOrEqual)
         (arg
           (name x))
         (arg
@@ -7338,10 +7338,10 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (binder lt
       (type
         (call
@@ -7352,7 +7352,7 @@
             (name y)))))
     (result
       (call
-        (name RatLe)
+        (name RationalLessOrEqual)
         (arg
           (name x))
         (arg
@@ -7365,17 +7365,17 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (binder z
       (type
-        (name Rat)))
+        (name Rational)))
     (binder xy
       (type
         (call
-          (name RatLe)
+          (name RationalLessOrEqual)
           (arg
             (name x))
           (arg
@@ -7383,14 +7383,14 @@
     (binder yz
       (type
         (call
-          (name RatLe)
+          (name RationalLessOrEqual)
           (arg
             (name y))
           (arg
             (name z)))))
     (result
       (call
-        (name RatLe)
+        (name RationalLessOrEqual)
         (arg
           (name x))
         (arg
@@ -7420,7 +7420,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (call
                 (name rat_bottom)
@@ -7431,7 +7431,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (call
                 (name rat_bottom)
@@ -7442,7 +7442,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (call
                 (name rat_bottom)
@@ -7591,13 +7591,13 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (binder z
       (type
-        (name Rat)))
+        (name Rational)))
     (binder xy
       (type
         (call
@@ -7646,7 +7646,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (call
                 (name rat_bottom)
@@ -7657,7 +7657,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (call
                 (name rat_bottom)
@@ -7668,7 +7668,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (call
                 (name rat_bottom)
@@ -7827,17 +7827,17 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (binder z
       (type
-        (name Rat)))
+        (name Rational)))
     (binder xy
       (type
         (call
-          (name RatLe)
+          (name RationalLessOrEqual)
           (arg
             (name x))
           (arg
@@ -7882,7 +7882,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (call
                 (name rat_bottom)
@@ -7893,7 +7893,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (call
                 (name rat_bottom)
@@ -7904,7 +7904,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (call
                 (name rat_bottom)
@@ -8058,13 +8058,13 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (binder z
       (type
-        (name Rat)))
+        (name Rational)))
     (binder xy
       (type
         (call
@@ -8076,7 +8076,7 @@
     (binder yz
       (type
         (call
-          (name RatLe)
+          (name RationalLessOrEqual)
           (arg
             (name y))
           (arg
@@ -8113,7 +8113,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (call
                 (name rat_bottom)
@@ -8124,7 +8124,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (call
                 (name rat_bottom)
@@ -8135,7 +8135,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (call
                 (name rat_bottom)
@@ -8289,14 +8289,14 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (binder xy
       (type
         (call
-          (name RatLe)
+          (name RationalLessOrEqual)
           (arg
             (name x))
           (arg
@@ -8304,7 +8304,7 @@
     (binder yx
       (type
         (call
-          (name RatLe)
+          (name RationalLessOrEqual)
           (arg
             (name y))
           (arg
@@ -8333,7 +8333,7 @@
                         (name x))))
                   (arg
                     (call
-                      (ctor NonNeg)
+                      (ctor NonNegative)
                       (arg
                         (call
                           (name rat_bottom)
@@ -8349,7 +8349,7 @@
                         (name y))))
                   (arg
                     (call
-                      (ctor NonNeg)
+                      (ctor NonNegative)
                       (arg
                         (call
                           (name rat_bottom)
@@ -8394,10 +8394,10 @@
               (name cross))))
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
-                (name sym)
+                (name symmetry)
                 (arg
                   (call
                     (name rat_fraction_top_bottom)
@@ -8405,7 +8405,7 @@
                       (name x))))))
             (arg
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (name same))
                 (arg
@@ -8413,21 +8413,21 @@
                     (name rat_fraction_top_bottom)
                     (arg x
                       (name y))))))))))))
-(def (pub) rat_le_dec
+(def (pub) decide_less_or_equal
   (mark ghost
     (function
       (binder x
         (type
-          (name Rat)))
+          (name Rational)))
       (binder y
         (type
-          (name Rat)))
+          (name Rational)))
       (result
         (call
           (name Decision)
           (arg
             (call
-              (name RatLe)
+              (name RationalLessOrEqual)
               (arg
                 (name x))
               (arg
@@ -8447,7 +8447,7 @@
                         (name x))))
                   (arg
                     (call
-                      (ctor NonNeg)
+                      (ctor NonNegative)
                       (arg
                         (call
                           (name rat_bottom)
@@ -8463,7 +8463,7 @@
                         (name y))))
                   (arg
                     (call
-                      (ctor NonNeg)
+                      (ctor NonNegative)
                       (arg
                         (call
                           (name rat_bottom)
@@ -8473,17 +8473,17 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (binder not
       (type
         (call
           (name Not)
           (arg
             (call
-              (name RatLe)
+              (name RationalLessOrEqual)
               (arg
                 (name x))
               (arg
@@ -8508,7 +8508,7 @@
                   (name x))))
             (arg
               (call
-                (ctor NonNeg)
+                (ctor NonNegative)
                 (arg
                   (call
                     (name rat_bottom)
@@ -8525,7 +8525,7 @@
                   (name y))))
             (arg
               (call
-                (ctor NonNeg)
+                (ctor NonNegative)
                 (arg
                   (call
                     (name rat_bottom)
@@ -8540,7 +8540,7 @@
               (arg
                 (name B)))
             (branch
-              (ctor NonNeg
+              (ctor NonNegative
                 (fields
                   (field_pat
                     (name d))))
@@ -8578,7 +8578,7 @@
                         (tail
                           (hole))))))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name d))))
@@ -8605,24 +8605,24 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (binder z
       (type
-        (name Rat)))
+        (name Rational)))
     (binder le
       (type
         (call
-          (name RatLe)
+          (name RationalLessOrEqual)
           (arg
             (name x))
           (arg
             (name y)))))
     (result
       (call
-        (name RatLe)
+        (name RationalLessOrEqual)
         (arg
           (call
             (name rat_add)
@@ -8680,7 +8680,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name bx))))
         (let
@@ -8688,7 +8688,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name by))))
         (let
@@ -8696,7 +8696,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name bz))))
         (let
@@ -8860,7 +8860,7 @@
                     (name xz))
                   (arg
                     (call
-                      (ctor NonNeg)
+                      (ctor NonNegative)
                       (arg
                         (call
                           (name mul)
@@ -8875,7 +8875,7 @@
                     (name yz))
                   (arg
                     (call
-                      (ctor NonNeg)
+                      (ctor NonNegative)
                       (arg
                         (call
                           (name mul)
@@ -8951,13 +8951,13 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (binder z
       (type
-        (name Rat)))
+        (name Rational)))
     (binder lt
       (type
         (call
@@ -9026,7 +9026,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name bx))))
         (let
@@ -9034,7 +9034,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name by))))
         (let
@@ -9042,7 +9042,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name bz))))
         (let
@@ -9235,7 +9235,7 @@
                     (name xz))
                   (arg
                     (call
-                      (ctor NonNeg)
+                      (ctor NonNegative)
                       (arg
                         (call
                           (name mul)
@@ -9250,7 +9250,7 @@
                     (name yz))
                   (arg
                     (call
-                      (ctor NonNeg)
+                      (ctor NonNegative)
                       (arg
                         (call
                           (name mul)
@@ -9308,17 +9308,17 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (binder z
       (type
-        (name Rat)))
+        (name Rational)))
     (binder le
       (type
         (call
-          (name RatLe)
+          (name RationalLessOrEqual)
           (arg
             (name x))
           (arg
@@ -9326,14 +9326,14 @@
     (binder at_least
       (type
         (call
-          (name RatLe)
+          (name RationalLessOrEqual)
           (arg
             (ctor Zero))
           (arg
             (name z)))))
     (result
       (call
-        (name RatLe)
+        (name RationalLessOrEqual)
         (arg
           (call
             (name rat_mul)
@@ -9391,7 +9391,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name bx))))
         (let
@@ -9399,7 +9399,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name by))))
         (let
@@ -9407,7 +9407,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (name bz))))
         (let
@@ -9460,7 +9460,7 @@
         (let
           (name factor)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -9501,7 +9501,7 @@
         (let
           (name left)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -9525,7 +9525,7 @@
         (let
           (name right)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -9587,7 +9587,7 @@
                         (name tz))))
                   (arg
                     (call
-                      (ctor NonNeg)
+                      (ctor NonNegative)
                       (arg
                         (call
                           (name mul)
@@ -9607,7 +9607,7 @@
                         (name tz))))
                   (arg
                     (call
-                      (ctor NonNeg)
+                      (ctor NonNegative)
                       (arg
                         (call
                           (name mul)
@@ -9675,7 +9675,7 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (call
         (name Equal)
@@ -9689,7 +9689,7 @@
                   (name x))))))
         (arg
           (call
-            (name int_neg)
+            (name int_negation)
             (arg
               (call
                 (name rat_top)
@@ -9714,7 +9714,7 @@
                 (tail
                   (ctor Refl))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name p))))
@@ -9725,7 +9725,7 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (call
         (name Equal)
@@ -9761,7 +9761,7 @@
                 (tail
                   (ctor Refl))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name p))))
@@ -9772,7 +9772,7 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (call
         (name Equal)
@@ -9805,7 +9805,7 @@
                 (tail
                   (ctor Refl))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name p))))
@@ -9838,7 +9838,7 @@
             (name rat_fraction)
             (arg
               (call
-                (name int_neg)
+                (name int_negation)
                 (arg
                   (name n))))
             (arg
@@ -9849,7 +9849,7 @@
           (match
             (name n)
             (branch
-              (ctor NonNeg
+              (ctor NonNegative
                 (fields
                   (field_pat
                     (name a))))
@@ -9871,7 +9871,7 @@
                         (tail
                           (ctor Refl))))))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name p))))
@@ -9882,7 +9882,7 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (call
         (name Equal)
@@ -9918,7 +9918,7 @@
                 (tail
                   (ctor Refl))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name p))))
@@ -9929,10 +9929,10 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (call
         (name Equal)
@@ -9994,7 +9994,7 @@
                     (name tx))
                   (arg
                     (call
-                      (name int_neg)
+                      (name int_negation)
                       (arg
                         (name tx))))))
               (arg
@@ -10008,7 +10008,7 @@
               (name tx))
             (arg
               (call
-                (name int_neg)
+                (name int_negation)
                 (arg
                   (name tx))))
             (arg
@@ -10016,7 +10016,7 @@
         (let
           (name gone)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -10042,14 +10042,14 @@
                   (name int_mul)
                   (arg
                     (call
-                      (name int_neg)
+                      (name int_negation)
                       (arg
                         (name tx))))
                   (arg
                     (name ty))))
               (arg
                 (call
-                  (name int_neg)
+                  (name int_negation)
                   (arg
                     (call
                       (name int_mul)
@@ -10061,7 +10061,7 @@
         (let
           (name tops)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -10083,7 +10083,7 @@
         (let
           (name bottoms)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -10104,10 +10104,10 @@
                   (name x))))))
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
-                (name cong)
+                (name congruence)
                 (arg
                   (lambda
                     (field_pat
@@ -10134,17 +10134,17 @@
                                   (name by))))))))))
                 (arg
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (name tops))
                     (arg
                       (name flip))))))
             (arg
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -10156,7 +10156,7 @@
                                 (name rat_fraction)
                                 (arg
                                   (call
-                                    (name int_neg)
+                                    (name int_negation)
                                     (arg
                                       (call
                                         (name int_mul)
@@ -10170,7 +10170,7 @@
                       (name bottoms))))
                 (arg
                   (call
-                    (name sym)
+                    (name symmetry)
                     (arg
                       (call
                         (name rat_fraction_neg)
@@ -10192,7 +10192,7 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (call
         (name Equal)
@@ -10218,7 +10218,7 @@
       (block
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
                 (name rat_mul_comm)
@@ -10234,7 +10234,7 @@
                           (number 1))))))))
             (arg
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (call
                     (name rat_mul_neg)
@@ -10247,7 +10247,7 @@
                       (name x))))
                 (arg
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -10261,7 +10261,7 @@
                                   (name z))))))))
                     (arg
                       (call
-                        (name trans)
+                        (name transitivity)
                         (arg
                           (call
                             (name rat_mul_comm)
@@ -10281,13 +10281,13 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (binder w
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (call
         (name Equal)
@@ -10351,7 +10351,7 @@
         (let
           (name three)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -10383,7 +10383,7 @@
         (let
           (name four)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -10404,7 +10404,7 @@
                           (name z))))))))
             (arg
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (call
                     (name rat_mul_comm)
@@ -10424,17 +10424,17 @@
                       (name w))))))))
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (name one))
             (arg
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (name two))
                 (arg
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (name three))
                     (arg
@@ -10443,10 +10443,10 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (call
         (name Equal)
@@ -10497,7 +10497,7 @@
         (let
           (name left)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -10524,7 +10524,7 @@
         (let
           (name right)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -10548,18 +10548,18 @@
                   (name y))))))
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
-                (name sym)
+                (name symmetry)
                 (arg
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (name spread))
                     (arg
                       (call
-                        (name trans)
+                        (name transitivity)
                         (arg
                           (name left))
                         (arg
@@ -10578,11 +10578,11 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder at_least
       (type
         (call
-          (name RatLe)
+          (name RationalLessOrEqual)
           (arg
             (ctor Zero))
           (arg
@@ -10616,7 +10616,7 @@
                 (tail
                   (ctor Refl))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name p))))
@@ -10634,11 +10634,11 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder at_most
       (type
         (call
-          (name RatLe)
+          (name RationalLessOrEqual)
           (arg
             (name x))
           (arg
@@ -10682,7 +10682,7 @@
                   (call
                     (name absurd)))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name p))))
@@ -10693,14 +10693,14 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder e
       (type
-        (name Rat)))
+        (name Rational)))
     (binder up
       (type
         (call
-          (name RatLe)
+          (name RationalLessOrEqual)
           (arg
             (name x))
           (arg
@@ -10708,7 +10708,7 @@
     (binder down
       (type
         (call
-          (name RatLe)
+          (name RationalLessOrEqual)
           (arg
             (call
               (name rat_neg)
@@ -10718,7 +10718,7 @@
             (name e)))))
     (result
       (call
-        (name RatLe)
+        (name RationalLessOrEqual)
         (arg
           (call
             (name rat_abs)
@@ -10745,7 +10745,7 @@
                 (tail
                   (name up))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name p))))
@@ -10756,7 +10756,7 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (call
         (name Equal)
@@ -10773,7 +10773,7 @@
       (block
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
                 (name rat_mul_comm)
@@ -10790,14 +10790,14 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder w
       (type
-        (name Rat)))
+        (name Rational)))
     (binder at_least
       (type
         (call
-          (name RatLe)
+          (name RationalLessOrEqual)
           (arg
             (ctor Zero))
           (arg
@@ -10841,10 +10841,10 @@
                       (name w))))
                 (tail
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
-                        (name cong)
+                        (name congruence)
                         (arg
                           (lambda
                             (field_pat
@@ -10860,7 +10860,7 @@
                           (name gone))))
                     (arg
                       (call
-                        (name sym)
+                        (name symmetry)
                         (arg
                           (name gone))))))))
             (branch
@@ -10873,13 +10873,13 @@
                   (name above)
                   (type
                     (call
-                      (name RatLe)
+                      (name RationalLessOrEqual)
                       (arg
                         (ctor Zero))
                       (arg
                         (call
                           (path
-                            (name Rat)
+                            (name Rational)
                             Pos)
                           (arg
                             (name p))))))
@@ -10901,7 +10901,7 @@
                     (arg
                       (call
                         (path
-                          (name Rat)
+                          (name Rational)
                           Pos)
                         (arg
                           (name p))))
@@ -10915,7 +10915,7 @@
                   (name product)
                   (type
                     (call
-                      (name RatLe)
+                      (name RationalLessOrEqual)
                       (arg
                         (ctor Zero))
                       (arg
@@ -10924,7 +10924,7 @@
                           (arg
                             (call
                               (path
-                                (name Rat)
+                                (name Rational)
                                 Pos)
                               (arg
                                 (name p))))
@@ -10942,7 +10942,7 @@
                           (block
                             (tail
                               (call
-                                (name RatLe)
+                                (name RationalLessOrEqual)
                                 (arg
                                   (name z))
                                 (arg
@@ -10951,7 +10951,7 @@
                                     (arg
                                       (call
                                         (path
-                                          (name Rat)
+                                          (name Rational)
                                           Pos)
                                         (arg
                                           (name p))))
@@ -10968,7 +10968,7 @@
                     (arg
                       (name product))))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name p))))
@@ -10977,12 +10977,12 @@
                   (name below)
                   (type
                     (call
-                      (name RatLe)
+                      (name RationalLessOrEqual)
                       (arg
                         (call
                           (path
-                            (name Rat)
-                            Neg)
+                            (name Rational)
+                            Negative)
                           (arg
                             (name p))))
                       (arg
@@ -11003,8 +11003,8 @@
                     (arg
                       (call
                         (path
-                          (name Rat)
-                          Neg)
+                          (name Rational)
+                          Negative)
                         (arg
                           (name p))))
                     (arg
@@ -11019,15 +11019,15 @@
                   (name product)
                   (type
                     (call
-                      (name RatLe)
+                      (name RationalLessOrEqual)
                       (arg
                         (call
                           (name rat_mul)
                           (arg
                             (call
                               (path
-                                (name Rat)
-                                Neg)
+                                (name Rational)
+                                Negative)
                               (arg
                                 (name p))))
                           (arg
@@ -11046,15 +11046,15 @@
                           (block
                             (tail
                               (call
-                                (name RatLe)
+                                (name RationalLessOrEqual)
                                 (arg
                                   (call
                                     (name rat_mul)
                                     (arg
                                       (call
                                         (path
-                                          (name Rat)
-                                          Neg)
+                                          (name Rational)
+                                          Negative)
                                         (arg
                                           (name p))))
                                     (arg
@@ -11068,7 +11068,7 @@
                           (name w))))))
                 (tail
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
                         (name rat_abs_nonpos)
@@ -11078,8 +11078,8 @@
                             (arg
                               (call
                                 (path
-                                  (name Rat)
-                                  Neg)
+                                  (name Rational)
+                                  Negative)
                                 (arg
                                   (name p))))
                             (arg
@@ -11088,15 +11088,15 @@
                           (name product))))
                     (arg
                       (call
-                        (name sym)
+                        (name symmetry)
                         (arg
                           (call
                             (name rat_mul_neg)
                             (arg
                               (call
                                 (path
-                                  (name Rat)
-                                  Neg)
+                                  (name Rational)
+                                  Negative)
                                 (arg
                                   (name p))))
                             (arg
@@ -11105,21 +11105,21 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder z
       (type
-        (name Rat)))
+        (name Rational)))
     (binder at_least
       (type
         (call
-          (name RatLe)
+          (name RationalLessOrEqual)
           (arg
             (ctor Zero))
           (arg
             (name z)))))
     (result
       (call
-        (name RatLe)
+        (name RationalLessOrEqual)
         (arg
           (name x))
         (arg
@@ -11146,7 +11146,7 @@
         (let
           (name left)
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
                 (name rat_add_comm)
@@ -11183,7 +11183,7 @@
                       (block
                         (tail
                           (call
-                            (name RatLe)
+                            (name RationalLessOrEqual)
                             (arg
                               (name a))
                             (arg
@@ -11203,7 +11203,7 @@
                   (block
                     (tail
                       (call
-                        (name RatLe)
+                        (name RationalLessOrEqual)
                         (arg
                           (name x))
                         (arg
@@ -11214,14 +11214,14 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (binder left
       (type
         (call
-          (name RatLe)
+          (name RationalLessOrEqual)
           (arg
             (ctor Zero))
           (arg
@@ -11229,14 +11229,14 @@
     (binder right
       (type
         (call
-          (name RatLe)
+          (name RationalLessOrEqual)
           (arg
             (ctor Zero))
           (arg
             (name y)))))
     (result
       (call
-        (name RatLe)
+        (name RationalLessOrEqual)
         (arg
           (ctor Zero))
         (arg
@@ -11275,7 +11275,7 @@
                   (block
                     (tail
                       (call
-                        (name RatLe)
+                        (name RationalLessOrEqual)
                         (arg
                           (name a))
                         (arg
@@ -11294,7 +11294,7 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (result
       (call
         (name Equal)
@@ -11333,7 +11333,7 @@
                 (tail
                   (ctor Refl))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name p))))
@@ -11375,7 +11375,7 @@
                 (name rat_fraction)
                 (arg
                   (call
-                    (ctor NonNeg)
+                    (ctor NonNegative)
                     (arg
                       (name n))))
                 (arg
@@ -11385,7 +11385,7 @@
             (name rat_fraction)
             (arg
               (call
-                (ctor NonNeg)
+                (ctor NonNegative)
                 (arg
                   (name d))))
             (arg
@@ -11464,7 +11464,7 @@
         (let
           (name first)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -11487,15 +11487,15 @@
                   (name pos_n))))))
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (name first))
             (arg
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -11505,7 +11505,7 @@
                             (tail
                               (call
                                 (path
-                                  (name Rat)
+                                  (name Rational)
                                   Pos)
                                 (arg
                                   (name q))))))))
@@ -11513,7 +11513,7 @@
                       (name same))))
                 (arg
                   (call
-                    (name sym)
+                    (name symmetry)
                     (arg
                       (call
                         (name fraction_pos)
@@ -11581,7 +11581,7 @@
               (name n1))
             (arg
               (call
-                (ctor NonNeg)
+                (ctor NonNegative)
                 (arg
                   (name d2))))))
         (arg
@@ -11591,7 +11591,7 @@
               (name n2))
             (arg
               (call
-                (ctor NonNeg)
+                (ctor NonNegative)
                 (arg
                   (name d1))))))))
     (body
@@ -11608,7 +11608,7 @@
           (name up)
           (type
             (call
-              (name RatLe)
+              (name RationalLessOrEqual)
               (arg
                 (name x))
               (arg
@@ -11633,7 +11633,7 @@
                   (block
                     (tail
                       (call
-                        (name RatLe)
+                        (name RationalLessOrEqual)
                         (arg
                           (name x))
                         (arg
@@ -11644,7 +11644,7 @@
           (name down)
           (type
             (call
-              (name RatLe)
+              (name RationalLessOrEqual)
               (arg
                 (call
                   (name rat_fraction)
@@ -11669,7 +11669,7 @@
                   (block
                     (tail
                       (call
-                        (name RatLe)
+                        (name RationalLessOrEqual)
                         (arg
                           (name v))
                         (arg
@@ -11748,7 +11748,7 @@
             (name rat_fraction)
             (arg
               (call
-                (ctor NonNeg)
+                (ctor NonNegative)
                 (arg
                   (call
                     (name magnitude)
@@ -11762,7 +11762,7 @@
           (match
             (name n)
             (branch
-              (ctor NonNeg
+              (ctor NonNegative
                 (fields
                   (field_pat
                     (name a))))
@@ -11779,7 +11779,7 @@
                             (number 0))
                           (arg
                             (call
-                              (ctor NonNeg)
+                              (ctor NonNegative)
                               (arg
                                 (name d))))))
                       (arg
@@ -11787,12 +11787,12 @@
                           (name int_mul)
                           (arg
                             (call
-                              (ctor NonNeg)
+                              (ctor NonNegative)
                               (arg
                                 (name a))))
                           (arg
                             (call
-                              (ctor NonNeg)
+                              (ctor NonNegative)
                               (arg
                                 (number 1))))))))
                   (hole))
@@ -11808,7 +11808,7 @@
                           (number 1))
                         (arg
                           (call
-                            (ctor NonNeg)
+                            (ctor NonNegative)
                             (arg
                               (name a))))
                         (arg
@@ -11820,7 +11820,7 @@
                         (arg
                           (name cross))))))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name p))))
@@ -11831,7 +11831,7 @@
                     (name rat_fraction)
                     (arg
                       (call
-                        (ctor NonNeg)
+                        (ctor NonNegative)
                         (arg
                           (call
                             (ctor Succ)
@@ -11851,7 +11851,7 @@
                             (number 0))
                           (arg
                             (call
-                              (ctor NonNeg)
+                              (ctor NonNegative)
                               (arg
                                 (name d))))))
                       (arg
@@ -11859,7 +11859,7 @@
                           (name int_mul)
                           (arg
                             (call
-                              (ctor NonNeg)
+                              (ctor NonNegative)
                               (arg
                                 (call
                                   (ctor Succ)
@@ -11867,7 +11867,7 @@
                                     (name p))))))
                           (arg
                             (call
-                              (ctor NonNeg)
+                              (ctor NonNegative)
                               (arg
                                 (number 1))))))))
                   (hole))
@@ -11881,7 +11881,7 @@
                           (name rat_fraction)
                           (arg
                             (call
-                              (ctor Neg)
+                              (ctor Negative)
                               (arg
                                 (name p))))
                           (arg
@@ -11892,13 +11892,13 @@
                           (arg
                             (name X))))))
                   (call
-                    (name sym)
+                    (name symmetry)
                     (arg
                       (call
                         (name rat_fraction_neg)
                         (arg
                           (call
-                            (ctor NonNeg)
+                            (ctor NonNegative)
                             (arg
                               (call
                                 (ctor Succ)
@@ -11908,10 +11908,10 @@
                           (name d))))))
                 (tail
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
-                        (name cong)
+                        (name congruence)
                         (arg
                           (lambda
                             (field_pat
@@ -11927,7 +11927,7 @@
                           (name turned))))
                     (arg
                       (call
-                        (name trans)
+                        (name transitivity)
                         (arg
                           (call
                             (name rat_abs_neg)
@@ -11945,7 +11945,7 @@
                                   (number 1))
                                 (arg
                                   (call
-                                    (ctor NonNeg)
+                                    (ctor NonNegative)
                                     (arg
                                       (call
                                         (ctor Succ)
@@ -12026,7 +12026,7 @@
                         (name i))
                       (arg
                         (call
-                          (ctor NonNeg)
+                          (ctor NonNegative)
                           (arg
                             (number 1))))))
                   (arg
@@ -12036,7 +12036,7 @@
                         (name j))
                       (arg
                         (call
-                          (ctor NonNeg)
+                          (ctor NonNegative)
                           (arg
                             (number 1))))))))
               (arg
@@ -12049,12 +12049,12 @@
           (hole))
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (name sum))
             (arg
               (call
-                (name cong)
+                (name congruence)
                 (arg
                   (lambda
                     (field_pat
@@ -12109,7 +12109,7 @@
         (let
           (name negated)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -12135,7 +12135,7 @@
                   (number 1))))))
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (name negated))
             (arg
@@ -12145,7 +12145,7 @@
                   (name i))
                 (arg
                   (call
-                    (name int_neg)
+                    (name int_negation)
                     (arg
                       (name j))))))))))))
 (def (pub) rat_mul_int
@@ -12215,14 +12215,14 @@
             (name int_mul)
             (arg
               (call
-                (name int_neg)
+                (name int_negation)
                 (arg
                   (name x))))
             (arg
               (name y))))
         (arg
           (call
-            (name int_neg)
+            (name int_negation)
             (arg
               (call
                 (name int_mul)
@@ -12244,7 +12244,7 @@
                     (name x))
                   (arg
                     (call
-                      (name int_neg)
+                      (name int_negation)
                       (arg
                         (name x))))))
               (arg
@@ -12258,7 +12258,7 @@
               (name x))
             (arg
               (call
-                (name int_neg)
+                (name int_negation)
                 (arg
                   (name x))))
             (arg
@@ -12266,7 +12266,7 @@
         (let
           (name gone)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -12288,14 +12288,14 @@
   (function
     (binder x
       (type
-        (name Rat)))
+        (name Rational)))
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (binder le
       (type
         (call
-          (name RatLe)
+          (name RationalLessOrEqual)
           (arg
             (call
               (name rat_neg)
@@ -12308,7 +12308,7 @@
                 (name y)))))))
     (result
       (call
-        (name RatLe)
+        (name RationalLessOrEqual)
         (arg
           (name y))
         (arg
@@ -12320,7 +12320,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (call
                 (name rat_bottom)
@@ -12331,7 +12331,7 @@
           (call
             (path
               (name Int)
-              NonNeg)
+              NonNegative)
             (arg
               (call
                 (name rat_bottom)
@@ -12355,7 +12355,7 @@
                             (name x))))))
                   (arg
                     (call
-                      (ctor NonNeg)
+                      (ctor NonNegative)
                       (arg
                         (call
                           (name rat_bottom)
@@ -12377,7 +12377,7 @@
                             (name y))))))
                   (arg
                     (call
-                      (ctor NonNeg)
+                      (ctor NonNegative)
                       (arg
                         (call
                           (name rat_bottom)
@@ -12390,7 +12390,7 @@
         (let
           (name a)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -12404,7 +12404,7 @@
                           (name t))
                         (arg
                           (call
-                            (ctor NonNeg)
+                            (ctor NonNegative)
                             (arg
                               (call
                                 (name rat_bottom)
@@ -12421,7 +12421,7 @@
         (let
           (name b)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -12433,7 +12433,7 @@
                         (name int_mul)
                         (arg
                           (call
-                            (name int_neg)
+                            (name int_negation)
                             (arg
                               (call
                                 (name rat_top)
@@ -12443,7 +12443,7 @@
                           (call
                             (path
                               (name Int)
-                              NonNeg)
+                              NonNegative)
                             (arg
                               (name m))))))))))
             (arg
@@ -12454,7 +12454,7 @@
         (let
           (name c)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -12468,7 +12468,7 @@
                           (name t))
                         (arg
                           (call
-                            (ctor NonNeg)
+                            (ctor NonNegative)
                             (arg
                               (call
                                 (name rat_bottom)
@@ -12485,7 +12485,7 @@
         (let
           (name d)
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -12497,7 +12497,7 @@
                         (name int_mul)
                         (arg
                           (call
-                            (name int_neg)
+                            (name int_negation)
                             (arg
                               (call
                                 (name rat_top)
@@ -12507,7 +12507,7 @@
                           (call
                             (path
                               (name Int)
-                              NonNeg)
+                              NonNegative)
                             (arg
                               (name m))))))))))
             (arg
@@ -12543,11 +12543,11 @@
   (function
     (binder y
       (type
-        (name Rat)))
+        (name Rational)))
     (binder le
       (type
         (call
-          (name RatLe)
+          (name RationalLessOrEqual)
           (arg
             (call
               (name rat_mul)
@@ -12572,7 +12572,7 @@
                     (number 2)))))))))
     (result
       (call
-        (name RatLe)
+        (name RationalLessOrEqual)
         (arg
           (ctor Zero))
         (arg
@@ -12598,7 +12598,7 @@
               (arg
                 (name y)))
             (branch
-              (ctor NonNeg
+              (ctor NonNegative
                 (fields
                   (field_pat
                     (name a))))
@@ -12615,7 +12615,7 @@
                             (name y))))
                       (arg
                         (call
-                          (ctor NonNeg)
+                          (ctor NonNegative)
                           (arg
                             (name a))))))
                   (hole))
@@ -12629,7 +12629,7 @@
                           (name rat_fraction)
                           (arg
                             (call
-                              (ctor NonNeg)
+                              (ctor NonNegative)
                               (arg
                                 (name a))))
                           (arg
@@ -12640,10 +12640,10 @@
                       (arg
                         (name y))))
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
-                        (name cong)
+                        (name congruence)
                         (arg
                           (lambda
                             (field_pat
@@ -12662,7 +12662,7 @@
                                           (name y))))))))))
                         (arg
                           (call
-                            (name sym)
+                            (name symmetry)
                             (arg
                               (name top))))))
                     (arg
@@ -12679,7 +12679,7 @@
                             (number 0))
                           (arg
                             (call
-                              (ctor NonNeg)
+                              (ctor NonNegative)
                               (arg
                                 (call
                                   (name rat_bottom)
@@ -12690,12 +12690,12 @@
                           (name int_mul)
                           (arg
                             (call
-                              (ctor NonNeg)
+                              (ctor NonNegative)
                               (arg
                                 (name a))))
                           (arg
                             (call
-                              (ctor NonNeg)
+                              (ctor NonNegative)
                               (arg
                                 (number 1))))))))
                   (hole))
@@ -12711,7 +12711,7 @@
                           (number 1))
                         (arg
                           (call
-                            (ctor NonNeg)
+                            (ctor NonNegative)
                             (arg
                               (name a))))
                         (arg
@@ -12733,7 +12733,7 @@
                           (block
                             (tail
                               (call
-                                (name RatLe)
+                                (name RationalLessOrEqual)
                                 (arg
                                   (ctor Zero))
                                 (arg
@@ -12741,7 +12741,7 @@
                     (arg eq
                       (name spelled))))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name p))))
@@ -12758,7 +12758,7 @@
                             (name y))))
                       (arg
                         (call
-                          (ctor Neg)
+                          (ctor Negative)
                           (arg
                             (name p))))))
                   (hole))
@@ -12782,7 +12782,7 @@
                     (name rat_fraction)
                     (arg
                       (call
-                        (ctor NonNeg)
+                        (ctor NonNegative)
                         (arg
                           (name n))))
                     (arg
@@ -12797,7 +12797,7 @@
                           (name rat_fraction)
                           (arg
                             (call
-                              (ctor Neg)
+                              (ctor Negative)
                               (arg
                                 (name p))))
                           (arg
@@ -12805,10 +12805,10 @@
                       (arg
                         (name y))))
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
-                        (name cong)
+                        (name congruence)
                         (arg
                           (lambda
                             (field_pat
@@ -12824,7 +12824,7 @@
                                       (name d))))))))
                         (arg
                           (call
-                            (name sym)
+                            (name symmetry)
                             (arg
                               (name top))))))
                     (arg
@@ -12842,13 +12842,13 @@
                       (arg
                         (name y))))
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
                         (name rat_fraction_neg)
                         (arg
                           (call
-                            (ctor NonNeg)
+                            (ctor NonNegative)
                             (arg
                               (name n))))
                         (arg
@@ -12872,10 +12872,10 @@
                 (let
                   (name left)
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
-                        (name cong)
+                        (name congruence)
                         (arg
                           (lambda
                             (field_pat
@@ -12891,7 +12891,7 @@
                                       (name half))))))))
                         (arg
                           (call
-                            (name sym)
+                            (name symmetry)
                             (arg
                               (name turned))))))
                     (arg
@@ -12904,10 +12904,10 @@
                 (let
                   (name right)
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
-                        (name cong)
+                        (name congruence)
                         (arg
                           (lambda
                             (field_pat
@@ -12923,7 +12923,7 @@
                                       (name two))))))))
                         (arg
                           (call
-                            (name sym)
+                            (name symmetry)
                             (arg
                               (name turned))))))
                     (arg
@@ -12937,7 +12937,7 @@
                   (name negated)
                   (type
                     (call
-                      (name RatLe)
+                      (name RationalLessOrEqual)
                       (arg
                         (call
                           (name rat_neg)
@@ -12973,7 +12973,7 @@
                               (block
                                 (tail
                                   (call
-                                    (name RatLe)
+                                    (name RationalLessOrEqual)
                                     (arg
                                       (name v))
                                     (arg
@@ -12993,7 +12993,7 @@
                           (block
                             (tail
                               (call
-                                (name RatLe)
+                                (name RationalLessOrEqual)
                                 (arg
                                   (call
                                     (name rat_neg)
@@ -13034,7 +13034,7 @@
                     (name rat_mul_fraction)
                     (arg
                       (call
-                        (ctor NonNeg)
+                        (ctor NonNegative)
                         (arg
                           (name n))))
                     (arg
@@ -13053,7 +13053,7 @@
                     (name rat_mul_fraction)
                     (arg
                       (call
-                        (ctor NonNeg)
+                        (ctor NonNegative)
                         (arg
                           (name n))))
                     (arg
@@ -13070,7 +13070,7 @@
                   (name spelled_le)
                   (type
                     (call
-                      (name RatLe)
+                      (name RationalLessOrEqual)
                       (arg
                         (call
                           (name rat_fraction)
@@ -13079,7 +13079,7 @@
                               (name int_mul)
                               (arg
                                 (call
-                                  (ctor NonNeg)
+                                  (ctor NonNegative)
                                   (arg
                                     (name n))))
                               (arg
@@ -13099,7 +13099,7 @@
                               (name int_mul)
                               (arg
                                 (call
-                                  (ctor NonNeg)
+                                  (ctor NonNegative)
                                   (arg
                                     (name n))))
                               (arg
@@ -13126,7 +13126,7 @@
                               (block
                                 (tail
                                   (call
-                                    (name RatLe)
+                                    (name RationalLessOrEqual)
                                     (arg
                                       (name v))
                                     (arg
@@ -13146,7 +13146,7 @@
                           (block
                             (tail
                               (call
-                                (name RatLe)
+                                (name RationalLessOrEqual)
                                 (arg
                                   (call
                                     (name rat_fraction)
@@ -13155,7 +13155,7 @@
                                         (name int_mul)
                                         (arg
                                           (call
-                                            (ctor NonNeg)
+                                            (ctor NonNegative)
                                             (arg
                                               (name n))))
                                         (arg
@@ -13180,7 +13180,7 @@
                         (name int_mul)
                         (arg
                           (call
-                            (ctor NonNeg)
+                            (ctor NonNegative)
                             (arg
                               (name n))))
                         (arg
@@ -13197,7 +13197,7 @@
                         (name int_mul)
                         (arg
                           (call
-                            (ctor NonNeg)
+                            (ctor NonNegative)
                             (arg
                               (name n))))
                         (arg

@@ -40,7 +40,7 @@ around = function (block: Block) -> u64 {
         .Large(first, last) {
             (to = low) = convert(x = first, sign = .Unsigned, width = .W64);
             (to = high) = convert(x = last, sign = .Unsigned, width = .W64);
-            (sum) = add_wrap(a = low, b = high);
+            (sum) = wrapping_sum(a = low, b = high);
             sum
         }
     }

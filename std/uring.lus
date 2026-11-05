@@ -338,7 +338,7 @@ open_linux = function (done: List(Event), host: Host(done))
     (result = made, still = kept) = setup(number = call_setup, entries = 256, params_at = address(at = params.ref), third = 0, fourth = 0, fifth = 0, sixth = 0, params = params.ref, at_params = .Refl);
     filled = kept(_);
     .No = made < 0 else { .Yes { (made = .None) } };
-    (to = descriptor) = convert_wrap(x = made, sign = .Signed, width = .W32);
+    (to = descriptor) = wrapping_convert(x = made, sign = .Signed, width = .W32);
     (laid) = laid_out(params = params.ref, full = filled);
     .Yes = laid == 1 else {
         .No {
@@ -440,7 +440,7 @@ longest: usize = 4294967295;
 length_of = function (size: usize) -> u32 {
     match size < longest {
         .Yes {
-            (to) = convert_wrap(x = size, sign = .Unsigned, width = .W32);
+            (to) = wrapping_convert(x = size, sign = .Unsigned, width = .W32);
             to
         }
         .No { 4294967295 }
@@ -487,8 +487,8 @@ span_to = function (start: Instant, until: Instant) -> Span {
         .Yes { whole }
         .No { longest_wait }
     };
-    (to = s) = convert_wrap(x = seconds, sign = .Signed, width = .W64);
-    (to = rest) = convert_wrap(x = left % 1000000000, sign = .Signed, width = .W64);
+    (to = s) = wrapping_convert(x = seconds, sign = .Signed, width = .W64);
+    (to = rest) = wrapping_convert(x = left % 1000000000, sign = .Signed, width = .W64);
     .Span(seconds = s, nanoseconds = rest)
 };
 
@@ -517,9 +517,9 @@ pub enter = function (
     };
     span: Span = span_to(start, until);
     argument: Waiting = .Waiting(mask = 0, mask_size = 8, least = 0, span = address(at = span.ref));
-    (to = submitting) = convert_wrap(x = queue.pending, sign = .Unsigned, width = .W64);
-    (to = waiting) = convert_wrap(x = wait, sign = .Unsigned, width = .W64);
-    (to = number) = convert_wrap(x = ring.number, sign = .Unsigned, width = .W64);
+    (to = submitting) = wrapping_convert(x = queue.pending, sign = .Unsigned, width = .W64);
+    (to = waiting) = wrapping_convert(x = wait, sign = .Unsigned, width = .W64);
+    (to = number) = wrapping_convert(x = ring.number, sign = .Unsigned, width = .W64);
     (result = got) = enter_ring(
         number = call_enter,
         ring = number,
@@ -553,7 +553,7 @@ pub enter = function (
         }
         .No {
             // The kernel took `got` entries, at most those that waited.
-            (to = taken) = convert_wrap(x = got, sign = .Unsigned, width = .W32);
+            (to = taken) = wrapping_convert(x = got, sign = .Unsigned, width = .W32);
             left: u32 = match taken < queue.pending {
                 .Yes { queue.pending - taken }
                 .No { 0 }
@@ -586,21 +586,21 @@ pub submit = function (
     entry: Entry,
 ) -> (host: Host(append(_, done)), may, queue: Queue, result: Result(Unit, Error), mapped) {
     (got = taken, mapped = looked) = word(ring, i = submit_head, mapped = mapped);
-    (diff = waiting) = sub_wrap(a = queue.tail, b = taken);
+    (difference = waiting) = wrapping_difference(a = queue.tail, b = taken);
     (queue = room_made, result = flushed, mapped = flushed_mapped) = make_room(ring, queue, waiting, mapped = looked);
     .Ok = flushed else { .Error(reason) { (queue = room_made, result = .Error(reason), mapped = flushed_mapped) } };
     (got = taken_after, mapped = again) = word(ring, i = submit_head, mapped = flushed_mapped);
-    (diff = still) = sub_wrap(a = room_made.tail, b = taken_after);
+    (difference = still) = wrapping_difference(a = room_made.tail, b = taken_after);
     .Yes = still < room else { .No { (queue = room_made, result = .Error(reason = .Other(number = busy)), mapped = again) } };
-    (to = tail) = convert_wrap(x = room_made.tail, sign = .Unsigned, width = .W64);
+    (to = tail) = wrapping_convert(x = room_made.tail, sign = .Unsigned, width = .W64);
     slot = tail % 256;
     (mapped = written) = put_entry(ring, slot, value = entry, mapped = again);
-    (to = numbered) = convert_wrap(x = slot, sign = .Unsigned, width = .W32);
+    (to = numbered) = wrapping_convert(x = slot, sign = .Unsigned, width = .W32);
     (mapped = slotted) = put(ring, i = slots + slot, value = numbered, mapped = written);
-    (sum = next) = add_wrap(a = room_made.tail, b = 1);
+    (sum = next) = wrapping_sum(a = room_made.tail, b = 1);
     (mapped = told) = put(ring, i = submit_tail, value = next, mapped = slotted);
     (
-        queue = .Queue(tail = next, pending = add_wrap(a = room_made.pending, b = 1).sum, seen = room_made.seen),
+        queue = .Queue(tail = next, pending = wrapping_sum(a = room_made.pending, b = 1).sum, seen = room_made.seen),
         result = .Ok(value = .Unit),
         mapped = told,
     )
@@ -617,16 +617,16 @@ pub Completion = type { pub Completion(key: u64, result: i32) };
 pub reap = function (ring: Ring, mapped: Mapped(ring), queue: Queue) -> (queue: Queue, got: Option(Completion), mapped) {
     (got = posted, mapped = looked) = word(ring, i = complete_tail, mapped = mapped);
     .No = posted == queue.seen else { .Yes { (queue, got = .None, mapped = looked) } };
-    (to = seen) = convert_wrap(x = queue.seen, sign = .Unsigned, width = .W64);
+    (to = seen) = wrapping_convert(x = queue.seen, sign = .Unsigned, width = .W64);
     at = first_completion + seen % 512 * 4;
     (got = low, mapped = m1) = word(ring, i = at, mapped = looked);
     (got = high, mapped = m2) = word(ring, i = at + 1, mapped = m1);
     (got = result, mapped = m3) = word(ring, i = at + 2, mapped = m2);
-    (sum = next) = add_wrap(a = queue.seen, b = 1);
+    (sum = next) = wrapping_sum(a = queue.seen, b = 1);
     (mapped = m4) = put(ring, i = complete_head, value = next, mapped = m3);
-    (to = wide_low) = convert_wrap(x = low, sign = .Unsigned, width = .W64);
-    (to = wide_high) = convert_wrap(x = high, sign = .Unsigned, width = .W64);
-    (to = signed) = convert_wrap(x = result, sign = .Signed, width = .W32);
+    (to = wide_low) = wrapping_convert(x = low, sign = .Unsigned, width = .W64);
+    (to = wide_high) = wrapping_convert(x = high, sign = .Unsigned, width = .W64);
+    (to = signed) = wrapping_convert(x = result, sign = .Signed, width = .W32);
     (
         queue = .Queue(tail = queue.tail, pending = queue.pending, seen = next),
         got = .Some(value = .Completion(key = or(a = shift_left(a = wide_high, b = 32).result, b = wide_low).result, result = signed)),
@@ -646,6 +646,6 @@ pub posted = function (ring: Ring, mapped: Mapped(ring), queue: Queue) -> (any: 
 
 // The error of a result below zero.
 pub error_of_result = function (result: i32) -> Error {
-    (diff = number) = sub_wrap(a = 0, b = result);
+    (difference = number) = wrapping_difference(a = 0, b = result);
     error_of(number)
 };

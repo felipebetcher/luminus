@@ -4,7 +4,7 @@
 //!
 //! The fixture declares the pieces of `prelude.lus` and `machine.lus` that
 //! the reading is about, with the bodies the library really writes, so that a
-//! test sees what the checker sees: `Lt` and `Not` are definitions, `sub` and
+//! test sees what the checker sees: `Lt` and `Not` are definitions, `truncated_difference` and
 //! `half` are recursive functions, and `nat` is an axiom.
 //!
 //! Every test checks the problem term by term. The translation is trusted, so
@@ -33,7 +33,7 @@ use lus_core::value::{Elim, Env, Head, Spine, Value};
 struct Fixture {
     /// What made them. A test writes its terms with it.
     p: Prelude,
-    /// `sub` of the prelude, which truncates at zero.
+    /// `truncated_difference` of the prelude, which truncates at zero.
     sub: GlobalId,
     /// `half` of the prelude.
     half: GlobalId,
@@ -248,7 +248,7 @@ impl Fixture {
         self.p.call(self.p.add, &[a, b])
     }
 
-    /// `sub(a, b)`.
+    /// `truncated_difference(a, b)`.
     fn sub_of(&mut self, a: TermId, b: TermId) -> TermId {
         self.p.call(self.sub, &[a, b])
     }
@@ -351,7 +351,7 @@ impl Fixture {
     }
 }
 
-/// `sub` as `prelude.lus` writes it: the recursion is on the second argument.
+/// `truncated_difference` as `prelude.lus` writes it: the recursion is on the second argument.
 fn define_sub(p: &mut Prelude) -> GlobalId {
     let nat_ty = p.nat_ty;
     let first = p.b.binder(Mark::Many, "a", nat_ty);
@@ -790,7 +790,7 @@ fn sub_is_an_unknown_with_two_guarded_facts() {
     let goal = f.le(difference, zero);
     let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[]);
-    // The unknowns are `nat(x)`, `nat(y)` and the `sub` itself.
+    // The unknowns are `nat(x)`, `nat(y)` and the `truncated_difference` itself.
     assert_eq!(out.problem.unknowns, 3);
     assert_eq!(only_fact(&out), &lin(-1, &[(2, 1)]));
     assert_eq!(
@@ -811,7 +811,7 @@ fn sub_is_an_unknown_with_two_guarded_facts() {
             },
         ]
     );
-    // A guarded fact says what `sub` means, so it rests on no hypothesis and
+    // A guarded fact says what `truncated_difference` means, so it rests on no hypothesis and
     // the bounds are the only facts the goal did not make.
     assert_eq!(
         out.problem.facts,
@@ -858,7 +858,7 @@ fn a_call_of_closed_numbers_is_its_number_and_no_unknown() {
     let goal = f.le(truncated, halved);
     let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 0, goal, &[]);
-    // `sub(3, 5)` is `0` and `half(7)` is `3`: no unknown, no guarded fact
+    // `truncated_difference(3, 5)` is `0` and `half(7)` is `3`: no unknown, no guarded fact
     // and no fact of a `half`. The negated goal is `0 - 3 - 1 >= 0`.
     assert_eq!(out.problem.unknowns, 0);
     assert!(out.problem.guarded.is_empty());
@@ -1062,7 +1062,7 @@ fn the_hole_of_a_binary_search_reads_as_a_reader_would_write_it() {
     let region = Region::new();
     let mut f = Fixture::new();
     // The variables, outermost first: lower, upper, mid, h, diff. Under five
-    // binders the index of `lower` is 4 and the index of `diff` is 0.
+    // binders the index of `lower` is 4 and the index of `difference` is 0.
     let index = |name: &str| match name {
         "lower" => 4,
         "upper" => 3,
@@ -1174,7 +1174,7 @@ fn the_hole_of_a_binary_search_reads_as_a_reader_would_write_it() {
         ]
     );
     assert!(out.problem.differ.is_empty());
-    // Two guarded facts for each of the two `sub` calls, and the `sub` of the
+    // Two guarded facts for each of the two `truncated_difference` calls, and the `truncated_difference` of the
     // goal's right side is the one the hypothesis already named.
     assert_eq!(
         out.problem.guarded,
@@ -1304,7 +1304,7 @@ fn every_unknown_says_which_rule_made_it() {
     let goal = f.le(halved, zero);
     let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[]);
-    // `nat(x)`, `nat(y)`, the `sub` and the `half` over it.
+    // `nat(x)`, `nat(y)`, the `truncated_difference` and the `half` over it.
     assert_eq!(
         out.kinds,
         vec![Kind::Atom, Kind::Atom, Kind::Sub, Kind::Half]

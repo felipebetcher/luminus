@@ -19,7 +19,7 @@ use num_bigint::BigUint;
 
 // ---- helpers -------------------------------------------------------------------
 
-/// The prelude of the tests, with `Nat` known in binary, and `sub`, `half`
+/// The prelude of the tests, with `Nat` known in binary, and `truncated_difference`, `half`
 /// and `u64` known by name as well.
 struct Fixture {
     p: Prelude,

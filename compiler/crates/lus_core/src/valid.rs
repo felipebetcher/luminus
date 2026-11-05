@@ -81,7 +81,7 @@ pub enum Valid<'r> {
 }
 
 /// What a `Ref(T)` read from the pieces of the address `of: Ref(U)` owes:
-/// `Lt(add(nat(address(of)), size(T)), pow2(64))`.
+/// `Lt(add(nat(address(of)), size(T)), power_of_two(64))`.
 #[derive(Clone, Debug)]
 pub struct Bound<'r> {
     /// The address whose pieces the bytes are.

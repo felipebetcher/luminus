@@ -10,7 +10,7 @@ memory = std.memory;
 Tail = type (words: Nat, block: Ref(Array(u64, words))) {
     Tail(
         top: u64,
-        tail: Access(at_offset(block, top, count = sub(words, top)), [.Uninit; sub(words, top)]),
+        tail: Access(at_offset(block, top, count = truncated_difference(words, top)), [.Uninit; truncated_difference(words, top)]),
     ),
 };
 

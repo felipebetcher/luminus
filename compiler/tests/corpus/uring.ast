@@ -1663,7 +1663,7 @@
             (field_pat to
               (name descriptor)))
           (call
-            (name convert_wrap)
+            (name wrapping_convert)
             (arg x
               (name made))
             (arg sign
@@ -2436,7 +2436,7 @@
                     (field_pat
                       (name to)))
                   (call
-                    (name convert_wrap)
+                    (name wrapping_convert)
                     (arg x
                       (name size))
                     (arg sign
@@ -2657,7 +2657,7 @@
             (field_pat to
               (name s)))
           (call
-            (name convert_wrap)
+            (name wrapping_convert)
             (arg x
               (name seconds))
             (arg sign
@@ -2669,7 +2669,7 @@
             (field_pat to
               (name rest)))
           (call
-            (name convert_wrap)
+            (name wrapping_convert)
             (arg x
               (binary %
                 (name left)
@@ -2820,7 +2820,7 @@
             (field_pat to
               (name submitting)))
           (call
-            (name convert_wrap)
+            (name wrapping_convert)
             (arg x
               (path
                 (name queue)
@@ -2834,7 +2834,7 @@
             (field_pat to
               (name waiting)))
           (call
-            (name convert_wrap)
+            (name wrapping_convert)
             (arg x
               (name wait))
             (arg sign
@@ -2846,7 +2846,7 @@
             (field_pat to
               (name number)))
           (call
-            (name convert_wrap)
+            (name wrapping_convert)
             (arg x
               (path
                 (name ring)
@@ -2993,7 +2993,7 @@
                     (field_pat to
                       (name taken)))
                   (call
-                    (name convert_wrap)
+                    (name wrapping_convert)
                     (arg x
                       (name got))
                     (arg sign
@@ -3213,10 +3213,10 @@
               (name mapped))))
         (let
           (tuple
-            (field_pat diff
+            (field_pat difference
               (name waiting)))
           (call
-            (name sub_wrap)
+            (name wrapping_difference)
             (arg a
               (path
                 (name queue)
@@ -3278,10 +3278,10 @@
               (name flushed_mapped))))
         (let
           (tuple
-            (field_pat diff
+            (field_pat difference
               (name still)))
           (call
-            (name sub_wrap)
+            (name wrapping_difference)
             (arg a
               (path
                 (name room_made)
@@ -3316,7 +3316,7 @@
             (field_pat to
               (name tail)))
           (call
-            (name convert_wrap)
+            (name wrapping_convert)
             (arg x
               (path
                 (name room_made)
@@ -3349,7 +3349,7 @@
             (field_pat to
               (name numbered)))
           (call
-            (name convert_wrap)
+            (name wrapping_convert)
             (arg x
               (name slot))
             (arg sign
@@ -3377,7 +3377,7 @@
             (field_pat sum
               (name next)))
           (call
-            (name add_wrap)
+            (name wrapping_sum)
             (arg a
               (path
                 (name room_made)
@@ -3408,7 +3408,7 @@
                 (arg pending
                   (path
                     (call
-                      (name add_wrap)
+                      (name wrapping_sum)
                       (arg a
                         (path
                           (name room_made)
@@ -3503,7 +3503,7 @@
             (field_pat to
               (name seen)))
           (call
-            (name convert_wrap)
+            (name wrapping_convert)
             (arg x
               (path
                 (name queue)
@@ -3572,7 +3572,7 @@
             (field_pat sum
               (name next)))
           (call
-            (name add_wrap)
+            (name wrapping_sum)
             (arg a
               (path
                 (name queue)
@@ -3598,7 +3598,7 @@
             (field_pat to
               (name wide_low)))
           (call
-            (name convert_wrap)
+            (name wrapping_convert)
             (arg x
               (name low))
             (arg sign
@@ -3610,7 +3610,7 @@
             (field_pat to
               (name wide_high)))
           (call
-            (name convert_wrap)
+            (name wrapping_convert)
             (arg x
               (name high))
             (arg sign
@@ -3622,7 +3622,7 @@
             (field_pat to
               (name signed)))
           (call
-            (name convert_wrap)
+            (name wrapping_convert)
             (arg x
               (name result))
             (arg sign
@@ -3742,10 +3742,10 @@
       (block
         (let
           (tuple
-            (field_pat diff
+            (field_pat difference
               (name number)))
           (call
-            (name sub_wrap)
+            (name wrapping_difference)
             (arg a
               (number 0))
             (arg b

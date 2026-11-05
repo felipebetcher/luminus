@@ -67,7 +67,7 @@ fn a_drop_is_the_content_of_a_piece_under_its_bound() {
     );
 }
 
-/// With no fact about `m`, the `drop` is `sub(n, k)` cells long and nothing
+/// With no fact about `m`, the `drop` is `truncated_difference(n, k)` cells long and nothing
 /// says that this is `m`.
 #[test]
 fn a_drop_with_no_bound_owes_its_length() {

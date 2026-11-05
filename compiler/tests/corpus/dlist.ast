@@ -830,12 +830,12 @@
                 (let
                   (name linked)
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (name first))
                     (arg
                       (call
-                        (name cong)
+                        (name congruence)
                         (arg
                           (lambda
                             (field_pat
@@ -855,7 +855,7 @@
                                       (name next))))))))
                         (arg
                           (call
-                            (name sym)
+                            (name symmetry)
                             (arg
                               (name moved))))))))
                 (tail
@@ -1151,12 +1151,12 @@
                 (let
                   (name linked)
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (name first))
                     (arg
                       (call
-                        (name cong)
+                        (name congruence)
                         (arg
                           (lambda
                             (field_pat
@@ -1181,7 +1181,7 @@
                     (ctor Ended)
                     (arg
                       (call
-                        (name cong)
+                        (name congruence)
                         (arg
                           (lambda
                             (field_pat
@@ -2274,7 +2274,7 @@
                   (let
                     (name end_same)
                     (call
-                      (name cong)
+                      (name congruence)
                       (arg
                         (lambda
                           (field_pat
@@ -2293,10 +2293,10 @@
                   (let
                     (name here)
                     (call
-                      (name trans)
+                      (name transitivity)
                       (arg
                         (call
-                          (name sym)
+                          (name symmetry)
                           (arg
                             (call
                               (name last_snoc)
@@ -2308,10 +2308,10 @@
                                 (name final))))))
                       (arg
                         (call
-                          (name trans)
+                          (name transitivity)
                           (arg
                             (call
-                              (name sym)
+                              (name symmetry)
                               (arg
                                 (name end_same))))
                           (arg
@@ -2319,7 +2319,7 @@
                   (let
                     (name start_same)
                     (call
-                      (name cong)
+                      (name congruence)
                       (arg
                         (lambda
                           (field_pat
@@ -2338,7 +2338,7 @@
                   (let
                     (name begins)
                     (call
-                      (name trans)
+                      (name transitivity)
                       (arg
                         (name start_same))
                       (arg
@@ -3327,7 +3327,7 @@
                 (let
                   (name joined)
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
                         (name snoc_same)
@@ -3335,12 +3335,12 @@
                           (name new_entry))
                         (arg
                           (call
-                            (name sym)
+                            (name symmetry)
                             (arg
                               (name one))))))
                     (arg
                       (call
-                        (name sym)
+                        (name symmetry)
                         (arg
                           (name two))))))
                 (let
@@ -3441,7 +3441,7 @@
                 (let
                   (name start_same)
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -3475,7 +3475,7 @@
                 (let
                   (name end_same)
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -3795,7 +3795,7 @@
                                   (name kept))))))))
                     (arg eq
                       (call
-                        (name sym)
+                        (name symmetry)
                         (arg
                           (name joined))))))
                 (let
@@ -3811,7 +3811,7 @@
                 (let
                   (name start_same)
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -3840,7 +3840,7 @@
                 (let
                   (name end_same)
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat

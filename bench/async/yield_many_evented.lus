@@ -76,7 +76,7 @@ yield_many = async function (gc: Ref(GroupCell(one, 64)), owned: Alloc(gc), open
                     waiter = waiter,
                 ).await;
                 (group = again) = driver.placed(at = gc, s, F = one, n = 64, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
-                self(item = add_wrap(a = item, b = 1).sum, live = add_wrap(a = live, b = 1).sum, sum, held = .Held(seated = driver.reseat(seated, s, .Some(value = (x = item))), group = again))
+                self(item = wrapping_sum(a = item, b = 1).sum, live = wrapping_sum(a = live, b = 1).sum, sum, held = .Held(seated = driver.reseat(seated, s, .Some(value = (x = item))), group = again))
             }
             .No {
                 (group = looked) = join_next(at = gc, bound = driver.forever, group = group).await;
@@ -85,7 +85,7 @@ yield_many = async function (gc: Ref(GroupCell(one, 64)), owned: Alloc(gc), open
                     .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
                         (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = one.Output(got_args), access = finished);
                         (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = one, n = 64, args = got_args, joining = joining, result = emptied);
-                        self(item, live = sub_wrap(a = live, b = 1).diff, sum = add_wrap(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
+                        self(item, live = wrapping_difference(a = live, b = 1).difference, sum = wrapping_sum(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
                     }
                     .NotYet(group = waiting) { self(item, live, sum, held = .Held(seated = seated, group = waiting)) }
                     .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {

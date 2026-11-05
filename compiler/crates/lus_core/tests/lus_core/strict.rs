@@ -19,10 +19,10 @@ use lus_testkit::with_big_stack;
 
 // ---- the fixture -----------------------------------------------------------
 
-/// `Nat` in binary with `add` and `sub`, and the pieces of `machine.lus`
+/// `Nat` in binary with `add` and `truncated_difference`, and the pieces of `machine.lus`
 /// the equations read: `u64`, `nat`, `Lt`, `Equal`, `Decision`, `Result`, the keys
 /// `Sign` and `Width`, the operations `add_exact`, `sub_exact`, `lt` and
-/// `eq` and the checked form `add_checked` (`lang.md` 2.11 and 2.12), and the
+/// `eq` and the checked form `checked_sum` (`lang.md` 2.11 and 2.12), and the
 /// decided holes of the proofs their equations give on literals. The
 /// operands are of `u64`: the rules read the literals and never the type of
 /// an operand. `puts` has no equation, and `Fuel` is a type of class `ghost`, the
@@ -360,7 +360,7 @@ impl Fx {
         self.b.app(head, args)
     }
 
-    /// `left - right`: `sub_exact(.Unsigned, .W64, left, right, proof).diff`.
+    /// `left - right`: `sub_exact(.Unsigned, .W64, left, right, proof).difference`.
     fn minus(&mut self, left: TermId, right: TermId) -> TermId {
         let proof = self.proof();
         let call = self.operation(self.sub_exact, left, right, &[proof]);

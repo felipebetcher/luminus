@@ -51,13 +51,13 @@ pub Equal = prop type (T: Type, left: T, right: T) {
     pub Refl: Self(left, left),
 };
 
-pub sym = function (T: Type, a: T, b: T, eq: a == b) -> b == a {
+pub symmetry = function (T: Type, a: T, b: T, eq: a == b) -> b == a {
     match eq {
         .Refl { .Refl }
     }
 };
 
-pub trans = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {
+pub transitivity = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {
     match bc {
         .Refl { ab }
     }
@@ -66,7 +66,7 @@ pub trans = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a ==
 // Apply a function to both sides. `f` occurs in the result only applied, where
 // unification cannot find it, so it is positional:
 // cong(function (n) { .Succ(n) }, eq).
-pub cong = function (
+pub congruence = function (
     A: Type,
     B: Type,
     f: ghost function (x: A) -> B,
@@ -101,7 +101,7 @@ pub cast = function (
 // first binder: what they would capture of the scope around them is given
 // to them (lang.md 2.5). The checker writes these where a family it builds
 // would name what a lambda does not capture (lang.md 3.4).
-pub cong_with = function (
+pub congruence_with = function (
     H: Type,
     A: function (held: H) -> Type,
     B: function (held: H) -> Type,
@@ -226,7 +226,7 @@ pub add = function (a: Nat, b: Nat) -> Nat {
 
 // Truncated subtraction: sub(a, b) = 0 when b > a. Recursion is on b, so
 // sub(n, .Zero) reduces to n by computation alone.
-pub sub = function (a: Nat, b: Nat) -> Nat {
+pub truncated_difference = function (a: Nat, b: Nat) -> Nat {
     match b {
         .Zero { a }
         .Succ(b1) {
@@ -255,7 +255,7 @@ pub half = function (n: Nat) -> Nat {
 // w. `w` occurs nowhere else, so it is positional: pow2(64). On a closed width
 // the checker computes it in binary, so pow2(64) is the literal
 // 18446744073709551616 (lang.md 2.11).
-pub pow2 = function (w: Nat) -> Nat {
+pub power_of_two = function (w: Nat) -> Nat {
     match w {
         .Zero { 1 }
         .Succ(w1) { self(w1) + self(w1) }
@@ -302,17 +302,17 @@ rem_count = function (a: Nat, d: Nat, u: Nat) -> Nat {
 // The quotient, rounded down, and the remainder. Both are total: div(a, 0) is
 // 0 and rem(a, 0) is `a`. What divides on the machine owes that the divisor is
 // not zero (machine.lus).
-pub div = function (a: Nat, b: Nat) -> Nat {
+pub nat_total_quotient = function (a: Nat, b: Nat) -> Nat {
     match b {
         .Zero { .Zero }
         .Succ(d) { div_count(a, d, .Zero, d) }
     }
 };
 
-pub rem = function (a: Nat, b: Nat) -> Nat {
+pub nat_total_remainder = function (a: Nat, b: Nat) -> Nat {
     match b {
         .Zero { a }
-        .Succ(d) { sub(d, rem_count(a, d, d)) }
+        .Succ(d) { truncated_difference(d, rem_count(a, d, d)) }
     }
 };
 
@@ -337,7 +337,7 @@ bit = function (op: Bitwise, a: Nat, b: Nat) -> Nat {
         .Xor {
             match a {
                 .Zero { b }
-                .Succ(_) { sub(1, b) }
+                .Succ(_) { truncated_difference(1, b) }
             }
         }
     }
@@ -351,7 +351,7 @@ pub bitwise = function (op: Bitwise, w: Nat, a: Nat, b: Nat) -> Nat {
         .Zero { .Zero }
         .Succ(w1) {
             rest = self(op, w1, half(a), half(b));
-            bit(op, rem(a, 2), rem(b, 2)) + { rest + rest }
+            bit(op, nat_total_remainder(a, 2), nat_total_remainder(b, 2)) + { rest + rest }
         }
     }
 };

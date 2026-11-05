@@ -21,7 +21,7 @@ pub Ord = free type (T: Type) {
         less: function (a: T, b: T) -> ghost Type,
         lt: function (a: T, b: T) -> Decision(less(a, b)),
         eq: function (a: T, b: T) -> Decision(a == b),
-        trans: function (a: T, b: T, c: T, ab: less(a, b), bc: less(b, c)) -> less(a, c),
+        transitivity: function (a: T, b: T, c: T, ab: less(a, b), bc: less(b, c)) -> less(a, c),
         total: function (a: T, b: T, no_lt: Not(less(a, b)), no_eq: a != b) -> less(b, a),
     ),
 };

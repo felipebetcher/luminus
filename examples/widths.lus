@@ -21,10 +21,10 @@
 // `==` is used at every type in `main`.
 //
 // A value goes to another type by name, to another sign too. `convert` owes
-// that the value fits the type it goes to, `convert_checked` decides it when
-// the program runs, and `convert_wrap` keeps the bits. Each finds the type it
+// that the value fits the type it goes to, `checked_convert` decides it when
+// the program runs, and `wrapping_convert` keeps the bits. Each finds the type it
 // comes from in its operand, and the call writes the type it goes to.
-// `add_wrap` and `add_checked` are the two other sums: a call by name finds
+// `wrapping_sum` and `checked_sum` are the two other sums: a call by name finds
 // its sign and its width in its operands, as an operator does.
 //
 // Every input is read from an array in the frame, so no call is a closed
@@ -133,7 +133,7 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
         .Yes { }
         .No { puts(text = "convert to a narrower type is wrong"); }
     };
-    match convert_checked(x = longs[2], sign = .Unsigned, width = .W8) {
+    match checked_convert(x = longs[2], sign = .Unsigned, width = .W8) {
         .Some { puts(text = "convert_checked is wrong"); }
         .None { }
     };
@@ -144,23 +144,23 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
         .Yes { }
         .No { puts(text = "convert to another sign is wrong"); }
     };
-    match convert_checked(x = odd[0], sign = .Unsigned, width = .W8) {
+    match checked_convert(x = odd[0], sign = .Unsigned, width = .W8) {
         .Some { puts(text = "convert_checked of a value below zero is wrong"); }
         .None { }
     };
-    (to = cut) = convert_wrap(x = odd[0], sign = .Unsigned, width = .W8);
+    (to = cut) = wrapping_convert(x = odd[0], sign = .Unsigned, width = .W8);
     match cut == 249 {
         .Yes { }
         .No { puts(text = "convert_wrap is wrong"); }
     };
 
     // 250 + 15 is 265, which is 9 modulo 256.
-    (sum) = add_wrap(a = bytes[2], b = bytes[1]);
+    (sum) = wrapping_sum(a = bytes[2], b = bytes[1]);
     match sum == 9 {
         .Yes { }
         .No { puts(text = "add_wrap is wrong"); }
     };
-    match add_checked(a = bytes[2], b = bytes[1]) {
+    match checked_sum(a = bytes[2], b = bytes[1]) {
         .Ok { puts(text = "add_checked is wrong"); }
         .Error { }
     };

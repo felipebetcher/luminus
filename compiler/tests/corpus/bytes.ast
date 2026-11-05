@@ -119,10 +119,10 @@
                         (name k))))))))
           (arg
             (call
-              (name rem)
+              (name nat_total_remainder)
               (arg
                 (call
-                  (name div)
+                  (name nat_total_quotient)
                   (arg
                     (call
                       (name nat)
@@ -133,7 +133,7 @@
                             (name of))))))
                   (arg
                     (call
-                      (name pow2)
+                      (name power_of_two)
                       (arg
                         (call
                           (name mul)
@@ -171,7 +171,7 @@
                     (name n))))))
           (arg
             (call
-              (name rem)
+              (name nat_total_remainder)
               (arg
                 (name n))
               (arg
@@ -221,7 +221,7 @@
                         (self_fn)
                         (arg
                           (call
-                            (name div)
+                            (name nat_total_quotient)
                             (arg
                               (name n))
                             (arg
@@ -261,7 +261,7 @@
                   (name x))))
             (arg
               (call
-                (name div)
+                (name nat_total_quotient)
                 (arg
                   (call
                     (name bits)
@@ -591,7 +591,7 @@
                       (block
                         (tail
                           (call
-                            (name cong)
+                            (name congruence)
                             (arg
                               (lambda
                                 (field_pat
@@ -620,7 +620,7 @@
                       (block
                         (tail
                           (call
-                            (name cong)
+                            (name congruence)
                             (arg
                               (lambda
                                 (field_pat
@@ -1161,7 +1161,7 @@
                       (name low))
                     (arg
                       (call
-                        (name sub)
+                        (name truncated_difference)
                         (arg
                           (name place))
                         (arg
@@ -1329,7 +1329,7 @@
                         (name replicate)
                         (arg
                           (call
-                            (name sub)
+                            (name truncated_difference)
                             (arg
                               (name offset))
                             (arg
@@ -1829,7 +1829,7 @@
                                   reach))))
                           (arg
                             (call
-                              (name pow2)
+                              (name power_of_two)
                               (arg
                                 (number 64)))))))))))
             (branch
@@ -3393,7 +3393,7 @@
                       (block
                         (tail
                           (call
-                            (name cong)
+                            (name congruence)
                             (arg
                               (lambda
                                 (field_pat
@@ -4102,7 +4102,7 @@
                                       (number 0))
                                     (arg
                                       (call
-                                        (name sub)
+                                        (name truncated_difference)
                                         (arg
                                           (name size))
                                         (arg
@@ -4394,7 +4394,7 @@
                               (block
                                 (tail
                                   (call
-                                    (name cong)
+                                    (name congruence)
                                     (arg
                                       (lambda
                                         (field_pat
@@ -4428,7 +4428,7 @@
                               (block
                                 (tail
                                   (call
-                                    (name cong)
+                                    (name congruence)
                                     (arg
                                       (lambda
                                         (field_pat
@@ -4538,7 +4538,7 @@
                               (block
                                 (tail
                                   (call
-                                    (name cong)
+                                    (name congruence)
                                     (arg
                                       (lambda
                                         (field_pat
@@ -4572,7 +4572,7 @@
                               (block
                                 (tail
                                   (call
-                                    (name cong)
+                                    (name congruence)
                                     (arg
                                       (lambda
                                         (field_pat
@@ -4624,7 +4624,7 @@
             (name fit)
             (arg
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (name n))
                 (arg
@@ -4705,7 +4705,7 @@
             (name fit)
             (arg
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (name n))
                 (arg
@@ -4868,7 +4868,7 @@
                       (block
                         (tail
                           (call
-                            (name cong)
+                            (name congruence)
                             (arg
                               (lambda
                                 (field_pat
@@ -4940,7 +4940,7 @@
               (block
                 (tail
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -5107,7 +5107,7 @@
               (block
                 (tail
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -5124,7 +5124,7 @@
                         (self_fn)
                         (arg
                           (call
-                            (name div)
+                            (name nat_total_quotient)
                             (arg
                               (name n))
                             (arg
@@ -5204,10 +5204,10 @@
       (block
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
-                (name sym)
+                (name symmetry)
                 (arg
                   (call
                     (name take_take)
@@ -5217,10 +5217,10 @@
                       (name fits))))))
             (arg
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -5321,7 +5321,7 @@
       (block
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
                 (name window_take)
@@ -5405,7 +5405,7 @@
             (name take)
             (arg
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (name n))
                 (arg
@@ -5422,7 +5422,7 @@
             (name fit)
             (arg
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (name n))
                 (arg
@@ -5448,7 +5448,7 @@
                     (name k))
                   (arg
                     (call
-                      (name sub)
+                      (name truncated_difference)
                       (arg
                         (name n))
                       (arg
@@ -5458,10 +5458,10 @@
           (hole))
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
-                (name sym)
+                (name symmetry)
                 (arg
                   (call
                     (name drop_take)
@@ -5469,7 +5469,7 @@
                       (name k))
                     (arg
                       (call
-                        (name sub)
+                        (name truncated_difference)
                         (arg
                           (name n))
                         (arg
@@ -5478,10 +5478,10 @@
                       (name seen))))))
             (arg
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -5504,10 +5504,10 @@
                       (name whole))))
                 (arg
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
-                        (name cong)
+                        (name congruence)
                         (arg
                           (lambda
                             (field_pat
@@ -5630,7 +5630,7 @@
       (block
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
                 (name window_take)
@@ -5749,7 +5749,7 @@
             (name take)
             (arg
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (name n))
                 (arg
@@ -5771,7 +5771,7 @@
             (name fit)
             (arg
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (name n))
                 (arg
@@ -5782,10 +5782,10 @@
       (block
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
-                (name cong)
+                (name congruence)
                 (arg
                   (lambda
                     (field_pat
@@ -5797,7 +5797,7 @@
                             (name take)
                             (arg
                               (call
-                                (name sub)
+                                (name truncated_difference)
                                 (arg
                                   (name n))
                                 (arg
@@ -5806,7 +5806,7 @@
                               (name list))))))))
                 (arg
                   (call
-                    (name sym)
+                    (name symmetry)
                     (arg
                       (call
                         (name drop_drop)
@@ -5818,7 +5818,7 @@
                           (name bytes))))))))
             (arg
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (call
                     (name window_drop)
@@ -5842,7 +5842,7 @@
                       (name window))))
                 (arg
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -5854,7 +5854,7 @@
                                 (name fit)
                                 (arg
                                   (call
-                                    (name sub)
+                                    (name truncated_difference)
                                     (arg
                                       (name n))
                                     (arg
@@ -6655,7 +6655,7 @@
                               (name Equal)
                               (arg
                                 (call
-                                  (name sub)
+                                  (name truncated_difference)
                                   (arg
                                     (call
                                       (name add)
@@ -6997,7 +6997,7 @@
                               (name Equal)
                               (arg
                                 (call
-                                  (name sub)
+                                  (name truncated_difference)
                                   (arg
                                     (call
                                       (name add)
@@ -7407,7 +7407,7 @@
                         (name width))
                       (arg
                         (call
-                          (name sub)
+                          (name truncated_difference)
                           (arg
                             (name size))
                           (arg
@@ -7437,7 +7437,7 @@
                       (name past))))
                 (tail
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (name got))
                     (arg
@@ -7500,7 +7500,7 @@
               (name take)
               (arg
                 (call
-                  (name sub)
+                  (name truncated_difference)
                   (arg
                     (name room))
                   (arg
@@ -7522,7 +7522,7 @@
               (name fit)
               (arg
                 (call
-                  (name sub)
+                  (name truncated_difference)
                   (arg
                     (name room))
                   (arg
@@ -7602,7 +7602,7 @@
                 (let
                   (name long)
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
                         (name length_contents)
@@ -7622,7 +7622,7 @@
                             right))))))
                 (tail
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
                         (name window_in)
@@ -7768,7 +7768,7 @@
                 (let
                   (name cell_count)
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -7787,7 +7787,7 @@
                                       (name element))))))))))
                     (arg
                       (call
-                        (name sym)
+                        (name symmetry)
                         (arg
                           (name long))))))
                 (let
@@ -8288,14 +8288,14 @@
                       (name Le)
                       (arg
                         (call
-                          (name sub)
+                          (name truncated_difference)
                           (arg
                             (name offset))
                           (arg
                             (name from))))
                       (arg
                         (call
-                          (name sub)
+                          (name truncated_difference)
                           (arg
                             (name room))
                           (arg
@@ -8319,7 +8319,7 @@
                         (name replicate)
                         (arg
                           (call
-                            (name sub)
+                            (name truncated_difference)
                             (arg
                               (name offset))
                             (arg
@@ -8342,7 +8342,7 @@
                           (ctor Uninit))
                         (arg count
                           (call
-                            (name sub)
+                            (name truncated_difference)
                             (arg
                               (name offset))
                             (arg
@@ -8366,7 +8366,7 @@
                                 (name at))))
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name offset))
                               (arg
@@ -8386,24 +8386,24 @@
                       (name Equal)
                       (arg
                         (call
-                          (name sub)
+                          (name truncated_difference)
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name room))
                               (arg
                                 (name from))))
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name offset))
                               (arg
                                 (name from))))))
                       (arg
                         (call
-                          (name sub)
+                          (name truncated_difference)
                           (arg
                             (name room))
                           (arg
@@ -8419,7 +8419,7 @@
                           (name take)
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name room))
                               (arg
@@ -8441,7 +8441,7 @@
                           (name fit)
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name room))
                               (arg
@@ -8482,7 +8482,7 @@
                             (name part))))
                       (arg
                         (call
-                          (name sub)
+                          (name truncated_difference)
                           (arg
                             (name room))
                           (arg
@@ -8632,10 +8632,10 @@
                       (name Equal)
                       (arg
                         (call
-                          (name sub)
+                          (name truncated_difference)
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name room))
                               (arg
@@ -8647,7 +8647,7 @@
                                 (name part))))))
                       (arg
                         (call
-                          (name sub)
+                          (name truncated_difference)
                           (arg
                             (name room))
                           (arg
@@ -8663,7 +8663,7 @@
                           (name take)
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name room))
                               (arg
@@ -8685,7 +8685,7 @@
                           (name fit)
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name room))
                               (arg
@@ -9038,7 +9038,7 @@
                       (arg
                         (name tag))))
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
                         (name length_contents)
@@ -9069,12 +9069,12 @@
                 (let
                   (name read_tag)
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (name first))
                     (arg
                       (call
-                        (name trans)
+                        (name transitivity)
                         (arg
                           (call
                             (name fit_fit)
@@ -9129,7 +9129,7 @@
                           (number 0))
                         (arg
                           (call
-                            (name sub)
+                            (name truncated_difference)
                             (arg
                               (name size))
                             (arg
@@ -9431,7 +9431,7 @@
                       (arg
                         (name width))))
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
                         (name length_contents)
@@ -9980,7 +9980,7 @@
                           (name size))))
                     (arg
                       (call
-                        (name sub)
+                        (name truncated_difference)
                         (arg
                           (name room))
                         (arg
@@ -10018,7 +10018,7 @@
                                         (name element))))))))
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name room))
                               (arg
@@ -10098,7 +10098,7 @@
                                     (name inner))))))
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name room))
                               (arg
@@ -10152,7 +10152,7 @@
                                 (name size))))
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name room))
                               (arg
@@ -10200,7 +10200,7 @@
                                 (name at))))
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name offset))
                               (arg
@@ -10295,7 +10295,7 @@
                           (name at))))
                     (arg
                       (call
-                        (name sub)
+                        (name truncated_difference)
                         (arg
                           (name room))
                         (arg
@@ -10331,7 +10331,7 @@
                                 (name size))))
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name room))
                               (arg
@@ -10351,7 +10351,7 @@
                                 (name tag))))
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name start))
                               (arg
@@ -10377,7 +10377,7 @@
                             (number 0))
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name size))
                               (arg
@@ -10409,7 +10409,7 @@
                                 (name size))))
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name room))
                               (arg
@@ -10541,7 +10541,7 @@
                                 (name size))))
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name room))
                               (arg
@@ -10606,7 +10606,7 @@
                                           (name width))))
                                     (arg
                                       (call
-                                        (name sub)
+                                        (name truncated_difference)
                                         (arg
                                           (name size))
                                         (arg
@@ -10702,7 +10702,7 @@
               (block
                 (tail
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -10813,7 +10813,7 @@
               (block
                 (tail
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -11119,12 +11119,12 @@
                       (arg
                         (name seen))))))))
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (name tail))
             (arg
               (call
-                (name cong)
+                (name congruence)
                 (arg
                   (lambda
                     (field_pat
@@ -11140,7 +11140,7 @@
                               (name list))))))))
                 (arg
                   (call
-                    (name sym)
+                    (name symmetry)
                     (arg
                       (call
                         (name drop_drop)
@@ -11152,7 +11152,7 @@
                           (name bytes))))))))))
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
                 (name fit_append)
@@ -11166,10 +11166,10 @@
                   (name long))))
             (arg
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -11192,10 +11192,10 @@
                       (name head))))
                 (arg
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
-                        (name cong)
+                        (name congruence)
                         (arg
                           (lambda
                             (field_pat
@@ -11218,7 +11218,7 @@
                           (name rest))))
                     (arg
                       (call
-                        (name sym)
+                        (name symmetry)
                         (arg
                           (call
                             (name take_add)
@@ -11353,7 +11353,7 @@
               (name head))
             (arg
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (call
                     (name fit_nil)
@@ -11361,15 +11361,15 @@
                       (name m))))
                 (arg
                   (call
-                    (name sym)
+                    (name symmetry)
                     (arg
                       (name blank))))))))
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
-                (name cong)
+                (name congruence)
                 (arg
                   (lambda
                     (field_pat
@@ -11390,7 +11390,7 @@
                               (name list))))))))
                 (arg
                   (call
-                    (name sym)
+                    (name symmetry)
                     (arg
                       (call
                         (name append_nil)
@@ -11582,7 +11582,7 @@
                 (name size))))
           (arg
             (call
-              (name sub)
+              (name truncated_difference)
               (arg
                 (name room))
               (arg
@@ -11621,7 +11621,7 @@
               (name at))
             (arg
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (name room))
                 (arg
@@ -11644,7 +11644,7 @@
                     (name size))
                   (arg
                     (call
-                      (name sub)
+                      (name truncated_difference)
                       (arg
                         (name room))
                       (arg
@@ -12014,7 +12014,7 @@
                                   (name size))))
                             (arg
                               (call
-                                (name sym)
+                                (name symmetry)
                                 (arg
                                   (path
                                     (name pads)
@@ -12046,10 +12046,10 @@
                         (let
                           (name here)
                           (call
-                            (name trans)
+                            (name transitivity)
                             (arg
                               (call
-                                (name sym)
+                                (name symmetry)
                                 (arg
                                   (call
                                     (name fit_exact)
@@ -12348,7 +12348,7 @@
                           (name width))))
                     (arg
                       (call
-                        (name sub)
+                        (name truncated_difference)
                         (arg
                           (name size))
                         (arg
@@ -12420,7 +12420,7 @@
                 (let
                   (name rest)
                   (call
-                    (name sub)
+                    (name truncated_difference)
                     (arg
                       (name size))
                     (arg
@@ -12449,7 +12449,7 @@
                       (name long))
                     (arg
                       (call
-                        (name sym)
+                        (name symmetry)
                         (arg
                           (name read))))
                     (arg
@@ -12487,7 +12487,7 @@
                           (name niche))))
                     (arg
                       (call
-                        (name sym)
+                        (name symmetry)
                         (arg
                           (path
                             (name pads)
@@ -12619,7 +12619,7 @@
             (name fit)
             (arg
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (name room))
                 (arg
@@ -12638,7 +12638,7 @@
             (name take)
             (arg
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (name room))
                 (arg
@@ -12710,7 +12710,7 @@
                 (let
                   (name long)
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
                         (name length_contents)
@@ -12753,7 +12753,7 @@
                               (arg
                                 (name bytes))))))))
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
                         (name fit_exact)
@@ -12761,7 +12761,7 @@
                           (name long))))
                     (arg
                       (call
-                        (name sym)
+                        (name symmetry)
                         (arg
                           (name read))))))
                 (tail
@@ -13034,7 +13034,7 @@
                 (let
                   (name counted)
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -13595,10 +13595,10 @@
                 (let
                   (name here)
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
-                        (name sym)
+                        (name symmetry)
                         (arg
                           (call
                             (name fit_exact)
@@ -13616,7 +13616,7 @@
                           (name fit)
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name room))
                               (arg
@@ -13628,7 +13628,7 @@
                           (name take)
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name room))
                               (arg
@@ -13732,7 +13732,7 @@
                       (name tail))
                     (arg
                       (call
-                        (name sub)
+                        (name truncated_difference)
                         (arg
                           (name room))
                         (arg
@@ -13746,7 +13746,7 @@
                 (let
                   (name gap)
                   (call
-                    (name sub)
+                    (name truncated_difference)
                     (arg
                       (name offset))
                     (arg
@@ -13825,7 +13825,7 @@
                               (name part))))
                         (arg
                           (call
-                            (name sub)
+                            (name truncated_difference)
                             (arg
                               (name room))
                             (arg
@@ -13844,7 +13844,7 @@
                           (name gap))))
                     (arg
                       (call
-                        (name sym)
+                        (name symmetry)
                         (arg
                           (path
                             (name pads)
@@ -13871,14 +13871,14 @@
                                     (name part))))
                               (arg
                                 (call
-                                  (name sub)
+                                  (name truncated_difference)
                                   (arg
                                     (name room))
                                   (arg
                                     (name end))))))))
                       (arg
                         (call
-                          (name sub)
+                          (name truncated_difference)
                           (arg
                             (name room))
                           (arg
@@ -13944,20 +13944,20 @@
               (block
                 (tail
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
                         (name fit_nil)
                         (arg
                           (call
-                            (name sub)
+                            (name truncated_difference)
                             (arg
                               (name room))
                             (arg
                               (name from))))))
                     (arg
                       (call
-                        (name sym)
+                        (name symmetry)
                         (arg
                           (name pads))))))))
             (branch
@@ -14097,7 +14097,7 @@
                       (arg
                         (name tag))))
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
                         (name length_contents)
@@ -14135,7 +14135,7 @@
                       (name at))
                     (arg
                       (call
-                        (name sub)
+                        (name truncated_difference)
                         (arg
                           (name start))
                         (arg
@@ -14144,7 +14144,7 @@
                       (name word_long))
                     (arg
                       (call
-                        (name sym)
+                        (name symmetry)
                         (arg
                           (path
                             (name read)
@@ -14165,7 +14165,7 @@
                             (name tag))
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name start))
                               (arg
@@ -14214,7 +14214,7 @@
                           (name fit)
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name size))
                               (arg
@@ -14226,7 +14226,7 @@
                           (name take)
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name size))
                               (arg
@@ -14262,7 +14262,7 @@
                       (number 0))
                     (arg
                       (call
-                        (name sub)
+                        (name truncated_difference)
                         (arg
                           (name size))
                         (arg
@@ -14291,7 +14291,7 @@
                       (name records))
                     (arg
                       (call
-                        (name sub)
+                        (name truncated_difference)
                         (arg
                           (name size))
                         (arg
@@ -14319,7 +14319,7 @@
                             (name start))
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name size))
                               (arg
@@ -14680,7 +14680,7 @@
                       (arg
                         (name width))))
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
                         (name length_contents)
@@ -15025,7 +15025,7 @@
           (hole))
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (name window))
             (arg
@@ -15328,7 +15328,7 @@
       (block
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
                 (name retype_retype)
@@ -15403,7 +15403,7 @@
       (block
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
                 (name retype_retype)
@@ -15536,7 +15536,7 @@
                         (name Equal)
                         (arg
                           (call
-                            (name rem)
+                            (name nat_total_remainder)
                             (arg
                               (call
                                 (name nat)
@@ -15551,7 +15551,7 @@
                           (number 0))))))))
             (arg eq
               (call
-                (name sym)
+                (name symmetry)
                 (arg
                   (call
                     (name bytes_of_address)
@@ -16004,7 +16004,7 @@
               (block
                 (tail
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -16070,7 +16070,7 @@
                   (name values))))
             (arg
               (call
-                (name div)
+                (name nat_total_quotient)
                 (arg
                   (call
                     (name bits)
@@ -16265,7 +16265,7 @@
                       (block
                         (tail
                           (call
-                            (name cong)
+                            (name congruence)
                             (arg
                               (lambda
                                 (field_pat
@@ -16421,7 +16421,7 @@
                 (name values))))
           (arg
             (call
-              (name div)
+              (name nat_total_quotient)
               (arg
                 (call
                   (name bits)
@@ -16459,7 +16459,7 @@
       (block
         (tail
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -16473,7 +16473,7 @@
                           (name bytes))))))))
             (arg
               (call
-                (name sym)
+                (name symmetry)
                 (arg
                   (call
                     (name bytes_from_numbers)
@@ -16513,7 +16513,7 @@
                 (name at))
               (arg
                 (call
-                  (name div)
+                  (name nat_total_quotient)
                   (arg
                     (call
                       (name bits)
@@ -16537,7 +16537,7 @@
             (name take)
             (arg
               (call
-                (name div)
+                (name nat_total_quotient)
                 (arg
                   (call
                     (name bits)
@@ -16572,7 +16572,7 @@
                         (name take)
                         (arg
                           (call
-                            (name div)
+                            (name nat_total_quotient)
                             (arg
                               (call
                                 (name bits)
@@ -16596,7 +16596,7 @@
         (let
           (name count)
           (call
-            (name div)
+            (name nat_total_quotient)
             (arg
               (call
                 (name bits)
@@ -16635,7 +16635,7 @@
               (name count))))
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
                 (name slice_numbers)
@@ -16883,7 +16883,7 @@
       (block
         (tail
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -16897,7 +16897,7 @@
                           (name bytes))))))))
             (arg
               (call
-                (name sym)
+                (name symmetry)
                 (arg
                   (call
                     (name address_as_pieces)
@@ -16955,7 +16955,7 @@
                     (name T))))))
           (arg
             (call
-              (name pow2)
+              (name power_of_two)
               (arg
                 (number 64)))))))
     (result
@@ -17413,10 +17413,10 @@
       (block
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
-                (name sym)
+                (name symmetry)
                 (arg
                   (call
                     (name take_take)
@@ -17431,10 +17431,10 @@
                       (name fits))))))
             (arg
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -17574,10 +17574,10 @@
         (let
           (name left)
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
-                (name cong)
+                (name congruence)
                 (arg
                   (lambda
                     (field_pat
@@ -17593,7 +17593,7 @@
                               (name list))))))))
                 (arg
                   (call
-                    (name sym)
+                    (name symmetry)
                     (arg
                       (call
                         (name drop_drop)
@@ -17605,7 +17605,7 @@
                           (name bytes))))))))
             (arg
               (call
-                (name sym)
+                (name symmetry)
                 (arg
                   (call
                     (name drop_take)
@@ -17623,7 +17623,7 @@
         (let
           (name right)
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
                 (name drop_take)
@@ -17640,7 +17640,7 @@
                       (name other))))))
             (arg
               (call
-                (name cong)
+                (name congruence)
                 (arg
                   (lambda
                     (field_pat
@@ -17665,15 +17665,15 @@
                       (name other))))))))
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (name left))
             (arg
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -18336,7 +18336,7 @@
         (name Equal)
         (arg
           (call
-            (name sub)
+            (name truncated_difference)
             (arg
               (name c))
             (arg
@@ -18346,14 +18346,14 @@
             (name add)
             (arg
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (name b))
                 (arg
                   (name a))))
             (arg
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (name c))
                 (arg
@@ -18396,7 +18396,7 @@
                   (name x))))
             (arg
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (name b))
                 (arg
@@ -18443,7 +18443,7 @@
           (name s))
         (arg
           (call
-            (name sub)
+            (name truncated_difference)
             (arg
               (name r))
             (arg
@@ -18481,7 +18481,7 @@
         (name Equal)
         (arg
           (call
-            (name sub)
+            (name truncated_difference)
             (arg
               (name r))
             (arg
@@ -18493,7 +18493,7 @@
               (name s))
             (arg
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (name r))
                 (arg
@@ -18570,7 +18570,7 @@
               (name a))
             (arg
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (name b))
                 (arg
@@ -18901,7 +18901,7 @@
                           (name niche))
                         (arg
                           (call
-                            (name sub)
+                            (name truncated_difference)
                             (arg
                               (name size))
                             (arg
@@ -18914,7 +18914,7 @@
                       (name niche))
                     (arg
                       (call
-                        (name sub)
+                        (name truncated_difference)
                         (arg
                           (name size))
                         (arg
@@ -18938,7 +18938,7 @@
                         (name width))
                       (arg
                         (call
-                          (name sub)
+                          (name truncated_difference)
                           (arg
                             (name size))
                           (arg
@@ -18974,10 +18974,10 @@
                       (name width))))
                 (tail
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
-                        (name sym)
+                        (name symmetry)
                         (arg
                           (name here))))
                     (arg
@@ -19049,7 +19049,7 @@
               (name take)
               (arg
                 (call
-                  (name sub)
+                  (name truncated_difference)
                   (arg
                     (name room))
                   (arg
@@ -19071,7 +19071,7 @@
               (name take)
               (arg
                 (call
-                  (name sub)
+                  (name truncated_difference)
                   (arg
                     (name room))
                   (arg
@@ -19177,10 +19177,10 @@
                       (name size))))
                 (tail
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
-                        (name sym)
+                        (name symmetry)
                         (arg
                           (name here))))
                     (arg
@@ -19323,7 +19323,7 @@
                                   (name room))))))))
                     (arg eq
                       (call
-                        (name sym)
+                        (name symmetry)
                         (arg
                           (name long))))))
                 (let
@@ -19805,14 +19805,14 @@
                         (name add)
                         (arg
                           (call
-                            (name sub)
+                            (name truncated_difference)
                             (arg
                               (name offset))
                             (arg
                               (name from))))
                         (arg
                           (call
-                            (name sub)
+                            (name truncated_difference)
                             (arg
                               (name room))
                             (arg
@@ -19823,14 +19823,14 @@
                     (name same_skip)
                     (arg
                       (call
-                        (name sub)
+                        (name truncated_difference)
                         (arg
                           (name offset))
                         (arg
                           (name from))))
                     (arg
                       (call
-                        (name sub)
+                        (name truncated_difference)
                         (arg
                           (name room))
                         (arg
@@ -19881,7 +19881,7 @@
                           (name take)
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name room))
                               (arg
@@ -19903,7 +19903,7 @@
                           (name take)
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name room))
                               (arg
@@ -20037,7 +20037,7 @@
                               (name part))))
                         (arg
                           (call
-                            (name sub)
+                            (name truncated_difference)
                             (arg
                               (name room))
                             (arg
@@ -20053,7 +20053,7 @@
                           (name part))))
                     (arg
                       (call
-                        (name sub)
+                        (name truncated_difference)
                         (arg
                           (name room))
                         (arg
@@ -20114,7 +20114,7 @@
                           (name take)
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name room))
                               (arg
@@ -20136,7 +20136,7 @@
                           (name take)
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name room))
                               (arg
@@ -20449,7 +20449,7 @@
                           (name start))
                         (arg
                           (call
-                            (name sub)
+                            (name truncated_difference)
                             (arg
                               (name size))
                             (arg
@@ -20462,7 +20462,7 @@
                       (name start))
                     (arg
                       (call
-                        (name sub)
+                        (name truncated_difference)
                         (arg
                           (name size))
                         (arg
@@ -20481,10 +20481,10 @@
                   (tuple
                     (arg
                       (call
-                        (name trans)
+                        (name transitivity)
                         (arg
                           (call
-                            (name sym)
+                            (name symmetry)
                             (arg
                               (name first))))
                         (arg
@@ -20520,7 +20520,7 @@
                           (number 0))
                         (arg
                           (call
-                            (name sub)
+                            (name truncated_difference)
                             (arg
                               (name size))
                             (arg
@@ -20957,7 +20957,7 @@
                       (block
                         (tail
                           (call
-                            (name cong)
+                            (name congruence)
                             (arg
                               (lambda
                                 (field_pat
@@ -20982,7 +20982,7 @@
                       (block
                         (tail
                           (call
-                            (name cong)
+                            (name congruence)
                             (arg
                               (lambda
                                 (field_pat
@@ -21135,7 +21135,7 @@
             (name left))
           (arg
             (call
-              (name sub)
+              (name truncated_difference)
               (arg
                 (name n))
               (arg
@@ -21416,7 +21416,7 @@
                       (arg
                         (name s))))
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
                         (name numbers_len)
@@ -21460,7 +21460,7 @@
                     (name as_long)
                     (arg
                       (call
-                        (name trans)
+                        (name transitivity)
                         (arg
                           (call
                             (name length_contents)
@@ -21548,12 +21548,12 @@
                                       (arg
                                         (name values))))))))))))
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (name mine))
                     (arg
                       (call
-                        (name sym)
+                        (name symmetry)
                         (arg
                           (name theirs))))))
                 (let
@@ -21662,7 +21662,7 @@
                             cells))))
                     (arg
                       (call
-                        (name cong)
+                        (name congruence)
                         (arg
                           (lambda
                             (field_pat
@@ -22116,7 +22116,7 @@
           (tuple
             (arg
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (call
                     (name rep_cells_len)
@@ -22193,10 +22193,10 @@
                     (name all_room)
                     (arg
                       (call
-                        (name trans)
+                        (name transitivity)
                         (arg
                           (call
-                            (name sym)
+                            (name symmetry)
                             (arg
                               (call
                                 (name numbers_len)
@@ -22242,7 +22242,7 @@
                       (name zeros))
                     (arg
                       (call
-                        (name trans)
+                        (name transitivity)
                         (arg
                           (call
                             (name numbers_len)
@@ -22278,7 +22278,7 @@
                 (let
                   (name bytes_long)
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
                         (name length_contents)
@@ -22545,7 +22545,7 @@
               (name Equal)
               (arg
                 (call
-                  (name rem)
+                  (name nat_total_remainder)
                   (arg
                     (call
                       (name nat)
@@ -22575,7 +22575,7 @@
                         (name Equal)
                         (arg
                           (call
-                            (name rem)
+                            (name nat_total_remainder)
                             (arg
                               (call
                                 (name nat)
@@ -22590,7 +22590,7 @@
                           (number 0))))))))
             (arg eq
               (call
-                (name sym)
+                (name symmetry)
                 (arg
                   (call
                     (name unaligned_align)

@@ -1675,7 +1675,7 @@ fn a_call_through_a_field_that_runs_bound_by_a_pattern_is_no_term() {
     tk.refused(f, Why::Action);
 }
 
-/// `extern cong: function (f: function (x: u64) -> u64, a: u64, b: u64, same:
+/// `extern congruence: function (f: function (x: u64) -> u64, a: u64, b: u64, same:
 /// Eq(u64, a, b)) -> Eq(u64, f(a), f(b));`: its result is a fact and no
 /// binder is used once, so it is erased and holds every binder at `ghost`,
 /// whatever its type. So `f` is closed, and the calls through it in the

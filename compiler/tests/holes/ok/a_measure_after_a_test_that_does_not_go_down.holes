@@ -12,5 +12,5 @@ hole compiler/tests/holes/ok/a_measure_after_a_test_that_does_not_go_down/main.l
   hypothesis the hypothesis of the branch `.Yes(proof = below)` at line 11: lt(a = n, b = limit) == Yes
   hypothesis differ: n != 0
   hypothesis the hypothesis of the branch `.No(refutation = differ)` at line 14: eq(a = n, b = 0) == No
-  hypothesis the `same` of `n / 2` at line 17: Is(Div, quotient, n, 2)
+  hypothesis the `same` of `n / 2` at line 17: Is(Quotient, quotient, n, 2)
   decided

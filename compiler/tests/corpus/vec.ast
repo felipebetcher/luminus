@@ -132,7 +132,7 @@
                     (repeat
                       (ctor Uninit)
                       (call
-                        (name sub)
+                        (name truncated_difference)
                         (arg
                           (call
                             (name nat)
@@ -702,7 +702,7 @@
               (repeat
                 (ctor Uninit)
                 (call
-                  (name sub)
+                  (name truncated_difference)
                   (arg
                     (call
                       (name nat)
@@ -878,7 +878,7 @@
               (repeat
                 (ctor Uninit)
                 (call
-                  (name sub)
+                  (name truncated_difference)
                   (arg
                     (call
                       (name nat)
@@ -932,7 +932,7 @@
               (repeat
                 (ctor Uninit)
                 (call
-                  (name sub)
+                  (name truncated_difference)
                   (arg
                     (call
                       (name nat)
@@ -947,7 +947,7 @@
               (repeat
                 (ctor Uninit)
                 (call
-                  (name sub)
+                  (name truncated_difference)
                   (arg
                     (call
                       (name nat)
@@ -973,7 +973,7 @@
                   (name T))))
             (arg count
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (call
                     (name nat)
@@ -986,7 +986,7 @@
                       (name len))))))
             (arg first
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (call
                     (name nat)
@@ -1332,7 +1332,7 @@
                   (field_pat sum
                     (name double))))))
           (call
-            (name add_checked)
+            (name checked_sum)
             (arg a
               (name cap))
             (arg b
@@ -1547,7 +1547,7 @@
               (hole))
             (arg spare
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (call
                     (name nat)
@@ -1562,7 +1562,7 @@
                       (name len))))))
             (arg rest
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (call
                     (name nat)
@@ -1640,7 +1640,7 @@
                   (field_pat sum
                     (name double))))))
           (call
-            (name add_checked)
+            (name checked_sum)
             (arg a
               (name cap))
             (arg b
@@ -1830,7 +1830,7 @@
                   (field_pat sum
                     (name needed))))))
           (call
-            (name add_checked)
+            (name checked_sum)
             (arg a
               (name len))
             (arg b
@@ -2189,7 +2189,7 @@
                             (repeat
                               (ctor Uninit)
                               (call
-                                (name sub)
+                                (name truncated_difference)
                                 (arg
                                   (call
                                     (name nat)
@@ -2222,10 +2222,10 @@
                             (name index))))
                       (arg count
                         (call
-                          (name sub)
+                          (name truncated_difference)
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (call
                                   (name nat)
@@ -2259,7 +2259,7 @@
                             (repeat
                               (ctor Uninit)
                               (call
-                                (name sub)
+                                (name truncated_difference)
                                 (arg
                                   (call
                                     (name nat)
@@ -2485,7 +2485,7 @@
               (repeat
                 (ctor Uninit)
                 (call
-                  (name sub)
+                  (name truncated_difference)
                   (arg
                     (call
                       (name nat)

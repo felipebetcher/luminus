@@ -1,14 +1,14 @@
 // A closed number is computed in binary (lang.md 2.11). Here `last` is a
 // closed `Int` at the call below, and `top` is a `match` on it, so `top` is
-// a closed number too and `div` of it is one step, not a count in unary.
+// a closed number too and `nat_total_quotient` of it is one step, not a count in unary.
 
 shifted = function (n: Nat, field: Nat, point: Nat) -> Nat {
-    last = int_diff(field, point);
+    last = int_difference(field, point);
     top = match last {
-        .NonNeg(_) { n }
-        .Neg(k) { n * pow2(.Succ(k)) }
+        .NonNegative(_) { n }
+        .Negative(k) { n * power_of_two(.Succ(k)) }
     };
-    div(top, 3)
+    nat_total_quotient(top, 3)
 };
 
 check = function (x: Nat) -> Nat {

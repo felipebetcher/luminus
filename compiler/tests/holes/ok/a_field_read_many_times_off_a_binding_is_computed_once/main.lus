@@ -12,6 +12,6 @@ rounded = function (n: Int, d: Nat) -> Nat {
 };
 
 check = function (x: Nat) -> Nat {
-    same: rounded(.NonNeg(832040), 514229) == 4609965796441446119 = _;
+    same: rounded(.NonNegative(832040), 514229) == 4609965796441446119 = _;
     x
 };

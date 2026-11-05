@@ -237,7 +237,7 @@
                     (name u8))
                   (arg
                     (call
-                      (name sub)
+                      (name truncated_difference)
                       (arg
                         (call
                           (name nat)
@@ -262,7 +262,7 @@
                     (name rest))))
               (arg
                 (call
-                  (name sub)
+                  (name truncated_difference)
                   (arg
                     (call
                       (name nat)
@@ -291,7 +291,7 @@
                         (name from))))
                   (arg count
                     (call
-                      (name sub)
+                      (name truncated_difference)
                       (arg
                         (call
                           (name nat)
@@ -311,7 +311,7 @@
                   (name u8))
                 (arg
                   (call
-                    (name sub)
+                    (name truncated_difference)
                     (arg
                       (call
                         (name nat)
@@ -413,7 +413,7 @@
                     (name rest))))
               (arg
                 (call
-                  (name sub)
+                  (name truncated_difference)
                   (arg
                     (call
                       (name nat)
@@ -505,7 +505,7 @@
                             (name u8))
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (call
                                   (name nat)
@@ -538,7 +538,7 @@
                               (name content))))))))))
             (arg eq
               (call
-                (name sym)
+                (name symmetry)
                 (arg
                   (name on))))))
         (tail
@@ -632,7 +632,7 @@
                 (name u8))
               (arg
                 (call
-                  (name sub)
+                  (name truncated_difference)
                   (arg
                     (call
                       (name nat)
@@ -661,7 +661,7 @@
                     (name from))))
               (arg count
                 (call
-                  (name sub)
+                  (name truncated_difference)
                   (arg
                     (call
                       (name nat)
@@ -681,7 +681,7 @@
               (name u8))
             (arg
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (call
                     (name nat)
@@ -802,7 +802,7 @@
                             (name u8))
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (call
                                   (name nat)
@@ -934,7 +934,7 @@
                 (name u8))
               (arg
                 (call
-                  (name sub)
+                  (name truncated_difference)
                   (arg
                     (call
                       (name nat)
@@ -963,7 +963,7 @@
                     (name from))))
               (arg count
                 (call
-                  (name sub)
+                  (name truncated_difference)
                   (arg
                     (call
                       (name nat)
@@ -983,7 +983,7 @@
               (name u8))
             (arg
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (call
                     (name nat)
@@ -1258,7 +1258,7 @@
                     (name left))))
               (arg
                 (call
-                  (name sub)
+                  (name truncated_difference)
                   (arg
                     (call
                       (name nat)
@@ -1734,7 +1734,7 @@
                             (name nonblocking))
                           (arg n
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (call
                                   (name nat)
@@ -2114,7 +2114,7 @@
                 (name fresh))))
           (arg
             (call
-              (name sub)
+              (name truncated_difference)
               (arg
                 (call
                   (name nat)
@@ -2561,7 +2561,7 @@
                             (name nonblocking))
                           (arg n
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (call
                                   (name nat)
@@ -3493,7 +3493,7 @@
                             (name nonblocking))
                           (arg n
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (call
                                   (name nat)

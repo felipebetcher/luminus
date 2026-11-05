@@ -28,7 +28,7 @@ thread = async function () -> u64 {
 root = async function () -> u64 {
     a = state().await;
     b = thread().await;
-    add_wrap(a, b = add_wrap(a = b, b = 2).sum).sum
+    wrapping_sum(a, b = wrapping_sum(a = b, b = 2).sum).sum
 };
 
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {

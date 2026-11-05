@@ -83,7 +83,7 @@ pub struct Fx {
     /// `u64`, `Integer(.Unsigned, .W64)`: a type of the backend's table,
     /// so it has a size.
     pub u64: GlobalId,
-    /// `Acc(T, less, x)`, the fuel of a `decreases` (`lang.md` 2.8).
+    /// `Accessible(T, less, x)`, the fuel of a `decreases` (`lang.md` 2.8).
     pub acc_type: TypeConId,
     /// `acc(below)`, its one constructor.
     pub acc: CtorId,

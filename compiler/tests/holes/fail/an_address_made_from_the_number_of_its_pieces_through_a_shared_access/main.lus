@@ -52,7 +52,7 @@ forge = function (
         Family = function (c: Content(u64)) -> tracked Type {
             Access(bytes.bytes_of(at = bytes.value_at(raw, T = u64)), bytes.content_bytes(c, T = u64), p)
         },
-        eq = sym(seen),
+        eq = symmetry(seen),
     );
     moved = cast(
         value = named,
@@ -73,7 +73,7 @@ forge = function (
     forged = cast(
         value = sb,
         Family = function (b) { Access(raw_slot, b) },
-        eq = sym(same),
+        eq = symmetry(same),
     );
     (cell = sc) = bytes.as_value(
         raw = raw_slot,

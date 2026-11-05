@@ -1,6 +1,6 @@
 //! The measure the checker finds for a recursion that is not structural
 //! (`lang.md` 2.14), over the real library, so that `Nat`, `List`, `length`,
-//! `sub` and `nat` are the ones the prelude and `machine` define.
+//! `truncated_difference` and `nat` are the ones the prelude and `machine` define.
 //!
 //! The list of candidates is read from LUS5005: a loop whose call passes its
 //! state on as it is rules out every candidate, and the error lists each one
@@ -421,7 +421,7 @@ fn a_function_asks_for_its_measure_as_a_loop_does() {
 /// inner loop, whose fuel is in scope there, and the inner measure is not
 /// known while the outer one is sought. The first candidate of the outer
 /// loop does not go down at the jump, and the search sees it: it takes the
-/// second, `sub(nat(r), nat(0))` (`lang.md` 2.14).
+/// second, `truncated_difference(nat(r), nat(0))` (`lang.md` 2.14).
 const A_JUMP_HALVING: &str = "\
 pub f = function (n: u64) -> u64 {
     loop rows (i: u64 = 0, r: u64 = n) {

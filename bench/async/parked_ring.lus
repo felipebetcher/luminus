@@ -126,7 +126,7 @@ serve = async function (
                                 ).await;
                                 .Refl = heard_is;
                                 (group = again) = driver.placed(at = gc, s, F = handle, n = 10000, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
-                                self(accepted = add_wrap(a = accepted, b = 1).sum, read, held = .Held(group = again), usable = back)
+                                self(accepted = wrapping_sum(a = accepted, b = 1).sum, read, held = .Held(group = again), usable = back)
                             }
                             // No seat is free: there is one for each
                             // connection, so this does not happen.
@@ -134,7 +134,7 @@ serve = async function (
                                 .Future(args = (conn = turned)) = refused;
                                 hang_up(conn = turned);
                                 .Refl = heard_is;
-                                self(accepted = add_wrap(a = accepted, b = 1).sum, read, held = .Held(seated = seated, group = full), usable = back)
+                                self(accepted = wrapping_sum(a = accepted, b = 1).sum, read, held = .Held(seated = seated, group = full), usable = back)
                             }
                         }
                     }
@@ -147,7 +147,7 @@ serve = async function (
                         (got = (got = did, conn = gone), access = emptied) = memory.move_out(at = done_cell.result.ref, T = handle.Output(got_args), access = finished);
                         hang_up(conn = gone);
                         (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = handle, n = 10000, args = got_args, joining = joining, result = emptied);
-                        self(accepted, read = add_wrap(a = read, b = did).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
+                        self(accepted, read = wrapping_sum(a = read, b = did).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
                     }
                     .NotYet(group = waiting) {
                         (group = looked) = join_next(at = gc, bound = driver.forever, group = waiting).await;

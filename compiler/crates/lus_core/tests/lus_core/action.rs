@@ -1366,7 +1366,7 @@ fn a_call_through_a_parameter_in_a_type_is_refused() {
 }
 
 /// A function held at `ghost` only mentions a code address, as the `f` of
-/// `cong` does: a call through it in a type is a term.
+/// `congruence` does: a call through it in a type is a term.
 #[test]
 fn a_call_through_an_erased_parameter_in_a_type_is_a_term() {
     let region = Region::new();

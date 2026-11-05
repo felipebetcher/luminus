@@ -1,7 +1,7 @@
 //! The steps of the contents (`lang.md` 3.1, "Contents").
 //!
 //! Every test is written against a small signature that declares what the
-//! steps read: `Nat`, `Le`, `Lt`, `Not`, `Equal` with `sym`, `trans` and `cong`,
+//! steps read: `Nat`, `Le`, `Lt`, `Not`, `Equal` with `symmetry`, `transitivity` and `congruence`,
 //! `List` and `Cell`, the functions of the prelude over them, and the sixteen
 //! lemmas. The functions and the lemmas are declared and not defined, as the
 //! steps only ever read their calls and apply the lemmas. Each proof term a

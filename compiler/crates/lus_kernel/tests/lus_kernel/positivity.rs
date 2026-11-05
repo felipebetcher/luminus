@@ -106,7 +106,7 @@ fn a_type_to_the_left_of_an_arrow_is_refused() {
 
 #[test]
 fn a_type_to_the_right_of_an_arrow_passes() {
-    // type Tree { leaf; node(kids: function (x: Nat) -> Tree) }, as `Acc`.
+    // type Tree { leaf; node(kids: function (x: Nat) -> Tree) }, as `Accessible`.
     let mut types = Types::new();
     let tree = types.b.declare_type("Tree", &[], &[]);
     types.b.declare_ctor(tree, "leaf", &[], &[]);

@@ -41,8 +41,8 @@ main = function (host: Host(.Nil)) -> Exited {
     (result = top) = shift_right(a = whole, b = 32);
     (result = bottom) = and(a = whole, b = 255);
 
-    (sum = first) = add_wrap(a = low, b = high);
-    (sum = second) = add_wrap(a = top, b = bottom);
-    (sum = status) = add_wrap(a = first, b = second);
+    (sum = first) = wrapping_sum(a = low, b = high);
+    (sum = second) = wrapping_sum(a = top, b = bottom);
+    (sum = status) = wrapping_sum(a = first, b = second);
     exit(status)
 };

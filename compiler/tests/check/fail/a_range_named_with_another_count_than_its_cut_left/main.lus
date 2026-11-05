@@ -1,6 +1,6 @@
 // A callee asks the cell at `k` and the range after it, with the count of the
-// range written `sub(n, add(k, 1))`. The cut around the cell leaves the range
-// with `sub(sub(n, k), 1)` cells. The two counts are one number, but a range
+// range written `truncated_difference(n, add(k, 1))`. The cut around the cell leaves the range
+// with `truncated_difference(truncated_difference(n, k), 1)` cells. The two counts are one number, but a range
 // is named with the count its cut left (lang.md 3.2, "The same address"), so
 // the request is not answered, and the error says which count to write.
 
@@ -8,9 +8,9 @@
 
 pub extern look: function (
     n: Nat, at: Ref(Array(u64, n)), k: Nat, inside: k < n,
-    c: Content(u64), d: ghost Array(u64, sub(n, k + 1)),
+    c: Content(u64), d: ghost Array(u64, truncated_difference(n, k + 1)),
     cell: Access(at_cell(at, k), c),
-    rest: Access(at_offset(at, k + 1, count = sub(n, k + 1)), d),
+    rest: Access(at_offset(at, k + 1, count = truncated_difference(n, k + 1)), d),
 ) -> (cell, rest);
 
 pub f = function (n: Nat, at: Ref(Array(u64, n)), cells: ghost Array(u64, n), access: Access(at, cells), k: Nat, inside: k < n)

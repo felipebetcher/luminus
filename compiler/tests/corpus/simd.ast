@@ -285,7 +285,7 @@
                 (name i))))
           (arg
             (call
-              (name pow2)
+              (name power_of_two)
               (arg
                 (call
                   (name bits)
@@ -387,7 +387,7 @@
               (block
                 (tail
                   (call
-                    (ctor NonNeg)
+                    (ctor NonNegative)
                     (arg
                       (name p))))))
             (branch
@@ -396,13 +396,13 @@
                 (tail
                   (match
                     (call
-                      (name sub)
+                      (name truncated_difference)
                       (arg
                         (call
-                          (name pow2)
+                          (name power_of_two)
                           (arg
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (call
                                   (name bits)
@@ -417,12 +417,12 @@
                       (block
                         (tail
                           (call
-                            (name int_diff)
+                            (name int_difference)
                             (arg
                               (name p))
                             (arg
                               (call
-                                (name pow2)
+                                (name power_of_two)
                                 (arg
                                   (call
                                     (name bits)
@@ -436,7 +436,7 @@
                       (block
                         (tail
                           (call
-                            (ctor NonNeg)
+                            (ctor NonNegative)
                             (arg
                               (name p))))))))))))))))
 (def (pub) vector_bits
@@ -496,7 +496,7 @@
                               (name j))))
                         (arg
                           (call
-                            (name pow2)
+                            (name power_of_two)
                             (arg
                               (call
                                 (name mul)
@@ -535,7 +535,7 @@
               (arg
                 (name y)))
             (branch
-              (ctor NonNeg
+              (ctor NonNegative
                 (fields
                   (field_pat
                     (wildcard))))
@@ -543,7 +543,7 @@
                 (tail
                   (ctor No))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (wildcard))))
@@ -568,14 +568,14 @@
               (name add)
               (arg
                 (call
-                  (name sub)
+                  (name truncated_difference)
                   (arg
                     (name a))
                   (arg
                     (name b))))
               (arg
                 (call
-                  (name sub)
+                  (name truncated_difference)
                   (arg
                     (name b))
                   (arg
@@ -613,10 +613,10 @@
               (block
                 (tail
                   (call
-                    (name sub)
+                    (name truncated_difference)
                     (arg
                       (call
-                        (name pow2)
+                        (name power_of_two)
                         (arg
                           (call
                             (name bits)
@@ -644,15 +644,15 @@
         (tail
           (match
             (call
-              (name div)
+              (name nat_total_quotient)
               (arg
                 (name p))
               (arg
                 (call
-                  (name pow2)
+                  (name power_of_two)
                   (arg
                     (call
-                      (name sub)
+                      (name truncated_difference)
                       (arg
                         (call
                           (name bits)
@@ -1026,7 +1026,7 @@
                 (tail
                   (match
                     (call
-                      (name sub)
+                      (name truncated_difference)
                       (arg
                         (call
                           (name count)
@@ -1047,7 +1047,7 @@
                               (name b))
                             (arg
                               (call
-                                (name sub)
+                                (name truncated_difference)
                                 (arg
                                   (call
                                     (name nat)
@@ -1125,7 +1125,7 @@
                         (tail
                           (match
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (name bound))
                               (arg
@@ -1281,7 +1281,7 @@
                               (name indices))
                             (arg
                               (name i))))))))))))))))
-(extern (pub) add_wrap
+(extern (pub) wrapping_sum
   (type
     (function
       (binder sign
@@ -1357,7 +1357,7 @@
                           (name i))))
                     (arg
                       (call
-                        (name rem)
+                        (name nat_total_remainder)
                         (arg
                           (call
                             (name add)
@@ -1377,13 +1377,13 @@
                                   (name i))))))
                         (arg
                           (call
-                            (name pow2)
+                            (name power_of_two)
                             (arg
                               (call
                                 (name bits)
                                 (arg
                                   (name width))))))))))))))))))
-(extern (pub) sub_wrap
+(extern (pub) wrapping_difference
   (type
     (function
       (binder sign
@@ -1420,7 +1420,7 @@
               (name lanes)))))
       (result
         (tuple_type
-          (binder diff
+          (binder difference
             (type
               (call
                 (name Vector)
@@ -1454,12 +1454,12 @@
                       (call
                         (name lane)
                         (arg
-                          (name diff))
+                          (name difference))
                         (arg
                           (name i))))
                     (arg
                       (call
-                        (name rem)
+                        (name nat_total_remainder)
                         (arg
                           (call
                             (name add)
@@ -1472,10 +1472,10 @@
                                   (name i))))
                             (arg
                               (call
-                                (name sub)
+                                (name truncated_difference)
                                 (arg
                                   (call
-                                    (name pow2)
+                                    (name power_of_two)
                                     (arg
                                       (call
                                         (name bits)
@@ -1490,13 +1490,13 @@
                                       (name i))))))))
                         (arg
                           (call
-                            (name pow2)
+                            (name power_of_two)
                             (arg
                               (call
                                 (name bits)
                                 (arg
                                   (name width))))))))))))))))))
-(extern (pub) mul_wrap
+(extern (pub) wrapping_product
   (type
     (function
       (binder sign
@@ -1572,7 +1572,7 @@
                           (name i))))
                     (arg
                       (call
-                        (name rem)
+                        (name nat_total_remainder)
                         (arg
                           (call
                             (name mul)
@@ -1592,7 +1592,7 @@
                                   (name i))))))
                         (arg
                           (call
-                            (name pow2)
+                            (name power_of_two)
                             (arg
                               (call
                                 (name bits)
@@ -1681,7 +1681,7 @@
                               (name i))))))
                     (arg
                       (call
-                        (name int_lesser)
+                        (name int_minimum)
                         (arg
                           (call
                             (name value_of)
@@ -1793,7 +1793,7 @@
                               (name i))))))
                     (arg
                       (call
-                        (name int_greater)
+                        (name int_maximum)
                         (arg
                           (call
                             (name value_of)
@@ -2182,13 +2182,13 @@
                           (name i))))
                     (arg
                       (call
-                        (name sub)
+                        (name truncated_difference)
                         (arg
                           (call
-                            (name sub)
+                            (name truncated_difference)
                             (arg
                               (call
-                                (name pow2)
+                                (name power_of_two)
                                 (arg
                                   (call
                                     (name bits)
@@ -2311,7 +2311,7 @@
                           (name i))))
                     (arg
                       (call
-                        (name rem)
+                        (name nat_total_remainder)
                         (arg
                           (call
                             (name mul)
@@ -2324,7 +2324,7 @@
                                   (name i))))
                             (arg
                               (call
-                                (name pow2)
+                                (name power_of_two)
                                 (arg
                                   (call
                                     (name lane)
@@ -2334,7 +2334,7 @@
                                       (name i))))))))
                         (arg
                           (call
-                            (name pow2)
+                            (name power_of_two)
                             (arg
                               (call
                                 (name bits)
@@ -2455,7 +2455,7 @@
                               (name i))))))
                     (arg
                       (call
-                        (name int_floor)
+                        (name floored_quotient)
                         (arg
                           (call
                             (name value_of)
@@ -2472,7 +2472,7 @@
                                   (name i))))))
                         (arg
                           (call
-                            (name pow2)
+                            (name power_of_two)
                             (arg
                               (call
                                 (name lane)
@@ -2564,7 +2564,7 @@
                               (name width))))
                         (arg
                           (call
-                            (name rem)
+                            (name nat_total_remainder)
                             (arg
                               (call
                                 (name lane)
@@ -2668,7 +2668,7 @@
                               (name width))))
                         (arg
                           (call
-                            (name sub)
+                            (name truncated_difference)
                             (arg
                               (call
                                 (name bits)
@@ -2676,7 +2676,7 @@
                                   (name width))))
                             (arg
                               (call
-                                (name rem)
+                                (name nat_total_remainder)
                                 (arg
                                   (call
                                     (name lane)
@@ -2696,7 +2696,7 @@
                               (name a))
                             (arg
                               (name i))))))))))))))))
-(extern (pub) popcount
+(extern (pub) count_ones
   (type
     (function
       (binder sign
@@ -2775,7 +2775,7 @@
                               (name a))
                             (arg
                               (name i))))))))))))))))
-(extern (pub) clz
+(extern (pub) count_leading_zeros
   (type
     (function
       (binder sign
@@ -2854,7 +2854,7 @@
                               (name a))
                             (arg
                               (name i))))))))))))))))
-(extern (pub) ctz
+(extern (pub) count_trailing_zeros
   (type
     (function
       (binder sign
@@ -2933,7 +2933,7 @@
                               (name a))
                             (arg
                               (name i))))))))))))))))
-(extern (pub) bswap
+(extern (pub) swap_bytes
   (type
     (function
       (binder sign
@@ -3004,7 +3004,7 @@
                           (number 8))
                         (arg
                           (call
-                            (name div)
+                            (name nat_total_quotient)
                             (arg
                               (call
                                 (name bits)
@@ -3019,7 +3019,7 @@
                               (name a))
                             (arg
                               (name i))))))))))))))))
-(extern (pub) bitreverse
+(extern (pub) reverse_bits
   (type
     (function
       (binder sign
@@ -3527,10 +3527,10 @@
                       (block
                         (tail
                           (call
-                            (name sub)
+                            (name truncated_difference)
                             (arg
                               (call
-                                (name pow2)
+                                (name power_of_two)
                                 (arg
                                   (call
                                     (name bits)
@@ -3631,7 +3631,7 @@
               (block
                 (tail
                   (call
-                    (name int_lesser)
+                    (name int_minimum)
                     (arg
                       (call
                         (self_fn)
@@ -3709,7 +3709,7 @@
               (block
                 (tail
                   (call
-                    (name int_greater)
+                    (name int_maximum)
                     (arg
                       (call
                         (self_fn)
@@ -3731,7 +3731,7 @@
                               (name v))
                             (arg
                               (name j))))))))))))))))
-(extern (pub) reduce_add
+(extern (pub) reduce_sum
   (type
     (function
       (binder sign
@@ -3777,7 +3777,7 @@
                       (name sum))))
                 (arg
                   (call
-                    (name rem)
+                    (name nat_total_remainder)
                     (arg
                       (call
                         (name sum_lanes)
@@ -3790,7 +3790,7 @@
                               (name lanes))))))
                     (arg
                       (call
-                        (name pow2)
+                        (name power_of_two)
                         (arg
                           (call
                             (name bits)
@@ -3964,7 +3964,7 @@
                         (name count)
                         (arg
                           (name lanes))))))))))))))
-(extern (pub) reduce_min
+(extern (pub) reduce_minimum
   (type
     (function
       (binder sign
@@ -4018,7 +4018,7 @@
                         (name count)
                         (arg
                           (name lanes))))))))))))))
-(extern (pub) reduce_max
+(extern (pub) reduce_maximum
   (type
     (function
       (binder sign
@@ -4371,7 +4371,7 @@
             (name Equal)
             (arg
               (call
-                (name rem)
+                (name nat_total_remainder)
                 (arg
                   (call
                     (name nat)
@@ -4772,7 +4772,7 @@
             (name Equal)
             (arg
               (call
-                (name rem)
+                (name nat_total_remainder)
                 (arg
                   (call
                     (name nat)

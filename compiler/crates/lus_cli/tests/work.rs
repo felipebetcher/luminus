@@ -242,7 +242,7 @@ pub Vec = type (T: linear Type, items: List(T), A: Allocator = memory.malloc, in
         buf: Ref(Array(T, cap)),
         len_ok: len == length(items),
         cap_ok: nat(len) <= nat(cap),
-        buf_access: Access(buf, append(contents(items), [.Uninit; sub(cap, len)])),
+        buf_access: Access(buf, append(contents(items), [.Uninit; truncated_difference(cap, len)])),
         alloc: A.Owned(inst, buf, 1),
     ),
 };
@@ -267,24 +267,24 @@ pub grow = function (
     .No = len < cap else {
         .Yes { (state, room = .Yes) }
     };
-    .Ok(value = (sum = double)) = add_checked(a = cap, b = cap) else {
+    .Ok(value = (sum = double)) = checked_sum(a = cap, b = cap) else {
         .Error { (state, room = .No) }
     };
     bigger = double + 1;
-    cells = append(contents(held.items), [.Uninit; sub(cap, len)]);
+    cells = append(contents(held.items), [.Uninit; truncated_difference(cap, len)]);
     nothing_dropped = drop_past(cells, .Uninit, _, n = bigger);
     all_kept = take_past(_, list = cells, n = bigger);
     regrouped = append_assoc(
         contents(held.items),
-        [.Uninit; sub(cap, len)],
-        [.Uninit; sub(bigger, cap)],
+        [.Uninit; truncated_difference(cap, len)],
+        [.Uninit; truncated_difference(bigger, cap)],
     );
     joined = replicate_split(
         .Uninit,
         _,
         T = Content(T),
-        count = sub(bigger, len),
-        first = sub(cap, len),
+        count = truncated_difference(bigger, len),
+        first = truncated_difference(cap, len),
     );
     buf = vector.buf;
     (state = resized, made = moved) = A.resize(state, at = buf, count = bigger, inst = inst, fits = fits);

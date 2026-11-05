@@ -78,7 +78,7 @@
         (name Nat))
       (default
         (call
-          (name pow2)
+          (name power_of_two)
           (arg
             (number 64)))))
     (binder fits
@@ -130,7 +130,7 @@
     (binder fuel
       (type
         (call
-          (name Acc)
+          (name Accessible)
           (arg
             (name Nat))
           (arg
@@ -142,7 +142,7 @@
                 (name rest))))))
       (default
         (call
-          (name wf_nat))))
+          (name nat_well_founded))))
     (result
       (name u64))
     (body

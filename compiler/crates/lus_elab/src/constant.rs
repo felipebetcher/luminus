@@ -620,7 +620,7 @@ fn is_loop_state<'r>(ctx: &Ctx<'_, 'r>, level: Lvl) -> bool {
     })
 }
 
-/// True when the innermost binder of `sym` around `loc` in the source is a
+/// True when the innermost binder of `symmetry` around `loc` in the source is a
 /// parameter of a function or a lambda, and not a pattern.
 fn is_parameter<'r>(ctx: &Ctx<'_, 'r>, sym: Symbol, loc: Loc) -> bool {
     let Some(ast) = ctx.ast() else {

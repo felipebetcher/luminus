@@ -59,7 +59,7 @@ receive = async function (at: Ref(One), names: Names, receiver: Receiver(at, nam
     loop (sum: u64 = 0, receiver: Receiver(at, names) = receiver, items: Listen(at.rx.ref) = items, ran: List(Event) = .Nil, host: Host(append(ran, done))) unbounded {
         match channel.try_recv(at, waiting = .Sleeps, receiver = receiver).result {
             .Got(value, receiver = kept) {
-                (sum = more) = add_wrap(a = sum, b = value);
+                (sum = more) = wrapping_sum(a = sum, b = value);
                 self(sum = more, receiver = kept)
             }
             .Empty(receiver = kept) {

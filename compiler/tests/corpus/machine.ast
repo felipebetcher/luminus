@@ -171,7 +171,7 @@
                 (name x))))
           (arg
             (call
-              (ctor NonNeg)
+              (ctor NonNegative)
               (arg
                 (call
                   (name nat)
@@ -188,15 +188,15 @@
       (block
         (tail
           (call
-            (name int_diff)
+            (name int_difference)
             (arg
               (ctor Zero))
             (arg
               (call
-                (name pow2)
+                (name power_of_two)
                 (arg
                   (call
-                    (name sub)
+                    (name truncated_difference)
                     (arg
                       (call
                         (name bits)
@@ -215,13 +215,13 @@
       (block
         (tail
           (call
-            (ctor NonNeg)
+            (ctor NonNegative)
             (arg
               (call
-                (name pow2)
+                (name power_of_two)
                 (arg
                   (call
-                    (name sub)
+                    (name truncated_difference)
                     (arg
                       (call
                         (name bits)
@@ -277,10 +277,10 @@
               (block
                 (tail
                   (call
-                    (ctor NonNeg)
+                    (ctor NonNegative)
                     (arg
                       (call
-                        (name pow2)
+                        (name power_of_two)
                         (arg
                           (call
                             (name bits)
@@ -444,7 +444,7 @@
               (block
                 (tail
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -486,7 +486,7 @@
               (name x))))
         (arg
           (call
-            (name pow2)
+            (name power_of_two)
             (arg
               (call
                 (name bits)
@@ -516,10 +516,10 @@
                           (name v))
                         (arg
                           (call
-                            (ctor NonNeg)
+                            (ctor NonNegative)
                             (arg
                               (call
-                                (name pow2)
+                                (name power_of_two)
                                 (arg
                                   (call
                                     (name bits)
@@ -548,7 +548,7 @@
                           (name k))
                         (arg
                           (call
-                            (name pow2)
+                            (name power_of_two)
                             (arg
                               (call
                                 (name bits)
@@ -611,10 +611,10 @@
             (name int_inj)
             (arg
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
                         (name int_nat)
@@ -622,7 +622,7 @@
                           (name a))))
                     (arg
                       (call
-                        (name cong)
+                        (name congruence)
                         (arg
                           (lambda
                             (field_pat
@@ -633,14 +633,14 @@
                                   (call
                                     (path
                                       (name Int)
-                                      NonNeg)
+                                      NonNegative)
                                     (arg
                                       (name n))))))))
                         (arg
                           (name same))))))
                 (arg
                   (call
-                    (name sym)
+                    (name symmetry)
                     (arg
                       (call
                         (name int_nat)
@@ -662,14 +662,14 @@
             (call
               (path
                 (name Int)
-                NonNeg)
+                NonNegative)
               (arg
                 (name x))))
           (arg
             (call
               (path
                 (name Int)
-                NonNeg)
+                NonNegative)
               (arg
                 (name y)))))))
     (result
@@ -683,7 +683,7 @@
       (block
         (tail
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -733,7 +733,7 @@
               (block
                 (tail
                   (call
-                    (name int_mod)
+                    (name modulo)
                     (arg
                       (call
                         (name int)
@@ -741,25 +741,25 @@
                           (name x))))
                     (arg
                       (call
-                        (name pow2)
+                        (name power_of_two)
                         (arg
                           (call
                             (name bits)
                             (arg
                               (name width))))))))))))))))
-(def (pub) Arith
+(def (pub) Arithmetic
   (mark ghost
     (type_def
-      (ctor_decl (pub) Add)
-      (ctor_decl (pub) Sub)
-      (ctor_decl (pub) Mul)
-      (ctor_decl (pub) Div)
-      (ctor_decl (pub) Rem))))
+      (ctor_decl (pub) Sum)
+      (ctor_decl (pub) Difference)
+      (ctor_decl (pub) Product)
+      (ctor_decl (pub) Quotient)
+      (ctor_decl (pub) Remainder))))
 (def (pub) nat_op
   (function
     (binder op
       (type
-        (name Arith)))
+        (name Arithmetic)))
     (binder a
       (type
         (name Nat)))
@@ -774,7 +774,7 @@
           (match
             (name op)
             (branch
-              (ctor Add)
+              (ctor Sum)
               (block
                 (tail
                   (call
@@ -784,17 +784,17 @@
                     (arg
                       (name b))))))
             (branch
-              (ctor Sub)
+              (ctor Difference)
               (block
                 (tail
                   (call
-                    (name sub)
+                    (name truncated_difference)
                     (arg
                       (name a))
                     (arg
                       (name b))))))
             (branch
-              (ctor Mul)
+              (ctor Product)
               (block
                 (tail
                   (call
@@ -804,21 +804,21 @@
                     (arg
                       (name b))))))
             (branch
-              (ctor Div)
+              (ctor Quotient)
               (block
                 (tail
                   (call
-                    (name div)
+                    (name nat_total_quotient)
                     (arg
                       (name a))
                     (arg
                       (name b))))))
             (branch
-              (ctor Rem)
+              (ctor Remainder)
               (block
                 (tail
                   (call
-                    (name rem)
+                    (name nat_total_remainder)
                     (arg
                       (name a))
                     (arg
@@ -827,7 +827,7 @@
   (function
     (binder op
       (type
-        (name Arith)))
+        (name Arithmetic)))
     (binder x
       (type
         (name Int)))
@@ -842,7 +842,7 @@
           (match
             (name op)
             (branch
-              (ctor Add)
+              (ctor Sum)
               (block
                 (tail
                   (call
@@ -852,7 +852,7 @@
                     (arg
                       (name y))))))
             (branch
-              (ctor Sub)
+              (ctor Difference)
               (block
                 (tail
                   (call
@@ -862,7 +862,7 @@
                     (arg
                       (name y))))))
             (branch
-              (ctor Mul)
+              (ctor Product)
               (block
                 (tail
                   (call
@@ -872,21 +872,21 @@
                     (arg
                       (name y))))))
             (branch
-              (ctor Div)
+              (ctor Quotient)
               (block
                 (tail
                   (call
-                    (name int_div)
+                    (name int_total_quotient)
                     (arg
                       (name x))
                     (arg
                       (name y))))))
             (branch
-              (ctor Rem)
+              (ctor Remainder)
               (block
                 (tail
                   (call
-                    (name int_rem)
+                    (name int_total_remainder)
                     (arg
                       (name x))
                     (arg
@@ -901,7 +901,7 @@
         (name Width)))
     (binder op
       (type
-        (name Arith)))
+        (name Arithmetic)))
     (binder result
       (type
         (call
@@ -996,7 +996,7 @@
         (name Width)))
     (binder op
       (type
-        (name Arith)))
+        (name Arithmetic)))
     (binder a
       (type
         (call
@@ -1028,7 +1028,7 @@
                   (match
                     (name op)
                     (branch
-                      (ctor Sub)
+                      (ctor Difference)
                       (block
                         (tail
                           (call
@@ -1066,7 +1066,7 @@
                                       (name b))))))
                             (arg
                               (call
-                                (name pow2)
+                                (name power_of_two)
                                 (arg
                                   (call
                                     (name bits)
@@ -1108,7 +1108,7 @@
         (name Width)))
     (binder op
       (type
-        (name Arith)))
+        (name Arithmetic)))
     (binder a
       (type
         (call
@@ -1174,7 +1174,7 @@
         (name Width)))
     (binder op
       (type
-        (name Arith)))
+        (name Arithmetic)))
     (binder a
       (type
         (call
@@ -1616,7 +1616,7 @@
                           (name b))))
                     (arg
                       (call
-                        (ctor NonNeg)
+                        (ctor NonNegative)
                         (arg
                           (call
                             (name bits)
@@ -1771,7 +1771,7 @@
                           (name result))))
                     (arg
                       (call
-                        (name div)
+                        (name nat_total_quotient)
                         (arg
                           (call
                             (name nat)
@@ -1779,7 +1779,7 @@
                               (name a))))
                         (arg
                           (call
-                            (name pow2)
+                            (name power_of_two)
                             (arg
                               (call
                                 (name shift)
@@ -1798,7 +1798,7 @@
                           (name result))))
                     (arg
                       (call
-                        (name int_floor)
+                        (name floored_quotient)
                         (arg
                           (call
                             (name int)
@@ -1806,7 +1806,7 @@
                               (name a))))
                         (arg
                           (call
-                            (name pow2)
+                            (name power_of_two)
                             (arg
                               (call
                                 (name shift)
@@ -1844,7 +1844,7 @@
           (call
             (name Fits)
             (arg
-              (ctor Add))
+              (ctor Sum))
             (arg
               (name a))
             (arg
@@ -1854,7 +1854,7 @@
           (call
             (name Under)
             (arg
-              (ctor Add))
+              (ctor Sum))
             (arg
               (name a))
             (arg
@@ -1874,7 +1874,7 @@
               (call
                 (name Is)
                 (arg
-                  (ctor Add))
+                  (ctor Sum))
                 (arg
                   (name sum))
                 (arg
@@ -1913,7 +1913,7 @@
           (call
             (name Fits)
             (arg
-              (ctor Sub))
+              (ctor Difference))
             (arg
               (name a))
             (arg
@@ -1923,14 +1923,14 @@
           (call
             (name Under)
             (arg
-              (ctor Sub))
+              (ctor Difference))
             (arg
               (name a))
             (arg
               (name b)))))
       (result
         (tuple_type
-          (binder diff
+          (binder difference
             (type
               (call
                 (name Integer)
@@ -1943,9 +1943,9 @@
               (call
                 (name Is)
                 (arg
-                  (ctor Sub))
+                  (ctor Difference))
                 (arg
-                  (name diff))
+                  (name difference))
                 (arg
                   (name a))
                 (arg
@@ -1982,7 +1982,7 @@
           (call
             (name Fits)
             (arg
-              (ctor Mul))
+              (ctor Product))
             (arg
               (name a))
             (arg
@@ -1992,7 +1992,7 @@
           (call
             (name Under)
             (arg
-              (ctor Mul))
+              (ctor Product))
             (arg
               (name a))
             (arg
@@ -2012,7 +2012,7 @@
               (call
                 (name Is)
                 (arg
-                  (ctor Mul))
+                  (ctor Product))
                 (arg
                   (name product))
                 (arg
@@ -2075,7 +2075,7 @@
               (call
                 (name Is)
                 (arg
-                  (ctor Div))
+                  (ctor Quotient))
                 (arg
                   (name quotient))
                 (arg
@@ -2138,7 +2138,7 @@
               (call
                 (name Is)
                 (arg
-                  (ctor Rem))
+                  (ctor Remainder))
                 (arg
                   (name remainder))
                 (arg
@@ -2403,7 +2403,7 @@
                       (name result))))
                 (arg
                   (call
-                    (name rem)
+                    (name nat_total_remainder)
                     (arg
                       (call
                         (name mul)
@@ -2414,7 +2414,7 @@
                               (name a))))
                         (arg
                           (call
-                            (name pow2)
+                            (name power_of_two)
                             (arg
                               (call
                                 (name shift)
@@ -2422,7 +2422,7 @@
                                   (name b))))))))
                     (arg
                       (call
-                        (name pow2)
+                        (name power_of_two)
                         (arg
                           (call
                             (name bits)
@@ -2561,7 +2561,7 @@
                 (name a))
               (arg
                 (name b)))))))))
-(extern (pub) add_wrap
+(extern (pub) wrapping_sum
   (type
     (function
       (binder sign
@@ -2609,7 +2609,7 @@
                       (name sum))))
                 (arg
                   (call
-                    (name rem)
+                    (name nat_total_remainder)
                     (arg
                       (call
                         (name add)
@@ -2625,13 +2625,13 @@
                               (name b))))))
                     (arg
                       (call
-                        (name pow2)
+                        (name power_of_two)
                         (arg
                           (call
                             (name bits)
                             (arg
                               (name width))))))))))))))))
-(extern (pub) sub_wrap
+(extern (pub) wrapping_difference
   (type
     (function
       (binder sign
@@ -2660,7 +2660,7 @@
               (name width)))))
       (result
         (tuple_type
-          (binder diff
+          (binder difference
             (type
               (call
                 (name Integer)
@@ -2676,10 +2676,10 @@
                   (call
                     (name pattern)
                     (arg
-                      (name diff))))
+                      (name difference))))
                 (arg
                   (call
-                    (name rem)
+                    (name nat_total_remainder)
                     (arg
                       (call
                         (name add)
@@ -2690,10 +2690,10 @@
                               (name a))))
                         (arg
                           (call
-                            (name sub)
+                            (name truncated_difference)
                             (arg
                               (call
-                                (name pow2)
+                                (name power_of_two)
                                 (arg
                                   (call
                                     (name bits)
@@ -2706,13 +2706,13 @@
                                   (name b))))))))
                     (arg
                       (call
-                        (name pow2)
+                        (name power_of_two)
                         (arg
                           (call
                             (name bits)
                             (arg
                               (name width))))))))))))))))
-(extern (pub) mul_wrap
+(extern (pub) wrapping_product
   (type
     (function
       (binder sign
@@ -2760,7 +2760,7 @@
                       (name product))))
                 (arg
                   (call
-                    (name rem)
+                    (name nat_total_remainder)
                     (arg
                       (call
                         (name mul)
@@ -2776,13 +2776,13 @@
                               (name b))))))
                     (arg
                       (call
-                        (name pow2)
+                        (name power_of_two)
                         (arg
                           (call
                             (name bits)
                             (arg
                               (name width))))))))))))))))
-(extern (pub) add_checked
+(extern (pub) checked_sum
   (type
     (function
       (binder sign
@@ -2827,7 +2827,7 @@
                   (call
                     (name Is)
                     (arg
-                      (ctor Add))
+                      (ctor Sum))
                     (arg
                       (name sum))
                     (arg
@@ -2838,12 +2838,12 @@
             (call
               (name Misses)
               (arg
-                (ctor Add))
+                (ctor Sum))
               (arg
                 (name a))
               (arg
                 (name b)))))))))
-(extern (pub) sub_checked
+(extern (pub) checked_difference
   (type
     (function
       (binder sign
@@ -2875,7 +2875,7 @@
           (name Result)
           (arg
             (tuple_type
-              (binder diff
+              (binder difference
                 (type
                   (call
                     (name Integer)
@@ -2888,9 +2888,9 @@
                   (call
                     (name Is)
                     (arg
-                      (ctor Sub))
+                      (ctor Difference))
                     (arg
-                      (name diff))
+                      (name difference))
                     (arg
                       (name a))
                     (arg
@@ -2899,12 +2899,12 @@
             (call
               (name Misses)
               (arg
-                (ctor Sub))
+                (ctor Difference))
               (arg
                 (name a))
               (arg
                 (name b)))))))))
-(extern (pub) mul_checked
+(extern (pub) checked_product
   (type
     (function
       (binder sign
@@ -2949,7 +2949,7 @@
                   (call
                     (name Is)
                     (arg
-                      (ctor Mul))
+                      (ctor Product))
                     (arg
                       (name product))
                     (arg
@@ -2960,12 +2960,12 @@
             (call
               (name Misses)
               (arg
-                (ctor Mul))
+                (ctor Product))
               (arg
                 (name a))
               (arg
                 (name b)))))))))
-(extern (pub) div_checked
+(extern (pub) checked_quotient
   (type
     (function
       (binder sign
@@ -3010,7 +3010,7 @@
                   (call
                     (name Is)
                     (arg
-                      (ctor Div))
+                      (ctor Quotient))
                     (arg
                       (name quotient))
                     (arg
@@ -3024,7 +3024,7 @@
                 (name a))
               (arg
                 (name b)))))))))
-(extern (pub) rem_checked
+(extern (pub) checked_remainder
   (type
     (function
       (binder sign
@@ -3069,7 +3069,7 @@
                   (call
                     (name Is)
                     (arg
-                      (ctor Rem))
+                      (ctor Remainder))
                     (arg
                       (name remainder))
                     (arg
@@ -3083,7 +3083,7 @@
                 (name a))
               (arg
                 (name b)))))))))
-(extern (pub) shift_left_checked
+(extern (pub) checked_shift_left
   (type
     (function
       (binder sign
@@ -3134,7 +3134,7 @@
                           (name result))))
                     (arg
                       (call
-                        (name rem)
+                        (name nat_total_remainder)
                         (arg
                           (call
                             (name mul)
@@ -3145,7 +3145,7 @@
                                   (name a))))
                             (arg
                               (call
-                                (name pow2)
+                                (name power_of_two)
                                 (arg
                                   (call
                                     (name shift)
@@ -3153,7 +3153,7 @@
                                       (name b))))))))
                         (arg
                           (call
-                            (name pow2)
+                            (name power_of_two)
                             (arg
                               (call
                                 (name bits)
@@ -3164,7 +3164,7 @@
               (name ShiftMisses)
               (arg
                 (name b)))))))))
-(extern (pub) shift_right_checked
+(extern (pub) checked_shift_right
   (type
     (function
       (binder sign
@@ -3264,13 +3264,13 @@
                           (name result))))
                     (arg
                       (call
-                        (name sub)
+                        (name truncated_difference)
                         (arg
                           (call
-                            (name sub)
+                            (name truncated_difference)
                             (arg
                               (call
-                                (name pow2)
+                                (name power_of_two)
                                 (arg
                                   (call
                                     (name bits)
@@ -3304,7 +3304,7 @@
                             (name int)
                             (arg
                               (name a))))))))))))))))
-(def (pub) Min
+(def (pub) Minimum
   (function
     (binder sign
       (type
@@ -3357,7 +3357,7 @@
                           (name result))))
                     (arg
                       (call
-                        (name lesser)
+                        (name nat_minimum)
                         (arg
                           (call
                             (name nat)
@@ -3381,7 +3381,7 @@
                           (name result))))
                     (arg
                       (call
-                        (name int_lesser)
+                        (name int_minimum)
                         (arg
                           (call
                             (name int)
@@ -3392,7 +3392,7 @@
                             (name int)
                             (arg
                               (name b))))))))))))))))
-(def (pub) Max
+(def (pub) Maximum
   (function
     (binder sign
       (type
@@ -3445,7 +3445,7 @@
                           (name result))))
                     (arg
                       (call
-                        (name greater)
+                        (name nat_maximum)
                         (arg
                           (call
                             (name nat)
@@ -3469,7 +3469,7 @@
                           (name result))))
                     (arg
                       (call
-                        (name int_greater)
+                        (name int_maximum)
                         (arg
                           (call
                             (name int)
@@ -3517,7 +3517,7 @@
                   (name result))
                 (arg
                   (name a))))))))))
-(extern (pub) popcount
+(extern (pub) count_ones
   (type
     (function
       (binder sign
@@ -3557,7 +3557,7 @@
                       (name count))))
                 (arg
                   (call
-                    (ctor NonNeg)
+                    (ctor NonNegative)
                     (arg
                       (call
                         (name ones)
@@ -3571,7 +3571,7 @@
                             (name pattern)
                             (arg
                               (name a))))))))))))))))
-(extern (pub) clz
+(extern (pub) count_leading_zeros
   (type
     (function
       (binder sign
@@ -3611,7 +3611,7 @@
                       (name count))))
                 (arg
                   (call
-                    (ctor NonNeg)
+                    (ctor NonNegative)
                     (arg
                       (call
                         (name leading_zeros)
@@ -3625,7 +3625,7 @@
                             (name pattern)
                             (arg
                               (name a))))))))))))))))
-(extern (pub) ctz
+(extern (pub) count_trailing_zeros
   (type
     (function
       (binder sign
@@ -3665,7 +3665,7 @@
                       (name count))))
                 (arg
                   (call
-                    (ctor NonNeg)
+                    (ctor NonNegative)
                     (arg
                       (call
                         (name trailing_zeros)
@@ -3679,7 +3679,7 @@
                             (name pattern)
                             (arg
                               (name a))))))))))))))))
-(extern (pub) bswap
+(extern (pub) swap_bytes
   (type
     (function
       (binder sign
@@ -3724,7 +3724,7 @@
                       (number 8))
                     (arg
                       (call
-                        (name div)
+                        (name nat_total_quotient)
                         (arg
                           (call
                             (name bits)
@@ -3737,7 +3737,7 @@
                         (name pattern)
                         (arg
                           (name a))))))))))))))
-(extern (pub) bitreverse
+(extern (pub) reverse_bits
   (type
     (function
       (binder sign
@@ -3830,7 +3830,7 @@
           (binder same
             (type
               (call
-                (name Min)
+                (name Minimum)
                 (arg
                   (name result))
                 (arg
@@ -3877,7 +3877,7 @@
           (binder same
             (type
               (call
-                (name Max)
+                (name Maximum)
                 (arg
                   (name result))
                 (arg
@@ -3940,7 +3940,7 @@
                           (name width))))
                     (arg
                       (call
-                        (name rem)
+                        (name nat_total_remainder)
                         (arg
                           (call
                             (name pattern)
@@ -4012,7 +4012,7 @@
                           (name width))))
                     (arg
                       (call
-                        (name sub)
+                        (name truncated_difference)
                         (arg
                           (call
                             (name bits)
@@ -4020,7 +4020,7 @@
                               (name width))))
                         (arg
                           (call
-                            (name rem)
+                            (name nat_total_remainder)
                             (arg
                               (call
                                 (name pattern)
@@ -4036,7 +4036,7 @@
                         (name pattern)
                         (arg
                           (name a))))))))))))))
-(extern (pub) mul_wide
+(extern (pub) wide_product
   (type
     (function
       (binder width
@@ -4099,7 +4099,7 @@
                               (name high))))
                         (arg
                           (call
-                            (name pow2)
+                            (name power_of_two)
                             (arg
                               (call
                                 (name bits)
@@ -4118,7 +4118,7 @@
                         (name nat)
                         (arg
                           (name b))))))))))))))
-(extern (pub) add_carry
+(extern (pub) sum_with_carry
   (type
     (function
       (binder width
@@ -4200,7 +4200,7 @@
                               (name carry_out))))
                         (arg
                           (call
-                            (name pow2)
+                            (name power_of_two)
                             (arg
                               (call
                                 (name bits)
@@ -4227,7 +4227,7 @@
                         (name nat)
                         (arg
                           (name carry))))))))))))))
-(extern (pub) sub_borrow
+(extern (pub) difference_with_borrow
   (type
     (function
       (binder width
@@ -4271,7 +4271,7 @@
               (number 1)))))
       (result
         (tuple_type
-          (binder diff
+          (binder difference
             (type
               (call
                 (name Integer)
@@ -4298,7 +4298,7 @@
                       (call
                         (name nat)
                         (arg
-                          (name diff))))
+                          (name difference))))
                     (arg
                       (call
                         (name add)
@@ -4330,7 +4330,7 @@
                               (name borrow_out))))
                         (arg
                           (call
-                            (name pow2)
+                            (name power_of_two)
                             (arg
                               (call
                                 (name bits)
@@ -4419,7 +4419,7 @@
                     (name int)
                     (arg
                       (name x))))))))))))
-(extern (pub) convert_checked
+(extern (pub) checked_convert
   (type
     (function
       (binder from_sign
@@ -4473,7 +4473,7 @@
                         (name int)
                         (arg
                           (name x))))))))))))))
-(extern (pub) convert_wrap
+(extern (pub) wrapping_convert
   (type
     (function
       (binder from_sign
@@ -4521,7 +4521,7 @@
                       (name to))))
                 (arg
                   (call
-                    (name int_mod)
+                    (name modulo)
                     (arg
                       (call
                         (name int)
@@ -4529,7 +4529,7 @@
                           (name x))))
                     (arg
                       (call
-                        (name pow2)
+                        (name power_of_two)
                         (arg
                           (call
                             (name bits)

@@ -3,7 +3,7 @@
 //!
 //! The certificates here are written by hand, step by step, the way the
 //! checker has to read them. They stand for the four steps of 3.1 and for the
-//! two readings that feed them: a truncated `sub`, and a `Not(Equal(Nat, a, b))`.
+//! two readings that feed them: a truncated `truncated_difference`, and a `Not(Equal(Nat, a, b))`.
 //! Each one is followed by the ways it can be cheated, because the checker is
 //! trusted and refusing is the whole of its job.
 
@@ -454,11 +454,11 @@ fn a_division_by_a_number_that_is_no_common_factor_is_refused() {
     );
 }
 
-// ---- a truncated `sub` -----------------------------------------------------
+// ---- a truncated `truncated_difference` -----------------------------------------------------
 
-/// `d = sub(a, b)` over `a`, `b`, `d`, with the negated goal `d > a`.
+/// `d = truncated_difference(a, b)` over `a`, `b`, `d`, with the negated goal `d > a`.
 ///
-/// `sub` truncates, so it is an unknown with two guarded facts
+/// `truncated_difference` truncates, so it is an unknown with two guarded facts
 /// (`lang.md` 3.1): `d = a - b` when `a >= b`, and `d = 0` when `a < b`.
 fn truncated() -> Problem {
     Problem {
@@ -498,7 +498,7 @@ fn truncated_low() -> Box<Certificate> {
     })
 }
 
-/// The proof that `sub(a, b) <= a`: split at the guard, and use one guarded
+/// The proof that `truncated_difference(a, b) <= a`: split at the guard, and use one guarded
 /// fact on each side.
 fn truncated_proof() -> Certificate {
     Certificate::Split {

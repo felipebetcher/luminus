@@ -76,7 +76,7 @@ handle = async function (conn: Socket) -> (served: u64, conn: Socket) {
         .Write(result = went, open = wrote_open, access = wrote_access) = answer;
         .Ok(value = .Wrote(written)) = went else { .Error { (served, after = now, open = wrote_open, access = wrote_access, alloc = kept) } };
         .Yes = written == count else { .No { (served = fits, after = now, open = wrote_open, access = wrote_access, alloc = kept) } };   //~ ERROR LUS2001
-        self(budget = budget - 1, served = add_wrap(a = served, b = 1).sum, content = now, full = still, usable = wrote_open, whole = wrote_access)
+        self(budget = budget - 1, served = wrapping_sum(a = served, b = 1).sum, content = now, full = still, usable = wrote_open, whole = wrote_access)
     };
     (served = echoed, open = left, access = last, alloc = mine_back) = ended;
     (access = gone) = memory.forget(at = room, access = last);

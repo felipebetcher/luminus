@@ -262,7 +262,7 @@ impl VectorTy {
     }
 }
 
-/// What a proof says of an `add`, a `sub` or a `mul` of two integers.
+/// What a proof says of an `add`, a `truncated_difference` or a `mul` of two integers.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Wrap {
     /// Nothing: the result is the value modulo two to the width.
@@ -388,7 +388,7 @@ impl IntOp {
     }
 
     /// True when it acts on each lane of two vectors: every operation but a
-    /// division, a remainder, and an `add`, a `sub` or a `mul` a proof says
+    /// division, a remainder, and an `add`, a `truncated_difference` or a `mul` a proof says
     /// does not wrap. A lane wraps, and no lane divides.
     pub fn on_vectors(self) -> bool {
         match self {
@@ -612,7 +612,7 @@ pub enum SignOp {
     Negate,
     /// The sign bit cleared: `llvm.fabs`.
     Abs,
-    /// The sign bit of the second operand: `llvm.copysign`.
+    /// The sign bit of the second operand: `llvm.copy_sign`.
     CopySign,
 }
 
@@ -877,7 +877,7 @@ impl ReduceOp {
 pub enum Rmw {
     /// `add`, which wraps.
     Add,
-    /// `sub`, which wraps.
+    /// `truncated_difference`, which wraps.
     Sub,
     /// `or`, bit by bit.
     Or,
@@ -1593,7 +1593,7 @@ pub enum Op {
         ty: Ty,
         /// The float whose bits below the sign are kept.
         a: ValueId,
-        /// The float whose sign is taken, of `copysign`.
+        /// The float whose sign is taken, of `copy_sign`.
         b: Option<ValueId>,
     },
     /// An operation of arithmetic on floats of the type `ty`, as many as

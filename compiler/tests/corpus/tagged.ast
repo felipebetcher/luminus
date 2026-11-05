@@ -53,7 +53,7 @@
               (name Equal)
               (arg
                 (call
-                  (name rem)
+                  (name nat_total_remainder)
                   (arg
                     (call
                       (name nat)

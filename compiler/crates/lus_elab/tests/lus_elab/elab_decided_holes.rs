@@ -226,7 +226,7 @@ fn a_goal_of_function_type_that_does_not_hold_is_refused() {
 }
 
 /// A call of closed numbers is its number before any other rule
-/// (`lang.md` 3.1): `int_floor(5, 0)` is no atom and `div(7, 2)` no quotient.
+/// (`lang.md` 3.1): `floored_quotient(5, 0)` is no atom and `nat_total_quotient(7, 2)` no quotient.
 #[test]
 fn a_call_of_closed_numbers_is_decided_as_its_number() {
     let left = run("\
@@ -239,12 +239,12 @@ truncated: sub(3, 5) == 0 = _;
 
 /// A call that no rule of 3.1 reads is read through its definition wherever
 /// conversion reduces it, and is an atom only where it is stuck
-/// (`lang.md` 3.1). By zero `int_floor` has no rule, and on `.NonNeg(y)` it
-/// is `.NonNeg(div(y, 0))`, which is `0`; by a divisor that is no literal it
-/// is `.NonNeg` of the quotient. `length(.Cons(x, l))` is one more than
-/// `length(l)`. A function the table names is read through too: `int_mod`
-/// of `.Neg(p)` is a truncated `sub`, `mul(.Succ(a), b)` is `b` plus a
-/// product, and `rem(a, .Succ(m))` is a truncated `sub` from `m`.
+/// (`lang.md` 3.1). By zero `floored_quotient` has no rule, and on `.NonNegative(y)` it
+/// is `.NonNegative(nat_total_quotient(y, 0))`, which is `0`; by a divisor that is no literal it
+/// is `.NonNegative` of the quotient. `length(.Cons(x, l))` is one more than
+/// `length(l)`. A function the table names is read through too: `modulo`
+/// of `.Negative(p)` is a truncated `truncated_difference`, `mul(.Succ(a), b)` is `b` plus a
+/// product, and `nat_total_remainder(a, .Succ(m))` is a truncated `truncated_difference` from `m`.
 #[test]
 fn a_call_no_rule_reads_is_read_through_its_definition_where_it_reduces() {
     let left = run("\
@@ -259,7 +259,7 @@ pub remainder = function (a: Nat, m: Nat) -> rem(a, .Succ(m)) < .Succ(m) { _ };
 }
 
 /// A call of a function the table names whose definition waits on an
-/// argument that is no constructor is an atom: `int_floor(x, 0)` of a
+/// argument that is no constructor is an atom: `floored_quotient(x, 0)` of a
 /// variable says nothing of its number.
 #[test]
 fn a_call_that_is_stuck_is_an_atom() {

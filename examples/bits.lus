@@ -13,7 +13,7 @@
 //   add128    add_carry    u64   two words and a carry are the exact sum of
 //                                two numbers of 128 bits
 //   sub128    sub_borrow   u64   the same of a difference
-// `bswap` and `bitreverse` are used on literals in `main`: on literals every
+// `swap_bytes` and `reverse_bits` are used on literals in `main`: on literals every
 // one of them computes, and its equation with it.
 
 (Host, puts) = std.effects;
@@ -35,7 +35,7 @@ clamp = function (x: u8, low: u8, high: u8, ordered: nat(low) <= nat(high))
 tally = function (bytes: Array(u8, 4)) -> u64 {
     counts: Array(u64, 9) = [0; 9];
     first = bytes[0];
-    (count) = popcount(a = first);
+    (count) = count_ones(a = first);
     below: ones(8, first) <= 8 = ones_below(first);
     (to = slot) = convert(x = count, sign = .Unsigned, width = .W64);
     mut counts[slot] = 1;
@@ -43,13 +43,13 @@ tally = function (bytes: Array(u8, 4)) -> u64 {
 };
 
 normal = function (x: u64, some: nat(x) != 0) -> u64 {
-    (count) = clz(a = x);
+    (count) = count_leading_zeros(a = x);
     below: leading_zeros(64, x) < 64 = leading_zeros_below(63, x, some);
     shift_left(a = x, b = count).result
 };
 
 lowest = function (x: u32, some: nat(x) != 0) -> u32 {
-    (count) = ctz(a = x);
+    (count) = count_trailing_zeros(a = x);
     below: trailing_zeros(32, x) < 32 = trailing_zeros_below(31, x, some, _);
     shift_right(a = x, b = count).result
 };
@@ -61,7 +61,7 @@ turn = function (x: u32) -> (y: u32, same: y == x) {
 };
 
 tens = function (x: u64) -> (low: u64, high: u64, small: nat(high) < 10) {
-    (low, high) = mul_wide(a = x, b = 10);
+    (low, high) = wide_product(a = x, b = 10);
     (low, high)
 };
 
@@ -69,10 +69,10 @@ add128 = function (a0: u64, a1: u64, b0: u64, b1: u64) -> (
     low: u64,
     high: u64,
     carry: u64,
-    same: low + high * pow2(64) + carry * pow2(128) == a0 + a1 * pow2(64) + { b0 + b1 * pow2(64) },
+    same: low + high * power_of_two(64) + carry * power_of_two(128) == a0 + a1 * power_of_two(64) + { b0 + b1 * power_of_two(64) },
 ) {
-    (sum = low, carry_out = c) = add_carry(a = a0, b = b0, carry = 0);
-    (sum = high, carry_out = carry) = add_carry(a = a1, b = b1, carry = c);
+    (sum = low, carry_out = c) = sum_with_carry(a = a0, b = b0, carry = 0);
+    (sum = high, carry_out = carry) = sum_with_carry(a = a1, b = b1, carry = c);
     (low, high, carry)
 };
 
@@ -80,10 +80,10 @@ sub128 = function (a0: u64, a1: u64, b0: u64, b1: u64) -> (
     low: u64,
     high: u64,
     borrow: u64,
-    same: low + high * pow2(64) + { b0 + b1 * pow2(64) } == a0 + a1 * pow2(64) + borrow * pow2(128),
+    same: low + high * power_of_two(64) + { b0 + b1 * power_of_two(64) } == a0 + a1 * power_of_two(64) + borrow * power_of_two(128),
 ) {
-    (diff = low, borrow_out = b) = sub_borrow(a = a0, b = b0, borrow = 0);
-    (diff = high, borrow_out = borrow) = sub_borrow(a = a1, b = b1, borrow = b);
+    (difference = low, borrow_out = b) = difference_with_borrow(a = a0, b = b0, borrow = 0);
+    (difference = high, borrow_out = borrow) = difference_with_borrow(a = a1, b = b1, borrow = b);
     (low, high, borrow)
 };
 
@@ -129,8 +129,8 @@ wrong = function (
     // 1 - (pow2(64) - 1) borrows from it: 10 - 1 - 1 is 8.
     (low = sum_low, high = sum_high) = add128(a0 = m, a1 = n, b0 = n, b1 = l);
     (low = diff_low, high = diff_high) = sub128(a0 = n, a1 = l, b0 = m, b1 = n);
-    (result = swapped) = bswap(a = h);
-    (result = mirrored) = bitreverse(a = h);
+    (result = swapped) = swap_bytes(a = h);
+    (result = mirrored) = reverse_bits(a = h);
     wrong: u64 = match back == 4660 { .Yes { 0 } .No { 1 } };
     mut wrong = or(a = wrong, b = match clamped == 202 { .Yes { 0 } .No { 2 } }).result;
     mut wrong = or(a = wrong, b = match counted == 1 { .Yes { 0 } .No { 4 } }).result;
@@ -151,8 +151,8 @@ wrong = function (
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
     // On literals each operation computes, and the checker holds its value:
     // 0x1234 is 0x3412 with its bytes the other way, and 0x2C48 with its bits.
-    (result = swapped) = const bswap(a = 4660, sign = .Unsigned, width = .W16);
-    (result = mirrored) = const bitreverse(a = 4660, sign = .Unsigned, width = .W16);
+    (result = swapped) = const swap_bytes(a = 4660, sign = .Unsigned, width = .W16);
+    (result = mirrored) = const reverse_bits(a = 4660, sign = .Unsigned, width = .W16);
     known: nat(swapped) + nat(mirrored) == 24666 = _;
 
     bytes: Array(u8, 3) = [202, 7, 250];

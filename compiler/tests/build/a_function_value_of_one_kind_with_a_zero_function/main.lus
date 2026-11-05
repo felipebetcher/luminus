@@ -1,11 +1,11 @@
 // `f` is a `function (x: Nat) -> Nat`: its result erases it, so it is of the
 // kind of `ghost function (x: Nat) -> Nat`, and the two types are one (lang.md
-// 2.5). It is given as it is where `cong` asks a `ghost function`.
+// 2.5). It is given as it is where `congruence` asks a `ghost function`.
 
 (Host, puts) = std.effects;
 
 lift = function (f: function (x: Nat) -> Nat, a: Nat, b: Nat, same: a == b) -> f(a) == f(b) {
-    cong(f, same)
+    congruence(f, same)
 };
 
 double = function (n: Nat) -> Nat { n + n };

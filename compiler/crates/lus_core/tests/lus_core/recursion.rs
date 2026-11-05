@@ -506,8 +506,8 @@ fn an_inner_function_that_calls_the_outer_name_on_the_parameter_is_refused() {
 
 // ---- recursion on a measure --------------------------------------------------
 
-/// `Acc` as the prelude has it, cut down to one order: one constructor whose
-/// field gives an `Acc` for every `Nat` below (`lang.md` 2.8).
+/// `Accessible` as the prelude has it, cut down to one order: one constructor whose
+/// field gives an `Accessible` for every `Nat` below (`lang.md` 2.8).
 fn accessible(p: &mut Prelude) -> (TypeConId, TermId, CtorId) {
     let type_con = p.b.declare_type("Acc", &[], &[]);
     let ty = p.b.type_con(type_con);
@@ -913,7 +913,7 @@ fn a_loop_name_that_is_not_called_is_not_a_value() {
     );
 }
 
-/// `loop l(x, fuel) { match fuel { Acc(below) => call } }`: a loop with a
+/// `loop l(x, fuel) { match fuel { Accessible(below) => call } }`: a loop with a
 /// fuel, written or made by the checker, which recurses on it like any other
 /// function (`lang.md` 2.14).
 fn a_loop_with_fuel(in_tail_position: bool) -> (Prelude, TermId) {

@@ -21,10 +21,10 @@ main = function (host: Host(.Nil)) -> Exited {
         };
         low = pick(i, table = [1, 2, 3]);
         high = pick(i, table = [10, 20, 30]);
-        .Ok(value = (sum = some)) = add_checked(a = sum, b = low) else {
+        .Ok(value = (sum = some)) = checked_sum(a = sum, b = low) else {
             .Error { .Error(reason = exit(status = 1)) }
         };
-        .Ok(value = (sum = more)) = add_checked(a = some, b = high) else {
+        .Ok(value = (sum = more)) = checked_sum(a = some, b = high) else {
             .Error { .Error(reason = exit(status = 1)) }
         };
         self(i = i + 1, sum = more)

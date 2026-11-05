@@ -3,5 +3,5 @@ hole compiler/tests/holes/ok/const_scan/main.lus:13:47
   hypothesis proof: 2 == 0
   decided
 hole compiler/tests/holes/ok/const_scan/main.lus:27:22
-  goal Fits(Add, 4000, 96)
+  goal Fits(Sum, 4000, 96)
   decided

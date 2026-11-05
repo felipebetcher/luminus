@@ -458,7 +458,7 @@ fn a_loop_with_no_state_calls_itself_by_its_bare_name() {
     assert_eq!(check(&p, &table, &[id], id), Ok(()));
 }
 
-/// The type of the fuel of a loop, as `Acc` of the prelude without its
+/// The type of the fuel of a loop, as `Accessible` of the prelude without its
 /// indices: `Fuel { fuel(below: function (m: Nat) -> Fuel) }`.
 fn fuel_type(p: &mut Prelude) -> (TypeConId, lus_core::ids::CtorId) {
     let fuel = p.b.declare_type("Fuel", &[], &[]);
@@ -833,7 +833,7 @@ fn below_hole(p: &mut Prelude, below: u32) -> TermId {
     p.b.app(below, &[decided])
 }
 
-/// `wf_nat: function (n: Nat) -> Fuel`, where a fuel starts.
+/// `nat_well_founded: function (n: Nat) -> Fuel`, where a fuel starts.
 fn wf_nat(p: &mut Prelude, fuel: TypeConId) -> GlobalId {
     let n = p.b.binder(Mark::Many, "n", p.nat_ty);
     let result = p.b.type_con(fuel);

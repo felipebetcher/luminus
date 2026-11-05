@@ -63,9 +63,9 @@ settle = function (
     // The or of two closed numbers computes, so `set_to` is that the cell
     // holds 7; the and of 7 then computes too.
     seven: nat(set) == 7 = set_to;
-    three: nat(cleared) == 3 = trans(
+    three: nat(cleared) == 3 = transitivity(
         cleared_to,
-        cong(function (bits) { atomic.rmw_value(.And, bits, 18446744073709551611) }, seven),
+        congruence(function (bits) { atomic.rmw_value(.And, bits, 18446744073709551611) }, seven),
     );
     (got = loaded, last = cleared)
 };

@@ -1,4 +1,4 @@
-// `f` of `cong` occurs in the result only applied, where unification cannot
+// `f` of `congruence` occurs in the result only applied, where unification cannot
 // find it, so it is positional (lang.md 2.3), and this call leaves it to the
 // checker with `_`. The equation is then `f(.Zero) = .Zero`, an unknown applied
 // to something that is not a variable, which pattern unification can only
@@ -8,4 +8,4 @@
 
 same: Nat.Zero == Nat.Zero = .Refl;
 
-bad: Nat.Zero == Nat.Zero = cong(_, same);   //~ ERROR LUS2002
+bad: Nat.Zero == Nat.Zero = congruence(_, same);   //~ ERROR LUS2002

@@ -189,7 +189,7 @@ gave_up = function (shielded: driver.Shielded, until: Instant, why: Stopped)
 // A value of 2 or more is not 1: the value a join writes in an end word.
 two_up = function (value: u64, low: 1 < nat(value)) -> value != 1 {
     function (e: value == 1) -> Empty {
-        at_one = cong(function (x: u64) -> Nat { x }, e);
+        at_one = congruence(function (x: u64) -> Nat { x }, e);
         absurd()
     }
 };
@@ -886,10 +886,10 @@ complete = function (
                     memory.forget(at = box.op.buffer.ref);
                     memory.forget(at = box.op.size.ref);
                     memory.forget(at = box.bound.ref);
-                    (to = wide) = convert_wrap(x = result, sign = .Signed, width = .W64);
+                    (to = wide) = wrapping_convert(x = result, sign = .Signed, width = .W64);
                     (fresh = fresh, access = got, told = told) = uring.landed(descriptor = descriptor_number(file), at = buffer, got = wide);
                     prefix = came_first(fresh, drop(length(fresh), before));
-                    reply: driver.ReadReply(asked, bound) = match convert_checked(x = wide, sign = .Unsigned, width = .W64) {
+                    reply: driver.ReadReply(asked, bound) = match checked_convert(x = wide, sign = .Unsigned, width = .W64) {
                         .Some(value = (to, same = same)) {
                             came: system.Came(fresh) = .Came(count = to, long = told(to, same));
                             .Read(result = .Ok(value = came), fresh = fresh, access = got, prefix = prefix)
@@ -915,7 +915,7 @@ complete = function (
                     memory.forget(at = box.op.buffer.ref);
                     memory.forget(at = box.op.count.ref);
                     memory.forget(at = box.bound.ref);
-                    reply: driver.WriteReply(asked, bound) = match convert_checked(x = result, sign = .Unsigned, width = .W64) {
+                    reply: driver.WriteReply(asked, bound) = match checked_convert(x = result, sign = .Unsigned, width = .W64) {
                         .None { .Write(result = .Error(reason = failure(result, why))) }
                         .Some(value = (to = wrote)) {
                             // The kernel writes at most the length it was
@@ -1107,7 +1107,7 @@ refilled = function (T: Type, cells: List(Content(T)), at: Nat, value: T, all: F
     cast(
         value = filled_update(cells, at, value, all, here),
         Family = function (c: List(Content(T))) -> ghost Type { FilledCells(c) },
-        eq = sym(update_update(cells, at, .Uninit, .Init(value))),
+        eq = symmetry(update_update(cells, at, .Uninit, .Init(value))),
     )
 };
 
@@ -1118,17 +1118,17 @@ fill = function (T: free Type, n: Nat, place: Ref(Array(T, n)), count: usize, wh
     loop (
         i: usize = 0,
         i_ok: nat(i) <= nat(count),
-        access: Access(place, append([Content.Init(value); i], [.Uninit; sub(count, i)])),
+        access: Access(place, append([Content.Init(value); i], [.Uninit; truncated_difference(count, i)])),
     ) {
         .Yes = i < count else {
             .No {
-                full = fill_done(value, _, _, k = i, n = count, spare = sub(count, i));
+                full = fill_done(value, _, _, k = i, n = count, spare = truncated_difference(count, i));
                 (access)
             }
         };
         mut place[i] = value;
         next = i + 1;
-        step = fill_step(value, _, _, k = i, next = next, spare = sub(count, i), rest = sub(count, next));
+        step = fill_step(value, _, _, k = i, next = next, spare = truncated_difference(count, i), rest = truncated_difference(count, next));
         self(i = next)
     }
 };
@@ -1307,7 +1307,7 @@ Seated = tracked type (T: linear Type, n: Nat, at: Ref(Array(T, n)), fresh: u64)
         used: ghost List(Content(T)),
         long: length(used) == fresh,
         room: fresh <= n,
-        holds: Access(at, append(used, replicate(sub(n, fresh), Content.Uninit))),
+        holds: Access(at, append(used, replicate(truncated_difference(n, fresh), Content.Uninit))),
         full: FilledCells(used),
         alloc: memory.Alloc(at),
     ),
@@ -1395,9 +1395,9 @@ swap_cell = function (T: linear Type, n: Nat, at: Ref(Array(T, n)), fresh: u64, 
     .Seated(used = cells, long = long, room = room, holds = all, full = filled, alloc = owned) = seated;
     inside: i < n = _;
     in_front: i < length(cells) = _;
-    rest = replicate(sub(n, fresh), Content.Uninit, T = Content(T));
+    rest = replicate(truncated_difference(n, fresh), Content.Uninit, T = Content(T));
     at_front = content_at_append_left(cells, rest, i, in_front);
-    here_full = cast(value = filled_at(cells, i, filled, in_front), Family = function (c: Content(T)) -> ghost Type { Full(c) }, eq = sym(at_front));
+    here_full = cast(value = filled_at(cells, i, filled, in_front), Family = function (c: Content(T)) -> ghost Type { Full(c) }, eq = symmetry(at_front));
     emptied = update_front(cells, rest, i, .Uninit, in_front);
     (got = old, access = gone) = memory.move_out_at(at, i, inside = inside, full = here_full, access = all);
     once = length_update(cells, i, .Uninit);
@@ -1405,7 +1405,7 @@ swap_cell = function (T: linear Type, n: Nat, at: Ref(Array(T, n)), fresh: u64, 
     written = update_front(update(cells, i, .Uninit), rest, i, .Init(value), still);
     (access = back) = memory.write_at(at, i, value, inside = inside, access = gone);
     again = refilled(cells, i, value, filled, here);
-    kept_long = trans(length_update(update(cells, i, .Uninit), i, .Init(value)), trans(once, long));
+    kept_long = transitivity(length_update(update(cells, i, .Uninit), i, .Init(value)), transitivity(once, long));
     (old, seated = .Seated(used = update(update(cells, i, .Uninit), i, .Init(value)), long = kept_long, room = room, holds = back, full = again, alloc = owned))
 };
 
@@ -1414,13 +1414,13 @@ swap_cell = function (T: linear Type, n: Nat, at: Ref(Array(T, n)), fresh: u64, 
 grow_cell = function (T: linear Type, n: Nat, at: Ref(Array(T, n)), fresh: u64, next: u64, grown: nat(next) == .Succ(fresh), below: fresh < n, seated: Seated(at, fresh), value: T, here: Filled(value))
     -> (seated: Seated(at, next)) {
     .Seated(used = cells, long = long, holds = all, full = filled, alloc = owned) = seated;
-    left: sub(n, fresh) == .Succ(sub(n, next)) = _;
-    empty = next_empty(cells, long, left, i = fresh, m = sub(n, fresh), k = sub(n, next));
-    put = update_next(cells, Content.Init(value), long, left, i = fresh, m = sub(n, fresh), k = sub(n, next));
+    left: truncated_difference(n, fresh) == .Succ(truncated_difference(n, next)) = _;
+    empty = next_empty(cells, long, left, i = fresh, m = truncated_difference(n, fresh), k = truncated_difference(n, next));
+    put = update_next(cells, Content.Init(value), long, left, i = fresh, m = truncated_difference(n, fresh), k = truncated_difference(n, next));
     (access = written) = memory.write_at(at, i = fresh, value, inside = below, access = all);
     (seated = .Seated(
         used = append(cells, .Cons(Content.Init(value), .Nil)),
-        long = trans(length_append_one(cells, Content.Init(value)), trans(cong(function (k) { .Succ(k) }, long), sym(grown))),
+        long = transitivity(length_append_one(cells, Content.Init(value)), transitivity(congruence(function (k) { .Succ(k) }, long), symmetry(grown))),
         holds = written,
         full = filled_append(cells, .Cons(Content.Init(value), .Nil), filled, (here, .Unit)),
         alloc = owned,
@@ -1430,7 +1430,7 @@ grow_cell = function (T: linear Type, n: Nat, at: Ref(Array(T, n)), fresh: u64, 
 // A table no seat uses yet: every cell is empty.
 no_seat_used = function (T: linear Type, n: Nat, at: Ref(Array(T, n)), access: Access(at, [.Uninit; n]), alloc: memory.Alloc(at)) -> (seated: Seated(at, 0)) {
     none: u64 = 0;
-    whole: sub(n, none) == n = _;
+    whole: truncated_difference(n, none) == n = _;
     (seated = .Seated(used = .Nil, full = .Unit, alloc = alloc))
 };
 
@@ -1439,9 +1439,9 @@ cell_in = function (n: Nat, at: Ref(Array(u64, n)), fresh: u64, i: u64, below: n
     .Seated(used = cells, long = long, room = room, holds = all, full = filled, alloc = owned) = table;
     inside: i < n = _;
     in_front: i < length(cells) = _;
-    rest = replicate(sub(n, fresh), Content.Uninit, T = Content(u64));
+    rest = replicate(truncated_difference(n, fresh), Content.Uninit, T = Content(u64));
     at_front = content_at_append_left(cells, rest, i, in_front);
-    here_full = cast(value = filled_at(cells, i, filled, in_front), Family = function (c: Content(u64)) -> ghost Type { Full(c) }, eq = sym(at_front));
+    here_full = cast(value = filled_at(cells, i, filled, in_front), Family = function (c: Content(u64)) -> ghost Type { Full(c) }, eq = symmetry(at_front));
     (got, access = back) = memory.read_at(at, i, inside = inside, full = here_full, access = all);
     (word = got, table = .Seated(used = cells, long = long, room = room, holds = back, full = filled, alloc = owned))
 };
@@ -1539,13 +1539,13 @@ link_at = function (n: Nat, at: Ref(Array(u64, n)), fresh: u64, i: u64, below: n
     .Linked(seated = .Seated(used = cells, long = long, room = room, holds = all, full = filled, alloc = owned), below = under) = table;
     within: i < n = _;
     in_front: i < length(cells) = _;
-    rest = replicate(sub(n, fresh), Content.Uninit, T = Content(u64));
+    rest = replicate(truncated_difference(n, fresh), Content.Uninit, T = Content(u64));
     at_front = content_at_append_left(cells, rest, i, in_front);
-    here_full = cast(value = filled_at(cells, i, filled, in_front), Family = function (c: Content(u64)) -> ghost Type { Full(c) }, eq = sym(at_front));
+    here_full = cast(value = filled_at(cells, i, filled, in_front), Family = function (c: Content(u64)) -> ghost Type { Full(c) }, eq = symmetry(at_front));
     (got, same = read, access = back) = memory.read_at(at, i, inside = within, full = here_full, access = all);
     (
         word = got,
-        inside = below_at(cells, fresh, i, under, trans(read, at_front)),
+        inside = below_at(cells, fresh, i, under, transitivity(read, at_front)),
         table = .Linked(seated = .Seated(used = cells, long = long, room = room, holds = back, full = filled, alloc = owned), below = under),
     )
 };
@@ -1556,9 +1556,9 @@ link_put = function (n: Nat, at: Ref(Array(u64, n)), fresh: u64, i: u64, below: 
     .Linked(seated = .Seated(used = cells, long = long, room = room, holds = all, full = filled, alloc = owned), below = under) = table;
     within: i < n = _;
     in_front: i < length(cells) = _;
-    rest = replicate(sub(n, fresh), Content.Uninit, T = Content(u64));
+    rest = replicate(truncated_difference(n, fresh), Content.Uninit, T = Content(u64));
     at_front = content_at_append_left(cells, rest, i, in_front);
-    here_full = cast(value = filled_at(cells, i, filled, in_front), Family = function (c: Content(u64)) -> ghost Type { Full(c) }, eq = sym(at_front));
+    here_full = cast(value = filled_at(cells, i, filled, in_front), Family = function (c: Content(u64)) -> ghost Type { Full(c) }, eq = symmetry(at_front));
     emptied = update_front(cells, rest, i, .Uninit, in_front);
     (got = old, access = gone) = memory.move_out_at(at, i, inside = within, full = here_full, access = all);
     once = length_update(cells, i, .Uninit);
@@ -1569,7 +1569,7 @@ link_put = function (n: Nat, at: Ref(Array(u64, n)), fresh: u64, i: u64, below: 
     (table = .Linked(
         seated = .Seated(
             used = update(update(cells, i, .Uninit), i, .Init(value)),
-            long = trans(length_update(update(cells, i, .Uninit), i, .Init(value)), trans(once, long)),
+            long = transitivity(length_update(update(cells, i, .Uninit), i, .Init(value)), transitivity(once, long)),
             room = room,
             holds = back,
             full = refilled(cells, i, value, filled, _),
@@ -1593,15 +1593,15 @@ link_grow = function (
     inside: nat(value) < nat(next),
 ) -> (table: Linked(at, next)) {
     .Linked(seated = .Seated(used = cells, long = long, holds = all, full = filled, alloc = owned), below = under) = table;
-    left: sub(n, fresh) == .Succ(sub(n, next)) = _;
-    empty = next_empty(cells, long, left, i = fresh, m = sub(n, fresh), k = sub(n, next));
-    put = update_next(cells, Content.Init(value), long, left, i = fresh, m = sub(n, fresh), k = sub(n, next));
+    left: truncated_difference(n, fresh) == .Succ(truncated_difference(n, next)) = _;
+    empty = next_empty(cells, long, left, i = fresh, m = truncated_difference(n, fresh), k = truncated_difference(n, next));
+    put = update_next(cells, Content.Init(value), long, left, i = fresh, m = truncated_difference(n, fresh), k = truncated_difference(n, next));
     (access = written) = memory.write_at(at, i = fresh, value, inside = below, access = all);
     more: nat(fresh) <= nat(next) = _;
     (table = .Linked(
         seated = .Seated(
             used = append(cells, .Cons(Content.Init(value), .Nil)),
-            long = trans(length_append_one(cells, Content.Init(value)), trans(cong(function (k) { .Succ(k) }, long), sym(grown))),
+            long = transitivity(length_append_one(cells, Content.Init(value)), transitivity(congruence(function (k) { .Succ(k) }, long), symmetry(grown))),
             holds = written,
             full = filled_append(cells, .Cons(Content.Init(value), .Nil), filled, (.Unit, .Unit)),
             alloc = owned,
@@ -1613,7 +1613,7 @@ link_grow = function (
 // A table of words that name seats, which no seat uses yet.
 no_link_used = function (n: Nat, at: Ref(Array(u64, n)), access: Access(at, [.Uninit; n]), alloc: memory.Alloc(at)) -> (linked: Linked(at, 0)) {
     none: u64 = 0;
-    whole: sub(n, none) == n = _;
+    whole: truncated_difference(n, none) == n = _;
     (linked = .Linked(seated = .Seated(used = .Nil, full = .Unit, alloc = alloc), below = .Unit))
 };
 // How many seats a run has. It is a type apart from the words of `Run`, so a
@@ -1774,7 +1774,7 @@ queue = function (thread: ThreadId, places: ghost Places(thread), f: ghost u64, 
         }
     };
     (table = m2) = put_in(at = t.marks, fresh, i, value = or(a = or(a = mark, b = bits).result, b = to_visit).result, table = m1);
-    mut t.count = add_wrap(a = count, b = 1).sum;
+    mut t.count = wrapping_sum(a = count, b = 1).sum;
     .No(refutation = busy) = count == 0 else {
         .Yes {
             mut t.front = i;
@@ -1801,7 +1801,7 @@ queue_front = function (thread: ThreadId, places: ghost Places(thread), f: ghost
         .No { (tasks = .Tasks(t, links = links, marks = m1, untils = untils, spare = spare, flights = flights, seated = sd, in_use = .InUse(spares_in, front_in, tail_in))) }
     };
     (table = m2) = put_in(at = t.marks, fresh, i, value = or(a = mark, b = to_visit).result, table = m1);
-    mut t.count = add_wrap(a = count, b = 1).sum;
+    mut t.count = wrapping_sum(a = count, b = 1).sum;
     .No(refutation = busy) = count == 0 else {
         .Yes {
             mut t.front = i;
@@ -1841,7 +1841,7 @@ unqueue = function (thread: ThreadId, places: ghost Places(thread), f: ghost u64
         .Yes { 0 }
         .No { bell_one }
     };
-    (diff = left) = sub_wrap(a = waits, b = or(a = gone, b = unbelled).result);
+    (difference = left) = wrapping_difference(a = waits, b = or(a = gone, b = unbelled).result);
     mut t.front = after; mut t.count = count - 1; mut t.waits = left;
     (tasks = .Tasks(t, links = l1, marks = m2, untils = untils, spare = spare, flights = flights, seated = sd, in_use = .InUse(spares_in, _, _)), next = i, mark)
 };
@@ -1982,11 +1982,11 @@ set_until = function (thread: ThreadId, places: ghost Places(thread), f: ghost u
 };
 
 // Who the seat `i` is.
-who_of = function (i: u64) -> u64 { add_wrap(a = i, b = 2).sum };
+who_of = function (i: u64) -> u64 { wrapping_sum(a = i, b = 2).sum };
 
 // The value a join of `who` writes in an end word: 2 and more.
 mine_of = function (who: u64) -> (mine: u64, low: 1 < nat(mine)) {
-    (sum = m) = add_wrap(a = who, b = 1);
+    (sum = m) = wrapping_sum(a = who, b = 1);
     match 1 < m {
         .Yes(proof = low) { (mine = m, low = low) }
         .No { (mine = 2) }
@@ -1996,7 +1996,7 @@ mine_of = function (who: u64) -> (mine: u64, low: 1 < nat(mine)) {
 // How many seats hold a task.
 live_tasks = function (thread: ThreadId, places: ghost Places(thread), f: ghost u64, tasks: Tasks(places, f)) -> (tasks: Tasks(places, f), live: u64) {
     .Tasks(t, run = run, links = links, marks = marks, untils = untils, spare = spare, flights = flights, seated = sd) = tasks;
-    (diff = live) = sub_wrap(a = t.fresh, b = t.spares);
+    (difference = live) = wrapping_difference(a = t.fresh, b = t.spares);
     (tasks = .Tasks(t, links = links, marks = marks, untils = untils, spare = spare, flights = flights, seated = sd), live)
 };
 
@@ -2049,21 +2049,21 @@ set_flight = function (thread: ThreadId, places: ghost Places(thread), f: ghost 
     // `flying` is read after the flight: read before, its fact and those of
     // the tables are more than the checker states in front of one statement.
     flying = t.flying.count;
-    (diff = less) = sub_wrap(a = flying, b = held_of(flight = old));
-    mut t.flying = .Flying(count = add_wrap(a = less, b = held_of(flight)).sum);
+    (difference = less) = wrapping_difference(a = flying, b = held_of(flight = old));
+    mut t.flying = .Flying(count = wrapping_sum(a = less, b = held_of(flight)).sum);
     (tasks = .Tasks(t, links = links, marks = marks, untils = untils, spare = spare, flights = f2, seated = sd))
 };
 
 // A flight once the completion with `result` came.
 landed_flight = function (flight: u64, result: i32) -> u64 {
-    (to = bits) = convert_wrap(x = result, sign = .Unsigned, width = .W32);
-    (to = wide) = convert_wrap(x = bits, sign = .Unsigned, width = .W64);
+    (to = bits) = wrapping_convert(x = result, sign = .Unsigned, width = .W32);
+    (to = wide) = wrapping_convert(x = bits, sign = .Unsigned, width = .W64);
     or(a = or(a = and(a = flight, b = low_flight).result, b = completed).result, b = shift_left(a = wide, b = 32).result).result
 };
 
 // The result of a completion that came.
 result_of = function (flight: u64) -> i32 {
-    (to) = convert_wrap(x = shift_right(a = flight, b = 32).result, sign = .Signed, width = .W32);
+    (to) = wrapping_convert(x = shift_right(a = flight, b = 32).result, sign = .Signed, width = .W32);
     to
 };
 
@@ -2588,7 +2588,7 @@ mark_seat = function (thread: ThreadId, places: ghost Places(thread), f: ghost u
         .Yes { 0 }
         .No { bell_one }
     };
-    mut t.waits = add_wrap(a = add_wrap(a = waits, b = added).sum, b = rung).sum;
+    mut t.waits = wrapping_sum(a = wrapping_sum(a = waits, b = added).sum, b = rung).sum;
     (tasks = .Tasks(t, links = links, marks = m2, untils = untils, spare = spare, flights = flights, seated = sd))
 };
 
@@ -3264,7 +3264,7 @@ dispatch = function (
 // `door` before the loop sleeps, rings the doorbell (driver.lus). The count
 // it fills is not read.
 door_read = function (door: u64, count_at: u64) -> uring.Entry {
-    (to = number) = convert_wrap(x = sub_wrap(a = door, b = 1).diff, sign = .Signed, width = .W32);
+    (to = number) = wrapping_convert(x = wrapping_difference(a = door, b = 1).difference, sign = .Signed, width = .W32);
     uring.read_entry(descriptor = number, buffer = count_at, size = 8, key = door_key)
 };
 
@@ -3372,7 +3372,7 @@ enter_when = function (
 ) -> (host: Host(append(_, done)), may: Blocking, counts: Queue, result: Result(Unit, system.Error), mapped: Mapped(ring)) {
     .No = wait == 0 else {
         .Yes {
-            (to = entries) = convert_wrap(x = uring.pending(queue = counts), sign = .Unsigned, width = .W64);
+            (to = entries) = wrapping_convert(x = uring.pending(queue = counts), sign = .Unsigned, width = .W64);
             .No = or(a = entries, b = look).result == 0 else { .Yes { (counts, result = .Ok(value = .Unit)) } };
             (queue = entered, result) = uring.enter(ring, queue = counts, wait = 0, until = 0);
             (counts = entered, result)
@@ -3547,9 +3547,9 @@ touch_sleeper_at = function (
 ) -> (rang: u64, seated: Seated(at, fresh)) {
     .Seated(used = cells, long = long, room = room, holds = all, full = filled, alloc = owned) = seated;
     in_front: i < length(cells) = _;
-    rest = replicate(sub(n, fresh), Content.Uninit, T = Content(Seat(thread)));
+    rest = replicate(truncated_difference(n, fresh), Content.Uninit, T = Content(Seat(thread)));
     at_front = content_at_append_left(cells, rest, i, in_front);
-    here_full = cast(value = filled_at(cells, i, filled, in_front), Family = function (c: Content(Seat(thread))) -> ghost Type { Full(c) }, eq = sym(at_front));
+    here_full = cast(value = filled_at(cells, i, filled, in_front), Family = function (c: Content(Seat(thread))) -> ghost Type { Full(c) }, eq = symmetry(at_front));
     (rang) = touch_slot(at = at[i].ref, how, door);
     (rang, seated = .Seated(used = cells, long = long, room = room, full = filled, alloc = owned))
 };
@@ -3708,7 +3708,7 @@ empty_seats = function (
     host: Host(done),
 ) -> Result((host: Host(append(_, done)), empty: Empty(Seat(thread), n)), Exited) {
     .Seated(used = cells, long = long, room = room, holds = all, full = filled, alloc = owned) = seated;
-    rest = replicate(sub(n, fresh), Content.Uninit, T = Content(Seat(thread)));
+    rest = replicate(truncated_difference(n, fresh), Content.Uninit, T = Content(Seat(thread)));
     loop (
         i: u64 = 0,
         i_ok: nat(i) <= nat(fresh),
@@ -3718,7 +3718,7 @@ empty_seats = function (
     ) {
         .Yes(proof = below) = i < fresh else {
             .No {
-                emptied = wiped(cells, sub(n, fresh), _, _, k = i, n = n);
+                emptied = wiped(cells, truncated_difference(n, fresh), _, _, k = i, n = n);
                 .Ok(value = (empty = .Empty(at, access = access, alloc = owned)))
             }
         };
@@ -3727,7 +3727,7 @@ empty_seats = function (
         here = cast(
             value = filled_at(cells, i, filled, in_front),
             Family = function (c: Content(Seat(thread))) -> ghost Type { Full(c) },
-            eq = sym(wipe_front_at(cells, rest, i, in_front)),
+            eq = symmetry(wipe_front_at(cells, rest, i, in_front)),
         );
         (got = seat, access = gone) = memory.move_out_at(at, i, inside = inside, full = here, access = access);
         next = i + 1;

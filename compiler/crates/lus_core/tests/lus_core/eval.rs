@@ -217,7 +217,7 @@ fn define_add(
     b.define("add", ty, value)
 }
 
-/// `sub` as `prelude.lus` writes it: the recursion is on the second argument.
+/// `truncated_difference` as `prelude.lus` writes it: the recursion is on the second argument.
 fn define_sub(
     b: &mut Builder,
     nat: TypeConId,
@@ -231,7 +231,7 @@ fn define_sub(
     // The scope is [a, b, sub]: `match b { zero => a, succ(b1) => ... }`.
     let outer_scrutinee = b.var(1);
     let outer_zero = b.var(2);
-    // Under [a, b, sub, b1]: `match a { zero => zero, succ(a1) => sub(a1, b1) }`.
+    // Under [a, b, sub, b1]: `match a { zero => zero, succ(a1) => truncated_difference(a1, b1) }`.
     let inner_scrutinee = b.var(3);
     let inner_zero = b.ctor(zero);
     // Under [a, b, sub, b1, a1].
@@ -1081,8 +1081,8 @@ fn numbers_past_the_machine_word_compute_in_binary() {
 #[test]
 fn a_power_of_two_at_a_closed_width_is_a_closed_number() {
     let region = Region::new();
-    // `pow2` of the prelude calls itself twice at each step, so its body is
-    // never run on a closed width: `pow2(64)` is the literal (`lang.md`
+    // `power_of_two` of the prelude calls itself twice at each step, so its body is
+    // never run on a closed width: `power_of_two(64)` is the literal (`lang.md`
     // 2.11). On an open width it stays the call.
     let mut p = Prelude::new(true);
     let w = p.b.binder(Mark::Many, "w", p.nat_ty);
@@ -2117,7 +2117,7 @@ fn nat_of_the_value_of_an_equation_is_a_closed_number() {
 
 /// `machine.lus` as the checker knows it, apart from the prelude of the rest
 /// of this file: `u64`, `nat`, the keys `Sign` and `Width`, the operations
-/// `add_exact`, `sub_exact`, `lt` and `eq`, the checked form `add_checked`,
+/// `add_exact`, `sub_exact`, `lt` and `eq`, the checked form `checked_sum`,
 /// and the decided holes of the proofs their equations give (`lang.md` 2.11,
 /// 2.12 and 2.15).
 mod machine {
@@ -2127,7 +2127,7 @@ mod machine {
     use lus_core::term::{Binder, SortClass, Term};
     use lus_core::testing::Prelude;
 
-    /// `Nat` in binary with `add` and `sub`, and the pieces of `machine.lus`
+    /// `Nat` in binary with `add` and `truncated_difference`, and the pieces of `machine.lus`
     /// the equations read: `u64`, `nat`, `Lt`, `Equal`, `Decision`, `Result`, `Sign`,
     /// `Width`, the five externs that compute, and the decided holes of the
     /// proofs their equations give on literals. The operands are of `u64`:

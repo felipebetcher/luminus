@@ -41,7 +41,7 @@ scramble = function (
 // the children (lang.md 2.14).
 sift = function (
     count: u64,
-    small: count < pow2(62),
+    small: count < power_of_two(62),
     values: Ref(Array(u64, count)),
     given: ghost Array(u64, count),
     given_filled: Filled(given),
@@ -54,7 +54,7 @@ sift = function (
     loop (
         root: u64 = start,
         root_ok: nat(root) < nat(end),
-        fuel = wf_nat(n = sub(end, root)),
+        fuel = nat_well_founded(n = truncated_difference(end, root)),
         cells: ghost Array(u64, count),
         filled: Filled(cells),
         access: Access(values, cells),
@@ -86,7 +86,7 @@ sift = function (
 
 heap_sort = function (
     count: u64,
-    small: count < pow2(62),
+    small: count < power_of_two(62),
     values: Ref(Array(u64, count)),
     given: ghost Array(u64, count),
     given_filled: Filled(given),
@@ -95,7 +95,7 @@ heap_sort = function (
     // The heap: each cell from the last parent to the first goes down.
     heap: (cells: ghost Array(u64, count), filled: Filled(cells), access: Access(values, cells)) = loop (
         k: u64 = count / 2,
-        k_ok: k <= div(count, 2),
+        k_ok: k <= nat_total_quotient(count, 2),
         cells: ghost Array(u64, count),
         filled: Filled(cells),
         access: Access(values, cells),

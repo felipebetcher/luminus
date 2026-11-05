@@ -1098,11 +1098,11 @@ fn an_equation_that_only_waits_is_cannot_infer_with_that_equation() {
     // `Equal` is a `type`, so an equation between two of its instances is one
     // equation for each argument; a declared function would not be taken
     // apart, since two calls of it may be equal on different arguments.
-    // `cong` is given `_` for `f`, and `?f(x)` is no pattern: the scope of
+    // `congruence` is given `_` for `f`, and `?f(x)` is no pattern: the scope of
     // the metavariable already holds `x`, so applying it to `x` repeats a
     // variable. The equation waits to the end, which is not a mismatch: it is
     // LUS2002 for the unknown, with the equations that wait on it
-    // (`lang.md` 2.3). A call of `cong` writes `f`.
+    // (`lang.md` 2.3). A call of `congruence` writes `f`.
     let out = with_calls(
         "pub Equal = ghost type (T: Type, a: T, b: T) { };\n\
          pub extern h: function (x: Nat) -> Nat;\n\

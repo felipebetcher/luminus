@@ -1,7 +1,7 @@
 // The tests of the body come in the order they are written (lang.md 2.8).
 // Both `0 < upper` and `index < upper` leave on their `.No` side. The first
-// gives `sub(nat(upper), 0)`, which stays where it is, so it is ruled out; the
-// second gives `sub(nat(upper), nat(index))`, the width of what is left, and
+// gives `truncated_difference(nat(upper), 0)`, which stays where it is, so it is ruled out; the
+// second gives `truncated_difference(nat(upper), nat(index))`, the width of what is left, and
 // it goes down.
 // The holes: the sum `index + 1`, which `more` bounds, and the decrease, which
 // `more` gives.

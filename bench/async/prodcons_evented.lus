@@ -55,7 +55,7 @@ receive = async function (at: Ref(Ring), names: Names, receiver: Receiver(at, na
         waiting = channel.waiting_after(spins);
         match channel.try_recv(at, waiting, receiver = receiver).result {
             .Got(value, receiver = kept) {
-                (sum = more) = add_wrap(a = sum, b = value);
+                (sum = more) = wrapping_sum(a = sum, b = value);
                 self(sum = more, spins = 0, receiver = kept)
             }
             .Empty(receiver = kept) {

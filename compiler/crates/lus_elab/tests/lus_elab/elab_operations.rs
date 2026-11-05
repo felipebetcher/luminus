@@ -54,7 +54,7 @@ fn signed() -> impl Iterator<Item = (&'static str, &'static str)> {
         .map(|(name, _, width, _)| (name, width))
 }
 
-/// `pow2(bits)`, as a program writes it.
+/// `power_of_two(bits)`, as a program writes it.
 fn pow2(bits: u32) -> String {
     (1u128 << bits).to_string()
 }

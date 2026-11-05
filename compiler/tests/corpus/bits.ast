@@ -172,7 +172,7 @@
             (field_pat
               (name count)))
           (call
-            (name popcount)
+            (name count_ones)
             (arg a
               (name first))))
         (let
@@ -248,7 +248,7 @@
             (field_pat
               (name count)))
           (call
-            (name clz)
+            (name count_leading_zeros)
             (arg a
               (name x))))
         (let
@@ -316,7 +316,7 @@
             (field_pat
               (name count)))
           (call
-            (name ctz)
+            (name count_trailing_zeros)
             (arg a
               (name x))))
         (let
@@ -440,7 +440,7 @@
             (field_pat
               (name high)))
           (call
-            (name mul_wide)
+            (name wide_product)
             (arg a
               (name x))
             (arg b
@@ -501,7 +501,7 @@
                                 (name high))))
                           (arg
                             (call
-                              (name pow2)
+                              (name power_of_two)
                               (arg
                                 (number 64))))))))
                   (arg
@@ -514,7 +514,7 @@
                             (name carry))))
                       (arg
                         (call
-                          (name pow2)
+                          (name power_of_two)
                           (arg
                             (number 128))))))))
               (arg
@@ -538,7 +538,7 @@
                                 (name a1))))
                           (arg
                             (call
-                              (name pow2)
+                              (name power_of_two)
                               (arg
                                 (number 64))))))))
                   (arg
@@ -559,7 +559,7 @@
                                 (name b1))))
                           (arg
                             (call
-                              (name pow2)
+                              (name power_of_two)
                               (arg
                                 (number 64)))))))))))))))
     (body
@@ -571,7 +571,7 @@
             (field_pat carry_out
               (name c)))
           (call
-            (name add_carry)
+            (name sum_with_carry)
             (arg a
               (name a0))
             (arg b
@@ -585,7 +585,7 @@
             (field_pat carry_out
               (name carry)))
           (call
-            (name add_carry)
+            (name sum_with_carry)
             (arg a
               (name a1))
             (arg b
@@ -650,7 +650,7 @@
                                 (name high))))
                           (arg
                             (call
-                              (name pow2)
+                              (name power_of_two)
                               (arg
                                 (number 64))))))))
                   (arg
@@ -671,7 +671,7 @@
                                 (name b1))))
                           (arg
                             (call
-                              (name pow2)
+                              (name power_of_two)
                               (arg
                                 (number 64))))))))))
               (arg
@@ -695,7 +695,7 @@
                                 (name a1))))
                           (arg
                             (call
-                              (name pow2)
+                              (name power_of_two)
                               (arg
                                 (number 64))))))))
                   (arg
@@ -708,19 +708,19 @@
                             (name borrow))))
                       (arg
                         (call
-                          (name pow2)
+                          (name power_of_two)
                           (arg
                             (number 128)))))))))))))
     (body
       (block
         (let
           (tuple
-            (field_pat diff
+            (field_pat difference
               (name low))
             (field_pat borrow_out
               (name b)))
           (call
-            (name sub_borrow)
+            (name difference_with_borrow)
             (arg a
               (name a0))
             (arg b
@@ -729,12 +729,12 @@
               (number 0))))
         (let
           (tuple
-            (field_pat diff
+            (field_pat difference
               (name high))
             (field_pat borrow_out
               (name borrow)))
           (call
-            (name sub_borrow)
+            (name difference_with_borrow)
             (arg a
               (name a1))
             (arg b
@@ -927,7 +927,7 @@
             (field_pat result
               (name swapped)))
           (call
-            (name bswap)
+            (name swap_bytes)
             (arg a
               (name h))))
         (let
@@ -935,7 +935,7 @@
             (field_pat result
               (name mirrored)))
           (call
-            (name bitreverse)
+            (name reverse_bits)
             (arg a
               (name h))))
         (let
@@ -1281,7 +1281,7 @@
               (name swapped)))
           (const
             (call
-              (name bswap)
+              (name swap_bytes)
               (arg a
                 (number 4660))
               (arg sign
@@ -1294,7 +1294,7 @@
               (name mirrored)))
           (const
             (call
-              (name bitreverse)
+              (name reverse_bits)
               (arg a
                 (number 4660))
               (arg sign

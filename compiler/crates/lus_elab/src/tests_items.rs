@@ -310,11 +310,11 @@ fn a_name_bound_from_a_module_hides_a_name_of_the_prelude() {
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
     assert_eq!(
-        find(&mut session, "src.main", 0, "sym"),
+        find(&mut session, "src.main", 0, "symmetry"),
         Some("std.prelude.sym".to_string())
     );
     assert_eq!(
-        find(&mut session, "src.main", 1, "sym"),
+        find(&mut session, "src.main", 1, "symmetry"),
         Some("src.bag.sym".to_string())
     );
 }

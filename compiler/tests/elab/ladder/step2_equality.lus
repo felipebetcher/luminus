@@ -51,13 +51,13 @@ pub Equal = prop type (T: Type, left: T, right: T) {
     pub Refl: Self(left, left),
 };
 
-pub sym = function (T: Type, a: T, b: T, eq: a == b) -> b == a {
+pub symmetry = function (T: Type, a: T, b: T, eq: a == b) -> b == a {
     match eq {
         .Refl { .Refl }
     }
 };
 
-pub trans = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {
+pub transitivity = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {
     match bc {
         .Refl { ab }
     }
@@ -66,7 +66,7 @@ pub trans = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a ==
 // Apply a function to both sides. `f` occurs in the result only applied, where
 // unification cannot find it, so it is positional:
 // cong(function (n) { .Succ(n) }, eq).
-pub cong = function (
+pub congruence = function (
     A: Type,
     B: Type,
     f: ghost function (x: A) -> B,
@@ -101,7 +101,7 @@ pub cast = function (
 // first binder: what they would capture of the scope around them is given
 // to them (lang.md 2.5). The checker writes these where a family it builds
 // would name what a lambda does not capture (lang.md 3.4).
-pub cong_with = function (
+pub congruence_with = function (
     H: Type,
     A: function (held: H) -> Type,
     B: function (held: H) -> Type,

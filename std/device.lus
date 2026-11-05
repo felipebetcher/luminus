@@ -100,7 +100,7 @@ pub cut_device = tracked function (
     device: Device(at, part),
 ) -> (
     left: Device(at_offset(at, 0, count = k), part),
-    right: Device(at_offset(at, k, count = sub(n, k)), part),
+    right: Device(at_offset(at, k, count = truncated_difference(n, k)), part),
 ) {
     .Device = device;
     (left = .Device, right = .Device)
@@ -114,7 +114,7 @@ pub mend_device = tracked function (
     within: k <= n,
     part: Part,
     left: Device(at_offset(at, 0, count = k), part),
-    right: Device(at_offset(at, k, count = sub(n, k)), part),
+    right: Device(at_offset(at, k, count = truncated_difference(n, k)), part),
 ) -> (device: Device(at, part)) {
     .Device = left;
     .Device = right;

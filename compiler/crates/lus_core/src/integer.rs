@@ -16,7 +16,7 @@ use crate::value::{Elim, Head, Value};
 /// The sign of an integer type.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Sign {
-    /// `.Unsigned`: from zero to below `pow2` of the width.
+    /// `.Unsigned`: from zero to below `power_of_two` of the width.
     Unsigned,
     /// `.Signed`: two's complement.
     Signed,
@@ -108,7 +108,7 @@ impl IntegerType {
     }
 
     /// How far below zero the lowest value is: zero for an unsigned type,
-    /// and `pow2(bits - 1)` for a signed one.
+    /// and `power_of_two(bits - 1)` for a signed one.
     ///
     /// # Cost
     ///
@@ -120,8 +120,8 @@ impl IntegerType {
         }
     }
 
-    /// The highest value: `pow2(bits) - 1` for an unsigned type, and
-    /// `pow2(bits - 1) - 1` for a signed one.
+    /// The highest value: `power_of_two(bits) - 1` for an unsigned type, and
+    /// `power_of_two(bits - 1) - 1` for a signed one.
     ///
     /// # Cost
     ///
@@ -341,20 +341,20 @@ impl Operation {
 
 /// An operation of `machine.lus` that a program calls by name and that is
 /// none of the wrapping and checked forms (`lang.md` 2.11). Each owes
-/// nothing but the carry of `add_carry` and the borrow of `sub_borrow`.
+/// nothing but the carry of `sum_with_carry` and the borrow of `difference_with_borrow`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Named {
     /// `not(a)`: every bit flipped.
     Not,
-    /// `popcount(a)`: how many bits are ones.
+    /// `count_ones(a)`: how many bits are ones.
     Popcount,
-    /// `clz(a)`: the zeros above the highest one, the width at zero.
+    /// `count_leading_zeros(a)`: the zeros above the highest one, the width at zero.
     Clz,
-    /// `ctz(a)`: the zeros below the lowest one, the width at zero.
+    /// `count_trailing_zeros(a)`: the zeros below the lowest one, the width at zero.
     Ctz,
-    /// `bswap(a)`: the bytes in the other order.
+    /// `swap_bytes(a)`: the bytes in the other order.
     Bswap,
-    /// `bitreverse(a)`: the bits in the other order.
+    /// `reverse_bits(a)`: the bits in the other order.
     Bitreverse,
     /// `min(a, b)`.
     Min,
@@ -364,12 +364,12 @@ pub enum Named {
     RotateLeft,
     /// `rotate_right(a, b)`.
     RotateRight,
-    /// `mul_wide(a, b)`: the whole product of two unsigned values, in two
+    /// `wide_product(a, b)`: the whole product of two unsigned values, in two
     /// words.
     MulWide,
-    /// `add_carry(a, b, carry)`: the sum and the carry out.
+    /// `sum_with_carry(a, b, carry)`: the sum and the carry out.
     AddCarry,
-    /// `sub_borrow(a, b, borrow)`: the difference and the borrow out.
+    /// `difference_with_borrow(a, b, borrow)`: the difference and the borrow out.
     SubBorrow,
 }
 

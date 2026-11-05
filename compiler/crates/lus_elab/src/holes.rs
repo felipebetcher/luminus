@@ -18,7 +18,7 @@
 //! `Not` of one are linear arithmetic (3.1): the goal is negated, the
 //! hypotheses are read as inequalities, and a certificate refutes the lot.
 //! `Equal(T, ..)` at another `T` is congruence closure (3.2) and leaves a proof
-//! term of `trans`, `sym` and `cong`. `NoSize(T)` is a walk over `T` (3.3).
+//! term of `transitivity`, `symmetry` and `congruence`. `NoSize(T)` is a walk over `T` (3.3).
 //! `Lex` is decided as its two cases (2.8), and one of them has to hold.
 //!
 //! **What the goal is.** The hole stood under the locals of its definition,
@@ -2816,7 +2816,7 @@ impl<'r> Decide<'_, 'r> {
     /// holds when `x` is that list, by congruence at `contents`
     /// (`lang.md` 3.2). The closure does not compute, so it never meets the
     /// call the list of cells came from, and the goal is read here as the
-    /// goal between the two lists of values, with `cong` of its proof.
+    /// goal between the two lists of values, with `congruence` of its proof.
     fn under_contents(
         &self,
         cx: &mut Cx<'r>,
@@ -4761,7 +4761,7 @@ impl<'r> Decide<'_, 'r> {
     /// literal is no atom, so the closure identifies it with none. Between
     /// two values of a signed type it is `int(a)`.
     ///
-    /// Each fact carries the term `cong(function (x) { nat(x) }, proof)`.
+    /// Each fact carries the term `congruence(function (x) { nat(x) }, proof)`.
     fn numbers_of_literals(
         &self,
         cx: &mut Cx<'r>,
@@ -5285,10 +5285,10 @@ impl<'r> Decide<'_, 'r> {
     /// branch that took `e` apart (`lang.md` 2.6), says that `e.first` is
     /// `a`. It is congruence at the field (`lang.md` 3.2), and the field of
     /// the side written out is the value by computation, so the equation of
-    /// the two is merged with `cong` of the hypothesis as its proof.
+    /// the two is merged with `congruence` of the hypothesis as its proof.
     ///
     /// A field whose type depends on the value it is a field of is left
-    /// out: `cong` proves nothing there.
+    /// out: `congruence` proves nothing there.
     fn fields_of_an_equation(
         &self,
         cx: &mut Cx<'r>,
@@ -5711,7 +5711,7 @@ impl<'r> Decide<'_, 'r> {
         let (shown, as_written) = self.shown_goal(cx, scope, goal)?;
         let mut lines = Vec::new();
         for (at, value) in translated.unknowns.iter().enumerate() {
-            // A `sub` or a `half` is an unknown the reading made, and not an
+            // A `truncated_difference` or a `half` is an unknown the reading made, and not an
             // atom a reader wrote. A part and a product of two parts are
             // written, and each is given a part. An atom of type `Int` is
             // given the integer its unknowns stand for.
@@ -7069,7 +7069,7 @@ impl Places {
 /// it stands for, each one once.
 ///
 /// The terms are collected as the source wrote them and not in normal
-/// form: `sub` and `add` are what 3.1 reads, and unfolding them leaves a
+/// form: `truncated_difference` and `add` are what 3.1 reads, and unfolding them leaves a
 /// `match` that it can only take for an atom (`lang.md` 3.1, "Terms").
 fn number_terms<'r>(
     cx: &mut Cx<'r>,
@@ -7294,7 +7294,7 @@ pub(crate) fn is_nat<'r>(
 ///
 /// Congruence is taken at the positions that nothing depends on. At one that
 /// something depends on, `index` of `nth(items, index, in_bounds)`, the two
-/// arguments have to be the same by computation and no chain of `cong`
+/// arguments have to be the same by computation and no chain of `congruence`
 /// closes the gap: a lemma does, once for each such function.
 fn dependent_argument<'r>(
     cx: &mut Cx<'r>,
@@ -8586,7 +8586,7 @@ fn decided_closed<'r>(
         return eval_at(cx, &Env::empty(), body, 0);
     }
     // The body applies a decided hole to locals, and its proof was closed
-    // when the hole was written: there is no `cong` or `cast` left to close.
+    // when the hole was written: there is no `congruence` or `cast` left to close.
     let binders = scope_binders(cx, scope, scope.arity)?;
     let telescope = cx.store_mut().add_telescope(&binders);
     let function = cx
@@ -8709,7 +8709,7 @@ fn add_decided<'r>(
     })
 }
 
-/// A proof of a goal, with each `cong` and `cast` of its chain closed over
+/// A proof of a goal, with each `congruence` and `cast` of its chain closed over
 /// what its function would capture of the binders of the goal
 /// (`lang.md` 2.5 and 3.4). A proof that cannot be read so stays as it was.
 fn closed_evidence<'r>(cx: &mut Cx<'r>, goal: TermId, proof: TermId) -> TermId {

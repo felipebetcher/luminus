@@ -7,10 +7,10 @@
 //! An extern of `machine.lus` that computes, on literals, reduces to the
 //! value its equation names. An operation an operator stands for gives its
 //! result with `.Refl`, or one side of a `Decision`. A wrapping form gives the
-//! result modulo `pow2` of the width. A checked form gives `.Ok` of what
+//! result modulo `power_of_two` of the width. A checked form gives `.Ok` of what
 //! its operator gives, and `.Error` where the literals break what the
 //! operator owes. A conversion gives the value in the target, and
-//! `convert_checked` `.Some` of it or `.None`. A call of any other whose
+//! `checked_convert` `.Some` of it or `.None`. A call of any other whose
 //! literals break what it owes has no equation there, and stays stuck.
 //!
 //! The value a call gives is built from the extern's own result type at
@@ -77,7 +77,7 @@ fn mask(width: Width) -> u64 {
 }
 
 /// The number the bits of a literal of `ty` spell. The top bit of the
-/// width of a signed type weighs minus `pow2` of the bits below it.
+/// width of a signed type weighs minus `power_of_two` of the bits below it.
 fn value_of(ty: IntegerType, bits: u64) -> i128 {
     let bits = bits & mask(ty.width);
     let top = 1u64 << (bits_of(ty.width) - 1);
@@ -88,7 +88,7 @@ fn value_of(ty: IntegerType, bits: u64) -> i128 {
 }
 
 /// The bits of `number` in `ty`, or `None` when the type does not hold it:
-/// an unsigned type goes from zero to below `pow2` of its width, and a
+/// an unsigned type goes from zero to below `power_of_two` of its width, and a
 /// signed one from `int_low` to below `int_high`.
 fn bits_in(ty: IntegerType, number: i128) -> Option<u64> {
     let width = bits_of(ty.width);
@@ -99,7 +99,7 @@ fn bits_in(ty: IntegerType, number: i128) -> Option<u64> {
     if number < low || number >= high {
         return None;
     }
-    // Two's complement: the number modulo `pow2` of the width.
+    // Two's complement: the number modulo `power_of_two` of the width.
     let wrapped = number.rem_euclid(1i128 << width);
     u64::try_from(wrapped).ok()
 }
@@ -114,7 +114,7 @@ pub fn number(ty: IntegerType, bits: u64) -> BigInt {
     BigInt::from(value_of(ty, bits))
 }
 
-/// A closed `Int`: `.NonNeg` of the number, or `.Neg` of the `Nat` before
+/// A closed `Int`: `.NonNegative` of the number, or `.Negative` of the `Nat` before
 /// how far below zero it is, so every integer has one spelling (`lang.md`
 /// 2.11). `None` when the library declares no `Int`.
 ///
@@ -367,7 +367,7 @@ fn computed(operation: Operation, ty: IntegerType, a: i128, b: i128) -> Option<u
             let all = pattern(a).checked_shl(count?)?;
             return u64::try_from(all.rem_euclid(1i128 << width)).ok();
         }
-        // The quotient by `pow2` of the count, rounded down: it keeps the
+        // The quotient by `power_of_two` of the count, rounded down: it keeps the
         // sign.
         Operation::Shr if counts => a.checked_shr(count?)?,
         _ => return None,
@@ -494,8 +494,8 @@ pub fn wrapping<S: Terms>(
 /// the sum, the difference or the product of their two's complement
 /// patterns, cut to the width. `None` for any other operation.
 fn wrapped(operation: Operation, ty: IntegerType, a: i128, b: i128) -> Option<u64> {
-    // Two's complement: the operation on the two patterns, modulo `pow2`
-    // of the width, which divides `pow2` of the bits of the arithmetic
+    // Two's complement: the operation on the two patterns, modulo `power_of_two`
+    // of the width, which divides `power_of_two` of the bits of the arithmetic
     // here.
     let modulus = 1i128 << bits_of(ty.width);
     let pattern = |value: i128| u128::try_from(value.rem_euclid(modulus)).ok();
@@ -569,8 +569,8 @@ pub fn checked<S: Terms>(
 /// The conversion `id` on `args`: the keys of the source, the keys of the
 /// target, and a literal of the source (`lang.md` 2.11). `convert` is the
 /// value in the target with `.Refl`, where the target holds it, and is
-/// stuck where it does not. `convert_wrap` is the value modulo `pow2` of
-/// the width of the target. `convert_checked` is `.Some` of what `convert`
+/// stuck where it does not. `wrapping_convert` is the value modulo `power_of_two` of
+/// the width of the target. `checked_convert` is `.Some` of what `convert`
 /// gives, and `.None` where the target does not hold the value.
 ///
 /// # Cost
@@ -578,7 +578,7 @@ pub fn checked<S: Terms>(
 /// One [`conversion_operands`], which is one [`literal`], one [`keys_of`] and
 /// one [`sign_of`] and one [`width_of`], and one [`crate::eval::result_type`].
 /// Then one [`crate::eval::refl_pair`], a conversion of the equation.
-/// `convert_checked` also evaluates the field type of `.Some` with
+/// `checked_convert` also evaluates the field type of `.Some` with
 /// [`some_or_none`].
 ///
 /// # Mirrors
@@ -648,9 +648,9 @@ fn conversion_operands<S: Terms>(
     Ok(Some((value_of(from, bits), IntegerType { sign, width })))
 }
 
-/// The bits `convert` or `convert_wrap` gives of `value` in `to`: the value
-/// where `to` holds it, and the value modulo `pow2` of the width of `to`.
-/// `None` for `convert_checked`, and for `convert` where `to` does not hold
+/// The bits `convert` or `wrapping_convert` gives of `value` in `to`: the value
+/// where `to` holds it, and the value modulo `power_of_two` of the width of `to`.
+/// `None` for `checked_convert`, and for `convert` where `to` does not hold
 /// the value.
 fn converted(conversion: eval::Conversion, to: IntegerType, value: i128) -> Option<u64> {
     match conversion {
@@ -662,9 +662,9 @@ fn converted(conversion: eval::Conversion, to: IntegerType, value: i128) -> Opti
 
 /// The literal the equation of `which` pairs with `.Refl` on `args`: what
 /// an operation of arithmetic, on bits or of a shift, a wrapping form,
-/// `convert` and `convert_wrap` give (`lang.md` 2.11). It is computed on
+/// `convert` and `wrapping_convert` give (`lang.md` 2.11). It is computed on
 /// the literals alone: nothing is evaluated of the result type. `None` for
-/// `lt`, `eq`, a checked form and `convert_checked`, whose values are no
+/// `lt`, `eq`, a checked form and `checked_convert`, whose values are no
 /// such pair, when an argument is no literal, and where the literals break
 /// what the operation owes.
 ///
@@ -712,7 +712,7 @@ pub fn paired_literal<S: Terms>(
 ///
 /// One [`named_operands`], one literal for each operand, at most four, and the
 /// keys. [`named_results`] loops over the bits of the width, at most 64, for
-/// `popcount`, `clz`, `ctz` and `bitreverse`. Then one
+/// `count_ones`, `count_leading_zeros`, `count_trailing_zeros` and `reverse_bits`. Then one
 /// [`crate::eval::result_type`] and one [`crate::eval::refl_tuple`], a
 /// conversion of the equation.
 ///
@@ -785,7 +785,7 @@ fn named_operands<S: Terms>(
 
 /// What a named operation gives of values of `ty`, as the bits of each
 /// integer of its result, read off its statement in `machine.lus` over the
-/// pattern of each value: the value modulo `pow2` of the width. `None`
+/// pattern of each value: the value modulo `power_of_two` of the width. `None`
 /// where a carry or a borrow is not 0 or 1.
 fn named_results(named: Named, ty: IntegerType, values: &[i128]) -> Option<Vec<u64>> {
     let width = bits_of(ty.width);
@@ -923,7 +923,7 @@ fn some_or_none<S: Terms>(
     Ok(Some((taken.to_vec(), (some, field), none)))
 }
 
-/// `pow2` of the bits of a width, less one: the highest value of an
+/// `power_of_two` of the bits of a width, less one: the highest value of an
 /// unsigned type of that width.
 pub fn highest(width: Width) -> BigUint {
     BigUint::from(mask(width))

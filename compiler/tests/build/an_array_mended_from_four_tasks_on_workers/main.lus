@@ -65,9 +65,9 @@ twice = function (k: u64, range: Range(k, .Home)) -> (total: u64, range: Range(k
     ) {
         .Yes = i < 4 else { .No { (total, range = .Back(cells = items, filled = full)) } };
         x = values[i];
-        (sum = y) = add_wrap(a = x, b = x);
+        (sum = y) = wrapping_sum(a = x, b = x);
         mut values[i] = y;
-        (sum = more) = add_wrap(a = total, b = y);
+        (sum = more) = wrapping_sum(a = total, b = y);
         self(i = i + 1, total = more)
     }
 };
@@ -191,9 +191,9 @@ range_at = tracked function (
 Rest = tracked type (i: Nat) {
     Rest(
         within: i <= 4,
-        tail: ghost Array(u64, sub(16, 4 * i)),
+        tail: ghost Array(u64, truncated_difference(16, 4 * i)),
         full: Filled(tail),
-        access: Access(memory.at_offset(data, 4 * i, count = sub(16, 4 * i)), tail),
+        access: Access(memory.at_offset(data, 4 * i, count = truncated_difference(16, 4 * i)), tail),
     ),
 };
 
@@ -207,11 +207,11 @@ take_range = tracked function (
 ) -> (range: Range(i, .Home), rest: Rest(j)) {
     .Rest(tail = tail, full = full, access = held) = rest;
     .Refl = step;
-    whole = memory.at_offset(data, 4 * i, count = sub(16, 4 * i));
-    within: 4 <= sub(16, 4 * i) = _;
+    whole = memory.at_offset(data, 4 * i, count = truncated_difference(16, 4 * i));
+    within: 4 <= truncated_difference(16, 4 * i) = _;
     (left = front, right = back) = memory.cut(at = whole, cells = tail, k = 4, within = within, access = held);
-    first = memory.offset_of_offset(data, 4 * i, sub(16, 4 * i), 0, 4);
-    second = memory.offset_of_offset(data, 4 * i, sub(16, 4 * i), 4, sub(sub(16, 4 * i), 4));
+    first = memory.offset_of_offset(data, 4 * i, truncated_difference(16, 4 * i), 0, 4);
+    second = memory.offset_of_offset(data, 4 * i, truncated_difference(16, 4 * i), 4, truncated_difference(truncated_difference(16, 4 * i), 4));
     zero: 4 * i + 0 == 4 * i = _;
     four: 4 * i + 4 == mul(4, .Succ(i)) = _;
     (cells = c, filled = fc, access = a) = range_at(
@@ -219,17 +219,17 @@ take_range = tracked function (
         at = memory.at_offset(whole, 0, count = 4),
         n = 4,
         from = 4 * i,
-        same = trans(first, cong(function (z) { memory.at_offset(data, z, count = 4) }, zero)),
+        same = transitivity(first, congruence(function (z) { memory.at_offset(data, z, count = 4) }, zero)),
         long = .Refl,
         cells = take(4, tail),
         access = front,
     );
     (cells = d, filled = fd, access = b) = range_at(
         base = data,
-        at = memory.at_offset(whole, 4, count = sub(sub(16, 4 * i), 4)),
-        n = sub(16, 4 * .Succ(i)),
+        at = memory.at_offset(whole, 4, count = truncated_difference(truncated_difference(16, 4 * i), 4)),
+        n = truncated_difference(16, 4 * .Succ(i)),
         from = 4 * .Succ(i),
-        same = trans(second, cong(function (z) { memory.at_offset(data, z, count = sub(sub(16, 4 * i), 4)) }, four)),
+        same = transitivity(second, congruence(function (z) { memory.at_offset(data, z, count = truncated_difference(truncated_difference(16, 4 * i), 4)) }, four)),
         cells = drop(4, tail),
         access = back,
     );
@@ -258,7 +258,7 @@ quarters = tracked function (whole: Access(data, start))
         at = data,
         n = 16,
         from = 0,
-        same = sym(memory.offset_whole(at = data)),
+        same = symmetry(memory.offset_whole(at = data)),
         long = .Refl,
         cells = start,
         access = whole,
@@ -298,7 +298,7 @@ join_ranges = tracked function (
         at = memory.at_offset(base, from, count = m),
         n = m,
         from = 0,
-        same = trans(cong(function (z) { memory.at_offset(base, z, count = m) }, sym(zero)), sym(memory.offset_of_offset(base, from, m + n, 0, m))),
+        same = transitivity(congruence(function (z) { memory.at_offset(base, z, count = m) }, symmetry(zero)), symmetry(memory.offset_of_offset(base, from, m + n, 0, m))),
         long = .Refl,
         cells = x,
         filled = fx,
@@ -307,9 +307,9 @@ join_ranges = tracked function (
     (cells = y2, filled = fy2, access = back) = range_at(
         base = whole,
         at = memory.at_offset(base, from + m, count = n),
-        n = sub(m + n, m),
+        n = truncated_difference(m + n, m),
         from = m,
-        same = sym(memory.offset_of_offset(base, from, m + n, m, n)),
+        same = symmetry(memory.offset_of_offset(base, from, m + n, m, n)),
         cells = y,
         filled = fy,
         access = right,
@@ -549,7 +549,7 @@ collect = async function (gc: Ref(GroupCell(scale, 4)), owned: Alloc(gc), starte
                 // `back + 1` from wrapping.
                 (homes = more, below = room) = put(n = back, k = got_args.k, homes = homes, back = r);
                 puts(text = "a range came back");
-                (sum = sum) = add_wrap(a = total, b = range_sum);
+                (sum = sum) = wrapping_sum(a = total, b = range_sum);
                 self(total = sum, back = back + 1, homes = more, held = .Held(group = released))
             }
             .NotYet(group = waiting) { self(total, back, homes = homes, held = .Held(group = waiting)) }
@@ -616,7 +616,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     read_sum = loop (i: u64 = 0, sum: u64 = 0) {
         .Yes = i < 16 else { .No { sum } };
         x = data[i];
-        (sum = more) = add_wrap(a = sum, b = x);
+        (sum = more) = wrapping_sum(a = sum, b = x);
         self(i = i + 1, sum = more)
     };
     match read_sum == 272 {

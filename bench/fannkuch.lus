@@ -109,7 +109,7 @@ flips_of = function (
             turned_filled: Filled(turned),
             turned_access: Access(perm, turned),
         ) {
-            .Yes = i < half else { .No { flipping(flips = add_wrap(a = flips, b = 1).sum) } };
+            .Yes = i < half else { .No { flipping(flips = wrapping_sum(a = flips, b = 1).sum) } };
             low = perm[i];
             high = perm[k - i];
             mut perm[i] = high;
@@ -236,8 +236,8 @@ permute = function (
             .No { most }
         };
         signed: u64 = match odd == 0 {
-            .Yes { add_wrap(a = checksum, b = flips).sum }
-            .No { sub_wrap(a = checksum, b = flips).diff }
+            .Yes { wrapping_sum(a = checksum, b = flips).sum }
+            .No { wrapping_difference(a = checksum, b = flips).difference }
         };
         // recount leaves r at 1, as C's loop does.
         (next, cells = advanced) = advance(n, r = 1, perm1, count);

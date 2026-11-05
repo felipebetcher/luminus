@@ -467,7 +467,7 @@ end_settle = tracked function (
     found: ghost u64,
     ok: Decision(found == expected),
     saw: In(here),
-    after: atomic.ViewLe(v, here),
+    after: atomic.ViewLessOrEqual(v, here),
     held: At(Ending(Done, word, id, child, old), view(last)),
     gift: At((task: Joinable(Done), ticket: Tickets(child, 1, 1)), v),
     lent: At(Seen(word, id, 1/2), here),
@@ -547,8 +547,8 @@ end_settle = tracked function (
 // 2 is not 1: the value a join writes on a driver that blocks.
 pub two_open = function (value: u64, two: value == 2) -> value != 1 {
     function (e: value == 1) -> Empty {
-        at_two = cong(function (x: u64) -> Nat { x }, two);
-        at_one = cong(function (x: u64) -> Nat { x }, e);
+        at_two = congruence(function (x: u64) -> Nat { x }, two);
+        at_one = congruence(function (x: u64) -> Nat { x }, e);
         absurd()
     }
 };
@@ -556,8 +556,8 @@ pub two_open = function (value: u64, two: value == 2) -> value != 1 {
 // 0 is not 1: no one waits on a task that runs.
 pub zero_open = function (value: u64, zero: value == 0) -> value != 1 {
     function (e: value == 1) -> Empty {
-        at_zero = cong(function (x: u64) -> Nat { x }, zero);
-        at_one = cong(function (x: u64) -> Nat { x }, e);
+        at_zero = congruence(function (x: u64) -> Nat { x }, zero);
+        at_one = congruence(function (x: u64) -> Nat { x }, e);
         absurd()
     }
 };
@@ -911,7 +911,7 @@ pub halt = function (
             waiter = waiter,
             was_open = was_open,
             open = function (e: desired == 1) -> Empty {
-                at_one = cong(function (x: u64) -> Nat { x }, e);
+                at_one = congruence(function (x: u64) -> Nat { x }, e);
                 absurd()
             },
         );
@@ -2931,7 +2931,7 @@ pub cell_of = function (
     .Refl = same;
     twice = memory.retype_retype(Array(u8, size(TaskCell(F, args))), TaskCell(F, args), at, _, _, _);
     once = memory.retype_same(_, at = at);
-    trans(twice, once)
+    transitivity(twice, once)
 };
 
 // The tokens of a cell, at an address equal to it.
@@ -3371,7 +3371,7 @@ sleep_on_group = function (word: Ref(u64), until: Instant, done: List(Event), ho
     match target {
         .X86_64Linux {
             // The rest is below a second, so it fits the nanoseconds.
-            (to = nanos) = convert_wrap(x = rest, sign = .Signed, width = .W64);
+            (to = nanos) = wrapping_convert(x = rest, sign = .Signed, width = .W64);
             span: Span = .Span(seconds = 0, nanoseconds = nanos);
             futex_wait(
                 number = call_futex,
@@ -3391,7 +3391,7 @@ sleep_on_group = function (word: Ref(u64), until: Instant, done: List(Event), ho
                 .Yes { 1 }
                 .No { rest / 1000 }
             };
-            (to = limit) = convert_wrap(x = micros, sign = .Unsigned, width = .W32);
+            (to = limit) = wrapping_convert(x = micros, sign = .Unsigned, width = .W32);
             ulock_wait(operation = compare_and_wait, word, value = sleeper, micros = limit);
         }
     }
@@ -5097,16 +5097,16 @@ pub ended = function (
 };
 
 // ---- The bits of a mask ----------------------------------------------------
-// A group finds a seat by the bits of a word: `ctz` of a mask, an `&` of two,
+// A group finds a seat by the bits of a word: `count_trailing_zeros` of a mask, an `&` of two,
 // an add or a subtract of one bit. What each operator gives is an equation
-// over `trailing_zeros`, `bitwise` and `pow2`, which a hole reads as atoms
+// over `trailing_zeros`, `bitwise` and `power_of_two`, which a hole reads as atoms
 // (lang.md 3.1); the lemmas below read them one bit at a time, by `half` and
-// `rem` by 2, which a hole decides.
+// `nat_total_remainder` by 2, which a hole decides.
 
 // Bit `s` of `x`.
 bit_at = function (x: Nat, s: Nat) -> Nat {
     match s {
-        .Zero { rem(x, 2) }
+        .Zero { nat_total_remainder(x, 2) }
         .Succ(t) { self(half(x), t) }
     }
 };
@@ -5142,19 +5142,19 @@ ctz_bit = function (w: Nat, n: Nat, below: trailing_zeros(w, n) < w) -> bit_at(n
             match w {
                 .Zero { absurd() }
                 .Succ(w1) {
-                    unfold: trailing_zeros(w, n) == tz_step(w1, n, rem(n, 2)) = .Refl;
-                    match rem(n, 2) {
+                    unfold: trailing_zeros(w, n) == tz_step(w1, n, nat_total_remainder(n, 2)) = .Refl;
+                    match nat_total_remainder(n, 2) {
                         .Zero {
-                            low: rem(n, 2) == 0 = _;
+                            low: nat_total_remainder(n, 2) == 0 = _;
                             step: trailing_zeros(w, n) == .Succ(trailing_zeros(w1, half(n))) =
-                                trans(unfold, cong(function (r) { tz_step(w1, n, r) }, low));
-                            trans(cong(function (k) { bit_at(n, k) }, step), self(w1, half(n), _))
+                                transitivity(unfold, congruence(function (r) { tz_step(w1, n, r) }, low));
+                            transitivity(congruence(function (k) { bit_at(n, k) }, step), self(w1, half(n), _))
                         }
                         .Succ(_) {
-                            low: rem(n, 2) == 1 = _;
+                            low: nat_total_remainder(n, 2) == 1 = _;
                             step: trailing_zeros(w, n) == 0 =
-                                trans(unfold, cong(function (r) { tz_step(w1, n, r) }, low));
-                            trans(cong(function (k) { bit_at(n, k) }, step), low)
+                                transitivity(unfold, congruence(function (r) { tz_step(w1, n, r) }, low));
+                            transitivity(congruence(function (k) { bit_at(n, k) }, step), low)
                         }
                     }
                 }
@@ -5171,7 +5171,7 @@ both = function (x: Nat, y: Nat) -> Nat {
     }
 };
 
-and_step = function (w1: Nat, a: Nat, b: Nat) -> bitwise(.And, .Succ(w1), a, b) == both(rem(a, 2), rem(b, 2)) + { bitwise(.And, w1, half(a), half(b)) + bitwise(.And, w1, half(a), half(b)) } {
+and_step = function (w1: Nat, a: Nat, b: Nat) -> bitwise(.And, .Succ(w1), a, b) == both(nat_total_remainder(a, 2), nat_total_remainder(b, 2)) + { bitwise(.And, w1, half(a), half(b)) + bitwise(.And, w1, half(a), half(b)) } {
     .Refl
 };
 
@@ -5182,7 +5182,7 @@ and_bit = function (w: Nat, a: Nat, b: Nat, s: Nat, inside: s < w)
         .Zero { absurd() }
         .Succ(w1) {
             unfold = and_step(w1, a, b);
-            small: both(rem(a, 2), rem(b, 2)) < 2 = match rem(a, 2) {
+            small: both(nat_total_remainder(a, 2), nat_total_remainder(b, 2)) < 2 = match nat_total_remainder(a, 2) {
                 .Zero { _ }
                 .Succ(_) { _ }
             };
@@ -5190,7 +5190,7 @@ and_bit = function (w: Nat, a: Nat, b: Nat, s: Nat, inside: s < w)
                 .Zero { _ }
                 .Succ(t) {
                     down: half(bitwise(.And, w, a, b)) == bitwise(.And, w1, half(a), half(b)) = _;
-                    trans(cong(function (x) { bit_at(x, t) }, down), self(w1, half(a), half(b), t, _))
+                    transitivity(congruence(function (x) { bit_at(x, t) }, down), self(w1, half(a), half(b), t, _))
                 }
             }
         }
@@ -5206,18 +5206,18 @@ and_one = function (w: Nat, a: Nat, b: Nat, s: Nat, inside: s < w, one: bit_at(b
     match bit_at(a, s) {
         .Zero {
             zero: bit_at(a, s) == 0 = _;
-            none: both(bit_at(a, s), bit_at(b, s)) == 0 = cong(function (x) { both(x, bit_at(b, s)) }, zero);
+            none: both(bit_at(a, s), bit_at(b, s)) == 0 = congruence(function (x) { both(x, bit_at(b, s)) }, zero);
             absurd()
         }
         .Succ(_) {
             single: bit_at(a, s) == 1 = _;
-            other: both(bit_at(a, s), bit_at(b, s)) == bit_at(b, s) = cong(function (x) { both(x, bit_at(b, s)) }, single);
+            other: both(bit_at(a, s), bit_at(b, s)) == bit_at(b, s) = congruence(function (x) { both(x, bit_at(b, s)) }, single);
             (single, _)
         }
     }
 };
 
-pow2_pos = function (s: Nat) -> 0 < pow2(s) {
+pow2_pos = function (s: Nat) -> 0 < power_of_two(s) {
     match s {
         .Zero { _ }
         .Succ(t) {
@@ -5228,7 +5228,7 @@ pow2_pos = function (s: Nat) -> 0 < pow2(s) {
 };
 
 // pow2 grows.
-pow2_lt = function (s: Nat, n: Nat, less: s < n) -> pow2(s) < pow2(n) {
+pow2_lt = function (s: Nat, n: Nat, less: s < n) -> power_of_two(s) < power_of_two(n) {
     match n {
         .Zero { absurd() }
         .Succ(m) {
@@ -5246,7 +5246,7 @@ pow2_lt = function (s: Nat, n: Nat, less: s < n) -> pow2(s) < pow2(n) {
     }
 };
 
-pow2_le = function (s: Nat, n: Nat, less: s <= n) -> pow2(s) <= pow2(n) {
+pow2_le = function (s: Nat, n: Nat, less: s <= n) -> power_of_two(s) <= power_of_two(n) {
     match n {
         .Zero {
             match s {
@@ -5271,8 +5271,8 @@ pow2_le = function (s: Nat, n: Nat, less: s <= n) -> pow2(s) <= pow2(n) {
 };
 
 // A bit of the complement of `a`, below pow2(w), is the other bit.
-not_bit = function (w: Nat, a: Nat, s: Nat, inside: s < w, fits: a < pow2(w))
-    -> bit_at(sub(sub(pow2(w), 1), a), s) == sub(1, bit_at(a, s)) {
+not_bit = function (w: Nat, a: Nat, s: Nat, inside: s < w, fits: a < power_of_two(w))
+    -> bit_at(truncated_difference(truncated_difference(power_of_two(w), 1), a), s) == truncated_difference(1, bit_at(a, s)) {
     match w {
         .Zero { absurd() }
         .Succ(w1) {
@@ -5281,8 +5281,8 @@ not_bit = function (w: Nat, a: Nat, s: Nat, inside: s < w, fits: a < pow2(w))
             match s {
                 .Zero { _ }
                 .Succ(t) {
-                    down: half(sub(sub(pow2(w), 1), a)) == sub(sub(pow2(w1), 1), half(a)) = _;
-                    trans(cong(function (x) { bit_at(x, t) }, down), self(w1, half(a), t, _, _))
+                    down: half(truncated_difference(truncated_difference(power_of_two(w), 1), a)) == truncated_difference(truncated_difference(power_of_two(w1), 1), half(a)) = _;
+                    transitivity(congruence(function (x) { bit_at(x, t) }, down), self(w1, half(a), t, _, _))
                 }
             }
         }
@@ -5358,7 +5358,7 @@ pub seat_at_other = function (A: Type, l: List(Option(A)), s: Nat, i: Nat, x: Op
                 .Succ(t) {
                     match i {
                         .Zero { .Refl }
-                        .Succ(j) { self(r, t, j, x, function (same) { apart(cong(function (k) { Nat.Succ(k) }, same)) }) }
+                        .Succ(j) { self(r, t, j, x, function (same) { apart(congruence(function (k) { Nat.Succ(k) }, same)) }) }
                     }
                 }
             }
@@ -5372,7 +5372,7 @@ length_reseat = function (A: Type, l: List(Option(A)), s: Nat, x: Option(A)) -> 
         .Cons(m, r) {
             match s {
                 .Zero { .Refl }
-                .Succ(t) { cong(function (k) { Nat.Succ(k) }, self(r, t, x)) }
+                .Succ(t) { congruence(function (k) { Nat.Succ(k) }, self(r, t, x)) }
             }
         }
     }
@@ -5381,7 +5381,7 @@ length_reseat = function (A: Type, l: List(Option(A)), s: Nat, x: Option(A)) -> 
 length_empty = function (A: Type, n: Nat) -> length(empty_seats(n, A = A)) == n {
     match n {
         .Zero { .Refl }
-        .Succ(m) { cong(function (k) { Nat.Succ(k) }, self(A, n = m)) }
+        .Succ(m) { congruence(function (k) { Nat.Succ(k) }, self(A, n = m)) }
     }
 };
 
@@ -5429,14 +5429,14 @@ lmask_bit = function (A: Type, l: List(Option(A)), s: Nat) -> bit_at(lmask(l), s
                         .None { _ }
                         .Some { _ }
                     };
-                    trans(cong(function (x) { bit_at(x, t) }, down), self(r, t))
+                    transitivity(congruence(function (x) { bit_at(x, t) }, down), self(r, t))
                 }
             }
         }
     }
 };
 
-lmask_below = function (A: Type, l: List(Option(A))) -> lmask(l) < pow2(length(l)) {
+lmask_below = function (A: Type, l: List(Option(A))) -> lmask(l) < power_of_two(length(l)) {
     match l {
         .Nil { _ }
         .Cons(m, r) {
@@ -5511,7 +5511,7 @@ dead_empty = function (A: Type, l: List(Option(A)), s: Nat, inside: s < length(l
 
 // A task in an empty seat sets its bit.
 lmask_take = function (A: Type, l: List(Option(A)), s: Nat, x: A, inside: s < length(l), zero: taken_at(l, s) == 0)
-    -> lmask(reseat(l, s, .Some(value = x))) == lmask(l) + pow2(s) {
+    -> lmask(reseat(l, s, .Some(value = x))) == lmask(l) + power_of_two(s) {
     match l {
         .Nil { absurd() }
         .Cons(m, r) {
@@ -5533,7 +5533,7 @@ lmask_take = function (A: Type, l: List(Option(A)), s: Nat, x: A, inside: s < le
 
 // A seat freed clears its bit.
 lmask_give = function (A: Type, l: List(Option(A)), s: Nat, one: taken_at(l, s) == 1)
-    -> lmask(reseat(l, s, .None)) + pow2(s) == lmask(l) {
+    -> lmask(reseat(l, s, .None)) + power_of_two(s) == lmask(l) {
     match l {
         .Nil { absurd() }
         .Cons(m, r) {
@@ -5591,7 +5591,7 @@ pub no_bits: u64 = 0;
 
 // The number of words of a mask of `n` seats.
 pub group_words = function (n: Nat) -> Nat {
-    div(n + 63, 64)
+    nat_total_quotient(n + 63, 64)
 };
 
 // The number of words of the marks above `w` words: a level of a word for
@@ -5601,7 +5601,7 @@ pub mark_levels = function (w: Nat, k: Nat) -> Nat {
     match k {
         .Zero { 0 }
         .Succ(k1) {
-            match sub(w, 64) {
+            match truncated_difference(w, 64) {
                 .Zero { 1 }
                 .Succ(_) { group_words(w) + self(group_words(w), k1) }
             }
@@ -5641,7 +5641,7 @@ compare3 = function (a: Nat, b: Nat) -> Order3(a, b) {
                 .Succ(b1) {
                     match self(a = a1, b = b1) {
                         .Less(lt) { .Less(_) }
-                        .Same(eq) { .Same(cong(function (k) { Nat.Succ(k) }, eq)) }
+                        .Same(eq) { .Same(congruence(function (k) { Nat.Succ(k) }, eq)) }
                         .More(gt) { .More(_) }
                     }
                 }
@@ -5684,7 +5684,7 @@ taken_at_take = function (A: Type, l: List(Option(A)), m: Nat, t: Nat, inside: t
 // Bit `b` of word `j` says whether seat 64 j + b holds a task.
 word_bit = function (A: Type, l: List(Option(A)), j: Nat, b: Nat, inside: b < 64)
     -> bit_at(lmask(chunk(l, j)), b) == taken_at(l, j * 64 + b) {
-    trans(lmask_bit(chunk(l, j), b), trans(taken_at_take(drop(j * 64, l), 64, b, inside), sym(taken_at_drop(l, j * 64, b))))
+    transitivity(lmask_bit(chunk(l, j), b), transitivity(taken_at_take(drop(j * 64, l), 64, b, inside), symmetry(taken_at_drop(l, j * 64, b))))
 };
 
 length_take_le = function (T: Type, l: List(T), m: Nat) -> length(take(m, l)) <= m {
@@ -5703,7 +5703,7 @@ length_take_le = function (T: Type, l: List(T), m: Nat) -> length(take(m, l)) <=
 };
 
 // A word of a mask is a word.
-word_below = function (A: Type, l: List(Option(A)), j: Nat) -> lmask(chunk(l, j)) < pow2(64) {
+word_below = function (A: Type, l: List(Option(A)), j: Nat) -> lmask(chunk(l, j)) < power_of_two(64) {
     small = lmask_below(chunk(l, j));
     cap = pow2_le(length_take_le(drop(j * 64, l), m = 64));
     _
@@ -5781,14 +5781,14 @@ take_reseat_past = function (A: Type, l: List(Option(A)), m: Nat, b: Nat, x: Opt
 chunk_here = function (A: Type, l: List(Option(A)), k: Nat, s: Nat, b: Nat, x: Option(A), split: s == k * 64 + b)
     -> chunk(reseat(l, s, x), k) == reseat(chunk(l, k), b, x) {
     .Refl = split;
-    trans(cong(function (c) { take(64, c) }, drop_reseat(l, k * 64, b, x, .Refl, s = k * 64 + b)), take_reseat(drop(k * 64, l), 64, b, x))
+    transitivity(congruence(function (c) { take(64, c) }, drop_reseat(l, k * 64, b, x, .Refl, s = k * 64 + b)), take_reseat(drop(k * 64, l), 64, b, x))
 };
 
 // Seat `b` of word `k` is seat 64 k + b.
 chunk_taken = function (A: Type, l: List(Option(A)), k: Nat, b: Nat, s: Nat, split: s == k * 64 + b, small: b < 64)
     -> taken_at(chunk(l, k), b) == taken_at(l, s) {
     .Refl = split;
-    trans(taken_at_take(drop(k * 64, l), 64, b, small), sym(taken_at_drop(l, k * 64, b)))
+    transitivity(taken_at_take(drop(k * 64, l), 64, b, small), symmetry(taken_at_drop(l, k * 64, b)))
 };
 
 // And it is one of the word's seats where it is one of the seats.
@@ -5804,15 +5804,15 @@ chunk_inside = function (A: Type, l: List(Option(A)), k: Nat, b: Nat, s: Nat, sp
 // A word after the seat that changed is as it was.
 chunk_after = function (A: Type, l: List(Option(A)), k: Nat, s: Nat, x: Option(A), before: s < k * 64)
     -> chunk(reseat(l, s, x), k) == chunk(l, k) {
-    cong(function (c) { take(64, c) }, drop_reseat_before(l, k * 64, s, x, before))
+    congruence(function (c) { take(64, c) }, drop_reseat_before(l, k * 64, s, x, before))
 };
 
 // A word before it is as it was.
 chunk_before = function (A: Type, l: List(Option(A)), k: Nat, s: Nat, x: Option(A), past: { k + 1 } * 64 <= s)
     -> chunk(reseat(l, s, x), k) == chunk(l, k) {
-    t = sub(s, k * 64);
+    t = truncated_difference(s, k * 64);
     far: 64 <= t = _;
-    trans(cong(function (c) { take(64, c) }, drop_reseat(l, k * 64, t, x, _, s = s)), take_reseat_past(drop(k * 64, l), x, far, m = 64, b = t))
+    transitivity(congruence(function (c) { take(64, c) }, drop_reseat(l, k * 64, t, x, _, s = s)), take_reseat_past(drop(k * 64, l), x, far, m = 64, b = t))
 };
 
 free_take = function (A: Type, l: List(Option(A)), m: Nat, empty: AllFree(l)) -> AllFree(take(m, l)) {
@@ -5942,7 +5942,7 @@ masked_empty = function (A: Type, w: Nat, l: List(Option(A)), j: Nat, empty: All
         .Succ(w1) {
             word: LiveWord(.Init(no_bits), l, j) = .LiveWord(
                 .Refl,
-                sym(lmask_free(chunk(l, j), free_take(drop(j * 64, l), 64, free_drop(l, j * 64, empty)))),
+                symmetry(lmask_free(chunk(l, j), free_take(drop(j * 64, l), 64, free_drop(l, j * 64, empty)))),
                 m = no_bits,
             );
             .Word(.Refl, word, self(w1, empty, l = l, j = .Succ(j)), k = .Succ(j))
@@ -5958,7 +5958,7 @@ masked_after = function (A: Type, cells: List(Content(u64)), l: List(Option(A)),
         .Word(next, first, more, rest = rest, k = k) {
             .Refl = next;
             .LiveWord(at, worth, m = m) = first;
-            .Word(.Refl, .LiveWord(at, trans(worth, sym(cong(function (y) { lmask(y) }, chunk_after(l, j, s, x, before)))), m = m), self(s, x, more, _), k = .Succ(j))
+            .Word(.Refl, .LiveWord(at, transitivity(worth, symmetry(congruence(function (y) { lmask(y) }, chunk_after(l, j, s, x, before)))), m = m), self(s, x, more, _), k = .Succ(j))
         }
     }
 };
@@ -5988,7 +5988,7 @@ masked_set = function (
             match i {
                 .Zero { .Word(.Refl, .LiveWord(.Refl, worth, m = v), masked_after(s, x, more, _), k = .Succ(j)) }
                 .Succ(i1) {
-                    kept: m == lmask(chunk(reseat(l, s, x), j)) = trans(old, sym(cong(function (y) { lmask(y) }, chunk_before(l, j, x, _, s = s))));
+                    kept: m == lmask(chunk(reseat(l, s, x), j)) = transitivity(old, symmetry(congruence(function (y) { lmask(y) }, chunk_before(l, j, x, _, s = s))));
                     moved = worth_at(v, reseat(l, s, x), _, worth, a = i + j, b = i1 + .Succ(j));
                     .Word(.Refl, .LiveWord(at, kept, m = m), self(i1, more, _, _, _, x, v, moved, s = s), k = .Succ(j))
                 }
@@ -6117,7 +6117,7 @@ total_shift = function (A: Type, p: Part, k: Part, l: List(Option(Member(A))))
             rest = self(p, k, r);
             match m {
                 .None { rest }
-                .Some(value = held) { trans(cong(function (x) { part_sum(held.part, x) }, rest), swap_parts(held.part, p, total(k, r))) }
+                .Some(value = held) { transitivity(congruence(function (x) { part_sum(held.part, x) }, rest), swap_parts(held.part, p, total(k, r))) }
             }
         }
     }
@@ -6138,7 +6138,7 @@ total_insert = function (A: Type, k: Part, l: List(Option(Member(A))), s: Nat, h
                     match m {
                         .None { rest }
                         .Some(value = other) {
-                            trans(cong(function (x) { part_sum(other.part, x) }, rest), swap_parts(other.part, held.part, total(k, r)))
+                            transitivity(congruence(function (x) { part_sum(other.part, x) }, rest), swap_parts(other.part, held.part, total(k, r)))
                         }
                     }
                 }
@@ -6162,8 +6162,8 @@ total_remove = function (A: Type, k: Part, l: List(Option(Member(A))), s: Nat, h
                     match m {
                         .None { rest }
                         .Some(value = other) {
-                            trans(
-                                cong(function (x) { part_sum(other.part, x) }, rest),
+                            transitivity(
+                                congruence(function (x) { part_sum(other.part, x) }, rest),
                                 swap_parts(other.part, held.part, total(k, reseat(r, t, .None))),
                             )
                         }
@@ -6227,7 +6227,7 @@ pub EndWords = tracked type (w: Nat, base: Ref(Array(u64, w)), eids: List(Name))
         ids: List(Name),
         v: ghost u64,
         cell: SeqCell(memory.at_cell(at, 0), id, v),
-        rest: Self(memory.at_offset(at, 1, count = sub(k, 1)), ids, w = sub(k, 1)),
+        rest: Self(memory.at_offset(at, 1, count = truncated_difference(k, 1)), ids, w = truncated_difference(k, 1)),
     ): Self(at, .Cons(id, ids), w = k),
 };
 
@@ -6240,7 +6240,7 @@ pub EndsOut = tracked type (w: Nat, base: Ref(Array(u64, w)), eids: List(Name), 
         at: ghost Ref(Array(u64, k)),
         id: Name,
         ids: List(Name),
-        rest: EndWords(memory.at_offset(at, 1, count = sub(k, 1)), ids, w = sub(k, 1)),
+        rest: EndWords(memory.at_offset(at, 1, count = truncated_difference(k, 1)), ids, w = truncated_difference(k, 1)),
     ): Self(at, .Cons(id, ids), 0, w = k),
     pub OutLater(
         k: Nat,
@@ -6251,7 +6251,7 @@ pub EndsOut = tracked type (w: Nat, base: Ref(Array(u64, w)), eids: List(Name), 
         t: Nat,
         v: ghost u64,
         cell: SeqCell(memory.at_cell(at, 0), id, v),
-        rest: Self(memory.at_offset(at, 1, count = sub(k, 1)), ids, t, w = sub(k, 1)),
+        rest: Self(memory.at_offset(at, 1, count = truncated_difference(k, 1)), ids, t, w = truncated_difference(k, 1)),
     ): Self(at, .Cons(id, ids), .Succ(t), w = k),
 };
 
@@ -6265,7 +6265,7 @@ pub EndSeen = tracked type (part: Part, w: Nat, base: Ref(Array(u64, w)), eids: 
         id: Name,
         ids: List(Name),
         seen: Seen(memory.at_cell(at, 0), id, part),
-        rest: Self(part, memory.at_offset(at, 1, count = sub(k, 1)), ids, w = sub(k, 1)),
+        rest: Self(part, memory.at_offset(at, 1, count = truncated_difference(k, 1)), ids, w = truncated_difference(k, 1)),
     ): Self(part, at, .Cons(id, ids), w = k),
 };
 
@@ -6278,7 +6278,7 @@ pub SeenOut = tracked type (part: Part, w: Nat, base: Ref(Array(u64, w)), eids: 
         at: ghost Ref(Array(u64, k)),
         id: Name,
         ids: List(Name),
-        rest: EndSeen(part, memory.at_offset(at, 1, count = sub(k, 1)), ids, w = sub(k, 1)),
+        rest: EndSeen(part, memory.at_offset(at, 1, count = truncated_difference(k, 1)), ids, w = truncated_difference(k, 1)),
     ): Self(part, at, .Cons(id, ids), 0, w = k),
     pub SeenLater(
         k: Nat,
@@ -6288,14 +6288,14 @@ pub SeenOut = tracked type (part: Part, w: Nat, base: Ref(Array(u64, w)), eids: 
         ids: List(Name),
         t: Nat,
         seen: Seen(memory.at_cell(at, 0), id, part),
-        rest: Self(part, memory.at_offset(at, 1, count = sub(k, 1)), ids, t, w = sub(k, 1)),
+        rest: Self(part, memory.at_offset(at, 1, count = truncated_difference(k, 1)), ids, t, w = truncated_difference(k, 1)),
     ): Self(part, at, .Cons(id, ids), .Succ(t), w = k),
 };
 
 // Cell `t` of the words after the first is cell `t + 1` of the words.
 word_next = function (k: Nat, base: Ref(Array(u64, k)), t: Nat)
-    -> Equal(memory.at_cell(memory.at_offset(base, 1, count = sub(k, 1)), t), memory.at_cell(base, .Succ(t))) {
-    memory.cell_of_offset(base, 1, sub(k, 1), t)
+    -> Equal(memory.at_cell(memory.at_offset(base, 1, count = truncated_difference(k, 1)), t), memory.at_cell(base, .Succ(t))) {
+    memory.cell_of_offset(base, 1, truncated_difference(k, 1), t)
 };
 
 word_first = function (base: Ref(Array(u64, 1))) -> Equal(memory.at_cell(memory.at_offset(base, 0, count = 1), 0), memory.at_cell(base, 0)) {
@@ -6337,8 +6337,8 @@ take_end = tracked function (
             match j {
                 .Zero { (v = v, cell = here, rest = .OutHere(id = id, rest = more)) }
                 .Succ(t) {
-                    (v = w, cell = there, rest = left) = self(k = sub(k, 1), base = memory.at_offset(base, 1, count = sub(k, 1)), eids = ids, j = t, ends = more);
-                    (cell = moved) = cell_moved(a = memory.at_cell(memory.at_offset(base, 1, count = sub(k, 1)), t), b = memory.at_cell(base, .Succ(t)), same = word_next(base, t), cell = there);
+                    (v = w, cell = there, rest = left) = self(k = truncated_difference(k, 1), base = memory.at_offset(base, 1, count = truncated_difference(k, 1)), eids = ids, j = t, ends = more);
+                    (cell = moved) = cell_moved(a = memory.at_cell(memory.at_offset(base, 1, count = truncated_difference(k, 1)), t), b = memory.at_cell(base, .Succ(t)), same = word_next(base, t), cell = there);
                     (v = w, cell = moved, rest = .OutLater(id = id, t = t, v = v, cell = here, rest = left))
                 }
             }
@@ -6360,8 +6360,8 @@ put_end = tracked function (
         .OutLast(id = id) { (ends = .LastEnd(id = id, v = v, cell = cell)) }
         .OutHere(id = id, ids = ids, rest = more) { (ends = .MoreEnd(id = id, ids = ids, v = v, cell = cell, rest = more)) }
         .OutLater(id = id, ids = ids, t = t, v = w, cell = here, rest = left) {
-            (cell = moved) = cell_moved(a = memory.at_cell(base, .Succ(t)), b = memory.at_cell(memory.at_offset(base, 1, count = sub(k, 1)), t), same = sym(word_next(base, t)), cell = cell);
-            (ends = more) = self(k = sub(k, 1), base = memory.at_offset(base, 1, count = sub(k, 1)), eids = ids, j = t, v = v, rest = left, cell = moved);
+            (cell = moved) = cell_moved(a = memory.at_cell(base, .Succ(t)), b = memory.at_cell(memory.at_offset(base, 1, count = truncated_difference(k, 1)), t), same = symmetry(word_next(base, t)), cell = cell);
+            (ends = more) = self(k = truncated_difference(k, 1), base = memory.at_offset(base, 1, count = truncated_difference(k, 1)), eids = ids, j = t, v = v, rest = left, cell = moved);
             (ends = .MoreEnd(id = id, ids = ids, v = w, cell = here, rest = more))
         }
     }
@@ -6392,8 +6392,8 @@ take_seen = tracked function (
             match j {
                 .Zero { (seen = here, rest = .SeenHere(id = id, rest = more)) }
                 .Succ(t) {
-                    (seen = there, rest = left) = self(k = sub(k, 1), base = memory.at_offset(base, 1, count = sub(k, 1)), eids = ids, j = t, seens = more);
-                    (seen = moved) = seen_moved(a = memory.at_cell(memory.at_offset(base, 1, count = sub(k, 1)), t), b = memory.at_cell(base, .Succ(t)), same = word_next(base, t), seen = there);
+                    (seen = there, rest = left) = self(k = truncated_difference(k, 1), base = memory.at_offset(base, 1, count = truncated_difference(k, 1)), eids = ids, j = t, seens = more);
+                    (seen = moved) = seen_moved(a = memory.at_cell(memory.at_offset(base, 1, count = truncated_difference(k, 1)), t), b = memory.at_cell(base, .Succ(t)), same = word_next(base, t), seen = there);
                     (seen = moved, rest = .SeenLater(id = id, t = t, seen = here, rest = left))
                 }
             }
@@ -6415,8 +6415,8 @@ put_seen = tracked function (
         .SeenLast(id = id) { (seens = .LastSeen(id = id, seen = seen)) }
         .SeenHere(id = id, ids = ids, rest = more) { (seens = .MoreSeen(id = id, ids = ids, seen = seen, rest = more)) }
         .SeenLater(id = id, ids = ids, t = t, seen = here, rest = left) {
-            (seen = moved) = seen_moved(a = memory.at_cell(base, .Succ(t)), b = memory.at_cell(memory.at_offset(base, 1, count = sub(k, 1)), t), same = sym(word_next(base, t)), seen = seen);
-            (seens = more) = self(k = sub(k, 1), base = memory.at_offset(base, 1, count = sub(k, 1)), eids = ids, part = part, j = t, rest = left, seen = moved);
+            (seen = moved) = seen_moved(a = memory.at_cell(base, .Succ(t)), b = memory.at_cell(memory.at_offset(base, 1, count = truncated_difference(k, 1)), t), same = symmetry(word_next(base, t)), seen = seen);
+            (seens = more) = self(k = truncated_difference(k, 1), base = memory.at_offset(base, 1, count = truncated_difference(k, 1)), eids = ids, part = part, j = t, rest = left, seen = moved);
             (seens = .MoreSeen(id = id, ids = ids, seen = here, rest = more))
         }
     }
@@ -6432,7 +6432,7 @@ split_seens = tracked function (k: Nat, base: ghost Ref(Array(u64, k)), eids: Li
         }
         .MoreSeen(id = id, ids = ids, seen = here, rest = more) {
             (left = mine, right = theirs) = atomic.split_seen(at = memory.at_cell(base, 0), p = p, q = q, seen = here);
-            (left = mine_rest, right = theirs_rest) = self(k = sub(k, 1), base = memory.at_offset(base, 1, count = sub(k, 1)), eids = ids, p = p, q = q, seens = more);
+            (left = mine_rest, right = theirs_rest) = self(k = truncated_difference(k, 1), base = memory.at_offset(base, 1, count = truncated_difference(k, 1)), eids = ids, p = p, q = q, seens = more);
             (left = .MoreSeen(id = id, ids = ids, seen = mine, rest = mine_rest), right = .MoreSeen(id = id, ids = ids, seen = theirs, rest = theirs_rest))
         }
     }
@@ -6465,7 +6465,7 @@ join_seens = tracked function (k: Nat, base: ghost Ref(Array(u64, k)), eids: Lis
                 }
             };
             (seen = both) = atomic.join_seen(at = memory.at_cell(base, 0), p = p, q = q, left = mine, right = theirs);
-            (seens = rest) = self(k = sub(k, 1), base = memory.at_offset(base, 1, count = sub(k, 1)), eids = ids, p = p, q = q, left = mine_rest, right = theirs_rest);
+            (seens = rest) = self(k = truncated_difference(k, 1), base = memory.at_offset(base, 1, count = truncated_difference(k, 1)), eids = ids, p = p, q = q, left = mine_rest, right = theirs_rest);
             (seens = .MoreSeen(id = id, ids = ids, seen = both, rest = rest))
         }
     }
@@ -6531,9 +6531,9 @@ gather_ends = tracked function (k: Nat, base: ghost Ref(Array(u64, k)), eids: Li
             };
             (access = full) = atomic.seq_unshare(at = memory.at_cell(base, 0), cell = cell, seen = seen);
             (access = blank) = memory.forget(at = memory.at_cell(base, 0), access = full);
-            (access = there) = moved(a = memory.at_cell(base, 0), b = memory.at_cell(memory.at_offset(base, 0, count = 1), 0), same = sym(memory.cell_of_offset(base, 0, 1, 0)), access = blank);
+            (access = there) = moved(a = memory.at_cell(base, 0), b = memory.at_cell(memory.at_offset(base, 0, count = 1), 0), same = symmetry(memory.cell_of_offset(base, 0, 1, 0)), access = blank);
             (access = first) = memory.as_array(at = memory.at_offset(base, 0, count = 1), content = .Uninit, access = there);
-            (access = rest) = self(k = sub(k, 1), base = memory.at_offset(base, 1, count = sub(k, 1)), eids = ids, ends = more, seens = others);
+            (access = rest) = self(k = truncated_difference(k, 1), base = memory.at_offset(base, 1, count = truncated_difference(k, 1)), eids = ids, ends = more, seens = others);
             memory.mend(at = base, k = 1, left = first, right = rest);
         }
     }
@@ -6723,7 +6723,7 @@ pub Seats = tracked type (
         m: ghost Option(Member(F.Args)),
         r: ghost List(Option(Member(F.Args))),
         seat: SeatOf(front, ids, memory.at_cell(at, 0), m, F = F),
-        rest: Self(front, ids, memory.at_offset(at, 1, count = sub(k, 1)), r, F = F, len = sub(k, 1)),
+        rest: Self(front, ids, memory.at_offset(at, 1, count = truncated_difference(k, 1)), r, F = F, len = truncated_difference(k, 1)),
     ): Self(front, ids, at, .Cons(m, r), F = F, len = k),
 };
 
@@ -6744,7 +6744,7 @@ pub Without = tracked type (
         at: ghost Ref(Array(TaskCell(F = F), k)),
         m: ghost Option(Member(F.Args)),
         r: ghost List(Option(Member(F.Args))),
-        rest: Seats(front, ids, memory.at_offset(at, 1, count = sub(k, 1)), r, F = F, len = sub(k, 1)),
+        rest: Seats(front, ids, memory.at_offset(at, 1, count = truncated_difference(k, 1)), r, F = F, len = truncated_difference(k, 1)),
     ): Self(front, ids, at, .Cons(m, r), 0, F = F, len = k),
     pub Later(
         k: Nat,
@@ -6753,7 +6753,7 @@ pub Without = tracked type (
         r: ghost List(Option(Member(F.Args))),
         t: Nat,
         seat: SeatOf(front, ids, memory.at_cell(at, 0), m, F = F),
-        rest: Self(front, ids, memory.at_offset(at, 1, count = sub(k, 1)), r, t, F = F, len = sub(k, 1)),
+        rest: Self(front, ids, memory.at_offset(at, 1, count = truncated_difference(k, 1)), r, t, F = F, len = truncated_difference(k, 1)),
     ): Self(front, ids, at, .Cons(m, r), .Succ(t), F = F, len = k),
 };
 
@@ -6775,10 +6775,10 @@ seat_moved = tracked function (
 
 // Cell `t` of the seats after the first is cell `t + 1` of the seats.
 next_cell = function (F: Machine, n: Nat, base: Ref(Array(TaskCell(F = F), n)), t: Nat)
-    -> Equal(memory.at_cell(memory.at_offset(base, 1, count = sub(n, 1)), t), memory.at_cell(base, .Succ(t))) {
-    step = memory.cell_of_offset(base, 1, sub(n, 1), t);
+    -> Equal(memory.at_cell(memory.at_offset(base, 1, count = truncated_difference(n, 1)), t), memory.at_cell(base, .Succ(t))) {
+    step = memory.cell_of_offset(base, 1, truncated_difference(n, 1), t);
     one: 1 + t == Nat.Succ(t) = _;
-    trans(step, cong(function (k) { memory.at_cell(base, k) }, one))
+    transitivity(step, congruence(function (k) { memory.at_cell(base, k) }, one))
 };
 
 first_cell = function (F: Machine, n: Nat, base: Ref(Array(TaskCell(F = F), n)))
@@ -6805,12 +6805,12 @@ take_seat = tracked function (
             match s {
                 .Zero { (seat = here, rest = .Here(rest = more)) }
                 .Succ(t) {
-                    (seat = there, rest = left) = self(F, front = front, ids = ids, len = sub(len, 1), base = memory.at_offset(base, 1, count = sub(len, 1)), l = r, s = t, seats = more);
+                    (seat = there, rest = left) = self(F, front = front, ids = ids, len = truncated_difference(len, 1), base = memory.at_offset(base, 1, count = truncated_difference(len, 1)), l = r, s = t, seats = more);
                     (seat = moved) = seat_moved(
                         F,
                         front = front,
                         ids = ids,
-                        from = memory.at_cell(memory.at_offset(base, 1, count = sub(len, 1)), t),
+                        from = memory.at_cell(memory.at_offset(base, 1, count = truncated_difference(len, 1)), t),
                         to = memory.at_cell(base, .Succ(t)),
                         m = seat_at(r, t),
                         same = next_cell(base, t),
@@ -6851,12 +6851,12 @@ put_seat = tracked function (
                 front = front,
                 ids = ids,
                 from = memory.at_cell(base, .Succ(t)),
-                to = memory.at_cell(memory.at_offset(base, 1, count = sub(len, 1)), t),
+                to = memory.at_cell(memory.at_offset(base, 1, count = truncated_difference(len, 1)), t),
                 m = x,
-                same = sym(next_cell(base, t)),
+                same = symmetry(next_cell(base, t)),
                 seat = seat,
             );
-            (seats = more) = self(F, front = front, ids = ids, len = sub(len, 1), base = memory.at_offset(base, 1, count = sub(len, 1)), l = r, s = t, x = x, rest = left, seat = moved);
+            (seats = more) = self(F, front = front, ids = ids, len = truncated_difference(len, 1), base = memory.at_offset(base, 1, count = truncated_difference(len, 1)), l = r, s = t, x = x, rest = left, seat = moved);
             (seats = .Seat(seat = here, rest = more))
         }
     }
@@ -6919,11 +6919,11 @@ gather_seats = tracked function (
                 from = memory.at_cell(base, 0),
                 to = memory.at_cell(memory.at_offset(base, 0, count = 1), 0),
                 m = .None,
-                same = sym(first_cell(base)),
+                same = symmetry(first_cell(base)),
                 seat = first,
             );
             (access = left) = memory.as_array(at = memory.at_offset(base, 0, count = 1), content = .Uninit, access = one);
-            (empty = right) = self(F, front = front, ids = ids, len = sub(len, 1), base = memory.at_offset(base, 1, count = sub(len, 1)), l = r, empty = others, seats = more);
+            (empty = right) = self(F, front = front, ids = ids, len = truncated_difference(len, 1), base = memory.at_offset(base, 1, count = truncated_difference(len, 1)), l = r, empty = others, seats = more);
             memory.mend(at = base, k = 1);
         }
     }
@@ -6999,17 +6999,17 @@ fill_words = function (w: Nat, place: Ref(Array(u64, w)), count: u64, whole: cou
     loop (
         i: u64 = 0,
         i_ok: nat(i) <= nat(count),
-        access: Access(place, append([Content.Init(no_bits); i], [.Uninit; sub(count, i)])),
+        access: Access(place, append([Content.Init(no_bits); i], [.Uninit; truncated_difference(count, i)])),
     ) {
         .Yes = i < count else {
             .No {
-                full = fill_done(no_bits, _, _, k = i, n = count, spare = sub(count, i));
+                full = fill_done(no_bits, _, _, k = i, n = count, spare = truncated_difference(count, i));
                 (access)
             }
         };
         mut place[i] = no_bits;
         next = i + 1;
-        step = fill_step(no_bits, _, _, k = i, next = next, spare = sub(count, i), rest = sub(count, next));
+        step = fill_step(no_bits, _, _, k = i, next = next, spare = truncated_difference(count, i), rest = truncated_difference(count, next));
         self(i = next)
     }
 };
@@ -7102,7 +7102,7 @@ pub close_group = function (
     .Front(live = live) = front;
     .Refl = named;
     vacant = args_free(slots, empty);
-    back: kept == 1 = trans(sym(total_free(slots, vacant, k = kept)), sum);
+    back: kept == 1 = transitivity(symmetry(total_free(slots, vacant, k = kept)), sum);
     .Refl = back;
     (inside = content) = invariant.cancel(handle = shared.ends, stake = whole);
     (ended = ends) = content;
@@ -7134,7 +7134,7 @@ live_word = function (A: Type, cells: List(Content(u64)), l: List(Option(A)), ma
 // The number of words of the masks of a group of `n` seats. `n` is a key,
 // so it is a constant of the program, and a look over the words of a group
 // of 64 seats or fewer is one word, with no loop.
-words_of = function (n: const Nat, small: n < pow2(32)) -> (words: u64, whole: words == group_words(n), few: words < pow2(32)) {
+words_of = function (n: const Nat, small: n < power_of_two(32)) -> (words: u64, whole: words == group_words(n), few: words < power_of_two(32)) {
     (n = bytes) = memory.size_word(T = Array(u64, group_words(n)));
     words = bytes / 8;
     (words)
@@ -7156,11 +7156,11 @@ load_ended = function (
     (stake = whole, ended = seens, wstake = wstake, waiter = waiting) = right;
     (cell = place, same = at_word) = memory.index(at = front.ended.ref, i = j);
     (seen = mine, rest = others) = take_seen(k = end_words(n), base = front.ended.ref, eids = ids.eids, part = part, j = j, seens = seens);
-    (seen = here) = seen_moved(a = memory.at_cell(front.ended.ref, j), b = place, same = sym(at_word), seen = mine);
+    (seen = here) = seen_moved(a = memory.at_cell(front.ended.ref, j), b = place, same = symmetry(at_word), seen = mine);
     (saw = nothing) = atomic.in_none();
     (inside = (ended = flags), stake = back) = invariant.open(handle = words.ends, stake = whole);
     (v = v, cell = taken, rest = left) = take_end(k = end_words(n), base = front.ended.ref, eids = ids.eids, j = j, ends = flags);
-    (cell = moved_cell) = cell_moved(a = memory.at_cell(front.ended.ref, j), b = place, same = sym(at_word), cell = taken);
+    (cell = moved_cell) = cell_moved(a = memory.at_cell(front.ended.ref, j), b = place, same = symmetry(at_word), cell = taken);
     (got = value, cell = after, seen = lent, saw = loaded) = atomic.seq_load(at = place, cell = moved_cell, seen = here, saw = nothing);
     (cell = again) = cell_moved(a = place, b = memory.at_cell(front.ended.ref, j), same = at_word, cell = after);
     (ends = flags_back) = put_end(k = end_words(n), base = front.ended.ref, eids = ids.eids, j = j, rest = left, cell = again);
@@ -7191,11 +7191,11 @@ update_ended = function (
     (stake = whole, ended = seens, wstake = wstake, waiter = waiting) = right;
     (cell = place, same = at_word) = memory.index(at = front.ended.ref, i = j);
     (seen = mine, rest = others) = take_seen(k = end_words(n), base = front.ended.ref, eids = ids.eids, part = part, j = j, seens = seens);
-    (seen = here) = seen_moved(a = memory.at_cell(front.ended.ref, j), b = place, same = sym(at_word), seen = mine);
+    (seen = here) = seen_moved(a = memory.at_cell(front.ended.ref, j), b = place, same = symmetry(at_word), seen = mine);
     (saw = nothing) = atomic.in_none();
     (inside = (ended = flags), stake = back) = invariant.open(handle = words.ends, stake = whole);
     (v = v, cell = taken, rest = left) = take_end(k = end_words(n), base = front.ended.ref, eids = ids.eids, j = j, ends = flags);
-    (cell = moved_cell) = cell_moved(a = memory.at_cell(front.ended.ref, j), b = place, same = sym(at_word), cell = taken);
+    (cell = moved_cell) = cell_moved(a = memory.at_cell(front.ended.ref, j), b = place, same = symmetry(at_word), cell = taken);
     (old, cell = after, seen = lent, saw = done) = atomic.seq_rmw(at = place, by, op = op, fits = fits(v), cell = moved_cell, seen = here, saw = nothing);
     (cell = again) = cell_moved(a = place, b = memory.at_cell(front.ended.ref, j), same = at_word, cell = after);
     (ends = flags_back) = put_end(k = end_words(n), base = front.ended.ref, eids = ids.eids, j = j, rest = left, cell = again);
@@ -7226,20 +7226,20 @@ Found = type (A: Type, l: List(Option(A)), w: Nat, taken: Nat) {
 live_bit = function (A: Type, l: List(Option(A)), j: Nat, b: Nat, s: Nat, split: s == j * 64 + b, small: b < 64, word: u64, worth: word == lmask(chunk(l, j)))
     -> bit_at(word, b) == taken_at(l, s) {
     .Refl = split;
-    moved: bit_at(word, b) == bit_at(lmask(chunk(l, j)), b) = cong(function (x) { bit_at(x, b) }, worth);
-    trans(moved, word_bit(l, j, b, small))
+    moved: bit_at(word, b) == bit_at(lmask(chunk(l, j)), b) = congruence(function (x) { bit_at(x, b) }, worth);
+    transitivity(moved, word_bit(l, j, b, small))
 };
 
 // The value read from a word that holds `m`.
 read_is = function (word: u64, m: u64, c: Content(u64), got: .Init(word) == c, at: c == .Init(m)) -> nat(word) == nat(m) {
-    .Refl = trans(got, at);
+    .Refl = transitivity(got, at);
     .Refl
 };
 
 // A one of an `&` of two words is a one of each.
 and_word_one = function (x: u64, a: u64, b: u64, s: Nat, inside: s < 64, is: x == bitwise(.And, 64, a, b), one: bit_at(x, s) == 1)
     -> (left: bit_at(a, s) == 1, right: bit_at(b, s) == 1) {
-    moved: bit_at(bitwise(.And, 64, a, b), s) == 1 = trans(sym(cong(function (y) { bit_at(y, s) }, is)), one);
+    moved: bit_at(bitwise(.And, 64, a, b), s) == 1 = transitivity(symmetry(congruence(function (y) { bit_at(y, s) }, is)), one);
     and_one(64, a, b, s, inside, moved)
 };
 
@@ -7257,7 +7257,7 @@ find_free = function (
     long: length(l) == limit,
     words: u64,
     whole: words == w,
-    few: words < pow2(32),
+    few: words < power_of_two(32),
     from: u64,
     live: Access(place, cells),
 ) -> (found: Found(l, w, 0), live: Access(place, cells)) {
@@ -7271,7 +7271,7 @@ find_free = function (
         match free_bits == 0 {
             .Yes { self(j = j + 1, live = live_back) }
             .No {
-                (count = b, same = lowest) = ctz(a = free_bits);
+                (count = b, same = lowest) = count_trailing_zeros(a = free_bits);
                 small: nat(b) < 64 = trailing_zeros_below(63, free_bits, _, _);
                 s = j * 64 + b;
                 split: s == j * 64 + b = _;
@@ -7282,14 +7282,14 @@ find_free = function (
                         // is clear, and seat `s` holds nothing.
                         at_lowest: b == trailing_zeros(64, free_bits) = _;
                         one = ctz_bit(64, free_bits, _);
-                        moved_one = cong(function (k) { bit_at(free_bits, k) }, at_lowest);
+                        moved_one = congruence(function (k) { bit_at(free_bits, k) }, at_lowest);
                         flip = not_bit(64, nat(word), b, small, _);
-                        complement: free_bits == sub(sub(pow2(64), 1), nat(word)) = flipped;
-                        moved_flip = cong(function (x) { bit_at(x, b) }, complement);
+                        complement: free_bits == truncated_difference(truncated_difference(power_of_two(64), 1), nat(word)) = flipped;
+                        moved_flip = congruence(function (x) { bit_at(x, b) }, complement);
                         clear: bit_at(nat(word), b) == 0 = _;
-                        seat_bit_is = live_bit(l, j, b, split, small, word, trans(same_word, worth), s = s);
+                        seat_bit_is = live_bit(l, j, b, split, small, word, transitivity(same_word, worth), s = s);
                         inside: s < length(l) = _;
-                        (found = .Seat(j, b, s, split = split, small = small, within = within, inside = inside, bit = trans(sym(seat_bit_is), clear)), live = live_back)
+                        (found = .Seat(j, b, s, split = split, small = small, within = within, inside = inside, bit = transitivity(symmetry(seat_bit_is), clear)), live = live_back)
                     }
                 }
             }
@@ -7322,19 +7322,19 @@ seat_found = function (
     pick: u64,
     pick_is: pick == bitwise(.And, 64, ready, narrow),
     some: pick != 0,
-    few: w < pow2(32),
+    few: w < power_of_two(32),
 ) -> Found(l, w, 1) {
-    (count = b, same = lowest) = ctz(a = pick);
+    (count = b, same = lowest) = count_trailing_zeros(a = pick);
     nonzero: nat(pick) != 0 = function (zero) { some(nat_inj(zero, a = pick, b = 0)) };
     bit_small: nat(b) < 64 = trailing_zeros_below(63, pick, nonzero, _);
     at_lowest: b == trailing_zeros(64, pick) = _;
-    one = trans(cong(function (x) { bit_at(pick, x) }, at_lowest), ctz_bit(64, pick, _));
+    one = transitivity(congruence(function (x) { bit_at(pick, x) }, at_lowest), ctz_bit(64, pick, _));
     (in_ready, also_narrow) = and_word_one(pick, ready, narrow, b, bit_small, pick_is, one);
     (also_ended, in_live) = and_word_one(ready, ended_now, current, b, bit_small, ready_is, in_ready);
     s = j * 64 + b;
     split: s == j * 64 + b = _;
     seat_bit_is = live_bit(l, j, b, split, bit_small, current, worth, s = s);
-    live_one: taken_at(l, s) == 1 = trans(sym(seat_bit_is), in_live);
+    live_one: taken_at(l, s) == 1 = transitivity(symmetry(seat_bit_is), in_live);
     (inside_l, held) = taken_inside(l, s, live_one);
     .Seat(j, b, s, split = split, small = bit_small, within = inside, inside = inside_l, bit = live_one)
 };
@@ -7403,12 +7403,12 @@ mark_up = function (
         .Yes = 0 < levels else { .No { (right) } };
         .Yes = was == 0 else { .No { (right) } };
         .Yes = 1 < below else { .No { (right) } };
-        size = add_wrap(a = below, b = 63).sum / 64;
-        mark = add_wrap(a = base, b = child / 64).sum;
+        size = wrapping_sum(a = below, b = 63).sum / 64;
+        mark = wrapping_sum(a = base, b = child / 64).sum;
         .Yes = mark < ends else { .No { (right) } };
         (result = bit) = shift_left(a = 1, b = child % 64);
         (old, right = marked) = update_ended(front, j = mark, by = bit, ids = ids, part = part, op = .Or, fits = function (v) { .Unit }, words = shared, right = right);
-        self(levels = levels - 1, child = child / 64, was = old, below = size, base = add_wrap(a = base, b = size).sum, right = marked)
+        self(levels = levels - 1, child = child / 64, was = old, below = size, base = wrapping_sum(a = base, b = size).sum, right = marked)
     }
 };
 
@@ -7439,39 +7439,39 @@ marked_from = function (
         down: u64 = 0,
         pos: u64 = from,
         base: u64 = words,
-        size: u64 = add_wrap(a = words, b = 63).sum / 64,
+        size: u64 = wrapping_sum(a = words, b = 63).sum / 64,
         span: u64 = 1,
         right: Right(front, ids, part) = right,
         root: Mask(thread, .Top),
     ) {
         .Yes = 0 < turns else { .No { (any = 1, word = from, right = right) } };
         // The first word of `ended` that `pos` covers.
-        leaf = mul_wrap(a = pos, b = span).product;
+        leaf = wrapping_product(a = pos, b = span).product;
         .Yes = leaf < limit else { .No { (any = 0, word = 0, right = right) } };
         match down == 0 {
             .Yes {
                 // Up: the set bits of this level at `pos` and after, in its word.
                 k = pos / 64;
                 .Yes = k < size else { .No { (any = 0, word = 0, right = right) } };
-                mark = add_wrap(a = base, b = k).sum;
+                mark = wrapping_sum(a = base, b = k).sum;
                 .Yes = mark < ends else { .No { (any = 1, word = from, right = right) } };
                 (got = w, right = read) = load_ended(front, j = mark, ids = ids, part = part, words = shared, right = right);
-                (diff = above) = sub_wrap(a = 0, b = shift_left(a = 1, b = pos % 64).result);
+                (difference = above) = wrapping_difference(a = 0, b = shift_left(a = 1, b = pos % 64).result);
                 (result = here) = and(a = w, b = above);
                 match here == 0 {
                     .No {
-                        (count = b) = ctz(a = here);
-                        self(turns = turns - 1, down = 1, pos = add_wrap(a = mul_wrap(a = k, b = 64).product, b).sum, base, size, span, right = read)
+                        (count = b) = count_trailing_zeros(a = here);
+                        self(turns = turns - 1, down = 1, pos = wrapping_sum(a = wrapping_product(a = k, b = 64).product, b).sum, base, size, span, right = read)
                     }
                     .Yes {
                         .No = size == 1 else { .Yes { (any = 0, word = 0, right = read) } };
                         self(
                             turns = turns - 1,
                             down,
-                            pos = add_wrap(a = k, b = 1).sum,
-                            base = add_wrap(a = base, b = size).sum,
-                            size = add_wrap(a = size, b = 63).sum / 64,
-                            span = mul_wrap(a = span, b = 64).product,
+                            pos = wrapping_sum(a = k, b = 1).sum,
+                            base = wrapping_sum(a = base, b = size).sum,
+                            size = wrapping_sum(a = size, b = 63).sum / 64,
+                            span = wrapping_product(a = span, b = 64).product,
                             right = read,
                         )
                     }
@@ -7480,20 +7480,20 @@ marked_from = function (
             .No {
                 // Down: bit `pos` of this level is set.
                 .No = span == 1 else { .Yes { (any = 1, word = pos, right = right) } };
-                .Ok(value = (quotient = below_size)) = div_checked(a = add_wrap(a = words, b = sub_wrap(a = span, b = 1).diff).sum, b = span) else {
+                .Ok(value = (quotient = below_size)) = checked_quotient(a = wrapping_sum(a = words, b = wrapping_difference(a = span, b = 1).difference).sum, b = span) else {
                     .Error { (any = 1, word = from, right = right) }
                 };
-                below_base = sub_wrap(a = base, b = below_size).diff;
-                child = add_wrap(a = below_base, b = pos).sum;
+                below_base = wrapping_difference(a = base, b = below_size).difference;
+                child = wrapping_sum(a = below_base, b = pos).sum;
                 .Yes = child < ends else { .No { (any = 1, word = from, right = right) } };
                 (got = v, right = read) = load_ended(front, j = child, ids = ids, part = part, words = shared, right = right);
                 match v == 0 {
                     .No {
-                        (count = b) = ctz(a = v);
+                        (count = b) = count_trailing_zeros(a = v);
                         self(
                             turns = turns - 1,
                             down,
-                            pos = add_wrap(a = mul_wrap(a = pos, b = 64).product, b).sum,
+                            pos = wrapping_sum(a = wrapping_product(a = pos, b = 64).product, b).sum,
                             base = below_base,
                             size = below_size,
                             span = span / 64,
@@ -7502,21 +7502,21 @@ marked_from = function (
                     }
                     .Yes {
                         // A stale mark: cleared, and the word read again.
-                        mark = add_wrap(a = base, b = pos / 64).sum;
+                        mark = wrapping_sum(a = base, b = pos / 64).sum;
                         .Yes = mark < ends else { .No { (any = 1, word = from, right = read) } };
                         (result = bit) = shift_left(a = 1, b = pos % 64);
                         (result = keep) = not(a = bit);
                         (right = cleared) = update_ended(front, j = mark, by = keep, ids = ids, part = part, op = .And, fits = function (v) { .Unit }, words = shared, right = read);
                         (got = again, right = reread) = load_ended(front, j = child, ids = ids, part = part, words = shared, right = cleared);
                         match again == 0 {
-                            .Yes { self(turns = turns - 1, down = 0, pos = add_wrap(a = pos, b = 1).sum, base, size, span, right = reread) }
+                            .Yes { self(turns = turns - 1, down = 0, pos = wrapping_sum(a = pos, b = 1).sum, base, size, span, right = reread) }
                             .No {
                                 (right = back) = update_ended(front, j = mark, by = bit, ids = ids, part = part, op = .Or, fits = function (v) { .Unit }, words = shared, right = reread);
-                                (count = b) = ctz(a = again);
+                                (count = b) = count_trailing_zeros(a = again);
                                 self(
                                     turns = turns - 1,
                                     down,
-                                    pos = add_wrap(a = mul_wrap(a = pos, b = 64).product, b).sum,
+                                    pos = wrapping_sum(a = wrapping_product(a = pos, b = 64).product, b).sum,
                                     base = below_base,
                                     size = below_size,
                                     span = span / 64,
@@ -7546,7 +7546,7 @@ pick_marked = function (
     part: Part,
     words: u64,
     whole: words == group_words(n),
-    few: words < pow2(32),
+    few: words < power_of_two(32),
     ends: u64,
     ends_whole: ends == end_words(n),
     from: u64,
@@ -7568,7 +7568,7 @@ pick_marked = function (
         (ended_now, right = settled) = match first_read == 0 {
             .No { (ended_now = first_read, right = loaded) }
             .Yes {
-                mark = add_wrap(a = words, b = j / 64).sum;
+                mark = wrapping_sum(a = words, b = j / 64).sum;
                 .Yes = mark < ends else { .No { (ended_now = first_read, right = loaded) } };
                 (result = bit) = shift_left(a = 1, b = j % 64);
                 (result = keep) = not(a = bit);
@@ -7590,7 +7590,7 @@ pick_marked = function (
         .Yes = pick == 0 else {
             .No(refutation = some_pick) {
                 (
-                    picked = .Picked(j, ended_now, current, ready, narrow, pick, inside = inside, worth = trans(read_is(got_is, is), worth), ready_is = ready_is, pick_is = pick_is, some = some_pick),
+                    picked = .Picked(j, ended_now, current, ready, narrow, pick, inside = inside, worth = transitivity(read_is(got_is, is), worth), ready_is = ready_is, pick_is = pick_is, some = some_pick),
                     right = settled,
                     live = live_back,
                 )
@@ -7614,7 +7614,7 @@ pick_round = function (
     part: Part,
     words: u64,
     whole: words == group_words(n),
-    few: words < pow2(32),
+    few: words < power_of_two(32),
     ends: u64,
     ends_whole: ends == end_words(n),
     first: u64,
@@ -7648,7 +7648,7 @@ pick_others = function (
     part: Part,
     words: u64,
     whole: words == group_words(n),
-    few: words < pow2(32),
+    few: words < power_of_two(32),
     ends: u64,
     ends_whole: ends == end_words(n),
     first: u64,
@@ -7681,7 +7681,7 @@ find_ended = function (
     part: Part,
     words: u64,
     whole: words == group_words(n),
-    few: words < pow2(32),
+    few: words < power_of_two(32),
     some: 0 < nat(words),
     ends: u64,
     ends_whole: ends == end_words(n),
@@ -7696,13 +7696,13 @@ find_ended = function (
     root: Mask(thread, .Top),
 ) -> (found: Found(l, group_words(n), 1), root: Mask(thread, .Top), right: Right(at.front.ref, ids, part), live: Access(at.front.live.ref, cells)) {
     (result = from_low) = shift_left(a = 1, b = low);
-    (diff = above) = sub_wrap(a = 0, b = from_low);
-    (diff = below) = sub_wrap(a = from_low, b = 1);
+    (difference = above) = wrapping_difference(a = 0, b = from_low);
+    (difference = below) = wrapping_difference(a = from_low, b = 1);
     (result = every) = or(a = above, b = below);
     (got = ended_first, right = loaded) = load_ended(front = at.front.ref, j = first, ids = ids, part = part, words = shared, right = right);
     .LiveWord(is_first, worth_first, m = m_first) = live_word(masked, _, i = first);
     (got = current_first, same = got_first, access = live_first) = memory.read_at(at = at.front.live.ref, i = first, inside = within, access = live);
-    first_word = trans(read_is(got_first, is_first), worth_first);
+    first_word = transitivity(read_is(got_first, is_first), worth_first);
     (result = ready_first, same = ready_first_is) = and(a = ended_first, b = current_first);
     (result = pick_above) = and(a = ready_first, b = above);
     (picked = other, right = looked, live = still) = pick_others(at, words, ends, first, every, above = pick_above, F = F, l = l, cells = cells, masked = masked, ids = ids, part = part, within = within, shared = shared, right = loaded, live = live_first);
@@ -7736,7 +7736,7 @@ any_ended = function (
     part: Part,
     words: u64,
     whole: words == group_words(n),
-    few: words < pow2(32),
+    few: words < power_of_two(32),
     ends: u64,
     ends_whole: ends == end_words(n),
     first: u64,
@@ -7790,7 +7790,7 @@ drained = function (
         .LiveWord(is, worth, m = m) = live_word(masked, _, i = j);
         (got = word, same = got_is, access = live_back) = memory.read_at(at = place, i = j, inside = within, access = live);
         .Yes = word == 0 else { .No { (drain = .Busy, live = live_back) } };
-        word_is = trans(read_is(got_is, is), worth);
+        word_is = transitivity(read_is(got_is, is), worth);
         zero: lmask(chunk(l, j)) == 0 = _;
         more = free_extend(l, j * 64, empty, none_live(chunk(l, j), zero));
         after = j + 1;
@@ -7808,7 +7808,7 @@ find_live = function (
     masked: Masked(l, cells, 0),
     words: u64,
     whole: words == w,
-    few: words < pow2(32),
+    few: words < power_of_two(32),
     from: u64,
     live: Access(place, cells),
 ) -> (found: Found(l, w, 1), live: Access(place, cells)) {
@@ -7818,20 +7818,20 @@ find_live = function (
         .LiveWord(is, worth, m = m) = live_word(masked, _, i = j);
         (got = word, same = got_is, access = live_back) = memory.read_at(at = place, i = j, inside = within, access = live);
         same_word = read_is(got_is, is);
-        (diff = above) = sub_wrap(a = 0, b = shift_left(a = 1, b = low).result);
+        (difference = above) = wrapping_difference(a = 0, b = shift_left(a = 1, b = low).result);
         (result = pick, same = pick_is) = and(a = word, b = above);
         match pick == 0 {
             .Yes { self(j = j + 1, low = 0, live = live_back) }
             .No {
-                (count = b, same = lowest) = ctz(a = pick);
+                (count = b, same = lowest) = count_trailing_zeros(a = pick);
                 small: nat(b) < 64 = trailing_zeros_below(63, pick, _, _);
                 at_lowest: b == trailing_zeros(64, pick) = _;
-                one = trans(cong(function (x) { bit_at(pick, x) }, at_lowest), ctz_bit(64, pick, _));
+                one = transitivity(congruence(function (x) { bit_at(pick, x) }, at_lowest), ctz_bit(64, pick, _));
                 (in_live, also_above) = and_word_one(pick, word, above, b, small, pick_is, one);
                 s = j * 64 + b;
                 split: s == j * 64 + b = _;
-                seat_bit_is = live_bit(l, j, b, split, small, word, trans(same_word, worth), s = s);
-                live_one: taken_at(l, s) == 1 = trans(sym(seat_bit_is), in_live);
+                seat_bit_is = live_bit(l, j, b, split, small, word, transitivity(same_word, worth), s = s);
+                live_one: taken_at(l, s) == 1 = transitivity(symmetry(seat_bit_is), in_live);
                 (inside, held) = taken_inside(l, s, live_one);
                 (found = .Seat(j, b, s, split = split, small = small, within = within, inside = inside, bit = live_one), live = live_back)
             }
@@ -7857,7 +7857,7 @@ seat_of = function (
     .Refl = same;
     twice = memory.retype_retype(Array(u8, size(TaskCell(F = F))), TaskCell(F = F), cell, _, _, _);
     once = memory.retype_same(_, at = cell);
-    trans(twice, once)
+    transitivity(twice, once)
 };
 
 member_started_at = tracked function (
@@ -7937,9 +7937,9 @@ member_end = function (
     (n = stride) = memory.size_word(T = TaskCell(F = F));
     (n = skip) = memory.size_word(T = GroupFront(cap));
     (n = seats) = memory.size_word(T = Array(u8, cap));
-    (diff = from) = sub_wrap(a = memory.address(at = seat), b = memory.address(at = group));
-    (diff = past) = sub_wrap(a = from, b = skip);
-    index: u64 = match div_checked(a = past, b = stride) {
+    (difference = from) = wrapping_difference(a = memory.address(at = seat), b = memory.address(at = group));
+    (difference = past) = wrapping_difference(a = from, b = skip);
+    index: u64 = match checked_quotient(a = past, b = stride) {
         .Ok(value = (quotient)) { quotient }
         .Error { seats }
     };
@@ -7964,10 +7964,10 @@ member_end = function (
             inside: word < end_words(cap) = _;
             (cell = place, same = at_word) = memory.index(at = group.ended.ref, i = word);
             (seen = mine, rest = others) = take_seen(k = end_words(cap), base = group.ended.ref, eids = ids.eids, part = part, j = word, seens = moved_ended);
-            (seen = here) = seen_moved(a = memory.at_cell(group.ended.ref, word), b = place, same = sym(at_word), seen = mine);
+            (seen = here) = seen_moved(a = memory.at_cell(group.ended.ref, word), b = place, same = symmetry(at_word), seen = mine);
             (inside = (ended = flags), stake = stake_back) = invariant.open(handle = there.ends, stake = moved_stake);
             (v = v, cell = taken, rest = left) = take_end(k = end_words(cap), base = group.ended.ref, eids = ids.eids, j = word, ends = flags);
-            (cell = moved_cell) = cell_moved(a = memory.at_cell(group.ended.ref, word), b = place, same = sym(at_word), cell = taken);
+            (cell = moved_cell) = cell_moved(a = memory.at_cell(group.ended.ref, word), b = place, same = symmetry(at_word), cell = taken);
             (old, cell = after, seen = lent, saw = done) = atomic.seq_rmw(at = place, by = bit, op = .Or, cell = moved_cell, seen = here, saw = nothing);
             (cell = back) = cell_moved(a = place, b = memory.at_cell(group.ended.ref, word), same = at_word, cell = after);
             (ends = flags_back) = put_end(k = end_words(cap), base = group.ended.ref, eids = ids.eids, j = word, rest = left, cell = back);
@@ -8033,7 +8033,7 @@ member_end = function (
     (words = shared_back, right = right_back) = right_at(
         a = group,
         b = front,
-        same = sym(is_cell),
+        same = symmetry(is_cell),
         words = there,
         right = (stake = marked_stake, ended = marked_ended, wstake = wstake_after, waiter = waiter_back),
     );
@@ -8699,7 +8699,7 @@ pub seat_empty = tracked function (
 };
 
 // The bit of a seat in its word, one of 64.
-pub seat_bit = function (s: u64, below: nat(s) < 64) -> (bit: u64, worth: bit == pow2(s)) {
+pub seat_bit = function (s: u64, below: nat(s) < 64) -> (bit: u64, worth: bit == power_of_two(s)) {
     small = pow2_lt(s, 64, below);
     (result = bit, same = shifted) = shift_left(a = 1, b = s);
     (bit)
@@ -8762,7 +8762,7 @@ pub Placing = tracked type (
 // where every seat holds a task, which waits for nothing: the seat of a
 // member is free again only once the program joined it. A free seat is the
 // lowest bit clear in `live` below `count`, from the word `low` names: a
-// `not` and a `ctz` for each word it passes.
+// `not` and a `count_trailing_zeros` for each word it passes.
 pub place = function (
     F: const Machine,
     n: const Nat,
@@ -8843,7 +8843,7 @@ pub place = function (
         .Yes { low_word }
         .No { nwords - 1 }
     };
-    (found, live = looked) = find_free(place = at.front.live.ref, limit, words = nwords, from, masked = masked, long = trans(long, sym(counted_limit)), live = live);
+    (found, live = looked) = find_free(place = at.front.live.ref, limit, words = nwords, from, masked = masked, long = transitivity(long, symmetry(counted_limit)), live = live);
     match found {
         .Nowhere {
             (
@@ -8880,7 +8880,7 @@ pub place = function (
             (seat = here, rest = others) = take_seat(F, front = at.front.ref, ids = ids, len = n, base = at.seats.ref, l = l, s = s, seats = seats);
             (access = empty) = seat_empty(F, front = at.front.ref, ids = ids, cell = memory.at_cell(at.seats.ref, s), m = seat_at(l, s), none = none, seat = here);
             (cell, same = at_seat) = memory.index(at = at.seats.ref, i = s);
-            (access = taken) = moved(a = memory.at_cell(at.seats.ref, s), b = cell, same = sym(at_seat), access = empty);
+            (access = taken) = moved(a = memory.at_cell(at.seats.ref, s), b = cell, same = symmetry(at_seat), access = empty);
             half = part_half(kept);
             (left = mine, right = theirs) = invariant.split_stake(p = half, q = half, stake = whole);
             (left = ended_mine, right = ended_theirs) = split_seens(k = end_words(n), base = at.front.ended.ref, eids = ids.eids, p = half, q = half, seens = seen_ended);
@@ -8995,10 +8995,10 @@ pub placed = function (
     same_word = read_is(got_is, is);
     (bit, worth = bit_worth) = seat_bit(s = b, below = small);
     split: s == j * 64 + b = _;
-    chunk_zero = trans(chunk_taken(l, j, b, split, small, s = s), zero);
+    chunk_zero = transitivity(chunk_taken(l, j, b, split, small, s = s), zero);
     grown = lmask_take(chunk(l, j), b, joined, chunk_inside(l, j, b, split, small, inside, s = s), chunk_zero);
     fits = word_below(reseat(l, s, .Some(value = joined)), j);
-    here = cong(function (c) { lmask(c) }, chunk_here(l, j, b, .Some(value = joined), split, s = s));
+    here = congruence(function (c) { lmask(c) }, chunk_here(l, j, b, .Some(value = joined), split, s = s));
     fresh = current + bit;
     new_worth: fresh == lmask(chunk(reseat(l, s, .Some(value = joined)), j)) = _;
     mut at.front.live[j] = fresh;
@@ -9009,12 +9009,12 @@ pub placed = function (
     members_now = at.front.head.held;
     members_next: u32 = match nwords == 1 {
         .Yes { members_now }
-        .No { add_wrap(a = members_now, b = 1).sum }
+        .No { wrapping_sum(a = members_now, b = 1).sum }
     };
     mut at.front.head.held = members_next;
     more_parts = total_insert(half, l, s, joined, inside, none);
     shifted = total_shift(half, half, l);
-    whole_back: total(part_sum(half, half), l) == total(kept, l) = cong(function (p) { total(p, l) }, halves(k = kept));
+    whole_back: total(part_sum(half, half), l) == total(kept, l) = congruence(function (p) { total(p, l) }, halves(k = kept));
     (
         group = .Group(
             slots = reseat(l, s, .Some(value = joined)),
@@ -9028,8 +9028,8 @@ pub placed = function (
             words = shared,
             kept = half,
             right = keep,
-            named = trans(args_reseat(l, s, .Some(value = joined)), cong(function (k) { reseat(k, s, .Some(value = args)) }, named)),
-            long = trans(length_reseat(l, s, .Some(value = joined)), long),
+            named = transitivity(args_reseat(l, s, .Some(value = joined)), congruence(function (k) { reseat(k, s, .Some(value = args)) }, named)),
+            long = transitivity(length_reseat(l, s, .Some(value = joined)), long),
             seats = filled,
         ),
     )
@@ -9306,7 +9306,7 @@ start_of = function (start: u32, words: u64, some: 0 < nat(words))
 // Answers with the first ended member from the rotating start, or says that
 // no seat is live, or that none ended yet. It loads the word of `ended` and
 // of `live` at the start, then the marks to the next word with a bit set,
-// takes an `&` and a `ctz`, and meets the member's end word once: constant
+// takes an `&` and a `count_trailing_zeros`, and meets the member's end word once: constant
 // work for each member answered in a group of 64 seats or fewer, and a few
 // words a level of marks in a larger one. Only `.Drained` reads every word
 // of `live`, to prove the group empty.
@@ -9400,7 +9400,7 @@ pub next = function (
                 from = memory.at_cell(at.seats.ref, s),
                 to = cell,
                 m = seat_at(l, s),
-                same = sym(at_seat),
+                same = symmetry(at_seat),
                 seat = here,
             );
             (seat = promised) = seat_held(F, front = at.front.ref, ids = ids, cell = cell, m = seat_at(l, s), held = m, is = is, seat = moved_here);
@@ -9573,7 +9573,7 @@ pub next = function (
             (seens = joined_ended) = join_seens(k = end_words(n), base = at.front.ended.ref, eids = ids.eids, p = m.part, q = kept, left = part_ended, right = kept_ended);
             (seen = joined_waiter) = atomic.join_seen(at = at.front.head.waiter.ref, left = part_waiter, right = kept_waiter);
             .Refl = named;
-            there = trans(args_seat(l, s), cong(function (x) { opt_args(x) }, is));
+            there = transitivity(args_seat(l, s), congruence(function (x) { opt_args(x) }, is));
             (
                 next = .Answered(
                     s,
@@ -9648,7 +9648,7 @@ pub release = function (
         same = at_seat,
     );
     (seats = freed) = put_seat(F, front = at.front.ref, ids = ids, len = n, base = at.seats.ref, l = l, s = s, x = .None, inside = inside, rest = others, seat = home);
-    live_one: taken_at(l, s) == 1 = trans(taken_at_seat(l, s, inside), cong(function (x) { taken(x) }, is));
+    live_one: taken_at(l, s) == 1 = transitivity(taken_at_seat(l, s, inside), congruence(function (x) { taken(x) }, is));
     // Bit `b` of word `j` cleared: the word of the seats with seat `s` freed.
     j = s / 64;
     b = s % 64;
@@ -9659,9 +9659,9 @@ pub release = function (
     (got = current, same = got_is, access = read_back) = memory.read_at(at = at.front.live.ref, i = j, inside = within, access = live);
     same_word = read_is(got_is, is_word);
     (bit, worth = bit_worth) = seat_bit(s = b, below = small);
-    chunk_one = trans(chunk_taken(l, j, b, split, small, s = s), live_one);
+    chunk_one = transitivity(chunk_taken(l, j, b, split, small, s = s), live_one);
     shrunk = lmask_give(chunk(l, j), b, chunk_one);
-    here = cong(function (c) { lmask(c) }, chunk_here(l, j, b, .None, split, s = s));
+    here = congruence(function (c) { lmask(c) }, chunk_here(l, j, b, .None, split, s = s));
     fresh = current - bit;
     new_worth: fresh == lmask(chunk(reseat(l, s, .None), j)) = _;
     mut at.front.live[j] = fresh;
@@ -9683,7 +9683,7 @@ pub release = function (
     members_now = at.front.head.held;
     members_next: u32 = match nwords == 1 {
         .Yes { members_now }
-        .No { sub_wrap(a = members_now, b = 1).diff }
+        .No { wrapping_difference(a = members_now, b = 1).difference }
     };
     mut at.front.head.held = members_next;
     gone = total_remove(old, l, s, is);
@@ -9701,8 +9701,8 @@ pub release = function (
             words = shared,
             kept = part_sum(m.part, old),
             right = joined,
-            named = trans(args_reseat(l, s, .None), cong(function (k) { reseat(k, s, .None) }, named)),
-            long = trans(length_reseat(l, s, .None), long),
+            named = transitivity(args_reseat(l, s, .None), congruence(function (k) { reseat(k, s, .None) }, named)),
+            long = transitivity(length_reseat(l, s, .None), long),
             seats = freed,
         ),
     )
@@ -9897,7 +9897,7 @@ pub park_waiter = function (
 // request in flight, or its next one, ends `.Cancelled` unless it is
 // shielded; the members unwind by their own code and end, and `next` then
 // answers each (lang.md 4.11). It visits the live seats only, each by a
-// `ctz` of a word of `live` above the last one stopped. A member that ended
+// `count_trailing_zeros` of a word of `live` above the last one stopped. A member that ended
 // is left as it is. `cancel_all` then tells the driver, which wakes what a
 // member waits on.
 pub stop_all = function (
@@ -9932,7 +9932,7 @@ pub stop_all = function (
             from = memory.at_cell(at.seats.ref, s),
             to = cell,
             m = seat_at(l, s),
-            same = sym(at_seat),
+            same = symmetry(at_seat),
             seat = here,
         );
         (seat = promised) = seat_held(F, front = at.front.ref, ids = ids, cell = cell, m = seat_at(l, s), held = m, is = is, seat = moved_here);

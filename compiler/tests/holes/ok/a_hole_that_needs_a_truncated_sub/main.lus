@@ -1,11 +1,11 @@
-// `sub` is truncated, and a hole reads it as an unknown with two guarded
+// `truncated_difference` is truncated, and a hole reads it as an unknown with two guarded
 // facts: it is `a - b` when `b` is not above `a`, and `ghost` when it is
 // (lang.md 3.1).
 // The one hole is `small`, which the call leaves out (lang.md 2.3). Its goal
-// is `Le(sub(nat(a), nat(b)), nat(a))`, with no hypothesis: both cases of the
-// `sub` close it on their own.
+// is `Le(truncated_difference(nat(a), nat(b)), nat(a))`, with no hypothesis: both cases of the
+// `truncated_difference` close it on their own.
 
-keep = function (a: u64, b: u64, small: sub(a, b) <= a) -> u64 {
+keep = function (a: u64, b: u64, small: truncated_difference(a, b) <= a) -> u64 {
     a
 };
 

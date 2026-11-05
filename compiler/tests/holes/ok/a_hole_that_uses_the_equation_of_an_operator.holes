@@ -1,9 +1,9 @@
 hole compiler/tests/holes/ok/a_hole_that_uses_the_equation_of_an_operator/main.lus:8:11
-  goal Fits(Add, a, b)
+  goal Fits(Sum, a, b)
   hypothesis fits: nat(a) + nat(b) < 18446744073709551616
   decided
 hole compiler/tests/holes/ok/a_hole_that_uses_the_equation_of_an_operator/main.lus:9:33
   goal nat(a) <= nat(sum)
   hypothesis fits: nat(a) + nat(b) < 18446744073709551616
-  hypothesis the `same` of `a + b` at line 8: Is(Add, sum, a, b)
+  hypothesis the `same` of `a + b` at line 8: Is(Sum, sum, a, b)
   decided

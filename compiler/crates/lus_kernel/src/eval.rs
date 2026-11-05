@@ -2938,7 +2938,7 @@ enum Builtin {
     BitsOf,
 }
 
-/// The widest number `pow2` builds, in bits. A closed width past it is a
+/// The widest number `power_of_two` builds, in bits. A closed width past it is a
 /// limit of the compiler: the number would not fit the memory of the
 /// kernel.
 pub const MAX_POW2: u32 = 1 << 16;
@@ -3445,7 +3445,7 @@ fn literal_rule<S: Terms>(
 /// A builtin on its arguments, when each reads as a closed number, or as a
 /// literal of an integer type for `nat` and `int`. The rule is one step.
 ///
-/// `sub` truncates at zero. `div` by zero is zero and `rem` by zero is the
+/// `truncated_difference` truncates at zero. `nat_total_quotient` by zero is zero and `nat_total_remainder` by zero is the
 /// dividend. `nat` and `int` read their last argument: the ones before it
 /// are the keys of its type, which the literal has itself. `nat` computes on
 /// a literal of an unsigned type only.
@@ -3557,7 +3557,7 @@ fn compute<S: Terms>(
 ///
 /// The walk peels and computes. It never unfolds a builtin through its
 /// body, which counts in unary: that is what keeps a sum of a big literal
-/// and a constant one step, and `pow2(bits(.W64))` one number (`lang.md`
+/// and a constant one step, and `power_of_two(bits(.W64))` one number (`lang.md`
 /// 2.11).
 ///
 /// # Cost
@@ -3565,7 +3565,7 @@ fn compute<S: Terms>(
 /// Peels the `succ` layers in a loop, one step for each, so linear in the
 /// length of the chain and with no stack. A call of a builtin is one
 /// [`compute`] on its arguments, each read by [`closed_number`] again, and the
-/// arithmetic is on the bits of the number: `pow2` builds at most `MAX_POW2` bits.
+/// arithmetic is on the bits of the number: `power_of_two` builds at most `MAX_POW2` bits.
 /// Any other call that [`reducible`] says can change costs one [`whnf`].
 ///
 /// # Mirrors
@@ -3680,7 +3680,7 @@ pub enum Machine {
     /// integer types (`lang.md` 2.12).
     Operation(Operation),
     /// A wrapping form: the sum, the difference or the product modulo
-    /// `pow2` of the width (`lang.md` 2.11).
+    /// `power_of_two` of the width (`lang.md` 2.11).
     Wrapping(Operation),
     /// A checked form: `.Ok` of what its operator gives where the literals
     /// satisfy what the operator owes.
@@ -3699,10 +3699,10 @@ pub enum Machine {
 pub enum Conversion {
     /// `convert`: the value, where the target holds it.
     Exact,
-    /// `convert_checked`: `.Some` of the value where the target holds it,
+    /// `checked_convert`: `.Some` of the value where the target holds it,
     /// and `.None` where it does not.
     Checked,
-    /// `convert_wrap`: the value modulo `pow2` of the width of the target.
+    /// `wrapping_convert`: the value modulo `power_of_two` of the width of the target.
     Wrap,
 }
 
@@ -4129,7 +4129,7 @@ pub(crate) fn refl_pair<S: Terms>(
 
 /// The tuple of `firsts` and `.Refl`, when `ty` is a tuple type of one more
 /// field than `firsts` whose last, at them, is an equality whose sides
-/// convert: `(low, high, .Refl)` of `mul_wide`.
+/// convert: `(low, high, .Refl)` of `wide_product`.
 ///
 /// # Cost
 ///
@@ -4473,7 +4473,7 @@ pub(crate) fn literal_call<S: Terms>(
 }
 
 /// True when a literal rule computes calls of this global: a function of
-/// `Nat` that counts, `int_diff`, `nat` or `int`.
+/// `Nat` that counts, `int_difference`, `nat` or `int`.
 ///
 /// # Called by
 ///

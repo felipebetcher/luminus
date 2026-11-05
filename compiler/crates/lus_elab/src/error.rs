@@ -584,7 +584,7 @@ fn scope_of(names: &[Name], under: &[Name]) -> Vec<Name> {
 /// what LUS5005 lists for it.
 #[derive(Clone, Debug)]
 pub struct RuledOut {
-    /// The candidate, as a reader would write it in `wf_nat(n = ...)`.
+    /// The candidate, as a reader would write it in `nat_well_founded(n = ...)`.
     pub measure: String,
     /// The call whose decrease did not hold.
     pub at: Loc,

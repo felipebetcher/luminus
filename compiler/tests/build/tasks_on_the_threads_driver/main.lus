@@ -16,7 +16,7 @@ counts = async function (to: u64) -> u64 {
     .Yield = driver.yield_now().await;
     loop (i: u64 = 0, sum: u64 = 0) {
         .Yes = i < to else { .No { sum } };
-        (sum = more) = add_wrap(a = sum, b = i + 1);
+        (sum = more) = wrapping_sum(a = sum, b = i + 1);
         self(i = i + 1, sum = more)
     }
 };

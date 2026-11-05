@@ -16,7 +16,7 @@
 //! Three kinds of statement are needed, and 3.1 names them all. A plain fact
 //! `t >= 0` is what a `Le`, a `Lt` and each half of an `Equal` become. A
 //! `differ` is what `Not(Equal(Nat, a, b))` becomes: `a - b != 0`. A guarded
-//! fact is how a truncated `sub(a, b)` is read: a new unknown `d` with
+//! fact is how a truncated `truncated_difference(a, b)` is read: a new unknown `d` with
 //! `d = a - b` when `a >= b`, and `d = 0` when `a < b`.
 //!
 //! Over rationals a fact may be strict, `t > 0`, because there `a < b` is not
@@ -62,7 +62,7 @@ pub struct Problem {
     /// Each one means `linear != 0`.
     pub differ: Vec<Linear>,
     /// Each one means: when `guard >= 0`, then every `then >= 0`. A guarded
-    /// fact is how a truncated `sub` is read, so it is over integers only.
+    /// fact is how a truncated `truncated_difference` is read, so it is over integers only.
     pub guarded: Vec<Guarded>,
 }
 

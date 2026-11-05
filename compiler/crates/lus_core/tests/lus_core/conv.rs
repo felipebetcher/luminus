@@ -2133,7 +2133,7 @@ fn eq_on_equal_literals_is_yes_of_refl() {
 #[test]
 fn an_equation_past_its_edge_is_no_value() {
     let region = Region::new();
-    // `(MAX + 1).sum` and `(3 - 4).diff` compute nothing, so neither is `0`.
+    // `(MAX + 1).sum` and `(3 - 4).difference` compute nothing, so neither is `0`.
     let mut fx = machine::Fx::new();
     let over = fx.call3(fx.add_exact, u64::MAX, 1);
     let over = fx.first(over);
@@ -2150,7 +2150,7 @@ fn an_equation_past_its_edge_is_no_value() {
 
 /// `machine.lus` as the checker knows it, apart from the prelude of the rest
 /// of this file: `u64`, `nat`, the keys `Sign` and `Width`, the operations
-/// `add_exact`, `sub_exact`, `lt` and `eq`, the checked form `add_checked`,
+/// `add_exact`, `sub_exact`, `lt` and `eq`, the checked form `checked_sum`,
 /// and the decided holes of the proofs their equations give (`lang.md` 2.11,
 /// 2.12 and 2.15).
 mod machine {
@@ -2160,7 +2160,7 @@ mod machine {
     use lus_core::term::{Binder, SortClass, Term};
     use lus_core::testing::Prelude;
 
-    /// `Nat` in binary with `add` and `sub`, and the pieces of `machine.lus`
+    /// `Nat` in binary with `add` and `truncated_difference`, and the pieces of `machine.lus`
     /// the equations read: `u64`, `nat`, `Lt`, `Equal`, `Decision`, `Result`, `Sign`,
     /// `Width`, the five externs that compute, and the decided holes of the
     /// proofs their equations give on literals. The operands are of `u64`:

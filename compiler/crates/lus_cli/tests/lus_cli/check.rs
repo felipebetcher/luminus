@@ -1575,8 +1575,8 @@ look = tracked function (update: AtomicUpdate(Host(.Nil), Post, Done)) -> (resul
 
 /// `f1(x0 = in3, x1 = in5)` is a term, so the last `match` reduces it though
 /// its arguments are not closed, as any body reduces (`lang.md` 2.15). The
-/// equations of `^` hold `pattern(k2)`, a `rem` by `2^32` of a closed number
-/// on a negative `i32`, and `rem` of closed numbers computes in binary
+/// equations of `^` hold `pattern(k2)`, a `nat_total_remainder` by `2^32` of a closed number
+/// on a negative `i32`, and `nat_total_remainder` of closed numbers computes in binary
 /// (`lang.md` 2.11), not by its body one unit at a time.
 #[test]
 fn a_scrutinee_over_a_call_of_values_that_are_not_closed_is_checked() {

@@ -124,7 +124,7 @@ here = function (slot: u64, value: Variable(u64), rest: VariableMap(u64, u64)) -
     joined = logical.map_lookup_join(owned, keys, logical.map_singleton(keys, slot, value), rest, slot);
     alone = logical.map_lookup_singleton(keys, slot, value = value);
     entry = logical.map_lookup(keys, rest, slot);
-    trans(joined, cong(function (e) { logical.option_join(owned, e, entry) }, alone))
+    transitivity(joined, congruence(function (e) { logical.option_join(owned, e, entry) }, alone))
 };
 
 there = function (
@@ -138,7 +138,7 @@ there = function (
     joined = logical.map_lookup_join(owned, keys, alone, rest, other);
     none = logical.map_lookup_other(keys, slot, other, value, differ);
     entry = logical.map_lookup(keys, rest, other);
-    trans(joined, cong(function (e) { logical.option_join(owned, e, entry) }, none))
+    transitivity(joined, congruence(function (e) { logical.option_join(owned, e, entry) }, none))
 };
 
 // A slot held beside what the rest has there is below the capacity.
@@ -207,7 +207,7 @@ moved = function (
                     cast(
                         value = now,
                         Family = function (e) { Fine(capacity, slot, e) },
-                        eq = sym(here(slot, .Held(new), rest)),
+                        eq = symmetry(here(slot, .Held(new), rest)),
                     )
                 }
             }
@@ -221,7 +221,7 @@ moved = function (
             cast(
                 value = then,
                 Family = function (e) { Fine(capacity, at, e) },
-                eq = sym(there(slot, at, .Held(new), rest, _)),
+                eq = symmetry(there(slot, at, .Held(new), rest, _)),
             )
         }
     }
@@ -350,17 +350,17 @@ fresh = function (slot: u64) -> Fine(4, slot, logical.map_lookup(keys, start_own
             at_two = cast(
                 value = inside,
                 Family = function (e) { Fine(4, two, e) },
-                eq = sym(alone),
+                eq = symmetry(alone),
             );
             cast(
                 value = at_two,
                 Family = function (k) { Fine(4, k, logical.map_lookup(keys, start_owners, k)) },
-                eq = sym(one),
+                eq = symmetry(one),
             )
         }
         .No(refutation = differ) {
             none = logical.map_lookup_other(keys, 2, slot, held, _);
-            cast(value = .Unit, Family = function (e) { Fine(4, slot, e) }, eq = sym(none))
+            cast(value = .Unit, Family = function (e) { Fine(4, slot, e) }, eq = symmetry(none))
         }
     }
 };

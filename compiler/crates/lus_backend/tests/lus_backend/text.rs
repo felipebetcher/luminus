@@ -41,7 +41,7 @@ b0(v0: ptr, v1: i64):
     v6 = sizeof Node
     v7 = int add i64 v1, v2
     v8 = int addnuw i64 v1, v2
-    v9 = int sub i64 v1, v2
+    v9 = int truncated_difference i64 v1, v2
     v10 = int subnuw i64 v1, v2
     v11 = int mul i64 v1, v2
     v12 = int mulnuw i64 v1, v2
@@ -82,7 +82,7 @@ b0(v0: ptr, v1: i64):
     v47 = convert i64 to i16 v1
     v48 = int addnsw i16 v47, v46
     v49 = int lshr i16 v48, v46
-    v50 = checked div signed i16 v48, v46 : OptionI16
+    v50 = checked nat_total_quotient signed i16 v48, v46 : OptionI16
     v51 = checked shl i16 v48, v46 : OptionI16
     v52 = compare slt i16 v48, v46 : Decision
     v53 = convert signed i16 to i32 v48

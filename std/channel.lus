@@ -52,7 +52,7 @@ driver = std.driver;
 (Ref, Access, at_cell, at_offset) = std.memory;
 invariant = std.invariant;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
-(Order, Phase, Write, View, ViewLe, In, Sees, At, Cell, RiseCell, Seen, Turn, Wrote, Exchanged, view, join, none) = std.atomic;
+(MemoryOrder, Phase, Write, View, ViewLessOrEqual, In, Sees, At, Cell, RiseCell, Seen, Turn, Wrote, Exchanged, view, join, none) = std.atomic;
 (Event, Host) = std.effects;
 (Bell, Listen, Ring, make_bell, end_bell, ring_bell) = std.driver;
 (target) = std.target;
@@ -114,7 +114,7 @@ pub slot_below = function (n: Nat, p: Nat, below: p < n) -> slot_of(n, p) == p {
         .Zero { .Refl }
         .Succ(q) {
             inner: slot_of(n, q) == q = self(n, _);
-            trans(cong(function (x) { step(n, x) }, inner), step_at_next(eq_nat(a = .Succ(q), b = n), below))
+            transitivity(congruence(function (x) { step(n, x) }, inner), step_at_next(eq_nat(a = .Succ(q), b = n), below))
         }
     }
 };
@@ -155,7 +155,7 @@ pub Frees = tracked type (T: linear Type, n: Nat, slots: Ref(Array(T, n)), id: N
         w: Write,
         v: u64,
         wrote: Wrote(id, w, v),
-        freed: v <= sub(.Succ(from), n),
+        freed: v <= truncated_difference(.Succ(from), n),
         cell: At(Access(at_cell(slots, slot_of(n, from)), .Uninit), view(w)),
         rest: Self(slots, id, .Succ(from), count),
     ): Self(slots, id, from, .Succ(count)),
@@ -167,7 +167,7 @@ cell_of_range = tracked function (T: linear Type, n: Nat, slots: Ref(Array(T, n)
     -> (access: Access(at_cell(slots, i), .Uninit)) {
     (access = one) = memory.as_cell(at = at_offset(slots, i, count = 1));
     zero: i + 0 == i = _;
-    same = trans(memory.cell_of_offset(slots, i, 1, 0), cong(function (x) { at_cell(slots, x) }, zero));
+    same = transitivity(memory.cell_of_offset(slots, i, 1, 0), congruence(function (x) { at_cell(slots, x) }, zero));
     (access = cast(value = one, Family = function (x) { Access(x, .Uninit, T = T) }, eq = same))
 };
 
@@ -183,8 +183,8 @@ first_cell = tracked function (
     (left = front, right = back) = memory.cut(at = at_offset(slots, a, count = .Succ(m)), k = 1);
     zero: a + 0 == a = _;
     one: a + 1 == .Succ(a) = _;
-    front_at = trans(memory.offset_of_offset(slots, a, .Succ(m), 0, 1), cong(function (x) { at_offset(slots, x, count = 1) }, zero));
-    back_at = trans(memory.offset_of_offset(slots, a, .Succ(m), 1, m), cong(function (x) { at_offset(slots, x, count = m) }, one));
+    front_at = transitivity(memory.offset_of_offset(slots, a, .Succ(m), 0, 1), congruence(function (x) { at_offset(slots, x, count = 1) }, zero));
+    back_at = transitivity(memory.offset_of_offset(slots, a, .Succ(m), 1, m), congruence(function (x) { at_offset(slots, x, count = m) }, one));
     range = cast(value = front, Family = function (x) { Access(x, [Content.Uninit], T = Array(T, 1)) }, eq = front_at);
     (access = cell) = cell_of_range(slots, i = a, access = range);
     rest = cast(value = back, Family = function (x) { Access(x, replicate(m, Content.Uninit), T = Array(T, m)) }, eq = back_at);
@@ -216,13 +216,13 @@ stamped_frees = tracked function (
                 (access = c) = cell_of_range(slots, i = a, access = raw);
                 (got = c)
             });
-            cell = cast(value = one, Family = function (x) { At(Access(at_cell(slots, x), .Uninit, T = T), view(w)) }, eq = sym(here));
+            cell = cast(value = one, Family = function (x) { At(Access(at_cell(slots, x), .Uninit, T = T), view(w)) }, eq = symmetry(here));
             (vacant = .More(v = zero, from = a, count = 0, w = w, wrote = wrote, cell = cell, rest = .None(from = .Succ(a))))
         }
         .Succ(m1) {
             (kept = parts) = atomic.at_step(kept = kept, step = function (held = raw) { first_cell(slots, a = a, m = m, held = raw) });
             (left = first, right = others) = atomic.at_unpair(kept = parts);
-            cell = cast(value = first, Family = function (x) { At(Access(at_cell(slots, x), .Uninit, T = T), view(w)) }, eq = sym(here));
+            cell = cast(value = first, Family = function (x) { At(Access(at_cell(slots, x), .Uninit, T = T), view(w)) }, eq = symmetry(here));
             (vacant = rest) = self(slots, zero, wrote = wrote, none = none, a = .Succ(a), m = m1, kept = others);
             (vacant = .More(v = zero, from = a, count = m, w = w, wrote = wrote, cell = cell, rest = rest))
         }
@@ -260,14 +260,14 @@ prepend = tracked function (
 ) -> (run: Access(at_offset(slots, a, count = .Succ(m)), replicate(.Succ(m), Content.Uninit))) {
     whole = at_offset(slots, a, count = .Succ(m));
     zero_a: a + 0 == a = _;
-    at_one = trans(memory.cell_of_offset(slots, a, 1, 0), cong(function (x) { at_cell(slots, x) }, zero_a));
-    single = cast(value = cell, Family = function (x) { Access(x, .Uninit, T = T) }, eq = sym(at_one));
+    at_one = transitivity(memory.cell_of_offset(slots, a, 1, 0), congruence(function (x) { at_cell(slots, x) }, zero_a));
+    single = cast(value = cell, Family = function (x) { Access(x, .Uninit, T = T) }, eq = symmetry(at_one));
     (access = one) = memory.as_array(at = at_offset(slots, a, count = 1), access = single);
-    front_at = trans(memory.offset_of_offset(slots, a, .Succ(m), 0, 1), cong(function (x) { at_offset(slots, x, count = 1) }, zero_a));
-    front = cast(value = one, Family = function (x) { Access(x, [Content.Uninit], T = Array(T, 1)) }, eq = sym(front_at));
+    front_at = transitivity(memory.offset_of_offset(slots, a, .Succ(m), 0, 1), congruence(function (x) { at_offset(slots, x, count = 1) }, zero_a));
+    front = cast(value = one, Family = function (x) { Access(x, [Content.Uninit], T = Array(T, 1)) }, eq = symmetry(front_at));
     one_a: a + 1 == .Succ(a) = _;
-    back_at = trans(memory.offset_of_offset(slots, a, .Succ(m), 1, m), cong(function (x) { at_offset(slots, x, count = m) }, one_a));
-    back = cast(value = run, Family = function (x) { Access(x, replicate(m, Content.Uninit), T = Array(T, m)) }, eq = sym(back_at));
+    back_at = transitivity(memory.offset_of_offset(slots, a, .Succ(m), 1, m), congruence(function (x) { at_offset(slots, x, count = m) }, one_a));
+    back = cast(value = run, Family = function (x) { Access(x, replicate(m, Content.Uninit), T = Array(T, m)) }, eq = symmetry(back_at));
     (access = joined) = memory.mend(at = whole, k = 1, left = front, right = back);
     (run = joined)
 };
@@ -283,8 +283,8 @@ step_at_last = function (n: Nat, i: Nat, last: Decision(.Succ(i) == n), at_end: 
 range_of_cell = tracked function (T: linear Type, n: Nat, slots: Ref(Array(T, n)), a: Nat, cell: Access(at_cell(slots, a), .Uninit))
     -> (access: Access(at_offset(slots, a, count = 1), replicate(1, Content.Uninit))) {
     zero_a: a + 0 == a = _;
-    at_one = trans(memory.cell_of_offset(slots, a, 1, 0), cong(function (x) { at_cell(slots, x) }, zero_a));
-    single = cast(value = cell, Family = function (x) { Access(x, .Uninit, T = T) }, eq = sym(at_one));
+    at_one = transitivity(memory.cell_of_offset(slots, a, 1, 0), congruence(function (x) { at_cell(slots, x) }, zero_a));
+    single = cast(value = cell, Family = function (x) { Access(x, .Uninit, T = T) }, eq = symmetry(at_one));
     (access = one) = memory.as_array(at = at_offset(slots, a, count = 1), access = single);
     (access = one)
 };
@@ -301,14 +301,14 @@ high_run = tracked function (
     k: Nat,
     at_k: slot_of(n, p) == k,
     inside: k < n,
-    enough: sub(n, k) <= .Succ(c),
+    enough: truncated_difference(n, k) <= .Succ(c),
     cells: Cells(slots, p, .Succ(c)),
 ) -> (
-    run: Access(at_offset(slots, k, count = sub(n, k)), replicate(sub(n, k), Content.Uninit)),
+    run: Access(at_offset(slots, k, count = truncated_difference(n, k)), replicate(truncated_difference(n, k), Content.Uninit)),
     q: Nat,
     d: Nat,
     wrapped: slot_of(n, q) == 0,
-    counted: sub(n, k) + d == .Succ(c),
+    counted: truncated_difference(n, k) + d == .Succ(c),
     rest: Cells(slots, q, d),
 ) {
     .More(cell = first, rest = others) = cells;
@@ -316,24 +316,24 @@ high_run = tracked function (
     match eq_nat(a = .Succ(k), b = n) {
         .Yes(proof = at_end) {
             (access = one) = range_of_cell(slots, a = k, cell = cell);
-            single: 1 == sub(n, k) = _;
+            single: 1 == truncated_difference(n, k) = _;
             run = cast(
                 value = one,
                 Family = function (m) { Access(at_offset(slots, k, count = m), replicate(m, Content.Uninit), T = Array(T, m)) },
                 eq = single,
             );
-            next = trans(cong(function (x) { step(n, x) }, at_k), step_at_last(eq_nat(a = .Succ(k), b = n), at_end));
+            next = transitivity(congruence(function (x) { step(n, x) }, at_k), step_at_last(eq_nat(a = .Succ(k), b = n), at_end));
             (run = run, q = .Succ(p), d = c, wrapped = next, rest = others)
         }
         .No(refutation = more) {
-            next = trans(cong(function (x) { step(n, x) }, at_k), step_at_next(eq_nat(a = .Succ(k), b = n), _));
+            next = transitivity(congruence(function (x) { step(n, x) }, at_k), step_at_next(eq_nat(a = .Succ(k), b = n), _));
             match c {
                 .Zero { match absurd(T = Empty) { } }
                 .Succ(c1) {
                     (run = tail, q = q, d = d, wrapped = wrapped, counted = counted, rest = rest) =
                         self(slots, p = .Succ(p), c = c1, k = .Succ(k), at_k = next, cells = others);
-                    (run = longer) = prepend(slots, a = k, m = sub(n, .Succ(k)), cell = cell, run = tail);
-                    size: .Succ(sub(n, .Succ(k))) == sub(n, k) = _;
+                    (run = longer) = prepend(slots, a = k, m = truncated_difference(n, .Succ(k)), cell = cell, run = tail);
+                    size: .Succ(truncated_difference(n, .Succ(k))) == truncated_difference(n, k) = _;
                     run = cast(
                         value = longer,
                         Family = function (m) { Access(at_offset(slots, k, count = m), replicate(m, Content.Uninit), T = Array(T, m)) },
@@ -358,30 +358,30 @@ low_onto = tracked function (
     at_j: slot_of(n, p) == j,
     below: j + c < n,
     cells: Cells(slots, p, c),
-    acc: Access(at_offset(slots, j + c, count = sub(n, j + c)), replicate(sub(n, j + c), Content.Uninit)),
-) -> (run: Access(at_offset(slots, j, count = sub(n, j)), replicate(sub(n, j), Content.Uninit))) {
+    acc: Access(at_offset(slots, j + c, count = truncated_difference(n, j + c)), replicate(truncated_difference(n, j + c), Content.Uninit)),
+) -> (run: Access(at_offset(slots, j, count = truncated_difference(n, j)), replicate(truncated_difference(n, j), Content.Uninit))) {
     match cells {
         .None {
             zero: j + 0 == j = _;
             run = cast(
                 value = acc,
-                Family = function (x) { Access(at_offset(slots, x, count = sub(n, x)), replicate(sub(n, x), Content.Uninit), T = Array(T, sub(n, x))) },
+                Family = function (x) { Access(at_offset(slots, x, count = truncated_difference(n, x)), replicate(truncated_difference(n, x), Content.Uninit), T = Array(T, truncated_difference(n, x))) },
                 eq = zero,
             );
             (run)
         }
         .More(count = c1, cell = first, rest = others) {
             cell = cast(value = first, Family = function (x) { Access(at_cell(slots, x), .Uninit, T = T) }, eq = at_j);
-            next = trans(cong(function (x) { step(n, x) }, at_j), step_at_next(eq_nat(a = .Succ(j), b = n), _));
+            next = transitivity(congruence(function (x) { step(n, x) }, at_j), step_at_next(eq_nat(a = .Succ(j), b = n), _));
             shift: j + .Succ(c1) == .Succ(j) + c1 = _;
             moved = cast(
                 value = acc,
-                Family = function (x) { Access(at_offset(slots, x, count = sub(n, x)), replicate(sub(n, x), Content.Uninit), T = Array(T, sub(n, x))) },
+                Family = function (x) { Access(at_offset(slots, x, count = truncated_difference(n, x)), replicate(truncated_difference(n, x), Content.Uninit), T = Array(T, truncated_difference(n, x))) },
                 eq = shift,
             );
             (run = up) = self(slots, p = .Succ(p), c = c1, j = .Succ(j), at_j = next, cells = others, acc = moved);
-            (run = longer) = prepend(slots, a = j, m = sub(n, .Succ(j)), cell = cell, run = up);
-            size: .Succ(sub(n, .Succ(j))) == sub(n, j) = _;
+            (run = longer) = prepend(slots, a = j, m = truncated_difference(n, .Succ(j)), cell = cell, run = up);
+            size: .Succ(truncated_difference(n, .Succ(j))) == truncated_difference(n, j) = _;
             run = cast(
                 value = longer,
                 Family = function (m) { Access(at_offset(slots, j, count = m), replicate(m, Content.Uninit), T = Array(T, m)) },
@@ -412,7 +412,7 @@ pub gather_cells = tracked function (
             to_k: k == 0 + d = _;
             acc = cast(
                 value = high,
-                Family = function (x) { Access(at_offset(slots, x, count = sub(n, x)), replicate(sub(n, x), Content.Uninit), T = Array(T, sub(n, x))) },
+                Family = function (x) { Access(at_offset(slots, x, count = truncated_difference(n, x)), replicate(truncated_difference(n, x), Content.Uninit), T = Array(T, truncated_difference(n, x))) },
                 eq = to_k,
             );
             (run = whole) = low_onto(slots, p = q2, c = d, j = 0, at_j = wrapped, cells = rest, acc = acc);
@@ -432,11 +432,11 @@ pub slot_wraps = function (n: Nat, p: Nat, some: 0 < n) -> slot_of(n, p + n) == 
                 .Zero { match absurd(T = Empty) { } }
                 .Succ(n1) {
                     below: slot_of(.Succ(n1), n1) == n1 = slot_below(.Succ(n1), _);
-                    trans(cong(function (x) { step(.Succ(n1), x) }, below), step_at_last(eq_nat(a = .Succ(n1), b = .Succ(n1)), .Refl))
+                    transitivity(congruence(function (x) { step(.Succ(n1), x) }, below), step_at_last(eq_nat(a = .Succ(n1), b = .Succ(n1)), .Refl))
                 }
             }
         }
-        .Succ(q) { cong(function (x) { step(n, x) }, self(n, q, some)) }
+        .Succ(q) { congruence(function (x) { step(n, x) }, self(n, q, some)) }
     }
 };
 
@@ -486,7 +486,7 @@ push_free = tracked function (
     w: Write,
     v: u64,
     wrote: Wrote(id, w, v),
-    freed: v <= sub(.Succ(q), n),
+    freed: v <= truncated_difference(.Succ(q), n),
     cell: At(Access(at_cell(slots, slot_of(n, q)), .Uninit), view(w)),
 ) -> (vacant: Frees(slots, id, p, .Succ(c))) {
     match vacant {
@@ -653,7 +653,7 @@ pub Stage = tracked type (T: linear Type, n: Nat, at: Ref(Channel(T, n)), names:
         same: final == sv,
         wrote_h: Wrote(names.shut, hw, hv),
         wrote_s: Wrote(names.sent, sw, sv),
-        behind: ViewLe(view(sw), view(hw)),
+        behind: ViewLessOrEqual(view(sw), view(hw)),
         kept: At(Access(at.last.ref, final, 1/2), view(hw)),
         fresh: At(Access(at.last.ref, final, 1/2), view(hw)),
         turn: Ticket(names.closing),
@@ -702,11 +702,11 @@ pub Inside = function (T: linear Type, n: Nat, at: Ref(Channel(T, n)), names: Id
         fr: Nat,
         recv: RecvLend(names, fr, gv),
         received: fr <= sv,
-        full: Fulls(at.slots.ref, names.sent, fr, sub(sv, fr)),
+        full: Fulls(at.slots.ref, names.sent, fr, truncated_difference(sv, fr)),
         fv: Nat,
         send: SendLend(names, fv, sv),
         sendable: fv <= gv + n,
-        vacant: Frees(at.slots.ref, names.got, fv, sub(gv + n, fv)),
+        vacant: Frees(at.slots.ref, names.got, fv, truncated_difference(gv + n, fv)),
         stage: Stage(at, names, hv, hw, sv, sw, gv),
     )
 };
@@ -783,7 +783,7 @@ pub Learnt = tracked type (T: linear Type, n: Nat, at: Ref(Channel(T, n)), names
         saw_h: Sees(view(hw)),
         sw: Write,
         wrote_s: Wrote(names.ids.sent, sw, final),
-        behind: ViewLe(view(sw), view(hw)),
+        behind: ViewLessOrEqual(view(sw), view(hw)),
         turn: Ticket(names.ids.closing),
     ),
 };
@@ -900,7 +900,7 @@ first_frees = tracked function (
     whole = cast(
         value = kept,
         Family = function (x) { At(Access(x, replicate(n, Content.Uninit), T = Array(T, n)), view(w)) },
-        eq = sym(memory.offset_whole(at = slots)),
+        eq = symmetry(memory.offset_whole(at = slots)),
     );
     match n {
         .Zero { match absurd(T = Empty) { } }
@@ -1165,15 +1165,15 @@ pub make = function (
 next_slot = function (n: Nat, p: Nat, i: u64, c: u64, size: c == n, inside: i < n, slot: i == slot_of(n, p))
     -> (next: u64, slot: next == slot_of(n, .Succ(p)), inside: next < n) {
     i1 = i + 1;
-    to_step = cong(function (x) { step(n, x) }, sym(slot));
+    to_step = congruence(function (x) { step(n, x) }, symmetry(slot));
     match i1 == c {
         .Yes(proof = at_end) {
             wrapped = step_at_last(eq_nat(a = .Succ(i), b = n), _);
-            (next = 0, slot = sym(trans(to_step, wrapped)))
+            (next = 0, slot = symmetry(transitivity(to_step, wrapped)))
         }
         .No(refutation = more) {
             moved = step_at_next(eq_nat(a = .Succ(i), b = n), _);
-            (next = i1, slot = sym(trans(to_step, moved)))
+            (next = i1, slot = symmetry(transitivity(to_step, moved)))
         }
     }
 };
@@ -1203,7 +1203,7 @@ next_slot = function (n: Nat, p: Nat, i: u64, c: u64, size: c == n, inside: i < 
 // loads the flag at .Relaxed. The side that sleeps fences on both, before
 // its second look: a fence at .Sequential on one side and two accesses at
 // .Sequential on the other are in one order, as two fences are.
-publish: Order = match target {
+publish: MemoryOrder = match target {
     .X86_64Linux { .Release }
     .Arm64Apple { .Sequential }
 };
@@ -1236,7 +1236,7 @@ held_of = tracked function (
                 cell = cell,
                 waits = .Clear(clear = zero),
                 held_if = function (one) {
-                    bad = cong(function (x) { nat(x) }, trans(sym(zero), one));
+                    bad = congruence(function (x) { nat(x) }, transitivity(symmetry(zero), one));
                     match bad { }
                 },
             )
@@ -1388,7 +1388,7 @@ look_rx_waits = function (
     shared: Shared(at, names),
     stake: Stake(names.name, 1/2),
     part: Seen(at.rx_waits.ref, names.ids.rxw, 1/2),
-    order: const Order,
+    order: const MemoryOrder,
     thread: ThreadId,
     bound: Bound,
     above: Below(1, bound),
@@ -1496,7 +1496,7 @@ look_tx_waits = function (
     shared: Shared(at, names),
     stake: Stake(names.name, 1/2),
     part: Seen(at.tx_waits.ref, names.ids.txw, 1/2),
-    order: const Order,
+    order: const MemoryOrder,
     thread: ThreadId,
     bound: Bound,
     above: Below(1, bound),
@@ -1516,7 +1516,7 @@ forget_clear = tracked function (at: Ref(u64), id: Name, m: ghost u64, zero: m =
         .Clear { }
         .Set(set = one) {
             .Refl = zero;
-            bad = cong(function (x) { nat(x) }, one);
+            bad = congruence(function (x) { nat(x) }, one);
             match bad { }
         }
     }
@@ -1833,7 +1833,7 @@ lend_free = tracked function (
     got: RiseCell(at.got.ref, ids.got, gv, gw),
     turn: Turn(at.sent.ref, ids.sent, mine),
     send: SendLend(ids, fv, sv),
-    vacant: Frees(at.slots.ref, ids.got, fv, sub(gv + n, fv)),
+    vacant: Frees(at.slots.ref, ids.got, fv, truncated_difference(gv + n, fv)),
     idle: Ticket(ids.idle_tx),
 ) -> (
     sent,
@@ -1841,7 +1841,7 @@ lend_free = tracked function (
     turn,
     send: SendLend(ids, .Succ(sv), sv),
     sendable: .Succ(sv) <= gv + n,
-    vacant: Frees(at.slots.ref, ids.got, .Succ(sv), sub(gv + n, .Succ(sv))),
+    vacant: Frees(at.slots.ref, ids.got, .Succ(sv), truncated_difference(gv + n, .Succ(sv))),
     lent: Ticket(ids.lent_tx),
     cell: Access(at_cell(at.slots.ref, slot_of(n, s)), .Uninit),
 ) {
@@ -1858,7 +1858,7 @@ lend_free = tracked function (
                     (cell = got2, le = up) = atomic.risen(at = at.got.ref, cell = got1, first = freed_by, second = wrote_g);
                     (saw = seen_f) = atomic.in_mono(le = up, saw = saw);
                     (held = raw) = atomic.at_elim(saw = seen_f, kept = stamped);
-                    shorter: k == sub(gv + n, .Succ(sv)) = _;
+                    shorter: k == truncated_difference(gv + n, .Succ(sv)) = _;
                     rest_at = cast(value = rest, Family = function (m) { Frees(at.slots.ref, ids.got, .Succ(sv), m) }, eq = shorter);
                     (got = got2, send = .Lent(at = .Refl, ticket = idle), vacant = rest_at, lent = lent, cell = raw)
                 }
@@ -1915,25 +1915,25 @@ published = tracked function (
     grew: nat(sv1) == .Succ(sv),
     next: Write,
     wrote: Wrote(ids.sent, next, sv1),
-    full: Fulls(at.slots.ref, ids.sent, fr, sub(sv, fr)),
+    full: Fulls(at.slots.ref, ids.sent, fr, truncated_difference(sv, fr)),
     message: At(Message(at.slots.ref, slot_of(n, s)), view(next)),
     send: SendLend(ids, fv, sv),
     lent: Ticket(ids.lent_tx),
 ) -> (
     received: fr <= sv1,
-    full: Fulls(at.slots.ref, ids.sent, fr, sub(sv1, fr)),
+    full: Fulls(at.slots.ref, ids.sent, fr, truncated_difference(sv1, fr)),
     send: SendLend(ids, fv, sv1),
     ahead: sv1 <= gv + n,
     idle: Ticket(ids.idle_tx),
 ) {
     .Refl = was;
     (full = longer) = push_full(slots = at.slots.ref, v = sv1, full = full, q = sv, w = next, wrote = wrote, cell = message);
-    one_more: .Succ(sub(sv, fr)) == sub(sv1, fr) = _;
+    one_more: .Succ(truncated_difference(sv, fr)) == truncated_difference(sv1, fr) = _;
     full_at = cast(value = longer, Family = function (m) { Fulls(at.slots.ref, ids.sent, fr, m) }, eq = one_more);
     match send {
         .Idle(ticket = other) { match clash(left = lent, right = other) { } }
         .Lent(at = at_next, ticket = idle) {
-            moved: fv == sv1 = trans(at_next, sym(grew));
+            moved: fv == sv1 = transitivity(at_next, symmetry(grew));
             (full = full_at, send = .Idle(at = moved, ticket = lent), idle = idle)
         }
     }
@@ -2068,9 +2068,9 @@ pub try_send = function (
                     // The message goes in the cell, by one plain store.
                     i_now = at.tail;
                     ring_some: 0 < n = _;
-                    inside_i: i_now < n = cast(value = slot_inside(n, s, ring_some), Family = function (x) { x < n }, eq = sym(slot));
+                    inside_i: i_now < n = cast(value = slot_inside(n, s, ring_some), Family = function (x) { x < n }, eq = symmetry(slot));
                     (cell, same = cell_at) = memory.index(at = at.slots.ref, i = i_now, inside = inside_i);
-                    raw_at = cast(value = raw, Family = function (k) { Access(at_cell(at.slots.ref, k), .Uninit, T = T) }, eq = sym(slot));
+                    raw_at = cast(value = raw, Family = function (k) { Access(at_cell(at.slots.ref, k), .Uninit, T = T) }, eq = symmetry(slot));
                     (access = empty) = unpack_empty(slots = at.slots.ref, cell, k = i_now, cell_at = cell_at, access = raw_at);
                     (access = filled) = memory.write(at = cell, value = item, access = empty);
                     (message = message) = pack(slots = at.slots.ref, cell, k = i_now, cell_at = cell_at, access = filled);
@@ -2109,7 +2109,7 @@ pub try_send = function (
                     (next = i1, slot = slot1) = next_slot(i = i_now, c = cap_now, n = n, p = s, size = size, inside = inside_i, slot = slot);
                     mut at.tail = i1;
                     step_up: .Succ(s) == nat(s1) = _;
-                    slot2 = trans(slot1, cong(function (x) { slot_of(n, x) }, step_up));
+                    slot2 = transitivity(slot1, congruence(function (x) { slot_of(n, x) }, step_up));
                     // The receiver may sleep: its flag says so. The sender is
                     // awake, and its own flag goes.
                     (part = p_rxw1, ring = rung) = wake_rx(at, names = names, shared = shared, part = p_rxw, ring = ring, above = above);
@@ -2210,7 +2210,7 @@ lend_full = tracked function (
     got: RiseCell(at.got.ref, ids.got, gv, gw),
     turn: Turn(at.got.ref, ids.got, mine),
     recv: RecvLend(ids, fr, gv),
-    full: Fulls(at.slots.ref, ids.sent, fr, sub(sv, fr)),
+    full: Fulls(at.slots.ref, ids.sent, fr, truncated_difference(sv, fr)),
     idle: Ticket(ids.idle_rx),
 ) -> (
     sent,
@@ -2218,7 +2218,7 @@ lend_full = tracked function (
     turn,
     recv: RecvLend(ids, .Succ(gv), gv),
     received: .Succ(gv) <= nat(sv),
-    full: Fulls(at.slots.ref, ids.sent, .Succ(gv), sub(sv, .Succ(gv))),
+    full: Fulls(at.slots.ref, ids.sent, .Succ(gv), truncated_difference(sv, .Succ(gv))),
     lent: Ticket(ids.lent_rx),
     message: Message(at.slots.ref, slot_of(n, g)),
 ) {
@@ -2235,7 +2235,7 @@ lend_full = tracked function (
                     (cell = sent2, le = up) = atomic.risen(at = at.sent.ref, cell = sent1, first = sent_by, second = wrote_s);
                     (saw = seen_m) = atomic.in_mono(le = up, saw = saw);
                     (held = message) = atomic.at_elim(saw = seen_m, kept = stamped);
-                    shorter: k == sub(sv, .Succ(gv)) = _;
+                    shorter: k == truncated_difference(sv, .Succ(gv)) = _;
                     rest_at = cast(value = rest, Family = function (m) { Fulls(at.slots.ref, ids.sent, .Succ(gv), m) }, eq = shorter);
                     (sent = sent2, recv = .Lent(at = .Refl, ticket = idle), full = rest_at, lent = lent, message = message)
                 }
@@ -2268,13 +2268,13 @@ freed = tracked function (
     some: 0 < n,
     recv: RecvLend(ids, fr, gv),
     lent: Ticket(ids.lent_rx),
-    vacant: Frees(at.slots.ref, ids.got, fv, sub(gv + n, fv)),
+    vacant: Frees(at.slots.ref, ids.got, fv, truncated_difference(gv + n, fv)),
     cell: At(Access(at_cell(at.slots.ref, slot_of(n, g)), .Uninit), view(next)),
 ) -> (
     recv: RecvLend(ids, fr, gv1),
     behind: nat(gv1) <= nat(sv),
     sendable: fv <= gv1 + n,
-    vacant: Frees(at.slots.ref, ids.got, fv, sub(gv1 + n, fv)),
+    vacant: Frees(at.slots.ref, ids.got, fv, truncated_difference(gv1 + n, fv)),
     idle: Ticket(ids.idle_rx),
 ) {
     .Refl = was;
@@ -2282,11 +2282,11 @@ freed = tracked function (
         .Idle(ticket = other) { match clash(left = lent, right = other) { } }
         .Lent(at = at_next, ticket = idle) {
             wraps = slot_wraps(n, gv, some);
-            moved = cast(value = cell, Family = function (k) { At(Access(at_cell(at.slots.ref, k), .Uninit, T = T), view(next)) }, eq = sym(wraps));
+            moved = cast(value = cell, Family = function (k) { At(Access(at_cell(at.slots.ref, k), .Uninit, T = T), view(next)) }, eq = symmetry(wraps));
             (vacant = longer) = push_free(slots = at.slots.ref, v = gv1, vacant = vacant, q = gv + n, w = next, wrote = wrote, cell = moved);
-            one_more: .Succ(sub(gv + n, fv)) == sub(gv1 + n, fv) = _;
+            one_more: .Succ(truncated_difference(gv + n, fv)) == truncated_difference(gv1 + n, fv) = _;
             free_at = cast(value = longer, Family = function (m) { Frees(at.slots.ref, ids.got, fv, m) }, eq = one_more);
-            here: fr == gv1 = trans(at_next, sym(grew));
+            here: fr == gv1 = transitivity(at_next, symmetry(grew));
             (recv = .Idle(at = here, ticket = lent), vacant = free_at, idle = idle)
         }
     }
@@ -2378,7 +2378,7 @@ discover = tracked function (
     one: nat(hv) == 1,
     saw_h: In(view(hw)),
     wrote_s: Wrote(ids.sent, sw, final),
-    behind: ViewLe(view(sw), view(hw)),
+    behind: ViewLessOrEqual(view(sw), view(hw)),
 ) {
     (cell = shut1, below = under) = atomic.rise_below(at = at.shut.ref, cell = shut, wrote = wrote_r);
     match stage {
@@ -2581,9 +2581,9 @@ take_one = function (
         lend_full(at, ids = names.ids, received = received0, wrote = wrote, wrote_s = wrote_s, saw = seen_s, more = more, turn = turn, idle = idle);
     invariant.close(handle = shared, inside = (sent = sent_c, got = got_c, behind = behind0, ahead = ahead0, recv = recv2, received = received2, full = full2, sendable = sendable0));
     // It moves out of its cell, by one plain load.
-    inside_j: j_now < n = cast(value = slot_inside(n, g, some), Family = function (x) { x < n }, eq = sym(slot));
+    inside_j: j_now < n = cast(value = slot_inside(n, g, some), Family = function (x) { x < n }, eq = symmetry(slot));
     (cell, same = cell_at) = memory.index(at = at.slots.ref, i = j_now, inside = inside_j);
-    at_j = cast(value = message, Family = function (k) { Message(at.slots.ref, k) }, eq = sym(slot));
+    at_j = cast(value = message, Family = function (k) { Message(at.slots.ref, k) }, eq = symmetry(slot));
     (item = item, access = holding) = unpack_full(slots = at.slots.ref, cell, k = j_now, cell_at = cell_at, message = at_j);
     (got = value, access = emptied) = memory.move_out(at = cell, full = full_of(.Held(value = item), solid), access = holding);
     (access = empty_j) = repack_empty(slots = at.slots.ref, cell, k = j_now, cell_at = cell_at, access = emptied);
@@ -2620,7 +2620,7 @@ take_one = function (
     (next = j1, slot = slot1) = next_slot(i = j_now, c = cap_now, n = n, p = g, size = size, inside = inside_j, slot = slot);
     mut at.head = j1;
     step_up: .Succ(g) == nat(g1) = _;
-    slot2 = trans(slot1, cong(function (x) { slot_of(n, x) }, step_up));
+    slot2 = transitivity(slot1, congruence(function (x) { slot_of(n, x) }, step_up));
     // The sender may wait: the flag says so.
     (part = p_txw1, ring = rung) = wake_tx(at, names = names, shared = shared, part = p_txw, ring = ring, above = above);
     (sleeps = sleeps1, waits = waits1, part = p_rxw1) =
@@ -2666,7 +2666,7 @@ reading_parts = tracked function (T: linear Type, n: Nat, at: Ref(Channel(T, n))
     match learnt {
         .Reading(limit = limit, turn = turn) { (limit = limit, turn = turn) }
         .Closing(one = one) {
-            bad = cong(function (x) { nat(x) }, trans(sym(zero), one));
+            bad = congruence(function (x) { nat(x) }, transitivity(symmetry(zero), one));
             match bad { }
         }
     }
@@ -2695,7 +2695,7 @@ closing_parts = tracked function (
     saw_h: Sees(view(hw)),
     sw: Write,
     wrote_s: Wrote(names.ids.sent, sw, final),
-    behind: ViewLe(view(sw), view(hw)),
+    behind: ViewLessOrEqual(view(sw), view(hw)),
     turn: Ticket(names.ids.closing),
 ) {
     match learnt {
@@ -2723,7 +2723,7 @@ learn_close = tracked function (
     saw_h: Sees(view(hw)),
     sw: Write,
     wrote_s: Wrote(names.ids.sent, sw, final),
-    behind: ViewLe(view(sw), view(hw)),
+    behind: ViewLessOrEqual(view(sw), view(hw)),
     turn: Ticket(names.ids.closing),
 ) -> (learnt: Learnt(at, names, 1, final)) {
     (learnt = .Closing(one = .Refl, final = final, at_lim = .Refl, limit = limit, fresh = fresh, hw = hw, hv = hv, wrote_h = wrote_h, one_h = one_h, saw_h = saw_h, sw = sw, wrote_s = wrote_s, behind = behind, turn = turn))
@@ -2953,7 +2953,7 @@ pub try_recv = function (
                         wrote_s = ws2,
                         seen_s = seen2,
                         f2 = f,
-                        same_f = sym(zero),
+                        same_f = symmetry(zero),
                         learnt = .Reading(zero = zero, limit = limit, turn = t_reading),
                         p_sent = p_sent2,
                         p_shut = p_shut,
@@ -2974,7 +2974,7 @@ pub try_recv = function (
                                 wrote_s = ws2,
                                 seen_s = seen2,
                                 f2 = f,
-                                same_f = sym(zero),
+                                same_f = symmetry(zero),
                                 learnt = .Reading(zero = zero, limit = limit, turn = t_reading),
                                 p_sent = p_sent2,
                                 p_shut = p_shut1,
@@ -3077,7 +3077,7 @@ pub try_recv = function (
                     )
                 }
                 .No(refutation = open) {
-                    closed: f2 != 0 = function (zero) { open(trans(same_f, zero)) };
+                    closed: f2 != 0 = function (zero) { open(transitivity(same_f, zero)) };
                     (result = ended) = closing_end(
                         at,
                         names = names,
@@ -3125,7 +3125,7 @@ close_stage = tracked function (
     same: s == sv,
     wrote_h: Wrote(ids.shut, hw1, 1),
     wrote_s: Wrote(ids.sent, sw, s),
-    behind: ViewLe(view(sw), view(hw1)),
+    behind: ViewLessOrEqual(view(sw), view(hw1)),
     kept: At(Access(at.last.ref, s, 1/2), view(hw1)),
     fresh: At(Access(at.last.ref, s, 1/2), view(hw1)),
     stage: Stage(at, ids, hv, hw, sv, sw, gv),
@@ -3398,8 +3398,8 @@ whole_ring = tracked function (
     fv: Nat,
     send: SendLend(ids, fv, sv),
     idle: Ticket(ids.idle_tx),
-    vacant: Frees(at.slots.ref, ids.got, fv, sub(gv + n, fv)),
-    held: Cells(at.slots.ref, gv, sub(sv, gv)),
+    vacant: Frees(at.slots.ref, ids.got, fv, truncated_difference(gv + n, fv)),
+    held: Cells(at.slots.ref, gv, truncated_difference(sv, gv)),
     some: 0 < n,
 ) -> (got: Access(at.got.ref, gv), slots: Access(at.slots.ref, .Uninit)) {
     (cell = got1, turn = turn1, same = is_last, value = was) = atomic.rise_turn_last(at = at.got.ref, cell = got, turn = turn, wrote = wrote);
@@ -3409,7 +3409,7 @@ whole_ring = tracked function (
     (at = from_sent) = idle_send(ids = ids, idle = idle, send = send);
     (rc = got3, cells = frees) = unstamp_frees(slots = at.slots.ref, count = at.got.ref, rc = got2, last = wrote, saw = saw, vacant = vacant);
     (cells = all) = append_cells(slots = at.slots.ref, left = held, right = frees);
-    ring: sub(sv, gv) + sub(gv + n, fv) == n = _;
+    ring: truncated_difference(sv, gv) + truncated_difference(gv + n, fv) == n = _;
     whole = cast(value = all, Family = function (m) { Cells(at.slots.ref, gv, m) }, eq = ring);
     (access = slots) = gather_cells(slots = at.slots.ref, q = gv, some = some, cells = whole);
     (access = count) = atomic.rise_unshare(at = at.got.ref, cell = got3, seen = seen1, turn = turn1);
@@ -3457,12 +3457,12 @@ no_message = tracked function (
     fr: Nat,
     none: nat(gv) == nat(sv),
     from_got: fr == gv,
-    full: Fulls(at.slots.ref, ids.sent, fr, sub(sv, fr)),
-) -> (held: Cells(at.slots.ref, gv, sub(sv, gv))) {
-    nothing: sub(sv, fr) == 0 = _;
+    full: Fulls(at.slots.ref, ids.sent, fr, truncated_difference(sv, fr)),
+) -> (held: Cells(at.slots.ref, gv, truncated_difference(sv, gv))) {
+    nothing: truncated_difference(sv, fr) == 0 = _;
     .None = cast(value = full, Family = function (m) { Fulls(at.slots.ref, ids.sent, fr, m) }, eq = nothing);
     no_cells: Cells(at.slots.ref, gv, 0) = .None(from = gv);
-    no_run: 0 == sub(sv, gv) = _;
+    no_run: 0 == truncated_difference(sv, gv) = _;
     (held = cast(value = no_cells, Family = function (m) { Cells(at.slots.ref, gv, m) }, eq = no_run))
 };
 
@@ -3737,11 +3737,11 @@ left_ring = tracked function (
     fr: Nat,
     recv: RecvLend(ids, fr, gv),
     r_idle: Ticket(ids.idle_rx),
-    full: Fulls(at.slots.ref, ids.sent, fr, sub(sv, fr)),
+    full: Fulls(at.slots.ref, ids.sent, fr, truncated_difference(sv, fr)),
     fv: Nat,
     send: SendLend(ids, fv, sv),
     s_idle: Ticket(ids.idle_tx),
-    vacant: Frees(at.slots.ref, ids.got, fv, sub(gv + n, fv)),
+    vacant: Frees(at.slots.ref, ids.got, fv, truncated_difference(gv + n, fv)),
     some: 0 < n,
 ) -> (sent: Access(at.sent.ref, sv), got: Access(at.got.ref, gv), slots: Access(at.slots.ref, .Uninit)) {
     (cell = sent1, turn = s_turn1, same = s_last, value = s_val) = atomic.rise_turn_last(at = at.sent.ref, cell = sent, turn = s_turn, wrote = s_wrote);
@@ -3749,7 +3749,7 @@ left_ring = tracked function (
     .Refl = s_val;
     (cell = sent2, seen = sent_seen1, saw = saw) = atomic.rise_whole_seen(at = at.sent.ref, cell = sent1, seen = sent_seen);
     (at = from_got) = idle_recv(ids = ids, idle = r_idle, recv = recv);
-    full_at = cast(value = full, Family = function (x) { Fulls(at.slots.ref, ids.sent, x, sub(sv, x)) }, eq = from_got);
+    full_at = cast(value = full, Family = function (x) { Fulls(at.slots.ref, ids.sent, x, truncated_difference(sv, x)) }, eq = from_got);
     (rc = sent3, cells = held) = drop_fulls(slots = at.slots.ref, count = at.sent.ref, rc = sent2, last = s_wrote, saw = saw, full = full_at);
     (got = got_access, slots = slots) = whole_ring(
         at,

@@ -1,5 +1,5 @@
 hole compiler/tests/holes/ok/an_outer_loop_whose_second_candidate_goes_down/main.lus:15:22
-  goal Fits(Add, j, 1)
+  goal Fits(Sum, j, 1)
   hypothesis more: i < n
   hypothesis the hypothesis of the branch `.Yes(proof = more)` at line 11: lt(a = i, b = n) == Yes
   hypothesis left: 0 < r
@@ -18,22 +18,22 @@ hole compiler/tests/holes/ok/an_outer_loop_whose_second_candidate_goes_down/main
   hypothesis proof: 2 == 0
   decided
 hole compiler/tests/holes/ok/an_outer_loop_whose_second_candidate_goes_down/main.lus:15:13
-  goal sub(r, sum) < sub(r, j)
+  goal truncated_difference(r, sum) < truncated_difference(r, j)
   hypothesis more: i < n
   hypothesis the hypothesis of the branch `.Yes(proof = more)` at line 11: lt(a = i, b = n) == Yes
   hypothesis left: 0 < r
   hypothesis the hypothesis of the branch `.Yes(proof = left)` at line 12: lt(a = 0, b = r) == Yes
   hypothesis inside: j < r
   hypothesis the hypothesis of the branch `.Yes(proof = inside)` at line 14: lt(a = j, b = r) == Yes
-  hypothesis the `same` of `j + 1` at line 15: Is(Add, sum, j, 1)
+  hypothesis the `same` of `j + 1` at line 15: Is(Sum, sum, j, 1)
   decided
 hole compiler/tests/holes/ok/an_outer_loop_whose_second_candidate_goes_down/main.lus:14:55
-  goal sub(quotient, 0) < sub(r, 0)
+  goal truncated_difference(quotient, 0) < truncated_difference(r, 0)
   hypothesis more: i < n
   hypothesis the hypothesis of the branch `.Yes(proof = more)` at line 11: lt(a = i, b = n) == Yes
   hypothesis left: 0 < r
   hypothesis the hypothesis of the branch `.Yes(proof = left)` at line 12: lt(a = 0, b = r) == Yes
   hypothesis the `refutation` that `.No` leaves out at line 14: Not(j < r)
   hypothesis the hypothesis of the branch `.No` at line 14: lt(a = j, b = r) == No
-  hypothesis the `same` of `r / 2` at line 14: Is(Div, quotient, r, 2)
+  hypothesis the `same` of `r / 2` at line 14: Is(Quotient, quotient, r, 2)
   decided

@@ -38,7 +38,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the loop stopped on 7 through its pair"); }
         .No { puts(text = "the loop stopped on another count"); }
     };
-    (at = eight) = below_ten(start = add_wrap(a = seven, b = 13).sum);
+    (at = eight) = below_ten(start = wrapping_sum(a = seven, b = 13).sum);
     match eight == 8 {
         .Yes { puts(text = "the loop stopped on 8"); }
         .No { puts(text = "the loop stopped on another count"); }

@@ -280,8 +280,8 @@ pub struct Scope<'a, 'r> {
     /// The splits above the side of a read that gave no constructor, when
     /// one did not: each the two indices and whether they are equal there.
     failed: Option<Vec<(Value<'r>, Value<'r>, bool)>>,
-    /// The binders the scope was made with, as a `cong` is closed over them
-    /// (`lang.md` 2.5): made once for every `cong` taken there.
+    /// The binders the scope was made with, as a `congruence` is closed over them
+    /// (`lang.md` 2.5): made once for every `congruence` taken there.
     closing: Option<Rc<crate::closed::Scope<'r>>>,
     /// What the conditions of the steps read of the hypotheses the scope was
     /// made with, once one asked it.
@@ -370,7 +370,7 @@ impl<'a, 'r> Scope<'a, 'r> {
         self.locals.depth() == self.outer && self.hypotheses.len() == self.outer_facts
     }
 
-    /// The binders in scope, as a `cong` is closed over them. Those the
+    /// The binders in scope, as a `congruence` is closed over them. Those the
     /// scope was made with are made once; a split adds one of its own.
     fn closing(&mut self) -> Rc<crate::closed::Scope<'r>> {
         if self.locals.depth() != self.outer {
@@ -601,7 +601,7 @@ struct Run<'q, 's, 'r> {
 
 impl<'r> Run<'_, '_, 'r> {
     /// The positions a head's arguments are walked at. Nothing depends on any
-    /// of them, so `cong` rewrites there (`lang.md` 3.2); the type argument
+    /// of them, so `congruence` rewrites there (`lang.md` 3.2); the type argument
     /// of each function is left alone.
     ///
     /// A list inside a list that is read is read too: a write under a
@@ -824,7 +824,7 @@ impl<'r> Run<'_, '_, 'r> {
             let instance = if self.convertible(index, k)? {
                 at_k
             } else {
-                // `content_at(upd, j)` is `content_at(upd, k)` by `cong` over the
+                // `content_at(upd, j)` is `content_at(upd, k)` by `congruence` over the
                 // decided `Equal(j, k)`, and that is `w` by the lemma at `k`.
                 sides.push(Side {
                     goal: equal,
@@ -2049,7 +2049,7 @@ fn type_of_value<'r>(
 // ---- the proof over the steps -----------------------------------------------------
 
 /// The term of `Equal(A, normal.from, normal.term)`: each step lifted to the whole
-/// term by `cong` over its path, joined with `trans`, and `Refl` when there
+/// term by `congruence` over its path, joined with `transitivity`, and `Refl` when there
 /// is no step. `None` when a lemma of equality is missing from the prelude.
 pub fn proof_of<'r>(
     cx: &mut Cx<'r>,
@@ -2930,7 +2930,7 @@ fn closure_init<'r>(
 
 /// A hypothesis `Equal(A, left, right)` with both sides brought to normal form
 /// by the steps, as 3.2 reads every hypothesis (`lang.md` 3.2): the two normal
-/// forms and a proof that they are equal, `sym` of the steps on the left, the
+/// forms and a proof that they are equal, `symmetry` of the steps on the left, the
 /// hypothesis, then the steps on the right. `None` when a lemma of equality
 /// is missing from the prelude.
 fn normal_hypothesis<'r>(

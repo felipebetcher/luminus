@@ -68,7 +68,7 @@ play = async function () -> u64 {
     loop (r: u64 = 0, sum: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
         .Yes = r < rounds else { .No { sum } };
         got = round().await;
-        self(r = r + 1, sum = add_wrap(a = sum, b = got).sum)
+        self(r = r + 1, sum = wrapping_sum(a = sum, b = got).sum)
     }
 };
 

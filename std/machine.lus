@@ -33,7 +33,7 @@
 // `shift_left` and `shift_right` are called by name.
 // An operator leaves what is owed as holes, which the checker decides (lang.md
 // 3.1), and so does a call by name: `add_exact(a, b)`. Where both operands are
-// literals nothing gives the keys, and the call writes them: `add_checked(a =
+// literals nothing gives the keys, and the call writes them: `checked_sum(a =
 // 1, b = 2, sign = .Signed, width = .W32)`.
 
 // ---- The types -------------------------------------------------------------
@@ -83,15 +83,15 @@ pub extern int: function (sign: Sign, width: Width, x: Integer(sign, width)) -> 
 // On an unsigned type the two are one number. Decided arithmetic reads int(x)
 // of an unsigned `x` as nat(x) (lang.md 3.1).
 pub extern int_nat: function (width: Width, x: Integer(.Unsigned, width))
-    -> int(x) == .NonNeg(x);
+    -> int(x) == .NonNegative(x);
 
 // The lowest value of a signed type, and one past its highest.
 pub int_low = function (width: Width) -> Int {
-    int_diff(.Zero, pow2(sub(bits(width), 1)))
+    int_difference(.Zero, power_of_two(truncated_difference(bits(width), 1)))
 };
 
 pub int_high = function (width: Width) -> Int {
-    .NonNeg(pow2(sub(bits(width), 1)))
+    .NonNegative(power_of_two(truncated_difference(bits(width), 1)))
 };
 
 // The same of a type of either sign: an unsigned type goes from zero to below
@@ -105,7 +105,7 @@ pub range_low = function (sign: Sign, width: Width) -> Int {
 
 pub range_high = function (sign: Sign, width: Width) -> Int {
     match sign {
-        .Unsigned { .NonNeg(pow2(bits(width))) }
+        .Unsigned { .NonNegative(power_of_two(bits(width))) }
         .Signed { int_high(width) }
     }
 };
@@ -135,7 +135,7 @@ pub extern int_inj: function (
 succ_of_add_one = function (n: Nat) -> n + 1 == Nat.Succ(n) {
     match n {
         .Zero { .Refl }
-        .Succ(m) { cong(function (k) { Nat.Succ(k) }, self(n = m)) }
+        .Succ(m) { congruence(function (k) { Nat.Succ(k) }, self(n = m)) }
     }
 };
 
@@ -143,13 +143,13 @@ succ_of_add_one = function (n: Nat) -> n + 1 == Nat.Succ(n) {
 // (lang.md 3.1): int_range_high read through int_nat, a term with no hole, so
 // that no goal of 3.1 stands under the bound it states.
 pub nat_bound = function (width: Width, x: Integer(.Unsigned, width))
-    -> x < pow2(bits(width)) {
+    -> x < power_of_two(bits(width)) {
     below = cast(
         value = int_range_high(x),
-        Family = function (v) { IntLt(v, .NonNeg(pow2(bits(width)))) },
+        Family = function (v) { IntLt(v, .NonNegative(power_of_two(bits(width)))) },
         eq = int_nat(x),
     );
-    cast(value = below, Family = function (k) { k <= pow2(bits(width)) }, eq = succ_of_add_one(n = x))
+    cast(value = below, Family = function (k) { k <= power_of_two(bits(width)) }, eq = succ_of_add_one(n = x))
 };
 
 // int_inj over nat on an unsigned type: two equal numbers are two equal
@@ -160,7 +160,7 @@ pub nat_inj = function (
     b: Integer(.Unsigned, width),
     same: nat(a) == nat(b),
 ) -> a == b {
-    int_inj(trans(trans(int_nat(a), cong(function (n) { Int.NonNeg(n) }, same)), sym(int_nat(b))))
+    int_inj(transitivity(transitivity(int_nat(a), congruence(function (n) { Int.NonNegative(n) }, same)), symmetry(int_nat(b))))
 };
 
 // Two values that do not differ are of one number, since whether two numbers
@@ -177,7 +177,7 @@ pub nat_not_differ = function (
     match eq_nat(a = a, b = b) {
         .Yes(proof = equal) { equal }
         .No(refutation = differ) {
-            absurd(e = same(function (p) { differ(cong(function (x) { nat(x) }, p)) }))
+            absurd(e = same(function (p) { differ(congruence(function (x) { nat(x) }, p)) }))
         }
     }
 };
@@ -192,14 +192,14 @@ pub int_not_differ = function (
     match eq_int(x = a, y = b) {
         .Yes(proof = equal) { equal }
         .No(refutation = differ) {
-            absurd(e = same(function (p) { differ(cong(function (x) { int(x) }, p)) }))
+            absurd(e = same(function (p) { differ(congruence(function (x) { int(x) }, p)) }))
         }
     }
 };
 
 // An Int at least zero is one Nat: two that are equal are of equal numbers.
-pub nonneg_inj = function (x: Nat, y: Nat, same: Int.NonNeg(x) == Int.NonNeg(y)) -> x == y {
-    cong(function (v) { magnitude(v) }, same)
+pub nonneg_inj = function (x: Nat, y: Nat, same: Int.NonNegative(x) == Int.NonNegative(y)) -> x == y {
+    congruence(function (v) { magnitude(v) }, same)
 };
 
 // The bits of an integer as a number below pow2 of its width: its value on an
@@ -208,37 +208,37 @@ pub nonneg_inj = function (x: Nat, y: Nat, same: Int.NonNeg(x) == Int.NonNeg(y))
 pub pattern = function (sign: Sign, width: Width, x: Integer(sign, width)) -> Nat {
     match sign {
         .Unsigned { x }
-        .Signed { int_mod(x, pow2(bits(width))) }
+        .Signed { modulo(x, power_of_two(bits(width))) }
     }
 };
 
 // ---- What an operation owes and gives --------------------------------------
 // Each is a `match` on the sign, of class `ghost` in both branches. The sign and
 // the width of each are found from the type of an operand, so a signature
-// writes `Fits(.Add, a, b)`. `nat` stands under `.Unsigned` only: in that
+// writes `Fits(.Sum, a, b)`. `nat` stands under `.Unsigned` only: in that
 // branch the operands are of an unsigned type.
 
 // The five operations of arithmetic, and what each computes: on the values of
 // an unsigned type, and on those of a signed one.
-pub Arith = ghost type { pub Add, pub Sub, pub Mul, pub Div, pub Rem };
+pub Arithmetic = ghost type { pub Sum, pub Difference, pub Product, pub Quotient, pub Remainder };
 
-pub nat_op = function (op: Arith, a: Nat, b: Nat) -> Nat {
+pub nat_op = function (op: Arithmetic, a: Nat, b: Nat) -> Nat {
     match op {
-        .Add { a + b }
-        .Sub { sub(a, b) }
-        .Mul { a * b }
-        .Div { div(a, b) }
-        .Rem { rem(a, b) }
+        .Sum { a + b }
+        .Difference { truncated_difference(a, b) }
+        .Product { a * b }
+        .Quotient { nat_total_quotient(a, b) }
+        .Remainder { nat_total_remainder(a, b) }
     }
 };
 
-pub int_op = function (op: Arith, x: Int, y: Int) -> Int {
+pub int_op = function (op: Arithmetic, x: Int, y: Int) -> Int {
     match op {
-        .Add { x + y }
-        .Sub { x - y }
-        .Mul { x * y }
-        .Div { int_div(x, y) }
-        .Rem { int_rem(x, y) }
+        .Sum { x + y }
+        .Difference { x - y }
+        .Product { x * y }
+        .Quotient { int_total_quotient(x, y) }
+        .Remainder { int_total_remainder(x, y) }
     }
 };
 
@@ -246,7 +246,7 @@ pub int_op = function (op: Arith, x: Int, y: Int) -> Int {
 pub Is = function (
     sign: Sign,
     width: Width,
-    op: Arith,
+    op: Arithmetic,
     result: Integer(sign, width),
     a: Integer(sign, width),
     b: Integer(sign, width),
@@ -264,15 +264,15 @@ pub Is = function (
 pub Fits = function (
     sign: Sign,
     width: Width,
-    op: Arith,
+    op: Arithmetic,
     a: Integer(sign, width),
     b: Integer(sign, width),
 ) -> ghost Type {
     match sign {
         .Unsigned {
             match op {
-                .Sub { nat(b) <= nat(a) }
-                _ { nat_op(op, a, b) < pow2(bits(width)) }
+                .Difference { nat(b) <= nat(a) }
+                _ { nat_op(op, a, b) < power_of_two(bits(width)) }
             }
         }
         .Signed { int_low(width) <= int_op(op, a, b) }
@@ -282,7 +282,7 @@ pub Fits = function (
 pub Under = function (
     sign: Sign,
     width: Width,
-    op: Arith,
+    op: Arithmetic,
     a: Integer(sign, width),
     b: Integer(sign, width),
 ) -> ghost Type {
@@ -297,7 +297,7 @@ pub Under = function (
 pub Misses = function (
     sign: Sign,
     width: Width,
-    op: Arith,
+    op: Arithmetic,
     a: Integer(sign, width),
     b: Integer(sign, width),
 ) -> ghost Type {
@@ -376,7 +376,7 @@ pub Counts = function (sign: Sign, width: Width, b: Integer(sign, width)) -> gho
 pub Shifts = function (sign: Sign, width: Width, b: Integer(sign, width)) -> ghost Type {
     match sign {
         .Unsigned { b < bits(width) }
-        .Signed { int(b) < .NonNeg(bits(width)) }
+        .Signed { int(b) < .NonNegative(bits(width)) }
     }
 };
 
@@ -404,8 +404,8 @@ pub ShiftedRight = function (
     b: Integer(sign, width),
 ) -> ghost Type {
     match sign {
-        .Unsigned { result == div(a, pow2(shift(b))) }
-        .Signed { result == int_floor(a, pow2(shift(b))) }
+        .Unsigned { result == nat_total_quotient(a, power_of_two(shift(b))) }
+        .Signed { result == floored_quotient(a, power_of_two(shift(b))) }
     }
 };
 
@@ -417,9 +417,9 @@ pub extern add_exact: function (
     width: const Width,
     a: Integer(sign, width),
     b: Integer(sign, width),
-    fits: Fits(.Add, a, b),
-    under: Under(.Add, a, b),
-) -> (sum: Integer(sign, width), same: Is(.Add, sum, a, b));
+    fits: Fits(.Sum, a, b),
+    under: Under(.Sum, a, b),
+) -> (sum: Integer(sign, width), same: Is(.Sum, sum, a, b));
 
 // a - b, given that it fits: on an unsigned type, that b is not above a.
 pub extern sub_exact: function (
@@ -427,9 +427,9 @@ pub extern sub_exact: function (
     width: const Width,
     a: Integer(sign, width),
     b: Integer(sign, width),
-    fits: Fits(.Sub, a, b),
-    under: Under(.Sub, a, b),
-) -> (diff: Integer(sign, width), same: Is(.Sub, diff, a, b));
+    fits: Fits(.Difference, a, b),
+    under: Under(.Difference, a, b),
+) -> (difference: Integer(sign, width), same: Is(.Difference, difference, a, b));
 
 // a * b, given that it fits. A product of two values that are not closed is an
 // atom to a hole: it takes a proof in scope that bounds it, or the program
@@ -439,9 +439,9 @@ pub extern mul_exact: function (
     width: const Width,
     a: Integer(sign, width),
     b: Integer(sign, width),
-    fits: Fits(.Mul, a, b),
-    under: Under(.Mul, a, b),
-) -> (product: Integer(sign, width), same: Is(.Mul, product, a, b));
+    fits: Fits(.Product, a, b),
+    under: Under(.Product, a, b),
+) -> (product: Integer(sign, width), same: Is(.Product, product, a, b));
 
 // a / b and a % b. On a signed type the quotient is rounded towards zero and
 // the remainder has the sign of `a`.
@@ -452,7 +452,7 @@ pub extern div_exact: function (
     b: Integer(sign, width),
     not_zero: NotZero(b),
     divides: Divides(a, b),
-) -> (quotient: Integer(sign, width), same: Is(.Div, quotient, a, b));
+) -> (quotient: Integer(sign, width), same: Is(.Quotient, quotient, a, b));
 
 pub extern rem_exact: function (
     sign: const Sign,
@@ -461,7 +461,7 @@ pub extern rem_exact: function (
     b: Integer(sign, width),
     not_zero: NotZero(b),
     divides: Divides(a, b),
-) -> (remainder: Integer(sign, width), same: Is(.Rem, remainder, a, b));
+) -> (remainder: Integer(sign, width), same: Is(.Remainder, remainder, a, b));
 
 // The and, the or and the exclusive or of the bits of a and b. They owe
 // nothing. Each equation is over `bitwise` of the prelude, which a hole reads
@@ -508,7 +508,7 @@ pub extern shift_left: function (
     shifts: Shifts(b),
 ) -> (
     result: Integer(sign, width),
-    same: pattern(result) == rem(pattern(a) * pow2(shift(b)), pow2(bits(width))),
+    same: pattern(result) == nat_total_remainder(pattern(a) * power_of_two(shift(b)), power_of_two(bits(width))),
 );
 
 pub extern shift_right: function (
@@ -555,34 +555,34 @@ pub extern ne: function (
 // They owe nothing, and give the value modulo pow2 of the width. They are
 // called by name: no operator wraps.
 
-pub extern add_wrap: function (
+pub extern wrapping_sum: function (
     sign: const Sign,
     width: const Width,
     a: Integer(sign, width),
     b: Integer(sign, width),
 ) -> (
     sum: Integer(sign, width),
-    same: pattern(sum) == rem(pattern(a) + pattern(b), pow2(bits(width))),
+    same: pattern(sum) == nat_total_remainder(pattern(a) + pattern(b), power_of_two(bits(width))),
 );
 
-pub extern sub_wrap: function (
+pub extern wrapping_difference: function (
     sign: const Sign,
     width: const Width,
     a: Integer(sign, width),
     b: Integer(sign, width),
 ) -> (
-    diff: Integer(sign, width),
-    same: pattern(diff) == rem(pattern(a) + sub(pow2(bits(width)), pattern(b)), pow2(bits(width))),
+    difference: Integer(sign, width),
+    same: pattern(difference) == nat_total_remainder(pattern(a) + truncated_difference(power_of_two(bits(width)), pattern(b)), power_of_two(bits(width))),
 );
 
-pub extern mul_wrap: function (
+pub extern wrapping_product: function (
     sign: const Sign,
     width: const Width,
     a: Integer(sign, width),
     b: Integer(sign, width),
 ) -> (
     product: Integer(sign, width),
-    same: pattern(product) == rem(pattern(a) * pattern(b), pow2(bits(width))),
+    same: pattern(product) == nat_total_remainder(pattern(a) * pattern(b), power_of_two(bits(width))),
 );
 
 // ---- The checked forms -----------------------------------------------------
@@ -591,48 +591,48 @@ pub extern mul_wrap: function (
 // gives up knows why, and on literals the checker reduces it to one side or
 // the other with no rule of its own.
 
-pub extern add_checked: function (
+pub extern checked_sum: function (
     sign: const Sign,
     width: const Width,
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> Result((sum: Integer(sign, width), same: Is(.Add, sum, a, b)), Misses(.Add, a, b));
+) -> Result((sum: Integer(sign, width), same: Is(.Sum, sum, a, b)), Misses(.Sum, a, b));
 
-pub extern sub_checked: function (
+pub extern checked_difference: function (
     sign: const Sign,
     width: const Width,
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> Result((diff: Integer(sign, width), same: Is(.Sub, diff, a, b)), Misses(.Sub, a, b));
+) -> Result((difference: Integer(sign, width), same: Is(.Difference, difference, a, b)), Misses(.Difference, a, b));
 
-pub extern mul_checked: function (
+pub extern checked_product: function (
     sign: const Sign,
     width: const Width,
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> Result((product: Integer(sign, width), same: Is(.Mul, product, a, b)), Misses(.Mul, a, b));
+) -> Result((product: Integer(sign, width), same: Is(.Product, product, a, b)), Misses(.Product, a, b));
 
-pub extern div_checked: function (
-    sign: const Sign,
-    width: const Width,
-    a: Integer(sign, width),
-    b: Integer(sign, width),
-) -> Result(
-    (quotient: Integer(sign, width), same: Is(.Div, quotient, a, b)),
-    DivisionMisses(a, b),
-);
-
-pub extern rem_checked: function (
+pub extern checked_quotient: function (
     sign: const Sign,
     width: const Width,
     a: Integer(sign, width),
     b: Integer(sign, width),
 ) -> Result(
-    (remainder: Integer(sign, width), same: Is(.Rem, remainder, a, b)),
+    (quotient: Integer(sign, width), same: Is(.Quotient, quotient, a, b)),
     DivisionMisses(a, b),
 );
 
-pub extern shift_left_checked: function (
+pub extern checked_remainder: function (
+    sign: const Sign,
+    width: const Width,
+    a: Integer(sign, width),
+    b: Integer(sign, width),
+) -> Result(
+    (remainder: Integer(sign, width), same: Is(.Remainder, remainder, a, b)),
+    DivisionMisses(a, b),
+);
+
+pub extern checked_shift_left: function (
     sign: const Sign,
     width: const Width,
     a: Integer(sign, width),
@@ -640,12 +640,12 @@ pub extern shift_left_checked: function (
 ) -> Result(
     (
         result: Integer(sign, width),
-        same: pattern(result) == rem(pattern(a) * pow2(shift(b)), pow2(bits(width))),
+        same: pattern(result) == nat_total_remainder(pattern(a) * power_of_two(shift(b)), power_of_two(bits(width))),
     ),
     ShiftMisses(b),
 );
 
-pub extern shift_right_checked: function (
+pub extern checked_shift_right: function (
     sign: const Sign,
     width: const Width,
     a: Integer(sign, width),
@@ -657,8 +657,8 @@ pub extern shift_right_checked: function (
 
 // ---- More operations -------------------------------------------------------
 // Each is one instruction, and no operator stands for one: a program calls
-// it by name. None owes anything, but the carry of `add_carry` and the borrow
-// of `sub_borrow`, which are 0 or 1.
+// it by name. None owes anything, but the carry of `sum_with_carry` and the borrow
+// of `difference_with_borrow`, which are 0 or 1.
 
 // What `not` gives: every bit of `a` flipped. On an unsigned type it is the
 // highest value less that of `a`, and on a signed one -1 less it.
@@ -669,13 +669,13 @@ pub Complement = function (
     a: Integer(sign, width),
 ) -> ghost Type {
     match sign {
-        .Unsigned { result == sub(sub(pow2(bits(width)), 1), a) }
+        .Unsigned { result == truncated_difference(truncated_difference(power_of_two(bits(width)), 1), a) }
         .Signed { result == -1 - a }
     }
 };
 
 // What `min` and `max` give: the lesser and the greater of the two values.
-pub Min = function (
+pub Minimum = function (
     sign: Sign,
     width: Width,
     result: Integer(sign, width),
@@ -683,12 +683,12 @@ pub Min = function (
     b: Integer(sign, width),
 ) -> ghost Type {
     match sign {
-        .Unsigned { result == lesser(a, b) }
-        .Signed { result == int_lesser(a, b) }
+        .Unsigned { result == nat_minimum(a, b) }
+        .Signed { result == int_minimum(a, b) }
     }
 };
 
-pub Max = function (
+pub Maximum = function (
     sign: Sign,
     width: Width,
     result: Integer(sign, width),
@@ -696,8 +696,8 @@ pub Max = function (
     b: Integer(sign, width),
 ) -> ghost Type {
     match sign {
-        .Unsigned { result == greater(a, b) }
-        .Signed { result == int_greater(a, b) }
+        .Unsigned { result == nat_maximum(a, b) }
+        .Signed { result == int_maximum(a, b) }
     }
 };
 
@@ -705,27 +705,27 @@ pub extern not: function (sign: const Sign, width: const Width, a: Integer(sign,
     -> (result: Integer(sign, width), same: Complement(result, a));
 
 // The three counts of the bits of `a`. Each has the type of `a`, so it is a
-// count of a shift of `a` as it stands. `clz` and `ctz` of zero are the width.
-pub extern popcount: function (sign: const Sign, width: const Width, a: Integer(sign, width))
-    -> (count: Integer(sign, width), same: int(count) == .NonNeg(ones(bits(width), pattern(a))));
+// count of a shift of `a` as it stands. `count_leading_zeros` and `count_trailing_zeros` of zero are the width.
+pub extern count_ones: function (sign: const Sign, width: const Width, a: Integer(sign, width))
+    -> (count: Integer(sign, width), same: int(count) == .NonNegative(ones(bits(width), pattern(a))));
 
-pub extern clz: function (sign: const Sign, width: const Width, a: Integer(sign, width)) -> (
+pub extern count_leading_zeros: function (sign: const Sign, width: const Width, a: Integer(sign, width)) -> (
     count: Integer(sign, width),
-    same: int(count) == .NonNeg(leading_zeros(bits(width), pattern(a))),
+    same: int(count) == .NonNegative(leading_zeros(bits(width), pattern(a))),
 );
 
-pub extern ctz: function (sign: const Sign, width: const Width, a: Integer(sign, width)) -> (
+pub extern count_trailing_zeros: function (sign: const Sign, width: const Width, a: Integer(sign, width)) -> (
     count: Integer(sign, width),
-    same: int(count) == .NonNeg(trailing_zeros(bits(width), pattern(a))),
+    same: int(count) == .NonNegative(trailing_zeros(bits(width), pattern(a))),
 );
 
 // The bytes of `a` in the other order, and its bits in the other order.
-pub extern bswap: function (sign: const Sign, width: const Width, a: Integer(sign, width)) -> (
+pub extern swap_bytes: function (sign: const Sign, width: const Width, a: Integer(sign, width)) -> (
     result: Integer(sign, width),
-    same: pattern(result) == reverse_digits(8, div(bits(width), 8), pattern(a)),
+    same: pattern(result) == reverse_digits(8, nat_total_quotient(bits(width), 8), pattern(a)),
 );
 
-pub extern bitreverse: function (sign: const Sign, width: const Width, a: Integer(sign, width))
+pub extern reverse_bits: function (sign: const Sign, width: const Width, a: Integer(sign, width))
     -> (
     result: Integer(sign, width),
     same: pattern(result) == reverse_digits(1, bits(width), pattern(a)),
@@ -736,14 +736,14 @@ pub extern min: function (
     width: const Width,
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> (result: Integer(sign, width), same: Min(result, a, b));
+) -> (result: Integer(sign, width), same: Minimum(result, a, b));
 
 pub extern max: function (
     sign: const Sign,
     width: const Width,
     a: Integer(sign, width),
     b: Integer(sign, width),
-) -> (result: Integer(sign, width), same: Max(result, a, b));
+) -> (result: Integer(sign, width), same: Maximum(result, a, b));
 
 // The bits of `a` turned by the count `b`, modulo the width: those pushed past
 // one end come back at the other. The bits of `b` are its count, so on a
@@ -755,7 +755,7 @@ pub extern rotate_left: function (
     b: Integer(sign, width),
 ) -> (
     result: Integer(sign, width),
-    same: pattern(result) == rotation(bits(width), rem(pattern(b), bits(width)), pattern(a)),
+    same: pattern(result) == rotation(bits(width), nat_total_remainder(pattern(b), bits(width)), pattern(a)),
 );
 
 pub extern rotate_right: function (
@@ -765,25 +765,25 @@ pub extern rotate_right: function (
     b: Integer(sign, width),
 ) -> (
     result: Integer(sign, width),
-    same: pattern(result) == rotation(bits(width), sub(bits(width), rem(pattern(b), bits(width))), pattern(a)),
+    same: pattern(result) == rotation(bits(width), truncated_difference(bits(width), nat_total_remainder(pattern(b), bits(width))), pattern(a)),
 );
 
 // The whole product of two unsigned values, in two words: `low` holds its low
 // bits and `high` the bits above them. Neither is ever lost.
-pub extern mul_wide: function (
+pub extern wide_product: function (
     width: const Width,
     a: Integer(.Unsigned, width),
     b: Integer(.Unsigned, width),
 ) -> (
     low: Integer(.Unsigned, width),
     high: Integer(.Unsigned, width),
-    same: low + high * pow2(bits(width)) == a * b,
+    same: low + high * power_of_two(bits(width)) == a * b,
 );
 
 // The sum of two unsigned values and a carry of 0 or 1, in two words: `sum`
 // and the carry out, 0 or 1. A sum of many words is a chain of them, the carry
 // out of one the carry of the next.
-pub extern add_carry: function (
+pub extern sum_with_carry: function (
     width: const Width,
     a: Integer(.Unsigned, width),
     b: Integer(.Unsigned, width),
@@ -792,21 +792,21 @@ pub extern add_carry: function (
 ) -> (
     sum: Integer(.Unsigned, width),
     carry_out: Integer(.Unsigned, width),
-    same: sum + carry_out * pow2(bits(width)) == a + b + carry,
+    same: sum + carry_out * power_of_two(bits(width)) == a + b + carry,
 );
 
 // The difference a - b - borrow, with a borrow of 0 or 1, modulo pow2 of the
 // width, and the borrow out: 1 where the difference is below zero.
-pub extern sub_borrow: function (
+pub extern difference_with_borrow: function (
     width: const Width,
     a: Integer(.Unsigned, width),
     b: Integer(.Unsigned, width),
     borrow: Integer(.Unsigned, width),
     bit: nat(borrow) <= 1,
 ) -> (
-    diff: Integer(.Unsigned, width),
+    difference: Integer(.Unsigned, width),
     borrow_out: Integer(.Unsigned, width),
-    same: diff + { b + borrow } == a + borrow_out * pow2(bits(width)),
+    same: difference + { b + borrow } == a + borrow_out * power_of_two(bits(width)),
 );
 
 // ---- Conversions -----------------------------------------------------------
@@ -819,8 +819,8 @@ pub extern sub_borrow: function (
 // `convert` keeps the value, and owes that it fits the target: `fits`, that it
 // is not below the lowest value, and `under`, that it is below one past the
 // highest. Both are decided at the call, from the bounds of the source where
-// the target holds every value of it. `convert_checked` decides them when the
-// program runs. `convert_wrap` owes nothing and gives the bits: those of the
+// the target holds every value of it. `checked_convert` decides them when the
+// program runs. `wrapping_convert` owes nothing and gives the bits: those of the
 // source, cut to the width of the target, or extended to it by the sign of the
 // source. Its value is that of the source modulo pow2 of the width.
 
@@ -834,7 +834,7 @@ pub extern convert: function (
     under: x < range_high(sign, width),
 ) -> (to: Integer(sign, width), same: int(to) == int(x));
 
-pub extern convert_checked: function (
+pub extern checked_convert: function (
     from_sign: const Sign,
     from_width: const Width,
     sign: const Sign,
@@ -842,10 +842,10 @@ pub extern convert_checked: function (
     x: Integer(from_sign, from_width),
 ) -> Option((to: Integer(sign, width), same: int(to) == int(x)));
 
-pub extern convert_wrap: function (
+pub extern wrapping_convert: function (
     from_sign: const Sign,
     from_width: const Width,
     sign: const Sign,
     width: const Width,
     x: Integer(from_sign, from_width),
-) -> (to: Integer(sign, width), same: pattern(to) == int_mod(x, pow2(bits(width))));
+) -> (to: Integer(sign, width), same: pattern(to) == modulo(x, power_of_two(bits(width))));

@@ -157,7 +157,7 @@ impl Linear {
     /// Copies the terms of both into one vector and sorts it again with
     /// [`Linear::new`]: `n log n` in the terms of both, and not a linear merge.
     ///
-    /// [`crate::arith::certificate::check`] calls it once per part of an `Add`
+    /// [`crate::arith::certificate::check`] calls it once per part of an `Sum`
     /// step, on a sum that grows, so a step of `p` parts copies and sorts the
     /// sum `p` times.
     ///

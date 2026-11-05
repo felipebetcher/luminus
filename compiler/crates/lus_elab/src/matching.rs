@@ -1488,7 +1488,7 @@ fn inductive<'r>(
 /// The primitive cast a `match` on a proof of `Equal(T, a, b)` is, where its
 /// one branch refined `b` to `a`, or `a` to `b`: `cast(F(a), F(b), ap(F,
 /// a, b, e), body)`, with `F` the motive read as a function of the refined
-/// side, and the other way with `sym` (`lang.md` 1.5). `None` where
+/// side, and the other way with `symmetry` (`lang.md` 1.5). `None` where
 /// the motive is a claim, the branch keeps a hypothesis, the side refined
 /// is no variable, or the body or the motive names it or the proof.
 fn as_cast<'r>(
@@ -1619,7 +1619,7 @@ fn as_cast<'r>(
         let head = ctx.add(Term::Global(sym), at);
         (right_term, left_term, ctx.add(Term::App(head, args), at))
     };
-    // The proof the cast is along has no level of its own: `cong` at a
+    // The proof the cast is along has no level of its own: `congruence` at a
     // sort would put every motive below one level (`lang.md` 1.4).
     let equal = crate::bundled::ap_call(ctx, [ty_term, family, from_side, to_side, along], at)?;
     // The motive at each side, as a binding of the side: no lambda is

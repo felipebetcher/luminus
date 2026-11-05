@@ -52,7 +52,7 @@ send_all = async function (at: Ref(Ring), names: Names, sender: Sender(at, names
         (result = sent, sender = kept) = channel.try_send(at, item, waiting, sender = sender);
         match sent {
             .Sent {
-                next = add_wrap(a = i, b = 1).sum;
+                next = wrapping_sum(a = i, b = 1).sum;
                 .Yes = next < count else { .No { (sent = next, sender = kept, space = space, heap = heap) } };
                 (made = boxed, heap = after) = new_box(i = next, heap = heap);
                 match boxed {
@@ -124,7 +124,7 @@ receive = async function (at: Ref(Ring), names: Names, receiver: Receiver(at, na
         match came {
             .Got(value = boxed, receiver = kept) {
                 (number, heap = after) = open_box(item = boxed, heap = heap);
-                (sum = more) = add_wrap(a = sum, b = number);
+                (sum = more) = wrapping_sum(a = sum, b = number);
                 self(sum = more, spins = 0, receiver = kept, heap = after)
             }
             .Empty(receiver = kept) {

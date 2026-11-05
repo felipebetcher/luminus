@@ -59,7 +59,7 @@ add_one = function (state: Worker, thread: ThreadId, done: List(Event), host: Ho
     // it takes this thread's Blocking and gives it back.
     mutex.lock(flag);
     old = counter.deref;
-    next: u64 = match add_checked(a = old, b = 1) {
+    next: u64 = match checked_sum(a = old, b = 1) {
         .Ok(value = (sum = more)) { more }
         .Error { old }
     };

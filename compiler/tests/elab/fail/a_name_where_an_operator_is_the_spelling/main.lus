@@ -32,9 +32,9 @@ places = function (T: Type, cap: u64, k: i32, p: Part, q: Part,
 };
 
 // What stays: `nat(x) == nat(y)` is an equation of numbers, and `x == y` one
-// of words; `sub` is the total difference, no spelling of `-`; and a name
+// of words; `truncated_difference` is the total difference, no spelling of `-`; and a name
 // called on operands that take their type from their place has nothing an
 // operator could read.
 kept = function (x: u64, y: u64, n: Nat, same: nat(x) == nat(y), Z: Lt(.Zero, .Succ(n))) -> Nat {
-    sub(n, 1)
+    truncated_difference(n, 1)
 };

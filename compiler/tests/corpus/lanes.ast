@@ -34,11 +34,11 @@
     (field_pat
       (name insert))
     (field_pat
-      (name add_wrap))
+      (name wrapping_sum))
     (field_pat
-      (name sub_wrap))
+      (name wrapping_difference))
     (field_pat
-      (name mul_wrap))
+      (name wrapping_product))
     (field_pat
       (name min))
     (field_pat
@@ -54,15 +54,15 @@
     (field_pat
       (name rotate_right))
     (field_pat
-      (name popcount))
+      (name count_ones))
     (field_pat
-      (name clz))
+      (name count_leading_zeros))
     (field_pat
-      (name ctz))
+      (name count_trailing_zeros))
     (field_pat
-      (name bswap))
+      (name swap_bytes))
     (field_pat
-      (name bitreverse))
+      (name reverse_bits))
     (field_pat
       (name lt))
     (field_pat
@@ -70,7 +70,7 @@
     (field_pat
       (name select))
     (field_pat
-      (name reduce_add))
+      (name reduce_sum))
     (field_pat
       (name reduce_and))
     (field_pat
@@ -78,9 +78,9 @@
     (field_pat
       (name reduce_xor))
     (field_pat
-      (name reduce_min))
+      (name reduce_minimum))
     (field_pat
-      (name reduce_max))
+      (name reduce_maximum))
     (field_pat
       (name shuffle))
     (field_pat
@@ -158,7 +158,7 @@
               (name y))
             (arg same
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (name got))
                 (arg
@@ -201,7 +201,7 @@
             (field_pat same
               (name left)))
           (call
-            (name add_wrap)
+            (name wrapping_sum)
             (arg
               (name a))
             (arg
@@ -213,7 +213,7 @@
             (field_pat same
               (name right)))
           (call
-            (name add_wrap)
+            (name wrapping_sum)
             (arg a
               (name b))
             (arg b
@@ -304,7 +304,7 @@
                     (name sum))))
               (arg
                 (call
-                  (name rem)
+                  (name nat_total_remainder)
                   (arg
                     (call
                       (name mul)
@@ -338,7 +338,7 @@
             (field_pat same
               (name total)))
           (call
-            (name reduce_add)
+            (name reduce_sum)
             (arg
               (name v))))
         (let
@@ -503,7 +503,7 @@
               (name mask))
             (arg set
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (call
                     (name same)
@@ -513,7 +513,7 @@
                       (name below))))
                 (arg
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -603,7 +603,7 @@
                     (number 3))))
               (arg
                 (call
-                  (name rem)
+                  (name nat_total_remainder)
                   (arg
                     (call
                       (name add)
@@ -637,7 +637,7 @@
             (field_pat same
               (name each)))
           (call
-            (name add_wrap)
+            (name wrapping_sum)
             (arg a
               (name v))
             (arg b
@@ -1032,10 +1032,10 @@
               (name y))))
         (let
           (tuple
-            (field_pat diff
-              (name diff)))
+            (field_pat difference
+              (name difference)))
           (call
-            (name sub_wrap)
+            (name wrapping_difference)
             (arg
               (name a))
             (arg b
@@ -1045,7 +1045,7 @@
             (field_pat product
               (name product)))
           (call
-            (name mul_wrap)
+            (name wrapping_product)
             (arg
               (name a))
             (arg b
@@ -1271,7 +1271,7 @@
             (field_pat counts
               (name set)))
           (call
-            (name popcount)
+            (name count_ones)
             (arg
               (name a))))
         (let
@@ -1279,7 +1279,7 @@
             (field_pat counts
               (name leading)))
           (call
-            (name clz)
+            (name count_leading_zeros)
             (arg
               (name a))))
         (let
@@ -1287,7 +1287,7 @@
             (field_pat counts
               (name trailing)))
           (call
-            (name ctz)
+            (name count_trailing_zeros)
             (arg
               (name a))))
         (let
@@ -1295,7 +1295,7 @@
             (field_pat result
               (name swapped)))
           (call
-            (name bswap)
+            (name swap_bytes)
             (arg
               (name a))))
         (let
@@ -1303,7 +1303,7 @@
             (field_pat result
               (name reversed)))
           (call
-            (name bitreverse)
+            (name reverse_bits)
             (arg
               (name a))))
         (let
@@ -1355,7 +1355,7 @@
             (field_pat sum
               (name total)))
           (call
-            (name reduce_add)
+            (name reduce_sum)
             (arg v
               (name mixed))))
         (let
@@ -1387,7 +1387,7 @@
             (field_pat least
               (name lowest)))
           (call
-            (name reduce_min)
+            (name reduce_minimum)
             (arg v
               (name mixed))))
         (let
@@ -1395,7 +1395,7 @@
             (field_pat greatest
               (name highest)))
           (call
-            (name reduce_max)
+            (name reduce_maximum)
             (arg v
               (name mixed))))
         (let
@@ -1413,7 +1413,7 @@
             (field_pat greatest
               (name top)))
           (call
-            (name reduce_max)
+            (name reduce_maximum)
             (arg v
               (name wide))))
         (let
@@ -1431,7 +1431,7 @@
             (field_pat counts
               (name bits)))
           (call
-            (name popcount)
+            (name count_ones)
             (arg a
               (name bytes))))
         (let
@@ -1439,7 +1439,7 @@
             (field_pat sum
               (name bit_total)))
           (call
-            (name reduce_add)
+            (name reduce_sum)
             (arg v
               (name bits))))
         (let
@@ -1447,7 +1447,7 @@
             (field_pat result
               (name same_bytes)))
           (call
-            (name bswap)
+            (name swap_bytes)
             (arg a
               (name bytes))))
         (let
@@ -1495,7 +1495,7 @@
               (call
                 (name first)
                 (arg v
-                  (name diff)))
+                  (name difference)))
               (number 4294967292))
             (branch
               (ctor Yes)
@@ -2353,7 +2353,7 @@
             (field_pat sum
               (name first_sum)))
           (call
-            (name reduce_add)
+            (name reduce_sum)
             (arg v
               (name head))))
         (let
@@ -2501,7 +2501,7 @@
                     (field_pat sum
                       (name second_sum)))
                   (call
-                    (name reduce_add)
+                    (name reduce_sum)
                     (arg v
                       (name again))))
                 (tail
@@ -2577,7 +2577,7 @@
                     (field_pat sum
                       (name second_sum)))
                   (call
-                    (name reduce_add)
+                    (name reduce_sum)
                     (arg v
                       (name again))))
                 (tail

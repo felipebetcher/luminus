@@ -1141,7 +1141,7 @@ bump = function (
     (saw = first_view) = atomic.in_none();
     (got = old, seen = lent_1, saw = here_1) = atomic.seq_load(at = c, saw = first_view);
     atomic.at_elim(saw = here_1, kept = lent_1);
-    next: u64 = match add_checked(a = old, b = 1) {
+    next: u64 = match checked_sum(a = old, b = 1) {
         .Ok(value = (sum = more)) { more }
         .Error { old }
     };

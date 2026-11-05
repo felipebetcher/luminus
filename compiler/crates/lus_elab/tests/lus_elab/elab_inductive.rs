@@ -747,7 +747,7 @@ fn the_dump_of_constructors_is_pinned() {
 
 #[test]
 fn a_constructor_field_that_is_a_function_into_the_type_elaborates() {
-    // `Acc` of the prelude: the field of its one constructor is a function
+    // `Accessible` of the prelude: the field of its one constructor is a function
     // whose result is the type itself at another index. Its result gives every
     // parameter back, so the type has no index of its own.
     let out = main(

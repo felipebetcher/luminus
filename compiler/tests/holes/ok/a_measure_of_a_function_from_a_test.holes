@@ -1,11 +1,11 @@
 hole compiler/tests/holes/ok/a_measure_of_a_function_from_a_test/main.lus:12:18
-  goal Fits(Add, index, 1)
+  goal Fits(Sum, index, 1)
   hypothesis more: index < upper
   hypothesis the hypothesis of the branch `.Yes(proof = more)` at line 9: lt(a = index, b = upper) == Yes
   decided
 hole compiler/tests/holes/ok/a_measure_of_a_function_from_a_test/main.lus:12:5
-  goal sub(upper, sum) < sub(upper, index)
+  goal truncated_difference(upper, sum) < truncated_difference(upper, index)
   hypothesis more: index < upper
   hypothesis the hypothesis of the branch `.Yes(proof = more)` at line 9: lt(a = index, b = upper) == Yes
-  hypothesis the `same` of `index + 1` at line 12: Is(Add, sum, index, 1)
+  hypothesis the `same` of `index + 1` at line 12: Is(Sum, sum, index, 1)
   decided

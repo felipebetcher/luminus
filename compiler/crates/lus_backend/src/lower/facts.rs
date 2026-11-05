@@ -28,8 +28,8 @@
 //! holds. A size is the target's, so it is settled with the layouts.
 //!
 //! **A power of two.** A word whose value a proof beside it says is
-//! `pow2(k)` has one bit set: a parameter of the function, or a field of a
-//! record it takes, next to a binder or a field of type `Equal(nat(x), pow2(k))`.
+//! `power_of_two(k)` has one bit set: a parameter of the function, or a field of a
+//! record it takes, next to a binder or a field of type `Equal(nat(x), power_of_two(k))`.
 //! The proof is erased and the word is not, so LLVM is told at the entry
 //! (`llvm::facts`), where it turns a remainder by the word into a mask.
 
@@ -172,7 +172,7 @@ pub fn facts_of(of: &FactsOf<'_>) -> (FunctionFacts, Vec<(usize, Lay)>) {
     (facts, sized)
 }
 
-/// The variable a type says is a power of two: `Equal(nat(x), pow2(k))`, either
+/// The variable a type says is a power of two: `Equal(nat(x), power_of_two(k))`, either
 /// way round, with `x` a variable. `nat` is the value of an unsigned integer
 /// (`machine.lus`), so `x` has one bit set.
 pub fn power_of_two<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Option<Lvl> {

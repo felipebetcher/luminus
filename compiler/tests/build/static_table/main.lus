@@ -66,9 +66,9 @@ main = function (host: Host(.Nil)) -> Exited {
         .Yes { puts(text = "the addresses in the table are followed"); }
         .No { puts(text = "the table is wrong"); }
     };
-    (sum = cells) = add_wrap(a = one.deref, b = two.deref);
-    (sum = fields) = add_wrap(a = cell.right, b = eight);
-    (sum = both) = add_wrap(a = cells, b = fields);
-    (sum = status) = add_wrap(a = both, b = eleven);
+    (sum = cells) = wrapping_sum(a = one.deref, b = two.deref);
+    (sum = fields) = wrapping_sum(a = cell.right, b = eight);
+    (sum = both) = wrapping_sum(a = cells, b = fields);
+    (sum = status) = wrapping_sum(a = both, b = eleven);
     exit(status)
 };

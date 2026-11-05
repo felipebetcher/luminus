@@ -8,11 +8,11 @@ module std.prelude
   item pub Not def after 2
   item pub absurd def after 3
   item pub Equal def after 4
-  item pub sym def after 5
-  item pub trans def after 6
-  item pub cong def after 7
+  item pub symmetry def after 5
+  item pub transitivity def after 6
+  item pub congruence def after 7
   item pub cast def after 8
-  item pub cong_with def after 9
+  item pub congruence_with def after 9
   item pub cast_with def after 10
   item pub Option def after 11
   item pub Result def after 12
@@ -25,19 +25,19 @@ module std.prelude
   item pub NoMask extern after 19
   item pub Nat def after 20
   item pub add def after 21
-  item pub sub def after 22
+  item pub truncated_difference def after 22
   item pub half def after 23
-  item pub pow2 def after 24
+  item pub power_of_two def after 24
   item pub mul def after 25
   item div_count def after 26
   item rem_count def after 27
-  item pub div def after 28
-  item pub rem def after 29
+  item pub nat_total_quotient def after 28
+  item pub nat_total_remainder def after 29
   item pub Bitwise def after 30
   item bit def after 31
   item pub bitwise def after 32
-  item pub lesser def after 33
-  item pub greater def after 34
+  item pub nat_minimum def after 33
+  item pub nat_maximum def after 34
   item pub ones def after 35
   item pub leading_zeros def after 36
   item pub trailing_zeros def after 37
@@ -75,18 +75,18 @@ module std.prelude
   item pub div_unique def after 69
   item pub div_scale def after 70
   item pub Int def after 71
-  item pub int_diff def after 72
-  item pub int_neg def after 73
+  item pub int_difference def after 72
+  item pub int_negation def after 73
   item pub magnitude def after 74
   item pub int_add def after 75
   item pub int_sub def after 76
   item pub int_mul def after 77
-  item pub int_div def after 78
-  item pub int_rem def after 79
-  item pub int_floor def after 80
-  item pub int_mod def after 81
-  item pub int_lesser def after 82
-  item pub int_greater def after 83
+  item pub int_total_quotient def after 78
+  item pub int_total_remainder def after 79
+  item pub floored_quotient def after 80
+  item pub modulo def after 81
+  item pub int_minimum def after 82
+  item pub int_maximum def after 83
   item pub IntLe def after 84
   item pub IntLt def after 85
   item pub magnitude_same def after 86
@@ -113,9 +113,9 @@ module std.prelude
   item pub int_mul_lt_cancel def after 107
   item pub int_le_dec def after 108
   item pub depth extern after 109
-  item pub Acc def after 110
+  item pub Accessible def after 110
   item pub acc_below def after 111
-  item pub wf_nat def after 112
+  item pub nat_well_founded def after 112
   item pub Lex def after 113
   item pub lex_acc def after 114
   item pub wf_lex def after 115
@@ -254,7 +254,7 @@ module std.machine
   item pub nat_inj def after 25
   item pub nonneg_inj def after 26
   item pub pattern def after 27
-  item pub Arith def after 28
+  item pub Arithmetic def after 28
   item pub nat_op def after 29
   item pub int_op def after 30
   item pub Is def after 31
@@ -282,35 +282,35 @@ module std.machine
   item pub shift_right extern after 53
   item pub lt extern after 54
   item pub eq extern after 55
-  item pub add_wrap extern after 56
-  item pub sub_wrap extern after 57
-  item pub mul_wrap extern after 58
-  item pub add_checked extern after 59
-  item pub sub_checked extern after 60
-  item pub mul_checked extern after 61
-  item pub div_checked extern after 62
-  item pub rem_checked extern after 63
-  item pub shift_left_checked extern after 64
-  item pub shift_right_checked extern after 65
+  item pub wrapping_sum extern after 56
+  item pub wrapping_difference extern after 57
+  item pub wrapping_product extern after 58
+  item pub checked_sum extern after 59
+  item pub checked_difference extern after 60
+  item pub checked_product extern after 61
+  item pub checked_quotient extern after 62
+  item pub checked_remainder extern after 63
+  item pub checked_shift_left extern after 64
+  item pub checked_shift_right extern after 65
   item pub Complement def after 66
-  item pub Min def after 67
-  item pub Max def after 68
+  item pub Minimum def after 67
+  item pub Maximum def after 68
   item pub not extern after 69
-  item pub popcount extern after 70
-  item pub clz extern after 71
-  item pub ctz extern after 72
-  item pub bswap extern after 73
-  item pub bitreverse extern after 74
+  item pub count_ones extern after 70
+  item pub count_leading_zeros extern after 71
+  item pub count_trailing_zeros extern after 72
+  item pub swap_bytes extern after 73
+  item pub reverse_bits extern after 74
   item pub min extern after 75
   item pub max extern after 76
   item pub rotate_left extern after 77
   item pub rotate_right extern after 78
-  item pub mul_wide extern after 79
-  item pub add_carry extern after 80
-  item pub sub_borrow extern after 81
+  item pub wide_product extern after 79
+  item pub sum_with_carry extern after 80
+  item pub difference_with_borrow extern after 81
   item pub convert extern after 82
-  item pub convert_checked extern after 83
-  item pub convert_wrap extern after 84
+  item pub checked_convert extern after 83
+  item pub wrapping_convert extern after 84
 module std.logical
   path std/logical.lus
   state ok
@@ -1108,7 +1108,7 @@ module std.atomic
   bound ThreadId = invariant.ThreadId
   bound Bound = invariant.Bound
   bound Mask = invariant.Mask
-  item pub Order def after 3
+  item pub MemoryOrder def after 3
   item pub Reads def after 4
   item pub Writes def after 5
   item pub Stamp def after 6
@@ -1117,7 +1117,7 @@ module std.atomic
   item pub time_at def after 9
   item pub none def after 10
   item pub join def after 11
-  item pub ViewLe def after 12
+  item pub ViewLessOrEqual def after 12
   item pub In extern after 13
   item pub Acquires extern after 14
   item pub Releases extern after 15
@@ -1263,7 +1263,7 @@ module std.arc
   bound Phase = atomic.Phase
   bound Write = atomic.Write
   bound View = atomic.View
-  bound ViewLe = atomic.ViewLe
+  bound ViewLessOrEqual = atomic.ViewLessOrEqual
   bound Wrote = atomic.Wrote
   bound view = atomic.view
   bound none = atomic.none
@@ -1443,7 +1443,7 @@ module std.rationals
   bound part_fraction_cross = memory.part_fraction_cross
   bound part_fraction_eq = memory.part_fraction_eq
   bound part_fraction_top_bottom = memory.part_fraction_top_bottom
-  item pub Rat def after 1
+  item pub Rational def after 1
   item pub rat_top def after 2
   item pub rat_bottom def after 3
   item pub rat_fraction def after 4
@@ -1455,7 +1455,7 @@ module std.rationals
   item pub rat_mul def after 10
   item pub rat_inverse def after 11
   item pub rat_div def after 12
-  item pub RatLe def after 13
+  item pub RationalLessOrEqual def after 13
   item pub RatLt def after 14
   item pub rat_bottom_pos def after 15
   item fraction_pos def after 16
@@ -1492,7 +1492,7 @@ module std.rationals
   item pub rat_le_lt_trans def after 47
   item pub rat_lt_le_trans def after 48
   item pub rat_le_antisym def after 49
-  item pub rat_le_dec def after 50
+  item pub decide_less_or_equal def after 50
   item pub rat_not_le def after 51
   item pub rat_le_add def after 52
   item pub rat_lt_add def after 53
@@ -1529,7 +1529,7 @@ module std.floats
   reaches std.prelude silent
   reaches std.machine silent
   reaches std.rationals
-  bound Rat = rationals.Rat
+  bound Rational = rationals.Rational
   bound rat_fraction = rationals.rat_fraction
   bound rat_top = rationals.rat_top
   bound rat_bottom = rationals.rat_bottom
@@ -1553,8 +1553,8 @@ module std.floats
   item pub Class def after 18
   item pub class_of def after 19
   item pub negate extern after 20
-  item pub abs extern after 21
-  item pub copysign extern after 22
+  item pub absolute extern after 21
+  item pub copy_sign extern after 22
   item pub is_negative extern after 23
   item pub is_nan extern after 24
   item pub is_infinite extern after 25
@@ -1604,7 +1604,7 @@ module std.floats
   item pub difference_outcome def after 69
   item pub product_outcome def after 70
   item pub quotient_outcome def after 71
-  item pub isqrt def after 72
+  item pub integer_square_root def after 72
   item pub root_bits def after 73
   item pub root_outcome def after 74
   item pub fused_outcome def after 75
@@ -1637,8 +1637,8 @@ module examples.floating
   bound BeforeOrSame = floats.BeforeOrSame
   bound Same = floats.Same
   bound negate = floats.negate
-  bound abs = floats.abs
-  bound copysign = floats.copysign
+  bound absolute = floats.absolute
+  bound copy_sign = floats.copy_sign
   bound is_negative = floats.is_negative
   bound is_nan = floats.is_nan
   bound is_infinite = floats.is_infinite
@@ -1677,7 +1677,7 @@ module std.rounding
   reaches std.floats
   bound part_top_pos = memory.part_top_pos
   bound part_fraction = memory.part_fraction
-  bound Rat = rationals.Rat
+  bound Rational = rationals.Rational
   bound rat_fraction = rationals.rat_fraction
   bound rat_top = rationals.rat_top
   bound rat_bottom = rationals.rat_bottom
@@ -1689,7 +1689,7 @@ module std.rounding
   bound rat_mul = rationals.rat_mul
   bound rat_inverse = rationals.rat_inverse
   bound rat_div = rationals.rat_div
-  bound RatLe = rationals.RatLe
+  bound RationalLessOrEqual = rationals.RationalLessOrEqual
   bound RatLt = rationals.RatLt
   bound rat_bottom_pos = rationals.rat_bottom_pos
   bound rat_fraction_top_bottom = rationals.rat_fraction_top_bottom
@@ -1707,7 +1707,7 @@ module std.rounding
   bound rat_mul_assoc = rationals.rat_mul_assoc
   bound rat_le_refl = rationals.rat_le_refl
   bound rat_le_trans = rationals.rat_le_trans
-  bound rat_le_dec = rationals.rat_le_dec
+  bound decide_less_or_equal = rationals.decide_less_or_equal
   bound rat_not_le = rationals.rat_not_le
   bound rat_le_mul = rationals.rat_le_mul
   bound rat_neg_neg = rationals.rat_neg_neg
@@ -1773,7 +1773,7 @@ module std.rounding
   bound fused_outcome = floats.fused_outcome
   bound root_outcome = floats.root_outcome
   bound root_bits = floats.root_bits
-  bound isqrt = floats.isqrt
+  bound integer_square_root = floats.integer_square_root
   bound sum = floats.sum
   bound difference = floats.difference
   bound product = floats.product
@@ -2041,8 +2041,8 @@ module examples.error
   bound is_infinite = floats.is_infinite
   bound round = floats.round
   bound Mode = floats.Mode
-  bound Rat = rationals.Rat
-  bound RatLe = rationals.RatLe
+  bound Rational = rationals.Rational
+  bound RationalLessOrEqual = rationals.RationalLessOrEqual
   bound rat_abs = rationals.rat_abs
   bound rat_sub = rationals.rat_sub
   bound rat_add = rationals.rat_add
@@ -2105,9 +2105,9 @@ module std.simd
   item pub shuffled def after 33
   item pub indices_below def after 34
   item pub shuffle extern after 35
-  item pub add_wrap extern after 36
-  item pub sub_wrap extern after 37
-  item pub mul_wrap extern after 38
+  item pub wrapping_sum extern after 36
+  item pub wrapping_difference extern after 37
+  item pub wrapping_product extern after 38
   item pub min extern after 39
   item pub max extern after 40
   item pub and extern after 41
@@ -2118,11 +2118,11 @@ module std.simd
   item pub shift_right extern after 46
   item pub rotate_left extern after 47
   item pub rotate_right extern after 48
-  item pub popcount extern after 49
-  item pub clz extern after 50
-  item pub ctz extern after 51
-  item pub bswap extern after 52
-  item pub bitreverse extern after 53
+  item pub count_ones extern after 49
+  item pub count_leading_zeros extern after 50
+  item pub count_trailing_zeros extern after 51
+  item pub swap_bytes extern after 52
+  item pub reverse_bits extern after 53
   item pub lt extern after 54
   item pub eq extern after 55
   item pub select extern after 56
@@ -2130,12 +2130,12 @@ module std.simd
   item pub bits_lanes def after 58
   item pub least_lanes def after 59
   item pub greatest_lanes def after 60
-  item pub reduce_add extern after 61
+  item pub reduce_sum extern after 61
   item pub reduce_and extern after 62
   item pub reduce_or extern after 63
   item pub reduce_xor extern after 64
-  item pub reduce_min extern after 65
-  item pub reduce_max extern after 66
+  item pub reduce_minimum extern after 65
+  item pub reduce_maximum extern after 66
   item pub cell_bits def after 67
   item pub load_lanes extern after 68
   item pub load_lanes_aligned extern after 69
@@ -2163,9 +2163,9 @@ module examples.lanes
   bound splat = simd.splat
   bound extract = simd.extract
   bound insert = simd.insert
-  bound add_wrap = simd.add_wrap
-  bound sub_wrap = simd.sub_wrap
-  bound mul_wrap = simd.mul_wrap
+  bound wrapping_sum = simd.wrapping_sum
+  bound wrapping_difference = simd.wrapping_difference
+  bound wrapping_product = simd.wrapping_product
   bound min = simd.min
   bound max = simd.max
   bound not = simd.not
@@ -2173,20 +2173,20 @@ module examples.lanes
   bound shift_right = simd.shift_right
   bound rotate_left = simd.rotate_left
   bound rotate_right = simd.rotate_right
-  bound popcount = simd.popcount
-  bound clz = simd.clz
-  bound ctz = simd.ctz
-  bound bswap = simd.bswap
-  bound bitreverse = simd.bitreverse
+  bound count_ones = simd.count_ones
+  bound count_leading_zeros = simd.count_leading_zeros
+  bound count_trailing_zeros = simd.count_trailing_zeros
+  bound swap_bytes = simd.swap_bytes
+  bound reverse_bits = simd.reverse_bits
   bound lt = simd.lt
   bound eq = simd.eq
   bound select = simd.select
-  bound reduce_add = simd.reduce_add
+  bound reduce_sum = simd.reduce_sum
   bound reduce_and = simd.reduce_and
   bound reduce_or = simd.reduce_or
   bound reduce_xor = simd.reduce_xor
-  bound reduce_min = simd.reduce_min
-  bound reduce_max = simd.reduce_max
+  bound reduce_minimum = simd.reduce_minimum
+  bound reduce_maximum = simd.reduce_maximum
   bound shuffle = simd.shuffle
   bound load_lanes = simd.load_lanes
   bound load_lanes_aligned = simd.load_lanes_aligned
@@ -3223,11 +3223,11 @@ module std.channel
   bound Mask = invariant.Mask
   bound Invariant = invariant.Invariant
   bound Stake = invariant.Stake
-  bound Order = atomic.Order
+  bound MemoryOrder = atomic.MemoryOrder
   bound Phase = atomic.Phase
   bound Write = atomic.Write
   bound View = atomic.View
-  bound ViewLe = atomic.ViewLe
+  bound ViewLessOrEqual = atomic.ViewLessOrEqual
   bound In = atomic.In
   bound Sees = atomic.Sees
   bound At = atomic.At

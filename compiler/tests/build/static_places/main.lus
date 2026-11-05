@@ -49,9 +49,9 @@ main = function (host: Host(.Nil)) -> Exited {
         .Yes { puts(text = "the fields are written in place"); }
         .No { puts(text = "the cell is wrong"); }
     };
-    (sum = fields) = add_wrap(a = left, b = right);
-    (sum = cells) = add_wrap(a = second(), b = last());
-    (sum = both) = add_wrap(a = fields, b = cells);
-    (sum = status) = add_wrap(a = both, b = right_of_pair());
+    (sum = fields) = wrapping_sum(a = left, b = right);
+    (sum = cells) = wrapping_sum(a = second(), b = last());
+    (sum = both) = wrapping_sum(a = fields, b = cells);
+    (sum = status) = wrapping_sum(a = both, b = right_of_pair());
     exit(status)
 };

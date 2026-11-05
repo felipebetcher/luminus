@@ -484,7 +484,7 @@ impl Laid {
     }
 }
 
-/// How many bytes a word is: an address is a number below `pow2(64)`
+/// How many bytes a word is: an address is a number below `power_of_two(64)`
 /// (`lang.md` 2.10).
 const WORD: u32 = 8;
 

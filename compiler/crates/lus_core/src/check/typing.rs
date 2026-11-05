@@ -1110,7 +1110,7 @@ pub fn has_length<'r>(
 /// the prelude for each (`lang.md` 2.10): `.Nil` and `.Cons`, `[e; k]`,
 /// `append`, `take`, `drop`, `update`, `set_nth` and `contents`, and a term
 /// of type `Array(T, m)`, whose content has `m` items. `take` and `drop`
-/// truncate, as `sub` does. Anything else is `length` of it. `None` in a
+/// truncate, as `truncated_difference` does. Anything else is `length` of it. `None` in a
 /// library that lacks the function of the prelude a reading needs.
 ///
 /// # Cost
@@ -1187,7 +1187,7 @@ pub fn content_length<'r>(
             && let [of, count, items] = args.as_ref()
         {
             // The lesser of the two, as `lang.md` 2.10 writes it:
-            // `sub(length(c), sub(length(c), n))`.
+            // `truncated_difference(length(c), truncated_difference(length(c), n))`.
             let all = content_length(cx, levels, locals, items, of, next)?;
             let Some(all) = all else {
                 return Ok(None);

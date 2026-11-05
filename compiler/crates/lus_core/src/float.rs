@@ -76,9 +76,9 @@ pub enum FloatOp {
     FromBits,
     /// `negate(x)`: the sign bit flipped.
     Negate,
-    /// `abs(x)`: the sign bit cleared.
+    /// `absolute(x)`: the sign bit cleared.
     Abs,
-    /// `copysign(x, y)`: `x` with the sign bit of `y`.
+    /// `copy_sign(x, y)`: `x` with the sign bit of `y`.
     Copysign,
     /// `is_negative(x)`: whether the sign bit is set.
     IsNegative,
@@ -453,7 +453,7 @@ pub fn sign_mask(precision: Precision) -> u64 {
     1u64 << (precision.width().bits() - 1)
 }
 
-/// What `negate`, `abs` and `copysign` give, on bits: each changes the sign
+/// What `negate`, `absolute` and `copy_sign` give, on bits: each changes the sign
 /// bit alone.
 ///
 /// # Cost

@@ -150,9 +150,9 @@ chain_snoc = function (
             .Link(first, more, item = head) = chained;
             // The node after `entry` is the same one, with `last` at the end.
             moved = first_snoc(rest, last, after);
-            linked = trans(
+            linked = transitivity(
                 first,
-                cong(function (next) { Node.Node(item = head, prev = before, next) }, sym(moved)),
+                congruence(function (next) { Node.Node(item = head, prev = before, next) }, symmetry(moved)),
             );
             .Link(linked, self(last, more, holds))
         }
@@ -201,12 +201,12 @@ chain_unsnoc = function (
                 more,
             );
             moved = first_snoc(rest, last, after);
-            linked = trans(
+            linked = transitivity(
                 first,
-                cong(function (next) { Node.Node(item = head, prev = before, next) }, moved),
+                congruence(function (next) { Node.Node(item = head, prev = before, next) }, moved),
             );
             .Ended(
-                cong(function (list) { List.Cons(head, list) }, same),
+                congruence(function (list) { List.Cons(head, list) }, same),
                 .Link(linked, inner),
                 holds,
                 front = .Cons(head, shorter),
@@ -218,7 +218,7 @@ chain_unsnoc = function (
 // ---- Moves of the list of entries ------------------------------------------
 // Tracked functions: each takes tokens and gives tokens, and none is code.
 
-// Two equal lists stay equal with the same entry at the end. `cong` over
+// Two equal lists stay equal with the same entry at the end. `congruence` over
 // `function (list) { snoc(list, last) }` says it too, but that lambda
 // captures `last`, which holds an `Access` (lang.md 2.5). Here `last` is a
 // binder, so nothing is captured.
@@ -382,10 +382,10 @@ take_last = tracked function (
                 moved,
                 init = shorter,
             );
-            end_same = cong(function (list) { last_or(.None, list) }, split);
-            here = trans(sym(last_snoc(.None, shorter, final)), trans(sym(end_same), ends));
-            start_same = cong(function (list) { first_or(list, after) }, split);
-            begins = trans(start_same, first_snoc(shorter, final, after));
+            end_same = congruence(function (list) { last_or(.None, list) }, split);
+            here = transitivity(symmetry(last_snoc(.None, shorter, final)), transitivity(symmetry(end_same), ends));
+            start_same = congruence(function (list) { first_or(list, after) }, split);
+            begins = transitivity(start_same, first_snoc(shorter, final, after));
             // The entry is at `at`, and its tokens go into scope.
             .Refl = here;
             .Entry = final;
@@ -584,7 +584,7 @@ pub push_back = function (
             new_entry: tracked Entry(A, inst) = .Entry(at = p);
             (same = one) = add_last(last = old_entry);
             (same = two) = add_last(last = new_entry);
-            joined = trans(snoc_same(new_entry, sym(one)), sym(two));
+            joined = transitivity(snoc_same(new_entry, symmetry(one)), symmetry(two));
             // The chain: the old last node points on to the new one, which
             // points back to it.
             old_link = chain_snoc(
@@ -603,9 +603,9 @@ pub push_back = function (
             // The list starts where it did, and ends at the new node.
             old_first = first_snoc(shorter, old_entry, .Some(value = p));
             new_first = first_snoc(snoc(shorter, old_entry), new_entry, .None);
-            start_same = cong(function (list) { first_or(list, .None) }, joined);
+            start_same = congruence(function (list) { first_or(list, .None) }, joined);
             new_last = last_snoc(.None, snoc(shorter, old_entry), new_entry);
-            end_same = cong(function (list) { last_or(.None, list) }, joined);
+            end_same = congruence(function (list) { last_or(.None, list) }, joined);
             (state = left, pushed = .Ok(value = .DList(
                 head,
                 tail = .Some(value = p),
@@ -680,13 +680,13 @@ pub pop_back = function (
             relinked = cast(
                 value = link,
                 Family = function (list) { Chained(list, .None, .None, kept) },
-                eq = sym(joined),
+                eq = symmetry(joined),
             );
             // The list starts where it did, and ends at that node.
             new_first = first_snoc(least, second_entry, .None);
-            start_same = cong(function (list) { first_or(list, .None) }, joined);
+            start_same = congruence(function (list) { first_or(list, .None) }, joined);
             new_last = last_snoc(.None, least, second_entry);
-            end_same = cong(function (list) { last_or(.None, list) }, joined);
+            end_same = congruence(function (list) { last_or(.None, list) }, joined);
             (
                 state = freed,
                 got,

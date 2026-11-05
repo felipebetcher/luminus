@@ -48,7 +48,7 @@ Moved = type (out: Ref(One), out_names: Names, back: Ref(One), back_names: Names
 
 // The round after a move that ends one: the next, or the close after the last.
 after_round = function (r: u64) -> (r: u64, phase: u64) {
-    next = add_wrap(a = r, b = 1).sum;
+    next = wrapping_sum(a = r, b = 1).sum;
     match next < rounds {
         .Yes { (r = next, phase = 0) }
         .No { (r = next, phase = 2) }

@@ -17,7 +17,7 @@ report = bench.report;
 
 prefix = function (
     count: u64,
-    small: count < pow2(32),
+    small: count < power_of_two(32),
     values: Ref(Array(u32, count)),
     from: ghost Array(u32, count),
     from_filled: Filled(from),

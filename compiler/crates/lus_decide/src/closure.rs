@@ -6,7 +6,7 @@
 //! normal form, numbers the atoms, curries each application into one-argument
 //! steps, and says at each step whether congruence may be taken there. The
 //! closure answers whether two terms are equal, and [`Closure::explain`] says
-//! why: a chain of steps that a term of `trans`, `sym` and `cong` is built from.
+//! why: a chain of steps that a term of `transitivity`, `symmetry` and `congruence` is built from.
 //!
 //! Two calls are congruent when every position where their arguments differ is
 //! one that nothing depends on (`lang.md` 3.2). The caller states which
@@ -89,7 +89,7 @@ pub enum Step {
         /// The reason the caller gave.
         why: Reason,
         /// Whether the merge was recorded the other way round, so that a reader
-        /// has to turn it around with `sym`.
+        /// has to turn it around with `symmetry`.
         flipped: bool,
     },
     /// Congruence between two applications: `from` is `Apply(f, x)`, `to` is

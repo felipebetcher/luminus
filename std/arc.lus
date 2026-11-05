@@ -41,7 +41,7 @@ memory = std.memory;
 invariant = std.invariant;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
 atomic = std.atomic;
-(Phase, Write, View, ViewLe, Wrote, view, none) = std.atomic;
+(Phase, Write, View, ViewLessOrEqual, Wrote, view, none) = std.atomic;
 (Cell, Seen, Turn, TurnOf, At, Exchanged) = std.atomic;
 
 // ---- The count of handles --------------------------------------------------
@@ -409,7 +409,7 @@ count_drop = tracked function (
     more: 1 < handles,
     count: Count(id, handles, out),
     handle: Handle(id, q),
-) -> (rest: Part, sum: out == part_sum(q, rest), count: Count(id, sub(handles, 1), rest)) {
+) -> (rest: Part, sum: out == part_sum(q, rest), count: Count(id, truncated_difference(handles, 1), rest)) {
     (both = joined, told = said) = weigh(count = count);
     .Others(others, left, many, parts) = said else {
         .Only(one, all) { match absurd(T = Empty) { } }
@@ -963,7 +963,7 @@ pub clone = function (
     // found it (lang.md 2.14). A value of the count that is zero is .Final,
     // and no exchange expects it: `some` says the guess is not zero.
     loop (guess: u64 = seed, some: ghost { 0 < nat(guess) } = seeded, handle: Handle(count_id, mine)) unbounded {
-        .Ok(value = (sum = more)) = add_checked(a = guess, b = 1) else {
+        .Ok(value = (sum = more)) = checked_sum(a = guess, b = 1) else {
             .Error {
                 (
                     first = .Arc(
@@ -1074,10 +1074,10 @@ one_less = tracked function (
     shown: View,
     here: View,
     same: old == count,
-    taken: after == sub(count, 1),
-    above: ViewLe(view(last), view(next)),
-    grew: ViewLe(shown, here),
-    carries: ViewLe(here, view(next)),
+    taken: after == truncated_difference(count, 1),
+    above: ViewLessOrEqual(view(last), view(next)),
+    grew: ViewLessOrEqual(shown, here),
+    carries: ViewLessOrEqual(here, view(next)),
     held: At(Guards(block, id, handles, name, value, count), view(last)),
     gift: At(Mine(block, handles, name, value, mine), shown),
     seen: At(Seen(block.count.ref, id, mine), here),
@@ -1269,7 +1269,7 @@ pub drop = function (
     ) = atomic.rmw(
         at = block.count.ref,
         by = 1,
-        op = .Sub,
+        op = .Difference,
         order = .Release,
         released = none,
         open = open_above(eq(a = count, b = 0), _),

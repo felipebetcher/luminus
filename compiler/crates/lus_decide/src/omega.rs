@@ -22,7 +22,7 @@
 //!   Everything below is the search over integers.
 //! - **Facts first.** Inside a component only the plain facts are searched.
 //!   A guarded fact or a difference is read only when an assignment breaks it:
-//!   a truncated `sub` is then a `Split` at its guard with a `Use` on each
+//!   a truncated `truncated_difference` is then a `Split` at its guard with a `Use` on each
 //!   side, and a difference is a `Split` in three whose middle ends at
 //!   `End::Differ`.
 //! - **Facts carry their proof.** A fact in hand is its term together with the
@@ -63,9 +63,9 @@ use crate::row::Row;
 /// so a proof that leaves here is one the checker can still read.
 ///
 /// A step of that depth costs the search a stack frame only where the step is
-/// a `Split`: the run of `Add` and `Divide` steps between two splits is a
+/// a `Split`: the run of `Sum` and `Divide` steps between two splits is a
 /// list and not a recursion. So a branch is as deep in frames as it has
-/// splits, and a chain of truncated `sub`s splits once for each `sub`. The
+/// splits, and a chain of truncated `truncated_difference`s splits once for each `truncated_difference`. The
 /// work below runs out long before that depth does: a chain of three hundred
 /// odd is where it stops, which is a thousand frames or so.
 const MAX_CERTIFICATE: u32 = MAX_DEPTH;
@@ -74,7 +74,7 @@ const MAX_CERTIFICATE: u32 = MAX_DEPTH;
 /// problem that grows without end is a fault and not a hang.
 ///
 /// A round of the elimination reads every fact in hand, and a branch starts
-/// its rounds over, so a chain of `n` truncated `sub`s costs about `n` cubed.
+/// its rounds over, so a chain of `n` truncated `truncated_difference`s costs about `n` cubed.
 /// This is what a chain of a few hundred spends.
 pub const BUDGET: u64 = 100_000_000;
 
@@ -613,7 +613,7 @@ struct Fact {
     /// True once the common factor of the coefficients has been taken out.
     /// A fact that has not changed since is not divided again: the greatest
     /// common divisor is the dearest thing in a round, and a long chain of
-    /// truncated `sub`s brings the same facts round after round.
+    /// truncated `truncated_difference`s brings the same facts round after round.
     whole: bool,
 }
 
@@ -824,7 +824,7 @@ impl Search<'_> {
     /// A term of the search written over the problem's own unknowns.
     ///
     /// Every unknown the search made stands for an integer combination of
-    /// them, so this is what a step of the certificate names. `Add` keeps its
+    /// them, so this is what a step of the certificate names. `Sum` keeps its
     /// multipliers under it, a `Divide` by `g` stays one (each coefficient
     /// here is that coefficient times whole numbers, and the constant moves
     /// by a multiple of `g`), and a `Split` is emitted on the written-back
@@ -993,7 +993,7 @@ impl Search<'_> {
     /// Splits at the guard of one guarded fact: on the high side the guard
     /// itself is in hand, so the fact it carries is read there, and on the low
     /// side the mirror guard is what holds, so the guarded fact of that guard
-    /// is read instead. A truncated `sub` is two guarded facts that mirror
+    /// is read instead. A truncated `truncated_difference` is two guarded facts that mirror
     /// each other (`lang.md` 3.1), so both sides read one.
     fn split_guard(
         &mut self,
@@ -1558,7 +1558,7 @@ fn absorb(facts: &mut Vec<Fact>, coming: &mut Vec<Fact>, emitter: &mut Emitter) 
     }
     ready.sort_by(order);
     // What was in hand was in order already, so only what came in is sorted.
-    // A round that takes one unknown out of a long chain of truncated `sub`s
+    // A round that takes one unknown out of a long chain of truncated `truncated_difference`s
     // changes a handful of facts and leaves the others where they were, and
     // sorting them all again each round would be the square of the chain. A
     // few of them go straight to their place; many are merged.
@@ -1737,7 +1737,7 @@ fn quotient(value: &Int, modulus: &Int) -> Int {
 
 /// The facts with the unknown replaced by what the equality says it is. The
 /// right multiple of the half that has the opposite sign cancels it, so every
-/// multiplier is a natural number and each new fact is one `Add`.
+/// multiplier is a natural number and each new fact is one `Sum`.
 fn substitute(
     facts: &mut Vec<Fact>,
     plus: usize,
@@ -1749,7 +1749,7 @@ fn substitute(
         return Vec::new();
     };
     // A fact that does not name the unknown stays where it is, in order, and
-    // is not copied: a chain of truncated `sub`s leaves most facts untouched
+    // is not copied: a chain of truncated `truncated_difference`s leaves most facts untouched
     // by each substitution.
     let touched: Vec<Fact> = facts
         .extract_if(.., |fact| !fact.term.coefficient(unknown).is_zero())
@@ -1786,7 +1786,7 @@ struct Sides {
 /// The bounds of every unknown the facts name, counted in one walk over them.
 ///
 /// It is one walk and not one for each unknown: a problem that brings a long
-/// chain of truncated `sub`s in has as many unknowns as facts, and counting
+/// chain of truncated `truncated_difference`s in has as many unknowns as facts, and counting
 /// each unknown against every fact would be the square of that at every
 /// branch.
 fn tally(facts: &[Fact]) -> BTreeMap<Unknown, Sides> {

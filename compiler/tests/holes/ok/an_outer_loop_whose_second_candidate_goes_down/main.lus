@@ -1,7 +1,7 @@
 // The inner loop is the last thing of the outer body, so its exit may jump
 // to the outer loop (lang.md 2.14). The jump keeps `i` and halves `r`. The
-// first candidate of the outer loop, `sub(nat(n), nat(i))`, does not go down
-// at it; the second, `sub(nat(r), nat(0))` from the test `0 < r`, does at the
+// first candidate of the outer loop, `truncated_difference(nat(n), nat(i))`, does not go down
+// at it; the second, `truncated_difference(nat(r), nat(0))` from the test `0 < r`, does at the
 // jump. The jump stands inside the inner loop, whose own measure is not known
 // while the outer one is sought: the search judges the jump all the same, and
 // takes the second candidate.

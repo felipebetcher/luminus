@@ -43,7 +43,7 @@ settle = function (
     (new = twelve, updated = grew, seen = lent_1, saw = here_1) = atomic.seq_rmw(
         at,
         by = 3,
-        op = .Add,
+        op = .Sum,
         saw = seen_0,
     );
     atomic.at_elim(saw = here_1, kept = lent_1);
@@ -52,7 +52,7 @@ settle = function (
     (new = left, updated = shrank, seen = lent_2, saw = here_2) = atomic.seq_rmw(
         at,
         by = 2,
-        op = .Sub,
+        op = .Difference,
         saw = seen_1,
     );
     atomic.at_elim(saw = here_2, kept = lent_2);

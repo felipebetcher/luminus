@@ -186,7 +186,7 @@ pub struct SelfLoopData<'r> {
     pub kind: FixKind,
     /// The state binders, which a call gives new values for.
     pub state: TelescopeId,
-    /// `below` of `Acc(below) = fuel;`, which a call applies to get the fuel
+    /// `below` of `Accessible(below) = fuel;`, which a call applies to get the fuel
     /// of the next turn. A recursion with no fuel has none, and owes nothing.
     pub below: Option<Lvl>,
     /// The search for the measure of the fuel, by its place among the
@@ -194,7 +194,7 @@ pub struct SelfLoopData<'r> {
     /// measure (`lang.md` 2.14). Every call owes a decrease of it.
     pub search: Option<u32>,
     /// The type of the fuel binder, under the binders of the `Fix`, as the
-    /// telescope holds it. It is an `Acc`, whose third parameter is the
+    /// telescope holds it. It is an `Accessible`, whose third parameter is the
     /// measure the next turn has to go below.
     pub fuel: Option<TermId>,
     /// The state as the turn found it, a variable for each state binder. A

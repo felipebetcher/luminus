@@ -4,11 +4,11 @@ std/prelude.lus
   Not: erased
   absurd: not erased
   Equal: erased
-  sym: erased
-  trans: erased
-  cong: erased
+  symmetry: erased
+  transitivity: erased
+  congruence: erased
   cast: not erased
-  cong_with: erased
+  congruence_with: erased
   cast_with: not erased
   Option: erased
   Result: erased
@@ -21,19 +21,19 @@ std/prelude.lus
   NoMask: not erased
   Nat: erased
   add: erased
-  sub: erased
+  truncated_difference: erased
   half: erased
-  pow2: erased
+  power_of_two: erased
   mul: erased
   div_count: erased
   rem_count: erased
-  div: erased
-  rem: erased
+  nat_total_quotient: erased
+  nat_total_remainder: erased
   Bitwise: erased
   bit: erased
   bitwise: erased
-  lesser: erased
-  greater: erased
+  nat_minimum: erased
+  nat_maximum: erased
   ones: erased
   leading_zeros: erased
   trailing_zeros: erased
@@ -71,18 +71,18 @@ std/prelude.lus
   div_unique: erased
   div_scale: erased
   Int: erased
-  int_diff: erased
-  int_neg: erased
+  int_difference: erased
+  int_negation: erased
   magnitude: erased
   int_add: erased
   int_sub: erased
   int_mul: erased
-  int_div: erased
-  int_rem: erased
-  int_floor: erased
-  int_mod: erased
-  int_lesser: erased
-  int_greater: erased
+  int_total_quotient: erased
+  int_total_remainder: erased
+  floored_quotient: erased
+  modulo: erased
+  int_minimum: erased
+  int_maximum: erased
   IntLe: erased
   IntLt: erased
   magnitude_same: erased
@@ -109,9 +109,9 @@ std/prelude.lus
   int_mul_lt_cancel: erased
   int_le_dec: erased
   depth: erased
-  Acc: erased
+  Accessible: erased
   acc_below: erased
-  wf_nat: erased
+  nat_well_founded: erased
   Lex: erased
   lex_acc: erased
   wf_lex: erased
@@ -247,7 +247,7 @@ std/machine.lus
   nat_inj: erased
   nonneg_inj: erased
   pattern: erased
-  Arith: erased
+  Arithmetic: erased
   nat_op: erased
   int_op: erased
   Is: erased
@@ -275,32 +275,32 @@ std/machine.lus
   shift_right: not erased
   lt: not erased
   eq: not erased
-  add_wrap: not erased
-  sub_wrap: not erased
-  mul_wrap: not erased
-  add_checked: not erased
-  sub_checked: not erased
-  mul_checked: not erased
-  div_checked: not erased
-  rem_checked: not erased
-  shift_left_checked: not erased
-  shift_right_checked: not erased
+  wrapping_sum: not erased
+  wrapping_difference: not erased
+  wrapping_product: not erased
+  checked_sum: not erased
+  checked_difference: not erased
+  checked_product: not erased
+  checked_quotient: not erased
+  checked_remainder: not erased
+  checked_shift_left: not erased
+  checked_shift_right: not erased
   Complement: erased
-  Min: erased
-  Max: erased
+  Minimum: erased
+  Maximum: erased
   not: not erased
-  popcount: not erased
-  clz: not erased
-  ctz: not erased
-  bswap: not erased
-  bitreverse: not erased
+  count_ones: not erased
+  count_leading_zeros: not erased
+  count_trailing_zeros: not erased
+  swap_bytes: not erased
+  reverse_bits: not erased
   min: not erased
   max: not erased
   rotate_left: not erased
   rotate_right: not erased
-  mul_wide: not erased
-  add_carry: not erased
-  sub_borrow: not erased
+  wide_product: not erased
+  sum_with_carry: not erased
+  difference_with_borrow: not erased
   convert: not erased
-  convert_checked: not erased
-  convert_wrap: not erased
+  checked_convert: not erased
+  wrapping_convert: not erased

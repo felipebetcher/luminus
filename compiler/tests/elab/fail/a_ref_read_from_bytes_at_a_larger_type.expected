@@ -6,7 +6,7 @@ error[LUS3005]: `Valid` or `Kept` fails: these bytes are not known to be a value
    = type: Ref(Pair)
    = bytes: bytes.content_bytes(high)
    = byte: 0
-   = bound: address(high) + 16 < pow2(64)
+   = bound: address(high) + 16 < power_of_two(64)
    = goal: nat(memory.address(at = high)) + 16 < 18446744073709551616
    = hypotheses: the fact `memory.expose(at = raw)` at line 22, placed(byte.access).aligned, placed(byte.access).inside, placed(slot.access).aligned, placed(slot.access).inside, placed(bytes_of(slot.ref)).aligned, placed(bytes_of(slot.ref)).inside
    = counterexample: nat(memory.address(at = bytes.bytes_of(at = slot'1.ref))) = 8, nat(memory.address(at = byte'1.ref)) = 1, nat(memory.address(at = slot'1.ref)) = 8, nat(memory.address(at = high)) = 18446744073709551608

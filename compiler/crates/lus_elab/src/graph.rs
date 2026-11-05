@@ -1172,8 +1172,8 @@ fn join(root: &str, below: &str) -> String {
 /// named by its own name, and no path of another file reaches it.
 ///
 /// A root holds a file when its plain path begins the file's, or when its
-/// identity begins the file's `identity`: `--root std=/abs/std` holds the
-/// argument `std/vec.lus` when the run is in `/abs`.
+/// identity begins the file's `identity`: `--root std=/absolute/std` holds the
+/// argument `std/vec.lus` when the run is in `/absolute`.
 fn module_name(roots: &[Root], path: &str, identity: Option<&str>) -> String {
     let path = plain(path);
     let mut closest: Option<(&str, &str)> = None;
@@ -1305,7 +1305,7 @@ mod tests {
 
     #[test]
     fn a_root_holds_a_file_whose_identity_is_below_its_own() {
-        // `--root std=/abs/std std/vec.lus` run in `/abs`: the texts share
+        // `--root std=/absolute/std std/vec.lus` run in `/absolute`: the texts share
         // nothing, the identities do.
         let mut found = Vec::new();
         let _ = add_root(

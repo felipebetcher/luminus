@@ -25,7 +25,7 @@ pub enum Intrinsic {
     /// `llvm.vector.reduce.add.v4i32` and its like: the lanes of a vector
     /// of that many lanes of the width folded into one integer.
     Reduce(ReduceOp, Width, u32),
-    /// `llvm.fabs.f64` and `llvm.copysign.f64`, and the same of `f32`: a
+    /// `llvm.fabs.f64` and `llvm.copy_sign.f64`, and the same of `f32`: a
     /// float with its sign bit cleared, or with that of a second float.
     Sign(FloatSign, Precision),
     /// `llvm.is.fpclass.f64` and of `f32`: whether a float is of the
@@ -143,7 +143,7 @@ pub enum FloatRounded {
 pub enum FloatSign {
     /// `llvm.fabs`.
     Fabs,
-    /// `llvm.copysign`.
+    /// `llvm.copy_sign`.
     Copysign,
 }
 
@@ -403,7 +403,7 @@ impl OnBits {
 
 /// Writes an intrinsic of one integer type and binds what it gives to
 /// `into`. A count of zeros is asked with `false`: at zero it is the width,
-/// as `clz` and `ctz` of `machine.lus` are.
+/// as `count_leading_zeros` and `count_trailing_zeros` of `machine.lus` are.
 pub fn on_bits(
     out: &mut String,
     used: &mut Used,

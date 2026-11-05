@@ -50,7 +50,7 @@ named = function (start: u64) -> u64 {
         }
     };
     (i = stop, count = c) = found;
-    add_wrap(a = stop, b = c).sum
+    wrapping_sum(a = stop, b = c).sum
 };
 
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {

@@ -84,7 +84,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         (to = wide) = convert(x = crc, sign = .Unsigned, width = .W64);
         (to = byte) = convert(x = r % 256, sign = .Unsigned, width = .W8);
         mut values[r] = byte;
-        self(r = r + 1, total = add_wrap(a = mul_wrap(a = total, b = 31).product, b = wide).sum)
+        self(r = r + 1, total = wrapping_sum(a = wrapping_product(a = total, b = 31).product, b = wide).sum)
     };
     (total) = done;
     memory.deallocate_array(at = values);

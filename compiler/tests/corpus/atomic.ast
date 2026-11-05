@@ -29,7 +29,7 @@
   (path
     (name std)
     invariant))
-(def (pub) Order
+(def (pub) MemoryOrder
   (mark ghost
     (type_def
       (ctor_decl (pub) Relaxed)
@@ -41,7 +41,7 @@
   (function
     (binder order
       (type
-        (name Order)))
+        (name MemoryOrder)))
     (result
       (name Bool))
     (body
@@ -78,7 +78,7 @@
   (function
     (binder order
       (type
-        (name Order)))
+        (name MemoryOrder)))
     (result
       (name Bool))
     (body
@@ -192,7 +192,7 @@
                               (name later))
                             (arg
                               (call
-                                (name sub)
+                                (name truncated_difference)
                                 (arg
                                   (path
                                     (name first)
@@ -258,7 +258,7 @@
                   (path
                     (name b)
                     stamps))))))))))
-(def (pub) ViewLe
+(def (pub) ViewLessOrEqual
   (mark ghost
     (type_def
       (params
@@ -268,7 +268,7 @@
         (binder b
           (type
             (name View))))
-      (ctor_decl (pub) ViewLe
+      (ctor_decl (pub) ViewLessOrEqual
         (fields
           (binder at_each
             (type
@@ -420,7 +420,7 @@
           (binder le
             (type
               (call
-                (name ViewLe)
+                (name ViewLessOrEqual)
                 (arg
                   (name a))
                 (arg
@@ -431,7 +431,7 @@
             (tuple
               (arg le
                 (call
-                  (ctor ViewLe)
+                  (ctor ViewLessOrEqual)
                   (arg
                     (lambda
                       (field_pat
@@ -455,7 +455,7 @@
       (binder left
         (type
           (call
-            (name ViewLe)
+            (name ViewLessOrEqual)
             (arg
               (name a))
             (arg
@@ -463,7 +463,7 @@
       (binder right
         (type
           (call
-            (name ViewLe)
+            (name ViewLessOrEqual)
             (arg
               (name b))
             (arg
@@ -473,7 +473,7 @@
           (binder le
             (type
               (call
-                (name ViewLe)
+                (name ViewLessOrEqual)
                 (arg
                   (name a))
                 (arg
@@ -484,7 +484,7 @@
             (tuple
               (arg le
                 (call
-                  (ctor ViewLe)
+                  (ctor ViewLessOrEqual)
                   (arg
                     (lambda
                       (field_pat
@@ -554,7 +554,7 @@
                       (name x))
                     (arg
                       (call
-                        (name sub)
+                        (name truncated_difference)
                         (arg
                           (path
                             (name first)
@@ -586,7 +586,7 @@
                       (name y))
                     (arg
                       (call
-                        (name sub)
+                        (name truncated_difference)
                         (arg
                           (path
                             (name first)
@@ -667,7 +667,7 @@
                       (name x))
                     (arg
                       (call
-                        (name sub)
+                        (name truncated_difference)
                         (arg
                           (path
                             (name first)
@@ -861,7 +861,7 @@
           (binder le
             (type
               (call
-                (name ViewLe)
+                (name ViewLessOrEqual)
                 (arg
                   (name a))
                 (arg
@@ -877,7 +877,7 @@
             (tuple
               (arg le
                 (call
-                  (ctor ViewLe)
+                  (ctor ViewLessOrEqual)
                   (arg
                     (lambda
                       (field_pat
@@ -911,7 +911,7 @@
           (binder le
             (type
               (call
-                (name ViewLe)
+                (name ViewLessOrEqual)
                 (arg
                   (name b))
                 (arg
@@ -927,7 +927,7 @@
             (tuple
               (arg le
                 (call
-                  (ctor ViewLe)
+                  (ctor ViewLessOrEqual)
                   (arg
                     (lambda
                       (field_pat
@@ -972,7 +972,7 @@
         (binder le
           (type
             (call
-              (name ViewLe)
+              (name ViewLessOrEqual)
               (arg
                 (name a))
               (arg
@@ -1168,7 +1168,7 @@
         (binder le
           (type
             (call
-              (name ViewLe)
+              (name ViewLessOrEqual)
               (arg
                 (name a))
               (arg
@@ -2407,7 +2407,7 @@
       (binder order
         (type
           (const
-            (name Order))))
+            (name MemoryOrder))))
       (binder P
         (type
           (mark tracked
@@ -3215,7 +3215,7 @@
   (function
     (binder order
       (type
-        (name Order)))
+        (name MemoryOrder)))
     (binder released
       (type
         (name View)))
@@ -3252,7 +3252,7 @@
   (function
     (binder order
       (type
-        (name Order)))
+        (name MemoryOrder)))
     (binder released
       (type
         (name View)))
@@ -3278,7 +3278,7 @@
               (block
                 (tail
                   (call
-                    (name ViewLe)
+                    (name ViewLessOrEqual)
                     (arg
                       (name released))
                     (arg
@@ -3288,7 +3288,7 @@
               (block
                 (tail
                   (call
-                    (name ViewLe)
+                    (name ViewLessOrEqual)
                     (arg
                       (name now))
                     (arg
@@ -3297,7 +3297,7 @@
   (function
     (binder order
       (type
-        (name Order)))
+        (name MemoryOrder)))
     (binder seen
       (type
         (name View)))
@@ -3333,7 +3333,7 @@
               (block
                 (tail
                   (call
-                    (name ViewLe)
+                    (name ViewLessOrEqual)
                     (arg
                       (name seen))
                     (arg
@@ -3350,7 +3350,7 @@
       (binder order
         (type
           (const
-            (name Order))))
+            (name MemoryOrder))))
       (binder id
         (type
           (name Name)))
@@ -3455,7 +3455,7 @@
           (binder after
             (type
               (call
-                (name ViewLe)
+                (name ViewLessOrEqual)
                 (arg
                   (name before))
                 (arg
@@ -3501,7 +3501,7 @@
       (binder order
         (type
           (const
-            (name Order))))
+            (name MemoryOrder))))
       (binder id
         (type
           (name Name)))
@@ -3668,7 +3668,7 @@
           (binder after
             (type
               (call
-                (name ViewLe)
+                (name ViewLessOrEqual)
                 (arg
                   (name before))
                 (arg
@@ -3676,7 +3676,7 @@
           (binder behind
             (type
               (call
-                (name ViewLe)
+                (name ViewLessOrEqual)
                 (arg
                   (call
                     (name view)
@@ -3733,10 +3733,10 @@
         (name u64)))
     (binder success
       (type
-        (name Order)))
+        (name MemoryOrder)))
     (binder failure
       (type
-        (name Order)))
+        (name MemoryOrder)))
     (binder thread
       (type
         (name ThreadId)))
@@ -3800,7 +3800,7 @@
                     (binder above
                       (type
                         (call
-                          (name ViewLe)
+                          (name ViewLessOrEqual)
                           (arg
                             (call
                               (name view)
@@ -3935,11 +3935,11 @@
       (binder success
         (type
           (const
-            (name Order))))
+            (name MemoryOrder))))
       (binder failure
         (type
           (const
-            (name Order))))
+            (name MemoryOrder))))
       (binder id
         (type
           (name Name)))
@@ -4075,7 +4075,7 @@
           (binder after
             (type
               (call
-                (name ViewLe)
+                (name ViewLessOrEqual)
                 (arg
                   (name before))
                 (arg
@@ -4113,8 +4113,8 @@
 (def (pub) Rmw
   (mark ghost
     (type_def
-      (ctor_decl (pub) Add)
-      (ctor_decl (pub) Sub)
+      (ctor_decl (pub) Sum)
+      (ctor_decl (pub) Difference)
       (ctor_decl (pub) Or)
       (ctor_decl (pub) And))))
 (def (pub) rmw_value
@@ -4136,7 +4136,7 @@
           (match
             (name op)
             (branch
-              (ctor Add)
+              (ctor Sum)
               (block
                 (tail
                   (call
@@ -4146,11 +4146,11 @@
                     (arg
                       (name by))))))
             (branch
-              (ctor Sub)
+              (ctor Difference)
               (block
                 (tail
                   (call
-                    (name sub)
+                    (name truncated_difference)
                     (arg
                       (name value))
                     (arg
@@ -4203,7 +4203,7 @@
           (match
             (name op)
             (branch
-              (ctor Add)
+              (ctor Sum)
               (block
                 (tail
                   (call
@@ -4217,11 +4217,11 @@
                           (name by))))
                     (arg
                       (call
-                        (name pow2)
+                        (name power_of_two)
                         (arg
                           (number 64))))))))
             (branch
-              (ctor Sub)
+              (ctor Difference)
               (block
                 (tail
                   (call
@@ -4259,7 +4259,7 @@
       (binder order
         (type
           (const
-            (name Order))))
+            (name MemoryOrder))))
       (binder id
         (type
           (name Name)))
@@ -4472,7 +4472,7 @@
           (binder after
             (type
               (call
-                (name ViewLe)
+                (name ViewLessOrEqual)
                 (arg
                   (name before))
                 (arg
@@ -4480,7 +4480,7 @@
           (binder above
             (type
               (call
-                (name ViewLe)
+                (name ViewLessOrEqual)
                 (arg
                   (call
                     (name view)
@@ -4766,7 +4766,7 @@
           (binder after
             (type
               (call
-                (name ViewLe)
+                (name ViewLessOrEqual)
                 (arg
                   (name before))
                 (arg
@@ -4876,7 +4876,7 @@
           (binder after
             (type
               (call
-                (name ViewLe)
+                (name ViewLessOrEqual)
                 (arg
                   (name before))
                 (arg
@@ -5062,7 +5062,7 @@
           (binder after
             (type
               (call
-                (name ViewLe)
+                (name ViewLessOrEqual)
                 (arg
                   (name before))
                 (arg
@@ -5231,7 +5231,7 @@
           (binder after
             (type
               (call
-                (name ViewLe)
+                (name ViewLessOrEqual)
                 (arg
                   (name before))
                 (arg
@@ -5705,7 +5705,7 @@
             (binder le
               (type
                 (call
-                  (name ViewLe)
+                  (name ViewLessOrEqual)
                   (arg
                     (call
                       (name view)
@@ -5728,7 +5728,7 @@
       (binder order
         (type
           (const
-            (name Order))))
+            (name MemoryOrder))))
       (binder id
         (type
           (name Name)))
@@ -5823,7 +5823,7 @@
           (binder after
             (type
               (call
-                (name ViewLe)
+                (name ViewLessOrEqual)
                 (arg
                   (name before))
                 (arg
@@ -5883,7 +5883,7 @@
       (binder order
         (type
           (const
-            (name Order))))
+            (name MemoryOrder))))
       (binder id
         (type
           (name Name)))
@@ -5961,7 +5961,7 @@
       (binder knows
         (type
           (call
-            (name ViewLe)
+            (name ViewLessOrEqual)
             (arg
               (call
                 (name view)
@@ -6046,7 +6046,7 @@
           (binder after
             (type
               (call
-                (name ViewLe)
+                (name ViewLessOrEqual)
                 (arg
                   (name before))
                 (arg
@@ -6054,7 +6054,7 @@
           (binder carries
             (type
               (call
-                (name ViewLe)
+                (name ViewLessOrEqual)
                 (arg
                   (name now))
                 (arg
@@ -6065,7 +6065,7 @@
           (binder behind
             (type
               (call
-                (name ViewLe)
+                (name ViewLessOrEqual)
                 (arg
                   (call
                     (name view)

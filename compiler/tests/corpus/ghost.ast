@@ -1062,7 +1062,7 @@
                     Inv))
                 (arg eq
                   (call
-                    (name sym)
+                    (name symmetry)
                     (arg
                       (call
                         (path
@@ -1182,7 +1182,7 @@
                   (block
                     (tail
                       (call
-                        (name sym)
+                        (name symmetry)
                         (arg
                           (call
                             (path
@@ -1271,7 +1271,7 @@
           (let
             (name alone)
             (call
-              (name trans)
+              (name transitivity)
               (arg
                 (call
                   (path
@@ -2249,7 +2249,7 @@
                               (name differ)
                               (arg
                                 (call
-                                  (name sym)
+                                  (name symmetry)
                                   (arg
                                     (name same)))))))))))))
             (branch
@@ -2273,7 +2273,7 @@
                               (name differ)
                               (arg
                                 (call
-                                  (name sym)
+                                  (name symmetry)
                                   (arg
                                     (name same)))))))))
                     (branch
@@ -2596,7 +2596,7 @@
                               (block
                                 (tail
                                   (call
-                                    (name sym)
+                                    (name symmetry)
                                     (arg
                                       (call
                                         (name pick_differ)
@@ -3322,7 +3322,7 @@
                                   (name n))
                                 (arg
                                   (call
-                                    (name sub)
+                                    (name truncated_difference)
                                     (arg
                                       (name m))
                                     (arg
@@ -4281,14 +4281,14 @@
     (binder fuel
       (type
         (call
-          (name Acc)
+          (name Accessible)
           (arg
             (name Lt))
           (arg
             (name n))))
       (default
         (call
-          (name wf_nat))))
+          (name nat_well_founded))))
     (result
       (name Positive))
     (body
@@ -4312,7 +4312,7 @@
                     (name low_bit)
                     (arg
                       (call
-                        (name rem)
+                        (name nat_total_remainder)
                         (arg
                           (name m))
                         (arg
@@ -4359,7 +4359,7 @@
           (match
             (name x)
             (branch
-              (ctor NonNeg
+              (ctor NonNegative
                 (fields
                   (field_pat
                     (name n))))
@@ -4373,7 +4373,7 @@
                         (arg
                           (name n))))))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name n))))
@@ -4519,7 +4519,7 @@
                       (block
                         (tail
                           (call
-                            (name cong)
+                            (name congruence)
                             (arg
                               (lambda
                                 (field_pat
@@ -4565,7 +4565,7 @@
                       (block
                         (tail
                           (call
-                            (name cong)
+                            (name congruence)
                             (arg
                               (lambda
                                 (field_pat
@@ -4693,7 +4693,7 @@
     (binder fa
       (type
         (call
-          (name Acc)
+          (name Accessible)
           (arg
             (name Lt))
           (arg
@@ -4701,7 +4701,7 @@
     (binder fb
       (type
         (call
-          (name Acc)
+          (name Accessible)
           (arg
             (name Lt))
           (arg
@@ -4759,7 +4759,7 @@
                               (name low_bit_not_one)
                               (arg
                                 (call
-                                  (name rem)
+                                  (name nat_total_remainder)
                                   (arg
                                     (name k))
                                   (arg
@@ -4786,7 +4786,7 @@
                               (name low_bit_not_one)
                               (arg
                                 (call
-                                  (name rem)
+                                  (name nat_total_remainder)
                                   (arg
                                     (name m))
                                   (arg
@@ -4795,7 +4795,7 @@
                                 (hole))
                               (arg
                                 (call
-                                  (name sym)
+                                  (name symmetry)
                                   (arg
                                     (name same)))))))))
                     (branch
@@ -4810,14 +4810,14 @@
                             (name low_bit_rest)
                             (arg
                               (call
-                                (name rem)
+                                (name nat_total_remainder)
                                 (arg
                                   (name m))
                                 (arg
                                   (number 2))))
                             (arg
                               (call
-                                (name rem)
+                                (name nat_total_remainder)
                                 (arg
                                   (name k))
                                 (arg
@@ -4840,14 +4840,14 @@
                               (name same))
                             (arg r
                               (call
-                                (name rem)
+                                (name nat_total_remainder)
                                 (arg
                                   (name m))
                                 (arg
                                   (number 2))))
                             (arg s
                               (call
-                                (name rem)
+                                (name nat_total_remainder)
                                 (arg
                                   (name k))
                                 (arg
@@ -4920,12 +4920,12 @@
             (name bits_inj)
             (arg
               (call
-                (name wf_nat)
+                (name nat_well_founded)
                 (arg n
                   (name a))))
             (arg
               (call
-                (name wf_nat)
+                (name nat_well_founded)
                 (arg n
                   (name b))))
             (arg
@@ -4965,7 +4965,7 @@
           (match
             (name x)
             (branch
-              (ctor NonNeg
+              (ctor NonNegative
                 (fields
                   (field_pat
                     (name m))))
@@ -4974,7 +4974,7 @@
                   (match
                     (name y)
                     (branch
-                      (ctor NonNeg
+                      (ctor NonNegative
                         (fields
                           (field_pat
                             (name k))))
@@ -4995,7 +4995,7 @@
                                   (arg
                                     (name k))))))
                           (call
-                            (name cong)
+                            (name congruence)
                             (arg
                               (lambda
                                 (field_pat
@@ -5018,7 +5018,7 @@
                         (tail
                           (hole))))
                     (branch
-                      (ctor Neg
+                      (ctor Negative
                         (fields
                           (field_pat
                             (wildcard))))
@@ -5027,7 +5027,7 @@
                           (match
                             (name same)))))))))
             (branch
-              (ctor Neg
+              (ctor Negative
                 (fields
                   (field_pat
                     (name m))))
@@ -5036,7 +5036,7 @@
                   (match
                     (name y)
                     (branch
-                      (ctor NonNeg
+                      (ctor NonNegative
                         (fields
                           (field_pat
                             (wildcard))))
@@ -5045,7 +5045,7 @@
                           (match
                             (name same)))))
                     (branch
-                      (ctor Neg
+                      (ctor Negative
                         (fields
                           (field_pat
                             (name k))))
@@ -5066,7 +5066,7 @@
                                   (arg
                                     (name k))))))
                           (call
-                            (name cong)
+                            (name congruence)
                             (arg
                               (lambda
                                 (field_pat
@@ -7144,7 +7144,7 @@
               (block
                 (tail
                   (call
-                    (name sym)
+                    (name symmetry)
                     (arg
                       (call
                         (name rebuild)
@@ -9603,7 +9603,7 @@
               (block
                 (tail
                   (call
-                    (name sym)
+                    (name symmetry)
                     (arg
                       (call
                         (name join_nothing)
@@ -14510,7 +14510,7 @@
                                     (let
                                       (name first)
                                       (call
-                                        (name cong_with)
+                                        (name congruence_with)
                                         (arg
                                           (lambda
                                             (field_pat
@@ -14574,7 +14574,7 @@
                                     (let
                                       (name second)
                                       (call
-                                        (name cong_with)
+                                        (name congruence_with)
                                         (arg
                                           (lambda
                                             (field_pat
@@ -14623,13 +14623,13 @@
                                           (name right))))
                                     (tail
                                       (call
-                                        (name trans)
+                                        (name transitivity)
                                         (arg
                                           (call
-                                            (name trans)
+                                            (name transitivity)
                                             (arg
                                               (call
-                                                (name trans)
+                                                (name transitivity)
                                                 (arg
                                                   (name joined))
                                                 (arg
@@ -14638,7 +14638,7 @@
                                               (name second))))
                                         (arg
                                           (call
-                                            (name sym)
+                                            (name symmetry)
                                             (arg
                                               (name both))))))))))))
                         (branch
@@ -14740,7 +14740,7 @@
                             (let
                               (name first)
                               (call
-                                (name cong_with)
+                                (name congruence_with)
                                 (arg
                                   (lambda
                                     (field_pat
@@ -14799,7 +14799,7 @@
                             (let
                               (name second)
                               (call
-                                (name cong_with)
+                                (name congruence_with)
                                 (arg
                                   (lambda
                                     (field_pat
@@ -14845,13 +14845,13 @@
                                   (name right))))
                             (tail
                               (call
-                                (name trans)
+                                (name transitivity)
                                 (arg
                                   (call
-                                    (name trans)
+                                    (name transitivity)
                                     (arg
                                       (call
-                                        (name trans)
+                                        (name transitivity)
                                         (arg
                                           (name joined))
                                         (arg
@@ -14860,7 +14860,7 @@
                                       (name second))))
                                 (arg
                                   (call
-                                    (name sym)
+                                    (name symmetry)
                                     (arg
                                       (name both))))))))))))))))))))
 (def (pub) VariableMap

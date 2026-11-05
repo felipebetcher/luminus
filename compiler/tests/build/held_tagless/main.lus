@@ -25,14 +25,14 @@ seven: Pick(.Yes) = .Wide(low = 3, high = 4);
 total = function (picked: Pick(.Yes)) -> u64 {
     match picked {
         .Wide(low, high) {
-            (sum) = add_wrap(a = low, b = high);
+            (sum) = wrapping_sum(a = low, b = high);
             sum
         }
     }
 };
 
 total_and = function (picked: Pick(.Yes), extra: u64) -> u64 {
-    (sum) = add_wrap(a = total(picked), b = extra);
+    (sum) = wrapping_sum(a = total(picked), b = extra);
     sum
 };
 
@@ -72,7 +72,7 @@ read = function (side: Side, part: Piece(side)) -> u64 {
         .Left {
             match copy {
                 .Words(first, third) {
-                    (sum) = add_wrap(a = first, b = third);
+                    (sum) = wrapping_sum(a = first, b = third);
                     sum
                 }
             }
@@ -134,7 +134,7 @@ both = function (done: List(Event), host: Host(done), count: u64) -> Exited {
         };
         side: Side = match i < 2 { .Yes { .Left } .No { .Right } };
         got = read(side, part = make(side, seed = i));
-        (sum = next) = add_wrap(a = sum, b = got);
+        (sum = next) = wrapping_sum(a = sum, b = got);
         self(i = i + 1, sum = next)
     };
     // 0 + 2, 1 + 2, 9 and 9: the program ends with 23.

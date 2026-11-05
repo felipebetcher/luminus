@@ -37,7 +37,7 @@ pub fn cast_call<'r>(
     Ok(closed::cast(cx, levels, &scope, cast, args, origin)?)
 }
 
-/// `cong(A, B, f, a, b, eq)` of the prelude, as `cong_with` over the
+/// `congruence(A, B, f, a, b, eq)` of the prelude, as `congruence_with` over the
 /// function closed where it names a value the rule keeps out.
 pub fn cong_call<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -60,7 +60,7 @@ pub fn ap_call<'r>(ctx: &mut Ctx<'_, 'r>, args: [TermId; 5], origin: Origin) -> 
 }
 
 /// What closes the family of an `ap` that the table of `Equal` writes where
-/// the checker stands, as `cong` and `cast` are closed (`lang.md` 2.5).
+/// the checker stands, as `congruence` and `cast` are closed (`lang.md` 2.5).
 pub struct Closer<'a, 'r> {
     /// The levels the closing reads.
     pub levels: &'a mut LevelGraph,

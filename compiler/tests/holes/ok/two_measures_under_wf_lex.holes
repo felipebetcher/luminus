@@ -5,32 +5,32 @@ hole compiler/tests/holes/ok/two_measures_under_wf_lex/main.lus:21:13
   goal Objective(Nat)
   decided
 hole compiler/tests/holes/ok/two_measures_under_wf_lex/main.lus:31:25
-  goal Fits(Add, col, 1)
+  goal Fits(Sum, col, 1)
   hypothesis more_rows: row < rows
   hypothesis the hypothesis of the branch `.Yes(proof = more_rows)` at line 25: lt(a = row, b = rows) == Yes
   hypothesis more_cols: col < cols
   hypothesis the hypothesis of the branch `.Yes(proof = more_cols)` at line 28: lt(a = col, b = cols) == Yes
   decided
 hole compiler/tests/holes/ok/two_measures_under_wf_lex/main.lus:29:30
-  goal Fits(Add, row, 1)
+  goal Fits(Sum, row, 1)
   hypothesis more_rows: row < rows
   hypothesis the hypothesis of the branch `.Yes(proof = more_rows)` at line 25: lt(a = row, b = rows) == Yes
   hypothesis the `refutation` that `.No` leaves out at line 29: Not(col < cols)
   hypothesis the hypothesis of the branch `.No` at line 29: lt(a = col, b = cols) == No
   decided
 hole compiler/tests/holes/ok/two_measures_under_wf_lex/main.lus:31:52
-  goal Lex(Lt, Lt, (sub(rows, row), sub(cols, sum)), (sub(rows, row), sub(cols, col)))
+  goal Lex(Lt, Lt, (truncated_difference(rows, row), truncated_difference(cols, sum)), (truncated_difference(rows, row), truncated_difference(cols, col)))
   hypothesis more_rows: row < rows
   hypothesis the hypothesis of the branch `.Yes(proof = more_rows)` at line 25: lt(a = row, b = rows) == Yes
   hypothesis more_cols: col < cols
   hypothesis the hypothesis of the branch `.Yes(proof = more_cols)` at line 28: lt(a = col, b = cols) == Yes
-  hypothesis the `same` of `col + 1` at line 31: Is(Add, sum, col, 1)
+  hypothesis the `same` of `col + 1` at line 31: Is(Sum, sum, col, 1)
   decided
 hole compiler/tests/holes/ok/two_measures_under_wf_lex/main.lus:29:66
-  goal Lex(Lt, Lt, (sub(rows, sum), sub(cols, 0)), (sub(rows, row), sub(cols, col)))
+  goal Lex(Lt, Lt, (truncated_difference(rows, sum), truncated_difference(cols, 0)), (truncated_difference(rows, row), truncated_difference(cols, col)))
   hypothesis more_rows: row < rows
   hypothesis the hypothesis of the branch `.Yes(proof = more_rows)` at line 25: lt(a = row, b = rows) == Yes
   hypothesis the `refutation` that `.No` leaves out at line 29: Not(col < cols)
   hypothesis the hypothesis of the branch `.No` at line 29: lt(a = col, b = cols) == No
-  hypothesis the `same` of `row + 1` at line 29: Is(Add, sum, row, 1)
+  hypothesis the `same` of `row + 1` at line 29: Is(Sum, sum, row, 1)
   decided

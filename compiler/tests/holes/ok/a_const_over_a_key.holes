@@ -7,7 +7,7 @@ hole compiler/tests/holes/ok/a_const_over_a_key/main.lus:16:17
   hypothesis proof: 2 == 0
   decided
 hole compiler/tests/holes/ok/a_const_over_a_key/main.lus:18:16
-  goal Fits(Add, x, 1)
+  goal Fits(Sum, x, 1)
   hypothesis the `proof` that `.Yes` leaves out at line 18: x < 10
   hypothesis the hypothesis of the branch `.Yes` at line 18: lt(a = x, b = 10) == Yes
   decided

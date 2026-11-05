@@ -187,8 +187,8 @@ impl World {
         self.m.fx.b.big_nat_lit(BigUint::from(value))
     }
 
-    /// A closed `Int`, as its one spelling: `.NonNeg(value)`, or
-    /// `.Neg(pred)` for `-(pred + 1)`.
+    /// A closed `Int`, as its one spelling: `.NonNegative(value)`, or
+    /// `.Negative(pred)` for `-(pred + 1)`.
     fn int(&mut self, value: i128) -> TermId {
         if value >= 0 {
             let field = self.number(value.unsigned_abs());
@@ -220,7 +220,7 @@ impl World {
         self.m.fx.call(function, &[a, b])
     }
 
-    /// `pow2(w)`.
+    /// `power_of_two(w)`.
     fn pow2(&mut self, w: u128) -> TermId {
         let w = self.number(w);
         self.m.fx.call(self.pow2, &[w])
@@ -523,7 +523,7 @@ fn int_diff_is_the_difference_of_two_numbers() {
         let int = world.int_ty();
         world.same(int, found, wanted).accepted();
     }
-    // -(2^64) is `.Neg(2^64 - 1)`, and no `.NonNeg`.
+    // -(2^64) is `.Negative(2^64 - 1)`, and no `.NonNegative`.
     let mut world = World::new();
     let found = world.two(world.int_diff, 0, big as u128);
     let wanted = world.int(big);
@@ -1030,7 +1030,7 @@ impl Checked {
         }
     }
 
-    /// `add_checked(a, b)` at `ty` is `.Error` of the proof its equation
+    /// `checked_sum(a, b)` at `ty` is `.Error` of the proof its equation
     /// gives, taken at the literals `at`.
     fn gives_error(mut self, ty: IntegerType, (a, b): (i128, i128), at: (i128, i128)) -> Case {
         let [sign, width] = self.world.keys(ty);
@@ -1065,7 +1065,7 @@ impl Checked {
         fx.b.tuple_ty(&[first, same])
     }
 
-    /// `add_checked(a, b)` at `ty` is `.Ok` of the literal of `wanted`
+    /// `checked_sum(a, b)` at `ty` is `.Ok` of the literal of `wanted`
     /// with `.Refl`.
     fn gives_ok(mut self, ty: IntegerType, a: i128, b: i128, wanted: i128) -> Case {
         let [sign, width] = self.world.keys(ty);
@@ -1143,7 +1143,7 @@ fn a_checked_form_is_no_ok_where_the_result_does_not_fit() {
         .refused(Why::Mismatch);
 }
 
-/// The conversions: `convert`, `convert_checked` and `convert_wrap`, with
+/// The conversions: `convert`, `checked_convert` and `wrapping_convert`, with
 /// `Option` for the second.
 struct Conversions {
     world: World,

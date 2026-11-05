@@ -5179,7 +5179,7 @@ fn spelling<'r>(
 
 /// `updated_alike` of the prelude: from a proof of `Equal(from, to)`, one of
 /// `Equal(update(from, index, value), update(to, index, value))`. A lemma and
-/// no `cong`: a function over the list would capture `value`, which may
+/// no `congruence`: a function over the list would capture `value`, which may
 /// hold facts of one thread (`lang.md` 2.5).
 fn under_update<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -5242,9 +5242,9 @@ fn over_cell<'r>(
     Ok(lemma_call(ctx, lemma, &terms, origin))
 }
 
-/// `trans` of the prelude between two proofs over lists of contents:
+/// `transitivity` of the prelude between two proofs over lists of contents:
 /// `Equal(a, b)` and `Equal(b, c)` give `Equal(a, c)`. `None` where the prelude has
-/// no `trans`.
+/// no `transitivity`.
 fn joined<'r>(
     ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
@@ -5451,7 +5451,7 @@ fn around_cell<'r>(
 }
 
 /// The proof that two cells of one array are one cell, where their indices
-/// are the same number: `cong` of the prelude over the index, along the
+/// are the same number: `congruence` of the prelude over the index, along the
 /// equation the arithmetic of `lang.md` 3.1 proves. `None` where the two
 /// are not cells of one array, or the indices are not proved the same.
 fn same_cell<'r>(
@@ -6271,7 +6271,7 @@ const CONTENT: usize = 2;
 /// Where the bytes held are `to_bytes(item)` of a filled `item` of the type
 /// of the cell, the content `.Init(item)` and the proof that the content
 /// `as_value` gives, `.Init(valid.value)`, which is `from_bytes(valid)`, is
-/// that one: `cong` of the prelude over the law `from_to_bytes` (`lang.md`
+/// that one: `congruence` of the prelude over the law `from_to_bytes` (`lang.md`
 /// 3.5). `None` for any other bytes, and where `item` is not known to be
 /// filled: a value with an empty cell in it may have the bytes of another.
 fn value_of_its_bytes<'r>(
@@ -6322,7 +6322,7 @@ fn value_of_its_bytes<'r>(
         ctx.quote(valid)?,
     ];
     let law = stated_terms(ctx, Some(law), &terms, origin)?;
-    // Eq(from_bytes(valid), item): its sides are what `cong` goes between.
+    // Eq(from_bytes(valid), item): its sides are what `congruence` goes between.
     let Value::TypeCon(_, sides) = ctx.force(&law.1)? else {
         return Ok(None);
     };

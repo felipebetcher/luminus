@@ -1,5 +1,5 @@
-// `sub_wrap(a = 0, b = 1)` has a width no argument gives, so its fact
-// `same` names `pow2(bits(width))` of an unknown width. The first call of
+// `wrapping_difference(a = 0, b = 1)` has a width no argument gives, so its fact
+// `same` names `power_of_two(bits(width))` of an unknown width. The first call of
 // `take` reads that fact for the length of `cells`, left out, before its
 // argument `every` fixes the width at `u64`. A read after that computes
 // `2^64` where the first read wrote the call, so what a hole reads of a
@@ -15,7 +15,7 @@ take = function (n: Nat, at: Ref(Array(u64, n)), cells: ghost Array(u64, n), i: 
 
 f = function (n: Nat, at: Ref(Array(u64, n)), cells: ghost Array(u64, n), live: Access(at, cells), i: u64)
     -> (r: u64, live: Access(at, cells)) {
-    (diff = every) = sub_wrap(a = 0, b = 1);    //~ ERROR LUS2028
+    (difference = every) = wrapping_difference(a = 0, b = 1);    //~ ERROR LUS2028
     (y = y0) = take(at, i, every);
     (y = y1) = take(at, i, every);
     (y = y2) = take(at, i, every);

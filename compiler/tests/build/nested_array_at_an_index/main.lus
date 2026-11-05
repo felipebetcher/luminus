@@ -13,11 +13,11 @@ pub main = function (host: Host(.Nil)) -> Exited {
         .Yes = i < 2 else {
             .No { sum }
         };
-        .Ok(value = (sum = inner)) = add_checked(a = sum, b = c[i][1]) else {
+        .Ok(value = (sum = inner)) = checked_sum(a = sum, b = c[i][1]) else {
             .Error { sum }
         };
         r = c[i];
-        .Ok(value = (sum = next)) = add_checked(a = inner, b = r[0]) else {
+        .Ok(value = (sum = next)) = checked_sum(a = inner, b = r[0]) else {
             .Error { inner }
         };
         self(i = i + 1, sum = next)

@@ -140,7 +140,7 @@
 //!                                                     its width, either way
 //!            | "sign" signop float VALUE [ "," VALUE ]
 //!                                                     the second value is the
-//!                                                     sign of `copysign`
+//!                                                     sign of `copy_sign`
 //!            | "ftest" ftest float VALUE ":" NAME
 //!            | "fcompare" fcmp float VALUE "," VALUE ":" NAME
 //!            | "fptoint" [ "signed" ] float "to" int VALUE
@@ -1814,7 +1814,7 @@ fn read_head(line: &mut Line) -> Result<RawFunction, TextError> {
     })
 }
 
-/// `v0: ptr noalias nonnull deref 64`, or `v1: i64 pow2`
+/// `v0: ptr noalias nonnull deref 64`, or `v1: i64 power_of_two`
 fn read_param(line: &mut Line) -> Result<RawParam, TextError> {
     let value = line.tagged('v', "a value")?;
     line.punct(":")?;

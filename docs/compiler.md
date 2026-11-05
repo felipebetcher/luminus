@@ -40,7 +40,7 @@ Each crate is in `compiler/crates/`. The dependencies say who may know what.
 | `lus_diag` | Spans, the source map, the diagnostic, its text and JSON forms, the table of error codes | nothing |
 | `lus_syntax` | The interner, the lexer and its tokens, the AST and its printer, the scopes of the names a node binds, the parser | `lus_diag` |
 | `lus_core` | The core: terms, the store, the signature, values, evaluation, quoting, conversion, metavariables and their replacement (`zonk`), index unification, levels, classes, the layout of a type, the judgments on a type and the builders of their proofs, the strict evaluator, the translation of arithmetic and the checker of certificates, the table of the names of the library (`library`), the children of a term (`children`), the components of a graph (`components`), and the passes over the core (`check/`) | `num-bigint` |
-| `lus_decide` | The searches behind a decided hole: Omega (`omega`), Fourier-Motzkin (`fourier`), counterexamples (`model`), congruence closure (`closure`) and its proof terms (`proof`), the steps on contents (`contents`), `Full` (`full`), and the casts and functions of `cong` it builds, closed over what they would capture (`closed`) | `lus_core`, `num-bigint` |
+| `lus_decide` | The searches behind a decided hole: Omega (`omega`), Fourier-Motzkin (`fourier`), counterexamples (`model`), congruence closure (`closure`) and its proof terms (`proof`), the steps on contents (`contents`), `Full` (`full`), and the casts and functions of `congruence` it builds, closed over what they would capture (`closed`) | `lus_core`, `num-bigint` |
 | `lus_elab` | The module graph, the top-level names and the elaborator: source to core. It drives the passes and makes every diagnostic of the checker | `lus_core`, `lus_decide`, `lus_diag`, `lus_syntax`; `lus_testkit` under the feature `testing`, which opens files in memory to the tests of other crates |
 | `lus_kernel` | The second checker over the core | `lus_core`, `lus_decide`, `num-bigint` |
 | `lus_backend` | The lowering, the runtime IR, the layout, the C ABI, LLVM IR and the `clang` driver | `lus_core` |
@@ -383,7 +383,7 @@ no counterexample (`holes.rs` `not_decided`).
 | Goal | Procedure | Evidence |
 |---|---|---|
 | `Le`, `Lt`, `Equal` over numbers, parts and sizes, and `Not` of one (3.1) | `lus_core::arith::translate` reads the problem; `lus_decide::omega` and `fourier` search | the certificate with the problem it was found for |
-| `Equal(T, ..)` at another `T` (3.2) | `lus_decide::closure`, then `proof` | a term of `trans`, `sym` and `cong` |
+| `Equal(T, ..)` at another `T` (3.2) | `lus_decide::closure`, then `proof` | a term of `transitivity`, `symmetry` and `congruence` |
 | `Full(content)`, contents of arrays (3.1) | `lus_decide::contents`, `full` | a term over lemmas of the prelude |
 | `Filled(value)` (3.1) | `lus_core::filled` | a term: lemmas of the prelude, `held` of a value in hand, computation |
 | `NoSize(T)` (3.3) | `lus_core::check::nosize` | a term: `.Refl` where `size(T)` computes to 0, or a fact in scope read at the arguments that make `T` |
@@ -459,8 +459,8 @@ or `lus_decide::closed`, gets it from the tree (`meta::closed_type`).
 structural check (`lus_core::check::recursion`) runs on what that made. Each
 recursion it refuses is given a fuel, the context goes back to a checkpoint
 taken before the statement, and the statement is elaborated again, until the
-check refuses nothing new. The fuel of a measure `m` is `Acc(Nat, Lt, m)`,
-started at `wf_nat(m)`. `measure_search` tries a fixed list of candidates
+check refuses nothing new. The fuel of a measure `m` is `Accessible(Nat, Lt, m)`,
+started at `nat_well_founded(m)`. `measure_search` tries a fixed list of candidates
 and takes the first that goes down at every self call. No candidate is
 LUS5005.
 
@@ -859,17 +859,17 @@ block the call hands over, and a result `into v`, a new slot of the frame.
 
 | Library | Externs | What they become |
 |---|---|---|
-| `machine` | `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`; `add_wrap`, `sub_wrap`, `mul_wrap`; the `_checked` forms of `add`, `sub`, `mul`, `div`, `rem`, `shift_left`, `shift_right`; `and`, `or`, `xor`, `shift_left`, `shift_right`, `lt`, `eq`; `min`, `max`, `rotate_left`, `rotate_right`; `convert`, `convert_wrap`, `convert_checked` | One instruction on integers, `int`, `checked`, `compare` or `convert`. The sign and the width are keys, closed at every instance |
-| `machine` | `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse` | `unary`: one instruction on one integer |
-| `machine` | `mul_wide`, `add_carry`, `sub_borrow` | `wide`: one instruction on unsigned integers that gives two, the low word and the high word. The width is the one key |
-| `floats` | `to_bits`, `from_bits`; `negate`, `abs`, `copysign`; `is_negative`, `is_nan`, `is_infinite`, `is_zero`, `is_subnormal`; `less`, `less_equal`, `equal`; `to_integer`, `from_integer`; `sum`, `difference`, `product`, `quotient`, `square_root`, `fused_multiply_add`; `to_precision` | `bitcast`, `sign`, `ftest`, `fcompare`, `fptoint`, `inttofp`, `farith` or `fpconvert`: one instruction on floats, and `to_precision` to the precision of its operand none. The precision is a key, and so are the sign and the width of a conversion and the precision it goes to |
+| `machine` | `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`; `wrapping_sum`, `wrapping_difference`, `wrapping_product`; the `_checked` forms of `add`, `truncated_difference`, `mul`, `nat_total_quotient`, `nat_total_remainder`, `shift_left`, `shift_right`; `and`, `or`, `xor`, `shift_left`, `shift_right`, `lt`, `eq`; `min`, `max`, `rotate_left`, `rotate_right`; `convert`, `wrapping_convert`, `checked_convert` | One instruction on integers, `int`, `checked`, `compare` or `convert`. The sign and the width are keys, closed at every instance |
+| `machine` | `not`, `count_ones`, `count_leading_zeros`, `count_trailing_zeros`, `swap_bytes`, `reverse_bits` | `unary`: one instruction on one integer |
+| `machine` | `wide_product`, `sum_with_carry`, `difference_with_borrow` | `wide`: one instruction on unsigned integers that gives two, the low word and the high word. The width is the one key |
+| `floats` | `to_bits`, `from_bits`; `negate`, `absolute`, `copy_sign`; `is_negative`, `is_nan`, `is_infinite`, `is_zero`, `is_subnormal`; `less`, `less_equal`, `equal`; `to_integer`, `from_integer`; `sum`, `difference`, `product`, `quotient`, `square_root`, `fused_multiply_add`; `to_precision` | `bitcast`, `sign`, `ftest`, `fcompare`, `fptoint`, `inttofp`, `farith` or `fpconvert`: one instruction on floats, and `to_precision` to the precision of its operand none. The precision is a key, and so are the sign and the width of a conversion and the precision it goes to |
 | `simd` | `splat`, `extract`, `insert` | `splat`, `extract` or `insert`: the lane is the `u64` the call gives, an `i64` |
 | `simd` | `shuffle` | `shuffle`: its mask is the value form of the key `indices`, and its two counts are the keys `lanes` and `out` |
 | `simd` | `load_lanes`, `store_lanes`, and their `_aligned` forms | `elemaddr` of cell `i`, then a `load` or a `store` of the vector type, `unaligned` for the plain forms |
-| `simd` | `add_wrap`, `sub_wrap`, `mul_wrap`, `min`, `max`, `and`, `or`, `xor`, `shift_left`, `shift_right`, `rotate_left`, `rotate_right` | `int` at a vector type. The sign is a key, which chooses `min`, `max` and `shift_right`; the width and the count are keys, read off the vector type |
-| `simd` | `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse` | `unary` at a vector type |
+| `simd` | `wrapping_sum`, `wrapping_difference`, `wrapping_product`, `min`, `max`, `and`, `or`, `xor`, `shift_left`, `shift_right`, `rotate_left`, `rotate_right` | `int` at a vector type. The sign is a key, which chooses `min`, `max` and `shift_right`; the width and the count are keys, read off the vector type |
+| `simd` | `not`, `count_ones`, `count_leading_zeros`, `count_trailing_zeros`, `swap_bytes`, `reverse_bits` | `unary` at a vector type |
 | `simd` | `lt`, `eq`, `select` | `compare` at a vector type, which gives a mask of it, and `select`, which reads neither of its two signs |
-| `simd` | `reduce_add`, `reduce_and`, `reduce_or`, `reduce_xor`, `reduce_min`, `reduce_max` | `reduce`: the lanes folded into one integer. The sign chooses `umin` or `smin`, and `umax` or `smax` |
+| `simd` | `reduce_sum`, `reduce_and`, `reduce_or`, `reduce_xor`, `reduce_minimum`, `reduce_maximum` | `reduce`: the lanes folded into one integer. The sign chooses `umin` or `smin`, and `umax` or `smax` |
 | `memory` | `allocate`, `allocate_array`, `resize_array`, `deallocate`, `deallocate_array`, `deallocate_libc` | `malloc`, `realloc`, `free` |
 | `memory` | `read`, `move_out`, `write`, and their `_at` forms | A load or a store of each leaf |
 | `memory` | `index`, `slice`, `move_array`, `alloca`, `retype` | An address, `memmove`, an array on the stack, the same address |
@@ -906,7 +906,7 @@ behaviour is a bug of the checker.
 | Fact | Source | LLVM | Under `--no-attributes` |
 |---|---|---|---|
 | A sum, difference or product fits | the proof an `_exact` operation takes | `nuw` or `nsw` | dropped |
-| The same, in the `.Ok` of `add_checked`, `sub_checked` or `mul_checked`, and the size of `allocate_array` and `resize_array` where it fitted | the overflow test the operation made: the arm computes the result again | `nuw` or `nsw` | dropped |
+| The same, in the `.Ok` of `checked_sum`, `checked_difference` or `checked_product`, and the size of `allocate_array` and `resize_array` where it fitted | the overflow test the operation made: the arm computes the result again | `nuw` or `nsw` | dropped |
 | An index is in bounds | the proof an access at an index owes | `getelementptr inbounds` | dropped |
 | A field path through an address | 2.10 | `getelementptr inbounds` | dropped |
 | A constructor a proof ruled out | 2.6 | `unreachable` | `llvm.trap`, then `unreachable` |
@@ -915,7 +915,7 @@ behaviour is a bug of the checker.
 | The same, and nothing writes through it | `alias` | `readonly` | not written |
 | The function holds the cell of the parameter from entry to exit, or gives a binder back in place | `alias`, and the layout | `dereferenceable(n)` | not written |
 | A definition that ends, calls only functions that end, calls nothing through a code address and never `exit` | 2.8, then the calls of the whole program | `mustprogress willreturn` | not written |
-| An unsigned parameter, or a word of a record it takes, is a power of two | a binder or a field beside it of type `Equal(nat(x), pow2(k))` | `llvm.assume(ctpop(x) == 1)` at the entry | no assume |
+| An unsigned parameter, or a word of a record it takes, is a power of two | a binder or a field beside it of type `Equal(nat(x), power_of_two(k))` | `llvm.assume(ctpop(x) == 1)` at the entry | no assume |
 
 What is not a fact of a proof stays in both modes: `noundef` on every
 parameter and result but a `byte` and what comes back from C, `nounwind`,
@@ -1378,7 +1378,7 @@ a rule of the language.
 | Steps of one outermost evaluation or conversion in the kernel | 1,000,000 | `lus_kernel::eval` | LUS9002 |
 | Depth of evaluation, conversion and typing in the kernel | 10,000 | `lus_kernel::eval` | LUS9002 |
 | Variables the kernel makes for the binders inside a value, in one run | 2^31 | `lus_kernel::eval` | LUS9002 |
-| Width of a `pow2` the kernel computes | 2^16 bits | `lus_kernel::eval` | LUS9002 |
+| Width of a `power_of_two` the kernel computes | 2^16 bits | `lus_kernel::eval` | LUS9002 |
 | Steps of one `const` in the kernel, and nesting of its calls | 10,000,000 and 2,000 | `lus_kernel::strict` | LUS9002 |
 | Slots of the cells alive in the kernel's memory | 2^24 | `lus_kernel::memory` | LUS9002 |
 | Elements of a literal a type names one by one | 2^16 | `lus_kernel::cells` | LUS9002 |

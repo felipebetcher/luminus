@@ -67,12 +67,12 @@ pub blank: Event = blank_on;
 
 // The halves of a key, as epoll's data holds it.
 low_of = function (key: u64) -> u32 {
-    (to) = convert_wrap(x = and(a = key, b = 4294967295).result, sign = .Unsigned, width = .W32);
+    (to) = wrapping_convert(x = and(a = key, b = 4294967295).result, sign = .Unsigned, width = .W32);
     to
 };
 
 high_of = function (key: u64) -> u32 {
-    (to) = convert_wrap(x = shift_right(a = key, b = 32).result, sign = .Unsigned, width = .W32);
+    (to) = wrapping_convert(x = shift_right(a = key, b = 32).result, sign = .Unsigned, width = .W32);
     to
 };
 
@@ -276,7 +276,7 @@ kevent_changes = function (
     interest: Interest,
     flags: u16,
 ) -> (host: Host(append(_, done)), status: i32) {
-    ident: u64 = match convert_checked(x = descriptor_number(file), sign = .Unsigned, width = .W64) {
+    ident: u64 = match checked_convert(x = descriptor_number(file), sign = .Unsigned, width = .W64) {
         .Some(value = (to)) { to }
         .None { 0 }
     };
@@ -456,7 +456,7 @@ milliseconds_to = function (start: Instant, until: Instant) -> i32 {
         }
         .No { longest_wait }
     };
-    (to) = convert_wrap(x = milliseconds, sign = .Signed, width = .W32);
+    (to) = wrapping_convert(x = milliseconds, sign = .Signed, width = .W32);
     to
 };
 
@@ -466,8 +466,8 @@ span_to = function (start: Instant, until: Instant) -> Span {
         .Some(value) { value }
         .None { 0 }
     };
-    (to = seconds) = convert_wrap(x = left / 1000000000, sign = .Signed, width = .W64);
-    (to = rest) = convert_wrap(x = left % 1000000000, sign = .Signed, width = .W64);
+    (to = seconds) = wrapping_convert(x = left / 1000000000, sign = .Signed, width = .W64);
+    (to = rest) = wrapping_convert(x = left % 1000000000, sign = .Signed, width = .W64);
     .Span(seconds, nanoseconds = rest)
 };
 
@@ -581,13 +581,13 @@ pub wait = function (
     // rest as it was.
     room: i32 = match size < 2147483647 {
         .Yes {
-            (to) = convert_wrap(x = size, sign = .Signed, width = .W32);
+            (to) = wrapping_convert(x = size, sign = .Signed, width = .W32);
             to
         }
         .No { 2147483647 }
     };
     (count, after = written, access = given, still = still) = take_events(poller = poller.number, events, room, start, until, access = access, full = full);
-    match convert_checked(x = count, sign = .Unsigned, width = .W64) {
+    match checked_convert(x = count, sign = .Unsigned, width = .W64) {
         .Some(value = (to = taken)) {
             // C gives at most `room` events, and `room` is at most `size`; a
             // count past it is no count of this call, and reads as none.
@@ -626,8 +626,8 @@ where_set = function (bits: u32, mask: u32, value: u32) -> u32 {
 
 happened_epoll = function (event: EventOn(.X86_64Linux)) -> Happened {
     bits = event.events;
-    (to = high) = convert_wrap(x = event.high, sign = .Unsigned, width = .W64);
-    (to = low) = convert_wrap(x = event.low, sign = .Unsigned, width = .W64);
+    (to = high) = wrapping_convert(x = event.high, sign = .Unsigned, width = .W64);
+    (to = low) = wrapping_convert(x = event.low, sign = .Unsigned, width = .W64);
     what = where_set(bits, mask = const { or(a = or(a = or(a = epoll_in, b = epoll_read_hang_up).result, b = epoll_hang_up).result, b = epoll_error).result }, value = readable);
     mut what = or(a = what, b = where_set(bits, mask = const { or(a = or(a = epoll_out, b = epoll_hang_up).result, b = epoll_error).result }, value = writable)).result;
     mut what = or(a = what, b = where_set(bits, mask = const { or(a = epoll_hang_up, b = epoll_read_hang_up).result }, value = hung_up)).result;
@@ -636,7 +636,7 @@ happened_epoll = function (event: EventOn(.X86_64Linux)) -> Happened {
 };
 
 happened_kevent = function (event: EventOn(.Arm64Apple)) -> Happened {
-    (to = flags) = convert_wrap(x = event.flags, sign = .Unsigned, width = .W32);
+    (to = flags) = wrapping_convert(x = event.flags, sign = .Unsigned, width = .W32);
     reads: u32 = match event.filter == filter_read {
         .Yes { readable }
         .No {
@@ -805,8 +805,8 @@ pub open_lone_doorbell = function (done: List(effects.Event), host: Host(done))
 // its descriptor and 1, the kqueue's on macOS and the eventfd's on Linux, so
 // it is never 0.
 pub door_word = function (bell: Doorbell) -> u64 {
-    (to = number) = convert_wrap(x = bell.number, sign = .Unsigned, width = .W64);
-    add_wrap(a = number, b = 1).sum
+    (to = number) = wrapping_convert(x = bell.number, sign = .Unsigned, width = .W64);
+    wrapping_sum(a = number, b = 1).sum
 };
 
 // Rings the doorbell, from any thread.

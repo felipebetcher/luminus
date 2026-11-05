@@ -35,7 +35,7 @@ struct Fixture {
     nat_ty: TermId,
     /// The term `Int`.
     int_ty: TermId,
-    /// `.NonNeg` and `.Neg` of `Int`.
+    /// `.NonNegative` and `.Negative` of `Int`.
     non_neg: CtorId,
     neg: CtorId,
     /// `Le` and `Equal`, the type formers.
@@ -251,7 +251,7 @@ impl Fixture {
         self.p.b.nat_lit(value)
     }
 
-    /// A literal of type `Int`: `.NonNeg(n)`, or `.Neg(n - 1)` for `-n`.
+    /// A literal of type `Int`: `.NonNegative(n)`, or `.Negative(n - 1)` for `-n`.
     fn int(&mut self, value: i64) -> TermId {
         let (ctor, field) = match value < 0 {
             true => (self.neg, value.unsigned_abs() - 1),
@@ -262,7 +262,7 @@ impl Fixture {
         self.p.b.app(head, &[field])
     }
 
-    /// `.NonNeg(n)` of a term of type `Nat`.
+    /// `.NonNegative(n)` of a term of type `Nat`.
     fn non_neg(&mut self, n: TermId) -> TermId {
         let head = self.p.b.ctor(self.non_neg);
         self.p.b.app(head, &[n])
@@ -579,7 +579,7 @@ fn a_division_by_zero_is_total() {
     let x = f.var(0);
     let zero = f.nat(0);
     let remainder = f.call(f.rem, &[x, zero]);
-    // `div(x, 0)` is `0` and `rem(x, 0)` is `x`.
+    // `nat_total_quotient(x, 0)` is `0` and `nat_total_remainder(x, 0)` is `x`.
     let goal = f.le(remainder, quotient);
     let out = run(&region, &mut f, 1, goal, &[]);
     assert_eq!(out.kinds, vec![Kind::Atom]);
@@ -952,7 +952,7 @@ fn neg_of_a_term_of_nat_is_minus_that_term_less_one() {
     let below = f.p.b.app(head, &[pred]);
     let goal = f.reads_int(below);
     let out = run(&region, &mut f, 1, goal, &[]);
-    // `.Neg(p)` is `-(p + 1)` over the term of `p`, and makes no unknown of
+    // `.Negative(p)` is `-(p + 1)` over the term of `p`, and makes no unknown of
     // its own. The negated goal is `-(p + 1) - 1 >= 0`.
     assert_eq!(out.kinds, vec![Kind::Atom]);
     assert_eq!(
@@ -1116,7 +1116,7 @@ fn a_division_of_an_int_by_zero_is_total() {
     let x = f.var(0);
     let zero = f.int(0);
     let remainder = f.call(f.int_rem, &[x, zero]);
-    // `int_div(x, 0)` is `0` and `int_rem(x, 0)` is `x`.
+    // `int_total_quotient(x, 0)` is `0` and `int_total_remainder(x, 0)` is `x`.
     let goal = f.int_le(remainder, quotient);
     let out = run(&region, &mut f, 1, goal, &[]);
     assert_eq!(out.kinds, vec![Kind::Int, Kind::Below]);
@@ -1133,7 +1133,7 @@ fn a_quotient_of_an_int_by_zero_does_not_read_what_is_divided() {
     let quotient = f.call(f.int_div, &[x, zero]);
     let goal = f.reads_int(quotient);
     let out = run(&region, &mut f, 1, goal, &[]);
-    // `int_div(x, 0)` is `0`, and `x` gives no unknown.
+    // `int_total_quotient(x, 0)` is `0`, and `x` gives no unknown.
     assert_eq!(out.kinds, Vec::<Kind>::new());
     assert_eq!(out.problem.facts, vec![lin(-1, &[])]);
 }

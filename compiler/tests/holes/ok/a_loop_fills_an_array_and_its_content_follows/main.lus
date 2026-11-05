@@ -11,7 +11,7 @@ fill = function (
     count: u64,
     values: Ref(Array(u64, count)),
     access: Access(values, [.Uninit; count]),
-    small: count < pow2(32),
+    small: count < power_of_two(32),
 ) -> (cells: ghost Array(u64, count), access: Access(values, cells)) {
     loop (
         i: u64 = 0,
@@ -19,7 +19,7 @@ fill = function (
         xs_ok: i == length(xs),
         i_ok: nat(i) <= nat(count),
         cells: ghost Array(u64, count),
-        cells_ok: Equal(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(u64))),
+        cells_ok: Equal(cells, append(contents(xs), [.Uninit; truncated_difference(count, i)]), T = List(Content(u64))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {
@@ -31,7 +31,7 @@ fill = function (
         mut values[i] = value;
         next = i + 1;
         grown = length_append(xs, .Cons(value, .Nil));
-        filled = snoc_spare(xs, value, _, spare = sub(count, i), rest = sub(count, next));
+        filled = snoc_spare(xs, value, _, spare = truncated_difference(count, i), rest = truncated_difference(count, next));
         self(i = next, xs = snoc(xs, value))
     }
 };

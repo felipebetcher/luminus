@@ -246,7 +246,7 @@ laid_after = function (
         .Away(placed, wide, more, info = info, after = after) {
             match j {
                 .Zero {
-                    same = cong(function (c) { place_of(c, 0) }, away);
+                    same = congruence(function (c) { place_of(c, 0) }, away);
                     _
                 }
                 .Succ(i) {
@@ -279,7 +279,7 @@ one_slot = function (
                 .Succ(h) {
                     match j {
                         .Zero { match at_j { } }
-                        .Succ(l) { cong(function (x) { Nat.Succ(x) }, self(more, at_i, at_j, same)) }
+                        .Succ(l) { congruence(function (x) { Nat.Succ(x) }, self(more, at_i, at_j, same)) }
                     }
                 }
             }
@@ -290,7 +290,7 @@ one_slot = function (
                     match j {
                         .Zero { .Refl }
                         .Succ(l) {
-                            here = cong(function (c) { place_of(c, 0) }, at_i);
+                            here = congruence(function (c) { place_of(c, 0) }, at_i);
                             later = laid_after(more, l, at_j);
                             absurd()
                         }
@@ -299,11 +299,11 @@ one_slot = function (
                 .Succ(h) {
                     match j {
                         .Zero {
-                            there = cong(function (c) { place_of(c, 0) }, at_j);
+                            there = congruence(function (c) { place_of(c, 0) }, at_j);
                             later = laid_after(more, h, at_i);
                             absurd()
                         }
-                        .Succ(l) { cong(function (x) { Nat.Succ(x) }, self(more, at_i, at_j, same)) }
+                        .Succ(l) { congruence(function (x) { Nat.Succ(x) }, self(more, at_i, at_j, same)) }
                     }
                 }
             }
@@ -574,7 +574,7 @@ place_or = function (x: Option(Agreed(Info)), other: Info) -> Info {
 
 // A part is 1 where its option is.
 part_one = function (q: Part, met: Option.Some(value = q) == Option.Some(value = 1)) -> q == 1 {
-    cong(function (x) { value_or(x, 1) }, met)
+    congruence(function (x) { value_or(x, 1) }, met)
 };
 
 // Carving keeps the invariant beside any other pieces. They hold no
@@ -644,12 +644,12 @@ carve_keeps = function (
                                                         }
                                                         .Empty(nothing) {
                                                             last = chunk_at_snoc_last(chunks, c = .Away(info));
-                                                            met = trans(
-                                                                sym(join_with_none(part_joins, one, none)),
-                                                                trans(sym(joined), held),
+                                                            met = transitivity(
+                                                                symmetry(join_with_none(part_joins, one, none)),
+                                                                transitivity(symmetry(joined), held),
                                                             );
-                                                            whole = part_one(sym(met));
-                                                            agreed = trans(known_joined, join_with_none(info_joins, k1, nothing));
+                                                            whole = part_one(symmetry(met));
+                                                            agreed = transitivity(known_joined, join_with_none(info_joins, k1, nothing));
                                                             .Out(_, _, _, info = info)
                                                         }
                                                     }
@@ -667,11 +667,11 @@ carve_keeps = function (
                                         Agreed.Known(info),
                                         differ,
                                     );
-                                    parts_at = trans(sym(none_join(part_joins, other)), trans(sym(joined), held));
+                                    parts_at = transitivity(symmetry(none_join(part_joins, other)), transitivity(symmetry(joined), held));
                                     .Out(le, was_known, was_away, info = was) = before(parts_at, i = j, q = q);
                                     below = chunk_at_below(chunks, j, was_away);
                                     kept = chunk_at_snoc_before(chunks, .Away(info), j, below);
-                                    agreed = trans(known_joined, trans(none_join(info_joins, other_known), was_known));
+                                    agreed = transitivity(known_joined, transitivity(none_join(info_joins, other_known), was_known));
                                     .Out(le, agreed, kept, info = was)
                                 }
                             }
@@ -694,9 +694,9 @@ carve_keeps = function (
                                         Agreed.Known(info),
                                         differ,
                                     );
-                                    infos_at = trans(
-                                        sym(none_join(info_joins, other_known)),
-                                        trans(sym(known_joined), known),
+                                    infos_at = transitivity(
+                                        symmetry(none_join(info_joins, other_known)),
+                                        transitivity(symmetry(known_joined), known),
                                     );
                                     below = known_before(j, infos_at, a = a);
                                     _
@@ -715,10 +715,10 @@ carve_keeps = function (
 same_place = function (a: Info, x: Option(Agreed(Info)), b: Info, met: logical.option_join(info_joins, .Some(value = .Known(a)), x) == .Some(value = .Known(b)))
     -> a == b {
     match x {
-        .None { cong(function (o) { place_or(o, a) }, met) }
+        .None { congruence(function (o) { place_or(o, a) }, met) }
         .Some(value = v) {
             match v {
-                .Free { cong(function (o) { place_or(o, a) }, met) }
+                .Free { congruence(function (o) { place_or(o, a) }, met) }
                 .Known(c) {
                     match info_eq(a = a, b = c) {
                         .Yes(proof = same) {
@@ -759,7 +759,7 @@ away_in = function (
                     joined = logical.map_lookup_join(part_joins, nat_key, map_singleton(nat_key, i, 1), parts, i);
                     one = logical.map_lookup_singleton(nat_key, i, F = Part, value = 1);
                     .Filled(some, value = q) = join_some_left(part_joins, map_lookup(nat_key, parts, i), one);
-                    .Out(_, known, away, info = got) = before(trans(joined, some), i = i, q = q);
+                    .Out(_, known, away, info = got) = before(transitivity(joined, some), i = i, q = q);
                     known_joined = logical.map_lookup_join(
                         info_joins,
                         nat_key,
@@ -768,14 +768,14 @@ away_in = function (
                         i,
                     );
                     k1 = logical.map_lookup_singleton(nat_key, i, F = Agreed(Info), value = .Known(info));
-                    step = cong_with(
+                    step = congruence_with(
                         function (kept) { Option(Agreed(Info)) },
                         function (kept) { Option(Agreed(Info)) },
                         function (kept, x) { logical.option_join(info_joins, x, kept) },
                         map_lookup(nat_key, infos, i),
                         k1,
                     );
-                    met = trans(sym(step), trans(sym(known_joined), known));
+                    met = transitivity(symmetry(step), transitivity(symmetry(known_joined), known));
                     same = same_place(map_lookup(nat_key, infos, i), met);
                     match same {
                         .Refl { away }
@@ -828,7 +828,7 @@ give_keeps = function (
                                     match here {
                                         .Refl {
                                             one = logical.map_lookup_singleton(nat_key, i, F = Part, value = 1);
-                                            more = trans(joined, join_both(part_joins, one, held));
+                                            more = transitivity(joined, join_both(part_joins, one, held));
                                             .Out(le, _, _) = before(more, i = i, q = part_sum(1, q));
                                             absurd()
                                         }
@@ -843,13 +843,13 @@ give_keeps = function (
                                         Agreed.Known(info),
                                         differ,
                                     );
-                                    parts_at = trans(joined, trans(none_join(part_joins, other), held));
+                                    parts_at = transitivity(joined, transitivity(none_join(part_joins, other), held));
                                     .Out(le, was_known, was_away, info = was) = before(parts_at, i = j, q = q);
-                                    agreed = trans(
-                                        sym(none_join(info_joins, other_known)),
-                                        trans(sym(known_joined), was_known),
+                                    agreed = transitivity(
+                                        symmetry(none_join(info_joins, other_known)),
+                                        transitivity(symmetry(known_joined), was_known),
                                     );
-                                    kept = trans(set_back_other(chunks, i, info.k, j, differ), was_away);
+                                    kept = transitivity(set_back_other(chunks, i, info.k, j, differ), was_away);
                                     .Out(le, agreed, kept, info = was)
                                 }
                             }
@@ -867,7 +867,7 @@ give_keeps = function (
                                 map_lookup(nat_key, map_singleton(nat_key, i, .Known(info)), j),
                                 known,
                             );
-                            below = known_before(j, trans(known_joined, some), a = v);
+                            below = known_before(j, transitivity(known_joined, some), a = v);
                             same = length_set_back(chunks, i, info.k);
                             _
                         },
@@ -959,7 +959,7 @@ out_in = function (
                     joined = logical.map_lookup_join(part_joins, nat_key, map_singleton(nat_key, i, p), parts, i);
                     one = logical.map_lookup_singleton(nat_key, i, F = Part, value = p);
                     .Filled(some, value = q) = join_some_left(part_joins, map_lookup(nat_key, parts, i), one);
-                    .Out(_, known, away, info = got) = before(trans(joined, some), i = i, q = q);
+                    .Out(_, known, away, info = got) = before(transitivity(joined, some), i = i, q = q);
                     known_joined = logical.map_lookup_join(
                         info_joins,
                         nat_key,
@@ -968,14 +968,14 @@ out_in = function (
                         i,
                     );
                     k1 = logical.map_lookup_singleton(nat_key, i, F = Agreed(Info), value = .Known(info));
-                    step = cong_with(
+                    step = congruence_with(
                         function (kept) { Option(Agreed(Info)) },
                         function (kept) { Option(Agreed(Info)) },
                         function (kept, x) { logical.option_join(info_joins, x, kept) },
                         map_lookup(nat_key, infos, i),
                         k1,
                     );
-                    met = trans(sym(step), trans(sym(known_joined), known));
+                    met = transitivity(symmetry(step), transitivity(symmetry(known_joined), known));
                     same = same_place(map_lookup(nat_key, infos, i), met);
                     match same {
                         .Refl { away }
@@ -1010,8 +1010,8 @@ Holds = tracked type (words: Nat, block: Ref(Array(u64, words)), chunks: List(Ch
         fits: cell <= size(Array(u64, k)),
         aligned: Aligned(Array(u64, k), at_offset(block, at, count = k)),
         slack: Access(
-            at_offset(bytes_of(at = at_offset(block, at, count = k)), cell, count = sub(size(Array(u64, k)), cell)),
-            [.Uninit; sub(size(Array(u64, k)), cell)],
+            at_offset(bytes_of(at = at_offset(block, at, count = k)), cell, count = truncated_difference(size(Array(u64, k)), cell)),
+            [.Uninit; truncated_difference(size(Array(u64, k)), cell)],
         ),
         more: Self(block, after, at + k),
     ): Self(block, .Cons(.Away(.Info(at, k, cell)), after), at),
@@ -1101,8 +1101,8 @@ extend = tracked function (
     fits: cell <= size(Array(u64, k)),
     aligned: Aligned(Array(u64, k), at_offset(block, at, count = k)),
     slack: Access(
-        at_offset(bytes_of(at = at_offset(block, at, count = k)), cell, count = sub(size(Array(u64, k)), cell)),
-        [.Uninit; sub(size(Array(u64, k)), cell)],
+        at_offset(bytes_of(at = at_offset(block, at, count = k)), cell, count = truncated_difference(size(Array(u64, k)), cell)),
+        [.Uninit; truncated_difference(size(Array(u64, k)), cell)],
     ),
     holds: Holds(block, chunks, lo),
 ) -> (holds: Holds(block, snoc(chunks, .Away(.Info(at, k, cell))), lo)) {
@@ -1180,25 +1180,25 @@ mend_all = tracked function (
                 chunks = after,
                 at = at,
                 m = m,
-                n = sub(n, j),
+                n = truncated_difference(n, j),
                 none = none,
                 holds = later,
             );
             whole_cells = replicate_split(.Uninit, _, T = Content(u64), count = n, first = j);
-            left_at = trans(
+            left_at = transitivity(
                 memory.offset_of_offset(block, lo, n, 0, j),
-                cong(function (x) { at_offset(block, x, count = j) }, _),
+                congruence(function (x) { at_offset(block, x, count = j) }, _),
             );
-            right_at = memory.offset_of_offset(block, lo, n, j, sub(n, j));
+            right_at = memory.offset_of_offset(block, lo, n, j, truncated_difference(n, j));
             moved = cast(
                 value = mine,
                 Family = function (a: Ref(Array(u64, j))) -> tracked Type { Access(a, [.Uninit; j]) },
-                eq = sym(left_at),
+                eq = symmetry(left_at),
             );
             moved_rest = cast(
                 value = rest,
-                Family = function (a: Ref(Array(u64, sub(n, j)))) -> tracked Type { Access(a, [.Uninit; sub(n, j)]) },
-                eq = sym(right_at),
+                Family = function (a: Ref(Array(u64, truncated_difference(n, j)))) -> tracked Type { Access(a, [.Uninit; truncated_difference(n, j)]) },
+                eq = symmetry(right_at),
             );
             (access = joined) = memory.mend(
                 at = at_offset(block, lo, count = n),
@@ -1231,7 +1231,7 @@ aligned_cell = function (
 ) -> Aligned(T, at_offset(bytes_of(at = range), 0, count = size(T))) {
     front = address_offset(bytes_of(at = range), 0, size(T), fits);
     same: nat(address(at = bytes_of(at = range))) == nat(address(at = range)) =
-        cong(function (x) { nat(x) }, bytes_of_address(range));
+        congruence(function (x) { nat(x) }, bytes_of_address(range));
     match divides {
         .One { _ }
         .Two { _ }
@@ -1253,8 +1253,8 @@ carve = tracked function (
 ) -> (
     cell: Access(value_at(raw = at_offset(bytes_of(at = range), 0, count = size(T)), T = T), .Uninit),
     slack: Access(
-        at_offset(bytes_of(at = range), size(T), count = sub(size(Array(u64, k)), size(T))),
-        [.Uninit; sub(size(Array(u64, k)), size(T))],
+        at_offset(bytes_of(at = range), size(T), count = truncated_difference(size(Array(u64, k)), size(T))),
+        [.Uninit; truncated_difference(size(Array(u64, k)), size(T))],
     ),
 ) {
     (aligned = at_words) = memory.placed(at = range);
@@ -1493,8 +1493,8 @@ State = type (inst: Id) {
         below: top <= inst.words,
         holds: Holds(inst.block, chunks, 0),
         tail: Access(
-            at_offset(inst.block, top, count = sub(inst.words, top)),
-            [.Uninit; sub(inst.words, top)],
+            at_offset(inst.block, top, count = truncated_difference(inst.words, top)),
+            [.Uninit; truncated_difference(inst.words, top)],
         ),
         alloc: Alloc(inst.block),
         token: Token(book, inst.name, .Pieces(.Held(chunks), .Nothing, .Nothing)),
@@ -1517,10 +1517,10 @@ cell_number = function (
 ) -> address(at = cell_of(block, info, T = T)) == address(at = block) + info.lo * size(u64) {
     range: ghost Ref(Array(u64, info.k)) = at_offset(block, info.lo, count = info.k);
     raw: ghost Ref(Array(Byte, size(T))) = at_offset(bytes_of(at = range), 0, count = size(T));
-    cell_bytes = cong(function (x) { nat(x) }, bytes_of_address(value_at(raw, T = T)));
-    back = cong(function (r) { nat(address(at = r)) }, bytes.bytes_of_value_at(T, raw = raw));
+    cell_bytes = congruence(function (x) { nat(x) }, bytes_of_address(value_at(raw, T = T)));
+    back = congruence(function (r) { nat(address(at = r)) }, bytes.bytes_of_value_at(T, raw = raw));
     front = address_offset(bytes_of(at = range), 0, size(T), fits);
-    bytes_at = cong(function (x) { nat(x) }, bytes_of_address(range));
+    bytes_at = congruence(function (x) { nat(x) }, bytes_of_address(range));
     words_at = address_offset(block, info.lo, info.k, inside);
     _
 };
@@ -1565,7 +1565,7 @@ open = function (count: usize, heap: Heap) -> (heap, made: Option((inst: Id, are
     tail = cast(
         value = cells,
         Family = function (a: Ref(Array(u64, count))) -> tracked Type { Access(a, [.Uninit; count]) },
-        eq = sym(memory.offset_whole(at = block)),
+        eq = symmetry(memory.offset_whole(at = block)),
     );
     inst: Id = .Id(name, block);
     arena: State(inst) = .State(
@@ -1607,19 +1607,19 @@ close = function (inst: Id, arena: State(inst), heap: Heap) -> (heap, left: Resu
     ) = arena;
     match out == 0 {
         .Yes(proof = empty) {
-            none = trans(counted, cong(function (x) { nat(x) }, empty));
+            none = transitivity(counted, congruence(function (x) { nat(x) }, empty));
             (all = mended) = mend_all(
                 lo = 0,
                 chunks = chunks,
                 at = top,
-                m = sub(inst.words, top),
+                m = truncated_difference(inst.words, top),
                 n = inst.words,
-                ends = sym(spans),
+                ends = symmetry(spans),
                 none = none,
                 holds = holds,
                 tail = tail,
             );
-            back = trans(memory.offset_whole(at = inst.block), sym(at_block));
+            back = transitivity(memory.offset_whole(at = inst.block), symmetry(at_block));
             cells = cast(
                 value = mended,
                 Family = function (a: Ref(Array(u64, inst.words))) -> tracked Type { Access(a, [.Uninit; inst.words]) },
@@ -1628,7 +1628,7 @@ close = function (inst: Id, arena: State(inst), heap: Heap) -> (heap, left: Resu
             held = cast(
                 value = alloc,
                 Family = function (a: Ref(Array(u64, inst.words))) -> tracked Type { Alloc(a) },
-                eq = sym(at_block),
+                eq = symmetry(at_block),
             );
             logical.forget(own = token);
             memory.deallocate_array(at = base, access = cells, alloc = held);
@@ -1751,34 +1751,34 @@ carve_top = function (
                 T = U,
             );
             info: Info = .Info(top, k, size(U));
-            on_block: Equal(range, at_offset(inst.block, top, count = k)) = trans(
+            on_block: Equal(range, at_offset(inst.block, top, count = k)) = transitivity(
                 sliced,
-                cong(function (b) { at_offset(b, top, count = k) }, at_block),
+                congruence(function (b) { at_offset(b, top, count = k) }, at_block),
             );
-            here: Equal(at, cell_of(inst.block, info, T = U)) = cong(
+            here: Equal(at, cell_of(inst.block, info, T = U)) = congruence(
                 function (r) { bytes.value_at(raw = r, T = U) },
                 recount(
                     bytes.bytes_of(at = at_offset(inst.block, top, count = k)),
                     bytes_n,
-                    trans(cut_at, cong(function (x) { at_offset(bytes.bytes_of(at = x), 0, count = n) }, on_block)),
+                    transitivity(cut_at, congruence(function (x) { at_offset(bytes.bytes_of(at = x), 0, count = n) }, on_block)),
                 ),
             );
-            within: k <= sub(inst.words, top) = _;
+            within: k <= truncated_difference(inst.words, top) = _;
             (left = front, right = back) = memory.cut(
-                at = at_offset(inst.block, top, count = sub(inst.words, top)),
+                at = at_offset(inst.block, top, count = truncated_difference(inst.words, top)),
                 k = k,
                 within = within,
                 access = tail,
             );
             start: top + 0 == top = _;
-            front_at = trans(
-                memory.offset_of_offset(inst.block, top, sub(inst.words, top), 0, k),
-                cong(function (x) { at_offset(inst.block, x, count = k) }, start),
+            front_at = transitivity(
+                memory.offset_of_offset(inst.block, top, truncated_difference(inst.words, top), 0, k),
+                congruence(function (x) { at_offset(inst.block, x, count = k) }, start),
             );
             words = cast(
                 value = front,
                 Family = function (a: Ref(Array(u64, k))) -> tracked Type {
-                    Access(a, take(k, [.Uninit; sub(inst.words, top)], T = Content(u64)))
+                    Access(a, take(k, [.Uninit; truncated_difference(inst.words, top)], T = Content(u64)))
                 },
                 eq = front_at,
             );
@@ -1798,14 +1798,14 @@ carve_top = function (
                 at = top,
                 k = k,
                 cell = size(U),
-                ends = sym(spans),
+                ends = symmetry(spans),
                 wide = wide,
                 fits = sized_cell,
                 aligned = at_words,
                 slack = slack,
                 holds = holds,
             );
-            (token = stepped) = logical.step(law = book, by = .Carve(info, sym(spans), wide, chunks = chunks), token = token);
+            (token = stepped) = logical.step(law = book, by = .Carve(info, symmetry(spans), wide, chunks = chunks), token = token);
             (left = kept, right = mine) = logical.cut(
                 algebra = logical.algebra(book),
                 a = .Pieces(.Held(snoc(chunks, .Away(info))), .Nothing, .Nothing),
@@ -1818,30 +1818,30 @@ carve_top = function (
             );
             next = top + k;
             more = out + 1;
-            past: sub(sub(inst.words, top), k) + 0 == sub(inst.words, next) = _;
+            past: truncated_difference(truncated_difference(inst.words, top), k) + 0 == truncated_difference(inst.words, next) = _;
             rest_at = memory.offset_of_offset(
                 inst.block,
                 top,
-                sub(inst.words, top),
+                truncated_difference(inst.words, top),
                 k,
-                sub(sub(inst.words, top), k),
+                truncated_difference(truncated_difference(inst.words, top), k),
             );
             moved: top + k == next = _;
-            left_words: sub(sub(inst.words, top), k) == sub(inst.words, next) = _;
+            left_words: truncated_difference(truncated_difference(inst.words, top), k) == truncated_difference(inst.words, next) = _;
             rest = cast(
                 value = back,
-                Family = function (a: Ref(Array(u64, sub(sub(inst.words, top), k)))) -> tracked Type {
-                    Access(a, drop(k, [.Uninit; sub(inst.words, top)], T = Content(u64)))
+                Family = function (a: Ref(Array(u64, truncated_difference(truncated_difference(inst.words, top), k)))) -> tracked Type {
+                    Access(a, drop(k, [.Uninit; truncated_difference(inst.words, top)], T = Content(u64)))
                 },
                 eq = rest_at,
             );
-            gone = drop_replicate(k, sub(inst.words, top), .Uninit, T = Content(u64));
+            gone = drop_replicate(k, truncated_difference(inst.words, top), .Uninit, T = Content(u64));
             rest_at_next = cast(
                 value = rest,
                 Family = function (x: Nat) -> tracked Type {
                     Access(
-                        at_offset(inst.block, x, count = sub(sub(inst.words, top), k)),
-                        [.Uninit; sub(sub(inst.words, top), k)],
+                        at_offset(inst.block, x, count = truncated_difference(truncated_difference(inst.words, top), k)),
+                        [.Uninit; truncated_difference(truncated_difference(inst.words, top), k)],
                     )
                 },
                 eq = moved,
@@ -1864,7 +1864,7 @@ carve_top = function (
             cell = cast(
                 value = made,
                 Family = function (a: Ref(U)) -> tracked Type { Access(a, .Uninit) },
-                eq = sym(here),
+                eq = symmetry(here),
             );
             (
                 state = .State(
@@ -1904,14 +1904,14 @@ arena_alloc_array = function (T: linear Type, inst: Id, state: State(inst), coun
     ) {
     .Fitting(whole, sized, divides) = fitting(fits, T = T);
     (n = each, same = each_bytes) = memory.size_word(T = T);
-    .Ok(value = (product = n, same = times)) = mul_checked(a = count, b = each) else {
+    .Ok(value = (product = n, same = times)) = checked_product(a = count, b = each) else {
         .Error { (state, made = .None) }
     };
     (state = after, made = got) = carve_top(
         state,
         n,
         U = Array(T, count),
-        bytes_n = trans(times, cong(function (x) { count * x }, each_bytes)),
+        bytes_n = transitivity(times, congruence(function (x) { count * x }, each_bytes)),
         whole = bytes.whole_array(layout(T), count, whole, sized),
         divides = divides,
     );
@@ -1931,7 +1931,7 @@ arena_resize = function (
     at: Ref(Array(T, n)),
     cells: ghost Array(T, n),
     count: usize,
-    spare: drop(count, cells) == [.Uninit; sub(n, count)],
+    spare: drop(count, cells) == [.Uninit; truncated_difference(n, count)],
     access: Access(at, cells),
     alloc: Owned(inst, at, 1),
     fits: Fits(T),
@@ -1940,7 +1940,7 @@ arena_resize = function (
     made: Result(
         (
             to: Ref(Array(T, count)),
-            access: Access(to, append(take(count, cells), [.Uninit; sub(count, n)])),
+            access: Access(to, append(take(count, cells), [.Uninit; truncated_difference(count, n)])),
             alloc: Owned(inst, to, 1),
         ),
         (access: Access(at, cells), alloc: Owned(inst, at, 1)),
@@ -1996,7 +1996,7 @@ arena_free = function (T: linear Type, inst: Id, state: State(inst), at: Ref(T),
         Family = function (c: Nat) -> tracked Type {
             Access(at_offset(bytes_of(at = at_offset(inst.block, info.lo, count = info.k)), 0, count = c), [.Uninit; c])
         },
-        eq = sym(sized_cell),
+        eq = symmetry(sized_cell),
     );
     (holds = back) = give_back(lo = 0, chunks = chunks, i = i, info = info, away = away, front = front_cell, holds = holds);
     (token = given) = logical.step(law = book, by = .Give(i, info, chunks = chunks), token = checked);
@@ -2040,17 +2040,17 @@ pieces_of = function (i: Nat, info: Info, p: Part, q: Part)
             .Pieces(.Free, map_singleton(nat_key, i, .Known(info)), map_singleton(nat_key, i, q)),
         ) {
     itself: info == info = .Refl;
-    known = trans(
+    known = transitivity(
         logical.map_join_singletons(info_joins, nat_key, i, .Known(info), .Known(info), _, _),
-        cong(function (x) { map_singleton(nat_key, i, x) }, logical.agreed_same(info_eq, itself)),
+        congruence(function (x) { map_singleton(nat_key, i, x) }, logical.agreed_same(info_eq, itself)),
     );
     parts = logical.map_join_singletons(part_joins, nat_key, i, p, q, _, _);
-    trans(
-        cong(
+    transitivity(
+        congruence(
             function (x) { Pieces.Pieces(.Free, x, map_singleton(nat_key, i, part_sum(p, q))) },
-            sym(known),
+            symmetry(known),
         ),
-        cong(
+        congruence(
             function (y) {
                 Pieces.Pieces(
                     .Free,
@@ -2058,7 +2058,7 @@ pieces_of = function (i: Nat, info: Info, p: Part, q: Part)
                     y,
                 )
             },
-            sym(parts),
+            symmetry(parts),
         ),
     )
 };
@@ -2106,8 +2106,8 @@ arena_join = tracked function (
     );
     .Admits(rest, holds) = admitted;
     from_first = cast(value = holds, Family = Sound, eq = pieces_assoc(first, second, rest));
-    swapped = trans(
-        cong(function (x) { pieces_join(x, rest) }, pieces_comm(first, second)),
+    swapped = transitivity(
+        congruence(function (x) { pieces_join(x, rest) }, pieces_comm(first, second)),
         pieces_assoc(second, first, rest),
     );
     from_second = cast(value = holds, Family = Sound, eq = swapped);
@@ -2118,17 +2118,17 @@ arena_join = tracked function (
     at_j_held: chunk_at(held_of(rest.book), j) == .Some(value = .Away(other)) = at_j;
     mine = cell_number(T, inst.block, info, inside, fits);
     theirs = cell_number(T, inst.block, other, inside_other, fits_other);
-    met = cong(function (r) { nat(address(at = r)) }, trans(sym(here), there));
+    met = congruence(function (r) { nat(address(at = r)) }, transitivity(symmetry(here), there));
     same: info.lo == other.lo = _;
     slot: i == j = one_slot(laid, at_i_held, at_j_held, same);
     match slot {
         .Refl {
-            match trans(sym(at_i_held), at_j_held) {
+            match transitivity(symmetry(at_i_held), at_j_held) {
                 .Refl {
                     whole = cast(
                         value = checked,
                         Family = function (x: Pieces) -> tracked Type { Token(book, inst.name, x) },
-                        eq = sym(pieces_of(i, info, p, q)),
+                        eq = symmetry(pieces_of(i, info, p, q)),
                     );
                     (alloc = .Owned(i = i, info = info, here = here, sized = sized_cell, inside = inside, fits = fits, piece = whole))
                 }

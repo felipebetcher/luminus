@@ -7,7 +7,7 @@
 
 (Host, puts) = std.effects;
 (f64, bits_of, value, Finite, from_bits, sum, difference, fused_multiply_add, is_nan, is_infinite, round, Mode) = std.floats;
-(Rat, RatLe, rat_abs, rat_sub, rat_add, rat_mul, rat_fraction, int_rat) = std.rationals;
+(Rational, RationalLessOrEqual, rat_abs, rat_sub, rat_add, rat_mul, rat_fraction, int_rat) = std.rationals;
 (unit_roundoff, class_finite, finite_of_class, sum_error_relative, sterbenz, fused_rounded) = std.rounding;
 
 // The sum, and where it is finite, its error bound.
@@ -21,7 +21,7 @@ bounded = function (a: f64, b: f64, finite_a: Finite(.Double, bits_of(a)), finit
                 .No(refutation = infinite) {
                     finite = finite_of_class(.Double, bits_of(r), nan, infinite);
                     exact = rat_add(value(.Double, bits_of(a)), value(.Double, bits_of(b)));
-                    error: RatLe(rat_abs(rat_sub(value(.Double, bits_of(r)), exact)), rat_mul(rat_abs(exact), unit_roundoff(.Double))) =
+                    error: RationalLessOrEqual(rat_abs(rat_sub(value(.Double, bits_of(r)), exact)), rat_mul(rat_abs(exact), unit_roundoff(.Double))) =
                         sum_error_relative(a, b, r, same, finite_a, finite_b, finite);
                     r
                 }
@@ -37,8 +37,8 @@ cancelled = function (
     b: f64,
     finite_a: Finite(.Double, bits_of(a)),
     finite_b: Finite(.Double, bits_of(b)),
-    low: RatLe(rat_mul(value(.Double, bits_of(b)), rat_fraction(1, 2)), value(.Double, bits_of(a))),
-    high: RatLe(value(.Double, bits_of(a)), rat_mul(value(.Double, bits_of(b)), int_rat(2))),
+    low: RationalLessOrEqual(rat_mul(value(.Double, bits_of(b)), rat_fraction(1, 2)), value(.Double, bits_of(a))),
+    high: RationalLessOrEqual(value(.Double, bits_of(a)), rat_mul(value(.Double, bits_of(b)), int_rat(2))),
 ) -> (r: f64, exact: value(.Double, bits_of(r)) == rat_sub(value(.Double, bits_of(a)), value(.Double, bits_of(b)))) {
     (result = r, same = same) = difference(a, b);
     (r, exact = sterbenz(a, b, r, same, finite_a, finite_b, low, high).value)

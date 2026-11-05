@@ -467,7 +467,7 @@ pub read_bytes = function (
 ) {
     (got, fresh = fresh, told = told) = read(descriptor = file.number, at = buffer, size);
     prefix = came_first(fresh, drop(length(fresh), before));
-    match convert_checked(x = got, sign = .Unsigned, width = .W64) {
+    match checked_convert(x = got, sign = .Unsigned, width = .W64) {
         .Some(value = (to, same = same)) {
             came: Came(fresh) = .Came(count = to, long = told(to, same));
             (result = .Ok(value = came), fresh = fresh, prefix = prefix)
@@ -498,7 +498,7 @@ pub write_bytes = function (
     full: Filled(cells),
 ) -> (host: Host(append(_, done)), open, may, access, result: Result(Wrote(count), Error)) {
     (got, told = told) = write(descriptor = file.number, at = buffer, count, full = full);
-    match convert_checked(x = got, sign = .Unsigned, width = .W64) {
+    match checked_convert(x = got, sign = .Unsigned, width = .W64) {
         .Some(value = (to, same = same)) {
             (result = .Ok(value = .Wrote(written = to, below = told(to, same))))
         }
@@ -627,7 +627,7 @@ pub file_status = function (done: List(Event), host: Host(done), file: Descripto
                 }
             };
             // A size is never below zero; one that is reads as zero.
-            size: u64 = match convert_checked(x = status.size, sign = .Unsigned, width = .W64) {
+            size: u64 = match checked_convert(x = status.size, sign = .Unsigned, width = .W64) {
                 .Some(value = (to)) { to }
                 .None { 0 }
             };
@@ -696,8 +696,8 @@ overflow_number: i32 = const match target { .Arm64Apple { 84 } .X86_64Linux { 75
 // below both bounds the product and the sum fit: 18446744072 seconds and a
 // billion nanoseconds are below 2^64.
 nanoseconds_of = function (time: Time) -> Option(u64) {
-    (to = seconds) = convert_wrap(x = time.seconds, sign = .Unsigned, width = .W64);
-    (to = part) = convert_wrap(x = time.nanoseconds, sign = .Unsigned, width = .W64);
+    (to = seconds) = wrapping_convert(x = time.seconds, sign = .Unsigned, width = .W64);
+    (to = part) = wrapping_convert(x = time.nanoseconds, sign = .Unsigned, width = .W64);
     .Yes = seconds < 18446744073 else { .No { .None } };
     .Yes = part < billion else { .No { .None } };
     .Some(value = seconds * billion + part)
@@ -706,8 +706,8 @@ nanoseconds_of = function (time: Time) -> Option(u64) {
 // The `timespec` of a count of nanoseconds. The seconds are below 2^35 and the
 // rest below a billion, so each fits an i64 and its bits are its value.
 time_of = function (nanoseconds: u64) -> Time {
-    (to = seconds) = convert_wrap(x = nanoseconds / billion, sign = .Signed, width = .W64);
-    (to = rest) = convert_wrap(x = nanoseconds % billion, sign = .Signed, width = .W64);
+    (to = seconds) = wrapping_convert(x = nanoseconds / billion, sign = .Signed, width = .W64);
+    (to = rest) = wrapping_convert(x = nanoseconds % billion, sign = .Signed, width = .W64);
     .Time(seconds, nanoseconds = rest)
 };
 
@@ -731,8 +731,8 @@ pub now = function (done: List(Event), host: Host(done), clock: Clock) -> (host:
 // The time from `earlier` to `later`, or `.None` where `later` is before
 // `earlier`. Each instant is of the one clock.
 pub elapsed = function (earlier: Instant, later: Instant) -> Option(Duration) {
-    match sub_checked(a = later, b = earlier) {
-        .Ok(value = (diff)) { .Some(value = diff) }
+    match checked_difference(a = later, b = earlier) {
+        .Ok(value = (difference)) { .Some(value = difference) }
         .Error { .None }
     }
 };
@@ -740,7 +740,7 @@ pub elapsed = function (earlier: Instant, later: Instant) -> Option(Duration) {
 // The instant `duration` after `now`, or `never` where that is past what a u64
 // holds: a deadline too far to reach is no deadline.
 pub after = function (now: Instant, duration: Duration) -> Instant {
-    match add_checked(a = now, b = duration) {
+    match checked_sum(a = now, b = duration) {
         .Ok(value = (sum)) { sum }
         .Error { never }
     }
@@ -913,8 +913,8 @@ pub loopback: u32 = 2130706433;
 // The `sockaddr_in` of an endpoint. Both machines are little endian, so the
 // order of the network is the bytes swapped.
 address_of = function (endpoint: Endpoint) -> InternetAddressOn(target) {
-    (result = port) = bswap(a = endpoint.port);
-    (result = address) = bswap(a = endpoint.address);
+    (result = port) = swap_bytes(a = endpoint.port);
+    (result = address) = swap_bytes(a = endpoint.address);
     match target {
         .Arm64Apple { .InternetAddress(length = 16, family = 2, port, address, zero = 0) }
         .X86_64Linux { .InternetAddress(family = 2, port, address, zero = 0) }
@@ -922,8 +922,8 @@ address_of = function (endpoint: Endpoint) -> InternetAddressOn(target) {
 };
 
 endpoint_of = function (address: InternetAddress) -> Endpoint {
-    (result = port) = bswap(a = address.port);
-    (result = number) = bswap(a = address.address);
+    (result = port) = swap_bytes(a = address.port);
+    (result = number) = swap_bytes(a = address.address);
     .Endpoint(address = number, port)
 };
 
@@ -1484,7 +1484,7 @@ pub receive_bytes = function (
     (got, fresh = fresh, told = told) =
         recv(descriptor = file.number, at = buffer, size, flags = 0);
     prefix = came_first(fresh, drop(length(fresh), before));
-    match convert_checked(x = got, sign = .Unsigned, width = .W64) {
+    match checked_convert(x = got, sign = .Unsigned, width = .W64) {
         .Some(value = (to, same = same)) {
             came: Came(fresh) = .Came(count = to, long = told(to, same));
             (result = .Ok(value = came), fresh = fresh, prefix = prefix)
@@ -1515,7 +1515,7 @@ pub send_bytes = function (
 ) -> (host: Host(append(_, done)), open, may, access, result: Result(Wrote(count), Error)) {
     (got, told = told) =
         send(descriptor = file.number, at = buffer, count, flags = send_flags, full = full);
-    match convert_checked(x = got, sign = .Unsigned, width = .W64) {
+    match checked_convert(x = got, sign = .Unsigned, width = .W64) {
         .Some(value = (to, same = same)) {
             (result = .Ok(value = .Wrote(written = to, below = told(to, same))))
         }
@@ -1611,7 +1611,7 @@ timeout_to = function (start: Instant, until: Instant) -> i32 {
         .No { longest_wait }
     };
     // At most the largest i32, so its bits are its value.
-    (to) = convert_wrap(x = milliseconds, sign = .Signed, width = .W32);
+    (to) = wrapping_convert(x = milliseconds, sign = .Signed, width = .W32);
     to
 };
 

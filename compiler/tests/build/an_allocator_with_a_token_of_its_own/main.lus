@@ -52,7 +52,7 @@ resize = function (
     at: Ref(Array(T, n)),
     cells: ghost Array(T, n),
     count: usize,
-    spare: drop(count, cells) == [.Uninit; sub(n, count)],
+    spare: drop(count, cells) == [.Uninit; truncated_difference(n, count)],
     access: Access(at, cells),
     alloc: Mine(inst, at, 1),
     fits: Unit,
@@ -61,7 +61,7 @@ resize = function (
     made: Result(
         (
             to: Ref(Array(T, count)),
-            access: Access(to, append(take(count, cells), [.Uninit; sub(count, n)])),
+            access: Access(to, append(take(count, cells), [.Uninit; truncated_difference(count, n)])),
             alloc: Mine(inst, to, 1),
         ),
         (access: Access(at, cells), alloc: Mine(inst, at, 1)),

@@ -1662,7 +1662,7 @@ fn a_signature_with_no_entry_lays_out_an_address_alone() {
     }
 }
 
-/// The fixture of [`Machine`] with `add`, `mul` and `rem` of the prelude,
+/// The fixture of [`Machine`] with `add`, `mul` and `nat_total_remainder` of the prelude,
 /// each declared with no body.
 fn with_arithmetic() -> (Machine, [GlobalId; 3]) {
     let mut m = Machine::new();
@@ -1681,7 +1681,7 @@ fn with_arithmetic() -> (Machine, [GlobalId; 3]) {
 
 #[test]
 fn a_remainder_by_the_alignment_of_a_closed_type_is_one_by_a_literal() {
-    // Under `x: Nat`, `rem(x, align(u64))` is `rem(x, 8)`: `x` less eight
+    // Under `x: Nat`, `nat_total_remainder(x, align(u64))` is `nat_total_remainder(x, 8)`: `x` less eight
     // times one quotient, with the two facts of the quotient, and no atom
     // (`lang.md` 3.1). The problem is the one of the literal, unknown for
     // unknown and fact for fact.
@@ -1706,7 +1706,7 @@ fn a_remainder_by_the_alignment_of_a_closed_type_is_one_by_a_literal() {
 
 #[test]
 fn a_remainder_by_the_alignment_of_a_type_that_is_not_closed_is_an_atom() {
-    // Under `T: free Type` and `x: Nat`, `rem(x, align(T))` is one unknown
+    // Under `T: free Type` and `x: Nat`, `nat_total_remainder(x, align(T))` is one unknown
     // with no fact, and what stands inside it is not read.
     let (mut m, [_, _, rem]) = with_arithmetic();
     let many = m.fx.b.sort_of(SortClass::Many);
@@ -1723,8 +1723,8 @@ fn a_remainder_by_the_alignment_of_a_type_that_is_not_closed_is_an_atom() {
 #[test]
 fn a_size_is_a_literal_where_a_rule_asks_for_one() {
     // Under `x: Nat`: `mul(x, size(u64))` is eight times `x`, and
-    // `rem(add(mul(x, size(u64)), 3), add(align(u64), align(u64)))` is a
-    // remainder by sixteen. So `Equal(rem(mul(x, size(u64)), align(u64)), 0)`
+    // `nat_total_remainder(add(mul(x, size(u64)), 3), add(align(u64), align(u64)))` is a
+    // remainder by sixteen. So `Equal(nat_total_remainder(mul(x, size(u64)), align(u64)), 0)`
     // is decided, and with `3` added to the product its negation is.
     let (mut m, [add, mul, rem]) = with_arithmetic();
     let nat = m.fx.nat_ty();

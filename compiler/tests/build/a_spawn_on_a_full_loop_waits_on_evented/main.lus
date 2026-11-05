@@ -70,7 +70,7 @@ root = async function () -> u64 {
     open_heap();
     memory.deallocate(at = b, alloc = b_owned);
     close_heap();
-    add_wrap(a = got_a, b = got_b).sum
+    wrapping_sum(a = got_a, b = got_b).sum
 };
 
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {

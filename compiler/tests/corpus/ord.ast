@@ -57,7 +57,7 @@
                           (name a))
                         (arg
                           (name b)))))))))
-          (binder trans
+          (binder transitivity
             (type
               (function
                 (binder a

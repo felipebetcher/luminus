@@ -180,7 +180,7 @@ fn the_binary_refuses_a_root_with_no_name_or_a_name_that_is_no_identifier() {
 
 #[test]
 fn a_relative_input_under_an_absolute_root_is_named_by_that_root() {
-    // `--root std=/abs/std std` run in `/abs`: the argument and the root name
+    // `--root std=/absolute/std std` run in `/absolute`: the argument and the root name
     // one directory, so `std/machine.lus` is `std.machine`, which does not
     // import itself.
     let dir = scratch("absolute_root");

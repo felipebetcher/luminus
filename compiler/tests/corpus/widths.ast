@@ -601,7 +601,7 @@
         (expr
           (match
             (call
-              (name convert_checked)
+              (name checked_convert)
               (arg x
                 (index
                   (name longs)
@@ -617,7 +617,7 @@
                   (call
                     (name puts)
                     (arg text
-                      (str "convert_checked is wrong"))))))
+                      (str "checked_convert is wrong"))))))
             (branch
               (ctor None)
               (block))))
@@ -645,7 +645,7 @@
         (expr
           (match
             (call
-              (name convert_checked)
+              (name checked_convert)
               (arg x
                 (index
                   (name odd)
@@ -661,7 +661,7 @@
                   (call
                     (name puts)
                     (arg text
-                      (str "convert_checked of a value below zero is wrong"))))))
+                      (str "checked_convert of a value below zero is wrong"))))))
             (branch
               (ctor None)
               (block))))
@@ -670,7 +670,7 @@
             (field_pat to
               (name cut)))
           (call
-            (name convert_wrap)
+            (name wrapping_convert)
             (arg x
               (index
                 (name odd)
@@ -694,13 +694,13 @@
                   (call
                     (name puts)
                     (arg text
-                      (str "convert_wrap is wrong"))))))))
+                      (str "wrapping_convert is wrong"))))))))
         (let
           (tuple
             (field_pat
               (name sum)))
           (call
-            (name add_wrap)
+            (name wrapping_sum)
             (arg a
               (index
                 (name bytes)
@@ -724,11 +724,11 @@
                   (call
                     (name puts)
                     (arg text
-                      (str "add_wrap is wrong"))))))))
+                      (str "wrapping_sum is wrong"))))))))
         (expr
           (match
             (call
-              (name add_checked)
+              (name checked_sum)
               (arg a
                 (index
                   (name bytes)
@@ -744,7 +744,7 @@
                   (call
                     (name puts)
                     (arg text
-                      (str "add_checked is wrong"))))))
+                      (str "checked_sum is wrong"))))))
             (branch
               (ctor Error)
               (block))))

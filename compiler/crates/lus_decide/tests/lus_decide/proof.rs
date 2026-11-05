@@ -2,7 +2,7 @@
 //! have the types of their goals (`lang.md` 3.2).
 //!
 //! Everything here is written against the pieces of `prelude.lus` a decided
-//! equality needs: `Equal` with `refl`, `sym`, `trans` and `cong`, with the
+//! equality needs: `Equal` with `refl`, `symmetry`, `transitivity` and `congruence`, with the
 //! parameter lists the library writes. The lemmas are declared by their types
 //! alone, since only their types are read here.
 //!
@@ -441,7 +441,7 @@ impl<'r> Fixture<'r> {
     }
 }
 
-/// `sym = function (T: Type, a: T, b: T, eq: Equal(T, a, b)) -> Equal(T, b, a);`
+/// `symmetry = function (T: Type, a: T, b: T, eq: Equal(T, a, b)) -> Equal(T, b, a);`
 fn declare_sym(b: &mut Builder, eq: TypeConId) -> GlobalId {
     let sort = b.sort();
     let t = b.erased("T", sort);
@@ -460,7 +460,7 @@ fn declare_sym(b: &mut Builder, eq: TypeConId) -> GlobalId {
     b.declare("sym", ty)
 }
 
-/// `trans = function (T: Type, a: T, b: T, c: T, ab: Equal(T, a, b), bc: Equal(T, b, c)) -> Equal(T, a, c);`
+/// `transitivity = function (T: Type, a: T, b: T, c: T, ab: Equal(T, a, b), bc: Equal(T, b, c)) -> Equal(T, a, c);`
 fn declare_trans(b: &mut Builder, eq: TypeConId) -> GlobalId {
     let sort = b.sort();
     let t = b.erased("T", sort);
@@ -485,7 +485,7 @@ fn declare_trans(b: &mut Builder, eq: TypeConId) -> GlobalId {
     b.declare("trans", ty)
 }
 
-/// `cong = function (A: Type, B: Type, f: function (x: A) -> B, a: A, b: A, eq: Equal(A, a, b))
+/// `congruence = function (A: Type, B: Type, f: function (x: A) -> B, a: A, b: A, eq: Equal(A, a, b))
 /// -> Eq(B, f(a), f(b));`
 fn declare_cong(b: &mut Builder, eq: TypeConId) -> GlobalId {
     let sort = b.sort();
@@ -885,7 +885,7 @@ fn a_call_of_two_arguments_is_proved_one_argument_at_a_time() {
         closure.merge(one, two, reason);
     }
     assert!(closure.same(left, right));
-    // Two steps of `cong`, one for each argument, joined by `trans`.
+    // Two steps of `congruence`, one for each argument, joined by `transitivity`.
     let term = fixture.proved(&mut closure, &terms, left, right);
     assert_eq!(
         head_of(&fixture, term),

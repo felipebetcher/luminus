@@ -11,5 +11,5 @@ yes_is_no = function () -> Bool.Yes == Bool.No {
     valid: bytes.Valid(Layout, bytes.to_bytes(first)) =
         .Valid(.Erased(.End), _, .Refl, .Unit, .Unit, .Unit);   //~ ERROR LUS3002
     same: bytes.from_bytes(valid) == first = bytes.from_to_bytes(_, valid, item = first);
-    cong(function (layout) { bytes.whole(layout) }, sym(same))
+    congruence(function (layout) { bytes.whole(layout) }, symmetry(same))
 };

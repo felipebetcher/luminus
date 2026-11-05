@@ -8,27 +8,27 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
   hypothesis xs_ok: 0 == length([])
   decided
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:30:17
-  goal Fits(Mul, 3, i)
+  goal Fits(Product, 3, i)
   hypothesis small: nat(count) < 4294967296
   hypothesis xs_ok: 0 == length([])
   hypothesis i_ok: 0 <= nat(count)
   hypothesis xs_ok: i == length(xs)
   hypothesis i_ok: nat(i) <= nat(count)
-  hypothesis cells_ok: cells == append(xs, replicate(sub(count, i), Uninit))
+  hypothesis cells_ok: cells == append(xs, replicate(truncated_difference(count, i), Uninit))
   hypothesis the `proof` that `.Yes` leaves out at line 25: i < count
   hypothesis the hypothesis of the branch `.Yes` at line 25: lt(a = i, b = count) == Yes
   decided
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:30:17
-  goal Fits(Add, product, 1)
+  goal Fits(Sum, product, 1)
   hypothesis small: nat(count) < 4294967296
   hypothesis xs_ok: 0 == length([])
   hypothesis i_ok: 0 <= nat(count)
   hypothesis xs_ok: i == length(xs)
   hypothesis i_ok: nat(i) <= nat(count)
-  hypothesis cells_ok: cells == append(xs, replicate(sub(count, i), Uninit))
+  hypothesis cells_ok: cells == append(xs, replicate(truncated_difference(count, i), Uninit))
   hypothesis the `proof` that `.Yes` leaves out at line 25: i < count
   hypothesis the hypothesis of the branch `.Yes` at line 25: lt(a = i, b = count) == Yes
-  hypothesis the `same` of `3 * i` at line 30: Is(Mul, product, 3, i)
+  hypothesis the `same` of `3 * i` at line 30: Is(Product, product, 3, i)
   decided
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:31:9
   goal nat(i) < nat(count)
@@ -37,11 +37,11 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
   hypothesis i_ok: 0 <= nat(count)
   hypothesis xs_ok: i == length(xs)
   hypothesis i_ok: nat(i) <= nat(count)
-  hypothesis cells_ok: cells == append(xs, replicate(sub(count, i), Uninit))
+  hypothesis cells_ok: cells == append(xs, replicate(truncated_difference(count, i), Uninit))
   hypothesis the `proof` that `.Yes` leaves out at line 25: i < count
   hypothesis the hypothesis of the branch `.Yes` at line 25: lt(a = i, b = count) == Yes
-  hypothesis the `same` of `3 * i` at line 30: Is(Mul, product, 3, i)
-  hypothesis the `same` of `3 * i + 1` at line 30: Is(Add, value, product, 1)
+  hypothesis the `same` of `3 * i` at line 30: Is(Product, product, 3, i)
+  hypothesis the `same` of `3 * i + 1` at line 30: Is(Sum, value, product, 1)
   decided
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:31:9
   goal nat(i) < nat(count)
@@ -50,11 +50,11 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
   hypothesis i_ok: 0 <= nat(count)
   hypothesis xs_ok: i == length(xs)
   hypothesis i_ok: nat(i) <= nat(count)
-  hypothesis cells_ok: cells == append(xs, replicate(sub(count, i), Uninit))
+  hypothesis cells_ok: cells == append(xs, replicate(truncated_difference(count, i), Uninit))
   hypothesis the `proof` that `.Yes` leaves out at line 25: i < count
   hypothesis the hypothesis of the branch `.Yes` at line 25: lt(a = i, b = count) == Yes
-  hypothesis the `same` of `3 * i` at line 30: Is(Mul, product, 3, i)
-  hypothesis the `same` of `3 * i + 1` at line 30: Is(Add, value, product, 1)
+  hypothesis the `same` of `3 * i` at line 30: Is(Product, product, 3, i)
+  hypothesis the `same` of `3 * i + 1` at line 30: Is(Sum, value, product, 1)
   decided
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:31:9
   goal length(update(cells, i, Uninit)) == count
@@ -63,11 +63,11 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
   hypothesis i_ok: 0 <= nat(count)
   hypothesis xs_ok: i == length(xs)
   hypothesis i_ok: nat(i) <= nat(count)
-  hypothesis cells_ok: cells == append(xs, replicate(sub(count, i), Uninit))
+  hypothesis cells_ok: cells == append(xs, replicate(truncated_difference(count, i), Uninit))
   hypothesis the `proof` that `.Yes` leaves out at line 25: i < count
   hypothesis the hypothesis of the branch `.Yes` at line 25: lt(a = i, b = count) == Yes
-  hypothesis the `same` of `3 * i` at line 30: Is(Mul, product, 3, i)
-  hypothesis the `same` of `3 * i + 1` at line 30: Is(Add, value, product, 1)
+  hypothesis the `same` of `3 * i` at line 30: Is(Product, product, 3, i)
+  hypothesis the `same` of `3 * i + 1` at line 30: Is(Sum, value, product, 1)
   hypothesis placed(access).aligned: std.memory.Aligned(Array(u64, count), values)
   hypothesis placed(access).not_null: nat(std.memory.address(at = values)) != 0
   hypothesis placed(access).inside: std.memory.address(at = values) + std.memory.size(Array(u64, count)) < 18446744073709551616
@@ -79,11 +79,11 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
   hypothesis i_ok: 0 <= nat(count)
   hypothesis xs_ok: i == length(xs)
   hypothesis i_ok: nat(i) <= nat(count)
-  hypothesis cells_ok: cells == append(xs, replicate(sub(count, i), Uninit))
+  hypothesis cells_ok: cells == append(xs, replicate(truncated_difference(count, i), Uninit))
   hypothesis the `proof` that `.Yes` leaves out at line 25: i < count
   hypothesis the hypothesis of the branch `.Yes` at line 25: lt(a = i, b = count) == Yes
-  hypothesis the `same` of `3 * i` at line 30: Is(Mul, product, 3, i)
-  hypothesis the `same` of `3 * i + 1` at line 30: Is(Add, value, product, 1)
+  hypothesis the `same` of `3 * i` at line 30: Is(Product, product, 3, i)
+  hypothesis the `same` of `3 * i + 1` at line 30: Is(Sum, value, product, 1)
   hypothesis placed(access).aligned: std.memory.Aligned(Array(u64, count), values)
   hypothesis placed(access).not_null: nat(std.memory.address(at = values)) != 0
   hypothesis placed(access).inside: std.memory.address(at = values) + std.memory.size(Array(u64, count)) < 18446744073709551616
@@ -95,38 +95,38 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
   hypothesis i_ok: 0 <= nat(count)
   hypothesis xs_ok: i == length(xs)
   hypothesis i_ok: nat(i) <= nat(count)
-  hypothesis cells_ok: cells == append(xs, replicate(sub(count, i), Uninit))
+  hypothesis cells_ok: cells == append(xs, replicate(truncated_difference(count, i), Uninit))
   hypothesis the `proof` that `.Yes` leaves out at line 25: i < count
   hypothesis the hypothesis of the branch `.Yes` at line 25: lt(a = i, b = count) == Yes
-  hypothesis the `same` of `3 * i` at line 30: Is(Mul, product, 3, i)
-  hypothesis the `same` of `3 * i + 1` at line 30: Is(Add, value, product, 1)
+  hypothesis the `same` of `3 * i` at line 30: Is(Product, product, 3, i)
+  hypothesis the `same` of `3 * i + 1` at line 30: Is(Sum, value, product, 1)
   decided
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:32:16
-  goal Fits(Add, i, 1)
+  goal Fits(Sum, i, 1)
   hypothesis small: nat(count) < 4294967296
   hypothesis xs_ok: 0 == length([])
   hypothesis i_ok: 0 <= nat(count)
   hypothesis xs_ok: i == length(xs)
   hypothesis i_ok: nat(i) <= nat(count)
-  hypothesis cells_ok: cells == append(xs, replicate(sub(count, i), Uninit))
+  hypothesis cells_ok: cells == append(xs, replicate(truncated_difference(count, i), Uninit))
   hypothesis the `proof` that `.Yes` leaves out at line 25: i < count
   hypothesis the hypothesis of the branch `.Yes` at line 25: lt(a = i, b = count) == Yes
-  hypothesis the `same` of `3 * i` at line 30: Is(Mul, product, 3, i)
-  hypothesis the `same` of `3 * i + 1` at line 30: Is(Add, value, product, 1)
+  hypothesis the `same` of `3 * i` at line 30: Is(Product, product, 3, i)
+  hypothesis the `same` of `3 * i + 1` at line 30: Is(Sum, value, product, 1)
   decided
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:34:40
-  goal sub(count, i) == Succ(sub(count, next))
+  goal truncated_difference(count, i) == Succ(truncated_difference(count, next))
   hypothesis small: nat(count) < 4294967296
   hypothesis xs_ok: 0 == length([])
   hypothesis i_ok: 0 <= nat(count)
   hypothesis xs_ok: i == length(xs)
   hypothesis i_ok: nat(i) <= nat(count)
-  hypothesis cells_ok: cells == append(xs, replicate(sub(count, i), Uninit))
+  hypothesis cells_ok: cells == append(xs, replicate(truncated_difference(count, i), Uninit))
   hypothesis the `proof` that `.Yes` leaves out at line 25: i < count
   hypothesis the hypothesis of the branch `.Yes` at line 25: lt(a = i, b = count) == Yes
-  hypothesis the `same` of `3 * i` at line 30: Is(Mul, product, 3, i)
-  hypothesis the `same` of `3 * i + 1` at line 30: Is(Add, value, product, 1)
-  hypothesis the `same` of `i + 1` at line 32: Is(Add, next, i, 1)
+  hypothesis the `same` of `3 * i` at line 30: Is(Product, product, 3, i)
+  hypothesis the `same` of `3 * i + 1` at line 30: Is(Sum, value, product, 1)
+  hypothesis the `same` of `i + 1` at line 32: Is(Sum, next, i, 1)
   hypothesis grown: length(append(xs, [value])) == length(xs) + length([value])
   decided
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:35:9
@@ -136,14 +136,14 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
   hypothesis i_ok: 0 <= nat(count)
   hypothesis xs_ok: i == length(xs)
   hypothesis i_ok: nat(i) <= nat(count)
-  hypothesis cells_ok: cells == append(xs, replicate(sub(count, i), Uninit))
+  hypothesis cells_ok: cells == append(xs, replicate(truncated_difference(count, i), Uninit))
   hypothesis the `proof` that `.Yes` leaves out at line 25: i < count
   hypothesis the hypothesis of the branch `.Yes` at line 25: lt(a = i, b = count) == Yes
-  hypothesis the `same` of `3 * i` at line 30: Is(Mul, product, 3, i)
-  hypothesis the `same` of `3 * i + 1` at line 30: Is(Add, value, product, 1)
-  hypothesis the `same` of `i + 1` at line 32: Is(Add, next, i, 1)
+  hypothesis the `same` of `3 * i` at line 30: Is(Product, product, 3, i)
+  hypothesis the `same` of `3 * i + 1` at line 30: Is(Sum, value, product, 1)
+  hypothesis the `same` of `i + 1` at line 32: Is(Sum, next, i, 1)
   hypothesis grown: length(append(xs, [value])) == length(xs) + length([value])
-  hypothesis filled: update(append(xs, replicate(sub(count, i), Uninit)), length(xs), value) == append(snoc(xs, value), replicate(sub(count, next), Uninit))
+  hypothesis filled: update(append(xs, replicate(truncated_difference(count, i), Uninit)), length(xs), value) == append(snoc(xs, value), replicate(truncated_difference(count, next), Uninit))
   decided
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:35:9
   goal nat(next) <= nat(count)
@@ -152,14 +152,14 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
   hypothesis i_ok: 0 <= nat(count)
   hypothesis xs_ok: i == length(xs)
   hypothesis i_ok: nat(i) <= nat(count)
-  hypothesis cells_ok: cells == append(xs, replicate(sub(count, i), Uninit))
+  hypothesis cells_ok: cells == append(xs, replicate(truncated_difference(count, i), Uninit))
   hypothesis the `proof` that `.Yes` leaves out at line 25: i < count
   hypothesis the hypothesis of the branch `.Yes` at line 25: lt(a = i, b = count) == Yes
-  hypothesis the `same` of `3 * i` at line 30: Is(Mul, product, 3, i)
-  hypothesis the `same` of `3 * i + 1` at line 30: Is(Add, value, product, 1)
-  hypothesis the `same` of `i + 1` at line 32: Is(Add, next, i, 1)
+  hypothesis the `same` of `3 * i` at line 30: Is(Product, product, 3, i)
+  hypothesis the `same` of `3 * i + 1` at line 30: Is(Sum, value, product, 1)
+  hypothesis the `same` of `i + 1` at line 32: Is(Sum, next, i, 1)
   hypothesis grown: length(append(xs, [value])) == length(xs) + length([value])
-  hypothesis filled: update(append(xs, replicate(sub(count, i), Uninit)), length(xs), value) == append(snoc(xs, value), replicate(sub(count, next), Uninit))
+  hypothesis filled: update(append(xs, replicate(truncated_difference(count, i), Uninit)), length(xs), value) == append(snoc(xs, value), replicate(truncated_difference(count, next), Uninit))
   decided
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:35:9
   goal length(update(cells, i, value)) == count
@@ -168,36 +168,36 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
   hypothesis i_ok: 0 <= nat(count)
   hypothesis xs_ok: i == length(xs)
   hypothesis i_ok: nat(i) <= nat(count)
-  hypothesis cells_ok: cells == append(xs, replicate(sub(count, i), Uninit))
+  hypothesis cells_ok: cells == append(xs, replicate(truncated_difference(count, i), Uninit))
   hypothesis the `proof` that `.Yes` leaves out at line 25: i < count
   hypothesis the hypothesis of the branch `.Yes` at line 25: lt(a = i, b = count) == Yes
-  hypothesis the `same` of `3 * i` at line 30: Is(Mul, product, 3, i)
-  hypothesis the `same` of `3 * i + 1` at line 30: Is(Add, value, product, 1)
-  hypothesis the `same` of `i + 1` at line 32: Is(Add, next, i, 1)
+  hypothesis the `same` of `3 * i` at line 30: Is(Product, product, 3, i)
+  hypothesis the `same` of `3 * i + 1` at line 30: Is(Sum, value, product, 1)
+  hypothesis the `same` of `i + 1` at line 32: Is(Sum, next, i, 1)
   hypothesis grown: length(append(xs, [value])) == length(xs) + length([value])
-  hypothesis filled: update(append(xs, replicate(sub(count, i), Uninit)), length(xs), value) == append(snoc(xs, value), replicate(sub(count, next), Uninit))
+  hypothesis filled: update(append(xs, replicate(truncated_difference(count, i), Uninit)), length(xs), value) == append(snoc(xs, value), replicate(truncated_difference(count, next), Uninit))
   hypothesis placed(access).aligned: std.memory.Aligned(Array(u64, count), values)
   hypothesis placed(access).not_null: nat(std.memory.address(at = values)) != 0
   hypothesis placed(access).inside: std.memory.address(at = values) + std.memory.size(Array(u64, count)) < 18446744073709551616
   decided
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:35:9
-  goal update(cells, i, value) == append(snoc(xs, value), replicate(sub(count, next), Uninit))
+  goal update(cells, i, value) == append(snoc(xs, value), replicate(truncated_difference(count, next), Uninit))
   hypothesis small: nat(count) < 4294967296
   hypothesis xs_ok: 0 == length([])
   hypothesis i_ok: 0 <= nat(count)
   hypothesis xs_ok: i == length(xs)
   hypothesis i_ok: nat(i) <= nat(count)
-  hypothesis cells_ok: cells == append(xs, replicate(sub(count, i), Uninit))
+  hypothesis cells_ok: cells == append(xs, replicate(truncated_difference(count, i), Uninit))
   hypothesis the `proof` that `.Yes` leaves out at line 25: i < count
   hypothesis the hypothesis of the branch `.Yes` at line 25: lt(a = i, b = count) == Yes
-  hypothesis the `same` of `3 * i` at line 30: Is(Mul, product, 3, i)
-  hypothesis the `same` of `3 * i + 1` at line 30: Is(Add, value, product, 1)
-  hypothesis the `same` of `i + 1` at line 32: Is(Add, next, i, 1)
+  hypothesis the `same` of `3 * i` at line 30: Is(Product, product, 3, i)
+  hypothesis the `same` of `3 * i + 1` at line 30: Is(Sum, value, product, 1)
+  hypothesis the `same` of `i + 1` at line 32: Is(Sum, next, i, 1)
   hypothesis grown: length(append(xs, [value])) == length(xs) + length([value])
-  hypothesis filled: update(append(xs, replicate(sub(count, i), Uninit)), length(xs), value) == append(snoc(xs, value), replicate(sub(count, next), Uninit))
+  hypothesis filled: update(append(xs, replicate(truncated_difference(count, i), Uninit)), length(xs), value) == append(snoc(xs, value), replicate(truncated_difference(count, next), Uninit))
   decided
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:16:5
-  goal replicate(count, Uninit) == append([], replicate(sub(count, 0), Uninit))
+  goal replicate(count, Uninit) == append([], replicate(truncated_difference(count, 0), Uninit))
   hypothesis small: nat(count) < 4294967296
   hypothesis xs_ok: 0 == length([])
   hypothesis i_ok: 0 <= nat(count)
@@ -206,21 +206,21 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
   hypothesis placed(access).inside: std.memory.address(at = values) + std.memory.size(Array(u64, count)) < 18446744073709551616
   decided
 hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.lus:35:9
-  goal sub(count, next) < sub(count, i)
+  goal truncated_difference(count, next) < truncated_difference(count, i)
   hypothesis small: nat(count) < 4294967296
   hypothesis xs_ok: 0 == length([])
   hypothesis i_ok: 0 <= nat(count)
-  hypothesis cells_ok: replicate(count, Uninit) == append([], replicate(sub(count, 0), Uninit))
+  hypothesis cells_ok: replicate(count, Uninit) == append([], replicate(truncated_difference(count, 0), Uninit))
   hypothesis xs_ok: i == length(xs)
   hypothesis i_ok: nat(i) <= nat(count)
-  hypothesis cells_ok: cells == append(xs, replicate(sub(count, i), Uninit))
+  hypothesis cells_ok: cells == append(xs, replicate(truncated_difference(count, i), Uninit))
   hypothesis the `proof` that `.Yes` leaves out at line 25: i < count
   hypothesis the hypothesis of the branch `.Yes` at line 25: lt(a = i, b = count) == Yes
-  hypothesis the `same` of `3 * i` at line 30: Is(Mul, product, 3, i)
-  hypothesis the `same` of `3 * i + 1` at line 30: Is(Add, value, product, 1)
-  hypothesis the `same` of `i + 1` at line 32: Is(Add, next, i, 1)
+  hypothesis the `same` of `3 * i` at line 30: Is(Product, product, 3, i)
+  hypothesis the `same` of `3 * i + 1` at line 30: Is(Sum, value, product, 1)
+  hypothesis the `same` of `i + 1` at line 32: Is(Sum, next, i, 1)
   hypothesis grown: length(append(xs, [value])) == length(xs) + length([value])
-  hypothesis filled: update(append(xs, replicate(sub(count, i), Uninit)), length(xs), value) == append(snoc(xs, value), replicate(sub(count, next), Uninit))
+  hypothesis filled: update(append(xs, replicate(truncated_difference(count, i), Uninit)), length(xs), value) == append(snoc(xs, value), replicate(truncated_difference(count, next), Uninit))
   hypothesis placed(access).aligned: std.memory.Aligned(Array(u64, count), values)
   hypothesis placed(access).not_null: nat(std.memory.address(at = values)) != 0
   hypothesis placed(access).inside: std.memory.address(at = values) + std.memory.size(Array(u64, count)) < 18446744073709551616
@@ -230,10 +230,10 @@ hole compiler/tests/holes/ok/a_loop_fills_an_array_and_its_content_follows/main.
   hypothesis small: nat(count) < 4294967296
   hypothesis xs_ok: 0 == length([])
   hypothesis i_ok: 0 <= nat(count)
-  hypothesis cells_ok: replicate(count, Uninit) == append([], replicate(sub(count, 0), Uninit))
+  hypothesis cells_ok: replicate(count, Uninit) == append([], replicate(truncated_difference(count, 0), Uninit))
   hypothesis xs_ok: i == length(xs)
   hypothesis i_ok: nat(i) <= nat(count)
-  hypothesis cells_ok: cells == append(xs, replicate(sub(count, i), Uninit))
+  hypothesis cells_ok: cells == append(xs, replicate(truncated_difference(count, i), Uninit))
   hypothesis the `refutation` that `.No` leaves out at line 26: Not(i < count)
   hypothesis the hypothesis of the branch `.No` at line 26: lt(a = i, b = count) == No
   hypothesis placed(access).aligned: std.memory.Aligned(Array(u64, count), values)

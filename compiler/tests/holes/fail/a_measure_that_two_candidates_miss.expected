@@ -4,8 +4,8 @@ error[LUS5005]: cannot prove that it ends: no state of this loop goes down struc
 9 |     loop (n: u64 = 0) {   //~ ERROR LUS5005
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = structural: n
-  = tried: measure = sub(limit, n), goal = sub(limit, n) < sub(limit, n), counterexample = nat(n) = 0, nat(limit) = 1, measure = nat(n), goal = nat(n) < nat(n), counterexample = nat(n) = 0, nat(limit) = 1
-note: with `sub(limit, n)` this call owes `sub(limit, n) < sub(limit, n)`: nat(n) = 0, nat(limit) = 1 breaks it
+  = tried: measure = truncated_difference(limit, n), goal = truncated_difference(limit, n) < truncated_difference(limit, n), counterexample = nat(n) = 0, nat(limit) = 1, measure = nat(n), goal = nat(n) < nat(n), counterexample = nat(n) = 0, nat(limit) = 1
+note: with `truncated_difference(limit, n)` this call owes `truncated_difference(limit, n) < truncated_difference(limit, n)`: nat(n) = 0, nat(limit) = 1 breaks it
  --> compiler/tests/holes/fail/a_measure_that_two_candidates_miss/main.lus:13:9
 note: with `nat(n)` this call owes `nat(n) < nat(n)`: nat(n) = 0, nat(limit) = 1 breaks it
  --> compiler/tests/holes/fail/a_measure_that_two_candidates_miss/main.lus:13:9

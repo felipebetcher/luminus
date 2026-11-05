@@ -15,8 +15,8 @@
 
 (Host, puts) = std.effects;
 (
-    f32, f64, bits_of, bits_inj, to_bits, from_bits, sign_bit, class_of, Before, BeforeOrSame, Same, negate, abs,
-    copysign, is_negative, is_nan, is_infinite, is_zero, is_subnormal, less, less_equal, equal,
+    f32, f64, bits_of, bits_inj, to_bits, from_bits, sign_bit, class_of, Before, BeforeOrSame, Same, negate, absolute,
+    copy_sign, is_negative, is_nan, is_infinite, is_zero, is_subnormal, less, less_equal, equal,
     to_integer, from_integer, sum, difference, product, quotient, square_root, fused_multiply_add, Gives, difference_outcome,
     to_precision,
 ) = std.floats;
@@ -24,17 +24,17 @@
 round_trip = function (x: f64) -> (y: f64, same: Equal(y, x)) {
     (bits = b, same = read) = to_bits(x);
     (x = y, same = made) = from_bits(bits = b, precision = .Double);
-    (y, same = bits_inj(trans(made, read)))
+    (y, same = bits_inj(transitivity(made, read)))
 };
 
 magnitude = function (x: f64) -> (y: f64, clear: sign_bit(.Double, bits_of(y)) == 0) {
-    (result = y, same = same) = abs(x);
+    (result = y, same = same) = absolute(x);
     (y)
 };
 
 signed = function (x: f32, y: f32)
     -> (r: f32, sign: sign_bit(.Single, bits_of(r)) == sign_bit(.Single, bits_of(y))) {
-    (result = r, same = same) = copysign(x, y);
+    (result = r, same = same) = copy_sign(x, y);
     (r)
 };
 

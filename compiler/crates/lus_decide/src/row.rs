@@ -82,7 +82,7 @@ impl Row {
     ///
     /// A row names a run of unknowns, so one look at its two ends settles
     /// most questions without a search. The facts of a long chain of
-    /// truncated `sub`s name three unknowns each out of hundreds, and this is
+    /// truncated `truncated_difference`s name three unknowns each out of hundreds, and this is
     /// what keeps a round of the elimination from reading all of them.
     pub fn coefficient(&self, unknown: Unknown) -> &Int {
         match (self.terms.first(), self.terms.last()) {

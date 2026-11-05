@@ -34,9 +34,9 @@
     (field_pat
       (name negate))
     (field_pat
-      (name abs))
+      (name absolute))
     (field_pat
-      (name copysign))
+      (name copy_sign))
     (field_pat
       (name is_negative))
     (field_pat
@@ -129,7 +129,7 @@
                 (name bits_inj)
                 (arg
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (name made))
                     (arg
@@ -169,7 +169,7 @@
             (field_pat same
               (name same)))
           (call
-            (name abs)
+            (name absolute)
             (arg
               (name x))))
         (tail
@@ -222,7 +222,7 @@
             (field_pat same
               (name same)))
           (call
-            (name copysign)
+            (name copy_sign)
             (arg
               (name x))
             (arg

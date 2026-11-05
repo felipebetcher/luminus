@@ -21,7 +21,7 @@ sorted = function (
     count: u64,
     values: Ref(Array(u64, count)),
     access: Access(values, [.Uninit; count]),
-    small: count < pow2(32),
+    small: count < power_of_two(32),
 ) -> (cells: ghost Array(u64, count), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         i: u64 = 0,
@@ -29,13 +29,13 @@ sorted = function (
         xs_ok: i == length(xs),
         i_ok: nat(i) <= nat(count),
         cells: ghost Array(u64, count),
-        cells_ok: Equal(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(u64))),
+        cells_ok: Equal(cells, append(contents(xs), [.Uninit; truncated_difference(count, i)]), T = List(Content(u64))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {
             .No {
-                spare = data.no_spare(_, cells = contents(xs), k = sub(count, i));
-                filled: Filled(cells) = data.filled_of(xs, _, trans(cells_ok, spare), _);
+                spare = data.no_spare(_, cells = contents(xs), k = truncated_difference(count, i));
+                filled: Filled(cells) = data.filled_of(xs, _, transitivity(cells_ok, spare), _);
                 (cells)
             }
         };
@@ -43,9 +43,9 @@ sorted = function (
         mut values[i] = value;
         after = i + 1;
         grown = length_append(xs, .Cons(value, .Nil));
-        added = data.snoc_at(xs, value, _, _, i = i, spare = sub(count, i), rest = sub(count, after));
-        step = cong(function (c) { update(c, i, .Init(value)) }, cells_ok, A = List(Content(u64)), B = List(Content(u64)));
-        self(i = after, xs = snoc(xs, value), cells_ok = trans(step, added))
+        added = data.snoc_at(xs, value, _, _, i = i, spare = truncated_difference(count, i), rest = truncated_difference(count, after));
+        step = congruence(function (c) { update(c, i, .Init(value)) }, cells_ok, A = List(Content(u64)), B = List(Content(u64)));
+        self(i = after, xs = snoc(xs, value), cells_ok = transitivity(step, added))
     }
 };
 

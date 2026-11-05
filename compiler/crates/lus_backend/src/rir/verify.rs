@@ -20,13 +20,13 @@
 //! | `convert` | two integer types, and a value of the first |
 //! | `convert checked` | two integer types, and a value of the first; a variant of exactly two constructors, the first with one field of the second type and the second with none |
 //! | `bitcast` | a float type and the integer type of its width, either way, and a value of the first |
-//! | `sign` | a float type, and one value of it, or two for `copysign` |
+//! | `sign` | a float type, and one value of it, or two for `copy_sign` |
 //! | `ftest` | a float type, and a value of it; the same variant as `compare` |
 //! | `fcompare` | a float type, and two values of it; the same variant as `compare` |
 //! | `fptoint` | a float type and an integer type, and a value of the first |
 //! | `inttofp` | an integer type and a float type, and a value of the first |
 //! | `fpconvert` | two float types that differ, and a value of the first |
-//! | `int` of a vector type | an op that is no division, no remainder and no `add`, `sub` or `mul` marked not to wrap, and two values of the type |
+//! | `int` of a vector type | an op that is no division, no remainder and no `add`, `truncated_difference` or `mul` marked not to wrap, and two values of the type |
 //! | `unary` of a vector type | a value of the type |
 //! | `compare` of a vector type | two values of the type; the mask it gives is of the type too |
 //! | `splat` | a value of the lane type |
@@ -379,7 +379,7 @@ pub enum RirErrorKind {
         out: VectorTy,
     },
     /// A change of the sign does not take its count of floats: one, and two
-    /// for `copysign`.
+    /// for `copy_sign`.
     SignOperands(SignOp),
     /// An operation of arithmetic on floats does not take its count of
     /// floats: one for `sqrt`, three for `fma`, two for the others.

@@ -28,7 +28,7 @@
 //! integer sort stands for a natural number, so a term of type `Int` that no
 //! rule interprets is the difference of two unknowns, which is any integer
 //! and says no more. `int(x)` of an `x` of a signed type of `w` bits is one
-//! unknown less `pow2(w - 1)`: the unknown is at least zero, which is the
+//! unknown less `power_of_two(w - 1)`: the unknown is at least zero, which is the
 //! lowest value of the type, and its bound is the highest. `int(x)` of an
 //! `x` of an unsigned type is the unknown of `nat(x)`, at any width.
 //!
@@ -83,7 +83,7 @@ use crate::value::{Args, Elim, Head, Identity, UnfoldHead, Value};
 pub struct Translated<'r> {
     /// The hypotheses and the negated goal.
     pub problem: Problem,
-    /// The value `Unknown(i)` stands for: an atom, or the `sub`, the `half`
+    /// The value `Unknown(i)` stands for: an atom, or the `truncated_difference`, the `half`
     /// or the `part_of` call the unknown names.
     pub unknowns: Vec<Value<'r>>,
     /// Which rule made each unknown, in the same order. A counterexample is
@@ -100,7 +100,7 @@ pub struct Translated<'r> {
     pub differ_from: Vec<Option<u32>>,
     /// The same for each of `problem.guarded`: the hypothesis of function
     /// type it is the reading of, and `None` for one that says what a
-    /// truncated `sub` or a quotient means.
+    /// truncated `truncated_difference` or a quotient means.
     pub guarded_from: Vec<Option<u32>>,
     /// The facts of `problem.facts` that the negated goal left, with what
     /// the heads it names mean. A search reads their component first
@@ -602,13 +602,13 @@ pub enum Kind {
     /// A term of type `Nat` that no rule interprets: what a counterexample
     /// gives a number to.
     Atom,
-    /// A truncated `sub(a, b)`, which the guarded facts of the problem
+    /// A truncated `truncated_difference(a, b)`, which the guarded facts of the problem
     /// describe.
     Sub,
     /// A `half(t)`, which two plain facts describe.
     Half,
-    /// The quotient of a `div(a, k)` by a literal, which two plain facts
-    /// describe. A `rem(a, k)` is read through it.
+    /// The quotient of a `nat_total_quotient(a, k)` by a literal, which two plain facts
+    /// describe. A `nat_total_remainder(a, k)` is read through it.
     Quotient,
     /// A term of type `Int` that no rule interprets: what a counterexample
     /// gives an integer to. It is this unknown less the next one, a
@@ -619,15 +619,15 @@ pub enum Kind {
     /// stand for an integer of either sign.
     Below,
     /// `int(x)` of an `x` of a signed type of this width, above its lowest
-    /// value: the unknown is `int(x) + pow2(bits - 1)`.
+    /// value: the unknown is `int(x) + power_of_two(bits - 1)`.
     IntOf(Width),
-    /// The quotient of an `int_floor(x, m)` by a literal, rounded down,
+    /// The quotient of an `floored_quotient(x, m)` by a literal, rounded down,
     /// which two plain facts describe. It is this unknown less the next one.
-    /// An `int_mod(x, m)` is read through it.
+    /// An `modulo(x, m)` is read through it.
     Floor,
-    /// The quotient of an `int_div(x, k)` by a literal, rounded towards
+    /// The quotient of an `int_total_quotient(x, k)` by a literal, rounded towards
     /// zero, which two guarded facts describe. It is this unknown less the
-    /// next one. An `int_rem(x, k)` is read through it.
+    /// next one. An `int_total_remainder(x, k)` is read through it.
     Towards,
     /// A term of type `Part` that no rule interprets: an unknown of the
     /// rational sort, above zero, that a counterexample gives a part to.
@@ -877,7 +877,7 @@ impl<'a, 'r> Translation<'a, 'r> {
     /// (`lang.md` 3.1): one parameter, `G` an order over `Nat` or `Int`,
     /// `R` an order or an equation over `Nat` or `Int` that does not mention
     /// `g`. The unknowns of `G` are made first, then those of `R`, and the
-    /// guarded fact takes the next number of its list after what a `sub` or
+    /// guarded fact takes the next number of its list after what a `truncated_difference` or
     /// a quotient met on the way stated. Any other type states nothing.
     fn read_guarded(
         &mut self,
@@ -1211,8 +1211,8 @@ impl<'a, 'r> Translation<'a, 'r> {
     }
 
     /// The one walk over terms of both types: a term of type `Int` holds
-    /// terms of type `Nat`, as `.NonNeg(n)` does, and the other way round,
-    /// as `int_mod(x, m)` does.
+    /// terms of type `Nat`, as `.NonNegative(n)` does, and the other way round,
+    /// as `modulo(x, m)` does.
     fn walk(&mut self, cx: &mut Cx<'r>, first: Job<'r>) -> Result<Linear, CoreError> {
         let mut jobs = vec![first];
         let mut done: Vec<Linear> = Vec::new();
@@ -1307,7 +1307,7 @@ impl<'a, 'r> Translation<'a, 'r> {
                 Job::ReadInt(value) => match int_shape(cx, &self.builtins, &value)? {
                     IntShape::NonNeg(inner) => jobs.push(Job::Read(inner)),
                     IntShape::Neg(pred) => {
-                        // `.Neg(pred)` is `-(pred + 1)` (`lang.md` 2.11).
+                        // `.Negative(pred)` is `-(pred + 1)` (`lang.md` 2.11).
                         jobs.push(Job::Scale(BigInt::from(-1)));
                         jobs.push(Job::Succ(1));
                         jobs.push(Job::Read(pred));
@@ -1459,7 +1459,7 @@ impl<'a, 'r> Translation<'a, 'r> {
         done.pop().ok_or(CoreError::Malformed)
     }
 
-    /// What `sub(a, b)` means: it is `a - b` when `a` is at least `b`, and
+    /// What `truncated_difference(a, b)` means: it is `a - b` when `a` is at least `b`, and
     /// zero otherwise (`lang.md` 3.1). Neither case is a fact on its own, so
     /// each one is a guard with what holds under it.
     fn truncated(&mut self, unknown: Unknown, left: &Linear, right: &Linear) {
@@ -1477,7 +1477,7 @@ impl<'a, 'r> Translation<'a, 'r> {
 
     /// What the larger `m` of `a` and `b` means: it is `a` when `a` is at
     /// least `b`, and `b` otherwise. Neither case is a fact on its own, so
-    /// each one is a guard with what holds under it, as for `sub`.
+    /// each one is a guard with what holds under it, as for `truncated_difference`.
     fn larger(&mut self, unknown: Unknown, left: &Linear, right: &Linear) {
         let named = Linear::unknown(unknown);
         self.guarded.push(Guarded {
@@ -1547,7 +1547,7 @@ impl<'a, 'r> Translation<'a, 'r> {
     /// towards zero, means (`lang.md` 2.11). When `t` is at least zero it is
     /// rounded down, `k * q <= t <= k * q + k - 1`, and when `t` is below
     /// zero it is rounded up, `k * q - (k - 1) <= t <= k * q`. Each case is
-    /// a guard with what holds under it, as the two cases of a `sub` are.
+    /// a guard with what holds under it, as the two cases of a `truncated_difference` are.
     fn towards_zero(&mut self, quotient: &Linear, of: &Linear, by: &BigUint) {
         let multiple = quotient.scale(by);
         let most = Linear::constant(BigInt::from(by.clone()) - 1);
@@ -1566,7 +1566,7 @@ impl<'a, 'r> Translation<'a, 'r> {
     /// `s >= 1`, then `n >= 1` and `e >= 1`. When `n >= 1`, then `s >= e`:
     /// an array of one cell or more is at least as large as one cell, so it
     /// has a size when its cell has one. Each is a guard with what holds
-    /// under it, as the two cases of a `sub` are.
+    /// under it, as the two cases of a `truncated_difference` are.
     fn sized(&mut self, unknown: Unknown, length: &Linear, of_one: &Linear) {
         let size = Linear::unknown(unknown);
         self.guarded.push(Guarded {
@@ -1652,7 +1652,7 @@ impl<'a, 'r> Translation<'a, 'r> {
     }
 
     /// The unknown for this value, and whether it is a new one. An atom, a
-    /// `sub` or a `half` whose arguments are convertible to those of one
+    /// `truncated_difference` or a `half` whose arguments are convertible to those of one
     /// already named is that same unknown (`lang.md` 3.1).
     fn name(
         &mut self,
@@ -1840,7 +1840,7 @@ impl<'a, 'r> Translation<'a, 'r> {
     /// What `lang.md` 3.1 lists under "Built in", stated in the order of the
     /// unknowns, in one pass.
     ///
-    /// For an atom `nat(x)` of an `x` of `w` bits it is `Lt(nat(x), pow2(w))`,
+    /// For an atom `nat(x)` of an `x` of `w` bits it is `Lt(nat(x), power_of_two(w))`,
     /// which `machine.lus` proves as `nat_bound`: the fact is `nat(x) <=
     /// 2^w - 1`. For an `int(x)` of a signed `x` of `w` bits the unknown is
     /// `int(x) + 2^(w - 1)`. That it is at least zero is `int_range_low`,
@@ -1910,19 +1910,19 @@ enum Job<'r> {
     Minus,
     /// Take one term and multiply it by this number.
     Scale(BigInt),
-    /// Take what this `div` or `rem` call divides, name the quotient by
+    /// Take what this `nat_total_quotient` or `nat_total_remainder` call divides, name the quotient by
     /// this literal above zero, and leave that part of the division.
     Div(Value<'r>, Vec<Value<'r>>, BigUint, Which),
-    /// The same for an `int_floor` or an `int_mod` call.
+    /// The same for an `floored_quotient` or an `modulo` call.
     Floor(Value<'r>, Vec<Value<'r>>, BigUint, Which),
-    /// The same for an `int_div` or an `int_rem` call, by a literal that is
+    /// The same for an `int_total_quotient` or an `int_total_remainder` call, by a literal that is
     /// not zero.
     Towards(Value<'r>, Vec<Value<'r>>, BigInt, Which),
     /// Take one term and add this many ones.
     Succ(u64),
     /// Take two terms and add them.
     Add,
-    /// Take the two arguments of this `sub` call and name its result.
+    /// Take the two arguments of this `truncated_difference` call and name its result.
     Sub(Value<'r>, Vec<Value<'r>>),
     /// Take the argument of this `half` call and name its result.
     Half(Value<'r>, Vec<Value<'r>>),
@@ -2107,7 +2107,7 @@ enum Shape<'r> {
     Succ(Value<'r>),
     /// `add(a, b)`.
     Add(Value<'r>, Value<'r>),
-    /// `sub(a, b)`, which truncates at zero.
+    /// `truncated_difference(a, b)`, which truncates at zero.
     Sub(Value<'r>, Value<'r>),
     /// `half(t)`.
     Half(Value<'r>),
@@ -2116,11 +2116,11 @@ enum Shape<'r> {
     /// `mul` with a literal on one side: the literal and the other side.
     /// It is also what a term that is another term unchanged is read as.
     Scaled(BigUint, Value<'r>),
-    /// `div(a, k)` by a literal above zero: the call, `a` and `k`.
+    /// `nat_total_quotient(a, k)` by a literal above zero: the call, `a` and `k`.
     Div(Value<'r>, Value<'r>, BigUint),
-    /// `rem(a, k)` by a literal above zero: the call, `a` and `k`.
+    /// `nat_total_remainder(a, k)` by a literal above zero: the call, `a` and `k`.
     Rem(Value<'r>, Value<'r>, BigUint),
-    /// `int_mod(x, m)` by a literal above zero: the call, `x` and `m`.
+    /// `modulo(x, m)` by a literal above zero: the call, `x` and `m`.
     IntMod(Value<'r>, Value<'r>, BigUint),
     /// Anything else, which is one unknown.
     Atom(Value<'r>),
@@ -2129,23 +2129,23 @@ enum Shape<'r> {
 /// What a term of type `Int` is, by the table of interpreted heads
 /// (`lang.md` 3.1).
 enum IntShape<'r> {
-    /// `.NonNeg(n)`: the `Nat` it holds. It is also what a term of type
+    /// `.NonNegative(n)`: the `Nat` it holds. It is also what a term of type
     /// `Int` that is a term of type `Nat` unchanged is read as.
     NonNeg(Value<'r>),
-    /// `.Neg(pred)`, which is `-(pred + 1)`.
+    /// `.Negative(pred)`, which is `-(pred + 1)`.
     Neg(Value<'r>),
-    /// `int_diff(a, b)` of two `Nat`.
+    /// `int_difference(a, b)` of two `Nat`.
     Diff(Value<'r>, Value<'r>),
     /// `int_add(x, y)`.
     Add(Value<'r>, Value<'r>),
-    /// `int_neg(x)`, or `int_mul` with a literal on one side: the literal
+    /// `int_negation(x)`, or `int_mul` with a literal on one side: the literal
     /// and the other side.
     Scaled(BigInt, Value<'r>),
-    /// `int_floor(x, m)` by a literal above zero: the call, `x` and `m`.
+    /// `floored_quotient(x, m)` by a literal above zero: the call, `x` and `m`.
     Floor(Value<'r>, Value<'r>, BigUint),
-    /// `int_div(x, k)` by a literal that is not zero: the call, `x` and `k`.
+    /// `int_total_quotient(x, k)` by a literal that is not zero: the call, `x` and `k`.
     Div(Value<'r>, Value<'r>, BigInt),
-    /// `int_rem(x, k)` by a literal that is not zero: the call, `x` and `k`.
+    /// `int_total_remainder(x, k)` by a literal that is not zero: the call, `x` and `k`.
     Rem(Value<'r>, Value<'r>, BigInt),
     /// `int(x)` of an `x` of a signed type of a closed width: the call and
     /// the width.
@@ -2157,10 +2157,10 @@ enum IntShape<'r> {
 /// A term as it was written, with no glued call unfolded, or the body of
 /// the call when its head is one the table reads through its body:
 /// `nat_op` and `int_op` of `machine.lus`, a `match` on an `op` written at
-/// each use, are the function that `op` names, `add(a, b)` for `.Add`, and
+/// each use, are the function that `op` names, `add(a, b)` for `.Sum`, and
 /// `int_sub` of the prelude is a sum (`lang.md` 2.11). A call whose body is
 /// no call of a global, at an `op` that is not closed, stays as it was. A
-/// body that is one of them in turn, `int_op` at `.Sub`, is read through
+/// body that is one of them in turn, `int_op` at `.Difference`, is read through
 /// as well.
 fn through_body<'r>(
     cx: &Cx<'r>,
@@ -2197,7 +2197,7 @@ fn through_body<'r>(
 ///
 /// A call of a function `lang.md` 3.1 names that no row read is read
 /// through its definition where conversion reduces it, and is an atom only
-/// where it is stuck: `int_floor(.NonNeg(y), 0)` is `.NonNeg(div(y, 0))`,
+/// where it is stuck: `floored_quotient(.NonNegative(y), 0)` is `.NonNegative(nat_total_quotient(y, 0))`,
 /// and `mul(a, b)` of two terms that are not literals stays the call. So
 /// its body is the step only when it is no `match` that waits. `bitwise`
 /// is never computed: it is an atom wherever it is not closed.
@@ -2271,12 +2271,12 @@ fn named_in_the_table(builtins: &Builtins, id: GlobalId) -> bool {
 
 /// Which row of the table a term falls in.
 ///
-/// The head is read as it was written first: `add`, `sub` and `half` are
+/// The head is read as it was written first: `add`, `truncated_difference` and `half` are
 /// definitions, so unfolding them would leave a `match` on a variable and the
 /// rule would be lost. Only when no row fires is the term computed, one
 /// unfolding at a time, and each step read again: a name can hide a number,
 /// as `pow2_64` of `machine.lus` hides `2^64`, and a call of a function the
-/// table names, as `pattern(x)` of a signed `x` is `int_mod(int(x),
+/// table names, as `pattern(x)` of a signed `x` is `modulo(int(x),
 /// pow2(bits(width)))` (`lang.md` 2.11 and 3.1). A term that computes to
 /// neither is an atom, kept as it was written.
 fn shape_of<'r>(
@@ -2395,8 +2395,8 @@ fn shape_by_head<'r>(
         return Ok(Some(Shape::Number(number.clone())));
     }
     // A call of closed numbers is the number it computes to, before any
-    // rule below reads it (`lang.md` 3.1): `sub(3, 5)` is `0` and no
-    // unknown, and `div(7, 2)` is `3` and no quotient.
+    // rule below reads it (`lang.md` 3.1): `truncated_difference(3, 5)` is `0` and no
+    // unknown, and `nat_total_quotient(7, 2)` is `3` and no quotient.
     if of_closed_numbers(cx, builtins, folded)?
         && let Some(number) = closed_nat(cx, builtins, folded)?
     {
@@ -2430,8 +2430,8 @@ fn shape_by_head<'r>(
                 return Ok(Some(Shape::Scaled(by, *left)));
             }
         }
-        // A division by a literal. Both functions are total: `div(a, 0)` is
-        // `0` and `rem(a, 0)` is `a` (`lang.md` 2.11).
+        // A division by a literal. Both functions are total: `nat_total_quotient(a, 0)` is
+        // `0` and `nat_total_remainder(a, 0)` is `a` (`lang.md` 2.11).
         if (builtins.global(Known::PreludeDiv) == Some(id)
             || builtins.global(Known::PreludeRem) == Some(id))
             && let [of, by] = args.as_ref()
@@ -2445,7 +2445,7 @@ fn shape_by_head<'r>(
                 (false, false) => Shape::Rem(*folded, *of, by),
             }));
         }
-        // By zero `int_mod` is not what is left of `int_floor`, so no row
+        // By zero `modulo` is not what is left of `floored_quotient`, so no row
         // reads it there: it is read through its definition, and is an atom
         // where that is stuck.
         if builtins.global(Known::PreludeIntMod) == Some(id)
@@ -2539,7 +2539,7 @@ fn int_shape_by_head<'r>(
         return Ok(Some(shape));
     }
     // A call of closed numbers is the number it computes to, before any
-    // rule below reads it (`lang.md` 3.1): `int_floor(5, 0)` is the number
+    // rule below reads it (`lang.md` 3.1): `floored_quotient(5, 0)` is the number
     // the function gives, and no atom.
     if of_closed_numbers(cx, builtins, folded)? {
         let forced = force_at(cx, *folded, 0)?;
@@ -2568,7 +2568,7 @@ fn int_shape_by_head<'r>(
                 }
             }
             // By zero the quotient is `0`, and what was divided is not read.
-            // The remainder is what was divided. Both are as `div` and `rem`
+            // The remainder is what was divided. Both are as `nat_total_quotient` and `nat_total_remainder`
             // are (`lang.md` 3.1).
             if (builtins.global(Known::PreludeIntDiv) == Some(id)
                 || builtins.global(Known::PreludeIntRem) == Some(id))
@@ -2582,7 +2582,7 @@ fn int_shape_by_head<'r>(
                     (false, false) => IntShape::Rem(*folded, *left, by),
                 }));
             }
-            // By zero `int_floor` of a number below zero is `-1`, which is
+            // By zero `floored_quotient` of a number below zero is `-1`, which is
             // no quotient, so no row reads it there: it is read through its
             // definition, and is an atom where that is stuck.
             if builtins.global(Known::PreludeIntFloor) == Some(id)
@@ -2727,7 +2727,7 @@ fn closed_nat_at<'r>(
         _ => {}
     }
     // A function of numbers on closed numbers is the number it computes to:
-    // `rem(a, align(u64))` is a remainder by 8.
+    // `nat_total_remainder(a, align(u64))` is a remainder by 8.
     let Some((id, args)) = global_call(cx.region(), &forced) else {
         return Ok(None);
     };
@@ -2752,7 +2752,7 @@ fn closed_nat_at<'r>(
 }
 
 /// The number a term of type `Int` computes to, when it is closed:
-/// `.NonNeg(n)` is `n` and `.Neg(pred)` is `-(pred + 1)`.
+/// `.NonNegative(n)` is `n` and `.Negative(pred)` is `-(pred + 1)`.
 fn closed_int<'r>(
     cx: &Cx<'r>,
     builtins: &Builtins,

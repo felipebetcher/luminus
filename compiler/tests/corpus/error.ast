@@ -39,9 +39,9 @@
 (let
   (tuple
     (field_pat
-      (name Rat))
+      (name Rational))
     (field_pat
-      (name RatLe))
+      (name RationalLessOrEqual))
     (field_pat
       (name rat_abs))
     (field_pat
@@ -197,7 +197,7 @@
                           (name error)
                           (type
                             (call
-                              (name RatLe)
+                              (name RationalLessOrEqual)
                               (arg
                                 (call
                                   (name rat_abs)
@@ -280,7 +280,7 @@
     (binder low
       (type
         (call
-          (name RatLe)
+          (name RationalLessOrEqual)
           (arg
             (call
               (name rat_mul)
@@ -314,7 +314,7 @@
     (binder high
       (type
         (call
-          (name RatLe)
+          (name RationalLessOrEqual)
           (arg
             (call
               (name value)

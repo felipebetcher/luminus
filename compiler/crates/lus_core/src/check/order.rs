@@ -1,6 +1,6 @@
 //! The orders an atomic instruction admits (`lang.md` 4.10).
 //!
-//! An order is a key of its instruction, `order: const Order`, closed at
+//! An order is a key of its instruction, `order: const MemoryOrder`, closed at
 //! every call, and an order the instruction does not admit is LUS4026. One
 //! closed where the call is written is judged there. One that rests on a key
 //! of the function the call stands in is judged where that function is
@@ -26,7 +26,7 @@ use crate::signature::Builtins;
 use crate::term::{FixKind, Term};
 use crate::value::{Env, Head, UnfoldHead, Value};
 
-/// A memory order, a constructor of `Order` of `atomic.lus`.
+/// A memory order, a constructor of `MemoryOrder` of `atomic.lus`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Order {
     Relaxed,
@@ -67,11 +67,11 @@ impl Order {
         }
     }
 
-    /// The order a constructor is, when it is one of `Order`.
+    /// The order a constructor is, when it is one of `MemoryOrder`.
     ///
     /// # Cost
     ///
-    /// Constant: reads the five constructors of `Order` from the builtins and
+    /// Constant: reads the five constructors of `MemoryOrder` from the builtins and
     /// compares each with `ctor`.
     pub fn of(builtins: &Builtins, ctor: CtorId) -> Option<Order> {
         [

@@ -305,7 +305,7 @@ add_first = function (state: First, thread: ThreadId, done: List(Event), host: H
     (new = more, updated = grew, seen = lent, saw = here) = atomic.seq_rmw(
         at = counter,
         by = 1,
-        op = .Add,
+        op = .Sum,
         saw = start_view,
     );
     invariant.close(
@@ -330,7 +330,7 @@ add_second = function (state: Second, thread: ThreadId, done: List(Event), host:
     (new = more, updated = grew, seen = lent, saw = here) = atomic.seq_rmw(
         at = counter,
         by = 1,
-        op = .Add,
+        op = .Sum,
         saw = start_view,
     );
     invariant.close(

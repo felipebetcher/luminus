@@ -40,7 +40,7 @@ parent = async function () -> u64 {
         self(i = i + 1, sum = sum + got)
     };
     (count = c, sum = s) = ended;
-    add_wrap(a = c, b = s).sum
+    wrapping_sum(a = c, b = s).sum
 };
 
 // ---- The program ------------------------------------------------------------

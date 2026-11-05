@@ -69,7 +69,7 @@ check = function (tree: Option(Ref(Node)), holds: Holds(tree)) -> (count: u64, h
     .Branch(lower = lower, upper = upper) = holds;
     (count = left_count, holds = back_left) = self(tree = p.left, holds = lower);
     (count = right_count, holds = back_right) = self(tree = p.right, holds = upper);
-    (count = add_wrap(a = add_wrap(a = left_count, b = right_count).sum, b = 1).sum, holds = .Branch(lower = back_left, upper = back_right))
+    (count = wrapping_sum(a = wrapping_sum(a = left_count, b = right_count).sum, b = 1).sum, holds = .Branch(lower = back_left, upper = back_right))
 };
 
 // Every node is freed: the children are read, the node freed, and then each
@@ -95,7 +95,7 @@ passes_of = function (done: List(Event), host: Host(done), state: Heap, depth: u
         .Ok(value = (tree, holds = holds)) = make(depth) else { .Error(reason) { .Error(reason) } };
         (count, holds = back) = check(tree, holds = holds);
         release(tree, holds = back);
-        self(p = p + 1, total = add_wrap(a = total, b = count).sum)
+        self(p = p + 1, total = wrapping_sum(a = total, b = count).sum)
     }
 };
 

@@ -1,11 +1,11 @@
 //! The orders an atomic instruction admits (`lang.md` 4.10). An order is a
-//! key, `order: const Order`, so it is closed at every call and chooses the
+//! key, `order: const MemoryOrder`, so it is closed at every call and chooses the
 //! instruction (2.15). A load, and the `failure` of a compare and exchange,
 //! admit `.Relaxed`, `.Acquire` and `.Sequential`; a store admits
 //! `.Relaxed`, `.Release` and `.Sequential`; a fence admits `.Acquire`,
 //! `.Release` and `.Sequential`; the `success` of a compare and exchange, an
 //! add and a subtract admit any. An order outside its instruction's list is
-//! refused at the call (`Why::Order`).
+//! refused at the call (`Why::MemoryOrder`).
 //!
 //! An order that rests on a key of the definition the call stands in is
 //! judged where that definition is called: a definition is compiled once
@@ -69,7 +69,7 @@ enum Order {
 }
 
 /// Checks the orders the calls of the global `id` give, and those of every
-/// instance its calls reach with their keys closed (`Why::Order`).
+/// instance its calls reach with their keys closed (`Why::MemoryOrder`).
 ///
 /// # Cost
 ///
@@ -308,7 +308,7 @@ fn orders_admitted<S: Terms>(
     Ok(true)
 }
 
-/// The order the constructor `ctor` of `Order` is.
+/// The order the constructor `ctor` of `MemoryOrder` is.
 fn order_of<S: Terms>(kernel: &Kernel<'_, S>, ctor: CtorId) -> Option<Order> {
     let builtins = kernel.signature.builtins();
     [

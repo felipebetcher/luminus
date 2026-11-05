@@ -263,7 +263,7 @@ fn view(fx: &mut Fx) -> (TypeConId, CtorId, CtorId, GlobalId) {
     (view, at_zero, at_succ, global)
 }
 
-/// `g = function (free n: Nat, f0: Acc(Nat, Lt, n)) -> Nat { loop l(free i: Nat =
+/// `g = function (free n: Nat, f0: Accessible(Nat, Lt, n)) -> Nat { loop l(free i: Nat =
 /// n, fuel: Acc(Nat, Lt, i) = f0) -> Nat { acc(below) = fuel; v = view(i);
 /// match v { at_zero => zero, at_succ(k) => l(i, fuel) } } }`, a loop with
 /// its fuel written as a state (`lang.md` 2.14), against the call
@@ -444,7 +444,7 @@ fn a_jump_that_does_not_go_down_on_the_outer_measure_is_refused() {
 
 // ---- the inner `Fix` of a fuel on a function ---------------------------------
 
-/// `extern wf_nat: function (free n: Nat) -> Acc(Nat, Lt, n);`, then `f =
+/// `extern nat_well_founded: function (free n: Nat) -> Accessible(Nat, Lt, n);`, then `f =
 /// function f(free n: Nat) -> Nat { function g(free m: Nat, fuel: Acc(Nat, Lt, m))
 /// -> Nat { acc(below) = fuel; v = view(m); match v { at_zero => zero,
 /// at_succ(k) => call } }(n, wf_nat(n)) };`, the shape a fuel the checker

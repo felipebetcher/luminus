@@ -38,7 +38,7 @@ impl Interner {
         symbol
     }
 
-    /// The text of `sym`. A symbol from another interner gives the empty text.
+    /// The text of `symmetry`. A symbol from another interner gives the empty text.
     pub fn get(&self, sym: Symbol) -> &str {
         let index = sym.0.get() as usize - 1;
         self.texts.get(index).map_or("", |text| &**text)

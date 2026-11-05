@@ -57,7 +57,7 @@ rounds_of = async function (gc: Ref(GroupCell(nap, 5000)), owned: Alloc(gc), ope
         what: u64 = match item < sleepers {
             .Yes { 0 }
             .No {
-                match add_wrap(a = pending, b = stopped).sum == 0 {
+                match wrapping_sum(a = pending, b = stopped).sum == 0 {
                     .Yes {
                         match round < rounds {
                             .Yes { 0 }
@@ -100,7 +100,7 @@ rounds_of = async function (gc: Ref(GroupCell(nap, 5000)), owned: Alloc(gc), ope
                     waiter = waiter,
                 ).await;
                 (group = again) = driver.placed(at = gc, s, F = nap, n = 5000, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
-                self(item = add_wrap(a = item, b = which).sum, round, pending = sub_wrap(a = 1, b = which).diff, stopped, sum, held = .Held(seated = driver.reseat(seated, s, .Some(value = (which))), group = again))
+                self(item = wrapping_sum(a = item, b = which).sum, round, pending = wrapping_difference(a = 1, b = which).difference, stopped, sum, held = .Held(seated = driver.reseat(seated, s, .Some(value = (which))), group = again))
             }
             .No {
                 match what == 2 {
@@ -116,7 +116,7 @@ rounds_of = async function (gc: Ref(GroupCell(nap, 5000)), owned: Alloc(gc), ope
                             .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
                                 (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = nap.Output(got_args), access = finished);
                                 (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = nap, n = 5000, args = got_args, joining = joining, result = emptied);
-                                self(item, round = add_wrap(a = round, b = pending).sum, pending = 0, stopped, sum = add_wrap(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
+                                self(item, round = wrapping_sum(a = round, b = pending).sum, pending = 0, stopped, sum = wrapping_sum(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
                             }
                             .NotYet(group = waiting) { self(item, round, pending, stopped, sum, held = .Held(seated = seated, group = waiting)) }
                             .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {

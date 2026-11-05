@@ -62,7 +62,7 @@ pub Vec = type (T: linear Type, items: List(T), A: Allocator = memory.malloc, in
         buf: Ref(Array(T, cap)),
         len_ok: len == length(items),
         cap_ok: nat(len) <= nat(cap),
-        buf_access: Access(buf, append(contents(items), [.Uninit; sub(cap, len)])),
+        buf_access: Access(buf, append(contents(items), [.Uninit; truncated_difference(cap, len)])),
         alloc: A.Owned(inst, buf, 1),
     ),
 };
@@ -180,7 +180,7 @@ pub set = function (
     same_len = length_set_nth(held.items, index, value);
     stored = set_nth_append(
         held.items,
-        [.Uninit; sub(held.cap, held.len)],
+        [.Uninit; truncated_difference(held.cap, held.len)],
         index,
         value,
         in_bounds,
@@ -215,7 +215,7 @@ resize_to = function (
     // What the block holds. The facts below are about lists, which arithmetic
     // does not reach: each is an instance of a prelude lemma, and the checker
     // chains them by equality.
-    cells = append(contents(held.items), [.Uninit; sub(cap, len)]);
+    cells = append(contents(held.items), [.Uninit; truncated_difference(cap, len)]);
     // Resizing to more cells drops none: what lies past the end of the content
     // is nothing, and the empty cells asked for are none.
     nothing_dropped = drop_past(cells, .Uninit, _, n = bigger);
@@ -224,15 +224,15 @@ resize_to = function (
     all_kept = take_past(_, list = cells, n = bigger);
     regrouped = append_assoc(
         contents(held.items),
-        [.Uninit; sub(cap, len)],
-        [.Uninit; sub(bigger, cap)],
+        [.Uninit; truncated_difference(cap, len)],
+        [.Uninit; truncated_difference(bigger, cap)],
     );
     joined = replicate_split(
         .Uninit,
         _,
         T = Content(T),
-        count = sub(bigger, len),
-        first = sub(cap, len),
+        count = truncated_difference(bigger, len),
+        first = truncated_difference(cap, len),
     );
     buf = vector.buf;
     (state = resized, made = moved) = A.resize(state, at = buf, count = bigger, inst = inst, fits = fits);
@@ -322,7 +322,7 @@ pub grow = function (
     };
     // The double is checked: nothing bounds cap. The one after it is not: an
     // even number below 2^64 is at most 2^64 - 2.
-    .Ok(value = (sum = double)) = add_checked(a = cap, b = cap) else {
+    .Ok(value = (sum = double)) = checked_sum(a = cap, b = cap) else {
         .Error { (state, room = .No) }
     };
     (state = resized, room = sized) = resize_to(state, vector, bigger = double + 1, fits = fits);
@@ -358,8 +358,8 @@ pub push = function (
         held.items,
         item,
         _,
-        spare = sub(held.cap, len),
-        rest = sub(held.cap, len1),
+        spare = truncated_difference(held.cap, len),
+        rest = truncated_difference(held.cap, len1),
     );
 };
 
@@ -368,7 +368,7 @@ pub push = function (
 // block by doubling.
 wanted = function (cap: usize, needed: usize, above: nat(cap) < nat(needed))
     -> (bigger: usize, more: nat(cap) < nat(bigger), enough: nat(needed) <= nat(bigger)) {
-    .Ok(value = (sum = double)) = add_checked(a = cap, b = cap) else { .Error { (bigger = needed) } };
+    .Ok(value = (sum = double)) = checked_sum(a = cap, b = cap) else { .Error { (bigger = needed) } };
     match needed < double + 1 {
         .Yes { (bigger = double + 1) }
         .No { (bigger = needed) }
@@ -398,7 +398,7 @@ pub reserve = function (
     len = vector.len;
     cap = vector.cap;
     .Yes = cap - len < extra else { .No { (state, room = .Yes) } };
-    .Ok(value = (sum = needed)) = add_checked(a = len, b = extra) else {
+    .Ok(value = (sum = needed)) = checked_sum(a = len, b = extra) else {
         .Error { (state, room = .No) }
     };
     (bigger) = wanted(cap, needed);
@@ -484,13 +484,13 @@ Rest = function (
         shell: Shell(vector, held, taken = memory.Gave(alloc, Unit)),
         left: Access(
             at_offset(held.buf, 0, count = index),
-            take(index, append(contents(held.items), [.Uninit; sub(held.cap, held.len)])),
+            take(index, append(contents(held.items), [.Uninit; truncated_difference(held.cap, held.len)])),
         ),
         right: Access(
-            at_offset(held.buf, .Succ(index), count = sub(sub(held.cap, index), 1)),
+            at_offset(held.buf, .Succ(index), count = truncated_difference(truncated_difference(held.cap, index), 1)),
             drop(
                 .Succ(index),
-                append(contents(held.items), [.Uninit; sub(held.cap, held.len)]),
+                append(contents(held.items), [.Uninit; truncated_difference(held.cap, held.len)]),
             ),
         ),
     )
@@ -528,7 +528,7 @@ pub lend = function (
     buf = vector.buf;
     (cell = element) = memory.index(at = buf, i = index);
     item: ghost T = nth(held.items, index, in_bounds);
-    cells = append(contents(held.items), [.Uninit; sub(held.cap, held.len)]);
+    cells = append(contents(held.items), [.Uninit; truncated_difference(held.cap, held.len)]);
     // The cell at `index` holds the item, as in `get`. It comes back holding
     // the item, so the block mended around it holds what it held: a cell
     // written with its own content leaves the list as it was.

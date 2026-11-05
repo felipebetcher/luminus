@@ -10,7 +10,7 @@
 //! - a quotient by a literal is an unknown numbered after those of what is
 //!   divided, with its facts stated when it is made, before the facts of
 //!   the proposition that is being read;
-//! - `.NonNeg(n)` and `.Neg(p)` are read over the terms of their fields;
+//! - `.NonNegative(n)` and `.Negative(p)` are read over the terms of their fields;
 //! - a call all of whose arguments compute to closed numbers is the number
 //!   it computes to, before any other rule;
 //! - a term no rule reads is computed, and the result is read if it is a
@@ -35,7 +35,7 @@ use num_bigint::BigUint;
 
 /// The fixture with the functions of `Nat` and of `Int` of the prelude, its
 /// two orders of `Int`, `Not`, and `Sign`, `Width`, `Integer`, `nat`, `int`,
-/// `Arith`, `nat_op` and `int_op` of `machine.lus`, known by name. `int_sub`,
+/// `Arithmetic`, `nat_op` and `int_op` of `machine.lus`, known by name. `int_sub`,
 /// `nat_op` and `int_op` have the bodies the library gives them, and are read
 /// through them.
 struct Ints {
@@ -76,7 +76,7 @@ fn function(fx: &mut Fx, params: &[TermId], result: TermId) -> TermId {
     fx.b.pi(&binders, result)
 }
 
-/// `function (op: Arith, a: T, b: T) -> T { match op { .Add { add(a, b) } ...
+/// `function (op: Arithmetic, a: T, b: T) -> T { match op { .Sum { add(a, b) } ...
 /// } }`, the body `nat_op` and `int_op` have in `machine.lus`, with the five
 /// functions `named` in the order of the operations.
 fn by_op(
@@ -296,7 +296,7 @@ impl Ints {
         self.fx.lit(value)
     }
 
-    /// A literal of `Int`: `.NonNeg(n)`, or `.Neg(n - 1)` for `-n`.
+    /// A literal of `Int`: `.NonNegative(n)`, or `.Negative(n - 1)` for `-n`.
     fn int_lit(&mut self, value: i64) -> TermId {
         let (ctor, field) = if value >= 0 {
             (self.non_neg, value.unsigned_abs())
@@ -553,7 +553,7 @@ fn an_int_of_a_signed_type_is_one_unknown_less_half_its_range() {
 
 #[test]
 fn an_int_of_an_unsigned_type_is_the_unknown_of_its_nat() {
-    // `function (x: Integer(.Unsigned, .W8)) -> IntLe(int(x), .NonNeg(nat(x)))`:
+    // `function (x: Integer(.Unsigned, .W8)) -> IntLe(int(x), .NonNegative(nat(x)))`:
     // the two sides are one unknown, so the negated goal is `-1 >= 0`.
     let same = |ints: &mut Ints| {
         let word = ints.machine(UNSIGNED, W8);
@@ -643,7 +643,7 @@ fn an_int_at_a_width_that_is_not_closed_is_an_atom_with_no_bound() {
 
 #[test]
 fn the_functions_of_int_are_read_and_none_is_truncated() {
-    // `function (x: Int) -> Equal(Int, int_sub(int_add(x, 3), int_neg(-3)), x)`:
+    // `function (x: Int) -> Equal(Int, int_sub(int_add(x, 3), int_negation(-3)), x)`:
     // the negated goal is the difference `x + 3 - 3 - x`, the term `ghost`.
     let back = |ints: &mut Ints| {
         let int = ints.int();
@@ -658,7 +658,7 @@ fn the_functions_of_int_are_read_and_none_is_truncated() {
         (ints.under(&[int], conclusion), Vec::new())
     };
     holds(&back, same_term());
-    // `function (a: Nat, b: Nat) -> IntLe(int_diff(a, b), .NonNeg(a))`: the
+    // `function (a: Nat, b: Nat) -> IntLe(int_difference(a, b), .NonNegative(a))`: the
     // difference is `a - b`, below zero where `b` is above `a`, and the
     // negated goal `-b - 1 >= 0` names no unknown for it.
     let difference = |ints: &mut Ints| {
@@ -671,7 +671,7 @@ fn the_functions_of_int_are_read_and_none_is_truncated() {
         (ints.under(&[nat, nat], conclusion), Vec::new())
     };
     holds(&difference, below_zero(&[p(0), u(1)]));
-    // `IntLe(0, int_diff(a, b))` is not proved: the negated goal is
+    // `IntLe(0, int_difference(a, b))` is not proved: the negated goal is
     // `b - a - 1 >= 0`.
     let truncated = |ints: &mut Ints| {
         let nat = ints.nat();
@@ -686,8 +686,8 @@ fn the_functions_of_int_are_read_and_none_is_truncated() {
 
 #[test]
 fn an_int_op_is_read_as_the_function_its_operation_names() {
-    // `function (x: Int) -> IntLe(int_op(op, x, 2), other)`: at `.Add` the
-    // other side is `int_add(x, 2)`, at `.Mul` it is `int_add(x, x)`. Each
+    // `function (x: Int) -> IntLe(int_op(op, x, 2), other)`: at `.Sum` the
+    // other side is `int_add(x, 2)`, at `.Product` it is `int_add(x, x)`. Each
     // negated goal is `-1 >= 0`.
     let against = |op: usize, twice: bool| {
         move |ints: &mut Ints| {
@@ -895,7 +895,7 @@ fn a_product_by_a_literal_is_the_other_side_times_it() {
 
 #[test]
 fn a_product_of_int_by_a_literal_of_either_sign_is_read() {
-    // `function (x: Int) -> Equal(Int, int_mul(x, -2), int_neg(int_add(x, x)))`:
+    // `function (x: Int) -> Equal(Int, int_mul(x, -2), int_negation(int_add(x, x)))`:
     // the negated goal is the difference `-2x + 2x`, the term `ghost`.
     let doubled = |by: Option<i64>, left: bool| {
         move |ints: &mut Ints| {
@@ -964,7 +964,7 @@ fn by_int(ints: &mut Ints, function: GlobalId, of: TermId, by: i64) -> TermId {
 
 #[test]
 fn a_div_by_a_literal_is_one_unknown_between_two_multiples() {
-    // `Le(mul(2, div(a, 2)), a)`: `a` is unknown 0 and `q` unknown 1. Facts
+    // `Le(mul(2, nat_total_quotient(a, 2)), a)`: `a` is unknown 0 and `q` unknown 1. Facts
     // 0 and 1 are those of the quotient, `a - 2q >= 0` and
     // `2q - a + 1 >= 0`, stated before fact 2, the negated goal
     // `2q - a - 1 >= 0`.
@@ -977,7 +977,7 @@ fn a_div_by_a_literal_is_one_unknown_between_two_multiples() {
     });
     holds(&down, below_zero(&[p(0), p(2)]));
     refused(&down, below_zero(&[p(1), p(2)]));
-    // `Le(a, mul(2, div(a, 2)))` is not proved: the quotient is rounded
+    // `Le(a, mul(2, nat_total_quotient(a, 2)))` is not proved: the quotient is rounded
     // down, and the negated goal `a - 2q - 1 >= 0` and fact 1 sum to
     // `0 >= 0`.
     let up = of_nat(&|ints, a| {
@@ -988,7 +988,7 @@ fn a_div_by_a_literal_is_one_unknown_between_two_multiples() {
         ints.le(a, twice)
     });
     refused(&up, below_zero(&[p(1), p(2)]));
-    // `Lt(a, add(mul(2, div(a, 2)), 2))`: the quotient is not below the
+    // `Lt(a, add(mul(2, nat_total_quotient(a, 2)), 2))`: the quotient is not below the
     // multiple under it by more than one. The negated goal is
     // `a - 2q - 2 >= 0`.
     let near = of_nat(&|ints, a| {
@@ -1002,7 +1002,7 @@ fn a_div_by_a_literal_is_one_unknown_between_two_multiples() {
     });
     holds(&near, below_zero(&[p(1), p(2)]));
     refused(&near, below_zero(&[p(0), p(2)]));
-    // A `nat_op` at `.Div` is the same quotient: `Le(nat_op(.Div, a, 2),
+    // A `nat_op` at `.Quotient` is the same quotient: `Le(nat_op(.Quotient, a, 2),
     // div(a, 2))` negates to `-1 >= 0`, fact 2.
     let named = of_nat(&|ints, a| {
         let (op, of, two) = (ints.fx.ctor(ints.ops[3]), a(ints), ints.lit(2));
@@ -1017,7 +1017,7 @@ fn a_div_by_a_literal_is_one_unknown_between_two_multiples() {
 
 #[test]
 fn a_rem_shares_the_quotient_of_the_div_by_the_same_literal() {
-    // `Equal(Nat, add(mul(3, div(a, 3)), rem(a, 3)), a)`: `rem(a, 3)` is
+    // `Equal(Nat, add(mul(3, nat_total_quotient(a, 3)), nat_total_remainder(a, 3)), a)`: `nat_total_remainder(a, 3)` is
     // `a - 3q` of the same `q`, so the negated goal is the term `ghost`.
     let whole = |by: u64| {
         move |ints: &mut Ints| {
@@ -1036,7 +1036,7 @@ fn a_rem_shares_the_quotient_of_the_div_by_the_same_literal() {
     holds(&whole(3), same_term());
     // By another literal it is another quotient.
     refused(&whole(4), same_term());
-    // `Lt(rem(a, 3), 3)`: the negated goal, fact 2, is `a - 3q - 3 >= 0`,
+    // `Lt(nat_total_remainder(a, 3), 3)`: the negated goal, fact 2, is `a - 3q - 3 >= 0`,
     // and fact 1 is `3q - a + 2 >= 0`.
     let small = of_nat(&|ints, a| {
         let of = a(ints);
@@ -1050,7 +1050,7 @@ fn a_rem_shares_the_quotient_of_the_div_by_the_same_literal() {
 
 #[test]
 fn a_div_by_zero_is_zero_and_reads_nothing() {
-    // `Le(div(a, 0), 0)`: the negated goal is `-1 >= 0`. `a` is not read, so
+    // `Le(nat_total_quotient(a, 0), 0)`: the negated goal is `-1 >= 0`. `a` is not read, so
     // the problem has no unknown, and a step that names one is refused even
     // where it multiplies it by zero.
     let nothing = of_nat(&|ints, a| {
@@ -1061,7 +1061,7 @@ fn a_div_by_zero_is_zero_and_reads_nothing() {
     });
     holds(&nothing, end(p(0)));
     refused(&nothing, sum(&[(p(0), 1), (u(0), 0)], end(d(0))));
-    // `Le(rem(a, 0), a)`: the remainder is the term of `a`, which is read.
+    // `Le(nat_total_remainder(a, 0), a)`: the remainder is the term of `a`, which is read.
     let all = of_nat(&|ints, a| {
         let of = a(ints);
         let r = by_nat(ints, ints.rem, of, 0);
@@ -1075,7 +1075,7 @@ fn a_div_by_zero_is_zero_and_reads_nothing() {
 
 #[test]
 fn a_div_of_two_literals_is_a_literal_and_one_by_no_literal_an_atom() {
-    // `Le(div(7, 2), 3)`: the quotient is the number `3`, and the problem
+    // `Le(nat_total_quotient(7, 2), 3)`: the quotient is the number `3`, and the problem
     // has no unknown and one fact.
     let closed = of_nat(&|ints, _| {
         let seven = ints.lit(7);
@@ -1085,7 +1085,7 @@ fn a_div_of_two_literals_is_a_literal_and_one_by_no_literal_an_atom() {
     });
     holds(&closed, end(p(0)));
     refused(&closed, sum(&[(p(0), 1), (u(0), 0)], end(d(0))));
-    // `Le(mul(2, div(a, a)), a)`: no fact holds the atom between two
+    // `Le(mul(2, nat_total_quotient(a, a)), a)`: no fact holds the atom between two
     // multiples, and fact 0 is the negated goal.
     let open = of_nat(&|ints, a| {
         let (of, by) = (a(ints), a(ints));
@@ -1100,7 +1100,7 @@ fn a_div_of_two_literals_is_a_literal_and_one_by_no_literal_an_atom() {
 
 #[test]
 fn a_div_by_two_and_a_half_are_two_unknowns() {
-    // `Le(div(a, 2), half(a))`: `a`, then `q` with facts 0 and 1, then `h`
+    // `Le(nat_total_quotient(a, 2), half(a))`: `a`, then `q` with facts 0 and 1, then `h`
     // with facts 2 and 3, `a - 2h >= 0` and `2h + 1 - a >= 0`. Fact 4 is the
     // negated goal `q - h - 1 >= 0`: twice it, with `a - 2q >= 0` and
     // `2h + 1 - a >= 0`, is `-1 >= 0`.
@@ -1119,7 +1119,7 @@ fn a_div_by_two_and_a_half_are_two_unknowns() {
 
 #[test]
 fn an_int_floor_by_a_literal_rounds_down_at_either_sign() {
-    // `IntLe(int_mul(2, int_floor(x, 2)), x)`: `x` is `u0 - u1` and `q` is
+    // `IntLe(int_mul(2, floored_quotient(x, 2)), x)`: `x` is `u0 - u1` and `q` is
     // `u2 - u3`. Facts 0 and 1 are `x - 2q >= 0` and `2q - x + 1 >= 0`, and
     // fact 2 the negated goal `2q - x - 1 >= 0`.
     let down = of_int(&|ints, x| {
@@ -1139,7 +1139,7 @@ fn an_int_floor_by_a_literal_rounds_down_at_either_sign() {
         ints.int_le(zero, q)
     });
     refused(&above, below_zero(&[p(2), u(2)]));
-    // `Lt(int_mod(x, 2), 2)`: the remainder is the `Nat` `x - 2q` of the
+    // `Lt(modulo(x, 2), 2)`: the remainder is the `Nat` `x - 2q` of the
     // same `q`. The negated goal is `x - 2q - 2 >= 0`.
     let small = of_int(&|ints, x| {
         let of = x(ints);
@@ -1149,7 +1149,7 @@ fn an_int_floor_by_a_literal_rounds_down_at_either_sign() {
     });
     holds(&small, below_zero(&[p(1), p(2)]));
     refused(&small, below_zero(&[p(0), p(2)]));
-    // `IntLe(x, int_add(int_mul(2, int_floor(x, 2)), .NonNeg(int_mod(x, 2))))`:
+    // `IntLe(x, int_add(int_mul(2, floored_quotient(x, 2)), .NonNegative(modulo(x, 2))))`:
     // the two share one `q`, so the negated goal is `-1 >= 0`.
     let whole = of_int(&|ints, x| {
         let of = x(ints);
@@ -1167,7 +1167,7 @@ fn an_int_floor_by_a_literal_rounds_down_at_either_sign() {
 
 #[test]
 fn an_int_floor_by_zero_is_an_atom() {
-    // `IntLe(int_mul(2, int_floor(x, 0)), x)`: no fact is stated of the
+    // `IntLe(int_mul(2, floored_quotient(x, 0)), x)`: no fact is stated of the
     // atom, and fact 0 is the negated goal.
     let by_zero = of_int(&|ints, x| {
         let of = x(ints);
@@ -1178,7 +1178,7 @@ fn an_int_floor_by_zero_is_an_atom() {
     });
     refused(&by_zero, below_zero(&[p(0), p(2)]));
     refused(&by_zero, below_zero(&[p(0)]));
-    // `Le(int_mod(x, 0), int_mod(x, 0))`: an atom of type `Nat`, one
+    // `Le(modulo(x, 0), modulo(x, 0))`: an atom of type `Nat`, one
     // unknown, the same when it is met again.
     let same = of_int(&|ints, x| {
         let of = x(ints);
@@ -1208,7 +1208,7 @@ fn of_int_under(
 }
 
 /// `IntLe(0, x)`: the fact `x >= 0`, the guard of the first guarded fact of
-/// an `int_div` of `x`.
+/// an `int_total_quotient` of `x`.
 fn at_least_zero(ints: &mut Ints, x: TermId) -> TermId {
     let zero = ints.int_lit(0);
     ints.int_le(zero, x)
@@ -1222,7 +1222,7 @@ fn below_zero_of(ints: &mut Ints, x: TermId) -> TermId {
 
 #[test]
 fn an_int_div_by_a_literal_rounds_towards_zero() {
-    // With `h: IntLe(0, x)`, `IntLe(int_mul(2, int_div(x, 2)), x)`. `x` is
+    // With `h: IntLe(0, x)`, `IntLe(int_mul(2, int_total_quotient(x, 2)), x)`. `x` is
     // `u0 - u1`, fact 0 is `x >= 0`, and `q` is `u2 - u3` with two guarded
     // facts: under `x >= 0`, `x - 2q >= 0` and `2q - x + 1 >= 0`; under
     // `-x - 1 >= 0`, `2q - x >= 0` and `x - 2q + 1 >= 0`. Fact 1 is the
@@ -1244,7 +1244,7 @@ fn an_int_div_by_a_literal_rounds_towards_zero() {
         &down,
         using(1, p(0), sum(&[(d(0), 1), (p(1), 1)], end(d(2)))),
     );
-    // With `h: IntLt(x, 0)`, `IntLe(x, int_mul(2, int_div(x, 2)))`: below
+    // With `h: IntLt(x, 0)`, `IntLe(x, int_mul(2, int_total_quotient(x, 2)))`: below
     // zero the quotient is rounded up. Fact 0 is the guard `-x - 1 >= 0` of
     // the second guarded fact, and fact 1 the negated goal
     // `x - 2q - 1 >= 0`.
@@ -1263,7 +1263,7 @@ fn an_int_div_by_a_literal_rounds_towards_zero() {
 
 #[test]
 fn an_int_rem_has_the_sign_of_what_is_divided() {
-    // With `h: IntLe(0, x)`, `IntLt(int_rem(x, 2), 2)`: the remainder is
+    // With `h: IntLe(0, x)`, `IntLt(int_total_remainder(x, 2), 2)`: the remainder is
     // `x - 2q`, and the negated goal `x - 2q - 2 >= 0` with the second fact
     // of the first guarded fact, `2q - x + 1 >= 0`, is `-1 >= 0`.
     let small = of_int_under(&at_least_zero, &|ints, x| {
@@ -1276,7 +1276,7 @@ fn an_int_rem_has_the_sign_of_what_is_divided() {
         &small,
         using(0, p(0), sum(&[(d(1), 1), (p(1), 1)], end(d(2)))),
     );
-    // With `h: IntLt(x, 0)`, `IntLe(int_rem(x, 2), 0)`: the negated goal is
+    // With `h: IntLt(x, 0)`, `IntLe(int_total_remainder(x, 2), 0)`: the negated goal is
     // `x - 2q - 1 >= 0`, and the first fact of the second guarded fact is
     // `2q - x >= 0`.
     let not_above = of_int_under(&below_zero_of, &|ints, x| {
@@ -1304,7 +1304,7 @@ fn an_int_rem_has_the_sign_of_what_is_divided() {
 
 #[test]
 fn an_int_div_by_a_literal_below_zero_is_minus_the_shared_quotient() {
-    // `Equal(Int, int_div(x, -2), int_neg(int_div(x, 2)))`: the two literals
+    // `Equal(Int, int_total_quotient(x, -2), int_negation(int_total_quotient(x, 2)))`: the two literals
     // are at the same distance from zero, so the two share one `q`, and the
     // negated goal is the term `ghost`.
     let minus = |by: i64| {
@@ -1322,7 +1322,7 @@ fn an_int_div_by_a_literal_below_zero_is_minus_the_shared_quotient() {
     holds(&minus(-2), same_term());
     refused(&minus(-3), same_term());
     refused(&minus(2), same_term());
-    // `Equal(Int, int_rem(x, -2), int_rem(x, 2))`: the remainder is `x - 2q`
+    // `Equal(Int, int_total_remainder(x, -2), int_total_remainder(x, 2))`: the remainder is `x - 2q`
     // for both.
     let rest = of_int(&|ints, x| {
         let of = x(ints);
@@ -1332,7 +1332,7 @@ fn an_int_div_by_a_literal_below_zero_is_minus_the_shared_quotient() {
         ints.eq_int(below, above)
     });
     holds(&rest, same_term());
-    // An `int_op` at `.Div` is the same quotient.
+    // An `int_op` at `.Quotient` is the same quotient.
     let named = of_int(&|ints, x| {
         let (op, of, two) = (ints.fx.ctor(ints.ops[3]), x(ints), ints.int_lit(2));
         let computed = ints.call(ints.int_op, &[op, of, two]);
@@ -1345,7 +1345,7 @@ fn an_int_div_by_a_literal_below_zero_is_minus_the_shared_quotient() {
 
 #[test]
 fn an_int_div_by_zero_is_zero_and_reads_nothing() {
-    // `IntLe(int_div(x, 0), 0)`: the negated goal is `-1 >= 0`, and `x` is
+    // `IntLe(int_total_quotient(x, 0), 0)`: the negated goal is `-1 >= 0`, and `x` is
     // not read: the problem has no unknown.
     let nothing = of_int(&|ints, x| {
         let of = x(ints);
@@ -1355,7 +1355,7 @@ fn an_int_div_by_zero_is_zero_and_reads_nothing() {
     });
     holds(&nothing, end(p(0)));
     refused(&nothing, sum(&[(p(0), 1), (u(0), 0)], end(d(0))));
-    // `IntLe(int_rem(x, 0), x)`: the remainder is the term of `x`, two
+    // `IntLe(int_total_remainder(x, 0), x)`: the remainder is the term of `x`, two
     // unknowns.
     let all = of_int(&|ints, x| {
         let of = x(ints);
@@ -1370,7 +1370,7 @@ fn an_int_div_by_zero_is_zero_and_reads_nothing() {
 
 #[test]
 fn a_quotient_of_literals_computes() {
-    // `int_div(-7, 2)` is `-3` and `int_rem(-7, 2)` is `-1`; `int_floor(-7,
+    // `int_total_quotient(-7, 2)` is `-3` and `int_total_remainder(-7, 2)` is `-1`; `floored_quotient(-7,
     // 2)` is `-4` and `int_mod(-7, 2)` is `1`. Each goal is `Eq` with that
     // number, the term `0`, in a problem with no unknown.
     let equal = |function: fn(&Ints) -> GlobalId, by_a_nat: bool, expected: i64| {
@@ -1409,7 +1409,7 @@ fn a_quotient_of_literals_computes() {
 
 #[test]
 fn a_neg_of_what_is_not_closed_is_read_over_the_term_of_its_field() {
-    // `function (n: Nat) -> IntLt(.Neg(n), 0)`: `.Neg(n)` is `-n - 1` over
+    // `function (n: Nat) -> IntLt(.Negative(n), 0)`: `.Negative(n)` is `-n - 1` over
     // the one unknown of `n`, so the negated goal is `-n - 1 >= 0`.
     let below = |top: i64, strict: bool| {
         move |ints: &mut Ints| {
@@ -1431,9 +1431,9 @@ fn a_neg_of_what_is_not_closed_is_read_over_the_term_of_its_field() {
         &below(0, true),
         sum(&[(p(0), 1), (u(0), 1), (u(1), 0)], end(d(0))),
     );
-    // `IntLe(.Neg(n), -2)` fails at `n = 0`: the negated goal is `-n >= 0`.
+    // `IntLe(.Negative(n), -2)` fails at `n = 0`: the negated goal is `-n >= 0`.
     refused(&below(-2, false), below_zero(&[p(0), u(0)]));
-    // `Equal(Int, .Neg(add(n, 1)), int_sub(.Neg(n), 1))`: both are `-n - 2`.
+    // `Equal(Int, .Negative(add(n, 1)), int_sub(.Negative(n), 1))`: both are `-n - 2`.
     let moved = |ints: &mut Ints| {
         let nat = ints.nat();
         let (n, one) = (ints.var(0), ints.lit(1));
@@ -1488,7 +1488,7 @@ fn an_int_of_an_unsigned_type_at_a_width_that_is_not_closed_is_the_unknown_of_it
         &at_least_zero,
         sum(&[(p(0), 1), (u(0), 1), (u(1), 0)], end(d(0))),
     );
-    // `IntLe(int(x), .NonNeg(nat(x)))`: the two sides are the same unknown.
+    // `IntLe(int(x), .NonNegative(nat(x)))`: the two sides are the same unknown.
     let same = unsigned_at_any_width(&|ints, value, number| {
         let number = ints.non_neg(number);
         ints.int_le(value, number)
@@ -1518,7 +1518,7 @@ fn is_the_number(call: fn(&mut Ints) -> TermId, expected: u64) -> impl Fn(&mut I
     }
 }
 
-/// `sub` of the fixture.
+/// `truncated_difference` of the fixture.
 fn sub_of(ints: &Ints) -> GlobalId {
     let Some(sub) = ints.fx.b.signature.builtins().global(Known::PreludeSub) else {
         panic!("the fixture has sub");
@@ -1528,7 +1528,7 @@ fn sub_of(ints: &Ints) -> GlobalId {
 
 #[test]
 fn a_call_on_closed_numbers_is_its_number_before_any_other_rule() {
-    // `sub(5, 3)` is `2`: no unknown stands for the difference, so the
+    // `truncated_difference(5, 3)` is `2`: no unknown stands for the difference, so the
     // negated goal is the difference `ghost`, with no fact and no guarded fact.
     let difference: fn(&mut Ints) -> TermId = |ints| {
         let (five, three) = (ints.lit(5), ints.lit(3));
@@ -1541,7 +1541,7 @@ fn a_call_on_closed_numbers_is_its_number_before_any_other_rule() {
         &is_the_number(difference, 2),
         using(0, d(0), sum(&[], end(d(0)))),
     );
-    // `sub(3, 5)` is truncated to `0`.
+    // `truncated_difference(3, 5)` is truncated to `0`.
     let truncated: fn(&mut Ints) -> TermId = |ints| {
         let (three, five) = (ints.lit(3), ints.lit(5));
         let sub = sub_of(ints);
@@ -1572,8 +1572,8 @@ fn a_call_on_closed_numbers_is_its_number_before_any_other_rule() {
     holds(&open, sum(&[(p(0), 1), (p(2), 2), (u(0), 1)], end(d(0))));
 }
 
-/// `int_floor` with a body in the place of the one of the fixture:
-/// `function (x: Int, m: Nat) -> Int { .NonNeg(add(m, 7)) }`.
+/// `floored_quotient` with a body in the place of the one of the fixture:
+/// `function (x: Int, m: Nat) -> Int { .NonNegative(add(m, 7)) }`.
 fn floor_with_a_body(ints: &mut Ints) -> GlobalId {
     let (int, nat) = (ints.int(), ints.nat());
     let x = ints.fx.erased("x", int);
@@ -1594,7 +1594,7 @@ fn floor_with_a_body(ints: &mut Ints) -> GlobalId {
 
 #[test]
 fn an_int_floor_by_zero_is_the_number_its_body_gives() {
-    // `Equal(Int, int_floor(5, 0), 7)`: the call is on closed numbers, so it is
+    // `Equal(Int, floored_quotient(5, 0), 7)`: the call is on closed numbers, so it is
     // the number the function computes to, and the rule by zero is not
     // asked.
     let closed = |expected: i64| {
@@ -1610,9 +1610,9 @@ fn an_int_floor_by_zero_is_the_number_its_body_gives() {
     };
     holds(&closed(7), same_term());
     refused(&closed(0), same_term());
-    // `Equal(Int, int_floor(x, 0), 7)`: by zero no rule reads the call, so it
+    // `Equal(Int, floored_quotient(x, 0), 7)`: by zero no rule reads the call, so it
     // is read through its definition where conversion reduces it. This body
-    // takes nothing apart, so the call is `.NonNeg(add(0, 7))`, which is
+    // takes nothing apart, so the call is `.NonNegative(add(0, 7))`, which is
     // `7`, whatever `x` is (`lang.md` 3.1).
     let open = |ints: &mut Ints| {
         let floor = floor_with_a_body(ints);

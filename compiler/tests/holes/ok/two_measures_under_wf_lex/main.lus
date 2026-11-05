@@ -1,7 +1,7 @@
 // Two measures, the first counting more, and every call owes `Lex`, which a
 // hole decides as its two cases (lang.md 2.8 and 3.1). No single measure of
 // the list of lang.md 2.8 goes down at both calls, so the loop writes its
-// fuel as a state, `wf_lex(wf_nat, wf_nat, _, _)` over the pair of widths, and
+// fuel as a state, `wf_lex(nat_well_founded, nat_well_founded, _, _)` over the pair of widths, and
 // hands each call a piece of it (lang.md 2.8). The two `_` are decided: a `Nat`
 // is objective (lang.md 3.8).
 // This walks a grid row by row and has one call of each shape: the row call
@@ -15,11 +15,11 @@ pub scan = function (rows: u64, cols: u64) -> u64 {
         row: u64 = 0,
         col: u64 = 0,
         fuel = wf_lex(
-            wf_nat,
-            wf_nat,
+            nat_well_founded,
+            nat_well_founded,
             _,
             _,
-            pair = (first = sub(rows, row), second = sub(cols, col)),
+            pair = (first = truncated_difference(rows, row), second = truncated_difference(cols, col)),
         ),
     ) {
         .Yes(proof = more_rows) = row < rows else {

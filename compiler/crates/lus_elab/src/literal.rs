@@ -132,7 +132,7 @@ fn typed<'r>(
         Value::TypeCon(id, _) if builtins.type_con(Known::PreludeNat) == Some(id) && !negative => {
             Ok(nat_term(ctx, number, origin))
         }
-        // Every integer has one spelling: `.NonNeg(n)`, and `.Neg(n - 1)`
+        // Every integer has one spelling: `.NonNegative(n)`, and `.Negative(n - 1)`
         // for `-n`. Minus zero is zero.
         Value::TypeCon(id, _) if builtins.type_con(Known::PreludeInt) == Some(id) => {
             let (Some(non_neg), Some(neg)) = (

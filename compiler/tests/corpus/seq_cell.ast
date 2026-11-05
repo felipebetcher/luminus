@@ -175,7 +175,7 @@
             (arg by
               (number 3))
             (arg op
-              (ctor Add))
+              (ctor Sum))
             (arg saw
               (name seen_0))))
         (expr
@@ -214,7 +214,7 @@
             (arg by
               (number 2))
             (arg op
-              (ctor Sub))
+              (ctor Difference))
             (arg saw
               (name seen_1))))
         (expr

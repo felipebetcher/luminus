@@ -1008,7 +1008,7 @@ fn made_unproved<'r>(
     wanted
 }
 
-/// A fuel is built from `Nat`, `Lt`, `Acc` and `wf_nat` of the prelude
+/// A fuel is built from `Nat`, `Lt`, `Accessible` and `nat_well_founded` of the prelude
 /// (`lang.md` 2.8). A run whose prelude has not got them makes none, and the
 /// structural check reports what it refused.
 fn can_fuel<'r>(ctx: &Ctx<'_, 'r>) -> bool {

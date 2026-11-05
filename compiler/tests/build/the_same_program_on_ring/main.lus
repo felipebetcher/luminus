@@ -26,7 +26,7 @@ adds = async function (from: u64, to: u64) -> u64 {
     .Sleep = driver.sleep_until(until).await;
     loop (i: u64 = from, sum: u64 = 0) {
         .Yes = i < to else { .No { sum } };
-        (sum = more) = add_wrap(a = sum, b = i);
+        (sum = more) = wrapping_sum(a = sum, b = i);
         self(i = i + 1, sum = more)
     }
 };
@@ -94,7 +94,7 @@ parent = async function () -> u64 {
     (got = second) = memory.move_out(at = high.result.ref);
     memory.deallocate(at = high, state = after_free);
     close_heap();
-    (sum = both) = add_wrap(a = first, b = second);
+    (sum = both) = wrapping_sum(a = first, b = second);
     both
 };
 

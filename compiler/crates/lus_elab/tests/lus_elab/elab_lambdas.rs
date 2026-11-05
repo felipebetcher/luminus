@@ -23,7 +23,7 @@ const MACHINE: &str = crate::machine!(
 );
 
 /// The views of the library: `In(v)` says what its thread has seen, so it
-/// is not objective; `ViewLe` is a fact of no thread; `At(Q, v)` is `Q` as
+/// is not objective; `ViewLessOrEqual` is a fact of no thread; `At(Q, v)` is `Q` as
 /// a thread that has seen `v` holds it, and `at_step` works under a stamp.
 const ATOMIC: &str = "pub extern View: ghost Type;\n\
      pub extern Token: tracked Type;\n\
@@ -199,7 +199,7 @@ fn the_error_shows_the_part_that_is_not_objective() {
     assert!(text.contains("field: saw"), "{text}");
 }
 
-/// A fact that is objective is captured: a `ViewLe` and any other declared
+/// A fact that is objective is captured: a `ViewLessOrEqual` and any other declared
 /// type of class `ghost` are the same for every thread.
 #[test]
 fn a_lambda_captures_a_fact_that_is_objective() {

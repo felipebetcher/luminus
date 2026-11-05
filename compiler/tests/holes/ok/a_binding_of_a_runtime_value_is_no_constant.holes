@@ -19,5 +19,5 @@ hole compiler/tests/holes/ok/a_binding_of_a_runtime_value_is_no_constant/main.lu
   hypothesis proof: 2 == 0
   decided
 hole compiler/tests/holes/ok/a_binding_of_a_runtime_value_is_no_constant/main.lus:56:22
-  goal Fits(Add, 4000, 96)
+  goal Fits(Sum, 4000, 96)
   decided

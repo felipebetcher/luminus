@@ -748,7 +748,7 @@ fn the_kernel_reads_nat_and_int_of_a_literal() {
     );
 }
 
-/// Closed numbers compute in binary (`lang.md` 2.11): `pow2` of the bits
+/// Closed numbers compute in binary (`lang.md` 2.11): `power_of_two` of the bits
 /// of a width is one number, and a difference of two `Int` far from zero
 /// is one step.
 fn the_kernel_computes_closed_numbers_in_binary() {
@@ -846,7 +846,7 @@ fn the_kernel_names_a_literal_through_its_cast() {
     );
 }
 
-/// A sum of two integers owes that it is below `pow2` of the bits of its
+/// A sum of two integers owes that it is below `power_of_two` of the bits of its
 /// width (`lang.md` 2.12). The kernel reads that bound as a closed number
 /// at every width, and the `nat_op` of the goal as the sum it names, so the
 /// certificate of the hole checks: at 64 bits as at 8.

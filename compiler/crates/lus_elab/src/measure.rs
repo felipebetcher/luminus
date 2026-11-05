@@ -1,12 +1,12 @@
 //! The fuel of a measure the checker found (`lang.md` 2.8 and 2.14).
 //!
-//! A measure is a `Nat` and its fuel is `Acc(Nat, Lt, m)`, started at
-//! `wf_nat(m)`. This file makes the type of the fuel and the first fuel. Only
+//! A measure is a `Nat` and its fuel is `Accessible(Nat, Lt, m)`, started at
+//! `nat_well_founded(m)`. This file makes the type of the fuel and the first fuel. Only
 //! `loops.rs` and the search for a measure call it.
 //!
 //! The type of the measure, the order it goes down in and the function that
-//! gives an `Acc` of every value are closed terms: they speak of `Nat`, `Lt`
-//! and `wf_nat` and of nothing the source binds. Only the measure itself
+//! gives an `Accessible` of every value are closed terms: they speak of `Nat`, `Lt`
+//! and `nat_well_founded` and of nothing the source binds. Only the measure itself
 //! mentions the state, so only it is read again at the first values.
 
 use lus_core::error::CoreError;
@@ -23,7 +23,7 @@ use crate::error::{Elab, ElabError};
 use crate::expr::global_type;
 
 /// The fuel a measure asks for: the type the measure lives in, the order it
-/// goes down in, the measure itself, the function that gives an `Acc` of every
+/// goes down in, the measure itself, the function that gives an `Accessible` of every
 /// value, and the type of the fuel binder.
 pub struct Built {
     /// The type of the measure: `Nat`.
@@ -32,14 +32,14 @@ pub struct Built {
     pub less: TermId,
     /// The measure, under the binders it is written with.
     pub value: TermId,
-    /// Every value of the type is accessible: `wf_nat`.
+    /// Every value of the type is accessible: `nat_well_founded`.
     pub all: TermId,
-    /// The type of the fuel: `Acc(ty, less, value)`.
+    /// The type of the fuel: `Accessible(ty, less, value)`.
     pub fuel: TermId,
 }
 
 /// The fuel of one `Nat` measure that is already a term where the caller
-/// stands: `Acc(Nat, Lt, value)` under `wf_nat`. It is what a measure the
+/// stands: `Accessible(Nat, Lt, value)` under `nat_well_founded`. It is what a measure the
 /// checker is asked for gets, whose value is an unknown until one of the
 /// candidates of `lang.md` 2.14 is taken.
 pub fn one<'r>(ctx: &mut Ctx<'_, 'r>, value: TermId, loc: Loc, origin: Origin) -> Elab<'r, Built> {
@@ -66,7 +66,7 @@ pub fn nat_value<'r>(ctx: &Ctx<'_, 'r>, loc: Loc) -> Elab<'r, Value<'r>> {
     ))
 }
 
-/// The fuel the recursion starts from, and its type: `wf_nat(m)`, with the
+/// The fuel the recursion starts from, and its type: `nat_well_founded(m)`, with the
 /// measure read at the first values.
 pub fn first_fuel<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -96,7 +96,7 @@ fn result_of<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId, args: &[TermId]) -> El
     ctx.close(&closure, &values)
 }
 
-/// `Acc(T, less, x)`: the type of the fuel of a measure (`lang.md` 2.8).
+/// `Accessible(T, less, x)`: the type of the fuel of a measure (`lang.md` 2.8).
 fn accessible<'r>(
     ctx: &mut Ctx<'_, 'r>,
     ty: TermId,
@@ -131,13 +131,13 @@ fn nat_type<'r>(ctx: &Ctx<'_, 'r>, loc: Loc) -> Elab<'r, TypeConId> {
         .ok_or_else(|| missing(loc, "Nat"))
 }
 
-/// `Acc` of the prelude, the type of the fuel.
+/// `Accessible` of the prelude, the type of the fuel.
 pub fn acc_type<'r>(ctx: &Ctx<'_, 'r>, loc: Loc) -> Elab<'r, TypeConId> {
     ctx.cx()
         .signature()
         .builtins()
         .type_con(Known::PreludeAcc)
-        .ok_or_else(|| missing(loc, "Acc"))
+        .ok_or_else(|| missing(loc, "Accessible"))
 }
 
 /// The `acc` constructor, which the body of a loop takes apart to reach
@@ -159,13 +159,13 @@ fn lt<'r>(ctx: &Ctx<'_, 'r>, loc: Loc) -> Elab<'r, GlobalId> {
         .ok_or_else(|| missing(loc, "Lt"))
 }
 
-/// `wf_nat` of the prelude: every `Nat` is accessible.
+/// `nat_well_founded` of the prelude: every `Nat` is accessible.
 fn wf_nat<'r>(ctx: &Ctx<'_, 'r>, loc: Loc) -> Elab<'r, GlobalId> {
     ctx.cx()
         .signature()
         .builtins()
         .global(Known::PreludeWfNat)
-        .ok_or_else(|| missing(loc, "wf_nat"))
+        .ok_or_else(|| missing(loc, "nat_well_founded"))
 }
 
 /// LUS1004: a name the fuel of a recursion is made of that the prelude of the

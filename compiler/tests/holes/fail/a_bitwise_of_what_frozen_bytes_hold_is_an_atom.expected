@@ -1,9 +1,9 @@
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `Fits(Add, xor(a = bytes.from_numbers(take(8, drop(0, values))), b = bytes.from_numbers(take(8, drop(0, values)))).result, 9)`, and these numbers break it
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `Fits(Sum, xor(a = bytes.from_numbers(take(8, drop(0, values))), b = bytes.from_numbers(take(8, drop(0, values)))).result, 9)`, and these numbers break it
   --> compiler/tests/holes/fail/a_bitwise_of_what_frozen_bytes_hold_is_an_atom/main.lus:24:27
    |
 24 |             exit(status = { xor(a = seen, b = seen).result } + 9)   //~ ERROR LUS3001
    |                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = goal: Fits(Add, xor(a = bytes.from_numbers(take(8, drop(0, values))), b = bytes.from_numbers(take(8, drop(0, values)))).result, 9)
+   = goal: Fits(Sum, xor(a = bytes.from_numbers(take(8, drop(0, values))), b = bytes.from_numbers(take(8, drop(0, values)))).result, 9)
    = hypotheses: at.placed.aligned, at.placed.inside, the `aligned` of the operator at line 15, the `inside` of the operator at line 15, the fact of the statement at line 15, placed(bytes_of(at)).aligned, placed(bytes_of(at)).inside, placed(at'1).aligned, placed(at'1).inside
    = counterexample: nat(memory.address(at = at'2)) = 8, nat(memory.address(at = bytes.bytes_of(at = at'2))) = 8, length(bytes.numbers(values)) = 8, nat(memory.address(at = bytes.value_at(raw = bytes.bytes_of(at = at'2)))) = 8, nat(xor(a = bytes.from_numbers(take(8, drop(0, values))), b = bytes.from_numbers(take(8, drop(0, values)))).result) = 18446744073709551607
 1 error

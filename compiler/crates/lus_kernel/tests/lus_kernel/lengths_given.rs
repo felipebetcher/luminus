@@ -971,7 +971,7 @@ fn a_take_that_fits_is_as_long_as_its_count() {
 
 #[test]
 fn a_drop_is_as_long_as_what_is_left_and_truncates() {
-    // `lang.md` 2.10: `drop(k, c)` is `sub(length(c), k)` long, and with
+    // `lang.md` 2.10: `drop(k, c)` is `truncated_difference(length(c), k)` long, and with
     // `k` at most `n`, what is left and `k` make `n`.
     owes_its_length(
         &over_cells(

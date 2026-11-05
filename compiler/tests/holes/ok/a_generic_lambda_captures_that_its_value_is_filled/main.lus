@@ -20,11 +20,11 @@ pushed = function (T: linear Type, n: Nat, slots: Array(T, n), t: Nat, item: T, 
                 .Yes(proof = same) {
                     .Refl = same;
                     at_end = content_at_update_same(slots, t, _, value = item);
-                    cast(value = .Full(filled, value = item), Family = function (x) { Full(x) }, eq = sym(at_end))
+                    cast(value = .Full(filled, value = item), Family = function (x) { Full(x) }, eq = symmetry(at_end))
                 }
                 .No(refutation = other) {
                     kept = content_at_update_other(slots, t, i, item, other);
-                    cast(value = holds.full(i, lt), Family = function (x) { Full(x) }, eq = sym(kept))
+                    cast(value = holds.full(i, lt), Family = function (x) { Full(x) }, eq = symmetry(kept))
                 }
             }
         },
@@ -33,11 +33,11 @@ pushed = function (T: linear Type, n: Nat, slots: Array(T, n), t: Nat, item: T, 
                 .Yes(proof = same) {
                     .Refl = same;
                     at_end = content_at_update_same(slots, t, _, value = item);
-                    cast(value = .Full(filled, value = item), Family = function (x) { Full(x) }, eq = sym(at_end))
+                    cast(value = .Full(filled, value = item), Family = function (x) { Full(x) }, eq = symmetry(at_end))
                 }
                 .No(refutation = other) {
                     kept = content_at_update_other(slots, t, i, item, other);
-                    cast(value = holds.again(i, lt), Family = function (x) { Full(x) }, eq = sym(kept))
+                    cast(value = holds.again(i, lt), Family = function (x) { Full(x) }, eq = symmetry(kept))
                 }
             }
         },

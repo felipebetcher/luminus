@@ -1,5 +1,5 @@
 //! Closed numbers compute in binary in both checkers (`lang.md` 2.11):
-//! `mul`, `div` and `rem` of numbers far past a machine word are one step,
+//! `mul`, `nat_total_quotient` and `nat_total_remainder` of numbers far past a machine word are one step,
 //! a `Nat` literal has no bound, and a `const` of large operands computes
 //! its value. Each program is written over `std/` as it is.
 

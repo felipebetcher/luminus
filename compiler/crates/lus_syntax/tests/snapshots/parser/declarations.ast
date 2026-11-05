@@ -14,7 +14,7 @@
       (binder status
         (type
           (name u64))))))
-(def (pub) pow2
+(def (pub) power_of_two
   (type
     (name Nat))
   (number 18446744073709551616))

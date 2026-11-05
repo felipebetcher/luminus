@@ -3,7 +3,7 @@
 //!
 //! The problems here are written by hand the way the checker reads them:
 //! `Le(a, b)` is `b - a >= 0`, `Lt(a, b)` is `b - a - 1 >= 0`, `Not(Le(a, b))`
-//! is `a - b - 1 >= 0`, an `Equal(Nat, a, b)` is two facts, and a truncated `sub`
+//! is `a - b - 1 >= 0`, an `Equal(Nat, a, b)` is two facts, and a truncated `truncated_difference`
 //! is an unknown with two guarded facts.
 //!
 //! Every answer is read back: a proof goes through the trusted checker again,
@@ -64,7 +64,7 @@ fn bound(unknown: u32) -> Linear {
     wide(pow2_64() - 1u32, &[(unknown, -1)])
 }
 
-/// `d = sub(a, b)`: the two guarded facts of `lang.md` 3.1. `sub` truncates,
+/// `d = truncated_difference(a, b)`: the two guarded facts of `lang.md` 3.1. `truncated_difference` truncates,
 /// so `d = a - b` holds only when `a >= b`, and `d = 0` on the other side.
 fn truncated(d: u32, a: u32, b: u32) -> [Guarded; 2] {
     [
@@ -365,9 +365,9 @@ fn a_problem_asked_again_is_answered_as_it_was() {
     assert_eq!(decided.len(), 3);
 }
 
-// ---- a chain of `sub` ---------------------------------------------------------
+// ---- a chain of `truncated_difference` ---------------------------------------------------------
 
-/// `d1 = sub(a, b1)`, `d2 = sub(d1, b2)`, up to `steps` of them. Unknown 0 is
+/// `d1 = truncated_difference(a, b1)`, `d2 = truncated_difference(d1, b2)`, up to `steps` of them. Unknown 0 is
 /// `a`, 1 to `steps` are what is taken off, and the rests follow. The last
 /// rest is the unknown `2 * steps`.
 fn chain(steps: u32) -> Vec<Guarded> {
@@ -393,10 +393,10 @@ fn a_chain_of_five_truncated_subtractions_can_stand_still() {
 
 #[test]
 fn a_chain_of_two_hundred_truncated_subtractions_is_still_proved() {
-    // Each `sub` in play is a case of its own, so a branch of this proof is
+    // Each `truncated_difference` in play is a case of its own, so a branch of this proof is
     // two hundred splits deep. Nothing counts the facts a branch derives, so a
     // chain this long is a proof and not a third answer. The work grows as the
-    // cube of the chain, where splitting every `sub` would double it at each
+    // cube of the chain, where splitting every `truncated_difference` would double it at each
     // link: the proof fits in four times the cube of its length.
     let links: u64 = 200;
     let problem = Problem {
@@ -584,7 +584,7 @@ impl Seed {
 
 /// A small problem: up to four unknowns, coefficients from -3 to 3, constants
 /// from -6 to 6, and, often enough to matter, an equality whose coefficients
-/// reach six, two differences, and a chain of truncated `sub`s whose guards
+/// reach six, two differences, and a chain of truncated `truncated_difference`s whose guards
 /// read one another.
 fn small(seed: &mut Seed) -> Problem {
     let unknowns = seed.between(1, 4) as u32;
@@ -603,7 +603,7 @@ fn small(seed: &mut Seed) -> Problem {
         facts.push(pinned);
     }
     let differ: Vec<Linear> = (0..seed.between(0, 2)).map(|_| term(seed, 3)).collect();
-    // A chain: the rest of the first `sub` is what the second takes from.
+    // A chain: the rest of the first `truncated_difference` is what the second takes from.
     let guarded = if unknowns >= 3 && seed.between(0, 2) == 0 {
         let mut chain = truncated(2, 0, 1).to_vec();
         if unknowns >= 4 {

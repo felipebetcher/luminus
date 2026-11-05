@@ -48,10 +48,10 @@ main = function (host: Host(.Nil)) -> Exited {
         .No { puts(text = "the table is wrong"); }
     };
     .Pair(left, right) = whole();
-    (sum = powers) = add_wrap(a = high, b = low);
-    (sum = table_sum) = add_wrap(a = powers, b = second());
-    (sum = pair_sum) = add_wrap(a = left, b = right);
-    (sum = with_limit) = add_wrap(a = pair_sum, b = bound());
-    (sum = status) = add_wrap(a = table_sum, b = with_limit);
+    (sum = powers) = wrapping_sum(a = high, b = low);
+    (sum = table_sum) = wrapping_sum(a = powers, b = second());
+    (sum = pair_sum) = wrapping_sum(a = left, b = right);
+    (sum = with_limit) = wrapping_sum(a = pair_sum, b = bound());
+    (sum = status) = wrapping_sum(a = table_sum, b = with_limit);
     exit(status)
 };

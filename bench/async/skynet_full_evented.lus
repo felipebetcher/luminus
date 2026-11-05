@@ -44,7 +44,7 @@ n1 = async function (base: u64) -> u64 {
         .Held(seated = seated, group = group) = held;
         match item < 10 {
             .Yes {
-                x = add_wrap(a = base, b = item).sum;
+                x = wrapping_sum(a = base, b = item).sum;
                 (placed = got) = driver.place(at = gc, fut = leaf(base = x), F = leaf, n = 10, group = group);
                 .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
                     .Error(reason = (fut = back, group = full)) {
@@ -80,7 +80,7 @@ n1 = async function (base: u64) -> u64 {
                     .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
                         (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = leaf.Output(got_args), access = finished);
                         (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = leaf, n = 10, args = got_args, joining = joining, result = emptied);
-                        self(item, sum = add_wrap(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
+                        self(item, sum = wrapping_sum(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
                     }
                     .NotYet(group = waiting) { self(item, sum, held = .Held(seated = seated, group = waiting)) }
                     .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
@@ -128,7 +128,7 @@ n2 = async function (base: u64) -> u64 {
         .Held(seated = seated, group = group) = held;
         match item < 10 {
             .Yes {
-                x = add_wrap(a = base, b = mul_wrap(a = item, b = 10).product).sum;
+                x = wrapping_sum(a = base, b = wrapping_product(a = item, b = 10).product).sum;
                 (placed = got) = driver.place(at = gc, fut = n1(base = x), F = n1, n = 10, group = group);
                 .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
                     .Error(reason = (fut = back, group = full)) {
@@ -164,7 +164,7 @@ n2 = async function (base: u64) -> u64 {
                     .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
                         (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = n1.Output(got_args), access = finished);
                         (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = n1, n = 10, args = got_args, joining = joining, result = emptied);
-                        self(item, sum = add_wrap(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
+                        self(item, sum = wrapping_sum(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
                     }
                     .NotYet(group = waiting) { self(item, sum, held = .Held(seated = seated, group = waiting)) }
                     .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
@@ -212,7 +212,7 @@ n3 = async function (base: u64) -> u64 {
         .Held(seated = seated, group = group) = held;
         match item < 10 {
             .Yes {
-                x = add_wrap(a = base, b = mul_wrap(a = item, b = 100).product).sum;
+                x = wrapping_sum(a = base, b = wrapping_product(a = item, b = 100).product).sum;
                 (placed = got) = driver.place(at = gc, fut = n2(base = x), F = n2, n = 10, group = group);
                 .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
                     .Error(reason = (fut = back, group = full)) {
@@ -248,7 +248,7 @@ n3 = async function (base: u64) -> u64 {
                     .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
                         (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = n2.Output(got_args), access = finished);
                         (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = n2, n = 10, args = got_args, joining = joining, result = emptied);
-                        self(item, sum = add_wrap(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
+                        self(item, sum = wrapping_sum(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
                     }
                     .NotYet(group = waiting) { self(item, sum, held = .Held(seated = seated, group = waiting)) }
                     .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
@@ -296,7 +296,7 @@ n4 = async function (base: u64) -> u64 {
         .Held(seated = seated, group = group) = held;
         match item < 10 {
             .Yes {
-                x = add_wrap(a = base, b = mul_wrap(a = item, b = 1000).product).sum;
+                x = wrapping_sum(a = base, b = wrapping_product(a = item, b = 1000).product).sum;
                 (placed = got) = driver.place(at = gc, fut = n3(base = x), F = n3, n = 10, group = group);
                 .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
                     .Error(reason = (fut = back, group = full)) {
@@ -332,7 +332,7 @@ n4 = async function (base: u64) -> u64 {
                     .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
                         (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = n3.Output(got_args), access = finished);
                         (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = n3, n = 10, args = got_args, joining = joining, result = emptied);
-                        self(item, sum = add_wrap(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
+                        self(item, sum = wrapping_sum(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
                     }
                     .NotYet(group = waiting) { self(item, sum, held = .Held(seated = seated, group = waiting)) }
                     .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
@@ -380,7 +380,7 @@ n5 = async function (base: u64) -> u64 {
         .Held(seated = seated, group = group) = held;
         match item < 10 {
             .Yes {
-                x = add_wrap(a = base, b = mul_wrap(a = item, b = 10000).product).sum;
+                x = wrapping_sum(a = base, b = wrapping_product(a = item, b = 10000).product).sum;
                 (placed = got) = driver.place(at = gc, fut = n4(base = x), F = n4, n = 10, group = group);
                 .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
                     .Error(reason = (fut = back, group = full)) {
@@ -416,7 +416,7 @@ n5 = async function (base: u64) -> u64 {
                     .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
                         (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = n4.Output(got_args), access = finished);
                         (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = n4, n = 10, args = got_args, joining = joining, result = emptied);
-                        self(item, sum = add_wrap(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
+                        self(item, sum = wrapping_sum(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
                     }
                     .NotYet(group = waiting) { self(item, sum, held = .Held(seated = seated, group = waiting)) }
                     .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
@@ -464,7 +464,7 @@ tree = async function (base: u64) -> u64 {
         .Held(seated = seated, group = group) = held;
         match item < 10 {
             .Yes {
-                x = add_wrap(a = base, b = mul_wrap(a = item, b = 100000).product).sum;
+                x = wrapping_sum(a = base, b = wrapping_product(a = item, b = 100000).product).sum;
                 (placed = got) = driver.place(at = gc, fut = n5(base = x), F = n5, n = 10, group = group);
                 .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
                     .Error(reason = (fut = back, group = full)) {
@@ -500,7 +500,7 @@ tree = async function (base: u64) -> u64 {
                     .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
                         (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = n5.Output(got_args), access = finished);
                         (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = n5, n = 10, args = got_args, joining = joining, result = emptied);
-                        self(item, sum = add_wrap(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
+                        self(item, sum = wrapping_sum(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
                     }
                     .NotYet(group = waiting) { self(item, sum, held = .Held(seated = seated, group = waiting)) }
                     .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {

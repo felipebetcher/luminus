@@ -45,7 +45,7 @@ sum_of = function (
         .Yes = i < count else {
             .No { .Ok(value = (total)) }
         };
-        .Ok(value = (sum = next)) = add_checked(a = total, b = values[i]) else {
+        .Ok(value = (sum = next)) = checked_sum(a = total, b = values[i]) else {
             .Error { .Error(reason = exit(status = 1)) }
         };
         self(i = i + 1, total = next)
@@ -114,7 +114,7 @@ main = function (host: Host(.Nil)) -> Exited {
     // write asks it.
     mut data[0] = 0;
     .Ok(value = sums) = summed else { .Error(reason) { reason } };
-    .Ok(value = (sum = total)) = add_checked(a = sums.a, b = sums.b) else {
+    .Ok(value = (sum = total)) = checked_sum(a = sums.a, b = sums.b) else {
         .Error { exit(status = 1) }
     };
     exit(status = total)

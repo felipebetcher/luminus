@@ -40,13 +40,13 @@ links = function (
         xs_ok: i == length(xs),
         i_ok: nat(i) <= nat(count),
         cells: ghost Array(Link(count), count),
-        cells_ok: Equal(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(Link(count)))),
+        cells_ok: Equal(cells, append(contents(xs), [.Uninit; truncated_difference(count, i)]), T = List(Content(Link(count)))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {
             .No {
-                spare = data.no_spare(_, cells = contents(xs), k = sub(count, i));
-                filled: Filled(cells) = data.filled_of(xs, _, trans(cells_ok, spare), _);
+                spare = data.no_spare(_, cells = contents(xs), k = truncated_difference(count, i));
+                filled: Filled(cells) = data.filled_of(xs, _, transitivity(cells_ok, spare), _);
                 (cells)
             }
         };
@@ -58,9 +58,9 @@ links = function (
         mut values[i] = value;
         after = i + 1;
         grown = length_append(xs, .Cons(value, .Nil));
-        added = data.snoc_at(xs, value, _, _, i = i, spare = sub(count, i), rest = sub(count, after));
-        step = cong(function (c) { update(c, i, .Init(value)) }, cells_ok, A = List(Content(Link(count))), B = List(Content(Link(count))));
-        self(i = after, x = y, xs = snoc(xs, value), cells_ok = trans(step, added))
+        added = data.snoc_at(xs, value, _, _, i = i, spare = truncated_difference(count, i), rest = truncated_difference(count, after));
+        step = congruence(function (c) { update(c, i, .Init(value)) }, cells_ok, A = List(Content(Link(count))), B = List(Content(Link(count))));
+        self(i = after, x = y, xs = snoc(xs, value), cells_ok = transitivity(step, added))
     }
 };
 
@@ -105,7 +105,7 @@ round = function (
     ) {
         .Yes = i < count else { .No { (w2 = w2, s2 = s2) } };
         (to = k) = next[i];
-        mut weight2[i] = add_wrap(a = weight[i], b = weight[k]).sum;
+        mut weight2[i] = wrapping_sum(a = weight[i], b = weight[k]).sum;
         mut next2[i] = next[k];
         self(i = i + 1)
     }
@@ -119,7 +119,7 @@ jumps = function (
     state: Heap,
     count: u64,
     some: 0 < nat(count),
-    small: count < pow2(32),
+    small: count < power_of_two(32),
     turns: u64,
 ) -> Result((host: Host(append(_, did)), state: Heap, total: u64), Exited) {
     // Each block holds two generations, one in each half.
@@ -138,11 +138,11 @@ jumps = function (
     // `size - count` cells, which it does not compare with `count`: the rest
     // is cut again here, and the law of offsets says where its first range is.
     (right = upper_weights) = memory.cut(at = weights, k = count);
-    memory.cut(at = memory.at_offset(weights, count, count = sub(size, count)), k = count, access = upper_weights);
-    weights_law = memory.offset_of_offset(weights, count, sub(size, count), 0, count);
+    memory.cut(at = memory.at_offset(weights, count, count = truncated_difference(size, count)), k = count, access = upper_weights);
+    weights_law = memory.offset_of_offset(weights, count, truncated_difference(size, count), 0, count);
     (right = upper_successors) = memory.cut(at = successors, k = count);
-    memory.cut(at = memory.at_offset(successors, count, count = sub(size, count)), k = count, access = upper_successors);
-    successors_law = memory.offset_of_offset(successors, count, sub(size, count), 0, count);
+    memory.cut(at = memory.at_offset(successors, count, count = truncated_difference(size, count)), k = count, access = upper_successors);
+    successors_law = memory.offset_of_offset(successors, count, truncated_difference(size, count), 0, count);
     (cells = w1, filled = w1_filled) = data.random_u64(count, values = weight2, seed = 2);
     (cells = w0, filled = w0_filled) = data.random_u64(count, values = weight, seed = 1);
     (cells = s1, filled = s1_filled) = links(count, values = next2, seed = 4);
@@ -192,7 +192,7 @@ jumps = function (
         seen = weight[at];
         self(
             r = r + 1,
-            total = add_wrap(a = total, b = seen).sum,
+            total = wrapping_sum(a = total, b = seen).sum,
             w = low_w, w_filled = low_w_filled, s = low_s, s_filled = low_s_filled,
             w2 = high_w, w2_filled = high_w_filled, s2 = high_s, s2_filled = high_s_filled,
         )

@@ -36,7 +36,7 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     at = cell.ref;
     number = memory.address(at);
     // The bit that the tag takes is free.
-    untagged: rem(number, 2) == 0 = _;
+    untagged: nat_total_remainder(number, 2) == 0 = _;
     tagged_number = number + 1;
     (to = tagged) = memory.with_address(at, a = tagged_number);
 

@@ -2,13 +2,13 @@
 //! (`lang.md` 2.14, step 2 of "How it ends").
 //!
 //! The checker tries a fixed list, in order, and takes the first candidate
-//! that goes down at every self call: `sub(nat(b), nat(a))` for each test
+//! that goes down at every self call: `truncated_difference(nat(b), nat(a))` for each test
 //! `a < b` in the body with a side that leaves, `nat(x)` for each `u64` state
 //! or parameter, `x` for each `Nat` one and `length(x)` for each `List` one.
 //!
 //! **One elaboration.** The `loop` or the `function` is elaborated with an
 //! unknown `?m` in place of the measure: a `Nat` of the state. Its fuel is
-//! `Acc` over `?m` at the state, and every call owes `Lt(?m(new), ?m(old))`
+//! `Accessible` over `?m` at the state, and every call owes `Lt(?m(new), ?m(old))`
 //! as a hole like any other. The candidates are read from the syntax of the
 //! body and elaborated in the scope of the head, where the state is in
 //! scope, and each keeps the solution it would give `?m`.
@@ -56,7 +56,7 @@ const MAX_WALK: u32 = 512;
 /// for it.
 #[derive(Clone)]
 pub struct Candidate<'r> {
-    /// The measure as a reader would write it in `wf_nat(n = ...)`.
+    /// The measure as a reader would write it in `nat_well_founded(n = ...)`.
     pub text: String,
     /// The measure, under the binders of the loop's head.
     pub term: TermId,
@@ -395,7 +395,7 @@ fn states<'r>(ctx: &mut Ctx<'_, 'r>, head: &Head) -> Elab<'r, Vec<(Kind, TermId)
     Ok(found)
 }
 
-/// `sub(nat(b), nat(a))` for a test `a < b`, with `a` and `b` elaborated as
+/// `truncated_difference(nat(b), nat(a))` for a test `a < b`, with `a` and `b` elaborated as
 /// values of one unsigned type where the loop's head stands: the type of the
 /// side that is no literal, as the operator takes it (`lang.md` 2.12). Two
 /// sides of any other type give no candidate.

@@ -30,7 +30,7 @@ plain = function (n: u64) -> u64 {
         .Yes = 0 < left else { .No { (served, left) } };
         self(served = served + 1, left = left - 1)
     };
-    add_wrap(a = s, b = l).sum
+    wrapping_sum(a = s, b = l).sum
 };
 
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
@@ -41,7 +41,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "the dependent loop turned five times"); }
         .No { puts(text = "the dependent loop turned another count"); }
     };
-    match plain(n = add_wrap(a = c, b = 5).sum) == 10 {
+    match plain(n = wrapping_sum(a = c, b = 5).sum) == 10 {
         .Yes { puts(text = "the plain loop gave 10"); }
         .No { puts(text = "the plain loop gave another number"); }
     };

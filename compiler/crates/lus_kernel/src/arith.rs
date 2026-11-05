@@ -1350,7 +1350,7 @@ enum Kind {
     /// A value of type `Nat` the fragment does not interpret, compared by
     /// conversion.
     Atom(Value),
-    /// `sub(a, b)`, truncated.
+    /// `truncated_difference(a, b)`, truncated.
     Sub(Value, Value),
     /// `half(t)`.
     Half(Value),
@@ -1373,11 +1373,11 @@ enum Kind {
     /// before it is its `u`, and no other term names it.
     Minus,
     /// `int(x)` of an `x` of a signed type whose width is closed: the call,
-    /// compared by conversion. The unknown is `int(x)` plus `pow2` of the
+    /// compared by conversion. The unknown is `int(x)` plus `power_of_two` of the
     /// bits below the top one.
     Signed(Value),
     /// A quotient of what is divided, compared by conversion, by a number
-    /// above zero. Of a `div` it is the one unknown `q`. Of the two others
+    /// above zero. Of a `nat_total_quotient` it is the one unknown `q`. Of the two others
     /// it is the `u` of `q`, and the unknown after it is the `v`.
     Quotient(Rounding, Value, BigInt),
 }
@@ -1386,20 +1386,20 @@ enum Kind {
 /// quotient of one kind is never the unknown of another (`lang.md` 3.1).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Rounding {
-    /// `div` and `rem`, of a `Nat`.
+    /// `nat_total_quotient` and `nat_total_remainder`, of a `Nat`.
     Nat,
-    /// `int_floor` and `int_mod`: down.
+    /// `floored_quotient` and `modulo`: down.
     Down,
-    /// `int_div` and `int_rem`: towards zero.
+    /// `int_total_quotient` and `int_total_remainder`: towards zero.
     Zero,
 }
 
 /// Which of the two calls that share one quotient a call is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Share {
-    /// `div`, `int_floor`, `int_div`.
+    /// `nat_total_quotient`, `floored_quotient`, `int_total_quotient`.
     Quotient,
-    /// `rem`, `int_mod`, `int_rem`.
+    /// `nat_total_remainder`, `modulo`, `int_total_remainder`.
     Remainder,
 }
 
@@ -1411,7 +1411,7 @@ enum Share {
 /// it states, and the negated goal after them. An unknown is numbered when it
 /// is first met, reading left to right; the two facts of a `half` are stated
 /// when it is met, before the fact that met it, and the two guarded facts of
-/// a `sub` go to `guarded` then. The bound of each atom whose normal form is
+/// a `truncated_difference` go to `guarded` then. The bound of each atom whose normal form is
 /// `nat(x)` comes after every other fact, in the order the atoms were met,
 /// even when the bound was learned later, on a merge. `Equal(a, b)` is
 /// `a - b >= 0` and then `b - a >= 0`.
@@ -1437,7 +1437,7 @@ struct Translation {
     kinds: Vec<Kind>,
     /// The unknowns that are atoms `nat(x)`, each with the highest value of
     /// the type of `x`, and the unknowns of an `int(x)` of a signed type,
-    /// each with `pow2` of the bits of its width, less one.
+    /// each with `power_of_two` of the bits of its width, less one.
     bounded: BTreeMap<u32, BigInt>,
     depth: Lvl,
     /// The locals of the goal, which the layout of a type reads the classes
@@ -1950,8 +1950,8 @@ impl Translation {
     }
 
     /// A value of type `Nat` as a linear term: literals, `zero`, `succ`,
-    /// `add`, `sub`, `half`, `nat` of a literal, and `mul`, `div`, `rem`
-    /// and `int_mod` by a literal are read, and `pow2` at a closed `w` is a
+    /// `add`, `truncated_difference`, `half`, `nat` of a literal, and `mul`, `nat_total_quotient`, `nat_total_remainder`
+    /// and `modulo` by a literal are read, and `power_of_two` at a closed `w` is a
     /// number. Anything else is read through its definition where
     /// conversion reduces it, and is an atom where it is stuck
     /// (`lang.md` 3.1).
@@ -2150,7 +2150,7 @@ impl Translation {
         self.through_definition(kernel, value)
     }
 
-    /// `div(a, k)` or `rem(a, k)`, written as `value`. By a literal above
+    /// `nat_total_quotient(a, k)` or `nat_total_remainder(a, k)`, written as `value`. By a literal above
     /// zero the two share one unknown `q` with `a - k*q >= 0` and
     /// `k*q - a + k - 1 >= 0`: the quotient is `q` and the remainder
     /// `a - k*q`. By zero the quotient is `0`, and `a` is not read, and the
@@ -2247,9 +2247,9 @@ impl Translation {
         Ok((q, made))
     }
 
-    /// `int_floor(x, m)` or `int_mod(x, m)`, written as `value`. By a
+    /// `floored_quotient(x, m)` or `modulo(x, m)`, written as `value`. By a
     /// literal above zero the two share one quotient `q`, of either sign,
-    /// with the two facts of a `div`: the first is `q` and the second, a
+    /// with the two facts of a `nat_total_quotient`: the first is `q` and the second, a
     /// `Nat`, is `x - m*q`. By zero, and by what is no literal, no rule
     /// reads either: each is read through its definition, and is an atom of
     /// its type where `x` is no constructor (`lang.md` 3.1).
@@ -2289,7 +2289,7 @@ impl Translation {
         })
     }
 
-    /// `int_div(x, k)` or `int_rem(x, k)`, written as `value`. By a literal
+    /// `int_total_quotient(x, k)` or `int_total_remainder(x, k)`, written as `value`. By a literal
     /// that is not zero, `n` from zero, the two share one quotient `q` of
     /// `x` by `n`, of either sign, with two guarded facts: when `x >= 0`,
     /// `x - n*q >= 0` and `n*q - x + n - 1 >= 0`, and when `-x - 1 >= 0`,
@@ -2368,8 +2368,8 @@ impl Translation {
     }
 
     /// A value of type `Int` as a linear term, which may be below zero: the
-    /// literals, `.NonNeg(n)`, `int_diff`, `int_neg`, `int_add`, `int_sub`,
-    /// `int_mul`, `int_div`, `int_rem` and `int_floor` by a literal, an
+    /// literals, `.NonNegative(n)`, `int_difference`, `int_negation`, `int_add`, `int_sub`,
+    /// `int_mul`, `int_total_quotient`, `int_total_remainder` and `floored_quotient` by a literal, an
     /// `int_op` at a closed `op` and `int(x)` at a closed sign and width
     /// are read. Anything else is read through its definition where
     /// conversion reduces it, and is an atom where it is stuck
@@ -2383,7 +2383,7 @@ impl Translation {
 
     fn read_int<S: Terms>(&mut self, kernel: &mut Kernel<'_, S>, value: &Value) -> Read {
         let builtins = lus_core::signature::Signature::builtins(kernel.signature);
-        // A number first, as for a `Nat`: `int_floor(5, 0)` is the number
+        // A number first, as for a `Nat`: `floored_quotient(5, 0)` is the number
         // the function gives.
         if closed_call(kernel, &self.cx, value)?
             && let Some(number) = closed_int(kernel, &self.cx, value)?
@@ -2483,8 +2483,8 @@ impl Translation {
         self.int_atom(kernel, value)
     }
 
-    /// The term of a constructor of `Int`: `.NonNeg(n)` is the term of `n`,
-    /// and `.Neg(p)` is `-(p + 1)` over the term of `p`, whether or not
+    /// The term of a constructor of `Int`: `.NonNegative(n)` is the term of `n`,
+    /// and `.Negative(p)` is `-(p + 1)` over the term of `p`, whether or not
     /// `n` and `p` are closed. Neither makes an unknown of its own
     /// (`lang.md` 3.1). `None` for anything else.
     fn int_ctor<S: Terms>(
@@ -2553,7 +2553,7 @@ impl Translation {
             Some(unknown) => unknown,
             None => self.fresh(Kind::Signed(value.clone())),
         };
-        // `pow2` of the bits below the top one: half of one past the highest
+        // `power_of_two` of the bits below the top one: half of one past the highest
         // pattern of the width.
         let half = (&highest + 1u32) / 2u32;
         self.bounded.entry(unknown).or_insert(highest);
@@ -2655,7 +2655,7 @@ impl Translation {
 
     /// The unknown of an atom: the one of an earlier atom it converts with, or
     /// a new one. An atom whose normal form is `nat(x)` has the bound of the
-    /// type of `x`, `pow2(w) - 1 - nat(x) >= 0` at a width of `w` bits
+    /// type of `x`, `power_of_two(w) - 1 - nat(x) >= 0` at a width of `w` bits
     /// (`lang.md` 3.1, "Built in"), whatever spelling it was met under
     /// first: `len_nat(x)`, whose body is `nat(x)`, is bounded when it is
     /// created, and an atom met first under a spelling not seen to be
@@ -2686,7 +2686,7 @@ impl Translation {
     }
 
     /// The highest value of the type of `x` when `value` computes to
-    /// `nat(x)` of `machine.lus`: `pow2` of the bits of its width, less
+    /// `nat(x)` of `machine.lus`: `power_of_two` of the bits of its width, less
     /// one. A width that is not closed gives no number, and no bound.
     ///
     /// The atom is computed as a term of 3.1 is, as far as a function the
@@ -2718,12 +2718,12 @@ impl Translation {
         Ok(width.map(|width| BigInt::from(integers::highest(width))))
     }
 
-    /// `sub(a, b)`: an unknown `d` with `d = a - b` when `a - b >= 0`, and
-    /// `d = 0` when `b - a - 1 >= 0`. A `sub` of arguments convertible with an
+    /// `truncated_difference(a, b)`: an unknown `d` with `d = a - b` when `a - b >= 0`, and
+    /// `d = 0` when `b - a - 1 >= 0`. A `truncated_difference` of arguments convertible with an
     /// earlier one is that one's unknown.
     ///
     /// The arguments are read first, so the unknowns they hold are numbered
-    /// even when the `sub` is an earlier one.
+    /// even when the `truncated_difference` is an earlier one.
     fn sub<S: Terms>(
         &mut self,
         kernel: &mut Kernel<'_, S>,
@@ -2760,7 +2760,7 @@ impl Translation {
     /// The bounds are read in order, and folded from the first: each next
     /// one makes an unknown `m` of the larger so far `a` and it, `b`, with
     /// `m = a` when `a - b >= 0` and `m = b` when `b - a - 1 >= 0`, as a
-    /// truncated `sub` is read. A part of `P` that nothing computes is one
+    /// truncated `truncated_difference` is read. A part of `P` that nothing computes is one
     /// more bound, `depth` of that part, an atom; where that part is `P`
     /// itself, `depth(P)` is that atom. A bound that is a binder inside `P`
     /// leaves `depth(P)` an atom. A `depth` of a type convertible with an
@@ -2841,7 +2841,7 @@ impl Translation {
 
     /// `half(t)`: an unknown `h` with `t - 2h >= 0` and `2h + 1 - t >= 0`. A
     /// `half` of an argument convertible with an earlier one is that one's
-    /// unknown, and the argument is read first, as for `sub`.
+    /// unknown, and the argument is read first, as for `truncated_difference`.
     fn half<S: Terms>(&mut self, kernel: &mut Kernel<'_, S>, of: &Value) -> Result<Lin, Refusal> {
         let whole = self.term(kernel, of)?;
         for (number, kind) in self.kinds.iter().enumerate() {
@@ -3005,7 +3005,7 @@ fn closed_call<S: Terms>(
 }
 
 /// The number `value` stands for when it computes to a literal of `Int`:
-/// `.NonNeg` of a closed number, or `.Neg` of one, which is the number
+/// `.NonNegative` of a closed number, or `.Negative` of one, which is the number
 /// before how far below zero it is (`lang.md` 2.11).
 fn closed_int<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -3067,7 +3067,7 @@ pub enum Checked {
 ///
 /// [`refutes`] walks the certificate once, a step at a time, on a stack of its
 /// own. Each step reads its facts with [`Problem::held`], which copies the fact
-/// it names. An `Add` step sums its parts, each a map over its unknowns. A
+/// it names. An `Sum` step sums its parts, each a map over its unknowns. A
 /// `Split` copies the whole list of facts derived so far for its low side, so a
 /// certificate that splits `n` times in a row copies lists of up to `n` facts
 /// `n` times: quadratic in its depth, which is at most `MAX_CERTIFICATE_DEPTH`.
@@ -3089,7 +3089,7 @@ pub fn check_certificate(stated: &problem::Problem, certificate: &Certificate) -
 /// cannot hold (`lang.md` 3.1). Each step makes a fact from facts in hand,
 /// and reads only facts of its own sort.
 ///
-/// Over integers: `Add` sums facts times natural numbers; `Divide` divides a
+/// Over integers: `Sum` sums facts times natural numbers; `Divide` divides a
 /// fact by a common factor of its coefficients and rounds the constant down;
 /// `Split` cuts on `t <= at` or `t >= at + 1`; `Use` takes the facts of a
 /// guarded fact whose guard is in hand. Over rationals: `AddRational` sums
@@ -3313,9 +3313,9 @@ fn rule_heads(builtins: &lus_core::signature::Builtins) -> [Option<GlobalId>; 12
         builtins.global(Known::MemorySize),
         builtins.global(Known::MemoryAlign),
         builtins.global(Known::MachineNat),
-        // `pow2(w)` is a closed number at a closed `w`. At any other it is
-        // read through its body: `pow2(.Succ(k))` is the sum the body gives,
-        // and `pow2(w)` of a variable is one atom.
+        // `power_of_two(w)` is a closed number at a closed `w`. At any other it is
+        // read through its body: `power_of_two(.Succ(k))` is the sum the body gives,
+        // and `power_of_two(w)` of a variable is one atom.
         builtins.global(Known::PreludePow2),
         // A `bitwise` that is not closed is an atom at any width (`lang.md`
         // 3.1): its body counts down a closed width and would be read as a

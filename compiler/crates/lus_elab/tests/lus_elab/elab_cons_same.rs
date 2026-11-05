@@ -1,5 +1,5 @@
 //! A lemma over a list of any type does not capture its head in a lambda
-//! (`lang.md` 2.5): a call may give the type an `In`. `cong` over
+//! (`lang.md` 2.5): a call may give the type an `In`. `congruence` over
 //! `function (rest) { .Cons(head, rest) }` is refused, and `cons_same` of
 //! the prelude says the same with the head as a binder. Each program is
 //! written over `std/` as it is.

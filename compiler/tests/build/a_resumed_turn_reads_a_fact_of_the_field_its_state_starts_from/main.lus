@@ -31,9 +31,9 @@ cut_from = function (
     from: usize,
     within: nat(from) <= nat(size),
 ) -> (
-    piece: Ref(Array(u8, sub(size, from))),
-    on: Equal(piece, at_offset(buffer, from, count = sub(size, from))),
-    cells: ghost Array(u8, sub(size, from)),
+    piece: Ref(Array(u8, truncated_difference(size, from))),
+    on: Equal(piece, at_offset(buffer, from, count = truncated_difference(size, from))),
+    cells: ghost Array(u8, truncated_difference(size, from)),
     is: cells == drop(from, contents(items)),
     full: Filled(cells),
     front: Access(at_offset(buffer, 0, count = from), take(from, contents(items))),
@@ -41,11 +41,11 @@ cut_from = function (
 ) {
     rest = size - from;
     (piece, same = sliced) = memory.slice(at = buffer, from, count = rest);
-    counted: rest == sub(size, from) = _;
+    counted: rest == truncated_difference(size, from) = _;
     at = cast(value = piece, Family = function (c: Nat) -> Type { Ref(Array(u8, c)) }, eq = counted);
     on = recount(buffer, from, counted, sliced);
     (left = front, right = back) = memory.cut(at = buffer, k = from, access = access);
-    lent = cast(value = back, Family = function (a: Ref(Array(u8, sub(size, from)))) -> tracked Type { Access(a, drop(from, contents(items))) }, eq = sym(on));
+    lent = cast(value = back, Family = function (a: Ref(Array(u8, truncated_difference(size, from)))) -> tracked Type { Access(a, drop(from, contents(items))) }, eq = symmetry(on));
     (piece = at, on = on, cells = drop(from, contents(items)), is = .Refl, front = front, lent = lent)
 };
 
@@ -56,21 +56,21 @@ mend_from = function (
     long: length(items) == size,
     from: usize,
     within: nat(from) <= nat(size),
-    piece: Ref(Array(u8, sub(size, from))),
-    on: Equal(piece, at_offset(buffer, from, count = sub(size, from))),
-    cells: ghost Array(u8, sub(size, from)),
+    piece: Ref(Array(u8, truncated_difference(size, from))),
+    on: Equal(piece, at_offset(buffer, from, count = truncated_difference(size, from))),
+    cells: ghost Array(u8, truncated_difference(size, from)),
     is: cells == drop(from, contents(items)),
     front: Access(at_offset(buffer, 0, count = from), take(from, contents(items))),
     lent: Access(piece, cells),
 ) -> (access: Access(buffer, items)) {
     .Refl = is;
-    back = cast(value = lent, Family = function (a: Ref(Array(u8, sub(size, from)))) -> tracked Type { Access(a, drop(from, contents(items))) }, eq = on);
+    back = cast(value = lent, Family = function (a: Ref(Array(u8, truncated_difference(size, from)))) -> tracked Type { Access(a, drop(from, contents(items))) }, eq = on);
     (access = mended) = memory.mend(at = buffer, k = from, within = within, left = front, right = back);
     (access = cast(value = mended, Family = function (c: Array(u8, size)) -> tracked Type { Access(buffer, c) }, eq = array_eq(append_take_drop(from, items = contents(items)), n = size)))
 };
 
 remaining = function (size: usize, count: usize, sent: usize, within: nat(count) <= nat(size), below: nat(sent) <= nat(count))
-    -> (left: usize, ends: sent + left <= count, fits: left <= sub(size, sent), inside: nat(sent) <= nat(size)) {
+    -> (left: usize, ends: sent + left <= count, fits: left <= truncated_difference(size, sent), inside: nat(sent) <= nat(size)) {
     left = count - sent;
     (left)
 };

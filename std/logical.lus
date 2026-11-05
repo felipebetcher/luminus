@@ -199,7 +199,7 @@ admits_step = function (
     .Admits(rest, holds) = admitted;
     before = cast(value = holds, Family = law.Inv, eq = law.assoc(from, frame, rest));
     after = law.keeps(from, to, law.join(frame, rest), by, before);
-    .Admits(rest, cast(value = after, Family = law.Inv, eq = sym(law.assoc(to, frame, rest))))
+    .Admits(rest, cast(value = after, Family = law.Inv, eq = symmetry(law.assoc(to, frame, rest))))
 };
 
 // The algebra of a state machine. Its join is that of the pieces, and the core
@@ -215,7 +215,7 @@ pub algebra = function (S: ghost Type, law: Law(S)) -> Algebra(S) {
         function (a, b, valid) { admits_part(b, valid) },
         law.unit,
         function (a) { .Refl },
-        function (a, b) { sym(law.unit(a = law.empty)) },
+        function (a, b) { symmetry(law.unit(a = law.empty)) },
     )
 };
 
@@ -229,7 +229,7 @@ pub Token = function (S: ghost Type, law: Law(S), name: Name, piece: S) -> track
 // A new state machine, from a whole state that the invariant holds of.
 pub start = tracked function (S: ghost Type, law: Law(S), state: S, holds: law.Inv(state))
     -> (name: Name, token: Token(law, name, state)) {
-    alone = trans(law.comm(state, law.empty), law.unit(a = state));
+    alone = transitivity(law.comm(state, law.empty), law.unit(a = state));
     whole = cast(value = holds, Family = law.Inv);
     (name = made) = make(algebra = algebra(law), valid = .Admits(law.empty, whole));
     (name = made)
@@ -438,12 +438,12 @@ pick_swap = function (
         .Yes(proof = same) {
             match e {
                 .Yes { _ }
-                .No(refutation = differ) { match differ(sym(same)) { } }
+                .No(refutation = differ) { match differ(symmetry(same)) { } }
             }
         }
         .No(refutation = differ) {
             match e {
-                .Yes(proof = same) { match differ(sym(same)) { } }
+                .Yes(proof = same) { match differ(symmetry(same)) { } }
                 .No { .Refl }
             }
         }
@@ -509,7 +509,7 @@ pick_assoc = function (
             match e {
                 .Yes(proof = second) {
                     match second {
-                        .Refl { sym(pick_differ(eq(a = x, b = y), differ)) }
+                        .Refl { symmetry(pick_differ(eq(a = x, b = y), differ)) }
                     }
                 }
                 .No { .Refl }
@@ -612,7 +612,7 @@ pub agreed_twice = function (V: Type, eq: ghost function (a: V, b: V) -> Decisio
 // ---- A lower bound ---------------------------------------------------------
 // A field that only grows: what a holder knows is that the value is at least
 // its bound. Two bounds join to the larger, `n + (m - n)` with the truncated
-// `sub`, so its laws are decided arithmetic (lang.md 3.1). `.AtLeast(0)` holds
+// `truncated_difference`, so its laws are decided arithmetic (lang.md 3.1). `.AtLeast(0)` holds
 // nothing, and a bound joins itself to itself, so it is copied as an Agreed
 // value is.
 
@@ -624,7 +624,7 @@ pub at_least_join = function (a: AtLeast, b: AtLeast) -> AtLeast {
     match a {
         .AtLeast(m) {
             match b {
-                .AtLeast(n) { .AtLeast(n + sub(m, n)) }
+                .AtLeast(n) { .AtLeast(n + truncated_difference(m, n)) }
             }
         }
     }
@@ -788,10 +788,10 @@ low_bit = function (r: Nat, rest: Positive) -> Positive {
 // n + 1 in binary, one bit at each step: m + 2 is 2 * (half(m) + 1) + rem(m,
 // 2). So the key of n has as many steps as n has bits, and a lookup at a
 // closed key computes in the checker. The fuel is written, and only passed on.
-bits_of_nat = function (n: Nat, fuel: Acc(Lt, n) = wf_nat()) -> Positive {
+bits_of_nat = function (n: Nat, fuel: Accessible(Lt, n) = nat_well_founded()) -> Positive {
     match n {
         .Zero { .One }
-        .Succ(m) { low_bit(rem(m, 2), self(n = half(m), fuel = fuel.below(_))) }
+        .Succ(m) { low_bit(nat_total_remainder(m, 2), self(n = half(m), fuel = fuel.below(_))) }
     }
 };
 
@@ -803,12 +803,12 @@ pub positive_of_nat = function (n: Nat) -> Positive {
 // An Int at least zero in the even numbers, one below zero in the odd ones.
 pub positive_of_int = function (x: Int) -> Positive {
     match x {
-        .NonNeg(n) { .Even(positive_of_nat(n)) }
-        .Neg(n) { .Odd(positive_of_nat(n)) }
+        .NonNegative(n) { .Even(positive_of_nat(n)) }
+        .Negative(n) { .Odd(positive_of_nat(n)) }
     }
 };
 
-// What follows the low bit of a key. `cong` at it takes a bit off an equation.
+// What follows the low bit of a key. `congruence` at it takes a bit off an equation.
 positive_half = function (p: Positive) -> Positive {
     match p {
         .One { .One }
@@ -836,14 +836,14 @@ low_bit_rest = function (
     match r {
         .Zero {
             match s {
-                .Zero { cong(function (k) { positive_half(k) }, same) }
+                .Zero { congruence(function (k) { positive_half(k) }, same) }
                 .Succ(_) { match same { } }
             }
         }
         .Succ(_) {
             match s {
                 .Zero { match same { } }
-                .Succ(_) { cong(function (k) { positive_half(k) }, same) }
+                .Succ(_) { congruence(function (k) { positive_half(k) }, same) }
             }
         }
     }
@@ -879,23 +879,23 @@ low_bit_same = function (
 bits_inj = function (
     a: Nat,
     b: Nat,
-    fa: Acc(Lt, a),
-    fb: Acc(Lt, b),
+    fa: Accessible(Lt, a),
+    fb: Accessible(Lt, b),
     same: bits_of_nat(n = a, fuel = fa) == bits_of_nat(n = b, fuel = fb),
 ) -> a == b {
     match a {
         .Zero {
             match b {
                 .Zero { .Refl }
-                .Succ(k) { match low_bit_not_one(rem(k, 2), _, same) { } }
+                .Succ(k) { match low_bit_not_one(nat_total_remainder(k, 2), _, same) { } }
             }
         }
         .Succ(m) {
             match b {
-                .Zero { match low_bit_not_one(rem(m, 2), _, sym(same)) { } }
+                .Zero { match low_bit_not_one(nat_total_remainder(m, 2), _, symmetry(same)) { } }
                 .Succ(k) {
-                    rest = low_bit_rest(rem(m, 2), rem(k, 2), same);
-                    bit = low_bit_same(_, _, _, _, same, r = rem(m, 2), s = rem(k, 2));
+                    rest = low_bit_rest(nat_total_remainder(m, 2), nat_total_remainder(k, 2), same);
+                    bit = low_bit_same(_, _, _, _, same, r = nat_total_remainder(m, 2), s = nat_total_remainder(k, 2));
                     halves = self(fa.below(_), fb.below(_), rest, a = half(m), b = half(k));
                     _
                 }
@@ -909,7 +909,7 @@ pub nat_inj_positive = function (
     b: Nat,
     same: positive_of_nat(a) == positive_of_nat(b),
 ) -> a == b {
-    bits_inj(wf_nat(n = a), wf_nat(n = b), same)
+    bits_inj(nat_well_founded(n = a), nat_well_founded(n = b), same)
 };
 
 int_inj_positive = function (
@@ -918,24 +918,24 @@ int_inj_positive = function (
     same: positive_of_int(x) == positive_of_int(y),
 ) -> x == y {
     match x {
-        .NonNeg(m) {
+        .NonNegative(m) {
             match y {
-                .NonNeg(k) {
-                    inner: positive_of_nat(m) == positive_of_nat(k) = cong(
+                .NonNegative(k) {
+                    inner: positive_of_nat(m) == positive_of_nat(k) = congruence(
                         function (p) { positive_half(p) },
                         same,
                     );
                     below = nat_inj_positive(inner);
                     _
                 }
-                .Neg(_) { match same { } }
+                .Negative(_) { match same { } }
             }
         }
-        .Neg(m) {
+        .Negative(m) {
             match y {
-                .NonNeg(_) { match same { } }
-                .Neg(k) {
-                    inner: positive_of_nat(m) == positive_of_nat(k) = cong(
+                .NonNegative(_) { match same { } }
+                .Negative(k) {
+                    inner: positive_of_nat(m) == positive_of_nat(k) = congruence(
                         function (p) { positive_half(p) },
                         same,
                     );
@@ -1256,7 +1256,7 @@ join_view = function (K: Type, F: ghost Type, joins: Joins(F), a: Map(K, F), b: 
         map_join(joins, right_of(a), right_of(b)),
     ) {
     match a {
-        .Nothing { sym(rebuild(map = b)) }
+        .Nothing { symmetry(rebuild(map = b)) }
         .Nodes(n) {
             match n {
                 .Right(_) { .Refl }
@@ -1545,7 +1545,7 @@ pub map_assoc = function (
 pub map_comm = function (K: Type, F: ghost Type, joins: Joins(F), a: Map(K, F), b: Map(K, F))
     -> map_join(joins, a, b) == map_join(joins, b, a) {
     match a {
-        .Nothing { sym(join_nothing(joins, a = b)) }
+        .Nothing { symmetry(join_nothing(joins, a = b)) }
         .Nodes(n) { comm_node(joins, n, b) }
     }
 };
@@ -2132,21 +2132,21 @@ pub map_join_singletons = function (
                             left = find_single(K, keys.at(key), value = a);
                             right = find_single(K, keys.at(key), value = b);
                             both = find_single(K, keys.at(key), value = joins.join(a, b));
-                            first = cong_with(
+                            first = congruence_with(
                                 function (held) { Option(F) },
                                 function (held) { Option(F) },
                                 function (held, x) { option_join(joins, x, held) },
                                 map_find(map_singleton(keys, key, b), keys.at(key)),
                                 left,
                             );
-                            second = cong_with(
+                            second = congruence_with(
                                 function (held) { Option(F) },
                                 function (held) { Option(F) },
                                 function (held, y) { option_join(joins, held, y) },
                                 .Some(value = a),
                                 right,
                             );
-                            trans(trans(trans(joined, first), second), sym(both))
+                            transitivity(transitivity(transitivity(joined, first), second), symmetry(both))
                         }
                     }
                 }
@@ -2155,21 +2155,21 @@ pub map_join_singletons = function (
                     left = find_single_other(K, keys.at(key), at, a, apart);
                     right = find_single_other(K, keys.at(key), at, b, apart);
                     both = find_single_other(K, keys.at(key), at, joins.join(a, b), apart);
-                    first = cong_with(
+                    first = congruence_with(
                         function (held) { Option(F) },
                         function (held) { Option(F) },
                         function (held, x) { option_join(joins, x, held) },
                         map_find(map_singleton(keys, key, b), at),
                         left,
                     );
-                    second = cong_with(
+                    second = congruence_with(
                         function (held) { Option(F) },
                         function (held) { Option(F) },
                         function (held, y) { option_join(joins, held, y) },
                         .None,
                         right,
                     );
-                    trans(trans(trans(joined, first), second), sym(both))
+                    transitivity(transitivity(transitivity(joined, first), second), symmetry(both))
                 }
             }
         },

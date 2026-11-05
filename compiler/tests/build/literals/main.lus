@@ -39,7 +39,7 @@ from_copy = function (i: u64, inside: nat(i) < 4) -> u64 {
 from_record = function (i: u64, inside: nat(i) < 3) -> u64 {
     written: Pair = .Pair(first = 1, rest = [2, 3, 4]);
     copy = pair;
-    (sum) = add_wrap(a = written.rest[i], b = copy.rest[i]);
+    (sum) = wrapping_sum(a = written.rest[i], b = copy.rest[i]);
     sum
 };
 
@@ -87,7 +87,7 @@ main = function (host: Host(.Nil)) -> Exited {
     last = zeros[99];
     a = keyed(i, table = [1, 2, 3]).x;
     b = keyed(i = j, table = [7; 3]).x;
-    (sum = keys) = add_wrap(a, b);
-    (sum = status) = add_wrap(a = keys, b = last);
+    (sum = keys) = wrapping_sum(a, b);
+    (sum = status) = wrapping_sum(a = keys, b = last);
     exit(status)
 };

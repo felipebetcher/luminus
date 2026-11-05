@@ -96,7 +96,7 @@ fn sized(list: &X, proof: X) -> X {
 }
 
 /// The fixture with `length`, the list functions of the prelude, `add` and
-/// `sub`, and the equations of the lengths.
+/// `truncated_difference`, and the equations of the lengths.
 struct Lists {
     m: Mem,
     cons: CtorId,

@@ -306,7 +306,7 @@
             (name u64))
           (match
             (call
-              (name add_checked)
+              (name checked_sum)
               (arg a
                 (name old))
               (arg b

@@ -1,5 +1,5 @@
 hole compiler/tests/holes/ok/an_inner_loop_that_jumps_to_the_outer_one/main.lus:23:32
-  goal Fits(Add, j, 1)
+  goal Fits(Sum, j, 1)
   hypothesis more_rows: i < n
   hypothesis the hypothesis of the branch `.Yes(proof = more_rows)` at line 18: lt(a = i, b = n) == Yes
   hypothesis more_cols: j < m
@@ -8,27 +8,27 @@ hole compiler/tests/holes/ok/an_inner_loop_that_jumps_to_the_outer_one/main.lus:
   hypothesis the hypothesis of the branch `.No` at line 23: eq(a = cell(i, j), b = 0) == No
   decided
 hole compiler/tests/holes/ok/an_inner_loop_that_jumps_to_the_outer_one/main.lus:20:67
-  goal Fits(Add, i, 1)
+  goal Fits(Sum, i, 1)
   hypothesis more_rows: i < n
   hypothesis the hypothesis of the branch `.Yes(proof = more_rows)` at line 18: lt(a = i, b = n) == Yes
   hypothesis the `refutation` that `.No` leaves out at line 20: Not(j < m)
   hypothesis the hypothesis of the branch `.No` at line 20: lt(a = j, b = m) == No
   decided
 hole compiler/tests/holes/ok/an_inner_loop_that_jumps_to_the_outer_one/main.lus:23:23
-  goal sub(m, sum) < sub(m, j)
+  goal truncated_difference(m, sum) < truncated_difference(m, j)
   hypothesis more_rows: i < n
   hypothesis the hypothesis of the branch `.Yes(proof = more_rows)` at line 18: lt(a = i, b = n) == Yes
   hypothesis more_cols: j < m
   hypothesis the hypothesis of the branch `.Yes(proof = more_cols)` at line 20: lt(a = j, b = m) == Yes
   hypothesis the `refutation` that `.No` leaves out at line 23: cell(i, j) != 0
   hypothesis the hypothesis of the branch `.No` at line 23: eq(a = cell(i, j), b = 0) == No
-  hypothesis the `same` of `j + 1` at line 23: Is(Add, sum, j, 1)
+  hypothesis the `same` of `j + 1` at line 23: Is(Sum, sum, j, 1)
   decided
 hole compiler/tests/holes/ok/an_inner_loop_that_jumps_to_the_outer_one/main.lus:20:58
-  goal sub(n, sum) < sub(n, i)
+  goal truncated_difference(n, sum) < truncated_difference(n, i)
   hypothesis more_rows: i < n
   hypothesis the hypothesis of the branch `.Yes(proof = more_rows)` at line 18: lt(a = i, b = n) == Yes
   hypothesis the `refutation` that `.No` leaves out at line 20: Not(j < m)
   hypothesis the hypothesis of the branch `.No` at line 20: lt(a = j, b = m) == No
-  hypothesis the `same` of `i + 1` at line 20: Is(Add, sum, i, 1)
+  hypothesis the `same` of `i + 1` at line 20: Is(Sum, sum, i, 1)
   decided

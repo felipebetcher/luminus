@@ -70,7 +70,7 @@
 //! **Variants.** A decision (`Decision`), an `Option` and a `Result` are the
 //! variants that the table of leaves makes for the result type at this call,
 //! so a value of the result is the same variant everywhere in the program.
-//! The overflow of `add_checked` and `mul_checked`, and the test of an
+//! The overflow of `checked_sum` and `checked_product`, and the test of an
 //! address against null, need variants of their own shape (constructor 0 is
 //! the sum or the equality). The table declares those two once per program
 //! and turns their answer into the program's variant with a switch.
@@ -517,44 +517,44 @@ pub enum IntegerRow {
     Eq,
     /// `ne(a, b)`: a compare.
     Ne,
-    /// `add_wrap(a, b)`: an add.
+    /// `wrapping_sum(a, b)`: an add.
     AddWrap,
-    /// `sub_wrap(a, b)`: a subtract.
+    /// `wrapping_difference(a, b)`: a subtract.
     SubWrap,
-    /// `mul_wrap(a, b)`: a multiply.
+    /// `wrapping_product(a, b)`: a multiply.
     MulWrap,
-    /// `add_checked(a, b)`: an add with its overflow flag.
+    /// `checked_sum(a, b)`: an add with its overflow flag.
     AddChecked,
-    /// `sub_checked(a, b)`: a subtract with its overflow flag.
+    /// `checked_difference(a, b)`: a subtract with its overflow flag.
     SubChecked,
-    /// `mul_checked(a, b)`: a multiply with its overflow flag.
+    /// `checked_product(a, b)`: a multiply with its overflow flag.
     MulChecked,
-    /// `div_checked(a, b)`: the compares of the divisor, and a divide.
+    /// `checked_quotient(a, b)`: the compares of the divisor, and a divide.
     DivChecked,
-    /// `rem_checked(a, b)`: the same compares, and a remainder.
+    /// `checked_remainder(a, b)`: the same compares, and a remainder.
     RemChecked,
-    /// `shift_left_checked(a, b)`: a compare of the count, and a shift left.
+    /// `checked_shift_left(a, b)`: a compare of the count, and a shift left.
     ShlChecked,
-    /// `shift_right_checked(a, b)`: a compare of the count, and a shift right.
+    /// `checked_shift_right(a, b)`: a compare of the count, and a shift right.
     ShrChecked,
     /// `convert(x)`: the bits at the other width, of a value that fits.
     Convert,
-    /// `convert_wrap(x)`: the bits at the other width, cut or extended by
+    /// `wrapping_convert(x)`: the bits at the other width, cut or extended by
     /// the sign of the source.
     ConvertWrap,
-    /// `convert_checked(x)`: the number at the other type, when it has it.
+    /// `checked_convert(x)`: the number at the other type, when it has it.
     ConvertChecked,
     /// `not(a)`: an `xor` with all ones.
     Not,
-    /// `popcount(a)`.
+    /// `count_ones(a)`.
     Popcount,
-    /// `clz(a)`: the width at zero.
+    /// `count_leading_zeros(a)`: the width at zero.
     Clz,
-    /// `ctz(a)`: the width at zero.
+    /// `count_trailing_zeros(a)`: the width at zero.
     Ctz,
-    /// `bswap(a)`.
+    /// `swap_bytes(a)`.
     Bswap,
-    /// `bitreverse(a)`.
+    /// `reverse_bits(a)`.
     Bitreverse,
     /// `min(a, b)`, unsigned or signed.
     Min,
@@ -564,11 +564,11 @@ pub enum IntegerRow {
     RotateLeft,
     /// `rotate_right(a, b)`.
     RotateRight,
-    /// `mul_wide(a, b)`: a multiply at twice the width, in two words.
+    /// `wide_product(a, b)`: a multiply at twice the width, in two words.
     MulWide,
-    /// `add_carry(a, b, carry)`: two adds with their overflow bits.
+    /// `sum_with_carry(a, b, carry)`: two adds with their overflow bits.
     AddCarry,
-    /// `sub_borrow(a, b, borrow)`: two subtracts with their overflow bits.
+    /// `difference_with_borrow(a, b, borrow)`: two subtracts with their overflow bits.
     SubBorrow,
 }
 
@@ -2647,7 +2647,7 @@ impl<'r> Ask<'_, '_, 'r> {
     }
 
     /// The orders the keys of the call name, in order: each a constructor
-    /// of `Order` of `atomic.lus`, closed at every instance (`lang.md` 2.15
+    /// of `MemoryOrder` of `atomic.lus`, closed at every instance (`lang.md` 2.15
     /// and 4.10). A key is erased, so no other binder is read.
     fn orders(&mut self) -> Result<Vec<Order>, LowerError> {
         let mut orders = Vec::new();
@@ -2971,7 +2971,7 @@ pub struct Plan {
 enum FloatPlan {
     /// `to_bits` and `from_bits`: the same bits at the other type.
     Bitcast { from: Ty, to: Ty },
-    /// `negate`, `abs` and `copysign`.
+    /// `negate`, `absolute` and `copy_sign`.
     Sign { op: SignOp, ty: Ty },
     /// `sum`, `difference`, `product`, `quotient`, `square_root` and
     /// `fused_multiply_add`.

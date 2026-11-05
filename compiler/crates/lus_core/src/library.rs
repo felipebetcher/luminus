@@ -108,34 +108,34 @@ table! {
     /// `add` of the prelude.
     PreludeAdd: "prelude" "add" Global;
     ///
-    /// `sub` of the prelude, which truncates at zero.
-    PreludeSub: "prelude" "sub" Global;
+    /// `truncated_difference` of the prelude, which truncates at zero.
+    PreludeSub: "prelude" "truncated_difference" Global;
     ///
     /// `half` of the prelude.
     PreludeHalf: "prelude" "half" Global;
     ///
-    /// `pow2` of the prelude, which a closed width makes a closed number
+    /// `power_of_two` of the prelude, which a closed width makes a closed number
     /// (`lang.md` 2.11).
-    PreludePow2: "prelude" "pow2" Global;
+    PreludePow2: "prelude" "power_of_two" Global;
     ///
-    /// `mul`, `div` and `rem` of the prelude, which compute in binary on
+    /// `mul`, `nat_total_quotient` and `nat_total_remainder` of the prelude, which compute in binary on
     /// closed numbers as `add` does (`lang.md` 2.11).
     PreludeMul: "prelude" "mul" Global;
     ///
-    /// `div` of the prelude: the quotient rounded down, and zero by zero.
-    PreludeDiv: "prelude" "div" Global;
+    /// `nat_total_quotient` of the prelude: the quotient rounded down, and zero by zero.
+    PreludeDiv: "prelude" "nat_total_quotient" Global;
     ///
-    /// `rem` of the prelude: the remainder, and the dividend by zero.
-    PreludeRem: "prelude" "rem" Global;
+    /// `nat_total_remainder` of the prelude: the remainder, and the dividend by zero.
+    PreludeRem: "prelude" "nat_total_remainder" Global;
     ///
     /// `bitwise` of the prelude, the operation its `Bitwise` names on the
     /// low bits of two numbers (`lang.md` 2.11).
     PreludeBitwise: "prelude" "bitwise" Global;
     ///
-    /// `int_diff` of the prelude, the difference of two `Nat` as an `Int`:
+    /// `int_difference` of the prelude, the difference of two `Nat` as an `Int`:
     /// the one function of `Int` that counts, which every other is written
     /// with (`lang.md` 2.11).
-    PreludeIntDiff: "prelude" "int_diff" Global;
+    PreludeIntDiff: "prelude" "int_difference" Global;
     ///
     /// `Le` of the prelude, a `type`.
     PreludeLe: "prelude" "Le" Type;
@@ -144,11 +144,11 @@ table! {
     PreludeLt: "prelude" "Lt" Global;
     ///
     /// `exact_sub` of the prelude, what `a - b` stands for where a `Nat` is
-    /// expected: `sub` with the proof that `b <= a` (`lang.md` 2.12).
+    /// expected: `truncated_difference` with the proof that `b <= a` (`lang.md` 2.12).
     PreludeExactSub: "prelude" "exact_sub" Global;
     ///
     /// `exact_div` and `exact_rem` of the prelude, what `a / b` and `a % b`
-    /// stand for where a `Nat` is expected: `div` and `rem` with the proof
+    /// stand for where a `Nat` is expected: `nat_total_quotient` and `nat_total_remainder` with the proof
     /// that `b` is not zero.
     PreludeExactDiv: "prelude" "exact_div" Global;
     PreludeExactRem: "prelude" "exact_rem" Global;
@@ -159,23 +159,23 @@ table! {
     /// Its one constructor.
     PreludeEqCtorRefl: "prelude" "Refl" Ctor(PreludeEq);
     ///
-    /// `sym` of the prelude, which reads an equality the other way round.
-    PreludeSym: "prelude" "sym" Global;
+    /// `symmetry` of the prelude, which reads an equality the other way round.
+    PreludeSym: "prelude" "symmetry" Global;
     ///
-    /// `trans` of the prelude, which joins two equalities.
-    PreludeTrans: "prelude" "trans" Global;
+    /// `transitivity` of the prelude, which joins two equalities.
+    PreludeTrans: "prelude" "transitivity" Global;
     ///
-    /// `cong` of the prelude, which applies a function to both sides
+    /// `congruence` of the prelude, which applies a function to both sides
     /// (`lang.md` 3.2).
-    PreludeCong: "prelude" "cong" Global;
+    PreludeCong: "prelude" "congruence" Global;
     ///
     /// `cast` of the prelude, which transports a value along an equality
     /// (`lang.md` 3.4).
     PreludeCast: "prelude" "cast" Global;
     ///
-    /// `cong_with` of the prelude: `cong` over a function that takes what
+    /// `congruence_with` of the prelude: `congruence` over a function that takes what
     /// it would capture as its first binder (`lang.md` 2.5).
-    PreludeCongWith: "prelude" "cong_with" Global;
+    PreludeCongWith: "prelude" "congruence_with" Global;
     ///
     /// `cast_with` of the prelude: `cast` under a family that takes what it
     /// would capture as its first binder (`lang.md` 2.5).
@@ -199,17 +199,17 @@ table! {
     /// array in a value is full (`lang.md` 3.1).
     PreludeFilled: "prelude" "Filled" Global;
     ///
-    /// `Acc` of the prelude, the type of a fuel (`lang.md` 2.8).
-    PreludeAcc: "prelude" "Acc" Type;
+    /// `Accessible` of the prelude, the type of a fuel (`lang.md` 2.8).
+    PreludeAcc: "prelude" "Accessible" Type;
     ///
-    /// `wf_nat` of the prelude, the first fuel of one measure.
-    PreludeWfNat: "prelude" "wf_nat" Global;
+    /// `nat_well_founded` of the prelude, the first fuel of one measure.
+    PreludeWfNat: "prelude" "nat_well_founded" Global;
     ///
     /// `Int` of the prelude, the integers of specification (`lang.md` 2.11).
     PreludeInt: "prelude" "Int" Type;
     ///
-    /// `int_neg` of the prelude.
-    PreludeIntNeg: "prelude" "int_neg" Global;
+    /// `int_negation` of the prelude.
+    PreludeIntNeg: "prelude" "int_negation" Global;
     ///
     /// `int_add` of the prelude.
     PreludeIntAdd: "prelude" "int_add" Global;
@@ -220,23 +220,23 @@ table! {
     /// `int_mul` of the prelude.
     PreludeIntMul: "prelude" "int_mul" Global;
     ///
-    /// `int_div` of the prelude, the quotient rounded towards zero.
-    PreludeIntDiv: "prelude" "int_div" Global;
+    /// `int_total_quotient` of the prelude, the quotient rounded towards zero.
+    PreludeIntDiv: "prelude" "int_total_quotient" Global;
     ///
-    /// `int_rem` of the prelude, the remainder that goes with `int_div`.
-    PreludeIntRem: "prelude" "int_rem" Global;
+    /// `int_total_remainder` of the prelude, the remainder that goes with `int_total_quotient`.
+    PreludeIntRem: "prelude" "int_total_remainder" Global;
     ///
     /// `int_exact_div` and `int_exact_rem` of the prelude, what `a / b` and
     /// `a % b` stand for where an `Int` is expected.
     PreludeIntExactDiv: "prelude" "int_exact_div" Global;
     PreludeIntExactRem: "prelude" "int_exact_rem" Global;
     ///
-    /// `int_floor` of the prelude, the quotient by a `Nat` rounded down.
-    PreludeIntFloor: "prelude" "int_floor" Global;
+    /// `floored_quotient` of the prelude, the quotient by a `Nat` rounded down.
+    PreludeIntFloor: "prelude" "floored_quotient" Global;
     ///
-    /// `int_mod` of the prelude, the remainder that goes with `int_floor`,
+    /// `modulo` of the prelude, the remainder that goes with `floored_quotient`,
     /// a `Nat`.
-    PreludeIntMod: "prelude" "int_mod" Global;
+    PreludeIntMod: "prelude" "modulo" Global;
     ///
     /// `IntLe` of the prelude, the order of `Int`.
     PreludeIntLe: "prelude" "IntLe" Global;
@@ -471,7 +471,7 @@ table! {
     PreludeNatCtorSucc: "prelude" "Succ" Ctor(PreludeNat);
     ///
     /// Its `acc` constructor, which a loop body takes apart to reach `below`.
-    PreludeAccCtorAcc: "prelude" "Acc" Ctor(PreludeAcc);
+    PreludeAccCtorAcc: "prelude" "Accessible" Ctor(PreludeAcc);
     ///
     /// `.Uninit`, the constructor of an empty cell, of `Content`.
     PreludeContentCtorUninit: "prelude" "Uninit" Ctor(PreludeContent);
@@ -489,12 +489,12 @@ table! {
     /// Its `.Full` constructor.
     PreludeFullCtorFull: "prelude" "Full" Ctor(PreludeFull);
     ///
-    /// Its `.NonNeg` constructor, of a `Nat`.
-    PreludeIntCtorNonNeg: "prelude" "NonNeg" Ctor(PreludeInt);
+    /// Its `.NonNegative` constructor, of a `Nat`.
+    PreludeIntCtorNonNeg: "prelude" "NonNegative" Ctor(PreludeInt);
     ///
-    /// Its `.Neg` constructor, of the `Nat` before the distance to zero:
-    /// `.Neg(pred)` is `-(pred + 1)`.
-    PreludeIntCtorNeg: "prelude" "Neg" Ctor(PreludeInt);
+    /// Its `.Negative` constructor, of the `Nat` before the distance to zero:
+    /// `.Negative(pred)` is `-(pred + 1)`.
+    PreludeIntCtorNeg: "prelude" "Negative" Ctor(PreludeInt);
     ///
     /// `.Unit` of the prelude, the value of a record with no field seen so.
     PreludeUnitCtorUnit: "prelude" "Unit" Ctor(PreludeUnit);
@@ -590,19 +590,19 @@ table! {
     /// `a <= b` on two integers of one type (`lang.md` 2.12).
     MachineLess: "machine" "Less" Global;
     MachineLessEqual: "machine" "LessEqual" Global;
-    MachineAddWrap: "machine" "add_wrap" Global;
-    MachineSubWrap: "machine" "sub_wrap" Global;
-    MachineMulWrap: "machine" "mul_wrap" Global;
-    MachineAddChecked: "machine" "add_checked" Global;
-    MachineSubChecked: "machine" "sub_checked" Global;
-    MachineMulChecked: "machine" "mul_checked" Global;
-    MachineDivChecked: "machine" "div_checked" Global;
-    MachineRemChecked: "machine" "rem_checked" Global;
-    MachineShlChecked: "machine" "shift_left_checked" Global;
-    MachineShrChecked: "machine" "shift_right_checked" Global;
+    MachineAddWrap: "machine" "wrapping_sum" Global;
+    MachineSubWrap: "machine" "wrapping_difference" Global;
+    MachineMulWrap: "machine" "wrapping_product" Global;
+    MachineAddChecked: "machine" "checked_sum" Global;
+    MachineSubChecked: "machine" "checked_difference" Global;
+    MachineMulChecked: "machine" "checked_product" Global;
+    MachineDivChecked: "machine" "checked_quotient" Global;
+    MachineRemChecked: "machine" "checked_remainder" Global;
+    MachineShlChecked: "machine" "checked_shift_left" Global;
+    MachineShrChecked: "machine" "checked_shift_right" Global;
     MachineConvert: "machine" "convert" Global;
-    MachineConvertChecked: "machine" "convert_checked" Global;
-    MachineConvertWrap: "machine" "convert_wrap" Global;
+    MachineConvertChecked: "machine" "checked_convert" Global;
+    MachineConvertWrap: "machine" "wrapping_convert" Global;
     MachineAddExact: "machine" "add_exact" Global;
     MachineSubExact: "machine" "sub_exact" Global;
     MachineMulExact: "machine" "mul_exact" Global;
@@ -618,18 +618,18 @@ table! {
     MachineEq: "machine" "eq" Global;
     MachineNe: "machine" "ne" Global;
     MachineNot: "machine" "not" Global;
-    MachinePopcount: "machine" "popcount" Global;
-    MachineClz: "machine" "clz" Global;
-    MachineCtz: "machine" "ctz" Global;
-    MachineBswap: "machine" "bswap" Global;
-    MachineBitreverse: "machine" "bitreverse" Global;
+    MachinePopcount: "machine" "count_ones" Global;
+    MachineClz: "machine" "count_leading_zeros" Global;
+    MachineCtz: "machine" "count_trailing_zeros" Global;
+    MachineBswap: "machine" "swap_bytes" Global;
+    MachineBitreverse: "machine" "reverse_bits" Global;
     MachineMin: "machine" "min" Global;
     MachineMax: "machine" "max" Global;
     MachineRotateLeft: "machine" "rotate_left" Global;
     MachineRotateRight: "machine" "rotate_right" Global;
-    MachineMulWide: "machine" "mul_wide" Global;
-    MachineAddCarry: "machine" "add_carry" Global;
-    MachineSubBorrow: "machine" "sub_borrow" Global;
+    MachineMulWide: "machine" "wide_product" Global;
+    MachineAddCarry: "machine" "sum_with_carry" Global;
+    MachineSubBorrow: "machine" "difference_with_borrow" Global;
     ///
     /// Its `.Unsigned` constructor.
     MachineSignCtorUnsigned: "machine" "Unsigned" Ctor(MachineSign);
@@ -663,8 +663,8 @@ table! {
     FloatsToBits: "floats" "to_bits" Global;
     FloatsFromBits: "floats" "from_bits" Global;
     FloatsNegate: "floats" "negate" Global;
-    FloatsAbs: "floats" "abs" Global;
-    FloatsCopysign: "floats" "copysign" Global;
+    FloatsAbs: "floats" "absolute" Global;
+    FloatsCopysign: "floats" "copy_sign" Global;
     FloatsIsNegative: "floats" "is_negative" Global;
     FloatsIsNan: "floats" "is_nan" Global;
     FloatsIsInfinite: "floats" "is_infinite" Global;
@@ -710,9 +710,9 @@ table! {
     SimdExtract: "simd" "extract" Global;
     SimdInsert: "simd" "insert" Global;
     SimdShuffle: "simd" "shuffle" Global;
-    SimdAddWrap: "simd" "add_wrap" Global;
-    SimdSubWrap: "simd" "sub_wrap" Global;
-    SimdMulWrap: "simd" "mul_wrap" Global;
+    SimdAddWrap: "simd" "wrapping_sum" Global;
+    SimdSubWrap: "simd" "wrapping_difference" Global;
+    SimdMulWrap: "simd" "wrapping_product" Global;
     SimdMin: "simd" "min" Global;
     SimdMax: "simd" "max" Global;
     SimdAnd: "simd" "and" Global;
@@ -723,20 +723,20 @@ table! {
     SimdShr: "simd" "shift_right" Global;
     SimdRotateLeft: "simd" "rotate_left" Global;
     SimdRotateRight: "simd" "rotate_right" Global;
-    SimdPopcount: "simd" "popcount" Global;
-    SimdClz: "simd" "clz" Global;
-    SimdCtz: "simd" "ctz" Global;
-    SimdBswap: "simd" "bswap" Global;
-    SimdBitreverse: "simd" "bitreverse" Global;
+    SimdPopcount: "simd" "count_ones" Global;
+    SimdClz: "simd" "count_leading_zeros" Global;
+    SimdCtz: "simd" "count_trailing_zeros" Global;
+    SimdBswap: "simd" "swap_bytes" Global;
+    SimdBitreverse: "simd" "reverse_bits" Global;
     SimdLt: "simd" "lt" Global;
     SimdEq: "simd" "eq" Global;
     SimdSelect: "simd" "select" Global;
-    SimdReduceAdd: "simd" "reduce_add" Global;
+    SimdReduceAdd: "simd" "reduce_sum" Global;
     SimdReduceAnd: "simd" "reduce_and" Global;
     SimdReduceOr: "simd" "reduce_or" Global;
     SimdReduceXor: "simd" "reduce_xor" Global;
-    SimdReduceMin: "simd" "reduce_min" Global;
-    SimdReduceMax: "simd" "reduce_max" Global;
+    SimdReduceMin: "simd" "reduce_minimum" Global;
+    SimdReduceMax: "simd" "reduce_maximum" Global;
     SimdLoadLanes: "simd" "load_lanes" Global;
     SimdLoadLanesAligned: "simd" "load_lanes_aligned" Global;
     SimdStoreLanes: "simd" "store_lanes" Global;
@@ -1218,9 +1218,9 @@ table! {
     /// it, which is objective whatever the type is.
     AtomicAt: "atomic" "At" Global;
     ///
-    /// `Order` of `atomic.lus`, the memory order an instruction takes as a
+    /// `MemoryOrder` of `atomic.lus`, the memory order an instruction takes as a
     /// key (`lang.md` 4.10).
-    AtomicOrder: "atomic" "Order" Type;
+    AtomicOrder: "atomic" "MemoryOrder" Type;
     ///
     /// Its `Relaxed` constructor.
     AtomicOrderCtorRelaxed: "atomic" "Relaxed" Ctor(AtomicOrder);
@@ -1331,8 +1331,8 @@ impl Known {
         Known::MachineNe,
     ];
 
-    /// The wrapping externs of `lang.md` 2.11: `add_wrap`, `sub_wrap` and
-    /// `mul_wrap`.
+    /// The wrapping externs of `lang.md` 2.11: `wrapping_sum`, `wrapping_difference` and
+    /// `wrapping_product`.
     pub const WRAPPING: [Known; 3] = [
         Known::MachineAddWrap,
         Known::MachineSubWrap,
@@ -1443,8 +1443,8 @@ impl Known {
         Known::SimdStoreLanesAligned,
     ];
 
-    /// The checked externs of `lang.md` 2.11, `add_checked` to
-    /// `shift_right_checked`.
+    /// The checked externs of `lang.md` 2.11, `checked_sum` to
+    /// `checked_shift_right`.
     pub const CHECKED: [Known; 7] = [
         Known::MachineAddChecked,
         Known::MachineSubChecked,
@@ -1455,8 +1455,8 @@ impl Known {
         Known::MachineShrChecked,
     ];
 
-    /// The conversions of `lang.md` 2.11: `convert`, `convert_checked` and
-    /// `convert_wrap`.
+    /// The conversions of `lang.md` 2.11: `convert`, `checked_convert` and
+    /// `wrapping_convert`.
     pub const CONVERSIONS: [Known; 3] = [
         Known::MachineConvert,
         Known::MachineConvertChecked,

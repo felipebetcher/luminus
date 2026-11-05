@@ -112,7 +112,7 @@ pub enum Strict {
     /// [`InterpError::Unreachable`].
     #[default]
     No,
-    /// An `add`, `sub` or `mul` marked `nuw` or `nsw` that wraps, an `elemaddr`
+    /// An `add`, `truncated_difference` or `mul` marked `nuw` or `nsw` that wraps, an `elemaddr`
     /// marked `inbounds` whose address leaves the block of its base, a
     /// `load` or a `store` not marked `unaligned` at an address the
     /// alignment of its leaf does not divide, a parameter said to be a

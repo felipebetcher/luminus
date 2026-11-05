@@ -98,9 +98,9 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
             whole = cast(value = stack, Family = function (l) { Stack(l) }, eq = unfold(_, items = items));
             less = shorter(items, _);
             (got, stack = rest) = chain.pop(stack = whole);
-            self(n = n - 1, stack = rest, sum = add_wrap(a = sum, b = got).sum, items = rest_of(items))
+            self(n = n - 1, stack = rest, sum = wrapping_sum(a = sum, b = got).sum, items = rest_of(items))
         };
-        self(p = p + 1, total = add_wrap(a = total, b = summed).sum)
+        self(p = p + 1, total = wrapping_sum(a = total, b = summed).sum)
     };
     .Ok(value = total) = done else { .Error(reason) { .Error(reason) } };
     close_heap();

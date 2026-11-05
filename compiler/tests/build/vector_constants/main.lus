@@ -7,7 +7,7 @@
 // The program exits with 64 when each value is the one it is compared with.
 
 (Host, exit, Exited) = std.effects;
-(u8x16, u32x4, lane, add_wrap, extract) = std.simd;
+(u8x16, u32x4, lane, wrapping_sum, extract) = std.simd;
 
 bytes: u8x16 = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 k: u32 = 7;
@@ -34,7 +34,7 @@ top = function () -> u8 {
 mixed = function (y: u32) -> u32 {
     steps: const u32x4 = const [k, 2, 3, 4];
     v: u32x4 = [y, 0, 0, 0];
-    (sum) = add_wrap(a = v, b = steps);
+    (sum) = wrapping_sum(a = v, b = steps);
     (x) = extract(v = sum, i = 0);
     x
 };

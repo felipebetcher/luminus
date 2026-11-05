@@ -1,10 +1,10 @@
-//! A family of a cast and a function of a `cong` that the checker builds,
+//! A family of a cast and a function of a `congruence` that the checker builds,
 //! closed over what they would capture (`lang.md` 2.5). A lambda mentions no
 //! variable of the scope around it whose type `Objective` refutes or does
 //! not decide, and the families the checker writes name the values a cast is
 //! about: the content held, the item stored, the cells cut. So each such
 //! value is taken out: the family takes one first binder, a tuple of the
-//! values it names, and the call of `cast_with` or `cong_with` of the
+//! values it names, and the call of `cast_with` or `congruence_with` of the
 //! prelude gives it that tuple. The types its binder and its result have are
 //! functions of the tuple too. The tuple is built in the body, not in a
 //! lambda, and the family names nothing of the scope that the rule keeps out.
@@ -20,7 +20,7 @@
 //!
 //! The scope is the locals where the checker writes a cast, or the binders
 //! a proof stands under: the goal of a decided hole, whose proof is a chain
-//! of `cong` over the terms of the goal (`lang.md` 3.2), or the scope of a
+//! of `congruence` over the terms of the goal (`lang.md` 3.2), or the scope of a
 //! read of cells.
 
 use std::cell::RefCell;
@@ -191,7 +191,7 @@ pub fn cast<'r>(
     cast_in(&mut run, cast, chained, origin)
 }
 
-/// `cong(A, B, f, a, b, eq)` of the prelude, as `cong_with` over the
+/// `congruence(A, B, f, a, b, eq)` of the prelude, as `congruence_with` over the
 /// function closed where it names a value the rule keeps out. A proof among
 /// the arguments has the calls of its chain closed too.
 pub fn cong<'r>(
@@ -220,7 +220,7 @@ pub fn cong<'r>(
 ///
 /// # Cost
 ///
-/// That of [`cong`]: one closing of the family, and a few terms written.
+/// That of [`congruence`]: one closing of the family, and a few terms written.
 pub fn ap<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
@@ -273,12 +273,12 @@ fn ap_closed<'r>(
 
 /// `family`, a function of one binder of type `index` standing in `scope`,
 /// closed over the values it names that the rule keeps out (`lang.md` 2.5),
-/// as [`cong`] closes its function. `None` where it names none of them, or
+/// as [`congruence`] closes its function. `None` where it names none of them, or
 /// the closed function would not be typed where the family was.
 ///
 /// # Cost
 ///
-/// That of the closing in [`cong`].
+/// That of the closing in [`congruence`].
 pub fn close_family<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
@@ -307,7 +307,7 @@ pub fn close_family<'r>(
     }))
 }
 
-/// A proof that stands in `scope`, with each `cong` and each `cast` of its
+/// A proof that stands in `scope`, with each `congruence` and each `cast` of its
 /// chain closed where its function names a value the rule keeps out. What
 /// stands under a binder of the proof is left as it is.
 pub fn closed_proof<'r>(

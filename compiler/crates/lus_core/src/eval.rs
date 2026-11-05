@@ -2343,7 +2343,7 @@ fn ctor_value<'r>(
 ///
 /// It sees through what costs nothing to see through: a solved meta, a local
 /// definition, a constant such as `pow2_64`, a `succ` layer, and a call of
-/// `add`, `sub`, `mul`, `div`, `rem`, `half`, `pow2` or `nat` whose
+/// `add`, `truncated_difference`, `mul`, `nat_total_quotient`, `nat_total_remainder`, `half`, `power_of_two` or `nat` whose
 /// arguments are numbers. Any other call
 /// is not run. Running it would be counting in unary: the body of `add`
 /// gives `succ` of a call of `add`, one layer for each unit of the first
@@ -3426,7 +3426,7 @@ fn machine_literal<'r>(
 /// The rules of `lang.md` 2.11 for the globals the checker knows: on closed
 /// numbers they compute in binary.
 ///
-/// The arguments are forced first, because `sub(pow2_64, 1)` has a glued
+/// The arguments are forced first, because `truncated_difference(pow2_64, 1)` has a glued
 /// global as its first argument and counting it down in unary would be `2^64`
 /// steps. When a forced argument is no number, no rule fires and the caller
 /// unfolds the call as it would any other, with the arguments as they were
@@ -3476,10 +3476,10 @@ fn builtin_call<'r>(
         Rule::Sub => {
             Ok(two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(nat::sub(&left, &right)))))
         }
-        // `mul`, `div` and `rem` compute in binary on closed numbers as well
-        // (`lang.md` 2.11). Their bodies count in unary: `rem(13389, 65536)`
+        // `mul`, `nat_total_quotient` and `nat_total_remainder` compute in binary on closed numbers as well
+        // (`lang.md` 2.11). Their bodies count in unary: `nat_total_remainder(13389, 65536)`
         // would run one call for each unit of `13389`. Both divisions are
-        // total, `div(a, 0)` is `0` and `rem(a, 0)` is `a`.
+        // total, `nat_total_quotient(a, 0)` is `0` and `nat_total_remainder(a, 0)` is `a`.
         Rule::Mul => Ok(two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(left * right)))),
         Rule::Div => {
             Ok(two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(nat::div(&left, &right)))))
@@ -3487,7 +3487,7 @@ fn builtin_call<'r>(
         Rule::Rem => {
             Ok(two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(nat::rem(&left, &right)))))
         }
-        // `int_diff` of two closed numbers is the integer it spells, in binary
+        // `int_difference` of two closed numbers is the integer it spells, in binary
         // too (`lang.md` 2.11): its body peels one unit of each at a time.
         Rule::IntDiff => {
             let (Some(non_neg), Some(neg)) = (
@@ -3628,7 +3628,7 @@ fn builtin_call<'r>(
             let Some((_, negative, magnitude)) = machine_literal(cx, args, depth)? else {
                 return Ok(None);
             };
-            // Every integer has one spelling: `.NonNeg(n)`, and `.Neg(n - 1)`
+            // Every integer has one spelling: `.NonNegative(n)`, and `.Negative(n - 1)`
             // for `-n`.
             let (Some(non_neg), Some(neg)) = (
                 builtins.ctor(Known::PreludeIntCtorNonNeg),
@@ -3737,7 +3737,7 @@ fn lane_call<'r>(
 /// The equations of `lang.md` 2.15: an extern of `machine.lus` applied to
 /// literals is the value its type names. `add_exact` of `4000` and `96` is
 /// `(4096, .Refl)`, `lt` of `3` and `4` is `.Yes` of a proof, and
-/// `add_checked` is `.Ok` of the sum when it fits and `.Error` of the
+/// `checked_sum` is `.Ok` of the sum when it fits and `.Error` of the
 /// refutation when not.
 ///
 /// A proof the equation gives and no term holds is the decided hole of
@@ -4140,7 +4140,7 @@ fn exact(ty: IntegerType, operation: Operation, a_bits: u64, b_bits: u64) -> Opt
         Operation::Xor => Some(a_bits ^ b_bits),
         // The bits a shift left pushes past the width are lost.
         Operation::Shl => count.map(|by| (a_bits << by) & mask_of(ty)),
-        // A shift right is the quotient by `pow2` of the count, rounded
+        // A shift right is the quotient by `power_of_two` of the count, rounded
         // down, which keeps the sign.
         Operation::Shr => count.and_then(|by| fitted(Some(x >> by))),
     }
@@ -4194,9 +4194,9 @@ pub fn owes_what_fails<'r>(
 }
 
 /// The equation of a wrapping form (`lang.md` 2.11): on two literals of one
-/// integer type it is the value modulo `pow2` of the width, with `.Refl` for
-/// its equation. `form` is its place among `add_wrap`, `sub_wrap` and
-/// `mul_wrap`.
+/// integer type it is the value modulo `power_of_two` of the width, with `.Refl` for
+/// its equation. `form` is its place among `wrapping_sum`, `wrapping_difference` and
+/// `wrapping_product`.
 ///
 /// # Mirrors
 ///
@@ -4313,7 +4313,7 @@ fn named_literals<'r>(
 
 /// What a named operation gives on literals of the type, as the bits of
 /// each integer of its result in order (`lang.md` 2.11). `None` where a
-/// carry or a borrow is not 0 or 1, what `add_carry` and `sub_borrow` owe.
+/// carry or a borrow is not 0 or 1, what `sum_with_carry` and `difference_with_borrow` owe.
 fn named_bits(ty: IntegerType, named: Named, operands: &[u64]) -> Option<Vec<u64>> {
     let mask = mask_of(ty);
     let width = ty.width.bits();
@@ -4434,8 +4434,8 @@ fn converted<'r>(
 
 /// The equation of a conversion (`lang.md` 2.11), on a literal and a closed
 /// target. `convert` is the same number at the target where the target holds
-/// it, and stays stuck where it does not; `convert_checked` is `.Some` of it
-/// or `.None`; `convert_wrap` is the bits of the source, extended by its sign
+/// it, and stays stuck where it does not; `checked_convert` is `.Some` of it
+/// or `.None`; `wrapping_convert` is the bits of the source, extended by its sign
 /// and cut to the width of the target. `form` is its place among the three.
 ///
 /// # Mirrors
@@ -4596,7 +4596,7 @@ fn pair_with_refl<'r>(
 }
 
 /// The same of a tuple type of several values and the equation last:
-/// `(low, high, .Refl)` of `mul_wide`.
+/// `(low, high, .Refl)` of `wide_product`.
 fn tuple_with_refl<'r>(
     cx: &Cx<'r>,
     ty: &Value<'r>,

@@ -548,7 +548,7 @@ fn agrees(text: &str) -> Out {
 }
 
 /// A name bound to what a conversion of a literal gives is that number
-/// (`lang.md` 2.7): `wide` is `3`, so the sum owes `Lt(43, pow2(64))` with
+/// (`lang.md` 2.7): `wide` is `3`, so the sum owes `Lt(43, power_of_two(64))` with
 /// no unknown, and the kernel reads the problem the certificate was found
 /// for (`lang.md` 3.1). The conversion and the sum are closed, so each
 /// writes `const` (2.15).

@@ -735,12 +735,12 @@
               (name slot))))
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (name joined))
             (arg
               (call
-                (name cong)
+                (name congruence)
                 (arg
                   (lambda
                     (field_pat
@@ -885,12 +885,12 @@
               (name other))))
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (name joined))
             (arg
               (call
-                (name cong)
+                (name congruence)
                 (arg
                   (lambda
                     (field_pat
@@ -1302,7 +1302,7 @@
                                           (name e))))))))
                             (arg eq
                               (call
-                                (name sym)
+                                (name symmetry)
                                 (arg
                                   (call
                                     (name here)
@@ -1380,7 +1380,7 @@
                                   (name e))))))))
                     (arg eq
                       (call
-                        (name sym)
+                        (name symmetry)
                         (arg
                           (call
                             (name there)
@@ -2079,7 +2079,7 @@
                                   (name e))))))))
                     (arg eq
                       (call
-                        (name sym)
+                        (name symmetry)
                         (arg
                           (name alone))))))
                 (tail
@@ -2113,7 +2113,7 @@
                                       (name k))))))))))
                     (arg eq
                       (call
-                        (name sym)
+                        (name symmetry)
                         (arg
                           (name one))))))))
             (branch
@@ -2160,7 +2160,7 @@
                                   (name e))))))))
                     (arg eq
                       (call
-                        (name sym)
+                        (name symmetry)
                         (arg
                           (name none))))))))))))))
 (def read

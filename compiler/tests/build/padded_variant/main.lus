@@ -26,8 +26,8 @@ shape_sum = function (shape: Shape) -> u64 {
         .Wide(pair, flag) {
             (to = b) = convert(x = pair.b, sign = .Unsigned, width = .W64);
             (to = f) = convert(x = flag, sign = .Unsigned, width = .W64);
-            (sum = first) = add_wrap(a = pair.a, b);
-            (sum) = add_wrap(a = first, b = f);
+            (sum = first) = wrapping_sum(a = pair.a, b);
+            (sum) = wrapping_sum(a = first, b = f);
             sum
         }
         .Narrow(small) {
@@ -42,8 +42,8 @@ pick_sum = function (picked: Pick(.Yes)) -> u64 {
         .Wide(pair, flag) {
             (to = b) = convert(x = pair.b, sign = .Unsigned, width = .W64);
             (to = f) = convert(x = flag, sign = .Unsigned, width = .W64);
-            (sum = first) = add_wrap(a = pair.a, b);
-            (sum) = add_wrap(a = first, b = f);
+            (sum = first) = wrapping_sum(a = pair.a, b);
+            (sum) = wrapping_sum(a = first, b = f);
             sum
         }
     }

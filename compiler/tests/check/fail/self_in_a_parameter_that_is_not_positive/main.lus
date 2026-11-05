@@ -1,13 +1,13 @@
-// `Neg` uses its parameter `P` to the left of an arrow, so it is not positive
+// `Negative` uses its parameter `P` to the left of an arrow, so it is not positive
 // in `P`. The positivity rule of lang.md 2.4 then asks that no member of the
-// types being defined occur in that argument, so `Neg(Self)` is an error while
-// `List(Self)` would be fine. `Neg` itself is correct: it never mentions
+// types being defined occur in that argument, so `Negative(Self)` is an error while
+// `List(Self)` would be fine. `Negative` itself is correct: it never mentions
 // itself. The marker is on the field of `Bad`.
 
-Neg = type (P: Type) {
-    Neg(f: function (p: P) -> Empty),
+Negative = type (P: Type) {
+    Negative(f: function (p: P) -> Empty),
 };
 
 Bad = type {
-    Bad(x: Neg(Self)),   //~ ERROR LUS5004
+    Bad(x: Negative(Self)),   //~ ERROR LUS5004
 };

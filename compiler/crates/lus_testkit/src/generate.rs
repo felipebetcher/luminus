@@ -317,9 +317,9 @@ impl Arith {
     /// The extern's stem and the field of its result.
     fn names(self) -> (&'static str, &'static str) {
         match self {
-            Arith::Add => ("add", "sum"),
-            Arith::Sub => ("sub", "diff"),
-            Arith::Mul => ("mul", "product"),
+            Arith::Add => ("sum", "sum"),
+            Arith::Sub => ("difference", "difference"),
+            Arith::Mul => ("product", "product"),
         }
     }
 
@@ -343,7 +343,7 @@ impl Arith {
 }
 
 /// A wrapping operation at this type. A product is unsigned only: the
-/// equation of `mul_wrap` at a signed type in scope makes the checker go
+/// equation of `wrapping_product` at a signed type in scope makes the checker go
 /// deeper than it can at the next hole (LUS9002).
 fn wrapping(rng: &mut Rng, ty: Int) -> Arith {
     let most = if ty.signed { 2 } else { 3 };
@@ -384,16 +384,16 @@ impl Bitwise {
 enum Conversion {
     /// `convert`: the target holds every value of the source.
     Exact,
-    /// `convert_wrap`: the bits, modulo the width.
+    /// `wrapping_convert`: the bits, modulo the width.
     Wrap,
-    /// `convert_checked`, and this value where it does not fit.
+    /// `checked_convert`, and this value where it does not fit.
     Checked(Operand),
 }
 
 /// What one statement computes.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Op {
-    /// `add_wrap`, `sub_wrap` or `mul_wrap`.
+    /// `wrapping_sum`, `wrapping_difference` or `wrapping_product`.
     Wrap(Arith, Operand, Operand),
     /// `and`, `or` or `xor`.
     Bits(Bitwise, Operand, Operand),
@@ -425,7 +425,7 @@ enum Op {
     },
     /// Signed: `0 - x` where it fits, `x` elsewhere.
     Negate(Operand),
-    /// `add_checked`, `sub_checked` or `mul_checked`, and this value where it
+    /// `checked_sum`, `checked_difference` or `checked_product`, and this value where it
     /// does not fit.
     Checked(Arith, Operand, Operand, Operand),
     /// The value of `x` at another type.
@@ -634,7 +634,7 @@ impl Body<'_> {
     }
 
     /// A conversion of a local to `ty`. To a signed type it is no wrapping
-    /// one: a signed operation on the value of `convert_wrap`, and then a
+    /// one: a signed operation on the value of `wrapping_convert`, and then a
     /// hole, is LUS7001, the kernel reading another problem.
     fn conversion_to(&mut self, ty: Int, from: usize) -> Op {
         let x = Operand::Local(from);
@@ -878,7 +878,7 @@ fn int_func_text(funcs: &[IntFunc], func: &IntFunc) -> String {
                 let (stem, field) = arith.names();
                 let _ = writeln!(
                     out,
-                    "    ({field} = {name}) = {stem}_wrap(a = {}, b = {});",
+                    "    ({field} = {name}) = wrapping_{stem}(a = {}, b = {});",
                     o(*a),
                     o(*b)
                 );
@@ -981,7 +981,7 @@ fn int_func_text(funcs: &[IntFunc], func: &IntFunc) -> String {
                 let (stem, field) = arith.names();
                 let _ = writeln!(
                     out,
-                    "    {name}: {ty} = match {stem}_checked(a = {}, b = {}) {{",
+                    "    {name}: {ty} = match checked_{stem}(a = {}, b = {}) {{",
                     o(*a),
                     o(*b)
                 );
@@ -1241,7 +1241,7 @@ impl Writer {
                     let (stem, field) = arith.names();
                     let _ = writeln!(
                         body,
-                        "        ({field} = {next}) = {stem}_wrap(a = {last}, b = {by_text});"
+                        "        ({field} = {next}) = wrapping_{stem}(a = {last}, b = {by_text});"
                     );
                 }
                 3 => {

@@ -1,4 +1,4 @@
-//! Proof terms from the congruence closure: `trans`, `sym` and `cong` of the
+//! Proof terms from the congruence closure: `transitivity`, `symmetry` and `congruence` of the
 //! prelude around the hypotheses and the decided leaves (`lang.md` 3.2).
 //!
 //! The closure of [`crate::closure`] works over a table of its own. This module
@@ -12,10 +12,10 @@
 //! constructor or a literal is read as that: `append(cons(x, nil), rest)` is
 //! `cons(x, append(nil, rest))`, and the inner call is `rest`. A call whose
 //! unfolding is stuck stays the call as written, and each argument is a node
-//! like any other. `add`, `sub` and `half` (`lang.md` 3.1) are recursive, so
+//! like any other. `add`, `truncated_difference` and `half` (`lang.md` 3.1) are recursive, so
 //! over open variables they have no normal form at all, and a side such as
-//! `shape(items, sub(nat(cap), nat(len)))` read in full would never reach the
-//! closure. Congruence then applies to `sub` as to any other function, and
+//! `shape(items, truncated_difference(nat(cap), nat(len)))` read in full would never reach the
+//! closure. Congruence then applies to `truncated_difference` as to any other function, and
 //! what identifies two leaves is conversion (`lang.md` 3.2, "the closure
 //! itself does not compute"), which is the checker's own answer and sees
 //! through every definition.
@@ -34,7 +34,7 @@
 //! (rule 6 of `lang.md` 1.3), so congruence is taken at none of them.
 //!
 //! A field of a stuck value is read as the field applied to the value, so two
-//! fields of two equal values are equal: `cong` at `function (x) { x.f }`. It
+//! fields of two equal values are equal: `congruence` at `function (x) { x.f }`. It
 //! is taken where the type of the field does not depend on the value; a field
 //! whose type does is one leaf with its value.
 //!
@@ -86,7 +86,7 @@ enum HeadKind {
 #[derive(Clone)]
 struct Leaf<'r> {
     /// The value, so that the head can be written out again under one more
-    /// binder when a family for `cong` is built. A field has none: the core
+    /// binder when a family for `congruence` is built. A field has none: the core
     /// has no term for a field with no base.
     value: Option<Value<'r>>,
     /// Position by position, whether nothing depends on that argument.
@@ -636,7 +636,7 @@ impl<'r> Currying<'_, 'r> {
         }
         let next = rec.saturating_add(1);
         // Forcing stops at a glued call: it sees through solved metas and
-        // defined variables, and leaves `sub(a, b)` the call the source wrote.
+        // defined variables, and leaves `truncated_difference(a, b)` the call the source wrote.
         // The call is then read as what it computes to, when that is a value.
         let forced = force_at_with(self.cx, *value, rec, Unfolding::No)?;
         // A repeat of a closed count is read as it is written: a long repeat
@@ -702,7 +702,7 @@ impl<'r> Currying<'_, 'r> {
     /// A stuck value that is a field of another, as that other value and the
     /// field, when congruence may be taken there: the type of the field
     /// does not depend on the value it is a field of (`lang.md` 3.2), which
-    /// is what `cong` of the prelude asks of its function.
+    /// is what `congruence` of the prelude asks of its function.
     ///
     /// It is read by changing the base and comparing: a type that is the
     /// same under a variable nothing else names does not mention the base.
@@ -851,7 +851,7 @@ const MAX_CALLS: u64 = 1_000_000;
 pub fn computed<'r>(cx: &Cx<'r>, value: Value<'r>, rec: u32) -> Result<Value<'r>, CoreError> {
     // A `bitwise` is kept where it stands, as 3.1 keeps it (`lang.md` 3.1):
     // its body counts down a closed width, and each step names both
-    // arguments twice, so what it unfolds to is a tree of `pow2` of the
+    // arguments twice, so what it unfolds to is a tree of `power_of_two` of the
     // width nodes.
     if let Value::Unfold(UnfoldHead::Global(id), _, _) = &value
         && cx
@@ -1011,7 +1011,7 @@ fn split<'r>(region: &'r Region, forced: &Value<'r>) -> (Value<'r>, HeadKind, Ve
 /// The argument positions of a head that nothing depends on but claims
 /// (`lang.md` 3.2): no later binder's type that is no claim, and not the
 /// result type, mentions that argument; and the positions whose binder is a
-/// claim the result does not mention, whose argument is any proof. `cong`
+/// claim the result does not mention, whose argument is any proof. `congruence`
 /// of the prelude proves a step at a position of the first kind alone, and
 /// over the tuple of the changed arguments and the proofs where the head
 /// has claims. Read once, where the head enters the table: the types of
@@ -1301,10 +1301,10 @@ impl Reasons {
 ///
 /// The explanation is read left to right into a union-find of its own that
 /// carries a proof for each pair read, as [`Closure::explain`] says. A step of
-/// a hypothesis contributes the hypothesis itself, turned round with `sym` when
-/// it is walked the other way; a congruence step contributes a chain of `cong`,
+/// a hypothesis contributes the hypothesis itself, turned round with `symmetry` when
+/// it is walked the other way; a congruence step contributes a chain of `congruence`,
 /// one argument at a time, left to right, as `lang.md` 3.4 writes it; and the
-/// pairs are joined with `trans`.
+/// pairs are joined with `transitivity`.
 #[allow(clippy::too_many_arguments)]
 pub fn proof<'r>(
     cx: &mut Cx<'r>,
@@ -1395,12 +1395,12 @@ impl<'r> Proofs<'_, 'r> {
         self.cx.store_mut().add(term, Origin::CHECKER)
     }
 
-    /// `sym(T, a, b, eq)`: the equality the other way round.
+    /// `symmetry(T, a, b, eq)`: the equality the other way round.
     fn sym(&mut self, ty: TermId, a: TermId, b: TermId, eq: TermId) -> TermId {
         app(self.cx, Term::Global(self.sym), &[ty, a, b, eq])
     }
 
-    /// `trans(T, a, b, c, ab, bc)`: two equalities joined at `b`.
+    /// `transitivity(T, a, b, c, ab, bc)`: two equalities joined at `b`.
     fn trans(
         &mut self,
         ty: TermId,
@@ -1412,7 +1412,7 @@ impl<'r> Proofs<'_, 'r> {
         app(self.cx, Term::Global(self.trans), &[ty, a, b, c, ab, bc])
     }
 
-    /// `cong(A, B, f, a, b, eq)`: the same function on both sides.
+    /// `congruence(A, B, f, a, b, eq)`: the same function on both sides.
     fn cong(
         &mut self,
         types: (TermId, TermId),
@@ -1676,7 +1676,7 @@ impl Read {
             let Some(step_ty) = run.ty(Node(step.from))? else {
                 return Ok(None);
             };
-            // A term read the other way round is turned with `sym`.
+            // A term read the other way round is turned with `symmetry`.
             let term = if step.forward {
                 term
             } else {
@@ -1723,7 +1723,7 @@ fn uncurry(closure: &Closure, node: Node) -> Option<(Node, Vec<(Node, bool)>)> {
 /// arguments replaced one at a time, left to right (`lang.md` 3.4).
 ///
 /// When the two calls do not have the same function, the function is the first
-/// position: `cong` is taken at `function (h) { h(a); }` over the equality
+/// position: `congruence` is taken at `function (h) { h(a); }` over the equality
 /// between the two (`lang.md` 3.2, "equal functions applied to equal
 /// arguments").
 ///
@@ -1746,7 +1746,7 @@ fn congruence<'r>(
     if left.len() != right.len() {
         return Ok(None);
     }
-    // The same field of two equal values: `cong` at `function (x) { x.f }`.
+    // The same field of two equal values: `congruence` at `function (x) { x.f }`.
     if let Some(Shape::Const(leaf)) = closure.shape(head)
         && let Some((number, name)) = run.terms.field_of(leaf)
     {
@@ -1840,7 +1840,7 @@ fn congruence<'r>(
             return Ok(None);
         };
         let sides = (arguments.as_slice(), replaced.as_slice());
-        // `cong` is taken at the type the head declares for the position, at
+        // `congruence` is taken at the type the head declares for the position, at
         // the arguments before it (`lang.md` 3.2): the family binds what the
         // head takes there.
         let (step_ty, made) = match job {
@@ -1882,7 +1882,7 @@ fn congruence<'r>(
     Ok(held)
 }
 
-/// The congruence of two calls of one head with claims: `cong` of the head
+/// The congruence of two calls of one head with claims: `congruence` of the head
 /// over the tuple of the arguments that differ and of the proofs, between
 /// the tuples of the two calls, along the tuple of their equalities. The
 /// equality of the two tuples computes field by field (`lang.md` 1.5): a
@@ -1998,7 +1998,7 @@ impl Call {
 /// the closure, and such an argument, cast to its type at the arguments of
 /// the other call, is a value the closure holds and makes equal to the
 /// other's. A proof of a claim is carried. Each merge is a hypothesis of
-/// the table, whose proof is `cong` of the head over the tuple of the
+/// the table, whose proof is `congruence` of the head over the tuple of the
 /// arguments that differ (`cong_of_parts`). It is read again until it
 /// merges nothing more. Whether it merged anything is the answer.
 ///
@@ -2338,7 +2338,7 @@ fn equal_along<'r>(
     cong_of_parts(&mut run, kind, &call, &parts)
 }
 
-/// What a position of two calls gives the `cong` of their head over the
+/// What a position of two calls gives the `congruence` of their head over the
 /// tuple of the positions taken.
 #[derive(Clone, Copy)]
 enum Part {
@@ -2351,7 +2351,7 @@ enum Part {
     Equal(TermId),
 }
 
-/// `cong` of the head of two calls over the tuple of the positions `parts`
+/// `congruence` of the head of two calls over the tuple of the positions `parts`
 /// takes, between the tuples of the two calls, along the tuple of the
 /// proofs of `parts`, typed as the equality of the two tuples computes
 /// (`lang.md` 1.5). A position that is shared has a type that names no
@@ -2566,23 +2566,23 @@ fn argument_type<'r>(
     )?))
 }
 
-/// The type `cong` is taken at for one argument, with the proof between the
+/// The type `congruence` is taken at for one argument, with the proof between the
 /// two arguments at that type. The chain proves an equation at the type of
-/// the terms it joins, and `cong` asks it at the type the position declares
+/// the terms it joins, and `congruence` asks it at the type the position declares
 /// (`lang.md` 3.2, "the chain proves the goal at the type the goal is stated
 /// at").
 ///
 /// An argument a call takes converts to the type of its position, with one
 /// exception: a list of cells given for an erased `Array(T, n)` (`lang.md`
 /// 2.10). Its own type is `List(Content(T))`, which is no spelling of the
-/// array, so `cong` is taken at the array and the chain between the two lists
+/// array, so `congruence` is taken at the array and the chain between the two lists
 /// is brought there by `array_eq` of the prelude. Each list owes its length
 /// there, and both stood at that position in a call the checker took. At
 /// every other position the argument's own type is the declared one by
 /// conversion, and it is kept as the term reads it, with one exception the
 /// other way: an erased array given for a list of cells stands there as that
 /// list (`lang.md` 2.10), and where the chain proves its equation at the
-/// list, `cong` is taken at the list. `None` where the position declares an
+/// list, `congruence` is taken at the list. `None` where the position declares an
 /// array and the argument is neither an array nor a list: no proof rather
 /// than one the core refuses.
 ///
@@ -2698,7 +2698,7 @@ fn mixed<'r>(
     Ok(apply(run.cx, head, &args))
 }
 
-/// The family `cong` is taken at for one argument position: the arguments
+/// The family `congruence` is taken at for one argument position: the arguments
 /// before it already replaced, the ones after it not yet, and the position
 /// itself the binder (`lang.md` 3.4).
 ///
@@ -2725,7 +2725,7 @@ fn argument_family<'r>(
     wrap(run, body, binder_ty)
 }
 
-/// The family `cong` is taken at for the function itself: the binder is what
+/// The family `congruence` is taken at for the function itself: the binder is what
 /// is called, and every argument stands as this side wrote it.
 fn head_family<'r>(
     run: &mut Proofs<'_, 'r>,
@@ -2739,7 +2739,7 @@ fn head_family<'r>(
     wrap(run, body, binder_ty)
 }
 
-/// A family as the function of one binder that `cong` takes.
+/// A family as the function of one binder that `congruence` takes.
 fn wrap<'r>(
     run: &mut Proofs<'_, 'r>,
     body: TermId,
@@ -2783,7 +2783,7 @@ fn arguments<'r>(
 }
 
 /// The mark, the name and the implicitness of the binder of the family that
-/// `cong` takes, read off `cong` itself, so that the family it is given is the
+/// `congruence` takes, read off `congruence` itself, so that the family it is given is the
 /// function type it declares.
 fn family_binder<'r>(run: &Proofs<'_, 'r>) -> (Mark, Name, bool) {
     let fallback = (Mark::Many, Name(0), false);
@@ -2796,7 +2796,7 @@ fn family_binder<'r>(run: &Proofs<'_, 'r>) -> (Mark, Name, bool) {
     let Some(binders) = run.cx.store().telescope(telescope) else {
         return fallback;
     };
-    // `cong(A, B, f, a, b, eq)` of the prelude: the family is the third
+    // `congruence(A, B, f, a, b, eq)` of the prelude: the family is the third
     // parameter, and it is a function of one argument.
     let Some(shape) = binders.get(2) else {
         return fallback;
@@ -2830,7 +2830,7 @@ fn family_binder<'r>(run: &Proofs<'_, 'r>) -> (Mark, Name, bool) {
 /// replaced, so the reading ends. What a merge gives a class is read again:
 /// `length(tail(items))` is `3` once `tail(items)` is `[2, 3, 4]`.
 ///
-/// A call that 3.1 reads by a literal, `mul`, `div` and `rem` and those of
+/// A call that 3.1 reads by a literal, `mul`, `nat_total_quotient` and `nat_total_remainder` and those of
 /// `Int`, whose arguments the closure proves equal to literals is that call
 /// on them too, by congruence, where it computes to no closed value:
 /// `mul(nat(i), nat(dim))` with `nat(dim)` equal to `128` is

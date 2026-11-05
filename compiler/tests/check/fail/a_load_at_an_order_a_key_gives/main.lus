@@ -28,7 +28,7 @@ invariant = std.invariant;
 (Ref, Access) = std.memory;
 (Event, Host, Blocking, exit, Exited) = std.effects;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
-(Phase, Write, Cell, Seen, Turn, none, Order) = std.atomic;
+(Phase, Write, Cell, Seen, Turn, none, MemoryOrder) = std.atomic;
 
 // The rule of the flag.
 phase = function (value: u64) -> Phase {
@@ -136,7 +136,7 @@ wait = function (
     stake: Stake(name, _),
     seen: Seen(at, id, _),
     mask: Mask(thread, bound),
-    o: const Order,
+    o: const MemoryOrder,
 ) -> (stake, seen, mask) {
     (saw = start_view) = atomic.in_none();
     // The Stake, the Seen and the Mask are captured: each turn takes them and

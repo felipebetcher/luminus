@@ -1,13 +1,13 @@
--- the type of sym
+-- the type of symmetry
 function (T: ghost Type, a: ghost T, b: ghost T, eq: ghost Equal(T, a, b)) -> Equal(T, b, a)
 
--- a call of sym
-sym(?1)
+-- a call of symmetry
+symmetry(?1)
 
 -- the same call with every argument
-sym(Nat, Nat, Nat, ?1)
+symmetry(Nat, Nat, Nat, ?1)
 
--- the body of sym
+-- the body of symmetry
 function (eq: ghost Equal(Nat, zero, zero)) { match eq { refl => refl, }; }
 
 -- add

@@ -88,7 +88,7 @@ pub extern lane_bound: function (
     lanes: Lanes,
     v: Vector(sign, width, lanes),
     i: Nat,
-) -> lane(v, i) < pow2(bits(width));
+) -> lane(v, i) < power_of_two(bits(width));
 
 pub extern vector_inj: function (
     sign: Sign,
@@ -104,11 +104,11 @@ pub extern vector_inj: function (
 // set. Of an integer `x`, value_of(sign, width, pattern(x)) is int(x).
 pub value_of = function (sign: Sign, width: Width, p: Nat) -> Int {
     match sign {
-        .Unsigned { .NonNeg(p) }
+        .Unsigned { .NonNegative(p) }
         .Signed {
-            match sub(pow2(sub(bits(width), 1)), p) {
-                .Zero { int_diff(p, pow2(bits(width))) }
-                .Succ(_) { .NonNeg(p) }
+            match truncated_difference(power_of_two(truncated_difference(bits(width), 1)), p) {
+                .Zero { int_difference(p, power_of_two(bits(width))) }
+                .Succ(_) { .NonNegative(p) }
             }
         }
     }
@@ -121,7 +121,7 @@ pub vector_bits = function (sign: Sign, width: Width, lanes: Lanes, v: Vector(si
     -> Nat {
     match k {
         .Zero { 0 }
-        .Succ(j) { lane(v, j) * pow2(bits(width) * j) + self(v, j) }
+        .Succ(j) { lane(v, j) * power_of_two(bits(width) * j) + self(v, j) }
     }
 };
 
@@ -130,13 +130,13 @@ pub vector_bits = function (sign: Sign, width: Width, lanes: Lanes, v: Vector(si
 // Whether `x` is below `y`, and whether two numbers are one.
 pub int_before = function (x: Int, y: Int) -> Bool {
     match x - y {
-        .NonNeg(_) { .No }
-        .Neg(_) { .Yes }
+        .NonNegative(_) { .No }
+        .Negative(_) { .Yes }
     }
 };
 
 pub nat_same = function (a: Nat, b: Nat) -> Bool {
-    match sub(a, b) + sub(b, a) {
+    match truncated_difference(a, b) + truncated_difference(b, a) {
         .Zero { .Yes }
         .Succ(_) { .No }
     }
@@ -145,14 +145,14 @@ pub nat_same = function (a: Nat, b: Nat) -> Bool {
 // A lane of a mask: every bit set where it holds, and none where it does not.
 pub mask_lane = function (width: Width, holds: Bool) -> Nat {
     match holds {
-        .Yes { sub(pow2(bits(width)), 1) }
+        .Yes { truncated_difference(power_of_two(bits(width)), 1) }
         .No { 0 }
     }
 };
 
 // Whether the top bit of the bits `p` of a lane is set.
 pub top_set = function (width: Width, p: Nat) -> Bool {
-    match div(p, pow2(sub(bits(width), 1))) {
+    match nat_total_quotient(p, power_of_two(truncated_difference(bits(width), 1))) {
         .Zero { .No }
         .Succ(_) { .Yes }
     }
@@ -225,8 +225,8 @@ pub shuffled = function (
     match cell {
         .Uninit { 0 }
         .Init(p) {
-            match sub(count(lanes), p) {
-                .Zero { lane(b, sub(p, count(lanes))) }
+            match truncated_difference(count(lanes), p) {
+                .Zero { lane(b, truncated_difference(p, count(lanes))) }
                 .Succ(_) { lane(a, p) }
             }
         }
@@ -242,7 +242,7 @@ pub indices_below = function (cells: List(Content(u32)), bound: Nat) -> Bool {
             match cell {
                 .Uninit { .No }
                 .Init(p) {
-                    match sub(bound, p) {
+                    match truncated_difference(bound, p) {
                         .Zero { .No }
                         .Succ(_) { self(rest, bound) }
                     }
@@ -274,7 +274,7 @@ pub extern shuffle: function (
 // The wrapping forms: each lane modulo pow2 of the width, as add_wrap,
 // sub_wrap and mul_wrap of machine.lus give it.
 
-pub extern add_wrap: function (
+pub extern wrapping_sum: function (
     sign: const Sign,
     width: const Width,
     lanes: const Lanes,
@@ -283,21 +283,21 @@ pub extern add_wrap: function (
 ) -> (
     sum: Vector(sign, width, lanes),
     same: function (i: Nat, below: i < count(lanes))
-        -> lane(sum, i) == rem(lane(a, i) + lane(b, i), pow2(bits(width))),
+        -> lane(sum, i) == nat_total_remainder(lane(a, i) + lane(b, i), power_of_two(bits(width))),
 );
 
-pub extern sub_wrap: function (
+pub extern wrapping_difference: function (
     sign: const Sign,
     width: const Width,
     lanes: const Lanes,
     a: Vector(sign, width, lanes),
     b: Vector(sign, width, lanes),
 ) -> (
-    diff: Vector(sign, width, lanes),
-    same: function (i: Nat, below: i < count(lanes)) -> lane(diff, i) == rem(lane(a, i) + sub(pow2(bits(width)), lane(b, i)), pow2(bits(width))),
+    difference: Vector(sign, width, lanes),
+    same: function (i: Nat, below: i < count(lanes)) -> lane(difference, i) == nat_total_remainder(lane(a, i) + truncated_difference(power_of_two(bits(width)), lane(b, i)), power_of_two(bits(width))),
 );
 
-pub extern mul_wrap: function (
+pub extern wrapping_product: function (
     sign: const Sign,
     width: const Width,
     lanes: const Lanes,
@@ -306,7 +306,7 @@ pub extern mul_wrap: function (
 ) -> (
     product: Vector(sign, width, lanes),
     same: function (i: Nat, below: i < count(lanes))
-        -> lane(product, i) == rem(lane(a, i) * lane(b, i), pow2(bits(width))),
+        -> lane(product, i) == nat_total_remainder(lane(a, i) * lane(b, i), power_of_two(bits(width))),
 );
 
 // The lesser and the greater of each pair of lanes, by the values at the sign.
@@ -318,7 +318,7 @@ pub extern min: function (
     b: Vector(sign, width, lanes),
 ) -> (
     result: Vector(sign, width, lanes),
-    same: function (i: Nat, below: i < count(lanes)) -> value_of(sign, width, lane(result, i)) == int_lesser(value_of(sign, width, lane(a, i)), value_of(sign, width, lane(b, i))),
+    same: function (i: Nat, below: i < count(lanes)) -> value_of(sign, width, lane(result, i)) == int_minimum(value_of(sign, width, lane(a, i)), value_of(sign, width, lane(b, i))),
 );
 
 pub extern max: function (
@@ -329,7 +329,7 @@ pub extern max: function (
     b: Vector(sign, width, lanes),
 ) -> (
     result: Vector(sign, width, lanes),
-    same: function (i: Nat, below: i < count(lanes)) -> value_of(sign, width, lane(result, i)) == int_greater(value_of(sign, width, lane(a, i)), value_of(sign, width, lane(b, i))),
+    same: function (i: Nat, below: i < count(lanes)) -> value_of(sign, width, lane(result, i)) == int_maximum(value_of(sign, width, lane(a, i)), value_of(sign, width, lane(b, i))),
 );
 
 // ---- Bits ------------------------------------------------------------------
@@ -379,7 +379,7 @@ pub extern not: function (
 ) -> (
     result: Vector(sign, width, lanes),
     same: function (i: Nat, below: i < count(lanes))
-        -> lane(result, i) == sub(sub(pow2(bits(width)), 1), lane(a, i)),
+        -> lane(result, i) == truncated_difference(truncated_difference(power_of_two(bits(width)), 1), lane(a, i)),
 );
 
 // Each lane of `a` shifted by the lane of `b`, given that each count is below
@@ -397,7 +397,7 @@ pub extern shift_left: function (
 ) -> (
     result: Vector(sign, width, lanes),
     same: function (i: Nat, below: i < count(lanes))
-        -> lane(result, i) == rem(lane(a, i) * pow2(lane(b, i)), pow2(bits(width))),
+        -> lane(result, i) == nat_total_remainder(lane(a, i) * power_of_two(lane(b, i)), power_of_two(bits(width))),
 );
 
 pub extern shift_right: function (
@@ -409,7 +409,7 @@ pub extern shift_right: function (
     shifts: function (i: Nat, below: i < count(lanes)) -> lane(b, i) < bits(width),
 ) -> (
     result: Vector(sign, width, lanes),
-    same: function (i: Nat, below: i < count(lanes)) -> value_of(sign, width, lane(result, i)) == int_floor(value_of(sign, width, lane(a, i)), pow2(lane(b, i))),
+    same: function (i: Nat, below: i < count(lanes)) -> value_of(sign, width, lane(result, i)) == floored_quotient(value_of(sign, width, lane(a, i)), power_of_two(lane(b, i))),
 );
 
 // The bits of each lane of `a` turned by the lane of `b`, modulo the width.
@@ -421,7 +421,7 @@ pub extern rotate_left: function (
     b: Vector(sign, width, lanes),
 ) -> (
     result: Vector(sign, width, lanes),
-    same: function (i: Nat, below: i < count(lanes)) -> lane(result, i) == rotation(bits(width), rem(lane(b, i), bits(width)), lane(a, i)),
+    same: function (i: Nat, below: i < count(lanes)) -> lane(result, i) == rotation(bits(width), nat_total_remainder(lane(b, i), bits(width)), lane(a, i)),
 );
 
 pub extern rotate_right: function (
@@ -432,11 +432,11 @@ pub extern rotate_right: function (
     b: Vector(sign, width, lanes),
 ) -> (
     result: Vector(sign, width, lanes),
-    same: function (i: Nat, below: i < count(lanes)) -> lane(result, i) == rotation(bits(width), sub(bits(width), rem(lane(b, i), bits(width))), lane(a, i)),
+    same: function (i: Nat, below: i < count(lanes)) -> lane(result, i) == rotation(bits(width), truncated_difference(bits(width), nat_total_remainder(lane(b, i), bits(width))), lane(a, i)),
 );
 
-// The counts of the bits of each lane. `clz` and `ctz` of zero are the width.
-pub extern popcount: function (
+// The counts of the bits of each lane. `count_leading_zeros` and `count_trailing_zeros` of zero are the width.
+pub extern count_ones: function (
     sign: const Sign,
     width: const Width,
     lanes: const Lanes,
@@ -447,7 +447,7 @@ pub extern popcount: function (
         -> lane(counts, i) == ones(bits(width), lane(a, i)),
 );
 
-pub extern clz: function (
+pub extern count_leading_zeros: function (
     sign: const Sign,
     width: const Width,
     lanes: const Lanes,
@@ -458,7 +458,7 @@ pub extern clz: function (
         -> lane(counts, i) == leading_zeros(bits(width), lane(a, i)),
 );
 
-pub extern ctz: function (
+pub extern count_trailing_zeros: function (
     sign: const Sign,
     width: const Width,
     lanes: const Lanes,
@@ -470,7 +470,7 @@ pub extern ctz: function (
 );
 
 // The bytes of each lane in the other order, and its bits in the other order.
-pub extern bswap: function (
+pub extern swap_bytes: function (
     sign: const Sign,
     width: const Width,
     lanes: const Lanes,
@@ -478,10 +478,10 @@ pub extern bswap: function (
 ) -> (
     result: Vector(sign, width, lanes),
     same: function (i: Nat, below: i < count(lanes))
-        -> lane(result, i) == reverse_digits(8, div(bits(width), 8), lane(a, i)),
+        -> lane(result, i) == reverse_digits(8, nat_total_quotient(bits(width), 8), lane(a, i)),
 );
 
-pub extern bitreverse: function (
+pub extern reverse_bits: function (
     sign: const Sign,
     width: const Width,
     lanes: const Lanes,
@@ -563,7 +563,7 @@ pub bits_lanes = function (
     match k {
         .Zero {
             match op {
-                .And { sub(pow2(bits(width)), 1) }
+                .And { truncated_difference(power_of_two(bits(width)), 1) }
                 _ { 0 }
             }
         }
@@ -577,7 +577,7 @@ pub least_lanes = function (sign: Sign, width: Width, lanes: Lanes, v: Vector(si
     -> Int {
     match k {
         .Zero { value_of(sign, width, lane(v, 0)) }
-        .Succ(j) { int_lesser(self(v, j), value_of(sign, width, lane(v, j))) }
+        .Succ(j) { int_minimum(self(v, j), value_of(sign, width, lane(v, j))) }
     }
 };
 
@@ -590,19 +590,19 @@ pub greatest_lanes = function (
 ) -> Int {
     match k {
         .Zero { value_of(sign, width, lane(v, 0)) }
-        .Succ(j) { int_greater(self(v, j), value_of(sign, width, lane(v, j))) }
+        .Succ(j) { int_maximum(self(v, j), value_of(sign, width, lane(v, j))) }
     }
 };
 
 // The sum of the lanes, modulo pow2 of the width.
-pub extern reduce_add: function (
+pub extern reduce_sum: function (
     sign: const Sign,
     width: const Width,
     lanes: const Lanes,
     v: Vector(sign, width, lanes),
 ) -> (
     sum: Integer(sign, width),
-    same: pattern(sum) == rem(sum_lanes(v, count(lanes)), pow2(bits(width))),
+    same: pattern(sum) == nat_total_remainder(sum_lanes(v, count(lanes)), power_of_two(bits(width))),
 );
 
 pub extern reduce_and: function (
@@ -626,14 +626,14 @@ pub extern reduce_xor: function (
     v: Vector(sign, width, lanes),
 ) -> (result: Integer(sign, width), same: pattern(result) == bits_lanes(.Xor, v, count(lanes)));
 
-pub extern reduce_min: function (
+pub extern reduce_minimum: function (
     sign: const Sign,
     width: const Width,
     lanes: const Lanes,
     v: Vector(sign, width, lanes),
 ) -> (least: Integer(sign, width), same: least == least_lanes(v, count(lanes)));
 
-pub extern reduce_max: function (
+pub extern reduce_maximum: function (
     sign: const Sign,
     width: const Width,
     lanes: const Lanes,
@@ -693,7 +693,7 @@ pub extern load_lanes_aligned: function (
     part: Part,
     i: usize,
     fits: i + count(lanes) <= n,
-    multiple: rem(i, count(lanes)) == 0,
+    multiple: nat_total_remainder(i, count(lanes)) == 0,
     aligned: Aligned(Vector(sign, width, lanes), at),
     full: Filled(
         take(count(lanes), drop(i, cells)),
@@ -743,7 +743,7 @@ pub extern store_lanes_aligned: function (
     cells: ghost Array(Integer(sign, width), n),
     i: usize,
     fits: i + count(lanes) <= n,
-    multiple: rem(i, count(lanes)) == 0,
+    multiple: nat_total_remainder(i, count(lanes)) == 0,
     aligned: Aligned(Vector(sign, width, lanes), at),
     access: Access(at, cells),
     v: Vector(sign, width, lanes),

@@ -663,7 +663,7 @@ mod arithmetic {
         }
     }
 
-    /// The root of `x` below pow2(2k), rounded down, as `isqrt` computes it.
+    /// The root of `x` below pow2(2k), rounded down, as `integer_square_root` computes it.
     fn isqrt(k: u64, x: &BigUint) -> BigUint {
         let mut root = BigUint::ZERO;
         for at in (0..k).rev() {

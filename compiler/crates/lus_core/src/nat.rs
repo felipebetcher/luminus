@@ -17,7 +17,7 @@ pub fn add(a: &BigUint, b: &BigUint) -> BigUint {
     a + b
 }
 
-/// `a - b`, and zero when `b` is the larger: `sub` of the prelude truncates.
+/// `a - b`, and zero when `b` is the larger: `truncated_difference` of the prelude truncates.
 ///
 /// # Cost
 ///
@@ -43,7 +43,7 @@ pub fn half(a: &BigUint) -> BigUint {
     a >> 1u32
 }
 
-/// `a / b`, rounded down, and zero when `b` is zero: `div` of the prelude is
+/// `a / b`, rounded down, and zero when `b` is zero: `nat_total_quotient` of the prelude is
 /// total.
 ///
 /// # Cost
@@ -62,7 +62,7 @@ pub fn div(a: &BigUint, b: &BigUint) -> BigUint {
     }
 }
 
-/// What is left of `a` after `div(a, b)`, and `a` when `b` is zero: `rem` of
+/// What is left of `a` after `nat_total_quotient(a, b)`, and `a` when `b` is zero: `nat_total_remainder` of
 /// the prelude is total.
 ///
 /// # Cost
@@ -81,7 +81,7 @@ pub fn rem(a: &BigUint, b: &BigUint) -> BigUint {
     }
 }
 
-/// The widest `w` that `pow2(w)` is computed at: a number of more bits than
+/// The widest `w` that `power_of_two(w)` is computed at: a number of more bits than
 /// this stays the call it was written as.
 pub const MAX_POW2_WIDTH: u32 = 65_536;
 

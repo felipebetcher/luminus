@@ -5,7 +5,7 @@
 //! and the failing one says why: the field that has a size, or the two
 //! constructors whose results unify or may unify.
 //!
-//! The types are the ones `lang.md` 3.3 names: `Equal`, `Acc`, `Unit`, `Empty`,
+//! The types are the ones `lang.md` 3.3 names: `Equal`, `Accessible`, `Unit`, `Empty`,
 //! `Le`, `Decision`, `Nat`, `List`, and a `Chain`-like type that holds itself.
 
 use lus_core::check::nosize::{
@@ -520,7 +520,7 @@ fn a_list_of_a_type_with_no_size_still_takes_a_tag() {
 #[test]
 fn an_erased_field_of_a_function_type_costs_nothing() {
     let region = Region::new();
-    // `Acc` of the prelude: `below` is unmarked, so it is erased and the type
+    // `Accessible` of the prelude: `below` is unmarked, so it is erased and the type
     // has no size. Marked, the same field is a function at runtime.
     let mut b = Builder::new();
     let sort = b.sort();

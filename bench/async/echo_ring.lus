@@ -65,7 +65,7 @@ handle = async function (conn: Socket) -> (served: u64, conn: Socket) {
         (result = went, open = wrote_open, access = wrote_access) =
             io.write_all(file, size = 32, buffer = room, count = got, bound = driver.no_bound, cells = heard, full = heard_full, within = under, open = read_open, access = read_access).await;
         .Ok = went else { .Error { (served, after = heard, open = wrote_open, access = wrote_access, alloc = kept) } };
-        self(served = add_wrap(a = served, b = 1).sum, content = heard, full = heard_full, usable = wrote_open, whole = wrote_access)
+        self(served = wrapping_sum(a = served, b = 1).sum, content = heard, full = heard_full, usable = wrote_open, whole = wrote_access)
     };
     (served = echoed, open = left, access = last, alloc = mine_back) = ended;
     (access = gone) = memory.forget(at = room, access = last);
@@ -147,7 +147,7 @@ serve = async function (
                                 ).await;
                                 .Refl = heard_is;
                                 (group = again) = driver.placed(at = gc, s, F = handle, n = 64, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
-                                self(accepted = add_wrap(a = accepted, b = 1).sum, live = add_wrap(a = live, b = 1).sum, closed, held = .Held(group = again), usable = back)
+                                self(accepted = wrapping_sum(a = accepted, b = 1).sum, live = wrapping_sum(a = live, b = 1).sum, closed, held = .Held(group = again), usable = back)
                             }
                             // No seat is free, which a turn that accepts
                             // rules out: the connection is closed.
@@ -155,7 +155,7 @@ serve = async function (
                                 .Future(args = (conn = turned)) = refused;
                                 hang_up(conn = turned);
                                 .Refl = heard_is;
-                                self(accepted = add_wrap(a = accepted, b = 1).sum, live, closed = add_wrap(a = closed, b = 1).sum, held = .Held(seated = seated, group = full), usable = back)
+                                self(accepted = wrapping_sum(a = accepted, b = 1).sum, live, closed = wrapping_sum(a = closed, b = 1).sum, held = .Held(seated = seated, group = full), usable = back)
                             }
                         }
                     }
@@ -168,7 +168,7 @@ serve = async function (
                         (got = (served = did, conn = gone), access = emptied) = memory.move_out(at = done_cell.result.ref, T = handle.Output(got_args), access = finished);
                         hang_up(conn = gone);
                         (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = handle, n = 64, args = got_args, joining = joining, result = emptied);
-                        self(accepted, live = sub_wrap(a = live, b = 1).diff, closed = add_wrap(a = closed, b = 1).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
+                        self(accepted, live = wrapping_difference(a = live, b = 1).difference, closed = wrapping_sum(a = closed, b = 1).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
                     }
                     .NotYet(group = waiting) {
                         (group = looked) = join_next(at = gc, bound = driver.forever, group = waiting).await;

@@ -23,9 +23,9 @@
 (Host, puts) = std.effects;
 (
     u32x4, u32x8, i32x4, count, lane, vector_inj, value_of, int_before, mask_lane, splat,
-    extract, insert, add_wrap, sub_wrap, mul_wrap, min, max, not, shift_left, shift_right,
-    rotate_left, rotate_right, popcount, clz, ctz, bswap, bitreverse, lt, eq, select,
-    reduce_add, reduce_and, reduce_or, reduce_xor, reduce_min, reduce_max, shuffle, load_lanes,
+    extract, insert, wrapping_sum, wrapping_difference, wrapping_product, min, max, not, shift_left, shift_right,
+    rotate_left, rotate_right, count_ones, count_leading_zeros, count_trailing_zeros, swap_bytes, reverse_bits, lt, eq, select,
+    reduce_sum, reduce_and, reduce_or, reduce_xor, reduce_minimum, reduce_maximum, shuffle, load_lanes,
     load_lanes_aligned, store_lanes, store_lanes_aligned,
 ) = std.simd;
 simd = std.simd;
@@ -35,15 +35,15 @@ memory = std.memory;
 spread = function (x: u32) -> (y: u32, same: nat(y) == nat(x)) {
     (v, same = every) = splat(x, lanes = .X4);
     (x = y, same = got) = extract(v, i = 3);
-    (y, same = trans(got, every(3, _)))
+    (y, same = transitivity(got, every(3, _)))
 };
 
 // The sum of two vectors does not depend on their order: the two agree on
 // every lane, so they are one vector.
 commutes = function (a: u32x8, b: u32x8)
     -> (one: u32x8, other: u32x8, same: one == other) {
-    (sum = one, same = left) = add_wrap(a, b);
-    (sum = other, same = right) = add_wrap(a = b, b = a);
+    (sum = one, same = left) = wrapping_sum(a, b);
+    (sum = other, same = right) = wrapping_sum(a = b, b = a);
     each = function (i: Nat, below: i < count(.X8)) -> lane(one, i) == lane(other, i) {
         first = left(i, below);
         second = right(i, below);
@@ -54,9 +54,9 @@ commutes = function (a: u32x8, b: u32x8)
 
 // Eight lanes of `x` sum to eight times `x`, modulo pow2 of the width.
 doubled = function (x: u16)
-    -> (sum: u16, same: sum == rem(8 * x, 65536)) {
+    -> (sum: u16, same: sum == nat_total_remainder(8 * x, 65536)) {
     (v, same = every) = splat(x, lanes = .X8);
-    (sum, same = total) = reduce_add(v);
+    (sum, same = total) = reduce_sum(v);
     l0 = every(0, _);
     l1 = every(1, _);
     l2 = every(2, _);
@@ -78,7 +78,7 @@ masked = function (
     before: int_before(value_of(.Signed, .W32, lane(a, i)), value_of(.Signed, .W32, lane(b, i))) == .Yes,
 ) -> (mask: i32x4, set: lane(mask, i) == 4294967295) {
     (mask, same = same) = lt(a, b);
-    (mask, set = trans(same(i, below), cong(function (h) { mask_lane(.W32, h) }, before)))
+    (mask, set = transitivity(same(i, below), congruence(function (h) { mask_lane(.W32, h) }, before)))
 };
 
 // A list literal where a vector is expected builds it, one item per lane, and
@@ -94,9 +94,9 @@ listed = function (x: u32) -> (v: u32x4, third: lane(v, 2) == x) {
 steps: u32x4 = [1, 2, 3, 4];
 
 stepped = function (x: u32)
-    -> (sum: u32x4, last: lane(sum, 3) == rem(x + 4, 4294967296)) {
+    -> (sum: u32x4, last: lane(sum, 3) == nat_total_remainder(x + 4, 4294967296)) {
     (v, same = every) = splat(x, lanes = .X4);
-    (sum, same = each) = add_wrap(a = v, b = steps);
+    (sum, same = each) = wrapping_sum(a = v, b = steps);
     at = each(3, _);
     l3 = every(3, _);
     (sum)
@@ -148,8 +148,8 @@ wrong = function (x: u32, y: u32, s: i32, t: i64, b: u8) -> u64 {
     (v = c) = splat(x = y, lanes = .X4);
     (v = k, same = threes) = splat(x = 3, sign = .Unsigned, width = .W32, lanes = .X4);
     (result = mixed) = insert(v = a, i = 1, x = y);
-    (diff = diff) = sub_wrap(a, b = c);
-    (product = product) = mul_wrap(a, b = c);
+    (difference = difference) = wrapping_difference(a, b = c);
+    (product = product) = wrapping_product(a, b = c);
     (result = least) = min(a, b = c);
     (result = most) = max(a, b = c);
     (result = both) = simd.and(a, b = c);
@@ -171,32 +171,32 @@ wrong = function (x: u32, y: u32, s: i32, t: i64, b: u8) -> u64 {
         _
     };
     (result = halved) = shift_right(a = negative, b = ones, shifts = unit);
-    (counts = set) = popcount(a);
-    (counts = leading) = clz(a);
-    (counts = trailing) = ctz(a);
-    (result = swapped) = bswap(a);
-    (result = reversed) = bitreverse(a);
+    (counts = set) = count_ones(a);
+    (counts = leading) = count_leading_zeros(a);
+    (counts = trailing) = count_trailing_zeros(a);
+    (result = swapped) = swap_bytes(a);
+    (result = reversed) = reverse_bits(a);
     (mask = below) = lt(a, b = c);
     (mask = same) = eq(a, b = c);
     (result = picked) = select(mask = below, a, b = c);
     (result = other) = select(mask = same, a, b = c);
-    (sum = total) = reduce_add(v = mixed);
+    (sum = total) = reduce_sum(v = mixed);
     (result = all) = reduce_and(v = mixed);
     (result = any) = reduce_or(v = mixed);
     (result = odd) = reduce_xor(v = mixed);
-    (least = lowest) = reduce_min(v = mixed);
-    (greatest = highest) = reduce_max(v = mixed);
+    (least = lowest) = reduce_minimum(v = mixed);
+    (greatest = highest) = reduce_maximum(v = mixed);
     (v = wide) = splat(x = t, lanes = .X2);
-    (greatest = top) = reduce_max(v = wide);
+    (greatest = top) = reduce_maximum(v = wide);
     (v = bytes) = splat(x = b, lanes = .X16);
-    (counts = bits) = popcount(a = bytes);
-    (sum = bit_total) = reduce_add(v = bits);
-    (result = same_bytes) = bswap(a = bytes);
+    (counts = bits) = count_ones(a = bytes);
+    (sum = bit_total) = reduce_sum(v = bits);
+    (result = same_bytes) = swap_bytes(a = bytes);
     (x = byte) = extract(v = same_bytes, i = 5);
     (v = built) = listed(x);
     (x = third) = extract(v = built, i = 2);
     (sum = raised) = stepped(x);
-    wrong: u64 = match first(v = diff) == 4294967292 { .Yes { 0 } .No { 1 } };
+    wrong: u64 = match first(v = difference) == 4294967292 { .Yes { 0 } .No { 1 } };
     mut wrong = or(a = wrong, b = match first(v = product) == 60 { .Yes { 0 } .No { 2 } }).result;
     mut wrong = or(a = wrong, b = match first(v = least) == 6 { .Yes { 0 } .No { 4 } }).result;
     mut wrong = or(a = wrong, b = match first(v = most) == 10 { .Yes { 0 } .No { 8 } }).result;
@@ -241,7 +241,7 @@ moved = function (x: u32, y: u32) -> u64 {
     (v = k) = splat(x, lanes = .X4);
     store_lanes(at = numbers.ref, i = 2, v = k);
     (v = head) = load_lanes(at = numbers.ref, i = 0, lanes = .X4);
-    (sum = first_sum) = reduce_add(v = head);
+    (sum = first_sum) = reduce_sum(v = head);
     (v = a) = splat(x = y, lanes = .X4);
     (result = mixed) = shuffle(a = k, b = a, indices = [3, 5, 0, 1]);
     (x = picked) = extract(v = mixed, i = 1);
@@ -253,14 +253,14 @@ moved = function (x: u32, y: u32) -> u64 {
             (v = tail) = load_lanes_aligned(at = numbers.ref, i = 4, lanes = .X4);
             store_lanes_aligned(at = numbers.ref, i = 0, v = tail);
             (v = again) = load_lanes(at = numbers.ref, i = 0, lanes = .X4);
-            (sum = second_sum) = reduce_add(v = again);
+            (sum = second_sum) = reduce_sum(v = again);
             or(a = shuffled_right, b = match xor(a = first_sum, b = second_sum).result == 52 { .Yes { 0 } .No { 4 } }).result
         }
         .No {
             (v = tail) = load_lanes(at = numbers.ref, i = 4, lanes = .X4);
             store_lanes(at = numbers.ref, i = 0, v = tail);
             (v = again) = load_lanes(at = numbers.ref, i = 0, lanes = .X4);
-            (sum = second_sum) = reduce_add(v = again);
+            (sum = second_sum) = reduce_sum(v = again);
             or(a = shuffled_right, b = match xor(a = first_sum, b = second_sum).result == 52 { .Yes { 0 } .No { 4 } }).result
         }
     }

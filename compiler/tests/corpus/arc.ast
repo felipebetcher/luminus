@@ -72,7 +72,7 @@
     (field_pat
       (name View))
     (field_pat
-      (name ViewLe))
+      (name ViewLessOrEqual))
     (field_pat
       (name Wrote))
     (field_pat
@@ -1992,7 +1992,7 @@
                   (name id))
                 (arg
                   (call
-                    (name sub)
+                    (name truncated_difference)
                     (arg
                       (name handles))
                     (arg
@@ -4789,7 +4789,7 @@
                           (field_pat sum
                             (name more))))))
                   (call
-                    (name add_checked)
+                    (name checked_sum)
                     (arg a
                       (name guess))
                     (arg b
@@ -5170,7 +5170,7 @@
                   (name after))))
             (arg
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (call
                     (name nat)
@@ -5181,7 +5181,7 @@
       (binder above
         (type
           (call
-            (name ViewLe)
+            (name ViewLessOrEqual)
             (arg
               (call
                 (name view)
@@ -5195,7 +5195,7 @@
       (binder grew
         (type
           (call
-            (name ViewLe)
+            (name ViewLessOrEqual)
             (arg
               (name shown))
             (arg
@@ -5203,7 +5203,7 @@
       (binder carries
         (type
           (call
-            (name ViewLe)
+            (name ViewLessOrEqual)
             (arg
               (name here))
             (arg
@@ -6152,7 +6152,7 @@
             (arg by
               (number 1))
             (arg op
-              (ctor Sub))
+              (ctor Difference))
             (arg order
               (ctor Release))
             (arg released

@@ -140,7 +140,7 @@ pub struct Ident {
 }
 
 impl Ident {
-    /// The name `sym` written at `span`.
+    /// The name `symmetry` written at `span`.
     pub fn new(sym: Symbol, span: Span) -> Self {
         Ident { sym, span }
     }
@@ -505,7 +505,7 @@ pub const MACHINE_NAMES: &[&str] = &[
     "forget",
     "init_same",
     "cast",
-    "sym",
+    "symmetry",
     "Wake",
     "Shell",
     "Error",

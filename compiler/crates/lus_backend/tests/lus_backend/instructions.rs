@@ -63,7 +63,7 @@ enum Is {
     Word,
     /// `Ref(u64)`.
     Cell,
-    /// `const Order`, a key.
+    /// `const MemoryOrder`, a key.
     Order,
     /// `const Rmw`, the key of an update in place.
     Rmw,
@@ -100,7 +100,7 @@ struct Hand {
     dec: TypeConId,
     yes: CtorId,
     no: CtorId,
-    /// `Order` of `atomic.lus`, and its constructors by name.
+    /// `MemoryOrder` of `atomic.lus`, and its constructors by name.
     order: TypeConId,
     orders: BTreeMap<&'static str, CtorId>,
     /// `Rmw` of `atomic.lus`, and its constructors by name.
@@ -241,7 +241,7 @@ impl Hand {
         self.b.ctor(ctor)
     }
 
-    /// The operation of an update in place, `.Sub` or `.Add`, a value.
+    /// The operation of an update in place, `.Difference` or `.Sum`, a value.
     fn rmw_of(&mut self, sub: bool) -> TermId {
         let ctor = *self
             .rmws

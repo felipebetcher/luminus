@@ -5,7 +5,7 @@ hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/ma
   hypothesis the hypothesis of the branch `.Yes` at line 26: lt(a = i, b = n) == Yes
   decided
 hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/main.lus:30:29
-  goal Fits(Add, i, 1)
+  goal Fits(Sum, i, 1)
   hypothesis long: length(items) == n
   hypothesis the `proof` that `.Yes` leaves out at line 26: i < n
   hypothesis the hypothesis of the branch `.Yes` at line 26: lt(a = i, b = n) == Yes
@@ -25,10 +25,10 @@ hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/ma
   hypothesis the hypothesis of the branch `values[i]` at line 29: content_at(items, i) == nth(items, i, _)
   hypothesis the `proof` that `.Yes` leaves out at line 30: most < nth(items, i, _)
   hypothesis the hypothesis of the branch `.Yes` at line 30: lt(a = most, b = nth(items, i, _)) == Yes
-  hypothesis the `same` of `i + 1` at line 30: Is(Add, sum, i, 1)
+  hypothesis the `same` of `i + 1` at line 30: Is(Sum, sum, i, 1)
   decided
 hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/main.lus:31:28
-  goal Fits(Add, i, 1)
+  goal Fits(Sum, i, 1)
   hypothesis long: length(items) == n
   hypothesis the `proof` that `.Yes` leaves out at line 26: i < n
   hypothesis the hypothesis of the branch `.Yes` at line 26: lt(a = i, b = n) == Yes
@@ -66,7 +66,7 @@ hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/ma
   hypothesis the hypothesis of the branch `values[i]` at line 29: content_at(items, i) == nth(items, i, _)
   hypothesis the `proof` that `.Yes` leaves out at line 30: most < nth(items, i, _)
   hypothesis the hypothesis of the branch `.Yes` at line 30: lt(a = most, b = nth(items, i, _)) == Yes
-  hypothesis the `same` of `i + 1` at line 30: Is(Add, sum, i, 1)
+  hypothesis the `same` of `i + 1` at line 30: Is(Sum, sum, i, 1)
   hypothesis placed(access).aligned: memory.Aligned(Array(u64, n), values)
   hypothesis placed(access).not_null: nat(memory.address(at = values)) != 0
   hypothesis placed(access).inside: memory.address(at = values) + memory.size(Array(u64, n)) < 18446744073709551616
@@ -81,13 +81,13 @@ hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/ma
   hypothesis the hypothesis of the branch `values[i]` at line 29: content_at(items, i) == nth(items, i, _)
   hypothesis the `proof` that `.Yes` leaves out at line 30: most < nth(items, i, _)
   hypothesis the hypothesis of the branch `.Yes` at line 30: lt(a = most, b = nth(items, i, _)) == Yes
-  hypothesis the `same` of `i + 1` at line 30: Is(Add, sum, i, 1)
+  hypothesis the `same` of `i + 1` at line 30: Is(Sum, sum, i, 1)
   hypothesis placed(access).aligned: memory.Aligned(Array(u64, n), values)
   hypothesis placed(access).not_null: nat(memory.address(at = values)) != 0
   hypothesis placed(access).inside: memory.address(at = values) + memory.size(Array(u64, n)) < 18446744073709551616
   decided
 hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/main.lus:30:20
-  goal sub(n, sum) < sub(n, i)
+  goal truncated_difference(n, sum) < truncated_difference(n, i)
   hypothesis long: length(items) == n
   hypothesis the `proof` that `.Yes` leaves out at line 26: i < n
   hypothesis the hypothesis of the branch `.Yes` at line 26: lt(a = i, b = n) == Yes
@@ -96,7 +96,7 @@ hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/ma
   hypothesis the hypothesis of the branch `values[i]` at line 29: content_at(items, i) == nth(items, i, _)
   hypothesis the `proof` that `.Yes` leaves out at line 30: most < nth(items, i, _)
   hypothesis the hypothesis of the branch `.Yes` at line 30: lt(a = most, b = nth(items, i, _)) == Yes
-  hypothesis the `same` of `i + 1` at line 30: Is(Add, sum, i, 1)
+  hypothesis the `same` of `i + 1` at line 30: Is(Sum, sum, i, 1)
   hypothesis values[..].same: values[..].got == content_at(items, i)
   hypothesis the `same` of `values[i]` at line 30: nth(items, i, _) == content_at(items, i)
   hypothesis the hypothesis of the branch `values[i]` at line 30: content_at(items, i) == nth(items, i, _)
@@ -105,7 +105,7 @@ hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/ma
   hypothesis placed(access).inside: memory.address(at = values) + memory.size(Array(u64, n)) < 18446744073709551616
   decided
 hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/main.lus:31:19
-  goal sub(n, sum) < sub(n, i)
+  goal truncated_difference(n, sum) < truncated_difference(n, i)
   hypothesis long: length(items) == n
   hypothesis the `proof` that `.Yes` leaves out at line 26: i < n
   hypothesis the hypothesis of the branch `.Yes` at line 26: lt(a = i, b = n) == Yes
@@ -114,7 +114,7 @@ hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/ma
   hypothesis the hypothesis of the branch `values[i]` at line 29: content_at(items, i) == nth(items, i, _)
   hypothesis the `refutation` that `.No` leaves out at line 31: Not(most < nth(items, i, _))
   hypothesis the hypothesis of the branch `.No` at line 31: lt(a = most, b = nth(items, i, _)) == No
-  hypothesis the `same` of `i + 1` at line 31: Is(Add, sum, i, 1)
+  hypothesis the `same` of `i + 1` at line 31: Is(Sum, sum, i, 1)
   hypothesis placed(access).aligned: memory.Aligned(Array(u64, n), values)
   hypothesis placed(access).not_null: nat(memory.address(at = values)) != 0
   hypothesis placed(access).inside: memory.address(at = values) + memory.size(Array(u64, n)) < 18446744073709551616

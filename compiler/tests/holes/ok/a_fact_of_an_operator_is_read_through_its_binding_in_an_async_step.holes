@@ -8,7 +8,7 @@ hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_i
   hypothesis the hypothesis of the branch `.Yes` at line 43: lt(a = i, b = n) == Yes
   decided
 hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_in_an_async_step/main.lus:47:29
-  goal Fits(Add, i, 1)
+  goal Fits(Sum, i, 1)
   hypothesis long: length(items) == n
   hypothesis the hypothesis of the branch `.Ok(value = now)` at line 36: system.now(clock = .Monotonic).result == Ok(value = now)
   hypothesis asked#0.same: Request(op = Sleep, bound = Bound(until = system.after(now, duration = short), shielded = No)) == Request(op = Sleep, bound = Bound(until = system.after(now, duration = short), shielded = No))
@@ -34,10 +34,10 @@ hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_i
   hypothesis the hypothesis of the branch `values[i]` at line 46: content_at(items, i) == nth(items, i, _)
   hypothesis the `proof` that `.Yes` leaves out at line 47: most < nth(items, i, _)
   hypothesis the hypothesis of the branch `.Yes` at line 47: lt(a = most, b = nth(items, i, _)) == Yes
-  hypothesis the `same` of `i + 1` at line 47: Is(Add, sum, i, 1)
+  hypothesis the `same` of `i + 1` at line 47: Is(Sum, sum, i, 1)
   decided
 hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_in_an_async_step/main.lus:48:28
-  goal Fits(Add, i, 1)
+  goal Fits(Sum, i, 1)
   hypothesis long: length(items) == n
   hypothesis the hypothesis of the branch `.Ok(value = now)` at line 36: system.now(clock = .Monotonic).result == Ok(value = now)
   hypothesis asked#0.same: Request(op = Sleep, bound = Bound(until = system.after(now, duration = short), shielded = No)) == Request(op = Sleep, bound = Bound(until = system.after(now, duration = short), shielded = No))
@@ -87,7 +87,7 @@ hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_i
   hypothesis the hypothesis of the branch `values[i]` at line 46: content_at(items, i) == nth(items, i, _)
   hypothesis the `proof` that `.Yes` leaves out at line 47: most < nth(items, i, _)
   hypothesis the hypothesis of the branch `.Yes` at line 47: lt(a = most, b = nth(items, i, _)) == Yes
-  hypothesis the `same` of `i + 1` at line 47: Is(Add, sum, i, 1)
+  hypothesis the `same` of `i + 1` at line 47: Is(Sum, sum, i, 1)
   hypothesis placed(access).aligned: memory.Aligned(Array(u64, n), values)
   hypothesis placed(access).not_null: nat(memory.address(at = values)) != 0
   hypothesis placed(access).inside: memory.address(at = values) + memory.size(Array(u64, n)) < 18446744073709551616
@@ -105,13 +105,13 @@ hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_i
   hypothesis the hypothesis of the branch `values[i]` at line 46: content_at(items, i) == nth(items, i, _)
   hypothesis the `proof` that `.Yes` leaves out at line 47: most < nth(items, i, _)
   hypothesis the hypothesis of the branch `.Yes` at line 47: lt(a = most, b = nth(items, i, _)) == Yes
-  hypothesis the `same` of `i + 1` at line 47: Is(Add, sum, i, 1)
+  hypothesis the `same` of `i + 1` at line 47: Is(Sum, sum, i, 1)
   hypothesis placed(access).aligned: memory.Aligned(Array(u64, n), values)
   hypothesis placed(access).not_null: nat(memory.address(at = values)) != 0
   hypothesis placed(access).inside: memory.address(at = values) + memory.size(Array(u64, n)) < 18446744073709551616
   decided
 hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_in_an_async_step/main.lus:47:20
-  goal sub(n, sum) < sub(n, i)
+  goal truncated_difference(n, sum) < truncated_difference(n, i)
   hypothesis long: length(items) == n
   hypothesis the hypothesis of the branch `.Ok(value = now)` at line 36: system.now(clock = .Monotonic).result == Ok(value = now)
   hypothesis asked#0.same: Request(op = Sleep, bound = Bound(until = system.after(now, duration = short), shielded = No)) == Request(op = Sleep, bound = Bound(until = system.after(now, duration = short), shielded = No))
@@ -123,7 +123,7 @@ hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_i
   hypothesis the hypothesis of the branch `values[i]` at line 46: content_at(items, i) == nth(items, i, _)
   hypothesis the `proof` that `.Yes` leaves out at line 47: most < nth(items, i, _)
   hypothesis the hypothesis of the branch `.Yes` at line 47: lt(a = most, b = nth(items, i, _)) == Yes
-  hypothesis the `same` of `i + 1` at line 47: Is(Add, sum, i, 1)
+  hypothesis the `same` of `i + 1` at line 47: Is(Sum, sum, i, 1)
   hypothesis values[..].same: values[..].got == content_at(items, i)
   hypothesis the `same` of `values[i]` at line 47: nth(items, i, _) == content_at(items, i)
   hypothesis the hypothesis of the branch `values[i]` at line 47: content_at(items, i) == nth(items, i, _)
@@ -132,7 +132,7 @@ hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_i
   hypothesis placed(access).inside: memory.address(at = values) + memory.size(Array(u64, n)) < 18446744073709551616
   decided
 hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_in_an_async_step/main.lus:48:19
-  goal sub(n, sum) < sub(n, i)
+  goal truncated_difference(n, sum) < truncated_difference(n, i)
   hypothesis long: length(items) == n
   hypothesis the hypothesis of the branch `.Ok(value = now)` at line 36: system.now(clock = .Monotonic).result == Ok(value = now)
   hypothesis asked#0.same: Request(op = Sleep, bound = Bound(until = system.after(now, duration = short), shielded = No)) == Request(op = Sleep, bound = Bound(until = system.after(now, duration = short), shielded = No))
@@ -144,7 +144,7 @@ hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_i
   hypothesis the hypothesis of the branch `values[i]` at line 46: content_at(items, i) == nth(items, i, _)
   hypothesis the `refutation` that `.No` leaves out at line 48: Not(most < nth(items, i, _))
   hypothesis the hypothesis of the branch `.No` at line 48: lt(a = most, b = nth(items, i, _)) == No
-  hypothesis the `same` of `i + 1` at line 48: Is(Add, sum, i, 1)
+  hypothesis the `same` of `i + 1` at line 48: Is(Sum, sum, i, 1)
   hypothesis placed(access).aligned: memory.Aligned(Array(u64, n), values)
   hypothesis placed(access).not_null: nat(memory.address(at = values)) != 0
   hypothesis placed(access).inside: memory.address(at = values) + memory.size(Array(u64, n)) < 18446744073709551616
@@ -177,7 +177,7 @@ hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_i
   hypothesis placed(kids#).inside: memory.address(at = at#.slots.ref) + memory.size(largest_later#Children(args#)) < 18446744073709551616
   decided
 hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_in_an_async_step/main.lus:47:29
-  goal Fits(Add, i, 1)
+  goal Fits(Sum, i, 1)
   hypothesis args#.long: length(args#.items) == args#.n
   hypothesis f#3: length(args#.items) == args#.n
   hypothesis f#5: memory.Aligned(Array(u64, args#.n), args#.values)
@@ -217,7 +217,7 @@ hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_i
   hypothesis the hypothesis of the branch `values[i]` at line 46: content_at(args#.items, i) == nth(args#.items, i, _)
   hypothesis the `proof` that `.Yes` leaves out at line 47: most < nth(args#.items, i, _)
   hypothesis the hypothesis of the branch `.Yes` at line 47: lt(a = most, b = nth(args#.items, i, _)) == Yes
-  hypothesis the `same` of `i + 1` at line 47: Is(Add, sum, i, 1)
+  hypothesis the `same` of `i + 1` at line 47: Is(Sum, sum, i, 1)
   hypothesis placed(access).aligned: memory.Aligned(Array(u64, args#.n), args#.values)
   hypothesis placed(access).not_null: nat(memory.address(at = args#.values)) != 0
   hypothesis placed(access).inside: memory.address(at = args#.values) + memory.size(Array(u64, args#.n)) < 18446744073709551616
@@ -232,7 +232,7 @@ hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_i
   hypothesis placed(kids#).inside: memory.address(at = at#.slots.ref) + memory.size(largest_later#Children(args#)) < 18446744073709551616
   decided
 hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_in_an_async_step/main.lus:48:28
-  goal Fits(Add, i, 1)
+  goal Fits(Sum, i, 1)
   hypothesis args#.long: length(args#.items) == args#.n
   hypothesis f#3: length(args#.items) == args#.n
   hypothesis f#5: memory.Aligned(Array(u64, args#.n), args#.values)
@@ -316,7 +316,7 @@ hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_i
   hypothesis the hypothesis of the branch `values[i]` at line 46: content_at(args#.items, i) == nth(args#.items, i, _)
   hypothesis the `proof` that `.Yes` leaves out at line 47: most < nth(args#.items, i, _)
   hypothesis the hypothesis of the branch `.Yes` at line 47: lt(a = most, b = nth(args#.items, i, _)) == Yes
-  hypothesis the `same` of `i + 1` at line 47: Is(Add, sum, i, 1)
+  hypothesis the `same` of `i + 1` at line 47: Is(Sum, sum, i, 1)
   hypothesis placed(access).aligned: memory.Aligned(Array(u64, args#.n), args#.values)
   hypothesis placed(access).not_null: nat(memory.address(at = args#.values)) != 0
   hypothesis placed(access).inside: memory.address(at = args#.values) + memory.size(Array(u64, args#.n)) < 18446744073709551616
@@ -344,7 +344,7 @@ hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_i
   hypothesis the hypothesis of the branch `values[i]` at line 46: content_at(args#.items, i) == nth(args#.items, i, _)
   hypothesis the `proof` that `.Yes` leaves out at line 47: most < nth(args#.items, i, _)
   hypothesis the hypothesis of the branch `.Yes` at line 47: lt(a = most, b = nth(args#.items, i, _)) == Yes
-  hypothesis the `same` of `i + 1` at line 47: Is(Add, sum, i, 1)
+  hypothesis the `same` of `i + 1` at line 47: Is(Sum, sum, i, 1)
   hypothesis placed(access).aligned: memory.Aligned(Array(u64, args#.n), args#.values)
   hypothesis placed(access).not_null: nat(memory.address(at = args#.values)) != 0
   hypothesis placed(access).inside: memory.address(at = args#.values) + memory.size(Array(u64, args#.n)) < 18446744073709551616
@@ -359,7 +359,7 @@ hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_i
   hypothesis placed(kids#).inside: memory.address(at = at#.slots.ref) + memory.size(largest_later#Children(args#)) < 18446744073709551616
   decided
 hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_in_an_async_step/main.lus:47:20
-  goal sub(args#.n, sum) < sub(args#.n, i)
+  goal truncated_difference(args#.n, sum) < truncated_difference(args#.n, i)
   hypothesis args#.long: length(args#.items) == args#.n
   hypothesis f#3: length(args#.items) == args#.n
   hypothesis f#5: memory.Aligned(Array(u64, args#.n), args#.values)
@@ -372,7 +372,7 @@ hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_i
   hypothesis the hypothesis of the branch `values[i]` at line 46: content_at(args#.items, i) == nth(args#.items, i, _)
   hypothesis the `proof` that `.Yes` leaves out at line 47: most < nth(args#.items, i, _)
   hypothesis the hypothesis of the branch `.Yes` at line 47: lt(a = most, b = nth(args#.items, i, _)) == Yes
-  hypothesis the `same` of `i + 1` at line 47: Is(Add, sum, i, 1)
+  hypothesis the `same` of `i + 1` at line 47: Is(Sum, sum, i, 1)
   hypothesis values[..].same: values[..].got == content_at(args#.items, i)
   hypothesis the `same` of `values[i]` at line 47: nth(args#.items, i, _) == content_at(args#.items, i)
   hypothesis the hypothesis of the branch `values[i]` at line 47: content_at(args#.items, i) == nth(args#.items, i, _)
@@ -390,7 +390,7 @@ hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_i
   hypothesis placed(kids#).inside: memory.address(at = at#.slots.ref) + memory.size(largest_later#Children(args#)) < 18446744073709551616
   decided
 hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_in_an_async_step/main.lus:48:19
-  goal sub(args#.n, sum) < sub(args#.n, i)
+  goal truncated_difference(args#.n, sum) < truncated_difference(args#.n, i)
   hypothesis args#.long: length(args#.items) == args#.n
   hypothesis f#3: length(args#.items) == args#.n
   hypothesis f#5: memory.Aligned(Array(u64, args#.n), args#.values)
@@ -403,7 +403,7 @@ hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_i
   hypothesis the hypothesis of the branch `values[i]` at line 46: content_at(args#.items, i) == nth(args#.items, i, _)
   hypothesis the `refutation` that `.No` leaves out at line 48: Not(most < nth(args#.items, i, _))
   hypothesis the hypothesis of the branch `.No` at line 48: lt(a = most, b = nth(args#.items, i, _)) == No
-  hypothesis the `same` of `i + 1` at line 48: Is(Add, sum, i, 1)
+  hypothesis the `same` of `i + 1` at line 48: Is(Sum, sum, i, 1)
   hypothesis placed(access).aligned: memory.Aligned(Array(u64, args#.n), args#.values)
   hypothesis placed(access).not_null: nat(memory.address(at = args#.values)) != 0
   hypothesis placed(access).inside: memory.address(at = args#.values) + memory.size(Array(u64, args#.n)) < 18446744073709551616

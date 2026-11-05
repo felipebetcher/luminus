@@ -1269,7 +1269,7 @@ impl<'a> Printer<'a> {
         }
     }
 
-    /// The text of `.NonNeg(n)` or `.Neg(n)` of a literal `n`, which the
+    /// The text of `.NonNegative(n)` or `.Negative(n)` of a literal `n`, which the
     /// program writes `n` and `-(n + 1)` (`lang.md` 2.11).
     fn int_literal(&self, fun: TermId, args: &[TermId]) -> Option<String> {
         let builtins = self.signature.builtins();

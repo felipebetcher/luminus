@@ -18,7 +18,7 @@
 // The numbers of the generator: a linear congruential generator of 64 bits,
 // Knuth's MMIX constants. It wraps by design.
 pub next = function (x: u64) -> u64 {
-    add_wrap(a = mul_wrap(a = x, b = 6364136223846793005).product, b = 1442695040888963407).sum
+    wrapping_sum(a = wrapping_product(a = x, b = 6364136223846793005).product, b = 1442695040888963407).sum
 };
 
 // ---- Lemmas ------------------------------------------------------------------
@@ -57,12 +57,12 @@ pub filled_of = function (
 ) -> Filled(cells) {
     same = array_eq(whole, a = cells, b = contents(xs));
     full: Filled(contents(xs), T = Array(T, n)) = _;
-    cast(value = full, Family = function (x) { Filled(x) }, eq = sym(same))
+    cast(value = full, Family = function (x) { Filled(x) }, eq = symmetry(same))
 };
 
-// A remainder is below its divisor. The checker reads `rem` by a literal; by
+// A remainder is below its divisor. The checker reads `nat_total_remainder` by a literal; by
 // a variable it is an unknown, and this gives its bound.
-pub rem_below = function (a: Nat, b: Nat, some: 0 < b) -> rem(a, b) < b {
+pub rem_below = function (a: Nat, b: Nat, some: 0 < b) -> nat_total_remainder(a, b) < b {
     match b {
         .Zero { match some { } }
         .Succ(d) { _ }
@@ -70,7 +70,7 @@ pub rem_below = function (a: Nat, b: Nat, some: 0 < b) -> rem(a, b) < b {
 };
 
 // ---- Filling -----------------------------------------------------------------
-// The step of the content is written out at each `self`, `cells_ok = trans(..)`:
+// The step of the content is written out at each `self`, `cells_ok = transitivity(..)`:
 // left to the checker, the same equation is decided, and the kernel refuses
 // the proof it writes for it (LUS7001).
 
@@ -88,13 +88,13 @@ pub random_u64 = function (
         xs_ok: i == length(xs),
         i_ok: nat(i) <= nat(count),
         cells: ghost Array(u64, count),
-        cells_ok: Equal(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(u64))),
+        cells_ok: Equal(cells, append(contents(xs), [.Uninit; truncated_difference(count, i)]), T = List(Content(u64))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {
             .No {
-                spare = no_spare(_, cells = contents(xs), k = sub(count, i));
-                filled: Filled(cells) = filled_of(xs, _, trans(cells_ok, spare), _);
+                spare = no_spare(_, cells = contents(xs), k = truncated_difference(count, i));
+                filled: Filled(cells) = filled_of(xs, _, transitivity(cells_ok, spare), _);
                 (cells)
             }
         };
@@ -102,9 +102,9 @@ pub random_u64 = function (
         mut values[i] = value;
         after = i + 1;
         grown = length_append(xs, .Cons(value, .Nil));
-        added = snoc_at(xs, value, _, _, i = i, spare = sub(count, i), rest = sub(count, after));
-        step = cong(function (c) { update(c, i, .Init(value)) }, cells_ok, A = List(Content(u64)), B = List(Content(u64)));
-        self(i = after, x = value, xs = snoc(xs, value), cells_ok = trans(step, added))
+        added = snoc_at(xs, value, _, _, i = i, spare = truncated_difference(count, i), rest = truncated_difference(count, after));
+        step = congruence(function (c) { update(c, i, .Init(value)) }, cells_ok, A = List(Content(u64)), B = List(Content(u64)));
+        self(i = after, x = value, xs = snoc(xs, value), cells_ok = transitivity(step, added))
     }
 };
 
@@ -123,13 +123,13 @@ pub random_u8 = function (
         xs_ok: i == length(xs),
         i_ok: nat(i) <= nat(count),
         cells: ghost Array(u8, count),
-        cells_ok: Equal(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(u8))),
+        cells_ok: Equal(cells, append(contents(xs), [.Uninit; truncated_difference(count, i)]), T = List(Content(u8))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {
             .No {
-                spare = no_spare(_, cells = contents(xs), k = sub(count, i));
-                filled: Filled(cells) = filled_of(xs, _, trans(cells_ok, spare), _);
+                spare = no_spare(_, cells = contents(xs), k = truncated_difference(count, i));
+                filled: Filled(cells) = filled_of(xs, _, transitivity(cells_ok, spare), _);
                 (cells)
             }
         };
@@ -139,9 +139,9 @@ pub random_u8 = function (
         mut values[i] = value;
         after = i + 1;
         grown = length_append(xs, .Cons(value, .Nil));
-        added = snoc_at(xs, value, _, _, i = i, spare = sub(count, i), rest = sub(count, after));
-        step = cong(function (c) { update(c, i, .Init(value)) }, cells_ok, A = List(Content(u8)), B = List(Content(u8)));
-        self(i = after, x = y, xs = snoc(xs, value), cells_ok = trans(step, added))
+        added = snoc_at(xs, value, _, _, i = i, spare = truncated_difference(count, i), rest = truncated_difference(count, after));
+        step = congruence(function (c) { update(c, i, .Init(value)) }, cells_ok, A = List(Content(u8)), B = List(Content(u8)));
+        self(i = after, x = y, xs = snoc(xs, value), cells_ok = transitivity(step, added))
     }
 };
 
@@ -160,13 +160,13 @@ pub random_u32 = function (
         xs_ok: i == length(xs),
         i_ok: nat(i) <= nat(count),
         cells: ghost Array(u32, count),
-        cells_ok: Equal(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(u32))),
+        cells_ok: Equal(cells, append(contents(xs), [.Uninit; truncated_difference(count, i)]), T = List(Content(u32))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {
             .No {
-                spare = no_spare(_, cells = contents(xs), k = sub(count, i));
-                filled: Filled(cells) = filled_of(xs, _, trans(cells_ok, spare), _);
+                spare = no_spare(_, cells = contents(xs), k = truncated_difference(count, i));
+                filled: Filled(cells) = filled_of(xs, _, transitivity(cells_ok, spare), _);
                 (cells)
             }
         };
@@ -176,8 +176,8 @@ pub random_u32 = function (
         mut values[i] = value;
         after = i + 1;
         grown = length_append(xs, .Cons(value, .Nil));
-        added = snoc_at(xs, value, _, _, i = i, spare = sub(count, i), rest = sub(count, after));
-        step = cong(function (c) { update(c, i, .Init(value)) }, cells_ok, A = List(Content(u32)), B = List(Content(u32)));
-        self(i = after, x = y, xs = snoc(xs, value), cells_ok = trans(step, added))
+        added = snoc_at(xs, value, _, _, i = i, spare = truncated_difference(count, i), rest = truncated_difference(count, after));
+        step = congruence(function (c) { update(c, i, .Init(value)) }, cells_ok, A = List(Content(u32)), B = List(Content(u32)));
+        self(i = after, x = y, xs = snoc(xs, value), cells_ok = transitivity(step, added))
     }
 };

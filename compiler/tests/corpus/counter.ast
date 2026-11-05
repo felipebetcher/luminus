@@ -47,7 +47,7 @@
                     (name value))))))
           (arg
             (call
-              (name pow2)
+              (name power_of_two)
               (arg
                 (number 64)))))))
     (binder access

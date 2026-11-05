@@ -3,7 +3,7 @@
     (function
       (binder order
         (type
-          (name Order)))
+          (name MemoryOrder)))
       (binder held
         (type
           (mark tracked
@@ -77,7 +77,7 @@
   (function
     (binder order
       (type
-        (name Order)))
+        (name MemoryOrder)))
     (result
       (name u64))
     (body

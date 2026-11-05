@@ -1,7 +1,7 @@
 // matmul.lus
 // Dense matrix product: 128 by 128 words, 600 times, each time with one
 // number of the left matrix changed. The arithmetic wraps, as C's unsigned
-// arithmetic does, and is written so: `mul_wrap` and `add_wrap`.
+// arithmetic does, and is written so: `wrapping_product` and `wrapping_sum`.
 //
 // What the types say and C does not: each index is inside its block. A
 // matrix is a block of `dim * dim` words, row after row, so the index of row
@@ -80,7 +80,7 @@ product = function (
             ) {
                 .Yes = j < dim else { .No { terms(k = k + 1) } };
                 at = i * dim + j;
-                mut out[at] = add_wrap(a = out[at], b = mul_wrap(a = factor, b = right[k * dim + j]).product).sum;
+                mut out[at] = wrapping_sum(a = out[at], b = wrapping_product(a = factor, b = right[k * dim + j]).product).sum;
                 self(j = j + 1)
             }
         }

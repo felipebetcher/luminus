@@ -15,7 +15,7 @@ use machine_lib::{MACHINE, PRELUDE};
 ///
 /// This file is about where the bindings of an operator go, and the programs
 /// below are written with no bound on their sums, so the real
-/// `a + b < pow2(64)` would be a counterexample in every one of them and no
+/// `a + b < power_of_two(64)` would be a counterexample in every one of them and no
 /// core term would come out (`lang.md` 3.1). The obligation is still an
 /// argument the operator leaves as a hole, which is what the bindings are
 /// read for.

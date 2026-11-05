@@ -42,12 +42,12 @@
 //   rmw               any order
 //   fence             .Acquire, .Release, .Sequential
 
-pub Order = ghost type { pub Relaxed, pub Acquire, pub Release, pub AcquireRelease, pub Sequential };
+pub MemoryOrder = ghost type { pub Relaxed, pub Acquire, pub Release, pub AcquireRelease, pub Sequential };
 
 // Whether a read at that order acquires, and whether a write at that order
 // releases. On an instruction .Sequential gives what .Acquire gives of a read
 // and what .Release gives of a write.
-pub Reads = function (order: Order) -> Bool {
+pub Reads = function (order: MemoryOrder) -> Bool {
     match order {
         .Relaxed { .No }
         .Release { .No }
@@ -57,7 +57,7 @@ pub Reads = function (order: Order) -> Bool {
     }
 };
 
-pub Writes = function (order: Order) -> Bool {
+pub Writes = function (order: MemoryOrder) -> Bool {
     match order {
         .Relaxed { .No }
         .Acquire { .No }
@@ -104,7 +104,7 @@ time_in = function (stamps: List(Stamp), at: Nat) -> Nat {
         .Cons(first, rest) {
             later = self(rest, at);
             match eq_nat(a = first.at, b = at) {
-                .Yes { later + sub(first.time, later) }
+                .Yes { later + truncated_difference(first.time, later) }
                 .No { later }
             }
         }
@@ -127,8 +127,8 @@ pub join = function (a: View, b: View) -> View {
 // Every write of `a` is in `b`: at each location, `b` has seen as late a time.
 // It is a type of its own over that order, so a call that is given one finds
 // the two views by unification.
-pub ViewLe = ghost type (a: View, b: View) {
-    pub ViewLe(at_each: function (at: Nat) -> time_at(a, at) <= time_at(b, at)),
+pub ViewLessOrEqual = ghost type (a: View, b: View) {
+    pub ViewLessOrEqual(at_each: function (at: Nat) -> time_at(a, at) <= time_at(b, at)),
 };
 pub extern In: function (v: View) -> ghost Type;
 pub extern Acquires: function (v: View, thread: ThreadId) -> ghost Type;
@@ -148,18 +148,18 @@ pub Released = function (P: tracked Type, thread: ThreadId) -> tracked Type {
 };
 
 // The order of views is an order: each location is ordered by `Le`.
-pub le_refl = tracked function (a: View) -> (le: ViewLe(a, a)) {
-    (le = .ViewLe(function (at) { _ }))
+pub le_refl = tracked function (a: View) -> (le: ViewLessOrEqual(a, a)) {
+    (le = .ViewLessOrEqual(function (at) { _ }))
 };
 
 pub le_trans = tracked function (
     a: View,
     b: View,
     c: View,
-    left: ViewLe(a, b),
-    right: ViewLe(b, c),
-) -> (le: ViewLe(a, c)) {
-    (le = .ViewLe(function (at) {
+    left: ViewLessOrEqual(a, b),
+    right: ViewLessOrEqual(b, c),
+) -> (le: ViewLessOrEqual(a, c)) {
+    (le = .ViewLessOrEqual(function (at) {
         below = left.at_each(at);
         above = right.at_each(at);
         _
@@ -170,10 +170,10 @@ pub le_trans = tracked function (
 // and is above it.
 time_step_mono = function (first: Stamp, at: Nat, x: Nat, y: Nat, le: x <= y)
     -> match eq_nat(a = first.at, b = at) {
-            .Yes { x + sub(first.time, x) }
+            .Yes { x + truncated_difference(first.time, x) }
             .No { x }
         } <= match eq_nat(a = first.at, b = at) {
-            .Yes { y + sub(first.time, y) }
+            .Yes { y + truncated_difference(first.time, y) }
             .No { y }
         } {
     match eq_nat(a = first.at, b = at) {
@@ -184,7 +184,7 @@ time_step_mono = function (first: Stamp, at: Nat, x: Nat, y: Nat, le: x <= y)
 
 time_step_above = function (first: Stamp, at: Nat, z: Nat, x: Nat, le: z <= x)
     -> z <= match eq_nat(a = first.at, b = at) {
-        .Yes { x + sub(first.time, x) }
+        .Yes { x + truncated_difference(first.time, x) }
         .No { x }
     } {
     match eq_nat(a = first.at, b = at) {
@@ -216,16 +216,16 @@ time_append_right = function (left: List(Stamp), right: List(Stamp), at: Nat)
 };
 
 // Each of two views is below their join.
-pub le_join_left = tracked function (a: View, b: View) -> (le: ViewLe(a, join(a, b))) {
-    (le = .ViewLe(function (at) { time_append_left(a.stamps, b.stamps, at) }))
+pub le_join_left = tracked function (a: View, b: View) -> (le: ViewLessOrEqual(a, join(a, b))) {
+    (le = .ViewLessOrEqual(function (at) { time_append_left(a.stamps, b.stamps, at) }))
 };
 
-pub le_join_right = tracked function (a: View, b: View) -> (le: ViewLe(b, join(a, b))) {
-    (le = .ViewLe(function (at) { time_append_right(a.stamps, b.stamps, at) }))
+pub le_join_right = tracked function (a: View, b: View) -> (le: ViewLessOrEqual(b, join(a, b))) {
+    (le = .ViewLessOrEqual(function (at) { time_append_right(a.stamps, b.stamps, at) }))
 };
 
 pub extern in_none: tracked function () -> (saw: In(none));
-pub extern in_mono: tracked function (a: View, b: View, le: ViewLe(a, b), saw: In(b))
+pub extern in_mono: tracked function (a: View, b: View, le: ViewLessOrEqual(a, b), saw: In(b))
     -> (saw: In(a));
 pub extern in_join: tracked function (a: View, b: View, left: In(a), right: In(b))
     -> (saw: In(join(a, b)));
@@ -251,7 +251,7 @@ pub extern at_mono: tracked function (
     P: tracked Type,
     a: View,
     b: View,
-    le: ViewLe(a, b),
+    le: ViewLessOrEqual(a, b),
     kept: At(P, a),
 ) -> (kept: At(P, b));
 
@@ -457,7 +457,7 @@ pub released_unpair = tracked function (
 // or its `Q` then, so each has the default Unit.
 
 pub extern fence: function (
-    order: const Order,
+    order: const MemoryOrder,
     P: tracked Type = Unit,
     Q: tracked Type = Unit,
     thread: ThreadId,
@@ -640,7 +640,7 @@ pub extern turn_last: tracked function (
 // What a write with no .Release owes: what its thread released, at its last
 // fence(.Release) or at `released_none`. A write with .Release owes nothing:
 // the call leaves `did` out, and writes any view for `released`.
-pub Did = function (order: Order, released: View, thread: ThreadId) -> ghost Type {
+pub Did = function (order: MemoryOrder, released: View, thread: ThreadId) -> ghost Type {
     match Writes(order) {
         .No { Releases(released, thread) }
         .Yes { Unit }
@@ -650,20 +650,20 @@ pub Did = function (order: Order, released: View, thread: ThreadId) -> ghost Typ
 // What the view of a write, `wrote`, carries. With .Release it is what its
 // thread has seen, `now`: the thread publishes a token as it holds it. With no
 // .Release it is what the thread released.
-pub Carries = function (order: Order, released: View, now: View, wrote: View) -> ghost Type {
+pub Carries = function (order: MemoryOrder, released: View, now: View, wrote: View) -> ghost Type {
     match Writes(order) {
-        .No { ViewLe(released, wrote) }
-        .Yes { ViewLe(now, wrote) }
+        .No { ViewLessOrEqual(released, wrote) }
+        .Yes { ViewLessOrEqual(now, wrote) }
     }
 };
 
 // What a read of a write whose view is `seen` leaves its thread. With .Acquire
 // the thread has seen that view. With no .Acquire it will have, once it
 // acquires.
-pub Acquired = function (order: Order, seen: View, now: View, thread: ThreadId) -> ghost Type {
+pub Acquired = function (order: MemoryOrder, seen: View, now: View, thread: ThreadId) -> ghost Type {
     match Reads(order) {
         .No { Acquires(seen, thread) }
-        .Yes { ViewLe(seen, now) }
+        .Yes { ViewLessOrEqual(seen, now) }
     }
 };
 
@@ -678,7 +678,7 @@ pub Acquired = function (order: Order, seen: View, now: View, thread: ThreadId) 
 // A load. It gives the value of some write `r`, and not the state of the cell.
 pub extern load: function (
     at: Ref(u64),
-    order: const Order,
+    order: const MemoryOrder,
     id: Name,
     rule: function (value: u64) -> Phase,
     value: ghost u64,
@@ -698,7 +698,7 @@ pub extern load: function (
     cell,
     seen: At(Seen(at, id, part), now),
     saw: In(now),
-    after: ViewLe(before, now),
+    after: ViewLessOrEqual(before, now),
     wrote: Wrote(id, r, got),
     read: Acquired(order, view(r), now, thread),
     mask,
@@ -710,7 +710,7 @@ pub extern load: function (
 pub extern store: function (
     at: Ref(u64),
     value: u64,
-    order: const Order,
+    order: const MemoryOrder,
     id: Name,
     rule: function (value: u64) -> Phase,
     old: ghost u64,
@@ -734,8 +734,8 @@ pub extern store: function (
     saw: In(now),
     turn: At(TurnOf(at, id, rule, value, next), now),
     wrote: Wrote(id, next, value),
-    after: ViewLe(before, now),
-    behind: ViewLe(view(next), now),
+    after: ViewLessOrEqual(before, now),
+    behind: ViewLessOrEqual(view(next), now),
     carries: Carries(order, released, now, view(next)),
     mask,
 );
@@ -758,8 +758,8 @@ pub Exchanged = function (
     w: Write,
     expected: u64,
     desired: u64,
-    success: Order,
-    failure: Order,
+    success: MemoryOrder,
+    failure: MemoryOrder,
     thread: ThreadId,
     released: View,
     now: View,
@@ -772,7 +772,7 @@ pub Exchanged = function (
                 same: value == expected,
                 next: Write,
                 cell: Cell(at, id, rule, desired, next),
-                above: ViewLe(view(w), view(next)),
+                above: ViewLessOrEqual(view(w), view(next)),
                 wrote: Wrote(id, next, desired),
                 turn: At(TurnOf(at, id, rule, desired, next), now),
                 carries: Carries(success, released, now, view(next)),
@@ -796,8 +796,8 @@ pub extern compare_exchange: function (
     at: Ref(u64),
     expected: u64,
     desired: u64,
-    success: const Order,
-    failure: const Order,
+    success: const MemoryOrder,
+    failure: const MemoryOrder,
     id: Name,
     rule: function (value: u64) -> Phase,
     value: ghost u64,
@@ -819,7 +819,7 @@ pub extern compare_exchange: function (
     now: View,
     seen: At(Seen(at, id, part), now),
     saw: In(now),
-    after: ViewLe(before, now),
+    after: ViewLessOrEqual(before, now),
     outcome: tracked Exchanged(
         at,
         id,
@@ -841,13 +841,13 @@ pub extern compare_exchange: function (
 // An update in place is one instruction with an operation: an add, a
 // subtract, an or or an and of the bits. The operation is a key, as the order
 // is: it is closed at every call, and it chooses the instruction.
-pub Rmw = ghost type { pub Add, pub Sub, pub Or, pub And };
+pub Rmw = ghost type { pub Sum, pub Difference, pub Or, pub And };
 
 // What the cell holds after the update, from what it held and `by`.
 pub rmw_value = function (op: Rmw, value: Nat, by: Nat) -> Nat {
     match op {
-        .Add { value + by }
-        .Sub { sub(value, by) }
+        .Sum { value + by }
+        .Difference { truncated_difference(value, by) }
         .Or { bitwise(.Or, 64, value, by) }
         .And { bitwise(.And, 64, value, by) }
     }
@@ -859,8 +859,8 @@ pub rmw_value = function (op: Rmw, value: Nat, by: Nat) -> Nat {
 // every call, so the premise is one of its branches there.
 pub RmwFits = function (op: Rmw, value: Nat, by: Nat) -> ghost Type {
     match op {
-        .Add { value + by < pow2(64) }
-        .Sub { by <= value }
+        .Sum { value + by < power_of_two(64) }
+        .Difference { by <= value }
         .Or { Unit }
         .And { Unit }
     }
@@ -882,7 +882,7 @@ pub extern rmw: function (
     at: Ref(u64),
     by: u64,
     op: const Rmw,
-    order: const Order,
+    order: const MemoryOrder,
     id: Name,
     rule: function (value: u64) -> Phase,
     value: ghost u64,
@@ -910,8 +910,8 @@ pub extern rmw: function (
     cell: Cell(at, id, rule, new, next),
     seen: At(Seen(at, id, part), now),
     saw: In(now),
-    after: ViewLe(before, now),
-    above: ViewLe(view(w), view(next)),
+    after: ViewLessOrEqual(before, now),
+    above: ViewLessOrEqual(view(w), view(next)),
     wrote: Wrote(id, next, new),
     turn: At(TurnOf(at, id, rule, new, next), now),
     carries: Carries(order, released, now, view(next)),
@@ -998,7 +998,7 @@ pub extern seq_load: function (
     cell,
     seen: At(Seen(at, id, part), now),
     saw: In(now),
-    after: ViewLe(before, now),
+    after: ViewLessOrEqual(before, now),
     mask,
 );
 
@@ -1022,7 +1022,7 @@ pub extern seq_store: function (
     cell: SeqCell(at, id, value),
     seen: At(Seen(at, id, part), now),
     saw: In(now),
-    after: ViewLe(before, now),
+    after: ViewLessOrEqual(before, now),
     mask,
 );
 
@@ -1065,7 +1065,7 @@ pub extern seq_compare_exchange: function (
     cell: SeqCell(at, id, swapped(value, desired, ok)),
     seen: At(Seen(at, id, part), now),
     saw: In(now),
-    after: ViewLe(before, now),
+    after: ViewLessOrEqual(before, now),
     mask,
 );
 
@@ -1096,7 +1096,7 @@ pub extern seq_rmw: function (
     cell: SeqCell(at, id, new),
     seen: At(Seen(at, id, part), now),
     saw: In(now),
-    after: ViewLe(before, now),
+    after: ViewLessOrEqual(before, now),
     mask,
 );
 
@@ -1195,13 +1195,13 @@ pub extern risen: tracked function (
     first: Wrote(id, r1, v1),
     second: Wrote(id, r2, v2),
     le: nat(v1) <= nat(v2),
-) -> (cell, le: ViewLe(view(r1), view(r2)));
+) -> (cell, le: ViewLessOrEqual(view(r1), view(r2)));
 
 // A load, as `load` of a Cell: the value of some write `r`, which is at most
 // the state.
 pub extern rise_load: function (
     at: Ref(u64),
-    order: const Order,
+    order: const MemoryOrder,
     id: Name,
     value: ghost u64,
     w: Write,
@@ -1220,7 +1220,7 @@ pub extern rise_load: function (
     cell,
     seen: At(Seen(at, id, part), now),
     saw: In(now),
-    after: ViewLe(before, now),
+    after: ViewLessOrEqual(before, now),
     wrote: Wrote(id, r, got),
     below: nat(got) <= nat(value),
     read: Acquired(order, view(r), now, thread),
@@ -1235,7 +1235,7 @@ pub extern rise_load: function (
 pub extern rise_store: function (
     at: Ref(u64),
     value: u64,
-    order: const Order,
+    order: const MemoryOrder,
     id: Name,
     old: ghost u64,
     w: Write,
@@ -1248,7 +1248,7 @@ pub extern rise_store: function (
     turn: Turn(at, id, w),
     saw: In(before),
     grows: nat(old) < nat(value),
-    knows: ViewLe(view(w), before),
+    knows: ViewLessOrEqual(view(w), before),
     mask: Mask(thread, bound),
 ) -> (
     next: Write,
@@ -1258,8 +1258,8 @@ pub extern rise_store: function (
     saw: In(now),
     turn: At(Turn(at, id, next), now),
     wrote: Wrote(id, next, value),
-    after: ViewLe(before, now),
-    carries: ViewLe(now, view(next)),
-    behind: ViewLe(view(next), now),
+    after: ViewLessOrEqual(before, now),
+    carries: ViewLessOrEqual(now, view(next)),
+    behind: ViewLessOrEqual(view(next), now),
     mask,
 );

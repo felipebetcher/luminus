@@ -5,7 +5,7 @@
 // The loop tests no `a < b`, so the measure the checker infers is `nat(n)`,
 // from the `u64` state (lang.md 2.8).
 // The holes: `n - 1` owes `Le(1, nat(n))` and the call owes
-// `Lt(nat(diff), nat(n))`. Both hold only because `differ` says `nat(n)` is
+// `Lt(nat(difference), nat(n))`. Both hold only because `differ` says `nat(n)` is
 // not zero.
 
 pub to_zero = function (n: u64) -> u64 {

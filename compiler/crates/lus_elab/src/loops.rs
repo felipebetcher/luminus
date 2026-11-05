@@ -5,9 +5,9 @@
 //! elaborates to `App(Fix, firsts)`. When the structural check refuses a
 //! `loop` that is not `unbounded`, or a `function` that calls itself, the
 //! definition is elaborated again and the checker makes the fuel: that
-//! function gets one more binder, whose type is an `Acc` of a measure the
+//! function gets one more binder, whose type is an `Accessible` of a measure the
 //! search of `measure_search.rs` finds; the body is opened with
-//! `Acc(below) = fuel;`, which is a `Match` on the fuel, and every call of the
+//! `Accessible(below) = fuel;`, which is a `Match` on the fuel, and every call of the
 //! name passes `below(y, p)`. That is the whole translation at the end of
 //! `lang.md` 2.14, and a `function` is the same one with the declared
 //! function around the call of an inner `Fix` that takes the fuel, so that a
@@ -485,7 +485,7 @@ fn loop_pass<'r>(
                         // With no type, the type is the type of the first value under
                         // the states before it as variables, so that a start value
                         // that mentions one gives a type that follows it from turn to
-                        // turn (`lang.md` 2.14): `fuel = wf_nat(n = m)` with `i` in
+                        // turn (`lang.md` 2.14): `fuel = nat_well_founded(n = m)` with `i` in
                         // `m`.
                         push_starts(ctx, &starts);
                         let (first, found) = first_value_of(ctx, state, None)?;
@@ -952,7 +952,7 @@ fn loop_term<'r>(
 ///
 /// # Invariants
 ///
-/// `sym` names a local that was in scope outside the loop, with no cell of its
+/// `symmetry` names a local that was in scope outside the loop, with no cell of its
 /// own, and `ty` is its type where the loop stands.
 #[derive(Clone, Debug)]
 pub struct Carried<'r> {
@@ -1999,7 +1999,7 @@ fn push_starts<'r>(ctx: &mut Ctx<'_, 'r>, starts: &[Start<'r>]) -> Vec<Lvl> {
 /// A `function` that calls itself and that the structural check refused,
 /// with the fuel the checker makes (`lang.md` 2.14): the declared function,
 /// with its own binders, around the call of an inner `Fix` that takes one
-/// more binder, the fuel, entered with `wf_nat()`. A caller sees the declared
+/// more binder, the fuel, entered with `nat_well_founded()`. A caller sees the declared
 /// parameters only. A local function keeps its own `Fix`, which the call of
 /// the inner one is the whole body of; the function a definition is keeps
 /// its `Lam`, whose self name the inner `Fix` stands for.
@@ -2521,7 +2521,7 @@ fn fix_term<'r>(
     let state = ctx.cx_mut().store_mut().add_telescope(&binders);
     let under_state = base.extend(ctx.cx().region(), values.iter().cloned());
 
-    // The fuel is the last binder, erased: nothing of an `Acc` is there at
+    // The fuel is the last binder, erased: nothing of an `Accessible` is there at
     // runtime (`lang.md` 2.8).
     let fuel = match &plan.fuel {
         Some(built) => {
@@ -2684,7 +2684,7 @@ fn open_fuel<'r>(
         whole.push(Value::var(level));
         names.push(field.name);
     }
-    // The branch has the hypothesis `Equal(fuel, .Acc(below))` after its field,
+    // The branch has the hypothesis `Equal(fuel, .Accessible(below))` after its field,
     // as every branch has (`lang.md` 2.6). It says nothing a hole reads.
     let hypotheses = match ctx.cx().signature().builtins().type_con(Known::PreludeEq) {
         Some(eq) => {
@@ -2762,7 +2762,7 @@ fn applied_fix<'r>(
     let mut args = entry.firsts.to_vec();
     if let (Some(built), Some(fuel)) = (&plan.fuel, made.fuel) {
         // The first fuel is the measure at the first values, made accessible:
-        // `wf_nat(m)`. Where the variables of the start values stand at the
+        // `nat_well_founded(m)`. Where the variables of the start values stand at the
         // levels of the states, the measure written over the states is the
         // measure over them. Written out from the values instead, it would
         // copy each start value into the fuel, and a call in one would stand
@@ -2941,7 +2941,7 @@ fn next_fuel<'r>(
     let was = ctx.set_position(Position::Erased);
     let made: Elab<(TermId, TermId)> = (|ctx: &mut Ctx<'_, 'r>| {
         // `y` is the measure of the next turn. The fuel binder at the new
-        // arguments is `Acc(T, less, m)`, and `Acc` holds the measure at its
+        // arguments is `Accessible(T, less, m)`, and `Accessible` holds the measure at its
         // third parameter, so that `m` is what `y` stands for.
         let y_ty = ctx.eval_in(&closure.env, smaller_ty.ty)?;
         let (y, y_value) = ctx.fresh_meta(&y_ty, origin)?;

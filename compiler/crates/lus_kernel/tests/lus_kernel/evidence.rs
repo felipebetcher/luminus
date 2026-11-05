@@ -28,7 +28,7 @@ use lus_kernel::typing::check_global;
 use lus_kernel::{Kernel, Refusal, Why};
 use num_bigint::BigUint;
 
-/// The fixture with `add`, `sub`, `half` of the prelude, `nat` of
+/// The fixture with `add`, `truncated_difference`, `half` of the prelude, `nat` of
 /// `machine.lus` and `Not`, known by name. The first four are declared
 /// without a body: the translation reads them by their name.
 struct Arith {
@@ -288,8 +288,8 @@ fn a_stated_problem_with_one_more_fact_is_refused_past_the_last() {
 
 // ---- a truncated sub is two cases ----------------------------------------------------
 
-/// `function (a: Nat, b: Nat) -> Le(sub(a, b), a)`. The unknowns are `a`,
-/// `b` and `d = sub(a, b)`; the guarded facts are `a - b >= 0` then `d = a -
+/// `function (a: Nat, b: Nat) -> Le(truncated_difference(a, b), a)`. The unknowns are `a`,
+/// `b` and `d = truncated_difference(a, b)`; the guarded facts are `a - b >= 0` then `d = a -
 /// b`, and `b - a - 1 >= 0` then `d = 0`; fact 0 is the negated goal,
 /// `d - a - 1 >= 0`.
 fn sub_goal(ar: &mut Arith, certificate: Certificate) -> GlobalId {
@@ -535,8 +535,8 @@ fn widths(ar: &mut Arith, number: usize) -> (TermId, TermId) {
 fn the_bound_of_a_machine_number_is_that_of_its_width() {
     // `function (x: Integer(.Unsigned, width)) -> Lt(nat(x), top)`: fact 0
     // is the negated goal, `nat(x) - top >= 0`, and fact 1 the bound of the
-    // width, `pow2(bits) - 1 - nat(x) >= 0`. Their sum is below zero when
-    // `top` is `pow2(bits)`, and at no lower `top`.
+    // width, `power_of_two(bits) - 1 - nat(x) >= 0`. Their sum is below zero when
+    // `top` is `power_of_two(bits)`, and at no lower `top`.
     let lemma_at = |number: usize, top: BigUint| {
         let mut ar = arith();
         let (word, width) = widths(&mut ar, number);
@@ -561,9 +561,9 @@ fn the_bound_of_a_machine_number_is_that_of_its_width() {
     }
 }
 
-/// `Arith` and `nat_op` of `machine.lus`, with the body the library gives
-/// it: a `match` on `op`, whose branch the translation reads. `mul`, `div`
-/// and `rem` are declared with no rule, so a call of them is an atom. It
+/// `Arithmetic` and `nat_op` of `machine.lus`, with the body the library gives
+/// it: a `match` on `op`, whose branch the translation reads. `mul`, `nat_total_quotient`
+/// and `nat_total_remainder` are declared with no rule, so a call of them is an atom. It
 /// gives `nat_op(op, a, b)` at the operation of that number among the five.
 fn nat_op(ar: &mut Arith, number: usize, a: TermId, b: TermId) -> TermId {
     let (add, sub) = (ar.add, ar.sub);
@@ -628,7 +628,7 @@ fn below_ten(number: usize) -> (Arith, GlobalId) {
 #[test]
 fn a_nat_op_is_read_as_the_function_its_operation_names() {
     // Fact 0 is the hypothesis, `10 - a - b >= 0`, and fact 1 the negated
-    // goal. At `.Add` that is `a + b - 11 >= 0`, and the two sum to
+    // goal. At `.Sum` that is `a + b - 11 >= 0`, and the two sum to
     // `-1 >= 0`.
     let (ar, lemma) = below_ten(0);
     ar.accepted(lemma);
@@ -640,7 +640,7 @@ fn a_nat_op_is_read_as_the_function_its_operation_names() {
 
 #[test]
 fn a_nat_op_at_sub_is_the_truncated_difference() {
-    // `function (a: Nat, b: Nat) -> Le(nat_op(.Sub, a, b), sub(a, b))`: the
+    // `function (a: Nat, b: Nat) -> Le(nat_op(.Difference, a, b), truncated_difference(a, b))`: the
     // two sides are one unknown, so the negated goal is `-1 >= 0`.
     let mut ar = arith();
     let nat = ar.fx.nat_ty();
@@ -1457,8 +1457,8 @@ pub step = function (k1: Nat, s: Nat) -> .Succ(k1) * s == s + k1 * s {
 
 #[test]
 fn pow2_of_a_succ_is_read_through_its_definition_by_both_checkers() {
-    // `pow2(w)` is a closed number at a closed `w`. At `.Succ(k)` no rule
-    // reads it and conversion reduces it to the sum of two `pow2(k)`
+    // `power_of_two(w)` is a closed number at a closed `w`. At `.Succ(k)` no rule
+    // reads it and conversion reduces it to the sum of two `power_of_two(k)`
     // (`lang.md` 3.1), as a side of its own or inside a `.Succ`.
     let text = "\
 pub twice = function (k: Nat) -> pow2(.Succ(k)) == pow2(k) + pow2(k) {
@@ -1481,10 +1481,10 @@ fn the_kernel_reads_a_named_function_no_rule_fits_through_its_definition_until_i
     // A call of a function the table of 3.1 names that no rule reads is
     // read through its definition where conversion reduces it, and is one
     // atom where it is stuck (`lang.md` 3.1). `mul(a, b)` waits on `a` and
-    // `pow2(w)` on `w`, so each problem is the atom `x` and `n`:
+    // `power_of_two(w)` on `w`, so each problem is the atom `x` and `n`:
     // `n - x >= 0` from `h`, and `x - n - 1 >= 0` from the negated goal.
     // `mul(.Succ(k), s)` is `add(s, mul(k, s))`: `s`, the atom `mul(k, s)`
-    // and `n`. `pow2(.Succ(k))` is twice the atom `pow2(k)`, then `n`.
+    // and `n`. `power_of_two(.Succ(k))` is twice the atom `power_of_two(k)`, then `n`.
     let text = "\
 pub open_product = function (a: Nat, b: Nat, n: Nat, h: a * b <= n) -> a * b <= n {
     _
@@ -1540,9 +1540,9 @@ pub power = function (k: Nat, n: Nat, h: pow2(.Succ(k)) <= n) -> pow2(.Succ(k)) 
 #[test]
 fn a_call_no_rule_reads_is_read_through_its_definition_by_both_checkers() {
     // Each call takes a step of its definition where its argument is a
-    // constructor (`lang.md` 3.1): `int_floor` by zero and by a term that
-    // is no literal, `length` of a `.Cons`, `int_mod` of a `.Neg`, `mul` of
-    // a `.Succ`, and `rem` by a `.Succ`.
+    // constructor (`lang.md` 3.1): `floored_quotient` by zero and by a term that
+    // is no literal, `length` of a `.Cons`, `modulo` of a `.Negative`, `mul` of
+    // a `.Succ`, and `nat_total_remainder` by a `.Succ`.
     let text = "\
 (Nat, Int, Equal, Le, Lt, IntLe, List, length, mul, rem, int_floor, int_mod, div) = std.prelude;
 pub a = function (y: Nat) -> int_floor(.NonNeg(y), 0) == 0 { _ };

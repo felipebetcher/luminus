@@ -3,7 +3,7 @@
 //
 // What the types say and C does not: each index is inside the block, and
 // `j + i` does not wrap. `i * i` is a product of two variables, which the
-// checker does not bound (lang.md 3.1), so it is `mul_wrap`, as C's unsigned
+// checker does not bound (lang.md 3.1), so it is `wrapping_product`, as C's unsigned
 // product is: the loop compares it with the count before using it, as C does.
 
 memory = std.memory;
@@ -36,7 +36,7 @@ ones = function (
 // found. The block is full when the sieve starts, and each write keeps it so.
 sieve = function (
     count: u64,
-    small: count < pow2(63),
+    small: count < power_of_two(63),
     big: 2 <= nat(count),
     flags: Ref(Array(u8, count)),
     given: ghost Array(u8, count),
@@ -57,7 +57,7 @@ sieve = function (
         filled: Filled(cells),
         access: Access(flags, cells),
     ) {
-        square = mul_wrap(a = i, b = i).product;
+        square = wrapping_product(a = i, b = i).product;
         .Yes = square < count else { .No { (cells) } };
         .Yes = i < count else { .No { (cells) } };
         match flags[i] == 1 {

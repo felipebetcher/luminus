@@ -1,6 +1,6 @@
 // A read at an index owes its bound to lang.md 3.1, under the equations of
-// `mul_wrap` and `add_wrap` on `i8`. Each `pattern` of a signed value is read
-// as the `int_mod` it computes to (lang.md 3.1), the same at every width.
+// `wrapping_product` and `wrapping_sum` on `i8`. Each `pattern` of a signed value is read
+// as the `modulo` it computes to (lang.md 3.1), the same at every width.
 
 (Ref, Access) = std.memory;
 
@@ -14,7 +14,7 @@ pub f = function (
     inside: i < n,
     x: i8,
 ) -> (total: i8, read) {
-    (product = s) = mul_wrap(a = x, b = 3);
-    (sum = t) = add_wrap(a = s, b = values[i]);
+    (product = s) = wrapping_product(a = x, b = 3);
+    (sum = t) = wrapping_sum(a = s, b = values[i]);
     (total = t)
 };

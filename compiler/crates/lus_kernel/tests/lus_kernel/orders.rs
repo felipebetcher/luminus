@@ -127,7 +127,7 @@ fn edited(text: &str, from: &str, to: &str) -> String {
     text.replacen(from, to, 1)
 }
 
-/// The constructors of `Order` of `atomic.lus`.
+/// The constructors of `MemoryOrder` of `atomic.lus`.
 fn orders(signature: &Signature) -> [CtorId; 5] {
     let builtins = signature.builtins();
     [

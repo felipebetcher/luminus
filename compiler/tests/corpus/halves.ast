@@ -168,7 +168,7 @@
                           (field_pat sum
                             (name next))))))
                   (call
-                    (name add_checked)
+                    (name checked_sum)
                     (arg a
                       (name total))
                     (arg b
@@ -617,7 +617,7 @@
                   (field_pat sum
                     (name total))))))
           (call
-            (name add_checked)
+            (name checked_sum)
             (arg a
               (path
                 (name sums)

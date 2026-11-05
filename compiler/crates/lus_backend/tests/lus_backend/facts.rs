@@ -109,7 +109,7 @@ b1(v1: i64, v2: ptr, v3: i64):
 }
 
 // A proof beside the divisor said it is a power of two.
-function mask(v0: i64, v1: i64 pow2) -> (i64) {
+function mask(v0: i64, v1: i64 power_of_two) -> (i64) {
 b0(v0: i64, v1: i64):
     v2 = int urem i64 v0, v1
     return v2

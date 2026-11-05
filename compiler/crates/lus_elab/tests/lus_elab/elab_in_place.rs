@@ -691,7 +691,7 @@ pub probe = ghost function (m: Nat) -> Nat {
 
 // ---- the budget --------------------------------------------------------------
 
-/// A goal over a chain of truncated `sub`s, each of which is a case split
+/// A goal over a chain of truncated `truncated_difference`s, each of which is a case split
 /// (`lang.md` 3.1).
 fn chain_of_subs(length: u32) -> String {
     let mut chain = String::new();

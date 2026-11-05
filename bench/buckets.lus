@@ -18,7 +18,7 @@ report = bench.report;
 
 // A width: a power of two, at most 2,048. The facts are erased, and a width
 // is one word.
-Width = (size: u64, k: Nat, power: size == pow2(k), some: 0 < nat(size), fits: nat(size) <= 2048);
+Width = (size: u64, k: Nat, power: size == power_of_two(k), some: 0 < nat(size), fits: nat(size) <= 2048);
 
 // The width of a number of the generator, by its top two bits.
 width_of = function (x: u64) -> Width {
@@ -43,13 +43,13 @@ widths = function (
         xs_ok: i == length(xs),
         i_ok: nat(i) <= nat(count),
         cells: ghost Array(Width, count),
-        cells_ok: Equal(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(Width))),
+        cells_ok: Equal(cells, append(contents(xs), [.Uninit; truncated_difference(count, i)]), T = List(Content(Width))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {
             .No {
-                spare = data.no_spare(_, cells = contents(xs), k = sub(count, i));
-                filled: Filled(cells) = data.filled_of(xs, _, trans(cells_ok, spare), _);
+                spare = data.no_spare(_, cells = contents(xs), k = truncated_difference(count, i));
+                filled: Filled(cells) = data.filled_of(xs, _, transitivity(cells_ok, spare), _);
                 (cells)
             }
         };
@@ -58,9 +58,9 @@ widths = function (
         mut values[i] = value;
         after = i + 1;
         grown = length_append(xs, .Cons(value, .Nil));
-        added = data.snoc_at(xs, value, _, _, i = i, spare = sub(count, i), rest = sub(count, after));
-        step = cong(function (c) { update(c, i, .Init(value)) }, cells_ok, A = List(Content(Width)), B = List(Content(Width)));
-        self(i = after, x = y, xs = snoc(xs, value), cells_ok = trans(step, added))
+        added = data.snoc_at(xs, value, _, _, i = i, spare = truncated_difference(count, i), rest = truncated_difference(count, after));
+        step = congruence(function (c) { update(c, i, .Init(value)) }, cells_ok, A = List(Content(Width)), B = List(Content(Width)));
+        self(i = after, x = y, xs = snoc(xs, value), cells_ok = transitivity(step, added))
     }
 };
 
@@ -75,22 +75,22 @@ zeros = function (
         xs_ok: i == length(xs),
         i_ok: nat(i) <= 2048,
         cells: ghost Array(u64, 2048),
-        cells_ok: Equal(cells, append(contents(xs), [.Uninit; sub(2048, i)]), T = List(Content(u64))),
+        cells_ok: Equal(cells, append(contents(xs), [.Uninit; truncated_difference(2048, i)]), T = List(Content(u64))),
         access: Access(counters, cells),
     ) {
         .Yes = i < 2048 else {
             .No {
-                spare = data.no_spare(_, cells = contents(xs), k = sub(2048, i));
-                filled: Filled(cells) = data.filled_of(xs, _, trans(cells_ok, spare), _);
+                spare = data.no_spare(_, cells = contents(xs), k = truncated_difference(2048, i));
+                filled: Filled(cells) = data.filled_of(xs, _, transitivity(cells_ok, spare), _);
                 (cells)
             }
         };
         mut counters[i] = 0;
         after = i + 1;
         grown = length_append(xs, .Cons(0, .Nil));
-        added = data.snoc_at(xs, 0, _, _, i = i, spare = sub(2048, i), rest = sub(2048, after));
-        step = cong(function (c) { update(c, i, .Init(0)) }, cells_ok, A = List(Content(u64)), B = List(Content(u64)));
-        self(i = after, xs = snoc(xs, 0), cells_ok = trans(step, added))
+        added = data.snoc_at(xs, 0, _, _, i = i, spare = truncated_difference(2048, i), rest = truncated_difference(2048, after));
+        step = congruence(function (c) { update(c, i, .Init(0)) }, cells_ok, A = List(Content(u64)), B = List(Content(u64)));
+        self(i = after, xs = snoc(xs, 0), cells_ok = transitivity(step, added))
     }
 };
 
@@ -118,7 +118,7 @@ count_by = function (
         key = keys[i];
         at = key % size;
         inside = data.rem_below(key, size, some);
-        mut counters[at] = add_wrap(a = counters[at], b = 1).sum;
+        mut counters[at] = wrapping_sum(a = counters[at], b = 1).sum;
         self(i = i + 1)
     }
 };
@@ -152,7 +152,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         width = table[r % tables];
         (c = after, c_filled = after_filled) = count_by(count, keys, counters, width, k = k, k_filled = k_filled, c = c, c_filled = c_filled);
         seen = counters[{ r * 7 } % 2048];
-        self(r = r + 1, total = add_wrap(a = total, b = seen).sum, c = after, c_filled = after_filled)
+        self(r = r + 1, total = wrapping_sum(a = total, b = seen).sum, c = after, c_filled = after_filled)
     };
     (total) = done;
     memory.deallocate_array(at = keys);

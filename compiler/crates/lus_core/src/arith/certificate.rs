@@ -8,20 +8,20 @@
 //!
 //! Every step is sound on its own, which is why the page stays short:
 //!
-//! - `Add` sums facts, each times a natural number. `t >= 0` times a number
+//! - `Sum` sums facts, each times a natural number. `t >= 0` times a number
 //!   that is not negative is still at least zero, and so is a sum of such.
 //! - `Divide` divides a fact by a common factor of its coefficients. The sum
 //!   of the divided terms is a whole number, so the constant is rounded down.
 //! - `Split` cuts on a term: either `t <= at` or `t >= at + 1`, and there is
 //!   no third case over whole numbers.
-//! - `Use` reads one guarded fact, which is how a truncated `sub` enters
+//! - `Use` reads one guarded fact, which is how a truncated `truncated_difference` enters
 //!   (`lang.md` 3.1): with its guard in hand as a fact, what it carries is a
 //!   fact too.
 //! - `End` closes a branch, either at a constant fact that cannot hold, or at
 //!   a term that a `differ` says is not zero and that two facts pin to zero.
 //!
 //! Each step that makes a fact is in one sort, and its name says which.
-//! `Add`, `Divide`, `Split` and `Use` are over integers. Over rationals there
+//! `Sum`, `Divide`, `Split` and `Use` are over integers. Over rationals there
 //! are two, and neither rounds:
 //!
 //! - `AddRational` sums facts, each times a rational that is not negative.
@@ -300,7 +300,7 @@ impl std::error::Error for CertificateError {}
 /// with `truncate` to the length the branch starts at, so a branch costs only
 /// what it derives, and a certificate that splits `n` times in a row costs no
 /// copy of the list. A step reads each fact it names with [`fact`], which
-/// copies that one fact. An `Add` step sums its `p` parts with [`Linear::add`],
+/// copies that one fact. An `Sum` step sums its `p` parts with [`Linear::add`],
 /// which copies and sorts both terms each time, so it costs `p` times the size
 /// of the growing sum. `Divide` and `Split` are one pass over the terms of
 /// their fact. The path of a step is built only for an error. A path past

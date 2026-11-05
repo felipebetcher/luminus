@@ -2,9 +2,9 @@
 //! takes, what it leaves in the core, what it reads out of the scope, and what
 //! it says about a goal it cannot decide.
 //!
-//! Every test runs against the real `std/`, so `Nat`, `add`, `sub`,
-//! `half`, `nat`, `Le`, `Lt`, `Equal`, `Lex`, `NoSize` and the lemmas `trans`,
-//! `sym` and `cong` are the ones the library defines.
+//! Every test runs against the real `std/`, so `Nat`, `add`, `truncated_difference`,
+//! `half`, `nat`, `Le`, `Lt`, `Equal`, `Lex`, `NoSize` and the lemmas `transitivity`,
+//! `symmetry` and `congruence` are the ones the library defines.
 
 use std::sync::OnceLock;
 
@@ -388,7 +388,7 @@ fn a_hole_of_a_not_of_an_equality_between_two_nat_terms_is_decided() {
 
 #[test]
 fn a_hole_that_needs_a_truncated_sub_and_a_half_is_decided() {
-    // `sub` is truncated and `half` is two facts (`lang.md` 3.1).
+    // `truncated_difference` is truncated and `half` is two facts (`lang.md` 3.1).
     let out = with_goal("half(sub(a, b)) <= a");
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
@@ -424,7 +424,7 @@ pub use_it = function (xs: List(u64), ys: List(u64), known: xs == ys) -> u64 {{
 
 #[test]
 fn an_equality_at_another_type_is_decided_by_congruence() {
-    // `.Cons` takes its head at a position nothing depends on, so `cong`
+    // `.Cons` takes its head at a position nothing depends on, so `congruence`
     // closes the goal from an equality between the heads (`lang.md` 3.2).
     let out = run(&format!(
         "{LISTS}

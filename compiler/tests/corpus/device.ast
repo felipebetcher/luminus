@@ -299,7 +299,7 @@
                       (name k))
                     (arg count
                       (call
-                        (name sub)
+                        (name truncated_difference)
                         (arg
                           (name n))
                         (arg
@@ -380,7 +380,7 @@
                   (name k))
                 (arg count
                   (call
-                    (name sub)
+                    (name truncated_difference)
                     (arg
                       (name n))
                     (arg

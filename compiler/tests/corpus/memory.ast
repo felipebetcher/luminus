@@ -489,7 +489,7 @@
                 (let
                   (name whole)
                   (call
-                    (name div)
+                    (name nat_total_quotient)
                     (arg
                       (name top))
                     (arg
@@ -497,7 +497,7 @@
                 (let
                   (name left)
                   (call
-                    (name rem)
+                    (name nat_total_remainder)
                     (arg
                       (name top))
                     (arg
@@ -513,7 +513,7 @@
                             (ctor Last)
                             (arg
                               (call
-                                (name sub)
+                                (name truncated_difference)
                                 (arg
                                   (name whole))
                                 (arg
@@ -529,7 +529,7 @@
                             (ctor More)
                             (arg
                               (call
-                                (name sub)
+                                (name truncated_difference)
                                 (arg
                                   (name whole))
                                 (arg
@@ -558,7 +558,7 @@
         (let
           (name whole)
           (call
-            (name div)
+            (name nat_total_quotient)
             (arg
               (name top))
             (arg
@@ -566,7 +566,7 @@
         (let
           (name left)
           (call
-            (name rem)
+            (name nat_total_remainder)
             (arg
               (name top))
             (arg
@@ -582,7 +582,7 @@
                     (ctor Whole)
                     (arg
                       (call
-                        (name sub)
+                        (name truncated_difference)
                         (arg
                           (name whole))
                         (arg
@@ -996,7 +996,7 @@
           (name Equal)
           (arg
             (call
-              (name rem)
+              (name nat_total_remainder)
               (arg
                 (name top))
               (arg
@@ -1025,10 +1025,10 @@
               Last)
             (arg
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (call
-                    (name div)
+                    (name nat_total_quotient)
                     (arg
                       (name top))
                     (arg
@@ -1039,7 +1039,7 @@
       (block
         (tail
           (call
-            (name cong)
+            (name congruence)
             (arg
               (function
                 (binder left
@@ -1062,10 +1062,10 @@
                                   Last)
                                 (arg
                                   (call
-                                    (name sub)
+                                    (name truncated_difference)
                                     (arg
                                       (call
-                                        (name div)
+                                        (name nat_total_quotient)
                                         (arg
                                           (name top))
                                         (arg
@@ -1085,10 +1085,10 @@
                                   More)
                                 (arg
                                   (call
-                                    (name sub)
+                                    (name truncated_difference)
                                     (arg
                                       (call
-                                        (name div)
+                                        (name nat_total_quotient)
                                         (arg
                                           (name top))
                                         (arg
@@ -1126,7 +1126,7 @@
           (name Equal)
           (arg
             (call
-              (name rem)
+              (name nat_total_remainder)
               (arg
                 (name top))
               (arg
@@ -1158,10 +1158,10 @@
               More)
             (arg
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (call
-                    (name div)
+                    (name nat_total_quotient)
                     (arg
                       (name top))
                     (arg
@@ -1184,7 +1184,7 @@
       (block
         (tail
           (call
-            (name cong)
+            (name congruence)
             (arg
               (function
                 (binder left
@@ -1207,10 +1207,10 @@
                                   Last)
                                 (arg
                                   (call
-                                    (name sub)
+                                    (name truncated_difference)
                                     (arg
                                       (call
-                                        (name div)
+                                        (name nat_total_quotient)
                                         (arg
                                           (name top))
                                         (arg
@@ -1230,10 +1230,10 @@
                                   More)
                                 (arg
                                   (call
-                                    (name sub)
+                                    (name truncated_difference)
                                     (arg
                                       (call
-                                        (name div)
+                                        (name nat_total_quotient)
                                         (arg
                                           (name top))
                                         (arg
@@ -1265,7 +1265,7 @@
           (name Equal)
           (arg
             (call
-              (name rem)
+              (name nat_total_remainder)
               (arg
                 (name top))
               (arg
@@ -1289,10 +1289,10 @@
               Whole)
             (arg
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (call
-                    (name div)
+                    (name nat_total_quotient)
                     (arg
                       (name top))
                     (arg
@@ -1303,7 +1303,7 @@
       (block
         (tail
           (call
-            (name cong)
+            (name congruence)
             (arg
               (function
                 (binder left
@@ -1326,10 +1326,10 @@
                                   Whole)
                                 (arg
                                   (call
-                                    (name sub)
+                                    (name truncated_difference)
                                     (arg
                                       (call
-                                        (name div)
+                                        (name nat_total_quotient)
                                         (arg
                                           (name top))
                                         (arg
@@ -1349,7 +1349,7 @@
                                   Frac)
                                 (arg
                                   (call
-                                    (name div)
+                                    (name nat_total_quotient)
                                     (arg
                                       (name top))
                                     (arg
@@ -1382,7 +1382,7 @@
           (name Equal)
           (arg
             (call
-              (name rem)
+              (name nat_total_remainder)
               (arg
                 (name top))
               (arg
@@ -1409,7 +1409,7 @@
               Frac)
             (arg
               (call
-                (name div)
+                (name nat_total_quotient)
                 (arg
                   (name top))
                 (arg
@@ -1430,7 +1430,7 @@
       (block
         (tail
           (call
-            (name cong)
+            (name congruence)
             (arg
               (function
                 (binder left
@@ -1453,10 +1453,10 @@
                                   Whole)
                                 (arg
                                   (call
-                                    (name sub)
+                                    (name truncated_difference)
                                     (arg
                                       (call
-                                        (name div)
+                                        (name nat_total_quotient)
                                         (arg
                                           (name top))
                                         (arg
@@ -1476,7 +1476,7 @@
                                   Frac)
                                 (arg
                                   (call
-                                    (name div)
+                                    (name nat_total_quotient)
                                     (arg
                                       (name top))
                                     (arg
@@ -1598,7 +1598,7 @@
                 (tail
                   (match
                     (call
-                      (name rem)
+                      (name nat_total_remainder)
                       (arg
                         (name t))
                       (arg
@@ -1621,12 +1621,12 @@
                         (tail
                           (match
                             (call
-                              (name sub)
+                              (name truncated_difference)
                               (arg
                                 (number 2))
                               (arg
                                 (call
-                                  (name div)
+                                  (name nat_total_quotient)
                                   (arg
                                     (name t))
                                   (arg
@@ -1644,10 +1644,10 @@
                                           (name add)
                                           (arg
                                             (call
-                                              (name sub)
+                                              (name truncated_difference)
                                               (arg
                                                 (call
-                                                  (name div)
+                                                  (name nat_total_quotient)
                                                   (arg
                                                     (name t))
                                                   (arg
@@ -1658,7 +1658,7 @@
                                             (number 2))))
                                       (arg
                                         (call
-                                          (name div)
+                                          (name nat_total_quotient)
                                           (arg
                                             (name t))
                                           (arg
@@ -1667,7 +1667,7 @@
                                 (let
                                   (name product)
                                   (call
-                                    (name cong)
+                                    (name congruence)
                                     (arg
                                       (lambda
                                         (field_pat
@@ -1696,10 +1696,10 @@
                                               (name add)
                                               (arg
                                                 (call
-                                                  (name sub)
+                                                  (name truncated_difference)
                                                   (arg
                                                     (call
-                                                      (name div)
+                                                      (name nat_total_quotient)
                                                       (arg
                                                         (name t))
                                                       (arg
@@ -1758,7 +1758,7 @@
                                                         bottom))))))))))
                                     (arg eq
                                       (call
-                                        (name sym)
+                                        (name symmetry)
                                         (arg
                                           (name step))))))))
                             (branch
@@ -1774,7 +1774,7 @@
                                       (name Le)
                                       (arg
                                         (call
-                                          (name div)
+                                          (name nat_total_quotient)
                                           (arg
                                             (name t))
                                           (arg
@@ -1866,7 +1866,7 @@
                         (tail
                           (match
                             (call
-                              (name div)
+                              (name nat_total_quotient)
                               (arg
                                 (name t))
                               (arg
@@ -1925,7 +1925,7 @@
                                 (let
                                   (name three)
                                   (call
-                                    (name cong)
+                                    (name congruence)
                                     (arg
                                       (lambda
                                         (field_pat
@@ -2004,7 +2004,7 @@
                                       (name Equal)
                                       (arg
                                         (call
-                                          (name div)
+                                          (name nat_total_quotient)
                                           (arg
                                             (name t))
                                           (arg
@@ -2018,7 +2018,7 @@
                                 (let
                                   (name times)
                                   (call
-                                    (name cong)
+                                    (name congruence)
                                     (arg
                                       (lambda
                                         (field_pat
@@ -2063,7 +2063,7 @@
                                 (let
                                   (name whole)
                                   (call
-                                    (name cong)
+                                    (name congruence)
                                     (arg
                                       (lambda
                                         (field_pat
@@ -2119,10 +2119,10 @@
                                       (name Equal)
                                       (arg
                                         (call
-                                          (name sub)
+                                          (name truncated_difference)
                                           (arg
                                             (call
-                                              (name div)
+                                              (name nat_total_quotient)
                                               (arg
                                                 (name t))
                                               (arg
@@ -2135,12 +2135,12 @@
                                 (let
                                   (name named)
                                   (call
-                                    (name trans)
+                                    (name transitivity)
                                     (arg
                                       (name step))
                                     (arg
                                       (call
-                                        (name cong)
+                                        (name congruence)
                                         (arg
                                           (lambda
                                             (field_pat
@@ -2198,7 +2198,7 @@
                                                         bottom))))))))))
                                     (arg eq
                                       (call
-                                        (name sym)
+                                        (name symmetry)
                                         (arg
                                           (name named))))))))))))))))))))))
 (def (pub) part_fraction_cross
@@ -2273,7 +2273,7 @@
         (tail
           (match
             (call
-              (name rem)
+              (name nat_total_remainder)
               (arg
                 (name t))
               (arg
@@ -2294,7 +2294,7 @@
                 (tail
                   (match
                     (call
-                      (name div)
+                      (name nat_total_quotient)
                       (arg
                         (name t))
                       (arg
@@ -2309,7 +2309,7 @@
                               (name Equal)
                               (arg
                                 (call
-                                  (name div)
+                                  (name nat_total_quotient)
                                   (arg
                                     (name t))
                                   (arg
@@ -2320,7 +2320,7 @@
                         (let
                           (name times)
                           (call
-                            (name cong)
+                            (name congruence)
                             (arg
                               (lambda
                                 (field_pat
@@ -2352,7 +2352,7 @@
                               (name Equal)
                               (arg
                                 (call
-                                  (name div)
+                                  (name nat_total_quotient)
                                   (arg
                                     (name t))
                                   (arg
@@ -2366,7 +2366,7 @@
                         (let
                           (name times)
                           (call
-                            (name cong)
+                            (name congruence)
                             (arg
                               (lambda
                                 (field_pat
@@ -2389,10 +2389,10 @@
                               (name Equal)
                               (arg
                                 (call
-                                  (name sub)
+                                  (name truncated_difference)
                                   (arg
                                     (call
-                                      (name div)
+                                      (name nat_total_quotient)
                                       (arg
                                         (name t))
                                       (arg
@@ -2405,12 +2405,12 @@
                         (let
                           (name named)
                           (call
-                            (name trans)
+                            (name transitivity)
                             (arg
                               (name step))
                             (arg
                               (call
-                                (name cong)
+                                (name congruence)
                                 (arg
                                   (lambda
                                     (field_pat
@@ -2485,7 +2485,7 @@
                                                   (name p))))))))))))
                             (arg eq
                               (call
-                                (name sym)
+                                (name symmetry)
                                 (arg
                                   (name named))))))))))))
             (branch
@@ -2559,7 +2559,7 @@
                 (let
                   (name q)
                   (call
-                    (name div)
+                    (name nat_total_quotient)
                     (arg
                       (name t))
                     (arg
@@ -2600,7 +2600,7 @@
                 (let
                   (name three)
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -2652,7 +2652,7 @@
                 (let
                   (name whole)
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -2771,7 +2771,7 @@
                                           (name p))))))))))))
                     (arg eq
                       (call
-                        (name sym)
+                        (name symmetry)
                         (arg
                           (name step))))))))))))))
 (def above_of_fuel
@@ -2878,7 +2878,7 @@
                         (tail
                           (match
                             (call
-                              (name rem)
+                              (name nat_total_remainder)
                               (arg
                                 (name t))
                               (arg
@@ -2888,7 +2888,7 @@
                               (block
                                 (tail
                                   (call
-                                    (name trans)
+                                    (name transitivity)
                                     (arg
                                       (call
                                         (name above_of_last)
@@ -2902,7 +2902,7 @@
                                           (hole))))
                                     (arg
                                       (call
-                                        (name sym)
+                                        (name symmetry)
                                         (arg
                                           (call
                                             (name above_of_last)
@@ -2943,7 +2943,7 @@
                                           (name r))))))
                                 (tail
                                   (call
-                                    (name trans)
+                                    (name transitivity)
                                     (arg
                                       (call
                                         (name above_of_more)
@@ -2959,10 +2959,10 @@
                                           (name r))))
                                     (arg
                                       (call
-                                        (name trans)
+                                        (name transitivity)
                                         (arg
                                           (call
-                                            (name cong)
+                                            (name congruence)
                                             (arg
                                               (lambda
                                                 (field_pat
@@ -2976,10 +2976,10 @@
                                                           More)
                                                         (arg
                                                           (call
-                                                            (name sub)
+                                                            (name truncated_difference)
                                                             (arg
                                                               (call
-                                                                (name div)
+                                                                (name nat_total_quotient)
                                                                 (arg
                                                                   (name t))
                                                                 (arg
@@ -2992,7 +2992,7 @@
                                               (name inner))))
                                         (arg
                                           (call
-                                            (name sym)
+                                            (name symmetry)
                                             (arg
                                               (call
                                                 (name above_of_more)
@@ -3034,7 +3034,7 @@
           (name Equal)
           (arg
             (call
-              (name rem)
+              (name nat_total_remainder)
               (arg
                 (name t))
               (arg
@@ -3179,7 +3179,7 @@
                 (tail
                   (match
                     (call
-                      (name rem)
+                      (name nat_total_remainder)
                       (arg
                         (name t))
                       (arg
@@ -3194,7 +3194,7 @@
                               (name Equal)
                               (arg
                                 (call
-                                  (name rem)
+                                  (name nat_total_remainder)
                                   (arg
                                     (name t))
                                   (arg
@@ -3205,7 +3205,7 @@
                         (let
                           (name times)
                           (call
-                            (name cong)
+                            (name congruence)
                             (arg
                               (lambda
                                 (field_pat
@@ -3223,7 +3223,7 @@
                               (name none))))
                         (tail
                           (call
-                            (name trans)
+                            (name transitivity)
                             (arg
                               (call
                                 (name above_of_last)
@@ -3247,10 +3247,10 @@
                                   (hole))))
                             (arg
                               (call
-                                (name trans)
+                                (name transitivity)
                                 (arg
                                   (call
-                                    (name cong)
+                                    (name congruence)
                                     (arg
                                       (lambda
                                         (field_pat
@@ -3264,7 +3264,7 @@
                                                   Last)
                                                 (arg
                                                   (call
-                                                    (name sub)
+                                                    (name truncated_difference)
                                                     (arg
                                                       (name n))
                                                     (arg
@@ -3275,7 +3275,7 @@
                                         quotient))))
                                 (arg
                                   (call
-                                    (name sym)
+                                    (name symmetry)
                                     (arg
                                       (call
                                         (name above_of_last)
@@ -3300,7 +3300,7 @@
                               (name Equal)
                               (arg
                                 (call
-                                  (name rem)
+                                  (name nat_total_remainder)
                                   (arg
                                     (name t))
                                   (arg
@@ -3314,7 +3314,7 @@
                         (let
                           (name times)
                           (call
-                            (name cong)
+                            (name congruence)
                             (arg
                               (lambda
                                 (field_pat
@@ -3411,7 +3411,7 @@
                                       (hole))))
                                 (tail
                                   (call
-                                    (name trans)
+                                    (name transitivity)
                                     (arg
                                       (call
                                         (name above_of_more)
@@ -3437,10 +3437,10 @@
                                           (name m))))
                                     (arg
                                       (call
-                                        (name trans)
+                                        (name transitivity)
                                         (arg
                                           (call
-                                            (name cong)
+                                            (name congruence)
                                             (arg
                                               (lambda
                                                 (field_pat
@@ -3454,10 +3454,10 @@
                                                           More)
                                                         (arg
                                                           (call
-                                                            (name sub)
+                                                            (name truncated_difference)
                                                             (arg
                                                               (call
-                                                                (name div)
+                                                                (name nat_total_quotient)
                                                                 (arg
                                                                   (call
                                                                     (name mul)
@@ -3478,10 +3478,10 @@
                                                           (name a))))))))
                                             (arg
                                               (call
-                                                (name trans)
+                                                (name transitivity)
                                                 (arg
                                                   (call
-                                                    (name cong)
+                                                    (name congruence)
                                                     (arg
                                                       (lambda
                                                         (field_pat
@@ -3508,10 +3508,10 @@
                                                   (name inner))))))
                                         (arg
                                           (call
-                                            (name trans)
+                                            (name transitivity)
                                             (arg
                                               (call
-                                                (name cong)
+                                                (name congruence)
                                                 (arg
                                                   (lambda
                                                     (field_pat
@@ -3525,7 +3525,7 @@
                                                               More)
                                                             (arg
                                                               (call
-                                                                (name sub)
+                                                                (name truncated_difference)
                                                                 (arg
                                                                   (name n))
                                                                 (arg
@@ -3548,7 +3548,7 @@
                                                     quotient))))
                                             (arg
                                               (call
-                                                (name sym)
+                                                (name symmetry)
                                                 (arg
                                                   (call
                                                     (name above_of_more)
@@ -3645,7 +3645,7 @@
         (tail
           (match
             (call
-              (name rem)
+              (name nat_total_remainder)
               (arg
                 (name t))
               (arg
@@ -3660,7 +3660,7 @@
                       (name Equal)
                       (arg
                         (call
-                          (name rem)
+                          (name nat_total_remainder)
                           (arg
                             (name t))
                           (arg
@@ -3671,7 +3671,7 @@
                 (let
                   (name times)
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -3689,7 +3689,7 @@
                       (name none))))
                 (tail
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
                         (name fraction_whole)
@@ -3711,10 +3711,10 @@
                           (hole))))
                     (arg
                       (call
-                        (name trans)
+                        (name transitivity)
                         (arg
                           (call
-                            (name cong)
+                            (name congruence)
                             (arg
                               (lambda
                                 (field_pat
@@ -3728,7 +3728,7 @@
                                           Whole)
                                         (arg
                                           (call
-                                            (name sub)
+                                            (name truncated_difference)
                                             (arg
                                               (name n))
                                             (arg
@@ -3739,7 +3739,7 @@
                                 quotient))))
                         (arg
                           (call
-                            (name sym)
+                            (name symmetry)
                             (arg
                               (call
                                 (name fraction_whole)
@@ -3762,7 +3762,7 @@
                       (name Equal)
                       (arg
                         (call
-                          (name rem)
+                          (name nat_total_remainder)
                           (arg
                             (name t))
                           (arg
@@ -3776,7 +3776,7 @@
                 (let
                   (name times)
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -3873,10 +3873,10 @@
                         (let
                           (name rest)
                           (call
-                            (name trans)
+                            (name transitivity)
                             (arg
                               (call
-                                (name cong)
+                                (name congruence)
                                 (arg
                                   (lambda
                                     (field_pat
@@ -3906,7 +3906,7 @@
                                   (name named))))
                             (arg
                               (call
-                                (name trans)
+                                (name transitivity)
                                 (arg
                                   (call
                                     (name above_of_scale)
@@ -3957,7 +3957,7 @@
                                           (name r))))))))))
                         (tail
                           (call
-                            (name trans)
+                            (name transitivity)
                             (arg
                               (call
                                 (name fraction_frac)
@@ -3981,10 +3981,10 @@
                                   (name m))))
                             (arg
                               (call
-                                (name trans)
+                                (name transitivity)
                                 (arg
                                   (call
-                                    (name cong)
+                                    (name congruence)
                                     (arg
                                       (lambda
                                         (field_pat
@@ -3998,7 +3998,7 @@
                                                   Frac)
                                                 (arg
                                                   (call
-                                                    (name div)
+                                                    (name nat_total_quotient)
                                                     (arg
                                                       (call
                                                         (name mul)
@@ -4019,10 +4019,10 @@
                                       (name rest))))
                                 (arg
                                   (call
-                                    (name trans)
+                                    (name transitivity)
                                     (arg
                                       (call
-                                        (name cong)
+                                        (name congruence)
                                         (arg
                                           (lambda
                                             (field_pat
@@ -4054,7 +4054,7 @@
                                             quotient))))
                                     (arg
                                       (call
-                                        (name sym)
+                                        (name symmetry)
                                         (arg
                                           (call
                                             (name fraction_frac)
@@ -4150,10 +4150,10 @@
                               (name Equal)
                               (arg
                                 (call
-                                  (name sub)
+                                  (name truncated_difference)
                                   (arg
                                     (call
-                                      (name div)
+                                      (name nat_total_quotient)
                                       (arg
                                         (call
                                           (name add)
@@ -4170,7 +4170,7 @@
                           (hole))
                         (tail
                           (call
-                            (name trans)
+                            (name transitivity)
                             (arg
                               (call
                                 (name above_of_last)
@@ -4189,7 +4189,7 @@
                                   (hole))))
                             (arg
                               (call
-                                (name cong)
+                                (name congruence)
                                 (arg
                                   (lambda
                                     (field_pat
@@ -4304,7 +4304,7 @@
                                       (name Equal)
                                       (arg
                                         (call
-                                          (name rem)
+                                          (name nat_total_remainder)
                                           (arg
                                             (call
                                               (name add)
@@ -4335,10 +4335,10 @@
                                       (name Equal)
                                       (arg
                                         (call
-                                          (name sub)
+                                          (name truncated_difference)
                                           (arg
                                             (call
-                                              (name div)
+                                              (name nat_total_quotient)
                                               (arg
                                                 (call
                                                   (name add)
@@ -4373,7 +4373,7 @@
                                       (name f1))))
                                 (tail
                                   (call
-                                    (name trans)
+                                    (name transitivity)
                                     (arg
                                       (call
                                         (name above_of_more)
@@ -4402,10 +4402,10 @@
                                           (name b1))))
                                     (arg
                                       (call
-                                        (name trans)
+                                        (name transitivity)
                                         (arg
                                           (call
-                                            (name cong)
+                                            (name congruence)
                                             (arg
                                               (lambda
                                                 (field_pat
@@ -4435,7 +4435,7 @@
                                               (name whole))))
                                         (arg
                                           (call
-                                            (name cong)
+                                            (name congruence)
                                             (arg
                                               (lambda
                                                 (field_pat
@@ -4453,10 +4453,10 @@
                                                           (name c))))))))
                                             (arg
                                               (call
-                                                (name trans)
+                                                (name transitivity)
                                                 (arg
                                                   (call
-                                                    (name cong)
+                                                    (name congruence)
                                                     (arg
                                                       (lambda
                                                         (field_pat
@@ -4474,7 +4474,7 @@
                                                                   (name x))))))))
                                                     (arg
                                                       (call
-                                                        (name sym)
+                                                        (name symmetry)
                                                         (arg
                                                           (name named))))))
                                                 (arg
@@ -4520,10 +4520,10 @@
                       (name Equal)
                       (arg
                         (call
-                          (name sub)
+                          (name truncated_difference)
                           (arg
                             (call
-                              (name div)
+                              (name nat_total_quotient)
                               (arg
                                 (call
                                   (ctor Succ)
@@ -4538,7 +4538,7 @@
                   (hole))
                 (tail
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
                         (name fraction_whole)
@@ -4553,7 +4553,7 @@
                           (hole))))
                     (arg
                       (call
-                        (name cong)
+                        (name congruence)
                         (arg
                           (lambda
                             (field_pat
@@ -4662,7 +4662,7 @@
                               (name Equal)
                               (arg
                                 (call
-                                  (name rem)
+                                  (name nat_total_remainder)
                                   (arg
                                     (call
                                       (name add)
@@ -4695,7 +4695,7 @@
                               (name T))))
                         (tail
                           (call
-                            (name trans)
+                            (name transitivity)
                             (arg
                               (call
                                 (name fraction_frac)
@@ -4719,10 +4719,10 @@
                                   (name b1))))
                             (arg
                               (call
-                                (name trans)
+                                (name transitivity)
                                 (arg
                                   (call
-                                    (name cong)
+                                    (name congruence)
                                     (arg
                                       (lambda
                                         (field_pat
@@ -4754,7 +4754,7 @@
                                         quotient))))
                                 (arg
                                   (call
-                                    (name cong)
+                                    (name congruence)
                                     (arg
                                       (lambda
                                         (field_pat
@@ -4772,10 +4772,10 @@
                                                   (name c))))))))
                                     (arg
                                       (call
-                                        (name trans)
+                                        (name transitivity)
                                         (arg
                                           (call
-                                            (name cong)
+                                            (name congruence)
                                             (arg
                                               (lambda
                                                 (field_pat
@@ -4793,7 +4793,7 @@
                                                           (name x))))))))
                                             (arg
                                               (call
-                                                (name sym)
+                                                (name symmetry)
                                                 (arg
                                                   (name named))))))
                                         (arg
@@ -4939,18 +4939,18 @@
               (name b1))))
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
-                (name sym)
+                (name symmetry)
                 (arg
                   (name first))))
             (arg
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -4973,10 +4973,10 @@
                       (name tops))))
                 (arg
                   (call
-                    (name trans)
+                    (name transitivity)
                     (arg
                       (call
-                        (name cong)
+                        (name congruence)
                         (arg
                           (lambda
                             (field_pat
@@ -5921,7 +5921,7 @@
       (block
         (tail
           (call
-            (name cong)
+            (name congruence)
             (arg
               (lambda
                 (field_pat
@@ -6212,7 +6212,7 @@
                       (name T))))))
             (arg
               (call
-                (name pow2)
+                (name power_of_two)
                 (arg
                   (number 64)))))))
       (result
@@ -6285,7 +6285,7 @@
                       (name T))))))
             (arg
               (call
-                (name pow2)
+                (name power_of_two)
                 (arg
                   (number 64)))))))
       (result
@@ -6360,7 +6360,7 @@
                       (name T))))))
             (arg
               (call
-                (name pow2)
+                (name power_of_two)
                 (arg
                   (number 64)))))))
       (binder second
@@ -6396,7 +6396,7 @@
                       (name T))))))
             (arg
               (call
-                (name pow2)
+                (name power_of_two)
                 (arg
                   (number 64)))))))
       (result
@@ -6489,7 +6489,7 @@
                     (name T))))))
           (arg
             (call
-              (name pow2)
+              (name power_of_two)
               (arg
                 (number 64)))))))
     (binder second
@@ -6525,7 +6525,7 @@
                     (name T))))))
           (arg
             (call
-              (name pow2)
+              (name power_of_two)
               (arg
                 (number 64)))))))
     (binder same
@@ -6591,7 +6591,7 @@
                   (name at))))))
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
                 (name with_address_twice)
@@ -7143,7 +7143,7 @@
               (repeat
                 (ctor Uninit)
                 (call
-                  (name sub)
+                  (name truncated_difference)
                   (arg
                     (name n))
                   (arg
@@ -7214,7 +7214,7 @@
                                 (repeat
                                   (ctor Uninit)
                                   (call
-                                    (name sub)
+                                    (name truncated_difference)
                                     (arg
                                       (call
                                         (name nat)
@@ -7688,7 +7688,7 @@
                         (repeat
                           (ctor Uninit)
                           (call
-                            (name sub)
+                            (name truncated_difference)
                             (arg
                               (name n))
                             (arg
@@ -7766,7 +7766,7 @@
                                           (repeat
                                             (ctor Uninit)
                                             (call
-                                              (name sub)
+                                              (name truncated_difference)
                                               (arg
                                                 (call
                                                   (name nat)
@@ -8863,7 +8863,7 @@
                         (name k))
                       (arg count
                         (call
-                          (name sub)
+                          (name truncated_difference)
                           (arg
                             (name n))
                           (arg
@@ -8928,7 +8928,7 @@
                   (name T))
                 (arg
                   (call
-                    (name sub)
+                    (name truncated_difference)
                     (arg
                       (name n))
                     (arg
@@ -8966,7 +8966,7 @@
                     (name k))
                   (arg count
                     (call
-                      (name sub)
+                      (name truncated_difference)
                       (arg
                         (name n))
                       (arg
@@ -9589,19 +9589,19 @@
                       (name m))))
                 (arg
                   (call
-                    (name sub)
+                    (name truncated_difference)
                     (arg
                       (name j))
                     (arg
                       (name i))))
                 (arg count
                   (call
-                    (name sub)
+                    (name truncated_difference)
                     (arg
                       (name m))
                     (arg
                       (call
-                        (name sub)
+                        (name truncated_difference)
                         (arg
                           (name j))
                         (arg
@@ -9643,19 +9643,19 @@
                   (name m))))
             (arg
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (name j))
                 (arg
                   (name i))))
             (arg
               (call
-                (name sub)
+                (name truncated_difference)
                 (arg
                   (name m))
                 (arg
                   (call
-                    (name sub)
+                    (name truncated_difference)
                     (arg
                       (name j))
                     (arg
@@ -9679,7 +9679,7 @@
                 (name add)
                 (arg
                   (call
-                    (name sub)
+                    (name truncated_difference)
                     (arg
                       (name j))
                     (arg
@@ -9704,20 +9704,20 @@
               (number 1))))
         (tail
           (call
-            (name trans)
+            (name transitivity)
             (arg
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (name inner))
                 (arg
                   (name outer))))
             (arg
               (call
-                (name trans)
+                (name transitivity)
                 (arg
                   (call
-                    (name cong)
+                    (name congruence)
                     (arg
                       (lambda
                         (field_pat
@@ -9737,7 +9737,7 @@
                       (hole))))
                 (arg
                   (call
-                    (name sym)
+                    (name symmetry)
                     (arg
                       (name there))))))))))))
 (def apart_first
@@ -10147,7 +10147,7 @@
                 (name p))
               (arg k
                 (call
-                  (name sub)
+                  (name truncated_difference)
                   (arg
                     (name j))
                   (arg
@@ -10178,19 +10178,19 @@
                         (name m))))
                   (arg
                     (call
-                      (name sub)
+                      (name truncated_difference)
                       (arg
                         (name j))
                       (arg
                         (name i))))
                   (arg count
                     (call
-                      (name sub)
+                      (name truncated_difference)
                       (arg
                         (name m))
                       (arg
                         (call
-                          (name sub)
+                          (name truncated_difference)
                           (arg
                             (name j))
                           (arg
@@ -10209,7 +10209,7 @@
                   (name drop)
                   (arg
                     (call
-                      (name sub)
+                      (name truncated_difference)
                       (arg
                         (name j))
                       (arg
@@ -10784,7 +10784,7 @@
             (name Equal)
             (arg
               (call
-                (name rem)
+                (name nat_total_remainder)
                 (arg
                   (call
                     (name nat)
@@ -10882,6 +10882,6 @@
                             (name T))))))
                   (arg
                     (call
-                      (name pow2)
+                      (name power_of_two)
                       (arg
                         (number 64)))))))))))))

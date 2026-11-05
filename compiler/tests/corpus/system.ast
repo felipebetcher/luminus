@@ -2547,7 +2547,7 @@
         (tail
           (match
             (call
-              (name convert_checked)
+              (name checked_convert)
               (arg x
                 (name got))
               (arg sign
@@ -2753,7 +2753,7 @@
         (tail
           (match
             (call
-              (name convert_checked)
+              (name checked_convert)
               (arg x
                 (name got))
               (arg sign
@@ -3233,7 +3233,7 @@
                     (name u64))
                   (match
                     (call
-                      (name convert_checked)
+                      (name checked_convert)
                       (arg x
                         (path
                           (name status)
@@ -3449,7 +3449,7 @@
             (field_pat to
               (name seconds)))
           (call
-            (name convert_wrap)
+            (name wrapping_convert)
             (arg x
               (path
                 (name time)
@@ -3463,7 +3463,7 @@
             (field_pat to
               (name part)))
           (call
-            (name convert_wrap)
+            (name wrapping_convert)
             (arg x
               (path
                 (name time)
@@ -3517,7 +3517,7 @@
             (field_pat to
               (name seconds)))
           (call
-            (name convert_wrap)
+            (name wrapping_convert)
             (arg x
               (binary /
                 (name nanoseconds)
@@ -3531,7 +3531,7 @@
             (field_pat to
               (name rest)))
           (call
-            (name convert_wrap)
+            (name wrapping_convert)
             (arg x
               (binary %
                 (name nanoseconds)
@@ -3697,7 +3697,7 @@
         (tail
           (match
             (call
-              (name sub_checked)
+              (name checked_difference)
               (arg a
                 (name later))
               (arg b
@@ -3708,13 +3708,13 @@
                   (field_pat value
                     (tuple
                       (field_pat
-                        (name diff))))))
+                        (name difference))))))
               (block
                 (tail
                   (call
                     (ctor Some)
                     (arg value
-                      (name diff))))))
+                      (name difference))))))
             (branch
               (ctor Error)
               (block
@@ -3735,7 +3735,7 @@
         (tail
           (match
             (call
-              (name add_checked)
+              (name checked_sum)
               (arg a
                 (name now))
               (arg b
@@ -4587,7 +4587,7 @@
             (field_pat result
               (name port)))
           (call
-            (name bswap)
+            (name swap_bytes)
             (arg a
               (path
                 (name endpoint)
@@ -4597,7 +4597,7 @@
             (field_pat result
               (name address)))
           (call
-            (name bswap)
+            (name swap_bytes)
             (arg a
               (path
                 (name endpoint)
@@ -4649,7 +4649,7 @@
             (field_pat result
               (name port)))
           (call
-            (name bswap)
+            (name swap_bytes)
             (arg a
               (path
                 (name address)
@@ -4659,7 +4659,7 @@
             (field_pat result
               (name number)))
           (call
-            (name bswap)
+            (name swap_bytes)
             (arg a
               (path
                 (name address)
@@ -7976,7 +7976,7 @@
         (tail
           (match
             (call
-              (name convert_checked)
+              (name checked_convert)
               (arg x
                 (name got))
               (arg sign
@@ -8184,7 +8184,7 @@
         (tail
           (match
             (call
-              (name convert_checked)
+              (name checked_convert)
               (arg x
                 (name got))
               (arg sign
@@ -8594,7 +8594,7 @@
             (field_pat
               (name to)))
           (call
-            (name convert_wrap)
+            (name wrapping_convert)
             (arg x
               (name milliseconds))
             (arg sign

@@ -1,4 +1,4 @@
-// The interpreted heads are the literals, `.Zero`, `.Succ`, `add`, `sub` and
+// The interpreted heads are the literals, `.Zero`, `.Succ`, `add`, `truncated_difference` and
 // `half` (lang.md 3.1). `times` is none of them, so `times(a, b)` is an atom,
 // an opaque number with no tie to `a` and to `b`.
 // The goal is true, and a product of two unknowns is outside the fragment, so

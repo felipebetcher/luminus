@@ -1,7 +1,7 @@
 error[LUS3001]: an arithmetic hole fails: this hole has to prove `index < length(held.items)`, and these numbers break it
   --> main.lus:20:91
    |
-20 |     stored = set_nth_append(held.items, [.Uninit; sub(held.cap, held.len)], index, value, _);
+20 |     stored = set_nth_append(held.items, [.Uninit; truncated_difference(held.cap, held.len)], index, value, _);
    |                                                                                           ^
    = goal: index < length(held.items)
    = hypotheses: held.self.len_ok, held.self.cap_ok, in_cap, same_len, the steps of the contents on `length(set_nth(held.items, index, value))`

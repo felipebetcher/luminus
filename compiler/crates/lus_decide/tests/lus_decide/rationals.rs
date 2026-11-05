@@ -287,7 +287,7 @@ fn the_integers_beside_a_part_are_still_whole() {
 
 #[test]
 fn a_truncated_sub_beside_a_part_is_still_read() {
-    // `d = sub(n, m)` with `m > n`, and the negated goal `d >= 1`.
+    // `d = truncated_difference(n, m)` with `m > n`, and the negated goal `d >= 1`.
     let mut problem = Problem {
         unknowns: 4,
         rational: BTreeSet::from([Unknown(3)]),

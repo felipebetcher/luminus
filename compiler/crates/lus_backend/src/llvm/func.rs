@@ -1076,7 +1076,7 @@ impl<'a> Func<'a> {
     /// One instruction on floats (`lang.md` 5). Each is one instruction or
     /// intrinsic of LLVM with no flag, so none reads or changes the
     /// floating-point environment: `bitcast`; `fneg`, `llvm.fabs` and
-    /// `llvm.copysign`, which change the sign bit alone; `llvm.is.fpclass`
+    /// `llvm.copy_sign`, which change the sign bit alone; `llvm.is.fpclass`
     /// and `fcmp`; `llvm.fptosi.sat` and `llvm.fptoui.sat`, which saturate
     /// and give zero for a NaN where a plain `fptosi` gives poison; and
     /// `sitofp` and `uitofp`, which round to the nearest, ties to even.
@@ -1290,12 +1290,12 @@ impl<'a> Func<'a> {
     /// One instruction on vectors (`lang.md` 5). Each is one instruction or
     /// intrinsic of LLVM on the vector type `<n x iW>`, with no flag:
     /// `extractelement` and `insertelement`; `shufflevector` of two operands
-    /// at the constant mask of the indices of a key; `add`, `sub`, `mul`, `and`,
+    /// at the constant mask of the indices of a key; `add`, `truncated_difference`, `mul`, `and`,
     /// `or`, `xor`, `shl`, `lshr` and `ashr`, whose counts a proof keeps
     /// below the width, so none is poison; `llvm.umin` and its like, and a
     /// rotation as `llvm.fshl` or `llvm.fshr` of the operand with itself;
     /// `llvm.ctpop`, `llvm.ctlz` and `llvm.cttz` with `false`, so a lane of
-    /// zero gives the width, `llvm.bswap` and `llvm.bitreverse`; and
+    /// zero gives the width, `llvm.swap_bytes` and `llvm.reverse_bits`; and
     /// `llvm.vector.reduce.add` and its like.
     ///
     /// Three are two instructions of LLVM, written together. A splat is
@@ -1416,7 +1416,7 @@ impl<'a> Func<'a> {
                         let _ = writeln!(out, "  {into} = xor {kind} {operand}, splat ({lane} -1)");
                         return Ok(());
                     }
-                    // LLVM has `bswap` of whole pairs of bytes only, and the
+                    // LLVM has `swap_bytes` of whole pairs of bytes only, and the
                     // bytes of one byte are that byte.
                     UnaryOp::SwapBytes if ty.lane() == Ty::I8 => {
                         let _ = writeln!(out, "  {into} = bitcast {kind} {operand} to {kind}");
@@ -1494,7 +1494,7 @@ impl<'a> Func<'a> {
     }
 
     /// One operation on one integer. Flipping every bit is an `xor` with
-    /// all ones, and the bytes of one byte are that byte: LLVM has `bswap`
+    /// all ones, and the bytes of one byte are that byte: LLVM has `swap_bytes`
     /// of whole pairs of bytes only.
     fn int_unary(
         &mut self,

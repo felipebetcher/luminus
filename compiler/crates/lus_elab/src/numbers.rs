@@ -344,7 +344,7 @@ fn machine_read<'r>(ctx: &mut Ctx<'_, 'r>, operands: &[Operand<'r>; 2]) -> Elab<
     Ok(false)
 }
 
-/// The number whose constructor an operand is: `.Succ` of `Nat`, `.NonNeg`
+/// The number whose constructor an operand is: `.Succ` of `Nat`, `.NonNegative`
 /// of `Int`. The numbers are the only ones with constructors.
 fn constructor_number<'r>(
     ctx: &mut Ctx<'_, 'r>,

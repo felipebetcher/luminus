@@ -111,7 +111,7 @@ fn shift(ty: Ty, b: u64) -> Result<u32, NoResult> {
 }
 
 /// What an [`IntOp`] gives of two integers of a type, as bits. An `add`, a
-/// `sub` and a `mul` give the value modulo two to the width whatever a
+/// `truncated_difference` and a `mul` give the value modulo two to the width whatever a
 /// proof said; [`wraps`] says whether that proof held.
 pub fn int_op(op: IntOp, ty: Ty, a: u64, b: u64) -> Result<u64, NoResult> {
     let (x, y) = (a & mask(ty), b & mask(ty));
@@ -196,7 +196,7 @@ pub fn wide(op: WideOp, ty: Ty, a: u64, b: u64, carry: u64) -> Result<(u64, u64)
     })
 }
 
-/// True when an `add`, a `sub` or a `mul` that a proof says does not wrap
+/// True when an `add`, a `truncated_difference` or a `mul` that a proof says does not wrap
 /// wraps all the same.
 pub fn wraps(op: IntOp, ty: Ty, a: u64, b: u64) -> bool {
     let wrap = match op {

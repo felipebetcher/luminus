@@ -553,7 +553,7 @@ fn the_oracle_reads_the_classes_off_the_fields() {
 }
 
 /// `bitcast` both ways, and each change of the sign on every sample, and
-/// `copysign` on every pair.
+/// `copy_sign` on every pair.
 fn sign_program(ty: &str) -> Checks {
     let mut checks = Checks::new();
     let all = samples(ty);

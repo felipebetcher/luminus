@@ -1,5 +1,5 @@
 //! `loop`, and how a recursion ends (`lang.md` 2.14 and 2.8), over the real
-//! library, so that `Acc`, `wf_nat` and `Lt` are the ones the prelude
+//! library, so that `Accessible`, `nat_well_founded` and `Lt` are the ones the prelude
 //! defines.
 //!
 //! Each test writes one file beside `std/` and reads the core term the
@@ -179,7 +179,7 @@ fn a_structural_function_takes_no_fuel() {
 
 /// A loop over `u64` state: no state goes down structurally, so the checker
 /// finds the measure from the test that leaves and makes the fuel
-/// (`lang.md` 2.14, step 2): a state `Acc(Nat, Lt, m)` started at `wf_nat`,
+/// (`lang.md` 2.14, step 2): a state `Accessible(Nat, Lt, m)` started at `nat_well_founded`,
 /// and `below(_)` at each call.
 const COUNTED_LOOP: &str = "\
 pub count_up = function (upper: u64) -> u64 {
@@ -318,7 +318,7 @@ fn a_rewind_leaves_no_trace_of_the_first_attempt() {
 
 /// A `function` whose measure the checker finds: the declared function
 /// keeps its binders and calls an inner `Fix` that takes the fuel, entered
-/// with `wf_nat` (`lang.md` 2.14).
+/// with `nat_well_founded` (`lang.md` 2.14).
 const COUNTED_FUNCTION: &str = "\
 pub last = function (index: u64, upper: u64) -> u64 {
     .Yes(proof = more) = index < upper else {
@@ -424,7 +424,7 @@ fn a_loop_with_no_measure_cannot_be_proved_to_end() {
 
 /// A side of a test that holds a loop leaves when that loop's `self` is its
 /// only call: inside the inner loop `self` names it, not the outer one
-/// (`lang.md` 2.14). So `sub(2, nat(k))` is a candidate, and goes down.
+/// (`lang.md` 2.14). So `truncated_difference(2, nat(k))` is a candidate, and goes down.
 const AN_INNER_LOOP_ON_THE_SIDE_THAT_LEAVES: &str = "\
 pub f = function (a: u64) -> u64 {
     loop (k: u64 = and(a, b = 1).result) {
@@ -863,8 +863,8 @@ fn a_loop_that_never_ends_forced_by_the_body_is_refused_for_its_end() {
 }
 
 /// A function whose measure the checker found computes at closed
-/// arguments: its fuel starts from `wf_nat`, and `acc_below` of the prelude
-/// gives the `Acc` of each next turn by taking the number apart, never the
+/// arguments: its fuel starts from `nat_well_founded`, and `acc_below` of the prelude
+/// gives the `Accessible` of each next turn by taking the number apart, never the
 /// proof a hole gave (`lang.md` 2.14).
 const AN_INFERRED_MEASURE_COMPUTES: &str = "\
 bits = function (n: Nat) -> Nat {

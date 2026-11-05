@@ -142,9 +142,9 @@ first_out = tracked function (
 ) -> (published: Published(id, a, b, mark, alive, 1)) {
     match published {
         .None(token = held) { (published = .One(one = .Refl, w1 = w1, wrote1 = wrote1, first = first, token = held)) }
-        .One(one = bad) { match trans(sym(from_zero), bad) { } }
-        .Two(two = bad) { match trans(sym(from_zero), bad) { } }
-        .Taken(two = bad) { match trans(sym(from_zero), bad) { } }
+        .One(one = bad) { match transitivity(symmetry(from_zero), bad) { } }
+        .Two(two = bad) { match transitivity(symmetry(from_zero), bad) { } }
+        .Taken(two = bad) { match transitivity(symmetry(from_zero), bad) { } }
     }
 };
 
@@ -164,12 +164,12 @@ second_out = tracked function (
     published: Published(id, a, b, mark, alive, old),
 ) -> (published: Published(id, a, b, mark, alive, 2)) {
     match published {
-        .None(zero = bad) { match trans(sym(from_one), bad) { } }
+        .None(zero = bad) { match transitivity(symmetry(from_one), bad) { } }
         .One(w1 = w1, wrote1 = wrote1, first = first, token = held) {
             (published = .Two(two = .Refl, w1 = w1, wrote1 = wrote1, first = first, w2 = w2, wrote2 = wrote2, second = second, token = held))
         }
-        .Two(two = bad) { match trans(sym(from_one), bad) { } }
-        .Taken(two = bad) { match trans(sym(from_one), bad) { } }
+        .Two(two = bad) { match transitivity(symmetry(from_one), bad) { } }
+        .Taken(two = bad) { match transitivity(symmetry(from_one), bad) { } }
     }
 };
 
@@ -195,7 +195,7 @@ count = function (state: Counter, thread: ThreadId, done: List(Event), host: Hos
     );
     (le = up1) = atomic.le_trans(left = atomic.le_join_left(a = v1, b = view(w0)).le, right = atomic.le_trans(left = grew1, right = carried1).le);
     (kept = first) = atomic.at_mono(le = up1, kept = held1);
-    (published = one_out) = first_out(a, b, mark = state.mark, alive = state.alive, from_zero = sym(cong(function (x) { nat(x) }, was_zero)), wrote1 = wrote1, first = first);
+    (published = one_out) = first_out(a, b, mark = state.mark, alive = state.alive, from_zero = symmetry(congruence(function (x) { nat(x) }, was_zero)), wrote1 = wrote1, first = first);
     invariant.close(handle = fact, inside = (published = one_out));
     atomic.at_elim(kept = lent1);
     (held = turn_now) = atomic.at_elim(kept = turn1);
@@ -214,7 +214,7 @@ count = function (state: Counter, thread: ThreadId, done: List(Event), host: Hos
     );
     (le = up2) = atomic.le_trans(left = atomic.le_join_left(a = v2).le, right = atomic.le_trans(left = grew2, right = carried2).le);
     (kept = second) = atomic.at_mono(le = up2, kept = held2);
-    (published = two_out) = second_out(a, b, mark = state.mark, alive = state.alive, from_one = sym(cong(function (x) { nat(x) }, was_one)), wrote2 = wrote2, second = second);
+    (published = two_out) = second_out(a, b, mark = state.mark, alive = state.alive, from_one = symmetry(congruence(function (x) { nat(x) }, was_one)), wrote2 = wrote2, second = second);
     invariant.close(handle = fact, inside = (published = two_out));
     atomic.at_elim(kept = lent2);
     (held = turn_last) = atomic.at_elim(kept = turn2);

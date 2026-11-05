@@ -3,7 +3,7 @@
 //! A value of type `A` used where `B` is expected, with `A` and `B` the same
 //! type former at arguments that differ, is wrapped in `cast` of the prelude
 //! and the checker owes one equation for each differing argument. These tests
-//! run against the real `std/`, so `Nat`, `add`, `sub`, `Equal` and `cast`
+//! run against the real `std/`, so `Nat`, `add`, `truncated_difference`, `Equal` and `cast`
 //! are the ones the library defines.
 
 use crate::std_lib;
@@ -673,7 +673,7 @@ pub probe = function (T: Type, item: ghost T, a: Nat, b: Nat, t: Tag(item, a + b
     assert!(out.dump.contains("cast_with("), "{}", out.dump);
 }
 
-/// A proof the checker writes for a hole is a chain of `cong`, and the
+/// A proof the checker writes for a hole is a chain of `congruence`, and the
 /// function of one that names a value of a type variable is closed too
 /// (`lang.md` 3.4): here `function (x) { .Cons(item, x) }`.
 #[test]

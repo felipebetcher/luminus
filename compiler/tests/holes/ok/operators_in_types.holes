@@ -15,7 +15,7 @@ hole compiler/tests/holes/ok/operators_in_types/main.lus:18:31
   hypothesis cap_ok: len <= cap
   decided
 hole compiler/tests/holes/ok/operators_in_types/main.lus:27:9
-  goal Fits(Add, len, 1)
+  goal Fits(Sum, len, 1)
   hypothesis small: len < 100
   hypothesis same: nat(len) + 1 == len + 1
   decided

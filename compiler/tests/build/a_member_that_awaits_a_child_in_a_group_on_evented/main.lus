@@ -80,7 +80,7 @@ map = async function (gc: Ref(GroupCell(double, 2)), owned: Alloc(gc), opened: G
                                 (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = double.Output(got_args), access = finished);
                                 puts(text = "an item came back");
                                 (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = double, n = 2, args = got_args, joining = joining, result = emptied);
-                                self(item, total = add_wrap(a = total, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
+                                self(item, total = wrapping_sum(a = total, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
                             }
                             .NotYet(group = waiting) { self(item, total, held = .Held(seated = seated, group = waiting)) }
                             .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
@@ -101,7 +101,7 @@ map = async function (gc: Ref(GroupCell(double, 2)), owned: Alloc(gc), opened: G
                         (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = double.Output(got_args), access = finished);
                         puts(text = "an item came back");
                         (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = double, n = 2, args = got_args, joining = joining, result = emptied);
-                        self(item, total = add_wrap(a = total, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
+                        self(item, total = wrapping_sum(a = total, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
                     }
                     .NotYet(group = waiting) { self(item, total, held = .Held(seated = seated, group = waiting)) }
                     .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {

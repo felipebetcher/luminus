@@ -20,4 +20,4 @@ of_i64 = Ord(i64, function (a: i64, b: i64) { Less(Signed, W64, a, b); }, functi
 max : function (T: free Type, ord: const Ord(T), a: T, b: T) -> T
 roles max(T implicit, ord implicit, a named, b named)
 max = function (T: free Type, ord: const Ord(T), a: T, b: T) { { ord.lt(a, b): free Decision(ord.less(a, b)) = ord.lt(a, b); match ord.lt(a, b) as _ return T { Yes(proof: proof) with (_: ghost Equal(Decision(ord.less(a, b)), ord.lt(a, b), Yes(ord.less(a, b), proof))) => b, No(refutation: refutation) with (_: ghost Equal(Decision(ord.less(a, b)), ord.lt(a, b), No(ord.less(a, b), refutation))) => a, }; }; }
-roles Ord.Ord(less implicit, lt named, eq named, trans implicit, total implicit)
+roles Ord.Ord(less implicit, lt named, eq named, transitivity implicit, total implicit)
