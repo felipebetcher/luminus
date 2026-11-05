@@ -36,25 +36,26 @@
           (match
             (name e)))))))
 (def (pub) Eq
-  (type_def
-    (params
-      (binder T
+  (mark prop
+    (type_def
+      (params
+        (binder T
+          (type
+            (type)))
+        (binder left
+          (type
+            (name T)))
+        (binder right
+          (type
+            (name T))))
+      (ctor_decl (pub) Refl
         (type
-          (type)))
-      (binder left
-        (type
-          (name T)))
-      (binder right
-        (type
-          (name T))))
-    (ctor_decl (pub) Refl
-      (type
-        (call
-          (self_type)
-          (arg
-            (name left))
-          (arg
-            (name left)))))))
+          (call
+            (self_type)
+            (arg
+              (name left))
+            (arg
+              (name left))))))))
 (def (pub) sym
   (function
     (binder T
