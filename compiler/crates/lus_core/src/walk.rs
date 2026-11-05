@@ -114,6 +114,16 @@ pub(crate) trait Rules<'r>: Sized {
         Ok(false)
     }
 
+    /// What the judgment says of `ty` by its sort alone, before the type is
+    /// forced and before any fact is read: `Some` answers for it.
+    fn by_sort(
+        _walk: &mut Walk<'_, 'r, Self>,
+        _ty: &Value<'r>,
+        _rec: u32,
+    ) -> Result<Option<Self::Answer>, CoreError> {
+        Ok(None)
+    }
+
     /// A declared type at its arguments, or a call of a definition that does
     /// not reduce.
     fn declared(
@@ -370,6 +380,27 @@ impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
     /// `crate::depth::Depth::function`, `crate::objective::Judge::declared`,
     /// `crate::check::nosize::is_runtime`,
     /// `crate::check::chosen::Holds::function`, [`Walk::class_of_whole`].
+    /// Whether a type where the walk stands is of sort `proposition`: what its
+    /// declaration says, before the branches it unfolds to (rule 2 of
+    /// `lang.md` 1.3).
+    ///
+    /// # Cost
+    ///
+    /// One [`crate::class::is_claim`] with the types of the variables the
+    /// walk opened.
+    ///
+    /// # Called by
+    ///
+    /// `crate::objective::Judge::by_sort`.
+    pub(crate) fn is_proposition(&self, ty: &Value<'r>) -> Result<bool, CoreError> {
+        let outer = self.outer.depth();
+        let lookup = |level: Lvl| match level.0.checked_sub(outer) {
+            None => self.outer.type_of(level),
+            Some(at) => self.inner.get(at as usize).and_then(|opened| opened.ty),
+        };
+        crate::class::is_claim(self.cx, Locals::Lookup(self.level(), &lookup), ty)
+    }
+
     pub(crate) fn class(&self, ty: &Value<'r>) -> Result<Class4, CoreError> {
         let outer = self.outer.depth();
         let lookup = |level: Lvl| match level.0.checked_sub(outer) {
@@ -489,6 +520,9 @@ impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
             return Err(CoreError::TooDeep);
         }
         let next = rec.saturating_add(1);
+        if let Some(answer) = R::by_sort(self, &ty, next)? {
+            return Ok(answer);
+        }
         if R::fact(self, &ty, next)? {
             // A fact reads the terms of a part, which the induction past
             // terms that differ takes to be read by nothing.

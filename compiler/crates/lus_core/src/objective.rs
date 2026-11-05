@@ -18,6 +18,9 @@
 //!   projection, and a call that does not reduce are not decided: a fact
 //!   `Objective` of that part in scope answers.
 //!
+//! A type of sort `proposition` is objective by its sort, before any of
+//! this is read.
+//!
 //! Held at `ghost`, as what a lambda captures is, a declared type of class
 //! `tracked` counts as objective, and a fact `Capturable` of a part answers
 //! as well (`lang.md` 2.5).
@@ -241,6 +244,21 @@ impl<'r> Rules<'r> for Judge<'_, 'r> {
 
     fn goes_on(_: &Walk<'_, 'r, Self>, answer: &Objective<'r>) -> bool {
         answer.is_yes()
+    }
+
+    /// A type of sort `proposition` is objective whatever it is made of, with
+    /// no look inside and no fact (`lang.md` 3.8): no fact of one thread is a
+    /// proposition, and a field of a `proposition type` is a proposition, a
+    /// value its indices fix, or of a type that is objective (`lang.md`
+    /// 2.4). That covers a variable `P: proposition Type`, a relation of an
+    /// instance, `order.Less(a, b)`, and a call that does not reduce whose
+    /// definition declares `-> proposition Type`.
+    fn by_sort(
+        walk: &mut Walk<'_, 'r, Self>,
+        ty: &Value<'r>,
+        _: u32,
+    ) -> Result<Option<Objective<'r>>, CoreError> {
+        Ok(walk.is_proposition(ty)?.then_some(Objective::Yes))
     }
 
     /// A fact in scope says it of the whole type, whatever it is made of.
