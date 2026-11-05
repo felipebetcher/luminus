@@ -741,7 +741,7 @@ the checker computes from `T` once the head of `T` is known:
 | a `type`, `a` and `b` written with one constructor | the tuple of the equalities of its fields, each under the earlier ones |
 | a `type` of one constructor and no index, `a` or `b` not written with it | the same tuple, the side not written with the constructor read through its projections (**Eta**) |
 | a `type`, `a` and `b` written with two constructors | `Empty` |
-| `Quotient(U, r)`, `a` and `b` written `.Class(u)` and `.Class(v)` | `Equivalent(U, r, u, v)` |
+| `Quotient(r, T = U, objective = o)`, `a` and `b` written `.Class(u)` and `.Class(v)` | `Equivalent(r, u, v, T = U, objective = o)`, with the `objective` of the quotient |
 | `Type`: two function types of one kind | the equality of the parameter types, and under it the equality of the result types; `Empty` where they have different counts of parameters |
 | `Type`: two tuple types | the equality of each field type, under the earlier fields cast from one to the other; `Empty` where they have different lengths |
 | `Type`: two function types of two kinds | `Empty` |
@@ -782,16 +782,23 @@ extensionality are proofs and no `external`:
 same: Equal(f, g) = function (x) { add_zero(x) };    // f(x) = x + 0 and g(x) = x
 ```
 
-**Quotients.** `Quotient(T, Related)` of the prelude is the values of `T`,
-where two related values are one value. `Related` is any function `function
-(a: T, b: T) -> proposition Type`, and `T` is implicit, found from its type:
-`Bag = Quotient(Permutation)`. A value is made by `.Class(value)`, and the
-program holds the value with no tag, as a type of one constructor and one
-field is held (section 5). Two classes are equal where their values are
+**Quotients.** `Quotient = type (T: Type = _, Related: function (a: T, b:
+T) -> proposition Type, objective: Objective(T) = _)` of the prelude is the
+values of `T`, where two related values are one value. `Related` is any
+function to a proposition, and `T` is found from its type: `Bag =
+Quotient(Permutation)`. A value is made by `.Class(value)`, and the program
+holds the value with no tag, as a type of one constructor and one field is
+held (section 5). Two classes are equal where their values are
 `Equivalent(Related, u, v)`, the least equivalence that holds `Related`,
-a `proposition` of the prelude with the constructors `.Step(related)`,
-`.Same`, `.Back(forth)` and `.Through(first, then)`: an equality is an
-equivalence, so the relation need not be one. `.Class` is no record: eta does
+`Equivalent = proposition type (T: Type = _, Related, objective:
+Objective(T) = _, a: T, b: T)` of the prelude, with the constructors
+`.Step(related)`, `.Same`, `.Back(forth)` and `.Through(first, then)`: an
+equality is an equivalence, so the relation need not be one. `.Through`
+holds the value between its two steps, a value of `T` that no index fixes,
+so `Equivalent` asks `Objective(T)` (rule 4 of 1.3), and `Quotient` asks it
+too, so that the equality of two classes computes to `Equivalent(Related,
+u, v)` with the `objective` of the quotient. Both are found at each use, at
+the `T` of the use. `.Class` is no record: eta does
 not read a quotient as `.Class` of its field, no path reads the field
 (section 2.10), index unification does not take two classes apart (section
 2.6), and two equal classes say nothing more of their values (section 3.2).
