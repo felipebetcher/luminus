@@ -83,7 +83,7 @@ use crate::ids::{Class, FixId, FormId, GlobalId, IdMap, LetId, Lvl, Mark, MatchI
 use crate::ids::{TelescopeId, TermId, TypeConId};
 use crate::level::LevelGraph;
 use crate::library::Known;
-use crate::objective::{Objective, objective_captured};
+use crate::objective::{Objective, objective, objective_captured};
 use crate::strict::{HolePaths, lambdas_in, mentions_outside};
 use crate::term::{BranchData, FixData, FixKind, Form, MatchData, PiClass};
 use crate::term::{Range, Term, Written};
@@ -2598,7 +2598,17 @@ impl<'a, 'r> Walk<'a, 'r> {
             self.ends(body, origin, rec)?;
         }
         let here = self.locals.len();
-        self.facts_captured((telescope, body), (here, 0), origin, rec)?;
+        // An erased lambda whose result is objective may mention any
+        // variable of its scope, a fact of one thread included: such a fact
+        // only grows with what the thread has seen, so a function to an
+        // objective type does not depend on it (`lang.md` 2.5, 3.8).
+        let free = match &expected {
+            Some((closure, PiClass::Zero)) => self.gives_objective(closure, rec)?,
+            _ => false,
+        };
+        if !free {
+            self.facts_captured((telescope, body), (here, 0), origin, rec)?;
+        }
         let classes = self.open_telescope(telescope, origin, rec)?;
         // A lambda that runs is no definition, unless it is the one the
         // global is: nothing of it is chosen at compile time. An erased or
@@ -2693,6 +2703,52 @@ impl<'a, 'r> Walk<'a, 'r> {
         let mut known = None;
         let under = self.binder_facts(telescope, (here, past), origin, &mut known, rec)?;
         self.facts_mentioned((under, body), (here, past), origin, &mut known, rec)
+    }
+
+    /// Whether the result of a function type is objective, with its binders
+    /// open and the facts `Objective` in scope (`lang.md` 3.8). A result that
+    /// is not decided is not.
+    ///
+    /// # Cost
+    ///
+    /// One evaluation of each binder's type and of the result, the facts in
+    /// scope read once, and one [`objective`] of the result.
+    fn gives_objective(
+        &mut self,
+        closure: &crate::value::Closure<'r>,
+        rec: u32,
+    ) -> Result<bool, CoreError> {
+        let binders = self
+            .cx
+            .store()
+            .telescope(closure.telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let depth = self.locals.depth();
+        let mut values: Vec<Value<'r>> = Vec::with_capacity(binders.len());
+        let mut types: Vec<Value<'r>> = Vec::with_capacity(binders.len());
+        for binder in &binders {
+            let env = closure.env.extend(self.cx.region(), values.iter().cloned());
+            types.push(eval_at(self.cx, &env, binder.ty, rec)?);
+            let level = Lvl(depth.0.saturating_add(count(values.len())));
+            values.push(Value::var(level));
+        }
+        let result = close_body(self.cx, closure, &values, rec)?;
+        let known = self.objective_facts(rec)?;
+        let opened = Lvl(depth.0.saturating_add(count(values.len())));
+        let locals = &self.locals;
+        let lookup = |level: Lvl| match level.0.checked_sub(depth.0) {
+            None => locals.ty(level).cloned(),
+            Some(at) => types.get(at as usize).cloned(),
+        };
+        let found = objective(
+            self.cx,
+            self.levels,
+            class::Locals::Lookup(opened, &lookup),
+            &result,
+            &known,
+        )?;
+        Ok(found.is_yes())
     }
 
     /// The same for the types of the binders of a telescope, each under the
