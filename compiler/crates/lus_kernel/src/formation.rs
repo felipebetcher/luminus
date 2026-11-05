@@ -375,6 +375,16 @@ impl<'f> Walk<'f> {
         cx: &Context,
         ty: &Value,
     ) -> Result<bool, Refusal> {
+        // A proposition is objective by its sort, held as it is or at
+        // `ghost`, with no look inside and no fact: a variable of
+        // `proposition Type`, a relation of an instance applied, a call that
+        // does not reduce of a definition declared to give one (`lang.md`
+        // 3.8). What it holds was asked at its declaration (1.3).
+        if matches!(self.judgment, Judgment::Objective(..))
+            && crate::claims::is_claim(kernel, cx, ty)?
+        {
+            return Ok(true);
+        }
         let normal = whnf(kernel, ty)?;
         // No value of a type of class `ghost` or `tracked` is in the program, so
         // it holds no function value there (`lang.md` 2.15): a fact such as

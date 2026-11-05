@@ -8,14 +8,18 @@
 //! 3). What a lambda captures is read held at `ghost` (2.5),
 //! where a fact `Capturable` says it as well as one `Objective`.
 
+use std::collections::BTreeSet;
+
+use lus_core::ids::{Ix, Lvl, Origin, TermId, TypeConId};
 use lus_core::library::Known;
 use lus_core::store::Terms;
+use lus_core::term::Term;
 
-use crate::eval::whnf;
+use crate::eval::{binder_type, binders, whnf};
 use crate::formation::{Held, Judgment, Walk};
-use crate::typing::Context;
-use crate::value::{Elim, Value, ValueKind};
-use crate::{Kernel, Refusal};
+use crate::typing::{Context, Local};
+use crate::value::{Elim, Env, Telescope, Value, ValueKind};
+use crate::{Kernel, Refusal, Why};
 
 /// `P` when `fact` is `Objective(P)`.
 ///
@@ -182,4 +186,104 @@ pub fn captured<S: Terms>(
     known: &[Value],
 ) -> Result<bool, Refusal> {
     Walk::new(Judgment::Objective(known, Held::AtZero)).read(kernel, cx, ty)
+}
+
+/// Refuses a `proposition type` with a field that is none of the three a
+/// proposition may hold (rule 4 of `lang.md` 1.3): a proposition, a value
+/// that the indices of the constructor's result fix, or a value of an
+/// objective type. A proposition is objective by its sort (3.8), so what it
+/// holds has to be. The judgment of the third is [`objective`] under the
+/// parameters and the fields before, with the types of those locals as the
+/// facts it reads: a fact `Objective(T)` among the parameters answers for a
+/// field of type `T`. Any other former passes.
+///
+/// # Cost
+///
+/// For each field of each constructor, one [`crate::claims::is_claim`] and,
+/// where it says no and the indices do not fix the field, one [`objective`].
+/// The indices are walked once per constructor.
+///
+/// # Called by
+///
+/// `crate::check_former`, `crate::check_rest`.
+pub(crate) fn check_former_objective<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: TypeConId,
+) -> Result<(), Refusal> {
+    let Some(decl) = kernel.signature.type_con(id) else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    if !decl.claim {
+        return Ok(());
+    }
+    let (params, ctors) = (decl.params, decl.ctors.clone());
+    let telescope = Telescope::of_term(Env::new(), params);
+    let (cx, vars) = crate::class::open_binders(kernel, &Context::new(), &telescope)?;
+    let env = Env::new().extend(&vars);
+    let mut scope: Vec<Value> = (0..cx.depth().0)
+        .filter_map(|lvl| cx.at_level(Lvl(lvl)).map(|local| local.ty.clone()))
+        .collect();
+    let base = scope.len();
+    for ctor in ctors {
+        let Some(data) = kernel.signature.ctor(ctor) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        let (fields, indices) = (data.fields, data.result_indices.clone());
+        let count = kernel.store.telescope_len(fields);
+        let fixed = fixed_by_indices(kernel, kernel.store.terms(indices), count);
+        let telescope = Telescope::of_term(env.clone(), fields);
+        let list = binders(kernel, &telescope, Origin::CHECKER)?;
+        let mut inner = cx.clone();
+        let mut values = Vec::with_capacity(list.len());
+        scope.truncate(base);
+        for (number, binder) in list.iter().enumerate() {
+            let ty = binder_type(kernel, &telescope, binder, &values)?;
+            let held = fixed.contains(&number)
+                || crate::claims::is_claim(kernel, &inner, &ty)?
+                || objective(kernel, &inner, &ty, &scope)?;
+            if !held {
+                return Err(kernel.refuse_at(binder.ty, Why::ClaimField));
+            }
+            values.push(Value::var(inner.depth()));
+            scope.push(ty.clone());
+            inner = inner.push(Local {
+                ty,
+                definition: None,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The fields, by number in the constructor, that its result indices fix:
+/// each named by an index as a variable, or under constructors only, as Lean
+/// reads a field of a subsingleton (`lang.md` 1.3). The indices stand under
+/// the parameters and the `count` fields; a field is the variable `count -
+/// 1 - number` there. Any other form of a term fixes nothing inside it.
+///
+/// # Cost
+///
+/// One walk of each index, through variables and constructors only.
+fn fixed_by_indices<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    indices: &[TermId],
+    count: u32,
+) -> BTreeSet<usize> {
+    let store = kernel.store;
+    let mut fixed = BTreeSet::new();
+    let mut todo: Vec<TermId> = indices.to_vec();
+    while let Some(at) = todo.pop() {
+        match store.term(at) {
+            Some(Term::Var(Ix(ix))) if ix < count => {
+                if let Ok(number) = usize::try_from(count - 1 - ix) {
+                    fixed.insert(number);
+                }
+            }
+            Some(Term::App(head, args)) if matches!(store.term(head), Some(Term::Ctor(_))) => {
+                todo.extend(store.terms(args).iter().copied());
+            }
+            _ => {}
+        }
+    }
+    fixed
 }

@@ -259,6 +259,10 @@ pub enum Why {
     /// is read whose type is no claim (rule 4 of `lang.md` 1.3). Which
     /// proof stands is no data, since two proofs of a claim are one.
     Claim,
+    /// A field of a constructor of a `proposition type` is no proposition, is
+    /// not fixed by the indices of the constructor's result, and is not of
+    /// an objective type (rule 4 of `lang.md` 1.3, LUS2047).
+    ClaimField,
 }
 
 impl fmt::Display for Why {
@@ -329,6 +333,7 @@ impl fmt::Display for Why {
                 "the tag width a type fixes is no width of a tag or does not hold its constructors"
             }
             Why::Claim => "data is taken out of a proof, where only a claim may be",
+            Why::ClaimField => "a field of a proposition is not objective",
         };
         out.write_str(text)
     }
@@ -1060,6 +1065,7 @@ fn check_rest<S: Terms>(
         kernel.cache.clear();
         checked?;
         formation::check_former_stored(kernel, type_con)?;
+        objective::check_former_objective(kernel, type_con)?;
     }
     let acted = action::check_action(kernel, cycles, id);
     kernel.cache.clear();
@@ -1163,6 +1169,7 @@ fn check_former<S: Terms>(
     kernel.cache.clear();
     checked?;
     formation::check_former_stored(kernel, type_con)?;
+    objective::check_former_objective(kernel, type_con)?;
     held::check_former_held(kernel, type_con)
 }
 
@@ -1366,6 +1373,7 @@ mod tests {
             Why::Hidden,
             Why::Tagged,
             Why::Claim,
+            Why::ClaimField,
         ];
         let mut counted = 0;
         for why in &all {
@@ -1415,10 +1423,11 @@ mod tests {
                 | Why::Subjective
                 | Why::Hidden
                 | Why::Tagged
-                | Why::Claim => 1,
+                | Why::Claim
+                | Why::ClaimField => 1,
             };
         }
-        assert_eq!(counted, 46);
+        assert_eq!(counted, 47);
         all
     }
 

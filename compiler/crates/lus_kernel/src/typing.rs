@@ -2525,7 +2525,7 @@ fn lam_type<S: Terms>(
     body: TermId,
     at: Origin,
 ) -> Result<Value, Refusal> {
-    objective_captures(kernel, cx, Term::Lam(telescope, body), at)?;
+    let around = cx;
     let kind = cx.opens.unwrap_or(Kind::Runs);
     let asked = cx.asked.clone();
     let cx = &cx.opening(None);
@@ -2545,6 +2545,18 @@ fn lam_type<S: Terms>(
         None => type_of(kernel, &inner, body)?,
     };
     gives_no_choice(kernel, &inner, &body_ty, kind, at)?;
+    // An erased lambda whose result is objective may mention any variable
+    // of its scope, a fact of the thread included: a fact of a thread holds
+    // at every view above the one it was had at, so a function to what holds
+    // at every view holds at every view too (`lang.md` 2.5, 4.10). Any other
+    // lambda captures only what is objective.
+    let by_result = matches!(kind, Kind::Erased) && {
+        let facts = facts_in_scope(kernel, &inner)?;
+        crate::objective::objective(kernel, &inner, &body_ty, &facts)?
+    };
+    if !by_result {
+        objective_captures(kernel, around, Term::Lam(telescope, body), at)?;
+    }
     let first = kernel.cache.placeholders(count);
     let map: BTreeMap<Lvl, Value> = (0..count)
         .map(|at| {
