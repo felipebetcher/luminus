@@ -2381,12 +2381,24 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
         let glued = force_at_with(self.cx, ty, rec, Unfolding::No)?;
         // A call of a definition that declares `proposition Type` is a claim before
         // anything it unfolds to is read (rule 2 of `lang.md` 1.3).
-        if let Some((id, spine)) = a_call(&glued)
-            && self.sort_ending(Head::Global(id), &spine, next)? == Some(SortClass::Prop)
-        {
+        let declared = match a_call(&glued) {
+            Some((id, spine)) => self.sort_ending(Head::Global(id), &spine, next)?,
+            None => None,
+        };
+        if declared == Some(SortClass::Prop) {
             return Ok(true);
         }
         let forced = force_at(self.cx, glued, rec)?;
+        // A call that unfolds to a `match` that does not reduce has the
+        // class of the sort its definition declares, and not the class its
+        // branches share (rule 2 of `lang.md` 1.3): one declared of another
+        // sort is no claim, whatever its branches are.
+        if declared.is_some()
+            && let Value::Rigid(_, spine) = &forced
+            && matches!(spine.last(), Some(Elim::Match(..)))
+        {
+            return Ok(false);
+        }
         Ok(match forced {
             Value::TypeCon(id, _) => {
                 let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
