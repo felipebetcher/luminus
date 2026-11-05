@@ -2936,6 +2936,10 @@ enum Builtin {
     Int,
     LowByte,
     BitsOf,
+    /// `NaturalLessOrEqual` and `NaturalLess` of two closed numbers: `Unit`
+    /// where the order holds and `Empty` where it does not.
+    AtMost,
+    Below,
 }
 
 /// The widest number `power_of_two` builds, in bits. A closed width past it is a
@@ -3393,7 +3397,7 @@ fn builtin<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Builtin> {
 
 /// Each global a literal rule computes, by the table of the names of the
 /// library, with its rule.
-fn builtin_names(builtins: &lus_core::signature::Builtins) -> [(Option<GlobalId>, Builtin); 13] {
+fn builtin_names(builtins: &lus_core::signature::Builtins) -> [(Option<GlobalId>, Builtin); 15] {
     [
         (builtins.global(Known::PreludeAdd), Builtin::Add),
         (builtins.global(Known::PreludeSub), Builtin::Sub),
@@ -3408,6 +3412,8 @@ fn builtin_names(builtins: &lus_core::signature::Builtins) -> [(Option<GlobalId>
         (builtins.global(Known::MachineInt), Builtin::Int),
         (builtins.global(Known::BytesLowByte), Builtin::LowByte),
         (builtins.global(Known::FloatsBitsOf), Builtin::BitsOf),
+        (builtins.global(Known::PreludeLe), Builtin::AtMost),
+        (builtins.global(Known::PreludeLt), Builtin::Below),
     ]
 }
 
@@ -3515,6 +3521,31 @@ fn compute<S: Terms>(
                 Builtin::Rem => number(a % b),
                 _ => integers::int_value(kernel, &(BigInt::from(a) - BigInt::from(b))),
             }
+        }
+        // `NaturalLessOrEqual` recurses on `.Successor` of both numbers, and
+        // `NaturalLess` is it of the successor: at two closed numbers each is
+        // `Unit` or `Empty`, compared in binary (`lang.md` 3.1), so a bound
+        // such as `n < 4096` costs one step and not one for each unit.
+        (Builtin::AtMost | Builtin::Below, [a, b]) => {
+            let Some(a) = closed_number(kernel, a)? else {
+                return Ok(None);
+            };
+            let Some(b) = closed_number(kernel, b)? else {
+                return Ok(None);
+            };
+            let holds = match which {
+                Builtin::AtMost => a <= b,
+                _ => a < b,
+            };
+            let known = match holds {
+                true => Known::PreludeUnit,
+                false => Known::PreludeEmpty,
+            };
+            kernel
+                .signature
+                .builtins()
+                .type_con(known)
+                .map(|id| Value::new(ValueKind::TypeCon(id, Few::new())))
         }
         (Builtin::Bitwise, [op, width, a, b]) => {
             let Some(op) = integers::bitwise_op(kernel, op)? else {

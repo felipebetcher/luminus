@@ -5191,7 +5191,10 @@ checker keeps closed `Natural` values in binary. `3` and
 
 On closed values they compute in binary as well, so `power_of_two(64)` is the literal
 `18446744073709551616`, and `truncated_difference(power_of_two(64), 1)` is one step and not `2^64` of
-them. `ones`, `leading_zeros`, `trailing_zeros` and `reverse_digits` take `n`
+them. `NaturalLessOrEqual(m, n)` and `NaturalLess(m, n)` of two closed numbers
+compare them in binary too, to `Unit` where the order holds and `Empty` where
+it does not, so `NaturalLess(4095, 4096)` is one step and not four thousand
+of its recursion. `ones`, `leading_zeros`, `trailing_zeros` and `reverse_digits` take `n`
 apart before anything else, so where `n` is not closed each is stuck, an
 atom of 3.1, and a program reasons about it by a lemma of the prelude:
 `ones_are_at_most_width` gives `NaturalLessOrEqual(ones(w, n), w)`, `leading_zeros_are_below_width` that a number
