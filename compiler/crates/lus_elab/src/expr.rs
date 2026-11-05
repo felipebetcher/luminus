@@ -1208,6 +1208,7 @@ fn value_of<'r>(
     match resolved {
         Resolved::Local(at) => local_value(ctx, origin, at, expected),
         Resolved::Global(global) => {
+            let global = crate::generalize::at_use(ctx, global, origin)?;
             let term = ctx.add(Term::Global(global), origin);
             let ty = global_type(ctx, global)?;
             // In an erased position a constant whose value is an array

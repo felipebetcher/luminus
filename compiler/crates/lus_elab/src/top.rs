@@ -767,6 +767,7 @@ fn until_it_ends<'r>(run: &mut Elaboration<'_, 'r>, attempt: &Attempt) -> Elab<'
     let mut fuelled = run.given.0.get(&attempt.item).cloned().unwrap_or_default();
     let outcome = attempts(run, attempt, &mut fuelled);
     run.ctx.set_fuelled(&[]);
+    run.ctx.set_instances(false);
     if !fuelled.is_empty() {
         run.fuels.0.insert(attempt.item, fuelled);
     }
@@ -802,6 +803,7 @@ fn attempts_short<'r>(
         let short = run.ctx.errors_short();
         run.ctx.set_fuelled(fuelled);
         let first_term = run.ctx.cx().store().term_count();
+        let window = crate::generalize::Window::open(&run.ctx);
         let outcome = once(run, attempt);
         let wanted = match &outcome {
             Ok(()) => unproved(&mut run.ctx, attempt, fuelled),
@@ -820,6 +822,19 @@ fn attempts_short<'r>(
             Err(error) if hit_a_limit(error) => made_unproved(&mut run.ctx, first_term, fuelled),
             Err(_) => Vec::new(),
         };
+        // A statement that closed a cycle of levels is elaborated again with
+        // each mention of a definition at levels of its own (`lang.md` 1.4).
+        if wanted.is_empty()
+            && outcome.is_ok()
+            && crate::generalize::close(&mut run.ctx, attempt.item, window)?
+                == crate::generalize::Closed::Again
+        {
+            run.ctx.rewind(start);
+            run.closed.clear();
+            start = run.ctx.checkpoint();
+            run.ctx.set_instances(true);
+            continue;
+        }
         if wanted.is_empty() {
             let again =
                 outcome.is_err() && !run.ctx.errors_in_full() && run.ctx.errors_short() > short;

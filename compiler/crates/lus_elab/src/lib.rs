@@ -65,6 +65,7 @@ pub mod facts;
 pub mod files;
 pub mod fix;
 pub mod function;
+pub mod generalize;
 pub mod graph;
 pub mod hoist;
 pub mod holes;
