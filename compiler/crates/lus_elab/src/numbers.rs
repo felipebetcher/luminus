@@ -111,6 +111,14 @@ pub fn unbound<'r>(
     let mut operands = operands_of(ctx, expr)?;
     read_typed(ctx, &mut operands)?;
     let mut number = strong_number(ctx, &operands)?;
+    // A number where a word is expected: the operator there is the
+    // machine's, and an operand of a number is no integer type.
+    if number.is_some()
+        && let Some(forced) = &forced
+        && of_the_machine(ctx, forced)?
+    {
+        return Err(crate::hoist::number_where_a_word_is_expected(ctx, expr));
+    }
     let machine = machine_read(ctx, &operands)?;
     // A constructor is of a number, which has some; an integer type has none.
     if number.is_none() && !machine {
@@ -431,6 +439,12 @@ fn read_claim_operands<'r>(ctx: &mut Ctx<'_, 'r>, operands: &mut [Operand<'r>; 2
         let checkpoint = ctx.checkpoint();
         match crate::expr::check(ctx, rhs.expr, &ty) {
             Ok(term) => {
+                // `nat(y)` here is an operand: the operator decides whether
+                // it reads `y` so anyway, by the other operand.
+                if reading(ctx, rhs.expr).is_some() {
+                    let at = ctx.expr_loc(rhs.expr);
+                    ctx.spelled_at(at, true);
+                }
                 rhs.read = Some((term, ty));
                 return Ok(());
             }
@@ -599,7 +613,7 @@ fn arithmetic_of<'r>(
     let ty = number_type(ctx, expr, number)?;
     let mut terms: Vec<TermId> = Vec::with_capacity(2);
     for operand in &mut operands {
-        terms.push(as_number(ctx, operand, number, &ty)?);
+        terms.push(as_number(ctx, operand, &ty)?);
     }
     read_anyway(ctx, op, &operands, given.is_some())?;
     let [a, b] = terms.as_slice() else {
@@ -674,39 +688,80 @@ fn number_of_machine<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Opti
     ))
 }
 
-/// An operand as a value of `number`: an operand of a machine type is read
-/// by `nat` or `int` (`lang.md` 2.12).
+/// An operand as a value of `ty`, the type of the number of its operator:
+/// one of a machine type is read by `nat` or `int`, as any value where a
+/// number is expected is (`lang.md` 2.12).
 fn as_number<'r>(
     ctx: &mut Ctx<'_, 'r>,
     operand: &mut Operand<'r>,
-    number: Number,
     ty: &Value<'r>,
 ) -> Elab<'r, TermId> {
     if let Some(made) = operand.made {
         return Ok(made);
     }
-    let origin = ctx.origin_of_expr(operand.expr);
-    let Some((term, found)) = operand.read else {
-        let made = crate::expr::check(ctx, operand.expr, ty)?;
-        operand.made = Some(made);
-        return Ok(made);
-    };
-    let made = match lus_core::integer::keys_at(ctx.cx(), &found, 0)? {
-        Some((sign, _)) => match number {
-            Number::Nat => {
-                // `nat` is of an unsigned type alone (`lang.md` 2.11).
-                let unsigned = lus_core::integer::sign_at(ctx.cx(), &sign, 0)?;
-                if unsigned != Some(Sign::Unsigned) {
-                    return crate::expr::check_against(ctx, term, &found, ty, origin);
-                }
-                applied(ctx, Known::MachineNat, &[(term, found)], origin)?
-            }
-            Number::Int => applied(ctx, Known::MachineInt, &[(term, found)], origin)?,
-        },
-        None => crate::expr::check_against(ctx, term, &found, ty, origin)?,
+    let made = match operand.read {
+        Some((term, found)) => {
+            let origin = ctx.origin_of_expr(operand.expr);
+            crate::expr::check_against(ctx, term, &found, ty, origin)?
+        }
+        None => crate::expr::check(ctx, operand.expr, ty)?,
     };
     operand.made = Some(made);
     Ok(made)
+}
+
+/// The number a value of `found` is read as where `expected` is asked: a
+/// value of an integer type where `Nat` is, by `nat`, which reads an
+/// unsigned type alone, and where `Int` is, by `int` (`lang.md` 2.12).
+///
+/// # Cost
+///
+/// A force of each type and, on an integer type, a read of its sign:
+/// constant after the forces.
+///
+/// # Called by
+///
+/// `crate::expr::check_against`, `crate::expr::check_result`.
+pub(crate) fn read_as<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    found: &Value<'r>,
+    expected: &Value<'r>,
+) -> Elab<'r, Option<Number>> {
+    let Some(number) = number_of(ctx, expected)? else {
+        return Ok(None);
+    };
+    let found = ctx.force(found)?;
+    let Some((sign, _)) = lus_core::integer::keys_at(ctx.cx(), &found, 0)? else {
+        return Ok(None);
+    };
+    if number == Number::Nat
+        && lus_core::integer::sign_at(ctx.cx(), &sign, 0)? != Some(Sign::Unsigned)
+    {
+        return Ok(None);
+    }
+    Ok(Some(number))
+}
+
+/// `nat(term)` or `int(term)` of a value of `found`.
+///
+/// # Cost
+///
+/// One call of `nat` or `int` by its name, as [`applied`] makes it.
+///
+/// # Called by
+///
+/// `crate::expr::check_against`.
+pub(crate) fn reading_of<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    (term, found): (TermId, &Value<'r>),
+    number: Number,
+    origin: Origin,
+) -> Elab<'r, TermId> {
+    let known = match number {
+        Number::Nat => Known::MachineNat,
+        Number::Int => Known::MachineInt,
+    };
+    applied(ctx, known, &[(term, *found)], origin)
 }
 
 /// A comparison where a type is expected: its claim (`lang.md` 2.12).
@@ -788,7 +843,7 @@ fn number_claim<'r>(
     let ty = number_type(ctx, expr, number)?;
     let mut terms: Vec<TermId> = Vec::with_capacity(2);
     for operand in operands.iter_mut() {
-        terms.push(as_number(ctx, operand, number, &ty)?);
+        terms.push(as_number(ctx, operand, &ty)?);
     }
     read_anyway(ctx, op, operands, false)?;
     let [a, b] = terms.as_slice() else {
@@ -821,7 +876,8 @@ fn negated<'r>(ctx: &mut Ctx<'_, 'r>, claim: TermId, origin: Origin) -> Elab<'r,
 
 /// A comparison of two values of `ty` where a type is expected: the claim
 /// its `Dec` decides in code on an integer type, a float type and an
-/// address, and `Eq` of any other type.
+/// address, the orders of `memory.lus` on a part, and `Eq` of any other
+/// type.
 fn typed_claim<'r>(
     ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
@@ -831,26 +887,30 @@ fn typed_claim<'r>(
     origin: Origin,
 ) -> Elab<'r, TermId> {
     let forced = ctx.force(ty)?;
-    let (a, b) = ((a, forced), (b, forced));
+    // The type is given as it was read, as a call by name gives it.
+    let (a, b) = ((a, *ty), (b, *ty));
     let integer = lus_core::integer::keys_at(ctx.cx(), &forced, 0)?.is_some();
     let float = precision_of(ctx, &forced)?.is_some();
     let address = pointee_of(ctx, &forced)?.is_some();
+    let part = is_part(ctx, &forced);
     // The orders of the integers and of the floats, and their equalities:
-    // the claims each comparison decides in code.
-    let (less, at_most, same) = match (integer, float) {
-        (true, _) => (
+    // the claims each comparison decides in code. A part is ordered by the
+    // orders of `memory.lus` (`lang.md` 2.11).
+    let (less, at_most, same) = match (integer, float, part) {
+        (true, _, _) => (
             Known::MachineLess,
             Known::MachineLessEqual,
             Known::PreludeEq,
         ),
-        (_, true) => (
+        (_, true, _) => (
             Known::FloatsBefore,
             Known::FloatsNotAfter,
             Known::FloatsSame,
         ),
+        (_, _, true) => (Known::MemoryPartLt, Known::MemoryPartLe, Known::PreludeEq),
         _ => (Known::PreludeLt, Known::PreludeLe, Known::PreludeEq),
     };
-    let ordered = integer || float;
+    let ordered = integer || float || part;
     match op {
         BinOp::Lt if ordered => applied(ctx, less, &[a, b], origin),
         BinOp::Le if ordered => applied(ctx, at_most, &[a, b], origin),
@@ -890,7 +950,7 @@ fn number_of_address<'r>(
 fn no_order<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, op: BinOp, ty: &Value<'r>) -> ElabError<'r> {
     let names = ctx.names();
     let found = ctx.show(ty, &names);
-    let expected = "a number, an integer type or a float type";
+    let expected = "a number, an integer type, a float type or a part";
     let written = op.written();
     let at = ctx.expr_loc(expr);
     ElabError::of(
@@ -906,6 +966,24 @@ fn no_order<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, op: BinOp, ty: &Value<'r>) 
             format!("`{written}` is an order, and `{found}` has none"),
         ),
     )
+}
+
+/// Whether a type is an integer type or a float type, whose operators are
+/// the machine's.
+///
+/// # Called by
+///
+/// `crate::operator::binary`, [`unbound`].
+pub(crate) fn of_the_machine<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
+    let forced = ctx.force(ty)?;
+    Ok(lus_core::integer::keys_at(ctx.cx(), &forced, 0)?.is_some()
+        || precision_of(ctx, &forced)?.is_some())
+}
+
+/// Whether a type is `Part` of `memory.lus`.
+fn is_part<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> bool {
+    let part = ctx.cx().signature().builtins().type_con(Known::MemoryPart);
+    matches!(ty, Value::TypeCon(id, _) if part == Some(*id))
 }
 
 /// The precision of a float type, when the type is one.
@@ -1008,7 +1086,24 @@ fn operand_text<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, op: BinOp, right: bool) -> 
     let text = text_of(ctx, expr);
     match ctx.expr(expr) {
         Expr::Binary { op: inner, .. } if needs_group(op, inner, right) => format!("{{ {text} }}"),
+        _ if is_function(ctx, expr, 0) => format!("{{ {text} }}"),
         _ => text,
+    }
+}
+
+/// Whether an expression is a function or a function type, under a mark or
+/// `const`: written as an operand it would take the operator into its result
+/// type, so it is grouped.
+fn is_function<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, rec: u32) -> bool {
+    if rec >= lus_core::error::MAX_DEPTH {
+        return false;
+    }
+    match ctx.expr(expr) {
+        Expr::Function(_) => true,
+        Expr::Marked { inner, .. } | Expr::Const(inner) => {
+            is_function(ctx, inner, rec.saturating_add(1))
+        }
+        _ => false,
     }
 }
 
@@ -1019,13 +1114,26 @@ fn needs_group(outer: BinOp, inner: BinOp, right: bool) -> bool {
 }
 
 /// The text `a op b` that a name applied to `a` and `b` is written as, in
-/// `{ }` where what stands around it would bind otherwise.
-fn written_as<'r>(ctx: &Ctx<'_, 'r>, call: ExprId, op: BinOp, (a, b): (ExprId, ExprId)) -> String {
+/// `{ }` where what stands around it would bind otherwise, with an operand
+/// that `read` names written `nat(x)` or `int(x)`.
+fn written_as<'r>(
+    ctx: &Ctx<'_, 'r>,
+    call: ExprId,
+    op: BinOp,
+    (a, b): (ExprId, ExprId),
+    read: [Option<Number>; 2],
+) -> String {
+    let [read_a, read_b] = read;
+    let operand = |expr: ExprId, read: Option<Number>, right: bool| match read {
+        Some(Number::Nat) => format!("nat({})", text_of(ctx, expr)),
+        Some(Number::Int) => format!("int({})", text_of(ctx, expr)),
+        None => operand_text(ctx, expr, op, right),
+    };
     let text = format!(
         "{} {} {}",
-        operand_text(ctx, a, op, false),
+        operand(a, read_a, false),
         op.written(),
-        operand_text(ctx, b, op, true)
+        operand(b, read_b, true)
     );
     match ctx.ast().and_then(|ast| ast.stands_under(call)) {
         Some(Under::Operator(outer, right)) if needs_group(outer, op, right) => {
@@ -1071,6 +1179,39 @@ fn spelled<'r>(ctx: &mut Ctx<'_, 'r>, at: ExprId, operator: &str, replacement: &
     )
     .with_data("operator", Data::str(operator))
     .with_data("replacement", Data::str(replacement));
+    ctx.spell(diagnostic);
+}
+
+/// LUS2046 for `nat(x)` or `int(x)` written where `x` is read so anyway:
+/// by its place, where `Nat` or `Int` is expected, or by the operator `by`
+/// it is an operand of.
+fn read_anyway_at<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    at: ExprId,
+    number: Number,
+    by: Option<BinOp>,
+    replacement: &str,
+) {
+    let loc = ctx.expr_loc(at);
+    let (ty, reading) = match number {
+        Number::Nat => ("a `Nat`", "nat"),
+        Number::Int => ("an `Int`", "int"),
+    };
+    let message = match by {
+        Some(op) => format!(
+            "write `{replacement}`: `{}` reads `{replacement}` by `{reading}`",
+            op.written()
+        ),
+        None => format!(
+            "write `{replacement}`: where {ty} is expected, `{replacement}` is read by `{reading}`"
+        ),
+    };
+    let mut diagnostic = Diagnostic::new(codes::WRITE_THE_OPERATOR, loc, message)
+        .with_data("reads", Data::str(reading))
+        .with_data("replacement", Data::str(replacement));
+    if let Some(op) = by {
+        diagnostic = diagnostic.with_data("operator", Data::str(op.written()));
+    }
     ctx.spell(diagnostic);
 }
 
@@ -1129,7 +1270,7 @@ fn read_anyway<'r>(
 ) -> Elab<'r, ()> {
     let [lhs, rhs] = operands;
     for (operand, other) in [(lhs, rhs), (rhs, lhs)] {
-        let Some((inner, _)) = reading(ctx, operand.expr) else {
+        let Some((inner, number)) = reading(ctx, operand.expr) else {
             continue;
         };
         if !written_here(ctx, operand.expr, &[inner]) {
@@ -1137,7 +1278,7 @@ fn read_anyway<'r>(
         }
         if given || of_itself(ctx, other, op.compares())? {
             let text = text_of(ctx, inner);
-            spelled(ctx, operand.expr, op.written(), &text);
+            read_anyway_at(ctx, operand.expr, number, Some(op), &text);
         }
     }
     Ok(())
@@ -1191,21 +1332,17 @@ fn operator_of<'r>(ctx: &mut Ctx<'_, 'r>, fun: TermId) -> Option<(Known, BinOp)>
         (Known::MachineLessEqual, BinOp::Le),
         (Known::FloatsBefore, BinOp::Lt),
         (Known::FloatsNotAfter, BinOp::Le),
+        (Known::MemoryPartLt, BinOp::Lt),
+        (Known::MemoryPartLe, BinOp::Le),
         (Known::FloatsSame, BinOp::EqEq),
         (Known::PreludeEq, BinOp::EqEq),
         (Known::PreludeNot, BinOp::Ne),
     ];
     let term = ctx.cx().store().term(fun)?;
-    // A declared type is named by a global whose value is its former; of
-    // the claims, `Eq` and `Le` are declared types.
-    let declared = |ctx: &Ctx<'_, 'r>, global| {
-        ctx.cx()
-            .signature()
-            .global(global)
-            .is_some_and(|decl| matches!(ctx.text_of(decl.name).as_str(), "Eq" | "Le"))
-    };
+    // A declared type is named by a global whose value is its former, and a
+    // claim declared by recursion by the global itself: the head says which.
     let former = match term {
-        Term::Global(global) if declared(ctx, global) => former_of(ctx, global),
+        Term::Global(global) => former_of(ctx, global),
         Term::TypeCon(id) => Some(id),
         _ => None,
     };
@@ -1252,6 +1389,17 @@ pub(crate) fn spelled_call<'r>(
     matched: &Matched<'r>,
     asked: Asked,
 ) -> Elab<'r, ()> {
+    // `nat(x)` where a `Nat` is expected, and `int(x)` where an `Int` is:
+    // the place reads `x` so anyway.
+    if asked.numbers
+        && let Some((arg, number)) = reading(ctx, call)
+        && typed_alone(ctx, arg)
+        && written_here(ctx, call, &[arg])
+    {
+        let text = text_of(ctx, arg);
+        read_anyway_at(ctx, call, number, None, &text);
+        return Ok(());
+    }
     let Some((known, op)) = operator_of(ctx, fun) else {
         return Ok(());
     };
@@ -1279,7 +1427,7 @@ pub(crate) fn spelled_call<'r>(
         if claim && let Some((a, b)) = spelled_equation(ctx, *inner) {
             let at = ctx.expr_loc(*inner);
             ctx.spelled_at(at, true);
-            let text = written_as(ctx, call, BinOp::Ne, (a, b));
+            let text = written_as(ctx, call, BinOp::Ne, (a, b), [None, None]);
             spelled(ctx, call, "!=", &text);
         }
         return Ok(());
@@ -1291,17 +1439,89 @@ pub(crate) fn spelled_call<'r>(
     // The operator reads the type of an operand that has one of its own;
     // with none, it would not know which function or claim it is.
     let typed = typed_alone(ctx, a) || typed_alone(ctx, b);
+    // A function or a claim of numbers is what the operator makes where an
+    // operand is a number by its own type, or, in a claim, an operator of
+    // arithmetic. A word its binder reads by `nat` makes the operator the
+    // machine's: `Lt(x, 1)` of `x: u64` is no `x < 1`.
+    let own = number_of_itself(ctx, matched, a) || number_of_itself(ctx, matched, b);
+    let arithmetic = shape(ctx, a, 0) == Shape::Arithmetic || shape(ctx, b, 0) == Shape::Arithmetic;
+    let of_numbers = match known {
+        Known::PreludeLt | Known::PreludeLe | Known::PreludeIntLt | Known::PreludeIntLe => true,
+        Known::PreludeEq => match matched.values.first() {
+            Some(ty) => number_of(ctx, ty)?.is_some(),
+            None => false,
+        },
+        _ => false,
+    };
+    // A word read by its binder is written read: `Lt(x, 10)` of `x: u64` is
+    // `nat(x) < 10`, which makes the same claim.
+    let read = [
+        implicit_reading(ctx, matched, a),
+        implicit_reading(ctx, matched, b),
+    ];
+    let some_read = read.iter().any(Option::is_some);
+    let calculates = matches!(
+        op,
+        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem
+    );
+    let written_read = match calculates {
+        true => !numbers && !own,
+        false => of_numbers && !own && !arithmetic,
+    };
     let serves = match op {
-        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => typed || numbers,
+        _ if calculates => numbers || own || some_read,
+        _ if of_numbers => claim && (own || arithmetic || some_read),
         BinOp::EqEq if known == Known::PreludeEq => claim && typed && plain_equation(ctx, matched)?,
         _ => claim && typed,
     };
     if !serves {
         return Ok(());
     }
-    let text = written_as(ctx, call, op, (a, b));
+    // `nat(x)` given to the call stays an operand of the operator, which
+    // judges it by its own rule: its place no longer reads it.
+    for arg in [a, b] {
+        if reading(ctx, arg).is_some() {
+            let at = ctx.expr_loc(arg);
+            ctx.spelled_at(at, true);
+        }
+    }
+    let read = match written_read {
+        true => read,
+        false => [None, None],
+    };
+    let text = written_as(ctx, call, op, (a, b), read);
     spelled(ctx, call, op.written(), &text);
     Ok(())
+}
+
+/// Whether an argument of a function or a claim of numbers is a number by
+/// its own type: a `Nat` or an `Int`, or `nat(x)` and `int(x)` written, and
+/// not a word that its binder reads by `nat` or `int`.
+fn number_of_itself<'r>(ctx: &Ctx<'_, 'r>, matched: &Matched<'r>, arg: ExprId) -> bool {
+    typed_alone(ctx, arg)
+        && (reading(ctx, arg).is_some() || implicit_reading(ctx, matched, arg).is_none())
+}
+
+/// The number a word given to a binder of a number is read as there, by
+/// `nat` or `int` that the call does not write.
+fn implicit_reading<'r>(ctx: &Ctx<'_, 'r>, matched: &Matched<'r>, arg: ExprId) -> Option<Number> {
+    if !typed_alone(ctx, arg) || reading(ctx, arg).is_some() {
+        return None;
+    }
+    let at = matched.given.iter().position(|given| *given == Some(arg))?;
+    let term = *matched.terms.get(at)?;
+    let Some(Term::App(head, _)) = ctx.cx().store().term(term) else {
+        return None;
+    };
+    let Some(Term::Global(global)) = ctx.cx().store().term(head) else {
+        return None;
+    };
+    let builtins = ctx.cx().signature().builtins();
+    match () {
+        () if builtins.global(Known::MachineNat) == Some(global) => Some(Number::Nat),
+        () if builtins.global(Known::MachineInt) == Some(global) => Some(Number::Int),
+        () => None,
+    }
 }
 
 /// Whether an operand has a type an operator reads before anything else
@@ -1345,10 +1565,10 @@ fn spelled_equation<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Option<(ExprId, 
             let global = crate::names::global_named(ctx, head);
             let builtins = *ctx.cx().signature().builtins();
             let same = global.is_some() && builtins.global(Known::FloatsSame) == global;
-            let eq = match ctx.expr(head) {
-                Expr::Name(name) => ctx.text(name.sym) == "Eq",
-                _ => false,
-            };
+            let eq = global.is_some_and(|global| {
+                let former = former_of(ctx, global);
+                former.is_some() && former == builtins.type_con(Known::PreludeEq)
+            });
             if !same && !eq {
                 return None;
             }

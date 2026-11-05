@@ -1000,6 +1000,9 @@ pub struct Checkpoint<'r> {
     /// A call drains the casts its arguments made, so they are kept whole.
     deferred: Rc<Vec<DeferredCast<'r>>>,
     literals: usize,
+    /// A spelling an attempt noted is undone with it, and one it dropped
+    /// comes back, so they are kept whole.
+    spellings: Vec<lus_diag::diagnostic::Diagnostic>,
     /// A statement puts in the defaults of its calls, so they are kept whole.
     defaults: Vec<crate::call::DeferredDefault<'r>>,
     /// A search gains the sites of its loop's calls, so they are kept whole.
@@ -6361,6 +6364,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             casts: self.casts.len(),
             deferred: self.deferred.clone(),
             literals: self.literals.len(),
+            spellings: self.spellings.clone(),
             defaults: self.defaults.clone(),
             searches: self.searches.clone(),
             class_checks: self.class_checks.len(),
@@ -6507,6 +6511,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             casts,
             deferred,
             literals,
+            spellings,
             defaults,
             searches,
             class_checks,
@@ -6526,6 +6531,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             self.stopped = None;
         }
         self.tries.go_back(tries);
+        self.spellings = spellings;
         self.requests = requests;
         self.pending_full = pending_full;
         self.pending_units = pending_units;

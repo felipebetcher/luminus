@@ -510,6 +510,11 @@ pub fn check_against<'r>(
     expected: &Value<'r>,
     origin: Origin,
 ) -> Elab<'r, TermId> {
+    // A value of an integer type where `Nat` or `Int` is expected is read by
+    // `nat` or `int`, as an operand is (`lang.md` 2.12).
+    if let Some(number) = crate::numbers::read_as(ctx, found, expected)? {
+        return crate::numbers::reading_of(ctx, (term, found), number, origin);
+    }
     // An array in an erased position is the list of the contents of its
     // cells (`lang.md` 2.10), so a list stands there for one.
     if let Some((cells, len)) = crate::memory::content_of_array(ctx, expected)?
@@ -609,13 +614,16 @@ pub fn check_against<'r>(
 /// [`check_against`] owes that comparison: it does when the two types cannot
 /// be made equal and they are one former at arguments that differ, and when
 /// the equation only waits on an unknown, which the arguments may still fix.
+/// It owes the reading of an integer where `Nat` or `Int` is expected too
+/// (`lang.md` 2.12).
 ///
 /// An equation that waits is held meanwhile, so that nothing reports it before
 /// the cast has had its say; [`owed_cast`] is what lets it go again.
 ///
 /// # Cost
 ///
-/// One [`Ctx::unify`] of the two types and, when it waits or fails, one
+/// One [`crate::numbers::read_as`], a force of each type, then one
+/// [`Ctx::unify`] of the two types and, when it waits or fails, one
 /// [`crate::equal_types::same_former`].
 ///
 /// # Called by
@@ -627,6 +635,9 @@ pub fn check_result<'r>(
     found: &Value<'r>,
     expected: &Value<'r>,
 ) -> Elab<'r, Owed> {
+    if crate::numbers::read_as(ctx, found, expected)?.is_some() {
+        return Ok(Owed::Read);
+    }
     match ctx.unify(origin, found, expected) {
         Ok(()) => {
             let Some(waiting) = ctx.waiting_equation() else {
@@ -657,6 +668,9 @@ pub enum Owed {
     /// The comparison is owed once the term stands, with the equation the
     /// unifier left waiting over the two, held meanwhile.
     Cast(Option<u32>),
+    /// The form gives an integer where `Nat` or `Int` is expected: its term
+    /// is read by `nat` or `int` once it stands (`lang.md` 2.12).
+    Read,
 }
 
 /// The cast [`check_result`] left owing, now that the term of the form stands.
@@ -680,11 +694,14 @@ pub fn owed_cast<'r>(
     expected: &Value<'r>,
     origin: Origin,
 ) -> Elab<'r, TermId> {
-    let Owed::Cast(waiting) = owed else {
-        return Ok(term);
-    };
-    if let Some(mark) = waiting {
-        ctx.forget_equation(mark);
+    match owed {
+        Owed::Nothing => return Ok(term),
+        Owed::Read => {}
+        Owed::Cast(waiting) => {
+            if let Some(mark) = waiting {
+                ctx.forget_equation(mark);
+            }
+        }
     }
     check_against(ctx, term, found, expected, origin)
 }

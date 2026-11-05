@@ -67,6 +67,15 @@ pub fn binary<'r>(
         Some(ty) => crate::numbers::number_of(ctx, &ty)?.is_some(),
         None => false,
     };
+    // A binding of the function of a number where a word is expected: the
+    // operator there is the machine's, and an operand of a number is no
+    // integer type.
+    if of_numbers
+        && let Some(expected) = expected
+        && crate::numbers::of_the_machine(ctx, expected)?
+    {
+        return Err(crate::hoist::number_where_a_word_is_expected(ctx, expr));
+    }
     let machine = machine || of_numbers;
     if level.is_some() && !machine {
         return Err(read_again(ctx, expr));
@@ -160,7 +169,11 @@ pub(crate) fn no_statement<'r>(at: Loc) -> ElabError<'r> {
 
 /// What makes the point that bound an operator in front read it again
 /// where it stands. Where no point does, it is LUS2016.
-fn read_again<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> ElabError<'r> {
+///
+/// # Called by
+///
+/// [`binary`], `crate::hoist::one_operator`.
+pub(crate) fn read_again<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> ElabError<'r> {
     let at = ctx.expr_loc(expr);
     ElabError::Bind(Box::new(crate::error::Unbound {
         call: expr,

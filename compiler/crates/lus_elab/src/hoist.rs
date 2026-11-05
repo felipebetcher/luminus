@@ -1109,6 +1109,12 @@ fn one_operator<'r>(
     // An operand of `Nat` or of `Int` makes the operator the function of
     // that number, which gives one value and no equation (`lang.md` 2.12).
     let read = match crate::numbers::bound_operator(ctx, expr)? {
+        // One that no binding names is a term with nothing to bind, and is
+        // read again where it stands: `match a + b` matches the call, as
+        // `match add(a, b)` does.
+        crate::numbers::Bound::Number(..) if bound.is_none() => {
+            return Err(crate::operator::read_again(ctx, expr));
+        }
         crate::numbers::Bound::Number(term, result) => {
             let ty = ctx.quote(&result)?;
             let how = one_value(ctx, expr, &result, term, bound)?;
@@ -1543,6 +1549,39 @@ fn key_entries<'r>(
         Entry::Term(width, Value::TypeCon(width_type, none())),
     ));
     Ok(())
+}
+
+/// LUS2001 for an operator bound as the function of a number where a word is
+/// expected: there it is the machine's, and its operand of `Nat` or `Int` is
+/// no integer type (`lang.md` 2.12).
+///
+/// # Cost
+///
+/// One [`crate::expr::infer`] of each operand up to the first of a number.
+///
+/// # Called by
+///
+/// `crate::operator::binary`, `crate::numbers::unbound`.
+pub(crate) fn number_where_a_word_is_expected<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+) -> ElabError<'r> {
+    let Expr::Binary { op, lhs, rhs } = ctx.expr(expr) else {
+        return ElabError::Core(CoreError::BadId);
+    };
+    let (operation, _) = operation_of(op);
+    for operand in [lhs, rhs] {
+        let ty = match crate::expr::infer(ctx, operand) {
+            Ok((_, ty)) => ty,
+            Err(error) => return error,
+        };
+        match crate::numbers::number_of(ctx, &ty) {
+            Ok(Some(_)) => return no_integer(ctx, operand, operation, &ty),
+            Ok(None) => {}
+            Err(error) => return error,
+        }
+    }
+    ElabError::Core(CoreError::Malformed)
 }
 
 /// LUS2001: an operand of a type that is no integer type, and for `==` no
