@@ -621,6 +621,12 @@ pub struct Signature {
     /// of the signature, so it is kept until a body is replaced or put
     /// back.
     heights: Vec<OnceLock<u32>>,
+    /// The scheme of each definition that is polymorphic in its levels
+    /// (`lang.md` 1.4).
+    schemes: BTreeMap<GlobalId, crate::instance::Scheme>,
+    /// Each global that is a definition at levels of its own, with what it
+    /// is a copy of (`lang.md` 1.4).
+    instances: BTreeMap<GlobalId, crate::instance::Instance>,
 }
 
 impl Signature {
@@ -1711,6 +1717,10 @@ impl Signature {
             .retain(|device, value| value.index().max(device.index()) < count(mark.globals));
         self.type_cons.truncate(mark.type_cons);
         self.ctors.truncate(mark.ctors);
+        self.schemes
+            .retain(|id, _| (id.index() as usize) < mark.globals);
+        self.instances
+            .retain(|id, _| (id.index() as usize) < mark.globals);
         self.builtins = mark.builtins;
         self.forget_class_formulas();
         // A global that stays has a body that names only globals that stay,
@@ -1719,6 +1729,35 @@ impl Signature {
             true => self.forget_heights(),
             false => self.heights.truncate(mark.globals),
         }
+    }
+
+    // ---- levels ------------------------------------------------------------
+
+    /// Keeps the scheme of a definition polymorphic in its levels.
+    pub fn set_scheme(&mut self, id: GlobalId, scheme: crate::instance::Scheme) {
+        self.schemes.insert(id, scheme);
+    }
+
+    /// The scheme of a definition polymorphic in its levels, if it is one.
+    pub fn scheme(&self, id: GlobalId) -> Option<&crate::instance::Scheme> {
+        self.schemes.get(&id)
+    }
+
+    /// Records that `id` is a definition at levels of its own.
+    pub fn set_instance(&mut self, id: GlobalId, instance: crate::instance::Instance) {
+        self.instances.insert(id, instance);
+    }
+
+    /// What `id` is a copy of at levels of its own, if it is one
+    /// (`lang.md` 1.4).
+    pub fn instance(&self, id: GlobalId) -> Option<&crate::instance::Instance> {
+        self.instances.get(&id)
+    }
+
+    /// The definition `id` stands for at its own levels: itself, or what it is
+    /// a copy of.
+    pub fn base_of(&self, id: GlobalId) -> GlobalId {
+        self.instances.get(&id).map_or(id, |instance| instance.base)
     }
 
     // ---- prefixes ----------------------------------------------------------

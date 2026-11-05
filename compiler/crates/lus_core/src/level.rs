@@ -250,6 +250,20 @@ impl LevelGraph {
         &self.edges
     }
 
+    /// The constraints that leave `level`, in the order they were added.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::instance::closes_cycle`].
+    pub fn leaving(&self, level: LevelId) -> impl Iterator<Item = &LevelEdge> {
+        self.out
+            .get(level.index() as usize)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|&place| self.edges.get(place as usize))
+    }
+
     /// Accepts the program when no cycle of the graph goes through a `<`
     /// (`lang.md` 1.4), and otherwise gives one such cycle.
     ///

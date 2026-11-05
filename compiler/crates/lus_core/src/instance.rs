@@ -1,0 +1,305 @@
+//! Level polymorphism (`lang.md` 1.4): the levels a definition holds as its
+//! own, the constraints its check put on them, and a copy of the definition
+//! at new levels.
+//!
+//! A definition is checked once. Its own levels are those its type and its
+//! body name and nothing else of the program names. Its scheme is what its
+//! check said of them: each constraint between two of them, or between one
+//! of them and a level of the rest of the program, read through the levels
+//! the check made and left in no term. An instance is the definition with its
+//! own levels renamed to new ones, its scheme copied onto them, and every
+//! mention of itself renamed to the instance. A cycle through `<` among the
+//! copies is a cycle of the definition, so the copy keeps what the check
+//! proved and nothing more.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use crate::children::{each_child, map_children};
+use crate::components::components;
+use crate::error::{CoreError, MAX_DEPTH};
+use crate::eval::Cx;
+use crate::ids::{GlobalId, LevelId, TermId};
+use crate::level::{LevelEdge, LevelGraph};
+use crate::signature::Signature;
+use crate::store::Terms;
+use crate::term::Term;
+
+/// What the check of a definition said of its own levels.
+///
+/// # Invariants
+///
+/// `own` is sorted and holds no level twice. Each edge has at least one end
+/// in `own`.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Scheme {
+    /// The levels of the definition: the ones an instance renames.
+    pub own: Vec<LevelId>,
+    /// `(from, to, strict)`: `from < to` when strict, `from <= to` otherwise.
+    pub edges: Vec<(LevelId, LevelId, bool)>,
+    /// The copies of other definitions that the check made for this one, and
+    /// that no other term names: their levels are among `own`, so a copy of
+    /// this definition makes a copy of each of them too.
+    pub inner: Vec<GlobalId>,
+}
+
+/// A definition at levels of its own: which definition, and the level each
+/// own level of it is renamed to.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Instance {
+    /// The definition it is a copy of.
+    pub base: GlobalId,
+    /// Each own level of `base`, with the level of the copy, sorted by the
+    /// first.
+    pub levels: Vec<(LevelId, LevelId)>,
+}
+
+/// The levels the sorts of `roots` name, each node read once: those of the
+/// terms in `named`, and those of the goals and hypotheses of decided holes
+/// in `held`, which a copy cannot rename.
+///
+/// # Cost
+///
+/// One walk of the terms as a graph: each node of the store is read once,
+/// through a set of the nodes seen.
+pub fn levels_of<S: Terms + ?Sized>(
+    store: &S,
+    signature: &Signature,
+    roots: &[TermId],
+    named: &mut BTreeSet<LevelId>,
+    held: &mut BTreeSet<LevelId>,
+) -> Result<(), CoreError> {
+    let mut seen: BTreeSet<(TermId, bool)> = BTreeSet::new();
+    let mut todo: Vec<(TermId, bool)> = roots.iter().map(|&root| (root, false)).collect();
+    while let Some((id, in_hole)) = todo.pop() {
+        if !seen.insert((id, in_hole)) {
+            continue;
+        }
+        let node = store.term(id).ok_or(CoreError::BadId)?;
+        match node {
+            Term::Sort(level, _) if in_hole => {
+                held.insert(level);
+            }
+            Term::Sort(level, _) => {
+                named.insert(level);
+            }
+            Term::Decided(decided) => {
+                let data = store.decided(decided).ok_or(CoreError::BadId)?;
+                todo.push((data.goal, true));
+                todo.extend(
+                    store
+                        .terms(data.hypotheses)
+                        .iter()
+                        .map(|&term| (term, true)),
+                );
+            }
+            _ => each_child(store, signature, node, &mut |child| {
+                todo.push((child.term, in_hole));
+            })?,
+        }
+    }
+    Ok(())
+}
+
+/// The scheme of a definition whose check made the levels from
+/// `first_level` and the edges from `first_edge` of `graph`: `own` are its
+/// own levels, and `kept` the levels made since that some other term names,
+/// which stay as they are in every copy. Every other level made since is the
+/// check's own and stands in no term, so a path through such levels is one
+/// edge of the scheme, strict when one edge of it is.
+///
+/// # Cost
+///
+/// Two searches from each own level over the edges made since `first_edge`,
+/// one forward and one backward, each through the levels of the check only:
+/// the own levels times those edges, at most.
+pub fn scheme(
+    graph: &LevelGraph,
+    own: Vec<LevelId>,
+    first_level: u32,
+    first_edge: usize,
+    kept: &BTreeSet<LevelId>,
+    inner: Vec<GlobalId>,
+) -> Scheme {
+    let mine: BTreeSet<LevelId> = own.iter().copied().collect();
+    let between = |level: LevelId| {
+        level.index() >= first_level && !mine.contains(&level) && !kept.contains(&level)
+    };
+    let window = graph.edges().get(first_edge..).unwrap_or(&[]);
+    let mut forward: BTreeMap<LevelId, Vec<(LevelId, bool)>> = BTreeMap::new();
+    let mut backward: BTreeMap<LevelId, Vec<(LevelId, bool)>> = BTreeMap::new();
+    for edge in window {
+        forward
+            .entry(edge.from)
+            .or_default()
+            .push((edge.to, edge.strict));
+        backward
+            .entry(edge.to)
+            .or_default()
+            .push((edge.from, edge.strict));
+    }
+    let mut found: BTreeMap<(LevelId, LevelId), bool> = BTreeMap::new();
+    let mut note = |from: LevelId, to: LevelId, strict: bool| {
+        let slot = found.entry((from, to)).or_insert(false);
+        *slot |= strict;
+    };
+    for &start in &own {
+        for (end, strict) in reached(&forward, start, &between) {
+            note(start, end, strict);
+        }
+        for (end, strict) in reached(&backward, start, &between) {
+            // A path between two own levels is found forward from the
+            // first.
+            if !mine.contains(&end) {
+                note(end, start, strict);
+            }
+        }
+    }
+    Scheme {
+        own,
+        inner,
+        edges: found
+            .into_iter()
+            .map(|((from, to), strict)| (from, to, strict))
+            .collect(),
+    }
+}
+
+/// The levels past `start` along `next` that `between` does not hold, each
+/// with whether a path to it through levels `between` holds goes through a
+/// strict edge. A level reached both ways is given twice.
+fn reached(
+    next: &BTreeMap<LevelId, Vec<(LevelId, bool)>>,
+    start: LevelId,
+    between: &dyn Fn(LevelId) -> bool,
+) -> Vec<(LevelId, bool)> {
+    let mut seen: BTreeSet<(LevelId, bool)> = BTreeSet::new();
+    let mut queue: VecDeque<(LevelId, bool)> = VecDeque::new();
+    let mut out = Vec::new();
+    queue.push_back((start, false));
+    while let Some((at, strict)) = queue.pop_front() {
+        for &(to, step) in next.get(&at).map(Vec::as_slice).unwrap_or(&[]) {
+            let strict = strict || step;
+            if !seen.insert((to, strict)) {
+                continue;
+            }
+            if between(to) {
+                queue.push_back((to, strict));
+            } else {
+                out.push((to, strict));
+            }
+        }
+    }
+    out
+}
+
+/// A copy of `term` with each level of `levels` renamed, and each mention of
+/// a global of `names` made a mention of the global it maps to. A node with
+/// nothing renamed in it is given back as it was.
+///
+/// # Cost
+///
+/// One walk of `term` as a graph, each node once through a memo, and one new
+/// node for each node that changes.
+pub fn rename<'r>(
+    cx: &mut Cx<'r>,
+    term: TermId,
+    levels: &BTreeMap<LevelId, LevelId>,
+    names: &BTreeMap<GlobalId, GlobalId>,
+) -> Result<TermId, CoreError> {
+    let mut memo = BTreeMap::new();
+    rename_at(cx, term, levels, names, &mut memo, 0)
+}
+
+fn rename_at<'r>(
+    cx: &mut Cx<'r>,
+    term: TermId,
+    levels: &BTreeMap<LevelId, LevelId>,
+    names: &BTreeMap<GlobalId, GlobalId>,
+    memo: &mut BTreeMap<TermId, TermId>,
+    rec: u32,
+) -> Result<TermId, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    if let Some(&done) = memo.get(&term) {
+        return Ok(done);
+    }
+    let node = cx.store().term(term).ok_or(CoreError::BadId)?;
+    let renamed = match node {
+        Term::Sort(level, class) => levels.get(&level).map(|&to| Term::Sort(to, class)),
+        Term::Global(global) => names.get(&global).map(|&to| Term::Global(to)),
+        _ => {
+            let mut one = |cx: &mut Cx<'r>, child: crate::children::Child| {
+                rename_at(cx, child.term, levels, names, memo, rec.saturating_add(1))
+            };
+            map_children(cx, node, &mut one)?
+        }
+    };
+    let made = match renamed {
+        Some(node) => {
+            let origin = cx.store().origin(term).ok_or(CoreError::BadId)?;
+            cx.store_mut().add(node, origin)
+        }
+        None => term,
+    };
+    memo.insert(term, made);
+    Ok(made)
+}
+
+/// True when the edges of `graph` from `first_edge` on close a cycle through
+/// a `<` (`lang.md` 1.4). Every level of such a cycle is reached from the end
+/// of one of those edges, so only what they reach is read.
+///
+/// # Cost
+///
+/// One search forward from the ends of the new edges, over the levels they
+/// reach and the edges leaving those; when one of the new edges starts among
+/// them, the strongly connected components of what was reached.
+pub fn closes_cycle(graph: &LevelGraph, first_edge: usize) -> bool {
+    let window = graph.edges().get(first_edge..).unwrap_or(&[]);
+    let mut place: BTreeMap<LevelId, usize> = BTreeMap::new();
+    let mut order: Vec<LevelId> = Vec::new();
+    let mut todo: Vec<LevelId> = Vec::new();
+    let mut reach = |level: LevelId, todo: &mut Vec<LevelId>| {
+        if let std::collections::btree_map::Entry::Vacant(slot) = place.entry(level) {
+            slot.insert(order.len());
+            order.push(level);
+            todo.push(level);
+        }
+    };
+    for edge in window {
+        reach(edge.to, &mut todo);
+    }
+    while let Some(at) = todo.pop() {
+        for edge in graph.leaving(at) {
+            reach(edge.to, &mut todo);
+        }
+    }
+    if !window.iter().any(|edge| place.contains_key(&edge.from)) {
+        return false;
+    }
+    let inside: Vec<&LevelEdge> = order.iter().flat_map(|&at| graph.leaving(at)).collect();
+    let mut targets: Vec<Vec<usize>> = vec![Vec::new(); order.len()];
+    for edge in &inside {
+        if let (Some(&from), Some(&to)) = (place.get(&edge.from), place.get(&edge.to))
+            && let Some(list) = targets.get_mut(from)
+        {
+            list.push(to);
+        }
+    }
+    let mut component = vec![usize::MAX; order.len()];
+    for (number, members) in components(order.len(), &targets).into_iter().enumerate() {
+        for member in members {
+            if let Some(slot) = component.get_mut(member) {
+                *slot = number;
+            }
+        }
+    }
+    let of = |level: LevelId| place.get(&level).and_then(|&at| component.get(at).copied());
+    let touched: BTreeSet<usize> = window.iter().filter_map(|edge| of(edge.from)).collect();
+    inside.iter().any(|edge| {
+        edge.strict
+            && of(edge.from)
+                .is_some_and(|from| of(edge.to) == Some(from) && touched.contains(&from))
+    })
+}
