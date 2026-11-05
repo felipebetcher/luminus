@@ -298,7 +298,7 @@ declared `ghost`. A function is erased, is tracked, or runs:
   parameters are (section 2.3). `Read = function (state: Holder) -> Type`
   with `Holder` used once only mentions `state`. A binder of a class not known, `a: T`
   with `T: Type`, does not make it run: `symmetry` of the prelude, `function (T:
-  Type, a: T, b: T, eq: Eq(a, b)) -> Eq(b, a)`, is erased. An erased
+  Type, a: T, b: T, eq: Equal(a, b)) -> Equal(b, a)`, is erased. An erased
   function counts nothing: every binder is held at `ghost`, whatever its type.
   `function (a: u64, b: u64, same: Equal(nat(a), nat(b))) -> Equal(a, b)`, the
   type of `nat_inj` at `u64`, writes no mark on `a` and `b`. A binder of a type
@@ -663,8 +663,10 @@ the checker computes from `T` once the head of `T` is known:
 | a function type `function (x: A) -> B` | `function (x: A) -> Equal(a(x), b(x))` |
 | `prop Type`, or any sort where `a` and `b` are claims | `(to: function (p: a) -> b, back: function (q: b) -> a)` |
 | a claim | `Unit` |
+| an integer type `Integer(sign, width)` | `Equal(nat(a), nat(b))` where `sign` is unsigned, and `Equal(int(a), int(b))` where it is signed or not known |
 | a tuple type | the tuple of the equalities of the fields, each under the earlier ones |
 | a `type`, `a` and `b` written with one constructor | the tuple of the equalities of its fields, each under the earlier ones |
+| a `type` of one constructor and no index, `a` or `b` not written with it | the same tuple, the side not written with the constructor read through its projections (**Eta**) |
 | a `type`, `a` and `b` written with two constructors | `Empty` |
 | `Quotient(U, r)`, `a` and `b` written `.Class(u)` and `.Class(v)` | `r(u, v)` |
 | `Type`: two function types of one kind | the equality of the parameter types, and under it the equality of the result types; `Empty` where they have different counts of parameters |
@@ -681,17 +683,24 @@ the field of `a` is cast to that type at the fields of `b`, along `ap` of
 the type over the tuple of the earlier fields (below), and is equal there to
 the field of `b`. The earlier equalities of the tuple prove the earlier
 fields equal for that `ap`. With `Sized = type { Sized(n: Nat, xs:
-Array(u64, n)) }`, `Eq(Sized.Sized(xs, n = n), Sized.Sized(xs = ys, n = m))`
+Array(u64, n)) }`, `Equal(Sized.Sized(xs, n = n), Sized.Sized(xs = ys, n = m))`
 is the tuple of `Equal(n, m)` and of the equality of `xs` cast along it with
 `ys`, so `(e, f)` proves it from `e: Equal(n, m)` and `f: Equal(cast(value = xs,
 Family = function (k: Nat) -> Type { Array(u64, k) }, eq = e), ys)`. Where
-`a` or `b` is stuck, `Equal(a, b)` is stuck with it. Two function types are of
+`a` or `b` is stuck, `Equal(a, b)` is stuck with it, but at a type of one
+constructor, where the stuck side is read by eta. Two function types are of
 one kind where conversion makes them one (section 2.5): a written `ghost
 function` and one whose class, computed, is `ghost`. Where a computed class
 is not known yet, their equality stays as it is written, since an instance
-may make them one kind. An integer, a float,
-an address and an array are compared as the types they stand for (sections
-2.10 and 2.11). `.Refl` proves `Equal(a, a)` at every `T`. Two proofs of one
+may make them one kind. The reading of an integer type by `nat` or `int`
+is injective at a fixed width, so two words are equal where their numbers
+are. A float, an address and an array are compared as the types they stand
+for (sections 2.10 and 2.11). An equality of two words meets an equality of
+two numbers as the numbers do: where conversion compares `Equal(a, b)` at an
+integer type with an `Equal` at `Nat` or at `Int`, the first is computed by
+its row, so the `.Yes` of `y == x` in a body proves `Equal(nat(y), nat(x))`
+in a signature, and the converse. Any other two equalities are compared by
+their arguments. `.Refl` proves `Equal(a, a)` at every `T`. Two proofs of one
 equality are one value, as two proofs of any claim are, and the K rule of
 section 2.6 rests on it. Function extensionality and propositional
 extensionality are proofs and no `extern`:
@@ -1338,7 +1347,7 @@ call** when three things hold. Each is read off the signature:
 - It is no key, and its type is of class `ghost`.
 - Its type is stated of values. It is a `type` or a declared former with a
   parameter or an index that is no type, as `Chained(nodes, before, after,
-  items)`, `ViewLe(a, b)` and `Eq(a, b)`; or a `type` with no constructor,
+  items)`, `ViewLe(a, b)` and `Equal(a, b)`; or a `type` with no constructor,
   as `Empty`; or a function type to one of these, as a `Not`. A type that
   takes no value, `Nat`, `List(T)` or `MemoryOrder`, is data: which value is given
   says something, and it is never searched. A call that computes to a type
@@ -4284,8 +4293,8 @@ of `Nat`.
 
 **Arithmetic.** Each operation is one instruction or intrinsic of LLVM, owes
 nothing, and gives `(result, same)` with `same: Gives(p, outcome,
-b(result))`. An `Outcome` is `.Bits(n)`, and `Gives` is then `Eq(b(result),
-n)`, or `.Nan`, and `Gives` is then `Eq(class_of(p, b(result)), .Nan)`: any
+b(result))`. An `Outcome` is `.Bits(n)`, and `Gives` is then `Equal(b(result),
+n)`, or `.Nan`, and `Gives` is then `Equal(class_of(p, b(result)), .Nan)`: any
 NaN.
 
 | Extern | Its outcome |
@@ -4811,7 +4820,8 @@ program, in the order they are declared. Everything else of this section is an
 A decimal literal is typed by the expected type: `Nat`, `Int`, an integer type
 whose sign and width are closed, a float type, or a `Part` (below). A literal that does not
 fit its integer type is an error (LUS2015). No integer type is the default:
-a literal that nothing gives a type is LUS2002, "cannot infer". A literal whose
+a literal that nothing gives a type is LUS2002, "cannot infer", except as an
+operand of a claim, where it is a number (section 2.12). A literal whose
 type is an unknown where it stands waits for the end of its definition, as any
 unknown does (section 2.3): `limit = const { 4000 + 96 };` is a `u64` where a
 later `x < limit` with `x: u64` fixes it, and is checked to fit and computed
@@ -5160,7 +5170,8 @@ bind is section 2.1.
 The type expected of an operator says which operation it is, and its
 position says whether it runs:
 
-- Where a type is expected, a comparison is a claim (**Claims**, below).
+- Where a sort is expected, a comparison is its claim. Anywhere else it
+  decides that claim: its value is a `Decision` of it (**Claims**, below).
 - Where a `Nat` or an `Int` is expected, an operator of arithmetic is the
   function of that number (**Numbers**, below). So is one where nothing is
   expected and an operand is a `Nat`, an `Int` or a constructor of one.
@@ -5178,10 +5189,10 @@ An operand with no type of its own takes the type of the other: a literal,
 and a `match` or a block whose value is a literal in some branch, `match done
 { .Yes { 0 } .No { 1 } } + x`. The type that is expected of `+`, `-`, `*`,
 `/` and `%` is the type of its operands, so it reaches two such operands:
-`limit: u64 = const { 4000 + 96 };`. A comparison gives a `Decision`, and what is
-expected of it says nothing of its operands: two literals there are LUS2002,
-"cannot infer". Two operands of two types are a type error, and one of them
-is converted by name first (section 2.11).
+`limit: u64 = const { 4000 + 96 };`. A comparison that decides gives a
+`Decision`, and what is expected of it says nothing of its operands: two
+literals there are LUS2002, "cannot infer". Two operands of two types are a
+type error, and one of them is converted by name first (section 2.11).
 
 What each operator owes is a hole, decided as in 3.1. Each is a former of
 section 2.11 at the sign of the operands. Below, `w` is the number of bits of
@@ -5263,7 +5274,7 @@ above 1, two cells that are not one are apart and their numbers differ
 `Decision(Not(Equal(address(at = a), address(at = b))))`. No other operator takes an
 address.
 
-**Claims.** Where a type is expected, a comparison is the claim its `Decision`
+**Claims.** Where a sort is expected, a comparison is the claim its `Decision`
 decides in code, and nothing of it runs:
 
 | Operands | `a < b` | `a <= b` | `a == b` |
@@ -5283,12 +5294,45 @@ is checked against its type; where the left one cannot be read alone, the
 right one is read first.
 
 A claim is over numbers where an operand is a `Nat` or an `Int`, or an
-operator of arithmetic, which in a claim is the function of a number. An
-operand of a machine type is then read as its number, by `nat` on an
-unsigned type and by `int` on a signed one: with `len: u64` and `n: Nat`,
-`len + 1 <= n` is `Le(add(nat(len), 1), n)`, and with `a`, `b` and `sum` of
+operator of arithmetic, which in a claim is the function of a number, or
+where its two operands are words of two different integer types. Its two
+operands then meet in `Int` where one is an `Int`, a word of a signed type
+or a word whose sign is not known, and in `Nat` otherwise. A word is read
+as its number, by `nat` on an unsigned type and by `int` on a signed one or
+one whose sign is not known, and a `Nat` beside an `Int` is read by
+`.NonNegative`. Each reading is injective. With `len: u64` and `n: Nat`,
+`len + 1 <= n` is `Le(add(nat(len), 1), n)`; with `a`, `b` and `sum` of
 `u64`, `sum == a + b` is `Equal(nat(sum), add(nat(a), nat(b)))`, which is what
-`Is(.Sum, sum, a, b)` says.
+`Is(.Sum, sum, a, b)` says; and with `i: i64` and `u: u64`, `i < u` is
+`IntLt(int(i), int(u))`. Two words of two types are each read alone, and
+neither is checked against the type of the other. Two words of one type are
+compared as that type: the claim of the order of words, above.
+
+Two operands that nothing gives a type, two literals, are `Nat`, or `Int`
+where one is negative: `2 < 3` where a sort is expected is `Lt(2, 3)`. In
+code that runs two types stay a type error, and two literals stay LUS2002.
+
+**Deciding a claim.** `decide(P)` is a form of the checker with a fixed
+table, as an operator is. `P` is read where a sort is expected, so a
+comparison in it is its claim. The checker reads the head of `P` before
+each step of computing it, as 3.1 reads a goal, and stops at an entry:
+
+| Claim | Call |
+|---|---|
+| `IntegerLess(a, b)`, `IntegerLessOrEqual(a, b)` of two integers of one type | `lt`, `le` of `machine.lus` |
+| `Equal(a, b)` of two integers of one type | `eq` of `machine.lus` |
+| `Before(a, b)`, `BeforeOrSame(a, b)`, `Same(a, b)` of two floats of one type | `less`, `less_equal`, `equal` of `floats.lus` |
+| `Equal(a, b)` of two `Nat`, of two `Int` | `eq_nat`, `eq_int` of the prelude, ghost functions by recursion |
+| `Not(Q)`, of a `Q` of this table | `decide_not` of the prelude on the decision of `Q`, its two cases swapped |
+
+The value is that call, and its type is `Decision(P)` with `P` as written:
+where `in_range(i, count)` unfolds to `i < count`, `decide(in_range(i,
+count))` gives what a binding of `in_range(i, count)` needs. A program
+writes it where no operator serves: with `a` and `b` of `u64`,
+`decide(Not(a < b))` decides `Not(IntegerLess(a, b))`, where `a >= b` gives
+`IntegerLessOrEqual(b, a)`. A claim that reaches no entry is LUS2001:
+`decide(Equal(f, g))` of two functions. A definition named `decide` in
+scope is called as it is, and the form is not used.
 
 **Numbers.** Where a `Nat` or an `Int` is expected, `+`, `-`, `*`, `/` and
 `%` are the functions of those numbers, with no width: `add`, `exact_sub`,
@@ -5424,7 +5468,7 @@ function gives back several things, a value, a fact about it and a token:
   one that holds a `Thread(R)` is `linear`, one of tokens and facts only is
   `tracked`, and one of facts only is `ghost`. A mark at the head of a binder's
   type holds the tuple at another class (section 1.2): `pair: ghost (got: T, same:
-  Eq(got, stored))` only mentions it, and `made: tracked (at: Ref(T), access:
+  Equal(got, stored))` only mentions it, and `made: tracked (at: Ref(T), access:
   Access(at, .Uninit))` owns it out of the program. A number is never applied,
   so `ghost (` is a mark and not a call.
 - **Values and patterns** follow the class of the tuple type, which is a callee
@@ -6392,7 +6436,7 @@ So what a function stores for a hole depends on what the hole proves, and not
 on how long the function is.
 
 Carrying a proof next to a value is a tuple with a `ghost` field: `(got: T, same:
-Eq(got, stored))`. It erases to just the value.
+Equal(got, stored))`. It erases to just the value.
 
 Transport is `cast`: `match eq { .Refl { value } }` on an erased `Equal`, allowed
 by rule 5 of 1.3, compiling to `value`.
@@ -6601,7 +6645,7 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   The same group has the values that are literals: for each `Equal(a, b)` in
   scope between two values of an integer type where exactly one side is a
   literal, which is what the `.Yes` branch of `x == 5` gives, `Equal(nat(a),
-  nat(b))` on an unsigned type and `Eq(int(a), int(b))` on a signed one,
+  nat(b))` on an unsigned type and `Equal(int(a), int(b))` on a signed one,
   with `congruence` of the hypothesis as its proof. A literal is no atom, so the
   second group says nothing of it.
   The second is of the atoms that are equal. The problem is read once with
@@ -9554,90 +9598,191 @@ relations and laws are fields of class `ghost`, left out and found. Its
 operations are fields of function type, of class `free`. A type it fixes, an
 allocator's `State`, is a field whose type is a sort.
 
+**The traits of operations.** The prelude declares one trait for each
+operation, and a type has the ones it has: a type of vectors has `Addition`
+and no `Multiplication`.
+
 ```
-pub Ord = free type (T: Type) {
-    pub Ord(
-        less: function (a: T, b: T) -> ghost Type,
-        lt: function (a: T, b: T) -> Decision(less(a, b)),
-        eq: function (a: T, b: T) -> Decision(Equal(a, b)),
-        transitivity: function (a: T, b: T, c: T, ab: less(a, b), bc: less(b, c)) -> less(a, c),
-        total: function (a: T, b: T, no_lt: Not(less(a, b)), no_eq: Not(Equal(a, b))) -> less(b, a),
+pub Order = ghost type (T: Type) {
+    pub Order(
+        Less: function (a: T, b: T) -> ghost Type,
+        LessOrEqual: function (a: T, b: T) -> ghost Type,
+        irreflexive: function (a: T, less: Less(a, a)) -> Empty,
+        transitive: function (a: T, b: T, c: T, ab: Less(a, b), bc: Less(b, c)) -> Less(a, c),
+        trichotomy: ghost function (a: T, b: T) -> Comparison(Less(a, b), a == b, Less(b, a)),
+        to_less_or_equal: function (a: T, b: T, no_less: Not(Less(b, a))) -> LessOrEqual(a, b),
+        from_less_or_equal: function (a: T, b: T, at_most: LessOrEqual(a, b)) -> Not(Less(b, a)),
+    ),
+};
+
+pub DecidableOrder = free type (T: free Type) {
+    pub DecidableOrder(
+        order: Order(T),
+        decide: function (a: T, b: T) -> Comparison(order.Less(a, b), a == b, order.Less(b, a)),
+    ),
+};
+
+pub DecidableEquality = free type (T: free Type) {
+    pub DecidableEquality(decide: function (a: T, b: T) -> Decision(a == b)),
+};
+
+pub Addition = type (T: Type) {
+    pub Addition(
+        Owes: function (a: T, b: T) -> ghost Type = function (a, b) { Unit },
+        sum: function (a: T, b: T, owes: Owes(a, b)) -> T,
     ),
 };
 ```
 
-A relation that is a field writes `-> ghost Type`, so that `less(a, b)` is of
-class `ghost` (rule 2 of 1.3). `lt` and `eq` are `free`, so `Ord` is `free`, and `free
-type` says so. In the program it is its fields in the program, two code
-addresses. A trait with no operations is a `ghost type` with the laws as fields.
+A relation that is a field writes `-> ghost Type`, so that `Less(a, b)` is of
+class `ghost` (rule 2 of 1.3). A trait with no operations is a `ghost type`
+with the relations and the laws as fields, as `Order` is. A trait with an
+operation that runs is `free`, and `free type` says so: in the program it is
+its fields in the program, code addresses.
+
+`Order(T)` is the order of a type whose values run or not. Its laws are in
+goal form, so 3.1 decides them where `Less` is arithmetic. `trichotomy` is a
+ghost function that says which of `Less(a, b)`, `a == b` and `Less(b, a)`
+holds, with its proof, and computes, so a proof splits on two values with no
+classical axiom. `Comparison` of the prelude is that answer: `.Less(proof)`,
+`.Equal(proof)` or `.Greater(proof)`, a `free type` whose tag runs, as
+`Decision`'s does. `Or`, a `ghost type` with `.Left(proof)` and
+`.Right(proof)`, is one of two claims.
+
+`DecidableOrder(T)`, over copyable data, holds an `Order(T)` and `decide`,
+which takes two values and gives their `Comparison`. Its claims are those of
+the `Order` inside, `decidable_order.order.Less(a, b)`, and its `trichotomy`
+is `decide`. `decide` takes no token, so it is a term: it runs under
+`const`, stands in a type, and a proof may call it. `DecidableEquality(T)`
+decides `Equal` in code. `Equal` needs no trait.
+
+`Addition`, `Subtraction`, `Multiplication`, `Division` and `Remainder` each
+have the shape of `Addition`: `Owes`, what the operation owes, nothing by
+default, and the operation, `sum`, `difference`, `product`, `quotient` or
+`remainder`. The class of a field is computed at the instance (rule 2 of
+1.3), so the `sum` of `Addition(Nat)` is erased and the `sum` of
+`Addition(u64)` runs.
 
 **An instance** is a value of the trait, a definition of a module:
 
 ```
-pub of_u64: Ord(u64) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+nat_order: Order(Nat) = .Order(Lt, Le, _, _, nat_compare, _, _);
+
+u8_decidable_order: DecidableOrder(u8) = .DecidableOrder(
+    decide = u8_compare,
+    order = .Order(function (a, b) { a < b }, function (a, b) { a <= b }, _, _, function (a = a, b = b) { u8_compare(a, b) }, _, _),
+);
+u8_addition: Addition(u8) = .Addition(
+    sum = function (a, b, owes = (fits, under)) { a + b },
+    Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
+);
 ```
 
-`Ord(T)` is not of class `ghost`, so the constructor names its operations
-(section 2.3). The erased fields that the instance leaves out are found:
-`less` by unification with the type of `lt`, and `transitivity` and `total` as
-holes of function type to `Lt`, decided by 3.1 under their parameters. An
-order that is not arithmetic gives them by name. An instance is named `of_`
-and its type, `ord.of_u64`: a definition named `u64` would hide the
-prelude's `u64` in its own signature (section 2.9). `ord.lus` has one
-instance for each integer type. Two instances of one type are two values,
-and there is no coherence rule: the call says which one runs.
+`DecidableOrder(T)` is not of class `ghost`, so the constructor names its
+operations (section 2.3). A law the instance writes `_` is a hole of
+function type to a claim, decided by 3.1 under its parameters. An order that
+is not arithmetic gives its laws by name. An instance in the module of its
+trait is named `of_` and what it is over, `stream.of_file`: a definition
+named `u64` would hide the prelude's `u64` in its own signature (section
+2.9). Two instances of one type are two values, and there is no coherence
+rule: the call says which one runs.
 
-**A constrained function** takes the instance as a key, `ord: const Ord(T)`
-(section 2.15). The call leaves it out when the types of the other arguments
-give it, or writes `ord = ord.of_u64`. The definition is compiled once per
-instance, and every call through a field of it is direct. There is no
-instance search, and no `T: Ord` for `T: Type, ord: const Ord(T)`.
+**The table.** For a number of the language the checker has a fixed table
+of instances, as it has a fixed table of operators (section 2.12):
+
+| Number | Traits the table gives |
+|---|---|
+| `Nat`, `Int` | `Order`, and the five traits of arithmetic |
+| the eight integer types | `DecidableOrder` and the `Order` inside it, `DecidableEquality`, and the five traits of arithmetic |
+| `f32`, `f64` | `Addition`, `Subtraction`, `Multiplication`, `Division` |
+| `Part` | `Addition`, `Multiplication` |
+
+The instance of a trait at a number is the definition `<number>_<trait>` of
+the module of the number, private to it: `nat_order` of the prelude,
+`u64_decidable_order` and `i32_remainder` of `machine.lus`, `f64_addition`
+of `floats.lus`, `part_addition` of `memory.lus`. Each owes what its
+operator owes (section 2.12): `Addition(u64)` owes `Fits` and `Under`,
+`Division(i64)` owes `NotZero` and `Divides`, `Subtraction(Nat)` owes `b <=
+a`, and an instance of floats or of parts owes nothing. At an integer type
+`Less` is `a < b` and `LessOrEqual` is `a <= b`, the claims of section 2.12,
+and `decide` is at most two comparisons, each one instruction. Floats have
+no order trait: the `<=` of IEEE 754 is no order.
+
+A call leaves out a binder whose type is one of the eight traits. Where that
+type is the trait at a number of the table whose keys are known, the checker
+gives the binder the number's instance, after unification and before a
+default. Elsewhere the binder is given by name, or takes its default. A
+trait a program declares is never filled by the table.
+
+**A function of a trait** takes the instance as a key, `decidable_order:
+const DecidableOrder(T)` (section 2.15), and is written once for every
+instance. The definition is compiled once per instance, and every call
+through a field of it is direct. There is no instance search, and no `T:
+Order` for `T: Type, order: const Order(T)`. The prelude has one such
+function for each operation: `Less`, `LessOrEqual`, `sum`, `difference`,
+`product`, `quotient` and `remainder` each read an instance of its trait,
+and `minimum` and `maximum` are written once over a `DecidableOrder`:
 
 ```
-pub binary_search = function (
-    T: free Type,
-    items: List(T),
-    values: Ref(Array(T, length(items))),
-    read: Access(values, items),
-    count: u64,
-    count_ok: count == length(items),
-    key: T,
-    ord: const Ord(T),
-    sorted: Sorted(ord.less, items),
-    solid: Solid(T),
-) -> (found: Found(items, key), read) { ... };
+pub Less = function (T: Type, order: const Order(T), a: T, b: T) -> ghost Type { order.Less(a, b) };
 
-// numbers: Array(u64, 9), a local array with its whole access in scope
-(found = two) = binary_search(values = numbers.ref, count = 9, key = 2, ord = ord.of_u64, sorted = in_order);
-```
-
-The search is over an array behind an address, with its length as a number
-beside it, as in `binary_search.lus`. `items` is found from the access that
-answers `read`, under `contents` (section 2.3), and `count_ok` is decided by
-3.1. `ord.lt(a = key, b = probe)` is a field of function type applied, and
-the names of the field's type are what the call writes, so a trait's binder
-names are its interface. A proof parameter may mention the instance's
-relation, `Sorted(ord.less, items)`.
-
-**A function of a trait** is a function of its module that takes the
-instance, written once for every instance:
-
-```
-pub max = function (T: free Type, ord: const Ord(T), a: T, b: T) -> T {
-    match ord.lt(a, b) {
-        .Yes { b }
-        .No { a }
+pub minimum = function (T: free Type, decidable_order: const DecidableOrder(T), a: T, b: T) -> T {
+    match decidable_order.decide(a, b) {
+        .Less { a }
+        .Equal { a }
+        .Greater { b }
     }
 };
 
-biggest = ord.max(a = x, b = y, ord = ord.of_u64);
+smaller = minimum(a = x, b = y);                                              // u64: from the table
+nearest = minimum(a = p, b = q, decidable_order = by_position);               // Point: given
+larger = minimum(a = x, b = y, decidable_order = decidable_orders.reversed()); // u64: the opposite order
 ```
 
-A key passed on is closed inside the instance, so `max` is compiled per
-instance through a function that passes it. A parameter named `ord` hides
-the module `ord` inside its function, as any local hides a top-level name
-(section 2.9): such a function binds what it needs first, `max =
-std.ord.max;`, or names its parameter `order`.
+Where the table fills the instance, `Less(m, n)` of two `Nat` is `m < n`, and
+of two `u64` it is `a < b`. `decidable_order.decide(a, b)` is a field of
+function type applied, and the names of the field's type are what the call
+writes, so a trait's binder names are its interface. A key passed on is
+closed inside the instance, so `minimum` is compiled per instance through a
+function that passes it.
+
+**Building an order.** An order is built from orders by the functions of two
+modules of `std`, `orders` for `Order` and `decidable_orders` for
+`DecidableOrder`. The modules are plural, so a binder named after its trait,
+`order` or `decidable_order`, hides no module (section 2.9). Each builder
+proves the laws of the order it gives from those of its parts, so a type
+ordered by these pieces proves nothing by hand:
+
+- `reversed(order)`, in both: the opposite order, for a descending sort or a
+  heap of the largest.
+- `by_key(key, key_order, injective)`, in both: the order of a key computed
+  from each value, with the key's order and `injective`, a proof that two
+  values whose keys are equal are one.
+- `pair(first, second)`, in both: the order of `(first: A, second: B)`. The
+  first values decide, and on a tie the second.
+- `from(Less, decide, irreflexive, transitive)`, in `decidable_orders`: an
+  order written by hand. Its `trichotomy` is `decide`, and its `LessOrEqual`
+  is `Not(Less(b, a))`.
+
+A builder of `decidable_orders` gives a `decide` made of the decisions of its
+parts, and the matching builder of `orders` as its `order`. Its parts are
+binders of the traits of the table, so the order of a number is never
+written. A top-level instance computes one with `const`:
+
+```
+// with Point(x: u64, y: u64): by x, and on a tie by y
+by_position: DecidableOrder(Point) = const {
+    decidable_orders.by_key(
+        key = function (p) { (first = p.x, second = p.y) },
+        key_order = decidable_orders.pair(),
+        injective = function (a, b, same) { same },
+    )
+};
+```
+
+`injective` is `same` as it is: `Equal` of two `Point`s and `Equal` of their
+two keys are both the tuple of the equalities of `x` and of `y`, by eta
+(section 1.5).
 
 **A trait with a type in it.** `Allocator` hands out cells and takes them
 back. It chooses the type of its instances, `Instance`, and three formers
@@ -9736,8 +9881,8 @@ record is objective whatever `Instance` is (section 3.8).
 `objective_instance` says that an instance is objective, for a lambda that
 captures one.
 
-`plain`, `objective` and `shallow` are laws on the token, as `transitivity` and
-`total` are laws of `Ord`: it mentions no `Mask` where the type of its cell
+`plain`, `objective` and `shallow` are laws on the token, as `irreflexive` and
+`transitive` are laws of `Order`: it mentions no `Mask` where the type of its cell
 mentions none, it is objective, and it reaches no more than the type of its
 cell (sections 3.6, 3.8, 4.8). An instance leaves the four laws out, and a
 hole decides each at its types. A generic function that holds the token
@@ -10413,7 +10558,7 @@ kinds, each with its join and its laws, proved:
   `Law` of one counter.
 - `Agreed(V)` is a value set once and known for ever, with three
   constructors: `.Free`, `.Known(value)` and `.Clash`. `agreed_join(eq, a,
-  b)` takes `eq: ghost function (a: V, b: V) -> Dec(Eq(a, b))`. Two `.Known` of
+  b)` takes `eq: ghost function (a: V, b: V) -> Decision(Equal(a, b))`. Two `.Known` of
   equal values join to the first, `agreed_same`, and two of values that
   differ join to `.Clash`, `agreed_clash`. Two `.Known` whose join is not
   `.Clash` hold equal values, `agreed_known_same`. `agreed_assoc` and
@@ -13430,7 +13575,7 @@ the compiler's.
 
 | File | Contents |
 |---|---|
-| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Equal`, `symmetry`, `transitivity`, `congruence`, `cast`, and the forms of the two that the checker writes, `congruence_with` and `cast_with` (section 3.4); `Option`, `Result`, `Decision`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `Capturable`, `NoMask`, `depth`; `Nat`, `add`, `truncated_difference`, `half`, `power_of_two`, `mul`, `nat_total_quotient`, `nat_total_remainder`, `exact_sub`, `exact_div`, `exact_rem`, `Bitwise`, `bitwise`, `nat_minimum`, `nat_maximum`, `ones`, `leading_zeros`, `trailing_zeros`, `reverse_digits`, `rotation`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`, and of the counts of bits, `ones_below`, `leading_zeros_below` and `trailing_zeros_below`; `Int`, `int_difference`, `int_negation`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_total_quotient`, `int_total_remainder`, `int_exact_div`, `int_exact_rem`, `floored_quotient`, `modulo`, `int_minimum`, `int_maximum`, `IntLe`, `IntLt`; `Accessible`, `acc_below`, `nat_well_founded`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `cons_same`, `append_nil`, `append_assoc`, `append_same`, `append_nil_front`, `append_cons_front`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `init_same`, `array_len`, `AllFull`, `OnSide`, `FilledRep`, `Full`, `full_parts` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same`, `update_update` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`, `filled_update` and `filled_at`. Every lemma has its proof. `std.prelude`, always in scope |
+| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Equal`, `symmetry`, `transitivity`, `congruence`, `cast`, and the forms of the two that the checker writes, `congruence_with` and `cast_with` (section 3.4); `Option`, `Result`, `Decision`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `Capturable`, `NoMask`, `depth`; `Nat`, `add`, `truncated_difference`, `half`, `power_of_two`, `mul`, `nat_total_quotient`, `nat_total_remainder`, `exact_sub`, `exact_div`, `exact_rem`, `Bitwise`, `bitwise`, `nat_minimum`, `nat_maximum`, `ones`, `leading_zeros`, `trailing_zeros`, `reverse_digits`, `rotation`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`, and of the counts of bits, `ones_below`, `leading_zeros_below` and `trailing_zeros_below`; `Int`, `int_difference`, `int_negation`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_total_quotient`, `int_total_remainder`, `int_exact_div`, `int_exact_rem`, `floored_quotient`, `modulo`, `int_minimum`, `int_maximum`, `IntLe`, `IntLt`, `eq_int`; `Comparison`, `Or`, the traits of operations `Order`, `DecidableOrder`, `DecidableEquality`, `Addition`, `Subtraction`, `Multiplication`, `Division` and `Remainder`, the instances of `Nat` and `Int`, `decide_not`, and `Less`, `LessOrEqual`, `sum`, `difference`, `product`, `quotient`, `remainder`, `minimum` and `maximum` (section 4.7); `Accessible`, `acc_below`, `nat_well_founded`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `cons_same`, `append_nil`, `append_assoc`, `append_same`, `append_nil_front`, `append_cons_front`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `init_same`, `array_len`, `AllFull`, `OnSide`, `FilledRep`, `Full`, `full_parts` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same`, `update_update` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`, `filled_update` and `filled_at`. Every lemma has its proof. `std.prelude`, always in scope |
 | `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`, and `usize`, a name of `u64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `int_range_low` and `int_range_high`, and `int_inj`; `nat_bound`, `nat_inj` and `nonneg_inj`, proved; `pattern`; `Arithmetic`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `IntegerLess`, `IntegerLessOrEqual`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift`, `ShiftedRight`, `Complement`, `Minimum` and `Maximum`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shift_left`, `shift_right`, `lt`, `le`, `eq` and `ne`; the wrapping forms `wrapping_sum`, `wrapping_difference` and `wrapping_product`; the checked forms `checked_sum`, `checked_difference`, `checked_product`, `checked_quotient`, `checked_remainder`, `checked_shift_left` and `checked_shift_right`; the conversions `convert`, `checked_convert` and `wrapping_convert`; the operations called by name, `not`, `count_ones`, `count_leading_zeros`, `count_trailing_zeros`, `swap_bytes`, `reverse_bits`, `min`, `max`, `rotate_left`, `rotate_right`, `wide_product`, `sum_with_carry` and `difference_with_borrow` (section 2.11). `std.machine`, always in scope |
 | `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `bits_inj`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negate`, `absolute`, `copy_sign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `BeforeOrSame` and `Same`, with `less`, `less_equal`, `equal` and `not_equal`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer`; the value and the rounding, the outcomes of the arithmetic, with its six externs, and `converted_outcome`, with `to_precision` (section 2.11). `std.floats` |
 | `rounding.lus` | the error of a rounding, proved (section 2.11): `unit_roundoff`, `half_least`, `least_normal`, `point_of`; `round_error`, `round_error_normal`, `round_exact`, `round_value`, `round_integer`, `round_fraction_round`; of each of `sum`, `difference`, `product`, `quotient` and `fused`, the lemmas `_rounded`, `_error` and `_error_normal`, and `sum_error_relative` and `difference_error_relative`; `sum_integer`, `difference_integer`, `product_integer`, `fused_integer`; `sterbenz`; `half_ulp`, `root_midpoint` and `square_root_midpoint`, with `isqrt_spec`; and the lemmas they stand on, of `length_of`, `floor_log2`, the digits kept and their value. `std.rounding` |
@@ -13440,6 +13585,8 @@ the compiler's.
 | `system.lus` | the operating system over its C functions, which are not `pub`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `never`, `Clock`, `now`, `after`, `elapsed`, `Woken`, `sleep`, `sleep_until`; `Variable`, `environment_variable`; `descriptor_number`; `Endpoint`, `loopback`, `socket_tcp`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`, `set_nonblocking`, `OnPeer`, `shutdown_write`; `Readiness`, `Interest`, `wait_readable`, `wait_writable`, `wait_until`; `Stopped` (below) |
 | `io.lus` | async functions over the requests of `driver.lus`: `read_exact`, `write_all` and `read_line`, which return their progress, and `Short`, why a loop ended before its count (below) |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |
+| `orders.lus` | the builders of `Order`: `reversed`, `by_key`, `pair` (section 4.7) |
+| `decidable_orders.lus` | the builders of `DecidableOrder`: `reversed`, `by_key`, `pair`, `from` (section 4.7) |
 | `stream.lus` | the trait `Stream`, with `Open`, `read`, `write` and `flush` (section 4.7); `of_file`, `of_socket`; `Span`, `Memory`, `Held`, `hold`, `release`, `of_memory`; `write_all`, `Failure`, `copy` (below) |
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `deallocate`, `lend`; `capacity` and `counted`, which say what a caller outside the file may prove of the capacity and the length; `reserve`, room for many pushes at once, which `push` keeps since it keeps the capacity |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the token of its allocator, `A.Owned(inst, …)`, of each node, and whose constructor each function writes; and `Stack`, with its allocator and its instance in its type, and `empty`, `push`, `pop`, `drain`, `free` |
