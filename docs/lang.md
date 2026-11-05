@@ -298,9 +298,9 @@ declared `ghost`. A function is erased, is tracked, or runs:
   parameters are (section 2.3). `Read = function (state: Holder) -> Type`
   with `Holder` used once only mentions `state`. A binder of a class not known, `a: T`
   with `T: Type`, does not make it run: `symmetry` of the prelude, `function (T:
-  Type, a: T, b: T, eq: Equal(a, b)) -> Equal(b, a)`, is erased. An erased
+  Type = _, a: T = _, b: T = _, eq: Equal(a, b)) -> Equal(b, a)`, is erased. An erased
   function counts nothing: every binder is held at `ghost`, whatever its type.
-  `function (a: u64, b: u64, same: Equal(natural(a), natural(b))) -> Equal(a, b)`, the
+  `function (a: u64 = _, b: u64 = _, same: Equal(natural(a), natural(b))) -> Equal(a, b)`, the
   type of `equal_naturals_give_equal_unsigned` at `u64`, writes no mark on `a` and `b`. A binder of a type
   known to be used once in a `ghost function` writes its `ghost` (LUS2018). `ghost
   function` on a function that its result erases already is an error too
@@ -1217,7 +1217,7 @@ allowed.
 
 **Declared types.** A declared type or former writes its class in the place
 of `Type` (rule 2 of 1.3): `external Byte: free Type`, `external Blocking: tracked
-Type`, `extern Exposed: function (T: Type, at: Pointer(T)) -> ghost Type`, `extern Pointer: function (T: Type) -> free Type`.
+Type`, `extern Exposed: function (T: Type = _, at: Pointer(T)) -> ghost Type`, `extern Pointer: function (T: Type) -> free Type`.
 Bare `Type` in a declaration is the error "declare the class" (LUS2017). The
 class says what the type is:
 
@@ -1656,7 +1656,7 @@ any `items`. Only a `type` leaves parameters out: a declared former keeps
 its arguments, `Pointer(Array(u64, 4))`. Only value parameters are left out.
 Every value parameter of a type former is erased there, whatever the class
 of its type: a former is an erased callee, and a type only mentions a value
-(rule 1 of 1.3). So each may be left out: with `Arc = type (T: free Type,
+(rule 1 of 1.3). So each may be left out: with `Arc = type (T: free Type = _,
 value: T) { ... }`, `Arc(T = T)` is an `Arc` of some `value`. A parameter
 that is a type is written, so a former with a positional parameter that is a
 type has no some-type by its bare name: the bare name is the former. It
@@ -1827,7 +1827,7 @@ public Natural = type {
 
 public Reach = proposition type (from: Natural, to: Natural) {
     public Stay: Self(from, from),
-    public Step(k: Natural, rest: Self(from, k)): Self(from, .Successor(k)),
+    public Step(k: Natural = _, rest: Self(from, k)): Self(from, .Successor(k)),
 };
 ```
 
@@ -3034,7 +3034,7 @@ the checker infers it (section 2.14).
 `Accessible(less, x)` is over any type and any order `less`. Two measures, the
 first counting more, are a fuel over pairs:
 `fuel = lexicographic_pairs_are_accessible(every_natural_is_accessible, every_natural_is_accessible, _, _, pair = (first = a, second = b))`, with
-`pair` by name since it occurs in the result. The two `_` are the facts
+`pair` by name since its declaration writes it `= _`. The two `_` are the facts
 `Objective` of the two measures, which a hole decides at `Natural` (section 3.8):
 the fuel that `lexicographic_pairs_are_accessible` builds is a lambda that speaks of the pair, and a
 lambda captures no variable of a type that may hold a fact of a thread
@@ -3387,7 +3387,7 @@ the value they give has no byte that nothing defined.
 **`Access`.** The right to use a cell is a token:
 
 ```
-public external Access: function (T: Type, at: Pointer(T), content: Content(T), part: Part = 1) -> tracked Type;
+public external Access: function (T: Type = _, at: Pointer(T), content: Content(T), part: Part = 1) -> tracked Type;
 ```
 
 `Access(at, content, part = part)` is an **access** to the cell at the address `at`.
@@ -3805,7 +3805,7 @@ checker does both, where a field or the whole is asked (section 4.6):
   asked. It comes out as itself when the part is 1. Below 1 it comes out only
   when it is an `Access`, an `Allocation`, a `Device` (section 4.2), a `Stake`
   (section 4.8) or a `Seen` (section 4.10), the five tokens that have a part,
-  or the token of an allocator, `A.Owned(instance, T, at, part)` with `A` an
+  or the token of an allocator, `A.Owned(instance, at, part)` with `A` an
   `Allocator`, whose record splits and joins it (section 4.7), at its part
   scaled by the part of the cell, `part_product(outer, inner)`. A content that holds any other
   token is not cut below 1: "the content holds a `Prophecy`" (LUS4019).
@@ -3975,7 +3975,7 @@ cells, a `List(Content(T))` of length `n`. The checker knows that length, by
 file, whatever the file imports (section 2.9):
 
 ```
-public external array_length: function (T: linear Type, n: Natural, a: ghost Array(T, n)) -> length(a) == n;
+public external array_length: function (T: linear Type = _, n: Natural = _, a: ghost Array(T, n)) -> length(a) == n;
 ```
 
 So the content of a cell of `Array(T, n)` is `.Initialized` of that list, or
@@ -4156,9 +4156,9 @@ a hole of 3.1, in a lemma of its own: a hole is read at its site (section 3),
 and a call of `at_cell` is unfolded at many sites:
 
 ```
-public external at_offset: ghost function (T: linear Type, n: Natural, at: Pointer(Array(T, n)), from: Natural, count: Natural)
+public external at_offset: ghost function (T: linear Type = _, n: Natural = _, at: Pointer(Array(T, n)), from: Natural, count: Natural = _)
     -> Pointer(Array(T, count));
-public at_cell = ghost function (T: linear Type, n: Natural, at: Pointer(Array(T, n)), i: Natural) -> Pointer(T) {
+public at_cell = ghost function (T: linear Type = _, n: Natural = _, at: Pointer(Array(T, n)), i: Natural) -> Pointer(T) {
     retype(at = at_offset(at, i, count = 1), U = T, fits = element_fits_in_array_of_one(T))
 };
 
@@ -4170,7 +4170,7 @@ public external slice: function (T: linear Type, n: Natural, at: Pointer(Array(T
     -> (piece: Pointer(Array(T, count)), same: Equal(piece, at_offset(at, from, count)));
 ```
 
-`count` of `at_offset` occurs in its result type, so it is implicit (section
+`count` of `at_offset` is `count: Natural = _`, so it is implicit (section
 2.3): a call writes it by name, `at_offset(at, from, count = k)`, or leaves it
 to the expected type. Three laws of addresses are in `memory.lus`, each an
 erased function whose result is an equation. `offset_of_offset` and
@@ -4195,8 +4195,8 @@ The number of a range is its array's and its offset. `address_offset` of
 
 ```
 public external address_offset: function (
-    T: linear Type,
-    n: Natural,
+    T: linear Type = _,
+    n: Natural = _,
     at: Pointer(Array(T, n)),
     i: Natural,
     k: Natural,
@@ -4247,7 +4247,7 @@ list. `equal_contents_give_equal_arrays` of the prelude gives that equation from
 lists. Each list is given for an erased array there, and owes its length:
 
 ```
-public equal_contents_give_equal_arrays = function (T: Type, n: Natural, a: ghost Array(T, n), b: ghost Array(T, n),
+public equal_contents_give_equal_arrays = function (T: Type = _, n: Natural = _, a: ghost Array(T, n) = _, b: ghost Array(T, n) = _,
                          same: Equal(a, b, T = List(Content(T)))) -> Equal(a, b) { .. };
 ```
 
@@ -4363,8 +4363,8 @@ seen through the layout of its type, a value of `Rep(layout(T))`:
 
 ```
 public Rep = function (layout: Layout) -> Type { .. };
-public external rep: ghost function (T: Type, value: T) -> Rep(layout(T));
-public rep_cells = function (T: Type, cells: List(Content(T))) -> List(Content(Rep(layout(T)))) { .. };
+public external rep: ghost function (T: Type = _, value: T) -> Rep(layout(T));
+public rep_cells = function (T: Type = _, cells: List(Content(T))) -> List(Content(Rep(layout(T)))) { .. };
 ```
 
 `Rep` of an array is the list of the contents of its cells, of a record the
@@ -4847,7 +4847,7 @@ public external with_address: function (T: Type, at: Pointer(T), a: u64,
                                    fits: a + size(T) < power_of_two(64))
     -> (to: Pointer(T), same: Equal(address(at = to), a));
 
-public external Exposed: function (T: Type, at: Pointer(T)) -> ghost Type;
+public external Exposed: function (T: Type = _, at: Pointer(T)) -> ghost Type;
 
 public external expose: function (T: Type, at: Pointer(T), content: Content(T), part: Part,
                              sized: 0 < size(T), access: Access(at, content, part = part))
@@ -5108,8 +5108,8 @@ the value of an integer of any type, an `Integer`. The sign and the width of eac
 are found from the type of `x`:
 
 ```
-public external natural: function (width: Width, x: MachineInteger(.Unsigned, width)) -> Natural;
-public external integer: function (sign: Sign, width: Width, x: MachineInteger(sign, width)) -> Integer;
+public external natural: function (width: Width = _, x: MachineInteger(.Unsigned, width)) -> Natural;
+public external integer: function (sign: Sign = _, width: Width = _, x: MachineInteger(sign, width)) -> Integer;
 ```
 
 So `natural(x)` of an `x` of a signed type is a type error. Of an unsigned `x` the
@@ -5595,7 +5595,7 @@ as a number: a float beside a value of another type is a type error.
 
 **The open binder.** Two arguments that meet in one binder whose type is
 still open meet by the same rule, whichever comes first. With `len: u64`
-and `Same = function (T: Type, a: T, b: T) -> proposition Type { Equal(a, b)
+and `Same = function (T: Type = _, a: T, b: T) -> proposition Type { Equal(a, b)
 }`, both `Same(len, length(items))` and `Same(length(items), len)` take `T =
 Natural` and read `len` by `natural`. The checker gathers the arguments that
 meet in an open binder before it checks any of them against it, and solves
@@ -5657,8 +5657,8 @@ included, the checker and the kernel read `Not(Not(Q))` in scope as `Q`, so
 that branch keeps its fact. Each such `Q` is decidable, so the step is
 sound. Over `Natural`, `Integer` and parts 3.1 reads it so. Elsewhere a hole
 whose goal is `Q`, with `twice: Not(Not(Q))` in scope, is decided by the
-term `decided_is_double_negation(P = Q, decision = d, twice = twice)` of the
-prelude, `d` the call of the row of `Q`: `function (P: proposition Type,
+term `decided_is_double_negation(d, twice, P = Q)` of the
+prelude, `d` the call of the row of `Q`: `function (P: proposition Type = _,
 decision: Decision(P), twice: Not(Not(P))) -> P`, which gives the proof of
 `.Yes` and refutes `.No` by `twice`. Conversion does not take `Not(Not(Q))`
 for `Q`: a `match` on the proof would then stop at a function.
@@ -5876,7 +5876,7 @@ function gives back several things, a value, a fact about it and a token:
   like any other (section 2.3). On a tuple type that is not of class `ghost`, a
   field declared `linear` or `free` is named, a `tracked` field is found, and a field
   declared `ghost` is implicit. On a tuple type of class `ghost` the fields are
-  positional, and the ones that occur later implicit. A tuple value takes its
+  positional, and the ones with a default, `= e` or `= _`, implicit. A tuple value takes its
   type from the expected type where one exists (a result, an argument, a
   binding with a declared type).
 - **A tuple with no type to take** makes its own from its fields: an exit
@@ -7549,10 +7549,10 @@ shows the goal and each pair of indices that was not decided.
 **`Full`.** `Full(content)` of the prelude says that a content is full:
 
 ```
-public Filled = function (T: Type, value: T) -> ghost Type { FilledRep(layout(T), rep(value)) };
+public Filled = function (T: Type = _, value: T) -> ghost Type { FilledRep(layout(T), rep(value)) };
 
-public Full = ghost type (T: Type, content: Content(T)) {
-    public Full(value: T, filled: Filled(value)): Self(.Initialized(value)),
+public Full = ghost type (T: Type = _, content: Content(T)) {
+    public Full(value: T = _, filled: Filled(value)): Self(.Initialized(value)),
 };
 ```
 
@@ -7974,7 +7974,7 @@ public Valid = ghost type (T: Type, bytes: List(Content(Byte))) {
         read: Reads(layout(T), rep(value), bytes, 0),
     ),
 };
-public from_bytes = ghost function (T: Type, bytes: List(Content(Byte)), valid: Valid(T, bytes)) -> T {
+public from_bytes = ghost function (T: Type = _, bytes: List(Content(Byte)) = _, valid: Valid(T, bytes)) -> T {
     valid.value
 };
 ```
@@ -8052,10 +8052,10 @@ goal is the proof.
 the layout of the type and the value seen through it (section 2.10):
 
 ```
-public to_bytes = function (T: Type, item: T) -> List(Content(Byte)) {
+public to_bytes = function (T: Type = _, item: T) -> List(Content(Byte)) {
     fit(size(T), serialize(layout(T), rep(item), 0))
 };
-public length_of_bytes_is_size = function (T: Type, item: T) -> length(to_bytes(item)) == size(T) { .. };
+public length_of_bytes_is_size = function (T: Type = _, item: T) -> length(to_bytes(item)) == size(T) { .. };
 ```
 
 `serialize(layout, value, at)` gives each part of a size as many bytes as
@@ -8082,9 +8082,9 @@ value is:
 ```
 public serialized_value_reads_back = function (layout: Layout, value: Rep(layout), laid: Equal(laid_apart(layout, value), .Yes))
     -> Reads(layout, value, fit(size_of(layout), serialize(layout, value, 0)), 0) { .. };
-public external layout_apart: function (T: Type, value: T, whole: Equal(whole(layout(T)), .Yes))
+public external layout_apart: function (T: Type = _, value: T, whole: Equal(whole(layout(T)), .Yes))
     -> Equal(laid_apart(layout(T), rep(value)), .Yes);
-public to_bytes_reads_back = function (T: Type, item: T, whole: Equal(whole(layout(T)), .Yes))
+public to_bytes_reads_back = function (T: Type = _, item: T, whole: Equal(whole(layout(T)), .Yes))
     -> Reads(layout(T), rep(item), to_bytes(item), 0) { .. };
 ```
 
@@ -8205,7 +8205,7 @@ the rules of `Valid`. `same` holds by computation where the bytes are
 
 ```
 public Pads = function (layout: Layout, value: Rep(layout), bytes: List(Content(Byte)), at: Natural) -> ghost Type { .. };
-public read_and_padded_bytes_are_to_bytes = function (T: Type, item: T, bytes: List(Content(Byte)),
+public read_and_padded_bytes_are_to_bytes = function (T: Type = _, item: T, bytes: List(Content(Byte)) = _,
     whole: Equal(whole(layout(T)), .Yes), long: length(bytes) == size(T),
     read: Reads(layout(T), rep(item), bytes, 0), pads: Pads(layout(T), rep(item), bytes, 0))
     -> Equal(to_bytes(item), bytes) { .. };
@@ -8412,7 +8412,7 @@ never holds a token with no part, at any depth. A hole of that type is decided
 by looking at `T`:
 
 - an `Allocation`, a `Stake`, a `Seen` and a `Shell` have a part: each splits, and
-  so does the token of an allocator, `A.Owned(instance, T, at, part)` with `A`
+  so does the token of an allocator, `A.Owned(instance, at, part)` with `A`
   an `Allocator`, whose `split` and `join` are in its record (section 4.7). A `Shell` holds the erased fields and the padding of a record,
   and no token;
 - an `Access` to a cell of `U` has a part, and its content is split with it:
@@ -8780,7 +8780,7 @@ one gives a value that its caller uses once, whatever the function took.
 public Region = ghost type { Malloc, Libc };
 public heap: Region = .Malloc;
 public libc: Region = .Libc;
-public external Allocation: function (T: Type, at: Pointer(T), by: Region = heap, part: Part = 1) -> tracked Type;
+public external Allocation: function (T: Type = _, at: Pointer(T), by: Region = heap, part: Part = 1) -> tracked Type;
 ```
 
 `Allocation(at, by = by, part = part)` is the right to free the allocation at `at`, which C
@@ -8997,7 +8997,7 @@ access: it gives its `Frozen` wherever its address is made (section 2.15).
 2.4 and 4.1):
 
 ```
-public Device = tracked type (T: Type, at: Pointer(T), part: Part = 1) { Device };
+public Device = tracked type (T: Type = _, at: Pointer(T), part: Part = 1) { Device };
 
 public external read: function (T: free Type, at: Pointer(T), part: Part, device: Device(at, part),
                            plain: Plain(T))
@@ -9558,8 +9558,8 @@ a fact `Full` of that content in scope, by the steps of the contents with
 the prelude:
 
 ```
-public full_content_is_initialized_filled_value = function (T: Type, content: Content(T), full: Full(content))
-    -> (value: ghost T, filled: Filled(value), same: Equal(content, .Initialized(value))) { .. };
+public full_content_is_initialized_filled_value = function (T: Type = _, content: Content(T) = _, full: Full(content))
+    -> (value: ghost T = _, filled: Filled(value), same: Equal(content, .Initialized(value))) { .. };
 ```
 
 The three are bound in front of the statement with no name, and the access
@@ -9855,7 +9855,7 @@ binder only mentions is no token in scope, and gives nothing.
 `at` holds `content`, and a part of its access is gone for good.
 
 ```
-public external Frozen: function (T: Type, at: Pointer(T), content: Content(T)) -> ghost Type;
+public external Frozen: function (T: Type = _, at: Pointer(T), content: Content(T)) -> ghost Type;
 
 public external freeze: tracked function (T: Type, at: Pointer(T), content: Content(T), part: Part,
                                      access: Access(at, content, part = part))
@@ -10039,7 +10039,7 @@ public Order = ghost type (T: Type) {
         LessOrEqual: function (a: T, b: T) -> proposition Type = function (a, b) { Not(Less(b, a)) },
         irreflexive: function (a: T, less: Less(a, a)) -> Empty,
         transitive: function (a: T, b: T, c: T, ab: Less(a, b), bc: Less(b, c)) -> Less(a, c),
-        trichotomy: ghost function (a: T, b: T) -> Comparison(Less(a, b), a == b, Less(b, a)),
+        trichotomy: ghost function (a: T = _, b: T = _) -> Comparison(Less(a, b), a == b, Less(b, a)),
         to_less_or_equal: function (a: T, b: T, no_less: Not(Less(b, a))) -> LessOrEqual(a, b),
         from_less_or_equal: function (a: T, b: T, at_most: LessOrEqual(a, b)) -> Not(Less(b, a)),
     ),
@@ -10058,8 +10058,8 @@ public PartialOrder = ghost type (T: Type) {
         LessOrEqual: function (a: T, b: T) -> proposition Type = function (a, b) { Or(Less(a, b), a == b) },
         irreflexive: function (a: T, less: Less(a, a)) -> Empty,
         transitive: function (a: T, b: T, c: T, ab: Less(a, b), bc: Less(b, c)) -> Less(a, c),
-        to_less_or_equal: function (a: T, b: T, either: Or(Less(a, b), a == b)) -> LessOrEqual(a, b),
-        from_less_or_equal: function (a: T, b: T, at_most: LessOrEqual(a, b)) -> Or(Less(a, b), a == b),
+        to_less_or_equal: function (a: T = _, b: T = _, either: Or(Less(a, b), a == b)) -> LessOrEqual(a, b),
+        from_less_or_equal: function (a: T = _, b: T = _, at_most: LessOrEqual(a, b)) -> Or(Less(a, b), a == b),
     ),
 };
 
@@ -10219,7 +10219,7 @@ function for each operation: `Less`, `LessOrEqual`, `sum`, `difference`,
 and `minimum` and `maximum` are written once over a `DecidableOrder`:
 
 ```
-public Less = function (T: Type, order: constant Order(T), a: T, b: T) -> proposition Type { order.Less(a, b) };
+public Less = function (T: Type = _, order: constant Order(T) = _, a: T, b: T) -> proposition Type { order.Less(a, b) };
 
 public minimum = function (T: free Type, decidable_order: constant DecidableOrder(T), a: T, b: T) -> T {
     match decidable_order.decide(a, b) {
@@ -10262,7 +10262,7 @@ public total = function (
     never_owes: function (a: T, b: T) -> addition.Owes(a, b),
     zero: T,
     items: List(T),
-) -> T { ... addition.sum(a = so_far, b = item, owes = never_owes(a = so_far, b = item)) ... };
+) -> T { ... addition.sum(a = so_far, b = item, owes = never_owes(so_far, item)) ... };
 
 cost = total(items = prices, zero = 0.0);                                  // f64: from the table, owes nothing
 moved = total(items = moves, zero = origin, addition = vec3.of_addition);  // Vec3: passed
@@ -10355,7 +10355,7 @@ public Allocator = free type {
     public Allocator(
         Instance: ghost Type,
         State: function (instance: Instance) -> linear Type,
-        Owned: function (instance: Instance, T: Type, at: Pointer(T), part: Part) -> tracked Type,
+        Owned: function (instance: Instance, T: Type = _, at: Pointer(T), part: Part) -> tracked Type,
         Fits: function (T: Type) -> ghost Type,
         allocate: function (T: linear Type, instance: Instance, state: State(instance), fits: Fits(T))
             -> (
@@ -10383,10 +10383,10 @@ public Allocator = free type {
         ) -> (left: Owned(instance, at, p), right: Owned(instance, at, q)),
         join: ...,
         leak: tracked function (instance: Instance, T: Type, at: Pointer(T), part: Part, allocation: Owned(instance, at, part)),
-        plain: function (instance: Instance, T: Type, at: Pointer(T), part: Part, plain: NoMask(T))
+        plain: function (instance: Instance, T: Type = _, at: Pointer(T), part: Part, plain: NoMask(T))
             -> NoMask(Owned(instance, at, part)),
-        objective: function (instance: Instance, T: Type, at: Pointer(T), part: Part) -> Objective(Owned(instance, at, part)),
-        shallow: function (instance: Instance, T: Type, at: Pointer(T), part: Part)
+        objective: function (instance: Instance, T: Type = _, at: Pointer(T), part: Part) -> Objective(Owned(instance, at, part)),
+        shallow: function (instance: Instance, T: Type = _, at: Pointer(T), part: Part)
             -> depth(Owned(instance, at, part)) < .Successor(depth(T)),
         objective_instance: Objective(Instance),
         home: function (here: Unit) -> Instance,
@@ -10496,7 +10496,7 @@ with a default, and the instance is then in the type, for good, and costs
 nothing:
 
 ```
-public ArrayList = type (T: linear Type, items: List(T), A: Allocator = memory.malloc, instance: A.Instance = A.home(.Unit)) {
+public ArrayList = type (T: linear Type = _, items: List(T), A: Allocator = memory.malloc, instance: A.Instance = A.home(.Unit)) {
     ArrayList(
         count: u64,
         capacity: u64,
@@ -10964,7 +10964,7 @@ public Algebra = ghost type (M: ghost Type) {
         associative: function (a: M, b: M, c: M) -> Equal(join(join(a, b), c), join(a, join(b, c))),
         commutative: function (a: M, b: M) -> Equal(join(a, b), join(b, a)),
         valid_part: function (a: M, b: M, valid: Valid(join(a, b))) -> Valid(a),
-        core_left: function (a: M) -> Equal(join(core(a), a), a),
+        core_left: function (a: M = _) -> Equal(join(core(a), a), a),
         core_twice: function (a: M) -> Equal(core(core(a)), core(a)),
         core_grows: function (a: M, b: M) -> Equal(core(join(a, b)), join(core(a), core_more(a, b))),
     ),
@@ -10983,7 +10983,7 @@ public Algebra = ghost type (M: ghost Type) {
 
 ```
 public external Name: ghost Type;
-public external Own: function (M: ghost Type, algebra: Algebra(M), name: Name, value: M) -> tracked Type;
+public external Own: function (M: ghost Type = _, algebra: Algebra(M), name: Name, value: M) -> tracked Type;
 ```
 
 `Own(algebra, name, value)` is a token: its holder holds `value` of the
@@ -11059,17 +11059,17 @@ public Law = ghost type (S: ghost Type) {
         plain: Objective(S),
         associative: function (a: S, b: S, c: S) -> Equal(join(join(a, b), c), join(a, join(b, c))),
         commutative: function (a: S, b: S) -> Equal(join(a, b), join(b, a)),
-        unit: function (a: S) -> Equal(join(empty, a), a),
+        unit: function (a: S = _) -> Equal(join(empty, a), a),
         keeps: function (from: S, to: S, rest: S, step: Step(from, to), invariant_holds: Invariant(join(from, rest)))
             -> Invariant(join(to, rest)),
     ),
 };
 
-public Admits = ghost type (S: ghost Type, law: Law(S), piece: S) {
+public Admits = ghost type (S: ghost Type = _, law: Law(S), piece: S) {
     public Admits(rest: S, holds: law.Invariant(law.join(piece, rest))),
 };
 
-public Token = function (S: ghost Type, law: Law(S), name: Name, piece: S) -> tracked Type {
+public Token = function (S: ghost Type = _, law: Law(S), name: Name, piece: S) -> tracked Type {
     Own(algebra(law), name, piece)
 };
 ```
@@ -11114,7 +11114,7 @@ kinds, each with its join and its laws, proved:
   `Law` of one counter.
 - `Agreed(V)` is a value set once and known for ever, with three
   constructors: `.Free`, `.Known(value)` and `.Clash`. `agreed_join(equal, a,
-  b)` takes `eq: ghost function (a: V, b: V) -> Decision(Equal(a, b))`. Two `.Known` of
+  b)` takes `eq: ghost function (a: V = _, b: V = _) -> Decision(Equal(a, b))`. Two `.Known` of
   equal values join to the first, `agreed_join_of_equal_is_known`, and two of values that
   differ join to `.Clash`, `agreed_join_of_different_is_clash`. Two `.Known` whose join is not
   `.Clash` hold equal values, `agreed_without_clash_gives_equal`. `agreed_join_is_associative` and
@@ -11160,7 +11160,7 @@ public Joins = ghost type (F: ghost Type) {
 public Key = ghost type (K: Type) {
     public Key(
         at: function (key: K) -> Positive,
-        injective: function (a: K, b: K, same: Equal(at(a), at(b))) -> Equal(a, b),
+        injective: function (a: K = _, b: K = _, same: Equal(at(a), at(b))) -> Equal(a, b),
     ),
 };
 ```
@@ -11235,7 +11235,7 @@ slot is below the capacity.
 has not read yet:
 
 ```
-public external Prophecy: function (V: Type, name: Name, values: List(V)) -> tracked Type;
+public external Prophecy: function (V: Type = _, name: Name, values: List(V)) -> tracked Type;
 ```
 
 `Prophecy(name, values)` holds the values that it will be resolved with, in
@@ -11854,9 +11854,9 @@ public external store: function (
 
 public Exchanged = function (
     at: Pointer(u64), id: Name, rule: function (value: u64) -> Phase, value: u64, w: Write,
-    expected: u64, desired: u64, success: MemoryOrder, failure: MemoryOrder,
+    expected: u64 = _, desired: u64, success: MemoryOrder, failure: MemoryOrder,
     thread: ThreadId, released: View, now: View,
-    found: u64, ok: Decision(Equal(found, expected)),
+    found: u64 = _, ok: Decision(Equal(found, expected)),
 ) -> Type {
     match ok {
         .Yes {
@@ -11936,7 +11936,7 @@ public external read_modify_write: function (
   class that is not known until `ok` is: the binder writes `tracked`. A
   `match` on `ok` that runs stands after the invariant is closed (section
   4.8), so a tracked function takes the two cases before, and names
-  `Exchanged` in its signature. `found` and `expected` are implicit in
+  `Exchanged` in its signature. `found` and `expected` are `= _` in
   `Exchanged`: the type of `ok` fixes them (section 2.3).
 - `read_modify_write` is an update in place: an add at `operation = .Sum`, a subtract at
   `operation = .Difference`, a bitwise or at `.Or` and a bitwise and at `.And`. `operation` is a key, as the order is (section 2.15): it is closed
