@@ -4,10 +4,9 @@
 //! the callee's type read at the declaration. A runtime callee names its
 //! binders of class `linear` or `free` and leaves out its binders of class `ghost`, its
 //! ghosts and its keys; a binder declared `tracked` is found among the
-//! tokens in scope, or written by name. An erased callee takes its binders by position,
-//! except the ones that occur findably in a later binder's type or in the
-//! result, which it leaves out. A binder with a default is left out or
-//! written by name.
+//! tokens in scope, or written by name. An erased callee takes its binders by
+//! position, except the ones with a default, which a call leaves out or writes
+//! by name: `= _` is found by the checker at each call.
 
 use lus_core::children::children;
 use lus_core::class::{Class4, Locals, class_held_tracked, class_of};
@@ -107,44 +106,81 @@ pub fn effective(written: Written, class: Class4) -> Class4 {
     }
 }
 
-/// Gives every binder its role and its implicit flag, by the class of the
-/// callee. A default on a binder that a call has to write is LUS2022.
+/// Gives the binders of a declared function or a type former their roles,
+/// read off the declaration alone (`lang.md` 2.3). Of a function that runs,
+/// a binder that runs is named, and every other is implicit by its class,
+/// with no mark: a type, a proof, a fact or a key is found by the checker,
+/// and a token by the search for tokens; a default on a binder that runs is
+/// LUS2022. Of a type former or an erased function, a binder with a default
+/// is implicit, `= _` one the checker finds at each call, and every other is
+/// written by position, in order.
+///
+/// # Cost
+///
+/// One look at each binder and its entry.
+///
+/// # Called by
+///
+/// `crate::function`, `crate::inductive`, `crate::tuple`, `crate::some` and
+/// the readings of a function type and a constructor in this module.
 pub fn assign<'r>(
     ctx: &mut Ctx<'_, 'r>,
     callee: Callee,
     binders: &mut [Binder],
     entries: &[Entry<'r>],
-    findable: &[bool],
+) -> Elab<'r, ()> {
+    assign_or_wait(ctx, callee, binders, entries, false)
+}
+
+/// The roles as [`assign`] gives them, for a type whose class is not known
+/// yet: a default on a binder that runs is left for the reading that knows
+/// the class, and the binder is implicit until then.
+///
+/// # Cost
+///
+/// One look at each binder and its entry.
+///
+/// # Called by
+///
+/// `crate::function`.
+pub fn assign_waiting<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    callee: Callee,
+    binders: &mut [Binder],
+    entries: &[Entry<'r>],
+) -> Elab<'r, ()> {
+    assign_or_wait(ctx, callee, binders, entries, true)
+}
+
+fn assign_or_wait<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    callee: Callee,
+    binders: &mut [Binder],
+    entries: &[Entry<'r>],
+    waiting: bool,
 ) -> Elab<'r, ()> {
     for (at, binder) in binders.iter_mut().enumerate() {
         let Some(entry) = entries.get(at) else {
             continue;
         };
-        // A binder of a trait of operations is filled by the table where its
-        // type is a number of the language, so a call leaves it out as it
-        // leaves out what unification finds (`lang.md` 4.7).
-        let table = crate::table::is_trait(ctx, &entry.ty)?;
-        let found = findable.get(at).copied().unwrap_or(false) || table;
-        let left_out = match callee {
-            Callee::Runtime => binder.key || entry.class == Class4::Zero || table,
-            Callee::Erased => found,
-        };
-        // A token of a counted callee is found by the search, and nothing
-        // else answers it (`lang.md` 2.3).
-        let token = callee == Callee::Runtime && !binder.key && entry.class == Class4::Tracked;
-        let role = match (callee, entry.default_at) {
-            (Callee::Runtime, Some(loc)) if !left_out => {
-                return Err(default_that_runs(ctx, loc, binder, &entry.ty, token));
+        let role = match callee {
+            Callee::Runtime => {
+                let token = !binder.key && entry.class == Class4::Tracked;
+                let left_out = binder.key || entry.class == Class4::Zero;
+                match entry.default_at {
+                    Some(_) if !left_out && waiting => Role::Implicit,
+                    Some(loc) if !left_out => {
+                        return Err(default_that_runs(ctx, loc, binder, &entry.ty, token));
+                    }
+                    Some(_) if binder.default.is_some() => Role::Defaulted,
+                    Some(_) => Role::Implicit,
+                    None if token => Role::Found,
+                    None if left_out => Role::Implicit,
+                    None => Role::Named,
+                }
             }
-            // A binder of an erased callee that unification can find is
-            // implicit, with a default or without: the default is for what
-            // nothing fixes (`lang.md` 2.3).
-            (Callee::Erased, Some(_)) if found => Role::Implicit,
-            (_, Some(_)) => Role::Defaulted,
-            (_, None) if token => Role::Found,
-            (_, None) if left_out => Role::Implicit,
-            (Callee::Runtime, None) => Role::Named,
-            (Callee::Erased, None) => Role::Positional,
+            Callee::Erased if entry.default_at.is_some() => Role::Implicit,
+            Callee::Erased => Role::Positional,
         };
         binder.role = role;
         binder.implicit = role == Role::Implicit;
@@ -183,8 +219,7 @@ pub fn runtime_roles<'r>(
             Value::var(lus_core::ids::Lvl(depth.saturating_add(to_u32(at)))),
         );
     }
-    let found = vec![true; binders.len()];
-    assign(ctx, Callee::Runtime, &mut binders, &entries, &found)?;
+    assign(ctx, Callee::Runtime, &mut binders, &entries)?;
     Ok(ctx.cx_mut().store_mut().add_telescope(&binders))
 }
 
@@ -210,91 +245,6 @@ fn default_that_runs<'r>(
             .with_data("binder", Data::str(name))
             .with_data("type", Data::str(text)),
     )
-}
-
-/// For each binder of a telescope, whether its variable occurs findably in
-/// the type of a later binder or in one of the results, which stand under
-/// every binder (`lang.md` 2.3). The walk reads the terms as they were
-/// written: an unknown the elaborator put in is never looked into.
-pub fn findable<'r>(ctx: &Ctx<'_, 'r>, binders: &[Binder], results: &[TermId]) -> Vec<bool> {
-    let count = binders.len();
-    let mut found = vec![false; count];
-    for (at, flag) in found.iter_mut().enumerate() {
-        let later = binders.iter().enumerate().skip(at.saturating_add(1));
-        let in_binder = later.into_iter().any(|(other, binder)| {
-            // The type of binder `other` stands under the binders before it.
-            let target = other.saturating_sub(at).saturating_sub(1);
-            occurs(ctx, binder.ty, to_u32(target), 0)
-        });
-        let target = count.saturating_sub(at).saturating_sub(1);
-        *flag = in_binder
-            || results
-                .iter()
-                .any(|result| occurs(ctx, *result, to_u32(target), 0));
-    }
-    found
-}
-
-/// Whether the variable of index `target`, counted outside `depth` binders
-/// the walk opened, occurs where unification can find it: bare, or as an
-/// argument of a constructor, a `type` or a declared former, or inside a
-/// function type, a tuple type or an array, through any depth of those.
-fn occurs<'r>(ctx: &Ctx<'_, 'r>, term: TermId, target: u32, depth: u32) -> bool {
-    if depth >= MAX_WALK {
-        return false;
-    }
-    let store = ctx.cx().store();
-    let Some(found) = store.term(term) else {
-        return false;
-    };
-    match found {
-        Term::Var(Ix(index)) => index == target.saturating_add(depth),
-        Term::App(head, args) => {
-            let findable_head = match store.term(head) {
-                Some(Term::TypeCon(_) | Term::Ctor(_)) => true,
-                Some(Term::Global(global)) => is_former(ctx, global, 0),
-                _ => false,
-            };
-            findable_head
-                && store
-                    .terms(args)
-                    .iter()
-                    .any(|arg| occurs(ctx, *arg, target, depth))
-        }
-        Term::Pi(telescope, result, _) => {
-            telescope_occurs(ctx, telescope, target, depth)
-                || occurs(
-                    ctx,
-                    result,
-                    target,
-                    depth.saturating_add(store.telescope_len(telescope)),
-                )
-        }
-        Term::TupleTy(telescope, _) => telescope_occurs(ctx, telescope, target, depth),
-        // An array is a type unification takes apart: `Array(T, n)` at
-        // `Array(U, m)` gives `T` and `n` (`lang.md` 2.10).
-        Term::Array(elem, len) => {
-            occurs(ctx, elem, target, depth) || occurs(ctx, len, target, depth)
-        }
-        _ => false,
-    }
-}
-
-/// The same walk over the binder types of a telescope, each under the ones
-/// before it.
-fn telescope_occurs<'r>(
-    ctx: &Ctx<'_, 'r>,
-    telescope: TelescopeId,
-    target: u32,
-    depth: u32,
-) -> bool {
-    let Some(binders) = ctx.cx().store().telescope(telescope) else {
-        return false;
-    };
-    binders
-        .iter()
-        .enumerate()
-        .any(|(at, binder)| occurs(ctx, binder.ty, target, depth.saturating_add(to_u32(at))))
 }
 
 /// Whether the signature mentions a binder beside its own declaration: its
@@ -593,9 +543,7 @@ pub fn constructor_roles<'r>(
             );
             here_types.push(ty);
         }
-        let results = ctx.cx().store().terms(ctor_decl.result_indices).to_vec();
-        let found = findable(ctx, &fields, &results);
-        assign(ctx, callee, &mut fields, &entries, &found)?;
+        assign(ctx, callee, &mut fields, &entries)?;
         let telescope = ctx.cx_mut().store_mut().add_telescope(&fields);
         ctx.cx_mut().signature_mut().set_ctor_telescopes(
             ctor,
@@ -640,10 +588,14 @@ fn function_type_again<'r>(
         binder.ty = function_type_again(ctx, binder.ty, &env, &types, rec.saturating_add(1))?;
         let ty = ctx.eval_in(&env, binder.ty)?;
         let of_binder = class_of(ctx.cx(), Locals::Types(&types), &ty)?;
-        let default_at = binder.default.map(|default| {
-            let origin = ctx.cx().store().origin(default).unwrap_or_default();
-            ctx.loc(origin)
-        });
+        // A default `_` has no term: the binder's type says where it is.
+        let default_at = binder
+            .default
+            .or(binder.default_found.then_some(binder.ty))
+            .map(|default| {
+                let origin = ctx.cx().store().origin(default).unwrap_or_default();
+                ctx.loc(origin)
+            });
         entries.push(Entry {
             class: effective(binder.written, of_binder),
             default_at,
@@ -670,8 +622,7 @@ fn function_type_again<'r>(
             }
         }
     };
-    let found = findable(ctx, &binders, &[result]);
-    assign(ctx, callee, &mut binders, &entries, &found)?;
+    assign(ctx, callee, &mut binders, &entries)?;
     let origin = ctx.cx().store().origin(term).unwrap_or_default();
     let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
     Ok(ctx.add(Term::Pi(telescope, result, class), origin))

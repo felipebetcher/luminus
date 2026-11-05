@@ -62,8 +62,7 @@ pub fn infer_tuple_type_of_class<'r>(
                 .fold(Class4::Zero, |found, entry| found.join(entry.class)),
         ),
     };
-    let found = roles::findable(ctx, &binders, &[]);
-    roles::assign(ctx, callee, &mut binders, &entries, &found)?;
+    roles::assign(ctx, callee, &mut binders, &entries)?;
     // A field with no name is never written: the value or the pattern
     // finds it.
     for at in hidden {
@@ -424,8 +423,7 @@ fn synthesized_type<'r>(
             .iter()
             .fold(Class4::Zero, |found, entry| found.join(entry.class)),
     );
-    let found = roles::findable(ctx, &binders, &[]);
-    roles::assign(ctx, callee, &mut binders, &entries, &found)?;
+    roles::assign(ctx, callee, &mut binders, &entries)?;
     if let [only] = binders.as_mut_slice()
         && only.role == Role::Positional
     {

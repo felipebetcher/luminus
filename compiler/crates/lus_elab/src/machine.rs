@@ -8685,6 +8685,15 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         Ok(binders)
     }
 
+    /// The binders a call of a part leaves out or writes by name, `= _`: a
+    /// part is a `ghost` declaration, and of an erased callee only a binder
+    /// with a default is left out (`lang.md` 2.3).
+    fn found_by_checker(&mut self, binders: &mut [Binder]) {
+        for binder in binders {
+            binder.default = Some(self.tree.expr(Expr::Hole));
+        }
+    }
+
     /// A part at the keys and `arguments`: the keys first by position, or, where a
     /// later binder of the part names them, by name before the first entry
     /// by name, as entries a call may leave out (`lang.md` 2.3). With no key
@@ -8783,6 +8792,9 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         // so the frame of a function with keys says none (`lang.md` 1.3).
         let mark = (!runs_once && self.keys.is_empty()).then_some(Mark::Many);
         let mut binders = self.key_binders(true)?;
+        if self.by_args && self.keys_in_args() {
+            self.found_by_checker(&mut binders);
+        }
         if let Some(names) = self.names.filter(|_| self.by_args) {
             binders.push(self.args_binder(&names, true));
         }
@@ -9137,6 +9149,10 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         let frame_ty = self.tree.marked(Mark::Zero, frame_ty);
         let mut binders = self.key_binders(true)?;
         binders.push(self.tree.binder("args#", args_ty));
+        // The keys are written by name, and the arguments too where the
+        // type of the frame names them.
+        let named = binders.len().saturating_sub(usize::from(!self.by_args));
+        self.found_by_checker(&mut binders[..named]);
         binders.push(self.tree.binder("frame", frame_ty));
         let start = self.start_pattern(params);
         let values: Vec<Option<Symbol>> = params.iter().map(|param| Some(*param)).collect();
@@ -9197,6 +9213,9 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// task started with.
     fn state_def(&mut self, names: &PartNames, stops: &[(usize, Stop)]) -> Elab<'r, ExprId> {
         let mut params = self.key_binders(true)?;
+        if self.keys_in_args() {
+            self.found_by_checker(&mut params);
+        }
         params.push(self.args_binder(names, true));
         let frame_ty = self.frame_at(names);
         let args_name = self.tree.name("args#");
@@ -9281,6 +9300,9 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         let result = self.copy_expr(result)?;
         let body = self.tree.block(&stmts, Some(result));
         let mut binders = self.key_binders(true)?;
+        if self.keys_in_args() {
+            self.found_by_checker(&mut binders);
+        }
         binders.push(args);
         Ok(self.tree.function(&binders, Some(sort), Some(body)))
     }
@@ -9298,8 +9320,10 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         let state = self.state_at(names);
         // The state is only read in types here (`lang.md` 4.11).
         let state = self.tree.marked(Mark::Zero, state);
+        // The keys and the arguments are written by name.
         let mut binders = self.key_binders(true)?;
         binders.push(args);
+        self.found_by_checker(&mut binders);
         binders.push(self.tree.binder(FRAME_AT, frame));
         binders.push(self.tree.binder("state", state));
         let option = self.tree.name("Option");
@@ -10240,6 +10264,9 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// ```
     fn children_def(&mut self, names: &PartNames, stops: &[(usize, Stop)]) -> Elab<'r, ExprId> {
         let mut params = self.key_binders(true)?;
+        if self.keys_in_args() {
+            self.found_by_checker(&mut params);
+        }
         params.push(self.args_binder(names, true));
         let mut fields = Vec::new();
         for (at, stop) in stops {
@@ -10295,9 +10322,11 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         let state = self.state_at(names);
         // Only read in types (`lang.md` 4.11).
         let state_erased = self.tree.marked(Mark::Zero, state);
+        // The keys and the arguments are written by name.
         let mut binders = self.key_binders(true)?;
+        binders.push(self.args_binder(names, true));
+        self.found_by_checker(&mut binders);
         binders.extend([
-            self.args_binder(names, true),
             self.tree.binder(FRAME_AT, frame_ty),
             self.tree.binder("state", state_erased),
         ]);

@@ -5952,6 +5952,8 @@ pub struct OpenBinder<'r> {
     pub key: bool,
     /// Its default, under the values before it.
     pub default: Option<Value<'r>>,
+    /// True for a binder declared `= _` (`lang.md` 2.3).
+    pub default_found: bool,
     /// Its type, under the values before it.
     pub ty: Value<'r>,
 }
@@ -6003,6 +6005,7 @@ pub fn open_telescope<'r>(
             role: binder.role,
             key: binder.key,
             default,
+            default_found: binder.default_found,
             ty,
         });
         // No binder stands under the last value.

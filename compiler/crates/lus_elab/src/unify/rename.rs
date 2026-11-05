@@ -557,6 +557,7 @@ impl<'r> Rename<'r> {
                 role: binder.role,
                 key: binder.key,
                 default,
+                default_found: binder.default_found,
             });
             level = Lvl(level.0.saturating_add(1));
         }

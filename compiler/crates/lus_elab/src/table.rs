@@ -152,7 +152,7 @@ pub(crate) fn fill<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Fill> 
 ///
 /// # Called by
 ///
-/// `crate::roles::assign`, which leaves such a binder out of a call.
+/// `crate::numbers::spelled_instance`, which tells a binder the table fills.
 pub(crate) fn is_trait<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     Ok(trait_of(ctx, ty)?.is_some())
 }

@@ -501,6 +501,10 @@ pub struct Binder {
     /// What stands for the argument when a call leaves it out, under the
     /// binders before this one. Conversion does not read it.
     pub default: Option<TermId>,
+    /// True for a binder declared `= _`: a call leaves it out, and the
+    /// checker finds it at each call (`lang.md` 2.3). Conversion does not
+    /// read it.
+    pub default_found: bool,
 }
 
 impl Binder {
@@ -523,6 +527,7 @@ impl Binder {
             },
             key: false,
             default: None,
+            default_found: false,
         }
     }
 

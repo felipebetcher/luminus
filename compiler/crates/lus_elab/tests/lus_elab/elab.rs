@@ -9,12 +9,10 @@ use crate::elab_lib;
 use std::path::PathBuf;
 
 use elab_lib::{Out, SOLVES, files, main};
-use lus_core::ids::{Ix, Lvl, Mark as CoreMark, Origin, TermId};
-use lus_core::integer::IntegerType;
+use lus_core::ids::{Lvl, Mark as CoreMark, Origin};
 use lus_core::print::PrintOptions;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::region::Region;
-use lus_core::term::{Binder as CoreBinder, Term, Written};
 use lus_core::value::Value;
 use lus_elab::ctx::Ctx;
 use lus_syntax::ast::{Ast, Binder, Expr, ExprId, Stmt};
@@ -329,69 +327,6 @@ fn a_field_that_is_not_erased_is_never_implicit() {
         tuple_flags("(count: u64, items: ArrayList(Natural, count))"),
         vec![false, false]
     );
-}
-
-/// A checked term, added to the store of the context.
-fn add(ctx: &mut Ctx, term: Term) -> TermId {
-    ctx.cx_mut().store_mut().add(term, Origin::CHECKER)
-}
-
-/// Which binders of a telescope of checked terms a later type or the result
-/// finds, where `build` gives the type of each binder and the results, built
-/// under the binders before each one.
-fn findable_in(
-    count: usize,
-    build: impl FnOnce(&mut Ctx<'_, '_>) -> (Vec<TermId>, Vec<TermId>),
-) -> Vec<bool> {
-    let region = Region::new();
-    let session = elab_lib::session(&[("main.lus", "")]);
-    let mut ctx = Ctx::new(&session, &region);
-    let (types, results) = build(&mut ctx);
-    assert_eq!(types.len(), count);
-    let binders: Vec<CoreBinder> = types
-        .into_iter()
-        .map(|ty| {
-            let name = ctx.made_name("b");
-            CoreBinder::new(name, ty, Written::None, false)
-        })
-        .collect();
-    lus_elab::roles::findable(&ctx, &binders, &results)
-}
-
-#[test]
-fn a_binder_that_occurs_in_an_array_type_is_implicit() {
-    // `(T, n, xs: [T; n])`: the element type and the length are both taken
-    // apart by unification. `(T, n, xs: [u64; 3])` mentions neither.
-    let found = findable_in(3, |ctx| {
-        let t = add(ctx, Term::Var(Ix(1)));
-        let n = add(ctx, Term::Var(Ix(0)));
-        let array = add(ctx, Term::Array(t, n));
-        let sort = add(ctx, Term::Integer(IntegerType::U64, 0));
-        (vec![sort, sort, array], Vec::new())
-    });
-    assert_eq!(found, vec![true, true, false]);
-    let found = findable_in(3, |ctx| {
-        let sort = add(ctx, Term::Integer(IntegerType::U64, 0));
-        let elem = add(ctx, Term::Integer(IntegerType::U64, 1));
-        let three = ctx.cx_mut().store_mut().add_nat(3u64.into());
-        let len = add(ctx, Term::Nat(three));
-        let array = add(ctx, Term::Array(elem, len));
-        (vec![sort, sort, array], Vec::new())
-    });
-    assert_eq!(found, vec![false, false, false]);
-}
-
-#[test]
-fn a_binder_that_occurs_in_the_result_array_is_implicit() {
-    // `(n) -> [u64; n]`: the results stand under every binder.
-    let found = findable_in(1, |ctx| {
-        let sort = add(ctx, Term::Integer(IntegerType::U64, 0));
-        let elem = add(ctx, Term::Integer(IntegerType::U64, 1));
-        let n = add(ctx, Term::Var(Ix(0)));
-        let array = add(ctx, Term::Array(elem, n));
-        (vec![sort], vec![array])
-    });
-    assert_eq!(found, vec![true]);
 }
 
 // ---- calls ------------------------------------------------------------------

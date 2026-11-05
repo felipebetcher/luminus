@@ -414,8 +414,16 @@ pub fn signature_of_class<'r>(
         let shown = (&list[..], &hidden[..]);
         zero_mark(ctx, expr, shown, (&binders, &entries), result, &around)?;
     }
-    let found = roles::findable(ctx, &binders, &[result]);
-    roles::assign(ctx, callee, &mut binders, &entries, &found)?;
+    // In a field of a `type` being declared, a result `Self(..)` is stuck
+    // and its class not known yet: the field is read again once the type
+    // has one, and that reading checks the defaults (`lang.md` 2.3, 2.4).
+    let waiting = class == PiClass::Computed
+        && ctx.lookup_self_type().is_some()
+        && roles::class_here(ctx, &result_ty)? == Class4::Unknown;
+    match waiting {
+        true => roles::assign_waiting(ctx, callee, &mut binders, &entries)?,
+        false => roles::assign(ctx, callee, &mut binders, &entries)?,
+    }
     // A hidden binder is always left out: the call finds it.
     for at in hidden {
         if let Some(binder) = binders.get_mut(at) {
@@ -831,7 +839,15 @@ pub fn elab_binder_waiting<'r>(
     let value = ctx.eval(ty)?;
     let class = roles::class_here(ctx, &value)?;
     let written_mark = mark_on(ctx, &prefix, &value, class)?;
+    let found = written
+        .default
+        .is_some_and(|default| matches!(ctx.expr(default), Expr::Hole));
     let (default, default_at, pending) = match written.default {
+        // `= _` is no value: the checker finds the binder at each call that
+        // leaves it out, as `_` written there would (`lang.md` 2.3).
+        Some(default) if matches!(ctx.expr(default), Expr::Hole) => {
+            (None, Some(ctx.expr_loc(default)), None)
+        }
         Some(default) => {
             let at = Some(ctx.expr_loc(default));
             let locals = ctx.locals_len();
@@ -857,6 +873,7 @@ pub fn elab_binder_waiting<'r>(
         implicit: false,
         role: Role::Positional,
         key: prefix.key.is_some(),
+        default_found: found,
         default,
     };
     Ok(MadeBinder {
@@ -941,6 +958,7 @@ pub fn elab_binder_naming<'r>(
                 role: Role::Implicit,
                 key: false,
                 default: None,
+                default_found: false,
             },
             ty,
         );
@@ -1033,6 +1051,7 @@ fn given_binder<'r>(
             role: Role::Positional,
             key: false,
             default: None,
+            default_found: false,
         },
         value,
         entry: Entry {

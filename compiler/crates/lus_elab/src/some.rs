@@ -259,11 +259,14 @@ fn close<'r>(
     binders.reverse();
     let value_name = ctx.made_name(SOME_VALUE);
     binders.push(Binder::new(value_name, applied, Written::None, false));
+    // A variable left out is a binder `= _`: the value finds it, and the
+    // pattern binds it by name (`lang.md` 2.3).
+    let loc = ctx.loc(origin);
     let mut entries: Vec<Entry> = left
         .into_iter()
         .map(|(_, ty)| Entry {
             class: Class4::Zero,
-            default_at: None,
+            default_at: Some(loc),
             ty,
         })
         .collect();
@@ -274,8 +277,7 @@ fn close<'r>(
     });
     // A tuple type is a callee, of the class its fields give
     // (`lang.md` 2.13).
-    let found = roles::findable(ctx, &binders, &[]);
-    roles::assign(ctx, Callee::of_class(class), &mut binders, &entries, &found)?;
+    roles::assign(ctx, Callee::of_class(class), &mut binders, &entries)?;
     let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
     Ok(ctx.add(Term::TupleTy(telescope, None), origin))
 }

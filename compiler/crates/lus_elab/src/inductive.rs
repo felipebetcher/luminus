@@ -587,27 +587,11 @@ fn parameters<'r>(
         binders.push(made.binder);
         entries.push(made.entry);
     }
-    let found = roles::findable(ctx, &binders, &[]);
-    roles::assign(ctx, Callee::Erased, &mut binders, &entries, &found)?;
+    roles::assign(ctx, Callee::Erased, &mut binders, &entries)?;
     // No call writes a name of the scope: a constructor takes it from the
     // type its place asks for (`lang.md` 2.4).
     for binder in binders.iter_mut().take(captured.len()) {
         binder.role = Role::Implicit;
-    }
-    // A parameter `objective: Objective(T)` is what the former asks of each
-    // use, where `T` is a field of a `proposition type` that its indices do
-    // not fix: no call writes it, and it is a hole decided at the `T` of
-    // the call (`lang.md` 2.4, 3.8).
-    let objective = ctx
-        .cx()
-        .signature()
-        .builtins()
-        .global(Known::PreludeObjective);
-    for (binder, param) in binders.iter_mut().zip(&params) {
-        if lus_core::check::nosize::is_fact_of(ctx.cx(), objective, &param.ty, 0)? {
-            binder.role = Role::Implicit;
-            binder.implicit = true;
-        }
     }
     Ok((binders, params))
 }
@@ -741,7 +725,7 @@ fn proposition_fields<'r>(
         let field = ctx.text(binder.name.sym).to_string();
         let made = ctx.text(ctor.name.sym).to_string();
         let loc = ctx.expr_loc(binder.ty);
-        let fix = "declare the type `ghost type`, or state the fact about the view value and carry the `In(v)` beside it";
+        let fix = "declare the type `ghost type`; for a field of a type parameter `T`, write the parameter `objective: Objective(T) = _`; or state the fact about the view value and carry the `In(v)` beside it";
         return Err(ElabError::of(
             Diagnostic::new(
                 codes::FIELD_OF_A_PROPOSITION_NOT_OBJECTIVE,
