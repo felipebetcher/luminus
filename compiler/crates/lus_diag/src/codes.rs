@@ -187,6 +187,11 @@ codes! {
     /// A `match` on a quotient whose type depends on the class it reads, so
     /// that two related values would give values of two types.
     QUOTIENT_TYPE_DEPENDS_ON_ITS_CLASS = 2050, "a `match` on a quotient whose type depends on the class";
+    /// A lemma whose result is `Computes` that is no rule of computation:
+    /// its left side is no pattern, its right side may not end below it,
+    /// it overlaps another rule, or a pair it makes with a definition does
+    /// not convert.
+    NO_RULE_OF_COMPUTATION = 2051, "a lemma that states a rule is no rule of computation";
     /// An arithmetic goal that section 3.1 could not close.
     ARITHMETIC_HOLE_FAILS = 3001, "an arithmetic hole fails";
     /// An equality goal that section 3.2 could not close.

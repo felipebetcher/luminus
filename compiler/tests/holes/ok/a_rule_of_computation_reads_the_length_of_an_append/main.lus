@@ -1,0 +1,18 @@
+// A lemma whose result is `Computes` is a rule of computation (lang.md 1.5):
+// conversion reads `length(append(xs, ys))` as `length(xs) + length(ys)`,
+// and the arithmetic of conversion then takes the sum in either order. The
+// lemma of the prelude is the proof.
+
+length_of_append = function (T: Type, xs: List(T), ys: List(T)) -> Computes(length(append(xs, ys)), length(xs) + length(ys)) {
+    length_of_append_is_sum_of_lengths(xs, ys)
+};
+
+joined = function (T: Type, xs: List(T), ys: List(T)) -> length(append(xs, ys)) == length(ys) + length(xs) {
+    .Reflexivity
+};
+
+// A rule over a definition that computes by its first argument: each case
+// of `n` computes to what the rule gives.
+sum_with_zero = function (n: Natural) -> Computes(n + 0, n) {
+    .Reflexivity
+};

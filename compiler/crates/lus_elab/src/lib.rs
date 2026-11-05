@@ -95,6 +95,7 @@ pub mod print;
 pub mod pub_signature;
 mod quotient;
 pub mod reads;
+mod rewrite;
 pub mod roles;
 mod root_paths;
 pub mod session;

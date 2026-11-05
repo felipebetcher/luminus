@@ -45,6 +45,7 @@
 //! forms. This is the scheme of smalltt.
 
 mod linear;
+mod rewrite;
 
 pub(crate) use linear::reads_call;
 
@@ -623,6 +624,25 @@ impl<'r> Conversion<'_, 'r> {
                 return Ok(Conv::Equal);
             }
             self.take_back(failed);
+            // A side that a rule of computation reads is compared as it
+            // reads (`lang.md` 1.5).
+            let read_left = self.rewritten(at, left)?;
+            let read_right = match read_left {
+                Some(_) => None,
+                None => self.rewritten(at, right)?,
+            };
+            if read_left.is_some() || read_right.is_some() {
+                let left = read_left.unwrap_or(*left);
+                let right = read_right.unwrap_or(*right);
+                let again = self.values(at.deeper()?, &left, &right)?;
+                if again.is_equal() {
+                    let atoms: Vec<_> = self.pending.drain(failed.pending..).collect();
+                    self.take_back(mark);
+                    self.pending.extend(atoms);
+                    return Ok(Conv::Equal);
+                }
+                self.take_back(failed);
+            }
         }
         if !self.reading_bound && at.mode != ConvMode::Rigid && self.cx.has_bound_values() {
             let read_left = self.read_bound(at, left)?;

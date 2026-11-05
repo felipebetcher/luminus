@@ -1,0 +1,14 @@
+error[LUS2051]: a lemma that states a rule is no rule of computation: this lemma states `Computes` and is no rule: its right side is not below its left side in the order of the rules, so reading it might not end
+ --> compiler/tests/holes/fail/rules_that_may_not_end_or_overlap/main.lus:9:9
+  |
+9 | grows = function (T: Type, xs: List(T)) -> Computes(length(xs), length(xs) + 0) {   //~ ERROR LUS2051
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = rule: lang.md 1.5
+
+error[LUS2051]: a lemma that states a rule is no rule of computation: this lemma states `Computes` and is no rule: its left side overlaps that of the rule `length_of_append`
+  --> compiler/tests/holes/fail/rules_that_may_not_end_or_overlap/main.lus:14:9
+   |
+14 | again = function (T: Type, xs: List(T), ys: List(T)) -> Computes(length(append(xs, ys)), length(ys) + length(xs)) {   //~ ERROR LUS2051
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = rule: lang.md 1.5
+2 errors
