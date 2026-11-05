@@ -143,6 +143,26 @@ pub fn unfold_eq<'r>(
             };
             fields.equalities(cx, depth, eq, (&mine, &theirs), &mut *closer)?
         }
+        // Two classes are equal where their values are `Equivalent`, and a
+        // side not written as a class is stuck: a quotient has no eta
+        // (`lang.md` 1.5).
+        Value::TypeCon(id, args) if crate::quotient::is_quotient(cx.signature(), id) => {
+            match (
+                written(cx, *left, rec)?,
+                written(cx, *right, rec)?,
+                args.as_slice(),
+            ) {
+                (Some((_, mine)), Some((_, theirs)), [carrier, related, ..]) => {
+                    match (mine.last(), theirs.last()) {
+                        (Some(one), Some(other)) => {
+                            crate::quotient::equality(cx, depth, (carrier, related), (one, other))?
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        }
         Value::TypeCon(..) => {
             // Two closed numbers are compared as numbers, not one `.Successor` at
             // a time (`lang.md` 2.11).

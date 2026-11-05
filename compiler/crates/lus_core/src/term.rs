@@ -616,6 +616,12 @@ pub struct MatchData {
     /// constructor where those indices convert with the constructor's, as
     /// Cast-Reflexivity does (`lang.md` 1.5).
     pub of: Option<TermId>,
+    /// For a `match` on a quotient, in the scope of the `match`: the proof
+    /// that its branch gives one value for two related values, of
+    /// `function (a: T, b: T, related: relation(a, b)) -> Equal(branch(a),
+    /// branch(b))` (`lang.md` 2.6). `None` for any other `match`, and where
+    /// the result is a claim, which asks for no proof.
+    pub respects: Option<TermId>,
 }
 
 /// The cell a `match` on an address reads its tag from (`lang.md` 2.6).

@@ -728,6 +728,13 @@ impl<'r> Rename<'r> {
             }
             None => None,
         };
+        let respects = match data.respects {
+            Some(proof) => {
+                let proof = eval_at(cx, made_in, proof, rec)?;
+                Some(self.value(cx, depth, &proof, next)?)
+            }
+            None => None,
+        };
         let made = cx.store_mut().add_match(MatchData {
             scrutinee,
             type_con: data.type_con,
@@ -738,6 +745,7 @@ impl<'r> Rename<'r> {
             on_a_binding: false,
             place,
             of,
+            respects,
         });
         Ok(add(cx, Term::Match(made)))
     }

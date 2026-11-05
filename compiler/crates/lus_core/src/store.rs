@@ -1291,6 +1291,7 @@ impl TermStore {
                             todo.extend([place.at, place.access]);
                         }
                         todo.extend(data.of);
+                        todo.extend(data.respects);
                         for branch in self.branches(data.branches) {
                             self.reach_telescope(branch.hypotheses, reached, delta, &mut todo);
                             todo.push(branch.body);

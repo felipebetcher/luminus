@@ -2309,7 +2309,10 @@ impl<'r> Conversion<'_, 'r> {
             .signature()
             .type_con(ctor.type_con)
             .ok_or(CoreError::BadId)?;
-        if owner.ctors.len() != 1 || self.cx.store().telescope_len(owner.indices) != 0 {
+        if owner.ctors.len() != 1
+            || self.cx.store().telescope_len(owner.indices) != 0
+            || crate::quotient::is_quotient(self.cx.signature(), ctor.type_con)
+        {
             return Ok(None);
         }
         let params = self.cx.store().telescope_len(owner.params) as usize;

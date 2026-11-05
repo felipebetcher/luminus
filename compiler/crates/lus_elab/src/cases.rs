@@ -1681,6 +1681,7 @@ fn case_match<'r>(
             on_a_binding: false,
             place: None,
             of,
+            respects: None,
         });
         Ok(ctx.add(Term::Match(id), origin))
     })?;

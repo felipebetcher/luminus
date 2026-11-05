@@ -3791,7 +3791,9 @@ fn record_fields<S: Terms>(
         let ctor = signature.ctor(*only)?;
         let params = store.telescope_len(decl.params) as usize;
         let fields = store.telescope(ctor.fields)?;
-        let plain = ctor.result_indices.is_empty() && args.len() == params;
+        // The value of a class is read by a `match` alone (`lang.md` 2.6).
+        let quotient = signature.builtins().type_con(Known::PreludeQuotient) == Some(id);
+        let plain = ctor.result_indices.is_empty() && args.len() == params && !quotient;
         plain.then(|| fields.to_vec())
     });
     match found {

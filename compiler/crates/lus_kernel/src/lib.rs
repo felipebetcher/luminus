@@ -40,6 +40,7 @@ pub mod memory;
 pub mod objective;
 pub mod order;
 pub mod positivity;
+mod quotient;
 pub mod reading;
 pub mod running;
 pub mod size;

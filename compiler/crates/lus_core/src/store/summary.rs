@@ -277,6 +277,9 @@ impl TermStore {
                     if let Some(ty) = data.of {
                         out.add(of(ty), 0);
                     }
+                    if let Some(proof) = data.respects {
+                        out.add(of(proof), 0);
+                    }
                 }
                 Term::Cast(parts) | Term::Ap(parts) => list(&mut out, parts),
                 Term::Fix(id) => {

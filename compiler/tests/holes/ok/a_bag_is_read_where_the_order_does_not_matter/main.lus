@@ -1,0 +1,47 @@
+// A bag of three numbers: an unsorted triple modulo the swap of two
+// neighbours, whose least equivalence is every order (lang.md 1.5). A
+// `match` on it owes that its branch gives one value for two related
+// triples (lang.md 2.6): a total proves it with the lemma bound before the
+// `match`, and a proof owes nothing.
+
+Three = (first: Natural, second: Natural, third: Natural);
+
+Permutation = proposition type (a: Three, b: Three) {
+    First(same: b == (a.second, a.first, a.third)),
+    Last(same: b == (a.first, a.third, a.second)),
+};
+
+Bag = Quotient(Permutation);
+
+total = function (items: Three) -> Natural {
+    items.first + items.second + items.third
+};
+
+// A swap gives a total of one linear form with the first, so each step is
+// the equation of the swap and conversion.
+total_ignores_order = function (a: Three, b: Three, related: Permutation(a, b)) -> total(a) == total(b) {
+    match related {
+        .First(swap) { _ }
+        .Last(swap) { _ }
+    }
+};
+
+all = function (bag: Bag) -> Natural {
+    ignores = total_ignores_order;
+    match bag { .Class(value = items) { total(items) } }
+};
+
+// Two related triples give one bag: two classes are equal where their
+// triples are `Equivalent`.
+swapped = function (x: Natural, y: Natural, z: Natural) -> Unit {
+    left: Bag = .Class(value = (x, y, z));
+    right: Bag = .Class(value = (y, x, z));
+    step: Equivalent(Permutation, (x, y, z), (y, x, z)) = .Step(.First(.Reflexivity));
+    same: left == right = step;
+    .Unit
+};
+
+// A `match` that gives a proof owes nothing: two proofs of a claim are one.
+read_twice = function (bag: Bag) -> all(bag) == all(bag) {
+    match bag { .Class(value = items) { .Reflexivity } }
+};

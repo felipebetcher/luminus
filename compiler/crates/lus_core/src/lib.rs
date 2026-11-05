@@ -26,6 +26,7 @@ pub mod objective;
 pub mod part;
 pub mod print;
 pub mod quote;
+pub mod quotient;
 pub mod region;
 pub mod signature;
 pub mod simd;

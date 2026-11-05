@@ -681,7 +681,8 @@ conversion.
 A value `e` of a tuple type is convertible with the tuple of its fields,
 `(a = e.a, b = e.b)`, and a value of a `type` of one constructor and no
 index with that constructor applied to its fields, `.C(a = e.a, b = e.b)`,
-where the tuple or the constructor has a field. A type of one constructor
+where the tuple or the constructor has a field. A quotient is no such
+`type` (below). A type of one constructor
 with no field and no index, or a tuple type of no field, has one value, that
 constructor or that tuple: a value of it is that value wherever conversion
 reads its type, the type it is declared at or the type of the variable it
@@ -721,7 +722,7 @@ the checker computes from `T` once the head of `T` is known:
 | a `type`, `a` and `b` written with one constructor | the tuple of the equalities of its fields, each under the earlier ones |
 | a `type` of one constructor and no index, `a` or `b` not written with it | the same tuple, the side not written with the constructor read through its projections (**Eta**) |
 | a `type`, `a` and `b` written with two constructors | `Empty` |
-| `Quotient(U, r)`, `a` and `b` written `.Class(u)` and `.Class(v)` | `r(u, v)` |
+| `Quotient(U, r)`, `a` and `b` written `.Class(u)` and `.Class(v)` | `Equivalent(U, r, u, v)` |
 | `Type`: two function types of one kind | the equality of the parameter types, and under it the equality of the result types; `Empty` where they have different counts of parameters |
 | `Type`: two tuple types | the equality of each field type, under the earlier fields cast from one to the other; `Empty` where they have different lengths |
 | `Type`: two function types of two kinds | `Empty` |
@@ -761,6 +762,22 @@ extensionality are proofs and no `external`:
 ```
 same: Equal(f, g) = function (x) { add_zero(x) };    // f(x) = x + 0 and g(x) = x
 ```
+
+**Quotients.** `Quotient(T, Related)` of the prelude is the values of `T`,
+where two related values are one value. `Related` is any function `function
+(a: T, b: T) -> proposition Type`, and `T` is implicit, found from its type:
+`Bag = Quotient(Permutation)`. A value is made by `.Class(value)`, and the
+program holds the value with no tag, as a type of one constructor and one
+field is held (section 5). Two classes are equal where their values are
+`Equivalent(T, Related, u, v)`, the least equivalence that holds `Related`,
+a `proposition` of the prelude with the constructors `.Step(related)`,
+`.Same`, `.Back(forth)` and `.Through(first, then)`: an equality is an
+equivalence, so the relation need not be one. `.Class` is no record: eta does
+not read a quotient as `.Class` of its field, no path reads the field
+(section 2.10), index unification does not take two classes apart (section
+2.6), and two equal classes say nothing more of their values (section 3.2).
+Only a `match` reads the value, and its result is one for two related values
+(section 2.6).
 
 **Cast.** `cast(A, B, e, x)`, with `e: Equal(A, B)` at `Type` and `x: A`, is a
 value of `B`. It is a primitive, and computes on the two types and the
@@ -2709,6 +2726,23 @@ its own inside that branch, so it covers its type alone: `.Successor(.Successor(
 beside `.Zero` leaves `.Successor(.Zero)` with no branch, and the program writes
 the inner `match`.
 
+**A `match` on a quotient.** A `match` on a value of `Quotient(T, Related)`
+has one branch, `.Class(value = x)`, and owes that the branch gives one value
+for two related values: a proof of `function (a: T, b: T, related:
+Related(a, b)) -> Equal(R, branch(a), branch(b))`, with `R` its type and
+`branch(a)` the branch at `x = a`. A hypothesis of the branch is a proof,
+which no rule reads (section 1.5), so `related` stands for it there. Where `R`
+is a proposition the `match` owes nothing: two proofs of it are one. Otherwise `R`
+is one type at `.Class(a)` and at `.Class(b)`, or the `match` is an error
+(LUS2050), and the core holds the proof in the `match`. The checker asks for
+it where the `match` stands: a local of the scope whose type is what is owed
+proves it, as a lemma bound before the `match` does, and otherwise it is a hole
+of that type, decided as any hole is (section 3), whose failure is the error.
+So with `ignores = total_ignores_order;` in scope, `match bag { .Class(value
+= items) { total(items) } }` holds `ignores`, and `match bag { .Class(value =
+items) { items.first } }` is refused: two related triples give two first
+items. Nothing of the proof runs, and the `match` reads the value it holds.
+
 **Constructors.** A constructor in a pattern is `.name`, one of the
 constructors of the matched type, with no look-through (section 2.3). In a
 pattern the type is always known, so `Type.name` is an expression form
@@ -3527,7 +3561,8 @@ one. A `Pointer` is a `free` value and is copied.
 one field of `v`. A path may go deeper: `v.inner.field`. It needs the
 constructor to be visible (section 2.9), so outside its module a resource still
 leaves only through an exported function. A path is for a type with one
-constructor that refines no index; any other value is taken apart with a
+constructor that refines no index, but a quotient, whose value only a `match`
+reads (sections 1.5 and 2.6); any other value is taken apart with a
 binding. On a some-type a path goes through to the value, and reaches a
 parameter left out by its name (section 2.3).
 
@@ -7635,7 +7670,8 @@ it, and the closure instantiates no lemma on the terms of the goal.
   of that list by computation, and `congruence` at `contents` proves the step.
 - No congruence is taken under a call that is no term (rule 6 of 1.3): its
   result is a new value, and two such calls with equal arguments are not equal.
-- The constructors of a `type` are injective. A hypothesis `Equal(.C(a), .C(b))`
+- The constructors of a `type` are injective, but `.Class` of a quotient,
+  whose equality is that of its values' classes (section 1.5). A hypothesis `Equal(.C(a), .C(b))`
   between two values of one constructor says `Equal(a, b)` for each field whose
   type does not depend on the other fields, and the same again of a field
   that is itself written with a constructor: from `Equal(.Some(a), .Some(b))`
@@ -14557,6 +14593,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2045 | data taken out of a proof | The proposition, and what was taken out of it: "this `match` on a proof of `Reach(a, b)` gives a `Natural`: which constructor proved a proposition is no data, so it gives a proposition or refutes", and "this reads data out of a proof of `Holds(xs)`: only a field that is a proposition is read". The fix is a `ghost type` for the data (rule 4 of 1.3). |
 | LUS2046 | a second spelling of what an operator, a name or the table writes | What to write and why: "write `a + b`: `+` is the spelling of `natural_sum(a, b)`", "write `a < b`: `<` is the spelling of `Less(a, b)` at `u64`", "write `a < b`: `decide(Less(a, b))` is what `<` decides", "write `i`: `<` reads `i` by `natural`", "write `capacity`: where a `Natural` is expected, `capacity` is read by `natural`", "leave `decidable_order` out: the table gives `u64` that instance", "write `order.Less(a, b)`: the instance is passed, and its field is the relation", "write `Less`: this lambda is `Less` at `u64`", the text that replaces the call, the argument or the lambda, grouped in `{ }` where what stands around it would bind otherwise (sections 2.12, 4.7). The definition is checked as the name says, so every one is reported. |
 | LUS2047 | a field of a proposition is not objective | The constructor, the field and its type, and the part of the type that is not objective, with what to write: declare the type a `ghost type`, or state the fact about the view value and hold the `In(v)` beside it, out of the proposition (section 1.3, rule 4). For a field whose type is a type parameter, the fix is the parameter `objective: Objective(T) = _` on the former, which a call leaves out (section 2.3). |
+| LUS2050 | a `match` on a quotient whose type depends on the class | The `match`: its type at two related values is two types, so no proof can say that the two values give one (section 2.6). |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. A goal that is a function type to a proposition is decided under its parameters, and is shown as it was asked, with no parameter among the hypotheses: `NotZero(b)`, not the `Empty` left under them. A goal that 3.1 does not read as arithmetic: the goal and why. A `Lexicographic` that goes down by neither case: the counterexample of each (section 2.8). A list given as the content of an array: its length and the length the array owes. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found, or the field of a record asked whole whose cell holds another value (section 4.6). A `Not` of an equality that congruence closure proves no difference of: the note that a lemma proves it. |
 | LUS3003 | `NoSize` fails | The field that has a size, the two constructors whose results unify or may unify, or that the layout of the type is not known where the hole stands. |

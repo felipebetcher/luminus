@@ -267,6 +267,7 @@ pub fn type_of_match<S: Terms>(
     let scrutinee = eval(kernel, cx.env(), data.scrutinee)?;
     let ty = whnf(kernel, scrutinee_ty)?;
     claimed(kernel, cx, &data, &ty, at)?;
+    crate::quotient::respected(kernel, cx, &data, &ty, at)?;
     let asked = kernel.sorts_asked.get(&id).copied();
     match data.type_con {
         None => tuple_match(kernel, cx, &data, &scrutinee, &ty, asked, at)?,
@@ -1825,6 +1826,11 @@ fn split<S: Terms>(
         (V::Ctor(one, a), V::Ctor(other, b)) => {
             if one != other {
                 return Ok(Split::Clash);
+            }
+            // Two equal classes have related values, not equal ones
+            // (`lang.md` 1.5): the equation stays.
+            if crate::quotient::is_class(kernel, *one) {
+                return Ok(Split::Open);
             }
             match (fields_of(kernel, *one, a), fields_of(kernel, *other, b)) {
                 (Some(fa), Some(fb)) if fa.len() == fb.len() => {

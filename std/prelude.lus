@@ -137,6 +137,25 @@ public cast_with = function (
     }
 };
 
+// ---- Quotients -------------------------------------------------------------
+
+// Quotient(T, Related): the values of T, where two related values are one
+// value (lang.md 1.5, 2.6). A value is made by `.Class(value)`, and the program
+// holds the value with no tag. A `match` reads it where its result is the same
+// for two related values. Two classes are Equal where their values are
+// Equivalent: the least equivalence that holds Related, so any relation will
+// do.
+public Quotient = type (T: Type, Related: function (a: T, b: T) -> proposition Type) {
+    public Class(value: T),
+};
+
+public Equivalent = proposition type (T: Type, Related: function (a: T, b: T) -> proposition Type, a: T, b: T) {
+    public Step(x: T, y: T, related: Related(x, y)): Self(Related, x, y),
+    public Same(x: T): Self(Related, x, x),
+    public Back(x: T, y: T, forth: Self(Related, y, x)): Self(Related, x, y),
+    public Through(x: T, y: T, z: T, first: Self(Related, x, y), then: Self(Related, y, z)): Self(Related, x, z),
+};
+
 // ---- Option and decisions --------------------------------------------------
 // Option and Result have the class of what they hold: Option(u64) is copied,
 // Option(a < b) is erased, and an Option of a token is used once and is in

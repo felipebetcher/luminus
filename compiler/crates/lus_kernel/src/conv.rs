@@ -1189,7 +1189,10 @@ fn record_fields<'v, S: Terms>(
 ) -> Option<(&'v [Value], Option<Telescope>)> {
     let decl = kernel.signature.ctor(id)?;
     let owner = kernel.signature.type_con(decl.type_con)?;
-    if owner.ctors.len() != 1 || kernel.store.telescope_len(owner.indices) != 0 {
+    if owner.ctors.len() != 1
+        || kernel.store.telescope_len(owner.indices) != 0
+        || crate::quotient::is_quotient(kernel, decl.type_con)
+    {
         return None;
     }
     let (params, fields) = eval::ctor_shape(kernel, id)?;

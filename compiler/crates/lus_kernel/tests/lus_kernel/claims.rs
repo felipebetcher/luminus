@@ -56,6 +56,7 @@ fn on_a_proof(fx: &mut Fx, matched: TermId, of: TermId) -> TermId {
     };
     let made = fx.b.store.add_match(MatchData {
         of: Some(of),
+        respects: None,
         ..data
     });
     let term = fx.b.add_at(Term::Match(made), Origin::CHECKER);

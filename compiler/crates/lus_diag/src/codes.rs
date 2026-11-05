@@ -184,6 +184,9 @@ codes! {
     /// proposition, no value the result's indices fix, and of no type that
     /// is objective (`lang.md` 2.4, 3.8).
     FIELD_OF_A_PROPOSITION_NOT_OBJECTIVE = 2047, "a field of a proposition is not objective";
+    /// A `match` on a quotient whose type depends on the class it reads, so
+    /// that two related values would give values of two types.
+    QUOTIENT_TYPE_DEPENDS_ON_ITS_CLASS = 2050, "a `match` on a quotient whose type depends on the class";
     /// An arithmetic goal that section 3.1 could not close.
     ARITHMETIC_HOLE_FAILS = 3001, "an arithmetic hole fails";
     /// An equality goal that section 3.2 could not close.

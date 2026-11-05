@@ -654,6 +654,27 @@ fn constructors<S: Terms>(
         return Ok(None);
     };
     let (mut mine, mut theirs) = (written(kernel, left)?, written(kernel, right)?);
+    // Two classes are equal where their values are `Equivalent`, the least
+    // equivalence that holds the relation, and a side written with no
+    // `.Class` is stuck: a quotient has no eta (`lang.md` 1.5).
+    if crate::quotient::is_quotient(kernel, *type_con) {
+        let equivalent = kernel
+            .signature
+            .builtins()
+            .type_con(Known::PreludeEquivalent);
+        return Ok(match (mine, theirs, args.as_slice(), equivalent) {
+            (Some((_, a)), Some((_, b)), [carrier, related, ..], Some(equivalent)) => {
+                match (a.last(), b.last()) {
+                    (Some(u), Some(v)) => Some(Value::new(ValueKind::TypeCon(
+                        equivalent,
+                        few![carrier.clone(), related.clone(), u.clone(), v.clone()],
+                    ))),
+                    _ => None,
+                }
+            }
+            _ => None,
+        });
+    }
     // A value of a type of one constructor is that constructor of its
     // projections, by eta (`lang.md` 1.5 and 2.10).
     if mine.is_none() || theirs.is_none() {

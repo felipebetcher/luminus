@@ -278,6 +278,9 @@ pub fn each_child<S: Terms + ?Sized>(
             if let Some(of) = data.of {
                 out(Child::here(of));
             }
+            if let Some(respects) = data.respects {
+                out(Child::here(respects));
+            }
         }
         Term::Fix(id) => {
             let data = store.fix_data(id).ok_or(CoreError::BadId)?;
@@ -425,6 +428,10 @@ fn with_children(
                 Some(_) => Some(next()?),
                 None => None,
             };
+            let respects = match data.respects {
+                Some(_) => Some(next()?),
+                None => None,
+            };
             let branches = store.add_branches(&branches);
             Term::Match(store.add_match(MatchData {
                 scrutinee,
@@ -433,6 +440,7 @@ fn with_children(
                 default,
                 place,
                 of,
+                respects,
                 ..data
             }))
         }
