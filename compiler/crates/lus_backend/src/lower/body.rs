@@ -6259,7 +6259,9 @@ impl<'a, 'r> Lowering<'a, 'r> {
 /// it gets no function of its own and no call. A chain longer than the walk
 /// goes is left where it stops, which only a malformed signature can make.
 fn alias_target<'r>(cx: &Cx<'r>, global: GlobalId) -> GlobalId {
-    let mut at = global;
+    // A copy at levels of its own is the definition it copies: levels are
+    // erased (`lang.md` 1.4).
+    let mut at = cx.signature().base_of(global);
     for _ in 0..MAX_DEPTH {
         let Some(decl) = cx.signature().global(at) else {
             return at;
@@ -6278,6 +6280,10 @@ fn alias_target<'r>(cx: &Cx<'r>, global: GlobalId) -> GlobalId {
 /// The definition one step along the aliases of `global`: the global its
 /// value names, or `global` itself when its value is anything else.
 fn alias_target_once<'r>(cx: &Cx<'r>, global: GlobalId) -> GlobalId {
+    let base = cx.signature().base_of(global);
+    if base != global {
+        return base;
+    }
     let Some(decl) = cx.signature().global(global) else {
         return global;
     };
