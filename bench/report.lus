@@ -3,9 +3,9 @@
 // digits, one to a line. The library prints only strings, so each digit is
 // one of sixteen literals. report.h prints the same lines from C.
 
-(Host, puts) = std.effects;
+(Event, Host, puts) = std.effects;
 
-digit = function (host: Host, n: u64) -> (host) {
+digit = function (done: List(Event), host: Host(done), n: u64) -> (host: Host(append(_, done))) {
     .No = n == 0 else { .Yes { puts(text = "0"); } };
     .No = n == 1 else { .Yes { puts(text = "1"); } };
     .No = n == 2 else { .Yes { puts(text = "2"); } };
@@ -25,8 +25,8 @@ digit = function (host: Host, n: u64) -> (host) {
 };
 
 // The digits from the highest.
-pub print_hex = function (host: Host, value: u64) -> (host) {
-    loop (k: u64 = 0) {
+pub print_hex = function (done: List(Event), host: Host(done), value: u64) -> (host: Host(append(_, done))) {
+    loop (k: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
         .Yes = k < 16 else { .No { } };
         digit(n = { shift_right(a = value, b = 60 - 4 * k).result } % 16);
         self(k = k + 1)

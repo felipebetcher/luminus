@@ -83,7 +83,7 @@ pub extern int: function (sign: Sign, width: Width, x: Integer(sign, width)) -> 
 // On an unsigned type the two are one number. Decided arithmetic reads int(x)
 // of an unsigned `x` as nat(x) (lang.md 3.1).
 pub extern int_nat: function (width: Width, x: Integer(.Unsigned, width))
-    -> int(x) == .NonNeg(nat(x));
+    -> int(x) == .NonNeg(x);
 
 // The lowest value of a signed type, and one past its highest.
 pub int_low = function (width: Width) -> Int {
@@ -149,7 +149,7 @@ pub nat_bound = function (width: Width, x: Integer(.Unsigned, width))
         Family = function (v) { IntLt(v, .NonNeg(pow2(bits(width)))) },
         eq = int_nat(x),
     );
-    cast(value = below, Family = function (k) { k <= pow2(bits(width)) }, eq = succ_of_add_one(n = nat(x)))
+    cast(value = below, Family = function (k) { k <= pow2(bits(width)) }, eq = succ_of_add_one(n = x))
 };
 
 // int_inj over nat on an unsigned type: two equal numbers are two equal
@@ -207,8 +207,8 @@ pub nonneg_inj = function (x: Nat, y: Nat, same: Int.NonNeg(x) == Int.NonNeg(y))
 // wrapping forms and the operations on bits speak of it, on either sign.
 pub pattern = function (sign: Sign, width: Width, x: Integer(sign, width)) -> Nat {
     match sign {
-        .Unsigned { nat(x) }
-        .Signed { int_mod(int(x), pow2(bits(width))) }
+        .Unsigned { x }
+        .Signed { int_mod(x, pow2(bits(width))) }
     }
 };
 
@@ -252,8 +252,8 @@ pub Is = function (
     b: Integer(sign, width),
 ) -> ghost Type {
     match sign {
-        .Unsigned { result == nat_op(op, nat(a), nat(b)) }
-        .Signed { result == int_op(op, int(a), int(b)) }
+        .Unsigned { result == nat_op(op, a, b) }
+        .Signed { result == int_op(op, a, b) }
     }
 };
 
@@ -272,10 +272,10 @@ pub Fits = function (
         .Unsigned {
             match op {
                 .Sub { nat(b) <= nat(a) }
-                _ { nat_op(op, nat(a), nat(b)) < pow2(bits(width)) }
+                _ { nat_op(op, a, b) < pow2(bits(width)) }
             }
         }
-        .Signed { int_low(width) <= int_op(op, int(a), int(b)) }
+        .Signed { int_low(width) <= int_op(op, a, b) }
     }
 };
 
@@ -288,7 +288,7 @@ pub Under = function (
 ) -> ghost Type {
     match sign {
         .Unsigned { Unit }
-        .Signed { int_op(op, int(a), int(b)) < int_high(width) }
+        .Signed { int_op(op, a, b) < int_high(width) }
     }
 };
 
@@ -389,8 +389,8 @@ pub ShiftMisses = function (sign: Sign, width: Width, b: Integer(sign, width)) -
 
 pub shift = function (sign: Sign, width: Width, b: Integer(sign, width)) -> Nat {
     match sign {
-        .Unsigned { nat(b) }
-        .Signed { magnitude(int(b)) }
+        .Unsigned { b }
+        .Signed { magnitude(b) }
     }
 };
 
@@ -404,8 +404,8 @@ pub ShiftedRight = function (
     b: Integer(sign, width),
 ) -> ghost Type {
     match sign {
-        .Unsigned { result == div(nat(a), pow2(shift(b))) }
-        .Signed { result == int_floor(int(a), pow2(shift(b))) }
+        .Unsigned { result == div(a, pow2(shift(b))) }
+        .Signed { result == int_floor(a, pow2(shift(b))) }
     }
 };
 
@@ -669,7 +669,7 @@ pub Complement = function (
     a: Integer(sign, width),
 ) -> ghost Type {
     match sign {
-        .Unsigned { result == sub(sub(pow2(bits(width)), 1), nat(a)) }
+        .Unsigned { result == sub(sub(pow2(bits(width)), 1), a) }
         .Signed { result == -1 - a }
     }
 };
@@ -683,8 +683,8 @@ pub Min = function (
     b: Integer(sign, width),
 ) -> ghost Type {
     match sign {
-        .Unsigned { result == lesser(nat(a), nat(b)) }
-        .Signed { result == int_lesser(int(a), int(b)) }
+        .Unsigned { result == lesser(a, b) }
+        .Signed { result == int_lesser(a, b) }
     }
 };
 
@@ -696,8 +696,8 @@ pub Max = function (
     b: Integer(sign, width),
 ) -> ghost Type {
     match sign {
-        .Unsigned { result == greater(nat(a), nat(b)) }
-        .Signed { result == int_greater(int(a), int(b)) }
+        .Unsigned { result == greater(a, b) }
+        .Signed { result == int_greater(a, b) }
     }
 };
 
@@ -848,4 +848,4 @@ pub extern convert_wrap: function (
     sign: const Sign,
     width: const Width,
     x: Integer(from_sign, from_width),
-) -> (to: Integer(sign, width), same: pattern(to) == int_mod(int(x), pow2(bits(width))));
+) -> (to: Integer(sign, width), same: pattern(to) == int_mod(x, pow2(bits(width))));

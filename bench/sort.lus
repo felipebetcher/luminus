@@ -15,16 +15,16 @@ report = bench.report;
 // New numbers of the generator over the whole block.
 scramble = function (
     count: u64,
-    values: Ref(Array(u64, nat(count))),
-    given: ghost Array(u64, nat(count)),
+    values: Ref(Array(u64, count)),
+    given: ghost Array(u64, count),
     given_filled: Filled(given),
     whole: Access(values, given),
     seed: u64,
-) -> (cells: ghost Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+) -> (cells: ghost Array(u64, count), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         i: u64 = 0,
         x = seed,
-        cells: ghost Array(u64, nat(count)),
+        cells: ghost Array(u64, count),
         filled: Filled(cells),
         access: Access(values, cells),
     ) {
@@ -42,20 +42,20 @@ scramble = function (
 sift = function (
     count: u64,
     small: count < pow2(62),
-    values: Ref(Array(u64, nat(count))),
-    given: ghost Array(u64, nat(count)),
+    values: Ref(Array(u64, count)),
+    given: ghost Array(u64, count),
     given_filled: Filled(given),
     whole: Access(values, given),
     start: u64,
     end: u64,
     end_ok: nat(end) <= nat(count),
     start_ok: nat(start) < nat(end),
-) -> (cells: ghost Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+) -> (cells: ghost Array(u64, count), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         root: u64 = start,
         root_ok: nat(root) < nat(end),
-        fuel = wf_nat(n = sub(nat(end), nat(root))),
-        cells: ghost Array(u64, nat(count)),
+        fuel = wf_nat(n = sub(end, root)),
+        cells: ghost Array(u64, count),
         filled: Filled(cells),
         access: Access(values, cells),
     ) {
@@ -87,16 +87,16 @@ sift = function (
 heap_sort = function (
     count: u64,
     small: count < pow2(62),
-    values: Ref(Array(u64, nat(count))),
-    given: ghost Array(u64, nat(count)),
+    values: Ref(Array(u64, count)),
+    given: ghost Array(u64, count),
     given_filled: Filled(given),
     whole: Access(values, given),
-) -> (cells: ghost Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+) -> (cells: ghost Array(u64, count), filled: Filled(cells), access: Access(values, cells)) {
     // The heap: each cell from the last parent to the first goes down.
-    heap: (cells: ghost Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) = loop (
+    heap: (cells: ghost Array(u64, count), filled: Filled(cells), access: Access(values, cells)) = loop (
         k: u64 = count / 2,
-        k_ok: k <= div(nat(count), 2),
-        cells: ghost Array(u64, nat(count)),
+        k_ok: k <= div(count, 2),
+        cells: ghost Array(u64, count),
         filled: Filled(cells),
         access: Access(values, cells),
     ) {
@@ -110,7 +110,7 @@ heap_sort = function (
     loop (
         end: u64 = count,
         end_ok: nat(end) <= nat(count),
-        cells: ghost Array(u64, nat(count)) = built,
+        cells: ghost Array(u64, count) = built,
         filled: Filled(cells) = built_filled,
         access: Access(values, cells),
     ) {
@@ -124,7 +124,7 @@ heap_sort = function (
     }
 };
 
-main = function (host: Host) -> Result((host: Host), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     inputs: Array(u64, 2) = [65536, 150];
     count = inputs[0];
@@ -133,10 +133,10 @@ main = function (host: Host) -> Result((host: Host), Exited) {
         .None { .Error(reason = exit(status = 1)) }
     };
     (cells = start, filled = start_filled) = data.random_u64(count, values, seed = 1);
-    done: (total: u64, cells: ghost Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) = loop (
+    done: (total: u64, cells: ghost Array(u64, count), filled: Filled(cells), access: Access(values, cells)) = loop (
         p: u64 = 0,
         total: u64 = 0,
-        cells: ghost Array(u64, nat(count)) = start,
+        cells: ghost Array(u64, count) = start,
         filled: Filled(cells) = start_filled,
         access: Access(values, cells),
     ) {

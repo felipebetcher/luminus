@@ -189,7 +189,7 @@ gave_up = function (shielded: driver.Shielded, until: Instant, why: Stopped)
 // A value of 2 or more is not 1: the value a join writes in an end word.
 two_up = function (value: u64, low: 1 < nat(value)) -> value != 1 {
     function (e: value == 1) -> Empty {
-        at_one = cong(function (x: u64) -> Nat { nat(x) }, e);
+        at_one = cong(function (x: u64) -> Nat { x }, e);
         absurd()
     }
 };
@@ -1118,17 +1118,17 @@ fill = function (T: free Type, n: Nat, place: Ref(Array(T, n)), count: usize, wh
     loop (
         i: usize = 0,
         i_ok: nat(i) <= nat(count),
-        access: Access(place, append([Content.Init(value); nat(i)], [.Uninit; sub(nat(count), nat(i))])),
+        access: Access(place, append([Content.Init(value); i], [.Uninit; sub(count, i)])),
     ) {
         .Yes = i < count else {
             .No {
-                full = fill_done(value, _, _, k = nat(i), n = nat(count), spare = sub(nat(count), nat(i)));
+                full = fill_done(value, _, _, k = i, n = count, spare = sub(count, i));
                 (access)
             }
         };
         mut place[i] = value;
         next = i + 1;
-        step = fill_step(value, _, _, k = nat(i), next = nat(next), spare = sub(nat(count), nat(i)), rest = sub(nat(count), nat(next)));
+        step = fill_step(value, _, _, k = i, next = next, spare = sub(count, i), rest = sub(count, next));
         self(i = next)
     }
 };
@@ -1142,7 +1142,7 @@ make_table = function (n: Nat, count: usize, whole: count == n, value: u64, heap
     (access = written) = fill(place, count, value, whole = .Refl, access = blank);
     (made = .Some(value = .Made(
         at = place,
-        table = .Token(cells = replicate(nat(count), Content.Init(value)), access = written, full = filled_replicate(nat(count), value, _), alloc = owned),
+        table = .Token(cells = replicate(count, Content.Init(value)), access = written, full = filled_replicate(count, value, _), alloc = owned),
     )))
 };
 
@@ -1193,21 +1193,21 @@ pub Tables = type (thread: ThreadId) {
 make_tables = function (thread: ThreadId, room: u64, heap: Heap) -> (heap, made: Option(Tables(thread))) {
     // A loop counts its seats in halves of a word (`waits`).
     .Yes = room < 4294967296 else { .No { (made = .None) } };
-    .Some(value = st) = make_empty(count = room, T = Seat(thread), n = nat(room), whole = .Refl).made else { .None { (made = .None) } };
-    .Some(value = l) = make_empty(count = room, T = u64, n = nat(room), whole = .Refl).made else {
+    .Some(value = st) = make_empty(count = room, T = Seat(thread), n = room, whole = .Refl).made else { .None { (made = .None) } };
+    .Some(value = l) = make_empty(count = room, T = u64, n = room, whole = .Refl).made else {
         .None {
             free_empty(empty = st);
             (made = .None)
         }
     };
-    .Some(value = m) = make_empty(count = room, T = u64, n = nat(room), whole = .Refl).made else {
+    .Some(value = m) = make_empty(count = room, T = u64, n = room, whole = .Refl).made else {
         .None {
             free_empty(empty = st);
             free_empty(empty = l);
             (made = .None)
         }
     };
-    .Some(value = u) = make_empty(count = room, T = u64, n = nat(room), whole = .Refl).made else {
+    .Some(value = u) = make_empty(count = room, T = u64, n = room, whole = .Refl).made else {
         .None {
             free_empty(empty = st);
             free_empty(empty = l);
@@ -1215,7 +1215,7 @@ make_tables = function (thread: ThreadId, room: u64, heap: Heap) -> (heap, made:
             (made = .None)
         }
     };
-    .Some(value = p) = make_empty(count = room, T = u64, n = nat(room), whole = .Refl).made else {
+    .Some(value = p) = make_empty(count = room, T = u64, n = room, whole = .Refl).made else {
         .None {
             free_empty(empty = st);
             free_empty(empty = l);
@@ -1224,7 +1224,7 @@ make_tables = function (thread: ThreadId, room: u64, heap: Heap) -> (heap, made:
             (made = .None)
         }
     };
-    .Some(value = f) = make_empty(count = room, T = u64, n = nat(room), whole = .Refl).made else {
+    .Some(value = f) = make_empty(count = room, T = u64, n = room, whole = .Refl).made else {
         .None {
             free_empty(empty = st);
             free_empty(empty = l);
@@ -1307,7 +1307,7 @@ Seated = tracked type (T: linear Type, n: Nat, at: Ref(Array(T, n)), fresh: u64)
         used: ghost List(Content(T)),
         long: length(used) == fresh,
         room: fresh <= n,
-        holds: Access(at, append(used, replicate(sub(n, nat(fresh)), Content.Uninit))),
+        holds: Access(at, append(used, replicate(sub(n, fresh), Content.Uninit))),
         full: FilledCells(used),
         alloc: memory.Alloc(at),
     ),
@@ -1395,28 +1395,28 @@ swap_cell = function (T: linear Type, n: Nat, at: Ref(Array(T, n)), fresh: u64, 
     .Seated(used = cells, long = long, room = room, holds = all, full = filled, alloc = owned) = seated;
     inside: i < n = _;
     in_front: i < length(cells) = _;
-    rest = replicate(sub(n, nat(fresh)), Content.Uninit, T = Content(T));
-    at_front = content_at_append_left(cells, rest, nat(i), in_front);
-    here_full = cast(value = filled_at(cells, nat(i), filled, in_front), Family = function (c: Content(T)) -> ghost Type { Full(c) }, eq = sym(at_front));
-    emptied = update_front(cells, rest, nat(i), .Uninit, in_front);
+    rest = replicate(sub(n, fresh), Content.Uninit, T = Content(T));
+    at_front = content_at_append_left(cells, rest, i, in_front);
+    here_full = cast(value = filled_at(cells, i, filled, in_front), Family = function (c: Content(T)) -> ghost Type { Full(c) }, eq = sym(at_front));
+    emptied = update_front(cells, rest, i, .Uninit, in_front);
     (got = old, access = gone) = memory.move_out_at(at, i, inside = inside, full = here_full, access = all);
-    once = length_update(cells, nat(i), .Uninit);
-    still: i < length(update(cells, nat(i), .Uninit)) = _;
-    written = update_front(update(cells, nat(i), .Uninit), rest, nat(i), .Init(value), still);
+    once = length_update(cells, i, .Uninit);
+    still: i < length(update(cells, i, .Uninit)) = _;
+    written = update_front(update(cells, i, .Uninit), rest, i, .Init(value), still);
     (access = back) = memory.write_at(at, i, value, inside = inside, access = gone);
-    again = refilled(cells, nat(i), value, filled, here);
-    kept_long = trans(length_update(update(cells, nat(i), .Uninit), nat(i), .Init(value)), trans(once, long));
-    (old, seated = .Seated(used = update(update(cells, nat(i), .Uninit), nat(i), .Init(value)), long = kept_long, room = room, holds = back, full = again, alloc = owned))
+    again = refilled(cells, i, value, filled, here);
+    kept_long = trans(length_update(update(cells, i, .Uninit), i, .Init(value)), trans(once, long));
+    (old, seated = .Seated(used = update(update(cells, i, .Uninit), i, .Init(value)), long = kept_long, room = room, holds = back, full = again, alloc = owned))
 };
 
 // Writes `value` in the first empty cell, at `fresh`: the cells in use are
 // one more.
-grow_cell = function (T: linear Type, n: Nat, at: Ref(Array(T, n)), fresh: u64, next: u64, grown: nat(next) == .Succ(nat(fresh)), below: fresh < n, seated: Seated(at, fresh), value: T, here: Filled(value))
+grow_cell = function (T: linear Type, n: Nat, at: Ref(Array(T, n)), fresh: u64, next: u64, grown: nat(next) == .Succ(fresh), below: fresh < n, seated: Seated(at, fresh), value: T, here: Filled(value))
     -> (seated: Seated(at, next)) {
     .Seated(used = cells, long = long, holds = all, full = filled, alloc = owned) = seated;
-    left: sub(n, nat(fresh)) == .Succ(sub(n, nat(next))) = _;
-    empty = next_empty(cells, long, left, i = nat(fresh), m = sub(n, nat(fresh)), k = sub(n, nat(next)));
-    put = update_next(cells, Content.Init(value), long, left, i = nat(fresh), m = sub(n, nat(fresh)), k = sub(n, nat(next)));
+    left: sub(n, fresh) == .Succ(sub(n, next)) = _;
+    empty = next_empty(cells, long, left, i = fresh, m = sub(n, fresh), k = sub(n, next));
+    put = update_next(cells, Content.Init(value), long, left, i = fresh, m = sub(n, fresh), k = sub(n, next));
     (access = written) = memory.write_at(at, i = fresh, value, inside = below, access = all);
     (seated = .Seated(
         used = append(cells, .Cons(Content.Init(value), .Nil)),
@@ -1430,7 +1430,7 @@ grow_cell = function (T: linear Type, n: Nat, at: Ref(Array(T, n)), fresh: u64, 
 // A table no seat uses yet: every cell is empty.
 no_seat_used = function (T: linear Type, n: Nat, at: Ref(Array(T, n)), access: Access(at, [.Uninit; n]), alloc: memory.Alloc(at)) -> (seated: Seated(at, 0)) {
     none: u64 = 0;
-    whole: sub(n, nat(none)) == n = _;
+    whole: sub(n, none) == n = _;
     (seated = .Seated(used = .Nil, full = .Unit, alloc = alloc))
 };
 
@@ -1439,9 +1439,9 @@ cell_in = function (n: Nat, at: Ref(Array(u64, n)), fresh: u64, i: u64, below: n
     .Seated(used = cells, long = long, room = room, holds = all, full = filled, alloc = owned) = table;
     inside: i < n = _;
     in_front: i < length(cells) = _;
-    rest = replicate(sub(n, nat(fresh)), Content.Uninit, T = Content(u64));
-    at_front = content_at_append_left(cells, rest, nat(i), in_front);
-    here_full = cast(value = filled_at(cells, nat(i), filled, in_front), Family = function (c: Content(u64)) -> ghost Type { Full(c) }, eq = sym(at_front));
+    rest = replicate(sub(n, fresh), Content.Uninit, T = Content(u64));
+    at_front = content_at_append_left(cells, rest, i, in_front);
+    here_full = cast(value = filled_at(cells, i, filled, in_front), Family = function (c: Content(u64)) -> ghost Type { Full(c) }, eq = sym(at_front));
     (got, access = back) = memory.read_at(at, i, inside = inside, full = here_full, access = all);
     (word = got, table = .Seated(used = cells, long = long, room = room, holds = back, full = filled, alloc = owned))
 };
@@ -1530,7 +1530,7 @@ below_more = function (cells: List(Content(u64)), bound: Nat, larger: Nat, all: 
 
 // A table of the seats whose words are seats in use.
 Linked = tracked type (n: Nat, at: Ref(Array(u64, n)), fresh: u64) {
-    Linked(seated: Seated(at, fresh), below: AllBelow(seated.used, nat(fresh))),
+    Linked(seated: Seated(at, fresh), below: AllBelow(seated.used, fresh)),
 };
 
 // The word of the seat `i`, which is in use: a seat in use.
@@ -1539,13 +1539,13 @@ link_at = function (n: Nat, at: Ref(Array(u64, n)), fresh: u64, i: u64, below: n
     .Linked(seated = .Seated(used = cells, long = long, room = room, holds = all, full = filled, alloc = owned), below = under) = table;
     within: i < n = _;
     in_front: i < length(cells) = _;
-    rest = replicate(sub(n, nat(fresh)), Content.Uninit, T = Content(u64));
-    at_front = content_at_append_left(cells, rest, nat(i), in_front);
-    here_full = cast(value = filled_at(cells, nat(i), filled, in_front), Family = function (c: Content(u64)) -> ghost Type { Full(c) }, eq = sym(at_front));
+    rest = replicate(sub(n, fresh), Content.Uninit, T = Content(u64));
+    at_front = content_at_append_left(cells, rest, i, in_front);
+    here_full = cast(value = filled_at(cells, i, filled, in_front), Family = function (c: Content(u64)) -> ghost Type { Full(c) }, eq = sym(at_front));
     (got, same = read, access = back) = memory.read_at(at, i, inside = within, full = here_full, access = all);
     (
         word = got,
-        inside = below_at(cells, nat(fresh), nat(i), under, trans(read, at_front)),
+        inside = below_at(cells, fresh, i, under, trans(read, at_front)),
         table = .Linked(seated = .Seated(used = cells, long = long, room = room, holds = back, full = filled, alloc = owned), below = under),
     )
 };
@@ -1556,26 +1556,26 @@ link_put = function (n: Nat, at: Ref(Array(u64, n)), fresh: u64, i: u64, below: 
     .Linked(seated = .Seated(used = cells, long = long, room = room, holds = all, full = filled, alloc = owned), below = under) = table;
     within: i < n = _;
     in_front: i < length(cells) = _;
-    rest = replicate(sub(n, nat(fresh)), Content.Uninit, T = Content(u64));
-    at_front = content_at_append_left(cells, rest, nat(i), in_front);
-    here_full = cast(value = filled_at(cells, nat(i), filled, in_front), Family = function (c: Content(u64)) -> ghost Type { Full(c) }, eq = sym(at_front));
-    emptied = update_front(cells, rest, nat(i), .Uninit, in_front);
+    rest = replicate(sub(n, fresh), Content.Uninit, T = Content(u64));
+    at_front = content_at_append_left(cells, rest, i, in_front);
+    here_full = cast(value = filled_at(cells, i, filled, in_front), Family = function (c: Content(u64)) -> ghost Type { Full(c) }, eq = sym(at_front));
+    emptied = update_front(cells, rest, i, .Uninit, in_front);
     (got = old, access = gone) = memory.move_out_at(at, i, inside = within, full = here_full, access = all);
-    once = length_update(cells, nat(i), .Uninit);
-    still: i < length(update(cells, nat(i), .Uninit)) = _;
-    written = update_front(update(cells, nat(i), .Uninit), rest, nat(i), .Init(value), still);
+    once = length_update(cells, i, .Uninit);
+    still: i < length(update(cells, i, .Uninit)) = _;
+    written = update_front(update(cells, i, .Uninit), rest, i, .Init(value), still);
     (access = back) = memory.write_at(at, i, value, inside = within, access = gone);
-    cleared = below_update(cells, nat(fresh), nat(i), .Uninit, under, .Unit);
+    cleared = below_update(cells, fresh, i, .Uninit, under, .Unit);
     (table = .Linked(
         seated = .Seated(
-            used = update(update(cells, nat(i), .Uninit), nat(i), .Init(value)),
-            long = trans(length_update(update(cells, nat(i), .Uninit), nat(i), .Init(value)), trans(once, long)),
+            used = update(update(cells, i, .Uninit), i, .Init(value)),
+            long = trans(length_update(update(cells, i, .Uninit), i, .Init(value)), trans(once, long)),
             room = room,
             holds = back,
-            full = refilled(cells, nat(i), value, filled, _),
+            full = refilled(cells, i, value, filled, _),
             alloc = owned,
         ),
-        below = below_update(update(cells, nat(i), .Uninit), nat(fresh), nat(i), .Init(value), cleared, inside),
+        below = below_update(update(cells, i, .Uninit), fresh, i, .Init(value), cleared, inside),
     ))
 };
 
@@ -1586,16 +1586,16 @@ link_grow = function (
     at: Ref(Array(u64, n)),
     fresh: u64,
     next: u64,
-    grown: nat(next) == .Succ(nat(fresh)),
+    grown: nat(next) == .Succ(fresh),
     below: fresh < n,
     table: Linked(at, fresh),
     value: u64,
     inside: nat(value) < nat(next),
 ) -> (table: Linked(at, next)) {
     .Linked(seated = .Seated(used = cells, long = long, holds = all, full = filled, alloc = owned), below = under) = table;
-    left: sub(n, nat(fresh)) == .Succ(sub(n, nat(next))) = _;
-    empty = next_empty(cells, long, left, i = nat(fresh), m = sub(n, nat(fresh)), k = sub(n, nat(next)));
-    put = update_next(cells, Content.Init(value), long, left, i = nat(fresh), m = sub(n, nat(fresh)), k = sub(n, nat(next)));
+    left: sub(n, fresh) == .Succ(sub(n, next)) = _;
+    empty = next_empty(cells, long, left, i = fresh, m = sub(n, fresh), k = sub(n, next));
+    put = update_next(cells, Content.Init(value), long, left, i = fresh, m = sub(n, fresh), k = sub(n, next));
     (access = written) = memory.write_at(at, i = fresh, value, inside = below, access = all);
     more: nat(fresh) <= nat(next) = _;
     (table = .Linked(
@@ -1606,14 +1606,14 @@ link_grow = function (
             full = filled_append(cells, .Cons(Content.Init(value), .Nil), filled, (.Unit, .Unit)),
             alloc = owned,
         ),
-        below = below_append(cells, nat(next), value, below_more(cells, under, more), inside),
+        below = below_append(cells, next, value, below_more(cells, under, more), inside),
     ))
 };
 
 // A table of words that name seats, which no seat uses yet.
 no_link_used = function (n: Nat, at: Ref(Array(u64, n)), access: Access(at, [.Uninit; n]), alloc: memory.Alloc(at)) -> (linked: Linked(at, 0)) {
     none: u64 = 0;
-    whole: sub(n, nat(none)) == n = _;
+    whole: sub(n, none) == n = _;
     (linked = .Linked(seated = .Seated(used = .Nil, full = .Unit, alloc = alloc), below = .Unit))
 };
 // How many seats a run has. It is a type apart from the words of `Run`, so a
@@ -3547,9 +3547,9 @@ touch_sleeper_at = function (
 ) -> (rang: u64, seated: Seated(at, fresh)) {
     .Seated(used = cells, long = long, room = room, holds = all, full = filled, alloc = owned) = seated;
     in_front: i < length(cells) = _;
-    rest = replicate(sub(n, nat(fresh)), Content.Uninit, T = Content(Seat(thread)));
-    at_front = content_at_append_left(cells, rest, nat(i), in_front);
-    here_full = cast(value = filled_at(cells, nat(i), filled, in_front), Family = function (c: Content(Seat(thread))) -> ghost Type { Full(c) }, eq = sym(at_front));
+    rest = replicate(sub(n, fresh), Content.Uninit, T = Content(Seat(thread)));
+    at_front = content_at_append_left(cells, rest, i, in_front);
+    here_full = cast(value = filled_at(cells, i, filled, in_front), Family = function (c: Content(Seat(thread))) -> ghost Type { Full(c) }, eq = sym(at_front));
     (rang) = touch_slot(at = at[i].ref, how, door);
     (rang, seated = .Seated(used = cells, long = long, room = room, full = filled, alloc = owned))
 };
@@ -3708,30 +3708,30 @@ empty_seats = function (
     host: Host(done),
 ) -> Result((host: Host(append(_, done)), empty: Empty(Seat(thread), n)), Exited) {
     .Seated(used = cells, long = long, room = room, holds = all, full = filled, alloc = owned) = seated;
-    rest = replicate(sub(n, nat(fresh)), Content.Uninit, T = Content(Seat(thread)));
+    rest = replicate(sub(n, fresh), Content.Uninit, T = Content(Seat(thread)));
     loop (
         i: u64 = 0,
         i_ok: nat(i) <= nat(fresh),
-        access: Access(at, append(append(replicate(nat(i), Content.Uninit), drop(nat(i), cells)), rest)) = all,
+        access: Access(at, append(append(replicate(i, Content.Uninit), drop(i, cells)), rest)) = all,
         ran: List(Event) = .Nil,
         host: Host(append(ran, done)),
     ) {
         .Yes(proof = below) = i < fresh else {
             .No {
-                emptied = wiped(cells, sub(n, nat(fresh)), _, _, k = nat(i), n = n);
+                emptied = wiped(cells, sub(n, fresh), _, _, k = i, n = n);
                 .Ok(value = (empty = .Empty(at, access = access, alloc = owned)))
             }
         };
         inside: i < n = _;
         in_front: i < length(cells) = _;
         here = cast(
-            value = filled_at(cells, nat(i), filled, in_front),
+            value = filled_at(cells, i, filled, in_front),
             Family = function (c: Content(Seat(thread))) -> ghost Type { Full(c) },
-            eq = sym(wipe_front_at(cells, rest, nat(i), in_front)),
+            eq = sym(wipe_front_at(cells, rest, i, in_front)),
         );
         (got = seat, access = gone) = memory.move_out_at(at, i, inside = inside, full = here, access = access);
         next = i + 1;
-        step = wipe_front(cells, rest, _, in_front, i = nat(i), next = nat(next));
+        step = wipe_front(cells, rest, _, in_front, i = i, next = next);
         .Free = seat else {
             _ {
                 puts(text = "ring: a task outlived the root that spawned it");

@@ -127,7 +127,7 @@ pub of_socket: Stream(Descriptor) = .Stream(
 
 pub Span = type { pub Span(start: usize, end: usize) };
 
-pub Memory = type { pub Memory(size: usize, data: Ref(Array(u8, nat(size))), span: Ref(Span)) };
+pub Memory = type { pub Memory(size: usize, data: Ref(Array(u8, size)), span: Ref(Span)) };
 
 // The right to use a memory stream: the access to its two places, which are
 // in order and inside the array, and the whole access to the array, every
@@ -140,7 +140,7 @@ pub Held = tracked type (stream: Memory, waits: Waits) {
         record: Access(stream.span, places),
         ordered: nat(places.start) <= nat(places.end),
         inside: nat(places.end) <= nat(stream.size),
-        cells: ghost Array(u8, nat(stream.size)),
+        cells: ghost Array(u8, stream.size),
         full: Filled(cells),
         data: Access(stream.data, cells),
     ),
@@ -154,7 +154,7 @@ pub hold = tracked function (
     record: Access(stream.span, places),
     ordered: nat(places.start) <= nat(places.end),
     inside: nat(places.end) <= nat(stream.size),
-    cells: ghost Array(u8, nat(stream.size)),
+    cells: ghost Array(u8, stream.size),
     full: Filled(cells),
     data: Access(stream.data, cells),
 ) -> (open: Held(stream, .Never)) {
@@ -164,7 +164,7 @@ pub hold = tracked function (
 pub release = tracked function (stream: Memory, waits: Waits, open: Held(stream, waits)) -> (
     places: ghost Span,
     record: Access(stream.span, places),
-    cells: ghost Array(u8, nat(stream.size)),
+    cells: ghost Array(u8, stream.size),
     full: Filled(cells),
     data: Access(stream.data, cells),
 ) {
@@ -284,13 +284,13 @@ write_memory = function (
         }
     };
     stored: (
-        now: ghost Array(u8, nat(stream.size)),
+        now: ghost Array(u8, stream.size),
         filled: Filled(now),
         stored: Access(data, now),
     ) = loop (
         i: usize = 0,
         below: nat(i) <= nat(taken),
-        now: ghost Array(u8, nat(stream.size)),
+        now: ghost Array(u8, stream.size),
         filled: Filled(now) = _,
         stored: Access(data, now),
     ) {

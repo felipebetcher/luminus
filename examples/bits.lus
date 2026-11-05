@@ -36,7 +36,7 @@ tally = function (bytes: Array(u8, 4)) -> u64 {
     counts: Array(u64, 9) = [0; 9];
     first = bytes[0];
     (count) = popcount(a = first);
-    below: ones(8, nat(first)) <= 8 = ones_below(nat(first));
+    below: ones(8, first) <= 8 = ones_below(first);
     (to = slot) = convert(x = count, sign = .Unsigned, width = .W64);
     mut counts[slot] = 1;
     counts[slot]
@@ -44,13 +44,13 @@ tally = function (bytes: Array(u8, 4)) -> u64 {
 
 normal = function (x: u64, some: nat(x) != 0) -> u64 {
     (count) = clz(a = x);
-    below: leading_zeros(64, nat(x)) < 64 = leading_zeros_below(63, nat(x), some);
+    below: leading_zeros(64, x) < 64 = leading_zeros_below(63, x, some);
     shift_left(a = x, b = count).result
 };
 
 lowest = function (x: u32, some: nat(x) != 0) -> u32 {
     (count) = ctz(a = x);
-    below: trailing_zeros(32, nat(x)) < 32 = trailing_zeros_below(31, nat(x), some, _);
+    below: trailing_zeros(32, x) < 32 = trailing_zeros_below(31, x, some, _);
     shift_right(a = x, b = count).result
 };
 

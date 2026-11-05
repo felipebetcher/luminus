@@ -147,7 +147,7 @@ serve = async function (
                         (got = (got = did, conn = gone), access = emptied) = memory.move_out(at = done_cell.result.ref, T = handle.Output(got_args), access = finished);
                         hang_up(conn = gone);
                         (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = handle, n = 10000, args = got_args, joining = joining, result = emptied);
-                        self(accepted, read = add_wrap(a = read, b = did).sum, held = .Held(seated = driver.reseat(seated, nat(done_seat), .None), group = released))
+                        self(accepted, read = add_wrap(a = read, b = did).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
                     }
                     .NotYet(group = waiting) {
                         (group = looked) = join_next(at = gc, bound = driver.forever, group = waiting).await;

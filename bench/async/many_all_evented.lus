@@ -72,7 +72,7 @@ many = async function (gc: Ref(GroupCell(one, 1000000)), owned: Alloc(gc), opene
                     waiter = waiter,
                 ).await;
                 (group = again) = driver.placed(at = gc, s, F = one, n = 1000000, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
-                self(item = add_wrap(a = item, b = 1).sum, live = add_wrap(a = live, b = 1).sum, sum, held = .Held(seated = driver.reseat(seated, nat(s), .Some(value = (x = item))), group = again))
+                self(item = add_wrap(a = item, b = 1).sum, live = add_wrap(a = live, b = 1).sum, sum, held = .Held(seated = driver.reseat(seated, s, .Some(value = (x = item))), group = again))
             }
             .No {
                 (group = looked) = join_next(at = gc, bound = driver.forever, group = group).await;
@@ -81,7 +81,7 @@ many = async function (gc: Ref(GroupCell(one, 1000000)), owned: Alloc(gc), opene
                     .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
                         (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = one.Output(got_args), access = finished);
                         (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = one, n = 1000000, args = got_args, joining = joining, result = emptied);
-                        self(item, live = sub_wrap(a = live, b = 1).diff, sum = add_wrap(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, nat(done_seat), .None), group = released))
+                        self(item, live = sub_wrap(a = live, b = 1).diff, sum = add_wrap(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
                     }
                     .NotYet(group = waiting) { self(item, live, sum, held = .Held(seated = seated, group = waiting)) }
                     .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {

@@ -16,8 +16,8 @@ report = bench.report;
 // The first index whose number is `key`, or `count`.
 first = function (
     count: u64,
-    values: Ref(Array(u64, nat(count))),
-    cells: ghost Array(u64, nat(count)),
+    values: Ref(Array(u64, count)),
+    cells: ghost Array(u64, count),
     filled: Filled(cells),
     read: Access(values, cells),
     key: u64,
@@ -29,7 +29,7 @@ first = function (
     }
 };
 
-main = function (host: Host) -> Result((host: Host), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     inputs: Array(u64, 2) = [4096, 200000];
     count = inputs[0];
@@ -43,7 +43,7 @@ main = function (host: Host) -> Result((host: Host), Exited) {
         k: u64 = 0,
         x: u64 = 7,
         total: u64 = 0,
-        total_ok: Le(nat(total), mul(nat(k), nat(count))),
+        total_ok: total <= k * count,
     ) {
         .Yes = k < searches else { .No { total } };
         y = data.next(x);

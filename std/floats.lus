@@ -361,7 +361,7 @@ pub extern from_integer: function (
     width: const Width,
     precision: const Precision,
     n: Integer(sign, width),
-) -> (x: Float(precision), same: bits_of(x) == rounded(precision, int(n)));
+) -> (x: Float(precision), same: bits_of(x) == rounded(precision, n));
 
 // ---- The value -------------------------------------------------------------
 // A finite float is the rational `m * 2^e`: its significand times 2 to the

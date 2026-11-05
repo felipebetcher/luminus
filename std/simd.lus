@@ -188,7 +188,7 @@ pub extern extract: function (
     v: Vector(sign, width, lanes),
     i: usize,
     inside: i < count(lanes),
-) -> (x: Integer(sign, width), same: pattern(x) == lane(v, nat(i)));
+) -> (x: Integer(sign, width), same: pattern(x) == lane(v, i));
 
 // `v` with lane `i` made `x`, and every other lane as it was.
 pub extern insert: function (
@@ -201,7 +201,7 @@ pub extern insert: function (
     inside: i < count(lanes),
 ) -> (
     result: Vector(sign, width, lanes),
-    at: lane(result, nat(i)) == pattern(x),
+    at: lane(result, i) == pattern(x),
     others: function (j: Nat, below: j < count(lanes), other: j != i)
         -> lane(result, j) == lane(v, j),
 );
@@ -225,9 +225,9 @@ pub shuffled = function (
     match cell {
         .Uninit { 0 }
         .Init(p) {
-            match sub(count(lanes), nat(p)) {
-                .Zero { lane(b, sub(nat(p), count(lanes))) }
-                .Succ(_) { lane(a, nat(p)) }
+            match sub(count(lanes), p) {
+                .Zero { lane(b, sub(p, count(lanes))) }
+                .Succ(_) { lane(a, p) }
             }
         }
     }
@@ -242,7 +242,7 @@ pub indices_below = function (cells: List(Content(u32)), bound: Nat) -> Bool {
             match cell {
                 .Uninit { .No }
                 .Init(p) {
-                    match sub(bound, nat(p)) {
+                    match sub(bound, p) {
                         .Zero { .No }
                         .Succ(_) { self(rest, bound) }
                     }
@@ -672,7 +672,7 @@ pub extern load_lanes: function (
     i: usize,
     fits: i + count(lanes) <= n,
     full: Filled(
-        take(count(lanes), drop(nat(i), cells)),
+        take(count(lanes), drop(i, cells)),
         T = Array(Integer(sign, width), count(lanes)),
     ),
     access: Access(at, cells, part),
@@ -693,10 +693,10 @@ pub extern load_lanes_aligned: function (
     part: Part,
     i: usize,
     fits: i + count(lanes) <= n,
-    multiple: rem(nat(i), count(lanes)) == 0,
+    multiple: rem(i, count(lanes)) == 0,
     aligned: Aligned(Vector(sign, width, lanes), at),
     full: Filled(
-        take(count(lanes), drop(nat(i), cells)),
+        take(count(lanes), drop(i, cells)),
         T = Array(Integer(sign, width), count(lanes)),
     ),
     access: Access(at, cells, part),
@@ -730,7 +730,7 @@ pub extern store_lanes: function (
         -> cell_bits(content_at(written, j)) == lane(v, j),
     access: Access(
         at,
-        append(take(nat(i), cells), append(written, drop(i + count(lanes), cells))),
+        append(take(i, cells), append(written, drop(i + count(lanes), cells))),
     ),
 );
 
@@ -743,7 +743,7 @@ pub extern store_lanes_aligned: function (
     cells: ghost Array(Integer(sign, width), n),
     i: usize,
     fits: i + count(lanes) <= n,
-    multiple: rem(nat(i), count(lanes)) == 0,
+    multiple: rem(i, count(lanes)) == 0,
     aligned: Aligned(Vector(sign, width, lanes), at),
     access: Access(at, cells),
     v: Vector(sign, width, lanes),
@@ -754,6 +754,6 @@ pub extern store_lanes_aligned: function (
         -> cell_bits(content_at(written, j)) == lane(v, j),
     access: Access(
         at,
-        append(take(nat(i), cells), append(written, drop(i + count(lanes), cells))),
+        append(take(i, cells), append(written, drop(i + count(lanes), cells))),
     ),
 );

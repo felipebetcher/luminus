@@ -32,23 +32,23 @@ width_of = function (x: u64) -> Width {
 // `count` widths from `seed`, whole. The loop is the one of data.lus.
 widths = function (
     count: u64,
-    values: Ref(Array(Width, nat(count))),
-    access: Access(values, [.Uninit; nat(count)]),
+    values: Ref(Array(Width, count)),
+    access: Access(values, [.Uninit; count]),
     seed: u64,
-) -> (cells: ghost Array(Width, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+) -> (cells: ghost Array(Width, count), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         i: u64 = 0,
         x = seed,
         xs: List(Width) = .Nil,
         xs_ok: i == length(xs),
         i_ok: nat(i) <= nat(count),
-        cells: ghost Array(Width, nat(count)),
-        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(Width))),
+        cells: ghost Array(Width, count),
+        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(Width))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {
             .No {
-                spare = data.no_spare(_, cells = contents(xs), k = sub(nat(count), nat(i)));
+                spare = data.no_spare(_, cells = contents(xs), k = sub(count, i));
                 filled: Filled(cells) = data.filled_of(xs, _, trans(cells_ok, spare), _);
                 (cells)
             }
@@ -58,8 +58,8 @@ widths = function (
         mut values[i] = value;
         after = i + 1;
         grown = length_append(xs, .Cons(value, .Nil));
-        added = data.snoc_at(xs, value, _, _, i = nat(i), spare = sub(nat(count), nat(i)), rest = sub(nat(count), nat(after)));
-        step = cong(function (c) { update(c, nat(i), .Init(value)) }, cells_ok, A = List(Content(Width)), B = List(Content(Width)));
+        added = data.snoc_at(xs, value, _, _, i = i, spare = sub(count, i), rest = sub(count, after));
+        step = cong(function (c) { update(c, i, .Init(value)) }, cells_ok, A = List(Content(Width)), B = List(Content(Width)));
         self(i = after, x = y, xs = snoc(xs, value), cells_ok = trans(step, added))
     }
 };
@@ -75,12 +75,12 @@ zeros = function (
         xs_ok: i == length(xs),
         i_ok: nat(i) <= 2048,
         cells: ghost Array(u64, 2048),
-        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(2048, nat(i))]), T = List(Content(u64))),
+        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(2048, i)]), T = List(Content(u64))),
         access: Access(counters, cells),
     ) {
         .Yes = i < 2048 else {
             .No {
-                spare = data.no_spare(_, cells = contents(xs), k = sub(2048, nat(i)));
+                spare = data.no_spare(_, cells = contents(xs), k = sub(2048, i));
                 filled: Filled(cells) = data.filled_of(xs, _, trans(cells_ok, spare), _);
                 (cells)
             }
@@ -88,8 +88,8 @@ zeros = function (
         mut counters[i] = 0;
         after = i + 1;
         grown = length_append(xs, .Cons(0, .Nil));
-        added = data.snoc_at(xs, 0, _, _, i = nat(i), spare = sub(2048, nat(i)), rest = sub(2048, nat(after)));
-        step = cong(function (c) { update(c, nat(i), .Init(0)) }, cells_ok, A = List(Content(u64)), B = List(Content(u64)));
+        added = data.snoc_at(xs, 0, _, _, i = i, spare = sub(2048, i), rest = sub(2048, after));
+        step = cong(function (c) { update(c, i, .Init(0)) }, cells_ok, A = List(Content(u64)), B = List(Content(u64)));
         self(i = after, xs = snoc(xs, 0), cells_ok = trans(step, added))
     }
 };
@@ -97,8 +97,8 @@ zeros = function (
 // One pass: each key adds one to the counter of its remainder by `width`.
 count_by = function (
     count: u64,
-    keys: Ref(Array(u64, nat(count))),
-    k: ghost Array(u64, nat(count)),
+    keys: Ref(Array(u64, count)),
+    k: ghost Array(u64, count),
     k_filled: Filled(k),
     k_read: Access(keys, k),
     counters: Ref(Array(u64, 2048)),
@@ -117,13 +117,13 @@ count_by = function (
         .Yes = i < count else { .No { (c) } };
         key = keys[i];
         at = key % size;
-        inside = data.rem_below(nat(key), nat(size), some);
+        inside = data.rem_below(key, size, some);
         mut counters[at] = add_wrap(a = counters[at], b = 1).sum;
         self(i = i + 1)
     }
 };
 
-main = function (host: Host) -> Result((host: Host), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     inputs: Array(u64, 3) = [65536, 64, 2000];
     count = inputs[0];

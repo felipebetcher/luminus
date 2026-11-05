@@ -49,7 +49,7 @@ pub extern value_number: function (n: u8) -> value(b = number(n)) == n;
 // Byte `k` of an address is byte `k` of its number, the lowest first, which
 // is the order of every target the compiler has (lang.md 3.5).
 pub extern value_piece: function (T: Type, of: Ref(T), k: Nat, below: k < 8)
-    -> value(b = piece(of, k)) == rem(div(nat(address(at = of)), pow2(8 * k)), 256);
+    -> value(b = piece(of, k)) == rem(div(address(at = of), pow2(8 * k)), 256);
 
 // The lowest byte of the number `n`, a u8. It is erased: it names a byte of an
 // integer seen through its layout.
@@ -81,7 +81,7 @@ pub pieces = function (T: Type, at: Ref(T)) -> List(Byte) {
 // An address seen through its layout: its number, the size of a cell of T,
 // and its pieces. It is what `rep` gives of an address.
 pub address_rep = function (T: Type, at: Ref(T)) -> (number: Nat, reach: Nat, word: List(Byte)) {
-    (nat(address(at)), size(T), pieces(at))
+    (address(at), size(T), pieces(at))
 };
 
 // The bytes of a scalar seen through its layout.
@@ -2865,10 +2865,10 @@ pub to_bytes_pack = function (T: free Type, item: T) -> to_bytes(pack(item)) == 
 
 // Every address is aligned for it: 1 divides every number.
 pub unaligned_at = function (T: free Type, U: Type, raw: Ref(U)) -> Aligned(Unaligned(T), raw) {
-    whole: rem(nat(address(at = raw)), 1) == 0 = _;
+    whole: rem(address(at = raw), 1) == 0 = _;
     cast(
         value = whole,
-        Family = function (k) { rem(nat(address(at = raw)), k) == 0 },
+        Family = function (k) { rem(address(at = raw), k) == 0 },
         eq = sym(unaligned_align(T)),
     )
 };

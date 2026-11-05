@@ -30,23 +30,23 @@ class_of = function (x: u64) -> Class {
 // `count` classes from `seed`, whole. The loop is the one of data.lus.
 classes = function (
     count: u64,
-    values: Ref(Array(Class, nat(count))),
-    access: Access(values, [.Uninit; nat(count)]),
+    values: Ref(Array(Class, count)),
+    access: Access(values, [.Uninit; count]),
     seed: u64,
-) -> (cells: ghost Array(Class, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+) -> (cells: ghost Array(Class, count), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         i: u64 = 0,
         x = seed,
         xs: List(Class) = .Nil,
         xs_ok: i == length(xs),
         i_ok: nat(i) <= nat(count),
-        cells: ghost Array(Class, nat(count)),
-        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(Class))),
+        cells: ghost Array(Class, count),
+        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(Class))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {
             .No {
-                spare = data.no_spare(_, cells = contents(xs), k = sub(nat(count), nat(i)));
+                spare = data.no_spare(_, cells = contents(xs), k = sub(count, i));
                 filled: Filled(cells) = data.filled_of(xs, _, trans(cells_ok, spare), _);
                 (cells)
             }
@@ -56,8 +56,8 @@ classes = function (
         mut values[i] = value;
         after = i + 1;
         grown = length_append(xs, .Cons(value, .Nil));
-        added = data.snoc_at(xs, value, _, _, i = nat(i), spare = sub(nat(count), nat(i)), rest = sub(nat(count), nat(after)));
-        step = cong(function (c) { update(c, nat(i), .Init(value)) }, cells_ok, A = List(Content(Class)), B = List(Content(Class)));
+        added = data.snoc_at(xs, value, _, _, i = i, spare = sub(count, i), rest = sub(count, after));
+        step = cong(function (c) { update(c, i, .Init(value)) }, cells_ok, A = List(Content(Class)), B = List(Content(Class)));
         self(i = after, x = y, xs = snoc(xs, value), cells_ok = trans(step, added))
     }
 };
@@ -78,8 +78,8 @@ price_of = function (class: Class) -> (price: u64, price_ok: nat(price) <= 11) {
 postage = function (
     count: u64,
     small: count < pow2(32),
-    values: Ref(Array(Class, nat(count))),
-    cells: ghost Array(Class, nat(count)),
+    values: Ref(Array(Class, count)),
+    cells: ghost Array(Class, count),
     filled: Filled(cells),
     read: Access(values, cells),
     from: u64,
@@ -90,7 +90,7 @@ postage = function (
         i_low: nat(from) <= nat(i),
         i_ok: nat(i) <= nat(count),
         total: u64 = 0,
-        total_ok: total <= sub(nat(i), nat(from)) * 11,
+        total_ok: total <= sub(i, from) * 11,
     ) {
         .Yes = i < count else { .No { (total) } };
         (price) = price_of(class = values[i]);
@@ -98,7 +98,7 @@ postage = function (
     }
 };
 
-main = function (host: Host) -> Result((host: Host), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     inputs: Array(u64, 2) = [65536, 2000];
     count = inputs[0];

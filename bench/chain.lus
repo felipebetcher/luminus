@@ -56,7 +56,7 @@ shorter = function (items: List(u64), some: 0 < length(items))
     }
 };
 
-main = function (host: Host) -> Result((host: Host), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     inputs: Array(u64, 2) = [1000000, 15];
     count = inputs[0];
@@ -65,11 +65,11 @@ main = function (host: Host) -> Result((host: Host), Exited) {
         .Yes = p < passes else { .No { .Ok(value = total) } };
         // The numbers below `count`, the last on top. `items` is found from
         // the type of the stack at each turn.
-        full: Result((items: List(u64), long: Eq(length(items), nat(count)), stack: Stack(items)), Exited) = loop (
+        full: Result((items: List(u64), long: length(items) == count, stack: Stack(items)), Exited) = loop (
             k: u64 = 0,
             items: List(u64),
-            long: Eq(length(items), nat(k)),
-            k_ok: Le(nat(k), nat(count)),
+            long: length(items) == k,
+            k_ok: nat(k) <= nat(count),
             stack: Stack(items) = chain.empty(),
         ) {
             .Yes = k < count else { .No { .Ok(value = (stack, items = items)) } };
@@ -84,7 +84,7 @@ main = function (host: Host) -> Result((host: Host), Exited) {
         summed: u64 = loop (
             n: u64 = count,
             items: List(u64) = made.items,
-            long: Eq(length(items), nat(n)),
+            long: length(items) == n,
             stack: Stack(items) = pushed,
             sum: u64 = 0,
         ) {

@@ -77,23 +77,23 @@ pub rem_below = function (a: Nat, b: Nat, some: 0 < b) -> rem(a, b) < b {
 // `count` numbers of the generator from `seed`, whole.
 pub random_u64 = function (
     count: u64,
-    values: Ref(Array(u64, nat(count))),
-    access: Access(values, [.Uninit; nat(count)]),
+    values: Ref(Array(u64, count)),
+    access: Access(values, [.Uninit; count]),
     seed: u64,
-) -> (cells: ghost Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+) -> (cells: ghost Array(u64, count), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         i: u64 = 0,
         x = seed,
         xs: List(u64) = .Nil,
         xs_ok: i == length(xs),
         i_ok: nat(i) <= nat(count),
-        cells: ghost Array(u64, nat(count)),
-        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(u64))),
+        cells: ghost Array(u64, count),
+        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(u64))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {
             .No {
-                spare = no_spare(_, cells = contents(xs), k = sub(nat(count), nat(i)));
+                spare = no_spare(_, cells = contents(xs), k = sub(count, i));
                 filled: Filled(cells) = filled_of(xs, _, trans(cells_ok, spare), _);
                 (cells)
             }
@@ -102,8 +102,8 @@ pub random_u64 = function (
         mut values[i] = value;
         after = i + 1;
         grown = length_append(xs, .Cons(value, .Nil));
-        added = snoc_at(xs, value, _, _, i = nat(i), spare = sub(nat(count), nat(i)), rest = sub(nat(count), nat(after)));
-        step = cong(function (c) { update(c, nat(i), .Init(value)) }, cells_ok, A = List(Content(u64)), B = List(Content(u64)));
+        added = snoc_at(xs, value, _, _, i = i, spare = sub(count, i), rest = sub(count, after));
+        step = cong(function (c) { update(c, i, .Init(value)) }, cells_ok, A = List(Content(u64)), B = List(Content(u64)));
         self(i = after, x = value, xs = snoc(xs, value), cells_ok = trans(step, added))
     }
 };
@@ -112,23 +112,23 @@ pub random_u64 = function (
 // whose bits are the most random of the number.
 pub random_u8 = function (
     count: u64,
-    values: Ref(Array(u8, nat(count))),
-    access: Access(values, [.Uninit; nat(count)]),
+    values: Ref(Array(u8, count)),
+    access: Access(values, [.Uninit; count]),
     seed: u64,
-) -> (cells: ghost Array(u8, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+) -> (cells: ghost Array(u8, count), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         i: u64 = 0,
         x = seed,
         xs: List(u8) = .Nil,
         xs_ok: i == length(xs),
         i_ok: nat(i) <= nat(count),
-        cells: ghost Array(u8, nat(count)),
-        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(u8))),
+        cells: ghost Array(u8, count),
+        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(u8))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {
             .No {
-                spare = no_spare(_, cells = contents(xs), k = sub(nat(count), nat(i)));
+                spare = no_spare(_, cells = contents(xs), k = sub(count, i));
                 filled: Filled(cells) = filled_of(xs, _, trans(cells_ok, spare), _);
                 (cells)
             }
@@ -139,8 +139,8 @@ pub random_u8 = function (
         mut values[i] = value;
         after = i + 1;
         grown = length_append(xs, .Cons(value, .Nil));
-        added = snoc_at(xs, value, _, _, i = nat(i), spare = sub(nat(count), nat(i)), rest = sub(nat(count), nat(after)));
-        step = cong(function (c) { update(c, nat(i), .Init(value)) }, cells_ok, A = List(Content(u8)), B = List(Content(u8)));
+        added = snoc_at(xs, value, _, _, i = i, spare = sub(count, i), rest = sub(count, after));
+        step = cong(function (c) { update(c, i, .Init(value)) }, cells_ok, A = List(Content(u8)), B = List(Content(u8)));
         self(i = after, x = y, xs = snoc(xs, value), cells_ok = trans(step, added))
     }
 };
@@ -149,23 +149,23 @@ pub random_u8 = function (
 // from `seed`.
 pub random_u32 = function (
     count: u64,
-    values: Ref(Array(u32, nat(count))),
-    access: Access(values, [.Uninit; nat(count)]),
+    values: Ref(Array(u32, count)),
+    access: Access(values, [.Uninit; count]),
     seed: u64,
-) -> (cells: ghost Array(u32, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+) -> (cells: ghost Array(u32, count), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         i: u64 = 0,
         x = seed,
         xs: List(u32) = .Nil,
         xs_ok: i == length(xs),
         i_ok: nat(i) <= nat(count),
-        cells: ghost Array(u32, nat(count)),
-        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(u32))),
+        cells: ghost Array(u32, count),
+        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(u32))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {
             .No {
-                spare = no_spare(_, cells = contents(xs), k = sub(nat(count), nat(i)));
+                spare = no_spare(_, cells = contents(xs), k = sub(count, i));
                 filled: Filled(cells) = filled_of(xs, _, trans(cells_ok, spare), _);
                 (cells)
             }
@@ -176,8 +176,8 @@ pub random_u32 = function (
         mut values[i] = value;
         after = i + 1;
         grown = length_append(xs, .Cons(value, .Nil));
-        added = snoc_at(xs, value, _, _, i = nat(i), spare = sub(nat(count), nat(i)), rest = sub(nat(count), nat(after)));
-        step = cong(function (c) { update(c, nat(i), .Init(value)) }, cells_ok, A = List(Content(u32)), B = List(Content(u32)));
+        added = snoc_at(xs, value, _, _, i = i, spare = sub(count, i), rest = sub(count, after));
+        step = cong(function (c) { update(c, i, .Init(value)) }, cells_ok, A = List(Content(u32)), B = List(Content(u32)));
         self(i = after, x = y, xs = snoc(xs, value), cells_ok = trans(step, added))
     }
 };

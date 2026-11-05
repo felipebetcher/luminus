@@ -584,7 +584,7 @@ Guards = tracked type (
     Live(
         out: Part,
         some: 0 < nat(state),
-        count: Count(handles, nat(state), out),
+        count: Count(handles, state, out),
         shell: Shell(block, .Uninit),
         left: Left(block, id, name, value, out),
     ),
@@ -1074,7 +1074,7 @@ one_less = tracked function (
     shown: View,
     here: View,
     same: old == count,
-    taken: after == sub(nat(count), 1),
+    taken: after == sub(count, 1),
     above: ViewLe(view(last), view(next)),
     grew: ViewLe(shown, here),
     carries: ViewLe(here, view(next)),

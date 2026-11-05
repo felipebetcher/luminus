@@ -752,9 +752,9 @@ pub extern read_at: function (
     part: Part,
     i: usize,
     inside: i < n,
-    full: Full(content_at(cells, nat(i))),
+    full: Full(content_at(cells, i)),
     access: Access(at, cells, part),
-) -> (got: T, same: .Init(got) == content_at(cells, nat(i)), access);
+) -> (got: T, same: .Init(got) == content_at(cells, i), access);
 
 pub extern move_out_at: function (
     T: linear Type,
@@ -763,12 +763,12 @@ pub extern move_out_at: function (
     cells: ghost Array(T, n),
     i: usize,
     inside: i < n,
-    full: Full(content_at(cells, nat(i))),
+    full: Full(content_at(cells, i)),
     access: Access(at, cells),
 ) -> (
     got: T,
-    same: .Init(got) == content_at(cells, nat(i)),
-    access: Access(at, update(cells, nat(i), .Uninit)),
+    same: .Init(got) == content_at(cells, i),
+    access: Access(at, update(cells, i, .Uninit)),
 );
 
 // `empty` says of the cell at `i` what `write` asks of its access: nothing is
@@ -780,10 +780,10 @@ pub extern write_at: function (
     cells: ghost Array(T, n),
     i: usize,
     inside: i < n,
-    empty: content_at(cells, nat(i)) == .Uninit,
+    empty: content_at(cells, i) == .Uninit,
     access: Access(at, cells),
     value: T,
-) -> (access: Access(at, update(cells, nat(i), value)));
+) -> (access: Access(at, update(cells, i, value)));
 
 // ---- Addresses inside an array ---------------------------------------------
 // There is no `+` on a Ref. at_cell and at_offset name the address of one cell
@@ -818,7 +818,7 @@ pub at_cell = ghost function (T: linear Type, n: Nat, at: Ref(Array(T, n)), i: N
 };
 
 pub extern index: function (T: linear Type, n: Nat, at: Ref(Array(T, n)), i: usize, inside: i < n)
-    -> (cell: Ref(T), same: Eq(cell, at_cell(at, nat(i))));
+    -> (cell: Ref(T), same: Eq(cell, at_cell(at, i)));
 
 pub extern slice: function (
     T: linear Type,
@@ -828,8 +828,8 @@ pub extern slice: function (
     count: usize,
     fits: from + count <= n,
 ) -> (
-    piece: Ref(Array(T, nat(count))),
-    same: Eq(piece, at_offset(at, nat(from), count = nat(count))),
+    piece: Ref(Array(T, count)),
+    same: Eq(piece, at_offset(at, from, count = count)),
 );
 
 // The laws of addresses. A range of a range is a range of the array, a cell of
@@ -1102,8 +1102,8 @@ pub extern allocate_array: function (T: linear Type, inst: Name, state: Heap(ins
     -> (
         state,
         made: Option((
-            at: Ref(Array(T, nat(count))),
-            access: Access(at, [.Uninit; nat(count)]),
+            at: Ref(Array(T, count)),
+            access: Access(at, [.Uninit; count]),
             alloc: Alloc(at),
         )),
     );
@@ -1120,7 +1120,7 @@ pub extern resize_array: function (
     at: Ref(Array(T, n)),
     cells: ghost Array(T, n),
     count: usize,
-    spare: drop(nat(count), cells) == [.Uninit; sub(n, nat(count))],
+    spare: drop(count, cells) == [.Uninit; sub(n, count)],
     access: Access(at, cells),
     alloc: Alloc(at),
     fits: Unit,
@@ -1128,10 +1128,10 @@ pub extern resize_array: function (
     state,
     made: Result(
         (
-            to: Ref(Array(T, nat(count))),
+            to: Ref(Array(T, count)),
             access: Access(
                 to,
-                append(take(nat(count), cells), [.Uninit; sub(nat(count), n)]),
+                append(take(count, cells), [.Uninit; sub(count, n)]),
             ),
             alloc: Alloc(to),
         ),
@@ -1224,8 +1224,8 @@ pub Allocator = free type {
             -> (
                 state,
                 made: Option((
-                    at: Ref(Array(T, nat(count))),
-                    access: Access(at, [.Uninit; nat(count)]),
+                    at: Ref(Array(T, count)),
+                    access: Access(at, [.Uninit; count]),
                     alloc: Owned(inst, at, 1),
                 )),
             ),
@@ -1237,7 +1237,7 @@ pub Allocator = free type {
             at: Ref(Array(T, n)),
             cells: ghost Array(T, n),
             count: usize,
-            spare: drop(nat(count), cells) == [.Uninit; sub(n, nat(count))],
+            spare: drop(count, cells) == [.Uninit; sub(n, count)],
             access: Access(at, cells),
             alloc: Owned(inst, at, 1),
             fits: Fits(T),
@@ -1245,10 +1245,10 @@ pub Allocator = free type {
             state,
             made: Result(
                 (
-                    to: Ref(Array(T, nat(count))),
+                    to: Ref(Array(T, count)),
                     access: Access(
                         to,
-                        append(take(nat(count), cells), [.Uninit; sub(nat(count), n)]),
+                        append(take(count, cells), [.Uninit; sub(count, n)]),
                     ),
                     alloc: Owned(inst, to, 1),
                 ),
@@ -1390,7 +1390,7 @@ pub extern static: function (T: linear Type, value: const T) -> const Ref(T);
 // (lang.md 4.2). In a loop body it ends at the end of each turn.
 
 pub extern alloca: function (T: linear Type, count: usize)
-    -> (at: Ref(Array(T, nat(count))), access: Access(at, .Uninit));
+    -> (at: Ref(Array(T, count)), access: Access(at, .Uninit));
 
 // ---- The moves of the checker ----------------------------------------------
 // The checker cuts a token that covers what a request asks, and mends the
@@ -1559,7 +1559,7 @@ pub extern bounded: tracked function (
     part: Part,
     sized: 0 < size(T),
     access: Access(at, content, part),
-) -> (access, fact: PartLe(part, 1));
+) -> (access, fact: part <= 1);
 
 // Two accesses whose parts sum above 1 are at two addresses.
 pub extern apart: tracked function (
@@ -1570,7 +1570,7 @@ pub extern apart: tracked function (
     y: Content(T),
     p: Part,
     q: Part,
-    above: PartLt(1, part_sum(p, q)),
+    above: 1 < part_sum(p, q),
     sized: 0 < size(T),
     left: Access(a, x, p),
     right: Access(b, y, q),
@@ -1636,7 +1636,7 @@ apart_first = tracked function (
     y: ghost Array(T, k),
     p: Part,
     q: Part,
-    above: PartLt(1, part_sum(p, q)),
+    above: 1 < part_sum(p, q),
     sized: 0 < size(T),
     first: 0 < m,
     second: 0 < k,
@@ -1671,7 +1671,7 @@ meet_apart = tracked function (
     y: ghost Array(T, k),
     p: Part,
     q: Part,
-    above: PartLt(1, part_sum(p, q)),
+    above: 1 < part_sum(p, q),
     sized: 0 < size(T),
     second: 0 < k,
     starts: i <= j,
@@ -1718,7 +1718,7 @@ pub apart_ranges = tracked function (
     y: ghost Array(T, k),
     p: Part,
     q: Part,
-    above: PartLt(1, part_sum(p, q)),
+    above: 1 < part_sum(p, q),
     sized: 0 < size(T),
     first: 0 < m,
     second: 0 < k,
@@ -1809,7 +1809,7 @@ pub extern below_frozen: tracked function (
     sized: 0 < size(T),
     access: Access(at, x, part),
     frozen: Frozen(at, y),
-) -> (access, fact: PartLt(part, 1), same: x == y);
+) -> (access, fact: part < 1, same: x == y);
 
 // Aligned(T, at) says that the address `at` is aligned for T: the alignment of
 // T divides its number. It is an equation of numbers, so the arithmetic of the
@@ -1817,7 +1817,7 @@ pub extern below_frozen: tracked function (
 // address are zero (lang.md 2.10). `at` is an address of any type: the bytes of
 // a cell are at the address of the cell (bytes.lus).
 pub Aligned = function (T: Type, U: Type, at: Ref(U)) -> ghost Type {
-    rem(nat(address(at)), align(T)) == 0
+    rem(address(at), align(T)) == 0
 };
 
 // The address of an access is aligned for its type, is not null, and is inside

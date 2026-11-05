@@ -30,11 +30,11 @@ starts = function (
     room: nat(width) < nat(size),
     small: size < pow2(32),
     count: u64,
-    values: Ref(Array(Start(nat(size), nat(width)), nat(count))),
-    access: Access(values, [.Uninit; nat(count)]),
+    values: Ref(Array(Start(size, width), count)),
+    access: Access(values, [.Uninit; count]),
     seed: u64,
 ) -> (
-    cells: ghost Array(Start(nat(size), nat(width)), nat(count)),
+    cells: ghost Array(Start(size, width), count),
     filled: Filled(cells),
     access: Access(values, cells),
 ) {
@@ -44,16 +44,16 @@ starts = function (
     loop (
         i: u64 = 0,
         x = seed,
-        xs: List(Start(nat(size), nat(width))) = .Nil,
+        xs: List(Start(size, width)) = .Nil,
         xs_ok: i == length(xs),
         i_ok: nat(i) <= nat(count),
-        cells: ghost Array(Start(nat(size), nat(width)), nat(count)),
-        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(Start(nat(size), nat(width))))),
+        cells: ghost Array(Start(size, width), count),
+        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(Start(size, width)))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {
             .No {
-                spare = data.no_spare(_, cells = contents(xs), k = sub(nat(count), nat(i)));
+                spare = data.no_spare(_, cells = contents(xs), k = sub(count, i));
                 filled: Filled(cells) = data.filled_of(xs, _, trans(cells_ok, spare), _);
                 (cells)
             }
@@ -61,14 +61,14 @@ starts = function (
         y = data.next(x);
         (result = high) = shift_right(a = y, b = 33);
         offset = high % last;
-        below = data.rem_below(nat(high), nat(last), some);
+        below = data.rem_below(high, last, some);
         (to = at) = convert(x = offset, sign = .Unsigned, width = .W32);
-        value: Start(nat(size), nat(width)) = (at);
+        value: Start(size, width) = (at);
         mut values[i] = value;
         after = i + 1;
         grown = length_append(xs, .Cons(value, .Nil));
-        added = data.snoc_at(xs, value, _, _, i = nat(i), spare = sub(nat(count), nat(i)), rest = sub(nat(count), nat(after)));
-        step = cong(function (c) { update(c, nat(i), .Init(value)) }, cells_ok, A = List(Content(Start(nat(size), nat(width)))), B = List(Content(Start(nat(size), nat(width)))));
+        added = data.snoc_at(xs, value, _, _, i = i, spare = sub(count, i), rest = sub(count, after));
+        step = cong(function (c) { update(c, i, .Init(value)) }, cells_ok, A = List(Content(Start(size, width))), B = List(Content(Start(size, width))));
         self(i = after, x = y, xs = snoc(xs, value), cells_ok = trans(step, added))
     }
 };
@@ -79,13 +79,13 @@ sums = function (
     size: u64,
     small: size < pow2(32),
     width: u32,
-    values: Ref(Array(u64, nat(size))),
-    v: ghost Array(u64, nat(size)),
+    values: Ref(Array(u64, size)),
+    v: ghost Array(u64, size),
     v_filled: Filled(v),
     v_read: Access(values, v),
     count: u64,
-    table: Ref(Array(Start(nat(size), nat(width)), nat(count))),
-    t: ghost Array(Start(nat(size), nat(width)), nat(count)),
+    table: Ref(Array(Start(size, width), count)),
+    t: ghost Array(Start(size, width), count),
     t_filled: Filled(t),
     t_read: Access(table, t),
 ) -> (total: u64, v_read, t_read) {
@@ -101,7 +101,7 @@ sums = function (
     }
 };
 
-main = function (host: Host) -> Result((host: Host), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     inputs: Array(u64, 3) = [65536, 4096, 2000];
     size = inputs[0];
@@ -111,16 +111,16 @@ main = function (host: Host) -> Result((host: Host), Exited) {
     .Some(value = (at = values)) = memory.allocate_array(count = size, T = u64).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Some(value = (at = table)) = memory.allocate_array(count, T = Start(nat(size), nat(width))).made else {
+    .Some(value = (at = table)) = memory.allocate_array(count, T = Start(size, width)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (cells = v, filled = v_filled) = data.random_u64(count = size, values, seed = 1);
     (cells = t, filled = t_filled) = starts(size, width, count, values = table, seed = 2);
     // Each pass adds the pass to one number, so no pass is the one before.
-    done: (total: u64, v: ghost Array(u64, nat(size)), v_access: Access(values, v)) = loop (
+    done: (total: u64, v: ghost Array(u64, size), v_access: Access(values, v)) = loop (
         r: u64 = 0,
         total: u64 = 0,
-        v: ghost Array(u64, nat(size)) = v,
+        v: ghost Array(u64, size) = v,
         v_filled: Filled(v) = v_filled,
         v_access: Access(values, v),
     ) {

@@ -629,13 +629,13 @@ pub Ticket = function (book: Name) -> tracked Type { mutex.Tickets(book, 1, 1) }
 // other with the sender, so each side refutes the case it is not in.
 pub SendLend = tracked type (names: Ids, fv: Nat, sv: u64) {
     Idle(at: fv == sv, ticket: Ticket(names.lent_tx)),
-    Lent(at: fv == .Succ(nat(sv)), ticket: Ticket(names.idle_tx)),
+    Lent(at: fv == .Succ(sv), ticket: Ticket(names.idle_tx)),
 };
 
 // The same for the receiver and the message at its next position.
 pub RecvLend = tracked type (names: Ids, fr: Nat, gv: u64) {
     Idle(at: fr == gv, ticket: Ticket(names.lent_rx)),
-    Lent(at: fr == .Succ(nat(gv)), ticket: Ticket(names.idle_rx)),
+    Lent(at: fr == .Succ(gv), ticket: Ticket(names.idle_rx)),
 };
 
 // Whether the sender closed the channel, and the receiver found the close and
@@ -702,7 +702,7 @@ pub Inside = function (T: linear Type, n: Nat, at: Ref(Channel(T, n)), names: Id
         fr: Nat,
         recv: RecvLend(names, fr, gv),
         received: fr <= sv,
-        full: Fulls(at.slots.ref, names.sent, fr, sub(nat(sv), fr)),
+        full: Fulls(at.slots.ref, names.sent, fr, sub(sv, fr)),
         fv: Nat,
         send: SendLend(names, fv, sv),
         sendable: fv <= gv + n,
@@ -749,7 +749,7 @@ pub Sender = tracked type (T: linear Type, n: Nat, at: Ref(Channel(T, n)), names
         count: Access(at.count.ref, s),
         i: ghost u64,
         tail: Access(at.tail.ref, i),
-        slot: i == slot_of(n, nat(s)),
+        slot: i == slot_of(n, s),
         c: ghost u64,
         cap: Access(at.tx_cap.ref, c),
         size: c == n,
@@ -803,7 +803,7 @@ pub Receiver = tracked type (T: linear Type, n: Nat, at: Ref(Channel(T, n)), nam
         taken: Access(at.taken.ref, g),
         j: ghost u64,
         head: Access(at.head.ref, j),
-        slot: j == slot_of(n, nat(g)),
+        slot: j == slot_of(n, g),
         c: ghost u64,
         cap: Access(at.rx_cap.ref, c),
         size: c == n,
@@ -1168,11 +1168,11 @@ next_slot = function (n: Nat, p: Nat, i: u64, c: u64, size: c == n, inside: i < 
     to_step = cong(function (x) { step(n, x) }, sym(slot));
     match i1 == c {
         .Yes(proof = at_end) {
-            wrapped = step_at_last(eq_nat(a = .Succ(nat(i)), b = n), _);
+            wrapped = step_at_last(eq_nat(a = .Succ(i), b = n), _);
             (next = 0, slot = sym(trans(to_step, wrapped)))
         }
         .No(refutation = more) {
-            moved = step_at_next(eq_nat(a = .Succ(nat(i)), b = n), _);
+            moved = step_at_next(eq_nat(a = .Succ(i), b = n), _);
             (next = i1, slot = sym(trans(to_step, moved)))
         }
     }
@@ -1839,11 +1839,11 @@ lend_free = tracked function (
     sent,
     got,
     turn,
-    send: SendLend(ids, .Succ(nat(sv)), sv),
-    sendable: .Succ(nat(sv)) <= gv + n,
-    vacant: Frees(at.slots.ref, ids.got, .Succ(nat(sv)), sub(gv + n, .Succ(nat(sv)))),
+    send: SendLend(ids, .Succ(sv), sv),
+    sendable: .Succ(sv) <= gv + n,
+    vacant: Frees(at.slots.ref, ids.got, .Succ(sv), sub(gv + n, .Succ(sv))),
     lent: Ticket(ids.lent_tx),
-    cell: Access(at_cell(at.slots.ref, slot_of(n, nat(s))), .Uninit),
+    cell: Access(at_cell(at.slots.ref, slot_of(n, s)), .Uninit),
 ) {
     (same = is_last, value = was) = atomic.rise_turn_last(at = at.sent.ref, cell = sent, turn = turn, wrote = wrote);
     .Refl = was;
@@ -1858,8 +1858,8 @@ lend_free = tracked function (
                     (cell = got2, le = up) = atomic.risen(at = at.got.ref, cell = got1, first = freed_by, second = wrote_g);
                     (saw = seen_f) = atomic.in_mono(le = up, saw = saw);
                     (held = raw) = atomic.at_elim(saw = seen_f, kept = stamped);
-                    shorter: k == sub(gv + n, .Succ(nat(sv))) = _;
-                    rest_at = cast(value = rest, Family = function (m) { Frees(at.slots.ref, ids.got, .Succ(nat(sv)), m) }, eq = shorter);
+                    shorter: k == sub(gv + n, .Succ(sv)) = _;
+                    rest_at = cast(value = rest, Family = function (m) { Frees(at.slots.ref, ids.got, .Succ(sv), m) }, eq = shorter);
                     (got = got2, send = .Lent(at = .Refl, ticket = idle), vacant = rest_at, lent = lent, cell = raw)
                 }
             }
@@ -1912,23 +1912,23 @@ published = tracked function (
     s: ghost u64,
     was: s == sv,
     sv1: ghost u64,
-    grew: nat(sv1) == .Succ(nat(sv)),
+    grew: nat(sv1) == .Succ(sv),
     next: Write,
     wrote: Wrote(ids.sent, next, sv1),
-    full: Fulls(at.slots.ref, ids.sent, fr, sub(nat(sv), fr)),
-    message: At(Message(at.slots.ref, slot_of(n, nat(s))), view(next)),
+    full: Fulls(at.slots.ref, ids.sent, fr, sub(sv, fr)),
+    message: At(Message(at.slots.ref, slot_of(n, s)), view(next)),
     send: SendLend(ids, fv, sv),
     lent: Ticket(ids.lent_tx),
 ) -> (
     received: fr <= sv1,
-    full: Fulls(at.slots.ref, ids.sent, fr, sub(nat(sv1), fr)),
+    full: Fulls(at.slots.ref, ids.sent, fr, sub(sv1, fr)),
     send: SendLend(ids, fv, sv1),
     ahead: sv1 <= gv + n,
     idle: Ticket(ids.idle_tx),
 ) {
     .Refl = was;
-    (full = longer) = push_full(slots = at.slots.ref, v = sv1, full = full, q = nat(sv), w = next, wrote = wrote, cell = message);
-    one_more: .Succ(sub(nat(sv), fr)) == sub(nat(sv1), fr) = _;
+    (full = longer) = push_full(slots = at.slots.ref, v = sv1, full = full, q = sv, w = next, wrote = wrote, cell = message);
+    one_more: .Succ(sub(sv, fr)) == sub(sv1, fr) = _;
     full_at = cast(value = longer, Family = function (m) { Fulls(at.slots.ref, ids.sent, fr, m) }, eq = one_more);
     match send {
         .Idle(ticket = other) { match clash(left = lent, right = other) { } }
@@ -2068,16 +2068,16 @@ pub try_send = function (
                     // The message goes in the cell, by one plain store.
                     i_now = at.tail;
                     ring_some: 0 < n = _;
-                    inside_i: i_now < n = cast(value = slot_inside(n, nat(s), ring_some), Family = function (x) { x < n }, eq = sym(slot));
+                    inside_i: i_now < n = cast(value = slot_inside(n, s, ring_some), Family = function (x) { x < n }, eq = sym(slot));
                     (cell, same = cell_at) = memory.index(at = at.slots.ref, i = i_now, inside = inside_i);
                     raw_at = cast(value = raw, Family = function (k) { Access(at_cell(at.slots.ref, k), .Uninit, T = T) }, eq = sym(slot));
-                    (access = empty) = unpack_empty(slots = at.slots.ref, cell, k = nat(i_now), cell_at = cell_at, access = raw_at);
+                    (access = empty) = unpack_empty(slots = at.slots.ref, cell, k = i_now, cell_at = cell_at, access = raw_at);
                     (access = filled) = memory.write(at = cell, value = item, access = empty);
-                    (message = message) = pack(slots = at.slots.ref, cell, k = nat(i_now), cell_at = cell_at, access = filled);
+                    (message = message) = pack(slots = at.slots.ref, cell, k = i_now, cell_at = cell_at, access = filled);
                     // The message goes under the view the thread has seen,
                     // joined with the view of its last write, which the store
                     // of the count carries.
-                    (v = v_m, saw = shown, kept = message_here) = atomic.at_intro(P = Message(at.slots.ref, nat(i_now)), held = message);
+                    (v = v_m, saw = shown, kept = message_here) = atomic.at_intro(P = Message(at.slots.ref, i_now), held = message);
                     message_at = cast(value = message_here, Family = function (k) { At(Message(at.slots.ref, k), v_m) }, eq = slot);
                     (sees = old_sees, saw = seen_mine) = atomic.sees_elim(sees = saw);
                     atomic.sees_forget(sees = old_sees);
@@ -2106,9 +2106,9 @@ pub try_send = function (
                     (sees = sees_next) = atomic.sees_intro(saw = saw_next);
                     // The sender's own count and place.
                     mut at.count = s1;
-                    (next = i1, slot = slot1) = next_slot(i = i_now, c = cap_now, n = n, p = nat(s), size = size, inside = inside_i, slot = slot);
+                    (next = i1, slot = slot1) = next_slot(i = i_now, c = cap_now, n = n, p = s, size = size, inside = inside_i, slot = slot);
                     mut at.tail = i1;
-                    step_up: .Succ(nat(s)) == nat(s1) = _;
+                    step_up: .Succ(s) == nat(s1) = _;
                     slot2 = trans(slot1, cong(function (x) { slot_of(n, x) }, step_up));
                     // The receiver may sleep: its flag says so. The sender is
                     // awake, and its own flag goes.
@@ -2210,17 +2210,17 @@ lend_full = tracked function (
     got: RiseCell(at.got.ref, ids.got, gv, gw),
     turn: Turn(at.got.ref, ids.got, mine),
     recv: RecvLend(ids, fr, gv),
-    full: Fulls(at.slots.ref, ids.sent, fr, sub(nat(sv), fr)),
+    full: Fulls(at.slots.ref, ids.sent, fr, sub(sv, fr)),
     idle: Ticket(ids.idle_rx),
 ) -> (
     sent,
     got,
     turn,
-    recv: RecvLend(ids, .Succ(nat(gv)), gv),
-    received: .Succ(nat(gv)) <= nat(sv),
-    full: Fulls(at.slots.ref, ids.sent, .Succ(nat(gv)), sub(nat(sv), .Succ(nat(gv)))),
+    recv: RecvLend(ids, .Succ(gv), gv),
+    received: .Succ(gv) <= nat(sv),
+    full: Fulls(at.slots.ref, ids.sent, .Succ(gv), sub(sv, .Succ(gv))),
     lent: Ticket(ids.lent_rx),
-    message: Message(at.slots.ref, slot_of(n, nat(g))),
+    message: Message(at.slots.ref, slot_of(n, g)),
 ) {
     (same = is_last, value = was) = atomic.rise_turn_last(at = at.got.ref, cell = got, turn = turn, wrote = wrote);
     .Refl = was;
@@ -2235,8 +2235,8 @@ lend_full = tracked function (
                     (cell = sent2, le = up) = atomic.risen(at = at.sent.ref, cell = sent1, first = sent_by, second = wrote_s);
                     (saw = seen_m) = atomic.in_mono(le = up, saw = saw);
                     (held = message) = atomic.at_elim(saw = seen_m, kept = stamped);
-                    shorter: k == sub(nat(sv), .Succ(nat(gv))) = _;
-                    rest_at = cast(value = rest, Family = function (m) { Fulls(at.slots.ref, ids.sent, .Succ(nat(gv)), m) }, eq = shorter);
+                    shorter: k == sub(sv, .Succ(gv)) = _;
+                    rest_at = cast(value = rest, Family = function (m) { Fulls(at.slots.ref, ids.sent, .Succ(gv), m) }, eq = shorter);
                     (sent = sent2, recv = .Lent(at = .Refl, ticket = idle), full = rest_at, lent = lent, message = message)
                 }
             }
@@ -2262,14 +2262,14 @@ freed = tracked function (
     g: ghost u64,
     was: g == gv,
     gv1: ghost u64,
-    grew: nat(gv1) == .Succ(nat(gv)),
+    grew: nat(gv1) == .Succ(gv),
     next: Write,
     wrote: Wrote(ids.got, next, gv1),
     some: 0 < n,
     recv: RecvLend(ids, fr, gv),
     lent: Ticket(ids.lent_rx),
     vacant: Frees(at.slots.ref, ids.got, fv, sub(gv + n, fv)),
-    cell: At(Access(at_cell(at.slots.ref, slot_of(n, nat(g))), .Uninit), view(next)),
+    cell: At(Access(at_cell(at.slots.ref, slot_of(n, g)), .Uninit), view(next)),
 ) -> (
     recv: RecvLend(ids, fr, gv1),
     behind: nat(gv1) <= nat(sv),
@@ -2281,7 +2281,7 @@ freed = tracked function (
     match recv {
         .Idle(ticket = other) { match clash(left = lent, right = other) { } }
         .Lent(at = at_next, ticket = idle) {
-            wraps = slot_wraps(n, nat(gv), some);
+            wraps = slot_wraps(n, gv, some);
             moved = cast(value = cell, Family = function (k) { At(Access(at_cell(at.slots.ref, k), .Uninit, T = T), view(next)) }, eq = sym(wraps));
             (vacant = longer) = push_free(slots = at.slots.ref, v = gv1, vacant = vacant, q = gv + n, w = next, wrote = wrote, cell = moved);
             one_more: .Succ(sub(gv + n, fv)) == sub(gv1 + n, fv) = _;
@@ -2542,7 +2542,7 @@ take_one = function (
     read: g_now == g,
     j: ghost u64,
     head: Access(at.head.ref, j),
-    slot: j == slot_of(n, nat(g)),
+    slot: j == slot_of(n, g),
     c: ghost u64,
     cap: Access(at.rx_cap.ref, c),
     size: c == n,
@@ -2581,16 +2581,16 @@ take_one = function (
         lend_full(at, ids = names.ids, received = received0, wrote = wrote, wrote_s = wrote_s, saw = seen_s, more = more, turn = turn, idle = idle);
     invariant.close(handle = shared, inside = (sent = sent_c, got = got_c, behind = behind0, ahead = ahead0, recv = recv2, received = received2, full = full2, sendable = sendable0));
     // It moves out of its cell, by one plain load.
-    inside_j: j_now < n = cast(value = slot_inside(n, nat(g), some), Family = function (x) { x < n }, eq = sym(slot));
+    inside_j: j_now < n = cast(value = slot_inside(n, g, some), Family = function (x) { x < n }, eq = sym(slot));
     (cell, same = cell_at) = memory.index(at = at.slots.ref, i = j_now, inside = inside_j);
     at_j = cast(value = message, Family = function (k) { Message(at.slots.ref, k) }, eq = sym(slot));
-    (item = item, access = holding) = unpack_full(slots = at.slots.ref, cell, k = nat(j_now), cell_at = cell_at, message = at_j);
+    (item = item, access = holding) = unpack_full(slots = at.slots.ref, cell, k = j_now, cell_at = cell_at, message = at_j);
     (got = value, access = emptied) = memory.move_out(at = cell, full = full_of(.Held(value = item), solid), access = holding);
-    (access = empty_j) = repack_empty(slots = at.slots.ref, cell, k = nat(j_now), cell_at = cell_at, access = emptied);
+    (access = empty_j) = repack_empty(slots = at.slots.ref, cell, k = j_now, cell_at = cell_at, access = emptied);
     empty = cast(value = empty_j, Family = function (k) { Access(at_cell(at.slots.ref, k), .Uninit, T = T) }, eq = slot);
     // The cell goes under the view the thread has seen, joined with the view
     // of its last write, which the store of the count carries.
-    (v = v_c, saw = shown, kept = cell_here) = atomic.at_intro(P = Access(at_cell(at.slots.ref, slot_of(n, nat(g))), .Uninit, T = T), held = empty);
+    (v = v_c, saw = shown, kept = cell_here) = atomic.at_intro(P = Access(at_cell(at.slots.ref, slot_of(n, g)), .Uninit, T = T), held = empty);
     (sees = old_sees, saw = seen_mine) = atomic.sees_elim(sees = saw);
     atomic.sees_forget(sees = old_sees);
     (saw = both) = atomic.in_join(left = shown, right = seen_mine);
@@ -2617,9 +2617,9 @@ take_one = function (
     (sees = sees_next) = atomic.sees_intro(saw = saw_next);
     // The receiver's own count and place.
     mut at.taken = g1;
-    (next = j1, slot = slot1) = next_slot(i = j_now, c = cap_now, n = n, p = nat(g), size = size, inside = inside_j, slot = slot);
+    (next = j1, slot = slot1) = next_slot(i = j_now, c = cap_now, n = n, p = g, size = size, inside = inside_j, slot = slot);
     mut at.head = j1;
-    step_up: .Succ(nat(g)) == nat(g1) = _;
+    step_up: .Succ(g) == nat(g1) = _;
     slot2 = trans(slot1, cong(function (x) { slot_of(n, x) }, step_up));
     // The sender may wait: the flag says so.
     (part = p_txw1, ring = rung) = wake_tx(at, names = names, shared = shared, part = p_txw, ring = ring, above = above);
@@ -2749,7 +2749,7 @@ closing_end = function (
     taken: Access(at.taken.ref, g),
     j: ghost u64,
     head: Access(at.head.ref, j),
-    slot: j == slot_of(n, nat(g)),
+    slot: j == slot_of(n, g),
     c: ghost u64,
     cap: Access(at.rx_cap.ref, c),
     size: c == n,
@@ -3399,7 +3399,7 @@ whole_ring = tracked function (
     send: SendLend(ids, fv, sv),
     idle: Ticket(ids.idle_tx),
     vacant: Frees(at.slots.ref, ids.got, fv, sub(gv + n, fv)),
-    held: Cells(at.slots.ref, nat(gv), sub(nat(sv), nat(gv))),
+    held: Cells(at.slots.ref, gv, sub(sv, gv)),
     some: 0 < n,
 ) -> (got: Access(at.got.ref, gv), slots: Access(at.slots.ref, .Uninit)) {
     (cell = got1, turn = turn1, same = is_last, value = was) = atomic.rise_turn_last(at = at.got.ref, cell = got, turn = turn, wrote = wrote);
@@ -3409,9 +3409,9 @@ whole_ring = tracked function (
     (at = from_sent) = idle_send(ids = ids, idle = idle, send = send);
     (rc = got3, cells = frees) = unstamp_frees(slots = at.slots.ref, count = at.got.ref, rc = got2, last = wrote, saw = saw, vacant = vacant);
     (cells = all) = append_cells(slots = at.slots.ref, left = held, right = frees);
-    ring: sub(nat(sv), nat(gv)) + sub(gv + n, fv) == n = _;
-    whole = cast(value = all, Family = function (m) { Cells(at.slots.ref, nat(gv), m) }, eq = ring);
-    (access = slots) = gather_cells(slots = at.slots.ref, q = nat(gv), some = some, cells = whole);
+    ring: sub(sv, gv) + sub(gv + n, fv) == n = _;
+    whole = cast(value = all, Family = function (m) { Cells(at.slots.ref, gv, m) }, eq = ring);
+    (access = slots) = gather_cells(slots = at.slots.ref, q = gv, some = some, cells = whole);
     (access = count) = atomic.rise_unshare(at = at.got.ref, cell = got3, seen = seen1, turn = turn1);
     (got = count, slots = slots)
 };
@@ -3457,13 +3457,13 @@ no_message = tracked function (
     fr: Nat,
     none: nat(gv) == nat(sv),
     from_got: fr == gv,
-    full: Fulls(at.slots.ref, ids.sent, fr, sub(nat(sv), fr)),
-) -> (held: Cells(at.slots.ref, nat(gv), sub(nat(sv), nat(gv)))) {
-    nothing: sub(nat(sv), fr) == 0 = _;
+    full: Fulls(at.slots.ref, ids.sent, fr, sub(sv, fr)),
+) -> (held: Cells(at.slots.ref, gv, sub(sv, gv))) {
+    nothing: sub(sv, fr) == 0 = _;
     .None = cast(value = full, Family = function (m) { Fulls(at.slots.ref, ids.sent, fr, m) }, eq = nothing);
-    no_cells: Cells(at.slots.ref, nat(gv), 0) = .None(from = nat(gv));
-    no_run: 0 == sub(nat(sv), nat(gv)) = _;
-    (held = cast(value = no_cells, Family = function (m) { Cells(at.slots.ref, nat(gv), m) }, eq = no_run))
+    no_cells: Cells(at.slots.ref, gv, 0) = .None(from = gv);
+    no_run: 0 == sub(sv, gv) = _;
+    (held = cast(value = no_cells, Family = function (m) { Cells(at.slots.ref, gv, m) }, eq = no_run))
 };
 
 pub end = function (
@@ -3737,7 +3737,7 @@ left_ring = tracked function (
     fr: Nat,
     recv: RecvLend(ids, fr, gv),
     r_idle: Ticket(ids.idle_rx),
-    full: Fulls(at.slots.ref, ids.sent, fr, sub(nat(sv), fr)),
+    full: Fulls(at.slots.ref, ids.sent, fr, sub(sv, fr)),
     fv: Nat,
     send: SendLend(ids, fv, sv),
     s_idle: Ticket(ids.idle_tx),
@@ -3749,7 +3749,7 @@ left_ring = tracked function (
     .Refl = s_val;
     (cell = sent2, seen = sent_seen1, saw = saw) = atomic.rise_whole_seen(at = at.sent.ref, cell = sent1, seen = sent_seen);
     (at = from_got) = idle_recv(ids = ids, idle = r_idle, recv = recv);
-    full_at = cast(value = full, Family = function (x) { Fulls(at.slots.ref, ids.sent, x, sub(nat(sv), x)) }, eq = from_got);
+    full_at = cast(value = full, Family = function (x) { Fulls(at.slots.ref, ids.sent, x, sub(sv, x)) }, eq = from_got);
     (rc = sent3, cells = held) = drop_fulls(slots = at.slots.ref, count = at.sent.ref, rc = sent2, last = s_wrote, saw = saw, full = full_at);
     (got = got_access, slots = slots) = whole_ring(
         at,

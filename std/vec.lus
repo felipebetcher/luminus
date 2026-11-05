@@ -59,10 +59,10 @@ pub Vec = type (T: linear Type, items: List(T), A: Allocator = memory.malloc, in
     Vec(
         len: usize,
         cap: usize,
-        buf: Ref(Array(T, nat(cap))),
+        buf: Ref(Array(T, cap)),
         len_ok: len == length(items),
         cap_ok: nat(len) <= nat(cap),
-        buf_access: Access(buf, append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
+        buf_access: Access(buf, append(contents(items), [.Uninit; sub(cap, len)])),
         alloc: A.Owned(inst, buf, 1),
     ),
 };
@@ -120,7 +120,7 @@ pub size = function (
 
 // How many items the block holds.
 pub capacity = function (T: linear Type, A: ghost Allocator, inst: A.Instance, held: ghost Vec(T = T, A = A, inst = inst)) -> Nat {
-    nat(held.cap)
+    held.cap
 };
 
 // `len` counts the items: what `push`'s `room` reads of the length, in words
@@ -150,11 +150,11 @@ pub get = function (
     index: usize,
     in_bounds: index < length(held.items),
     solid: Solid(T),
-) -> (got: T, same: got == nth(held.items, nat(index), in_bounds), read) {
+) -> (got: T, same: got == nth(held.items, index, in_bounds), read) {
     // The cell at `index` is inside the items, so it holds their element there,
     // under the bound the checker decided for it. nth does not depend on the
     // bound, and this says so for `in_bounds`.
-    any_bound = nth_same(held.items, nat(index), in_bounds, _);
+    any_bound = nth_same(held.items, index, in_bounds, _);
     (got = vector.buf[index])
 };
 
@@ -173,15 +173,15 @@ pub set = function (
     value: T,
     in_bounds: index < length(held.items),
 ) -> (
-    after: ghost Vec(set_nth(held.items, nat(index), value), A = A, inst = inst),
+    after: ghost Vec(set_nth(held.items, index, value), A = A, inst = inst),
     access: Access(vector, after),
 ) {
     mut vector.buf[index] = value;
-    same_len = length_set_nth(held.items, nat(index), value);
+    same_len = length_set_nth(held.items, index, value);
     stored = set_nth_append(
         held.items,
-        [.Uninit; sub(nat(held.cap), nat(held.len))],
-        nat(index),
+        [.Uninit; sub(held.cap, held.len)],
+        index,
         value,
         in_bounds,
     );
@@ -215,24 +215,24 @@ resize_to = function (
     // What the block holds. The facts below are about lists, which arithmetic
     // does not reach: each is an instance of a prelude lemma, and the checker
     // chains them by equality.
-    cells = append(contents(held.items), [.Uninit; sub(nat(cap), nat(len))]);
+    cells = append(contents(held.items), [.Uninit; sub(cap, len)]);
     // Resizing to more cells drops none: what lies past the end of the content
     // is nothing, and the empty cells asked for are none.
-    nothing_dropped = drop_past(cells, .Uninit, _, n = nat(bigger));
+    nothing_dropped = drop_past(cells, .Uninit, _, n = bigger);
     // What resize keeps is the whole content, and the cells that a bigger block
     // adds join the empty ones the content already ends with.
-    all_kept = take_past(_, list = cells, n = nat(bigger));
+    all_kept = take_past(_, list = cells, n = bigger);
     regrouped = append_assoc(
         contents(held.items),
-        [.Uninit; sub(nat(cap), nat(len))],
-        [.Uninit; sub(nat(bigger), nat(cap))],
+        [.Uninit; sub(cap, len)],
+        [.Uninit; sub(bigger, cap)],
     );
     joined = replicate_split(
         .Uninit,
         _,
         T = Content(T),
-        count = sub(nat(bigger), nat(len)),
-        first = sub(nat(cap), nat(len)),
+        count = sub(bigger, len),
+        first = sub(cap, len),
     );
     buf = vector.buf;
     (state = resized, made = moved) = A.resize(state, at = buf, count = bigger, inst = inst, fits = fits);
@@ -260,8 +260,8 @@ resize_to = function (
             };
             // The new block is cut at cap: its first cap cells are empty, and
             // take the old block; the others stay empty.
-            fresh_front = take_replicate(.Uninit, _, T = Content(T), m = nat(cap), n = nat(bigger));
-            fresh_back = drop_replicate(nat(cap), nat(bigger), .Uninit, T = Content(T));
+            fresh_front = take_replicate(.Uninit, _, T = Content(T), m = cap, n = bigger);
+            fresh_back = drop_replicate(cap, bigger, .Uninit, T = Content(T));
             (piece = front) = memory.slice(at = fresh, from = 0, count = cap);
             // The source is the access proved at `buf`, and the target the
             // piece of the new block proved at `front`. Nothing says of a T of
@@ -358,8 +358,8 @@ pub push = function (
         held.items,
         item,
         _,
-        spare = sub(nat(held.cap), nat(len)),
-        rest = sub(nat(held.cap), nat(len1)),
+        spare = sub(held.cap, len),
+        rest = sub(held.cap, len1),
     );
 };
 
@@ -484,13 +484,13 @@ Rest = function (
         shell: Shell(vector, held, taken = memory.Gave(alloc, Unit)),
         left: Access(
             at_offset(held.buf, 0, count = index),
-            take(index, append(contents(held.items), [.Uninit; sub(nat(held.cap), nat(held.len))])),
+            take(index, append(contents(held.items), [.Uninit; sub(held.cap, held.len)])),
         ),
         right: Access(
-            at_offset(held.buf, .Succ(index), count = sub(sub(nat(held.cap), index), 1)),
+            at_offset(held.buf, .Succ(index), count = sub(sub(held.cap, index), 1)),
             drop(
                 .Succ(index),
-                append(contents(held.items), [.Uninit; sub(nat(held.cap), nat(held.len))]),
+                append(contents(held.items), [.Uninit; sub(held.cap, held.len)]),
             ),
         ),
     )
@@ -517,23 +517,23 @@ pub lend = function (
     objective: Objective(T),
 ) -> (
     element: Ref(T),
-    same: Eq(element, at_cell(held.buf, nat(index))),
-    piece: Access(element, nth(held.items, nat(index), in_bounds)),
+    same: Eq(element, at_cell(held.buf, index)),
+    piece: Access(element, nth(held.items, index, in_bounds)),
     back: Trade(
-        Access(element, nth(held.items, nat(index), in_bounds)),
+        Access(element, nth(held.items, index, in_bounds)),
         Access(vector, held),
         depth(T),
     ),
 ) {
     buf = vector.buf;
     (cell = element) = memory.index(at = buf, i = index);
-    item: ghost T = nth(held.items, nat(index), in_bounds);
-    cells = append(contents(held.items), [.Uninit; sub(nat(held.cap), nat(held.len))]);
+    item: ghost T = nth(held.items, index, in_bounds);
+    cells = append(contents(held.items), [.Uninit; sub(held.cap, held.len)]);
     // The cell at `index` holds the item, as in `get`. It comes back holding
     // the item, so the block mended around it holds what it held: a cell
     // written with its own content leaves the list as it was.
-    any_bound = nth_same(held.items, nat(index), in_bounds, _);
-    unchanged = update_same(nat(index), c = cells);
+    any_bound = nth_same(held.items, index, in_bounds, _);
+    unchanged = update_same(index, c = cells);
     // The right to free the block is the token of `A`, which nothing reads
     // here. Its laws are in the record, and in scope as facts they say of it
     // what `make` owes of the kept part and the lambda of what it captures:
@@ -553,7 +553,7 @@ pub lend = function (
         Give = Access(element, item),
         Get = Access(vector, held),
         bound = depth(T),
-        Kept = Rest(vector, held, nat(index), in_bounds),
+        Kept = Rest(vector, held, index, in_bounds),
         step = function () { },
     );
     // `same` is `cell_at`. `piece` is the cell that was left, and `back` the

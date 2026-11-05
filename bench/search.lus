@@ -19,22 +19,22 @@ report = bench.report;
 // data.lus.
 sorted = function (
     count: u64,
-    values: Ref(Array(u64, nat(count))),
-    access: Access(values, [.Uninit; nat(count)]),
+    values: Ref(Array(u64, count)),
+    access: Access(values, [.Uninit; count]),
     small: count < pow2(32),
-) -> (cells: ghost Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+) -> (cells: ghost Array(u64, count), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         i: u64 = 0,
         xs: List(u64) = .Nil,
         xs_ok: i == length(xs),
         i_ok: nat(i) <= nat(count),
-        cells: ghost Array(u64, nat(count)),
-        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(u64))),
+        cells: ghost Array(u64, count),
+        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(count, i)]), T = List(Content(u64))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {
             .No {
-                spare = data.no_spare(_, cells = contents(xs), k = sub(nat(count), nat(i)));
+                spare = data.no_spare(_, cells = contents(xs), k = sub(count, i));
                 filled: Filled(cells) = data.filled_of(xs, _, trans(cells_ok, spare), _);
                 (cells)
             }
@@ -43,8 +43,8 @@ sorted = function (
         mut values[i] = value;
         after = i + 1;
         grown = length_append(xs, .Cons(value, .Nil));
-        added = data.snoc_at(xs, value, _, _, i = nat(i), spare = sub(nat(count), nat(i)), rest = sub(nat(count), nat(after)));
-        step = cong(function (c) { update(c, nat(i), .Init(value)) }, cells_ok, A = List(Content(u64)), B = List(Content(u64)));
+        added = data.snoc_at(xs, value, _, _, i = i, spare = sub(count, i), rest = sub(count, after));
+        step = cong(function (c) { update(c, i, .Init(value)) }, cells_ok, A = List(Content(u64)), B = List(Content(u64)));
         self(i = after, xs = snoc(xs, value), cells_ok = trans(step, added))
     }
 };
@@ -53,8 +53,8 @@ sorted = function (
 // the range goes down at each turn, and the checker finds it (lang.md 2.14).
 find = function (
     count: u64,
-    values: Ref(Array(u64, nat(count))),
-    cells: ghost Array(u64, nat(count)),
+    values: Ref(Array(u64, count)),
+    cells: ghost Array(u64, count),
     filled: Filled(cells),
     read: Access(values, cells),
     key: u64,
@@ -74,7 +74,7 @@ find = function (
     }
 };
 
-main = function (host: Host) -> Result((host: Host), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     inputs: Array(u64, 2) = [65536, 10000000];
     count = inputs[0];
@@ -88,7 +88,7 @@ main = function (host: Host) -> Result((host: Host), Exited) {
         k: u64 = 0,
         x: u64 = 1,
         total: u64 = 0,
-        total_ok: Le(nat(total), mul(nat(k), nat(count))),
+        total_ok: total <= k * count,
     ) {
         .Yes = k < searches else { .No { total } };
         y = data.next(x);

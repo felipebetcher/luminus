@@ -41,7 +41,7 @@ Ord = std.ord.Ord;
 pub Holds = type (T: Type, items: List(T), key: T, index: u64) {
     pub Holds(
         in_bounds: index < length(items),
-        same: nth(items, nat(index), in_bounds) == key,
+        same: nth(items, index, in_bounds) == key,
     ),
 };
 

@@ -257,7 +257,7 @@ fannkuch = function (n: u64, small: nat(n) <= 15, some: 1 <= nat(n)) -> (checksu
     (checksum, most)
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     inputs: Array(u64, 1) = [10];
     (checksum, most) = fannkuch(n = inputs[0]);
     report.print_hex(value = checksum);

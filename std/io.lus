@@ -45,75 +45,75 @@ recount = function (n: Nat, buffer: Ref(Array(u8, n)), from: Nat, s: Nat, t: Nat
 // access, and the access to the front.
 cut_from = function (
     size: usize,
-    buffer: Ref(Array(u8, nat(size))),
-    content: ghost Array(u8, nat(size)),
+    buffer: Ref(Array(u8, size)),
+    content: ghost Array(u8, size),
     full: Filled(content),
     access: Access(buffer, content),
     from: usize,
     within: nat(from) <= nat(size),
 ) -> (
-    piece: Ref(Array(u8, sub(nat(size), nat(from)))),
+    piece: Ref(Array(u8, sub(size, from))),
     rest: usize,
-    whole: rest == sub(nat(size), nat(from)),
-    on: Eq(piece, at_offset(buffer, nat(from), count = sub(nat(size), nat(from)))),
-    cells: ghost Array(u8, sub(nat(size), nat(from))),
-    is: cells == drop(nat(from), content),
+    whole: rest == sub(size, from),
+    on: Eq(piece, at_offset(buffer, from, count = sub(size, from))),
+    cells: ghost Array(u8, sub(size, from)),
+    is: cells == drop(from, content),
     filled: Filled(cells),
-    front: Access(at_offset(buffer, 0, count = nat(from)), take(nat(from), content)),
+    front: Access(at_offset(buffer, 0, count = from), take(from, content)),
     lent: Access(piece, cells),
 ) {
     rest = size - from;
     (piece, same = sliced) = memory.slice(at = buffer, from, count = rest);
-    counted: rest == sub(nat(size), nat(from)) = _;
+    counted: rest == sub(size, from) = _;
     at = cast(value = piece, Family = function (c: Nat) -> Type { Ref(Array(u8, c)) }, eq = counted);
-    on = recount(buffer, nat(from), counted, sliced);
-    (left = front, right = back) = memory.cut(at = buffer, k = nat(from), access = access);
-    lent = cast(value = back, Family = function (a: Ref(Array(u8, sub(nat(size), nat(from))))) -> tracked Type { Access(a, drop(nat(from), content)) }, eq = sym(on));
-    (piece = at, rest, whole = counted, on = on, cells = drop(nat(from), content), is = .Refl, front = front, lent = lent)
+    on = recount(buffer, from, counted, sliced);
+    (left = front, right = back) = memory.cut(at = buffer, k = from, access = access);
+    lent = cast(value = back, Family = function (a: Ref(Array(u8, sub(size, from)))) -> tracked Type { Access(a, drop(from, content)) }, eq = sym(on));
+    (piece = at, rest, whole = counted, on = on, cells = drop(from, content), is = .Refl, front = front, lent = lent)
 };
 
 // The front and a piece cut by `cut_from` mended into the whole buffer, at
 // the content the piece then has, full where both parts are.
 mend_from = function (
     size: usize,
-    buffer: Ref(Array(u8, nat(size))),
-    content: ghost Array(u8, nat(size)),
+    buffer: Ref(Array(u8, size)),
+    content: ghost Array(u8, size),
     full: Filled(content),
     from: usize,
     within: nat(from) <= nat(size),
-    piece: Ref(Array(u8, sub(nat(size), nat(from)))),
-    on: Eq(piece, at_offset(buffer, nat(from), count = sub(nat(size), nat(from)))),
-    after: ghost Array(u8, sub(nat(size), nat(from))),
+    piece: Ref(Array(u8, sub(size, from))),
+    on: Eq(piece, at_offset(buffer, from, count = sub(size, from))),
+    after: ghost Array(u8, sub(size, from)),
     still: Filled(after),
-    front: Access(at_offset(buffer, 0, count = nat(from)), take(nat(from), content)),
+    front: Access(at_offset(buffer, 0, count = from), take(from, content)),
     lent: Access(piece, after),
-) -> (now: ghost Array(u8, nat(size)), same: now == append(take(nat(from), content), after), filled: Filled(now), access: Access(buffer, now)) {
-    back = cast(value = lent, Family = function (a: Ref(Array(u8, sub(nat(size), nat(from))))) -> tracked Type { Access(a, after) }, eq = on);
-    (access = mended) = memory.mend(at = buffer, k = nat(from), within = within, left = front, right = back);
-    (now = append(take(nat(from), content), after), same = .Refl, access = mended)
+) -> (now: ghost Array(u8, size), same: now == append(take(from, content), after), filled: Filled(now), access: Access(buffer, now)) {
+    back = cast(value = lent, Family = function (a: Ref(Array(u8, sub(size, from)))) -> tracked Type { Access(a, after) }, eq = on);
+    (access = mended) = memory.mend(at = buffer, k = from, within = within, left = front, right = back);
+    (now = append(take(from, content), after), same = .Refl, access = mended)
 };
 
 // The front and a piece cut by `cut_from` and written by nothing, mended
 // into the whole buffer at the content it had.
 mend_back = function (
     size: usize,
-    buffer: Ref(Array(u8, nat(size))),
-    content: ghost Array(u8, nat(size)),
+    buffer: Ref(Array(u8, size)),
+    content: ghost Array(u8, size),
     full: Filled(content),
     from: usize,
     within: nat(from) <= nat(size),
-    piece: Ref(Array(u8, sub(nat(size), nat(from)))),
-    on: Eq(piece, at_offset(buffer, nat(from), count = sub(nat(size), nat(from)))),
-    cells: ghost Array(u8, sub(nat(size), nat(from))),
-    is: cells == drop(nat(from), content),
+    piece: Ref(Array(u8, sub(size, from))),
+    on: Eq(piece, at_offset(buffer, from, count = sub(size, from))),
+    cells: ghost Array(u8, sub(size, from)),
+    is: cells == drop(from, content),
     still: Filled(cells),
-    front: Access(at_offset(buffer, 0, count = nat(from)), take(nat(from), content)),
+    front: Access(at_offset(buffer, 0, count = from), take(from, content)),
     lent: Access(piece, cells),
 ) -> (access: Access(buffer, content)) {
     .Refl = is;
     (same = joined, access = mended) = mend_from(size, buffer, from, piece, content = content, full = full, within = within, on = on, after = cells, still = still, front = front, lent = lent);
     .Refl = joined;
-    (access = cast(value = mended, Family = function (c: Array(u8, nat(size))) -> tracked Type { Access(buffer, c) }, eq = array_eq(append_take_drop(nat(from), items = content), n = nat(size))))
+    (access = cast(value = mended, Family = function (c: Array(u8, size)) -> tracked Type { Access(buffer, c) }, eq = array_eq(append_take_drop(from, items = content), n = size)))
 };
 
 // ---- write_all ----------------------------------------------------------------
@@ -122,7 +122,7 @@ mend_back = function (
 // `at` is `sent` again: the code after a stop names it, and not the state of
 // the loop.
 remaining = function (size: usize, count: usize, sent: usize, within: nat(count) <= nat(size), below: nat(sent) <= nat(count))
-    -> (at: usize, left: usize, since: nat(sent) <= nat(at), below: nat(at) <= nat(count), ends: at + left <= count, fits: left <= sub(nat(size), nat(at)), inside: nat(at) <= nat(size)) {
+    -> (at: usize, left: usize, since: nat(sent) <= nat(at), below: nat(at) <= nat(count), ends: at + left <= count, fits: left <= sub(size, at), inside: nat(at) <= nat(size)) {
     left = count - sent;
     (at = sent, left)
 };
@@ -151,8 +151,8 @@ pub write_all = async function (
     waits: Waits,
     nonblocking: Free(waits),
     size: usize,
-    buffer: Ref(Array(u8, nat(size))),
-    cells: ghost Array(u8, nat(size)),
+    buffer: Ref(Array(u8, size)),
+    cells: ghost Array(u8, size),
     full: Filled(cells),
     count: usize,
     within: nat(count) <= nat(size),
@@ -166,7 +166,7 @@ pub write_all = async function (
         (piece, on = on, cells = part, is = is, filled = filled, front = front, lent = lent) =
             cut_from(size, buffer, from = at, content = cells, full = full, access = whole, within = inside);
         asked: Request = .Request(
-            op = .Write(file, buffer = piece, count = left, waits = waits, open = usable, nonblocking = nonblocking, n = sub(nat(size), nat(at)), cells = part, access = lent, within = fits, full = filled),
+            op = .Write(file, buffer = piece, count = left, waits = waits, open = usable, nonblocking = nonblocking, n = sub(size, at), cells = part, access = lent, within = fits, full = filled),
             bound,
         );
         reply = asked.await;
@@ -193,8 +193,8 @@ place = function (size: usize, got: usize, below: nat(got) <= nat(size))
     (at = got, left)
 };
 
-hold = function (size: usize, buffer: Ref(Array(u8, nat(size))), content: ghost Array(u8, nat(size)), full: Filled(content), access: Access(buffer, content))
-    -> (now: ghost Array(u8, nat(size)), filled: Filled(now), access: Access(buffer, now)) {
+hold = function (size: usize, buffer: Ref(Array(u8, size)), content: ghost Array(u8, size), full: Filled(content), access: Access(buffer, content))
+    -> (now: ghost Array(u8, size), filled: Filled(now), access: Access(buffer, now)) {
     (now = content, access = access)
 };
 
@@ -206,7 +206,7 @@ grown = function (
     count: usize,
     fresh: List(u8),
     long: length(fresh) == count,
-    fits: length(fresh) <= sub(nat(size), nat(at)),
+    fits: length(fresh) <= sub(size, at),
     inside: nat(at) <= nat(size),
     start: ghost usize,
     since: nat(start) <= nat(at),
@@ -225,8 +225,8 @@ pub read_exact = async function (
     waits: Waits,
     nonblocking: Free(waits),
     size: usize,
-    buffer: Ref(Array(u8, nat(size))),
-    before: ghost Array(u8, nat(size)),
+    buffer: Ref(Array(u8, size)),
+    before: ghost Array(u8, size),
     full: Filled(before),
     bound: Bound,
     open: Open(file, waits),
@@ -235,7 +235,7 @@ pub read_exact = async function (
     got: usize,
     result: Result(Unit, Short),
     below: nat(got) <= nat(size),
-    after: ghost Array(u8, nat(size)),
+    after: ghost Array(u8, size),
     full: Filled(after),
     open: Open(file, waits),
     access: Access(buffer, after),
@@ -243,7 +243,7 @@ pub read_exact = async function (
     loop (
         have: usize = 0,
         below: nat(have) <= nat(size),
-        content: ghost Array(u8, nat(size)) = before,
+        content: ghost Array(u8, size) = before,
         full: Filled(content),
         ran: List(Event) = .Nil,
         host: Host(append(ran, done)),
@@ -256,7 +256,7 @@ pub read_exact = async function (
         (piece, rest, whole = counted, on = on, cells = cells, filled = filled, front = front, lent = lent) =
             cut_from(size, buffer, from = at, content = held, full = held_full, access = holding, within = kept);
         asked: Request = .Request(
-            op = .Read(file, buffer = piece, size = rest, waits = waits, open = usable, nonblocking = nonblocking, n = sub(nat(size), nat(at)), before = cells, access = lent, whole = counted, full = filled),
+            op = .Read(file, buffer = piece, size = rest, waits = waits, open = usable, nonblocking = nonblocking, n = sub(size, at), before = cells, access = lent, whole = counted, full = filled),
             bound,
         );
         reply = asked.await;
@@ -290,8 +290,8 @@ pub read_exact = async function (
 // does. Every cell of the buffer is full, so each read gives a byte.
 find = function (
     size: usize,
-    buffer: Ref(Array(u8, nat(size))),
-    content: ghost Array(u8, nat(size)),
+    buffer: Ref(Array(u8, size)),
+    content: ghost Array(u8, size),
     full: Filled(content),
     access: Access(buffer, content),
     from: usize,
@@ -326,8 +326,8 @@ pub read_line = async function (
     waits: Waits,
     nonblocking: Free(waits),
     size: usize,
-    buffer: Ref(Array(u8, nat(size))),
-    before: ghost Array(u8, nat(size)),
+    buffer: Ref(Array(u8, size)),
+    before: ghost Array(u8, size),
     full: Filled(before),
     held: usize,
     inside: nat(held) <= nat(size),
@@ -339,7 +339,7 @@ pub read_line = async function (
     filled: usize,
     result: Result((line: usize, within: nat(line) <= nat(filled)), Short),
     below: nat(filled) <= nat(size),
-    after: ghost Array(u8, nat(size)),
+    after: ghost Array(u8, size),
     full: Filled(after),
     open: Open(file, waits),
     access: Access(buffer, after),
@@ -348,7 +348,7 @@ pub read_line = async function (
         scanned: usize = 0,
         have: usize = held,
         below: nat(have) <= nat(size),
-        content: ghost Array(u8, nat(size)) = before,
+        content: ghost Array(u8, size) = before,
         full: Filled(content),
         ran: List(Event) = .Nil,
         host: Host(append(ran, done)),
@@ -368,7 +368,7 @@ pub read_line = async function (
         (piece, rest, whole = counted, on = on, cells = cells, filled = filled, front = front, lent = lent) =
             cut_from(size, buffer, from = at, content = kept_content, full = kept_full, access = holding, within = kept);
         asked: Request = .Request(
-            op = .Read(file, buffer = piece, size = rest, waits = waits, open = usable, nonblocking = nonblocking, n = sub(nat(size), nat(at)), before = cells, access = lent, whole = counted, full = filled),
+            op = .Read(file, buffer = piece, size = rest, waits = waits, open = usable, nonblocking = nonblocking, n = sub(size, at), before = cells, access = lent, whole = counted, full = filled),
             bound,
         );
         reply = asked.await;
