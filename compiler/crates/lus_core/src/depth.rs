@@ -357,6 +357,18 @@ impl<'r> Rules<'r> for Depth<'r> {
         true
     }
 
+    /// A `proposition` reaches nothing, whatever it is made of: a proof of it
+    /// is erased and gives no `Mask` (`lang.md` 3.6, rule 4 of 1.3). So a
+    /// claim that calls itself on a literal, `n < 18446744073709551616`, is
+    /// not read through its recursion.
+    fn by_sort(
+        walk: &mut Walk<'_, 'r, Depth<'r>>,
+        ty: &Value<'r>,
+        _: u32,
+    ) -> Result<Option<()>, CoreError> {
+        Ok(walk.is_proposition(ty)?.then_some(()))
+    }
+
     fn declared(
         walk: &mut Walk<'_, 'r, Depth<'r>>,
         id: GlobalId,

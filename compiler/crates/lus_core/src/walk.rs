@@ -391,7 +391,7 @@ impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
     ///
     /// # Called by
     ///
-    /// `crate::objective::Judge::by_sort`.
+    /// `crate::objective::Judge::by_sort`, `crate::depth::Depth::by_sort`.
     pub(crate) fn is_proposition(&self, ty: &Value<'r>) -> Result<bool, CoreError> {
         let outer = self.outer.depth();
         let lookup = |level: Lvl| match level.0.checked_sub(outer) {

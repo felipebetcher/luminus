@@ -1,0 +1,9 @@
+// The content holds a bound of an address, a proposition. `<` on naturals
+// calls itself on a piece of `value` and on the predecessor of the literal,
+// which is no piece, so read as a `match` it would not end. A proposition
+// reaches no `Mask` (lang.md 3.6), so the depth of the content is that of
+// its other field, and the hole is decided.
+
+Content = (value: u64, bound: value + 4 < 18446744073709551616);
+
+shallow = function () -> depth(Content) < 1 { _ };
