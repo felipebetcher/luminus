@@ -436,6 +436,44 @@ fn read_claim_operands<'r>(ctx: &mut Ctx<'_, 'r>, operands: &mut [Operand<'r>; 2
     // second argument of `Equal` is; where it is of another type, a `Nat`
     // beside a word, it is read alone.
     if let Some((_, ty)) = lhs.read {
+        // A word beside a word of another type is read alone: the two meet as
+        // numbers (`lang.md` 2.12), and a cast between them has nothing to
+        // prove it.
+        if lus_core::integer::keys_at(ctx.cx(), &ctx.force(&ty)?, 0)?.is_some() {
+            let checkpoint = ctx.checkpoint();
+            if let Ok((term, found)) = crate::expr::infer(ctx, rhs.expr) {
+                let forced = ctx.force(&found)?;
+                let apart = match (
+                    lus_core::integer::keys_at(ctx.cx(), &ctx.force(&ty)?, 0)?,
+                    lus_core::integer::keys_at(ctx.cx(), &forced, 0)?,
+                ) {
+                    (Some((sign, width)), Some((other_sign, other_width))) => {
+                        let read = |ctx: &Ctx<'_, 'r>,
+                                    sign: &Value<'r>,
+                                    width: &Value<'r>|
+                         -> Elab<'r, _> {
+                            Ok((
+                                lus_core::integer::sign_at(ctx.cx(), sign, 0)?,
+                                lus_core::integer::width_at(ctx.cx(), width, 0)?,
+                            ))
+                        };
+                        let mine = read(ctx, &sign, &width)?;
+                        let theirs = read(ctx, &other_sign, &other_width)?;
+                        mine.0.is_some()
+                            && mine.1.is_some()
+                            && theirs.0.is_some()
+                            && theirs.1.is_some()
+                            && mine != theirs
+                    }
+                    _ => false,
+                };
+                if apart {
+                    rhs.read = Some((term, found));
+                    return Ok(());
+                }
+            }
+            ctx.rewind(checkpoint);
+        }
         let checkpoint = ctx.checkpoint();
         match crate::expr::check(ctx, rhs.expr, &ty) {
             Ok(term) => {
@@ -479,6 +517,54 @@ fn strong_number<'r>(
             && let Some(number) = number_of(ctx, ty)?
         {
             return Ok(Some(number));
+        }
+    }
+    Ok(None)
+}
+
+/// The number two operands of a claim meet in, read as numbers
+/// (`lang.md` 2.12): `Int` when one is an `Int`, a signed integer or one of
+/// a sign not known, beside a number or another word; `Nat` when one is a
+/// `Nat` and none of them is so; and, of two words, the number of their
+/// readings only where their types differ, since two words of one type are
+/// compared as their type is. `None` where no operand is a number or a word.
+fn meet<'r>(ctx: &mut Ctx<'_, 'r>, operands: &[Operand<'r>; 2]) -> Elab<'r, Option<Number>> {
+    let mut strong: Vec<Number> = Vec::with_capacity(2);
+    let mut words: Vec<(Number, Value<'r>)> = Vec::with_capacity(2);
+    for operand in operands {
+        let Some((_, ty)) = &operand.read else {
+            continue;
+        };
+        if let Some(number) = number_of(ctx, ty)? {
+            strong.push(number);
+        } else if let Some(number) = number_of_machine(ctx, ty)? {
+            words.push((number, ctx.force(ty)?));
+        }
+    }
+    let int =
+        strong.contains(&Number::Int) || words.iter().any(|(number, _)| *number == Number::Int);
+    if !strong.is_empty() {
+        return Ok(Some(if int { Number::Int } else { Number::Nat }));
+    }
+    if let [(_, one), (_, other)] = words.as_slice() {
+        let same = |ctx: &mut Ctx<'_, 'r>| -> Elab<'r, bool> {
+            let keys = |ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>| -> Elab<'r, Option<(Option<Sign>, Option<lus_core::integer::Width>)>> {
+                let Some((sign, width)) = lus_core::integer::keys_at(ctx.cx(), ty, 0)? else {
+                    return Ok(None);
+                };
+                Ok(Some((
+                    lus_core::integer::sign_at(ctx.cx(), &sign, 0)?,
+                    lus_core::integer::width_at(ctx.cx(), &width, 0)?,
+                )))
+            };
+            let (mine, theirs) = (keys(ctx, one)?, keys(ctx, other)?);
+            Ok(match (mine, theirs) {
+                (Some((Some(a), Some(b))), Some((Some(c), Some(d)))) => a == c && b == d,
+                _ => true,
+            })
+        };
+        if !same(ctx)? {
+            return Ok(Some(if int { Number::Int } else { Number::Nat }));
         }
     }
     Ok(None)
@@ -700,6 +786,24 @@ fn as_number<'r>(
         return Ok(made);
     }
     let made = match operand.read {
+        // A `Nat` where an `Int` is asked is read by `.NonNegative`
+        // (`lang.md` 2.12).
+        Some((term, found))
+            if number_of(ctx, &found)? == Some(Number::Nat)
+                && number_of(ctx, ty)? == Some(Number::Int) =>
+        {
+            let origin = ctx.origin_of_expr(operand.expr);
+            let builtins = *ctx.cx().signature().builtins();
+            let Some(ctor) = builtins.ctor(Known::PreludeIntCtorNonNeg) else {
+                return Err(missing(
+                    ctx.expr_loc(operand.expr),
+                    Known::PreludeIntCtorNonNeg,
+                ));
+            };
+            let head = ctx.add(lus_core::term::Term::Ctor(ctor), origin);
+            let args = ctx.cx_mut().store_mut().add_terms(&[term]);
+            ctx.add(lus_core::term::Term::App(head, args), origin)
+        }
         Some((term, found)) => {
             let origin = ctx.origin_of_expr(operand.expr);
             crate::expr::check_against(ctx, term, &found, ty, origin)?
@@ -775,9 +879,18 @@ fn claim<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, (TermId, Value<'r>
     let arithmetic = operands
         .iter()
         .any(|operand| operand.shape == Shape::Arithmetic);
-    let term = match strong_number(ctx, &operands)? {
+    let term = match meet(ctx, &operands)? {
         Some(number) => number_claim(ctx, expr, &mut operands, Some(number))?,
         None if arithmetic => number_claim(ctx, expr, &mut operands, None)?,
+        // Two operands that nothing gives a type are numbers: `Nat`, or
+        // `Int` where one is negative (`lang.md` 2.11).
+        None if operands.iter().all(|operand| operand.read.is_none()) => {
+            let negative = operands
+                .iter()
+                .any(|operand| matches!(ctx.expr(operand.expr), Expr::Negative(_)));
+            let number = if negative { Number::Int } else { Number::Nat };
+            number_claim(ctx, expr, &mut operands, Some(number))?
+        }
         None => {
             let Some((first, (_, ty))) = operands
                 .iter()
