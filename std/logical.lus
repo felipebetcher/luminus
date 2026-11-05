@@ -785,14 +785,14 @@ bits_of_natural = function (n: Natural, fuel: Accessible(Less, n) = every_natura
         .Zero { .One }
         .Successor(m) {
             smaller: half(m) < Natural.Successor(m) = _;
-            low_bit(natural_total_remainder(m, 2), self(n = half(m), fuel = fuel.below(smaller)))
+            low_bit(natural_total_remainder(m, 2), self(half(m), fuel = fuel.below(smaller)))
         }
     }
 };
 
 // The number of n + 1 for each Natural n.
 public positive_of_natural = function (n: Natural) -> Positive {
-    bits_of_natural(n = n)
+    bits_of_natural(n)
 };
 
 // An Integer at least zero in the even numbers, one below zero in the odd ones.
@@ -872,11 +872,11 @@ equal_low_bits_give_equal_bit = function (
 // By recursion on the first fuel: m and k with the same half and the same
 // remainder by 2 are one.
 equal_bits_give_equal_naturals = function (
-    a: Natural,
-    b: Natural,
+    a: Natural = _,
+    b: Natural = _,
     fa: Accessible(Less, a),
     fb: Accessible(Less, b),
-    same: bits_of_natural(n = a, fuel = fa) == bits_of_natural(n = b, fuel = fb),
+    same: bits_of_natural(a, fuel = fa) == bits_of_natural(b, fuel = fb),
 ) -> a == b {
     match a {
         .Zero {

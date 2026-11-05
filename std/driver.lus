@@ -10196,7 +10196,7 @@ names: Algebra(Unit) = .Algebra(
     function (a, b, c) { .Reflexivity },
     function (a, b) { .Reflexivity },
     function (a, b, valid) { .Unit },
-    function (a = a) { match a { .Unit { .Reflexivity } } },
+    function (a) { match a { .Unit { .Reflexivity } } },
     function (a) { .Reflexivity },
     function (a, b) { .Reflexivity },
 );

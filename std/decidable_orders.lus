@@ -121,11 +121,11 @@ public from = function (
         decide,
         order = .Order(
             Less,
-            irreflexive = irreflexive,
-            transitive = transitive,
-            trichotomy = function (a, b) { decide(a, b) },
-            to_less_or_equal = function (a, b, no_less) { no_less },
-            from_less_or_equal = function (a, b, at_most) { at_most },
+            irreflexive,
+            transitive,
+            function (a, b) { decide(a, b) },
+            function (a, b, no_less) { no_less },
+            function (a, b, at_most) { at_most },
         ),
     )
 };

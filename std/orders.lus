@@ -186,7 +186,7 @@ list_less_is_irreflexive = function (T: Type = _, item: Order(T) = _, a: List(T)
         .Prepend(head, tail) {
             match less {
                 .Left(smaller) { item.irreflexive(head, smaller) }
-                .Right(tie) { self(tail, tie.less, item = item) }
+                .Right(tie) { self(tie.less, item = item, a = tail) }
             }
         }
     }
@@ -237,7 +237,7 @@ list_less_is_transitive = function (
                                         .Right(other) {
                                             .Right((
                                                 transitivity(tie.same, other.same),
-                                                self(a_tail, b_tail, c_tail, tie.less, other.less, item = item),
+                                                self(tie.less, other.less, item = item, a = a_tail, b = b_tail, c = c_tail),
                                             ))
                                         }
                                     }
@@ -295,8 +295,8 @@ list_trichotomy = ghost function (T: Type = _, item: Order(T) = _, a: List(T) = 
 public list = function (T: Type = _, item: Order(T) = _) -> Order(List(T)) {
     .Order(
         function (a, b) { ListLess(a, b, item = item) },
-        function (a, less) { list_less_is_irreflexive(a, less, item = item) },
-        function (a, b, c, ab, bc) { list_less_is_transitive(a, b, c, ab, bc, item = item) },
+        function (a, less) { list_less_is_irreflexive(less, item = item, a = a) },
+        function (a, b, c, ab, bc) { list_less_is_transitive(ab, bc, item = item, a = a, b = b, c = c) },
         function (a, b) { list_trichotomy(item = item, a = a, b = b) },
         function (a, b, no_less) { no_less },
         function (a, b, at_most) { at_most },
