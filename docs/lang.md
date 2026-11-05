@@ -8359,8 +8359,8 @@ public external depth: function (P: Type) -> Natural;
   it gives on the whole, by induction. A definition by recursion on more
   than one value, called again on pieces of each, adds nothing either: a
   term that is a variable a branch bound, in the place of one that reduces
-  no further, is a piece too, as `NaturalLessOrEqual` calls itself on the
-  predecessors of both its numbers. Its other terms may differ too, where
+  no further, is a piece too, as a definition by recursion on two numbers
+  calls itself on the predecessors of both. Its other terms may differ too, where
   each reduces on neither side and no fact in scope has answered a part of
   the type: read on terms that do not reduce, its branches read the same
   whichever they are. `FilledRep` calls itself so, on a piece of the layout
@@ -8374,6 +8374,11 @@ public external depth: function (P: Type) -> Natural;
   part reaches no `Mask` of a bound above `bound` (section 4.9);
 - an `Invariant` reaches nothing, whatever its level: it is a fact, and what
   its content reaches is behind its level;
+- a `proposition` reaches nothing, whatever it is made of: a proof of it is
+  erased and is no token, and a `match` on it gives no field that is not a
+  `proposition` (rule 4 of 1.3), so it gives no `Mask`. So `n <
+  18446744073709551616` reaches nothing, though `<` on naturals calls itself
+  on a piece of `n` alone;
 - any other type reaches nothing, and the depth of a type that reaches no
   `Mask` is `ghost`.
 
