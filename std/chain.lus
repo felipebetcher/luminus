@@ -71,7 +71,7 @@ public Stack = type (items: List(u64), A: Allocator = malloc, instance: A.Instan
 // Nothing is allocated: an empty Stack is one zero word, and the chain of no
 // node holds no token. So it takes no allocator and no state. The chain is
 // .Nil, which starts at .None and holds nothing.
-public empty = function (A: ghost Allocator, instance: A.Instance) -> Stack(.Nil, A, instance) {
+public empty = function (A: ghost Allocator, instance: A.Instance) -> Stack(.Nil, A = A, instance = instance) {
     .Stack(head = .None, nodes = .Nil)
 };
 
@@ -84,12 +84,12 @@ public push = function (
     A: constant Allocator,
     instance: A.Instance,
     state: A.State(instance),
-    stack: Stack(items, A, instance),
+    stack: Stack(items, A = A, instance = instance),
     item: u64,
     fits: A.Fits(Node),
 ) -> (
     state,
-    pushed: Result(Stack(.Prepend(item, items), A, instance), (stack: Stack(items, A, instance), item: u64)),
+    pushed: Result(Stack(.Prepend(item, items), A = A, instance = instance), (stack: Stack(items, A = A, instance = instance), item: u64)),
 ) {
     // The state goes to the allocator and comes back. On success the access
     // to the new cell, .Uninitialized, and its right to free are in scope (lang.md
@@ -119,8 +119,8 @@ public pop = function (
     A: constant Allocator,
     instance: A.Instance,
     state: A.State(instance),
-    stack: Stack(.Prepend(item, rest), A, instance),
-) -> (state, got: u64, same: got == item, stack: Stack(rest, A, instance)) {
+    stack: Stack(.Prepend(item, rest), A = A, instance = instance),
+) -> (state, got: u64, same: got == item, stack: Stack(rest, A = A, instance = instance)) {
     .Stack(head, nodes = chain) = stack;
     // The test that runs gives `p` to the program. A chain that holds an item
     // does not start at .None: no constructor of Holds has both.
@@ -156,10 +156,10 @@ public drain = function (
     A: constant Allocator,
     instance: A.Instance,
     state: A.State(instance),
-    stack: Stack(items, A, instance),
-) -> (state, stack: Stack(.Nil, A, instance)) {
-    drained: (state: A.State(instance), stack: Stack(.Nil, A, instance)) =
-        loop (items, stack: Stack(items, A, instance), state: A.State(instance)) {
+    stack: Stack(items, A = A, instance = instance),
+) -> (state, stack: Stack(.Nil, A = A, instance = instance)) {
+    drained: (state: A.State(instance), stack: Stack(.Nil, A = A, instance = instance)) =
+        loop (items, stack: Stack(items, A = A, instance = instance), state: A.State(instance)) {
         .Stack(head, nodes = chain) = stack;
         .Some = head else {
             .None {
@@ -186,7 +186,7 @@ public drain = function (
 // An empty Stack owns no memory: the one chain that holds nothing is .Nil,
 // which holds no token. Taking it apart is all there is to do, so it takes no
 // allocator and no state, and no test runs.
-public deallocate = function (A: ghost Allocator, instance: A.Instance, stack: Stack(.Nil, A, instance)) {
+public deallocate = function (A: ghost Allocator, instance: A.Instance, stack: Stack(.Nil, A = A, instance = instance)) {
     .Stack(nodes = .Nil) = stack;
 };
 

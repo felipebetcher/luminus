@@ -6,7 +6,7 @@
 (Pointer, Part, Access) = std.memory;
 
 Say = function (done: List(Event), host: Host(done), text: Pointer(Text), bytes: ghost Text, part: Part,
-                read: Access(text, bytes, part))
+                read: Access(text, bytes, part = part))
     -> (host: Host(append(_, done)), read);
 
 twice = function (done: List(Event), host: Host(done), say: Say) -> (host: Host(append(_, done))) {

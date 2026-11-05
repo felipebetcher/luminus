@@ -6,10 +6,10 @@
 
 (Pointer, Allocation, Part, heap) = std.memory;
 
-Box = type (T: Type) { Box(at: Pointer(T), allocation: Allocation(at, heap, 1)) };
+Box = type (T: Type) { Box(at: Pointer(T), allocation: Allocation(at, by = heap, part = 1)) };
 
 below = function (T: Type, at: Pointer(T), part: Part, level: Natural, under: depth(T) < level) -> u64 {
-    fact: depth(Allocation(at, heap, part)) < level = _;
+    fact: depth(Allocation(at, by = heap, part = part)) < level = _;
     0
 };
 
@@ -19,16 +19,16 @@ boxed = function (T: Type, level: Natural, under: depth(T) < level) -> u64 {
 };
 
 equal = function (T: Type, at: Pointer(T), part: Part) -> u64 {
-    fact: depth(Allocation(at, heap, part)) == depth(T) = _;
+    fact: depth(Allocation(at, by = heap, part = part)) == depth(T) = _;
     0
 };
 
 pair = function (T: Type, at: Pointer(T), part: Part) -> u64 {
-    fact: depth((a: Allocation(at, heap, part), b: Box(T))) <= depth(T) = _;
+    fact: depth((a: Allocation(at, by = heap, part = part), b: Box(T))) <= depth(T) = _;
     0
 };
 
 closed = function (at: Pointer(u64), part: Part) -> u64 {
-    fact: depth(Allocation(at, heap, part)) == 0 = _;
+    fact: depth(Allocation(at, by = heap, part = part)) == 0 = _;
     0
 };

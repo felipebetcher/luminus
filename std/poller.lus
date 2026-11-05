@@ -158,7 +158,7 @@ external epoll_ctl: function (
     event: Pointer(Event),
     held: ghost Event,
     part: memory.Part,
-    event_read: Access(event, held, part),
+    event_read: Access(event, held, part = part),
 ) -> (host: Host(append(_, done)), event_read, status: i32);
 
 // `kevent` with a list of changes and a list for the events it gives, and a
@@ -174,7 +174,7 @@ external kevent: function (
     changes: Pointer(Array(Event, changed)),
     held: ghost Array(Event, changed),
     part: memory.Part,
-    changes_read: Access(changes, held, part),
+    changes_read: Access(changes, held, part = part),
     change_count: i32,
     room: Natural,
     events: Pointer(Array(Event, room)),
@@ -338,7 +338,7 @@ public add = function (
     host: Host(done),
     poller: Poller,
     part: memory.Part,
-    polls: Polls(poller, part),
+    polls: Polls(poller, part = part),
     file: Descriptor,
     waits: Waits,
     open: Open(file, waits),
@@ -359,7 +359,7 @@ public modify = function (
     host: Host(done),
     poller: Poller,
     part: memory.Part,
-    polls: Polls(poller, part),
+    polls: Polls(poller, part = part),
     file: Descriptor,
     waits: Waits,
     open: Open(file, waits),
@@ -380,7 +380,7 @@ public remove = function (
     host: Host(done),
     poller: Poller,
     part: memory.Part,
-    polls: Polls(poller, part),
+    polls: Polls(poller, part = part),
     file: Descriptor,
     waits: Waits,
     open: Open(file, waits),
@@ -556,7 +556,7 @@ public wait = function (
     may: effects.Blocking,
     poller: Poller,
     part: memory.Part,
-    polls: Polls(poller, part),
+    polls: Polls(poller, part = part),
     n: Natural,
     events: Pointer(Array(Event, n)),
     before: ghost Array(Event, n),
@@ -664,7 +664,7 @@ public happened = function (
     events: Pointer(Array(Event, n)),
     cells: ghost Array(Event, n),
     part: memory.Part,
-    access: Access(events, cells, part),
+    access: Access(events, cells, part = part),
     full: Filled(cells),
     i: u64,
     inside: i < n,
@@ -732,7 +732,7 @@ public open_doorbell = function (
     host: Host(done),
     poller: Poller,
     part: memory.Part,
-    polls: Polls(poller, part),
+    polls: Polls(poller, part = part),
     key: u64,
 ) -> (host: Host(append(_, done)), polls, result: Result((bell: Doorbell, rings: Rings(bell), clears: Clears(bell)), Error)) {
     match target {
@@ -810,7 +810,7 @@ public door_word = function (bell: Doorbell) -> u64 {
 };
 
 // Rings the doorbell, from any thread.
-public ring_doorbell = function (done: List(effects.Event), host: Host(done), bell: Doorbell, part: memory.Part, rings: Rings(bell, part))
+public ring_doorbell = function (done: List(effects.Event), host: Host(done), bell: Doorbell, part: memory.Part, rings: Rings(bell, part = part))
     -> (host: Host(append(_, done)), rings, result: Result(Unit, Error)) {
     (status) = match target {
         .Arm64Apple { user_change(poller = bell.number, flags = 0, filter_flags = note_trigger, key = 0) }

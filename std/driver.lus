@@ -3490,7 +3490,7 @@ external futex_wait: function (
     at_span: span_at == memory.address(at = span),
     held: ghost Span,
     part: Part,
-    span_read: Access(span, held, part),
+    span_read: Access(span, held, part = part),
     ...,
 ) -> (host: Host(append(_, done)), may, span_read, result: i64) = "syscall";
 

@@ -413,12 +413,12 @@ public LinkedList = type (items: List(u64), A: Allocator = malloc, instance: A.I
 };
 
 // Nothing is allocated: an empty LinkedList is two zero words, and holds no token.
-public empty = function (A: ghost Allocator, instance: A.Instance) -> LinkedList(.Nil, A, instance) {
+public empty = function (A: ghost Allocator, instance: A.Instance) -> LinkedList(.Nil, A = A, instance = instance) {
     .LinkedList(head = .None, tail = .None, nodes = .Nil, chained = .Done)
 };
 
 // An empty LinkedList owns no memory. No test runs.
-public deallocate = function (A: ghost Allocator, instance: A.Instance, list: LinkedList(.Nil, A, instance)) {
+public deallocate = function (A: ghost Allocator, instance: A.Instance, list: LinkedList(.Nil, A = A, instance = instance)) {
     .LinkedList(chained = linked) = list;
     no_items();
 };
@@ -432,12 +432,12 @@ public push_front = function (
     A: constant Allocator,
     instance: A.Instance,
     state: A.State(instance),
-    list: LinkedList(items, A, instance),
+    list: LinkedList(items, A = A, instance = instance),
     item: u64,
     fits: A.Fits(Node),
 ) -> (
     state,
-    pushed: Result(LinkedList(.Prepend(item, items), A, instance), (list: LinkedList(items, A, instance), item: u64)),
+    pushed: Result(LinkedList(.Prepend(item, items), A = A, instance = instance), (list: LinkedList(items, A = A, instance = instance), item: u64)),
 ) {
     (state = left, made = cell) = A.allocate(state, T = Node, instance = instance, fits = fits);
     .Some(value = (at = p)) = cell else {
@@ -489,8 +489,8 @@ public pop_front = function (
     A: constant Allocator,
     instance: A.Instance,
     state: A.State(instance),
-    list: LinkedList(.Prepend(item, rest), A, instance),
-) -> (state, got: u64, same: got == item, list: LinkedList(rest, A, instance)) {
+    list: LinkedList(.Prepend(item, rest), A = A, instance = instance),
+) -> (state, got: u64, same: got == item, list: LinkedList(rest, A = A, instance = instance)) {
     .LinkedList(head, tail, chained = linked) = list;
     // A chain that holds an item starts at a node.
     .Some(value = p) = head else {
@@ -541,12 +541,12 @@ public push_back = function (
     A: constant Allocator,
     instance: A.Instance,
     state: A.State(instance),
-    list: LinkedList(items, A, instance),
+    list: LinkedList(items, A = A, instance = instance),
     item: u64,
     fits: A.Fits(Node),
 ) -> (
     state,
-    pushed: Result(LinkedList(with_last(items, item), A, instance), (list: LinkedList(items, A, instance), item: u64)),
+    pushed: Result(LinkedList(with_last(items, item), A = A, instance = instance), (list: LinkedList(items, A = A, instance = instance), item: u64)),
 ) {
     // A lambda below names the instance: it is objective by the law of the
     // record (lang.md 3.8).
@@ -625,13 +625,13 @@ public pop_back = function (
     instance: A.Instance,
     state: A.State(instance),
     some: 0 < length(items),
-    list: LinkedList(items, A, instance),
+    list: LinkedList(items, A = A, instance = instance),
 ) -> (
     state,
     got: u64,
     front: List(u64),
     same: items == with_last(front, got),
-    list: LinkedList(front, A, instance),
+    list: LinkedList(front, A = A, instance = instance),
 ) {
     // A lambda below names the instance: it is objective by the law of the
     // record (lang.md 3.8).

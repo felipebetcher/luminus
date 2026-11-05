@@ -125,11 +125,11 @@ external enter_ring: function (
     at_argument: argument_at == address(at = argument),
     held: ghost Waiting,
     part: Part,
-    argument_read: Access(argument, held, part),
+    argument_read: Access(argument, held, part = part),
     span: ghost Pointer(Span),
     span_held: ghost Span,
     span_part: Part,
-    span_read: Access(span, span_held, span_part),
+    span_read: Access(span, span_held, part = span_part),
     points: held.span == address(at = span),
     ...,
 ) -> (host: Host(append(_, done)), may, argument_read, span_read, result: i64) = "syscall";
@@ -150,7 +150,7 @@ Mapping = tracked type (T: linear Type, n: Natural, number: u64) {
         at: ghost Pointer(Array(T, n)),
         same: natural(number) == natural(address(at)),
         exposed: memory.Exposed(at),
-        lent: Access(at, [.Uninitialized; n], 1/2),
+        lent: Access(at, [.Uninitialized; n], part = 1/2),
         device: Device(at),
     ),
 };
@@ -180,7 +180,7 @@ external unmap: function (
     host: Host(done),
     at: Pointer(Array(T, n)),
     length: u64,
-    lent: Access(at, [.Uninitialized; n], 1/2),
+    lent: Access(at, [.Uninitialized; n], part = 1/2),
     device: Device(at),
 ) -> (host: Host(append(_, done)), status: i32) = "munmap";
 
@@ -272,7 +272,7 @@ public Ring = type {
 };
 
 public Mapped = tracked type (ring: Ring) {
-    Mapped(rings: Device(ring.rings), lent: Access(ring.rings, [.Uninitialized; 3072], 1/2), entries: Device(ring.entries), given: Access(ring.entries, [.Uninitialized; 256], 1/2)),
+    Mapped(rings: Device(ring.rings), lent: Access(ring.rings, [.Uninitialized; 3072], part = 1/2), entries: Device(ring.entries), given: Access(ring.entries, [.Uninitialized; 256], part = 1/2)),
 };
 
 public Queue = type { Queue(tail: u32, pending: u32, seen: u32) };
@@ -324,7 +324,7 @@ none_mapped = tracked function (T: linear Type, n: Natural, number: u64, mapped:
 
 // The region of a mapping that did not fail.
 successful_mapping_gives_region = tracked function (T: linear Type, n: Natural, number: u64, mapped: Mapping(T, n, number), failed: number != map_failed)
-    -> (at: ghost Pointer(Array(T, n)), same: natural(number) == natural(address(at)), exposed: memory.Exposed(at), lent: Access(at, [.Uninitialized; n], 1/2), device: Device(at)) {
+    -> (at: ghost Pointer(Array(T, n)), same: natural(number) == natural(address(at)), exposed: memory.Exposed(at), lent: Access(at, [.Uninitialized; n], part = 1/2), device: Device(at)) {
     match mapped {
         .Failed(is = is) { match failed(is) { } }
         .Region(mapped = mapped, at = at, same = same, exposed = exposed, lent = lent, device = device) { (at = at, same = same, exposed = exposed, lent = lent, device = device) }

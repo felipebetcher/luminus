@@ -977,12 +977,12 @@ decide_order_of_machine_integer = function (
 public order_of_machine_integer = function (sign: constant Sign, width: constant Width) -> Order(MachineInteger(sign, width)) {
     .Order(
         Less,
-        LessOrEqual,
         function (a, less) { machine_integer_less_is_irreflexive(a, less) },
         function (a, b, c, ab, bc) { machine_integer_less_is_transitive(a, b, c, ab, bc) },
         function (a = a, b = b) { decide_order_of_machine_integer(a, b) },
         function (a, b, no_less) { not_below_gives_at_most(a, b, no_less) },
         function (a, b, at_most) { at_most_gives_not_below(a, b, at_most) },
+        LessOrEqual = LessOrEqual,
     )
 };
 
@@ -992,12 +992,12 @@ public decidable_order_of_machine_integer = function (sign: constant Sign, width
         decide = function (a, b) { decide_order_of_machine_integer(a, b) },
         order = .Order(
             Less,
-            LessOrEqual,
             function (a, less) { machine_integer_less_is_irreflexive(a, less) },
             function (a, b, c, ab, bc) { machine_integer_less_is_transitive(a, b, c, ab, bc) },
             function (a = a, b = b) { decide_order_of_machine_integer(a, b) },
             function (a, b, no_less) { not_below_gives_at_most(a, b, no_less) },
             function (a, b, at_most) { at_most_gives_not_below(a, b, at_most) },
+            LessOrEqual = LessOrEqual,
         ),
     )
 };

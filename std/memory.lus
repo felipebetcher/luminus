@@ -837,7 +837,7 @@ public external read: function (
     content: Content(T),
     part: Part,
     full: Full(content),
-    access: Access(at, content, part),
+    access: Access(at, content, part = part),
 ) -> (got: T, same: .Initialized(got) == content, access);
 
 // A read at any other type. The value moves out, so it asks the whole access
@@ -869,7 +869,7 @@ public external read_at: function (
     i: u64,
     inside: i < n,
     full: Full(content_at(cells, i)),
-    access: Access(at, cells, part),
+    access: Access(at, cells, part = part),
 ) -> (got: T, same: .Initialized(got) == content_at(cells, i), access);
 
 public external move_out_at: function (
@@ -1106,7 +1106,7 @@ public external expose: function (
     content: Content(T),
     part: Part,
     sized: 0 < size(T),
-    access: Access(at, content, part),
+    access: Access(at, content, part = part),
 ) -> (number: u64, same: number == address(at), exposed: Exposed(at), access);
 
 // The only way from a number to an address: the number of an address that was
@@ -1124,7 +1124,7 @@ public external from_exposed: function (
     part: Part,
     exposed: Exposed(at),
     same: natural(a) == natural(address(at)),
-    access: Access(at, content, part),
+    access: Access(at, content, part = part),
 ) -> (back: Pointer(T), is: Equal(back, at), access);
 
 // ---- The right to free -----------------------------------------------------
@@ -1176,7 +1176,7 @@ public external leak: tracked function (
     at: Pointer(T),
     by: Region,
     part: Part,
-    allocation: Allocation(at, by, part),
+    allocation: Allocation(at, by = by, part = part),
 );
 
 // By part, as an access is: an Allocation is split into two of the same allocation
@@ -1189,8 +1189,8 @@ public external split_allocation: tracked function (
     by: Region,
     p: Part,
     q: Part,
-    allocation: Allocation(at, by, p + q),
-) -> (left: Allocation(at, by, p), right: Allocation(at, by, q));
+    allocation: Allocation(at, by = by, part = p + q),
+) -> (left: Allocation(at, by = by, part = p), right: Allocation(at, by = by, part = q));
 
 public external join_allocation: tracked function (
     T: Type,
@@ -1198,9 +1198,9 @@ public external join_allocation: tracked function (
     by: Region,
     p: Part,
     q: Part,
-    left: Allocation(at, by, p),
-    right: Allocation(at, by, q),
-) -> (allocation: Allocation(at, by, p + q));
+    left: Allocation(at, by = by, part = p),
+    right: Allocation(at, by = by, part = q),
+) -> (allocation: Allocation(at, by = by, part = p + q));
 
 // ---- The C allocator -------------------------------------------------------
 // Each takes the Heap and gives it back as `state`, and a call names only what
@@ -1211,10 +1211,10 @@ public external join_allocation: tracked function (
 // a count whose size in bytes does not fit in 64 bits. In the program `made` is
 // one word, the address or zero.
 
-public external allocate: function (T: linear Type, instance: Name, state: Heap(instance), fits: Unit)
+public external allocate: function (T: linear Type, instance: Name, state: Heap(instance = instance), fits: Unit)
     -> (state, made: Option((at: Pointer(T), access: Access(at, .Uninitialized), allocation: Allocation(at))));
 
-public external allocate_array: function (T: linear Type, instance: Name, state: Heap(instance), count: u64, fits: Unit)
+public external allocate_array: function (T: linear Type, instance: Name, state: Heap(instance = instance), count: u64, fits: Unit)
     -> (
         state,
         made: Option((
@@ -1232,7 +1232,7 @@ public external resize_array: function (
     T: linear Type,
     n: Natural,
     instance: Name,
-    state: Heap(instance),
+    state: Heap(instance = instance),
     at: Pointer(Array(T, n)),
     cells: ghost Array(T, n),
     count: u64,
@@ -1263,7 +1263,7 @@ public external resize_array: function (
 public external deallocate: function (
     T: linear Type,
     instance: Name,
-    state: Heap(instance),
+    state: Heap(instance = instance),
     at: Pointer(T),
     access: Access(at, .Uninitialized),
     allocation: Allocation(at),
@@ -1273,7 +1273,7 @@ public external deallocate_array: function (
     T: linear Type,
     n: Natural,
     instance: Name,
-    state: Heap(instance),
+    state: Heap(instance = instance),
     at: Pointer(Array(T, n)),
     access: Access(at, [.Uninitialized; n]),
     allocation: Allocation(at),
@@ -1285,7 +1285,7 @@ public external deallocate_libc: function (
     T: linear Type,
     at: Pointer(T),
     access: Access(at, .Uninitialized),
-    allocation: Allocation(at, libc),
+    allocation: Allocation(at, by = libc),
 );
 
 // memmove of `count` cells into an array that is .Uninitialized, so nothing in the
@@ -1420,9 +1420,9 @@ public Allocator = free type {
 // the record writes them: the Heap, an Allocation of `heap`, and nothing. The
 // right to free is no new token, so the checker splits and joins it as it
 // does any Allocation.
-public HeapState = function (instance: Name) -> tracked Type { Heap(instance) };
+public HeapState = function (instance: Name) -> tracked Type { Heap(instance = instance) };
 public HeapAllocation = function (instance: Name, T: Type, at: Pointer(T), part: Part) -> tracked Type {
-    Allocation(at, heap, part)
+    Allocation(at, by = heap, part = part)
 };
 public HeapFits = function (T: Type) -> ghost Type { Unit };
 
@@ -1432,8 +1432,8 @@ heap_split = tracked function (
     at: Pointer(T),
     p: Part,
     q: Part,
-    allocation: Allocation(at, heap, p + q),
-) -> (left: Allocation(at, heap, p), right: Allocation(at, heap, q)) {
+    allocation: Allocation(at, by = heap, part = p + q),
+) -> (left: Allocation(at, by = heap, part = p), right: Allocation(at, by = heap, part = q)) {
     split_allocation(at, by = heap, p = p, q = q)
 };
 
@@ -1443,13 +1443,13 @@ heap_join = tracked function (
     at: Pointer(T),
     p: Part,
     q: Part,
-    left: Allocation(at, heap, p),
-    right: Allocation(at, heap, q),
-) -> (allocation: Allocation(at, heap, p + q)) {
+    left: Allocation(at, by = heap, part = p),
+    right: Allocation(at, by = heap, part = q),
+) -> (allocation: Allocation(at, by = heap, part = p + q)) {
     join_allocation(at, by = heap, p = p, q = q)
 };
 
-heap_leak = tracked function (instance: Name, T: Type, at: Pointer(T), part: Part, allocation: Allocation(at, heap, part)) {
+heap_leak = tracked function (instance: Name, T: Type, at: Pointer(T), part: Part, allocation: Allocation(at, by = heap, part = part)) {
     leak(at, by = heap, part = part)
 };
 
@@ -1556,8 +1556,8 @@ public external split_part: tracked function (
     p: Part,
     q: Part,
     splits: Splits(T),
-    access: Access(at, content, p + q),
-) -> (left: Access(at, content, p), right: Access(at, content, q));
+    access: Access(at, content, part = p + q),
+) -> (left: Access(at, content, part = p), right: Access(at, content, part = q));
 
 public external join_part: tracked function (
     T: Type,
@@ -1565,9 +1565,9 @@ public external join_part: tracked function (
     content: Content(T),
     p: Part,
     q: Part,
-    left: Access(at, content, p),
-    right: Access(at, content, q),
-) -> (access: Access(at, content, p + q));
+    left: Access(at, content, part = p),
+    right: Access(at, content, part = q),
+) -> (access: Access(at, content, part = p + q));
 
 // By range: an access to an array is cut at `k` into the accesses to its first
 // `k` cells and to the rest, whose contents are the `take` and the `drop` of
@@ -1581,10 +1581,10 @@ public external cut: tracked function (
     part: Part,
     k: Natural,
     within: k <= n,
-    access: Access(at, cells, part),
+    access: Access(at, cells, part = part),
 ) -> (
-    left: Access(at_offset(at, 0, count = k), take(k, cells), part),
-    right: Access(at_offset(at, k, count = truncated_difference(n, k)), drop(k, cells), part),
+    left: Access(at_offset(at, 0, count = k), take(k, cells), part = part),
+    right: Access(at_offset(at, k, count = truncated_difference(n, k)), drop(k, cells), part = part),
 );
 
 public external mend: tracked function (
@@ -1596,9 +1596,9 @@ public external mend: tracked function (
     front: ghost Array(T, k),
     back: ghost Array(T, truncated_difference(n, k)),
     part: Part,
-    left: Access(at_offset(at, 0, count = k), front, part),
-    right: Access(at_offset(at, k, count = truncated_difference(n, k)), back, part),
-) -> (access: Access(at, append(front, back), part));
+    left: Access(at_offset(at, 0, count = k), front, part = part),
+    right: Access(at_offset(at, k, count = truncated_difference(n, k)), back, part = part),
+) -> (access: Access(at, append(front, back), part = part));
 
 // By cell: the access to an array of one cell is the access to that cell, and
 // back.
@@ -1607,16 +1607,16 @@ public external as_cell: tracked function (
     at: Pointer(Array(T, 1)),
     content: Content(T),
     part: Part,
-    access: Access(at, [content], part),
-) -> (access: Access(at_cell(at, 0), content, part));
+    access: Access(at, [content], part = part),
+) -> (access: Access(at_cell(at, 0), content, part = part));
 
 public external as_array: tracked function (
     T: linear Type,
     at: Pointer(Array(T, 1)),
     content: Content(T),
     part: Part,
-    access: Access(at_cell(at, 0), content, part),
-) -> (access: Access(at, [content], part));
+    access: Access(at_cell(at, 0), content, part = part),
+) -> (access: Access(at, [content], part = part));
 
 // One cell of an array forgotten in place. It is no assumption: the access is
 // cut around the cell, the cell is forgotten, and the pieces are mended.
@@ -1644,7 +1644,7 @@ public external freeze: tracked function (
     at: Pointer(T),
     content: Content(T),
     part: Part,
-    access: Access(at, content, part),
+    access: Access(at, content, part = part),
 ) -> Frozen(at, content);
 
 public external thaw: tracked function (
@@ -1653,7 +1653,7 @@ public external thaw: tracked function (
     content: Content(T),
     splits: Splits(T),
     frozen: Frozen(at, content),
-) -> (part: Part, access: Access(at, content, part));
+) -> (part: Part, access: Access(at, content, part = part));
 
 // ---- What the checker knows of the tokens it holds --------------------------
 // The checker states each fact itself, where a token comes into scope beside
@@ -1674,7 +1674,7 @@ public external bounded: tracked function (
     content: Content(T),
     part: Part,
     sized: 0 < size(T),
-    access: Access(at, content, part),
+    access: Access(at, content, part = part),
 ) -> (access, fact: part <= 1);
 
 // Two accesses whose parts sum above 1 are at two addresses.
@@ -1688,8 +1688,8 @@ public external apart: tracked function (
     q: Part,
     above: 1 < p + q,
     sized: 0 < size(T),
-    left: Access(a, x, p),
-    right: Access(b, y, q),
+    left: Access(a, x, part = p),
+    right: Access(b, y, part = q),
 ) -> (left, right, fact: Not(Equal(a, b)));
 
 // The first cell of a range that starts at `j`, at or after `i`, is the cell
@@ -1736,8 +1736,8 @@ arrays_with_parts_above_whole_start_apart = tracked function (
     sized: 0 < size(T),
     first: 0 < m,
     second: 0 < k,
-    left: Access(a, x, p),
-    right: Access(b, y, q),
+    left: Access(a, x, part = p),
+    right: Access(b, y, part = q),
 ) -> (left, right, fact: Not(Equal(at_offset(a, 0, count = 1), at_offset(b, 0, count = 1)))) {
     (left = one, right = ones) = cut(at = a, cells = x, part = p, k = 1, access = left);
     (left = other, right = others) = cut(at = b, cells = y, part = q, k = 1, access = right);
@@ -1772,8 +1772,8 @@ meet_apart = tracked function (
     second: 0 < k,
     starts: i <= j,
     meet: j < i + m,
-    left: Access(at_offset(at, i, count = m), x, p),
-    right: Access(at_offset(at, j, count = k), y, q),
+    left: Access(at_offset(at, i, count = m), x, part = p),
+    right: Access(at_offset(at, j, count = k), y, part = q),
 ) -> (left, right, never: Empty) {
     (left = front, right = rest) = cut(
         at = at_offset(at, i, count = m),
@@ -1818,8 +1818,8 @@ public held_ranges_do_not_overlap = tracked function (
     sized: 0 < size(T),
     first: 0 < m,
     second: 0 < k,
-    left: Access(at_offset(at, i, count = m), x, p),
-    right: Access(at_offset(at, j, count = k), y, q),
+    left: Access(at_offset(at, i, count = m), x, part = p),
+    right: Access(at_offset(at, j, count = k), y, part = q),
 ) -> (left, right, fact: function (meet: j < i + m) -> j + k <= i) {
     match j + k <= i {
         .Yes(proof = before) { (fact = function (meet) { before }) }
@@ -1892,8 +1892,8 @@ public external agree: tracked function (
     p: Part,
     q: Part,
     sized: 0 < size(T),
-    left: Access(at, x, p),
-    right: Access(at, y, q),
+    left: Access(at, x, part = p),
+    right: Access(at, y, part = q),
 ) -> (left, right, fact: x == y);
 
 // Where a cell is frozen, every access to it is below 1 and holds what the
@@ -1905,7 +1905,7 @@ public external below_frozen: tracked function (
     y: Content(T),
     part: Part,
     sized: 0 < size(T),
-    access: Access(at, x, part),
+    access: Access(at, x, part = part),
     frozen: Frozen(at, y),
 ) -> (access, fact: part < 1, same: x == y);
 
@@ -1928,7 +1928,7 @@ public external placed: tracked function (
     at: Pointer(T),
     content: Content(T),
     part: Part,
-    access: Access(at, content, part),
+    access: Access(at, content, part = part),
 ) -> (
     access,
     aligned: Aligned(T, at),
@@ -1943,12 +1943,12 @@ public external placed: tracked function (
 
 public order_of_part: Order(Part) = .Order(
     PartLess,
-    PartLessOrEqual,
     function (a, less) { part_less_is_irreflexive(a, less) },
     function (a, b, c, ab, bc) { part_less_is_transitive(a, b, c, ab, bc) },
     decide_order_of_part,
     function (a, b, no_less) { part_not_below_gives_at_most(a, b, no_less) },
     function (a, b, at_most) { part_at_most_gives_not_below(a, b, at_most) },
+    LessOrEqual = PartLessOrEqual,
 );
 public addition_of_part: Addition(Part) = .Addition(sum = function (p, q) { p + q });
 public multiplication_of_part: Multiplication(Part) = .Multiplication(product = function (p, q) { p * q });

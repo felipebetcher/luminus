@@ -551,7 +551,7 @@ Parts = function (
     (
         stake: Stake(name, q),
         seen: Seen(block.count.pointer, id, q),
-        access: Access(block.value.pointer, value, q),
+        access: Access(block.value.pointer, value, part = q),
         allocation: Allocation(block, part = q),
     )
 };
@@ -1038,7 +1038,7 @@ Mine = function (
     (
         handle: Handle(handles, q),
         stake: Stake(name, q),
-        access: Access(block.value.pointer, value, q),
+        access: Access(block.value.pointer, value, part = q),
         allocation: Allocation(block, part = q),
     )
 };

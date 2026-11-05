@@ -41,13 +41,13 @@ public external read: function (
     T: free Type,
     at: Pointer(T),
     part: Part,
-    device: Device(at, part),
+    device: Device(at, part = part),
     plain: Plain(T),
 ) -> (got: T, device);
 
 // Any part writes: a write leaves nothing that another holder of the Device
 // relies on.
-public external write: function (T: free Type, at: Pointer(T), part: Part, device: Device(at, part), value: T)
+public external write: function (T: free Type, at: Pointer(T), part: Part, device: Device(at, part = part), value: T)
     -> (device);
 
 // By part, as an access is: a Device is split into two of the same register
@@ -62,8 +62,8 @@ public split_device = tracked function (
     at: Pointer(T),
     p: Part,
     q: Part,
-    device: Device(at, p + q),
-) -> (left: Device(at, p), right: Device(at, q)) {
+    device: Device(at, part = p + q),
+) -> (left: Device(at, part = p), right: Device(at, part = q)) {
     .Device = device;
     (left = .Device, right = .Device)
 };
@@ -73,9 +73,9 @@ public join_device = tracked function (
     at: Pointer(T),
     p: Part,
     q: Part,
-    left: Device(at, p),
-    right: Device(at, q),
-) -> (device: Device(at, p + q)) {
+    left: Device(at, part = p),
+    right: Device(at, part = q),
+) -> (device: Device(at, part = p + q)) {
     .Device = left;
     .Device = right;
     (device = .Device)
@@ -97,10 +97,10 @@ public cut_device = tracked function (
     part: Part,
     k: Natural,
     within: k <= n,
-    device: Device(at, part),
+    device: Device(at, part = part),
 ) -> (
-    left: Device(at_offset(at, 0, count = k), part),
-    right: Device(at_offset(at, k, count = truncated_difference(n, k)), part),
+    left: Device(at_offset(at, 0, count = k), part = part),
+    right: Device(at_offset(at, k, count = truncated_difference(n, k)), part = part),
 ) {
     .Device = device;
     (left = .Device, right = .Device)
@@ -113,9 +113,9 @@ public mend_device = tracked function (
     k: Natural,
     within: k <= n,
     part: Part,
-    left: Device(at_offset(at, 0, count = k), part),
-    right: Device(at_offset(at, k, count = truncated_difference(n, k)), part),
-) -> (device: Device(at, part)) {
+    left: Device(at_offset(at, 0, count = k), part = part),
+    right: Device(at_offset(at, k, count = truncated_difference(n, k)), part = part),
+) -> (device: Device(at, part = part)) {
     .Device = left;
     .Device = right;
     (device = .Device)
@@ -125,8 +125,8 @@ public as_cell_device = tracked function (
     T: linear Type,
     at: Pointer(Array(T, 1)),
     part: Part,
-    device: Device(at, part),
-) -> (device: Device(at_cell(at, 0), part)) {
+    device: Device(at, part = part),
+) -> (device: Device(at_cell(at, 0), part = part)) {
     .Device = device;
     (device = .Device)
 };
@@ -135,8 +135,8 @@ public as_array_device = tracked function (
     T: linear Type,
     at: Pointer(Array(T, 1)),
     part: Part,
-    device: Device(at_cell(at, 0), part),
-) -> (device: Device(at, part)) {
+    device: Device(at_cell(at, 0), part = part),
+) -> (device: Device(at, part = part)) {
     .Device = device;
     (device = .Device)
 };

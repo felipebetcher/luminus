@@ -1571,8 +1571,8 @@ public decided_is_double_negation = function (P: proposition Type, decision: Dec
 // The instances of the numbers of the prelude, which the table gives. A
 // program never writes one: where the table fills the binder, writing its
 // instance is LUS2046 (lang.md 4.7).
-public order_of_natural: Order(Natural) = .Order(NaturalLess, NaturalLessOrEqual, _, _, decide_order_of_natural, _, _);
-public order_of_integer: Order(Integer) = .Order(IntegerLess, IntegerLessOrEqual, _, _, decide_order_of_integer, _, _);
+public order_of_natural: Order(Natural) = .Order(NaturalLess, _, _, decide_order_of_natural, _, _, LessOrEqual = NaturalLessOrEqual);
+public order_of_integer: Order(Integer) = .Order(IntegerLess, _, _, decide_order_of_integer, _, _, LessOrEqual = IntegerLessOrEqual);
 
 public addition_of_natural: Addition(Natural) = .Addition(sum = function (a, b) { a + b });
 public subtraction_of_natural: Subtraction(Natural) = .Subtraction(
@@ -1604,8 +1604,8 @@ public remainder_of_integer: Remainder(Integer) = .Remainder(
 // One function for each operation, which reads an instance of its trait.
 // Where the table fills the instance, the name is the operator written out,
 // and it stands unapplied: `Sorted(Less, items)`.
-public Less = function (T: Type, order: constant Order(T), a: T, b: T) -> proposition Type { order.Less(a, b) };
-public LessOrEqual = function (T: Type, order: constant Order(T), a: T, b: T) -> proposition Type {
+public Less = function (T: Type, order: constant Order(T) = _, a: T, b: T) -> proposition Type { order.Less(a, b) };
+public LessOrEqual = function (T: Type, order: constant Order(T) = _, a: T, b: T) -> proposition Type {
     order.LessOrEqual(a, b)
 };
 

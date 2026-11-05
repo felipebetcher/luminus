@@ -2926,7 +2926,7 @@ dispatch = function (
     events: Pointer(Array(poller.Event, n)),
     cells: ghost Array(poller.Event, n),
     part: Part,
-    access: Access(events, cells, part),
+    access: Access(events, cells, part = part),
     full: Filled(cells),
     caught: Result(poller.Caught(n), system.Error),
     root_group: u64,

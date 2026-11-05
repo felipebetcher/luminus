@@ -1898,8 +1898,8 @@ public external as_full_bytes: tracked function (
     item: ghost T,
     part: Part,
     filled: Filled(item),
-    access: Access(at, .Initialized(item), part),
-) -> (bytes: Access(bytes_of(at), content_bytes(.Initialized(item), T = T), part));
+    access: Access(at, .Initialized(item), part = part),
+) -> (bytes: Access(bytes_of(at), content_bytes(.Initialized(item), T = T), part = part));
 
 // The access to bytes that are a value of T, at an address aligned for T, is
 // the access to a cell of T that holds that value. Below part 1 the bytes are
@@ -1912,8 +1912,8 @@ public external as_value: tracked function (
     valid: Valid(T, bytes),
     kept: Kept(T, bytes, part),
     aligned: Aligned(T, raw),
-    access: Access(raw, bytes, part),
-) -> (cell: Access(value_at(raw, T = T), valid.value, part));
+    access: Access(raw, bytes, part = part),
+) -> (cell: Access(value_at(raw, T = T), valid.value, part = part));
 
 // Bytes that nothing defined are an empty cell again, and owe no Valid. The
 // access is whole. The bytes give all of an empty cell where the layout of T
@@ -1942,7 +1942,7 @@ public external copy_bytes: function (
     part: Part,
     source: Pointer(Array(Byte, n)),
     target: Pointer(Array(Byte, n)),
-    from: Access(source, cells, part),
+    from: Access(source, cells, part = part),
     to: Access(target, old),
 ) -> (from, to: Access(target, cells));
 

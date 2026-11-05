@@ -49,7 +49,7 @@ public external puts: function (
     text: Pointer(Text),
     bytes: ghost Text,
     part: Part,
-    read: Access(text, bytes, part),
+    read: Access(text, bytes, part = part),
 ) -> (host: Host(.Prepend(.Put(bytes), done)), read);
 
 // ---- A Host of its own -----------------------------------------------------

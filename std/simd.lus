@@ -675,7 +675,7 @@ public external load_lanes: function (
         take(count(lanes), drop(i, cells)),
         T = Array(MachineInteger(sign, width), count(lanes)),
     ),
-    access: Access(at, cells, part),
+    access: Access(at, cells, part = part),
 ) -> (
     v: Vector(sign, width, lanes),
     same: function (j: Natural, below: j < count(lanes))
@@ -699,7 +699,7 @@ public external load_lanes_aligned: function (
         take(count(lanes), drop(i, cells)),
         T = Array(MachineInteger(sign, width), count(lanes)),
     ),
-    access: Access(at, cells, part),
+    access: Access(at, cells, part = part),
 ) -> (
     v: Vector(sign, width, lanes),
     same: function (j: Natural, below: j < count(lanes))

@@ -13,7 +13,7 @@ State = function (instance: Name) -> tracked Type { Heap };
 Fits = function (T: Type) -> ghost Type { Unit };
 
 Whole = tracked type (instance: Name, T: Type, at: Pointer(T), part: Part) {
-    Whole(allocation: Allocation(at, heap)),
+    Whole(allocation: Allocation(at, by = heap)),
 };
 
 hand_out = function (T: linear Type, instance: Name, state: Heap, fits: Unit)

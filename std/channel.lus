@@ -654,8 +654,8 @@ public Stage = tracked type (T: linear Type, n: Natural, at: Pointer(Channel(T, 
         wrote_h: Wrote(names.shut, hw, hv),
         wrote_s: Wrote(names.sent, sw, sv),
         behind: ViewLessOrEqual(view(sw), view(hw)),
-        kept: At(Access(at.last.pointer, final, 1/2), view(hw)),
-        fresh: At(Access(at.last.pointer, final, 1/2), view(hw)),
+        kept: At(Access(at.last.pointer, final, part = 1/2), view(hw)),
+        fresh: At(Access(at.last.pointer, final, part = 1/2), view(hw)),
         turn: Ticket(names.closing),
         mark: Ticket(names.rmark),
     ),
@@ -664,7 +664,7 @@ public Stage = tracked type (T: linear Type, n: Natural, at: Pointer(Channel(T, 
         final: u64,
         same: final == sv,
         wrote_h: Wrote(names.shut, hw, hv),
-        kept: At(Access(at.last.pointer, final, 1/2), view(hw)),
+        kept: At(Access(at.last.pointer, final, part = 1/2), view(hw)),
         turn: Ticket(names.reading),
         mark: Ticket(names.rmark),
     ),
@@ -775,7 +775,7 @@ public Learnt = tracked type (T: linear Type, n: Natural, at: Pointer(Channel(T,
         final: ghost u64,
         at_lim: final == lim,
         limit: Access(at.limit.pointer, final),
-        fresh: Access(at.last.pointer, final, 1/2),
+        fresh: Access(at.last.pointer, final, part = 1/2),
         hw: Write,
         hv: ghost u64,
         wrote_h: Wrote(names.ids.shut, hw, hv),
@@ -2373,7 +2373,7 @@ read_shut_reveals_close = tracked function (
     stage: Stage(at, ids, hv, hw, sv, sw, gv),
     closing: Ticket(ids.closing),
     final: ghost u64,
-    fresh: Access(at.last.pointer, final, 1/2),
+    fresh: Access(at.last.pointer, final, part = 1/2),
     wrote_h: Wrote(ids.shut, hw, hv),
     one: natural(hv) == 1,
     saw_h: In(view(hw)),
@@ -2440,7 +2440,7 @@ drain = tracked function (
     turn: Turn(at.got.pointer, ids.got, mine),
     closing: Ticket(ids.closing),
     handle_keeps_state_positive: Ticket(ids.handle_keeps_state_positive),
-    fresh: Access(at.last.pointer, final, 1/2),
+    fresh: Access(at.last.pointer, final, part = 1/2),
     stage: Stage(at, ids, hv, hw, sv, sw, gv),
 ) -> (
     got,
@@ -2687,7 +2687,7 @@ found_flag_gives_close = tracked function (
     final: ghost u64,
     at_lim: final == lim,
     limit: Access(at.limit.pointer, final),
-    fresh: Access(at.last.pointer, final, 1/2),
+    fresh: Access(at.last.pointer, final, part = 1/2),
     hw: Write,
     hv: ghost u64,
     wrote_h: Wrote(names.ids.shut, hw, hv),
@@ -2715,7 +2715,7 @@ learn_close = tracked function (
     names: Names,
     final: ghost u64,
     limit: Access(at.limit.pointer, final),
-    fresh: Access(at.last.pointer, final, 1/2),
+    fresh: Access(at.last.pointer, final, part = 1/2),
     hw: Write,
     hv: ghost u64,
     wrote_h: Wrote(names.ids.shut, hw, hv),
@@ -3126,8 +3126,8 @@ close_stage = tracked function (
     wrote_h: Wrote(ids.shut, hw1, 1),
     wrote_s: Wrote(ids.sent, sw, s),
     behind: ViewLessOrEqual(view(sw), view(hw1)),
-    kept: At(Access(at.last.pointer, s, 1/2), view(hw1)),
-    fresh: At(Access(at.last.pointer, s, 1/2), view(hw1)),
+    kept: At(Access(at.last.pointer, s, part = 1/2), view(hw1)),
+    fresh: At(Access(at.last.pointer, s, part = 1/2), view(hw1)),
     stage: Stage(at, ids, hv, hw, sv, sw, gv),
 ) -> (stage: Stage(at, ids, 1, hw1, sv, sw, gv)) {
     .Reflexivity = zero;
@@ -3191,8 +3191,8 @@ public close = function (
     (left = nearest_kept_digits_are_within_half, right = fresh_half) = memory.split_part(at = at.last.pointer, p = 1/2, q = 1/2);
     // The halves go under the view the thread has seen, joined with the views
     // of the last writes of `sent` and `shut`, which the store carries.
-    (v = v_k, saw = shown_k, kept = kept_here) = atomic.at_introduction(P = Access(at.last.pointer, s, 1/2), held = nearest_kept_digits_are_within_half);
-    (v = v_f, saw = shown_f, kept = fresh_here) = atomic.at_introduction(P = Access(at.last.pointer, s, 1/2), held = fresh_half);
+    (v = v_k, saw = shown_k, kept = kept_here) = atomic.at_introduction(P = Access(at.last.pointer, s, part = 1/2), held = nearest_kept_digits_are_within_half);
+    (v = v_f, saw = shown_f, kept = fresh_here) = atomic.at_introduction(P = Access(at.last.pointer, s, part = 1/2), held = fresh_half);
     (saw = two_halves_sum_to_whole) = atomic.in_join(left = shown_k, right = shown_f);
     (sees = sent_sees, saw = sent_saw) = atomic.sees_elimination(sees = saw);
     (sees = shut_sees, saw = shut_seen) = atomic.sees_elimination(sees = shut_saw);

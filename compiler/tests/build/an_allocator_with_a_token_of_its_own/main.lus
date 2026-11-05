@@ -18,7 +18,7 @@ State = function (instance: Name) -> tracked Type { Heap };
 Fits = function (T: Type) -> ghost Type { Unit };
 
 Mine = tracked type (instance: Name, T: Type, at: Pointer(T), part: Part) {
-    Mine(allocation: Allocation(at, heap, part)),
+    Mine(allocation: Allocation(at, by = heap, part = part)),
 };
 
 hand_out = function (T: linear Type, instance: Name, state: Heap, fits: Unit)

@@ -29,7 +29,7 @@ both = function (held: Device(BLOCK)) -> (status: u32, all: Block, held) {
 // the register is cut from the other (lang.md 4.6). Both come back, and
 // `both` after it asks the whole block: the half cut by field is mended and
 // joined with the other.
-peek = function (p: Part, q: Part, one: Device(BLOCK.status.pointer, p), all: Device(BLOCK, q))
+peek = function (p: Part, q: Part, one: Device(BLOCK.status.pointer, part = p), all: Device(BLOCK, part = q))
     -> (status: u32, data: u32, one, all) {
     status = device.read(at = BLOCK.status.pointer).got;
     block = device.read(at = BLOCK).got;

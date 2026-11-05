@@ -326,7 +326,7 @@ external open: function (
     path: Pointer(Text),
     bytes: ghost Text,
     part: Part,
-    path_read: Access(path, bytes, part),
+    path_read: Access(path, bytes, part = part),
     flags: i32,
     ...,
     mode: u32,
@@ -344,7 +344,7 @@ public open_file = function (
     path: Pointer(Text),
     bytes: ghost Text,
     part: Part,
-    path_read: Access(path, bytes, part),
+    path_read: Access(path, bytes, part = part),
     purpose: Purpose,
     creation: Creation,
     permissions: u32,
@@ -402,7 +402,7 @@ external write: function (
     at: Pointer(Array(u8, n)),
     cells: ghost Array(u8, n),
     part: Part,
-    access: Access(at, cells, part),
+    access: Access(at, cells, part = part),
     count: u64,
     within: count <= n,
     full: Filled(cells),
@@ -492,7 +492,7 @@ public write_bytes = function (
     buffer: Pointer(Array(u8, n)),
     cells: ghost Array(u8, n),
     part: Part,
-    access: Access(buffer, cells, part),
+    access: Access(buffer, cells, part = part),
     count: u64,
     within: count <= n,
     full: Filled(cells),
@@ -752,7 +752,7 @@ external nanosleep: function (
     asked: Pointer(Time),
     asked_value: ghost Time,
     part: Part,
-    asked_read: Access(asked, asked_value, part),
+    asked_read: Access(asked, asked_value, part = part),
     left: Pointer(Time),
     before: ghost Time,
     left_access: Access(left, before),
@@ -773,7 +773,7 @@ external clock_nanosleep: function (
     asked: Pointer(Time),
     asked_value: ghost Time,
     part: Part,
-    asked_read: Access(asked, asked_value, part),
+    asked_read: Access(asked, asked_value, part = part),
     left: Option(Pointer(Time)),
 ) -> (host: Host(append(_, done)), asked_read, status: i32);
 
@@ -855,7 +855,7 @@ external getenv: function (
     name: Pointer(Text),
     bytes: ghost Text,
     part: Part,
-    name_read: Access(name, bytes, part),
+    name_read: Access(name, bytes, part = part),
 ) -> (host: Host(append(_, done)), name_read, found: Option(Variable));
 
 // The variable called `name`, or `.None` where the environment has none.
@@ -865,7 +865,7 @@ public environment_variable = function (
     name: Pointer(Text),
     bytes: ghost Text,
     part: Part,
-    name_read: Access(name, bytes, part),
+    name_read: Access(name, bytes, part = part),
 ) -> (host: Host(append(_, done)), name_read, found: Option(Variable)) {
     getenv(name)
 };
@@ -939,7 +939,7 @@ external setsockopt: function (
     value: Pointer(i32),
     held: ghost i32,
     part: Part,
-    value_read: Access(value, held, part),
+    value_read: Access(value, held, part = part),
     length: u32,
 ) -> (host: Host(append(_, done)), value_read, status: i32);
 
@@ -950,7 +950,7 @@ external connect: function (
     address: Pointer(InternetAddress),
     held: ghost InternetAddress,
     part: Part,
-    address_read: Access(address, held, part),
+    address_read: Access(address, held, part = part),
     length: u32,
 ) -> (host: Host(append(_, done)), address_read, status: i32);
 
@@ -961,7 +961,7 @@ external bind: function (
     address: Pointer(InternetAddress),
     held: ghost InternetAddress,
     part: Part,
-    address_read: Access(address, held, part),
+    address_read: Access(address, held, part = part),
     length: u32,
 ) -> (host: Host(append(_, done)), address_read, status: i32);
 
@@ -1061,7 +1061,7 @@ external send: function (
     at: Pointer(Array(u8, n)),
     cells: ghost Array(u8, n),
     part: Part,
-    access: Access(at, cells, part),
+    access: Access(at, cells, part = part),
     count: u64,
     within: count <= n,
     full: Filled(cells),
@@ -1508,7 +1508,7 @@ public send_bytes = function (
     buffer: Pointer(Array(u8, n)),
     cells: ghost Array(u8, n),
     part: Part,
-    access: Access(buffer, cells, part),
+    access: Access(buffer, cells, part = part),
     count: u64,
     within: count <= n,
     full: Filled(cells),

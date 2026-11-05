@@ -54,7 +54,7 @@ public external make: tracked function (
     plain: NoMask(Kept),
     kept: Kept,
     step: tracked function (kept: Kept, give: Give) -> (get: Get),
-) -> (trade: Trade(Give, Get, bound));
+) -> (trade: Trade(Give, Get, bound = bound));
 
 // Uses a trade: it takes the trade and a `Give`, and gives the `Get`. A call
 // writes nothing when one trade is in scope: the trade is found, it fixes
@@ -65,7 +65,7 @@ public external use: tracked function (
     Give: tracked Type,
     Get: tracked Type,
     bound: Natural,
-    trade: Trade(Give, Get, bound),
+    trade: Trade(Give, Get, bound = bound),
     give: Give,
 ) -> (get: Get);
 
@@ -85,5 +85,5 @@ public AtomicUpdate = tracked type (
     Result: tracked Type,
     bound: Natural = 0,
 ) {
-    public Update(state: State, confirm: Trade(Post, Result, bound)),
+    public Update(state: State, confirm: Trade(Post, Result, bound = bound)),
 };

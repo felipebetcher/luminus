@@ -204,7 +204,7 @@ items_from_inside_start_with_item = function (T: Type, items: List(T), index: Na
 // A claim of an order of lists holds of two lists equal to the two it holds of.
 less_of_equal_lists = function (
     T: Type,
-    order: Order(List(T)),
+    order: Order(List(T)) = _,
     a: List(T),
     b: List(T),
     c: List(T),
@@ -766,7 +766,7 @@ public lend = function (
     back: Trade(
         Access(element, nth(held.items, index, in_bounds)),
         Access(vector, held),
-        depth(T),
+        bound = depth(T),
     ),
 ) {
     buffer = vector.buffer;

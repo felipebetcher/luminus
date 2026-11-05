@@ -6,10 +6,9 @@
 // hand. The builders of orders that run are in decidable_orders.lus.
 
 // The opposite order: a descending sort, a heap of the largest.
-public reversed = function (T: Type, order: Order(T)) -> Order(T) {
+public reversed = function (T: Type, order: Order(T) = _) -> Order(T) {
     .Order(
         function (a, b) { order.Less(b, a) },
-        function (a, b) { order.LessOrEqual(b, a) },
         function (a, less) { order.irreflexive(a, less) },
         function (a, b, c, ab, bc) { order.transitive(c, b, a, bc, ab) },
         function (a = a, b = b) {
@@ -21,6 +20,7 @@ public reversed = function (T: Type, order: Order(T)) -> Order(T) {
         },
         function (a, b, no_less) { order.to_less_or_equal(b, a, no_less) },
         function (a, b, at_most) { order.from_less_or_equal(b, a, at_most) },
+        LessOrEqual = function (a, b) { order.LessOrEqual(b, a) },
     )
 };
 
@@ -30,12 +30,11 @@ public by_key = function (
     T: Type,
     K: Type,
     key: function (value: T) -> K,
-    key_order: Order(K),
+    key_order: Order(K) = _,
     injective: function (a: T, b: T, same: key(value = a) == key(value = b)) -> a == b,
 ) -> Order(T) {
     .Order(
         function (a, b) { key_order.Less(key(value = a), key(value = b)) },
-        function (a, b) { key_order.LessOrEqual(key(value = a), key(value = b)) },
         function (a, less) { key_order.irreflexive(key(value = a), less) },
         function (a, b, c, ab, bc) { key_order.transitive(key(value = a), key(value = b), key(value = c), ab, bc) },
         function (a = a, b = b) {
@@ -47,19 +46,20 @@ public by_key = function (
         },
         function (a, b, no_less) { key_order.to_less_or_equal(key(value = a), key(value = b), no_less) },
         function (a, b, at_most) { key_order.from_less_or_equal(key(value = a), key(value = b), at_most) },
+        LessOrEqual = function (a, b) { key_order.LessOrEqual(key(value = a), key(value = b)) },
     )
 };
 
 // A claim of an order holds of a value equal to one it holds of, on either
 // side. Each takes the equation apart, so no family names the values.
-public equal_right_keeps_less = function (T: Type, order: Order(T), a: T, b: T, c: T, less: order.Less(a, b), same: b == c)
+public equal_right_keeps_less = function (T: Type, order: Order(T) = _, a: T, b: T, c: T, less: order.Less(a, b), same: b == c)
     -> order.Less(a, c) {
     match same {
         .Reflexivity { less }
     }
 };
 
-public equal_left_keeps_less = function (T: Type, order: Order(T), a: T, b: T, c: T, less: order.Less(a, c), same: a == b)
+public equal_left_keeps_less = function (T: Type, order: Order(T) = _, a: T, b: T, c: T, less: order.Less(a, c), same: a == b)
     -> order.Less(b, c) {
     match same {
         .Reflexivity { less }
@@ -67,13 +67,10 @@ public equal_left_keeps_less = function (T: Type, order: Order(T), a: T, b: T, c
 };
 
 // The order of pairs: the first values decide, and on a tie the second.
-public pair = function (A: Type, B: Type, first: Order(A), second: Order(B)) -> Order((first: A, second: B)) {
+public pair = function (A: Type, B: Type, first: Order(A) = _, second: Order(B) = _) -> Order((first: A, second: B)) {
     .Order(
         function (a, b) {
             Or(first.Less(a.first, b.first), (same: a.first == b.first, less: second.Less(a.second, b.second)))
-        },
-        function (a, b) {
-            Not(Or(first.Less(b.first, a.first), (same: b.first == a.first, less: second.Less(b.second, a.second))))
         },
         function (a, less) {
             match less {
@@ -123,11 +120,14 @@ public pair = function (A: Type, B: Type, first: Order(A), second: Order(B)) -> 
         },
         function (a, b, no_less) { no_less },
         function (a, b, at_most) { at_most },
+        LessOrEqual = function (a, b) {
+            Not(Or(first.Less(b.first, a.first), (same: b.first == a.first, less: second.Less(b.second, a.second))))
+        },
     )
 };
 
 // A value below or equal to another is not above it.
-either_refutes_reverse = function (T: Type, order: Order(T), a: T, b: T, either: Or(order.Less(a, b), a == b), back: order.Less(b, a))
+either_refutes_reverse = function (T: Type, order: Order(T) = _, a: T, b: T, either: Or(order.Less(a, b), a == b), back: order.Less(b, a))
     -> Empty {
     match either {
         .Left(forward) { order.irreflexive(a, order.transitive(a, b, a, forward, back)) }
@@ -138,10 +138,9 @@ either_refutes_reverse = function (T: Type, order: Order(T), a: T, b: T, either:
 // The partial order of a total order, for a lemma about partial orders. Its
 // `LessOrEqual` is the order's own, and the two laws that tie it to `Less` and
 // `Equal` come from `trichotomy`.
-public partial = function (T: Type, order: Order(T)) -> PartialOrder(T) {
+public partial = function (T: Type, order: Order(T) = _) -> PartialOrder(T) {
     .PartialOrder(
         order.Less,
-        order.LessOrEqual,
         function (a, less) { order.irreflexive(a, less) },
         function (a, b, c, ab, bc) { order.transitive(a, b, c, ab, bc) },
         function (either, a = a, b = b) {
@@ -154,6 +153,7 @@ public partial = function (T: Type, order: Order(T)) -> PartialOrder(T) {
                 .Greater(proof = greater) { match order.from_less_or_equal(a, b, at_most)(greater) { } }
             }
         },
+        LessOrEqual = order.LessOrEqual,
     )
 };
 
@@ -161,7 +161,7 @@ public partial = function (T: Type, order: Order(T)) -> PartialOrder(T) {
 // list that ends first, a prefix of the other, comes first. The empty list
 // comes before any other, and two empty lists are equal. It is a claim by
 // recursion on the two lists, so a step of one item is conversion.
-ListLess = function (T: Type, item: Order(T), left: List(T), right: List(T)) -> proposition Type {
+ListLess = function (T: Type, item: Order(T) = _, left: List(T), right: List(T)) -> proposition Type {
     match left {
         .Nil {
             match right {
@@ -180,7 +180,7 @@ ListLess = function (T: Type, item: Order(T), left: List(T), right: List(T)) -> 
     }
 };
 
-list_less_is_irreflexive = function (T: Type, item: Order(T), a: List(T), less: ListLess(a, a, item = item)) -> Empty {
+list_less_is_irreflexive = function (T: Type, item: Order(T) = _, a: List(T), less: ListLess(a, a, item = item)) -> Empty {
     match a {
         .Nil { match less { } }
         .Prepend(head, tail) {
@@ -194,7 +194,7 @@ list_less_is_irreflexive = function (T: Type, item: Order(T), a: List(T), less: 
 
 list_less_is_transitive = function (
     T: Type,
-    item: Order(T),
+    item: Order(T) = _,
     a: List(T),
     b: List(T),
     c: List(T),
@@ -253,7 +253,7 @@ list_less_is_transitive = function (
 
 // Which of two lists comes first: the items decide in order, by the
 // trichotomy of `item`, and where one list ends the other comes after it.
-list_trichotomy = ghost function (T: Type, item: Order(T), a: List(T), b: List(T))
+list_trichotomy = ghost function (T: Type, item: Order(T) = _, a: List(T), b: List(T))
     -> Comparison(ListLess(a, b, item = item), a == b, ListLess(b, a, item = item)) {
     match a {
         .Nil {
@@ -292,14 +292,14 @@ list_trichotomy = ghost function (T: Type, item: Order(T), a: List(T), b: List(T
 };
 
 // The order of lists of `T`, lexicographic over the order of their items.
-public list = function (T: Type, item: Order(T)) -> Order(List(T)) {
+public list = function (T: Type, item: Order(T) = _) -> Order(List(T)) {
     .Order(
         function (a, b) { ListLess(a, b, item = item) },
-        function (a, b) { Not(ListLess(b, a, item = item)) },
         function (a, less) { list_less_is_irreflexive(a, less, item = item) },
         function (a, b, c, ab, bc) { list_less_is_transitive(a, b, c, ab, bc, item = item) },
         function (a = a, b = b) { list_trichotomy(item = item, a = a, b = b) },
         function (a, b, no_less) { no_less },
         function (a, b, at_most) { at_most },
+        LessOrEqual = function (a, b) { Not(ListLess(b, a, item = item)) },
     )
 };

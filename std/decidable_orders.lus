@@ -161,7 +161,7 @@ public equality = function (T: free Type, decidable_order: constant DecidableOrd
 // compares the items of two array lists. The two addresses may be one, read
 // through two parts of its access. It takes tokens, so it is an action, and a
 // call of it runs in code only (lang.md 4.5).
-public InPlaceDecider = function (Held: Type, T: Type, view: function (held: Held) -> T, order: Order(T)) -> Type {
+public InPlaceDecider = function (Held: Type, T: Type, view: function (held: Held) -> T, order: Order(T) = _) -> Type {
     function (
         left: Pointer(Held),
         right: Pointer(Held),
@@ -169,8 +169,8 @@ public InPlaceDecider = function (Held: Type, T: Type, view: function (held: Hel
         right_held: ghost Held,
         left_part: Part,
         right_part: Part,
-        left_read: Access(left, left_held, left_part),
-        right_read: Access(right, right_held, right_part),
+        left_read: Access(left, left_held, part = left_part),
+        right_read: Access(right, right_held, part = right_part),
     ) -> (
         comparison: Comparison(
             order.Less(view(held = left_held), view(held = right_held)),

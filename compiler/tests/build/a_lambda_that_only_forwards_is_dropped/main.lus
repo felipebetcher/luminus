@@ -7,11 +7,11 @@
 (Pointer, Part, Access) = std.memory;
 
 Say = function (done: List(Event), host: Host(done), text: Pointer(Text), bytes: ghost Text, part: Part,
-                read: Access(text, bytes, part))
+                read: Access(text, bytes, part = part))
     -> (host: Host(append(_, done)), read);
 
 shout = function (done: List(Event), host: Host(done), text: Pointer(Text), bytes: ghost Text, part: Part,
-                  read: Access(text, bytes, part))
+                  read: Access(text, bytes, part = part))
     -> (host: Host(.Prepend(.Put(bytes), done)), read) {
     puts(text);
 };
