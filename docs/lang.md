@@ -669,6 +669,7 @@ the checker computes from `T` once the head of `T` is known:
 | `Quotient(U, r)`, `a` and `b` written `.Class(u)` and `.Class(v)` | `r(u, v)` |
 | `Type`: two function types of one kind | the equality of the parameter types, and under it the equality of the result types; `Empty` where they have different counts of parameters |
 | `Type`: two tuple types | the equality of each field type, under the earlier fields cast from one to the other; `Empty` where they have different lengths |
+| `Type`: two function types of two kinds | `Empty` |
 | `Type`: two different formers, or a former and a function type, neither a claim | `Empty` |
 | `Type`: two applications of one former | a claim whose projections give, for each constructor, the equality of the types of its fields, and nothing more |
 
@@ -684,7 +685,11 @@ Array(u64, n)) }`, `Eq(Sized.Sized(xs, n = n), Sized.Sized(xs = ys, n = m))`
 is the tuple of `Eq(n, m)` and of the equality of `xs` cast along it with
 `ys`, so `(e, f)` proves it from `e: Eq(n, m)` and `f: Eq(cast(value = xs,
 Family = function (k: Nat) -> Type { Array(u64, k) }, eq = e), ys)`. Where
-`a` or `b` is stuck, `Eq(a, b)` is stuck with it. An integer, a float,
+`a` or `b` is stuck, `Eq(a, b)` is stuck with it. Two function types are of
+one kind where conversion makes them one (section 2.5): a written `ghost
+function` and one whose class, computed, is `ghost`. Where a computed class
+is not known yet, their equality stays as it is written, since an instance
+may make them one kind. An integer, a float,
 an address and an array are compared as the types they stand for (sections
 2.10 and 2.11). `.Refl` proves `Eq(a, a)` at every `T`. Two proofs of one
 equality are one value, as two proofs of any claim are, and the K rule of
@@ -7088,11 +7093,19 @@ it, and the closure instantiates no lemma on the terms of the goal.
 - Two `Nat` arguments in the same position count as equal when 3.1 decides
   `Eq(x, y)`, and so for two `Int` and for two `Part`. It is asked, it never
   asks back.
-- Congruence is taken at every argument position. Where the type of a later
-  parameter or of the result mentions the position, the later argument is
-  compared after a `cast` along the equation (section 1.5), and an argument
-  whose binder is a claim is skipped: `nth(items, i, p)` and `nth(items, j,
-  q)` are equal where `i` and `j` are.
+- Congruence is taken at every argument position the type of the result
+  does not mention. An argument whose binder is a claim is skipped:
+  `nth(items, i, p)` and `nth(items, j, q)` are equal where `i` and `j`
+  are. Where the type of a later parameter mentions a position whose two
+  arguments differ, the later argument of one call is cast to its type at
+  the arguments of the other, along their equation (section 1.5), and is
+  compared there with the argument of the other: `measure(xs)` and
+  `measure(ys)`, with `xs: Array(u64, n)` and `ys: Array(u64, m)`, are equal
+  where `Eq(n, m)` is and the cast of `xs` along it is equal to `ys`. The
+  closure does not compute, so that cast is one the hypotheses or the goal
+  name, and a cast of a cast is a term of its own. The proof is `cong` of
+  the function over the tuple of the arguments that differ, whose equality
+  computes field by field (section 1.5).
 - A field of a value that does not compute, `e.f`, is the function that takes
   the field applied to `e`, where the type of the field does not depend on the
   value: congruence is taken there, by `cong` at `function (x) { x.f }`, so
