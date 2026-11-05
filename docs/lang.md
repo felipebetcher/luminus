@@ -95,9 +95,9 @@ to be 1?
 | `proposition` | no | no | Exists only for the checker, and is the same value as every other of its type. |
 
 A value of a type of class `tracked` is a **token**. What is of class `ghost` is
-**erased**. A type of class `proposition` is a **claim**, and a value of it is a
+**erased**. A type of class `proposition` is a **proposition**, and a value of it is a
 **proof**: it is erased, held and counted as a value of class `ghost` is, and
-two proofs of one claim are one value (section 1.5).
+two proofs of one proposition are one value (section 1.5).
 
 The class comes from the type (rule 2 of 1.3): `u64` and `Pointer(u64)` are `free`,
 a `ArrayList` and a `Thread(R)` are `linear`, `Access`, `Allocation` and `Heap` are
@@ -258,7 +258,7 @@ into a field held at `free`, and uses it more than once (LUS4001).
 A mark before `Type`, `type` or `function` is not a mark of a binder. It
 selects a set of types (rule 2 of 1.3), states the class of a `type`
 (section 2.4), or states the kind of a function (below). `proposition` is written
-before `Type` and `type` only: a claim is a type, and a binder holds a proof
+before `Type` and `type` only: a proposition is a type, and a binder holds a proof
 as the class of its type says, so `proposition` on a binder is LUS2018.
 
 | Mark | On | Result |
@@ -278,8 +278,8 @@ as the class of its type says, so `proposition` on a binder is LUS2018.
 | `free` | any type | error: a type is `free` by itself or cannot be |
 | `ghost`, `linear`, `tracked`, `free` | `Type` | a set of types (rule 2 of 1.3) |
 | `ghost`, `linear`, `tracked`, `free` | `type` | a stated class (section 2.4) |
-| `proposition` | `Type` | the claims (rule 4 of 1.3) |
-| `proposition` | `type` | a claim, of class `proposition` (section 1.1) |
+| `proposition` | `Type` | the propositions (rule 4 of 1.3) |
+| `proposition` | `type` | a proposition, of class `proposition` (section 1.1) |
 | `proposition` | anything else | error: a binder holds a proof as its type says |
 | `ghost`, `tracked` | `function` | an erased function, a tracked function |
 | `linear`, `free` | `function` | error: a function that runs writes no mark, and no function is used once |
@@ -422,7 +422,7 @@ position that runs or is tracked is reported at the mention (LUS4002).
    Type` is the types of class `linear` or `free`: the types in the program.
    `tracked Type` is the types of class `tracked` or `ghost`: the types that are
    not. `ghost Type` is the types of class `ghost`, and `Type` is every type.
-   `proposition Type` is the claims (rule 4). A claim is held and counted as a type
+   `proposition Type` is the propositions (rule 4). A proposition is held and counted as a type
    of class `ghost` is, so it is a member of `ghost Type` and of `tracked Type` too,
    and a variable `P: proposition Type` is of class `ghost`. An
    argument for a binder of a marked sort must have a class the sort holds,
@@ -442,19 +442,19 @@ position that runs or is tracked is reported at the mention (LUS4002).
    `Type` is erased. No type descriptors at runtime, no `match` on a `Type`.
    Generic code is compiled by monomorphization (section 5). A function may
    return a `Type`; it is then only usable in type positions.
-4. **Proofs are values of claims.** A claim is a type of class `proposition`: a
+4. **Proofs are values of propositions.** A proposition is a type of class `proposition`: a
    `proposition type`, a call of a former that declares `-> proposition Type`, `Equal`, a
-   function type whose result is a claim, and a tuple of claims. A proof is
-   a value of a claim, always erased. A proof is a **fact**, and so is a
+   function type whose result is a proposition, and a tuple of propositions. A proof is
+   a value of a proposition, always erased. A proof is a **fact**, and so is a
    value of class `ghost` of a type that states something without being a
-   claim, as an `Accessible` does: the checker computes with it (section 2.14).
-   A `match` on a proof of a claim of more than one constructor gives a
-   proof, or refutes with no branch: which constructor proved a claim is
-   no data. A claim of at most one constructor, whose fields are claims
+   proposition, as an `Accessible` does: the checker computes with it (section 2.14).
+   A `match` on a proof of a proposition of more than one constructor gives a
+   proof, or refutes with no branch: which constructor proved a proposition is
+   no data. A proposition of at most one constructor, whose fields are propositions
    that do not name it, is taken apart wherever any value is expected:
-   `Empty` refutes. A claim of one constructor with a field that is no
-   claim is taken apart only where a proof is expected. A field of a proof
-   is read only where its type is a claim, in a type too: two proofs are
+   `Empty` refutes. A proposition of one constructor with a field that is no
+   proposition is taken apart only where a proof is expected. A field of a proof
+   is read only where its type is a proposition, in a type too: two proofs are
    one value, and their fields would be one. Data taken out of a proof is
    LUS2045.
 5. **Matching with nothing to look at.** In an erased position, and in a
@@ -609,8 +609,8 @@ a member of `free Type`. A `match` that does not reduce belongs to `c Type` when
 each of its branches does.
 
 `proposition Type` has levels as `Type` has, inferred the same way. A function type
-whose result is a claim is a claim at the greatest level of its parameter
-types and of its result, so a claim that quantifies over `proposition Type` lives
+whose result is a proposition is a proposition at the greatest level of its parameter
+types and of its result, so a proposition that quantifies over `proposition Type` lives
 one level above it. No sort is impredicative. The equality a `cast` is
 along, and the `ap` that proves it, add no constraint between levels: they
 are at every level, as the equality of CIC^obs is (section 1.5).
@@ -634,15 +634,15 @@ constructor or that tuple: a value of it is that value wherever conversion
 reads its type, the type it is declared at or the type of the variable it
 is. So `u: Unit` is convertible with `Unit.Unit`.
 
-**Claims.** Two proofs of one claim are convertible. Conversion takes two
+**Propositions.** Two proofs of one proposition are convertible. Conversion takes two
 applications apart argument by argument, and skips two arguments whose
-binder is declared of a claim, two fields whose type is a claim and two
-items of a list of claims: it reads the declared type, of a former, a
+binder is declared of a proposition, two fields whose type is a proposition and two
+items of a list of propositions: it reads the declared type, of a former, a
 constructor, a global or a variable of the scope, and never asks which terms
 are proofs. A comparison knows the type of each variable of the scope it is
 made in, and of none other.
 
-**Lemmas.** A function whose result type is a claim is a **lemma**. A call
+**Lemmas.** A function whose result type is a proposition is a **lemma**. A call
 of a lemma is never unfolded: its value is a proof, and no rule reads a
 proof. What uses a lemma depends on its type alone.
 
@@ -650,19 +650,19 @@ proof. What uses a lemma depends on its type alone.
 convertible: a type of an `external` former of `tracked Type` none of whose
 binders has the sort `tracked Type`, such as `Access`, `Allocation`, `Shell` or
 `Stake`. A type of one constructor with no field, and a tuple of such types,
-are so by eta. Conversion skips them as it skips claims, by the type an
+are so by eta. Conversion skips them as it skips propositions, by the type an
 argument, a field or an item is declared at. Two tokens of one such type
 state one address, one content and one part. Each is still used once
 (section 1.1).
 
-**Equality.** `Equal(a, b)`, with `a` and `b` of a type `T`, is a claim that
+**Equality.** `Equal(a, b)`, with `a` and `b` of a type `T`, is a proposition that
 the checker computes from `T` once the head of `T` is known:
 
 | `T` | `Equal(a, b)` |
 |---|---|
 | a function type `function (x: A) -> B` | `function (x: A) -> Equal(a(x), b(x))` |
-| `proposition Type`, or any sort where `a` and `b` are claims | `(to: function (p: a) -> b, back: function (q: b) -> a)` |
-| a claim | `Unit` |
+| `proposition Type`, or any sort where `a` and `b` are propositions | `(to: function (p: a) -> b, back: function (q: b) -> a)` |
+| a proposition | `Unit` |
 | an integer type `MachineInteger(sign, width)` | `Equal(natural(a), natural(b))` where `sign` is unsigned, and `Equal(integer(a), integer(b))` where it is signed or not known |
 | a tuple type | the tuple of the equalities of the fields, each under the earlier ones |
 | a `type`, `a` and `b` written with one constructor | the tuple of the equalities of its fields, each under the earlier ones |
@@ -672,10 +672,10 @@ the checker computes from `T` once the head of `T` is known:
 | `Type`: two function types of one kind | the equality of the parameter types, and under it the equality of the result types; `Empty` where they have different counts of parameters |
 | `Type`: two tuple types | the equality of each field type, under the earlier fields cast from one to the other; `Empty` where they have different lengths |
 | `Type`: two function types of two kinds | `Empty` |
-| `Type`: two different formers, or a former and a function type, neither a claim | `Empty` |
-| `Type`: two applications of one former | a claim whose projections give, for each constructor, the equality of the types of its fields, and nothing more |
+| `Type`: two different formers, or a former and a function type, neither a proposition | `Empty` |
+| `Type`: two applications of one former | a proposition whose projections give, for each constructor, the equality of the types of its fields, and nothing more |
 
-The rows are tried in this order, so a claim gives `Unit` whatever its
+The rows are tried in this order, so a proposition gives `Unit` whatever its
 form. A field of a side is its component where the side is written with the
 tuple or the constructor, and its projection otherwise. A field whose type
 mentions earlier fields is compared as CIC^obs compares a dependent pair:
@@ -701,7 +701,7 @@ integer type with an `Equal` at `Natural` or at `Integer`, the first is computed
 its row, so the `.Yes` of `y == x` in a body proves `Equal(natural(y), natural(x))`
 in a signature, and the converse. Any other two equalities are compared by
 their arguments. `.Reflexivity` proves `Equal(a, a)` at every `T`. Two proofs of one
-equality are one value, as two proofs of any claim are, and the K rule of
+equality are one value, as two proofs of any proposition are, and the K rule of
 section 2.6 rests on it. Function extensionality and propositional
 extensionality are proofs and no `external`:
 
@@ -716,10 +716,10 @@ back and its result forward. Between two tuple types it is the tuple of its
 fields, each cast along the equality of its types. Between two applications
 of one `type`, on a value written with a constructor, it is that constructor
 with each field cast. On a quotient it is the class of the cast value.
-Between two claims it is the value, as any proof is. A `cast` compiles to
+Between two propositions it is the value, as any proof is. A `cast` compiles to
 its value: nothing runs (section 5).
 
-A `match` on a proof `e` of `Equal(a, b)` whose motive is a type and no claim,
+A `match` on a proof `e` of `Equal(a, b)` whose motive is a type and no proposition,
 and whose one branch refines a variable `b` to `a`, is a cast where the
 branch, the motive and the types of the other variables of the scope do not
 name `b`: `cast(F(a), F(b), ap(F, a, b, e), branch)`, with `F` the motive
@@ -760,7 +760,7 @@ gives it. A value of the type at those indices is built by that constructor
 alone, and the branch reads its fields cast along the cast's equality.
 
 A `match` on a proof reads no constructor: a proof says nothing by its
-value. Where the claim has one constructor, the `match` takes its branch
+value. Where the proposition has one constructor, the `match` takes its branch
 where the indices of the type of the scrutinee convert with the ones that
 constructor fixes at the fields of the proof, whatever the proof is: a call
 of a lemma, a variable, a function. That is Cast-Reflexivity at the indices. So
@@ -4821,7 +4821,7 @@ A decimal literal is typed by the expected type: `Natural`, `Integer`, an intege
 whose sign and width are closed, a float type, or a `Part` (below). A literal that does not
 fit its integer type is an error (LUS2015). No integer type is the default:
 a literal that nothing gives a type is LUS2002, "cannot infer", except as an
-operand of a claim, where it is a number (section 2.12). A literal whose
+operand of a proposition, where it is a number (section 2.12). A literal whose
 type is an unknown where it stands waits for the end of its definition, as any
 unknown does (section 2.3): `limit = constant { 4000 + 96 };` is a `u64` where a
 later `x < limit` with `x: u64` fixes it, and is checked to fit and computed
@@ -5170,8 +5170,8 @@ bind is section 2.1.
 The type expected of an operator says which operation it is, and its
 position says whether it runs:
 
-- Where a sort is expected, a comparison is its claim. Anywhere else it
-  decides that claim: its value is a `Decision` of it (**Claims**, below).
+- Where a sort is expected, a comparison is its proposition. Anywhere else it
+  decides that proposition: its value is a `Decision` of it (**Propositions**, below).
 - Where a `Natural` or an `Integer` is expected, an operator of arithmetic is the
   function of that number (**Numbers**, below). So is one where nothing is
   expected and an operand is a `Natural`, an `Integer` or a constructor of one.
@@ -5274,7 +5274,7 @@ above 1, two cells that are not one are apart and their numbers differ
 `Decision(Not(Equal(address(at = a), address(at = b))))`. No other operator takes an
 address.
 
-**Claims.** Where a sort is expected, a comparison is the claim its `Decision`
+**Propositions.** Where a sort is expected, a comparison is the proposition its `Decision`
 decides in code, and nothing of it runs:
 
 | Operands | `a < b` | `a <= b` | `a == b` |
@@ -5287,14 +5287,14 @@ decides in code, and nothing of it runs:
 | two addresses | none | none | `Equal(address(at = a), address(at = b))` |
 | two values of any other type | none | none | `Equal(a, b)` |
 
-`a > b` and `a >= b` are the claims of `b < a` and `b <= a`, and `a != b` is
-`Not` of the claim of `a == b`. An order of a type that has none is LUS2001.
+`a > b` and `a >= b` are the propositions of `b < a` and `b <= a`, and `a != b` is
+`Not` of the proposition of `a == b`. An order of a type that has none is LUS2001.
 The operand with a type of its own is read first, as in code, and the other
 is checked against its type; where the left one cannot be read alone, the
 right one is read first.
 
-A claim is over numbers where an operand is a `Natural` or an `Integer`, or an
-operator of arithmetic, which in a claim is the function of a number, or
+A proposition is over numbers where an operand is a `Natural` or an `Integer`, or an
+operator of arithmetic, which in a proposition is the function of a number, or
 where its two operands are words of two different integer types. Its two
 operands then meet in `Integer` where one is an `Integer`, a word of a signed type
 or a word whose sign is not known, and in `Natural` otherwise. A word is read
@@ -5306,18 +5306,18 @@ one whose sign is not known, and a `Natural` beside an `Integer` is read by
 `Is(.Sum, sum, a, b)` says; and with `i: i64` and `u: u64`, `i < u` is
 `IntegerLess(integer(i), integer(u))`. Two words of two types are each read alone, and
 neither is checked against the type of the other. Two words of one type are
-compared as that type: the claim of the order of words, above.
+compared as that type: the proposition of the order of words, above.
 
 Two operands that nothing gives a type, two literals, are `Natural`, or `Integer`
 where one is negative: `2 < 3` where a sort is expected is `NaturalLess(2, 3)`. In
 code that runs two types stay a type error, and two literals stay LUS2002.
 
-**Deciding a claim.** `decide(P)` is a form of the checker with a fixed
+**Deciding a proposition.** `decide(P)` is a form of the checker with a fixed
 table, as an operator is. `P` is read where a sort is expected, so a
-comparison in it is its claim. The checker reads the head of `P` before
+comparison in it is its proposition. The checker reads the head of `P` before
 each step of computing it, as 3.1 reads a goal, and stops at an entry:
 
-| Claim | Call |
+| Proposition | Call |
 |---|---|
 | `MachineIntegerLess(a, b)`, `MachineIntegerLessOrEqual(a, b)` of two integers of one type | `decide_machine_integer_less`, `decide_machine_integer_less_or_equal` of `machine.lus` |
 | `Equal(a, b)` of two integers of one type | `decide_machine_integer_equal` of `machine.lus` |
@@ -5330,7 +5330,7 @@ where `in_range(i, count)` unfolds to `i < count`, `decide(in_range(i,
 count))` gives what a binding of `in_range(i, count)` needs. A program
 writes it where no operator serves: with `a` and `b` of `u64`,
 `decide(Not(a < b))` decides `Not(MachineIntegerLess(a, b))`, where `a >= b` gives
-`MachineIntegerLessOrEqual(b, a)`. A claim that reaches no entry is LUS2001:
+`MachineIntegerLessOrEqual(b, a)`. A proposition that reaches no entry is LUS2001:
 `decide(Equal(f, g))` of two functions. A definition named `decide` in
 scope is called as it is, and the form is not used.
 
@@ -5380,20 +5380,20 @@ and says what to write:
 - where a type is expected, `NaturalLess`, `NaturalLessOrEqual`, `IntegerLess`, `IntegerLessOrEqual`, `MachineIntegerLess`,
   `MachineIntegerLessOrEqual`, `Before`, `BeforeOrSame`, `PartLess`, `PartLessOrEqual`, `Same` or `Equal`
   called on two arguments by position, one of which has a type of its own,
-  but `Equal` of two floats or of two addresses, whose `==` is another claim;
+  but `Equal` of two floats or of two addresses, whose `==` is another proposition;
   and `Not` of such a call of `Equal` or of `Same`, which is `!=`.
 
   A word that the binder of a number reads by `natural` or `integer` is written so
   in the operator, where no number is expected of it and no other operand
-  is a number by its own type, or, in a claim, an operator of arithmetic:
+  is a number by its own type, or, in a proposition, an operator of arithmetic:
   with `x: u64`, `NaturalLess(x, 10)` is `natural(x) < 10`, since `x < 10` is the order of
   words, and `natural_sum(x, n)` of `n: Natural` is `x + n`;
 - `natural(x)` or `integer(x)`, of an `x` that is no operator, as an operand that the
   operator reads by `natural` or `integer` anyway: where a number is expected of the
   operator, where the other operand is a `Natural` or an `Integer` by its own type,
-  and, in a claim, where the other operand is an operator of arithmetic. So
+  and, in a proposition, where the other operand is an operator of arithmetic. So
   `natural(i) < n` with `n: Natural` is `i < n`, and `natural(x) == natural(y)` stays, since
-  `x == y` is the claim on two words;
+  `x == y` is the proposition on two words;
 - `natural(x)` or `integer(x)`, of an `x` that has a type of its own, where a `Natural`
   or an `Integer` is expected, which reads `x` so anyway: `Array(T, natural(capacity))` is
   `Array(T, capacity)`.
@@ -5439,7 +5439,7 @@ too, so nothing of it runs: `p: ghost u64 = { t: u64 = a + b; t * 2 };`.
 Where no such statement stands, in a type, an erased argument or the erased
 value of a binding, it is the call of its extern where it stands, erased with
 it; its equation is then no hypothesis of the holes after it, and a comparison
-is its `Decision`. A claim and a function of a number are never bound in front:
+is its `Decision`. A proposition and a function of a number are never bound in front:
 each stands where it is written, and is erased.
 
 ### 2.13 Tuple types
@@ -6323,7 +6323,7 @@ section with no variable of the program in scope, and section 2.2 states them.
   `bits_of` of a float literal is its bits. `from_bits` of an integer
   literal is a float literal and stays as it is written. A test or a
   comparison of floats on float literals reduces to `.Yes` or `.No`, as `3 <
-  4` does: a test that holds gives `.Yes(.Reflexivity)`, its claim being an
+  4` does: a test that holds gives `.Yes(.Reflexivity)`, its proposition being an
   equation of `class_of` or of `sign_bit` that computes, and every other
   answer holds the proof the checker decided from the bits, by `class_of`,
   `sign_bit` and `order_key`, which the kernel decides again. So `less(a =
@@ -6813,7 +6813,7 @@ y)` is `y - x - 1 >= 0`, `Not(IntegerLessOrEqual(x, y))` is `x - y - 1 >= 0` and
 `Not(IntegerLess(x, y))` is `x - y >= 0`. `Equal(a, b)` over `Natural` and over `Integer` is
 two facts, `a - b >= 0` and then `b - a >= 0`. `Not(Not(P))`, both `Not`
 written as calls, is read as `P`, over `Natural`, over `Integer` and over `Part`:
-each claim read here is decidable, so the two say the same.
+each proposition read here is decidable, so the two say the same.
 
 A fact over parts is brought to whole coefficients before it is stated. It is
 multiplied by the least common multiple of the denominators of its coefficients
@@ -7275,7 +7275,7 @@ it, and the closure instantiates no lemma on the terms of the goal.
   `Equal(x, y)`, and so for two `Integer` and for two `Part`. It is asked, it never
   asks back.
 - Congruence is taken at every argument position the type of the result
-  does not mention. An argument whose binder is a claim is skipped:
+  does not mention. An argument whose binder is a proposition is skipped:
   `nth(items, i, p)` and `nth(items, j, q)` are equal where `i` and `j`
   are. Where the type of a later parameter mentions a position whose two
   arguments differ, the later argument of one call is cast to its type at
@@ -9647,10 +9647,10 @@ holds, with its proof, and computes, so a proof splits on two values with no
 classical axiom. `Comparison` of the prelude is that answer: `.Less(proof)`,
 `.Equal(proof)` or `.Greater(proof)`, a `free type` whose tag runs, as
 `Decision`'s does. `Or`, a `ghost type` with `.Left(proof)` and
-`.Right(proof)`, is one of two claims.
+`.Right(proof)`, is one of two propositions.
 
 `DecidableOrder(T)`, over copyable data, holds an `Order(T)` and `decide`,
-which takes two values and gives their `Comparison`. Its claims are those of
+which takes two values and gives their `Comparison`. Its propositions are those of
 the `Order` inside, `decidable_order.order.Less(a, b)`, and its `trichotomy`
 is `decide`. `decide` takes no token, so it is a term: it runs under
 `constant`, stands in a type, and a proof may call it. `DecidableEquality(T)`
@@ -9680,7 +9680,7 @@ addition_of_u8: Addition(u8) = .Addition(
 
 `DecidableOrder(T)` is not of class `ghost`, so the constructor names its
 operations (section 2.3). A law the instance writes `_` is a hole of
-function type to a claim, decided by 3.1 under its parameters. An order that
+function type to a proposition, decided by 3.1 under its parameters. An order that
 is not arithmetic gives its laws by name. An instance in the module of its
 trait is named `of_` and what it is over, `stream.of_file`: a definition
 named `u64` would hide the prelude's `u64` in its own signature (section
@@ -9704,7 +9704,7 @@ of `floats.lus`, `addition_of_part` of `memory.lus`. Each owes what its
 operator owes (section 2.12): `Addition(u64)` owes `Fits` and `Under`,
 `Division(i64)` owes `NotZero` and `Divides`, `Subtraction(Natural)` owes `b <=
 a`, and an instance of floats or of parts owes nothing. At an integer type
-`Less` is `a < b` and `LessOrEqual` is `a <= b`, the claims of section 2.12,
+`Less` is `a < b` and `LessOrEqual` is `a <= b`, the propositions of section 2.12,
 and `decide` is at most two comparisons, each one instruction. Floats have
 no order trait: the `<=` of IEEE 754 is no order.
 
@@ -14041,7 +14041,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `external`, or what it is when it is not a declared type: a function type, `Type`. A `match` on an address whose cell holds no `type`, or a `type` whose constructors refine an index: the type of the cell; or whose content holds a value that is no name, no path and no constructor: that value (section 2.6). |
 | LUS2014 | a constructor has no branch | The constructors that fit and have none, each as the branch to write, with its fields named. A `match` on a tuple with no branch: a tuple has one. |
 | LUS2015 | an integer literal does not fit | The literal, the integer type that is expected, and the lowest and the highest value it holds. |
-| LUS2016 | an operator cannot be used here | The reason: an operator of the machine in a position that runs, where nothing binds it in front. In a type and in an erased argument an operator is a claim, a function of a number, or its extern's call where it stands (section 2.12), and none of these is this error. |
+| LUS2016 | an operator cannot be used here | The reason: an operator of the machine in a position that runs, where nothing binds it in front. In a type and in an erased argument an operator is a proposition, a function of a number, or its extern's call where it stands (section 2.12), and none of these is this error. |
 | LUS2017 | a declaration writes bare `Type` | The declaration: "declare the class", `ghost Type`, `tracked Type`, `linear Type` or `free Type`. |
 | LUS2018 | a prefix that does not fit, says nothing, or stands inside a larger type | The prefix, the type it stands on, and its class: `free Heap` and `linear Heap` do not fit, `tracked Heap`, `free u64` and `ghost Natural` say nothing, `tracked u64` says "write `ghost u64`", `Option(ghost Thread(R))` stands inside a larger type. So are `linear function` and `free function`, `ghost function` on a function that its result erases already, a binder of a type known to be used once in a `ghost function` that does not write `ghost`, `ghost` or `tracked` at the head of a result, a mark before `type` that a field used once does not allow, `constant` on a value form, on a term of class `ghost`, a proof or a `Natural`, or inside `constant`, `ghost` on a key, the type `constant T` anywhere but at the head of the type of a binder or of a result, and what is chosen at compile time anywhere but on a definition at the top level or a declared function: a key, a result `constant U`, or a `Type` or family binder of a function that runs, on a lambda, a local function or a function a definition gives back, and a binder or a result in the program of a type that holds a function type with one (section 2.15). The type `constant T` on a key and at the head of a result stands on a type of any class: `-> constant Unit` is no error (section 2.15). The key of an async function after a parameter that is not one: "the key `T` of an async function stands after a parameter that is not one", fix "move `T` before the parameters that are not keys" (section 2.5). |
 | LUS2019 | a class argument does not fit | The argument, its class, and the class the binder asks for: a `T: free Type` given a type that is not `free`, a `T: linear Type` given a type that is not in the program, a `P: tracked Type` given one that is. A binder written `linear` whose type at the call is not in the program: "`x` is written `linear`, so its type is in the program at each call" (section 1.2). For a `match` where a sort is expected, the branch whose class the sort does not hold (rule 2 of 1.3). The result type of an async function that is a token alone: "the result of an async function is a value its frame holds, and this type holds no value of the program", fix "give the token back beside a value, `-> (value: T, token: P)`, or keep it outside the task and give the task what it needs" (section 2.5). |
@@ -14070,7 +14070,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2042 | a `match` on an `Exited` | The scrutinee: "an `Exited` is never taken apart: give it back, in the result of the function, up to `main`" (section 4.2). |
 | LUS2043 | an `await` where no async body stops | One text for each cause, with the line of the `await`, then why and the fix as code: outside an async function, "`await` outside an async function: `name` is not `async`", fix "write `name = async function (...) -> T { ... }`, or await in an async function that calls it"; inside an expression, "the task stops here, and what is evaluated before it would be kept with no name", fix "bind it first: `x = e.await;` in front of the statement, and read `x` where the `await` stood"; in a lambda or a local function, "a lambda is a code address with no state of its own, so it cannot stop", fix "await before the lambda and pass the value in"; in the start value of a loop's state, "the loop has not begun, so no turn of it can stop", fix "bind it before the loop: `first = e.await; loop (x: T = first) { ... }`"; an async function that awaits itself, "`ping` awaits itself, through `pong`: its frame would hold a slot for its own frame, which has no size", fix "write the recursion as a loop over an explicit stack of the work left" (section 2.5). A part of the function not checked because another part failed is not listed, and a failed build of the parts is reported once. |
 | LUS2044 | what lives across an `await` cannot be kept | One text for each cause, naming the value, the field and the line of the `await`, once, then why and the fix: a token in a field that nothing after the `await` names, "`held` cannot live across this `await`: its field `held.listen` is a token that nothing after it names", fix "name `held` after the `await`, which keeps it whole, or take it apart before it"; a value whose type names what the driver gives, "`same` cannot live across this `await`: its type names `done`, which the driver gives again at each step", fix "use `same` before the `await`, or make it again after it from what the driver gives there"; a request that names it, "this request names `host`, which the driver gives the step again where it resumes"; code after a loop that awaits that names what the loop binds, "the code after the loop at line 6 names `count`, which the loop binds", fix "give the `count` of the loop another name"; a request that names a fact a pattern left out, "this request names the `proof` that `.Yes` leaves out at line 18, which has no name", fix "name it where it is bound, `.Yes(proof = below) = i < n`, and leave the argument that reads it out" (section 2.5). |
-| LUS2045 | data taken out of a proof | The claim, and what was taken out of it: "this `match` on a proof of `NaturalLessOrEqual(a, b)` gives a `Natural`: which constructor proved a claim is no data, so it gives a claim or refutes", and "this reads data out of a proof of `Holds(xs)`: only a field that is a claim is read". The fix is a `ghost type` for the data (rule 4 of 1.3). |
+| LUS2045 | data taken out of a proof | The proposition, and what was taken out of it: "this `match` on a proof of `NaturalLessOrEqual(a, b)` gives a `Natural`: which constructor proved a proposition is no data, so it gives a proposition or refutes", and "this reads data out of a proof of `Holds(xs)`: only a field that is a proposition is read". The fix is a `ghost type` for the data (rule 4 of 1.3). |
 | LUS2046 | a name written where an operator is the spelling | What to write and why: "write `a + b`: `+` is the spelling of `natural_sum(a, b)`", "write `i`: `<` reads `i` by `natural`", "write `capacity`: where a `Natural` is expected, `capacity` is read by `natural`", the text that replaces the call or the operand, grouped in `{ }` where what stands around it would bind otherwise (section 2.12). The definition is checked as the name says, so every one is reported. |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. A goal that is a function type to a proposition is decided under its parameters, and is shown as it was asked, with no parameter among the hypotheses: `NotZero(b)`, not the `Empty` left under them. A goal that 3.1 does not read as arithmetic: the goal and why. A `Lexicographic` that goes down by neither case: the counterexample of each (section 2.8). A list given as the content of an array: its length and the length the array owes. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found, or the field of a record asked whole whose cell holds another value (section 4.6). A `Not` of an equality that congruence closure proves no difference of: the note that a lemma proves it. |
