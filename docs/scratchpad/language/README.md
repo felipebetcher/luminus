@@ -248,60 +248,119 @@ with a capital; a function that gives a value does not.
 | `add_wrap`, `add_checked` and the rest | `wrapping_sum`, `checked_sum` and the rest |
 | `lesser` and `greater` of `Nat`, `min`, `max` | `minimum`, `maximum` |
 | `lt`, `le`, `eq`, `ne`, `eq_ref`, `ne_ref` | `decide_less`, `decide_less_equal`, `decide_equal`, `decide_not_equal`: entries of `decide`, which a program never names |
-| `Ord` | `Order`; the `Order` of `atomic.lus` becomes `MemoryOrder`, as C++ names it |
+| `Ord` | `Order` and `DecidableOrder` (below); the `Order` of `atomic.lus` becomes `MemoryOrder`, as C++ names it |
 
 - The arithmetic names are nouns: the five exist as nouns, `remainder`
   has no verb, and the float externs are named so already.
-- Each number has its own `Less` and `sum`, with its types as implicit
-  binders found from the operands, as the sign and the width of `lt` are
-  now. The operator takes the module from the type of an operand. Written
-  out, the name in scope is meant, or the module is written:
-  `machine.Less(a, b)`.
+- Each name is one function of `std/` that reads an instance of its trait
+  (below), and where the table fills the instance it is the operator
+  written out: `Less(i, count)` is `i < count`. What a name means at each
+  number is a field of that number's instance: the `Less` of `Nat`, by
+  recursion, is a field of `Order(Nat)`.
 
 ## Traits of operations
 
-`std/` declares one trait per operation: `Addition`, `Subtraction`,
-`Multiplication`, `Division`, `Remainder`, `Order` (`<`, `<=`, `>`, `>=`
-from one relation) and `Equality` (decides `Equal` in code). A type
-implements the ones it has: a vector has `Addition` and no
-`Multiplication`.
+`std/` declares one trait per operation, and a type implements the ones it
+has: a vector has `Addition` and no `Multiplication`. An instance is passed
+as a key, as in 4.7, with no new word and no search. For a number of the
+language the checker fills the key from a fixed table, as it takes an
+operator's extern. Writing the key the table gives is an error, one
+spelling. A trait a program declares is always passed.
 
-- An instance is passed as a key, as in 4.7, with no new word and no
-  search. Where the type is a number of the language the checker fills the
-  key from a fixed table, as it takes an operator's extern. Writing the
-  key the table gives is an error, one spelling.
-- A generic body calls the field by name: no operator takes a `T`.
-- What an operation owes is a field, `Owes`, nothing by default.
-  `Addition(u64)` owes `Fits`. A generic function that adds asks for a
-  hypothesis decided at the call, so a total over `u64` is refused with
-  its counterexample and one over `Nat` passes.
-- Floats have no `Order` and no `Equality`, as Rust's `f64` is neither
-  `Ord` nor `Eq`: NaN. `Ref(T)` has no `Equality`: its `==` decides the
-  equality of two numbers.
-- The table covers these traits only. A trait a program declares is always
-  passed.
+**Arithmetic.** `Addition`, `Subtraction`, `Multiplication`, `Division` and
+`Remainder`, over `T: Type`. What an operation owes is a field, `Owes`,
+nothing by default: `Addition(u64)` owes `Fits`, `Addition(f64)` owes
+nothing. The class of a field is computed at the instance (rule 2 of 1.3),
+so the `sum` of `Addition(Nat)` is erased and that of `Addition(u64)` runs.
+A generic function that adds asks for a hypothesis decided at the call, so
+a total over `u64` is refused with its counterexample and one over `f64`
+passes.
+
+**Order.** Three traits, each holding the one before it:
+
+- `PartialOrder(T)`, `ghost`: `Less`; `LessEqual`, by default `Less` or
+  `Equal`; `irreflexive` and `transitive`. For an order that is not total,
+  sets by inclusion.
+- `Order(T)`, `ghost`: the same fields and `trichotomy`, with its
+  `PartialOrder` a field computed from them. Every type has it, whether it
+  runs or not. Where `Less` is arithmetic, 3.1 finds the three laws, so an
+  instance writes `Less` alone.
+- `DecidableOrder(T)`, `free`: `order: Order(T)` and `compare`, which runs.
+  A type that runs has this one. A type that does not run has `Order`
+  alone: no code can look at its values. Each type writes one instance.
+
+`compare` takes two addresses and a read access to each, as `vec.get` does
+and as Rust's `cmp(&self, &other)`: a `Vec` or a text is used once, and a
+search that holds part of an access cannot move a value out. It gives
+`Comparison(Less(x, y), Equal(x, y), Less(y, x))` of the two contents, each
+case with its proof, and the accesses back. The proofs come from the
+comparisons of numbers it calls and from `Equal` of a record computed field
+by field; a case given the wrong proof does not check. A function that
+takes a token is an action (4.5) and no proof calls it, so `trichotomy`
+stays a field of `Order`.
+
+**Building an order.** `std/` builds an order with its laws and its
+`compare`, so a declared type rarely proves one by hand:
+
+- `lexicographic`: lists item by item. The first difference decides, and a
+  list that ends first comes first. The order of `Vec` and of text.
+- `pair`: two values. The first decides, and on a tie the second.
+- `by_key`: the order of a key computed from the value, a key that tells
+  any two values apart. `Point` is ordered by the pair `(x, y)`.
+
+Rust's `derive(Ord)`, Mathlib's `LinearOrder.lift'` and Haskell's
+`comparing` do this job. An order no piece builds proves its laws by hand,
+where in Rust a wrong order breaks `sort` with no error.
+
+**Equality.** `Equal` needs no trait. `DecidableEquality(T)`, `free`,
+decides it in code for a type that runs, taking addresses as `compare`
+does.
+
+**Floats** have no order trait and no `DecidableEquality`. The IEEE `<=` is
+no order: `NaN <= NaN` is false, and `0.0 <= -0.0` and `-0.0 <= 0.0` hold
+of two values that are not `Equal`; Rust's documentation of `PartialOrd`
+says so. Their operators come from the table: `Before`, `NotAfter`, `Same`.
+Floats with no NaN, modulo `Same`, a quotient, are ordered by `<`.
+
+**The table** fills `Order` at `Nat`, `Int` and `Part`, `DecidableOrder`
+and `DecidableEquality` at the eight integer types, and the arithmetic
+traits at every number. `Ref(T)` has no `DecidableEquality`: its `==`
+decides the equality of two numbers.
 
 ```
-pub Addition = free type (T: Type) {
-    pub Addition(
-        Owes: function (a: T, b: T) -> prop Type = function (a, b) { Unit },
-        sum: function (a: T, b: T, owes: Owes(a, b)) -> T,
+pub Order = ghost type (T: Type) {
+    pub Order(
+        Less: function (a: T, b: T) -> prop Type,
+        LessEqual: function (a: T, b: T) -> prop Type = function (a, b) { Or(Less(a, b), Equal(a, b)) },
+        irreflexive: function (a: T) -> Not(Less(a, a)),
+        transitive: function (a: T, b: T, c: T, ab: Less(a, b), bc: Less(b, c)) -> Less(a, c),
+        trichotomy: function (a: T, b: T) -> Trichotomy(Less(a, b), Equal(a, b), Less(b, a)),
     ),
 };
 
-pub of_addition: Addition(Vec3) = .Addition(
-    sum = function (a, b, owes) { .Vec3(x = a.x + b.x, y = a.y + b.y, z = a.z + b.z) },
-);
+pub DecidableOrder = free type (T: Type) {
+    pub DecidableOrder(order: Order(T), compare: ...),
+};
+
+// money.lus: a type that does not run; 3.1 finds the laws
+pub of_order: Order(Money) = .Order(Less = function (a, b) { a.cents < b.cents });
+
+// point.lus: a type that runs, ordered by x and then y
+pub of_order: DecidableOrder(Point) = order.by_key(key = function (p) { (p.x, p.y) });
+
+text_order = vec.of_order(T = u8);                         // lexicographic, from the order of u8
+result = text_order.compare(a = left.ref, b = right.ref);  // runs: a loop over the items
+fact: Sorted(text_order.order.Less, keys)                  // a claim reads the Order inside
 
 pub total = function (
     T: free Type,
     addition: const Addition(T),
     never_owes: function (a: T, b: T) -> addition.Owes(a, b),
     zero: T,
-    items: List(T),
+    ...
 ) -> T { ... addition.sum(a = so_far, b = item) ... };
 
-count = total(items = sizes, zero = 0);                                    // Nat: from the table
+cost = total(items = prices, zero = 0.0);                                  // f64: from the table
 moved = total(items = moves, zero = origin, addition = vec3.of_addition);  // Vec3: passed
 bytes = total(items = lengths, zero = 0);                                  // u64: refused, 2^63 + 2^63
 ```
@@ -372,6 +431,12 @@ LUS1012, LUS2037, LUS4016 each keep one way to write a thing.
   https://github.com/rocq-prover/rocq/wiki/The-Logic-of-Coq
 - Rust, one trait per operator:
   https://doc.rust-lang.org/stable/core/ops/trait.Add.html
+- Rust, `PartialOrd`, where the `<=` of floats is no order:
+  https://doc.rust-lang.org/core/cmp/trait.PartialOrd.html
+- Agda's standard library, orders and decidable orders:
+  https://www.cs.cmu.edu/~runmingl/stop/Relation.Binary.Structures.html
+- Mathlib, `LinearOrder` and `LinearOrder.lift'`:
+  https://florisvandoorn.com/LeanCourse25/docs/Mathlib/Order/Defs/LinearOrder.html
 - Swift, API design guidelines:
   https://www.swift.org/documentation/api-design-guidelines/
 - .NET, general naming conventions:
