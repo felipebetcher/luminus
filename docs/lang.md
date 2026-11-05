@@ -8176,7 +8176,11 @@ public external depth: function (P: Type) -> Natural;
   `Self` does. Met again on a variable that one of its branches bound, a
   piece of what it takes apart, with its other terms the same, it adds
   nothing either: a definition that calls itself on a piece gives there what
-  it gives on the whole, by induction. Its other terms may differ too, where
+  it gives on the whole, by induction. A definition by recursion on more
+  than one value, called again on pieces of each, adds nothing either: a
+  term that is a variable a branch bound, in the place of one that reduces
+  no further, is a piece too, as `NaturalLessOrEqual` calls itself on the
+  predecessors of both its numbers. Its other terms may differ too, where
   each reduces on neither side and no fact in scope has answered a part of
   the type: read on terms that do not reduce, its branches read the same
   whichever they are. `FilledRep` calls itself so, on a piece of the layout

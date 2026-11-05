@@ -210,6 +210,10 @@ fn stuck_on_variable(value: &Value) -> Option<(Lvl, MatchId, Env)> {
 /// induction on the value taken apart, so it is `Self` and adds nothing, as a
 /// `type` met again at the same parameters does (`lang.md` 3.6).
 ///
+/// A value that differs as a variable bound at or above `opened`, where the
+/// one of `held` reduces no further, is a piece too: a definition by
+/// recursion on two values calls itself on a piece of each.
+///
 /// With `past` true, another value of the environment may differ too, where
 /// it reduces on neither side: read where no fact compares it with anything,
 /// the branches read the same whichever value it is. The answer is then
@@ -262,6 +266,14 @@ fn on_a_piece<S: Terms>(
         // bound inside the walk of `held`.
         let inside = matches!(other.kind(), ValueKind::Var(lvl, spine) if spine.is_empty() && lvl.0 >= opened.0);
         if inside && conv(kernel, cx.depth(), one, &whole)? {
+            continue;
+        }
+        // A definition by recursion on more than one value takes each apart,
+        // as `NaturalLessOrEqual` calls itself on the predecessors of both
+        // its numbers: the other term is a variable a branch bound inside the
+        // walk, of a term that reduces no further, and no fact in scope names
+        // it. The induction holds for it as for the first (`lang.md` 3.6).
+        if inside && neutral(kernel, one)? {
             continue;
         }
         if !past || !neutral(kernel, one)? || !neutral(kernel, other)? {
