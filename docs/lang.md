@@ -697,7 +697,7 @@ section 2.6 rests on it. Function extensionality and propositional
 extensionality are proofs and no `extern`:
 
 ```
-same: Eq(f, g) = function (x) { add_zero(x) };    // f(x) = add(x, 0) and g(x) = x
+same: Eq(f, g) = function (x) { add_zero(x) };    // f(x) = x + 0 and g(x) = x
 ```
 
 **Cast.** `cast(A, B, e, x)`, with `e: Eq(A, B)` at `Type` and `x: A`, is a
@@ -808,7 +808,7 @@ state   ::= name [ : expr ] [ = expr ]
 branch  ::= pattern block
 pattern ::= . Ctor [ ( field, ... ) ] | ( field, ... ) | name | _
           | pattern as name
-op      ::= * | / | % | + | - | < | ==
+op      ::= * | / | % | + | - | < | <= | > | >= | == | !=
 ```
 
 Punctuation: `;` ends a statement and a definition. The last expression of a
@@ -896,9 +896,11 @@ The grammar leaves these to rules:
 - **`match`** takes an expression. A branch is a pattern and a block; `=>`
   or `,` between branches is an error.
 - **Operators** bind in three levels, from the tightest: `*` `/` `%`; `+`
-  `-`; `<` `==`. The first two are left associative. A comparison does not chain: `a < b < c` is a syntax error. A
-  postfix and a prefix bind tighter than every operator. What an operator
-  owes is section 2.12.
+  `-`; `<` `<=` `>` `>=` `==` `!=`, the six comparisons. The first two are
+  left associative. A comparison does not chain: `a < b <= c` is a syntax
+  error. A postfix and a prefix bind tighter than every operator, so a mark
+  on a comparison is written on a block, `ghost { 0 < count }`. What an
+  operator is and owes is section 2.12.
 - **A part.** Where a `Part` is expected, `1` and `m/n` with two numbers are
   literals. `m/n` there is one literal and no operator, so it stands in a
   type (section 2.10).
@@ -932,16 +934,18 @@ one, "found `t`, expected ...". These have their own:
 Things that do not exist: `?`, `return`, `if`, `while`, `for`, `break`,
 `continue`, a mark of mutability on a binder, shadowing, `:=`, operator
 overloading, operators of bits (`&`, `|`, `^`, `<<`, `>>`: section 2.12),
-implicit destructors, implicit copies, unwinding, type classes with instance
-search.
+`!`, `&&` and `||` (a test is a `match`, and tests chain by bindings with
+exits: section 2.12), implicit destructors, implicit copies, unwinding, type
+classes with instance search.
 
 **Tokens.** A source file is UTF-8, and outside comments and string literals
 it is ASCII. White space only separates tokens.
 
 - The punctuation is `(` `)` `{` `}` `[` `]` `,` `:` `;` `.` `=` `==` `->`
-  `=>` `*` `/` `%` `+` `-` `<`. `=>` is read as one token and no rule takes
-  it, so it is always a syntax error. `&`, `^`, `|` and `>` start no token,
-  and `<<` is two `<`.
+  `=>` `*` `/` `%` `+` `-` `<` `<=` `>` `>=` `!=`. The longest token wins.
+  `=>` is read as one token and no rule takes it, so it is always a syntax
+  error. `&`, `^`, `|` and `!` alone start no token, `<<` is two `<`, and
+  `>>` two `>`.
 - A comment runs from `//` to the end of the line. There is no block
   comment.
 - A name is a letter or `_`, followed by letters, digits and `_`. Names are
@@ -1242,7 +1246,7 @@ pub get = function (
     held: ghost Vec(T = T, A = A, inst = inst),
     read: Access(vector, held, part = _),
     index: usize,
-    in_bounds: Lt(nat(index), length(held.items)),
+    in_bounds: nat(index) < length(held.items),
     solid: Solid(T),
 ) -> (got: T, same: Eq(got, nth(held.items, nat(index), in_bounds)), read) { ... };
 
@@ -1279,8 +1283,8 @@ is read off the text of the signature, never off what the checker inferred.
   the same rule.
 
 ```
-pub le_trans = function (a: Nat, b: Nat, c: Nat, ab: Le(a, b), bc: Le(b, c)) -> Le(a, c) { ... };
-pub nth = ghost function (T: Type, items: List(T), index: Nat, in_bounds: Lt(index, length(items))) -> T { ... };
+pub le_trans = function (a: Nat, b: Nat, c: Nat, ab: a <= b, bc: b <= c) -> a <= c { ... };
+pub nth = ghost function (T: Type, items: List(T), index: Nat, in_bounds: index < length(items)) -> T { ... };
 
 le_trans(le_succ_both(h), k)            // a, b and c occur later: implicit
 le_trans(le_succ_both(h), k, c = m)     // when nothing determines c
@@ -1697,7 +1701,7 @@ reads is a parameter too, after the names the text mentions, in the order of
 the scope, with each name its type mentions. In
 
 ```lus
-f = function (k: u64, small: Lt(nat(k), 10)) -> Type {
+f = function (k: u64, small: nat(k) < 10) -> Type {
     Holder = type { Hold(cells: Array(u64, nat(add_exact(a = k, b = 1).sum))) };
     Holder
 };
@@ -1922,7 +1926,7 @@ pub add = function (a: Nat, b: Nat) -> Nat {
 };
 
 pub Lt = function (m: Nat, n: Nat) -> Type {
-    Le(.Succ(m), n)
+    .Succ(m) <= n
 };
 ```
 
@@ -2359,8 +2363,8 @@ a call of it stands in a type and in an erased function too (rule 6 of
 1.3):
 
 ```
-match v {                  // v: Fin(add(a, b)), with Eq(add(a, b), .Zero) in scope
-    .Fz { absurd() }       // hypothesis Eq(add(a, b), .Succ(n)): 3.1 refutes
+match v {                  // v: Fin(a + b), with a + b == .Zero in scope
+    .Fz { absurd() }       // hypothesis a + b == .Succ(n): 3.1 refutes
     .Fs(k) { absurd() }
 }
 ```
@@ -3329,10 +3333,10 @@ type of the new value.
 
 ```
 fill = function (T: free Type, n: Nat, buffer: Ref(Array(T, n)), old: ghost Array(T, n),
-                 access: Access(buffer, old), count: u64, same: Eq(nat(count), n), value: T)
+                 access: Access(buffer, old), count: u64, same: nat(count) == n, value: T)
     -> (access: Access(buffer, [value; n])) { ... };
 
-demo = function () -> (total: u64, same: Eq(nat(total), 14)) {
+demo = function () -> (total: u64, same: nat(total) == 14) {
     pair: Array(u64, 2) = [3, 4];                    // in the frame, with Access(pair.ref, [3, 4]) in scope
     fill(buffer = pair.ref, count = 2, value = 7);   // the access goes, and comes back as [7; 2]
     (total = pair[0] + pair[1])                      // read by name, through the same access
@@ -3577,8 +3581,8 @@ checker does both, where a field or the whole is asked (section 4.6):
 Point = type { Point(x: u64, y: u64) };
 
 move_right = function (p: Ref(Point), old: ghost Point, write: Access(p, old),
-                       fits: Lt(add(nat(old.x), 1), pow2(64)))
-    -> (x: ghost u64, moved: Eq(nat(x), add(nat(old.x), 1)), write: Access(p, .Point(x, y = old.y))) {
+                       fits: nat(old.x) + 1 < pow2(64))
+    -> (x: ghost u64, moved: nat(x) == nat(old.x) + 1, write: Access(p, .Point(x, y = old.y))) {
     mut p.x = p.x + 1;             // one load and one store, at the offset of `x`
 };
 ```
@@ -3733,7 +3737,7 @@ cells, a `List(Content(T))` of length `n`. The checker knows that length, by
 file, whatever the file imports (section 2.9):
 
 ```
-pub extern array_len: function (T: linear Type, n: Nat, a: ghost Array(T, n)) -> Eq(length(a), n);
+pub extern array_len: function (T: linear Type, n: Nat, a: ghost Array(T, n)) -> length(a) == n;
 ```
 
 So the content of a cell of `Array(T, n)` is `.Init` of that list, or
@@ -3871,18 +3875,18 @@ the content. `cells` is the content of the array, an erased array:
 
 ```
 pub extern read_at: function (T: free Type, n: Nat, at: Ref(Array(T, n)), cells: ghost Array(T, n),
-                              part: Part, i: usize, inside: Lt(nat(i), n),
+                              part: Part, i: usize, inside: nat(i) < n,
                               full: Full(content_at(cells, nat(i))), access: Access(at, cells, part))
     -> (got: T, same: Eq(.Init(got), content_at(cells, nat(i))), access);
 
 pub extern move_out_at: function (T: linear Type, n: Nat, at: Ref(Array(T, n)), cells: ghost Array(T, n),
-                                  i: usize, inside: Lt(nat(i), n),
+                                  i: usize, inside: nat(i) < n,
                                   full: Full(content_at(cells, nat(i))), access: Access(at, cells))
     -> (got: T, same: Eq(.Init(got), content_at(cells, nat(i))),
         access: Access(at, update(cells, nat(i), .Uninit)));
 
 pub extern write_at: function (T: linear Type, n: Nat, at: Ref(Array(T, n)), cells: ghost Array(T, n),
-                               i: usize, inside: Lt(nat(i), n),
+                               i: usize, inside: nat(i) < n,
                                empty: Eq(content_at(cells, nat(i)), .Uninit),
                                access: Access(at, cells), value: T)
     -> (access: Access(at, update(cells, nat(i), value)));
@@ -3920,11 +3924,11 @@ pub at_cell = ghost function (T: linear Type, n: Nat, at: Ref(Array(T, n)), i: N
     retype(at = at_offset(at, i, count = 1), U = T, fits = cell_fits(T))
 };
 
-pub extern index: function (T: linear Type, n: Nat, at: Ref(Array(T, n)), i: usize, inside: Lt(nat(i), n))
+pub extern index: function (T: linear Type, n: Nat, at: Ref(Array(T, n)), i: usize, inside: nat(i) < n)
     -> (cell: Ref(T), same: Eq(cell, at_cell(at, nat(i))));
 
 pub extern slice: function (T: linear Type, n: Nat, at: Ref(Array(T, n)), from: usize, count: usize,
-                            fits: Le(add(nat(from), nat(count)), n))
+                            fits: nat(from) + nat(count) <= n)
     -> (piece: Ref(Array(T, nat(count))), same: Eq(piece, at_offset(at, nat(from), count = nat(count))));
 ```
 
@@ -3958,8 +3962,8 @@ pub extern address_offset: function (
     at: Ref(Array(T, n)),
     i: Nat,
     k: Nat,
-    within: Le(add(i, k), n),
-) -> Eq(nat(address(at = at_offset(at, i, count = k))), add(nat(address(at)), mul(i, size(T))));
+    within: i + k <= n,
+) -> nat(address(at = at_offset(at, i, count = k))) == nat(address(at)) + i * size(T);
 ```
 
 Only the number is said, since the two addresses are of two types. `within`
@@ -4224,7 +4228,7 @@ type of a float operand. Below, `p` is the precision and `b(x)` is
 | `copysign(x, y)` | `Eq(b(result), add(unsigned_bits(p, b(x)), mul(sign_bit(p, b(y)), sign_place(p))))` |
 | `is_negative(x)` | `Dec(Eq(sign_bit(p, b(x)), 1))` |
 | `is_nan(x)`, `is_infinite(x)`, `is_zero(x)`, `is_subnormal(x)` | `Dec(Eq(class_of(p, b(x)), .Nan))`, and so of `.Infinite`, `.Zero` and `.Subnormal` |
-| `less(a, b)`, `less_equal(a, b)`, `equal(a, b)` | `Dec(Before(a, b))`, `Dec(NotAfter(a, b))`, `Dec(Same(a, b))` |
+| `less(a, b)`, `less_equal(a, b)`, `equal(a, b)`, `not_equal(a, b)` | `Dec(Before(a, b))`, `Dec(NotAfter(a, b))`, `Dec(Same(a, b))`, `Dec(Not(Same(a, b)))` |
 | `to_integer(x)` | `(n, same)`, an integer of the type the call names, with `Eq(int(n), saturated(sign, width, p, b(x)))` |
 | `from_integer(n)` | `(x, same)`, a float of the precision the call names, with `Eq(b(x), rounded(p, int(n)))` |
 | `to_precision(x)` | `(result, same)`, a float of the precision the call names, `q`, with `Gives(q, converted_outcome(p, q, b(x)), b(result))` (below) |
@@ -4234,7 +4238,8 @@ too. A comparison reads `order_key(p, b)`: `sign_place(p)` and the bits below
 the sign where the sign is clear, and `sign_place(p)` less them where it is
 set, so -0.0 and +0.0 have one key. `Before(a, b)` is that neither is a NaN,
 `ordered`, and `Lt` of the two keys, `less`; `NotAfter` has `Le`, and `Same`
-has `Eq`. Each comparison with a NaN is `.No`. `saturated` is zero of a NaN,
+has `Eq`. Each comparison with a NaN is `.No`, but `not_equal`, which is
+`.Yes`. `saturated` is zero of a NaN,
 the nearest end of the range of the type of an infinity and of a value past
 it, and the value rounded towards zero of any other. `rounded` is the bits of
 the float nearest the integer, a tie to the one whose last digit is even:
@@ -4573,7 +4578,7 @@ that a cell of `U` is no larger than a cell of `T`, so the cell still ends
 below `2^64`, as a `Ref` says (above):
 
 ```
-pub extern retype: function (T: Type, U: Type, at: Ref(T), fits: Le(size(U), size(T))) -> Ref(U);
+pub extern retype: function (T: Type, U: Type, at: Ref(T), fits: size(U) <= size(T)) -> Ref(U);
 ```
 
 `U` occurs in the result only, so a call names it, `retype(at, U = u64)`, and
@@ -4600,19 +4605,19 @@ address and its number:
 pub extern address: function (T: Type, at: Ref(T)) -> u64;
 
 pub extern with_address: function (T: Type, at: Ref(T), a: u64,
-                                   not_null: Not(Eq(nat(a), 0)),
-                                   fits: Lt(add(nat(a), size(T)), pow2(64)))
+                                   not_null: nat(a) != 0,
+                                   fits: nat(a) + size(T) < pow2(64))
     -> (to: Ref(T), same: Eq(address(at = to), a));
 
 pub extern Exposed: function (T: Type, at: Ref(T)) -> ghost Type;
 
 pub extern expose: function (T: Type, at: Ref(T), content: Content(T), part: Part,
-                             sized: Lt(0, size(T)), access: Access(at, content, part))
+                             sized: 0 < size(T), access: Access(at, content, part))
     -> (number: u64, same: Eq(number, address(at)), exposed: Exposed(at), access);
 
 pub extern from_exposed: function (T: Type, a: u64, at: ghost Ref(T), content: Content(T),
                                    part: Part, exposed: Exposed(at),
-                                   same: Eq(nat(a), nat(address(at))),
+                                   same: nat(a) == nat(address(at)),
                                    access: Access(at, content, part))
     -> (back: Ref(T), is: Eq(back, at), access);
 ```
@@ -4879,7 +4884,7 @@ and each is one instruction (section 5):
 | `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact` | `+`, `-`, `*`, `/` and `%`. Each owes what section 2.12 says, and gives the result with the equation between its value and what it computes |
 | `and`, `or`, `xor` | the and, the or and the exclusive or of the bits of two integers. They owe nothing, and no operator stands for one (section 2.12) |
 | `shift_left`, `shift_right` | the bits shifted by a count below the width (section 2.12). No operator stands for one |
-| `lt`, `eq` | `<` and `==`. Each gives a `Dec`: of `Less(a, b)`, the order of the two values, and of `Eq(a, b)` |
+| `lt`, `le`, `eq`, `ne` | `<`, `<=`, `==` and `!=`, and `>` and `>=` with the operands the other way round. Each gives a `Dec`: of `Less(a, b)` and `LessEqual(a, b)`, the orders of the two values, of `Eq(a, b)`, and of `Not(Eq(a, b))` |
 | `add_wrap`, `sub_wrap`, `mul_wrap` | the wrapping forms. They owe nothing, and give the value modulo `pow2` of the width. No operator stands for one |
 | `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shift_left_checked`, `shift_right_checked` | the checked forms. Each decides when the program runs what its operator or its function owes, and gives a `Result` whose `.Error` carries the refutation |
 | `convert`, `convert_checked`, `convert_wrap` | the conversions (below) |
@@ -4923,6 +4928,7 @@ operands are of an unsigned type. A binder whose branch is `Unit` is left out
 | `Under(op, a, b)` | `Unit` | `IntLt(int_op(op, int(a), int(b)), int_high(width))` |
 | `Misses(op, a, b)` | `Not(Fits(op, a, b))` | a function from `Fits(op, a, b)` to `Not(Under(op, a, b))` |
 | `Less(a, b)` | `Lt(nat(a), nat(b))` | `IntLt(int(a), int(b))` |
+| `LessEqual(a, b)` | `Le(nat(a), nat(b))` | `IntLe(int(a), int(b))` |
 | `NotZero(b)` | `Not(Eq(nat(b), 0))` | `Not(Eq(int(b), 0))` |
 | `Divides(a, b)` | `Unit` | a function from `Eq(int(a), int_low(width))` to `Not(Eq(int(b), -1))` |
 | `DivisionMisses(a, b)` | `Eq(nat(b), 0)` | a function from `Not(Eq(int(b), 0))` to `Eq(int(a), int_low(width))` and `Eq(int(b), -1)` |
@@ -4979,9 +4985,9 @@ pub extern convert: function (
     sign: const Sign,
     width: const Width,
     x: Integer(from_sign, from_width),
-    fits: IntLe(range_low(sign, width), int(x)),
-    under: IntLt(int(x), range_high(sign, width)),
-) -> (to: Integer(sign, width), same: Eq(int(to), int(x)));
+    fits: range_low(sign, width) <= int(x),
+    under: int(x) < range_high(sign, width),
+) -> (to: Integer(sign, width), same: int(to) == int(x));
 
 pub extern convert_checked: function (
     from_sign: const Sign,
@@ -4989,7 +4995,7 @@ pub extern convert_checked: function (
     sign: const Sign,
     width: const Width,
     x: Integer(from_sign, from_width),
-) -> Option((to: Integer(sign, width), same: Eq(int(to), int(x))));
+) -> Option((to: Integer(sign, width), same: int(to) == int(x)));
 
 pub extern convert_wrap: function (
     from_sign: const Sign,
@@ -4997,7 +5003,7 @@ pub extern convert_wrap: function (
     sign: const Sign,
     width: const Width,
     x: Integer(from_sign, from_width),
-) -> (to: Integer(sign, width), same: Eq(pattern(to), int_mod(int(x), pow2(bits(width)))));
+) -> (to: Integer(sign, width), same: pattern(to) == int_mod(int(x), pow2(bits(width))));
 ```
 
 - `from_sign` and `from_width` are those of the source, found from the type of
@@ -5146,23 +5152,35 @@ refutation.
 
 ### 2.12 Operators
 
-Operators exist for the numbers of the machine, the eight integer types and
-the two float types, and `==` for two addresses. The table is fixed: no user
-type can use them and there is no overloading, so an operator is never a
-hidden call. Each one is sugar for an extern of `machine.lus` or of
-`floats.lus`, and each of those is one instruction (section 5). How they bind
-is section 2.1.
+The operators are `+`, `-`, `*`, `/` and `%`, and the six comparisons `<`,
+`<=`, `>`, `>=`, `==` and `!=`. The table is fixed: no user type can use them
+and there is no overloading, so an operator is never a hidden call. How they
+bind is section 2.1.
 
-An operator takes two operands of one integer type, and it takes their sign and
-their width: the keys of its extern are found from the type of an operand, and
-the result of an arithmetic operator has that type. An operand with no type of
-its own takes the type of the other: a literal, and a `match` or a block whose
-value is a literal in some branch, `match done { .Yes { 0 } .No { 1 } } + x`.
-The type that is expected of `+`, `-`, `*`, `/` and `%` is the type of its
-operands, so it reaches two such operands: `limit: u64 = const { 4000 + 96
-};`. `<` and `==` give a `Dec`, and what is expected of it
-says nothing of their operands: two literals there are LUS2002, "cannot
-infer". Two operands of two types are a type error, and one of them
+The type expected of an operator says which operation it is, and its
+position says whether it runs:
+
+- Where a type is expected, a comparison is a claim (**Claims**, below).
+- Where a `Nat` or an `Int` is expected, an operator of arithmetic is the
+  function of that number (**Numbers**, below). So is one where nothing is
+  expected and an operand is a `Nat`, an `Int` or a constructor of one.
+- Anywhere else an operator is the machine's: on the numbers of the
+  machine, the eight integer types and the two float types, and `==` and
+  `!=` on two addresses. Each is sugar for an extern of `machine.lus`, of
+  `floats.lus` or of `memory.lus`, and each of those is one instruction
+  (section 5). In a position that runs it runs, and in an erased one it is
+  erased.
+
+An operator of the machine takes two operands of one integer type, and it
+takes their sign and their width: the keys of its extern are found from the
+type of an operand, and the result of an arithmetic operator has that type.
+An operand with no type of its own takes the type of the other: a literal,
+and a `match` or a block whose value is a literal in some branch, `match done
+{ .Yes { 0 } .No { 1 } } + x`. The type that is expected of `+`, `-`, `*`,
+`/` and `%` is the type of its operands, so it reaches two such operands:
+`limit: u64 = const { 4000 + 96 };`. A comparison gives a `Dec`, and what is
+expected of it says nothing of its operands: two literals there are LUS2002,
+"cannot infer". Two operands of two types are a type error, and one of them
 is converted by name first (section 2.11).
 
 What each operator owes is a hole, decided as in 3.1. Each is a former of
@@ -5171,12 +5189,19 @@ their width:
 
 | Operator | Extern | Owes |
 |---|---|---|
-| `a + b` | `add_exact` | that the sum fits, `Fits(.Add, a, b)` and `Under(.Add, a, b)`: on an unsigned type `Lt(add(nat(a), nat(b)), pow2(w))`, and on a signed type that `int_add(int(a), int(b))` is not below `int_low` and is below `int_high` |
-| `a - b` | `sub_exact` | that the difference fits: on an unsigned type `Le(nat(b), nat(a))`, and on a signed type the same two bounds of `int_sub(int(a), int(b))` |
+| `a + b` | `add_exact` | that the sum fits, `Fits(.Add, a, b)` and `Under(.Add, a, b)`: on an unsigned type `add(nat(a), nat(b)) < pow2(w)`, and on a signed type that `int_add(int(a), int(b))` is not below `int_low` and is below `int_high` |
+| `a - b` | `sub_exact` | that the difference fits: on an unsigned type `b <= a`, and on a signed type the same two bounds of `int_sub(int(a), int(b))` |
 | `a * b` | `mul_exact` | that the product fits, as the sum does. By a literal it is decided. A product of two variables is one atom of 3.1, so it takes a proof in scope that bounds it, or the program calls `mul_checked` |
 | `a / b`, `a % b` | `div_exact`, `rem_exact` | that the divisor is not zero, `NotZero(b)`. On a signed type also `Divides(a, b)`: the divisor is not `-1` where the dividend is the lowest value of the type, the one quotient that does not fit. By a literal both are decided |
-| `a < b` | `lt` | nothing; the value is a `Dec(Less(a, b))`, the order of the two values |
-| `a == b` | `eq` | nothing; the value is a `Dec(Eq(a, b))` |
+| `a < b`, `a <= b` | `lt`, `le` | nothing; the value is a `Dec(Less(a, b))` or a `Dec(LessEqual(a, b))`, the order of the two values |
+| `a > b`, `a >= b` | `lt`, `le` of `b` and `a` | nothing; the value is a `Dec(Less(b, a))` or a `Dec(LessEqual(b, a))` |
+| `a == b`, `a != b` | `eq`, `ne` | nothing; the value is a `Dec(Eq(a, b))` or a `Dec(Not(Eq(a, b)))` |
+
+Operands run left to right. Each operand that runs is bound in front of the
+operator in the order it is written (**Hoisting**, below), so `f() > g()`
+runs `f` first and `g() < f()` runs `g` first: two programs. `>` and `>=`
+give their extern the two operands the other way round, `icmp ult b, a`,
+which is `icmp ugt a, b`, one instruction.
 
 `+` does not wrap and does not trap. It compiles only when the checker proves
 that the sum fits, and when it cannot, the error is the counterexample. Where
@@ -5211,19 +5236,21 @@ holes after it, as the binding of an operator does (below). `.result` of the
 call is its value alone.
 
 **Floats.** On two operands of one float type, `+`, `-`, `*` and `/` are
-`sum`, `difference`, `product` and `quotient` of `floats.lus`, and `<` and
-`==` are `less` and `equal`. The precision is the key of each, found from the
-type of an operand as the sign and the width are of an integer, and an
-operand with no type of its own, a float literal, takes the type of the
-other: `{ a + b } / 2.0`. None of them owes anything: each rounds, and is
-always defined (section 2.10). An arithmetic operator leaves its `Gives`
-fact as an operator on integers leaves its `Is`: of literals it computes, so
-`const { 1.0 / 2.0 }` is 0.5 with its equation. `<` and `==` give a
-`Dec(Before(a, b))` and a `Dec(Same(a, b))`, each `.No` where either is a
-NaN. `%` takes integers alone: on a float it
-is a type error. `fused_multiply_add` and `square_root` are called by
-name, and no operator stands for one: `a * b + c` is a product and a sum,
-two roundings, never one fused.
+`sum`, `difference`, `product` and `quotient` of `floats.lus`, and `<`, `<=`,
+`==` and `!=` are `less`, `less_equal`, `equal` and `not_equal`; `>` and `>=`
+are `less` and `less_equal` of the operands the other way round. The
+precision is the key of each, found from the type of an operand as the sign
+and the width are of an integer, and an operand with no type of its own, a
+float literal, takes the type of the other: `{ a + b } / 2.0`. None of them
+owes anything: each rounds, and is always defined (section 2.10). An
+arithmetic operator leaves its `Gives` fact as an operator on integers leaves
+its `Is`: of literals it computes, so `const { 1.0 / 2.0 }` is 0.5 with its
+equation. `<`, `<=` and `==` give a `Dec(Before(a, b))`, a
+`Dec(NotAfter(a, b))` and a `Dec(Same(a, b))`, each `.No` where either is a
+NaN, and `!=` a `Dec(Not(Same(a, b)))`, `.Yes` there. `%` takes integers
+alone: on a float it is a type error. `fused_multiply_add` and `square_root`
+are called by name, and no operator stands for one: `a * b + c` is a product
+and a sum, two roundings, never one fused.
 
 **Addresses.** `a == b` on two `Ref(T)` compares their numbers. Its value is a
 `Dec(Eq(address(at = a), address(at = b)))`, never a `Dec(Eq(a, b))`: two
@@ -5232,16 +5259,98 @@ addresses of two allocations are never equal, whatever their numbers (section
 they are one cell: where an access to each is in scope, at parts that sum
 above 1, two cells that are not one are apart and their numbers differ
 (`apart`, section 4.6), so equal numbers say that the two are one. It is
-`eq_ref` of `memory.lus`. No other operator takes an address.
+`eq_ref` of `memory.lus`, and `a != b` is `ne_ref`, whose value is a
+`Dec(Not(Eq(address(at = a), address(at = b))))`. No other operator takes an
+address.
+
+**Claims.** Where a type is expected, a comparison is the claim its `Dec`
+decides in code, and nothing of it runs:
+
+| Operands | `a < b` | `a <= b` | `a == b` |
+|---|---|---|---|
+| two integers of one type | `Less(a, b)` | `LessEqual(a, b)` | `Eq(a, b)` |
+| two floats of one type | `Before(a, b)` | `NotAfter(a, b)` | `Same(a, b)` |
+| two `Nat` | `Lt(a, b)` | `Le(a, b)` | `Eq(a, b)` |
+| two `Int` | `IntLt(a, b)` | `IntLe(a, b)` | `Eq(a, b)` |
+| two addresses | none | none | `Eq(address(at = a), address(at = b))` |
+| two values of any other type | none | none | `Eq(a, b)` |
+
+`a > b` and `a >= b` are the claims of `b < a` and `b <= a`, and `a != b` is
+`Not` of the claim of `a == b`. An order of a type that has none is LUS2001.
+The operand with a type of its own is read first, as in code, and the other
+is checked against its type; where the left one cannot be read alone, the
+right one is read first.
+
+A claim is over numbers where an operand is a `Nat` or an `Int`, or an
+operator of arithmetic, which in a claim is the function of a number. An
+operand of a machine type is then read as its number, by `nat` on an
+unsigned type and by `int` on a signed one: with `len: u64` and `n: Nat`,
+`len + 1 <= n` is `Le(add(nat(len), 1), n)`, and with `a`, `b` and `sum` of
+`u64`, `sum == a + b` is `Eq(nat(sum), add(nat(a), nat(b)))`, which is what
+`Is(.Add, sum, a, b)` says.
+
+**Numbers.** Where a `Nat` or an `Int` is expected, `+`, `-`, `*`, `/` and
+`%` are the functions of those numbers, with no width: `add`, `exact_sub`,
+`mul`, `exact_div` and `exact_rem` of `Nat`, and `int_add`, `int_sub`,
+`int_mul`, `int_exact_div` and `int_exact_rem` of `Int`, all of the prelude.
+An operand of a machine type is read by `nat` where a `Nat` is expected, and
+by `int` where an `Int` is. What is expected of the operator reaches its
+operands, through operators of arithmetic. Where nothing is expected, an
+operand of type `Nat` or `Int`, or a constructor of one, `.Succ(n)` or
+`.NonNeg(n)`, makes the operator that number's, and an operand of a machine
+type then makes it the machine's. Such an operator is erased: a value of
+`Nat` and of `Int` is never in the program.
+
+`-` on `Nat` owes `b <= a`, as `-` on an unsigned type does, and
+`exact_sub(a, b, fits)` keeps that proof in its term. `/` and `%` owe a
+divisor that is not zero, `Not(Eq(b, 0))`, on `Nat` and on `Int`. Each owed
+proof is a hole, decided as in 3.1. Nothing else is owed: there is no width.
+Each of the five computes as the total function it stands beside, `sub`,
+`div`, `rem`, `int_div` and `int_rem`, which a program calls by name where
+it means the total one: `sub(a, b)` is `0` where `b` is above `a`.
+
+```
+// joined: Ref(Array(T, len + { cap - len })), cap_ok: len <= cap, with len and cap of u64
+buf: Ref(Array(T, nat(cap))) = joined;   // the proof of len <= cap is inside `-`
+n = len + 1;                             // runs: a u64 sum that owes that it fits
+m: Nat = len + 1;                        // erased: the number nat(len) + 1
+```
+
+**One spelling.** The operator is the one spelling of what it stands for.
+Each of these, written by name, is an error, LUS2046, that names the operator
+and says what to write:
+
+- `add`, `mul`, `exact_sub`, `exact_div`, `exact_rem`, `int_add`, `int_sub`,
+  `int_mul`, `int_exact_div` or `int_exact_rem` called on two arguments by
+  position, where a `Nat` or an `Int` is expected or an argument has a type
+  of its own: `add(a, b)` is `a + b`;
+- where a type is expected, `Lt`, `Le`, `IntLt`, `IntLe`, `Less`,
+  `LessEqual`, `Before`, `NotAfter`, `Same` or `Eq` called on two arguments
+  by position, one of which has a type of its own, but `Eq` of two floats or
+  of two addresses, whose `==` is another claim; and `Not` of such a call of
+  `Eq` or of `Same`, which is `!=`;
+- `nat(x)` or `int(x)`, of an `x` that is no operator, as an operand that the
+  operator reads by `nat` or `int` anyway: where a number is expected of the
+  operator, where the other operand is a `Nat` or an `Int` by its own type,
+  and, in a claim, where the other operand is an operator of arithmetic. So
+  `nat(i) < n` with `n: Nat` is `i < n`, and `nat(x) == nat(y)` stays, since
+  `x == y` is the claim on two words.
+
+An argument has a type of its own where it is no literal, constructor,
+list, hole or lambda, and no local whose type is still to be found, as the
+parameter of a lambda with none written. The definition is checked as the
+name says, which is what the operator makes, so one run reports every such
+call. A definition of the library does not name the operator that stands
+for itself: the body of `Less` writes `nat(a) < nat(b)`.
 
 **Hoisting.** An operator expression is hoisted, left to right, into bindings
 in front of the statement it appears in. `mid = lower + { upper - lower } / 2;`
 is
 
 ```
-t1 = upper - lower;                // e1: Eq(nat(t1), sub(nat(upper), nat(lower)))
-t2 = t1 / 2;                       // e2: Eq(nat(t2), div(nat(t1), 2))
-mid = lower + t2;                  // e3: Eq(nat(mid), add(nat(lower), nat(t2)))
+t1 = upper - lower;                // e1: t1 == sub(nat(upper), nat(lower))
+t2 = t1 / 2;                       // e2: t2 == div(nat(t1), 2)
+mid = lower + t2;                  // e3: mid == lower + t2
 ```
 
 with fresh names, each binding a call of the extern its operator stands for.
@@ -5262,13 +5371,14 @@ expression, after the block's own statements, so its equations stay in scope
 where the names it mentions are: `.Some(value = x) { x + 1 }` binds the sum
 inside the branch.
 
-An operator in an erased position is bound in front of a statement of that
-position, a statement of a block there, which is erased too, so nothing of it
-runs: `p: ghost u64 = { t: u64 = a + b; t * 2 };`. Where no such statement stands,
-in a type, an erased argument or the erased value of a binding, it is an error
-(LUS2016): a binding in front of a statement that runs would run. Types speak
-of machine numbers through `nat`, `int` and the functions of `Nat` and of
-`Int`.
+An operator of the machine in an erased position is bound in front of a
+statement of that position, a statement of a block there, which is erased
+too, so nothing of it runs: `p: ghost u64 = { t: u64 = a + b; t * 2 };`.
+Where no such statement stands, in a type, an erased argument or the erased
+value of a binding, it is the call of its extern where it stands, erased with
+it; its equation is then no hypothesis of the holes after it, and a comparison
+is its `Dec`. A claim and a function of a number are never bound in front:
+each stands where it is written, and is erased.
 
 ### 2.13 Tuple types
 
@@ -5397,7 +5507,7 @@ order (section 2.9).
 ### 2.14 `loop`
 
 ```
-loop (lower: u64 = 0, upper = count, upper_ok: Le(nat(upper), length(items))) {
+loop (lower: u64 = 0, upper = count, upper_ok: nat(upper) <= length(items)) {
     .Yes = lower < upper else {
         .No { .None }
     };
@@ -5532,11 +5642,11 @@ says how far it is filled:
 (Ref, Access) = std.memory;
 
 fill = function (n: Nat, buffer: Ref(Array(u64, n)), access: Access(buffer, [.Uninit; n]),
-                 count: u64, same: Eq(nat(count), n), value: u64)
+                 count: u64, same: nat(count) == n, value: u64)
     -> (access: Access(buffer, [value; n])) {
     loop (
         i: u64 = 0,
-        i_ok: Le(nat(i), n),
+        i_ok: nat(i) <= n,
         access: Access(buffer, append([Content.Init(value); nat(i)], [.Uninit; sub(n, nat(i))])),
     ) {
         .Yes = i < count else {
@@ -5567,7 +5677,7 @@ may depend on the states through it:
 
 ```
 // Seq(T, n): a list of length n, spec data
-filled: Seq(T, m) = loop (k: Nat = m, j: Nat, acc: Seq(T, j) = .Nil, inv: Eq(add(k, j), m)) {
+filled: Seq(T, m) = loop (k: Nat = m, j: Nat, acc: Seq(T, j) = .Nil, inv: k + j == m) {
     match k {
         .Zero { acc }                                           // inv is Eq(j, m) here: 3.4 casts acc
         .Succ(rest) { self(k = rest, acc = .Cons(item, acc)) }  // j by unification, inv by 3.1
@@ -5907,7 +6017,7 @@ Bound = function (i: Nat) -> Type {
     )
 };
 
-bound_frozen = ghost function (i: Nat, below: Lt(i, 2)) -> Bound(i) {
+bound_frozen = ghost function (i: Nat, below: i < 2) -> Bound(i) {
     match i {
         .Zero { (at = low.ref, value = low) }
         .Succ(j) {
@@ -5919,7 +6029,7 @@ bound_frozen = ghost function (i: Nat, below: Lt(i, 2)) -> Bound(i) {
     }
 };
 
-bound = function (index: u64, inside: Lt(nat(index), 2)) -> u64 {
+bound = function (index: u64, inside: nat(index) < 2) -> u64 {
     entry = bounds.ref;
     at = entry[index];                                       // a load from static data
     found: ghost Bound(nat(index)) = bound_frozen(nat(index), inside);  // erased: `found.frozen` is in scope
@@ -7280,7 +7390,7 @@ passing a value with no size produces nothing (section 5) read. A program
 states it with `NoSize(T)` of the prelude:
 
 ```
-pub NoSize = function (T: Type) -> ghost Type { Eq(size_of(layout(T)), 0) };
+pub NoSize = function (T: Type) -> ghost Type { size_of(layout(T)) == 0 };
 ```
 
 A hole of that type is proved by `.Refl` where the size of `T` computes to
@@ -7335,14 +7445,15 @@ and `Array(T, m)` against `Array(U, n)` and `Integer(s, w)` against `Integer(t,
 v)` into two, as it does a `type`.
 
 ```
-// joined: Ref(Array(T, add(nat(len), sub(nat(cap), nat(len))))), and cap_ok: Le(nat(len), nat(cap)) in scope
+// joined: Ref(Array(T, len + { cap - len })), and cap_ok: len <= cap in scope
 buf: Ref(Array(T, nat(cap))) = joined;
 ```
 
 The binding wants a `Ref(Array(T, nat(cap)))`. Unification takes `Ref` and
 `Array` apart, and the two lengths then differ: `nat(cap)` against
-`add(nat(len), sub(nat(cap), nat(len)))`. That is arithmetic with `cap_ok` in
-scope, and the checker inserts the cast. Nothing runs either way: a `cast`
+`add(nat(len), exact_sub(nat(cap), nat(len), _))`, the length that
+`len + { cap - len }` writes. That is arithmetic with `cap_ok` in scope, and
+the checker inserts the cast. Nothing runs either way: a `cast`
 compiles to its argument (section 5). `cast` is still written where the target
 type is written nowhere.
 
@@ -7369,7 +7480,7 @@ pub Valid = ghost type (T: Type, bytes: List(Content(Byte))) {
     pub Valid(
         value: T,
         whole: Eq(whole(layout(T)), .Yes),
-        long: Eq(length(bytes), size(T)),
+        long: length(bytes) == size(T),
         filled: Filled(value),
         bounded: Bounded(value),
         read: Reads(layout(T), rep(value), bytes, 0),
@@ -7456,7 +7567,7 @@ the layout of the type and the value seen through it (section 2.10):
 pub to_bytes = function (T: Type, item: T) -> List(Content(Byte)) {
     fit(size(T), serialize(layout(T), rep(item), 0))
 };
-pub bytes_len = function (T: Type, item: T) -> Eq(length(to_bytes(item)), size(T)) { .. };
+pub bytes_len = function (T: Type, item: T) -> length(to_bytes(item)) == size(T) { .. };
 ```
 
 `serialize(layout, value, at)` gives each part of a size as many bytes as
@@ -7590,7 +7701,7 @@ constructors:
 
 ```
 pub Kept = ghost type (T: Type, bytes: List(Content(Byte)), part: Part) {
-    pub Alone(whole: Eq(whole(layout(T)), .Yes), alone: Eq(part, 1)),
+    pub Alone(whole: Eq(whole(layout(T)), .Yes), alone: part == 1),
     pub Exact(value: T, whole: Eq(whole(layout(T)), .Yes), filled: Filled(value),
         same: Eq(to_bytes(value), bytes)),
 };
@@ -7607,7 +7718,7 @@ the rules of `Valid`. `same` holds by computation where the bytes are
 ```
 pub Pads = function (layout: Layout, value: Rep(layout), bytes: List(Content(Byte)), at: Nat) -> ghost Type { .. };
 pub exact_to_bytes = function (T: Type, item: T, bytes: List(Content(Byte)),
-    whole: Eq(whole(layout(T)), .Yes), long: Eq(length(bytes), size(T)),
+    whole: Eq(whole(layout(T)), .Yes), long: length(bytes) == size(T),
     read: Reads(layout(T), rep(item), bytes, 0), pads: Pads(layout(T), rep(item), bytes, 0))
     -> Eq(to_bytes(item), bytes) { .. };
 ```
@@ -7653,7 +7764,7 @@ numbers is a value of `T`:
 
 ```
 pub Plain = function (T: Type) -> ghost Type {
-    function (values: List(u8), long: Eq(length(numbers(values)), size(T)))
+    function (values: List(u8), long: length(numbers(values)) == size(T))
         -> Valid(T, contents(numbers(values)))
 };
 ```
@@ -8247,7 +8358,7 @@ pub extern move_array: function (
     T: linear Type,
     n: Nat,
     count: usize,
-    same: Eq(nat(count), n),
+    same: nat(count) == n,
     cells: ghost Array(T, n),
     source: Ref(Array(T, n)),
     target: Ref(Array(T, n)),
@@ -8294,8 +8405,8 @@ allocator written in Luminus moves its top by the size of a cell, so it has
 them as words of the program:
 
 ```
-pub extern size_word: function (T: Type) -> (n: usize, same: Eq(nat(n), size(T)));
-pub extern align_word: function (T: Type) -> (n: usize, same: Eq(nat(n), align(T)));
+pub extern size_word: function (T: Type) -> (n: usize, same: nat(n) == size(T));
+pub extern align_word: function (T: Type) -> (n: usize, same: nat(n) == align(T));
 ```
 
 A type is closed at each instance, so the backend writes each as a constant
@@ -8406,14 +8517,14 @@ pub join_device = tracked function (T: Type, at: Ref(T), p: Part, q: Part,
 };
 
 pub cut_device = tracked function (T: linear Type, n: Nat, at: Ref(Array(T, n)), part: Part,
-    k: Nat, within: Le(k, n), device: Device(at, part))
+    k: Nat, within: k <= n, device: Device(at, part))
     -> (left: Device(at_offset(at, 0, count = k), part),
         right: Device(at_offset(at, k, count = sub(n, k)), part)) {
     .Device = device;
     (left = .Device, right = .Device)
 };
 pub mend_device = tracked function (T: linear Type, n: Nat, at: Ref(Array(T, n)), k: Nat,
-    within: Le(k, n), part: Part,
+    within: k <= n, part: Part,
     left: Device(at_offset(at, 0, count = k), part),
     right: Device(at_offset(at, k, count = sub(n, k)), part)) -> (device: Device(at, part)) {
     .Device = left;
@@ -8602,12 +8713,12 @@ holds the state and the result of a thread is allocated by `spawn` with
 ```
 count_zero = function (n: Nat, values: Ref(Array(u64, n)), cells: ghost Array(u64, n),
                        read: Access(values, cells, part = _))
-    -> (count: u64, at_most: Le(nat(count), n), read) { ... };
+    -> (count: u64, at_most: nat(count) <= n, read) { ... };
 
 Half = (values: Ref(Array(u64, 500)), cells: ghost Array(u64, 500), read: Access(values, cells));
 
 Counted = function (state: Half) -> Type {
-    (count: u64, at_most: Le(nat(count), 500), read: Access(state.values, state.cells))
+    (count: u64, at_most: nat(count) <= 500, read: Access(state.values, state.cells))
 };
 
 count_half = function (state: Half, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
@@ -8879,7 +8990,7 @@ A token whose type has no part is taken whole.
 ```
 count_zero = function (n: Nat, values: Ref(Array(u64, n)), cells: ghost Array(u64, n),
                        read: Access(values, cells, part = _))
-    -> (count: u64, at_most: Le(nat(count), n), read) { ... };
+    -> (count: u64, at_most: nat(count) <= n, read) { ... };
 
 same_cells = function (n: Nat, a: Ref(Array(u64, n)), b: Ref(Array(u64, n)),
                        x: ghost Array(u64, n), y: ghost Array(u64, n),
@@ -9083,7 +9194,7 @@ language (LUS9006).
 ```
 pick = function (first: Ref(u64), second: Ref(u64), x: ghost u64, y: ghost u64,
                  left: Access(first, x, part = _), right: Access(second, y, part = _))
-    -> (is_second: Dec(Lt(nat(x), nat(y))),
+    -> (is_second: Dec(nat(x) < nat(y)),
         larger: Ref(u64),
         same: Eq(larger, match is_second { .Yes { second } .No { first } }),
         left, right) { ... };
@@ -9174,12 +9285,12 @@ array is such a cell exactly when it has no cell or its `T` has no size:
 
 ```
 pub extern bounded: tracked function (T: Type, at: Ref(T), content: Content(T), part: Part,
-                                      sized: Lt(0, size(T)), access: Access(at, content, part))
+                                      sized: 0 < size(T), access: Access(at, content, part))
     -> (access, fact: PartLe(part, 1));
 
 pub extern apart: tracked function (T: Type, a: Ref(T), b: Ref(T), x: Content(T), y: Content(T),
                                     p: Part, q: Part, above: PartLt(1, part_sum(p, q)),
-                                    sized: Lt(0, size(T)), left: Access(a, x, p), right: Access(b, y, q))
+                                    sized: 0 < size(T), left: Access(a, x, p), right: Access(b, y, q))
     -> (left, right, fact: Not(Eq(a, b)));
 ```
 
@@ -9461,7 +9572,7 @@ pub binary_search = function (
     values: Ref(Array(T, length(items))),
     read: Access(values, items),
     count: u64,
-    count_ok: Eq(nat(count), length(items)),
+    count_ok: nat(count) == length(items),
     key: T,
     ord: const Ord(T),
     sorted: Sorted(ord.less, items),
@@ -9547,7 +9658,7 @@ pub Allocator = free type {
             -> NoMask(Owned(inst, at, part)),
         objective: function (inst: Instance, T: Type, at: Ref(T), part: Part) -> Objective(Owned(inst, at, part)),
         shallow: function (inst: Instance, T: Type, at: Ref(T), part: Part)
-            -> Lt(depth(Owned(inst, at, part)), .Succ(depth(T))),
+            -> depth(Owned(inst, at, part)) < .Succ(depth(T)),
         objective_instance: Objective(Instance),
         home: function (here: Unit) -> Instance,
     ),
@@ -9661,8 +9772,8 @@ pub Vec = type (T: linear Type, items: List(T), A: Allocator = memory.malloc, in
         len: usize,
         cap: usize,
         buf: Ref(Array(T, nat(cap))),
-        len_ok: Eq(nat(len), length(items)),
-        cap_ok: Le(nat(len), nat(cap)),
+        len_ok: nat(len) == length(items),
+        cap_ok: nat(len) <= nat(cap),
         buf_access: Access(buf, append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
         alloc: A.Owned(inst, buf, 1),
     ),
@@ -9782,7 +9893,7 @@ pub Bound = ghost type {
 pub Below = function (level: Nat, bound: Bound) -> ghost Type {
     match bound {
         .Top { Unit }
-        .At(b) { Lt(level, b) }
+        .At(b) { level < b }
     }
 };
 
@@ -9849,7 +9960,7 @@ pub extern create: tracked function (
     P: function (name: Name) -> tracked Type, Left: function (name: Name) -> tracked Type,
     Kept: tracked Type,
     kind: Kind, level: Nat, thread: ThreadId, bound: Bound,
-    deep: function (name: Name) -> Lt(depth(P(name)), level),
+    deep: function (name: Name) -> depth(P(name)) < level,
     plain: function (name: Name) -> NoMask(P(name)), above: Below(level, bound),
     runs: Runs(kind, thread),
     objective: Owed(kind, function (name: Name) -> Objective(P(name))),
@@ -10466,7 +10577,7 @@ functions:
 pub extern Trade: function (Give: tracked Type, Get: tracked Type, bound: Nat = 0) -> tracked Type;
 
 pub extern make: tracked function (Give: tracked Type, Get: tracked Type, bound: Nat = 0,
-                                   Kept: tracked Type, shallow: Lt(depth(Kept), .Succ(bound)),
+                                   Kept: tracked Type, shallow: depth(Kept) < .Succ(bound),
                                    plain: NoMask(Kept), kept: Kept,
                                    step: tracked function (kept: Kept, give: Give) -> (get: Get))
     -> (trade: Trade(Give, Get, bound));
@@ -10517,7 +10628,7 @@ pub lend = function (
     held: ghost Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),
     index: usize,
-    in_bounds: Lt(nat(index), length(held.items)),
+    in_bounds: nat(index) < length(held.items),
     plain: NoMask(T),
     objective: Objective(T),
 ) -> (
@@ -10632,7 +10743,7 @@ pub time_at = function (v: View, at: Nat) -> Nat { .. };
 pub none: View = .View(.Nil);
 pub join = function (a: View, b: View) -> View { .View(append(a.stamps, b.stamps)) };
 pub ViewLe = ghost type (a: View, b: View) {
-    pub ViewLe(at_each: function (at: Nat) -> Le(time_at(a, at), time_at(b, at))),
+    pub ViewLe(at_each: function (at: Nat) -> time_at(a, at) <= time_at(b, at)),
 };
 
 pub extern In: function (v: View) -> ghost Type;
@@ -11040,14 +11151,14 @@ pub extern compare_exchange: function (
 pub Rmw = ghost type { pub Add, pub Sub, pub Or, pub And };
 pub rmw_value = function (op: Rmw, value: Nat, by: Nat) -> Nat {
     match op {
-        .Add { add(value, by) }
+        .Add { value + by }
         .Sub { sub(value, by) }
         .Or { bitwise(.Or, 64, value, by) }
         .And { bitwise(.And, 64, value, by) }
     }
 };
 pub RmwFits = function (op: Rmw, value: Nat, by: Nat) -> ghost Type {
-    match op { .Add { Lt(add(value, by), pow2(64)) } .Sub { Le(by, value) } .Or { Unit } .And { Unit } }
+    match op { .Add { value + by < pow2(64) } .Sub { by <= value } .Or { Unit } .And { Unit } }
 };
 pub extern rmw: function (
     at: Ref(u64), by: u64, op: const Rmw, order: const Order,
@@ -11060,7 +11171,7 @@ pub extern rmw: function (
     did: Did(order, released, thread),
     mask: Mask(thread, bound),
 ) -> (old: u64, same: Eq(old, value), new: ghost u64,
-      updated: Eq(nat(new), rmw_value(op, nat(value), nat(by))),
+      updated: nat(new) == rmw_value(op, nat(value), nat(by)),
       next: Write, now: View,
       cell: Cell(at, id, rule, new, next),
       seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLe(before, now),
@@ -11168,7 +11279,7 @@ as `Guarded` of `mutex.lus`, over the rule of its flag:
 
 ```
 pub Guarded = tracked type (P: tracked Type, book: Name, tickets: Nat, state: u64) {
-    Free(inner: P, zero: Eq(state, 0)),
+    Free(inner: P, zero: state == 0),
     Taken(ticket: Tickets(book, tickets, 1), busy: Eq(rule(state), .Held)),
 };
 ```
@@ -11346,7 +11457,7 @@ pub extern seq_rmw: function (
     cell: SeqCell(at, id, value), seen: Seen(at, id, part), saw: In(before),
     mask: Mask(thread, bound),
 ) -> (old: u64, same: Eq(old, value), new: ghost u64,
-      updated: Eq(nat(new), rmw_value(op, nat(value), nat(by))),
+      updated: nat(new) == rmw_value(op, nat(value), nat(by)),
       now: View,
       cell: SeqCell(at, id, new), seen: At(Seen(at, id, part), now), saw: In(now),
       after: ViewLe(before, now),
@@ -11450,12 +11561,12 @@ pub extern rise_turn_last: tracked function (
 pub extern rise_below: tracked function (
     at: Ref(u64), id: Name, value: ghost u64, w: Write, r: Write, got: ghost u64,
     cell: RiseCell(at, id, value, w), wrote: Wrote(id, r, got),
-) -> (cell, below: Le(nat(got), nat(value)));
+) -> (cell, below: nat(got) <= nat(value));
 
 pub extern risen: tracked function (
     at: Ref(u64), id: Name, value: ghost u64, w: Write, r1: Write, v1: ghost u64, r2: Write, v2: ghost u64,
     cell: RiseCell(at, id, value, w), first: Wrote(id, r1, v1), second: Wrote(id, r2, v2),
-    le: Le(nat(v1), nat(v2)),
+    le: nat(v1) <= nat(v2),
 ) -> (cell, le: ViewLe(view(r1), view(r2)));
 
 pub extern rise_load: function (
@@ -11465,7 +11576,7 @@ pub extern rise_load: function (
     mask: Mask(thread, bound),
 ) -> (got: u64, r: Write, now: View,
       cell, seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLe(before, now),
-      wrote: Wrote(id, r, got), below: Le(nat(got), nat(value)),
+      wrote: Wrote(id, r, got), below: nat(got) <= nat(value),
       read: Acquired(order, view(r), now, thread),
       mask);
 
@@ -11473,7 +11584,7 @@ pub extern rise_store: function (
     at: Ref(u64), value: u64, order: const Order,
     id: Name, old: ghost u64, w: Write, part: Part, thread: ThreadId, bound: Bound, before: View,
     cell: RiseCell(at, id, old, w), seen: Seen(at, id, part), turn: Turn(at, id, w), saw: In(before),
-    grows: Lt(nat(old), nat(value)), knows: ViewLe(view(w), before),
+    grows: nat(old) < nat(value), knows: ViewLe(view(w), before),
     mask: Mask(thread, bound),
 ) -> (next: Write, now: View,
       cell: RiseCell(at, id, value, next), seen: At(Seen(at, id, part), now), saw: In(now),
@@ -13043,7 +13154,8 @@ definition and every tracked function. After that:
     states on the sign bit alone; `is_negative` an `icmp` of the bits with
     zero; the tests of a class `llvm.is.fpclass`, which reads the bits
     whatever the treatment of subnormal numbers; `less`, `less_equal` and
-    `equal` `fcmp olt`, `ole` and `oeq`, false where either is a NaN;
+    `equal` `fcmp olt`, `ole` and `oeq`, false where either is a NaN, and
+    `not_equal` `fcmp une`, true there;
     `to_integer` `llvm.fptosi.sat` or `llvm.fptoui.sat` by the sign of the
     integer, which round towards zero, saturate, and give zero of a NaN
     where a plain `fptosi` gives poison; `from_integer` `sitofp` or
@@ -13083,7 +13195,7 @@ definition and every tracked function. After that:
     some are several of SSE2 on x86-64, whose baseline has no comparison of
     unsigned lanes and no shift by a count per lane. Of
     `memory.lus` it has the loads and stores above;
-    `eq_ref`, a comparison of two words; `address`, which is `ptrtoaddr`
+    `eq_ref` and `ne_ref`, a comparison of two words; `address`, which is `ptrtoaddr`
     where the LLVM in use has it and `ptrtoint` where it has not, the same
     number; `with_address`, a byte offset by the difference of the two
     numbers; `expose` and `from_exposed`, `ptrtoint` and `inttoptr`. The
@@ -13290,12 +13402,12 @@ the compiler's.
 
 | File | Contents |
 |---|---|
-| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`, and the forms of the two that the checker writes, `cong_with` and `cast_with` (section 3.4); `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `Capturable`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `lesser`, `greater`, `ones`, `leading_zeros`, `trailing_zeros`, `reverse_digits`, `rotation`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`, and of the counts of bits, `ones_below`, `leading_zeros_below` and `trailing_zeros_below`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `int_lesser`, `int_greater`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `cons_same`, `append_nil`, `append_assoc`, `append_same`, `append_nil_front`, `append_cons_front`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `init_same`, `array_len`, `AllFull`, `OnSide`, `FilledRep`, `Full`, `full_parts` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same`, `update_update` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`, `filled_update` and `filled_at`. Every lemma has its proof. `std.prelude`, always in scope |
-| `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`, and `usize`, a name of `u64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `int_range_low` and `int_range_high`, and `int_inj`; `nat_bound`, `nat_inj` and `nonneg_inj`, proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift`, `ShiftedRight`, `Complement`, `Min` and `Max`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shift_left`, `shift_right`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shift_left_checked` and `shift_right_checked`; the conversions `convert`, `convert_checked` and `convert_wrap`; the operations called by name, `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse`, `min`, `max`, `rotate_left`, `rotate_right`, `mul_wide`, `add_carry` and `sub_borrow` (section 2.11). `std.machine`, always in scope |
-| `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `bits_inj`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negate`, `abs`, `copysign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `NotAfter` and `Same`, with `less`, `less_equal` and `equal`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer`; the value and the rounding, the outcomes of the arithmetic, with its six externs, and `converted_outcome`, with `to_precision` (section 2.11). `std.floats` |
+| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`, and the forms of the two that the checker writes, `cong_with` and `cast_with` (section 3.4); `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `Capturable`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `exact_sub`, `exact_div`, `exact_rem`, `Bitwise`, `bitwise`, `lesser`, `greater`, `ones`, `leading_zeros`, `trailing_zeros`, `reverse_digits`, `rotation`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`, and of the counts of bits, `ones_below`, `leading_zeros_below` and `trailing_zeros_below`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_exact_div`, `int_exact_rem`, `int_floor`, `int_mod`, `int_lesser`, `int_greater`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `cons_same`, `append_nil`, `append_assoc`, `append_same`, `append_nil_front`, `append_cons_front`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `init_same`, `array_len`, `AllFull`, `OnSide`, `FilledRep`, `Full`, `full_parts` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same`, `update_update` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`, `filled_update` and `filled_at`. Every lemma has its proof. `std.prelude`, always in scope |
+| `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`, and `usize`, a name of `u64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `int_range_low` and `int_range_high`, and `int_inj`; `nat_bound`, `nat_inj` and `nonneg_inj`, proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `LessEqual`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift`, `ShiftedRight`, `Complement`, `Min` and `Max`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shift_left`, `shift_right`, `lt`, `le`, `eq` and `ne`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shift_left_checked` and `shift_right_checked`; the conversions `convert`, `convert_checked` and `convert_wrap`; the operations called by name, `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse`, `min`, `max`, `rotate_left`, `rotate_right`, `mul_wide`, `add_carry` and `sub_borrow` (section 2.11). `std.machine`, always in scope |
+| `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `bits_inj`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negate`, `abs`, `copysign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `NotAfter` and `Same`, with `less`, `less_equal`, `equal` and `not_equal`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer`; the value and the rounding, the outcomes of the arithmetic, with its six externs, and `converted_outcome`, with `to_precision` (section 2.11). `std.floats` |
 | `rounding.lus` | the error of a rounding, proved (section 2.11): `unit_roundoff`, `half_least`, `least_normal`, `point_of`; `round_error`, `round_error_normal`, `round_exact`, `round_value`, `round_integer`, `round_fraction_round`; of each of `sum`, `difference`, `product`, `quotient` and `fused`, the lemmas `_rounded`, `_error` and `_error_normal`, and `sum_error_relative` and `difference_error_relative`; `sum_integer`, `difference_integer`, `product_integer`, `fused_integer`; `sterbenz`; `half_ulp`, `root_midpoint` and `square_root_midpoint`, with `isqrt_spec`; and the lemmas they stand on, of `length_of`, `floor_log2`, the digits kept and their value. `std.rounding` |
 | `simd.lus` | `Lanes`, `count`, and `Vector`, the one former of the vector types, with its sixteen definitions of 128 and 256 bits, `u8x16` to `i64x2` and `u8x32` to `i64x4`; `lane`, with `lane_bound` and `vector_inj`; `value_of` and `vector_bits`; the values of a statement, `int_before`, `nat_same`, `mask_lane`, `top_set` and `pick`; `splat`, `extract` and `insert`; `shuffled`, `indices_below` and `shuffle`; `add_wrap`, `sub_wrap`, `mul_wrap`, `min` and `max`; `and`, `or`, `xor`, `not`, `shift_left`, `shift_right`, `rotate_left`, `rotate_right`, `popcount`, `clz`, `ctz`, `bswap` and `bitreverse`; `lt`, `eq` and `select`; `sum_lanes`, `bits_lanes`, `least_lanes` and `greatest_lanes`, with `reduce_add`, `reduce_and`, `reduce_or`, `reduce_xor`, `reduce_min` and `reduce_max`; `cell_bits`, `load_lanes`, `load_lanes_aligned`, `store_lanes` and `store_lanes_aligned` (section 2.10). `std.simd` |
-| `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Piece`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`, and `address_offset`, the law of their numbers; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `heap_instance`, `Heap`, `Alloc`; the trait `Allocator` and its one instance `malloc` over `allocate`, `allocate_array`, `resize_array`, `deallocate`, `deallocate_array`, with `HeapState`, `HeapAlloc` and `HeapFits`; `size_word` and `align_word`; `move_array`, `leak`, `alloca`; `libc` with `deallocate_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
+| `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Piece`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`, and `address_offset`, the law of their numbers; `eq_ref`, `ne_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `heap_instance`, `Heap`, `Alloc`; the trait `Allocator` and its one instance `malloc` over `allocate`, `allocate_array`, `resize_array`, `deallocate`, `deallocate_array`, with `HeapState`, `HeapAlloc` and `HeapFits`; `size_word` and `align_word`; `move_array`, `leak`, `alloca`; `libc` with `deallocate_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Str`, `Event`, `Host`, whose index is the trace, `puts`, `fork_host`, `join_host`, `Aside`, `set_aside`, `take_back`, `put_back`, `open_heap`, `close_heap`, `Blocking`, `Exited`, `exit` (section 4.2) |
 | `system.lus` | the operating system over its C functions, which are not `pub`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `never`, `Clock`, `now`, `after`, `elapsed`, `Woken`, `sleep`, `sleep_until`; `Variable`, `environment_variable`; `descriptor_number`; `Endpoint`, `loopback`, `socket_tcp`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`, `set_nonblocking`, `OnPeer`, `shutdown_write`; `Readiness`, `Interest`, `wait_readable`, `wait_writable`, `wait_until`; `Stopped` (below) |
 | `io.lus` | async functions over the requests of `driver.lus`: `read_exact`, `write_all` and `read_line`, which return their progress, and `Short`, why a loop ended before its count (below) |
@@ -13747,7 +13859,7 @@ name of another module is written behind the module's whole path,
 | LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `extern`, or what it is when it is not a declared type: a function type, `Type`. A `match` on an address whose cell holds no `type`, or a `type` whose constructors refine an index: the type of the cell; or whose content holds a value that is no name, no path and no constructor: that value (section 2.6). |
 | LUS2014 | a constructor has no branch | The constructors that fit and have none, each as the branch to write, with its fields named. A `match` on a tuple with no branch: a tuple has one. |
 | LUS2015 | an integer literal does not fit | The literal, the integer type that is expected, and the lowest and the highest value it holds. |
-| LUS2016 | an operator cannot be used here | The reason: an erased position with no statement of its own to put the operator in front of, such as a type or an erased argument. A type speaks of numbers through `nat`, `int` and the functions of `Nat` and of `Int`. |
+| LUS2016 | an operator cannot be used here | The reason: an operator of the machine in a position that runs, where nothing binds it in front. In a type and in an erased argument an operator is a claim, a function of a number, or its extern's call where it stands (section 2.12), and none of these is this error. |
 | LUS2017 | a declaration writes bare `Type` | The declaration: "declare the class", `ghost Type`, `tracked Type`, `linear Type` or `free Type`. |
 | LUS2018 | a prefix that does not fit, says nothing, or stands inside a larger type | The prefix, the type it stands on, and its class: `free Heap` and `linear Heap` do not fit, `tracked Heap`, `free u64` and `ghost Nat` say nothing, `tracked u64` says "write `ghost u64`", `Option(ghost Thread(R))` stands inside a larger type. So are `linear function` and `free function`, `ghost function` on a function that its result erases already, a binder of a type known to be used once in a `ghost function` that does not write `ghost`, `ghost` or `tracked` at the head of a result, a mark before `type` that a field used once does not allow, `const` on a value form, on a term of class `ghost`, a proof or a `Nat`, or inside `const`, `ghost` on a key, the type `const T` anywhere but at the head of the type of a binder or of a result, and what is chosen at compile time anywhere but on a definition at the top level or a declared function: a key, a result `const U`, or a `Type` or family binder of a function that runs, on a lambda, a local function or a function a definition gives back, and a binder or a result in the program of a type that holds a function type with one (section 2.15). The type `const T` on a key and at the head of a result stands on a type of any class: `-> const Unit` is no error (section 2.15). The key of an async function after a parameter that is not one: "the key `T` of an async function stands after a parameter that is not one", fix "move `T` before the parameters that are not keys" (section 2.5). |
 | LUS2019 | a class argument does not fit | The argument, its class, and the class the binder asks for: a `T: free Type` given a type that is not `free`, a `T: linear Type` given a type that is not in the program, a `P: tracked Type` given one that is. A binder written `linear` whose type at the call is not in the program: "`x` is written `linear`, so its type is in the program at each call" (section 1.2). For a `match` where a sort is expected, the branch whose class the sort does not hold (rule 2 of 1.3). The result type of an async function that is a token alone: "the result of an async function is a value its frame holds, and this type holds no value of the program", fix "give the token back beside a value, `-> (value: T, token: P)`, or keep it outside the task and give the task what it needs" (section 2.5). |
@@ -13777,6 +13889,7 @@ name of another module is written behind the module's whole path,
 | LUS2043 | an `await` where no async body stops | One text for each cause, with the line of the `await`, then why and the fix as code: outside an async function, "`await` outside an async function: `name` is not `async`", fix "write `name = async function (...) -> T { ... }`, or await in an async function that calls it"; inside an expression, "the task stops here, and what is evaluated before it would be kept with no name", fix "bind it first: `x = e.await;` in front of the statement, and read `x` where the `await` stood"; in a lambda or a local function, "a lambda is a code address with no state of its own, so it cannot stop", fix "await before the lambda and pass the value in"; in the start value of a loop's state, "the loop has not begun, so no turn of it can stop", fix "bind it before the loop: `first = e.await; loop (x: T = first) { ... }`"; an async function that awaits itself, "`ping` awaits itself, through `pong`: its frame would hold a slot for its own frame, which has no size", fix "write the recursion as a loop over an explicit stack of the work left" (section 2.5). A part of the function not checked because another part failed is not listed, and a failed build of the parts is reported once. |
 | LUS2044 | what lives across an `await` cannot be kept | One text for each cause, naming the value, the field and the line of the `await`, once, then why and the fix: a token in a field that nothing after the `await` names, "`held` cannot live across this `await`: its field `held.listen` is a token that nothing after it names", fix "name `held` after the `await`, which keeps it whole, or take it apart before it"; a value whose type names what the driver gives, "`same` cannot live across this `await`: its type names `done`, which the driver gives again at each step", fix "use `same` before the `await`, or make it again after it from what the driver gives there"; a request that names it, "this request names `host`, which the driver gives the step again where it resumes"; code after a loop that awaits that names what the loop binds, "the code after the loop at line 6 names `count`, which the loop binds", fix "give the `count` of the loop another name"; a request that names a fact a pattern left out, "this request names the `proof` that `.Yes` leaves out at line 18, which has no name", fix "name it where it is bound, `.Yes(proof = below) = i < n`, and leave the argument that reads it out" (section 2.5). |
 | LUS2045 | data taken out of a proof | The claim, and what was taken out of it: "this `match` on a proof of `Le(a, b)` gives a `Nat`: which constructor proved a claim is no data, so it gives a claim or refutes", and "this reads data out of a proof of `Holds(xs)`: only a field that is a claim is read". The fix is a `ghost type` for the data (rule 4 of 1.3). |
+| LUS2046 | a name written where an operator is the spelling | What to write and the operator: "write `a + b`: `+` is the spelling of `add(a, b)`", "write `i`: `<` is the spelling of `nat(i)`", the text that replaces the call or the operand, grouped in `{ }` where what stands around it would bind otherwise (section 2.12). The definition is checked as the name says, so every one is reported. |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. A goal that is a function type to a proposition is decided under its parameters, and is shown as it was asked, with no parameter among the hypotheses: `NotZero(b)`, not the `Empty` left under them. A goal that 3.1 does not read as arithmetic: the goal and why. A `Lex` that goes down by neither case: the counterexample of each (section 2.8). A list given as the content of an array: its length and the length the array owes. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found, or the field of a record asked whole whose cell holds another value (section 4.6). A `Not` of an equality that congruence closure proves no difference of: the note that a lemma proves it. |
 | LUS3003 | `NoSize` fails | The field that has a size, the two constructors whose results unify or may unify, or that the layout of the type is not known where the hole stands. |
@@ -13894,7 +14007,7 @@ the real output:
  "end": {"line": 125, "column": 51, "offset": 5648},
  "message": "the measure does not go down",
  "data": {"asked_by": "measure",
-          "goal": "Lt(sub(nat(upper), nat(mid)), sub(nat(upper), nat(lower)))",
+          "goal": "sub(nat(upper), nat(mid)) < sub(nat(upper), nat(lower))",
           "hypotheses": ["upper_ok", "the proof of `lower < upper` bound by `.Yes` at line 113"],
           "counterexample": {"nat(lower)": "0", "nat(upper)": "1", "nat(mid)": "0"}},
  "notes": []}
