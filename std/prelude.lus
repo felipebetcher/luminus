@@ -1588,8 +1588,8 @@ int_remainder: Remainder(Int) = .Remainder(
 // One function for each operation, which reads an instance of its trait.
 // Where the table fills the instance, the name is the operator written out,
 // and it stands unapplied: `Sorted(Less, items)`.
-pub Less = function (T: Type, order: Order(T), a: T, b: T) -> ghost Type { order.Less(a, b) };
-pub LessOrEqual = function (T: Type, order: Order(T), a: T, b: T) -> ghost Type {
+pub Less = function (T: Type, order: const Order(T), a: T, b: T) -> ghost Type { order.Less(a, b) };
+pub LessOrEqual = function (T: Type, order: const Order(T), a: T, b: T) -> ghost Type {
     order.LessOrEqual(a, b)
 };
 

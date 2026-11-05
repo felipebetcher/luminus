@@ -120,9 +120,13 @@ pub fn assign<'r>(
         let Some(entry) = entries.get(at) else {
             continue;
         };
-        let found = findable.get(at).copied().unwrap_or(false);
+        // A binder of a trait of operations is filled by the table where its
+        // type is a number of the language, so a call leaves it out as it
+        // leaves out what unification finds (`lang.md` 4.7).
+        let table = crate::table::is_trait(ctx, &entry.ty)?;
+        let found = findable.get(at).copied().unwrap_or(false) || table;
         let left_out = match callee {
-            Callee::Runtime => binder.key || entry.class == Class4::Zero,
+            Callee::Runtime => binder.key || entry.class == Class4::Zero || table,
             Callee::Erased => found,
         };
         // A token of a counted callee is found by the search, and nothing

@@ -1297,6 +1297,105 @@ table! {
     /// request whose operation it cannot see switches on its constructors
     /// (`lang.md` 2.5).
     DriverOp: "driver" "Op" Type;
+    ///
+    /// The traits of operations of the prelude, whose instances the table
+    /// gives at the numbers of the language (`lang.md` 4.7).
+    PreludeOrder: "prelude" "Order" Type;
+    PreludeDecidableOrder: "prelude" "DecidableOrder" Type;
+    PreludeDecidableEquality: "prelude" "DecidableEquality" Type;
+    PreludeAddition: "prelude" "Addition" Type;
+    PreludeSubtraction: "prelude" "Subtraction" Type;
+    PreludeMultiplication: "prelude" "Multiplication" Type;
+    PreludeDivision: "prelude" "Division" Type;
+    PreludeRemainder: "prelude" "Remainder" Type;
+    ///
+    /// The instances the table gives, one for each number and trait.
+    PreludeNatOrder: "prelude" "nat_order" Global;
+    PreludeNatAddition: "prelude" "nat_addition" Global;
+    PreludeNatSubtraction: "prelude" "nat_subtraction" Global;
+    PreludeNatMultiplication: "prelude" "nat_multiplication" Global;
+    PreludeNatDivision: "prelude" "nat_division" Global;
+    PreludeNatRemainder: "prelude" "nat_remainder" Global;
+    PreludeIntOrder: "prelude" "int_order" Global;
+    PreludeIntAddition: "prelude" "int_addition" Global;
+    PreludeIntSubtraction: "prelude" "int_subtraction" Global;
+    PreludeIntMultiplication: "prelude" "int_multiplication" Global;
+    PreludeIntDivision: "prelude" "int_division" Global;
+    PreludeIntRemainder: "prelude" "int_remainder" Global;
+    MemoryPartAddition: "memory" "part_addition" Global;
+    MemoryPartMultiplication: "memory" "part_multiplication" Global;
+    MachineU8Order: "machine" "u8_order" Global;
+    MachineU8DecidableOrder: "machine" "u8_decidable_order" Global;
+    MachineU8DecidableEquality: "machine" "u8_decidable_equality" Global;
+    MachineU8Addition: "machine" "u8_addition" Global;
+    MachineU8Subtraction: "machine" "u8_subtraction" Global;
+    MachineU8Multiplication: "machine" "u8_multiplication" Global;
+    MachineU8Division: "machine" "u8_division" Global;
+    MachineU8Remainder: "machine" "u8_remainder" Global;
+    MachineU16Order: "machine" "u16_order" Global;
+    MachineU16DecidableOrder: "machine" "u16_decidable_order" Global;
+    MachineU16DecidableEquality: "machine" "u16_decidable_equality" Global;
+    MachineU16Addition: "machine" "u16_addition" Global;
+    MachineU16Subtraction: "machine" "u16_subtraction" Global;
+    MachineU16Multiplication: "machine" "u16_multiplication" Global;
+    MachineU16Division: "machine" "u16_division" Global;
+    MachineU16Remainder: "machine" "u16_remainder" Global;
+    MachineU32Order: "machine" "u32_order" Global;
+    MachineU32DecidableOrder: "machine" "u32_decidable_order" Global;
+    MachineU32DecidableEquality: "machine" "u32_decidable_equality" Global;
+    MachineU32Addition: "machine" "u32_addition" Global;
+    MachineU32Subtraction: "machine" "u32_subtraction" Global;
+    MachineU32Multiplication: "machine" "u32_multiplication" Global;
+    MachineU32Division: "machine" "u32_division" Global;
+    MachineU32Remainder: "machine" "u32_remainder" Global;
+    MachineU64Order: "machine" "u64_order" Global;
+    MachineU64DecidableOrder: "machine" "u64_decidable_order" Global;
+    MachineU64DecidableEquality: "machine" "u64_decidable_equality" Global;
+    MachineU64Addition: "machine" "u64_addition" Global;
+    MachineU64Subtraction: "machine" "u64_subtraction" Global;
+    MachineU64Multiplication: "machine" "u64_multiplication" Global;
+    MachineU64Division: "machine" "u64_division" Global;
+    MachineU64Remainder: "machine" "u64_remainder" Global;
+    MachineI8Order: "machine" "i8_order" Global;
+    MachineI8DecidableOrder: "machine" "i8_decidable_order" Global;
+    MachineI8DecidableEquality: "machine" "i8_decidable_equality" Global;
+    MachineI8Addition: "machine" "i8_addition" Global;
+    MachineI8Subtraction: "machine" "i8_subtraction" Global;
+    MachineI8Multiplication: "machine" "i8_multiplication" Global;
+    MachineI8Division: "machine" "i8_division" Global;
+    MachineI8Remainder: "machine" "i8_remainder" Global;
+    MachineI16Order: "machine" "i16_order" Global;
+    MachineI16DecidableOrder: "machine" "i16_decidable_order" Global;
+    MachineI16DecidableEquality: "machine" "i16_decidable_equality" Global;
+    MachineI16Addition: "machine" "i16_addition" Global;
+    MachineI16Subtraction: "machine" "i16_subtraction" Global;
+    MachineI16Multiplication: "machine" "i16_multiplication" Global;
+    MachineI16Division: "machine" "i16_division" Global;
+    MachineI16Remainder: "machine" "i16_remainder" Global;
+    MachineI32Order: "machine" "i32_order" Global;
+    MachineI32DecidableOrder: "machine" "i32_decidable_order" Global;
+    MachineI32DecidableEquality: "machine" "i32_decidable_equality" Global;
+    MachineI32Addition: "machine" "i32_addition" Global;
+    MachineI32Subtraction: "machine" "i32_subtraction" Global;
+    MachineI32Multiplication: "machine" "i32_multiplication" Global;
+    MachineI32Division: "machine" "i32_division" Global;
+    MachineI32Remainder: "machine" "i32_remainder" Global;
+    MachineI64Order: "machine" "i64_order" Global;
+    MachineI64DecidableOrder: "machine" "i64_decidable_order" Global;
+    MachineI64DecidableEquality: "machine" "i64_decidable_equality" Global;
+    MachineI64Addition: "machine" "i64_addition" Global;
+    MachineI64Subtraction: "machine" "i64_subtraction" Global;
+    MachineI64Multiplication: "machine" "i64_multiplication" Global;
+    MachineI64Division: "machine" "i64_division" Global;
+    MachineI64Remainder: "machine" "i64_remainder" Global;
+    FloatsF32Addition: "floats" "f32_addition" Global;
+    FloatsF32Subtraction: "floats" "f32_subtraction" Global;
+    FloatsF32Multiplication: "floats" "f32_multiplication" Global;
+    FloatsF32Division: "floats" "f32_division" Global;
+    FloatsF64Addition: "floats" "f64_addition" Global;
+    FloatsF64Subtraction: "floats" "f64_subtraction" Global;
+    FloatsF64Multiplication: "floats" "f64_multiplication" Global;
+    FloatsF64Division: "floats" "f64_division" Global;
 }
 
 impl Known {

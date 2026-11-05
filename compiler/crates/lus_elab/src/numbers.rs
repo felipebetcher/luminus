@@ -981,7 +981,7 @@ pub(crate) fn of_the_machine<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<
 }
 
 /// Whether a type is `Part` of `memory.lus`.
-fn is_part<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> bool {
+pub(crate) fn is_part<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> bool {
     let part = ctx.cx().signature().builtins().type_con(Known::MemoryPart);
     matches!(ty, Value::TypeCon(id, _) if part == Some(*id))
 }

@@ -1043,6 +1043,11 @@ fn match_with<'r>(
     // comes first for it (`lang.md` 2.3): its default waits for the search.
     // Of an erased callee, a binder that the entries or the expected type
     // fixed already is implicit, and unification came first for it too.
+    // A binder of a trait of operations at a number of the language, left
+    // out, takes the number's instance, after unification and before a
+    // default (`lang.md` 4.7).
+    let left_out_now: Vec<bool> = plan.given.iter().map(Option::is_none).collect();
+    fill_from_table(ctx, binders, &list, &metas, &left_out_now, origin)?;
     let counted = kind_of(&list, call) == Callee::Runtime;
     if !call.inside && !counted {
         for (at, binder) in list.iter().enumerate() {
@@ -1121,6 +1126,7 @@ fn match_with<'r>(
     // (`lang.md` 2.3). The default of an erased one goes in where the
     // statement ends: a hypothesis that answers a proposition of the call
     // may fix it first.
+    fill_from_table(ctx, binders, &list, &metas, &left_out, origin)?;
     if !call.inside && counted {
         for (at, binder) in list.iter().enumerate() {
             let (Some(default), true) = (binder.default, left_out.get(at) == Some(&true)) else {
@@ -2446,6 +2452,43 @@ fn left_out_slot<'r>(
 /// The default of a binder the call left out, under the arguments before
 /// it, checked against the binder's type at this call (`lang.md` 2.3). One
 /// that does not fit is LUS2022, which names the binder and the value.
+/// The binders a call left out whose type is a trait of operations at a
+/// number of the language, each given that number's instance by the table
+/// (`lang.md` 4.7). A binder that unification or a token already fixed keeps
+/// what it has.
+///
+/// # Cost
+///
+/// For each binder left out and still open, its type and one lookup in
+/// [`crate::table::instance`].
+fn fill_from_table<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binders: &Binders<'r>,
+    list: &[Binder],
+    metas: &[Value<'r>],
+    left_out: &[bool],
+    origin: Origin,
+) -> Elab<'r, ()> {
+    for (at, binder) in list.iter().enumerate() {
+        if left_out.get(at) != Some(&true) {
+            continue;
+        }
+        let Some(meta) = metas.get(at) else {
+            continue;
+        };
+        if !matches!(ctx.force(meta)?, Value::Flex(..)) {
+            continue;
+        }
+        let ty = binder_type(ctx, binders, metas, at, *binder)?;
+        let Some(term) = crate::table::instance(ctx, &ty)? else {
+            continue;
+        };
+        let value = ctx.eval(term)?;
+        ctx.unify(origin, &value, meta)?;
+    }
+    Ok(())
+}
+
 fn default_here<'r>(
     ctx: &mut Ctx<'_, 'r>,
     binders: &Binders<'r>,

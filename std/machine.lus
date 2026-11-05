@@ -866,7 +866,7 @@ u8_compare = function (a: u8, b: u8) -> Comparison(a < b, a == b, b < a) {
         }
     }
 };
-u8_order: DecidableOrder(u8) = .DecidableOrder(
+u8_decidable_order: DecidableOrder(u8) = .DecidableOrder(
     decide = u8_compare,
     order = .Order(
         function (a, b) { a < b },
@@ -878,7 +878,8 @@ u8_order: DecidableOrder(u8) = .DecidableOrder(
         _,
     ),
 );
-u8_equality: DecidableEquality(u8) = .DecidableEquality(decide = function (a, b) { a == b });
+u8_order: Order(u8) = u8_decidable_order.order;
+u8_decidable_equality: DecidableEquality(u8) = .DecidableEquality(decide = function (a, b) { a == b });
 u8_addition: Addition(u8) = .Addition(
     sum = function (a, b, owes = (fits, under)) { a + b },
     Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
@@ -919,7 +920,7 @@ u16_compare = function (a: u16, b: u16) -> Comparison(a < b, a == b, b < a) {
         }
     }
 };
-u16_order: DecidableOrder(u16) = .DecidableOrder(
+u16_decidable_order: DecidableOrder(u16) = .DecidableOrder(
     decide = u16_compare,
     order = .Order(
         function (a, b) { a < b },
@@ -931,7 +932,8 @@ u16_order: DecidableOrder(u16) = .DecidableOrder(
         _,
     ),
 );
-u16_equality: DecidableEquality(u16) = .DecidableEquality(decide = function (a, b) { a == b });
+u16_order: Order(u16) = u16_decidable_order.order;
+u16_decidable_equality: DecidableEquality(u16) = .DecidableEquality(decide = function (a, b) { a == b });
 u16_addition: Addition(u16) = .Addition(
     sum = function (a, b, owes = (fits, under)) { a + b },
     Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
@@ -972,7 +974,7 @@ u32_compare = function (a: u32, b: u32) -> Comparison(a < b, a == b, b < a) {
         }
     }
 };
-u32_order: DecidableOrder(u32) = .DecidableOrder(
+u32_decidable_order: DecidableOrder(u32) = .DecidableOrder(
     decide = u32_compare,
     order = .Order(
         function (a, b) { a < b },
@@ -984,7 +986,8 @@ u32_order: DecidableOrder(u32) = .DecidableOrder(
         _,
     ),
 );
-u32_equality: DecidableEquality(u32) = .DecidableEquality(decide = function (a, b) { a == b });
+u32_order: Order(u32) = u32_decidable_order.order;
+u32_decidable_equality: DecidableEquality(u32) = .DecidableEquality(decide = function (a, b) { a == b });
 u32_addition: Addition(u32) = .Addition(
     sum = function (a, b, owes = (fits, under)) { a + b },
     Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
@@ -1025,7 +1028,7 @@ u64_compare = function (a: u64, b: u64) -> Comparison(a < b, a == b, b < a) {
         }
     }
 };
-u64_order: DecidableOrder(u64) = .DecidableOrder(
+u64_decidable_order: DecidableOrder(u64) = .DecidableOrder(
     decide = u64_compare,
     order = .Order(
         function (a, b) { a < b },
@@ -1037,7 +1040,8 @@ u64_order: DecidableOrder(u64) = .DecidableOrder(
         _,
     ),
 );
-u64_equality: DecidableEquality(u64) = .DecidableEquality(decide = function (a, b) { a == b });
+u64_order: Order(u64) = u64_decidable_order.order;
+u64_decidable_equality: DecidableEquality(u64) = .DecidableEquality(decide = function (a, b) { a == b });
 u64_addition: Addition(u64) = .Addition(
     sum = function (a, b, owes = (fits, under)) { a + b },
     Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
@@ -1078,7 +1082,7 @@ i8_compare = function (a: i8, b: i8) -> Comparison(a < b, a == b, b < a) {
         }
     }
 };
-i8_order: DecidableOrder(i8) = .DecidableOrder(
+i8_decidable_order: DecidableOrder(i8) = .DecidableOrder(
     decide = i8_compare,
     order = .Order(
         function (a, b) { a < b },
@@ -1090,7 +1094,8 @@ i8_order: DecidableOrder(i8) = .DecidableOrder(
         _,
     ),
 );
-i8_equality: DecidableEquality(i8) = .DecidableEquality(decide = function (a, b) { a == b });
+i8_order: Order(i8) = i8_decidable_order.order;
+i8_decidable_equality: DecidableEquality(i8) = .DecidableEquality(decide = function (a, b) { a == b });
 i8_addition: Addition(i8) = .Addition(
     sum = function (a, b, owes = (fits, under)) { a + b },
     Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
@@ -1131,7 +1136,7 @@ i16_compare = function (a: i16, b: i16) -> Comparison(a < b, a == b, b < a) {
         }
     }
 };
-i16_order: DecidableOrder(i16) = .DecidableOrder(
+i16_decidable_order: DecidableOrder(i16) = .DecidableOrder(
     decide = i16_compare,
     order = .Order(
         function (a, b) { a < b },
@@ -1143,7 +1148,8 @@ i16_order: DecidableOrder(i16) = .DecidableOrder(
         _,
     ),
 );
-i16_equality: DecidableEquality(i16) = .DecidableEquality(decide = function (a, b) { a == b });
+i16_order: Order(i16) = i16_decidable_order.order;
+i16_decidable_equality: DecidableEquality(i16) = .DecidableEquality(decide = function (a, b) { a == b });
 i16_addition: Addition(i16) = .Addition(
     sum = function (a, b, owes = (fits, under)) { a + b },
     Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
@@ -1184,7 +1190,7 @@ i32_compare = function (a: i32, b: i32) -> Comparison(a < b, a == b, b < a) {
         }
     }
 };
-i32_order: DecidableOrder(i32) = .DecidableOrder(
+i32_decidable_order: DecidableOrder(i32) = .DecidableOrder(
     decide = i32_compare,
     order = .Order(
         function (a, b) { a < b },
@@ -1196,7 +1202,8 @@ i32_order: DecidableOrder(i32) = .DecidableOrder(
         _,
     ),
 );
-i32_equality: DecidableEquality(i32) = .DecidableEquality(decide = function (a, b) { a == b });
+i32_order: Order(i32) = i32_decidable_order.order;
+i32_decidable_equality: DecidableEquality(i32) = .DecidableEquality(decide = function (a, b) { a == b });
 i32_addition: Addition(i32) = .Addition(
     sum = function (a, b, owes = (fits, under)) { a + b },
     Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
@@ -1237,7 +1244,7 @@ i64_compare = function (a: i64, b: i64) -> Comparison(a < b, a == b, b < a) {
         }
     }
 };
-i64_order: DecidableOrder(i64) = .DecidableOrder(
+i64_decidable_order: DecidableOrder(i64) = .DecidableOrder(
     decide = i64_compare,
     order = .Order(
         function (a, b) { a < b },
@@ -1249,7 +1256,8 @@ i64_order: DecidableOrder(i64) = .DecidableOrder(
         _,
     ),
 );
-i64_equality: DecidableEquality(i64) = .DecidableEquality(decide = function (a, b) { a == b });
+i64_order: Order(i64) = i64_decidable_order.order;
+i64_decidable_equality: DecidableEquality(i64) = .DecidableEquality(decide = function (a, b) { a == b });
 i64_addition: Addition(i64) = .Addition(
     sum = function (a, b, owes = (fits, under)) { a + b },
     Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },

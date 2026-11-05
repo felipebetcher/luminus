@@ -592,7 +592,9 @@ pub bad = function (a: u64, b: u64) -> u64 {
     assert_eq!(out.codes(), vec!["LUS2001"]);
     let found = out.field("found");
     assert!(
-        found.first().is_some_and(|text| text.starts_with("Decision(")),
+        found
+            .first()
+            .is_some_and(|text| text.starts_with("Decision(")),
         "{found:?}"
     );
 }

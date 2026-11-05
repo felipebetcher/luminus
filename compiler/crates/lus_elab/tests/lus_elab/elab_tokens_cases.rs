@@ -212,7 +212,11 @@ fn a_scrutinee_that_is_a_call_is_split_on_its_binding() {
         "{}",
         out.dump
     );
-    assert!(out.dump.contains("cast(Decision(IntegerLess("), "{}", out.dump);
+    assert!(
+        out.dump.contains("cast(Decision(IntegerLess("),
+        "{}",
+        out.dump
+    );
 }
 
 /// The scrutinee is a name bound to a call, which unfolds to the call: it
@@ -258,7 +262,11 @@ fn an_address_an_equation_ties_to_a_match_on_a_call_is_answered_under_each_case(
         &[],
     );
     assert!(out.dump.contains("cast(Ref(Integer("), "{}", out.dump);
-    assert!(out.dump.contains("cast(Decision(IntegerLess("), "{}", out.dump);
+    assert!(
+        out.dump.contains("cast(Decision(IntegerLess("),
+        "{}",
+        out.dump
+    );
 }
 
 /// An address stuck on a local and, under `.Yes` of it, on a call: the

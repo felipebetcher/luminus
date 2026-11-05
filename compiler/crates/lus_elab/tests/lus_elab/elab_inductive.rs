@@ -455,7 +455,10 @@ fn a_literal_and_the_constructors_of_nat_are_one_value() {
     assert_eq!(out.codes(), Vec::<String>::new());
     // `.Refl` needs its two sides to be one value, and they are: the
     // parameter it took from the expected type is the number.
-    assert_eq!(out.dump, "p : Equal(Nat, Succ(Zero), 1)\np = Refl(Nat, 1)\n");
+    assert_eq!(
+        out.dump,
+        "p : Equal(Nat, Succ(Zero), 1)\np = Refl(Nat, 1)\n"
+    );
 }
 
 #[test]
