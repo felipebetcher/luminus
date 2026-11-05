@@ -144,10 +144,11 @@ either_refutes_reverse = function (T: Type, order: Order(T), a: T, b: T, either:
 
 // The partial order of a total order, for a lemma about partial orders. Its
 // `LessOrEqual` is the order's own, and the two laws that tie it to `Less` and
-// `Equal` come from `trichotomy`. `objective` says that a value of `T` holds
-// no fact of a thread, which the refutation that a lambda builds captures
-// (lang.md 2.5); a call writes `_`, and the checker decides it.
-public partial = function (T: Type, order: Order(T), objective: Objective(T)) -> PartialOrder(T) {
+// `Equal` come from `trichotomy`. `objective` and `order_objective` say that a
+// value of `T` and the order hold no fact of a thread, which the refutation
+// that a lambda builds captures (lang.md 2.5); a call writes `_` for each, and
+// the checker decides them.
+public partial = function (T: Type, order: Order(T), objective: Objective(T), order_objective: Objective(Order(T))) -> PartialOrder(T) {
     .PartialOrder(
         order.Less,
         order.LessOrEqual,

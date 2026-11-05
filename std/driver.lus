@@ -2701,7 +2701,8 @@ public all_below_holds_for_larger_bound = function (cells: List(Content(u64)), b
                 .Uninitialized { (.Unit, self(rest, bound, larger, all.tail, more)) }
                 .Initialized(value) {
                     below: value < bound = all.head;
-                    (_, self(rest, bound, larger, all.tail, more))
+                    here: value < larger = _;
+                    (here, self(rest, bound, larger, all.tail, more))
                 }
             }
         }
@@ -7862,7 +7863,8 @@ find_ended = function (
     (result = every) = or(a = above, b = below);
     (got = ended_first, right = loaded) = load_ended(front = at.front.pointer, j = first, ids = ids, part = part, words = shared, right = right);
     counted = array_length(cells);
-    .LiveWord(is_first, worth_first, m = m_first) = masked_cell_is_live_word(masked, _, i = first);
+    first_inside: first < length(cells) = _;
+    .LiveWord(is_first, worth_first, m = m_first) = masked_cell_is_live_word(masked, first_inside, i = first);
     (got = current_first, same = got_first, access = live_first) = memory.read_at(at = at.front.live.pointer, i = first, inside = within, access = live);
     first_word = transitivity(read_word_is_held_word(got_first, is_first), worth_first);
     (result = ready_first, same = ready_first_is) = and(a = ended_first, b = current_first);
@@ -7911,7 +7913,8 @@ any_ended = function (
 ) -> (ready: u64, root: Mask(thread, .Top), right: Right(at.front.pointer, ids, part), live: Access(at.front.live.pointer, cells)) {
     (got = ended_first, right = loaded) = load_ended(front = at.front.pointer, j = first, ids = ids, part = part, words = shared, right = right);
     counted = array_length(cells);
-    .LiveWord(is_first, worth_first, m = m_first) = masked_cell_is_live_word(masked, _, i = first);
+    first_inside: first < length(cells) = _;
+    .LiveWord(is_first, worth_first, m = m_first) = masked_cell_is_live_word(masked, first_inside, i = first);
     (got = current_first, access = live_first) = memory.read_at(at = at.front.live.pointer, i = first, inside = within, access = live);
     (result = ready_first) = and(a = ended_first, b = current_first);
     // Every bit, built from a word read here: a closed `2^64 - 1` in a type
@@ -7988,7 +7991,8 @@ find_live = function (
             .No(refutation = differ) {
                 (count = b, same = lowest) = count_trailing_zeros(a = pick);
                 nonzero: natural(pick) != 0 = function (zero) { differ(equal_naturals_give_equal_unsigned(zero, a = pick, b = 0)) };
-                below: trailing_zeros(64, pick) < 64 = trailing_zeros_are_below_width(63, pick, nonzero, _);
+                word_fits: natural(pick) < power_of_two(64) = _;
+                below: trailing_zeros(64, pick) < 64 = trailing_zeros_are_below_width(63, pick, nonzero, word_fits);
                 small: natural(b) < 64 = _;
                 at_lowest: b == trailing_zeros(64, pick) = _;
                 one = transitivity(congruence(function (x) { bit_at(pick, x) }, at_lowest), bit_at_trailing_zeros_is_one(64, pick, below));

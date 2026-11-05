@@ -860,8 +860,14 @@ public external wrapping_convert: function (
 // 3.1).
 machine_integer_less_is_irreflexive = function (sign: Sign, width: Width, a: MachineInteger(sign, width), less: a < a) -> Empty {
     match sign {
-        .Unsigned { _ }
-        .Signed { _ }
+        .Unsigned {
+            numbers: natural(a) < natural(a) = less;
+            absurd()
+        }
+        .Signed {
+            numbers: integer(a) < integer(a) = less;
+            absurd()
+        }
     }
 };
 
@@ -875,28 +881,55 @@ machine_integer_less_is_transitive = function (
     bc: b < c,
 ) -> a < c {
     match sign {
-        .Unsigned { _ }
-        .Signed { _ }
+        .Unsigned {
+            first: natural(a) < natural(b) = ab;
+            second: natural(b) < natural(c) = bc;
+            below: natural(a) < natural(c) = _;
+            below
+        }
+        .Signed {
+            first: integer(a) < integer(b) = ab;
+            second: integer(b) < integer(c) = bc;
+            below: integer(a) < integer(c) = _;
+            below
+        }
     }
 };
 
 not_below_gives_at_most = function (sign: Sign, width: Width, a: MachineInteger(sign, width), b: MachineInteger(sign, width), no_less: Not(b < a))
     -> a <= b {
     match sign {
-        .Unsigned { _ }
-        .Signed { _ }
+        .Unsigned {
+            not_above: Not(natural(b) < natural(a)) = no_less;
+            at_most: natural(a) <= natural(b) = _;
+            at_most
+        }
+        .Signed {
+            not_above: Not(integer(b) < integer(a)) = no_less;
+            at_most: integer(a) <= integer(b) = _;
+            at_most
+        }
     }
 };
 
 at_most_gives_not_below = function (sign: Sign, width: Width, a: MachineInteger(sign, width), b: MachineInteger(sign, width), at_most: a <= b)
     -> Not(b < a) {
     match sign {
-        .Unsigned { _ }
-        .Signed { _ }
+        .Unsigned {
+            numbers: natural(a) <= natural(b) = at_most;
+            refuted: Not(natural(b) < natural(a)) = _;
+            refuted
+        }
+        .Signed {
+            numbers: integer(a) <= integer(b) = at_most;
+            refuted: Not(integer(b) < integer(a)) = _;
+            refuted
+        }
     }
 };
 
-// Of two values that differ, one not below the other is above it.
+// Of two values that differ, one not below the other is above it. Two
+// values of one type are one where their numbers are (`integer_injective`).
 neither_below_nor_equal_is_above = function (
     sign: Sign,
     width: Width,
@@ -906,8 +939,18 @@ neither_below_nor_equal_is_above = function (
     differ: a != b,
 ) -> b < a {
     match sign {
-        .Unsigned { _ }
-        .Signed { _ }
+        .Unsigned {
+            not_below: Not(natural(a) < natural(b)) = not_less;
+            apart: natural(a) != natural(b) = function (same) { differ(equal_naturals_give_equal_unsigned(same, a = a, b = b)) };
+            above: natural(b) < natural(a) = _;
+            above
+        }
+        .Signed {
+            not_below: Not(integer(a) < integer(b)) = not_less;
+            apart: integer(a) != integer(b) = function (same) { differ(integer_injective(same, a = a, b = b)) };
+            above: integer(b) < integer(a) = _;
+            above
+        }
     }
 };
 
@@ -933,8 +976,8 @@ decide_order_of_machine_integer = function (
 // claims of `decide` are those of the order inside it as written.
 public order_of_machine_integer = function (sign: constant Sign, width: constant Width) -> Order(MachineInteger(sign, width)) {
     .Order(
-        function (a, b) { a < b },
-        function (a, b) { a <= b },
+        Less,
+        LessOrEqual,
         function (a, less) { machine_integer_less_is_irreflexive(a, less) },
         function (a, b, c, ab, bc) { machine_integer_less_is_transitive(a, b, c, ab, bc) },
         function (a = a, b = b) { decide_order_of_machine_integer(a, b) },
@@ -948,8 +991,8 @@ public decidable_order_of_machine_integer = function (sign: constant Sign, width
     .DecidableOrder(
         decide = function (a, b) { decide_order_of_machine_integer(a, b) },
         order = .Order(
-            function (a, b) { a < b },
-            function (a, b) { a <= b },
+            Less,
+            LessOrEqual,
             function (a, less) { machine_integer_less_is_irreflexive(a, less) },
             function (a, b, c, ab, bc) { machine_integer_less_is_transitive(a, b, c, ab, bc) },
             function (a = a, b = b) { decide_order_of_machine_integer(a, b) },

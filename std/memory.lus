@@ -710,8 +710,38 @@ part_less_is_irreflexive = function (a: Part, less: a < a) -> Empty {
     absurd()
 };
 
+// Each claim times the bottom of the third part, then the bottom of `b`
+// cancelled: a product of two unknowns is one unknown to a hole, so the
+// laws of the product say which products are one.
 part_less_is_transitive = function (a: Part, b: Part, c: Part, ab: a < b, bc: b < c) -> a < c {
-    _
+    top_a = part_top(a);
+    top_b = part_top(b);
+    top_c = part_top(c);
+    bottom_a = part_bottom(a);
+    bottom_b = part_bottom(b);
+    bottom_c = part_bottom(c);
+    first: top_a * bottom_b < top_b * bottom_a = ab;
+    second: top_b * bottom_c < top_c * bottom_b = bc;
+    one = natural_product_by_positive_keeps_less(top_a * bottom_b, top_b * bottom_a, bottom_c, first, part_bottom_is_positive(c));
+    two = natural_product_by_positive_keeps_less(top_b * bottom_c, top_c * bottom_b, bottom_a, second, part_bottom_is_positive(a));
+    turn_ab = natural_product_is_associative(top_a, bottom_b, bottom_c);
+    turn_ac = natural_product_is_associative(top_a, bottom_c, bottom_b);
+    swap_a = congruence(function (k: Natural) -> Natural { top_a * k }, natural_product_is_commutative(bottom_b, bottom_c));
+    turn_ba = natural_product_is_associative(top_b, bottom_a, bottom_c);
+    turn_bc = natural_product_is_associative(top_b, bottom_c, bottom_a);
+    swap_b = congruence(function (k: Natural) -> Natural { top_b * k }, natural_product_is_commutative(bottom_a, bottom_c));
+    turn_cb = natural_product_is_associative(top_c, bottom_b, bottom_a);
+    turn_ca = natural_product_is_associative(top_c, bottom_a, bottom_b);
+    swap_c = congruence(function (k: Natural) -> Natural { top_c * k }, natural_product_is_commutative(bottom_b, bottom_a));
+    scaled: top_a * bottom_c * bottom_b < top_c * bottom_a * bottom_b = _;
+    match top_a * bottom_c < top_c * bottom_a {
+        .Yes(proof = below) { below }
+        .No(refutation = not_below) {
+            at_most: top_c * bottom_a <= top_a * bottom_c = _;
+            more = natural_product_keeps_less_or_equal(top_c * bottom_a, top_a * bottom_c, bottom_b, at_most);
+            absurd()
+        }
+    }
 };
 
 part_not_below_gives_at_most = function (a: Part, b: Part, no_less: Not(b < a)) -> a <= b {
@@ -1823,6 +1853,7 @@ public held_ranges_do_not_overlap = tracked function (
                             )
                         }
                         .No(refutation = later) {
+                            turned: 1 < q + p = _;
                             (left = other, right = back, never = contra) = meet_apart(
                                 at,
                                 i = j,
@@ -1833,6 +1864,7 @@ public held_ranges_do_not_overlap = tracked function (
                                 y = x,
                                 p = q,
                                 q = p,
+                                above = turned,
                                 sized = sized,
                                 second = first,
                                 left = right,

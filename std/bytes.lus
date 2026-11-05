@@ -862,7 +862,7 @@ public window_of_fit_part_matches_part = function (
     fits: s <= n,
     window: take(n, seen) == fit(n, fit(s, serial)),
 ) -> take(s, seen) == fit(s, serial) {
-    transitivity(shorter_window_still_matches(s, n, seen, fit(s, serial), fits, window), fit_of_fit_is_shorter_fit(s, n, serial, fits))
+    transitivity(shorter_window_still_matches(s, n, seen, fit(s, serial), fits, window), fit_of_fit_is_shorter_fit(s, s, serial, _))
 };
 
 // The window of what follows the first `k` bytes.
@@ -1024,8 +1024,10 @@ public cells_read_from_their_window = function (
                             size + length(rest) * size,
                             append(serial(item), cells_bytes(serial, size, rest)),
                         ) = window;
-                    here: take(size, drop(at, bytes)) == fit(size, serial(item)) = window_matches_first_part(size, size + length(rest) * size, drop(at, bytes), serial(item), cells_bytes(serial, size, rest), _, _, split);
-                    after = window_matches_second_part(size + length(rest) * size, bytes, at, serial(item), cells_bytes(serial, size, rest), _, known, split);
+                    room: size <= size + length(rest) * size = _;
+                    covered: size <= length(serial(item)) = _;
+                    here: take(size, drop(at, bytes)) == fit(size, serial(item)) = window_matches_first_part(size, size + length(rest) * size, drop(at, bytes), serial(item), cells_bytes(serial, size, rest), room, covered, split);
+                    after = window_matches_second_part(size + length(rest) * size, bytes, at, serial(item), cells_bytes(serial, size, rest), room, known, split);
                     left: truncated_difference(size + length(rest) * size, size) == length(rest) * size = _;
                     next: take(length(rest) * size, drop(at + size, bytes)) == fit(length(rest) * size, cells_bytes(serial, size, rest)) = window_holds_at_equal_bounds(bytes, cells_bytes(serial, size, rest), .Reflexivity, left, after);
                     (

@@ -334,7 +334,7 @@ decide_order_from = function (
                         .Equal(proof = tie) {
                             same_item: nth(L, index, _) == nth(R, index, _) = transitivity(symmetry(at_left), transitivity(tie, at_right));
                             next = index + 1;
-                            stepped: next == .Successor(index) = _;
+                            stepped: next == Natural.Successor(index) = _;
                             left_next = drops_at_equal_counts_are_equal(L, stepped);
                             right_next = drops_at_equal_counts_are_equal(R, stepped);
                             (comparison = rest) = self(

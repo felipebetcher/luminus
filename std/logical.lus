@@ -783,7 +783,10 @@ low_bit = function (r: Natural, rest: Positive) -> Positive {
 bits_of_natural = function (n: Natural, fuel: Accessible(Less, n) = every_natural_is_accessible()) -> Positive {
     match n {
         .Zero { .One }
-        .Successor(m) { low_bit(natural_total_remainder(m, 2), self(n = half(m), fuel = fuel.below(_))) }
+        .Successor(m) {
+            smaller: half(m) < Natural.Successor(m) = _;
+            low_bit(natural_total_remainder(m, 2), self(n = half(m), fuel = fuel.below(smaller)))
+        }
     }
 };
 
