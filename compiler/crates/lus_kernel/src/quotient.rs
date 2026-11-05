@@ -72,7 +72,9 @@ pub(crate) fn respected<S: Terms>(
     let ValueKind::TypeCon(_, args) = ty.kind() else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    let [carrier, related] = args.as_slice() else {
+    // The parameters of `Quotient`: the carrier, the relation and the fact
+    // that the carrier is objective (`lang.md` 1.5).
+    let [carrier, related, objective] = args.as_slice() else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
     let branches = kernel.store.branches(data.branches).to_vec();
@@ -90,7 +92,12 @@ pub(crate) fn respected<S: Terms>(
     let class_of = |value: &Value| {
         Value::new(ValueKind::Ctor(
             class,
-            few![carrier.clone(), related.clone(), value.clone()],
+            few![
+                carrier.clone(),
+                related.clone(),
+                objective.clone(),
+                value.clone()
+            ],
         ))
     };
     let at_a = eval(kernel, &cx.env().push(class_of(&a)), data.motive)?;

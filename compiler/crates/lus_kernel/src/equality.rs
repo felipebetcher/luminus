@@ -655,19 +655,26 @@ fn constructors<S: Terms>(
     };
     let (mut mine, mut theirs) = (written(kernel, left)?, written(kernel, right)?);
     // Two classes are equal where their values are `Equivalent`, the least
-    // equivalence that holds the relation, and a side written with no
-    // `.Class` is stuck: a quotient has no eta (`lang.md` 1.5).
+    // equivalence that holds the relation, with the fact that the carrier is
+    // objective the quotient holds; a side written with no `.Class` is
+    // stuck: a quotient has no eta (`lang.md` 1.5).
     if crate::quotient::is_quotient(kernel, *type_con) {
         let equivalent = kernel
             .signature
             .builtins()
             .type_con(Known::PreludeEquivalent);
         return Ok(match (mine, theirs, args.as_slice(), equivalent) {
-            (Some((_, a)), Some((_, b)), [carrier, related, ..], Some(equivalent)) => {
+            (Some((_, a)), Some((_, b)), [carrier, related, objective, ..], Some(equivalent)) => {
                 match (a.last(), b.last()) {
                     (Some(u), Some(v)) => Some(Value::new(ValueKind::TypeCon(
                         equivalent,
-                        few![carrier.clone(), related.clone(), u.clone(), v.clone()],
+                        few![
+                            carrier.clone(),
+                            related.clone(),
+                            objective.clone(),
+                            u.clone(),
+                            v.clone()
+                        ],
                     ))),
                     _ => None,
                 }
