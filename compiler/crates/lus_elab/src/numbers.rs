@@ -813,7 +813,7 @@ fn claim<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, (TermId, Value<'r>
 }
 
 /// The type of a term the checker built here.
-fn type_here<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, Value<'r>> {
+pub(crate) fn type_here<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, Value<'r>> {
     let mut locals = ctx.scope_locals();
     let (cx, levels) = ctx.core_mut();
     Ok(lus_core::check::typing::type_of(

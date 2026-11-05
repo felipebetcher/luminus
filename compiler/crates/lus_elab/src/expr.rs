@@ -179,7 +179,13 @@ fn check_form<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, expected: &Value<'r>) -> 
             let origin = ctx.origin_of_expr(expr);
             check_against(ctx, term, &found, expected, origin)
         }
-        Expr::Call { head, args } => call::check_call(ctx, expr, head, args, expected),
+        Expr::Call { head, args } => match crate::decide::form(ctx, expr, head, args)? {
+            Some((term, found)) => {
+                let origin = ctx.origin_of_expr(expr);
+                check_against(ctx, term, &found, expected, origin)
+            }
+            None => call::check_call(ctx, expr, head, args, expected),
+        },
         Expr::Block { stmts, tail } if !stmts.is_empty() => {
             let made = block::nested(ctx, expr, Some(expected), &mut |ctx| {
                 let term = block::check_block(ctx, expr, stmts, tail, expected)?;
@@ -870,7 +876,10 @@ pub fn infer<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, (TermId, Value
         },
         Expr::SelfFn => infer_self(ctx, expr, false),
         Expr::SelfType => infer_self(ctx, expr, true),
-        Expr::Call { head, args } => call::infer_call(ctx, expr, head, args),
+        Expr::Call { head, args } => match crate::decide::form(ctx, expr, head, args)? {
+            Some(made) => Ok(made),
+            None => call::infer_call(ctx, expr, head, args),
+        },
         Expr::Block { stmts, tail } if !stmts.is_empty() => {
             block::nested(ctx, expr, None, &mut |ctx| {
                 block::infer_block(ctx, expr, stmts, tail)

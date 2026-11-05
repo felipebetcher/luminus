@@ -1554,6 +1554,15 @@ int_compare = ghost function (x: Int, y: Int) -> Comparison(x < y, x == y, y < x
     }
 };
 
+// The decision of `Not(P)` from one of `P`: its two cases swapped. `decide`
+// takes it where no instruction decides the negation (lang.md 2.12).
+pub decide_not = function (P: ghost Type, decided: Decision(P), objective: Objective(P)) -> Decision(Not(P)) {
+    match decided {
+        .Yes(proof = holds) { .No(refutation = function (refuted) { refuted(holds) }) }
+        .No(refutation = refuted) { .Yes(proof = refuted) }
+    }
+};
+
 // The instances of the numbers of the prelude, which the table gives.
 nat_order: Order(Nat) = .Order(Lt, Le, _, _, nat_compare, _, _);
 int_order: Order(Int) = .Order(IntLt, IntLe, _, _, int_compare, _, _);

@@ -55,6 +55,7 @@ pub mod closest;
 pub mod constant;
 pub mod content;
 pub mod ctx;
+pub mod decide;
 pub mod devices;
 pub mod dump;
 pub mod equal_types;

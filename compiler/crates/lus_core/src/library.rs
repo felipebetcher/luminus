@@ -1300,6 +1300,16 @@ table! {
     ///
     /// The traits of operations of the prelude, whose instances the table
     /// gives at the numbers of the language (`lang.md` 4.7).
+    ///
+    /// `decide_not` of the prelude, the decision of a negation from one of
+    /// the claim, which `decide` takes where no instruction decides it.
+    PreludeDecideNot: "prelude" "decide_not" Global;
+    ///
+    /// `Decision` of the prelude, the type of what `decide` gives.
+    PreludeDecision: "prelude" "Decision" Type;
+    ///
+    /// `eq_int` of the prelude, the decision of the equality of two `Int`.
+    PreludeEqInt: "prelude" "eq_int" Global;
     PreludeOrder: "prelude" "Order" Type;
     PreludeDecidableOrder: "prelude" "DecidableOrder" Type;
     PreludeDecidableEquality: "prelude" "DecidableEquality" Type;
