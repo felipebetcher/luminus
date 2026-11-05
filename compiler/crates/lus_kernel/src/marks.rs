@@ -2347,7 +2347,8 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
 
     /// The fields of a record type in weak head normal form, and the
     /// environment their types stand in: a tuple type, or a type with one
-    /// constructor that refines no index (`lang.md` 2.10).
+    /// constructor, which may refine an index: the type of a field names the
+    /// parameters and the fields before it, never an index (`lang.md` 2.10).
     fn fields_of(&mut self, ty: &Value, at: Origin) -> Result<Option<(Vec<Binder>, Env)>, Refusal> {
         let store = self.kernel.store;
         let signature = self.kernel.signature;
@@ -2374,11 +2375,13 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                     };
                     let ctor = signature.ctor(*only)?;
                     let params = store.telescope_len(decl.params) as usize;
-                    let plain = ctor.result_indices.is_empty() && args.len() == params;
+                    let indices = store.telescope_len(decl.indices) as usize;
+                    let whole = args.len() == params.saturating_add(indices);
                     let fields = store.telescope(ctor.fields)?;
-                    plain.then(|| fields.to_vec())
+                    let given = args.get(..params)?;
+                    whole.then(|| (fields.to_vec(), Env::new().extend(given)))
                 });
-                Ok(found.map(|fields| (fields, Env::new().extend(args))))
+                Ok(found)
             }
             _ => Ok(None),
         }

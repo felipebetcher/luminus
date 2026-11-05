@@ -3773,9 +3773,11 @@ fn proj_field_type<S: Terms>(
 }
 
 /// The fields of a record type at its parameters, and the environment the
-/// field types stand in (the parameters). A record is a type with exactly one
-/// constructor that refines no index (`lang.md` 2.10); anything else is
-/// `Why::Malformed`.
+/// field types stand in (the parameters). A path is for a type with exactly
+/// one constructor, but a quotient, and that constructor may refine an
+/// index: the type of a field names the parameters and the fields before it,
+/// never an index, so the indices of the type are not read (`lang.md` 2.10).
+/// Anything else is `Why::Malformed`.
 fn record_fields<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: TypeConId,
@@ -3790,14 +3792,15 @@ fn record_fields<S: Terms>(
         };
         let ctor = signature.ctor(*only)?;
         let params = store.telescope_len(decl.params) as usize;
+        let indices = store.telescope_len(decl.indices) as usize;
         let fields = store.telescope(ctor.fields)?;
         // The value of a class is read by a `match` alone (`lang.md` 2.6).
         let quotient = signature.builtins().type_con(Known::PreludeQuotient) == Some(id);
-        let plain = ctor.result_indices.is_empty() && args.len() == params && !quotient;
-        plain.then(|| fields.to_vec())
+        let whole = args.len() == params.saturating_add(indices);
+        (whole && !quotient).then(|| (fields.to_vec(), params))
     });
-    match found {
-        Some(fields) => Ok((fields, Env::new().extend(args))),
+    match found.and_then(|(fields, params)| Some((fields, args.get(..params)?))) {
+        Some((fields, given)) => Ok((fields, Env::new().extend(given))),
         None => Err(kernel.refuse(at, Why::Malformed)),
     }
 }
