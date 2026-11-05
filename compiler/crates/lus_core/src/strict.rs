@@ -389,11 +389,19 @@ impl<'r> Captured<'r> {
         let mut one = |cx: &mut Cx<'r>, child: Child| {
             self.term(cx, child.term, inside.saturating_add(child.binders), next)
         };
-        let Some(moved) = map_children(cx, node, &mut one)? else {
-            return Ok(term);
-        };
+        let moved = map_children(cx, node, &mut one)?;
         // The copy stands where the term it was copied from stood.
         let origin = cx.store().origin(term).unwrap_or(Origin::CHECKER);
+        // The checker writes the value form of a key over its `Const` node
+        // once it has run the key (`lang.md` 2.15), so the node of the
+        // program is shared with no value form: this one is a copy apart,
+        // and what is written over either leaves the other as it was.
+        if let Term::Const(..) = node {
+            return Ok(cx.store_mut().add_apart(moved.unwrap_or(node), origin));
+        }
+        let Some(moved) = moved else {
+            return Ok(term);
+        };
         Ok(cx.store_mut().add(moved, origin))
     }
 
