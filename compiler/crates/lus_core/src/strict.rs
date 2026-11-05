@@ -47,12 +47,12 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use crate::children::{Child, children, push_children};
+use crate::children::{Child, children, map_children, push_children};
 use crate::class::{ClassFormula, Locals, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{self, Cx, force, open_telescope, reduce_builtin};
 use crate::ids::{
-    Class, CtorId, FixId, GlobalId, IdSet, Lvl, MatchId, MetaId, Name, TelescopeId, TermId,
+    Class, CtorId, FixId, GlobalId, IdSet, Lvl, MatchId, MetaId, Name, Origin, TelescopeId, TermId,
     TypeConId,
 };
 use crate::library::Known;
@@ -221,11 +221,21 @@ pub fn evaluate<'r>(
 /// Writes a value form back as a term under the binders of a scope of that
 /// many variables.
 ///
+/// A function in it is written as the term it was made from, with the value
+/// of what it captures in place of each variable that reads it
+/// ([`captured_in`]). Quoting it would evaluate its body over fresh
+/// variables, which reads through every binding of the body and writes a
+/// `match` on the call a binding held, where the program matches on a name
+/// (`lang.md` 2.6, 2.7): the body is code, and it runs as it was written.
+///
 /// # Cost
 ///
-/// One [`crate::quote::quote`] of the whole value in `Folded` mode, so the
-/// term is as large as the value, and a value that was quoted before at the
-/// same depth comes from the memo table of the quoter without a walk.
+/// One walk of the parts of the value that hold a function, and one
+/// [`crate::quote::quote`] in `Folded` mode of each other part, so the term
+/// is as large as the value. A function adds one walk of its term and one
+/// written value for each path it reads of what it captures. A constructor
+/// that holds a function is walked again for each of its parts, so a list
+/// of functions costs the square of its length.
 ///
 /// # Invariants
 ///
@@ -237,7 +247,181 @@ pub fn evaluate<'r>(
 /// `lus_elab::constant::check_key`,
 /// `lus_backend::lower::body::Lowering::closed_form`.
 pub fn write_back<'r>(cx: &mut Cx<'r>, depth: Lvl, value: &Value<'r>) -> Result<TermId, Stop> {
-    Ok(quote(cx, depth, value, QuoteMode::Folded)?)
+    Ok(written(cx, depth, value, 0)?)
+}
+
+/// [`write_back`] of one value, at depth `rec` of the walk.
+fn written<'r>(
+    cx: &mut Cx<'r>,
+    depth: Lvl,
+    value: &Value<'r>,
+    rec: u32,
+) -> Result<TermId, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    if !holds_function(value) {
+        return quote(cx, depth, value, QuoteMode::Folded);
+    }
+    let made = match value {
+        Value::Lam(closure) => Some((closure.env, Term::Lam(closure.telescope, closure.body))),
+        Value::Unfold(UnfoldHead::Fix(id, made_in), _, _) => Some((*made_in, Term::Fix(*id))),
+        _ => None,
+    };
+    if let Some((env, node)) = made {
+        let term = cx.store_mut().add(node, Origin::CHECKER);
+        return match captured_in(cx, depth, &env, term, next)? {
+            Some(term) => Ok(term),
+            None => quote(cx, depth, value, QuoteMode::Folded),
+        };
+    }
+    match value {
+        Value::Ctor(id, args) => {
+            let mut terms = Vec::with_capacity(args.len());
+            for arg in args.iter() {
+                terms.push(written(cx, depth, arg, next)?);
+            }
+            let base = cx.store_mut().add(Term::Ctor(*id), Origin::CHECKER);
+            let range = cx.store_mut().add_terms(&terms);
+            Ok(cx.store_mut().add(Term::App(base, range), Origin::CHECKER))
+        }
+        Value::Tuple(ty, fields) => {
+            // A tuple keeps the type it was written with, as quoting it does.
+            let ty = ty.get(cx, rec)?;
+            let ty = quote(cx, depth, &ty, QuoteMode::Folded)?;
+            let mut terms = Vec::with_capacity(fields.len());
+            for field in fields.iter() {
+                terms.push(written(cx, depth, field, next)?);
+            }
+            let range = cx.store_mut().add_terms(&terms);
+            Ok(cx.store_mut().add(Term::Tuple(ty, range), Origin::CHECKER))
+        }
+        _ => quote(cx, depth, value, QuoteMode::Folded),
+    }
+}
+
+/// Whether a value form holds a function, itself or in a field of a
+/// constructor or a tuple: the parts [`written`] does not quote. The walk
+/// keeps its own list, so a long list of values costs no stack.
+fn holds_function(value: &Value<'_>) -> bool {
+    let mut todo = vec![*value];
+    while let Some(value) = todo.pop() {
+        match value {
+            Value::Lam(_) => return true,
+            Value::Unfold(UnfoldHead::Fix(..), spine, _) if spine.is_empty() => return true,
+            Value::Ctor(_, parts) | Value::Tuple(_, parts) => todo.extend(parts.iter().copied()),
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The term `term`, which stands under the variables of `env`, written
+/// under `depth` binders: each path it reads of a variable of `env`, the
+/// variable alone or fields taken off it, is the value of that path
+/// written back, and every other node is the term's own. A path is taken
+/// to its value before it is written, so a field of a captured record is
+/// the value the field holds: a field is read off a path, and a record
+/// written out is none (`lang.md` 2.10). `None` where the term holds a
+/// meta, whose scope is levels this does not move.
+///
+/// # Cost
+///
+/// One walk of `term` as a tree, and one [`written`] and one
+/// [`crate::weaken::weaken`] for each path of `env` it reads: the value of
+/// a path is written once and moved under the binders of each place that
+/// reads it. A subterm that reads nothing of `env` is kept as the id it
+/// was.
+fn captured_in<'r>(
+    cx: &mut Cx<'r>,
+    depth: Lvl,
+    env: &Env<'r>,
+    term: TermId,
+    rec: u32,
+) -> Result<Option<TermId>, CoreError> {
+    let mut put = Captured {
+        depth,
+        env: *env,
+        paths: BTreeMap::new(),
+        meta: false,
+    };
+    let term = put.term(cx, term, 0, rec)?;
+    Ok((!put.meta).then_some(term))
+}
+
+/// What [`captured_in`] puts in place of the variables of a function.
+struct Captured<'r> {
+    /// The binders the function is written under.
+    depth: Lvl,
+    /// The values the function captured.
+    env: Env<'r>,
+    /// Each path of `env` read so far, written under `depth` binders.
+    paths: BTreeMap<(u32, Vec<Step>), TermId>,
+    /// Whether the term holds a meta.
+    meta: bool,
+}
+
+impl<'r> Captured<'r> {
+    /// `term`, standing under `inside` binders of the function's term.
+    fn term(
+        &mut self,
+        cx: &mut Cx<'r>,
+        term: TermId,
+        inside: u32,
+        rec: u32,
+    ) -> Result<TermId, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        let node = cx.store().term(term).ok_or(CoreError::BadId)?;
+        if let Term::Meta(_) | Term::MetaIn(..) = node {
+            self.meta = true;
+            return Ok(term);
+        }
+        if let Some((ix, path)) = path_of(cx, term)?
+            && let Some(outer) = ix.checked_sub(inside)
+        {
+            let at = self.path(cx, outer, path, next)?;
+            return crate::weaken::weaken(cx, at, self.depth, inside);
+        }
+        let mut one = |cx: &mut Cx<'r>, child: Child| {
+            self.term(cx, child.term, inside.saturating_add(child.binders), next)
+        };
+        let Some(moved) = map_children(cx, node, &mut one)? else {
+            return Ok(term);
+        };
+        // The copy stands where the term it was copied from stood.
+        let origin = cx.store().origin(term).unwrap_or(Origin::CHECKER);
+        Ok(cx.store_mut().add(moved, origin))
+    }
+
+    /// The value of the variable `outer` of the environment with the fields
+    /// of `path` taken off it, the first first, written under `depth`
+    /// binders.
+    fn path(
+        &mut self,
+        cx: &mut Cx<'r>,
+        outer: u32,
+        path: Vec<Step>,
+        rec: u32,
+    ) -> Result<TermId, CoreError> {
+        let key = (outer, path);
+        if let Some(&found) = self.paths.get(&key) {
+            return Ok(found);
+        }
+        let mut value = *self
+            .env
+            .lookup(crate::ids::Ix(outer))
+            .ok_or(CoreError::BadId)?;
+        for &(field, name) in &key.1 {
+            value = eval::project(cx, value, field, name)?;
+        }
+        let at = written(cx, self.depth, &value, rec)?;
+        self.paths.insert(key, at);
+        Ok(at)
+    }
 }
 
 /// Whether a value form holds a lambda whose body runs an action, itself

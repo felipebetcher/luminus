@@ -7,7 +7,7 @@
 
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{Class, CtorId, DecidedId, GlobalId, Lvl, Mark, TermId, TypeConId};
+use lus_core::ids::{Class, CtorId, DecidedId, GlobalId, Ix, Lvl, Mark, TermId, TypeConId};
 use lus_core::integer::{IntegerType, Operation};
 use lus_core::library::{Found, Known};
 use lus_core::print::PrintOptions;
@@ -1158,4 +1158,86 @@ fn a_rule_that_gives_a_decision_writes_back_its_proof() {
              NaturalLess(18446744073709551615, 1), _)",
         ]
     );
+}
+
+#[test]
+fn a_function_is_written_back_as_its_term_with_what_it_captures_in_place() {
+    // Choice = type { Left(value: u64), Right(value: u64) };
+    // Holder = type { Holder(choose: function (x: u64) -> Choice) };
+    // k = Holder(function (x: u64) { Left(x) });
+    // function (a: u64) { c: Choice = k.choose(a); match c { Left(v) { v } Right(v) { v } } }
+    let mut fx = Fx::new();
+    let choice = fx.b.declare_type("Choice", &[], &[]);
+    let word = fx.word();
+    let value = fx.b.binder(Mark::Many, "value", word);
+    let left = fx.b.declare_ctor(choice, "Left", &[value], &[]);
+    let word = fx.word();
+    let value = fx.b.binder(Mark::Many, "value", word);
+    let right = fx.b.declare_ctor(choice, "Right", &[value], &[]);
+    let word = fx.word();
+    let x = fx.b.binder(Mark::Many, "x", word);
+    let choice_ty = fx.b.type_con(choice);
+    let choose_ty = fx.b.pi(&[x], choice_ty);
+    let choose = fx.b.binder(Mark::Many, "choose", choose_ty);
+    let holder = fx.b.declare_type("Holder", &[], &[]);
+    let make = fx.b.declare_ctor(holder, "Holder", &[choose], &[]);
+    let word = fx.word();
+    let x = fx.b.binder(Mark::Many, "x", word);
+    let left_head = fx.b.ctor(left);
+    let x_in = fx.b.var(0);
+    let left_x = fx.b.app(left_head, &[x_in]);
+    let pick = fx.b.lam(&[x], left_x);
+    let make_head = fx.b.ctor(make);
+    let k = fx.b.app(make_head, &[pick]);
+    // In the body of the function: a 0, k 1. Under `c`: c 0, a 1, k 2.
+    let k_in = fx.b.var(1);
+    let field = fx.b.proj(k_in, 0, "choose");
+    let a_in = fx.b.var(0);
+    let call = fx.b.app(field, &[a_in]);
+    let (v_left, v_right, c_in) = (fx.b.var(0), fx.b.var(0), fx.b.var(0));
+    let motive = fx.word();
+    let taken =
+        fx.b.match_on(c_in, choice, motive, &[(left, v_left), (right, v_right)]);
+    let choice_ty = fx.b.type_con(choice);
+    let body = fx.b.let_in("c", choice_ty, call, taken);
+    let word = fx.word();
+    let a = fx.b.binder(Mark::Many, "a", word);
+    let function = fx.b.lam(&[a], body);
+    let holder_ty = fx.b.type_con(holder);
+    let term = fx.b.let_in("k", holder_ty, k, function);
+    let region = lus_core::region::Region::new();
+    let mut cx = fx.b.take_cx(&region);
+    let normal = match At::closed().written(&mut cx, term) {
+        Ok(normal) => normal,
+        Err(stop) => panic!("the run stopped: {stop:?}"),
+    };
+    let shown = fx.b.print_in(&cx, normal.term);
+    let store = cx.store();
+    // The binding and the `match` on its name are the function's own; read
+    // through, the `match` would be on the call.
+    let Some(Term::Lam(_, body)) = store.term(normal.term) else {
+        panic!("no function: {shown}");
+    };
+    let Some(Term::Let(binding)) = store.term(body) else {
+        panic!("no binding: {shown}");
+    };
+    let Some(binding) = store.let_data(binding) else {
+        panic!("no binding: {shown}");
+    };
+    let Some(Term::Match(taken)) = store.term(binding.body) else {
+        panic!("no match: {shown}");
+    };
+    let Some(taken) = store.match_data(taken) else {
+        panic!("no match: {shown}");
+    };
+    assert!(
+        matches!(store.term(taken.scrutinee), Some(Term::Var(Ix(0)))),
+        "{shown}"
+    );
+    // The field of the captured record is the function it holds, and no
+    // projection of a record written out.
+    let Some(Term::App(callee, _)) = store.term(binding.value) else {
+        panic!("no call: {shown}");
+    };
+    assert!(matches!(store.term(callee), Some(Term::Lam(..))), "{shown}");
 }

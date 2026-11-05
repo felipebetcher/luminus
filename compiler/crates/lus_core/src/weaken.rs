@@ -36,7 +36,8 @@ use crate::term::Term;
 /// # Called by
 ///
 /// `lus_elab::loops::value_first`, `lus_elab::matching::hypotheses_at`,
-/// `lus_elab::memory::Write::here`, `lus_elab::cases::rebind`.
+/// `lus_elab::memory::Write::here`, `lus_elab::cases::rebind`,
+/// `crate::strict::captured_in`.
 pub fn weaken<'r>(cx: &mut Cx<'r>, term: TermId, depth: Lvl, by: u32) -> Result<TermId, CoreError> {
     if by == 0 {
         return Ok(term);
