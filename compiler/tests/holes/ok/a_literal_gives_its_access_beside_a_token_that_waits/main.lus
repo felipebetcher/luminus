@@ -1,0 +1,38 @@
+// `search` gives back `read`, an access to `numbers` whose content is the
+// list `in_order` fixes, and `Less` in the type of `in_order` takes its order
+// from the table only where the definition ends (lang.md 4.7). So where
+// `puts` asks for an access to its text, `read` still waits on an unknown.
+// Its address is not the text's, so unification rules it out, and the text
+// gives its own access by its `Frozen`, as with no token beside it
+// (lang.md 4.6).
+
+(Host, puts, exit, Exited) = std.effects;
+(Access, Pointer) = std.memory;
+
+Sorted = proposition type (T: Type = _, less: function (a: T, b: T) -> proposition Type, items: List(T)) {
+    public One(item: T = _): Self(less, .Prepend(item, .Nil)),
+    public Step(
+        first: T = _,
+        second: T = _,
+        rest: List(T) = _,
+        in_order: Not(less(second, first)),
+        tail: Self(less, .Prepend(second, rest)),
+    ): Self(less, .Prepend(first, .Prepend(second, rest))),
+};
+
+external search: function (
+    T: free Type,
+    items: List(T),
+    values: Pointer(Array(T, length(items))),
+    read: Access(values, items),
+    decidable_order: constant DecidableOrder(T),
+    sorted: Sorted(decidable_order.order.Less, items),
+) -> (found: Option(u64), read);
+
+main = function (host: Host(.Nil)) -> Exited {
+    numbers: Array(u64, 2) = [1, 2];
+    in_order: Sorted(Less, [1, 2]) = .Step(_, .One);
+    (found = place) = search(values = numbers.pointer, sorted = in_order);
+    puts(text = "searched");
+    exit(status = 0)
+};

@@ -901,17 +901,17 @@ fn ask_held<'r>(
     // Where the statement ends, one candidate that no argument rules out is
     // the only one that can answer: unification says whether it does, as it
     // finds what the request leaves open under a former (`lang.md` 2.3).
+    // One that unification rules out is no candidate at all: the request is
+    // then built where its type allows it, as when nothing was in scope. A
+    // string literal gives its own access so, whatever token of another
+    // address waits on an unknown beside it.
     if let [only] = unknown.as_slice() {
-        return match take(ctx, request, only, &Fit::default()) {
-            Ok(()) => Ok(Asked::Taken),
-            Err(ElabError::Mismatch(_)) => {
-                let all = everything(ctx, request)?;
-                Err(no_token(ctx, request, &asked, &all, pass == Pass::Last))
-            }
-            Err(other) => Err(other),
-        };
-    }
-    if !unknown.is_empty() {
+        match ctx.attempt(|ctx| take(ctx, request, only, &Fit::default())) {
+            Ok(()) => return Ok(Asked::Taken),
+            Err(ElabError::Mismatch(_)) => {}
+            Err(other) => return Err(other),
+        }
+    } else if !unknown.is_empty() {
         return Err(cannot_infer(ctx, request));
     }
     // For an `Access` the address chooses the candidate (`lang.md` 4.6). One
