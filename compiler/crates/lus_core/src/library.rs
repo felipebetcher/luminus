@@ -195,6 +195,10 @@ table! {
     /// Its constructor that holds one step of the relation.
     PreludeEquivalentStep: "prelude" "Step" Ctor(PreludeEquivalent);
     ///
+    /// `Computes` of the prelude: an equation stated as a rule of
+    /// computation, which conversion reads (`lang.md` 1.5).
+    PreludeComputes: "prelude" "Computes" Global;
+    ///
     /// `Not` of the prelude, a function that gives a function type.
     PreludeNot: "prelude" "Not" Global;
     ///

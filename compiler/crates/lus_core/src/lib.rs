@@ -28,6 +28,7 @@ pub mod print;
 pub mod quote;
 pub mod quotient;
 pub mod region;
+pub mod rewrite;
 pub mod signature;
 pub mod simd;
 pub mod store;

@@ -407,6 +407,21 @@ fn compare_values<S: Terms>(
             return Ok(Answer::Equal);
         }
         kernel.cache.levels.truncate(failed);
+        // A side that a rule of computation reads is compared as it reads.
+        let read_left = crate::rewrite::read(kernel, depth, left, full)?;
+        let read_right = match read_left {
+            Some(_) => None,
+            None => crate::rewrite::read(kernel, depth, right, full)?,
+        };
+        if read_left.is_some() || read_right.is_some() {
+            let left = read_left.unwrap_or_else(|| left.clone());
+            let right = read_right.unwrap_or_else(|| right.clone());
+            if compare(kernel, depth, &left, &right, Mode::Unfold)? == Answer::Equal {
+                kernel.cache.levels.drain(levels..failed);
+                return Ok(Answer::Equal);
+            }
+            kernel.cache.levels.truncate(failed);
+        }
     }
     if found != Answer::Different
         || kernel.cache.bound_values.is_empty()

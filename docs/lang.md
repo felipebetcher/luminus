@@ -803,6 +803,38 @@ len }` converts to `cap`. An equality that needs a hypothesis,
 `Array(T, n)` against `Array(T, m)` with `Equal(n, m)` in scope, is a
 `cast` (section 3.4).
 
+**Rules of computation.** A definition whose type is a function to
+`Computes(lhs, rhs)` of the prelude, `lhs == rhs` stated as a rule, is a
+lemma and a rule: where two values are found different as they stand and one
+of them matches `lhs`, it is read as `rhs` at the values the match binds, and
+the two are compared again. `lhs` is a call of a definition whose arguments
+are patterns: a parameter of the lemma, a constructor or a call of a
+definition applied to patterns, or a literal; every parameter of the lemma
+stands in it, and one that stands twice matches where its two values
+convert. The lemma is the proof, so each reading is a true equation. A rule
+holds after its lemma, once the lemma is checked, and is refused (LUS2051)
+unless it keeps conversion a decision:
+
+- it ends: `rhs` is below `lhs` in the recursive path order with multiset
+  status whose precedence puts a definition above every one defined before
+  it, and constructors and literals below every definition;
+- it overlaps no other rule: its left side does not match a term that the
+  left side of another rule matches, and holds no call of the head of
+  another rule, nor another rule one of its head;
+- its pairs with the definitions join: where `lhs` computes to a `match` that
+  waits on a parameter, at each constructor of that parameter's type `lhs`
+  computes to a value that converts with `rhs`, with the rule read at the
+  smaller instances it computes to. Where `lhs` computes with no parameter
+  split, what it computes to converts with `rhs`.
+
+```
+length_of_append = function (T: Type, xs: List(T), ys: List(T))
+    -> Computes(length(append(xs, ys)), length(xs) + length(ys)) {
+    length_of_append_is_sum_of_lengths(xs, ys)
+};
+// after it, length(append(xs, ys)) == length(ys) + length(xs) is .Reflexivity
+```
+
 **A bound.** The checker compares within a bound of the compiler. A
 comparison that reaches it is refused with an error that says so, never
 accepted.
@@ -14129,6 +14161,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2045 | data taken out of a proof | The claim, and what was taken out of it: "this `match` on a proof of `NaturalLessOrEqual(a, b)` gives a `Natural`: which constructor proved a claim is no data, so it gives a claim or refutes", and "this reads data out of a proof of `Holds(xs)`: only a field that is a claim is read". The fix is a `ghost type` for the data (rule 4 of 1.3). |
 | LUS2046 | a name written where an operator is the spelling | What to write and why: "write `a + b`: `+` is the spelling of `natural_sum(a, b)`", "write `i`: `<` reads `i` by `natural`", "write `capacity`: where a `Natural` is expected, `capacity` is read by `natural`", the text that replaces the call or the operand, grouped in `{ }` where what stands around it would bind otherwise (section 2.12). The definition is checked as the name says, so every one is reported. |
 | LUS2050 | a `match` on a quotient whose type depends on the class | The `match`: its type at two related values is two types, so no proof can say that the two values give one (section 2.6). |
+| LUS2051 | a lemma that states a rule is no rule of computation | The lemma, and why: its left side is no pattern over every parameter, its right side is not below its left side in the order of the rules, it overlaps another rule, named, or a pair it makes with a definition does not convert (section 1.5). |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. A goal that is a function type to a proposition is decided under its parameters, and is shown as it was asked, with no parameter among the hypotheses: `NotZero(b)`, not the `Empty` left under them. A goal that 3.1 does not read as arithmetic: the goal and why. A `Lexicographic` that goes down by neither case: the counterexample of each (section 2.8). A list given as the content of an array: its length and the length the array owes. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found, or the field of a record asked whole whose cell holds another value (section 4.6). A `Not` of an equality that congruence closure proves no difference of: the note that a lemma proves it. |
 | LUS3003 | `NoSize` fails | The field that has a size, the two constructors whose results unify or may unify, or that the layout of the type is not known where the hole stands. |

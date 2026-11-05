@@ -42,6 +42,7 @@ pub mod order;
 pub mod positivity;
 mod quotient;
 pub mod reading;
+mod rewrite;
 pub mod running;
 pub mod size;
 pub mod statics;

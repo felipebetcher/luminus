@@ -131,6 +131,16 @@ public cast_with = function (
     }
 };
 
+// ---- Rules of computation ---------------------------------------------------
+
+// Computes(from, to): `from == to`, stated as a rule of computation. A lemma
+// whose result is a `Computes` is a rule: conversion reads `from` as `to`
+// wherever the two sides were found different, as it reads a definition
+// (lang.md 1.5). The lemma is its proof.
+public Computes = function (T: Type, from: T, to: T) -> proposition Type {
+    from == to
+};
+
 // ---- Quotients -------------------------------------------------------------
 
 // Quotient(T, Related): the values of T, where two related values are one

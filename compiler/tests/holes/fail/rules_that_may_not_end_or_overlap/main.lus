@@ -1,0 +1,16 @@
+// A lemma that states `Computes` is a rule only where reading it ends and
+// overlaps no other rule (lang.md 1.5).
+
+length_of_append = function (T: Type, xs: List(T), ys: List(T)) -> Computes(length(append(xs, ys)), length(xs) + length(ys)) {
+    length_of_append_is_sum_of_lengths(xs, ys)
+};
+
+// The right side holds the left side: reading it would not end.
+grows = function (T: Type, xs: List(T)) -> Computes(length(xs), length(xs) + 0) {   //~ ERROR LUS2051
+    .Reflexivity
+};
+
+// A second rule at the left side of the first.
+again = function (T: Type, xs: List(T), ys: List(T)) -> Computes(length(append(xs, ys)), length(ys) + length(xs)) {   //~ ERROR LUS2051
+    length_of_append_is_sum_of_lengths(xs, ys)
+};
