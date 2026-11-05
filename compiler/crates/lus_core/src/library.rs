@@ -181,6 +181,20 @@ table! {
     /// would capture as its first binder (`lang.md` 2.5).
     PreludeCastWith: "prelude" "cast_with" Global;
     ///
+    /// `Quotient` of the prelude: the values of a type, where two related
+    /// values are one value (`lang.md` 1.5, 2.6).
+    PreludeQuotient: "prelude" "Quotient" Type;
+    ///
+    /// Its one constructor, `.Class(value)`.
+    PreludeQuotientClass: "prelude" "Class" Ctor(PreludeQuotient);
+    ///
+    /// `Equivalent` of the prelude, the least equivalence that holds a
+    /// relation: what `Equal` of two classes computes to (`lang.md` 1.5).
+    PreludeEquivalent: "prelude" "Equivalent" Type;
+    ///
+    /// Its constructor that holds one step of the relation.
+    PreludeEquivalentStep: "prelude" "Step" Ctor(PreludeEquivalent);
+    ///
     /// `Not` of the prelude, a function that gives a function type.
     PreludeNot: "prelude" "Not" Global;
     ///

@@ -458,6 +458,7 @@ pub fn type_of_at<'r>(
                 }
             }
             proof_type(cx, levels, locals, data.of, &scrutinee_ty, next)?;
+            respects_type(cx, levels, locals, &data, &scrutinee_ty, next)?;
             let env = *locals.env();
             let scrutinee = eval_at(cx, &env, data.scrutinee, next)?;
             let whole = eval_at(cx, &env.push(cx.region(), scrutinee), data.motive, next)?;
@@ -657,6 +658,65 @@ fn proof_type<'r>(
             }
         }
         _ => Err(CoreError::Malformed),
+    }
+}
+
+/// A `match` on a quotient holds the proof that its one branch gives one
+/// value for two related values, where its type is no claim, and its type
+/// is one at every class (`lang.md` 2.6). Any other `match` holds none.
+fn respects_type<'r>(
+    cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
+    locals: &mut Locals<'r>,
+    data: &MatchData,
+    scrutinee_ty: &Value<'r>,
+    rec: u32,
+) -> Result<(), CoreError> {
+    let quotient = data
+        .type_con
+        .is_some_and(|id| crate::quotient::is_quotient(cx.signature(), id));
+    if !quotient {
+        return match data.respects {
+            None => Ok(()),
+            Some(_) => Err(CoreError::Malformed),
+        };
+    }
+    let Value::TypeCon(_, args) = force_at(cx, *scrutinee_ty, rec)? else {
+        return Err(CoreError::Malformed);
+    };
+    let [carrier, related] = args.as_slice() else {
+        return Err(CoreError::Malformed);
+    };
+    let branches = cx.store().branches(data.branches).to_vec();
+    let [branch] = branches.as_slice() else {
+        return Err(CoreError::Malformed);
+    };
+    if data.default.is_some() {
+        return Err(CoreError::Malformed);
+    }
+    let env = *locals.env();
+    let hypotheses = cx.store().telescope_len(branch.hypotheses);
+    let owed = crate::quotient::obligation(
+        cx,
+        locals.depth(),
+        &env,
+        (carrier, related),
+        (data.motive, branch.body, hypotheses),
+        [crate::ids::Name(0); 3],
+    )?;
+    match owed {
+        crate::quotient::Obligation::None => Ok(()),
+        crate::quotient::Obligation::Depends => Err(CoreError::Malformed),
+        crate::quotient::Obligation::Owes(goal) => {
+            let Some(proof) = data.respects else {
+                return Err(CoreError::Malformed);
+            };
+            let found = type_of_at(cx, levels, locals, proof, rec)?;
+            match same(cx, levels, locals.depth(), &found, &goal, rec)? {
+                true => Ok(()),
+                false => Err(CoreError::Malformed),
+            }
+        }
     }
 }
 
@@ -1930,10 +1990,15 @@ pub fn field_type_at<'r>(
         Value::TypeCon(id, args) => {
             let (only, params_id) = {
                 let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-                // A path is allowed on a type with exactly one constructor.
+                // A path is allowed on a type with exactly one constructor,
+                // but a quotient, whose value only a `match` reads (`lang.md`
+                // 2.6).
                 let [only] = decl.ctors.as_slice() else {
                     return Err(CoreError::Malformed);
                 };
+                if crate::quotient::is_quotient(cx.signature(), id) {
+                    return Err(CoreError::Malformed);
+                }
                 (*only, decl.params)
             };
             let params = cx.store().telescope_len(params_id) as usize;

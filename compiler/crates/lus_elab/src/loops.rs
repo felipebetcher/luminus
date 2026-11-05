@@ -2719,6 +2719,7 @@ fn open_fuel<'r>(
         on_a_binding: false,
         place: None,
         of: None,
+        respects: None,
     });
     Ok(ctx.add(Term::Match(id), plan.origin))
 }

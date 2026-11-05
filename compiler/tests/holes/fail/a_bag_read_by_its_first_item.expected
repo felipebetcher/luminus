@@ -1,0 +1,9 @@
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `a.first == b.first`, and these numbers break it
+  --> compiler/tests/holes/fail/a_bag_read_by_its_first_item/main.lus:15:5
+   |
+15 |     match bag { .Class(value = items) { items.first } }   //~ ERROR LUS3001
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = goal: a.first == b.first
+   = hypotheses: 
+   = counterexample: a.first = 0, b.first = 1
+1 error

@@ -347,6 +347,10 @@ impl Tail {
             Some(of) => Some(self.term_at(store, of, rec)?),
             None => None,
         };
+        let respects = match data.respects {
+            Some(proof) => Some(self.term_at(store, proof, rec)?),
+            None => None,
+        };
         let made = MatchData {
             scrutinee: self.term_at(store, data.scrutinee, rec)?,
             motive: self.term_at(store, data.motive, rec)?,
@@ -354,6 +358,7 @@ impl Tail {
             default,
             place,
             of,
+            respects,
             ..data
         };
         Ok(store.add_match(made))

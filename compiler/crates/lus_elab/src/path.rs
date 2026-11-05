@@ -378,6 +378,11 @@ pub(crate) fn record_closure<'r>(
     let Some(only) = the_one_constructor(ctx, type_con) else {
         return Ok(None);
     };
+    // The value of a class is read by a `match` alone, whose result is one
+    // for two related values (`lang.md` 2.6).
+    if lus_core::quotient::is_quotient(ctx.cx().signature(), type_con) {
+        return Ok(None);
+    }
     let Some(decl) = ctx.cx().signature().ctor(only) else {
         return Ok(None);
     };

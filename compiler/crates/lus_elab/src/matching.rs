@@ -919,6 +919,15 @@ fn abstract_match<'r>(
         }
         None => None,
     };
+    // So does the proof a `match` on a quotient holds.
+    let respects = match data.respects {
+        Some(proof) => {
+            let (proof, one) = abstract_in(ctx, proof, sought, under, rec)?;
+            changed |= one;
+            Some(proof)
+        }
+        None => None,
+    };
     let written = ctx.cx().store().branches(data.branches).to_vec();
     let mut branches = Vec::with_capacity(written.len());
     for branch in written {
@@ -957,6 +966,7 @@ fn abstract_match<'r>(
         branches,
         default,
         of,
+        respects,
         ..data
     })))
 }
@@ -1471,6 +1481,15 @@ fn inductive<'r>(
     {
         return Ok(cast);
     }
+    // A `match` on a quotient holds the proof that its branch gives one
+    // value for two related values (`lang.md` 2.6).
+    let respects = crate::quotient::respects(
+        ctx,
+        (type_con, &params),
+        shape.motive_term,
+        (&branches, default_body),
+        at,
+    )?;
     let id = ctx.cx_mut().store_mut().add_match(MatchData {
         scrutinee: shape.scrutinee,
         type_con: Some(type_con),
@@ -1481,6 +1500,7 @@ fn inductive<'r>(
         on_a_binding: shape.named.is_some(),
         place,
         of: shape.of,
+        respects,
     });
     Ok(ctx.add(Term::Match(id), at))
 }
@@ -2388,6 +2408,7 @@ pub(crate) fn open_token<'r>(
         on_a_binding: false,
         place: None,
         of,
+        respects: None,
     });
     Ok(ctx.add(Term::Match(id), at))
 }
@@ -3584,6 +3605,14 @@ impl<'r> Inline<'_, 'r> {
             },
             None => None,
         };
+        // So does the proof a `match` on a quotient holds.
+        let respects = match data.respects {
+            Some(proof) => match self.term(ctx, proof, depth, mode, rec)? {
+                Some(proof) => Some(proof),
+                None => return Ok(None),
+            },
+            None => None,
+        };
         let range = ctx.cx_mut().store_mut().add_branches(&branches);
         Ok(Some(ctx.cx_mut().store_mut().add_match(MatchData {
             scrutinee,
@@ -3591,6 +3620,7 @@ impl<'r> Inline<'_, 'r> {
             branches: range,
             default,
             of,
+            respects,
             ..data
         })))
     }
@@ -3934,6 +3964,7 @@ fn tuple<'r>(
         on_a_binding: shape.named.is_some(),
         place: None,
         of: None,
+        respects: None,
     });
     Ok(ctx.add(Term::Match(id), at))
 }

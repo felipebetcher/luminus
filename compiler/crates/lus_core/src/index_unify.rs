@@ -350,6 +350,11 @@ fn constructors<'r>(
     if one.ctor != other.ctor {
         return Ok(Step::No);
     }
+    // Two classes that are equal have related values, not equal ones: the
+    // equation stays (`lang.md` 1.5).
+    if crate::quotient::is_class(cx.signature(), one.ctor) {
+        return Ok(Step::Open);
+    }
     // The same constructor holds the same number of fields, so this cannot
     // differ; a declaration the checker never made could, and `Open` is the
     // answer that rules nothing out.

@@ -178,6 +178,9 @@ codes! {
     /// operand, written by name where an operator writes it (`lang.md`
     /// 2.12).
     WRITE_THE_OPERATOR = 2046, "a name written where an operator is the spelling";
+    /// A `match` on a quotient whose type depends on the class it reads, so
+    /// that two related values would give values of two types.
+    QUOTIENT_TYPE_DEPENDS_ON_ITS_CLASS = 2050, "a `match` on a quotient whose type depends on the class";
     /// An arithmetic goal that section 3.1 could not close.
     ARITHMETIC_HOLE_FAILS = 3001, "an arithmetic hole fails";
     /// An equality goal that section 3.2 could not close.

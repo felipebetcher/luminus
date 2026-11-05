@@ -3262,6 +3262,7 @@ fn stopped_trace<'r>(
         on_a_binding: false,
         place: None,
         of,
+        respects: None,
     });
     let term = ctx.add(Term::Match(id), request.origin);
     let value = ctx.eval(term)?;
@@ -3299,6 +3300,7 @@ fn stopped_answers<'r>(
             on_a_binding: false,
             place: None,
             of: None,
+            respects: None,
         });
         Ok(Term::Match(id))
     };

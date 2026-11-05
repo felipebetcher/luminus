@@ -2363,6 +2363,7 @@ fn no_branch_on<'r>(
         on_a_binding: false,
         place: None,
         of: None,
+        respects: None,
     });
     Ok(ctx.add(Term::Match(id), origin))
 }

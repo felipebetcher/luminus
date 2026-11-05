@@ -1716,6 +1716,13 @@ fn quote_match<'r, V: Vars<'r>, S: Sink<'r>>(
         }
         None => None,
     };
+    let respects = match data.respects {
+        Some(proof) => {
+            let proof = eval_at(cx, made_in, proof, rec)?;
+            Some(quote_in(cx, sink, vars, depth, &proof, mode, next)?)
+        }
+        None => None,
+    };
     let made = sink.matching(
         cx,
         MatchData {
@@ -1728,6 +1735,7 @@ fn quote_match<'r, V: Vars<'r>, S: Sink<'r>>(
             on_a_binding: data.on_a_binding,
             place,
             of,
+            respects,
         },
     );
     Ok(sink.term(cx, Term::Match(made)))

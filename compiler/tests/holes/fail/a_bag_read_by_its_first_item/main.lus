@@ -1,0 +1,16 @@
+// The first item of a bag depends on the order its triple was written in, so
+// a `match` that gives it cannot prove what it owes (lang.md 2.6): two
+// related triples give two first items.
+
+Three = (first: Natural, second: Natural, third: Natural);
+
+Permutation = proposition type (a: Three, b: Three) {
+    First(same: b == (a.second, a.first, a.third)),
+    Last(same: b == (a.first, a.third, a.second)),
+};
+
+Bag = Quotient(Permutation);
+
+first = function (bag: Bag) -> Natural {
+    match bag { .Class(value = items) { items.first } }   //~ ERROR LUS3001
+};

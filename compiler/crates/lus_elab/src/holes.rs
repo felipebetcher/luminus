@@ -9887,6 +9887,11 @@ impl<'r> Decide<'_, 'r> {
         let (Value::Ctor(one, left), Value::Ctor(two, right)) = (&built.left, &built.right) else {
             return Ok(());
         };
+        // Two equal classes have related values, not equal ones (`lang.md`
+        // 1.5): `.Class` is not taken apart.
+        if lus_core::quotient::is_class(cx.signature(), *one) {
+            return Ok(());
+        }
         let depth = scope.depth;
         let proof = quote(cx, depth, &built.proof, QuoteMode::Folded)?;
         // An equation of a type with an index is read off its proof, as it
@@ -9919,6 +9924,7 @@ impl<'r> Decide<'_, 'r> {
                 on_a_binding: false,
                 place: None,
                 of: Some(of),
+                respects: None,
             });
             let term = cx.store_mut().add(Term::Match(id), Origin::CHECKER);
             found.push((
@@ -10043,6 +10049,7 @@ impl<'r> Decide<'_, 'r> {
                 on_a_binding: false,
                 place: None,
                 of: None,
+                respects: None,
             });
             let taken = cx.store_mut().add(Term::Match(id), Origin::CHECKER);
             let telescope =
@@ -10152,6 +10159,7 @@ fn no_branch<'r>(
         on_a_binding: false,
         place: None,
         of,
+        respects: None,
     });
     Ok(cx.store_mut().add(Term::Match(id), Origin::CHECKER))
 }
