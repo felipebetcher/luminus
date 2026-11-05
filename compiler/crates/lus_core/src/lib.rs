@@ -15,6 +15,7 @@ pub mod filled;
 pub mod float;
 pub mod ids;
 pub mod index_unify;
+pub mod instance;
 pub mod integer;
 pub mod layout;
 pub mod level;
