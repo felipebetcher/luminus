@@ -899,7 +899,17 @@ fn shapes<S: Terms>(
         // apart as deep as they go.
         (V::TypeCon(one, a), V::TypeCon(other, b)) if one == other => {
             let declared = former_telescope(kernel, *one);
-            values_declared(kernel, depth, a, b, mode, &mut |_| Ok(declared.clone()))
+            let found = values_declared(kernel, depth, a, b, mode, &mut |_| Ok(declared.clone()))?;
+            // An equality of two words and one of two numbers meet as the
+            // numbers do: the words are read by `nat` or `int` (`lang.md`
+            // 1.5).
+            if found != Answer::Equal
+                && crate::equality::is_eq(kernel, *one)
+                && crate::equality::words_against_numbers(kernel, a, b)?
+            {
+                return equalities(kernel, depth, left, right, mode, found);
+            }
+            Ok(found)
         }
         // An `Equal` against any other form stands for the claim its type
         // computes (`lang.md` 1.5).

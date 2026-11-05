@@ -25,6 +25,9 @@
 //! - `Type`, two sides of two different formers neither of which is a
 //!   claim: `Empty`;
 //! - two literals of an integer type that differ: `Empty`.
+//! - two values of an integer type: the equality of their numbers,
+//!   `Equal(Nat, nat(a), nat(b))` where the type is unsigned and of `int`
+//!   where it is signed or its sign is not known.
 //!
 //! A field whose type mentions earlier fields is compared as a dependent
 //! pair is: the field of the left side cast to the type at the fields of
@@ -203,7 +206,7 @@ pub fn unfold_eq<'r>(
             {
                 Some(term_of_former(cx, empty))
             }
-            _ => None,
+            _ => numbers_of_words(cx, depth, eq, &ty, (left, right), rec)?,
         },
     };
     let Some(term) = built else {
@@ -698,6 +701,52 @@ fn identity<'r>(cx: &Cx<'r>, depth: Lvl) -> Env<'r> {
         cx.region(),
         (0..depth.0).map(|level| Value::var(Lvl(level))),
     )
+}
+
+/// The row of an integer type, `Integer(sign, width)`: the equality of the
+/// numbers of the two sides, read by `nat` where the sign is `.Unsigned`
+/// and by `int` otherwise. The reading is injective at a fixed width, so the
+/// row holds exactly when the two sides are one value (`lang.md` 1.5).
+///
+/// # Cost
+///
+/// One force of the sign and a quote of the keys and of each side at
+/// `depth`.
+fn numbers_of_words<'r>(
+    cx: &mut Cx<'r>,
+    depth: Lvl,
+    eq: TypeConId,
+    ty: &Value<'r>,
+    (left, right): (&Value<'r>, &Value<'r>),
+    rec: u32,
+) -> Result<Option<TermId>, CoreError> {
+    let Some((sign, width)) = crate::integer::keys_at(cx, ty, rec)? else {
+        return Ok(None);
+    };
+    let builtins = *cx.signature().builtins();
+    let unsigned = crate::integer::sign_at(cx, &sign, rec)? == Some(crate::integer::Sign::Unsigned);
+    let (reader, number) = match unsigned {
+        true => (Known::MachineNat, Known::PreludeNat),
+        false => (Known::MachineInt, Known::PreludeInt),
+    };
+    let (Some(read), Some(number)) = (builtins.global(reader), builtins.type_con(number)) else {
+        return Ok(None);
+    };
+    let sign = quote(cx, depth, &sign, QuoteMode::Folded)?;
+    let width = quote(cx, depth, &width, QuoteMode::Folded)?;
+    let read_of = |cx: &mut Cx<'r>, side: &Value<'r>| -> Result<TermId, CoreError> {
+        let side = quote(cx, depth, side, QuoteMode::Folded)?;
+        let head = cx.store_mut().add(Term::Global(read), Origin::CHECKER);
+        let args = match unsigned {
+            true => cx.store_mut().add_terms(&[width, side]),
+            false => cx.store_mut().add_terms(&[sign, width, side]),
+        };
+        Ok(cx.store_mut().add(Term::App(head, args), Origin::CHECKER))
+    };
+    let one = read_of(cx, left)?;
+    let other = read_of(cx, right)?;
+    let number = term_of_former(cx, number);
+    Ok(Some(equation(cx, eq, [number, one, other])))
 }
 
 /// A former applied to nothing, as a term.

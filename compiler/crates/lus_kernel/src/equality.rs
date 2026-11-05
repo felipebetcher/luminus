@@ -11,7 +11,8 @@
 //! which is stuck, a tuple or a constructor one of whose fields has a type
 //! that names an earlier field, two function types, two applications of one
 //! former, and integers, floats, addresses and other declared types but for
-//! two literals that differ.
+//! two literals that differ. Two values of an integer type stand for the
+//! equality of their numbers.
 
 use lus_core::store::Terms;
 
@@ -23,7 +24,8 @@ use num_bigint::BigUint;
 
 use crate::eval::{binder_type, binders, ctor_shape, placeholders, whnf};
 use crate::typing::Context;
-use crate::value::{Closure, Few, Made, Telescope, Value, ValueKind};
+use crate::value::few;
+use crate::value::{Closure, Elim, Few, Made, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
 /// True when `id` is the prelude's `Equal`.
@@ -94,8 +96,89 @@ pub(crate) fn unfolded<S: Terms>(
             }),
             None => constructors(kernel, *id, &of, left, right),
         },
-        _ => literals(kernel, left, right),
+        _ => match literals(kernel, left, right)? {
+            Some(empty) => Ok(Some(empty)),
+            None => words(kernel, *id, &of, left, right),
+        },
     }
+}
+
+/// Whether two equalities, by their arguments, are one of two words and one
+/// of two numbers, `Nat` or `Int`: the case where their arguments differ and
+/// what they stand for may not (`lang.md` 1.5).
+pub(crate) fn words_against_numbers<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    one: &Few<Value>,
+    other: &Few<Value>,
+) -> Result<bool, Refusal> {
+    let (Some(of), Some(other_of)) = (one.first(), other.first()) else {
+        return Ok(false);
+    };
+    let builtins = kernel.signature.builtins();
+    let (integer, nat, int) = (
+        builtins.global(Known::MachineInteger),
+        builtins.type_con(Known::PreludeNat),
+        builtins.type_con(Known::PreludeInt),
+    );
+    let word =
+        |value: &Value| matches!(value.kind(), ValueKind::Global(id, _) if Some(*id) == integer);
+    let number = |value: &Value| matches!(value.kind(), ValueKind::TypeCon(id, _) if Some(*id) == nat || Some(*id) == int);
+    let of = whnf(kernel, of)?;
+    let other_of = whnf(kernel, other_of)?;
+    Ok((word(&of) && number(&other_of)) || (number(&of) && word(&other_of)))
+}
+
+/// Two values of an integer type, `Integer(sign, width)`, are equal when
+/// their numbers are: `nat` of each where the sign is `.Unsigned`, `int` of
+/// each where it is `.Signed` or not known (`lang.md` 1.5).
+fn words<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: TypeConId,
+    of: &Value,
+    left: &Value,
+    right: &Value,
+) -> Result<Option<Value>, Refusal> {
+    let builtins = kernel.signature.builtins();
+    let (Some(integer), Some(nat_of), Some(int_of), Some(nat), Some(int)) = (
+        builtins.global(Known::MachineInteger),
+        builtins.global(Known::MachineNat),
+        builtins.global(Known::MachineInt),
+        builtins.type_con(Known::PreludeNat),
+        builtins.type_con(Known::PreludeInt),
+    ) else {
+        return Ok(None);
+    };
+    let unsigned_ctor = builtins.ctor(Known::MachineSignCtorUnsigned);
+    let ValueKind::Global(head, spine) = of.kind() else {
+        return Ok(None);
+    };
+    if *head != integer {
+        return Ok(None);
+    }
+    let [Elim::App(keys)] = spine.as_slice() else {
+        return Ok(None);
+    };
+    let [sign, width] = keys.as_slice() else {
+        return Ok(None);
+    };
+    let sign_now = whnf(kernel, sign)?;
+    let unsigned =
+        matches!(sign_now.kind(), ValueKind::Ctor(ctor, _) if Some(*ctor) == unsigned_ctor);
+    let read = |side: &Value| -> Value {
+        let args: Few<Value> = match unsigned {
+            true => [width.clone(), side.clone()].into_iter().collect(),
+            false => [sign.clone(), width.clone(), side.clone()]
+                .into_iter()
+                .collect(),
+        };
+        let reader = if unsigned { nat_of } else { int_of };
+        Value::new(ValueKind::Global(reader, few![Elim::App(args)]))
+    };
+    let number = Value::new(ValueKind::TypeCon(
+        if unsigned { nat } else { int },
+        Few::new(),
+    ));
+    Ok(Some(eq(id, number, read(left), read(right))))
 }
 
 /// Two types of no claim, of the sort `of`, in `cx`: two function types of

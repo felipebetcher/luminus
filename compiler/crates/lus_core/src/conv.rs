@@ -1058,10 +1058,43 @@ impl<'r> Conversion<'_, 'r> {
         // equalities of data compute field by field, as deep as the data,
         // and two claims of one type are compared as types only where a proof
         // of one is given for the other, which their arguments decide.
-        if mine.is_some() && theirs.is_some() {
-            return Ok(None);
-        }
         let names = [Name(0); 4];
+        if let (Some(one), Some(other)) = (mine, theirs) {
+            // An equality of two words and one of two numbers meet as the
+            // numbers do: the first is computed to the second's form, and
+            // nothing else is (`lang.md` 1.5).
+            let words = |run: &mut Self, ty: &Value<'r>| -> Result<bool, CoreError> {
+                Ok(crate::integer::keys_at(run.cx, ty, at.rec)?.is_some())
+            };
+            let numbers = |run: &mut Self, ty: &Value<'r>| -> Result<bool, CoreError> {
+                let builtins = *run.cx.signature().builtins();
+                Ok(match crate::eval::force_at(run.cx, *ty, at.rec)? {
+                    Value::TypeCon(id, _) => {
+                        builtins.type_con(Known::PreludeNat) == Some(id)
+                            || builtins.type_con(Known::PreludeInt) == Some(id)
+                    }
+                    _ => false,
+                })
+            };
+            let here = words(self, &one[0])? && numbers(self, &other[0])?;
+            let there = words(self, &other[0])? && numbers(self, &one[0])?;
+            if here == there {
+                return Ok(None);
+            }
+            let side = if here { one } else { other };
+            let [ty, a, b] = side;
+            let Some(numbers) =
+                crate::equality::unfold_eq(self.cx, at.depth, (&ty, &a, &b), names, None, at.rec)?
+            else {
+                return Ok(None);
+            };
+            let (left, right) = if here {
+                (numbers, *right)
+            } else {
+                (*left, numbers)
+            };
+            return self.values(at.deeper()?, &left, &right).map(Some);
+        }
         let computed = |run: &mut Self, parts: Option<[Value<'r>; 3]>| match parts {
             Some([ty, one, other]) => crate::equality::unfold_eq(
                 run.cx,
