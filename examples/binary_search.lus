@@ -53,11 +53,11 @@ public Found = function (T: Type = _, items: List(T), key: T) -> Type {
 // other. It is a claim: which steps prove it is no data.
 public Sorted = proposition type (T: Type = _, less: function (a: T, b: T) -> proposition Type, items: List(T)) {
     public Nil: Self(less, .Nil),
-    public One(item: T): Self(less, .Prepend(item, .Nil)),
+    public One(item: T = _): Self(less, .Prepend(item, .Nil)),
     public Step(
-        first: T,
-        second: T,
-        rest: List(T),
+        first: T = _,
+        second: T = _,
+        rest: List(T) = _,
         in_order: Not(less(second, first)),
         tail: Self(less, .Prepend(second, rest)),
     ): Self(less, .Prepend(first, .Prepend(second, rest))),
