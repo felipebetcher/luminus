@@ -3293,18 +3293,16 @@ fn order<'r>(
 ) -> Elab<'r, Value<'r>> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(le), Some(lt)) = (
-        builtins.type_con(Known::PreludeLe),
+        builtins.global(Known::PreludeLe),
         builtins.global(Known::PreludeLt),
     ) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    match strict {
-        true => applied(ctx, lt, vec![*one, *other]),
-        false => Ok(Value::TypeCon(
-            le,
-            ctx.cx().region().run(vec![*one, *other]),
-        )),
-    }
+    let order = match strict {
+        true => lt,
+        false => le,
+    };
+    applied(ctx, order, vec![*one, *other])
 }
 
 /// The type of the cells and the number of them, when a type is that of an

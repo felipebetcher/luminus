@@ -8100,8 +8100,8 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                     _ => false,
                 }
             }
+            Some(Term::Global(id)) if builtins.global(Known::PreludeLe) == Some(id) => true,
             Some(Term::Global(_)) => self.declared_zero(ty),
-            Some(Term::TypeCon(id)) if builtins.type_con(Known::PreludeLe) == Some(id) => true,
             _ => false,
         }
     }

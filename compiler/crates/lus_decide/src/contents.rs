@@ -1607,8 +1607,8 @@ impl<'r> Run<'_, '_, 'r> {
     }
 
     fn le(&mut self, a: &Value<'r>, b: &Value<'r>) -> Result<Value<'r>, CoreError> {
-        let le = self.builtin(|b| b.type_con(Known::PreludeLe))?;
-        self.value(Term::TypeCon(le), &[*a, *b])
+        let le = self.builtin(|b| b.global(Known::PreludeLe))?;
+        self.value(Term::Global(le), &[*a, *b])
     }
 
     fn equal(&mut self, a: &Value<'r>, b: &Value<'r>) -> Result<Value<'r>, CoreError> {

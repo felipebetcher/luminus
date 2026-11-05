@@ -63,7 +63,7 @@ fn ok<X>(result: Result<X, CoreError>) -> X {
 struct Sig {
     b: Builder,
     nat: TypeConId,
-    le: TypeConId,
+    le: GlobalId,
     add: GlobalId,
     sub: GlobalId,
     lt: GlobalId,
@@ -156,9 +156,6 @@ impl Sig {
         let pred = b.binder(Mark::Many, "predecessor", nat_ty);
         let succ = b.declare_ctor(nat, "Successor", &[pred], &[]);
         let empty = b.declare_type("Empty", &[], &[]);
-        let m = b.binder(Mark::Many, "m", nat_ty);
-        let n = b.binder(Mark::Many, "n", nat_ty);
-        let le = b.declare_type("NaturalLessOrEqual", &[m, n], &[]);
         let sort = b.sort();
         let t_param = b.erased("T", sort);
         let t_var = b.var(0);
@@ -190,7 +187,7 @@ impl Sig {
         let mut s = Sig {
             b,
             nat,
-            le,
+            le: GlobalId::new(0),
             add: GlobalId::new(0),
             sub: GlobalId::new(0),
             lt: GlobalId::new(0),
@@ -217,10 +214,17 @@ impl Sig {
         let natt = || T(nat, vec![]);
         s.add = s.declare("natural_sum", pi(&[("a", natt()), ("b", natt())], natt()));
         s.sub = s.declare("sub", pi(&[("a", natt()), ("b", natt())], natt()));
+        // `NaturalLessOrEqual` is declared with no body: everything here reads
+        // it by its head.
+        s.le = s.declare(
+            "NaturalLessOrEqual",
+            pi(&[("m", natt()), ("n", natt())], Sort),
+        );
+        let le = s.le;
         let lt_ty = s.closed(&pi(&[("m", natt()), ("n", natt())], Sort));
         let lt_body = s.closed(&lam(
             &[("m", natt()), ("n", natt())],
-            T(le, vec![C(succ, vec![V("m")]), V("n")]),
+            G(le, vec![C(succ, vec![V("m")]), V("n")]),
         ));
         s.lt = s.b.define("NaturalLess", lt_ty, lt_body);
         let not_ty = s.closed(&pi(&[("P", Sort)], Sort));
@@ -451,7 +455,7 @@ impl Sig {
         builtins.set(Known::PreludeNatCtorSucc, Found::Ctor(succ));
         builtins.set(Known::PreludeAdd, Found::Global(s.add));
         builtins.set(Known::PreludeSub, Found::Global(s.sub));
-        builtins.set(Known::PreludeLe, Found::Type(le));
+        builtins.set(Known::PreludeLe, Found::Global(s.le));
         builtins.set(Known::PreludeLt, Found::Global(s.lt));
         builtins.set(Known::PreludeEq, Found::Type(eq));
         builtins.set(Known::PreludeNot, Found::Global(s.not));
@@ -502,7 +506,7 @@ impl Sig {
         let eqc = |a: E, b: E| eqt(cellt(V("T")), a, b);
         let eqn = |a: E, b: E| eqt(natt(), a, b);
         let ltv = |a: E, b: E| G(lt, vec![a, b]);
-        let lev = |a: E, b: E| T(le, vec![a, b]);
+        let lev = |a: E, b: E| G(le, vec![a, b]);
         let len = |t: E, x: E| G(length, vec![t, x]);
         let lenc = |x: E| len(cellt(V("T")), x);
         let at = |c: E, i: E| G(content_at, vec![V("T"), c, i]);
@@ -995,7 +999,7 @@ fn term_in(cx: &mut Cx, names: &mut Vec<&'static str>, e: &E) -> TermId {
 /// The shorthands a test writes its terms with.
 struct W {
     nat: TypeConId,
-    le: TypeConId,
+    le: GlobalId,
     lt: GlobalId,
     not: GlobalId,
     eq: TypeConId,
@@ -1070,7 +1074,7 @@ impl W {
         G(self.not, vec![self.eqn(a, b)])
     }
     fn le(&self, a: E, b: E) -> E {
-        T(self.le, vec![a, b])
+        G(self.le, vec![a, b])
     }
     fn length(&self, t: E, x: E) -> E {
         G(self.length, vec![t, x])

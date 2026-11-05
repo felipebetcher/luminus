@@ -4,8 +4,8 @@
 //!
 //! The fixture declares the pieces of `prelude.lus` and `machine.lus` that
 //! the reading is about, with the bodies the library really writes, so that a
-//! test sees what the checker sees: `NaturalLess` and `Not` are definitions, `truncated_difference` and
-//! `half` are recursive functions, and `natural` is an axiom.
+//! test sees what the checker sees: `NaturalLess` and `Not` are definitions, `NaturalLessOrEqual`,
+//! `truncated_difference` and `half` are recursive functions, and `natural` is an axiom.
 //!
 //! Every test checks the problem term by term. The translation is trusted, so
 //! a fact that is one too many or one the wrong way round is the whole
@@ -43,10 +43,8 @@ struct Fixture {
     pow2_64: GlobalId,
     /// An alias of `natural` that only unfolding sees through.
     alias: GlobalId,
-    /// `NaturalLessOrEqual`, the definition whose body is the type former.
+    /// `NaturalLessOrEqual`, the function by recursion on both numbers.
     le: GlobalId,
-    /// The type former `NaturalLessOrEqual` itself.
-    le_con: TypeConId,
     /// `NaturalLess`, the definition whose body is `NaturalLessOrEqual(successor(m), n)`.
     lt: GlobalId,
     /// `Equal`, the definition whose body is the type former.
@@ -101,14 +99,14 @@ impl Fixture {
         let body = p.b.lam(&[x], body);
         let alias = p.b.define("as_nat", ty, body);
 
-        // NaturalLessOrEqual = type NaturalLessOrEqual(m: Natural, n: Natural) { .. };
+        // Unit = type { Unit }; Empty = type { };
+        let unit_con = p.b.declare_type("Unit", &[], &[]);
+        p.b.declare_ctor(unit_con, "Unit", &[], &[]);
+        let empty_con = p.b.declare_type("Empty", &[], &[]);
+
+        let le = define_le(&mut p, unit_con, empty_con);
         let m = p.b.binder(Mark::Many, "m", nat_ty);
         let n = p.b.binder(Mark::Many, "n", nat_ty);
-        let le_con = p.b.declare_type("NaturalLessOrEqual", &[m, n], &[]);
-        let sort = p.b.sort();
-        let ty = p.b.pi(&[m, n], sort);
-        let body = p.b.type_con(le_con);
-        let le = p.b.define("NaturalLessOrEqual", ty, body);
 
         // NaturalLess = function (m: Natural, n: Natural) -> Type { NaturalLessOrEqual(succ(m), n); };
         let sort = p.b.sort();
@@ -134,8 +132,7 @@ impl Fixture {
         let body = p.b.type_con(eq_con);
         let eq = p.b.define("Equal", ty, body);
 
-        // Empty = type { }; Not = function (P: Type) -> Type { .. };
-        let empty_con = p.b.declare_type("Empty", &[], &[]);
+        // Not = function (P: Type) -> Type { .. };
         let sort = p.b.sort();
         let prop = p.b.binder(Mark::Many, "P", sort);
         let sort = p.b.sort();
@@ -196,14 +193,13 @@ impl Fixture {
         builtins.set(Known::PreludeSub, Found::Global(sub));
         builtins.set(Known::PreludeHalf, Found::Global(half));
         builtins.set(Known::MachineNat, Found::Global(nat_of));
-        builtins.set(Known::PreludeLe, Found::Type(le_con));
+        builtins.set(Known::PreludeLe, Found::Global(le));
         builtins.set(Known::PreludeLt, Found::Global(lt));
         builtins.set(Known::PreludeEq, Found::Type(eq_con));
         builtins.set(Known::PreludeNot, Found::Global(not));
 
         Fixture {
             p,
-            le_con,
             sub,
             half,
             nat_of,
@@ -383,6 +379,50 @@ fn define_sub(p: &mut Prelude) -> GlobalId {
     let value =
         p.b.fix("sub", &[first, second], nat_ty, body, Unfold::Transparent);
     p.b.define("sub", ty, value)
+}
+
+/// `NaturalLessOrEqual` as `prelude.lus` writes it: `Unit` at `(.Zero, n)`, `Empty` at
+/// `(.Successor(m), .Zero)`, and `NaturalLessOrEqual(m, n)` at `(.Successor(m), .Successor(n))`.
+fn define_le(p: &mut Prelude, unit_con: TypeConId, empty_con: TypeConId) -> GlobalId {
+    let nat_ty = p.nat_ty;
+    let first = p.b.binder(Mark::Many, "m", nat_ty);
+    let second = p.b.binder(Mark::Many, "n", nat_ty);
+    let sort = p.b.sort();
+    let ty = p.b.pi(&[first, second], sort);
+    // Inside the body the scope is [m, n, le]: the function is index 0.
+    let scrutinee = p.b.var(2);
+    let zero_body = p.b.type_con(unit_con);
+    // succ(m1) => match n { .. }; the scope is [m, n, le, m1].
+    let inner_scrutinee = p.b.var(2);
+    let inner_zero = p.b.type_con(empty_con);
+    // succ(n1) => le(m1, n1); the scope is [m, n, le, m1, n1].
+    let itself = p.b.var(2);
+    let m1 = p.b.var(1);
+    let n1 = p.b.var(0);
+    let inner_succ = p.b.app(itself, &[m1, n1]);
+    let motive = p.b.sort();
+    let inner = p.b.match_on(
+        inner_scrutinee,
+        p.nat,
+        motive,
+        &[(p.zero, inner_zero), (p.succ, inner_succ)],
+    );
+    let motive = p.b.sort();
+    let body = p.b.match_on(
+        scrutinee,
+        p.nat,
+        motive,
+        &[(p.zero, zero_body), (p.succ, inner)],
+    );
+    let result = p.b.sort();
+    let value = p.b.fix(
+        "NaturalLessOrEqual",
+        &[first, second],
+        result,
+        body,
+        Unfold::Transparent,
+    );
+    p.b.define("NaturalLessOrEqual", ty, value)
 }
 
 /// `half` as `prelude.lus` writes it: the recursion is two steps at a time.
@@ -1212,7 +1252,7 @@ fn a_term_deeper_than_the_checker_allows_is_an_error() {
     let region = Region::new();
     let mut f = Fixture::new();
     let add = f.p.add;
-    let le_con = f.le_con;
+    let le = f.le;
     let (mut cx, mut levels) = f.take_cx(&region);
     // A chain of `natural_sum` built as a value, so that nothing evaluates it on the
     // way in. What is tested is that the reading stops and says so. A chain
@@ -1222,10 +1262,8 @@ fn a_term_deeper_than_the_checker_allows_is_an_error() {
         let args = region.run([Value::var(Lvl(0)), deep]);
         deep = Value::Rigid(Head::Global(add), Spine::one(Elim::App(args)));
     }
-    let goal = Value::TypeCon(
-        le_con,
-        region.run([deep, Value::Nat(region.nat(BigUint::ZERO))]),
-    );
+    let args = region.run([deep, Value::Nat(region.nat(BigUint::ZERO))]);
+    let goal = Value::Rigid(Head::Global(le), Spine::one(Elim::App(args)));
     let answer = translate(&mut cx, &mut levels, Lvl(1), &goal, &[]);
     assert_eq!(answer.err(), Some(CoreError::TooDeep));
 }
@@ -1237,17 +1275,15 @@ fn a_long_chain_of_succ_is_one_number_added() {
     let region = Region::new();
     let mut f = Fixture::new();
     let succ = f.p.succ;
-    let le_con = f.le_con;
+    let le = f.le;
     let (mut cx, mut levels) = f.take_cx(&region);
     let links = MAX_DEPTH + 16;
     let mut long = Value::var(Lvl(0));
     for _ in 0..links {
         long = Value::Ctor(succ, region.run([long]));
     }
-    let goal = Value::TypeCon(
-        le_con,
-        region.run([long, Value::Nat(region.nat(BigUint::ZERO))]),
-    );
+    let args = region.run([long, Value::Nat(region.nat(BigUint::ZERO))]);
+    let goal = Value::Rigid(Head::Global(le), Spine::one(Elim::App(args)));
     let answer = translate(&mut cx, &mut levels, Lvl(1), &goal, &[]);
     let Ok(Ok(read)) = answer else {
         panic!("the chain is not read: {answer:?}");

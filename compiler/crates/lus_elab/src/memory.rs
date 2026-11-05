@@ -5273,7 +5273,7 @@ fn runs_apart<'r>(
     let builtins = *ctx.cx().signature().builtins();
     let (Some(add), Some(le)) = (
         builtins.global(Known::PreludeAdd),
-        builtins.type_con(Known::PreludeLe),
+        builtins.global(Known::PreludeLe),
     ) else {
         return Ok(Some(false));
     };
@@ -5287,7 +5287,7 @@ fn runs_apart<'r>(
         ((&other_start, &other_count), &start),
     ] {
         let end = applied(ctx, add, vec![*start, *count])?;
-        let before = Value::TypeCon(le, ctx.cx().region().run(vec![end, *next]));
+        let before = applied(ctx, le, vec![end, *next])?;
         if let Asked::Proved(_) = ctx.ask_quietly(&before, origin)? {
             return Ok(Some(true));
         }

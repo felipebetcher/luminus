@@ -61,14 +61,14 @@ impl Fixture {
         let mut p = Prelude::new(true);
         let nat_ty = p.nat_ty;
 
-        // NaturalLessOrEqual = type (m: Natural, n: Natural) { .. }; NaturalLess(m, n) = NaturalLessOrEqual(succ(m), n).
+        // NaturalLessOrEqual: function (m: Natural, n: Natural) -> Type, declared
+        // with no body, since it is read by its head; NaturalLess(m, n) =
+        // NaturalLessOrEqual(succ(m), n).
         let m = p.b.binder(Mark::Many, "m", nat_ty);
         let n = p.b.binder(Mark::Many, "n", nat_ty);
-        let le_con = p.b.declare_type("NaturalLessOrEqual", &[m, n], &[]);
         let sort = p.b.sort();
         let ty = p.b.pi(&[m, n], sort);
-        let body = p.b.type_con(le_con);
-        let le = p.b.define("NaturalLessOrEqual", ty, body);
+        let le = p.b.declare("NaturalLessOrEqual", ty);
         let sort = p.b.sort();
         let ty = p.b.pi(&[m, n], sort);
         let head = p.b.global(le);
@@ -136,7 +136,7 @@ impl Fixture {
         let array = p.b.declare("Array", ty);
 
         let builtins = p.b.signature.builtins_mut();
-        builtins.set(Known::PreludeLe, Found::Type(le_con));
+        builtins.set(Known::PreludeLe, Found::Global(le));
         builtins.set(Known::PreludeLt, Found::Global(lt));
         builtins.set(Known::PreludeEq, Found::Type(eq_con));
         builtins.set(Known::PreludeNot, Found::Global(not));

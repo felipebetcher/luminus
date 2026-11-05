@@ -12,8 +12,10 @@
 //!
 //! The judgment is asked of an applied type, as `NoSize(Chain(head, items))`
 //! is, so the fields of a `type` are read under the parameters the application
-//! gives. `NaturalLessOrEqual(zero, n)` then has no size, since `zero` cannot be the `successor(k)`
-//! of `le_step`, while `NaturalLessOrEqual(m, n)` for an unknown `m` has one.
+//! gives. A constructor whose result type cannot unify with the arguments is
+//! never built there and counts for nothing: at an index `zero`, one whose
+//! result ends in `successor(k)` is left out, while at an unknown index it
+//! counts.
 //!
 //! **What counts as having no size while the answer is being found**: `Self`,
 //! the type at the same parameters of type `Type` or of a family type, and
@@ -743,22 +745,15 @@ fn depth_at_most<'r>(
     value: &Value<'r>,
     rec: u32,
 ) -> Result<Option<(Value<'r>, Value<'r>)>, CoreError> {
-    let builtins = cx.signature().builtins();
-    let (Some(le), Some(depth)) = (
-        builtins.type_con(Known::PreludeLe),
-        builtins.global(Known::PreludeDepth),
-    ) else {
+    let Some(depth) = cx.signature().builtins().global(Known::PreludeDepth) else {
         return Ok(None);
     };
-    let Value::TypeCon(id, args) = force_at(cx, *value, rec)? else {
+    // `NaturalLessOrEqual` is a definition by recursion, read where its call
+    // stands; `NaturalLess` reaches it in one step (`lang.md` 2.11).
+    let Some((left, bound)) = crate::arith::translate::nat_order(cx, value)? else {
         return Ok(None);
     };
-    let [left, bound] = args.as_ref() else {
-        return Ok(None);
-    };
-    if id != le {
-        return Ok(None);
-    }
+    let (left, bound) = (&left, &bound);
     let of_depth = |cx: &Cx<'r>, value: &Value<'r>| -> Result<Option<Value<'r>>, CoreError> {
         Ok(match force_at(cx, *value, rec)? {
             Value::Rigid(Head::Global(id), spine) if id == depth => match spine.as_slice() {

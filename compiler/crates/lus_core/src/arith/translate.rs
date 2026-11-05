@@ -16,8 +16,14 @@
 //! problem easier to satisfy and so harder to refute, which can lose a proof
 //! but never make one up.
 //!
-//! **What the heads are read as.** `NaturalLessOrEqual(a, b)` is `b - a >= 0`. `NaturalLess(a, b)` is
-//! a definition whose body is `NaturalLessOrEqual(successor(a), b)`, so forcing it is all it takes.
+//! **What the heads are read as.** `NaturalLessOrEqual(a, b)` is `b - a >= 0`. It is a definition
+//! by recursion on `a` and `b`, so it is read where its call stands, before
+//! anything unfolds it: unfolded at an open `a` it is a `match` that names
+//! nothing. `NaturalLess(a, b)` is a definition whose body is
+//! `NaturalLessOrEqual(successor(a), b)`, so one step of unfolding reaches the call.
+//! `natural_minimum(a, b)` and `natural_maximum(a, b)` are definitions by cases too, read
+//! where their call stands: each is one unknown, with two guarded facts that
+//! say it is `a` on one side of the order and `b` on the other.
 //! `Equal(Natural, a, b)` is two facts. `Not(P)` is a definition whose body is a
 //! function type, so it has to be seen before anything is unfolded, exactly as
 //! `lang.md` 3.1 lists it.
@@ -213,7 +219,8 @@ impl<'r> Translated<'r> {
             | Kind::Floor
             | Kind::Towards
             | Kind::Below
-            | Kind::Max => None,
+            | Kind::Max
+            | Kind::Min => None,
         }
     }
 }
@@ -638,8 +645,12 @@ pub enum Kind {
     Product,
     /// The larger of two terms, which the guarded facts of the problem
     /// describe: how `depth(P)` is read where `P` reaches more than one
-    /// bound (`lang.md` 3.6).
+    /// bound (`lang.md` 3.6), and how `natural_maximum(a, b)` is read
+    /// (`lang.md` 3.1).
     Max,
+    /// The smaller of two terms, which the guarded facts of the problem
+    /// describe: how `natural_minimum(a, b)` is read (`lang.md` 3.1).
+    Min,
 }
 
 impl Kind {
@@ -976,8 +987,10 @@ impl<'a, 'r> Translation<'a, 'r> {
     ///
     /// The head is read twice, as `lang.md` 3.1 states the forms: `Not` is a
     /// definition whose body is a function type, so it is gone once anything
-    /// is unfolded, while `NaturalLessOrEqual`, `NaturalLess` and `Equal` are definitions whose body is
-    /// the type former, so only the forced head names them.
+    /// is unfolded, and so are the orders, which are definitions by cases or
+    /// by recursion and are read one call at a time; while `Equal` is a
+    /// definition whose body is the type former, so only the forced head
+    /// names it.
     fn read_prop(
         &mut self,
         cx: &mut Cx<'r>,
@@ -1000,6 +1013,12 @@ impl<'a, 'r> Translation<'a, 'r> {
             }
             negated = !negated;
             inner = *only;
+        }
+        // `NaturalLessOrEqual` is a definition by recursion on its arguments,
+        // so it is read before anything unfolds it (`lang.md` 2.11).
+        if let Some((left, right)) = nat_order(cx, &inner)? {
+            let prop = Prop::Le(left, right);
+            return Ok(Some(Read { prop, negated }));
         }
         // The orders of `Integer` are definitions by cases on their arguments,
         // so they are read before anything unfolds them.
@@ -1024,12 +1043,6 @@ impl<'a, 'r> Translation<'a, 'r> {
         let Value::TypeCon(id, args) = forced else {
             return Ok(None);
         };
-        if self.builtins.type_con(Known::PreludeLe) == Some(id)
-            && let [left, right] = args.as_ref()
-        {
-            let prop = Prop::Le(*left, *right);
-            return Ok(Some(Read { prop, negated }));
-        }
         if self.builtins.type_con(Known::PreludeEq) == Some(id)
             && let [ty, left, right] = args.as_ref()
         {
@@ -1285,6 +1298,11 @@ impl<'a, 'r> Translation<'a, 'r> {
                         jobs.push(Job::Floor(call, args, by, Which::Remainder));
                         jobs.push(Job::ReadInt(of));
                     }
+                    Shape::Extreme(call, left, right, larger) => {
+                        jobs.push(Job::Extreme(call, vec![left, right], larger));
+                        jobs.push(Job::Read(right));
+                        jobs.push(Job::Read(left));
+                    }
                     Shape::Atom(atom) => match self.depth_bounds(cx, &atom)? {
                         // `depth(P)` is the largest bound `P` reaches, and
                         // `ghost` where it reaches none (`lang.md` 3.6).
@@ -1446,6 +1464,22 @@ impl<'a, 'r> Translation<'a, 'r> {
                     }
                     done.push(larger);
                 }
+                Job::Extreme(call, args, larger) => {
+                    let right = done.pop().ok_or(CoreError::Malformed)?;
+                    let left = done.pop().ok_or(CoreError::Malformed)?;
+                    let kind = match larger {
+                        true => Kind::Max,
+                        false => Kind::Min,
+                    };
+                    let (unknown, fresh) = self.name(cx, kind, &args, call)?;
+                    if fresh {
+                        match larger {
+                            true => self.larger(unknown, &left, &right),
+                            false => self.smaller(unknown, &left, &right),
+                        }
+                    }
+                    done.push(Linear::unknown(unknown));
+                }
                 Job::Half(call, args) => {
                     let inner = done.pop().ok_or(CoreError::Malformed)?;
                     let (unknown, fresh) = self.name(cx, Kind::Half, &args, call)?;
@@ -1486,6 +1520,22 @@ impl<'a, 'r> Translation<'a, 'r> {
         });
         self.guarded.push(Guarded {
             guard: shifted(&minus(right, left), -1),
+            then: vec![minus(&named, right), minus(right, &named)],
+        });
+    }
+
+    /// What the smaller `m` of `a` and `b` means: it is `a` when `a` is at
+    /// most `b`, and `b` otherwise. Each case is a guard with what holds
+    /// under it, as for [`Translation::larger`]: together they say `m <= a`,
+    /// `m <= b`, and that `m` is one of the two.
+    fn smaller(&mut self, unknown: Unknown, left: &Linear, right: &Linear) {
+        let named = Linear::unknown(unknown);
+        self.guarded.push(Guarded {
+            guard: minus(right, left),
+            then: vec![minus(&named, left), minus(left, &named)],
+        });
+        self.guarded.push(Guarded {
+            guard: shifted(&minus(left, right), -1),
             then: vec![minus(&named, right), minus(right, &named)],
         });
     }
@@ -1929,6 +1979,9 @@ enum Job<'r> {
     /// Take the terms of the bounds this `depth` call is the largest of,
     /// and leave the larger of them.
     Max(Value<'r>, Vec<Value<'r>>),
+    /// Take the two arguments of this `natural_maximum` call, with true, or
+    /// of this `natural_minimum` call, and name its result.
+    Extreme(Value<'r>, Vec<Value<'r>>, bool),
     /// Take the size of a cell and the length of the array this `size` call
     /// is of, and name its result.
     Sized(Value<'r>),
@@ -2122,6 +2175,9 @@ enum Shape<'r> {
     Rem(Value<'r>, Value<'r>, BigUint),
     /// `modulo(x, m)` by a literal above zero: the call, `x` and `m`.
     IntMod(Value<'r>, Value<'r>, BigUint),
+    /// `natural_maximum(a, b)`, with true, or `natural_minimum(a, b)`: the
+    /// call, `a` and `b`.
+    Extreme(Value<'r>, Value<'r>, Value<'r>, bool),
     /// Anything else, which is one unknown.
     Atom(Value<'r>),
 }
@@ -2417,6 +2473,16 @@ fn shape_by_head<'r>(
             && let [only] = args.as_ref()
         {
             return Ok(Some(Shape::Half(*only)));
+        }
+        // The smaller and the larger of two numbers are definitions by
+        // cases, read where their call stands (`lang.md` 3.1).
+        if let [left, right] = args.as_ref() {
+            if builtins.global(Known::PreludeNaturalMinimum) == Some(id) {
+                return Ok(Some(Shape::Extreme(*folded, *left, *right, false)));
+            }
+            if builtins.global(Known::PreludeNaturalMaximum) == Some(id) {
+                return Ok(Some(Shape::Extreme(*folded, *left, *right, true)));
+            }
         }
         // A product by a literal is a multiple. A product of two terms that
         // are not literals is an atom (`lang.md` 3.1).
@@ -2810,6 +2876,34 @@ fn is_nat<'r>(cx: &Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<bool, 
     })
 }
 
+/// The two sides of `NaturalLessOrEqual(a, b)`, when the type is that call or a
+/// call that unfolds to it. `None` for any other type.
+///
+/// `NaturalLessOrEqual` is a definition by recursion on `a`, then on `b` (`lang.md`
+/// 2.11), so a forced one at an open `a` is a `match` that names nothing, and
+/// one at closed numbers is `Unit` or `Empty`. The call is read where it
+/// stands instead: `NaturalLess(a, b)` is `NaturalLessOrEqual(successor(a), b)` after one
+/// step, and `MachineIntegerLess(sign, width, x, y)` of `machine.lus` at an unsigned type
+/// reaches it in a few.
+///
+/// # Cost
+///
+/// As [`int_order`]: at most `MAX_DEPTH` calls unfolded one at a time.
+///
+/// # Called by
+///
+/// [`Translation::read_prop`], `lus_elab::holes::goal_kind`,
+/// `lus_elab::holes::shape_of`, and the readers of the elaborator that look
+/// for a bound of a natural number.
+pub fn nat_order<'r>(
+    cx: &Cx<'r>,
+    ty: &Value<'r>,
+) -> Result<Option<(Value<'r>, Value<'r>)>, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let orders = (builtins.global(Known::PreludeLe), None);
+    Ok(order_call(cx, ty, orders)?.map(|(_, left, right)| (left, right)))
+}
+
 /// The two sides of `MachineIntegerLessOrEqual(x, y)` or `MachineIntegerLess(x, y)`, with true for the strict
 /// one, when the type is one of the two or is a call that unfolds to one.
 /// `None` for any other type.
@@ -2851,7 +2945,7 @@ pub fn int_order<'r>(
 ///
 /// # Cost
 ///
-/// As [`order_of_integer`]: at most `MAX_DEPTH` calls unfolded one at a time.
+/// As [`int_order`]: at most `MAX_DEPTH` calls unfolded one at a time.
 ///
 /// # Called by
 ///
@@ -2876,9 +2970,13 @@ pub fn part_order<'r>(
 /// One [`force_at_with`] without unfolding, then one more for each call
 /// unfolded: at most `MAX_DEPTH`, past which it gives `TooDeep`.
 ///
+/// Another order of the table is where the walk stops: unfolding it only
+/// leads into its own cases, and `NaturalLessOrEqual` of two closed numbers would
+/// recurse once for each unit of the smaller.
+///
 /// # Called by
 ///
-/// [`order_of_integer`], [`order_of_part`].
+/// [`nat_order`], [`int_order`], [`part_order`].
 fn order_call<'r>(
     cx: &Cx<'r>,
     ty: &Value<'r>,
@@ -2887,16 +2985,27 @@ fn order_call<'r>(
     if le.is_none() && lt.is_none() {
         return Ok(None);
     }
+    let builtins = *cx.signature().builtins();
+    let others = [
+        builtins.global(Known::PreludeLe),
+        builtins.global(Known::PreludeIntLe),
+        builtins.global(Known::PreludeIntLt),
+        builtins.global(Known::MemoryPartLe),
+        builtins.global(Known::MemoryPartLt),
+    ];
     let mut at = force_at_with(cx, *ty, 0, Unfolding::No)?;
     for _ in 0..MAX_DEPTH {
-        if let Some((id, args)) = global_call(cx.region(), &at)
-            && let [left, right] = args.as_ref()
-        {
-            if le == Some(id) {
-                return Ok(Some((false, *left, *right)));
+        if let Some((id, args)) = global_call(cx.region(), &at) {
+            if let [left, right] = args.as_ref() {
+                if le == Some(id) {
+                    return Ok(Some((false, *left, *right)));
+                }
+                if lt == Some(id) {
+                    return Ok(Some((true, *left, *right)));
+                }
             }
-            if lt == Some(id) {
-                return Ok(Some((true, *left, *right)));
+            if others.contains(&Some(id)) {
+                return Ok(None);
             }
         }
         let Value::Unfold(_, _, work) = &at else {

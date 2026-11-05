@@ -8,11 +8,13 @@
 //!
 //! **What a goal form is.** A type whose head is `NaturalLessOrEqual`, `NaturalLess`, `Equal`, `Lexicographic` or
 //! `NoSize` of the prelude, or `Not` of a goal form. The head is read twice,
-//! because the prelude states these five as five different things: `NaturalLessOrEqual`, `Equal`
-//! and `Lexicographic` are definitions whose body is a type former, `NaturalLess` and `Not` are
-//! functions, and `NoSize` is an `axiom`. `Not` has to be seen before
-//! anything is unfolded, since it gives a function type, and `NaturalLessOrEqual` has to be
-//! seen after, since the name of the definition hides the type former.
+//! because the prelude states these five as five different things: `Equal`
+//! and `Lexicographic` are definitions whose body is a type former, `NaturalLessOrEqual` is
+//! a function by recursion, `NaturalLess` and `Not` are functions, and `NoSize`
+//! is an `axiom`. `Not` has to be seen before anything is unfolded, since it
+//! gives a function type, and so does `NaturalLessOrEqual`, which unfolded at an open
+//! number is a `match` that names nothing; `Equal` has to be seen after,
+//! since the name of the definition hides the type former.
 //!
 //! **Which procedure decides which goal.** `NaturalLessOrEqual`, `NaturalLess`, `Equal(Natural, ..)` and a
 //! `Not` of one are linear arithmetic (3.1): the goal is negated, the
@@ -49,7 +51,8 @@ use lus_core::arith::certificate::check;
 use lus_core::arith::problem::Problem;
 use lus_core::arith::rational::Rational;
 use lus_core::arith::translate::{
-    self, Kind, NotInFragment, Reading, Translated, int_order, is_int, is_part, translate_terms,
+    self, Kind, NotInFragment, Reading, Translated, int_order, is_int, is_part, nat_order,
+    translate_terms,
 };
 use lus_core::check::nosize::is_fact_of;
 use lus_core::check::nosize::{NoSize, SizeReason, covered_by, is_hypothesis, no_size};
@@ -1824,9 +1827,31 @@ impl<'r> Decide<'_, 'r> {
                 }
                 made
             }
+            // A claim of the table of `decide` with `Not(Not(P))` in scope is
+            // decided by that hypothesis before the closure reads anything
+            // (`lang.md` 3.1).
             Some(Shape::Equality { ty, left, right }) => {
-                self.equality_hole(cx, levels, scope, (&ty, &left, &right), parts)?
+                match self.by_double_negation(cx, levels, scope, parts)? {
+                    Some(term) => Ok(under_the_binders(cx, scope, parts, term)?),
+                    None => self.equality_hole(cx, levels, scope, (&ty, &left, &right), parts)?,
+                }
             }
+            Some(Shape::Float { .. }) => match self.float_hole(cx, levels, scope, parts)? {
+                Some(term) => Ok(under_the_binders(cx, scope, parts, term)?),
+                None => Err(Box::new(HoleError {
+                    code: hole.kind.code(),
+                    message: "this hole asks a comparison of floats, and no hypothesis \
+                              in scope states it"
+                        .to_string(),
+                    data: Vec::new(),
+                    notes: vec![
+                        "a comparison of floats is decided by a hypothesis of it, or of \
+                         `Not(Not(..))` of it, as the `.No` branch of `!=` gives \
+                         (`lang.md` 3.1)"
+                            .to_string(),
+                    ],
+                })),
+            },
             Some(Shape::NotEquality) => {
                 match self.not_equality_hole(cx, levels, scope, parts, site)? {
                     Some(value) => Ok(value),
@@ -8916,9 +8941,10 @@ pub(crate) fn decides_a_hole<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Optio
 ///
 /// The head is read twice. First as the source wrote it, with nothing
 /// unfolded: `Not` is a definition that gives a function type, so unfolding it
-/// would lose the one name that says what it is. Then in head normal form:
-/// `NaturalLessOrEqual` and `Equal` are definitions whose body is the type former, and `NaturalLess` is
-/// one that gives `NaturalLessOrEqual`, so nothing but the forced head names them.
+/// would lose the one name that says what it is, and the orders are
+/// definitions by cases or by recursion, read one call at a time. Then in
+/// head normal form: `Equal` is a definition whose body is the type former,
+/// so nothing but the forced head names it.
 ///
 /// A type the checker cannot force is no goal form. Forcing a type that is
 /// not one may not end, and this solver may not turn a hole that nothing
@@ -8927,8 +8953,8 @@ pub(crate) fn decides_a_hole<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Optio
 ///
 /// # Cost
 ///
-/// Two forces of the head of the type, one without unfolding and one with, an
-/// [`order_of_integer`] read of it, and some lookups: no walk of the type. A `Not` is
+/// Two forces of the head of the type, one without unfolding and one with,
+/// a [`nat_order`] and an [`int_order`] read of it, and some lookups: no walk of the type. A `Not` is
 /// looked through at most `MAX_NOT` (64) times, one force each.
 ///
 /// # Called by
@@ -8950,6 +8976,14 @@ pub(crate) fn goal_kind<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Option<Goa
         if builtins.global(Known::PreludeLt) == Some(id) {
             return Some(GoalKind::Arithmetic);
         }
+        // The comparisons of floats are claims of the table of `decide`:
+        // a hypothesis `Not(Not(P))` decides them (`lang.md` 3.1).
+        if let Some(equality) = float_claim(&builtins, id) {
+            return Some(match equality {
+                true => GoalKind::Equality,
+                false => GoalKind::Arithmetic,
+            });
+        }
         // `Filled` is a definition, read where it is written (`lang.md`
         // 3.1).
         if builtins.global(Known::PreludeFilled) == Some(id) {
@@ -8960,9 +8994,10 @@ pub(crate) fn goal_kind<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Option<Goa
             return Some(GoalKind::Layout);
         }
     }
-    // The orders of `Integer` are definitions by cases, so a forced one names
-    // neither (`lang.md` 3.1).
-    if matches!(int_order(cx, ty), Ok(Some(_))) {
+    // `NaturalLessOrEqual` is a definition by recursion and the orders of
+    // `Integer` definitions by cases, so a forced one names none of them
+    // (`lang.md` 3.1).
+    if matches!(nat_order(cx, ty), Ok(Some(_))) || matches!(int_order(cx, ty), Ok(Some(_))) {
         return Some(GoalKind::Arithmetic);
     }
     match force_at_with(cx, *ty, 0, Unfolding::Yes).ok()? {
@@ -8990,6 +9025,19 @@ pub(crate) fn goal_kind<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Option<Goa
         }
         _ => None,
     }
+}
+
+/// `Some(true)` for `Same` of `floats.lus`, `Some(false)` for `Before` and
+/// `BeforeOrSame`: the claims of the table of `decide` on floats, which no
+/// procedure reads and a hypothesis decides (`lang.md` 3.1). `None` for
+/// any other global.
+fn float_claim(builtins: &Builtins, id: GlobalId) -> Option<bool> {
+    if builtins.global(Known::FloatsSame) == Some(id) {
+        return Some(true);
+    }
+    let order = builtins.global(Known::FloatsBefore) == Some(id)
+        || builtins.global(Known::FloatsNotAfter) == Some(id);
+    order.then_some(false)
 }
 
 /// True for `PartLessOrEqual` and `PartLess` of `memory.lus`, the orders of parts that
@@ -9061,9 +9109,7 @@ fn translate_goal<'r>(
 
 /// The kind of a goal whose head is an inductive type.
 fn type_con_kind(builtins: &Builtins, id: TypeConId) -> Option<GoalKind> {
-    if builtins.type_con(Known::PreludeLe) == Some(id)
-        || builtins.type_con(Known::PreludeLex) == Some(id)
-    {
+    if builtins.type_con(Known::PreludeLex) == Some(id) {
         return Some(GoalKind::Arithmetic);
     }
     if builtins.type_con(Known::PreludeEq) == Some(id) {
@@ -9090,6 +9136,9 @@ enum Shape<'r> {
     },
     /// `Not` of such an equality, which no closure proves.
     NotEquality,
+    /// `Before`, `BeforeOrSame` or `Same` of two floats, with true for
+    /// `Same`: no procedure reads them, and a hypothesis decides them.
+    Float { equality: bool },
     /// `NoSize(T)`.
     NoSize(Value<'r>),
     /// `Splits(T)`.
@@ -9155,6 +9204,9 @@ fn shape_of<'r>(cx: &mut Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Option<Shap
                 _ => None,
             });
         }
+        if let Some(equality) = float_claim(&builtins, id) {
+            return Ok(Some(Shape::Float { equality }));
+        }
         if builtins.global(Known::PreludeLt) == Some(id) {
             // The level of an invariant owes it of the depth of its content
             // (`lang.md` 3.6).
@@ -9167,7 +9219,7 @@ fn shape_of<'r>(cx: &mut Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Option<Shap
             return Ok(Some(Shape::Arithmetic));
         }
     }
-    if int_order(cx, ty)?.is_some() {
+    if nat_order(cx, ty)?.is_some() || int_order(cx, ty)?.is_some() {
         return Ok(Some(Shape::Arithmetic));
     }
     let forced = force_at_with(cx, *ty, 0, Unfolding::Yes)?;
@@ -9176,9 +9228,6 @@ fn shape_of<'r>(cx: &mut Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Option<Shap
     }
     match forced {
         Value::TypeCon(id, args) => {
-            if builtins.type_con(Known::PreludeLe) == Some(id) {
-                return Ok(Some(Shape::Arithmetic));
-            }
             if builtins.type_con(Known::BytesValid) == Some(id)
                 && let [ty, bytes] = &args[..]
             {
@@ -9245,7 +9294,10 @@ fn shape_of<'r>(cx: &mut Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Option<Shap
 fn kind_of<'r>(shape: &Shape<'r>) -> GoalKind {
     match shape {
         Shape::Arithmetic | Shape::Lex(_) => GoalKind::Arithmetic,
-        Shape::Equality { .. } | Shape::NotEquality => GoalKind::Equality,
+        Shape::Equality { .. } | Shape::NotEquality | Shape::Float { equality: true } => {
+            GoalKind::Equality
+        }
+        Shape::Float { equality: false } => GoalKind::Arithmetic,
         Shape::NoSize(_) => GoalKind::Layout,
         Shape::Objective(_) | Shape::Capturable(_) => GoalKind::Objective,
         Shape::Depth { .. } => GoalKind::Depth,
@@ -10117,6 +10169,253 @@ impl<'r> Decide<'_, 'r> {
         let scrutinee = quote(cx, scope.depth, &absurd, QuoteMode::Folded)?;
         Ok(Some(no_branch(cx, scope.depth, scrutinee, stated)?))
     }
+
+    /// The proof of a comparison of floats, as a term under the binders of
+    /// the scope: a hypothesis that states the goal, or else one that states
+    /// `Not(Not(goal))` ([`Decide::by_double_negation`]). No procedure of
+    /// `lang.md` section 3 reads floats.
+    fn float_hole(
+        &self,
+        cx: &mut Cx<'r>,
+        levels: &mut LevelGraph,
+        scope: &Scope<'r>,
+        parts: &Parts,
+    ) -> Result<Option<TermId>, CoreError> {
+        let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
+        if scope.depth != Lvl(arity) && !scope.opened {
+            return Ok(None);
+        }
+        for fact in &scope.facts {
+            if same_claim(cx, levels, scope.depth, &fact.ty, &scope.goal)? {
+                return Ok(Some(quote(
+                    cx,
+                    scope.depth,
+                    &fact.value,
+                    QuoteMode::Folded,
+                )?));
+            }
+        }
+        self.by_double_negation(cx, levels, scope, parts)
+    }
+
+    /// The proof of a goal `P` of the table of `decide` from a hypothesis
+    /// `Not(Not(P))` in scope, as a term under the binders of the scope:
+    /// `decided_is_double_negation(P, decide(P), h)`. Each claim of the table
+    /// is decidable, so the two say the same; no conversion makes them one
+    /// (`lang.md` 3.1).
+    ///
+    /// # Cost
+    ///
+    /// One force of the head of each fact, without unfolding; one conversion
+    /// for each fact that is `Not(Not(Q))`; and, for the first whose `Q` is
+    /// the goal, the head of the goal read until it reaches an entry of the
+    /// table, at most `MAX_NOT` steps.
+    fn by_double_negation(
+        &self,
+        cx: &mut Cx<'r>,
+        levels: &mut LevelGraph,
+        scope: &Scope<'r>,
+        parts: &Parts,
+    ) -> Result<Option<TermId>, CoreError> {
+        let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
+        if scope.depth != Lvl(arity) && !scope.opened {
+            return Ok(None);
+        }
+        let builtins = *cx.signature().builtins();
+        let (Some(not), Some(lemma)) = (
+            builtins.global(Known::PreludeNot),
+            builtins.global(Known::PreludeDecidedIsDoubleNegation),
+        ) else {
+            return Ok(None);
+        };
+        let negated = |cx: &Cx<'r>, ty: &Value<'r>| -> Result<Option<Value<'r>>, CoreError> {
+            let folded = force_at_with(cx, *ty, 0, Unfolding::No)?;
+            Ok(match global_call(&folded) {
+                Some((id, args)) if id == not => args.first().copied(),
+                _ => None,
+            })
+        };
+        let mut twice = None;
+        for fact in &scope.facts {
+            let Some(once) = negated(&*cx, &fact.ty)? else {
+                continue;
+            };
+            let Some(inner) = negated(&*cx, &once)? else {
+                continue;
+            };
+            if same_claim(cx, levels, scope.depth, &inner, &scope.goal)? {
+                twice = Some(fact.value);
+                break;
+            }
+        }
+        let Some(twice) = twice else {
+            return Ok(None);
+        };
+        let Some(decision) = decision_of(cx, scope.depth, &scope.goal)? else {
+            return Ok(None);
+        };
+        let claim = quote(cx, scope.depth, &scope.goal, QuoteMode::Folded)?;
+        let twice = quote(cx, scope.depth, &twice, QuoteMode::Folded)?;
+        let head = cx.store_mut().add(Term::Global(lemma), Origin::CHECKER);
+        let args = cx.store_mut().add_terms(&[claim, decision, twice]);
+        Ok(Some(
+            cx.store_mut().add(Term::App(head, args), Origin::CHECKER),
+        ))
+    }
+}
+
+/// Whether two claims are one by conversion, with nothing solved. A
+/// comparison that goes deeper than the checker goes says they are not.
+fn same_claim<'r>(
+    cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    one: &Value<'r>,
+    other: &Value<'r>,
+) -> Result<bool, CoreError> {
+    let at = ConvAt {
+        depth,
+        mode: ConvMode::Full,
+        origin: Origin::CHECKER,
+    };
+    match convert(cx, levels, at, one, other, &mut NoSolving) {
+        Ok(answer) => Ok(answer.is_equal()),
+        Err(CoreError::TooDeep) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// The claims of the table of `decide` read by their global head, with the
+/// entry that decides each (`lang.md` 2.12). An entry takes the arguments
+/// of its claim, in their order.
+const DECIDED_BY_HEAD: [(Known, Known); 11] = [
+    (Known::MachineLess, Known::MachineLt),
+    (Known::MachineLessEqual, Known::MachineLe),
+    (Known::FloatsBefore, Known::FloatsLess),
+    (Known::FloatsNotAfter, Known::FloatsLessEqual),
+    (Known::FloatsSame, Known::FloatsEqual),
+    (Known::PreludeLt, Known::PreludeDecideNaturalLess),
+    (Known::PreludeLe, Known::PreludeDecideNaturalLessOrEqual),
+    (Known::PreludeIntLt, Known::PreludeDecideIntegerLess),
+    (Known::PreludeIntLe, Known::PreludeDecideIntegerLessOrEqual),
+    (Known::MemoryPartLt, Known::MemoryDecidePartLess),
+    (Known::MemoryPartLe, Known::MemoryDecidePartLessOrEqual),
+];
+
+/// The term `decide(claim)` elaborates to, under `depth` binders: the
+/// entry of the table of `decide` applied to every argument it takes, keys
+/// and operands (`lang.md` 2.12). The head of the claim is read before
+/// each step of computing it, as `decide` reads it. `None` where no step
+/// reaches an entry, or where the entry does not take the arguments the
+/// claim gives.
+///
+/// # Cost
+///
+/// One force of the head for each step, at most `MAX_NOT`, then one quote
+/// of each argument.
+fn decision_of<'r>(
+    cx: &mut Cx<'r>,
+    depth: Lvl,
+    claim: &Value<'r>,
+) -> Result<Option<TermId>, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let mut at = *claim;
+    for _ in 0..MAX_NOT {
+        let folded = force_at_with(cx, at, 0, Unfolding::No)?;
+        if let Some((id, args)) = global_call(&folded)
+            && let Some((_, entry)) = DECIDED_BY_HEAD
+                .iter()
+                .find(|(head, _)| builtins.global(*head) == Some(id))
+        {
+            return entry_applied(cx, depth, *entry, args.as_ref());
+        }
+        if let Value::TypeCon(id, args) = &folded
+            && builtins.type_con(Known::PreludeEq) == Some(*id)
+        {
+            let [ty, left, right] = args.as_ref() else {
+                return Ok(None);
+            };
+            return equality_decided(cx, depth, (ty, left, right));
+        }
+        let Value::Unfold(_, _, work) = &folded else {
+            return Ok(None);
+        };
+        at = work.get(cx, 0)?;
+    }
+    Ok(None)
+}
+
+/// The entry that decides `Equal(ty, left, right)`, applied: between two
+/// `address(at = p)`, between two values of an integer type, of `Natural`, of
+/// `Integer` or of `Part` (`lang.md` 2.12). `None` at any other type.
+fn equality_decided<'r>(
+    cx: &mut Cx<'r>,
+    depth: Lvl,
+    (ty, left, right): (&Value<'r>, &Value<'r>, &Value<'r>),
+) -> Result<Option<TermId>, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let address = builtins.global(Known::MemoryAddress);
+    let one = force_at_with(cx, *left, 0, Unfolding::No)?;
+    let other = force_at_with(cx, *right, 0, Unfolding::No)?;
+    if let (Some((first, of_one)), Some((second, of_other))) =
+        (global_call(&one), global_call(&other))
+        && address == Some(first)
+        && address == Some(second)
+        && let ([pointee, at_one], [_, at_other]) = (of_one.as_ref(), of_other.as_ref())
+    {
+        let args = [*pointee, *at_one, *at_other];
+        return entry_applied(cx, depth, Known::MemoryEqRef, &args);
+    }
+    let forced = force_at_with(cx, *ty, 0, Unfolding::Yes)?;
+    if let Some((sign, width)) = lus_core::integer::keys_at(cx, &forced, 0)? {
+        let args = [sign, width, *left, *right];
+        return entry_applied(cx, depth, Known::MachineEq, &args);
+    }
+    let Value::TypeCon(id, _) = forced else {
+        return Ok(None);
+    };
+    let entry = if builtins.type_con(Known::PreludeNat) == Some(id) {
+        Known::PreludeEqNat
+    } else if builtins.type_con(Known::PreludeInt) == Some(id) {
+        Known::PreludeEqInt
+    } else if builtins.type_con(Known::MemoryPart) == Some(id) {
+        Known::MemoryDecidePartEqual
+    } else {
+        return Ok(None);
+    };
+    entry_applied(cx, depth, entry, &[*left, *right])
+}
+
+/// An entry of the table of `decide` applied to these arguments, under
+/// `depth` binders. `None` where the library has no such entry, or where
+/// its type takes another number of arguments.
+fn entry_applied<'r>(
+    cx: &mut Cx<'r>,
+    depth: Lvl,
+    entry: Known,
+    args: &[Value<'r>],
+) -> Result<Option<TermId>, CoreError> {
+    let Some(global) = cx.signature().builtins().global(entry) else {
+        return Ok(None);
+    };
+    let Some(ty) = cx.signature().global(global).map(|decl| decl.ty) else {
+        return Ok(None);
+    };
+    let Some(Term::Pi(telescope, _, _)) = cx.store().term(ty) else {
+        return Ok(None);
+    };
+    if cx.store().telescope_len(telescope) as usize != args.len() {
+        return Ok(None);
+    }
+    let mut terms = Vec::with_capacity(args.len());
+    for arg in args {
+        terms.push(quote(cx, depth, arg, QuoteMode::Folded)?);
+    }
+    let head = cx.store_mut().add(Term::Global(global), Origin::CHECKER);
+    let terms = cx.store_mut().add_terms(&terms);
+    Ok(Some(
+        cx.store_mut().add(Term::App(head, terms), Origin::CHECKER),
+    ))
 }
 
 /// The `match` with no branch on a proof of `Empty`, at the type `stated`:

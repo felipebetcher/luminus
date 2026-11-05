@@ -38,8 +38,10 @@ struct Fixture {
     /// `.NonNegative` and `.Negative` of `Integer`.
     non_neg: CtorId,
     neg: CtorId,
-    /// `NaturalLessOrEqual` and `Equal`, the type formers.
-    le: TypeConId,
+    /// `NaturalLessOrEqual`, declared with no body: the reading takes it by its
+    /// head, before anything unfolds it.
+    le: GlobalId,
+    /// `Equal`, the type former.
     eq: TypeConId,
     /// `Not`, the definition whose body is a function type.
     not: GlobalId,
@@ -97,10 +99,12 @@ impl Fixture {
         let pred = p.b.binder(Mark::Many, "predecessor", nat_ty);
         let neg = p.b.declare_ctor(int, "Neg", &[pred], &[]);
 
-        // NaturalLessOrEqual = type (m: Natural, n: Natural) { .. };
+        // NaturalLessOrEqual: function (m: Natural, n: Natural) -> Type;
         let m = p.b.binder(Mark::Many, "m", nat_ty);
         let n = p.b.binder(Mark::Many, "n", nat_ty);
-        let le = p.b.declare_type("NaturalLessOrEqual", &[m, n], &[]);
+        let sort = p.b.sort();
+        let ty = p.b.pi(&[m, n], sort);
+        let le = p.b.declare("NaturalLessOrEqual", ty);
 
         // Eq = type (T: Type, left: T, right: T) { .. };
         let sort = p.b.sort();
@@ -182,7 +186,7 @@ impl Fixture {
         builtins.set(Known::PreludeInt, Found::Type(int));
         builtins.set(Known::PreludeIntCtorNonNeg, Found::Ctor(non_neg));
         builtins.set(Known::PreludeIntCtorNeg, Found::Ctor(neg));
-        builtins.set(Known::PreludeLe, Found::Type(le));
+        builtins.set(Known::PreludeLe, Found::Global(le));
         builtins.set(Known::PreludeEq, Found::Type(eq));
         builtins.set(Known::PreludeNot, Found::Global(not));
         builtins.set(Known::MachineSign, Found::Type(sign));
@@ -295,8 +299,7 @@ impl Fixture {
 
     /// `NaturalLessOrEqual(a, b)`.
     fn le(&mut self, a: TermId, b: TermId) -> TermId {
-        let head = self.p.b.type_con(self.le);
-        self.p.b.app(head, &[a, b])
+        self.p.call(self.le, &[a, b])
     }
 
     /// `MachineIntegerLessOrEqual(x, y)`.

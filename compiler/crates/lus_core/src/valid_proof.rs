@@ -880,7 +880,11 @@ impl<'r> Build<'_, 'r> {
                 {
                     return Ok(Some(proof));
                 }
-                if id == self.names.lt {
+                // `NaturalLessOrEqual` is a definition by recursion, read where
+                // its call stands (`lang.md` 2.11).
+                if id == self.names.lt
+                    || Some(id) == self.cx.signature().builtins().global(Known::PreludeLe)
+                {
                     return self.prover.arithmetic(self.cx, self.levels, &folded);
                 }
             }
@@ -900,11 +904,6 @@ impl<'r> Build<'_, 'r> {
                 [of, left, right] => self.equation((of, left, right)),
                 _ => Ok(None),
             },
-            Value::TypeCon(id, _)
-                if Some(*id) == self.cx.signature().builtins().type_con(Known::PreludeLe) =>
-            {
-                self.prover.arithmetic(self.cx, self.levels, &forced)
-            }
             Value::TupleTy(closure, _) => {
                 let binders = self
                     .cx
