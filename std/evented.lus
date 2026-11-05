@@ -26,7 +26,50 @@ bytes = std.bytes;
 (Name) = std.logical;
 (View, Write, Cell, Seen, view) = std.atomic;
 atomic = std.atomic;
-(Driver, Machine, TaskCell, Fresh, Ended, OperationKind, OperationOf, MailOf, ReplyOf, AskedOf, RepliedOf, Asking, NotifyMail, Laid, Wake, Free, Own, Header, Promised, Words, Ender, Waiter, RunOf, StepOf, Joinable, GroupHead) = std.driver;
+(
+    Driver,
+    Machine,
+    TaskCell,
+    Fresh,
+    Ended,
+    OperationKind,
+    OperationOf,
+    MailOf,
+    ReplyOf,
+    AskedOf,
+    RepliedOf,
+    Asking,
+    NotifyMail,
+    Laid,
+    Wake,
+    Free,
+    Own,
+    Header,
+    Promised,
+    Words,
+    Ender,
+    Waiter,
+    RunOf,
+    StepOf,
+    Joinable,
+    GroupHead,
+    every_sleep_operation_is_sleep,
+    every_yield_operation_is_yield,
+    every_room_operation_is_room,
+    above_one_differs_from_one,
+    refilling_taken_cell_keeps_cells_full,
+    write_in_front_stays_in_front,
+    cell_after_front_is_empty,
+    writing_after_front_extends_front,
+    emptying_next_cell_extends_wiped_front,
+    cell_past_wiped_front_is_original,
+    fully_wiped_front_is_all_empty,
+    AllBelow,
+    cell_word_is_below_bound,
+    write_below_bound_keeps_all_below,
+    append_below_bound_keeps_all_below,
+    all_below_holds_for_larger_bound,
+) = std.driver;
 driver = std.driver;
 (Descriptor, Waits, Open, May, Stopped, Instant, never, Interest, descriptor_number) = std.system;
 system = std.system;
@@ -77,25 +120,6 @@ LaidOf = function (kind: OperationKind, asked: OperationOf(kind), now: Operation
 Tried = type (kind: OperationKind, box: Pointer(MailOf(kind)), asked: OperationOf(kind), bound: driver.Bound) {
     Answered(reply: ghost ReplyOf(kind, asked, bound), access: Access(box, RepliedOf(kind, asked, bound, reply))),
     Waiting(now: ghost OperationOf(kind), laid: LaidOf(kind, asked, now), access: Access(box, AskedOf(kind, now, bound))),
-};
-
-// An operation of a kind with one value and no field is that value.
-every_sleep_operation_is_sleep = function (operation: driver.SleepOperation) -> operation == .Sleep {
-    match operation {
-        .Sleep { .Reflexivity }
-    }
-};
-
-every_yield_operation_is_yield = function (operation: driver.YieldOperation) -> operation == .Yield {
-    match operation {
-        .Yield { .Reflexivity }
-    }
-};
-
-every_room_operation_is_room = function (operation: driver.RoomOperation) -> operation == .Room {
-    match operation {
-        .Room { .Reflexivity }
-    }
 };
 
 // The reply written into the mail, which the request left empty. It is
@@ -197,14 +221,6 @@ gave_up = function (shielded: driver.Shielded, until: Instant, why: Stopped)
                 .No(refutation = before) { .Ok(value = (why, could = before)) }
             }
         }
-    }
-};
-
-// A value of 2 or more is not 1: the value a join writes in an end word.
-above_one_differs_from_one = function (value: u64, low: 1 < natural(value)) -> value != 1 {
-    function (e: value == 1) -> Empty {
-        at_one = congruence(function (x: u64) -> Natural { x }, e);
-        absurd()
     }
 };
 
@@ -1081,16 +1097,6 @@ free_seat = ghost function (thread: ThreadId) -> Seat(thread) { .Free };
 // gives, and what a full loop gives for a new seat. Every seat is below it.
 no_seat: u64 = 18446744073709551615;
 
-// Full cells, once one of them is taken out and a value put back.
-refilling_taken_cell_keeps_cells_full = function (T: Type, cells: List(Content(T)), at: Natural, value: T, all: FilledCells(cells), here: Filled(value))
-    -> FilledCells(update(update(cells, at, .Uninitialized), at, .Initialized(value))) {
-    cast(
-        value = update_with_filled_keeps_cells_filled(cells, at, value, all, here),
-        Family = function (c: List(Content(T))) -> ghost Type { FilledCells(c) },
-        equal = symmetry(second_update_overwrites_first(cells, at, .Uninitialized, .Initialized(value))),
-    )
-};
-
 // `count` cells of an array, each written with `value`.
 fill = function (T: free Type, n: Natural, place: Pointer(Array(T, n)), count: u64, whole: count == n, value: T, access: Access(place, [.Uninitialized; n]))
     -> (access: Access(place, replicate(n, Content.Initialized(value)))) {
@@ -1284,82 +1290,6 @@ Seated = tracked type (T: linear Type, n: Natural, at: Pointer(Array(T, n)), fre
     ),
 };
 
-// A write inside the front of an append is a write of the front.
-write_in_front_stays_in_front = function (T: Type, a: List(Content(T)), r: List(Content(T)), i: Natural, v: Content(T), inside: i < length(a))
-    -> update(append(a, r), i, v) == append(update(a, i, v), r) {
-    match a {
-        .Nil { match inside { } }
-        .Prepend(head, tail) {
-            match i {
-                .Zero { .Reflexivity }
-                .Successor(i1) { prepend_same(self(tail, r, i1, v, predecessor_keeps_less(_, _, inside)), head = head) }
-            }
-        }
-    }
-};
-
-// The cell after the front, where empty cells follow it, is empty.
-cell_after_front_is_empty = function (T: Type, a: List(Content(T)), i: Natural, m: Natural, k: Natural, at: length(a) == i, more: m == .Successor(k))
-    -> content_at(append(a, replicate(m, Content.Uninitialized)), i) == Content.Uninitialized {
-    .Reflexivity = at;
-    .Reflexivity = more;
-    match a {
-        .Nil { .Reflexivity }
-        .Prepend(_, tail) { self(tail, .Reflexivity, .Reflexivity, i = length(tail), m = .Successor(k), k = k) }
-    }
-};
-
-// A write of that cell makes the front one cell longer.
-writing_after_front_extends_front = function (T: Type, a: List(Content(T)), i: Natural, m: Natural, k: Natural, v: Content(T), at: length(a) == i, more: m == .Successor(k))
-    -> update(append(a, replicate(m, Content.Uninitialized)), i, v) == append(append(a, .Prepend(v, .Nil)), replicate(k, Content.Uninitialized)) {
-    .Reflexivity = at;
-    .Reflexivity = more;
-    match a {
-        .Nil { .Reflexivity }
-        .Prepend(head, tail) { prepend_same(self(tail, v, .Reflexivity, .Reflexivity, i = length(tail), m = .Successor(k), k = k), head = head) }
-    }
-};
-
-// The front emptied below `i`, once the cell `i` is emptied too.
-emptying_next_cell_extends_wiped_front = function (T: Type, c: List(Content(T)), r: List(Content(T)), i: Natural, next: Natural, grown: next == .Successor(i), inside: i < length(c))
-    -> update(append(append(replicate(i, Content.Uninitialized), drop(i, c)), r), i, .Uninitialized) == append(append(replicate(next, Content.Uninitialized), drop(next, c)), r) {
-    .Reflexivity = grown;
-    match c {
-        .Nil { match inside { } }
-        .Prepend(head, tail) {
-            match i {
-                .Zero { .Reflexivity }
-                .Successor(j) { prepend_same(self(tail, r, .Reflexivity, predecessor_keeps_less(_, _, inside), i = j, next = .Successor(j)), head = .Uninitialized) }
-            }
-        }
-    }
-};
-
-// The cell `i` of the front emptied below `i` is the front's own.
-cell_past_wiped_front_is_original = function (T: Type, c: List(Content(T)), r: List(Content(T)), i: Natural, inside: i < length(c))
-    -> content_at(append(append(replicate(i, Content.Uninitialized), drop(i, c)), r), i) == content_at(c, i) {
-    match c {
-        .Nil { match inside { } }
-        .Prepend(_, tail) {
-            match i {
-                .Zero { .Reflexivity }
-                .Successor(j) { self(tail, r, j, predecessor_keeps_less(_, _, inside)) }
-            }
-        }
-    }
-};
-
-// The front emptied whole, and the empty cells after it.
-fully_wiped_front_is_all_empty = function (T: Type, c: List(Content(T)), k: Natural, m: Natural, n: Natural, long: length(c) == k, sum: k + m == n)
-    -> append(append(replicate(k, Content.Uninitialized), drop(k, c)), replicate(m, Content.Uninitialized)) == replicate(n, Content.Uninitialized) {
-    .Reflexivity = long;
-    .Reflexivity = sum;
-    match c {
-        .Nil { .Reflexivity }
-        .Prepend(_, tail) { prepend_same(self(tail, m, .Reflexivity, .Reflexivity, k = length(tail), n = length(tail) + m), head = .Uninitialized) }
-    }
-};
-
 // Puts `value` at `i`, below `fresh`, and gives what was there.
 swap_cell = function (T: linear Type, n: Natural, at: Pointer(Array(T, n)), fresh: u64, seated: Seated(at, fresh), i: u64, below: natural(i) < natural(fresh), value: T, here: Filled(value))
     -> (old: T, seated: Seated(at, fresh)) {
@@ -1428,76 +1358,6 @@ put_in = function (n: Natural, at: Pointer(Array(u64, n)), fresh: u64, i: u64, b
 // stack of spares holds freed seats. Every word of these two tables, below
 // `fresh`, is a seat below `fresh` too, so a seat read from one is in use
 // with no check (lang.md 3.1).
-
-// The word of a cell is below `bound` where the cell holds one.
-Below = function (cell: Content(u64), bound: Natural) -> ghost Type {
-    match cell {
-        .Uninitialized { Unit }
-        .Initialized(value) { value < bound }
-    }
-};
-
-// Every word of the cells is below `bound`.
-AllBelow = function (cells: List(Content(u64)), bound: Natural) -> ghost Type {
-    match cells {
-        .Nil { Unit }
-        .Prepend(cell, rest) { (head: Below(cell, bound), tail: self(rest, bound)) }
-    }
-};
-
-// The word read at `i` is below the bound.
-cell_word_is_below_bound = function (cells: List(Content(u64)), bound: Natural, i: Natural, value: u64, all: AllBelow(cells, bound), same: Content.Initialized(value) == content_at(cells, i))
-    -> value < bound {
-    match cells {
-        .Nil { match same { } }
-        .Prepend(cell, rest) {
-            match i {
-                .Zero {
-                    .Reflexivity = same;
-                    all.head
-                }
-                .Successor(j) { self(rest, bound, j, all.tail, same) }
-            }
-        }
-    }
-};
-
-// The cells with one written, with nothing or with a word below the bound.
-write_below_bound_keeps_all_below = function (cells: List(Content(u64)), bound: Natural, i: Natural, cell: Content(u64), all: AllBelow(cells, bound), here: Below(cell, bound))
-    -> AllBelow(update(cells, i, cell), bound) {
-    match cells {
-        .Nil { .Unit }
-        .Prepend(head, rest) {
-            match i {
-                .Zero { (here, all.tail) }
-                .Successor(j) { (all.head, self(rest, bound, j, cell, all.tail, here)) }
-            }
-        }
-    }
-};
-
-// The cells and one more after them, whose word is below the bound.
-append_below_bound_keeps_all_below = function (cells: List(Content(u64)), bound: Natural, value: u64, all: AllBelow(cells, bound), here: value < bound)
-    -> AllBelow(append(cells, .Prepend(Content.Initialized(value), .Nil)), bound) {
-    match cells {
-        .Nil { (here, .Unit) }
-        .Prepend(head, rest) { (all.head, self(rest, bound, value, all.tail, here)) }
-    }
-};
-
-// Words below a bound are below a larger one.
-all_below_holds_for_larger_bound = function (cells: List(Content(u64)), bound: Natural, larger: Natural, all: AllBelow(cells, bound), more: bound <= larger)
-    -> AllBelow(cells, larger) {
-    match cells {
-        .Nil { .Unit }
-        .Prepend(cell, rest) {
-            match cell {
-                .Uninitialized { (.Unit, self(rest, all.tail, more)) }
-                .Initialized(value) { (natural_less_or_equal_is_transitive(all.head, more), self(rest, all.tail, more)) }
-            }
-        }
-    }
-};
 
 // A table of the seats whose words are seats in use.
 Linked = tracked type (n: Natural, at: Pointer(Array(u64, n)), fresh: u64) {

@@ -2517,6 +2517,194 @@ public ready = function (file: Descriptor, waits: Waits, open: Open(file, waits)
     (want = .Request(operation = .Ready(file, interest, waits = waits, open = open, nonblocking = nonblocking), bound), same = .Reflexivity)
 };
 
+// ---- Lemmas of the loops ----------------------------------------------------
+// Facts the loops of a driver prove of what they hold: an operation of a
+// kind with one value, the front of an array a run writes in order and
+// wipes, and tables of words that name seats below a bound. They are erased.
+
+// An operation of a kind with one value and no field is that value.
+public every_sleep_operation_is_sleep = function (operation: SleepOperation) -> operation == .Sleep {
+    match operation {
+        .Sleep { .Reflexivity }
+    }
+};
+
+public every_yield_operation_is_yield = function (operation: YieldOperation) -> operation == .Yield {
+    match operation {
+        .Yield { .Reflexivity }
+    }
+};
+
+public every_room_operation_is_room = function (operation: RoomOperation) -> operation == .Room {
+    match operation {
+        .Room { .Reflexivity }
+    }
+};
+
+// A value of 2 or more is not 1: the value a join writes in an end word.
+public above_one_differs_from_one = function (value: u64, low: 1 < natural(value)) -> value != 1 {
+    function (e: value == 1) -> Empty {
+        at_one = congruence(function (x: u64) -> Natural { x }, e);
+        absurd()
+    }
+};
+
+// Full cells, once one of them is taken out and a value put back.
+public refilling_taken_cell_keeps_cells_full = function (T: Type, cells: List(Content(T)), at: Natural, value: T, all: FilledCells(cells), here: Filled(value))
+    -> FilledCells(update(update(cells, at, .Uninitialized), at, .Initialized(value))) {
+    cast(
+        value = update_with_filled_keeps_cells_filled(cells, at, value, all, here),
+        Family = function (c: List(Content(T))) -> ghost Type { FilledCells(c) },
+        equal = symmetry(second_update_overwrites_first(cells, at, .Uninitialized, .Initialized(value))),
+    )
+};
+
+// A write inside the front of an append is a write of the front.
+public write_in_front_stays_in_front = function (T: Type, a: List(Content(T)), r: List(Content(T)), i: Natural, v: Content(T), inside: i < length(a))
+    -> update(append(a, r), i, v) == append(update(a, i, v), r) {
+    match a {
+        .Nil { match inside { } }
+        .Prepend(head, tail) {
+            match i {
+                .Zero { .Reflexivity }
+                .Successor(i1) { prepend_same(self(tail, r, i1, v, predecessor_keeps_less(_, _, inside)), head = head) }
+            }
+        }
+    }
+};
+
+// The cell after the front, where empty cells follow it, is empty.
+public cell_after_front_is_empty = function (T: Type, a: List(Content(T)), i: Natural, m: Natural, k: Natural, at: length(a) == i, more: m == .Successor(k))
+    -> content_at(append(a, replicate(m, Content.Uninitialized)), i) == Content.Uninitialized {
+    .Reflexivity = at;
+    .Reflexivity = more;
+    match a {
+        .Nil { .Reflexivity }
+        .Prepend(_, tail) { self(tail, .Reflexivity, .Reflexivity, i = length(tail), m = .Successor(k), k = k) }
+    }
+};
+
+// A write of that cell makes the front one cell longer.
+public writing_after_front_extends_front = function (T: Type, a: List(Content(T)), i: Natural, m: Natural, k: Natural, v: Content(T), at: length(a) == i, more: m == .Successor(k))
+    -> update(append(a, replicate(m, Content.Uninitialized)), i, v) == append(append(a, .Prepend(v, .Nil)), replicate(k, Content.Uninitialized)) {
+    .Reflexivity = at;
+    .Reflexivity = more;
+    match a {
+        .Nil { .Reflexivity }
+        .Prepend(head, tail) { prepend_same(self(tail, v, .Reflexivity, .Reflexivity, i = length(tail), m = .Successor(k), k = k), head = head) }
+    }
+};
+
+// The front emptied below `i`, once the cell `i` is emptied too.
+public emptying_next_cell_extends_wiped_front = function (T: Type, c: List(Content(T)), r: List(Content(T)), i: Natural, next: Natural, grown: next == .Successor(i), inside: i < length(c))
+    -> update(append(append(replicate(i, Content.Uninitialized), drop(i, c)), r), i, .Uninitialized) == append(append(replicate(next, Content.Uninitialized), drop(next, c)), r) {
+    .Reflexivity = grown;
+    match c {
+        .Nil { match inside { } }
+        .Prepend(head, tail) {
+            match i {
+                .Zero { .Reflexivity }
+                .Successor(j) { prepend_same(self(tail, r, .Reflexivity, predecessor_keeps_less(_, _, inside), i = j, next = .Successor(j)), head = .Uninitialized) }
+            }
+        }
+    }
+};
+
+// The cell `i` of the front emptied below `i` is the front's own.
+public cell_past_wiped_front_is_original = function (T: Type, c: List(Content(T)), r: List(Content(T)), i: Natural, inside: i < length(c))
+    -> content_at(append(append(replicate(i, Content.Uninitialized), drop(i, c)), r), i) == content_at(c, i) {
+    match c {
+        .Nil { match inside { } }
+        .Prepend(_, tail) {
+            match i {
+                .Zero { .Reflexivity }
+                .Successor(j) { self(tail, r, j, predecessor_keeps_less(_, _, inside)) }
+            }
+        }
+    }
+};
+
+// The front emptied whole, and the empty cells after it.
+public fully_wiped_front_is_all_empty = function (T: Type, c: List(Content(T)), k: Natural, m: Natural, n: Natural, long: length(c) == k, sum: k + m == n)
+    -> append(append(replicate(k, Content.Uninitialized), drop(k, c)), replicate(m, Content.Uninitialized)) == replicate(n, Content.Uninitialized) {
+    .Reflexivity = long;
+    .Reflexivity = sum;
+    match c {
+        .Nil { .Reflexivity }
+        .Prepend(_, tail) { prepend_same(self(tail, m, .Reflexivity, .Reflexivity, k = length(tail), n = length(tail) + m), head = .Uninitialized) }
+    }
+};
+
+// The word of a cell is below `bound` where the cell holds one.
+public Below = function (cell: Content(u64), bound: Natural) -> ghost Type {
+    match cell {
+        .Uninitialized { Unit }
+        .Initialized(value) { value < bound }
+    }
+};
+
+// Every word of the cells is below `bound`.
+public AllBelow = function (cells: List(Content(u64)), bound: Natural) -> ghost Type {
+    match cells {
+        .Nil { Unit }
+        .Prepend(cell, rest) { (head: Below(cell, bound), tail: self(rest, bound)) }
+    }
+};
+
+// The word read at `i` is below the bound.
+public cell_word_is_below_bound = function (cells: List(Content(u64)), bound: Natural, i: Natural, value: u64, all: AllBelow(cells, bound), same: Content.Initialized(value) == content_at(cells, i))
+    -> value < bound {
+    match cells {
+        .Nil { match same { } }
+        .Prepend(cell, rest) {
+            match i {
+                .Zero {
+                    .Reflexivity = same;
+                    all.head
+                }
+                .Successor(j) { self(rest, bound, j, all.tail, same) }
+            }
+        }
+    }
+};
+
+// The cells with one written, with nothing or with a word below the bound.
+public write_below_bound_keeps_all_below = function (cells: List(Content(u64)), bound: Natural, i: Natural, cell: Content(u64), all: AllBelow(cells, bound), here: Below(cell, bound))
+    -> AllBelow(update(cells, i, cell), bound) {
+    match cells {
+        .Nil { .Unit }
+        .Prepend(head, rest) {
+            match i {
+                .Zero { (here, all.tail) }
+                .Successor(j) { (all.head, self(rest, bound, j, cell, all.tail, here)) }
+            }
+        }
+    }
+};
+
+// The cells and one more after them, whose word is below the bound.
+public append_below_bound_keeps_all_below = function (cells: List(Content(u64)), bound: Natural, value: u64, all: AllBelow(cells, bound), here: value < bound)
+    -> AllBelow(append(cells, .Prepend(Content.Initialized(value), .Nil)), bound) {
+    match cells {
+        .Nil { (here, .Unit) }
+        .Prepend(head, rest) { (all.head, self(rest, bound, value, all.tail, here)) }
+    }
+};
+
+// Words below a bound are below a larger one.
+public all_below_holds_for_larger_bound = function (cells: List(Content(u64)), bound: Natural, larger: Natural, all: AllBelow(cells, bound), more: bound <= larger)
+    -> AllBelow(cells, larger) {
+    match cells {
+        .Nil { .Unit }
+        .Prepend(cell, rest) {
+            match cell {
+                .Uninitialized { (.Unit, self(rest, all.tail, more)) }
+                .Initialized(value) { (natural_less_or_equal_is_transitive(all.head, more), self(rest, all.tail, more)) }
+            }
+        }
+    }
+};
+
 // ---- Steps -----------------------------------------------------------------
 
 // What a step hands up: its end, or a wait, the request in the mail `box` of

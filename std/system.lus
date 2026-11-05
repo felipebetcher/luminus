@@ -426,7 +426,7 @@ public Wrote = type (count: u64) {
 };
 
 // The cells a read wrote are the first ones.
-fresh_bytes_are_the_prefix = function (fresh: List(u8), rest: List(Content(u8)))
+public fresh_bytes_are_the_prefix = function (fresh: List(u8), rest: List(Content(u8)))
     -> take(length(fresh), append(contents(fresh), rest)) == contents(fresh) {
     cast(
         value = taking_left_length_gives_left(rest, left = contents(fresh)),
