@@ -2923,6 +2923,19 @@ impl<'r> Decide<'_, 'r> {
         if !run.closure.same(from, to) {
             self.arithmetic_leaves(cx, levels, scope, &mut run, (left, right), (from, to))?;
         }
+        // Two calls equal once an argument whose type names a differing
+        // earlier one is cast along it (`lang.md` 3.2).
+        if !run.closure.same(from, to) {
+            lus_decide::proof::dependent_calls(
+                cx,
+                levels,
+                &mut run.locals,
+                &mut run.closure,
+                &run.terms,
+                &mut run.reasons,
+                scope.depth,
+            )?;
+        }
         // The constructors that this closure makes equal say what a
         // hypothesis between them would (`lang.md` 3.2).
         if !run.closure.same(from, to)

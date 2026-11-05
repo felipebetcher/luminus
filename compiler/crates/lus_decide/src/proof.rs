@@ -1860,35 +1860,494 @@ fn carried<'r>(
     leaf: u32,
 ) -> Result<Option<TermId>, CoreError> {
     let kind = run.terms.kind_of(leaf);
-    let (Some(start), Some(end), Some(ty)) = (run.term(from)?, run.term(to)?, run.ty(from)?) else {
+    let Some(call) = Call::of(run, (from, to))? else {
         return Ok(None);
     };
-    let (Some(Term::App(fun, mine)), Some(Term::App(_, theirs))) =
-        (run.cx.store().term(start), run.cx.store().term(end))
-    else {
+    if left.len() != call.mine.len() || right.len() != call.mine.len() {
+        return Ok(None);
+    }
+    let env = *run.locals.env();
+    let mut replaced = Vec::with_capacity(call.theirs.len());
+    for term in &call.theirs {
+        replaced.push(eval_at(run.cx, &env, *term, 0)?);
+    }
+    let mut parts = Vec::with_capacity(left.len());
+    for (at, (&(one, congruent), &(other, _))) in left.iter().zip(right).enumerate() {
+        if run.terms.claim(leaf, at) {
+            parts.push(Part::Proof);
+            continue;
+        }
+        if one == other {
+            parts.push(Part::Shared);
+            continue;
+        }
+        if !congruent {
+            return Ok(None);
+        }
+        let (Some(a), Some(b), Some(node_ty), Some(made)) = (
+            run.term(one)?,
+            run.term(other)?,
+            run.ty(one)?,
+            read.between(run, one, other)?,
+        ) else {
+            return Ok(None);
+        };
+        let Some(declared) = argument_type(run, kind, &replaced, at)? else {
+            return Ok(None);
+        };
+        let Some((_, made)) = at_declared(run, (a, b), (node_ty, declared), made)? else {
+            return Ok(None);
+        };
+        parts.push(Part::Equal(made));
+    }
+    cong_of_parts(run, kind, &call, &parts)
+}
+
+/// Two calls of one head, as the table writes them: the head, the arguments
+/// of each, and the type of the first.
+struct Call {
+    fun: TermId,
+    mine: Vec<TermId>,
+    theirs: Vec<TermId>,
+    ty: TermId,
+}
+
+impl Call {
+    /// The calls the two nodes stand for, where both are written as calls
+    /// of one head with as many arguments.
+    fn of<'r>(run: &mut Proofs<'_, 'r>, ends: (Node, Node)) -> Result<Option<Call>, CoreError> {
+        Call::read((run.cx, run.levels, run.locals), run.terms, ends)
+    }
+
+    /// The same, read off the table.
+    fn read<'r>(
+        (cx, levels, locals): (&mut Cx<'r>, &mut LevelGraph, &mut Locals<'r>),
+        terms: &Terms<'r>,
+        (from, to): (Node, Node),
+    ) -> Result<Option<Call>, CoreError> {
+        let (Some(start), Some(end), Some(ty)) = (
+            terms.term(cx, from)?,
+            terms.term(cx, to)?,
+            terms.ty(cx, levels, locals, from)?,
+        ) else {
+            return Ok(None);
+        };
+        let run = cx;
+        let (Some(Term::App(fun, mine)), Some(Term::App(other_fun, theirs))) =
+            (run.store().term(start), run.store().term(end))
+        else {
+            return Ok(None);
+        };
+        if run.store().term(fun) != run.store().term(other_fun) {
+            return Ok(None);
+        }
+        let mine = run.store().terms(mine).to_vec();
+        let theirs = run.store().terms(theirs).to_vec();
+        if mine.len() != theirs.len() {
+            return Ok(None);
+        }
+        Ok(Some(Call {
+            fun,
+            mine,
+            theirs,
+            ty,
+        }))
+    }
+}
+
+/// Merges two calls of one head that are equal once each argument whose
+/// type names an earlier argument that differs is cast along the equation
+/// of those (`lang.md` 3.2): every other argument that differs is equal by
+/// the closure, and such an argument, cast to its type at the arguments of
+/// the other call, is a value the closure holds and makes equal to the
+/// other's. A proof of a claim is carried. Each merge is a hypothesis of
+/// the table, whose proof is `cong` of the head over the tuple of the
+/// arguments that differ (`cong_of_parts`). It is read again until it
+/// merges nothing more. Whether it merged anything is the answer.
+///
+/// # Cost
+///
+/// Each round reads every node, and for each pair of full calls of one
+/// head with a dependent position, the type of each argument at both calls
+/// and a conversion of the cast against the heads of the table: quadratic in
+/// the calls of a head, for as many rounds as merges.
+#[allow(clippy::too_many_arguments)]
+pub fn dependent_calls<'r>(
+    cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
+    locals: &mut Locals<'r>,
+    closure: &mut Closure,
+    terms: &Terms<'r>,
+    reasons: &mut Reasons,
+    depth: Lvl,
+) -> Result<bool, CoreError> {
+    if terms.depth() != Some(depth) {
+        return Ok(false);
+    }
+    let mut heads: BTreeMap<u32, Option<Dependent>> = BTreeMap::new();
+    // Read once, where an argument first needs a cast.
+    let mut casts: Option<Vec<(Node, [Value<'r>; 3])>> = None;
+    let mut any = false;
+    loop {
+        let mut calls: BTreeMap<u32, Vec<FullCall>> = BTreeMap::new();
+        for number in 0..closure.count() {
+            let node = Node(number);
+            let Some((head, args)) = uncurry(closure, node) else {
+                continue;
+            };
+            let Some(Shape::Const(leaf)) = closure.shape(head) else {
+                continue;
+            };
+            if let std::collections::btree_map::Entry::Vacant(entry) = heads.entry(leaf) {
+                entry.insert(Dependent::of(cx, terms.kind_of(leaf))?);
+            }
+            if heads
+                .get(&leaf)
+                .and_then(Option::as_ref)
+                .is_some_and(|read| read.types.len() == args.len())
+            {
+                calls.entry(leaf).or_default().push((node, args));
+            }
+        }
+        calls.retain(|_, list| list.len() > 1);
+        if calls.is_empty() {
+            return Ok(any);
+        }
+        let mut merged = false;
+        for (leaf, list) in &calls {
+            let Some(Some(head)) = heads.get(leaf) else {
+                continue;
+            };
+            for (one, mine) in list {
+                for (other, theirs) in list {
+                    if one == other || closure.same(*one, *other) {
+                        continue;
+                    }
+                    let parts = (&mut *cx, &mut *levels, &mut *locals, &mut *closure);
+                    let ends = ((*one, mine.as_slice()), (*other, theirs.as_slice()));
+                    let held = (terms, &*reasons, &mut casts);
+                    let found = equal_along(parts, held, (*leaf, head), ends, depth)?;
+                    let Some(proof) = found else {
+                        continue;
+                    };
+                    let reason = u32::try_from(reasons.hypotheses.len()).unwrap_or(u32::MAX);
+                    reasons.hypotheses.push(proof);
+                    closure.merge(*one, *other, Reason::Hypothesis(reason));
+                    merged = true;
+                }
+            }
+        }
+        if !merged {
+            return Ok(any);
+        }
+        any = true;
+    }
+}
+
+/// A call with all its arguments: its node, and each argument's node with
+/// whether congruence is taken there.
+type FullCall = (Node, Vec<(Node, bool)>);
+
+/// The casts the table holds that do not compute, each node with the type it
+/// casts from, the type it casts to and the value it casts, as its term
+/// computes to them.
+fn casts_of<'r>(
+    cx: &mut Cx<'r>,
+    closure: &Closure,
+    terms: &Terms<'r>,
+) -> Result<Vec<(Node, [Value<'r>; 3])>, CoreError> {
+    let Some(depth) = terms.depth() else {
+        return Ok(Vec::new());
+    };
+    let env = Env::empty().extend(
+        cx.region(),
+        (0..depth.0).map(|level| Value::var(Lvl(level))),
+    );
+    let mut found = Vec::new();
+    for number in 0..closure.count() {
+        let node = Node(number);
+        let Ok(Some(term)) = terms.term(cx, node) else {
+            continue;
+        };
+        let value = eval_at(cx, &env, term, 0)?;
+        if let Value::Rigid(Head::Cast(cast), spine) = force_at(cx, value, 0)?
+            && spine.is_empty()
+        {
+            found.push((node, [cast.from, cast.to, cast.value]));
+        }
+    }
+    Ok(found)
+}
+
+/// What [`dependent_calls`] reads of a head with a position the type of a
+/// later one, which is no claim, names.
+struct Dependent {
+    /// The type of each position, under the positions before it.
+    types: Vec<TermId>,
+    /// Position by position, whether its binder is a claim the result does
+    /// not name.
+    claims: Vec<bool>,
+    /// Position by position, whether the result names it, or it is a
+    /// parameter the result is applied to.
+    named: Vec<bool>,
+}
+
+impl Dependent {
+    /// What a head of this kind declares, or `None` where no type of a
+    /// position that is no claim names an earlier position.
+    fn of<'r>(cx: &Cx<'r>, kind: HeadKind) -> Result<Option<Dependent>, CoreError> {
+        let Some(declared) = declared(cx, kind)? else {
+            return Ok(None);
+        };
+        let count = declared.types.len();
+        let mut claims = claim_binders(cx, &declared.types)?;
+        let mut named = vec![false; count];
+        for (at, flag) in named.iter_mut().enumerate() {
+            *flag = at < declared.params;
+            for part in &declared.result {
+                if mentions(cx, *part, index_of(count, at), 0)? {
+                    *flag = true;
+                }
+            }
+        }
+        for (claim, named) in claims.iter_mut().zip(&named) {
+            *claim &= !*named;
+        }
+        let mut dependent = false;
+        for (later, ty) in declared.types.iter().enumerate() {
+            if claims.get(later).copied().unwrap_or(false) {
+                continue;
+            }
+            for at in 0..later {
+                if mentions(cx, *ty, index_of(later, at), 0)? {
+                    dependent = true;
+                }
+            }
+        }
+        Ok(dependent.then_some(Dependent {
+            types: declared.types,
+            claims,
+            named,
+        }))
+    }
+}
+
+/// The proof that two calls of one head are equal along the casts of
+/// [`dependent_calls`], or `None` where they are not found so.
+#[allow(clippy::type_complexity)]
+fn equal_along<'r>(
+    (cx, levels, locals, closure): (&mut Cx<'r>, &mut LevelGraph, &mut Locals<'r>, &mut Closure),
+    (terms, reasons, casts): (
+        &Terms<'r>,
+        &Reasons,
+        &mut Option<Vec<(Node, [Value<'r>; 3])>>,
+    ),
+    (leaf, head): (u32, &Dependent),
+    ((one, mine), (other, theirs)): ((Node, Arguments<'_>), (Node, Arguments<'_>)),
+    depth: Lvl,
+) -> Result<Option<TermId>, CoreError> {
+    let Some(call) = Call::read((cx, levels, locals), terms, (one, other))? else {
         return Ok(None);
     };
-    let mine = run.cx.store().terms(mine).to_vec();
-    let theirs = run.cx.store().terms(theirs).to_vec();
+    let count = head.types.len();
+    if call.mine.len() != count || mine.len() != count || theirs.len() != count {
+        return Ok(None);
+    }
+    let env = *locals.env();
+    let mut left = Vec::with_capacity(count);
+    let mut right = Vec::with_capacity(count);
+    for (mine, theirs) in call.mine.iter().zip(&call.theirs) {
+        left.push(eval_at(cx, &env, *mine, 0)?);
+        right.push(eval_at(cx, &env, *theirs, 0)?);
+    }
+    let at = ConvAt {
+        depth,
+        mode: ConvMode::Full,
+        origin: Origin::CHECKER,
+    };
+    // What each position gives, with the nodes its proof is read between.
+    let mut taken = vec![false; count];
+    let mut plan: Vec<Option<(Node, Node, bool)>> = Vec::with_capacity(count);
+    for (place, ty) in head.types.iter().enumerate() {
+        let mut names_taken = false;
+        for before in 0..place {
+            if taken.get(before).copied().unwrap_or(false)
+                && mentions(cx, *ty, index_of(place, before), 0)?
+            {
+                names_taken = true;
+                break;
+            }
+        }
+        if head.claims.get(place).copied().unwrap_or(false) {
+            taken[place] = true;
+            plan.push(None);
+            continue;
+        }
+        let (Some(&(a, _)), Some(&(b, _))) = (mine.get(place), theirs.get(place)) else {
+            return Ok(None);
+        };
+        if a == b && !names_taken {
+            plan.push(Some((a, b, false)));
+            continue;
+        }
+        if head.named.get(place).copied().unwrap_or(true) {
+            return Ok(None);
+        }
+        let opened = |values: &[Value<'r>]| {
+            Env::empty().extend(cx.region(), values[..place].iter().copied())
+        };
+        let (here, there) = (opened(&left), opened(&right));
+        let mine_ty = eval_at(cx, &here, *ty, 0)?;
+        let their_ty = eval_at(cx, &there, *ty, 0)?;
+        let same_type = !names_taken
+            || convert(cx, levels, at, &mine_ty, &their_ty, &mut NoSolving)?.is_equal();
+        let from = if same_type {
+            a
+        } else {
+            // The argument of one call cast to its type at the other's: a
+            // cast the scope holds, by the equation of the earlier
+            // arguments; its proof is never read (`lang.md` 1.5).
+            let Some(&value) = left.get(place) else {
+                return Ok(None);
+            };
+            if casts.is_none() {
+                *casts = Some(casts_of(cx, closure, terms)?);
+            }
+            let mut held = None;
+            for (node, [from, to, cast]) in casts.iter().flatten() {
+                if convert(cx, levels, at, from, &mine_ty, &mut NoSolving)?.is_equal()
+                    && convert(cx, levels, at, to, &their_ty, &mut NoSolving)?.is_equal()
+                    && convert(cx, levels, at, cast, &value, &mut NoSolving)?.is_equal()
+                {
+                    held = Some(*node);
+                    break;
+                }
+            }
+            let Some(held) = held else {
+                return Ok(None);
+            };
+            held
+        };
+        if !closure.same(from, b) {
+            return Ok(None);
+        }
+        taken[place] = true;
+        plan.push(Some((from, b, true)));
+    }
+    if !taken.iter().any(|taken| *taken) {
+        return Ok(None);
+    }
+    // The proofs of the positions taken, each read off the closure.
+    let mut proved: Vec<Option<TermId>> = Vec::with_capacity(count);
+    for (place, step) in plan.iter().enumerate() {
+        match step {
+            Some((from, to, true)) => {
+                let made = proof(
+                    cx, levels, locals, closure, terms, reasons, *from, *to, depth,
+                )?;
+                let Some(made) = made else {
+                    return Ok(None);
+                };
+                proved.push(Some(made));
+            }
+            _ => {
+                let _ = place;
+                proved.push(None);
+            }
+        }
+    }
+    let builtins = *cx.signature().builtins();
+    let (Some(sym), Some(trans), Some(cong)) = (
+        builtins.global(library::Known::PreludeSym),
+        builtins.global(library::Known::PreludeTrans),
+        builtins.global(library::Known::PreludeCong),
+    ) else {
+        return Ok(None);
+    };
+    let refl = refl_of(cx, builtins.type_con(library::Known::PreludeEq));
+    let mut run = Proofs {
+        cx,
+        levels,
+        locals,
+        terms,
+        depth,
+        sym,
+        trans,
+        cong,
+        refl,
+    };
+    let kind = run.terms.kind_of(leaf);
+    let mut parts = Vec::with_capacity(count);
+    for (place, (step, made)) in plan.iter().zip(&proved).enumerate() {
+        let part = match (step, made) {
+            (None, _) => Part::Proof,
+            (Some((_, _, false)), _) => Part::Shared,
+            (Some((from, to, true)), Some(made)) => {
+                // An argument whose type is the same at both calls is
+                // compared at the type the head declares there.
+                if *from != mine.get(place).map_or(Node::NONE, |arg| arg.0) {
+                    Part::Equal(*made)
+                } else {
+                    let (Some(a), Some(b), Some(node_ty)) =
+                        (run.term(*from)?, run.term(*to)?, run.ty(*from)?)
+                    else {
+                        return Ok(None);
+                    };
+                    let Some(declared) = argument_type(&mut run, kind, &right, place)? else {
+                        return Ok(None);
+                    };
+                    match at_declared(&mut run, (a, b), (node_ty, declared), *made)? {
+                        Some((_, made)) => Part::Equal(made),
+                        None => return Ok(None),
+                    }
+                }
+            }
+            (Some(_), None) => return Ok(None),
+        };
+        parts.push(part);
+    }
+    cong_of_parts(&mut run, kind, &call, &parts)
+}
+
+/// What a position of two calls gives the `cong` of their head over the
+/// tuple of the positions taken.
+#[derive(Clone, Copy)]
+enum Part {
+    /// The two calls share the argument: it stands in the function.
+    Shared,
+    /// A proof of a claim: taken, and its equality is `Unit`.
+    Proof,
+    /// Taken, with the proof of the field of the equality of the two tuples
+    /// at it.
+    Equal(TermId),
+}
+
+/// `cong` of the head of two calls over the tuple of the positions `parts`
+/// takes, between the tuples of the two calls, along the tuple of the
+/// proofs of `parts`, typed as the equality of the two tuples computes
+/// (`lang.md` 1.5). A position that is shared has a type that names no
+/// position taken.
+fn cong_of_parts<'r>(
+    run: &mut Proofs<'_, 'r>,
+    kind: HeadKind,
+    call: &Call,
+    parts: &[Part],
+) -> Result<Option<TermId>, CoreError> {
     let Some(binders) = head_binders(run.cx, kind)? else {
         return Ok(None);
     };
     let count = binders.len();
-    if mine.len() != count || theirs.len() != count || left.len() != count || right.len() != count {
+    if call.mine.len() != count || parts.len() != count {
         return Ok(None);
     }
-    let mut taken = Vec::with_capacity(count);
-    for (at, (&(one, congruent), &(other, _))) in left.iter().zip(right).enumerate() {
-        let claim = run.terms.claim(leaf, at);
-        if !claim && one != other && !congruent {
-            return Ok(None);
-        }
-        taken.push(claim || one != other);
-    }
+    let taken: Vec<bool> = parts
+        .iter()
+        .map(|part| !matches!(part, Part::Shared))
+        .collect();
     let depth = run.depth;
     let env = *run.locals.env();
     let mut values = Vec::with_capacity(count);
-    for term in &mine {
+    for term in &call.mine {
         values.push(eval_at(run.cx, &env, *term, 0)?);
     }
     // The tuple type of what is taken, each type at what is shared.
@@ -1921,14 +2380,14 @@ fn carried<'r>(
             .map(|(term, _)| *term)
             .collect()
     };
-    let (one, other) = (pick(&mine), pick(&theirs));
+    let (one, other) = (pick(&call.mine), pick(&call.theirs));
     let one = tuple_of(run, tuple_ty, &one);
     let other = tuple_of(run, tuple_ty, &other);
     // `function (t: tuple) { head(.., t.i, ..) }`.
     let whole = run.add(Term::Var(Ix(0)));
     let mut args = Vec::with_capacity(count);
     let mut field = 0u32;
-    for (at, term) in mine.iter().enumerate() {
+    for (at, term) in call.mine.iter().enumerate() {
         if taken.get(at).copied().unwrap_or(false) {
             let name = binders.get(at).map_or(Name(0), |binder| binder.name);
             args.push(run.add(Term::Proj(whole, field, name)));
@@ -1939,7 +2398,7 @@ fn carried<'r>(
     }
     let body = app(
         run.cx,
-        run.cx.store().term(fun).ok_or(CoreError::BadId)?,
+        run.cx.store().term(call.fun).ok_or(CoreError::BadId)?,
         &args,
     );
     let parameter =
@@ -1973,37 +2432,21 @@ fn carried<'r>(
         return Ok(None);
     };
     let row = quote_at(run.cx, depth, &row, QuoteMode::Folded, 0)?;
-    let mut replaced = Vec::with_capacity(count);
-    for term in &theirs {
-        replaced.push(eval_at(run.cx, &env, *term, 0)?);
-    }
     let mut proofs = Vec::new();
-    for (at, (&(one, _), &(other, _))) in left.iter().zip(right).enumerate() {
-        if !taken.get(at).copied().unwrap_or(false) {
-            continue;
+    for part in parts {
+        match part {
+            Part::Shared => {}
+            Part::Proof => proofs.push(run.add(Term::Ctor(unit))),
+            Part::Equal(made) => proofs.push(*made),
         }
-        if run.terms.claim(leaf, at) {
-            proofs.push(run.add(Term::Ctor(unit)));
-            continue;
-        }
-        let (Some(a), Some(b), Some(node_ty), Some(made)) = (
-            run.term(one)?,
-            run.term(other)?,
-            run.ty(one)?,
-            read.between(run, one, other)?,
-        ) else {
-            return Ok(None);
-        };
-        let Some(declared) = argument_type(run, kind, &replaced, at)? else {
-            return Ok(None);
-        };
-        let Some((_, made)) = at_declared(run, (a, b), (node_ty, declared), made)? else {
-            return Ok(None);
-        };
-        proofs.push(made);
     }
     let proofs = tuple_of(run, row, &proofs);
-    Ok(Some(run.cong((tuple_ty, ty), family, (one, other), proofs)))
+    Ok(Some(run.cong(
+        (tuple_ty, call.ty),
+        family,
+        (one, other),
+        proofs,
+    )))
 }
 
 /// The arguments of a call, each node with whether congruence is taken

@@ -381,11 +381,17 @@ impl Rows {
         let (Value::Pi(_, mine), Value::Pi(_, theirs)) = (left, right) else {
             return Ok(None);
         };
-        // Two kinds written apart may still be one kind, so the equality
-        // stays as it is written: `Empty` would refute a type equal to
-        // itself.
+        // Two kinds written apart are one where conversion makes them one: a
+        // written `ghost function` and one whose computed class is `ghost`
+        // (`lang.md` 2.5). Two kinds that are certainly apart never convert,
+        // so they are unequal; a computed class not known yet may be either
+        // at an instance, and the equality stays as it is written.
         if mine != theirs {
-            return Ok(None);
+            match kinds_apart(cx, self.depth, (left, *mine), (right, *theirs))? {
+                Some(true) => return Ok(Some(empty)),
+                Some(false) => {}
+                None => return Ok(None),
+            }
         }
         let one = quote(cx, self.depth, left, QuoteMode::Folded)?;
         let other = quote(cx, self.depth, right, QuoteMode::Folded)?;
@@ -643,6 +649,30 @@ fn place_term(
             .checked_sub(level.0.saturating_add(1))
             .ok_or(CoreError::BadId)?;
         Ok(Ix(index))
+    })
+}
+
+/// Whether two function types of two classes written apart are of two
+/// kinds: `Some(false)` where they are one kind, a written `ghost function`
+/// and one whose computed class is `ghost`; `Some(true)` where they are
+/// certainly two; `None` where the computed class is not known yet.
+fn kinds_apart<'r>(
+    cx: &Cx<'r>,
+    depth: Lvl,
+    (left, mine): (&Value<'r>, PiClass),
+    (right, theirs): (&Value<'r>, PiClass),
+) -> Result<Option<bool>, CoreError> {
+    let computed = match (mine, theirs) {
+        (PiClass::Zero, PiClass::Computed) => right,
+        (PiClass::Computed, PiClass::Zero) => left,
+        _ => return Ok(Some(true)),
+    };
+    let lookup = |level: Lvl| cx.local_type(level);
+    let locals = Locals::Lookup(depth, &lookup);
+    Ok(match crate::class::class_of(cx, locals, computed)? {
+        crate::class::Class4::Zero => Some(false),
+        crate::class::Class4::Unknown => None,
+        _ => Some(true),
     })
 }
 

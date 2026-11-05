@@ -309,3 +309,44 @@ fn the_family_of_a_dependent_field_is_closed() {
          };\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
+
+/// A function of a length and an array of that length that does not
+/// compute on a variable.
+const MEASURE: &str = "Items = function (k: Nat) -> Type { Array(u64, k) };\n\
+                       measure = function (n: Nat, xs: Array(u64, n)) -> List(Nat) {\n\
+                       \x20   match n { .Zero { .Nil } .Succ(m) { .Cons(m, .Nil) } }\n\
+                       };\n";
+
+/// Congruence at a position a later argument's type depends on: the later
+/// arguments are compared after a cast along the equation of the earlier.
+#[test]
+fn congruence_casts_an_argument_whose_type_depends() {
+    let out = run(&format!(
+        "{MEASURE}same = function (n: Nat, m: Nat, xs: Array(u64, n), ys: Array(u64, m), e: Eq(n, m),\n\
+         \x20   f: Eq(cast(value = xs, Family = Items, eq = e), ys)) -> Eq(measure(xs), measure(ys)) {{ _ }};\n"
+    ));
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+}
+
+/// The equation of the earlier arguments alone does not make the calls
+/// equal: the later arguments differ.
+#[test]
+fn congruence_compares_the_cast_argument() {
+    let out = run(&format!(
+        "{MEASURE}same = function (n: Nat, m: Nat, xs: Array(u64, n), ys: Array(u64, m), e: Eq(n, m))\n\
+         \x20   -> Eq(measure(xs), measure(ys)) {{ _ }};\n"
+    ));
+    assert_ne!(out.codes, Vec::<String>::new(), "{}", out.text);
+}
+
+/// Two function types of two kinds are unequal: a function that runs and
+/// an erased one never convert. One whose computed class is `ghost` is of
+/// the kind of a written `ghost function`.
+#[test]
+fn function_types_of_two_kinds_are_unequal() {
+    let out = run("apart = function (e: Eq(function (x: u64) -> u64, ghost function (x: u64) -> u64)) -> Empty { e };\n\
+         also = function (e: Eq(tracked function (x: u64) -> u64, ghost function (x: u64) -> u64)) -> Empty { e };\n");
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    let out = run("one = function (e: Eq(function (x: Nat) -> Nat, ghost function (x: Nat) -> Nat)) -> Empty { e };\n");
+    assert_ne!(out.codes, Vec::<String>::new(), "{}", out.text);
+}
