@@ -340,13 +340,17 @@ fn congruence_compares_the_cast_argument() {
 }
 
 /// Two function types of two kinds are unequal: a function that runs and
-/// an erased one never convert. One whose computed class is `ghost` is of
-/// the kind of a written `ghost function`.
+/// an erased one never convert. Where the computed class is not known yet,
+/// an instance may make the two one kind, and the equality refutes nothing.
 #[test]
 fn function_types_of_two_kinds_are_unequal() {
-    let out = run("apart = function (e: Eq(function (x: u64) -> u64, ghost function (x: u64) -> u64)) -> Empty { e };\n\
-         also = function (e: Eq(tracked function (x: u64) -> u64, ghost function (x: u64) -> u64)) -> Empty { e };\n");
+    let out = run(
+        "apart = function (e: Eq(function (x: u64) -> u64, ghost function (x: u64) -> u64)) -> Empty { e };\n\
+         also = function (e: Eq(tracked function (x: u64) -> u64, ghost function (x: u64) -> u64)) -> Empty { e };\n",
+    );
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
-    let out = run("one = function (e: Eq(function (x: Nat) -> Nat, ghost function (x: Nat) -> Nat)) -> Empty { e };\n");
-    assert_ne!(out.codes, Vec::<String>::new(), "{}", out.text);
+    let out = run(
+        "unknown = function (T: Type, e: Eq(ghost function (x: Nat) -> T, function (x: Nat) -> T)) -> Empty { e };\n",
+    );
+    assert_eq!(out.codes, vec!["LUS2001".to_string()], "{}", out.text);
 }

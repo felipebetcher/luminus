@@ -668,6 +668,21 @@ fn kinds_apart<'r>(
         _ => return Ok(Some(true)),
     };
     let lookup = |level: Lvl| cx.local_type(level);
+    // The computed class follows the class of the result, which a variable
+    // may leave unknown until an instance: the function is not known to run
+    // then, whatever the class of the whole reads.
+    let Value::Pi(closure, _) = computed else {
+        return Ok(None);
+    };
+    let count = cx.store().telescope_len(closure.telescope);
+    let fresh: Vec<Value<'r>> = (0..count)
+        .map(|place| Value::var(Lvl(depth.0.saturating_add(place))))
+        .collect();
+    let result = crate::eval::close_body(cx, closure, &fresh, 0)?;
+    let inside = Locals::Lookup(Lvl(depth.0.saturating_add(count)), &lookup);
+    if crate::class::class_of(cx, inside, &result)? == crate::class::Class4::Unknown {
+        return Ok(None);
+    }
     let locals = Locals::Lookup(depth, &lookup);
     Ok(match crate::class::class_of(cx, locals, computed)? {
         crate::class::Class4::Zero => Some(false),
