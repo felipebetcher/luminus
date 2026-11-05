@@ -1045,9 +1045,10 @@ fn match_with<'r>(
     // fixed already is implicit, and unification came first for it too.
     // A binder of a trait of operations at a number of the language, left
     // out, takes the number's instance, after unification and before a
-    // default (`lang.md` 4.7).
+    // default; one whose number is still an unknown takes no default
+    // (`lang.md` 4.7).
     let left_out_now: Vec<bool> = plan.given.iter().map(Option::is_none).collect();
-    fill_from_table(ctx, binders, &list, &metas, &left_out_now, origin)?;
+    let table_waits = fill_from_table(ctx, binders, &list, &metas, &left_out_now, origin, false)?;
     let counted = kind_of(&list, call) == Callee::Runtime;
     if !call.inside && !counted {
         for (at, binder) in list.iter().enumerate() {
@@ -1055,6 +1056,9 @@ fn match_with<'r>(
             else {
                 continue;
             };
+            if table_waits.contains(&at) {
+                continue;
+            }
             let Some(meta) = metas.get(at) else {
                 continue;
             };
@@ -1125,13 +1129,18 @@ fn match_with<'r>(
     // fixed the binder: no argument, no token found and no expected type
     // (`lang.md` 2.3). The default of an erased one goes in where the
     // statement ends: a hypothesis that answers a proposition of the call
-    // may fix it first.
-    fill_from_table(ctx, binders, &list, &metas, &left_out, origin)?;
+    // may fix it first. A binder of the table whose number is still an
+    // unknown waits for it to the end of the definition, and takes no
+    // default (`lang.md` 4.7).
+    let table_waits = fill_from_table(ctx, binders, &list, &metas, &left_out, origin, true)?;
     if !call.inside && counted {
         for (at, binder) in list.iter().enumerate() {
             let (Some(default), true) = (binder.default, left_out.get(at) == Some(&true)) else {
                 continue;
             };
+            if table_waits.contains(&at) {
+                continue;
+            }
             let Some(meta) = metas.get(at) else {
                 continue;
             };
@@ -2449,18 +2458,17 @@ fn left_out_slot<'r>(
     Ok(LeftOut { name, write })
 }
 
-/// The default of a binder the call left out, under the arguments before
-/// it, checked against the binder's type at this call (`lang.md` 2.3). One
-/// that does not fit is LUS2022, which names the binder and the value.
 /// The binders a call left out whose type is a trait of operations at a
 /// number of the language, each given that number's instance by the table
 /// (`lang.md` 4.7). A binder that unification or a token already fixed keeps
-/// what it has.
+/// what it has. A binder whose number is still an unknown is given back,
+/// and with `defers` it waits for the number to the end of the definition
+/// ([`crate::table::settle`]): the rest of the definition may fix it.
 ///
 /// # Cost
 ///
-/// For each binder left out and still open, its type and one lookup in
-/// [`crate::table::instance`].
+/// For each binder left out and still open, its type and one
+/// [`crate::table::fill`].
 fn fill_from_table<'r>(
     ctx: &mut Ctx<'_, 'r>,
     binders: &Binders<'r>,
@@ -2468,7 +2476,9 @@ fn fill_from_table<'r>(
     metas: &[Value<'r>],
     left_out: &[bool],
     origin: Origin,
-) -> Elab<'r, ()> {
+    defers: bool,
+) -> Elab<'r, Vec<usize>> {
+    let mut waits = Vec::new();
     for (at, binder) in list.iter().enumerate() {
         if left_out.get(at) != Some(&true) {
             continue;
@@ -2480,15 +2490,31 @@ fn fill_from_table<'r>(
             continue;
         }
         let ty = binder_type(ctx, binders, metas, at, *binder)?;
-        let Some(term) = crate::table::instance(ctx, &ty)? else {
-            continue;
-        };
-        let value = ctx.eval(term)?;
-        ctx.unify(origin, &value, meta)?;
+        match crate::table::fill(ctx, &ty)? {
+            crate::table::Fill::Instance(term) => {
+                let value = ctx.eval(term)?;
+                ctx.unify(origin, &value, meta)?;
+            }
+            crate::table::Fill::Waits => {
+                waits.push(at);
+                if defers {
+                    ctx.defer_instance(crate::table::DeferredInstance {
+                        scope: ctx.scope(),
+                        ty,
+                        meta: *meta,
+                        origin,
+                    });
+                }
+            }
+            crate::table::Fill::Nothing => {}
+        }
     }
-    Ok(())
+    Ok(waits)
 }
 
+/// The default of a binder the call left out, under the arguments before
+/// it, checked against its binder's type at this call (`lang.md` 2.3). One
+/// that does not fit is LUS2022, which names the binder and the value.
 fn default_here<'r>(
     ctx: &mut Ctx<'_, 'r>,
     binders: &Binders<'r>,

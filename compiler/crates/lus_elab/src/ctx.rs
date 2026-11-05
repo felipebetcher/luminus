@@ -1005,6 +1005,9 @@ pub struct Checkpoint<'r> {
     spellings: Vec<lus_diag::diagnostic::Diagnostic>,
     /// A statement puts in the defaults of its calls, so they are kept whole.
     defaults: Vec<crate::call::DeferredDefault<'r>>,
+    /// The binders of the table that wait are filled where the definition
+    /// ends, so they are kept whole.
+    instances: Vec<crate::table::DeferredInstance<'r>>,
     /// A search gains the sites of its loop's calls, so they are kept whole.
     searches: Vec<Search<'r>>,
     class_checks: usize,
@@ -1238,6 +1241,10 @@ pub struct Ctx<'s, 'r> {
     /// fixed yet, oldest first, put in where the statement of each call ends
     /// (`lang.md` 2.3).
     defaults: Vec<crate::call::DeferredDefault<'r>>,
+    /// The binders of a trait of the table that calls left out while the
+    /// number of the trait was an unknown, oldest first, filled at the end
+    /// of the definition (`lang.md` 4.7).
+    instances: Vec<crate::table::DeferredInstance<'r>>,
     /// The searches for the measure of a recursion of the definition being
     /// elaborated, in the order their `loop`s and functions were met
     /// (`lang.md` 2.14).
@@ -1491,6 +1498,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             deferred: Rc::default(),
             literals: Vec::new(),
             defaults: Vec::new(),
+            instances: Vec::new(),
             searches: Vec::new(),
             fuelled: BTreeMap::new(),
             class_checks: Vec::new(),
@@ -1630,6 +1638,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             deferred: Rc::default(),
             literals: Vec::new(),
             defaults: Vec::new(),
+            instances: Vec::new(),
             searches: Vec::new(),
             fuelled: self.fuelled,
             class_checks: Vec::new(),
@@ -5466,6 +5475,16 @@ impl<'s, 'r> Ctx<'s, 'r> {
         std::mem::take(&mut self.defaults)
     }
 
+    /// Puts off a binder of the table whose number is not fixed yet.
+    pub fn defer_instance(&mut self, instance: crate::table::DeferredInstance<'r>) {
+        self.instances.push(instance);
+    }
+
+    /// The binders of the table that waited, taken off the list.
+    pub fn take_deferred_instances(&mut self) -> Vec<crate::table::DeferredInstance<'r>> {
+        std::mem::take(&mut self.instances)
+    }
+
     /// How many casts wait, which is what a call notes before it checks its
     /// arguments so that it drains only its own.
     pub fn deferred_casts(&self) -> usize {
@@ -5681,7 +5700,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
     ///
     /// The sum of what waits at the end of a definition, each once: the
     /// requests of the last statement ([`crate::tokens::settle_statement`]),
-    /// the literals ([`crate::literal::settle`]), the equations
+    /// the literals ([`crate::literal::settle`]), the binders of the table
+    /// ([`crate::table::settle`]), the equations
     /// ([`Ctx::settle_equations`]), the casts ([`Ctx::settle_casts`]), the
     /// searches for a measure ([`crate::measure_search::run`]) and the decision
     /// of every hole ([`Ctx::decide_holes`]). It is where the bulk of the proof
@@ -5704,6 +5724,9 @@ impl<'s, 'r> Ctx<'s, 'r> {
         // with everything else (`lang.md` 2.14).
         // A literal waits for its integer type until here (`lang.md` 2.3).
         crate::literal::settle(self)?;
+        // The binders of the table come next: a literal may be what fixed
+        // the number of their trait (`lang.md` 4.7).
+        crate::table::settle(self)?;
         self.settle_equations()?;
         self.settle_casts()?;
         crate::measure_search::run(self)?;
@@ -6366,6 +6389,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             literals: self.literals.len(),
             spellings: self.spellings.clone(),
             defaults: self.defaults.clone(),
+            instances: self.instances.clone(),
             searches: self.searches.clone(),
             class_checks: self.class_checks.len(),
             const_sites: self.const_sites.len(),
@@ -6513,6 +6537,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             literals,
             spellings,
             defaults,
+            instances,
             searches,
             class_checks,
             const_sites,
@@ -6616,6 +6641,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.deferred = deferred;
         self.literals.truncate(literals);
         self.defaults = defaults;
+        self.instances = instances;
         self.searches = searches;
         self.class_checks.truncate(class_checks);
         self.const_sites.truncate(const_sites);
@@ -6923,6 +6949,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.deferred = Rc::default();
         self.literals.clear();
         self.defaults.clear();
+        self.instances.clear();
         // So is a search for a measure: it belongs to the definition that met
         // its loop.
         self.searches.clear();

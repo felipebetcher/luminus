@@ -4,69 +4,144 @@
 //! A binder whose type is a trait of operations of the prelude, applied to a
 //! number of the language, is filled with that number's instance when the
 //! call leaves it out, as an operator takes its extern from the type of an
-//! operand (`lang.md` 2.12). The instance of a trait `Trait` at a number `n`
-//! is `trait_of_n` of the number's module: `order_of_natural` of the prelude,
-//! `decidable_order_of_u64` of `machine.lus`.
+//! operand (`lang.md` 2.12). At `Natural`, `Integer` and `Part` the instance
+//! is a constant, `order_of_natural`; at an integer type it is a function of
+//! the sign and the width applied to the type's keys,
+//! `order_of_machine_integer(sign, width)`, and at a float type a function
+//! of the precision, so the table fills where the keys are open too.
 
-use lus_core::float::{Float, Precision};
 use lus_core::ids::{Origin, TermId};
-use lus_core::integer::{Sign, Width};
 use lus_core::library::Known;
 use lus_core::term::Term;
-use lus_core::value::Value;
+use lus_core::value::{Elim, Head, Value};
 
-use crate::ctx::Ctx;
+use crate::ctx::{Ctx, Scope};
 use crate::error::Elab;
 use crate::numbers::Number;
 
-/// The traits the table fills, with the stem of their instances' names.
-const TRAITS: [(Known, &str); 8] = [
-    (Known::PreludeOrder, "order"),
-    (Known::PreludeDecidableOrder, "decidable_order"),
-    (Known::PreludeDecidableEquality, "decidable_equality"),
-    (Known::PreludeAddition, "addition"),
-    (Known::PreludeSubtraction, "subtraction"),
-    (Known::PreludeMultiplication, "multiplication"),
-    (Known::PreludeDivision, "division"),
-    (Known::PreludeRemainder, "remainder"),
+/// The traits the table fills.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Trait {
+    Order,
+    DecidableOrder,
+    DecidableEquality,
+    Addition,
+    Subtraction,
+    Multiplication,
+    Division,
+    Remainder,
+}
+
+/// Each trait of the table with the type of the prelude that declares it.
+const TRAITS: [(Known, Trait); 8] = [
+    (Known::PreludeOrder, Trait::Order),
+    (Known::PreludeDecidableOrder, Trait::DecidableOrder),
+    (Known::PreludeDecidableEquality, Trait::DecidableEquality),
+    (Known::PreludeAddition, Trait::Addition),
+    (Known::PreludeSubtraction, Trait::Subtraction),
+    (Known::PreludeMultiplication, Trait::Multiplication),
+    (Known::PreludeDivision, Trait::Division),
+    (Known::PreludeRemainder, Trait::Remainder),
 ];
 
-/// The instance the table gives for a binder of type `ty`, when `ty` is a
-/// trait of the table applied to a number whose keys are known.
+/// A number of the language that the table gives instances at, with what
+/// its instances are applied to.
+enum Numeric<'r> {
+    Natural,
+    Integer,
+    Part,
+    /// An integer type, with its sign and its width, closed or open.
+    Machine(Value<'r>, Value<'r>),
+    /// A float type, with its precision, closed or open.
+    Float(Value<'r>),
+}
+
+/// What the table gives for the type of a binder.
+pub(crate) enum Fill {
+    /// The instance, a term in the scope of the call.
+    Instance(TermId),
+    /// The type is a trait of the table whose argument is still an unknown:
+    /// the binder waits for it until the end of the definition.
+    Waits,
+    /// The type is no trait of the table, or the trait has no instance at
+    /// its argument.
+    Nothing,
+}
+
+/// A binder of a trait of the table whose argument was an unknown at its
+/// call: it is filled at the end of the definition, once the rest of the
+/// definition fixed the argument (`lang.md` 4.7).
+#[derive(Clone)]
+pub struct DeferredInstance<'r> {
+    /// The scope the call stands in.
+    pub scope: Scope<'r>,
+    /// The type of the binder at the call.
+    pub ty: Value<'r>,
+    /// The metavariable of the binder.
+    pub meta: Value<'r>,
+    /// Where the call is written.
+    pub origin: Origin,
+}
+
+/// The instance the table fills for a binder of type `ty`, when `ty` is a
+/// trait of the table applied to a number that has one; `None` where the
+/// table fills none, a number that is still an unknown among them.
 ///
 /// # Cost
 ///
-/// A force of the type and of its argument, a read of the sign and the
-/// width or of the precision, and one lookup in the name table.
+/// That of [`fill`].
 ///
 /// # Called by
 ///
-/// `crate::call`, where a call leaves a binder out.
+/// `crate::numbers`, which tells whether a binder a call wrote holds the
+/// table's own instance.
 pub(crate) fn instance<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<TermId>> {
+    Ok(match fill(ctx, ty)? {
+        Fill::Instance(term) => Some(term),
+        Fill::Waits | Fill::Nothing => None,
+    })
+}
+
+/// What the table gives for a binder of type `ty`: the instance where `ty`
+/// is a trait of the table applied to a number that has one, and whether
+/// the binder waits where the number is still an unknown.
+///
+/// # Cost
+///
+/// A force of the type and of its argument, a read of the keys of an integer
+/// type or the precision of a float type, and at most three terms added.
+///
+/// # Called by
+///
+/// [`instance`], [`settle`], `crate::call`, where a call leaves a binder out.
+pub(crate) fn fill<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Fill> {
+    let Some((wanted, arg)) = trait_of(ctx, ty)? else {
+        return Ok(Fill::Nothing);
+    };
+    let arg = ctx.force(&arg)?;
+    if matches!(arg, Value::Flex(..)) {
+        return Ok(Fill::Waits);
+    }
+    let Some(number) = numeric(ctx, &arg)? else {
+        return Ok(Fill::Nothing);
+    };
+    let Some(known) = known_of(&number, wanted) else {
+        return Ok(Fill::Nothing);
+    };
     let builtins = *ctx.cx().signature().builtins();
-    let Value::TypeCon(id, args) = ctx.force(ty)? else {
-        return Ok(None);
-    };
-    let Some(stem) = TRAITS
-        .iter()
-        .find(|(known, _)| builtins.type_con(*known) == Some(id))
-        .map(|(_, stem)| *stem)
-    else {
-        return Ok(None);
-    };
-    let Some(arg) = args.first().copied() else {
-        return Ok(None);
-    };
-    let Some((module, number)) = number_name(ctx, &arg)? else {
-        return Ok(None);
-    };
-    let Some(known) = Known::of(module, &format!("{stem}_of_{number}")) else {
-        return Ok(None);
-    };
     let Some(global) = builtins.global(known) else {
-        return Ok(None);
+        return Ok(Fill::Nothing);
     };
-    Ok(Some(ctx.add(Term::Global(global), Origin::CHECKER)))
+    let head = ctx.add(Term::Global(global), Origin::CHECKER);
+    let keys = match number {
+        Numeric::Natural | Numeric::Integer | Numeric::Part => return Ok(Fill::Instance(head)),
+        Numeric::Machine(sign, width) => vec![ctx.quote(&sign)?, ctx.quote(&width)?],
+        Numeric::Float(precision) => vec![ctx.quote(&precision)?],
+    };
+    let keys = ctx.cx_mut().store_mut().add_terms(&keys);
+    Ok(Fill::Instance(
+        ctx.add(Term::App(head, keys), Origin::CHECKER),
+    ))
 }
 
 /// Whether a type is a trait of the table, whatever it is applied to.
@@ -79,53 +154,113 @@ pub(crate) fn instance<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Op
 ///
 /// `crate::roles::assign`, which leaves such a binder out of a call.
 pub(crate) fn is_trait<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
-    let builtins = *ctx.cx().signature().builtins();
-    Ok(match ctx.force(ty)? {
-        Value::TypeCon(id, _) => TRAITS
-            .iter()
-            .any(|(known, _)| builtins.type_con(*known) == Some(id)),
-        _ => false,
-    })
+    Ok(trait_of(ctx, ty)?.is_some())
 }
 
-/// The module and the name of a number of the language, when `ty` is one with
-/// its keys known.
-fn number_name<'r>(
-    ctx: &mut Ctx<'_, 'r>,
-    ty: &Value<'r>,
-) -> Elab<'r, Option<(&'static str, &'static str)>> {
-    let ty = ctx.force(ty)?;
-    if let Some(number) = crate::numbers::number_of(ctx, &ty)? {
-        return Ok(Some((
-            "prelude",
-            match number {
-                Number::Nat => "natural",
-                Number::Int => "integer",
-            },
-        )));
+/// The binders that waited for the number of their trait, each filled with
+/// the instance at the number the rest of the definition fixed. One whose
+/// number is still open, or no number of the table, stays open, and is
+/// reported with the other unknowns of the definition (`lang.md` 4.7).
+///
+/// # Cost
+///
+/// One [`fill`] and one unification for each binder that waited.
+///
+/// # Called by
+///
+/// `Ctx::end_of_definition`, after the literals are decided.
+pub(crate) fn settle<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, ()> {
+    for waiting in ctx.take_deferred_instances() {
+        if !matches!(ctx.force(&waiting.meta)?, Value::Flex(..)) {
+            continue;
+        }
+        let was = ctx.enter_scope(waiting.scope.clone());
+        let made = fill(ctx, &waiting.ty).and_then(|fill| match fill {
+            Fill::Instance(term) => {
+                let value = ctx.eval(term)?;
+                ctx.unify(waiting.origin, &value, &waiting.meta)
+            }
+            Fill::Waits | Fill::Nothing => Ok(()),
+        });
+        ctx.enter_scope(was);
+        made?;
     }
-    if crate::numbers::is_part(ctx, &ty) {
-        return Ok(Some(("memory", "part")));
+    Ok(())
+}
+
+/// The trait of the table a type is, with the argument it is applied to.
+fn trait_of<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<(Trait, Value<'r>)>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let Value::TypeCon(id, args) = ctx.force(ty)? else {
+        return Ok(None);
+    };
+    let Some(wanted) = TRAITS
+        .iter()
+        .find(|(known, _)| builtins.type_con(*known) == Some(id))
+        .map(|(_, wanted)| *wanted)
+    else {
+        return Ok(None);
+    };
+    Ok(args.first().copied().map(|arg| (wanted, arg)))
+}
+
+/// The number of the language a forced type is, with its keys.
+fn numeric<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Numeric<'r>>> {
+    match crate::numbers::number_of(ctx, ty)? {
+        Some(Number::Nat) => return Ok(Some(Numeric::Natural)),
+        Some(Number::Int) => return Ok(Some(Numeric::Integer)),
+        None => {}
     }
-    if let Some((sign, width)) = lus_core::integer::keys_at(ctx.cx(), &ty, 0)? {
-        let sign = lus_core::integer::sign_at(ctx.cx(), &sign, 0)?;
-        let width = lus_core::integer::width_at(ctx.cx(), &width, 0)?;
-        let name = match (sign, width) {
-            (Some(Sign::Unsigned), Some(Width::W8)) => "u8",
-            (Some(Sign::Unsigned), Some(Width::W16)) => "u16",
-            (Some(Sign::Unsigned), Some(Width::W32)) => "u32",
-            (Some(Sign::Unsigned), Some(Width::W64)) => "u64",
-            (Some(Sign::Signed), Some(Width::W8)) => "i8",
-            (Some(Sign::Signed), Some(Width::W16)) => "i16",
-            (Some(Sign::Signed), Some(Width::W32)) => "i32",
-            (Some(Sign::Signed), Some(Width::W64)) => "i64",
-            _ => return Ok(None),
-        };
-        return Ok(Some(("machine", name)));
+    if crate::numbers::is_part(ctx, ty) {
+        return Ok(Some(Numeric::Part));
     }
-    Ok(match lus_core::float::float_at(ctx.cx(), &ty, 0)? {
-        Float::Closed(Precision::Single) => Some(("floats", "f32")),
-        Float::Closed(Precision::Double) => Some(("floats", "f64")),
-        Float::Open | Float::Other => None,
+    if let Some((sign, width)) = lus_core::integer::keys_at(ctx.cx(), ty, 0)? {
+        return Ok(Some(Numeric::Machine(sign, width)));
+    }
+    let float = ctx.cx().signature().builtins().global(Known::FloatsFloat);
+    if let Value::Rigid(Head::Global(id), spine) = ty
+        && Some(*id) == float
+        && let [Elim::App(keys)] = &spine[..]
+        && let [precision] = &keys[..]
+    {
+        return Ok(Some(Numeric::Float(*precision)));
+    }
+    Ok(None)
+}
+
+/// The instance of a trait at a number, where the number has one: an order
+/// and the five operations of arithmetic at `Natural` and `Integer`, an
+/// order, addition and multiplication at `Part`, every trait at an integer
+/// type, and the four operations of a float at a float type (`lang.md` 4.7).
+fn known_of(number: &Numeric<'_>, wanted: Trait) -> Option<Known> {
+    Some(match (number, wanted) {
+        (Numeric::Natural, Trait::Order) => Known::PreludeNatOrder,
+        (Numeric::Natural, Trait::Addition) => Known::PreludeNatAddition,
+        (Numeric::Natural, Trait::Subtraction) => Known::PreludeNatSubtraction,
+        (Numeric::Natural, Trait::Multiplication) => Known::PreludeNatMultiplication,
+        (Numeric::Natural, Trait::Division) => Known::PreludeNatDivision,
+        (Numeric::Natural, Trait::Remainder) => Known::PreludeNatRemainder,
+        (Numeric::Integer, Trait::Order) => Known::PreludeIntOrder,
+        (Numeric::Integer, Trait::Addition) => Known::PreludeIntAddition,
+        (Numeric::Integer, Trait::Subtraction) => Known::PreludeIntSubtraction,
+        (Numeric::Integer, Trait::Multiplication) => Known::PreludeIntMultiplication,
+        (Numeric::Integer, Trait::Division) => Known::PreludeIntDivision,
+        (Numeric::Integer, Trait::Remainder) => Known::PreludeIntRemainder,
+        (Numeric::Part, Trait::Order) => Known::MemoryPartOrder,
+        (Numeric::Part, Trait::Addition) => Known::MemoryPartAddition,
+        (Numeric::Part, Trait::Multiplication) => Known::MemoryPartMultiplication,
+        (Numeric::Machine(..), Trait::Order) => Known::MachineOrder,
+        (Numeric::Machine(..), Trait::DecidableOrder) => Known::MachineDecidableOrder,
+        (Numeric::Machine(..), Trait::DecidableEquality) => Known::MachineDecidableEquality,
+        (Numeric::Machine(..), Trait::Addition) => Known::MachineAddition,
+        (Numeric::Machine(..), Trait::Subtraction) => Known::MachineSubtraction,
+        (Numeric::Machine(..), Trait::Multiplication) => Known::MachineMultiplication,
+        (Numeric::Machine(..), Trait::Division) => Known::MachineDivision,
+        (Numeric::Machine(..), Trait::Remainder) => Known::MachineRemainder,
+        (Numeric::Float(_), Trait::Addition) => Known::FloatsAddition,
+        (Numeric::Float(_), Trait::Subtraction) => Known::FloatsSubtraction,
+        (Numeric::Float(_), Trait::Multiplication) => Known::FloatsMultiplication,
+        (Numeric::Float(_), Trait::Division) => Known::FloatsDivision,
+        _ => return None,
     })
 }
