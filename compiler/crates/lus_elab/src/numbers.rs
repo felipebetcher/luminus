@@ -98,6 +98,12 @@ pub fn unbound<'r>(
         if matches!(forced, Some(Value::Sort(..))) {
             return claim(ctx, expr);
         }
+        // Anywhere else a comparison decides its proposition: one of
+        // numbers or parts through the ghost entries, where it stands
+        // (`lang.md` 2.12).
+        if let Some(made) = decided_comparison(ctx, expr)? {
+            return Ok(made);
+        }
         return crate::hoist::erased_operator(ctx, expr, expected, [None, None]);
     }
     if let Some(forced) = &forced
@@ -164,6 +170,40 @@ fn part_read<'r>(ctx: &mut Ctx<'_, 'r>, operands: &[Operand<'r>; 2]) -> Elab<'r,
                 return Ok(true);
             }
         }
+    }
+    Ok(false)
+}
+
+/// Reads alone the first operand of a claim that is an operator of
+/// arithmetic, and keeps the reading where it is a part: `p + q` of two
+/// parts is no number of `Natural` or of `Integer`. Any other reading is undone,
+/// and the operand is read as a number by the claim.
+fn part_arithmetic_read<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    operands: &mut [Operand<'r>; 2],
+) -> Elab<'r, bool> {
+    for operand in operands.iter_mut() {
+        if operand.shape != Shape::Arithmetic || operand.read.is_some() {
+            continue;
+        }
+        let checkpoint = ctx.checkpoint();
+        let read = match crate::expr::infer(ctx, operand.expr) {
+            Ok(read) => read,
+            Err(error @ (ElabError::Move(_) | ElabError::Bind(_) | ElabError::NotChecked(_))) => {
+                return Err(error);
+            }
+            Err(_) => {
+                ctx.rewind(checkpoint);
+                return Ok(false);
+            }
+        };
+        let forced = ctx.force(&read.1)?;
+        if is_part(ctx, &forced) {
+            operand.read = Some(read);
+            return Ok(true);
+        }
+        ctx.rewind(checkpoint);
+        return Ok(false);
     }
     Ok(false)
 }
@@ -338,6 +378,7 @@ pub fn bound_operator<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, Bound
     let Expr::Binary { op, lhs, rhs } = ctx.expr(expr) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
+    let checkpoint = ctx.checkpoint();
     let mut operands = [Operand::new(ctx, lhs), Operand::new(ctx, rhs)];
     // An operand that is an operator is bound in front already, and is
     // read as the local it is.
@@ -366,12 +407,102 @@ pub fn bound_operator<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, Bound
     {
         operand.read = Some(crate::expr::infer(ctx, operand.expr)?);
     }
-    if op.compares() || strong_number(ctx, &operands)?.is_none() {
+    let numbers = strong_number(ctx, &operands)?.is_some();
+    let part = part_read(ctx, &operands)?;
+    // A comparison of two numbers or two parts decides its proposition by
+    // the ghost entries of `decide`, where it stands: no instruction runs
+    // it (`lang.md` 2.12).
+    if op.compares() && (numbers || part || constructor_number(ctx, &operands)?.is_some()) {
+        ctx.rewind(checkpoint);
+        if let Some((term, ty)) = decided_comparison(ctx, expr)? {
+            return Ok(Bound::Number(term, ty));
+        }
+        return Ok(Bound::Machine([None, None]));
+    }
+    // The sum and the product of two parts are no instruction either.
+    if !op.compares() && part {
+        let (term, ty) = part_arithmetic(ctx, expr, operands)?;
+        return Ok(Bound::Number(term, ty));
+    }
+    if op.compares() || !numbers {
         let [one, other] = operands;
         return Ok(Bound::Machine([one.read, other.read]));
     }
     let (term, number) = arithmetic_of(ctx, expr, operands, None, false)?;
     Ok(Bound::Number(term, number_type(ctx, expr, number)?))
+}
+
+/// A comparison where a value is expected and its operands are numbers or
+/// parts, by their own types or as operators of arithmetic: the decision of
+/// its proposition, `decide(P)` where it stands, through the ghost entries
+/// of the prelude and of `memory.lus` (`lang.md` 2.12). `None` where the
+/// operands are of no such type, or `decide` has no entry for the claim:
+/// the comparison is then the machine's.
+///
+/// # Cost
+///
+/// A reading of the operands, undone, then the claim and its decision,
+/// which read them again.
+///
+/// # Called by
+///
+/// [`unbound`], [`bound_operator`].
+fn decided_comparison<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+) -> Elab<'r, Option<(TermId, Value<'r>)>> {
+    if !compares_numbers(ctx, expr)? {
+        return Ok(None);
+    }
+    let origin = ctx.origin_of_expr(expr);
+    let (claimed, _) = claim(ctx, expr)?;
+    let value = ctx.eval(claimed)?;
+    let Some(made) = crate::decide::decided(ctx, &value, origin, 0)? else {
+        return Ok(None);
+    };
+    let builtins = *ctx.cx().signature().builtins();
+    let Some(decision) = builtins.type_con(Known::PreludeDecision) else {
+        return Err(missing(ctx.expr_loc(expr), Known::PreludeDecision));
+    };
+    let wanted = Value::TypeCon(decision, ctx.cx().region().run(vec![value]));
+    let term = crate::expr::check_against(ctx, made.term, &made.result, &wanted, origin)?;
+    Ok(Some((term, wanted)))
+}
+
+/// Whether the operands of a comparison are numbers or parts: one is of
+/// `Natural`, `Integer` or `Part` by its own type, or is a constructor of a number,
+/// or is an operator of arithmetic whose value is one. What is read to tell
+/// is undone.
+fn compares_numbers<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, bool> {
+    let checkpoint = ctx.checkpoint();
+    let found = numbers_read(ctx, expr);
+    ctx.rewind(checkpoint);
+    match found {
+        Ok(found) => Ok(found),
+        Err(error @ (ElabError::Move(_) | ElabError::Bind(_) | ElabError::NotChecked(_))) => {
+            Err(error)
+        }
+        Err(_) => Ok(false),
+    }
+}
+
+/// The reading of [`compares_numbers`], which its caller undoes.
+fn numbers_read<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, bool> {
+    let mut operands = operands_of(ctx, expr)?;
+    if constructor_number(ctx, &operands)?.is_some() {
+        return Ok(true);
+    }
+    for operand in operands.iter_mut() {
+        if operand.shape == Shape::Untyped {
+            continue;
+        }
+        let (_, ty) = crate::expr::infer(ctx, operand.expr)?;
+        let forced = ctx.force(&ty)?;
+        if number_of(ctx, &forced)?.is_some() || is_part(ctx, &forced) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// What [`bound_operator`] found.
@@ -951,8 +1082,12 @@ fn claim<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, (TermId, Value<'r>
         .iter()
         .any(|operand| operand.shape == Shape::Arithmetic);
     // A part meets no other number: an operator of arithmetic beside it is
-    // the sum or the product of parts (`lang.md` 2.11).
-    let part = part_read(ctx, &operands)?;
+    // the sum or the product of parts (`lang.md` 2.11), and so is one whose
+    // operands are parts, read alone: `1 < p + q`.
+    let mut part = part_read(ctx, &operands)?;
+    if !part && arithmetic && meet(ctx, &operands)?.is_none() {
+        part = part_arithmetic_read(ctx, &mut operands)?;
+    }
     let term = match meet(ctx, &operands)? {
         Some(number) => number_claim(ctx, expr, &mut operands, Some(number))?,
         None if arithmetic && !part => number_claim(ctx, expr, &mut operands, None)?,
@@ -1962,6 +2097,94 @@ pub(crate) fn spelled_decide<'r>(ctx: &mut Ctx<'_, 'r>, call: ExprId, arg: ExprI
     if let Some((operator, replacement)) = replacement {
         spelled(ctx, call, &operator, &replacement);
     }
+}
+
+/// The number's own definition that an operation of the prelude, named
+/// unapplied where a function of that number is expected, stands for:
+/// `Less` where a function of two `Natural` is expected is `NaturalLess`, as
+/// `a < b` is (`lang.md` 2.12). So `Accessible(Less, m)` names the head 3.1,
+/// unification and the check of a recursion know. At the integer types the
+/// orders are their own claims; their arithmetic and that of floats gives
+/// a value with its equation, so there the operation stays the field of the
+/// table's instance. `None` for any other name or type.
+///
+/// # Cost
+///
+/// A force of the expected type and of its first binder's type.
+///
+/// # Called by
+///
+/// `crate::lambda::unapplied`.
+pub(crate) fn own_definition<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    global: lus_core::ids::GlobalId,
+    expected: &Value<'r>,
+) -> Elab<'r, Option<lus_core::ids::GlobalId>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let Some(operation) = [
+        Known::PreludeLess,
+        Known::PreludeLessOrEqual,
+        Known::PreludeSum,
+        Known::PreludeDifference,
+        Known::PreludeProduct,
+        Known::PreludeQuotient,
+        Known::PreludeRemainderOf,
+    ]
+    .into_iter()
+    .find(|known| builtins.global(*known) == Some(global)) else {
+        return Ok(None);
+    };
+    let Value::Pi(closure, _) = ctx.force(expected)? else {
+        return Ok(None);
+    };
+    let Some(binder) = ctx
+        .cx()
+        .store()
+        .telescope(closure.telescope)
+        .and_then(|list| list.first().copied())
+    else {
+        return Ok(None);
+    };
+    let ty = ctx.eval_in(&closure.env, binder.ty)?;
+    let ty = ctx.force(&ty)?;
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Of {
+        Nat,
+        Int,
+        Part,
+        Machine,
+    }
+    let of = match number_of(ctx, &ty)? {
+        Some(Number::Nat) => Of::Nat,
+        Some(Number::Int) => Of::Int,
+        None if is_part(ctx, &ty) => Of::Part,
+        None if lus_core::integer::keys_at(ctx.cx(), &ty, 0)?.is_some() => Of::Machine,
+        None => return Ok(None),
+    };
+    let own = match (operation, of) {
+        (Known::PreludeLess, Of::Nat) => Known::PreludeLt,
+        (Known::PreludeLess, Of::Int) => Known::PreludeIntLt,
+        (Known::PreludeLess, Of::Part) => Known::MemoryPartLt,
+        (Known::PreludeLess, Of::Machine) => Known::MachineLess,
+        (Known::PreludeLessOrEqual, Of::Nat) => Known::PreludeLe,
+        (Known::PreludeLessOrEqual, Of::Int) => Known::PreludeIntLe,
+        (Known::PreludeLessOrEqual, Of::Part) => Known::MemoryPartLe,
+        (Known::PreludeLessOrEqual, Of::Machine) => Known::MachineLessEqual,
+        (Known::PreludeSum, Of::Nat) => Known::PreludeAdd,
+        (Known::PreludeSum, Of::Int) => Known::PreludeIntAdd,
+        (Known::PreludeSum, Of::Part) => Known::MemoryPartSum,
+        (Known::PreludeDifference, Of::Nat) => Known::PreludeExactSub,
+        (Known::PreludeDifference, Of::Int) => Known::PreludeIntSub,
+        (Known::PreludeProduct, Of::Nat) => Known::PreludeMul,
+        (Known::PreludeProduct, Of::Int) => Known::PreludeIntMul,
+        (Known::PreludeProduct, Of::Part) => Known::MemoryPartOf,
+        (Known::PreludeQuotient, Of::Nat) => Known::PreludeExactDiv,
+        (Known::PreludeQuotient, Of::Int) => Known::PreludeIntExactDiv,
+        (Known::PreludeRemainderOf, Of::Nat) => Known::PreludeExactRem,
+        (Known::PreludeRemainderOf, Of::Int) => Known::PreludeIntExactRem,
+        _ => return Ok(None),
+    };
+    Ok(builtins.global(own))
 }
 
 /// The text of an expression as the source wrote it.

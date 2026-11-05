@@ -196,7 +196,19 @@ pub fn unapplied<'r>(
     };
     let name = crate::numbers::source_text(ctx, expr);
     let origin = ctx.origin_of_expr(expr);
-    unapplied_global(ctx, (global, &name), expected, origin)
+    // An operation of the prelude at a number is the number's own
+    // definition, as its operator is (`lang.md` 2.12).
+    let Some(own) = crate::numbers::own_definition(ctx, global, expected)? else {
+        return unapplied_global(ctx, (global, &name), expected, origin);
+    };
+    if let Some(term) = unapplied_global(ctx, (own, &name), expected, origin)? {
+        return Ok(Some(term));
+    }
+    let term = ctx.add(Term::Global(own), origin);
+    let ty = crate::expr::global_type(ctx, own)?;
+    Ok(Some(crate::expr::check_against(
+        ctx, term, &ty, expected, origin,
+    )?))
 }
 
 /// [`unapplied`] of a global named `name` in the source.
