@@ -1432,6 +1432,7 @@ enum Prop {
 }
 
 /// What each unknown of a problem stands for.
+#[derive(Clone)]
 enum Kind {
     /// A value of type `Natural` the fragment does not interpret, compared by
     /// conversion.
@@ -1577,26 +1578,46 @@ fn translate<S: Terms>(
     }
     work.problem.mark(From::Goal);
     // Unknowns are numbered as they are met, so their order is the order
-    // they were met.
-    for (number, kind) in work.kinds.iter().enumerate() {
+    // they were met. The bound at a width that is not closed reads a term
+    // that may be a new unknown, numbered after them, which has no bound.
+    let met = work.kinds.len();
+    for number in 0..met {
         let unknown = unknown_number(number);
+        let Some(kind) = work.kinds.get(number).cloned() else {
+            break;
+        };
         match kind {
             Kind::Part(_) | Kind::Product(..) => {
                 let fact = unknown_number(work.problem.facts.len());
                 work.problem.strict.insert(fact);
                 work.problem.facts.push(Lin::unknown(unknown));
             }
-            Kind::Atom(_) | Kind::Signed(_) => {
+            Kind::Atom(value) => {
                 if let Some(top) = work.bounded.get(&unknown) {
                     let bound = Lin::constant(top.clone()).minus(&Lin::unknown(unknown));
                     work.problem.facts.push(bound);
+                } else if let Some(top) = work.open_top(kernel, &value, Sign::Unsigned)? {
+                    let bound = top.shifted(-1).minus(&Lin::unknown(unknown));
+                    work.problem.facts.push(bound);
+                }
+            }
+            Kind::Signed(_) => {
+                if let Some(top) = work.bounded.get(&unknown) {
+                    let bound = Lin::constant(top.clone()).minus(&Lin::unknown(unknown));
+                    work.problem.facts.push(bound);
+                }
+            }
+            Kind::Int(value) => {
+                if let Some(half) = work.open_top(kernel, &value, Sign::Signed)? {
+                    let integer = either_sign(unknown);
+                    work.problem.facts.push(integer.plus(&half));
+                    work.problem.facts.push(half.shifted(-1).minus(&integer));
                 }
             }
             Kind::Sub(..)
             | Kind::Half(_)
             | Kind::Max(_)
             | Kind::Min(_)
-            | Kind::Int(_)
             | Kind::Minus
             | Kind::Quotient(..) => {}
         }
@@ -2819,6 +2840,67 @@ impl Translation {
             _ => None,
         };
         Ok(width.map(|width| BigInt::from(integers::highest(width))))
+    }
+
+    /// The term of one past the highest value of the type of `x` where
+    /// `value` computes to `natural(x)`, of an unsigned type, or to
+    /// `integer(x)` of a type whose sign is `sign`, signed, and the width of
+    /// that type is not closed: `power_of_two(bits(width))` of an unsigned
+    /// type and `power_of_two(truncated_difference(bits(width), 1))` of a
+    /// signed one, which `range_high` of `machine.lus` gives. The term is read
+    /// as any term, so it is the unknown of an earlier atom it converts with,
+    /// or a new one (`lang.md` 3.1, "Built in"). `None` for any other value.
+    fn open_top<S: Terms>(
+        &mut self,
+        kernel: &mut Kernel<'_, S>,
+        value: &Value,
+        sign: Sign,
+    ) -> Result<Option<Lin>, Refusal> {
+        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+        let (Some(power), Some(bits), Some(difference)) = (
+            builtins.global(Known::PreludePow2),
+            builtins.global(Known::MachineBits),
+            builtins.global(Known::PreludeSub),
+        ) else {
+            return Ok(None);
+        };
+        let head = match sign {
+            Sign::Unsigned => builtins.global(Known::MachineNat),
+            Sign::Signed => builtins.global(Known::MachineInt),
+        };
+        let normal = whnf_to(kernel, value, &rule_heads(builtins))?;
+        let ValueKind::Global(id, spine) = normal.kind() else {
+            return Ok(None);
+        };
+        let [Elim::App(args)] = spine.as_slice() else {
+            return Ok(None);
+        };
+        if Some(*id) != head {
+            return Ok(None);
+        }
+        let width = match (sign, args.as_slice()) {
+            (Sign::Unsigned, [width, _]) => width.clone(),
+            (Sign::Signed, [of, width, _]) => {
+                if integers::sign_of(kernel, of)? != Some(Sign::Signed) {
+                    return Ok(None);
+                }
+                width.clone()
+            }
+            _ => return Ok(None),
+        };
+        if integers::width_of(kernel, &width)?.is_some() {
+            return Ok(None);
+        }
+        let mut count = Value::new(ValueKind::Global(bits, few![Elim::App(vec![width].into())]));
+        if sign == Sign::Signed {
+            let one = Value::new(ValueKind::Nat(BigUint::from(1u32)));
+            count = call(difference, &count, &one);
+        }
+        let top = Value::new(ValueKind::Global(
+            power,
+            few![Elim::App(vec![count].into())],
+        ));
+        self.term(kernel, &top).map(Some)
     }
 
     /// `truncated_difference(a, b)`: an unknown `d` with `d = a - b` when `a - b >= 0`, and

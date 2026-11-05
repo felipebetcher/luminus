@@ -1,0 +1,30 @@
+// The bound of a machine integer holds at every width (lang.md 3.1, "Built
+// in"). At a width that is not closed the number of its bits is not known,
+// so the power of two it is below is an atom of the problem: an unsigned
+// `x` is below `power_of_two(bits(width))`, and a signed one lies from
+// `-power_of_two(bits(width) - 1)` to below `power_of_two(bits(width) - 1)`.
+
+// The bound itself, which `unsigned_value_is_below_power_of_two` of
+// `machine.lus` proves with a lemma.
+below = function (width: Width, x: MachineInteger(.Unsigned, width))
+    -> x < power_of_two(bits(width)) {
+    _
+};
+
+// One more than an unsigned value is at most the power of two.
+up_to = function (width: Width, x: MachineInteger(.Unsigned, width))
+    -> x + 1 <= power_of_two(bits(width)) {
+    _
+};
+
+// A sum of two values of one width is below twice the power of two.
+sum = function (width: Width, x: MachineInteger(.Unsigned, width), y: MachineInteger(.Unsigned, width))
+    -> x + y < 2 * power_of_two(bits(width)) {
+    _
+};
+
+// The range of a signed value at a width that is not closed.
+signed = function (width: Width, x: MachineInteger(.Signed, width))
+    -> (low: integer_low(width) <= x, high: x < integer_high(width)) {
+    (_, _)
+};

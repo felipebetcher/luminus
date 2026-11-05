@@ -6979,7 +6979,8 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   `natural(x)`, the same unknown with the same bound: `integer_natural` in `machine.lus`
   is the assumption behind that reading. The first asks that the sign and the
   width are closed. The second asks that the sign is closed: where the width
-  is not, it is still the term of `natural(x)`, one unknown with no bound. Any
+  is not, it is still the term of `natural(x)`, one unknown, with the bound of
+  a width that is not closed (below). Any
   other term of type `Integer` is read the same way, an atom where it is stuck,
   and an atom of type
   `Integer` is the difference of two unknowns (below): an `integer(x)` whose sign is
@@ -7159,9 +7160,17 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   range from `-power_of_two(w - 1)` to below `power_of_two(w - 1)` for a signed one. Each is
   one fact of the problem, `2^w - 1 - u >= 0`, with `u` the unknown of
   `natural(x)` or the unknown of `integer(x)`: the low bound is the `u >= 0` the
-  unknown carries. Where the width is not closed there is no bound.
+  unknown carries. Where the width `w` is not closed the bound is the
+  same with the number of bits not known, an atom: `NaturalLess(natural(x),
+  power_of_two(bits(w)))` for an unsigned type, the fact `p - 1 - u >= 0`
+  with `p` the term of `power_of_two(bits(w))`; and for a signed type, whose
+  `integer(x)` is then an atom of type `Integer`, `u - v`, the two facts
+  `u - v + h >= 0` and `h - 1 - (u - v) >= 0`, with `h` the term of
+  `power_of_two(truncated_difference(bits(w), 1))`. Each of these terms is read as any term is,
+  so it is the unknown of an atom it converts with, and a program that
+  writes `power_of_two(bits(width))` reads that one.
   `integer_range_low` and `integer_range_high` in `machine.lus` are the assumptions
-  behind them, and `unsigned_value_is_below_power_of_two`, proved from them, the lemma of an unsigned
+  behind them, at every width, and `unsigned_value_is_below_power_of_two`, proved from them, the lemma of an unsigned
   type. That a part is above
   zero is a strict fact of the problem, stated for every `Part` atom and for
   every product of two parts that is one unknown, and it has a number as any
@@ -7338,8 +7347,9 @@ An atom of type `Natural`, an atom of type `Integer` and an `integer(x)` of a si
 are never one unknown.
 
 `integer(x)` of an `x` of an unsigned type is at least zero, so it is the one
-unknown of `natural(x)` at any width. Where the width is closed the unknown has
-the bound of `natural(x)`, and where it is not it has none.
+unknown of `natural(x)` at any width, and has the bound of `natural(x)`: a
+number where the width is closed, and the atom `power_of_two(bits(w))` where
+it is not.
 
 **Quotients.** A division by a literal is an unknown for the quotient, and
 facts that hold it between two multiples. It is made only where what is
@@ -7419,6 +7429,12 @@ guarded facts of a `truncated_difference`, of an `integer_total_quotient` and of
 stated at that same point, in their list. The bounds are stated last, after the negated goal, in one pass in
 the order of the unknowns: `2^w - 1 - u >= 0` for an atom `natural(x)` and for an
 `integer(x)` of a signed type, and `p > 0` for a `Part` atom and for a product.
+At a width that is not closed the bound of an atom `natural(x)` is the one fact
+`p - 1 - u >= 0`, and that of an atom `integer(x)` of a signed type, `u - v`, the
+two facts `u - v + h >= 0` and then `h - 1 - (u - v) >= 0`, each in the place
+of its unknown. The term `p` or `h` is read there, so an atom it is not one of
+before is a new unknown, numbered after every unknown the pass started with,
+and has no bound.
 
 A step names a fact in one of three ways: a fact of the problem by its number;
 the `x >= 0` of an unknown of the integer sort by the number of the unknown; a

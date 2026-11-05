@@ -336,7 +336,7 @@ pub fn translate_kept<'r>(
     };
     run.assert(cx, &read.negated())?;
     let last = count(run.facts.len())?;
-    run.state_built_in()?;
+    run.state_built_in(cx)?;
     let mut translated = run.finish()?;
     translated.goal = (first..last).collect();
     Ok(Ok(translated))
@@ -385,7 +385,7 @@ pub fn translate_empty_kept<'r>(
     run.read_hypotheses(cx, hypotheses, keep)?;
     *kept = run.kept();
     run.read_hypotheses(cx, hypotheses, hypotheses.len())?;
-    run.state_built_in()?;
+    run.state_built_in(cx)?;
     run.finish()
 }
 
@@ -516,7 +516,7 @@ pub fn translate_terms<'r>(
         };
         readings.push(Reading(reading));
     }
-    run.state_built_in()?;
+    run.state_built_in(cx)?;
     Ok(Some((run.finish()?, readings)))
 }
 
@@ -680,6 +680,18 @@ struct Named<'r> {
     /// convertible, so the bound of either one holds for both, and the
     /// narrower is kept.
     bounded: Option<Width>,
+}
+
+/// The fact "Built in" of one unknown (`lang.md` 3.1).
+#[derive(Clone, Copy)]
+enum Bound<'r> {
+    /// An unknown of the rational sort: above zero.
+    Above,
+    /// The bound of an integer type of a closed width.
+    Closed(Width),
+    /// The bound of an integer type of this sign whose width, this value, is
+    /// not closed.
+    Open(Sign, Value<'r>),
 }
 
 /// The problem as it is being built.
@@ -1897,34 +1909,134 @@ impl<'a, 'r> Translation<'a, 'r> {
     /// and the fact stated here, the same `u <= 2^w - 1`, is
     /// `integer_range_high`.
     ///
+    /// At a width `width` that is not closed the bound is the same with the
+    /// number of bits not known: `natural(x) <= power_of_two(bits(width)) -
+    /// 1`, and for a signed `x`, whose `integer(x)` is an atom `u - v`, the
+    /// two facts `u - v + h >= 0` and `h - 1 - (u - v) >= 0` with `h` the term
+    /// of `power_of_two(truncated_difference(bits(width), 1))`. That term is
+    /// an atom, read here, and numbered after every unknown before it where
+    /// no earlier one converts with it.
+    ///
     /// For a `Part` atom and for a product of two parts it is the strict fact
     /// `p > 0`: an unknown of the rational sort carries nothing, and a part is
     /// above zero.
-    fn state_built_in(&mut self) -> Result<(), CoreError> {
-        // `None` for an unknown that is a part, and the width otherwise.
-        let mut stated: Vec<(Unknown, Option<Width>)> = Vec::new();
+    fn state_built_in(&mut self, cx: &mut Cx<'r>) -> Result<(), CoreError> {
+        let mut stated: Vec<(Unknown, Bound<'r>)> = Vec::new();
         for (at, named) in self.named.iter().enumerate() {
             let unknown = Unknown(count(at)?);
             match (named.kind, named.bounded) {
-                (kind, _) if kind.is_rational() => stated.push((unknown, None)),
-                (Kind::Atom, Some(width)) => stated.push((unknown, Some(width))),
-                (Kind::IntOf(width), _) => stated.push((unknown, Some(width))),
+                (kind, _) if kind.is_rational() => stated.push((unknown, Bound::Above)),
+                (Kind::Atom, Some(width)) => stated.push((unknown, Bound::Closed(width))),
+                (Kind::IntOf(width), _) => stated.push((unknown, Bound::Closed(width))),
+                (Kind::Atom | Kind::Int, None) => {
+                    if let Some((sign, width)) = self.open_width(cx, &named.value)?
+                        && (sign == Sign::Signed) == (named.kind == Kind::Int)
+                    {
+                        stated.push((unknown, Bound::Open(sign, width)));
+                    }
+                }
                 _ => {}
             }
         }
-        for (unknown, width) in stated {
-            match width {
-                None => {
+        for (unknown, bound) in stated {
+            match bound {
+                Bound::Above => {
                     self.strict.insert(count(self.facts.len())?);
                     self.given_fact(Linear::unknown(unknown));
                 }
-                Some(width) => {
+                Bound::Closed(width) => {
                     let largest = (BigInt::from(1u8) << width.bits()) - 1;
                     self.given_fact(Linear::new(largest, vec![(unknown, BigInt::from(-1))]));
+                }
+                Bound::Open(sign, width) => {
+                    let Some(top) = self.top_of_width(cx, sign, width)? else {
+                        continue;
+                    };
+                    let top = self.term(cx, &top)?;
+                    if sign == Sign::Unsigned {
+                        let value = Linear::unknown(unknown);
+                        self.given_fact(minus(&shifted(&top, -1), &value));
+                    } else {
+                        let below = Unknown(unknown.0.checked_add(1).ok_or(CoreError::TooDeep)?);
+                        let value = minus(&Linear::unknown(unknown), &Linear::unknown(below));
+                        self.given_fact(value.add(&top));
+                        self.given_fact(minus(&shifted(&top, -1), &value));
+                    }
                 }
             }
         }
         Ok(())
+    }
+
+    /// The sign and the width of the type of `x` where `value` is
+    /// `natural(x)` or `integer(x)` of `machine.lus`, read in normal form as
+    /// [`Translation::nat_width`] reads it, and the width is not closed. The
+    /// sign of `integer(x)` has to be closed and signed: of an unsigned `x`
+    /// it is read as `natural(x)` (`lang.md` 3.1).
+    fn open_width(
+        &self,
+        cx: &Cx<'r>,
+        value: &Value<'r>,
+    ) -> Result<Option<(Sign, Value<'r>)>, CoreError> {
+        let forced = force_at(cx, *value, 0)?;
+        let Some((id, args)) = global_call(cx.region(), &forced) else {
+            return Ok(None);
+        };
+        let builtins = self.builtins;
+        let (sign, width) = match args.as_ref() {
+            [width, _] if builtins.global(Known::MachineNat) == Some(id) => {
+                (Sign::Unsigned, *width)
+            }
+            [sign, width, _] if builtins.global(Known::MachineInt) == Some(id) => {
+                if sign_at(cx, sign, 0)? != Some(Sign::Signed) {
+                    return Ok(None);
+                }
+                (Sign::Signed, *width)
+            }
+            _ => return Ok(None),
+        };
+        if width_at(cx, &width, 0)?.is_some() {
+            return Ok(None);
+        }
+        Ok(Some((sign, width)))
+    }
+
+    /// One past the highest value of the type of `x` at a width that is not
+    /// closed, as a value: `power_of_two(bits(width))` of an unsigned type, and
+    /// `power_of_two(truncated_difference(bits(width), 1))` of a signed one,
+    /// the bounds `range_high` of `machine.lus` gives (`lang.md` 3.1). `None`
+    /// where the library does not name the functions.
+    fn top_of_width(
+        &self,
+        cx: &Cx<'r>,
+        sign: Sign,
+        width: Value<'r>,
+    ) -> Result<Option<Value<'r>>, CoreError> {
+        let builtins = self.builtins;
+        let (Some(power), Some(bits), Some(difference)) = (
+            builtins.global(Known::PreludePow2),
+            builtins.global(Known::MachineBits),
+            builtins.global(Known::PreludeSub),
+        ) else {
+            return Ok(None);
+        };
+        let region = cx.region();
+        let mut count = apply_at(cx, global_value(cx, bits)?, region.run([width]), 0)?;
+        if sign == Sign::Signed {
+            let one = Value::Nat(region.nat(BigUint::from(1u32)));
+            count = apply_at(
+                cx,
+                global_value(cx, difference)?,
+                region.run([count, one]),
+                0,
+            )?;
+        }
+        Ok(Some(apply_at(
+            cx,
+            global_value(cx, power)?,
+            region.run([count]),
+            0,
+        )?))
     }
 }
 
