@@ -1381,7 +1381,7 @@ public integer_positive_factor_cancels_from_less = function (x: Integer, y: Inte
             match d {
                 .Zero {
                     same: y == x = _;
-                    times = congruence(function (u) { u * .NonNegative(k) }, same);
+                    times = congruence(function (u) { u * Integer.NonNegative(k) }, same);
                     absurd()
                 }
                 .Successor(e) { _ }
@@ -2011,7 +2011,7 @@ public replicate_splits_at_any_point = function (T: Type, item: T, count: Natura
             match count {
                 .Zero { match fits { } }
                 .Successor(count1) {
-                    prepend_same(self(item, _, _, fits), head = item)
+                    prepend_same(self(item, count1, first1, fits), head = item)
                 }
             }
         }
@@ -2063,7 +2063,7 @@ public take_of_replicate_is_shorter_replicate = function (T: Type, m: Natural, n
             match n {
                 .Zero { match fits { } }
                 .Successor(n1) {
-                    prepend_same(self(_, _, item, fits), head = item)
+                    prepend_same(self(m1, n1, item, fits), head = item)
                 }
             }
         }
@@ -2099,7 +2099,7 @@ public take_past_end_is_whole_list = function (T: Type, list: List(T), n: Natura
             match list {
                 .Nil { .Reflexivity }
                 .Prepend(head, tail) {
-                    prepend_same(self(_, past, list = tail), head = head)
+                    prepend_same(self(n1, past, list = tail), head = head)
                 }
             }
         }
@@ -2118,7 +2118,7 @@ public drop_past_end_is_empty = function (T: Type, list: List(T), n: Natural, it
         .Successor(n1) {
             match list {
                 .Nil { .Reflexivity }
-                .Prepend(_, tail) { self(tail, _, item, past) }
+                .Prepend(_, tail) { self(tail, n1, item, past) }
             }
         }
     }
@@ -2512,7 +2512,7 @@ public append_shifts_right_contents = function (
         .Prepend(_, tail) {
             match i {
                 .Zero { match past { } }
-                .Successor(i1) { self(tail, right, _, past) }
+                .Successor(i1) { self(tail, right, i1, past) }
             }
         }
     }
@@ -2960,7 +2960,7 @@ public take_of_longer_take_is_take = function (T: Type, items: List(T), m: Natur
                     match items {
                         .Nil { .Reflexivity }
                         .Prepend(head, tail) {
-                            prepend_same(self(tail, _, _, fits), head = head)
+                            prepend_same(self(tail, m1, n1, fits), head = head)
                         }
                     }
                 }

@@ -36,7 +36,7 @@ tally = function (bytes: Array(u8, 4)) -> u64 {
     counts: Array(u64, 9) = [0; 9];
     first = bytes[0];
     (count) = count_ones(a = first);
-    below: ones(8, first) <= 8 = ones_are_at_most_width(_, first);
+    below: ones(8, first) <= 8 = ones_are_at_most_width(8, first);
     (to = slot) = convert(x = count, sign = .Unsigned, width = .Bits64);
     mutable counts[slot] = 1;
     counts[slot]

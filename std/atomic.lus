@@ -200,7 +200,7 @@ append_sees_time_of_left = function (left: List(Stamp), right: List(Stamp), at: 
     match left {
         .Nil { _ }
         .Prepend(first, rest) {
-            time_step_mono(first, at, _, _, self(rest, right, at))
+            time_step_mono(first, at, time_in(rest, at), time_in(append(rest, right), at), self(rest, right, at))
         }
     }
 };
@@ -210,7 +210,7 @@ append_sees_time_of_right = function (left: List(Stamp), right: List(Stamp), at:
     match left {
         .Nil { _ }
         .Prepend(first, rest) {
-            stamp_step_keeps_lower_bound(first, at, _, _, self(rest, right, at))
+            stamp_step_keeps_lower_bound(first, at, time_in(right, at), time_in(append(rest, right), at), self(rest, right, at))
         }
     }
 };

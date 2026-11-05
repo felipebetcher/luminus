@@ -351,7 +351,7 @@ above_of_keeps_ratio = function (fuel: Natural, t: Natural, b: Natural, positive
                             spread = natural_product_distributes_over_left_sum(.Successor(w) * T, B, b);
                             one = natural_product_is_associative(.Successor(w), T, b);
                             two = natural_product_is_commutative(T, b);
-                            three = congruence(function (n: Natural) { .Successor(w) * n }, two);
+                            three = congruence(function (n: Natural) -> Natural { .Successor(w) * n }, two);
                             four = natural_product_is_associative(.Successor(w), b, T);
                             five = natural_product_distributes_over_left_sum(.Successor(w) * b, .Successor(r), T);
                             six = natural_product_is_commutative(B, b);
@@ -700,6 +700,32 @@ decide_part_less = ghost function (a: Part, b: Part) -> Decision(a < b) {
 
 decide_part_less_or_equal = ghost function (a: Part, b: Part) -> Decision(a <= b) {
     part_top(a) * part_bottom(b) <= part_top(b) * part_bottom(a)
+};
+
+// The laws of the order of parts. Each claim is one on the cross products,
+// whose products are the same unknowns on both sides, so a hole decides it;
+// transitivity is read on the parts as rationals (lang.md 3.1).
+part_less_is_irreflexive = function (a: Part, less: a < a) -> Empty {
+    cross: part_top(a) * part_bottom(a) < part_top(a) * part_bottom(a) = less;
+    absurd()
+};
+
+part_less_is_transitive = function (a: Part, b: Part, c: Part, ab: a < b, bc: b < c) -> a < c {
+    _
+};
+
+part_not_below_gives_at_most = function (a: Part, b: Part, no_less: Not(b < a)) -> a <= b {
+    cross: Not(part_top(b) * part_bottom(a) < part_top(a) * part_bottom(b)) = no_less;
+    at_most: part_top(a) * part_bottom(b) <= part_top(b) * part_bottom(a) = _;
+    at_most
+};
+
+part_at_most_gives_not_below = function (a: Part, b: Part, at_most: a <= b) -> Not(b < a) {
+    function (less: b < a) -> Empty {
+        cross_at_most: part_top(a) * part_bottom(b) <= part_top(b) * part_bottom(a) = at_most;
+        cross_less: part_top(b) * part_bottom(a) < part_top(a) * part_bottom(b) = less;
+        absurd()
+    }
 };
 
 // Which of two parts is below the other, by their cross products. A hole
@@ -1883,6 +1909,14 @@ public external placed: tracked function (
 // The laws of the order are holes: a hole reads a claim on parts as one on
 // rationals (lang.md 3.1).
 
-public order_of_part: Order(Part) = .Order(PartLess, PartLessOrEqual, _, _, decide_order_of_part, _, _);
+public order_of_part: Order(Part) = .Order(
+    PartLess,
+    PartLessOrEqual,
+    function (a, less) { part_less_is_irreflexive(a, less) },
+    function (a, b, c, ab, bc) { part_less_is_transitive(a, b, c, ab, bc) },
+    decide_order_of_part,
+    function (a, b, no_less) { part_not_below_gives_at_most(a, b, no_less) },
+    function (a, b, at_most) { part_at_most_gives_not_below(a, b, at_most) },
+);
 public addition_of_part: Addition(Part) = .Addition(sum = function (p, q) { p + q });
 public multiplication_of_part: Multiplication(Part) = .Multiplication(product = function (p, q) { p * q });

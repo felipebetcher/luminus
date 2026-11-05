@@ -143,7 +143,7 @@ public unsigned_value_is_below_power_of_two = function (width: Width, x: Machine
     -> x < power_of_two(bits(width)) {
     below = cast(
         value = integer_range_high(x),
-        Family = function (v: Integer) { v < .NonNegative(power_of_two(bits(width))) },
+        Family = function (v: Integer) -> Type { v < .NonNegative(power_of_two(bits(width))) },
         equal = integer_natural(x),
     );
     cast(value = below, Family = function (k) { k <= power_of_two(bits(width)) }, equal = sum_with_one_is_successor(n = x))
@@ -854,8 +854,64 @@ public external wrapping_convert: function (
 // well as at `u64`. Each comparison is one instruction, and what an operation
 // owes is what its operator owes (lang.md 2.12).
 
-// At most two comparisons. The `.Greater` of two values neither below nor
-// equal is a hole.
+// The laws of the order of the integer types. Where the sign is open, a
+// claim on two values does not compute, so each law splits on the sign, and
+// in each case the claim is one on numbers, which a hole decides (lang.md
+// 3.1).
+machine_integer_less_is_irreflexive = function (sign: Sign, width: Width, a: MachineInteger(sign, width), less: a < a) -> Empty {
+    match sign {
+        .Unsigned { _ }
+        .Signed { _ }
+    }
+};
+
+machine_integer_less_is_transitive = function (
+    sign: Sign,
+    width: Width,
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
+    c: MachineInteger(sign, width),
+    ab: a < b,
+    bc: b < c,
+) -> a < c {
+    match sign {
+        .Unsigned { _ }
+        .Signed { _ }
+    }
+};
+
+not_below_gives_at_most = function (sign: Sign, width: Width, a: MachineInteger(sign, width), b: MachineInteger(sign, width), no_less: Not(b < a))
+    -> a <= b {
+    match sign {
+        .Unsigned { _ }
+        .Signed { _ }
+    }
+};
+
+at_most_gives_not_below = function (sign: Sign, width: Width, a: MachineInteger(sign, width), b: MachineInteger(sign, width), at_most: a <= b)
+    -> Not(b < a) {
+    match sign {
+        .Unsigned { _ }
+        .Signed { _ }
+    }
+};
+
+// Of two values that differ, one not below the other is above it.
+neither_below_nor_equal_is_above = function (
+    sign: Sign,
+    width: Width,
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
+    not_less: Not(a < b),
+    differ: a != b,
+) -> b < a {
+    match sign {
+        .Unsigned { _ }
+        .Signed { _ }
+    }
+};
+
+// At most two comparisons.
 decide_order_of_machine_integer = function (
     sign: constant Sign,
     width: constant Width,
@@ -867,21 +923,23 @@ decide_order_of_machine_integer = function (
         .No(refutation = not_less) {
             match a == b {
                 .Yes(proof = same) { .Equal(proof = same) }
-                .No(refutation = differ) { .Greater }
+                .No(refutation = differ) { .Greater(proof = neither_below_nor_equal_is_above(a, b, not_less, differ)) }
             }
         }
     }
 };
 
+// The order and the decidable order write the same `Order`, so that the
+// claims of `decide` are those of the order inside it as written.
 public order_of_machine_integer = function (sign: constant Sign, width: constant Width) -> Order(MachineInteger(sign, width)) {
     .Order(
         function (a, b) { a < b },
         function (a, b) { a <= b },
-        _,
-        _,
+        function (a, less) { machine_integer_less_is_irreflexive(a, less) },
+        function (a, b, c, ab, bc) { machine_integer_less_is_transitive(a, b, c, ab, bc) },
         function (a = a, b = b) { decide_order_of_machine_integer(a, b) },
-        _,
-        _,
+        function (a, b, no_less) { not_below_gives_at_most(a, b, no_less) },
+        function (a, b, at_most) { at_most_gives_not_below(a, b, at_most) },
     )
 };
 
@@ -889,7 +947,15 @@ public decidable_order_of_machine_integer = function (sign: constant Sign, width
     -> DecidableOrder(MachineInteger(sign, width)) {
     .DecidableOrder(
         decide = function (a, b) { decide_order_of_machine_integer(a, b) },
-        order = order_of_machine_integer(sign = sign, width = width),
+        order = .Order(
+            function (a, b) { a < b },
+            function (a, b) { a <= b },
+            function (a, less) { machine_integer_less_is_irreflexive(a, less) },
+            function (a, b, c, ab, bc) { machine_integer_less_is_transitive(a, b, c, ab, bc) },
+            function (a = a, b = b) { decide_order_of_machine_integer(a, b) },
+            function (a, b, no_less) { not_below_gives_at_most(a, b, no_less) },
+            function (a, b, at_most) { at_most_gives_not_below(a, b, at_most) },
+        ),
     )
 };
 
@@ -900,14 +966,14 @@ public decidable_equality_of_machine_integer = function (sign: constant Sign, wi
 
 public addition_of_machine_integer = function (sign: constant Sign, width: constant Width) -> Addition(MachineInteger(sign, width)) {
     .Addition(
-        sum = function (a, b, owes = (fits, under)) { a + b },
+        sum = function (a, b, owes = (fits, under)) { machine_integer_sum(a, b, fits = fits, under = under).sum },
         Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
     )
 };
 
 public subtraction_of_machine_integer = function (sign: constant Sign, width: constant Width) -> Subtraction(MachineInteger(sign, width)) {
     .Subtraction(
-        difference = function (a, b, owes = (fits, under)) { a - b },
+        difference = function (a, b, owes = (fits, under)) { machine_integer_difference(a, b, fits = fits, under = under).difference },
         Owes = function (a, b) { (fits: Fits(.Difference, a, b), under: Under(.Difference, a, b)) },
     )
 };
@@ -915,7 +981,7 @@ public subtraction_of_machine_integer = function (sign: constant Sign, width: co
 public multiplication_of_machine_integer = function (sign: constant Sign, width: constant Width)
     -> Multiplication(MachineInteger(sign, width)) {
     .Multiplication(
-        product = function (a, b, owes = (fits, under)) { a * b },
+        product = function (a, b, owes = (fits, under)) { machine_integer_product(a, b, fits = fits, under = under).product },
         Owes = function (a, b) { (fits: Fits(.Product, a, b), under: Under(.Product, a, b)) },
     )
 };

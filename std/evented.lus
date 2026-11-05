@@ -1752,7 +1752,7 @@ take_seat = function (thread: ThreadId, places: ghost Places(thread), f: ghost u
                             untils = grown_untils,
                             spare = grown_spare,
                             seated = grown,
-                            in_use = .InUse(_, function (busy) { _ }, function (busy) { _ }),
+                            in_use = .InUse(_, function (busy) { below = front_in(busy); _ }, function (busy) { below = tail_in(busy); _ }),
                         ),
                         seat = fresh,
                         g = next,

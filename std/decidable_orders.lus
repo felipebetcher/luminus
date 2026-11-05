@@ -135,27 +135,36 @@ public from = function (
 };
 
 // Whether two values are equal, read off the `.Equal` case of the order: in
-// the other two cases a value below the other is not it.
-equality_decide = function (T: free Type, decidable_order: constant DecidableOrder(T), a: T, b: T) -> Decision(a == b) {
+// the other two cases a value below the other is not it. The refutation is a
+// lambda that names the two values, so `objective` says that a value of `T`
+// holds no fact of a thread (lang.md 2.5).
+equality_decide = function (
+    T: free Type,
+    decidable_order: constant DecidableOrder(T),
+    objective: Objective(T),
+    a: T,
+    b: T,
+) -> Decision(a == b) {
     match decidable_order.decide(a, b) {
         .Less(proof = less) {
             .No(refutation = function (same) {
-                decidable_order.order.irreflexive(b, cast(value = less, Family = function (x) { decidable_order.order.Less(x, b) }, equal = same))
+                decidable_order.order.irreflexive(b, orders.equal_left_keeps_less(b, less, same, order = decidable_order.order))
             })
         }
         .Equal(proof = same) { .Yes(proof = same) }
         .Greater(proof = greater) {
             .No(refutation = function (same) {
-                decidable_order.order.irreflexive(b, cast(value = greater, Family = function (x) { decidable_order.order.Less(b, x) }, equal = same))
+                decidable_order.order.irreflexive(b, orders.equal_right_keeps_less(b, greater, same, order = decidable_order.order))
             })
         }
     }
 };
 
 // The equality an order decides, for a function that asks only whether two
-// values are one.
-public equality = function (T: free Type, decidable_order: constant DecidableOrder(T)) -> DecidableEquality(T) {
-    .DecidableEquality(decide = function (a, b) { equality_decide(a, b, decidable_order = decidable_order) })
+// values are one. A call writes `_` for `objective`, and the checker decides
+// it at `T`.
+public equality = function (T: free Type, decidable_order: constant DecidableOrder(T), objective: Objective(T)) -> DecidableEquality(T) {
+    .DecidableEquality(decide = function (a, b) { equality_decide(a, b, decidable_order = decidable_order, objective = objective) })
 };
 
 // The comparison of two values held in memory, as a container keyed by data

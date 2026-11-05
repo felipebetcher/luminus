@@ -2698,8 +2698,11 @@ public all_below_holds_for_larger_bound = function (cells: List(Content(u64)), b
         .Nil { .Unit }
         .Prepend(cell, rest) {
             match cell {
-                .Uninitialized { (.Unit, self(rest, _, _, all.tail, more)) }
-                .Initialized(value) { (_, self(rest, _, _, all.tail, more)) }
+                .Uninitialized { (.Unit, self(rest, bound, larger, all.tail, more)) }
+                .Initialized(value) {
+                    below: value < bound = all.head;
+                    (_, self(rest, bound, larger, all.tail, more))
+                }
             }
         }
     }
@@ -5450,7 +5453,7 @@ power_of_two_keeps_order = function (s: Natural, n: Natural, less: s <= n) -> po
                 }
                 .Successor(t) {
                     step: t <= m = _;
-                    self(_, _, step);
+                    self(t, m, step);
                     _
                 }
             }
@@ -5863,7 +5866,7 @@ length_of_take_is_at_most_count = function (T: Type, l: List(T), m: Natural) -> 
 // A word of a mask is a word.
 mask_word_fits_64_bits = function (A: Type, l: List(Option(A)), j: Natural) -> taken_mask(chunk(l, j)) < power_of_two(64) {
     small = mask_is_below_two_to_length(chunk(l, j));
-    capacity = power_of_two_keeps_order(_, _, length_of_take_is_at_most_count(drop(j * 64, l), 64));
+    capacity = power_of_two_keeps_order(length(take(64, drop(j * 64, l))), 64, length_of_take_is_at_most_count(drop(j * 64, l), 64));
     _
 };
 
@@ -7858,6 +7861,7 @@ find_ended = function (
     (difference = below) = wrapping_difference(a = from_low, b = 1);
     (result = every) = or(a = above, b = below);
     (got = ended_first, right = loaded) = load_ended(front = at.front.pointer, j = first, ids = ids, part = part, words = shared, right = right);
+    counted = array_length(cells);
     .LiveWord(is_first, worth_first, m = m_first) = masked_cell_is_live_word(masked, _, i = first);
     (got = current_first, same = got_first, access = live_first) = memory.read_at(at = at.front.live.pointer, i = first, inside = within, access = live);
     first_word = transitivity(read_word_is_held_word(got_first, is_first), worth_first);
@@ -7906,6 +7910,7 @@ any_ended = function (
     root: Mask(thread, .Top),
 ) -> (ready: u64, root: Mask(thread, .Top), right: Right(at.front.pointer, ids, part), live: Access(at.front.live.pointer, cells)) {
     (got = ended_first, right = loaded) = load_ended(front = at.front.pointer, j = first, ids = ids, part = part, words = shared, right = right);
+    counted = array_length(cells);
     .LiveWord(is_first, worth_first, m = m_first) = masked_cell_is_live_word(masked, _, i = first);
     (got = current_first, access = live_first) = memory.read_at(at = at.front.live.pointer, i = first, inside = within, access = live);
     (result = ready_first) = and(a = ended_first, b = current_first);
@@ -7980,11 +7985,13 @@ find_live = function (
         (result = pick, same = pick_is) = and(a = word, b = above);
         match pick == 0 {
             .Yes { self(j = j + 1, low = 0, live = live_back) }
-            .No {
+            .No(refutation = differ) {
                 (count = b, same = lowest) = count_trailing_zeros(a = pick);
-                small: natural(b) < 64 = trailing_zeros_are_below_width(63, pick, _, _);
+                nonzero: natural(pick) != 0 = function (zero) { differ(equal_naturals_give_equal_unsigned(zero, a = pick, b = 0)) };
+                below: trailing_zeros(64, pick) < 64 = trailing_zeros_are_below_width(63, pick, nonzero, _);
+                small: natural(b) < 64 = _;
                 at_lowest: b == trailing_zeros(64, pick) = _;
-                one = transitivity(congruence(function (x) { bit_at(pick, x) }, at_lowest), bit_at_trailing_zeros_is_one(64, pick, _));
+                one = transitivity(congruence(function (x) { bit_at(pick, x) }, at_lowest), bit_at_trailing_zeros_is_one(64, pick, below));
                 (in_live, also_above) = one_bit_of_word_and_is_one_in_each(pick, word, above, b, small, pick_is, one);
                 s = j * 64 + b;
                 split: s == j * 64 + b = _;

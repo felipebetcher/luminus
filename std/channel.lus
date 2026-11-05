@@ -70,7 +70,7 @@ step_at = function (n: Natural, i: Natural, last: Decision(.Successor(i) == n)) 
 // The slot after slot `i` in a ring of `n`: the next, or the first after the
 // last.
 public step = function (n: Natural, i: Natural) -> Natural {
-    step_at(.Successor(i) == n)
+    step_at(Natural.Successor(i) == n)
 };
 
 // The slot of the message at position `p`, counted from the first sent: the
@@ -94,7 +94,7 @@ step_is_below_size = function (n: Natural, i: Natural, last: Decision(.Successor
 public slot_is_below_size = function (n: Natural, p: Natural, some: 0 < n) -> slot_of(n, p) < n {
     match p {
         .Zero { some }
-        .Successor(q) { step_is_below_size(.Successor(slot_of(n, q)) == n, self(n, q, some)) }
+        .Successor(q) { step_is_below_size(Natural.Successor(slot_of(n, q)) == n, self(n, q, some)) }
     }
 };
 
@@ -114,7 +114,7 @@ public slot_before_wrap_is_position = function (n: Natural, p: Natural, below: p
         .Zero { .Reflexivity }
         .Successor(q) {
             inner: slot_of(n, q) == q = self(n, _);
-            transitivity(congruence(function (x) { step(n, x) }, inner), step_before_end_is_successor(.Successor(q) == n, below))
+            transitivity(congruence(function (x) { step(n, x) }, inner), step_before_end_is_successor(Natural.Successor(q) == n, below))
         }
     }
 };
@@ -313,7 +313,7 @@ cells_split_at_ring_end = tracked function (
 ) {
     .More(cell = first, rest = others) = cells;
     cell = cast(value = first, Family = function (x) { Access(at_cell(slots, x), .Uninitialized, T = T) }, equal = at_k);
-    match .Successor(k) == n {
+    match Natural.Successor(k) == n {
         .Yes(proof = at_end) {
             (access = one) = range_of_cell(slots, a = k, cell = cell);
             single: 1 == truncated_difference(n, k) = _;
@@ -322,11 +322,11 @@ cells_split_at_ring_end = tracked function (
                 Family = function (m) { Access(at_offset(slots, k, count = m), replicate(m, Content.Uninitialized), T = Array(T, m)) },
                 equal = single,
             );
-            next = transitivity(congruence(function (x) { step(n, x) }, at_k), step_at_end_wraps_to_zero(.Successor(k) == n, at_end));
+            next = transitivity(congruence(function (x) { step(n, x) }, at_k), step_at_end_wraps_to_zero(Natural.Successor(k) == n, at_end));
             (run = run, q = .Successor(p), d = c, wrapped = next, rest = others)
         }
         .No(refutation = more) {
-            next = transitivity(congruence(function (x) { step(n, x) }, at_k), step_before_end_is_successor(.Successor(k) == n, _));
+            next = transitivity(congruence(function (x) { step(n, x) }, at_k), step_before_end_is_successor(Natural.Successor(k) == n, _));
             match c {
                 .Zero { match absurd(T = Empty) { } }
                 .Successor(c1) {
@@ -372,7 +372,7 @@ low_onto = tracked function (
         }
         .More(count = c1, cell = first, rest = others) {
             cell = cast(value = first, Family = function (x) { Access(at_cell(slots, x), .Uninitialized, T = T) }, equal = at_j);
-            next = transitivity(congruence(function (x) { step(n, x) }, at_j), step_before_end_is_successor(.Successor(j) == n, _));
+            next = transitivity(congruence(function (x) { step(n, x) }, at_j), step_before_end_is_successor(Natural.Successor(j) == n, _));
             shift: j + .Successor(c1) == .Successor(j) + c1 = _;
             moved = cast(
                 value = accessible,
@@ -432,7 +432,7 @@ public slot_a_ring_later_is_same = function (n: Natural, p: Natural, some: 0 < n
                 .Zero { match absurd(T = Empty) { } }
                 .Successor(n1) {
                     below: slot_of(.Successor(n1), n1) == n1 = slot_before_wrap_is_position(.Successor(n1), _);
-                    transitivity(congruence(function (x) { step(.Successor(n1), x) }, below), step_at_end_wraps_to_zero(.Successor(n1) == .Successor(n1), .Reflexivity))
+                    transitivity(congruence(function (x) { step(.Successor(n1), x) }, below), step_at_end_wraps_to_zero(Natural.Successor(n1) == .Successor(n1), .Reflexivity))
                 }
             }
         }
@@ -1168,11 +1168,11 @@ next_slot = function (n: Natural, p: Natural, i: u64, c: u64, size: c == n, insi
     to_step = congruence(function (x) { step(n, x) }, symmetry(slot));
     match i1 == c {
         .Yes(proof = at_end) {
-            wrapped = step_at_end_wraps_to_zero(.Successor(i) == n, _);
+            wrapped = step_at_end_wraps_to_zero(Natural.Successor(i) == n, _);
             (next = 0, slot = symmetry(transitivity(to_step, wrapped)))
         }
         .No(refutation = more) {
-            moved = step_before_end_is_successor(.Successor(i) == n, _);
+            moved = step_before_end_is_successor(Natural.Successor(i) == n, _);
             (next = i1, slot = symmetry(transitivity(to_step, moved)))
         }
     }

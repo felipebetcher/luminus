@@ -222,6 +222,15 @@ less_of_equal_lists = function (
     }
 };
 
+// What follows two equal counts of a list is one list. It takes the equation
+// apart, so no lambda names the list.
+drops_at_equal_counts_are_equal = function (T: Type, items: List(T), m: Natural, n: Natural, same: m == n)
+    -> drop(m, items) == drop(n, items) {
+    match same {
+        .Reflexivity { .Reflexivity }
+    }
+};
+
 // Two lists are equal where their heads and their tails are.
 congruence_of_prepend = function (T: Type, a: T, b: T, rest_a: List(T), rest_b: List(T), heads: a == b, tails: rest_a == rest_b)
     -> List.Prepend(a, rest_a) == List.Prepend(b, rest_b) {
@@ -302,10 +311,11 @@ decide_order_from = function (
                             here: orders.list(item = item.order).Less(
                                 List.Prepend(nth(L, index, _), drop(.Successor(index), L)),
                                 List.Prepend(nth(R, index, _), drop(.Successor(index), R)),
-                            ) = .Left(cast(
-                                value = cast(value = smaller, Family = function (x: T) { item.order.Less(x, b) }, equal = at_left),
-                                Family = function (y: T) { item.order.Less(nth(L, index, _), y) },
-                                equal = at_right,
+                            ) = .Left(orders.equal_right_keeps_less(
+                                nth(L, index, _),
+                                orders.equal_left_keeps_less(b, smaller, at_left, order = item.order),
+                                at_right,
+                                order = item.order,
                             ));
                             (comparison = .Less(proof = less_of_equal_lists(here, symmetry(left_goes_on), symmetry(right_goes_on), order = orders.list(item = item.order))))
                         }
@@ -313,10 +323,11 @@ decide_order_from = function (
                             here: orders.list(item = item.order).Less(
                                 List.Prepend(nth(R, index, _), drop(.Successor(index), R)),
                                 List.Prepend(nth(L, index, _), drop(.Successor(index), L)),
-                            ) = .Left(cast(
-                                value = cast(value = larger, Family = function (y: T) { item.order.Less(y, a) }, equal = at_right),
-                                Family = function (x: T) { item.order.Less(nth(R, index, _), x) },
-                                equal = at_left,
+                            ) = .Left(orders.equal_right_keeps_less(
+                                nth(R, index, _),
+                                orders.equal_left_keeps_less(a, larger, at_right, order = item.order),
+                                at_left,
+                                order = item.order,
                             ));
                             (comparison = .Greater(proof = less_of_equal_lists(here, symmetry(right_goes_on), symmetry(left_goes_on), order = orders.list(item = item.order))))
                         }
@@ -324,8 +335,8 @@ decide_order_from = function (
                             same_item: nth(L, index, _) == nth(R, index, _) = transitivity(symmetry(at_left), transitivity(tie, at_right));
                             next = index + 1;
                             stepped: next == .Successor(index) = _;
-                            left_next = congruence(function (n: Natural) -> List(T) { drop(n, L) }, stepped);
-                            right_next = congruence(function (n: Natural) -> List(T) { drop(n, R) }, stepped);
+                            left_next = drops_at_equal_counts_are_equal(L, stepped);
+                            right_next = drops_at_equal_counts_are_equal(R, stepped);
                             (comparison = rest) = self(
                                 left,
                                 right,
