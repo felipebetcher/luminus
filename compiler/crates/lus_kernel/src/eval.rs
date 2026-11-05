@@ -3585,15 +3585,18 @@ fn compute<S: Terms>(
 
 /// `NaturalLessOrEqual(a, b)`, with `which` `AtMost`, or `NaturalLess(a, b)`,
 /// where both sides carry a closed offset, with the common part taken off
-/// both in one step (`lang.md` 2.11): `x + k <= y + j` is `x <= y + (j - k)`
-/// where `j >= k`, and `x + (k - j) <= y` otherwise. An offset is a closed
-/// argument of `natural_sum` or a tower of `.Successor`. `None` where a side
-/// carries none: the call unfolds as any other.
+/// both in one step (`lang.md` 2.11): `k + x <= j + y` is `x <= (j - k) + y`
+/// where `j >= k`, and `(k - j) + x <= y` otherwise. It is the proposition
+/// that `min(k, j)` steps of the recursion of the order reach, in binary, and
+/// no new equation. An offset is a tower of `.Successor`, or a closed first
+/// argument of `natural_sum`, which recurses on its first number and so
+/// unfolds to that tower; the second argument is no offset. `None` where a
+/// side carries none: the call unfolds as any other.
 ///
 /// # Cost
 ///
 /// One walk down each side through its offsets, with a [`whnf_to`] and at
-/// most two [`closed_number`] at each, and one value built for each side.
+/// most one [`closed_number`] at each, and one value built for each side.
 fn common_offset<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     which: Builtin,
@@ -3620,12 +3623,12 @@ fn common_offset<S: Terms>(
 }
 
 /// What a number is past its closed offset, and the offset: `x` and `k` for
-/// `natural_sum(x, k)` or `natural_sum(k, x)` with `k` closed, for a tower of
-/// `.Successor` over `x`, and for a mix of the two; no base for a closed number.
+/// `natural_sum(k, x)` with `k` closed, for a tower of `.Successor` over `x`,
+/// and for a mix of the two; no base for a closed number.
 ///
 /// # Cost
 ///
-/// A [`whnf_to`] that stops at a sum for each offset peeled, and at most two
+/// A [`whnf_to`] that stops at a sum for each offset peeled, and one
 /// [`closed_number`] for each sum.
 fn offset_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -3658,30 +3661,29 @@ fn offset_of<S: Terms>(
                 let [one, other] = args.as_slice() else {
                     return Ok((Some(current), offset));
                 };
-                if let Some(number) = closed_number(kernel, other)? {
-                    offset += number;
-                    current = one.clone();
-                } else if let Some(number) = closed_number(kernel, one)? {
-                    offset += number;
-                    current = other.clone();
-                } else {
+                // `natural_sum` recurses on its first number, so only a closed
+                // first number unfolds to a tower of `.Successor`.
+                let Some(number) = closed_number(kernel, one)? else {
                     return Ok((Some(current), offset));
-                }
+                };
+                offset += number;
+                current = other.clone();
             }
             _ => return Ok((Some(current), offset)),
         }
     }
 }
 
-/// A number with a closed offset put back: `natural_sum(base, offset)`, the
-/// base alone where the offset is zero, and the offset alone where there is
-/// no base.
+/// A number with a closed offset put back: `natural_sum(offset, base)`, the
+/// closed number first, which unfolds to the tower of `.Successor` over the
+/// base; the base alone where the offset is zero; and the offset alone where
+/// there is no base.
 fn with_offset(add: GlobalId, base: Option<Value>, offset: BigUint) -> Value {
     let number = Value::new(ValueKind::Nat(offset));
     match base {
         None => number,
         Some(base) if matches!(number.kind(), ValueKind::Nat(n) if *n == BigUint::ZERO) => base,
-        Some(base) => Value::new(ValueKind::Global(add, few![Elim::App(few![base, number])])),
+        Some(base) => Value::new(ValueKind::Global(add, few![Elim::App(few![number, base])])),
     }
 }
 
