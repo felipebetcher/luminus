@@ -8010,8 +8010,9 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     }
 
     /// Whether a type is of class `ghost` by its head: a former declared `ghost`, or
-    /// a function whose result is `ghost Type`, applied or not. A field holds
-    /// such a type erased with no mark (`lang.md` 1.2).
+    /// a function whose result is `ghost Type` or `proposition Type`, applied
+    /// or not, as `NaturalLess` is. A field holds such a type erased with no
+    /// mark (`lang.md` 1.1, 1.2).
     fn declared_zero(&self, ty: TermId) -> bool {
         use lus_core::term::SortClass;
         let cx = self.ctx.cx();
@@ -8032,7 +8033,10 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 let Some(Term::Pi(_, result, _)) = store.term(decl.ty) else {
                     return false;
                 };
-                matches!(store.term(result), Some(Term::Sort(_, SortClass::Zero)))
+                matches!(
+                    store.term(result),
+                    Some(Term::Sort(_, SortClass::Zero | SortClass::Prop))
+                )
             }
             _ => false,
         }
