@@ -19,6 +19,8 @@
 //! normal form and an open recursive function has none: it answers
 //! `CoreError::TooDeep`. Error messages use `Folded` for that reason.
 
+use std::cell::RefCell;
+
 use crate::children::branch_fields;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::force_at_with;
@@ -134,6 +136,27 @@ pub(crate) struct Quoted<'r> {
     unsolved: IdMap<ValueKey, (Kept<Vec<MetaId>>, Value<'r>)>,
     /// The reading by [`Scan`] that runs.
     scan: Scanned,
+    /// The terms found to hold no unsolved meta.
+    clean: RefCell<Clean>,
+}
+
+/// The terms a walk found to hold no unsolved meta, through the solutions
+/// of the metas they name too, each with the depth the walk started at.
+///
+/// # Invariants
+///
+/// Every entry was found under `under`. While `under` stays the same no
+/// solution is taken back, since taking one back, a rewind and a forgetting
+/// each raise `removals`, and no node of the store changes, since a rewind or
+/// an overwrite of the store raises `rewrites`; a meta is solved once only.
+/// So a term found with no unsolved meta has none while `under` holds, and the
+/// table is emptied when `under` changes. A walk that starts deeper reaches
+/// no more of the term than one that starts shallower, so an entry stands for
+/// a walk started at its depth or deeper.
+#[derive(Default)]
+pub(crate) struct Clean {
+    under: Option<Under>,
+    terms: IdMap<TermId, u32>,
 }
 
 /// What every term kept was quoted under.
@@ -190,6 +213,43 @@ struct Kept<T = TermId> {
 }
 
 impl<'r> Quoted<'r> {
+    /// Whether a walk of `term` started at depth `rec` or shallower, under
+    /// `under`, found no unsolved meta in it.
+    ///
+    /// # Cost
+    ///
+    /// One lookup in the table of terms found clean.
+    ///
+    /// # Called by
+    ///
+    /// [`metas_of_term`], `crate::zonk::unsolved_in_term`.
+    pub(crate) fn is_clean(&self, under: Under, term: TermId, rec: u32) -> bool {
+        let clean = self.clean.borrow();
+        clean.under == Some(under) && clean.terms.get(&term).is_some_and(|&at| at <= rec)
+    }
+
+    /// Notes that a walk of `term` started at depth `rec`, under `under`,
+    /// found no unsolved meta in it. The table is emptied first when it was
+    /// filled under another `under`.
+    ///
+    /// # Cost
+    ///
+    /// One insertion in the table of terms found clean, and a clearing of the
+    /// table when `under` changed since its last entry.
+    ///
+    /// # Called by
+    ///
+    /// `crate::zonk::unsolved_in_term`.
+    pub(crate) fn note_clean(&self, under: Under, term: TermId, rec: u32) {
+        let mut clean = self.clean.borrow_mut();
+        if clean.under != Some(under) {
+            clean.under = Some(under);
+            clean.terms.clear();
+        }
+        let at = clean.terms.entry(term).or_insert(rec);
+        *at = (*at).min(rec);
+    }
+
     /// Forgets every term kept when what they rest on changed.
     fn now(&mut self, under: Under) {
         if self.under != Some(under) {
@@ -388,8 +448,14 @@ fn scanned<'r>(cx: &mut Cx<'r>, depth: Lvl, value: &Value<'r>) -> Result<Vec<Met
 
 /// Every unsolved meta of a term as [`unsolved_metas`] reads it. A term
 /// nested past `MAX_DEPTH` is not reached: quoting it was `TooDeep` first.
+/// A term whose summary holds no meta, or that a walk of the solutions found
+/// with none unsolved ([`Quoted::is_clean`]), is not entered: it can name no
+/// unsolved meta.
 fn metas_of_term<'r>(cx: &Cx<'r>, term: TermId, rec: u32, found: &mut Vec<MetaId>) {
-    if rec >= MAX_DEPTH {
+    if rec >= MAX_DEPTH
+        || cx.store().holds_no_meta(term)
+        || cx.quoted().is_clean(cx.quote_under(), term, rec)
+    {
         return;
     }
     let next = rec.saturating_add(1);

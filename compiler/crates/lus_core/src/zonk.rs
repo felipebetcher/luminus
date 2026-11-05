@@ -516,6 +516,10 @@ fn one_more(depth: Lvl) -> Lvl {
 
 /// The first unsolved meta of a term, in the order the term is written. A term
 /// nested past `MAX_DEPTH` gives `None`: `zonk` reports `TooDeep` on it first.
+/// A term that may hold a meta and is found with none unsolved is noted in
+/// [`crate::quote::Clean`], so that the next walk under the same solutions
+/// passes it: the metas of a term are solved early, and the elaborator asks
+/// of a goal many times after.
 fn unsolved_in_term<'r>(cx: &Cx<'r>, term: TermId, rec: u32) -> Option<MetaId> {
     if rec >= MAX_DEPTH {
         return None;
@@ -527,6 +531,19 @@ fn unsolved_in_term<'r>(cx: &Cx<'r>, term: TermId, rec: u32) -> Option<MetaId> {
         );
         return None;
     }
+    let under = cx.quote_under();
+    if cx.quoted().is_clean(under, term, rec) {
+        return None;
+    }
+    let found = unsolved_in_node(cx, term, rec);
+    if found.is_none() {
+        cx.quoted().note_clean(under, term, rec);
+    }
+    found
+}
+
+/// [`unsolved_in_term`] at a node that may hold a meta, read once.
+fn unsolved_in_node<'r>(cx: &Cx<'r>, term: TermId, rec: u32) -> Option<MetaId> {
     let next = rec.saturating_add(1);
     let node = cx.store().term(term)?;
     match node {
