@@ -1,0 +1,15 @@
+// A `ghost type` is not objective by its sort, so it may hold a fact of the
+// thread, an `In(v)` (lang.md 1.3, rule 4; 3.8): the record is a value of the
+// thread that has it. The twin, the same type declared a `proposition type`,
+// is LUS2047 (elab/fail/a_proposition_that_holds_a_fact_of_a_thread).
+
+(View, In) = std.atomic;
+
+Saw = ghost type (v: View) {
+    Saw(seen: In(v)),
+};
+
+keep = ghost function (v: View, seen: In(v), n: Natural, small: n < 3) -> Saw(v) {
+    below: n < 4 = _;
+    .Saw(seen)
+};

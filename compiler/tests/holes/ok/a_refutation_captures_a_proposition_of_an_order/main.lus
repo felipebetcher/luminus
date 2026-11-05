@@ -1,0 +1,12 @@
+// A refutation is an erased lambda to `Empty`, which is objective, so it
+// captures `less`; and `order.Less(a, b)` is a proposition, objective by its
+// sort with no fact about `T` (lang.md 2.5, 3.8). The refused twin is a lambda
+// whose result is a fact of the thread
+// (elab/fail/a_lambda_that_gives_a_fact_of_a_thread_captures_one).
+
+not_both = function (T: Type, order: constant Order(T), a: T, b: T, less: order.Less(a, b))
+    -> Not(order.Less(b, a)) {
+    function (back) { order.irreflexive(a, order.transitive(a, b, a, less, back)) }
+};
+
+fact = function (n: Natural, small: n < 3) -> n < 4 { _ };

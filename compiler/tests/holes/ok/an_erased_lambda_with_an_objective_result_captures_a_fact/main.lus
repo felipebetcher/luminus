@@ -1,0 +1,17 @@
+// An erased lambda whose result is objective may mention any variable of its
+// scope, a fact of the thread included (lang.md 2.5): the fact holds at every
+// view above the one it was had at (4.10), and `Unit` at every view, so the
+// function holds at every view. The twin gives an `In(v)` and is LUS4028
+// (elab/fail/a_lambda_that_gives_a_fact_of_a_thread_captures_one).
+
+(View, In) = std.atomic;
+
+use = ghost function (make: ghost function (n: u64) -> Unit) -> u64 { 0 };
+
+again = ghost function (v: View, seen: In(v), n: Natural, small: n < 3) -> u64 {
+    below: n < 4 = _;
+    use(make = function (k) {
+        kept = seen;
+        .Unit
+    })
+};

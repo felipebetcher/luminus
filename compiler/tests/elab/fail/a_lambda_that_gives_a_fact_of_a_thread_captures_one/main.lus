@@ -1,0 +1,13 @@
+// An erased lambda captures any variable of its scope only where its result is
+// objective (lang.md 2.5). This one gives an `In(v)`, a fact of the thread,
+// and captures `seen`: the function would carry the fact to any thread that
+// calls it, LUS4028. The twin, whose result is objective, captures it
+// (holes/ok/an_erased_lambda_with_an_objective_result_captures_a_fact).
+
+(View, In) = std.atomic;
+
+use = ghost function (view: View, make: ghost function (n: u64) -> In(view)) -> u64 { 0 };
+
+again = ghost function (v: View, seen: In(v)) -> u64 {
+    use(view = v, make = function (n) { seen })   //~ ERROR LUS4028
+};

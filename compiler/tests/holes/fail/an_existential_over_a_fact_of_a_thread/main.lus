@@ -1,0 +1,15 @@
+// The witness of `Exists` is a value of `T` that no index fixes, so the former
+// has the parameter `objective: Objective(T)`, which a call leaves out and
+// which is a hole at the `T` of the use (lang.md 1.3, rule 4). An `In(v)` is a fact
+// of the thread that holds it, and the hole fails, LUS3007 (3.8). The twin
+// is holes/ok/an_existential_over_an_objective_witness.
+
+(View, In) = std.atomic;
+
+Exists = proposition type (T: Type, objective: Objective(T), P: function (x: T) -> proposition Type) {
+    Exists(witness: T, proof: P(witness)),
+};
+
+leak = function (v: View, seen: In(v)) -> Exists(In(v), function (x) { Unit }) {   //~ ERROR LUS3007
+    .Exists(seen, .Unit)
+};

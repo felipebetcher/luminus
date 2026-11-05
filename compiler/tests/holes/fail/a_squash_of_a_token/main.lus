@@ -1,0 +1,16 @@
+// A squash holds a value of `A` that no index fixes, so the former has the
+// parameter `objective: Objective(A)`, a hole at the `A` of each use (lang.md
+// 1.3, rule 4); without it the field is LUS2047
+// (elab/fail/a_squash_with_no_fact_of_its_type). An `Access` says what its
+// thread has seen, and the hole fails, LUS3007 (3.8). A squash of a token,
+// taken apart twice, would give the token twice.
+
+(Pointer, Access) = std.memory;
+
+Squash = proposition type (A: Type, objective: Objective(A)) {
+    Squash(value: A),
+};
+
+hidden = function (T: Type, at: Pointer(T), held: Squash(Access(at, .Uninitialized))) -> u64 {   //~ ERROR LUS3007
+    0
+};

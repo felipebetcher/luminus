@@ -1,0 +1,12 @@
+// A proposition is objective by its sort, so each field of a `proposition
+// type` is a proposition, a value the indices of its result fix, or a value
+// of an objective type (lang.md 1.3, rule 4; 3.8). An `In(v)` is a fact of the
+// thread that holds it: a proposition that held one would carry it to any
+// thread. The twin declares the same type a `ghost type`
+// (holes/ok/a_ghost_type_holds_a_fact_of_a_thread).
+
+(View, In) = std.atomic;
+
+Saw = proposition type (v: View) {
+    Saw(seen: In(v)),   //~ ERROR LUS2047
+};
