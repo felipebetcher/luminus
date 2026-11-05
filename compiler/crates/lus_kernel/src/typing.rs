@@ -2550,10 +2550,13 @@ fn lam_type<S: Terms>(
     // at every view above the one it was had at, so a function to what holds
     // at every view holds at every view too (`lang.md` 2.5, 4.10). Any other
     // lambda captures only what is objective.
-    let by_result = matches!(kind, Kind::Erased) && {
-        let facts = facts_in_scope(kernel, &inner)?;
-        crate::objective::objective(kernel, &inner, &body_ty, &facts)?
-    };
+    // A function to a proposition, `Not(P)` among them, is one too, so its
+    // result is objective whatever class its type is computed at.
+    let by_result = crate::claims::is_claim(kernel, &inner, &body_ty)?
+        || (matches!(kind, Kind::Erased) && {
+            let facts = facts_in_scope(kernel, &inner)?;
+            crate::objective::objective(kernel, &inner, &body_ty, &facts)?
+        });
     if !by_result {
         objective_captures(kernel, around, Term::Lam(telescope, body), at)?;
     }

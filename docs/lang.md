@@ -2110,8 +2110,8 @@ all the same: each token it binds reaches exactly 1 (section 1.1).
 
 **What no lambda captures.** A lambda captures no variable whose type
 `Objective` refutes or does not decide (section 3.8), whatever its class,
-but an erased lambda whose result is objective (**Capture by the result**,
-below): an
+but a lambda to a proposition or an erased lambda whose result is
+objective (**Capture by the result**, below): an
 `In`, an `Acquires`, a `Releases`, or a type that holds one in a field,
 `(n: u64, seen: In(v))` as much as `In(v)`. What a lambda captures is a
 path, as a use is (section 2.10): one that names `pair.n` captures that
@@ -2147,12 +2147,12 @@ stands behind a function value is true at every view, and a function value
 is objective: it goes to another thread in a field, in the state of `spawn`
 or in a content, as it is.
 
-**Capture by the result.** A lambda whose place gives it a `ghost
-function` type, and whose result type is objective, decided under its
-binders with the facts in scope, may mention any variable of its scope, a
-fact of the thread included. A lambda whose type its place does not give,
-one in a type or in an erased term with no type expected, captures by the
-rules above. A fact of a thread holds at every view above the one it was had
+**Capture by the result.** A lambda whose type, given by its place or its
+own, is a function to a proposition, or a `ghost function` to an
+objective result, decided under its binders with the facts in scope, may
+mention any variable of its scope, a fact of the thread included. `Not(P)`
+is `function (proof: P) -> Empty`, a function to a proposition, so a
+refutation captures freely whatever class its type is computed at. A fact of a thread holds at every view above the one it was had
 at (section 4.10), and a value of an objective type is the same at every
 view. So such a function, made at one view, holds at every view: used at
 a view `w`, its argument holds at the join of `w` and the view it was made
