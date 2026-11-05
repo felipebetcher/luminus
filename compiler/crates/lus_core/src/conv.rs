@@ -615,6 +615,12 @@ impl<'r> Conversion<'_, 'r> {
                 return self.values(at.deeper()?, &left, &right);
             }
         }
+        // Eta reads a stuck value against another or against a tuple or a
+        // constructor; two values neither of which is stuck are no case of it.
+        let stuck = |value: &Value<'r>| matches!(value, Value::Rigid(..) | Value::Unfold(..));
+        if !stuck(left) && !stuck(right) {
+            return Ok(found);
+        }
         match self.eta_holds(at, left, right)? {
             true => Ok(Conv::Equal),
             false => Ok(found),

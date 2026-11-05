@@ -94,6 +94,9 @@ struct Leaf<'r> {
     /// Position by position, whether its binder is a claim the result does
     /// not mention: its argument is any proof, so it is one node.
     claims: Vec<bool>,
+    /// What [`dependent_calls`] reads of the head, where the type of one of
+    /// its positions names an earlier one.
+    dependent: Option<std::rc::Rc<Dependent>>,
     /// The field this head reads of its one argument, by its number and its
     /// name, when the head is a field.
     field: Option<(u32, Name)>,
@@ -310,6 +313,17 @@ impl<'r> Terms<'r> {
             .unwrap_or(false)
     }
 
+    /// What [`dependent_calls`] reads of the head numbered `leaf`, where it
+    /// has a position whose type names an earlier one.
+    fn dependent(&self, leaf: u32) -> Option<std::rc::Rc<Dependent>> {
+        self.leaves.get(leaf as usize)?.dependent.clone()
+    }
+
+    /// Whether some head of the table has such a position.
+    fn has_dependent(&self) -> bool {
+        self.leaves.iter().any(|leaf| leaf.dependent.is_some())
+    }
+
     /// Whether some argument of the head numbered `leaf` is a claim.
     fn has_claims(&self, leaf: u32) -> bool {
         self.leaves
@@ -329,6 +343,7 @@ impl<'r> Terms<'r> {
                     value: None,
                     congruent: Vec::new(),
                     claims: Vec::new(),
+                    dependent: None,
                     field: None,
                     kind: HeadKind::Opaque,
                     key: HeadKey::Other,
@@ -375,6 +390,7 @@ impl<'r> Terms<'r> {
             value: None,
             congruent: vec![true],
             claims: Vec::new(),
+            dependent: None,
             field: Some((number, name)),
             kind: HeadKind::Opaque,
             key: HeadKey::Other,
@@ -439,11 +455,12 @@ impl<'r> Terms<'r> {
             }
         }
         let number = u32::try_from(self.leaves.len()).map_err(|_| CoreError::BadId)?;
-        let (congruent, claims) = congruent_positions(cx, kind)?;
+        let positions = congruent_positions(cx, kind)?;
         self.leaves.push(Leaf {
             value: Some(*value),
-            congruent,
-            claims,
+            congruent: positions.congruent,
+            claims: positions.carried,
+            dependent: positions.dependent,
             field: None,
             kind,
             key,
@@ -997,26 +1014,118 @@ fn split<'r>(region: &'r Region, forced: &Value<'r>) -> (Value<'r>, HeadKind, Ve
 /// claim the result does not mention, whose argument is any proof. `cong`
 /// of the prelude proves a step at a position of the first kind alone, and
 /// over the tuple of the changed arguments and the proofs where the head
-/// has claims.
-fn congruent_positions<'r>(
-    cx: &Cx<'r>,
-    kind: HeadKind,
-) -> Result<(Vec<bool>, Vec<bool>), CoreError> {
+/// has claims. Read once, where the head enters the table: the types of
+/// the binders are evaluated only where one of them names an earlier
+/// binder, since a claim is carried only along such a position.
+///
+/// # Cost
+///
+/// A walk of each binder type for each earlier binder, and of the result
+/// for each binder; where one type names an earlier binder, one evaluation
+/// of each binder type and one [`lus_core::class::is_claim`].
+fn congruent_positions<'r>(cx: &Cx<'r>, kind: HeadKind) -> Result<Positions, CoreError> {
     let Some(declared) = declared(cx, kind)? else {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok(Positions::default());
     };
-    let (mut flags, mut claims) = positions(cx, &declared.types, &declared.result)?;
+    let count = declared.types.len();
+    let mut deps: Vec<Vec<usize>> = Vec::with_capacity(count);
+    for (later, ty) in declared.types.iter().enumerate() {
+        let mut named = Vec::new();
+        for at in 0..later {
+            if mentions(cx, *ty, index_of(later, at), 0)? {
+                named.push(at);
+            }
+        }
+        deps.push(named);
+    }
     // The result of a constructor is its type applied to every parameter, so
     // a parameter is a position the result depends on.
-    for (flag, claim) in flags
-        .iter_mut()
-        .zip(claims.iter_mut())
-        .take(declared.params)
-    {
-        *flag = false;
-        *claim = false;
+    let mut named = vec![false; count];
+    for (at, flag) in named.iter_mut().enumerate() {
+        *flag = at < declared.params;
+        for part in &declared.result {
+            if !*flag && mentions(cx, *part, index_of(count, at), 0)? {
+                *flag = true;
+            }
+        }
     }
-    Ok((flags, claims))
+    let claims = match deps.iter().any(|named| !named.is_empty()) {
+        true => {
+            let mut claims = claim_binders(cx, &declared.types)?;
+            for (claim, named) in claims.iter_mut().zip(&named) {
+                *claim &= !*named;
+            }
+            claims
+        }
+        false => vec![false; count],
+    };
+    // A claim is carried only where it depends on a position that is
+    // congruent once it is carried; fewer carried claims make fewer such
+    // positions, so this is read again until it settles.
+    let mut carried = claims.clone();
+    let flags = loop {
+        let flags = congruent_flags(&deps, &named, &carried);
+        let next: Vec<bool> = (0..count)
+            .map(|at| {
+                carried.get(at).copied().unwrap_or(false)
+                    && deps
+                        .get(at)
+                        .is_some_and(|before| before.iter().any(|j| flags.get(*j) == Some(&true)))
+            })
+            .collect();
+        if next == carried {
+            break flags;
+        }
+        carried = next;
+    };
+    let dependent = deps
+        .iter()
+        .enumerate()
+        .any(|(later, before)| !before.is_empty() && !claims.get(later).copied().unwrap_or(false));
+    let dependent = dependent.then(|| {
+        std::rc::Rc::new(Dependent {
+            types: declared.types,
+            claims,
+            named,
+            deps,
+        })
+    });
+    Ok(Positions {
+        congruent: flags,
+        carried,
+        dependent,
+    })
+}
+
+/// What [`congruent_positions`] reads of a head.
+#[derive(Default)]
+struct Positions {
+    /// Position by position, whether congruence is taken there.
+    congruent: Vec<bool>,
+    /// Position by position, whether its argument is a proof carried along.
+    carried: Vec<bool>,
+    /// What [`dependent_calls`] reads, where the type of a position that is
+    /// no claim names an earlier position.
+    dependent: Option<std::rc::Rc<Dependent>>,
+}
+
+/// Position by position: whether no later binder's type, but that of a
+/// claim carried along, and no part of the result names that binder.
+fn congruent_flags(deps: &[Vec<usize>], named: &[bool], carried: &[bool]) -> Vec<bool> {
+    let count = deps.len();
+    (0..count)
+        .map(|at| {
+            !carried.get(at).copied().unwrap_or(false)
+                && !named.get(at).copied().unwrap_or(false)
+                && !deps
+                    .iter()
+                    .enumerate()
+                    .skip(at.saturating_add(1))
+                    .any(|(later, before)| {
+                        !carried.get(later).copied().unwrap_or(false) && before.contains(&at)
+                    })
+        })
+        .collect()
 }
 
 /// What a head declares of its arguments: the type of each position, under
@@ -1083,89 +1192,6 @@ fn declared<'r>(cx: &Cx<'r>, kind: HeadKind) -> Result<Option<Declared>, CoreErr
 fn telescope_types<'r>(cx: &Cx<'r>, telescope: TelescopeId) -> Result<Vec<TermId>, CoreError> {
     let binders = cx.store().telescope(telescope).ok_or(CoreError::BadId)?;
     Ok(binders.iter().map(|binder| binder.ty).collect())
-}
-
-/// Position by position: whether no later binder's type and no part of the
-/// result mentions that binder but a claim carried along, and whether the
-/// binder is such a claim. A claim is carried where no part of the result
-/// mentions it and its type mentions a position congruence is taken at: its
-/// argument is any proof, so the two calls need not give one.
-fn positions<'r>(
-    cx: &Cx<'r>,
-    types: &[TermId],
-    result: &[TermId],
-) -> Result<(Vec<bool>, Vec<bool>), CoreError> {
-    let count = types.len();
-    let mut claims = claim_binders(cx, types)?;
-    for (at, claim) in claims.iter_mut().enumerate() {
-        for part in result {
-            if *claim && mentions(cx, *part, index_of(count, at), 0)? {
-                *claim = false;
-            }
-        }
-    }
-    // A claim is carried only where it depends on a position that is
-    // congruent once it is carried; fewer carried claims make fewer such
-    // positions, so this is read again until it settles.
-    let mut carried = claims.clone();
-    loop {
-        let flags = congruent_flags(cx, types, result, &carried)?;
-        let mut next = Vec::with_capacity(count);
-        for (at, ty) in types.iter().enumerate() {
-            let mut depends = false;
-            if carried.get(at).copied().unwrap_or(false) {
-                for (before, congruent) in flags.iter().enumerate().take(at) {
-                    if *congruent && mentions(cx, *ty, index_of(at, before), 0)? {
-                        depends = true;
-                        break;
-                    }
-                }
-            }
-            next.push(depends);
-        }
-        if next == carried {
-            return Ok((flags, carried));
-        }
-        carried = next;
-    }
-}
-
-/// Position by position: whether no later binder's type, but that of a
-/// claim carried along, and no part of the result mentions that binder. A
-/// carried claim is no position congruence is taken at.
-fn congruent_flags<'r>(
-    cx: &Cx<'r>,
-    types: &[TermId],
-    result: &[TermId],
-    carried: &[bool],
-) -> Result<Vec<bool>, CoreError> {
-    let count = types.len();
-    let mut flags = Vec::with_capacity(count);
-    for at in 0..count {
-        let mut free = !carried.get(at).copied().unwrap_or(false);
-        for (later, ty) in types.iter().enumerate().skip(at.saturating_add(1)) {
-            if !free || carried.get(later).copied().unwrap_or(false) {
-                continue;
-            }
-            // In the type of binder `later`, binder `at` is that many binders
-            // away.
-            let ix = index_of(later, at);
-            if mentions(cx, *ty, ix, 0)? {
-                free = false;
-                break;
-            }
-        }
-        if free {
-            for part in result {
-                if mentions(cx, *part, index_of(count, at), 0)? {
-                    free = false;
-                    break;
-                }
-            }
-        }
-        flags.push(free);
-    }
-    Ok(flags)
 }
 
 /// Binder by binder, whether its type is a claim, read under the binders
@@ -1984,7 +2010,9 @@ pub fn dependent_calls<'r>(
     if terms.depth() != Some(depth) {
         return Ok(false);
     }
-    let mut heads: BTreeMap<u32, Option<Dependent>> = BTreeMap::new();
+    if !terms.has_dependent() {
+        return Ok(false);
+    }
     // Read once, where an argument first needs a cast.
     let mut casts: Option<Vec<(Node, [Value<'r>; 3])>> = None;
     let mut any = false;
@@ -1998,12 +2026,8 @@ pub fn dependent_calls<'r>(
             let Some(Shape::Const(leaf)) = closure.shape(head) else {
                 continue;
             };
-            if let std::collections::btree_map::Entry::Vacant(entry) = heads.entry(leaf) {
-                entry.insert(Dependent::of(cx, terms.kind_of(leaf))?);
-            }
-            if heads
-                .get(&leaf)
-                .and_then(Option::as_ref)
+            if terms
+                .dependent(leaf)
                 .is_some_and(|read| read.types.len() == args.len())
             {
                 calls.entry(leaf).or_default().push((node, args));
@@ -2015,9 +2039,10 @@ pub fn dependent_calls<'r>(
         }
         let mut merged = false;
         for (leaf, list) in &calls {
-            let Some(Some(head)) = heads.get(leaf) else {
+            let Some(head) = terms.dependent(*leaf) else {
                 continue;
             };
+            let head = head.as_ref();
             for (one, mine) in list {
                 for (other, theirs) in list {
                     if one == other || closure.same(*one, *other) {
@@ -2090,46 +2115,8 @@ struct Dependent {
     /// Position by position, whether the result names it, or it is a
     /// parameter the result is applied to.
     named: Vec<bool>,
-}
-
-impl Dependent {
-    /// What a head of this kind declares, or `None` where no type of a
-    /// position that is no claim names an earlier position.
-    fn of<'r>(cx: &Cx<'r>, kind: HeadKind) -> Result<Option<Dependent>, CoreError> {
-        let Some(declared) = declared(cx, kind)? else {
-            return Ok(None);
-        };
-        let count = declared.types.len();
-        let mut claims = claim_binders(cx, &declared.types)?;
-        let mut named = vec![false; count];
-        for (at, flag) in named.iter_mut().enumerate() {
-            *flag = at < declared.params;
-            for part in &declared.result {
-                if mentions(cx, *part, index_of(count, at), 0)? {
-                    *flag = true;
-                }
-            }
-        }
-        for (claim, named) in claims.iter_mut().zip(&named) {
-            *claim &= !*named;
-        }
-        let mut dependent = false;
-        for (later, ty) in declared.types.iter().enumerate() {
-            if claims.get(later).copied().unwrap_or(false) {
-                continue;
-            }
-            for at in 0..later {
-                if mentions(cx, *ty, index_of(later, at), 0)? {
-                    dependent = true;
-                }
-            }
-        }
-        Ok(dependent.then_some(Dependent {
-            types: declared.types,
-            claims,
-            named,
-        }))
-    }
+    /// Position by position, the earlier positions its type names.
+    deps: Vec<Vec<usize>>,
 }
 
 /// The proof that two calls of one head are equal along the casts of
@@ -2146,10 +2133,41 @@ fn equal_along<'r>(
     ((one, mine), (other, theirs)): ((Node, Arguments<'_>), (Node, Arguments<'_>)),
     depth: Lvl,
 ) -> Result<Option<TermId>, CoreError> {
+    let count = head.types.len();
+    if mine.len() != count || theirs.len() != count {
+        return Ok(None);
+    }
+    // Read off the nodes first: some argument that is no claim, not equal by
+    // the closure, has a type that names an argument the two calls differ
+    // at; any other is equal by the closure. Anything else is either no
+    // merge of this kind, or one plain congruence makes.
+    let differs = |at: usize| mine.get(at).map(|arg| arg.0) != theirs.get(at).map(|arg| arg.0);
+    let mut cast_needed = false;
+    for at in 0..count {
+        if head.claims.get(at).copied().unwrap_or(false) || !differs(at) {
+            continue;
+        }
+        let (Some(&(a, _)), Some(&(b, _))) = (mine.get(at), theirs.get(at)) else {
+            return Ok(None);
+        };
+        if closure.same(a, b) {
+            continue;
+        }
+        let depends = head
+            .deps
+            .get(at)
+            .is_some_and(|before| before.iter().any(|j| differs(*j)));
+        if !depends {
+            return Ok(None);
+        }
+        cast_needed = true;
+    }
+    if !cast_needed {
+        return Ok(None);
+    }
     let Some(call) = Call::read((cx, levels, locals), terms, (one, other))? else {
         return Ok(None);
     };
-    let count = head.types.len();
     if call.mine.len() != count || mine.len() != count || theirs.len() != count {
         return Ok(None);
     }
