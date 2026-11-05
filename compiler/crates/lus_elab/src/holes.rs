@@ -4707,10 +4707,14 @@ impl<'r> Decide<'_, 'r> {
             let body = cx
                 .store_mut()
                 .add(Term::App(refutation, args), Origin::CHECKER);
-            // A proof stands in an erased position wherever it is written
-            // (`lang.md` section 3).
-            let erased = Binder::new(Name(0), inner, Written::Ghost, false);
-            let telescope = cx.store_mut().add_telescope(&[erased]);
+            // The proof is a function of the type `Not` gives,
+            // `function (proof: P) -> Empty`, whose binder has no mark: a
+            // binder of a proposition is held at `ghost` by its class, and a
+            // function type carries the marks of its binders, so with `ghost`
+            // written the lambda would be of another type (`lang.md` 1.2,
+            // 2.5).
+            let parameter = Binder::new(Name(0), inner, Written::None, false);
+            let telescope = cx.store_mut().add_telescope(&[parameter]);
             let term = cx
                 .store_mut()
                 .add(Term::Lam(telescope, body), Origin::CHECKER);
@@ -8319,8 +8323,12 @@ fn closing<'r>(
         }
         let (proof, declared) = match fact {
             Some(fact) => (fact.value, Some(retyped.unwrap_or(fact.ty))),
-            // A local that no held fact holds is written by its value, at the
-            // type its binder declares.
+            // A term that no held fact holds, a local or a fact the checker
+            // made, is written by its value, with no binding around it:
+            // whoever checks the term reads the type the value has, and a
+            // fact the checker made has the type it states (`lang.md`
+            // section 3, "Who checks it"). Only a proof bound in a block is
+            // written under a type of its own.
             None => match value_of(cx, scope.arity, term) {
                 Some(value) => (value, None),
                 None => return Ok(None),
