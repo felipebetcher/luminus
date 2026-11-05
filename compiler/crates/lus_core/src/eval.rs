@@ -3403,6 +3403,130 @@ impl Rule {
     }
 }
 
+/// `NaturalLessOrEqual` or `NaturalLess` of two numbers that each carry a
+/// closed offset, `x + k` and `y + j` or a tower of `.Successor`, with the
+/// common part taken off both in one step: `x + k <= y + j` is `x <= y + (j -
+/// k)` where `j >= k`, and `x + (k - j) <= y` otherwise. These are the
+/// propositions that unfolding the recursion on `.Successor` reaches, one unit
+/// at a time; here the units go in binary (`lang.md` 2.11). `None` where a
+/// side carries no offset: the call unfolds as any other.
+///
+/// # Cost
+///
+/// One walk down each side through its offsets, bounded by the depth, and
+/// one call of the same order on what is left.
+///
+/// # Mirrors
+///
+/// `lus_kernel` takes the same common part off (`lang.md` 2.11).
+///
+/// # Called by
+///
+/// [`builtin_call`].
+fn common_offset<'r>(
+    cx: &Cx<'r>,
+    id: GlobalId,
+    args: &[Value<'r>],
+    depth: u32,
+) -> Result<Option<Value<'r>>, CoreError> {
+    let [left, right] = args else {
+        return Ok(None);
+    };
+    let (left_base, left_offset) = offset_of(cx, *left, depth)?;
+    let (right_base, right_offset) = offset_of(cx, *right, depth)?;
+    let common = std::cmp::min(&left_offset, &right_offset).clone();
+    if common == BigUint::ZERO {
+        return Ok(None);
+    }
+    let left = with_offset(cx, left_base, &(left_offset - &common), depth)?;
+    let right = with_offset(cx, right_base, &(right_offset - &common), depth)?;
+    let order = global_value(cx, id)?;
+    let args = cx.region().run(vec![left, right]);
+    apply_at(cx, order, args, depth.saturating_add(1)).map(Some)
+}
+
+/// What a number is past its closed offset, and the offset: `x` and `k` for
+/// `natural_sum(x, k)` or `natural_sum(k, x)` with `k` closed, for a tower of `.Successor`
+/// over `x`, and for a mix of the two; no base for a closed number.
+fn offset_of<'r>(
+    cx: &Cx<'r>,
+    value: Value<'r>,
+    depth: u32,
+) -> Result<(Option<Value<'r>>, BigUint), CoreError> {
+    let builtins = cx.signature.builtins();
+    let add = builtins.global(Known::PreludeAdd);
+    let mut offset = BigUint::ZERO;
+    let mut current = value;
+    let mut step = depth;
+    loop {
+        if step >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        step = step.saturating_add(1);
+        match force_at_with(cx, current, step, Unfolding::No)? {
+            Value::Nat(number) => return Ok((None, nat::add(number, &offset))),
+            Value::Ctor(made, args)
+                if builtins.ctor(Known::PreludeNatCtorZero) == Some(made) && args.is_empty() =>
+            {
+                return Ok((None, offset));
+            }
+            Value::Ctor(made, args) if builtins.ctor(Known::PreludeNatCtorSucc) == Some(made) => {
+                let [only] = args.as_ref() else {
+                    return Ok((Some(current), offset));
+                };
+                offset = nat::add(&offset, &BigUint::from(1u32));
+                current = *only;
+            }
+            Value::Unfold(UnfoldHead::Global(called), spine, _) if add == Some(called) => {
+                let [Elim::App(args)] = spine.as_slice() else {
+                    return Ok((Some(current), offset));
+                };
+                let [one, other] = args.as_ref() else {
+                    return Ok((Some(current), offset));
+                };
+                if let Some(number) = number_of(cx, *other, step)? {
+                    offset = nat::add(&offset, &number);
+                    current = *one;
+                } else if let Some(number) = number_of(cx, *one, step)? {
+                    offset = nat::add(&offset, &number);
+                    current = *other;
+                } else {
+                    return Ok((Some(current), offset));
+                }
+            }
+            _ => return Ok((Some(current), offset)),
+        }
+    }
+}
+
+/// A number with a closed offset put back: `natural_sum(base, offset)`, the base
+/// alone where the offset is zero, and the offset alone where there is no
+/// base.
+fn with_offset<'r>(
+    cx: &Cx<'r>,
+    base: Option<Value<'r>>,
+    offset: &BigUint,
+    depth: u32,
+) -> Result<Value<'r>, CoreError> {
+    let number = Value::Nat(cx.region().nat(offset.clone()));
+    let Some(base) = base else {
+        return Ok(number);
+    };
+    if *offset == BigUint::ZERO {
+        return Ok(base);
+    }
+    let Some(add) = cx.signature.builtins().global(Known::PreludeAdd) else {
+        return Err(CoreError::BadId);
+    };
+    let sum = global_value(cx, add)?;
+    apply_at(
+        cx,
+        sum,
+        cx.region().run(vec![base, number]),
+        depth.saturating_add(1),
+    )
+}
+
 /// The literal a call of `natural` or `integer` of `machine.lus` reads, with its
 /// sign and its magnitude: the last argument, forced, when it is a literal.
 /// The keys of its type come before it, and the literal carries them itself.
@@ -3499,7 +3623,7 @@ fn builtin_call<'r>(
         // such as `n < 4096` costs no step for each unit of it.
         Rule::AtMost | Rule::Below => {
             let Some((left, right)) = two(cx)? else {
-                return Ok(None);
+                return common_offset(cx, id, args, depth);
             };
             let holds = match rule {
                 Rule::AtMost => left <= right,
