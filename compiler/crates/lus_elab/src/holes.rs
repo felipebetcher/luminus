@@ -8306,13 +8306,22 @@ fn closing<'r>(
         let at = if names_parameter { inner } else { depth };
         // The type a proof is held at below is not read where the proof is,
         // so the proof mentions what its value does.
-        let mentions = mentioned(cx, at, written, &read)?;
+        let mut mentions = mentioned(cx, at, written, &read)?;
         // A proof that a binding of a block defined is its value, and is
         // read by the type the binding declares: the term holds the value
         // under that type (`lang.md` section 3, "The locals").
         let written = match declared {
             Some(ty) if !is_a_path(cx, written) => {
                 let ty = unfolded(cx, at, &read, &ty)?;
+                // The binding writes the declared type, so every local the
+                // type names is kept, though the value reads none of it: a
+                // length that computes to a closed number names the array
+                // whose length it is.
+                for level in levels_named(cx, at, ty)? {
+                    if level.0 < depth.0 && !mentions.contains(&level) {
+                        mentions.push(level);
+                    }
+                }
                 let body = cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER);
                 let id = cx.store_mut().add_let(LetData {
                     name: NO_NAME,
