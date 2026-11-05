@@ -591,7 +591,7 @@ not end, the positive parameters), the definitions in the order they were
 elaborated, which name is the `self` of a some-type, and which definitions
 are `main`. It infers nothing and adds no term. It answers yes, or at most
 one refusal for each definition: the term it stopped at, the definition,
-and a reason, `Why`, one case for each rule it checks (43 cases).
+and a reason, `Why`, one case for each rule it checks (44 cases).
 
 What it checks, for each definition, in this order:
 
