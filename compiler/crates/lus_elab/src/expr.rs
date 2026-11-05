@@ -835,7 +835,7 @@ fn marked<'r>(
 /// Why `proposition` anywhere but before `type` or `Type` is LUS2018: it is the
 /// class of a claim, which a type states, and a binder holds a proof as its
 /// type says (`lang.md` 1.1, 1.2).
-pub const PROP_PLACE: &str = "`proposition` stands before `type` or `Type`: a claim is a type of class `proposition`, and a binder holds a proof as its type says";
+pub const PROP_PLACE: &str = "`proposition` stands before `type` or `Type`: a proposition is a type of class `proposition`, and a binder holds a proof as its type says";
 
 /// The class a mark before `type` declares. `proposition` declares `ghost`, and the
 /// type is a claim besides.

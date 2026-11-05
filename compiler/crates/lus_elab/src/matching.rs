@@ -4603,7 +4603,7 @@ fn data_out_of_a_match<'r>(
             codes::DATA_FROM_A_PROOF,
             loc,
             format!(
-                "this `match` on a proof of `{claim}` gives a `{whole}`: which constructor proved a claim is no data, so it gives a claim or refutes; compute with a `ghost type` instead"
+                "this `match` on a proof of `{claim}` gives a `{whole}`: which constructor proved a proposition is no data, so it gives a proposition or refutes; compute with a `ghost type` instead"
             ),
         )
         .with_data("claim", Data::str(claim))

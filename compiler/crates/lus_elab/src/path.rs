@@ -454,7 +454,7 @@ fn data_from_a_proof<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, claim: &Value<'r>)
             codes::DATA_FROM_A_PROOF,
             loc,
             format!(
-                "this reads data out of a proof of `{text}`: which proof shows a claim is no data, so only a field that is a claim is read; give the data a `ghost type` of its own"
+                "this reads data out of a proof of `{text}`: which proof shows a proposition is no data, so only a field that is a proposition is read; give the data a `ghost type` of its own"
             ),
         )
         .with_data("claim", Data::str(text)),
