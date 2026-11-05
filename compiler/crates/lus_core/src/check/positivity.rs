@@ -20,6 +20,12 @@
 //! the opening above walked that body and all this call changes is the
 //! arguments.
 //!
+//! A type met inside the body of a definition that calls itself, at a call of
+//! that definition, is read by what the definition uses positively, as a call
+//! of a type former is: `Tuple(m, T)` in the body of `Tuple`. Which
+//! parameters a definition uses positively is found as `positive_params` is,
+//! from all of them down, and kept for the check of the group.
+//!
 //! The pass also fills `positive_params`: for each type former, which of its
 //! parameters it uses only positively. That table is what lets `List(Self)`
 //! pass, so the caller gives the groups in definition order and every type
@@ -33,7 +39,8 @@ use crate::children::children;
 use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
-    Cx, OpenBinder, Unfolding, close_body, eval_at, force_at, force_at_with, open_telescope,
+    Cx, OpenBinder, Unfolding, apply_at, close_body, eval_at, force_at, force_at_with,
+    global_value, open_telescope,
 };
 use crate::ids::{
     CtorId, FixId, GlobalId, IdMap, IdSet, Lvl, MatchId, Name, TelescopeId, TermId, TypeConId,
@@ -85,13 +92,15 @@ pub fn check<'r>(
     group: &[TypeConId],
     info: &mut CheckInfo,
 ) -> Result<Vec<CheckError>, CoreError> {
-    fill_positive_params(cx, group, info)?;
+    let tables = RefCell::new(Tables::default());
+    fill_positive_params(cx, group, info, &tables)?;
     let mut errors = Vec::new();
     for &id in group {
         let opened = RefCell::new(Vec::new());
         let read = RefCell::new(Read::default());
         let scope = RefCell::new(Vec::new());
         let walking = RefCell::new(Vec::new());
+        let inside = RefCell::new(Vec::new());
         let run = Run {
             cx,
             info,
@@ -102,6 +111,8 @@ pub fn check<'r>(
             scope: &scope,
             walking: &walking,
             strict: None,
+            inside: &inside,
+            tables: &tables,
         };
         for field in fields_of(cx, id)? {
             *scope.borrow_mut() = field.scope;
@@ -161,8 +172,14 @@ const IN_THE_MOTIVE: &str =
     "in the type of a `match` that is stuck, or in a hypothesis of one of its branches";
 
 /// Rule 8: a branch of a stuck `match` reaches the same `match` again, through
-/// a definition that calls itself.
+/// a definition that calls itself and that the walk does not read by its
+/// parameters: a local one.
 const AGAIN: &str = "under a `match` that is stuck and that one of its own branches reaches again";
+
+/// Rule 9: the occurrence is in an argument of a definition that calls
+/// itself, given to a parameter its body does not use positively.
+const IN_A_PARAMETER_OF_ITSELF: &str =
+    "in parameter `p` of `f`, a definition that calls itself and does not use it positively";
 
 // ---- what the walk looks for ------------------------------------------------
 
@@ -332,6 +349,29 @@ struct Run<'a, 'r> {
     /// global whose type or body holds it, and a head whose type is not read
     /// are found too.
     strict: Option<&'a [(Lvl, Hit)]>,
+    /// The definitions whose bodies the walk stands in, each opened at a
+    /// call it read: a call of one of them is read by rule 9.
+    inside: &'a RefCell<Vec<GlobalId>>,
+    /// What rule 9 found of each definition, kept for the check of the group.
+    tables: &'a RefCell<Tables>,
+}
+
+/// What rule 9 found of the definitions that call themselves, kept for the
+/// check of one group (`lang.md` 2.4).
+#[derive(Default)]
+struct Tables {
+    /// Which parameters each definition uses positively, once found.
+    done: IdMap<GlobalId, Vec<bool>>,
+    /// The table of each definition being found, as it stands.
+    assumed: IdMap<GlobalId, Vec<bool>>,
+    /// Whether the body of each definition, read with its parameters as
+    /// variables, holds a type of the group only where it may stand: `None`
+    /// where it does, and the reason where it does not.
+    bodies: IdMap<GlobalId, Option<Reason>>,
+    /// How many tables and bodies are being found. What is found while
+    /// another is being found rests on what that one assumes, so it is
+    /// kept only when none is.
+    busy: u32,
 }
 
 /// A part of a value that copies share: a glued call, by what it calls and
@@ -449,7 +489,23 @@ impl<'r> Run<'_, 'r> {
     /// rule that refused it when it is not (rules 1 to 8, below).
     fn positive(&self, value: Value<'r>, at: At) -> Result<Option<Reason>, CoreError> {
         let at = at.deeper()?;
-        let value = self.head(value, at)?;
+        let (value, opened) = self.head(value, at)?;
+        // Rule 9: a call of a definition the walk stands inside.
+        if let Value::Unfold(UnfoldHead::Global(id), spine, _) = &value
+            && (opened.contains(id) || self.inside.borrow().contains(id))
+        {
+            return self.through_itself(*id, spine, at);
+        }
+        let before = self.inside.borrow().len();
+        self.inside.borrow_mut().extend(opened);
+        let found = self.positive_opened(value, at);
+        self.inside.borrow_mut().truncate(before);
+        found
+    }
+
+    /// [`Run::positive`] of a value in weak head normal form, whose
+    /// definitions in the way the walk opened.
+    fn positive_opened(&self, value: Value<'r>, at: At) -> Result<Option<Reason>, CoreError> {
         // Rule 1: nothing the run looks for stands in this type.
         let Some(hit) = self.occurs(value, at)? else {
             return Ok(None);
@@ -726,6 +782,196 @@ impl<'r> Run<'_, 'r> {
         if let Some(slot) = scope.get_mut(place) {
             *slot = Some(bound);
         }
+    }
+
+    /// Rule 9: a call of a definition whose body the walk stands in, as
+    /// `Tuple(m, T)` in the body of `Tuple`. It is not opened again: an
+    /// argument for a parameter the definition uses positively is checked by
+    /// these rules, and every other one holds nothing being defined, read as
+    /// rule 8 reads a scrutinee. Where the body may name a type of the group,
+    /// it is read once more with its parameters as variables, so that a
+    /// branch this call takes and the opening above did not is read too
+    /// (`lang.md` 2.4).
+    fn through_itself(
+        &self,
+        id: GlobalId,
+        spine: &Spine<'r>,
+        at: At,
+    ) -> Result<Option<Reason>, CoreError> {
+        let binders = function_params(self.cx, id)?;
+        let args = match (spine.as_slice(), &binders) {
+            ([Elim::App(args)], Some((_, binders))) if args.len() == binders.len() => args,
+            // A call applied to fewer or more arguments than the definition
+            // takes is read as any call stuck on its head (rule 7).
+            _ => {
+                return Ok(self
+                    .occurs_in_spine(spine, at)?
+                    .map(|hit| Reason::new(hit, STUCK)));
+            }
+        };
+        let table = self.polarity_of(id)?;
+        for (place, arg) in args.iter().enumerate() {
+            if table.get(place).copied().unwrap_or(false) {
+                if let Some(reason) = self.positive(*arg, at)? {
+                    return Ok(Some(reason));
+                }
+            } else if let Some(hit) = self.chooses(*arg, at)? {
+                let mut reason = Reason::new(hit, IN_A_PARAMETER_OF_ITSELF).by_function(id);
+                if let Some(binder) = binders.as_ref().and_then(|(_, list)| list.get(place)) {
+                    reason = reason.at_parameter(binder.name);
+                }
+                return Ok(Some(reason));
+            }
+        }
+        if let Looking::Types(_) = self.look
+            && self.may_hold(id)?
+        {
+            return self.body_of(id);
+        }
+        Ok(None)
+    }
+
+    /// What of the run's target a value holds where nothing being defined may
+    /// stand: an occurrence, or a variable whose type holds one, as rule 8
+    /// reads a scrutinee.
+    fn chooses(&self, value: Value<'r>, at: At) -> Result<Option<Hit>, CoreError> {
+        if let Some(hit) = self.occurs(value, at)? {
+            return Ok(Some(hit));
+        }
+        let tainted = self.tainted(at)?;
+        let opened = RefCell::new(Vec::new());
+        let read = RefCell::new(Read::default());
+        let strict = Run {
+            opened: &opened,
+            read: &read,
+            skip_params: false,
+            strict: Some(&tainted),
+            ..*self
+        };
+        strict.occurs(value, at)
+    }
+
+    /// Which parameters a definition that calls itself uses positively: its
+    /// body, read with every parameter a variable, holds the variable only
+    /// where these rules let a type stand, each call of itself read by
+    /// rule 9 with the table as it stands. Every parameter starts used
+    /// positively, and each round takes away the ones that fail, until a
+    /// round takes none (`lang.md` 2.4).
+    ///
+    /// # Cost
+    ///
+    /// For each parameter still used positively, one walk of the body, each
+    /// round; a parameter is taken away at most once, so at most as many
+    /// rounds as parameters and one more. Kept for the check of the group
+    /// where no other table or body was being found.
+    fn polarity_of(&self, id: GlobalId) -> Result<Vec<bool>, CoreError> {
+        {
+            let tables = self.tables.borrow();
+            if let Some(found) = tables.done.get(&id).or_else(|| tables.assumed.get(&id)) {
+                return Ok(found.clone());
+            }
+        }
+        let arity = function_params(self.cx, id)?.map_or(0, |(_, list)| list.len());
+        let mut table = vec![true; arity];
+        {
+            let mut tables = self.tables.borrow_mut();
+            tables.assumed.insert(id, table.clone());
+            tables.busy = tables.busy.saturating_add(1);
+        }
+        let found = loop {
+            let mut changed = false;
+            for place in 0..arity {
+                if !table.get(place).copied().unwrap_or(false) {
+                    continue;
+                }
+                match self.probe(id, Looking::Param(Lvl(count(place))))? {
+                    Some(_) => {
+                        if let Some(flag) = table.get_mut(place) {
+                            *flag = false;
+                        }
+                        self.tables.borrow_mut().assumed.insert(id, table.clone());
+                        changed = true;
+                    }
+                    None => {}
+                }
+            }
+            if !changed {
+                break table;
+            }
+        };
+        let mut tables = self.tables.borrow_mut();
+        tables.assumed.remove(&id);
+        tables.busy = tables.busy.saturating_sub(1);
+        if tables.busy == 0 {
+            tables.done.insert(id, found.clone());
+        }
+        Ok(found)
+    }
+
+    /// Whether the body of a definition that calls itself, read with its
+    /// parameters as variables, holds a type of the group only where it may
+    /// stand: `None` where it does. A call of itself met in the body is read
+    /// by rule 9, which takes the body to be positive while it is read.
+    fn body_of(&self, id: GlobalId) -> Result<Option<Reason>, CoreError> {
+        if let Some(found) = self.tables.borrow().bodies.get(&id) {
+            return Ok(*found);
+        }
+        {
+            let mut tables = self.tables.borrow_mut();
+            tables.bodies.insert(id, None);
+            tables.busy = tables.busy.saturating_add(1);
+        }
+        let found = self.probe(id, self.look)?;
+        let mut tables = self.tables.borrow_mut();
+        tables.busy = tables.busy.saturating_sub(1);
+        if tables.busy == 0 || found.is_some() {
+            tables.bodies.insert(id, found);
+        } else {
+            tables.bodies.remove(&id);
+        }
+        Ok(found)
+    }
+
+    /// The walk of the body of a definition that calls itself, applied to a
+    /// variable for each of its parameters, each typed as its binder, for
+    /// `look`. The walk has a scope, a memo and a stack of its own, and
+    /// shares the tables of rule 9.
+    fn probe(&self, id: GlobalId, look: Looking<'_>) -> Result<Option<Reason>, CoreError> {
+        let Some((telescope, _)) = function_params(self.cx, id)? else {
+            return Ok(Some(Reason::new(Hit::Hidden, STUCK)));
+        };
+        let (open, _) = open_binders(self.cx, telescope, &Env::empty(), 0)?;
+        let arity = count(open.len());
+        let vars: Vec<Value<'r>> = (0..arity).map(|level| Value::var(Lvl(level))).collect();
+        let call = apply_at(
+            self.cx,
+            global_value(self.cx, id)?,
+            self.cx.region().run(vars),
+            0,
+        )?;
+        let opened = RefCell::new(Vec::new());
+        let read = RefCell::new(Read::default());
+        let scope = RefCell::new(
+            open.iter()
+                .map(|(_, ty)| Some(Bound::Typed(*ty)))
+                .collect::<Vec<_>>(),
+        );
+        let walking = RefCell::new(Vec::new());
+        let inside = RefCell::new(Vec::new());
+        let run = Run {
+            cx: self.cx,
+            info: self.info,
+            look,
+            opened: &opened,
+            read: &read,
+            skip_params: false,
+            scope: &scope,
+            walking: &walking,
+            strict: None,
+            inside: &inside,
+            tables: self.tables,
+        };
+        run.positive(call, At::field(arity))
     }
 
     /// Gives the binders a closure opened at `at`, in order, their types.
@@ -1053,10 +1299,14 @@ impl<'r> Run<'_, 'r> {
     /// name that stands for one opens to it and `Not(Self)` opens to an arrow.
     /// A definition that opens to a call of itself is opened once, and what
     /// comes out of that is what the rules below read.
-    fn head(&self, value: Value<'r>, at: At) -> Result<Value<'r>, CoreError> {
+    ///
+    /// The globals it opened come back with it, in order. A call of a global
+    /// whose body the walk stands in already is not opened: rule 9 reads it.
+    fn head(&self, value: Value<'r>, at: At) -> Result<(Value<'r>, Vec<GlobalId>), CoreError> {
         let mut value = value;
         let mut depth = at.depth;
         let mut opened: Vec<Opened> = Vec::new();
+        let mut globals = Vec::new();
         loop {
             if depth >= MAX_DEPTH {
                 return Err(CoreError::TooDeep);
@@ -1064,11 +1314,17 @@ impl<'r> Run<'_, 'r> {
             depth = depth.saturating_add(1);
             value = force_at_with(self.cx, value, depth, Unfolding::No)?;
             let Value::Unfold(head, _, work) = &value else {
-                return Ok(value);
+                return Ok((value, globals));
             };
             let what = Opened::of(head);
             if opened.contains(&what) {
-                return Ok(value);
+                return Ok((value, globals));
+            }
+            if let UnfoldHead::Global(id) = head {
+                if self.inside.borrow().contains(id) {
+                    return Ok((value, globals));
+                }
+                globals.push(*id);
             }
             opened.push(what);
             value = work.get(self.cx, depth)?;
@@ -1260,6 +1516,24 @@ fn fields_of<'r>(cx: &Cx<'r>, id: TypeConId) -> Result<Vec<Field<'r>>, CoreError
     Ok(fields)
 }
 
+/// The parameters of a global whose type is a function type: the telescope
+/// and its binders. `None` for any other global.
+fn function_params<'r>(
+    cx: &Cx<'r>,
+    id: GlobalId,
+) -> Result<Option<(TelescopeId, Vec<Binder>)>, CoreError> {
+    let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
+    let Some(Term::Pi(telescope, _, _)) = cx.store().term(decl.ty) else {
+        return Ok(None);
+    };
+    let binders = cx
+        .store()
+        .telescope(telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    Ok(Some((telescope, binders)))
+}
+
 /// Every binder of a telescope with its type evaluated, and the environment
 /// that gives each one a fresh variable.
 fn open_binders<'r>(
@@ -1313,6 +1587,7 @@ fn fill_positive_params<'r>(
     cx: &Cx<'r>,
     group: &[TypeConId],
     info: &mut CheckInfo,
+    tables: &RefCell<Tables>,
 ) -> Result<(), CoreError> {
     for &id in group {
         let arity = params_of(cx, id)?.len();
@@ -1330,6 +1605,7 @@ fn fill_positive_params<'r>(
                 let read = RefCell::new(Read::default());
                 let scope = RefCell::new(Vec::new());
                 let walking = RefCell::new(Vec::new());
+                let inside = RefCell::new(Vec::new());
                 let run = Run {
                     cx,
                     info,
@@ -1340,6 +1616,8 @@ fn fill_positive_params<'r>(
                     scope: &scope,
                     walking: &walking,
                     strict: None,
+                    inside: &inside,
+                    tables,
                 };
                 if !uses_positively(&run, id)? {
                     set_flag(info, id, place)?;

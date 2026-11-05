@@ -1,12 +1,14 @@
 // `negation(k, Self(k), Natural)` opens to a `match` stuck on `k`, a parameter. Its
-// branch `.Successor` calls `negation` again, which opens to the same `match`, so
-// lang.md 2.4 refuses it. It really is negative. `negation(1, Bad(1), Natural)`
-// computes to `function (x: Bad(1)) -> Natural`, so `mk` below would put `Bad(1)`
-// to the left of an arrow inside `Bad(1)` itself, and that is what makes
-// `Bad` a type no value of which may be built. The call again passes `T`
-// where `U` stood, so a walk that read the branches of `negation` only once, or
-// took the `match` met again as positive, would answer that `Bad` is
-// positive. The marker is on the field's type.
+// branch `.Successor` calls `negation` again, inside its own body, and that call
+// is read by the parameters `negation` uses positively (lang.md 2.4). It uses
+// none: `U` stands to the left of an arrow, and the call passes `T` where `U`
+// stood. So `Self(k)` in the place of `T` is refused. It really is negative.
+// `negation(1, Bad(1), Natural)` computes to `function (x: Bad(1)) -> Natural`,
+// so `mk` below would put `Bad(1)` to the left of an arrow inside `Bad(1)`
+// itself, and that is what makes `Bad` a type no value of which may be built.
+// A walk that read the branches of `negation` only once, or took the call met
+// again as positive in every argument, would answer that `Bad` is positive.
+// The marker is on the field's type.
 
 negation = function (n: Natural, T: Type, U: Type) -> Type {
     match n {
