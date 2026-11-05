@@ -2748,12 +2748,12 @@ fn the_scope_keeps_the_type_of_each_field_of_a_branch() {
 }
 
 #[test]
-fn a_path_asks_for_a_constructor_that_refines_no_index() {
+fn a_path_reads_a_field_of_a_constructor_that_refines_an_index() {
     let region = Region::new();
     // type Weird(A: Type)(n: Natural) { wrap(free x: A) -> Weird(A, zero); }
-    // It has one constructor, and that constructor says `n` is `zero`, which a
-    // projection cannot give back. The elaborator declines the same
-    // path, so nothing written today loses a field it could read.
+    // Its one constructor says `n` is `zero`. The type of `x` names the
+    // parameter `A` and no index, so the path reads the field at the `A` the
+    // type of `w` gives, whatever its index (`lang.md` 2.10).
     let mut p = Prelude::new(true);
     let nat_ty = p.nat_ty;
     let sort = p.b.sort();
@@ -2776,17 +2776,15 @@ fn a_path_asks_for_a_constructor_that_refines_no_index() {
     let Some(ty) = run.locals.ty(level).copied() else {
         panic!("the binder lost its type");
     };
-    assert_eq!(
-        field_type(&run.cx, &base, &ty, 0).err(),
-        Some(CoreError::Malformed)
-    );
+    let (_, field) = ok(field_type(&run.cx, &base, &ty, 0));
+    assert_eq!(run.show(&field), "Natural");
     let term = run.at(level);
     let name = run.p.b.name("x");
     let proj = run
         .cx
         .store_mut()
         .add(Term::Proj(term, 0, name), Origin::CHECKER);
-    assert_eq!(run.try_ty(proj).err(), Some(CoreError::Malformed));
+    assert_eq!(run.type_text(proj), "Natural");
 }
 
 // ---- the depth limit --------------------------------------------------------

@@ -2320,8 +2320,9 @@ impl<'r> Conversion<'_, 'r> {
     }
 
     /// How many parameters the type of a constructor takes, and the names of
-    /// its fields, where the type is a record: one constructor, and no index
-    /// it refines. `None` for any other.
+    /// its fields, where eta reads the type: one constructor, and no index it
+    /// refines. A path reads one that refines an index too, but eta does not
+    /// (`lang.md` 1.5). `None` for any other.
     fn record(&self, id: CtorId) -> Result<Option<(usize, Vec<Name>)>, CoreError> {
         let ctor = self.cx.signature().ctor(id).ok_or(CoreError::BadId)?;
         let owner = self

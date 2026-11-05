@@ -1884,21 +1884,6 @@ fn is_erased<'r>(
 
 // ---- fields and binders -----------------------------------------------------
 
-/// The mark written on one field of a tuple or of a value of a type with one
-/// constructor, and its type (`lang.md` 2.10). [`class_at`] gives its class.
-///
-/// The type of field `n` stands under the parameters of the type and the
-/// projections `base.0 ... base.(n - 1)`, so the base is needed and not only
-/// its type.
-///
-/// A path on an inductive type asks for the whole condition of `lang.md` 2.10:
-/// exactly one constructor, and that constructor's result is the type applied
-/// to its own parameters, so no index is refined. A constructor that refines
-/// one says more about the value than a projection gives back, and the
-/// elaborator declines the same path (`lus_elab/src/path.rs`).
-///
-/// # Cost
-///
 /// What `ty` computes to where it is an `Equal` whose row is a tuple
 /// (`lang.md` 1.5); `None` for any other type.
 ///
@@ -1929,6 +1914,15 @@ fn equality_row<'r>(
     })
 }
 
+/// The mark written on one field of a tuple or of a value of a type with one
+/// constructor, and its type (`lang.md` 2.10). [`class_at`] gives its class.
+///
+/// The type of field `n` stands under the parameters of the type and the
+/// projections `base.0 ... base.(n - 1)`, so the base is needed and not only
+/// its type. A constructor that refines an index takes a path too: its fields
+/// name the parameters and never the indices, so the indices of the base are
+/// not read (`lang.md` 2.10).
+///
 /// One [`field_type_at`] at depth 0.
 pub fn field_type<'r>(
     cx: &Cx<'r>,
@@ -2003,10 +1997,6 @@ pub fn field_type_at<'r>(
             };
             let params = cx.store().telescope_len(params_id) as usize;
             let decl = *cx.signature().ctor(only).ok_or(CoreError::BadId)?;
-            // ...and that constructor refines no index.
-            if !decl.result_indices.is_empty() {
-                return Err(CoreError::Malformed);
-            }
             let binders = cx
                 .store()
                 .telescope(decl.fields)

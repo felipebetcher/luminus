@@ -2197,7 +2197,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     }
 
     /// The name of each field of a record type, a tuple or a type with one
-    /// constructor that refines no index (`lang.md` 2.10).
+    /// constructor (`lang.md` 2.10).
     fn record_fields(&mut self, ty: &Value<'r>, rec: u32) -> Result<Vec<Name>, CoreError> {
         let telescope = self.record_telescope(ty, rec)?;
         let telescope = telescope.ok_or(CoreError::Malformed)?;
@@ -2212,8 +2212,8 @@ impl<'a, 'r> Walk<'a, 'r> {
     }
 
     /// The fields of a type a path goes into, a tuple or a type with one
-    /// constructor that refines no index (`lang.md` 2.10), and nothing for
-    /// any other type.
+    /// constructor, which may refine an index (`lang.md` 2.10), and nothing
+    /// for any other type.
     fn record_telescope(
         &mut self,
         ty: &Value<'r>,
@@ -2227,7 +2227,7 @@ impl<'a, 'r> Walk<'a, 'r> {
                     return Ok(None);
                 };
                 let ctor = *self.cx.signature().ctor(*only).ok_or(CoreError::BadId)?;
-                Ok(ctor.result_indices.is_empty().then_some(ctor.fields))
+                Ok(Some(ctor.fields))
             }
             _ => Ok(None),
         }
@@ -3256,10 +3256,9 @@ impl<'a, 'r> Walk<'a, 'r> {
                 let Some(given) = args.get(..params) else {
                     return Ok(());
                 };
-                // A constructor that refines an index takes no path, and
-                // nor does one the definition does not see (`lang.md` 2.10
-                // and 2.9).
-                if !ctor.result_indices.is_empty() || !self.cx.sees(*only) {
+                // A constructor the definition does not see takes no path
+                // (`lang.md` 2.9 and 2.10).
+                if !self.cx.sees(*only) {
                     return Ok(());
                 }
                 (
