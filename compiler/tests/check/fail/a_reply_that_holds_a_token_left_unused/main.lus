@@ -8,7 +8,7 @@
 (Request, Bell, Listen, no_bound) = std.driver;
 
 notify = function (ev: Ref(Bell), listen: Listen(ev))
-    -> (want: Request, same: Eq(want, .Request(op = .Notify(ev, listen = listen), bound = no_bound))) {
+    -> (want: Request, same: want == .Request(op = .Notify(ev, listen = listen), bound = no_bound)) {
     (want = .Request(op = .Notify(ev, listen = listen), bound = no_bound), same = .Refl)
 };
 

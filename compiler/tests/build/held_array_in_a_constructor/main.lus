@@ -23,7 +23,7 @@ small = function (value: u32) -> Block {
 };
 
 // The cell at `index` of a large block, and the field of a small one.
-cell = function (block: Block, index: u64, inside: Lt(nat(index), 5000)) -> u64 {
+cell = function (block: Block, index: u64, inside: nat(index) < 5000) -> u64 {
     match block {
         .Small(value) {
             (to) = convert(x = value, sign = .Unsigned, width = .W64);

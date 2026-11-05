@@ -3,11 +3,11 @@
 // scope: the decided hole is one closed type over them, and applied at the
 // site to `k` and to `n`, whose definition makes it the goal.
 
-below = function (m: Nat, n: Nat, le: Le(m, n)) -> Nat {
+below = function (m: Nat, n: Nat, le: m <= n) -> Nat {
     match le {
         .LeRefl { 0 }
         .LeStep(rest, k = k) {
-            fact: Lt(k, n) = _;
+            fact: k < n = _;
             0
         }
     }
@@ -22,7 +22,7 @@ one = function (a: List(Nat)) -> Nat {
         .Cons(head, tail) {
             match tail {
                 .Nil {
-                    fact: Eq(length(a), 1) = _;
+                    fact: length(a) == 1 = _;
                     0
                 }
                 .Cons(next, rest) { 0 }

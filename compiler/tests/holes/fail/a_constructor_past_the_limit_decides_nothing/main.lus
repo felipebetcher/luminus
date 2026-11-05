@@ -16,7 +16,7 @@ wrap = function (n: Nat, x: u64) -> List(u64) {
 past_the_steps = function (
     a: u64,
     b: u64,
-    same: Eq(List.Cons(0, wrap(64, a)), List.Cons(0, wrap(64, b))),
-) -> Eq(a, b) {
+    same: List.Cons(0, wrap(64, a)) == List.Cons(0, wrap(64, b)),
+) -> a == b {
     _   //~ ERROR LUS9002
 };

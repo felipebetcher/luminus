@@ -11,10 +11,10 @@ Pair = type (n: Nat, t: Tag(n)) {
     Mk(m: Nat): Self(.T(k = m), n = .Succ(m)),
 };
 
-f = function (a: Nat, b: Nat, t: Tag(add(a, b)), x: Pair(t, n = add(a, b))) -> Nat {
+f = function (a: Nat, b: Nat, t: Tag(a + b), x: Pair(t, n = a + b)) -> Nat {
     match x {
         .Mk(m = m) {
-            fact: Lt(m, add(a, b)) = _;
+            fact: m < a + b = _;
             m
         }
     }

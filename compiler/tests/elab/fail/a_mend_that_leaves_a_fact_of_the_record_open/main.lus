@@ -7,7 +7,7 @@
 
 Q = type (T: linear Type, n: Nat) {
     Q(len: u64, slots: Array(T, n),
-      late: function (i: Nat, past: Le(nat(len), i)) -> Eq(content_at(slots, i), .Uninit))
+      late: function (i: Nat, past: len <= i) -> content_at(slots, i) == .Uninit)
 };
 
 set = function (T: linear Type, n: Nat, q: Ref(Q(T, n)), held: ghost Q(T, n), access: Access(q, held))

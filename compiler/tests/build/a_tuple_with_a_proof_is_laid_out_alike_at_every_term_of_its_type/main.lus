@@ -8,15 +8,15 @@
 (Ref, Access) = std.memory;
 memory = std.memory;
 
-R = function (size: u64) -> Type { (filled: u64, below: Le(nat(filled), nat(size))) };
-L = (filled: u64, below: Le(nat(filled), 16));
-Bounded = type { Bounded(filled: u64, below: Le(nat(filled), 16)) };
+R = function (size: u64) -> Type { (filled: u64, below: nat(filled) <= nat(size)) };
+L = (filled: u64, below: nat(filled) <= 16);
+Bounded = type { Bounded(filled: u64, below: nat(filled) <= 16) };
 
-same = function () -> Eq(R(16), L) { .Refl };
+same = function () -> R(16) == L { .Refl };
 sizes = function () -> (
-    r: Eq(memory.size(Option(R(16))), 16),
-    l: Eq(memory.size(Option(L)), 16),
-    named: Eq(memory.size(Option(Bounded)), 8),
+    r: memory.size(Option(R(16))) == 16,
+    l: memory.size(Option(L)) == 16,
+    named: memory.size(Option(Bounded)) == 8,
 ) {
     (.Refl, .Refl, .Refl)
 };

@@ -24,7 +24,7 @@ echo_access = function (args: ghost u64, at: Ref(Frame(u64, NoSlots)), state: gh
 };
 
 echo_start = function (args: u64, at: Ref(Frame(u64, NoSlots)), cell: Access(at.state.ref, .Uninit), empty: Access(at.slots.ref, .Uninit))
-    -> (state: ghost u64, filled: Filled(state), fresh: Eq(echo_awaiting(args, at, state), .None), slots: echo_access(args, at, state)) {
+    -> (state: ghost u64, filled: Filled(state), fresh: echo_awaiting(args, at, state) == .None, slots: echo_access(args, at, state)) {
     mut at.state = args;
     (state = args, fresh = .Refl)
 };

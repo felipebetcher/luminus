@@ -14,14 +14,14 @@
 sum = function (n: Nat, x: Nat) -> Nat {
     match n {
         .Zero { x }
-        .Succ(m) { add(self(m, x), x) }
+        .Succ(m) { self(m, x) + x }
     }
 };
 
-times = function (x: Nat) -> Eq(sum(24, x), mul(25, x)) {
+times = function (x: Nat) -> sum(24, x) == 25 * x {
     _
 };
 
-above = function (x: Nat) -> Le(x, sum(24, x)) {
+above = function (x: Nat) -> x <= sum(24, x) {
     _
 };

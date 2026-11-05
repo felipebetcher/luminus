@@ -8,7 +8,7 @@
 
 Pair = type { Pair(a: u64, b: u8) };
 
-cells = function (T: linear Type) -> (n: u64, same: Eq(nat(n), size(T))) {
+cells = function (T: linear Type) -> (n: u64, same: n == size(T)) {
     size_word(T = T)
 };
 
@@ -16,7 +16,7 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     (n = whole, same = known) = cells(T = Pair);
     // The checker computes the size of `Pair` too, so the word is 16 by the
     // equation, and the test below is the program's own.
-    sixteen: Eq(nat(whole), 16) = known;
+    sixteen: nat(whole) == 16 = known;
     (n = a) = align_word(T = Pair);
     (n = b) = size_word(T = Array(u8, 3));
     match whole == 16 {

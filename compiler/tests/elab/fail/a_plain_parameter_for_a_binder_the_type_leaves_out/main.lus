@@ -4,4 +4,4 @@
 // binds `a` by name, `function (a = a) { .Refl }`, or leaves it out,
 // `function () { .Refl }`. The marker is on the lambda.
 
-bad: function (a: Nat) -> Eq(a, a) = function (a) { .Refl };   //~ ERROR LUS2008
+bad: function (a: Nat) -> a == a = function (a) { .Refl };   //~ ERROR LUS2008

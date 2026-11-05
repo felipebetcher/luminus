@@ -10,4 +10,4 @@ Flip = function (b: Bool) -> Bool { match b { .Yes { .No } .No { .Yes } } };
 
 Loop = tracked type (b: Bool) { Here(x: Pick(b)), Next(rest: Self(Flip(b))) };
 
-wrong: Lt(depth(Loop(.No)), 3) = _;   //~ ERROR LUS3006
+wrong: depth(Loop(.No)) < 3 = _;   //~ ERROR LUS3006

@@ -1,7 +1,7 @@
 error[LUS2001]: type mismatch: expected `Room(two)`, found `Room(one)`
   --> compiler/tests/holes/fail/a_cast_at_a_position_a_later_argument_needs/main.lus:18:13
    |
-18 |     room_of(r, n = add(b, a), ok = two)   //~ ERROR LUS2001
+18 |     room_of(r, n = b + a, ok = two)   //~ ERROR LUS2001
    |             ^
    = expected: Room(two)
    = found: Room(one)

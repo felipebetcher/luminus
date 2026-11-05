@@ -3,13 +3,13 @@
 
 (Nat, Eq, Le, List) = std.prelude;
 
-pub Four = type (limit: Nat) { pub Four(fits: Le(5, limit)) };
+pub Four = type (limit: Nat) { pub Four(fits: 5 <= limit) };
 pub Three = type (limit: Nat) { pub Three(down: Four(limit)) };
 pub Two = type (limit: Nat) { pub Two(down: Three(limit)) };
 pub One = type (limit: Nat) { pub One(down: Two(limit)) };
 
 // `box` holds a fact past three fields, and `known` says the same.
-past_the_fields = function (limit: Nat, box: One(limit), known: Le(5, limit)) -> Le(5, limit) {
+past_the_fields = function (limit: Nat, box: One(limit), known: 5 <= limit) -> 5 <= limit {
     _
 };
 
@@ -31,8 +31,8 @@ deep = function (items: List(u64)) -> Nat {
 // it.
 past_the_depth = function (
     items: List(u64),
-    same: Eq(items, [1]),
-    known: Le(20000, deep(items)),
-) -> Le(19999, deep(items)) {
+    same: items == [1],
+    known: 20000 <= deep(items),
+) -> 19999 <= deep(items) {
     _
 };

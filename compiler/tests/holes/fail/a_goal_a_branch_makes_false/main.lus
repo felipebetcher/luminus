@@ -9,7 +9,7 @@
 // The marker is on the branch whose hole fails.
 
 pub trim = function (items: List(u64)) -> Nat {
-    got: (size: Nat, ok: Lt(size, length(items))) = match items {
+    got: (size: Nat, ok: size < length(items)) = match items {
         .Nil { (0, _) }   //~ ERROR LUS3001
         .Cons(head, tail) { (length(tail), _) }
     };

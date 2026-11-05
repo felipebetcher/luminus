@@ -13,4 +13,4 @@ g = function (a: u64, f: ghost function (x: u64) -> u64 = spin) -> u64 { a };
 
 c = const { g(a = 3, f = id) };
 
-three: Eq(nat(c), 3) = _;
+three: nat(c) == 3 = _;

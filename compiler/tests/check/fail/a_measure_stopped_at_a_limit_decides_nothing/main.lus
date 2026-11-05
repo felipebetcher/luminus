@@ -19,9 +19,9 @@ deep = function (items: List(u64)) -> Nat {
     }
 };
 
-pub go = function (k: Nat, items: List(u64), same: Eq(items, [1])) -> Nat {
+pub go = function (k: Nat, items: List(u64), same: items == [1]) -> Nat {
     match k {
         .Zero { .Zero }
-        .Succ(m) { self(add(m, sub(deep(items), 20000)), same) }   //~ ERROR LUS9002
+        .Succ(m) { self(m + sub(deep(items), 20000), same) }   //~ ERROR LUS9002
     }
 };

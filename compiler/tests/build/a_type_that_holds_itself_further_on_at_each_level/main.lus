@@ -16,7 +16,7 @@ Holds = tracked type (words: Nat, block: Ref(Array(u64, words)), lo: Nat, chunks
         k: Nat,
         after: List(Chunk),
         cells: Access(at_offset(block, lo, count = k), [.Uninit; k]),
-        more: Self(block, add(lo, k), after),
+        more: Self(block, lo + k, after),
     ): Self(block, lo, .Cons(.Back(k), after)),
 };
 

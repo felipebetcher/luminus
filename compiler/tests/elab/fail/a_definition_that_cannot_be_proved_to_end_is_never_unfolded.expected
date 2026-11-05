@@ -11,17 +11,17 @@ note: write a `fuel`, or `unbounded` on a loop
   --> compiler/tests/elab/fail/a_definition_that_cannot_be_proved_to_end_is_never_unfolded/main.lus:13:5
 
 error[LUS2001]: type mismatch: expected `Eq(spin(0), 0)`, found `Eq(spin(0), spin(0))`
-  --> compiler/tests/elab/fail/a_definition_that_cannot_be_proved_to_end_is_never_unfolded/main.lus:16:34
+  --> compiler/tests/elab/fail/a_definition_that_cannot_be_proved_to_end_is_never_unfolded/main.lus:16:32
    |
-16 | forced: Eq(spin(.Zero), .Zero) = .Refl;   //~ ERROR LUS2001
-   |                                  ^^^^^
+16 | forced: spin(.Zero) == .Zero = .Refl;   //~ ERROR LUS2001
+   |                                ^^^^^
    = expected: Eq(spin(0), 0)
    = found: Eq(spin(0), spin(0))
    = difference: at = argument 2, expected = 0, found = spin(0)
 note: the equation section 3.4 could not prove: `Eq(spin(0), 0)`
-  --> compiler/tests/elab/fail/a_definition_that_cannot_be_proved_to_end_is_never_unfolded/main.lus:16:34
+  --> compiler/tests/elab/fail/a_definition_that_cannot_be_proved_to_end_is_never_unfolded/main.lus:16:32
 note: this hole has to prove `Eq(spin(0), 0)`, and these numbers break it
-  --> compiler/tests/elab/fail/a_definition_that_cannot_be_proved_to_end_is_never_unfolded/main.lus:16:34
+  --> compiler/tests/elab/fail/a_definition_that_cannot_be_proved_to_end_is_never_unfolded/main.lus:16:32
 note: counterexample: spin(0) = 1
-  --> compiler/tests/elab/fail/a_definition_that_cannot_be_proved_to_end_is_never_unfolded/main.lus:16:34
+  --> compiler/tests/elab/fail/a_definition_that_cannot_be_proved_to_end_is_never_unfolded/main.lus:16:32
 2 errors

@@ -4,18 +4,18 @@
 
 (Host, exit, Exited) = std.effects;
 
-read = function (n: const u64) -> (got: u64, same: Eq(got, n)) {
+read = function (n: const u64) -> (got: u64, same: got == n) {
     p = n.ref;
     (got = p.deref)
 };
 
-local = function (a: u64) -> (got: u64, same: Eq(got, 40)) {
+local = function (a: u64) -> (got: u64, same: got == 40) {
     k: const u64 = 40;
     q = k.ref;
     (got = q.deref)
 };
 
-right = function (pair: const (left: u64, right: u64)) -> (got: u64, same: Eq(got, pair.right)) {
+right = function (pair: const (left: u64, right: u64)) -> (got: u64, same: got == pair.right) {
     q = pair.right.ref;
     (got = q.deref)
 };

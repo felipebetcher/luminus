@@ -6,8 +6,8 @@
 pub never = function (
     a: Nat,
     b: Nat,
-    none: Eq(add(a, b), .Zero),
-    proof: Le(.Succ(.Zero), add(a, b)),
+    none: a + b == .Zero,
+    proof: .Succ(.Zero) <= a + b,
 ) -> Nat {
     match proof {
         .LeRefl { absurd() }

@@ -7,10 +7,10 @@ Step = type (low: Nat, high: Nat) {
     Up(k: Nat): Self(k, .Succ(k)),
 };
 
-below = function (x: Nat, a: Nat, b: Nat, step: Step(x, add(a, b))) -> Nat {
+below = function (x: Nat, a: Nat, b: Nat, step: Step(x, a + b)) -> Nat {
     match step {
         .Up {
-            fact: Lt(x, add(a, b)) = _;
+            fact: x < a + b = _;
             x
         }
     }

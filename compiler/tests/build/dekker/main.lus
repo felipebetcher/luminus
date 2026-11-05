@@ -65,7 +65,7 @@ Never = function (from: Piece, to: Piece) -> ghost Type {
     Empty
 };
 
-piece_unit = function (a: Piece) -> Eq(piece_join(.Free, a), a) {
+piece_unit = function (a: Piece) -> piece_join(.Free, a) == a {
     .Refl
 };
 
@@ -113,8 +113,8 @@ Side = (down: Name, up: Name, inside: Name);
 // holds the mark `up`. Up, it holds 1, and the content holds the mark `down`.
 // The thread holds the other mark of the two, so it knows which case is in.
 Flag = tracked type (side: Side, value: u64) {
-    Down(zero: Eq(value, 0), up: Mark(side.up)),
-    Up(one: Eq(value, 1), down: Mark(side.down)),
+    Down(zero: value == 0, up: Mark(side.up)),
+    Up(one: value == 1, down: Mark(side.down)),
 };
 
 // What the room guards: a count, as a sequential cell.
@@ -128,8 +128,8 @@ Count = function (c: Ref(u64), idc: Name) -> tracked Type {
 // mark `up` of the one that is.
 Room = tracked type (c: Ref(u64), idc: Name, one: Side, two: Side, a: u64, b: u64) {
     Free(inner: Count(c, idc), first: Mark(one.inside), second: Mark(two.inside)),
-    First(up: Eq(a, 1), raised: Mark(one.up), second: Mark(two.inside)),
-    Second(up: Eq(b, 1), raised: Mark(two.up), first: Mark(one.inside)),
+    First(up: a == 1, raised: Mark(one.up), second: Mark(two.inside)),
+    Second(up: b == 1, raised: Mark(two.up), first: Mark(one.inside)),
 };
 
 // The kind of the invariant: its cells are the two flags and the turn.
@@ -166,8 +166,8 @@ Content = function (
 // What a thread knows after it loads the flag of the other, `got`: where it
 // is 0 it is inside, with the count, and otherwise it is outside, as before.
 Entry = tracked type (c: Ref(u64), idc: Name, side: Side, got: u64) {
-    Enter(inner: Count(c, idc), inside: Mark(side.inside), zero: Eq(nat(got), 0)),
-    Stay(up: Mark(side.up), busy: Not(Eq(nat(got), 0))),
+    Enter(inner: Count(c, idc), inside: Mark(side.inside), zero: nat(got) == 0),
+    Stay(up: Mark(side.up), busy: nat(got) != 0),
 };
 
 // ---- What the marks prove --------------------------------------------------
@@ -185,7 +185,7 @@ holds_room = tracked function (
     b: ghost u64,
     room: Room(c, idc, one, two, a, b),
     inside: Mark(one.inside),
-) -> (inside: Mark(one.inside), up: Eq(a, 1), raised: Mark(one.up), second: Mark(two.inside)) {
+) -> (inside: Mark(one.inside), up: a == 1, raised: Mark(one.up), second: Mark(two.inside)) {
     match room {
         .Free(first = other) { match clash(left = other, right = inside).never { } }
         .Second(first = other) { match clash(left = other, right = inside).never { } }
@@ -197,7 +197,7 @@ holds_room = tracked function (
 
 // A flag whose thread holds the mark `up` is up.
 is_up = tracked function (side: Side, value: ghost u64, flag: Flag(side, value), up: Mark(side.up))
-    -> (flag: Flag(side, value), up: Mark(side.up), one: Eq(value, 1)) {
+    -> (flag: Flag(side, value), up: Mark(side.up), one: value == 1) {
     match flag {
         .Down(up = other) { match clash(left = other, right = up).never { } }
         .Up(one = set, down = kept) { (flag = .Up(one = set, down = kept), up = up, one = set) }
@@ -317,7 +317,7 @@ enter = tracked function (
     a: ghost u64,
     b: ghost u64,
     got: ghost u64,
-    same: Eq(got, b),
+    same: got == b,
     flag: Flag(one, a),
     room: Room(c, idc, one, two, a, b),
     up: Mark(one.up),
@@ -418,7 +418,7 @@ second_enter = tracked function (
     a: ghost u64,
     b: ghost u64,
     got: ghost u64,
-    same: Eq(got, a),
+    same: got == a,
     flag: Flag(two, b),
     room: Room(c, idc, one, two, a, b),
     up: Mark(two.up),
@@ -463,7 +463,7 @@ entered = tracked function (
     idc: Name,
     side: Side,
     got: ghost u64,
-    unset: Eq(got, 0),
+    unset: got == 0,
     entry: Entry(c, idc, side, got),
 ) -> (inner: Count(c, idc), inside: Mark(side.inside)) {
     match entry {
@@ -477,7 +477,7 @@ stayed = tracked function (
     idc: Name,
     side: Side,
     got: ghost u64,
-    busy: Not(Eq(got, 0)),
+    busy: got != 0,
     entry: Entry(c, idc, side, got),
 ) -> (up: Mark(side.up)) {
     match entry {

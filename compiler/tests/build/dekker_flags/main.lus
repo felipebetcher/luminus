@@ -61,7 +61,7 @@ Never = function (from: Piece, to: Piece) -> ghost Type {
     Empty
 };
 
-piece_unit = function (a: Piece) -> Eq(piece_join(.Free, a), a) {
+piece_unit = function (a: Piece) -> piece_join(.Free, a) == a {
     .Refl
 };
 
@@ -112,23 +112,23 @@ Flags = function (f1: Ref(u64), f2: Ref(u64)) -> Kind {
 // the flag of the thread holds, and `got` what its load gave: 2 before it has
 // read, which no load gives.
 Slot = tracked type (idle: Name, stored: Name, read: Name, flag: Nat, got: Nat) {
-    Idle(stored_mark: Mark(stored), read_mark: Mark(read), down: Eq(flag, 0), unread: Eq(got, 2)),
-    Stored(idle_mark: Mark(idle), read_mark: Mark(read), up: Eq(flag, 1), unread: Eq(got, 2)),
-    Read(idle_mark: Mark(idle), stored_mark: Mark(stored), up: Eq(flag, 1), small: Le(got, 1)),
+    Idle(stored_mark: Mark(stored), read_mark: Mark(read), down: flag == 0, unread: got == 2),
+    Stored(idle_mark: Mark(idle), read_mark: Mark(read), up: flag == 1, unread: got == 2),
+    Read(idle_mark: Mark(idle), stored_mark: Mark(stored), up: flag == 1, small: got <= 1),
 };
 
 // Where the crown is, by what the two loads gave, `got_1` and `got_2`: in the
 // content while neither gave 0, and with the thread whose load gave 0 after.
 Spare = tracked type (crown: Name, got_1: Nat, got_2: Nat) {
-    Here(mark: Mark(crown), first: Lt(0, got_1), second: Lt(0, got_2)),
-    First(zero: Eq(got_1, 0)),
-    Second(zero: Eq(got_2, 0)),
+    Here(mark: Mark(crown), first: 0 < got_1, second: 0 < got_2),
+    First(zero: got_1 == 0),
+    Second(zero: got_2 == 0),
 };
 
 // What a thread whose load gave `got` holds of the crown.
 Crown = tracked type (crown: Name, got: Nat) {
-    Won(mark: Mark(crown), zero: Eq(got, 0)),
-    Lost(above: Lt(0, got)),
+    Won(mark: Mark(crown), zero: got == 0),
+    Lost(above: 0 < got),
 };
 
 // The content of the invariant: the two flags, where each thread is, and the
@@ -197,8 +197,8 @@ take_read = tracked function (
     got: Nat,
     slot: Slot(idle, stored, read, flag, old),
     mine: Mark(stored),
-    small: Le(got, 1),
-) -> (slot: Slot(idle, stored, read, flag, got), mark: Mark(read), unread: Eq(old, 2)) {
+    small: got <= 1,
+) -> (slot: Slot(idle, stored, read, flag, got), mark: Mark(read), unread: old == 2) {
     match slot {
         .Idle(stored_mark = other) {
             match clash(left = other, right = mine).never { }
@@ -224,7 +224,7 @@ bit = function (
     flag: Nat,
     got: Nat,
     slot: ghost Slot(idle, stored, read, flag, got),
-) -> Le(flag, 1) {
+) -> flag <= 1 {
     match slot {
         .Idle(down = low) { _ }
         .Stored(up = high) { _ }
@@ -240,8 +240,8 @@ raised = function (
     flag: Nat,
     got: Nat,
     slot: ghost Slot(idle, stored, read, flag, got),
-    zero: Eq(got, 0),
-) -> Eq(flag, 1) {
+    zero: got == 0,
+) -> flag == 1 {
     match slot {
         .Idle(unread = fresh) {
             never: Empty = _;
@@ -268,9 +268,9 @@ crown_first = tracked function (
     got_2: Nat,
     got: Nat,
     spare: Spare(crown, got_1, got_2),
-    unread: Eq(got_1, 2),
+    unread: got_1 == 2,
     other: ghost Slot(idle, stored, read, flag, got_2),
-    same: Eq(got, flag),
+    same: got == flag,
 ) -> (spare: Spare(crown, got, got_2), outcome: Crown(crown, got)) {
     match spare {
         .Here(mark = held, second = theirs) {
@@ -305,9 +305,9 @@ crown_second = tracked function (
     got_2: Nat,
     got: Nat,
     spare: Spare(crown, got_1, got_2),
-    unread: Eq(got_2, 2),
+    unread: got_2 == 2,
     other: ghost Slot(idle, stored, read, flag, got_1),
-    same: Eq(got, flag),
+    same: got == flag,
 ) -> (spare: Spare(crown, got_1, got), outcome: Crown(crown, got)) {
     match spare {
         .Here(mark = held, first = theirs) {
@@ -339,7 +339,7 @@ alone = tracked function (
     got_2: Nat,
     first: Crown(crown, got_1),
     second: Crown(crown, got_2),
-) -> Lt(0, add(got_1, got_2)) {
+) -> 0 < got_1 + got_2 {
     match first {
         .Won(mark = left) {
             match second {
@@ -692,7 +692,7 @@ main = function (host: Host(.Nil)) -> Exited {
     (got = got_1, outcome = crown_1, paid = read_1) = threads.join(thread = one).result;
     (got = got_2, outcome = crown_2, paid = read_2) = threads.join(thread = two).result;
     // At most one thread holds the crown, so at most one load gave 0.
-    proved: Lt(0, add(nat(got_1), nat(got_2))) = alone(first = crown_1, second = crown_2);
+    proved: 0 < nat(got_1) + nat(got_2) = alone(first = crown_1, second = crown_2);
     puts(text = "at most one thread found the other flag down");
     // The two halves are back: the invariant ends, the marks are given up,
     // and each whole Seen gives the access to its flag again.

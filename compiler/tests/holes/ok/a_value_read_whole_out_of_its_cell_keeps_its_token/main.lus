@@ -15,9 +15,9 @@ make = function (at: Ref(u64), read: Access(at, .Init(5))) -> Box {
 take = function (b: Box) -> (b: Box) { (b) };
 
 // A number below the length of the array, whose bound the checker decides.
-below = function (k: u64, small: Lt(nat(k), 2)) -> u64 { k };
+below = function (k: u64, small: nat(k) < 2) -> u64 { k };
 
-use = function (at: Ref(u64), read: Access(at, .Init(5)), k: u64, small: Lt(nat(k), 1)) -> (b: Box, k: u64) {
+use = function (at: Ref(u64), read: Access(at, .Init(5)), k: u64, small: nat(k) < 1) -> (b: Box, k: u64) {
     boxed = make(at, read = read);
     kept = below(k);
     (b = take(b = boxed).b, k = kept)

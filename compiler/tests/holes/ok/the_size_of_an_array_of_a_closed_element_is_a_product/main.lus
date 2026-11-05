@@ -4,10 +4,10 @@
 
 (size) = std.memory;
 
-as_large = function (T: Type) -> Eq(size(Array(Byte, size(T))), size(T)) {
+as_large = function (T: Type) -> size(Array(Byte, size(T))) == size(T) {
     _
 };
 
-words = function (n: Nat) -> Eq(size(Array(u64, n)), mul(8, n)) {
+words = function (n: Nat) -> size(Array(u64, n)) == 8 * n {
     _
 };

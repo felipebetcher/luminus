@@ -6,12 +6,12 @@ shifted = function (n: Nat, field: Nat, point: Nat) -> Nat {
     last = int_diff(field, point);
     top = match last {
         .NonNeg(_) { n }
-        .Neg(k) { mul(n, pow2(.Succ(k))) }
+        .Neg(k) { n * pow2(.Succ(k)) }
     };
     div(top, 3)
 };
 
 check = function (x: Nat) -> Nat {
-    same: Eq(shifted(1000000000000, 10, 30), 349525333333333333) = _;
+    same: shifted(1000000000000, 10, 30) == 349525333333333333 = _;
     x
 };

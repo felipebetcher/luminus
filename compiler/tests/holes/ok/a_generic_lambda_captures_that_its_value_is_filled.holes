@@ -20,7 +20,7 @@ hole compiler/tests/holes/ok/a_generic_lambda_captures_that_its_value_is_filled/
   goal Eq(length(slots), n)
   hypothesis filled: Filled(item)
   decided
-hole compiler/tests/holes/ok/a_generic_lambda_captures_that_its_value_is_filled/main.lus:16:172
+hole compiler/tests/holes/ok/a_generic_lambda_captures_that_its_value_is_filled/main.lus:16:169
   goal Eq(length(update(slots, t, item)), n)
   hypothesis filled: Filled(item)
   hypothesis within: Lt(t, n)

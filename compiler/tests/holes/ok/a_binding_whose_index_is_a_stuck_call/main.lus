@@ -3,8 +3,8 @@
 // binding on `.Refl` whose index is a stuck call is accepted, and the rest of
 // the block reads the equation in a hole (lang.md 2.7, 3.1).
 
-stuck = function (a: Nat, b: Nat, eq: Eq(.Zero, add(a, b))) -> Nat {
+stuck = function (a: Nat, b: Nat, eq: .Zero == a + b) -> Nat {
     .Refl = eq;
-    none: Le(add(a, b), 0) = _;
+    none: a + b <= 0 = _;
     .Zero
 };

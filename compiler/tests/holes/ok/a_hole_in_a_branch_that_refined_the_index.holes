@@ -1,8 +1,8 @@
-hole compiler/tests/holes/ok/a_hole_in_a_branch_that_refined_the_index/main.lus:10:30
+hole compiler/tests/holes/ok/a_hole_in_a_branch_that_refined_the_index/main.lus:10:27
   goal Lt(k, Succ(k))
   hypothesis le: Le(m, Succ(k))
   hypothesis rest: Le(m, k)
   decided
-hole compiler/tests/holes/ok/a_hole_in_a_branch_that_refined_the_index/main.lus:25:46
+hole compiler/tests/holes/ok/a_hole_in_a_branch_that_refined_the_index/main.lus:25:44
   goal Eq(length([head]), 1)
   decided

@@ -6,10 +6,10 @@
 // `box.value_ok: Le(nat(box.value), limit)`. No local of that type is bound.
 
 pub Bounded = type (limit: Nat) {
-    Bounded(value: u64, value_ok: Le(nat(value), limit)),
+    Bounded(value: u64, value_ok: value <= limit),
 };
 
-keep = function (n: u64, limit: Nat, small: Lt(nat(n), .Succ(limit))) -> u64 {
+keep = function (n: u64, limit: Nat, small: nat(n) < .Succ(limit)) -> u64 {
     n
 };
 

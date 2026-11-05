@@ -13,9 +13,9 @@ Tail = (a: u8, rest: Array(u64, 0));
 Outer = (tail: Tail, b: u8);
 
 empty_has_no_size: NoSize(Array(u64, 0)) = _;
-tail_size: Eq(size(Tail), 8) = _;
-tail_align: Eq(align(Tail), 8) = _;
-outer_size: Eq(size(Outer), 16) = _;
+tail_size: size(Tail) == 8 = _;
+tail_align: align(Tail) == 8 = _;
+outer_size: size(Outer) == 16 = _;
 
 extern outer_sum: function (outer: Outer) -> u64;
 extern outer_of: function (a: u8, b: u8) -> Outer;

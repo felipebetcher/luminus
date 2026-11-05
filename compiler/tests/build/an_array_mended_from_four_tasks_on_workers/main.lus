@@ -37,7 +37,7 @@ home_of = function (w: Where) -> Nat {
     }
 };
 
-home_le = function (w: Where) -> Le(home_of(w), 1) {
+home_le = function (w: Where) -> home_of(w) <= 1 {
     match w {
         .Away { _ }
         .Home { _ }
@@ -48,7 +48,7 @@ home_le = function (w: Where) -> Le(home_of(w), 1) {
 // and the access to it where it is back, with what it holds.
 Range = tracked type (k: Nat, w: Where) {
     Out: Self(k, .Away),
-    Back(inside: Lt(k, 4), cells: ghost Array(u64, 4), filled: Filled(cells), access: Access(memory.at_offset(data, mul(4, k), count = 4), cells)): Self(k, .Home),
+    Back(inside: k < 4, cells: ghost Array(u64, 4), filled: Filled(cells), access: Access(memory.at_offset(data, 4 * k, count = 4), cells)): Self(k, .Home),
 };
 
 // Doubles the four numbers of range `k` in place, and gives their sum. The
@@ -61,7 +61,7 @@ twice = function (k: u64, range: Range(nat(k), .Home)) -> (total: u64, range: Ra
         total: u64 = 0,
         items: ghost Array(u64, 4) = cells,
         full: Filled(items) = filled,
-        access: Access(memory.at_offset(data, mul(4, nat(k)), count = 4), items),
+        access: Access(memory.at_offset(data, 4 * k, count = 4), items),
     ) {
         .Yes = i < 4 else { .No { (total, range = .Back(cells = items, filled = full)) } };
         x = values[i];
@@ -79,7 +79,7 @@ Homes = tracked type (n: Nat) {
         w1: ghost Where,
         w2: ghost Where,
         w3: ghost Where,
-        counted: Eq(add(home_of(w0), add(home_of(w1), add(home_of(w2), home_of(w3)))), n),
+        counted: home_of(w0) + { home_of(w1) + { home_of(w2) + home_of(w3) } } == n,
         r0: Range(0, w0),
         r1: Range(1, w1),
         r2: Range(2, w2),
@@ -98,14 +98,14 @@ scale = async function (k: u64, range: Range(nat(k), .Home)) -> (total: u64, ran
 
 // Range `k` is back. Where it was back already, two whole accesses would be
 // at one address, which `memory.apart` refutes (lang.md 4.6).
-come_back = tracked function (k: Nat, w: Where, range: Range(k, w), back: Range(k, .Home)) -> (range: Range(k, .Home), was: Eq(w, .Away)) {
+come_back = tracked function (k: Nat, w: Where, range: Range(k, w), back: Range(k, .Home)) -> (range: Range(k, .Home), was: w == .Away) {
     match range {
         .Out { (range = back, was = .Refl) }
         .Back(access = old) {
             .Back(access = again) = back;
             (fact = differ) = memory.apart(
-                a = memory.at_offset(data, mul(4, k), count = 4),
-                b = memory.at_offset(data, mul(4, k), count = 4),
+                a = memory.at_offset(data, 4 * k, count = 4),
+                b = memory.at_offset(data, 4 * k, count = 4),
                 left = old,
                 right = again,
             );
@@ -120,7 +120,7 @@ put = tracked function (
     k: Nat,
     homes: Homes(n),
     back: Range(k, .Home),
-) -> (homes: Homes(.Succ(n)), below: Lt(n, 4)) {
+) -> (homes: Homes(.Succ(n)), below: n < 4) {
     .Back(inside = inside, cells = cells, filled = filled, access = access) = back;
     .Homes(w0 = w0, w1 = w1, w2 = w2, w3 = w3, counted = counted, r0 = r0, r1 = r1, r2 = r2, r3 = r3) = homes;
     home_le(w0);
@@ -177,7 +177,7 @@ range_at = tracked function (
     at: Ref(Array(u64, m)),
     from: Nat,
     same: Eq(at, memory.at_offset(base, from, count = m)),
-    long: Eq(m, n),
+    long: m == n,
     cells: ghost Array(u64, m),
     filled: Filled(cells),
     access: Access(at, cells),
@@ -190,10 +190,10 @@ range_at = tracked function (
 // What is left of the array from range `i` on, all of it full.
 Rest = tracked type (i: Nat) {
     Rest(
-        within: Le(i, 4),
-        tail: ghost Array(u64, sub(16, mul(4, i))),
+        within: i <= 4,
+        tail: ghost Array(u64, sub(16, 4 * i)),
         full: Filled(tail),
-        access: Access(memory.at_offset(data, mul(4, i), count = sub(16, mul(4, i))), tail),
+        access: Access(memory.at_offset(data, 4 * i, count = sub(16, 4 * i)), tail),
     ),
 };
 
@@ -201,24 +201,24 @@ Rest = tracked type (i: Nat) {
 take_range = tracked function (
     i: Nat,
     j: Nat,
-    step: Eq(j, .Succ(i)),
-    inside: Lt(i, 4),
+    step: j == .Succ(i),
+    inside: i < 4,
     rest: Rest(i),
 ) -> (range: Range(i, .Home), rest: Rest(j)) {
     .Rest(tail = tail, full = full, access = held) = rest;
     .Refl = step;
-    whole = memory.at_offset(data, mul(4, i), count = sub(16, mul(4, i)));
-    within: Le(4, sub(16, mul(4, i))) = _;
+    whole = memory.at_offset(data, 4 * i, count = sub(16, 4 * i));
+    within: 4 <= sub(16, 4 * i) = _;
     (left = front, right = back) = memory.cut(at = whole, cells = tail, k = 4, within = within, access = held);
-    first = memory.offset_of_offset(data, mul(4, i), sub(16, mul(4, i)), 0, 4);
-    second = memory.offset_of_offset(data, mul(4, i), sub(16, mul(4, i)), 4, sub(sub(16, mul(4, i)), 4));
-    zero: Eq(add(mul(4, i), 0), mul(4, i)) = _;
-    four: Eq(add(mul(4, i), 4), mul(4, .Succ(i))) = _;
+    first = memory.offset_of_offset(data, 4 * i, sub(16, 4 * i), 0, 4);
+    second = memory.offset_of_offset(data, 4 * i, sub(16, 4 * i), 4, sub(sub(16, 4 * i), 4));
+    zero: 4 * i + 0 == 4 * i = _;
+    four: 4 * i + 4 == mul(4, .Succ(i)) = _;
     (cells = c, filled = fc, access = a) = range_at(
         base = data,
         at = memory.at_offset(whole, 0, count = 4),
         n = 4,
-        from = mul(4, i),
+        from = 4 * i,
         same = trans(first, cong(function (z) { memory.at_offset(data, z, count = 4) }, zero)),
         long = .Refl,
         cells = take(4, tail),
@@ -226,10 +226,10 @@ take_range = tracked function (
     );
     (cells = d, filled = fd, access = b) = range_at(
         base = data,
-        at = memory.at_offset(whole, 4, count = sub(sub(16, mul(4, i)), 4)),
-        n = sub(16, mul(4, .Succ(i))),
-        from = mul(4, .Succ(i)),
-        same = trans(second, cong(function (z) { memory.at_offset(data, z, count = sub(sub(16, mul(4, i)), 4)) }, four)),
+        at = memory.at_offset(whole, 4, count = sub(sub(16, 4 * i), 4)),
+        n = sub(16, 4 * .Succ(i)),
+        from = 4 * .Succ(i),
+        same = trans(second, cong(function (z) { memory.at_offset(data, z, count = sub(sub(16, 4 * i), 4)) }, four)),
         cells = drop(4, tail),
         access = back,
     );
@@ -242,9 +242,9 @@ End = tracked type {
 };
 
 // What is left past the four ranges: no cell, at the end of the array.
-the_end = tracked function (i: Nat, past: Le(4, i), rest: Rest(i)) -> (end: End) {
+the_end = tracked function (i: Nat, past: 4 <= i, rest: Rest(i)) -> (end: End) {
     .Rest(within = within, tail = tail, full = full, access = left) = rest;
-    four: Eq(i, 4) = _;
+    four: i == 4 = _;
     .Refl = four;
     (end = .End(tail = tail, full = full, access = left))
 };
@@ -289,16 +289,16 @@ join_ranges = tracked function (
     fx: Filled(x),
     fy: Filled(y),
     left: Access(memory.at_offset(base, from, count = m), x),
-    right: Access(memory.at_offset(base, add(from, m), count = n), y),
-) -> (cells: ghost Array(u64, add(m, n)), filled: Filled(cells), access: Access(memory.at_offset(base, from, count = add(m, n)), cells)) {
-    whole = memory.at_offset(base, from, count = add(m, n));
-    zero: Eq(add(from, 0), from) = _;
+    right: Access(memory.at_offset(base, from + m, count = n), y),
+) -> (cells: ghost Array(u64, m + n), filled: Filled(cells), access: Access(memory.at_offset(base, from, count = m + n), cells)) {
+    whole = memory.at_offset(base, from, count = m + n);
+    zero: from + 0 == from = _;
     (cells = x2, filled = fx2, access = front) = range_at(
         base = whole,
         at = memory.at_offset(base, from, count = m),
         n = m,
         from = 0,
-        same = trans(cong(function (z) { memory.at_offset(base, z, count = m) }, sym(zero)), sym(memory.offset_of_offset(base, from, add(m, n), 0, m))),
+        same = trans(cong(function (z) { memory.at_offset(base, z, count = m) }, sym(zero)), sym(memory.offset_of_offset(base, from, m + n, 0, m))),
         long = .Refl,
         cells = x,
         filled = fx,
@@ -306,15 +306,15 @@ join_ranges = tracked function (
     );
     (cells = y2, filled = fy2, access = back) = range_at(
         base = whole,
-        at = memory.at_offset(base, add(from, m), count = n),
-        n = sub(add(m, n), m),
+        at = memory.at_offset(base, from + m, count = n),
+        n = sub(m + n, m),
         from = m,
-        same = sym(memory.offset_of_offset(base, from, add(m, n), m, n)),
+        same = sym(memory.offset_of_offset(base, from, m + n, m, n)),
         cells = y,
         filled = fy,
         access = right,
     );
-    within: Le(m, add(m, n)) = _;
+    within: m <= m + n = _;
     (access = joined) = memory.mend(at = whole, k = m, within = within, front = x2, back = y2, part = 1, left = front, right = back);
     (cells = append(x2, y2), access = joined)
 };
@@ -327,7 +327,7 @@ Whole = tracked type {
 // The four ranges back and the empty end, mended into the whole array.
 gather = tracked function (
     n: Nat,
-    four: Eq(n, 4),
+    four: n == 4,
     homes: Homes(n),
     end: End,
 ) -> (whole: Whole) {

@@ -5,7 +5,7 @@
 
 (Event, Host, exit, Exited) = std.effects;
 
-first = function (done: List(Event), host: Host(done), width: const Width) -> (x: Integer(.Unsigned, width), small: Lt(nat(x), 10), host) {
+first = function (done: List(Event), host: Host(done), width: const Width) -> (x: Integer(.Unsigned, width), small: nat(x) < 10, host) {
     match width {
         .W8 { (x = 3, host = host) }
         .W16 { (x = 4, host = host) }

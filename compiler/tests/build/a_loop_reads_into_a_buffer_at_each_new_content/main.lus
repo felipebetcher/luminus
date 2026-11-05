@@ -23,7 +23,7 @@ pulls = async function (
     size: usize,
     buffer: Ref(Array(u8, nat(size))),
     items: List(u8),
-    long: Eq(length(items), nat(size)),
+    long: length(items) == size,
     bound: Bound,
     open: Open(file, .NonBlocking),
     access: Access(buffer, items),

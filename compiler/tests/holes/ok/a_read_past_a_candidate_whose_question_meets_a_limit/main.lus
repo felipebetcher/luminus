@@ -5,7 +5,7 @@
 
 (Ref, Access) = std.memory;
 
-Deep = type { Deep(k: u64, same: Eq(k, 3)) };
+Deep = type { Deep(k: u64, same: k == 3) };
 Three = type { Three(d: Deep) };
 Two = type { Two(c: Three) };
 One = type { One(b: Two) };
@@ -13,6 +13,6 @@ One = type { One(b: Two) };
 get = function (p: Ref(u64), q: Ref(u64), deep: ghost One, pa: Access(p, .Init(1)), qa: Access(q, .Init(2)))
     -> (n: u64, pa: Access(p, .Init(1)), qa: Access(q, .Init(2))) {
     n = q.deref;
-    two: Eq(n, 2) = _;
+    two: n == 2 = _;
     (n)
 };

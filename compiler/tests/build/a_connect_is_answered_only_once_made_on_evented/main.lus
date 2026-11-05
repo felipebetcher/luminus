@@ -80,7 +80,7 @@ serve = async function (until: Instant, last: Instant, place: Endpoint) -> u64 {
         }
     };
     .Accept(result = taken, file = heard, open = listen_open) = driver.accept(file = listener, bound = .Bound(until, shielded = .No), open = listening).await;
-    heard_is: Eq(heard, listener) = .Refl;
+    heard_is: heard == listener = .Refl;
     .Refl = heard_is;
     .Ok(value = .Accepted(file = server, open = serving)) = taken else {
         .Error {
@@ -159,7 +159,7 @@ both = async function () -> u64 {
     .Yield = driver.yield_now().await;
 
     .Connect(result = connected, file = dialed, open = connected_open) = driver.connect(file = client, to = place, bound = .Bound(until, shielded = .No), open = connecting).await;
-    dialed_is: Eq(dialed, client) = .Refl;
+    dialed_is: dialed == client = .Refl;
     match connected {
         .Ok { }
         .Error { puts(text = "the client could not connect"); }
@@ -172,7 +172,7 @@ both = async function () -> u64 {
     // The client's registration is now for writes, and this task's.
     .Ready(result = room, file = asked, open = room_open) = driver.ready(file = client, interest = .Writable, bound = .Bound(until, shielded = .No), waits = .NonBlocking, open = sent_open).await;
     .Refl = dialed_is;
-    asked_is: Eq(asked, client) = .Refl;
+    asked_is: asked == client = .Refl;
     match room {
         .Ok { }
         .Error { puts(text = "the client was not writable"); }
@@ -182,7 +182,7 @@ both = async function () -> u64 {
     .Connect(result = queued, file = filled, open = first_open) = driver.connect(file = first, to = there, bound = .Bound(until, shielded = .No), open = firsting).await;
     .Refl = dialed_is;
     .Refl = asked_is;
-    filled_is: Eq(filled, first) = .Refl;
+    filled_is: filled == first = .Refl;
     match queued {
         .Ok { }
         .Error { puts(text = "the first connection to the full listener was not made"); }
@@ -193,7 +193,7 @@ both = async function () -> u64 {
     .Refl = dialed_is;
     .Refl = asked_is;
     .Refl = filled_is;
-    tried_is: Eq(tried, pending) = .Refl;
+    tried_is: tried == pending = .Refl;
     .Refl = tried_is;
     timed_out: u64 = match made {
         .Ok {

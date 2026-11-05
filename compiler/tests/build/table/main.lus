@@ -17,7 +17,7 @@ table: Array(u64, 4) = [1, 2, 4, 8];
 limit: u64 = 20;
 pair: Pair = .Pair(left = 3, right = 4);
 
-power = function (index: u64, inside: Lt(nat(index), 4)) -> u64 {
+power = function (index: u64, inside: nat(index) < 4) -> u64 {
     entry = table.ref;
     entry[index]
 };

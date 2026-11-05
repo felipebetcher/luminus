@@ -10,7 +10,7 @@
 pub Padded = type { Padded(small: u8, middle: u32, wide: u64, last: u16) };
 
 // An erased field has no bytes.
-pub Proved = type { Proved(count: u32, below: Lt(nat(count), 10), shadow: ghost u64) };
+pub Proved = type { Proved(count: u32, below: nat(count) < 10, shadow: ghost u64) };
 
 // Three constructors: a tag, one word, then the fields of each.
 pub Shape = type {
@@ -30,29 +30,29 @@ pub Link = type { End, Next(at: Ref(u64)) };
 // A record of records.
 pub Nested = type { Nested(first: u8, shape: Shape, pair: (low: u8, high: u16), link: Link, padded: Padded) };
 
-pub padded_size: Eq(size(Padded), 24) = _;
-pub padded_align: Eq(align(Padded), 8) = _;
-pub tuple_size: Eq(size((a: u8, b: u32, c: u16)), 12) = _;
-pub tuple_align: Eq(align((a: u8, b: u32, c: u16)), 4) = _;
-pub named_tuple_size: Eq(size((low: u8, high: u64)), 16) = _;
-pub proved_size: Eq(size(Proved), 4) = _;
-pub proved_align: Eq(align(Proved), 4) = _;
-pub shape_size: Eq(size(Shape), 24) = _;
-pub shape_align: Eq(align(Shape), 8) = _;
-pub colour_size: Eq(size(Colour), 1) = _;
-pub colour_align: Eq(align(Colour), 1) = _;
-pub hue_size: Eq(size(Hue), 0) = _;
-pub link_size: Eq(size(Link), 8) = _;
-pub link_align: Eq(align(Link), 8) = _;
-pub nested_size: Eq(size(Nested), 72) = _;
-pub nested_align: Eq(align(Nested), 8) = _;
-pub array_size: Eq(size(Array(Padded, 3)), 72) = _;
-pub unaligned_align: Eq(align(Unaligned(Shape)), 1) = _;
-pub unaligned_size: Eq(size(Unaligned(Shape)), 24) = _;
+pub padded_size: size(Padded) == 24 = _;
+pub padded_align: align(Padded) == 8 = _;
+pub tuple_size: size((a: u8, b: u32, c: u16)) == 12 = _;
+pub tuple_align: align((a: u8, b: u32, c: u16)) == 4 = _;
+pub named_tuple_size: size((low: u8, high: u64)) == 16 = _;
+pub proved_size: size(Proved) == 4 = _;
+pub proved_align: align(Proved) == 4 = _;
+pub shape_size: size(Shape) == 24 = _;
+pub shape_align: align(Shape) == 8 = _;
+pub colour_size: size(Colour) == 1 = _;
+pub colour_align: align(Colour) == 1 = _;
+pub hue_size: size(Hue) == 0 = _;
+pub link_size: size(Link) == 8 = _;
+pub link_align: align(Link) == 8 = _;
+pub nested_size: size(Nested) == 72 = _;
+pub nested_align: align(Nested) == 8 = _;
+pub array_size: size(Array(Padded, 3)) == 72 = _;
+pub unaligned_align: align(Unaligned(Shape)) == 1 = _;
+pub unaligned_size: size(Unaligned(Shape)) == 24 = _;
 
 // A closed type is read the same under the binders of a function.
-pub inside = function (count: Nat, fits: Eq(count, size((low: u8, high: u64)))) -> Eq(count, 16) { _ };
-pub cells = function (count: Nat, some: Lt(0, count)) -> Le(add(size(Shape), 24), mul(size(Shape), 2)) { _ };
+pub inside = function (count: Nat, fits: count == size((low: u8, high: u64))) -> count == 16 { _ };
+pub cells = function (count: Nat, some: 0 < count) -> size(Shape) + 24 <= size(Shape) * 2 { _ };
 
 // Indices that leave one constructor at each instance need no tag: each
 // constructor is a record at offset 0, and the size is one number at every
@@ -61,20 +61,20 @@ pub Pick = type (wide: Bool) {
     Wide(low: u64, high: u64): Self(.Yes),
     Narrow(small: u32): Self(.No),
 };
-pub pick_wide: Eq(size(Pick(.Yes)), 16) = _;
-pub pick_narrow: Eq(size(Pick(.No)), 16) = _;
-pub pick_any = function (wide: Bool) -> Eq(size(Pick(wide)), 16) { _ };
-pub pick_align = function (wide: Bool) -> Eq(align(Pick(wide)), 8) { _ };
+pub pick_wide: size(Pick(.Yes)) == 16 = _;
+pub pick_narrow: size(Pick(.No)) == 16 = _;
+pub pick_any = function (wide: Bool) -> size(Pick(wide)) == 16 { _ };
+pub pick_align = function (wide: Bool) -> align(Pick(wide)) == 8 { _ };
 
 // A function that runs is a code address, and a thread one word.
-pub code_size: Eq(size(function (x: u64) -> u64), 8) = _;
-pub address_any = function (T: Type) -> Eq(size(Ref(T)), 8) { _ };
-pub thread_size: Eq(size(Thread(u64)), 8) = _;
-pub thread_align: Eq(align(Thread(u64)), 8) = _;
+pub code_size: size(function (x: u64) -> u64) == 8 = _;
+pub address_any = function (T: Type) -> size(Ref(T)) == 8 { _ };
+pub thread_size: size(Thread(u64)) == 8 = _;
+pub thread_align: align(Thread(u64)) == 8 = _;
 
 // A size is a `Nat` with no bound: an array of arrays whose size passes 64
 // bits has the exact number, and so does a record that holds it.
 pub Huge = type { Huge(cells: Array(Array(u64, 4294967296), 4294967296), last: u8) };
-pub huge_size: Eq(size(Array(Array(u64, 4294967296), 4294967296)), 147573952589676412928) = _;
-pub huge_record: Eq(size(Huge), 147573952589676412936) = _;
-pub huge_align: Eq(align(Huge), 8) = _;
+pub huge_size: size(Array(Array(u64, 4294967296), 4294967296)) == 147573952589676412928 = _;
+pub huge_record: size(Huge) == 147573952589676412936 = _;
+pub huge_align: align(Huge) == 8 = _;

@@ -19,8 +19,8 @@ pub probe = function (
     b: Nat,
     c: Nat,
     d: Nat,
-    first: Eq(a, c),
-    second: Eq(b, d),
+    first: a == c,
+    second: b == d,
     s: Span(a, b),
 ) -> u64 {
     width_of(s, c = c, d = d)

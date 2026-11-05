@@ -8,12 +8,12 @@
 
 Holds = ghost type (T: linear Type, n: Nat, slots: Array(T, n)) {
     Holds(
-        full: function (i: Nat, lt: Lt(i, n)) -> Full(content_at(slots, i)),
-        again: function (i: Nat, lt: Lt(i, n)) -> Full(content_at(slots, i)),
+        full: function (i: Nat, lt: i < n) -> Full(content_at(slots, i)),
+        again: function (i: Nat, lt: i < n) -> Full(content_at(slots, i)),
     ),
 };
 
-pushed = function (T: linear Type, n: Nat, slots: Array(T, n), t: Nat, item: T, filled: Filled(item), holds: Holds(slots), within: Lt(t, n), capturable: Capturable(T)) -> Holds(update(slots, t, item)) {
+pushed = function (T: linear Type, n: Nat, slots: Array(T, n), t: Nat, item: T, filled: Filled(item), holds: Holds(slots), within: t < n, capturable: Capturable(T)) -> Holds(update(slots, t, item)) {
     .Holds(
         function (i, lt) {
             match eq_nat(a = t, b = i) {

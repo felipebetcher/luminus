@@ -14,6 +14,6 @@ pub f = function (x0: u32, x2: i16) -> u32 {
     }
 };
 
-pub below = function (x: i16) -> Lt(pattern(x), 65536) {
+pub below = function (x: i16) -> pattern(x) < 65536 {
     _
 };

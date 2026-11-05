@@ -53,7 +53,7 @@ Never = function (from: Piece, to: Piece) -> ghost Type {
     Empty
 };
 
-piece_unit = function (a: Piece) -> Eq(piece_join(.Free, a), a) {
+piece_unit = function (a: Piece) -> piece_join(.Free, a) == a {
     .Refl
 };
 
@@ -102,8 +102,8 @@ Only = function (at: Ref(u64)) -> Kind {
 // What a thread has added, `count`: nothing while the content holds its
 // receipt, and one once it holds its ticket.
 Slot = tracked type (ticket: Name, receipt: Name, count: Nat) {
-    Waiting(paid: Mark(receipt), zero: Eq(count, 0)),
-    Added(left: Mark(ticket), one: Eq(count, 1)),
+    Waiting(paid: Mark(receipt), zero: count == 0),
+    Added(left: Mark(ticket), one: count == 1),
 };
 
 // The content of the invariant: the counter, which holds what the two threads
@@ -114,7 +114,7 @@ Counter = function (at: Ref(u64), id: Name, t1: Name, r1: Name, t2: Name, r2: Na
         a: Nat,
         b: Nat,
         value: ghost u64,
-        sum: Eq(nat(value), add(a, b)),
+        sum: value == a + b,
         cell: SeqCell(at, id, value),
         first: Slot(t1, r1, a),
         second: Slot(t2, r2, b),
@@ -129,7 +129,7 @@ pay = tracked function (
     count: Nat,
     slot: Slot(ticket, receipt, count),
     mine: Mark(ticket),
-) -> (slot: Slot(ticket, receipt, 1), paid: Mark(receipt), zero: Eq(count, 0)) {
+) -> (slot: Slot(ticket, receipt, 1), paid: Mark(receipt), zero: count == 0) {
     match slot {
         .Waiting(paid = given, zero = none) {
             (slot = .Added(left = mine, one = .Refl), paid = given, zero = none)
@@ -142,7 +142,7 @@ pay = tracked function (
 
 // A thread has added one at most.
 at_most = function (ticket: Name, receipt: Name, count: Nat, slot: ghost Slot(ticket, receipt, count))
-    -> Le(count, 1) {
+    -> count <= 1 {
     match slot {
         .Waiting(zero = none) { _ }
         .Added(one = once) { _ }
@@ -156,7 +156,7 @@ paid_for = tracked function (
     count: Nat,
     slot: Slot(ticket, receipt, count),
     paid: Mark(receipt),
-) -> (slot, paid, one: Eq(count, 1)) {
+) -> (slot, paid, one: count == 1) {
     match slot {
         .Waiting(paid = other) {
             match clash(left = other, right = paid).never { }
@@ -376,7 +376,7 @@ main = function (host: Host(.Nil)) -> Exited {
         inside = (a = left, b = right, sum = total, first = in_1, second = in_2),
     );
     atomic.at_elim(saw = here, kept = lent);
-    proved: Eq(nat(got), 2) = _;
+    proved: nat(got) == 2 = _;
     // The two halves are back: the invariant ends, the marks are given up,
     // and the whole Seen gives the access to `counter` again.
     (inside = (first = end_1, second = end_2)) = invariant.cancel(handle = fact);

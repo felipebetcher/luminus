@@ -6,10 +6,10 @@
 
 (Nat, Eq, List, length) = std.prelude;
 
-other = function (items: List(u64), same: Eq(items, [1, 2, 3, 4])) -> Eq(length(items), 3) {
+other = function (items: List(u64), same: items == [1, 2, 3, 4]) -> length(items) == 3 {
     _   //~ ERROR LUS3001
 };
 
-open = function (items: List(u64), rest: List(u64), same: Eq(items, .Cons(1, rest))) -> Eq(length(items), 1) {
+open = function (items: List(u64), rest: List(u64), same: items == .Cons(1, rest)) -> length(items) == 1 {
     _   //~ ERROR LUS3001
 };

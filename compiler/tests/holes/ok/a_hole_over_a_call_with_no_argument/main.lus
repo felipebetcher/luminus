@@ -7,10 +7,10 @@ pub three = function () -> Nat {
     3
 };
 
-pub same: Eq(three(), 3) = .Refl;
+pub same: three() == 3 = .Refl;
 
-pub decided: Eq(add(three(), 1), 4) = _;
+pub decided: three() + 1 == 4 = _;
 
-pub shifted = function (n: Nat) -> Eq(add(n, three()), add(3, n)) {
+pub shifted = function (n: Nat) -> n + three() == 3 + n {
     _
 };

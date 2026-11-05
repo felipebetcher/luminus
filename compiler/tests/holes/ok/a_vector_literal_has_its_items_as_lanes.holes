@@ -76,7 +76,7 @@ hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:22
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:22:16
   goal Lt(15, std.simd.count(X16))
   decided
-hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:23:34
+hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:23:32
   goal Le(pattern(255), 255)
   decided
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:29:16
@@ -175,6 +175,6 @@ hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35
 hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:35:40
   goal Lt(31, std.simd.count(X32))
   decided
-hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:39:36
+hole compiler/tests/holes/ok/a_vector_literal_has_its_items_as_lanes/main.lus:39:29
   goal Eq(pattern(x), nat(x))
   decided

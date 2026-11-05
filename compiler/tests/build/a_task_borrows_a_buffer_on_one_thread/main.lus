@@ -29,7 +29,7 @@ largest = function (
     n: u64,
     values: Ref(Array(u64, nat(n))),
     items: List(u64),
-    long: Eq(length(items), nat(n)),
+    long: length(items) == n,
     access: Access(values, items),
 ) -> (most: u64, access: Access(values, items)) {
     loop (i: u64 = 0, most: u64 = 0) {
@@ -49,7 +49,7 @@ largest_later = async function (
     n: u64,
     values: Ref(Array(u64, nat(n))),
     items: List(u64),
-    long: Eq(length(items), nat(n)),
+    long: length(items) == n,
     access: Access(values, items),
 ) -> (most: u64, access: Access(values, items)) {
     (until) = wake_at(duration = short);
@@ -67,7 +67,7 @@ lend = function (
     rt: Loop(inline, inst, thread),
     values: Ref(Array(u64, 4)),
     items: List(u64),
-    long: Eq(length(items), 4),
+    long: length(items) == 4,
     access: Access(values, items),
     root: Mask(thread, .Top),
     may: Blocking,

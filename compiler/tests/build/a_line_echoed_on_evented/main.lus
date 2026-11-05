@@ -87,7 +87,7 @@ echo = async function (
     .Connect(result = connected, file = dialed, open = connected_open) = driver.connect(file = client, to = address, bound = .Bound(until, shielded = .No), open = connecting).await;
     // A token a reply gives back is kept across a later `await` with the
     // equation that it is of the descriptor asked.
-    dialed_is: Eq(dialed, client) = .Refl;
+    dialed_is: dialed == client = .Refl;
     .Ok = connected else {
         .Error {
             give_up(listener, client, listening = listening, connecting = connected_open);
@@ -96,7 +96,7 @@ echo = async function (
     };
     puts(text = "the client connected");
     .Accept(result = taken, file = heard, open = listen_open) = driver.accept(file = listener, bound = .Bound(until, shielded = .No), open = listening).await;
-    heard_is: Eq(heard, listener) = .Refl;
+    heard_is: heard == listener = .Refl;
     .Refl = dialed_is;
     .Ok(value = .Accepted(file = server, open = serving)) = taken else {
         .Error {
@@ -114,7 +114,7 @@ echo = async function (
             0
         }
     };
-    served_is: Eq(served, server) = .Refl;
+    served_is: served == server = .Refl;
     (echoed, open = echoed_open) = echo_back(file = server, open = server_open);
     .Ready(result = answered, file = asked, open = answered_open) = driver.ready(file = client, interest = .Readable, bound = .Bound(until, shielded = .No), waits = .NonBlocking, open = sent_open).await;
     .Ok = answered else {
@@ -126,7 +126,7 @@ echo = async function (
     };
     .Refl = heard_is;
     .Refl = served_is;
-    asked_is: Eq(asked, client) = .Refl;
+    asked_is: asked == client = .Refl;
     (same, open = read_open) = read_line(file = client, open = answered_open);
     match same == 1 {
         .Yes { puts(text = "the line came back"); }

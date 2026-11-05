@@ -11,13 +11,13 @@ fill = function (
     count: u64,
     values: Ref(Array(u64, nat(count))),
     access: Access(values, [.Uninit; nat(count)]),
-    small: Lt(nat(count), pow2(32)),
+    small: count < pow2(32),
 ) -> (cells: ghost Array(u64, nat(count)), access: Access(values, cells)) {
     loop (
         i: u64 = 0,
         xs: List(u64) = .Nil,
-        xs_ok: Eq(nat(i), length(xs)),
-        i_ok: Le(nat(i), nat(count)),
+        xs_ok: i == length(xs),
+        i_ok: nat(i) <= nat(count),
         cells: ghost Array(u64, nat(count)),
         cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(u64))),
         access: Access(values, cells),

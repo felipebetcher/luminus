@@ -8,6 +8,6 @@ bad = function (n: Nat, m: Nat) -> Nat {
         .Zero { mut k = m; }
         .Succ(p) { }
     };
-    same: Eq(k, n) = .Refl;   //~ ERROR LUS2001
+    same: k == n = .Refl;   //~ ERROR LUS2001
     k
 };

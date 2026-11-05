@@ -6,7 +6,7 @@
 bytes = std.bytes;
 
 Proved = type {
-    Proved(n: u64, small: Lt(nat(n), 10)),
+    Proved(n: u64, small: nat(n) < 10),
 };
 
 again = function (item: Proved) -> (n: u8, valid: bytes.Valid(Proved, bytes.to_bytes(item))) {

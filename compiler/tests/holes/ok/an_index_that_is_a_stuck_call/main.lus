@@ -3,14 +3,14 @@
 // match whose index is a stuck call keeps both constructors and accepts.
 // Each branch reads its equation in a hole (lang.md 3.1).
 
-stuck = function (a: Nat, b: Nat, proof: Le(.Zero, add(a, b))) -> Nat {
+stuck = function (a: Nat, b: Nat, proof: .Zero <= a + b) -> Nat {
     match proof {
         .LeRefl {
-            none: Le(add(a, b), 0) = _;
+            none: a + b <= 0 = _;
             .Zero
         }
         .LeStep(rest) {
-            some: Lt(0, add(a, b)) = _;
+            some: 0 < a + b = _;
             .Zero
         }
     }

@@ -3,6 +3,6 @@
 // that satisfy the hypothesis, and not as a goal that is not read.
 // The marker is on the hole.
 
-g = function (a: Nat) -> Not(Not(Le(a, 3))) {
+g = function (a: Nat) -> Not(Not(a <= 3)) {
     _   //~ ERROR LUS3001
 };

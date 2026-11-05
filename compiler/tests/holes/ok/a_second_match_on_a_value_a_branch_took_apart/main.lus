@@ -10,12 +10,12 @@ Vect = type (n: Nat) {
 };
 
 again = function (n: Nat, v: Vect(.Succ(n))) -> Nat {
-    long: Lt(n, .Succ(n)) = _;
+    long: n < .Succ(n) = _;
     match v {
         .VCons(h, t) {
             match v {
                 .VCons(g, u) {
-                    same: Eq(v, .VCons(h, t)) = .Refl;
+                    same: v == .VCons(h, t) = .Refl;
                     g
                 }
             }

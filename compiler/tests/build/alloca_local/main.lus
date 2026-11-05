@@ -10,7 +10,7 @@
 (Host, exit, Exited) = std.effects;
 (alloca) = std.memory;
 
-last = function (n: u64, some: Lt(0, nat(n))) -> u64 {
+last = function (n: u64, some: 0 < nat(n)) -> u64 {
     (at, access) = alloca(count = n, T = u64);
     mut at[n - 1] = 9;
     at[n - 1]

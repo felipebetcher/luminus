@@ -152,7 +152,7 @@ serve = async function (
         match accepts(stopping, live) == 1 {
             .Yes {
                 .Accept(result = taken, file = heard, open = back) = driver.accept(file = ear, bound = .Bound(until = late, shielded = .No), open = usable).await;
-                heard_is: Eq(heard, ear) = .Refl;
+                heard_is: heard == ear = .Refl;
                 match taken {
                     // The deadline ends the accept: the server stops the
                     // handlers, and the next turns join them.

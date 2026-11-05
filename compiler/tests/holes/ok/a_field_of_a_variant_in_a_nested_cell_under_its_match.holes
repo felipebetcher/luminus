@@ -1,4 +1,4 @@
-hole compiler/tests/holes/ok/a_field_of_a_variant_in_a_nested_cell_under_its_match/main.lus:16:37
+hole compiler/tests/holes/ok/a_field_of_a_variant_in_a_nested_cell_under_its_match/main.lus:16:35
   goal Eq(want.op.file, want.op.file)
   hypothesis the `whole` that `.Read` leaves out at line 14: Eq(nat(want.op.size), want.op.n)
   hypothesis the `full` that `.Read` leaves out at line 14: Filled(want.op.before)

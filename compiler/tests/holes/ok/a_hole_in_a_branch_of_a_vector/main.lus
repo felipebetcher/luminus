@@ -11,7 +11,7 @@ grow = function (n: Nat, v: Vect(n)) -> Nat {
     match v {
         .VNil { 0 }
         .VCons(x, t) {
-            fact: Lt(0, add(n, 1)) = _;
+            fact: 0 < n + 1 = _;
             x
         }
     }

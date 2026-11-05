@@ -18,17 +18,17 @@ held_of = function (state: Pieces) -> List(Nat) {
 };
 
 same = function (rest: Pieces, n: Nat)
-    -> Eq(held_of(rest), held_of(.Pieces(variable_join(.Free, rest.book), n))) {
+    -> held_of(rest) == held_of(.Pieces(variable_join(.Free, rest.book), n)) {
     .Refl
 };
 
 decided = function (rest: Pieces, n: Nat)
-    -> Eq(held_of(rest), held_of(.Pieces(variable_join(.Free, rest.book), n))) {
+    -> held_of(rest) == held_of(.Pieces(variable_join(.Free, rest.book), n)) {
     _
 };
 
 lengths = function (rest: Pieces, n: Nat)
-    -> Eq(length(held_of(rest)), length(held_of(.Pieces(variable_join(.Free, rest.book), n)))) {
+    -> length(held_of(rest)) == length(held_of(.Pieces(variable_join(.Free, rest.book), n))) {
     held = same(rest, n);
     _
 };

@@ -12,7 +12,7 @@
 (Host, exit, Exited) = std.effects;
 (alloca) = std.memory;
 
-turns = function (n: u64, some: Lt(0, nat(n))) -> u64 {
+turns = function (n: u64, some: 0 < nat(n)) -> u64 {
     loop (i: u64 = 0, seen: u64 = 0) {
         .Yes = i < 100000 else {
             .No { seen }

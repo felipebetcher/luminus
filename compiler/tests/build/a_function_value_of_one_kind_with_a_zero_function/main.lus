@@ -4,13 +4,13 @@
 
 (Host, puts) = std.effects;
 
-lift = function (f: function (x: Nat) -> Nat, a: Nat, b: Nat, same: Eq(a, b)) -> Eq(f(a), f(b)) {
+lift = function (f: function (x: Nat) -> Nat, a: Nat, b: Nat, same: a == b) -> f(a) == f(b) {
     cong(f, same)
 };
 
-double = function (n: Nat) -> Nat { add(n, n) };
+double = function (n: Nat) -> Nat { n + n };
 
-twice = function (a: Nat, b: Nat, same: Eq(a, b)) -> Eq(double(a), double(b)) {
+twice = function (a: Nat, b: Nat, same: a == b) -> double(a) == double(b) {
     lift(double, same)
 };
 

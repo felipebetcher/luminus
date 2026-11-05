@@ -28,10 +28,10 @@ start = memory.static(value = 22, T = u64);
 
 // `at` holds `pair.n`, and the type of `below` names it.
 held = function (start: u64) -> u64 {
-    found: (at: u64, below: Less(at, 10)) = loop (i: u64 = start) {
+    found: (at: u64, below: at < 10) = loop (i: u64 = start) {
         match i < 10 {
             .Yes(proof = small) {
-                pair: (n: u64, fits: Less(n, 10)) = (n = i, fits = small);
+                pair: (n: u64, fits: n < 10) = (n = i, fits = small);
                 (at = pair.n, below = pair.fits)
             }
             .No { self(i = i - 3) }
@@ -43,7 +43,7 @@ held = function (start: u64) -> u64 {
 
 // The type of `below` named the state `i`; the exit holds it first.
 named = function (start: u64) -> u64 {
-    found: (i: u64, count: u64, below: Less(i, 10)) = loop (i: u64 = start) {
+    found: (i: u64, count: u64, below: i < 10) = loop (i: u64 = start) {
         match i < 10 {
             .Yes(proof = small) { (i, count = start, below = small) }
             .No { self(i = i - 3) }

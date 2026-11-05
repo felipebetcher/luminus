@@ -17,7 +17,7 @@ pub run = function (done: List(Event), host: Host(done), n: u64) -> Result((done
     .No = n == 0 else {
         .Yes { .Error(reason = exit(status = 1)) }
     };
-    known: Lt(0, nat(n)) = _;
+    known: 0 < nat(n) = _;
     vec.deallocate(vector = kept);
     close_heap();
     .Ok(value = { })

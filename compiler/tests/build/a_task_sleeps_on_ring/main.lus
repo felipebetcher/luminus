@@ -21,7 +21,7 @@ wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> 
 
 // 1 where the clock reads `until` or later, and 0 where it does not.
 reached = function (done: List(Event), host: Host(done), until: Instant)
-    -> (host: Host(append(_, done)), result: u64, bit: Le(nat(result), 1)) {
+    -> (host: Host(append(_, done)), result: u64, bit: nat(result) <= 1) {
     .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (result = 0) } };
     match now < until {
         .Yes { (result = 0) }

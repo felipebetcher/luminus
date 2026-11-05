@@ -12,8 +12,8 @@
 (Host, exit, Exited) = std.effects;
 (alloca) = std.memory;
 
-turns = function (n: u64, some: Lt(0, nat(n))) -> u64 {
-    loop outer (i: u64 = 0, found: u64 = 0, found_ok: Le(nat(found), nat(i))) {
+turns = function (n: u64, some: 0 < nat(n)) -> u64 {
+    loop outer (i: u64 = 0, found: u64 = 0, found_ok: nat(found) <= nat(i)) {
         .Yes = i < 90000 else { .No { found } };
         match i % 3 == 0 {
             .Yes { self(i = i + 1, found = found + 1) }

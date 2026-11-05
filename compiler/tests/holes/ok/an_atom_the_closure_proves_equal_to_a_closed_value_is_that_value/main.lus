@@ -9,28 +9,28 @@
 
 (Nat, Eq, Le, List, length, append, Unit) = std.prelude;
 
-taken = function (p: (items: List(u64), same: Eq(items, [1, 2, 3, 4]))) -> Unit {
+taken = function (p: (items: List(u64), same: items == [1, 2, 3, 4])) -> Unit {
     match p.same {
         .Refl {
-            long: Eq(length(p.items), 4) = _;
+            long: length(p.items) == 4 = _;
             .Unit
         }
     }
 };
 
-open = function (x: u64, items: List(u64), same: Eq(items, [x, 2])) -> Le(length(items), 2) {
+open = function (x: u64, items: List(u64), same: items == [x, 2]) -> length(items) <= 2 {
     _
 };
 
 nested = function (
     items: List(u64),
     more: List(u64),
-    one: Eq(items, [1, 2]),
-    two: Eq(more, [3]),
-) -> Eq(length(append(items, more)), 3) {
+    one: items == [1, 2],
+    two: more == [3],
+) -> length(append(items, more)) == 3 {
     _
 };
 
-field = function (p: (count: Nat, size: Nat), same: Eq(p, (4, 2))) -> Le(p.count, 4) {
+field = function (p: (count: Nat, size: Nat), same: p == (4, 2)) -> p.count <= 4 {
     _
 };

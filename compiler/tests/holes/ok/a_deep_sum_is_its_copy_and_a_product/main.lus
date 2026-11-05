@@ -17,21 +17,21 @@
 sum = function (n: Nat, x: Nat) -> Nat {
     match n {
         .Zero { x }
-        .Succ(m) { add(self(m, x), x) }
+        .Succ(m) { self(m, x) + x }
     }
 };
 
 other = function (n: Nat, x: Nat) -> Nat {
     match n {
         .Zero { x }
-        .Succ(m) { add(self(m, x), x) }
+        .Succ(m) { self(m, x) + x }
     }
 };
 
-same = function (x: Nat) -> Eq(sum(64, x), other(64, x)) {
+same = function (x: Nat) -> sum(64, x) == other(64, x) {
     .Refl
 };
 
-times = function (x: Nat) -> Eq(sum(256, x), mul(257, x)) {
+times = function (x: Nat) -> sum(256, x) == 257 * x {
     _
 };

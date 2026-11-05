@@ -5,7 +5,7 @@
 
 (Ref, Access) = std.memory;
 
-Rd = type { Rd(size: u64, n: Nat, whole: Eq(nat(size), n)) };
+Rd = type { Rd(size: u64, n: Nat, whole: size == n) };
 
 resize = function (op: Ref(Rd), asked: ghost Rd, access: Access(op, .Init(asked)))
     -> (done: u8, after: ghost Rd, access: Access(op, .Init(after))) {

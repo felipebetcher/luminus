@@ -13,7 +13,7 @@ file_of = function (box: Ref(Mail), want: ghost Request, access: Access(box, .In
     match box.want.op.ref {
         .Read {
             file = box.want.op.file;
-            again: Eq(file, file) = _;
+            again: file == file = _;
         }
         _ { }
     }

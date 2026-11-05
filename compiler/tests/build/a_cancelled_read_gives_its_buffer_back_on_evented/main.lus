@@ -93,9 +93,9 @@ both = async function (
     };
     (until) = deadline(duration = patience);
     .Connect(result = connected, file = dialed, open = connected_open) = driver.connect(file = client, to = place, bound = .Bound(until, shielded = .No), open = connecting).await;
-    dialed_is: Eq(dialed, client) = .Refl;
+    dialed_is: dialed == client = .Refl;
     .Accept(result = taken, file = heard, open = listen_open) = driver.accept(file = listener, bound = .Bound(until, shielded = .No), open = named).await;
-    heard_is: Eq(heard, listener) = .Refl;
+    heard_is: heard == listener = .Refl;
     .Refl = dialed_is;
     .Refl = heard_is;
     system.close_descriptor(file = listener, open = listen_open);

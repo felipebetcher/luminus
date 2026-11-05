@@ -58,7 +58,7 @@ naps_access = function (args: ghost Times, at: Ref(Frame(Nap, Naps)), state: gho
 };
 
 naps_start = function (args: Times, at: Ref(Frame(Nap, Naps)), cell: Access(at.state.ref, .Uninit), empty: Access(at.slots.ref, .Uninit))
-    -> (state: ghost Nap, filled: Filled(state), fresh: Eq(naps_awaiting(args, at, state), .None), slots: naps_access(args, at, state)) {
+    -> (state: ghost Nap, filled: Filled(state), fresh: naps_awaiting(args, at, state) == .None, slots: naps_access(args, at, state)) {
     .Times(first, second) = args;
     (access = written) = memory.write(at = at.state.ref, value = .Fresh(first, second));
     (state = .Fresh(first, second), fresh = .Refl, slots = (cell = written, slots = empty))

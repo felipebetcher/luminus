@@ -1,4 +1,4 @@
-hole compiler/tests/holes/ok/an_atom_the_closure_proves_equal_to_a_closed_value_is_that_value/main.lus:15:44
+hole compiler/tests/holes/ok/an_atom_the_closure_proves_equal_to_a_closed_value_is_that_value/main.lus:15:42
   goal Eq(length(p.items), 4)
   hypothesis p.same: Eq(p.items, [1, 2, 3, 4])
   hypothesis the hypothesis of the branch `.Refl` at line 14: Eq([1, 2, 3, 4], p.items)

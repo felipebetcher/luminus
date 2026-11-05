@@ -5,23 +5,23 @@
 
 h = function (k: function (x: u64) -> u64) -> u64 { a = k(x = 1); a };
 
-through = function (k: function (x: u64) -> u64) -> (value: u64, same: Eq(k(x = 1), k(x = 1))) {
+through = function (k: function (x: u64) -> u64) -> (value: u64, same: k(x = 1) == k(x = 1)) {
     //~^ ERROR LUS4021
     (value = 0, same = .Refl)
 };
 
-given = function (k: function (x: u64) -> u64) -> (value: u64, same: Eq(h(k), h(k))) {
+given = function (k: function (x: u64) -> u64) -> (value: u64, same: h(k) == h(k)) {
     //~^ ERROR LUS4021
     (value = 0, same = .Refl)
 };
 
-pub extern make: function (k: function (x: u64) -> u64) -> (value: u64, same: Eq(k(x = 1), k(x = 1)));
+pub extern make: function (k: function (x: u64) -> u64) -> (value: u64, same: k(x = 1) == k(x = 1));
 //~^ ERROR LUS4021
 
-pub extern checked: function (k: function (x: u64) -> u64, same: Eq(k(x = 1), k(x = 1))) -> u64;
+pub extern checked: function (k: function (x: u64) -> u64, same: k(x = 1) == k(x = 1)) -> u64;
 //~^ ERROR LUS4021
 
-passed = function (k: function (x: u64) -> u64) -> (value: u64, same: Eq(k(x = 1), k(x = 1))) {
+passed = function (k: function (x: u64) -> u64) -> (value: u64, same: k(x = 1) == k(x = 1)) {
     //~^ ERROR LUS4021
     make(k)
 };

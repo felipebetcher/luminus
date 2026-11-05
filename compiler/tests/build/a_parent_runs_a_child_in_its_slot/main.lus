@@ -83,7 +83,7 @@ parent_access = function (args: ghost PArgs, at: Ref(Frame(PState, Kids0)), stat
                     frame: Shell(at.slots.c0.frame.ref, .Uninit, T = Frame(naps.State(.Args), naps.Slots(.Args))),
                     result: Access(at.slots.c0.result.ref, .Uninit, T = naps.Output(.Args)),
                     kids: naps.SlotAccess(.Args, at.slots.c0.frame.ref, s),
-                    asks: Eq(naps.Awaiting(.Args, at.slots.c0.frame.ref, s), .Some(value = w)),
+                    asks: naps.Awaiting(.Args, at.slots.c0.frame.ref, s) == .Some(value = w),
                 )
             }
         },
@@ -91,7 +91,7 @@ parent_access = function (args: ghost PArgs, at: Ref(Frame(PState, Kids0)), stat
 };
 
 parent_start = function (args: PArgs, at: Ref(Frame(PState, Kids0)), cell: Access(at.state.ref, .Uninit), empty: Access(at.slots.ref, .Uninit))
-    -> (state: ghost PState, filled: Filled(state), fresh: Eq(parent_awaiting(args, at, state), .None), slots: parent_access(args, at, state)) {
+    -> (state: ghost PState, filled: Filled(state), fresh: parent_awaiting(args, at, state) == .None, slots: parent_access(args, at, state)) {
     (access = written) = memory.write(at = at.state.ref, value = .PStart);
     (state = .PStart, fresh = .Refl, slots = (cell = written, slots = empty))
 };

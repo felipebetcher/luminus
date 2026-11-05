@@ -5,7 +5,7 @@
 // The one hole has the goal `NoSize(Witness(3))` and needs no hypothesis.
 
 Witness = type (n: Nat) {
-    Witness(small: Le(0, n), same: Eq(n, n)),
+    Witness(small: 0 <= n, same: n == n),
 };
 
 flat: NoSize(Witness(3)) = _;

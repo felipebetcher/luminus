@@ -13,4 +13,4 @@ spin = function (n: Nat) -> Nat {
     self(n)   //~ ERROR LUS5005
 };
 
-forced: Eq(spin(.Zero), .Zero) = .Refl;   //~ ERROR LUS2001
+forced: spin(.Zero) == .Zero = .Refl;   //~ ERROR LUS2001

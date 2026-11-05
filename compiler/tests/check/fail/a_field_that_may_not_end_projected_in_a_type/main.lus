@@ -16,11 +16,11 @@ ops: Ops = .Ops(forever, count = 3);
 
 Held = type (O: Ops) { Held(n: u64) };
 
-fine = function (held: Held(ops), x: u64, same: Eq(ops.count, 3)) -> u64 {
+fine = function (held: Held(ops), x: u64, same: ops.count == 3) -> u64 {
     x
 };
 
 bad = function (x: u64,
-                same: Eq(ops.forever(x), 0)) -> u64 {   //~ ERROR LUS5003
+                same: ops.forever(x) == 0) -> u64 {   //~ ERROR LUS5003
     x
 };

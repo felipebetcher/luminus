@@ -5,7 +5,7 @@
 
 (Ref, Access) = std.memory;
 
-Pair = type { Pair(n: u64, ok: Le(nat(n), 9)) };
+Pair = type { Pair(n: u64, ok: nat(n) <= 9) };
 
 need = function (at: Ref(Pair), v: ghost Pair, cell: (state: Access(at, .Init(v)))) -> (cell) { };
 

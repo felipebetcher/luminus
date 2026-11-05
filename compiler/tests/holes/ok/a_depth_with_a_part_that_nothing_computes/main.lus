@@ -5,12 +5,12 @@
 
 (Ref, Alloc, Part, heap) = std.memory;
 
-bounded = function (T: Type, at: Ref(T), part: Part, shallow: Le(depth(T), 0)) -> u64 {
-    fact: Le(depth(Alloc(at, heap, part)), 0) = _;
+bounded = function (T: Type, at: Ref(T), part: Part, shallow: depth(T) <= 0) -> u64 {
+    fact: depth(Alloc(at, heap, part)) <= 0 = _;
     0
 };
 
 same = function (T: Type, at: Ref(T), part: Part) -> u64 {
-    fact: Le(depth(Alloc(at, heap, part)), depth(T)) = _;
+    fact: depth(Alloc(at, heap, part)) <= depth(T) = _;
     0
 };

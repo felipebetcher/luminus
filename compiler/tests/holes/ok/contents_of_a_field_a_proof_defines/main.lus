@@ -10,18 +10,18 @@ Pair = (
     items: List(u64),
 );
 
-proof_first = function (back: Pair, same: Eq(back, (count = 7, items = [1, 2, 3, 4]))) -> u64 {
+proof_first = function (back: Pair, same: back == (count = 7, items = [1, 2, 3, 4])) -> u64 {
     .Refl = same;
     (count, items = items) = back;
     cells: List(Content(u64)) = [.Init(1), .Init(2), .Init(3), .Init(4)];
-    full: Eq(contents(items), cells) = _;
+    full: contents(items) == cells = _;
     count
 };
 
-pattern_first = function (back: Pair, same: Eq(back, (count = 7, items = [1, 2, 3, 4]))) -> u64 {
+pattern_first = function (back: Pair, same: back == (count = 7, items = [1, 2, 3, 4])) -> u64 {
     (count, items = items) = back;
     .Refl = same;
     cells: List(Content(u64)) = [.Init(1), .Init(2), .Init(3), .Init(4)];
-    full: Eq(contents(items), cells) = _;
+    full: contents(items) == cells = _;
     count
 };

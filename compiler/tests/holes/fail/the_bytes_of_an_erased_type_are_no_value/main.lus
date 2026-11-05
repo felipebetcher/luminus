@@ -6,10 +6,10 @@
 
 bytes = std.bytes;
 
-yes_is_no = function () -> Eq(Bool.Yes, Bool.No) {
+yes_is_no = function () -> Bool.Yes == Bool.No {
     first: Layout = .End;
     valid: bytes.Valid(Layout, bytes.to_bytes(first)) =
         .Valid(.Erased(.End), _, .Refl, .Unit, .Unit, .Unit);   //~ ERROR LUS3002
-    same: Eq(bytes.from_bytes(valid), first) = bytes.from_to_bytes(_, valid, item = first);
+    same: bytes.from_bytes(valid) == first = bytes.from_to_bytes(_, valid, item = first);
     cong(function (layout) { bytes.whole(layout) }, sym(same))
 };

@@ -31,13 +31,13 @@ Three32 = type { A(a: u32), B(b: u32), C(c: u32) };
 Three64 = type { A(a: u32), B(b: u32), C(c: u32) };
 
 sizes = function () -> (
-    slot: Eq(memory.size(Slot), 8),
-    slot8: Eq(memory.size(Slot8), 16),
-    slot16: Eq(memory.size(Slot16), 16),
-    slot32: Eq(memory.size(Slot32), 16),
-    slot64: Eq(memory.size(Slot64), 16),
-    three32: Eq(memory.size(Three32), 8),
-    three64: Eq(memory.size(Three64), 16),
+    slot: memory.size(Slot) == 8,
+    slot8: memory.size(Slot8) == 16,
+    slot16: memory.size(Slot16) == 16,
+    slot32: memory.size(Slot32) == 16,
+    slot64: memory.size(Slot64) == 16,
+    three32: memory.size(Three32) == 8,
+    three64: memory.size(Three64) == 16,
 ) {
     (.Refl, .Refl, .Refl, .Refl, .Refl, .Refl, .Refl)
 };

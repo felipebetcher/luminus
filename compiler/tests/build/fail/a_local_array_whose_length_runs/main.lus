@@ -7,7 +7,7 @@
 
 extern count: function () -> u64;
 
-first = function (n: u64, some: Lt(0, nat(n))) -> u64 {
+first = function (n: u64, some: 0 < nat(n)) -> u64 {
     xs: Array(u64, nat(n)) = [4; nat(n)];   //~ ERROR LUS6002
     xs[0]
 };

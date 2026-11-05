@@ -14,7 +14,7 @@ driver = std.driver;
 (Descriptor, Waits, Open, Stopped) = std.system;
 
 // A range at one count is the range at a count equal to it.
-recount = function (n: Nat, buffer: Ref(Array(u8, n)), from: Nat, s: Nat, t: Nat, same: Eq(s, t), piece: Ref(Array(u8, s)), at: Eq(piece, at_offset(buffer, from, count = s)))
+recount = function (n: Nat, buffer: Ref(Array(u8, n)), from: Nat, s: Nat, t: Nat, same: s == t, piece: Ref(Array(u8, s)), at: Eq(piece, at_offset(buffer, from, count = s)))
     -> Eq(cast(value = piece, Family = function (c: Nat) -> Type { Ref(Array(u8, c)) }, eq = same), at_offset(buffer, from, count = t)) {
     match same {
         .Refl { at }
@@ -26,22 +26,22 @@ cut_from = function (
     size: usize,
     buffer: Ref(Array(u8, nat(size))),
     items: List(u8),
-    long: Eq(length(items), nat(size)),
+    long: length(items) == size,
     access: Access(buffer, items),
     from: usize,
-    within: Le(nat(from), nat(size)),
+    within: nat(from) <= nat(size),
 ) -> (
     piece: Ref(Array(u8, sub(nat(size), nat(from)))),
     on: Eq(piece, at_offset(buffer, nat(from), count = sub(nat(size), nat(from)))),
     cells: ghost Array(u8, sub(nat(size), nat(from))),
-    is: Eq(cells, drop(nat(from), contents(items))),
+    is: cells == drop(nat(from), contents(items)),
     full: Filled(cells),
     front: Access(at_offset(buffer, 0, count = nat(from)), take(nat(from), contents(items))),
     lent: Access(piece, cells),
 ) {
     rest = size - from;
     (piece, same = sliced) = memory.slice(at = buffer, from, count = rest);
-    counted: Eq(nat(rest), sub(nat(size), nat(from))) = _;
+    counted: rest == sub(nat(size), nat(from)) = _;
     at = cast(value = piece, Family = function (c: Nat) -> Type { Ref(Array(u8, c)) }, eq = counted);
     on = recount(buffer, nat(from), counted, sliced);
     (left = front, right = back) = memory.cut(at = buffer, k = nat(from), access = access);
@@ -53,13 +53,13 @@ mend_from = function (
     size: usize,
     buffer: Ref(Array(u8, nat(size))),
     items: List(u8),
-    long: Eq(length(items), nat(size)),
+    long: length(items) == size,
     from: usize,
-    within: Le(nat(from), nat(size)),
+    within: nat(from) <= nat(size),
     piece: Ref(Array(u8, sub(nat(size), nat(from)))),
     on: Eq(piece, at_offset(buffer, nat(from), count = sub(nat(size), nat(from)))),
     cells: ghost Array(u8, sub(nat(size), nat(from))),
-    is: Eq(cells, drop(nat(from), contents(items))),
+    is: cells == drop(nat(from), contents(items)),
     front: Access(at_offset(buffer, 0, count = nat(from)), take(nat(from), contents(items))),
     lent: Access(piece, cells),
 ) -> (access: Access(buffer, items)) {
@@ -69,22 +69,22 @@ mend_from = function (
     (access = cast(value = mended, Family = function (c: Array(u8, nat(size))) -> tracked Type { Access(buffer, c) }, eq = array_eq(append_take_drop(nat(from), items = contents(items)), n = nat(size))))
 };
 
-remaining = function (size: usize, count: usize, sent: usize, within: Le(nat(count), nat(size)), below: Le(nat(sent), nat(count)))
-    -> (left: usize, ends: Le(add(nat(sent), nat(left)), nat(count)), fits: Le(nat(left), sub(nat(size), nat(sent))), inside: Le(nat(sent), nat(size))) {
+remaining = function (size: usize, count: usize, sent: usize, within: nat(count) <= nat(size), below: nat(sent) <= nat(count))
+    -> (left: usize, ends: sent + left <= count, fits: left <= sub(nat(size), nat(sent)), inside: nat(sent) <= nat(size)) {
     left = count - sent;
     (left)
 };
 
-advance = function (count: usize, sent: usize, left: usize, written: usize, ends: Le(add(nat(sent), nat(left)), nat(count)), wrote: Le(nat(written), nat(left)))
-    -> (sent: usize, below: Le(nat(sent), nat(count))) {
+advance = function (count: usize, sent: usize, left: usize, written: usize, ends: sent + left <= count, wrote: nat(written) <= nat(left))
+    -> (sent: usize, below: nat(sent) <= nat(count)) {
     (sent = sent + written)
 };
 
-one = function (left: usize) -> (written: usize, wrote: Le(nat(written), nat(left))) { (written = 0) };
+one = function (left: usize) -> (written: usize, wrote: nat(written) <= nat(left)) { (written = 0) };
 
-twice = async function (file: Descriptor, waits: Waits, open: Open(file, waits), nonblocking: Free(waits), size: usize, buffer: Ref(Array(u8, nat(size))), items: List(u8), long: Eq(length(items), nat(size)), access: Access(buffer, items), count: usize, within: Le(nat(count), nat(size)), bound: Bound)
-    -> (sent: usize, below: Le(nat(sent), nat(count)), result: Result(Unit, Stopped), open: Open(file, waits), access: Access(buffer, items)) {
-    loop (sent: usize = 0, below: Le(nat(sent), nat(count)), ran: List(Event) = .Nil, host: Host(append(ran, done)), usable: Open(file, waits), whole: Access(buffer, items)) unbounded {
+twice = async function (file: Descriptor, waits: Waits, open: Open(file, waits), nonblocking: Free(waits), size: usize, buffer: Ref(Array(u8, nat(size))), items: List(u8), long: length(items) == size, access: Access(buffer, items), count: usize, within: nat(count) <= nat(size), bound: Bound)
+    -> (sent: usize, below: nat(sent) <= nat(count), result: Result(Unit, Stopped), open: Open(file, waits), access: Access(buffer, items)) {
+    loop (sent: usize = 0, below: nat(sent) <= nat(count), ran: List(Event) = .Nil, host: Host(append(ran, done)), usable: Open(file, waits), whole: Access(buffer, items)) unbounded {
         .No = sent == count else { .Yes { (sent, result = .Ok(value = .Unit), open = usable, access = whole) } };
         (left, ends = ends, fits = fits, inside = inside) = remaining(size, count, sent, within = within, below = below);
         (piece, on = on, cells = cells, is = is, full = full, front = front, lent = lent) = cut_from(size, buffer, from = sent, items = items, long = long, access = whole, within = inside);

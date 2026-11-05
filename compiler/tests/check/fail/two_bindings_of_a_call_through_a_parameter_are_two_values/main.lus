@@ -5,6 +5,6 @@
 two = function (k: function (x: u64) -> u64) -> u64 {
     a = k(x = 1);
     b = k(x = 1);
-    same: Eq(a, b) = .Refl;   //~ ERROR LUS2001
+    same: a == b = .Refl;   //~ ERROR LUS2001
     a
 };

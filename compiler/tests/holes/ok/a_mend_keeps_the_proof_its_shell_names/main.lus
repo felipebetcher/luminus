@@ -7,12 +7,12 @@
 (Ref, Access) = std.memory;
 
 Rd = type {
-    Rd(size: u64, n: Nat, whole: Eq(nat(size), n), buffer: Ref(Array(u8, n)), before: ghost Array(u8, n), access: Access(buffer, before)),
+    Rd(size: u64, n: Nat, whole: size == n, buffer: Ref(Array(u8, n)), before: ghost Array(u8, n), access: Access(buffer, before)),
 };
 
 // The read before, and the same read with its buffer at a new content.
 Laid = ghost type (was: Rd, now: Rd) {
-    Laid(size: u64, n: Nat, whole: Eq(nat(size), n), buffer: Ref(Array(u8, n)), before: Array(u8, n), access: ghost Access(buffer, before), after: Array(u8, n), got: ghost Access(buffer, after)):
+    Laid(size: u64, n: Nat, whole: size == n, buffer: Ref(Array(u8, n)), before: Array(u8, n), access: ghost Access(buffer, before), after: Array(u8, n), got: ghost Access(buffer, after)):
         Self(
             .Rd(size, buffer, n = n, whole = whole, before = before, access = access),
             .Rd(size, buffer, n = n, whole = whole, before = after, access = got),

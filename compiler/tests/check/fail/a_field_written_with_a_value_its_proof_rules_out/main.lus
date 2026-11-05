@@ -6,9 +6,9 @@
 (Ref, Access) = std.memory;
 memory = std.memory;
 
-B = type { B(n: u64, ok: Lt(nat(n), 10)) };
+B = type { B(n: u64, ok: nat(n) < 10) };
 
-laid = function () -> Eq(memory.size(Option(B)), 8) { .Refl };
+laid = function () -> memory.size(Option(B)) == 8 { .Refl };
 
 spoil = function (at: Ref(Option(B)), old: ghost Option(B), access: Access(at, old)) -> (access: Access(at, _)) {
     match at {

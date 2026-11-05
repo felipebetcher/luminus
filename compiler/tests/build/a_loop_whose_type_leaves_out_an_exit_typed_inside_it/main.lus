@@ -13,13 +13,13 @@ start = memory.static(value = 22, T = u64);
 
 // Steps down from `start` by 3 until the count is below 10, and stops on 7
 // through a pair it builds.
-below_ten = function (start: u64) -> (at: u64, below: Less(at, 10)) {
+below_ten = function (start: u64) -> (at: u64, below: at < 10) {
     found = loop (i: u64 = start) {
         match i < 10 {
             .Yes(proof = small) {
                 match i == 7 {
                     .Yes {
-                        pair: (n: u64, fits: Less(n, 10)) = (n = i, fits = small);
+                        pair: (n: u64, fits: n < 10) = (n = i, fits = small);
                         (at = pair.n, below = pair.fits)
                     }
                     .No { (at = i, below = small) }

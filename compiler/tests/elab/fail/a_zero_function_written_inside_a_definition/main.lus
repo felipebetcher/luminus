@@ -6,7 +6,7 @@
 
 Token = tracked type { Token };
 
-law = function (n: Nat) -> Eq(add(0, n), n) { .Refl };
+law = function (n: Nat) -> 0 + n == n { .Refl };
 
 local = function (k: Nat) -> u64 {
     top = ghost function (d: Nat) -> Nat {   //~ ERROR LUS2018
@@ -19,7 +19,7 @@ local = function (k: Nat) -> u64 {
 };
 
 bound = function (k: Nat) -> u64 {
-    proof: ghost function (u: Unit) -> Eq(add(0, k), k) = function (u) { law(n = k) };   //~ ERROR LUS2018
+    proof: ghost function (u: Unit) -> 0 + k == k = function (u) { law(n = k) };   //~ ERROR LUS2018
     0
 };
 
@@ -29,6 +29,6 @@ held = function (f: ghost function (t: Token) -> u64, k: u64) -> u64 { k };   //
 
 // Where a `ghost function` is asked, a function that its own type erases is
 // written with no mark: the two types are of one kind (lang.md 2.5).
-step = function (a: Nat, b: Nat, same: Eq(a, b)) -> Eq(add(0, a), add(0, b)) {
-    cong(function (d: Nat) -> Nat { add(0, d) }, same)
+step = function (a: Nat, b: Nat, same: a == b) -> 0 + a == 0 + b {
+    cong(function (d: Nat) -> Nat { 0 + d }, same)
 };

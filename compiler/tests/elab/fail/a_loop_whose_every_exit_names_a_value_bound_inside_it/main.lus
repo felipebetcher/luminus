@@ -8,7 +8,7 @@ held = function (start: u64) -> u64 {
     found = loop (i: u64 = start) {
         match i < 10 {
             .Yes(proof = small) {
-                pair: (n: u64, fits: Less(n, 10)) = (n = i, fits = small);
+                pair: (n: u64, fits: n < 10) = (n = i, fits = small);
                 (at = pair.n, below = pair.fits)   //~ ERROR LUS2002
             }
             .No { self(i = i - 3) }

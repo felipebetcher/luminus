@@ -10,19 +10,19 @@ pair = function (n: Nat) -> (top: Nat, bottom: Nat) {
     }
 };
 
-two_up = function (a: Nat, r: Nat, some: Eq(add(a, 1), .Succ(.Succ(r)))) -> Nat { r };
+two_up = function (a: Nat, r: Nat, some: a + 1 == .Succ(.Succ(r))) -> Nat { r };
 
-below_next = function (a: Nat, fact: Lt(a, add(a, 1))) -> Nat { a };
+below_next = function (a: Nat, fact: a < a + 1) -> Nat { a };
 
 // The binding is a call stuck on a parameter.
 stuck = function (n: Nat) -> Nat {
     B = pair(n).bottom;
-    before: Lt(B, add(B, 1)) = _;
+    before: B < B + 1 = _;
     match B {
         .Zero { 0 }
         .Succ(b1) {
-            some: Eq(add(B, 1), .Succ(.Succ(b1))) = _;
-            add(two_up(B, some, r = b1), below_next(B, before))
+            some: B + 1 == .Succ(.Succ(b1)) = _;
+            two_up(B, some, r = b1) + below_next(B, before)
         }
     }
 };
@@ -33,7 +33,7 @@ named = function (n: Nat) -> Nat {
     match B {
         .Zero { 0 }
         .Succ(b1) {
-            some: Eq(add(B, 1), .Succ(.Succ(b1))) = _;
+            some: B + 1 == .Succ(.Succ(b1)) = _;
             two_up(B, some, r = b1)
         }
     }

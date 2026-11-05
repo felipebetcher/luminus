@@ -12,6 +12,6 @@ make = function (n: u64) -> P {
     }
 };
 
-f = function (x: u64, y: u64, same: Eq(x, y)) -> Eq(make(n = x).low, make(n = y).low) {
+f = function (x: u64, y: u64, same: x == y) -> make(n = x).low == make(n = y).low {
     _
 };

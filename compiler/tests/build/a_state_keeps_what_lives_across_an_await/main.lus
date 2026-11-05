@@ -39,7 +39,7 @@ keeps = async function (count: u64) -> u64 {
 };
 
 // The value it gives is its argument, and its type says so.
-echoes = async function (count: u64) -> (value: u64, same: Eq(value, count)) {
+echoes = async function (count: u64) -> (value: u64, same: value == count) {
     (until) = wake_at(duration = short);
     .Sleep(result = slept) = driver.sleep_until(until).await;
     match slept {

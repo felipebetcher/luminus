@@ -24,7 +24,7 @@ wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> 
     (until = system.after(now, duration))
 };
 
-counted = async function (n: Nat, values: Ref(Array(u64, n)), count: u64, count_ok: Eq(nat(count), n))
+counted = async function (n: Nat, values: Ref(Array(u64, n)), count: u64, count_ok: count == n)
     -> (count: u64, at: Ref(Array(u64, n))) {
     (until) = wake_at(duration = short);
     .Sleep(result = slept) = driver.sleep_until(until).await;

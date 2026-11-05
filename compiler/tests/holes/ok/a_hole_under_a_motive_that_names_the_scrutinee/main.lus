@@ -7,7 +7,7 @@
 // the type of `ok`, so each tuple names it after the hole (lang.md 2.3).
 
 pub trim = function (items: List(u64)) -> Nat {
-    got: (size: Nat, ok: Le(size, length(items))) = match items {
+    got: (size: Nat, ok: size <= length(items)) = match items {
         .Nil { (_, size = 0) }
         .Cons(head, tail) { (_, size = length(tail)) }
     };

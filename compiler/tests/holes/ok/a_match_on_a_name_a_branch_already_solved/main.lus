@@ -35,7 +35,7 @@ stuck = function (n: Nat, v: Vect(n), mk: function (i: Nat) -> Two(half(i), half
 };
 
 kept = function (n: Nat, v: Vect(n)) -> Nat {
-    below: Lt(n, add(n, 1)) = _;
+    below: n < n + 1 = _;
     match v {
         .VNil { 0 }
         .VCons(x, t) {

@@ -3,7 +3,7 @@
 // binding is `Succ(x)`, and `q` in the inner branch is `x` (lang.md 2.6).
 
 g = function (x: Nat) -> Nat {
-    fact: Le(x, x) = _;
+    fact: x <= x = _;
     s = Nat.Succ(x);
     match s {
         .Zero { 0 }

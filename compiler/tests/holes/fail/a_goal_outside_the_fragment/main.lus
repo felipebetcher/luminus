@@ -10,11 +10,11 @@
 times = function (a: Nat, b: Nat) -> Nat {
     match a {
         .Zero { .Zero }
-        .Succ(a1) { add(b, self(a1, b)) }
+        .Succ(a1) { b + self(a1, b) }
     }
 };
 
-grows = function (a: Nat, b: Nat, big: Le(a, times(a, b))) -> Nat {
+grows = function (a: Nat, b: Nat, big: a <= times(a, b)) -> Nat {
     a
 };
 

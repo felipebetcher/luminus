@@ -15,7 +15,7 @@ pub IsP = type (n: Nat, q: Pick(n)) { Mk };
 
 same = function (n: Nat, p: Pick(n)) -> Pick(n) { p };
 
-pub f = ghost function (n: Nat, p: Pick(n), i: IsP(same(p)), s: Span(n, n)) -> Eq(i, i) {
+pub f = ghost function (n: Nat, p: Pick(n), i: IsP(same(p)), s: Span(n, n)) -> i == i {
     w = width_of(s, c = .Zero, d = .Zero);   //~ ERROR LUS2001
     match same(p) { .Here { n } .There(k) { .Refl } }
 };

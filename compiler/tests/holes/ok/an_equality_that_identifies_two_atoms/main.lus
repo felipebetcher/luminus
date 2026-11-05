@@ -5,10 +5,10 @@
 // `Le(nat(a), nat(b))` and it reads the hypothesis `known`. Without `known`
 // the two atoms are unrelated and the goal has a counterexample.
 
-order = function (a: u64, b: u64, small: Le(nat(a), nat(b))) -> u64 {
+order = function (a: u64, b: u64, small: nat(a) <= nat(b)) -> u64 {
     a
 };
 
-pub probe = function (a: u64, b: u64, known: Eq(a, b)) -> u64 {
+pub probe = function (a: u64, b: u64, known: a == b) -> u64 {
     order(a, b)
 };

@@ -18,7 +18,7 @@ held: Held = .Held(go = spin);
 
 level = function (h: ghost Held, n: Nat) -> Nat { n };
 
-Of = type (h: ghost Held, n: Nat, same: Le(level(h, n), level(h, n))) { Of(v: u64) };
+Of = type (h: ghost Held, n: Nat, same: level(h, n) <= level(h, n)) { Of(v: u64) };
 
 main = function (host: Host(.Nil)) -> Exited {
     y: Of(held, 3, _) = .Of(v = 42);

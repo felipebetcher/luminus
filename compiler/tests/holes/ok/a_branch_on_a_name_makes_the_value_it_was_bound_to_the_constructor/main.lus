@@ -38,7 +38,7 @@ stuck = function (n: Nat, x: P(pair(n).bottom)) -> Nat {
         .Zero { 0 }
         .Succ(b1) {
             z: Nat = y;
-            below: Lt(b1, B) = _;
+            below: b1 < B = _;
             take(B, z)
         }
     }

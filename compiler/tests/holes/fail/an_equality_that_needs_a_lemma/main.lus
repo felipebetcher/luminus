@@ -7,6 +7,6 @@
 // both. Bringing the instance in as a binding closes the hole.
 // The marker is on the hole.
 
-pub same = function (items: List(u64)) -> Eq(append(items, .Nil), items) {
+pub same = function (items: List(u64)) -> append(items, .Nil) == items {
     _   //~ ERROR LUS3002
 };

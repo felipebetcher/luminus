@@ -17,7 +17,7 @@ in_a_field = async function (ev: Ref(Bell), held: Held(ev)) -> u64 {   //~ ERROR
 };
 
 names_the_trace = async function () -> u64 {
-    same: Eq(done, done) = .Refl;
+    same: done == done = .Refl;
     .Sleep(result = slept) = driver.sleep_until(until = 0).await;   //~ ERROR LUS2044
     match same { .Refl { 1 } }
 };

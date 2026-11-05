@@ -47,7 +47,7 @@ resize = function (
     at: Ref(Array(T, n)),
     cells: ghost Array(T, n),
     count: usize,
-    spare: Eq(drop(nat(count), cells), [.Uninit; sub(n, nat(count))]),
+    spare: drop(nat(count), cells) == [.Uninit; sub(n, nat(count))],
     access: Access(at, cells),
     alloc: Whole(inst, at, 1),
     fits: Unit,

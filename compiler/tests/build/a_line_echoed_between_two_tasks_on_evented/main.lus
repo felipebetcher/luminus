@@ -88,7 +88,7 @@ serve = async function (until: Instant, late: Instant, place: Endpoint) -> u64 {
         }
     };
     .Accept(result = taken, file = heard, open = listen_open) = driver.accept(file = listener, bound = .Bound(until, shielded = .No), open = listening).await;
-    heard_is: Eq(heard, listener) = .Refl;
+    heard_is: heard == listener = .Refl;
     .Refl = heard_is;
     .Ok(value = .Accepted(file = server, open = serving)) = taken else {
         .Error {
@@ -97,7 +97,7 @@ serve = async function (until: Instant, late: Instant, place: Endpoint) -> u64 {
         }
     };
     .Ready(result = readable, file = served, open = server_open) = driver.ready(file = server, interest = .Readable, bound = .Bound(until, shielded = .No), waits = .NonBlocking, open = serving).await;
-    served_is: Eq(served, server) = .Refl;
+    served_is: served == server = .Refl;
     .Refl = heard_is;
     // A wait that gave up leaves nothing to read: the echo is then empty.
     match readable {
@@ -174,7 +174,7 @@ both = async function () -> u64 {
     .Yield = driver.yield_now().await;
 
     .Connect(result = connected, file = dialed, open = connected_open) = driver.connect(file = client, to = place, bound = .Bound(until, shielded = .No), open = connecting).await;
-    dialed_is: Eq(dialed, client) = .Refl;
+    dialed_is: dialed == client = .Refl;
     match connected {
         .Ok { puts(text = "the client connected"); }
         .Error { puts(text = "the client could not connect"); }
@@ -182,7 +182,7 @@ both = async function () -> u64 {
     (sent, open = sent_open) = send_line(file = client, open = connected_open);
     .Ready(result = answered, file = asked, open = answered_open) = driver.ready(file = client, interest = .Readable, bound = .Bound(until, shielded = .No), waits = .NonBlocking, open = sent_open).await;
     .Refl = dialed_is;
-    asked_is: Eq(asked, client) = .Refl;
+    asked_is: asked == client = .Refl;
     (same, open = read_open) = read_line(file = client, open = answered_open);
     match same == 1 {
         .Yes { puts(text = "the line came back"); }

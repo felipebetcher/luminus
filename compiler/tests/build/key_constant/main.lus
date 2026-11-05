@@ -18,13 +18,13 @@ pair: Pair = .Pair(first = 10, rest = [20, 30, 40]);
 grid: Array(Array(u64, 2), 2) = [[100, 200], [300, 400]];
 sevens: Array(u64, 4) = [7; 4];
 
-at = function (i: u64, p: const Array(u64, 3), inside: Lt(nat(i), 3)) -> u64 { p[i] };
-rest_at = function (i: u64, p: const Pair, inside: Lt(nat(i), 3)) -> u64 { p.rest[i] };
-row_first = function (i: u64, g: const Array(Array(u64, 2), 2), inside: Lt(nat(i), 2)) -> u64 {
+at = function (i: u64, p: const Array(u64, 3), inside: nat(i) < 3) -> u64 { p[i] };
+rest_at = function (i: u64, p: const Pair, inside: nat(i) < 3) -> u64 { p.rest[i] };
+row_first = function (i: u64, g: const Array(Array(u64, 2), 2), inside: nat(i) < 2) -> u64 {
     row = g[i];
     row[0]
 };
-any = function (i: u64, s: const Array(u64, 4), inside: Lt(nat(i), 4)) -> u64 { s[i] };
+any = function (i: u64, s: const Array(u64, 4), inside: nat(i) < 4) -> u64 { s[i] };
 
 main = function (host: Host(.Nil)) -> Exited {
     a = at(i = 2, p = table);

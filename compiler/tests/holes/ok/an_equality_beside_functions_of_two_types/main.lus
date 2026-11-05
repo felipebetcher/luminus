@@ -14,10 +14,10 @@ pub Two = ghost type {
 };
 
 pub sum = function (a: Nat, b: Nat) -> Nat {
-    add(a, b)
+    a + b
 };
 
-order = function (a: u64, b: u64, small: Le(nat(a), nat(b))) -> u64 {
+order = function (a: u64, b: u64, small: nat(a) <= nat(b)) -> u64 {
     a
 };
 
@@ -26,9 +26,9 @@ pub probe = function (
     b: u64,
     one: One,
     two: Two,
-    known: Eq(a, b),
-    first: Eq(one, .One(function (x) { x })),
-    second: Eq(two, .Two(sum)),
+    known: a == b,
+    first: one == .One(function (x) { x }),
+    second: two == .Two(sum),
 ) -> u64 {
     order(a, b)
 };

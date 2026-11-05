@@ -45,7 +45,7 @@ reader = async function (
 // 24 bytes of header, 8 of result, 8 of the tag of the state, one byte and
 // its padding, then the largest stop: the mail of a yield, 24 bytes, and the
 // word the stop keeps.
-yielder_size: Eq(memory.size(TaskCell(yielder, (count = 10))), 72) = .Refl;
+yielder_size: memory.size(TaskCell(yielder, (count = 10))) == 72 = .Refl;
 
 // The same header, a result of 8 bytes and a tag, the stop of the read with
 // its mail and what it keeps, and the mail of the yield in the slots.
@@ -59,7 +59,7 @@ reader_size = function (
     access: ghost Access(buffer, before),
     full: Filled(before),
     bound: Bound,
-) -> Eq(memory.size(TaskCell(reader, (file, buffer, bound, waits = waits, open = open, nonblocking = nonblocking, before = before, access = access, full = full))), 120) {
+) -> memory.size(TaskCell(reader, (file, buffer, bound, waits = waits, open = open, nonblocking = nonblocking, before = before, access = access, full = full))) == 120 {
     .Refl
 };
 

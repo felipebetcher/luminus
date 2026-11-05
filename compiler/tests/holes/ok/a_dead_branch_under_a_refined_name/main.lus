@@ -8,7 +8,7 @@ Vect = type (n: Nat) {
     VCons(k: Nat, head: Nat, tail: Self(k)): Self(.Succ(k)),
 };
 
-same = function (n: Nat, v: Vect(n), zero: Eq(n, .Zero)) -> Vect(n) {
+same = function (n: Nat, v: Vect(n), zero: n == .Zero) -> Vect(n) {
     match v {
         .VNil { .VNil }
         .VCons(x, t) { absurd() }

@@ -143,7 +143,7 @@ look = function (
 ) -> (
     got: u64,
     rest: List(u64),
-    told: Eq(values, .Cons(got, rest)),
+    told: values == .Cons(got, rest),
     stake,
     seen,
     oracle: Prophecy(seer, rest),
@@ -161,8 +161,8 @@ look = function (
 };
 
 // What `look` found is what was said before it ran.
-kept = function (values: List(u64), got: u64, rest: List(u64), told: Eq(values, .Cons(got, rest)))
-    -> Eq(first(values), got) {
+kept = function (values: List(u64), got: u64, rest: List(u64), told: values == .Cons(got, rest))
+    -> first(values) == got {
     .Refl = told;
     .Refl
 };
@@ -183,7 +183,7 @@ main = function (host: Host(.Nil)) -> Exited {
     // The load: 0 where it comes before the store, 7 where it comes after.
     (got, rest = later, told = said) = look(at = done.ref, shared = fact);
     // Whichever it is, it is `will`.
-    as_said: Eq(will, got) = kept(said);
+    as_said: will == got = kept(said);
     prophecy.end();
     threads.join(thread = worker);
     invariant.cancel(handle = fact);

@@ -67,7 +67,7 @@ handle = async function (conn: Socket) -> (served: u64, conn: Socket) {
         .Ok(value = .Came(count)) = came else { .Error { (served, after = now, open = read_open, access = read_access, alloc = kept) } };
         .Yes(proof = some) = 0 < count else { .No { (served, after = now, open = read_open, access = read_access, alloc = kept) } };
         .Yes(proof = below) = count < 33 else { .No { (served, after = now, open = read_open, access = read_access, alloc = kept) } };
-        fits: Le(nat(count), 32) = le_pred_both(below);
+        fits: nat(count) <= 32 = le_pred_both(below);
         wanted: Request = .Request(
             op = .Write(file, buffer = room, count, waits = .NonBlocking, open = read_open, nonblocking = .Unit, n = 32, cells = now, access = read_access, within = fits, full = still),
             bound = driver.no_bound,

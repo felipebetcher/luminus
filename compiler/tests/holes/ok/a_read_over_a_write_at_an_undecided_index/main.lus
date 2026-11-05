@@ -3,5 +3,5 @@
 // give `.Init(x)`: the write puts `x` where the array already held `x`. So
 // the read is `.Init(x)`, and the proof is a `match` on `eq_nat(j, i)`.
 
-pub same = function (x: u64, i: Nat, j: Nat, ii: Lt(i, 4), jj: Lt(j, 4))
-    -> Eq(content_at(update([.Init(x); 4], j, .Init(x)), i), .Init(x)) { _ };
+pub same = function (x: u64, i: Nat, j: Nat, ii: i < 4, jj: j < 4)
+    -> content_at(update([.Init(x); 4], j, .Init(x)), i) == .Init(x) { _ };

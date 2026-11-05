@@ -25,7 +25,7 @@ D15 = type (T: Type) { D15(a: D14(T), b: D14(T)) };
 D16 = type (T: Type) { D16(a: D15(T), b: D15(T)) };
 D17 = type (T: Type) { D17(a: D16(T), b: D16(T)) };
 
-below = function (T: Type, level: Nat, under: Lt(depth(T), level)) -> u64 {
-    fact: Lt(depth(D17(T)), level) = _;
+below = function (T: Type, level: Nat, under: depth(T) < level) -> u64 {
+    fact: depth(D17(T)) < level = _;
     0
 };

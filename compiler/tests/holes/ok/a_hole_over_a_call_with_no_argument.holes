@@ -1,4 +1,4 @@
-hole compiler/tests/holes/ok/a_hole_over_a_call_with_no_argument/main.lus:12:39
+hole compiler/tests/holes/ok/a_hole_over_a_call_with_no_argument/main.lus:12:33
   goal Eq(4, 4)
   decided
 hole compiler/tests/holes/ok/a_hole_over_a_call_with_no_argument/main.lus:15:5

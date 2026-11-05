@@ -31,10 +31,10 @@ memory = std.memory;
 // under the stamp of the write of 1, at 1; both cells at 2, each under the
 // stamp of the write that counted it; and nothing once main took them.
 Published = tracked type (id: Name, a: Ref(u64), b: Ref(u64), mark: Name, alive: Name, value: u64) {
-    None(zero: Eq(nat(value), 0), token: mutex.Tickets(mark, 1, 1)),
-    One(one: Eq(nat(value), 1), w1: Write, wrote1: Wrote(id, w1, 1), first: At(Access(a, 7), view(w1)), token: mutex.Tickets(mark, 1, 1)),
+    None(zero: nat(value) == 0, token: mutex.Tickets(mark, 1, 1)),
+    One(one: nat(value) == 1, w1: Write, wrote1: Wrote(id, w1, 1), first: At(Access(a, 7), view(w1)), token: mutex.Tickets(mark, 1, 1)),
     Two(
-        two: Eq(nat(value), 2),
+        two: nat(value) == 2,
         w1: Write,
         wrote1: Wrote(id, w1, 1),
         first: At(Access(a, 7), view(w1)),
@@ -43,7 +43,7 @@ Published = tracked type (id: Name, a: Ref(u64), b: Ref(u64), mark: Name, alive:
         second: At(Access(b, 9), view(w2)),
         token: mutex.Tickets(mark, 1, 1),
     ),
-    Taken(two: Eq(nat(value), 2), token: mutex.Tickets(alive, 1, 1)),
+    Taken(two: nat(value) == 2, token: mutex.Tickets(alive, 1, 1)),
 };
 
 // The content of the invariant: the count, with its state and its last write,
@@ -134,7 +134,7 @@ first_out = tracked function (
     mark: Name,
     alive: Name,
     old: ghost u64,
-    from_zero: Eq(nat(old), 0),
+    from_zero: nat(old) == 0,
     w1: Write,
     wrote1: Wrote(id, w1, 1),
     first: At(Access(a, 7), view(w1)),
@@ -157,7 +157,7 @@ second_out = tracked function (
     mark: Name,
     alive: Name,
     old: ghost u64,
-    from_one: Eq(nat(old), 1),
+    from_one: nat(old) == 1,
     w2: Write,
     wrote2: Wrote(id, w2, 2),
     second: At(Access(b, 9), view(w2)),
@@ -232,8 +232,8 @@ take = tracked function (
     alive: Name,
     value: ghost u64,
     got: ghost u64,
-    enough: Not(Lt(nat(got), 2)),
-    below: Le(nat(got), nat(value)),
+    enough: Not(nat(got) < 2),
+    below: nat(got) <= nat(value),
     living: mutex.Tickets(alive, 1, 1),
     published: Published(id, a, b, mark, alive, value),
 ) -> (

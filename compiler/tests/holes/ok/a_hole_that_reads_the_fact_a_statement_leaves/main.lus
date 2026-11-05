@@ -4,11 +4,11 @@
 // The hole: `far` needs `Le(a, add(b, 1))`, from the two instances and `near`;
 // each instance is listed by its statement.
 
-extern grows: function (a: Nat) -> Le(a, add(a, 1));
+extern grows: function (a: Nat) -> a <= a + 1;
 
-pub use_it = function (a: Nat, b: Nat, near: Le(add(a, 1), b)) -> Nat {
+pub use_it = function (a: Nat, b: Nat, near: a + 1 <= b) -> Nat {
     grows(a = a);
     _ = grows(a = b);
-    far: Le(a, add(b, 1)) = _;
+    far: a <= b + 1 = _;
     a
 };

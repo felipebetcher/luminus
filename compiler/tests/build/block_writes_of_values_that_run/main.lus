@@ -10,7 +10,7 @@ xored = function (a: u64, b: u64) -> u64 {
     x
 };
 
-summed = function (a: u64, b: u64, ok: Lt(add(nat(a), nat(b)), pow2(64))) -> u64 {
+summed = function (a: u64, b: u64, ok: a + b < pow2(64)) -> u64 {
     x: u64 = 0;
     { mut x = a + b; };
     x

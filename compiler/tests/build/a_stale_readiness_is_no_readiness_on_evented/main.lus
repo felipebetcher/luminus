@@ -78,7 +78,7 @@ serve = async function (until: Instant, second: Instant, last: Instant, place: E
         }
     };
     .Accept(result = taken, file = heard, open = listen_open) = driver.accept(file = listener, bound = .Bound(until, shielded = .No), open = listening).await;
-    heard_is: Eq(heard, listener) = .Refl;
+    heard_is: heard == listener = .Refl;
     .Refl = heard_is;
     .Ok(value = .Accepted(file = server, open = serving)) = taken else {
         .Error {
@@ -156,7 +156,7 @@ both = async function () -> u64 {
     .Yield = driver.yield_now().await;
 
     .Connect(result = connected, file = dialed, open = connected_open) = driver.connect(file = client, to = place, bound = .Bound(until, shielded = .No), open = connecting).await;
-    dialed_is: Eq(dialed, client) = .Refl;
+    dialed_is: dialed == client = .Refl;
     match connected {
         .Ok { }
         .Error { puts(text = "the client could not connect"); }
@@ -164,7 +164,7 @@ both = async function () -> u64 {
     // The client's registration is now for reads, and this task's.
     .Ready(result = spoken, file = heard, open = spoken_open) = driver.ready(file = client, interest = .Readable, bound = .Bound(until, shielded = .No), waits = .NonBlocking, open = connected_open).await;
     .Refl = dialed_is;
-    heard_is: Eq(heard, client) = .Refl;
+    heard_is: heard == client = .Refl;
     match spoken {
         .Ok { }
         .Error { puts(text = "the server's first byte did not come"); }
@@ -173,7 +173,7 @@ both = async function () -> u64 {
     .Connect(result = joined_quiet, file = dialed_quiet, open = silent_open) = driver.connect(file = silent, to = there, bound = .Bound(until, shielded = .No), open = silencing).await;
     .Refl = dialed_is;
     .Refl = heard_is;
-    silent_is: Eq(dialed_quiet, silent) = .Refl;
+    silent_is: dialed_quiet == silent = .Refl;
     match joined_quiet {
         .Ok { }
         .Error { puts(text = "the silent socket could not connect"); }

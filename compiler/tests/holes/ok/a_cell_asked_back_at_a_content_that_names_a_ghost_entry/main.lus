@@ -19,7 +19,7 @@ look = function (box: Ref(Mail), asked: ghost Op, bound: ghost u64, access: Acce
     match box.op.ref {
         .Read {
             got = box.op.n;
-            least: Le(0, nat(got)) = _;
+            least: 0 <= nat(got) = _;
             (got, tried = .Waiting(now = asked))
         }
         .Write { (got = 0, tried = .Waiting(now = asked)) }

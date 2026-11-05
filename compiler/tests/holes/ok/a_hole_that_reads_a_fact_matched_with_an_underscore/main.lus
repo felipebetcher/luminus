@@ -4,10 +4,10 @@
 // The hole: `inside` needs `Le(a, c)`, from the two facts of the pair; the one
 // bound by `_` is listed by where the `_` is.
 
-extern bounds: function (a: Nat, b: Nat, c: Nat) -> (low: Le(a, b), high: Le(b, c));
+extern bounds: function (a: Nat, b: Nat, c: Nat) -> (low: a <= b, high: b <= c);
 
 pub use_it = function (a: Nat, b: Nat, c: Nat) -> Nat {
     (_, high) = bounds(a = a, b = b, c = c);
-    inside: Le(a, c) = _;
+    inside: a <= c = _;
     a
 };

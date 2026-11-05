@@ -11,9 +11,9 @@ pub read_twice = function (
     items: List(u64),
     i: Nat,
     j: Nat,
-    same: Eq(i, j),
-    fi: Lt(i, length(items)),
-    fj: Lt(j, length(items)),
-) -> Eq(nth(items, i, fi), nth(items, j, fj)) {
+    same: i == j,
+    fi: i < length(items),
+    fj: j < length(items),
+) -> nth(items, i, fi) == nth(items, j, fj) {
     _   //~ ERROR LUS3002
 };

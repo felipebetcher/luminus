@@ -4,13 +4,13 @@
 
 (Host, puts) = std.effects;
 
-at_ref = function (index: u64, inside: Lt(nat(index), 3)) -> u64 {
+at_ref = function (index: u64, inside: nat(index) < 3) -> u64 {
     table: const Array(u64, 3) = [1, 2, 3];
     entry = table.ref;
     entry[index]
 };
 
-in_place = function (index: u64, inside: Lt(nat(index), 3)) -> u64 {
+in_place = function (index: u64, inside: nat(index) < 3) -> u64 {
     table: const Array(u64, 3) = [10, 20, 30];
     table[index]
 };
