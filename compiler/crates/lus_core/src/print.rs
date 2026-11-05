@@ -661,7 +661,7 @@ const TRAIT_OPERATORS: [(Known, Operator); 7] = [
     (Known::PreludeSum, Operator::Add),
     (Known::PreludeDifference, Operator::Sub),
     (Known::PreludeProduct, Operator::Mul),
-    (Known::PreludeQuotient, Operator::Div),
+    (Known::PreludeQuotientOf, Operator::Div),
     (Known::PreludeRemainderOf, Operator::Rem),
 ];
 

@@ -1394,7 +1394,7 @@ table! {
     PreludeSum: "prelude" "sum" Global;
     PreludeDifference: "prelude" "difference" Global;
     PreludeProduct: "prelude" "product" Global;
-    PreludeQuotient: "prelude" "quotient" Global;
+    PreludeQuotientOf: "prelude" "quotient" Global;
     PreludeRemainderOf: "prelude" "remainder" Global;
     PreludeMinimum: "prelude" "minimum" Global;
     PreludeMaximum: "prelude" "maximum" Global;

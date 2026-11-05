@@ -1261,7 +1261,7 @@ pub struct Ctx<'s, 'r> {
     /// True while the statement is elaborated again because it closed a
     /// cycle of levels: each mention of a definition polymorphic in its
     /// levels is then a copy at levels of its own (`lang.md` 1.4).
-    instances: bool,
+    level_copies: bool,
     /// The arguments given to a binder of type `c Type` in the definition
     /// being elaborated, checked by class once its holes are decided
     /// (`lang.md` 1.3).
@@ -1509,7 +1509,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             instances: Vec::new(),
             searches: Vec::new(),
             fuelled: BTreeMap::new(),
-            instances: false,
+            level_copies: false,
             class_checks: Vec::new(),
             const_sites: Vec::new(),
             key_sites: Vec::new(),
@@ -1650,7 +1650,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             instances: Vec::new(),
             searches: Vec::new(),
             fuelled: self.fuelled,
-            instances: self.instances,
+            level_copies: self.level_copies,
             class_checks: Vec::new(),
             const_sites: Vec::new(),
             key_sites: Vec::new(),
@@ -5938,14 +5938,14 @@ impl<'s, 'r> Ctx<'s, 'r> {
 
     /// Says whether a mention of a definition polymorphic in its levels is a
     /// copy at levels of its own (`lang.md` 1.4).
-    pub fn set_instances(&mut self, instances: bool) {
-        self.instances = instances;
+    pub fn set_level_copies(&mut self, copies: bool) {
+        self.level_copies = copies;
     }
 
     /// Whether a mention of a definition polymorphic in its levels is a copy
     /// at levels of its own.
-    pub fn instances(&self) -> bool {
-        self.instances
+    pub fn level_copies(&self) -> bool {
+        self.level_copies
     }
 
     /// Whether the `loop` or the function this expression of the tree being

@@ -85,7 +85,7 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, item: ItemRef, window: Window) -> Elab<'
         // reports.
         let _ = lus_core::check::written::check_group(cx, levels, &[global]);
     }
-    if !ctx.instances() && lus_core::instance::closes_cycle(ctx.levels(), window.edges as usize) {
+    if !ctx.level_copies() && lus_core::instance::closes_cycle(ctx.levels(), window.edges as usize) {
         return Ok(Closed::Again);
     }
     let signature = ctx.cx().signature();
@@ -159,7 +159,7 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, item: ItemRef, window: Window) -> Elab<'
 ///
 /// `crate::expr::value_of`.
 pub fn at_use<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId, origin: Origin) -> Elab<'r, GlobalId> {
-    if !ctx.instances() {
+    if !ctx.level_copies() {
         return Ok(global);
     }
     let Some(scheme) = ctx.cx().signature().scheme(global).cloned() else {

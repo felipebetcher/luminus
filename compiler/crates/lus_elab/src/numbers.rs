@@ -1886,7 +1886,7 @@ const GENERIC: [(Known, Option<BinOp>, &str); 9] = [
     (Known::PreludeSum, Some(BinOp::Add), "sum"),
     (Known::PreludeDifference, Some(BinOp::Sub), "difference"),
     (Known::PreludeProduct, Some(BinOp::Mul), "product"),
-    (Known::PreludeQuotient, Some(BinOp::Div), "quotient"),
+    (Known::PreludeQuotientOf, Some(BinOp::Div), "quotient"),
     (Known::PreludeRemainderOf, Some(BinOp::Rem), "remainder"),
     (Known::PreludeMinimum, None, "minimum"),
     (Known::PreludeMaximum, None, "maximum"),
@@ -2146,7 +2146,7 @@ pub(crate) fn own_definition<'r>(
         Known::PreludeSum,
         Known::PreludeDifference,
         Known::PreludeProduct,
-        Known::PreludeQuotient,
+        Known::PreludeQuotientOf,
         Known::PreludeRemainderOf,
     ]
     .into_iter()
@@ -2197,8 +2197,8 @@ pub(crate) fn own_definition<'r>(
         (Known::PreludeProduct, Of::Nat) => Known::PreludeMul,
         (Known::PreludeProduct, Of::Int) => Known::PreludeIntMul,
         (Known::PreludeProduct, Of::Part) => Known::MemoryPartOf,
-        (Known::PreludeQuotient, Of::Nat) => Known::PreludeExactDiv,
-        (Known::PreludeQuotient, Of::Int) => Known::PreludeIntExactDiv,
+        (Known::PreludeQuotientOf, Of::Nat) => Known::PreludeExactDiv,
+        (Known::PreludeQuotientOf, Of::Int) => Known::PreludeIntExactDiv,
         (Known::PreludeRemainderOf, Of::Nat) => Known::PreludeExactRem,
         (Known::PreludeRemainderOf, Of::Int) => Known::PreludeIntExactRem,
         _ => return Ok(None),
@@ -2269,7 +2269,7 @@ pub(crate) fn spelled_lambda<'r>(
         BinOp::Add => (Known::PreludeSum, Known::PreludeAddition),
         BinOp::Sub => (Known::PreludeDifference, Known::PreludeSubtraction),
         BinOp::Mul => (Known::PreludeProduct, Known::PreludeMultiplication),
-        BinOp::Div => (Known::PreludeQuotient, Known::PreludeDivision),
+        BinOp::Div => (Known::PreludeQuotientOf, Known::PreludeDivision),
         BinOp::Rem => (Known::PreludeRemainderOf, Known::PreludeRemainder),
         _ => return Ok(()),
     };

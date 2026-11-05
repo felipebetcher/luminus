@@ -767,7 +767,7 @@ fn until_it_ends<'r>(run: &mut Elaboration<'_, 'r>, attempt: &Attempt) -> Elab<'
     let mut fuelled = run.given.0.get(&attempt.item).cloned().unwrap_or_default();
     let outcome = attempts(run, attempt, &mut fuelled);
     run.ctx.set_fuelled(&[]);
-    run.ctx.set_instances(false);
+    run.ctx.set_level_copies(false);
     if !fuelled.is_empty() {
         run.fuels.0.insert(attempt.item, fuelled);
     }
@@ -832,7 +832,7 @@ fn attempts_short<'r>(
             run.ctx.rewind(start);
             run.closed.clear();
             start = run.ctx.checkpoint();
-            run.ctx.set_instances(true);
+            run.ctx.set_level_copies(true);
             continue;
         }
         if wanted.is_empty() {
