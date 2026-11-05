@@ -21,7 +21,7 @@
 twice = function (x: u32) -> (y: u32, same: y == x) {
     (result = flipped) = not(a = x);
     (result = back) = not(a = flipped);
-    (y = back, same = equal_naturals_give_equal_unsigned(_))
+    (y = back, same = equal_naturals_give_equal_unsigned(back, x, _))
 };
 
 clamp = function (x: u8, low: u8, high: u8, ordered: natural(low) <= natural(high))
@@ -57,7 +57,7 @@ lowest = function (x: u32, some: natural(x) != 0) -> u32 {
 turn = function (x: u32) -> (y: u32, same: y == x) {
     (result = left) = rotate_left(a = x, b = 13);
     (result = back) = rotate_right(a = left, b = 13);
-    (y = back, same = equal_naturals_give_equal_unsigned(_))
+    (y = back, same = equal_naturals_give_equal_unsigned(back, x, _))
 };
 
 tens = function (x: u64) -> (low: u64, high: u64, small: natural(high) < 10) {

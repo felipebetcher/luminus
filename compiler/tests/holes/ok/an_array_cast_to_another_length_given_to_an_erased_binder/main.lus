@@ -6,8 +6,8 @@
 
 (Pointer) = std.memory;
 
-external hold: function (count: Natural, a: ghost Array(u64, count)) -> Unit;
+external hold: function (count: Natural = _, a: ghost Array(u64, count)) -> Unit;
 
-joined = function (n: Natural, m: Natural, a: ghost Array(u64, m), same: m == n) -> Unit {
+joined = function (n: Natural = _, m: Natural = _, a: ghost Array(u64, m), same: m == n) -> Unit {
     hold(a, count = n)
 };

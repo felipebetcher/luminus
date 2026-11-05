@@ -3,5 +3,5 @@
 // give `.Initialized(x)`: the write puts `x` where the array already held `x`. So
 // the read is `.Initialized(x)`, and the proof is a `match` on `decide_natural_equal(j, i)`.
 
-public same = function (x: u64, i: Natural, j: Natural, ii: i < 4, jj: j < 4)
+public same = function (x: u64 = _, i: Natural, j: Natural, ii: i < 4, jj: j < 4)
     -> content_at(update([.Initialized(x); 4], j, .Initialized(x)), i) == .Initialized(x) { _ };

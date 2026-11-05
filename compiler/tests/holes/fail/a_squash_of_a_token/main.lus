@@ -7,7 +7,7 @@
 
 (Pointer, Access) = std.memory;
 
-Squash = proposition type (A: Type, objective: Objective(A) = _) {
+Squash = proposition type (A: Type = _, objective: Objective(A) = _) {
     Squash(value: A),
 };
 

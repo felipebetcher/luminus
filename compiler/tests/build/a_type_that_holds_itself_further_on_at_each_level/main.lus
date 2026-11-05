@@ -10,7 +10,7 @@ Chunk = ghost type {
     Back(k: Natural),
 };
 
-Holds = tracked type (words: Natural, block: Pointer(Array(u64, words)), lo: Natural, chunks: List(Chunk)) {
+Holds = tracked type (words: Natural = _, block: Pointer(Array(u64, words)), lo: Natural, chunks: List(Chunk)) {
     End: Self(block, lo, .Nil),
     Back(
         k: Natural,
@@ -20,7 +20,7 @@ Holds = tracked type (words: Natural, block: Pointer(Array(u64, words)), lo: Nat
     ): Self(block, lo, .Prepend(.Back(k), after)),
 };
 
-State = type (words: Natural, block: Pointer(Array(u64, words))) {
+State = type (words: Natural = _, block: Pointer(Array(u64, words))) {
     State(top: u64, chunks: List(Chunk), holds: Holds(block, 0, chunks)),
 };
 

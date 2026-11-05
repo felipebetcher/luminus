@@ -138,7 +138,7 @@ serve = async function (until: Instant, late: Instant, place: Endpoint) -> u64 {
 
 // The alignment of a task's cell, held as a token: a token is kept across
 // an `await` by its name, and the join of the task reads the fact.
-Placed = tracked type (T: Type, at: memory.Pointer(T)) { Placed(aligned: memory.Aligned(T, at)) };
+Placed = tracked type (T: Type = _, at: memory.Pointer(T)) { Placed(aligned: memory.Aligned(T, at)) };
 
 // The alignment of the cell `at`, from its access, as a token.
 place_of = tracked function (T: Type, at: memory.Pointer(T), access: memory.Access(at, .Uninitialized)) -> (access: memory.Access(at, .Uninitialized), kept: Placed(at)) {

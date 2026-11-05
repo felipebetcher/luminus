@@ -14,8 +14,8 @@ wrap = function (n: Natural, x: u64) -> List(u64) {
 };
 
 past_the_steps = function (
-    a: u64,
-    b: u64,
+    a: u64 = _,
+    b: u64 = _,
     same: List.Prepend(0, wrap(64, a)) == List.Prepend(0, wrap(64, b)),
 ) -> a == b {
     _   //~ ERROR LUS9002

@@ -5,6 +5,6 @@
 
 Tag = type (T: Type) { Tag };
 
-size = function (T: Type, tag: Tag(T)) -> Natural { .Zero };
+size = function (T: Type = _, tag: Tag(T)) -> Natural { .Zero };
 
 bad: Natural = size(.Tag);   //~ ERROR LUS2002

@@ -4,7 +4,7 @@
 
 (Allocator, Pointer, Part) = std.memory;
 
-law = function (n: Natural) -> 0 + n == n { .Reflexivity };
+law = function (n: Natural = _) -> 0 + n == n { .Reflexivity };
 
 of_a_record = function (A: ghost Allocator, instance: A.Instance, at: Pointer(u64), part: Part) -> u64 {
     proof: ghost function (u: Unit) -> Objective(A.Owned(instance, at, part)) = function (u) { A.objective(instance, at, part) };   //~ ERROR LUS2018

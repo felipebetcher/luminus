@@ -56,7 +56,7 @@ orders = std.orders;
 // of natural(cap) cells, so it owes that length, and the two facts are what decide
 // it (lang.md 2.10).
 
-public ArrayList = type (T: linear Type, items: List(T), A: Allocator = memory.malloc, instance: A.Instance = A.home(.Unit)) {
+public ArrayList = type (T: linear Type = _, items: List(T), A: Allocator = memory.malloc, instance: A.Instance = A.home(.Unit)) {
     ArrayList(
         count: u64,
         capacity: u64,
@@ -120,13 +120,13 @@ public size = function (
 //   }
 
 // How many items the block holds.
-public capacity = function (T: linear Type, A: ghost Allocator, instance: A.Instance, held: ghost ArrayList(T = T, A = A, instance = instance)) -> Natural {
+public capacity = function (T: linear Type = _, A: ghost Allocator = _, instance: A.Instance = _, held: ghost ArrayList(T = T, A = A, instance = instance)) -> Natural {
     held.capacity
 };
 
 // `count` counts the items: what `push`'s `room` reads of the length, in words
 // a caller can write.
-public length_field_counts_items = function (T: linear Type, A: ghost Allocator, instance: A.Instance, held: ghost ArrayList(T = T, A = A, instance = instance))
+public length_field_counts_items = function (T: linear Type = _, A: ghost Allocator = _, instance: A.Instance = _, held: ghost ArrayList(T = T, A = A, instance = instance))
     -> held.count == length(held.items) {
     held.length_ok
 };
@@ -170,7 +170,7 @@ public get = function (
 
 // The items from `index` on: none where the list ends there, and the item at
 // `index` before the rest where it goes on.
-items_from_end_are_none = function (T: Type, items: List(T), index: Natural, at_end: length(items) <= index)
+items_from_end_are_none = function (T: Type = _, items: List(T), index: Natural, at_end: length(items) <= index)
     -> drop(index, items) == List.Nil {
     match items {
         .Nil {
@@ -188,7 +188,7 @@ items_from_end_are_none = function (T: Type, items: List(T), index: Natural, at_
     }
 };
 
-items_from_inside_start_with_item = function (T: Type, items: List(T), index: Natural, inside: index < length(items))
+items_from_inside_start_with_item = function (T: Type = _, items: List(T), index: Natural, inside: index < length(items))
     -> drop(index, items) == List.Prepend(nth(items, index, inside), drop(.Successor(index), items)) {
     match items {
         .Nil { match inside { } }
@@ -203,12 +203,12 @@ items_from_inside_start_with_item = function (T: Type, items: List(T), index: Na
 
 // A claim of an order of lists holds of two lists equal to the two it holds of.
 less_of_equal_lists = function (
-    T: Type,
+    T: Type = _,
     order: Order(List(T)) = _,
-    a: List(T),
-    b: List(T),
-    c: List(T),
-    d: List(T),
+    a: List(T) = _,
+    b: List(T) = _,
+    c: List(T) = _,
+    d: List(T) = _,
     less: order.Less(a, b),
     ac: a == c,
     bd: b == d,
@@ -224,7 +224,7 @@ less_of_equal_lists = function (
 
 // What follows two equal counts of a list is one list. It takes the equation
 // apart, so no lambda names the list.
-drops_at_equal_counts_are_equal = function (T: Type, items: List(T), m: Natural, n: Natural, same: m == n)
+drops_at_equal_counts_are_equal = function (T: Type = _, items: List(T), m: Natural = _, n: Natural = _, same: m == n)
     -> drop(m, items) == drop(n, items) {
     match same {
         .Reflexivity { .Reflexivity }
@@ -232,7 +232,7 @@ drops_at_equal_counts_are_equal = function (T: Type, items: List(T), m: Natural,
 };
 
 // Two lists are equal where their heads and their tails are.
-congruence_of_prepend = function (T: Type, a: T, b: T, rest_a: List(T), rest_b: List(T), heads: a == b, tails: rest_a == rest_b)
+congruence_of_prepend = function (T: Type = _, a: T = _, b: T = _, rest_a: List(T) = _, rest_b: List(T) = _, heads: a == b, tails: rest_a == rest_b)
     -> List.Prepend(a, rest_a) == List.Prepend(b, rest_b) {
     match heads {
         .Reflexivity {
@@ -710,9 +710,9 @@ public deallocate = function (
 // the type of its range, where it is the same only by computation
 // (lang.md 3.2).
 Rest = function (
-    T: linear Type,
-    A: Allocator,
-    instance: A.Instance,
+    T: linear Type = _,
+    A: Allocator = _,
+    instance: A.Instance = _,
     vector: Pointer(ArrayList(T = T, A = A, instance = instance)),
     held: ghost ArrayList(T = T, A = A, instance = instance),
     index: Natural,
@@ -782,7 +782,7 @@ public lend = function (
     // what `make` owes of the kept part and the lambda of what it captures:
     // it mentions no Mask where `T` mentions none, it is objective, and it
     // reaches no more than its cell does (lang.md 3.6, 3.8, 4.8).
-    owned_plain: function (n: Natural, at: Pointer(Array(T, n)), part: Part) -> NoMask(A.Owned(instance, at, part)) =
+    owned_plain: function (n: Natural = _, at: Pointer(Array(T, n)), part: Part) -> NoMask(A.Owned(instance, at, part)) =
         function (at, part) { A.plain(instance, at, part, _) };
     owned_objective = A.objective;
     owned_shallow = A.shallow;

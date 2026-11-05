@@ -6,7 +6,7 @@
 
 Constant = function (T: Type) -> Type { Natural };
 
-size = function (T: Type, items: List(T)) -> Constant(T) { .Zero };
+size = function (T: Type = _, items: List(T)) -> Constant(T) { .Zero };
 
 bad: Natural = size(
     Unit,   //~ ERROR LUS2001

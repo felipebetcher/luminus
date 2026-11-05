@@ -9,8 +9,8 @@
 
 public read_twice = function (
     items: List(u64),
-    i: Natural,
-    j: Natural,
+    i: Natural = _,
+    j: Natural = _,
     same: i == j,
     fi: i < length(items),
     fj: j < length(items),

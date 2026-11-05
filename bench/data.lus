@@ -24,7 +24,7 @@ public next = function (x: u64) -> u64 {
 // ---- Lemmas ------------------------------------------------------------------
 
 // A list followed by no empty cell is the list.
-public no_spare = function (T: Type, cells: List(Content(T)), k: Natural, none: k == 0)
+public no_spare = function (T: Type = _, cells: List(Content(T)) = _, k: Natural = _, none: k == 0)
     -> append(cells, [.Uninitialized; k]) == cells {
     match none { .Reflexivity { append_with_empty_right_is_itself(list = cells) } }
 };
@@ -33,13 +33,13 @@ public no_spare = function (T: Type, cells: List(Content(T)), k: Natural, none: 
 // full, adds the item at the end. `writing_next_spare_cell_appends_item` of the prelude with the index
 // as a name of its own: the loop writes at `natural(i)`, not at `length(xs)`.
 public snoc_at = function (
-    T: Type,
+    T: Type = _,
     items: List(T),
     item: T,
-    i: Natural,
+    i: Natural = _,
     at: i == length(items),
-    spare: Natural,
-    rest: Natural,
+    spare: Natural = _,
+    rest: Natural = _,
     room: spare == .Successor(rest),
 ) -> update(append(contents(items), [.Uninitialized; spare]), i, .Initialized(item)) == append(contents(with_last(items, item)), [.Uninitialized; rest]) {
     match at { .Reflexivity { writing_next_spare_cell_appends_item(items, item, room, spare = spare, rest = rest) } }
@@ -47,11 +47,11 @@ public snoc_at = function (
 
 // An array that holds the values of a list is full.
 public filled_of = function (
-    T: free Type,
-    n: Natural,
+    T: free Type = _,
+    n: Natural = _,
     xs: List(T),
     long: length(xs) == n,
-    cells: ghost Array(T, n),
+    cells: ghost Array(T, n) = _,
     whole: Equal(cells, contents(xs), T = List(Content(T))),
     solid: Solid(T),
 ) -> Filled(cells) {

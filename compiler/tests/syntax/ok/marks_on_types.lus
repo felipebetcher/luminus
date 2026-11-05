@@ -6,7 +6,7 @@
 
 public external u64: free Type;
 public external Heap: linear Type;
-public external nth: ghost function (T: Type, items: List(T), i: Natural) -> T;
+public external nth: ghost function (T: Type = _, items: List(T), i: Natural) -> T;
 
 public Unit = free type { public Unit };
 public List = ghost type (T: Type) {

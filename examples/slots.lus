@@ -33,7 +33,7 @@ keys: Key(u64) = logical.machine_integer_key();
 owned: Joins(Variable(u64)) = logical.variable_joins();
 
 // Whether two settings are one: the comparison of two u64.
-same = ghost function (a: u64, b: u64) -> Decision(a == b) {
+same = ghost function (a: u64 = _, b: u64 = _) -> Decision(a == b) {
     a == b
 };
 
@@ -58,7 +58,7 @@ table_comm = function (a: Table, b: Table) -> table_join(a, b) == table_join(b, 
     _
 };
 
-table_unit = function (a: Table) -> table_join(.Table(.Nothing, .Free), a) == a {
+table_unit = function (a: Table = _) -> table_join(.Table(.Nothing, .Free), a) == a {
     match a {
         .Table(_, _) { .Reflexivity }
     }
@@ -228,9 +228,9 @@ moved = function (
 };
 
 keeps = function (
-    capacity: Natural,
-    from: Table,
-    to: Table,
+    capacity: Natural = _,
+    from: Table = _,
+    to: Table = _,
     rest: Table,
     step: Moves(from, to),
     invariant_holds: Sound(capacity, table_join(from, rest)),
@@ -295,8 +295,8 @@ below = function (
 // clash, and no sound state has a clash.
 agreed = function (
     capacity: Natural,
-    x: u64,
-    y: u64,
+    x: u64 = _,
+    y: u64 = _,
     admitted: Admits(slots(capacity), table_join(setting(x), setting(y))),
 ) -> x == y {
     .Admits(rest, holds) = admitted;

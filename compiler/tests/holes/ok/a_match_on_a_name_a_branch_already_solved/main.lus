@@ -17,7 +17,7 @@ Two = type (a: Natural, b: Natural) {
     Both: Self(.Zero, .Zero),
 };
 
-stuck = function (n: Natural, v: Vect(n), mk: function (i: Natural) -> Two(half(i), half(i))) -> Natural {
+stuck = function (n: Natural = _, v: Vect(n), mk: function (i: Natural) -> Two(half(i), half(i))) -> Natural {
     match v {
         .VNil { 0 }
         .VCons(x, t) {
@@ -34,7 +34,7 @@ stuck = function (n: Natural, v: Vect(n), mk: function (i: Natural) -> Two(half(
     }
 };
 
-kept = function (n: Natural, v: Vect(n)) -> Natural {
+kept = function (n: Natural = _, v: Vect(n)) -> Natural {
     below: n < n + 1 = _;
     match v {
         .VNil { 0 }

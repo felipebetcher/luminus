@@ -3,7 +3,7 @@
 
 take = function (T: Type, x: T, plain: NoMask(T)) -> T { x };
 
-Holder = type (S: Type, state: ghost S, R: Type) {
+Holder = type (S: Type = _, state: ghost S, R: Type) {
     Holder(filled: Filled(state), other: R)
 };
 

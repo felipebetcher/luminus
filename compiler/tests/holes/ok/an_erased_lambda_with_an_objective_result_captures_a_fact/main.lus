@@ -8,7 +8,7 @@
 
 use = ghost function (make: ghost function (n: u64) -> Unit) -> u64 { 0 };
 
-again = ghost function (v: View, seen: In(v), n: Natural, small: n < 3) -> u64 {
+again = ghost function (v: View = _, seen: In(v), n: Natural, small: n < 3) -> u64 {
     below: n < 4 = _;
     use(make = function (k) {
         kept = seen;

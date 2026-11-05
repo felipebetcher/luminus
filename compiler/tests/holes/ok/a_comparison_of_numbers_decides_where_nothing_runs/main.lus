@@ -7,7 +7,7 @@
 
 (Part) = std.memory;
 
-Holds = function (P: proposition Type, decision: Decision(P)) -> proposition Type {
+Holds = function (P: proposition Type = _, decision: Decision(P)) -> proposition Type {
     match decision {
         .Yes { Unit }
         .No { Empty }

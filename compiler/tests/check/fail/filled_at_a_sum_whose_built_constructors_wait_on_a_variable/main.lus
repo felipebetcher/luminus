@@ -10,4 +10,4 @@ W = type (T: Type) {
     B(n: u64),
 };
 
-b_filled = function (T: Type, b: ghost W(T)) -> Filled(b) { _ };   //~ ERROR LUS4005
+b_filled = function (T: Type = _, b: ghost W(T)) -> Filled(b) { _ };   //~ ERROR LUS4005

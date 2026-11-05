@@ -12,7 +12,7 @@ memory = std.memory;
 State = function (instance: Name) -> tracked Type { Heap };
 Fits = function (T: Type) -> ghost Type { Unit };
 
-Whole = tracked type (instance: Name, T: Type, at: Pointer(T), part: Part) {
+Whole = tracked type (instance: Name, T: Type = _, at: Pointer(T), part: Part) {
     Whole(allocation: Allocation(at, by = heap)),
 };
 

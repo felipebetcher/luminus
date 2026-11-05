@@ -8,10 +8,10 @@
 (Pointer) = std.memory;
 (f64) = std.floats;
 
-beside = function (x: f64, y: f64, same: Equal(x, y), apart: Not(Equal(y, 0.0)), count: u64, small: count < 4) -> count + 1 < 5 {
+beside = function (x: f64 = _, y: f64 = _, same: Equal(x, y), apart: Not(Equal(y, 0.0)), count: u64, small: count < 4) -> count + 1 < 5 {
     _
 };
 
-addresses = function (T: Type, p: Pointer(T), q: Pointer(T), same: Equal(p, q), count: u64, small: count < 4) -> count < 5 {
+addresses = function (T: Type = _, p: Pointer(T) = _, q: Pointer(T) = _, same: Equal(p, q), count: u64, small: count < 4) -> count < 5 {
     _
 };

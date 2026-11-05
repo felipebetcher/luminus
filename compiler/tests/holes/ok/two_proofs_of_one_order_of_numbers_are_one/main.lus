@@ -7,7 +7,7 @@
 
 Tagged = ghost type (m: Natural, n: Natural, proof: m <= n) { Tagged };
 
-retag = function (m: Natural, n: Natural, below: m < n, given: m <= n, tag: Tagged(m, n, given)) -> Tagged(m, n, given) {
+retag = function (m: Natural = _, n: Natural = _, below: m < n, given: m <= n = _, tag: Tagged(m, n, given)) -> Tagged(m, n, given) {
     first: m <= n = _;
     again: Tagged(m, n, first) = tag;
     again

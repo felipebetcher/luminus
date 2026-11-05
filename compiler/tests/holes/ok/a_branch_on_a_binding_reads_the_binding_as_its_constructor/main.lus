@@ -10,7 +10,7 @@ pair = function (n: Natural) -> (top: Natural, bottom: Natural) {
     }
 };
 
-above_one_differs_from_one = function (a: Natural, r: Natural, some: a + 1 == .Successor(.Successor(r))) -> Natural { r };
+above_one_differs_from_one = function (a: Natural, r: Natural = _, some: a + 1 == .Successor(.Successor(r))) -> Natural { r };
 
 below_next = function (a: Natural, fact: a < a + 1) -> Natural { a };
 

@@ -7,6 +7,6 @@
 // both. Bringing the instance in as a binding closes the hole.
 // The marker is on the hole.
 
-public same = function (items: List(u64)) -> append(items, .Nil) == items {
+public same = function (items: List(u64) = _) -> append(items, .Nil) == items {
     _   //~ ERROR LUS3002
 };

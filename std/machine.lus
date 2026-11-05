@@ -74,12 +74,12 @@ public i64 = MachineInteger(.Signed, .Bits64);
 // On a literal each reduces to that literal. The sign and the width of each
 // are found from the type of `x`.
 
-public external natural: function (width: Width, x: MachineInteger(.Unsigned, width)) -> Natural;
-public external integer: function (sign: Sign, width: Width, x: MachineInteger(sign, width)) -> Integer;
+public external natural: function (width: Width = _, x: MachineInteger(.Unsigned, width)) -> Natural;
+public external integer: function (sign: Sign = _, width: Width = _, x: MachineInteger(sign, width)) -> Integer;
 
 // On an unsigned type the two are one number. Decided arithmetic reads integer(x)
 // of an unsigned `x` as natural(x) (lang.md 3.1).
-public external integer_natural: function (width: Width, x: MachineInteger(.Unsigned, width))
+public external integer_natural: function (width: Width = _, x: MachineInteger(.Unsigned, width))
     -> integer(x) == .NonNegative(x);
 
 // The lowest value of a signed type, and one past its highest.
@@ -110,10 +110,10 @@ public range_high = function (sign: Sign, width: Width) -> Integer {
 // The bounds of each type, at either sign. pow2 at a closed width is a closed
 // number, and decided arithmetic assumes these of every integer(x) it meets
 // (lang.md 3.1).
-public external integer_range_low: function (sign: Sign, width: Width, x: MachineInteger(sign, width))
+public external integer_range_low: function (sign: Sign = _, width: Width = _, x: MachineInteger(sign, width))
     -> range_low(sign, width) <= x;
 
-public external integer_range_high: function (sign: Sign, width: Width, x: MachineInteger(sign, width))
+public external integer_range_high: function (sign: Sign = _, width: Width = _, x: MachineInteger(sign, width))
     -> x < range_high(sign, width);
 
 // Two integers of one type with the same value are the same integer. With it
@@ -121,15 +121,15 @@ public external integer_range_high: function (sign: Sign, width: Width, x: Machi
 // as "the values differ" (lang.md 3.1). Without it a loop that runs while
 // index != count has nothing to show that it ends.
 public external integer_injective: function (
-    sign: Sign,
-    width: Width,
-    a: MachineInteger(sign, width),
-    b: MachineInteger(sign, width),
+    sign: Sign = _,
+    width: Width = _,
+    a: MachineInteger(sign, width) = _,
+    b: MachineInteger(sign, width) = _,
     same: integer(a) == integer(b),
 ) -> a == b;
 
 // One more than n is its successor: the sum of Natural counts down its first operand.
-sum_with_one_is_successor = function (n: Natural) -> n + 1 == Natural.Successor(n) {
+sum_with_one_is_successor = function (n: Natural = _) -> n + 1 == Natural.Successor(n) {
     match n {
         .Zero { .Reflexivity }
         .Successor(m) { congruence(function (k) { Natural.Successor(k) }, self(n = m)) }
@@ -139,7 +139,7 @@ sum_with_one_is_successor = function (n: Natural) -> n + 1 == Natural.Successor(
 // The bound of an unsigned type, which decided arithmetic reads off natural(x)
 // (lang.md 3.1): integer_range_high read through integer_natural, a term with no hole, so
 // that no goal of 3.1 stands under the bound it states.
-public unsigned_value_is_below_power_of_two = function (width: Width, x: MachineInteger(.Unsigned, width))
+public unsigned_value_is_below_power_of_two = function (width: Width = _, x: MachineInteger(.Unsigned, width))
     -> x < power_of_two(bits(width)) {
     below = cast(
         value = integer_range_high(x),
@@ -152,7 +152,7 @@ public unsigned_value_is_below_power_of_two = function (width: Width, x: Machine
 // integer_injective over nat on an unsigned type: two equal numbers are two equal
 // values, by integer_natural.
 public equal_naturals_give_equal_unsigned = function (
-    width: Width,
+    width: Width = _,
     a: MachineInteger(.Unsigned, width),
     b: MachineInteger(.Unsigned, width),
     same: natural(a) == natural(b),
@@ -166,7 +166,7 @@ public equal_naturals_give_equal_unsigned = function (
 // (lang.md 3.1). Neither has a hole: a hole would read the lemma's own
 // premise by the lemma.
 public not_differing_unsigned_are_equal_naturals = function (
-    width: Width,
+    width: Width = _,
     a: MachineInteger(.Unsigned, width),
     b: MachineInteger(.Unsigned, width),
     same: Not(a != b),
@@ -180,8 +180,8 @@ public not_differing_unsigned_are_equal_naturals = function (
 };
 
 public not_differing_values_are_equal_integers = function (
-    sign: Sign,
-    width: Width,
+    sign: Sign = _,
+    width: Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
     same: Not(a != b),
@@ -195,14 +195,14 @@ public not_differing_values_are_equal_integers = function (
 };
 
 // An Integer at least zero is one Natural: two that are equal are of equal numbers.
-public equal_nonnegatives_give_equal_naturals = function (x: Natural, y: Natural, same: Integer.NonNegative(x) == Integer.NonNegative(y)) -> x == y {
+public equal_nonnegatives_give_equal_naturals = function (x: Natural = _, y: Natural = _, same: Integer.NonNegative(x) == Integer.NonNegative(y)) -> x == y {
     congruence(function (v) { magnitude(v) }, same)
 };
 
 // The bits of an integer as a number below pow2 of its width: its value on an
 // unsigned type, and its value modulo pow2 of the width on a signed one. The
 // wrapping forms and the operations on bits speak of it, on either sign.
-public pattern = function (sign: Sign, width: Width, x: MachineInteger(sign, width)) -> Natural {
+public pattern = function (sign: Sign = _, width: Width = _, x: MachineInteger(sign, width)) -> Natural {
     match sign {
         .Unsigned { x }
         .Signed { modulo(x, power_of_two(bits(width))) }
@@ -241,8 +241,8 @@ public integer_operation = function (operation: Arithmetic, x: Integer, y: Integ
 
 // The value of `result` is what `operation` computes of the values of `a` and `b`.
 public Is = function (
-    sign: Sign,
-    width: Width,
+    sign: Sign = _,
+    width: Width = _,
     operation: Arithmetic,
     result: MachineInteger(sign, width),
     a: MachineInteger(sign, width),
@@ -259,8 +259,8 @@ public Is = function (
 // below pow2 of the width. On a signed type the result is not below the lowest
 // value, `Fits`, and is below one past the highest, `Under`.
 public Fits = function (
-    sign: Sign,
-    width: Width,
+    sign: Sign = _,
+    width: Width = _,
     operation: Arithmetic,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
@@ -277,8 +277,8 @@ public Fits = function (
 };
 
 public Under = function (
-    sign: Sign,
-    width: Width,
+    sign: Sign = _,
+    width: Width = _,
     operation: Arithmetic,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
@@ -292,8 +292,8 @@ public Under = function (
 // That it does not: what the `.Error` of a checked form carries. On a signed
 // type, a result that is not below the lowest value is too high.
 public Misses = function (
-    sign: Sign,
-    width: Width,
+    sign: Sign = _,
+    width: Width = _,
     operation: Arithmetic,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
@@ -305,7 +305,7 @@ public Misses = function (
 };
 
 // The order of two integers of one type: `a < b`, and `a <= b`.
-MachineIntegerLess = function (sign: Sign, width: Width, a: MachineInteger(sign, width), b: MachineInteger(sign, width))
+MachineIntegerLess = function (sign: Sign = _, width: Width = _, a: MachineInteger(sign, width), b: MachineInteger(sign, width))
     -> proposition Type {
     match sign {
         .Unsigned { natural(a) < natural(b) }
@@ -313,7 +313,7 @@ MachineIntegerLess = function (sign: Sign, width: Width, a: MachineInteger(sign,
     }
 };
 
-MachineIntegerLessOrEqual = function (sign: Sign, width: Width, a: MachineInteger(sign, width), b: MachineInteger(sign, width))
+MachineIntegerLessOrEqual = function (sign: Sign = _, width: Width = _, a: MachineInteger(sign, width), b: MachineInteger(sign, width))
     -> proposition Type {
     match sign {
         .Unsigned { natural(a) <= natural(b) }
@@ -324,7 +324,7 @@ MachineIntegerLessOrEqual = function (sign: Sign, width: Width, a: MachineIntege
 // What a division owes: the divisor is not zero, `NotZero`, and on a signed
 // type it is not -1 where the dividend is the lowest value, `Divides`. That
 // quotient alone does not fit its type.
-public NotZero = function (sign: Sign, width: Width, b: MachineInteger(sign, width)) -> ghost Type {
+public NotZero = function (sign: Sign = _, width: Width = _, b: MachineInteger(sign, width)) -> ghost Type {
     match sign {
         .Unsigned { natural(b) != 0 }
         .Signed { integer(b) != 0 }
@@ -332,8 +332,8 @@ public NotZero = function (sign: Sign, width: Width, b: MachineInteger(sign, wid
 };
 
 public Divides = function (
-    sign: Sign,
-    width: Width,
+    sign: Sign = _,
+    width: Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
 ) -> ghost Type {
@@ -346,8 +346,8 @@ public Divides = function (
 // What the `.Error` of a checked division carries. On a signed type, a divisor
 // that is not zero is -1, under the lowest value.
 public DivisionMisses = function (
-    sign: Sign,
-    width: Width,
+    sign: Sign = _,
+    width: Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
 ) -> ghost Type {
@@ -363,28 +363,28 @@ public DivisionMisses = function (
 // A shift is by a count that is not below zero, `Counts`, and is below the
 // width, `Shifts`. shift(b) is that count. On a signed type both are facts of
 // integer(b): the count of a shift has the type of the value that is shifted.
-public Counts = function (sign: Sign, width: Width, b: MachineInteger(sign, width)) -> ghost Type {
+public Counts = function (sign: Sign = _, width: Width = _, b: MachineInteger(sign, width)) -> ghost Type {
     match sign {
         .Unsigned { Unit }
         .Signed { 0 <= integer(b) }
     }
 };
 
-public Shifts = function (sign: Sign, width: Width, b: MachineInteger(sign, width)) -> ghost Type {
+public Shifts = function (sign: Sign = _, width: Width = _, b: MachineInteger(sign, width)) -> ghost Type {
     match sign {
         .Unsigned { b < bits(width) }
         .Signed { integer(b) < .NonNegative(bits(width)) }
     }
 };
 
-public ShiftMisses = function (sign: Sign, width: Width, b: MachineInteger(sign, width)) -> ghost Type {
+public ShiftMisses = function (sign: Sign = _, width: Width = _, b: MachineInteger(sign, width)) -> ghost Type {
     match sign {
         .Unsigned { Not(Shifts(b)) }
         .Signed { function (counts: Counts(b)) -> Not(Shifts(b)) }
     }
 };
 
-public shift = function (sign: Sign, width: Width, b: MachineInteger(sign, width)) -> Natural {
+public shift = function (sign: Sign = _, width: Width = _, b: MachineInteger(sign, width)) -> Natural {
     match sign {
         .Unsigned { b }
         .Signed { magnitude(b) }
@@ -394,8 +394,8 @@ public shift = function (sign: Sign, width: Width, b: MachineInteger(sign, width
 // What a shift right gives: the quotient by pow2 of the count, rounded down.
 // On a signed type it keeps the sign.
 public ShiftedRight = function (
-    sign: Sign,
-    width: Width,
+    sign: Sign = _,
+    width: Width = _,
     result: MachineInteger(sign, width),
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
@@ -660,8 +660,8 @@ public external checked_shift_right: function (
 // What `not` gives: every bit of `a` flipped. On an unsigned type it is the
 // highest value less that of `a`, and on a signed one -1 less it.
 public Complement = function (
-    sign: Sign,
-    width: Width,
+    sign: Sign = _,
+    width: Width = _,
     result: MachineInteger(sign, width),
     a: MachineInteger(sign, width),
 ) -> ghost Type {
@@ -673,8 +673,8 @@ public Complement = function (
 
 // What `machine_integer_minimum` and `machine_integer_maximum` give: the lesser and the greater of the two values.
 public Minimum = function (
-    sign: Sign,
-    width: Width,
+    sign: Sign = _,
+    width: Width = _,
     result: MachineInteger(sign, width),
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
@@ -686,8 +686,8 @@ public Minimum = function (
 };
 
 public Maximum = function (
-    sign: Sign,
-    width: Width,
+    sign: Sign = _,
+    width: Width = _,
     result: MachineInteger(sign, width),
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
@@ -858,7 +858,7 @@ public external wrapping_convert: function (
 // claim on two values does not compute, so each law splits on the sign, and
 // in each case the claim is one on numbers, which a hole decides (lang.md
 // 3.1).
-machine_integer_less_is_irreflexive = function (sign: Sign, width: Width, a: MachineInteger(sign, width), less: a < a) -> Empty {
+machine_integer_less_is_irreflexive = function (sign: Sign = _, width: Width = _, a: MachineInteger(sign, width), less: a < a) -> Empty {
     match sign {
         .Unsigned {
             numbers: natural(a) < natural(a) = less;
@@ -872,8 +872,8 @@ machine_integer_less_is_irreflexive = function (sign: Sign, width: Width, a: Mac
 };
 
 machine_integer_less_is_transitive = function (
-    sign: Sign,
-    width: Width,
+    sign: Sign = _,
+    width: Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
     c: MachineInteger(sign, width),
@@ -896,7 +896,7 @@ machine_integer_less_is_transitive = function (
     }
 };
 
-not_below_gives_at_most = function (sign: Sign, width: Width, a: MachineInteger(sign, width), b: MachineInteger(sign, width), no_less: Not(b < a))
+not_below_gives_at_most = function (sign: Sign = _, width: Width = _, a: MachineInteger(sign, width), b: MachineInteger(sign, width), no_less: Not(b < a))
     -> a <= b {
     match sign {
         .Unsigned {
@@ -912,7 +912,7 @@ not_below_gives_at_most = function (sign: Sign, width: Width, a: MachineInteger(
     }
 };
 
-at_most_gives_not_below = function (sign: Sign, width: Width, a: MachineInteger(sign, width), b: MachineInteger(sign, width), at_most: a <= b)
+at_most_gives_not_below = function (sign: Sign = _, width: Width = _, a: MachineInteger(sign, width), b: MachineInteger(sign, width), at_most: a <= b)
     -> Not(b < a) {
     match sign {
         .Unsigned {
@@ -931,8 +931,8 @@ at_most_gives_not_below = function (sign: Sign, width: Width, a: MachineInteger(
 // Of two values that differ, one not below the other is above it. Two
 // values of one type are one where their numbers are (`integer_injective`).
 neither_below_nor_equal_is_above = function (
-    sign: Sign,
-    width: Width,
+    sign: Sign = _,
+    width: Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
     not_less: Not(a < b),
@@ -941,7 +941,7 @@ neither_below_nor_equal_is_above = function (
     match sign {
         .Unsigned {
             not_below: Not(natural(a) < natural(b)) = not_less;
-            apart: natural(a) != natural(b) = function (same) { differ(equal_naturals_give_equal_unsigned(same, a = a, b = b)) };
+            apart: natural(a) != natural(b) = function (same) { differ(equal_naturals_give_equal_unsigned(a, b, same)) };
             above: natural(b) < natural(a) = _;
             above
         }
@@ -974,12 +974,12 @@ decide_order_of_machine_integer = function (
 
 // The order and the decidable order write the same `Order`, so that the
 // claims of `decide` are those of the order inside it as written.
-public order_of_machine_integer = function (sign: constant Sign, width: constant Width) -> Order(MachineInteger(sign, width)) {
+public order_of_machine_integer = function (sign: constant Sign = _, width: constant Width = _) -> Order(MachineInteger(sign, width)) {
     .Order(
         Less,
         function (a, less) { machine_integer_less_is_irreflexive(a, less) },
         function (a, b, c, ab, bc) { machine_integer_less_is_transitive(a, b, c, ab, bc) },
-        function (a = a, b = b) { decide_order_of_machine_integer(a, b) },
+        function (a, b) { decide_order_of_machine_integer(a, b) },
         function (a, b, no_less) { not_below_gives_at_most(a, b, no_less) },
         function (a, b, at_most) { at_most_gives_not_below(a, b, at_most) },
         LessOrEqual = LessOrEqual,
@@ -994,7 +994,7 @@ public decidable_order_of_machine_integer = function (sign: constant Sign, width
             Less,
             function (a, less) { machine_integer_less_is_irreflexive(a, less) },
             function (a, b, c, ab, bc) { machine_integer_less_is_transitive(a, b, c, ab, bc) },
-            function (a = a, b = b) { decide_order_of_machine_integer(a, b) },
+            function (a, b) { decide_order_of_machine_integer(a, b) },
             function (a, b, no_less) { not_below_gives_at_most(a, b, no_less) },
             function (a, b, at_most) { at_most_gives_not_below(a, b, at_most) },
             LessOrEqual = LessOrEqual,

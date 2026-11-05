@@ -71,7 +71,7 @@ public f64 = Float(.Double);
 // stay where they are, and a NaN keeps every one, its sign and its payload
 // too.
 
-public external bits_of: function (precision: Precision, x: Float(precision)) -> Natural;
+public external bits_of: function (precision: Precision = _, x: Float(precision)) -> Natural;
 
 public external to_bits: function (precision: constant Precision, x: Float(precision))
     -> (bits: MachineInteger(.Unsigned, width_of(precision)), same: bits == bits_of(x));
@@ -82,9 +82,9 @@ public external from_bits: function (
 ) -> (x: Float(precision), same: bits_of(x) == bits);
 
 public external equal_bits_give_equal_naturals: function (
-    precision: Precision,
-    a: Float(precision),
-    b: Float(precision),
+    precision: Precision = _,
+    a: Float(precision) = _,
+    b: Float(precision) = _,
     same: bits_of(a) == bits_of(b),
 ) -> Equal(a, b);
 
@@ -200,25 +200,25 @@ public order_key = function (precision: Precision, b: Natural) -> Natural {
 };
 
 // That neither of two floats is a NaN, and how their keys stand.
-public Ordered = function (precision: Precision, a: Float(precision), b: Float(precision)) -> ghost Type {
+public Ordered = function (precision: Precision = _, a: Float(precision), b: Float(precision)) -> ghost Type {
     (left: class_of(precision, bits_of(a)) != .Nan, right: class_of(precision, bits_of(b)) != .Nan)
 };
 
-public Before = function (precision: Precision, a: Float(precision), b: Float(precision)) -> ghost Type {
+public Before = function (precision: Precision = _, a: Float(precision), b: Float(precision)) -> ghost Type {
     (
         ordered: Ordered(a, b),
         less: order_key(precision, bits_of(a)) < order_key(precision, bits_of(b)),
     )
 };
 
-public BeforeOrSame = function (precision: Precision, a: Float(precision), b: Float(precision)) -> ghost Type {
+public BeforeOrSame = function (precision: Precision = _, a: Float(precision), b: Float(precision)) -> ghost Type {
     (
         ordered: Ordered(a, b),
         less: order_key(precision, bits_of(a)) <= order_key(precision, bits_of(b)),
     )
 };
 
-public Same = function (precision: Precision, a: Float(precision), b: Float(precision)) -> ghost Type {
+public Same = function (precision: Precision = _, a: Float(precision), b: Float(precision)) -> ghost Type {
     (
         ordered: Ordered(a, b),
         same: order_key(precision, bits_of(a)) == order_key(precision, bits_of(b)),

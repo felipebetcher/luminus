@@ -63,8 +63,8 @@ f = function (
     h29: natural(a29) <= 100,
     a30: u64,
     h30: natural(a30) <= 100,
-    x: u64,
-    y: u64,
+    x: u64 = _,
+    y: u64 = _,
     same: x == y,
 ) -> natural(x) <= natural(y) {
     _

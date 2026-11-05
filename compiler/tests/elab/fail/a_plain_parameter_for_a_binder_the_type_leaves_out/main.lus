@@ -4,4 +4,4 @@
 // binds `a` by name, `function (a = a) { .Reflexivity }`, or leaves it out,
 // `function () { .Reflexivity }`. The marker is on the lambda.
 
-bad: function (a: Natural) -> a == a = function (a) { .Reflexivity };   //~ ERROR LUS2008
+bad: function (a: Natural = _) -> a == a = function (a) { .Reflexivity };   //~ ERROR LUS2008

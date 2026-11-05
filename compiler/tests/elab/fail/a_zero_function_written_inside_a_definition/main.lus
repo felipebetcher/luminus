@@ -6,7 +6,7 @@
 
 Token = tracked type { Token };
 
-law = function (n: Natural) -> 0 + n == n { .Reflexivity };
+law = function (n: Natural = _) -> 0 + n == n { .Reflexivity };
 
 local = function (k: Natural) -> u64 {
     top = ghost function (d: Natural) -> Natural {   //~ ERROR LUS2018
@@ -29,6 +29,6 @@ held = function (f: ghost function (t: Token) -> u64, k: u64) -> u64 { k };   //
 
 // Where a `ghost function` is asked, a function that its own type erases is
 // written with no mark: the two types are of one kind (lang.md 2.5).
-step = function (a: Natural, b: Natural, same: a == b) -> 0 + a == 0 + b {
+step = function (a: Natural = _, b: Natural = _, same: a == b) -> 0 + a == 0 + b {
     congruence(function (d: Natural) -> Natural { 0 + d }, same)
 };

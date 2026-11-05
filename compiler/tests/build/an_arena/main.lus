@@ -40,7 +40,7 @@ Info = ghost type {
     Info(lo: Natural, k: Natural, cell: Natural),
 };
 
-info_eq = ghost function (a: Info, b: Info) -> Decision(a == b) {
+info_eq = ghost function (a: Info = _, b: Info = _) -> Decision(a == b) {
     .Info(la, ka, ca) = a;
     .Info(lb, kb, cb) = b;
     match decide_natural_equal(a = la, b = lb) {
@@ -115,7 +115,7 @@ span = function (chunks: List(Chunk)) -> Natural {
     }
 };
 
-chunk_at_snoc_last = function (chunks: List(Chunk), c: Chunk)
+chunk_at_snoc_last = function (chunks: List(Chunk), c: Chunk = _)
     -> chunk_at(with_last(chunks, c), length(chunks)) == .Some(value = c) {
     match chunks {
         .Nil { .Reflexivity }
@@ -136,7 +136,7 @@ chunk_at_snoc_before = function (chunks: List(Chunk), c: Chunk, j: Natural, belo
     }
 };
 
-chunk_at_below = function (chunks: List(Chunk), j: Natural, c: Chunk, at: chunk_at(chunks, j) == .Some(value = c))
+chunk_at_below = function (chunks: List(Chunk), j: Natural, c: Chunk = _, at: chunk_at(chunks, j) == .Some(value = c))
     -> j < length(chunks) {
     match chunks {
         .Nil { match at { } }
@@ -225,11 +225,11 @@ place_of = function (c: Option(Chunk), other: Natural) -> Natural {
 
 // Every chunk out lies at `lo` or after.
 laid_after = function (
-    chunks: List(Chunk),
-    lo: Natural,
+    chunks: List(Chunk) = _,
+    lo: Natural = _,
     laid: Laid(chunks, lo),
     j: Natural,
-    b: Info,
+    b: Info = _,
     away: chunk_at(chunks, j) == .Some(value = .Away(b)),
 ) -> lo <= b.lo {
     match laid {
@@ -260,13 +260,13 @@ laid_after = function (
 
 // Two slots out at one place are one slot.
 one_slot = function (
-    chunks: List(Chunk),
-    lo: Natural,
+    chunks: List(Chunk) = _,
+    lo: Natural = _,
     laid: Laid(chunks, lo),
-    i: Natural,
-    j: Natural,
-    a: Info,
-    b: Info,
+    i: Natural = _,
+    j: Natural = _,
+    a: Info = _,
+    b: Info = _,
     at_i: chunk_at(chunks, i) == .Some(value = .Away(a)),
     at_j: chunk_at(chunks, j) == .Some(value = .Away(b)),
     same: a.lo == b.lo,
@@ -313,8 +313,8 @@ one_slot = function (
 
 // A chunk out at the end, where the chunks end.
 laid_snoc = function (
-    chunks: List(Chunk),
-    lo: Natural,
+    chunks: List(Chunk) = _,
+    lo: Natural = _,
     laid: Laid(chunks, lo),
     info: Info,
     placed: info.lo == lo + span(chunks),
@@ -331,11 +331,11 @@ laid_snoc = function (
 
 // A chunk out, back, lies where it did.
 laid_set_back = function (
-    chunks: List(Chunk),
-    lo: Natural,
+    chunks: List(Chunk) = _,
+    lo: Natural = _,
     laid: Laid(chunks, lo),
     i: Natural,
-    info: Info,
+    info: Info = _,
     away: chunk_at(chunks, i) == .Some(value = .Away(info)),
 ) -> Laid(set_back(chunks, i, info.k), lo) {
     match laid {
@@ -399,7 +399,7 @@ pieces_join_is_commutative = function (a: Pieces, b: Pieces) -> pieces_join(a, b
     _
 };
 
-empty_pieces_are_unit_of_join = function (a: Pieces) -> pieces_join(.Pieces(.Free, .Nothing, .Nothing), a) == a {
+empty_pieces_are_unit_of_join = function (a: Pieces = _) -> pieces_join(.Pieces(.Free, .Nothing, .Nothing), a) == a {
     match a {
         .Pieces(_, _, _) { .Reflexivity }
     }
@@ -420,9 +420,9 @@ Out = ghost type (chunks: List(Chunk), infos: Map(Natural, Agreed(Info)), i: Nat
 // chunk, and the chunks lie as the words do.
 Fine = ghost type (chunks: List(Chunk), infos: Map(Natural, Agreed(Info)), parts: Map(Natural, Part)) {
     Fine(
-        outs: function (i: Natural, q: Part, held: map_lookup(natural_key, parts, i) == .Some(value = q))
+        outs: function (i: Natural = _, q: Part = _, held: map_lookup(natural_key, parts, i) == .Some(value = q))
             -> Out(chunks, infos, i, q),
-        keys: function (i: Natural, a: Agreed(Info), known: map_lookup(natural_key, infos, i) == .Some(value = a))
+        keys: function (i: Natural, a: Agreed(Info) = _, known: map_lookup(natural_key, infos, i) == .Some(value = a))
             -> i < length(chunks),
         laid: Laid(chunks, 0),
     ),
@@ -461,12 +461,12 @@ Moves = ghost type (from: Pieces, to: Pieces) {
 
 // An option with the equation of its case: what a proof takes apart where it
 // has to name the equation after.
-Case = ghost type (A: Type, x: Option(A)) {
+Case = ghost type (A: Type = _, x: Option(A)) {
     Empty(none: x == .None),
     Full(value: A, some: x == .Some(value)),
 };
 
-case_of = function (A: Type, x: Option(A)) -> Case(x) {
+case_of = function (A: Type = _, x: Option(A) = _) -> Case(x) {
     match x {
         .None { .Empty(.Reflexivity) }
         .Some(value = v) { .Full(.Reflexivity) }
@@ -475,11 +475,11 @@ case_of = function (A: Type, x: Option(A)) -> Case(x) {
 
 // An entry joined to nothing, on either side, is that entry.
 join_with_none = function (
-    F: ghost Type,
+    F: ghost Type = _,
     joins: Joins(F),
-    x: Option(F),
-    y: Option(F),
-    v: F,
+    x: Option(F) = _,
+    y: Option(F) = _,
+    v: F = _,
     first: x == .Some(value = v),
     none: y == .None,
 ) -> logical.option_join(joins, x, y) == .Some(value = v) {
@@ -492,7 +492,7 @@ join_with_none = function (
     }
 };
 
-none_join = function (F: ghost Type, joins: Joins(F), x: Option(F), y: Option(F), none: x == .None)
+none_join = function (F: ghost Type = _, joins: Joins(F), x: Option(F) = _, y: Option(F) = _, none: x == .None)
     -> logical.option_join(joins, x, y) == y {
     match none {
         .Reflexivity { .Reflexivity }
@@ -500,12 +500,12 @@ none_join = function (F: ghost Type, joins: Joins(F), x: Option(F), y: Option(F)
 };
 
 // Some entry, with the equation that says it.
-Filled = ghost type (A: Type, x: Option(A)) {
+Filled = ghost type (A: Type = _, x: Option(A)) {
     Filled(value: A, some: x == .Some(value)),
 };
 
 // An entry joined to some entry is some entry.
-join_some = function (F: ghost Type, joins: Joins(F), x: Option(F), y: Option(F), v: F, second: y == .Some(value = v))
+join_some = function (F: ghost Type = _, joins: Joins(F), x: Option(F), y: Option(F) = _, v: F = _, second: y == .Some(value = v))
     -> Filled(logical.option_join(joins, x, y)) {
     match second {
         .Reflexivity {
@@ -518,7 +518,7 @@ join_some = function (F: ghost Type, joins: Joins(F), x: Option(F), y: Option(F)
 };
 
 // Some entry joined to an entry is some entry.
-join_some_left = function (F: ghost Type, joins: Joins(F), y: Option(F), v: F, x: Option(F), first: x == .Some(value = v))
+join_some_left = function (F: ghost Type = _, joins: Joins(F), y: Option(F), v: F = _, x: Option(F) = _, first: x == .Some(value = v))
     -> Filled(logical.option_join(joins, x, y)) {
     match first {
         .Reflexivity {
@@ -532,12 +532,12 @@ join_some_left = function (F: ghost Type, joins: Joins(F), y: Option(F), v: F, x
 
 // Two entries joined.
 join_both = function (
-    F: ghost Type,
+    F: ghost Type = _,
     joins: Joins(F),
-    x: Option(F),
-    y: Option(F),
-    u: F,
-    v: F,
+    x: Option(F) = _,
+    y: Option(F) = _,
+    u: F = _,
+    v: F = _,
     first: x == .Some(value = u),
     second: y == .Some(value = v),
 ) -> logical.option_join(joins, x, y) == .Some(value = joins.join(u, v)) {
@@ -573,7 +573,7 @@ place_or = function (x: Option(Agreed(Info)), other: Info) -> Info {
 };
 
 // A part is 1 where its option is.
-part_one = function (q: Part, met: Option.Some(value = q) == Option.Some(value = 1)) -> q == 1 {
+part_one = function (q: Part = _, met: Option.Some(value = q) == Option.Some(value = 1)) -> q == 1 {
     congruence(function (x) { value_or(x, 1) }, met)
 };
 
@@ -712,7 +712,7 @@ carve_keeps = function (
 };
 
 // Two agreed places that do not clash are one.
-same_place = function (a: Info, x: Option(Agreed(Info)), b: Info, met: logical.option_join(info_joins, .Some(value = .Known(a)), x) == .Some(value = .Known(b)))
+same_place = function (a: Info = _, x: Option(Agreed(Info)), b: Info = _, met: logical.option_join(info_joins, .Some(value = .Known(a)), x) == .Some(value = .Known(b)))
     -> a == b {
     match x {
         .None { congruence(function (o) { place_or(o, a) }, met) }
@@ -742,7 +742,7 @@ same_place = function (a: Info, x: Option(Agreed(Info)), b: Info, met: logical.o
 away_in = function (
     chunks: List(Chunk),
     i: Natural,
-    info: Info,
+    info: Info = _,
     rest: Pieces,
     holds: Sound(pieces_join(
         .Pieces(.Held(chunks), map_singleton(natural_key, i, .Known(info)), map_singleton(natural_key, i, 1)),
@@ -900,9 +900,9 @@ book: Law(Pieces) = .Law(
 // A slot whose fragment joins the authority validly is out, at the place the
 // fragment says.
 away_of = function (
-    chunks: List(Chunk),
+    chunks: List(Chunk) = _,
     i: Natural,
-    info: Info,
+    info: Info = _,
     admitted: logical.Admits(
         book,
         .Pieces(.Held(chunks), map_singleton(natural_key, i, .Known(info)), map_singleton(natural_key, i, 1)),
@@ -941,7 +941,7 @@ laid_in = function (state: Pieces, holds: Sound(state)) -> Laid(set_wait_flag_is
 // in the chunks of the authority beside it.
 out_in = function (
     i: Natural,
-    info: Info,
+    info: Info = _,
     p: Part,
     rest: Pieces,
     holds: Sound(pieces_join(
@@ -992,7 +992,7 @@ out_in = function (
 // what its cell leaves of them, the bytes after the cell, with the facts its
 // way back asks: its words are one at least, and aligned for words.
 
-Holds = tracked type (words: Natural, block: Pointer(Array(u64, words)), chunks: List(Chunk), lo: Natural) {
+Holds = tracked type (words: Natural = _, block: Pointer(Array(u64, words)), chunks: List(Chunk), lo: Natural) {
     End(at: Natural): Self(block, .Nil, at),
     Back(
         at: Natural,
@@ -1223,7 +1223,7 @@ WordAlign = ghost type (a: Natural) {
 
 aligned_cell = function (
     T: linear Type,
-    k: Natural,
+    k: Natural = _,
     range: Pointer(Array(u64, k)),
     words: Aligned(Array(u64, k), range),
     fits: size(T) <= size(Array(u64, k)),
@@ -1337,7 +1337,7 @@ fits_word = function (T: Type) -> Bool {
 
 Fits = function (T: Type) -> ghost Type { fits_word(T) == .Yes };
 
-divides_of = function (n: Natural, yes: divides_word(n) == .Yes) -> WordAlign(n) {
+divides_of = function (n: Natural = _, yes: divides_word(n) == .Yes) -> WordAlign(n) {
     match n {
         .Zero { match yes { } }
         .Successor(a) {
@@ -1400,7 +1400,7 @@ Fitting = ghost type (T: Type) {
     ),
 };
 
-fitting = function (T: Type, fits: Fits(T)) -> Fitting(T) {
+fitting = function (T: Type = _, fits: Fits(T)) -> Fitting(T) {
     (whole, rest) = bytes.both_yes_gives_each_yes(fits);
     (sized, divides) = bytes.both_yes_gives_each_yes(rest);
     .Fitting(whole, positive_of(size(T), sized), divides_of(divides))
@@ -1445,7 +1445,7 @@ Given = ghost type (chunks: List(Chunk), i: Natural, k: Natural) {
     ),
 };
 
-given_back = function (chunks: List(Chunk), i: Natural, info: Info, away: chunk_at(chunks, i) == .Some(value = .Away(info)))
+given_back = function (chunks: List(Chunk) = _, i: Natural = _, info: Info = _, away: chunk_at(chunks, i) == .Some(value = .Away(info)))
     -> Given(chunks, i, info.k) {
     match chunks {
         .Nil { match away { } }
@@ -1502,14 +1502,14 @@ State = type (instance: Id) {
 };
 
 // The cell of a chunk: the front of its words, at `T`.
-task_cell_from_bytes_is_itself = ghost function (T: linear Type, words: Natural, block: Pointer(Array(u64, words)), info: Info) -> Pointer(T) {
+task_cell_from_bytes_is_itself = ghost function (T: linear Type = _, words: Natural = _, block: Pointer(Array(u64, words)), info: Info) -> Pointer(T) {
     value_at(raw = at_offset(bytes_of(at = at_offset(block, info.lo, count = info.k)), 0, count = size(T)), T = T)
 };
 
 // The number of a cell is the block's and its place in words.
 cell_number = function (
     T: linear Type,
-    words: Natural,
+    words: Natural = _,
     block: Pointer(Array(u64, words)),
     info: Info,
     inside: info.lo + info.k <= words,
@@ -1527,7 +1527,7 @@ cell_number = function (
 
 // The right to give the cell at `at` back: its slot, the place agreed on, and
 // a part of it.
-Owned = tracked type (instance: Id, T: Type, at: Pointer(T), part: Part) {
+Owned = tracked type (instance: Id, T: Type = _, at: Pointer(T), part: Part) {
     Owned(
         i: Natural,
         info: Info,
@@ -1674,12 +1674,12 @@ words_for = function (n: u64) -> (k: u64, wide: 0 < natural(k), fits: n <= size(
 
 // A range of bytes cast to another count is the range at that count.
 range_at_equal_count_is_same_range = function (
-    m: Natural,
+    m: Natural = _,
     whole: Pointer(Array(Byte, m)),
-    s: Natural,
-    t: Natural,
+    s: Natural = _,
+    t: Natural = _,
     same: s == t,
-    piece: Pointer(Array(Byte, s)),
+    piece: Pointer(Array(Byte, s)) = _,
     at: Equal(piece, at_offset(whole, 0, count = s)),
 ) -> Equal(
     cast(value = piece, Family = function (c: Natural) -> Type { Pointer(Array(Byte, c)) }, equal = same),

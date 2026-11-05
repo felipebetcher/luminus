@@ -6,13 +6,13 @@
 // hand. The builders of orders that run are in decidable_orders.lus.
 
 // The opposite order: a descending sort, a heap of the largest.
-public reversed = function (T: Type, order: Order(T) = _) -> Order(T) {
+public reversed = function (T: Type = _, order: Order(T) = _) -> Order(T) {
     .Order(
         function (a, b) { order.Less(b, a) },
         function (a, less) { order.irreflexive(a, less) },
         function (a, b, c, ab, bc) { order.transitive(c, b, a, bc, ab) },
-        function (a = a, b = b) {
-            match order.trichotomy(a = a, b = b) {
+        function (a, b) {
+            match order.trichotomy(a, b) {
                 .Less(proof = less) { .Greater(proof = less) }
                 .Equal(proof = same) { .Equal(proof = same) }
                 .Greater(proof = greater) { .Less(proof = greater) }
@@ -27,8 +27,8 @@ public reversed = function (T: Type, order: Order(T) = _) -> Order(T) {
 // The order of a key computed from each value, where the key tells any two
 // values apart: two values whose keys are equal are one.
 public by_key = function (
-    T: Type,
-    K: Type,
+    T: Type = _,
+    K: Type = _,
     key: function (value: T) -> K,
     key_order: Order(K) = _,
     injective: function (a: T, b: T, same: key(value = a) == key(value = b)) -> a == b,
@@ -37,8 +37,8 @@ public by_key = function (
         function (a, b) { key_order.Less(key(value = a), key(value = b)) },
         function (a, less) { key_order.irreflexive(key(value = a), less) },
         function (a, b, c, ab, bc) { key_order.transitive(key(value = a), key(value = b), key(value = c), ab, bc) },
-        function (a = a, b = b) {
-            match key_order.trichotomy(a = key(value = a), b = key(value = b)) {
+        function (a, b) {
+            match key_order.trichotomy(key(value = a), key(value = b)) {
                 .Less(proof = less) { .Less(proof = less) }
                 .Equal(proof = same) { .Equal(proof = injective(same)) }
                 .Greater(proof = greater) { .Greater(proof = greater) }
@@ -52,14 +52,14 @@ public by_key = function (
 
 // A claim of an order holds of a value equal to one it holds of, on either
 // side. Each takes the equation apart, so no family names the values.
-public equal_right_keeps_less = function (T: Type, order: Order(T) = _, a: T, b: T, c: T, less: order.Less(a, b), same: b == c)
+public equal_right_keeps_less = function (T: Type = _, order: Order(T) = _, a: T, b: T = _, c: T = _, less: order.Less(a, b), same: b == c)
     -> order.Less(a, c) {
     match same {
         .Reflexivity { less }
     }
 };
 
-public equal_left_keeps_less = function (T: Type, order: Order(T) = _, a: T, b: T, c: T, less: order.Less(a, c), same: a == b)
+public equal_left_keeps_less = function (T: Type = _, order: Order(T) = _, a: T = _, b: T = _, c: T, less: order.Less(a, c), same: a == b)
     -> order.Less(b, c) {
     match same {
         .Reflexivity { less }
@@ -67,7 +67,7 @@ public equal_left_keeps_less = function (T: Type, order: Order(T) = _, a: T, b: 
 };
 
 // The order of pairs: the first values decide, and on a tie the second.
-public pair = function (A: Type, B: Type, first: Order(A) = _, second: Order(B) = _) -> Order((first: A, second: B)) {
+public pair = function (A: Type = _, B: Type = _, first: Order(A) = _, second: Order(B) = _) -> Order((first: A, second: B)) {
     .Order(
         function (a, b) {
             Or(first.Less(a.first, b.first), (same: a.first == b.first, less: second.Less(a.second, b.second)))
@@ -103,12 +103,12 @@ public pair = function (A: Type, B: Type, first: Order(A) = _, second: Order(B) 
                 }
             }
         },
-        function (a = a, b = b) {
-            match first.trichotomy(a = a.first, b = b.first) {
+        function (a, b) {
+            match first.trichotomy(a.first, b.first) {
                 .Less(proof = smaller) { .Less(proof = .Left(smaller)) }
                 .Greater(proof = larger) { .Greater(proof = .Left(larger)) }
                 .Equal(proof = tie) {
-                    match second.trichotomy(a = a.second, b = b.second) {
+                    match second.trichotomy(a.second, b.second) {
                         .Less(proof = smaller) { .Less(proof = .Right((tie, smaller))) }
                         .Equal(proof = same) { .Equal(proof = (tie, same)) }
                         .Greater(proof = larger) {
@@ -127,7 +127,7 @@ public pair = function (A: Type, B: Type, first: Order(A) = _, second: Order(B) 
 };
 
 // A value below or equal to another is not above it.
-either_refutes_reverse = function (T: Type, order: Order(T) = _, a: T, b: T, either: Or(order.Less(a, b), a == b), back: order.Less(b, a))
+either_refutes_reverse = function (T: Type = _, order: Order(T) = _, a: T = _, b: T = _, either: Or(order.Less(a, b), a == b), back: order.Less(b, a))
     -> Empty {
     match either {
         .Left(forward) { order.irreflexive(a, order.transitive(a, b, a, forward, back)) }
@@ -138,7 +138,7 @@ either_refutes_reverse = function (T: Type, order: Order(T) = _, a: T, b: T, eit
 // The partial order of a total order, for a lemma about partial orders. Its
 // `LessOrEqual` is the order's own, and the two laws that tie it to `Less` and
 // `Equal` come from `trichotomy`.
-public partial = function (T: Type, order: Order(T) = _) -> PartialOrder(T) {
+public partial = function (T: Type = _, order: Order(T) = _) -> PartialOrder(T) {
     .PartialOrder(
         order.Less,
         function (a, less) { order.irreflexive(a, less) },
@@ -146,8 +146,8 @@ public partial = function (T: Type, order: Order(T) = _) -> PartialOrder(T) {
         function (either, a = a, b = b) {
             order.to_less_or_equal(a, b, function (back) { either_refutes_reverse(either, back, order = order) })
         },
-        function (at_most, a = a, b = b) {
-            match order.trichotomy(a = a, b = b) {
+        function (a, b, at_most) {
+            match order.trichotomy(a, b) {
                 .Less(proof = less) { .Left(less) }
                 .Equal(proof = same) { .Right(same) }
                 .Greater(proof = greater) { match order.from_less_or_equal(a, b, at_most)(greater) { } }
@@ -161,7 +161,7 @@ public partial = function (T: Type, order: Order(T) = _) -> PartialOrder(T) {
 // list that ends first, a prefix of the other, comes first. The empty list
 // comes before any other, and two empty lists are equal. It is a claim by
 // recursion on the two lists, so a step of one item is conversion.
-ListLess = function (T: Type, item: Order(T) = _, left: List(T), right: List(T)) -> proposition Type {
+ListLess = function (T: Type = _, item: Order(T) = _, left: List(T), right: List(T)) -> proposition Type {
     match left {
         .Nil {
             match right {
@@ -180,7 +180,7 @@ ListLess = function (T: Type, item: Order(T) = _, left: List(T), right: List(T))
     }
 };
 
-list_less_is_irreflexive = function (T: Type, item: Order(T) = _, a: List(T), less: ListLess(a, a, item = item)) -> Empty {
+list_less_is_irreflexive = function (T: Type = _, item: Order(T) = _, a: List(T) = _, less: ListLess(a, a, item = item)) -> Empty {
     match a {
         .Nil { match less { } }
         .Prepend(head, tail) {
@@ -193,11 +193,11 @@ list_less_is_irreflexive = function (T: Type, item: Order(T) = _, a: List(T), le
 };
 
 list_less_is_transitive = function (
-    T: Type,
+    T: Type = _,
     item: Order(T) = _,
-    a: List(T),
-    b: List(T),
-    c: List(T),
+    a: List(T) = _,
+    b: List(T) = _,
+    c: List(T) = _,
     ab: ListLess(a, b, item = item),
     bc: ListLess(b, c, item = item),
 ) -> ListLess(a, c, item = item) {
@@ -253,7 +253,7 @@ list_less_is_transitive = function (
 
 // Which of two lists comes first: the items decide in order, by the
 // trichotomy of `item`, and where one list ends the other comes after it.
-list_trichotomy = ghost function (T: Type, item: Order(T) = _, a: List(T), b: List(T))
+list_trichotomy = ghost function (T: Type = _, item: Order(T) = _, a: List(T) = _, b: List(T) = _)
     -> Comparison(ListLess(a, b, item = item), a == b, ListLess(b, a, item = item)) {
     match a {
         .Nil {
@@ -266,7 +266,7 @@ list_trichotomy = ghost function (T: Type, item: Order(T) = _, a: List(T), b: Li
             match b {
                 .Nil { .Greater(proof = .Unit) }
                 .Prepend(b_head, b_tail) {
-                    match item.trichotomy(a = a_head, b = b_head) {
+                    match item.trichotomy(a_head, b_head) {
                         .Less(proof = smaller) { .Less(proof = .Left(smaller)) }
                         .Greater(proof = larger) { .Greater(proof = .Left(larger)) }
                         .Equal(proof = tie) {
@@ -292,12 +292,12 @@ list_trichotomy = ghost function (T: Type, item: Order(T) = _, a: List(T), b: Li
 };
 
 // The order of lists of `T`, lexicographic over the order of their items.
-public list = function (T: Type, item: Order(T) = _) -> Order(List(T)) {
+public list = function (T: Type = _, item: Order(T) = _) -> Order(List(T)) {
     .Order(
         function (a, b) { ListLess(a, b, item = item) },
         function (a, less) { list_less_is_irreflexive(a, less, item = item) },
         function (a, b, c, ab, bc) { list_less_is_transitive(a, b, c, ab, bc, item = item) },
-        function (a = a, b = b) { list_trichotomy(item = item, a = a, b = b) },
+        function (a, b) { list_trichotomy(item = item, a = a, b = b) },
         function (a, b, no_less) { no_less },
         function (a, b, at_most) { at_most },
         LessOrEqual = function (a, b) { Not(ListLess(b, a, item = item)) },

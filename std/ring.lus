@@ -1067,14 +1067,14 @@ Seat = type (thread: ThreadId) {
 };
 
 // A free seat, as a content names it.
-free_seat = ghost function (thread: ThreadId) -> Seat(thread) { .Free };
+free_seat = ghost function (thread: ThreadId = _) -> Seat(thread) { .Free };
 
 // No seat: the end of the seats to visit, and what a full loop gives for a
 // new seat. Every seat is below it.
 no_seat: u64 = 18446744073709551615;
 
 // An array of words of the loop, full, with its Allocation.
-Token = tracked type (n: Natural, at: Pointer(Array(u64, n))) {
+Token = tracked type (n: Natural = _, at: Pointer(Array(u64, n))) {
     Token(cells: ghost Array(u64, n), access: Access(at, cells), full: Filled(cells), allocation: memory.Allocation(at)),
 };
 
@@ -1269,7 +1269,7 @@ close = function (instance: Name, thread: ThreadId, rt: Ringing(thread), heap: H
 // hold a seat each and the rest are empty: a run starts on an array it never
 // wiped, and empties at its end only the seats it used.
 
-Seated = tracked type (T: linear Type, n: Natural, at: Pointer(Array(T, n)), fresh: u64) {
+Seated = tracked type (T: linear Type = _, n: Natural = _, at: Pointer(Array(T, n)), fresh: u64) {
     Seated(
         used: ghost List(Content(T)),
         long: length(used) == fresh,
@@ -1350,7 +1350,7 @@ put_in = function (n: Natural, at: Pointer(Array(u64, n)), fresh: u64, i: u64, b
 // one is in use with no check (lang.md 3.1).
 
 // A table of the seats whose words are seats in use.
-Linked = tracked type (n: Natural, at: Pointer(Array(u64, n)), fresh: u64) {
+Linked = tracked type (n: Natural = _, at: Pointer(Array(u64, n)), fresh: u64) {
     Linked(seated: Seated(at, fresh), below: AllBelow(seated.used, fresh)),
 };
 
@@ -1505,7 +1505,7 @@ InUse = ghost type (count: u64, front: u64, tail: u64, spares: u64, fresh: u64) 
 // loop has fewer than 2^32 seats, so neither count leaves its half. `f` is
 // `fresh`, so that a seat proved below it is a seat in use, with no check
 // (lang.md 3.1).
-Tasks = type (thread: ThreadId, places: Places(thread), f: u64) {
+Tasks = type (thread: ThreadId = _, places: Places(thread), f: u64) {
     Tasks(
         t: Pointer(Run(thread, places.n)),
         v: ghost Run(thread, places.n),

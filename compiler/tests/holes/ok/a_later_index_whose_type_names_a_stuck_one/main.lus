@@ -7,11 +7,11 @@ Tag = type (n: Natural) {
     T(k: Natural): Self(.Successor(k)),
 };
 
-Pair = type (n: Natural, t: Tag(n)) {
+Pair = type (n: Natural = _, t: Tag(n)) {
     Mk(m: Natural): Self(.T(k = m), n = .Successor(m)),
 };
 
-f = function (a: Natural, b: Natural, t: Tag(a + b), x: Pair(t, n = a + b)) -> Natural {
+f = function (a: Natural, b: Natural, t: Tag(a + b) = _, x: Pair(t, n = a + b)) -> Natural {
     match x {
         .Mk(m = m) {
             fact: m < a + b = _;

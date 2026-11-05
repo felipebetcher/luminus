@@ -9,7 +9,7 @@ public Option = type (T: Type) {
     public Some(value: T),
 };
 
-public Equal = ghost type (T: Type, a: T, b: T) { Reflexivity: Self(T, a, a) };
+public Equal = ghost type (T: Type = _, a: T, b: T) { Reflexivity: Self(T, a, a) };
 
 public none: Option(u64) = .None;
 public three = Option.Some(value = 3);

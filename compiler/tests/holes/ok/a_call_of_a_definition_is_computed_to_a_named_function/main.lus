@@ -4,6 +4,6 @@
 
 double = function (n: Natural) -> Natural { n + n };
 
-f = function (a: Natural, b: Natural, h: b == double(a)) -> a <= b {
+f = function (a: Natural, b: Natural = _, h: b == double(a)) -> a <= b {
     _
 };

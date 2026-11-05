@@ -50,12 +50,12 @@ yielder_size: memory.size(TaskCell(yielder, (count = 10))) == 72 = .Reflexivity;
 // The same header, a result of 8 bytes and a tag, the stop of the read with
 // its mail and what it keeps, and the mail of the yield in the slots.
 reader_size = function (
-    file: Descriptor,
-    waits: Waits,
+    file: Descriptor = _,
+    waits: Waits = _,
     open: ghost Open(file, waits),
     nonblocking: Free(waits),
-    buffer: Pointer(Array(u8, 64)),
-    before: ghost Array(u8, 64),
+    buffer: Pointer(Array(u8, 64)) = _,
+    before: ghost Array(u8, 64) = _,
     access: ghost Access(buffer, before),
     full: Filled(before),
     bound: Bound,

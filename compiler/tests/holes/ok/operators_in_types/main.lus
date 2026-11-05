@@ -45,7 +45,7 @@ calls = function (x: u64, y: u64, xy: x <= y) -> u64 {
 };
 
 // `/` and `%` on numbers owe a divisor that is not zero.
-two_halves_sum_to_whole = function (n: Natural) -> n / 2 * 2 + n % 2 == n { _ };
+two_halves_sum_to_whole = function (n: Natural = _) -> n / 2 * 2 + n % 2 == n { _ };
 
 // The `.No` branch of `!=` says that the two are equal: on words, that their
 // numbers are, and on numbers, the equation itself (lang.md 3.1).

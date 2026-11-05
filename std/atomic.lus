@@ -756,14 +756,14 @@ public Exchanged = function (
     rule: function (value: u64) -> Phase,
     value: u64,
     w: Write,
-    expected: u64,
+    expected: u64 = _,
     desired: u64,
     success: MemoryOrder,
     failure: MemoryOrder,
     thread: ThreadId,
     released: View,
     now: View,
-    found: u64,
+    found: u64 = _,
     ok: Decision(found == expected),
 ) -> Type {
     match ok {

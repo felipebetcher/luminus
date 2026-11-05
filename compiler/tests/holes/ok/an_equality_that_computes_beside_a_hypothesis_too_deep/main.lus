@@ -9,9 +9,9 @@
 // stands.
 
 public beside = function (
-    x: Natural,
-    r: List(Natural),
-    other: List(Natural),
+    x: Natural = _,
+    r: List(Natural) = _,
+    other: List(Natural) = _,
     big: other == replicate(16384, 0),
 ) -> append(.Prepend(x, .Nil), r) == .Prepend(x, r) {
     _

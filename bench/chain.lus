@@ -17,7 +17,7 @@ chain = std.chain;
 report = bench.report;
 
 // A list of length zero is empty.
-nil_of = function (items: List(u64), none: length(items) == 0) -> items == .Nil {
+nil_of = function (items: List(u64) = _, none: length(items) == 0) -> items == .Nil {
     match items {
         .Nil { .Reflexivity }
         .Prepend(head, tail) { absurd() }
@@ -40,7 +40,7 @@ rest_of = function (items: List(u64)) -> List(u64) {
     }
 };
 
-unfold = function (items: List(u64), some: 0 < length(items))
+unfold = function (items: List(u64) = _, some: 0 < length(items))
     -> items == .Prepend(first_of(items), rest_of(items)) {
     match items {
         .Nil { absurd() }

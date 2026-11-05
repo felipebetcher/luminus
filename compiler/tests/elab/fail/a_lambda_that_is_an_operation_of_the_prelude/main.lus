@@ -9,7 +9,7 @@
 (f64) = std.floats;
 
 // Each two neighbours of `items` are in `less`.
-Sorted = function (T: Type, less: function (a: T, b: T) -> proposition Type, items: List(T)) -> proposition Type {
+Sorted = function (T: Type = _, less: function (a: T, b: T) -> proposition Type, items: List(T)) -> proposition Type {
     match items {
         .Nil { Unit }
         .Prepend(head, tail) {

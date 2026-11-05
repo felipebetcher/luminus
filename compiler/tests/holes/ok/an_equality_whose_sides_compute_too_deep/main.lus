@@ -7,7 +7,7 @@
 // `.Prepend(1, _)` of both is congruence. A reading that computed the goal and
 // kept the hypothesis as written would never meet the two.
 
-public deep = function (other: List(Natural), big: other == replicate(16384, 0))
+public deep = function (other: List(Natural) = _, big: other == replicate(16384, 0))
     -> List.Prepend(1, other) == List.Prepend(1, replicate(16384, 0)) {
     _
 };

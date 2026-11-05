@@ -60,7 +60,7 @@ invariant = std.invariant;
 // ---- The slots of the ring -------------------------------------------------
 
 // The slot after slot `i`, given whether it is the last of the ring.
-step_at = function (n: Natural, i: Natural, last: Decision(.Successor(i) == n)) -> Natural {
+step_at = function (n: Natural = _, i: Natural = _, last: Decision(.Successor(i) == n)) -> Natural {
     match last {
         .Yes { 0 }
         .No { .Successor(i) }
@@ -83,7 +83,7 @@ public slot_of = function (n: Natural, p: Natural) -> Natural {
     }
 };
 
-step_is_below_size = function (n: Natural, i: Natural, last: Decision(.Successor(i) == n), inside: i < n) -> step_at(last) < n {
+step_is_below_size = function (n: Natural = _, i: Natural = _, last: Decision(.Successor(i) == n), inside: i < n) -> step_at(last) < n {
     match last {
         .Yes { _ }
         .No { _ }
@@ -98,7 +98,7 @@ public slot_is_below_size = function (n: Natural, p: Natural, some: 0 < n) -> sl
     }
 };
 
-step_before_end_is_successor = function (n: Natural, i: Natural, last: Decision(.Successor(i) == n), more: .Successor(i) < n) -> step_at(last) == .Successor(i) {
+step_before_end_is_successor = function (n: Natural = _, i: Natural = _, last: Decision(.Successor(i) == n), more: .Successor(i) < n) -> step_at(last) == .Successor(i) {
     match last {
         .Yes(proof = at_end) {
             .Reflexivity = at_end;
@@ -109,7 +109,7 @@ step_before_end_is_successor = function (n: Natural, i: Natural, last: Decision(
 };
 
 // Before the first wrap the slot of a position is the position.
-public slot_before_wrap_is_position = function (n: Natural, p: Natural, below: p < n) -> slot_of(n, p) == p {
+public slot_before_wrap_is_position = function (n: Natural, p: Natural = _, below: p < n) -> slot_of(n, p) == p {
     match p {
         .Zero { .Reflexivity }
         .Successor(q) {
@@ -122,14 +122,14 @@ public slot_before_wrap_is_position = function (n: Natural, p: Natural, below: p
 // ---- What the ring holds ---------------------------------------------------
 
 // A message in the cell of slot `i`.
-public Message = function (T: linear Type, n: Natural, slots: Pointer(Array(T, n)), i: Natural) -> tracked Type {
+public Message = function (T: linear Type = _, n: Natural = _, slots: Pointer(Array(T, n)), i: Natural) -> tracked Type {
     (item: ghost T, access: Access(at_cell(slots, i), .Initialized(item)))
 };
 
 // The messages of the ring at positions `p` and on, `c` of them, each in the
 // cell of its slot, under the stamp of the write of the count that published
 // it, a write of a count at most one past its position.
-public Fulls = tracked type (T: linear Type, n: Natural, slots: Pointer(Array(T, n)), id: Name, p: Natural, c: Natural) {
+public Fulls = tracked type (T: linear Type = _, n: Natural = _, slots: Pointer(Array(T, n)), id: Name, p: Natural, c: Natural) {
     None(from: Natural): Self(slots, id, from, 0),
     More(
         from: Natural,
@@ -147,7 +147,7 @@ public Fulls = tracked type (T: linear Type, n: Natural, slots: Pointer(Array(T,
 // the stamp of the write of the count of the receiver that freed it, a count
 // at most one past its position less the ring: a cell is free for the
 // position `n` after the one it held.
-public Frees = tracked type (T: linear Type, n: Natural, slots: Pointer(Array(T, n)), id: Name, p: Natural, c: Natural) {
+public Frees = tracked type (T: linear Type = _, n: Natural = _, slots: Pointer(Array(T, n)), id: Name, p: Natural, c: Natural) {
     None(from: Natural): Self(slots, id, from, 0),
     More(
         from: Natural,
@@ -232,13 +232,13 @@ stamped_frees = tracked function (
 // The empty cells of positions `p` and on, `c` of them, each the cell of its
 // slot, out of every stamp: what the free cells of a ring are once the thread
 // that ends it has seen every write.
-public Cells = tracked type (T: linear Type, n: Natural, slots: Pointer(Array(T, n)), p: Natural, c: Natural) {
+public Cells = tracked type (T: linear Type = _, n: Natural = _, slots: Pointer(Array(T, n)), p: Natural, c: Natural) {
     None(from: Natural): Self(slots, from, 0),
     More(from: Natural, count: Natural, cell: Access(at_cell(slots, slot_of(n, from)), .Uninitialized), rest: Self(slots, .Successor(from), count)): Self(slots, from, .Successor(count)),
 };
 
 // One more copy of `item` after `k` of them is `k + 1` of them.
-copies_then_item_is_one_more_copy = function (T: Type, k: Natural, item: T, rest: List(T))
+copies_then_item_is_one_more_copy = function (T: Type = _, k: Natural, item: T, rest: List(T))
     -> append(replicate(k, item), .Prepend(item, rest)) == append(replicate(.Successor(k), item), rest) {
     match k {
         .Zero { .Reflexivity }
@@ -272,7 +272,7 @@ prepend = tracked function (
     (run = joined)
 };
 
-step_at_end_wraps_to_zero = function (n: Natural, i: Natural, last: Decision(.Successor(i) == n), at_end: .Successor(i) == n) -> step_at(last) == 0 {
+step_at_end_wraps_to_zero = function (n: Natural = _, i: Natural = _, last: Decision(.Successor(i) == n), at_end: .Successor(i) == n) -> step_at(last) == 0 {
     match last {
         .Yes { .Reflexivity }
         .No(refutation = more) { match more(at_end) { } }
@@ -532,12 +532,12 @@ public waiting_after = function (spins: u64) -> Waiting {
 
 // A content that holds a value. `Full` says that too, and that the value is
 // filled, which a read owes and takes from `Solid` where it reads.
-public Held = ghost type (T: Type, content: Content(T)) {
+public Held = ghost type (T: Type = _, content: Content(T)) {
     Held(value: T): Self(.Initialized(value)),
 };
 
 // A content that holds a value is full where every value of its type is.
-held_content_of_solid_type_is_full = function (T: Type, content: Content(T), held: Held(content), solid: Solid(T)) -> Full(content) {
+held_content_of_solid_type_is_full = function (T: Type = _, content: Content(T) = _, held: Held(content), solid: Solid(T)) -> Full(content) {
     match held {
         .Held(value = v) { .Full(solid(v)) }
     }
@@ -645,7 +645,7 @@ public ReceiveLend = tracked type (names: Ids, fr: Natural, gv: u64) {
 // close, and the other once it drained the channel, where the two agree. Tickets say which case
 // each side is in: `reading` and `closing` the receiver before and after it
 // found the close, `rmark` and `handle_keeps_state_positive` the stage before and after the drain.
-public Stage = tracked type (T: linear Type, n: Natural, at: Pointer(Channel(T, n)), names: Ids, hv: u64, hw: Write, sv: u64, sw: Write, gv: u64) {
+public Stage = tracked type (T: linear Type = _, n: Natural = _, at: Pointer(Channel(T, n)), names: Ids, hv: u64, hw: Write, sv: u64, sw: Write, gv: u64) {
     Open(open: natural(hv) == 0, turn: Ticket(names.closing), mark: Ticket(names.rmark)),
     Shut(
         shut: natural(hv) == 1,
@@ -680,7 +680,7 @@ public Stage = tracked type (T: linear Type, n: Natural, at: Pointer(Channel(T, 
 // states, the messages from the receiver's next position to the count sent,
 // the free cells from the sender's next position to a ring past the count
 // received, and the cases.
-public Inside = function (T: linear Type, n: Natural, at: Pointer(Channel(T, n)), names: Ids) -> tracked Type {
+public Inside = function (T: linear Type = _, n: Natural = _, at: Pointer(Channel(T, n)), names: Ids) -> tracked Type {
     (
         sv: ghost u64,
         sw: Write,
@@ -712,12 +712,12 @@ public Inside = function (T: linear Type, n: Natural, at: Pointer(Channel(T, n))
 };
 
 // The fact of the invariant of a channel.
-public Shared = function (T: linear Type, n: Natural, at: Pointer(Channel(T, n)), names: Names) -> ghost Type {
+public Shared = function (T: linear Type = _, n: Natural = _, at: Pointer(Channel(T, n)), names: Names) -> ghost Type {
     Invariant(names.name, Inside(at, names.ids), .Atomic, 1)
 };
 
 // What each side holds to load and update the five cells: a half of each Seen.
-public Parts = tracked type (T: linear Type, n: Natural, at: Pointer(Channel(T, n)), names: Ids) {
+public Parts = tracked type (T: linear Type = _, n: Natural = _, at: Pointer(Channel(T, n)), names: Ids) {
     Parts(
         sent: Seen(at.sent.pointer, names.sent, 1/2),
         got: Seen(at.got.pointer, names.got, 1/2),
@@ -732,7 +732,7 @@ public Parts = tracked type (T: linear Type, n: Natural, at: Pointer(Channel(T, 
 // `shut`; the cell of its next position, `tail`; its copy of the capacity;
 // the access to `last`, which it writes at its close; and the right to ring
 // the receiver's bell.
-public Sender = tracked type (T: linear Type, n: Natural, at: Pointer(Channel(T, n)), names: Names) {
+public Sender = tracked type (T: linear Type = _, n: Natural = _, at: Pointer(Channel(T, n)), names: Names) {
     Sender(
         shared: Shared(at, names),
         stake: Stake(names.name, 1/2),
@@ -768,7 +768,7 @@ public Sender = tracked type (T: linear Type, n: Natural, at: Pointer(Channel(T,
 // its ticket of reading; after, the count the sender closed at in `limit`, a
 // half of the access to `last` that holds it, and that it has seen the write
 // of the close, and so the last write of `sent`.
-public Learnt = tracked type (T: linear Type, n: Natural, at: Pointer(Channel(T, n)), names: Names, f: u64, lim: u64) {
+public Learnt = tracked type (T: linear Type = _, n: Natural = _, at: Pointer(Channel(T, n)), names: Names, f: u64, lim: u64) {
     Reading(zero: f == 0, limit: Access(at.limit.pointer, .Uninitialized), turn: Ticket(names.ids.reading)),
     Closing(
         one: f == 1,
@@ -790,7 +790,7 @@ public Learnt = tracked type (T: linear Type, n: Natural, at: Pointer(Channel(T,
 
 // The right to receive, the same on the other side, with the mark that says
 // the receiver has not drained the channel.
-public Receiver = tracked type (T: linear Type, n: Natural, at: Pointer(Channel(T, n)), names: Names) {
+public Receiver = tracked type (T: linear Type = _, n: Natural = _, at: Pointer(Channel(T, n)), names: Names) {
     Receiver(
         shared: Shared(at, names),
         stake: Stake(names.name, 1/2),
@@ -823,7 +823,7 @@ public Receiver = tracked type (T: linear Type, n: Natural, at: Pointer(Channel(
 };
 
 // The right to end the channel from the sender's side, once it closed it.
-public Closed = tracked type (T: linear Type, n: Natural, at: Pointer(Channel(T, n)), names: Names) {
+public Closed = tracked type (T: linear Type = _, n: Natural = _, at: Pointer(Channel(T, n)), names: Names) {
     Closed(
         shared: Shared(at, names),
         stake: Stake(names.name, 1/2),
@@ -850,7 +850,7 @@ public Closed = tracked type (T: linear Type, n: Natural, at: Pointer(Channel(T,
 
 // The right to end it from the receiver's side, once it found it closed and
 // drained it: the mark the stage held until then.
-public Drained = tracked type (T: linear Type, n: Natural, at: Pointer(Channel(T, n)), names: Names) {
+public Drained = tracked type (T: linear Type = _, n: Natural = _, at: Pointer(Channel(T, n)), names: Names) {
     Drained(
         shared: Shared(at, names),
         stake: Stake(names.name, 1/2),
@@ -2129,7 +2129,7 @@ public try_send = function (
 
 // What a receive did: a message came, the ring was empty, or the channel is
 // closed and drained, which ends the receiver.
-public Received = type (T: linear Type, n: Natural, at: Pointer(Channel(T, n)), names: Names) {
+public Received = type (T: linear Type = _, n: Natural = _, at: Pointer(Channel(T, n)), names: Names) {
     public Got(value: T, receiver: Receiver(at, names)),
     public Empty(receiver: Receiver(at, names)),
     public Ended(drained: Drained(at, names)),

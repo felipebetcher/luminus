@@ -18,19 +18,19 @@ taken = function (p: (items: List(u64), same: items == [1, 2, 3, 4])) -> Unit {
     }
 };
 
-open = function (x: u64, items: List(u64), same: items == [x, 2]) -> length(items) <= 2 {
+open = function (x: u64, items: List(u64) = _, same: items == [x, 2]) -> length(items) <= 2 {
     _
 };
 
 nested = function (
-    items: List(u64),
-    more: List(u64),
+    items: List(u64) = _,
+    more: List(u64) = _,
     one: items == [1, 2],
     two: more == [3],
 ) -> length(append(items, more)) == 3 {
     _
 };
 
-field = function (p: (count: Natural, size: Natural), same: p == (4, 2)) -> p.count <= 4 {
+field = function (p: (count: Natural, size: Natural) = _, same: p == (4, 2)) -> p.count <= 4 {
     _
 };

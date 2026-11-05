@@ -6,7 +6,7 @@
 // (elab/fail/a_lambda_that_is_an_operation_of_the_prelude).
 
 // Each two neighbours of `items` are in `less`.
-Sorted = function (T: Type, less: function (a: T, b: T) -> proposition Type, items: List(T)) -> proposition Type {
+Sorted = function (T: Type = _, less: function (a: T, b: T) -> proposition Type, items: List(T)) -> proposition Type {
     match items {
         .Nil { Unit }
         .Prepend(head, tail) {

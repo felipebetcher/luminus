@@ -53,7 +53,7 @@ Never = function (from: Piece, to: Piece) -> ghost Type {
     Empty
 };
 
-piece_unit = function (a: Piece) -> piece_join(.Free, a) == a {
+piece_unit = function (a: Piece = _) -> piece_join(.Free, a) == a {
     .Reflexivity
 };
 
@@ -141,7 +141,7 @@ pay = tracked function (
 };
 
 // A thread has added one at most.
-at_most = function (ticket: Name, receipt: Name, count: Natural, slot: ghost Slot(ticket, receipt, count))
+at_most = function (ticket: Name = _, receipt: Name = _, count: Natural = _, slot: ghost Slot(ticket, receipt, count))
     -> count <= 1 {
     match slot {
         .Waiting(zero = none) { _ }

@@ -75,27 +75,27 @@ public i64x4 = Vector(.Signed, .Bits64, .X4);
 // 2.10).
 
 public external lane: function (
-    sign: Sign,
-    width: Width,
-    lanes: Lanes,
+    sign: Sign = _,
+    width: Width = _,
+    lanes: Lanes = _,
     v: Vector(sign, width, lanes),
     i: Natural,
 ) -> Natural;
 
 public external lane_bound: function (
-    sign: Sign,
-    width: Width,
-    lanes: Lanes,
+    sign: Sign = _,
+    width: Width = _,
+    lanes: Lanes = _,
     v: Vector(sign, width, lanes),
     i: Natural,
 ) -> lane(v, i) < power_of_two(bits(width));
 
 public external vector_injective: function (
-    sign: Sign,
-    width: Width,
-    lanes: Lanes,
-    a: Vector(sign, width, lanes),
-    b: Vector(sign, width, lanes),
+    sign: Sign = _,
+    width: Width = _,
+    lanes: Lanes = _,
+    a: Vector(sign, width, lanes) = _,
+    b: Vector(sign, width, lanes) = _,
     same: function (i: Natural, below: i < count(lanes)) -> lane(a, i) == lane(b, i),
 ) -> a == b;
 
@@ -117,7 +117,7 @@ public value_of = function (sign: Sign, width: Width, p: Natural) -> Integer {
 // The lanes of `v` as one number: lane `i` times pow2 of `i` times the width,
 // summed over the first `k` lanes. Of `count(lanes)` lanes it is the number
 // the bytes of the vector spell, the lowest first.
-public vector_bits = function (sign: Sign, width: Width, lanes: Lanes, v: Vector(sign, width, lanes), k: Natural)
+public vector_bits = function (sign: Sign = _, width: Width = _, lanes: Lanes = _, v: Vector(sign, width, lanes), k: Natural)
     -> Natural {
     match k {
         .Zero { 0 }
@@ -215,9 +215,9 @@ public external insert: function (
 // The lane that the index in `cell` names among the lanes of `a` and then
 // those of `b`. An empty cell names no lane, and is 0.
 public shuffled = function (
-    sign: Sign,
-    width: Width,
-    lanes: Lanes,
+    sign: Sign = _,
+    width: Width = _,
+    lanes: Lanes = _,
     a: Vector(sign, width, lanes),
     b: Vector(sign, width, lanes),
     cell: Content(u32),
@@ -542,7 +542,7 @@ public external select: function (
 // ---- Reductions ------------------------------------------------------------
 // Each folds the first `k` lanes, lane 0 first.
 
-public sum_lanes = function (sign: Sign, width: Width, lanes: Lanes, v: Vector(sign, width, lanes), k: Natural)
+public sum_lanes = function (sign: Sign = _, width: Width = _, lanes: Lanes = _, v: Vector(sign, width, lanes), k: Natural)
     -> Natural {
     match k {
         .Zero { 0 }
@@ -554,9 +554,9 @@ public sum_lanes = function (sign: Sign, width: Width, lanes: Lanes, v: Vector(s
 // other two.
 public bits_lanes = function (
     operation: Bitwise,
-    sign: Sign,
-    width: Width,
-    lanes: Lanes,
+    sign: Sign = _,
+    width: Width = _,
+    lanes: Lanes = _,
     v: Vector(sign, width, lanes),
     k: Natural,
 ) -> Natural {
@@ -573,7 +573,7 @@ public bits_lanes = function (
 
 // The least and the greatest value of the first `k` lanes, and of lane 0
 // where `k` is zero.
-public least_lanes = function (sign: Sign, width: Width, lanes: Lanes, v: Vector(sign, width, lanes), k: Natural)
+public least_lanes = function (sign: Sign = _, width: Width = _, lanes: Lanes = _, v: Vector(sign, width, lanes), k: Natural)
     -> Integer {
     match k {
         .Zero { value_of(sign, width, lane(v, 0)) }
@@ -582,9 +582,9 @@ public least_lanes = function (sign: Sign, width: Width, lanes: Lanes, v: Vector
 };
 
 public greatest_lanes = function (
-    sign: Sign,
-    width: Width,
-    lanes: Lanes,
+    sign: Sign = _,
+    width: Width = _,
+    lanes: Lanes = _,
     v: Vector(sign, width, lanes),
     k: Natural,
 ) -> Integer {
@@ -652,7 +652,7 @@ public external reduce_maximum: function (
 // arm64 where the address is aligned in fact.
 
 // The bits of the integer that a cell holds, and 0 where it is empty.
-public cell_bits = function (sign: Sign, width: Width, cell: Content(MachineInteger(sign, width))) -> Natural {
+public cell_bits = function (sign: Sign = _, width: Width = _, cell: Content(MachineInteger(sign, width))) -> Natural {
     match cell {
         .Uninitialized { 0 }
         .Initialized(x) { pattern(x) }

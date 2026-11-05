@@ -185,7 +185,7 @@ public start_rule = function (value: u64) -> Phase { .Open };
 // The phase of each value: 1 is final, every other value is open to a
 // compare and exchange. It is stated on the decision, so that a proof takes
 // its two cases (arc.lus).
-end_phase = function (value: u64, one: Decision(value == 1)) -> Phase {
+end_phase = function (value: u64 = _, one: Decision(value == 1)) -> Phase {
     match one {
         .Yes { .Final }
         .No { .Open }
@@ -198,7 +198,7 @@ public end_rule = function (value: u64) -> Phase {
 
 // A value other than 1 is open: what a compare and exchange that writes it
 // owes.
-phase_other_than_one_is_open = function (value: u64, one: Decision(value == 1), other: value != 1) -> end_phase(one) == .Open {
+phase_other_than_one_is_open = function (value: u64 = _, one: Decision(value == 1), other: value != 1) -> end_phase(one) == .Open {
     match one {
         .Yes(proof = is_one) { match other(is_one) { } }
         .No { .Reflexivity }
@@ -210,7 +210,7 @@ public end_other_than_one_is_open = function (value: u64, other: value != 1) -> 
 };
 
 // 1 is final, and no other value is.
-final_phase_is_one = function (value: u64, one: Decision(value == 1), final: end_phase(one) == .Final) -> value == 1 {
+final_phase_is_one = function (value: u64 = _, one: Decision(value == 1), final: end_phase(one) == .Final) -> value == 1 {
     match one {
         .Yes(proof = is_one) { is_one }
         .No { match final { } }
@@ -331,7 +331,7 @@ public promise = tracked function (
     thread: ThreadId,
     access: Access(word, 0),
     reach: function (id: Name, parent: Name, child: Name) -> depth(Promise(Done, word, id, parent, child)) < end_level,
-    unmasked: function (id: Name, parent: Name, child: Name) -> NoMask(Promise(Done, word, id, parent, child)),
+    unmasked: function (id: Name = _, parent: Name = _, child: Name = _) -> NoMask(Promise(Done, word, id, parent, child)),
     root: Mask(thread, .Top),
 ) -> (ender: Ender(Done, word), waiter: Waiter(Done, word), root: Mask(thread, .Top)) {
     (name = parent, token = theirs) = logical.start(law = mutex.issued(1), state = 1);
@@ -545,7 +545,7 @@ end_settle = tracked function (
 };
 
 // 2 is not 1: the value a join writes on a driver that blocks.
-public two_differs_from_one = function (value: u64, two: value == 2) -> value != 1 {
+public two_differs_from_one = function (value: u64 = _, two: value == 2) -> value != 1 {
     function (e: value == 1) -> Empty {
         at_two = congruence(function (x: u64) -> Natural { x }, two);
         at_one = congruence(function (x: u64) -> Natural { x }, e);
@@ -554,7 +554,7 @@ public two_differs_from_one = function (value: u64, two: value == 2) -> value !=
 };
 
 // 0 is not 1: no one waits on a task that runs.
-public zero_differs_from_one = function (value: u64, zero: value == 0) -> value != 1 {
+public zero_differs_from_one = function (value: u64 = _, zero: value == 0) -> value != 1 {
     function (e: value == 1) -> Empty {
         at_zero = congruence(function (x: u64) -> Natural { x }, zero);
         at_one = congruence(function (x: u64) -> Natural { x }, e);
@@ -1042,7 +1042,7 @@ public Stoppable = function (bound: Bound) -> ghost Type { StoppableOf(bound.shi
 public GaveUp = function (bound: Bound) -> Type { (why: Stopped, could: Stoppable(bound)) };
 
 // What a join at `forever` gave: the task ended.
-public join_forever_gives_joined = function (head: ghost Pointer(Header), id: Name, lane: ghost Lane, joined: Result(Joined(head, id, lane), GaveUp(forever)))
+public join_forever_gives_joined = function (head: ghost Pointer(Header) = _, id: Name = _, lane: ghost Lane = _, joined: Result(Joined(head, id, lane), GaveUp(forever)))
     -> Joined(head, id, lane) {
     match joined {
         .Ok(value = met) { met }
@@ -1681,7 +1681,7 @@ public Woken = type (
 // through the invariant of the answer. It takes no `Blocking`: a step never
 // blocks.
 public StepOf = function (
-    size: Natural,
+    size: Natural = _,
     cell: Pointer(Array(u8, size)),
     n: Name,
     v: View,
@@ -1707,7 +1707,7 @@ public StepOf = function (
 // request in its place would sit a level above what it holds, and a task
 // holds a view, which is above every request (lang.md 1.4). The driver's own
 // Host is lent to it set aside, for the threads its spawns start.
-public RunOf = function (size: Natural, cell: Pointer(Array(u8, size)), n: Name, v: View, Done: function (m: Name, w: View) -> ghost Type) -> Type {
+public RunOf = function (size: Natural = _, cell: Pointer(Array(u8, size)), n: Name, v: View, Done: function (m: Name, w: View) -> ghost Type) -> Type {
     function (
         at: Pointer(Array(u8, size)),
         same: Equal(at, cell),
@@ -2041,7 +2041,7 @@ public reply_ref = function (from: ghost Kinded, to: ghost Kinded, same: from ==
     at
 };
 
-public reply_cast = ghost function (from: Kinded, to: Kinded, same: from == to, reply: ReplyKinded(from))
+public reply_cast = ghost function (from: Kinded = _, to: Kinded = _, same: from == to, reply: ReplyKinded(from))
     -> ReplyKinded(to) {
     .Reflexivity = same;
     reply
@@ -2147,7 +2147,7 @@ public ask = function (want: Request, box: Pointer(MailOf(kind_of(want))), empty
 };
 
 // The operation of a request as the record of the kind `K` it is of.
-public operation_at = ghost function (K: OperationKind, want: ghost Request, is: kind_of(want) == K) -> OperationOf(K) {
+public operation_at = ghost function (K: OperationKind = _, want: ghost Request, is: kind_of(want) == K) -> OperationOf(K) {
     .Reflexivity = is;
     operation_of(want)
 };
@@ -2523,19 +2523,19 @@ public ready = function (file: Descriptor, waits: Waits, open: Open(file, waits)
 // wipes, and tables of words that name seats below a bound. They are erased.
 
 // An operation of a kind with one value and no field is that value.
-public every_sleep_operation_is_sleep = function (operation: SleepOperation) -> operation == .Sleep {
+public every_sleep_operation_is_sleep = function (operation: SleepOperation = _) -> operation == .Sleep {
     match operation {
         .Sleep { .Reflexivity }
     }
 };
 
-public every_yield_operation_is_yield = function (operation: YieldOperation) -> operation == .Yield {
+public every_yield_operation_is_yield = function (operation: YieldOperation = _) -> operation == .Yield {
     match operation {
         .Yield { .Reflexivity }
     }
 };
 
-public every_room_operation_is_room = function (operation: RoomOperation) -> operation == .Room {
+public every_room_operation_is_room = function (operation: RoomOperation = _) -> operation == .Room {
     match operation {
         .Room { .Reflexivity }
     }
@@ -2550,7 +2550,7 @@ public above_one_differs_from_one = function (value: u64, low: 1 < natural(value
 };
 
 // Full cells, once one of them is taken out and a value put back.
-public refilling_taken_cell_keeps_cells_full = function (T: Type, cells: List(Content(T)), at: Natural, value: T, all: FilledCells(cells), here: Filled(value))
+public refilling_taken_cell_keeps_cells_full = function (T: Type = _, cells: List(Content(T)), at: Natural, value: T, all: FilledCells(cells), here: Filled(value))
     -> FilledCells(update(update(cells, at, .Uninitialized), at, .Initialized(value))) {
     cast(
         value = update_with_filled_keeps_cells_filled(cells, at, value, all, here),
@@ -2560,7 +2560,7 @@ public refilling_taken_cell_keeps_cells_full = function (T: Type, cells: List(Co
 };
 
 // A write inside the front of an append is a write of the front.
-public write_in_front_stays_in_front = function (T: Type, a: List(Content(T)), r: List(Content(T)), i: Natural, v: Content(T), inside: i < length(a))
+public write_in_front_stays_in_front = function (T: Type = _, a: List(Content(T)), r: List(Content(T)), i: Natural, v: Content(T), inside: i < length(a))
     -> update(append(a, r), i, v) == append(update(a, i, v), r) {
     match a {
         .Nil { match inside { } }
@@ -2574,7 +2574,7 @@ public write_in_front_stays_in_front = function (T: Type, a: List(Content(T)), r
 };
 
 // The cell after the front, where empty cells follow it, is empty.
-public cell_after_front_is_empty = function (T: Type, a: List(Content(T)), i: Natural, m: Natural, k: Natural, at: length(a) == i, more: m == .Successor(k))
+public cell_after_front_is_empty = function (T: Type = _, a: List(Content(T)), i: Natural = _, m: Natural = _, k: Natural = _, at: length(a) == i, more: m == .Successor(k))
     -> content_at(append(a, replicate(m, Content.Uninitialized)), i) == Content.Uninitialized {
     .Reflexivity = at;
     .Reflexivity = more;
@@ -2585,7 +2585,7 @@ public cell_after_front_is_empty = function (T: Type, a: List(Content(T)), i: Na
 };
 
 // A write of that cell makes the front one cell longer.
-public writing_after_front_extends_front = function (T: Type, a: List(Content(T)), i: Natural, m: Natural, k: Natural, v: Content(T), at: length(a) == i, more: m == .Successor(k))
+public writing_after_front_extends_front = function (T: Type = _, a: List(Content(T)), i: Natural = _, m: Natural = _, k: Natural = _, v: Content(T), at: length(a) == i, more: m == .Successor(k))
     -> update(append(a, replicate(m, Content.Uninitialized)), i, v) == append(append(a, .Prepend(v, .Nil)), replicate(k, Content.Uninitialized)) {
     .Reflexivity = at;
     .Reflexivity = more;
@@ -2596,7 +2596,7 @@ public writing_after_front_extends_front = function (T: Type, a: List(Content(T)
 };
 
 // The front emptied below `i`, once the cell `i` is emptied too.
-public emptying_next_cell_extends_wiped_front = function (T: Type, c: List(Content(T)), r: List(Content(T)), i: Natural, next: Natural, grown: next == .Successor(i), inside: i < length(c))
+public emptying_next_cell_extends_wiped_front = function (T: Type = _, c: List(Content(T)), r: List(Content(T)), i: Natural = _, next: Natural = _, grown: next == .Successor(i), inside: i < length(c))
     -> update(append(append(replicate(i, Content.Uninitialized), drop(i, c)), r), i, .Uninitialized) == append(append(replicate(next, Content.Uninitialized), drop(next, c)), r) {
     .Reflexivity = grown;
     match c {
@@ -2611,7 +2611,7 @@ public emptying_next_cell_extends_wiped_front = function (T: Type, c: List(Conte
 };
 
 // The cell `i` of the front emptied below `i` is the front's own.
-public cell_past_wiped_front_is_original = function (T: Type, c: List(Content(T)), r: List(Content(T)), i: Natural, inside: i < length(c))
+public cell_past_wiped_front_is_original = function (T: Type = _, c: List(Content(T)), r: List(Content(T)), i: Natural, inside: i < length(c))
     -> content_at(append(append(replicate(i, Content.Uninitialized), drop(i, c)), r), i) == content_at(c, i) {
     match c {
         .Nil { match inside { } }
@@ -2625,7 +2625,7 @@ public cell_past_wiped_front_is_original = function (T: Type, c: List(Content(T)
 };
 
 // The front emptied whole, and the empty cells after it.
-public fully_wiped_front_is_all_empty = function (T: Type, c: List(Content(T)), k: Natural, m: Natural, n: Natural, long: length(c) == k, sum: k + m == n)
+public fully_wiped_front_is_all_empty = function (T: Type = _, c: List(Content(T)), k: Natural = _, m: Natural, n: Natural = _, long: length(c) == k, sum: k + m == n)
     -> append(append(replicate(k, Content.Uninitialized), drop(k, c)), replicate(m, Content.Uninitialized)) == replicate(n, Content.Uninitialized) {
     .Reflexivity = long;
     .Reflexivity = sum;
@@ -2652,7 +2652,7 @@ public AllBelow = function (cells: List(Content(u64)), bound: Natural) -> ghost 
 };
 
 // The word read at `i` is below the bound.
-public cell_word_is_below_bound = function (cells: List(Content(u64)), bound: Natural, i: Natural, value: u64, all: AllBelow(cells, bound), same: Content.Initialized(value) == content_at(cells, i))
+public cell_word_is_below_bound = function (cells: List(Content(u64)), bound: Natural, i: Natural, value: u64 = _, all: AllBelow(cells, bound), same: Content.Initialized(value) == content_at(cells, i))
     -> value < bound {
     match cells {
         .Nil { match same { } }
@@ -2758,7 +2758,7 @@ public NoSlots = free type { public NoSlots };
 // 2.10, 4.11). The families are binders over the arguments, so nothing here
 // captures them.
 public OwnOf = function (
-    Arguments: Type,
+    Arguments: Type = _,
     State: function (arguments: ghost Arguments) -> Type,
     Output: function (arguments: ghost Arguments) -> Type,
     Slots: function (arguments: ghost Arguments) -> Type,
@@ -2779,7 +2779,7 @@ public OwnOf = function (
 // that it asked what it handed up, where it lies; at the end, the result,
 // the state gone, and no slot held.
 public AfterOf = function (
-    Arguments: Type,
+    Arguments: Type = _,
     State: function (arguments: ghost Arguments) -> Type,
     Output: function (arguments: ghost Arguments) -> Type,
     Slots: function (arguments: ghost Arguments) -> Type,
@@ -2995,7 +2995,7 @@ public level_of = function (F: Machine, arguments: ghost F.Arguments) -> Natural
 // What the root task of `block_on` holds before its first step: the cell cut
 // by field, the frame's state written, the result empty, and the task's own
 // Host.
-public Fresh = tracked type (F: Machine, arguments: ghost F.Arguments, at: Pointer(TaskCell(F, arguments))) {
+public Fresh = tracked type (F: Machine = _, arguments: ghost F.Arguments = _, at: Pointer(TaskCell(F, arguments))) {
     public Fresh(
         shell: Shell(at, .Uninitialized),
         header: Access(at.header.pointer, .Uninitialized),
@@ -3009,7 +3009,7 @@ public Fresh = tracked type (F: Machine, arguments: ghost F.Arguments, at: Point
 
 // What it holds at its end: its result, its state and slots gone, and the
 // trace of the task.
-public Ended = tracked type (F: Machine, arguments: ghost F.Arguments, at: Pointer(TaskCell(F, arguments))) {
+public Ended = tracked type (F: Machine = _, arguments: ghost F.Arguments = _, at: Pointer(TaskCell(F, arguments))) {
     public Ended(
         shell: Shell(at, .Uninitialized),
         header: Access(at.header.pointer, .Uninitialized),
@@ -3029,7 +3029,7 @@ public Ended = tracked type (F: Machine, arguments: ghost F.Arguments, at: Point
 // `run` word stays with the task as its bytes, at what the program wrote
 // there, which may be an address of any type: a group leaves its own there
 // for the member's end (lang.md 2.10).
-public Started = tracked type (F: Machine, arguments: ghost F.Arguments, at: Pointer(TaskCell(F, arguments))) {
+public Started = tracked type (F: Machine = _, arguments: ghost F.Arguments = _, at: Pointer(TaskCell(F, arguments))) {
     public Started(
         shell: Shell(at, .Uninitialized),
         header: Shell(at.header.pointer, .Uninitialized),
@@ -3045,7 +3045,7 @@ public Started = tracked type (F: Machine, arguments: ghost F.Arguments, at: Poi
 };
 
 // What it holds at its end, the same way.
-public Closed = tracked type (F: Machine, arguments: ghost F.Arguments, at: Pointer(TaskCell(F, arguments))) {
+public Closed = tracked type (F: Machine = _, arguments: ghost F.Arguments = _, at: Pointer(TaskCell(F, arguments))) {
     public Closed(
         shell: Shell(at, .Uninitialized),
         header: Shell(at.header.pointer, .Uninitialized),
@@ -3066,7 +3066,7 @@ public Closed = tracked type (F: Machine, arguments: ghost F.Arguments, at: Poin
 // cell as `Started` holds it, at the state it stopped in, which asked the
 // request that the answer `s` is at, with a half of the Stake of that answer.
 // The other half is the driver's, which fills the answer.
-public Asleep = tracked type (F: Machine, arguments: ghost F.Arguments, at: Pointer(TaskCell(F, arguments)), s: Name, wake: Name, thread: ThreadId) {
+public Asleep = tracked type (F: Machine = _, arguments: ghost F.Arguments = _, at: Pointer(TaskCell(F, arguments)), s: Name, wake: Name, thread: ThreadId) {
     public Asleep(
         shell: Shell(at, .Uninitialized),
         header: Shell(at.header.pointer, .Uninitialized),
@@ -3088,7 +3088,7 @@ public Asleep = tracked type (F: Machine, arguments: ghost F.Arguments, at: Poin
 
 // The family of the fact of the invariant that holds an asleep task, as a
 // request names it, of the thread that steps the task.
-public parked_of = function (F: Machine, arguments: ghost F.Arguments, at: Pointer(TaskCell(F, arguments)), capturable: Capturable(F.Arguments))
+public parked_of = function (F: Machine = _, arguments: ghost F.Arguments = _, at: Pointer(TaskCell(F, arguments)), capturable: Capturable(F.Arguments))
     -> { function (m: Name, s: Name, wake: Name, thread: ThreadId) -> ghost Type } {
     function (m, s, wake, thread) { Invariant(m, Asleep(at, s, wake, thread), .Local(thread), level_of(F, arguments)) }
 };
@@ -3096,7 +3096,7 @@ public parked_of = function (F: Machine, arguments: ghost F.Arguments, at: Point
 // The family of the fact of the invariant that holds a spawned task's ended
 // cell, as a request names it. It mentions the arguments, so a lambda of it
 // asks that they are `Capturable` (lang.md 2.5).
-public done_of = function (F: Machine, arguments: ghost F.Arguments, at: Pointer(TaskCell(F, arguments)), capturable: Capturable(F.Arguments))
+public done_of = function (F: Machine = _, arguments: ghost F.Arguments = _, at: Pointer(TaskCell(F, arguments)), capturable: Capturable(F.Arguments))
     -> { function (m: Name, w: View) -> ghost Type } {
     function (m, w) { Invariant(m, At(Closed(at), w), .Atomic, level_of(F, arguments)) }
 };
@@ -3107,17 +3107,17 @@ public done_of = function (F: Machine, arguments: ghost F.Arguments, at: Pointer
 // not join, which is structured concurrency by linearity (lang.md 4.11). It
 // names the cell's address, so the cell does not move from the spawn to the
 // join.
-public Task = function (F: Machine, arguments: ghost F.Arguments, at: Pointer(TaskCell(F, arguments)), capturable: Capturable(F.Arguments)) -> Type {
+public Task = function (F: Machine = _, arguments: ghost F.Arguments = _, at: Pointer(TaskCell(F, arguments)), capturable: Capturable(F.Arguments)) -> Type {
     Child(done_of(at, capturable), at.header.pointer)
 };
 
 // The cell back from its bytes: the address of a cell seen as its bytes and
 // seen again as the cell is the cell (memory.lus, the laws of `retype`).
 public task_cell_from_bytes_is_itself = function (
-    F: Machine,
-    arguments: ghost F.Arguments,
-    at: Pointer(TaskCell(F, arguments)),
-    word: Pointer(Array(u8, size(TaskCell(F, arguments)))),
+    F: Machine = _,
+    arguments: ghost F.Arguments = _,
+    at: Pointer(TaskCell(F, arguments)) = _,
+    word: Pointer(Array(u8, size(TaskCell(F, arguments)))) = _,
     same: Equal(word, memory.retype(at, U = Array(u8, size(TaskCell(F, arguments))))),
 ) -> Equal(memory.retype(at = word, U = TaskCell(F, arguments)), at) {
     .Reflexivity = same;
@@ -3201,7 +3201,7 @@ failed = function (T: linear Type, got: Result(T, system.Error)) -> Result(T, St
 };
 
 // Two contents that are one value hold one value.
-public equal_contents_hold_equal_values = function (T: linear Type, a: ghost T, b: ghost T, same: Content.Initialized(a) == Content.Initialized(b)) -> b == a {
+public equal_contents_hold_equal_values = function (T: linear Type = _, a: ghost T = _, b: ghost T = _, same: Content.Initialized(a) == Content.Initialized(b)) -> b == a {
     .Reflexivity = same;
     .Reflexivity
 };
@@ -3997,13 +3997,13 @@ public JoinLaid = ghost type (asked: JoinOperation, now: JoinOperation) {
 // The join asked, from the one in the mail: the same, with the token it was
 // asked with.
 public laid_join_is_join_asked = function (
-    asked: ghost JoinOperation,
-    Done: function (m: Name, w: View) -> ghost Type,
-    head: ghost Pointer(Header),
-    place: ghost Pointer(Header),
-    here: Equal(place, head),
-    key: ghost u64,
-    held: ghost Promised(Done, head),
+    asked: ghost JoinOperation = _,
+    Done: function (m: Name, w: View) -> ghost Type = _,
+    head: ghost Pointer(Header) = _,
+    place: ghost Pointer(Header) = _,
+    here: Equal(place, head) = _,
+    key: ghost u64 = _,
+    held: ghost Promised(Done, head) = _,
     laid: JoinLaid(asked, .Join(place, key, Done = Done, head = head, here = here, held = held)),
 ) -> (given: ghost Promised(Done, head), was: asked == .Join(place, key, Done = Done, head = head, here = here, held = given)) {
     match laid {
@@ -4015,15 +4015,15 @@ public laid_join_is_join_asked = function (
 // The join `now` in the mail, lying again with the `Promised` the last look
 // gave back.
 public join_lies_again_with_promise_back = function (
-    asked: ghost JoinOperation,
-    Done: function (m: Name, w: View) -> ghost Type,
-    head: ghost Pointer(Header),
-    place: ghost Pointer(Header),
-    here: Equal(place, head),
-    key: ghost u64,
-    held: ghost Promised(Done, head),
+    asked: ghost JoinOperation = _,
+    Done: function (m: Name, w: View) -> ghost Type = _,
+    head: ghost Pointer(Header) = _,
+    place: ghost Pointer(Header) = _,
+    here: Equal(place, head) = _,
+    key: ghost u64 = _,
+    held: ghost Promised(Done, head) = _,
     laid: JoinLaid(asked, .Join(place, key, Done = Done, head = head, here = here, held = held)),
-    back: ghost Promised(Done, head),
+    back: ghost Promised(Done, head) = _,
 ) -> JoinLaid(asked, .Join(place, key, Done = Done, head = head, here = here, held = back)) {
     (was, given = given) = laid_join_is_join_asked(laid);
     .Reflexivity = was;
@@ -4048,12 +4048,12 @@ public JoinNextLaid = ghost type (asked: JoinNextOperation, now: JoinNextOperati
 };
 
 public laid_wait_is_wait_asked = function (
-    asked: ghost JoinNextOperation,
-    group: ghost Pointer(GroupHead),
-    wg: Name,
-    wid: Name,
-    part: Part,
-    loan: ghost WaiterLoan(group, wg, wid, part),
+    asked: ghost JoinNextOperation = _,
+    group: ghost Pointer(GroupHead) = _,
+    wg: Name = _,
+    wid: Name = _,
+    part: Part = _,
+    loan: ghost WaiterLoan(group, wg, wid, part) = _,
     laid: JoinNextLaid(asked, .JoinNext(group, wg = wg, wid = wid, part = part, loan = loan)),
 ) -> (given: ghost WaiterLoan(group, wg, wid, part), was: asked == .JoinNext(group, wg = wg, wid = wid, part = part, loan = given)) {
     match laid {
@@ -4065,14 +4065,14 @@ public laid_wait_is_wait_asked = function (
 // The wait `now` in the mail, lying again with the loan the last look gave
 // back.
 public wait_lies_again_with_loan_back = function (
-    asked: ghost JoinNextOperation,
-    group: ghost Pointer(GroupHead),
-    wg: Name,
-    wid: Name,
-    part: Part,
-    loan: ghost WaiterLoan(group, wg, wid, part),
+    asked: ghost JoinNextOperation = _,
+    group: ghost Pointer(GroupHead) = _,
+    wg: Name = _,
+    wid: Name = _,
+    part: Part = _,
+    loan: ghost WaiterLoan(group, wg, wid, part) = _,
     laid: JoinNextLaid(asked, .JoinNext(group, wg = wg, wid = wid, part = part, loan = loan)),
-    back: ghost WaiterLoan(group, wg, wid, part),
+    back: ghost WaiterLoan(group, wg, wid, part) = _,
 ) -> JoinNextLaid(asked, .JoinNext(group, wg = wg, wid = wid, part = part, loan = back)) {
     (was, given = given) = laid_wait_is_wait_asked(laid);
     .Reflexivity = was;
@@ -5487,7 +5487,7 @@ bit_of_complement_is_other_bit = function (w: Natural, a: Natural, s: Natural, i
 // its live seats.
 
 // What seat `s` holds: nothing past the end.
-public seat_at = ghost function (A: Type, l: List(Option(A)), s: Natural) -> Option(A) {
+public seat_at = ghost function (A: Type = _, l: List(Option(A)), s: Natural) -> Option(A) {
     match l {
         .Nil { .None }
         .Prepend(m, r) {
@@ -5500,7 +5500,7 @@ public seat_at = ghost function (A: Type, l: List(Option(A)), s: Natural) -> Opt
 };
 
 // The list with seat `s` holding `x`.
-public reseat = function (A: Type, l: List(Option(A)), s: Natural, x: Option(A)) -> List(Option(A)) {
+public reseat = function (A: Type = _, l: List(Option(A)), s: Natural, x: Option(A)) -> List(Option(A)) {
     match l {
         .Nil { .Nil }
         .Prepend(m, r) {
@@ -5513,7 +5513,7 @@ public reseat = function (A: Type, l: List(Option(A)), s: Natural, x: Option(A))
 };
 
 // `n` empty seats.
-public empty_seats = function (A: Type, n: Natural) -> List(Option(A)) {
+public empty_seats = function (A: Type = _, n: Natural) -> List(Option(A)) {
     match n {
         .Zero { .Nil }
         .Successor(m) { .Prepend(.None, self(m)) }
@@ -5521,7 +5521,7 @@ public empty_seats = function (A: Type, n: Natural) -> List(Option(A)) {
 };
 
 // The seat that was updated holds what it was given.
-public reseated_seat_holds_new_value = function (A: Type, l: List(Option(A)), s: Natural, x: Option(A), inside: s < length(l))
+public reseated_seat_holds_new_value = function (A: Type = _, l: List(Option(A)), s: Natural, x: Option(A) = _, inside: s < length(l))
     -> seat_at(reseat(l, s, x), s) == x {
     match l {
         .Nil { absurd() }
@@ -5535,7 +5535,7 @@ public reseated_seat_holds_new_value = function (A: Type, l: List(Option(A)), s:
 };
 
 // Every other seat holds what it held.
-public reseat_keeps_other_seats = function (A: Type, l: List(Option(A)), s: Natural, i: Natural, x: Option(A), apart: i != s)
+public reseat_keeps_other_seats = function (A: Type = _, l: List(Option(A)), s: Natural, i: Natural, x: Option(A), apart: i != s)
     -> seat_at(reseat(l, s, x), i) == seat_at(l, i) {
     match l {
         .Nil { .Reflexivity }
@@ -5558,7 +5558,7 @@ public reseat_keeps_other_seats = function (A: Type, l: List(Option(A)), s: Natu
     }
 };
 
-reseat_keeps_length = function (A: Type, l: List(Option(A)), s: Natural, x: Option(A)) -> length(reseat(l, s, x)) == length(l) {
+reseat_keeps_length = function (A: Type = _, l: List(Option(A)), s: Natural, x: Option(A)) -> length(reseat(l, s, x)) == length(l) {
     match l {
         .Nil { .Reflexivity }
         .Prepend(m, r) {
@@ -5570,7 +5570,7 @@ reseat_keeps_length = function (A: Type, l: List(Option(A)), s: Natural, x: Opti
     }
 };
 
-length_of_empty_seats_is_count = function (A: Type, n: Natural) -> length(empty_seats(n, A = A)) == n {
+length_of_empty_seats_is_count = function (A: Type, n: Natural = _) -> length(empty_seats(n, A = A)) == n {
     match n {
         .Zero { .Reflexivity }
         .Successor(m) { congruence(function (k) { Natural.Successor(k) }, self(A, n = m)) }
@@ -5578,7 +5578,7 @@ length_of_empty_seats_is_count = function (A: Type, n: Natural) -> length(empty_
 };
 
 // 1 where a seat holds a task.
-taken = function (A: Type, m: Option(A)) -> Natural {
+taken = function (A: Type = _, m: Option(A)) -> Natural {
     match m {
         .None { 0 }
         .Some { 1 }
@@ -5586,14 +5586,14 @@ taken = function (A: Type, m: Option(A)) -> Natural {
 };
 
 // The mask of the live seats: bit `i` is 1 where seat `i` holds a task.
-public taken_mask = function (A: Type, l: List(Option(A))) -> Natural {
+public taken_mask = function (A: Type = _, l: List(Option(A))) -> Natural {
     match l {
         .Nil { 0 }
         .Prepend(m, r) { taken(m) + { self(r) + self(r) } }
     }
 };
 
-taken_at = function (A: Type, l: List(Option(A)), s: Natural) -> Natural {
+taken_at = function (A: Type = _, l: List(Option(A)), s: Natural) -> Natural {
     match l {
         .Nil { 0 }
         .Prepend(m, r) {
@@ -5605,7 +5605,7 @@ taken_at = function (A: Type, l: List(Option(A)), s: Natural) -> Natural {
     }
 };
 
-mask_bit_is_seat_taken = function (A: Type, l: List(Option(A)), s: Natural) -> bit_at(taken_mask(l), s) == taken_at(l, s) {
+mask_bit_is_seat_taken = function (A: Type = _, l: List(Option(A)), s: Natural) -> bit_at(taken_mask(l), s) == taken_at(l, s) {
     match l {
         .Nil { bit_of_zero_is_zero(s) }
         .Prepend(m, r) {
@@ -5628,7 +5628,7 @@ mask_bit_is_seat_taken = function (A: Type, l: List(Option(A)), s: Natural) -> b
     }
 };
 
-mask_is_below_two_to_length = function (A: Type, l: List(Option(A))) -> taken_mask(l) < power_of_two(length(l)) {
+mask_is_below_two_to_length = function (A: Type = _, l: List(Option(A))) -> taken_mask(l) < power_of_two(length(l)) {
     match l {
         .Nil { _ }
         .Prepend(m, r) {
@@ -5653,7 +5653,7 @@ mask_of_empty_seats_is_zero = function (A: Type, n: Natural) -> taken_mask(empty
 };
 
 // Among the seats, a seat is live where it holds a task.
-taken_at_is_taken_of_seat = function (A: Type, l: List(Option(A)), s: Natural, inside: s < length(l)) -> taken_at(l, s) == taken(seat_at(l, s)) {
+taken_at_is_taken_of_seat = function (A: Type = _, l: List(Option(A)), s: Natural, inside: s < length(l)) -> taken_at(l, s) == taken(seat_at(l, s)) {
     match l {
         .Nil { absurd() }
         .Prepend(m, r) {
@@ -5666,7 +5666,7 @@ taken_at_is_taken_of_seat = function (A: Type, l: List(Option(A)), s: Natural, i
 };
 
 // A live seat is a seat, and holds a task.
-live_seat_is_inside_and_held = function (A: Type, l: List(Option(A)), s: Natural, one: taken_at(l, s) == 1)
+live_seat_is_inside_and_held = function (A: Type = _, l: List(Option(A)), s: Natural, one: taken_at(l, s) == 1)
     -> (inside: s < length(l), held: taken(seat_at(l, s)) == 1) {
     match l {
         .Nil { absurd() }
@@ -5683,7 +5683,7 @@ live_seat_is_inside_and_held = function (A: Type, l: List(Option(A)), s: Natural
 };
 
 // A seat that is not live, among the seats, is empty.
-seat_not_live_is_empty = function (A: Type, l: List(Option(A)), s: Natural, inside: s < length(l), zero: taken_at(l, s) == 0)
+seat_not_live_is_empty = function (A: Type = _, l: List(Option(A)), s: Natural, inside: s < length(l), zero: taken_at(l, s) == 0)
     -> seat_at(l, s) == .None {
     match l {
         .Nil { absurd() }
@@ -5702,7 +5702,7 @@ seat_not_live_is_empty = function (A: Type, l: List(Option(A)), s: Natural, insi
 };
 
 // A task in an empty seat sets its bit.
-filling_seat_adds_its_bit = function (A: Type, l: List(Option(A)), s: Natural, x: A, inside: s < length(l), zero: taken_at(l, s) == 0)
+filling_seat_adds_its_bit = function (A: Type = _, l: List(Option(A)), s: Natural, x: A, inside: s < length(l), zero: taken_at(l, s) == 0)
     -> taken_mask(reseat(l, s, .Some(value = x))) == taken_mask(l) + power_of_two(s) {
     match l {
         .Nil { absurd() }
@@ -5724,7 +5724,7 @@ filling_seat_adds_its_bit = function (A: Type, l: List(Option(A)), s: Natural, x
 };
 
 // A seat freed clears its bit.
-freeing_seat_clears_its_bit = function (A: Type, l: List(Option(A)), s: Natural, one: taken_at(l, s) == 1)
+freeing_seat_clears_its_bit = function (A: Type = _, l: List(Option(A)), s: Natural, one: taken_at(l, s) == 1)
     -> taken_mask(reseat(l, s, .None)) + power_of_two(s) == taken_mask(l) {
     match l {
         .Nil { absurd() }
@@ -5746,14 +5746,14 @@ freeing_seat_clears_its_bit = function (A: Type, l: List(Option(A)), s: Natural,
 };
 
 // Every seat is empty.
-public AllFree = function (A: Type, l: List(Option(A))) -> ghost Type {
+public AllFree = function (A: Type = _, l: List(Option(A))) -> ghost Type {
     match l {
         .Nil { Unit }
         .Prepend(m, r) { (head: m == .None, rest: self(r)) }
     }
 };
 
-zero_mask_gives_free_seats = function (A: Type, l: List(Option(A)), zero: taken_mask(l) == 0) -> AllFree(l) {
+zero_mask_gives_free_seats = function (A: Type = _, l: List(Option(A)), zero: taken_mask(l) == 0) -> AllFree(l) {
     match l {
         .Nil { .Unit }
         .Prepend(m, r) {
@@ -5808,12 +5808,12 @@ public end_words = function (n: Natural) -> Natural {
 };
 
 // The seats of word `j`.
-public chunk = function (A: Type, l: List(Option(A)), j: Natural) -> List(Option(A)) {
+public chunk = function (A: Type = _, l: List(Option(A)), j: Natural) -> List(Option(A)) {
     take(64, drop(j * 64, l))
 };
 
 // Seat `k + t` is seat `t` past the first `k`.
-dropping_seats_shifts_taken = function (A: Type, l: List(Option(A)), k: Natural, t: Natural) -> taken_at(l, k + t) == taken_at(drop(k, l), t) {
+dropping_seats_shifts_taken = function (A: Type = _, l: List(Option(A)), k: Natural, t: Natural) -> taken_at(l, k + t) == taken_at(drop(k, l), t) {
     match k {
         .Zero { .Reflexivity }
         .Successor(k1) {
@@ -5826,7 +5826,7 @@ dropping_seats_shifts_taken = function (A: Type, l: List(Option(A)), k: Natural,
 };
 
 // Below the count taken, a seat of the first `m` is the seat.
-taking_seats_keeps_taken_below_count = function (A: Type, l: List(Option(A)), m: Natural, t: Natural, inside: t < m) -> taken_at(take(m, l), t) == taken_at(l, t) {
+taking_seats_keeps_taken_below_count = function (A: Type = _, l: List(Option(A)), m: Natural, t: Natural, inside: t < m) -> taken_at(take(m, l), t) == taken_at(l, t) {
     match m {
         .Zero { absurd() }
         .Successor(m1) {
@@ -5844,12 +5844,12 @@ taking_seats_keeps_taken_below_count = function (A: Type, l: List(Option(A)), m:
 };
 
 // Bit `b` of word `j` says whether seat 64 j + b holds a task.
-mask_word_bit_is_seat_taken = function (A: Type, l: List(Option(A)), j: Natural, b: Natural, inside: b < 64)
+mask_word_bit_is_seat_taken = function (A: Type = _, l: List(Option(A)), j: Natural, b: Natural, inside: b < 64)
     -> bit_at(taken_mask(chunk(l, j)), b) == taken_at(l, j * 64 + b) {
     transitivity(mask_bit_is_seat_taken(chunk(l, j), b), transitivity(taking_seats_keeps_taken_below_count(drop(j * 64, l), 64, b, inside), symmetry(dropping_seats_shifts_taken(l, j * 64, b))))
 };
 
-length_of_take_is_at_most_count = function (T: Type, l: List(T), m: Natural) -> length(take(m, l)) <= m {
+length_of_take_is_at_most_count = function (T: Type = _, l: List(T), m: Natural) -> length(take(m, l)) <= m {
     match m {
         .Zero { _ }
         .Successor(m1) {
@@ -5865,13 +5865,13 @@ length_of_take_is_at_most_count = function (T: Type, l: List(T), m: Natural) -> 
 };
 
 // A word of a mask is a word.
-mask_word_fits_64_bits = function (A: Type, l: List(Option(A)), j: Natural) -> taken_mask(chunk(l, j)) < power_of_two(64) {
+mask_word_fits_64_bits = function (A: Type = _, l: List(Option(A)), j: Natural) -> taken_mask(chunk(l, j)) < power_of_two(64) {
     small = mask_is_below_two_to_length(chunk(l, j));
     capacity = power_of_two_keeps_order(length(take(64, drop(j * 64, l))), 64, length_of_take_is_at_most_count(drop(j * 64, l), 64));
     _
 };
 
-drop_of_reseat_is_shifted_reseat = function (A: Type, l: List(Option(A)), k: Natural, s: Natural, t: Natural, x: Option(A), split: s == k + t)
+drop_of_reseat_is_shifted_reseat = function (A: Type = _, l: List(Option(A)), k: Natural, s: Natural = _, t: Natural, x: Option(A), split: s == k + t)
     -> drop(k, reseat(l, s, x)) == reseat(drop(k, l), t, x) {
     .Reflexivity = split;
     match k {
@@ -5885,7 +5885,7 @@ drop_of_reseat_is_shifted_reseat = function (A: Type, l: List(Option(A)), k: Nat
     }
 };
 
-drop_past_reseat_is_drop = function (A: Type, l: List(Option(A)), k: Natural, s: Natural, x: Option(A), before: s < k)
+drop_past_reseat_is_drop = function (A: Type = _, l: List(Option(A)), k: Natural, s: Natural, x: Option(A), before: s < k)
     -> drop(k, reseat(l, s, x)) == drop(k, l) {
     match k {
         .Zero { absurd() }
@@ -5903,7 +5903,7 @@ drop_past_reseat_is_drop = function (A: Type, l: List(Option(A)), k: Natural, s:
     }
 };
 
-take_of_reseat_is_reseat_of_take = function (A: Type, l: List(Option(A)), m: Natural, b: Natural, x: Option(A))
+take_of_reseat_is_reseat_of_take = function (A: Type = _, l: List(Option(A)), m: Natural, b: Natural, x: Option(A))
     -> take(m, reseat(l, b, x)) == reseat(take(m, l), b, x) {
     match m {
         .Zero { .Reflexivity }
@@ -5921,7 +5921,7 @@ take_of_reseat_is_reseat_of_take = function (A: Type, l: List(Option(A)), m: Nat
     }
 };
 
-take_before_reseat_is_take = function (A: Type, l: List(Option(A)), m: Natural, b: Natural, x: Option(A), past: m <= b)
+take_before_reseat_is_take = function (A: Type = _, l: List(Option(A)), m: Natural, b: Natural, x: Option(A), past: m <= b)
     -> take(m, reseat(l, b, x)) == take(m, l) {
     match m {
         .Zero { .Reflexivity }
@@ -5940,21 +5940,21 @@ take_before_reseat_is_take = function (A: Type, l: List(Option(A)), m: Natural, 
 };
 
 // The word of the seat that changed is its seats with that seat changed.
-word_of_changed_seat_is_reseated_word = function (A: Type, l: List(Option(A)), k: Natural, s: Natural, b: Natural, x: Option(A), split: s == k * 64 + b)
+word_of_changed_seat_is_reseated_word = function (A: Type = _, l: List(Option(A)), k: Natural, s: Natural = _, b: Natural, x: Option(A), split: s == k * 64 + b)
     -> chunk(reseat(l, s, x), k) == reseat(chunk(l, k), b, x) {
     .Reflexivity = split;
     transitivity(congruence(function (c) { take(64, c) }, drop_of_reseat_is_shifted_reseat(l, k * 64, b, x, .Reflexivity, s = k * 64 + b)), take_of_reseat_is_reseat_of_take(drop(k * 64, l), 64, b, x))
 };
 
 // Seat `b` of word `k` is seat 64 k + b.
-word_seat_is_list_seat = function (A: Type, l: List(Option(A)), k: Natural, b: Natural, s: Natural, split: s == k * 64 + b, small: b < 64)
+word_seat_is_list_seat = function (A: Type = _, l: List(Option(A)), k: Natural, b: Natural, s: Natural = _, split: s == k * 64 + b, small: b < 64)
     -> taken_at(chunk(l, k), b) == taken_at(l, s) {
     .Reflexivity = split;
     transitivity(taking_seats_keeps_taken_below_count(drop(k * 64, l), 64, b, small), symmetry(dropping_seats_shifts_taken(l, k * 64, b)))
 };
 
 // And it is one of the word's seats where it is one of the seats.
-list_seat_is_inside_its_word = function (A: Type, l: List(Option(A)), k: Natural, b: Natural, s: Natural, split: s == k * 64 + b, small: b < 64, inside: s < length(l))
+list_seat_is_inside_its_word = function (A: Type = _, l: List(Option(A)), k: Natural, b: Natural, s: Natural = _, split: s == k * 64 + b, small: b < 64, inside: s < length(l))
     -> b < length(chunk(l, k)) {
     .Reflexivity = split;
     taken_length = length_of_take_is_minimum(drop(k * 64, l), 64);
@@ -5964,20 +5964,20 @@ list_seat_is_inside_its_word = function (A: Type, l: List(Option(A)), k: Natural
 };
 
 // A word after the seat that changed is as it was.
-word_after_changed_seat_is_unchanged = function (A: Type, l: List(Option(A)), k: Natural, s: Natural, x: Option(A), before: s < k * 64)
+word_after_changed_seat_is_unchanged = function (A: Type = _, l: List(Option(A)), k: Natural, s: Natural, x: Option(A), before: s < k * 64)
     -> chunk(reseat(l, s, x), k) == chunk(l, k) {
     congruence(function (c) { take(64, c) }, drop_past_reseat_is_drop(l, k * 64, s, x, before))
 };
 
 // A word before it is as it was.
-word_before_changed_seat_is_unchanged = function (A: Type, l: List(Option(A)), k: Natural, s: Natural, x: Option(A), past: { k + 1 } * 64 <= s)
+word_before_changed_seat_is_unchanged = function (A: Type = _, l: List(Option(A)), k: Natural, s: Natural, x: Option(A), past: { k + 1 } * 64 <= s)
     -> chunk(reseat(l, s, x), k) == chunk(l, k) {
     t = truncated_difference(s, k * 64);
     far: 64 <= t = _;
     transitivity(congruence(function (c) { take(64, c) }, drop_of_reseat_is_shifted_reseat(l, k * 64, t, x, _, s = s)), take_before_reseat_is_take(drop(k * 64, l), 64, t, x, far))
 };
 
-take_of_free_seats_is_free = function (A: Type, l: List(Option(A)), m: Natural, empty: AllFree(l)) -> AllFree(take(m, l)) {
+take_of_free_seats_is_free = function (A: Type = _, l: List(Option(A)), m: Natural, empty: AllFree(l)) -> AllFree(take(m, l)) {
     match m {
         .Zero { .Unit }
         .Successor(m1) {
@@ -5992,7 +5992,7 @@ take_of_free_seats_is_free = function (A: Type, l: List(Option(A)), m: Natural, 
     }
 };
 
-drop_of_free_seats_is_free = function (A: Type, l: List(Option(A)), k: Natural, empty: AllFree(l)) -> AllFree(drop(k, l)) {
+drop_of_free_seats_is_free = function (A: Type = _, l: List(Option(A)), k: Natural, empty: AllFree(l)) -> AllFree(drop(k, l)) {
     match k {
         .Zero { empty }
         .Successor(k1) {
@@ -6007,7 +6007,7 @@ drop_of_free_seats_is_free = function (A: Type, l: List(Option(A)), k: Natural, 
     }
 };
 
-free_seats_have_zero_mask = function (A: Type, l: List(Option(A)), empty: AllFree(l)) -> taken_mask(l) == 0 {
+free_seats_have_zero_mask = function (A: Type = _, l: List(Option(A)), empty: AllFree(l)) -> taken_mask(l) == 0 {
     match l {
         .Nil { .Reflexivity }
         .Prepend(m, r) {
@@ -6021,7 +6021,7 @@ free_seats_have_zero_mask = function (A: Type, l: List(Option(A)), empty: AllFre
 
 // No seat of the first `k + 64` holds a task where none of the first `k`
 // and none of the 64 after them does.
-free_prefix_grows_by_free_word = function (A: Type, l: List(Option(A)), k: Natural, empty: AllFree(take(k, l)), after: AllFree(take(64, drop(k, l))))
+free_prefix_grows_by_free_word = function (A: Type = _, l: List(Option(A)), k: Natural, empty: AllFree(take(k, l)), after: AllFree(take(64, drop(k, l))))
     -> AllFree(take(k + 64, l)) {
     match k {
         .Zero { after }
@@ -6038,7 +6038,7 @@ free_prefix_grows_by_free_word = function (A: Type, l: List(Option(A)), k: Natur
 };
 
 // And none holds one where the first `k` are all the seats.
-free_prefix_past_length_frees_all = function (A: Type, l: List(Option(A)), k: Natural, empty: AllFree(take(k, l)), long: length(l) <= k) -> AllFree(l) {
+free_prefix_past_length_frees_all = function (A: Type = _, l: List(Option(A)), k: Natural, empty: AllFree(take(k, l)), long: length(l) <= k) -> AllFree(l) {
     match l {
         .Nil { .Unit }
         .Prepend(m, r) {
@@ -6053,37 +6053,37 @@ free_prefix_past_length_frees_all = function (A: Type, l: List(Option(A)), k: Na
     }
 };
 
-free_prefix_moves_to_equal_count = function (A: Type, l: List(Option(A)), a: Natural, b: Natural, same: a == b, empty: AllFree(take(a, l))) -> AllFree(take(b, l)) {
+free_prefix_moves_to_equal_count = function (A: Type = _, l: List(Option(A)), a: Natural = _, b: Natural = _, same: a == b, empty: AllFree(take(a, l))) -> AllFree(take(b, l)) {
     .Reflexivity = same;
     empty
 };
 
 // What a word of the array `live` holds: the mask of the seats of word `j`.
-public LiveWord = ghost type (A: Type, c: Content(u64), l: List(Option(A)), j: Natural) {
+public LiveWord = ghost type (A: Type = _, c: Content(u64), l: List(Option(A)), j: Natural) {
     public LiveWord(m: u64, at: c == .Initialized(m), worth: m == taken_mask(chunk(l, j))),
 };
 
 // The words of `live` from word `j` on, each the mask of its seats. The
 // index of the words after the first is a field, so a reading of the type
 // meets the family again where it met it (lang.md 3.6).
-public Masked = ghost type (A: Type, l: List(Option(A)), cells: List(Content(u64)), j: Natural) {
+public Masked = ghost type (A: Type = _, l: List(Option(A)), cells: List(Content(u64)), j: Natural) {
     public NoWord(i: Natural): Self(l, .Nil, i),
     public Word(c: Content(u64), rest: List(Content(u64)), i: Natural, k: Natural, next: k == .Successor(i), word: LiveWord(c, l, i), more: Self(l, rest, k)): Self(l, .Prepend(c, rest), i),
 };
 
-live_word_moves_to_equal_index = function (A: Type, c: Content(u64), l: List(Option(A)), a: Natural, b: Natural, same: a == b, word: LiveWord(c, l, a)) -> LiveWord(c, l, b) {
+live_word_moves_to_equal_index = function (A: Type = _, c: Content(u64) = _, l: List(Option(A)) = _, a: Natural = _, b: Natural = _, same: a == b, word: LiveWord(c, l, a)) -> LiveWord(c, l, b) {
     .Reflexivity = same;
     word
 };
 
-word_mask_moves_to_equal_index = function (A: Type, v: u64, l: List(Option(A)), a: Natural, b: Natural, same: a == b, worth: v == taken_mask(chunk(l, a)))
+word_mask_moves_to_equal_index = function (A: Type = _, v: u64, l: List(Option(A)), a: Natural = _, b: Natural = _, same: a == b, worth: v == taken_mask(chunk(l, a)))
     -> v == taken_mask(chunk(l, b)) {
     .Reflexivity = same;
     worth
 };
 
 // Word `i` past word `j`.
-masked_cell_is_live_word_past_offset = function (A: Type, cells: List(Content(u64)), l: List(Option(A)), j: Natural, i: Natural, masked: Masked(l, cells, j), inside: i < length(cells))
+masked_cell_is_live_word_past_offset = function (A: Type = _, cells: List(Content(u64)) = _, l: List(Option(A)) = _, j: Natural = _, i: Natural, masked: Masked(l, cells, j), inside: i < length(cells))
     -> LiveWord(content_at(cells, i), l, i + j) {
     match masked {
         .NoWord { absurd() }
@@ -6098,7 +6098,7 @@ masked_cell_is_live_word_past_offset = function (A: Type, cells: List(Content(u6
 };
 
 // Every word is zero where no seat holds a task.
-zero_words_mask_free_seats = function (A: Type, w: Natural, l: List(Option(A)), j: Natural, empty: AllFree(l)) -> Masked(l, replicate(w, Content.Initialized(no_bits)), j) {
+zero_words_mask_free_seats = function (A: Type = _, w: Natural, l: List(Option(A)) = _, j: Natural = _, empty: AllFree(l)) -> Masked(l, replicate(w, Content.Initialized(no_bits)), j) {
     match w {
         .Zero { .NoWord }
         .Successor(w1) {
@@ -6113,7 +6113,7 @@ zero_words_mask_free_seats = function (A: Type, w: Natural, l: List(Option(A)), 
 };
 
 // Words after a seat that changed are as they were.
-reseat_before_words_keeps_them_masked = function (A: Type, cells: List(Content(u64)), l: List(Option(A)), j: Natural, s: Natural, x: Option(A), masked: Masked(l, cells, j), before: s < j * 64)
+reseat_before_words_keeps_them_masked = function (A: Type = _, cells: List(Content(u64)) = _, l: List(Option(A)) = _, j: Natural = _, s: Natural, x: Option(A), masked: Masked(l, cells, j), before: s < j * 64)
     -> Masked(reseat(l, s, x), cells, j) {
     match masked {
         .NoWord { .NoWord }
@@ -6128,10 +6128,10 @@ reseat_before_words_keeps_them_masked = function (A: Type, cells: List(Content(u
 // Word `i` past word `j` written with `v`, the mask of its seats once seat
 // `s`, one of that word, holds `x`.
 rewritten_word_keeps_masked_past_offset = function (
-    A: Type,
-    cells: List(Content(u64)),
-    l: List(Option(A)),
-    j: Natural,
+    A: Type = _,
+    cells: List(Content(u64)) = _,
+    l: List(Option(A)) = _,
+    j: Natural = _,
     i: Natural,
     masked: Masked(l, cells, j),
     inside: i < length(cells),
@@ -6185,12 +6185,12 @@ public GroupIds = ghost type { public GroupIds(g: Name, eids: List(Name), wg: Na
 public Member = ghost type (A: Type) { public Member(arguments: A, part: Part, capturable: Capturable(A)) };
 
 // A list whose tail is equal is equal.
-equal_tails_give_equal_lists = function (A: Type, head: A, a: List(A), b: List(A), same: a == b) -> Equal(.Prepend(head, a), .Prepend(head, b), T = List(A)) {
+equal_tails_give_equal_lists = function (A: Type = _, head: A = _, a: List(A) = _, b: List(A) = _, same: a == b) -> Equal(.Prepend(head, a), .Prepend(head, b), T = List(A)) {
     .Reflexivity = same;
     .Reflexivity
 };
 
-opt_arguments = ghost function (A: Type, m: Option(Member(A))) -> Option(A) {
+opt_arguments = ghost function (A: Type = _, m: Option(Member(A))) -> Option(A) {
     match m {
         .None { .None }
         .Some(value = held) { .Some(value = held.arguments) }
@@ -6198,14 +6198,14 @@ opt_arguments = ghost function (A: Type, m: Option(Member(A))) -> Option(A) {
 };
 
 // The arguments of each seat.
-public arguments_of = function (A: Type, l: List(Option(Member(A)))) -> List(Option(A)) {
+public arguments_of = function (A: Type = _, l: List(Option(Member(A)))) -> List(Option(A)) {
     match l {
         .Nil { .Nil }
         .Prepend(first, r) { .Prepend(opt_arguments(first), self(r)) }
     }
 };
 
-arguments_of_reseat_is_reseat_of_arguments = function (A: Type, l: List(Option(Member(A))), s: Natural, x: Option(Member(A)))
+arguments_of_reseat_is_reseat_of_arguments = function (A: Type = _, l: List(Option(Member(A))), s: Natural, x: Option(Member(A)))
     -> arguments_of(reseat(l, s, x)) == reseat(arguments_of(l), s, opt_arguments(x)) {
     match l {
         .Nil { .Reflexivity }
@@ -6218,7 +6218,7 @@ arguments_of_reseat_is_reseat_of_arguments = function (A: Type, l: List(Option(M
     }
 };
 
-seat_of_arguments_is_arguments_of_seat = function (A: Type, l: List(Option(Member(A))), s: Natural) -> seat_at(arguments_of(l), s) == opt_arguments(seat_at(l, s)) {
+seat_of_arguments_is_arguments_of_seat = function (A: Type = _, l: List(Option(Member(A))), s: Natural) -> seat_at(arguments_of(l), s) == opt_arguments(seat_at(l, s)) {
     match l {
         .Nil { .Reflexivity }
         .Prepend(m, r) {
@@ -6237,7 +6237,7 @@ arguments_of_empty_seats_are_empty = function (A: Type, n: Natural) -> arguments
     }
 };
 
-free_arguments_give_free_seats = function (A: Type, l: List(Option(Member(A))), empty: AllFree(arguments_of(l))) -> AllFree(l) {
+free_arguments_give_free_seats = function (A: Type = _, l: List(Option(Member(A))), empty: AllFree(arguments_of(l))) -> AllFree(l) {
     match l {
         .Nil { .Unit }
         .Prepend(m, r) {
@@ -6251,7 +6251,7 @@ free_arguments_give_free_seats = function (A: Type, l: List(Option(Member(A))), 
 };
 
 // The parts of the members and what the group keeps.
-total = function (A: Type, kept: Part, l: List(Option(Member(A)))) -> Part {
+total = function (A: Type = _, kept: Part, l: List(Option(Member(A)))) -> Part {
     match l {
         .Nil { kept }
         .Prepend(m, r) {
@@ -6267,11 +6267,11 @@ part_sum_swaps_first_two = function (a: Part, b: Part, c: Part) -> a + { b + c }
     _
 };
 
-two_halves_sum_to_whole = function (k: Part) -> part_half(k) + part_half(k) == k {
+two_halves_sum_to_whole = function (k: Part = _) -> part_half(k) + part_half(k) == k {
     _
 };
 
-part_added_to_start_adds_to_total = function (A: Type, p: Part, k: Part, l: List(Option(Member(A))))
+part_added_to_start_adds_to_total = function (A: Type = _, p: Part, k: Part, l: List(Option(Member(A))))
     -> total(p + k, l) == p + total(k, l) {
     match l {
         .Nil { .Reflexivity }
@@ -6285,7 +6285,7 @@ part_added_to_start_adds_to_total = function (A: Type, p: Part, k: Part, l: List
     }
 };
 
-filling_seat_adds_its_part_to_total = function (A: Type, k: Part, l: List(Option(Member(A))), s: Natural, held: Member(A), inside: s < length(l), empty: seat_at(l, s) == .None)
+filling_seat_adds_its_part_to_total = function (A: Type = _, k: Part, l: List(Option(Member(A))), s: Natural, held: Member(A), inside: s < length(l), empty: seat_at(l, s) == .None)
     -> total(k, reseat(l, s, .Some(value = held))) == held.part + total(k, l) {
     match l {
         .Nil { absurd() }
@@ -6309,7 +6309,7 @@ filling_seat_adds_its_part_to_total = function (A: Type, k: Part, l: List(Option
     }
 };
 
-freeing_seat_removes_its_part_from_total = function (A: Type, k: Part, l: List(Option(Member(A))), s: Natural, held: Member(A), there: seat_at(l, s) == .Some(value = held))
+freeing_seat_removes_its_part_from_total = function (A: Type = _, k: Part, l: List(Option(Member(A))), s: Natural, held: Member(A) = _, there: seat_at(l, s) == .Some(value = held))
     -> total(k, l) == held.part + total(k, reseat(l, s, .None)) {
     match l {
         .Nil { absurd() }
@@ -6336,7 +6336,7 @@ freeing_seat_removes_its_part_from_total = function (A: Type, k: Part, l: List(O
     }
 };
 
-total_over_free_seats_is_start = function (A: Type, k: Part, l: List(Option(Member(A))), empty: AllFree(l)) -> total(k, l) == k {
+total_over_free_seats_is_start = function (A: Type = _, k: Part = _, l: List(Option(Member(A))), empty: AllFree(l)) -> total(k, l) == k {
     match l {
         .Nil { .Reflexivity }
         .Prepend(m, r) {
@@ -6379,7 +6379,7 @@ public name_at = function (eids: List(Name), j: Natural) -> Name {
 };
 
 // The cells of the words from `base` on.
-public EndWords = tracked type (w: Natural, base: Pointer(Array(u64, w)), eids: List(Name)) {
+public EndWords = tracked type (w: Natural = _, base: Pointer(Array(u64, w)), eids: List(Name)) {
     public LastEnd(at: ghost Pointer(Array(u64, 1)), id: Name, v: ghost u64, cell: SequentialCell(memory.at_cell(at, 0), id, v)): Self(at, .Prepend(id, .Nil), w = 1),
     public MoreEnd(
         k: Natural,
@@ -6394,7 +6394,7 @@ public EndWords = tracked type (w: Natural, base: Pointer(Array(u64, w)), eids: 
 };
 
 // The same with word `j` taken out.
-public EndsOut = tracked type (w: Natural, base: Pointer(Array(u64, w)), eids: List(Name), j: Natural) {
+public EndsOut = tracked type (w: Natural = _, base: Pointer(Array(u64, w)), eids: List(Name), j: Natural) {
     public OutLast(at: ghost Pointer(Array(u64, 1)), id: Name): Self(at, .Prepend(id, .Nil), 0, w = 1),
     public OutHere(
         k: Natural,
@@ -6418,7 +6418,7 @@ public EndsOut = tracked type (w: Natural, base: Pointer(Array(u64, w)), eids: L
 };
 
 // A part of the Seen of each word from `base` on.
-public EndSeen = tracked type (part: Part, w: Natural, base: Pointer(Array(u64, w)), eids: List(Name)) {
+public EndSeen = tracked type (part: Part, w: Natural = _, base: Pointer(Array(u64, w)), eids: List(Name)) {
     public LastSeen(at: ghost Pointer(Array(u64, 1)), id: Name, seen: Seen(memory.at_cell(at, 0), id, part)): Self(part, at, .Prepend(id, .Nil), w = 1),
     public MoreSeen(
         k: Natural,
@@ -6432,7 +6432,7 @@ public EndSeen = tracked type (part: Part, w: Natural, base: Pointer(Array(u64, 
 };
 
 // The same with the Seen of word `j` taken out.
-public SeenOut = tracked type (part: Part, w: Natural, base: Pointer(Array(u64, w)), eids: List(Name), j: Natural) {
+public SeenOut = tracked type (part: Part, w: Natural = _, base: Pointer(Array(u64, w)), eids: List(Name), j: Natural) {
     public SeenLast(at: ghost Pointer(Array(u64, 1)), id: Name): Self(part, at, .Prepend(id, .Nil), 0, w = 1),
     public SeenHere(
         k: Natural,
@@ -6455,7 +6455,7 @@ public SeenOut = tracked type (part: Part, w: Natural, base: Pointer(Array(u64, 
 };
 
 // Cell `t` of the words after the first is cell `t + 1` of the words.
-word_cell_after_first_is_next_cell = function (k: Natural, base: Pointer(Array(u64, k)), t: Natural)
+word_cell_after_first_is_next_cell = function (k: Natural = _, base: Pointer(Array(u64, k)), t: Natural)
     -> Equal(memory.at_cell(memory.at_offset(base, 1, count = truncated_difference(k, 1)), t), memory.at_cell(base, .Successor(t))) {
     memory.cell_of_offset_range_is_shifted_cell(base, 1, truncated_difference(k, 1), t)
 };
@@ -6726,19 +6726,19 @@ gather_ends = tracked function (k: Natural, base: ghost Pointer(Array(u64, k)), 
 // each word, a list the kind of an invariant cannot spell, so the kind is
 // `.Atomic` (lang.md 4.8). `waiter` is in an invariant of its own
 // (`WaiterWord`), which a driver opens at a wait.
-public GroupWords = function (n: Natural, front: Pointer(GroupFront(n)), eids: List(Name)) -> tracked Type {
+public GroupWords = function (n: Natural = _, front: Pointer(GroupFront(n)), eids: List(Name)) -> tracked Type {
     (ended: EndWords(front.ended.pointer, eids, w = end_words(n)))
 };
 
 public words_level: Natural = 1;
 
-public WordsFact = function (n: Natural, front: Pointer(GroupFront(n)), ids: GroupIds) -> ghost Type {
+public WordsFact = function (n: Natural = _, front: Pointer(GroupFront(n)), ids: GroupIds) -> ghost Type {
     (ends: Invariant(ids.g, GroupWords(front, ids.eids), .Atomic, words_level), waits: Invariant(ids.wg, WaiterWord(front.head.pointer, ids.wid), .Atomic, waiter_level))
 };
 
 // A part of the right to the cells: of the Stake of each invariant and of
 // the Seen of each cell.
-public Right = function (n: Natural, front: Pointer(GroupFront(n)), ids: GroupIds, part: Part) -> tracked Type {
+public Right = function (n: Natural = _, front: Pointer(GroupFront(n)), ids: GroupIds, part: Part) -> tracked Type {
     (stake: Stake(ids.g, part), ended: EndSeen(part, front.ended.pointer, ids.eids, w = end_words(n)), wstake: Stake(ids.wg, part), waiter: Seen(front.head.waiter.pointer, ids.wid, part))
 };
 
@@ -6755,7 +6755,7 @@ public run_slot = function (n: Natural, h: Pointer(Header)) -> Pointer(Pointer(G
 // What a member holds before its first step: what `Started` holds, with the
 // run word holding the address of the group's front, and its part of the right
 // to the group's two cells.
-public MemberStarted = tracked type (F: Machine, capacity: Natural, arguments: ghost F.Arguments, cell: Pointer(TaskCell(F = F)), front: Pointer(GroupFront(capacity)), ids: GroupIds, part: Part) {
+public MemberStarted = tracked type (F: Machine = _, capacity: Natural = _, arguments: ghost F.Arguments, cell: Pointer(TaskCell(F = F)), front: Pointer(GroupFront(capacity)), ids: GroupIds, part: Part) {
     public MemberStarted(
         shell: Shell(cell, .Uninitialized, T = TaskCell(F, arguments)),
         header: Shell(cell.header.pointer, .Uninitialized),
@@ -6772,7 +6772,7 @@ public MemberStarted = tracked type (F: Machine, capacity: Natural, arguments: g
 
 // What it holds at its end: what `Closed` holds, and its part of the right,
 // which goes back to the group with the cell.
-public MemberClosed = tracked type (F: Machine, capacity: Natural, arguments: ghost F.Arguments, cell: Pointer(TaskCell(F = F)), front: Pointer(GroupFront(capacity)), ids: GroupIds, part: Part) {
+public MemberClosed = tracked type (F: Machine = _, capacity: Natural = _, arguments: ghost F.Arguments, cell: Pointer(TaskCell(F = F)), front: Pointer(GroupFront(capacity)), ids: GroupIds, part: Part) {
     public MemberClosed(
         shell: Shell(cell, .Uninitialized, T = TaskCell(F, arguments)),
         header: Shell(cell.header.pointer, .Uninitialized),
@@ -6790,8 +6790,8 @@ public MemberClosed = tracked type (F: Machine, capacity: Natural, arguments: gh
 
 // The family of the fact of the invariant that holds a member's ended cell.
 public member_done = function (
-    F: Machine,
-    capacity: Natural,
+    F: Machine = _,
+    capacity: Natural = _,
     arguments: ghost F.Arguments,
     cell: Pointer(TaskCell(F = F)),
     front: Pointer(GroupFront(capacity)),
@@ -6806,8 +6806,8 @@ public member_done = function (
 // `Asleep` keeps, with the run word and its part of the right, as
 // `MemberStarted` holds them.
 public MemberAsleep = tracked type (
-    F: Machine,
-    capacity: Natural,
+    F: Machine = _,
+    capacity: Natural = _,
     arguments: ghost F.Arguments,
     cell: Pointer(TaskCell(F = F)),
     front: Pointer(GroupFront(capacity)),
@@ -6838,8 +6838,8 @@ public MemberAsleep = tracked type (
 
 // The family of the fact of the invariant that holds an asleep member.
 public member_parked = function (
-    F: Machine,
-    capacity: Natural,
+    F: Machine = _,
+    capacity: Natural = _,
     arguments: ghost F.Arguments,
     cell: Pointer(TaskCell(F = F)),
     front: Pointer(GroupFront(capacity)),
@@ -6853,8 +6853,8 @@ public member_parked = function (
 // What a seat holds: its empty cell, or what the group holds of its member,
 // the promise of its end.
 public SeatOf = function (
-    F: Machine,
-    capacity: Natural,
+    F: Machine = _,
+    capacity: Natural = _,
     front: Pointer(GroupFront(capacity)),
     ids: GroupIds,
     cell: Pointer(TaskCell(F = F)),
@@ -6870,11 +6870,11 @@ public SeatOf = function (
 // the list. A family indexed by the list, so the checker unfolds it only where
 // a seat is taken.
 public Seats = tracked type (
-    F: Machine,
-    capacity: Natural,
+    F: Machine = _,
+    capacity: Natural = _,
     front: Pointer(GroupFront(capacity)),
     ids: GroupIds,
-    count: Natural,
+    count: Natural = _,
     base: Pointer(Array(TaskCell(F = F), count)),
     l: List(Option(Member(F.Arguments))),
 ) {
@@ -6891,11 +6891,11 @@ public Seats = tracked type (
 
 // The same with seat `s` taken out.
 public Without = tracked type (
-    F: Machine,
-    capacity: Natural,
+    F: Machine = _,
+    capacity: Natural = _,
     front: Pointer(GroupFront(capacity)),
     ids: GroupIds,
-    count: Natural,
+    count: Natural = _,
     base: Pointer(Array(TaskCell(F = F), count)),
     l: List(Option(Member(F.Arguments))),
     s: Natural,
@@ -6936,14 +6936,14 @@ seat_moved = tracked function (
 };
 
 // Cell `t` of the seats after the first is cell `t + 1` of the seats.
-seat_cell_after_first_is_next_cell = function (F: Machine, n: Natural, base: Pointer(Array(TaskCell(F = F), n)), t: Natural)
+seat_cell_after_first_is_next_cell = function (F: Machine = _, n: Natural = _, base: Pointer(Array(TaskCell(F = F), n)), t: Natural)
     -> Equal(memory.at_cell(memory.at_offset(base, 1, count = truncated_difference(n, 1)), t), memory.at_cell(base, .Successor(t))) {
     step = memory.cell_of_offset_range_is_shifted_cell(base, 1, truncated_difference(n, 1), t);
     one: 1 + t == Natural.Successor(t) = _;
     transitivity(step, congruence(function (k) { memory.at_cell(base, k) }, one))
 };
 
-first_seat_cell_is_first_cell = function (F: Machine, n: Natural, base: Pointer(Array(TaskCell(F = F), n)))
+first_seat_cell_is_first_cell = function (F: Machine = _, n: Natural = _, base: Pointer(Array(TaskCell(F = F), n)))
     -> Equal(memory.at_cell(memory.at_offset(base, 0, count = 1), 0), memory.at_cell(base, 0)) {
     memory.cell_of_offset_range_is_shifted_cell(base, 0, 1, 0)
 };
@@ -7094,7 +7094,7 @@ gather_seats = tracked function (
 // What a group holds of its cell but the shared words and the seats: the
 // shells, the words of its head that are its own, and `live`, each word of
 // which is the mask of its seats in `slots` (lang.md 4.11).
-public Front = tracked type (F: Machine, n: Natural, at: Pointer(GroupCell(F, n)), slots: List(Option(Member(F.Arguments)))) {
+public Front = tracked type (F: Machine = _, n: Natural = _, at: Pointer(GroupCell(F, n)), slots: List(Option(Member(F.Arguments)))) {
     Front(
         shell: Shell(at, .Uninitialized),
         fshell: Shell(at.front.pointer, .Uninitialized),
@@ -7118,7 +7118,7 @@ public Front = tracked type (F: Machine, n: Natural, at: Pointer(GroupCell(F, n)
 // A group: what each seat holds, as `members` says, and the right to every
 // word of its front and to its free seats. It is used once, so a group ends
 // at `close_group`, and each member is joined before it (lang.md 4.11).
-public Group = tracked type (F: Machine, n: Natural, at: Pointer(GroupCell(F, n)), members: List(Option(F.Arguments))) {
+public Group = tracked type (F: Machine = _, n: Natural = _, at: Pointer(GroupCell(F, n)), members: List(Option(F.Arguments))) {
     Group(
         slots: ghost List(Option(Member(F.Arguments))),
         front: Front(at, slots, F = F, n = n),
@@ -7288,7 +7288,7 @@ public close_group = function (
 // has one word (lang.md 4.11).
 
 // Word `i` of `live`, as `masked_cell_is_live_word_past_offset` gives it.
-masked_cell_is_live_word = function (A: Type, cells: List(Content(u64)), l: List(Option(A)), masked: Masked(l, cells, 0), i: Natural, inside: i < length(cells))
+masked_cell_is_live_word = function (A: Type = _, cells: List(Content(u64)) = _, l: List(Option(A)) = _, masked: Masked(l, cells, 0), i: Natural = _, inside: i < length(cells))
     -> LiveWord(content_at(cells, i), l, i) {
     live_word_moves_to_equal_index(_, masked_cell_is_live_word_past_offset(i, masked, inside), a = i + 0, b = i)
 };
@@ -7370,7 +7370,7 @@ update_ended = function (
 
 // A seat that a look found: its word `j`, its bit `b`, and what its bit of
 // the mask looked at says of it.
-Found = type (A: Type, l: List(Option(A)), w: Natural, taken: Natural) {
+Found = type (A: Type = _, l: List(Option(A)), w: Natural, taken: Natural) {
     Seat(
         j: u64,
         b: u64,
@@ -7385,7 +7385,7 @@ Found = type (A: Type, l: List(Option(A)), w: Natural, taken: Natural) {
 };
 
 // Bit `b` of a word read from `live` is whether seat 64 j + b holds a task.
-read_word_bit_is_seat_taken = function (A: Type, l: List(Option(A)), j: Natural, b: Natural, s: Natural, split: s == j * 64 + b, small: b < 64, word: u64, worth: word == taken_mask(chunk(l, j)))
+read_word_bit_is_seat_taken = function (A: Type = _, l: List(Option(A)), j: Natural, b: Natural, s: Natural = _, split: s == j * 64 + b, small: b < 64, word: u64, worth: word == taken_mask(chunk(l, j)))
     -> bit_at(word, b) == taken_at(l, s) {
     .Reflexivity = split;
     moved: bit_at(word, b) == bit_at(taken_mask(chunk(l, j)), b) = congruence(function (x) { bit_at(x, b) }, worth);
@@ -7393,7 +7393,7 @@ read_word_bit_is_seat_taken = function (A: Type, l: List(Option(A)), j: Natural,
 };
 
 // The value read from a word that holds `m`.
-read_word_is_held_word = function (word: u64, m: u64, c: Content(u64), got: .Initialized(word) == c, at: c == .Initialized(m)) -> natural(word) == natural(m) {
+read_word_is_held_word = function (word: u64 = _, m: u64 = _, c: Content(u64) = _, got: .Initialized(word) == c, at: c == .Initialized(m)) -> natural(word) == natural(m) {
     .Reflexivity = transitivity(got, at);
     .Reflexivity
 };
@@ -7487,7 +7487,7 @@ lowest_picked_bit_finds_seat = function (
     few: w < power_of_two(32),
 ) -> Found(l, w, 1) {
     (count = b, same = lowest) = count_trailing_zeros(a = pick);
-    nonzero: natural(pick) != 0 = function (zero) { some(equal_naturals_give_equal_unsigned(zero, a = pick, b = 0)) };
+    nonzero: natural(pick) != 0 = function (zero) { some(equal_naturals_give_equal_unsigned(pick, 0, zero)) };
     bit_small: natural(b) < 64 = trailing_zeros_are_below_width(63, pick, nonzero, _);
     at_lowest: b == trailing_zeros(64, pick) = _;
     one = transitivity(congruence(function (x) { bit_at(pick, x) }, at_lowest), bit_at_trailing_zeros_is_one(64, pick, _));
@@ -7503,7 +7503,7 @@ lowest_picked_bit_finds_seat = function (
 
 // A word where a look found a bit: its index, what it read of `ended` and
 // of `live`, and `pick`, their `&` with the bits the look keeps, not zero.
-Picked = type (A: Type, w: Natural, l: List(Option(A))) {
+Picked = type (A: Type = _, w: Natural, l: List(Option(A))) {
     Picked(
         j: u64,
         ended_now: u64,
@@ -7933,7 +7933,7 @@ any_ended = function (
 // proof of it, or one that is not. It reads the words in order and stops at
 // the first that is not zero, so it reads every word only where the group
 // is empty.
-Drain = free type (A: Type, l: List(Option(A))) {
+Drain = free type (A: Type = _, l: List(Option(A))) {
     Empty(empty: AllFree(l)),
     Busy,
 };
@@ -7990,7 +7990,7 @@ find_live = function (
             .Yes { self(j = j + 1, low = 0, live = live_back) }
             .No(refutation = differ) {
                 (count = b, same = lowest) = count_trailing_zeros(a = pick);
-                nonzero: natural(pick) != 0 = function (zero) { differ(equal_naturals_give_equal_unsigned(zero, a = pick, b = 0)) };
+                nonzero: natural(pick) != 0 = function (zero) { differ(equal_naturals_give_equal_unsigned(pick, 0, zero)) };
                 word_fits: pick < power_of_two(64) = _;
                 below: trailing_zeros(64, pick) < 64 = trailing_zeros_are_below_width(63, pick, nonzero, word_fits);
                 small: natural(b) < 64 = _;
@@ -8018,9 +8018,9 @@ find_live = function (
 
 // A seat's cell back from its bytes.
 seat_cell_from_bytes_is_itself = function (
-    F: Machine,
-    cell: Pointer(TaskCell(F = F)),
-    word: Pointer(Array(u8, size(TaskCell(F = F)))),
+    F: Machine = _,
+    cell: Pointer(TaskCell(F = F)) = _,
+    word: Pointer(Array(u8, size(TaskCell(F = F)))) = _,
     same: Equal(word, memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F))))),
 ) -> Equal(memory.retype(at = word, U = TaskCell(F = F)), cell) {
     .Reflexivity = same;
@@ -8844,7 +8844,7 @@ public member_spawn = function (
 
 // The members once `spawn_in` answered: the seat it took holds the new
 // member, or nothing changed where every seat was taken.
-public spawned_into = function (F: Machine, arguments: ghost F.Arguments, members: List(Option(F.Arguments)), seat: ghost Result(u64, Future(F, arguments)))
+public spawned_into = function (F: Machine = _, arguments: ghost F.Arguments = _, members: List(Option(F.Arguments)), seat: ghost Result(u64, Future(F, arguments)))
     -> List(Option(F.Arguments)) {
     match seat {
         .Ok(value = s) { reseat(members, s, .Some(value = arguments)) }
@@ -8877,9 +8877,9 @@ public seat_bit = function (s: u64, below: natural(s) < 64) -> (bit: u64, worth:
 // Word `i` of `live` written with `v`, the mask of its seats once seat `s`,
 // one of that word, holds `x`.
 rewritten_word_keeps_masked = function (
-    A: Type,
-    cells: List(Content(u64)),
-    l: List(Option(A)),
+    A: Type = _,
+    cells: List(Content(u64)) = _,
+    l: List(Option(A)) = _,
     masked: Masked(l, cells, 0),
     i: Natural,
     inside: i < length(cells),
@@ -8901,8 +8901,8 @@ rewritten_word_keeps_masked = function (
 // What a group holds while a member's spawn is out: the group with seat `s`
 // taken out, and half of what it kept.
 public Placing = tracked type (
-    F: Machine,
-    n: Natural,
+    F: Machine = _,
+    n: Natural = _,
     at: Pointer(GroupCell(F, n)),
     members: List(Option(F.Arguments)),
     arguments: F.Arguments,
@@ -9213,7 +9213,7 @@ public placed = function (
 // so, with the proof that every seat is empty; where none ended yet it gives
 // the group back, and the program waits with `join_next` (lang.md 4.11).
 
-free_seats_give_free_arguments = function (A: Type, l: List(Option(Member(A))), empty: AllFree(l)) -> AllFree(arguments_of(l)) {
+free_seats_give_free_arguments = function (A: Type = _, l: List(Option(Member(A))), empty: AllFree(l)) -> AllFree(arguments_of(l)) {
     match l {
         .Nil { .Unit }
         .Prepend(m, r) {
@@ -9225,7 +9225,7 @@ free_seats_give_free_arguments = function (A: Type, l: List(Option(Member(A))), 
 };
 
 // What a live seat holds.
-live_seat_holds_value = ghost function (A: Type, m: Option(A), held: taken(m) == 1) -> (value: A, is: m == .Some(value)) {
+live_seat_holds_value = ghost function (A: Type = _, m: Option(A) = _, held: taken(m) == 1) -> (value: A, is: m == .Some(value)) {
     match m {
         .None { absurd() }
         .Some(value = x) { (value = x, is = .Reflexivity) }
@@ -9267,8 +9267,8 @@ seat_back = tracked function (
 // what is left of the member's cell but its result, and the member's part
 // of the right, joined to what the group keeps.
 public Joining = tracked type (
-    F: Machine,
-    n: Natural,
+    F: Machine = _,
+    n: Natural = _,
     at: Pointer(GroupCell(F, n)),
     members: List(Option(F.Arguments)),
     s: u64,
@@ -9302,8 +9302,8 @@ public Joining = tracked type (
 // What a group holds while the promise of seat `s` is out as a task: the
 // group with that seat taken out.
 public Away = tracked type (
-    F: Machine,
-    n: Natural,
+    F: Machine = _,
+    n: Natural = _,
     at: Pointer(GroupCell(F, n)),
     members: List(Option(F.Arguments)),
     s: u64,
@@ -9328,7 +9328,7 @@ public Away = tracked type (
 };
 
 // What `next` gives.
-public Next = type (F: Machine, n: Natural, at: Pointer(GroupCell(F, n)), members: List(Option(F.Arguments))) {
+public Next = type (F: Machine = _, n: Natural = _, at: Pointer(GroupCell(F, n)), members: List(Option(F.Arguments))) {
     // Seat `s` ended: its result, at the arguments it held, and the rest of
     // its cell in the Joining.
     public Answered(
@@ -9361,7 +9361,7 @@ public Next = type (F: Machine, n: Natural, at: Pointer(GroupCell(F, n)), member
 
 
 // A seat given back what it held leaves the list as it was.
-reseating_own_value_changes_nothing = function (A: Type, l: List(Option(A)), s: Natural) -> reseat(l, s, seat_at(l, s)) == l {
+reseating_own_value_changes_nothing = function (A: Type = _, l: List(Option(A)) = _, s: Natural) -> reseat(l, s, seat_at(l, s)) == l {
     match l {
         .Nil { .Reflexivity }
         .Prepend(m, r) {
@@ -9997,7 +9997,7 @@ public wait_next = function (head: Pointer(GroupHead), wg: Name, wid: Name, part
 };
 
 // A group whose right to `waiter` is lent to a driver for a wait.
-public Lent = tracked type (F: Machine, n: Natural, at: Pointer(GroupCell(F, n)), members: List(Option(F.Arguments)), ids: GroupIds, kept: Part) {
+public Lent = tracked type (F: Machine = _, n: Natural = _, at: Pointer(GroupCell(F, n)), members: List(Option(F.Arguments)), ids: GroupIds, kept: Part) {
     Lent(
         slots: ghost List(Option(Member(F.Arguments))),
         front: Front(at, slots, F = F, n = n),

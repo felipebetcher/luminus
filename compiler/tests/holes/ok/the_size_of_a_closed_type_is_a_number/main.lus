@@ -51,7 +51,7 @@ public unaligned_alignment_is_one: align(Unaligned(Shape)) == 1 = _;
 public unaligned_size_is_size: size(Unaligned(Shape)) == 24 = _;
 
 // A closed type is read the same under the binders of a function.
-public inside = function (count: Natural, fits: count == size((low: u8, high: u64))) -> count == 16 { _ };
+public inside = function (count: Natural = _, fits: count == size((low: u8, high: u64))) -> count == 16 { _ };
 public cells = function (count: Natural, some: 0 < count) -> size(Shape) + 24 <= size(Shape) * 2 { _ };
 
 // Indices that leave one constructor at each instance need no tag: each

@@ -5,7 +5,7 @@
 // witness the indices do not fix, asks `Objective` of its type
 // (holes/fail/an_existential_over_a_fact_of_a_thread).
 
-Sorted = proposition type (T: Type, order: Order(T), items: List(T)) {
+Sorted = proposition type (T: Type = _, order: Order(T), items: List(T)) {
     Nothing: Self(T, order, .Nil),
     Single(item: T): Self(T, order, .Prepend(item, .Nil)),
     Step(first: T, second: T, rest: List(T), less: order.Less(first, second),

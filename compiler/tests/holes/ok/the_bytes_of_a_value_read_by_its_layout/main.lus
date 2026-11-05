@@ -44,4 +44,4 @@ a_none_below_the_kept_ones = function () -> bytes.Valid(Option(Stopped), [.Initi
 
 a_kept_constructor = function () -> bytes.Valid(Stopped, [.Initialized(bytes.number(n = 254)), .Uninitialized, .Uninitialized, .Uninitialized, .Uninitialized, .Uninitialized, .Uninitialized, .Uninitialized]) { _ };
 
-kept = function (item: Padded, p: Part) -> bytes.Kept(Padded, bytes.to_bytes(item), p) { _ };
+kept = function (item: Padded, p: Part = _) -> bytes.Kept(Padded, bytes.to_bytes(item), p) { _ };

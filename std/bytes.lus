@@ -38,17 +38,17 @@
 public external number: function (n: u8) -> Byte;
 
 // Byte `k` of the address `of`. It is erased: it names a byte in a content.
-public external piece: ghost function (T: Type, of: Pointer(T), k: Natural) -> Byte;
+public external piece: ghost function (T: Type = _, of: Pointer(T), k: Natural) -> Byte;
 
 // The number of any Byte: `n` for number(n), and for a piece that byte of the
 // number of its address. It exposes nothing: it is no way back to the address.
 public external value: function (b: Byte) -> u8;
 
-public external value_number: function (n: u8) -> value(b = number(n)) == n;
+public external value_number: function (n: u8 = _) -> value(b = number(n)) == n;
 
 // Byte `k` of an address is byte `k` of its number, the lowest first, which
 // is the order of every target the compiler has (lang.md 3.5).
-public external value_piece: function (T: Type, of: Pointer(T), k: Natural, below: k < 8)
+public external value_piece: function (T: Type = _, of: Pointer(T), k: Natural, below: k < 8)
     -> value(b = piece(of, k)) == natural_total_remainder(natural_total_quotient(address(at = of), power_of_two(8 * k)), 256);
 
 // The lowest byte of the number `n`, a u8. It is erased: it names a byte of an
@@ -68,19 +68,19 @@ public digits = function (n: Natural, count: Natural) -> List(Byte) {
 
 // The bytes of an integer: those of its pattern, one for each 8 bits of its
 // width. It is what `rep` gives of an integer.
-public machine_integer_bytes = function (sign: Sign, width: Width, x: MachineInteger(sign, width)) -> List(Byte) {
+public machine_integer_bytes = function (sign: Sign = _, width: Width = _, x: MachineInteger(sign, width)) -> List(Byte) {
     digits(pattern(x), natural_total_quotient(bits(width), 8))
 };
 
 // The eight pieces of the address `at`, in order.
-public pieces = function (T: Type, at: Pointer(T)) -> List(Byte) {
+public pieces = function (T: Type = _, at: Pointer(T)) -> List(Byte) {
     .Prepend(piece(at, 0), .Prepend(piece(at, 1), .Prepend(piece(at, 2), .Prepend(piece(at, 3),
         .Prepend(piece(at, 4), .Prepend(piece(at, 5), .Prepend(piece(at, 6), .Prepend(piece(at, 7), .Nil))))))))
 };
 
 // An address seen through its layout: its number, the size of a cell of T,
 // and its pieces. It is what `rep` gives of an address.
-public address_rep = function (T: Type, at: Pointer(T)) -> (number: Natural, reach: Natural, word: List(Byte)) {
+public address_rep = function (T: Type = _, at: Pointer(T)) -> (number: Natural, reach: Natural, word: List(Byte)) {
     (address(at), size(T), pieces(at))
 };
 
@@ -109,7 +109,7 @@ public fit = function (count: Natural, bytes: List(Content(Byte))) -> List(Conte
     }
 };
 
-public length_of_fit_is_count = function (count: Natural, bytes: List(Content(Byte)))
+public length_of_fit_is_count = function (count: Natural = _, bytes: List(Content(Byte)))
     -> length(fit(count, bytes)) == count {
     match count {
         .Zero { .Reflexivity }
@@ -125,7 +125,7 @@ public length_of_fit_is_count = function (count: Natural, bytes: List(Content(By
 // The bytes of the cells of an array: those of each value, and `size` bytes
 // .Uninitialized for an empty cell.
 public cells_bytes = function (
-    T: Type,
+    T: Type = _,
     bytes: function (item: T) -> List(Content(Byte)),
     size: Natural,
     cells: List(Content(T)),
@@ -198,7 +198,7 @@ public equal = function (a: Natural, b: Natural) -> Bool {
 };
 
 // `yes` where `b` is yes, and `no` where it is no.
-public pick = ghost function (T: Type, b: Bool, yes: T, no: T) -> T {
+public pick = ghost function (T: Type = _, b: Bool, yes: T, no: T) -> T {
     match b {
         .Yes { yes }
         .No { no }
@@ -287,11 +287,11 @@ public serialize = function (layout: Layout, value: Rep(layout), at: Natural) ->
 // The bytes that a value is: a list of size(T) contents of Byte, with .Uninitialized
 // for each byte of padding (lang.md 3.5). The checker reads a call of it by
 // the layout of T, as it is written: it does not unfold it.
-public to_bytes = function (T: Type, item: T) -> List(Content(Byte)) {
+public to_bytes = function (T: Type = _, item: T) -> List(Content(Byte)) {
     fit(size(T), serialize(layout(T), rep(item), 0))
 };
 
-public length_of_bytes_is_size = function (T: Type, item: T) -> length(to_bytes(item)) == size(T) {
+public length_of_bytes_is_size = function (T: Type = _, item: T) -> length(to_bytes(item)) == size(T) {
     length_of_fit_is_count(serialize(layout(T), rep(item), 0), count = size(T))
 };
 
@@ -300,7 +300,7 @@ public length_of_bytes_is_size = function (T: Type, item: T) -> length(to_bytes(
 // of size(T) bytes, so its result is that array, erased: a list of contents
 // whose length is known (lang.md 2.10). `long` is what says so of the bytes of
 // a value.
-public content_bytes = ghost function (T: Type, content: Content(T)) -> Array(Byte, size(T)) {
+public content_bytes = ghost function (T: Type = _, content: Content(T)) -> Array(Byte, size(T)) {
     match content {
         .Uninitialized { [.Uninitialized; size(T)] }
         .Initialized(item) {
@@ -338,7 +338,7 @@ public BoundedScalar = function (kind: Scalar, value: ScalarRep(kind)) -> ghost 
 };
 
 // `P` of the value of each full cell.
-public OnCells = function (T: Type, P: function (value: T) -> ghost Type, cells: List(Content(T))) -> ghost Type {
+public OnCells = function (T: Type = _, P: function (value: T) -> ghost Type, cells: List(Content(T))) -> ghost Type {
     match cells {
         .Nil { Unit }
         .Prepend(cell, rest) {
@@ -370,12 +370,12 @@ public BoundedRep = function (layout: Layout, value: Rep(layout)) -> ghost Type 
     }
 };
 
-public Bounded = function (T: Type, value: T) -> ghost Type { BoundedRep(layout(T), rep(value)) };
+public Bounded = function (T: Type = _, value: T) -> ghost Type { BoundedRep(layout(T), rep(value)) };
 
 // A value the program has in hand has every address bounded: each way to
 // make a Pointer owes the bound (lang.md 2.10). The checker proves `Bounded` of a
 // value in hand by it, and the kernel checks that the value is one.
-external held_bounded: function (T: Type, value: T) -> Bounded(value);
+external held_bounded: function (T: Type = _, value: T) -> Bounded(value);
 
 // Whether the bytes of a value of a layout give all of the value: no field
 // is held at `ghost` or tracked, no scalar is the address of code, no type of
@@ -419,7 +419,7 @@ public whole = function (layout: Layout) -> Bool {
 // The cells of an array read from `bytes`, the first at `at` and `size`
 // bytes each: each full cell by `P` at its place.
 public ReadCells = function (
-    T: Type,
+    T: Type = _,
     P: function (value: T, at: Natural) -> ghost Type,
     size: Natural,
     cells: List(Content(T)),
@@ -505,7 +505,7 @@ public Valid = ghost type (T: Type, bytes: List(Content(Byte))) {
 // `from_bytes(_, bytes = raw)`. Two proofs of one list of bytes give one
 // value: the bytes fix every byte of the value, and its type keeps nothing
 // that has no byte.
-public from_bytes = ghost function (T: Type, bytes: List(Content(Byte)), valid: Valid(T, bytes)) -> T {
+public from_bytes = ghost function (T: Type = _, bytes: List(Content(Byte)) = _, valid: Valid(T, bytes)) -> T {
     valid.value
 };
 
@@ -522,7 +522,7 @@ public Kept = ghost type (T: Type, bytes: List(Content(Byte)), part: Part) {
 
 // The bytes of a filled value are that value. A value with an empty cell
 // inside may have the bytes of another (lang.md 3.5).
-public external from_to_bytes: function (T: Type, item: T, filled: Filled(item), valid: Valid(T, to_bytes(item)))
+public external from_to_bytes: function (T: Type = _, item: T = _, filled: Filled(item), valid: Valid(T, to_bytes(item)))
     -> from_bytes(valid) == item;
 
 // ---- Bytes read back -------------------------------------------------------
@@ -543,7 +543,7 @@ public at_most_yes_gives_at_most = function (a: Natural, b: Natural, yes: at_mos
     }
 };
 
-public equal_yes_gives_equal = function (a: Natural, b: Natural, yes: equal(a, b) == .Yes) -> a == b {
+public equal_yes_gives_equal = function (a: Natural = _, b: Natural = _, yes: equal(a, b) == .Yes) -> a == b {
     match a {
         .Zero {
             match b {
@@ -561,7 +561,7 @@ public equal_yes_gives_equal = function (a: Natural, b: Natural, yes: equal(a, b
 };
 
 // Both of two are yes.
-public both_yes_gives_each_yes = function (a: Bool, b: Bool, yes: both(a, b) == .Yes)
+public both_yes_gives_each_yes = function (a: Bool = _, b: Bool = _, yes: both(a, b) == .Yes)
     -> (left: a == .Yes, right: b == .Yes) {
     match a {
         .Yes { (.Reflexivity, yes) }
@@ -570,7 +570,7 @@ public both_yes_gives_each_yes = function (a: Bool, b: Bool, yes: both(a, b) == 
 };
 
 // `test` of the value of each full cell.
-public all_cells = function (T: Type, test: function (item: T) -> Bool, cells: List(Content(T))) -> Bool {
+public all_cells = function (T: Type = _, test: function (item: T) -> Bool, cells: List(Content(T))) -> Bool {
     match cells {
         .Nil { .Yes }
         .Prepend(cell, rest) {
@@ -802,14 +802,14 @@ public fit_within_left_ignores_right = function (
 };
 
 // Bytes cut to their own length are themselves.
-public fit_to_own_length_is_itself = function (bytes: List(Content(Byte))) -> fit(length(bytes), bytes) == bytes {
+public fit_to_own_length_is_itself = function (bytes: List(Content(Byte)) = _) -> fit(length(bytes), bytes) == bytes {
     match bytes {
         .Nil { .Reflexivity }
         .Prepend(byte, tail) { congruence(function (rest) { .Prepend(byte, rest) }, self(bytes = tail)) }
     }
 };
 
-public fit_to_exact_length_is_itself = function (m: Natural, bytes: List(Content(Byte)), long: length(bytes) == m)
+public fit_to_exact_length_is_itself = function (m: Natural = _, bytes: List(Content(Byte)) = _, long: length(bytes) == m)
     -> fit(m, bytes) == bytes {
     .Reflexivity = long;
     fit_to_own_length_is_itself(bytes = bytes)
@@ -817,10 +817,10 @@ public fit_to_exact_length_is_itself = function (m: Natural, bytes: List(Content
 
 // What follows the first `m` items, where the first list has `m`.
 public drop_of_left_length_is_right = function (
-    T: Type,
-    m: Natural,
+    T: Type = _,
+    m: Natural = _,
     left: List(T),
-    right: List(T),
+    right: List(T) = _,
     long: length(left) == m,
 ) -> drop(m, append(left, right)) == right {
     .Reflexivity = long;
@@ -828,7 +828,7 @@ public drop_of_left_length_is_right = function (
 };
 
 // `count` bytes of a number are `count` bytes.
-public length_of_digits_is_count = function (n: Natural, count: Natural) -> length(digits(n, count)) == count {
+public length_of_digits_is_count = function (n: Natural, count: Natural = _) -> length(digits(n, count)) == count {
     match count {
         .Zero { .Reflexivity }
         .Successor(rest) { congruence(function (k) { .Successor(k) }, self(natural_total_quotient(n, 256), count = rest)) }
@@ -900,7 +900,7 @@ public window_matches_first_part = function (
 
 // The window of what follows a first part of `k` bytes, at its place.
 public window_matches_second_part = function (
-    k: Natural,
+    k: Natural = _,
     n: Natural,
     bytes: List(Content(Byte)),
     at: Natural,
@@ -921,10 +921,10 @@ public window_matches_second_part = function (
 
 // A window at a place and of a length written another way.
 public window_holds_at_equal_bounds = function (
-    p: Natural,
-    q: Natural,
-    n: Natural,
-    m: Natural,
+    p: Natural = _,
+    q: Natural = _,
+    n: Natural = _,
+    m: Natural = _,
     bytes: List(Content(Byte)),
     serial: List(Content(Byte)),
     place: p == q,
@@ -984,12 +984,12 @@ public length_of_serialize_is_size = function (
 // The cells of an array read back from a window of their bytes, where each
 // full cell is read back from a window of its own.
 public cells_read_from_their_window = function (
-    T: Type,
+    T: Type = _,
     bytes: List(Content(Byte)),
     P: function (value: T, at: Natural) -> ghost Type,
     serial: function (item: T) -> List(Content(Byte)),
     test: function (item: T) -> Bool,
-    size: Natural,
+    size: Natural = _,
     long: function (item: T, good: test(item) == .Yes) -> length(serial(item)) == size,
     each: function (
         item: T,
@@ -1050,12 +1050,12 @@ public niche_value_reads_from_window = function (
     bytes: List(Content(Byte)),
     at: Natural,
     niche: Natural,
-    width: Natural,
+    width: Natural = _,
     size: Natural,
     records: List(Content(Byte)),
     word: List(Content(Byte)),
-    apart: Bool,
-    Held: ghost Type,
+    apart: Bool = _,
+    Held: ghost Type = _,
     long: length(word) == width,
     fits: niche + width <= size,
     laid: pick(b, apart, .Yes) == .Yes,
@@ -1252,11 +1252,11 @@ public serialized_value_reads_back = function (
 // niche inside the type, and each word as long as its scalar. It is what the
 // layout computes (lang.md 2.10, 5), said where the type or the value is not
 // seen.
-public external layout_apart: function (T: Type, value: T, whole: whole(layout(T)) == .Yes)
+public external layout_apart: function (T: Type = _, value: T, whole: whole(layout(T)) == .Yes)
     -> laid_apart(layout(T), rep(value)) == .Yes;
 
 // The bytes of a value of a whole type are read back by its layout.
-public to_bytes_reads_back = function (T: Type, item: T, whole: whole(layout(T)) == .Yes)
+public to_bytes_reads_back = function (T: Type = _, item: T, whole: whole(layout(T)) == .Yes)
     -> Reads(layout(T), rep(item), to_bytes(item), 0) {
     serialized_value_reads_back(layout(T), rep(item), layout_apart(item, whole))
 };
@@ -1276,7 +1276,7 @@ public Blank = function (bytes: List(Content(Byte)), at: Natural, count: Natural
 // each full cell by `P` at its place, and an empty one blank in all its
 // bytes.
 public PadCells = function (
-    T: Type,
+    T: Type = _,
     P: function (value: T, at: Natural) -> ghost Type,
     bytes: List(Content(Byte)),
     size: Natural,
@@ -1393,7 +1393,7 @@ public fit_of_nothing_is_uninitialized = function (count: Natural) -> fit(count,
 public fit_past_left_fits_right = function (
     left: List(Content(Byte)),
     right: List(Content(Byte)),
-    k: Natural,
+    k: Natural = _,
     m: Natural,
     long: length(left) == k,
 ) -> fit(k + m, append(left, right)) == append(left, fit(m, right)) {
@@ -1405,7 +1405,7 @@ public fit_past_left_fits_right = function (
 };
 
 // The first `k + m` items are the first `k`, then `m` of what follows them.
-public take_of_sum_is_two_takes = function (T: Type, k: Natural, m: Natural, items: List(T))
+public take_of_sum_is_two_takes = function (T: Type = _, k: Natural, m: Natural, items: List(T))
     -> take(k + m, items) == append(take(k, items), take(m, drop(k, items))) {
     match k {
         .Zero { .Reflexivity }
@@ -1432,9 +1432,9 @@ public take_of_sum_is_two_takes = function (T: Type, k: Natural, m: Natural, ite
 public exact_windows_join = function (
     bytes: List(Content(Byte)),
     p: Natural,
-    first: List(Content(Byte)),
+    first: List(Content(Byte)) = _,
     second: List(Content(Byte)),
-    k: Natural,
+    k: Natural = _,
     m: Natural,
     long: length(first) == k,
     head: first == take(k, drop(p, bytes)),
@@ -1456,8 +1456,8 @@ public exact_windows_join = function (
 public exact_window_then_blank_is_exact = function (
     bytes: List(Content(Byte)),
     p: Natural,
-    first: List(Content(Byte)),
-    k: Natural,
+    first: List(Content(Byte)) = _,
+    k: Natural = _,
     m: Natural,
     long: length(first) == k,
     head: first == take(k, drop(p, bytes)),
@@ -1469,10 +1469,10 @@ public exact_window_then_blank_is_exact = function (
 
 // A window at a place and of a length written another way.
 public exact_window_holds_at_equal_bounds = function (
-    p: Natural,
-    q: Natural,
-    n: Natural,
-    m: Natural,
+    p: Natural = _,
+    q: Natural = _,
+    n: Natural = _,
+    m: Natural = _,
     bytes: List(Content(Byte)),
     serial: List(Content(Byte)),
     place: p == q,
@@ -1489,8 +1489,8 @@ public exact_window_holds_at_equal_bounds = function (
 public part_and_blank_fill_room = function (
     bytes: List(Content(Byte)),
     at: Natural,
-    serial: List(Content(Byte)),
-    size: Natural,
+    serial: List(Content(Byte)) = _,
+    size: Natural = _,
     room: Natural,
     fits: size <= room,
     long: length(serial) == size,
@@ -1505,13 +1505,13 @@ public part_and_blank_fill_room = function (
 // The bytes of the cells of an array are a window where each full cell is
 // the window of its own bytes and each empty one is blank.
 public cells_are_exact_window = function (
-    T: Type,
+    T: Type = _,
     bytes: List(Content(Byte)),
     R: function (value: T, at: Natural) -> ghost Type,
     Q: function (value: T, at: Natural) -> ghost Type,
     serial: function (item: T) -> List(Content(Byte)),
     test: function (item: T) -> Bool,
-    size: Natural,
+    size: Natural = _,
     long: function (item: T, good: test(item) == .Yes) -> length(serial(item)) == size,
     each: function (item: T, at: Natural, good: test(item) == .Yes, read: R(item, at), pad: Q(item, at))
         -> fit(size, serial(item)) == take(size, drop(at, bytes)),
@@ -1570,13 +1570,13 @@ public niche_value_is_exact_window = function (
     bytes: List(Content(Byte)),
     at: Natural,
     niche: Natural,
-    width: Natural,
+    width: Natural = _,
     size: Natural,
     records: List(Content(Byte)),
     word: List(Content(Byte)),
-    apart: Bool,
-    Held: ghost Type,
-    Free: ghost Type,
+    apart: Bool = _,
+    Held: ghost Type = _,
+    Free: ghost Type = _,
     long: length(word) == width,
     fits: niche + width <= size,
     laid: pick(b, apart, .Yes) == .Yes,
@@ -1783,7 +1783,7 @@ public value_is_exact_window = function (
 public read_and_padded_bytes_are_serialize = function (
     layout: Layout,
     value: Rep(layout),
-    bytes: List(Content(Byte)),
+    bytes: List(Content(Byte)) = _,
     laid: laid_apart(layout, value) == .Yes,
     long: length(bytes) == size_of(layout),
     read: Reads(layout, value, bytes, 0),
@@ -1798,7 +1798,7 @@ public read_and_padded_bytes_are_serialize = function (
 // Bytes of a whole type that read as a value and are .Uninitialized where its
 // layout leaves a byte free are the bytes of that value.
 public read_and_padded_bytes_are_to_bytes = function (
-    T: Type,
+    T: Type = _,
     item: T,
     bytes: List(Content(Byte)),
     whole: whole(layout(T)) == .Yes,
@@ -1836,19 +1836,19 @@ public value_at = function (T: Type, raw: Pointer(Array(Byte, size(T)))) -> Poin
     retype(at = raw, U = T, fits = size_is_at_most_byte_array_size(T))
 };
 
-public value_at_of_bytes_is_itself = function (T: Type, at: Pointer(T))
+public value_at_of_bytes_is_itself = function (T: Type = _, at: Pointer(T) = _)
     -> Equal(value_at(raw = bytes_of(at), T = T), at) {
     transitivity(retype_retype(Array(Byte, size(T)), T, at, byte_array_size_is_at_most_size(T), size_is_at_most_byte_array_size(T), _), retype_same(_, at = at))
 };
 
-public bytes_of_value_at_is_itself = function (T: Type, raw: Pointer(Array(Byte, size(T))))
+public bytes_of_value_at_is_itself = function (T: Type, raw: Pointer(Array(Byte, size(T))) = _)
     -> Equal(bytes_of(at = value_at(raw, T = T)), raw) {
     transitivity(retype_retype(T, Array(Byte, size(T)), raw, size_is_at_most_byte_array_size(T), byte_array_size_is_at_most_size(T), _), retype_same(_, at = raw))
 };
 
 // The bytes of a cell are at the address of the cell: the two addresses have
 // one number.
-public address_of_bytes_is_address = function (T: Type, at: Pointer(T))
+public address_of_bytes_is_address = function (T: Type = _, at: Pointer(T))
     -> address(at = bytes_of(at)) == address(at) {
     address_retype(Array(Byte, size(T)), at, byte_array_size_is_at_most_size(T))
 };
@@ -1856,7 +1856,7 @@ public address_of_bytes_is_address = function (T: Type, at: Pointer(T))
 // So they are aligned for its type where the cell is. `placed` of memory.lus
 // gives the fact of the address of an access, and the checker states this one
 // where it goes from a cell to its bytes (lang.md 4.6).
-public bytes_keep_alignment = function (T: Type, at: Pointer(T), aligned: Aligned(T, at))
+public bytes_keep_alignment = function (T: Type = _, at: Pointer(T), aligned: Aligned(T, at))
     -> Aligned(T, bytes_of(at)) {
     cast(
         value = aligned,
@@ -1963,7 +1963,7 @@ public length_of_numbers_is_length = function (values: List(u8)) -> length(numbe
 
 // The integer of a sign and a width whose bytes are `values`, the lowest
 // first (lang.md 3.5). It is erased: it names the value bytes are read as.
-public external from_numbers: ghost function (sign: Sign, width: Width, values: List(u8)) -> MachineInteger(sign, width);
+public external from_numbers: ghost function (sign: Sign = _, width: Width = _, values: List(u8)) -> MachineInteger(sign, width);
 
 public external bytes_from_numbers: function (
     sign: Sign,
@@ -1974,12 +1974,12 @@ public external bytes_from_numbers: function (
 
 // The address `of` at another type: the same word. It is erased: it names
 // the address bytes are read as, and owes no bound, which `Valid` asks.
-public external address_as: ghost function (U: Type, T: Type, of: Pointer(U)) -> Pointer(T);
+public external address_as: ghost function (U: Type = _, T: Type = _, of: Pointer(U)) -> Pointer(T);
 
-public external address_as_number: function (U: Type, T: Type, of: Pointer(U))
+public external address_as_number: function (U: Type = _, T: Type, of: Pointer(U))
     -> natural(address(at = address_as(of, T = T))) == natural(address(at = of));
 
-public external address_as_pieces: function (U: Type, T: Type, of: Pointer(U))
+public external address_as_pieces: function (U: Type = _, T: Type, of: Pointer(U))
     -> pieces(address_as(of, T = T)) == pieces(of);
 
 // ---- Reading bytes as a value -----------------------------------------------
@@ -2066,7 +2066,7 @@ public number_at_reads_as_byte = function (values: List(u8), at: Natural, inside
 };
 
 // The pieces of an address, read as the address at another type.
-public pieces_of_retyped_address_are_same = function (U: Type, T: Type, of: Pointer(U))
+public pieces_of_retyped_address_are_same = function (U: Type = _, T: Type, of: Pointer(U))
     -> contents(pieces(of)) == contents(pieces(address_as(of, T = T))) {
     congruence(function (bytes) { contents(bytes) }, symmetry(address_as_pieces(T, of)))
 };
@@ -2074,7 +2074,7 @@ public pieces_of_retyped_address_are_same = function (U: Type, T: Type, of: Poin
 // An address read at another type is bounded where a cell of that type at
 // its number is.
 public retyped_address_is_bounded = function (
-    U: Type,
+    U: Type = _,
     T: Type,
     of: Pointer(U),
     low: 0 < natural(address(at = of)),
@@ -2087,7 +2087,7 @@ public retyped_address_is_bounded = function (
 // An address read at a type no larger than the one it points to keeps its
 // bound.
 public retyped_smaller_address_keeps_bound = function (
-    U: Type,
+    U: Type = _,
     T: Type,
     of: Pointer(U),
     bound: BoundedScalar(.Address, address_rep(of)),
@@ -2115,7 +2115,7 @@ public external freeze_bytes: function (
     long: length(numbers(values)) == n,
     stays: function (i: Natural, k: u8, was: content_at(cells, i) == .Initialized(number(n = k)))
         -> content_at(contents(numbers(values)), i) == .Initialized(number(n = k)),
-    pieces: function (i: Natural, T: Type, of: Pointer(T), k: Natural,
+    pieces: function (i: Natural, T: Type = _, of: Pointer(T), k: Natural,
                       was: content_at(cells, i) == .Initialized(piece(of, k)))
         -> content_at(contents(numbers(values)), i) == .Initialized(number(n = value(b = piece(of, k)))),
     access: Access(at, contents(numbers(values))),
@@ -2178,12 +2178,12 @@ public same_bytes_hold_past_prefix = function (
 
 // Two windows at places and of a count written another way.
 public same_bytes_hold_at_equal_bounds = function (
-    p: Natural,
-    p2: Natural,
-    q: Natural,
-    q2: Natural,
-    n: Natural,
-    n2: Natural,
+    p: Natural = _,
+    p2: Natural = _,
+    q: Natural = _,
+    q2: Natural = _,
+    n: Natural = _,
+    n2: Natural = _,
     bytes: List(Content(Byte)),
     other: List(Content(Byte)),
     here: p == p2,
@@ -2201,7 +2201,7 @@ public same_bytes_hold_at_equal_bounds = function (
 // `other` at `there`, where the two have the same bytes for all the cells
 // and each full cell is read alike from a window of its own.
 public cells_read_alike_from_same_bytes = function (
-    T: Type,
+    T: Type = _,
     P: function (value: T, at: Natural) -> ghost Type,
     Q: function (value: T, at: Natural) -> ghost Type,
     test: function (item: T) -> Bool,
@@ -2274,9 +2274,9 @@ public niche_value_reads_alike_from_same_bytes = function (
     width: Natural,
     size: Natural,
     word: List(Content(Byte)),
-    apart: Bool,
-    Held: ghost Type,
-    Moved: ghost Type,
+    apart: Bool = _,
+    Held: ghost Type = _,
+    Moved: ghost Type = _,
     fits: niche + width <= size,
     laid: pick(b, apart, .Yes) == .Yes,
     chain: function (
@@ -2531,7 +2531,7 @@ public value_reads_alike_from_same_bytes = function (
 };
 
 // The cells of an array keep their count seen through the layout.
-public rep_cells_keeps_length = function (T: Type, cells: List(Content(T)))
+public rep_cells_keeps_length = function (T: Type = _, cells: List(Content(T)))
     -> length(rep_cells(cells)) == length(cells) {
     match cells {
         .Nil { .Reflexivity }
@@ -2548,10 +2548,10 @@ public rep_cells_keeps_length = function (T: Type, cells: List(Content(T)))
 // window of size(T) numbers is read by `each`, and the read is moved to its
 // place among all the numbers (lang.md 3.5).
 public numbers_read_as_cells = function (
-    T: free Type,
+    T: free Type = _,
     each: Plain(T),
     values: List(u8),
-    k: Natural,
+    k: Natural = _,
     at: Natural,
     room: at + k * size(T) <= length(values),
 ) -> (
@@ -2618,7 +2618,7 @@ public when_sized = function (s: Natural, b: Bool) -> Bool {
     }
 };
 
-public when_sized_of_yes_is_yes = function (s: Natural, b: Bool, keeps: b == .Yes, sized: 0 < s)
+public when_sized_of_yes_is_yes = function (s: Natural, b: Bool = _, keeps: b == .Yes, sized: 0 < s)
     -> when_sized(s, b) == .Yes {
     match s {
         .Zero { match sized { } }
@@ -2642,9 +2642,9 @@ public array_of_whole_is_whole = function (
 // The bytes of an array are a value of it where they are its cells read
 // one by one from them.
 public read_cells_make_valid_array = function (
-    T: free Type,
-    n: Natural,
-    bytes: List(Content(Byte)),
+    T: free Type = _,
+    n: Natural = _,
+    bytes: List(Content(Byte)) = _,
     cells: List(Content(T)),
     long: length(cells) == n,
     keeps: whole(layout(Array(T, n))) == .Yes,
@@ -2694,19 +2694,19 @@ public unaligned_alignment_is_one = function (T: free Type) -> align(Unaligned(T
 public external pack: function (T: free Type, item: T) -> Unaligned(T);
 public external unpack: function (T: free Type, item: Unaligned(T)) -> T;
 
-public external unpack_pack: function (T: free Type, item: T) -> unpack(item = pack(item)) == item;
-public external pack_unpack: function (T: free Type, item: Unaligned(T))
+public external unpack_pack: function (T: free Type = _, item: T = _) -> unpack(item = pack(item)) == item;
+public external pack_unpack: function (T: free Type = _, item: Unaligned(T) = _)
     -> pack(item = unpack(item)) == item;
 
 // A value at alignment 1 has the bytes it has at T. `rep` reads `pack(x)` at
 // T, and the layout of Unaligned(T) is that of T, which `serialize` fits to
 // its size once more: two fits to one size are one (lang.md 2.10, 3.5).
-public packing_keeps_bytes = function (T: free Type, item: T) -> to_bytes(pack(item)) == to_bytes(item) {
+public packing_keeps_bytes = function (T: free Type = _, item: T) -> to_bytes(pack(item)) == to_bytes(item) {
     fit_of_fit_is_shorter_fit(size(T), size(T), serialize(layout(T), rep(item), 0), _)
 };
 
 // Every address is aligned for it: 1 divides every number.
-public every_address_is_aligned_for_unaligned = function (T: free Type, U: Type, raw: Pointer(U)) -> Aligned(Unaligned(T), raw) {
+public every_address_is_aligned_for_unaligned = function (T: free Type, U: Type = _, raw: Pointer(U)) -> Aligned(Unaligned(T), raw) {
     whole: natural_total_remainder(address(at = raw), 1) == 0 = _;
     cast(
         value = whole,

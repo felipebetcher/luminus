@@ -5,7 +5,7 @@
 memory = std.memory;
 (Pointer, Access, Allocation, Heap, Part, heap) = std.memory;
 
-public Mine = tracked type (T: Type, at: Pointer(T), part: Part) {
+public Mine = tracked type (T: Type = _, at: Pointer(T), part: Part) {
     Mine(allocation: Allocation(at, by = heap, part = part)),
 };
 

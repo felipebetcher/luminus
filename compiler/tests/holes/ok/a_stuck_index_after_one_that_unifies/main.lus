@@ -7,7 +7,7 @@ Step = type (low: Natural, high: Natural) {
     Up(k: Natural): Self(k, .Successor(k)),
 };
 
-below = function (x: Natural, a: Natural, b: Natural, step: Step(x, a + b)) -> Natural {
+below = function (x: Natural = _, a: Natural, b: Natural, step: Step(x, a + b)) -> Natural {
     match step {
         .Up {
             fact: x < a + b = _;

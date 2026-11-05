@@ -11,11 +11,11 @@ width_of = function (c: Natural, d: Natural, s: Span(c, d)) -> u64 { s.width };
 
 public Pick = type (n: Natural) { Here: Self(.Zero), There(k: Natural): Self(.Successor(k)) };
 
-public IsP = type (n: Natural, q: Pick(n)) { Mk };
+public IsP = type (n: Natural = _, q: Pick(n)) { Mk };
 
-same = function (n: Natural, p: Pick(n)) -> Pick(n) { p };
+same = function (n: Natural = _, p: Pick(n)) -> Pick(n) { p };
 
-public f = ghost function (n: Natural, p: Pick(n), i: IsP(same(p)), s: Span(n, n)) -> i == i {
+public f = ghost function (n: Natural = _, p: Pick(n), i: IsP(same(p)) = _, s: Span(n, n)) -> i == i {
     w = width_of(s, c = .Zero, d = .Zero);   //~ ERROR LUS2001
     match same(p) { .Here { n } .There(k) { .Reflexivity } }
 };

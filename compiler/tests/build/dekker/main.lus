@@ -65,7 +65,7 @@ Never = function (from: Piece, to: Piece) -> ghost Type {
     Empty
 };
 
-piece_unit = function (a: Piece) -> piece_join(.Free, a) == a {
+piece_unit = function (a: Piece = _) -> piece_join(.Free, a) == a {
     .Reflexivity
 };
 
@@ -481,7 +481,7 @@ stayed = tracked function (
     entry: Entry(c, idc, side, got),
 ) -> (up: Mark(side.up)) {
     match entry {
-        .Enter(zero = unset) { match busy(equal_naturals_give_equal_unsigned(unset)) { } }
+        .Enter(zero = unset) { match busy(equal_naturals_give_equal_unsigned(got, 0, unset)) { } }
         .Stay(up = raised) { (up = raised) }
     }
 };

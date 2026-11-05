@@ -29,7 +29,7 @@
 (Pointer, Part, at_offset, at_cell) = std.memory;
 (Plain) = std.bytes;
 
-public Device = tracked type (T: Type, at: Pointer(T), part: Part = 1) { Device };
+public Device = tracked type (T: Type = _, at: Pointer(T), part: Part = 1) { Device };
 
 // Any part reads. The result says nothing of `got`. Two reads of one register
 // may differ, so it is no function of its arguments, and it takes a token

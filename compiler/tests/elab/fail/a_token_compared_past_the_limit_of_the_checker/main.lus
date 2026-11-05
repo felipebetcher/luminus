@@ -7,7 +7,7 @@
 memory = std.memory;
 (Pointer, Access, Allocation, Heap, at_offset) = std.memory;
 
-Tail = type (words: Natural, block: Pointer(Array(u64, words))) {
+Tail = type (words: Natural = _, block: Pointer(Array(u64, words))) {
     Tail(
         top: u64,
         tail: Access(at_offset(block, top, count = truncated_difference(words, top)), [.Uninitialized; truncated_difference(words, top)]),

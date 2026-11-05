@@ -47,17 +47,17 @@ public absurd = function (T: Type, e: Empty) -> T { match e { } };
 // computes from the type of its sides, so two functions equal at every point
 // are equal. A `match` on a proof of it takes its branch where its two sides
 // are one, whatever the proof is.
-public Equal = proposition type (T: Type, left: T, right: T) {
+public Equal = proposition type (T: Type = _, left: T, right: T) {
     public Reflexivity: Self(left, left),
 };
 
-public symmetry = function (T: Type, a: T, b: T, equal: a == b) -> b == a {
+public symmetry = function (T: Type = _, a: T = _, b: T = _, equal: a == b) -> b == a {
     match equal {
         .Reflexivity { .Reflexivity }
     }
 };
 
-public transitivity = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {
+public transitivity = function (T: Type = _, a: T = _, b: T = _, c: T = _, ab: a == b, bc: b == c) -> a == c {
     match bc {
         .Reflexivity { ab }
     }
@@ -67,11 +67,11 @@ public transitivity = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == 
 // unification cannot find it, so it is positional:
 // cong(function (n) { .Successor(n) }, eq).
 public congruence = function (
-    A: Type,
-    B: Type,
+    A: Type = _,
+    B: Type = _,
     f: ghost function (x: A) -> B,
-    a: A,
-    b: A,
+    a: A = _,
+    b: A = _,
     equal: a == b,
 ) -> f(a) == f(b) {
     match equal {
@@ -102,13 +102,13 @@ public cast = function (
 // to them (lang.md 2.5). The checker writes these where a family it builds
 // would name what a lambda does not capture (lang.md 3.4).
 public congruence_with = function (
-    H: Type,
+    H: Type = _,
     A: function (held: H) -> Type,
     B: function (held: H) -> Type,
     f: ghost function (held: H, x: A(held)) -> B(held),
     held: ghost H,
-    a: A(held),
-    b: A(held),
+    a: A(held) = _,
+    b: A(held) = _,
     equal: a == b,
 ) -> f(held, a) == f(held, b) {
     match equal {
@@ -658,7 +658,7 @@ public trailing_zeros_are_below_width = function (
 };
 
 // A decision about a and b is one about their successors.
-equal_successor = ghost function (a: Natural, b: Natural, known: Decision(a == b)) -> Decision(Natural.Successor(a) == Natural.Successor(b)) {
+equal_successor = ghost function (a: Natural = _, b: Natural = _, known: Decision(a == b)) -> Decision(Natural.Successor(a) == Natural.Successor(b)) {
     match known {
         .Yes(proof = same) { .Yes }
         .No(refutation = differ) { .No(refutation = function (same) { absurd() }) }
@@ -669,7 +669,7 @@ equal_successor = ghost function (a: Natural, b: Natural, known: Decision(a == b
 // proof left out is decided from the equations of the branches (lang.md 3.1).
 // The steps of the contents split on an equality of two indices with it
 // (lang.md 3.1).
-public decide_natural_equal = ghost function (a: Natural, b: Natural) -> Decision(a == b) {
+public decide_natural_equal = ghost function (a: Natural = _, b: Natural = _) -> Decision(a == b) {
     match a {
         .Zero {
             match b {

@@ -4,7 +4,7 @@
 // whose result is a fact of the thread
 // (elab/fail/a_lambda_that_gives_a_fact_of_a_thread_captures_one).
 
-not_both = function (T: Type, order: constant Order(T), a: T, b: T, less: order.Less(a, b))
+not_both = function (T: Type = _, order: constant Order(T), a: T, b: T, less: order.Less(a, b))
     -> Not(order.Less(b, a)) {
     function (back) { order.irreflexive(a, order.transitive(a, b, a, less, back)) }
 };

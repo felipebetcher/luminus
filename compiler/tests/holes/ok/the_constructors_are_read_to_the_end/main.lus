@@ -13,8 +13,8 @@ wrap = function (n: Natural, x: u64) -> List(u64) {
 
 // The equation that proves the goal is the 62nd taken apart.
 within_the_steps = function (
-    a: u64,
-    b: u64,
+    a: u64 = _,
+    b: u64 = _,
     same: List.Prepend(0, wrap(60, a)) == List.Prepend(0, wrap(60, b)),
 ) -> a == b {
     _
@@ -23,9 +23,9 @@ within_the_steps = function (
 // Each equation of tails makes two more lists equal in the closure: six
 // rounds of it reach the heads.
 through_the_closure = function (
-    x: List(u64), y1: List(u64), z1: List(u64), y2: List(u64), z2: List(u64),
-    y3: List(u64), z3: List(u64), y4: List(u64), z4: List(u64), y5: List(u64),
-    z5: List(u64), a: u64, b: u64,
+    x: List(u64) = _, y1: List(u64) = _, z1: List(u64) = _, y2: List(u64) = _, z2: List(u64) = _,
+    y3: List(u64) = _, z3: List(u64) = _, y4: List(u64) = _, z4: List(u64) = _, y5: List(u64) = _,
+    z5: List(u64) = _, a: u64 = _, b: u64 = _,
     h0: x == .Prepend(0, y1), k0: x == .Prepend(0, z1),
     h1: y1 == .Prepend(0, y2), k1: z1 == .Prepend(0, z2),
     h2: y2 == .Prepend(0, y3), k2: z2 == .Prepend(0, z3),

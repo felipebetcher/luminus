@@ -6,14 +6,14 @@
 // neither side, adds nothing (lang.md 3.6), so the reach ends, for each
 // lambda and for both in one function.
 
-Holds = ghost type (T: linear Type, n: Natural, slots: Array(T, n)) {
+Holds = ghost type (T: linear Type = _, n: Natural = _, slots: Array(T, n)) {
     Holds(
         full: function (i: Natural, less: i < n) -> Full(content_at(slots, i)),
         again: function (i: Natural, less: i < n) -> Full(content_at(slots, i)),
     ),
 };
 
-pushed = function (T: linear Type, n: Natural, slots: Array(T, n), t: Natural, item: T, filled: Filled(item), holds: Holds(slots), within: t < n, capturable: Capturable(T)) -> Holds(update(slots, t, item)) {
+pushed = function (T: linear Type = _, n: Natural = _, slots: Array(T, n) = _, t: Natural, item: T, filled: Filled(item), holds: Holds(slots), within: t < n, capturable: Capturable(T)) -> Holds(update(slots, t, item)) {
     .Holds(
         function (i, less) {
             match decide_natural_equal(a = t, b = i) {

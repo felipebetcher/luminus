@@ -37,7 +37,7 @@ by_key_decide = function (
     K: free Type,
     key: constant function (value: T) -> K,
     key_order: constant DecidableOrder(K),
-    injective: function (a: T, b: T, same: key(value = a) == key(value = b)) -> a == b,
+    injective: function (a: T = _, b: T = _, same: key(value = a) == key(value = b)) -> a == b,
     a: T,
     b: T,
 ) -> Comparison(
@@ -59,7 +59,7 @@ public by_key = function (
     K: free Type,
     key: constant function (value: T) -> K,
     key_order: constant DecidableOrder(K),
-    injective: function (a: T, b: T, same: key(value = a) == key(value = b)) -> a == b,
+    injective: function (a: T = _, b: T = _, same: key(value = a) == key(value = b)) -> a == b,
 ) -> DecidableOrder(T) {
     .DecidableOrder(
         decide = function (a, b) { by_key_decide(a, b, key = key, key_order = key_order, injective = injective) },
@@ -123,7 +123,7 @@ public from = function (
             Less,
             irreflexive = irreflexive,
             transitive = transitive,
-            trichotomy = function (a = a, b = b) { decide(a, b) },
+            trichotomy = function (a, b) { decide(a, b) },
             to_less_or_equal = function (a, b, no_less) { no_less },
             from_less_or_equal = function (a, b, at_most) { at_most },
         ),
@@ -161,7 +161,7 @@ public equality = function (T: free Type, decidable_order: constant DecidableOrd
 // compares the items of two array lists. The two addresses may be one, read
 // through two parts of its access. It takes tokens, so it is an action, and a
 // call of it runs in code only (lang.md 4.5).
-public InPlaceDecider = function (Held: Type, T: Type, view: function (held: Held) -> T, order: Order(T) = _) -> Type {
+public InPlaceDecider = function (Held: Type = _, T: Type = _, view: function (held: Held) -> T, order: Order(T) = _) -> Type {
     function (
         left: Pointer(Held),
         right: Pointer(Held),

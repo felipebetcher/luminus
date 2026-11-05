@@ -133,7 +133,7 @@ pieces_join_is_commutative = function (a: Pieces, b: Pieces) -> pieces_join(a, b
     _
 };
 
-empty_pieces_are_unit_of_join = function (a: Pieces) -> pieces_join(.Pieces(.Free, .Nothing), a) == a {
+empty_pieces_are_unit_of_join = function (a: Pieces = _) -> pieces_join(.Pieces(.Free, .Nothing), a) == a {
     match a {
         .Pieces(_, _) { .Reflexivity }
     }
@@ -186,8 +186,8 @@ Moves = ghost type (from: Pieces, to: Pieces) {
 // each case the invariant before gives the equations of the invariant after,
 // by arithmetic.
 move_keeps_soundness = function (
-    from: Pieces,
-    to: Pieces,
+    from: Pieces = _,
+    to: Pieces = _,
     rest: Pieces,
     step: Moves(from, to),
     invariant_holds: Sound(pieces_join(from, rest)),
@@ -299,9 +299,9 @@ With = ghost type (handles: Natural, out: Part, q: Part) {
 // invariant holds of. That rest holds no count, and its units say which case
 // it is.
 valid_count_and_handle_agree = function (
-    handles: Natural,
-    out: Part,
-    q: Part,
+    handles: Natural = _,
+    out: Part = _,
+    q: Part = _,
     fits: Admits(counts, .Pieces(.Held(.Total(handles, out)), .Units(0, q))),
 ) -> With(handles, out, q) {
     .Admits(rest, holds) = fits;
@@ -327,7 +327,7 @@ valid_count_and_handle_agree = function (
     }
 };
 
-handles_are_positive = function (handles: Natural, out: Part, q: Part, told: With(handles, out, q))
+handles_are_positive = function (handles: Natural = _, out: Part = _, q: Part = _, told: With(handles, out, q))
     -> 0 < handles {
     match told {
         .Only(one, _) { _ }
@@ -473,7 +473,7 @@ Block = type (T: free Type) {
 
 // The rule of the count, by whether a value is zero. It is stated on the
 // decision, so that a proof takes the two cases of it.
-phase_of = function (value: u64, zero: Decision(value == 0)) -> Phase {
+phase_of = function (value: u64 = _, zero: Decision(value == 0)) -> Phase {
     match zero {
         .Yes { .Final }
         .No { .Open }
@@ -485,7 +485,7 @@ count_rule = function (value: u64) -> Phase {
 };
 
 // A value above zero is .Open: what a write of the count owes of its state.
-positive_value_is_open = function (value: u64, zero: Decision(value == 0), some: 0 < natural(value))
+positive_value_is_open = function (value: u64 = _, zero: Decision(value == 0), some: 0 < natural(value))
     -> phase_of(zero) == .Open {
     match zero {
         .Yes(proof = is_zero) {
@@ -496,7 +496,7 @@ positive_value_is_open = function (value: u64, zero: Decision(value == 0), some:
 };
 
 // Zero is .Final: a write of zero is the last.
-zero_value_is_final = function (value: u64, zero: Decision(value == 0), at_zero: natural(value) == 0)
+zero_value_is_final = function (value: u64 = _, zero: Decision(value == 0), at_zero: natural(value) == 0)
     -> phase_of(zero) == .Final {
     match zero {
         .Yes { .Reflexivity }
@@ -506,7 +506,7 @@ zero_value_is_final = function (value: u64, zero: Decision(value == 0), at_zero:
 
 // No value of the count is .Held: what an add or a subtract owes of the rule
 // (lang.md 4.10).
-not_held = function (value: u64, zero: Decision(value == 0), held: phase_of(zero) == .Held)
+not_held = function (value: u64 = _, zero: Decision(value == 0), held: phase_of(zero) == .Held)
     -> Empty {
     match zero {
         .Yes { match held { } }
@@ -541,7 +541,7 @@ no_turn = tracked function (
 
 // The part `q` of what it takes to end the Arc.
 Parts = function (
-    T: free Type,
+    T: free Type = _,
     block: Pointer(Block(T)),
     id: Name,
     name: Name,
@@ -559,7 +559,7 @@ Parts = function (
 // The parts of the handles that are gone, where the parts of the handles that
 // are out sum to `out`: nothing while no handle has gone, and the rest of the
 // whole after. No tag tells the two apart: a tracked function takes one apart.
-Left = tracked type (T: free Type, block: Pointer(Block(T)), id: Name, name: Name, value: T, out: Part) {
+Left = tracked type (T: free Type = _, block: Pointer(Block(T)), id: Name, name: Name, value: T, out: Part) {
     Whole(whole: out == 1),
     Dropped(
         rest: Part,
@@ -573,7 +573,7 @@ Left = tracked type (T: free Type, block: Pointer(Block(T)), id: Name, name: Nam
 // that the handles gone so far left. At zero the count is over, and the last
 // handle took the rest.
 Guards = tracked type (
-    T: free Type,
+    T: free Type = _,
     block: Pointer(Block(T)),
     id: Name,
     handles: Name,
@@ -595,7 +595,7 @@ Guards = tracked type (
 // and what the state guards, under the view of that write. It names its own
 // invariant, since it keeps parts of its Stake.
 Inside = function (
-    T: free Type,
+    T: free Type = _,
     block: Pointer(Block(T)),
     id: Name,
     handles: Name,
@@ -615,7 +615,7 @@ Inside = function (
 // once: it is cloned, or it is dropped. Its constructor is private. The level
 // of its invariant is 1, the lowest there is: the content reaches no Mask.
 
-public Arc = type (T: free Type, value: T) {
+public Arc = type (T: free Type = _, value: T) {
     Arc(
         block: Pointer(Block(T)),
         id: Name,
@@ -632,7 +632,7 @@ public Arc = type (T: free Type, value: T) {
 
 // What the first write of the count publishes: the count of one handle, and
 // the shell of the block.
-Seed = function (T: free Type, block: Pointer(Block(T)), handles: Name) -> tracked Type {
+Seed = function (T: free Type = _, block: Pointer(Block(T)), handles: Name) -> tracked Type {
     (count: Count(handles, 1, 1), shell: Shell(block, .Uninitialized))
 };
 
@@ -1028,7 +1028,7 @@ public clone = function (
 // What a handle gives up with its count: all it holds but the part of the
 // Seen, which the instruction takes.
 Mine = function (
-    T: free Type,
+    T: free Type = _,
     block: Pointer(Block(T)),
     handles: Name,
     name: Name,
@@ -1046,7 +1046,7 @@ Mine = function (
 // What the subtract of `drop` leaves its thread, under the view of its write:
 // every part of the Arc, with the shell of the block, where the count was 1,
 // and nothing otherwise.
-Out = tracked type (T: free Type, block: Pointer(Block(T)), id: Name, name: Name, value: T, old: u64) {
+Out = tracked type (T: free Type = _, block: Pointer(Block(T)), id: Name, name: Name, value: T, old: u64) {
     Last(last: old == 1, shell: Shell(block, .Uninitialized), parts: Parts(block, id, name, value, 1)),
     More(more: old != 1),
 };

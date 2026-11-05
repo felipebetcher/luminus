@@ -33,7 +33,7 @@ public Short = type { public Closed, public Full, public Stopped(why: Stopped) }
 // two are made one here, where no stop stands.
 
 // A range at one count is the range at a count equal to it.
-range_at_equal_count_is_same_range = function (n: Natural, buffer: Pointer(Array(u8, n)), from: Natural, s: Natural, t: Natural, same: s == t, piece: Pointer(Array(u8, s)), at: Equal(piece, at_offset(buffer, from, count = s)))
+range_at_equal_count_is_same_range = function (n: Natural = _, buffer: Pointer(Array(u8, n)), from: Natural, s: Natural = _, t: Natural = _, same: s == t, piece: Pointer(Array(u8, s)) = _, at: Equal(piece, at_offset(buffer, from, count = s)))
     -> Equal(cast(value = piece, Family = function (c: Natural) -> Type { Pointer(Array(u8, c)) }, equal = same), at_offset(buffer, from, count = t)) {
     match same {
         .Reflexivity { at }

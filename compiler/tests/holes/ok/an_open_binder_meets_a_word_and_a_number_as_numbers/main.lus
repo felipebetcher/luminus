@@ -8,7 +8,7 @@
 // that runs two types given to one binder stay LUS2001
 // (elab/fail/an_open_binder_in_code_that_runs_takes_one_type).
 
-Same = function (T: Type, a: T, b: T) -> proposition Type {
+Same = function (T: Type = _, a: T, b: T) -> proposition Type {
     a == b
 };
 

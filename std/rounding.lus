@@ -135,7 +135,7 @@ high_half_fits_in_half_width = function (
 length_below_step_bounds_high_number = function (
     k1: Natural,
     n: Natural,
-    h1: Natural,
+    h1: Natural = _,
     known: natural_total_quotient(n, power_of_two(power_of_two(k1))) == .Successor(h1),
     below: natural_total_quotient(n, power_of_two(power_of_two(k1))) < power_of_two(length_below(k1, natural_total_quotient(n, power_of_two(power_of_two(k1))))),
     above: power_of_two(length_below(k1, natural_total_quotient(n, power_of_two(power_of_two(k1))))) <= 2 * natural_total_quotient(n, power_of_two(power_of_two(k1))),
@@ -235,7 +235,7 @@ high_part_leaves_enough_fuel = function (
     k: Natural,
     rest: Natural,
     n: Natural,
-    h1: Natural,
+    h1: Natural = _,
     known: natural_total_quotient(n, power_of_two(power_of_two(k))) == .Successor(h1),
     enough: n <= .Successor(rest),
 ) -> natural_total_quotient(n, power_of_two(power_of_two(k))) <= rest {
@@ -252,7 +252,7 @@ length_fuel_step_bounds_high_number = function (
     k: Natural,
     rest: Natural,
     n: Natural,
-    h1: Natural,
+    h1: Natural = _,
     known: natural_total_quotient(n, power_of_two(power_of_two(k))) == .Successor(h1),
     below: natural_total_quotient(n, power_of_two(power_of_two(k))) < power_of_two(length_fuel(k, rest, natural_total_quotient(n, power_of_two(power_of_two(k))))),
     above: power_of_two(length_fuel(k, rest, natural_total_quotient(n, power_of_two(power_of_two(k))))) <= 2 * natural_total_quotient(n, power_of_two(power_of_two(k))),
@@ -676,7 +676,7 @@ public shifts_keep_at_most_with_room = function (
 // Over Natural, with binary_logarithm(n, d) written u - v: u + bias <= field + v, and
 // the two are equal where the field is above 1.
 
-field_is_biased_logarithm_at_least_one = function (precision: Precision, n: Natural, d: Natural, y: Integer, at: binary_logarithm(n, d) + .NonNegative(bias(precision)) == y)
+field_is_biased_logarithm_at_least_one = function (precision: Precision, n: Natural, d: Natural, y: Integer = _, at: binary_logarithm(n, d) + .NonNegative(bias(precision)) == y)
     -> field_of(precision, n, d) == magnitude(integer_maximum(y, 1)) {
     congruence(function (h: Integer) -> Natural { magnitude(integer_maximum(h, 1)) }, at)
 };
@@ -864,7 +864,7 @@ public scaled_ratio_above_field_one_has_all_digits = function (precision: Precis
 // which a hole does not take apart where they are no constructors: the three
 // below name its three cases.
 
-nearest_increment_unfolds = function (negative: Natural, q: Natural, r: Natural, D: Natural, h: Natural, at: truncated_difference(2 * r, D) == h)
+nearest_increment_unfolds = function (negative: Natural, q: Natural, r: Natural, D: Natural, h: Natural = _, at: truncated_difference(2 * r, D) == h)
     -> round_increment(.Nearest, negative, q, r, D) == match h {
             .Zero {
                 match truncated_difference(D, 2 * r) {
@@ -911,7 +911,7 @@ public nearest_rounds_down_below_half = function (negative: Natural, q: Natural,
     transitivity(first, second)
 };
 
-public nearest_tie_rounds_to_even = function (negative: Natural, q: Natural, r: Natural, D: Natural, tie: 2 * r == D)
+public nearest_tie_rounds_to_even = function (negative: Natural, q: Natural, r: Natural, D: Natural = _, tie: 2 * r == D)
     -> round_increment(.Nearest, negative, q, r, D) == natural_total_remainder(q, 2) {
     first = nearest_increment_unfolds(negative, q, r, D, _, h = 0);
     none: truncated_difference(D, 2 * r) == 0 = _;
@@ -1149,7 +1149,7 @@ public increment_reads_only_ratio = function (
 // where they are below those of an infinity, and the overflow where they are
 // not: a match on that comparison, which each of the two below names.
 
-rounded_magnitude_unfolds = function (precision: Precision, mode: Mode, negative: Natural, n: Natural, d: Natural, h: Natural, at: truncated_difference(exponent_top(precision) * power_of_two(fraction_bits(precision)), truncated_difference(field_of(precision, n, d), 1) * power_of_two(fraction_bits(precision)) + { natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) }) == h)
+rounded_magnitude_unfolds = function (precision: Precision, mode: Mode, negative: Natural, n: Natural, d: Natural, h: Natural = _, at: truncated_difference(exponent_top(precision) * power_of_two(fraction_bits(precision)), truncated_difference(field_of(precision, n, d), 1) * power_of_two(fraction_bits(precision)) + { natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) }) == h)
     -> round_magnitude(precision, mode, negative, n, d) == match match h { .Zero { Natural.Zero } .Successor(_) { Natural.Successor(.Zero) } } {
             .Zero { overflow(precision, mode, negative) }
             .Successor(_) { truncated_difference(field_of(precision, n, d), 1) * power_of_two(fraction_bits(precision)) + { natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) + round_increment(mode, negative, natural_total_quotient(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), natural_total_remainder(n * power_of_two(truncated_difference(point_of(precision), field_of(precision, n, d))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))), d * power_of_two(truncated_difference(field_of(precision, n, d), point_of(precision)))) } }
@@ -1181,8 +1181,8 @@ public rounded_magnitude_past_top_overflows = function (precision: Precision, mo
 
 public assembled_bits_give_back_their_fields = function (
     precision: Precision,
-    e: Natural,
-    f: Natural,
+    e: Natural = _,
+    f: Natural = _,
     small: f < power_of_two(fraction_bits(precision)),
     fits: e * power_of_two(fraction_bits(precision)) + f < exponent_top(precision) * power_of_two(fraction_bits(precision)),
 ) -> (
@@ -1246,7 +1246,7 @@ public subnormal_digits_are_fraction_field = function (precision: Precision, b: 
     )
 };
 
-public normal_significand_adds_hidden_digit = function (precision: Precision, b: Natural, e1: Natural, at: exponent_field(precision, b) == .Successor(e1)) -> (
+public normal_significand_adds_hidden_digit = function (precision: Precision, b: Natural, e1: Natural = _, at: exponent_field(precision, b) == .Successor(e1)) -> (
     significand: significand(precision, b) == fraction_field(precision, b) + power_of_two(fraction_bits(precision)),
     scale: scale(precision, b) == exponent_field(precision, b),
 ) {
@@ -2574,7 +2574,7 @@ public rounded_fraction_is_rounded_rational = function (precision: Precision, mo
 
 // The bits of a float are below 2 to its width: to_bits gives them as an
 // unsigned integer of that width.
-public float_bits_fit_in_width = function (precision: Precision, x: Float(precision)) -> bits_of(x) < power_of_two(bits(width_of(precision))) {
+public float_bits_fit_in_width = function (precision: Precision = _, x: Float(precision)) -> bits_of(x) < power_of_two(bits(width_of(precision))) {
     match precision {
         .Single {
             (bits = b, same = same) = to_bits(x);
@@ -2682,7 +2682,7 @@ public finite_is_neither_nan_nor_infinite = function (precision: Precision, b: N
 };
 
 // The sign bit of a float is 0 or 1.
-public sign_bit_is_at_most_one = function (precision: Precision, x: Float(precision)) -> sign_bit(precision, bits_of(x)) <= 1 {
+public sign_bit_is_at_most_one = function (precision: Precision = _, x: Float(precision)) -> sign_bit(precision, bits_of(x)) <= 1 {
     below = float_bits_fit_in_width(x);
     match precision {
         .Single { _ }
@@ -2786,7 +2786,7 @@ public nearest_error_is_bounded = function (
     bit: sign <= 1,
     r: Natural,
     gives: Gives(precision, nearest(precision, sign, n, d), r),
-    exact: Rational,
+    exact: Rational = _,
     at: exact == rational_fraction(n, d),
     finite: Finite(precision, r),
 ) -> RationalLessOrEqual(rational_absolute(rational_difference(value(precision, r), exact)), rational_sum(rational_product(rational_absolute(exact), unit_roundoff(precision)), half_least(precision))) {
@@ -2813,7 +2813,7 @@ public normal_nearest_error_is_relative = function (
     bit: sign <= 1,
     r: Natural,
     gives: Gives(precision, nearest(precision, sign, n, d), r),
-    exact: Rational,
+    exact: Rational = _,
     at: exact == rational_fraction(n, d),
     finite: Finite(precision, r),
     normal: RationalLessOrEqual(least_normal(precision), rational_absolute(exact)),
@@ -2843,7 +2843,7 @@ public nearest_rounds_exact_result_once = function (
     bit: sign <= 1,
     r: Natural,
     gives: Gives(precision, nearest(precision, sign, n, d), r),
-    exact: Rational,
+    exact: Rational = _,
     at: exact == rational_fraction(n, d),
 ) -> value(precision, r) == value(precision, round(precision, .Nearest, exact)) {
     made = nearest_matches_rounded_fraction(precision, sign, n, d, bit, r, gives);
@@ -3203,7 +3203,7 @@ zero_times_finite_is_signed_zero = function (
     precision: Precision,
     a: Natural,
     b: Natural,
-    ca: Class,
+    ca: Class = _,
     cb: Class,
     at: ca == .Zero,
     nan_b: cb != .Nan,
@@ -3231,9 +3231,9 @@ zero_times_finite_is_signed_zero = function (
 nearest_of_zero_numerator_gives_signed_zero = function (
     precision: Precision,
     sign: Natural,
-    n: Integer,
+    n: Integer = _,
     d: Natural,
-    r: Natural,
+    r: Natural = _,
     none: n == 0,
     gives: r == zero_of(precision, sign),
 ) -> Gives(precision, nearest(precision, sign, n, d), r) {
@@ -3350,7 +3350,7 @@ public flipping_sign_bit_negates_value = function (precision: Precision, b: Natu
 // What `sum` gives of finite floats: `nearest` of the exact sum, which is
 // the fraction n / d it is computed from.
 finite_sum_is_nearest_of_exact_fraction = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     result: Float(precision),
@@ -3372,7 +3372,7 @@ finite_sum_is_nearest_of_exact_fraction = function (
 
 // The sum of finite floats is the exact sum rounded once.
 public sum_is_exact_sum_rounded_once = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     result: Float(precision),
@@ -3387,7 +3387,7 @@ public sum_is_exact_sum_rounded_once = function (
 // Its error, where it is finite: at most the exact sum times the unit
 // roundoff, and half the least subnormal number.
 public sum_error_is_bounded = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     result: Float(precision),
@@ -3403,7 +3403,7 @@ public sum_error_is_bounded = function (
 // Its error where the exact sum is at least the least normal number in
 // magnitude: relative alone.
 public normal_sum_error_is_relative = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     result: Float(precision),
@@ -3420,7 +3420,7 @@ public normal_sum_error_is_relative = function (
 // What `difference` gives of finite floats: `nearest` of the exact difference, which is
 // the fraction n / d it is computed from.
 finite_difference_is_nearest_of_exact_fraction = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     result: Float(precision),
@@ -3446,7 +3446,7 @@ finite_difference_is_nearest_of_exact_fraction = function (
 
 // The difference of finite floats is the exact difference rounded once.
 public difference_is_exact_difference_rounded_once = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     result: Float(precision),
@@ -3461,7 +3461,7 @@ public difference_is_exact_difference_rounded_once = function (
 // Its error, where it is finite: at most the exact difference times the unit
 // roundoff, and half the least subnormal number.
 public difference_error_is_bounded = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     result: Float(precision),
@@ -3477,7 +3477,7 @@ public difference_error_is_bounded = function (
 // Its error where the exact difference is at least the least normal number in
 // magnitude: relative alone.
 public normal_difference_error_is_relative = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     result: Float(precision),
@@ -3494,7 +3494,7 @@ public normal_difference_error_is_relative = function (
 // What `product` gives of finite floats: `nearest` of the exact product, which is
 // the fraction n / d it is computed from.
 finite_product_is_nearest_of_exact_fraction = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     result: Float(precision),
@@ -3516,7 +3516,7 @@ finite_product_is_nearest_of_exact_fraction = function (
 
 // The product of finite floats is the exact product rounded once.
 public product_is_exact_product_rounded_once = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     result: Float(precision),
@@ -3531,7 +3531,7 @@ public product_is_exact_product_rounded_once = function (
 // Its error, where it is finite: at most the exact product times the unit
 // roundoff, and half the least subnormal number.
 public product_error_is_bounded = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     result: Float(precision),
@@ -3547,7 +3547,7 @@ public product_error_is_bounded = function (
 // Its error where the exact product is at least the least normal number in
 // magnitude: relative alone.
 public normal_product_error_is_relative = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     result: Float(precision),
@@ -3655,7 +3655,7 @@ zero_over_nonzero_is_signed_zero = function (
     precision: Precision,
     a: Natural,
     b: Natural,
-    ca: Class,
+    ca: Class = _,
     cb: Class,
     at: ca == .Zero,
     nan_b: cb != .Nan,
@@ -3796,7 +3796,7 @@ public finite_quotient_gives_nearest = function (
     }
 };
 
-public magnitude_of_negation_is_itself = function (g: Natural, positive: 0 < g) -> magnitude(integer_negation(.NonNegative(g))) == g {
+public magnitude_of_negation_is_itself = function (g: Natural = _, positive: 0 < g) -> magnitude(integer_negation(.NonNegative(g))) == g {
     match g {
         .Zero { absurd() }
         .Successor(_) { .Reflexivity }
@@ -3873,7 +3873,7 @@ public nonzero_float_has_positive_numerator = function (precision: Precision, b:
 // What `quotient` gives of finite floats, the divisor no zero: `nearest` of
 // the exact quotient.
 finite_quotient_is_nearest_of_exact_fraction = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     result: Float(precision),
@@ -3897,7 +3897,7 @@ finite_quotient_is_nearest_of_exact_fraction = function (
 // The quotient of finite floats, the divisor no zero, is the exact quotient
 // rounded once.
 public quotient_is_exact_quotient_rounded_once = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     result: Float(precision),
@@ -3913,7 +3913,7 @@ public quotient_is_exact_quotient_rounded_once = function (
 // Its error, where it is finite: at most the exact quotient times the unit
 // roundoff, and half the least subnormal number.
 public quotient_error_is_bounded = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     result: Float(precision),
@@ -3930,7 +3930,7 @@ public quotient_error_is_bounded = function (
 // Its error where the exact quotient is at least the least normal number in
 // magnitude: relative alone.
 public normal_quotient_error_is_relative = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     result: Float(precision),
@@ -4206,7 +4206,7 @@ public finite_fused_outcome_is_nearest = function (
 // What `fused_multiply_add` gives of finite floats: `nearest` of the exact
 // x y + z.
 finite_fused_is_nearest_of_exact_fraction = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     z: Float(precision),
@@ -4235,7 +4235,7 @@ finite_fused_is_nearest_of_exact_fraction = function (
 // A fused multiply-add rounds once: its result is x y + z, exact, rounded to
 // the nearest.
 public fused_multiply_add_rounds_once = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     z: Float(precision),
@@ -4252,7 +4252,7 @@ public fused_multiply_add_rounds_once = function (
 // Its error, where it is finite: at most the exact x y + z times the unit
 // roundoff, and half the least subnormal number.
 public fused_multiply_add_error_is_bounded = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     z: Float(precision),
@@ -4270,7 +4270,7 @@ public fused_multiply_add_error_is_bounded = function (
 // Its error where the exact x y + z is at least the least normal number in
 // magnitude: relative alone.
 public normal_fused_multiply_add_error_is_relative = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     z: Float(precision),
@@ -4344,7 +4344,7 @@ public bits_below_infinity_are_finite = function (precision: Precision, b: Natur
 public representable_rational_rounds_to_itself = function (
     precision: Precision,
     mode: Mode,
-    x: Rational,
+    x: Rational = _,
     m: Natural,
     e: Natural,
     rep: rational_absolute(x) == rational_fraction(.NonNegative(m * power_of_two(truncated_difference(e, point_of(precision)))), power_of_two(truncated_difference(point_of(precision), e))),
@@ -4428,7 +4428,7 @@ public representable_rational_rounds_to_itself = function (
 
 // The digits of the bits of a finite float with its sign clear: its
 // significand and scale, and the bits they make.
-public unsigned_finite_bits_are_its_digits = function (precision: Precision, b: Natural, clear: b < sign_place(precision), finite: Finite(precision, b)) -> (
+public unsigned_finite_bits_are_its_digits = function (precision: Precision, b: Natural = _, clear: b < sign_place(precision), finite: Finite(precision, b)) -> (
     below: significand(precision, b) < power_of_two(.Successor(fraction_bits(precision))),
     one: 1 <= scale(precision, b),
     top: scale(precision, b) < exponent_top(precision),
@@ -4462,7 +4462,7 @@ public float_magnitude_rounds_to_own_bits = function (
     precision: Precision,
     mode: Mode,
     negative: Natural,
-    b: Natural,
+    b: Natural = _,
     clear: b < sign_place(precision),
     finite: Finite(precision, b),
     some: 0 < b,
@@ -4497,7 +4497,7 @@ public float_magnitude_rounds_to_own_bits = function (
 
 // A finite float, but -0.0, is what every mode rounds its value to.
 public float_value_rounds_to_itself = function (
-    precision: Precision,
+    precision: Precision = _,
     mode: Mode,
     x: Float(precision),
     finite: Finite(precision, bits_of(x)),
@@ -4582,7 +4582,7 @@ public nearest_of_representable_is_exact = function (
     bit: sign <= 1,
     r: Natural,
     gives: Gives(precision, nearest(precision, sign, n, d), r),
-    exact: Rational,
+    exact: Rational = _,
     at: exact == rational_fraction(n, d),
     finite: Finite(precision, round(precision, .Nearest, exact)),
     same: value(precision, round(precision, .Nearest, exact)) == exact,
@@ -4624,7 +4624,7 @@ public small_integer_rounds_to_itself = function (precision: Precision, mode: Mo
 // The sum of floats that are integers i and j is exact where the exact
 // sum is below 2^(fraction_bits + 1) in magnitude.
 public small_integer_sum_is_exact = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     result: Float(precision),
@@ -4652,7 +4652,7 @@ public small_integer_sum_is_exact = function (
 // The difference of floats that are integers i and j is exact where the exact
 // difference is below 2^(fraction_bits + 1) in magnitude.
 public small_integer_difference_is_exact = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     result: Float(precision),
@@ -4680,7 +4680,7 @@ public small_integer_difference_is_exact = function (
 // The product of floats that are integers i and j is exact where the exact
 // product is below 2^(fraction_bits + 1) in magnitude.
 public small_integer_product_is_exact = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     result: Float(precision),
@@ -4708,7 +4708,7 @@ public small_integer_product_is_exact = function (
 // A fused multiply-add of floats that are integers i, j and k is exact where
 // i j + k is below 2^(fraction_bits + 1) in magnitude.
 public small_integer_fused_multiply_add_is_exact = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     z: Float(precision),
@@ -4914,7 +4914,7 @@ public unsigned_value_is_significand_over_point = function (precision: Precision
 // A finite float whose value is at or above zero, -0.0 too, is M 2^S /
 // 2^point: where its sign is set its significand is zero.
 public nonnegative_value_is_significand_over_point = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     finite: Finite(precision, bits_of(x)),
     non_negative: RationalLessOrEqual(.Zero, value(precision, bits_of(x))),
@@ -4981,7 +4981,7 @@ public magnitude_of_difference_is_sum_of_truncated = function (a: Natural, b: Na
 // Sterbenz's lemma: of floats with y / 2 <= x <= 2 y, the difference is
 // exact, and finite.
 public sterbenz_difference_is_exact = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     result: Float(precision),
@@ -5107,7 +5107,7 @@ public finite_value_over_half_point = function (precision: Precision, b: Natural
 public subnormal_grid_rational_rounds_to_itself = function (
     precision: Precision,
     mode: Mode,
-    x: Rational,
+    x: Rational = _,
     W: Integer,
     at: x == rational_fraction(W, power_of_two(truncated_difference(point_of(precision), 1))),
     small: RationalLess(rational_absolute(x), least_normal(precision)),
@@ -5153,7 +5153,7 @@ public integer_fractions_add_over_common_denominator = function (n1: Integer, n2
 };
 
 // The error is zero where the result is the exact value.
-exact_result_meets_relative_bound = function (precision: Precision, r: Natural, exact: Rational, same: value(precision, r) == exact)
+exact_result_meets_relative_bound = function (precision: Precision, r: Natural, exact: Rational = _, same: value(precision, r) == exact)
     -> RationalLessOrEqual(rational_absolute(rational_difference(value(precision, r), exact)), rational_product(rational_absolute(exact), unit_roundoff(precision))) {
     u_cross: 0 * Integer.NonNegative(power_of_two(.Successor(fraction_bits(precision)))) <= 1 * Integer.NonNegative(1) = _;
     u_positive: RationalLessOrEqual(.Zero, unit_roundoff(precision)) = cross_less_or_equal_gives_fraction_less_or_equal(0, 1, 1, power_of_two(.Successor(fraction_bits(precision))), _, power_of_two_is_positive(.Successor(fraction_bits(precision))), u_cross);
@@ -5176,7 +5176,7 @@ exact_result_meets_relative_bound = function (precision: Precision, r: Natural, 
 // The error of a sum of finite floats, where it is finite, is relative
 // alone, in every range: below the normal numbers the sum is exact.
 public sum_error_is_always_relative = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     result: Float(precision),
@@ -5207,7 +5207,7 @@ public sum_error_is_always_relative = function (
 // The error of a difference of finite floats, where it is finite, is relative
 // alone, in every range: below the normal numbers the difference is exact.
 public difference_error_is_always_relative = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     y: Float(precision),
     result: Float(precision),
@@ -5426,7 +5426,7 @@ integer_square_root_step_adds_zero_bit = function (
 integer_square_root_step_adds_one_bit = function (
     k1: Natural,
     x: Natural,
-    z: Natural,
+    z: Natural = _,
     high: natural_total_quotient(x, 4) < { integer_square_root(k1, natural_total_quotient(x, 4)) + 1 } * { integer_square_root(k1, natural_total_quotient(x, 4)) + 1 },
     at: truncated_difference(x + 1, { 2 * integer_square_root(k1, natural_total_quotient(x, 4)) + 1 } * { 2 * integer_square_root(k1, natural_total_quotient(x, 4)) + 1 }) == .Successor(z),
 ) -> (
@@ -5858,7 +5858,7 @@ mid_power = function (q: Natural, X: Natural, low: q * q <= X, one: 1 <= q)
 // G + 2 where K is 2^p and carries into the exponent.
 kept_bits_scale_is_next_field = function (
     precision: Precision,
-    G: Natural,
+    G: Natural = _,
     K: Natural,
     least: power_of_two(fraction_bits(precision)) <= K,
     below: K < power_of_two(.Successor(fraction_bits(precision))),
@@ -5877,8 +5877,8 @@ kept_bits_scale_is_next_field = function (
 
 carried_kept_bits_scale_skips_field = function (
     precision: Precision,
-    G: Natural,
-    K: Natural,
+    G: Natural = _,
+    K: Natural = _,
     whole: K == power_of_two(.Successor(fraction_bits(precision))),
     fits: G * power_of_two(fraction_bits(precision)) + K < exponent_top(precision) * power_of_two(fraction_bits(precision)),
 ) -> scale(precision, G * power_of_two(fraction_bits(precision)) + K) == .Successor(.Successor(G)) {
@@ -5897,7 +5897,7 @@ carried_kept_bits_scale_skips_field = function (
 // K is 2^fraction_bits, at the bottom of its binade, and G is at least 1.
 predecessor_inside_binade_keeps_scale = function (
     precision: Precision,
-    G: Natural,
+    G: Natural = _,
     K: Natural,
     above: power_of_two(fraction_bits(precision)) < K,
     most: K <= power_of_two(.Successor(fraction_bits(precision))),
@@ -5915,8 +5915,8 @@ predecessor_inside_binade_keeps_scale = function (
 
 predecessor_at_binade_bottom_drops_scale = function (
     precision: Precision,
-    G: Natural,
-    K: Natural,
+    G: Natural = _,
+    K: Natural = _,
     whole: K == power_of_two(fraction_bits(precision)),
     one: 1 <= G,
     fits: G * power_of_two(fraction_bits(precision)) + K < exponent_top(precision) * power_of_two(fraction_bits(precision)),
@@ -6018,12 +6018,12 @@ public half_unit_in_last_place = function (precision: Precision, r: Natural) -> 
 // The two midpoint orders read only the values: equal rationals may stand
 // for each other.
 lower_midpoint_order_respects_equality = function (
-    v: Rational,
-    h: Rational,
-    x: Rational,
-    v2: Rational,
-    h2: Rational,
-    x2: Rational,
+    v: Rational = _,
+    h: Rational = _,
+    x: Rational = _,
+    v2: Rational = _,
+    h2: Rational = _,
+    x2: Rational = _,
     same_v: v == v2,
     same_h: h == h2,
     same_x: x == x2,
@@ -6038,12 +6038,12 @@ lower_midpoint_order_respects_equality = function (
 };
 
 upper_midpoint_order_respects_equality = function (
-    v: Rational,
-    h: Rational,
-    x: Rational,
-    v2: Rational,
-    h2: Rational,
-    x2: Rational,
+    v: Rational = _,
+    h: Rational = _,
+    x: Rational = _,
+    v2: Rational = _,
+    h2: Rational = _,
+    x2: Rational = _,
     same_v: v == v2,
     same_h: h == h2,
     same_x: x == x2,
@@ -6410,7 +6410,7 @@ root_kept_up = function (
     clear: a < sign_place(precision),
     finite: Finite(precision, a),
     nonzero: class_of(precision, a) != .Zero,
-    z: Natural,
+    z: Natural = _,
     at: truncated_difference(truncated_difference(root_square(precision, a), root_floor(precision, a) * root_floor(precision, a)), root_floor(precision, a)) == .Successor(z),
 ) -> (
     finite: Finite(precision, root_bits(precision, a)),
@@ -6555,7 +6555,7 @@ positive_float_has_positive_numerator = function (precision: Precision, b: Natur
 // and the exact root lies strictly between the two midpoints around it. So
 // the result is the float nearest the root, and no tie is.
 public square_root_midpoint = function (
-    precision: Precision,
+    precision: Precision = _,
     x: Float(precision),
     result: Float(precision),
     same: Gives(precision, root_outcome(precision, bits_of(x)), bits_of(result)),

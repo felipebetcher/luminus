@@ -4,7 +4,7 @@
 // is a fact of a thread, is LUS3007
 // (holes/fail/an_existential_over_a_fact_of_a_thread).
 
-Exists = proposition type (T: Type, objective: Objective(T) = _, P: function (x: T) -> proposition Type) {
+Exists = proposition type (T: Type = _, objective: Objective(T) = _, P: function (x: T) -> proposition Type) {
     Exists(witness: T, proof: P(witness)),
 };
 

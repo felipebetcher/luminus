@@ -4,13 +4,13 @@
 
 (Host, puts) = std.effects;
 
-lift = function (f: function (x: Natural) -> Natural, a: Natural, b: Natural, same: a == b) -> f(a) == f(b) {
+lift = function (f: function (x: Natural) -> Natural, a: Natural = _, b: Natural = _, same: a == b) -> f(a) == f(b) {
     congruence(f, same)
 };
 
 double = function (n: Natural) -> Natural { n + n };
 
-twice = function (a: Natural, b: Natural, same: a == b) -> double(a) == double(b) {
+twice = function (a: Natural = _, b: Natural = _, same: a == b) -> double(a) == double(b) {
     lift(double, same)
 };
 

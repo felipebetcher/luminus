@@ -6,7 +6,7 @@
 
 (View, In) = std.atomic;
 
-Exists = proposition type (T: Type, objective: Objective(T) = _, P: function (x: T) -> proposition Type) {
+Exists = proposition type (T: Type = _, objective: Objective(T) = _, P: function (x: T) -> proposition Type) {
     Exists(witness: T, proof: P(witness)),
 };
 

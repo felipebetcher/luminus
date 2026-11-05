@@ -16,6 +16,6 @@ signed = function (x: i32, y: i32, same: Equal(x, y)) -> i32 {   //~ ERROR LUS20
     x
 };
 
-numbers = function (m: Natural, n: Natural, same: Equal(m, n)) -> Natural {   //~ ERROR LUS2046
+numbers = function (m: Natural = _, n: Natural = _, same: Equal(m, n)) -> Natural {   //~ ERROR LUS2046
     m
 };

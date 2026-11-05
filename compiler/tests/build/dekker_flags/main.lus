@@ -61,7 +61,7 @@ Never = function (from: Piece, to: Piece) -> ghost Type {
     Empty
 };
 
-piece_unit = function (a: Piece) -> piece_join(.Free, a) == a {
+piece_unit = function (a: Piece = _) -> piece_join(.Free, a) == a {
     .Reflexivity
 };
 
@@ -218,11 +218,11 @@ take_read = tracked function (
 
 // A flag holds 0 or 1.
 bit = function (
-    idle: Name,
-    stored: Name,
-    read: Name,
-    flag: Natural,
-    got: Natural,
+    idle: Name = _,
+    stored: Name = _,
+    read: Name = _,
+    flag: Natural = _,
+    got: Natural = _,
     slot: ghost Slot(idle, stored, read, flag, got),
 ) -> flag <= 1 {
     match slot {
@@ -234,11 +234,11 @@ bit = function (
 
 // A thread whose load gave 0 has read, so it stored first: its flag holds 1.
 raised = function (
-    idle: Name,
-    stored: Name,
-    read: Name,
-    flag: Natural,
-    got: Natural,
+    idle: Name = _,
+    stored: Name = _,
+    read: Name = _,
+    flag: Natural = _,
+    got: Natural = _,
     slot: ghost Slot(idle, stored, read, flag, got),
     zero: got == 0,
 ) -> flag == 1 {

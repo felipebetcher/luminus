@@ -47,17 +47,17 @@ public absurd = function (T: Type, e: Empty) -> T { match e { } };
 // computes from the type of its sides, so two functions equal at every point
 // are equal. A `match` on a proof of it takes its branch where its two sides
 // are one, whatever the proof is.
-public Equal = proposition type (T: Type, left: T, right: T) {
+public Equal = proposition type (T: Type = _, left: T, right: T) {
     public Reflexivity: Self(left, left),
 };
 
-public symmetry = function (T: Type, a: T, b: T, equal: a == b) -> b == a {
+public symmetry = function (T: Type = _, a: T = _, b: T = _, equal: a == b) -> b == a {
     match equal {
         .Reflexivity { .Reflexivity }
     }
 };
 
-public transitivity = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {
+public transitivity = function (T: Type = _, a: T = _, b: T = _, c: T = _, ab: a == b, bc: b == c) -> a == c {
     match bc {
         .Reflexivity { ab }
     }
@@ -67,11 +67,11 @@ public transitivity = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == 
 // unification cannot find it, so it is positional:
 // cong(function (n) { .Successor(n) }, eq).
 public congruence = function (
-    A: Type,
-    B: Type,
+    A: Type = _,
+    B: Type = _,
     f: ghost function (x: A) -> B,
-    a: A,
-    b: A,
+    a: A = _,
+    b: A = _,
     equal: a == b,
 ) -> f(a) == f(b) {
     match equal {
@@ -102,13 +102,13 @@ public cast = function (
 // to them (lang.md 2.5). The checker writes these where a family it builds
 // would name what a lambda does not capture (lang.md 3.4).
 public congruence_with = function (
-    H: Type,
+    H: Type = _,
     A: function (held: H) -> Type,
     B: function (held: H) -> Type,
     f: ghost function (held: H, x: A(held)) -> B(held),
     held: ghost H,
-    a: A(held),
-    b: A(held),
+    a: A(held) = _,
+    b: A(held) = _,
     equal: a == b,
 ) -> f(held, a) == f(held, b) {
     match equal {
@@ -658,7 +658,7 @@ public trailing_zeros_are_below_width = function (
 };
 
 // A decision about a and b is one about their successors.
-equal_successor = ghost function (a: Natural, b: Natural, known: Decision(a == b)) -> Decision(Natural.Successor(a) == Natural.Successor(b)) {
+equal_successor = ghost function (a: Natural = _, b: Natural = _, known: Decision(a == b)) -> Decision(Natural.Successor(a) == Natural.Successor(b)) {
     match known {
         .Yes(proof = same) { .Yes }
         .No(refutation = differ) { .No(refutation = function (same) { absurd() }) }
@@ -669,7 +669,7 @@ equal_successor = ghost function (a: Natural, b: Natural, known: Decision(a == b
 // proof left out is decided from the equations of the branches (lang.md 3.1).
 // The steps of the contents split on an equality of two indices with it
 // (lang.md 3.1).
-public decide_natural_equal = ghost function (a: Natural, b: Natural) -> Decision(a == b) {
+public decide_natural_equal = ghost function (a: Natural = _, b: Natural = _) -> Decision(a == b) {
     match a {
         .Zero {
             match b {
@@ -931,7 +931,7 @@ public magnitude = function (x: Integer) -> Natural {
 // Whether two integers are equal: of one constructor, and of equal numbers in
 // it. Each refutation left to a hole is decided from the equations of its
 // branch (lang.md 3.1).
-public decide_integer_equal = ghost function (x: Integer, y: Integer) -> Decision(x == y) {
+public decide_integer_equal = ghost function (x: Integer = _, y: Integer = _) -> Decision(x == y) {
     match x {
         .NonNegative(a) {
             match y {
@@ -1140,7 +1140,7 @@ negative_part = function (x: Integer) -> Natural {
     }
 };
 
-integer_is_difference_of_its_parts = function (x: Integer) -> signed_difference(positive_part(x), negative_part(x)) == x {
+integer_is_difference_of_its_parts = function (x: Integer = _) -> signed_difference(positive_part(x), negative_part(x)) == x {
     match x {
         .NonNegative(a) { .Reflexivity }
         .Negative(p) { .Reflexivity }
@@ -1450,7 +1450,7 @@ public external depth: function (P: Type) -> Natural;
 // constructor and only erased fields, so code that runs may take it apart, and
 // nothing of it reaches the binary.
 
-public Accessible = ghost type (T: Type, less: function (small: T, big: T) -> ghost Type, x: T) {
+public Accessible = ghost type (T: Type = _, less: function (small: T, big: T) -> ghost Type, x: T) {
     public Accessible(below: function (y: T, smaller: less(y, x)) -> Self(less, y)),
 };
 
@@ -1469,7 +1469,7 @@ public every_natural_below_is_accessible = function (n: Natural, m: Natural, sma
 
 // Every Natural is accessible. A fuel parameter starts here: `fuel: Accessible(NaturalLess, m) =
 // wf_nat()`, and a call from outside leaves it out.
-public every_natural_is_accessible = function (n: Natural) -> Accessible(NaturalLess, n) {
+public every_natural_is_accessible = function (n: Natural = _) -> Accessible(NaturalLess, n) {
     .Accessible(function (smaller) { every_natural_below_is_accessible(n, smaller) })
 };
 
@@ -1478,8 +1478,8 @@ public every_natural_is_accessible = function (n: Natural) -> Accessible(Natural
 // constructor carries an equation and not a repeated index, so a hole decides
 // Lexicographic as "less, or equal and less" (lang.md 3.1).
 public Lexicographic = ghost type (
-    A: Type,
-    B: Type,
+    A: Type = _,
+    B: Type = _,
     less_a: function (small: A, big: A) -> ghost Type,
     less_b: function (small: B, big: B) -> ghost Type,
     small: (first: A, second: B),
@@ -1498,14 +1498,14 @@ public Lexicographic = ghost type (
 // neither part holds a fact of a thread, which a lambda does not capture
 // (lang.md 2.5). A call writes `_` for each, and the checker decides them.
 public lexicographic_accessible = function lexicographic_accessible(
-    A: Type,
-    B: Type,
-    less_a: function (small: A, big: A) -> ghost Type,
-    less_b: function (small: B, big: B) -> ghost Type,
-    all_b: function (b: B) -> Accessible(less_b, b),
-    a: A,
+    A: Type = _,
+    B: Type = _,
+    less_a: function (small: A, big: A) -> ghost Type = _,
+    less_b: function (small: B, big: B) -> ghost Type = _,
+    all_b: function (b: B = _) -> Accessible(less_b, b),
+    a: A = _,
     fuel_a: Accessible(less_a, a),
-    b: B,
+    b: B = _,
     fuel_b: Accessible(less_b, b),
     objective_a: Objective(A),
     objective_b: Objective(B),
@@ -1514,7 +1514,7 @@ public lexicographic_accessible = function lexicographic_accessible(
     (first = a, second = b),
     T = (first: A, second: B),
 ) {
-    inner = function (b: B, fuel_b: Accessible(less_b, b)) -> Accessible(
+    inner = function (b: B = _, fuel_b: Accessible(less_b, b)) -> Accessible(
         function (small, big) { Lexicographic(less_a, less_b, small, big) },
         (first = a, second = b),
         T = (first: A, second: B),
@@ -1540,15 +1540,15 @@ public lexicographic_accessible = function lexicographic_accessible(
 // What starts a fuel over two measures: lexicographic_pairs_are_accessible(wf_nat, wf_nat, _, _). The
 // checker decides `objective_a` and `objective_b` at the type of each measure.
 public lexicographic_pairs_are_accessible = function (
-    A: Type,
-    B: Type,
-    less_a: function (small: A, big: A) -> ghost Type,
-    less_b: function (small: B, big: B) -> ghost Type,
-    all_a: function (a: A) -> Accessible(less_a, a),
-    all_b: function (b: B) -> Accessible(less_b, b),
+    A: Type = _,
+    B: Type = _,
+    less_a: function (small: A, big: A) -> ghost Type = _,
+    less_b: function (small: B, big: B) -> ghost Type = _,
+    all_a: function (a: A = _) -> Accessible(less_a, a),
+    all_b: function (b: B = _) -> Accessible(less_b, b),
     objective_a: Objective(A),
     objective_b: Objective(B),
-    pair: (first: A, second: B),
+    pair: (first: A, second: B) = _,
 ) -> Accessible(function (small, big) { Lexicographic(less_a, less_b, small, big) }, pair) {
     (first, second) = pair;
     lexicographic_accessible(all_b, all_a(a = first), all_b(b = second), objective_a, objective_b)
@@ -1564,28 +1564,28 @@ public List = ghost type (T: Type) {
     public Prepend(head: T, tail: Self(T)),
 };
 
-public length = function (T: Type, items: List(T)) -> Natural {
+public length = function (T: Type = _, items: List(T)) -> Natural {
     match items {
         .Nil { .Zero }
         .Prepend(_, tail) { .Successor(self(tail)) }
     }
 };
 
-public append = function (T: Type, left: List(T), right: List(T)) -> List(T) {
+public append = function (T: Type = _, left: List(T), right: List(T)) -> List(T) {
     match left {
         .Nil { right }
         .Prepend(head, tail) { .Prepend(head, self(tail, right)) }
     }
 };
 
-public replicate = function (T: Type, count: Natural, item: T) -> List(T) {
+public replicate = function (T: Type = _, count: Natural, item: T) -> List(T) {
     match count {
         .Zero { .Nil }
         .Successor(count1) { .Prepend(item, self(count1, item)) }
     }
 };
 
-public take = function (T: Type, count: Natural, items: List(T)) -> List(T) {
+public take = function (T: Type = _, count: Natural, items: List(T)) -> List(T) {
     match count {
         .Zero { .Nil }
         .Successor(count1) {
@@ -1597,7 +1597,7 @@ public take = function (T: Type, count: Natural, items: List(T)) -> List(T) {
     }
 };
 
-public drop = function (T: Type, count: Natural, items: List(T)) -> List(T) {
+public drop = function (T: Type = _, count: Natural, items: List(T)) -> List(T) {
     match count {
         .Zero { items }
         .Successor(count1) {
@@ -1611,12 +1611,12 @@ public drop = function (T: Type, count: Natural, items: List(T)) -> List(T) {
 
 // `items` with `item` at the end. It is an append, so a proof about `append`
 // is a proof about `with_last`.
-public with_last = function (T: Type, items: List(T), item: T) -> List(T) {
+public with_last = function (T: Type = _, items: List(T), item: T) -> List(T) {
     append(items, .Prepend(item, .Nil))
 };
 
 // `items` with `value` at index `i`. Out of range it is `items` unchanged.
-public set_nth = function (T: Type, items: List(T), i: Natural, value: T) -> List(T) {
+public set_nth = function (T: Type = _, items: List(T), i: Natural, value: T) -> List(T) {
     match items {
         .Nil { .Nil }
         .Prepend(head, tail) {
@@ -1672,21 +1672,21 @@ public element_ignores_bound_proof = function (
 // `function (rest) { .Prepend(head, rest) }` says it too, but that lambda
 // captures `head`, whose type may hold a fact of a thread (lang.md 2.5).
 // Here `head` is a binder, so nothing is captured.
-public prepend_same = function (T: Type, head: T, a: List(T), b: List(T), same: a == b)
+public prepend_same = function (T: Type = _, head: T = _, a: List(T) = _, b: List(T) = _, same: a == b)
     -> List.Prepend(head, a) == List.Prepend(head, b) {
     match same {
         .Reflexivity { .Reflexivity }
     }
 };
 
-public append_with_empty_right_is_itself = function (T: Type, list: List(T)) -> append(list, .Nil) == list {
+public append_with_empty_right_is_itself = function (T: Type = _, list: List(T) = _) -> append(list, .Nil) == list {
     match list {
         .Nil { .Reflexivity }
         .Prepend(head, tail) { prepend_same(self(list = tail), head = head) }
     }
 };
 
-public append_is_associative = function (T: Type, a: List(T), b: List(T), c: List(T))
+public append_is_associative = function (T: Type = _, a: List(T), b: List(T), c: List(T))
     -> append(append(a, b), c) == append(a, append(b, c)) {
     match a {
         .Nil { .Reflexivity }
@@ -1697,7 +1697,7 @@ public append_is_associative = function (T: Type, a: List(T), b: List(T), c: Lis
 // Two equal lists stay equal behind the same list. The trace of the Host is
 // read so: what a callee did stands in front of the events after it
 // (lang.md 4.2).
-public equal_tails_give_equal_appends = function (T: Type, front: List(T), a: List(T), b: List(T), same: a == b)
+public equal_tails_give_equal_appends = function (T: Type = _, front: List(T), a: List(T) = _, b: List(T) = _, same: a == b)
     -> append(front, a) == append(front, b) {
     match same {
         .Reflexivity { .Reflexivity }
@@ -1708,11 +1708,11 @@ public equal_tails_give_equal_appends = function (T: Type, front: List(T), a: Li
 // step. Both hold by computation over variables; a proof of the trace of
 // the Host names them, so the checker never has to reduce `append` over a
 // trace the program holds (lang.md 4.2).
-public append_with_empty_left_is_itself = function (T: Type, list: List(T)) -> list == append(List.Nil, list) {
+public append_with_empty_left_is_itself = function (T: Type = _, list: List(T) = _) -> list == append(List.Nil, list) {
     .Reflexivity
 };
 
-public append_prepend_front = function (T: Type, head: T, front: List(T), rest: List(T))
+public append_prepend_front = function (T: Type = _, head: T = _, front: List(T), rest: List(T))
     -> List.Prepend(head, append(front, rest)) == append(List.Prepend(head, front), rest) {
     .Reflexivity
 };
@@ -1725,7 +1725,7 @@ public length_of_append_is_sum_of_lengths = function (T: Type, left: List(T), ri
     }
 };
 
-public appending_one_adds_one_to_length = function (T: Type, items: List(T), item: T)
+public appending_one_adds_one_to_length = function (T: Type = _, items: List(T), item: T)
     -> length(append(items, .Prepend(item, .Nil))) == .Successor(length(items)) {
     match items {
         .Nil { .Reflexivity }
@@ -1733,7 +1733,7 @@ public appending_one_adds_one_to_length = function (T: Type, items: List(T), ite
     }
 };
 
-public length_of_replicate_is_count = function (T: Type, count: Natural, item: T)
+public length_of_replicate_is_count = function (T: Type = _, count: Natural = _, item: T)
     -> length(replicate(count, item)) == count {
     match count {
         .Zero { .Reflexivity }
@@ -1765,7 +1765,7 @@ public length_of_take_is_count = function (
 // of the checker reads it. It is how the length of a `take` is read where a
 // list is given for the content of an array (lang.md 2.10). The two holes are
 // arithmetic: a number less itself, and one more on both sides.
-public length_of_take_is_minimum = function (T: Type, items: List(T), count: Natural)
+public length_of_take_is_minimum = function (T: Type = _, items: List(T), count: Natural)
     -> length(take(count, items)) == truncated_difference(length(items), truncated_difference(length(items), count)) {
     match count {
         .Zero { _ }
@@ -1782,7 +1782,7 @@ public length_of_take_is_minimum = function (T: Type, items: List(T), count: Nat
 };
 
 // Truncated: past the end, drop gives .Nil and the length is zero.
-public length_of_drop_is_difference = function (T: Type, items: List(T), count: Natural)
+public length_of_drop_is_difference = function (T: Type = _, items: List(T), count: Natural)
     -> length(drop(count, items)) == truncated_difference(length(items), count) {
     match count {
         .Zero { .Reflexivity }
@@ -1795,7 +1795,7 @@ public length_of_drop_is_difference = function (T: Type, items: List(T), count: 
     }
 };
 
-public setting_element_keeps_length = function (T: Type, items: List(T), i: Natural, value: T)
+public setting_element_keeps_length = function (T: Type = _, items: List(T), i: Natural, value: T)
     -> length(set_nth(items, i, value)) == length(items) {
     match items {
         .Nil { .Reflexivity }
@@ -1826,7 +1826,7 @@ public replicate_splits_at_any_point = function (T: Type, item: T, count: Natura
 
 // The first `length(left)` items of an append are `left`, and the rest are
 // `right`.
-public taking_left_length_gives_left = function (T: Type, left: List(T), right: List(T))
+public taking_left_length_gives_left = function (T: Type = _, left: List(T) = _, right: List(T))
     -> take(length(left), append(left, right)) == left {
     match left {
         .Nil { .Reflexivity }
@@ -1834,7 +1834,7 @@ public taking_left_length_gives_left = function (T: Type, left: List(T), right: 
     }
 };
 
-public dropping_left_length_gives_right = function (T: Type, left: List(T), right: List(T))
+public dropping_left_length_gives_right = function (T: Type = _, left: List(T), right: List(T) = _)
     -> drop(length(left), append(left, right)) == right {
     match left {
         .Nil { .Reflexivity }
@@ -1845,7 +1845,7 @@ public dropping_left_length_gives_right = function (T: Type, left: List(T), righ
 // A list cut anywhere and put back is the list. Past the end the first piece
 // is the whole list and the second is empty. It is what the access to an array
 // holds once it was cut by range and mended (lang.md 4.6).
-public take_then_drop_rebuild_list = function (T: Type, count: Natural, items: List(T))
+public take_then_drop_rebuild_list = function (T: Type = _, count: Natural, items: List(T) = _)
     -> append(take(count, items), drop(count, items)) == items {
     match count {
         .Zero { .Reflexivity }
@@ -1876,7 +1876,7 @@ public take_of_replicate_is_shorter_replicate = function (T: Type, m: Natural, n
     }
 };
 
-public drop_of_replicate_is_shorter_replicate = function (T: Type, m: Natural, n: Natural, item: T)
+public drop_of_replicate_is_shorter_replicate = function (T: Type = _, m: Natural, n: Natural, item: T)
     -> drop(m, replicate(n, item)) == replicate(truncated_difference(n, m), item) {
     match m {
         .Zero { .Reflexivity }
@@ -2053,7 +2053,7 @@ public Content = ghost type (T: Type) {
 
 // Two contents `.Initialized` are one only where their values are: what a read of a
 // cell says of its content says of the value read.
-public equal_initialized_give_equal_values = function (T: Type, a: T, b: T, same: Content.Initialized(a) == Content.Initialized(b)) -> a == b {
+public equal_initialized_give_equal_values = function (T: Type = _, a: T = _, b: T = _, same: Content.Initialized(a) == Content.Initialized(b)) -> a == b {
     .Reflexivity = same;
     .Reflexivity
 };
@@ -2117,11 +2117,11 @@ public Rep = function (layout: Layout) -> Type {
 // `address_rep` of bytes.lus), at a record whatever the value is, at
 // an array as `rep_cells` of its cells, and at a type of several constructors
 // where the value is one of them (lang.md 2.10).
-public external rep: ghost function (T: Type, value: T) -> Rep(layout(T));
+public external rep: ghost function (T: Type = _, value: T) -> Rep(layout(T));
 
 // The contents of the cells of an array, each value seen through the layout
 // of the element.
-public rep_cells = function (T: Type, cells: List(Content(T))) -> List(Content(Rep(layout(T)))) {
+public rep_cells = function (T: Type = _, cells: List(Content(T))) -> List(Content(Rep(layout(T)))) {
     match cells {
         .Nil { .Nil }
         .Prepend(cell, rest) {
@@ -2134,7 +2134,7 @@ public rep_cells = function (T: Type, cells: List(Content(T))) -> List(Content(R
 };
 
 // Every cell is full, of a value `P` holds of.
-public AllFull = function (T: Type, P: function (value: T) -> ghost Type, cells: List(Content(T)))
+public AllFull = function (T: Type = _, P: function (value: T) -> ghost Type, cells: List(Content(T)))
     -> ghost Type {
     match cells {
         .Nil { Unit }
@@ -2149,8 +2149,8 @@ public AllFull = function (T: Type, P: function (value: T) -> ghost Type, cells:
 
 // `P` of the value of an `.Ok`, or `Q` of the reason of an `.Error`.
 public OnSide = function (
-    A: Type,
-    B: Type,
+    A: Type = _,
+    B: Type = _,
     P: function (value: A) -> ghost Type,
     Q: function (reason: B) -> ghost Type,
     result: Result(A, B),
@@ -2181,7 +2181,7 @@ public FilledRep = function (layout: Layout, value: Rep(layout)) -> ghost Type {
     }
 };
 
-public Filled = function (T: Type, value: T) -> ghost Type {
+public Filled = function (T: Type = _, value: T) -> ghost Type {
     FilledRep(layout(T), rep(value))
 };
 
@@ -2192,7 +2192,7 @@ public Solid = function (T: Type) -> ghost Type {
     function (value: ghost T) -> Filled(value)
 };
 
-public Full = ghost type (T: Type, content: Content(T)) {
+public Full = ghost type (T: Type = _, content: Content(T)) {
     public Full(value: T, filled: Filled(value)): Self(.Initialized(value)),
 };
 
@@ -2200,7 +2200,7 @@ public Full = ghost type (T: Type, content: Content(T)) {
 // and that the content is `.Initialized` of it. The checker opens the content of a
 // cell with it where a step inside the cell asks `.Initialized` of a value
 // (lang.md 4.6).
-public full_content_is_initialized_filled_value = function (T: Type, content: Content(T), full: Full(content))
+public full_content_is_initialized_filled_value = function (T: Type = _, content: Content(T) = _, full: Full(content))
     -> (value: ghost T, filled: Filled(value), same: content == .Initialized(value)) {
     match full {
         .Full(filled, value = value) { (filled, .Reflexivity, value = value) }
@@ -2208,14 +2208,14 @@ public full_content_is_initialized_filled_value = function (T: Type, content: Co
 };
 
 // The content of an array full of `items`.
-public contents = function (T: Type, items: List(T)) -> List(Content(T)) {
+public contents = function (T: Type = _, items: List(T)) -> List(Content(T)) {
     match items {
         .Nil { .Nil }
         .Prepend(head, tail) { .Prepend(.Initialized(head), self(tail)) }
     }
 };
 
-public content_at = function (T: Type, c: List(Content(T)), i: Natural) -> Content(T) {
+public content_at = function (T: Type = _, c: List(Content(T)), i: Natural) -> Content(T) {
     match c {
         .Nil { .Uninitialized }
         .Prepend(head, tail) {
@@ -2227,7 +2227,7 @@ public content_at = function (T: Type, c: List(Content(T)), i: Natural) -> Conte
     }
 };
 
-public update = function (T: Type, c: List(Content(T)), i: Natural, value: Content(T)) -> List(Content(T)) {
+public update = function (T: Type = _, c: List(Content(T)), i: Natural, value: Content(T)) -> List(Content(T)) {
     match c {
         .Nil { .Nil }
         .Prepend(head, tail) {
@@ -2260,7 +2260,7 @@ public update_writes_its_index = function (
 
 // A write to another cell leaves this one as it was.
 public update_keeps_other_indices = function (
-    T: Type,
+    T: Type = _,
     c: List(Content(T)),
     i: Natural,
     j: Natural,
@@ -2383,7 +2383,7 @@ public drop_shifts_contents_by_count = function (T: Type, c: List(Content(T)), n
     }
 };
 
-public update_keeps_length = function (T: Type, c: List(Content(T)), i: Natural, value: Content(T))
+public update_keeps_length = function (T: Type = _, c: List(Content(T)), i: Natural, value: Content(T))
     -> length(update(c, i, value)) == length(c) {
     match c {
         .Nil { .Reflexivity }
@@ -2396,7 +2396,7 @@ public update_keeps_length = function (T: Type, c: List(Content(T)), i: Natural,
     }
 };
 
-public contents_keep_length = function (T: Type, items: List(T)) -> length(contents(items)) == length(items) {
+public contents_keep_length = function (T: Type = _, items: List(T)) -> length(contents(items)) == length(items) {
     match items {
         .Nil { .Reflexivity }
         .Prepend(_, tail) { congruence(function (n) { .Successor(n) }, self(tail)) }
@@ -2431,7 +2431,7 @@ public update_inside_items_sets_element = function (
 
 // A write to the first empty cell after the full part adds the item at the end:
 // the content of a ArrayList after a push.
-public writing_next_cell_appends_item = function (T: Type, items: List(T), item: T, rest: List(Content(T))) -> update(append(contents(items), .Prepend(.Uninitialized, rest)), length(items), .Initialized(item)) == append(contents(with_last(items, item)), rest) {
+public writing_next_cell_appends_item = function (T: Type = _, items: List(T), item: T, rest: List(Content(T))) -> update(append(contents(items), .Prepend(.Uninitialized, rest)), length(items), .Initialized(item)) == append(contents(with_last(items, item)), rest) {
     match items {
         .Nil { .Reflexivity }
         .Prepend(head, tail) {
@@ -2443,11 +2443,11 @@ public writing_next_cell_appends_item = function (T: Type, items: List(T), item:
 // The same, with the empty cells counted: `spare` of them before the write,
 // `rest` after it.
 public writing_next_spare_cell_appends_item = function (
-    T: Type,
+    T: Type = _,
     items: List(T),
     item: T,
-    spare: Natural,
-    rest: Natural,
+    spare: Natural = _,
+    rest: Natural = _,
     room: spare == .Successor(rest),
 ) -> update(append(contents(items), replicate(spare, .Uninitialized)), length(items), .Initialized(item)) == append(contents(with_last(items, item)), replicate(rest, .Uninitialized)) {
     .Reflexivity = room;
@@ -2458,13 +2458,13 @@ public writing_next_spare_cell_appends_item = function (
 // cells that hold it are `next`, one more, and the empty ones `rest`, one
 // fewer. The content of an array a loop fills with one value.
 public writing_next_cell_grows_filled_prefix = function (
-    T: Type,
+    T: Type = _,
     item: T,
-    k: Natural,
-    next: Natural,
+    k: Natural = _,
+    next: Natural = _,
     grown: next == .Successor(k),
-    spare: Natural,
-    rest: Natural,
+    spare: Natural = _,
+    rest: Natural = _,
     room: spare == .Successor(rest),
 ) -> update(append(replicate(k, .Initialized(item)), replicate(spare, .Uninitialized)), k, .Initialized(item)) == append(replicate(next, .Initialized(item)), replicate(rest, .Uninitialized)) {
     .Reflexivity = grown;
@@ -2502,7 +2502,7 @@ public either = function (a: Bool, b: Bool) -> Bool {
 };
 
 // Neither of two is yes.
-public either_no_gives_both_no = function (a: Bool, b: Bool, none: either(a, b) == .No)
+public either_no_gives_both_no = function (a: Bool = _, b: Bool = _, none: either(a, b) == .No)
     -> (left: a == .No, right: b == .No) {
     match a {
         .Yes { match none { } }
@@ -2561,7 +2561,7 @@ public representation_without_array_is_filled = function (
 
 // A value of a type whose layout holds no array is filled. The checker
 // proves `none` by computation where the type is known: `.Reflexivity`.
-public value_without_array_is_filled = function (T: Type, value: T, none: has_array(layout(T)) == .No)
+public value_without_array_is_filled = function (T: Type = _, value: T, none: has_array(layout(T)) == .No)
     -> Filled(value) {
     representation_without_array_is_filled(layout(T), rep(value), none)
 };
@@ -2574,17 +2574,17 @@ public type_without_array_is_solid = function (T: Type, none: has_array(layout(T
 // A value the program has in hand is filled (lang.md 2.10): an array in hand
 // is n values, each in its cell. The checker writes it in the proof of a hole
 // for such a value alone, and the kernel checks that the value is one.
-external held: function (T: Type, value: T) -> Filled(value);
+external held: function (T: Type = _, value: T) -> Filled(value);
 
 // The cells of a list of contents are full, each of a filled value: what
 // `Filled` of an array of T computes to.
-public FilledCells = function (T: Type, cells: List(Content(T))) -> ghost Type {
+public FilledCells = function (T: Type = _, cells: List(Content(T))) -> ghost Type {
     AllFull(function (cell) { FilledRep(layout(T), cell) }, rep_cells(cells))
 };
 
 // A full cell of a filled value, before full cells.
 public prepend_keeps_cells_filled = function (
-    T: Type,
+    T: Type = _,
     value: T,
     rest: List(Content(T)),
     here: Filled(value),
@@ -2595,7 +2595,7 @@ public prepend_keeps_cells_filled = function (
 
 // Full cells, then full cells.
 public append_keeps_cells_filled = function (
-    T: Type,
+    T: Type = _,
     left: List(Content(T)),
     right: List(Content(T)),
     first: FilledCells(left),
@@ -2616,7 +2616,7 @@ public append_keeps_cells_filled = function (
 
 // The cells of an array full of `items`, each of a type whose every value is
 // filled.
-public contents_of_solid_type_are_filled = function (T: Type, items: List(T), every: Solid(T))
+public contents_of_solid_type_are_filled = function (T: Type = _, items: List(T), every: Solid(T))
     -> FilledCells(contents(items)) {
     match items {
         .Nil { .Unit }
@@ -2625,7 +2625,7 @@ public contents_of_solid_type_are_filled = function (T: Type, items: List(T), ev
 };
 
 // Cells that all hold one filled value.
-public replicate_of_filled_is_filled = function (T: Type, count: Natural, value: T, here: Filled(value))
+public replicate_of_filled_is_filled = function (T: Type = _, count: Natural, value: T, here: Filled(value))
     -> FilledCells(replicate(count, .Initialized(value))) {
     match count {
         .Zero { .Unit }
@@ -2634,7 +2634,7 @@ public replicate_of_filled_is_filled = function (T: Type, count: Natural, value:
 };
 
 // The first cells of full cells.
-public take_keeps_cells_filled = function (T: Type, count: Natural, cells: List(Content(T)), all: FilledCells(cells))
+public take_keeps_cells_filled = function (T: Type = _, count: Natural, cells: List(Content(T)), all: FilledCells(cells))
     -> FilledCells(take(count, cells)) {
     match count {
         .Zero { .Unit }
@@ -2653,7 +2653,7 @@ public take_keeps_cells_filled = function (T: Type, count: Natural, cells: List(
 };
 
 // The cells after the first ones of full cells.
-public drop_keeps_cells_filled = function (T: Type, count: Natural, cells: List(Content(T)), all: FilledCells(cells))
+public drop_keeps_cells_filled = function (T: Type = _, count: Natural, cells: List(Content(T)), all: FilledCells(cells))
     -> FilledCells(drop(count, cells)) {
     match count {
         .Zero { all }
@@ -2673,7 +2673,7 @@ public drop_keeps_cells_filled = function (T: Type, count: Natural, cells: List(
 
 // Full cells with one of them written with a filled value.
 public update_with_filled_keeps_cells_filled = function (
-    T: Type,
+    T: Type = _,
     cells: List(Content(T)),
     at: Natural,
     value: T,
@@ -2951,20 +2951,20 @@ public update_after_cell_moves_into_pieces = function (
 // equal. The checker mends with it, and writes no function over the pieces:
 // one would capture the list, whose contents may hold facts of one thread
 // (lang.md 2.5, 3.8).
-public equal_cells_give_equal_mends = function (T: Type, front: List(Content(T)), a: Content(T), b: Content(T), tail: List(Content(T)), same: a == b)
+public equal_cells_give_equal_mends = function (T: Type = _, front: List(Content(T)), a: Content(T) = _, b: Content(T) = _, tail: List(Content(T)), same: a == b)
     -> append(front, .Prepend(a, tail)) == append(front, .Prepend(b, tail)) {
     match same { .Reflexivity { .Reflexivity } }
 };
 
 // The same list written at one index, of two equal lists, is the same.
-public equal_lists_give_equal_updates = function (T: Type, a: List(Content(T)), b: List(Content(T)), i: Natural, value: Content(T), same: a == b)
+public equal_lists_give_equal_updates = function (T: Type = _, a: List(Content(T)) = _, b: List(Content(T)) = _, i: Natural, value: Content(T), same: a == b)
     -> update(a, i, value) == update(b, i, value) {
     match same { .Reflexivity { .Reflexivity } }
 };
 
 // A cell written with what it holds leaves the list as it was: the content of
 // an array whose cell was taken and came back unchanged.
-public writing_own_content_changes_nothing = function (T: Type, c: List(Content(T)), i: Natural)
+public writing_own_content_changes_nothing = function (T: Type = _, c: List(Content(T)) = _, i: Natural)
     -> update(c, i, content_at(c, i)) == c {
     match c {
         .Nil { .Reflexivity }
@@ -2980,7 +2980,7 @@ public writing_own_content_changes_nothing = function (T: Type, c: List(Content(
 // A cell written twice holds the second value, and the first write is gone:
 // the content of an array whose cell was forgotten and then written (lang.md
 // 2.10).
-public second_update_overwrites_first = function (T: Type, c: List(Content(T)), i: Natural, first: Content(T), second: Content(T))
+public second_update_overwrites_first = function (T: Type = _, c: List(Content(T)), i: Natural, first: Content(T), second: Content(T))
     -> update(update(c, i, first), i, second) == update(c, i, second) {
     match c {
         .Nil { .Reflexivity }

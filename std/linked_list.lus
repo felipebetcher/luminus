@@ -42,7 +42,7 @@ Entry = type (A: Allocator, instance: A.Instance) {
 // `free`, so each writes `ghost function` (lang.md 1.2).
 
 // The address of the first node, or `after` where there is none.
-first_or = ghost function (A: ghost Allocator, instance: A.Instance, nodes: List(Entry(A, instance)), after: Option(Pointer(Node)))
+first_or = ghost function (A: ghost Allocator = _, instance: A.Instance = _, nodes: List(Entry(A, instance)), after: Option(Pointer(Node)))
     -> Option(Pointer(Node)) {
     match nodes {
         .Nil { after }
@@ -51,7 +51,7 @@ first_or = ghost function (A: ghost Allocator, instance: A.Instance, nodes: List
 };
 
 // The address of the last node, or `before` where there is none.
-last_or = ghost function (A: ghost Allocator, instance: A.Instance, before: Option(Pointer(Node)), nodes: List(Entry(A, instance)))
+last_or = ghost function (A: ghost Allocator = _, instance: A.Instance = _, before: Option(Pointer(Node)), nodes: List(Entry(A, instance)))
     -> Option(Pointer(Node)) {
     match nodes {
         .Nil { before }
@@ -63,8 +63,8 @@ last_or = ghost function (A: ghost Allocator, instance: A.Instance, before: Opti
 // back to `before`, each to the node before it and to the node after it, and
 // the last points on to `after`.
 Chained = ghost type (
-    A: Allocator,
-    instance: A.Instance,
+    A: Allocator = _,
+    instance: A.Instance = _,
     nodes: List(Entry(A, instance)),
     before: Option(Pointer(Node)),
     after: Option(Pointer(Node)),
@@ -89,8 +89,8 @@ Chained = ghost type (
 // once, so a function that only mentions one writes `ghost`.
 
 first_with_last_falls_back_to_last = function (
-    A: ghost Allocator,
-    instance: A.Instance,
+    A: ghost Allocator = _,
+    instance: A.Instance = _,
     before_last: List(Entry(A, instance)),
     last: ghost Entry(A, instance),
     after: Option(Pointer(Node)),
@@ -102,8 +102,8 @@ first_with_last_falls_back_to_last = function (
 };
 
 last_of_with_last_is_last = function (
-    A: ghost Allocator,
-    instance: A.Instance,
+    A: ghost Allocator = _,
+    instance: A.Instance = _,
     before: Option(Pointer(Node)),
     before_last: List(Entry(A, instance)),
     last: ghost Entry(A, instance),
@@ -116,8 +116,8 @@ last_of_with_last_is_last = function (
 
 // A list after a node has a last node.
 last_some = function (
-    A: ghost Allocator,
-    instance: A.Instance,
+    A: ghost Allocator = _,
+    instance: A.Instance = _,
     at: Pointer(Node),
     nodes: List(Entry(A, instance)),
     none: last_or(.Some(value = at), nodes) == .None,
@@ -130,14 +130,14 @@ last_some = function (
 
 // A chain that points on to a node, and that node, are a chain.
 chain_extends_by_last_node = function (
-    A: ghost Allocator,
-    instance: A.Instance,
-    before_last: List(Entry(A, instance)),
+    A: ghost Allocator = _,
+    instance: A.Instance = _,
+    before_last: List(Entry(A, instance)) = _,
     last: ghost Entry(A, instance),
-    before: Option(Pointer(Node)),
-    after: Option(Pointer(Node)),
-    items: List(u64),
-    item: u64,
+    before: Option(Pointer(Node)) = _,
+    after: Option(Pointer(Node)) = _,
+    items: List(u64) = _,
+    item: u64 = _,
     chained: Chained(before_last, before, .Some(value = last.at), items),
     holds: last.value == .Node(item, previous = last_or(before, before_last), next = after),
 ) -> Chained(with_last(before_last, last), before, after, with_last(items, item)) {
@@ -162,8 +162,8 @@ chain_extends_by_last_node = function (
 // What a chain that ends in `last` says: the chain before it points on to it,
 // and it holds the last item.
 Ended = ghost type (
-    A: Allocator,
-    instance: A.Instance,
+    A: Allocator = _,
+    instance: A.Instance = _,
     before_last: List(Entry(A, instance)),
     last: Entry(A, instance),
     before: Option(Pointer(Node)),
@@ -180,13 +180,13 @@ Ended = ghost type (
 };
 
 chain_ends_at_last_node = function (
-    A: ghost Allocator,
-    instance: A.Instance,
-    before_last: List(Entry(A, instance)),
-    last: ghost Entry(A, instance),
-    before: Option(Pointer(Node)),
-    after: Option(Pointer(Node)),
-    items: List(u64),
+    A: ghost Allocator = _,
+    instance: A.Instance = _,
+    before_last: List(Entry(A, instance)) = _,
+    last: ghost Entry(A, instance) = _,
+    before: Option(Pointer(Node)) = _,
+    after: Option(Pointer(Node)) = _,
+    items: List(u64) = _,
     chained: Chained(with_last(before_last, last), before, after, items),
 ) -> Ended(before_last, last, before, after, items) {
     match before_last {
@@ -222,7 +222,7 @@ chain_ends_at_last_node = function (
 // `function (list) { with_last(list, last) }` says it too, but that lambda
 // captures `last`, which holds an `Access` (lang.md 2.5). Here `last` is a
 // binder, so nothing is captured.
-with_last_keeps_equality = function (A: ghost Allocator, instance: A.Instance, a: List(Entry(A, instance)), b: List(Entry(A, instance)), last: ghost Entry(A, instance), same: a == b)
+with_last_keeps_equality = function (A: ghost Allocator = _, instance: A.Instance = _, a: List(Entry(A, instance)) = _, b: List(Entry(A, instance)) = _, last: ghost Entry(A, instance), same: a == b)
     -> with_last(a, last) == with_last(b, last) {
     match same {
         .Reflexivity { .Reflexivity }
