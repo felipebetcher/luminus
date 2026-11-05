@@ -120,14 +120,22 @@ fn walk_type<S: Terms>(
 ) -> Result<bool, Refusal> {
     // A call of a definition declared to give `proposition Type` is a claim,
     // whatever it computes to: its body is checked against that sort.
-    if let ValueKind::Global(id, spine) = ty.kind()
-        && crate::eval::unfoldable(kernel, *id)
-        && spine.iter().all(|elim| matches!(elim, Elim::App(_)))
-        && ends_in_claims(kernel, cx, ty)?
-    {
+    let call = matches!(ty.kind(), ValueKind::Global(id, spine)
+        if crate::eval::unfoldable(kernel, *id)
+            && spine.iter().all(|elim| matches!(elim, Elim::App(_))));
+    if call && ends_in_claims(kernel, cx, ty)? {
         return Ok(true);
     }
     let normal = whnf(kernel, ty)?;
+    // A call that unfolds to a `match` that does not reduce has the class of
+    // the sort its definition declares, and not the class its branches share
+    // (rule 2 of `lang.md` 1.3). That sort is no `proposition Type`, or the
+    // call was a claim above, so it is no claim and holds no token. Its
+    // branches are not read: a definition by recursion stuck on a variable,
+    // as `AllFull` on a list, would unfold into them without end.
+    if call && waiting_match(kernel, cx, &normal)?.is_some() {
+        return Ok(false);
+    }
     match normal.kind() {
         // A function type is a claim when its result is one. A function to
         // tokens is no token: it is a value that runs or a tracked
