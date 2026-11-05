@@ -1386,6 +1386,7 @@ mod tests {
             Why::Tagged,
             Why::Claim,
             Why::ClaimField,
+            Why::Copy,
         ];
         let mut counted = 0;
         for why in &all {
@@ -1436,7 +1437,8 @@ mod tests {
                 | Why::Hidden
                 | Why::Tagged
                 | Why::Claim
-                | Why::ClaimField => 1,
+                | Why::ClaimField
+                | Why::Copy => 1,
             };
         }
         assert_eq!(counted, 47);
