@@ -2602,11 +2602,10 @@ impl<'a, 'r> Walk<'a, 'r> {
         // variable of its scope, a fact of one thread included: such a fact
         // only grows with what the thread has seen, so a function to an
         // objective type does not depend on it (`lang.md` 2.5, 3.8).
-        let free = match &expected {
-            Some((closure, PiClass::Zero)) => self.gives_objective(closure, rec)?,
-            _ => false,
-        };
-        if !free {
+        // The expected type is read once computed, so `Not(P)`, which
+        // computes to `function (p: P) -> Empty`, is a function type: one to a
+        // proposition, which is a proof and runs nothing.
+        if !self.captures_freely(node, expected, rec)? {
             self.facts_captured((telescope, body), (here, 0), origin, rec)?;
         }
         let classes = self.open_telescope(telescope, origin, rec)?;
@@ -2705,19 +2704,58 @@ impl<'a, 'r> Walk<'a, 'r> {
         self.facts_mentioned((under, body), (here, past), origin, &mut known, rec)
     }
 
-    /// Whether the result of a function type is objective, with its binders
-    /// open and the facts `Objective` in scope (`lang.md` 3.8). A result that
-    /// is not decided is not.
+    /// Whether the lambda `node` may capture what is not objective, by the
+    /// function type the place gives it, or else by its own: its telescope
+    /// is typed, and its result is what its body gives, so a lambda given
+    /// through a field, or in an erased term, is read as one the place types.
     ///
     /// # Cost
     ///
-    /// One evaluation of each binder's type and of the result, the facts in
-    /// scope read once, and one [`objective`] of the result.
+    /// One [`type_of_at`] of the lambda where no type is given, then one
+    /// [`Walk::gives_objective`].
+    fn captures_freely(
+        &mut self,
+        node: TermId,
+        expected: Option<(crate::value::Closure<'r>, PiClass)>,
+        rec: u32,
+    ) -> Result<bool, CoreError> {
+        let typed = match expected {
+            Some(given) => Some(given),
+            None => match type_of_at(self.cx, self.levels, &mut self.locals, node, rec) {
+                Ok(ty) => match force_at(self.cx, ty, rec)? {
+                    Value::Pi(closure, kind) => Some((closure, kind)),
+                    _ => None,
+                },
+                Err(_) => None,
+            },
+        };
+        match &typed {
+            Some((closure, kind)) => self.gives_objective(closure, *kind, rec),
+            None => Ok(false),
+        }
+    }
+
+    /// Whether a lambda of this function type may capture what is not
+    /// objective (`lang.md` 2.5, 3.8): a `ghost function` whose result is
+    /// objective, with its binders open and the facts `Objective` in scope,
+    /// or a function to a proposition, a proof that runs nothing and whose
+    /// result is objective by its sort. A `tracked function`, and a result
+    /// that is not decided, may not.
+    ///
+    /// # Cost
+    ///
+    /// One evaluation of each binder's type and of the result; then for a
+    /// `ghost function` the facts in scope read once and one [`objective`] of
+    /// the result, and otherwise one [`class::is_claim`] of it.
     fn gives_objective(
         &mut self,
         closure: &crate::value::Closure<'r>,
+        kind: PiClass,
         rec: u32,
     ) -> Result<bool, CoreError> {
+        if kind == PiClass::Tracked {
+            return Ok(false);
+        }
         let binders = self
             .cx
             .store()
@@ -2734,8 +2772,16 @@ impl<'a, 'r> Walk<'a, 'r> {
             values.push(Value::var(level));
         }
         let result = close_body(self.cx, closure, &values, rec)?;
-        let known = self.objective_facts(rec)?;
         let opened = Lvl(depth.0.saturating_add(count(values.len())));
+        if kind == PiClass::Computed {
+            let locals = &self.locals;
+            let lookup = |level: Lvl| match level.0.checked_sub(depth.0) {
+                None => locals.ty(level).cloned(),
+                Some(at) => types.get(at as usize).cloned(),
+            };
+            return class::is_claim(self.cx, class::Locals::Lookup(opened, &lookup), &result);
+        }
+        let known = self.objective_facts(rec)?;
         let locals = &self.locals;
         let lookup = |level: Lvl| match level.0.checked_sub(depth.0) {
             None => locals.ty(level).cloned(),
@@ -2993,7 +3039,9 @@ impl<'a, 'r> Walk<'a, 'r> {
             Term::Proj(base, _, _) => self.facts_in(base, rec),
             Term::Lam(telescope, body) => {
                 let here = self.locals.len();
-                self.facts_captured((telescope, body), (here, 0), origin, rec)?;
+                if !self.captures_freely(term, None, rec)? {
+                    self.facts_captured((telescope, body), (here, 0), origin, rec)?;
+                }
                 self.open_types(telescope, origin, rec)?;
                 self.facts_in(body, rec)
             }
