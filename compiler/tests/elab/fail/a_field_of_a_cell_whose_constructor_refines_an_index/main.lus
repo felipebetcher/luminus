@@ -1,8 +1,13 @@
-// `Equal` has one constructor, but `.Reflexivity : Equal(left, left)` refines an index,
-// so a path is not allowed on it: such a value is taken apart with a binding
-// (lang.md 2.10). `left` is a parameter of the type and not a field of the
-// value. The marker is on the path.
+// A path reads a field of a value whose one constructor refines an index,
+// but a cell of such a type is not cut by field: its value is read whole
+// and taken apart there (lang.md 2.10). The marker is on the field.
 
-same: Natural.Zero == Natural.Zero = .Reflexivity;
+(Pointer, Access) = std.memory;
 
-bad: Natural = same.left;   //~ ERROR LUS2011
+Reply = type (asked: Natural) {
+    Reply(k: Natural, count: u64): Self(.Successor(k)),
+};
+
+count_at = function (at: Pointer(Reply), held: ghost Reply, read: Access(at, held, part = _)) -> u64 {
+    at.count   //~ ERROR LUS2011
+};
