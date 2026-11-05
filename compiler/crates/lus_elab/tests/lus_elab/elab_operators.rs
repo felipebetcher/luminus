@@ -253,7 +253,7 @@ pub compare = function (a: u64, b: u64) -> Decision(nat(a) < nat(b)) {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "compare");
     assert!(
-        body.contains("answer: Decision(Less(Unsigned, W64, a, b)) ="),
+        body.contains("answer: Decision(IntegerLess(Unsigned, W64, a, b)) ="),
         "{body}"
     );
 }

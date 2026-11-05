@@ -1837,3 +1837,9 @@ pub extern placed: tracked function (
     not_null: nat(address(at)) != 0,
     inside: address(at) + size(T) < power_of_two(64),
 );
+
+// ---- Instances --------------------------------------------------------------
+// The arithmetic of parts, which the table gives (lang.md 4.7).
+
+part_addition: Addition(Part) = .Addition(sum = function (p, q) { part_sum(p, q) });
+part_multiplication: Multiplication(Part) = .Multiplication(product = function (p, q) { part_of(p, q) });

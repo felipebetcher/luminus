@@ -261,7 +261,7 @@ module std.machine
   item pub Fits def after 32
   item pub Under def after 33
   item pub Misses def after 34
-  item pub Less def after 35
+  item pub IntegerLess def after 35
   item pub NotZero def after 36
   item pub Divides def after 37
   item pub DivisionMisses def after 38

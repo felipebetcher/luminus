@@ -90,12 +90,12 @@ Under = function (sign: Sign, width: Width, op: Arithmetic, a: Integer(sign, wid
 Misses erased : function (sign: Sign, width: Width, op: Arithmetic, a: Integer(sign, width), b: Integer(sign, width)) -> ghost Type
 roles Misses(sign implicit, width implicit, op positional, a positional, b positional)
 Misses = function (sign: Sign, width: Width, op: Arithmetic, a: Integer(sign, width), b: Integer(sign, width)) { match sign as _ return ghost Type { Unsigned with (_: ghost Equal(Sign, sign, Unsigned)) => Not(Fits(Unsigned, width, op, a, b)), Signed with (_: ghost Equal(Sign, sign, Signed)) => function (fits: Fits(Signed, width, op, a, b)) -> Not(Under(Signed, width, op, a, b)), }; }
-Less erased : function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width)) -> ghost Type
-roles Less(sign implicit, width implicit, a positional, b positional)
-Less = function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width)) { match sign as _ return ghost Type { Unsigned with (_: ghost Equal(Sign, sign, Unsigned)) => Lt(nat(width, a), nat(width, b)), Signed with (_: ghost Equal(Sign, sign, Signed)) => IntLt(int(Signed, width, a), int(Signed, width, b)), }; }
-LessEqual erased : function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width)) -> ghost Type
-roles LessEqual(sign implicit, width implicit, a positional, b positional)
-LessEqual = function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width)) { match sign as _ return ghost Type { Unsigned with (_: ghost Equal(Sign, sign, Unsigned)) => Le(nat(width, a), nat(width, b)), Signed with (_: ghost Equal(Sign, sign, Signed)) => IntLe(int(Signed, width, a), int(Signed, width, b)), }; }
+IntegerLess erased : function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width)) -> ghost Type
+roles IntegerLess(sign implicit, width implicit, a positional, b positional)
+IntegerLess = function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width)) { match sign as _ return ghost Type { Unsigned with (_: ghost Equal(Sign, sign, Unsigned)) => Lt(nat(width, a), nat(width, b)), Signed with (_: ghost Equal(Sign, sign, Signed)) => IntLt(int(Signed, width, a), int(Signed, width, b)), }; }
+IntegerLessOrEqual erased : function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width)) -> ghost Type
+roles IntegerLessOrEqual(sign implicit, width implicit, a positional, b positional)
+IntegerLessOrEqual = function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width)) { match sign as _ return ghost Type { Unsigned with (_: ghost Equal(Sign, sign, Unsigned)) => Le(nat(width, a), nat(width, b)), Signed with (_: ghost Equal(Sign, sign, Signed)) => IntLe(int(Signed, width, a), int(Signed, width, b)), }; }
 NotZero erased : function (sign: Sign, width: Width, b: Integer(sign, width)) -> ghost Type
 roles NotZero(sign implicit, width implicit, b positional)
 NotZero = function (sign: Sign, width: Width, b: Integer(sign, width)) { match sign as _ return ghost Type { Unsigned with (_: ghost Equal(Sign, sign, Unsigned)) => Not(Equal(Nat, nat(width, b), 0)), Signed with (_: ghost Equal(Sign, sign, Signed)) => Not(Equal(Int, int(Signed, width, b), NonNegative(0))), }; }
@@ -140,9 +140,9 @@ extern shift_left : function (sign: const Sign, width: const Width, a: Integer(s
 roles shift_left(sign implicit, width implicit, a named, b named, counts implicit, shifts implicit)
 extern shift_right : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width), counts: Counts(sign, width, b), shifts: Shifts(sign, width, b)) -> (result: Integer(sign, width), same: ShiftedRight(sign, width, result, a, b))
 roles shift_right(sign implicit, width implicit, a named, b named, counts implicit, shifts implicit)
-extern lt : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width)) -> Decision(Less(sign, width, a, b))
+extern lt : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width)) -> Decision(IntegerLess(sign, width, a, b))
 roles lt(sign implicit, width implicit, a named, b named)
-extern le : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width)) -> Decision(LessEqual(sign, width, a, b))
+extern le : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width)) -> Decision(IntegerLessOrEqual(sign, width, a, b))
 roles le(sign implicit, width implicit, a named, b named)
 extern eq : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width)) -> Decision(Equal(Integer(sign, width), a, b))
 roles eq(sign implicit, width implicit, a named, b named)

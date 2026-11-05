@@ -5622,7 +5622,7 @@ pub chunk = function (A: Type, l: List(Option(A)), j: Nat) -> List(Option(A)) {
 
 // Which of two numbers is the smaller, or that they are the same.
 Order3 = ghost type (a: Nat, b: Nat) {
-    Less(lt: a < b),
+    IntegerLess(lt: a < b),
     Same(eq: a == b),
     More(gt: b < a),
 };
@@ -5632,7 +5632,7 @@ compare3 = function (a: Nat, b: Nat) -> Order3(a, b) {
         .Zero {
             match b {
                 .Zero { .Same(.Refl) }
-                .Succ(_) { .Less(_) }
+                .Succ(_) { .IntegerLess(_) }
             }
         }
         .Succ(a1) {
@@ -5640,7 +5640,7 @@ compare3 = function (a: Nat, b: Nat) -> Order3(a, b) {
                 .Zero { .More(_) }
                 .Succ(b1) {
                     match self(a = a1, b = b1) {
-                        .Less(lt) { .Less(_) }
+                        .IntegerLess(lt) { .IntegerLess(_) }
                         .Same(eq) { .Same(congruence(function (k) { Nat.Succ(k) }, eq)) }
                         .More(gt) { .More(_) }
                     }

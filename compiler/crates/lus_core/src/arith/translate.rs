@@ -2817,7 +2817,7 @@ fn is_nat<'r>(cx: &Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<bool, 
 /// Both are definitions by cases on `x` and `y` (`lang.md` 2.11), so a
 /// forced one is a `match` on a variable and names neither. The type is
 /// unfolded one call at a time instead, until the call is one of the two:
-/// `Less(sign, width, a, b)` of `machine.lus` at a signed type is
+/// `IntegerLess(sign, width, a, b)` of `machine.lus` at a signed type is
 /// `IntLt(int(a), int(b))` after one step.
 ///
 /// # Cost

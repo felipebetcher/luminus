@@ -68,7 +68,7 @@ struct Fixture {
     /// The orders of `Int`.
     int_le: GlobalId,
     int_lt: GlobalId,
-    /// `Less(a, b)`, a definition whose body is `IntLt(int(.Signed, .W8, a),
+    /// `IntegerLess(a, b)`, a definition whose body is `IntLt(int(.Signed, .W8, a),
     /// int(.Signed, .W8, b))`.
     less: GlobalId,
 }
@@ -176,7 +176,7 @@ impl Fixture {
         }
         let body = p.call(int_lt, &sides);
         let body = p.b.lam(&[a, b], body);
-        let less = p.b.define("Less", ty, body);
+        let less = p.b.define("IntegerLess", ty, body);
 
         let builtins = p.b.signature.builtins_mut();
         builtins.set(Known::PreludeInt, Found::Type(int));
@@ -697,7 +697,7 @@ fn an_order_of_int_is_read_through_the_definition_that_gives_it() {
     let goal = f.call(f.less, &[a, b]);
     let (cx, _) = f.take_cx(&region);
     let goal = value(&cx, goal, 2);
-    // `Less(a, b)` is `IntLt(int(a), int(b))` after one step.
+    // `IntegerLess(a, b)` is `IntLt(int(a), int(b))` after one step.
     let Some((strict, _, _)) = ok(int_order(&cx, &goal)) else {
         panic!("the definition was not read as an order of `Int`");
     };

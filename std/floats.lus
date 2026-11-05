@@ -899,3 +899,18 @@ pub extern fused_multiply_add: function (
 // nothing; of a NaN it gives any NaN.
 pub extern to_precision: function (from: const Precision, precision: const Precision, x: Float(from))
     -> (result: Float(precision), same: Gives(precision, converted_outcome(from, precision, bits_of(x)), bits_of(result)));
+
+// ---- Instances ------------------------------------------------------------
+// The arithmetic of each float type, which the table gives (lang.md 4.7). A
+// float operation rounds and owes nothing. Floats have no order trait: the
+// `<=` of IEEE 754 is no order.
+
+f32_addition: Addition(f32) = .Addition(sum = function (a, b) { a + b });
+f32_subtraction: Subtraction(f32) = .Subtraction(difference = function (a, b) { a - b });
+f32_multiplication: Multiplication(f32) = .Multiplication(product = function (a, b) { a * b });
+f32_division: Division(f32) = .Division(quotient = function (a, b) { a / b });
+
+f64_addition: Addition(f64) = .Addition(sum = function (a, b) { a + b });
+f64_subtraction: Subtraction(f64) = .Subtraction(difference = function (a, b) { a - b });
+f64_multiplication: Multiplication(f64) = .Multiplication(product = function (a, b) { a * b });
+f64_division: Division(f64) = .Division(quotient = function (a, b) { a / b });

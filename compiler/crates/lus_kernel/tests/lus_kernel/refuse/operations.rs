@@ -729,7 +729,7 @@ impl Decisions {
         let fx = &mut world.m.fx;
         let sort = fx.sort();
         let family = fx.b.pi(&operands, sort);
-        let less = fx.declare("Less", family, None, GlobalKind::Extern, true);
+        let less = fx.declare("IntegerLess", family, None, GlobalKind::Extern, true);
 
         // extern lt: function (...) -> Dec(Less(sign, width, a, b));
         let vars = [3, 2, 1, 0].map(|ix| fx.var(ix));

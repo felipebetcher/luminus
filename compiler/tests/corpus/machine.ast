@@ -1241,7 +1241,7 @@
                               (name a))
                             (arg
                               (name b))))))))))))))))
-(def (pub) Less
+(def (pub) IntegerLess
   (function
     (binder sign
       (type
@@ -2519,7 +2519,7 @@
           (name Decision)
           (arg
             (call
-              (name Less)
+              (name IntegerLess)
               (arg
                 (name a))
               (arg

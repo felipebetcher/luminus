@@ -1431,6 +1431,184 @@ pub int_le_dec = ghost function (x: Int, y: Int) -> Decision(x <= y) {
     }
 };
 
+// ---- Orders and operations ------------------------------------------------
+// One trait for each operation (lang.md 4.7). An instance is passed as a key
+// where code calls through it and as an erased binder where only types name
+// it. At a number of the language the checker fills it from a fixed table,
+// as it takes the extern of an operator (lang.md 2.12), and writing that
+// instance is an error.
+
+// Which of three claims holds, with its proof. `free` before `type` says that
+// the tag runs, as it does for Decision.
+pub Comparison = free type (Smaller: ghost Type, Same: ghost Type, Larger: ghost Type) {
+    pub Less(proof: Smaller),
+    pub Equal(proof: Same),
+    pub Greater(proof: Larger),
+};
+
+// One of two claims.
+pub Or = prop type (A: ghost Type, B: ghost Type) {
+    pub Left(proof: A),
+    pub Right(proof: B),
+};
+
+// A total order. Its laws are in goal form, so 3.1 decides them where `Less`
+// is arithmetic, and `trichotomy` computes, so a proof splits on two values
+// with no classical axiom.
+pub Order = ghost type (T: Type) {
+    pub Order(
+        Less: function (a: T, b: T) -> ghost Type,
+        LessOrEqual: function (a: T, b: T) -> ghost Type,
+        irreflexive: function (a: T) -> Not(Less(a, a)),
+        transitive: function (a: T, b: T, c: T, ab: Less(a, b), bc: Less(b, c)) -> Less(a, c),
+        trichotomy: ghost function (a: T, b: T) -> Comparison(Less(a, b), a == b, Less(b, a)),
+        to_less_or_equal: function (a: T, b: T, no_less: Not(Less(b, a))) -> LessOrEqual(a, b),
+        from_less_or_equal: function (a: T, b: T, at_most: LessOrEqual(a, b)) -> Not(Less(b, a)),
+    ),
+};
+
+// A total order on copyable data, and the comparison that runs.
+pub DecidableOrder = free type (T: free Type) {
+    pub DecidableOrder(
+        order: Order(T),
+        decide: function (a: T, b: T) -> Comparison(order.Less(a, b), a == b, order.Less(b, a)),
+    ),
+};
+
+// The equality of copyable data, decided in code.
+pub DecidableEquality = free type (T: free Type) {
+    pub DecidableEquality(decide: function (a: T, b: T) -> Decision(a == b)),
+};
+
+// The operations of arithmetic. Each owes what its `Owes` says, nothing by
+// default; the class of the operation is that of `T` at the instance.
+pub Addition = type (T: Type) {
+    pub Addition(
+        Owes: function (a: T, b: T) -> ghost Type = function (a, b) { Unit },
+        sum: function (a: T, b: T, owes: Owes(a, b)) -> T,
+    ),
+};
+
+pub Subtraction = type (T: Type) {
+    pub Subtraction(
+        Owes: function (a: T, b: T) -> ghost Type = function (a, b) { Unit },
+        difference: function (a: T, b: T, owes: Owes(a, b)) -> T,
+    ),
+};
+
+pub Multiplication = type (T: Type) {
+    pub Multiplication(
+        Owes: function (a: T, b: T) -> ghost Type = function (a, b) { Unit },
+        product: function (a: T, b: T, owes: Owes(a, b)) -> T,
+    ),
+};
+
+pub Division = type (T: Type) {
+    pub Division(
+        Owes: function (a: T, b: T) -> ghost Type = function (a, b) { Unit },
+        quotient: function (a: T, b: T, owes: Owes(a, b)) -> T,
+    ),
+};
+
+pub Remainder = type (T: Type) {
+    pub Remainder(
+        Owes: function (a: T, b: T) -> ghost Type = function (a, b) { Unit },
+        remainder: function (a: T, b: T, owes: Owes(a, b)) -> T,
+    ),
+};
+
+// Which of two numbers is below the other, by recursion on both.
+nat_compare = ghost function (a: Nat, b: Nat) -> Comparison(a < b, a == b, b < a) {
+    match a {
+        .Zero {
+            match b {
+                .Zero { .Equal(proof = .Refl) }
+                .Succ(b1) { .Less }
+            }
+        }
+        .Succ(a1) {
+            match b {
+                .Zero { .Greater }
+                .Succ(b1) {
+                    match self(a = a1, b = b1) {
+                        .Less { .Less }
+                        .Equal(proof = same) { .Equal(proof = congruence(function (x) { Nat.Succ(x) }, same)) }
+                        .Greater { .Greater }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// Which of two integers is below the other.
+int_compare = ghost function (x: Int, y: Int) -> Comparison(x < y, x == y, y < x) {
+    match eq_int(x = x, y = y) {
+        .Yes(proof = same) { .Equal(proof = same) }
+        .No(refutation = differ) {
+            match int_le_dec(x, y) {
+                .Yes(proof = at_most) { .Less }
+                .No(refutation = above) { .Greater }
+            }
+        }
+    }
+};
+
+// The instances of the numbers of the prelude, which the table gives.
+nat_order: Order(Nat) = .Order(Lt, Le, _, _, nat_compare, _, _);
+int_order: Order(Int) = .Order(IntLt, IntLe, _, _, int_compare, _, _);
+
+nat_addition: Addition(Nat) = .Addition(sum = function (a, b) { a + b });
+nat_subtraction: Subtraction(Nat) = .Subtraction(
+    difference = function (a, b, owes = fits) { a - b },
+    Owes = function (a, b) { b <= a },
+);
+nat_multiplication: Multiplication(Nat) = .Multiplication(product = function (a, b) { a * b });
+nat_division: Division(Nat) = .Division(
+    quotient = function (a, b, owes = nonzero) { a / b },
+    Owes = function (a, b) { b != 0 },
+);
+nat_remainder: Remainder(Nat) = .Remainder(
+    remainder = function (a, b, owes = nonzero) { a % b },
+    Owes = function (a, b) { b != 0 },
+);
+
+int_addition: Addition(Int) = .Addition(sum = function (a, b) { a + b });
+int_subtraction: Subtraction(Int) = .Subtraction(difference = function (a, b) { a - b });
+int_multiplication: Multiplication(Int) = .Multiplication(product = function (a, b) { a * b });
+int_division: Division(Int) = .Division(
+    quotient = function (a, b, owes = nonzero) { a / b },
+    Owes = function (a, b) { b != 0 },
+);
+int_remainder: Remainder(Int) = .Remainder(
+    remainder = function (a, b, owes = nonzero) { a % b },
+    Owes = function (a, b) { b != 0 },
+);
+
+// One function for each operation, which reads an instance of its trait.
+// Where the table fills the instance, the name is the operator written out,
+// and it stands unapplied: `Sorted(Less, items)`.
+pub Less = function (T: Type, order: Order(T), a: T, b: T) -> ghost Type { order.Less(a, b) };
+pub LessOrEqual = function (T: Type, order: Order(T), a: T, b: T) -> ghost Type {
+    order.LessOrEqual(a, b)
+};
+
+pub sum = function (T: Type, addition: const Addition(T), a: T, b: T, owes: addition.Owes(a, b)) -> T {
+    addition.sum(a, b, owes = owes)
+};
+pub difference = function (T: Type, subtraction: const Subtraction(T), a: T, b: T, owes: subtraction.Owes(a, b)) -> T {
+    subtraction.difference(a, b, owes = owes)
+};
+pub product = function (T: Type, multiplication: const Multiplication(T), a: T, b: T, owes: multiplication.Owes(a, b)) -> T {
+    multiplication.product(a, b, owes = owes)
+};
+pub quotient = function (T: Type, division: const Division(T), a: T, b: T, owes: division.Owes(a, b)) -> T {
+    division.quotient(a, b, owes = owes)
+};
+pub remainder = function (T: Type, remainder: const Remainder(T), a: T, b: T, owes: remainder.Owes(a, b)) -> T {
+    remainder.remainder(a, b, owes = owes)
+};
+
 // ---- Depth -----------------------------------------------------------------
 // depth(P) is the largest bound of a Mask that the type P reaches, and 0 when
 // it reaches none (lang.md 3.6). The checker computes it by looking at P, as it

@@ -5034,7 +5034,7 @@
                       (name Not)
                       (arg
                         (call
-                          (name Less)
+                          (name IntegerLess)
                           (arg
                             (name descriptor))
                           (arg
@@ -7253,7 +7253,7 @@
                       (name Not)
                       (arg
                         (call
-                          (name Less)
+                          (name IntegerLess)
                           (arg
                             (name descriptor))
                           (arg
@@ -7375,7 +7375,7 @@
                     (name Not)
                     (arg
                       (call
-                        (name Less)
+                        (name IntegerLess)
                         (arg
                           (name descriptor))
                         (arg

@@ -2,7 +2,7 @@
 //! names an operator is the one spelling of.
 //!
 //! Where a type is expected a comparison is its claim: `a < b` is
-//! `Less(a, b)` on two integers of one type, `Lt(a, b)` on two `Nat`, and
+//! `IntegerLess(a, b)` on two integers of one type, `Lt(a, b)` on two `Nat`, and
 //! `a == b` is `Equal(a, b)`. Where a `Nat` or an `Int` is expected, `+`, `-`,
 //! `*`, `/` and `%` are the functions of those numbers, with no width, and
 //! an operand of a machine type is read by `nat` or `int`. Any other

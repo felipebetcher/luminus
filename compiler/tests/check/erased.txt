@@ -254,7 +254,7 @@ std/machine.lus
   Fits: erased
   Under: erased
   Misses: erased
-  Less: erased
+  IntegerLess: erased
   NotZero: erased
   Divides: erased
   DivisionMisses: erased

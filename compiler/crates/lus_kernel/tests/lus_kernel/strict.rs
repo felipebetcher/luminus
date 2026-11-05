@@ -41,7 +41,7 @@ struct Fx {
     integer: GlobalId,
     unsigned: CtorId,
     w64: CtorId,
-    /// `extern Less: function (ghost sign, ghost width, a, b) -> Type`.
+    /// `extern IntegerLess: function (ghost sign, ghost width, a, b) -> Type`.
     less: GlobalId,
     eq: TypeConId,
     refl: CtorId,
@@ -57,7 +57,7 @@ struct Fx {
     sub: GlobalId,
     /// `extern puts: function (x: u64) -> u64;`, which has no equation.
     puts: GlobalId,
-    /// `extern lemma: function (x: u64) -> Less(x, x);`, a proof.
+    /// `extern lemma: function (x: u64) -> IntegerLess(x, x);`, a proof.
     lemma: GlobalId,
     /// `extern scan: function (input: u64, n: const u64) -> u64;`.
     scan: GlobalId,
@@ -202,7 +202,7 @@ impl Fx {
         [sign, width, a, b]
     }
 
-    /// `Less(sign, width, a, b)` under the binders of an operation.
+    /// `IntegerLess(sign, width, a, b)` under the binders of an operation.
     fn less_under_operands(&mut self) -> TermId {
         let vars = [3, 2, 1, 0].map(|ix| self.b.var(ix));
         let head = self.b.global(self.less);
@@ -217,7 +217,7 @@ impl Fx {
         self.eq_of(of, a, b)
     }
 
-    /// `Less`, the four operations and the decided holes of the proofs of
+    /// `IntegerLess`, the four operations and the decided holes of the proofs of
     /// `lt` and `eq`, each of the goal `function (sign, width, a, b) -> G`,
     /// as the elaborator makes them. The kernel types an application of one
     /// by the equation, never by `G`.
@@ -226,7 +226,7 @@ impl Fx {
         let operands = self.operands();
         let sort = self.b.sort();
         let ty = self.b.pi(&operands, sort);
-        self.less = self.b.declare("Less", ty);
+        self.less = self.b.declare("IntegerLess", ty);
 
         // extern lt: function (ghost sign, ghost width, a, b) -> Dec(Less(sign, width, a, b));
         let operands = self.operands();
@@ -360,7 +360,7 @@ impl Fx {
         ))
     }
 
-    /// `Less(.Unsigned, .W64, a, b)`.
+    /// `IntegerLess(.Unsigned, .W64, a, b)`.
     fn less_of(&mut self, a: TermId, b: TermId) -> TermId {
         let [sign, width] = self.keys();
         let head = self.b.global(self.less);

@@ -308,7 +308,7 @@ pub Misses = function (
 };
 
 // The order of two integers of one type: `a < b`, and `a <= b`.
-pub Less = function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width))
+pub IntegerLess = function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width))
     -> ghost Type {
     match sign {
         .Unsigned { nat(a) < nat(b) }
@@ -316,7 +316,7 @@ pub Less = function (sign: Sign, width: Width, a: Integer(sign, width), b: Integ
     }
 };
 
-pub LessEqual = function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width))
+pub IntegerLessOrEqual = function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width))
     -> ghost Type {
     match sign {
         .Unsigned { nat(a) <= nat(b) }
@@ -849,3 +849,432 @@ pub extern wrapping_convert: function (
     width: const Width,
     x: Integer(from_sign, from_width),
 ) -> (to: Integer(sign, width), same: pattern(to) == modulo(x, power_of_two(bits(width))));
+
+// ---- Instances ------------------------------------------------------------
+// The order, the equality and the arithmetic of each integer type, which the
+// table gives (lang.md 4.7). Each comparison is one instruction, and what an
+// operation owes is what its operator owes (lang.md 2.12).
+
+u8_compare = function (a: u8, b: u8) -> Comparison(a < b, a == b, b < a) {
+    match a < b {
+        .Yes(proof = less) { .Less(proof = less) }
+        .No(refutation = not_less) {
+            match a == b {
+                .Yes(proof = same) { .Equal(proof = same) }
+                .No(refutation = differ) { .Greater }
+            }
+        }
+    }
+};
+u8_order: DecidableOrder(u8) = .DecidableOrder(
+    decide = u8_compare,
+    order = .Order(
+        function (a, b) { a < b },
+        function (a, b) { a <= b },
+        _,
+        _,
+        function (a = a, b = b) { u8_compare(a, b) },
+        _,
+        _,
+    ),
+);
+u8_equality: DecidableEquality(u8) = .DecidableEquality(decide = function (a, b) { a == b });
+u8_addition: Addition(u8) = .Addition(
+    sum = function (a, b, owes = (fits, under)) { a + b },
+    Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
+);
+u8_subtraction: Subtraction(u8) = .Subtraction(
+    difference = function (a, b, owes = (fits, under)) { a - b },
+    Owes = function (a, b) { (fits: Fits(.Difference, a, b), under: Under(.Difference, a, b)) },
+);
+u8_multiplication: Multiplication(u8) = .Multiplication(
+    product = function (a, b, owes = (fits, under)) { a * b },
+    Owes = function (a, b) { (fits: Fits(.Product, a, b), under: Under(.Product, a, b)) },
+);
+u8_exact_quotient = function (a: u8, b: u8, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> u8 {
+    (nonzero, divides) = owes;
+    div_exact(a, b, not_zero = nonzero, divides = divides).quotient
+};
+u8_division: Division(u8) = .Division(
+    quotient = u8_exact_quotient,
+    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
+);
+u8_exact_remainder = function (a: u8, b: u8, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> u8 {
+    (nonzero, divides) = owes;
+    rem_exact(a, b, not_zero = nonzero, divides = divides).remainder
+};
+u8_remainder: Remainder(u8) = .Remainder(
+    remainder = u8_exact_remainder,
+    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
+);
+
+u16_compare = function (a: u16, b: u16) -> Comparison(a < b, a == b, b < a) {
+    match a < b {
+        .Yes(proof = less) { .Less(proof = less) }
+        .No(refutation = not_less) {
+            match a == b {
+                .Yes(proof = same) { .Equal(proof = same) }
+                .No(refutation = differ) { .Greater }
+            }
+        }
+    }
+};
+u16_order: DecidableOrder(u16) = .DecidableOrder(
+    decide = u16_compare,
+    order = .Order(
+        function (a, b) { a < b },
+        function (a, b) { a <= b },
+        _,
+        _,
+        function (a = a, b = b) { u16_compare(a, b) },
+        _,
+        _,
+    ),
+);
+u16_equality: DecidableEquality(u16) = .DecidableEquality(decide = function (a, b) { a == b });
+u16_addition: Addition(u16) = .Addition(
+    sum = function (a, b, owes = (fits, under)) { a + b },
+    Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
+);
+u16_subtraction: Subtraction(u16) = .Subtraction(
+    difference = function (a, b, owes = (fits, under)) { a - b },
+    Owes = function (a, b) { (fits: Fits(.Difference, a, b), under: Under(.Difference, a, b)) },
+);
+u16_multiplication: Multiplication(u16) = .Multiplication(
+    product = function (a, b, owes = (fits, under)) { a * b },
+    Owes = function (a, b) { (fits: Fits(.Product, a, b), under: Under(.Product, a, b)) },
+);
+u16_exact_quotient = function (a: u16, b: u16, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> u16 {
+    (nonzero, divides) = owes;
+    div_exact(a, b, not_zero = nonzero, divides = divides).quotient
+};
+u16_division: Division(u16) = .Division(
+    quotient = u16_exact_quotient,
+    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
+);
+u16_exact_remainder = function (a: u16, b: u16, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> u16 {
+    (nonzero, divides) = owes;
+    rem_exact(a, b, not_zero = nonzero, divides = divides).remainder
+};
+u16_remainder: Remainder(u16) = .Remainder(
+    remainder = u16_exact_remainder,
+    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
+);
+
+u32_compare = function (a: u32, b: u32) -> Comparison(a < b, a == b, b < a) {
+    match a < b {
+        .Yes(proof = less) { .Less(proof = less) }
+        .No(refutation = not_less) {
+            match a == b {
+                .Yes(proof = same) { .Equal(proof = same) }
+                .No(refutation = differ) { .Greater }
+            }
+        }
+    }
+};
+u32_order: DecidableOrder(u32) = .DecidableOrder(
+    decide = u32_compare,
+    order = .Order(
+        function (a, b) { a < b },
+        function (a, b) { a <= b },
+        _,
+        _,
+        function (a = a, b = b) { u32_compare(a, b) },
+        _,
+        _,
+    ),
+);
+u32_equality: DecidableEquality(u32) = .DecidableEquality(decide = function (a, b) { a == b });
+u32_addition: Addition(u32) = .Addition(
+    sum = function (a, b, owes = (fits, under)) { a + b },
+    Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
+);
+u32_subtraction: Subtraction(u32) = .Subtraction(
+    difference = function (a, b, owes = (fits, under)) { a - b },
+    Owes = function (a, b) { (fits: Fits(.Difference, a, b), under: Under(.Difference, a, b)) },
+);
+u32_multiplication: Multiplication(u32) = .Multiplication(
+    product = function (a, b, owes = (fits, under)) { a * b },
+    Owes = function (a, b) { (fits: Fits(.Product, a, b), under: Under(.Product, a, b)) },
+);
+u32_exact_quotient = function (a: u32, b: u32, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> u32 {
+    (nonzero, divides) = owes;
+    div_exact(a, b, not_zero = nonzero, divides = divides).quotient
+};
+u32_division: Division(u32) = .Division(
+    quotient = u32_exact_quotient,
+    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
+);
+u32_exact_remainder = function (a: u32, b: u32, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> u32 {
+    (nonzero, divides) = owes;
+    rem_exact(a, b, not_zero = nonzero, divides = divides).remainder
+};
+u32_remainder: Remainder(u32) = .Remainder(
+    remainder = u32_exact_remainder,
+    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
+);
+
+u64_compare = function (a: u64, b: u64) -> Comparison(a < b, a == b, b < a) {
+    match a < b {
+        .Yes(proof = less) { .Less(proof = less) }
+        .No(refutation = not_less) {
+            match a == b {
+                .Yes(proof = same) { .Equal(proof = same) }
+                .No(refutation = differ) { .Greater }
+            }
+        }
+    }
+};
+u64_order: DecidableOrder(u64) = .DecidableOrder(
+    decide = u64_compare,
+    order = .Order(
+        function (a, b) { a < b },
+        function (a, b) { a <= b },
+        _,
+        _,
+        function (a = a, b = b) { u64_compare(a, b) },
+        _,
+        _,
+    ),
+);
+u64_equality: DecidableEquality(u64) = .DecidableEquality(decide = function (a, b) { a == b });
+u64_addition: Addition(u64) = .Addition(
+    sum = function (a, b, owes = (fits, under)) { a + b },
+    Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
+);
+u64_subtraction: Subtraction(u64) = .Subtraction(
+    difference = function (a, b, owes = (fits, under)) { a - b },
+    Owes = function (a, b) { (fits: Fits(.Difference, a, b), under: Under(.Difference, a, b)) },
+);
+u64_multiplication: Multiplication(u64) = .Multiplication(
+    product = function (a, b, owes = (fits, under)) { a * b },
+    Owes = function (a, b) { (fits: Fits(.Product, a, b), under: Under(.Product, a, b)) },
+);
+u64_exact_quotient = function (a: u64, b: u64, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> u64 {
+    (nonzero, divides) = owes;
+    div_exact(a, b, not_zero = nonzero, divides = divides).quotient
+};
+u64_division: Division(u64) = .Division(
+    quotient = u64_exact_quotient,
+    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
+);
+u64_exact_remainder = function (a: u64, b: u64, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> u64 {
+    (nonzero, divides) = owes;
+    rem_exact(a, b, not_zero = nonzero, divides = divides).remainder
+};
+u64_remainder: Remainder(u64) = .Remainder(
+    remainder = u64_exact_remainder,
+    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
+);
+
+i8_compare = function (a: i8, b: i8) -> Comparison(a < b, a == b, b < a) {
+    match a < b {
+        .Yes(proof = less) { .Less(proof = less) }
+        .No(refutation = not_less) {
+            match a == b {
+                .Yes(proof = same) { .Equal(proof = same) }
+                .No(refutation = differ) { .Greater }
+            }
+        }
+    }
+};
+i8_order: DecidableOrder(i8) = .DecidableOrder(
+    decide = i8_compare,
+    order = .Order(
+        function (a, b) { a < b },
+        function (a, b) { a <= b },
+        _,
+        _,
+        function (a = a, b = b) { i8_compare(a, b) },
+        _,
+        _,
+    ),
+);
+i8_equality: DecidableEquality(i8) = .DecidableEquality(decide = function (a, b) { a == b });
+i8_addition: Addition(i8) = .Addition(
+    sum = function (a, b, owes = (fits, under)) { a + b },
+    Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
+);
+i8_subtraction: Subtraction(i8) = .Subtraction(
+    difference = function (a, b, owes = (fits, under)) { a - b },
+    Owes = function (a, b) { (fits: Fits(.Difference, a, b), under: Under(.Difference, a, b)) },
+);
+i8_multiplication: Multiplication(i8) = .Multiplication(
+    product = function (a, b, owes = (fits, under)) { a * b },
+    Owes = function (a, b) { (fits: Fits(.Product, a, b), under: Under(.Product, a, b)) },
+);
+i8_exact_quotient = function (a: i8, b: i8, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> i8 {
+    (nonzero, divides) = owes;
+    div_exact(a, b, not_zero = nonzero, divides = divides).quotient
+};
+i8_division: Division(i8) = .Division(
+    quotient = i8_exact_quotient,
+    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
+);
+i8_exact_remainder = function (a: i8, b: i8, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> i8 {
+    (nonzero, divides) = owes;
+    rem_exact(a, b, not_zero = nonzero, divides = divides).remainder
+};
+i8_remainder: Remainder(i8) = .Remainder(
+    remainder = i8_exact_remainder,
+    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
+);
+
+i16_compare = function (a: i16, b: i16) -> Comparison(a < b, a == b, b < a) {
+    match a < b {
+        .Yes(proof = less) { .Less(proof = less) }
+        .No(refutation = not_less) {
+            match a == b {
+                .Yes(proof = same) { .Equal(proof = same) }
+                .No(refutation = differ) { .Greater }
+            }
+        }
+    }
+};
+i16_order: DecidableOrder(i16) = .DecidableOrder(
+    decide = i16_compare,
+    order = .Order(
+        function (a, b) { a < b },
+        function (a, b) { a <= b },
+        _,
+        _,
+        function (a = a, b = b) { i16_compare(a, b) },
+        _,
+        _,
+    ),
+);
+i16_equality: DecidableEquality(i16) = .DecidableEquality(decide = function (a, b) { a == b });
+i16_addition: Addition(i16) = .Addition(
+    sum = function (a, b, owes = (fits, under)) { a + b },
+    Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
+);
+i16_subtraction: Subtraction(i16) = .Subtraction(
+    difference = function (a, b, owes = (fits, under)) { a - b },
+    Owes = function (a, b) { (fits: Fits(.Difference, a, b), under: Under(.Difference, a, b)) },
+);
+i16_multiplication: Multiplication(i16) = .Multiplication(
+    product = function (a, b, owes = (fits, under)) { a * b },
+    Owes = function (a, b) { (fits: Fits(.Product, a, b), under: Under(.Product, a, b)) },
+);
+i16_exact_quotient = function (a: i16, b: i16, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> i16 {
+    (nonzero, divides) = owes;
+    div_exact(a, b, not_zero = nonzero, divides = divides).quotient
+};
+i16_division: Division(i16) = .Division(
+    quotient = i16_exact_quotient,
+    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
+);
+i16_exact_remainder = function (a: i16, b: i16, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> i16 {
+    (nonzero, divides) = owes;
+    rem_exact(a, b, not_zero = nonzero, divides = divides).remainder
+};
+i16_remainder: Remainder(i16) = .Remainder(
+    remainder = i16_exact_remainder,
+    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
+);
+
+i32_compare = function (a: i32, b: i32) -> Comparison(a < b, a == b, b < a) {
+    match a < b {
+        .Yes(proof = less) { .Less(proof = less) }
+        .No(refutation = not_less) {
+            match a == b {
+                .Yes(proof = same) { .Equal(proof = same) }
+                .No(refutation = differ) { .Greater }
+            }
+        }
+    }
+};
+i32_order: DecidableOrder(i32) = .DecidableOrder(
+    decide = i32_compare,
+    order = .Order(
+        function (a, b) { a < b },
+        function (a, b) { a <= b },
+        _,
+        _,
+        function (a = a, b = b) { i32_compare(a, b) },
+        _,
+        _,
+    ),
+);
+i32_equality: DecidableEquality(i32) = .DecidableEquality(decide = function (a, b) { a == b });
+i32_addition: Addition(i32) = .Addition(
+    sum = function (a, b, owes = (fits, under)) { a + b },
+    Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
+);
+i32_subtraction: Subtraction(i32) = .Subtraction(
+    difference = function (a, b, owes = (fits, under)) { a - b },
+    Owes = function (a, b) { (fits: Fits(.Difference, a, b), under: Under(.Difference, a, b)) },
+);
+i32_multiplication: Multiplication(i32) = .Multiplication(
+    product = function (a, b, owes = (fits, under)) { a * b },
+    Owes = function (a, b) { (fits: Fits(.Product, a, b), under: Under(.Product, a, b)) },
+);
+i32_exact_quotient = function (a: i32, b: i32, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> i32 {
+    (nonzero, divides) = owes;
+    div_exact(a, b, not_zero = nonzero, divides = divides).quotient
+};
+i32_division: Division(i32) = .Division(
+    quotient = i32_exact_quotient,
+    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
+);
+i32_exact_remainder = function (a: i32, b: i32, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> i32 {
+    (nonzero, divides) = owes;
+    rem_exact(a, b, not_zero = nonzero, divides = divides).remainder
+};
+i32_remainder: Remainder(i32) = .Remainder(
+    remainder = i32_exact_remainder,
+    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
+);
+
+i64_compare = function (a: i64, b: i64) -> Comparison(a < b, a == b, b < a) {
+    match a < b {
+        .Yes(proof = less) { .Less(proof = less) }
+        .No(refutation = not_less) {
+            match a == b {
+                .Yes(proof = same) { .Equal(proof = same) }
+                .No(refutation = differ) { .Greater }
+            }
+        }
+    }
+};
+i64_order: DecidableOrder(i64) = .DecidableOrder(
+    decide = i64_compare,
+    order = .Order(
+        function (a, b) { a < b },
+        function (a, b) { a <= b },
+        _,
+        _,
+        function (a = a, b = b) { i64_compare(a, b) },
+        _,
+        _,
+    ),
+);
+i64_equality: DecidableEquality(i64) = .DecidableEquality(decide = function (a, b) { a == b });
+i64_addition: Addition(i64) = .Addition(
+    sum = function (a, b, owes = (fits, under)) { a + b },
+    Owes = function (a, b) { (fits: Fits(.Sum, a, b), under: Under(.Sum, a, b)) },
+);
+i64_subtraction: Subtraction(i64) = .Subtraction(
+    difference = function (a, b, owes = (fits, under)) { a - b },
+    Owes = function (a, b) { (fits: Fits(.Difference, a, b), under: Under(.Difference, a, b)) },
+);
+i64_multiplication: Multiplication(i64) = .Multiplication(
+    product = function (a, b, owes = (fits, under)) { a * b },
+    Owes = function (a, b) { (fits: Fits(.Product, a, b), under: Under(.Product, a, b)) },
+);
+i64_exact_quotient = function (a: i64, b: i64, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> i64 {
+    (nonzero, divides) = owes;
+    div_exact(a, b, not_zero = nonzero, divides = divides).quotient
+};
+i64_division: Division(i64) = .Division(
+    quotient = i64_exact_quotient,
+    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
+);
+i64_exact_remainder = function (a: i64, b: i64, owes: (nonzero: NotZero(b), divides: Divides(a, b))) -> i64 {
+    (nonzero, divides) = owes;
+    rem_exact(a, b, not_zero = nonzero, divides = divides).remainder
+};
+i64_remainder: Remainder(i64) = .Remainder(
+    remainder = i64_exact_remainder,
+    Owes = function (a, b) { (nonzero: NotZero(b), divides: Divides(a, b)) },
+);

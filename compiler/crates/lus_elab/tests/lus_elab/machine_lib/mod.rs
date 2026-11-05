@@ -188,14 +188,14 @@ pub Under = function (
         .Signed { int_op(op, a, b) < int_high(width) }
     }
 };
-pub Less = function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width))
+pub IntegerLess = function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width))
     -> ghost Type {
     match sign {
         .Unsigned { nat(a) < nat(b) }
         .Signed { int(a) < int(b) }
     }
 };
-pub LessEqual = function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width))
+pub IntegerLessOrEqual = function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width))
     -> ghost Type {
     match sign {
         .Unsigned { nat(a) <= nat(b) }

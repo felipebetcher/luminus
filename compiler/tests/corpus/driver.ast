@@ -39319,7 +39319,7 @@
         (binder b
           (type
             (name Nat))))
-      (ctor_decl Less
+      (ctor_decl IntegerLess
         (fields
           (binder lt
             (type
@@ -39391,7 +39391,7 @@
                       (block
                         (tail
                           (call
-                            (ctor Less)
+                            (ctor IntegerLess)
                             (arg
                               (hole))))))))))
             (branch
@@ -39426,14 +39426,14 @@
                               (arg b
                                 (name b1)))
                             (branch
-                              (ctor Less
+                              (ctor IntegerLess
                                 (fields
                                   (field_pat
                                     (name lt))))
                               (block
                                 (tail
                                   (call
-                                    (ctor Less)
+                                    (ctor IntegerLess)
                                     (arg
                                       (hole))))))
                             (branch

@@ -4884,7 +4884,7 @@ and each is one instruction (section 5):
 | `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact` | `+`, `-`, `*`, `/` and `%`. Each owes what section 2.12 says, and gives the result with the equation between its value and what it computes |
 | `and`, `or`, `xor` | the and, the or and the exclusive or of the bits of two integers. They owe nothing, and no operator stands for one (section 2.12) |
 | `shift_left`, `shift_right` | the bits shifted by a count below the width (section 2.12). No operator stands for one |
-| `lt`, `le`, `eq`, `ne` | `<`, `<=`, `==` and `!=`, and `>` and `>=` with the operands the other way round. Each gives a `Decision`: of `Less(a, b)` and `LessEqual(a, b)`, the orders of the two values, of `Equal(a, b)`, and of `Not(Equal(a, b))` |
+| `lt`, `le`, `eq`, `ne` | `<`, `<=`, `==` and `!=`, and `>` and `>=` with the operands the other way round. Each gives a `Decision`: of `IntegerLess(a, b)` and `IntegerLessOrEqual(a, b)`, the orders of the two values, of `Equal(a, b)`, and of `Not(Equal(a, b))` |
 | `wrapping_sum`, `wrapping_difference`, `wrapping_product` | the wrapping forms. They owe nothing, and give the value modulo `power_of_two` of the width. No operator stands for one |
 | `checked_sum`, `checked_difference`, `checked_product`, `checked_quotient`, `checked_remainder`, `checked_shift_left`, `checked_shift_right` | the checked forms. Each decides when the program runs what its operator or its function owes, and gives a `Result` whose `.Error` carries the refutation |
 | `convert`, `checked_convert`, `wrapping_convert` | the conversions (below) |
@@ -4927,8 +4927,8 @@ operands are of an unsigned type. A binder whose branch is `Unit` is left out
 | `Fits(op, a, b)` | for `.Difference`, `Le(nat(b), nat(a))`; for any other, `Lt(nat_op(op, nat(a), nat(b)), power_of_two(bits(width)))` | `IntLe(int_low(width), int_op(op, int(a), int(b)))` |
 | `Under(op, a, b)` | `Unit` | `IntLt(int_op(op, int(a), int(b)), int_high(width))` |
 | `Misses(op, a, b)` | `Not(Fits(op, a, b))` | a function from `Fits(op, a, b)` to `Not(Under(op, a, b))` |
-| `Less(a, b)` | `Lt(nat(a), nat(b))` | `IntLt(int(a), int(b))` |
-| `LessEqual(a, b)` | `Le(nat(a), nat(b))` | `IntLe(int(a), int(b))` |
+| `IntegerLess(a, b)` | `Lt(nat(a), nat(b))` | `IntLt(int(a), int(b))` |
+| `IntegerLessOrEqual(a, b)` | `Le(nat(a), nat(b))` | `IntLe(int(a), int(b))` |
 | `NotZero(b)` | `Not(Equal(nat(b), 0))` | `Not(Equal(int(b), 0))` |
 | `Divides(a, b)` | `Unit` | a function from `Equal(int(a), int_low(width))` to `Not(Equal(int(b), -1))` |
 | `DivisionMisses(a, b)` | `Equal(nat(b), 0)` | a function from `Not(Equal(int(b), 0))` to `Equal(int(a), int_low(width))` and `Equal(int(b), -1)` |
@@ -5193,8 +5193,8 @@ their width:
 | `a - b` | `sub_exact` | that the difference fits: on an unsigned type `b <= a`, and on a signed type the same two bounds of `int_sub(int(a), int(b))` |
 | `a * b` | `mul_exact` | that the product fits, as the sum does. By a literal it is decided. A product of two variables is one atom of 3.1, so it takes a proof in scope that bounds it, or the program calls `checked_product` |
 | `a / b`, `a % b` | `div_exact`, `rem_exact` | that the divisor is not zero, `NotZero(b)`. On a signed type also `Divides(a, b)`: the divisor is not `-1` where the dividend is the lowest value of the type, the one quotient that does not fit. By a literal both are decided |
-| `a < b`, `a <= b` | `lt`, `le` | nothing; the value is a `Decision(Less(a, b))` or a `Decision(LessEqual(a, b))`, the order of the two values |
-| `a > b`, `a >= b` | `lt`, `le` of `b` and `a` | nothing; the value is a `Decision(Less(b, a))` or a `Decision(LessEqual(b, a))` |
+| `a < b`, `a <= b` | `lt`, `le` | nothing; the value is a `Decision(IntegerLess(a, b))` or a `Decision(IntegerLessOrEqual(a, b))`, the order of the two values |
+| `a > b`, `a >= b` | `lt`, `le` of `b` and `a` | nothing; the value is a `Decision(IntegerLess(b, a))` or a `Decision(IntegerLessOrEqual(b, a))` |
 | `a == b`, `a != b` | `eq`, `ne` | nothing; the value is a `Decision(Equal(a, b))` or a `Decision(Not(Equal(a, b)))` |
 
 Operands run left to right. Each operand that runs is bound in front of the
@@ -5268,7 +5268,7 @@ decides in code, and nothing of it runs:
 
 | Operands | `a < b` | `a <= b` | `a == b` |
 |---|---|---|---|
-| two integers of one type | `Less(a, b)` | `LessEqual(a, b)` | `Equal(a, b)` |
+| two integers of one type | `IntegerLess(a, b)` | `IntegerLessOrEqual(a, b)` | `Equal(a, b)` |
 | two floats of one type | `Before(a, b)` | `BeforeOrSame(a, b)` | `Same(a, b)` |
 | two `Nat` | `Lt(a, b)` | `Le(a, b)` | `Equal(a, b)` |
 | two `Int` | `IntLt(a, b)` | `IntLe(a, b)` | `Equal(a, b)` |
@@ -5333,8 +5333,8 @@ and says what to write:
   `int_mul`, `int_exact_div` or `int_exact_rem` called on two arguments by
   position, where a `Nat` or an `Int` is expected or an argument has a type
   of its own: `add(a, b)` is `a + b`;
-- where a type is expected, `Lt`, `Le`, `IntLt`, `IntLe`, `Less`,
-  `LessEqual`, `Before`, `BeforeOrSame`, `PartLt`, `PartLe`, `Same` or `Equal`
+- where a type is expected, `Lt`, `Le`, `IntLt`, `IntLe`, `IntegerLess`,
+  `IntegerLessOrEqual`, `Before`, `BeforeOrSame`, `PartLt`, `PartLe`, `Same` or `Equal`
   called on two arguments by position, one of which has a type of its own,
   but `Equal` of two floats or of two addresses, whose `==` is another claim;
   and `Not` of such a call of `Equal` or of `Same`, which is `!=`.
@@ -5359,7 +5359,7 @@ list, hole or lambda, and no local whose type is still to be found, as the
 parameter of a lambda with none written. The definition is checked as the
 name says, which is what the operator makes, so one run reports every such
 call. A definition of the library does not name the operator that stands
-for itself: the body of `Less` writes `nat(a) < nat(b)`.
+for itself: the body of `IntegerLess` writes `nat(a) < nat(b)`.
 
 **Hoisting.** An operator expression is hoisted, left to right, into bindings
 in front of the statement it appears in. `mid = lower + { upper - lower } / 2;`
@@ -5461,7 +5461,7 @@ function gives back several things, a value, a fact about it and a token:
   makes the type, and the loop is read again against it, which checks the
   ones left out. In a loop on `i` whose branch binds `pair: (n: u64, fits:
   Less(n, 10))`, the exit `(at = pair.n, below = pair.fits)` is left out,
-  `(at = i, below = small)` makes `(at: u64, below: Less(at, 10))`, and the
+  `(at = i, below = small)` makes `(at: u64, below: IntegerLess(at, 10))`, and the
   first exit meets it. When every exit is left out, the first one's error
   is given, LUS2002, with the type it makes written out, to declare where
   the loop is bound. A type written out checks as it is written: a later
@@ -13431,7 +13431,7 @@ the compiler's.
 | File | Contents |
 |---|---|
 | `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Equal`, `symmetry`, `transitivity`, `congruence`, `cast`, and the forms of the two that the checker writes, `congruence_with` and `cast_with` (section 3.4); `Option`, `Result`, `Decision`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `Capturable`, `NoMask`, `depth`; `Nat`, `add`, `truncated_difference`, `half`, `power_of_two`, `mul`, `nat_total_quotient`, `nat_total_remainder`, `exact_sub`, `exact_div`, `exact_rem`, `Bitwise`, `bitwise`, `nat_minimum`, `nat_maximum`, `ones`, `leading_zeros`, `trailing_zeros`, `reverse_digits`, `rotation`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`, and of the counts of bits, `ones_below`, `leading_zeros_below` and `trailing_zeros_below`; `Int`, `int_difference`, `int_negation`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_total_quotient`, `int_total_remainder`, `int_exact_div`, `int_exact_rem`, `floored_quotient`, `modulo`, `int_minimum`, `int_maximum`, `IntLe`, `IntLt`; `Accessible`, `acc_below`, `nat_well_founded`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `cons_same`, `append_nil`, `append_assoc`, `append_same`, `append_nil_front`, `append_cons_front`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `init_same`, `array_len`, `AllFull`, `OnSide`, `FilledRep`, `Full`, `full_parts` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same`, `update_update` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`, `filled_update` and `filled_at`. Every lemma has its proof. `std.prelude`, always in scope |
-| `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`, and `usize`, a name of `u64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `int_range_low` and `int_range_high`, and `int_inj`; `nat_bound`, `nat_inj` and `nonneg_inj`, proved; `pattern`; `Arithmetic`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `LessEqual`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift`, `ShiftedRight`, `Complement`, `Minimum` and `Maximum`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shift_left`, `shift_right`, `lt`, `le`, `eq` and `ne`; the wrapping forms `wrapping_sum`, `wrapping_difference` and `wrapping_product`; the checked forms `checked_sum`, `checked_difference`, `checked_product`, `checked_quotient`, `checked_remainder`, `checked_shift_left` and `checked_shift_right`; the conversions `convert`, `checked_convert` and `wrapping_convert`; the operations called by name, `not`, `count_ones`, `count_leading_zeros`, `count_trailing_zeros`, `swap_bytes`, `reverse_bits`, `min`, `max`, `rotate_left`, `rotate_right`, `wide_product`, `sum_with_carry` and `difference_with_borrow` (section 2.11). `std.machine`, always in scope |
+| `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`, and `usize`, a name of `u64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `int_range_low` and `int_range_high`, and `int_inj`; `nat_bound`, `nat_inj` and `nonneg_inj`, proved; `pattern`; `Arithmetic`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `IntegerLess`, `IntegerLessOrEqual`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift`, `ShiftedRight`, `Complement`, `Minimum` and `Maximum`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shift_left`, `shift_right`, `lt`, `le`, `eq` and `ne`; the wrapping forms `wrapping_sum`, `wrapping_difference` and `wrapping_product`; the checked forms `checked_sum`, `checked_difference`, `checked_product`, `checked_quotient`, `checked_remainder`, `checked_shift_left` and `checked_shift_right`; the conversions `convert`, `checked_convert` and `wrapping_convert`; the operations called by name, `not`, `count_ones`, `count_leading_zeros`, `count_trailing_zeros`, `swap_bytes`, `reverse_bits`, `min`, `max`, `rotate_left`, `rotate_right`, `wide_product`, `sum_with_carry` and `difference_with_borrow` (section 2.11). `std.machine`, always in scope |
 | `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `bits_inj`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negate`, `absolute`, `copy_sign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `BeforeOrSame` and `Same`, with `less`, `less_equal`, `equal` and `not_equal`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer`; the value and the rounding, the outcomes of the arithmetic, with its six externs, and `converted_outcome`, with `to_precision` (section 2.11). `std.floats` |
 | `rounding.lus` | the error of a rounding, proved (section 2.11): `unit_roundoff`, `half_least`, `least_normal`, `point_of`; `round_error`, `round_error_normal`, `round_exact`, `round_value`, `round_integer`, `round_fraction_round`; of each of `sum`, `difference`, `product`, `quotient` and `fused`, the lemmas `_rounded`, `_error` and `_error_normal`, and `sum_error_relative` and `difference_error_relative`; `sum_integer`, `difference_integer`, `product_integer`, `fused_integer`; `sterbenz`; `half_ulp`, `root_midpoint` and `square_root_midpoint`, with `isqrt_spec`; and the lemmas they stand on, of `length_of`, `floor_log2`, the digits kept and their value. `std.rounding` |
 | `simd.lus` | `Lanes`, `count`, and `Vector`, the one former of the vector types, with its sixteen definitions of 128 and 256 bits, `u8x16` to `i64x2` and `u8x32` to `i64x4`; `lane`, with `lane_bound` and `vector_inj`; `value_of` and `vector_bits`; the values of a statement, `int_before`, `nat_same`, `mask_lane`, `top_set` and `pick`; `splat`, `extract` and `insert`; `shuffled`, `indices_below` and `shuffle`; `wrapping_sum`, `wrapping_difference`, `wrapping_product`, `min` and `max`; `and`, `or`, `xor`, `not`, `shift_left`, `shift_right`, `rotate_left`, `rotate_right`, `count_ones`, `count_leading_zeros`, `count_trailing_zeros`, `swap_bytes` and `reverse_bits`; `lt`, `eq` and `select`; `sum_lanes`, `bits_lanes`, `least_lanes` and `greatest_lanes`, with `reduce_sum`, `reduce_and`, `reduce_or`, `reduce_xor`, `reduce_minimum` and `reduce_maximum`; `cell_bits`, `load_lanes`, `load_lanes_aligned`, `store_lanes` and `store_lanes_aligned` (section 2.10). `std.simd` |

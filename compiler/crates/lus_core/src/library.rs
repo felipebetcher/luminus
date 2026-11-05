@@ -586,10 +586,10 @@ table! {
     /// of two `Int`: the function its `op` names (`lang.md` 2.11).
     MachineIntOp: "machine" "int_op" Global;
     ///
-    /// `Less` and `LessEqual` of `machine.lus`, the claims of `a < b` and of
+    /// `IntegerLess` and `IntegerLessOrEqual` of `machine.lus`, the claims of `a < b` and of
     /// `a <= b` on two integers of one type (`lang.md` 2.12).
-    MachineLess: "machine" "Less" Global;
-    MachineLessEqual: "machine" "LessEqual" Global;
+    MachineLess: "machine" "IntegerLess" Global;
+    MachineLessEqual: "machine" "IntegerLessOrEqual" Global;
     MachineAddWrap: "machine" "wrapping_sum" Global;
     MachineSubWrap: "machine" "wrapping_difference" Global;
     MachineMulWrap: "machine" "wrapping_product" Global;
