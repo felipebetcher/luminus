@@ -853,7 +853,11 @@ cast along those equalities. So a `match` takes the branch of a constructor
 where the indices of the value convert with the ones the constructor fixes:
 on the constructor itself, and on a cast of it whatever indices the cast
 gives it. A value of the type at those indices is built by that constructor
-alone, and the branch reads its fields cast along the cast's equality.
+alone, and the branch reads its fields cast along the cast's equality. A
+path on a type of one such constructor reads its field the same way
+(section 2.10). Such a type has no eta: its constructor applied to the
+projections of `v` is at the indices it fixes at them, which are equal to the
+indices of `v` and in general not convertible with them.
 
 A `match` on a proof reads no constructor: a proof says nothing by its
 value. Where the proposition has one constructor, the `match` takes its branch
@@ -3621,10 +3625,21 @@ one. A `Pointer` is a `free` value and is copied.
 one field of `v`. A path may go deeper: `v.inner.field`. It needs the
 constructor to be visible (section 2.9), so outside its module a resource still
 leaves only through an exported function. A path is for a type with one
-constructor that refines no index, but a quotient, whose value only a `match`
-reads (sections 1.5 and 2.6); any other value is taken apart with a
-binding. On a some-type a path goes through to the value, and reaches a
-parameter left out by its name (section 2.3).
+constructor, but a quotient, whose value only a `match` reads (sections 1.5
+and 2.6); any other value is taken apart with a binding. On a some-type a
+path goes through to the value, and reaches a parameter left out by its name
+(section 2.3).
+
+The one constructor may refine an index. The type of a field stands under
+the parameters of the type and the projections of the fields before it, as in
+any record, and the indices of `v` are not read. So a path gives the field
+and not the equation of the index. With `full: Full(content)` of the prelude,
+whose one constructor is `Full(value: T = _, filled: Filled(value)):
+Self(.Initialized(value))`, `full.value` is a `T` and `full.filled` proves
+`Filled(full.value)`, and nothing ties `full.value` to `content`. A binding
+or a `match` gives that equation, since it unifies the indices (section
+2.6). After `mutable v.field = e;` the whole `v` is the constructor applied
+to its fields as they are then (below), at the index it fixes at them.
 
 **A record is its fields.** Usage is counted per path:
 
@@ -3647,7 +3662,9 @@ any, is at the whole use. A field that was moved out and not put back makes the
 whole use an error that names the path.
 
 What this adds to the core is projection: `v.field` is the field of a tuple or
-of a constructor application, and is stuck on anything else. A type needs it,
+of a constructor application, and on a constructor under a cast (section 1.5)
+it is the field cast along the cast's equality, as the branch of a `match`
+reads it. It is stuck on anything else. A type needs it,
 since `NaturalLess(natural(held.count), natural(held.capacity))` has no block to bind the fields in.
 Eta makes `v` its constructor applied to its projections where its type has
 one constructor and no index (section 1.5). A pattern binding, `.ArrayList(count,
@@ -3665,10 +3682,17 @@ cell of the field `f` inside the cell of `p`, the address of `p` and an offset,
 erased field and a `tracked` field occupy no cell: a path to one is a
 projection of the content, and never a load.
 
-An access to a record whose constructor is visible is **cut** into one access
-for each field in the program, at the same part, and one token more, the
-**shell** of the record. It is **mended** from the shell and the fields. The
-checker does both, where a field or the whole is asked (section 4.6):
+A cell of a type whose one constructor refines an index is not cut, and a
+path to a field of one is LUS2011: "`p` holds a `Reply`, whose constructor
+refines an index: read the cell whole to reach a field". A local with an
+address of such a type is such a cell. The value read whole is taken apart
+by a path or a binding.
+
+An access to a record whose constructor is visible and refines no index is
+**cut** into one access for each field in the program, at the same part, and
+one token more, the **shell** of the record. It is **mended** from the shell
+and the fields. The checker does both, where a field or the whole is asked
+(section 4.6):
 
 - A read or a write of `p.f` asks the access to the cell of `f`, and cuts the
   access to `p` to get it. A field is written while the others stand.
@@ -7007,7 +7031,8 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   written does not count: two spellings of one value are one unknown.
 - **Hypotheses.** Every erased variable in scope whose type has one of the goal
   forms; every such field that a pattern matched with `_` or left out (section
-  2.6); the erased fields of a record in scope (section 2.10); the equations
+  2.6); the erased fields of a record in scope whose constructor refines no
+  index (section 2.10); the equations
   that operators leave behind (section 2.12); the fact a statement `e;` leaves
   (section 2.7); the facts the checker states of the tokens in scope (section
   4.6); and the hypotheses of each branch: its `Equal(e, .C(fields))` and the
@@ -9424,8 +9449,9 @@ requests.
 
 - the `tracked` values in scope, named or not: a parameter, a variable that
   a pattern bound, a token that a statement left with no name (section 2.7);
-- the `tracked` fields of a local that holds a record, at any depth, since a
-  record is its fields (section 2.10). A field is reached only where the
+- the `tracked` fields of a local that holds a record whose constructor
+  refines no index, at any depth, since a record is its fields (section
+  2.10). A field is reached only where the
   constructor of the record is visible (section 2.9); a tuple is always
   open. With `done = loop (...) { ... };`, a
   token in the value of the loop is found as a field of `done`. So a loop
@@ -14686,7 +14712,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2008 | wrong number of arguments | The explicit parameters, by name, and how many arguments came. The same for the parameters of a lambda, the fields of a tuple value, the arguments of a `type` with parameters, and the fields a pattern takes by position. |
 | LUS2009 | no binder of that name | The name, and the binders of what is called: "`name` is not a binder of `f`". In a pattern, the fields of the constructor or of the tuple: "`name` is not a field of `.Some`". A name that the binders of a lambda or the entries of a pattern give twice is the same error. |
 | LUS2010 | a value that is not a function is called | Its type. |
-| LUS2011 | a value has no such field | The type, and its fields when it has any, the closest first. A module shows its `public` names: "`memory` has no `Hepa`". A tuple pattern of one entry that names no field of the tuple shows the closest field. A step goes through an address, so `.dereference` before a field or an index is "write `p.x`: the step goes through the address", and `.dereference` on what is no `Pointer` is "`x` points to nothing". An index on a value with no cells: its type. In an erased position a path through an address names no content, and an index step is such a path: the content is named through the access. A field of a variant whose access states no constructor: "`p` holds a `Seat`, of several constructors: `match p` to reach a field" (section 2.10). |
+| LUS2011 | a value has no such field | The type, and its fields when it has any, the closest first. A module shows its `public` names: "`memory` has no `Hepa`". A tuple pattern of one entry that names no field of the tuple shows the closest field. A step goes through an address, so `.dereference` before a field or an index is "write `p.x`: the step goes through the address", and `.dereference` on what is no `Pointer` is "`x` points to nothing". An index on a value with no cells: its type. In an erased position a path through an address names no content, and an index step is such a path: the content is named through the access. A field of a variant whose access states no constructor: "`p` holds a `Seat`, of several constructors: `match p` to reach a field" (section 2.10). A field of a cell whose one constructor refines an index: "`p` holds a `Reply`, whose constructor refines an index: read the cell whole to reach a field" (section 2.10). |
 | LUS2012 | a block has no value, and one is expected here | The block, the `;` or the binding it ends with, and the type that is expected. The fix is to drop the `;` of the last expression, or to add an expression. Where a tuple type of class `tracked` is expected a block with no value is accepted: no field of it is named, and its fields are found (section 2.7). |
 | LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `external`, or what it is when it is not a declared type: a function type, `Type`. A `match` on an address whose cell holds no `type`, or a `type` whose constructors refine an index: the type of the cell; or whose content holds a value that is no name, no path and no constructor: that value (section 2.6). |
 | LUS2014 | a constructor has no branch | The constructors that fit and have none, each as the branch to write, with its fields named. A `match` on a tuple with no branch: a tuple has one. |
