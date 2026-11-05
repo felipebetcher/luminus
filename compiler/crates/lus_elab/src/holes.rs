@@ -2534,7 +2534,7 @@ impl<'r> Decide<'_, 'r> {
             let here: &Scope = scope;
             let mut close =
                 |cx: &mut Cx<'r>, goal: &Value<'r>, terms: &[TermId], evidence: Evidence| {
-                    match closing(cx, here, here.depth, goal, terms, &[])? {
+                    match closing(cx, here, here.depth, goal, (terms, &[]), &[])? {
                         Some(closing) => decided_kept(cx, &closing, evidence, here.depth),
                         None => {
                             let closed = closed_goal(cx, here, goal)?;
@@ -2677,7 +2677,7 @@ impl<'r> Decide<'_, 'r> {
                 cx,
                 scope,
                 closed,
-                &terms_of(&facts),
+                (&terms_of(&facts), &types_of(&facts)),
                 evidence,
             )?)),
             Err(error) => Ok(Err(error)),
@@ -3204,7 +3204,7 @@ impl<'r> Decide<'_, 'r> {
                         held.push(term);
                     }
                 }
-                Ok(Ok(decided_meta(cx, scope, closed, &held, evidence)?))
+                Ok(Ok(decided_meta(cx, scope, closed, (&held, &[]), evidence)?))
             }
             Err(error) => {
                 let reach = failed.borrow().and_then(|at| found.get(at));
@@ -4105,7 +4105,7 @@ impl<'r> Decide<'_, 'r> {
                     cx,
                     scope,
                     closed,
-                    &facts,
+                    (&facts, &[]),
                     Evidence::Objective,
                 )?));
             }
@@ -4172,7 +4172,7 @@ impl<'r> Decide<'_, 'r> {
                     cx,
                     scope,
                     closed,
-                    &facts,
+                    (&facts, &[]),
                     Evidence::NoMask,
                 )?));
             }
@@ -4258,7 +4258,7 @@ impl<'r> Decide<'_, 'r> {
                 cx,
                 scope,
                 closed,
-                &facts,
+                (&facts, &[]),
                 Evidence::Splits,
             )?)),
             lus_core::check::nosize::Splits::No(reason) => {
@@ -5547,7 +5547,7 @@ impl<'r> Decide<'_, 'r> {
                     };
                     let terms = terms_of(&facts);
                     let evidence = Evidence::Refuted(found);
-                    let term = match closing(cx, scope, scope.depth, &goal, &terms, &[])? {
+                    let term = match closing(cx, scope, scope.depth, &goal, (&terms, &[]), &[])? {
                         Some(closing) => decided_kept(cx, &closing, evidence, scope.depth)?,
                         None => {
                             let closed = closed_goal(cx, scope, &goal)?;
@@ -6422,6 +6422,11 @@ fn same_translation<'r>(
 /// The proof terms of some facts, in order.
 fn terms_of<'r>(facts: &Facts<'r>) -> Vec<TermId> {
     facts.iter().map(|(term, _)| *term).collect()
+}
+
+/// The type each hypothesis was read at, in the order of [`terms_of`].
+fn types_of<'r>(facts: &Facts<'r>) -> Vec<Value<'r>> {
+    facts.iter().map(|(_, ty)| *ty).collect()
 }
 
 /// `Equal(Natural, length, size)` for bytes with parts whose length is no number:
@@ -8259,7 +8264,7 @@ fn closing<'r>(
     scope: &Scope<'r>,
     depth: Lvl,
     goal: &Value<'r>,
-    hypotheses: &[TermId],
+    (hypotheses, read_as): (&[TermId], &[Value<'r>]),
     given: &[Value<'r>],
 ) -> Result<Option<Closing>, CoreError> {
     // The definitions of the branches, the proofs of the scope and the types
@@ -8279,8 +8284,16 @@ fn closing<'r>(
     let inner = Lvl(scope.depth.0.max(depth.0));
     let mut proofs = Vec::with_capacity(hypotheses.len());
     let mut waiting = mentioned(cx, depth, goal_term, &read)?;
-    for &term in hypotheses {
-        let known = read.proofs.borrow().get(&term).cloned();
+    for (at, &term) in hypotheses.iter().enumerate() {
+        // The type a hypothesis was read at, where the decision says: two
+        // facts of one proof, a binding and the local it binds, are read at
+        // two types, and the hypothesis is written at the one the problem
+        // read (`lang.md` section 3, "The locals").
+        let read_at = read_as.get(at).copied();
+        let known = match read_at {
+            Some(_) => None,
+            None => read.proofs.borrow().get(&term).cloned(),
+        };
         if let Some((written, names_parameter, mentions)) = known {
             waiting.extend(mentions);
             proofs.push((written, names_parameter));
@@ -8288,9 +8301,12 @@ fn closing<'r>(
         }
         let held = scope.facts.iter().take(scope.held);
         let (proof, declared) = match held.into_iter().find(|fact| fact.term == term) {
-            Some(fact) => (fact.value, Some(fact.ty)),
+            Some(fact) => (fact.value, Some(read_at.unwrap_or(fact.ty))),
+            // A local is written at the type it was read at too, where the
+            // decision says: one bound to another proof is typed by its
+            // value where the binding is read again.
             None => match value_of(cx, scope.arity, term) {
-                Some(value) => (value, None),
+                Some(value) => (value, read_at),
                 None => return Ok(None),
             },
         };
@@ -8311,7 +8327,7 @@ fn closing<'r>(
         // read by the type the binding declares: the term holds the value
         // under that type (`lang.md` section 3, "The locals").
         let written = match declared {
-            Some(ty) if !is_a_path(cx, written) => {
+            Some(ty) if read_at.is_some() || !is_a_path(cx, written) => {
                 let ty = unfolded(cx, at, &read, &ty)?;
                 // The binding writes the declared type, so every local the
                 // type names is kept, though the value reads none of it: a
@@ -8335,9 +8351,11 @@ fn closing<'r>(
             _ => written,
         };
         waiting.extend(mentions.iter().copied());
-        read.proofs
-            .borrow_mut()
-            .insert(term, (written, names_parameter, mentions));
+        if read_at.is_none() {
+            read.proofs
+                .borrow_mut()
+                .insert(term, (written, names_parameter, mentions));
+        }
         proofs.push((written, names_parameter));
     }
     // A proof the checker wrote is written as a proof of the scope is.
@@ -8580,10 +8598,11 @@ fn decided_meta<'r>(
     cx: &mut Cx<'r>,
     scope: &Scope<'r>,
     closed: TermId,
-    terms: &[TermId],
+    (terms, read_as): (&[TermId], &[Value<'r>]),
     evidence: Evidence,
 ) -> Result<Value<'r>, CoreError> {
-    let Some(closing) = closing(cx, scope, scope.arity, &scope.written, terms, &[])? else {
+    let hypotheses = (terms, read_as);
+    let Some(closing) = closing(cx, scope, scope.arity, &scope.written, hypotheses, &[])? else {
         return decided_value(cx, closed, terms, evidence);
     };
     decided_closed(cx, scope, &closing, evidence)
@@ -8603,7 +8622,7 @@ fn decided_given<'r>(
         scope,
         scope.arity,
         &scope.written,
-        terms,
+        (terms, &[]),
         std::slice::from_ref(proof),
     )?;
     let Some(mut closing) = closing else {
@@ -8647,7 +8666,7 @@ fn decided_body<'r>(
     terms: &[TermId],
     evidence: Evidence,
 ) -> Result<TermId, CoreError> {
-    match closing(cx, scope, scope.arity, goal, terms, &[])? {
+    match closing(cx, scope, scope.arity, goal, (terms, &[]), &[])? {
         Some(closing) => decided_kept(cx, &closing, evidence, scope.arity),
         None => {
             let closed = closed_goal(cx, scope, goal)?;
