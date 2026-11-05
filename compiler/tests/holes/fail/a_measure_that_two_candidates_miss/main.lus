@@ -1,11 +1,11 @@
 // The checker tries the list of lang.md 2.8 in order and reports each
 // candidate it tried. Here the test `n < limit` leaves on its `.No` side, so
-// `truncated_difference(nat(limit), nat(n))` comes first, and the `u64` state `n` gives
-// `nat(n)` after it. The call passes `n` on as it is, so neither goes down,
+// `truncated_difference(natural(limit), natural(n))` comes first, and the `u64` state `n` gives
+// `natural(n)` after it. The call passes `n` on as it is, so neither goes down,
 // and each comes with its own counterexample.
 // The marker is on the loop.
 
-pub stall = function (limit: u64) -> u64 {
+public stall = function (limit: u64) -> u64 {
     loop (n: u64 = 0) {   //~ ERROR LUS5005
         .Yes(proof = below) = n < limit else {
             .No { n }

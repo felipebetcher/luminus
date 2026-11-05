@@ -8,10 +8,10 @@
 
 (Host, exit, Exited) = std.effects;
 device = std.device;
-(Ref) = std.memory;
+(Pointer) = std.memory;
 
-extern BLOCK: Ref(Array(u64, 5000));
-extern block_last: function () -> u64;
+external BLOCK: Pointer(Array(u64, 5000));
+external block_last: function () -> u64;
 
 main = function (host: Host(.Nil)) -> Exited {
     device.write(at = BLOCK, value = [7; 5000]);

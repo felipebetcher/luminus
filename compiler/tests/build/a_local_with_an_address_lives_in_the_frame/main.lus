@@ -13,7 +13,7 @@ driver = std.driver;
 // Sums the cells at 0, 1, 2 and 3, yielding before each read.
 sums = async function (first: u64) -> u64 {
     mine: Array(u64, 512) = [1; 512];
-    mut mine[2] = 40;
+    mutable mine[2] = 40;
     got = loop (left: u64 = first, total: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
         .Yes = 0 < left else {
             .No { total }

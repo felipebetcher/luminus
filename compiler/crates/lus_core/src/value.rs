@@ -15,8 +15,8 @@
 //! it shares, a run of values, a node of an environment, the cell of a glued
 //! call, is a reference into the region, so a value is copied by its bytes
 //! and dropped by nothing. A list of values is a [`Thin`] run, one word in
-//! the value that holds it. With a `Vec` the copy of a constructor copied
-//! every field and the field's fields, and a unary `add` was quadratic.
+//! the value that holds it. With a `ArrayList` the copy of a constructor copied
+//! every field and the field's fields, and a unary `natural_sum` was quadratic.
 //!
 //! The crate is single-threaded, so the glued part of an `Unfold` is a shared
 //! cell with the work to run: `Lazy`. **A cache is an inference rule**, so the
@@ -221,7 +221,7 @@ pub enum Head<'r> {
     Form(&'r FormValue<'r>),
     /// A `cast` that does not compute: its two types are not found to be
     /// one, and it is no cast that computes on the structure of its types
-    /// (`lang.md` 1.5). Conversion takes it away by Cast-Refl where its two
+    /// (`lang.md` 1.5). Conversion takes it away by Cast-Reflexivity where its two
     /// types convert.
     Cast(&'r CastValue<'r>),
     /// An `ap`: a proof, which nothing computes (`lang.md` 1.5).
@@ -403,7 +403,7 @@ impl Former {
         }
     }
 
-    /// This former applied to `args`, as it stands once forced.
+    /// This former applied to `arguments`, as it stands once forced.
     ///
     /// # Cost
     ///
@@ -469,7 +469,7 @@ pub enum Elim<'r> {
 /// [`Run::Many`] two or more and [`Run::Long`] more than [`LONG`], in the order
 /// they are applied. Every way to build one ([`Spine::push`],
 /// [`Spine::extend`], [`Spine::of`]) keeps that, so no `Many` holds fewer than
-/// two, and the `len` and `first` of a `Long` are those of its run.
+/// two, and the `count` and `first` of a `Long` are those of its run.
 #[derive(Clone, Copy, Default)]
 pub struct Spine<'r>(Run<'r>);
 
@@ -757,13 +757,13 @@ impl Closure<'_> {
 /// A push either joins those first two under the new block or starts a tree
 /// of one. So every node is the root of the first tree at the moment it is
 /// pushed, and that is how it is stored: each node is an environment of its
-/// own. Its `prev` is the environment it was pushed onto, which is also the
-/// first half of its tree, and the second half of its tree is `prev.next`.
+/// own. Its `previous` is the environment it was pushed onto, which is also the
+/// first half of its tree, and the second half of its tree is `previous.next`.
 ///
 /// # Invariants
 ///
-/// Every node is the head of an environment of its own: `len` is the number of
-/// values of the environment it heads, `prev` is the environment it was pushed
+/// Every node is the head of an environment of its own: `count` is the number of
+/// values of the environment it heads, `previous` is the environment it was pushed
 /// onto, and the trees follow the skew-binary sizes, only the first two of
 /// which may be equal. Nothing mutates a node once it is made, so a closure
 /// that kept an environment sees the same values for ever, and `address` of an
@@ -801,7 +801,7 @@ struct Node<'r> {
     /// The environment this node was pushed onto. When `size` is above one,
     /// its first node is the root of the first half of this tree.
     prev: Env<'r>,
-    /// The trees after this one: `prev` for a tree of one, and what came
+    /// The trees after this one: `previous` for a tree of one, and what came
     /// after the two joined trees otherwise.
     next: Env<'r>,
 }
@@ -1085,7 +1085,7 @@ impl<'r> Env<'r> {
         self.cons(region, Held::Many(*values))
     }
 
-    /// The shared run of `len` values whose outermost is at index `first`,
+    /// The shared run of `count` values whose outermost is at index `first`,
     /// when one block of the environment is exactly those values.
     ///
     /// # Cost
@@ -1223,7 +1223,7 @@ struct Glued<'r> {
 ///
 /// A cache is an inference rule, so the cell knows what its value rests on.
 /// The work of a glued call reads the local definitions of `Cx`:
-/// `add(a, b)` is `7` while `a` is `3` and `b` is `4`, and stuck once
+/// `natural_sum(a, b)` is `7` while `a` is `3` and `b` is `4`, and stuck once
 /// the branch that said so is left. So `get` watches the count of reads: a
 /// work that read none is kept for good, and one that read some is kept with
 /// the stamp of the innermost definition in force and used again only while
@@ -1341,7 +1341,7 @@ impl<'r> Lazy<'r> {
             // scrutinee is computed as far as `force` goes, through the cells
             // it filled already. Taken one cell at a time, each glued step of
             // it would be put under a new glued `match`: a scrutinee that is
-            // stuck `n` calls deep, as `f(n)` of `add(f(n - 1), x)` is, would
+            // stuck `n` calls deep, as `f(n)` of `natural_sum(f(n - 1), x)` is, would
             // cost `n` new cells at each `match` that waits on it.
             Work::Match(work, id, env) => {
                 let value = eval::force_at(cx, work.get(cx, depth)?, depth)?;
@@ -1578,9 +1578,9 @@ mod tests {
         assert_eq!(format!("{env:?}"), expected);
         // Each value is printed once, however the trees share it.
         let long = every_prefix(&region, 64).pop().unwrap_or_default();
-        let per_value = format!("{:?}", nat(0)).matches("Integer").count();
+        let per_value = format!("{:?}", nat(0)).matches("MachineInteger").count();
         assert_eq!(
-            format!("{long:?}").matches("Integer").count(),
+            format!("{long:?}").matches("MachineInteger").count(),
             per_value * (64 + 22)
         );
     }

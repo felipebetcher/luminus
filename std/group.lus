@@ -1,7 +1,7 @@
 // group.lus
 // The async side of a task group of driver.lus: the wait for a member's end.
 
-(Ref) = std.memory;
+(Pointer) = std.memory;
 (Machine, Bound, GroupCell, Group) = std.driver;
 (Stopped) = std.system;
 driver = std.driver;
@@ -18,11 +18,11 @@ driver = std.driver;
 // one that runs them apart sleeps on `waiter`, and a member that ends after
 // the look reads it there and wakes the sleep. Its result says nothing of
 // which: `next` looks again.
-pub join_next = async function (
-    F: const Machine,
-    n: const Nat,
-    at: Ref(GroupCell(F, n)),
-    members: ghost List(Option(F.Args)),
+public join_next = async function (
+    F: constant Machine,
+    n: constant Natural,
+    at: Pointer(GroupCell(F, n)),
+    members: ghost List(Option(F.Arguments)),
     group: Group(at, members),
     bound: Bound,
 ) -> (result: Result(Unit, Stopped), group: Group(at, members)) {
@@ -32,7 +32,7 @@ pub join_next = async function (
     (mask = after, group = armed) = driver.armed_mask(at, F = F, n = n, members = members, group = looked);
     .Yes = after == 0 else { .No { (result = .Ok(value = .Unit), group = armed) } };
     (ids = ids, kept = kept, loan = loan, lent = lent) = driver.lend_waiter(at, F = F, n = n, members = members, group = armed);
-    .JoinNext(result, loan = back) = driver.wait_next(head = at.front.head.ref, bound, wg = ids.wg, wid = ids.wid, part = kept, loan = loan).await;
+    .JoinNext(result, loan = back) = driver.wait_next(head = at.front.head.pointer, bound, wg = ids.wg, wid = ids.wid, part = kept, loan = loan).await;
     (group = again) = driver.unlend_waiter(at, F = F, n = n, members = members, ids = ids, kept = kept, lent = lent, loan = back);
     (result, group = again)
 };

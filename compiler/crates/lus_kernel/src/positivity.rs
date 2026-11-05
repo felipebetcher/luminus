@@ -51,7 +51,7 @@ use crate::{Kernel, Refusal, Why};
 /// (so a constructor of `f` fields builds `O(f^2)` variables in all), reads the
 /// field's type as a term and evaluates only at a head that must unfold, with
 /// [`crate::eval::whnf`]. [`Walker::occurs`] reads every part of a type again at
-/// each [`Walker::positive`] step: it asks whether anything occurs in the type
+/// each [`Walker::handles_are_positive`] step: it asks whether anything occurs in the type
 /// before it takes it apart, so a type nested `d` deep is read `O(d)` times. The
 /// walker's table of which globals reach the cycle is new for each walk, so a
 /// global's body is walked again for each field and target. A stuck `match`
@@ -982,7 +982,7 @@ impl<S: Terms> Walker<'_, '_, S> {
         Ok(true)
     }
 
-    /// A declared former applied, an `extern` or an `axiom` with no body: it
+    /// A declared former applied, an `external` or an `axiom` with no body: it
     /// is taken to be positive in its parameters of type `Type` (`lang.md`
     /// 2.4), and takes no occurrence in the others, where the parameters of
     /// a constructor are not read: typing fixes them from the arguments

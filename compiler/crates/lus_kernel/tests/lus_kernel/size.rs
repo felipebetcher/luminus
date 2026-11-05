@@ -32,7 +32,7 @@ fn flat(fx: &Fx, ty: TermId) -> bool {
 }
 
 /// A type of no parameter and no index whose constructors have the fields
-/// `ctors` lists, each a mark and a type.
+/// `constructors` lists, each a mark and a type.
 fn plain_type(fx: &mut Fx, name: &str, ctors: &[&[(Mark, TermId)]]) -> TypeConId {
     let ty = fx.b.declare_type(name, &[], &[]);
     for (number, fields) in ctors.iter().enumerate() {
@@ -55,13 +55,13 @@ fn a_declared_type_has_a_size_only_in_the_backends_table() {
     let machine = fx.u64_ty();
     assert!(flat(&fx, token));
     assert!(!flat(&fx, machine));
-    // `Ref` is in the table, whatever it points to (`lang.md` 2.10, 3.3).
+    // `Pointer` is in the table, whatever it points to (`lang.md` 2.10, 3.3).
     let sort = fx.b.sort();
     let t = fx.b.erased("T", sort);
     let many = fx.b.sort_of(SortClass::Many);
     let ty = fx.b.pi(&[t], many);
     let reference =
-        fx.b.declare_global("Ref", ty, None, Unfold::Transparent, GlobalKind::Extern);
+        fx.b.declare_global("Pointer", ty, None, Unfold::Transparent, GlobalKind::Extern);
     fx.b.signature
         .builtins_mut()
         .set(Known::MemoryRef, Found::Global(reference));
@@ -84,14 +84,14 @@ fn a_declared_type_has_a_size_only_in_the_backends_table() {
 
 #[test]
 fn a_type_stuck_on_a_match_of_a_declaration_is_no_declared_type() {
-    // `flag: Nat` is declared, so `match flag { zero => u64, succ(_) => u64 }`
+    // `flag: Natural` is declared, so `match flag { zero => u64, successor(_) => u64 }`
     // stays stuck on it. Either way it is `u64`, which has a size: only a
     // declared type, alone or applied, is read by rule 1.
     let mut fx = Fx::new();
     let nat = fx.nat_ty();
     let flag = fx.b.declare("flag", nat);
     let scrutinee = fx.b.global(flag);
-    // The motive stands under [scrutinee], a branch of `succ` under [pred].
+    // The motive stands under [scrutinee], a branch of `successor` under [pred].
     let motive = fx.sort();
     let on_zero = fx.u64_ty();
     let on_succ = fx.u64_ty();
@@ -130,9 +130,9 @@ fn a_type_stuck_on_a_match_of_a_declaration_is_no_declared_type() {
 
 #[test]
 fn a_field_of_class_zero_is_no_runtime_field() {
-    // `tuple (n: Nat)` with nothing written: `Nat` is of class `ghost`, so the
+    // `tuple (n: Natural)` with nothing written: `Natural` is of class `ghost`, so the
     // field has no bits at runtime and the tuple none either, and neither
-    // has `Nat`: a type not in the program has no byte (`lang.md` 3.3).
+    // has `Natural`: a type not in the program has no byte (`lang.md` 3.3).
     let mut fx = Fx::new();
     let nat = fx.nat_ty();
     assert!(flat(&fx, nat));
@@ -200,7 +200,7 @@ fn two_constructors_whose_results_unify_take_a_tag() {
 
 #[test]
 fn an_applied_type_reads_its_constructors_at_its_parameters() {
-    // `Le(zero, n)` and `Le(m, n)`, for a variable `m`, are not in the
+    // `NaturalLessOrEqual(zero, n)` and `NaturalLessOrEqual(m, n)`, for a variable `m`, are not in the
     // program, so neither has a byte, whether its constructors unify or not.
     let mut fx = Fx::new();
     let zero = fx.ctor(fx.zero);
@@ -210,7 +210,7 @@ fn an_applied_type_reads_its_constructors_at_its_parameters() {
     let m_var = fx.var(0);
     let three = fx.lit(3);
     let body = fx.le_of(m_var, three);
-    // Under one variable `m`, the judgment is asked of `Le(m, 3)`.
+    // Under one variable `m`, the judgment is asked of `NaturalLessOrEqual(m, 3)`.
     let nat = fx.b.type_con(fx.nat);
     let info = fx.info();
     let mut kernel = Kernel::new(&fx.b.store, &fx.b.signature, &info);
@@ -367,8 +367,8 @@ struct Machine {
 }
 
 /// `Layout` of the prelude, `layout`, `size_of` and `align_of`, with `size`
-/// and `align` of `memory.lus` defined over them, and `mul` with no body:
-/// what `lang.md` 2.10 states of a size. Gives `size`, `align` and `mul`.
+/// and `align` of `memory.lus` defined over them, and `natural_product` with no body:
+/// what `lang.md` 2.10 states of a size. Gives `size`, `align` and `natural_product`.
 fn layouts(fx: &mut Fx) -> (GlobalId, GlobalId, GlobalId) {
     let nat = fx.nat_ty();
     // pub Bool = ghost type { Yes, No };
@@ -407,7 +407,7 @@ fn layouts(fx: &mut Fx) -> (GlobalId, GlobalId, GlobalId) {
         (
             "Tagged",
             vec![
-                ("ctors", me),
+                ("constructors", me),
                 ("tag", nat),
                 ("start", nat),
                 ("size", nat),
@@ -416,14 +416,14 @@ fn layouts(fx: &mut Fx) -> (GlobalId, GlobalId, GlobalId) {
         ),
         (
             "Untagged",
-            vec![("ctors", me), ("size", nat), ("align", nat)],
+            vec![("constructors", me), ("size", nat), ("align", nat)],
         ),
         ("Choice", vec![("record", me), ("rest", me)]),
         ("Last", vec![("record", me)]),
         (
             "Niche",
             vec![
-                ("ctors", me),
+                ("constructors", me),
                 ("held", nat),
                 ("at", nat),
                 ("width", nat),
@@ -446,11 +446,11 @@ fn layouts(fx: &mut Fx) -> (GlobalId, GlobalId, GlobalId) {
     let t = fx.erased("T", sort);
     let layout_fn_ty = fx.b.pi(&[t], me);
     let layout = fx.declare("layout", layout_fn_ty, None, GlobalKind::Extern, true);
-    // extern mul: function (a: Nat, b: Nat) -> Nat; computed on numbers.
+    // extern mul: function (a: Natural, b: Natural) -> Natural; computed on numbers.
     let a = fx.erased("a", nat);
     let b = fx.erased("b", nat);
     let nat_nat = fx.b.pi(&[a, b], nat);
-    let mul = fx.declare("mul", nat_nat, None, GlobalKind::Extern, true);
+    let mul = fx.declare("natural_product", nat_nat, None, GlobalKind::Extern, true);
     // size_of and align_of: a `match` on the layout, the function itself at
     // index 0 of the body and the layout at 1, then the fields of a branch.
     let measure = |fx: &mut Fx, name: &str, sized: bool| -> GlobalId {
@@ -500,7 +500,7 @@ fn layouts(fx: &mut Fx) -> (GlobalId, GlobalId, GlobalId) {
     };
     let size_of = measure(fx, "size_of", true);
     let align_of = measure(fx, "align_of", false);
-    // size = function (T: Type) -> Nat { size_of(layout(T)) }; and `align`.
+    // size = function (T: Type) -> Natural { size_of(layout(T)) }; and `align`.
     let over = |fx: &mut Fx, name: &str, of: GlobalId| -> GlobalId {
         let sort = fx.sort();
         let t = fx.erased("T", sort);
@@ -533,7 +533,7 @@ fn layouts(fx: &mut Fx) -> (GlobalId, GlobalId, GlobalId) {
 impl Machine {
     fn new() -> Machine {
         let mut fx = Fx::new();
-        // `Sign`, `Width` and `Integer` are the fixture's, as `machine.lus`
+        // `Sign`, `Width` and `MachineInteger` are the fixture's, as `machine.lus`
         // declares them.
         let known = *fx.b.signature.builtins();
         let missing = "the fixture declares the integer types";
@@ -547,12 +547,12 @@ impl Machine {
         // extern Byte: free Type;
         let many = fx.b.sort_of(SortClass::Many);
         let byte = fx.declare("Byte", many, None, GlobalKind::Extern, true);
-        // extern Ref: function (T: Type) -> free Type;
+        // extern Pointer: function (T: Type) -> free Type;
         let sort = fx.sort();
         let t = fx.erased("T", sort);
         let many = fx.b.sort_of(SortClass::Many);
         let ref_ty = fx.b.pi(&[t], many);
-        let reference = fx.declare("Ref", ref_ty, None, GlobalKind::Extern, true);
+        let reference = fx.declare("Pointer", ref_ty, None, GlobalKind::Extern, true);
         // extern Unaligned: function (T: free Type) -> free Type;
         let many = fx.b.sort_of(SortClass::Many);
         let t = fx.erased("T", many);
@@ -579,7 +579,7 @@ impl Machine {
         }
     }
 
-    /// `Integer(sign, width)`, with the sign and the width by their number.
+    /// `MachineInteger(sign, width)`, with the sign and the width by their number.
     fn int(&mut self, sign: usize, width: usize) -> TermId {
         let sign = self.fx.ctor(self.signs[sign]);
         let width = self.fx.ctor(self.widths[width]);
@@ -663,7 +663,7 @@ impl Machine {
         found.unwrap_or_else(|refusal| panic!("the layout refused with {refusal:?}"))
     }
 
-    /// The problem the kernel reads `Equal(Nat, measured, number)` as, under
+    /// The problem the kernel reads `Equal(Natural, measured, number)` as, under
     /// locals of the types `scope`.
     fn reads(&mut self, scope: &[TermId], measured: TermId, number: u64) -> Problem {
         let nat = self.fx.nat_ty();
@@ -690,7 +690,7 @@ impl Machine {
 
 #[test]
 fn an_integer_has_the_bytes_of_its_width_whatever_its_sign() {
-    // `Integer(sign, width)` has as many bits as its width (`lang.md`
+    // `MachineInteger(sign, width)` has as many bits as its width (`lang.md`
     // section 5), and its address is aligned as the C compiler of the
     // target aligns it.
     let mut m = Machine::new();
@@ -700,7 +700,7 @@ fn an_integer_has_the_bytes_of_its_width_whatever_its_sign() {
             assert_eq!(m.laid(ty), Some((bytes, bytes)), "{sign} {width}");
         }
     }
-    // `u64`, which `machine.lus` defines as `Integer(.Unsigned, .W64)`.
+    // `u64`, which `machine.lus` defines as `MachineInteger(.Unsigned, .Bits64)`.
     let word = m.fx.u64_ty();
     assert_eq!(m.laid(word), Some((8, 8)));
 }
@@ -894,9 +894,9 @@ fn a_type_with_no_value_or_not_in_the_program_has_no_byte() {
     let _ = m.fx.b.declare_ctor(ty, "Ghost", &[field], &[]);
     let ghost = m.fx.b.type_con(ty);
     assert_eq!(m.laid(ghost), Some((0, 1)));
-    // `Str` has no size of its own, and no layout.
+    // `Text` has no size of its own, and no layout.
     let many = m.fx.b.sort_of(SortClass::Many);
-    let str_type = m.fx.declare("Str", many, None, GlobalKind::Extern, true);
+    let str_type = m.fx.declare("Text", many, None, GlobalKind::Extern, true);
     m.fx.b
         .signature
         .builtins_mut()
@@ -908,7 +908,7 @@ fn a_type_with_no_value_or_not_in_the_program_has_no_byte() {
 }
 
 /// A `free type` of no parameter and no index whose constructors have the
-/// fields `ctors` lists, each a mark and a type: in the program whatever its
+/// fields `constructors` lists, each a mark and a type: in the program whatever its
 /// fields are.
 fn shown_type(fx: &mut Fx, name: &str, ctors: &[&[(Mark, TermId)]]) -> TypeConId {
     let ty = fx.b.declare_type_of(name, &[], &[], Some(Class::Many));
@@ -1099,7 +1099,7 @@ fn a_tag_is_its_smallest_width_and_the_records_start_after_it_at_their_alignment
     assert_eq!(tag_of(&closed(&m, calls)), (1, 8));
 }
 
-/// `extern Thread: function (R: Type) -> free Type;`, in the table of section
+/// `external Thread: function (R: Type) -> free Type;`, in the table of section
 /// 5.
 fn thread(m: &mut Machine) -> GlobalId {
     let sort = m.fx.sort();
@@ -1120,7 +1120,7 @@ fn the_niche_of_a_layout_is_the_values_one_of_its_scalars_never_holds() {
     let mut m = Machine::new();
     let (byte, half, word) = (m.unsigned(0), m.unsigned(2), m.unsigned(3));
     let top = u64::MAX;
-    // An address of a `Ref` or of a `Thread` is never 0.
+    // An address of a `Pointer` or of a `Thread` is never 0.
     let at = m.reference(word);
     assert_eq!(range_of(&m, at), Some((0, 8, 1, top)));
     let thread = thread(&mut m);
@@ -1166,7 +1166,7 @@ fn the_niche_of_a_layout_is_the_values_one_of_its_scalars_never_holds() {
     assert_eq!(found.left_out(), BigUint::from(252u32));
 }
 
-/// `Pick = type (k: Nat) { A(x: Ref(u64)): Self(0), B(y: Ref(u64)): Self(1) }`
+/// `Pick = type (k: Natural) { A(x: Pointer(u64)): Self(0), B(y: Pointer(u64)): Self(1) }`
 /// at `k = 0`: the two result types never unify, so it needs no tag
 /// (`lang.md` 3.3).
 fn pick(m: &mut Machine) -> TermId {
@@ -1382,7 +1382,7 @@ fn the_niche_shape_is_smaller_than_the_tag_shape_wherever_it_applies() {
 #[test]
 fn layout_writes_the_tag_shape_and_the_niche_shape_with_their_numbers() {
     // `layout(T)` is a value of `Layout` of the prelude (`lang.md` 2.10):
-    // `.Tagged(ctors, tag, start, size, align)` and `.Niche(ctors, held, at,
+    // `.Tagged(constructors, tag, start, size, align)` and `.Niche(constructors, held, at,
     // width, low, size, align)`.
     let mut m = Machine::new();
     let half = m.unsigned(2);
@@ -1443,7 +1443,7 @@ fn layout_writes_the_tag_shape_and_the_niche_shape_with_their_numbers() {
     let args = [vec![chain], numbers(&mut m.fx, &[4, 4, 8, 4])].concat();
     let wrong = m.fx.ctor_app(tagged, &args);
     assert!(!converts(&mut m, &[], computed, wrong));
-    // `Option(Ref(u64))`: `.Niche(.., 1, 0, 8, 0, 8, 8)`.
+    // `Option(Pointer(u64))`: `.Niche(.., 1, 0, 8, 0, 8, 8)`.
     let fx = &mut m.fx;
     let address = fx.ctor(kinds[2]);
     let eight = numbers(fx, &[8, 8]);
@@ -1483,7 +1483,7 @@ fn a_record_that_holds_itself_has_no_layout() {
 
 #[test]
 fn a_type_that_is_not_closed_has_no_layout_but_by_its_head() {
-    // Under `T: free Type` and `n: Nat`.
+    // Under `T: free Type` and `n: Natural`.
     let mut m = Machine::new();
     let many = m.fx.b.sort_of(SortClass::Many);
     let nat = m.fx.nat_ty();
@@ -1573,7 +1573,7 @@ fn the_size_and_the_alignment_of_a_closed_type_compute_in_conversion() {
 
 #[test]
 fn the_size_of_a_type_that_is_not_closed_is_stuck_in_conversion() {
-    // Under `T: free Type`: `size(T)` is no number, and `size(Ref(T))` is one
+    // Under `T: free Type`: `size(T)` is no number, and `size(Pointer(T))` is one
     // word, whatever `T` is.
     let mut m = Machine::new();
     let many = m.fx.b.sort_of(SortClass::Many);
@@ -1595,7 +1595,7 @@ fn the_size_of_a_type_that_is_not_closed_is_stuck_in_conversion() {
 
 #[test]
 fn the_size_and_the_alignment_of_a_type_that_does_not_compute_are_atoms() {
-    // Under `T: free Type` and `n: Nat`.
+    // Under `T: free Type` and `n: Natural`.
     let mut m = Machine::new();
     let many = m.fx.b.sort_of(SortClass::Many);
     let nat = m.fx.nat_ty();
@@ -1639,7 +1639,7 @@ fn the_size_and_the_alignment_of_a_type_that_does_not_compute_are_atoms() {
 
 #[test]
 fn a_signature_with_no_entry_lays_out_an_address_alone() {
-    // The signature has no entry for `Integer`, `Byte` or `Unaligned`: the
+    // The signature has no entry for `MachineInteger`, `Byte` or `Unaligned`: the
     // kernel reads of it the layout of an address alone, and `Byte`, a
     // declared `free Type` it does not know, has none.
     let mut m = Machine::new();
@@ -1662,7 +1662,7 @@ fn a_signature_with_no_entry_lays_out_an_address_alone() {
     }
 }
 
-/// The fixture of [`Machine`] with `add`, `mul` and `nat_total_remainder` of the prelude,
+/// The fixture of [`Machine`] with `natural_sum`, `natural_product` and `natural_total_remainder` of the prelude,
 /// each declared with no body.
 fn with_arithmetic() -> (Machine, [GlobalId; 3]) {
     let mut m = Machine::new();
@@ -1671,7 +1671,7 @@ fn with_arithmetic() -> (Machine, [GlobalId; 3]) {
     let b = m.fx.erased("b", nat);
     let nat_nat = m.fx.b.pi(&[a, b], nat);
     let [add, rem] =
-        ["add", "rem"].map(|name| m.fx.declare(name, nat_nat, None, GlobalKind::Extern, true));
+        ["natural_sum", "rem"].map(|name| m.fx.declare(name, nat_nat, None, GlobalKind::Extern, true));
     let builtins = m.fx.b.signature.builtins_mut();
     builtins.set(Known::PreludeAdd, Found::Global(add));
     builtins.set(Known::PreludeRem, Found::Global(rem));
@@ -1681,7 +1681,7 @@ fn with_arithmetic() -> (Machine, [GlobalId; 3]) {
 
 #[test]
 fn a_remainder_by_the_alignment_of_a_closed_type_is_one_by_a_literal() {
-    // Under `x: Nat`, `nat_total_remainder(x, align(u64))` is `nat_total_remainder(x, 8)`: `x` less eight
+    // Under `x: Natural`, `natural_total_remainder(x, align(u64))` is `natural_total_remainder(x, 8)`: `x` less eight
     // times one quotient, with the two facts of the quotient, and no atom
     // (`lang.md` 3.1). The problem is the one of the literal, unknown for
     // unknown and fact for fact.
@@ -1706,7 +1706,7 @@ fn a_remainder_by_the_alignment_of_a_closed_type_is_one_by_a_literal() {
 
 #[test]
 fn a_remainder_by_the_alignment_of_a_type_that_is_not_closed_is_an_atom() {
-    // Under `T: free Type` and `x: Nat`, `nat_total_remainder(x, align(T))` is one unknown
+    // Under `T: free Type` and `x: Natural`, `natural_total_remainder(x, align(T))` is one unknown
     // with no fact, and what stands inside it is not read.
     let (mut m, [_, _, rem]) = with_arithmetic();
     let many = m.fx.b.sort_of(SortClass::Many);
@@ -1722,9 +1722,9 @@ fn a_remainder_by_the_alignment_of_a_type_that_is_not_closed_is_an_atom() {
 
 #[test]
 fn a_size_is_a_literal_where_a_rule_asks_for_one() {
-    // Under `x: Nat`: `mul(x, size(u64))` is eight times `x`, and
-    // `nat_total_remainder(add(mul(x, size(u64)), 3), add(align(u64), align(u64)))` is a
-    // remainder by sixteen. So `Equal(nat_total_remainder(mul(x, size(u64)), align(u64)), 0)`
+    // Under `x: Natural`: `natural_product(x, size(u64))` is eight times `x`, and
+    // `natural_total_remainder(natural_sum(natural_product(x, size(u64)), 3), natural_sum(align(u64), align(u64)))` is a
+    // remainder by sixteen. So `Equal(natural_total_remainder(natural_product(x, size(u64)), align(u64)), 0)`
     // is decided, and with `3` added to the product its negation is.
     let (mut m, [add, mul, rem]) = with_arithmetic();
     let nat = m.fx.nat_ty();
@@ -1807,7 +1807,7 @@ fn option(m: &mut Machine) -> TypeConId {
 
 #[test]
 fn an_option_of_an_address_is_one_word_whatever_it_points_to() {
-    // Under `T: free Type`, `Option(Ref(T))`: the result types of `None` and
+    // Under `T: free Type`, `Option(Pointer(T))`: the result types of `None` and
     // `Some` are the same, and the field is an address whatever `T` is. It
     // is of the niche shape, `.None` the zero (`lang.md` section 5).
     let mut m = Machine::new();
@@ -1824,7 +1824,7 @@ fn an_option_of_an_address_is_one_word_whatever_it_points_to() {
     );
     assert_eq!(found.as_ref().map(numbers), Some((8, 8)));
     assert_eq!(m.laid_under(&scope, maybe), Some((8, 8)));
-    // And `size(Option(Ref(T)))` is `8` in conversion.
+    // And `size(Option(Pointer(T)))` is `8` in conversion.
     let measured = m.fx.call(m.size, &[maybe]);
     let eight = m.fx.lit(8);
     assert!(converts(&mut m, &scope, measured, eight));
@@ -1836,7 +1836,7 @@ fn an_option_of_an_address_is_one_word_whatever_it_points_to() {
 
 #[test]
 fn a_tag_that_a_variable_decides_leaves_the_type_stuck() {
-    // `Two = type (n: Nat, k: Nat) { A(x: u64): Self(n, n), B(y: u64):
+    // `Two = type (n: Natural, k: Natural) { A(x: u64): Self(n, n), B(y: u64):
     // Self(n, 0) }`, with `k` an index: the result types meet at `n`
     // against `ghost`, which a value of `n` decides either way.
     let mut m = Machine::new();
@@ -1853,7 +1853,7 @@ fn a_tag_that_a_variable_decides_leaves_the_type_stuck() {
     let y = m.fx.many("y", word);
     let zero = m.fx.lit(0);
     let _ = m.fx.b.declare_ctor(two, "B", &[y], &[zero]);
-    // Under `n: Nat`, `Two(n, n)` has no layout, in conversion or under the
+    // Under `n: Natural`, `Two(n, n)` has no layout, in conversion or under the
     // local.
     let nat = m.fx.nat_ty();
     let scope = [nat];
@@ -1918,8 +1918,8 @@ fn a_field_of_a_type_variable_leaves_whether_it_is_built_stuck() {
         Some((8, 8))
     );
     // A field whose type names a variable under a former is decided: under
-    // `T: free Type`, `Option(Ref(T))` laid out above has `Some(value: Ref(T))`,
-    // and `Option(Option(Ref(T)))` has a tag whatever `T` is.
+    // `T: free Type`, `Option(Pointer(T))` laid out above has `Some(value: Pointer(T))`,
+    // and `Option(Option(Pointer(T)))` has a tag whatever `T` is.
     let option = option(&mut m);
     let many = m.fx.b.sort_of(SortClass::Many);
     let t = m.fx.var(0);
@@ -1934,8 +1934,8 @@ fn a_field_of_a_type_variable_leaves_whether_it_is_built_stuck() {
 
 // ---- the niche a proof gives an integer (`lang.md` section 5) ----------------------
 
-/// `extern nat: function (width: Width, x: Integer(.Unsigned, width)) ->
-/// Nat;` of `machine.lus`.
+/// `external natural: function (width: Width, x: MachineInteger(.Unsigned, width)) ->
+/// Natural;` of `machine.lus`.
 fn with_nat() -> (Machine, GlobalId) {
     let mut m = Machine::new();
     let known = *m.fx.b.signature.builtins();
@@ -1950,7 +1950,7 @@ fn with_nat() -> (Machine, GlobalId) {
     let x = m.fx.many("x", integer);
     let nat = m.fx.nat_ty();
     let ty = m.fx.b.pi(&[width, x], nat);
-    let nat = m.fx.declare("nat", ty, None, GlobalKind::Extern, true);
+    let nat = m.fx.declare("natural", ty, None, GlobalKind::Extern, true);
     m.fx.b
         .signature
         .builtins_mut()
@@ -1961,13 +1961,13 @@ fn with_nat() -> (Machine, GlobalId) {
 /// How a proof bounds a field, as its type is written.
 #[derive(Clone, Copy)]
 enum Shape {
-    /// `Lt(nat(f), c)`.
+    /// `NaturalLess(natural(f), c)`.
     Below,
-    /// `Le(nat(f), c)`.
+    /// `NaturalLessOrEqual(natural(f), c)`.
     AtMost,
-    /// `Lt(c, nat(f))`.
+    /// `NaturalLess(c, natural(f))`.
     Above,
-    /// `Le(c, nat(f))`.
+    /// `NaturalLessOrEqual(c, natural(f))`.
     AtLeast,
 }
 
@@ -2114,7 +2114,7 @@ fn several_proofs_of_one_field_leave_what_they_all_leave() {
 
 #[test]
 fn a_bound_that_is_no_numeral_where_the_type_is_declared_says_nothing() {
-    // `Small = type (c: Nat) { S(n: u64, ok: Lt(nat(n), c)) }`: at `c = 10`
+    // `Small = type (c: Natural) { S(n: u64, ok: NaturalLess(natural(n), c)) }`: at `c = 10`
     // the bound is still the parameter as declared, so `Option(Small(10))`
     // takes a tag (`lang.md` section 5).
     let (mut m, nat) = with_nat();
@@ -2137,7 +2137,7 @@ fn a_bound_that_is_no_numeral_where_the_type_is_declared_says_nothing() {
     assert_eq!(m.laid(maybe), Some((16, 8)));
     assert_eq!(tag_of(&closed(&m, maybe)), (1, 8));
     // Nor does a bound that computes to a numeral but is not written as
-    // one: `Lt(nat(n), .Succ(9))`.
+    // one: `NaturalLess(natural(n), .Successor(9))`.
     let nine = m.fx.lit(9);
     let ten = m.fx.succ_of(nine);
     let ok = proof(&mut m, nat, Shape::Below, 3, 0, ten);
@@ -2150,7 +2150,7 @@ fn a_bound_that_is_no_numeral_where_the_type_is_declared_says_nothing() {
     assert_eq!(range_of(&m, computed), None);
 }
 
-/// `BelowTen = type { BelowTen(n: u64, ok: Lt(nat(n), 10)) }`.
+/// `BelowTen = type { BelowTen(n: u64, ok: NaturalLess(natural(n), 10)) }`.
 fn below_ten(m: &mut Machine, nat: GlobalId) -> TermId {
     let word = m.unsigned(3);
     let ten = m.fx.lit(10);
@@ -2165,7 +2165,7 @@ fn below_ten(m: &mut Machine, nat: GlobalId) -> TermId {
 
 #[test]
 fn a_tuple_type_takes_no_niche_from_its_proofs() {
-    // `(n: u64, ok: Lt(nat(n), 10))` is one type with any term conversion
+    // `(n: u64, ok: NaturalLess(natural(n), 10))` is one type with any term conversion
     // makes it, as one whose bound is a parameter at 10, so its proofs
     // narrow nothing: `Option` of it takes a tag (`lang.md` section 5).
     let (mut m, nat) = with_nat();
@@ -2192,7 +2192,7 @@ fn an_option_of_a_proven_integer_is_the_integer_with_none_below_its_lowest_value
     let maybe = m.fx.type_app(option, &[below]);
     assert_eq!(m.laid(maybe), Some((8, 8)));
     assert_eq!(niche_of(&closed(&m, maybe)), (1, 0, 8, u64::MAX));
-    // `Option` of `(n: u8, ok: Le(10, nat(n)))` puts `.None` at 9.
+    // `Option` of `(n: u8, ok: NaturalLessOrEqual(10, natural(n)))` puts `.None` at 9.
     let byte = m.unsigned(0);
     let ten = m.fx.lit(10);
     let ok = proof(&mut m, nat, Shape::AtLeast, 0, 0, ten);
@@ -2231,7 +2231,7 @@ fn a_proven_integer_inside_an_array_gives_no_niche() {
 
 #[test]
 fn a_proof_that_an_integer_is_above_zero_frees_zero() {
-    // `NonZero(n: u64, ok: Lt(0, nat(n)))` holds `1 ..= 2^64 - 1`, so
+    // `NonZero(n: u64, ok: NaturalLess(0, natural(n)))` holds `1 ..= 2^64 - 1`, so
     // `Option` of it is the integer, `.None` the zero (`lang.md` section 5).
     let (mut m, nat) = with_nat();
     let option = option(&mut m);
@@ -2248,7 +2248,7 @@ fn a_proof_that_an_integer_is_above_zero_frees_zero() {
     let maybe = m.fx.type_app(option, &[nonzero]);
     assert_eq!(m.laid(maybe), Some((8, 8)));
     assert_eq!(niche_of(&closed(&m, maybe)), (1, 0, 8, 0));
-    // `Le(1, nat(n))` of a `u8`, `Le` written as the type it is: `Option`
+    // `NaturalLessOrEqual(1, natural(n))` of a `u8`, `NaturalLessOrEqual` written as the type it is: `Option`
     // of it is one byte, and takes the one value left out, so `Option` of
     // that takes a tag, two bytes.
     let byte = m.unsigned(0);
@@ -2270,9 +2270,9 @@ fn a_proof_that_an_integer_is_above_zero_frees_zero() {
     assert_eq!(tag_of(&closed(&m, twice)), (1, 1));
 }
 
-/// A global over `(m: Nat, n: Nat)` whose body is `function (m, n) { body }`,
+/// A global over `(m: Natural, n: Natural)` whose body is `function (m, n) { body }`,
 /// `body` under the two binders, as the elaborator writes a `type` with
-/// parameters: `Le` is the global `function (m, n) { Le(m, n) }`.
+/// parameters: `NaturalLessOrEqual` is the global `function (m, n) { NaturalLessOrEqual(m, n) }`.
 fn over_two(m: &mut Machine, name: &str, body: TermId) -> GlobalId {
     let nat_ty = m.fx.nat_ty();
     let binders = [m.fx.erased("m", nat_ty), m.fx.erased("n", nat_ty)];
@@ -2282,7 +2282,7 @@ fn over_two(m: &mut Machine, name: &str, body: TermId) -> GlobalId {
     m.fx.define(name, ty, lam, true)
 }
 
-/// Whether `(f: u8, ok: head(1, nat(f)))` holds `1 ..= 255`, or no niche.
+/// Whether `(f: u8, ok: head(1, natural(f)))` holds `1 ..= 255`, or no niche.
 fn bounds_by(
     m: &mut Machine,
     nat: GlobalId,
@@ -2306,13 +2306,13 @@ fn bounds_by(
 
 #[test]
 fn le_is_read_by_the_name_of_its_definition_as_well_as_by_its_former() {
-    // A source `Le(a, b)` is the global `Le`, whose body is the type former
+    // A source `NaturalLessOrEqual(a, b)` is the global `NaturalLessOrEqual`, whose body is the type former
     // applied to the binders of a function, called with `a` and `b`
     // (`lang.md` section 5).
     let (mut m, nat) = with_nat();
     let (second, first) = (m.fx.var(0), m.fx.var(1));
     let applied = m.fx.type_app(m.fx.le, &[first, second]);
-    let named = over_two(&mut m, "Le", applied);
+    let named = over_two(&mut m, "NaturalLessOrEqual", applied);
     assert_eq!(bounds_by(&mut m, nat, "Named", named), Some((0, 1, 1, 255)));
     // A global whose body is the bare former is read so too.
     let nat_ty = m.fx.nat_ty();
@@ -2322,12 +2322,12 @@ fn le_is_read_by_the_name_of_its_definition_as_well_as_by_its_former() {
     let former = m.fx.b.type_con(m.fx.le);
     let bare = m.fx.define("LeBare", ty, former, true);
     assert_eq!(bounds_by(&mut m, nat, "Bare", bare), Some((0, 1, 1, 255)));
-    // The former with its arguments turned is `Ge`, no `Le`.
+    // The former with its arguments turned is `Ge`, no `NaturalLessOrEqual`.
     let (second, first) = (m.fx.var(0), m.fx.var(1));
     let turned = m.fx.type_app(m.fx.le, &[second, first]);
     let turned = over_two(&mut m, "Ge", turned);
     assert_eq!(bounds_by(&mut m, nat, "Turned", turned), None);
-    // A global whose body is another former is no `Le`.
+    // A global whose body is another former is no `NaturalLessOrEqual`.
     let other = plain_type(&mut m.fx, "NotLe", &[&[]]);
     let other = m.fx.b.type_con(other);
     let unrelated = over_two(&mut m, "Unrelated", other);
@@ -2403,17 +2403,17 @@ fn kernel_refuses(name: &str, text: &str, names: &[&str]) -> Vec<(String, lus_ke
 const SMALL: &str = "\
 (size) = std.memory;
 
-Small = type { pub Small(n: u8, low: 3 <= nat(n)) };
+Small = type { public Small(n: u8, low: 3 <= natural(n)) };
 
-one = function () -> size(Option(Small)) == 1 { .Refl };
-twice = function () -> size(Option(Option(Small))) == 1 { .Refl };
+one = function () -> size(Option(Small)) == 1 { .Reflexivity };
+twice = function () -> size(Option(Option(Small))) == 1 { .Reflexivity };
 ";
 
 #[test]
 fn the_library_s_le_bounds_a_byte_and_its_option_is_one_byte() {
-    // `Small(n: u8, low: Le(3, nat(n)))` holds `3 ..= 255`: `Option` of it
+    // `Small(n: u8, low: NaturalLessOrEqual(3, natural(n)))` holds `3 ..= 255`: `Option` of it
     // puts `.None` at 2, and `Option` of that at 1, each one byte (`lang.md`
-    // section 5). The kernel lays it out by its own reading of `Le`.
+    // section 5). The kernel lays it out by its own reading of `NaturalLessOrEqual`.
     assert_eq!(
         kernel_refuses("small", SMALL, &["one", "twice"]),
         Vec::new()
@@ -2423,7 +2423,7 @@ fn the_library_s_le_bounds_a_byte_and_its_option_is_one_byte() {
 // ---- a tag width the definition fixes (`lang.md` 2.2, section 5) ----------------
 
 /// A `free type` of no parameter whose definition says `#[tagged(W)]`, `W` of
-/// `width` bytes, with the constructors `ctors` lists.
+/// `width` bytes, with the constructors `constructors` lists.
 fn tagged_type(m: &mut Machine, name: &str, width: u32, ctors: &[&[(Mark, TermId)]]) -> TermId {
     let fx = &mut m.fx;
     let name = fx.b.name(name);
@@ -2462,7 +2462,7 @@ fn refused_layout(m: &Machine, ty: TermId) -> Option<lus_kernel::Why> {
 
 #[test]
 fn a_tagged_type_has_the_tag_shape_at_its_width_where_the_niche_shape_would_apply() {
-    // `Slot = type { Empty, Full(at: Ref(u64)) }` is one word, `.Empty` the
+    // `Slot = type { Empty, Full(at: Pointer(u64)) }` is one word, `.Empty` the
     // zero; under `#[tagged(W)]` it is a tag of `W` and the address at 8, 16
     // bytes, at each width (`lang.md` section 5).
     let mut m = Machine::new();

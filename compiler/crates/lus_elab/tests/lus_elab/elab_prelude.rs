@@ -15,17 +15,17 @@ use lus_elab::{collect, load, top};
 /// call of `apply` makes for its first argument is solved with the `self` of
 /// `inner`, which is a variable of the context.
 const SELF_NAME: &str = "\
-pub probe = function (n: Nat) -> Nat {
-    inner = function (k: Nat) -> Nat { apply(self, k) };
+public probe = function (n: Natural) -> Natural {
+    inner = function (k: Natural) -> Natural { apply(self, k) };
     inner(n)
 };
 ";
 
 /// A prelude with the one function the source above calls.
 const PRELUDE: &str = "\
-pub extern Nat: ghost Type;
-pub extern Unit: free Type;
-pub apply = function (f: function (k: Nat) -> Nat, m: Nat) -> Nat { f(m) };
+public external Natural: ghost Type;
+public external Unit: free Type;
+public apply = function (f: function (k: Natural) -> Natural, m: Natural) -> Natural { f(m) };
 ";
 
 /// Every diagnostic of a run over the real `std/`, phase 1 and phase 2.
@@ -124,17 +124,17 @@ fn the_names_the_checker_knows_are_found_in_the_library() {
         let builtins = *run.ctx().cx().signature().builtins();
         let set = [
             ("Acc", builtins.type_con(Known::PreludeAcc).is_some()),
-            ("acc", builtins.ctor(Known::PreludeAccCtorAcc).is_some()),
+            ("accessible", builtins.ctor(Known::PreludeAccCtorAcc).is_some()),
             ("wf_nat", builtins.global(Known::PreludeWfNat).is_some()),
-            ("Lex", builtins.type_con(Known::PreludeLex).is_some()),
-            ("Lt", builtins.global(Known::PreludeLt).is_some()),
-            ("Str", builtins.global(Known::EffectsStr).is_some()),
+            ("Lexicographic", builtins.type_con(Known::PreludeLex).is_some()),
+            ("NaturalLess", builtins.global(Known::PreludeLt).is_some()),
+            ("Text", builtins.global(Known::EffectsStr).is_some()),
             ("Host", builtins.global(Known::EffectsHost).is_some()),
             ("sym", builtins.global(Known::PreludeSym).is_some()),
             ("trans", builtins.global(Known::PreludeTrans).is_some()),
             ("cong", builtins.global(Known::PreludeCong).is_some()),
             ("cast", builtins.global(Known::PreludeCast).is_some()),
-            ("nat_inj", builtins.global(Known::MachineNatInj).is_some()),
+            ("equal_naturals_give_equal_unsigned", builtins.global(Known::MachineNatInj).is_some()),
             (
                 "Content",
                 builtins.type_con(Known::PreludeContent).is_some(),
@@ -144,15 +144,15 @@ fn the_names_the_checker_knows_are_found_in_the_library() {
                 builtins.global(Known::PreludeContents).is_some(),
             ),
             (
-                "Uninit",
+                "Uninitialized",
                 builtins.ctor(Known::PreludeContentCtorUninit).is_some(),
             ),
             (
-                "Init",
+                "Initialized",
                 builtins.ctor(Known::PreludeContentCtorInit).is_some(),
             ),
             ("Full", builtins.type_con(Known::PreludeFull).is_some()),
-            ("Ref", builtins.global(Known::MemoryRef).is_some()),
+            ("Pointer", builtins.global(Known::MemoryRef).is_some()),
             ("Part", builtins.type_con(Known::MemoryPart).is_some()),
             ("Access", builtins.global(Known::MemoryAccess).is_some()),
             ("read", builtins.global(Known::MemoryRead).is_some()),
@@ -175,17 +175,17 @@ fn the_prelude_and_the_machine_module_elaborate_with_no_error() {
     });
 }
 
-/// What `vec.lus` showed: the result type is unified first (`lang.md` 2.3),
+/// What `array_list.lus` showed: the result type is unified first (`lang.md` 2.3),
 /// so `append(left, take(?m, left))` meets `append(left, take(a, left))` with
 /// `?m` unsolved. Both sides unfold to the `match left` of `append`; comparing
 /// its branches met the same two calls under a fresh variable, for ever. Two
 /// stuck `match`es of one `MatchId` are compared by their environments alone,
-/// so the answer is `Stuck`, the equation waits, and the argument `eq` solves
+/// so the answer is `Stuck`, the equation waits, and the argument `equal` solves
 /// `?m`.
 const STUCK_ON_A_VARIABLE: &str = "\
-diverges = function (T: Type, left: List(T), a: Nat, b: Nat, eq: a == b)
+diverges = function (T: Type, left: List(T), a: Natural, b: Natural, equal: a == b)
     -> append(left, take(a, left)) == append(left, take(b, left)) {
-    cong(function (n) { append(left, take(n, left)) }, eq)
+    cong(function (n) { append(left, take(n, left)) }, equal)
 };
 ";
 
@@ -199,7 +199,7 @@ fn a_call_stuck_on_a_variable_with_an_unknown_in_it_ends() {
 
 #[test]
 fn a_local_function_that_passes_itself_as_an_argument_is_elaborated() {
-    // The whole of what `lex_acc` of the prelude adds, in four lines: inside
+    // The whole of what `lexicographic_accessible` of the prelude adds, in four lines: inside
     // the body of `inner`, its `self` is a variable of the context that
     // no metavariable made there is a function of, so the equation that would
     // solve one with it waits to the end and is LUS2002.
@@ -213,14 +213,14 @@ fn a_local_function_that_passes_itself_as_an_argument_is_elaborated() {
 /// entries must not decide whether the call checks, so it is the same
 /// program as one whose `item` is typed before the call (`lang.md` 2.3).
 const NAMED_OUT_OF_ORDER: &str = "\
-out_of_order = function (n: Nat) -> Nat {
-    empty_len = length_replicate(.None, T = Option(Nat), count = n);
+out_of_order = function (n: Natural) -> Natural {
+    empty_len = length_of_replicate_is_count(.None, T = Option(Natural), count = n);
     n
 };
 
-in_order = function (n: Nat) -> Nat {
-    none: Option(Nat) = .None;
-    empty_len = length_replicate(none, count = n);
+in_order = function (n: Natural) -> Natural {
+    none: Option(Natural) = .None;
+    empty_len = length_of_replicate_is_count(none, count = n);
     n
 };
 ";
@@ -246,11 +246,11 @@ fn codes_of_source(text: &str) -> Vec<String> {
 #[test]
 fn a_runtime_constructor_takes_its_runtime_field_by_name_or_pun() {
     // `Option` is a runtime callee, so `value` is named (`lang.md` 2.3).
-    let by_name = "pub f = function (x: u64) -> Option(u64) { .Some(value = x) };\n";
+    let by_name = "public f = function (x: u64) -> Option(u64) { .Some(value = x) };\n";
     assert_eq!(codes_of_source(by_name), Vec::<String>::new());
-    let pun = "pub f = function (value: u64) -> Option(u64) { .Some(value) };\n";
+    let pun = "public f = function (value: u64) -> Option(u64) { .Some(value) };\n";
     assert_eq!(codes_of_source(pun), Vec::<String>::new());
-    let bare = "pub f = function (x: u64) -> Option(u64) { .Some(x) };\n";
+    let bare = "public f = function (x: u64) -> Option(u64) { .Some(x) };\n";
     assert_eq!(codes_of_source(bare), vec!["LUS2020"]);
 }
 
@@ -259,11 +259,11 @@ fn a_runtime_constructor_with_only_implicit_fields_takes_no_hole() {
     // `Decision` is a `free type`: `proof` is implicit, found or given by name, and
     // `_` in its place is "leave it out", even though no field is named
     // (`lang.md` 2.3).
-    let given = "pub f = function (x: u64) -> Decision(x == x) { .Yes(proof = .Refl) };\n";
+    let given = "public f = function (x: u64) -> Decision(x == x) { .Yes(proof = .Reflexivity) };\n";
     assert_eq!(codes_of_source(given), Vec::<String>::new());
-    let hole = "pub f = function (x: u64) -> Decision(x == x) { .Yes(proof = _) };\n";
+    let hole = "public f = function (x: u64) -> Decision(x == x) { .Yes(proof = _) };\n";
     assert_eq!(codes_of_source(hole), vec!["LUS2020"]);
-    let bare_hole = "pub f = function (x: u64) -> Decision(x == x) { .Yes(_) };\n";
+    let bare_hole = "public f = function (x: u64) -> Decision(x == x) { .Yes(_) };\n";
     assert_eq!(codes_of_source(bare_hole), vec!["LUS2020"]);
 }
 
@@ -271,14 +271,14 @@ fn a_runtime_constructor_with_only_implicit_fields_takes_no_hole() {
 fn a_label_that_nothing_mentions_is_an_error() {
     // `self` names the innermost one, so a label is for what is not
     // innermost (`lang.md` 2.2, 2.5 and 2.14).
-    let function = "pub f = function f(x: u64) -> u64 { x };\n";
+    let function = "public f = function f(x: u64) -> u64 { x };\n";
     assert_eq!(codes_of_source(function), vec!["LUS1012"]);
-    let former = "pub T = type T { pub A(x: u64) };\n";
+    let former = "public T = type T { public A(x: u64) };\n";
     assert_eq!(codes_of_source(former), vec!["LUS1012"]);
-    let inner = "pub f = function (x: u64) -> u64 {\n    loop outer(x) unbounded { x }\n};\n";
+    let inner = "public f = function (x: u64) -> u64 {\n    loop outer(x) unbounded { x }\n};\n";
     assert_eq!(codes_of_source(inner), vec!["LUS1012"]);
     let used =
-        "pub f = function f(x: u64) -> u64 {\n    loop (y: u64 = x) unbounded { f(x = y) }\n};\n";
+        "public f = function f(x: u64) -> u64 {\n    loop (y: u64 = x) unbounded { f(x = y) }\n};\n";
     assert!(!codes_of_source(used).contains(&"LUS1012".to_string()));
 }
 
@@ -287,13 +287,13 @@ fn a_lambda_binds_a_left_out_binder_by_name() {
     // `y` of `below` occurs in the type of `smaller`: the lambda lists
     // `smaller` and binds `y` by name (`lang.md` 2.3).
     let text = "\
-pub step = function (n: Nat, fuel: Acc(Lt, n)) -> Acc(Lt, n) {
+public step = function (n: Natural, fuel: Acc(NaturalLess, n)) -> Acc(NaturalLess, n) {
     .Acc(function (smaller, y = m) { fuel.below(smaller) })
 };
 ";
     assert_eq!(codes_of_source(text), Vec::<String>::new());
     let wrong = "\
-pub step = function (n: Nat, fuel: Acc(Lt, n)) -> Acc(Lt, n) {
+public step = function (n: Natural, fuel: Acc(NaturalLess, n)) -> Acc(NaturalLess, n) {
     .Acc(function (smaller, z = m) { fuel.below(smaller) })
 };
 ";
@@ -306,13 +306,13 @@ fn the_default_of_a_local_function_type_is_checked_at_the_call() {
     // at each call that leaves it out; one that does not fit is LUS2022
     // there (`lang.md` 2.3).
     let text = "\
-pub f = function (g: function (x: u64, k: Nat = .Zero) -> u64) -> u64 {
+public f = function (g: function (x: u64, k: Natural = .Zero) -> u64) -> u64 {
     g(x = 1)
 };
 ";
     assert_eq!(codes_of_source(text), Vec::<String>::new());
     let wrong = "\
-pub f = function (g: function (x: u64, k: Nat = x) -> u64) -> u64 {
+public f = function (g: function (x: u64, k: Natural = x) -> u64) -> u64 {
     g(x = 1)
 };
 ";

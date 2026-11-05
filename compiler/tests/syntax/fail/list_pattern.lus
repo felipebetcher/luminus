@@ -4,9 +4,9 @@
 // alike, each on its own line.
 
 first = function (items: List(u64)) -> u64 {
-    [a, b] = items;   //~ ERROR LUS0001 `[a, ..rest]` is not a pattern: write `.Cons(a, rest)`
+    [a, b] = items;   //~ ERROR LUS0001 `[a, ..rest]` is not a pattern: write `.Prepend(a, rest)`
     n = match items {
-        [a] { a }     //~ ERROR LUS0001 `[a, ..rest]` is not a pattern: write `.Cons(a, rest)`
+        [a] { a }     //~ ERROR LUS0001 `[a, ..rest]` is not a pattern: write `.Prepend(a, rest)`
     };
     n
 };

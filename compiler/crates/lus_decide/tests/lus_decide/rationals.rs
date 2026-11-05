@@ -2,8 +2,8 @@
 //! which is what a part is.
 //!
 //! The problems are written by hand the way a goal over parts is read. A part
-//! `p` is an unknown of the rational sort with the fact `p > 0`; `PartLe(p,
-//! q)` is `q - p >= 0`, `PartLt(p, q)` is `q - p > 0`, an `Eq` is two facts
+//! `p` is an unknown of the rational sort with the fact `p > 0`; `PartLessOrEqual(p,
+//! q)` is `q - p >= 0`, `PartLess(p, q)` is `q - p > 0`, an `Eq` is two facts
 //! and its negation a difference, and a fraction is cleared by its
 //! denominator: `p <= 1/2` is `1 - 2p >= 0`.
 //!
@@ -160,7 +160,7 @@ fn two_parts_at_most_one_may_sum_to_more_than_one() {
 
 #[test]
 fn two_parts_each_at_most_the_other_are_equal() {
-    // `PartLe(p, q)` and `PartLe(q, p)` give `Equal(p, q)`, whose negation is
+    // `PartLessOrEqual(p, q)` and `PartLessOrEqual(q, p)` give `Equal(p, q)`, whose negation is
     // the difference `p != q`. It takes the split in three and `End::Differ`.
     let mut problem = parts(
         2,
@@ -171,7 +171,7 @@ fn two_parts_each_at_most_the_other_are_equal() {
     );
     problem.differ.push(lin(0, &[(0, 1), (1, -1)]));
     proved(&problem);
-    // Without `PartLe(q, p)` the two may differ.
+    // Without `PartLessOrEqual(q, p)` the two may differ.
     let mut open = parts(2, vec![weak(lin(0, &[(0, -1), (1, 1)]))]);
     open.differ.push(lin(0, &[(0, 1), (1, -1)]));
     let values = counterexample(&open);
@@ -319,7 +319,7 @@ fn a_truncated_sub_beside_a_part_is_still_read() {
 
 #[test]
 fn a_fact_over_both_sorts_is_refused() {
-    // `PartLe(p, n)` with `n` a natural number relates the two sorts, which
+    // `PartLessOrEqual(p, n)` with `n` a natural number relates the two sorts, which
     // no statement may. It is a mistake of what wrote the problem, and no
     // verdict on it.
     let mut problem = both_sorts();

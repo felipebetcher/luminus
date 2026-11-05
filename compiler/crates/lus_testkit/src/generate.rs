@@ -68,7 +68,7 @@ pub fn program(seed: u64) -> Generated {
 /// What every program imports, and the helpers its cells use.
 const HEADER: &str = "\
 (Event, Host, puts, open_heap, close_heap) = std.effects;
-(Ref, Access, alloca) = std.memory;
+(Pointer, Access, alloca) = std.memory;
 memory = std.memory;
 bytes = std.bytes;
 (Mask, first) = std.invariant;
@@ -76,29 +76,29 @@ atomic = std.atomic;
 orders = std.ord;
 Ord = std.ord.Ord;
 
-Box = type { Box(p: Ref(u64)) };
+Box = type { Box(p: Pointer(u64)) };
 
-put = function (p: Ref(u64), old: ghost u64, w: Access(p, old), value: u64) -> (w: Access(p, value)) {
-    mut p.deref = value;
+put = function (p: Pointer(u64), old: ghost u64, w: Access(p, old), value: u64) -> (w: Access(p, value)) {
+    mutable p.dereference = value;
 };
 
 poke = function (
-    p: ghost Ref(u64),
+    p: ghost Pointer(u64),
     old: ghost u64,
     w: Access(p, old),
-    b: Ref(Box),
+    b: Pointer(Box),
     rb: Access(b, .Box(p), part = _),
     value: u64,
 ) -> (w: Access(p, value), rb) {
     q = b.p;
-    mut q.deref = value;
+    mutable q.dereference = value;
 };
 
-take = function (at: Ref(u64), v: ghost u64, access: Access(at, v)) -> (got: u64, access: Access(at, .Uninit)) {
-    (got = at.deref)
+take = function (at: Pointer(u64), v: ghost u64, access: Access(at, v)) -> (got: u64, access: Access(at, .Uninitialized)) {
+    (got = at.dereference)
 };
 
-larger = function (T: free Type, a: T, b: T, ord: const Ord(T)) -> T {
+larger = function (T: free Type, a: T, b: T, ord: constant Ord(T)) -> T {
     match ord.lt(a, b) {
         .Yes { b }
         .No { a }
@@ -126,7 +126,7 @@ impl Rng {
         if count == 0 { 0 } else { self.next() % count }
     }
 
-    /// An index into a list of `len` things.
+    /// An index into a list of `count` things.
     fn index(&mut self, len: usize) -> usize {
         usize::try_from(self.below(len as u64)).unwrap_or(0)
     }
@@ -1222,7 +1222,7 @@ impl Writer {
         let mut early = self.rng.chance(1, 3);
         let mut body = String::new();
         let mut ops: Vec<(u8, i128)> = Vec::new();
-        let mut last = "acc".to_string();
+        let mut last = "accessible".to_string();
         for step in 0..steps {
             let mut kind = u8::try_from(self.rng.below(5)).unwrap_or(0);
             if kind == 2 && ty.signed {
@@ -1273,16 +1273,16 @@ impl Writer {
             text,
             "{name} = function (x0: {ty_name}, x1: {ty_name}) -> {ty_name} {{"
         );
-        let _ = writeln!(text, "    loop (i: u64 = 0, acc: {ty_name} = x0) {{");
-        let _ = writeln!(text, "        .Yes = i < {turns} else {{ .No {{ acc }} }};");
+        let _ = writeln!(text, "    loop (i: u64 = 0, accessible: {ty_name} = x0) {{");
+        let _ = writeln!(text, "        .Yes = i < {turns} else {{ .No {{ accessible }} }};");
         text.push_str(&body);
         if early {
             let _ = writeln!(
                 text,
-                "        match {last} == x1 {{ .Yes {{ {last} }} .No {{ self(i = i + 1, acc = {last}) }} }}"
+                "        match {last} == x1 {{ .Yes {{ {last} }} .No {{ self(i = i + 1, accessible = {last}) }} }}"
             );
         } else {
-            let _ = writeln!(text, "        self(i = i + 1, acc = {last})");
+            let _ = writeln!(text, "        self(i = i + 1, accessible = {last})");
         }
         let _ = writeln!(text, "    }}\n}};\n");
         self.top.push_str(&text);
@@ -1329,7 +1329,7 @@ impl Writer {
             let value = values[which];
             match kind {
                 0 => {
-                    let _ = writeln!(body, "    mut p.deref = {};", names[which]);
+                    let _ = writeln!(body, "    mutable p.dereference = {};", names[which]);
                     cell = value;
                     last = Some(which);
                 }
@@ -1339,7 +1339,7 @@ impl Writer {
                     last = Some(which);
                 }
                 2 => {
-                    let _ = writeln!(body, "    r{step} = p.deref;");
+                    let _ = writeln!(body, "    r{step} = p.dereference;");
                     let _ = writeln!(
                         body,
                         "    (product = h{step}) = mul_wrap(a = {acc}, b = 31);"
@@ -1362,20 +1362,20 @@ impl Writer {
         let last = match last {
             Some(which) => names[which].to_string(),
             None => {
-                let _ = writeln!(body, "    mut p.deref = z;");
+                let _ = writeln!(body, "    mutable p.dereference = z;");
                 cell = values[2];
                 "z".to_string()
             }
         };
         let copy_params = if through_copy {
-            ", b: Ref(Box), rb: Access(b, .Box(p), part = _)"
+            ", b: Pointer(Box), rb: Access(b, .Box(p), part = _)"
         } else {
             ""
         };
         let copy_result = if through_copy { ", rb" } else { "" };
         let _ = writeln!(
             self.top,
-            "{name} = function (p: Ref(u64), old: ghost u64, w: Access(p, old){copy_params}, x: u64, y: u64, z: u64)\n    -> (got: u64, w: Access(p, {last}){copy_result}) {{"
+            "{name} = function (p: Pointer(u64), old: ghost u64, w: Access(p, old){copy_params}, x: u64, y: u64, z: u64)\n    -> (got: u64, w: Access(p, {last}){copy_result}) {{"
         );
         self.top.push_str(&body);
         let _ = writeln!(self.top, "    (got = {acc})\n}};\n");
@@ -1383,8 +1383,8 @@ impl Writer {
         let _ = writeln!(self.main, "    {at}: u64 = {start};");
         let copy_arg = if through_copy {
             let boxed = self.fresh("box");
-            let _ = writeln!(self.main, "    {boxed}: Box = .Box(p = {at}.ref);");
-            format!(", b = {boxed}.ref")
+            let _ = writeln!(self.main, "    {boxed}: Box = .Box(p = {at}.pointer);");
+            format!(", b = {boxed}.pointer")
         } else {
             String::new()
         };
@@ -1392,7 +1392,7 @@ impl Writer {
         let result = self.fresh("got");
         let _ = writeln!(
             self.main,
-            "    (got = {result}) = {name}(p = {at}.ref{copy_arg}, x = {}, y = {}, z = {});",
+            "    (got = {result}) = {name}(p = {at}.pointer{copy_arg}, x = {}, y = {}, z = {});",
             cells[0], cells[1], cells[2]
         );
         self.compare(&result, U64, got);
@@ -1414,13 +1414,13 @@ impl Writer {
         let _ = writeln!(
             self.top,
             "{name} = function (
-    n: Nat,
+    n: Natural,
     items: List({ty_name}),
-    values: Ref(Array({ty_name}, n)),
+    values: Pointer(Array({ty_name}, n)),
     long: Equal(length(items), n),
     read: Access(values, items),
     count: u64,
-    count_ok: Equal(nat(count), n),
+    count_ok: Equal(natural(count), n),
     seed: {ty_name},
 ) -> (total: {ty_name}, read) {{
     loop (i: u64 = 0, total: {ty_name} = seed) {{
@@ -1453,7 +1453,7 @@ impl Writer {
         let result = self.fresh("total");
         let _ = writeln!(
             self.main,
-            "    (total = {result}) = {name}(values = {data}.ref, count = {length}, seed = {});",
+            "    (total = {result}) = {name}(values = {data}.pointer, count = {length}, seed = {});",
             cells[0]
         );
         self.compare(&result, ty, total);
@@ -1635,7 +1635,7 @@ impl Writer {
             for at in 0..fields.len() {
                 let _ = writeln!(
                     arms,
-                    "            (to = w{at}) = convert_wrap(x = g{at}, sign = .Unsigned, width = .W64);"
+                    "            (to = w{at}) = convert_wrap(x = g{at}, sign = .Unsigned, width = .Bits64);"
                 );
                 let _ = writeln!(
                     arms,
@@ -1694,8 +1694,8 @@ impl Writer {
             "    open_heap();
     match memory.allocate(T = u64).made {{
         .Some(value = (at)) {{
-            mut at.deref = {};
-            {seen} = at.deref;
+            mutable at.dereference = {};
+            {seen} = at.dereference;
             (got = {moved}) = take(at);
             memory.deallocate(at);
             close_heap();
@@ -1721,18 +1721,18 @@ impl Writer {
         let start = ty.operand(&mut self.rng);
         let _ = writeln!(
             self.top,
-            "pub {cell} = memory.static(value = {start}, T = {ty_name});
+            "public {cell} = memory.static(value = {start}, T = {ty_name});
 
 {store} = function (value: ghost {ty_name}, access: Access({cell}, value), x: {ty_name}) -> (access: Access({cell}, x)) {{
-    mut {cell}.deref = x;
+    mutable {cell}.dereference = x;
 }};
 "
         );
-        self.compare(&format!("{cell}.deref"), ty, start);
+        self.compare(&format!("{cell}.dereference"), ty, start);
         let value = ty.value(&mut self.rng);
         let cells = self.inputs(ty, &[value]);
         let _ = writeln!(self.main, "    {store}(x = {});", cells[0]);
-        self.compare(&format!("{cell}.deref"), ty, value);
+        self.compare(&format!("{cell}.dereference"), ty, value);
         (
             format!("before: ghost {ty_name}, access: Access({cell}, before)"),
             format!("access: Access({cell}, {})", cells[0]),
@@ -1749,7 +1749,7 @@ impl Writer {
         let start = U64.value(&mut self.rng);
         let first = self.inputs(U64, &[start]);
         let _ = writeln!(self.main, "    {cell}: u64 = {};", first[0]);
-        let _ = writeln!(self.main, "    atomic.seq_share(at = {cell}.ref);");
+        let _ = writeln!(self.main, "    atomic.sequential_share(at = {cell}.pointer);");
         // What the cell holds, and whether the checker knows it as a number,
         // which an add and a subtract owe a proof of.
         let mut value = start;
@@ -1764,7 +1764,7 @@ impl Writer {
                     let literal = U64.operand(&mut self.rng);
                     let _ = writeln!(
                         self.main,
-                        "    (seen = {lent}, saw = {here}) = atomic.seq_store(at = {cell}.ref, value = {literal}, saw = {saw});"
+                        "    (seen = {lent}, saw = {here}) = atomic.sequential_store(at = {cell}.pointer, value = {literal}, saw = {saw});"
                     );
                     value = literal;
                     known = true;
@@ -1774,7 +1774,7 @@ impl Writer {
                     let given = self.inputs(U64, &[stored]);
                     let _ = writeln!(
                         self.main,
-                        "    (seen = {lent}, saw = {here}) = atomic.seq_store(at = {cell}.ref, value = {}, saw = {saw});",
+                        "    (seen = {lent}, saw = {here}) = atomic.sequential_store(at = {cell}.pointer, value = {}, saw = {saw});",
                         given[0]
                     );
                     value = stored;
@@ -1784,7 +1784,7 @@ impl Writer {
                     let got = self.fresh("load");
                     let _ = writeln!(
                         self.main,
-                        "    (got = {got}, seen = {lent}, saw = {here}) = atomic.seq_load(at = {cell}.ref, saw = {saw});"
+                        "    (got = {got}, seen = {lent}, saw = {here}) = atomic.sequential_load(at = {cell}.pointer, saw = {saw});"
                     );
                     self.compare(&got, U64, value);
                 }
@@ -1799,7 +1799,7 @@ impl Writer {
                     let found = self.fresh("found");
                     let _ = writeln!(
                         self.main,
-                        "    (found = {found}, seen = {lent}, saw = {here}) = atomic.seq_compare_exchange(at = {cell}.ref, expected = {}, desired = {}, saw = {saw});",
+                        "    (found = {found}, seen = {lent}, saw = {here}) = atomic.sequential_compare_exchange(at = {cell}.pointer, expected = {}, desired = {}, saw = {saw});",
                         given[0], given[1]
                     );
                     self.compare(&found, U64, value);
@@ -1815,7 +1815,7 @@ impl Writer {
                         (self.fresh("old"), self.fresh("new"), self.fresh("added"));
                     let _ = writeln!(
                         self.main,
-                        "    (old = {old}, new = {new}, updated = {added}, seen = {lent}, saw = {here}) = atomic.seq_rmw(at = {cell}.ref, by = {by}, op = .Add, saw = {saw});"
+                        "    (old = {old}, new = {new}, updated = {added}, seen = {lent}, saw = {here}) = atomic.sequential_read_modify_write(at = {cell}.pointer, by = {by}, operation = .Add, saw = {saw});"
                     );
                     self.compare(&old, U64, value);
                     value += by;
@@ -1826,7 +1826,7 @@ impl Writer {
                         (self.fresh("old"), self.fresh("new"), self.fresh("taken"));
                     let _ = writeln!(
                         self.main,
-                        "    (old = {old}, new = {new}, updated = {taken}, seen = {lent}, saw = {here}) = atomic.seq_rmw(at = {cell}.ref, by = {by}, op = .Sub, saw = {saw});"
+                        "    (old = {old}, new = {new}, updated = {taken}, seen = {lent}, saw = {here}) = atomic.sequential_read_modify_write(at = {cell}.pointer, by = {by}, operation = .Sub, saw = {saw});"
                     );
                     self.compare(&old, U64, value);
                     value -= by;
@@ -1835,17 +1835,17 @@ impl Writer {
                     let got = self.fresh("load");
                     let _ = writeln!(
                         self.main,
-                        "    (got = {got}, seen = {lent}, saw = {here}) = atomic.seq_load(at = {cell}.ref, saw = {saw});"
+                        "    (got = {got}, seen = {lent}, saw = {here}) = atomic.sequential_load(at = {cell}.pointer, saw = {saw});"
                     );
                     self.compare(&got, U64, value);
                 }
             }
             let _ = writeln!(
                 self.main,
-                "    atomic.at_elim(saw = {here}, kept = {lent});"
+                "    atomic.at_elimination(saw = {here}, kept = {lent});"
             );
         }
-        let _ = writeln!(self.main, "    atomic.seq_unshare(at = {cell}.ref);");
+        let _ = writeln!(self.main, "    atomic.sequential_unshare(at = {cell}.pointer);");
         self.compare(&cell, U64, value);
         (
             "root: Mask(first, .Top)".to_string(),
@@ -1861,7 +1861,7 @@ impl Writer {
         let given = self.inputs(U64, &[value]);
         let (word, raw, numbers) = (self.fresh("word"), self.fresh("raw"), self.fresh("numbers"));
         let _ = writeln!(self.main, "    {word}: u64 = {};", given[0]);
-        let _ = writeln!(self.main, "    {raw} = bytes.bytes_of(at = {word}.ref);");
+        let _ = writeln!(self.main, "    {raw} = bytes.bytes_of(at = {word}.pointer);");
         let _ = writeln!(
             self.main,
             "    (values = {numbers}) = bytes.freeze_bytes(count = 8, at = {raw});"
@@ -1889,18 +1889,18 @@ impl Writer {
         let by = ty.operand(&mut self.rng);
         let kind = self.rng.below(3);
         let step = match kind {
-            0 => format!("(sum = next) = add_wrap(a = acc, b = {by});"),
-            1 => format!("next: {ty_name} = xor(a = acc, b = {by}).result;"),
-            _ => format!("next: {ty_name} = or(a = acc, b = {by}).result;"),
+            0 => format!("(sum = next) = add_wrap(a = accessible, b = {by});"),
+            1 => format!("next: {ty_name} = xor(a = accessible, b = {by}).result;"),
+            _ => format!("next: {ty_name} = or(a = accessible, b = {by}).result;"),
         };
         let _ = writeln!(
             self.top,
-            "{name} = function (n: u64, acc: {ty_name}) -> {ty_name} {{
+            "{name} = function (n: u64, accessible: {ty_name}) -> {ty_name} {{
     match n == 0 {{
-        .Yes {{ acc }}
+        .Yes {{ accessible }}
         .No {{
             {step}
-            self(n = n - 1, acc = next)
+            self(n = n - 1, accessible = next)
         }}
     }}
 }};
@@ -1918,7 +1918,7 @@ impl Writer {
         }
         let count = self.inputs(U64, &[turns]);
         let first = self.inputs(ty, &[start]);
-        let got = format!("{name}(n = {}, acc = {})", count[0], first[0]);
+        let got = format!("{name}(n = {}, accessible = {})", count[0], first[0]);
         self.compare(&got, ty, acc);
     }
 
@@ -1944,7 +1944,7 @@ impl Writer {
             name
         } else {
             let entry = self.fresh("entry");
-            let _ = writeln!(self.main, "    {entry} = {name}.ref;");
+            let _ = writeln!(self.main, "    {entry} = {name}.pointer;");
             entry
         };
         let _ = writeln!(
@@ -1962,10 +1962,10 @@ impl Writer {
         let name = self.fresh("va");
         let _ = writeln!(
             self.top,
-            "{name} = function (n: u64, some: Lt(0, nat(n)), x: u64, y: u64) -> u64 {{
+            "{name} = function (n: u64, some: NaturalLess(0, natural(n)), x: u64, y: u64) -> u64 {{
     (at, access) = alloca(count = n, T = u64);
-    mut at[0] = y;
-    mut at[n - 1] = x;
+    mutable at[0] = y;
+    mutable at[n - 1] = x;
     a = at[0];
     b = at[n - 1];
     xor(a, b).result
@@ -1999,13 +1999,13 @@ impl Writer {
         let _ = writeln!(self.main, "    {cell}: u64 = {};", given[0]);
         let _ = writeln!(
             self.main,
-            "    (number = {number}) = memory.expose(at = {cell}.ref);"
+            "    (number = {number}) = memory.expose(at = {cell}.pointer);"
         );
         let _ = writeln!(
             self.main,
-            "    (back = {back}) = memory.from_exposed(a = {number}, at = {cell}.ref);"
+            "    (back = {back}) = memory.from_exposed(a = {number}, at = {cell}.pointer);"
         );
-        let _ = writeln!(self.main, "    {got} = {back}.deref;");
+        let _ = writeln!(self.main, "    {got} = {back}.dereference;");
         self.compare(&got, U64, value);
     }
 

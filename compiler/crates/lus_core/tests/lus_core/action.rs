@@ -2,8 +2,8 @@
 //! with `lus_core::testing`.
 //!
 //! The fixture is the one of the four classes: `Heap` is a token, `Thread` a
-//! resource, `u64` bytes and `Fact` a fact. On top of it stand `add_exact`,
-//! which computes on literals, `succ` and `twice` of `lang.md` 1.3, and a
+//! resource, `u64` bytes and `Fact` a fact. On top of it stand `machine_integer_sum`,
+//! which computes on literals, `successor` and `twice` of `lang.md` 1.3, and a
 //! few functions that take or give a token.
 //!
 //! Each test declares its globals, works out the table of actions and the
@@ -41,34 +41,34 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
 /// The fixture of tokens with what the rule is about.
 struct World {
     t: Tokens,
-    /// `extern add_exact: function (ghost sign: Sign, ghost width: Width, a: u64, b:
+    /// `external machine_integer_sum: function (ghost sign: Sign, ghost width: Width, a: u64, b:
     /// u64) -> (sum: u64, same: Eq(u64, sum, sum))`, the operation of `+`,
     /// which computes on literals (`lang.md` 2.12 and 2.15).
     add_exact: GlobalId,
-    /// `.Unsigned` and `.W64`, the keys of `u64`.
+    /// `.Unsigned` and `.Bits64`, the keys of `u64`.
     keys: [CtorId; 2],
-    /// `succ = function (x: u64) -> u64 { pair = add_exact(.Unsigned, .W64,
+    /// `successor = function (x: u64) -> u64 { pair = machine_integer_sum(.Unsigned, .Bits64,
     /// x, 1); pair.sum }`, no action.
     succ: GlobalId,
     /// `twice = function (f: function (x: u64) -> u64, n: u64) -> u64 {
     /// f(f(n)) }`.
     twice: GlobalId,
-    /// `extern Wrap: function (n: ghost u64) -> ghost Type`, a type that holds a
+    /// `external Wrap: function (n: ghost u64) -> ghost Type`, a type that holds a
     /// term.
     wrap: GlobalId,
-    /// `extern mint: function (x: u64) -> Heap`: it gives a token.
+    /// `external mint: function (x: u64) -> Heap`: it gives a token.
     mint: GlobalId,
-    /// `extern freeze: tracked function (heap: Heap) -> Fact`: it takes a
+    /// `external freeze: tracked function (heap: Heap) -> Fact`: it takes a
     /// token and gives a fact.
     freeze: GlobalId,
-    /// `extern prove: function (x: u64) -> Fact`, a lemma.
+    /// `external prove: function (x: u64) -> Fact`, a lemma.
     prove: GlobalId,
 }
 
 impl World {
     fn new() -> World {
         let mut t = Tokens::new();
-        // Eq = type (T: Type, left: T, right: T) { Refl: Self(left, left) };
+        // Eq = type (T: Type, left: T, right: T) { Reflexivity: Self(left, left) };
         let sort = t.b.sort();
         let param = t.b.erased("T", sort);
         let under_t = t.b.var(0);
@@ -77,16 +77,16 @@ impl World {
         let right = t.b.written(Written::None, "right", under_left);
         let eq = t.b.declare_type("Equal", &[param, left], &[right]);
         let same = t.b.var(0);
-        t.b.declare_ctor(eq, "Refl", &[], &[same]);
+        t.b.declare_ctor(eq, "Reflexivity", &[], &[same]);
         t.b.signature
             .builtins_mut()
             .set(Known::PreludeEq, Found::Type(eq));
 
-        // Sign = type { Unsigned }; Width = type { W64 }: the keys of `u64`.
+        // Sign = type { Unsigned }; Width = type { Bits64 }: the keys of `u64`.
         let sign = t.b.declare_type("Sign", &[], &[]);
         let unsigned = t.b.declare_ctor(sign, "Unsigned", &[], &[]);
         let width = t.b.declare_type("Width", &[], &[]);
-        let w64 = t.b.declare_ctor(width, "W64", &[], &[]);
+        let w64 = t.b.declare_ctor(width, "Bits64", &[], &[]);
 
         // The equation of the extern is what makes it compute; what it
         // says of the sum, and what the operation owes, are not read here.
@@ -103,14 +103,14 @@ impl World {
         let same = t.b.written(Written::None, "same", equation);
         let result = t.b.tuple_ty(&[sum, same]);
         let ty = t.b.pi(&[sign_binder, width_binder, a, b], result);
-        let add_exact = t.b.declare("add_exact", ty);
+        let add_exact = t.b.declare("machine_integer_sum", ty);
         t.b.signature
             .builtins_mut()
             .set(Operation::Add.known(), Found::Global(add_exact));
 
         let x = t.b.written(Written::None, "x", t.u64_ty);
         let ty = t.b.pi(&[x], t.u64_ty);
-        // A field is read off a name: pair = add_exact(.Unsigned, .W64, x,
+        // A field is read off a name: pair = machine_integer_sum(.Unsigned, .Bits64, x,
         // 1); pair.sum.
         let (sign_key, width_key) = (t.b.ctor(unsigned), t.b.ctor(w64));
         let arg = t.b.var(0);
@@ -120,7 +120,7 @@ impl World {
         let sum = t.b.proj(bound, 0, "sum");
         let body = t.b.let_in("pair", result, pair, sum);
         let body = t.b.lam(&[x], body);
-        let succ = t.b.define("succ", ty, body);
+        let succ = t.b.define("successor", ty, body);
 
         let f = function_binder(&mut t, "f");
         let n = t.b.written(Written::None, "n", t.u64_ty);
@@ -721,7 +721,7 @@ fn a_call_of_an_action_in_an_erased_function_is_refused() {
 
 // ---- what a call evaluates to ----------------------------------------------------
 
-/// `twice(succ, 1)` is `3` in a type: `succ` is a definition that is no
+/// `twice(successor, 1)` is `3` in a type: `successor` is a definition that is no
 /// action, so the call is a term and reduces.
 #[test]
 fn twice_of_a_known_function_reduces_in_a_type() {
@@ -749,7 +749,7 @@ fn twice_of_a_known_function_reduces_in_a_type() {
 }
 
 /// A lambda is a code address that is closed: `twice(function (x) {
-/// add_exact(.Unsigned, .W64, x, 1).sum }, 1)` is `3` too.
+/// machine_integer_sum(.Unsigned, .Bits64, x, 1).sum }, 1)` is `3` too.
 #[test]
 fn twice_of_a_lambda_that_runs_no_action_reduces() {
     let region = Region::new();

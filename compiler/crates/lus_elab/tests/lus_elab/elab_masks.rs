@@ -10,10 +10,10 @@ use lus_diag::text::render_text;
 use lus_elab::{passes, top};
 
 /// The prelude: the numbers, a type with one value, the lists and `NoMask`.
-const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-     pub Unit = ghost type { pub Unit };\n\
-     pub List = ghost type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };\n\
-     pub extern NoMask: function (S: Type) -> ghost Type;\n";
+const PRELUDE: &str = "public Natural = type { public Zero, public Successor(predecessor: Self) };\n\
+     public Unit = ghost type { public Unit };\n\
+     public List = ghost type (T: Type) { public Nil, public Prepend(head: T, tail: Self(T)) };\n\
+     public external NoMask: function (S: Type) -> ghost Type;\n";
 
 /// The machine: `u64`.
 const MACHINE: &str = crate::machine!();
@@ -21,25 +21,25 @@ const MACHINE: &str = crate::machine!();
 /// The `Host`, over what the program did, which `main` takes with nothing
 /// done and gives back.
 const EFFECTS: &str = "(List) = std.prelude;\n\
-     pub Event = ghost type { pub Event };\n\
-     pub extern Host: function (done: List(Event)) -> tracked Type;\n";
+     public Event = ghost type { public Event };\n\
+     public external Host: function (done: List(Event)) -> tracked Type;\n";
 
 /// The threads, the masks and `create`, as the library declares them, and
 /// `lower`, which does to a `Mask` what `open` does. The content of `create`
 /// is a family over the name of the invariant, and so is the fact that it
 /// mentions no mask.
-const INVARIANT: &str = "pub extern ThreadId: ghost Type;\n\
-     pub extern first: ThreadId;\n\
-     pub extern Name: ghost Type;\n\
-     pub Kind = ghost type { pub Atomic, pub Local(thread: ThreadId) };\n\
-     pub extern Token: tracked Type;\n\
-     pub Bound = ghost type { pub Top, pub At(level: Nat) };\n\
-     pub extern Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;\n\
-     pub extern Opened: function (name: Name, kind: Kind, thread: ThreadId, bound: Bound)\n\
+const INVARIANT: &str = "public external ThreadId: ghost Type;\n\
+     public external first: ThreadId;\n\
+     public external Name: ghost Type;\n\
+     public Kind = ghost type { public Atomic, public Local(thread: ThreadId) };\n\
+     public external Token: tracked Type;\n\
+     public Bound = ghost type { public Top, public At(level: Natural) };\n\
+     public external Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;\n\
+     public external Opened: function (name: Name, kind: Kind, thread: ThreadId, bound: Bound)\n\
      \x20   -> tracked Type;\n\
-     pub extern lower: tracked function (thread: ThreadId, mask: Mask(thread, .Top))\n\
+     public external lower: tracked function (thread: ThreadId, mask: Mask(thread, .Top))\n\
      \x20   -> (mask: Mask(thread, .At(.Zero)));\n\
-     pub extern create: tracked function (\n\
+     public external create: tracked function (\n\
      \x20   P: function (name: Name) -> tracked Type,\n\
      \x20   plain: function (name: Name) -> NoMask(P(name)),\n\
      \x20   token: Token,\n\
@@ -47,18 +47,18 @@ const INVARIANT: &str = "pub extern ThreadId: ghost Type;\n\
 
 /// `spawn`, which keeps a state.
 const THREADS: &str = "(u64) = std.machine;\n\
-     pub extern spawn: function (S: Type, state: S, plain: NoMask(S)) -> u64;\n";
+     public external spawn: function (S: Type, state: S, plain: NoMask(S)) -> u64;\n";
 
 /// `Trade`, and `make`, which keeps a part of the tokens in scope.
-const TRADE: &str = "(Nat) = std.prelude;\n\
+const TRADE: &str = "(Natural) = std.prelude;\n\
      (Token) = std.invariant;\n\
-     pub extern Trade: function (Give: tracked Type, Get: tracked Type, bound: Nat = .Zero)\n\
+     public external Trade: function (Give: tracked Type, Get: tracked Type, bound: Natural = .Zero)\n\
      \x20   -> tracked Type;\n\
-     pub extern make: tracked function (Kept: tracked Type, plain: NoMask(Kept), token: Token)\n\
+     public external make: tracked function (Kept: tracked Type, plain: NoMask(Kept), token: Token)\n\
      \x20   -> (token: Token);\n";
 
 /// The names of the library a test writes bare.
-const NAMES: &str = "(Nat, Unit, NoMask) = std.prelude;\n\
+const NAMES: &str = "(Natural, Unit, NoMask) = std.prelude;\n\
      (u64) = std.machine;\n\
      (Host) = std.effects;\n\
      (ThreadId, first, Name, Kind, Token, Bound, Mask, Opened, lower, create) = std.invariant;\n\
@@ -122,7 +122,7 @@ fn stored(text: &str) -> String {
 fn a_mask_in_a_field_is_refused() {
     let shown = stored(
         "Keeper = tracked type (thread: ThreadId, bound: Bound) {\n\
-         \x20   pub Keeper(mask: Mask(thread, bound)),\n\
+         \x20   public Keeper(mask: Mask(thread, bound)),\n\
          };\n",
     );
     assert!(shown.contains("Mask(thread, bound)"), "{shown}");
@@ -131,7 +131,7 @@ fn a_mask_in_a_field_is_refused() {
 
 #[test]
 fn a_mask_at_the_top_in_a_field_is_refused() {
-    let shown = stored("Keeper = tracked type { pub Keeper(root: Mask(first, .Top)) };\n");
+    let shown = stored("Keeper = tracked type { public Keeper(root: Mask(first, .Top)) };\n");
     assert!(shown.contains("Mask(first, Top)"), "{shown}");
 }
 
@@ -139,7 +139,7 @@ fn a_mask_at_the_top_in_a_field_is_refused() {
 fn an_opened_in_a_field_is_refused() {
     let shown = stored(
         "Keeper = tracked type (name: Name, thread: ThreadId) {\n\
-         \x20   pub Keeper(open: Opened(name, .Atomic, thread, .At(.Zero))),\n\
+         \x20   public Keeper(open: Opened(name, .Atomic, thread, .At(.Zero))),\n\
          };\n",
     );
     assert!(
@@ -152,7 +152,7 @@ fn an_opened_in_a_field_is_refused() {
 fn a_mask_under_a_tuple_in_a_field_is_refused_with_its_path() {
     let shown = stored(
         "Keeper = tracked type (thread: ThreadId) {\n\
-         \x20   pub Keeper(both: (token: Token, mask: Mask(thread, .At(.Zero)))),\n\
+         \x20   public Keeper(both: (token: Token, mask: Mask(thread, .At(.Zero)))),\n\
          };\n",
     );
     assert!(shown.contains("Mask(thread, At(0))"), "{shown}");
@@ -162,9 +162,9 @@ fn a_mask_under_a_tuple_in_a_field_is_refused_with_its_path() {
 #[test]
 fn a_mask_as_a_parameter_of_a_former_in_a_field_is_refused() {
     let shown = stored(
-        "Box = tracked type (T: tracked Type) { pub Box(value: T) };\n\
+        "Box = tracked type (T: tracked Type) { public Box(value: T) };\n\
          Keeper = tracked type (thread: ThreadId) {\n\
-         \x20   pub Keeper(inner: Box(Mask(thread, .At(.Zero)))),\n\
+         \x20   public Keeper(inner: Box(Mask(thread, .At(.Zero)))),\n\
          };\n",
     );
     assert!(shown.contains("Box(Mask(thread, At(0)))"), "{shown}");
@@ -176,7 +176,7 @@ fn a_function_over_a_mask_in_a_field_is_accepted() {
     // The binders and the result of a function are where a mask stands.
     accepted(
         "Step = ghost type (thread: ThreadId) {\n\
-         \x20   pub Step(step: tracked function (mask: Mask(thread, .At(.Zero))) -> (mask)),\n\
+         \x20   public Step(step: tracked function (mask: Mask(thread, .At(.Zero))) -> (mask)),\n\
          };\n",
     );
 }
@@ -337,7 +337,7 @@ fn a_lambda_of_main_does_not_leave_a_mask() {
 #[test]
 fn a_hole_of_no_mask_over_a_mask_is_refused() {
     let shown = stored(
-        "wrong = function (t: ThreadId) -> NoMask(Mask(t, .At(.Succ(.Zero)))) {\n\
+        "wrong = function (t: ThreadId) -> NoMask(Mask(t, .At(.Successor(.Zero)))) {\n\
          \x20   _\n\
          };\n",
     );
@@ -360,7 +360,7 @@ fn a_hole_of_no_mask_over_a_function_type_is_decided() {
     // The binders and the result of a function are where a mask stands.
     accepted(
         "fine = function (t: ThreadId)\n\
-         \x20   -> NoMask(tracked function (m: Mask(t, .At(.Succ(.Zero)))) -> (m)) {\n\
+         \x20   -> NoMask(tracked function (m: Mask(t, .At(.Successor(.Zero)))) -> (m)) {\n\
          \x20   _\n\
          };\n",
     );
@@ -370,7 +370,7 @@ fn a_hole_of_no_mask_over_a_function_type_is_decided() {
 fn a_hole_of_no_mask_over_a_trade_is_decided() {
     // `Give` and `Get` are the binder and the result of the step.
     accepted(
-        "fine = function (t: ThreadId) -> NoMask(trade.Trade(Mask(t, .At(.Succ(.Zero))), Unit)) {\n\
+        "fine = function (t: ThreadId) -> NoMask(trade.Trade(Mask(t, .At(.Successor(.Zero))), Unit)) {\n\
          \x20   _\n\
          };\n",
     );

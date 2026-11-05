@@ -7,98 +7,98 @@
 
 memory = std.memory;
 (Name) = std.logical;
-(Ref, Access, Alloc, Heap, Part, Allocator, heap, part_sum, heap_instance) = std.memory;
+(Pointer, Access, Allocation, Heap, Part, Allocator, heap, part_sum, heap_instance) = std.memory;
 
-State = function (inst: Name) -> tracked Type { Heap };
+State = function (instance: Name) -> tracked Type { Heap };
 Fits = function (T: Type) -> ghost Type { Unit };
 
-Whole = tracked type (inst: Name, T: Type, at: Ref(T), part: Part) {
-    Whole(alloc: Alloc(at, heap)),
+Whole = tracked type (instance: Name, T: Type, at: Pointer(T), part: Part) {
+    Whole(allocation: Allocation(at, heap)),
 };
 
-hand_out = function (T: linear Type, inst: Name, state: Heap, fits: Unit)
-    -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Whole(inst, at, 1)))) {
+hand_out = function (T: linear Type, instance: Name, state: Heap, fits: Unit)
+    -> (state, made: Option((at: Pointer(T), access: Access(at, .Uninitialized), allocation: Whole(instance, at, 1)))) {
     .Some(value = (at)) = memory.allocate(T = T).made else {
         .None { (made = .None) }
     };
-    (made = .Some(value = (at, alloc = .Whole)))
+    (made = .Some(value = (at, allocation = .Whole)))
 };
 
-hand_out_array = function (T: linear Type, inst: Name, state: Heap, count: usize, fits: Unit)
+hand_out_array = function (T: linear Type, instance: Name, state: Heap, count: u64, fits: Unit)
     -> (
         state,
         made: Option((
-            at: Ref(Array(T, count)),
-            access: Access(at, [.Uninit; count]),
-            alloc: Whole(inst, at, 1),
+            at: Pointer(Array(T, count)),
+            access: Access(at, [.Uninitialized; count]),
+            allocation: Whole(instance, at, 1),
         )),
     ) {
     .Some(value = (at)) = memory.allocate_array(count, T = T).made else {
         .None { (made = .None) }
     };
-    (made = .Some(value = (at, alloc = .Whole)))
+    (made = .Some(value = (at, allocation = .Whole)))
 };
 
 resize = function (
     T: linear Type,
-    n: Nat,
-    inst: Name,
+    n: Natural,
+    instance: Name,
     state: Heap,
-    at: Ref(Array(T, n)),
+    at: Pointer(Array(T, n)),
     cells: ghost Array(T, n),
-    count: usize,
-    spare: drop(count, cells) == [.Uninit; truncated_difference(n, count)],
+    count: u64,
+    spare: drop(count, cells) == [.Uninitialized; truncated_difference(n, count)],
     access: Access(at, cells),
-    alloc: Whole(inst, at, 1),
+    allocation: Whole(instance, at, 1),
     fits: Unit,
 ) -> (
     state,
     made: Result(
         (
-            to: Ref(Array(T, count)),
-            access: Access(to, append(take(count, cells), [.Uninit; truncated_difference(count, n)])),
-            alloc: Whole(inst, to, 1),
+            to: Pointer(Array(T, count)),
+            access: Access(to, append(take(count, cells), [.Uninitialized; truncated_difference(count, n)])),
+            allocation: Whole(instance, to, 1),
         ),
-        (access: Access(at, cells), alloc: Whole(inst, at, 1)),
+        (access: Access(at, cells), allocation: Whole(instance, at, 1)),
     ),
 ) {
-    (made = .Error(reason = (alloc)))
+    (made = .Error(reason = (allocation)))
 };
 
-take_back = function (T: linear Type, inst: Name, state: Heap, at: Ref(T), access: Access(at, .Uninit), alloc: Whole(inst, at, 1))
+take_back = function (T: linear Type, instance: Name, state: Heap, at: Pointer(T), access: Access(at, .Uninitialized), allocation: Whole(instance, at, 1))
     -> (state) {
-    .Whole = alloc;
+    .Whole = allocation;
     memory.deallocate(at);
 };
 
 take_back_array = function (
     T: linear Type,
-    n: Nat,
-    inst: Name,
+    n: Natural,
+    instance: Name,
     state: Heap,
-    at: Ref(Array(T, n)),
-    access: Access(at, [.Uninit; n]),
-    alloc: Whole(inst, at, 1),
+    at: Pointer(Array(T, n)),
+    access: Access(at, [.Uninitialized; n]),
+    allocation: Whole(instance, at, 1),
 ) -> (state) {
-    .Whole = alloc;
+    .Whole = allocation;
     memory.deallocate_array(at);
 };
 
-keep = tracked function (inst: Name, T: Type, at: Ref(T), p: Part, q: Part, alloc: Whole(inst, at, part_sum(p, q)))
-    -> (alloc: Whole(inst, at, part_sum(p, q))) {
+keep = tracked function (instance: Name, T: Type, at: Pointer(T), p: Part, q: Part, allocation: Whole(instance, at, part_sum(p, q)))
+    -> (allocation: Whole(instance, at, part_sum(p, q))) {
 };
 
-join = tracked function (inst: Name, T: Type, at: Ref(T), p: Part, q: Part, left: Whole(inst, at, p), right: Whole(inst, at, q))
-    -> (alloc: Whole(inst, at, part_sum(p, q))) {
-    .Whole(alloc = one) = left;
-    .Whole(alloc = two) = right;
-    memory.leak(at, by = heap, part = 1, alloc = two);
-    (alloc = .Whole(alloc = one))
+join = tracked function (instance: Name, T: Type, at: Pointer(T), p: Part, q: Part, left: Whole(instance, at, p), right: Whole(instance, at, q))
+    -> (allocation: Whole(instance, at, part_sum(p, q))) {
+    .Whole(allocation = one) = left;
+    .Whole(allocation = two) = right;
+    memory.leak(at, by = heap, part = 1, allocation = two);
+    (allocation = .Whole(allocation = one))
 };
 
-leak = tracked function (inst: Name, T: Type, at: Ref(T), part: Part, alloc: Whole(inst, at, part)) {
-    .Whole(alloc = inner) = alloc;
-    memory.leak(at, by = heap, part = 1, alloc = inner);
+leak = tracked function (instance: Name, T: Type, at: Pointer(T), part: Part, allocation: Whole(instance, at, part)) {
+    .Whole(allocation = inner) = allocation;
+    memory.leak(at, by = heap, part = 1, allocation = inner);
 };
 
 none: Allocator = .Allocator(   //~ ERROR LUS2002

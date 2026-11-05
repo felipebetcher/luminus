@@ -226,7 +226,7 @@ impl<'r> Ctx<'_, 'r> {
             diagnostic = diagnostic.with_note(
                 loc,
                 "the events this function does are found in its body and are no part of its type: \
-                 write the trace in its signature, as `puts` does, `host: Host(.Cons(.Put(bytes), done))`"
+                 write the trace in its signature, as `puts` does, `host: Host(.Prepend(.Put(bytes), done))`"
                     .to_string(),
             );
         }
@@ -336,7 +336,7 @@ impl<'r> Ctx<'_, 'r> {
 
     /// The type the hole itself has, written in the scope the metavariable
     /// was made in, under the names of its locals (`lang.md` section 8). For
-    /// `add(a, _)` in a function of six parameters it is `Nat`.
+    /// `natural_sum(a, _)` in a function of six parameters it is `Natural`.
     fn hole_type(&mut self, meta: MetaId) -> String {
         let Some(ty) = self.cx().metas().ty(meta).cloned() else {
             return "?".to_string();
@@ -387,7 +387,7 @@ impl<'r> Ctx<'_, 'r> {
     /// context it was found in.
     ///
     /// Forcing stops at a glued call (`Unfolding::No`) and quoting keeps every
-    /// call as it was written, so a stuck `add(a, b)` prints as `add(a, b)`:
+    /// call as it was written, so a stuck `natural_sum(a, b)` prints as `natural_sum(a, b)`:
     /// it IS its normal form, and one step of delta would print the `match` of
     /// the callee where the source wrote a call.
     pub fn show(&mut self, value: &Value<'r>, names: &[Name]) -> String {
@@ -485,7 +485,7 @@ impl<'r> Ctx<'_, 'r> {
     }
 
     /// What a message shows of a term: the operators as the program writes
-    /// them, `a < b` and not `Lt(a, b)` (`lang.md` 2.12), so that a reader
+    /// them, `a < b` and not `NaturalLess(a, b)` (`lang.md` 2.12), so that a reader
     /// who writes what it shows writes the one spelling.
     pub fn message() -> PrintOptions {
         PrintOptions {
@@ -584,7 +584,7 @@ fn scope_of(names: &[Name], under: &[Name]) -> Vec<Name> {
 /// what LUS5005 lists for it.
 #[derive(Clone, Debug)]
 pub struct RuledOut {
-    /// The candidate, as a reader would write it in `nat_well_founded(n = ...)`.
+    /// The candidate, as a reader would write it in `every_natural_is_accessible(n = ...)`.
     pub measure: String,
     /// The call whose decrease did not hold.
     pub at: Loc,
@@ -642,7 +642,7 @@ pub fn cannot_prove_that_it_ends<'r>(
         made = made.with_note(
             loc,
             "the list is empty: the body has no test `a < b` with a side that leaves, \
-             and there is no state or parameter of type `u64`, `Nat` or `List`",
+             and there is no state or parameter of type `u64`, `Natural` or `List`",
         );
     }
     for one in tried {

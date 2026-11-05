@@ -4,8 +4,8 @@
 //!
 //! A name of the file itself, and a name of the two modules every file has in
 //! scope, `std.prelude` and `std.machine`, is written bare. Any other one is
-//! written behind the last name of its module's path, `vec.Vec`, and behind
-//! the whole path, `std.vec.Vec`, when another module the file reaches has
+//! written behind the last name of its module's path, `array_list.ArrayList`, and behind
+//! the whole path, `std.array_list.ArrayList`, when another module the file reaches has
 //! the same last name.
 
 use std::collections::BTreeMap;

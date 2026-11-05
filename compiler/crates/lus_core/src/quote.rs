@@ -1,6 +1,6 @@
 //! Quoting: a value and the depth of the context give a term.
 //!
-//! It writes new nodes, so it takes `&mut Cx` where evaluation takes `&Cx`.
+//! It writes new nodes, so it takes `&mutable Cx` where evaluation takes `&Cx`.
 //! Nothing here holds a reference into the store while it writes: a reader
 //! copies what it needs first.
 //!
@@ -82,7 +82,7 @@ pub fn quote<'r>(
 /// # Called by
 ///
 /// `lus_elab::unify::rename::Rename::form`, `crate::zonk::solution_of`,
-/// `crate::check::typing::lam_result`, `crate::check::tokens::cell_of`,
+/// `crate::check::typing::lam_result`, `crate::check::tokens::task_cell_from_bytes_is_itself`,
 /// `crate::check::nosize::Matcher::solved`.
 pub fn quote_at<'r>(
     cx: &mut Cx<'r>,
@@ -1310,7 +1310,7 @@ fn quote_terms<'r, V: Vars<'r>, S: Sink<'r>>(
     Ok(sink.terms(cx, terms))
 }
 
-/// The element type and the items of a list of values built by `.Cons` to
+/// The element type and the items of a list of values built by `.Prepend` to
 /// a `.Nil`, or `None` for any other value: a list whose end is not built,
 /// and a list of contents.
 fn literal_items<'r>(

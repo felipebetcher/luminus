@@ -9,88 +9,88 @@ use lus_diag::text::render_text;
 use lus_elab::{passes, top};
 
 /// The prelude: the numbers, equality, and a type with a tag.
-const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-     pub Unit = ghost type { pub Unit };\n\
-     pub Equal = type (T: Type, left: T, right: T) {\n\
-     \x20   pub Refl: Self(left, left),\n\
+const PRELUDE: &str = "public Natural = type { public Zero, public Successor(predecessor: Self) };\n\
+     public Unit = ghost type { public Unit };\n\
+     public Equal = type (T: Type, left: T, right: T) {\n\
+     \x20   public Reflexivity: Self(left, left),\n\
      };\n\
-     pub Flag = free type { pub Yes, pub No };\n\
-     pub List = ghost type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };\n";
+     public Flag = free type { public Yes, public No };\n\
+     public List = ghost type (T: Type) { public Nil, public Prepend(head: T, tail: Self(T)) };\n";
 
 /// The machine: `u64`, and a function that runs.
 const MACHINE: &str = crate::machine!(
     "\
-     pub extern work: function (a: u64) -> u64;\n"
+     public external work: function (a: u64) -> u64;\n"
 );
 
 /// An invariant over one token: its kinds, its fact, its masks, and `open`
 /// and `close` as the library declares them.
 const INVARIANT: &str = "(u64) = std.machine;\n\
-     pub extern ThreadId: ghost Type;\n\
-     pub extern Name: ghost Type;\n\
-     pub Kind = ghost type {\n\
-     \x20   pub Atomic,\n\
-     \x20   pub Local(thread: ThreadId),\n\
-     \x20   pub Sequential(cells: List(u64)),\n\
+     public external ThreadId: ghost Type;\n\
+     public external Name: ghost Type;\n\
+     public Kind = ghost type {\n\
+     \x20   public Atomic,\n\
+     \x20   public Local(thread: ThreadId),\n\
+     \x20   public Sequential(cells: List(u64)),\n\
      };\n\
-     pub extern Token: tracked Type;\n\
-     pub Held = tracked type { pub Held(token: Token) };\n\
-     pub extern Mask: function (thread: ThreadId, bound: Nat) -> tracked Type;\n\
-     pub extern Invariant: function (name: Name, kind: Kind, level: Nat) -> ghost Type;\n\
-     pub extern Opened: function (name: Name, kind: Kind, thread: ThreadId, bound: Nat)\n\
+     public external Token: tracked Type;\n\
+     public Held = tracked type { public Held(token: Token) };\n\
+     public external Mask: function (thread: ThreadId, bound: Natural) -> tracked Type;\n\
+     public external Invariant: function (name: Name, kind: Kind, level: Natural) -> ghost Type;\n\
+     public external Opened: function (name: Name, kind: Kind, thread: ThreadId, bound: Natural)\n\
      \x20   -> tracked Type;\n\
-     pub extern open: tracked function (\n\
+     public external open: tracked function (\n\
      \x20   name: Name,\n\
      \x20   kind: Kind,\n\
-     \x20   level: Nat,\n\
+     \x20   level: Natural,\n\
      \x20   thread: ThreadId,\n\
-     \x20   bound: Nat,\n\
+     \x20   bound: Natural,\n\
      \x20   handle: Invariant(name, kind, level),\n\
      \x20   mask: Mask(thread, bound),\n\
      ) -> (inside: Token, opened: Opened(name, kind, thread, bound), mask: Mask(thread, level));\n\
-     pub extern close: tracked function (\n\
+     public external close: tracked function (\n\
      \x20   name: Name,\n\
      \x20   kind: Kind,\n\
-     \x20   level: Nat,\n\
+     \x20   level: Natural,\n\
      \x20   thread: ThreadId,\n\
-     \x20   bound: Nat,\n\
+     \x20   bound: Natural,\n\
      \x20   handle: Invariant(name, kind, level),\n\
      \x20   opened: Opened(name, kind, thread, bound),\n\
      \x20   inside: Token,\n\
      \x20   mask: Mask(thread, level),\n\
      ) -> (mask: Mask(thread, bound));\n\
-     pub extern step: tracked function (inside: Token) -> (inside: Token);\n\
-     pub extern wrap: tracked function (inside: Token) -> (held: Held);\n\
-     pub extern pass: tracked function (\n\
-     \x20   name: Name, kind: Kind, thread: ThreadId, bound: Nat,\n\
+     public external step: tracked function (inside: Token) -> (inside: Token);\n\
+     public external wrap: tracked function (inside: Token) -> (held: Held);\n\
+     public external pass: tracked function (\n\
+     \x20   name: Name, kind: Kind, thread: ThreadId, bound: Natural,\n\
      \x20   opened: Opened(name, kind, thread, bound),\n\
      ) -> (opened: Opened(name, kind, thread, bound));\n";
 
 /// Two instructions of the target, which take and give the token of the
 /// cell they act on.
 const ATOMIC: &str = "(Token) = std.invariant;\n\
-     pub extern load: function (at: u64, inside: Token) -> (value: u64, inside: Token);\n\
-     pub extern store: function (at: u64, value: u64, inside: Token) -> (inside: Token);\n\
-     pub extern seq_load: function (at: u64, inside: Token) -> (value: u64, inside: Token);\n\
-     pub extern seq_store: function (at: u64, value: u64, inside: Token) -> (inside: Token);\n";
+     public external load: function (at: u64, inside: Token) -> (value: u64, inside: Token);\n\
+     public external store: function (at: u64, value: u64, inside: Token) -> (inside: Token);\n\
+     public external sequential_load: function (at: u64, inside: Token) -> (value: u64, inside: Token);\n\
+     public external sequential_store: function (at: u64, value: u64, inside: Token) -> (inside: Token);\n";
 
 /// A prophecy, and `resolve`, which runs and compiles to nothing.
-const PROPHECY: &str = "pub extern Prophecy: tracked Type;\n\
-     pub extern resolve: function (value: u64, prophecy: Prophecy) -> (prophecy: Prophecy);\n";
+const PROPHECY: &str = "public external Prophecy: tracked Type;\n\
+     public external resolve: function (value: u64, prophecy: Prophecy) -> (prophecy: Prophecy);\n";
 
 /// The names of the library a test writes bare.
-const NAMES: &str = "(Nat, Equal, Flag) = std.prelude;\n\
+const NAMES: &str = "(Natural, Equal, Flag) = std.prelude;\n\
      (u64, work) = std.machine;\n\
      (ThreadId, Name, Kind, Token, Held, Mask, Invariant, Opened, open, close, step, wrap, pass)\n\
      \x20   = std.invariant;\n\
-     (load, store, seq_load, seq_store) = std.atomic;\n\
+     (load, store, sequential_load, sequential_store) = std.atomic;\n\
      (Prophecy, resolve) = std.prophecy;\n";
 
 /// The binders every function of a test takes: a cell, and an invariant of
 /// some kind with the `Mask` that opens it.
 fn binders(kind: &str) -> String {
     format!(
-        "cell: u64, name: Name, level: Nat, thread: ThreadId, bound: Nat,\n\
+        "cell: u64, name: Name, level: Natural, thread: ThreadId, bound: Natural,\n\
          \x20   shared: Invariant(name, {kind}, level), top: Mask(thread, bound)"
     )
 }
@@ -172,8 +172,8 @@ fn one_instruction_passes_with_tracked_calls_and_erased_statements_around_it() {
          \x20   -> (value: u64, mask: Mask(thread, bound)) {{\n\
          \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
          \x20   (inside = stepped) = step(inside = held);\n\
-         \x20   .Refl = same;\n\
-         \x20   depth: Nat = level;\n\
+         \x20   .Reflexivity = same;\n\
+         \x20   depth: Natural = level;\n\
          \x20   (held = wrapped) = wrap(inside = stepped);\n\
          \x20   .Held(token = inner) = wrapped;\n\
          \x20   (value = found, inside = after) = load(at = cell, inside = inner);\n\
@@ -220,11 +220,11 @@ fn a_second_instruction_is_refused_where_it_stands() {
 #[test]
 fn a_sequential_invariant_follows_the_same_rule() {
     let shown = fails(&around(
-        ".Sequential(.Cons(cell, .Nil))",
-        "\x20   (value = found, inside = read) = seq_load(at = cell, inside = held);\n\
-         \x20   (inside = after) = seq_store(at = cell, value = found, inside = read);\n",
+        ".Sequential(.Prepend(cell, .Nil))",
+        "\x20   (value = found, inside = read) = sequential_load(at = cell, inside = held);\n\
+         \x20   (inside = after) = sequential_store(at = cell, value = found, inside = read);\n",
     ));
-    stands_at(&shown, "seq_store(at = cell");
+    stands_at(&shown, "sequential_store(at = cell");
 }
 
 /// One run that gives LUS4029 once, and its text.
@@ -235,12 +235,12 @@ fn not_admitted(text: &str) -> String {
 }
 
 /// A function `read` with one more address, `other`, that opens an
-/// invariant of kind `.Sequential(cells)` around one `seq_load` of `cell`.
+/// invariant of kind `.Sequential(cells)` around one `sequential_load` of `cell`.
 fn around_a_load(cells: &str) -> String {
     format!(
         "read = function (other: u64, {}) -> (value: u64, mask: Mask(thread, bound)) {{\n\
          \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
-         \x20   (value = found, inside = after) = seq_load(at = cell, inside = held);\n\
+         \x20   (value = found, inside = after) = sequential_load(at = cell, inside = held);\n\
          \x20   (mask = back) = close(handle = shared, opened = key, inside = after, mask = low);\n\
          \x20   (value = found, mask = back)\n\
          }};\n",
@@ -253,8 +253,8 @@ fn around_a_load(cells: &str) -> String {
 /// list.
 #[test]
 fn an_instruction_over_a_listed_cell_passes_under_a_sequential_invariant() {
-    passes(&around_a_load(".Cons(cell, .Nil)"));
-    passes(&around_a_load(".Cons(other, .Cons(cell, .Nil))"));
+    passes(&around_a_load(".Prepend(cell, .Nil)"));
+    passes(&around_a_load(".Prepend(other, .Prepend(cell, .Nil))"));
 }
 
 /// An instruction that takes an order is refused under a `.Sequential`
@@ -262,7 +262,7 @@ fn an_instruction_over_a_listed_cell_passes_under_a_sequential_invariant() {
 #[test]
 fn an_instruction_with_an_order_is_refused_under_a_sequential_invariant() {
     let shown = not_admitted(&around(
-        ".Sequential(.Cons(cell, .Nil))",
+        ".Sequential(.Prepend(cell, .Nil))",
         "\x20   (value = found, inside = after) = load(at = cell, inside = held);\n",
     ));
     assert!(
@@ -278,32 +278,32 @@ fn an_instruction_with_an_order_is_refused_under_a_sequential_invariant() {
 /// refused (LUS4029): the list is empty, or holds another address.
 #[test]
 fn an_instruction_over_a_cell_that_is_not_listed_is_refused() {
-    for cells in [".Nil", ".Cons(other, .Nil)"] {
+    for cells in [".Nil", ".Prepend(other, .Nil)"] {
         let shown = not_admitted(&around_a_load(cells));
         assert!(
             shown.contains("that is not one of the cells of the invariant"),
             "{shown}"
         );
-        stands_at(&shown, "seq_load(at = cell");
+        stands_at(&shown, "sequential_load(at = cell");
     }
 }
 
 /// A function that holds two `.Sequential` invariants open, the outer one
 /// over `cell` and `other` and the inner one over `cell` alone, around one
-/// `seq_load` of `at`.
+/// `sequential_load` of `at`.
 fn under_two_sequential(at: &str) -> String {
     format!(
-        "read = function (other: u64, {}, inner: Name, deep: Nat,\n\
-         \x20   narrow: Invariant(inner, .Sequential(.Cons(cell, .Nil)), deep))\n\
+        "read = function (other: u64, {}, inner: Name, deep: Natural,\n\
+         \x20   narrow: Invariant(inner, .Sequential(.Prepend(cell, .Nil)), deep))\n\
          \x20   -> (value: u64, mask: Mask(thread, bound)) {{\n\
          \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
          \x20   (inside = more, opened = second, mask = lower) = open(handle = narrow, mask = low);\n\
-         \x20   (value = found, inside = after) = seq_load(at = {at}, inside = held);\n\
+         \x20   (value = found, inside = after) = sequential_load(at = {at}, inside = held);\n\
          \x20   (mask = mid) = close(handle = narrow, opened = second, inside = more, mask = lower);\n\
          \x20   (mask = back) = close(handle = shared, opened = key, inside = after, mask = mid);\n\
          \x20   (value = found, mask = back)\n\
          }};\n",
-        binders(".Sequential(.Cons(cell, .Cons(other, .Nil)))")
+        binders(".Sequential(.Prepend(cell, .Prepend(other, .Nil)))")
     )
 }
 
@@ -319,31 +319,31 @@ fn under_two_sequential_invariants_the_cell_is_one_both_list() {
         shown.contains("that is not one of the cells of the invariant"),
         "{shown}"
     );
-    stands_at(&shown, "seq_load(at = other");
+    stands_at(&shown, "sequential_load(at = other");
 }
 
 /// Two `.Sequential` invariants open one inside the other share one count
 /// of instructions (`lang.md` 4.8), though each instruction is at a cell
-/// both list: the `seq_load` under the outer one alone is the one
-/// instruction of both, and the `seq_store` under the two is refused.
+/// both list: the `sequential_load` under the outer one alone is the one
+/// instruction of both, and the `sequential_store` under the two is refused.
 #[test]
 fn two_sequential_invariants_one_inside_the_other_share_the_count() {
     let shown = fails(&format!(
-        "read = function ({}, inner: Name, deep: Nat,\n\
-         \x20   narrow: Invariant(inner, .Sequential(.Cons(cell, .Nil)), deep))\n\
+        "read = function ({}, inner: Name, deep: Natural,\n\
+         \x20   narrow: Invariant(inner, .Sequential(.Prepend(cell, .Nil)), deep))\n\
          \x20   -> (value: u64, mask: Mask(thread, bound)) {{\n\
          \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
-         \x20   (value = found, inside = read) = seq_load(at = cell, inside = held);\n\
+         \x20   (value = found, inside = read) = sequential_load(at = cell, inside = held);\n\
          \x20   (inside = more, opened = second, mask = lower) = open(handle = narrow, mask = low);\n\
-         \x20   (inside = after) = seq_store(at = cell, value = found, inside = read);\n\
+         \x20   (inside = after) = sequential_store(at = cell, value = found, inside = read);\n\
          \x20   (mask = mid) = close(handle = narrow, opened = second, inside = more, mask = lower);\n\
          \x20   (mask = back) = close(handle = shared, opened = key, inside = after, mask = mid);\n\
          \x20   (value = found, mask = back)\n\
          }};\n",
-        binders(".Sequential(.Cons(cell, .Nil))")
+        binders(".Sequential(.Prepend(cell, .Nil))")
     ));
     assert!(shown.contains("a second atomic instruction"), "{shown}");
-    stands_at(&shown, "seq_store(at = cell");
+    stands_at(&shown, "sequential_store(at = cell");
 }
 
 /// An `.Atomic` invariant admits an instruction over a sequential cell, as
@@ -352,7 +352,7 @@ fn two_sequential_invariants_one_inside_the_other_share_the_count() {
 fn an_atomic_invariant_admits_an_instruction_over_a_sequential_cell() {
     passes(&around(
         ".Atomic",
-        "\x20   (value = found, inside = after) = seq_load(at = cell, inside = held);\n",
+        "\x20   (value = found, inside = after) = sequential_load(at = cell, inside = held);\n",
     ));
 }
 
@@ -436,16 +436,16 @@ fn a_match_on_a_value_in_the_program_is_refused() {
 fn a_loop_is_refused() {
     let shown = fails(&around(
         ".Atomic",
-        "\x20   counted = loop (k: Nat = level) {\n\
+        "\x20   length_field_counts_items = loop (k: Natural = level) {\n\
          \x20       match k {\n\
          \x20           .Zero { cell }\n\
-         \x20           .Succ(lower) { self(k = lower) }\n\
+         \x20           .Successor(lower) { self(k = lower) }\n\
          \x20       }\n\
          \x20   };\n\
-         \x20   (value = found, inside = after) = load(at = counted, inside = held);\n",
+         \x20   (value = found, inside = after) = load(at = length_field_counts_items, inside = held);\n",
     ));
     assert!(shown.contains("a loop"), "{shown}");
-    stands_at(&shown, "loop (k: Nat = level)");
+    stands_at(&shown, "loop (k: Natural = level)");
 }
 
 /// Only a tracked function gives an `Opened`: a function that runs with one
@@ -471,13 +471,13 @@ fn a_function_that_runs_and_gives_an_opened_is_refused_where_it_is_declared() {
 
 /// A function that runs and gives an `Opened`, and one that takes one, with
 /// no body to refuse.
-const LEAVE_AND_FINISH: &str = "extern leave: function (\n\
-     \x20   cell: u64, name: Name, level: Nat, thread: ThreadId, bound: Nat,\n\
+const LEAVE_AND_FINISH: &str = "external leave: function (\n\
+     \x20   cell: u64, name: Name, level: Natural, thread: ThreadId, bound: Natural,\n\
      \x20   shared: Invariant(name, .Atomic, level), top: Mask(thread, bound),\n\
      ) -> (value: u64, inside: Token, opened: Opened(name, .Atomic, thread, bound),\n\
      \x20   mask: Mask(thread, level));\n\
-     extern finish: function (\n\
-     \x20   cell: u64, name: Name, level: Nat, thread: ThreadId, bound: Nat,\n\
+     external finish: function (\n\
+     \x20   cell: u64, name: Name, level: Natural, thread: ThreadId, bound: Natural,\n\
      \x20   shared: Invariant(name, .Atomic, level), held: Token,\n\
      \x20   key: Opened(name, .Atomic, thread, bound), low: Mask(thread, level),\n\
      ) -> (value: u64, mask: Mask(thread, bound));\n";
@@ -572,7 +572,7 @@ fn a_tracked_call_passes_an_opened_on() {
 #[test]
 fn a_nested_invariant_shares_the_count() {
     let shown = fails(&format!(
-        "read = function ({}, inner: Name, deep: Nat, other: Invariant(inner, .Atomic, deep))\n\
+        "read = function ({}, inner: Name, deep: Natural, other: Invariant(inner, .Atomic, deep))\n\
          \x20   -> (value: u64, mask: Mask(thread, bound)) {{\n\
          \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
          \x20   (value = found, inside = read) = load(at = cell, inside = held);\n\
@@ -654,8 +654,8 @@ fn a_kind_that_is_a_parameter_follows_the_rule_of_atomic() {
 fn a_function_that_runs_and_takes_an_opened_is_refused_at_the_binder() {
     for (kinds, kind) in [("", ".Atomic"), ("kind: Kind, ", "kind")] {
         let shown = fails(&format!(
-            "finish = function ({kinds}cell: u64, name: Name, level: Nat, thread: ThreadId,\n\
-             \x20   bound: Nat, shared: Invariant(name, {kind}, level), held: Token,\n\
+            "finish = function ({kinds}cell: u64, name: Name, level: Natural, thread: ThreadId,\n\
+             \x20   bound: Natural, shared: Invariant(name, {kind}, level), held: Token,\n\
              \x20   low: Mask(thread, level), key: Opened(name, {kind}, thread, bound))\n\
              \x20   -> (value: u64, mask: Mask(thread, bound)) {{\n\
              \x20   (value = found, inside = after) = load(at = cell, inside = held);\n\
@@ -679,7 +679,7 @@ fn a_function_that_runs_and_takes_an_opened_is_refused_at_the_binder() {
 #[test]
 fn a_tracked_function_takes_an_opened_and_gives_one() {
     passes(
-        "relay = tracked function (name: Name, thread: ThreadId, bound: Nat,\n\
+        "relay = tracked function (name: Name, thread: ThreadId, bound: Natural,\n\
          \x20   key: Opened(name, .Atomic, thread, bound))\n\
          \x20   -> (opened: Opened(name, .Atomic, thread, bound)) {\n\
          \x20   (opened = again) = pass(opened = key);\n\
@@ -698,19 +698,19 @@ const STD_MACHINE: &str = include_str!("../../../../../std/machine.lus");
 
 /// `memory` as far as a local with an address needs it: the address, the
 /// access to its cell, and a function that takes them.
-const ADDRESSES: &str = "pub extern Ref: function (T: Type) -> free Type;\n\
-     pub Above = ghost type { Last(n: Nat), More(n: Nat, rest: Self) };\n\
-     pub Part = ghost type { Whole(n: Nat), Frac(whole: Nat, rest: Above) };\n\
-     pub extern Access: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1)\n\
+const ADDRESSES: &str = "public external Pointer: function (T: Type) -> free Type;\n\
+     public Above = ghost type { Last(n: Natural), More(n: Natural, rest: Self) };\n\
+     public Part = ghost type { Whole(n: Natural), Fraction(whole: Natural, rest: Above) };\n\
+     public external Access: function (T: Type, at: Pointer(T), content: Content(T), part: Part = 1)\n\
      \x20   -> tracked Type;\n\
-     pub extern Gave: function (T: tracked Type, token: ghost T, rest: Type) -> ghost Type;\n\
-     pub extern Shell: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1, taken: Type = Unit)\n\
+     public external Gave: function (T: tracked Type, token: ghost T, rest: Type) -> ghost Type;\n\
+     public external Shell: function (T: Type, at: Pointer(T), content: Content(T), part: Part = 1, taken: Type = Unit)\n\
      \x20   -> tracked Type;\n\
-     pub extern write: function (T: linear Type, at: Ref(T), access: Access(at, .Uninit), value: T)\n\
+     public external write: function (T: linear Type, at: Pointer(T), access: Access(at, .Uninitialized), value: T)\n\
      \x20   -> (access: Access(at, value));\n\
-     pub extern forget: tracked function (T: free Type, at: Ref(T), content: Content(T),\n\
-     \x20   access: Access(at, content)) -> (access: Access(at, .Uninit));\n\
-     pub extern peek: function (at: Ref(u64), held: ghost u64, part: Part,\n\
+     public external forget: tracked function (T: free Type, at: Pointer(T), content: Content(T),\n\
+     \x20   access: Access(at, content)) -> (access: Access(at, .Uninitialized));\n\
+     public external peek: function (at: Pointer(u64), held: ghost u64, part: Part,\n\
      \x20   access: Access(at, held, part)) -> (count: u64, access);\n";
 
 /// The codes of one file over the library's prelude and machine, with the
@@ -770,23 +770,23 @@ fn cell_fails(memory: &'static str, names: &str, text: &str) -> String {
 fn the_frame_of_a_local_cell_is_refused() {
     let shown = cell_fails(
         ADDRESSES,
-        "Ref, Part, Access, peek",
+        "Pointer, Part, Access, peek",
         &local(
             "",
             "\x20   slot = cell;\n\
          \x20   (value = found, inside = after) = load(at = cell, inside = held);\n",
-            "\x20   (count = seen) = peek(at = slot.ref);\n",
+            "\x20   (count = seen) = peek(at = slot.pointer);\n",
         ),
     );
     assert!(shown.contains("the frame of a local cell"), "{shown}");
     stands_at(&shown, "slot = cell");
     let (codes, shown) = cells(
         ADDRESSES,
-        "Ref, Part, Access, peek",
+        "Pointer, Part, Access, peek",
         &local(
             "\x20   slot = cell;\n",
             "\x20   (value = found, inside = after) = load(at = cell, inside = held);\n",
-            "\x20   (count = seen) = peek(at = slot.ref);\n",
+            "\x20   (count = seen) = peek(at = slot.pointer);\n",
         ),
     );
     assert_eq!(codes, Vec::<String>::new(), "{shown}");

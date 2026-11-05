@@ -3,11 +3,11 @@
 // of the tag, so the `match` on the address cannot read through it, and the
 // error says to add `#[tagged(u8)]` (lang.md 2.10, section 5).
 
-(Ref, Shell) = std.memory;
+(Pointer, Shell) = std.memory;
 
-Slot = type { Empty, Full(at: Ref(u64)) };
+Slot = type { Empty, Full(at: Pointer(u64)) };
 
-full = function (slot: Ref(Slot), s: ghost Slot, shell: Shell(slot, .Init(s))) -> (k: u64, shell) {
+full = function (slot: Pointer(Slot), s: ghost Slot, shell: Shell(slot, .Initialized(s))) -> (k: u64, shell) {
     match slot {   //~ ERROR LUS4018
         .Full { (k = 1) }
         .Empty { (k = 0) }

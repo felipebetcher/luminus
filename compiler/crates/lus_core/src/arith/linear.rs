@@ -231,7 +231,7 @@ impl Linear {
     /// # Cost
     ///
     /// One pass over the terms: one [`Rational::times`] and one
-    /// [`Rational::add`] for each, and each of those reduces by a gcd.
+    /// [`Rational::natural_sum`] for each, and each of those reduces by a gcd.
     pub fn evaluate_at(&self, values: &[Rational]) -> Option<Rational> {
         let mut total = Rational::from(self.constant.clone());
         for (Unknown(unknown), coefficient) in &self.terms {

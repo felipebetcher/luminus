@@ -17,8 +17,8 @@
 //!   `bound`;
 //! - an `Invariant` reaches nothing;
 //! - a type variable, an application of a variable and a call that does not
-//!   reduce reach what `Q` reaches, where a fact in scope, `Le(depth(P),
-//!   depth(Q))` or `Lt(depth(P), .Succ(depth(Q)))` or a function type that
+//!   reduce reach what `Q` reaches, where a fact in scope, `NaturalLessOrEqual(depth(P),
+//!   depth(Q))` or `NaturalLess(depth(P), .Successor(depth(Q)))` or a function type that
 //!   ends in one, has `P` that part at an instance. With no such fact they
 //!   reach `depth` of themselves, which nothing computes;
 //! - any other type reaches nothing.
@@ -42,7 +42,7 @@ use crate::walk::{Rules, SelfAt, Walk, argument_of};
 /// One thing a type reaches.
 #[derive(Clone, Debug)]
 pub struct Reach<'r> {
-    /// The bound, a `Nat`: that of a `Mask` or of a `Trade`, or `depth(X)`
+    /// The bound, a `Natural`: that of a `Mask` or of a `Trade`, or `depth(X)`
     /// for a part `X` that nothing computes.
     pub bound: Value<'r>,
     /// The part of the type that reaches it: the `Mask`, the `Trade`, or
@@ -62,7 +62,7 @@ pub struct Reach<'r> {
 /// Everything the type `ty`, which stands under `locals`, reaches, in the
 /// order the walk meets it: the fields in order, the constructors in order,
 /// and a `type` met again at other parameters read where it stands. `known`
-/// are the types of the facts on a depth in scope, `Le(depth(P), e)` or a
+/// are the types of the facts on a depth in scope, `NaturalLessOrEqual(depth(P), e)` or a
 /// function type that ends in one, read where a part nothing computes
 /// stands; the second answer is the places in `known` of those that bounded
 /// a part.
@@ -287,7 +287,7 @@ pub fn depth_of<'r>(
 struct Depth<'r> {
     /// What was reached so far.
     found: Vec<Reach<'r>>,
-    /// The type of each fact on a depth in scope, `Le(depth(P), e)` or a
+    /// The type of each fact on a depth in scope, `NaturalLessOrEqual(depth(P), e)` or a
     /// function type that ends in one.
     known: Vec<Value<'r>>,
     /// The places in `known` of the facts that bounded a part, in the order
@@ -381,7 +381,7 @@ impl<'r> Rules<'r> for Depth<'r> {
         if builtins.global(Known::InvariantInvariant) == Some(id) {
             return Ok(());
         }
-        // `.At(b)` reaches `b`. `.Top` is above every level and no `Nat`
+        // `.At(b)` reaches `b`. `.Top` is above every level and no `Natural`
         // is, so it is an atom, and so is a bound that is not computed:
         // it may be `.Top` (`lang.md` 3.6).
         if builtins.global(Known::InvariantMask) == Some(id) {

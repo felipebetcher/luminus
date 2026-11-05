@@ -5,10 +5,10 @@
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
     cells: Array(u64, 2) = [5, 32];
-    first = cells[0].ref;
-    second = cells[1].ref;
-    x = first.deref;
-    y = second.deref;
+    first = cells[0].pointer;
+    second = cells[1].pointer;
+    x = first.dereference;
+    y = second.dereference;
     match x == 5 {
         .Yes { puts(text = "the first cell holds 5"); }
         .No { puts(text = "the first cell holds something else"); }

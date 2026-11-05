@@ -2,4 +2,4 @@
 
 base = case.base;
 
-pub two = base.shared;
+public two = base.shared;

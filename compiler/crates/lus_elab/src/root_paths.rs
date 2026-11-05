@@ -8,7 +8,7 @@
 //! top-level names written before the statement, then every binder the
 //! statement puts around the path.
 //!
-//! The walk holds its work in a `Vec` and not in the call stack, so a file
+//! The walk holds its work in a `ArrayList` and not in the call stack, so a file
 //! nested as deep as the parser allows is read.
 
 use lus_syntax::ast::{Ast, Expr, ExprId, NodeId, Pat, Stmt, StmtId};
@@ -40,7 +40,7 @@ pub(crate) struct Walked {
     /// of a path from a root, each once. Whether the pattern binds the name
     /// is known only once the module it takes names from is read.
     pub(crate) hiding: Vec<PatternName>,
-    /// Whether the file writes a step of `lang.md` 2.10: an index, `.ref`, a
+    /// Whether the file writes a step of `lang.md` 2.10: an index, `.pointer`, a
     /// load through an address, a string literal, or a write to a path.
     /// Each is a call of `std.memory`.
     pub(crate) steps: bool,
@@ -275,8 +275,8 @@ mod tests {
     #[test]
     fn a_path_from_a_root_is_kept_whole_and_once_for_each_place() {
         assert_eq!(
-            kept("vec = std.vec;\nx = std.vec.push;\ny = app.lib.vec.push;\n"),
-            vec!["std.vec", "std.vec.push", "app.lib.vec.push"]
+            kept("array_list = std.array_list;\nx = std.array_list.push;\ny = app.lib.array_list.push;\n"),
+            vec!["std.array_list", "std.array_list.push", "app.lib.array_list.push"]
         );
     }
 
@@ -299,7 +299,7 @@ mod tests {
     fn a_branch_hides_a_root_in_its_own_body_only() {
         assert_eq!(
             kept(
-                "f = function (n: Nat) -> Type { match n { .Succ(std) { std.x } .Zero { std.y } } };\n"
+                "f = function (n: Natural) -> Type { match n { .Successor(std) { std.x } .Zero { std.y } } };\n"
             ),
             vec!["std.y"]
         );

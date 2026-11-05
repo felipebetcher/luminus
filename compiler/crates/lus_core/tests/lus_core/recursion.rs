@@ -51,13 +51,13 @@ fn only(errors: Vec<CheckError>) -> CheckError {
 
 // ---- writing a function ------------------------------------------------------
 
-/// A binder of type `Nat`.
+/// A binder of type `Natural`.
 fn nat(p: &mut Prelude, name: &str) -> Binder {
     let ty = p.nat_ty;
     p.b.binder(Mark::Many, name, ty)
 }
 
-/// `match n { zero => on_zero, succ(pred) => on_succ }`.
+/// `match n { zero => on_zero, successor(predecessor) => on_succ }`.
 fn on_nat(p: &mut Prelude, scrutinee: TermId, on_zero: TermId, on_succ: TermId) -> TermId {
     let (type_con, zero, succ, motive) = (p.nat, p.zero, p.succ, p.nat_ty);
     p.b.match_on(
@@ -68,7 +68,7 @@ fn on_nat(p: &mut Prelude, scrutinee: TermId, on_zero: TermId, on_succ: TermId) 
     )
 }
 
-/// `function name(binders) -> Nat { body }` as a global whose value is a
+/// `function name(binders) -> Natural { body }` as a global whose value is a
 /// `Fix`. In `body` the scope is the binders and then the function.
 fn define(p: &mut Prelude, name: &str, binders: &[Binder], body: TermId) -> GlobalId {
     let result = p.nat_ty;
@@ -128,7 +128,7 @@ fn lam_at(p: &mut Prelude, binders: &[Binder], body: TermId, origin: Origin) -> 
 
 #[test]
 fn a_function_may_recurse_on_its_second_parameter() {
-    // `f(a, b) = match b { zero => a, succ(k) => f(a, k) }`: the first
+    // `f(a, b) = match b { zero => a, successor(k) => f(a, k) }`: the first
     // parameter never decreases, so the choice rule takes the second.
     let mut p = Prelude::new(false);
     let a = nat(&mut p, "a");
@@ -162,7 +162,7 @@ fn a_call_on_the_parameter_itself_is_not_structural() {
 
 #[test]
 fn a_piece_that_went_through_a_constructor_is_not_a_piece() {
-    // `f(a) = match a { zero => zero, succ(k) => f(succ(k)) }`.
+    // `f(a) = match a { zero => zero, successor(k) => f(successor(k)) }`.
     let mut p = Prelude::new(false);
     let a = nat(&mut p, "a");
     let scrutinee = p.b.var(1);
@@ -187,7 +187,7 @@ fn two_deep(structural: bool) -> (Prelude, GlobalId) {
     let a = nat(&mut p, "a");
     let scrutinee = p.b.var(1);
     let on_zero = p.b.ctor(p.zero);
-    // In the branch `succ(k)` the scope is [a, f, k]; in `succ(j)` under it,
+    // In the branch `successor(k)` the scope is [a, f, k]; in `successor(j)` under it,
     // [a, f, k, j].
     let inner_scrutinee = p.b.var(0);
     let inner_zero = p.b.ctor(p.zero);
@@ -212,7 +212,7 @@ fn the_parameter_under_two_matches_is_still_the_parameter() {
     assert_eq!(codes(&check(&mut p, f)), vec![5001]);
 }
 
-/// `f(a) = match a { zero => zero, succ(k) => { y = alias; f(y) } }`, where
+/// `f(a) = match a { zero => zero, successor(k) => { y = alias; f(y) } }`, where
 /// `alias` is the piece `k` or the parameter `a`.
 fn with_alias(of_the_piece: bool) -> (Prelude, GlobalId) {
     let mut p = Prelude::new(false);
@@ -245,7 +245,7 @@ fn a_binding_of_the_parameter_is_not_a_piece() {
 
 #[test]
 fn a_catch_all_over_a_piece_names_a_piece() {
-    // `f(a) = match a { zero => zero, succ(k) => match k { c => f(c) } }`. The
+    // `f(a) = match a { zero => zero, successor(k) => match k { c => f(c) } }`. The
     // elaborator writes the name of a catch-all as a `Let` of the scrutinee.
     let mut p = Prelude::new(false);
     let (nat_con, zero, succ, ty) = (p.nat, p.zero, p.succ, p.nat_ty);
@@ -287,7 +287,7 @@ fn a_catch_all_over_the_parameter_names_the_parameter() {
     assert_eq!(codes(&check(&mut p, f)), vec![5001]);
 }
 
-/// `f(p: Pair(Nat, Nat)) = f(passed)`, where `passed` is the path `p.first`
+/// `f(p: Pair(Natural, Natural)) = f(passed)`, where `passed` is the path `p.first`
 /// or the record itself.
 fn with_a_path(structural: bool) -> (Prelude, GlobalId) {
     let mut p = Prelude::new(false);
@@ -325,7 +325,7 @@ fn a_record_parameter_passed_whole_is_not_a_piece() {
 
 #[test]
 fn two_parameters_that_each_fail_one_call_are_refused() {
-    // `f(a, b) = match a { zero => match b { zero => zero, succ(j) => f(a, j) },
+    // `f(a, b) = match a { zero => match b { zero => zero, successor(j) => f(a, j) },
     //                      succ(k) => f(k, b) }`.
     // The second parameter is the last choice the order tries, and the first
     // call that fails under it is `f(k, b)`.
@@ -336,7 +336,7 @@ fn two_parameters_that_each_fail_one_call_are_refused() {
     // The zero branch of `a` binds nothing: the scope is [a, b, f] still.
     let inner_scrutinee = p.b.var(1);
     let inner_zero = p.b.ctor(zero);
-    // Under `succ(j)`: [a, b, f, j].
+    // Under `successor(j)`: [a, b, f, j].
     let itself = p.b.var(1);
     let a_again = p.b.var(3);
     let j = p.b.var(0);
@@ -347,7 +347,7 @@ fn two_parameters_that_each_fail_one_call_are_refused() {
         ty,
         &[(zero, inner_zero), (succ, first)],
     );
-    // Under `succ(k)`: [a, b, f, k].
+    // Under `successor(k)`: [a, b, f, k].
     let itself = p.b.var(1);
     let k = p.b.var(0);
     let b_again = p.b.var(2);
@@ -367,7 +367,7 @@ fn two_parameters_that_each_fail_one_call_are_refused() {
 /// The body of one half of `even` and `odd`: a lambda that matches its
 /// parameter and calls the other name on the piece `k`, or on the parameter.
 fn parity_body(p: &mut Prelude, callee: GlobalId, structural: bool) -> TermId {
-    // Under the lambda the scope is [n]; in the branch `succ(k)`, [n, k].
+    // Under the lambda the scope is [n]; in the branch `successor(k)`, [n, k].
     let scrutinee = p.b.var(0);
     let on_zero = p.b.ctor(p.zero);
     let head = p.b.global(callee);
@@ -507,18 +507,18 @@ fn an_inner_function_that_calls_the_outer_name_on_the_parameter_is_refused() {
 // ---- recursion on a measure --------------------------------------------------
 
 /// `Accessible` as the prelude has it, cut down to one order: one constructor whose
-/// field gives an `Accessible` for every `Nat` below (`lang.md` 2.8).
+/// field gives an `Accessible` for every `Natural` below (`lang.md` 2.8).
 fn accessible(p: &mut Prelude) -> (TypeConId, TermId, CtorId) {
     let type_con = p.b.declare_type("Acc", &[], &[]);
     let ty = p.b.type_con(type_con);
     let y = nat(p, "y");
     let below_ty = p.b.pi(&[y], ty);
     let below = p.b.binder(Mark::Erased, "below", below_ty);
-    let ctor = p.b.declare_ctor(type_con, "acc", &[below], &[]);
+    let ctor = p.b.declare_ctor(type_con, "accessible", &[below], &[]);
     (type_con, ty, ctor)
 }
 
-/// `f(n, fuel) = match fuel { acc(below) => f(n, passed) }`, where `passed` is
+/// `f(n, fuel) = match fuel { accessible(below) => f(n, passed) }`, where `passed` is
 /// `below(n)`, the piece that comes out of the field, or `fuel` itself.
 fn with_fuel(structural: bool) -> (Prelude, GlobalId) {
     let mut p = Prelude::new(false);
@@ -578,7 +578,7 @@ fn a_loop(p: &mut Prelude, body: TermId, unfold: Unfold) -> TermId {
 
 #[test]
 fn a_loop_may_be_called_in_every_tail_position() {
-    // `loop l(x) { y = zero; match x { zero => l(y), succ(k) => l(k),
+    // `loop l(x) { y = zero; match x { zero => l(y), successor(k) => l(k),
     //                                  other => l(other) } }`.
     let mut p = Prelude::new(false);
     let ty = p.nat_ty;
@@ -587,7 +587,7 @@ fn a_loop_may_be_called_in_every_tail_position() {
     let itself = p.b.var(1);
     let y = p.b.var(0);
     let from_zero = p.b.app(itself, &[y]);
-    // Under `succ(k)`: [x, l, y, k].
+    // Under `successor(k)`: [x, l, y, k].
     let itself = p.b.var(2);
     let k = p.b.var(0);
     let from_succ = p.b.app(itself, &[k]);
@@ -618,7 +618,7 @@ fn a_loop_may_be_called_in_every_tail_position() {
 
 #[test]
 fn a_loop_called_under_an_argument_is_not_in_tail_position() {
-    // `loop l(x) { succ(l(x)) }`: `succ` runs after the call.
+    // `loop l(x) { successor(l(x)) }`: `successor` runs after the call.
     let mut p = Prelude::new(false);
     let itself = p.b.var(0);
     let x = p.b.var(1);
@@ -667,15 +667,15 @@ fn a_loop_called_inside_a_lambda_is_not_in_tail_position() {
     assert_eq!(error.related, vec![(Origin(32), "what runs after it")]);
 }
 
-/// `loop l(x) { match x { zero => zero, succ(k) => loop m(z) { l(passed) } } }`,
+/// `loop l(x) { match x { zero => zero, successor(k) => loop m(z) { l(passed) } } }`,
 /// with the inner loop the last thing of its branch, or bound to a name
-/// first: `succ(k) => { y = loop m(z) { l(passed) }; y }`. `passed` is the
+/// first: `successor(k) => { y = loop m(z) { l(passed) }; y }`. `passed` is the
 /// piece `k`, or the state `x` itself. Neither loop says `unbounded`, so the
 /// jump owes the outer loop its decrease (`lang.md` 2.14).
 fn nested_loops(bound: bool, structural: bool) -> (Prelude, TermId, TermId) {
     let mut p = Prelude::new(false);
     let ty = p.nat_ty;
-    // In the branch `succ(k)` the scope is [x, l, k]; in the body of `m`
+    // In the branch `successor(k)` the scope is [x, l, k]; in the body of `m`
     // under it, [x, l, k, z, m].
     let outer = p.b.var(3);
     let passed = if structural { p.b.var(2) } else { p.b.var(4) };
@@ -747,7 +747,7 @@ fn endless_loop(p: &mut Prelude) -> TermId {
     a_loop(p, call, Unfold::Transparent)
 }
 
-/// `function (x: Nat, k: Nat = LOOP) -> Nat`, with the endless loop as the
+/// `function (x: Natural, k: Natural = LOOP) -> Natural`, with the endless loop as the
 /// default of `k`.
 fn with_a_default(p: &mut Prelude) -> (TermId, Vec<Binder>) {
     let result = p.nat_ty;
@@ -761,7 +761,7 @@ fn with_a_default(p: &mut Prelude) -> (TermId, Vec<Binder>) {
 
 #[test]
 fn a_loop_in_a_default_owes_its_end() {
-    // `f = function (x: Nat, k: Nat = LOOP) -> Nat { x }`: the default is
+    // `f = function (x: Natural, k: Natural = LOOP) -> Natural { x }`: the default is
     // what a call that leaves `k` out gets, and the checker may unfold it
     // (lang.md 2.3 and 2.8).
     let mut p = Prelude::new(false);
@@ -781,7 +781,7 @@ fn a_loop_in_a_default_owes_its_end() {
 
 #[test]
 fn a_loop_in_a_declared_type_owes_its_end() {
-    // `extern g: function (x: Nat, k: Nat = LOOP) -> Nat;`: a declaration has
+    // `external g: function (x: Natural, k: Natural = LOOP) -> Natural;`: a declaration has
     // no body, and its type is still read and unfolded (lang.md 2.2 and 2.8).
     let mut p = Prelude::new(false);
     let (ty, _) = with_a_default(&mut p);
@@ -1002,7 +1002,7 @@ fn a_global_the_signature_does_not_hold_is_an_error_and_not_a_crash() {
 
 // ---- what a branch teaches ---------------------------------------------------
 
-/// `Same(a: Nat)` with the index `b: Nat` and the one constructor
+/// `Same(a: Natural)` with the index `b: Natural` and the one constructor
 /// `same: Same(a, a)`, which is the shape that makes a branch say that two
 /// numbers are one (`lang.md` 2.6).
 fn same_type(p: &mut Prelude) -> (TypeConId, CtorId) {
@@ -1025,7 +1025,7 @@ fn call_on_m(p: &mut Prelude) -> TermId {
     p.b.app(itself, &[first, second, third])
 }
 
-/// `f(n, m, e: Same(succ(m), n))`, which calls itself on `m` inside the branch
+/// `f(n, m, e: Same(successor(m), n))`, which calls itself on `m` inside the branch
 /// where the equation says that `m` is the predecessor of `n`.
 ///
 /// When `refines` is false the same call stands where nothing was said, so
@@ -1076,7 +1076,7 @@ fn a_call_on_a_variable_a_branch_made_a_piece_goes_down() {
 }
 
 /// The same, with the call inside a local function that the branch holds:
-/// `succ(k) => g(k)` goes down on the parameter of `g`, and the call of `f`
+/// `successor(k) => g(k)` goes down on the parameter of `g`, and the call of `f`
 /// goes down on what the branch taught.
 fn a_local_function_inside_what_a_branch_taught(structural: bool) -> (Prelude, GlobalId) {
     let mut p = Prelude::new(false);
@@ -1096,7 +1096,7 @@ fn a_local_function_inside_what_a_branch_taught(structural: bool) -> (Prelude, G
     let pi = p.b.pi(&binders, nat_ty);
 
     // In the body of `g` the scope is [n, m, e, f, n1, k, g], and under the one
-    // field of its own `succ` branch each of those is one further out.
+    // field of its own `successor` branch each of those is one further out.
     let inner_head = p.b.var(1);
     let piece = if structural { p.b.var(0) } else { p.b.var(6) };
     let on_succ = p.b.app(inner_head, &[piece]);
@@ -1221,9 +1221,9 @@ fn a_branch_that_does_not_type_teaches_nothing_to_the_ones_inside_it() {
     let mut p = Prelude::new(false);
     let n = nat(&mut p, "n");
     let nothing = p.b.global(GlobalId::new(u32::MAX));
-    // Under the one field of the outer `succ` the function is index 1, `n` is
+    // Under the one field of the outer `successor` the function is index 1, `n` is
     // index 2 and the field is index 0; under the one field of the inner
-    // `succ` each of those is one further out.
+    // `successor` each of those is one further out.
     let inner_scrutinee = p.b.var(2);
     let inner_zero = p.b.ctor(p.zero);
     let head = p.b.var(2);

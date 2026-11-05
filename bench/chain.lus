@@ -19,8 +19,8 @@ report = bench.report;
 // A list of length zero is empty.
 nil_of = function (items: List(u64), none: length(items) == 0) -> items == .Nil {
     match items {
-        .Nil { .Refl }
-        .Cons(head, tail) { absurd() }
+        .Nil { .Reflexivity }
+        .Prepend(head, tail) { absurd() }
     }
 };
 
@@ -29,30 +29,30 @@ nil_of = function (items: List(u64), none: length(items) == 0) -> items == .Nil 
 first_of = ghost function (items: List(u64)) -> u64 {
     match items {
         .Nil { 0 }
-        .Cons(head, tail) { head }
+        .Prepend(head, tail) { head }
     }
 };
 
 rest_of = function (items: List(u64)) -> List(u64) {
     match items {
         .Nil { .Nil }
-        .Cons(head, tail) { tail }
+        .Prepend(head, tail) { tail }
     }
 };
 
 unfold = function (items: List(u64), some: 0 < length(items))
-    -> items == .Cons(first_of(items), rest_of(items)) {
+    -> items == .Prepend(first_of(items), rest_of(items)) {
     match items {
         .Nil { absurd() }
-        .Cons(head, tail) { .Refl }
+        .Prepend(head, tail) { .Reflexivity }
     }
 };
 
 shorter = function (items: List(u64), some: 0 < length(items))
-    -> length(items) == .Succ(length(rest_of(items))) {
+    -> length(items) == .Successor(length(rest_of(items))) {
     match items {
         .Nil { absurd() }
-        .Cons(head, tail) { .Refl }
+        .Prepend(head, tail) { .Reflexivity }
     }
 };
 
@@ -69,7 +69,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
             k: u64 = 0,
             items: List(u64),
             long: length(items) == k,
-            k_ok: nat(k) <= nat(count),
+            k_ok: natural(k) <= natural(count),
             stack: Stack(items) = chain.empty(),
         ) {
             .Yes = k < count else { .No { .Ok(value = (stack, items = items)) } };
@@ -90,12 +90,12 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         ) {
             .Yes = 0 < n else {
                 .No {
-                    empty = cast(value = stack, Family = function (l) { Stack(l) }, eq = nil_of(_, items = items));
+                    empty = cast(value = stack, Family = function (l) { Stack(l) }, equal = nil_of(_, items = items));
                     chain.deallocate(stack = empty);
                     sum
                 }
             };
-            whole = cast(value = stack, Family = function (l) { Stack(l) }, eq = unfold(_, items = items));
+            whole = cast(value = stack, Family = function (l) { Stack(l) }, equal = unfold(_, items = items));
             less = shorter(items, _);
             (got, stack = rest) = chain.pop(stack = whole);
             self(n = n - 1, stack = rest, sum = wrapping_sum(a = sum, b = got).sum, items = rest_of(items))

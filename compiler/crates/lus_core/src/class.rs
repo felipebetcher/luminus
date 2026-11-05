@@ -21,7 +21,7 @@
 //!   for it (`lang.md` 2.4).
 //! - A variable, or a declared former, applied or not, is the class of the
 //!   sort that ends its type: unknown for bare `Type`.
-//! - `Str` is `free`.
+//! - `Text` is `free`.
 //! - A call of a definition that does not reduce is the class of the sort
 //!   its definition declares, and that comes before the `match` it unfolds
 //!   to.
@@ -103,7 +103,7 @@ impl Class4 {
     ///
     /// # Mirrors
     ///
-    /// `lus_kernel::class::Class4::counted` checks this again: the class a use
+    /// `lus_kernel::class::Class4::length_field_counts_items` checks this again: the class a use
     /// is counted at when the class is not known (`lang.md` 1.3).
     pub fn counts_as(self) -> Class {
         match self {
@@ -325,7 +325,7 @@ pub fn class_of<'r>(
     Ok(found.base)
 }
 
-/// Whether the former `id` at the arguments `args`, under `locals`, needs a
+/// Whether the former `id` at the arguments `arguments`, under `locals`, needs a
 /// tag (`lang.md` 3.3): it has more than one constructor whose result types
 /// may unify.
 ///
@@ -508,8 +508,8 @@ pub fn misfit<'r>(
 }
 
 /// Whether a type that stands under `locals` is a claim (rule 4 of
-/// `lang.md` 1.3): a `prop type`, `Equal` among them, a call of a former or a variable
-/// whose type ends in `prop Type`, a projection to a field whose type ends
+/// `lang.md` 1.3): a `proposition type`, `Equal` among them, a call of a former or a variable
+/// whose type ends in `proposition Type`, a projection to a field whose type ends
 /// so, a function type whose result is a claim, a tuple of claims, and a
 /// `match` that does not reduce whose branches are claims. A cast of a type
 /// is the type it casts. A type whose head is not known yet is no claim.
@@ -830,7 +830,7 @@ pub fn holds_code_address<'r>(
 }
 
 /// The class of the field at `place` of the constructor `ctor`, with the
-/// parameters of its former given by `args`, which stand under `locals`:
+/// parameters of its former given by `arguments`, which stand under `locals`:
 /// what a [`ClassFormula::Field`] gives at those arguments (rule 2 of
 /// `lang.md` 1.3).
 ///
@@ -1650,7 +1650,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
     }
 
     /// The class of the field at `place` of the constructor `ctor`, with its
-    /// parameters given by `args` and each field before it a fresh variable
+    /// parameters given by `arguments` and each field before it a fresh variable
     /// of its type there (rule 2 of `lang.md` 1.3). A field met again while
     /// it is read adds nothing.
     ///
@@ -2214,7 +2214,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
         }
     }
 
-    /// A global applied to what the spine holds: `Str` by its
+    /// A global applied to what the spine holds: `Text` by its
     /// rule, a declared former by its sort, a definition that does not
     /// unfold as `linear`.
     fn global(&mut self, id: GlobalId, spine: &Spine<'r>, rec: u32) -> Result<Sym, CoreError> {
@@ -2379,7 +2379,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
         }
         let next = rec.saturating_add(1);
         let glued = force_at_with(self.cx, ty, rec, Unfolding::No)?;
-        // A call of a definition that declares `prop Type` is a claim before
+        // A call of a definition that declares `proposition Type` is a claim before
         // anything it unfolds to is read (rule 2 of `lang.md` 1.3).
         if let Some((id, spine)) = a_call(&glued)
             && self.sort_ending(Head::Global(id), &spine, next)? == Some(SortClass::Prop)
@@ -2671,7 +2671,7 @@ impl<'a, 'f, 'r> Walk<'a, 'f, 'r> {
         rec: u32,
     ) -> Result<Option<Misfit<'r>>, CoreError> {
         let class = self.class(ty, rec)?.base;
-        // `prop Type` holds the claims, which a class does not tell apart
+        // `proposition Type` holds the claims, which a class does not tell apart
         // from the other types of class `ghost` (rule 4 of `lang.md` 1.3).
         if fits(class, sort) && (sort != SortClass::Prop || self.claim(ty, rec)?) {
             return Ok(None);

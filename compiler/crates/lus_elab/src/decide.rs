@@ -4,8 +4,8 @@
 //! The claim is read by its head before each step of computing it, as 3.1
 //! reads a goal, and stops at an entry: the order and the equality of two
 //! values of an integer type, the three comparisons of floats, the equality
-//! of two `Nat` or two `Int`, and `Not` of any of them. Each entry is an
-//! `extern` of `machine.lus` or `floats.lus`, one instruction, or a ghost
+//! of two `Natural` or two `Integer`, and `Not` of any of them. Each entry is an
+//! `external` of `machine.lus` or `floats.lus`, one instruction, or a ghost
 //! function of the prelude by recursion; `Not` takes the decision of what it
 //! negates with its two cases swapped. The decision's type is `Decision(P)`
 //! with `P` as written.
@@ -70,7 +70,7 @@ pub(crate) fn form<'r>(
             codes::TYPE_MISMATCH,
             loc,
             format!(
-                "`decide` takes a claim of its table, a comparison of two numbers of the machine, two floats or two `Nat` or `Int`, or `Not` of one: `{shown}` is none"
+                "`decide` takes a claim of its table, a comparison of two numbers of the machine, two floats or two `Natural` or `Integer`, or `Not` of one: `{shown}` is none"
             ),
         )));
     };

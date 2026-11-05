@@ -1,36 +1,36 @@
-// The mend of `op` keeps `sized`, the erased count its shell holds (lang.md
+// The mend of `operation` keeps `sized`, the erased count its shell holds (lang.md
 // 2.10), and `Laid` asks the cell to hold `again` there. A message writes no
 // erased field, so the two contents are written the same, and the error
 // names the field they differ in. The field is data: two proofs of one
 // claim would be one value (lang.md 1.5).
 
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
 Rd = type {
-    Rd(size: u64, n: Nat, whole: Nat, buffer: Ref(Array(u8, n)), before: ghost Array(u8, n), access: Access(buffer, before)),
+    Rd(size: u64, n: Natural, whole: Natural, buffer: Pointer(Array(u8, n)), before: ghost Array(u8, n), access: Access(buffer, before)),
 };
 
 Laid = ghost type (was: Rd, now: Rd) {
-    Laid(size: u64, n: Nat, whole: Nat, other: Nat, buffer: Ref(Array(u8, n)), before: Array(u8, n), access: ghost Access(buffer, before), after: Array(u8, n), got: ghost Access(buffer, after)):
+    Laid(size: u64, n: Natural, whole: Natural, other: Natural, buffer: Pointer(Array(u8, n)), before: Array(u8, n), access: ghost Access(buffer, before), after: Array(u8, n), got: ghost Access(buffer, after)):
         Self(
             .Rd(size, buffer, n = n, whole = whole, before = before, access = access),
             .Rd(size, buffer, n = n, whole = other, before = after, access = got),
         ),
 };
 
-Lent = type (op: Ref(Rd), asked: Rd) {
-    Lent(now: ghost Rd, laid: Laid(asked, now), access: Access(op, .Init(now))),
+Lent = type (operation: Pointer(Rd), asked: Rd) {
+    Lent(now: ghost Rd, laid: Laid(asked, now), access: Access(operation, .Initialized(now))),
 };
 
-lend = tracked function (n: Nat, buffer: Ref(Array(u8, n)), before: ghost Array(u8, n), access: Access(buffer, before))
+lend = tracked function (n: Natural, buffer: Pointer(Array(u8, n)), before: ghost Array(u8, n), access: Access(buffer, before))
     -> (after: ghost Array(u8, n), access: Access(buffer, after)) {
     (after = before)
 };
 
-read_in = function (op: Ref(Rd), asked: ghost Rd, access: Access(op, .Init(asked)), again: Nat) -> (out: Lent(op, asked)) {
-    match op {
+read_in = function (operation: Pointer(Rd), asked: ghost Rd, access: Access(operation, .Initialized(asked)), again: Natural) -> (out: Lent(operation, asked)) {
+    match operation {
         .Rd(size, n = n, whole = sized, before = before) {
-            buffer = op.buffer;
+            buffer = operation.buffer;
             (after = later, access = got) = lend(buffer);
             (out = .Lent(laid = .Laid(size = size, n = n, whole = sized, other = again, buffer = buffer, before = before, access = asked.access, after = later, got = got)))    //~ ERROR LUS3002
         }

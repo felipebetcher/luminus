@@ -2,12 +2,12 @@
 // After it, the local is what each branch left it, so the value one branch
 // did not change is no fact there.
 
-bad = function (n: Nat, m: Nat) -> Nat {
+bad = function (n: Natural, m: Natural) -> Natural {
     k = n;
     match m {
-        .Zero { mut k = m; }
-        .Succ(p) { }
+        .Zero { mutable k = m; }
+        .Successor(p) { }
     };
-    same: k == n = .Refl;   //~ ERROR LUS2001
+    same: k == n = .Reflexivity;   //~ ERROR LUS2001
     k
 };

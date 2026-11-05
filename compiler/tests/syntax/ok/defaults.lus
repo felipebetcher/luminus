@@ -4,32 +4,32 @@
 // leaves the binder out gets `e`, and a call may still give it as
 // `name = e`.
 
-pub extern Region: ghost Type;
-pub extern heap: Region;
-pub Above = ghost type { Last(n: Nat), More(n: Nat, rest: Self) };
-pub Part = ghost type { Whole(n: Nat), Frac(whole: Nat, rest: Above) };
-pub extern Alloc: function (T: Type, at: Ref(T), by: Region = heap, part: Part = 1) -> tracked Type;
-pub extern malloc: Allocator(heap);
+public external Region: ghost Type;
+public external heap: Region;
+public Above = ghost type { Last(n: Natural), More(n: Natural, rest: Self) };
+public Part = ghost type { Whole(n: Natural), Fraction(whole: Natural, rest: Above) };
+public external Allocation: function (T: Type, at: Pointer(T), by: Region = heap, part: Part = 1) -> tracked Type;
+public external malloc: Allocator(heap);
 
-pub Bounded = (len: u64, bound: Nat = power_of_two(64), fits: Lt(nat(len), bound));
+public Bounded = (count: u64, bound: Natural = power_of_two(64), fits: NaturalLess(natural(count), bound));
 
-pub Tagged = type (T: free Type) {
-    Tagged(value: T, same: Equal(T, value, value) = .Refl),
+public Tagged = type (T: free Type) {
+    Tagged(value: T, same: Equal(T, value, value) = .Reflexivity),
 };
 
-pub walk = function (node: u64, rest: List(u64), fuel: Accessible(Nat, Lt, length(rest)) = nat_well_founded()) -> u64 {
+public walk = function (node: u64, rest: List(u64), fuel: Accessible(Natural, NaturalLess, length(rest)) = every_natural_is_accessible()) -> u64 {
     match rest {
         .Nil { node }
-        .Cons(_, tail) { self(node, rest = tail, fuel = fuel.below(shorter(tail))) }
+        .Prepend(_, tail) { self(node, rest = tail, fuel = fuel.below(shorter(tail))) }
     }
 };
 
-pub reserve = function (cap: u64, id: Region = heap, A: const Allocator(id) = malloc) -> u64 {
-    cap
+public reserve = function (capacity: u64, id: Region = heap, A: constant Allocator(id) = malloc) -> u64 {
+    capacity
 };
 
-pub twice = function (cap: u64, items: List(u64)) -> u64 {
-    once = reserve(cap);
-    again = reserve(cap = once, A = malloc);
+public twice = function (capacity: u64, items: List(u64)) -> u64 {
+    once = reserve(capacity);
+    again = reserve(capacity = once, A = malloc);
     walk(node = again, rest = items)
 };

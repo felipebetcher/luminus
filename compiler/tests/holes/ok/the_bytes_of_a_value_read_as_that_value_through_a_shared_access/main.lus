@@ -5,14 +5,14 @@
 // numbers become a record of a `u8` and a `u64`, padding and all.
 
 bytes = std.bytes;
-(Ref, Access, Part, Aligned) = std.memory;
+(Pointer, Access, Part, Aligned) = std.memory;
 
 Padded = type {
     Padded(low: u8, high: u64),
 };
 
 same_word = function (
-    at: Ref(u64),
+    at: Pointer(u64),
     w: ghost u64,
     p: Part,
     aligned: Aligned(u64, at),
@@ -24,16 +24,16 @@ same_word = function (
         raw,
         T = u64,
         part = p,
-        aligned = bytes.aligned_bytes(at, aligned),
+        aligned = bytes.bytes_keep_alignment(at, aligned),
         access = held,
     );
     (cell)
 };
 
 whole = function (
-    raw: Ref(Array(Byte, 16)),
+    raw: Pointer(Array(Byte, 16)),
     aligned: Aligned(Padded, raw),
-    access: Access(raw, [.Init(bytes.number(n = 0)); 16]),
+    access: Access(raw, [.Initialized(bytes.number(n = 0)); 16]),
 ) -> (item: ghost Padded, cell: Access(bytes.value_at(raw, T = Padded), item)) {
     (cell) = bytes.as_value(raw, T = Padded, part = 1, aligned = aligned, access = access);
     (cell)

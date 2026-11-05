@@ -6,6 +6,6 @@
 // definition ends is not a mismatch: it is "cannot infer" for the oldest
 // unknown left, at the call that made it, with that equation.
 
-same: Nat.Zero == Nat.Zero = .Refl;
+same: Natural.Zero == Natural.Zero = .Reflexivity;
 
-bad: Nat.Zero == Nat.Zero = congruence(_, same);   //~ ERROR LUS2002
+bad: Natural.Zero == Natural.Zero = congruence(_, same);   //~ ERROR LUS2002

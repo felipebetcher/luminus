@@ -1,11 +1,11 @@
 //! The tables of `model/README.md` held against `std/` and against the
 //! proofs in `model/theories/`.
 //!
-//! An `extern` of the library is a statement transcribed by hand into a
+//! An `external` of the library is a statement transcribed by hand into a
 //! lemma of the model. This suite checks the transcription by name, never
 //! by meaning:
 //!
-//! - every `extern` of `std/` is in the first column of a row of a table
+//! - every `external` of `std/` is in the first column of a row of a table
 //!   whose first column is `Extern` (a qualified name such as `logical.make`
 //!   stands for `make`), or in the paragraph of the names of its file, one
 //!   that opens with `Names`, says `Names of ...:` or `The names:`, or names
@@ -56,7 +56,7 @@ fn every_extern_of_the_library_has_a_row_in_the_model() {
     for (name, file) in externs() {
         assert!(
             covered.contains(&name),
-            "`{name}` of std/{file} is an extern with no row in model/README.md: \
+            "`{name}` of std/{file} is an external with no row in model/README.md: \
              a statement of the library has to have its lemma there, and a name its reading"
         );
     }
@@ -93,7 +93,7 @@ fn the_statements_the_rows_name_are_the_ones_recorded() {
         "# Each declaration of the model that a row of the tables of README.md\n\
          # names: its file, its name, and a hash of its text from its name to\n\
          # its proof. A line that changes is a row to read again against its\n\
-         # extern. compiler/crates/lus_cli/tests/model.rs checks it, and\n\
+         # external. compiler/crates/lus_cli/tests/model.rs checks it, and\n\
          # LUS_BLESS=1 writes it again.\n",
     );
     for (file, name, hash) in recorded {
@@ -104,7 +104,7 @@ fn the_statements_the_rows_name_are_the_ones_recorded() {
 
 // ---- the library -----------------------------------------------------------------
 
-/// Every `extern` of `std/`, with the file it is in.
+/// Every `external` of `std/`, with the file it is in.
 fn externs() -> Vec<(String, String)> {
     let dir = repo_root().join("std");
     let mut found = Vec::new();
@@ -112,8 +112,8 @@ fn externs() -> Vec<(String, String)> {
         let text = read(&path);
         let file = relative(&dir, &path);
         for line in text.lines() {
-            let rest = line.strip_prefix("pub ").unwrap_or(line);
-            if let Some(rest) = rest.strip_prefix("extern ") {
+            let rest = line.strip_prefix("public ").unwrap_or(line);
+            if let Some(rest) = rest.strip_prefix("external ") {
                 let name = identifier(rest);
                 if !name.is_empty() {
                     found.push((name.to_string(), file.clone()));
@@ -121,7 +121,7 @@ fn externs() -> Vec<(String, String)> {
             }
         }
     }
-    assert!(!found.is_empty(), "no extern under {}", dir.display());
+    assert!(!found.is_empty(), "no external under {}", dir.display());
     found
 }
 

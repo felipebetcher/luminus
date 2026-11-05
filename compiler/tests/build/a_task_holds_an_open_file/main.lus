@@ -53,7 +53,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Ok(value = (rt = again)) = driver.block_on(fut = sizes(file = f, open = o), at = cell, rt = here, D = inline) else {
         .Error(reason) { .Error(reason) }
     };
-    (got = (size = n, open = back)) = memory.move_out(at = cell.result.ref);
+    (got = (size = n, open = back)) = memory.move_out(at = cell.result.pointer);
     match n == 0 {
         .Yes { puts(text = "the task gave the size and the file back"); }
         .No { puts(text = "the task gave another size"); }

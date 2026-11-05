@@ -1,7 +1,7 @@
 // prelude.lus
 // Base types and lemmas that every other file assumes.
 //
-// This file and machine.lus are in scope in every file: their `pub` names are
+// This file and machine.lus are in scope in every file: their `public` names are
 // bare, below the file's own names.
 //
 // Every type has a class (lang.md 1.1): `free` is in the program and copied, `linear`
@@ -17,27 +17,27 @@
 // the type of a later parameter or in the result, bare or under a constructor
 // or a type, is implicit: the checker finds it, and the call names it when it
 // cannot. An occurrence under a defined function does not count: `index` in
-// `Lt(index, length(items))` stays positional. A call of a function that runs
+// `NaturalLess(index, length(items))` stays positional. A call of a function that runs
 // names its binders in the program, and its tokens and its erased binders are
 // found (lang.md 2.3).
 //
 // Every lemma here has a body. The only assumptions of the library are its
-// `extern` declarations.
+// `external` declarations.
 
 // Unit has one value, which holds nothing. It is of class `ghost`, and `ghost` before
 // `type` says so of a type with no field: where a type is chosen by a `match`,
 // the branch that holds no token and no fact is Unit, and a binder of that
 // type takes nothing and gives nothing (lang.md 4.8, 4.10).
-pub Unit = ghost type { pub Unit };
-pub Empty = type { };
+public Unit = ghost type { public Unit };
+public Empty = type { };
 
 // Not(P) is the type of functions from a proof of P to the empty type.
-pub Not = function (P: Type) -> Type {
+public Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
 };
 
 // An impossible branch: `absurd()`. The checker decides the `Empty` it needs
 // from the hypotheses in scope, which contradict each other (lang.md 2.6). It
 // runs, as a `match` with no branch does, and compiles to nothing.
-pub absurd = function (T: Type, e: Empty) -> T { match e { } };
+public absurd = function (T: Type, e: Empty) -> T { match e { } };
 

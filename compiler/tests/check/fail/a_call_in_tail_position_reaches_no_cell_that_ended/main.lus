@@ -3,13 +3,13 @@
 // `cell.first` ends with the cell, and `eat`, called in tail position, asks
 // for it after that.
 
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
 Pair = type { Pair(first: u64, second: u64) };
 
-extern eat: function (v: Ref(u64), x: ghost u64, access: Access(v, x)) -> u64;
+external eat: function (v: Pointer(u64), x: ghost u64, access: Access(v, x)) -> u64;
 
 f = function (n: u64) -> u64 {
     cell: Pair = .Pair(first = n, second = n);
-    eat(v = cell.first.ref)   //~ ERROR LUS4018
+    eat(v = cell.first.pointer)   //~ ERROR LUS4018
 };

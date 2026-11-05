@@ -85,7 +85,7 @@ const ONE_LEXER_ERROR: &str = "x = @;\n";
 
 /// The text the token snapshot is taken from. It parses with no error. Only
 /// `dump tokens` reads it, so nothing checks it.
-const SMALL: &str = "pub double = function (x: u64) -> u64 {\n    x + x;\n};\n";
+const SMALL: &str = "public double = function (x: u64) -> u64 {\n    x + x;\n};\n";
 
 /// A file that parses and checks with the empty `prelude` and `machine` that
 /// `write_lib` writes, or with no root at all: it brings its own type and
@@ -94,8 +94,8 @@ const SMALL: &str = "pub double = function (x: u64) -> u64 {\n    x + x;\n};\n";
 /// `Bit` is a `free type`, so `b` has class `free` and the `match` looks at a value
 /// that is there at runtime (`lang.md` 1.2 and 2.4).
 const CHECKS: &str = "\
-pub Bit = free type { pub off, pub on };
-pub flip = function (b: Bit) -> Bit {
+public Bit = free type { public off, public on };
+public flip = function (b: Bit) -> Bit {
     match b {
         .off { .on }
         .on { .off }
@@ -104,7 +104,7 @@ pub flip = function (b: Bit) -> Bit {
 ";
 
 /// The text `dump ast` prints the tree of. It parses with no error.
-const TREE: &str = "pub double = function (x: u64) -> u64 {\n    x + x\n};\n";
+const TREE: &str = "public double = function (x: u64) -> u64 {\n    x + x\n};\n";
 
 /// A file with two errors of names, one on each of its last two lines:
 /// LUS1007 for the name defined twice, with a note at the first definition,
@@ -185,7 +185,7 @@ fn a_relative_input_under_an_absolute_root_is_named_by_that_root() {
     // import itself.
     let dir = scratch("absolute_root");
     write_lib(&dir.join("std"));
-    write(&dir.join("std/vec.lus"), b"");
+    write(&dir.join("std/array_list.lus"), b"");
     let root = format!("std={}", dir.join("std").display());
     let (status, err) = binary(&dir, &["check", "--root", &root, "std"]);
     assert!(!err.contains("LUS1003"), "{err}");
@@ -335,8 +335,8 @@ fn check_of_a_file_with_no_root_checks_the_file() {
 fn dump_modules_prints_the_roots_by_name_and_the_deepest_names_a_file() {
     let dir = scratch("dump_roots");
     write_lib(&dir.join("lib"));
-    write(&dir.join("app/deep/vec.lus"), b"pub new = Type;\n");
-    write(&dir.join("app/main.lus"), b"vec = app.deep.vec;\n");
+    write(&dir.join("app/deep/array_list.lus"), b"public new = Type;\n");
+    write(&dir.join("app/main.lus"), b"array_list = app.deep.array_list;\n");
     let std = format!("std={}", dir.join("lib").display());
     let app = format!("app={}", dir.join("app").display());
     let deep = format!("deep={}", dir.join("app/deep").display());
@@ -364,11 +364,11 @@ fn dump_modules_prints_the_roots_by_name_and_the_deepest_names_a_file() {
         ],
         "{out}"
     );
-    // `app/deep/vec.lus` is under `app` and under `deep`: the deepest root
+    // `app/deep/array_list.lus` is under `app` and under `deep`: the deepest root
     // names it, whatever path reached it.
-    assert!(out.contains("module deep.vec\n"), "{out}");
-    assert!(out.contains("  reaches app.deep.vec\n"), "{out}");
-    assert!(out.contains("  bound vec = deep.vec\n"), "{out}{err}");
+    assert!(out.contains("module deep.array_list\n"), "{out}");
+    assert!(out.contains("  reaches app.deep.array_list\n"), "{out}");
+    assert!(out.contains("  bound array_list = deep.array_list\n"), "{out}{err}");
 }
 
 #[test]
@@ -714,7 +714,7 @@ fn dump_ast_prints_the_tree() {
     let (ast, diags) = parse(FileId::new(0), TREE, &mut interner);
     let tree = print_ast(&ast, TREE, &interner);
     assert!(diags.is_empty(), "{diags:?}");
-    assert!(tree.starts_with("(def (pub) double"), "{tree}");
+    assert!(tree.starts_with("(def (public) double"), "{tree}");
 
     let (status, out, err) = call(&["dump", "ast", &file.to_string_lossy()]);
     assert_eq!(status, 0, "{err}");
@@ -808,7 +808,7 @@ fn the_run_has_three_exit_statuses() {
 /// A file that checks with the empty library `write_lib` writes and has a
 /// `main` of the wrong type: it takes a `Bit` and not the `Host`.
 const WRONG_MAIN: &str = "\
-pub Bit = free type { pub off, pub on };
+public Bit = free type { public off, public on };
 main = function (b: Bit) -> Bit {
     match b {
         .off { .on }
@@ -997,10 +997,10 @@ fn build_of_a_main_that_takes_no_world_shows_its_type() {
 /// it has no layout, and a field step into it is refused as such, not as a
 /// fault of the compiler.
 const TOO_LARGE: &str = "\
-(Ref) = std.memory;
+(Pointer) = std.memory;
 (Host) = std.effects;
-pub R = type { pub R(a: Array(Array(u64, 8589934592), 8589934592), b: u64) };
-pub field = function (at: Ref(R)) -> Ref(u64) { at.b.ref };
+public R = type { public R(a: Array(Array(u64, 8589934592), 8589934592), b: u64) };
+public field = function (at: Pointer(R)) -> Pointer(u64) { at.b.pointer };
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
 };
 ";

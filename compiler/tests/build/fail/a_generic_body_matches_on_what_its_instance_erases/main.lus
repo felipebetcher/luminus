@@ -1,15 +1,15 @@
 // A `T: Type` counts as class `linear` in a generic body, so the body may match
-// on a `Pick(T)`. At `Nat`, of class `ghost`, the `Pick(Nat)` is erased and two
+// on a `Pick(T)`. At `Natural`, of class `ghost`, the `Pick(Natural)` is erased and two
 // constructors fit it: there is no tag to read, and the instance is refused
 // there (lang.md 5).
 
 (Host, exit, Exited) = std.effects;
 
-extern seed: function () -> u64;
+external seed: function () -> u64;
 
 Pick = type (T: Type) {
-    pub A(value: T),
-    pub B(value: T),
+    public A(value: T),
+    public B(value: T),
 };
 
 which = function (T: Type, x: Pick(T), n: u64) -> (value: T, n: u64) {
@@ -19,7 +19,7 @@ which = function (T: Type, x: Pick(T), n: u64) -> (value: T, n: u64) {
     }
 };
 
-pub main = function (host: Host(.Nil)) -> Exited {
-    (n) = which(x = .A(value = 5), n = seed(), T = Nat);
+public main = function (host: Host(.Nil)) -> Exited {
+    (n) = which(x = .A(value = 5), n = seed(), T = Natural);
     exit(status = n)
 };

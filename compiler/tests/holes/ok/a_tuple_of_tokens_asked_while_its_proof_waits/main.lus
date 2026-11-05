@@ -3,17 +3,17 @@
 // is a variable applied, `may: B(0)`, is no tuple, whatever that proof is:
 // the tuple is built from the access in scope (lang.md 4.6).
 
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
-Pair = type { Pair(n: u64, ok: nat(n) <= 9) };
+Pair = type { Pair(n: u64, ok: natural(n) <= 9) };
 
-need = function (at: Ref(Pair), v: ghost Pair, cell: (state: Access(at, .Init(v)))) -> (cell) { };
+need = function (at: Pointer(Pair), v: ghost Pair, cell: (state: Access(at, .Initialized(v)))) -> (cell) { };
 
 give = function (
-    B: function (k: Nat) -> tracked Type,
+    B: function (k: Natural) -> tracked Type,
     may: B(0),
-    at: Ref(Pair),
-    access: Access(at, .Init(.Pair(n = 1))),
-) -> (may, access: Access(at, .Init(.Pair(n = 1)))) {
+    at: Pointer(Pair),
+    access: Access(at, .Initialized(.Pair(n = 1))),
+) -> (may, access: Access(at, .Initialized(.Pair(n = 1)))) {
     need(at, v = .Pair(n = 1));
 };

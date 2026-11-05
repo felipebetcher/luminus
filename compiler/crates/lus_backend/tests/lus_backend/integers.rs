@@ -18,7 +18,7 @@
 //! which LLVM gives no value for. The checked forms run on every pair.
 //!
 //! The rows of `machine.lus` in the backend's table are run the same way.
-//! The core of these tests declares `Sign`, `Width` and `Integer(sign,
+//! The core of these tests declares `Sign`, `Width` and `MachineInteger(sign,
 //! width)` as `machine.lus` does; each row is planned with the keys and the
 //! types a call gives it, and written into a function of two integers by
 //! hand. The program that calls those functions is held to the same oracle.
@@ -1462,7 +1462,7 @@ fn kind_text((signed, ty): Kind) -> String {
 }
 
 /// The table of externs and the table of leaves over a core that declares
-/// the integers as `machine.lus` does: `Sign` and `Width`, `Integer(sign,
+/// the integers as `machine.lus` does: `Sign` and `Width`, `MachineInteger(sign,
 /// width)`, and each extern of the file under its qualified name, which says
 /// which name of the table of the library it is. The table reads that name
 /// and the types of a call, so each extern is declared at a type of no
@@ -1482,14 +1482,14 @@ impl<'r> Rows<'r> {
         let mut b = Core::new();
         let mut qualified = BTreeMap::new();
         let mut terms: Vec<(String, lus_core::ids::TermId)> = Vec::new();
-        // Sign = ghost type { Unsigned, Signed } and Width = ghost type { W8, .. }.
+        // Sign = ghost type { Unsigned, Signed } and Width = ghost type { Bits8, .. }.
         let sign = b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
         let width = b.declare_type_of("Width", &[], &[], Some(Class::Zero));
         let mut keys = Vec::new();
         for name in ["Unsigned", "Signed"] {
             keys.push((name, b.declare_ctor(sign, name, &[], &[])));
         }
-        for name in ["W8", "W16", "W32", "W64"] {
+        for name in ["Bits8", "Bits16", "Bits32", "Bits64"] {
             keys.push((name, b.declare_ctor(width, name, &[], &[])));
         }
         for (name, ctor) in &keys {
@@ -1505,7 +1505,7 @@ impl<'r> Rows<'r> {
         ];
         let many = b.sort_of(SortClass::Many);
         let former_ty = b.pi(&params, many);
-        let former = b.declare("Integer", former_ty);
+        let former = b.declare("MachineInteger", former_ty);
         qualified.insert(former, "machine.Integer".to_string());
         let zero = b.sort_of(SortClass::Zero);
         let fact = b.declare("Fact", zero);
@@ -1576,12 +1576,12 @@ impl<'r> Rows<'r> {
             let head = b.global(former);
             b.app(head, &[sign, width])
         };
-        let half = integer_of(&mut b, "Unsigned", "W32");
+        let half = integer_of(&mut b, "Unsigned", "Bits32");
         let head = b.global(unaligned);
         let loose_half = b.app(head, &[half]);
         let packet = b.declare_type_of("Packet", &[], &[], Some(Class::Many));
-        let tag_ty = integer_of(&mut b, "Unsigned", "W8");
-        let tail_ty = integer_of(&mut b, "Unsigned", "W16");
+        let tag_ty = integer_of(&mut b, "Unsigned", "Bits8");
+        let tail_ty = integer_of(&mut b, "Unsigned", "Bits16");
         let fields = [
             b.written(Written::None, "tag", tag_ty),
             b.written(Written::None, "value", loose_half),
@@ -1617,16 +1617,16 @@ impl<'r> Rows<'r> {
             qualified.insert(id, name.clone());
             ids.insert(name, id);
         }
-        // extern Ref: function (T: Type) -> free Type; the library that has it
+        // extern Pointer: function (T: Type) -> free Type; the library that has it
         // is the one whose integers are generic in their keys.
         let sort = b.sort();
         let param = b.written(Written::None, "T", sort);
         let many = b.sort_of(SortClass::Many);
         let reference_ty = b.pi(&[param], many);
-        let reference = b.declare("Ref", reference_ty);
+        let reference = b.declare("Pointer", reference_ty);
         qualified.insert(reference, "memory.Ref".to_string());
         // The checker gives a size to the declared types of the backend's
-        // table: `Integer` at a closed width, and `Ref`. `Unaligned(T)` has a
+        // table: `Integer` at a closed width, and `Pointer`. `Unaligned(T)` has a
         // size when `T` has one (`lang.md` 3.3).
         let builtins = b.signature.builtins_mut();
         builtins.set(Known::MachineInteger, Found::Global(former));
@@ -1639,7 +1639,7 @@ impl<'r> Rows<'r> {
         builtins.set(Known::MachineWidth, Found::Type(width));
         builtins.set_all(
             Known::WIDTHS,
-            ["W8", "W16", "W32", "W64"].map(|name| Found::Ctor(ctor_of(name))),
+            ["Bits8", "Bits16", "Bits32", "Bits64"].map(|name| Found::Ctor(ctor_of(name))),
         );
         builtins.set(Known::MemoryRef, Found::Global(reference));
         builtins.set(Known::BytesUnaligned, Found::Global(unaligned));
@@ -1677,7 +1677,7 @@ impl<'r> Rows<'r> {
             .unwrap_or_else(|| panic!("no value {name}"))
     }
 
-    /// `Integer(sign, width)` of a type.
+    /// `MachineInteger(sign, width)` of a type.
     fn integer(&self, kind: Kind) -> CoreValue<'r> {
         self.value(&format!("Integer({})", kind_text(kind)))
     }
@@ -3362,10 +3362,10 @@ fn planned(
 ///
 /// ```text
 /// bytes: Array(Byte, 32);
-/// loose: Ref(Unaligned(Packet)) = one byte into `bytes`;
+/// loose: Pointer(Unaligned(Packet)) = one byte into `bytes`;
 /// mut loose = Packet(tag = 171, value = 0x11223344, tail = 0xBEEF);
 /// held: Packet = the same;
-/// cells: Ref(Array(Unaligned(u32), 4)) = one byte into `bytes`;
+/// cells: Pointer(Array(Unaligned(u32), 4)) = one byte into `bytes`;
 /// mut cells[2] = 0xA1B2C3D4;
 /// ```
 ///

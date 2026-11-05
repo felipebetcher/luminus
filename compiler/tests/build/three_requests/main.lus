@@ -9,13 +9,13 @@
 // wrote.
 
 (Host, puts, exit, Exited) = std.effects;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
 // A cell of each of three arrays. Each access is read and given back.
 three = function (
-    a: Ref(Array(u64, 2)),
-    b: Ref(Array(u64, 2)),
-    c: Ref(Array(u64, 2)),
+    a: Pointer(Array(u64, 2)),
+    b: Pointer(Array(u64, 2)),
+    c: Pointer(Array(u64, 2)),
     x: List(u64),
     y: List(u64),
     z: List(u64),
@@ -31,7 +31,7 @@ three = function (
 
 main = function (host: Host(.Nil)) -> Exited {
     data: Array(u64, 2) = [1, 2];
-    (one, two, last) = three(a = data.ref, b = data.ref, c = data.ref);
+    (one, two, last) = three(a = data.pointer, b = data.pointer, c = data.pointer);
     match one == 1 {
         .Yes { puts(text = "the first read found 1"); }
         .No { puts(text = "the first read found another number"); }
@@ -44,6 +44,6 @@ main = function (host: Host(.Nil)) -> Exited {
         .Yes { puts(text = "the third read found 1"); }
         .No { puts(text = "the third read found another number"); }
     };
-    mut data[1] = 4;
+    mutable data[1] = 4;
     exit(status = data[1])
 };

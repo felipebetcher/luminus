@@ -1,31 +1,31 @@
-// The branch `.LeStep` defines `n` as `.Succ(k)` (lang.md 2.6). The goal of
-// the hole, `Lt(k, n)`, reads `n` and `k`, and both stand in the hole's
+// The branch `.LessOrEqualStep` defines `n` as `.Successor(k)` (lang.md 2.6). The goal of
+// the hole, `NaturalLess(k, n)`, reads `n` and `k`, and both stand in the hole's
 // scope: the decided hole is one closed type over them, and applied at the
 // site to `k` and to `n`, whose definition makes it the goal.
 
-below = function (m: Nat, n: Nat, le: m <= n) -> Nat {
-    match le {
-        .LeRefl { 0 }
-        .LeStep(rest, k = k) {
+below = function (m: Natural, n: Natural, less_or_equal: m <= n) -> Natural {
+    match less_or_equal {
+        .LessOrEqualReflexive { 0 }
+        .LessOrEqualStep(rest, k = k) {
             fact: k < n = _;
             0
         }
     }
 };
 
-// A goal that reaches one definition through another: `.Cons` defines `a`
-// as `.Cons(head, tail)`, and `.Nil` below defines `tail`, so `length(a)`
+// A goal that reaches one definition through another: `.Prepend` defines `a`
+// as `.Prepend(head, tail)`, and `.Nil` below defines `tail`, so `length(a)`
 // reads both, the second through the first (lang.md 2.6, 3.1).
-one = function (a: List(Nat)) -> Nat {
+one = function (a: List(Natural)) -> Natural {
     match a {
         .Nil { 0 }
-        .Cons(head, tail) {
+        .Prepend(head, tail) {
             match tail {
                 .Nil {
                     fact: length(a) == 1 = _;
                     0
                 }
-                .Cons(next, rest) { 0 }
+                .Prepend(next, rest) { 0 }
             }
         }
     }

@@ -1,14 +1,14 @@
 // A part is data, its continued fraction (lang.md 2.10): the functions of
 // parts compute on literals by their definitions, so each equation below is
-// `.Refl`, and `2/4` is written as `1/2` is. An order between two literals is
+// `.Reflexivity`, and `2/4` is written as `1/2` is. An order between two literals is
 // a hole of 3.1.
 
-(Part, part_sum, part_half, part_of, PartLe, PartLt) = std.memory;
+(Part, part_sum, part_half, part_product, PartLessOrEqual, PartLess) = std.memory;
 
-halves = function () -> part_sum(1/2, 1/2) == 1 { .Refl };
-thirds = function () -> part_sum(1/3, 2/3) == 1 { .Refl };
-quarter = function () -> part_half(1/2) == 1/4 { .Refl };
-product = function () -> part_of(2/3, 3/4) == 1/2 { .Refl };
-same = function () -> part_of(1, 2/4) == 1/2 { .Refl };
-long = function () -> part_sum(5/7, 13/11) == 146/77 { .Refl };
-order = function () -> part_of(1/3, 1/2) < 1/5 { _ };
+two_halves_sum_to_whole = function () -> part_sum(1/2, 1/2) == 1 { .Reflexivity };
+thirds = function () -> part_sum(1/3, 2/3) == 1 { .Reflexivity };
+quarter = function () -> part_half(1/2) == 1/4 { .Reflexivity };
+product = function () -> part_product(2/3, 3/4) == 1/2 { .Reflexivity };
+same = function () -> part_product(1, 2/4) == 1/2 { .Reflexivity };
+long = function () -> part_sum(5/7, 13/11) == 146/77 { .Reflexivity };
+order = function () -> part_product(1/3, 1/2) < 1/5 { _ };

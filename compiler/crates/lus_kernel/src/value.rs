@@ -532,7 +532,7 @@ pub enum ValueKind {
     /// A decided hole, with the eliminations waiting on it. Its goal is
     /// closed, so it needs no environment.
     Decided(DecidedId, Spine),
-    /// The type `Array(T, n)`: the element type and the length, a `Nat`
+    /// The type `Array(T, n)`: the element type and the length, a `Natural`
     /// (`lang.md` 2.10).
     Array(Value, Value),
     /// The type of the frame mark of the cell at that address (`lang.md`
@@ -545,18 +545,18 @@ pub enum ValueKind {
     /// cell at that address of a variant (`lang.md` 2.10). It names that
     /// field whatever the cell holds.
     ArmAt(Value, CtorId, u32),
-    /// The bytes of a string literal, a `Str`: what the literal is in an
+    /// The bytes of a string literal, a `Text`: what the literal is in an
     /// erased position (`lang.md` 2.11).
     Bytes(StrId),
     /// The fact `Frozen` that holds of a string literal.
     FrozenStr(StrId),
-    /// `.ref` of a constant: the address of the value of that top-level
+    /// `.pointer` of a constant: the address of the value of that top-level
     /// definition in read-only static data (`lang.md` 2.15).
     ConstantAt(GlobalId),
     /// The fact `Frozen` that holds of the address of a constant
     /// (`lang.md` 4.6).
     FrozenConstant(GlobalId),
-    /// `.ref` of a key or of a local constant: the address of that closed
+    /// `.pointer` of a key or of a local constant: the address of that closed
     /// value in read-only static data, with the type of the constant beside
     /// the value (`lang.md` 2.15). The value of an array is a list, whose own
     /// type says no length, so the address keeps the type it was checked at.
@@ -748,7 +748,7 @@ impl<T: Clone> Few<T> {
     }
 }
 
-/// A [`Few`] of the items written, as `vec!` makes a vector.
+/// A [`Few`] of the items written, as `array_list!` makes a vector.
 macro_rules! few {
     () => {
         $crate::value::Few::new()
@@ -967,7 +967,7 @@ impl Telescope {
 /// # Invariants
 ///
 /// Cells are never changed after they are made, so the environments that share
-/// a tail share it for good. `len` of a cell is the number of variables in it and
+/// a tail share it for good. `count` of a cell is the number of variables in it and
 /// in every cell below; the jump pointer of a cell names a cell below it, so a
 /// variable is found in a number of steps that grows as the logarithm of its
 /// distance. Identity is the pointer of the last cell ([`Env::same`],
@@ -1183,7 +1183,7 @@ impl Env {
             .map(|cell| (cell.values.as_slice(), &cell.rest))
     }
 
-    /// The environment of the first `len` variables of this one.
+    /// The environment of the first `count` variables of this one.
     ///
     /// # Cost
     ///
@@ -1208,7 +1208,7 @@ impl Env {
         if cell.len == len {
             return at.clone();
         }
-        // The cell binds the variable at `len - 1` with some after it.
+        // The cell binds the variable at `count - 1` with some after it.
         let kept = len.saturating_sub(cell.rest.len()) as usize;
         cell.rest
             .extend(cell.values.as_slice().get(..kept).unwrap_or_default())
@@ -1224,7 +1224,7 @@ impl Env {
     /// # Called by
     ///
     /// `crate::forms::occurring_in`, `crate::conv::envs`,
-    /// `crate::arith::Frac::whole`.
+    /// `crate::arith::Fraction::whole`.
     pub fn values(&self) -> Vec<Value> {
         let mut out = Vec::with_capacity(self.len() as usize);
         let mut at = self;
@@ -1292,7 +1292,7 @@ impl Value {
 
 // The default `Drop` of a value or an environment drops what it holds
 // recursively: one frame of stack for each level of a deep value, such as a
-// long `.Cons` chain, a long spine or a long environment. So a drop that
+// long `.Prepend` chain, a long spine or a long environment. So a drop that
 // runs inside [`NESTED_DROPS`] others takes the value or the environment
 // apart instead, its parts kept on a list of the drop's own, and each part
 // dropped with nothing left in it. A shallower one drops its parts in

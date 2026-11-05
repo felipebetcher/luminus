@@ -9,7 +9,7 @@
 // so ten million of them add up with no overflow and no check.
 
 memory = std.memory;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 (Host, Exited, exit, open_heap, close_heap) = std.effects;
 data = bench.data;
 report = bench.report;
@@ -19,17 +19,17 @@ report = bench.report;
 // data.lus.
 sorted = function (
     count: u64,
-    values: Ref(Array(u64, count)),
-    access: Access(values, [.Uninit; count]),
+    values: Pointer(Array(u64, count)),
+    access: Access(values, [.Uninitialized; count]),
     small: count < power_of_two(32),
 ) -> (cells: ghost Array(u64, count), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         i: u64 = 0,
         xs: List(u64) = .Nil,
         xs_ok: i == length(xs),
-        i_ok: nat(i) <= nat(count),
+        i_ok: natural(i) <= natural(count),
         cells: ghost Array(u64, count),
-        cells_ok: Equal(cells, append(contents(xs), [.Uninit; truncated_difference(count, i)]), T = List(Content(u64))),
+        cells_ok: Equal(cells, append(contents(xs), [.Uninitialized; truncated_difference(count, i)]), T = List(Content(u64))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {
@@ -40,12 +40,12 @@ sorted = function (
             }
         };
         value = 3 * i + 1;
-        mut values[i] = value;
+        mutable values[i] = value;
         after = i + 1;
-        grown = length_append(xs, .Cons(value, .Nil));
+        grown = length_of_append_is_sum_of_lengths(xs, .Prepend(value, .Nil));
         added = data.snoc_at(xs, value, _, _, i = i, spare = truncated_difference(count, i), rest = truncated_difference(count, after));
-        step = congruence(function (c) { update(c, i, .Init(value)) }, cells_ok, A = List(Content(u64)), B = List(Content(u64)));
-        self(i = after, xs = snoc(xs, value), cells_ok = transitivity(step, added))
+        step = congruence(function (c) { update(c, i, .Initialized(value)) }, cells_ok, A = List(Content(u64)), B = List(Content(u64)));
+        self(i = after, xs = with_last(xs, value), cells_ok = transitivity(step, added))
     }
 };
 
@@ -53,17 +53,17 @@ sorted = function (
 // the range goes down at each turn, and the checker finds it (lang.md 2.14).
 find = function (
     count: u64,
-    values: Ref(Array(u64, count)),
+    values: Pointer(Array(u64, count)),
     cells: ghost Array(u64, count),
     filled: Filled(cells),
     read: Access(values, cells),
     key: u64,
-) -> (index: u64, index_ok: nat(index) <= nat(count), read) {
+) -> (index: u64, index_ok: natural(index) <= natural(count), read) {
     loop (
         lower: u64 = 0,
         upper = count,
-        upper_ok: nat(upper) <= nat(count),
-        lower_ok: nat(lower) <= nat(upper),
+        upper_ok: natural(upper) <= natural(count),
+        lower_ok: natural(lower) <= natural(upper),
     ) {
         .Yes = lower < upper else { .No { (index = lower) } };
         mid = lower + { upper - lower } / 2;

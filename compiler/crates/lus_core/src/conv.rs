@@ -6,12 +6,12 @@
 //! The core's own handler, [`NoSolving`], never solves, so `convert` itself
 //! never changes a meta.
 //!
-//! **Why it takes `&mut Cx`.** Evaluation takes `&Cx`, and conversion could
+//! **Why it takes `&mutable Cx`.** Evaluation takes `&Cx`, and conversion could
 //! too, but a handler that solves needs the metavariables, which `Cx` owns,
 //! and solves by quoting the other side with a renaming, which writes terms
-//! to the store. A handler cannot be given `&mut Cx` from a `&Cx`, and the
+//! to the store. A handler cannot be given `&mutable Cx` from a `&Cx`, and the
 //! crate has no interior mutability, so the borrow has to come in from the
-//! caller. Conversion itself only reads: every `&mut Cx` it holds is passed on
+//! caller. Conversion itself only reads: every `&mutable Cx` it holds is passed on
 //! to the handler and nowhere else.
 //!
 //! **An id is a shortcut, never the meaning.** Two local functions with
@@ -196,7 +196,7 @@ pub struct ConvAt {
 /// [`Conv::Stuck`].
 pub trait FlexHandler<'r> {
     /// Settles the meta of `flexible`, applied to its spine, against `other`,
-    /// or declines. It gets `&mut Cx` because solving writes to the
+    /// or declines. It gets `&mutable Cx` because solving writes to the
     /// metavariables and to the terms.
     fn flex(
         &mut self,
@@ -942,7 +942,7 @@ impl<'r> Conversion<'_, 'r> {
         }
         // Two lambdas are compared by their binders and then their bodies
         // (`lang.md` 2.3): a binder carries its mark (1.1), so the lambdas of
-        // `linear x: Nat` and of `free x: Nat` are two functions, which eta alone
+        // `linear x: Natural` and of `free x: Natural` are two functions, which eta alone
         // would not see.
         if let (Value::Lam(left_closure), Value::Lam(right_closure)) = (left, right) {
             return self.closures(at, (left, right), left_closure, right_closure);
@@ -987,7 +987,7 @@ impl<'r> Conversion<'_, 'r> {
         }
         // Two repeats of closed counts are the same list when their counts
         // are, and then their type and, past a count of zero, their copy:
-        // what `.Nil` and `.Cons` would compare, read off the calls with
+        // what `.Nil` and `.Prepend` would compare, read off the calls with
         // nothing unfolded (`lang.md` 2.11).
         if let Some((left_elem, left_count, left_item)) = repeat_of(self.cx, left, at.rec)?
             && let Some((right_elem, right_count, right_item)) = repeat_of(self.cx, right, at.rec)?
@@ -1002,7 +1002,7 @@ impl<'r> Conversion<'_, 'r> {
             return self.list(at, (left, right), (&mine, &theirs), Step::Argument);
         }
         // `contents(x)`, with `x` unknown, against a list whose cells are
-        // all `.Init` gives `x` as the list of their values (`lang.md` 2.3).
+        // all `.Initialized` gives `x` as the list of their values (`lang.md` 2.3).
         if let Some(items) = self.contents_of_an_unknown(at, left)?
             && let Some(values) = self.full_cells(at, right)?
         {
@@ -1117,7 +1117,7 @@ impl<'r> Conversion<'_, 'r> {
     }
 
     /// Whether a value is stuck on a cast, or on a `match` on a proof: what
-    /// Cast-Refl may take away (`lang.md` 1.5).
+    /// Cast-Reflexivity may take away (`lang.md` 1.5).
     fn cast_in_the_way(&self, value: &Value<'r>) -> bool {
         let Value::Rigid(head, spine) = value else {
             return false;
@@ -1134,7 +1134,7 @@ impl<'r> Conversion<'_, 'r> {
     }
 
     /// Two values of which one at least is stuck on a cast or on a `match` on
-    /// a proof. Conversion tries the congruence of two casts, then Cast-Refl
+    /// a proof. Conversion tries the congruence of two casts, then Cast-Reflexivity
     /// on the left and on the right, and takes the first that holds
     /// (`lang.md` 1.5): a cast whose two types convert is its value, and a
     /// `match` on a proof whose indices convert with its constructor's is
@@ -1168,7 +1168,7 @@ impl<'r> Conversion<'_, 'r> {
     }
 
     /// `value` with the first cast or `match` on a proof it is stuck on
-    /// taken away by Cast-Refl, and the rest of its spine run on what is
+    /// taken away by Cast-Reflexivity, and the rest of its spine run on what is
     /// left; `None` where that step does not hold.
     fn cast_refl(&mut self, at: At, value: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
         let Value::Rigid(head, spine) = value else {
@@ -1287,7 +1287,7 @@ impl<'r> Conversion<'_, 'r> {
 
     /// Whether the place `place` of a list is declared at a type that is all
     /// there is of its values, a claim or a token (`lang.md` 1.5), reading
-    /// the binders before it at the values `args` gives.
+    /// the binders before it at the values `arguments` gives.
     fn irrelevant(
         &self,
         at: At,
@@ -1361,7 +1361,7 @@ impl<'r> Conversion<'_, 'r> {
     }
 
     /// The type of the binder at `place` of a telescope over `env`, with the
-    /// binders before it at the values `args` gives.
+    /// binders before it at the values `arguments` gives.
     fn telescope_type(
         &self,
         at: At,
@@ -1413,8 +1413,8 @@ impl<'r> Conversion<'_, 'r> {
     /// once in a run.
     ///
     /// A body may hold one call twice, as `bitwise` holds `rest` in
-    /// `add(rest, rest)`: comparing two such bodies compares the two `rest`
-    /// in the walk of the arguments and again in what `add` unfolds to, at
+    /// `natural_sum(rest, rest)`: comparing two such bodies compares the two `rest`
+    /// in the walk of the arguments and again in what `natural_sum` unfolds to, at
     /// every level, and that is `2^w` comparisons for `w` levels. So a pair
     /// of shared values found different is kept, and asked again it gives
     /// the same difference. It is kept only where the handler was not asked
@@ -1557,7 +1557,7 @@ impl<'r> Conversion<'_, 'r> {
     }
 
     /// The list of the values of a list of contents whose cells are all
-    /// `.Init`, and `None` for any other list. `contents` is injective, so it
+    /// `.Initialized`, and `None` for any other list. `contents` is injective, so it
     /// is the one list whose `contents` the value is (`lang.md` 2.3). A tail
     /// that is itself a call of `contents` gives the list it is called with.
     fn full_cells(&mut self, at: At, list: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
@@ -1615,8 +1615,8 @@ impl<'r> Conversion<'_, 'r> {
     /// [`Conversion::unfolded`], where two glued calls already found `Equal`
     /// by it, at this depth in this run, are not unfolded again. An
     /// environment is shared by every value made under it, so the calls it
-    /// captured are met again: the stuck `match` of `add(f(n), x)`, with
-    /// `f(n)` that unfolds to `add(f(n - 1), x)`, captured `f(n - 1)`, whose
+    /// captured are met again: the stuck `match` of `natural_sum(f(n), x)`, with
+    /// `f(n)` that unfolds to `natural_sum(f(n - 1), x)`, captured `f(n - 1)`, whose
     /// own stuck `match` captured `f(n - 2)`, and so on. Compared again at
     /// each level, the pairs cost `2^n`. So a pair compared as a captured
     /// value is kept. Any other pair is compared once in most runs, and is
@@ -2614,7 +2614,7 @@ impl<'r> Conversion<'_, 'r> {
     /// their motive and their branches.
     ///
     /// The branches are not a second try for one `match`, because that never
-    /// ends (found on `vec.lus`): the branch of `cons` holds the
+    /// ends (found on `array_list.lus`): the branch of `cons` holds the
     /// same call on the tail, which unfolds to this very `match` again, under
     /// a fresh variable and with no progress made. It is the rule of Rocq,
     /// where a `fix` unfolds only on a constructor, and of Agda, where a call
@@ -2814,8 +2814,8 @@ impl<'r> Conversion<'_, 'r> {
 
     // ---- closed numbers ----------------------------------------------------
 
-    /// A closed number against a constructor application. `Nat(0)` is `zero`
-    /// and `Nat(n + 1)` is `succ` of `Nat(n)`; `swapped` says that the
+    /// A closed number against a constructor application. `Natural(0)` is `zero`
+    /// and `Natural(n + 1)` is `successor` of `Natural(n)`; `swapped` says that the
     /// constructor was the left side, so that the path and the answer keep the
     /// order the caller gave.
     fn number(
@@ -3047,7 +3047,7 @@ fn index(place: usize) -> u32 {
 }
 
 /// The list of the values of a list of contents whose cells are all
-/// `.Init`, and `None` for any other list. `contents` is injective, so it
+/// `.Initialized`, and `None` for any other list. `contents` is injective, so it
 /// is the one list whose `contents` the value is (`lang.md` 2.3). A tail
 /// that is itself a call of `contents` gives the list it is called with.
 ///

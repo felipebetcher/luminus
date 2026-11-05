@@ -1,5 +1,5 @@
 // `same` says what `back` is, and a pattern takes `back` apart. Whichever
-// comes first, `items` is the list that `same` wrote: with `.Refl` first the
+// comes first, `items` is the list that `same` wrote: with `.Reflexivity` first the
 // pattern leaves the hypothesis `Equal((7, [1, 2, 3, 4]), (count, items))`,
 // which says so field by field (lang.md 3.2). A list of full cells is
 // `contents` of the list of their values, so the goal is decided as the goal
@@ -11,17 +11,17 @@ Pair = (
 );
 
 proof_first = function (back: Pair, same: back == (count = 7, items = [1, 2, 3, 4])) -> u64 {
-    .Refl = same;
+    .Reflexivity = same;
     (count, items = items) = back;
-    cells: List(Content(u64)) = [.Init(1), .Init(2), .Init(3), .Init(4)];
+    cells: List(Content(u64)) = [.Initialized(1), .Initialized(2), .Initialized(3), .Initialized(4)];
     full: contents(items) == cells = _;
     count
 };
 
 pattern_first = function (back: Pair, same: back == (count = 7, items = [1, 2, 3, 4])) -> u64 {
     (count, items = items) = back;
-    .Refl = same;
-    cells: List(Content(u64)) = [.Init(1), .Init(2), .Init(3), .Init(4)];
+    .Reflexivity = same;
+    cells: List(Content(u64)) = [.Initialized(1), .Initialized(2), .Initialized(3), .Initialized(4)];
     full: contents(items) == cells = _;
     count
 };

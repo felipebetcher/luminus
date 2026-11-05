@@ -1,6 +1,6 @@
 //! A repeat of a closed count is kept as the call, `n` copies of one item,
 //! and never as its cells (`lang.md` 2.11): `length` of it is its count and
-//! `content_at` of it at a closed index is the item or `.Uninit`, each in one
+//! `content_at` of it at a closed index is the item or `.Uninitialized`, each in one
 //! step. So a long `[e; n]` costs the checker and the kernel what a short one
 //! does. Each program is written over `std/` as it is.
 
@@ -10,7 +10,7 @@ use std_lib::{run, run_main};
 /// The count of a repeat is its length, by computation.
 #[test]
 fn the_length_of_a_long_repeat_is_its_count() {
-    let out = run("seven: Nat = 7;\nlong: length(replicate(100000, seven)) == 100000 = .Refl;\n");
+    let out = run("seven: Natural = 7;\nlong: length(replicate(100000, seven)) == 100000 = .Reflexivity;\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
 }
@@ -18,19 +18,19 @@ fn the_length_of_a_long_repeat_is_its_count() {
 /// A cell below the count is the item, and the last one too.
 #[test]
 fn a_cell_of_a_long_repeat_is_its_item() {
-    let out = run("cell: Content(Nat) = .Init(7);\n\
-         first: content_at(replicate(100000, cell), 0) == .Init(7) = .Refl;\n\
-         last: content_at(replicate(100000, cell), 99999) == .Init(7) = .Refl;\n");
+    let out = run("cell: Content(Natural) = .Initialized(7);\n\
+         first: content_at(replicate(100000, cell), 0) == .Initialized(7) = .Reflexivity;\n\
+         last: content_at(replicate(100000, cell), 99999) == .Initialized(7) = .Reflexivity;\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
 }
 
-/// From the count on, a cell is `.Uninit`, as `content_at` says past the end
+/// From the count on, a cell is `.Uninitialized`, as `content_at` says past the end
 /// of a list.
 #[test]
 fn a_cell_past_a_long_repeat_is_uninit() {
-    let out = run("cell: Content(Nat) = .Init(7);\n\
-         past: content_at(replicate(100000, cell), 100000) == .Uninit = .Refl;\n");
+    let out = run("cell: Content(Natural) = .Initialized(7);\n\
+         past: content_at(replicate(100000, cell), 100000) == .Uninitialized = .Reflexivity;\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
 }
@@ -38,8 +38,8 @@ fn a_cell_past_a_long_repeat_is_uninit() {
 /// The cell at the count is not the item.
 #[test]
 fn a_cell_past_a_long_repeat_is_not_its_item() {
-    let out = run("cell: Content(Nat) = .Init(7);\n\
-         past: content_at(replicate(100000, cell), 100000) == .Init(7) = .Refl;\n");
+    let out = run("cell: Content(Natural) = .Initialized(7);\n\
+         past: content_at(replicate(100000, cell), 100000) == .Initialized(7) = .Reflexivity;\n");
     assert_eq!(out.codes, vec!["LUS2001".to_string()], "{}", out.text);
 }
 
@@ -47,7 +47,7 @@ fn a_cell_past_a_long_repeat_is_not_its_item() {
 #[test]
 fn repeats_of_two_counts_differ() {
     let out =
-        run("seven: Nat = 7;\ntwo: replicate(100000, seven) == replicate(99999, seven) = .Refl;\n");
+        run("seven: Natural = 7;\ntwo: replicate(100000, seven) == replicate(99999, seven) = .Reflexivity;\n");
     assert_eq!(out.codes, vec!["LUS2001".to_string()], "{}", out.text);
 }
 
@@ -58,9 +58,9 @@ fn a_local_repeat_of_a_hundred_thousand_cells_is_written_and_read() {
     let out = run_main(
         "(Host, exit, Exited) = std.effects;\n\
          \n\
-         big = function (i: u64, inside: nat(i) < 100000) -> u64 {\n\
+         big = function (i: u64, inside: natural(i) < 100000) -> u64 {\n\
          \x20   xs: Array(u64, 100000) = [0; 100000];\n\
-         \x20   mut xs[i] = 7;\n\
+         \x20   mutable xs[i] = 7;\n\
          \x20   xs[i]\n\
          };\n\
          \n\
@@ -105,9 +105,9 @@ fn a_write_at_the_last_cell_of_a_long_local_is_read_back() {
          \n\
          main = function (host: Host(.Nil)) -> Exited {\n\
          \x20   data: Array(u64, 100000) = [7; 100000];\n\
-         \x20   mut data[99999] = 3;\n\
-         \x20   mut data[5] = 4;\n\
-         \x20   mut data[99999] = 2;\n\
+         \x20   mutable data[99999] = 3;\n\
+         \x20   mutable data[5] = 4;\n\
+         \x20   mutable data[99999] = 2;\n\
          \x20   (sum = some) = add_wrap(a = data[99999], b = data[5]);\n\
          \x20   (sum = status) = add_wrap(a = some, b = data[6]);\n\
          \x20   exit(status)\n\
@@ -141,8 +141,8 @@ fn a_long_repeat_given_back_is_read_at_its_last_cell() {
 /// The cell written last is not the copy any more.
 #[test]
 fn a_written_cell_is_not_the_copy() {
-    let out = run("cell: Content(Nat) = .Init(7);\n\
-         other: Content(Nat) = .Init(3);\n\
-         written: content_at(update(replicate(100000, cell), 99999, other), 99999) == cell = .Refl;\n");
+    let out = run("cell: Content(Natural) = .Initialized(7);\n\
+         other: Content(Natural) = .Initialized(3);\n\
+         written: content_at(update(replicate(100000, cell), 99999, other), 99999) == cell = .Reflexivity;\n");
     assert_eq!(out.codes, vec!["LUS2001".to_string()], "{}", out.text);
 }

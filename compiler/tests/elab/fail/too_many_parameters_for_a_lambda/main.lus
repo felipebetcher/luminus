@@ -2,4 +2,4 @@
 // parameters are matched to the binders by position (lang.md 2.3). The marker
 // is on the lambda.
 
-bad: function (a: Nat) -> Nat = function (a, b) { a };   //~ ERROR LUS2008
+bad: function (a: Natural) -> Natural = function (a, b) { a };   //~ ERROR LUS2008

@@ -2,7 +2,7 @@
 // C's files, through two declared functions.
 //
 // `File` is an opaque C type: the program handles none of its bytes, so it is
-// a `ghost Type` held behind a Ref, and no access to it exists. Open(file) is the
+// a `ghost Type` held behind a Pointer, and no access to it exists. Open(file) is the
 // right to close the file. `fopen` gives it with the address, and `fclose`
 // takes it, so a file is closed once, and a file left open is a usage error
 // (lang.md section 6). In C the two are
@@ -14,24 +14,24 @@
 // Each string literal is read through the fact that nobody writes it, so the
 // call names no access.
 
-(Event, Host, Str, puts) = std.effects;
-(Ref, Access) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+(Pointer, Access) = std.memory;
 
-extern File: ghost Type;
-extern Open: function (file: Ref(File)) -> tracked Type;
+external File: ghost Type;
+external Open: function (file: Pointer(File)) -> tracked Type;
 
-extern fopen: function (
+external fopen: function (
     done: List(Event),
     host: Host(done),
-    path: Ref(Str),
-    path_bytes: ghost Str,
+    path: Pointer(Text),
+    path_bytes: ghost Text,
     path_read: Access(path, path_bytes, part = _),
-    mode: Ref(Str),
-    mode_bytes: ghost Str,
+    mode: Pointer(Text),
+    mode_bytes: ghost Text,
     mode_read: Access(mode, mode_bytes, part = _),
-) -> (host: Host(append(_, done)), path_read, mode_read, made: Option((file: Ref(File), open: Open(file))));
+) -> (host: Host(append(_, done)), path_read, mode_read, made: Option((file: Pointer(File), open: Open(file))));
 
-extern fclose: function (done: List(Event), host: Host(done), file: Ref(File), open: Open(file)) -> (host: Host(append(_, done)), status: i32);
+external fclose: function (done: List(Event), host: Host(done), file: Pointer(File), open: Open(file)) -> (host: Host(append(_, done)), status: i32);
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
     .Some(value = (file)) = fopen(path = "/dev/null", mode = "r").made else {

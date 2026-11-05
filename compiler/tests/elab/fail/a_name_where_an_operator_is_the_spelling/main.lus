@@ -1,40 +1,40 @@
 // The operator is the one spelling of what it stands for (lang.md 2.12): a
 // function of a number or a claim written by its name, where the operator
-// would make the same term, is LUS2046, and so is `nat(x)` as an operand that
-// the operator reads by `nat` anyway, or where a `Nat` is expected. The
+// would make the same term, is LUS2046, and so is `natural(x)` as an operand that
+// the operator reads by `natural` anyway, or where a `Natural` is expected. The
 // definition is still checked, so every one of them is reported. The markers
 // are on each name.
 
-(Ref, Part, PartLt, PartLe) = std.memory;
+(Pointer, Part, PartLess, PartLessOrEqual) = std.memory;
 
-sums = function (n: Nat, k: Nat) -> Nat {
-    add(n, mul(k, 2))   //~ ERROR LUS2046
+sums = function (n: Natural, k: Natural) -> Natural {
+    natural_sum(n, natural_product(k, 2))   //~ ERROR LUS2046
 };
 
-claims = function (i: u64, n: Nat, x: u64, y: u64,
-                   below: Lt(nat(i), n),   //~ ERROR LUS2046
+claims = function (i: u64, n: Natural, x: u64, y: u64,
+                   below: NaturalLess(natural(i), n),   //~ ERROR LUS2046
                    same: Equal(x, y),   //~ ERROR LUS2046
                    apart: Not(Equal(x, y))) -> u64 {   //~ ERROR LUS2046
     x
 };
 
-read = function (i: u64, n: Nat, below: nat(i) < n) -> u64 {   //~ ERROR LUS2046
+read = function (i: u64, n: Natural, below: natural(i) < n) -> u64 {   //~ ERROR LUS2046
     i
 };
 
-// A word where a `Nat` or an `Int` is expected is read so anyway, and the
+// A word where a `Natural` or an `Integer` is expected is read so anyway, and the
 // orders of parts are `<` and `<=`.
-places = function (T: Type, cap: u64, k: i32, p: Part, q: Part,
-                   buf: Ref(Array(T, nat(cap))),   //~ ERROR LUS2046
-                   below: PartLt(p, q),   //~ ERROR LUS2046
-                   most: PartLe(q, 1)) -> Int {   //~ ERROR LUS2046
-    int(k)   //~ ERROR LUS2046
+places = function (T: Type, capacity: u64, k: i32, p: Part, q: Part,
+                   buffer: Pointer(Array(T, natural(capacity))),   //~ ERROR LUS2046
+                   below: PartLess(p, q),   //~ ERROR LUS2046
+                   most: PartLessOrEqual(q, 1)) -> Integer {   //~ ERROR LUS2046
+    integer(k)   //~ ERROR LUS2046
 };
 
-// What stays: `nat(x) == nat(y)` is an equation of numbers, and `x == y` one
+// What stays: `natural(x) == natural(y)` is an equation of numbers, and `x == y` one
 // of words; `truncated_difference` is the total difference, no spelling of `-`; and a name
 // called on operands that take their type from their place has nothing an
 // operator could read.
-kept = function (x: u64, y: u64, n: Nat, same: nat(x) == nat(y), Z: Lt(.Zero, .Succ(n))) -> Nat {
+kept = function (x: u64, y: u64, n: Natural, same: natural(x) == natural(y), Z: NaturalLess(.Zero, .Successor(n))) -> Natural {
     truncated_difference(n, 1)
 };

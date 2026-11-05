@@ -2,7 +2,7 @@
 //!
 //! The coefficients a search over linear arithmetic (`lang.md` 3.1) meets are
 //! bounds of machine integers, lengths and indices. A `BigInt` allocates for
-//! every value, so an `Int` keeps an `i128` and moves to a `BigInt` only when
+//! every value, so an `Integer` keeps an `i128` and moves to a `BigInt` only when
 //! a result leaves its range. The numbers are unbounded either way: a result
 //! that overflows is the same number in the other form.
 //!
@@ -27,7 +27,7 @@ use crate::nat::BigUint;
 ///
 /// A number that fits in an `i128` is always held as one: the big form never
 /// holds one. So one number has one form, and the derived equality, hash and
-/// order are the number's. Every constructor goes through [`Int::of_big`] or
+/// order are the number's. Every constructor goes through [`Integer::of_big`] or
 /// builds the small form directly.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Int(Repr);

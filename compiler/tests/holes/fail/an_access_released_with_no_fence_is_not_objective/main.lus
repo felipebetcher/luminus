@@ -13,23 +13,23 @@
 
 atomic = std.atomic;
 (Name) = std.logical;
-(Ref, Part, Access) = std.memory;
+(Pointer, Part, Access) = std.memory;
 (ThreadId, Bound, Mask) = std.invariant;
 (Phase, Write, Cell, Seen, Turn, At, view) = std.atomic;
 
 phase = function (value: u64) -> Phase {
-    match eq(a = value, b = 0) {
+    match decide_machine_integer_equal(a = value, b = 0) {
         .Yes { .Held }
         .No { .Final }
     }
 };
 
 publish = function (
-    at: Ref(u64),
+    at: Pointer(u64),
     id: Name,
     w: Write,
     part: Part,
-    data: Ref(u64),
+    data: Pointer(u64),
     thread: ThreadId,
     bound: Bound,
     cell: Cell(at, id, phase, 0, w),
@@ -37,7 +37,7 @@ publish = function (
     turn: Turn(at, id, w),
     gift: Access(data, 7),
     mask: Mask(thread, bound),
-) -> (next: Write, cell: Cell(at, id, phase, 1, next), seen, published: At(Access(data, 7), view(next)), mask) {
+) -> (next: Write, cell: Cell(at, id, phase, 1, next), seen, publishing_appends_message_to_chain: At(Access(data, 7), view(next)), mask) {
     (saw = start) = atomic.in_none();
     (released = out) = atomic.released_objective(P = Access(data, 7), thread = thread, held = gift);   //~ ERROR LUS3007
     (v = shown, did = done, kept = stamped) = atomic.released_view(released = out);
@@ -50,9 +50,9 @@ publish = function (
         saw = start,
         did = done,
     );
-    (kept = moved) = atomic.at_mono(le = carried, kept = stamped);
-    atomic.at_elim(saw = here, kept = lent);
+    (kept = moved) = atomic.at_mono(less_or_equal = carried, kept = stamped);
+    atomic.at_elimination(saw = here, kept = lent);
     // 1 is .Final: the write leaves no Turn.
     atomic.at_objective(kept = spent);
-    (next = written, published = moved)
+    (next = written, publishing_appends_message_to_chain = moved)
 };

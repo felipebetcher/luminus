@@ -85,8 +85,8 @@ pub const CUT: &str = "the cut by field";
 pub const MEND: &str = "the mend by field";
 
 /// What a message calls the move that brings the content of a cell to
-/// `.Init` of a value.
-pub const OPEN_CONTENT: &str = "full_parts";
+/// `.Initialized` of a value.
+pub const OPEN_CONTENT: &str = "full_content_is_initialized_filled_value";
 
 /// `split_part` of `memory.lus`, as a message names what took a token.
 pub const SPLIT: &str = "split_part";
@@ -149,15 +149,15 @@ pub enum Kind<'r> {
         /// The one constructor that fits.
         ctor: CtorId,
     },
-    /// The content of a cell, no constructor, is brought to `.Init` of a
+    /// The content of a cell, no constructor, is brought to `.Initialized` of a
     /// value where a request asks that form (`lang.md` 4.6): along the
-    /// steps of 3.1, or by `full_parts` of the prelude where the content is
+    /// steps of 3.1, or by `full_content_is_initialized_filled_value` of the prelude where the content is
     /// full.
     OpenContent {
         /// The access to the cell.
         token: Token,
     },
-    /// The content of class `free` of a cell that a request asks `.Uninit` is
+    /// The content of class `free` of a cell that a request asks `.Uninitialized` is
     /// forgotten (`lang.md` 2.10): a call of `forget` of `memory.lus`.
     Forget {
         /// The access to the cell.
@@ -199,13 +199,13 @@ pub enum Kind<'r> {
         /// The other.
         right: Token,
     },
-    /// An array that is `.Uninit` is its cells, each `.Uninit`
+    /// An array that is `.Uninitialized` is its cells, each `.Uninitialized`
     /// (`lang.md` 2.10).
     Spread {
         /// The access to the array.
         token: Token,
     },
-    /// An array whose cells are each `.Uninit` is `.Uninit`.
+    /// An array whose cells are each `.Uninitialized` is `.Uninitialized`.
     Gather {
         /// The access to the array.
         token: Token,
@@ -631,10 +631,10 @@ fn undo<'r>(ctx: &mut Ctx<'_, 'r>, checkpoint: crate::ctx::Checkpoint<'r>, made:
 
 /// The content a mend was asked for is read where the statement had solved
 /// the unknowns it names, and the statement is undone before the mend. A
-/// content that is an unknown once undone, or `.Init` of a value that holds
-/// one, as `.Init(.Asked(op = ?, bound))`, holds what the call wrote and
+/// content that is an unknown once undone, or `.Initialized` of a value that holds
+/// one, as `.Initialized(.Asked(operation = ?, bound))`, holds what the call wrote and
 /// writes again after the move: it is no content that is known, so the mend
-/// is asked none and the first one is tried (`lang.md` 2.10). `.Uninit`
+/// is asked none and the first one is tried (`lang.md` 2.10). `.Uninitialized`
 /// still says which mend is meant, and the call fixes the type it leaves
 /// open.
 fn forget_undone<'r>(ctx: &mut Ctx<'_, 'r>, made: &mut Move<'r>) -> Elab<'r, ()> {
@@ -837,11 +837,11 @@ fn write_move<'r>(
     }
 }
 
-/// Brings the content of the access `token`, no constructor, to `.Init` of
+/// Brings the content of the access `token`, no constructor, to `.Initialized` of
 /// a value, in front of what `then` makes, which is given the access from
-/// there on (`lang.md` 4.6). `full_parts` of the prelude takes the proof
+/// there on (`lang.md` 4.6). `full_content_is_initialized_filled_value` of the prelude takes the proof
 /// that the content is full apart: its value, that the value is filled, and
-/// that the content is `.Init` of it are bound, and the access is cast along
+/// that the content is `.Initialized` of it are bound, and the access is cast along
 /// the last. The value is then a name, so a cut by field takes it apart, and
 /// the fact that it is filled is in scope for a read of a cell inside it.
 fn open_content<'r>(
@@ -883,7 +883,7 @@ fn open_content<'r>(
     let labels = ["value", "filled", "same"].map(|field| format!("{place}.{field}"));
     let name = ctx.made_name(&format!("{place}.parts"));
     // The parts hold no token: what holds of the access is stated where the
-    // access cast to `.Init(value)` comes into scope.
+    // access cast to `.Initialized(value)` comes into scope.
     crate::facts::quiet(ctx);
     with_tuple(
         ctx,
@@ -938,7 +938,7 @@ fn open_content<'r>(
 
 /// The local variable an address is, or the text of the address. The cell
 /// of a local is written by the name of the local, as the source writes
-/// its address, `cell.ref`: the other locals of that name, its value and
+/// its address, `cell.pointer`: the other locals of that name, its value and
 /// the token its write gave, are no part of an address.
 fn address_text<'r>(ctx: &mut Ctx<'_, 'r>, at: &Value<'r>) -> String {
     let mut names = ctx.names().to_vec();
@@ -1091,7 +1091,7 @@ pub fn field_outside<'r>(
     )
 }
 
-/// The variable a content is, when it is `.Init(v)` with `v` a variable of
+/// The variable a content is, when it is `.Initialized(v)` with `v` a variable of
 /// a record type that nothing took apart yet: its level, its type and the
 /// one constructor of that type.
 fn content_variable<'r>(
@@ -1186,7 +1186,7 @@ fn cut<'r>(
             &mut |ctx| cut(ctx, made, token, to, expected, &mut *body),
         );
     }
-    // A content that is no constructor is brought to `.Init` of a value
+    // A content that is no constructor is brought to `.Initialized` of a value
     // first, whose fields the cut gives the cells (`lang.md` 4.6).
     if let Some(content) = &record.content
         && crate::memory::opening(ctx, &record.cell, content, origin)?.is_some()
@@ -1400,7 +1400,7 @@ fn token_at<'r>(
 /// the token at the cell of a field, of an access whose content is the one
 /// the record has there, by conversion and then by a proof the token is
 /// cast along; or the token a `tracked` field is, found as a request is
-/// (`lang.md` 2.10). `empty` is true where the record is asked `.Uninit`.
+/// (`lang.md` 2.10). `empty` is true where the record is asked `.Uninitialized`.
 fn piece<'r>(
     ctx: &mut Ctx<'_, 'r>,
     made: &Move<'r>,
@@ -1923,7 +1923,7 @@ fn packed_as_asked<'r>(
 }
 
 /// A content that a request asks, written at the type of the cell it is
-/// asked of. The request wrote `.Uninit` and `.Init(v)` at the type its
+/// asked of. The request wrote `.Uninitialized` and `.Initialized(v)` at the type its
 /// callee names the cell by, which a generic callee was still finding where
 /// it asked: `deallocate` names it `T`. The move is written where that statement
 /// is undone, and nothing solves that unknown there. The content of a mend
@@ -2048,7 +2048,7 @@ fn before<'r>(
 
 /// What the fields of a record hold, as a content of the record.
 enum Built<'r> {
-    /// Every cell is `.Uninit`: so is the record.
+    /// Every cell is `.Uninitialized`: so is the record.
     Empty,
     /// The constructor applied to the fields as they are: the content, and
     /// the token each `tracked` field took, by the number of its field.
@@ -2060,8 +2060,8 @@ enum Built<'r> {
 /// The content a record has when it is mended from its fields as they are
 /// (`lang.md` 2.10): the constructor applied to what the cells hold, with
 /// each `tracked` field found and each erased field found or decided. A
-/// record whose cells are all `.Uninit` is `.Uninit`. One with a cell
-/// `.Uninit` beside a full one is no record: the error names the field.
+/// record whose cells are all `.Uninitialized` is `.Uninitialized`. One with a cell
+/// `.Uninitialized` beside a full one is no record: the error names the field.
 fn as_they_are<'r>(
     ctx: &mut Ctx<'_, 'r>,
     made: &Move<'r>,
@@ -2079,7 +2079,7 @@ fn as_they_are<'r>(
     };
     let origin = made.at;
     let loc = ctx.loc(origin);
-    // What each cell holds: `None` for `.Uninit`.
+    // What each cell holds: `None` for `.Uninitialized`.
     let mut holds: Vec<(&CutPiece, Option<Value>)> = Vec::with_capacity(cells.len());
     for one in cells {
         let Some(wanted) = arguments_of(ctx, &one.ty, access, 4)? else {
@@ -2487,7 +2487,7 @@ pub fn rest_of<'r>(
 /// its type, and every argument before it says which token it is.
 #[derive(Clone, Copy)]
 pub struct Parted {
-    /// `split_part`, `split_alloc`, `split_stake`, `split_device` or
+    /// `split_part`, `split_allocation`, `split_stake`, `split_device` or
     /// `split_seen`, when it is declared.
     split: Option<lus_core::ids::GlobalId>,
     /// The join that goes with it.
@@ -2505,7 +2505,7 @@ pub struct Parted {
 }
 
 /// Whether this declared former is split and joined by part: an `Access`,
-/// an `Alloc`, a `Stake`, a `Device` or a `Seen`.
+/// an `Allocation`, a `Stake`, a `Device` or a `Seen`.
 fn by_part<'r>(ctx: &Ctx<'_, 'r>, former: Former) -> Option<Parted> {
     let builtins = ctx.cx().signature().builtins();
     let found = |split, join, names: (&'static str, &'static str), binder, label| Parted {
@@ -2546,12 +2546,12 @@ fn by_part<'r>(ctx: &Ctx<'_, 'r>, former: Former) -> Option<Parted> {
         });
     }
     if former == builtins.global(Known::MemoryAlloc) {
-        let names = ("split_alloc", "join_alloc");
+        let names = ("split_allocation", "join_allocation");
         return Some(found(
             builtins.global(Known::MemorySplitAlloc),
             builtins.global(Known::MemoryJoinAlloc),
             names,
-            "alloc",
+            "allocation",
             1,
         ));
     }
@@ -2578,7 +2578,7 @@ fn by_part<'r>(ctx: &Ctx<'_, 'r>, former: Former) -> Option<Parted> {
     None
 }
 
-/// Whether this former is a token with a part and no content: an `Alloc`,
+/// Whether this former is a token with a part and no content: an `Allocation`,
 /// a `Stake`, a `Device` or a `Seen`.
 pub fn parted<'r>(ctx: &Ctx<'_, 'r>, former: Former) -> Option<Parted> {
     by_part(ctx, former).filter(|found| found.shared.is_none())
@@ -3094,7 +3094,7 @@ fn forget_cells<'r>(
     };
     // An array of a type of class `free` is of class `free` itself: where its
     // cells are not known one by one, its content is forgotten whole, and
-    // the request then finds the array `.Uninit`, which is that many cells
+    // the request then finds the array `.Uninitialized`, which is that many cells
     // that are.
     let whole =
         |ctx: &mut Ctx<'_, 'r>, body: Rest<'_, 'r>| crate::memory::forget(ctx, made, token, body);
@@ -3172,7 +3172,7 @@ struct Inside<'r> {
     steps: u32,
 }
 
-/// `add(a, b)` of the prelude, with a zero left out.
+/// `natural_sum(a, b)` of the prelude, with a zero left out.
 fn sum<'r>(ctx: &mut Ctx<'_, 'r>, one: &Value<'r>, other: &Value<'r>) -> Elab<'r, Value<'r>> {
     let zero = |ctx: &Ctx<'_, 'r>, value: &Value<'r>| -> Elab<'r, bool> {
         Ok(matches!(ctx.force(value)?, Value::Nat(number) if *number == BigUint::from(0u32)))
@@ -3284,7 +3284,7 @@ fn proved<'r>(ctx: &mut Ctx<'_, 'r>, goal: &Value<'r>, origin: Origin) -> Elab<'
     ))
 }
 
-/// `Le(a, b)` and `Lt(a, b)` of the prelude.
+/// `NaturalLessOrEqual(a, b)` and `NaturalLess(a, b)` of the prelude.
 fn order<'r>(
     ctx: &mut Ctx<'_, 'r>,
     strict: bool,
@@ -3317,7 +3317,7 @@ fn array_of<'r>(ctx: &Ctx<'_, 'r>, cell: &Value<'r>) -> Elab<'r, Option<(Value<'
 }
 
 /// How many cells `start` is after `base`, as a number, where `start` is
-/// written as `base` under that many `.Succ`: the piece a cut leaves is
+/// written as `base` under that many `.Successor`: the piece a cut leaves is
 /// then written with that count, as a request writes it. `None` where the
 /// two are not written so.
 fn cells_after<'r>(
@@ -3489,7 +3489,7 @@ pub fn array_move<'r>(
 
 /// The move before a cut by cell or by range of an access whose content is
 /// no list of contents yet, a cell of an array of arrays that holds
-/// `content_at(cells, i)`: the content is opened to `.Init` first, as a
+/// `content_at(cells, i)`: the content is opened to `.Initialized` first, as a
 /// read inside it opens it (`lang.md` 4.6). `None` where nothing is to open.
 fn opened_first<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -3766,8 +3766,8 @@ fn show<'r>(ctx: &mut Ctx<'_, 'r>, value: &Value<'r>) -> String {
 /// cell and after it, and the range of one cell is taken as the token at
 /// that cell (`as_cell` of `memory.lus`, `as_cell_device` of `device.lus`).
 /// The pieces of an access hold what `lang.md` 2.10 says: the cells before,
-/// `content_at(cells, k)`, and the cells after, by `take_one` and
-/// `drop_one` of the prelude. The laws of addresses are stated, so that the
+/// `content_at(cells, k)`, and the cells after, by `one_cell_at_index_is_its_content` and
+/// `drop_one_more_is_drop_of_successor` of the prelude. The laws of addresses are stated, so that the
 /// cell is known at its index in the array.
 fn cut_cell<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -3890,8 +3890,8 @@ fn inside_the_array<'r>(
 
 /// The back of a cut of the back of an array, spelled as `lang.md` 2.10
 /// spells the cells from an index on, around what `body` makes:
-/// `drop(count, drop(from, cells))` is `drop(add(from, count), cells)`, by
-/// `drop_drop` of the prelude. Any other piece stands as the cut gave it,
+/// `drop(count, drop(from, cells))` is `drop(natural_sum(from, count), cells)`, by
+/// `drop_twice_is_drop_of_sum` of the prelude. Any other piece stands as the cut gave it,
 /// and so does a `Device`, which has no content to spell.
 fn back_of_back<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -4010,7 +4010,7 @@ fn sized_cells<'r>(
 /// `to`, along a proof that the two lists are equal. The content of an
 /// array is an erased array (`lang.md` 2.10), a list whose length is
 /// decided, so the family of the cast is over the array and the equation
-/// is the one between the two arrays, by `array_eq` of the prelude. It is
+/// is the one between the two arrays, by `equal_contents_give_equal_arrays` of the prelude. It is
 /// the one place that writes the cast of an access along an equation
 /// between two contents of an array. `None` where the prelude has no
 /// `cast`.
@@ -4123,7 +4123,7 @@ pub(crate) fn bound_token<'r>(
 }
 
 /// The last steps of a cut around one cell. The cells after it are spelled
-/// `drop(.Succ(k), cells)`, by `drop_one` of the prelude, and then the
+/// `drop(.Successor(k), cells)`, by `drop_one_more_is_drop_of_successor` of the prelude, and then the
 /// range of one cell is taken as the token at its cell. The pieces of a
 /// `Device` have no content to spell.
 fn after_cell<'r>(
@@ -4147,7 +4147,7 @@ fn after_cell<'r>(
     let origin = made.at;
     let loc = ctx.loc(origin);
     let (held, _) = cells_types(ctx, &outer.elem)?;
-    // drop(1, drop(k, cells)) is drop(.Succ(k), cells).
+    // drop(1, drop(k, cells)) is drop(.Successor(k), cells).
     let rest_ty = local_type(ctx, rest)?;
     let after = block_of(ctx, made, &rest_ty)?;
     let next = Value::Ctor(succ, ctx.cx().region().run(vec![*index]));
@@ -4173,7 +4173,7 @@ fn after_cell<'r>(
 /// The token at a range of one cell as the token at its cell (`as_cell` of
 /// `memory.lus`, `as_cell_device` of `device.lus`), around what `body`
 /// makes. The content of an access is spelled `[content_at(cells, k)]`
-/// first, by `take_one` of the prelude. A `Device` has none to spell.
+/// first, by `one_cell_at_index_is_its_content` of the prelude. A `Device` has none to spell.
 fn as_cell<'r>(
     ctx: &mut Ctx<'_, 'r>,
     made: &Move<'r>,
@@ -4226,7 +4226,7 @@ fn as_cell<'r>(
 
 /// The access to a range of one cell of the array whose content is
 /// `cells`, with its content spelled `[content_at(cells, k)]`, by
-/// `take_one` of the prelude (`lang.md` 2.10): the term and its type.
+/// `one_cell_at_index_is_its_content` of the prelude (`lang.md` 2.10): the term and its type.
 fn one_content<'r>(
     ctx: &mut Ctx<'_, 'r>,
     made: &Move<'r>,
@@ -4260,7 +4260,7 @@ fn one_content<'r>(
         ("i", Entry::Term(ctx.quote(index)?, nat_ty)),
     ];
     let floor = ctx.request_floor();
-    let lemma = crate::call::apply_named(ctx, take_one, &entries, origin, "take_one")?;
+    let lemma = crate::call::apply_named(ctx, take_one, &entries, origin, "one_cell_at_index_is_its_content")?;
     crate::tokens::settle_statement(ctx, floor)?;
     let Some(cast) = cast_cells(ctx, origin, single_term, &range, &alone, lemma.term)? else {
         return Err(made.error());
@@ -4273,7 +4273,7 @@ fn one_content<'r>(
 /// outermost array gives the cell, around what `body` makes
 /// (`lang.md` 2.10): the cell is cell 0 of a range of one cell, which is a
 /// cell of the range it was cut from, and so on outwards, by the law
-/// `cell_of_offset` at each step. The equation between the two addresses
+/// `cell_of_offset_range_is_shifted_cell` at each step. The equation between the two addresses
 /// is stated, so that the token is known at either, and it is cast along
 /// it. `by` names the move that took the cell out.
 fn at_its_index<'r>(
@@ -4384,7 +4384,7 @@ fn at_its_index<'r>(
     })
 }
 
-/// `Nat` of the prelude.
+/// `Natural` of the prelude.
 fn nat_type<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, Value<'r>> {
     let nat = ctx
         .cx()
@@ -4637,7 +4637,7 @@ fn range_in_the_array<'r>(
 }
 
 /// The laws that say where a cell of a range is in the array the range is
-/// of (`cell_of_offset` of `memory.lus`), one for each range the address
+/// of (`cell_of_offset_range_is_shifted_cell` of `memory.lus`), one for each range the address
 /// goes through, stated around what `body` makes: an access to that cell
 /// that is written at an index of the array is then proved at this address
 /// (`lang.md` 3.2).
@@ -4997,9 +4997,9 @@ fn folded_call<'r>(
 /// `then` makes (`mend` of `memory.lus`, `mend_device` of `device.lus`).
 /// What an access to the array holds then is spelled one way
 /// (`lang.md` 2.10): the pieces as they were cut give the content they were
-/// cut from, by `append_take_drop`, `mend_range` and `mend_cell` of the
+/// cut from, by `take_then_drop_rebuild_list`, `three_pieces_rebuild_list` and `pieces_around_cell_rebuild_list` of the
 /// prelude, and with one cell changed they give `update` of it, by
-/// `mend_update`.
+/// `pieces_around_new_value_are_update`.
 fn mend_two<'r>(
     ctx: &mut Ctx<'_, 'r>,
     made: &Move<'r>,
@@ -5156,7 +5156,7 @@ fn spelling<'r>(
         && let [_, count, _] = ranged.as_slice()
     {
         // Three pieces of a cut around a range, as they were cut:
-        // `take(count, drop(k, cells))` and `drop(add(k, count), cells)`
+        // `take(count, drop(k, cells))` and `drop(natural_sum(k, count), cells)`
         // after the front. With the range changed nothing is cast, and the
         // content is the one `lang.md` 2.10 writes.
         let (Some(add), Some(lemma)) = (
@@ -5177,7 +5177,7 @@ fn spelling<'r>(
     Ok(None)
 }
 
-/// `updated_alike` of the prelude: from a proof of `Equal(from, to)`, one of
+/// `equal_lists_give_equal_updates` of the prelude: from a proof of `Equal(from, to)`, one of
 /// `Equal(update(from, index, value), update(to, index, value))`. A lemma and
 /// no `congruence`: a function over the list would capture `value`, which may
 /// hold facts of one thread (`lang.md` 2.5).
@@ -5215,9 +5215,9 @@ fn lemma_call<'r>(
     ctx.add(Term::App(head, range), origin)
 }
 
-/// `mend_same` of the prelude: from a proof of `Equal(from, to)` between two
-/// contents, one of `Equal(append(front, .Cons(from, tail)), append(front,
-/// .Cons(to, tail)))`, the pieces around a cell. A lemma and no `cong`: a
+/// `equal_cells_give_equal_mends` of the prelude: from a proof of `Equal(from, to)` between two
+/// contents, one of `Equal(append(front, .Prepend(from, tail)), append(front,
+/// .Prepend(to, tail)))`, the pieces around a cell. A lemma and no `cong`: a
 /// function over the cell would capture the list, whose contents may hold
 /// facts of one thread (`lang.md` 2.5).
 fn over_cell<'r>(
@@ -5276,12 +5276,12 @@ const MAX_LATER: u32 = 64;
 
 /// The content of a mend around the cell at `k` of `cells`, with `value`
 /// in the cell and `tail` after it, spelled as `lang.md` 2.10 says, and the
-/// proof that the mend gave that: `append(take(k, cells), .Cons(value,
+/// proof that the mend gave that: `append(take(k, cells), .Prepend(value,
 /// tail))` is the list where the cells after the one taken are as they were
-/// cut, `drop(.Succ(k), cells)`, by `mend_cell` or `mend_update`. Each cell
+/// cut, `drop(.Successor(k), cells)`, by `pieces_around_cell_rebuild_list` or `pieces_around_new_value_are_update`. Each cell
 /// after it that was written, `update(rest, m, later)` in the tail, comes
-/// out of the mend, by `mend_update_after`, at its index in the list:
-/// `update(.., add(.Succ(k), m), later)`. `None` for any other tail.
+/// out of the mend, by `update_after_cell_moves_into_pieces`, at its index in the list:
+/// `update(.., natural_sum(.Successor(k), m), later)`. `None` for any other tail.
 fn around_cell<'r>(
     ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
@@ -5338,7 +5338,7 @@ fn around_cell<'r>(
     {
         let as_cut = applied(ctx, content_at, vec![*elem, *cells, *k])?;
         let unchanged = crate::call::converts_as_is(ctx, value, &as_cut)?;
-        // A cell whose content an opening brought to `.Init` of a value,
+        // A cell whose content an opening brought to `.Initialized` of a value,
         // and that holds it still, is mended as it was cut: the pieces are
         // the ones as cut along the equation of the opening.
         let back = match unchanged {
@@ -5352,13 +5352,13 @@ fn around_cell<'r>(
             ("i", Entry::Term(ctx.quote(k)?, nat_ty)),
         ];
         let (global, name, to) = match unchanged {
-            true => (builtins.global(Known::PreludeMendCell), "mend_cell", *cells),
+            true => (builtins.global(Known::PreludeMendCell), "pieces_around_cell_rebuild_list", *cells),
             false => {
                 entries.push(("value", Entry::Term(ctx.quote(value)?, held)));
                 let written = applied(ctx, update, vec![*elem, *cells, *k, *value])?;
                 (
                     builtins.global(Known::PreludeMendUpdate),
-                    "mend_update",
+                    "pieces_around_new_value_are_update",
                     written,
                 )
             }
@@ -5407,7 +5407,7 @@ fn around_cell<'r>(
     else {
         return Ok(None);
     };
-    // mend_update_after: the change after the cell comes out of the mend.
+    // update_after_cell_moves_into_pieces: the change after the cell comes out of the mend.
     let entries = [
         ("T", Entry::Term(ctx.quote(elem)?, type_of(ctx, elem)?)),
         ("c", Entry::Term(ctx.quote(cells)?, cells_ty)),
@@ -5418,7 +5418,7 @@ fn around_cell<'r>(
         ("later", Entry::Term(ctx.quote(later)?, held)),
     ];
     let floor = ctx.request_floor();
-    let outer = crate::call::apply_named(ctx, after, &entries, origin, "mend_update_after")?;
+    let outer = crate::call::apply_named(ctx, after, &entries, origin, "update_after_cell_moves_into_pieces")?;
     crate::tokens::settle_statement(ctx, floor)?;
     let index = applied(ctx, add, vec![next, *m])?;
     let front = applied(ctx, take, vec![held, *k, *cells])?;
@@ -5485,7 +5485,7 @@ fn same_cell<'r>(
     let crate::holes::Asked::Proved(numbers) = ctx.ask_quietly(&goal, origin)? else {
         return Ok(None);
     };
-    // function (j: Nat) { at_cell(T, n, base, j) }
+    // function (j: Natural) { at_cell(T, n, base, j) }
     let nat_term = ctx.quote(&nat_ty)?;
     let before = ctx.locals_len();
     let name = ctx.no_name();
@@ -5579,7 +5579,7 @@ pub fn bytes_held<'r>(ctx: &mut Ctx<'_, 'r>, cell: &Value<'r>, at: &Value<'r>) -
 /// it, takes the access to the cell at `at` as the access to its bytes. A
 /// request at a cell whose bytes are held, at `value_at(raw)` or at the
 /// cell the bytes are `bytes_of`, takes them as the access to the cell:
-/// their pieces are mended first, and bytes that are `.Uninit` are spread.
+/// their pieces are mended first, and bytes that are `.Uninitialized` are spread.
 /// Where `empties` is set the request reads no byte, since it asks the cell
 /// empty or ends it: bytes that are full are forgotten first, as any
 /// content of class `free` is (`lang.md` 2.10), and owe no `Valid`.
@@ -5673,7 +5673,7 @@ pub fn bytes_move<'r>(
         }
         let uninit = crate::memory::is_uninit(ctx, content)?;
         let forgets = empties && !no_byte_defined(ctx, &token.ty)?;
-        // `as_uninit` takes the whole access, and so does forgetting what
+        // `as_uninitialized` takes the whole access, and so does forgetting what
         // the bytes hold: parts of them held apart are joined first
         // (`lang.md` 4.6).
         if (uninit || forgets) && !whole {
@@ -5783,7 +5783,7 @@ fn cell_over_bytes<'r>(
     Ok(None)
 }
 
-/// Whether the access to an array, of this type, holds `[.Uninit; n]`: no
+/// Whether the access to an array, of this type, holds `[.Uninitialized; n]`: no
 /// cell of it is full.
 fn no_byte_defined<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     let Some(access) = ctx.cx().signature().builtins().global(Known::MemoryAccess) else {
@@ -5889,7 +5889,7 @@ fn array_cells_below_whole<'r>(
 /// that may be empty, as a whole or in an array inside it, is its bytes at
 /// part 1 only. `placed` of `memory.lus` says
 /// first that the address of the cell is aligned for its type, and
-/// `aligned_bytes` states the same of the address of its bytes, so the
+/// `bytes_keep_alignment` states the same of the address of its bytes, so the
 /// way back finds its `Aligned` (`lang.md` 4.6).
 /// `Empty(access, some, params)` in front of `body`: the cell taken at the
 /// other of its two types (`lang.md` 2.10). The new access is bound
@@ -5992,7 +5992,7 @@ fn as_bytes<'r>(
             ];
             let floor = ctx.request_floor();
             let fact =
-                crate::call::apply_named(ctx, aligned_bytes, &entries, origin, "aligned_bytes")?;
+                crate::call::apply_named(ctx, aligned_bytes, &entries, origin, "bytes_keep_alignment")?;
             crate::tokens::settle_statement(ctx, floor)?;
             with_fact(ctx, (fact.term, fact.result), origin, &mut |ctx| {
                 let (held_term, held_ty) = match held {
@@ -6099,13 +6099,13 @@ fn as_bytes<'r>(
 }
 
 /// The access to bytes as the access to a cell of `cell` over them, around
-/// what `body` makes: `as_uninit` of `bytes.lus` where the bytes are all
-/// `.Uninit`, and `as_value` where they are not, which owes that they are
+/// what `body` makes: `as_uninitialized` of `bytes.lus` where the bytes are all
+/// `.Uninitialized`, and `as_value` where they are not, which owes that they are
 /// `Valid` at the type, and `Kept`: below part 1 another holder keeps the
 /// bytes, so they are the bytes of the value they make. The call leaves
 /// `Kept` to its hole, which reads the part of the access (`lang.md` 3.5).
 /// Each owes that the address is aligned for it (`lang.md` 4.6). Where the bytes are those of the cell at `to`, the
-/// access is brought to that address by the law `value_at_bytes_of`.
+/// access is brought to that address by the law `value_at_of_bytes_is_itself`.
 fn as_value<'r>(
     ctx: &mut Ctx<'_, 'r>,
     made: &Move<'r>,
@@ -6163,7 +6163,7 @@ fn as_value<'r>(
         return Err(empty_below_whole(ctx, made, &place, part));
     }
     let (global, name) = match nothing {
-        true => (as_uninit, "as_uninit"),
+        true => (as_uninit, "as_uninitialized"),
         false => (as_value, "as_value"),
     };
     let cell_ty = type_of(ctx, cell)?;
@@ -6269,8 +6269,8 @@ fn as_value<'r>(
 const CONTENT: usize = 2;
 
 /// Where the bytes held are `to_bytes(item)` of a filled `item` of the type
-/// of the cell, the content `.Init(item)` and the proof that the content
-/// `as_value` gives, `.Init(valid.value)`, which is `from_bytes(valid)`, is
+/// of the cell, the content `.Initialized(item)` and the proof that the content
+/// `as_value` gives, `.Initialized(valid.value)`, which is `from_bytes(valid)`, is
 /// that one: `congruence` of the prelude over the law `from_to_bytes` (`lang.md`
 /// 3.5). `None` for any other bytes, and where `item` is not known to be
 /// filled: a value with an empty cell in it may have the bytes of another.
@@ -6331,7 +6331,7 @@ fn value_of_its_bytes<'r>(
     };
     let held_ty = Value::TypeCon(held, ctx.cx().region().run(vec![*cell]));
     let cell_term = ctx.quote(cell)?;
-    // function (item: T) { .Init(item) }
+    // function (item: T) { .Initialized(item) }
     let before = ctx.locals_len();
     let name = ctx.no_name();
     let level = ctx.push_bound(None, name, *cell, Some(lus_core::ids::Mark::Erased));

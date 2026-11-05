@@ -1,16 +1,16 @@
 //! A closed `replicate(n, e)` is kept as that call, `n` copies of `e`, and
 //! its `n` cells are never made: `length` of it is `n`, and `content_at` of
-//! it at a closed index is `e` below `n` and `.Uninit` from `n` on, each in
+//! it at a closed index is `e` below `n` and `.Uninitialized` from `n` on, each in
 //! one step (`lang.md` 2.11). A write at a closed index over one, and a
 //! write over such a write, is kept as that call too: `length` of it is the
 //! count, and `content_at` of it at a closed index is the last content
-//! written there, or the copy where nothing was, and `.Uninit` from the
-//! count on. `contents` of a repeat is the repeat of the copy as `.Init`.
+//! written there, or the copy where nothing was, and `.Uninitialized` from the
+//! count on. `contents` of a repeat is the repeat of the copy as `.Initialized`.
 //!
 //! Each case is one definition:
 //!
 //! ```text
-//! claim: Eq(<type>, <call>, <value>) = .Refl;
+//! claim: Eq(<type>, <call>, <value>) = .Reflexivity;
 //! ```
 //!
 //! `replicate`, `length`, `content_at`, `update` and `contents` are declared
@@ -62,7 +62,7 @@ impl Repeats {
             None => panic!("the fixture has Equal"),
         };
 
-        // length: function (T: Type, items: List(T)) -> Nat
+        // length: function (T: Type, items: List(T)) -> Natural
         let sort = m.fx.sort();
         let t = m.fx.b.implicit(Mark::Erased, "T", sort);
         let elem = m.fx.var(0);
@@ -73,7 +73,7 @@ impl Repeats {
         let length =
             m.fx.declare("length", length_ty, None, GlobalKind::Extern, false);
 
-        // content_at: function (T: Type, c: List(Content(T)), i: Nat) -> Content(T)
+        // content_at: function (T: Type, c: List(Content(T)), i: Natural) -> Content(T)
         let sort = m.fx.sort();
         let t = m.fx.b.implicit(Mark::Erased, "T", sort);
         let elem = m.fx.var(0);
@@ -88,7 +88,7 @@ impl Repeats {
         let content_at =
             m.fx.declare("content_at", content_at_ty, None, GlobalKind::Extern, false);
 
-        // update: function (T: Type, c: List(Content(T)), i: Nat, value: Content(T))
+        // update: function (T: Type, c: List(Content(T)), i: Natural, value: Content(T))
         //     -> List(Content(T))
         let sort = m.fx.sort();
         let t = m.fx.b.implicit(Mark::Erased, "T", sort);
@@ -138,20 +138,20 @@ impl Repeats {
         }
     }
 
-    /// `.Init(7)`, a full cell of `u64`.
+    /// `.Initialized(7)`, a full cell of `u64`.
     fn seven(&mut self) -> TermId {
         self.full(7)
     }
 
-    /// `.Init(value)`, a full cell of `u64`.
+    /// `.Initialized(value)`, a full cell of `u64`.
     fn full(&mut self, value: u64) -> TermId {
         let word = self.m.word();
         let value = self.m.fx.u64_lit(value);
         self.m.fx.ctor_app(self.init, &[word, value])
     }
 
-    /// `[.Init(7); count]` with each `(index, value)` of `writes` written
-    /// over it in turn, `update(u64, cells, index, .Init(value))`: the last
+    /// `[.Initialized(7); count]` with each `(index, value)` of `writes` written
+    /// over it in turn, `update(u64, cells, index, .Initialized(value))`: the last
     /// write is the outermost call.
     fn written(&mut self, count: u64, writes: &[(u64, u64)]) -> TermId {
         let mut cells = self.sevens(count);
@@ -171,7 +171,7 @@ impl Repeats {
         self.m.list_of(cell)
     }
 
-    /// `[.Init(7); count]`, a list of contents of `u64`.
+    /// `[.Initialized(7); count]`, a list of contents of `u64`.
     fn sevens(&mut self, count: u64) -> TermId {
         let word = self.m.word();
         let cell = self.m.content_of(word);
@@ -180,7 +180,7 @@ impl Repeats {
         self.m.fx.call(self.replicate, &[cell, count, seven])
     }
 
-    /// `content_at(u64, [.Init(7); count], index)`.
+    /// `content_at(u64, [.Initialized(7); count], index)`.
     fn content_at(&mut self, count: u64, index: u64) -> TermId {
         let word = self.m.word();
         let cells = self.sevens(count);
@@ -188,13 +188,13 @@ impl Repeats {
         self.m.fx.call(self.content_at, &[word, cells, index])
     }
 
-    /// `.Uninit`, an empty cell of `u64`.
+    /// `.Uninitialized`, an empty cell of `u64`.
     fn uninit(&mut self) -> TermId {
         let word = self.m.word();
         self.m.uninit_of(word)
     }
 
-    /// `claim: Equal(ty, call, value) = .Refl`, the `.Refl` of `call`.
+    /// `claim: Equal(ty, call, value) = .Reflexivity`, the `.Reflexivity` of `call`.
     fn claim(mut self, ty: TermId, call: TermId, value: TermId) -> Case {
         let claimed = self.m.fx.eq_of(ty, call, value);
         let refl = self.m.fx.ctor_app(self.refl, &[ty, call]);
@@ -204,7 +204,7 @@ impl Repeats {
     }
 }
 
-/// `claim: Equal(Nat, length([.Init(7); count]), claimed) = .Refl`.
+/// `claim: Equal(Natural, length([.Initialized(7); count]), claimed) = .Reflexivity`.
 fn length_case(count: u64, claimed: u64) -> Case {
     let mut r = Repeats::new();
     let word = r.m.word();
@@ -226,8 +226,8 @@ fn a_long_repeat_is_not_one_cell_longer_than_its_count() {
     length_case(LONG, LONG + 1).refused_in(lus_kernel::Why::Mismatch);
 }
 
-/// `claim: Equal(Content(u64), content_at([.Init(7); count], index), value) =
-/// .Refl`, with `value` the full cell or the empty one.
+/// `claim: Equal(Content(u64), content_at([.Initialized(7); count], index), value) =
+/// .Reflexivity`, with `value` the full cell or the empty one.
 fn content_case(count: u64, index: u64, full: bool) -> Case {
     let mut r = Repeats::new();
     let word = r.m.word();
@@ -262,8 +262,8 @@ fn a_cell_of_a_long_repeat_below_its_count_is_not_empty() {
 
 // ---- writes over a repeat --------------------------------------------------------
 
-/// `claim: Equal(Content(u64), content_at(<writes over [.Init(7); count]>,
-/// index), value) = .Refl`, with `value` `.Init(claimed)`, or the empty cell
+/// `claim: Equal(Content(u64), content_at(<writes over [.Initialized(7); count]>,
+/// index), value) = .Reflexivity`, with `value` `.Initialized(claimed)`, or the empty cell
 /// for `None`.
 fn written_case(count: u64, writes: &[(u64, u64)], index: u64, claimed: Option<u64>) -> Case {
     let mut r = Repeats::new();
@@ -325,8 +325,8 @@ fn a_cell_that_was_written_is_not_the_old_copy() {
     written_case(LONG, &[(4, 3), (5, 9)], 4, Some(7)).refused_in(lus_kernel::Why::Mismatch);
 }
 
-/// `claim: Equal(Nat, length(<writes over [.Init(7); count]>), claimed) =
-/// .Refl`.
+/// `claim: Equal(Natural, length(<writes over [.Initialized(7); count]>), claimed) =
+/// .Reflexivity`.
 fn written_length_case(count: u64, writes: &[(u64, u64)], claimed: u64) -> Case {
     let mut r = Repeats::new();
     let word = r.m.word();
@@ -346,8 +346,8 @@ fn the_length_of_writes_over_a_long_repeat_is_its_count() {
     written_length_case(LONG, &writes, LONG + 1).refused_in(lus_kernel::Why::Mismatch);
 }
 
-/// `claim: Equal(List(Content(u64)), <one>, <other>) = .Refl`, each side
-/// writes over `[.Init(7); count]`.
+/// `claim: Equal(List(Content(u64)), <one>, <other>) = .Reflexivity`, each side
+/// writes over `[.Initialized(7); count]`.
 fn same_cells_case(count: u64, one: &[(u64, u64)], other: &[(u64, u64)]) -> Case {
     let mut r = Repeats::new();
     let ty = r.cells_ty();
@@ -390,7 +390,7 @@ fn writes_over_every_cell_are_equal_whatever_the_copies_under_them() {
 }
 
 /// `claim: Equal(List(Content(u64)), contents(u64, [7; count]),
-/// [.Init(copy); count]) = .Refl`.
+/// [.Initialized(copy); count]) = .Reflexivity`.
 fn contents_case(count: u64, copy: u64) -> Case {
     let mut r = Repeats::new();
     let ty = r.cells_ty();

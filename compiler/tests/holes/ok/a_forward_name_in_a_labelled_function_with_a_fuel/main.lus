@@ -20,4 +20,4 @@ count = function counter(n: u64) -> u64 {
     }
 };
 
-pub start = function (n: u64) -> u64 { count(n) };
+public start = function (n: u64) -> u64 { count(n) };

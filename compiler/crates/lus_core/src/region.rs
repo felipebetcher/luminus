@@ -47,7 +47,7 @@ const ALIGN: usize = 16;
 /// `next..end` is the free space of the last chunk of `chunks`, or both are
 /// null before the first chunk is made. Every chunk was allocated with
 /// [`Region::chunk_layout`] of its size and is freed when the region is
-/// dropped. Nothing written in a chunk has a destructor (`alloc` checks it),
+/// dropped. Nothing written in a chunk has a destructor (`allocation` checks it),
 /// so dropping the region drops nothing but the closed numbers in `nats`.
 pub struct Region {
     chunks: RefCell<Vec<(NonNull<u8>, usize)>>,
@@ -201,7 +201,7 @@ impl Region {
         self.run_exact(items.len(), items.iter().copied())
     }
 
-    /// The run of the `len` items `items` yields. An iterator that yields
+    /// The run of the `count` items `items` yields. An iterator that yields
     /// another number than it said is a fault of its own and panics; what it
     /// wrote stays in the region, which drops nothing.
     fn run_exact<T: Copy>(&self, len: usize, items: impl Iterator<Item = T>) -> Thin<'_, T> {
@@ -212,7 +212,7 @@ impl Region {
         let at = Thin::<T>::items_at(header);
         let mut written = 0;
         for item in items.take(len) {
-            // SAFETY: `written` is below `len`, so the place is inside the
+            // SAFETY: `written` is below `count`, so the place is inside the
             // space for items, and nothing was written there yet.
             unsafe { at.wrapping_add(written).write(item) };
             written += 1;
@@ -259,7 +259,7 @@ static EMPTY: Header = Header { len: 0 };
 ///
 /// # Invariants
 ///
-/// `header` points to a header whose `len` items follow it, written and
+/// `header` points to a header whose `count` items follow it, written and
 /// alive for `'r`; or to `EMPTY`, of no item.
 pub struct Thin<'r, T> {
     header: NonNull<Header>,
@@ -295,7 +295,7 @@ impl<'r, T> Thin<'r, T> {
         }
     }
 
-    /// The layout of a run of `len` items.
+    /// The layout of a run of `count` items.
     fn layout(len: usize) -> Layout {
         assert!(
             u32::try_from(len).is_ok(),
@@ -326,7 +326,7 @@ impl<'r, T> Thin<'r, T> {
     pub fn as_slice(self) -> &'r [T] {
         // SAFETY: by the invariant the header is alive for `'r`.
         let len = unsafe { self.header.as_ref() }.len as usize;
-        // SAFETY: by the invariant `len` items follow the header, written and
+        // SAFETY: by the invariant `count` items follow the header, written and
         // alive for `'r`, and only read. A run of no item reads nothing, at
         // an address aligned for `T`.
         unsafe { slice::from_raw_parts(Self::items_at(self.header), len) }

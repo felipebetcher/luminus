@@ -23,9 +23,9 @@ pub const HERE: Origin = Origin(7);
 pub struct Tk {
     /// The declarations of the four classes.
     pub t: Tokens,
-    /// `Equal = type (T: Type, left: T, right: T) { Refl: Self(left, left) }`.
+    /// `Equal = type (T: Type, left: T, right: T) { Reflexivity: Self(left, left) }`.
     pub eq: TypeConId,
-    /// `.Refl`.
+    /// `.Reflexivity`.
     pub refl: CtorId,
     /// `Bool = free type { Yes, No }`: a tag that runs.
     pub boolean: TypeConId,
@@ -33,12 +33,12 @@ pub struct Tk {
     pub yes: CtorId,
     /// `.No`.
     pub no: CtorId,
-    /// `extern freeze: tracked function (heap: Heap) -> Fact`: it takes a
+    /// `external freeze: tracked function (heap: Heap) -> Fact`: it takes a
     /// token and gives a fact.
     pub freeze: GlobalId,
-    /// `extern fresh: tracked function () -> Heap`: it gives a token.
+    /// `external fresh: tracked function () -> Heap`: it gives a token.
     pub fresh: GlobalId,
-    /// `extern merge: tracked function (xs: tracked List(Heap), spare: Heap)
+    /// `external merge: tracked function (xs: tracked List(Heap), spare: Heap)
     /// -> Heap`: it takes a list of tokens.
     pub merge: GlobalId,
     kinds: BTreeMap<GlobalId, Kind>,
@@ -51,7 +51,7 @@ impl Tk {
     pub fn new() -> Tk {
         let mut t = Tokens::new();
         let b = &mut t.b;
-        // Eq = type (T: Type, left: T, right: T) { Refl: Self(left, left) };
+        // Eq = type (T: Type, left: T, right: T) { Reflexivity: Self(left, left) };
         let sort = b.sort();
         let ty = b.erased("T", sort);
         let ty_in_left = b.var(0);
@@ -60,7 +60,7 @@ impl Tk {
         let right = b.erased("right", ty_in_right);
         let eq = b.declare_type("Equal", &[ty, left], &[right]);
         let left_in_refl = b.var(0);
-        let refl = b.declare_ctor(eq, "Refl", &[], &[left_in_refl]);
+        let refl = b.declare_ctor(eq, "Reflexivity", &[], &[left_in_refl]);
         b.signature
             .builtins_mut()
             .set(Known::PreludeEq, Found::Type(eq));
@@ -148,7 +148,7 @@ impl Tk {
         self.t.b.app(head, &[ty, left, right])
     }
 
-    /// `.Refl`, of `Equal(ty, value, value)`.
+    /// `.Reflexivity`, of `Equal(ty, value, value)`.
     pub fn refl_of(&mut self, ty: TermId, value: TermId) -> TermId {
         let head = self.t.b.ctor(self.refl);
         self.t.b.app(head, &[ty, value])
@@ -166,7 +166,7 @@ impl Tk {
         self.t.b.app(head, &[ty])
     }
 
-    /// `.Cons(head, tail)`, of `List(ty)`.
+    /// `.Prepend(head, tail)`, of `List(ty)`.
     pub fn cons_of(&mut self, ty: TermId, head: TermId, tail: TermId) -> TermId {
         let ctor = self.t.b.ctor(self.t.cons);
         self.t.b.app(ctor, &[ty, head, tail])

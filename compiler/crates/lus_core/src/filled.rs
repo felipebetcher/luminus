@@ -5,7 +5,7 @@
 //!
 //! - at a type that holds no array, every value is filled;
 //! - at an `Array(U, n)`, the value is the list of the contents of its
-//!   cells, and each is `.Init(x)` with `x` filled at `U`. The list is read
+//!   cells, and each is `.Initialized(x)` with `x` filled at `U`. The list is read
 //!   as it is written: a list written out, `contents`, `append`,
 //!   `replicate`, `take`, `drop` and `update`. Under `update` the list is
 //!   still an array of that type, and one in hand is full;
@@ -22,7 +22,7 @@
 //!
 //! `Filled` is a definition of the prelude over `layout` and `rep`. Where
 //! the reading says yes, it writes the proof the reading amounts to, from
-//! the lemmas of the prelude: `filled_no_array` with `.Refl` at a type whose
+//! the lemmas of the prelude: `value_without_array_is_filled` with `.Reflexivity` at a type whose
 //! layout holds no array, a lemma for each form of a list of cells, the
 //! fields of a value written out as a tuple of their proofs, a fact in
 //! scope, and `held` of a value in hand. The kernel checks that proof.
@@ -78,7 +78,7 @@ pub struct Stops<'r> {
 /// Why a reading stopped.
 #[derive(Clone, Debug)]
 pub enum Why<'r> {
-    /// A cell is `.Uninit`.
+    /// A cell is `.Uninitialized`.
     Uninit,
     /// This part of the value is not written out, and its type holds an
     /// array: nothing says its cells are full.
@@ -983,7 +983,7 @@ impl<'r> Read<'_, 'r> {
     }
 
     /// The proof that every value of `ty` is filled because its layout holds
-    /// no array: `.Refl` of `has_array(layout(ty))`, which the checker
+    /// no array: `.Reflexivity` of `has_array(layout(ty))`, which the checker
     /// computes here as the kernel will. `None` where it does not compute
     /// to `.No`.
     fn no_array(&mut self, ty: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
@@ -1423,7 +1423,7 @@ impl<'r> Read<'_, 'r> {
         }
     }
 
-    /// One cell: `.Init(x)` with `x` filled. The value and its proof.
+    /// One cell: `.Initialized(x)` with `x` filled. The value and its proof.
     fn content(
         &mut self,
         elem: &Value<'r>,

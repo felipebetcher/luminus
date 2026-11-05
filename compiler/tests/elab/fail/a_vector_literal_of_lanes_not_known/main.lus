@@ -4,6 +4,6 @@
 
 (Lanes, Vector) = std.simd;
 
-open = function (lanes: const Lanes) -> Vector(.Unsigned, .W32, lanes) {
+open = function (lanes: constant Lanes) -> Vector(.Unsigned, .Bits32, lanes) {
     [1, 2, 3, 4]   //~ ERROR LUS2001
 };

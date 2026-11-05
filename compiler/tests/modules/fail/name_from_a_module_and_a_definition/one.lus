@@ -1,4 +1,4 @@
 // The module that gives `size` to `main`.
 
-pub size = Type;
-pub other = Type;
+public size = Type;
+public other = Type;

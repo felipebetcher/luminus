@@ -4,7 +4,7 @@
 // second call takes the result of the first.
 
 (Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
-(Ref, Access, Heap) = std.memory;
+(Pointer, Access, Heap) = std.memory;
 (ThreadId, Mask) = std.invariant;
 (Machine, TaskCell) = std.driver;
 (inline) = std.inline;
@@ -41,8 +41,8 @@ run_parent = function (
     host: Host(done),
 ) -> Result((root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))), Exited) {
     (made = opened) = driver.open(D = inline);
-    .Some(value = (rt, inst = inst)) = opened else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(parent, .Args)).made else {
+    .Some(value = (rt, instance = instance)) = opened else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(parent, .Arguments)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = back)) = driver.block_on(fut = parent(), at = cell, rt, D = inline, F = parent, send = .Unit) else {

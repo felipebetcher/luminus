@@ -1,6 +1,6 @@
 // star_before_a_number.lus
 // Where an operand starts, `*` is a mark only when a name, `Type`, `type`,
-// `function`, `(`, `const` or `Self` follows it (lang.md 2.1). Before a
+// `function`, `(`, `constant` or `Self` follows it (lang.md 2.1). Before a
 // number it is no mark, and it is the product after an operand only, so it
 // is the unexpected token and the error is on its line.
 

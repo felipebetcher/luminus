@@ -25,14 +25,14 @@ atomic = std.atomic;
 threads = std.threads;
 invariant = std.invariant;
 (Name) = std.logical;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 (Event, Host, Blocking, exit, Exited) = std.effects;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
 (Phase, Write, Cell, Seen, Turn, none, MemoryOrder) = std.atomic;
 
 // The rule of the flag.
 phase = function (value: u64) -> Phase {
-    match eq(a = value, b = 0) {
+    match decide_machine_integer_equal(a = value, b = 0) {
         .Yes { .Held }
         .No { .Final }
     }
@@ -40,14 +40,14 @@ phase = function (value: u64) -> Phase {
 
 // The content of the invariant: the flag, with its state and its last write.
 // The flag guards nothing.
-Flag = function (at: Ref(u64), id: Name) -> tracked Type {
+Flag = function (at: Pointer(u64), id: Name) -> tracked Type {
     (value: ghost u64, w: Write, cell: Cell(at, id, phase, value, w))
 };
 
 // Makes the flag atomic and puts it in a new invariant. The first write is of
 // 0, which is .Held, so it leaves the Turn to its thread. Nothing here runs.
 start = tracked function (
-    at: Ref(u64),
+    at: Pointer(u64),
     thread: ThreadId,
     bound: Bound,
     above: Below(1, bound),
@@ -63,7 +63,7 @@ start = tracked function (
     turn: Turn(at, id, first),
     mask,
 ) {
-    (id = flag_id, w = written, published = nothing) = atomic.share(
+    (id = flag_id, w = written, publishing_appends_message_to_chain = nothing) = atomic.share(
         at,
         rule = phase,
         P = Unit,
@@ -85,7 +85,7 @@ start = tracked function (
 // What the thread that sets the flag is spawned with: a half of what opens the
 // invariant, and the Turn.
 Setter = (
-    at: Ref(u64),
+    at: Pointer(u64),
     id: Name,
     name: Name,
     first: Write,
@@ -107,7 +107,7 @@ set = function (state: Setter, thread: ThreadId, done: List(Event), host: Host(d
     (saw = start_view) = atomic.in_none();
     invariant.open(handle = fact);
     (same = is_last) = atomic.turn_last(at = flag);
-    .Refl = is_last;
+    .Reflexivity = is_last;
     // The one atomic instruction.
     (seen = lent, saw = here, turn = spent) = atomic.store(
         at = flag,
@@ -119,14 +119,14 @@ set = function (state: Setter, thread: ThreadId, done: List(Event), host: Host(d
     invariant.close(handle = fact);
     // The part of the Seen is the thread's again, and what is left of the Turn
     // is a Unit.
-    atomic.at_elim(kept = lent);
+    atomic.at_elimination(kept = lent);
     atomic.at_objective(kept = spent);
 };
 
 // Loads the flag until it is not 0. The loop has no bound: it ends when the
 // other thread has set the flag.
 wait = function (
-    at: Ref(u64),
+    at: Pointer(u64),
     id: Name,
     name: Name,
     thread: ThreadId,
@@ -136,7 +136,7 @@ wait = function (
     stake: Stake(name, _),
     seen: Seen(at, id, _),
     mask: Mask(thread, bound),
-    o: const MemoryOrder,
+    o: constant MemoryOrder,
 ) -> (stake, seen, mask) {
     (saw = start_view) = atomic.in_none();
     // The Stake, the Seen and the Mask are captured: each turn takes them and
@@ -146,7 +146,7 @@ wait = function (
         // The one atomic instruction.
         (got, saw = here) = atomic.load(at, order = o);
         invariant.close(handle = shared);
-        atomic.at_elim();
+        atomic.at_elimination();
         match got == 0 {
             .Yes { self() }
             .No { }
@@ -155,7 +155,7 @@ wait = function (
 };
 
 wait2 = function (
-    at: Ref(u64),
+    at: Pointer(u64),
     id: Name,
     name: Name,
     thread: ThreadId,
@@ -165,7 +165,7 @@ wait2 = function (
     stake: Stake(name, _),
     seen: Seen(at, id, _),
     mask: Mask(thread, bound),
-    p: const MemoryOrder,
+    p: constant MemoryOrder,
 ) -> (stake, seen, mask) {
     wait(at, shared = shared, above = above, o = p);
 };
@@ -173,13 +173,13 @@ wait2 = function (
 main = function (host: Host(.Nil)) -> Exited {
     done: u64 = 0;
     // The access to `done` goes into the atomic cell.
-    (shared = fact) = start(at = done.ref);
-    (running = setter) = threads.start(state = (at = done.ref), run = set);
-    wait2(at = done.ref, p = .Acquire);
+    (shared = fact) = start(at = done.pointer);
+    (running = setter) = threads.start(state = (at = done.pointer), run = set);
+    wait2(at = done.pointer, p = .Acquire);
     threads.finish(running = setter);
     // The two halves are back: the invariant ends, and the whole Seen gives
     // the access to `done` again.
     invariant.cancel(handle = fact);
-    atomic.unshare(at = done.ref);
+    atomic.unshare(at = done.pointer);
     exit(status = done)
 };

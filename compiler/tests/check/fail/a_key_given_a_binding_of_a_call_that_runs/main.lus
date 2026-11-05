@@ -2,9 +2,9 @@
 // No copy of `scan` could be compiled for it, so the call is refused, and
 // the error names the head (lang.md 2.15).
 
-extern read: function () -> u64;
+external read: function () -> u64;
 
-scan = function (input: u64, n: const u64) -> u64 { input };
+scan = function (input: u64, n: constant u64) -> u64 { input };
 
 reads = function (x: u64) -> u64 {
     t = read();

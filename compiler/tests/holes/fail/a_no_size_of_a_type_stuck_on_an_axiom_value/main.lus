@@ -1,15 +1,15 @@
-// `Slot(nat(x))` is `u64` or `Unit` by a `match` on `nat(x)`, a declared
+// `Slot(natural(x))` is `u64` or `Unit` by a `match` on `natural(x)`, a declared
 // value nothing computes. That is a type stuck on an erased value, which none
 // of the rules of lang.md 3.3 reads: it is not a type a declaration gives,
-// although `nat` is declared with `extern`, so it has a size and the hole
+// although `natural` is declared with `external`, so it has a size and the hole
 // fails. Deciding it would give a layout that depends on an erased value
 // (lang.md 5).
 // The marker is on the hole.
 
-Slot = function (n: Nat) -> Type {
+Slot = function (n: Natural) -> Type {
     match n {
         .Zero { u64 }
-        .Succ(_) { Unit }
+        .Successor(_) { Unit }
     }
 };
 

@@ -2,7 +2,7 @@
 //
 // The counter is a local of main, made a sequential cell: every access to it
 // is at .Sequential, so it has one state with no rule, and a load gives that
-// state (lang.md 4.10). Its SeqCell is in the content of an invariant of kind
+// state (lang.md 4.10). Its SequentialCell is in the content of an invariant of kind
 // .Sequential(cells) whose one cell is the counter: where it is open, the one
 // instruction is over the counter (lang.md 4.8).
 //
@@ -24,10 +24,10 @@ threads = std.threads;
 invariant = std.invariant;
 logical = std.logical;
 (Name, Variable, Admits) = std.logical;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 (Event, Host, Blocking, exit, Exited) = std.effects;
 (ThreadId, Bound, Below, Mask, Kind, Invariant, Stake) = std.invariant;
-(SeqCell, Seen) = std.atomic;
+(SequentialCell, Seen) = std.atomic;
 
 // ---- A mark that is held once ----------------------------------------------
 
@@ -54,7 +54,7 @@ Never = function (from: Piece, to: Piece) -> ghost Type {
 };
 
 piece_unit = function (a: Piece) -> piece_join(.Free, a) == a {
-    .Refl
+    .Reflexivity
 };
 
 marks: logical.Law(Piece) = .Law(
@@ -63,10 +63,10 @@ marks: logical.Law(Piece) = .Law(
     Sound,
     Never,
     _,
-    function (a, b, c) { logical.variable_assoc(a, b, c) },
-    function (a, b) { logical.variable_comm(a, b) },
+    function (a, b, c) { logical.variable_join_is_associative(a, b, c) },
+    function (a, b) { logical.variable_join_is_commutative(a, b) },
     piece_unit,
-    function (from, to, rest, step, inv) { match step { } },
+    function (from, to, rest, step, invariant_holds) { match step { } },
 );
 
 // The mark `name`.
@@ -95,27 +95,27 @@ clash = tracked function (name: Name, left: Mark(name), right: Mark(name)) -> (n
 // ---- The content -----------------------------------------------------------
 
 // The kind of the invariant: its one cell is the counter.
-Only = function (at: Ref(u64)) -> Kind {
-    .Sequential(.Cons(at, .Nil))
+Only = function (at: Pointer(u64)) -> Kind {
+    .Sequential(.Prepend(at, .Nil))
 };
 
 // What a thread has added, `count`: nothing while the content holds its
 // receipt, and one once it holds its ticket.
-Slot = tracked type (ticket: Name, receipt: Name, count: Nat) {
+Slot = tracked type (ticket: Name, receipt: Name, count: Natural) {
     Waiting(paid: Mark(receipt), zero: count == 0),
     Added(left: Mark(ticket), one: count == 1),
 };
 
 // The content of the invariant: the counter, which holds what the two threads
 // have added.
-Counter = function (at: Ref(u64), id: Name, t1: Name, r1: Name, t2: Name, r2: Name)
+Counter = function (at: Pointer(u64), id: Name, t1: Name, r1: Name, t2: Name, r2: Name)
     -> tracked Type {
     (
-        a: Nat,
-        b: Nat,
+        a: Natural,
+        b: Natural,
         value: ghost u64,
         sum: value == a + b,
-        cell: SeqCell(at, id, value),
+        cell: SequentialCell(at, id, value),
         first: Slot(t1, r1, a),
         second: Slot(t2, r2, b),
     )
@@ -126,13 +126,13 @@ Counter = function (at: Ref(u64), id: Name, t1: Name, r1: Name, t2: Name, r2: Na
 pay = tracked function (
     ticket: Name,
     receipt: Name,
-    count: Nat,
+    count: Natural,
     slot: Slot(ticket, receipt, count),
     mine: Mark(ticket),
 ) -> (slot: Slot(ticket, receipt, 1), paid: Mark(receipt), zero: count == 0) {
     match slot {
         .Waiting(paid = given, zero = none) {
-            (slot = .Added(left = mine, one = .Refl), paid = given, zero = none)
+            (slot = .Added(left = mine, one = .Reflexivity), paid = given, zero = none)
         }
         .Added(left = other) {
             match clash(left = other, right = mine).never { }
@@ -141,7 +141,7 @@ pay = tracked function (
 };
 
 // A thread has added one at most.
-at_most = function (ticket: Name, receipt: Name, count: Nat, slot: ghost Slot(ticket, receipt, count))
+at_most = function (ticket: Name, receipt: Name, count: Natural, slot: ghost Slot(ticket, receipt, count))
     -> count <= 1 {
     match slot {
         .Waiting(zero = none) { _ }
@@ -153,7 +153,7 @@ at_most = function (ticket: Name, receipt: Name, count: Nat, slot: ghost Slot(ti
 paid_for = tracked function (
     ticket: Name,
     receipt: Name,
-    count: Nat,
+    count: Natural,
     slot: Slot(ticket, receipt, count),
     paid: Mark(receipt),
 ) -> (slot, paid, one: count == 1) {
@@ -172,7 +172,7 @@ paid_for = tracked function (
 finish = tracked function (
     ticket: Name,
     receipt: Name,
-    count: Nat,
+    count: Natural,
     slot: Slot(ticket, receipt, count),
     paid: Mark(receipt),
 ) {
@@ -190,7 +190,7 @@ finish = tracked function (
 // Makes the counter a sequential cell and puts it in a new invariant, with the
 // two receipts. Nothing here runs.
 start = tracked function (
-    at: Ref(u64),
+    at: Pointer(u64),
     thread: ThreadId,
     bound: Bound,
     above: Below(1, bound),
@@ -210,7 +210,7 @@ start = tracked function (
     second: Mark(t2),
     mask,
 ) {
-    (id = counter_id, cell = made_cell) = atomic.seq_share(at);
+    (id = counter_id, cell = made_cell) = atomic.sequential_share(at);
     (name = ticket_1, mark = first_ticket) = mark_new();
     (name = receipt_1, mark = first_receipt) = mark_new();
     (name = ticket_2, mark = second_ticket) = mark_new();
@@ -218,7 +218,7 @@ start = tracked function (
     (name = made, handle = fact) = invariant.create(
         P = function (name) { Counter(at, counter_id, ticket_1, receipt_1, ticket_2, receipt_2) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (cell: SeqCell(at, counter_id, 0), one: Mark(receipt_1), two: Mark(receipt_2)),
+        Kept = (cell: SequentialCell(at, counter_id, 0), one: Mark(receipt_1), two: Mark(receipt_2)),
         kind = Only(at),
         level = 1,
         above = above,
@@ -229,10 +229,10 @@ start = tracked function (
                     a = 0,
                     b = 0,
                     value = 0,
-                    sum = .Refl,
+                    sum = .Reflexivity,
                     cell = held,
-                    first = .Waiting(paid = paid_1, zero = .Refl),
-                    second = .Waiting(paid = paid_2, zero = .Refl),
+                    first = .Waiting(paid = paid_1, zero = .Reflexivity),
+                    second = .Waiting(paid = paid_2, zero = .Reflexivity),
                 ),
             )
         },
@@ -256,7 +256,7 @@ start = tracked function (
 // half of what opens it, and its ticket. `mine` is the ticket of the thread,
 // which is `t1` for the first thread and `t2` for the second.
 First = (
-    at: Ref(u64),
+    at: Pointer(u64),
     id: Name,
     name: Name,
     t1: Name,
@@ -274,7 +274,7 @@ FirstBack = function (state: First) -> Type {
 };
 
 Second = (
-    at: Ref(u64),
+    at: Pointer(u64),
     id: Name,
     name: Name,
     t1: Name,
@@ -302,10 +302,10 @@ add_first = function (state: First, thread: ThreadId, done: List(Event), host: H
     (slot = left, paid = receipt, zero = none) = pay(slot = slot, mine = ticket);
     few = at_most(other);
     // The one instruction: the counter holds at most one, so the sum fits.
-    (new = more, updated = grew, seen = lent, saw = here) = atomic.seq_rmw(
+    (new = more, updated = grew, seen = lent, saw = here) = atomic.sequential_read_modify_write(
         at = counter,
         by = 1,
-        op = .Sum,
+        operation = .Sum,
         saw = start_view,
     );
     invariant.close(
@@ -313,7 +313,7 @@ add_first = function (state: First, thread: ThreadId, done: List(Event), host: H
         inside = (a = 1, b = theirs, value = more, first = left, second = other),
     );
     // The part of the Seen is the thread's again.
-    atomic.at_elim(saw = here, kept = lent);
+    atomic.at_elimination(saw = here, kept = lent);
     (result = (paid = receipt))
 };
 
@@ -327,32 +327,32 @@ add_second = function (state: Second, thread: ThreadId, done: List(Event), host:
     );
     (slot = right, paid = receipt, zero = none) = pay(slot = slot, mine = ticket);
     few = at_most(other);
-    (new = more, updated = grew, seen = lent, saw = here) = atomic.seq_rmw(
+    (new = more, updated = grew, seen = lent, saw = here) = atomic.sequential_read_modify_write(
         at = counter,
         by = 1,
-        op = .Sum,
+        operation = .Sum,
         saw = start_view,
     );
     invariant.close(
         handle = fact,
         inside = (a = theirs, b = 1, value = more, first = other, second = right),
     );
-    atomic.at_elim(saw = here, kept = lent);
+    atomic.at_elimination(saw = here, kept = lent);
     (result = (paid = receipt))
 };
 
 main = function (host: Host(.Nil)) -> Exited {
     counter: u64 = 0;
     // The access to `counter` goes into the sequential cell.
-    (shared = fact, first = ticket_1, second = ticket_2) = start(at = counter.ref);
+    (shared = fact, first = ticket_1, second = ticket_2) = start(at = counter.pointer);
     .Ok(value = one) = threads.spawn(
-        state = (at = counter.ref, shared = fact, mine = ticket_1),
+        state = (at = counter.pointer, shared = fact, mine = ticket_1),
         run = add_first,
     ).made else {
         .Error { exit(status = 1) }
     };
     .Ok(value = two) = threads.spawn(
-        state = (at = counter.ref, shared = fact, mine = ticket_2),
+        state = (at = counter.pointer, shared = fact, mine = ticket_2),
         run = add_second,
     ).made else {
         .Error { exit(status = 1) }
@@ -367,21 +367,21 @@ main = function (host: Host(.Nil)) -> Exited {
     );
     (slot = in_1, paid = back_1, one = once_1) = paid_for(slot = slot_1, paid = receipt_1);
     (slot = in_2, paid = back_2, one = once_2) = paid_for(slot = slot_2, paid = receipt_2);
-    (got, same = read, seen = lent, saw = here) = atomic.seq_load(
-        at = counter.ref,
+    (got, same = read, seen = lent, saw = here) = atomic.sequential_load(
+        at = counter.pointer,
         saw = start_view,
     );
     invariant.close(
         handle = fact,
         inside = (a = left, b = right, sum = total, first = in_1, second = in_2),
     );
-    atomic.at_elim(saw = here, kept = lent);
-    proved: nat(got) == 2 = _;
+    atomic.at_elimination(saw = here, kept = lent);
+    proved: natural(got) == 2 = _;
     // The two halves are back: the invariant ends, the marks are given up,
     // and the whole Seen gives the access to `counter` again.
     (inside = (first = end_1, second = end_2)) = invariant.cancel(handle = fact);
     finish(slot = end_1, paid = back_1);
     finish(slot = end_2, paid = back_2);
-    atomic.seq_unshare(at = counter.ref);
+    atomic.sequential_unshare(at = counter.pointer);
     exit(status = got)
 };

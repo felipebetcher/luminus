@@ -49,7 +49,7 @@ enum Fields {
     /// runs, so the table counts each.
     All,
     /// The fields code that has to end may call: in an erased position, and
-    /// in a `const`, a field only code that runs calls holds nothing.
+    /// in a `constant`, a field only code that runs calls holds nothing.
     Ending,
 }
 
@@ -93,7 +93,7 @@ pub fn fill_may_not_end<'r>(
     info: &mut CheckInfo,
 ) -> Result<(), CoreError> {
     let (store, signature) = (cx.store(), cx.signature());
-    // The members with a body. An `extern` and an `axiom` have none, and
+    // The members with a body. An `external` and an `axiom` have none, and
     // neither has a forward declaration whose definition has not come yet:
     // nothing is there to hold a loop or a mention, so the least table says
     // no.
@@ -221,7 +221,7 @@ pub fn term_may_not_end_at(
     walk(store, signature, info, term, rec, Fields::All, true)
 }
 
-/// The same walk for a term in an erased position or in a `const`, where
+/// The same walk for a term in an erased position or in a `constant`, where
 /// a record stands whose fields that may not end are all called only where
 /// code runs (`lang.md` 2.8): what takes it there never runs them.
 ///

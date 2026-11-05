@@ -150,7 +150,7 @@ fn a_field_written_with_a_constructor_gives_its_own_fields() {
     accepted(&with(
         "\
 main = function (a: u64, b: u64, c: u64, d: u64, rest: List(u64), more: List(u64),
-                 h: List.Cons(a, .Cons(c, rest)) == List.Cons(b, .Cons(d, more)))
+                 h: List.Prepend(a, .Prepend(c, rest)) == List.Prepend(b, .Prepend(d, more)))
     -> (heads: c == d, tails: rest == more) {
     (_, _)
 };
@@ -183,12 +183,12 @@ equal = function (x: Option(u64), a: u64, c: u64, d: u64, h: x == .Some(value = 
     _
 };
 
-below = function (x: Option(u64), a: u64, n: Nat, h: x == .Some(value = a),
+below = function (x: Option(u64), a: u64, n: Natural, h: x == .Some(value = a),
                   k: x == .None) -> n < 0 {
     _
 };
 
-direct = function (a: u64, n: Nat, h: Option.Some(value = a) == Option.None) -> n < 0 {
+direct = function (a: u64, n: Natural, h: Option.Some(value = a) == Option.None) -> n < 0 {
     _
 };
 ",
@@ -215,7 +215,7 @@ main = function (x: Option(u64), a: u64, h: x == .Some(value = a), k: x == .None
 fn a_function_call_is_not_injective() {
     let out = with(
         "\
-extern f: function (x: u64) -> Option(u64);
+external f: function (x: u64) -> Option(u64);
 main = function (a: u64, b: u64, h: f(x = a) == f(x = b)) -> a == b {
     _
 };
@@ -245,7 +245,7 @@ fn a_field_equation_is_a_hypothesis_of_decided_arithmetic() {
     accepted(&with(
         "\
 main = function (n: u64, m: u64, h: Option.Some(value = n) == Option.Some(value = m))
-    -> nat(n) <= nat(m) {
+    -> natural(n) <= natural(m) {
     _
 };
 ",
@@ -261,7 +261,7 @@ fn a_parameter_of_the_goal_is_read_by_its_constructors() {
         "\
 main = function (n: u64, m: u64) -> Unit {
     step: function (h: Option.Some(value = n) == Option.Some(value = m))
-        -> nat(n) <= nat(m) = _;
+        -> natural(n) <= natural(m) = _;
     .Unit
 };
 ",
@@ -269,7 +269,7 @@ main = function (n: u64, m: u64) -> Unit {
     accepted(&out);
 }
 
-/// `Int` is read by 3.1: a quotient by a literal owes `NotZero(2)`, whose
+/// `Integer` is read by 3.1: a quotient by a literal owes `NotZero(2)`, whose
 /// parameter is an equation between two integers written with a
 /// constructor, and the kernel reads the problem the checker read.
 #[test]
@@ -289,9 +289,9 @@ main = function (x: i32) -> i32 {
 fn a_hypothesis_at_another_type_does_not_prove_the_goal() {
     let out = with(
         "\
-main = function (T: Type, n: Nat, a: ghost Array(T, n), b: ghost Array(T, n),
+main = function (T: Type, n: Natural, a: ghost Array(T, n), b: ghost Array(T, n),
                  same: Equal(a, b, T = List(Content(T)))) -> a == b {
-    .Refl
+    .Reflexivity
 };
 ",
     );

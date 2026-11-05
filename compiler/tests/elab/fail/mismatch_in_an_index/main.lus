@@ -1,8 +1,8 @@
-// `Le(m, n)` has `m` for a parameter and `n` for an index (lang.md 2.4).
-// `step` proves `Le(.Zero, .Succ(.Zero))` and `bad` asks for `Le(.Zero, .Zero)`,
+// `NaturalLessOrEqual(m, n)` has `m` for a parameter and `n` for an index (lang.md 2.4).
+// `step` proves `NaturalLessOrEqual(.Zero, .Successor(.Zero))` and `bad` asks for `NaturalLessOrEqual(.Zero, .Zero)`,
 // so the index does not fit. The marker is on the value of `bad`, which is the
 // expression whose type is compared with the declared one.
 
-step: Le(.Zero, .Succ(.Zero)) = .LeStep(.LeRefl);
+step: NaturalLessOrEqual(.Zero, .Successor(.Zero)) = .LessOrEqualStep(.LessOrEqualReflexive);
 
-bad: Le(.Zero, .Zero) = step;   //~ ERROR LUS2001
+bad: NaturalLessOrEqual(.Zero, .Zero) = step;   //~ ERROR LUS2001

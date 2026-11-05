@@ -251,7 +251,7 @@ fn lowered(
             .unwrap_or_else(|| "_".to_string())
     };
     let info = run.check_info().clone();
-    // The `pub` definitions of the file that holds `main` are C symbols
+    // The `public` definitions of the file that holds `main` are C symbols
     // (`lang.md` 5): the lowering is told which they are, by name.
     let public: Vec<(GlobalId, String)> = run
         .definitions()

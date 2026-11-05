@@ -1,12 +1,12 @@
-//! A `pub` signature names `pub` things (`lang.md` 2.9): the type of a `pub`
-//! definition, and the fields of a `pub` constructor of a `pub` type, mention
-//! `pub` definitions only. A private one there is LUS1011, at the
+//! A `public` signature names `public` things (`lang.md` 2.9): the type of a `public`
+//! definition, and the fields of a `public` constructor of a `public` type, mention
+//! `public` definitions only. A private one there is LUS1011, at the
 //! declaration.
 //!
 //! It is read on the core, after elaboration, so a type the checker inferred
 //! counts as much as one that was written. A private definition whose value
-//! is a `pub` name, `Heap = std.memory.Heap;`, stands for that name and is
-//! allowed. A field path through a private constructor, `vector.len`, is a
+//! is a `public` name, `Heap = std.memory.Heap;`, stands for that name and is
+//! allowed. A field path through a private constructor, `vector.count`, is a
 //! projection and mentions no definition, so it is allowed too.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,7 +26,7 @@ use crate::session::{ModuleState, Session};
 /// One error of this check: the item it is about, and the diagnostic.
 pub type Refusal = (ItemRef, Diagnostic);
 
-/// Checks every `pub` item of every module that was checked. An item that
+/// Checks every `public` item of every module that was checked. An item that
 /// `failed` says gave an error already is left alone: one definition gives
 /// one error (`lang.md` section 8).
 pub fn check<'r>(ctx: &Ctx<'_, 'r>, failed: &dyn Fn(ItemRef) -> bool) -> Vec<Refusal> {
@@ -70,8 +70,8 @@ fn type_owners<'r>(ctx: &Ctx<'_, 'r>, session: &Session) -> BTreeMap<TypeConId, 
     owners
 }
 
-/// The error of one `pub` item, if its signature mentions a private
-/// definition: its type first, then the fields of its `pub` constructors.
+/// The error of one `public` item, if its signature mentions a private
+/// definition: its type first, then the fields of its `public` constructors.
 fn check_item<'r>(
     ctx: &Ctx<'_, 'r>,
     owners: &BTreeMap<TypeConId, ItemRef>,
@@ -102,7 +102,7 @@ fn check_item<'r>(
     None
 }
 
-/// LUS1011 at the name of the `pub` item, with a note at the private one.
+/// LUS1011 at the name of the `public` item, with a note at the private one.
 fn refusal<'r>(
     ctx: &Ctx<'_, 'r>,
     item: ItemRef,
@@ -114,10 +114,10 @@ fn refusal<'r>(
     let other = qualified(session, private);
     let message = match ctor {
         Some(ctor) => format!(
-            "`{name}` is `pub` and its constructor `{}` mentions `{other}`, which is not",
+            "`{name}` is `public` and its constructor `{}` mentions `{other}`, which is not",
             session.interner.get(ctor)
         ),
-        None => format!("`{name}` is `pub` and its type mentions `{other}`, which is not"),
+        None => format!("`{name}` is `public` and its type mentions `{other}`, which is not"),
     };
     let mut diag = Diagnostic::new(
         PUB_SIGNATURE_MENTIONS_A_PRIVATE_NAME,
@@ -132,13 +132,13 @@ fn refusal<'r>(
     .with_data("name", Data::str(name))
     .with_data("mentions", Data::str(other.clone()));
     if let Some(at) = item_loc(session, private) {
-        diag = diag.with_note(at, format!("`{other}` is defined here without `pub`"));
+        diag = diag.with_note(at, format!("`{other}` is defined here without `public`"));
     }
     diag
 }
 
 /// A definition as a message writes it: the last name of its module, then
-/// its own name, `vec.Vec` (`lang.md` 2.9).
+/// its own name, `array_list.ArrayList` (`lang.md` 2.9).
 pub fn qualified(session: &Session, item: ItemRef) -> String {
     let name = session
         .items(item.module)
@@ -166,7 +166,7 @@ struct Mentioned {
 
 impl Mentioned {
     /// Everything a term mentions, in the order it is written. The walk
-    /// holds its work in a `Vec`, and stops at the depth the checker stops
+    /// holds its work in a `ArrayList`, and stops at the depth the checker stops
     /// at.
     fn term<'r>(&mut self, ctx: &Ctx<'_, 'r>, term: TermId) {
         let store = ctx.cx().store();
@@ -210,8 +210,8 @@ impl Mentioned {
         }
     }
 
-    /// The first definition met that is not `pub` and does not stand for a
-    /// `pub` name. The item being checked is `pub`, so it never answers.
+    /// The first definition met that is not `public` and does not stand for a
+    /// `public` name. The item being checked is `public`, so it never answers.
     fn first_private<'r>(
         &self,
         ctx: &Ctx<'_, 'r>,
@@ -248,7 +248,7 @@ fn telescope_terms<'r>(ctx: &Ctx<'_, 'r>, telescope: TelescopeId) -> Vec<TermId>
         .collect()
 }
 
-/// The item of a global when it is private and does not stand for a `pub`
+/// The item of a global when it is private and does not stand for a `public`
 /// name. A private definition whose whole value is another global stands for
 /// that global, so the chain is followed; a global of no item is none of the
 /// program's definitions and is passed over.

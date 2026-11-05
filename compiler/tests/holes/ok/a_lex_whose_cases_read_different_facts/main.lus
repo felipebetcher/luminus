@@ -1,13 +1,13 @@
-// A hole of `Lex` is decided as its two cases (lang.md 2.8 and 3.1). Here the
-// first measure goes from `nat(x)` to `nat(y)`, which `same` makes equal: the
+// A hole of `Lexicographic` is decided as its two cases (lang.md 2.8 and 3.1). Here the
+// first measure goes from `natural(x)` to `natural(y)`, which `same` makes equal: the
 // case that it stays needs the equality the closure finds between the atoms
-// `nat(x)` and `nat(y)` (lang.md 3.2), and the case that the second measure
+// `natural(x)` and `natural(y)` (lang.md 3.2), and the case that the second measure
 // goes down needs only `less`. A decided hole keeps one list of hypotheses,
 // and the certificate of each case numbers that list.
 // The one hole has the goal
-// `Lex(Lt, Lt, (first = nat(y), second = a), (first = nat(x), second = b))`.
+// `Lexicographic(NaturalLess, NaturalLess, (first = natural(y), second = a), (first = natural(x), second = b))`.
 
-pub use_it = function (x: u64, y: u64, a: Nat, b: Nat, same: x == y, less: a < b) -> Nat {
-    goes_down: Lex(Lt, Lt, (first = y, second = a), (first = x, second = b)) = _;
+public use_it = function (x: u64, y: u64, a: Natural, b: Natural, same: x == y, less: a < b) -> Natural {
+    goes_down: Lexicographic(NaturalLess, NaturalLess, (first = y, second = a), (first = x, second = b)) = _;
     a
 };

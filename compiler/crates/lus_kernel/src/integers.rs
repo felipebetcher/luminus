@@ -2,11 +2,11 @@
 //!
 //! A literal of an integer type is its type and its bits. Its value is the
 //! number the bits spell: as they stand on an unsigned type, and in two's
-//! complement on a signed one. `nat` and `int` of a literal are that value.
+//! complement on a signed one. `natural` and `integer` of a literal are that value.
 //!
 //! An extern of `machine.lus` that computes, on literals, reduces to the
 //! value its equation names. An operation an operator stands for gives its
-//! result with `.Refl`, or one side of a `Decision`. A wrapping form gives the
+//! result with `.Reflexivity`, or one side of a `Decision`. A wrapping form gives the
 //! result modulo `power_of_two` of the width. A checked form gives `.Ok` of what
 //! its operator gives, and `.Error` where the literals break what the
 //! operator owes. A conversion gives the value in the target, and
@@ -14,9 +14,9 @@
 //! literals break what it owes has no equation there, and stays stuck.
 //!
 //! The value a call gives is built from the extern's own result type at
-//! the arguments, so it is of that type by construction: `.Refl` is built
+//! the arguments, so it is of that type by construction: `.Reflexivity` is built
 //! only when the two sides of its equation convert. So the arithmetic here
-//! is held against the functions of `Nat` and of `Int` that the library
+//! is held against the functions of `Natural` and of `Integer` that the library
 //! states each operation with.
 
 use lus_core::ids::{CtorId, GlobalId};
@@ -89,7 +89,7 @@ fn value_of(ty: IntegerType, bits: u64) -> i128 {
 
 /// The bits of `number` in `ty`, or `None` when the type does not hold it:
 /// an unsigned type goes from zero to below `power_of_two` of its width, and a
-/// signed one from `int_low` to below `int_high`.
+/// signed one from `integer_low` to below `integer_high`.
 fn bits_in(ty: IntegerType, number: i128) -> Option<u64> {
     let width = bits_of(ty.width);
     let (low, high) = match ty.sign {
@@ -114,13 +114,13 @@ pub fn number(ty: IntegerType, bits: u64) -> BigInt {
     BigInt::from(value_of(ty, bits))
 }
 
-/// A closed `Int`: `.NonNegative` of the number, or `.Negative` of the `Nat` before
+/// A closed `Integer`: `.NonNegative` of the number, or `.Negative` of the `Natural` before
 /// how far below zero it is, so every integer has one spelling (`lang.md`
-/// 2.11). `None` when the library declares no `Int`.
+/// 2.11). `None` when the library declares no `Integer`.
 ///
 /// # Cost
 ///
-/// Builds one constructor over one `Nat`. The number is copied once, linear in
+/// Builds one constructor over one `Natural`. The number is copied once, linear in
 /// its bits.
 ///
 /// # Mirrors
@@ -291,7 +291,7 @@ fn keys_of<S: Terms>(
     Ok(signed && width_of(kernel, width)? == Some(ty.width))
 }
 
-/// The two operands of an operation called with `args`: the sign, the
+/// The two operands of an operation called with `arguments`: the sign, the
 /// width, and two literals of the type of those keys. It gives the type
 /// and the two values, or `None` when an operand is no literal or is of
 /// another type.
@@ -391,21 +391,21 @@ pub(crate) fn misses(operation: Operation, ty: IntegerType, a: i128, b: i128) ->
 }
 
 /// The value the equation of the operation `id`, which is `operation`,
-/// names on `args` (`lang.md` 2.11, 2.15), or `None` when the call has no
+/// names on `arguments` (`lang.md` 2.11, 2.15), or `None` when the call has no
 /// equation that applies: an operand that is no literal, two literals of
 /// two types, or literals that break what the operation owes.
 ///
-/// `lt` and `eq` are one side of their `Decision`. The proof `.Yes` or `.No`
+/// `less` and `equal` are one side of their `Decision`. The proof `.Yes` or `.No`
 /// holds is the decided hole of `Builtins.equations` for that answer,
 /// applied to the keys and the operands, which typing accepts on literals
-/// that satisfy it only. Two equal literals are `.Yes(.Refl)`.
+/// that satisfy it only. Two equal literals are `.Yes(.Reflexivity)`.
 ///
 /// # Cost
 ///
 /// One [`operands`] and one [`crate::eval::result_type`]. Then a comparison
 /// builds its `Decision` with [`crate::eval::decide`], or with
 /// [`crate::eval::decide_same`] for equal literals, which is one [`whnf`] and
-/// one conversion. Any other operation builds `.Refl` with
+/// one conversion. Any other operation builds `.Reflexivity` with
 /// [`crate::eval::refl_pair`], one conversion of the equation. The arithmetic
 /// is on `i128` and takes constant time.
 ///
@@ -453,8 +453,8 @@ pub fn operation<S: Terms>(
     }
 }
 
-/// The wrapping form of `operation`, `id`, on `args`: the bits of the sum,
-/// the difference or the product, cut to the width, with `.Refl`
+/// The wrapping form of `operation`, `id`, on `arguments`: the bits of the sum,
+/// the difference or the product, cut to the width, with `.Reflexivity`
 /// (`lang.md` 2.11). It owes nothing, so two literals of one type always
 /// reduce.
 ///
@@ -509,8 +509,8 @@ fn wrapped(operation: Operation, ty: IntegerType, a: i128, b: i128) -> Option<u6
     u64::try_from(all & u128::from(mask(ty.width))).ok()
 }
 
-/// The checked form of `operation`, `id`, on `args`: `.Ok` of the result
-/// with `.Refl` where the literals satisfy what the operator owes, and
+/// The checked form of `operation`, `id`, on `arguments`: `.Ok` of the result
+/// with `.Reflexivity` where the literals satisfy what the operator owes, and
 /// `.Error` where they do not (`lang.md` 2.11, 2.15). The proof the
 /// `.Error` holds is the decided hole of `Builtins.equations` for that form,
 /// applied to the keys and the operands, which typing accepts on literals
@@ -566,9 +566,9 @@ pub fn checked<S: Terms>(
     Ok(Some(Value::new(ValueKind::Ctor(ctor, all.into()))))
 }
 
-/// The conversion `id` on `args`: the keys of the source, the keys of the
+/// The conversion `id` on `arguments`: the keys of the source, the keys of the
 /// target, and a literal of the source (`lang.md` 2.11). `convert` is the
-/// value in the target with `.Refl`, where the target holds it, and is
+/// value in the target with `.Reflexivity`, where the target holds it, and is
 /// stuck where it does not. `wrapping_convert` is the value modulo `power_of_two` of
 /// the width of the target. `checked_convert` is `.Some` of what `convert`
 /// gives, and `.None` where the target does not hold the value.
@@ -660,11 +660,11 @@ fn converted(conversion: eval::Conversion, to: IntegerType, value: i128) -> Opti
     }
 }
 
-/// The literal the equation of `which` pairs with `.Refl` on `args`: what
+/// The literal the equation of `which` pairs with `.Reflexivity` on `arguments`: what
 /// an operation of arithmetic, on bits or of a shift, a wrapping form,
 /// `convert` and `wrapping_convert` give (`lang.md` 2.11). It is computed on
 /// the literals alone: nothing is evaluated of the result type. `None` for
-/// `lt`, `eq`, a checked form and `checked_convert`, whose values are no
+/// `less`, `equal`, a checked form and `checked_convert`, whose values are no
 /// such pair, when an argument is no literal, and where the literals break
 /// what the operation owes.
 ///
@@ -704,8 +704,8 @@ pub fn paired_literal<S: Terms>(
     })
 }
 
-/// The named operation `named`, `id`, on `args`: the integers it gives,
-/// with `.Refl` (`lang.md` 2.11). Where a carry or a borrow is not 0 or 1
+/// The named operation `named`, `id`, on `arguments`: the integers it gives,
+/// with `.Reflexivity` (`lang.md` 2.11). Where a carry or a borrow is not 0 or 1
 /// the call has no equation.
 ///
 /// # Cost
@@ -747,7 +747,7 @@ pub fn named<S: Terms>(
     eval::refl_tuple(kernel, &result, firsts)
 }
 
-/// The operands of a named operation called with `args`: its keys, the sign
+/// The operands of a named operation called with `arguments`: its keys, the sign
 /// and the width or the width alone of the three on unsigned values, then
 /// literals of the type of those keys. It gives the type and the values, or
 /// `None` when an operand is no literal or is of another type.

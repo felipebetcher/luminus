@@ -21,23 +21,23 @@ use lus_elab::{dump, passes, top};
 use lus_testkit::{repo_root, snapshot};
 
 /// The prelude, as the library writes it.
-const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-     pub Unit = free type { pub Unit };\n\
-     pub Bool = free type { pub False, pub True };\n\
-     pub Equal = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };\n\
-     pub sym = function (T: Type, a: T, b: T, eq: a == b) -> b == a {\n\
-     \x20   match eq { .Refl { .Refl } }\n\
+const PRELUDE: &str = "public Natural = type { public Zero, public Successor(predecessor: Self) };\n\
+     public Unit = free type { public Unit };\n\
+     public Bool = free type { public False, public True };\n\
+     public Equal = type (T: Type, left: T, right: T) { public Reflexivity: Self(left, left) };\n\
+     public sym = function (T: Type, a: T, b: T, equal: a == b) -> b == a {\n\
+     \x20   match equal { .Reflexivity { .Reflexivity } }\n\
      };\n\
-     pub trans = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {\n\
-     \x20   match bc { .Refl { ab } }\n\
+     public trans = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {\n\
+     \x20   match bc { .Reflexivity { ab } }\n\
      };\n\
-     pub cong = function (A: Type, B: Type, f: ghost function (x: A) -> B, a: A, b: A, eq: a == b)\n\
+     public cong = function (A: Type, B: Type, f: ghost function (x: A) -> B, a: A, b: A, equal: a == b)\n\
      \x20   -> f(a) == f(b) {\n\
-     \x20   match eq { .Refl { .Refl } }\n\
+     \x20   match equal { .Reflexivity { .Reflexivity } }\n\
      };\n";
 
 /// The machine: `u64` and one value of it.
-const MACHINE: &str = crate::machine!("pub one: u64 = 1;\n");
+const MACHINE: &str = crate::machine!("public one: u64 = 1;\n");
 
 /// The library of tokens.
 ///
@@ -60,49 +60,49 @@ const MACHINE: &str = crate::machine!("pub one: u64 = 1;\n");
 /// and its index leaves one of them when it is known. The constructor of
 /// `Sealed` is not exported: only this module takes one apart or builds
 /// one. `Frozen` is a fact that the search reads.
-const TOKENS: &str = "pub extern Token: tracked Type;\n\
-     pub extern Other: tracked Type;\n\
-     pub extern Stake: function (n: Nat) -> tracked Type;\n\
-     pub extern make: tracked function () -> (token: Token);\n\
-     pub extern make_other: tracked function () -> (other: Other);\n\
-     pub extern take: tracked function (token: Token);\n\
-     pub extern both: tracked function (token: Token, other: Other);\n\
-     pub extern spend: function (token: Token, x: u64) -> u64;\n\
-     pub extern keep: function (x: u64, token: Token) -> (got: u64, token);\n\
-     pub pass = tracked function (token: Token) -> (token) { (token) };\n\
-     pub extern stake: tracked function (n: Nat) -> (stake: Stake(n));\n\
-     pub extern claim: tracked function (n: Nat, stake: Stake(n));\n\
-     pub extern claim_next: tracked function (n: Nat, stake: Stake(.Succ(n)));\n\
-     pub Pair = tracked type { pub Pair(token: Token, other: Other) };\n\
-     pub extern take_pair: tracked function (pair: Pair);\n\
-     pub Holds = tracked type (full: Bool) {\n\
-     \x20   pub Empty: Self(.False),\n\
-     \x20   pub Full(token: Token): Self(.True)\n\
+const TOKENS: &str = "public external Token: tracked Type;\n\
+     public external Other: tracked Type;\n\
+     public external Stake: function (n: Natural) -> tracked Type;\n\
+     public external make: tracked function () -> (token: Token);\n\
+     public external make_other: tracked function () -> (other: Other);\n\
+     public external take: tracked function (token: Token);\n\
+     public external both: tracked function (token: Token, other: Other);\n\
+     public external spend: function (token: Token, x: u64) -> u64;\n\
+     public external keep: function (x: u64, token: Token) -> (got: u64, token);\n\
+     public pass = tracked function (token: Token) -> (token) { (token) };\n\
+     public external stake: tracked function (n: Natural) -> (stake: Stake(n));\n\
+     public external claim: tracked function (n: Natural, stake: Stake(n));\n\
+     public external claim_next: tracked function (n: Natural, stake: Stake(.Successor(n)));\n\
+     public Pair = tracked type { public Pair(token: Token, other: Other) };\n\
+     public external take_pair: tracked function (pair: Pair);\n\
+     public Holds = tracked type (full: Bool) {\n\
+     \x20   public Empty: Self(.False),\n\
+     \x20   public Full(token: Token): Self(.True)\n\
      };\n\
-     pub extern take_holds: tracked function (full: ghost Bool, holds: Holds(full));\n\
-     pub Sealed = tracked type { Sealed(token: Token) };\n\
-     pub extern seal: tracked function (token: Token) -> (sealed: Sealed);\n\
-     pub extern take_sealed: tracked function (sealed: Sealed);\n\
-     pub extern say: function (token: Token, x: u64) -> (token);\n\
-     pub extern open: tracked function (token: Token) -> (token, other: Other);\n\
-     pub extern close: tracked function (token: Token, other: Other) -> (token);\n\
-     pub extern decide: function (x: u64) -> Bool;\n\
-     pub extern known: tracked function (token: Token, x: u64) -> (token, same: x == one);\n\
-     pub extern with: tracked function (token: Token, step: tracked function (token: Token) -> (other: Other))\n\
+     public external take_holds: tracked function (full: ghost Bool, holds: Holds(full));\n\
+     public Sealed = tracked type { Sealed(token: Token) };\n\
+     public external seal: tracked function (token: Token) -> (sealed: Sealed);\n\
+     public external take_sealed: tracked function (sealed: Sealed);\n\
+     public external say: function (token: Token, x: u64) -> (token);\n\
+     public external open: tracked function (token: Token) -> (token, other: Other);\n\
+     public external close: tracked function (token: Token, other: Other) -> (token);\n\
+     public external decide: function (x: u64) -> Bool;\n\
+     public external known: tracked function (token: Token, x: u64) -> (token, same: x == one);\n\
+     public external with: tracked function (token: Token, step: tracked function (token: Token) -> (other: Other))\n\
      \x20   -> (other: Other);\n\
-     pub extern swap: tracked function (token: Token) -> (other: Other);\n\
-     pub extern hold: tracked function (T: tracked Type, held: T) -> (held: T);\n\
-     pub extern Deal: function (Give: tracked Type) -> tracked Type;\n\
-     pub extern stash: tracked function (Kept: tracked Type, kept: Kept) -> (deal: Deal(Kept));\n\
-     pub extern settle: tracked function (Give: tracked Type, deal: Deal(Give), give: Give)\n\
+     public external swap: tracked function (token: Token) -> (other: Other);\n\
+     public external hold: tracked function (T: tracked Type, held: T) -> (held: T);\n\
+     public external Deal: function (Give: tracked Type) -> tracked Type;\n\
+     public external stash: tracked function (Kept: tracked Type, kept: Kept) -> (deal: Deal(Kept));\n\
+     public external settle: tracked function (Give: tracked Type, deal: Deal(Give), give: Give)\n\
      \x20   -> (other: Other);\n\
-     pub extern unpair: tracked function (P: tracked Type, Q: tracked Type, deal: Deal((left: P, right: Q)))\n\
+     public external unpair: tracked function (P: tracked Type, Q: tracked Type, deal: Deal((left: P, right: Q)))\n\
      \x20   -> (left: Deal(P), right: Deal(Q));\n\
-     pub extern Seat: function (n: Nat) -> tracked Type;\n\
-     pub extern sit_next: tracked function (n: Nat, seat: Seat(.Succ(n)));\n\
-     pub extern Frozen: function (n: Nat) -> ghost Type;\n\
-     pub extern freeze: tracked function (n: Nat, stake: Stake(n)) -> Frozen(n);\n\
-     pub extern peek: function (n: Nat, frozen: Frozen(n), x: u64) -> u64;\n";
+     public external Seat: function (n: Natural) -> tracked Type;\n\
+     public external sit_next: tracked function (n: Natural, seat: Seat(.Successor(n)));\n\
+     public external Frozen: function (n: Natural) -> ghost Type;\n\
+     public external freeze: tracked function (n: Natural, stake: Stake(n)) -> Frozen(n);\n\
+     public external peek: function (n: Natural, frozen: Frozen(n), x: u64) -> u64;\n";
 
 /// The names of the library a test writes bare.
 const NAMES: &str = "(Token, Other, Stake, make, make_other, take, both, spend, keep, pass, stake, claim, \
@@ -391,7 +391,7 @@ fn a_variant_is_built_where_its_index_leaves_one_constructor() {
         "fill = tracked function (token: Token) {\n\
          \x20   take_holds(full = .True);\n\
          };\n\
-         none = tracked function (n: Nat) {\n\
+         none = tracked function (n: Natural) {\n\
          \x20   take_holds(full = .False);\n\
          };\n",
     );
@@ -454,8 +454,8 @@ fn a_token_written_by_name_is_chosen_among_two() {
 fn a_token_is_found_by_the_argument_its_request_fixes() {
     accepted(
         "a_token_is_found_by_the_argument_its_request_fixes",
-        "claims = tracked function (a: Stake(.Zero), b: Stake(.Succ(.Zero))) {\n\
-         \x20   claim(n = .Succ(.Zero));\n\
+        "claims = tracked function (a: Stake(.Zero), b: Stake(.Successor(.Zero))) {\n\
+         \x20   claim(n = .Successor(.Zero));\n\
          \x20   claim(n = .Zero);\n\
          };\n",
     );
@@ -467,7 +467,7 @@ fn a_token_is_found_by_the_argument_its_request_fixes() {
 fn an_open_argument_is_found_from_the_token() {
     accepted(
         "an_open_argument_is_found_from_the_token",
-        "any = tracked function (n: Nat, held: Stake(n)) {\n\
+        "any = tracked function (n: Natural, held: Stake(n)) {\n\
          \x20   claim();\n\
          };\n",
     );
@@ -480,7 +480,7 @@ fn an_open_argument_is_found_from_the_token() {
 fn an_argument_open_under_a_constructor_is_found_by_unification() {
     let out = accepted(
         "an_argument_open_under_a_constructor_is_found_by_unification",
-        "next = tracked function (held: Stake(.Succ(.Zero))) {\n\
+        "next = tracked function (held: Stake(.Successor(.Zero))) {\n\
          \x20   claim_next();\n\
          };\n",
     );
@@ -494,7 +494,7 @@ fn an_argument_open_under_a_constructor_is_found_by_unification() {
 fn a_candidate_of_another_constructor_does_not_answer() {
     let out = accepted(
         "a_candidate_of_another_constructor_does_not_answer",
-        "next = tracked function (none: Seat(.Zero), some: Seat(.Succ(.Zero))) -> (none) {\n\
+        "next = tracked function (none: Seat(.Zero), some: Seat(.Successor(.Zero))) -> (none) {\n\
          \x20   sit_next();\n\
          };\n",
     );
@@ -564,15 +564,15 @@ fn a_tuple_of_tokens_is_built_field_by_field() {
 fn eight_builds_nest_in_one_request() {
     accepted(
         "eight_builds_nest_in_one_request",
-        "pub N1 = tracked type { pub N1(token: Token) };\n\
-         pub N2 = tracked type { pub N2(inner: N1) };\n\
-         pub N3 = tracked type { pub N3(inner: N2) };\n\
-         pub N4 = tracked type { pub N4(inner: N3) };\n\
-         pub N5 = tracked type { pub N5(inner: N4) };\n\
-         pub N6 = tracked type { pub N6(inner: N5) };\n\
-         pub N7 = tracked type { pub N7(inner: N6) };\n\
-         pub N8 = tracked type { pub N8(inner: N7) };\n\
-         extern take_deep: tracked function (deep: N8);\n\
+        "public N1 = tracked type { public N1(token: Token) };\n\
+         public N2 = tracked type { public N2(inner: N1) };\n\
+         public N3 = tracked type { public N3(inner: N2) };\n\
+         public N4 = tracked type { public N4(inner: N3) };\n\
+         public N5 = tracked type { public N5(inner: N4) };\n\
+         public N6 = tracked type { public N6(inner: N5) };\n\
+         public N7 = tracked type { public N7(inner: N6) };\n\
+         public N8 = tracked type { public N8(inner: N7) };\n\
+         external take_deep: tracked function (deep: N8);\n\
          deep = tracked function (token: Token) {\n\
          \x20   take_deep();\n\
          };\n",
@@ -906,16 +906,16 @@ fn nine_builds_nested_in_one_request_are_refused() {
     refused(
         "nine_builds_nested_in_one_request_are_refused",
         "LUS9006",
-        "pub N1 = tracked type { pub N1(token: Token) };\n\
-         pub N2 = tracked type { pub N2(inner: N1) };\n\
-         pub N3 = tracked type { pub N3(inner: N2) };\n\
-         pub N4 = tracked type { pub N4(inner: N3) };\n\
-         pub N5 = tracked type { pub N5(inner: N4) };\n\
-         pub N6 = tracked type { pub N6(inner: N5) };\n\
-         pub N7 = tracked type { pub N7(inner: N6) };\n\
-         pub N8 = tracked type { pub N8(inner: N7) };\n\
-         pub N9 = tracked type { pub N9(inner: N8) };\n\
-         extern take_deep: tracked function (deep: N9);\n\
+        "public N1 = tracked type { public N1(token: Token) };\n\
+         public N2 = tracked type { public N2(inner: N1) };\n\
+         public N3 = tracked type { public N3(inner: N2) };\n\
+         public N4 = tracked type { public N4(inner: N3) };\n\
+         public N5 = tracked type { public N5(inner: N4) };\n\
+         public N6 = tracked type { public N6(inner: N5) };\n\
+         public N7 = tracked type { public N7(inner: N6) };\n\
+         public N8 = tracked type { public N8(inner: N7) };\n\
+         public N9 = tracked type { public N9(inner: N8) };\n\
+         external take_deep: tracked function (deep: N9);\n\
          deep = tracked function (token: Token) {\n\
          \x20   take_deep();\n\
          };\n",

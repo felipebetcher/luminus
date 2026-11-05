@@ -338,7 +338,7 @@ fn run(args: &[String]) -> Option<Command> {
     }))
 }
 
-/// Reads one thing to link at `args[at]` into `link`: `-l NAME` or `-lNAME`,
+/// Reads one thing to link at `arguments[at]` into `link`: `-l NAME` or `-lNAME`,
 /// `-L DIR` or `-LDIR`, or a path that ends in `.c`, `.o` or `.a`. Gives how
 /// many arguments it took, `Some(None)` when the argument is none of these,
 /// and `None` when `-l` or `-L` has no value.

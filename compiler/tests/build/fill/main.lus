@@ -20,7 +20,7 @@ zeros = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, 
     match zero[1234] == 0 { .Yes { puts(text = "2000 words are 0"); } .No { puts(text = "the zeros are wrong"); } };
 };
 
-halves = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+two_halves_sum_to_whole = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     // 257 is the byte 1 twice.
     ones: Array(u16, 40) = [257; 40];
     match ones[39] == 257 { .Yes { puts(text = "40 halves are 257"); } .No { puts(text = "the halves are wrong"); } };
@@ -35,6 +35,6 @@ records = function (done: List(Event), host: Host(done)) -> (host: Host(append(_
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
     words();
     zeros();
-    halves();
+    two_halves_sum_to_whole();
     records();
 };

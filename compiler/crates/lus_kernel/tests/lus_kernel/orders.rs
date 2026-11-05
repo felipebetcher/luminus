@@ -235,7 +235,7 @@ fn keyed_flag() -> String {
     let text = edited(
         &flag(),
         "    mask: Mask(thread, bound),\n) -> (stake, seen, mask) {",
-        "    mask: Mask(thread, bound),\n    o: const atomic.Order,\n) -> (stake, seen, mask) {",
+        "    mask: Mask(thread, bound),\n    o: constant atomic.Order,\n) -> (stake, seen, mask) {",
     );
     let text = edited(
         &text,
@@ -244,14 +244,14 @@ fn keyed_flag() -> String {
     );
     let text = edited(
         &text,
-        "    wait(at = done.ref);",
-        "    waits(at = done.ref, o = .Acquire);",
+        "    wait(at = done.pointer);",
+        "    waits(at = done.pointer, o = .Acquire);",
     );
     let at = text.find("main = function").expect("`main` in the text");
     let (before, after) = text.split_at(at);
     format!(
         "{before}waits = function (\n\
-         \x20   at: Ref(u64),\n\
+         \x20   at: Pointer(u64),\n\
          \x20   id: Name,\n\
          \x20   name: Name,\n\
          \x20   thread: ThreadId,\n\
@@ -261,7 +261,7 @@ fn keyed_flag() -> String {
          \x20   stake: Stake(name, _),\n\
          \x20   seen: Seen(at, id, _),\n\
          \x20   mask: Mask(thread, bound),\n\
-         \x20   o: const atomic.Order,\n\
+         \x20   o: constant atomic.Order,\n\
          ) -> (stake, seen, mask) {{\n\
          \x20   wait(at, above = above, o = o)\n\
          }};\n\

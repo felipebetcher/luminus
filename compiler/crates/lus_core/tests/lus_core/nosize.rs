@@ -6,7 +6,7 @@
 //! constructors whose results unify or may unify.
 //!
 //! The types are the ones `lang.md` 3.3 names: `Equal`, `Accessible`, `Unit`, `Empty`,
-//! `Le`, `Decision`, `Nat`, `List`, and a `Chain`-like type that holds itself.
+//! `NaturalLessOrEqual`, `Decision`, `Natural`, `List`, and a `Chain`-like type that holds itself.
 
 use lus_core::check::nosize::{
     NoSize, SizeReason, SizedField, UnifyingCtors, covers, is_hypothesis, no_size, no_size_at,
@@ -120,7 +120,7 @@ fn two_ctors(reason: &SizeReason) -> &UnifyingCtors {
     }
 }
 
-/// `extern name: Type;`, and the term that names it.
+/// `external name: Type;`, and the term that names it.
 fn extern_type(b: &mut Builder, name: &str) -> (GlobalId, TermId) {
     let sort = b.sort();
     let id = b.declare_global(name, sort, None, Unfold::Transparent, GlobalKind::Extern);
@@ -133,7 +133,7 @@ fn extern_type(b: &mut Builder, name: &str) -> (GlobalId, TermId) {
     (id, ty)
 }
 
-/// `extern name: linear Type;`, which is in no table of the backend, and the term
+/// `external name: linear Type;`, which is in no table of the backend, and the term
 /// that names it.
 fn token_type(b: &mut Builder, name: &str) -> (GlobalId, TermId) {
     let sort = b.sort();
@@ -142,8 +142,8 @@ fn token_type(b: &mut Builder, name: &str) -> (GlobalId, TermId) {
     (id, ty)
 }
 
-/// `extern name: function (T: Type) -> Type;`, a declared type former such as
-/// `Thread`, and in the backend's table when `in_table` says so, as `Ref` is.
+/// `external name: function (T: Type) -> Type;`, a declared type former such as
+/// `Thread`, and in the backend's table when `in_table` says so, as `Pointer` is.
 fn one_parameter(b: &mut Builder, name: &str, in_table: bool) -> GlobalId {
     let sort = b.sort();
     let param = b.erased("T", sort);
@@ -176,16 +176,16 @@ fn list(b: &mut Builder) -> (TypeConId, CtorId, CtorId) {
     (id, nil, cons)
 }
 
-/// `Le(m: Nat, n: Nat)` of the prelude: `m` is a parameter and `n` an index.
+/// `NaturalLessOrEqual(m: Natural, n: Natural)` of the prelude: `m` is a parameter and `n` an index.
 fn le(p: &mut Prelude) -> (TypeConId, CtorId, CtorId) {
     let nat = p.nat_ty;
     let param = p.b.written(Written::Ghost, "m", nat);
     let index = p.b.written(Written::Ghost, "n", nat);
-    let id = p.b.declare_type("Le", &[param], &[index]);
-    // `le_refl: Le(m, m)`: under the parameter alone, `m` is index 0.
+    let id = p.b.declare_type("NaturalLessOrEqual", &[param], &[index]);
+    // `view_less_or_equal_is_reflexive: NaturalLessOrEqual(m, m)`: under the parameter alone, `m` is index 0.
     let same = p.b.var(0);
-    let le_refl = p.b.declare_ctor(id, "le_refl", &[], &[same]);
-    // `le_step(k: Nat, rest: Le(m, k)): Le(m, succ(k))`.
+    let le_refl = p.b.declare_ctor(id, "view_less_or_equal_is_reflexive", &[], &[same]);
+    // `le_step(k: Natural, rest: NaturalLessOrEqual(m, k)): NaturalLessOrEqual(m, successor(k))`.
     let k = p.b.written(Written::Ghost, "k", nat);
     let former = p.b.type_con(id);
     let (m, smaller) = (p.b.var(1), p.b.var(0));
@@ -239,7 +239,7 @@ fn a_declared_type_in_the_table_has_a_size() {
     let region = Region::new();
     let mut b = Builder::new();
     let (byte_id, byte_ty) = extern_type(&mut b, "Byte");
-    let ptr = one_parameter(&mut b, "Ref", true);
+    let ptr = one_parameter(&mut b, "Pointer", true);
     let head = b.global(ptr);
     let applied = b.app(head, &[byte_ty]);
     let (mut cx, mut levels, values) = settle(&region, b, &[byte_ty, applied], 0);
@@ -311,9 +311,9 @@ fn a_tuple_of_no_fields_has_no_size() {
 fn a_field_of_a_tuple_stands_under_the_fields_before_it() {
     let region = Region::new();
     let mut b = Builder::new();
-    let ptr = one_parameter(&mut b, "Ref", true);
+    let ptr = one_parameter(&mut b, "Pointer", true);
     let sort = b.sort();
-    // `tuple (T: Type, linear p: Ref(T))`: the second field reads the first.
+    // `tuple (T: Type, linear p: Pointer(T))`: the second field reads the first.
     let param = b.written(Written::Ghost, "T", sort);
     let head = b.global(ptr);
     let earlier = b.var(0);
@@ -410,7 +410,7 @@ fn nat_takes_a_tag() {
     let (mut cx, mut levels, values) = settle(&region, b, &[former], 0);
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
     let found = two_ctors(why(&answer));
-    // The runtime field of `succ` is `Nat` itself, which counts as having no
+    // The runtime field of `successor` is `Natural` itself, which counts as having no
     // size, so what is blamed is the pair of constructors.
     assert_eq!((found.first, found.second), (zero, succ));
     assert!(found.equation.is_none());
@@ -433,7 +433,7 @@ fn a_type_whose_results_cannot_unify_has_no_size() {
 #[test]
 fn an_equation_left_open_counts_as_may_unify() {
     let region = Region::new();
-    // `add(a, b)` against `succ(k)` fits no rule of `lang.md` 2.6, so the
+    // `natural_sum(a, b)` against `successor(k)` fits no rule of `lang.md` 2.6, so the
     // answer is neither yes nor no and the type has a size.
     let mut p = Prelude::new(false);
     let nat = p.nat_ty;
@@ -466,8 +466,8 @@ fn an_equation_left_open_counts_as_may_unify() {
 #[test]
 fn the_parameters_of_the_application_are_what_the_fields_are_read_under() {
     let region = Region::new();
-    // `Le(zero, n)`: `le_refl` gives `Le(zero, zero)` and `le_step` gives
-    // `Le(zero, succ(k))`, and `zero` is not a `succ`, so nothing tells them
+    // `NaturalLessOrEqual(zero, n)`: `view_less_or_equal_is_reflexive` gives `NaturalLessOrEqual(zero, zero)` and `le_step` gives
+    // `NaturalLessOrEqual(zero, successor(k))`, and `zero` is not a `successor`, so nothing tells them
     // apart at runtime. With an unknown `m` the two may be the same type.
     let mut p = Prelude::new(false);
     let (id, le_refl, le_step) = le(&mut p);
@@ -488,7 +488,7 @@ fn the_parameters_of_the_application_are_what_the_fields_are_read_under() {
 #[test]
 fn a_runtime_field_with_a_size_is_what_is_blamed_first() {
     let region = Region::new();
-    // `List(Byte)`: `cons` holds a `Byte`, which is `extern`.
+    // `List(Byte)`: `cons` holds a `Byte`, which is `external`.
     let mut b = Builder::new();
     let (byte_id, byte_ty) = extern_type(&mut b, "Byte");
     let (id, _, cons) = list(&mut b);
@@ -532,7 +532,7 @@ fn an_erased_field_of_a_function_type_costs_nothing() {
     let small = b.written(Written::Ghost, "y", carrier);
     let arrow = b.pi(&[small], inner);
     let below = b.written(Written::Ghost, "below", arrow);
-    b.declare_ctor(erased, "acc", &[below], &[]);
+    b.declare_ctor(erased, "accessible", &[below], &[]);
     let applied = b.app(former, &[carrier]);
 
     let sort = b.sort();
@@ -603,7 +603,7 @@ fn a_field_is_read_at_its_class_at_the_instance() {
     let of_num = p.b.app(head, &[num]);
     let of_heap = p.b.app(head, &[heap]);
     let (mut cx, mut levels, values) = settle(&region, p.b, &[of_nat, of_num, of_heap], 0);
-    // `Nat` is of class `ghost`: the field is not there, and its two
+    // `Natural` is of class `ghost`: the field is not there, and its two
     // constructors ask for no tag.
     assert!(judge(&mut cx, &mut levels, 0, &at(&values, 0)).is_yes());
     // A `Byte` is there, and has a size.
@@ -625,7 +625,7 @@ fn a_tuple_field_is_read_at_its_class() {
     let ghost = p.b.written(Written::Ghost, "x", num);
     let with_ghost = p.b.tuple_ty(&[n, ghost]);
     let (mut cx, mut levels, values) = settle(&region, p.b, &[with_num, with_ghost], 0);
-    // `n` is a `Nat`, of class `ghost`: the first field that has a size is `x`.
+    // `n` is a `Natural`, of class `ghost`: the first field that has a size is `x`.
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
     assert_eq!(field(why(&answer)).field, 1);
     // Written `ghost`, a `Byte` is not there either.
@@ -849,7 +849,7 @@ fn a_type_a_hypothesis_speaks_of_has_no_size() {
     let region = Region::new();
     // The last rule of `lang.md` 3.3: `NoSize(T)` in scope says that a `T`
     // occupies nothing, whatever the five rules would read of it. Here the
-    // type is an `extern`, which by rule 1 has a size.
+    // type is an `external`, which by rule 1 has a size.
     let mut b = Builder::new();
     let head = no_size_former(&mut b);
     let (_, block) = extern_type(&mut b, "Block");
@@ -877,8 +877,8 @@ fn a_hypothesis_about_another_type_says_nothing() {
 
 // ---- a hypothesis about a family: first-order matching ----------------------
 
-/// `extern P: function (a: Nat, b: Nat) -> Type;` and `extern Q: function (a:
-/// Nat) -> Type;`, two families with a size that only a hypothesis can say
+/// `external P: function (a: Natural, b: Natural) -> Type;` and `external Q: function (a:
+/// Natural) -> Type;`, two families with a size that only a hypothesis can say
 /// otherwise of, and the head `NoSize`.
 struct Family {
     p: Prelude,
@@ -902,7 +902,7 @@ fn family() -> Family {
     let ty = p.b.pi(&[a], sort);
     let one =
         p.b.declare_global("Q", ty, None, Unfold::Transparent, GlobalKind::Extern);
-    // `Q` stands where `Ref` does in the backend's table, so it has a size.
+    // `Q` stands where `Pointer` does in the backend's table, so it has a size.
     p.b.signature
         .builtins_mut()
         .set(Known::MemoryRef, Found::Global(one));
@@ -915,7 +915,7 @@ fn family() -> Family {
 }
 
 impl Family {
-    /// `function (s: Nat) -> NoSize(S)`, where `subject` writes `S` with `s`
+    /// `function (s: Natural) -> NoSize(S)`, where `subject` writes `S` with `s`
     /// as index 0.
     fn hypothesis(&mut self, subject: impl Fn(&mut Family) -> TermId) -> TermId {
         let said_of = subject(self);
@@ -950,7 +950,7 @@ fn covered(f: Family, hypothesis: TermId, ty: TermId, depth: u32) -> bool {
 
 #[test]
 fn a_family_covers_the_member_its_parameter_matches() {
-    // `function (s: Nat) -> NoSize(Q(s))` covers `Q(3)`, with `s = 3`.
+    // `function (s: Natural) -> NoSize(Q(s))` covers `Q(3)`, with `s = 3`.
     let mut f = family();
     let one = f.one;
     let hypothesis = f.hypothesis(|f| {
@@ -966,7 +966,7 @@ fn a_family_covers_the_member_its_parameter_matches() {
 fn a_family_covers_it_through_the_judgment() {
     let region = Region::new();
     // The same hypothesis, handed to the judgment as a hypothesis in scope:
-    // `Q(3)` is an `extern` applied, which has a size by rule 1, and the
+    // `Q(3)` is an `external` applied, which has a size by rule 1, and the
     // hypothesis says otherwise (`lang.md` 3.3, the last rule).
     let mut f = family();
     let one = f.one;
@@ -985,8 +985,8 @@ fn a_family_covers_it_through_the_judgment() {
 
 #[test]
 fn an_unknown_binds_once_and_is_compared_by_conversion_after() {
-    // `function (s: Nat) -> NoSize(P(s, s))`: `s` binds to the first `3`, and
-    // the second place is compared with it by conversion, so `add(1, 2)`
+    // `function (s: Natural) -> NoSize(P(s, s))`: `s` binds to the first `3`, and
+    // the second place is compared with it by conversion, so `natural_sum(1, 2)`
     // there is `3`, and `4` is not.
     let mut f = family();
     let two = f.two;
@@ -1014,7 +1014,7 @@ fn an_unknown_binds_once_and_is_compared_by_conversion_after() {
 
 #[test]
 fn an_unknown_applied_to_arguments_is_refused() {
-    // `function (F: function (n: Nat) -> Type) -> NoSize(F(3))` against
+    // `function (F: function (n: Natural) -> Type) -> NoSize(F(3))` against
     // `Q(3)`: `F` would have to be a function, and a first-order match never
     // finds one, even where `F = Q` would do.
     let mut f = family();
@@ -1077,8 +1077,8 @@ fn a_solution_that_reaches_the_base_is_refused() {
 
 #[test]
 fn a_literal_is_peeled_against_succ() {
-    // `function (s: Nat) -> NoSize(Q(succ(s)))` covers `Q(3)` with `s = 2`,
-    // since a closed number counts as `succ` of the one before it
+    // `function (s: Natural) -> NoSize(Q(successor(s)))` covers `Q(3)` with `s = 2`,
+    // since a closed number counts as `successor` of the one before it
     // (`lang.md` 2.11), and does not cover `Q(0)`.
     let mut f = family();
     let one = f.one;
@@ -1105,7 +1105,7 @@ fn a_literal_is_peeled_against_succ() {
 
 #[test]
 fn a_family_whose_parameter_is_not_in_its_subject_covers_nothing() {
-    // `function (s: Nat) -> NoSize(Q(3))` says nothing of which `s`, so the
+    // `function (s: Natural) -> NoSize(Q(3))` says nothing of which `s`, so the
     // match leaves it unbound and the hypothesis covers nothing.
     let mut f = family();
     let one = f.one;
@@ -1118,7 +1118,7 @@ fn a_family_whose_parameter_is_not_in_its_subject_covers_nothing() {
     assert!(!covered(f, hypothesis, ty, 0));
 }
 
-/// `extern name: function (binders) -> Type;` in the fixture, one more family
+/// `external name: function (binders) -> Type;` in the fixture, one more family
 /// with a size.
 fn declare_family(f: &mut Family, name: &str, binders: &[Binder]) -> GlobalId {
     let sort = f.p.b.sort();
@@ -1127,7 +1127,7 @@ fn declare_family(f: &mut Family, name: &str, binders: &[Binder]) -> GlobalId {
         .declare_global(name, ty, None, Unfold::Transparent, GlobalKind::Extern)
 }
 
-/// `extern K: function (T: Type, a: Nat, b: Nat) -> Type;`, a family whose
+/// `external K: function (T: Type, a: Natural, b: Natural) -> Type;`, a family whose
 /// first argument is a sort, so that comparing it records level equalities.
 fn sorted_family(f: &mut Family) -> GlobalId {
     let sort = f.p.b.sort();
@@ -1138,7 +1138,7 @@ fn sorted_family(f: &mut Family) -> GlobalId {
     declare_family(f, "K", &[t, a, c])
 }
 
-/// `function (s: Nat) -> NoSize(K(Type, s, s))` against `K(Type, 3, last)`,
+/// `function (s: Natural) -> NoSize(K(Type, s, s))` against `K(Type, 3, last)`,
 /// where each `Type` has a level of its own. It gives whether the hypothesis
 /// covers the type, and how many level constraints the graph gained.
 fn sorted_match(last: u64) -> (bool, u32) {
@@ -1180,7 +1180,7 @@ fn a_match_that_holds_records_the_levels_of_the_last_comparison_only() {
 
 #[test]
 fn a_subject_of_another_head_covers_nothing() {
-    // `function (s: Nat) -> NoSize(Q(s))` against `P(3, 3)`.
+    // `function (s: Natural) -> NoSize(Q(s))` against `P(3, 3)`.
     let mut f = family();
     let (one, two) = (f.one, f.two);
     let hypothesis = f.hypothesis(|f| {
@@ -1194,9 +1194,9 @@ fn a_subject_of_another_head_covers_nothing() {
 
 #[test]
 fn an_unknown_under_a_lambda_is_refused() {
-    // `extern L: function (a: Nat, f: function (x: Nat) -> Nat) -> Type;`
-    // `function (s: Nat) -> NoSize(L(s, function (x: Nat) { s }))` against
-    // `L(3, function (x: Nat) { 3 })`. With `s = 3` the instance would be the
+    // `external L: function (a: Natural, f: function (x: Natural) -> Natural) -> Type;`
+    // `function (s: Natural) -> NoSize(L(s, function (x: Natural) { s }))` against
+    // `L(3, function (x: Natural) { 3 })`. With `s = 3` the instance would be the
     // type, and yet a first-order match does not go under a binder.
     let mut f = family();
     let nat = f.p.nat_ty;
@@ -1224,9 +1224,9 @@ fn an_unknown_under_a_lambda_is_refused() {
 
 #[test]
 fn an_unknown_under_a_function_type_is_refused() {
-    // `extern F: function (a: Nat, T: Type) -> Type;`
-    // `function (s: Nat) -> NoSize(F(s, function (x: Q(s)) -> Nat))` against
-    // `F(3, function (x: Q(3)) -> Nat)`: a function type is no first-order
+    // `external F: function (a: Natural, T: Type) -> Type;`
+    // `function (s: Natural) -> NoSize(F(s, function (x: Q(s)) -> Natural))` against
+    // `F(3, function (x: Q(3)) -> Natural)`: a function type is no first-order
     // shape either.
     let mut f = family();
     let one = f.one;
@@ -1256,7 +1256,7 @@ fn an_unknown_under_a_function_type_is_refused() {
 #[test]
 fn a_meta_in_the_type_is_refused_where_the_subject_has_a_shape() {
     let region = Region::new();
-    // `function (s: Nat) -> NoSize(Q(succ(s)))` against `Q(?m)`: nothing says
+    // `function (s: Natural) -> NoSize(Q(successor(s)))` against `Q(?m)`: nothing says
     // yet what `?m` is, so no `s` can be read off it.
     let mut f = family();
     let one = f.one;
@@ -1283,7 +1283,7 @@ fn a_meta_in_the_type_is_refused_where_the_subject_has_a_shape() {
     )));
 }
 
-// ---- arrays, `Ref` and `Str` --------------------------------------------------
+// ---- arrays, `Pointer` and `Text` --------------------------------------------------
 
 /// The types a test of the memory fixture asks about, each under one
 /// variable `a: Place`, judged in a context of one variable.

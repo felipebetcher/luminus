@@ -21,7 +21,7 @@ use lus_kernel::value::{Elim, Env, Value, ValueKind};
 
 #[test]
 fn the_address_of_a_field_in_the_program_is_the_address_of_its_cell() {
-    // x = function (p: Ref(Point)) -> Ref(u64) { p.y.ref };
+    // x = function (p: Pointer(Point)) -> Pointer(u64) { p.y.ref };
     let mut fm = Fm::new();
     let u = fm.u64();
     let params = [plain("p", fm.ref_of(E::Con(fm.point)))];
@@ -31,17 +31,17 @@ fn the_address_of_a_field_in_the_program_is_the_address_of_its_cell() {
 
 #[test]
 fn the_cell_of_a_field_that_mentions_another_has_the_type_with_it_left_out() {
-    // data = function (p: Ref(Buf)) -> Ref((cap: ghost u64, self: Rows(cap))) {
+    // data = function (p: Pointer(Buf)) -> Pointer((cap: ghost u64, self: Rows(cap))) {
     //     at = p.data.ref; at
     // };
     let mut fm = Fm::new();
     let u = fm.u64();
     let cell_ty = E::TupleTy(vec![
-        ("#cap".to_string(), Written::Ghost, u),
+        ("#capacity".to_string(), Written::Ghost, u),
         (
             "self".to_string(),
             Written::None,
-            call(E::Global(fm.rows), &[v("#cap")]),
+            call(E::Global(fm.rows), &[v("#capacity")]),
         ),
     ]);
     let params = [plain("p", fm.ref_of(E::Con(fm.buf)))];
@@ -57,7 +57,7 @@ fn a_string_literal_is_an_address_its_bytes_and_a_fact() {
     let text = E::Closed(fm.c.str_ty);
     let hello = || "hello".to_string();
     fm.function("address", &[], fm.ref_of(text.clone()), E::Str(hello()));
-    // The bytes are a `Str`, which stands in an erased position.
+    // The bytes are a `Text`, which stands in an erased position.
     let same = fm.eq(text.clone(), E::Bytes(hello()), E::Bytes(hello()));
     fm.fact("bytes", same, fm.refl(text.clone(), E::Bytes(hello())));
     let content = fm.init(text.clone(), E::Bytes(hello()));
@@ -86,7 +86,7 @@ fn the_address_of_a_constant_is_a_value_form_and_comes_with_its_fact() {
     fm.accepted();
 }
 
-/// `.ref` of a key or of a local constant: the address of a value form in
+/// `.pointer` of a key or of a local constant: the address of a value form in
 /// static data, with its `Frozen` (`lang.md` 2.15). Two of one value are one
 /// address.
 #[test]
@@ -111,7 +111,7 @@ fn the_address_of_a_closed_value_is_a_value_form_and_comes_with_its_fact() {
 #[test]
 fn splits_holds_of_a_type_whose_tokens_all_have_a_part() {
     let mut fm = Fm::new();
-    // claim = function (at: Ref(u64)) -> Splits(Held(at)) { _ };
+    // claim = function (at: Pointer(u64)) -> Splits(Held(at)) { _ };
     let u = fm.u64();
     let held = call(E::Con(fm.held), &[v("at")]);
     let goal = call(E::Global(fm.c.splits), &[held]);
@@ -150,7 +150,7 @@ impl Arrays {
     fn new() -> Arrays {
         let mut fm = Fm::new();
         let b = &mut fm.c.b;
-        // List = ghost type (T: Type) { Nil, Cons(head: T, tail: List(T)) };
+        // List = ghost type (T: Type) { Nil, Prepend(head: T, tail: List(T)) };
         let sort = b.sort();
         let t = b.erased("T", sort);
         let list = b.declare_type("List", &[t], &[]);
@@ -161,13 +161,13 @@ impl Arrays {
         let elem = b.var(1);
         let tail_ty = b.app(list_head, &[elem]);
         let tail = b.written(Written::None, "tail", tail_ty);
-        let cons = b.declare_ctor(list, "Cons", &[head, tail], &[]);
+        let cons = b.declare_ctor(list, "Prepend", &[head, tail], &[]);
         let Some(nat) = b.signature.builtins().type_con(Known::PreludeNat) else {
-            panic!("the fixture has no `Nat`");
+            panic!("the fixture has no `Natural`");
         };
         let nat = E::Con(nat);
         let sort = E::Closed(fm.c.b.sort());
-        // extern Array: function (T: Type, n: Nat) -> Type;
+        // extern Array: function (T: Type, n: Natural) -> Type;
         let array = fm.declare(
             "Array",
             &[plain("T", sort.clone()), plain("n", nat.clone())],
@@ -176,7 +176,7 @@ impl Arrays {
         );
         let array_of = |elem: E, len: E| call(E::Global(array), &[elem, len]);
         let at_array = fm.ref_of(array_of(v("T"), v("n")));
-        // extern at_cell: ghost function (T: Type, n: Nat, at: Ref(Array(T, n)), i: Nat) -> Ref(T);
+        // extern at_cell: ghost function (T: Type, n: Natural, at: Pointer(Array(T, n)), i: Natural) -> Pointer(T);
         let at_cell = fm.declare(
             "at_cell",
             &[
@@ -188,8 +188,8 @@ impl Arrays {
             fm.ref_of(v("T")),
             PiClass::Computed,
         );
-        // extern index: function (T: Type, n: Nat, at: Ref(Array(T, n)), i: u64,
-        //     inside: ghost Unit) -> (cell: Ref(T), same: ghost Unit);
+        // extern index: function (T: Type, n: Natural, at: Pointer(Array(T, n)), i: u64,
+        //     inside: ghost Unit) -> (cell: Pointer(T), same: ghost Unit);
         let given = E::TupleTy(vec![
             ("#cell".to_string(), Written::None, fm.ref_of(v("T"))),
             ("#same".to_string(), Written::Ghost, fm.unit()),
@@ -349,7 +349,7 @@ fn a_constant_table(arrays: &mut Arrays) -> GlobalId {
             .signature
             .builtins()
             .type_con(Known::PreludeNat)
-            .unwrap_or_else(|| panic!("the fixture has no `Nat`")),
+            .unwrap_or_else(|| panic!("the fixture has no `Natural`")),
     );
     let list_of = |elem: E| call(list.clone(), &[elem]);
     let content_of = |elem: E| call(content.clone(), &[elem]);
@@ -360,7 +360,7 @@ fn a_constant_table(arrays: &mut Arrays) -> GlobalId {
         list_of(content_of(v("T"))),
         PiClass::Computed,
     );
-    // extern replicate: function (T: Type, n: Nat, item: T) -> List(T);
+    // extern replicate: function (T: Type, n: Natural, item: T) -> List(T);
     let replicate = arrays.fm.declare(
         "replicate",
         &[plain("T", sort), plain("n", nat), plain("item", v("T"))],
@@ -377,7 +377,7 @@ fn a_constant_table(arrays: &mut Arrays) -> GlobalId {
 
 #[test]
 fn the_fact_of_the_address_of_a_constant_array_holds_its_name() {
-    // The content is `.Init` of the name, as a type names the constant
+    // The content is `.Initialized` of the name, as a type names the constant
     // (`lang.md` 2.10, 2.15, 4.6).
     let mut arrays = Arrays::new();
     let table = a_constant_table(&mut arrays);
@@ -420,7 +420,7 @@ fn the_name_of_a_constant_array_unfolds_to_its_cells_and_not_to_its_values() {
 
 #[test]
 fn a_read_through_the_address_of_an_element_reads_that_element() {
-    // `index` gives `at_cell(at, nat(i))`, the cell at `i` inside the cell
+    // `index` gives `at_cell(at, natural(i))`, the cell at `i` inside the cell
     // of the array, and a read through it reads that cell (`lang.md` 2.10).
     let mut arrays = Arrays::new();
     let u = arrays.fm.u64();
@@ -471,7 +471,7 @@ fn a_write_through_the_address_of_an_element_changes_that_element_only() {
 
 #[test]
 fn an_index_that_is_not_below_the_length_stops_the_run_at_index() {
-    // `index` owes `Lt(nat(i), n)`: given 4 of an array of 4 the run stops
+    // `index` owes `NaturalLess(natural(i), n)`: given 4 of an array of 4 the run stops
     // there, and no address past the end is made (`lang.md` 2.10, 2.15).
     let mut arrays = Arrays::new();
     let u = arrays.fm.u64();
@@ -532,7 +532,7 @@ fn in_a_point(fm: &Fm, more: &[(&str, E, E)], result: E) -> E {
 
 #[test]
 fn a_read_through_the_address_of_a_field_reads_that_field() {
-    // `x.y.ref` is the cell of `y` inside the cell of the point (`lang.md`
+    // `x.y.pointer` is the cell of `y` inside the cell of the point (`lang.md`
     // 2.10).
     let mut fm = Fm::new();
     let u = fm.u64();
@@ -641,9 +641,9 @@ fn rows_of(fm: &Fm) -> CtorId {
     }
 }
 
-// ---- what `const` computes of memory ----------------------------------------------
+// ---- what `constant` computes of memory ----------------------------------------------
 
-/// What the strict evaluator of `const` gives for a call of the function
+/// What the strict evaluator of `constant` gives for a call of the function
 /// `id` of no binder, which gives a `u64` (`lang.md` 2.15).
 fn computed(fm: &mut Fm, id: lus_core::ids::GlobalId) -> Result<Option<u64>, lus_kernel::Why> {
     use lus_kernel::strict::{self, Outcome};
@@ -666,7 +666,7 @@ fn computed(fm: &mut Fm, id: lus_core::ids::GlobalId) -> Result<Option<u64>, lus
 
 #[test]
 fn the_cell_of_a_field_that_mentions_another_is_read_and_written_at_its_some_type() {
-    // `data: Rows(cap)` mentions `cap`, so its cell is of `(cap: ghost u64,
+    // `data: Rows(capacity)` mentions `capacity`, so its cell is of `(capacity: ghost u64,
     // self: Rows(cap))`: a read gives the field as its `self`, with `cap`
     // left out erased and no cell (`lang.md` 2.3, 2.10), and a write puts
     // the field alone in the cell.
@@ -676,11 +676,11 @@ fn the_cell_of_a_field_that_mentions_another_is_read_and_written_at_its_some_typ
     let rows = rows_of(&fm);
     let rows_at = |n: u64| call(E::Ctor(rows), &[lit(n)]);
     let some = E::TupleTy(vec![
-        ("#cap".to_string(), Written::Ghost, u.clone()),
+        ("#capacity".to_string(), Written::Ghost, u.clone()),
         (
             "self".to_string(),
             Written::None,
-            call(E::Global(fm.rows), &[v("#cap")]),
+            call(E::Global(fm.rows), &[v("#capacity")]),
         ),
     ]);
     let value = call(E::Ctor(fm.buf_of), &[lit(3), rows_at(3)]);
@@ -712,8 +712,8 @@ fn the_cell_of_a_field_that_mentions_another_is_read_and_written_at_its_some_typ
                 if *ctor == rows && args.first().and_then(word_of) == Some(3))),
         "{got:?}"
     );
-    // A write of `(cap = 5, self = .Rows(5))` changes `data` and leaves
-    // `cap`: the mend checks the two against each other, not the write.
+    // A write of `(capacity = 5, self = .Rows(5))` changes `data` and leaves
+    // `capacity`: the mend checks the two against each other, not the write.
     let written = tuple(some.clone(), &[lit(5), rows_at(5)]);
     let forget = fm.forget(some.clone(), data.clone(), lit(0), of("w", 0));
     let forgotten = fm.forgotten(some.clone(), data.clone());
@@ -756,9 +756,9 @@ fn a_local_cell_written_and_read_is_computed_by_const() {
 ///     x = cell(Point);
 ///     w = write(x.at, x.access, .Point(1, 2));
 ///     c = cut(w.access);
-///     f = forget(x.at.x, .Init(1), c.x);
+///     f = forget(x.at.x, .Initialized(1), c.x);
 ///     s = write(x.at.x, f.access, 9);
-///     m = mend(.Init(.Point(9, 2)), c.shell, s.access, c.y);
+///     m = mend(.Initialized(.Point(9, 2)), c.shell, s.access, c.y);
 ///     r = read(x.at, m);
 ///     done = end(x.frame, r.access);
 ///     r.got.x
@@ -852,7 +852,7 @@ fn a_field_of_a_local_record_written_through_a_cut_is_computed_by_const() {
 #[test]
 fn a_view_of_a_cell_as_another_type_is_stuck_in_const() {
     // `lang.md` 2.15: a cell of the checker's memory holds a value and not
-    // bytes, so `retype` has no equation there, and a `const` that reaches
+    // bytes, so `retype` has no equation there, and a `constant` that reaches
     // it is stuck at it.
     // viewed = function () -> u64 {
     //     x = cell(u64); p = retype(x.at); done = end(x.frame, x.access); 7

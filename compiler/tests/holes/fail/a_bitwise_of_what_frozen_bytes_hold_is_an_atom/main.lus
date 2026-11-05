@@ -13,8 +13,8 @@ main = function (host: Host(.Nil)) -> Exited {
     match memory.allocate(T = u64).made {
         .Some(value = (at)) {
             (values) = bytes.freeze_bytes(count = 8, at = bytes.bytes_of(at));
-            seen = at.deref;
-            again = at.deref;
+            seen = at.dereference;
+            again = at.dereference;
             memory.deallocate(at);
             close_heap();
             match seen == again {

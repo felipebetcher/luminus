@@ -1,14 +1,14 @@
-//! The reading of `Int`, of the integer types at every width, and of a
+//! The reading of `Integer`, of the integer types at every width, and of a
 //! product and a division by a literal, as problems of linear arithmetic
 //! (`lang.md` 3.1), on values built by hand with `lus_core::testing`.
 //!
 //! The fixture declares the names of `prelude.lus` and `machine.lus` that the
 //! reading knows. The functions are declared with no body: the reading names
-//! a call by its head and never computes one. `nat` and `int` take the keys
+//! a call by its head and never computes one. `natural` and `integer` take the keys
 //! of the type before the value, as `machine.lus` declares them.
 //!
 //! Every test checks the problem term by term. An unknown of the integer sort
-//! is never below zero, so what is checked first is how a term of type `Int`
+//! is never below zero, so what is checked first is how a term of type `Integer`
 //! is written with such unknowns.
 
 use lus_core::arith::linear::{BigInt, Linear, Unknown};
@@ -27,18 +27,18 @@ use lus_core::value::{Env, Value};
 
 // ---- the fixture ------------------------------------------------------------
 
-/// The names decided arithmetic reads of `Int` and of the integer types.
+/// The names decided arithmetic reads of `Integer` and of the integer types.
 struct Fixture {
     /// What made them. A test writes its terms with it.
     p: Prelude,
-    /// The term `Nat`.
+    /// The term `Natural`.
     nat_ty: TermId,
-    /// The term `Int`.
+    /// The term `Integer`.
     int_ty: TermId,
-    /// `.NonNegative` and `.Negative` of `Int`.
+    /// `.NonNegative` and `.Negative` of `Integer`.
     non_neg: CtorId,
     neg: CtorId,
-    /// `Le` and `Equal`, the type formers.
+    /// `NaturalLessOrEqual` and `Equal`, the type formers.
     le: TypeConId,
     eq: TypeConId,
     /// `Not`, the definition whose body is a function type.
@@ -46,16 +46,16 @@ struct Fixture {
     /// `.Unsigned` and `.Signed` of `Sign`.
     unsigned: CtorId,
     signed: CtorId,
-    /// `.W8`, `.W16`, `.W32` and `.W64` of `Width`.
+    /// `.Bits8`, `.Bits16`, `.Bits32` and `.Bits64` of `Width`.
     widths: [CtorId; 4],
-    /// `nat(width, x)` and `int(sign, width, x)`.
+    /// `natural(width, x)` and `integer(sign, width, x)`.
     nat_of: GlobalId,
     int_of: GlobalId,
-    /// The functions of `Nat` read by a literal.
+    /// The functions of `Natural` read by a literal.
     mul: GlobalId,
     div: GlobalId,
     rem: GlobalId,
-    /// The functions of `Int`.
+    /// The functions of `Integer`.
     int_diff: GlobalId,
     int_neg: GlobalId,
     int_add: GlobalId,
@@ -65,16 +65,16 @@ struct Fixture {
     int_rem: GlobalId,
     int_floor: GlobalId,
     int_mod: GlobalId,
-    /// The orders of `Int`.
+    /// The orders of `Integer`.
     int_le: GlobalId,
     int_lt: GlobalId,
-    /// `IntegerLess(a, b)`, a definition whose body is `IntLt(int(.Signed, .W8, a),
-    /// int(.Signed, .W8, b))`.
+    /// `MachineIntegerLess(a, b)`, a definition whose body is `MachineIntegerLess(integer(.Signed, .Bits8, a),
+    /// int(.Signed, .Bits8, b))`.
     less: GlobalId,
 }
 
 /// Declares a function of `count` arguments with no body. The reading never
-/// asks the type of an argument, so each one is written as a `Nat`.
+/// asks the type of an argument, so each one is written as a `Natural`.
 fn declare(p: &mut Prelude, name: &str, count: usize) -> GlobalId {
     let nat_ty = p.nat_ty;
     let binders: Vec<_> = (0..count)
@@ -89,18 +89,18 @@ impl Fixture {
         let mut p = Prelude::new(true);
         let nat_ty = p.nat_ty;
 
-        // Int = type { NonNeg(value: Nat), Neg(pred: Nat) };
-        let int = p.b.declare_type("Int", &[], &[]);
+        // Integer = type { NonNeg(value: Natural), Neg(pred: Natural) };
+        let int = p.b.declare_type("Integer", &[], &[]);
         let int_ty = p.b.type_con(int);
         let value = p.b.binder(Mark::Many, "value", nat_ty);
         let non_neg = p.b.declare_ctor(int, "NonNeg", &[value], &[]);
-        let pred = p.b.binder(Mark::Many, "pred", nat_ty);
+        let pred = p.b.binder(Mark::Many, "predecessor", nat_ty);
         let neg = p.b.declare_ctor(int, "Neg", &[pred], &[]);
 
-        // Le = type (m: Nat, n: Nat) { .. };
+        // NaturalLessOrEqual = type (m: Natural, n: Natural) { .. };
         let m = p.b.binder(Mark::Many, "m", nat_ty);
         let n = p.b.binder(Mark::Many, "n", nat_ty);
-        let le = p.b.declare_type("Le", &[m, n], &[]);
+        let le = p.b.declare_type("NaturalLessOrEqual", &[m, n], &[]);
 
         // Eq = type (T: Type, left: T, right: T) { .. };
         let sort = p.b.sort();
@@ -124,27 +124,27 @@ impl Fixture {
         let body = p.b.lam(&[prop], body);
         let not = p.b.define("Not", ty, body);
 
-        // Sign = type { Unsigned, Signed }; Width = type { W8, W16, W32, W64 };
+        // Sign = type { Unsigned, Signed }; Width = type { Bits8, Bits16, Bits32, Bits64 };
         let sign = p.b.declare_type("Sign", &[], &[]);
         let unsigned = p.b.declare_ctor(sign, "Unsigned", &[], &[]);
         let signed = p.b.declare_ctor(sign, "Signed", &[], &[]);
         let width = p.b.declare_type("Width", &[], &[]);
         let widths = [
-            p.b.declare_ctor(width, "W8", &[], &[]),
-            p.b.declare_ctor(width, "W16", &[], &[]),
-            p.b.declare_ctor(width, "W32", &[], &[]),
-            p.b.declare_ctor(width, "W64", &[], &[]),
+            p.b.declare_ctor(width, "Bits8", &[], &[]),
+            p.b.declare_ctor(width, "Bits16", &[], &[]),
+            p.b.declare_ctor(width, "Bits32", &[], &[]),
+            p.b.declare_ctor(width, "Bits64", &[], &[]),
         ];
 
-        let nat_of = declare(&mut p, "nat", 2);
-        let int_of = declare(&mut p, "int", 3);
-        let mul = declare(&mut p, "mul", 2);
+        let nat_of = declare(&mut p, "natural", 2);
+        let int_of = declare(&mut p, "integer", 3);
+        let mul = declare(&mut p, "natural_product", 2);
         let div = declare(&mut p, "div", 2);
         let rem = declare(&mut p, "rem", 2);
         let int_diff = declare(&mut p, "int_diff", 2);
         let int_neg = declare(&mut p, "int_neg", 1);
-        let int_add = declare(&mut p, "int_add", 2);
-        // int_sub = function (x, y) { int_add(x, int_neg(y)) };
+        let int_add = declare(&mut p, "integer_sum", 2);
+        // integer_difference = function (x, y) { integer_sum(x, int_neg(y)) };
         let x = p.b.binder(Mark::Many, "x", nat_ty);
         let y = p.b.binder(Mark::Many, "y", nat_ty);
         let ty = p.b.pi(&[x, y], nat_ty);
@@ -153,16 +153,16 @@ impl Fixture {
         let first = p.b.var(1);
         let body = p.call(int_add, &[first, negated]);
         let body = p.b.lam(&[x, y], body);
-        let int_sub = p.b.define("int_sub", ty, body);
-        let int_mul = declare(&mut p, "int_mul", 2);
+        let int_sub = p.b.define("integer_difference", ty, body);
+        let int_mul = declare(&mut p, "integer_product", 2);
         let int_div = declare(&mut p, "int_div", 2);
         let int_rem = declare(&mut p, "int_rem", 2);
         let int_floor = declare(&mut p, "int_floor", 2);
         let int_mod = declare(&mut p, "int_mod", 2);
-        let int_le = declare(&mut p, "IntLe", 2);
-        let int_lt = declare(&mut p, "IntLt", 2);
+        let int_le = declare(&mut p, "IntegerLessOrEqual", 2);
+        let int_lt = declare(&mut p, "IntegerLess", 2);
 
-        // Less = function (a, b) { IntLt(int(.Signed, .W8, a), int(.Signed, .W8, b)) };
+        // Less = function (a, b) { IntegerLess(int(.Signed, .Bits8, a), int(.Signed, .Bits8, b)) };
         let a = p.b.binder(Mark::Many, "a", nat_ty);
         let b = p.b.binder(Mark::Many, "b", nat_ty);
         let sort = p.b.sort();
@@ -176,7 +176,7 @@ impl Fixture {
         }
         let body = p.call(int_lt, &sides);
         let body = p.b.lam(&[a, b], body);
-        let less = p.b.define("IntegerLess", ty, body);
+        let less = p.b.define("MachineIntegerLess", ty, body);
 
         let builtins = p.b.signature.builtins_mut();
         builtins.set(Known::PreludeInt, Found::Type(int));
@@ -246,12 +246,12 @@ impl Fixture {
         self.p.b.var(ix)
     }
 
-    /// A literal of type `Nat`.
+    /// A literal of type `Natural`.
     fn nat(&mut self, value: u64) -> TermId {
         self.p.b.nat_lit(value)
     }
 
-    /// A literal of type `Int`: `.NonNegative(n)`, or `.Negative(n - 1)` for `-n`.
+    /// A literal of type `Integer`: `.NonNegative(n)`, or `.Negative(n - 1)` for `-n`.
     fn int(&mut self, value: i64) -> TermId {
         let (ctor, field) = match value < 0 {
             true => (self.neg, value.unsigned_abs() - 1),
@@ -262,26 +262,26 @@ impl Fixture {
         self.p.b.app(head, &[field])
     }
 
-    /// `.NonNegative(n)` of a term of type `Nat`.
+    /// `.NonNegative(n)` of a term of type `Natural`.
     fn non_neg(&mut self, n: TermId) -> TermId {
         let head = self.p.b.ctor(self.non_neg);
         self.p.b.app(head, &[n])
     }
 
-    /// `nat(width, x)`, with the width by its place among the four.
+    /// `natural(width, x)`, with the width by its place among the four.
     fn nat_of(&mut self, width: usize, x: TermId) -> TermId {
         let width = self.p.b.ctor(self.widths[width]);
         self.p.call(self.nat_of, &[width, x])
     }
 
-    /// `int(.Signed, width, x)`.
+    /// `integer(.Signed, width, x)`.
     fn int_of(&mut self, width: usize, x: TermId) -> TermId {
         let sign = self.p.b.ctor(self.signed);
         let width = self.p.b.ctor(self.widths[width]);
         self.p.call(self.int_of, &[sign, width, x])
     }
 
-    /// `int(.Unsigned, width, x)`.
+    /// `integer(.Unsigned, width, x)`.
     fn int_of_unsigned(&mut self, width: usize, x: TermId) -> TermId {
         let sign = self.p.b.ctor(self.unsigned);
         let width = self.p.b.ctor(self.widths[width]);
@@ -293,30 +293,30 @@ impl Fixture {
         self.p.call(global, args)
     }
 
-    /// `Le(a, b)`.
+    /// `NaturalLessOrEqual(a, b)`.
     fn le(&mut self, a: TermId, b: TermId) -> TermId {
         let head = self.p.b.type_con(self.le);
         self.p.b.app(head, &[a, b])
     }
 
-    /// `IntLe(x, y)`.
+    /// `MachineIntegerLessOrEqual(x, y)`.
     fn int_le(&mut self, x: TermId, y: TermId) -> TermId {
         self.p.call(self.int_le, &[x, y])
     }
 
-    /// `IntLt(x, y)`.
+    /// `MachineIntegerLess(x, y)`.
     fn int_lt(&mut self, x: TermId, y: TermId) -> TermId {
         self.p.call(self.int_lt, &[x, y])
     }
 
-    /// `Equal(Int, x, y)`.
+    /// `Equal(Integer, x, y)`.
     fn eq_int(&mut self, x: TermId, y: TermId) -> TermId {
         let ty = self.int_ty;
         let head = self.p.b.type_con(self.eq);
         self.p.b.app(head, &[ty, x, y])
     }
 
-    /// `Equal(Nat, a, b)`.
+    /// `Equal(Natural, a, b)`.
     fn eq_nat(&mut self, a: TermId, b: TermId) -> TermId {
         let ty = self.nat_ty;
         let head = self.p.b.type_con(self.eq);
@@ -328,15 +328,15 @@ impl Fixture {
         self.p.call(self.not, &[prop])
     }
 
-    /// The goal `IntLe(term, 0)`, whose negation is the one fact
-    /// `term - 1 >= 0`: how a test reads one term of type `Int` with nothing
+    /// The goal `MachineIntegerLessOrEqual(term, 0)`, whose negation is the one fact
+    /// `term - 1 >= 0`: how a test reads one term of type `Integer` with nothing
     /// else in the problem.
     fn reads_int(&mut self, term: TermId) -> TermId {
         let zero = self.int(0);
         self.int_le(term, zero)
     }
 
-    /// The same for a term of type `Nat`, with the goal `Le(term, 0)`.
+    /// The same for a term of type `Natural`, with the goal `NaturalLessOrEqual(term, 0)`.
     fn reads_nat(&mut self, term: TermId) -> TermId {
         let zero = self.nat(0);
         self.le(term, zero)
@@ -430,7 +430,7 @@ fn only_fact<'a>(out: &'a Translated<'_>) -> &'a Linear {
     }
 }
 
-// ---- the bound of `nat` at every width --------------------------------------
+// ---- the bound of `natural` at every width --------------------------------------
 
 #[test]
 fn a_nat_is_below_pow2_of_the_width_of_its_type() {
@@ -442,7 +442,7 @@ fn a_nat_is_below_pow2_of_the_width_of_its_type() {
         let goal = f.reads_nat(a);
         let out = run(&region, &mut f, 1, goal, &[]);
         assert_eq!(out.kinds, vec![Kind::Atom]);
-        // `nat(x) <= 0` negated, then the bound of the type.
+        // `natural(x) <= 0` negated, then the bound of the type.
         assert_eq!(
             out.problem.facts,
             vec![lin(-1, &[(0, 1)]), at_most(0, top)],
@@ -579,7 +579,7 @@ fn a_division_by_zero_is_total() {
     let x = f.var(0);
     let zero = f.nat(0);
     let remainder = f.call(f.rem, &[x, zero]);
-    // `nat_total_quotient(x, 0)` is `0` and `nat_total_remainder(x, 0)` is `x`.
+    // `natural_total_quotient(x, 0)` is `0` and `natural_total_remainder(x, 0)` is `x`.
     let goal = f.le(remainder, quotient);
     let out = run(&region, &mut f, 1, goal, &[]);
     assert_eq!(out.kinds, vec![Kind::Atom]);
@@ -599,7 +599,7 @@ fn a_division_by_a_term_that_is_no_literal_is_an_atom() {
     assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1)])]);
 }
 
-// ---- the orders of `Int` ----------------------------------------------------
+// ---- the orders of `Integer` ----------------------------------------------------
 
 #[test]
 fn an_atom_of_type_int_is_the_difference_of_two_unknowns() {
@@ -697,9 +697,9 @@ fn an_order_of_int_is_read_through_the_definition_that_gives_it() {
     let goal = f.call(f.less, &[a, b]);
     let (cx, _) = f.take_cx(&region);
     let goal = value(&cx, goal, 2);
-    // `IntegerLess(a, b)` is `IntLt(int(a), int(b))` after one step.
+    // `MachineIntegerLess(a, b)` is `MachineIntegerLess(integer(a), integer(b))` after one step.
     let Some((strict, _, _)) = ok(int_order(&cx, &goal)) else {
-        panic!("the definition was not read as an order of `Int`");
+        panic!("the definition was not read as an order of `Integer`");
     };
     assert!(strict);
 }
@@ -721,7 +721,7 @@ fn a_type_that_is_no_order_of_int_is_not_read_as_one() {
     }
 }
 
-// ---- the terms of `Int` -----------------------------------------------------
+// ---- the terms of `Integer` -----------------------------------------------------
 
 #[test]
 fn a_literal_of_either_sign_is_its_number() {
@@ -745,7 +745,7 @@ fn non_neg_of_a_term_of_nat_is_that_term() {
     let term = f.non_neg(a);
     let goal = f.reads_int(term);
     let out = run(&region, &mut f, 1, goal, &[]);
-    // The unknown is the one of `nat(x)`, at least zero and bounded.
+    // The unknown is the one of `natural(x)`, at least zero and bounded.
     assert_eq!(out.kinds, vec![Kind::Atom]);
     assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1)]), at_most(0, 255)]);
 }
@@ -833,7 +833,7 @@ fn the_same_atom_of_type_int_written_twice_is_one_pair_of_unknowns() {
     assert_eq!(out.problem.facts, vec![lin(0, &[])]);
 }
 
-// ---- `int(x)` ---------------------------------------------------------------
+// ---- `integer(x)` ---------------------------------------------------------------
 
 #[test]
 fn an_int_of_a_signed_type_is_one_unknown_above_the_lowest_value() {
@@ -852,9 +852,9 @@ fn an_int_of_a_signed_type_is_one_unknown_above_the_lowest_value() {
         assert_eq!(
             out.problem.facts,
             vec![
-                // `int(x) <= 0` negated, with `int(x)` as `u - lowest`.
+                // `integer(x) <= 0` negated, with `integer(x)` as `u - lowest`.
                 lin(-lowest - 1, &[(0, 1)]),
-                // `u <= 2^w - 1`, which is `int(x) < 2^(w - 1)`.
+                // `u <= 2^w - 1`, which is `integer(x) < 2^(w - 1)`.
                 at_most(0, top),
             ]
         );
@@ -922,7 +922,7 @@ fn an_int_of_an_unsigned_type_at_a_width_that_is_not_closed_is_the_unknown_of_it
     let as_nat = f.non_neg(as_nat);
     let goal = f.eq_int(as_int, as_nat);
     let out = run(&region, &mut f, 2, goal, &[]);
-    // One unknown, the one of `nat(x)`, and no pair of an atom of type `Int`.
+    // One unknown, the one of `natural(x)`, and no pair of an atom of type `Integer`.
     assert_eq!(out.kinds, vec![Kind::Atom]);
     assert_eq!(out.problem.differ, vec![lin(0, &[])]);
     // The width is not closed, so there is no bound.
@@ -996,7 +996,7 @@ fn a_sum_of_two_ints_of_a_signed_type_is_read_with_both_bounds() {
     assert!(out.problem.holds(&values));
 }
 
-// ---- a division of `Int` by a literal ---------------------------------------
+// ---- a division of `Integer` by a literal ---------------------------------------
 
 #[test]
 fn a_quotient_rounded_down_is_a_pair_of_unknowns_with_two_plain_facts() {
@@ -1116,7 +1116,7 @@ fn a_division_of_an_int_by_zero_is_total() {
     let x = f.var(0);
     let zero = f.int(0);
     let remainder = f.call(f.int_rem, &[x, zero]);
-    // `int_total_quotient(x, 0)` is `0` and `int_total_remainder(x, 0)` is `x`.
+    // `integer_total_quotient(x, 0)` is `0` and `integer_total_remainder(x, 0)` is `x`.
     let goal = f.int_le(remainder, quotient);
     let out = run(&region, &mut f, 1, goal, &[]);
     assert_eq!(out.kinds, vec![Kind::Int, Kind::Below]);
@@ -1133,7 +1133,7 @@ fn a_quotient_of_an_int_by_zero_does_not_read_what_is_divided() {
     let quotient = f.call(f.int_div, &[x, zero]);
     let goal = f.reads_int(quotient);
     let out = run(&region, &mut f, 1, goal, &[]);
-    // `int_total_quotient(x, 0)` is `0`, and `x` gives no unknown.
+    // `integer_total_quotient(x, 0)` is `0`, and `x` gives no unknown.
     assert_eq!(out.kinds, Vec::<Kind>::new());
     assert_eq!(out.problem.facts, vec![lin(-1, &[])]);
 }
@@ -1147,7 +1147,7 @@ fn a_product_of_an_int_by_zero_reads_its_other_argument() {
     let product = f.call(f.int_mul, &[x, zero]);
     let goal = f.reads_int(product);
     let out = run(&region, &mut f, 1, goal, &[]);
-    // `int_mul(x, 0)` is `0` too, and the unknowns of `x` are numbered.
+    // `integer_product(x, 0)` is `0` too, and the unknowns of `x` are numbered.
     assert_eq!(out.kinds, vec![Kind::Int, Kind::Below]);
     assert_eq!(out.problem.facts, vec![lin(-1, &[])]);
 }

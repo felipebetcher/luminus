@@ -7,7 +7,7 @@
 // reads nothing either (`Wrap` is a subsingleton). The one thing this case
 // reports is the loop in the type.
 
-Wrap = type (n: Nat) { Wrap };
+Wrap = type (n: Natural) { Wrap };
 
 bad = function (x: u64) -> u64 {
     held: Wrap(loop () unbounded { self() }) = .Wrap;   //~ ERROR LUS5003

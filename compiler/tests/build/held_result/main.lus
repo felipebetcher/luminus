@@ -20,7 +20,7 @@ again = function (values: Array(u64, 5000)) -> Array(u64, 5000) {
 
 // A record of a held array and a word: the array goes back in a slot, the
 // word in a register.
-counted = function (values: Array(u64, 5000)) -> (values: Array(u64, 5000), count: u64) {
+length_field_counts_items = function (values: Array(u64, 5000)) -> (values: Array(u64, 5000), count: u64) {
     (values = copy(values), count = 5000)
 };
 
@@ -52,7 +52,7 @@ returned = function (done: List(Event), host: Host(done)) -> (host: Host(append(
 
 record = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     data: Array(u64, 5000) = [8; 5000];
-    (values, count) = counted(values = data);
+    (values, count) = length_field_counts_items(values = data);
     match last(values) == 8 { .Yes { puts(text = "a record gives its array back in a slot"); } .No { puts(text = "the record is wrong"); } };
     match count == 5000 { .Yes { puts(text = "and its word in a register"); } .No { puts(text = "the count is wrong"); } };
 };

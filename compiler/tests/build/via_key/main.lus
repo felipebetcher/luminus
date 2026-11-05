@@ -10,11 +10,11 @@ Flag = linear type { up, down };
 
 Ops = free type { Ops(take: function (n: u64) -> Flag) };
 
-extern flip: function (n: u64) -> Flag;
+external flip: function (n: u64) -> Flag;
 
 table: Ops = .Ops(take = flip);
 
-via = function (n: u64, ops: const Ops) -> u64 {
+via = function (n: u64, ops: constant Ops) -> u64 {
     match ops.take(n) {
         .up { 1 }
         .down { 0 }

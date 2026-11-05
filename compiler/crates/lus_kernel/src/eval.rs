@@ -1,6 +1,6 @@
 //! Evaluation: a term under an environment becomes a value, and a value
 //! becomes its weak head normal form. Evaluation is structural; a call of a
-//! transparent global or `Fix` unfolds, a `match` on a constructor or a `Nat`
+//! transparent global or `Fix` unfolds, a `match` on a constructor or a `Natural`
 //! literal takes its branch, a machine extern of `machine.lus` on literals
 //! reduces to the value its equation names (`lang.md` 2.15), and everything
 //! else is stuck.
@@ -174,7 +174,7 @@ pub struct Cache {
     pub(crate) scope: crate::conv::Scope,
     /// How many comparisons that fix the levels are running: inside one,
     /// two sorts are one only at one level, and no equality of levels is
-    /// written. Cast-Refl asks so (`lang.md` 1.5): it checks that two
+    /// written. Cast-Reflexivity asks so (`lang.md` 1.5): it checks that two
     /// types are one, and makes no two levels one.
     pub(crate) levels_fixed: u32,
     /// The context of `i` variables whose types are not known, at `i`
@@ -591,10 +591,10 @@ fn eval_term<S: Terms>(
             let head = Value::new(ValueKind::Global(replicate, Few::new()));
             apply(kernel, &head, vec![elem, count, item], at)?
         }
-        // A `const` is its value form: typing checked that the term computes
+        // A `constant` is its value form: typing checked that the term computes
         // to it, and the term itself never runs (`lang.md` 2.15).
         Term::Const(_, form) => eval(kernel, env, form)?,
-        // A `cast` waits, with what is applied to it, until Cast-Refl drops
+        // A `cast` waits, with what is applied to it, until Cast-Reflexivity drops
         // it (`lang.md` 1.5). Its proof is read by no rule, so it is not
         // evaluated.
         Term::Cast(range) => {
@@ -802,7 +802,7 @@ fn eval_form<S: Terms>(
     })
 }
 
-/// A constructor applied to `args`, with `zero` read as `Nat(0)` and `succ`
+/// A constructor applied to `arguments`, with `zero` read as `Natural(0)` and `successor`
 /// of a literal as the next literal (`lang.md` 2.11). Each of those is a step.
 ///
 /// # Cost
@@ -931,7 +931,7 @@ fn push_elim(value: &Value, elim: Elim) -> Option<Value> {
     Some(Value::new(kind))
 }
 
-/// `fun` called with `args`. A function substitutes; a constructor or a type
+/// `fun` called with `arguments`. A function substitutes; a constructor or a type
 /// former takes the arguments it still waits for; a stuck head keeps the
 /// call in its spine.
 ///
@@ -1195,7 +1195,7 @@ pub fn project<S: Terms>(
 }
 
 /// The `match` `id`, under `env`, on `scrutinee`: the branch of its
-/// constructor with the fields in the environment, the `zero` or `succ`
+/// constructor with the fields in the environment, the `zero` or `successor`
 /// branch of a literal, the branch of a tuple, or the catch-all. On a stuck
 /// head the `match` waits in its spine.
 ///
@@ -1865,13 +1865,13 @@ fn facts<S: Terms>(kernel: &mut Kernel<'_, S>, term: TermId) -> Result<TermFacts
     Ok(known)
 }
 
-/// What a closure stands for with `args` for its binders.
+/// What a closure stands for with `arguments` for its binders.
 ///
 /// # Cost
 ///
-/// A closure of a term extends its environment by `args`, linear in their
+/// A closure of a term extends its environment by `arguments`, linear in their
 /// number, and evaluates the body once by [`eval`]. A closure of a value
-/// checks the arity, builds a map of `args` and runs one [`substitute`] over the
+/// checks the arity, builds a map of `arguments` and runs one [`substitute`] over the
 /// stored value.
 ///
 /// # Called by
@@ -2423,7 +2423,7 @@ pub fn whnf<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Result<Value
 
 /// The head of `value` unfolded as `whnf` unfolds it, but no further than
 /// a call of one of `heads`: such a call is given back as it stands. It is
-/// how a proposition that is a function with a body, as `IntLe` is, is read
+/// how a proposition that is a function with a body, as `MachineIntegerLessOrEqual` is, is read
 /// by its name (`lang.md` 3.1).
 ///
 /// # Cost
@@ -2688,7 +2688,7 @@ fn step_at_head<S: Terms>(
             Some(unfolded) => unfolded,
             None => return Ok(None),
         },
-        // Cast-Refl (`lang.md` 1.5): a `cast` between two types that convert
+        // Cast-Reflexivity (`lang.md` 1.5): a `cast` between two types that convert
         // is its value, whatever its proof. It is asked of the two types as
         // they are, once neither computes further.
         // Otherwise a cast between two function types, and one of a
@@ -2803,7 +2803,7 @@ fn term_height<S: Terms>(kernel: &mut Kernel<'_, S>, term: TermId) -> Result<u32
 }
 
 /// A call of a transparent global with a body, unfolded once; `None` when the
-/// global has no body to unfold (an `extern`, an `axiom`, or what may not
+/// global has no body to unfold (an `external`, an `axiom`, or what may not
 /// end) or is an action, which never unfolds.
 fn unfold_global<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -2919,7 +2919,7 @@ fn unfold_fix<S: Terms>(
 // ---- closed numbers -----------------------------------------------------------
 
 /// The builtins a literal rule computes (`lang.md` 2.11): the functions of
-/// `Nat` that count, the one function of `Int` that does, and the value of
+/// `Natural` that count, the one function of `Integer` that does, and the value of
 /// a machine integer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Builtin {
@@ -2989,9 +2989,9 @@ enum Reads {
 ///
 /// - `length` is `n`;
 /// - `content_at` at a closed index is the content the outermost write at
-///   that index wrote, or `e` where none did, below `n`, and `.Uninit` from
+///   that index wrote, or `e` where none did, below `n`, and `.Uninitialized` from
 ///   `n` on;
-/// - `contents` of a closed repeat of `e` is the repeat of `.Init(e)`.
+/// - `contents` of a closed repeat of `e` is the repeat of `.Initialized(e)`.
 ///
 /// Each is what the body of the prelude computes cell by cell. On any other
 /// list the call unfolds through its body with the list as it was read, so
@@ -3297,7 +3297,7 @@ fn is_lane<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
 ///
 /// - `lane(splat(x).v, i)` is `pattern(x)`;
 /// - `lane(insert(v, k, x, inside).result, i)` is `pattern(x)` where `i` is
-///   `nat(k)`, and `lane(v, i)` where it is not, with `nat(k)` closed.
+///   `natural(k)`, and `lane(v, i)` where it is not, with `natural(k)` closed.
 ///
 /// Each holds only below `count(lanes)` of the call it reads, a closed
 /// constructor of `Lanes`. A vector literal is a chain of `insert`s over a
@@ -3360,7 +3360,7 @@ fn lane_rule<S: Terms>(
         }
         let over = match given.over {
             None => None,
-            // `nat` computes on a literal of an unsigned type only.
+            // `natural` computes on a literal of an unsigned type only.
             Some((inner, k)) => match integers::literal(kernel, k)? {
                 Some((ty, bits)) if ty.sign == Sign::Unsigned => {
                     (number != BigUint::from(bits)).then_some(inner)
@@ -3421,7 +3421,7 @@ fn builtin_of(builtins: &lus_core::signature::Builtins, id: GlobalId) -> Option<
 }
 
 /// A call of a builtin whose arguments read as closed numbers, or as a
-/// literal for `nat` and `int`, computed in binary (`lang.md` 2.11), with
+/// literal for `natural` and `integer`, computed in binary (`lang.md` 2.11), with
 /// the rest of the spine run on the result. `None` when the global is none
 /// of those builtins or an argument is not closed: the call then unfolds
 /// through its body, when it has one.
@@ -3443,11 +3443,11 @@ fn literal_rule<S: Terms>(
 }
 
 /// A builtin on its arguments, when each reads as a closed number, or as a
-/// literal of an integer type for `nat` and `int`. The rule is one step.
+/// literal of an integer type for `natural` and `integer`. The rule is one step.
 ///
-/// `truncated_difference` truncates at zero. `nat_total_quotient` by zero is zero and `nat_total_remainder` by zero is the
-/// dividend. `nat` and `int` read their last argument: the ones before it
-/// are the keys of its type, which the literal has itself. `nat` computes on
+/// `truncated_difference` truncates at zero. `natural_total_quotient` by zero is zero and `natural_total_remainder` by zero is the
+/// dividend. `natural` and `integer` read their last argument: the ones before it
+/// are the keys of its type, which the literal has itself. `natural` computes on
 /// a literal of an unsigned type only.
 fn compute<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -3550,19 +3550,19 @@ fn compute<S: Terms>(
     Ok(computed)
 }
 
-/// The number `value` stands for when it reads as a closed number: a `Nat`
-/// literal, `zero`, `succ` of a closed number, a call of a builtin of `Nat`
-/// on closed numbers, `nat` of a literal, or anything else whose weak head
+/// The number `value` stands for when it reads as a closed number: a `Natural`
+/// literal, `zero`, `successor` of a closed number, a call of a builtin of `Natural`
+/// on closed numbers, `natural` of a literal, or anything else whose weak head
 /// normal form is one of those. Anything else is `None`.
 ///
 /// The walk peels and computes. It never unfolds a builtin through its
 /// body, which counts in unary: that is what keeps a sum of a big literal
-/// and a constant one step, and `power_of_two(bits(.W64))` one number (`lang.md`
+/// and a constant one step, and `power_of_two(bits(.Bits64))` one number (`lang.md`
 /// 2.11).
 ///
 /// # Cost
 ///
-/// Peels the `succ` layers in a loop, one step for each, so linear in the
+/// Peels the `successor` layers in a loop, one step for each, so linear in the
 /// length of the chain and with no stack. A call of a builtin is one
 /// [`compute`] on its arguments, each read by [`closed_number`] again, and the
 /// arithmetic is on the bits of the number: `power_of_two` builds at most `MAX_POW2` bits.
@@ -3592,7 +3592,7 @@ fn read_closed<S: Terms>(
     value: &Value,
 ) -> Result<Option<BigUint>, Refusal> {
     let builtins = lus_core::signature::Signature::builtins(kernel.signature);
-    // The `succ`s peeled so far. They are counted in a loop, so a long chain
+    // The `successor`s peeled so far. They are counted in a loop, so a long chain
     // costs no stack.
     let mut peeled = BigUint::ZERO;
     let mut at = value.clone();
@@ -3762,7 +3762,7 @@ fn machine_of(builtins: &lus_core::signature::Builtins, id: GlobalId) -> Option<
         Named::ALL.get(at).copied().map(Machine::Named)
     };
     // `from_bits` of a literal is a float literal: it has no equation. A
-    // test or a comparison gives a `Decision`, as `lt` does.
+    // test or a comparison gives a `Decision`, as `less` does.
     let float = || {
         let at = builtins
             .globals(Known::FLOATS)
@@ -3806,7 +3806,7 @@ fn machine_rule<S: Terms>(
 }
 
 /// The value the equation of the machine extern `id`, which is `which`,
-/// names on `args` (`lang.md` 2.11, 2.15), or `None` when the call has no
+/// names on `arguments` (`lang.md` 2.11, 2.15), or `None` when the call has no
 /// equation that applies. Whether a call reduces is read off signatures,
 /// never off a body.
 ///
@@ -3844,19 +3844,19 @@ pub fn equation<S: Terms>(
 /// decided hole of `Builtins.equations` each (`lang.md` 2.15).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Hole {
-    /// `lt(a, b)` is `.Yes` of it when `a < b`.
+    /// `less(a, b)` is `.Yes` of it when `a < b`.
     LtYes,
-    /// `lt(a, b)` is `.No` of it when `a >= b`.
+    /// `less(a, b)` is `.No` of it when `a >= b`.
     LtNo,
-    /// `le(a, b)` is `.Yes` of it when `a <= b`.
+    /// `less_or_equal(a, b)` is `.Yes` of it when `a <= b`.
     LeYes,
-    /// `le(a, b)` is `.No` of it when `a > b`.
+    /// `less_or_equal(a, b)` is `.No` of it when `a > b`.
     LeNo,
-    /// `eq(a, b)` is `.No` of it when `a != b`.
+    /// `equal(a, b)` is `.No` of it when `a != b`.
     EqNo,
-    /// `ne(a, b)` is `.Yes` of it when `a != b`.
+    /// `not_equal(a, b)` is `.Yes` of it when `a != b`.
     NeYes,
-    /// `ne(a, b)` is `.No` of it when `a == b`.
+    /// `not_equal(a, b)` is `.No` of it when `a == b`.
     NeNo,
     /// The checked form of that operation is `.Error` of it when the two
     /// literals break what the operator owes (`lang.md` 2.11).
@@ -3974,7 +3974,7 @@ pub fn hole_extern<S: Terms>(kernel: &Kernel<'_, S>, hole: Hole, count: usize) -
     }
 }
 
-/// The operands of `args` an equation of `hole` reads: the last two, or of
+/// The operands of `arguments` an equation of `hole` reads: the last two, or of
 /// a hole of `floats.lus` the ones after the keys of its extern.
 ///
 /// # Cost
@@ -3991,7 +3991,7 @@ pub fn hole_operands(hole: Hole, count: usize) -> usize {
     }
 }
 
-/// The type of the proof `hole` applied to `args`, whose last two are the
+/// The type of the proof `hole` applied to `arguments`, whose last two are the
 /// literals `a` and `b`: the field of the answer the equation gives at
 /// them, read off the extern's own result type (`lang.md` 2.15). The kernel
 /// decides the equation first: `None` when an argument is no literal, when
@@ -4063,7 +4063,7 @@ pub fn hole_type<S: Terms>(
     }
 }
 
-/// The result type of the extern `id` at `args`, in weak head normal form, or
+/// The result type of the extern `id` at `arguments`, in weak head normal form, or
 /// `None` when its type is not a function of that many binders.
 ///
 /// # Cost
@@ -4099,7 +4099,7 @@ pub(crate) fn result_type<S: Terms>(
     whnf(kernel, &result).map(Some)
 }
 
-/// The pair of `first` and `.Refl`, when `ty` is a tuple type of two fields
+/// The pair of `first` and `.Reflexivity`, when `ty` is a tuple type of two fields
 /// whose second, at `first`, is an equality whose sides convert.
 ///
 /// # Cost
@@ -4127,9 +4127,9 @@ pub(crate) fn refl_pair<S: Terms>(
     Ok(refl_of(kernel, &equality)?.map(|refl| Value::new(ValueKind::Tuple(few![first, refl]))))
 }
 
-/// The tuple of `firsts` and `.Refl`, when `ty` is a tuple type of one more
+/// The tuple of `firsts` and `.Reflexivity`, when `ty` is a tuple type of one more
 /// field than `firsts` whose last, at them, is an equality whose sides
-/// convert: `(low, high, .Refl)` of `wide_product`.
+/// convert: `(low, high, .Reflexivity)` of `wide_product`.
 ///
 /// # Cost
 ///
@@ -4163,7 +4163,7 @@ pub(crate) fn refl_tuple<S: Terms>(
     Ok(Some(Value::new(ValueKind::Tuple(fields))))
 }
 
-/// `.Refl` of the equality `ty`, when `ty` is the prelude's `Equal` and its one
+/// `.Reflexivity` of the equality `ty`, when `ty` is the prelude's `Equal` and its one
 /// constructor, at the parameters of `ty`, has the indices of `ty`: the sides
 /// convert.
 ///
@@ -4361,8 +4361,8 @@ pub(crate) fn decide<S: Terms>(
     Ok(Some(Value::new(ValueKind::Ctor(ctor, all.into()))))
 }
 
-/// `.Yes(.Refl)` of the decision `ty` whose proposition is an equality of two
-/// equal literals: `.Refl` is built only when its sides convert.
+/// `.Yes(.Reflexivity)` of the decision `ty` whose proposition is an equality of two
+/// equal literals: `.Reflexivity` is built only when its sides convert.
 ///
 /// # Cost
 ///
@@ -4473,7 +4473,7 @@ pub(crate) fn literal_call<S: Terms>(
 }
 
 /// True when a literal rule computes calls of this global: a function of
-/// `Nat` that counts, `int_difference`, `nat` or `int`.
+/// `Natural` that counts, `signed_difference`, `natural` or `integer`.
 ///
 /// # Called by
 ///
@@ -4676,7 +4676,7 @@ mod tests {
         use lus_core::signature::GlobalKind;
         use lus_core::term::{Unfold, Written};
         use lus_core::testing::Builder;
-        // `g = function (u: Nat) -> Nat { g(u).0 }`: each unfolding gives the
+        // `g = function (u: Natural) -> Natural { g(u).0 }`: each unfolding gives the
         // call back with one more projection waiting on it.
         let mut b = Builder::new();
         let sort = b.sort();

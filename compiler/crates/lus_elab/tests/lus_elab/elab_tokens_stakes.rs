@@ -1,4 +1,4 @@
-//! What a request takes of the parts of an `Alloc`, a `Stake` and a `Seen`
+//! What a request takes of the parts of an `Allocation`, a `Stake` and a `Seen`
 //! (`lang.md` 4.6), from source. Each is split and joined by part as an
 //! access is, by its own declaration: a fixed part takes exactly that and
 //! leaves the rest, two requests of any part in one call take a half each,
@@ -15,39 +15,39 @@ const FILE: &str = "elab_tokens_stakes";
 /// any part that comes back, and the whole.
 const INVARIANT: &str = "\
 (Part, part_sum) = std.memory;
-pub extern Name: ghost Type;
-pub extern Stake: function (name: Name, part: Part) -> tracked Type;
-pub extern split_stake: tracked function (name: Name, p: Part, q: Part,
+public external Name: ghost Type;
+public external Stake: function (name: Name, part: Part) -> tracked Type;
+public external split_stake: tracked function (name: Name, p: Part, q: Part,
     stake: Stake(name, part_sum(p, q))) -> (left: Stake(name, p), right: Stake(name, q));
-pub extern join_stake: tracked function (name: Name, p: Part, q: Part,
+public external join_stake: tracked function (name: Name, p: Part, q: Part,
     left: Stake(name, p), right: Stake(name, q)) -> (stake: Stake(name, part_sum(p, q)));
-pub extern keep_half: tracked function (name: Name, stake: Stake(name, 1/2));
-pub extern open: tracked function (name: Name, stake: Stake(name, _)) -> (stake);
-pub extern cancel: tracked function (name: Name, stake: Stake(name, 1));
-pub extern send: tracked function (name: Name, state: (count: Nat, stake: Stake(name, 1/2)));
+public external keep_half: tracked function (name: Name, stake: Stake(name, 1/2));
+public external open: tracked function (name: Name, stake: Stake(name, _)) -> (stake);
+public external cancel: tracked function (name: Name, stake: Stake(name, 1));
+public external send: tracked function (name: Name, state: (count: Natural, stake: Stake(name, 1/2)));
 ";
 
 /// The `Seen` of an atomic cell with its two moves, as `atomic.lus` declares
 /// them, a function that asks any part of it twice, and one that asks it
 /// whole.
 const ATOMIC: &str = "\
-(Ref, Part, part_sum) = std.memory;
+(Pointer, Part, part_sum) = std.memory;
 (Name) = std.invariant;
-pub extern Seen: function (at: Ref(u64), id: Name, part: Part) -> tracked Type;
-pub extern split_seen: tracked function (at: Ref(u64), id: Name, p: Part, q: Part,
+public external Seen: function (at: Pointer(u64), id: Name, part: Part) -> tracked Type;
+public external split_seen: tracked function (at: Pointer(u64), id: Name, p: Part, q: Part,
     seen: Seen(at, id, part_sum(p, q))) -> (left: Seen(at, id, p), right: Seen(at, id, q));
-pub extern join_seen: tracked function (at: Ref(u64), id: Name, p: Part, q: Part,
+public external join_seen: tracked function (at: Pointer(u64), id: Name, p: Part, q: Part,
     left: Seen(at, id, p), right: Seen(at, id, q)) -> (seen: Seen(at, id, part_sum(p, q)));
-pub extern twice: tracked function (at: Ref(u64), id: Name, one: Seen(at, id, _),
+public external twice: tracked function (at: Pointer(u64), id: Name, one: Seen(at, id, _),
     other: Seen(at, id, _)) -> (one, other);
-pub extern unshare: tracked function (at: Ref(u64), id: Name, seen: Seen(at, id, 1));
+public external unshare: tracked function (at: Pointer(u64), id: Name, seen: Seen(at, id, 1));
 ";
 
 /// The names a test writes bare.
 const NAMES: &str = "\
 (Name, Stake, keep_half, open, cancel, send) = std.invariant;
 (Seen, twice, unshare) = std.atomic;
-pub extern keep_alloc: tracked function (at: Ref(u64), half: Alloc(at, part = 1/2));
+public external keep_alloc: tracked function (at: Pointer(u64), half: Allocation(at, part = 1/2));
 ";
 
 fn run(text: &str) -> Out {
@@ -79,7 +79,7 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
 fn a_half_of_a_whole_stake_is_split_off() {
     let out = passes(
         "a_half_of_a_whole_stake_is_split_off",
-        "pub halve = tracked function (name: Name, stake: Stake(name, 1)) -> (rest: Stake(name, 1/2)) {\n\
+        "public halve = tracked function (name: Name, stake: Stake(name, 1)) -> (rest: Stake(name, 1/2)) {\n\
          \x20   keep_half(name = name);\n\
          };\n",
     );
@@ -97,7 +97,7 @@ fn a_half_of_a_whole_stake_is_split_off() {
 fn a_field_of_a_record_that_is_built_takes_a_half_of_the_stake() {
     let out = passes(
         "a_field_of_a_record_that_is_built_takes_a_half_of_the_stake",
-        "pub share = tracked function (name: Name, stake: Stake(name, 1)) -> (rest: Stake(name, 1/2)) {\n\
+        "public share = tracked function (name: Name, stake: Stake(name, 1)) -> (rest: Stake(name, 1/2)) {\n\
          \x20   send(name = name, state = (count = 0));\n\
          \x20   open(name = name);\n\
          };\n",
@@ -115,7 +115,7 @@ fn a_field_of_a_record_that_is_built_takes_a_half_of_the_stake() {
 fn two_halves_of_a_stake_are_joined_for_the_whole() {
     let out = passes(
         "two_halves_of_a_stake_are_joined_for_the_whole",
-        "pub end = tracked function (name: Name, left: Stake(name, 1/2), right: Stake(name, 1/2)) {\n\
+        "public end = tracked function (name: Name, left: Stake(name, 1/2), right: Stake(name, 1/2)) {\n\
          \x20   cancel(name = name);\n\
          };\n",
     );
@@ -132,7 +132,7 @@ fn two_halves_of_a_stake_are_joined_for_the_whole() {
 fn a_request_of_any_part_of_a_stake_takes_all_the_parts() {
     let out = passes(
         "a_request_of_any_part_of_a_stake_takes_all_the_parts",
-        "pub look = tracked function (name: Name, one: Stake(name, 1/4), other: Stake(name, 1/2))\n\
+        "public look = tracked function (name: Name, one: Stake(name, 1/4), other: Stake(name, 1/2))\n\
          \x20   -> (all: Stake(name, 3/4)) {\n\
          \x20   open(name = name);\n\
          };\n",
@@ -150,7 +150,7 @@ fn a_request_of_any_part_of_a_stake_takes_all_the_parts() {
 fn the_stake_of_another_invariant_is_not_taken() {
     let out = passes(
         "the_stake_of_another_invariant_is_not_taken",
-        "pub halve = tracked function (name: Name, other: Name, mine: Stake(name, 1), theirs: Stake(other, 1/2))\n\
+        "public halve = tracked function (name: Name, other: Name, mine: Stake(name, 1), theirs: Stake(other, 1/2))\n\
          \x20   -> (rest: Stake(name, 1/2), theirs) {\n\
          \x20   keep_half(name = name);\n\
          };\n",
@@ -170,7 +170,7 @@ fn the_stake_of_another_invariant_is_not_taken() {
 fn two_requests_of_any_part_of_a_seen_take_a_half_each() {
     let out = passes(
         "two_requests_of_any_part_of_a_seen_take_a_half_each",
-        "pub look = tracked function (at: Ref(u64), id: Name, seen: Seen(at, id, 1)) {\n\
+        "public look = tracked function (at: Pointer(u64), id: Name, seen: Seen(at, id, 1)) {\n\
          \x20   twice(at, id = id);\n\
          \x20   unshare(at, id = id);\n\
          };\n",
@@ -187,16 +187,16 @@ fn two_requests_of_any_part_of_a_seen_take_a_half_each() {
     );
 }
 
-/// An `Alloc` is split the same way, by `split_alloc` of `memory.lus`.
+/// An `Allocation` is split the same way, by `split_allocation` of `memory.lus`.
 #[test]
 fn a_half_of_a_whole_alloc_is_split_off() {
     let out = passes(
         "a_half_of_a_whole_alloc_is_split_off",
-        "pub halve = tracked function (p: Ref(u64), alloc: Alloc(p)) -> (rest: Alloc(p, part = 1/2)) {\n\
+        "public halve = tracked function (p: Pointer(u64), allocation: Allocation(p)) -> (rest: Allocation(p, part = 1/2)) {\n\
          \x20   keep_alloc(at = p);\n\
          };\n",
     );
-    assert!(out.dump.contains("split_alloc("), "{}", out.dump);
+    assert!(out.dump.contains("split_allocation("), "{}", out.dump);
 }
 
 // ---- what is refused ------------------------------------------------------------
@@ -208,7 +208,7 @@ fn the_whole_stake_with_a_half_gone_is_refused() {
     let out = fails(
         "the_whole_stake_with_a_half_gone_is_refused",
         "LUS4019",
-        "pub end = tracked function (name: Name, stake: Stake(name, 1)) {\n\
+        "public end = tracked function (name: Name, stake: Stake(name, 1)) {\n\
          \x20   keep_half(name = name);\n\
          \x20   cancel(name = name);\n\
          };\n",
@@ -228,8 +228,8 @@ fn more_than_the_part_held_is_refused() {
     fails(
         "more_than_the_part_held_is_refused",
         "LUS4019",
-        "pub extern keep_most: tracked function (name: Name, stake: Stake(name, 3/4));\n\
-         pub halve = tracked function (name: Name, stake: Stake(name, 1/2)) {\n\
+        "public external keep_most: tracked function (name: Name, stake: Stake(name, 3/4));\n\
+         public halve = tracked function (name: Name, stake: Stake(name, 1/2)) {\n\
          \x20   keep_most(name = name);\n\
          };\n",
     );
@@ -242,8 +242,8 @@ fn more_than_the_part_held_is_refused() {
 fn a_half_of_a_part_that_is_a_variable_is_split_off() {
     let out = passes(
         "a_half_of_a_part_that_is_a_variable_is_split_off",
-        "pub extern keep: tracked function (name: Name, q: Part, stake: Stake(name, q));\n\
-         pub halve = tracked function (name: Name, mine: Part, stake: Stake(name, mine))\n\
+        "public external keep: tracked function (name: Name, q: Part, stake: Stake(name, q));\n\
+         public halve = tracked function (name: Name, mine: Part, stake: Stake(name, mine))\n\
          \x20   -> (rest: Stake(name, memory.part_half(mine))) {\n\
          \x20   keep(name = name, q = memory.part_half(mine));\n\
          };\n",
@@ -267,11 +267,11 @@ fn a_half_of_a_part_that_is_a_variable_is_split_off() {
 fn a_part_that_another_token_fixes_is_split_off_in_front_of_its_statement() {
     let out = passes(
         "a_part_that_another_token_fixes_is_split_off_in_front_of_its_statement",
-        "pub extern Ticket: function (part: Part) -> tracked Type;\n\
-         pub Held = tracked type (name: Name) {\n\
-         \x20   pub Held(q: Part, ticket: Ticket(q), stake: Stake(name, q)),\n\
+        "public external Ticket: function (part: Part) -> tracked Type;\n\
+         public Held = tracked type (name: Name) {\n\
+         \x20   public Held(q: Part, ticket: Ticket(q), stake: Stake(name, q)),\n\
          };\n\
-         pub halve = tracked function (name: Name, mine: Part,\n\
+         public halve = tracked function (name: Name, mine: Part,\n\
          \x20   ticket: Ticket(memory.part_half(mine)), stake: Stake(name, mine))\n\
          \x20   -> (held: Held(name), rest: Stake(name, memory.part_half(mine))) {\n\
          \x20   (held = .Held(ticket = ticket))\n\
@@ -298,10 +298,10 @@ fn a_part_that_another_token_fixes_is_split_off_in_front_of_its_statement() {
 fn the_value_of_a_loop_takes_a_captured_stake_in_two_halves() {
     let out = passes(
         "the_value_of_a_loop_takes_a_captured_stake_in_two_halves",
-        "pub halves = function (name: Name, n: u64, stake: Stake(name, 1))\n\
+        "public two_halves_sum_to_whole = function (name: Name, n: u64, stake: Stake(name, 1))\n\
          \x20   -> (count: u64, one: Stake(name, 1/2), other: Stake(name, 1/2)) {\n\
          \x20   loop (i: u64 = n) unbounded {\n\
-         \x20       match std.machine.eq(a = i, b = 0) {\n\
+         \x20       match std.machine.equal(a = i, b = 0) {\n\
          \x20           .Yes { (count = i) }\n\
          \x20           .No { self(i = 0) }\n\
          \x20       }\n\

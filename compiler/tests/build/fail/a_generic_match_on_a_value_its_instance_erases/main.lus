@@ -5,7 +5,7 @@
 
 (Host, exit, Exited) = std.effects;
 
-extern byte_in: function () -> u8;
+external byte_in: function () -> u8;
 
 pick = function (T: Type, o: Option(T), d: u8) -> (kept: Option(T), n: u8) {
     match o {   //~ ERROR LUS6008
@@ -14,7 +14,7 @@ pick = function (T: Type, o: Option(T), d: u8) -> (kept: Option(T), n: u8) {
     }
 };
 
-pub main = function (host: Host(.Nil)) -> Exited {
+public main = function (host: Host(.Nil)) -> Exited {
     picked = pick(o = .None, d = byte_in(), T = Unit);
     exit(status = 0)
 };

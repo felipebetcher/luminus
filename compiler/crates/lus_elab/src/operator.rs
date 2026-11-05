@@ -9,7 +9,7 @@
 //!
 //! Each entry point takes the expected type when the place has one, because
 //! `check` and `infer` both call it. An operator has the type its extern
-//! gives and a string literal has `Str`, and `expr.rs` unifies afterwards.
+//! gives and a string literal has `Text`, and `expr.rs` unifies afterwards.
 //! The expected type says what an operator that no binding stands in front
 //! of is (`numbers.rs`), and gives `m/n` of two literals its sign and its
 //! width.
@@ -106,7 +106,7 @@ pub fn binary<'r>(
     Ok((term, ty))
 }
 
-/// A string literal, whose type is the `Str` of the module `effects`.
+/// A string literal, whose type is the `Text` of the module `effects`.
 pub fn string<'r>(
     ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
@@ -119,27 +119,27 @@ pub fn string<'r>(
     let Some(global) = ctx.cx().signature().builtins().global(Known::EffectsStr) else {
         return Err(unknown_builtin(
             ctx.expr_loc(expr),
-            "Str",
+            "Text",
             "effects",
-            "a string literal has the type `Str` of the module `effects`",
+            "a string literal has the type `Text` of the module `effects`",
         ));
     };
     let bytes = bytes_of(ctx, span);
     let id = ctx.cx_mut().store_mut().add_str(&bytes);
     let origin = ctx.origin_of_expr(expr);
     let term = ctx.add(Term::Str(id), origin);
-    // The type is read from the name, so a `Str` with a body is the value its
+    // The type is read from the name, so a `Text` with a body is the value its
     // body gives and not a stuck global.
     let named = ctx.add(Term::Global(global), origin);
     let ty = ctx.eval(named)?;
-    // A string literal is a `Ref(Str)`, the address of its bytes, and in an
-    // erased position it is those bytes, a `Str` (`lang.md` 2.11).
+    // A string literal is a `Pointer(Text)`, the address of its bytes, and in an
+    // erased position it is those bytes, a `Text` (`lang.md` 2.11).
     if !crate::memory::addresses_are_values(ctx) {
         return Err(unknown_builtin(
             ctx.expr_loc(expr),
-            "Ref",
+            "Pointer",
             "memory",
-            "a string literal has the type `Ref(Str)`, and `Ref` is of the module `memory`",
+            "a string literal has the type `Pointer(Text)`, and `Pointer` is of the module `memory`",
         ));
     }
     if ctx.position() == Position::Erased {
@@ -204,7 +204,7 @@ fn cannot_be_used<'r>(at: Loc, message: String, reason: &str) -> ElabError<'r> {
 
 /// LUS1004: a name of the library that a form stands for is not in the run,
 /// so the form cannot be elaborated (`lang.md` section 8): the extern of an
-/// operator, `Ref` for `.ref` and a write through an index, `List` for a list
+/// operator, `Pointer` for `.pointer` and a write through an index, `List` for a list
 /// literal, `cast` for a token found by a proof of its argument.
 pub(crate) fn unknown_builtin<'r>(at: Loc, name: &str, module: &str, note: &str) -> ElabError<'r> {
     ElabError::of(

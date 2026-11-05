@@ -10,8 +10,8 @@ use lus_kernel::Why;
 
 use crate::fixture::{Case, Fx, shift};
 
-/// `function f(free n: Nat) -> Nat { match n { zero => zero, succ(p) => tail } }`
-/// with the `succ` branch a test writes, under [n, f, p].
+/// `function f(free n: Natural) -> Natural { match n { zero => zero, successor(p) => tail } }`
+/// with the `successor` branch a test writes, under [n, f, p].
 fn recursive(fx: &mut Fx, succ_body: impl FnOnce(&mut Fx) -> lus_core::ids::TermId) -> GlobalId {
     let nat = fx.nat_ty();
     let n = fx.many("n", nat);
@@ -35,7 +35,7 @@ fn recursive(fx: &mut Fx, succ_body: impl FnOnce(&mut Fx) -> lus_core::ids::Term
 
 // ---- a recursive call passes a piece -----------------------------------------
 
-/// `succ(p) => f(n)` against `succ(p) => f(p)`.
+/// `successor(p) => f(n)` against `successor(p) => f(p)`.
 fn on_itself(broken: bool) -> Case {
     let mut fx = Fx::new();
     let f = recursive(&mut fx, |fx| {
@@ -60,8 +60,8 @@ fn a_call_on_a_piece_of_the_parameter_passes() {
 
 // ---- a self name is not a value ----------------------------------------------
 
-/// `const_zero = function (free g: function (free x: Nat) -> Nat) -> Nat { zero; };`
-/// and `id = function (free x: Nat) -> Nat { x; };`, then `succ(p) =>
+/// `const_zero = function (free g: function (free x: Natural) -> Natural) -> Natural { zero; };`
+/// and `id = function (free x: Natural) -> Natural { x; };`, then `successor(p) =>
 /// const_zero(f)` against `succ(p) => const_zero(id)`.
 fn as_value(broken: bool) -> Case {
     let mut fx = Fx::new();
@@ -97,7 +97,7 @@ fn another_function_passed_as_a_value_passes() {
 
 // ---- a loop calls its name in tail position only -----------------------------
 
-/// `g: Nat = loop l(free i: Nat = zero) -> Nat unbounded { body };`, and the
+/// `g: Natural = loop l(free i: Natural = zero) -> Natural unbounded { body };`, and the
 /// global that holds it. The body stands under [i, l]. The loop is at `HERE`
 /// when `mark_loop` asks for it.
 fn unbounded(
@@ -115,7 +115,7 @@ fn unbounded(
     fx.define("g", nat, value, false)
 }
 
-/// `succ(l(i))` against `l(succ(i))`.
+/// `successor(l(i))` against `l(successor(i))`.
 fn tail(broken: bool) -> Case {
     let mut fx = Fx::new();
     let g = unbounded(&mut fx, false, |fx| {
@@ -148,7 +148,7 @@ fn a_loop_call_in_tail_position_passes() {
 
 // ---- a recursive call passes every key unchanged -----------------------------
 
-/// `f = function (free n: Nat, k: const u64) -> Nat { match n { zero => zero,
+/// `f = function (free n: Natural, k: constant u64) -> Natural { match n { zero => zero,
 /// succ(p) => f(p, key) } }`, with `key` the key `k` itself or the literal
 /// `3`. The self call is of the local function when `local` says so, and of
 /// the global by its name otherwise.
@@ -224,9 +224,9 @@ fn a_call_in_the_cycle_that_passes_its_key_passes() {
 
 // ---- a loop with a fuel recurses on its fuel ---------------------------------
 
-/// `View = type View(n: Nat) { at_zero: View(zero); at_succ(free k: Nat):
-/// View(succ(k)); };` and `view = function (free n: Nat) -> View(n)`. Taking a
-/// `View(i)` apart teaches the branch that `i` is `succ(k)` (`lang.md` 2.6).
+/// `View = type View(n: Natural) { at_zero: View(zero); at_succ(free k: Natural):
+/// View(succ(k)); };` and `view = function (free n: Natural) -> View(n)`. Taking a
+/// `View(i)` apart teaches the branch that `i` is `successor(k)` (`lang.md` 2.6).
 fn view(fx: &mut Fx) -> (TypeConId, CtorId, CtorId, GlobalId) {
     let nat = fx.nat_ty();
     let index = fx.erased("n", nat);
@@ -238,7 +238,7 @@ fn view(fx: &mut Fx) -> (TypeConId, CtorId, CtorId, GlobalId) {
     let succ_k = fx.succ_of(k_in_result);
     let at_succ = fx.b.declare_ctor(view, "at_succ", &[k], &[succ_k]);
 
-    // function (free n: Nat) -> View(n) {
+    // function (free n: Natural) -> View(n) {
     //     match n as s return View(s) { zero => at_zero, succ(k) => at_succ(k) };
     // }
     let n = fx.many("n", nat);
@@ -263,11 +263,11 @@ fn view(fx: &mut Fx) -> (TypeConId, CtorId, CtorId, GlobalId) {
     (view, at_zero, at_succ, global)
 }
 
-/// `g = function (free n: Nat, f0: Accessible(Nat, Lt, n)) -> Nat { loop l(free i: Nat =
-/// n, fuel: Acc(Nat, Lt, i) = f0) -> Nat { acc(below) = fuel; v = view(i);
+/// `g = function (free n: Natural, f0: Accessible(Natural, NaturalLess, n)) -> Natural { loop l(free i: Natural =
+/// n, fuel: Acc(Natural, NaturalLess, i) = f0) -> Natural { acc(below) = fuel; v = view(i);
 /// match v { at_zero => zero, at_succ(k) => l(i, fuel) } } }`, a loop with
 /// its fuel written as a state (`lang.md` 2.14), against the call
-/// `l(k, below(k, le_refl(succ(k))))`. The fuel itself is no piece of the
+/// `l(k, below(k, view_less_or_equal_is_reflexive(successor(k))))`. The fuel itself is no piece of the
 /// fuel; `below(..)` is.
 fn on_fuel(broken: bool) -> Case {
     let mut fx = Fx::new();
@@ -362,14 +362,14 @@ fn a_loop_that_passes_a_piece_of_its_fuel_passes() {
 enum Jump {
     /// `rows(k)`, in tail position of the inner body, on a piece.
     Kept,
-    /// `succ(rows(k))`: under an argument.
+    /// `successor(rows(k))`: under an argument.
     UnderSucc,
     /// `rows(n)`: the outer state itself.
     OnItself,
 }
 
-/// `g: Nat = loop rows(free n: Nat = zero) -> Nat { match n { zero => zero,
-/// succ(k) => loop cols(free j: Nat = k) -> Nat { match j { zero => jump,
+/// `g: Natural = loop rows(free n: Natural = zero) -> Natural { match n { zero => zero,
+/// succ(k) => loop cols(free j: Natural = k) -> Natural { match j { zero => jump,
 /// succ(i) => cols(i) } } } };`, the jump as `how` says, at `HERE`
 /// (`lang.md` 2.14).
 fn nested(how: Jump) -> Case {
@@ -444,12 +444,12 @@ fn a_jump_that_does_not_go_down_on_the_outer_measure_is_refused() {
 
 // ---- the inner `Fix` of a fuel on a function ---------------------------------
 
-/// `extern nat_well_founded: function (free n: Nat) -> Accessible(Nat, Lt, n);`, then `f =
-/// function f(free n: Nat) -> Nat { function g(free m: Nat, fuel: Acc(Nat, Lt, m))
-/// -> Nat { acc(below) = fuel; v = view(m); match v { at_zero => zero,
+/// `external every_natural_is_accessible: function (free n: Natural) -> Accessible(Natural, NaturalLess, n);`, then `f =
+/// function f(free n: Natural) -> Natural { function g(free m: Natural, fuel: Acc(Natural, NaturalLess, m))
+/// -> Natural { acc(below) = fuel; v = view(m); match v { at_zero => zero,
 /// at_succ(k) => call } }(n, wf_nat(n)) };`, the shape a fuel the checker
 /// infers on a function has (`lang.md` 2.14). The call is `g(k, below(k,
-/// le_refl(succ(k))))`, against `f(k)`: the outer `Fix` takes no fuel, and
+/// view_less_or_equal_is_reflexive(succ(k))))`, against `f(k)`: the outer `Fix` takes no fuel, and
 /// `k` is no piece of `n`.
 fn function_fuel(broken: bool) -> Case {
     let mut fx = Fx::new();
@@ -578,7 +578,7 @@ fn a_definition_with_an_unbounded_loop_said_not_to_end_passes() {
     loop_not_in_table(false).accepted();
 }
 
-/// `z: Nat = zero;` with the table saying `z` may not end, against the table
+/// `z: Natural = zero;` with the table saying `z` may not end, against the table
 /// saying it ends. `z` has no loop and mentions nothing.
 fn needless_entry(broken: bool) -> Case {
     let mut fx = Fx::new();
@@ -829,9 +829,9 @@ fn a_record_written_in_a_runtime_argument_passes() {
 
 // ---- a loop in a default or in a declared type ---------------------------------
 
-/// A term of type `Nat` that holds a loop, the call of it at `HERE` when it
-/// never ends: `loop l(free i: Nat = zero) -> Nat { l(i) }` against `function
-/// l(free n: Nat) -> Nat { match n { zero => zero, succ(p) => l(p) } }`, both
+/// A term of type `Natural` that holds a loop, the call of it at `HERE` when it
+/// never ends: `loop l(free i: Natural = zero) -> Natural { l(i) }` against `function
+/// l(free n: Natural) -> Natural { match n { zero => zero, succ(p) => l(p) } }`, both
 /// started at `zero`.
 fn nat_loop(fx: &mut Fx, broken: bool) -> lus_core::ids::TermId {
     let nat = fx.nat_ty();
@@ -846,7 +846,7 @@ fn nat_loop(fx: &mut Fx, broken: bool) -> lus_core::ids::TermId {
         return fx.b.app(fix, &[zero]);
     }
     let zero_body = fx.ctor(fx.zero);
-    // The `succ` branch stands under [n, l, p].
+    // The `successor` branch stands under [n, l, p].
     let itself = fx.var(1);
     let piece = fx.var(0);
     let call = fx.b.app(itself, &[piece]);
@@ -870,7 +870,7 @@ fn nat_loop(fx: &mut Fx, broken: bool) -> lus_core::ids::TermId {
     fx.b.app(fix, &[zero])
 }
 
-/// `Equal(Nat, zero, loop)`, a type that holds the loop.
+/// `Equal(Natural, zero, loop)`, a type that holds the loop.
 fn equal_to_loop(fx: &mut Fx, broken: bool) -> lus_core::ids::TermId {
     let nat = fx.nat_ty();
     let zero = fx.ctor(fx.zero);
@@ -878,7 +878,7 @@ fn equal_to_loop(fx: &mut Fx, broken: bool) -> lus_core::ids::TermId {
     fx.eq_of(nat, zero, looped)
 }
 
-/// `f = function (free x: Nat, ghost k: Nat = loop) -> Nat { x }`.
+/// `f = function (free x: Natural, ghost k: Natural = loop) -> Natural { x }`.
 fn in_a_default(broken: bool) -> Case {
     let mut fx = Fx::new();
     let nat = fx.nat_ty();
@@ -903,7 +903,7 @@ fn a_structural_loop_in_a_default_passes() {
     in_a_default(false).accepted();
 }
 
-/// `extern g: function (free x: Nat, ghost p: Equal(Nat, zero, loop)) -> Nat;`, or a
+/// `external g: function (free x: Natural, ghost p: Equal(Natural, zero, loop)) -> Natural;`, or a
 /// forward declaration of the same type whose definition comes after it.
 fn in_a_declared_type(broken: bool, forward: bool) -> Case {
     let mut fx = Fx::new();
@@ -947,8 +947,8 @@ fn a_structural_loop_in_the_type_of_a_forward_declaration_passes() {
     in_a_declared_type(false, true).accepted();
 }
 
-/// `pub f: function (free x: Nat, ghost p: Equal(Nat, zero, loop)) -> Nat = function
-/// (free x: Nat, ghost p: Eq(Nat, zero, loop)) -> Nat { x };`: the loop is in the
+/// `public f: function (free x: Natural, ghost p: Equal(Natural, zero, loop)) -> Natural = function
+/// (free x: Natural, ghost p: Eq(Natural, zero, loop)) -> Natural { x };`: the loop is in the
 /// written type of a definition that has a body.
 fn in_the_written_type(broken: bool) -> Case {
     let mut fx = Fx::new();
@@ -974,7 +974,7 @@ fn a_structural_loop_in_the_written_type_of_a_definition_passes() {
     in_the_written_type(false).accepted();
 }
 
-/// `T = type T { mk(ghost f: Equal(Nat, zero, loop)); };`
+/// `T = type T { mk(ghost f: Equal(Natural, zero, loop)); };`
 fn in_a_field(broken: bool) -> Case {
     let mut fx = Fx::new();
     let t = fx.b.declare_type("T", &[], &[]);

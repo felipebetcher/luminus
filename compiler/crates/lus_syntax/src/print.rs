@@ -7,23 +7,23 @@
 //! - The head of a node is the name of its variant or of its struct in lower
 //!   snake case: `def`, `let`, `call`, `function`, `type_def`, `field_pat`.
 //!   An `Error` node of any kind is `(error)`. Some heads are the words of
-//!   the language instead: a mark is `(mark ghost ...)`, `const e` is `(const
+//!   the language instead: a mark is `(mark ghost ...)`, `constant e` is `(constant
 //!   ...)`, a constructor `(ctor Name ...)`, and `self` and `Self` are
-//!   `(self_fn)` and `(self_type)`. The step `.deref` is `(deref ...)`, the
-//!   step `.ref` is `(address_of ...)` and a write is `(write target
+//!   `(self_fn)` and `(self_type)`. The step `.dereference` is `(dereference ...)`, the
+//!   step `.pointer` is `(address_of ...)` and a write is `(write target
 //!   value)`.
 //! - Children come in source order.
 //! - An atom is a name as it is written, a number as its digits, a string as
 //!   its literal with its `-` when it is negative, a mark (`ghost`,
 //!   `linear`, `tracked` or `free`), an operator, or one of the two
-//!   words `(pub)` and `(unbounded)`. An atom is written on the head line of
+//!   words `(public)` and `(unbounded)`. An atom is written on the head line of
 //!   its node while no child has taken a line of its own, and on a line of its
 //!   own after that. So the field of a path comes under its base.
 //! - An optional part that is missing prints nothing, and so does a list
 //!   that is empty. A part that has a label prints inside it: `(label NAME)`,
 //!   `(type ...)`, `(default ...)`, `(result ...)`, `(body ...)`,
 //!   `(tail ...)`, `(else ...)`, `(params ...)`, `(fields ...)`
-//!   and `(pub)`. A label is a level, so its content is on the next line.
+//!   and `(public)`. A label is a level, so its content is on the next line.
 //! - A bare entry of the tuple type of a result is `(given NAME)`, where a
 //!   binder would be.
 //! - The attributes of a statement of the top level come first among its
@@ -171,7 +171,7 @@ impl<'a> Printer<'a> {
         }
     }
 
-    /// A node that holds one expression and nothing else: `(ref ...)`.
+    /// A node that holds one expression and nothing else: `(pointer ...)`.
     fn wrap(&mut self, level: usize, head: &str, inner: ExprId) {
         self.open(head);
         self.child(level + 1, inner);
@@ -208,7 +208,7 @@ impl<'a> Printer<'a> {
                 ty,
                 symbol,
             } => {
-                self.open("extern");
+                self.open("external");
                 if is_pub {
                     self.word("(pub)");
                 }
@@ -303,8 +303,8 @@ impl<'a> Printer<'a> {
                 self.child(level + 1, inner);
                 self.close();
             }
-            Expr::Const(inner) => self.wrap(level, "const", inner),
-            Expr::Deref(inner) => self.wrap(level, "deref", inner),
+            Expr::Const(inner) => self.wrap(level, "constant", inner),
+            Expr::Deref(inner) => self.wrap(level, "dereference", inner),
             Expr::AddressOf(inner) => self.wrap(level, "address_of", inner),
             Expr::Async(inner) => self.wrap(level, "async", inner),
             Expr::Await(inner) => self.wrap(level, "await", inner),
@@ -609,7 +609,7 @@ fn mark(mark: Mark) -> &'static str {
         Mark::One => "linear",
         Mark::Tracked => "tracked",
         Mark::Many => "free",
-        Mark::Prop => "prop",
+        Mark::Prop => "proposition",
     }
 }
 

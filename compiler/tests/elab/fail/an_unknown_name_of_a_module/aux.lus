@@ -1,4 +1,4 @@
-// Two `pub` names. `value` is one edit from `valu` and `other` is not close.
+// Two `public` names. `value` is one edit from `valu` and `other` is not close.
 
-pub value: Nat = .Zero;
-pub other: Nat = .Zero;
+public value: Natural = .Zero;
+public other: Natural = .Zero;

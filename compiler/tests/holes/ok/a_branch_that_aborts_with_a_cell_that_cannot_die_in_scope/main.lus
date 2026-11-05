@@ -1,11 +1,11 @@
 // A branch that gives an `Exited` owes nothing of what is in scope: the local
 // cell that holds a vector, which cannot die, is left in it (lang.md 2.6).
 (Event, Host, puts, open_heap, close_heap, exit, Exited) = std.effects;
-vec = std.vec;
+array_list = std.array_list;
 
-pub run = function (done: List(Event), host: Host(done), n: u64) -> Result((done: List(Event), host: Host(done)), Exited) {
+public run = function (done: List(Event), host: Host(done), n: u64) -> Result((done: List(Event), host: Host(done)), Exited) {
     open_heap();
-    .Some(value = numbers) = vec.new(cap = 16, T = u64).made else {
+    .Some(value = numbers) = array_list.new(capacity = 16, T = u64).made else {
         .None {
             puts(text = "out of memory");
             close_heap();
@@ -13,12 +13,12 @@ pub run = function (done: List(Event), host: Host(done), n: u64) -> Result((done
         }
     };
     kept = numbers;
-    held = kept.ref;
+    held = kept.pointer;
     .No = n == 0 else {
         .Yes { .Error(reason = exit(status = 1)) }
     };
-    known: 0 < nat(n) = _;
-    vec.deallocate(vector = kept);
+    known: 0 < natural(n) = _;
+    array_list.deallocate(vector = kept);
     close_heap();
     .Ok(value = { })
 };

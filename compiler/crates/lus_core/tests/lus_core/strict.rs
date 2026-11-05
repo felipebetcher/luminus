@@ -1,4 +1,4 @@
-//! The strict evaluator of `const` (`lang.md` 2.15), on terms built by hand
+//! The strict evaluator of `constant` (`lang.md` 2.15), on terms built by hand
 //! with `lus_core::testing`: a loop turns in place, and what is erased in it
 //! is not run and not carried; a recursion that is not in tail position is
 //! linear in its steps; one step is one reduction; a function is a value form
@@ -19,10 +19,10 @@ use lus_testkit::with_big_stack;
 
 // ---- the fixture -----------------------------------------------------------
 
-/// `Nat` in binary with `add` and `truncated_difference`, and the pieces of `machine.lus`
-/// the equations read: `u64`, `nat`, `Lt`, `Equal`, `Decision`, `Result`, the keys
-/// `Sign` and `Width`, the operations `add_exact`, `sub_exact`, `lt` and
-/// `eq` and the checked form `checked_sum` (`lang.md` 2.11 and 2.12), and the
+/// `Natural` in binary with `natural_sum` and `truncated_difference`, and the pieces of `machine.lus`
+/// the equations read: `u64`, `natural`, `NaturalLess`, `Equal`, `Decision`, `Result`, the keys
+/// `Sign` and `Width`, the operations `machine_integer_sum`, `machine_integer_difference`, `less` and
+/// `equal` and the checked form `checked_sum` (`lang.md` 2.11 and 2.12), and the
 /// decided holes of the proofs their equations give on literals. The
 /// operands are of `u64`: the rules read the literals and never the type of
 /// an operand. `puts` has no equation, and `Fuel` is a type of class `ghost`, the
@@ -65,7 +65,7 @@ impl Fx {
         let two = b.pi(&[a, n], nat);
         let sub = b.declare("sub", two);
 
-        // `Sign`, `Width`, `Integer`, `u64` and `nat` of `machine.lus`.
+        // `Sign`, `Width`, `MachineInteger`, `u64` and `natural` of `machine.lus`.
         let u64 = b.integers();
         let nat_of = b.nat_of_integers(nat);
         let builtins = *b.signature.builtins();
@@ -78,14 +78,14 @@ impl Fx {
             unreachable!("the integers set their builtins");
         };
 
-        // extern Lt: function (m: Nat, n: Nat) -> ghost Type;
+        // extern NaturalLess: function (m: Natural, n: Natural) -> ghost Type;
         // extern Not: function (P: Type) -> ghost Type; both are proofs, of
         // class `ghost`, as the prelude's are.
         let m = b.binder(Mark::Many, "m", nat);
         let n = b.binder(Mark::Many, "n", nat);
         let sort = b.sort_of(SortClass::Zero);
         let ty = b.pi(&[m, n], sort);
-        let lt = b.declare("Lt", ty);
+        let lt = b.declare("NaturalLess", ty);
         let sort = b.sort();
         let p_binder = b.binder(Mark::Many, "P", sort);
         let sort = b.sort_of(SortClass::Zero);
@@ -235,7 +235,7 @@ impl Fx {
         self.b.app(head, &[nat, left, right])
     }
 
-    /// `global(nat(a), nat(b))` of two variables.
+    /// `global(natural(a), natural(b))` of two variables.
     fn on_two(&mut self, global: GlobalId, a: u32, b: u32) -> TermId {
         let a = self.b.var(a);
         let a = self.nat_of(a);
@@ -245,7 +245,7 @@ impl Fx {
         self.b.app(head, &[a, b])
     }
 
-    /// `(value: u64, ghost eq: Equal(Nat, nat(value), sides))`.
+    /// `(value: u64, ghost equal: Equal(Natural, natural(value), sides))`.
     fn pair_type(&mut self, name: &str, sides: impl FnOnce(&mut Fx) -> TermId) -> TermId {
         let word = self.word();
         let value = self.b.binder(Mark::Many, name, word);
@@ -253,7 +253,7 @@ impl Fx {
         let left = self.nat_of(this);
         let right = sides(self);
         let equality = self.eq_nat(left, right);
-        let eq = self.b.erased("eq", equality);
+        let eq = self.b.erased("equal", equality);
         self.b.tuple_ty(&[value, eq])
     }
 
@@ -270,19 +270,19 @@ impl Fx {
         let binders = self.integers_and_proof(lt);
         let ty = self.pair_type("sum", |fx| fx.on_two(add, 3, 2));
         let ty = self.b.pi(&binders, ty);
-        self.add_exact = self.b.declare("add_exact", ty);
+        self.add_exact = self.b.declare("machine_integer_sum", ty);
 
         let binders = self.integers_and_proof(lt);
         let ty = self.pair_type("diff", |fx| fx.on_two(sub, 3, 2));
         let ty = self.b.pi(&binders, ty);
-        self.sub_exact = self.b.declare("sub_exact", ty);
+        self.sub_exact = self.b.declare("machine_integer_difference", ty);
 
         let binders = self.integers();
         let fact = self.on_two(lt, 1, 0);
         let head = self.b.type_con(self.dec);
         let ty = self.b.app(head, &[fact]);
         let ty = self.b.pi(&binders, ty);
-        self.lt_op = self.b.declare("lt", ty);
+        self.lt_op = self.b.declare("less", ty);
 
         let binders = self.integers();
         let word = self.word();
@@ -293,7 +293,7 @@ impl Fx {
         let head = self.b.type_con(self.dec);
         let ty = self.b.app(head, &[fact]);
         let ty = self.b.pi(&binders, ty);
-        self.eq_op = self.b.declare("eq", ty);
+        self.eq_op = self.b.declare("equal", ty);
 
         let binders = self.integers();
         let pair = self.pair_type("sum", |fx| fx.on_two(add, 2, 1));
@@ -324,8 +324,8 @@ impl Fx {
         vec![sign, width, a, b]
     }
 
-    /// `(ghost sign: Sign, ghost width: Width, a: u64, b: u64, ghost fact: Lt(nat(a),
-    /// nat(b)))`.
+    /// `(ghost sign: Sign, ghost width: Width, a: u64, b: u64, ghost fact: NaturalLess(natural(a),
+    /// natural(b)))`.
     fn integers_and_proof(&mut self, lt: GlobalId) -> Vec<Binder> {
         let mut binders = self.integers();
         let fact = self.on_two(lt, 1, 0);
@@ -333,7 +333,7 @@ impl Fx {
         binders
     }
 
-    /// `global(.Unsigned, .W64, a, b)`, and the proofs after them.
+    /// `global(.Unsigned, .Bits64, a, b)`, and the proofs after them.
     fn operation(&mut self, global: GlobalId, a: TermId, b: TermId, proofs: &[TermId]) -> TermId {
         let sign = self.b.ctor(self.unsigned);
         let width = self.b.ctor(self.w64);
@@ -354,20 +354,20 @@ impl Fx {
         self.b.u64_lit(value)
     }
 
-    /// `global(args)`.
+    /// `global(arguments)`.
     fn call(&mut self, global: GlobalId, args: &[TermId]) -> TermId {
         let head = self.b.global(global);
         self.b.app(head, args)
     }
 
-    /// `left - right`: `sub_exact(.Unsigned, .W64, left, right, proof).difference`.
+    /// `left - right`: `machine_integer_difference(.Unsigned, .Bits64, left, right, proof).difference`.
     fn minus(&mut self, left: TermId, right: TermId) -> TermId {
         let proof = self.proof();
         let call = self.operation(self.sub_exact, left, right, &[proof]);
         self.b.proj(call, 0, "diff")
     }
 
-    /// `left + right`: `add_exact(.Unsigned, .W64, left, right, proof).sum`.
+    /// `left + right`: `machine_integer_sum(.Unsigned, .Bits64, left, right, proof).sum`.
     fn plus(&mut self, left: TermId, right: TermId) -> TermId {
         let proof = self.proof();
         let call = self.operation(self.add_exact, left, right, &[proof]);
@@ -714,7 +714,7 @@ fn a_recursion_just_under_the_nesting_limit_runs() {
 // One step is one reduction: a function called on its arguments, a global
 // unfolded, a `match` that takes a branch, a projection, a rule on literals.
 // The kernel's strict evaluator counts the same reductions, so every count
-// below is also the one it gives on the same term, and a `const` cut short in
+// below is also the one it gives on the same term, and a `constant` cut short in
 // one is cut short in the other (`lang.md` 2.15).
 
 /// The steps a closed term takes.
@@ -1152,10 +1152,10 @@ fn a_rule_that_gives_a_decision_writes_back_its_proof() {
     assert_eq!(
         [print(less), print(same), print(over)],
         [
-            "yes(Lt(3, 4), _)",
+            "yes(NaturalLess(3, 4), _)",
             "yes(Equal(u64, 5, 5), refl(u64, 5))",
-            "error((sum: u64, eq: ghost Equal(Nat, nat(W64, sum), 18446744073709551616)), \
-             Lt(18446744073709551615, 1), _)",
+            "error((sum: u64, equal: ghost Equal(Natural, natural(Bits64, sum), 18446744073709551616)), \
+             NaturalLess(18446744073709551615, 1), _)",
         ]
     );
 }

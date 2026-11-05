@@ -2,7 +2,7 @@
 // A mark stands before a type that is a `match` (lang.md 2.1): `0`, `1` and
 // `*` are marks when the next token is `match`, as `tracked` always is.
 
-pub fence = tracked function (
+public fence = tracked function (
     order: MemoryOrder,
     held: tracked match Writes(order) { .Yes { Q } .No { Unit } },
     seen: ghost match Writes(order) { .Yes { Unit } .No { P } },
@@ -10,6 +10,6 @@ pub fence = tracked function (
     many: free match order { .Plain { u64 } .Wide { u32 } },
 ) -> (held);
 
-pub zero = function (order: MemoryOrder) -> u64 {
+public zero = function (order: MemoryOrder) -> u64 {
     match order { .Plain { 0 } .Wide { 1 } }
 };

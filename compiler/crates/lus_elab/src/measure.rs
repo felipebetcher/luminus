@@ -1,12 +1,12 @@
 //! The fuel of a measure the checker found (`lang.md` 2.8 and 2.14).
 //!
-//! A measure is a `Nat` and its fuel is `Accessible(Nat, Lt, m)`, started at
-//! `nat_well_founded(m)`. This file makes the type of the fuel and the first fuel. Only
+//! A measure is a `Natural` and its fuel is `Accessible(Natural, NaturalLess, m)`, started at
+//! `every_natural_is_accessible(m)`. This file makes the type of the fuel and the first fuel. Only
 //! `loops.rs` and the search for a measure call it.
 //!
 //! The type of the measure, the order it goes down in and the function that
-//! gives an `Accessible` of every value are closed terms: they speak of `Nat`, `Lt`
-//! and `nat_well_founded` and of nothing the source binds. Only the measure itself
+//! gives an `Accessible` of every value are closed terms: they speak of `Natural`, `NaturalLess`
+//! and `every_natural_is_accessible` and of nothing the source binds. Only the measure itself
 //! mentions the state, so only it is read again at the first values.
 
 use lus_core::error::CoreError;
@@ -26,20 +26,20 @@ use crate::expr::global_type;
 /// goes down in, the measure itself, the function that gives an `Accessible` of every
 /// value, and the type of the fuel binder.
 pub struct Built {
-    /// The type of the measure: `Nat`.
+    /// The type of the measure: `Natural`.
     pub ty: TermId,
-    /// The order the measure goes down in: `Lt`.
+    /// The order the measure goes down in: `NaturalLess`.
     pub less: TermId,
     /// The measure, under the binders it is written with.
     pub value: TermId,
-    /// Every value of the type is accessible: `nat_well_founded`.
+    /// Every value of the type is accessible: `every_natural_is_accessible`.
     pub all: TermId,
     /// The type of the fuel: `Accessible(ty, less, value)`.
     pub fuel: TermId,
 }
 
-/// The fuel of one `Nat` measure that is already a term where the caller
-/// stands: `Accessible(Nat, Lt, value)` under `nat_well_founded`. It is what a measure the
+/// The fuel of one `Natural` measure that is already a term where the caller
+/// stands: `Accessible(Natural, NaturalLess, value)` under `every_natural_is_accessible`. It is what a measure the
 /// checker is asked for gets, whose value is an unknown until one of the
 /// candidates of `lang.md` 2.14 is taken.
 pub fn one<'r>(ctx: &mut Ctx<'_, 'r>, value: TermId, loc: Loc, origin: Origin) -> Elab<'r, Built> {
@@ -57,7 +57,7 @@ pub fn one<'r>(ctx: &mut Ctx<'_, 'r>, value: TermId, loc: Loc, origin: Origin) -
     })
 }
 
-/// `Nat` of the prelude as a value, the type every measure the checker tries
+/// `Natural` of the prelude as a value, the type every measure the checker tries
 /// has (`lang.md` 2.14).
 pub fn nat_value<'r>(ctx: &Ctx<'_, 'r>, loc: Loc) -> Elab<'r, Value<'r>> {
     Ok(Value::TypeCon(
@@ -66,7 +66,7 @@ pub fn nat_value<'r>(ctx: &Ctx<'_, 'r>, loc: Loc) -> Elab<'r, Value<'r>> {
     ))
 }
 
-/// The fuel the recursion starts from, and its type: `nat_well_founded(m)`, with the
+/// The fuel the recursion starts from, and its type: `every_natural_is_accessible(m)`, with the
 /// measure read at the first values.
 pub fn first_fuel<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -122,13 +122,13 @@ fn applied<'r>(ctx: &mut Ctx<'_, 'r>, head: TermId, args: &[TermId], origin: Ori
 
 // ---- the names a fuel needs --------------------------------------------------
 
-/// `Nat` of the prelude, the type of one measure.
+/// `Natural` of the prelude, the type of one measure.
 fn nat_type<'r>(ctx: &Ctx<'_, 'r>, loc: Loc) -> Elab<'r, TypeConId> {
     ctx.cx()
         .signature()
         .builtins()
         .type_con(Known::PreludeNat)
-        .ok_or_else(|| missing(loc, "Nat"))
+        .ok_or_else(|| missing(loc, "Natural"))
 }
 
 /// `Accessible` of the prelude, the type of the fuel.
@@ -140,32 +140,32 @@ pub fn acc_type<'r>(ctx: &Ctx<'_, 'r>, loc: Loc) -> Elab<'r, TypeConId> {
         .ok_or_else(|| missing(loc, "Accessible"))
 }
 
-/// The `acc` constructor, which the body of a loop takes apart to reach
+/// The `accessible` constructor, which the body of a loop takes apart to reach
 /// `below`.
 pub fn acc_ctor<'r>(ctx: &Ctx<'_, 'r>, loc: Loc) -> Elab<'r, CtorId> {
     ctx.cx()
         .signature()
         .builtins()
         .ctor(Known::PreludeAccCtorAcc)
-        .ok_or_else(|| missing(loc, "acc"))
+        .ok_or_else(|| missing(loc, "accessible"))
 }
 
-/// `Lt` of the prelude, the order one measure goes down in.
+/// `NaturalLess` of the prelude, the order one measure goes down in.
 fn lt<'r>(ctx: &Ctx<'_, 'r>, loc: Loc) -> Elab<'r, GlobalId> {
     ctx.cx()
         .signature()
         .builtins()
         .global(Known::PreludeLt)
-        .ok_or_else(|| missing(loc, "Lt"))
+        .ok_or_else(|| missing(loc, "NaturalLess"))
 }
 
-/// `nat_well_founded` of the prelude: every `Nat` is accessible.
+/// `every_natural_is_accessible` of the prelude: every `Natural` is accessible.
 fn wf_nat<'r>(ctx: &Ctx<'_, 'r>, loc: Loc) -> Elab<'r, GlobalId> {
     ctx.cx()
         .signature()
         .builtins()
         .global(Known::PreludeWfNat)
-        .ok_or_else(|| missing(loc, "nat_well_founded"))
+        .ok_or_else(|| missing(loc, "every_natural_is_accessible"))
 }
 
 /// LUS1004: a name the fuel of a recursion is made of that the prelude of the

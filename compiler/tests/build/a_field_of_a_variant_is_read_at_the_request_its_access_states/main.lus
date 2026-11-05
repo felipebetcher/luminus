@@ -1,10 +1,10 @@
 // A reply is indexed by the request it answers, and the mail holds it with
-// the request erased. Once `.Refl = told` makes the request `.Sleep`, the
+// the request erased. Once `.Reflexivity = told` makes the request `.Sleep`, the
 // field read out of the mail is at that request, as the access states it,
 // so `.Slept` is the only constructor its type leaves (lang.md 2.10).
 
 (Host, exit, Exited) = std.effects;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 memory = std.memory;
 
 Request = type { Sleep(n: u64), Yield };
@@ -17,20 +17,20 @@ Reply = type (want: Request) {
 Mail = type { Asked(want: Request), Replied(want: ghost Request, reply: Reply(want)) };
 
 take = function (
-    mail: Ref(Mail),
+    mail: Pointer(Mail),
     wanted: ghost Request,
     told: wanted == .Sleep(n = 1),
     r: ghost Reply(wanted),
-    access: Access(mail, .Init(.Replied(reply = r, want = wanted))),
-) -> (v: u64, access: Access(mail, .Uninit)) {
-    .Refl = told;
-    (got = answer) = memory.move_out(at = mail.reply.ref);
+    access: Access(mail, .Initialized(.Replied(reply = r, want = wanted))),
+) -> (v: u64, access: Access(mail, .Uninitialized)) {
+    .Reflexivity = told;
+    (got = answer) = memory.move_out(at = mail.reply.pointer);
     .Slept(v) = answer;
     (v)
 };
 
 main = function (host: Host(.Nil)) -> Exited {
     mail: Mail = .Replied(reply = .Slept(v = 42, n = 1), want = .Sleep(n = 1));
-    (v) = take(mail = mail.ref, told = .Refl);
+    (v) = take(mail = mail.pointer, told = .Reflexivity);
     exit(status = v)
 };

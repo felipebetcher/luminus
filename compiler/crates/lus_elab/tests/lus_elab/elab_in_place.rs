@@ -421,8 +421,8 @@ fn proof_of(ctx: &Ctx, term: TermId) -> Proof {
 /// The goal `i < n + 1` asked twice: before the statement that binds the
 /// proof of `i < n`, and after it.
 const BEFORE_AND_AFTER: &str = "\
-pub extern use_it: function (i: u64) -> u64;
-pub probe = function (i: u64, n: u64) -> u64 {
+public external use_it: function (i: u64) -> u64;
+public probe = function (i: u64, n: u64) -> u64 {
     early: i < n + 1 = _;
     .Yes(proof = low) = i < n else {
         .No { 0 }
@@ -440,7 +440,7 @@ fn a_goal_of_arithmetic_is_proved_from_the_hypotheses_bound_before_it() {
     // The goal is closed over the binders it reads of the scope at line 7,
     // `low` among them, and the certificate rests on `low` alone.
     assert!(
-        decided.contains("low: IntegerLess(Unsigned, W64, i, n)")
+        decided.contains("low: MachineIntegerLess(Unsigned, Bits64, i, n)")
             && decided.contains("hypotheses: #0"),
         "{decided}"
     );
@@ -453,7 +453,7 @@ fn the_same_goal_one_statement_earlier_is_refuted_with_its_counterexample() {
     let error = out.refuted_at(3);
     assert_eq!(error.code, "LUS3001");
     assert_eq!(error.field("goal"), "i < n + 1");
-    assert_eq!(error.field("counterexample"), "nat(i) = 1, nat(n) = 0");
+    assert_eq!(error.field("counterexample"), "natural(i) = 1, natural(n) = 0");
     // The hole written there fails at the end as it failed in place.
     assert_eq!(
         out.errors(),
@@ -471,8 +471,8 @@ fn a_hole_whose_goal_holds_no_unknown_is_decided_where_it_stands() {
     // scope, and nothing else.
     let out = run_with(
         "\
-pub extern use_it: function (i: u64) -> u64;
-pub probe = function (i: u64, j: u64) -> u64 {
+public external use_it: function (i: u64) -> u64;
+public probe = function (i: u64, j: u64) -> u64 {
     .Yes = i < j else { .No { i } };
     below: i < j = _;
     use_it(i)
@@ -493,13 +493,13 @@ fn a_hole_whose_goal_holds_an_unknown_is_decided_at_the_end() {
     // made, which the next statement fixes: the hole waits for the end.
     let out = run_with(
         "\
-pub extern use_it: function (i: u64) -> u64;
-pub probe = function (i: u64) -> u64 {
-    fact: Le(
+public external use_it: function (i: u64) -> u64;
+public probe = function (i: u64) -> u64 {
+    fact: NaturalLessOrEqual(
         1,
         _,
     ) = _;
-    same: Le(1, 3) = fact;
+    same: NaturalLessOrEqual(1, 3) = fact;
     use_it(i)
 };
 ",
@@ -509,7 +509,7 @@ pub probe = function (i: u64) -> u64 {
     assert_eq!(out.errors(), Vec::<String>::new());
     assert_eq!(out.in_place, Vec::<u32>::new());
     let filled = out.filled_at(6).decided.as_deref().expect("a decided term");
-    assert!(filled.contains("goal: Le(1, 3)"), "{filled}");
+    assert!(filled.contains("goal: NaturalLessOrEqual(1, 3)"), "{filled}");
 }
 
 // ---- a goal of 3.2 at a point ------------------------------------------------
@@ -517,8 +517,8 @@ pub probe = function (i: u64) -> u64 {
 #[test]
 fn a_goal_of_equality_is_proved_from_an_eq_in_scope() {
     let out = run("\
-pub extern use_it: function (xs: List(u64)) -> u64;
-pub probe = function (
+public external use_it: function (xs: List(u64)) -> u64;
+public probe = function (
     xs: List(u64),
     ys: List(u64),
     zs: List(u64),
@@ -545,13 +545,13 @@ fn a_goal_that_mentions_an_unknown_waits_and_names_it() {
     // The second number of the goal is an unknown where the goal is asked:
     // the next statement fixes it.
     let out = run("\
-pub extern use_it: function (i: u64) -> u64;
-pub probe = function (i: u64) -> u64 {
-    fact: Le(
+public external use_it: function (i: u64) -> u64;
+public probe = function (i: u64) -> u64 {
+    fact: NaturalLessOrEqual(
         1,
         _,
     ) = _;
-    same: Le(1, 3) = fact;
+    same: NaturalLessOrEqual(1, 3) = fact;
     use_it(i)
 };
 ");
@@ -571,7 +571,7 @@ pub probe = function (i: u64) -> u64 {
     }
     // At the end the unknown is `3`, and the hole is decided.
     let filled = out.filled_at(6).decided.as_deref().expect("a decided term");
-    assert!(filled.contains("goal: Le(1, 3)"), "{filled}");
+    assert!(filled.contains("goal: NaturalLessOrEqual(1, 3)"), "{filled}");
 }
 
 #[test]
@@ -579,12 +579,12 @@ fn a_hypothesis_that_mentions_an_unknown_is_set_aside_and_reported() {
     // `known` states `i < m` for an `m` nothing has fixed at line 5, and it
     // is the one hypothesis the goal could rest on.
     let out = run("\
-pub extern small: ghost function (i: u64, m: Nat) -> i < m;
-pub extern use_it: function (i: u64) -> u64;
-pub probe = function (i: u64) -> u64 {
+public external small: ghost function (i: u64, m: Natural) -> i < m;
+public external use_it: function (i: u64) -> u64;
+public probe = function (i: u64) -> u64 {
     known = small(i, _);
-    wanted: nat(i) <= 12 = _;
-    fixes: nat(i) < 12 = known;
+    wanted: natural(i) <= 12 = _;
+    fixes: natural(i) < 12 = known;
     use_it(i)
 };
 ");
@@ -599,7 +599,7 @@ pub probe = function (i: u64) -> u64 {
             assert_eq!(unknown, "?1");
             assert_eq!(set_aside, &vec!["known mentions ?1".to_string()]);
             assert_eq!(error.code, "LUS3001");
-            assert_eq!(error.field("counterexample"), "nat(i) = 13");
+            assert_eq!(error.field("counterexample"), "natural(i) = 13");
             assert_eq!(
                 error.notes,
                 vec!["the hypothesis `known` was set aside: it mentions the unknown `?1`"]
@@ -611,7 +611,7 @@ pub probe = function (i: u64) -> u64 {
     // under the type its binding declares (`lang.md` section 3).
     let filled = out.filled_at(5).decided.as_deref().expect("a decided term");
     assert!(
-        filled.contains("hypotheses: { _: Lt(nat(W64, #0), 12) = small(#0, 12); _; }"),
+        filled.contains("hypotheses: { _: NaturalLess(natural(Bits64, #0), 12) = small(#0, 12); _; }"),
         "{filled}"
     );
     snapshot(&snapshot_path("set_aside.txt"), &out.answers());
@@ -623,14 +623,14 @@ pub probe = function (i: u64) -> u64 {
 /// the read at line 9 finds the access to `b`.
 const UNDER_AN_UNKNOWN_BINDER: &str = "\
 (Event, Host) = std.effects;
-(Ref, Access) = std.memory;
-pub extern fresh: function (T: Type, done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), made: Option(T));
-pub extern keep: function (o: Option(u64)) -> u64;
-pub probe = function (done: List(Event), host: Host(done), at: Ref(u64), b: Ref(u64), same: Equal(at, b), v: ghost u64,
-                      access: Access(b, .Init(v))) -> (host: Host(append(_, done)), got: u64, access) {
+(Pointer, Access) = std.memory;
+public external fresh: function (T: Type, done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), made: Option(T));
+public external keep: function (o: Option(u64)) -> u64;
+public probe = function (done: List(Event), host: Host(done), at: Pointer(u64), b: Pointer(u64), same: Equal(at, b), v: ghost u64,
+                      access: Access(b, .Initialized(v))) -> (host: Host(append(_, done)), got: u64, access) {
     (made) = fresh();
     back: Equal(b, at) = _;
-    got = at.deref;
+    got = at.dereference;
     kept = keep(o = made);
     (got)
 };
@@ -640,7 +640,7 @@ pub probe = function (done: List(Event), host: Host(done), at: Ref(u64), b: Ref(
 fn a_goal_that_does_not_mention_the_unknown_of_a_binder_is_proved_without_it() {
     let out = run(UNDER_AN_UNKNOWN_BINDER);
     assert_eq!(out.errors(), Vec::<String>::new());
-    assert_eq!(out.proved_at(8).term, "sym(Ref(u64), #16, #15, #14)");
+    assert_eq!(out.proved_at(8).term, "sym(Pointer(u64), #16, #15, #14)");
 }
 
 #[test]
@@ -654,8 +654,8 @@ fn a_read_under_a_binder_whose_type_is_not_known_yet_finds_its_access() {
 #[test]
 fn a_goal_decided_in_place_and_its_hole_at_the_end_give_the_same_proof() {
     let out = run("\
-pub extern use_it: function (i: u64) -> u64;
-pub probe = function (i: u64, n: u64) -> u64 {
+public external use_it: function (i: u64) -> u64;
+public probe = function (i: u64, n: u64) -> u64 {
     .Yes(proof = low) = i < n else {
         .No { 0 }
     };
@@ -674,10 +674,10 @@ fn a_goal_under_a_branch_gives_the_same_proof_in_place_and_at_the_end() {
     // The branch defines `m`, so the goal is closed over the binders it
     // needs alone (`lang.md` 2.6), at both times.
     let out = run("\
-pub probe = ghost function (m: Nat) -> Nat {
+public probe = ghost function (m: Natural) -> Natural {
     match m {
         .Zero { 0 }
-        .Succ(k) {
+        .Successor(k) {
             fact: k < m = _;
             k
         }
@@ -703,8 +703,8 @@ fn chain_of_subs(length: u32) -> String {
     }
     format!(
         "\
-pub extern use_it: function (i: u64) -> u64;
-pub probe = function (i: u64, a: Nat, b: Nat) -> u64 {{
+public external use_it: function (i: u64) -> u64;
+public probe = function (i: u64, a: Natural, b: Natural) -> u64 {{
 {chain}    deep: {last} <= a = _;
     use_it(i)
 }};
@@ -746,8 +746,8 @@ fn a_goal_that_passes_the_budget_is_a_limit_of_the_compiler_at_the_end() {
 #[test]
 fn a_goal_of_terms_whose_equality_passes_the_budget_is_a_limit_of_the_compiler() {
     let text = "\
-pub extern use_it: function (i: u64) -> u64;
-pub probe = function (i: u64, a: Nat, b: Nat, none: b == 0) -> u64 {
+public external use_it: function (i: u64) -> u64;
+public probe = function (i: u64, a: Natural, b: Natural, none: b == 0) -> u64 {
     d = sub(sub(a, b), b);
     same: Option.Some(value = d) == Option.Some(value = a) = _;
     use_it(i)

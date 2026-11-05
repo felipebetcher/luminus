@@ -13,39 +13,39 @@ const NAMES: &str = "\
 atomic = std.atomic;
 invariant = std.invariant;
 (Name) = std.logical;
-(Ref, Part) = std.memory;
+(Pointer, Part) = std.memory;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
-(SeqCell, Seen, View, In) = std.atomic;
+(SequentialCell, Seen, View, In) = std.atomic;
 ";
 
 /// Two `.Sequential` invariants, each over one sequential cell: the outer
 /// one, at level 2, holds the cell at `b` and lists `wide`, and the inner
 /// one, at level 1, holds the cell at `a` and lists `a` alone. `read` opens
 /// the outer one, then the inner one with the `Mask` the first `open` gave,
-/// runs one `seq_load` at `at`, and closes both.
+/// runs one `sequential_load` at `at`, and closes both.
 fn under_two_sequential(wide: &str, at: &str, id: &str) -> String {
     format!(
         "{NAMES}\
-Inside = function (at: Ref(u64), id: Name) -> tracked Type {{
-    (value: ghost u64, cell: SeqCell(at, id, value))
+Inside = function (at: Pointer(u64), id: Name) -> tracked Type {{
+    (value: ghost u64, cell: SequentialCell(at, id, value))
 }};
 
 read = function (
-    a: Ref(u64), b: Ref(u64), ida: Name, idb: Name, outer: Name, inner: Name,
+    a: Pointer(u64), b: Pointer(u64), ida: Name, idb: Name, outer: Name, inner: Name,
     sa: Part, sb: Part, part: Part, thread: ThreadId, bound: Bound, above: Below(2, bound),
     before: View,
     wide: Invariant(outer, Inside(b, idb), .Sequential({wide}), 2),
-    narrow: Invariant(inner, Inside(a, ida), .Sequential(.Cons(a, .Nil)), 1),
+    narrow: Invariant(inner, Inside(a, ida), .Sequential(.Prepend(a, .Nil)), 1),
     first: Stake(outer, sa), second: Stake(inner, sb),
     seen: Seen({at}, {id}, part), saw: In(before),
     mask: Mask(thread, bound),
 ) -> (got: u64, first, second, seen, mask) {{
     (inside = (value = far)) = invariant.open(handle = wide, above = above);
     (inside = (value = near)) = invariant.open(handle = narrow);
-    (got, seen = lent, saw = here) = atomic.seq_load(at = {at}, saw = saw);
+    (got, seen = lent, saw = here) = atomic.sequential_load(at = {at}, saw = saw);
     invariant.close(handle = narrow, inside = (value = near));
     invariant.close(handle = wide, inside = (value = far));
-    atomic.at_elim(saw = here, kept = lent);
+    atomic.at_elimination(saw = here, kept = lent);
     (got)
 }};
 "
@@ -119,7 +119,7 @@ fn judged(name: &str, text: &str) -> (Vec<String>, Vec<(String, Why)>) {
 }
 
 /// Both lists of cells.
-const BOTH: &str = ".Cons(a, .Cons(b, .Nil))";
+const BOTH: &str = ".Prepend(a, .Prepend(b, .Nil))";
 
 /// `a` is listed by both invariants: the checker and the kernel accept the
 /// one instruction there.
@@ -141,7 +141,7 @@ fn under_two_sequential_invariants_a_cell_one_of_them_does_not_list_is_refused()
     );
     for (tag, wide, at, id) in [
         ("inner", BOTH, "b", "idb"),
-        ("outer", ".Cons(b, .Nil)", "a", "ida"),
+        ("outer", ".Prepend(b, .Nil)", "a", "ida"),
     ] {
         let text = under_two_sequential(wide, at, id);
         assert_eq!(judged(tag, &text), expected, "{text}");

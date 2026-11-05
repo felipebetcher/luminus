@@ -61,10 +61,10 @@
 //!
 //! Every `CArg` against every `CType`: a `Leaf` against a `Leaf` or a
 //! `Signed` is a value of that type, against a `ConstPtr` a value of `ptr`,
-//! against an `Int` a value of `i64`, which the emitter truncates,
+//! against an `Integer` a value of `i64`, which the emitter truncates,
 //! and against a `Struct` it is wrong; a `Struct` against a `Struct` names the
 //! very layout of the parameter and holds exactly the leaves of that layout, in
-//! order, and against a `Leaf` or an `Int` it is wrong; a `Block` is a `ptr`,
+//! order, and against a `Leaf` or an `Integer` it is wrong; a `Block` is a `ptr`,
 //! against a `Struct` or a variant with fields that is no niche, and against
 //! anything else it is wrong.
 //!

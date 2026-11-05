@@ -128,7 +128,7 @@ fn through_a_key() -> String {
      \x20   make = function (n: u64) -> (n: u64, tok: Tok) { (n, tok = .Tok) },\n\
      \x20   take = function (n: u64, tok: Tok) -> u64 { .Tok = tok; n },\n\
      );\n\
-     via = function (n: u64, ops: const Ops) -> u64 {\n\
+     via = function (n: u64, ops: constant Ops) -> u64 {\n\
      \x20   (n = m, tok = t) = ops.make(n);\n\
      \x20   ops.take(n = m, tok = t)\n\
      };\n"
@@ -198,7 +198,7 @@ fn a_call_through_a_parameter_that_takes_and_gives_nothing_used_once_reduces_in_
                 \x20   f(x = f(x = n))\n\
                 };\n\
                 used = function (n: u64) -> u64 {\n\
-                \x20   same: twice(f = flip, n = 1) == 1 = .Refl;\n\
+                \x20   same: twice(f = flip, n = 1) == 1 = .Reflexivity;\n\
                 \x20   n\n\
                 };\n";
     let refused = kernel_says("twice", text, &["flip", "twice", "used"], &|_, _, _| {});

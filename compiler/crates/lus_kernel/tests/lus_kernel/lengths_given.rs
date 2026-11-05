@@ -29,234 +29,234 @@ type Change<'a> = &'a (dyn Fn(&mut TermStore, &mut Signature, Find) + Sync);
 
 /// The prelude, as far as the programs go.
 const PRELUDE: &str = "\
-pub Unit = free type { pub Unit };
-pub Empty = type { };
-pub Not = function (P: Type) -> Type {
+public Unit = free type { public Unit };
+public Empty = type { };
+public Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
 };
-pub absurd = function (T: Type, e: Empty) -> T { match e { } };
-pub Equal = prop type (T: Type, left: T, right: T) {
-    pub Refl: Self(left, left),
+public absurd = function (T: Type, e: Empty) -> T { match e { } };
+public Equal = proposition type (T: Type, left: T, right: T) {
+    public Reflexivity: Self(left, left),
 };
-pub Option = type (T: Type) {
-    pub None,
-    pub Some(value: T),
+public Option = type (T: Type) {
+    public None,
+    public Some(value: T),
 };
-pub Decision = free type (P: ghost Type) {
-    pub Yes(proof: P),
-    pub No(refutation: Not(P)),
+public Decision = free type (P: ghost Type) {
+    public Yes(proof: P),
+    public No(refutation: Not(P)),
 };
-pub Nat = type {
-    pub Zero,
-    pub Succ(pred: Self),
+public Natural = type {
+    public Zero,
+    public Successor(predecessor: Self),
 };
-pub add = function (a: Nat, b: Nat) -> Nat {
+public natural_sum = function (a: Natural, b: Natural) -> Natural {
     match a {
         .Zero { b }
-        .Succ(a1) { .Succ(self(a1, b)) }
+        .Successor(a1) { .Successor(self(a1, b)) }
     }
 };
-pub sub = function (a: Nat, b: Nat) -> Nat {
+public sub = function (a: Natural, b: Natural) -> Natural {
     match b {
         .Zero { a }
-        .Succ(b1) {
+        .Successor(b1) {
             match a {
                 .Zero { .Zero }
-                .Succ(a1) { self(a1, b1) }
+                .Successor(a1) { self(a1, b1) }
             }
         }
     }
 };
-pub Le = type (m: Nat, n: Nat) {
-    pub LeRefl: Self(m, m),
-    pub LeStep(k: Nat, rest: Self(m, k)): Self(m, .Succ(k)),
+public NaturalLessOrEqual = type (m: Natural, n: Natural) {
+    public LessOrEqualReflexive: Self(m, m),
+    public LessOrEqualStep(k: Natural, rest: Self(m, k)): Self(m, .Successor(k)),
 };
-pub Lt = function (m: Nat, n: Nat) -> Type {
-    .Succ(m) <= n
+public NaturalLess = function (m: Natural, n: Natural) -> Type {
+    .Successor(m) <= n
 };
-pub half = function (n: Nat) -> Nat {
+public half = function (n: Natural) -> Natural {
     match n {
         .Zero { .Zero }
-        .Succ(m) {
+        .Successor(m) {
             match m {
                 .Zero { .Zero }
-                .Succ(k) { .Succ(self(k)) }
+                .Successor(k) { .Successor(self(k)) }
             }
         }
     }
 };
-pub List = ghost type (T: Type) {
-    pub Nil,
-    pub Cons(head: T, tail: Self(T)),
+public List = ghost type (T: Type) {
+    public Nil,
+    public Prepend(head: T, tail: Self(T)),
 };
-pub length = function (T: Type, items: List(T)) -> Nat {
+public length = function (T: Type, items: List(T)) -> Natural {
     match items {
         .Nil { .Zero }
-        .Cons(_, tail) { .Succ(self(tail)) }
+        .Prepend(_, tail) { .Successor(self(tail)) }
     }
 };
-pub replicate = function (T: Type, count: Nat, item: T) -> List(T) {
+public replicate = function (T: Type, count: Natural, item: T) -> List(T) {
     match count {
         .Zero { .Nil }
-        .Succ(rest) { .Cons(item, self(rest, item)) }
+        .Successor(rest) { .Prepend(item, self(rest, item)) }
     }
 };
-pub sym = function (T: Type, a: T, b: T, eq: a == b) -> b == a {
-    match eq {
-        .Refl { .Refl }
+public sym = function (T: Type, a: T, b: T, equal: a == b) -> b == a {
+    match equal {
+        .Reflexivity { .Reflexivity }
     }
 };
-pub trans = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {
+public trans = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {
     match bc {
-        .Refl { ab }
+        .Reflexivity { ab }
     }
 };
-pub cast = function (
+public cast = function (
     T: Type,
     from: ghost T,
     to: ghost T,
     Family: function (x: T) -> Type,
     value: Family(from),
-    eq: from == to,
+    equal: from == to,
 ) -> Family(to) {
-    match eq {
-        .Refl { value }
+    match equal {
+        .Reflexivity { value }
     }
 };
-pub cong = function (A: Type, B: Type, f: ghost function (x: A) -> B, a: A, b: A, eq: a == b)
+public cong = function (A: Type, B: Type, f: ghost function (x: A) -> B, a: A, b: A, equal: a == b)
     -> f(a) == f(b) {
-    match eq {
-        .Refl { .Refl }
+    match equal {
+        .Reflexivity { .Reflexivity }
     }
 };
-pub le_of_succ_le = function (m: Nat, n: Nat, le: .Succ(m) <= n) -> m <= n {
-    match le {
-        .LeRefl { .LeStep(.LeRefl) }
-        .LeStep(rest) { .LeStep(self(rest)) }
+public dropping_successor_keeps_less_or_equal = function (m: Natural, n: Natural, less_or_equal: .Successor(m) <= n) -> m <= n {
+    match less_or_equal {
+        .LessOrEqualReflexive { .LessOrEqualStep(.LessOrEqualReflexive) }
+        .LessOrEqualStep(rest) { .LessOrEqualStep(self(rest)) }
     }
 };
-pub le_pred_both = function (m: Nat, n: Nat, le: Le(.Succ(m), .Succ(n))) -> m <= n {
-    match le {
-        .LeRefl { .LeRefl }
-        .LeStep(rest) { le_of_succ_le(rest) }
+public predecessor_keeps_less_or_equal = function (m: Natural, n: Natural, less_or_equal: NaturalLessOrEqual(.Successor(m), .Successor(n))) -> m <= n {
+    match less_or_equal {
+        .LessOrEqualReflexive { .LessOrEqualReflexive }
+        .LessOrEqualStep(rest) { dropping_successor_keeps_less_or_equal(rest) }
     }
 };
-pub lt_pred = function (a: Nat, b: Nat, lt: Lt(.Succ(a), .Succ(b))) -> a < b {
-    le_pred_both(lt)
+public predecessor_keeps_less = function (a: Natural, b: Natural, less: NaturalLess(.Successor(a), .Successor(b))) -> a < b {
+    predecessor_keeps_less_or_equal(less)
 };
-eq_succ = ghost function (a: Nat, b: Nat, known: Decision(a == b)) -> Decision(Nat.Succ(a) == Nat.Succ(b)) {
+equal_successor = ghost function (a: Natural, b: Natural, known: Decision(a == b)) -> Decision(Natural.Successor(a) == Natural.Successor(b)) {
     match known {
         .Yes(proof = same) { .Yes }
         .No(refutation = differ) { .No(refutation = function (same) { absurd() }) }
     }
 };
-pub eq_nat = ghost function (a: Nat, b: Nat) -> Decision(a == b) {
+public decide_natural_equal = ghost function (a: Natural, b: Natural) -> Decision(a == b) {
     match a {
         .Zero {
             match b {
-                .Zero { .Yes(proof = .Refl) }
-                .Succ(b1) { .No(refutation = function (same) { absurd() }) }
+                .Zero { .Yes(proof = .Reflexivity) }
+                .Successor(b1) { .No(refutation = function (same) { absurd() }) }
             }
         }
-        .Succ(a1) {
+        .Successor(a1) {
             match b {
                 .Zero { .No(refutation = function (same) { absurd() }) }
-                .Succ(b1) { eq_succ(self(a = a1, b = b1)) }
+                .Successor(b1) { equal_successor(self(a = a1, b = b1)) }
             }
         }
     }
 };
-pub append = function (T: Type, left: List(T), right: List(T)) -> List(T) {
+public append = function (T: Type, left: List(T), right: List(T)) -> List(T) {
     match left {
         .Nil { right }
-        .Cons(head, tail) { .Cons(head, self(tail, right)) }
+        .Prepend(head, tail) { .Prepend(head, self(tail, right)) }
     }
 };
-pub take = function (T: Type, count: Nat, items: List(T)) -> List(T) {
+public take = function (T: Type, count: Natural, items: List(T)) -> List(T) {
     match count {
         .Zero { .Nil }
-        .Succ(count1) {
+        .Successor(count1) {
             match items {
                 .Nil { .Nil }
-                .Cons(head, tail) { .Cons(head, self(count1, tail)) }
+                .Prepend(head, tail) { .Prepend(head, self(count1, tail)) }
             }
         }
     }
 };
-pub drop = function (T: Type, count: Nat, items: List(T)) -> List(T) {
+public drop = function (T: Type, count: Natural, items: List(T)) -> List(T) {
     match count {
         .Zero { items }
-        .Succ(count1) {
+        .Successor(count1) {
             match items {
                 .Nil { .Nil }
-                .Cons(_, tail) { self(count1, tail) }
+                .Prepend(_, tail) { self(count1, tail) }
             }
         }
     }
 };
-pub set_nth = function (T: Type, items: List(T), i: Nat, value: T) -> List(T) {
+public set_nth = function (T: Type, items: List(T), i: Natural, value: T) -> List(T) {
     match items {
         .Nil { .Nil }
-        .Cons(head, tail) {
+        .Prepend(head, tail) {
             match i {
-                .Zero { .Cons(value, tail) }
-                .Succ(i1) { .Cons(head, self(tail, i1, value)) }
+                .Zero { .Prepend(value, tail) }
+                .Successor(i1) { .Prepend(head, self(tail, i1, value)) }
             }
         }
     }
 };
-pub nth = ghost function (
+public nth = ghost function (
     T: Type,
     items: List(T),
-    index: Nat,
+    index: Natural,
     in_bounds: index < length(items),
 ) -> T {
     match items {
         .Nil { match in_bounds { } }
-        .Cons(head, tail) {
+        .Prepend(head, tail) {
             match index {
                 .Zero { head }
-                .Succ(index1) { self(tail, index1, lt_pred(_, _, in_bounds)) }
+                .Successor(index1) { self(tail, index1, predecessor_keeps_less(_, _, in_bounds)) }
             }
         }
     }
 };
-pub length_append = function (T: Type, left: List(T), right: List(T))
+public length_of_append_is_sum_of_lengths = function (T: Type, left: List(T), right: List(T))
     -> length(append(left, right)) == length(left) + length(right) {
     match left {
-        .Nil { .Refl }
-        .Cons(_, tail) { cong(function (n) { .Succ(n) }, self(tail, right)) }
+        .Nil { .Reflexivity }
+        .Prepend(_, tail) { cong(function (n) { .Successor(n) }, self(tail, right)) }
     }
 };
-pub length_replicate = function (T: Type, count: Nat, item: T)
+public length_of_replicate_is_count = function (T: Type, count: Natural, item: T)
     -> length(replicate(count, item)) == count {
     match count {
-        .Zero { .Refl }
-        .Succ(count1) { cong(function (n) { .Succ(n) }, self(item, count = count1)) }
+        .Zero { .Reflexivity }
+        .Successor(count1) { cong(function (n) { .Successor(n) }, self(item, count = count1)) }
     }
 };
-pub length_take = function (T: Type, items: List(T), count: Nat, fits: count <= length(items))
+public length_of_take_is_count = function (T: Type, items: List(T), count: Natural, fits: count <= length(items))
     -> length(take(count, items)) == count {
     match count {
-        .Zero { .Refl }
-        .Succ(count1) {
+        .Zero { .Reflexivity }
+        .Successor(count1) {
             match items {
                 .Nil { match fits { } }
-                .Cons(_, tail) {
-                    cong(function (n) { .Succ(n) }, self(tail, le_pred_both(fits)))
+                .Prepend(_, tail) {
+                    cong(function (n) { .Successor(n) }, self(tail, predecessor_keeps_less_or_equal(fits)))
                 }
             }
         }
     }
 };
-pub length_take_any = function (T: Type, items: List(T), count: Nat)
+public length_of_take_is_minimum = function (T: Type, items: List(T), count: Natural)
     -> length(take(count, items)) == sub(length(items), sub(length(items), count)) {
     match count {
         .Zero { _ }
-        .Succ(count1) {
+        .Successor(count1) {
             match items {
-                .Nil { .Refl }
-                .Cons(_, tail) {
+                .Nil { .Reflexivity }
+                .Prepend(_, tail) {
                     shorter = self(tail, count1);
                     _
                 }
@@ -264,342 +264,342 @@ pub length_take_any = function (T: Type, items: List(T), count: Nat)
         }
     }
 };
-pub length_drop = function (T: Type, items: List(T), count: Nat)
+public length_of_drop_is_difference = function (T: Type, items: List(T), count: Natural)
     -> length(drop(count, items)) == sub(length(items), count) {
     match count {
-        .Zero { .Refl }
-        .Succ(count1) {
+        .Zero { .Reflexivity }
+        .Successor(count1) {
             match items {
-                .Nil { .Refl }
-                .Cons(_, tail) { self(tail, count1) }
+                .Nil { .Reflexivity }
+                .Prepend(_, tail) { self(tail, count1) }
             }
         }
     }
 };
-pub length_set_nth = function (T: Type, items: List(T), i: Nat, value: T)
+public setting_element_keeps_length = function (T: Type, items: List(T), i: Natural, value: T)
     -> length(set_nth(items, i, value)) == length(items) {
     match items {
-        .Nil { .Refl }
-        .Cons(_, tail) {
+        .Nil { .Reflexivity }
+        .Prepend(_, tail) {
             match i {
-                .Zero { .Refl }
-                .Succ(i1) { cong(function (n) { .Succ(n) }, self(tail, i1, value)) }
+                .Zero { .Reflexivity }
+                .Successor(i1) { cong(function (n) { .Successor(n) }, self(tail, i1, value)) }
             }
         }
     }
 };
-pub Content = ghost type (T: Type) {
-    pub Uninit,
-    pub Init(value: T),
+public Content = ghost type (T: Type) {
+    public Uninitialized,
+    public Initialized(value: T),
 };
-pub contents = function (T: Type, items: List(T)) -> List(Content(T)) {
+public contents = function (T: Type, items: List(T)) -> List(Content(T)) {
     match items {
         .Nil { .Nil }
-        .Cons(head, tail) { .Cons(.Init(head), self(tail)) }
+        .Prepend(head, tail) { .Prepend(.Initialized(head), self(tail)) }
     }
 };
-pub content_at = function (T: Type, c: List(Content(T)), i: Nat) -> Content(T) {
+public content_at = function (T: Type, c: List(Content(T)), i: Natural) -> Content(T) {
     match c {
-        .Nil { .Uninit }
-        .Cons(head, tail) {
+        .Nil { .Uninitialized }
+        .Prepend(head, tail) {
             match i {
                 .Zero { head }
-                .Succ(i1) { self(tail, i1) }
+                .Successor(i1) { self(tail, i1) }
             }
         }
     }
 };
-pub update = function (T: Type, c: List(Content(T)), i: Nat, value: Content(T))
+public update = function (T: Type, c: List(Content(T)), i: Natural, value: Content(T))
     -> List(Content(T)) {
     match c {
         .Nil { .Nil }
-        .Cons(head, tail) {
+        .Prepend(head, tail) {
             match i {
-                .Zero { .Cons(value, tail) }
-                .Succ(i1) { .Cons(head, self(tail, i1, value)) }
+                .Zero { .Prepend(value, tail) }
+                .Successor(i1) { .Prepend(head, self(tail, i1, value)) }
             }
         }
     }
 };
-pub content_at_update_same = function (
+public update_writes_its_index = function (
     T: Type,
     c: List(Content(T)),
-    i: Nat,
+    i: Natural,
     value: Content(T),
     in_range: i < length(c),
 ) -> content_at(update(c, i, value), i) == value {
     match c {
         .Nil { match in_range { } }
-        .Cons(_, tail) {
+        .Prepend(_, tail) {
             match i {
-                .Zero { .Refl }
-                .Succ(i1) { self(tail, i1, lt_pred(_, _, in_range)) }
+                .Zero { .Reflexivity }
+                .Successor(i1) { self(tail, i1, predecessor_keeps_less(_, _, in_range)) }
             }
         }
     }
 };
-pub content_at_update_other = function (
+public update_keeps_other_indices = function (
     T: Type,
     c: List(Content(T)),
-    i: Nat,
-    j: Nat,
+    i: Natural,
+    j: Natural,
     value: Content(T),
     other: i != j,
 ) -> content_at(update(c, i, value), j) == content_at(c, j) {
     match c {
-        .Nil { .Refl }
-        .Cons(_, tail) {
+        .Nil { .Reflexivity }
+        .Prepend(_, tail) {
             match i {
                 .Zero {
                     match j {
-                        .Zero { match other(.Refl) { } }
-                        .Succ(j1) { .Refl }
+                        .Zero { match other(.Reflexivity) { } }
+                        .Successor(j1) { .Reflexivity }
                     }
                 }
-                .Succ(i1) {
+                .Successor(i1) {
                     match j {
-                        .Zero { .Refl }
-                        .Succ(j1) { self(tail, i1, j1, value, _) }
+                        .Zero { .Reflexivity }
+                        .Successor(j1) { self(tail, i1, j1, value, _) }
                     }
                 }
             }
         }
     }
 };
-pub content_at_append_left = function (
+public append_keeps_left_contents = function (
     T: Type,
     left: List(Content(T)),
     right: List(Content(T)),
-    i: Nat,
+    i: Natural,
     in_left: i < length(left),
 ) -> content_at(append(left, right), i) == content_at(left, i) {
     match left {
         .Nil { match in_left { } }
-        .Cons(_, tail) {
+        .Prepend(_, tail) {
             match i {
-                .Zero { .Refl }
-                .Succ(i1) { self(tail, right, i1, lt_pred(_, _, in_left)) }
+                .Zero { .Reflexivity }
+                .Successor(i1) { self(tail, right, i1, predecessor_keeps_less(_, _, in_left)) }
             }
         }
     }
 };
-pub content_at_append_right = function (
+public append_shifts_right_contents = function (
     T: Type,
     left: List(Content(T)),
     right: List(Content(T)),
-    i: Nat,
+    i: Natural,
     past: length(left) <= i,
 ) -> content_at(append(left, right), i) == content_at(right, sub(i, length(left))) {
     match left {
-        .Nil { .Refl }
-        .Cons(_, tail) {
+        .Nil { .Reflexivity }
+        .Prepend(_, tail) {
             match i {
                 .Zero { match past { } }
-                .Succ(i1) { self(tail, right, le_pred_both(past)) }
+                .Successor(i1) { self(tail, right, predecessor_keeps_less_or_equal(past)) }
             }
         }
     }
 };
-pub content_at_replicate = function (T: Type, n: Nat, value: Content(T), i: Nat, in_range: i < n)
+public every_content_of_replicate_is_value = function (T: Type, n: Natural, value: Content(T), i: Natural, in_range: i < n)
     -> content_at(replicate(n, value), i) == value {
     match n {
         .Zero { match in_range { } }
-        .Succ(n1) {
+        .Successor(n1) {
             match i {
-                .Zero { .Refl }
-                .Succ(i1) { self(n1, i1, lt_pred(_, _, in_range)) }
+                .Zero { .Reflexivity }
+                .Successor(i1) { self(n1, i1, predecessor_keeps_less(_, _, in_range)) }
             }
         }
     }
 };
-pub content_at_contents = function (T: Type, items: List(T), i: Nat, in_bounds: i < length(items))
-    -> content_at(contents(items), i) == .Init(nth(items, i, in_bounds)) {
+public contents_hold_initialized_elements = function (T: Type, items: List(T), i: Natural, in_bounds: i < length(items))
+    -> content_at(contents(items), i) == .Initialized(nth(items, i, in_bounds)) {
     match items {
         .Nil { match in_bounds { } }
-        .Cons(_, tail) {
+        .Prepend(_, tail) {
             match i {
-                .Zero { .Refl }
-                .Succ(i1) { self(tail, i1, lt_pred(_, _, in_bounds)) }
+                .Zero { .Reflexivity }
+                .Successor(i1) { self(tail, i1, predecessor_keeps_less(_, _, in_bounds)) }
             }
         }
     }
 };
-pub content_at_take = function (T: Type, c: List(Content(T)), n: Nat, i: Nat, in_range: i < n)
+public take_keeps_contents_below_count = function (T: Type, c: List(Content(T)), n: Natural, i: Natural, in_range: i < n)
     -> content_at(take(n, c), i) == content_at(c, i) {
     match n {
         .Zero { match in_range { } }
-        .Succ(n1) {
+        .Successor(n1) {
             match c {
-                .Nil { .Refl }
-                .Cons(_, tail) {
+                .Nil { .Reflexivity }
+                .Prepend(_, tail) {
                     match i {
-                        .Zero { .Refl }
-                        .Succ(i1) { self(tail, n1, i1, lt_pred(_, _, in_range)) }
+                        .Zero { .Reflexivity }
+                        .Successor(i1) { self(tail, n1, i1, predecessor_keeps_less(_, _, in_range)) }
                     }
                 }
             }
         }
     }
 };
-pub content_at_drop = function (T: Type, c: List(Content(T)), n: Nat, i: Nat)
+public drop_shifts_contents_by_count = function (T: Type, c: List(Content(T)), n: Natural, i: Natural)
     -> content_at(drop(n, c), i) == content_at(c, n + i) {
     match n {
-        .Zero { .Refl }
-        .Succ(n1) {
+        .Zero { .Reflexivity }
+        .Successor(n1) {
             match c {
-                .Nil { .Refl }
-                .Cons(_, tail) { self(tail, n1, i) }
+                .Nil { .Reflexivity }
+                .Prepend(_, tail) { self(tail, n1, i) }
             }
         }
     }
 };
-pub length_update = function (T: Type, c: List(Content(T)), i: Nat, value: Content(T))
+public update_keeps_length = function (T: Type, c: List(Content(T)), i: Natural, value: Content(T))
     -> length(update(c, i, value)) == length(c) {
     match c {
-        .Nil { .Refl }
-        .Cons(_, tail) {
+        .Nil { .Reflexivity }
+        .Prepend(_, tail) {
             match i {
-                .Zero { .Refl }
-                .Succ(i1) { cong(function (n) { .Succ(n) }, self(tail, i1, value)) }
+                .Zero { .Reflexivity }
+                .Successor(i1) { cong(function (n) { .Successor(n) }, self(tail, i1, value)) }
             }
         }
     }
 };
-pub length_contents = function (T: Type, items: List(T))
+public contents_keep_length = function (T: Type, items: List(T))
     -> length(contents(items)) == length(items) {
     match items {
-        .Nil { .Refl }
-        .Cons(_, tail) { cong(function (n) { .Succ(n) }, self(tail)) }
+        .Nil { .Reflexivity }
+        .Prepend(_, tail) { cong(function (n) { .Successor(n) }, self(tail)) }
     }
 };
-pub cons_same = function (T: Type, head: T, a: List(T), b: List(T), same: a == b)
-    -> List.Cons(head, a) == List.Cons(head, b) {
+public prepend_same = function (T: Type, head: T, a: List(T), b: List(T), same: a == b)
+    -> List.Prepend(head, a) == List.Prepend(head, b) {
     match same {
-        .Refl { .Refl }
+        .Reflexivity { .Reflexivity }
     }
 };
-pub set_nth_append = function (
+public update_inside_items_sets_element = function (
     T: Type,
     items: List(T),
     spare: List(Content(T)),
-    i: Nat,
+    i: Natural,
     value: T,
     in_range: i < length(items),
-) -> update(append(contents(items), spare), i, .Init(value)) == append(contents(set_nth(items, i, value)), spare) {
+) -> update(append(contents(items), spare), i, .Initialized(value)) == append(contents(set_nth(items, i, value)), spare) {
     match items {
         .Nil { match in_range { } }
-        .Cons(head, tail) {
+        .Prepend(head, tail) {
             match i {
-                .Zero { .Refl }
-                .Succ(i1) {
-                    cons_same(
-                        self(tail, spare, i1, value, lt_pred(_, _, in_range)),
-                        head = .Init(head),
+                .Zero { .Reflexivity }
+                .Successor(i1) {
+                    prepend_same(
+                        self(tail, spare, i1, value, predecessor_keeps_less(_, _, in_range)),
+                        head = .Initialized(head),
                     )
                 }
             }
         }
     }
 };
-pub Trivial = ghost type { pub Trivial };
-pub Filled = function (T: Type, value: T) -> ghost Type { Trivial };
-pub Full = ghost type (T: Type, content: Content(T)) {
-    pub Full(value: T, filled: Filled(value)): Self(.Init(value)),
+public Trivial = ghost type { public Trivial };
+public Filled = function (T: Type, value: T) -> ghost Type { Trivial };
+public Full = ghost type (T: Type, content: Content(T)) {
+    public Full(value: T, filled: Filled(value)): Self(.Initialized(value)),
 };
-pub extern Array: function (T: linear Type, n: Nat) -> linear Type;
+public external Array: function (T: linear Type, n: Natural) -> linear Type;
 ";
 
 /// The machine, as far as the programs go: the integer types as
 /// `machine.lus` declares them, and the number of a `u64`.
 const MACHINE: &str = "\
-pub Sign = ghost type { pub Unsigned, pub Signed };
-pub Width = ghost type { pub W8, pub W16, pub W32, pub W64 };
-pub extern Integer: function (sign: Sign, width: Width) -> free Type;
-pub u64 = Integer(.Unsigned, .W64);
-pub extern nat: function (width: Width, x: Integer(.Unsigned, width)) -> Nat;
+public Sign = ghost type { public Unsigned, public Signed };
+public Width = ghost type { public Bits8, public Bits16, public Bits32, public Bits64 };
+public external MachineInteger: function (sign: Sign, width: Width) -> free Type;
+public u64 = MachineInteger(.Unsigned, .Bits64);
+public external natural: function (width: Width, x: MachineInteger(.Unsigned, width)) -> Natural;
 ";
 
 /// `memory.lus`, as far as the programs go.
 const MEMORY: &str = "\
-pub extern Ref: function (T: Type) -> free Type;
-pub Above = ghost type {
-    Last(n: Nat),
-    More(n: Nat, rest: Self),
+public external Pointer: function (T: Type) -> free Type;
+public Above = ghost type {
+    Last(n: Natural),
+    More(n: Natural, rest: Self),
 };
-pub Part = ghost type {
-    Whole(n: Nat),
-    Frac(whole: Nat, rest: Above),
+public Part = ghost type {
+    Whole(n: Natural),
+    Fraction(whole: Natural, rest: Above),
 };
-pub extern Access: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1)
+public external Access: function (T: Type, at: Pointer(T), content: Content(T), part: Part = 1)
     -> tracked Type;
-pub extern Shell: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1)
+public external Shell: function (T: Type, at: Pointer(T), content: Content(T), part: Part = 1)
     -> tracked Type;
-pub extern read: function (
+public external read: function (
     T: free Type,
-    at: Ref(T),
+    at: Pointer(T),
     content: Content(T),
     part: Part,
     full: Full(content),
     access: Access(at, content, part),
-) -> (got: T, same: .Init(got) == content, access);
-pub extern move_out: function (
+) -> (got: T, same: .Initialized(got) == content, access);
+public external move_out: function (
     T: linear Type,
-    at: Ref(T),
+    at: Pointer(T),
     content: Content(T),
     full: Full(content),
     access: Access(at, content),
-) -> (got: T, same: .Init(got) == content, access: Access(at, .Uninit));
-pub extern write: function (T: linear Type, at: Ref(T), access: Access(at, .Uninit), value: T)
+) -> (got: T, same: .Initialized(got) == content, access: Access(at, .Uninitialized));
+public external write: function (T: linear Type, at: Pointer(T), access: Access(at, .Uninitialized), value: T)
     -> (access: Access(at, value));
-pub extern forget: tracked function (
+public external forget: tracked function (
     T: free Type,
-    at: Ref(T),
+    at: Pointer(T),
     content: Content(T),
     access: Access(at, content),
-) -> (access: Access(at, .Uninit));
-pub extern Region: ghost Type;
-pub extern heap: Region;
-pub extern Heap: tracked Type;
-pub extern allocate: function (T: linear Type, state: Heap)
-    -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit))));
-pub extern deallocate: function (T: linear Type, state: Heap, at: Ref(T), access: Access(at, .Uninit))
+) -> (access: Access(at, .Uninitialized));
+public external Region: ghost Type;
+public external heap: Region;
+public external Heap: tracked Type;
+public external allocate: function (T: linear Type, state: Heap)
+    -> (state, made: Option((at: Pointer(T), access: Access(at, .Uninitialized))));
+public external deallocate: function (T: linear Type, state: Heap, at: Pointer(T), access: Access(at, .Uninitialized))
     -> (state);
-pub Allocator = free type (id: Region) {
-    pub Allocator(
+public Allocator = free type (id: Region) {
+    public Allocator(
         State: tracked Type,
         allocate: function (T: linear Type, state: State)
-            -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit)))),
-        deallocate: function (T: linear Type, state: State, at: Ref(T), access: Access(at, .Uninit))
+            -> (state, made: Option((at: Pointer(T), access: Access(at, .Uninitialized)))),
+        deallocate: function (T: linear Type, state: State, at: Pointer(T), access: Access(at, .Uninitialized))
             -> (state),
     ),
 };
-pub malloc: Allocator(heap) = .Allocator(allocate, deallocate);
+public malloc: Allocator(heap) = .Allocator(allocate, deallocate);
 ";
 
 /// A module of types with parameters to leave out, and of keepers: a trait
 /// whose operation takes a token, with two instances.
 const SHELF: &str = "\
 (Region, heap) = std.memory;
-pub Keeper = free type (id: Region) {
-    pub Keeper(State: tracked Type, touch: function (state: State, x: u64) -> (state, got: u64)),
+public Keeper = free type (id: Region) {
+    public Keeper(State: tracked Type, touch: function (state: State, x: u64) -> (state, got: u64)),
 };
-pub extern Plain: tracked Type;
-pub extern plain_touch: function (state: Plain, x: u64) -> (state, got: u64);
-pub plain: Keeper(heap) = .Keeper(touch = plain_touch);
-pub extern other: Region;
-pub extern Odd: tracked Type;
-pub extern odd_touch: function (state: Odd, x: u64) -> (state, got: u64);
-pub odd: Keeper(other) = .Keeper(touch = odd_touch);
-pub Rack = type (T: free Type, items: List(T), id: Region, K: Keeper(id) = plain) {
-    pub Rack(len: u64),
+public external Plain: tracked Type;
+public external plain_touch: function (state: Plain, x: u64) -> (state, got: u64);
+public plain: Keeper(heap) = .Keeper(touch = plain_touch);
+public external other: Region;
+public external Odd: tracked Type;
+public external odd_touch: function (state: Odd, x: u64) -> (state, got: u64);
+public odd: Keeper(other) = .Keeper(touch = odd_touch);
+public Rack = type (T: free Type, items: List(T), id: Region, K: Keeper(id) = plain) {
+    public Rack(count: u64),
 };
-pub Point = type { pub Point(x: u64, y: u64) };
+public Point = type { public Point(x: u64, y: u64) };
 ";
 
 /// The names of the library a test writes bare.
 const NAMES: &str = "\
 memory = std.memory;
-(Ref, Part, Access, Region, heap) = std.memory;
+(Pointer, Part, Access, Region, heap) = std.memory;
 (Keeper, Rack, Point, odd, plain) = std.shelf;
 ";
 
@@ -760,7 +760,7 @@ fn sized(store: &TermStore, node: Term) -> Option<(TermId, TermId)> {
 }
 
 /// Each array type `Array(T, n)` in the type and the body of `f` asks
-/// `.Succ(n)` cells: one more than the list it is given holds.
+/// `.Successor(n)` cells: one more than the list it is given holds.
 fn one_more(store: &mut TermStore, signature: &mut Signature, find: Find) {
     let arrays = nodes_of_f(store, signature, find, |_, node| {
         matches!(node, Term::Array(..))
@@ -769,7 +769,7 @@ fn one_more(store: &mut TermStore, signature: &mut Signature, find: Find) {
     let succ = signature
         .builtins()
         .ctor(Known::PreludeNatCtorSucc)
-        .expect("the prelude has `Nat`");
+        .expect("the prelude has `Natural`");
     for (array, _) in arrays {
         let Some(Term::Array(elem, length)) = store.term(array) else {
             unreachable!("an array");
@@ -781,7 +781,7 @@ fn one_more(store: &mut TermStore, signature: &mut Signature, find: Find) {
     }
 }
 
-/// Each array type `Array(T, .Succ(n))` in the type and the body of `f`
+/// Each array type `Array(T, .Successor(n))` in the type and the body of `f`
 /// asks `n` cells.
 fn one_less(store: &mut TermStore, signature: &mut Signature, find: Find) {
     let arrays = nodes_of_f(store, signature, find, |_, node| {
@@ -800,10 +800,10 @@ fn one_less(store: &mut TermStore, signature: &mut Signature, find: Find) {
             unreachable!("an array");
         };
         let Some(Term::App(_, args)) = store.term(length) else {
-            panic!("the length is a `.Succ`");
+            panic!("the length is a `.Successor`");
         };
         let [less] = store.terms(args) else {
-            panic!("`.Succ` takes one argument");
+            panic!("`.Successor` takes one argument");
         };
         let less = *less;
         assert!(store.overwrite_shared(array, Term::Array(elem, less), Origin::CHECKER));
@@ -850,7 +850,7 @@ const WHOLE: u32 = 3;
 /// `T`, with `rest` for its other binders and its result.
 fn over_cells(rest: &str) -> String {
     format!(
-        "pub extern f: function (T: linear Type, n: Nat, cells: List(Content(T)),\n\
+        "public external f: function (T: linear Type, n: Natural, cells: List(Content(T)),\n\
          \x20   whole: length(cells) == n, {rest};\n"
     )
 }
@@ -901,9 +901,9 @@ fn an_empty_list_carries_the_proof_of_its_own_length_and_of_no_other_equation() 
     // with its sides swapped, and it is no proof of that length. Bare,
     // `.Nil` is `0` long by computation, and `zero` decides it `n`.
     let text = "\
-pub extern array_len: function (T: linear Type, n: Nat, a: ghost Array(T, n)) -> length(a) == n;
-pub f = function (T: linear Type, n: Nat, zero: n == 0) -> 0 == n {
-    array_len(.Nil, T = T, n = n)
+public external array_length: function (T: linear Type, n: Natural, a: ghost Array(T, n)) -> length(a) == n;
+public f = function (T: linear Type, n: Natural, zero: n == 0) -> 0 == n {
+    array_length(.Nil, T = T, n = n)
 };
 ";
     assert_eq!(kernel_says(text, &|_, _, _| {}), Vec::new());
@@ -919,14 +919,14 @@ pub f = function (T: linear Type, n: Nat, zero: n == 0) -> 0 == n {
 
 #[test]
 fn a_list_written_out_onto_a_list_is_one_longer_for_each_item() {
-    // `lang.md` 2.10: `length` computes through `.Cons`, so the bare list is
-    // `.Succ(.Succ(length(cells)))` long, and `whole` decides it.
+    // `lang.md` 2.10: `length` computes through `.Prepend`, so the bare list is
+    // `.Successor(.Successor(length(cells)))` long, and `whole` decides it.
     let text = format!(
-        "pub two_more = function (T: Type, rest: List(Content(T))) -> List(Content(T)) {{\n\
-         \x20   .Cons(.Uninit, .Cons(.Uninit, rest))\n\
+        "public two_more = function (T: Type, rest: List(Content(T))) -> List(Content(T)) {{\n\
+         \x20   .Prepend(.Uninitialized, .Prepend(.Uninitialized, rest))\n\
          }};\n{}",
         over_cells(
-            "at: Ref(Array(T, .Succ(.Succ(n)))), access: Access(at, two_more(cells))) -> (access)"
+            "at: Pointer(Array(T, .Successor(.Successor(n)))), access: Access(at, two_more(cells))) -> (access)"
         )
     );
     owes_its_length(&text, Bare::Kept);
@@ -934,11 +934,11 @@ fn a_list_written_out_onto_a_list_is_one_longer_for_each_item() {
 
 #[test]
 fn an_append_is_as_long_as_its_two_lists() {
-    // `lang.md` 2.10: the sum of the two lengths, by `length_append`.
+    // `lang.md` 2.10: the sum of the two lengths, by `length_of_append_is_sum_of_lengths`.
     owes_its_length(
         &over_cells(
-            "m: Nat, more: List(Content(T)), other: length(more) == m,\n\
-             \x20   at: Ref(Array(T, m + n)), access: Access(at, append(cells, more))) -> (access)",
+            "m: Natural, more: List(Content(T)), other: length(more) == m,\n\
+             \x20   at: Pointer(Array(T, m + n)), access: Access(at, append(cells, more))) -> (access)",
         ),
         Bare::Refused,
     );
@@ -946,11 +946,11 @@ fn an_append_is_as_long_as_its_two_lists() {
 
 #[test]
 fn a_repeat_is_as_long_as_its_count() {
-    // `lang.md` 2.10: `[e; k]` is `k` long, by `length_replicate`.
+    // `lang.md` 2.10: `[e; k]` is `k` long, by `length_of_replicate_is_count`.
     owes_its_length(
         &over_cells(
-            "k: Nat, at: Ref(Array(T, n + k)),\n\
-             \x20   access: Access(at, append(cells, [.Uninit; k]))) -> (access)",
+            "k: Natural, at: Pointer(Array(T, n + k)),\n\
+             \x20   access: Access(at, append(cells, [.Uninitialized; k]))) -> (access)",
         ),
         Bare::Refused,
     );
@@ -962,7 +962,7 @@ fn a_take_that_fits_is_as_long_as_its_count() {
     // from is as long as its count.
     owes_its_length(
         &over_cells(
-            "k: Nat, fits: k <= n, at: Ref(Array(T, k)),\n\
+            "k: Natural, fits: k <= n, at: Pointer(Array(T, k)),\n\
              \x20   access: Access(at, take(k, cells))) -> (access)",
         ),
         Bare::Refused,
@@ -975,14 +975,14 @@ fn a_drop_is_as_long_as_what_is_left_and_truncates() {
     // `k` at most `n`, what is left and `k` make `n`.
     owes_its_length(
         &over_cells(
-            "k: Nat, at: Ref(Array(T, sub(n, k))),\n\
+            "k: Natural, at: Pointer(Array(T, sub(n, k))),\n\
              \x20   access: Access(at, drop(k, cells))) -> (access)",
         ),
         Bare::Refused,
     );
     owes_its_length(
         &over_cells(
-            "k: Nat, r: Nat, fits: k <= n, sum: r + k == n, at: Ref(Array(T, r)),\n\
+            "k: Natural, r: Natural, fits: k <= n, sum: r + k == n, at: Pointer(Array(T, r)),\n\
              \x20   access: Access(at, drop(k, cells))) -> (access)",
         ),
         Bare::Refused,
@@ -991,11 +991,11 @@ fn a_drop_is_as_long_as_what_is_left_and_truncates() {
 
 #[test]
 fn an_update_is_as_long_as_the_list_it_changes() {
-    // `lang.md` 2.10: by `length_update`.
+    // `lang.md` 2.10: by `update_keeps_length`.
     owes_its_length(
         &over_cells(
-            "i: Nat, at: Ref(Array(T, n)),\n\
-             \x20   access: Access(at, update(cells, i, .Uninit))) -> (access)",
+            "i: Natural, at: Pointer(Array(T, n)),\n\
+             \x20   access: Access(at, update(cells, i, .Uninitialized))) -> (access)",
         ),
         Bare::Refused,
     );
@@ -1003,11 +1003,11 @@ fn an_update_is_as_long_as_the_list_it_changes() {
 
 #[test]
 fn the_contents_of_a_list_with_one_item_set_are_as_long_as_the_list() {
-    // `lang.md` 2.10: by `length_contents`, and `set_nth` keeps the length.
+    // `lang.md` 2.10: by `contents_keep_length`, and `set_nth` keeps the length.
     // `whole` states the length of `items` here.
     owes_its_length(
-        "pub extern f: function (T: linear Type, n: Nat, items: List(T),\n\
-         \x20   whole: length(items) == n, i: Nat, value: T, at: Ref(Array(T, n)),\n\
+        "public external f: function (T: linear Type, n: Natural, items: List(T),\n\
+         \x20   whole: length(items) == n, i: Natural, value: T, at: Pointer(Array(T, n)),\n\
          \x20   access: Access(at, contents(set_nth(items, i, value)))) -> (access);\n",
         Bare::Refused,
     );
@@ -1019,7 +1019,7 @@ fn a_range_of_an_array_is_a_take_of_a_drop() {
     // order.
     owes_its_length(
         &over_cells(
-            "from: Nat, count: Nat, fits: from + count <= n, at: Ref(Array(T, count)),\n\
+            "from: Natural, count: Natural, fits: from + count <= n, at: Pointer(Array(T, count)),\n\
              \x20   access: Access(at, take(count, drop(from, cells)))) -> (access)",
         ),
         Bare::Refused,
@@ -1031,8 +1031,8 @@ fn an_array_mended_with_a_range_changed_keeps_its_length() {
     // `lang.md` 2.10: `from`, `count` and what is left make `n`.
     owes_its_length(
         &over_cells(
-            "from: Nat, count: Nat, range: List(Content(T)), other: length(range) == count,\n\
-             \x20   fits: from + count <= n, at: Ref(Array(T, n)),\n\
+            "from: Natural, count: Natural, range: List(Content(T)), other: length(range) == count,\n\
+             \x20   fits: from + count <= n, at: Pointer(Array(T, n)),\n\
              \x20   access: Access(at, append(take(from, cells), append(range, \
              drop(from + count, cells))))) -> (access)",
         ),
@@ -1045,9 +1045,9 @@ fn a_list_a_function_the_checker_does_not_know_gives_has_no_length_but_by_a_fact
     // `lang.md` 2.10: `shuffle(cells)` is an atom, and `same` states its
     // length. Bare, the list is as long as that fact says.
     let text = format!(
-        "pub extern shuffle: function (T: Type, items: List(T)) -> List(T);\n{}",
+        "public external shuffle: function (T: Type, items: List(T)) -> List(T);\n{}",
         over_cells(
-            "same: length(shuffle(cells)) == n, at: Ref(Array(T, n)),\n\
+            "same: length(shuffle(cells)) == n, at: Pointer(Array(T, n)),\n\
              \x20   access: Access(at, shuffle(cells))) -> (access)"
         )
     );
@@ -1057,13 +1057,13 @@ fn a_list_a_function_the_checker_does_not_know_gives_has_no_length_but_by_a_fact
 #[test]
 fn a_length_is_read_by_an_equation_only_by_the_checker() {
     // `lang.md` 2.10, 3.1: the checker reads the length of an `append` by
-    // `length_append` and keeps the proof with the list. Who checks it
+    // `length_of_append_is_sum_of_lengths` and keeps the proof with the list. Who checks it
     // reads no length off a list: given bare, the list is refused, though
     // the prelude states that equation.
     owes_its_length(
         &over_cells(
-            "m: Nat, more: List(Content(T)), other: length(more) == m,\n\
-             \x20   at: Ref(Array(T, n + m)), access: Access(at, append(cells, more))) -> (access)",
+            "m: Natural, more: List(Content(T)), other: length(more) == m,\n\
+             \x20   at: Pointer(Array(T, n + m)), access: Access(at, append(cells, more))) -> (access)",
         ),
         Bare::Refused,
     );
@@ -1071,22 +1071,22 @@ fn a_length_is_read_by_an_equation_only_by_the_checker() {
 
 #[test]
 fn a_declared_equation_of_a_length_is_trusted_alike_by_both_checkers() {
-    // `length_update` here says that an update is one longer than its list.
+    // `update_keeps_length` here says that an update is one longer than its list.
     // It is declared, so it is an assumption (`lang.md` 3): the kernel
     // checks the proof the list carries against that statement (2.10), and
     // not against the body of `update`.
-    let start = PRELUDE.find("pub length_update =").unwrap_or(0);
-    let end = PRELUDE.find("pub length_contents =").unwrap_or(0);
+    let start = PRELUDE.find("public update_keeps_length =").unwrap_or(0);
+    let end = PRELUDE.find("public contents_keep_length =").unwrap_or(0);
     assert!(start < end);
     let other = format!(
-        "{}pub extern length_update: function (T: Type, c: List(Content(T)), i: Nat,\n\
-         \x20   value: Content(T)) -> length(update(c, i, value)) == .Succ(length(c));\n{}",
+        "{}public external update_keeps_length: function (T: Type, c: List(Content(T)), i: Natural,\n\
+         \x20   value: Content(T)) -> length(update(c, i, value)) == .Successor(length(c));\n{}",
         &PRELUDE[..start],
         &PRELUDE[end..]
     );
     let longer = over_cells(
-        "i: Nat, at: Ref(Array(T, .Succ(n))),\n\
-         \x20   access: Access(at, update(cells, i, .Uninit))) -> (access)",
+        "i: Natural, at: Pointer(Array(T, .Successor(n))),\n\
+         \x20   access: Access(at, update(cells, i, .Uninitialized))) -> (access)",
     );
     owes_its_length_over(&other, &longer, Bare::Refused);
     // By that equation the update is not as long as its list.

@@ -16,7 +16,7 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     (n = whole, same = known) = cells(T = Pair);
     // The checker computes the size of `Pair` too, so the word is 16 by the
     // equation, and the test below is the program's own.
-    sixteen: nat(whole) == 16 = known;
+    sixteen: natural(whole) == 16 = known;
     (n = a) = align_word(T = Pair);
     (n = b) = size_word(T = Array(u8, 3));
     match whole == 16 {

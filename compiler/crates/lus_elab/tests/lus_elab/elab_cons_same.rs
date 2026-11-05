@@ -1,6 +1,6 @@
 //! A lemma over a list of any type does not capture its head in a lambda
 //! (`lang.md` 2.5): a call may give the type an `In`. `congruence` over
-//! `function (rest) { .Cons(head, rest) }` is refused, and `cons_same` of
+//! `function (rest) { .Prepend(head, rest) }` is refused, and `prepend_same` of
 //! the prelude says the same with the head as a binder. Each program is
 //! written over `std/` as it is.
 
@@ -11,7 +11,7 @@ use std_lib::run;
 fn lemma(with: &str) -> String {
     format!(
         "again = function (T: Type, head: T, a: List(T), b: List(T), same: a == b)\n\
-         \x20   -> List.Cons(head, a) == List.Cons(head, b) {{\n\
+         \x20   -> List.Prepend(head, a) == List.Prepend(head, b) {{\n\
          \x20   {with}\n\
          }};\n"
     )
@@ -19,14 +19,14 @@ fn lemma(with: &str) -> String {
 
 #[test]
 fn a_cong_that_captures_the_head_is_refused() {
-    let out = run(&lemma("cong(function (rest) { .Cons(head, rest) }, same)"));
+    let out = run(&lemma("cong(function (rest) { .Prepend(head, rest) }, same)"));
     assert_eq!(out.codes, vec!["LUS4028".to_string()], "{}", out.text);
     assert!(out.text.contains("variable: head"), "{}", out.text);
 }
 
 #[test]
 fn cons_same_takes_the_head_as_a_binder() {
-    let out = run(&lemma("cons_same(same, head = head)"));
+    let out = run(&lemma("prepend_same(same, head = head)"));
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
 }
@@ -34,7 +34,7 @@ fn cons_same_takes_the_head_as_a_binder() {
 #[test]
 fn a_cong_over_a_head_whose_type_is_objective_is_accepted() {
     let out = run(
-        &lemma("cong(function (rest) { .Cons(head, rest) }, same)").replace(
+        &lemma("cong(function (rest) { .Prepend(head, rest) }, same)").replace(
             "T: Type, head: T,",
             "T: Type, objective: Objective(T), head: T,",
         ),

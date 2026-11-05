@@ -4,7 +4,7 @@
 // family of the cast names the array type by `Array` of the prelude, which is
 // the one array type (lang.md 2.10).
 
-g = function (n: Nat, same: n == 2, a: u64) -> u64 {
+g = function (n: Natural, same: n == 2, a: u64) -> u64 {
     cells: Array(u64, n) = [a, a];
     a
 };

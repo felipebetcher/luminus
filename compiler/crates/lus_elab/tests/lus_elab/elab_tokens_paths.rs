@@ -19,19 +19,19 @@ use lus_elab::{dump, passes, top};
 use lus_testkit::{repo_root, snapshot};
 
 /// The prelude, as the library writes it.
-const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-     pub Unit = free type { pub Unit };\n\
-     pub Bool = free type { pub False, pub True };\n\
-     pub Empty = type { };\n\
-     pub Content = ghost type (T: Type) { pub Uninit, pub Init(value: T) };\n\
-     pub Equal = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };\n";
+const PRELUDE: &str = "public Natural = type { public Zero, public Successor(predecessor: Self) };\n\
+     public Unit = free type { public Unit };\n\
+     public Bool = free type { public False, public True };\n\
+     public Empty = type { };\n\
+     public Content = ghost type (T: Type) { public Uninitialized, public Initialized(value: T) };\n\
+     public Equal = type (T: Type, left: T, right: T) { public Reflexivity: Self(left, left) };\n";
 
 /// The machine: `u64` and one value of it, a number that runs, which a
 /// loop counts down, and a type with three constructors.
 const MACHINE: &str = crate::machine!(
-    "pub one: u64 = 1;\n\
-     pub Count = free type { pub Done, pub More(rest: Self) };\n\
-     pub Three = free type { pub A, pub B, pub C };\n"
+    "public one: u64 = 1;\n\
+     public Count = free type { public Done, public More(rest: Self) };\n\
+     public Three = free type { public A, public B, public C };\n"
 );
 
 /// The library of tokens.
@@ -50,26 +50,26 @@ const MACHINE: &str = crate::machine!(
 /// access does. `fill` takes one with any content and gives it back full,
 /// `drain` takes one with any content, `full_of_zero` one that holds zero
 /// and `not_full` one that holds nothing.
-const TOKENS: &str = "pub extern Token: tracked Type;\n\
-     pub extern Stake: function (n: Nat) -> tracked Type;\n\
-     pub extern make: tracked function () -> (token: Token);\n\
-     pub extern take: tracked function (token: Token);\n\
-     pub extern say: function (token: Token, x: u64) -> (token);\n\
-     pub extern spend: function (token: Token, x: u64) -> u64;\n\
-     pub extern keep: function (x: u64, token: Token) -> (got: u64, token);\n\
-     pub extern halt: function (token: Token) -> Empty;\n\
-     pub extern decide: function (x: u64) -> Bool;\n\
-     pub extern stake: tracked function (n: Nat) -> (stake: Stake(n));\n\
-     pub extern claim: tracked function (n: Nat, stake: Stake(n));\n\
-     pub extern raise: tracked function (n: Nat, stake: Stake(n)) -> (stake: Stake(.Succ(n)));\n\
-     pub Maybe = tracked type { pub No, pub Yes(token: Token) };\n\
-     pub extern drop_maybe: tracked function (maybe: Maybe);\n\
-     pub extern Slot: function (id: Nat, content: Content(Nat)) -> tracked Type;\n\
-     pub extern fill: tracked function (id: Nat, was: Content(Nat), slot: Slot(id, was), value: Nat)\n\
-     \x20   -> (slot: Slot(id, .Init(value)));\n\
-     pub extern drain: tracked function (id: Nat, was: Content(Nat), slot: Slot(id, was));\n\
-     pub extern full_of_zero: tracked function (id: Nat, slot: Slot(id, .Init(.Zero)));\n\
-     pub extern not_full: tracked function (id: Nat, slot: Slot(id, .Uninit));\n";
+const TOKENS: &str = "public external Token: tracked Type;\n\
+     public external Stake: function (n: Natural) -> tracked Type;\n\
+     public external make: tracked function () -> (token: Token);\n\
+     public external take: tracked function (token: Token);\n\
+     public external say: function (token: Token, x: u64) -> (token);\n\
+     public external spend: function (token: Token, x: u64) -> u64;\n\
+     public external keep: function (x: u64, token: Token) -> (got: u64, token);\n\
+     public external halt: function (token: Token) -> Empty;\n\
+     public external decide: function (x: u64) -> Bool;\n\
+     public external stake: tracked function (n: Natural) -> (stake: Stake(n));\n\
+     public external claim: tracked function (n: Natural, stake: Stake(n));\n\
+     public external raise: tracked function (n: Natural, stake: Stake(n)) -> (stake: Stake(.Successor(n)));\n\
+     public Maybe = tracked type { public No, public Yes(token: Token) };\n\
+     public external drop_maybe: tracked function (maybe: Maybe);\n\
+     public external Slot: function (id: Natural, content: Content(Natural)) -> tracked Type;\n\
+     public external fill: tracked function (id: Natural, was: Content(Natural), slot: Slot(id, was), value: Natural)\n\
+     \x20   -> (slot: Slot(id, .Initialized(value)));\n\
+     public external drain: tracked function (id: Natural, was: Content(Natural), slot: Slot(id, was));\n\
+     public external full_of_zero: tracked function (id: Natural, slot: Slot(id, .Initialized(.Zero)));\n\
+     public external not_full: tracked function (id: Natural, slot: Slot(id, .Uninitialized));\n";
 
 /// The names of the library a test writes bare.
 const NAMES: &str = "(Token, Stake, make, take, say, spend, keep, halt, decide, stake, claim, raise, \
@@ -329,11 +329,11 @@ fn a_loop_reads_through_a_captured_token_at_every_turn() {
 fn a_loop_carries_a_token_that_changes_as_a_state() {
     accepted(
         "a_loop_carries_a_token_that_changes_as_a_state",
-        "climb = tracked function (n: Nat, held: Stake(.Zero)) -> (top: Nat, stake: Stake(top)) {\n\
-         \x20   loop (n, level: Nat, stake: Stake(level)) {\n\
+        "climb = tracked function (n: Natural, held: Stake(.Zero)) -> (top: Natural, stake: Stake(top)) {\n\
+         \x20   loop (n, level: Natural, stake: Stake(level)) {\n\
          \x20       match n {\n\
          \x20           .Zero { }\n\
-         \x20           .Succ(rest) { raise(); self(n = rest) }\n\
+         \x20           .Successor(rest) { raise(); self(n = rest) }\n\
          \x20       }\n\
          \x20   }\n\
          };\n",
@@ -627,7 +627,7 @@ fn branches_rebind_a_local_and_leave_a_token() {
         "both = function (x: u64, token: Token) -> (got: u64, token) {\n\
          \x20   y = x;\n\
          \x20   match decide(x) {\n\
-         \x20       .True { say(x); mut y = one; }\n\
+         \x20       .True { say(x); mutable y = one; }\n\
          \x20       .False { }\n\
          \x20   };\n\
          \x20   (got = y)\n\
@@ -642,7 +642,7 @@ fn branches_rebind_a_local_and_leave_a_token() {
 fn branches_that_leave_two_contents_leave_the_token() {
     let out = accepted(
         "branches_that_leave_two_contents_leave_the_token",
-        "set = tracked function (flag: Bool, slot: Slot(.Zero, .Uninit)) {\n\
+        "set = tracked function (flag: Bool, slot: Slot(.Zero, .Uninitialized)) {\n\
          \x20   match flag {\n\
          \x20       .True { fill(value = .Zero); }\n\
          \x20       .False { }\n\
@@ -652,7 +652,7 @@ fn branches_that_leave_two_contents_leave_the_token() {
     );
     assert!(
         out.dump
-            .contains("slot'1: Slot(0, match flag as _'1 return Content(Nat) {"),
+            .contains("slot'1: Slot(0, match flag as _'1 return Content(Natural) {"),
         "{}",
         out.dump
     );
@@ -665,7 +665,7 @@ fn branches_that_leave_two_contents_leave_the_token() {
 fn branches_on_a_call_leave_two_contents_in_the_tuple() {
     let out = accepted(
         "branches_on_a_call_leave_two_contents_in_the_tuple",
-        "set = function (x: u64, slot: Slot(.Zero, .Uninit)) -> u64 {\n\
+        "set = function (x: u64, slot: Slot(.Zero, .Uninitialized)) -> u64 {\n\
          \x20   match decide(x) {\n\
          \x20       .True { fill(value = .Zero); }\n\
          \x20       .False { }\n\
@@ -676,7 +676,7 @@ fn branches_on_a_call_leave_two_contents_in_the_tuple() {
     );
     assert!(
         out.dump
-            .contains("content: ghost Content(Nat), slot'1: Slot(0, content)"),
+            .contains("content: ghost Content(Natural), slot'1: Slot(0, content)"),
         "{}",
         out.dump
     );
@@ -689,7 +689,7 @@ fn branches_on_a_call_leave_two_contents_in_the_tuple() {
 fn a_later_match_reads_back_the_content_each_branch_left() {
     accepted(
         "a_later_match_reads_back_the_content_each_branch_left",
-        "back = tracked function (flag: Bool, slot: Slot(.Zero, .Uninit)) {\n\
+        "back = tracked function (flag: Bool, slot: Slot(.Zero, .Uninitialized)) {\n\
          \x20   match flag {\n\
          \x20       .True { fill(value = .Zero); }\n\
          \x20       .False { }\n\
@@ -734,7 +734,7 @@ fn a_loop_that_ends_a_branch_leaves_the_token_of_the_branch() {
 fn branches_with_a_catch_all_leave_two_contents_in_the_tuple() {
     let out = accepted(
         "branches_with_a_catch_all_leave_two_contents_in_the_tuple",
-        "set = tracked function (which: Three, slot: Slot(.Zero, .Uninit)) {\n\
+        "set = tracked function (which: Three, slot: Slot(.Zero, .Uninitialized)) {\n\
          \x20   match which {\n\
          \x20       .A { fill(value = .Zero); }\n\
          \x20       _ { }\n\
@@ -744,7 +744,7 @@ fn branches_with_a_catch_all_leave_two_contents_in_the_tuple() {
     );
     assert!(
         out.dump
-            .contains("content: ghost Content(Nat), slot'1: Slot(0, content)"),
+            .contains("content: ghost Content(Natural), slot'1: Slot(0, content)"),
         "{}",
         out.dump
     );
@@ -756,7 +756,7 @@ fn branches_with_a_catch_all_leave_two_contents_in_the_tuple() {
 fn branches_on_a_name_bound_to_a_value_leave_two_contents_in_the_tuple() {
     accepted(
         "branches_on_a_name_bound_to_a_value_leave_two_contents_in_the_tuple",
-        "set = tracked function (start: Bool, slot: Slot(.Zero, .Uninit)) {\n\
+        "set = tracked function (start: Bool, slot: Slot(.Zero, .Uninitialized)) {\n\
          \x20   flag = start;\n\
          \x20   match flag {\n\
          \x20       .True { fill(value = .Zero); }\n\
@@ -929,10 +929,10 @@ fn a_token_whose_type_names_its_branch_is_refused() {
     let out = refused(
         "a_token_whose_type_names_its_branch_is_refused",
         "LUS4023",
-        "bound = tracked function (n: Nat) {\n\
+        "bound = tracked function (n: Natural) {\n\
          \x20   match n {\n\
          \x20       .Zero { }\n\
-         \x20       .Succ(rest) { stake(n = rest); }\n\
+         \x20       .Successor(rest) { stake(n = rest); }\n\
          \x20   };\n\
          };\n",
     );
@@ -950,11 +950,11 @@ fn a_loop_that_changes_a_captured_token_is_refused() {
     let out = refused(
         "a_loop_that_changes_a_captured_token_is_refused",
         "LUS4023",
-        "climb = tracked function (n: Nat, held: Stake(.Zero)) {\n\
+        "climb = tracked function (n: Natural, held: Stake(.Zero)) {\n\
          \x20   loop (n) {\n\
          \x20       match n {\n\
          \x20           .Zero { }\n\
-         \x20           .Succ(rest) { raise(); self(n = rest) }\n\
+         \x20           .Successor(rest) { raise(); self(n = rest) }\n\
          \x20       }\n\
          \x20   }\n\
          };\n",
@@ -1066,10 +1066,10 @@ fn a_content_that_names_its_branch_is_refused() {
     let out = refused(
         "a_content_that_names_its_branch_is_refused",
         "LUS4023",
-        "bound = tracked function (n: Nat, slot: Slot(.Zero, .Uninit)) {\n\
+        "bound = tracked function (n: Natural, slot: Slot(.Zero, .Uninitialized)) {\n\
          \x20   match n {\n\
          \x20       .Zero { }\n\
-         \x20       .Succ(rest) { fill(value = rest); }\n\
+         \x20       .Successor(rest) { fill(value = rest); }\n\
          \x20   };\n\
          \x20   drain();\n\
          };\n",

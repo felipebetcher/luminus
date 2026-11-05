@@ -13,7 +13,7 @@ wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> 
     (until = system.after(now, duration))
 };
 
-pub naps = async function () -> u64 {
+public naps = async function () -> u64 {
     (until = first) = wake_at(duration = short);
     .Sleep(result = slept) = driver.sleep_until(until = first).await;
     match slept {

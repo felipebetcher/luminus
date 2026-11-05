@@ -21,13 +21,13 @@
 twice = function (x: u32) -> (y: u32, same: y == x) {
     (result = flipped) = not(a = x);
     (result = back) = not(a = flipped);
-    (y = back, same = nat_inj(_))
+    (y = back, same = equal_naturals_give_equal_unsigned(_))
 };
 
-clamp = function (x: u8, low: u8, high: u8, ordered: nat(low) <= nat(high))
-    -> (r: u8, above: nat(low) <= nat(r), below: nat(r) <= nat(high)) {
-    (result = raised) = max(a = x, b = low);
-    (result = r) = min(a = raised, b = high);
+clamp = function (x: u8, low: u8, high: u8, ordered: natural(low) <= natural(high))
+    -> (r: u8, above: natural(low) <= natural(r), below: natural(r) <= natural(high)) {
+    (result = raised) = machine_integer_maximum(a = x, b = low);
+    (result = r) = machine_integer_minimum(a = raised, b = high);
     (r)
 };
 
@@ -36,31 +36,31 @@ tally = function (bytes: Array(u8, 4)) -> u64 {
     counts: Array(u64, 9) = [0; 9];
     first = bytes[0];
     (count) = count_ones(a = first);
-    below: ones(8, first) <= 8 = ones_below(first);
-    (to = slot) = convert(x = count, sign = .Unsigned, width = .W64);
-    mut counts[slot] = 1;
+    below: ones(8, first) <= 8 = ones_are_at_most_width(first);
+    (to = slot) = convert(x = count, sign = .Unsigned, width = .Bits64);
+    mutable counts[slot] = 1;
     counts[slot]
 };
 
-normal = function (x: u64, some: nat(x) != 0) -> u64 {
+normal = function (x: u64, some: natural(x) != 0) -> u64 {
     (count) = count_leading_zeros(a = x);
-    below: leading_zeros(64, x) < 64 = leading_zeros_below(63, x, some);
+    below: leading_zeros(64, x) < 64 = leading_zeros_are_below_width(63, x, some);
     shift_left(a = x, b = count).result
 };
 
-lowest = function (x: u32, some: nat(x) != 0) -> u32 {
+lowest = function (x: u32, some: natural(x) != 0) -> u32 {
     (count) = count_trailing_zeros(a = x);
-    below: trailing_zeros(32, x) < 32 = trailing_zeros_below(31, x, some, _);
+    below: trailing_zeros(32, x) < 32 = trailing_zeros_are_below_width(31, x, some, _);
     shift_right(a = x, b = count).result
 };
 
 turn = function (x: u32) -> (y: u32, same: y == x) {
     (result = left) = rotate_left(a = x, b = 13);
     (result = back) = rotate_right(a = left, b = 13);
-    (y = back, same = nat_inj(_))
+    (y = back, same = equal_naturals_give_equal_unsigned(_))
 };
 
-tens = function (x: u64) -> (low: u64, high: u64, small: nat(high) < 10) {
+tens = function (x: u64) -> (low: u64, high: u64, small: natural(high) < 10) {
     (low, high) = wide_product(a = x, b = 10);
     (low, high)
 };
@@ -111,7 +111,7 @@ wrong = function (
         .No { 0 }
     };
     // 202 has four ones.
-    counted = tally(bytes = [b, d, e, b]);
+    length_field_counts_items = tally(bytes = [b, d, e, b]);
     // 10 has 60 zeros above it in 64 bits, and 4660 two zeros below its
     // lowest one.
     normalized: u64 = match l == 0 {
@@ -132,38 +132,38 @@ wrong = function (
     (result = swapped) = swap_bytes(a = h);
     (result = mirrored) = reverse_bits(a = h);
     wrong: u64 = match back == 4660 { .Yes { 0 } .No { 1 } };
-    mut wrong = or(a = wrong, b = match clamped == 202 { .Yes { 0 } .No { 2 } }).result;
-    mut wrong = or(a = wrong, b = match counted == 1 { .Yes { 0 } .No { 4 } }).result;
-    mut wrong = or(a = wrong, b = match normalized == 11529215046068469760 { .Yes { 0 } .No { 8 } }).result;
-    mut wrong = or(a = wrong, b = match shifted == 1165 { .Yes { 0 } .No { 16 } }).result;
-    mut wrong = or(a = wrong, b = match turned == 2147483649 { .Yes { 0 } .No { 32 } }).result;
-    mut wrong = or(a = wrong, b = match product_high == 9 { .Yes { 0 } .No { 64 } }).result;
-    mut wrong = or(a = wrong, b = match product_low == 18446744073709551606 { .Yes { 0 } .No { 128 } }).result;
-    mut wrong = or(a = wrong, b = match sum_low == 0 { .Yes { 0 } .No { 256 } }).result;
-    mut wrong = or(a = wrong, b = match sum_high == 12 { .Yes { 0 } .No { 512 } }).result;
-    mut wrong = or(a = wrong, b = match diff_low == 2 { .Yes { 0 } .No { 1024 } }).result;
-    mut wrong = or(a = wrong, b = match diff_high == 8 { .Yes { 0 } .No { 2048 } }).result;
-    mut wrong = or(a = wrong, b = match swapped == 13330 { .Yes { 0 } .No { 4096 } }).result;
-    mut wrong = or(a = wrong, b = match mirrored == 11336 { .Yes { 0 } .No { 8192 } }).result;
+    mutable wrong = or(a = wrong, b = match clamped == 202 { .Yes { 0 } .No { 2 } }).result;
+    mutable wrong = or(a = wrong, b = match length_field_counts_items == 1 { .Yes { 0 } .No { 4 } }).result;
+    mutable wrong = or(a = wrong, b = match normalized == 11529215046068469760 { .Yes { 0 } .No { 8 } }).result;
+    mutable wrong = or(a = wrong, b = match shifted == 1165 { .Yes { 0 } .No { 16 } }).result;
+    mutable wrong = or(a = wrong, b = match turned == 2147483649 { .Yes { 0 } .No { 32 } }).result;
+    mutable wrong = or(a = wrong, b = match product_high == 9 { .Yes { 0 } .No { 64 } }).result;
+    mutable wrong = or(a = wrong, b = match product_low == 18446744073709551606 { .Yes { 0 } .No { 128 } }).result;
+    mutable wrong = or(a = wrong, b = match sum_low == 0 { .Yes { 0 } .No { 256 } }).result;
+    mutable wrong = or(a = wrong, b = match sum_high == 12 { .Yes { 0 } .No { 512 } }).result;
+    mutable wrong = or(a = wrong, b = match diff_low == 2 { .Yes { 0 } .No { 1024 } }).result;
+    mutable wrong = or(a = wrong, b = match diff_high == 8 { .Yes { 0 } .No { 2048 } }).result;
+    mutable wrong = or(a = wrong, b = match swapped == 13330 { .Yes { 0 } .No { 4096 } }).result;
+    mutable wrong = or(a = wrong, b = match mirrored == 11336 { .Yes { 0 } .No { 8192 } }).result;
     wrong
 };
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
     // On literals each operation computes, and the checker holds its value:
     // 0x1234 is 0x3412 with its bytes the other way, and 0x2C48 with its bits.
-    (result = swapped) = const swap_bytes(a = 4660, sign = .Unsigned, width = .W16);
-    (result = mirrored) = const reverse_bits(a = 4660, sign = .Unsigned, width = .W16);
-    known: nat(swapped) + nat(mirrored) == 24666 = _;
+    (result = swapped) = constant swap_bytes(a = 4660, sign = .Unsigned, width = .Bits16);
+    (result = mirrored) = constant reverse_bits(a = 4660, sign = .Unsigned, width = .Bits16);
+    known: natural(swapped) + natural(mirrored) == 24666 = _;
 
     bytes: Array(u8, 3) = [202, 7, 250];
-    halves: Array(u16, 1) = [4660];
+    two_halves_sum_to_whole: Array(u16, 1) = [4660];
     words: Array(u32, 2) = [4660, 2147483649];
     longs: Array(u64, 3) = [10, 18446744073709551615, 1];
     found = wrong(
         b = bytes[0],
         d = bytes[1],
         e = bytes[2],
-        h = halves[0],
+        h = two_halves_sum_to_whole[0],
         w = words[0],
         x = words[1],
         l = longs[0],

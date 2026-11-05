@@ -3,7 +3,7 @@
 //! A test of this file writes its own `prelude`, with the types written as the
 //! source writes them, and reads back the text of `dump.rs` and the
 //! diagnostics. The helper of `elab_lib` builds the session; the run itself is
-//! started here, because `elab_lib::files` puts an inductive `Nat` and `Unit`
+//! started here, because `elab_lib::files` puts an inductive `Natural` and `Unit`
 //! behind the items of those names before the run, which is needed while a
 //! prelude that defines them cannot take.
 //!
@@ -21,40 +21,40 @@ use lus_elab::{dump, top};
 /// The prelude most tests of this file read: the types of the library that
 /// the library has to build, written as `prelude.lus` writes them.
 const PRELUDE: &str = "\
-pub Unit = free type { pub Unit };
+public Unit = free type { public Unit };
 
-pub Empty = type { };
+public Empty = type { };
 
-pub Nat = type {
-    pub Zero,
-    pub Succ(pred: Self),
+public Natural = type {
+    public Zero,
+    public Successor(predecessor: Self),
 };
 
-pub Equal = type (T: Type, left: T, right: T) {
-    pub Refl: Self(left, left),
+public Equal = type (T: Type, left: T, right: T) {
+    public Reflexivity: Self(left, left),
 };
 
-pub Le = type (m: Nat, n: Nat) {
-    pub LeRefl: Self(m, m),
-    pub LeStep(k: Nat, rest: Self(m, k)): Self(m, .Succ(k)),
+public NaturalLessOrEqual = type (m: Natural, n: Natural) {
+    public LessOrEqualReflexive: Self(m, m),
+    public LessOrEqualStep(k: Natural, rest: Self(m, k)): Self(m, .Successor(k)),
 };
 
-pub Option = type (T: Type) {
-    pub None,
-    pub Some(value: T),
+public Option = type (T: Type) {
+    public None,
+    public Some(value: T),
 };
 
-pub List = type (T: Type) {
-    pub Nil,
-    pub Cons(head: T, tail: Self(T)),
+public List = type (T: Type) {
+    public Nil,
+    public Prepend(head: T, tail: Self(T)),
 };
 
-pub Vec = type (T: Type, n: Nat) {
-    pub VNil: Self(T, .Zero),
-    pub VCons(k: Nat, head: T, tail: Self(T, k)): Self(T, .Succ(k)),
+public ArrayList = type (T: Type, n: Natural) {
+    public VNil: Self(T, .Zero),
+    public VCons(k: Natural, head: T, tail: Self(T, k)): Self(T, .Successor(k)),
 };
 
-pub extern add: function (a: Nat, b: Nat) -> Nat;
+public external natural_sum: function (a: Natural, b: Natural) -> Natural;
 ";
 
 /// What one run left: the errors, the dump of `main.lus`, and what the
@@ -167,7 +167,7 @@ fn run(files: &[(&str, &str)]) -> Out {
 fn a_type_with_one_constructor_and_no_field_is_a_type_former() {
     let out = run(&[
         ("lib/prelude.lus", ""),
-        ("main.lus", "pub Unit = type { Unit };\n"),
+        ("main.lus", "public Unit = type { Unit };\n"),
     ]);
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(out.dump, "Unit : Type\nUnit = Unit\nroles Unit.Unit()\n");
@@ -178,7 +178,7 @@ fn a_type_with_one_constructor_and_no_field_is_a_type_former() {
 fn a_type_with_no_constructor_is_a_type_former_all_the_same() {
     let out = run(&[
         ("lib/prelude.lus", ""),
-        ("main.lus", "pub Empty = type { };\n"),
+        ("main.lus", "public Empty = type { };\n"),
     ]);
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(out.dump, "Empty : Type\nEmpty = Empty\n");
@@ -207,7 +207,7 @@ fn a_type_with_a_parameter_is_a_function_into_type() {
 #[test]
 fn eq_keeps_its_type_and_its_left_side_and_makes_the_right_one_an_index() {
     // A parameter stays a parameter while every constructor gives back the
-    // variable at that place. `Refl: Self(left, left)` gives back `T` and
+    // variable at that place. `Reflexivity: Self(left, left)` gives back `T` and
     // `left`, and `left` where `right` stands.
     let out = main("");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -218,14 +218,14 @@ fn eq_keeps_its_type_and_its_left_side_and_makes_the_right_one_an_index() {
 fn le_keeps_its_first_parameter_only() {
     let out = main("");
     assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(out.type_of("Le"), Some((1, 1)));
+    assert_eq!(out.type_of("NaturalLessOrEqual"), Some((1, 1)));
 }
 
 #[test]
 fn a_vector_keeps_its_element_type_and_makes_its_length_an_index() {
     let out = main("");
     assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(out.type_of("Vec"), Some((1, 1)));
+    assert_eq!(out.type_of("ArrayList"), Some((1, 1)));
 }
 
 #[test]
@@ -236,9 +236,9 @@ fn a_parameter_after_an_index_is_an_index_too() {
         ("lib/prelude.lus", ""),
         (
             "main.lus",
-            "pub Nat = type { Zero, Succ(pred: Self) };\n\
-             pub Pair = type (n: Nat, T: Type) {\n\
-             \x20   One: Self(.Zero, Nat),\n\
+            "public Natural = type { Zero, Successor(predecessor: Self) };\n\
+             public Pair = type (n: Natural, T: Type) {\n\
+             \x20   One: Self(.Zero, Natural),\n\
              };\n",
         ),
     ]);
@@ -250,13 +250,13 @@ fn a_parameter_after_an_index_is_an_index_too() {
 fn an_index_is_no_name_inside_a_constructor() {
     // The fields of a constructor stand under the parameters of the type and
     // not under its indices, so a name that is an index is no name here. A
-    // constructor that wants one binds it as a field, as `LeStep` does.
+    // constructor that wants one binds it as a field, as `LessOrEqualStep` does.
     let out = run(&[
         ("lib/prelude.lus", ""),
         (
             "main.lus",
-            "pub Nat = type { Zero, Succ(pred: Self) };\n\
-             pub Pair = type (n: Nat, T: Type) {\n\
+            "public Natural = type { Zero, Successor(predecessor: Self) };\n\
+             public Pair = type (n: Natural, T: Type) {\n\
              \x20   One(value: T): Self(.Zero, T),\n\
              };\n",
         ),
@@ -273,9 +273,9 @@ fn a_constructor_of_a_type_with_indices_writes_its_result() {
         ("lib/prelude.lus", ""),
         (
             "main.lus",
-            "pub Nat = type { Zero, Succ(pred: Self) };\n\
-             pub Odd = type (n: Nat) {\n\
-             \x20   One: Self(.Succ(.Zero)),\n\
+            "public Natural = type { Zero, Successor(predecessor: Self) };\n\
+             public Odd = type (n: Natural) {\n\
+             \x20   One: Self(.Successor(.Zero)),\n\
              \x20   Any,\n\
              };\n",
         ),
@@ -287,7 +287,7 @@ fn a_constructor_of_a_type_with_indices_writes_its_result() {
 fn a_type_with_no_constructor_keeps_every_parameter() {
     let out = run(&[
         ("lib/prelude.lus", ""),
-        ("main.lus", "pub Nothing = type (T: Type, U: Type) { };\n"),
+        ("main.lus", "public Nothing = type (T: Type, U: Type) { };\n"),
     ]);
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(out.type_of("Nothing"), Some((2, 0)));
@@ -297,23 +297,23 @@ fn a_type_with_no_constructor_keeps_every_parameter() {
 
 #[test]
 fn a_result_that_is_not_the_type_is_an_error() {
-    let out = main("pub Bad = type { C: Nat };\n");
+    let out = main("public Bad = type { C: Natural };\n");
     assert_eq!(out.codes(), vec!["LUS2001"]);
-    assert_eq!(out.field("found"), vec!["Nat"]);
+    assert_eq!(out.field("found"), vec!["Natural"]);
 }
 
 #[test]
 fn a_result_that_is_not_the_type_leaves_the_parameters_alone() {
     // The constructor that is wrong is the error the writer sees, and not an
     // unknown name in the constructor before it.
-    let out = main("pub Bad = type (T: Type) { Good(x: T), Wrong: Nat };\n");
+    let out = main("public Bad = type (T: Type) { Good(x: T), Wrong: Natural };\n");
     assert_eq!(out.codes(), vec!["LUS2001"]);
-    assert_eq!(out.field("found"), vec!["Nat"]);
+    assert_eq!(out.field("found"), vec!["Natural"]);
 }
 
 #[test]
 fn a_result_that_names_the_type_with_no_argument_is_an_error() {
-    let out = main("pub Bad = type (a: Nat) { C: Self };\n");
+    let out = main("public Bad = type (a: Natural) { C: Self };\n");
     assert_eq!(out.codes(), vec!["LUS2008"]);
     assert_eq!(out.field("parameters"), vec!["a"]);
     assert_eq!(out.field("found"), vec!["0"]);
@@ -321,7 +321,7 @@ fn a_result_that_names_the_type_with_no_argument_is_an_error() {
 
 #[test]
 fn a_result_with_too_many_arguments_is_an_error() {
-    let out = main("pub Bad = type (a: Nat) { C: Self(a, a) };\n");
+    let out = main("public Bad = type (a: Natural) { C: Self(a, a) };\n");
     assert_eq!(out.codes(), vec!["LUS2008"]);
     assert_eq!(out.field("parameters"), vec!["a"]);
     assert_eq!(out.field("found"), vec!["2"]);
@@ -331,7 +331,7 @@ fn a_result_with_too_many_arguments_is_an_error() {
 fn the_name_of_a_definition_is_not_the_type_inside_it() {
     // A definition is not recursive, and inside a `type` only `Self` names
     // the type being defined (lang.md 2.2).
-    let out = main("pub Bad = type { C: Bad };\n");
+    let out = main("public Bad = type { C: Bad };\n");
     assert_eq!(out.codes(), vec!["LUS1004"]);
 }
 
@@ -339,108 +339,108 @@ fn the_name_of_a_definition_is_not_the_type_inside_it() {
 
 #[test]
 fn a_constructor_with_no_field_is_written_bare() {
-    let out = main("pub x: Nat = .Zero;\npub y: Unit = .Unit;\n");
+    let out = main("public x: Natural = .Zero;\npublic y: Unit = .Unit;\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     // The dump writes the term as the source wrote it, and a constructor of
     // no field is a term of its own (lang.md 2.4).
-    assert_eq!(out.dump, "x : Nat\nx = Zero\ny : Unit\ny = Unit\n");
+    assert_eq!(out.dump, "x : Natural\nx = Zero\ny : Unit\ny = Unit\n");
 }
 
 #[test]
 fn the_parameters_of_a_constructor_come_from_the_expected_type() {
     // `.None` takes the parameter of `Option` from where it stands
     // (lang.md 2.3).
-    let out = main("pub x: Option(Nat) = .None;\npub y: Option(Nat) = .Some(value = .Zero);\n");
+    let out = main("public x: Option(Natural) = .None;\npublic y: Option(Natural) = .Some(value = .Zero);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
-        "x : Option(Nat)\nx = None(Nat)\ny : Option(Nat)\ny = Some(Nat, Zero)\n"
+        "x : Option(Natural)\nx = None(Natural)\ny : Option(Natural)\ny = Some(Natural, Zero)\n"
     );
 }
 
 #[test]
 fn a_constructor_of_a_type_with_an_index_unifies_the_index() {
-    let out = main("pub x: Vec(Nat, .Zero) = .VNil;\n");
+    let out = main("public x: ArrayList(Natural, .Zero) = .VNil;\n");
     assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(out.dump, "x : Vec(Nat, Zero)\nx = VNil(Nat)\n");
+    assert_eq!(out.dump, "x : ArrayList(Natural, Zero)\nx = VNil(Natural)\n");
 }
 
 #[test]
 fn an_index_that_does_not_fit_is_a_mismatch() {
     // `.VNil: Self(T, .Zero)`, so its index cannot be one.
-    let out = main("pub x: Vec(Nat, .Succ(.Zero)) = .VNil;\n");
+    let out = main("public x: ArrayList(Natural, .Successor(.Zero)) = .VNil;\n");
     assert_eq!(out.codes(), vec!["LUS2001"]);
 }
 
 #[test]
 fn a_constructor_takes_its_fields_like_a_call() {
-    let out = main("pub x: Nat = .Succ(.Succ(.Zero));\n");
+    let out = main("public x: Natural = .Successor(.Successor(.Zero));\n");
     assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(out.dump, "x : Nat\nx = Succ(Succ(Zero))\n");
+    assert_eq!(out.dump, "x : Natural\nx = Successor(Successor(Zero))\n");
 }
 
 #[test]
 fn too_few_fields_for_a_constructor_is_an_error() {
-    let out = main("pub bad: Nat = .Succ();\n");
+    let out = main("public bad: Natural = .Successor();\n");
     assert_eq!(out.codes(), vec!["LUS2008"]);
-    assert_eq!(out.field("parameters"), vec!["pred"]);
+    assert_eq!(out.field("parameters"), vec!["predecessor"]);
     assert_eq!(out.field("found"), vec!["0"]);
 }
 
 #[test]
 fn too_many_fields_for_a_constructor_is_an_error() {
-    let out = main("pub bad: Nat = .Succ(.Zero, .Zero);\n");
+    let out = main("public bad: Natural = .Successor(.Zero, .Zero);\n");
     assert_eq!(out.codes(), vec!["LUS2008"]);
     assert_eq!(out.field("found"), vec!["2"]);
 }
 
 #[test]
 fn an_implicit_field_is_left_out_and_inferred() {
-    // `k` of `LeStep` is erased and its name is in the type of `rest`, so it
+    // `k` of `LessOrEqualStep` is erased and its name is in the type of `rest`, so it
     // is implicit (lang.md 2.3), and the index of the expected type fixes it.
-    let out = main("pub x: Le(.Zero, .Succ(.Zero)) = .LeStep(.LeRefl);\n");
+    let out = main("public x: NaturalLessOrEqual(.Zero, .Successor(.Zero)) = .LessOrEqualStep(.LessOrEqualReflexive);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     // The implicit field and the parameter of the type come from the expected
     // type as values, so they are written as numbers.
     assert_eq!(
         out.dump,
-        "x : Le(Zero, Succ(Zero))\nx = LeStep(0, 0, LeRefl(0))\n"
+        "x : NaturalLessOrEqual(Zero, Successor(Zero))\nx = LessOrEqualStep(0, 0, LessOrEqualReflexive(0))\n"
     );
 }
 
 #[test]
 fn an_implicit_field_given_by_name_is_taken() {
-    let out = main("pub x: Le(.Zero, .Succ(.Zero)) = .LeStep(.LeRefl, k = .Zero);\n");
+    let out = main("public x: NaturalLessOrEqual(.Zero, .Successor(.Zero)) = .LessOrEqualStep(.LessOrEqualReflexive, k = .Zero);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     // The field that is written by name keeps the term the source wrote.
     assert_eq!(
         out.dump,
-        "x : Le(Zero, Succ(Zero))\nx = LeStep(0, Zero, LeRefl(0))\n"
+        "x : NaturalLessOrEqual(Zero, Successor(Zero))\nx = LessOrEqualStep(0, Zero, LessOrEqualReflexive(0))\n"
     );
 }
 
 #[test]
 fn a_name_that_is_no_implicit_field_is_an_error() {
-    let out = main("pub bad: Le(.Zero, .Succ(.Zero)) = .LeStep(.LeRefl, j = .Zero);\n");
+    let out = main("public bad: NaturalLessOrEqual(.Zero, .Successor(.Zero)) = .LessOrEqualStep(.LessOrEqualReflexive, j = .Zero);\n");
     assert_eq!(out.codes(), vec!["LUS2009"]);
     assert_eq!(out.field("name"), vec!["j"]);
 }
 
-// ---- `Refl` and the equality of two numbers --------------------------------
+// ---- `Reflexivity` and the equality of two numbers --------------------------------
 
 #[test]
 fn refl_makes_the_two_sides_of_an_equality_equal() {
-    let out = main("pub p: Equal(.Succ(.Zero), .Succ(.Zero), T = Nat) = .Refl;\n");
+    let out = main("public p: Equal(.Successor(.Zero), .Successor(.Zero), T = Natural) = .Reflexivity;\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
-        "p : Equal(Nat, Succ(Zero), Succ(Zero))\np = Refl(Nat, 1)\n"
+        "p : Equal(Natural, Successor(Zero), Successor(Zero))\np = Reflexivity(Natural, 1)\n"
     );
 }
 
 #[test]
 fn refl_between_two_sides_that_differ_is_a_mismatch() {
-    let out = main("pub bad: Equal(.Zero, .Succ(.Zero), T = Nat) = .Refl;\n");
+    let out = main("public bad: Equal(.Zero, .Successor(.Zero), T = Natural) = .Reflexivity;\n");
     assert_eq!(out.codes(), vec!["LUS2001"]);
 }
 
@@ -448,28 +448,28 @@ fn refl_between_two_sides_that_differ_is_a_mismatch() {
 
 #[test]
 fn a_literal_and_the_constructors_of_nat_are_one_value() {
-    // `Nat`, `Zero` and `Succ` of the module `prelude` are the builtins
-    // (`lang.md` 2.11), so `.Succ(.Zero)` and `1` are the same value and
-    // `.Refl` holds between them.
-    let out = main("pub p: Equal(.Succ(.Zero), 1, T = Nat) = .Refl;\n");
+    // `Natural`, `Zero` and `Successor` of the module `prelude` are the builtins
+    // (`lang.md` 2.11), so `.Successor(.Zero)` and `1` are the same value and
+    // `.Reflexivity` holds between them.
+    let out = main("public p: Equal(.Successor(.Zero), 1, T = Natural) = .Reflexivity;\n");
     assert_eq!(out.codes(), Vec::<String>::new());
-    // `.Refl` needs its two sides to be one value, and they are: the
+    // `.Reflexivity` needs its two sides to be one value, and they are: the
     // parameter it took from the expected type is the number.
     assert_eq!(
         out.dump,
-        "p : Equal(Nat, Succ(Zero), 1)\np = Refl(Nat, 1)\n"
+        "p : Equal(Natural, Successor(Zero), 1)\np = Reflexivity(Natural, 1)\n"
     );
 }
 
 #[test]
 fn a_literal_against_a_nat_of_another_module_is_no_builtin() {
-    // Only the `Nat` of `prelude` counts. This `Nat` is a known type of
+    // Only the `Natural` of `prelude` counts. This `Natural` is a known type of
     // another kind, so the literal is a mismatch.
     let out = run(&[
         ("lib/prelude.lus", ""),
         (
             "main.lus",
-            "pub Nat = type { Zero, Succ(pred: Self) };\npub bad: Nat = 1;\n",
+            "public Natural = type { Zero, Successor(predecessor: Self) };\npublic bad: Natural = 1;\n",
         ),
     ]);
     assert_eq!(out.codes(), vec!["LUS2001"]);
@@ -477,11 +477,11 @@ fn a_literal_against_a_nat_of_another_module_is_no_builtin() {
 
 #[test]
 fn the_constructors_of_nat_make_closed_numbers() {
-    let out = main("pub n: Nat = .Succ(.Succ(.Succ(.Zero)));\npub p: n == 3 = .Refl;\n");
+    let out = main("public n: Natural = .Successor(.Successor(.Successor(.Zero)));\npublic p: n == 3 = .Reflexivity;\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
-        "n : Nat\nn = Succ(Succ(Succ(Zero)))\np : Equal(Nat, n, 3)\np = Refl(Nat, n)\n"
+        "n : Natural\nn = Successor(Successor(Successor(Zero)))\np : Equal(Natural, n, 3)\np = Reflexivity(Natural, n)\n"
     );
 }
 
@@ -493,10 +493,10 @@ fn two_types_may_share_a_constructor_name_and_the_expected_type_chooses() {
         ("lib/prelude.lus", ""),
         (
             "main.lus",
-            "pub Color = type { Red, Green };\n\
-             pub Fruit = type { Red, Pear };\n\
-             pub a: Color = .Red;\n\
-             pub b: Fruit = .Red;\n",
+            "public Color = type { Red, Green };\n\
+             public Fruit = type { Red, Pear };\n\
+             public a: Color = .Red;\n\
+             public b: Fruit = .Red;\n",
         ),
     ]);
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -510,9 +510,9 @@ fn a_constructor_with_no_expected_type_is_ambiguous() {
         ("lib/prelude.lus", ""),
         (
             "main.lus",
-            "pub Color = type { Red, Green };\n\
-             pub Fruit = type { Red, Pear };\n\
-             pub bad = .Red;\n",
+            "public Color = type { Red, Green };\n\
+             public Fruit = type { Red, Pear };\n\
+             public bad = .Red;\n",
         ),
     ]);
     assert_eq!(out.codes(), vec!["LUS2025"]);
@@ -520,22 +520,22 @@ fn a_constructor_with_no_expected_type_is_ambiguous() {
 
 #[test]
 fn a_constructor_applied_with_no_expected_type_is_ambiguous_too() {
-    let out = main("pub bad = .Some(value = .Zero);\n");
+    let out = main("public bad = .Some(value = .Zero);\n");
     assert_eq!(out.codes(), vec!["LUS2025"]);
 }
 
 #[test]
 fn a_constructor_of_another_type_is_a_mismatch() {
-    // `.Unit` is looked up in the type the argument expects, which is `Nat`,
-    // and `Nat` has no constructor of that name (`lang.md` 2.6).
-    let out = main("pub bad: Nat = add(.Zero, .Unit);\n");
+    // `.Unit` is looked up in the type the argument expects, which is `Natural`,
+    // and `Natural` has no constructor of that name (`lang.md` 2.6).
+    let out = main("public bad: Natural = natural_sum(.Zero, .Unit);\n");
     assert_eq!(out.codes(), vec!["LUS2024"]);
     assert_eq!(out.field("name"), vec!["Unit"]);
 }
 
 #[test]
 fn a_type_with_no_parameters_that_is_called_is_no_function() {
-    let out = main("pub bad: Type = Unit(Nat);\n");
+    let out = main("public bad: Type = Unit(Natural);\n");
     assert_eq!(out.codes(), vec!["LUS2010"]);
     assert_eq!(out.field("type"), vec!["Type"]);
 }
@@ -545,16 +545,16 @@ fn a_type_with_no_parameters_that_is_called_is_no_function() {
 #[test]
 fn a_constructor_that_is_not_pub_is_not_seen_from_another_module() {
     let files = &[
-        ("lib/prelude.lus", "pub Color = type { pub Red, Green };\n"),
-        ("main.lus", "pub x: Color = .Red;\n"),
+        ("lib/prelude.lus", "public Color = type { public Red, Green };\n"),
+        ("main.lus", "public x: Color = .Red;\n"),
     ];
     let out = run(files);
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(out.dump, "x : Color\nx = Red\n");
 
     let hidden = run(&[
-        ("lib/prelude.lus", "pub Color = type { pub Red, Green };\n"),
-        ("main.lus", "pub bad: Color = .Green;\n"),
+        ("lib/prelude.lus", "public Color = type { public Red, Green };\n"),
+        ("main.lus", "public bad: Color = .Green;\n"),
     ]);
     // A constructor the module of its type does not export is LUS1005, which
     // names that module (`lang.md` 2.9).
@@ -568,9 +568,9 @@ fn every_constructor_of_a_type_is_seen_in_its_own_module() {
     let out = run(&[
         (
             "lib/prelude.lus",
-            "pub Color = type { pub Red, Green };\npub g: Color = .Green;\n",
+            "public Color = type { public Red, Green };\npublic g: Color = .Green;\n",
         ),
-        ("main.lus", "pub x: Color = .Red;\n"),
+        ("main.lus", "public x: Color = .Red;\n"),
     ]);
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(
@@ -584,11 +584,11 @@ fn every_constructor_of_a_type_is_seen_in_its_own_module() {
 
 #[test]
 fn a_type_that_holds_a_type_lives_above_it() {
-    let out = main("pub Wrap = type { Wrap(T: Type) };\npub x: Wrap = .Wrap(Nat);\n");
+    let out = main("public Wrap = type { Wrap(T: Type) };\npublic x: Wrap = .Wrap(Natural);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.dump,
-        "Wrap : Type\nWrap = Wrap\nx : Wrap\nx = Wrap(Nat)\nroles Wrap.Wrap(T positional)\n"
+        "Wrap : Type\nWrap = Wrap\nx : Wrap\nx = Wrap(Natural)\nroles Wrap.Wrap(T positional)\n"
     );
 }
 
@@ -597,7 +597,7 @@ fn a_type_that_would_hold_itself_makes_a_cycle_of_levels() {
     // The field asks for a `Type` at some level, and `Wrap` itself lives above
     // that level (`lang.md` 1.4). Holding `Wrap` in it asks for the two to be
     // one, and the graph then has a cycle through a `<`.
-    let out = main("pub Wrap = type { Wrap(T: Type) };\npub bad: Wrap = .Wrap(Wrap);\n");
+    let out = main("public Wrap = type { Wrap(T: Type) };\npublic bad: Wrap = .Wrap(Wrap);\n");
     assert_eq!(out.codes(), vec!["LUS2006"]);
 }
 
@@ -607,7 +607,7 @@ fn a_type_that_would_hold_itself_makes_a_cycle_of_levels() {
 fn a_type_in_a_block_is_named_after_its_binding() {
     let out = run(&[
         ("lib/prelude.lus", ""),
-        ("main.lus", "pub f = { Shade = type { Red }; Shade };\n"),
+        ("main.lus", "public f = { Shade = type { Red }; Shade };\n"),
     ]);
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(out.type_of("Shade"), Some((0, 0)));
@@ -623,7 +623,7 @@ fn a_constructor_of_a_local_type_is_reached_through_its_type() {
         ("lib/prelude.lus", ""),
         (
             "main.lus",
-            "pub f = { Color = type { Red }; x: Color = .Red; x };\n",
+            "public f = { Color = type { Red }; x: Color = .Red; x };\n",
         ),
     ]);
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -638,7 +638,7 @@ fn a_type_under_a_binder_that_it_mentions_takes_it_as_a_parameter() {
     // `T` is a parameter of the former, before the declared ones, and the
     // binding is the former at the `T` of `f` (`lang.md` 2.4).
     let out = main(
-        "pub f = function (T: Type) -> Type {\n\
+        "public f = function (T: Type) -> Type {\n\
          \x20   Holder = type { Hold(value: T) };\n\
          \x20   Holder\n\
          };\n",
@@ -657,7 +657,7 @@ fn a_type_in_a_block_over_a_name_of_its_scope_names_itself_and_has_parameters() 
     // `Self` is the former applied to the names of the scope, and a declared
     // parameter comes after them (`lang.md` 2.4).
     let out = main(
-        "pub f = function (T: Type) -> Type {\n\
+        "public f = function (T: Type) -> Type {\n\
          \x20   Chain = type { End, Link(value: T, rest: Self) };\n\
          \x20   Pair = type (U: Type) { Both(left: T, right: U) };\n\
          \x20   Pair(Chain)\n\
@@ -677,7 +677,7 @@ fn a_type_in_a_block_over_a_name_of_its_scope_names_itself_and_has_parameters() 
 #[test]
 fn a_type_under_a_binder_that_it_does_not_mention_is_built() {
     let out = main(
-        "pub f = function (T: Type) -> Type {\n\
+        "public f = function (T: Type) -> Type {\n\
          \x20   Color = type { Red };\n\
          \x20   Color\n\
          };\n",
@@ -693,7 +693,7 @@ fn a_type_that_failed_keeps_its_name_and_has_no_constructor() {
     // The definition keeps a type and no body, so what mentions it is still
     // checked (`lang.md` section 8), and its constructors are in no side
     // table: one of them is an unknown constructor and never a crash.
-    let out = main("pub Bad = type { C: Nat, Ok };\npub x: Bad = .Ok;\n");
+    let out = main("public Bad = type { C: Natural, Ok };\npublic x: Bad = .Ok;\n");
     assert_eq!(out.codes(), vec!["LUS2001", "LUS2024"]);
     assert_eq!(out.dump, "Bad : Type\nx : Bad\n");
     // The type former is in the signature, with no constructor; nothing in the
@@ -708,9 +708,9 @@ fn a_type_that_failed_keeps_its_name_and_has_no_constructor() {
 
 #[test]
 fn the_same_input_gives_the_same_text() {
-    let text = "pub x: Option(Nat) = .Some(value = .Zero);\n\
-                pub p: Equal(.Succ(.Zero), 1, T = Nat) = .Refl;\n\
-                pub bad: Nat = .Unit;\n";
+    let text = "public x: Option(Natural) = .Some(value = .Zero);\n\
+                public p: Equal(.Successor(.Zero), 1, T = Natural) = .Reflexivity;\n\
+                public bad: Natural = .Unit;\n";
     let first = main(text);
     let second = main(text);
     assert_eq!(first.dump, second.dump);
@@ -737,12 +737,12 @@ fn the_dump_of_the_types_of_the_prelude_is_pinned() {
 #[test]
 fn the_dump_of_constructors_is_pinned() {
     let out = main(
-        "pub one: Nat = .Succ(.Zero);\n\
-         pub list: List(Nat) = .Cons(head = one, tail = .Nil);\n\
-         pub empty: Vec(Nat, .Zero) = .VNil;\n\
-         pub two: Vec(Nat, .Succ(.Zero)) = .VCons(head = one, tail = .VNil);\n\
-         pub proof: Le(.Zero, .Succ(.Zero)) = .LeStep(.LeRefl);\n\
-         pub same: one == 1 = .Refl;\n",
+        "public one: Natural = .Successor(.Zero);\n\
+         public list: List(Natural) = .Prepend(head = one, tail = .Nil);\n\
+         public empty: ArrayList(Natural, .Zero) = .VNil;\n\
+         public two: ArrayList(Natural, .Successor(.Zero)) = .VCons(head = one, tail = .VNil);\n\
+         public proof: NaturalLessOrEqual(.Zero, .Successor(.Zero)) = .LessOrEqualStep(.LessOrEqualReflexive);\n\
+         public same: one == 1 = .Reflexivity;\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     lus_testkit::snapshot(&snapshot_path("constructors"), &out.dump);
@@ -754,8 +754,8 @@ fn a_constructor_field_that_is_a_function_into_the_type_elaborates() {
     // whose result is the type itself at another index. Its result gives every
     // parameter back, so the type has no index of its own.
     let out = main(
-        "pub Acc = ghost type (T: Type, less: function (small: T, big: T) -> ghost Type, x: T) {\n\
-         \x20   pub Acc(below: function (y: T, smaller: less(y, x)) -> Self(less, y)),\n\
+        "public Acc = ghost type (T: Type, less: function (small: T, big: T) -> ghost Type, x: T) {\n\
+         \x20   public Acc(below: function (y: T, smaller: less(y, x)) -> Self(less, y)),\n\
          };\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -769,8 +769,8 @@ fn a_constructor_in_a_pattern_takes_the_type_of_the_scrutinee() {
     // The rule in `lang.md` 2.6 answers a constructor by name for the type
     // that is matched.
     let out = main(
-        "pub f = function (n: Nat) -> Nat {\n\
-         \x20   match n { .Zero { .Zero } .Succ(k) { k } }\n\
+        "public f = function (n: Natural) -> Natural {\n\
+         \x20   match n { .Zero { .Zero } .Successor(k) { k } }\n\
          };\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -778,7 +778,7 @@ fn a_constructor_in_a_pattern_takes_the_type_of_the_scrutinee() {
 
 #[test]
 fn a_type_whose_field_is_a_tuple_elaborates() {
-    let out = main("pub Both = type { Both(pair: (a: Nat, b: Nat)) };\n");
+    let out = main("public Both = type { Both(pair: (a: Natural, b: Natural)) };\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(out.type_of("Both"), Some((0, 0)));
 }
@@ -787,7 +787,7 @@ fn a_type_whose_field_is_a_tuple_elaborates() {
 
 /// A prelude in the grammar of classes on types, with no stand-in behind any
 /// name.
-const CLASSES: &str = "pub extern Heap: linear Type;\npub extern Region: ghost Type;\n";
+const CLASSES: &str = "public external Heap: linear Type;\npublic external Region: ghost Type;\n";
 
 /// The errors and the roles of `main.lus` over [`CLASSES`].
 fn with_classes(text: &str) -> (Vec<String>, String) {
@@ -809,24 +809,24 @@ fn with_classes(text: &str) -> (Vec<String>, String) {
 #[test]
 fn a_type_is_an_erased_callee_and_a_parameter_a_later_one_names_is_implicit() {
     let (codes, roles) =
-        with_classes("Equal = type (T: Type, left: T, right: T) { Refl: Self(left, left) };\n");
+        with_classes("Equal = type (T: Type, left: T, right: T) { Reflexivity: Self(left, left) };\n");
     assert!(codes.is_empty(), "{codes:?}");
     assert_eq!(
         roles,
-        "Equal(T implicit, left positional, right positional)\nEq.Refl()\n"
+        "Equal(T implicit, left positional, right positional)\nEq.Reflexivity()\n"
     );
 }
 
 #[test]
 fn the_constructors_of_a_type_of_class_zero_are_positional() {
     let (codes, roles) = with_classes(
-        "Nat = type { Zero, Succ(pred: Self) };\n\
-         Le = type (m: Nat, n: Nat) {\n    LeRefl: Self(m, m),\n    LeStep(k: Nat, rest: Self(m, k)): Self(m, .Succ(k)),\n};\n",
+        "Natural = type { Zero, Successor(predecessor: Self) };\n\
+         NaturalLessOrEqual = type (m: Natural, n: Natural) {\n    LessOrEqualReflexive: Self(m, m),\n    LessOrEqualStep(k: Natural, rest: Self(m, k)): Self(m, .Successor(k)),\n};\n",
     );
     assert!(codes.is_empty(), "{codes:?}");
-    assert!(roles.contains("Nat.Succ(pred positional)\n"), "{roles}");
+    assert!(roles.contains("Natural.Successor(predecessor positional)\n"), "{roles}");
     assert!(
-        roles.contains("Le.LeStep(k implicit, rest positional)\n"),
+        roles.contains("NaturalLessOrEqual.LessOrEqualStep(k implicit, rest positional)\n"),
         "{roles}"
     );
 }
@@ -834,9 +834,9 @@ fn the_constructors_of_a_type_of_class_zero_are_positional() {
 #[test]
 fn the_constructors_of_a_runtime_type_name_their_runtime_fields() {
     let (codes, roles) = with_classes(
-        "Nat = type { Zero, Succ(pred: Self) };\n\
+        "Natural = type { Zero, Successor(predecessor: Self) };\n\
          Option = type (T: Type) { None, Some(value: T) };\n\
-         Pair = type { Pair(h: Heap, n: Nat, g: ghost Heap) };\n",
+         Pair = type { Pair(h: Heap, n: Natural, g: ghost Heap) };\n",
     );
     assert!(codes.is_empty(), "{codes:?}");
     assert!(roles.contains("Option.Some(value named)\n"), "{roles}");
@@ -852,13 +852,13 @@ fn a_mark_before_type_declares_its_class() {
     // fields and is declared `ghost`, so its constructors are positional.
     let (codes, roles) = with_classes(
         "Decision = free type (P: ghost Type) { Yes(proof: P), No };\n\
-         List = ghost type (T: Type) { Nil, Cons(head: T, tail: Self(T)) };\n\
+         List = ghost type (T: Type) { Nil, Prepend(head: T, tail: Self(T)) };\n\
          Fd = linear type { Fd(raw: Region) };\n",
     );
     assert!(codes.is_empty(), "{codes:?}");
     assert!(roles.contains("Decision.Yes(proof implicit)\n"), "{roles}");
     assert!(
-        roles.contains("List.Cons(head positional, tail positional)\n"),
+        roles.contains("List.Prepend(head positional, tail positional)\n"),
         "{roles}"
     );
     assert!(roles.contains("Fd.Fd(raw implicit)\n"), "{roles}");
@@ -878,8 +878,8 @@ fn a_star_before_a_type_with_a_field_of_class_one_is_an_error() {
 #[test]
 fn a_default_on_a_runtime_field_is_an_error() {
     let (codes, _) = with_classes(
-        "Nat = type { Zero, Succ(pred: Self) };\n\
-         Box = type { Box(h: Heap, n: Nat = .Zero) };\n",
+        "Natural = type { Zero, Successor(predecessor: Self) };\n\
+         Box = type { Box(h: Heap, n: Natural = .Zero) };\n",
     );
     assert!(codes.is_empty(), "{codes:?}");
     let (codes, _) = with_classes("Box = type { Box(h: Heap, n: u64 = 3) };\n");
@@ -896,31 +896,31 @@ fn a_top_level_value_of_class_one_is_an_error() {
 
 #[test]
 fn the_builtin_types_and_constructors_are_read_by_the_names_of_the_prelude() {
-    // The prelude writes its constructors capitalized, `.Zero` and `.Uninit`,
+    // The prelude writes its constructors capitalized, `.Zero` and `.Uninitialized`,
     // and the checker knows them by those names (`lang.md` 2.8, 2.10, 2.11).
-    let prelude = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-                   pub Unit = free type { pub Unit };\n\
-                   pub Content = ghost type (T: Type) { pub Uninit, pub Init(value: T) };\n\
-                   pub Acc = ghost type (T: Type, less: function (small: T, big: T) -> ghost Type, x: T) {\n\
-                   \x20   pub Acc(below: function (y: T, smaller: less(y, x)) -> Self(less, y)),\n\
+    let prelude = "public Natural = type { public Zero, public Successor(predecessor: Self) };\n\
+                   public Unit = free type { public Unit };\n\
+                   public Content = ghost type (T: Type) { public Uninitialized, public Initialized(value: T) };\n\
+                   public Acc = ghost type (T: Type, less: function (small: T, big: T) -> ghost Type, x: T) {\n\
+                   \x20   public Acc(below: function (y: T, smaller: less(y, x)) -> Self(less, y)),\n\
                    };\n";
     let session = elab_lib::session(&[
         ("lib/prelude.lus", prelude),
-        ("main.lus", "x: Nat = .Zero;\n"),
+        ("main.lus", "x: Natural = .Zero;\n"),
     ]);
     let run = top::elaborate(&session);
     assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
     let known = *run.ctx().cx().signature().builtins();
     for (name, set) in [
         ("zero", known.ctor(Known::PreludeNatCtorZero).is_some()),
-        ("succ", known.ctor(Known::PreludeNatCtorSucc).is_some()),
-        ("acc", known.ctor(Known::PreludeAccCtorAcc).is_some()),
+        ("successor", known.ctor(Known::PreludeNatCtorSucc).is_some()),
+        ("accessible", known.ctor(Known::PreludeAccCtorAcc).is_some()),
         ("content", known.type_con(Known::PreludeContent).is_some()),
         (
             "uninit",
             known.ctor(Known::PreludeContentCtorUninit).is_some(),
         ),
-        ("init", known.ctor(Known::PreludeContentCtorInit).is_some()),
+        ("before_last", known.ctor(Known::PreludeContentCtorInit).is_some()),
         ("unit", known.type_con(Known::PreludeUnit).is_some()),
     ] {
         assert!(set, "{name}");

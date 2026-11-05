@@ -4,7 +4,7 @@
 
 take = function (items: List(u64)) -> u64 {
     n = match items {
-        .Cons(_, _) as whole as again { 1 }   //~ ERROR LUS0001
+        .Prepend(_, _) as whole as again { 1 }   //~ ERROR LUS0001
         .Nil { 0 }
     };
     n

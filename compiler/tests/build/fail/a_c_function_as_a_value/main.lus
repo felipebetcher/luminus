@@ -4,7 +4,7 @@
 
 (Event, Host, exit, Exited) = std.effects;
 
-extern getpid: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), pid: i32);
+external getpid: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), pid: i32);
 
 apply = function (done: List(Event), host: Host(done), f: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), pid: i32)) -> (host: Host(append(_, done)), pid: i32) {
     f(host = host)
@@ -12,7 +12,7 @@ apply = function (done: List(Event), host: Host(done), f: function (done: List(E
 
 pid_of = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), pid: i32) { getpid() };
 
-pub main = function (host: Host(.Nil)) -> Exited {
+public main = function (host: Host(.Nil)) -> Exited {
     mine = apply(f = getpid).pid;   //~ ERROR LUS6014
     other = apply(f = pid_of).pid;
     exit(status = 0)

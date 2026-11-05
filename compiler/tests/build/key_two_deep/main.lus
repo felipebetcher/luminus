@@ -9,9 +9,9 @@ Grid = free type { Grid(a: u64, rows: Array(Array(u64, 2), 2)) };
 
 grid: Grid = .Grid(a = 1, rows = [[1, 2], [3, 4]]);
 
-deep = function (p: const Grid) -> u64 {
-    at = p.rows[1][0].ref;
-    at.deref
+deep = function (p: constant Grid) -> u64 {
+    at = p.rows[1][0].pointer;
+    at.dereference
 };
 
 main = function (host: Host(.Nil)) -> Exited {

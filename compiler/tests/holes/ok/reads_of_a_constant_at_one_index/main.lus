@@ -6,7 +6,7 @@
 
 table: Array(u64, 2) = [0, 1];
 
-read = function (i: u64, below: nat(i) < 2) -> u64 {
+read = function (i: u64, below: natural(i) < 2) -> u64 {
     a0 = table[i];
     a1 = table[i];
     a2 = table[i];

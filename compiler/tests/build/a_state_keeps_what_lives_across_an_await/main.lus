@@ -24,13 +24,13 @@ wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> 
 keeps = async function (count: u64) -> u64 {
     half = count / 2;
     (until = first) = wake_at(duration = short);
-    .Sleep(result = slept) = .Request(op = .Sleep, bound = .Bound(until = first, shielded = .No)).await;
+    .Sleep(result = slept) = .Request(operation = .Sleep, bound = .Bound(until = first, shielded = .No)).await;
     match slept {
         .Ok { puts(text = "slept once"); }
         .Error { puts(text = "the first sleep failed"); }
     };
     (until = second) = wake_at(duration = short);
-    .Sleep(result = again) = .Request(op = .Sleep, bound = .Bound(until = second, shielded = .No)).await;
+    .Sleep(result = again) = .Request(operation = .Sleep, bound = .Bound(until = second, shielded = .No)).await;
     match again {
         .Ok { puts(text = "slept twice"); }
         .Error { puts(text = "the second sleep failed"); }
@@ -46,7 +46,7 @@ echoes = async function (count: u64) -> (value: u64, same: value == count) {
         .Ok { puts(text = "slept before the echo"); }
         .Error { puts(text = "the sleep before the echo failed"); }
     };
-    (value = count, same = .Refl)
+    (value = count, same = .Reflexivity)
 };
 
 // ---- The program ------------------------------------------------------------

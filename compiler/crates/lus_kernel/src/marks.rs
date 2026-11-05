@@ -115,12 +115,12 @@ impl Count {
     ///
     /// # Mirrors
     ///
-    /// `lus_core::check::count::Count::add`, the sum of two uses one after
+    /// `lus_core::check::count::Count::natural_sum`, the sum of two uses one after
     /// the other, `lang.md` 1.1.
     ///
     /// # Called by
     ///
-    /// [`Uses::add`].
+    /// [`Uses::natural_sum`].
     pub fn plus(self, other: Count) -> Count {
         match (self, other) {
             (Count::Zero, count) | (count, Count::Zero) => count,
@@ -382,7 +382,7 @@ fn split(uses: Uses, like: &[Child]) -> Vec<Child> {
         .collect()
 }
 
-/// Two trees of one variable put together leaf by leaf with `op`.
+/// Two trees of one variable put together leaf by leaf with `operation`.
 fn merge(left: Tree, right: Tree, op: fn(Uses, Uses) -> Uses) -> Tree {
     match (left, right) {
         (Tree::Leaf(left), Tree::Leaf(right)) => Tree::Leaf(op(left, right)),
@@ -1206,7 +1206,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 }
                 self.count(scope, item, scale)
             }
-            // The checker runs the term of a `const` as code, and its tokens
+            // The checker runs the term of a `constant` as code, and its tokens
             // move and are counted there (`lang.md` 2.15). It is closed, so
             // it uses nothing of the scope, and what runs is the value form.
             // A `cast` compiles to its value: its two types and its proof
@@ -1426,7 +1426,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             let ty = binder_type(self.kernel, telescope, binder, &values)?;
             // A key is erased at the call, but its value is used where the
             // callee uses the key at runtime, so its argument counts at the
-            // class of its type: a value form, or a `const` whose term counts
+            // class of its type: a value form, or a `constant` whose term counts
             // `ghost` (`lang.md` 2.15).
             classes.push(self.held_by(&scope.typing, holder, binder, &ty)?);
             values.push(eval(self.kernel, scope.typing.env(), arg)?);

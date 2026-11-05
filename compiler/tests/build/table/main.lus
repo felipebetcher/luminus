@@ -1,6 +1,6 @@
-// A table written at the top level is a constant, and `table.ref` is the
+// A table written at the top level is a constant, and `table.pointer` is the
 // address of its value in read-only static data (lang.md 2.15). The address
-// comes with `Frozen(table.ref, .Init(table))` wherever it is made, so `power`
+// comes with `Frozen(table.pointer, .Initialized(table))` wherever it is made, so `power`
 // and `second` read through it and no access is passed (lang.md 4.6).
 //
 // In the program the table is four words of data, there once, and each read
@@ -17,24 +17,24 @@ table: Array(u64, 4) = [1, 2, 4, 8];
 limit: u64 = 20;
 pair: Pair = .Pair(left = 3, right = 4);
 
-power = function (index: u64, inside: nat(index) < 4) -> u64 {
-    entry = table.ref;
+power = function (index: u64, inside: natural(index) < 4) -> u64 {
+    entry = table.pointer;
     entry[index]
 };
 
 second = function () -> u64 {
-    entry = table.ref;
+    entry = table.pointer;
     entry[1]
 };
 
 bound = function () -> u64 {
-    at = limit.ref;
-    at.deref
+    at = limit.pointer;
+    at.dereference
 };
 
 whole = function () -> Pair {
-    at = pair.ref;
-    at.deref
+    at = pair.pointer;
+    at.dereference
 };
 
 // The index is read from an array in the frame, so the call of `power` is no

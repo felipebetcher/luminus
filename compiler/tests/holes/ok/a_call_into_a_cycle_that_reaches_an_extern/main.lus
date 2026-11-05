@@ -5,7 +5,7 @@
 // stay. The one hole: `limit` adds two literals, and the sum owes no
 // overflow.
 
-extern ticks: function (x: u64) -> u64;
+external ticks: function (x: u64) -> u64;
 
 g: function (n: u64) -> u64;
 
@@ -15,4 +15,4 @@ g = function (n: u64) -> u64 { ticks(x = n) };
 
 later = function () -> u64 { g(n = 3) };
 
-limit: u64 = const { 4000 + 96 };
+limit: u64 = constant { 4000 + 96 };

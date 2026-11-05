@@ -7,7 +7,7 @@
 
 count = function (done: List(Event), host: Host(done), limit: u64) -> (got: u64, host: Host(append(_, done))) {
     puts(text = "before");
-    got: u64 = loop (i: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, .Cons(.Put("before"), done)))) {
+    got: u64 = loop (i: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, .Prepend(.Put("before"), done)))) {
         .Yes = i < limit else { .No { i } };
         puts(text = "turn");
         self(i = i + 1)

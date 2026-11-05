@@ -1,25 +1,25 @@
-// The match on `box.op.ref` cuts the access to `box`, and `.Waiting` asks it
-// back whole at `.Init(.Asked(op = now, bound))`, with `now` an entry of the
+// The match on `box.operation.pointer` cuts the access to `box`, and `.Waiting` asks it
+// back whole at `.Initialized(.Asked(operation = now, bound))`, with `now` an entry of the
 // constructor. The statement is undone to write the mend in front of it,
 // and `now` is unknown again there: a content that holds an unknown is no
 // content that is known, so the first mend is tried, and gives back the
 // content of the shell (lang.md 2.10).
 
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
-Op = type { Read(n: u64), Write(m: u64) };
-Mail = type { Asked(op: Op, bound: u64), Replied(r: u64) };
+Operation = type { Read(n: u64), Write(m: u64) };
+Mail = type { Asked(operation: Operation, bound: u64), Replied(r: u64) };
 
-Tried = type (box: Ref(Mail), asked: Op, bound: u64) {
-    Waiting(now: ghost Op, access: Access(box, .Init(.Asked(op = now, bound)))),
+Tried = type (box: Pointer(Mail), asked: Operation, bound: u64) {
+    Waiting(now: ghost Operation, access: Access(box, .Initialized(.Asked(operation = now, bound)))),
 };
 
-look = function (box: Ref(Mail), asked: ghost Op, bound: ghost u64, access: Access(box, .Init(.Asked(op = asked, bound))))
+look = function (box: Pointer(Mail), asked: ghost Operation, bound: ghost u64, access: Access(box, .Initialized(.Asked(operation = asked, bound))))
     -> (got: u64, tried: Tried(box, asked, bound)) {
-    match box.op.ref {
+    match box.operation.pointer {
         .Read {
-            got = box.op.n;
-            least: 0 <= nat(got) = _;
+            got = box.operation.n;
+            least: 0 <= natural(got) = _;
             (got, tried = .Waiting(now = asked))
         }
         .Write { (got = 0, tried = .Waiting(now = asked)) }

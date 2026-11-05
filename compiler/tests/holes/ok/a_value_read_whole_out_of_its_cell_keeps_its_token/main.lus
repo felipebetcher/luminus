@@ -4,20 +4,20 @@
 // from under the record, which is then given whole, so the access is used
 // once.
 
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
-Box = linear type { Box(c: Array(u64, 2), at: Ref(u64), read: Access(at, .Init(5))) };
+Box = linear type { Box(c: Array(u64, 2), at: Pointer(u64), read: Access(at, .Initialized(5))) };
 
-make = function (at: Ref(u64), read: Access(at, .Init(5))) -> Box {
+make = function (at: Pointer(u64), read: Access(at, .Initialized(5))) -> Box {
     .Box(c = [1, 2], at, read = read)
 };
 
 take = function (b: Box) -> (b: Box) { (b) };
 
 // A number below the length of the array, whose bound the checker decides.
-below = function (k: u64, small: nat(k) < 2) -> u64 { k };
+below = function (k: u64, small: natural(k) < 2) -> u64 { k };
 
-use = function (at: Ref(u64), read: Access(at, .Init(5)), k: u64, small: nat(k) < 1) -> (b: Box, k: u64) {
+use = function (at: Pointer(u64), read: Access(at, .Initialized(5)), k: u64, small: natural(k) < 1) -> (b: Box, k: u64) {
     boxed = make(at, read = read);
     kept = below(k);
     (b = take(b = boxed).b, k = kept)

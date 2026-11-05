@@ -1,7 +1,7 @@
 // prelude.lus
 // Base types and lemmas that every other file assumes.
 //
-// This file and machine.lus are in scope in every file: their `pub` names are
+// This file and machine.lus are in scope in every file: their `public` names are
 // bare, below the file's own names.
 //
 // Every type has a class (lang.md 1.1): `free` is in the program and copied, `linear`
@@ -17,29 +17,29 @@
 // the type of a later parameter or in the result, bare or under a constructor
 // or a type, is implicit: the checker finds it, and the call names it when it
 // cannot. An occurrence under a defined function does not count: `index` in
-// `Lt(index, length(items))` stays positional. A call of a function that runs
+// `NaturalLess(index, length(items))` stays positional. A call of a function that runs
 // names its binders in the program, and its tokens and its erased binders are
 // found (lang.md 2.3).
 //
 // Every lemma here has a body. The only assumptions of the library are its
-// `extern` declarations.
+// `external` declarations.
 
 // Unit has one value, which holds nothing. It is of class `ghost`, and `ghost` before
 // `type` says so of a type with no field: where a type is chosen by a `match`,
 // the branch that holds no token and no fact is Unit, and a binder of that
 // type takes nothing and gives nothing (lang.md 4.8, 4.10).
-pub Unit = ghost type { pub Unit };
-pub Empty = type { };
+public Unit = ghost type { public Unit };
+public Empty = type { };
 
 // Not(P) is the type of functions from a proof of P to the empty type.
-pub Not = function (P: Type) -> Type {
+public Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
 };
 
 // An impossible branch: `absurd()`. The checker decides the `Empty` it needs
 // from the hypotheses in scope, which contradict each other (lang.md 2.6). It
 // runs, as a `match` with no branch does, and compiles to nothing.
-pub absurd = function (T: Type, e: Empty) -> T { match e { } };
+public absurd = function (T: Type, e: Empty) -> T { match e { } };
 
 // ---- Equality --------------------------------------------------------------
 
@@ -47,35 +47,35 @@ pub absurd = function (T: Type, e: Empty) -> T { match e { } };
 // computes from the type of its sides, so two functions equal at every point
 // are equal. A `match` on a proof of it takes its branch where its two sides
 // are one, whatever the proof is.
-pub Equal = prop type (T: Type, left: T, right: T) {
-    pub Refl: Self(left, left),
+public Equal = proposition type (T: Type, left: T, right: T) {
+    public Reflexivity: Self(left, left),
 };
 
-pub symmetry = function (T: Type, a: T, b: T, eq: a == b) -> b == a {
-    match eq {
-        .Refl { .Refl }
+public symmetry = function (T: Type, a: T, b: T, equal: a == b) -> b == a {
+    match equal {
+        .Reflexivity { .Reflexivity }
     }
 };
 
-pub transitivity = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {
+public transitivity = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {
     match bc {
-        .Refl { ab }
+        .Reflexivity { ab }
     }
 };
 
 // Apply a function to both sides. `f` occurs in the result only applied, where
 // unification cannot find it, so it is positional:
-// cong(function (n) { .Succ(n) }, eq).
-pub congruence = function (
+// cong(function (n) { .Successor(n) }, eq).
+public congruence = function (
     A: Type,
     B: Type,
     f: ghost function (x: A) -> B,
     a: A,
     b: A,
-    eq: a == b,
+    equal: a == b,
 ) -> f(a) == f(b) {
-    match eq {
-        .Refl { .Refl }
+    match equal {
+        .Reflexivity { .Reflexivity }
     }
 };
 
@@ -84,16 +84,16 @@ pub congruence = function (
 // value (lang.md 1.3, rule 4) and its branch is cast along the proof: it is
 // `value` where `from` and `to` are one (lang.md 1.5). It compiles to
 // `value`.
-pub cast = function (
+public cast = function (
     T: Type,
     from: ghost T,
     to: ghost T,
     Family: function (x: T) -> Type,
     value: Family(from),
-    eq: from == to,
+    equal: from == to,
 ) -> Family(to) {
-    match eq {
-        .Refl { value }
+    match equal {
+        .Reflexivity { value }
     }
 };
 
@@ -101,7 +101,7 @@ pub cast = function (
 // first binder: what they would capture of the scope around them is given
 // to them (lang.md 2.5). The checker writes these where a family it builds
 // would name what a lambda does not capture (lang.md 3.4).
-pub congruence_with = function (
+public congruence_with = function (
     H: Type,
     A: function (held: H) -> Type,
     B: function (held: H) -> Type,
@@ -109,14 +109,14 @@ pub congruence_with = function (
     held: ghost H,
     a: A(held),
     b: A(held),
-    eq: a == b,
+    equal: a == b,
 ) -> f(held, a) == f(held, b) {
-    match eq {
-        .Refl { .Refl }
+    match equal {
+        .Reflexivity { .Reflexivity }
     }
 };
 
-pub cast_with = function (
+public cast_with = function (
     H: Type,
     T: function (held: H) -> Type,
     Family: function (held: H, x: T(held)) -> Type,
@@ -124,60 +124,60 @@ pub cast_with = function (
     from: ghost T(held),
     to: ghost T(held),
     value: Family(held, from),
-    eq: from == to,
+    equal: from == to,
 ) -> Family(held, to) {
-    match eq {
-        .Refl { value }
+    match equal {
+        .Reflexivity { value }
     }
 };
 
 // ---- Option and decisions --------------------------------------------------
 // Option and Result have the class of what they hold: Option(u64) is copied,
-// Option(Lt(a, b)) is erased, and an Option of a token is used once and is in
+// Option(NaturalLess(a, b)) is erased, and an Option of a token is used once and is in
 // the program, since only its tag says which of the two it is (lang.md 2.4).
 // Dec and Maybe are of class `free` whatever they hold: their tag runs and their
 // proofs are erased.
 
-pub Option = type (T: Type) {
-    pub None,
-    pub Some(value: T),
+public Option = type (T: Type) {
+    public None,
+    public Some(value: T),
 };
 
 // A result that can fail. A function that gives up hands back what it was
 // given, because nothing here can be dropped.
-pub Result = type (T: Type, E: Type) {
-    pub Ok(value: T),
-    pub Error(reason: E),
+public Result = type (T: Type, E: Type) {
+    public Ok(value: T),
+    public Error(reason: E),
 };
 
 // A decision that runs about an erased proposition. Both fields are erased,
 // and `free` before `type` says that the tag runs: in the program Dec(P) is a
 // boolean whose meaning the checker remembers.
-pub Decision = free type (P: ghost Type) {
-    pub Yes(proof: P),
-    pub No(refutation: Not(P)),
+public Decision = free type (P: ghost Type) {
+    public Yes(proof: P),
+    public No(refutation: Not(P)),
 };
 
 // A proof that a test that runs may give, or not. An Option of a proof is
 // erased with the proof, so a `match` that runs cannot take it apart. `free`
 // before `type` says that the tag runs, as it does for Dec. `.No` carries
 // nothing: the test failed, and that refutes nothing.
-pub Maybe = free type (P: ghost Type) {
-    pub Yes(proof: P),
-    pub No,
+public Maybe = free type (P: ghost Type) {
+    public Yes(proof: P),
+    public No,
 };
 
 // A yes or a no of the specification. It is of class `ghost`: a function to Bool
 // says something of an erased value, as Reads and Writes of atomic.lus say
 // what a memory order has in it, and a type chooses by a `match` on it. A test
 // that runs gives a Dec or a Maybe.
-pub Bool = ghost type { pub Yes, pub No };
+public Bool = ghost type { public Yes, public No };
 
 // ---- Judgments on a type --------------------------------------------------
 // Splits(T) says that every token a T holds has a part, so that a T may be
 // held by two at once: an access to a cell of T is split by part only under it
 // (memory.lus). A hole fills it by looking at T.
-pub extern Splits: function (T: Type) -> ghost Type;
+public external Splits: function (T: Type) -> ghost Type;
 
 // Objective(P) says that a P does not depend on what a thread has seen: what
 // one thread holds of it, any other thread holds as it is (lang.md 3.8). It is
@@ -186,5 +186,5 @@ pub extern Splits: function (T: Type) -> ghost Type;
 // A hole fills it by looking at P, as it fills Splits. `P: Type`: a lambda
 // that captures a variable whose type may be of class `ghost` asks it of that type
 // too (lang.md 2.5).
-pub extern Objective: function (P: Type) -> ghost Type;
+public external Objective: function (P: Type) -> ghost Type;
 

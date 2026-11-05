@@ -6,10 +6,10 @@
 
 (Event, Host) = std.effects;
 
-extern did_something: function (done: List(Event), host: Host(done))
-    -> (did: List(Event), host: Host(.Cons(.Joined(did), done)));
-extern try_it: function (done: List(Event), host: Host(done))
-    -> Result((n: u64, host: Host(.Cons(.Spawned, done))), (host: Host(done)));
+external did_something: function (done: List(Event), host: Host(done))
+    -> (did: List(Event), host: Host(.Prepend(.Joined(did), done)));
+external try_it: function (done: List(Event), host: Host(done))
+    -> Result((n: u64, host: Host(.Prepend(.Spawned, done))), (host: Host(done)));
 
 // Each branch leaves the Host the scrutinee gave it.
 plain = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), n: u64) {
@@ -26,6 +26,6 @@ more = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, d
         .Ok(value = (n = got)) { did_something(); got }
         .Error(reason) { 2 }
     };
-    fact: Le(1, 2) = _;
+    fact: NaturalLessOrEqual(1, 2) = _;
     (n)
 };

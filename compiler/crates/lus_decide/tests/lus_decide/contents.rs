@@ -1,7 +1,7 @@
 //! The steps of the contents (`lang.md` 3.1, "Contents").
 //!
 //! Every test is written against a small signature that declares what the
-//! steps read: `Nat`, `Le`, `Lt`, `Not`, `Equal` with `symmetry`, `transitivity` and `congruence`,
+//! steps read: `Natural`, `NaturalLessOrEqual`, `NaturalLess`, `Not`, `Equal` with `symmetry`, `transitivity` and `congruence`,
 //! `List` and `Cell`, the functions of the prelude over them, and the sixteen
 //! lemmas. The functions and the lemmas are declared and not defined, as the
 //! steps only ever read their calls and apply the lemmas. Each proof term a
@@ -150,15 +150,15 @@ impl Sig {
 
     fn new() -> Sig {
         let mut b = Builder::new();
-        let nat = b.declare_type("Nat", &[], &[]);
+        let nat = b.declare_type("Natural", &[], &[]);
         let nat_ty = b.type_con(nat);
         let zero = b.declare_ctor(nat, "Zero", &[], &[]);
-        let pred = b.binder(Mark::Many, "pred", nat_ty);
-        let succ = b.declare_ctor(nat, "Succ", &[pred], &[]);
+        let pred = b.binder(Mark::Many, "predecessor", nat_ty);
+        let succ = b.declare_ctor(nat, "Successor", &[pred], &[]);
         let empty = b.declare_type("Empty", &[], &[]);
         let m = b.binder(Mark::Many, "m", nat_ty);
         let n = b.binder(Mark::Many, "n", nat_ty);
-        let le = b.declare_type("Le", &[m, n], &[]);
+        let le = b.declare_type("NaturalLessOrEqual", &[m, n], &[]);
         let sort = b.sort();
         let t_param = b.erased("T", sort);
         let t_var = b.var(0);
@@ -167,7 +167,7 @@ impl Sig {
         let right = b.binder(Mark::Many, "right", t_var);
         let eq = b.declare_type("Equal", &[t_param, left], &[right]);
         let left_var = b.var(0);
-        b.declare_ctor(eq, "Refl", &[], &[left_var]);
+        b.declare_ctor(eq, "Reflexivity", &[], &[left_var]);
         let sort = b.sort();
         let t_param = b.erased("T", sort);
         let list = b.declare_type("List", &[t_param], &[]);
@@ -178,14 +178,14 @@ impl Sig {
         let t_var = b.var(1);
         let list_t = b.app(list_head, &[t_var]);
         let tail = b.binder(Mark::Many, "tail", list_t);
-        let cons = b.declare_ctor(list, "Cons", &[head, tail], &[]);
+        let cons = b.declare_ctor(list, "Prepend", &[head, tail], &[]);
         let sort = b.sort();
         let t_param = b.erased("T", sort);
         let cell = b.declare_type("Content", &[t_param], &[]);
-        let uninit = b.declare_ctor(cell, "Uninit", &[], &[]);
+        let uninit = b.declare_ctor(cell, "Uninitialized", &[], &[]);
         let t_var = b.var(0);
         let value = b.binder(Mark::Many, "value", t_var);
-        let init = b.declare_ctor(cell, "Init", &[value], &[]);
+        let init = b.declare_ctor(cell, "Initialized", &[value], &[]);
 
         let mut s = Sig {
             b,
@@ -215,14 +215,14 @@ impl Sig {
             full: nat,
         };
         let natt = || T(nat, vec![]);
-        s.add = s.declare("add", pi(&[("a", natt()), ("b", natt())], natt()));
+        s.add = s.declare("natural_sum", pi(&[("a", natt()), ("b", natt())], natt()));
         s.sub = s.declare("sub", pi(&[("a", natt()), ("b", natt())], natt()));
         let lt_ty = s.closed(&pi(&[("m", natt()), ("n", natt())], Sort));
         let lt_body = s.closed(&lam(
             &[("m", natt()), ("n", natt())],
             T(le, vec![C(succ, vec![V("m")]), V("n")]),
         ));
-        s.lt = s.b.define("Lt", lt_ty, lt_body);
+        s.lt = s.b.define("NaturalLess", lt_ty, lt_body);
         let not_ty = s.closed(&pi(&[("P", Sort)], Sort));
         let not_body = s.closed(&lam(
             &[("P", Sort)],
@@ -278,7 +278,7 @@ impl Sig {
                 ("f", pi(&[("x", V("A"))], V("B"))),
                 ("a", V("A")),
                 ("b", V("A")),
-                ("eq", eqt(V("A"), V("a"), V("b"))),
+                ("equal", eqt(V("A"), V("a"), V("b"))),
             ] {
                 let ty = s.term(&mut names, &ty);
                 made.push(s.b.binder(Mark::Many, name, ty));
@@ -298,7 +298,7 @@ impl Sig {
         let cong = s.b.declare("cong", cong_ty);
         let dec = s.dec;
         s.eq_nat = s.declare(
-            "eq_nat",
+            "decide_natural_equal",
             pi(
                 &[("a", natt()), ("b", natt())],
                 T(dec, vec![eqt(natt(), V("a"), V("b"))]),
@@ -397,7 +397,7 @@ impl Sig {
         s.lemmas();
 
         // Full = type (T: Type, content: Content(T)) {
-        //     Full(value: T): Self(.Init(value)),
+        //     Full(value: T): Self(.Initialized(value)),
         // };
         let sort = s.b.sort();
         let t_param = s.b.erased("T", sort);
@@ -433,8 +433,8 @@ impl Sig {
             made.push(s.b.binder(Mark::Many, "value", value_ty));
             names.push("value");
             let eq_ty = s.term(&mut names, &eqt(V("T"), V("from"), V("to")));
-            made.push(s.b.binder(Mark::Many, "eq", eq_ty));
-            names.push("eq");
+            made.push(s.b.binder(Mark::Many, "equal", eq_ty));
+            names.push("equal");
             let family = s.term(&mut names, &V("Family"));
             let to = s.term(&mut names, &V("to"));
             let result = s.b.app(family, &[to]);
@@ -511,7 +511,7 @@ impl Sig {
         let t = ("T", Sort);
         let lemmas: Vec<(&str, Telescope, E)> = vec![
             (
-                "content_at_update_same",
+                "update_writes_its_index",
                 vec![
                     t.clone(),
                     ("cells", cellst()),
@@ -522,7 +522,7 @@ impl Sig {
                 eqc(at(upd(V("cells"), V("i"), V("value")), V("i")), V("value")),
             ),
             (
-                "content_at_update_other",
+                "update_keeps_other_indices",
                 vec![
                     t.clone(),
                     ("cells", cellst()),
@@ -537,7 +537,7 @@ impl Sig {
                 ),
             ),
             (
-                "content_at_append_left",
+                "append_keeps_left_contents",
                 vec![
                     t.clone(),
                     ("left", cellst()),
@@ -551,7 +551,7 @@ impl Sig {
                 ),
             ),
             (
-                "content_at_append_right",
+                "append_shifts_right_contents",
                 vec![
                     t.clone(),
                     ("left", cellst()),
@@ -565,7 +565,7 @@ impl Sig {
                 ),
             ),
             (
-                "content_at_replicate",
+                "every_content_of_replicate_is_value",
                 vec![
                     t.clone(),
                     ("n", natt()),
@@ -582,7 +582,7 @@ impl Sig {
                 ),
             ),
             (
-                "content_at_contents",
+                "contents_hold_initialized_elements",
                 vec![
                     t.clone(),
                     ("items", listt(V("T"))),
@@ -601,7 +601,7 @@ impl Sig {
                 ),
             ),
             (
-                "content_at_take",
+                "take_keeps_contents_below_count",
                 vec![
                     t.clone(),
                     ("cells", cellst()),
@@ -615,7 +615,7 @@ impl Sig {
                 ),
             ),
             (
-                "content_at_drop",
+                "drop_shifts_contents_by_count",
                 vec![t.clone(), ("cells", cellst()), ("n", natt()), ("i", natt())],
                 eqc(
                     at(G(drop, vec![cellt(V("T")), V("n"), V("cells")]), V("i")),
@@ -623,7 +623,7 @@ impl Sig {
                 ),
             ),
             (
-                "length_update",
+                "update_keeps_length",
                 vec![
                     t.clone(),
                     ("cells", cellst()),
@@ -633,7 +633,7 @@ impl Sig {
                 eqn(lenc(upd(V("cells"), V("i"), V("value"))), lenc(V("cells"))),
             ),
             (
-                "length_append",
+                "length_of_append_is_sum_of_lengths",
                 vec![t.clone(), ("left", listt(V("T"))), ("right", listt(V("T")))],
                 eqn(
                     len(V("T"), G(append, vec![V("T"), V("left"), V("right")])),
@@ -641,7 +641,7 @@ impl Sig {
                 ),
             ),
             (
-                "length_take",
+                "length_of_take_is_count",
                 vec![
                     t.clone(),
                     ("items", listt(V("T"))),
@@ -654,7 +654,7 @@ impl Sig {
                 ),
             ),
             (
-                "length_take_any",
+                "length_of_take_is_minimum",
                 vec![t.clone(), ("items", listt(V("T"))), ("count", natt())],
                 eqn(
                     len(V("T"), G(take, vec![V("T"), V("count"), V("items")])),
@@ -668,7 +668,7 @@ impl Sig {
                 ),
             ),
             (
-                "length_drop",
+                "length_of_drop_is_difference",
                 vec![t.clone(), ("items", listt(V("T"))), ("count", natt())],
                 eqn(
                     len(V("T"), G(drop, vec![V("T"), V("count"), V("items")])),
@@ -676,7 +676,7 @@ impl Sig {
                 ),
             ),
             (
-                "length_contents",
+                "contents_keep_length",
                 vec![t.clone(), ("items", listt(V("T")))],
                 eqn(
                     lenc(G(cells, vec![V("T"), V("items")])),
@@ -684,7 +684,7 @@ impl Sig {
                 ),
             ),
             (
-                "length_replicate",
+                "length_of_replicate_is_count",
                 vec![t.clone(), ("count", natt()), ("item", V("T"))],
                 eqn(
                     len(V("T"), G(replicate, vec![V("T"), V("count"), V("item")])),
@@ -692,7 +692,7 @@ impl Sig {
                 ),
             ),
             (
-                "length_set_nth",
+                "setting_element_keeps_length",
                 vec![
                     t.clone(),
                     ("items", listt(V("T"))),
@@ -708,7 +708,7 @@ impl Sig {
                 ),
             ),
             (
-                "set_nth_append",
+                "update_inside_items_sets_element",
                 vec![
                     t,
                     ("items", listt(V("T"))),
@@ -1347,7 +1347,7 @@ fn leaves_typed<'r>(fx: &mut Fx<'r>, w: &W, tree: &Tree<'r>) -> usize {
                 let before = fx.locals.len();
                 fx.locals.push_bound(ty);
                 // The branch of the split states what it matched:
-                // `Equal(Decision(P), eq_nat(a, b), .Yes(field))`, or `.No`.
+                // `Equal(Decision(P), decide_natural_equal(a, b), .Yes(field))`, or `.No`.
                 let matched = {
                     let d = fx.locals.depth();
                     let (a, b) = (
@@ -1583,10 +1583,10 @@ fn a_write_of_a_cell_read_through_another_is_read_back() {
     assert!(is_nth(&mut fx, &other));
 }
 
-// ---- get after set on a Vec's content ---------------------------------------------------
+// ---- get after set on a ArrayList's content ---------------------------------------------------
 
-/// The content of a `Vec` after `set(index, x)`:
-/// `update(append(cells(items), [.Uninit; spare]), index, .Init(x))`.
+/// The content of a `ArrayList` after `set(index, x)`:
+/// `update(append(cells(items), [.Uninitialized; spare]), index, .Initialized(x))`.
 fn vec_after_set(w: &W) -> E {
     w.update(
         w.append(w.cells(V("items")), w.replicate(V("spare"), w.uninit())),
@@ -1653,7 +1653,7 @@ fn get_after_set_at_another_index_reads_the_item() {
             Rule::Lemma(Lemma::ContentAtContents),
         ]
     );
-    // The printer hides `.Init` (`lang.md` 2.10), so the head is read off
+    // The printer hides `.Initialized` (`lang.md` 2.10), so the head is read off
     // the value.
     let shown = fx.show(&normal.term);
     assert!(
@@ -1773,7 +1773,7 @@ fn a_read_of_the_right_piece_of_a_split_reads_past_the_cut() {
     };
     let shown = fx.show(&value);
     assert!(
-        shown.starts_with("nth(") && shown.contains("add("),
+        shown.starts_with("nth(") && shown.contains("natural_sum("),
         "{shown}"
     );
     let read = fx.value(&w.at(w.drop(V("cut"), w.cells(V("items"))), V("i")));
@@ -1999,7 +1999,7 @@ fn two_stores_then_a_read_of_the_first_reads_what_it_stored() {
 
 // ---- the proof of a split -----------------------------------------------------------------
 
-/// `.Init(v)` as a value of the test, for a value `v` of the scope.
+/// `.Initialized(v)` as a value of the test, for a value `v` of the scope.
 fn init_of<'r>(fx: &mut Fx<'r>, w: &W, v: &Value<'r>) -> Value<'r> {
     let t = fx.value(&V("T"));
     let d = fx.locals.depth();
@@ -2311,7 +2311,7 @@ fn full_content_reads_a_hypothesis_whose_left_side_takes_a_step() {
             ("same", w.eq(w.cell(V("T")), V("y"), V("v")), true),
         ],
     );
-    // `h` says the cell written is `.Init(a)`; its left side is `v` after a
+    // `h` says the cell written is `.Initialized(a)`; its left side is `v` after a
     // step, so `y`, which is `v`, is full.
     let y = fx.value(&V("y"));
     let got = fx.scoped(|cx, scope| full_content(cx, scope, &y));
@@ -2367,7 +2367,7 @@ fn a_content_the_steps_bring_to_a_value_is_full() {
             ),
         ],
     );
-    // The closure over `entry` gives `p_in` the constructor `.Init`.
+    // The closure over `entry` gives `p_in` the constructor `.Initialized`.
     assert!(decided_full(&mut fx, &V("p_in")).is_some());
 }
 

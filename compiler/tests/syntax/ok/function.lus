@@ -3,17 +3,17 @@
 // call to it is how the function recurses. A label after `function` names
 // the function in its own body, as `self` does (lang.md 2.1).
 
-add = function (a: Nat, b: Nat) -> Nat {
+natural_sum = function (a: Natural, b: Natural) -> Natural {
     match a {
         .Zero { b }
-        .Succ(a1) { .Succ(self(a1, b)) }
+        .Successor(a1) { .Successor(self(a1, b)) }
     }
 };
 
-Lt = function (m: Nat, n: Nat) -> Type {
-    Le(.Succ(m), n)
+NaturalLess = function (m: Natural, n: Natural) -> Type {
+    NaturalLessOrEqual(.Successor(m), n)
 };
 
-walk = function walk (n: Nat, rest: List(u64)) -> Nat {
+walk = function walk (n: Natural, rest: List(u64)) -> Natural {
     walk(n, rest)
 };

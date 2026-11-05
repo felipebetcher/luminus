@@ -17,8 +17,8 @@ tail_size: size(Tail) == 8 = _;
 tail_align: align(Tail) == 8 = _;
 outer_size: size(Outer) == 16 = _;
 
-extern outer_sum: function (outer: Outer) -> u64;
-extern outer_of: function (a: u8, b: u8) -> Outer;
+external outer_sum: function (outer: Outer) -> u64;
+external outer_of: function (a: u8, b: u8) -> Outer;
 
 // The fields of a record C gave back, read where this function laid them.
 sum = function (outer: Outer) -> u64 {

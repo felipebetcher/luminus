@@ -17,8 +17,8 @@
 //!   reaches std.memory           a module a path of the file reaches
 //!   reaches std.gone not found   a path that reaches no file
 //!   bound memory = std.memory    a name the file binds to a module
-//!   bound pub Ref = memory.Ref   a name the file binds to a name of a module
-//!   item pub new def after 2     `pub` when it is exported, the name, the
+//!   bound pub Pointer = memory.Pointer   a name the file binds to a name of a module
+//!   item pub new def after 2     `public` when it is exported, the name, the
 //!                                form that declares it, and the index of the
 //!                                top-level statement it is in scope after
 //! ```
@@ -61,7 +61,7 @@ pub(crate) fn print_modules(session: &Session) -> String {
             let _ = writeln!(
                 out,
                 "  bound {}{} = {target}",
-                if bound.is_pub { "pub " } else { "" },
+                if bound.is_pub { "public " } else { "" },
                 session.interner.get(bound.name.sym),
             );
         }
@@ -69,7 +69,7 @@ pub(crate) fn print_modules(session: &Session) -> String {
             let _ = writeln!(
                 out,
                 "  item {}{} {} after {}",
-                if item.is_pub { "pub " } else { "" },
+                if item.is_pub { "public " } else { "" },
                 session.interner.get(item.name.sym),
                 kind(item.kind),
                 item.in_scope_after
@@ -102,7 +102,7 @@ pub(crate) fn reason<'a>(session: &'a Session, because: &'a Because) -> &'a str 
 fn kind(kind: ItemKind) -> &'static str {
     match kind {
         ItemKind::Def => "def",
-        ItemKind::Extern => "extern",
+        ItemKind::Extern => "external",
     }
 }
 
@@ -113,7 +113,7 @@ mod tests {
     #[test]
     fn a_kind_is_the_word_that_declares_it() {
         assert_eq!(kind(ItemKind::Def), "def");
-        assert_eq!(kind(ItemKind::Extern), "extern");
+        assert_eq!(kind(ItemKind::Extern), "external");
     }
 
     #[test]

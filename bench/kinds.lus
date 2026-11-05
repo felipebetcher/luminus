@@ -9,7 +9,7 @@
 // says what the type says here.
 
 memory = std.memory;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 (Host, Exited, exit, open_heap, close_heap) = std.effects;
 data = bench.data;
 report = bench.report;
@@ -30,8 +30,8 @@ class_of = function (x: u64) -> Class {
 // `count` classes from `seed`, whole. The loop is the one of data.lus.
 classes = function (
     count: u64,
-    values: Ref(Array(Class, count)),
-    access: Access(values, [.Uninit; count]),
+    values: Pointer(Array(Class, count)),
+    access: Access(values, [.Uninitialized; count]),
     seed: u64,
 ) -> (cells: ghost Array(Class, count), filled: Filled(cells), access: Access(values, cells)) {
     loop (
@@ -39,9 +39,9 @@ classes = function (
         x = seed,
         xs: List(Class) = .Nil,
         xs_ok: i == length(xs),
-        i_ok: nat(i) <= nat(count),
+        i_ok: natural(i) <= natural(count),
         cells: ghost Array(Class, count),
-        cells_ok: Equal(cells, append(contents(xs), [.Uninit; truncated_difference(count, i)]), T = List(Content(Class))),
+        cells_ok: Equal(cells, append(contents(xs), [.Uninitialized; truncated_difference(count, i)]), T = List(Content(Class))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {
@@ -53,17 +53,17 @@ classes = function (
         };
         y = data.next(x);
         value = class_of(x = y);
-        mut values[i] = value;
+        mutable values[i] = value;
         after = i + 1;
-        grown = length_append(xs, .Cons(value, .Nil));
+        grown = length_of_append_is_sum_of_lengths(xs, .Prepend(value, .Nil));
         added = data.snoc_at(xs, value, _, _, i = i, spare = truncated_difference(count, i), rest = truncated_difference(count, after));
-        step = congruence(function (c) { update(c, i, .Init(value)) }, cells_ok, A = List(Content(Class)), B = List(Content(Class)));
-        self(i = after, x = y, xs = snoc(xs, value), cells_ok = transitivity(step, added))
+        step = congruence(function (c) { update(c, i, .Initialized(value)) }, cells_ok, A = List(Content(Class)), B = List(Content(Class)));
+        self(i = after, x = y, xs = with_last(xs, value), cells_ok = transitivity(step, added))
     }
 };
 
 // The price of a parcel of a class, in cents.
-price_of = function (class: Class) -> (price: u64, price_ok: nat(price) <= 11) {
+price_of = function (class: Class) -> (price: u64, price_ok: natural(price) <= 11) {
     match class {
         .Letter { (price = 3) }
         .Small { (price = 5) }
@@ -78,17 +78,17 @@ price_of = function (class: Class) -> (price: u64, price_ok: nat(price) <= 11) {
 postage = function (
     count: u64,
     small: count < power_of_two(32),
-    values: Ref(Array(Class, count)),
+    values: Pointer(Array(Class, count)),
     cells: ghost Array(Class, count),
     filled: Filled(cells),
     read: Access(values, cells),
     from: u64,
-    from_ok: nat(from) <= nat(count),
+    from_ok: natural(from) <= natural(count),
 ) -> (total: u64, read) {
     loop (
         i: u64 = from,
-        i_low: nat(from) <= nat(i),
-        i_ok: nat(i) <= nat(count),
+        i_low: natural(from) <= natural(i),
+        i_ok: natural(i) <= natural(count),
         total: u64 = 0,
         total_ok: total <= truncated_difference(i, from) * 11,
     ) {

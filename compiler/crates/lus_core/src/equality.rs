@@ -2,7 +2,7 @@
 //! type of its two sides once the head of that type is known.
 //!
 //! `Equal` stays the former of the prelude, applied to the type and the two
-//! sides, and `.Refl` its constructor. What it computes to is asked where
+//! sides, and `.Reflexivity` its constructor. What it computes to is asked where
 //! it is needed, and never by evaluation: conversion asks it where an `Equal`
 //! meets another form or another `Equal` it is not found equal to, and the
 //! elaborator where a function, a tuple, a call or a field meets an `Equal`.
@@ -13,20 +13,20 @@
 //! - a claim: `Unit`;
 //! - a function type `function (x: A) -> B`: `0 function (x: A) -> Equal(a(x),
 //!   b(x))`, over the binders of `T` as they are written;
-//! - `prop Type`, or any sort where both sides are claims: `(to: function
+//! - `proposition Type`, or any sort where both sides are claims: `(to: function
 //!   (p: a) -> b, back: function (q: b) -> a)`;
 //! - a tuple type: the tuple of the equalities of its fields, each field of
 //!   a side its component where the side is written as a tuple and its
 //!   projection otherwise;
-//! - a `type`, both sides written with a constructor, a closed `Nat` as
-//!   `.Zero` or `.Succ`: `Empty` for two constructors, and for one the tuple
+//! - a `type`, both sides written with a constructor, a closed `Natural` as
+//!   `.Zero` or `.Successor`: `Empty` for two constructors, and for one the tuple
 //!   of the equalities of its fields; two closed numbers at once, `Unit`
 //!   where they are one and `Empty` where not;
 //! - `Type`, two sides of two different formers neither of which is a
 //!   claim: `Empty`;
 //! - two literals of an integer type that differ: `Empty`.
 //! - two values of an integer type: the equality of their numbers,
-//!   `Equal(Nat, nat(a), nat(b))` where the type is unsigned and of `int`
+//!   `Equal(Natural, natural(a), natural(b))` where the type is unsigned and of `integer`
 //!   where it is signed or its sign is not known.
 //!
 //! A field whose type mentions earlier fields is compared as a dependent
@@ -46,7 +46,7 @@ use crate::signature::GlobalKind;
 use crate::term::{Binder, PiClass, SortClass, Term, Written};
 use crate::value::{Env, Head, Value};
 
-/// The names the row of `prop Type` gives its binders: `to`, `back`, and
+/// The names the row of `proposition Type` gives its binders: `to`, `back`, and
 /// the two parameters. Conversion reads no name, so it passes any; the
 /// elaborator passes the words, since a tuple written against the row
 /// names its fields.
@@ -144,7 +144,7 @@ pub fn unfold_eq<'r>(
             fields.equalities(cx, depth, eq, (&mine, &theirs), &mut *closer)?
         }
         Value::TypeCon(..) => {
-            // Two closed numbers are compared as numbers, not one `.Succ` at
+            // Two closed numbers are compared as numbers, not one `.Successor` at
             // a time (`lang.md` 2.11).
             if let (Value::Nat(one), Value::Nat(other)) =
                 (force_at(cx, *left, rec)?, force_at(cx, *right, rec)?)
@@ -366,7 +366,7 @@ impl Rows {
         Ok(cx.store_mut().add(Term::Var(Ix(index)), Origin::CHECKER))
     }
 
-    /// `head(args)`, or `head` alone with no argument.
+    /// `head(arguments)`, or `head` alone with no argument.
     fn applied(cx: &mut Cx<'_>, head: TermId, args: &[TermId]) -> TermId {
         if args.is_empty() {
             return head;
@@ -719,9 +719,9 @@ fn identity<'r>(cx: &Cx<'r>, depth: Lvl) -> Env<'r> {
     )
 }
 
-/// The row of an integer type, `Integer(sign, width)`: the equality of the
-/// numbers of the two sides, read by `nat` where the sign is `.Unsigned`
-/// and by `int` otherwise. The reading is injective at a fixed width, so the
+/// The row of an integer type, `MachineInteger(sign, width)`: the equality of the
+/// numbers of the two sides, read by `natural` where the sign is `.Unsigned`
+/// and by `integer` otherwise. The reading is injective at a fixed width, so the
 /// row holds exactly when the two sides are one value (`lang.md` 1.5).
 ///
 /// # Cost
@@ -809,7 +809,7 @@ fn pointwise<'r>(
     )))
 }
 
-/// The row of `prop Type`: each claim implies the other.
+/// The row of `proposition Type`: each claim implies the other.
 fn both_ways<'r>(
     cx: &mut Cx<'r>,
     depth: Lvl,
@@ -1086,10 +1086,10 @@ impl<'r> FamilyCloser<'r> for NoClosing {
     }
 }
 
-/// `ap(family, left, right, eq)` with the family closed: the `ap` of a
+/// `ap(family, left, right, equal)` with the family closed: the `ap` of a
 /// family over the pair of the values `closed` holds and its binder,
 /// between the pairs of the values with each side, along the pair of
-/// `.Refl` and `eq`, which the equality of two pairs computes to (`lang.md`
+/// `.Reflexivity` and `equal`, which the equality of two pairs computes to (`lang.md`
 /// 1.5). Every term stands at `depth`; `names` names the two fields of the
 /// pair.
 ///
@@ -1141,7 +1141,7 @@ pub fn closed_ap(
     };
     let one = tuple(cx, pair, &[closed.held, left]);
     let other = tuple(cx, pair, &[closed.held, right]);
-    // `(.Refl, eq)`, typed as the equality of the two pairs computes.
+    // `(.Reflexivity, equal)`, typed as the equality of the two pairs computes.
     let former = cx.store_mut().add(Term::TypeCon(equal), origin);
     let first_ty = apply(cx, former, &[closed.held_ty, closed.held, closed.held]);
     let index_up = up(cx, closed.index)?;
@@ -1169,7 +1169,7 @@ pub fn closed_ap(
 }
 
 /// A value written with a constructor, as that constructor and its fields:
-/// a closed `Nat` is `.Zero` or `.Succ` of the number before it.
+/// a closed `Natural` is `.Zero` or `.Successor` of the number before it.
 fn written<'r>(
     cx: &Cx<'r>,
     value: Value<'r>,

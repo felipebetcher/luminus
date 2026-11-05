@@ -1,12 +1,12 @@
 // marks_numbers_and_products.lus
 // Where an operand starts, `0`, `1` and `*` are marks when a name, `Type`,
-// `type`, `function`, `(`, `const` or `Self` follows (lang.md 2.1).
+// `type`, `function`, `(`, `constant` or `Self` follows (lang.md 2.1).
 // Otherwise `0` and `1` are numbers, and `*` after an operand is the product.
 
 x: free Type;
 erased: ghost Type;
-once = linear Vec(u64);
-key = function (n: ghost const u64, T: free Type) -> u64 { n };
+once = linear ArrayList(u64);
+key = function (n: ghost constant u64, T: free Type) -> u64 { n };
 product = a * b;
 scaled = 1 * n;
 none = 0 * 1;

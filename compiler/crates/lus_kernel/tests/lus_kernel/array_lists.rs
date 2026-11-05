@@ -196,12 +196,12 @@ fn renumber(store: &mut TermStore, signature: &Signature, term: TermId, from: u6
 /// The access that write leaves says the cell holds the literal, and
 /// `touch` asks it to hold `contents([1, 2])`.
 const TOUCHED: &str = "\
-(Ref, Access) = std.memory;
-extern touch: function (at: Ref(Array(u64, 2)), access: Access(at, contents([1, 2], T = u64)))
+(Pointer, Access) = std.memory;
+external touch: function (at: Pointer(Array(u64, 2)), access: Access(at, contents([1, 2], T = u64)))
     -> (access);
 touched = function () -> u64 {
     x: Array(u64, 2) = [1, 2];
-    touch(at = x.ref);
+    touch(at = x.pointer);
     0
 };
 ";
@@ -234,7 +234,7 @@ fn a_list_literal_bound_as_an_array_is_the_contents_of_its_items_in_a_type() {
 const NAMED: &str = "\
 named = function () -> Unit {
     x: Array(u64, 2) = [1, 2];
-    fact: x == contents([1, 2], T = u64) = .Refl;
+    fact: x == contents([1, 2], T = u64) = .Reflexivity;
     .Unit
 };
 ";
@@ -242,8 +242,8 @@ named = function () -> Unit {
 #[test]
 fn a_list_literal_named_by_a_type_is_no_other_list() {
     // `lang.md` 2.10: where a type names `x`, it is the list of the cells
-    // of `[1, 2]`, and `.Refl` proves it equal to `contents([1, 2])`. With
-    // one item changed on either side, the two lists differ and `.Refl`
+    // of `[1, 2]`, and `.Reflexivity` proves it equal to `contents([1, 2])`. With
+    // one item changed on either side, the two lists differ and `.Reflexivity`
     // proves nothing of them.
     let names = ["named"];
     assert_eq!(
@@ -264,11 +264,11 @@ fn a_list_literal_named_by_a_type_is_no_other_list() {
 }
 
 /// `append(cells, a)` of two erased arrays is the content of an array of
-/// `add(n, m)` cells. The checker carries the proof of its length.
+/// `natural_sum(n, m)` cells. The checker carries the proof of its length.
 const JOINED: &str = "\
-(Ref, Access) = std.memory;
-extern joined: function (n: Nat, cells: ghost Array(u64, n), m: Nat, a: ghost Array(u64, m),
-    at: Ref(Array(u64, n + m))) -> (access: Access(at, append(cells, a)));
+(Pointer, Access) = std.memory;
+external joined: function (n: Natural, cells: ghost Array(u64, n), m: Natural, a: ghost Array(u64, m),
+    at: Pointer(Array(u64, n + m))) -> (access: Access(at, append(cells, a)));
 ";
 
 /// The one list given with the proof of its length in the type of `id`:
@@ -297,7 +297,7 @@ fn sized(store: &TermStore, signature: &Signature, id: GlobalId) -> (TermId, Ter
 fn an_array_in_scope_under_a_list_function_is_the_list_of_its_cells() {
     // `lang.md` 2.10: `a: ghost Array(u64, m)` is the list of the contents of
     // its cells, so `append(cells, a)` is a list, and its length is
-    // `add(n, m)` as any list's: the checker proves it and the list
+    // `natural_sum(n, m)` as any list's: the checker proves it and the list
     // carries the proof.
     let names = ["joined"];
     assert_eq!(
@@ -305,7 +305,7 @@ fn an_array_in_scope_under_a_list_function_is_the_list_of_its_cells() {
         Vec::new()
     );
     // The list with no proof: nothing converts `length(append(cells, a))`
-    // to `add(n, m)`.
+    // to `natural_sum(n, m)`.
     let bare = kernel_says("bare", JOINED, &names, &|store, signature, find| {
         let (at, list, _) = sized(store, signature, find("joined"));
         let list = store.term(list).expect("the list");
@@ -331,7 +331,7 @@ fn an_array_in_scope_under_a_list_function_is_the_list_of_its_cells() {
 /// `a: ghost Array(u64, m)` is bound as an `Array(u64, n)`, and `same` proves
 /// the lengths equal.
 const GIVEN: &str = "\
-given = function (n: Nat, m: Nat, a: ghost Array(u64, m), same: m == n) -> Unit {
+given = function (n: Natural, m: Natural, a: ghost Array(u64, m), same: m == n) -> Unit {
     b: ghost Array(u64, n) = a;
     .Unit
 };

@@ -1,27 +1,27 @@
 // marks_on_types.lus
 // A mark is written on a type, never on a binder (lang.md 2.1). `0`, `1` or
 // `*` is a mark when the next token is a name, `Type`, `type`, `function`, `match`,
-// `(`, `const` or `Self`. Before any other token a number
+// `(`, `constant` or `Self`. Before any other token a number
 // is a literal: `0;`, `1,` and `1 +` below are numbers.
 
-pub extern u64: free Type;
-pub extern Heap: linear Type;
-pub extern nth: ghost function (T: Type, items: List(T), i: Nat) -> T;
+public external u64: free Type;
+public external Heap: linear Type;
+public external nth: ghost function (T: Type, items: List(T), i: Natural) -> T;
 
-pub Unit = free type { pub Unit };
-pub List = ghost type (T: Type) {
+public Unit = free type { public Unit };
+public List = ghost type (T: Type) {
     Nil,
-    Cons(head: T, tail: Self(T)),
+    Prepend(head: T, tail: Self(T)),
 };
-pub Pair = ghost (low: Nat, high: Nat);
-pub Block = ghost Array(u64, 4);
-pub Shared = ghost const Str;
+public Pair = ghost (low: Natural, high: Natural);
+public Block = ghost Array(u64, 4);
+public Shared = ghost constant Text;
 
-pub keep = function (T: free Type, x: T, seen: ghost u64, token: linear u64) -> u64 {
+public keep = function (T: free Type, x: T, seen: ghost u64, token: linear u64) -> u64 {
     token
 };
 
-pub count = function (a: u64) -> u64 {
+public count = function (a: u64) -> u64 {
     zero = 0;
     pair = (low = 1, high = a);
     1 + a

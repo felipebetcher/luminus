@@ -1,7 +1,7 @@
 //! The type of some value of a type former (`lang.md` 2.3 and 2.13).
 //!
 //! A `type` written with no positional argument, where it has positional
-//! binders, leaves each of them out: `Vec(T = u64)` is a `Vec` of `u64`,
+//! binders, leaves each of them out: `ArrayList(T = u64)` is a `ArrayList` of `u64`,
 //! whatever its `items`. A bare former where a type is expected is the same.
 //! Only an erased value parameter is left out: a parameter that is a type is
 //! written, one with a default takes it, and an implicit one is found as in
@@ -13,8 +13,8 @@
 //! The core has no other form for it, and knows it by that name: the last
 //! field is `self`, and every other field is written `ghost`. So does this
 //! module, and the type of the cell of a field whose type names other
-//! fields is one too (`lang.md` 2.10): `(cap: ghost u64, self:
-//! Ref(Array(T, nat(cap))))`.
+//! fields is one too (`lang.md` 2.10): `(capacity: ghost u64, self:
+//! Pointer(Array(T, natural(cap))))`.
 //!
 //! A value of the full type where it is expected is packed: the parameters
 //! left out are read off its type. A constructor, a path and a pattern go
@@ -565,7 +565,7 @@ pub fn pack_found<'r>(
     })
 }
 
-/// `.name` or `.name(args)` where a some-type is expected (`lang.md` 2.3):
+/// `.name` or `.name(arguments)` where a some-type is expected (`lang.md` 2.3):
 /// the constructor builds the value, which is packed. `called` says that
 /// parentheses were written. `None` when `expected` is no some-type, or its
 /// former has no constructor of that name that is visible here.

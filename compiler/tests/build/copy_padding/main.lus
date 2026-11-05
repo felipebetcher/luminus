@@ -23,11 +23,11 @@ main = function (host: Host(.Nil)) -> Exited {
     second: Entry = .Entry(kind = 0, count = 0, flag = 0);
     bytes.copy_bytes(
         count = 24,
-        source = bytes.bytes_of(at = first.ref),
-        target = bytes.bytes_of(at = second.ref),
+        source = bytes.bytes_of(at = first.pointer),
+        target = bytes.bytes_of(at = second.pointer),
     );
-    (to = kind) = convert(x = second.kind, sign = .Unsigned, width = .W64);
-    (to = flag) = convert(x = second.flag, sign = .Unsigned, width = .W64);
+    (to = kind) = convert(x = second.kind, sign = .Unsigned, width = .Bits64);
+    (to = flag) = convert(x = second.flag, sign = .Unsigned, width = .Bits64);
     // 3 + 40 + 1: the sum fits, since each field is known.
     exit(status = kind + second.count + flag)
 };

@@ -2,10 +2,10 @@
 // branch for `.Zero` can never be taken: the first one already covers it. The
 // marker is on the second branch, and LUS2003 points back at the first.
 
-bad = function (n: Nat) -> Nat {
+bad = function (n: Natural) -> Natural {
     match n {
         .Zero { .Zero }
-        .Succ(p) { .Zero }
+        .Successor(p) { .Zero }
         .Zero { .Zero }   //~ ERROR LUS2003
     }
 };

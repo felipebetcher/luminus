@@ -3,41 +3,41 @@
 // value it was bound to. A type that names the binding, written before the
 // `match` or inside the branch, reads the constructor there.
 
-P = function (k: Nat) -> Type {
+P = function (k: Natural) -> Type {
     match k {
         .Zero { u8 }
-        .Succ(j) { Nat }
+        .Successor(j) { Natural }
     }
 };
 
-take = function (k: Nat, v: P(k)) -> Nat { 0 };
+take = function (k: Natural, v: P(k)) -> Natural { 0 };
 
-pair = function (n: Nat) -> (top: Nat, bottom: Nat) {
+pair = function (n: Natural) -> (top: Natural, bottom: Natural) {
     match n {
         .Zero { (1, 0) }
-        .Succ(m) { (m, n) }
+        .Successor(m) { (m, n) }
     }
 };
 
 // The binding is a parameter.
-named = function (n: Nat) -> Nat {
+named = function (n: Natural) -> Natural {
     B = n;
     match B {
         .Zero { 0 }
-        .Succ(b1) { take(B, 3) }
+        .Successor(b1) { take(B, 3) }
     }
 };
 
 // The binding is a call stuck on a parameter, and a type names it before the
 // `match`. The hole reads the binding as its value, with the hypothesis of
 // the branch.
-stuck = function (n: Nat, x: P(pair(n).bottom)) -> Nat {
+stuck = function (n: Natural, x: P(pair(n).bottom)) -> Natural {
     B = pair(n).bottom;
     y: P(B) = x;
     match B {
         .Zero { 0 }
-        .Succ(b1) {
-            z: Nat = y;
+        .Successor(b1) {
+            z: Natural = y;
             below: b1 < B = _;
             take(B, z)
         }

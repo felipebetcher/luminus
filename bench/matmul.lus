@@ -10,7 +10,7 @@
 // (lang.md 3.1).
 
 memory = std.memory;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 (Host, Exited, exit, open_heap, close_heap) = std.effects;
 data = bench.data;
 report = bench.report;
@@ -18,7 +18,7 @@ report = bench.report;
 // Every word of the block is 0.
 zero = function (
     count: u64,
-    values: Ref(Array(u64, count)),
+    values: Pointer(Array(u64, count)),
     given: ghost Array(u64, count),
     given_filled: Filled(given),
     whole: Access(values, given),
@@ -30,7 +30,7 @@ zero = function (
         access: Access(values, cells),
     ) {
         .Yes = i < count else { .No { (cells) } };
-        mut values[i] = 0;
+        mutable values[i] = 0;
         self(i = i + 1)
     }
 };
@@ -39,18 +39,18 @@ zero = function (
 // times left[i][k] is added to row i of `out`, which reads both in order.
 product = function (
     count: u64,
-    count_ok: nat(count) == 16384,
+    count_ok: natural(count) == 16384,
     dim: u64,
-    dim_ok: nat(dim) == 128,
-    left: Ref(Array(u64, count)),
+    dim_ok: natural(dim) == 128,
+    left: Pointer(Array(u64, count)),
     first: ghost Array(u64, count),
     first_filled: Filled(first),
     read_a: Access(left, first),
-    right: Ref(Array(u64, count)),
+    right: Pointer(Array(u64, count)),
     second: ghost Array(u64, count),
     second_filled: Filled(second),
     read_b: Access(right, second),
-    out: Ref(Array(u64, count)),
+    out: Pointer(Array(u64, count)),
     given: ghost Array(u64, count),
     given_filled: Filled(given),
     whole: Access(out, given),
@@ -80,7 +80,7 @@ product = function (
             ) {
                 .Yes = j < dim else { .No { terms(k = k + 1) } };
                 at = i * dim + j;
-                mut out[at] = wrapping_sum(a = out[at], b = wrapping_product(a = factor, b = right[k * dim + j]).product).sum;
+                mutable out[at] = wrapping_sum(a = out[at], b = wrapping_product(a = factor, b = right[k * dim + j]).product).sum;
                 self(j = j + 1)
             }
         }
@@ -125,7 +125,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes = p < passes else { .No { (total, first = first, c = c) } };
         (cells = made, filled = made_filled) = product(count, dim = 128, left, right, out, first = first, first_filled = first_filled, second = second, second_filled = second_filled, given = c, given_filled = c_filled);
         (result = next) = xor(a = total, b = out[p * 7919 % count]);
-        mut left[p % count] = next;
+        mutable left[p % count] = next;
         self(p = p + 1, total = next, c = made, c_filled = made_filled)
     };
     (total) = done;

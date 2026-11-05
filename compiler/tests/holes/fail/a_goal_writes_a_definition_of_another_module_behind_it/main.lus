@@ -5,4 +5,4 @@
 (View) = std.atomic;
 atomic = std.atomic;
 
-bad: function (v: View, n: Nat) -> atomic.time_at(v, n) <= 3 = _;   //~ ERROR LUS3001
+bad: function (v: View, n: Natural) -> atomic.time_at(v, n) <= 3 = _;   //~ ERROR LUS3001

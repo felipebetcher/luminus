@@ -13,12 +13,12 @@
 //! function or a symbol that returns, and it calls nothing through a code
 //! address.
 //!
-//! **An address** has what its own type says (`lang.md` 2.10). A `Ref` is
+//! **An address** has what its own type says (`lang.md` 2.10). A `Pointer` is
 //! never null, wherever it sits among the leaves of a parameter, and a
-//! result that is one `Ref` is never null either. No
+//! result that is one `Pointer` is never null either. No
 //! signature says what may be done through it, since the right to use it is
 //! a token (`lang.md` 5). The body says it: where every use of the cells
-//! behind a binder that is a `Ref` goes through that binder, it is
+//! behind a binder that is a `Pointer` goes through that binder, it is
 //! `noalias`; where nothing writes through it, `readonly` too; and where
 //! the function holds an access to its own cell from entry to exit, it is
 //! `dereferenceable` for the size of that cell. The walk of the core that
@@ -29,7 +29,7 @@
 //!
 //! **A power of two.** A word whose value a proof beside it says is
 //! `power_of_two(k)` has one bit set: a parameter of the function, or a field of a
-//! record it takes, next to a binder or a field of type `Equal(nat(x), power_of_two(k))`.
+//! record it takes, next to a binder or a field of type `Equal(natural(x), power_of_two(k))`.
 //! The proof is erased and the word is not, so LLVM is told at the entry
 //! (`llvm::facts`), where it turns a remainder by the word into a mask.
 
@@ -50,7 +50,7 @@ use crate::rir::{
 pub enum LeafFact {
     /// No address, or one nothing is known of.
     None,
-    /// A `Ref`: never null, and nothing is known of the cell behind it, since
+    /// A `Pointer`: never null, and nothing is known of the cell behind it, since
     /// the right to use it is a token (`lang.md` 5).
     Address,
     /// The cell of a binder given back in place: never null, and a cell of
@@ -58,7 +58,7 @@ pub enum LeafFact {
     Cell(Lay),
     /// An unsigned integer that a proof beside it says is a power of two.
     PowerOfTwo,
-    /// A `Ref` whose cells the function reaches through it alone
+    /// A `Pointer` whose cells the function reaches through it alone
     /// (`lang.md` 5): never null, and `noalias`.
     Alone {
         /// Nothing writes through it.
@@ -154,7 +154,7 @@ pub fn facts_of(of: &FactsOf<'_>) -> (FunctionFacts, Vec<(usize, Lay)>) {
         }
         at = at.saturating_add(tys.len());
     }
-    // A `Ref` is never null, and so neither is a result that is one
+    // A `Pointer` is never null, and so neither is a result that is one
     // (`lang.md` 5). A result of several leaves is a struct, which carries
     // no attribute.
     let nonnull_result = of.results == [Ty::Ptr] && of.result_kinds == [LeafFact::Address];
@@ -172,7 +172,7 @@ pub fn facts_of(of: &FactsOf<'_>) -> (FunctionFacts, Vec<(usize, Lay)>) {
     (facts, sized)
 }
 
-/// The variable a type says is a power of two: `Equal(nat(x), power_of_two(k))`, either
+/// The variable a type says is a power of two: `Equal(natural(x), power_of_two(k))`, either
 /// way round, with `x` a variable. `nat` is the value of an unsigned integer
 /// (`machine.lus`), so `x` has one bit set.
 pub fn power_of_two<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Option<Lvl> {

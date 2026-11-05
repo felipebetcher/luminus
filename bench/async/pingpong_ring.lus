@@ -7,7 +7,7 @@
 // lose the alignment of the partner's cell, which holds a token.
 
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
-(Ref) = std.memory;
+(Pointer) = std.memory;
 (TaskCell, Bell, Listen, make_bell, end_bell, ring_bell) = std.driver;
 (ring) = std.ring;
 memory = std.memory;
@@ -15,7 +15,7 @@ driver = std.driver;
 
 rounds: u64 = 100000;
 
-partner = async function (ping: Ref(Bell), heard: Listen(ping)) -> (woke: u64, heard: Listen(ping)) {
+partner = async function (ping: Pointer(Bell), heard: Listen(ping)) -> (woke: u64, heard: Listen(ping)) {
     .Notify(result = rang, listen = back) = driver.notify(ev = ping, bound = driver.no_bound, listen = heard).await;
     woke: u64 = match rang {
         .Ok { 1 }
@@ -28,16 +28,16 @@ partner = async function (ping: Ref(Bell), heard: Listen(ping)) -> (woke: u64, h
 round = async function () -> u64 {
     (heap = mine) = open_heap();
     (made = ping_made, state = after_ping) = memory.allocate(T = Bell, state = mine);
-    .Some(value = (at = ping, access = ping_cell, alloc = ping_owned)) = ping_made else {
+    .Some(value = (at = ping, access = ping_cell, allocation = ping_owned)) = ping_made else {
         .None {
             close_heap();
             0
         }
     };
-    mut ping.deref = .Bell(state = 0, pad = 0, waiter = 0);
+    mutable ping.dereference = .Bell(state = 0, pad = 0, waiter = 0);
     (listen = ear, ring = bell) = make_bell(ev = ping);
     (made = cell_made, state = after_cell) = memory.allocate(T = TaskCell(partner, (ping, heard = ear)), state = after_ping);
-    .Some(value = (at = cell, access = cell_access, alloc = cell_owned)) = cell_made else {
+    .Some(value = (at = cell, access = cell_access, allocation = cell_owned)) = cell_made else {
         .None {
             end_bell(ev = ping, listen = ear, ring = bell);
             memory.deallocate(at = ping);
@@ -47,13 +47,13 @@ round = async function () -> u64 {
     };
     close_heap();
     (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
-        driver.prepare(fut = partner(ping, heard = ear), at = cell, F = partner, args = (ping, heard = ear), cell = cell_access);
+        driver.prepare(fut = partner(ping, heard = ear), at = cell, F = partner, arguments = (ping, heard = ear), cell = cell_access);
     .Spawn(key, held = promised) = driver.spawn(at = cell, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
     (task) = driver.spawned(at = cell, key, held = promised);
     (ring = rung) = ring_bell(ev = ping, ring = bell);
     .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
-    driver.ended(at = cell, held = back, joined = driver.surely(joined));
-    (got = (woke, heard = ear_back)) = memory.move_out(at = cell.result.ref);
+    driver.ended(at = cell, held = back, joined = driver.join_forever_gives_joined(joined));
+    (got = (woke, heard = ear_back)) = memory.move_out(at = cell.result.pointer);
     end_bell(ev = ping, listen = ear_back, ring = rung);
     open_heap();
     memory.deallocate(at = cell);
@@ -75,7 +75,7 @@ play = async function () -> u64 {
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = ring).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = root)) = memory.allocate(T = TaskCell(play, .Args)).made else {
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(play, .Arguments)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = after)) = driver.block_on(fut = play(), at = root, rt = here, D = ring) else {

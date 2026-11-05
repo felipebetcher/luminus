@@ -16,7 +16,7 @@
 // not (lang.md 4.11). A read gives it back at the content it then has.
 
 (Event, Host) = std.effects;
-(Ref, Access, at_offset) = std.memory;
+(Pointer, Access, at_offset) = std.memory;
 memory = std.memory;
 (Bound, Free, Request) = std.driver;
 (Descriptor, Waits, Open, Stopped) = std.system;
@@ -24,19 +24,19 @@ memory = std.memory;
 // Why a call gave up before it was done: the file took or gave no more byte,
 // the buffer was full with no delimiter in it, or the request stopped as a
 // request does (lang.md 4.11).
-pub Short = type { pub Closed, pub Full, pub Stopped(why: Stopped) };
+public Short = type { public Closed, public Full, public Stopped(why: Stopped) };
 
 // ---- Pieces of a buffer -----------------------------------------------------
 // A request reads into or writes from the cells of a buffer from one count on.
-// The checker cuts the access by range at `truncated_difference(nat(size), nat(from))` cells
+// The checker cuts the access by range at `truncated_difference(natural(size), natural(from))` cells
 // (lang.md 2.10), and `slice` gives the address at a count of its own, so the
 // two are made one here, where no stop stands.
 
 // A range at one count is the range at a count equal to it.
-recount = function (n: Nat, buffer: Ref(Array(u8, n)), from: Nat, s: Nat, t: Nat, same: s == t, piece: Ref(Array(u8, s)), at: Equal(piece, at_offset(buffer, from, count = s)))
-    -> Equal(cast(value = piece, Family = function (c: Nat) -> Type { Ref(Array(u8, c)) }, eq = same), at_offset(buffer, from, count = t)) {
+range_at_equal_count_is_same_range = function (n: Natural, buffer: Pointer(Array(u8, n)), from: Natural, s: Natural, t: Natural, same: s == t, piece: Pointer(Array(u8, s)), at: Equal(piece, at_offset(buffer, from, count = s)))
+    -> Equal(cast(value = piece, Family = function (c: Natural) -> Type { Pointer(Array(u8, c)) }, equal = same), at_offset(buffer, from, count = t)) {
     match same {
-        .Refl { at }
+        .Reflexivity { at }
     }
 };
 
@@ -44,16 +44,16 @@ recount = function (n: Nat, buffer: Ref(Array(u8, n)), from: Nat, s: Nat, t: Nat
 // them: the address of the piece, its count as a word, its content and its
 // access, and the access to the front.
 cut_from = function (
-    size: usize,
-    buffer: Ref(Array(u8, size)),
+    size: u64,
+    buffer: Pointer(Array(u8, size)),
     content: ghost Array(u8, size),
     full: Filled(content),
     access: Access(buffer, content),
-    from: usize,
-    within: nat(from) <= nat(size),
+    from: u64,
+    within: natural(from) <= natural(size),
 ) -> (
-    piece: Ref(Array(u8, truncated_difference(size, from))),
-    rest: usize,
+    piece: Pointer(Array(u8, truncated_difference(size, from))),
+    rest: u64,
     whole: rest == truncated_difference(size, from),
     on: Equal(piece, at_offset(buffer, from, count = truncated_difference(size, from))),
     cells: ghost Array(u8, truncated_difference(size, from)),
@@ -64,45 +64,45 @@ cut_from = function (
 ) {
     rest = size - from;
     (piece, same = sliced) = memory.slice(at = buffer, from, count = rest);
-    counted: rest == truncated_difference(size, from) = _;
-    at = cast(value = piece, Family = function (c: Nat) -> Type { Ref(Array(u8, c)) }, eq = counted);
-    on = recount(buffer, from, counted, sliced);
+    length_field_counts_items: rest == truncated_difference(size, from) = _;
+    at = cast(value = piece, Family = function (c: Natural) -> Type { Pointer(Array(u8, c)) }, equal = length_field_counts_items);
+    on = range_at_equal_count_is_same_range(buffer, from, length_field_counts_items, sliced);
     (left = front, right = back) = memory.cut(at = buffer, k = from, access = access);
-    lent = cast(value = back, Family = function (a: Ref(Array(u8, truncated_difference(size, from)))) -> tracked Type { Access(a, drop(from, content)) }, eq = symmetry(on));
-    (piece = at, rest, whole = counted, on = on, cells = drop(from, content), is = .Refl, front = front, lent = lent)
+    lent = cast(value = back, Family = function (a: Pointer(Array(u8, truncated_difference(size, from)))) -> tracked Type { Access(a, drop(from, content)) }, equal = symmetry(on));
+    (piece = at, rest, whole = length_field_counts_items, on = on, cells = drop(from, content), is = .Reflexivity, front = front, lent = lent)
 };
 
 // The front and a piece cut by `cut_from` mended into the whole buffer, at
 // the content the piece then has, full where both parts are.
 mend_from = function (
-    size: usize,
-    buffer: Ref(Array(u8, size)),
+    size: u64,
+    buffer: Pointer(Array(u8, size)),
     content: ghost Array(u8, size),
     full: Filled(content),
-    from: usize,
-    within: nat(from) <= nat(size),
-    piece: Ref(Array(u8, truncated_difference(size, from))),
+    from: u64,
+    within: natural(from) <= natural(size),
+    piece: Pointer(Array(u8, truncated_difference(size, from))),
     on: Equal(piece, at_offset(buffer, from, count = truncated_difference(size, from))),
     after: ghost Array(u8, truncated_difference(size, from)),
     still: Filled(after),
     front: Access(at_offset(buffer, 0, count = from), take(from, content)),
     lent: Access(piece, after),
 ) -> (now: ghost Array(u8, size), same: now == append(take(from, content), after), filled: Filled(now), access: Access(buffer, now)) {
-    back = cast(value = lent, Family = function (a: Ref(Array(u8, truncated_difference(size, from)))) -> tracked Type { Access(a, after) }, eq = on);
+    back = cast(value = lent, Family = function (a: Pointer(Array(u8, truncated_difference(size, from)))) -> tracked Type { Access(a, after) }, equal = on);
     (access = mended) = memory.mend(at = buffer, k = from, within = within, left = front, right = back);
-    (now = append(take(from, content), after), same = .Refl, access = mended)
+    (now = append(take(from, content), after), same = .Reflexivity, access = mended)
 };
 
 // The front and a piece cut by `cut_from` and written by nothing, mended
 // into the whole buffer at the content it had.
 mend_back = function (
-    size: usize,
-    buffer: Ref(Array(u8, size)),
+    size: u64,
+    buffer: Pointer(Array(u8, size)),
     content: ghost Array(u8, size),
     full: Filled(content),
-    from: usize,
-    within: nat(from) <= nat(size),
-    piece: Ref(Array(u8, truncated_difference(size, from))),
+    from: u64,
+    within: natural(from) <= natural(size),
+    piece: Pointer(Array(u8, truncated_difference(size, from))),
     on: Equal(piece, at_offset(buffer, from, count = truncated_difference(size, from))),
     cells: ghost Array(u8, truncated_difference(size, from)),
     is: cells == drop(from, content),
@@ -110,10 +110,10 @@ mend_back = function (
     front: Access(at_offset(buffer, 0, count = from), take(from, content)),
     lent: Access(piece, cells),
 ) -> (access: Access(buffer, content)) {
-    .Refl = is;
+    .Reflexivity = is;
     (same = joined, access = mended) = mend_from(size, buffer, from, piece, content = content, full = full, within = within, on = on, after = cells, still = still, front = front, lent = lent);
-    .Refl = joined;
-    (access = cast(value = mended, Family = function (c: Array(u8, size)) -> tracked Type { Access(buffer, c) }, eq = array_eq(append_take_drop(from, items = content), n = size)))
+    .Reflexivity = joined;
+    (access = cast(value = mended, Family = function (c: Array(u8, size)) -> tracked Type { Access(buffer, c) }, equal = equal_contents_give_equal_arrays(take_then_drop_rebuild_list(from, items = content), n = size)))
 };
 
 // ---- write_all ----------------------------------------------------------------
@@ -121,8 +121,8 @@ mend_back = function (
 // What is left to write from `sent`, and that it fits the cells from there.
 // `at` is `sent` again: the code after a stop names it, and not the state of
 // the loop.
-remaining = function (size: usize, count: usize, sent: usize, within: nat(count) <= nat(size), below: nat(sent) <= nat(count))
-    -> (at: usize, left: usize, since: nat(sent) <= nat(at), below: nat(at) <= nat(count), ends: at + left <= count, fits: left <= truncated_difference(size, at), inside: nat(at) <= nat(size)) {
+remaining = function (size: u64, count: u64, sent: u64, within: natural(count) <= natural(size), below: natural(sent) <= natural(count))
+    -> (at: u64, left: u64, since: natural(sent) <= natural(at), below: natural(at) <= natural(count), ends: at + left <= count, fits: left <= truncated_difference(size, at), inside: natural(at) <= natural(size)) {
     left = count - sent;
     (at = sent, left)
 };
@@ -130,43 +130,43 @@ remaining = function (size: usize, count: usize, sent: usize, within: nat(count)
 // The count sent after a write that sent `written` of the `left` that were
 // left: never past `count`, and past `start`, where the turn began.
 advance = function (
-    count: usize,
-    start: ghost usize,
-    sent: usize,
-    left: usize,
-    written: usize,
-    since: nat(start) <= nat(sent),
+    count: u64,
+    start: ghost u64,
+    sent: u64,
+    left: u64,
+    written: u64,
+    since: natural(start) <= natural(sent),
     ends: sent + left <= count,
-    wrote: nat(written) <= nat(left),
-    some: 0 < nat(written),
-) -> (next: usize, below: nat(next) <= nat(count), up: nat(start) < nat(next)) {
+    wrote: natural(written) <= natural(left),
+    some: 0 < natural(written),
+) -> (next: u64, below: natural(next) <= natural(count), up: natural(start) < natural(next)) {
     (next = sent + written)
 };
 
 // Writes the first `count` cells of the buffer at `buffer`: one write after
 // another, each from the first byte that has not gone, until all went or one
 // fails. `sent` is how many went, in every outcome.
-pub write_all = async function (
+public write_all = async function (
     file: Descriptor,
     waits: Waits,
     nonblocking: Free(waits),
-    size: usize,
-    buffer: Ref(Array(u8, size)),
+    size: u64,
+    buffer: Pointer(Array(u8, size)),
     cells: ghost Array(u8, size),
     full: Filled(cells),
-    count: usize,
-    within: nat(count) <= nat(size),
+    count: u64,
+    within: natural(count) <= natural(size),
     bound: Bound,
     open: Open(file, waits),
     access: Access(buffer, cells),
-) -> (sent: usize, result: Result(Unit, Short), below: nat(sent) <= nat(count), open: Open(file, waits), access: Access(buffer, cells)) {
-    loop (sent: usize = 0, below: nat(sent) <= nat(count), ran: List(Event) = .Nil, host: Host(append(ran, done)), usable: Open(file, waits), whole: Access(buffer, cells)) {
+) -> (sent: u64, result: Result(Unit, Short), below: natural(sent) <= natural(count), open: Open(file, waits), access: Access(buffer, cells)) {
+    loop (sent: u64 = 0, below: natural(sent) <= natural(count), ran: List(Event) = .Nil, host: Host(append(ran, done)), usable: Open(file, waits), whole: Access(buffer, cells)) {
         .Yes = sent < count else { .No { (sent, result = .Ok(value = .Unit), open = usable, access = whole) } };
         (at, left, since = since, below = kept, ends = ends, fits = fits, inside = inside) = remaining(size, count, sent, within = within, below = below);
         (piece, on = on, cells = part, is = is, filled = filled, front = front, lent = lent) =
             cut_from(size, buffer, from = at, content = cells, full = full, access = whole, within = inside);
         asked: Request = .Request(
-            op = .Write(file, buffer = piece, count = left, waits = waits, open = usable, nonblocking = nonblocking, n = truncated_difference(size, at), cells = part, access = lent, within = fits, full = filled),
+            operation = .Write(file, buffer = piece, count = left, waits = waits, open = usable, nonblocking = nonblocking, n = truncated_difference(size, at), cells = part, access = lent, within = fits, full = filled),
             bound,
         );
         reply = asked.await;
@@ -187,13 +187,13 @@ pub write_all = async function (
 
 // The count read so far, again, and the buffer at a content of its own name:
 // the code after a stop names these, and not the states of the loop.
-place = function (size: usize, got: usize, below: nat(got) <= nat(size))
-    -> (at: usize, left: usize, since: nat(got) <= nat(at), below: nat(at) <= nat(size), ends: at + left == size) {
+place = function (size: u64, got: u64, below: natural(got) <= natural(size))
+    -> (at: u64, left: u64, since: natural(got) <= natural(at), below: natural(at) <= natural(size), ends: at + left == size) {
     left = size - got;
     (at = got, left)
 };
 
-hold = function (size: usize, buffer: Ref(Array(u8, size)), content: ghost Array(u8, size), full: Filled(content), access: Access(buffer, content))
+hold = function (size: u64, buffer: Pointer(Array(u8, size)), content: ghost Array(u8, size), full: Filled(content), access: Access(buffer, content))
     -> (now: ghost Array(u8, size), filled: Filled(now), access: Access(buffer, now)) {
     (now = content, access = access)
 };
@@ -201,17 +201,17 @@ hold = function (size: usize, buffer: Ref(Array(u8, size)), content: ghost Array
 // The count read after `count` more bytes came into the cells from `at`: no
 // more than the buffer holds, and more than `start`, where the turn began.
 grown = function (
-    size: usize,
-    at: usize,
-    count: usize,
+    size: u64,
+    at: u64,
+    count: u64,
     fresh: List(u8),
     long: length(fresh) == count,
     fits: length(fresh) <= truncated_difference(size, at),
-    inside: nat(at) <= nat(size),
-    start: ghost usize,
-    since: nat(start) <= nat(at),
-    some: 0 < nat(count),
-) -> (got: usize, below: nat(got) <= nat(size), up: nat(start) < nat(got)) {
+    inside: natural(at) <= natural(size),
+    start: ghost u64,
+    since: natural(start) <= natural(at),
+    some: 0 < natural(count),
+) -> (got: u64, below: natural(got) <= natural(size), up: natural(start) < natural(got)) {
     (got = at + count)
 };
 
@@ -220,29 +220,29 @@ grown = function (
 // a read fails. `got` is how many came, in every outcome, and the buffer comes
 // back at its content then, full, so a stopped read loses nothing. A read of
 // no byte is the end of the stream, `.Closed`.
-pub read_exact = async function (
+public read_exact = async function (
     file: Descriptor,
     waits: Waits,
     nonblocking: Free(waits),
-    size: usize,
-    buffer: Ref(Array(u8, size)),
+    size: u64,
+    buffer: Pointer(Array(u8, size)),
     before: ghost Array(u8, size),
     full: Filled(before),
     bound: Bound,
     open: Open(file, waits),
     access: Access(buffer, before),
 ) -> (
-    got: usize,
+    got: u64,
     result: Result(Unit, Short),
-    below: nat(got) <= nat(size),
+    below: natural(got) <= natural(size),
     after: ghost Array(u8, size),
     full: Filled(after),
     open: Open(file, waits),
     access: Access(buffer, after),
 ) {
     loop (
-        have: usize = 0,
-        below: nat(have) <= nat(size),
+        have: u64 = 0,
+        below: natural(have) <= natural(size),
         content: ghost Array(u8, size) = before,
         full: Filled(content),
         ran: List(Event) = .Nil,
@@ -253,10 +253,10 @@ pub read_exact = async function (
         .Yes = have < size else { .No { (got = have, result = .Ok(value = .Unit), after = content, open = usable, access = whole) } };
         (at, left, since = since, below = kept) = place(size, got = have, below = below);
         (now = held, filled = held_full, access = holding) = hold(size, buffer, content = content, full = full, access = whole);
-        (piece, rest, whole = counted, on = on, cells = cells, filled = filled, front = front, lent = lent) =
+        (piece, rest, whole = length_field_counts_items, on = on, cells = cells, filled = filled, front = front, lent = lent) =
             cut_from(size, buffer, from = at, content = held, full = held_full, access = holding, within = kept);
         asked: Request = .Request(
-            op = .Read(file, buffer = piece, size = rest, waits = waits, open = usable, nonblocking = nonblocking, n = truncated_difference(size, at), before = cells, access = lent, whole = counted, full = filled),
+            operation = .Read(file, buffer = piece, size = rest, waits = waits, open = usable, nonblocking = nonblocking, n = truncated_difference(size, at), before = cells, access = lent, whole = length_field_counts_items, full = filled),
             bound,
         );
         reply = asked.await;
@@ -289,17 +289,17 @@ pub read_exact = async function (
 // The first cell from `from` and before `to` that holds `delimiter`, if one
 // does. Every cell of the buffer is full, so each read gives a byte.
 find = function (
-    size: usize,
-    buffer: Ref(Array(u8, size)),
+    size: u64,
+    buffer: Pointer(Array(u8, size)),
     content: ghost Array(u8, size),
     full: Filled(content),
     access: Access(buffer, content),
-    from: usize,
-    to: usize,
-    ends: nat(to) <= nat(size),
+    from: u64,
+    to: u64,
+    ends: natural(to) <= natural(size),
     delimiter: u8,
-) -> (found: Option((at: usize, inside: nat(at) < nat(to))), access: Access(buffer, content)) {
-    loop (i: usize = from) {
+) -> (found: Option((at: u64, inside: natural(at) < natural(to))), access: Access(buffer, content)) {
+    loop (i: u64 = from) {
         .Yes = i < to else { .No { (found = .None) } };
         match buffer[i] == delimiter {
             .Yes { (found = .Some(value = (at = i))) }
@@ -310,8 +310,8 @@ find = function (
 
 // The length of a line whose delimiter is at `at`, before `have`: the
 // delimiter is its last byte.
-line_of = function (have: usize, at: usize, inside: nat(at) < nat(have))
-    -> (line: usize, within: nat(line) <= nat(have)) {
+line_of = function (have: u64, at: u64, inside: natural(at) < natural(have))
+    -> (line: u64, within: natural(line) <= natural(have)) {
     (line = at + 1)
 };
 
@@ -321,33 +321,33 @@ line_of = function (have: usize, at: usize, inside: nat(at) < nat(have))
 // The first `held` cells already hold bytes, from a read before; what came
 // after the line stays in the cells after it, and `filled` says how far. The
 // buffer is a line's room: one that fills with no delimiter is `.Full`.
-pub read_line = async function (
+public read_line = async function (
     file: Descriptor,
     waits: Waits,
     nonblocking: Free(waits),
-    size: usize,
-    buffer: Ref(Array(u8, size)),
+    size: u64,
+    buffer: Pointer(Array(u8, size)),
     before: ghost Array(u8, size),
     full: Filled(before),
-    held: usize,
-    inside: nat(held) <= nat(size),
+    held: u64,
+    inside: natural(held) <= natural(size),
     delimiter: u8,
     bound: Bound,
     open: Open(file, waits),
     access: Access(buffer, before),
 ) -> (
-    filled: usize,
-    result: Result((line: usize, within: nat(line) <= nat(filled)), Short),
-    below: nat(filled) <= nat(size),
+    filled: u64,
+    result: Result((line: u64, within: natural(line) <= natural(filled)), Short),
+    below: natural(filled) <= natural(size),
     after: ghost Array(u8, size),
     full: Filled(after),
     open: Open(file, waits),
     access: Access(buffer, after),
 ) {
     loop (
-        scanned: usize = 0,
-        have: usize = held,
-        below: nat(have) <= nat(size),
+        scanned: u64 = 0,
+        have: u64 = held,
+        below: natural(have) <= natural(size),
         content: ghost Array(u8, size) = before,
         full: Filled(content),
         ran: List(Event) = .Nil,
@@ -365,10 +365,10 @@ pub read_line = async function (
         .Yes = have < size else { .No { (filled = have, result = .Error(reason = .Full), after = content, open = usable, access = looked) } };
         (at, left, since = since, below = kept) = place(size, got = have, below = below);
         (now = kept_content, filled = kept_full, access = holding) = hold(size, buffer, content = content, full = full, access = looked);
-        (piece, rest, whole = counted, on = on, cells = cells, filled = filled, front = front, lent = lent) =
+        (piece, rest, whole = length_field_counts_items, on = on, cells = cells, filled = filled, front = front, lent = lent) =
             cut_from(size, buffer, from = at, content = kept_content, full = kept_full, access = holding, within = kept);
         asked: Request = .Request(
-            op = .Read(file, buffer = piece, size = rest, waits = waits, open = usable, nonblocking = nonblocking, n = truncated_difference(size, at), before = cells, access = lent, whole = counted, full = filled),
+            operation = .Read(file, buffer = piece, size = rest, waits = waits, open = usable, nonblocking = nonblocking, n = truncated_difference(size, at), before = cells, access = lent, whole = length_field_counts_items, full = filled),
             bound,
         );
         reply = asked.await;

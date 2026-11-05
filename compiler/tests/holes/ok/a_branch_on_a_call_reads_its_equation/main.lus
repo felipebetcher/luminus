@@ -1,12 +1,12 @@
-// A `match` on a call: no refinement reaches `add(n, 1)`, so the
-// `Equal(add(n, 1), .C(fields))` of each branch is read (lang.md 3.1,
+// A `match` on a call: no refinement reaches `natural_sum(n, 1)`, so the
+// `Equal(natural_sum(n, 1), .C(fields))` of each branch is read (lang.md 3.1,
 // "Hypotheses"). It refutes the branch `.Zero`, and it alone proves that the
-// field of `.Succ` is `n`.
+// field of `.Successor` is `n`.
 
-f = function (n: Nat) -> Nat {
+f = function (n: Natural) -> Natural {
     match n + 1 {
         .Zero { absurd() }
-        .Succ(k) {
+        .Successor(k) {
             same: k == n = _;
             k
         }

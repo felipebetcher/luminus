@@ -1,8 +1,8 @@
 // A vector literal whose items are all closed is a value form: as written
-// when they are integer literals, and computed by `const` when they are not.
-// Without `const` such a literal is a closed computation, and `const` on one
+// when they are integer literals, and computed by `constant` when they are not.
+// Without `constant` such a literal is a closed computation, and `constant` on one
 // of literals has nothing to compute. A literal with an item that is not
-// closed is the calls of `splat` and `insert`, which run, and `const` is
+// closed is the calls of `splat` and `insert`, which run, and `constant` is
 // stuck at that item (lang.md 2.15).
 
 (u32x4) = std.simd;
@@ -15,17 +15,17 @@ named = function () -> u32x4 {
 };
 
 twice = function () -> u32x4 {
-    v: u32x4 = const [1, 2, 3, 4];   //~ ERROR LUS2018
+    v: u32x4 = constant [1, 2, 3, 4];   //~ ERROR LUS2018
     v
 };
 
 stuck = function (x: u32) -> u32x4 {
-    v: u32x4 = const [x, 2, 3, 4];   //~ ERROR LUS2029
+    v: u32x4 = constant [x, 2, 3, 4];   //~ ERROR LUS2029
     v
 };
 
 computed = function () -> u32x4 {
-    v: u32x4 = const [k, k + 1, 3, 4];
+    v: u32x4 = constant [k, k + 1, 3, 4];
     v
 };
 

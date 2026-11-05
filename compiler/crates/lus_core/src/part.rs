@@ -1,6 +1,6 @@
 //! A part as data (`lang.md` 2.10): the continued fraction of a positive
 //! rational, so that each rational has one spelling. `Whole(n)` is `n + 1`
-//! and `Frac(whole, rest)` is `whole + 1/rest`; the rest is above 1,
+//! and `Fraction(whole, rest)` is `whole + 1/rest`; the rest is above 1,
 //! `Last(n)` is `n + 2` and `More(n, rest)` is `n + 1 + 1/rest`.
 //!
 //! The elaborator writes the literal `m/n` as that spelling, and 3.1 reads a

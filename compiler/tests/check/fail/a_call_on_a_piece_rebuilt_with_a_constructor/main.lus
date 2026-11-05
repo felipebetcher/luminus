@@ -1,12 +1,12 @@
-// `n1` is a piece of `n`, but `.Succ(n1)` is not, since a constructor
+// `n1` is a piece of `n`, but `.Successor(n1)` is not, since a constructor
 // application does not count as one (lang.md 2.8): a piece that went into a
 // constructor and came back is not a piece. The measure `n` does not go down
-// either, since `.Succ(n1)` is `n`, so it cannot prove that `bad` ends
+// either, since `.Successor(n1)` is `n`, so it cannot prove that `bad` ends
 // (lang.md 2.8). The marker is on the call.
 
-bad = function (n: Nat) -> Nat {
+bad = function (n: Natural) -> Natural {
     match n {
         .Zero { .Zero }
-        .Succ(n1) { self(.Succ(n1)) }   //~ ERROR LUS5005
+        .Successor(n1) { self(.Successor(n1)) }   //~ ERROR LUS5005
     }
 };

@@ -4,11 +4,11 @@
 // cannot prove that `go` ends (lang.md 2.8). The marker is on the call
 // inside `go`; the outer definition is correct.
 
-bad = function (n: Nat) -> Nat {
-    go = function (m: Nat) -> Nat {
+bad = function (n: Natural) -> Natural {
+    go = function (m: Natural) -> Natural {
         match m {
             .Zero { .Zero }
-            .Succ(m1) { self(m) }   //~ ERROR LUS5005
+            .Successor(m1) { self(m) }   //~ ERROR LUS5005
         }
     };
     go(n)

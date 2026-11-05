@@ -1,6 +1,6 @@
 //! The orders an atomic instruction admits (`lang.md` 4.10).
 //!
-//! An order is a key of its instruction, `order: const MemoryOrder`, closed at
+//! An order is a key of its instruction, `order: constant MemoryOrder`, closed at
 //! every call, and an order the instruction does not admit is LUS4026. One
 //! closed where the call is written is judged there. One that rests on a key
 //! of the function the call stands in is judged where that function is
@@ -104,10 +104,10 @@ const RISE: &[Order] = &[Order::Release, Order::Sequential];
 
 /// The orders an instruction admits at one of its keys (`lang.md` 4.10), by
 /// the place of the instruction in `Builtins::instructions` (`load`,
-/// `store`, `compare_exchange`, `rmw`, `fence`) and the place of the key
+/// `store`, `compare_exchange`, `read_modify_write`, `fence`) and the place of the key
 /// among its keys. `None` where any order is admitted: the `success` of a
 /// compare and exchange, and the `order` of an update in place, whose other
-/// key, `op`, is no order.
+/// key, `operation`, is no order.
 ///
 /// # Cost
 ///
@@ -599,8 +599,8 @@ mod tests {
         // `store` acquires nothing, and a fence orders something.
         assert_eq!(admitted(1, 0), Some(WRITE));
         assert_eq!(admitted(4, 0), Some(FENCE));
-        // The `success` of `compare_exchange` and the `order` of `rmw` take
-        // any order, and the `op` of `rmw` is no order.
+        // The `success` of `compare_exchange` and the `order` of `read_modify_write` take
+        // any order, and the `operation` of `read_modify_write` is no order.
         assert_eq!(admitted(2, 0), None);
         assert_eq!(admitted(3, 0), None);
         assert_eq!(admitted(3, 1), None);

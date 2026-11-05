@@ -4,7 +4,7 @@
 //!
 //! A float is its bits. A float literal is `from_bits(p, n).x` with `n` an
 //! integer literal: the call has no rule, so it stays as it is, and the
-//! field `x` of it is the literal. `bits_of` of one is `nat(n)`, and an
+//! field `x` of it is the literal. `bits_of` of one is `natural(n)`, and an
 //! operation of `floats.lus` that gives a float or an integer computes on
 //! literals (`lang.md` 2.15). What each gives is computed here with the
 //! floats of Rust, which are those of IEEE-754 that LLVM states.
@@ -74,7 +74,7 @@ pub enum FloatOp {
     ToBits,
     /// `from_bits(bits)`: the float of the same bits.
     FromBits,
-    /// `negate(x)`: the sign bit flipped.
+    /// `negation(x)`: the sign bit flipped.
     Negate,
     /// `absolute(x)`: the sign bit cleared.
     Abs,
@@ -163,7 +163,7 @@ impl FloatOp {
     ];
 
     /// The comparisons, in the order of `Equations::float_yes`. A test
-    /// claims an equation, so its `.Yes` holds `.Refl` and no proof of its
+    /// claims an equation, so its `.Yes` holds `.Reflexivity` and no proof of its
     /// own.
     pub const COMPARISONS: [FloatOp; 4] = [
         FloatOp::Less,
@@ -418,7 +418,7 @@ pub fn literal_call<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<bool
 ///
 /// # Called by
 ///
-/// `crate::check::closed::Walk::app`, `crate::check::usage::Walk::counted`.
+/// `crate::check::closed::Walk::app`, `crate::check::usage::Walk::length_field_counts_items`.
 pub fn is_literal_term<'r>(cx: &Cx<'r>, term: crate::ids::TermId) -> bool {
     use crate::term::Term;
     let store = cx.store();
@@ -453,7 +453,7 @@ pub fn sign_mask(precision: Precision) -> u64 {
     1u64 << (precision.width().bits() - 1)
 }
 
-/// What `negate`, `absolute` and `copy_sign` give, on bits: each changes the sign
+/// What `negation`, `absolute` and `copy_sign` give, on bits: each changes the sign
 /// bit alone.
 ///
 /// # Cost

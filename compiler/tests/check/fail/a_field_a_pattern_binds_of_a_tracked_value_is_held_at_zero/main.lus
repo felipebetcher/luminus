@@ -3,11 +3,11 @@
 // declared `free`, is held at `ghost`. Building the entry again only mentions it,
 // and the `&` uses it where the program runs: an error of usage.
 
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
-pub Entry = type { pub Entry(n: u64, at: Ref(u64), v: ghost u64, access: Access(at, .Init(v))) };
+public Entry = type { public Entry(n: u64, at: Pointer(u64), v: ghost u64, access: Access(at, .Initialized(v))) };
 
-pub f = function (e: tracked Entry) -> (got: u64, e: tracked Entry) {
+public f = function (e: tracked Entry) -> (got: u64, e: tracked Entry) {
     .Entry(n, at) = e;
     (result = got) = and(a = n, b = 255);   //~ ERROR LUS4001
     (got, e = .Entry(n, at))

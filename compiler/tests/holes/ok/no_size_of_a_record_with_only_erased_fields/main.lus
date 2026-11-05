@@ -4,7 +4,7 @@
 // fields are proofs, of class `ghost`, so there is no runtime field to weigh.
 // The one hole has the goal `NoSize(Witness(3))` and needs no hypothesis.
 
-Witness = type (n: Nat) {
+Witness = type (n: Natural) {
     Witness(small: 0 <= n, same: n == n),
 };
 

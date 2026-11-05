@@ -136,7 +136,7 @@ impl Parser<'_> {
         Ok(Attr { name, args, span })
     }
 
-    /// One statement of the top level: an `extern`, a definition, a forward
+    /// One statement of the top level: an `external`, a definition, a forward
     /// declaration, or the tuple pattern that takes names from a module.
     /// Anything else is LUS0005, or LUS0001 when it is no statement at all.
     fn top_statement_after_attributes(&mut self, start: Span) -> Parsed<StmtId> {
@@ -164,9 +164,9 @@ impl Parser<'_> {
                 Ok(self.builder.add_stmt(stmt, start.join(end)))
             }
             TokenKind::LParen if is_pub => {
-                // `pub` exports one name, so it stands inside the pattern,
+                // `public` exports one name, so it stands inside the pattern,
                 // before each entry it exports.
-                Err(self.syntax_message(start, "`pub`", "`pub` goes before each name"))
+                Err(self.syntax_message(start, "`public`", "`public` goes before each name"))
             }
             TokenKind::Name => self.definition(start, is_pub),
             _ if is_pub => Err(self.syntax_error(&[TokenKind::KwExtern.describe(), "a name"])),
@@ -174,7 +174,7 @@ impl Parser<'_> {
         }
     }
 
-    /// The C symbol an `extern` names after `=`: a string that holds a name
+    /// The C symbol an `external` names after `=`: a string that holds a name
     /// of C, letters, digits and `_`, not first a digit (`lang.md` 2.2).
     fn c_symbol(&mut self) -> Parsed<Ident> {
         if !self.at_kind(TokenKind::Str) {
@@ -253,7 +253,7 @@ impl Parser<'_> {
         Ok(self.builder.add_stmt(stmt, start.join(end)))
     }
 
-    /// A statement of the top level that starts with neither `pub`, `extern`
+    /// A statement of the top level that starts with neither `public`, `external`
     /// nor a name: the tuple pattern of a module, or an error.
     fn other_top_statement(&mut self, start: Span) -> Parsed<StmtId> {
         match self.shape() {
@@ -388,8 +388,8 @@ impl Parser<'_> {
         }
     }
 
-    /// `mut name step* = expr ;`, a write to the place the path names. A
-    /// statement that starts with `mut` is one, and `mut` stands nowhere
+    /// `mutable name step* = expr ;`, a write to the place the path names. A
+    /// statement that starts with `mutable` is one, and `mutable` stands nowhere
     /// else (`lang.md` 2.1).
     fn write(&mut self, start: Span) -> Parsed<StmtId> {
         self.bump();
@@ -451,12 +451,12 @@ impl Parser<'_> {
     }
 
     /// Reports LUS0005 for what only the top level takes, where a statement
-    /// of a block or its last expression starts: `pub`, `extern`, and a
+    /// of a block or its last expression starts: `public`, `external`, and a
     /// declaration with no value.
     fn top_level_only(&mut self, start: Span) -> Parsed<()> {
         let word = match self.peek() {
-            TokenKind::KwPub => Some("`pub`"),
-            TokenKind::KwExtern => Some("`extern`"),
+            TokenKind::KwPub => Some("`public`"),
+            TokenKind::KwExtern => Some("`external`"),
             _ => None,
         };
         if let Some(word) = word {

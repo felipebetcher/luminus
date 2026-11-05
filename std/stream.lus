@@ -3,7 +3,7 @@
 // file, a TCP socket or an array in memory.
 //
 // A trait is a record over the type it constrains, and an instance is a value
-// of it (lang.md 4.7). A function over streams takes one as a key, `R: const
+// of it (lang.md 4.7). A function over streams takes one as a key, `R: constant
 // Stream(A)`, and is compiled once per instance, so every call through a field
 // is direct (lang.md 2.15).
 //
@@ -22,12 +22,12 @@
 // is an effect on the Host, and adds its events to the trace (lang.md 4.2).
 
 (Event, Host) = std.effects;
-(Ref, Access, Part, slice) = std.memory;
+(Pointer, Access, Part, slice) = std.memory;
 (Error, Came, Wrote, Descriptor, Waits, May) = std.system;
 system = std.system;
 
-pub Stream = free type (T: free Type) {
-    pub Stream(
+public Stream = free type (T: free Type) {
+    public Stream(
         Open: function (stream: T, waits: Waits) -> tracked Type,
         read: function (
             done: List(Event),
@@ -36,11 +36,11 @@ pub Stream = free type (T: free Type) {
             waits: Waits,
             open: Open(stream, waits),
             may: May(waits),
-            n: Nat,
-            buffer: Ref(Array(u8, n)),
+            n: Natural,
+            buffer: Pointer(Array(u8, n)),
             before: ghost Array(u8, n),
             access: Access(buffer, before),
-            size: usize,
+            size: u64,
             whole: size == n,
             full: Filled(before),
         ) -> (
@@ -62,12 +62,12 @@ pub Stream = free type (T: free Type) {
             waits: Waits,
             open: Open(stream, waits),
             may: May(waits),
-            n: Nat,
-            buffer: Ref(Array(u8, n)),
+            n: Natural,
+            buffer: Pointer(Array(u8, n)),
             cells: ghost Array(u8, n),
             part: Part,
             access: Access(buffer, cells, part),
-            count: usize,
+            count: u64,
             within: count <= n,
             full: Filled(cells),
         ) -> (host: Host(append(_, done)), open, may, access, result: Result(Wrote(count), Error)),
@@ -100,13 +100,13 @@ flush_descriptor = function (
     (result = .Ok(value = .Unit))
 };
 
-pub of_file: Stream(Descriptor) = .Stream(
+public of_file: Stream(Descriptor) = .Stream(
     read = system.read_bytes,
     write = system.write_bytes,
     flush = flush_descriptor,
 );
 
-pub of_socket: Stream(Descriptor) = .Stream(
+public of_socket: Stream(Descriptor) = .Stream(
     read = system.receive_bytes,
     write = system.send_bytes,
     flush = flush_descriptor,
@@ -125,21 +125,21 @@ pub of_socket: Stream(Descriptor) = .Stream(
 // copied and the token says what the cell holds. Each operation is one loop
 // of one load and one store per byte.
 
-pub Span = type { pub Span(start: usize, end: usize) };
+public Span = type { public Span(start: u64, end: u64) };
 
-pub Memory = type { pub Memory(size: usize, data: Ref(Array(u8, size)), span: Ref(Span)) };
+public Memory = type { public Memory(size: u64, data: Pointer(Array(u8, size)), span: Pointer(Span)) };
 
 // The right to use a memory stream: the access to its two places, which are
 // in order and inside the array, and the whole access to the array, every
 // cell of which holds a byte. An operation on it waits on no other party, so
 // `hold` gives it at `.Never`, the mode of a regular file (system.lus); the
 // operations take any mode, and ask nothing of it.
-pub Held = tracked type (stream: Memory, waits: Waits) {
+public Held = tracked type (stream: Memory, waits: Waits) {
     Held(
         places: ghost Span,
         record: Access(stream.span, places),
-        ordered: nat(places.start) <= nat(places.end),
-        inside: nat(places.end) <= nat(stream.size),
+        ordered: natural(places.start) <= natural(places.end),
+        inside: natural(places.end) <= natural(stream.size),
         cells: ghost Array(u8, stream.size),
         full: Filled(cells),
         data: Access(stream.data, cells),
@@ -148,12 +148,12 @@ pub Held = tracked type (stream: Memory, waits: Waits) {
 
 // Makes a stream of a Memory, from the accesses to its cell of places and to
 // its array, and gives them back. Neither is code.
-pub hold = tracked function (
+public hold = tracked function (
     stream: Memory,
     places: ghost Span,
     record: Access(stream.span, places),
-    ordered: nat(places.start) <= nat(places.end),
-    inside: nat(places.end) <= nat(stream.size),
+    ordered: natural(places.start) <= natural(places.end),
+    inside: natural(places.end) <= natural(stream.size),
     cells: ghost Array(u8, stream.size),
     full: Filled(cells),
     data: Access(stream.data, cells),
@@ -161,7 +161,7 @@ pub hold = tracked function (
     (open = .Held)
 };
 
-pub release = tracked function (stream: Memory, waits: Waits, open: Held(stream, waits)) -> (
+public release = tracked function (stream: Memory, waits: Waits, open: Held(stream, waits)) -> (
     places: ghost Span,
     record: Access(stream.span, places),
     cells: ghost Array(u8, stream.size),
@@ -174,19 +174,19 @@ pub release = tracked function (stream: Memory, waits: Waits, open: Held(stream,
 
 // A store past the bytes that came, at the first of the cells left, adds
 // one byte to them: what the content of the buffer of a read is at each turn.
-came_one = function (
+store_after_received_adds_byte = function (
     got: List(u8),
     byte: u8,
     cells: List(Content(u8)),
     inside: length(got) < length(cells),
-) -> update(append(contents(got), drop(length(got), cells)), length(got), .Init(byte)) == append(contents(snoc(got, byte)), drop(length(snoc(got, byte)), cells)) {
+) -> update(append(contents(got), drop(length(got), cells)), length(got), .Initialized(byte)) == append(contents(with_last(got, byte)), drop(length(with_last(got, byte)), cells)) {
     match cells {
         .Nil { match inside { } }
-        .Cons(_, rest) {
+        .Prepend(_, rest) {
             match got {
-                .Nil { .Refl }
-                .Cons(head, tail) {
-                    cons_same(self(tail, byte, rest, lt_pred(_, _, inside)), head = .Init(head))
+                .Nil { .Reflexivity }
+                .Prepend(head, tail) {
+                    prepend_same(self(tail, byte, rest, predecessor_keeps_less(_, _, inside)), head = .Initialized(head))
                 }
             }
         }
@@ -200,11 +200,11 @@ read_memory = function (
     waits: Waits,
     open: Held(stream, waits),
     may: May(waits),
-    n: Nat,
-    buffer: Ref(Array(u8, n)),
+    n: Natural,
+    buffer: Pointer(Array(u8, n)),
     before: ghost Array(u8, n),
     access: Access(buffer, before),
-    size: usize,
+    size: u64,
     whole: size == n,
     full: Filled(before),
 ) -> (
@@ -224,14 +224,14 @@ read_memory = function (
     start = at.start;
     end = at.end;
     data = stream.data;
-    (result = count) = min(a = end - start, b = size);
+    (result = count) = machine_integer_minimum(a = end - start, b = size);
     read: (
         got: List(u8),
         long: length(got) == count,
         access: Access(buffer, append(contents(got), drop(length(got), before))),
     ) = loop (
-        i: usize = 0,
-        below: nat(i) <= nat(count),
+        i: u64 = 0,
+        below: natural(i) <= natural(count),
         got: List(u8) = .Nil,
         long: length(got) == i,
         access: Access(buffer, append(contents(got), drop(length(got), before))),
@@ -240,16 +240,16 @@ read_memory = function (
             .No { (got) }
         };
         byte = data[start + i];
-        mut buffer[i] = byte;
-        step = came_one(got, byte, before, _);
-        grown = length_append_one(got, byte);
-        self(i = i + 1, got = snoc(got, byte))
+        mutable buffer[i] = byte;
+        step = store_after_received_adds_byte(got, byte, before, _);
+        grown = appending_one_adds_one_to_length(got, byte);
+        self(i = i + 1, got = with_last(got, byte))
     };
     fresh = read.got;
     long = read.long;
-    mut at.start = start + count;
-    first = take_append(drop(length(fresh), before), left = contents(fresh));
-    same = length_contents(fresh);
+    mutable at.start = start + count;
+    first = taking_left_length_gives_left(drop(length(fresh), before), left = contents(fresh));
+    same = contents_keep_length(fresh);
     came: Came(fresh) = .Came(count, long = long);
     (result = .Ok(value = came), open = .Held, fresh = fresh, access = read.access)
 };
@@ -261,12 +261,12 @@ write_memory = function (
     waits: Waits,
     open: Held(stream, waits),
     may: May(waits),
-    n: Nat,
-    buffer: Ref(Array(u8, n)),
+    n: Natural,
+    buffer: Pointer(Array(u8, n)),
     cells: ghost Array(u8, n),
     part: Part,
     access: Access(buffer, cells, part),
-    count: usize,
+    count: u64,
     within: count <= n,
     full: Filled(cells),
 ) -> (host: Host(append(_, done)), open, may, access, result: Result(Wrote(count), Error)) {
@@ -274,7 +274,7 @@ write_memory = function (
     at = stream.span;
     end = at.end;
     data = stream.data;
-    (result = taken) = min(a = stream.size - end, b = count);
+    (result = taken) = machine_integer_minimum(a = stream.size - end, b = count);
     .No = taken == 0 else {
         .Yes {
             match count == 0 {
@@ -288,8 +288,8 @@ write_memory = function (
         filled: Filled(now),
         stored: Access(data, now),
     ) = loop (
-        i: usize = 0,
-        below: nat(i) <= nat(taken),
+        i: u64 = 0,
+        below: natural(i) <= natural(taken),
         now: ghost Array(u8, stream.size),
         filled: Filled(now) = _,
         stored: Access(data, now),
@@ -298,10 +298,10 @@ write_memory = function (
             .No { }
         };
         byte = buffer[i];
-        mut data[end + i] = byte;
+        mutable data[end + i] = byte;
         self(i = i + 1)
     };
-    mut at.end = end + taken;
+    mutable at.end = end + taken;
     (result = .Ok(value = .Wrote(written = taken)), open = .Held(data = stored.stored))
 };
 
@@ -316,7 +316,7 @@ flush_memory = function (
     (result = .Ok(value = .Unit))
 };
 
-pub of_memory: Stream(Memory) = .Stream(
+public of_memory: Stream(Memory) = .Stream(
     read = read_memory,
     write = write_memory,
     flush = flush_memory,
@@ -331,21 +331,21 @@ pub of_memory: Stream(Memory) = .Stream(
 // stream takes. On `.Ok` every byte went; on `.Error`, `written` went before
 // the error. A write that takes no byte of what is left is `.NoSpaceLeft`, as
 // a full memory stream says: Rust's `write_all` makes `WriteZero` of it.
-pub write_all = function (
+public write_all = function (
     done: List(Event),
     host: Host(done),
     T: free Type,
-    S: const Stream(T),
+    S: constant Stream(T),
     stream: T,
-    waits: const Waits,
+    waits: constant Waits,
     open: S.Open(stream, waits),
     may: May(waits),
-    n: Nat,
-    buffer: Ref(Array(u8, n)),
+    n: Natural,
+    buffer: Pointer(Array(u8, n)),
     cells: ghost Array(u8, n),
     part: Part,
     access: Access(buffer, cells, part),
-    count: usize,
+    count: u64,
     within: count <= n,
     full: Filled(cells),
 ) -> (
@@ -353,13 +353,13 @@ pub write_all = function (
     open,
     may,
     access,
-    written: usize,
-    below: nat(written) <= nat(count),
-    result: Result(nat(written) == nat(count), Error),
+    written: u64,
+    below: natural(written) <= natural(count),
+    result: Result(natural(written) == natural(count), Error),
 ) {
     loop (
-        sent: usize = 0,
-        below: nat(sent) <= nat(count),
+        sent: u64 = 0,
+        below: natural(sent) <= natural(count),
         ran: List(Event) = .Nil,
         host: Host(append(ran, done)),
     ) {
@@ -382,9 +382,9 @@ pub write_all = function (
 };
 
 // Why a copy stopped before the end: a read failed, or a write did.
-pub Failure = type {
-    pub ReadFailed(error: Error),
-    pub WriteFailed(error: Error),
+public Failure = type {
+    public ReadFailed(error: Error),
+    public WriteFailed(error: Error),
 };
 
 // Copies from `reader` to `writer` through the buffer, until the reader gives
@@ -392,26 +392,26 @@ pub Failure = type {
 // turn reads at most what the limit leaves and writes all of it, so the copy
 // ends: the bytes left under the limit go down at every turn. It does not
 // flush the writer.
-pub copy = function (
+public copy = function (
     done: List(Event),
     host: Host(done),
     A: free Type,
-    R: const Stream(A),
+    R: constant Stream(A),
     reader: A,
-    reader_waits: const Waits,
+    reader_waits: constant Waits,
     reader_open: R.Open(reader, reader_waits),
     reader_may: May(reader_waits),
     B: free Type,
-    W: const Stream(B),
+    W: constant Stream(B),
     writer: B,
-    writer_waits: const Waits,
+    writer_waits: constant Waits,
     writer_open: W.Open(writer, writer_waits),
     writer_may: May(writer_waits),
-    n: Nat,
-    buffer: Ref(Array(u8, n)),
+    n: Natural,
+    buffer: Pointer(Array(u8, n)),
     before: ghost Array(u8, n),
     access: Access(buffer, before),
-    size: usize,
+    size: u64,
     whole: size == n,
     full: Filled(before),
     limit: u64,
@@ -425,12 +425,12 @@ pub copy = function (
     access: Access(buffer, after),
     still: Filled(after),
     moved: u64,
-    below: nat(moved) <= nat(limit),
+    below: natural(moved) <= natural(limit),
     result: Result(Unit, Failure),
 ) {
     loop (
         moved: u64 = 0,
-        below: nat(moved) <= nat(limit),
+        below: natural(moved) <= natural(limit),
         now: ghost Array(u8, n) = before,
         filled: Filled(now) = full,
         access: Access(buffer, now),
@@ -440,7 +440,7 @@ pub copy = function (
         .Yes = moved < limit else {
             .No { (moved, result = .Ok(value = .Unit)) }
         };
-        (result = asked) = min(a = limit - moved, b = size);
+        (result = asked) = machine_integer_minimum(a = limit - moved, b = size);
         (piece) = slice(at = buffer, from = 0, count = asked);
         (result = got) = R.read(stream = reader, buffer = piece, size = asked, waits = reader_waits);
         match got {

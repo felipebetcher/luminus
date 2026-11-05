@@ -102,7 +102,7 @@ pub(crate) fn captured_of<S: Terms>(
 pub(crate) fn by_name(known: Known) -> Option<bool> {
     match known {
         // An `At(Q, v)` is objective whatever `Q` is. A `Prophecy` and a
-        // `SeqCell` are of no thread's view, and a `Thread(R)` is of class
+        // `SequentialCell` are of no thread's view, and a `Thread(R)` is of class
         // `linear` but its result becomes the joiner's at `join`.
         Known::AtomicAt
         | Known::InvariantInvariant

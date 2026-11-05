@@ -8,13 +8,13 @@
 //! `match` print after its pattern as `with (h: T, ...)`.
 //!
 //! A binder prints as the source writes it: `name: ghost T`, `name: linear T`,
-//! `name: const T`, `name: T = default` (`lang.md` 1.2 and 2.3).
+//! `name: constant T`, `name: T = default` (`lang.md` 1.2 and 2.3).
 //!
 //! A call writes what its source writes (`lang.md` 2.3): a named argument as
 //! `name = e`, or `name` when it is the variable of that name; an implicit
 //! argument left out; a defaulted one left out when it is the default, and
 //! every later one written by name once one is left out. A definition of
-//! another module is written behind its module, `vec.Vec`, when the caller
+//! another module is written behind its module, `array_list.ArrayList`, when the caller
 //! hands over [`ModulePaths`] (`lang.md` 2.9).
 //!
 //! A fourth is written only when a caller hands over [`InferredMarks`]: the
@@ -63,7 +63,7 @@ pub struct PrintOptions {
     pub surface: bool,
     /// Write a call of a function or a claim that an operator stands for as
     /// that operator, `a + b`, `i < n`, `a == b`, as the program writes it
-    /// (`lang.md` 2.12), and `nat(x)` as `x` where its place reads `x` so.
+    /// (`lang.md` 2.12), and `natural(x)` as `x` where its place reads `x` so.
     /// Off by default, where a call is written by its name, as the core holds
     /// it, which `lus dump core` wants.
     pub operators: bool,
@@ -103,13 +103,13 @@ struct NothingInferred;
 /// The module a definition of another module is written behind (`lang.md`
 /// 2.9). The core knows no module, so the caller says.
 pub trait ModulePaths {
-    /// The path written in front of a global of another module, `vec` in
-    /// `vec.push`, given the name it is written with, or `None` for a global
+    /// The path written in front of a global of another module, `array_list` in
+    /// `array_list.push`, given the name it is written with, or `None` for a global
     /// of this module or of one whose names are in scope everywhere. An empty
     /// path writes a global of another module bare.
     fn of_global(&self, id: GlobalId, name: &str) -> Option<String>;
 
-    /// The same for a type former, `vec` in `vec.Vec`.
+    /// The same for a type former, `array_list` in `array_list.ArrayList`.
     fn of_type_con(&self, id: TypeConId, name: &str) -> Option<String>;
 }
 
@@ -237,7 +237,7 @@ pub fn print_term_with(
 /// plain name, and each outer one it hides takes `'1`, `'2`, counting
 /// outward. The message is read next to the source, and at that place the
 /// plain `world` means the innermost one, because a rebind hides the old:
-/// `add(world'1, world)` is the old world and then the new one.
+/// `natural_sum(world'1, world)` is the old world and then the new one.
 ///
 /// # Cost
 ///
@@ -415,7 +415,7 @@ pub fn print_open_term_in(
 /// (`lang.md` 2.3). Each is written as the source writes it. When the two
 /// would read the same, the first argument where they differ that a call
 /// leaves out is written by name on both sides, and nothing else:
-/// `Vec(items, T = u64)` and `Vec(items, T = Str)`. When there is no such
+/// `ArrayList(items, T = u64)` and `ArrayList(items, T = Text)`. When there is no such
 /// argument, both are written with everything the terms hold.
 ///
 /// # Cost
@@ -484,8 +484,8 @@ enum Place {
     /// In front of a call or of a `.field`, where a compound form would read
     /// as something else.
     Head,
-    /// An operand of an operator, or an argument whose binder is of `Nat` or
-    /// `Int`, written so when the options ask for operators.
+    /// An operand of an operator, or an argument whose binder is of `Natural` or
+    /// `Integer`, written so when the options ask for operators.
     Operand(Around),
 }
 
@@ -493,19 +493,19 @@ enum Place {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Around {
     /// The operator it is an operand of; none for an argument whose binder
-    /// is of `Nat` or `Int`.
+    /// is of `Natural` or `Integer`.
     outer: Option<Operator>,
     /// Whether it stands on the right of that operator.
     right: bool,
     /// Whether a number is given to it from outside: an operator of
     /// arithmetic there is that number's.
     given: bool,
-    /// Whether `nat(x)` or `int(x)` there is written `x`, which its place
-    /// reads by `nat` or `int` anyway.
+    /// Whether `natural(x)` or `integer(x)` there is written `x`, which its place
+    /// reads by `natural` or `integer` anyway.
     bare: bool,
 }
 
-/// The place of an argument whose binder is of `Nat` or `Int`.
+/// The place of an argument whose binder is of `Natural` or `Integer`.
 const A_NUMBER: Around = Around {
     outer: None,
     right: false,
@@ -566,7 +566,7 @@ impl Operator {
 }
 
 /// A call written as an operator: the operator, its two operands, and
-/// whether it computes on `Nat` or `Int`, where `nat(x)` and `int(x)` may
+/// whether it computes on `Natural` or `Integer`, where `natural(x)` and `integer(x)` may
 /// be written `x`.
 #[derive(Clone, Copy)]
 struct OperatorCall {
@@ -576,7 +576,7 @@ struct OperatorCall {
 }
 
 /// The functions and the claims an operator stands for: the operator,
-/// whether they are of `Nat` or `Int`, and whether the two operands are the
+/// whether they are of `Natural` or `Integer`, and whether the two operands are the
 /// first arguments, where a proof the operator owes follows them, or the
 /// last ones, after the type or the keys.
 const OPERATORS: [(Known, Operator, bool, bool); 21] = [
@@ -640,8 +640,8 @@ struct Slot {
     /// True for a parameter that is a type: a some-type writes it, where it
     /// leaves any other implicit one to be found (`lang.md` 2.3).
     is_type: bool,
-    /// True for a parameter of `Nat` or `Int`, which reads a value of an
-    /// integer type by `nat` or `int` (`lang.md` 2.12).
+    /// True for a parameter of `Natural` or `Integer`, which reads a value of an
+    /// integer type by `natural` or `integer` (`lang.md` 2.12).
     number: bool,
 }
 
@@ -1037,7 +1037,7 @@ impl<'a> Printer<'a> {
         self.out.push(')');
     }
 
-    /// What a coercion the checker inserted stands for: `v` for `.Init(v)` and
+    /// What a coercion the checker inserted stands for: `v` for `.Initialized(v)` and
     /// `items` for `contents(items)`, which the source writes bare (`lang.md`
     /// 2.10). `None` for any other call, and when the options ask for every
     /// implicit argument: then the call is written whole.
@@ -1088,7 +1088,7 @@ impl<'a> Printer<'a> {
     }
 
     /// Writes the call `id` as the program writes it where it is an
-    /// operator: `x` for `nat(x)` where its place reads `x` so, and `a op b`
+    /// operator: `x` for `natural(x)` where its place reads `x` so, and `a operation b`
     /// for a function or a claim an operator stands for, in `{ }` where what
     /// stands around it would bind otherwise (`lang.md` 2.12). False, and
     /// nothing written, for any other call.
@@ -1104,7 +1104,7 @@ impl<'a> Printer<'a> {
             return false;
         }
         let args = self.store.terms(args).to_vec();
-        // A literal of `Int` is written as the number it is.
+        // A literal of `Integer` is written as the number it is.
         if let Some(text) = self.int_literal(fun, &args) {
             self.out.push_str(&text);
             return true;
@@ -1163,7 +1163,7 @@ impl<'a> Printer<'a> {
     }
 
     /// How an operand of an operator on numbers stands, given the other
-    /// operand, as the checker reads it (`lang.md` 2.12): `nat(x)` is
+    /// operand, as the checker reads it (`lang.md` 2.12): `natural(x)` is
     /// written `x` where the number is given, or where the other operand is
     /// a number of itself, which an operator of arithmetic is in a claim; an
     /// operator of arithmetic is given its number where the operator's is
@@ -1255,7 +1255,7 @@ impl<'a> Printer<'a> {
             .is_some_and(|call| call.numbers && !call.op.compares())
     }
 
-    /// The value `x` of a call `nat(x)` or `int(x)`.
+    /// The value `x` of a call `natural(x)` or `integer(x)`.
     fn reading(&self, fun: TermId, args: &[TermId]) -> Option<TermId> {
         let builtins = self.signature.builtins();
         let Some(Term::Global(id)) = self.store.term(fun) else {
@@ -1327,7 +1327,7 @@ impl<'a> Printer<'a> {
         }
     }
 
-    /// Whether a type is `Nat` or `Int`, by its former.
+    /// Whether a type is `Natural` or `Integer`, by its former.
     fn is_number_type(&self, ty: TermId) -> bool {
         let builtins = self.signature.builtins();
         let former = match self.store.term(ty) {
@@ -1392,7 +1392,7 @@ impl<'a> Printer<'a> {
         }
         self.term(fun, Place::Head, depth);
         let args = self.store.terms(args).to_vec();
-        // An argument whose binder is of `Nat` or `Int` is a number there.
+        // An argument whose binder is of `Natural` or `Integer` is a number there.
         let numbers: Vec<bool> = match self.options.operators && !self.options.implicits {
             true => self.slots(fun).iter().map(|slot| slot.number).collect(),
             false => Vec::new(),
@@ -1743,7 +1743,7 @@ impl<'a> Printer<'a> {
     }
 
     /// A some-type, written as the source writes it: the former with the
-    /// parameters left out not written, `Vec(T = u64)`. False, with nothing
+    /// parameters left out not written, `ArrayList(T = u64)`. False, with nothing
     /// written, for any other tuple type.
     fn some_type(&mut self, telescope: TelescopeId, depth: u32) -> bool {
         let Some((left, value)) = self.some_fields(telescope) else {
@@ -2192,7 +2192,7 @@ impl<'a> Printer<'a> {
     }
 
     /// What a global that renames a definition of another module stands
-    /// for: `pub Vec = std.vec.Vec;` has the body `std.vec.Vec`, a name
+    /// for: `public ArrayList = std.array_list.ArrayList;` has the body `std.array_list.ArrayList`, a name
     /// written behind its module. A renaming of a renaming is followed to
     /// the end. Any other global is not a renaming.
     fn alias_target(&self, id: GlobalId) -> Option<TermId> {

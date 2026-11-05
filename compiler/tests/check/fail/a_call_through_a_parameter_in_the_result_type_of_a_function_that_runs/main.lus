@@ -7,18 +7,18 @@ h = function (k: function (x: u64) -> u64) -> u64 { a = k(x = 1); a };
 
 through = function (k: function (x: u64) -> u64) -> (value: u64, same: k(x = 1) == k(x = 1)) {
     //~^ ERROR LUS4021
-    (value = 0, same = .Refl)
+    (value = 0, same = .Reflexivity)
 };
 
 given = function (k: function (x: u64) -> u64) -> (value: u64, same: h(k) == h(k)) {
     //~^ ERROR LUS4021
-    (value = 0, same = .Refl)
+    (value = 0, same = .Reflexivity)
 };
 
-pub extern make: function (k: function (x: u64) -> u64) -> (value: u64, same: k(x = 1) == k(x = 1));
+public external make: function (k: function (x: u64) -> u64) -> (value: u64, same: k(x = 1) == k(x = 1));
 //~^ ERROR LUS4021
 
-pub extern checked: function (k: function (x: u64) -> u64, same: k(x = 1) == k(x = 1)) -> u64;
+public external checked: function (k: function (x: u64) -> u64, same: k(x = 1) == k(x = 1)) -> u64;
 //~^ ERROR LUS4021
 
 passed = function (k: function (x: u64) -> u64) -> (value: u64, same: k(x = 1) == k(x = 1)) {

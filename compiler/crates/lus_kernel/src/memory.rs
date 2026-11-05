@@ -1,5 +1,5 @@
 //! The memory the strict evaluator runs in (`lang.md` 2.15): the cells that
-//! a `const` makes while it is computed.
+//! a `constant` makes while it is computed.
 //!
 //! An address is a symbol, never a number: the variable that the cell was
 //! made with, and a place inside a cell is that symbol with the path to it:
@@ -55,9 +55,9 @@ pub(crate) enum Head {
 pub(crate) enum Step {
     /// The field of that number of a record.
     Field(usize),
-    /// The cell at `index` of an array of `len` cells.
+    /// The cell at `index` of an array of `count` cells.
     Index { index: u64, len: u64 },
-    /// The `count` cells from `from` on of an array of `len` cells.
+    /// The `count` cells from `from` on of an array of `count` cells.
     Range { from: u64, count: u64, len: u64 },
 }
 
@@ -163,7 +163,7 @@ fn part_of(content: &Content, step: Step, parts: &Parts) -> Result<Content, Faul
     }
 }
 
-/// The indices `from..from + count` of a list of `len`.
+/// The indices `from..from + count` of a list of `count`.
 fn span(from: u64, count: u64, len: usize) -> Result<std::ops::Range<usize>, Fault> {
     let start = usize::try_from(from).map_err(|_| Fault::Wrong)?;
     let count = usize::try_from(count).map_err(|_| Fault::Wrong)?;
@@ -373,7 +373,7 @@ impl Memory {
     /// Clones the whole content of the cell before it reads, a deep copy of every
     /// node of an array or a record (a value inside is shared), so linear in the size
     /// of the cell on every call, however small the place; then one step of
-    /// [`part_of`] for each step of the path, each cloning the part it reaches. A
+    /// [`part_product`] for each step of the path, each cloning the part it reaches. A
     /// read of one cell of an array of `n` costs `n`; `n` reads cost the square.
     ///
     /// # Mirrors
@@ -405,7 +405,7 @@ impl Memory {
     ///
     /// One step of [`part_in`] down the path, which on the first write inside a value
     /// takes the value apart into its parts (a list into its items, a record into its
-    /// fields, an empty array cell into `len` empty cells), linear in what it spreads
+    /// fields, an empty array cell into `count` empty cells), linear in what it spreads
     /// and bounded by [`MAX_SLOTS`]. Then it walks the slots of the content replaced
     /// and of the content put, linear in their nodes, so a write of a whole array
     /// costs its length. A range splices its cells: linear in the range and the

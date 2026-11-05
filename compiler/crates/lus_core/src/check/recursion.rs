@@ -15,8 +15,8 @@
 //! unfolds them as it does a body. [`fix_unproved`] reads one `Fix` alone.
 //!
 //! The pass reads terms, and replays each `match` the way typing does, so that
-//! a variable a branch made equal to a piece counts as one: in `acc_below` the
-//! branch `le_refl` says that `m` is the predecessor that the `succ` branch
+//! a variable a branch made equal to a piece counts as one: in `every_natural_below_is_accessible` the
+//! branch `view_less_or_equal_is_reflexive` says that `m` is the predecessor that the `successor` branch
 //! bound, and the call goes down on it (`lang.md` 2.6 and 2.8). A term the
 //! replay cannot type teaches nothing, and the walk goes on with what the term
 //! alone says, which only ever refuses more.
@@ -128,7 +128,7 @@ struct Found {
 ///
 /// A declared type is a term the checker reads and may unfold, so a `loop` or
 /// a local function written in it owes its end as one in a body does
-/// (`lang.md` 2.8): an `extern`, a forward declaration and `name: T = ...`
+/// (`lang.md` 2.8): an `external`, a forward declaration and `name: T = ...`
 /// all write one. A type stands under no binder and has no self name.
 fn run_globals<'r>(
     cx: &mut Cx<'r>,
@@ -268,7 +268,7 @@ struct Group<'r> {
 }
 
 /// The group of one cycle of forward declarations. A global with no body
-/// (an `extern`, an `axiom`, a declaration whose definition has not come) is
+/// (an `external`, an `axiom`, a declaration whose definition has not come) is
 /// no member of it.
 fn globals_group<'r>(cx: &Cx<'r>, cycle: &[GlobalId]) -> Result<Group<'r>, CoreError> {
     let mut globals = Vec::new();
@@ -678,7 +678,7 @@ fn first_failure<'r>(
             // (`lang.md` 2.14).
             if group.members.len() > 1 {
                 return Some(error.note(
-                    "a cycle of forward declarations writes its fuel: `fuel: Acc(Lt, m) = wf_nat()` on each function, and `fuel = fuel.below(_)` at each call inside the cycle",
+                    "a cycle of forward declarations writes its fuel: `fuel: Acc(NaturalLess, m) = wf_nat()` on each function, and `fuel = fuel.below(_)` at each call inside the cycle",
                 ));
             }
             return Some(error.note("write a `fuel` or a `loop`"));
@@ -970,7 +970,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         self.locals = Some(locals);
     }
 
-    /// Leaves every binder past `len`.
+    /// Leaves every binder past `count`.
     fn truncate(&mut self, len: usize) {
         self.ranks.truncate(len);
         if let Some(locals) = self.locals.as_mut() {
@@ -1453,7 +1453,7 @@ impl<'a, 'r> Walk<'a, 'r> {
 
     /// Reads what the branch taught. A definition is an equation, so a
     /// variable the branch made equal to a piece is a piece, and so is the
-    /// one on the other side of the equation: `le_refl` says that `m` and the
+    /// one on the other side of the equation: `view_less_or_equal_is_reflexive` says that `m` and the
     /// predecessor `n1` are the same number, whichever of the two the replay
     /// wrote down (`lang.md` 2.6). One equation may name what another made a
     /// piece, so this repeats until nothing changes.

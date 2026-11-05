@@ -10,7 +10,7 @@
 //! (`lang.md` 3.2).
 //!
 //! `number`, `moved`, `moved_back` and `from_number` are declared here as
-//! `address`, `with_address`, `with_address_back` and `from_exposed` of the
+//! `address`, `with_address`, `moving_back_to_own_number_restores_address` and `from_exposed` of the
 //! library are, with what a test needs of each.
 //!
 //! Where the kernel refuses a program here that the elaborator and the
@@ -23,17 +23,17 @@ const FILE: &str = "elab_tokens_equations";
 
 /// The declarations every program here starts with.
 const ADDRESSES: &str = "\
-pub extern number: function (at: Ref(u64)) -> u64;
-pub extern moved: function (at: Ref(u64), a: u64, not_null: nat(a) != 0)
-    -> (to: Ref(u64), same: number(at = to) == a);
-pub extern moved_back: function (
-    at: Ref(u64),
+public external number: function (at: Pointer(u64)) -> u64;
+public external moved: function (at: Pointer(u64), a: u64, not_null: natural(a) != 0)
+    -> (to: Pointer(u64), same: number(at = to) == a);
+public external moved_back: function (
+    at: Pointer(u64),
     a: u64,
-    not_null: nat(a) != 0,
-    same: nat(a) == nat(number(at)),
+    not_null: natural(a) != 0,
+    same: natural(a) == natural(number(at)),
 ) -> Equal(moved(at, a, not_null = not_null).to, at);
-pub extern from_number: function (a: u64, at: ghost Ref(u64), same: nat(a) == nat(number(at)))
-    -> (back: Ref(u64), is: Equal(back, at));
+public external from_number: function (a: u64, at: ghost Pointer(u64), same: natural(a) == natural(number(at)))
+    -> (back: Pointer(u64), is: Equal(back, at));
 ";
 
 fn passes(name: &str, text: &str, refusals: &[&str]) -> Out {
@@ -50,22 +50,22 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
 fn an_equation_bound_to_a_name_answers_the_request() {
     let out = passes(
         "an_equation_bound_to_a_name_answers_the_request",
-        "pub through = function (\n\
-         \x20   p: Ref(u64),\n\
+        "public through = function (\n\
+         \x20   p: Pointer(u64),\n\
          \x20   a: u64,\n\
          \x20   x: ghost u64,\n\
-         \x20   not_null: nat(a) != 0,\n\
-         \x20   same: nat(a) == nat(number(at = p)),\n\
+         \x20   not_null: natural(a) != 0,\n\
+         \x20   same: natural(a) == natural(number(at = p)),\n\
          \x20   access: Access(p, x),\n\
          ) -> (got: u64, access: Access(p, x)) {\n\
          \x20   (to = q) = moved(at = p, a, not_null = not_null);\n\
          \x20   is = moved_back(a, not_null, same, at = p);\n\
-         \x20   value = q.deref;\n\
+         \x20   value = q.dereference;\n\
          \x20   (got = value)\n\
          };\n",
         &[],
     );
-    assert!(out.dump.contains("cast(Ref(u64), p,"), "{}", out.dump);
+    assert!(out.dump.contains("cast(Pointer(u64), p,"), "{}", out.dump);
 }
 
 /// The equation is a field of a result that was taken apart, and has no
@@ -75,16 +75,16 @@ fn an_equation_bound_to_a_name_answers_the_request() {
 fn an_equation_that_is_a_field_of_a_result_answers_the_request() {
     let out = passes(
         "an_equation_that_is_a_field_of_a_result_answers_the_request",
-        "pub through = function (p: Ref(u64), x: ghost u64, access: Access(p, x))\n\
+        "public through = function (p: Pointer(u64), x: ghost u64, access: Access(p, x))\n\
          \x20   -> (got: u64, access: Access(p, x)) {\n\
          \x20   a = number(at = p);\n\
          \x20   (back) = from_number(a, at = p);\n\
-         \x20   value = back.deref;\n\
+         \x20   value = back.dereference;\n\
          \x20   (got = value)\n\
          };\n",
         &[],
     );
-    assert!(out.dump.contains("cast(Ref(u64), p,"), "{}", out.dump);
+    assert!(out.dump.contains("cast(Pointer(u64), p,"), "{}", out.dump);
 }
 
 /// The proof of the equation holds a `_`: a hole whose type is fixed, so
@@ -93,22 +93,22 @@ fn an_equation_that_is_a_field_of_a_result_answers_the_request() {
 fn an_equation_whose_proof_holds_a_hole_answers_the_request() {
     let out = passes(
         "an_equation_whose_proof_holds_a_hole_answers_the_request",
-        "pub through = function (\n\
-         \x20   p: Ref(u64),\n\
+        "public through = function (\n\
+         \x20   p: Pointer(u64),\n\
          \x20   a: u64,\n\
          \x20   x: ghost u64,\n\
-         \x20   not_null: nat(a) != 0,\n\
-         \x20   same: nat(a) == nat(number(at = p)),\n\
+         \x20   not_null: natural(a) != 0,\n\
+         \x20   same: natural(a) == natural(number(at = p)),\n\
          \x20   access: Access(p, x),\n\
          ) -> (got: u64, access: Access(p, x)) {\n\
          \x20   (to = q) = moved(at = p, a, not_null = not_null);\n\
          \x20   is = moved_back(a, not_null, _, at = p);\n\
-         \x20   value = q.deref;\n\
+         \x20   value = q.dereference;\n\
          \x20   (got = value)\n\
          };\n",
         &[],
     );
-    assert!(out.dump.contains("cast(Ref(u64), p,"), "{}", out.dump);
+    assert!(out.dump.contains("cast(Pointer(u64), p,"), "{}", out.dump);
 }
 
 /// The address that is read is the result of a call that left a proof out,
@@ -119,22 +119,22 @@ fn an_equation_whose_proof_holds_a_hole_answers_the_request() {
 fn two_holes_of_one_goal_are_one_proof_in_the_equation() {
     let out = passes(
         "two_holes_of_one_goal_are_one_proof_in_the_equation",
-        "pub through = function (\n\
-         \x20   p: Ref(u64),\n\
+        "public through = function (\n\
+         \x20   p: Pointer(u64),\n\
          \x20   a: u64,\n\
          \x20   x: ghost u64,\n\
-         \x20   above: 0 < nat(a),\n\
-         \x20   same: nat(a) == nat(number(at = p)),\n\
+         \x20   above: 0 < natural(a),\n\
+         \x20   same: natural(a) == natural(number(at = p)),\n\
          \x20   access: Access(p, x),\n\
          ) -> (got: u64, access: Access(p, x)) {\n\
          \x20   (to = q) = moved(at = p, a);\n\
          \x20   is = moved_back(a, _, _, at = p);\n\
-         \x20   value = q.deref;\n\
+         \x20   value = q.dereference;\n\
          \x20   (got = value)\n\
          };\n",
         &[],
     );
-    assert!(out.dump.contains("cast(Ref(u64), p,"), "{}", out.dump);
+    assert!(out.dump.contains("cast(Pointer(u64), p,"), "{}", out.dump);
 }
 
 /// The equation is about an address moved twice: the first step is inside
@@ -145,33 +145,33 @@ fn two_holes_of_one_goal_are_one_proof_in_the_equation() {
 fn an_equation_under_a_field_of_a_call_answers_the_request() {
     let out = passes(
         "an_equation_under_a_field_of_a_call_answers_the_request",
-        "pub extern moved_twice: function (\n\
-         \x20   at: Ref(u64),\n\
+        "public external moved_twice: function (\n\
+         \x20   at: Pointer(u64),\n\
          \x20   a: u64,\n\
          \x20   b: u64,\n\
-         \x20   first: nat(a) != 0,\n\
-         \x20   second: nat(b) != 0,\n\
-         \x20   same: nat(b) == nat(number(at)),\n\
+         \x20   first: natural(a) != 0,\n\
+         \x20   second: natural(b) != 0,\n\
+         \x20   same: natural(b) == natural(number(at)),\n\
          ) -> Equal(moved(at = moved(at, a, not_null = first).to, a = b, not_null = second).to, at);\n\
-         pub through = function (\n\
-         \x20   p: Ref(u64),\n\
+         public through = function (\n\
+         \x20   p: Pointer(u64),\n\
          \x20   a: u64,\n\
          \x20   b: u64,\n\
          \x20   x: ghost u64,\n\
-         \x20   first: nat(a) != 0,\n\
-         \x20   second: nat(b) != 0,\n\
-         \x20   same: nat(b) == nat(number(at = p)),\n\
+         \x20   first: natural(a) != 0,\n\
+         \x20   second: natural(b) != 0,\n\
+         \x20   same: natural(b) == natural(number(at = p)),\n\
          \x20   access: Access(p, x),\n\
          ) -> (got: u64, access: Access(p, x)) {\n\
          \x20   (to = tagged) = moved(at = p, a, not_null = first);\n\
          \x20   (to = back) = moved(at = tagged, a = b, not_null = second);\n\
          \x20   is = moved_twice(a, b, first, second, same, at = p);\n\
-         \x20   value = back.deref;\n\
+         \x20   value = back.dereference;\n\
          \x20   (got = value)\n\
          };\n",
         &[],
     );
-    assert!(out.dump.contains("cast(Ref(u64), p,"), "{}", out.dump);
+    assert!(out.dump.contains("cast(Pointer(u64), p,"), "{}", out.dump);
 }
 
 /// A hole that the equation needs and that does not hold is the error, at
@@ -182,20 +182,20 @@ fn a_hole_of_the_equation_that_fails_is_the_error() {
     let out = fails(
         "a_hole_of_the_equation_that_fails_is_the_error",
         "LUS3001",
-        "pub through = function (\n\
-         \x20   p: Ref(u64),\n\
+        "public through = function (\n\
+         \x20   p: Pointer(u64),\n\
          \x20   a: u64,\n\
          \x20   x: ghost u64,\n\
-         \x20   same: nat(a) == nat(number(at = p)),\n\
+         \x20   same: natural(a) == natural(number(at = p)),\n\
          \x20   access: Access(p, x),\n\
          ) -> (got: u64, access: Access(p, x)) {\n\
          \x20   (to = q) = moved(at = p, a);\n\
          \x20   is = moved_back(a, _, _, at = p);\n\
-         \x20   value = q.deref;\n\
+         \x20   value = q.dereference;\n\
          \x20   (got = value)\n\
          };\n",
     );
-    assert!(out.text.contains("nat(a) != 0"), "{}", out.text);
+    assert!(out.text.contains("natural(a) != 0"), "{}", out.text);
 }
 
 /// With no equation in scope nothing says that `q` is the address of the
@@ -206,11 +206,11 @@ fn an_address_with_no_equation_is_not_known_to_be_the_one_held() {
     let out = fails(
         "an_address_with_no_equation_is_not_known_to_be_the_one_held",
         "LUS4008",
-        "pub through = function (a: u64, not_null: nat(a) != 0) -> (got: u64) {\n\
+        "public through = function (a: u64, not_null: natural(a) != 0) -> (got: u64) {\n\
          \x20   cell: u64 = 7;\n\
-         \x20   p = cell.ref;\n\
+         \x20   p = cell.pointer;\n\
          \x20   (to = q) = moved(at = p, a, not_null = not_null);\n\
-         \x20   value = q.deref;\n\
+         \x20   value = q.dereference;\n\
          \x20   (got = value)\n\
          };\n",
     );
@@ -224,10 +224,10 @@ fn an_address_with_no_equation_is_not_known_to_be_the_one_held() {
 fn a_branch_that_reads_through_a_whole_access_gives_it_back() {
     passes(
         "a_branch_that_reads_through_a_whole_access_gives_it_back",
-        "pub peek = function (at: Ref(u64), x: ghost u64, n: u64, access: Access(at, x))\n\
+        "public peek = function (at: Pointer(u64), x: ghost u64, n: u64, access: Access(at, x))\n\
          \x20   -> (value: u64, access) {\n\
-         \x20   value: u64 = match std.machine.eq(a = n, b = n) {\n\
-         \x20       .Yes { at.deref }\n\
+         \x20   value: u64 = match std.machine.equal(a = n, b = n) {\n\
+         \x20       .Yes { at.dereference }\n\
          \x20       .No { n }\n\
          \x20   };\n\
          \x20   (value)\n\

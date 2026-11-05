@@ -1,8 +1,8 @@
 //! How the closure reads a call before it goes in (`lang.md` 3.2: both sides
 //! and every hypothesis are brought to normal form first).
 //!
-//! Every test is written against the `Nat` and `add` of the core's fixture,
-//! with `add` an ordinary definition that matches on its first argument, and
+//! Every test is written against the `Natural` and `natural_sum` of the core's fixture,
+//! with `natural_sum` an ordinary definition that matches on its first argument, and
 //! against small definitions that call one another. The values stand under
 //! two variables, `x` at level 0 and `r` at level 1.
 
@@ -26,7 +26,7 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
     }
 }
 
-/// `name = function (x: Nat) -> Nat { body };`, where `body` is written
+/// `name = function (x: Natural) -> Natural { body };`, where `body` is written
 /// under `x` alone.
 fn one_place(p: &mut Prelude, name: &str, body: impl Fn(&mut Prelude) -> TermId) -> GlobalId {
     let nat = p.nat_ty;
@@ -38,7 +38,7 @@ fn one_place(p: &mut Prelude, name: &str, body: impl Fn(&mut Prelude) -> TermId)
     p.b.define(name, ty, value)
 }
 
-/// `name = function (x: Nat) -> Nat { next(x) };`
+/// `name = function (x: Natural) -> Natural { next(x) };`
 fn forward(p: &mut Prelude, name: &str, next: GlobalId) -> GlobalId {
     one_place(p, name, |p| {
         let x = p.b.var(0);
@@ -47,7 +47,7 @@ fn forward(p: &mut Prelude, name: &str, next: GlobalId) -> GlobalId {
 }
 
 /// A chain of `links` definitions, each of which calls the next with its
-/// argument, and the last of which gives `succ(x)`. It gives the first.
+/// argument, and the last of which gives `successor(x)`. It gives the first.
 fn chain(p: &mut Prelude, links: u32) -> GlobalId {
     let succ = p.succ;
     let mut next = one_place(p, "last", |p| {
@@ -96,7 +96,7 @@ impl<'r> Run<'r> {
 
 #[test]
 fn a_call_that_computes_to_a_variable_is_read_as_the_variable() {
-    // `add(zero, r)` matches on `zero` and gives `r`, as `append(nil, r)`
+    // `natural_sum(zero, r)` matches on `zero` and gives `r`, as `append(nil, r)`
     // gives `r`: the call is `r` and nothing else.
     let region = Region::new();
     let mut p = Prelude::new(false);
@@ -114,7 +114,7 @@ fn a_call_that_computes_to_a_variable_is_read_as_the_variable() {
 
 #[test]
 fn a_call_that_unfolds_to_a_match_on_a_variable_stays_as_it_was_written() {
-    // `twice(x) = add(x, x)`: `add` waits on `x`, which is open, so the way
+    // `twice(x) = natural_sum(x, x)`: `natural_sum` waits on `x`, which is open, so the way
     // ends stuck and the last call met on it stands for the value.
     let region = Region::new();
     let mut p = Prelude::new(false);
@@ -132,7 +132,7 @@ fn a_call_that_unfolds_to_a_match_on_a_variable_stays_as_it_was_written() {
         "{read:?}"
     );
     // `x` stands at level 0 of two, so it is written as index 1.
-    assert_eq!(run.show(&read), "add(#1, #1)");
+    assert_eq!(run.show(&read), "natural_sum(#1, #1)");
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn sixty_four_unfoldings_are_the_budget() {
     assert!(matches!(read, Value::Ctor(..)), "{read:?}");
 
     // One link more, and the budget runs out on the way: the last call met
-    // stands for the value, and it is a call of a link and not `succ`.
+    // stands for the value, and it is a call of a link and not `successor`.
     let region = Region::new();
     let mut p = Prelude::new(false);
     let first = chain(&mut p, 65);

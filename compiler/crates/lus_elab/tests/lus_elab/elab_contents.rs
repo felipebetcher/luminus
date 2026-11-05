@@ -1,5 +1,5 @@
 //! The steps of the contents (`lang.md` 3.1, "Contents") against the real
-//! prelude: the functions, the lemmas and `eq_nat` are the ones
+//! prelude: the functions, the lemmas and `decide_natural_equal` are the ones
 //! `std/prelude.lus` defines, found by the names the checker knows
 //! (`lang.md` 2.11), and every proof a step builds is typed by the core.
 //!
@@ -28,16 +28,16 @@ const PROBE: &str = "\
 probe = function (
     T: Type,
     items: List(T),
-    spare: Nat,
-    index: Nat,
+    spare: Natural,
+    index: Natural,
     x: T,
     in_bounds: index < length(items),
-    j: Nat,
-    cut: Nat,
+    j: Natural,
+    cut: Natural,
     fits: cut <= length(items),
     in_left: j < cut,
 ) -> index == index {
-    .Refl
+    .Reflexivity
 };
 ";
 
@@ -235,9 +235,9 @@ impl<'r> Fx<'_, 'r> {
         G(self.names.length, vec![t, list])
     }
     fn add(&self, a: E, b: E) -> E {
-        G(set(self.b.global(Known::PreludeAdd), "add"), vec![a, b])
+        G(set(self.b.global(Known::PreludeAdd), "natural_sum"), vec![a, b])
     }
-    /// The content of a `Vec` after `set(index, x)`.
+    /// The content of a `ArrayList` after `set(index, x)`.
     fn vec_after_set(&self) -> E {
         self.update(
             self.append(

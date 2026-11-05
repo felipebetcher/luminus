@@ -8,7 +8,7 @@
 
 Ops = free type { Ops(Right: tracked Type, pass: function (right: Right) -> (right)) };
 Hold = type (O: Ops) { Hold(at: u64, right: O.Right) };
-through = function (O: const Ops, on: Hold(O)) -> (on) {
+through = function (O: constant Ops, on: Hold(O)) -> (on) {
     .Hold(at, right = r) = on;
     (right = back) = O.pass(right = r);
     (on = .Hold(at, right = back))

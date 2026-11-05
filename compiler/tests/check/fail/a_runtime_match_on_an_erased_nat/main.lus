@@ -1,12 +1,12 @@
-// `Nat` is of class `ghost`, so `n` is erased, and both of its constructors fit
+// `Natural` is of class `ghost`, so `n` is erased, and both of its constructors fit
 // its type. Rule 5 of lang.md 1.3 allows a runtime `match` on an erased value
 // only when at most one constructor fits, so the `match` is an error. `bad`
 // answers a `u64`, so it runs and the error is reported. The marker is on the
 // `match`.
 
-bad = function (n: Nat, x: u64) -> u64 {
+bad = function (n: Natural, x: u64) -> u64 {
     match n {   //~ ERROR LUS4003
         .Zero { x }
-        .Succ(pred) { x }
+        .Successor(predecessor) { x }
     }
 };

@@ -6,7 +6,7 @@
 //! every call as it was written; `Unfolded` forces at every node, which is how
 //! a test sees what a branch taught the context.
 //!
-//! The classes the passes read here are those of `lang.md` 1.3, rule 2: `Nat`
+//! The classes the passes read here are those of `lang.md` 1.3, rule 2: `Natural`
 //! is `ghost`, a `u64` declared `free Type` is `free`, a `Heap` declared `linear Type` is
 //! `linear`, and a variable of bare `Type` is not known and counts as `linear`.
 
@@ -216,7 +216,7 @@ impl<'r> Run<'r> {
 
 // ---- the fixture ------------------------------------------------------------
 
-/// `Vect(A: Type)` indexed by a `Nat`, with `vnil` and `vcons`: a type whose
+/// `Vect(A: Type)` indexed by a `Natural`, with `vnil` and `vcons`: a type whose
 /// constructor has parameters, fields and a result index.
 struct Vect {
     type_con: TypeConId,
@@ -235,7 +235,7 @@ fn declare_vect(p: &mut Prelude) -> Vect {
     let zero = p.b.ctor(p.zero);
     let vnil = p.b.declare_ctor(type_con, "vnil", &[], &[zero]);
 
-    // vcons(k: Nat, head: A, tail: Vect(A, k)) : Vect(A, succ(k))
+    // vcons(k: Natural, head: A, tail: Vect(A, k)) : Vect(A, succ(k))
     let k = p.b.written(Written::None, "k", nat_ty);
     // Under [A, k]: `A` is index 1.
     let a_in_head = p.b.var(1);
@@ -260,14 +260,14 @@ fn declare_vect(p: &mut Prelude) -> Vect {
     }
 }
 
-/// A tuple type `(free len: Nat, linear data: Vect(Nat, len))`: the type of its second
+/// A tuple type `(free count: Natural, linear data: Vect(Natural, count))`: the type of its second
 /// field mentions its first.
 fn vector_tuple(p: &mut Prelude, vect: &Vect) -> TermId {
     let nat_ty = p.nat_ty;
-    let len = p.b.written(Written::None, "len", nat_ty);
+    let len = p.b.written(Written::None, "count", nat_ty);
     let head = p.b.type_con(vect.type_con);
     let nat = p.b.type_con(p.nat);
-    // Under [len]: `len` is index 0.
+    // Under [len]: `count` is index 0.
     let len_in_ty = p.b.var(0);
     let data_ty = p.b.app(head, &[nat, len_in_ty]);
     let data = p.b.written(Written::Once, "data", data_ty);
@@ -276,9 +276,9 @@ fn vector_tuple(p: &mut Prelude, vect: &Vect) -> TermId {
 
 // ---- one rule for each form -------------------------------------------------
 
-/// The value form of a `const` is read by its items where the term says an
+/// The value form of a `constant` is read by its items where the term says an
 /// array: the term carries the proof of the length, which only 3.1 may
-/// decide (`lang.md` 2.15, 3.4), so `[1, 2]` stands for an `Array(Nat, n)`.
+/// decide (`lang.md` 2.15, 3.4), so `[1, 2]` stands for an `Array(Natural, n)`.
 #[test]
 fn the_value_form_of_a_const_array_is_read_by_its_items() {
     let region = Region::new();
@@ -297,7 +297,7 @@ fn the_value_form_of_a_const_array_is_read_by_its_items() {
         .cx
         .store_mut()
         .add(Term::Const(written, form), Origin::CHECKER);
-    assert_eq!(run.type_text(term), "Array(Nat, n)");
+    assert_eq!(run.type_text(term), "Array(Natural, n)");
 }
 
 #[test]
@@ -320,11 +320,11 @@ fn a_type_former_is_a_function_of_its_parameters_and_its_indices() {
     let nat = p.b.type_con(p.nat);
     let term = p.b.type_con(vect.type_con);
     let mut run = Run::of(p, &region);
-    // `Nat` takes neither, so it is a sort on its own.
+    // `Natural` takes neither, so it is a sort on its own.
     assert_eq!(run.type_text(nat), "Type");
     assert_eq!(
         run.type_text(term),
-        "function (A: ghost Type, n: Nat) -> Type"
+        "function (A: ghost Type, n: Natural) -> Type"
     );
 }
 
@@ -345,10 +345,10 @@ fn a_constructor_takes_the_parameters_of_its_type_and_then_its_fields() {
     );
     assert_eq!(
         run.type_text(vcons),
-        "function (A: ghost Type, k: Nat, head: A, tail: Vect(A, k)) -> Vect(A, succ(k))"
+        "function (A: ghost Type, k: Natural, head: A, tail: Vect(A, k)) -> Vect(A, successor(k))"
     );
     // A constructor with no parameter and no field is not a function at all.
-    assert_eq!(run.type_text(zero), "Nat");
+    assert_eq!(run.type_text(zero), "Natural");
 }
 
 #[test]
@@ -392,7 +392,7 @@ fn a_call_gives_the_result_under_the_arguments_it_was_given() {
     let region = Region::new();
     let mut p = Prelude::new(true);
     let vect = declare_vect(&mut p);
-    // replicate: function (A: Type, * n: Nat, * value: A) -> Vect(A, n)
+    // replicate: function (A: Type, * n: Natural, * value: A) -> Vect(A, n)
     let sort = p.b.sort();
     let a = p.b.erased("A", sort);
     let nat_ty = p.nat_ty;
@@ -412,7 +412,7 @@ fn a_call_gives_the_result_under_the_arguments_it_was_given() {
     let call = p.call(replicate, &[nat, three, zero]);
     let mut run = Run::of(p, &region);
     // The result mentions `n`, so it is the argument that was passed.
-    assert_eq!(run.type_text(call), "Vect(Nat, 3)");
+    assert_eq!(run.type_text(call), "Vect(Natural, 3)");
 }
 
 #[test]
@@ -443,13 +443,13 @@ fn a_lambda_is_the_function_type_of_its_telescope() {
     let nat_ty = p.nat_ty;
     let a = p.b.written(Written::None, "a", nat_ty);
     let b = p.b.written(Written::Once, "b", nat_ty);
-    // The body is the second parameter, so the result type is `Nat`.
+    // The body is the second parameter, so the result type is `Natural`.
     let body = p.b.var(0);
     let lam = p.b.lam(&[a, b], body);
     let mut run = Run::of(p, &region);
     assert_eq!(
         run.type_text(lam),
-        "function (a: Nat, b: linear Nat) -> Nat"
+        "function (a: Natural, b: linear Natural) -> Natural"
     );
 }
 
@@ -473,7 +473,7 @@ fn the_result_of_a_lambda_may_mention_its_own_parameters() {
     let mut run = Run::of(p, &region);
     assert_eq!(
         run.type_text(lam),
-        "function (A: ghost Type, n: Nat, items: Vect(A, n)) -> Vect(A, n)"
+        "function (A: ghost Type, n: Natural, items: Vect(A, n)) -> Vect(A, n)"
     );
 }
 
@@ -484,7 +484,7 @@ fn a_let_is_transparent_in_its_body() {
     let vect = declare_vect(&mut p);
     let nat_ty = p.nat_ty;
     let three = p.b.nat_lit(3);
-    // let n: Nat = 3; let items: Vect(Nat, n) = vnil(Nat); items;
+    // let n: Natural = 3; let items: Vect(Natural, n) = vnil(Natural); items;
     let head = p.b.type_con(vect.type_con);
     let nat = p.b.type_con(p.nat);
     // Under [n]: `n` is index 0.
@@ -499,7 +499,7 @@ fn a_let_is_transparent_in_its_body() {
     let term = p.b.let_in("n", nat_ty, three, inner);
     let mut run = Run::of(p, &region);
     // The type of the body is the declared type of `items`, with `n` in force.
-    assert_eq!(run.type_text(term), "Vect(Nat, 3)");
+    assert_eq!(run.type_text(term), "Vect(Natural, 3)");
 }
 
 #[test]
@@ -518,7 +518,7 @@ fn a_tuple_carries_the_type_it_was_written_with() {
     // Luminus: the second field is read through that name.
     assert_eq!(
         run.type_text(tuple),
-        "(len: Nat, data: linear Vect(Nat, len))"
+        "(count: Natural, data: linear Vect(Natural, count))"
     );
     // A tuple type is a type.
     assert_eq!(run.type_text(tuple_ty), "Type");
@@ -533,7 +533,7 @@ fn a_projection_reads_a_field_under_the_fields_before_it() {
     let mut run = Run::of(p, &region);
     let level = run.bind("v", tuple_ty);
     let base = run.at(level);
-    let len = run.p.b.name("len");
+    let len = run.p.b.name("count");
     let first = run
         .cx
         .store_mut()
@@ -543,9 +543,9 @@ fn a_projection_reads_a_field_under_the_fields_before_it() {
         .cx
         .store_mut()
         .add(Term::Proj(base, 1, data), Origin::CHECKER);
-    assert_eq!(run.type_text(first), "Nat");
+    assert_eq!(run.type_text(first), "Natural");
     // The type of the second field mentions the first, as a projection.
-    assert_eq!(run.type_text(second), "Vect(Nat, v.len)");
+    assert_eq!(run.type_text(second), "Vect(Natural, v.count)");
 
     // A field past the last one is a term that cannot be.
     let past = run
@@ -576,7 +576,7 @@ fn a_projection_of_a_type_with_one_constructor_stands_under_its_parameters() {
         .cx
         .store_mut()
         .add(Term::Proj(base, 1, second_name), Origin::CHECKER);
-    assert_eq!(run.type_text(first), "Nat");
+    assert_eq!(run.type_text(first), "Natural");
     assert_eq!(run.type_text(second), "Type");
 }
 
@@ -605,8 +605,8 @@ fn a_local_function_is_the_function_type_of_its_telescope() {
     let two = p.b.nat_lit(2);
     let call = p.b.app(fix, &[one, two]);
     let mut run = Run::of(p, &region);
-    assert_eq!(run.type_text(fix), "function (a: Nat, b: Nat) -> Nat");
-    assert_eq!(run.type_text(call), "Nat");
+    assert_eq!(run.type_text(fix), "function (a: Natural, b: Natural) -> Natural");
+    assert_eq!(run.type_text(call), "Natural");
 
     // The self name inside the body has the type of the function itself: the
     // body stands under the binders and then under the function.
@@ -615,7 +615,7 @@ fn a_local_function_is_the_function_type_of_its_telescope() {
     run.bind("y", nat_ty);
     let itself = run.bind_value("again", pi);
     let term = run.at(itself);
-    assert_eq!(run.type_text(term), "function (a: Nat, b: Nat) -> Nat");
+    assert_eq!(run.type_text(term), "function (a: Natural, b: Natural) -> Natural");
 }
 
 #[test]
@@ -636,29 +636,29 @@ fn a_function_of_no_parameter_has_a_function_type_and_its_call_the_result() {
     let looped =
         p.b.fix_of_kind("now", FixKind::Loop, &[], nat_ty, body, Unfold::Transparent);
     let mut run = Run::of(p, &region);
-    assert_eq!(run.type_text(lam), "function () -> Nat");
-    assert_eq!(run.type_text(call), "Nat");
-    assert_eq!(run.type_text(fix), "function () -> Nat");
-    assert_eq!(run.type_text(fix_call), "Nat");
-    assert_eq!(run.type_text(looped), "Nat");
+    assert_eq!(run.type_text(lam), "function () -> Natural");
+    assert_eq!(run.type_text(call), "Natural");
+    assert_eq!(run.type_text(fix), "function () -> Natural");
+    assert_eq!(run.type_text(fix_call), "Natural");
+    assert_eq!(run.type_text(looped), "Natural");
 }
 
 #[test]
 fn a_literal_has_the_type_it_carries_or_the_checker_knows() {
     let region = Region::new();
-    // `Integer` of `machine.lus` and `extern Str: Type;` of `effects.lus`:
-    // a literal of an integer type is of `Integer` at its keys, and a string
-    // is of `Str` behind `Ref` of `memory.lus`.
+    // `MachineInteger` of `machine.lus` and `external Text: Type;` of `effects.lus`:
+    // a literal of an integer type is of `MachineInteger` at its keys, and a string
+    // is of `Text` behind `Pointer` of `memory.lus`.
     let mut p = Prelude::new(true);
     p.b.integers();
     let sort = p.b.sort();
-    let str_type = p.b.declare("Str", sort);
+    let str_type = p.b.declare("Text", sort);
     let sort = p.b.sort();
     let pointee = p.b.erased("T", sort);
     let sort = p.b.sort();
     let ref_ty = p.b.pi(&[pointee], sort);
     let ref_type =
-        p.b.declare_global("Ref", ref_ty, None, Unfold::Transparent, GlobalKind::Extern);
+        p.b.declare_global("Pointer", ref_ty, None, Unfold::Transparent, GlobalKind::Extern);
     p.b.signature
         .builtins_mut()
         .set(Known::EffectsStr, Found::Global(str_type));
@@ -669,10 +669,10 @@ fn a_literal_has_the_type_it_carries_or_the_checker_knows() {
     let word = p.b.u64_lit(7);
     let text = p.b.str_lit("hello");
     let mut run = Run::of(p, &region);
-    assert_eq!(run.type_text(three), "Nat");
-    assert_eq!(run.type_text(word), "Integer(Unsigned, W64)");
+    assert_eq!(run.type_text(three), "Natural");
+    assert_eq!(run.type_text(word), "MachineInteger(Unsigned, Bits64)");
     // A string literal is the address of its bytes (`lang.md` 2.11).
-    assert_eq!(run.type_text(text), "Ref(Str)");
+    assert_eq!(run.type_text(text), "Pointer(Text)");
 }
 
 #[test]
@@ -699,11 +699,11 @@ fn a_metavariable_has_no_type_in_core() {
 
 // ---- `match` ----------------------------------------------------------------
 
-/// `match n { zero => 0; succ(k) => k; }` on a variable `n: Nat`, with
+/// `match n { zero => 0; successor(k) => k; }` on a variable `n: Natural`, with
 /// `T: Type` and `v: Vect(T, n)` in scope around it. The scope is [T, n, v].
 struct OnNat<'r> {
     run: Run<'r>,
-    /// The `match`, whose motive is `Nat`.
+    /// The `match`, whose motive is `Natural`.
     term: TermId,
     /// The level of `v`.
     v: Lvl,
@@ -744,7 +744,7 @@ fn on_nat(region: &Region) -> OnNat<'_> {
 fn a_match_has_the_type_of_its_motive_at_the_scrutinee() {
     let region = Region::new();
     let mut on = on_nat(&region);
-    assert_eq!(on.run.type_text(on.term), "Nat");
+    assert_eq!(on.run.type_text(on.term), "Natural");
 }
 
 #[test]
@@ -757,15 +757,15 @@ fn a_branch_reads_a_variable_at_the_type_the_refinement_gives_it() {
 
     let entered = on.run.enter(on.term, 1, &["k"]);
     assert_eq!(entered.fields.len(), 1);
-    // `k` is a `Nat`, which is of class `ghost` (`lang.md` 1.3, rule 2).
+    // `k` is a `Natural`, which is of class `ghost` (`lang.md` 1.3, rule 2).
     assert_eq!(
         entered.fields.first().map(|field| field.1),
         Some(Class::Zero)
     );
     assert_eq!(entered.scrutinee, Some(on.n));
-    // The scrutinee is `succ(k)` in this branch, so `v` is read at that type.
+    // The scrutinee is `successor(k)` in this branch, so `v` is read at that type.
     let inside = on.run.at(on.v);
-    assert_eq!(on.run.type_text_under_defs(inside), "Vect(T, succ(k))");
+    assert_eq!(on.run.type_text_under_defs(inside), "Vect(T, successor(k))");
     // Folded, the type is still written with the name the context gave it.
     assert_eq!(on.run.type_text(inside), "Vect(T, n)");
 
@@ -811,11 +811,11 @@ fn entering_and_leaving_a_branch_leaves_everything_as_it_was() {
     let second = on.run.enter(inner, 1, &["j"]);
     assert_eq!(on.run.locals.len(), locals + 2);
     assert_eq!(on.run.cx.def_count(), defs + 2);
-    // `n` is `succ(k)` and `k` is `succ(j)`, so `v` is read at both.
+    // `n` is `successor(k)` and `k` is `successor(j)`, so `v` is read at both.
     let inside = on.run.at(on.v);
     assert_eq!(
         on.run.type_text_under_defs(inside),
-        "Vect(T, succ(succ(j)))"
+        "Vect(T, successor(successor(j)))"
     );
 
     on.run.leave(second);
@@ -828,8 +828,8 @@ fn entering_and_leaving_a_branch_leaves_everything_as_it_was() {
     assert_eq!(on.run.type_text(term), before);
 }
 
-/// `match x { zero => x; succ(_) => x; }` on the variable at a level, with the
-/// motive `Nat`. It is built where the scope now stands.
+/// `match x { zero => x; successor(_) => x; }` on the variable at a level, with the
+/// motive `Natural`. It is built where the scope now stands.
 fn match_on_nat(run: &mut Run, level: Lvl) -> TermId {
     let scrutinee = run.at(level);
     let (nat, zero, succ, nat_ty) = (run.p.nat, run.p.zero, run.p.succ, run.p.nat_ty);
@@ -869,10 +869,10 @@ fn match_on_nat(run: &mut Run, level: Lvl) -> TermId {
 }
 
 /// `match v { vnil => 0; vcons(k, head, tail) => 0; }` on `v: Vect(T, n)`,
-/// with `T: Type` and `n: Nat` in scope around it. The scope is [T, n, v].
+/// with `T: Type` and `n: Natural` in scope around it. The scope is [T, n, v].
 struct OnVect<'r> {
     run: Run<'r>,
-    /// The `match`, whose motive is `Nat`.
+    /// The `match`, whose motive is `Natural`.
     term: TermId,
     /// The level of `n`, which the branch of `vcons` refines.
     n: Lvl,
@@ -916,11 +916,11 @@ fn a_branch_learns_what_index_unification_says() {
     let Some(&(tail, _)) = entered.fields.get(2) else {
         panic!("the branch bound no third field");
     };
-    // `n` is still a `Nat`, and it now stands for `succ(k)`.
+    // `n` is still a `Natural`, and it now stands for `successor(k)`.
     let use_n = run.at(n);
-    assert_eq!(run.type_text(use_n), "Nat");
+    assert_eq!(run.type_text(use_n), "Natural");
     let value = run.value(use_n);
-    assert_eq!(run.show_with(&value, QuoteMode::Unfolded), "succ(k)");
+    assert_eq!(run.show_with(&value, QuoteMode::Unfolded), "successor(k)");
     // The type of the third field is under the ones before it.
     let use_tail = run.at(tail);
     assert_eq!(run.type_text_under_defs(use_tail), "Vect(T, k)");
@@ -937,7 +937,7 @@ fn a_branch_learns_what_index_unification_says() {
 #[test]
 fn a_branch_that_index_unification_rules_out_cannot_be_reached() {
     let region = Region::new();
-    // match v { vnil => 0; } on v: Vect(T, succ(m)): `zero = succ(m)` is `No`.
+    // match v { vnil => 0; } on v: Vect(T, succ(m)): `zero = successor(m)` is `No`.
     let mut p = Prelude::new(true);
     let vect = declare_vect(&mut p);
     let nat_ty = p.nat_ty;
@@ -968,8 +968,8 @@ fn a_branch_that_index_unification_rules_out_cannot_be_reached() {
 }
 
 /// `match v { vnil => 0; vcons(k, head, tail) with hypotheses => 0 }` on
-/// `v: Vect(T, add(1, 2))` under `[T, v]`: the copy, for `a = 1` and
-/// `b = 2`, of a body checked on `Vect(T, add(a, b))`, where `add(a, b) =
+/// `v: Vect(T, natural_sum(1, 2))` under `[T, v]`: the copy, for `a = 1` and
+/// `b = 2`, of a body checked on `Vect(T, natural_sum(a, b))`, where `natural_sum(a, b) =
 /// succ(k)` stayed open. Each hypothesis is made under `[T, v, k, head,
 /// tail]` and the ones before it. What entering the branch at `at` gives:
 /// the scrutinee it refines.
@@ -1015,21 +1015,21 @@ fn copy_of_vect(
     }
 }
 
-/// `add(1, 2)`.
+/// `natural_sum(1, 2)`.
 fn one_and_two(w: &mut WithEq) -> TermId {
     let one = w.p.b.nat_lit(1);
     let two = w.p.b.nat_lit(2);
     w.p.call(w.p.add, &[one, two])
 }
 
-/// `Vect(t, add(1, 2))`.
+/// `Vect(t, natural_sum(1, 2))`.
 fn vect_of_sum(w: &mut WithEq, vect: &Vect, t: TermId) -> TermId {
     let sum = one_and_two(w);
     let head = w.p.b.type_con(vect.type_con);
     w.p.b.app(head, &[t, sum])
 }
 
-/// `Equal(Nat, add(1, 2), right)`, `right` made where the equation stands.
+/// `Equal(Natural, natural_sum(1, 2), right)`, `right` made where the equation stands.
 fn sum_is(w: &mut WithEq, right: impl FnOnce(&mut WithEq) -> TermId) -> TermId {
     let nat_ty = w.p.nat_ty;
     let sum = one_and_two(w);
@@ -1037,7 +1037,7 @@ fn sum_is(w: &mut WithEq, right: impl FnOnce(&mut WithEq) -> TermId) -> TermId {
     w.eq_of(nat_ty, sum, right)
 }
 
-/// `succ(k)` under `[T, v, k, head, tail]`.
+/// `successor(k)` under `[T, v, k, head, tail]`.
 fn succ_k(w: &mut WithEq) -> TermId {
     let k = w.p.b.var(2);
     w.p.successor(k)
@@ -1046,7 +1046,7 @@ fn succ_k(w: &mut WithEq) -> TermId {
 #[test]
 fn a_copy_where_an_open_equation_now_holds_keeps_its_written_hypothesis() {
     let v = Some(Lvl(1));
-    // The body's hypothesis `Equal(Nat, add(1, 2), succ(k))`: under the values
+    // The body's hypothesis `Equal(Natural, natural_sum(1, 2), successor(k))`: under the values
     // the unification now solves it, `k` is `2`, and its two sides convert
     // (`lang.md` 2.6, 2.15). The scrutinee is the constructor in the branch.
     assert_eq!(
@@ -1057,7 +1057,7 @@ fn a_copy_where_an_open_equation_now_holds_keeps_its_written_hypothesis() {
         Ok(v)
     );
     // What a body checked with the values owes is taken as before:
-    // `Equal(Vect(T, add(1, 2)), v, vcons(T, k, head, tail))`, under `above`
+    // `Equal(Vect(T, natural_sum(1, 2)), v, vcons(T, k, head, tail))`, under `above`
     // more binders.
     let owed = |w: &mut WithEq, vect: &Vect, above: u32| {
         let t = w.p.b.var(above + 4);
@@ -1087,7 +1087,7 @@ fn a_copy_where_an_open_equation_now_holds_keeps_its_written_hypothesis() {
         }),
         Ok(v)
     );
-    // An equation whose sides do not convert: `add(1, 2)` is `3`, not `k`,
+    // An equation whose sides do not convert: `natural_sum(1, 2)` is `3`, not `k`,
     // which is `2`.
     assert_eq!(
         copy_of_vect(1, |w, _| {
@@ -1128,7 +1128,7 @@ fn a_copy_where_an_open_equation_now_holds_keeps_its_written_hypothesis() {
 
 #[test]
 fn a_copy_where_the_indices_rule_a_branch_out_cannot_reach_it() {
-    // `zero = add(1, 2)` is `No`: `vnil` is never what reaches the branch,
+    // `zero = natural_sum(1, 2)` is `No`: `vnil` is never what reaches the branch,
     // and the copy cannot reach it (`lang.md` 2.6, 2.15).
     assert_eq!(
         copy_of_vect(0, |_, _| Vec::new()),
@@ -1136,11 +1136,11 @@ fn a_copy_where_the_indices_rule_a_branch_out_cannot_reach_it() {
     );
 }
 
-/// `Pair = type { pair(x: Nat, y: Nat) }`, `P = type (p: Pair) { mk(m: Nat,
-/// k: Nat): P(pair(succ(m), succ(k))) }` and `match x { mk(m, k) with
+/// `Pair = type { pair(x: Natural, y: Natural) }`, `P = type (p: Pair) { mk(m: Natural,
+/// k: Natural): P(pair(succ(m), succ(k))) }` and `match x { mk(m, k) with
 /// hypotheses => 0 }` on `x: P(pair(first, add(c, d)))` under `[c, d, x]`:
 /// the copy of a body checked on `x: P(f(c, d))`, for a key `f` whose value
-/// gives that pair. The body kept `f(c, d) = pair(succ(m), succ(k))` open,
+/// gives that pair. The body kept `f(c, d) = pair(successor(m), successor(k))` open,
 /// and the copy splits it. `first` is made under `[c, d]`, each hypothesis
 /// under `[c, d, x, m, k]` and the ones before it. What entering the
 /// branch gives: the scrutinee it refines.
@@ -1211,7 +1211,7 @@ struct Paired {
     pair_ty: TermId,
 }
 
-/// `Equal(Nat, add(c, d), right)` under `[c, d, x, m, k]` and `above` more
+/// `Equal(Natural, natural_sum(c, d), right)` under `[c, d, x, m, k]` and `above` more
 /// binders, `right` made there.
 fn sum_of_c_and_d_is(
     w: &mut WithEq,
@@ -1226,7 +1226,7 @@ fn sum_of_c_and_d_is(
     w.eq_of(nat_ty, sum, right)
 }
 
-/// `Equal(Pair, pair(first, add(c, d)), pair(succ(m), right))` under
+/// `Equal(Pair, pair(first, natural_sum(c, d)), pair(successor(m), right))` under
 /// `[c, d, x, m, k]`, `first` and `right` made there.
 fn pair_is(
     w: &mut WithEq,
@@ -1248,7 +1248,7 @@ fn pair_is(
     w.eq_of(paired.pair_ty, given, taken)
 }
 
-/// `succ(k)` under `[c, d, x, m, k]` and `above` more binders.
+/// `successor(k)` under `[c, d, x, m, k]` and `above` more binders.
 fn succ_of_k(w: &mut WithEq, above: u32) -> TermId {
     let k = w.p.b.var(above);
     w.p.successor(k)
@@ -1256,12 +1256,12 @@ fn succ_of_k(w: &mut WithEq, above: u32) -> TermId {
 
 #[test]
 fn a_copy_that_fixes_one_part_of_an_index_owes_the_part_left_open() {
-    // Under the value `pair(3, add(c, d))`, unification splits the index,
-    // solves `m` as `2` and stops at `add(c, d) = succ(k)`, which the
+    // Under the value `pair(3, natural_sum(c, d))`, unification splits the index,
+    // solves `m` as `2` and stops at `natural_sum(c, d) = successor(k)`, which the
     // branch now owes (`lang.md` 2.6, 2.15). The scrutinee is not refined.
     let three = |w: &mut WithEq| w.p.b.nat_lit(3);
     // The body's hypothesis, read as the unification reads it: the part
-    // `3 = succ(m)` holds and the part left open is what is owed.
+    // `3 = successor(m)` holds and the part left open is what is owed.
     assert_eq!(
         copy_of_pair(three, |w, paired| {
             let ty = pair_is(w, paired, |w| w.p.b.nat_lit(3), |w| succ_of_k(w, 0));
@@ -1277,7 +1277,7 @@ fn a_copy_that_fixes_one_part_of_an_index_owes_the_part_left_open() {
         }),
         Ok(None)
     );
-    // The part left open has to be what is owed: `add(c, d) = k` is not.
+    // The part left open has to be what is owed: `natural_sum(c, d) = k` is not.
     assert_eq!(
         copy_of_pair(three, |w, paired| {
             let ty = pair_is(w, paired, |w| w.p.b.nat_lit(3), |w| w.p.b.var(0));
@@ -1285,7 +1285,7 @@ fn a_copy_that_fixes_one_part_of_an_index_owes_the_part_left_open() {
         }),
         Err(CoreError::Malformed)
     );
-    // A part that does not hold stops the reading there: `zero = succ(m)`
+    // A part that does not hold stops the reading there: `zero = successor(m)`
     // is kept, and is not what is owed.
     assert_eq!(
         copy_of_pair(three, |w, paired| {
@@ -1307,7 +1307,7 @@ fn a_copy_that_fixes_one_part_of_an_index_owes_the_part_left_open() {
 
 #[test]
 fn a_copy_whose_index_rules_out_one_part_cannot_reach_the_branch() {
-    // Under the value `pair(zero, add(c, d))`, the part `zero = succ(m)`
+    // Under the value `pair(zero, natural_sum(c, d))`, the part `zero = successor(m)`
     // is `No`, whatever the other part is.
     assert_eq!(
         copy_of_pair(
@@ -1343,7 +1343,7 @@ fn a_branch_of_a_program_with_no_eq_owes_no_hypothesis() {
 }
 
 /// `match v { vnil => 0; }` with no hypothesis on the branch, under
-/// `[T, a, b, v]` with `v: Vect(T, add(a, b))`, in a prelude with or without
+/// `[T, a, b, v]` with `v: Vect(T, natural_sum(a, b))`, in a prelude with or without
 /// `Equal`.
 fn stuck_on_vect(region: &Region, eq: bool) -> (Run<'_>, TermId) {
     let mut p = if eq { with_eq().p } else { Prelude::new(true) };
@@ -1373,7 +1373,7 @@ fn stuck_on_vect(region: &Region, eq: bool) -> (Run<'_>, TermId) {
 #[test]
 fn a_branch_that_index_unification_cannot_settle_opens_with_its_hypothesis() {
     let region = Region::new();
-    // match v { vnil with (h: Eq(Nat, add(a, b), zero)) => 0; } on
+    // match v { vnil with (h: Eq(Natural, add(a, b), zero)) => 0; } on
     // v: Vect(T, add(a, b)): the open equation is what the hypothesis holds,
     // and the scrutinee is not refined to `vnil`.
     let mut w = with_eq();
@@ -1413,12 +1413,12 @@ fn a_branch_that_index_unification_cannot_settle_opens_with_its_hypothesis() {
         panic!("the branch lost its hypothesis");
     };
     let h_use = run.at(h);
-    assert_eq!(run.type_text(h_use), "Equal(Nat, add(a, b), 0)");
+    assert_eq!(run.type_text(h_use), "Equal(Natural, natural_sum(a, b), 0)");
     run.leave(entered);
 }
 
-/// `Two = type (i: Nat, j: Nat) { mk(k: Nat): Two(succ(k), zero) }` and
-/// `match x { mk(k) with hypotheses => 0 }` on `x: Two(add(a, b), c)` under
+/// `Two = type (i: Natural, j: Natural) { mk(k: Natural): Two(successor(k), zero) }` and
+/// `match x { mk(k) with hypotheses => 0 }` on `x: Two(natural_sum(a, b), c)` under
 /// `[a, b, c, x]`: the first equation is open and the second, `c = zero`,
 /// has two sides of one type. Each hypothesis is made under
 /// `[a, b, c, x, k]` and the ones before it. Whether the branch opens.
@@ -1457,7 +1457,7 @@ fn two_indices_open(make: impl FnOnce(&mut WithEq) -> Vec<Binder>) -> Result<(),
     Ok(())
 }
 
-/// `Equal(Nat, add(a, b), succ(k))` under `[a, b, c, x, k]` and `above` more
+/// `Equal(Natural, natural_sum(a, b), successor(k))` under `[a, b, c, x, k]` and `above` more
 /// binders.
 fn sum_is_succ_k(w: &mut WithEq, above: u32) -> TermId {
     let nat_ty = w.p.nat_ty;
@@ -1469,7 +1469,7 @@ fn sum_is_succ_k(w: &mut WithEq, above: u32) -> TermId {
     w.eq_of(nat_ty, sum, succ_k)
 }
 
-/// `Equal(Nat, c, zero)` under `[a, b, c, x, k]` and `above` more binders.
+/// `Equal(Natural, c, zero)` under `[a, b, c, x, k]` and `above` more binders.
 fn c_is_zero(w: &mut WithEq, above: u32) -> TermId {
     let nat_ty = w.p.nat_ty;
     let c = w.p.b.var(above + 2);
@@ -1525,10 +1525,10 @@ fn a_stuck_branch_owes_the_open_equation_and_every_one_after_it() {
     assert_eq!(two_indices_open(|_| Vec::new()), Err(CoreError::Malformed));
 }
 
-/// `Tag = type (n: Nat) { tag(k: Nat): Tag(succ(k)) }`, `Pair = type (n: Nat,
-/// t: Tag(n)) { mk(m: Nat): Pair(succ(m), tag(m)) }` and `match x { mk(m)
+/// `Tag = type (n: Natural) { tag(k: Natural): Tag(successor(k)) }`, `Pair = type (n: Natural,
+/// t: Tag(n)) { mk(m: Natural): Pair(succ(m), tag(m)) }` and `match x { mk(m)
 /// with hypotheses => 0 }` on `x: Pair(add(a, b), t)` with
-/// `t: Tag(add(a, b))`, under `[a, b, t, x]`. Each hypothesis is made under
+/// `t: Tag(natural_sum(a, b))`, under `[a, b, t, x]`. Each hypothesis is made under
 /// `[a, b, t, x, m]` and the ones before it. Whether the branch opens.
 fn dependent_indices_open(make: impl FnOnce(&mut WithEq) -> Vec<Binder>) -> Result<(), CoreError> {
     let region = Region::new();
@@ -1553,13 +1553,13 @@ fn dependent_indices_open(make: impl FnOnce(&mut WithEq) -> Vec<Binder>) -> Resu
     let tag_head = w.p.b.ctor(tag_ctor);
     let tag_m = w.p.b.app(tag_head, &[m_in_t]);
     let mk = w.p.b.declare_ctor(pair, "mk", &[m], &[succ_m, tag_m]);
-    // Under [a, b]: `t: Tag(add(a, b))`.
+    // Under [a, b]: `t: Tag(natural_sum(a, b))`.
     let a = w.p.b.var(1);
     let b = w.p.b.var(0);
     let sum = w.p.call(w.p.add, &[a, b]);
     let head = w.p.b.type_con(tag);
     let t_ty = w.p.b.app(head, &[sum]);
-    // Under [a, b, t]: `x: Pair(add(a, b), t)`.
+    // Under [a, b, t]: `x: Pair(natural_sum(a, b), t)`.
     let a = w.p.b.var(2);
     let b = w.p.b.var(1);
     let sum = w.p.call(w.p.add, &[a, b]);
@@ -1583,8 +1583,8 @@ fn dependent_indices_open(make: impl FnOnce(&mut WithEq) -> Vec<Binder>) -> Resu
 
 #[test]
 fn a_later_equation_of_two_types_is_dropped_with_every_one_after_it() {
-    // `t = tag(m)` equates a `Tag(add(a, b))` with a `Tag(succ(m))`, so the
-    // branch owes `Equal(Nat, add(a, b), succ(m))` alone (`lang.md` 2.6).
+    // `t = tag(m)` equates a `Tag(natural_sum(a, b))` with a `Tag(successor(m))`, so the
+    // branch owes `Equal(Natural, natural_sum(a, b), successor(m))` alone (`lang.md` 2.6).
     let first = |w: &mut WithEq| {
         let nat_ty = w.p.nat_ty;
         let a = w.p.b.var(4);
@@ -1620,8 +1620,8 @@ fn a_later_equation_of_two_types_is_dropped_with_every_one_after_it() {
     );
 }
 
-/// `match v { (len, data) with hypotheses => 0 }` on `v: (len: Nat, data:
-/// Vect(Nat, len))`, each hypothesis made under `[v, len, data]` and the ones
+/// `match v { (count, data) with hypotheses => 0 }` on `v: (count: Natural, data:
+/// Vect(Natural, len))`, each hypothesis made under `[v, len, data]` and the ones
 /// before it, given the tuple type. Whether the branch opens.
 fn tuple_opens(make: impl FnOnce(&mut WithEq, TermId) -> Vec<Binder>) -> Result<(), CoreError> {
     let region = Region::new();
@@ -1634,7 +1634,7 @@ fn tuple_opens(make: impl FnOnce(&mut WithEq, TermId) -> Vec<Binder>) -> Result<
     let body = w.p.b.nat_lit(0);
     let arms = [Arm {
         ctor: None,
-        names: &["len", "data"],
+        names: &["count", "data"],
         body,
     }];
     let term =
@@ -1650,7 +1650,7 @@ fn tuple_opens(make: impl FnOnce(&mut WithEq, TermId) -> Vec<Binder>) -> Result<
 
 #[test]
 fn a_tuple_branch_owes_the_eq_of_its_tuple() {
-    // `Equal((len: Nat, data: Vect(Nat, len)), v, (len, data))`.
+    // `Equal((count: Natural, data: Vect(Natural, count)), v, (count, data))`.
     let right = |w: &mut WithEq, tuple_ty: TermId| {
         let v = w.p.b.var(2);
         let len = w.p.b.var(1);
@@ -1692,7 +1692,7 @@ fn the_branch_of_a_tuple_binds_every_field_and_tells_the_scrutinee() {
     let nat_ty = p.nat_ty;
     let arms = [Arm {
         ctor: None,
-        names: &["len", "data"],
+        names: &["count", "data"],
         body,
     }];
     let term =
@@ -1700,10 +1700,10 @@ fn the_branch_of_a_tuple_binds_every_field_and_tells_the_scrutinee() {
 
     let mut run = Run::of(p, &region);
     let v = run.bind("v", tuple_ty);
-    assert_eq!(run.type_text(term), "Nat");
+    assert_eq!(run.type_text(term), "Natural");
 
-    let entered = run.enter(term, 0, &["len", "data"]);
-    // `len` is a `Nat`, and `data` is written `linear`.
+    let entered = run.enter(term, 0, &["count", "data"]);
+    // `count` is a `Natural`, and `data` is written `linear`.
     assert_eq!(
         entered
             .fields
@@ -1718,16 +1718,16 @@ fn the_branch_of_a_tuple_binds_every_field_and_tells_the_scrutinee() {
     };
     // The type of the second field is under the first.
     let use_data = run.at(data);
-    assert_eq!(run.type_text(use_data), "Vect(Nat, len)");
+    assert_eq!(run.type_text(use_data), "Vect(Natural, count)");
     // The scrutinee is the tuple of its fields in this branch.
     let use_v = run.at(v);
     let value = run.value(use_v);
-    assert_eq!(run.show_with(&value, QuoteMode::Unfolded), "(len, data)");
+    assert_eq!(run.show_with(&value, QuoteMode::Unfolded), "(count, data)");
     run.leave(entered);
 }
 
-/// `b = f(x); y = b; match b { zero => 0; succ(k) with (h) => 0 }` under
-/// `[f, x]`: the branch `succ(k)` with the hypothesis `h` that `left` makes,
+/// `b = f(x); y = b; match b { zero => 0; successor(k) with (h) => 0 }` under
+/// `[f, x]`: the branch `successor(k)` with the hypothesis `h` that `left` makes,
 /// under `[f, x, b, y, k]`. The run stands under `[f, x, b, y]`.
 fn on_a_binding(
     region: &Region,
@@ -1792,7 +1792,7 @@ fn a_binding_taken_apart_is_its_constructor_in_the_whole_branch() {
     for level in [b, y] {
         let used = run.at(level);
         let inside = run.value(used);
-        assert_eq!(run.show_with(&inside, QuoteMode::Unfolded), "succ(k)");
+        assert_eq!(run.show_with(&inside, QuoteMode::Unfolded), "successor(k)");
     }
     run.leave(entered);
     for level in [b, y] {
@@ -1803,10 +1803,10 @@ fn a_binding_taken_apart_is_its_constructor_in_the_whole_branch() {
 }
 
 /// A hypothesis is checked before the branch refines the scrutinee, so one
-/// that names a binding names the value it had: `Equal(b, succ(k))` and
-/// `Equal(y, succ(k))`, with `y = b`, are both owed as `Equal(f(x), succ(k))`. In
+/// that names a binding names the value it had: `Equal(b, successor(k))` and
+/// `Equal(y, successor(k))`, with `y = b`, are both owed as `Equal(f(x), successor(k))`. In
 /// the body each is read as every type there is: through the refinement,
-/// `Equal(succ(k), succ(k))`, while one written on the value `f(x)` keeps it
+/// `Equal(successor(k), successor(k))`, while one written on the value `f(x)` keeps it
 /// (`lang.md` 2.6).
 #[test]
 fn a_hypothesis_is_checked_before_the_refinement_and_read_through_it() {
@@ -1814,9 +1814,9 @@ fn a_hypothesis_is_checked_before_the_refinement_and_read_through_it() {
     // Under [f, x, b, y, k]: `f` is index 4, `x` index 3, `b` index 2 and
     // `y` index 1.
     for (index, read) in [
-        (None, "Equal(Nat, f(x), succ(k))"),
-        (Some(2), "Equal(Nat, succ(k), succ(k))"),
-        (Some(1), "Equal(Nat, succ(k), succ(k))"),
+        (None, "Equal(Natural, f(x), successor(k))"),
+        (Some(2), "Equal(Natural, successor(k), successor(k))"),
+        (Some(1), "Equal(Natural, successor(k), successor(k))"),
     ] {
         let (mut run, term, b, y) = on_a_binding(&region, |w| match index {
             Some(index) => w.p.b.var(index),
@@ -1835,7 +1835,7 @@ fn a_hypothesis_is_checked_before_the_refinement_and_read_through_it() {
         for level in [b, y] {
             let used = run.at(level);
             let inside = run.value(used);
-            assert_eq!(run.show_with(&inside, QuoteMode::Unfolded), "succ(k)");
+            assert_eq!(run.show_with(&inside, QuoteMode::Unfolded), "successor(k)");
         }
         run.leave(entered);
     }
@@ -1865,7 +1865,7 @@ fn a_match_that_names_another_type_than_the_scrutinee_is_malformed() {
     let nat_ty = p.nat_ty;
     let scrutinee = p.b.var(0);
     let body = p.b.ctor(p.zero);
-    // The scrutinee is a `Nat` and the `match` says it is a `Vect`.
+    // The scrutinee is a `Natural` and the `match` says it is a `Vect`.
     let term =
         p.b.match_on(scrutinee, vect.type_con, nat_ty, &[(vect.vnil, body)]);
     let mut run = Run::of(p, &region);
@@ -1877,7 +1877,7 @@ fn a_match_that_names_another_type_than_the_scrutinee_is_malformed() {
 fn a_match_that_names_a_type_for_a_tuple_is_refused_by_both_entry_points() {
     let region = Region::new();
     // A tuple scrutinee, a tuple branch, and a `match` that says the scrutinee
-    // belongs to `Nat`. Typing the `match` and going into its branch have to
+    // belongs to `Natural`. Typing the `match` and going into its branch have to
     // agree, so both are `Malformed`.
     let mut p = Prelude::new(true);
     let vect = declare_vect(&mut p);
@@ -1887,7 +1887,7 @@ fn a_match_that_names_a_type_for_a_tuple_is_refused_by_both_entry_points() {
     let body = p.b.ctor(p.zero);
     let arms = [Arm {
         ctor: None,
-        names: &["len", "data"],
+        names: &["count", "data"],
         body,
     }];
     let term =
@@ -1911,14 +1911,14 @@ fn the_names_of_a_tuple_branch_have_to_agree_with_the_telescope() {
     let nat_ty = p.nat_ty;
     let short = [Arm {
         ctor: None,
-        names: &["len"],
+        names: &["count"],
         body,
     }];
     let too_few =
         p.b.match_full(scrutinee, None, "scrutinee", nat_ty, &short, None);
     let long = [Arm {
         ctor: None,
-        names: &["len", "data", "extra"],
+        names: &["count", "data", "extra"],
         body,
     }];
     let too_many =
@@ -2030,7 +2030,7 @@ impl WithEq {
         self.p.b.app(head, &[of, left, right])
     }
 
-    /// `Equal(Nat, n, succ(m))` under `[n, m]` and `depth` more binders.
+    /// `Equal(Natural, n, successor(m))` under `[n, m]` and `depth` more binders.
     fn n_is_succ_m(&mut self, depth: u32) -> TermId {
         let nat_ty = self.p.nat_ty;
         let n = self.p.b.var(depth.saturating_add(1));
@@ -2039,7 +2039,7 @@ impl WithEq {
         self.eq_of(nat_ty, n, succ_m)
     }
 
-    /// `match n { zero => zero_body, succ(m) with hypotheses => body }` with
+    /// `match n { zero => zero_body, successor(m) with hypotheses => body }` with
     /// motive `motive`, under `[.., n]`.
     fn on_n(
         &mut self,
@@ -2066,8 +2066,8 @@ fn a_hypothesis_is_bound_after_the_fields_at_its_eq() {
     let region = Region::new();
     let mut w = with_eq();
     let nat_ty = w.p.nat_ty;
-    // `h: Equal(Nat, n, succ(m))` under [n, m]: the one hypothesis the branch
-    // of `succ` owes (`lang.md` 2.6).
+    // `h: Equal(Natural, n, successor(m))` under [n, m]: the one hypothesis the branch
+    // of `successor` owes (`lang.md` 2.6).
     let h_ty = w.n_is_succ_m(0);
     let h = w.p.b.erased("h", h_ty);
     // The body is `h` itself, where the motive asks for its `Equal`.
@@ -2089,17 +2089,17 @@ fn a_hypothesis_is_bound_after_the_fields_at_its_eq() {
     // It is a variable: it has no definition, and nothing runs it.
     assert!(run.locals.definition(h).is_none());
     let h_use = run.at(h);
-    assert_eq!(run.type_text(h_use), "Equal(Nat, n, succ(m))");
+    assert_eq!(run.type_text(h_use), "Equal(Natural, n, successor(m))");
     // The body is typed under it.
     assert_eq!(
         run.type_text_under_defs(body_of(&run, term, 1)),
-        "Equal(Nat, succ(m), succ(m))"
+        "Equal(Natural, successor(m), successor(m))"
     );
     run.leave(entered);
     assert_eq!(run.locals.len(), 1);
 }
 
-/// Whether the branch of `succ` in `match n { zero => 0, succ(m) => m }`
+/// Whether the branch of `successor` in `match n { zero => 0, successor(m) => m }`
 /// under `[n]` opens with these hypotheses, each made under `[n, m]` and the
 /// ones before it.
 fn succ_branch_opens(make: impl FnOnce(&mut WithEq) -> Vec<Binder>) -> Result<(), CoreError> {
@@ -2126,7 +2126,7 @@ fn succ_branch_opens(make: impl FnOnce(&mut WithEq) -> Vec<Binder>) -> Result<()
 
 #[test]
 fn a_solved_branch_owes_exactly_the_eq_of_its_constructor() {
-    // `Equal(Nat, n, succ(m))` is what the branch owes.
+    // `Equal(Natural, n, successor(m))` is what the branch owes.
     assert_eq!(
         succ_branch_opens(|w| {
             let ty = w.n_is_succ_m(0);
@@ -2146,8 +2146,8 @@ fn a_solved_branch_owes_exactly_the_eq_of_its_constructor() {
         Err(CoreError::Malformed)
     );
     // The constructor on its left side: the hypothesis is read before the
-    // branch refines `n`, so it owes `Equal(n, succ(m))`, and
-    // `Equal(succ(m), succ(m))` says nothing of `n` (`lang.md` 2.6).
+    // branch refines `n`, so it owes `Equal(n, successor(m))`, and
+    // `Equal(successor(m), successor(m))` says nothing of `n` (`lang.md` 2.6).
     assert_eq!(
         succ_branch_opens(|w| {
             let nat_ty = w.p.nat_ty;
@@ -2188,7 +2188,7 @@ fn a_hypothesis_whose_type_is_not_a_type_or_not_an_eq_is_refused() {
     for which in 0..2 {
         let mut w = with_eq();
         let nat_ty = w.p.nat_ty;
-        // `h: m`, a number, or `h: Nat`, a type that is no `Equal`.
+        // `h: m`, a number, or `h: Natural`, a type that is no `Equal`.
         let ty = match which {
             0 => w.p.b.var(0),
             _ => w.p.b.type_con(w.p.nat),
@@ -2227,7 +2227,7 @@ fn a_constructor_that_reaches_a_branch_gives_each_hypothesis_refl() {
         &lus_core::value::Env::empty().push(&region, n),
         term,
     ));
-    // `refl(Nat, 3)`: the constructor applied to the two parameters of the
+    // `refl(Natural, 3)`: the constructor applied to the two parameters of the
     // `Equal`, its type and its left side.
     let Value::Ctor(ctor, args) = taken else {
         panic!("the branch did not give its proof");
@@ -2254,8 +2254,8 @@ fn a_branch_whose_hypothesis_is_no_eq_is_not_taken_by_evaluation() {
     assert_eq!(taken.err(), Some(CoreError::Malformed));
 }
 
-/// `function (w: Word, 0 n: Nat) -> Word { match n { succ(m) with (h:
-/// Eq(Nat, n, succ(m))) => body } }`, counted by the usage pass. The one
+/// `function (w: Word, 0 n: Natural) -> Word { match n { successor(m) with (h:
+/// Eq(Natural, n, succ(m))) => body } }`, length_field_counts_items by the usage pass. The one
 /// branch takes the erased `n` apart where one constructor is written, which
 /// reads nothing (`lang.md` 1.3, rule 5).
 fn usage_of(make_body: impl FnOnce(&mut WithEq) -> TermId) -> Vec<CheckCode> {
@@ -2286,7 +2286,7 @@ fn a_body_that_ignores_its_hypothesis_owes_nothing_for_it() {
 
 #[test]
 fn a_hypothesis_is_used_in_an_erased_position_and_not_at_runtime() {
-    // `pick(h, w)` with `pick: function (ghost e: Equal(Nat, zero, zero), w: Word)
+    // `pick(h, w)` with `pick: function (ghost e: Equal(Natural, zero, zero), w: Word)
     // -> Word`: the hypothesis stands where the parameter is erased.
     let codes = usage_of(|w| {
         let nat_ty = w.p.nat_ty;
@@ -2400,7 +2400,7 @@ fn the_binders_of_a_callee_have_the_class_of_their_instance() {
         vec![Class::Zero, Class::One, Class::Zero, Class::One]
     );
 
-    // `add` takes two `Nat`, which are of class `ghost`.
+    // `natural_sum` takes two `Natural`, which are of class `ghost`.
     let ty = run.ty(add);
     assert_eq!(
         ok(callee_binders(&run.cx, &run.locals, &ty, &[any, any])),
@@ -2513,14 +2513,14 @@ fn the_type_of_a_field_comes_with_what_is_written_on_it() {
 
     let (written, first) = ok(field_type(&run.cx, &base, &ty, 0));
     assert_eq!(written, Written::None);
-    assert_eq!(run.show(&first), "Nat");
+    assert_eq!(run.show(&first), "Natural");
     assert_eq!(
         ok(class_at(&run.cx, &run.locals, written, &first)),
         Class::Zero
     );
     let (written, second) = ok(field_type(&run.cx, &base, &ty, 1));
     assert_eq!(written, Written::Once);
-    assert_eq!(run.show(&second), "Vect(Nat, v.len)");
+    assert_eq!(run.show(&second), "Vect(Natural, v.count)");
     assert_eq!(
         ok(class_at(&run.cx, &run.locals, written, &second)),
         Class::One
@@ -2619,7 +2619,7 @@ fn the_fields_of_a_branch_on_a_value_out_of_the_program_are_held_lower() {
 #[test]
 fn a_field_whose_type_holds_an_unknown_parameter_counts_as_owned() {
     let region = Region::new();
-    // `vcons(k: Nat, head: A, tail: Vect(A, k))` at `Vect(T, n)` with
+    // `vcons(k: Natural, head: A, tail: Vect(A, k))` at `Vect(T, n)` with
     // `T: Type`: `k` is `ghost`, and `head` and `tail` are what `T` is, which is
     // not known.
     let OnVect { mut run, term, .. } = on_vect(&region);
@@ -2729,7 +2729,7 @@ fn the_scope_keeps_the_type_of_each_field_of_a_branch() {
             run.type_text(used)
         })
         .collect();
-    assert_eq!(texts, vec!["Nat", "T", "Vect(T, k)"]);
+    assert_eq!(texts, vec!["Natural", "T", "Vect(T, k)"]);
     assert_eq!(entered.scrutinee.map(|level| level.0), Some(n.0 + 1));
     assert!(run.locals.definition(n).is_none());
     run.leave(entered);
@@ -2738,7 +2738,7 @@ fn the_scope_keeps_the_type_of_each_field_of_a_branch() {
 #[test]
 fn a_path_asks_for_a_constructor_that_refines_no_index() {
     let region = Region::new();
-    // type Weird(A: Type)(n: Nat) { wrap(free x: A) -> Weird(A, zero); }
+    // type Weird(A: Type)(n: Natural) { wrap(free x: A) -> Weird(A, zero); }
     // It has one constructor, and that constructor says `n` is `zero`, which a
     // projection cannot give back. The elaborator declines the same
     // path, so nothing written today loses a field it could read.
@@ -2935,7 +2935,7 @@ fn an_erased_field_and_a_runtime_field_are_never_one_layout() {
         let b = c.m.b.binder(Mark::Many, "b", c.m.u64_ty);
         (ghost, c.m.b.tuple_ty(&[a, b]))
     }));
-    // `(a: u64, h: ghost Nat, b: u64)` and `(a: u64, b: u64)` are two words each:
+    // `(a: u64, h: ghost Natural, b: u64)` and `(a: u64, b: u64)` are two words each:
     // the erased field is removed before the fields are compared.
     assert!(one_layout(|c| {
         let a = c.m.b.binder(Mark::Many, "a", c.m.u64_ty);
@@ -2950,7 +2950,7 @@ fn an_erased_field_and_a_runtime_field_are_never_one_layout() {
 
 #[test]
 fn an_erased_family_of_types_is_part_of_the_layout() {
-    // `Wrap(F: ghost function (Nat) -> Type)`: `Wrap(F)` and `Wrap(G)` hold what
+    // `Wrap(F: ghost function (Natural) -> Type)`: `Wrap(F)` and `Wrap(G)` hold what
     // `F` and `G` pick, so they have one layout only when `F` and `G` are one.
     let family = |c: &mut Cells| {
         let n = c.m.b.binder(Mark::Many, "n", c.m.nat_ty);

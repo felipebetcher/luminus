@@ -51,7 +51,7 @@ define_id! {
     /// The evidence a decided hole rests on. It is filled in later; until
     /// then a decided hole carries none.
     CertificateId,
-    /// A top-level definition, `extern` or `axiom`.
+    /// A top-level definition, `external` or `axiom`.
     GlobalId,
     /// An inductive type former.
     TypeConId,

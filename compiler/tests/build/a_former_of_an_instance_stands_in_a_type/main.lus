@@ -7,18 +7,18 @@
 
 Kit = free type {
     Kit(
-        Block: function (n: Nat) -> tracked Type,
-        go: function (n: Nat, may: Block(n), done: List(Event), host: Host(done)) -> (may, host: Host(append(_, done))),
+        Block: function (n: Natural) -> tracked Type,
+        go: function (n: Natural, may: Block(n), done: List(Event), host: Host(done)) -> (may, host: Host(append(_, done))),
     ),
 };
 
-use_kit = function (D: const Kit, n: Nat, may: D.Block(n), done: List(Event), host: Host(done)) -> (may, host: Host(append(_, done))) {
+use_kit = function (D: constant Kit, n: Natural, may: D.Block(n), done: List(Event), host: Host(done)) -> (may, host: Host(append(_, done))) {
     D.go();
 };
 
 Gate = tracked type { Gate };
 
-go = function (n: Nat, may: Gate, done: List(Event), host: Host(done)) -> (may, host: Host(append(_, done))) {
+go = function (n: Natural, may: Gate, done: List(Event), host: Host(done)) -> (may, host: Host(append(_, done))) {
     puts(text = "through the gate");
 };
 

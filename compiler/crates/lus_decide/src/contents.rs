@@ -14,11 +14,11 @@
 //! both sides give the constructor it needs. A read in a goal of another
 //! shape is the value both sides give, when they give one. More than [`MAX_SPLITS`] such
 //! splits is a limit of the compiler, not of the language. The proof of a
-//! split is an erased `match` on `eq_nat(i, j)` of the prelude, whose two
+//! split is an erased `match` on `decide_natural_equal(i, j)` of the prelude, whose two
 //! branches are the two sides, each under its hypothesis ([`join`]).
 //!
 //! [`full`] is what a read asks: the 3.2 closure of `content_at(content, i)`,
-//! after the steps, holds a term `.Init(v)`, and `v` is what is read. The
+//! after the steps, holds a term `.Initialized(v)`, and `v` is what is read. The
 //! hypotheses the closure reads are brought to normal form by the steps
 //! first.
 //!
@@ -127,23 +127,23 @@ impl Lemma {
     /// The name the prelude gives the lemma.
     pub fn name(self) -> &'static str {
         match self {
-            Lemma::ContentAtUpdateSame => "content_at_update_same",
-            Lemma::ContentAtUpdateOther => "content_at_update_other",
-            Lemma::ContentAtAppendLeft => "content_at_append_left",
-            Lemma::ContentAtAppendRight => "content_at_append_right",
-            Lemma::ContentAtReplicate => "content_at_replicate",
-            Lemma::ContentAtContents => "content_at_contents",
-            Lemma::ContentAtTake => "content_at_take",
-            Lemma::ContentAtDrop => "content_at_drop",
-            Lemma::LengthUpdate => "length_update",
-            Lemma::LengthAppend => "length_append",
-            Lemma::LengthTake => "length_take",
-            Lemma::LengthTakeAny => "length_take_any",
-            Lemma::LengthDrop => "length_drop",
-            Lemma::LengthContents => "length_contents",
-            Lemma::LengthReplicate => "length_replicate",
-            Lemma::LengthSetNth => "length_set_nth",
-            Lemma::SetNthAppend => "set_nth_append",
+            Lemma::ContentAtUpdateSame => "update_writes_its_index",
+            Lemma::ContentAtUpdateOther => "update_keeps_other_indices",
+            Lemma::ContentAtAppendLeft => "append_keeps_left_contents",
+            Lemma::ContentAtAppendRight => "append_shifts_right_contents",
+            Lemma::ContentAtReplicate => "every_content_of_replicate_is_value",
+            Lemma::ContentAtContents => "contents_hold_initialized_elements",
+            Lemma::ContentAtTake => "take_keeps_contents_below_count",
+            Lemma::ContentAtDrop => "drop_shifts_contents_by_count",
+            Lemma::LengthUpdate => "update_keeps_length",
+            Lemma::LengthAppend => "length_of_append_is_sum_of_lengths",
+            Lemma::LengthTake => "length_of_take_is_count",
+            Lemma::LengthTakeAny => "length_of_take_is_minimum",
+            Lemma::LengthDrop => "length_of_drop_is_difference",
+            Lemma::LengthContents => "contents_keep_length",
+            Lemma::LengthReplicate => "length_of_replicate_is_count",
+            Lemma::LengthSetNth => "setting_element_keeps_length",
+            Lemma::SetNthAppend => "update_inside_items_sets_element",
         }
     }
 }
@@ -173,23 +173,23 @@ pub struct ContentNames {
     pub set_nth: GlobalId,
     /// `Content`.
     pub content: TypeConId,
-    /// `Content.Uninit`.
+    /// `Content.Uninitialized`.
     pub uninit: CtorId,
-    /// `Content.Init`.
+    /// `Content.Initialized`.
     pub init: CtorId,
     /// `List`.
     pub list: TypeConId,
     /// `List.Nil`.
     pub nil: CtorId,
-    /// `List.Cons`.
+    /// `List.Prepend`.
     pub cons: CtorId,
-    /// `eq_nat`, whose `Decision` the proof of a split takes apart.
+    /// `decide_natural_equal`, whose `Decision` the proof of a split takes apart.
     pub eq_nat: GlobalId,
     /// The lemmas, in the order of [`Lemma::ALL`].
     pub lemmas: [GlobalId; 16],
-    /// `length_take_any` of the prelude, where the library states it.
+    /// `length_of_take_is_minimum` of the prelude, where the library states it.
     pub length_take_any: Option<GlobalId>,
-    /// `array_len` of `memory.lus`, the length of the content of an array,
+    /// `array_length` of `memory.lus`, the length of the content of an array,
     /// where the library declares it.
     pub array_len: Option<GlobalId>,
 }
@@ -426,9 +426,9 @@ pub enum Rule {
     /// An `Equal` hypothesis in scope, by its number, which gives the content a
     /// constructor at its head (`lang.md` 3.2).
     Hypothesis(u32),
-    /// Computation: the term computes to a constructor, and `Refl` proves it.
+    /// Computation: the term computes to a constructor, and `Reflexivity` proves it.
     Computation,
-    /// `array_len` of `memory.lus`: the content of an `Array(T, n)` is `n`
+    /// `array_length` of `memory.lus`: the content of an `Array(T, n)` is `n`
     /// cells long (`lang.md` 2.10).
     ArrayLength,
 }
@@ -436,7 +436,7 @@ pub enum Rule {
 /// A condition a step needed, decided by 3.1.
 #[derive(Clone, Debug)]
 pub struct Side<'r> {
-    /// What was decided: `Lt`, `Le`, `Equal(Nat, ..)` or `Not(Equal(Nat, ..))`.
+    /// What was decided: `NaturalLess`, `NaturalLessOrEqual`, `Equal(Natural, ..)` or `Not(Equal(Natural, ..))`.
     pub goal: Value<'r>,
     /// The decided term, in the scope of the step.
     pub proof: TermId,
@@ -1043,7 +1043,7 @@ impl<'r> Run<'_, '_, 'r> {
     }
 
     /// `length(cells)` where `cells` is a term of type `Array(T, m)`: it is
-    /// `m`, by `array_len` (`lang.md` 2.10).
+    /// `m`, by `array_length` (`lang.md` 2.10).
     fn array_length_step(
         &mut self,
         current: &Value<'r>,
@@ -1068,9 +1068,9 @@ impl<'r> Run<'_, '_, 'r> {
         self.record(Rule::ArrayLength, Vec::new(), path, current, nat, instance)
     }
 
-    /// `update(append(contents(items), spare), i, .Init(v))` is
+    /// `update(append(contents(items), spare), i, .Initialized(v))` is
     /// `append(contents(set_nth(items, i, v)), spare)` when `i` is below the
-    /// length of `items`: the content of a `Vec` after a store.
+    /// length of `items`: the content of a `ArrayList` after a store.
     fn set_nth_step(
         &mut self,
         current: &Value<'r>,
@@ -1298,7 +1298,7 @@ impl<'r> Run<'_, '_, 'r> {
             return Ok(None);
         };
         // The hypotheses 3.1 makes of the others are read after them
-        // (`lang.md` 3.1): `Equal(nat(k), nat(j))` of an `Equal(k, j)` at `u64` is
+        // (`lang.md` 3.1): `Equal(natural(k), natural(j))` of an `Equal(k, j)` at `u64` is
         // what a write at `j` and a read at `k` are decided the same cell by.
         // They are made only for a condition that does not hold without
         // them, so a decided term holds them only where it needs them.
@@ -1545,7 +1545,7 @@ impl<'r> Run<'_, '_, 'r> {
         app(self.cx, head, args)
     }
 
-    /// `head(args)` as a value of the scope.
+    /// `head(arguments)` as a value of the scope.
     fn value(&mut self, head: Term, args: &[Value<'r>]) -> Result<Value<'r>, CoreError> {
         let mut terms = Vec::with_capacity(args.len());
         for arg in args {
@@ -1725,8 +1725,8 @@ fn convertible<'r>(
     converts_unsolved(cx, scope.levels, depth, a, b)
 }
 
-/// `Refl` at a value: `Equal(T, left, right)` keeps the type and the left side
-/// as parameters, and `Refl` has no field, so every argument but the first
+/// `Reflexivity` at a value: `Equal(T, left, right)` keeps the type and the left side
+/// as parameters, and `Reflexivity` has no field, so every argument but the first
 /// is that side.
 fn refl<'r>(
     cx: &mut Cx<'r>,
@@ -2049,7 +2049,7 @@ fn type_of_value<'r>(
 // ---- the proof over the steps -----------------------------------------------------
 
 /// The term of `Equal(A, normal.from, normal.term)`: each step lifted to the whole
-/// term by `congruence` over its path, joined with `transitivity`, and `Refl` when there
+/// term by `congruence` over its path, joined with `transitivity`, and `Reflexivity` when there
 /// is no step. `None` when a lemma of equality is missing from the prelude.
 pub fn proof_of<'r>(
     cx: &mut Cx<'r>,
@@ -2070,7 +2070,7 @@ fn chain<'r>(
     let mut proved: Option<TermId> = None;
     for step in steps {
         // The term after a step is evaluated, and the evaluation may compute
-        // a later redex away: a `length` of a closed list under an `add`
+        // a later redex away: a `length` of a closed list under an `natural_sum`
         // whose other side the step made a number is that number now. The
         // term is then that step's contractum already, by conversion, and
         // the step is left out.
@@ -2270,9 +2270,9 @@ pub enum Tree<'r> {
         left: Value<'r>,
         /// The index read.
         right: Value<'r>,
-        /// Under a binder of `Equal(Nat, left, right)`.
+        /// Under a binder of `Equal(Natural, left, right)`.
         same: Box<Tree<'r>>,
-        /// Under a binder of `Not(Equal(Nat, left, right))`.
+        /// Under a binder of `Not(Equal(Natural, left, right))`.
         other: Box<Tree<'r>>,
     },
 }
@@ -2310,7 +2310,7 @@ pub struct Joined<'r> {
     /// The normal form, in the scope of the question.
     pub term: Value<'r>,
     /// A term of `Equal(A, from, term)` in the scope of the question: an erased
-    /// `match` on `eq_nat` of the indices at each split, whose branches are
+    /// `match` on `decide_natural_equal` of the indices at each split, whose branches are
     /// the two sides under their hypotheses.
     pub proof: TermId,
 }
@@ -2381,7 +2381,7 @@ fn joined<'r>(
 /// A term of `Equal(A, term, target)` in the scope of the question, when every
 /// leaf of `tree`, a tree [`reach`] gave for `term`, converts to `target`
 /// under the hypotheses of its splits (`lang.md` 3.1). At a split it is an
-/// erased `match eq_nat(left, right)` whose `.Yes` branch is the side under
+/// erased `match decide_natural_equal(left, right)` whose `.Yes` branch is the side under
 /// `Equal(left, right)` and whose `.No` branch the side under its negation, each
 /// binding its hypothesis as the field of the branch.
 pub fn join<'r>(
@@ -2448,7 +2448,7 @@ pub type Leaf<'a, 'r> = dyn FnMut(&mut Cx<'r>, &mut Scope<'_, 'r>, &Normal<'r>, 
 
 /// A term of `goal`, a type of the scope of the question that names nothing
 /// a split binds, built side by side over `tree`: at a split the `match` on
-/// `eq_nat(left, right)` that [`join`] writes, and at each leaf what `leaf`
+/// `decide_natural_equal(left, right)` that [`join`] writes, and at each leaf what `leaf`
 /// gives under the hypotheses of the splits above it, from the steps of the
 /// leaf and their proof (`lang.md` 3.1). `None` where a leaf gives nothing.
 pub fn by_sides<'r>(
@@ -2486,7 +2486,7 @@ pub fn by_sides<'r>(
     decision_match(cx, scope, scrutinee, goal, &branches, (*yes_body, *no_body)).map(Some)
 }
 
-/// `eq_nat(left, right)`, the decision a split takes apart, and the two
+/// `decide_natural_equal(left, right)`, the decision a split takes apart, and the two
 /// branches of the `match` on it.
 fn decision_of<'r>(
     cx: &mut Cx<'r>,
@@ -2510,9 +2510,9 @@ fn decision_of<'r>(
 }
 
 /// Runs `inside` under the binders of one side of a split, the ones its
-/// branch of the `match` on `eq_nat(left, right)` has: the field of the
+/// branch of the `match` on `decide_natural_equal(left, right)` has: the field of the
 /// constructor, `Equal(left, right)` or its negation, and then the hypothesis
-/// of the branch, `Equal(eq_nat(left, right), .Yes(field))` or `.No`, as every
+/// of the branch, `Equal(decide_natural_equal(left, right), .Yes(field))` or `.No`, as every
 /// branch has (`lang.md` 2.6). Both are hypotheses of the side.
 fn under_split<'r, T>(
     cx: &mut Cx<'r>,
@@ -2585,7 +2585,7 @@ fn decision_branches<'r>(
     Ok([branch(*yes), branch(*no)])
 }
 
-/// `Equal(Nat, left, right)`, or its negation.
+/// `Equal(Natural, left, right)`, or its negation.
 fn split_hypothesis<'r>(
     cx: &mut Cx<'r>,
     scope: &mut Scope<'_, 'r>,
@@ -2745,10 +2745,10 @@ fn under<'r, T>(
 // ---- a read -----------------------------------------------------------------------
 
 /// A read of cell `i` of `cells` (`lang.md` 3.1): when the 3.2 closure of
-/// `content_at(cells, i)`, after the steps, holds `.Init(v)`, the value `v` and a
-/// term of `Equal(Content(T), content_at(cells, i), .Init(v))`.
+/// `content_at(cells, i)`, after the steps, holds `.Initialized(v)`, the value `v` and a
+/// term of `Equal(Content(T), content_at(cells, i), .Initialized(v))`.
 ///
-/// A read that needs a split is full when every side gives `.Init` of one
+/// A read that needs a split is full when every side gives `.Initialized` of one
 /// value, and the proof is then the `match` of [`join`]. A read whose value
 /// differs on the sides has no single value and is not full.
 pub fn full<'r>(
@@ -2832,7 +2832,7 @@ pub fn full_content<'r>(
     Ok(Some((v, joined)))
 }
 
-/// `v` when the value is `.Init(v)`.
+/// `v` when the value is `.Initialized(v)`.
 pub(crate) fn init_value<'r>(
     cx: &Cx<'r>,
     names: &ContentNames,
@@ -2847,7 +2847,7 @@ pub(crate) fn init_value<'r>(
     })
 }
 
-/// A term `.Init(v)` equal to `term` by the `Equal` hypotheses in scope, with
+/// A term `.Initialized(v)` equal to `term` by the `Equal` hypotheses in scope, with
 /// `v`, that term, and the proof of the equality.
 fn closure_init<'r>(
     cx: &mut Cx<'r>,

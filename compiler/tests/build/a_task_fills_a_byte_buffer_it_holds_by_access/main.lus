@@ -5,7 +5,7 @@
 // writes the bytes a read would bring into the buffer, and reads them back.
 
 (Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
-(Ref, Access, Heap) = std.memory;
+(Pointer, Access, Heap) = std.memory;
 (Name) = std.logical;
 (ThreadId, Mask) = std.invariant;
 (Loop, TaskCell) = std.driver;
@@ -26,7 +26,7 @@ wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> 
 // Sleeps, then fills the first two bytes of the buffer and gives their sum.
 fill_later = async function (
     n: u64,
-    buffer: Ref(Array(u8, n)),
+    buffer: Pointer(Array(u8, n)),
     cells: ghost Array(u8, n),
     access: Access(buffer, cells),
 ) -> (sum: u8, after: ghost Array(u8, n), access: Access(buffer, after)) {
@@ -39,16 +39,16 @@ fill_later = async function (
     .Yes = 1 < n else {
         .No { (sum = 0) }
     };
-    mut buffer[0] = 104;
-    mut buffer[1] = 105;
+    mutable buffer[0] = 104;
+    mutable buffer[1] = 105;
     (sum = buffer[0] + buffer[1])
 };
 
 lend = function (
-    inst: Name,
+    instance: Name,
     thread: ThreadId,
-    rt: Loop(inline, inst, thread),
-    values: Ref(Array(u8, 16)),
+    rt: Loop(inline, instance, thread),
+    values: Pointer(Array(u8, 16)),
     cells: ghost Array(u8, 16),
     access: Access(values, cells),
     root: Mask(thread, .Top),
@@ -57,7 +57,7 @@ lend = function (
     done: List(Event),
     host: Host(done),
 ) -> Result(
-    (rt: Loop(inline, inst, thread), after: ghost Array(u8, 16), access: Access(values, after), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))),
+    (rt: Loop(inline, instance, thread), after: ghost Array(u8, 16), access: Access(values, after), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))),
     Exited,
 ) {
     .Some(value = (at = cell)) = memory.allocate(
@@ -69,7 +69,7 @@ lend = function (
     .Ok(value = (rt = again)) = driver.block_on(fut, at = cell, rt, D = inline) else {
         .Error(reason) { .Error(reason) }
     };
-    (got = (sum = s, after = filled, access = back)) = memory.move_out(at = cell.result.ref);
+    (got = (sum = s, after = filled, access = back)) = memory.move_out(at = cell.result.pointer);
     match s == 209 {
         .Yes { puts(text = "the task filled the buffer and gave the access back"); }
         .No { puts(text = "the task gave another sum"); }
@@ -84,7 +84,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Some(value = (rt = here)) = driver.open(D = inline).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = after)) = lend(rt = here, values = data.ref) else {
+    .Ok(value = (rt = after)) = lend(rt = here, values = data.pointer) else {
         .Error(reason) { .Error(reason) }
     };
     driver.close(rt = after);

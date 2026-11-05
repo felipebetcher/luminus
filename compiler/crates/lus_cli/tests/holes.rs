@@ -3,7 +3,7 @@
 //! `lus check --root case=CASE --root std=std CASE/main.lus`.
 //!
 //! A case is a folder with a `main.lus` and what else it needs. The real
-//! `std/` is the second root, so a case writes `Nat` and `Le` and gets the
+//! `std/` is the second root, so a case writes `Natural` and `NaturalLessOrEqual` and gets the
 //! prelude and `machine` that every program gets.
 //!
 //! `ok/` holds programs that are right. Each one has to check, and what

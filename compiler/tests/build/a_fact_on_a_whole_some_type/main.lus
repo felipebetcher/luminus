@@ -5,7 +5,7 @@
 
 (Event, Host, puts) = std.effects;
 
-Tagged = type (T: free Type, tag: Nat) {
+Tagged = type (T: free Type, tag: Natural) {
     Tagged(value: T),
 };
 

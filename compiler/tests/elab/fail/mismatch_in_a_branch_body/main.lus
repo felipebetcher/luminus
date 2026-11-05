@@ -1,10 +1,10 @@
 // The body of every branch is checked against the motive, which here is the
-// result type `Nat` (lang.md 2.6). The `.Succ` branch gives `Unit`, whose type
+// result type `Natural` (lang.md 2.6). The `.Successor` branch gives `Unit`, whose type
 // is a sort. The marker is on that branch.
 
-bad = function (n: Nat) -> Nat {
+bad = function (n: Natural) -> Natural {
     match n {
         .Zero { .Zero }
-        .Succ(p) { Unit }   //~ ERROR LUS2001
+        .Successor(p) { Unit }   //~ ERROR LUS2001
     }
 };

@@ -26,6 +26,6 @@ pick = function (m: Mixed) -> u8 {
 main = function (host: Host(.Nil)) -> Exited {
     bytes: Mixed = .Bytes(b = [3; 1366]);
     got = pick(m = bytes);
-    (to) = convert(x = got, sign = .Unsigned, width = .W64);
+    (to) = convert(x = got, sign = .Unsigned, width = .Bits64);
     exit(status = to)
 };

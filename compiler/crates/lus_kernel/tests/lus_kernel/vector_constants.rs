@@ -20,7 +20,7 @@ use lus_kernel::{Kernel, Refusal, Why};
 
 /// The pieces of `simd.lus` and `machine.lus` a vector constant is made
 /// of, typed as the library types them, over the fixture's integer types.
-/// Every lane here is unsigned, so `pattern` is `nat` of the lane.
+/// Every lane here is unsigned, so `pattern` is `natural` of the lane.
 struct Simd {
     fx: Fx,
     unsigned: CtorId,
@@ -33,7 +33,7 @@ struct Simd {
     /// `same = function (x: u64) -> u64 { x }`: an item that is closed and
     /// no literal.
     same: GlobalId,
-    /// `extern opaque: u64`: an item that is no value form.
+    /// `external opaque: u64`: an item that is no value form.
     opaque: GlobalId,
 }
 
@@ -54,7 +54,7 @@ impl Simd {
             .map(|width| width.expect(missing));
         let nat = fx.nat_ty();
 
-        // extern nat: function (width: Width, x: Integer(.Unsigned, width)) -> Nat;
+        // extern nat: function (width: Width, x: MachineInteger(.Unsigned, width)) -> Natural;
         let width_ty = fx.b.type_con(width_type);
         let width = fx.erased("width", width_ty);
         let unsigned_key = fx.ctor(unsigned);
@@ -62,10 +62,10 @@ impl Simd {
         let x_ty = fx.call(integer, &[unsigned_key, width_var]);
         let x = fx.many("x", x_ty);
         let nat_fn = fx.b.pi(&[width, x], nat);
-        let nat_of = fx.declare("nat", nat_fn, None, GlobalKind::Extern, true);
+        let nat_of = fx.declare("natural", nat_fn, None, GlobalKind::Extern, true);
 
         // pattern = function (sign: Sign, width: Width,
-        //     x: Integer(.Unsigned, width)) -> Nat { nat(width, x) };
+        //     x: MachineInteger(.Unsigned, width)) -> Natural { nat(width, x) };
         let binders = |fx: &mut Fx| {
             let sign_ty = fx.b.type_con(sign_type);
             let sign = fx.erased("sign", sign_ty);
@@ -91,7 +91,7 @@ impl Simd {
         let counts = ["X2", "X4", "X8", "X16", "X32", "X64"]
             .map(|name| fx.b.declare_ctor(lanes_type, name, &[], &[]));
 
-        // The keys `sign: const Sign, width: const Width, lanes: const
+        // The keys `sign: constant Sign, width: constant Width, lanes: constant
         // Lanes`, each a binder of the given mark.
         let keys = |fx: &mut Fx, mark: Mark, key: bool| -> [Binder; KEYS] {
             let sign_ty = fx.b.type_con(sign_type);
@@ -116,7 +116,7 @@ impl Simd {
         };
 
         // extern lane: function (sign: Sign, width: Width, lanes: Lanes,
-        //     v: Vector(sign, width, lanes), i: Nat) -> Nat;
+        //     v: Vector(sign, width, lanes), i: Natural) -> Natural;
         let [sign, width, lanes] = keys(&mut fx, Mark::Erased, false);
         let v_ty = vector_at(&mut fx, 2, 1, 0);
         let v = fx.erased("v", v_ty);
@@ -127,7 +127,7 @@ impl Simd {
         let lane = fx.declare("lane", lane_ty, None, GlobalKind::Extern, true);
 
         // extern splat: function (sign: const Sign, width: const Width,
-        //     lanes: const Lanes, x: Integer(sign, width))
+        //     lanes: const Lanes, x: MachineInteger(sign, width))
         //     -> (v: Vector(sign, width, lanes));
         let [sign, width, lanes] = keys(&mut fx, Mark::Many, true);
         let (sign_var, width_var) = (fx.var(2), fx.var(1));
@@ -141,7 +141,7 @@ impl Simd {
 
         // extern insert: function (sign: const Sign, width: const Width,
         //     lanes: const Lanes, v: Vector(sign, width, lanes), i: usize,
-        //     x: Integer(sign, width), 0 inside: Nat)
+        //     x: MachineInteger(sign, width), 0 inside: Natural)
         //     -> (result: Vector(sign, width, lanes));
         // The proof `inside` is never read by the rule, so it is of any type.
         let [sign, width, lanes] = keys(&mut fx, Mark::Many, true);
@@ -203,7 +203,7 @@ impl Simd {
         self.fx.ctor(self.counts[at])
     }
 
-    /// The keys `.Unsigned`, `.W64` and `lanes`.
+    /// The keys `.Unsigned`, `.Bits64` and `lanes`.
     fn keys(&mut self, lanes: TermId) -> [TermId; KEYS] {
         [
             self.fx.ctor(self.unsigned),
@@ -212,7 +212,7 @@ impl Simd {
         ]
     }
 
-    /// `Vector(.Unsigned, .W64, lanes)`.
+    /// `Vector(.Unsigned, .Bits64, lanes)`.
     fn vector_ty(&mut self, lanes: TermId) -> TermId {
         let keys = self.keys(lanes);
         self.fx.call(self.vector, &keys)
@@ -225,7 +225,7 @@ impl Simd {
     }
 
     /// The call `insert(keys, v, k, x, inside)`. The proof `inside` is a
-    /// `Nat` literal: no rule reads it.
+    /// `Natural` literal: no rule reads it.
     fn insert_call_at(
         &mut self,
         keys: [TermId; KEYS],
@@ -420,7 +420,7 @@ fn a_chain_with_an_item_or_a_lane_of_no_value_form_is_none() {
     let ten = s.fx.u64_lit(10);
     let named = s.chain(x4, &[ten, opaque]);
     assert!(!s.is_form(named));
-    // A lane at the count, and a lane of `Nat`.
+    // A lane at the count, and a lane of `Natural`.
     let base = s.literal(x4, &[10]);
     let keys = s.keys(x4);
     let (four, nine) = (s.fx.u64_lit(4), s.fx.u64_lit(9));
@@ -432,7 +432,7 @@ fn a_chain_with_an_item_or_a_lane_of_no_value_form_is_none() {
     let call = s.insert_call_at(keys, base, one, nine, 0);
     let of_nat = s.fx.b.proj(call, 0, "result");
     assert!(!s.is_form(of_nat));
-    // An item of another lane type: a `u64` literal under `.W32`.
+    // An item of another lane type: a `u64` literal under `.Bits32`.
     let w32 = s.fx.ctor(s.widths[2]);
     let unsigned = s.fx.ctor(s.unsigned);
     let seven = s.fx.u64_lit(7);
@@ -603,7 +603,7 @@ fn each_lane_of_a_vector_constant_computes_to_its_item() {
 
 // ---- in a program ---------------------------------------------------------
 
-/// `name: Vector(.Unsigned, .W64, .X4) = body`, a definition that runs.
+/// `name: Vector(.Unsigned, .Bits64, .X4) = body`, a definition that runs.
 fn vector_definition(s: &mut Simd, name: &str, body: TermId) -> GlobalId {
     let x4 = s.lanes(4);
     let ty = s.vector_ty(x4);
@@ -612,7 +612,7 @@ fn vector_definition(s: &mut Simd, name: &str, body: TermId) -> GlobalId {
 
 #[test]
 fn a_vector_constant_stands_in_a_program_and_uses_nothing() {
-    // ones = [1, 1, 1, 1]; and a `const` of closed items with the value form
+    // ones = [1, 1, 1, 1]; and a `constant` of closed items with the value form
     // of their literals.
     let mut s = Simd::new();
     let x4 = s.lanes(4);

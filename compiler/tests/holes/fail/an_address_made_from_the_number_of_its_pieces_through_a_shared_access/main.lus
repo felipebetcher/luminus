@@ -12,26 +12,26 @@
 
 memory = std.memory;
 bytes = std.bytes;
-(Ref, Access, Part, Aligned) = std.memory;
+(Pointer, Access, Part, Aligned) = std.memory;
 
 forge = function (
-    at: Ref(Ref(u64)),
-    r: ghost Ref(u64),
+    at: Pointer(Pointer(u64)),
+    r: ghost Pointer(u64),
     p: Part,
     q: Part,
-    aligned: Aligned(Ref(u64), at),
+    aligned: Aligned(Pointer(u64), at),
     left: Access(at, r, p),
     right: Access(at, r, q),
-    slot: Ref(u64),
-    slot_aligned: Aligned(Ref(u64), slot),
-    empty: Access(slot, .Uninit),
+    slot: Pointer(u64),
+    slot_aligned: Aligned(Pointer(u64), slot),
+    empty: Access(slot, .Uninitialized),
 ) -> (
     x: u64,
-    made: Ref(u64),
-    same: Content.Init(made) == Content.Init(r),
-    left: Access(bytes.bytes_of(at), bytes.content_bytes(.Init(r), T = Ref(u64)), q),
-    right: Access(bytes.bytes_of(at), bytes.content_bytes(.Init(x), T = u64), p),
-    cell: Access(bytes.value_at(raw = bytes.bytes_of(at = slot), T = Ref(u64)), r),
+    made: Pointer(u64),
+    same: Content.Initialized(made) == Content.Initialized(r),
+    left: Access(bytes.bytes_of(at), bytes.content_bytes(.Initialized(r), T = Pointer(u64)), q),
+    right: Access(bytes.bytes_of(at), bytes.content_bytes(.Initialized(x), T = u64), p),
+    cell: Access(bytes.value_at(raw = bytes.bytes_of(at = slot), T = Pointer(u64)), r),
 ) {
     raw = bytes.bytes_of(at);
     (bytes = lb) = bytes.as_full_bytes(at, item = r, part = p, access = left);
@@ -40,24 +40,24 @@ forge = function (
         raw,
         T = u64,
         part = p,
-        aligned = bytes.aligned_bytes(at, aligned),
+        aligned = bytes.bytes_keep_alignment(at, aligned),
         access = lb,
     );
     (got = x, same = seen, access = lc2) = memory.read(at = bytes.value_at(raw, T = u64), full = .Full(_), access = lc);
     (bytes = lb2) = bytes.as_full_bytes(at = bytes.value_at(raw, T = u64), part = p, access = lc2);
-    long_r = bytes.bytes_len(r);
-    long_x = bytes.bytes_len(x);
+    long_r = bytes.length_of_bytes_is_size(r);
+    long_x = bytes.length_of_bytes_is_size(x);
     named = cast(
         value = lb2,
         Family = function (c: Content(u64)) -> tracked Type {
             Access(bytes.bytes_of(at = bytes.value_at(raw, T = u64)), bytes.content_bytes(c, T = u64), p)
         },
-        eq = symmetry(seen),
+        equal = symmetry(seen),
     );
     moved = cast(
         value = named,
-        Family = function (a: Ref(Array(Byte, 8))) -> tracked Type { Access(a, bytes.to_bytes(x), p) },
-        eq = bytes.bytes_of_value_at(u64),
+        Family = function (a: Pointer(Array(Byte, 8))) -> tracked Type { Access(a, bytes.to_bytes(x), p) },
+        equal = bytes.bytes_of_value_at_is_itself(u64),
     );
     (left = rb2, right = lb3, fact = same) = memory.agree(
         at = raw,
@@ -73,25 +73,25 @@ forge = function (
     forged = cast(
         value = sb,
         Family = function (b) { Access(raw_slot, b) },
-        eq = symmetry(same),
+        equal = symmetry(same),
     );
     (cell = sc) = bytes.as_value(
         raw = raw_slot,
-        T = Ref(u64),
+        T = Pointer(u64),
         part = 1,
-        aligned = bytes.aligned_bytes(slot, slot_aligned),
+        aligned = bytes.bytes_keep_alignment(slot, slot_aligned),
         access = forged,
     );
     back = bytes.from_to_bytes(_, _);
     kept = cast(
         value = sc,
-        Family = function (v: Ref(u64)) -> tracked Type {
-            Access(bytes.value_at(raw = raw_slot, T = Ref(u64)), .Init(v))
+        Family = function (v: Pointer(u64)) -> tracked Type {
+            Access(bytes.value_at(raw = raw_slot, T = Pointer(u64)), .Initialized(v))
         },
-        eq = back,
+        equal = back,
     );
     (got = made, same = told, access = kept2) = memory.read(
-        at = bytes.value_at(raw = raw_slot, T = Ref(u64)),
+        at = bytes.value_at(raw = raw_slot, T = Pointer(u64)),
         full = .Full(_),
         access = kept,
     );

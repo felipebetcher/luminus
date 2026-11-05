@@ -3,11 +3,11 @@
 // the checker finds the measure `n` and makes the fuel (lang.md 2.14), as it
 // would in the body. The one hole is the decrease the loop owes.
 
-pub zero: Nat = .Zero;
+public zero: Natural = .Zero;
 
-pub f: function (x: u64, p: zero == loop (n: Nat = .Succ(.Zero)) {
+public f: function (x: u64, p: zero == loop (n: Natural = .Successor(.Zero)) {
     match n {
         .Zero { n }
-        .Succ(m) { self(n = half(n)) }
+        .Successor(m) { self(n = half(n)) }
     }
 }) -> u64 = function (x) { x };

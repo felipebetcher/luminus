@@ -22,7 +22,7 @@ bytes = std.bytes;
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
     // 0x0102030405060708: each byte holds its own place, from 8 at the low end.
     word: u64 = 72623859790382856;
-    raw = bytes.bytes_of(at = word.ref);
+    raw = bytes.bytes_of(at = word.pointer);
     // What it leaves is eight numbers: `long` says so, and each read below
     // rests on it.
     (values) = bytes.freeze_bytes(count = 8, at = raw);

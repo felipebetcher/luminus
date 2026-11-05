@@ -27,8 +27,8 @@ impl Mem {
     pub(crate) fn new() -> Mem {
         let mut fx = Fx::new();
         let many = fx.b.sort_of(SortClass::Many);
-        let str_ty = fx.declare("Str", many, None, GlobalKind::Extern, false);
-        // List = ghost type (T: Type) { Nil; Cons(head: T, tail: List(T)); };
+        let str_ty = fx.declare("Text", many, None, GlobalKind::Extern, false);
+        // List = ghost type (T: Type) { Nil; Prepend(head: T, tail: List(T)); };
         let sort = fx.sort();
         let t = fx.erased("T", sort);
         let list = fx.b.declare_type_of("List", &[t], &[], Some(Class::Zero));
@@ -39,9 +39,9 @@ impl Mem {
         let elem = fx.var(1);
         let tail_ty = fx.b.app(list_head, &[elem]);
         let tail = fx.many("tail", tail_ty);
-        let cons = fx.b.declare_ctor(list, "Cons", &[head, tail], &[]);
+        let cons = fx.b.declare_ctor(list, "Prepend", &[head, tail], &[]);
 
-        // replicate: function (T: Type, count: Nat, item: T) -> List(T)
+        // replicate: function (T: Type, count: Natural, item: T) -> List(T)
         let sort = fx.sort();
         let t = fx.b.implicit(lus_core::ids::Mark::Erased, "T", sort);
         let nat = fx.nat_ty();
@@ -69,7 +69,7 @@ impl Mem {
         };
         let content = match fx.b.signature.ctor(init) {
             Some(decl) => decl.type_con,
-            None => panic!("the fixture has .Init"),
+            None => panic!("the fixture has .Initialized"),
         };
         fx.b.signature
             .builtins_mut()
@@ -100,7 +100,7 @@ impl Mem {
         self.fx.type_app(self.content, &[elem])
     }
 
-    /// `.Uninit` at `Content(elem)`.
+    /// `.Uninitialized` at `Content(elem)`.
     pub(crate) fn uninit_of(&mut self, elem: TermId) -> TermId {
         self.fx.ctor_app(self.uninit, &[elem])
     }
@@ -160,7 +160,7 @@ impl RefusedIn for Case {
 
 // ---- Array -------------------------------------------------------------------------------
 
-/// `A: linear Type = Array(u64, 3)`, with the length a `u64` against a `Nat`.
+/// `A: linear Type = Array(u64, 3)`, with the length a `u64` against a `Natural`.
 fn array_length(broken: bool) -> Case {
     let mut m = Mem::new();
     let word = m.word();
@@ -206,7 +206,7 @@ fn an_array_of_a_type_of_class_many_passes() {
 
 // ---- List and Repeat -----------------------------------------------------------------------
 
-/// `xs: List(u64) = [<item>]`, with the item a `u64` against a `Nat`.
+/// `xs: List(u64) = [<item>]`, with the item a `u64` against a `Natural`.
 fn list_item(broken: bool) -> Case {
     let mut m = Mem::new();
     let word = m.word();
@@ -229,7 +229,7 @@ fn an_item_of_the_type_of_the_list_passes() {
     list_item(false).accepted();
 }
 
-/// `xs: List(u64) = [7; <count>]`, with the count a `Nat` against a `u64`.
+/// `xs: List(u64) = [7; <count>]`, with the count a `Natural` against a `u64`.
 fn repeat_count(broken: bool) -> Case {
     let mut m = Mem::new();
     let word = m.word();
@@ -253,7 +253,7 @@ fn a_count_that_is_a_nat_passes() {
     repeat_count(false).accepted();
 }
 
-/// `xs: Array(u64, <len>) = [1, 2, 3]`: a list literal is a value of an
+/// `xs: Array(u64, <count>) = [1, 2, 3]`: a list literal is a value of an
 /// array whose length converts with the number of its items.
 fn list_as_array(len: u64) -> Case {
     let mut m = Mem::new();
@@ -277,7 +277,7 @@ fn a_list_literal_of_the_length_of_its_array_passes() {
     list_as_array(3).accepted();
 }
 
-/// `xs: Array(u64, <len>) = [7; 3]`: a repeat is a value of an array whose
+/// `xs: Array(u64, <count>) = [7; 3]`: a repeat is a value of an array whose
 /// length converts with its count.
 fn repeat_as_array(len: u64) -> Case {
     let mut m = Mem::new();
@@ -302,7 +302,7 @@ fn a_repeat_whose_count_is_the_length_of_its_array_passes() {
     repeat_as_array(3).accepted();
 }
 
-/// `xs: Array(u64, 1) = [1]`, with the literal's element type `Nat` against
+/// `xs: Array(u64, 1) = [1]`, with the literal's element type `Natural` against
 /// `u64`: a literal of an array holds the array's element type.
 fn array_literal_element(broken: bool) -> Case {
     let mut m = Mem::new();
@@ -328,7 +328,7 @@ fn a_list_literal_of_the_element_type_of_its_array_passes() {
 
 // ---- the class of an array ---------------------------------------------------------------
 
-/// `f = function (a: Array(<elem>, <len>)) -> Unit { x = a; y = a; unit }`: an
+/// `f = function (a: Array(<elem>, <count>)) -> Unit { x = a; y = a; unit }`: an
 /// array has the class of its element, and the empty one is copyable
 /// (`lang.md` 2.10).
 fn array_used_twice(owned_element: bool, len: u64) -> Case {
@@ -425,30 +425,30 @@ fn a_repeat_of_a_word_passes() {
 /// What is given where `Array(u64, 2)` is expected.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Given {
-    /// `[.Uninit, .Uninit]`, a list of two contents.
+    /// `[.Uninitialized, .Uninitialized]`, a list of two contents.
     Two,
-    /// `[.Uninit, .Uninit, .Uninit]`, a list of three.
+    /// `[.Uninitialized, .Uninitialized, .Uninitialized]`, a list of three.
     Three,
-    /// `[.Uninit; 2]`.
+    /// `[.Uninitialized; 2]`.
     RepeatTwo,
-    /// `[.Uninit; 3]`.
+    /// `[.Uninitialized; 3]`.
     RepeatThree,
     /// `cells`, a list of contents nothing is known of.
     Unknown,
-    /// `cells`, with `same: Equal(Nat, length(cells), 2)` in scope.
+    /// `cells`, with `same: Equal(Natural, length(cells), 2)` in scope.
     Proved,
     /// `others`, a list of contents of `Unit`.
     OtherElement,
 }
 
-/// `extern take: function (a: <0> Array(u64, 2)) -> Unit;` and `f = function
+/// `external take: function (a: <0> Array(u64, 2)) -> Unit;` and `f = function
 /// (cells: ghost List(Content(u64)), others: ghost List(Content(Unit)), same: 0
-/// Eq(Nat, length(cells), <known>)) -> Unit { take(<given>) }`. With `erased`
+/// Eq(Natural, length(cells), <known>)) -> Unit { take(<given>) }`. With `erased`
 /// the binder of `take` only mentions the array, and what it is given stands
 /// in an erased position; without it the array is in the program.
 fn list_for_an_array(given: Given, erased: bool) -> Case {
     let mut m = Mem::new();
-    // length: function (T: Type, list: List(T)) -> Nat, with no body: it
+    // length: function (T: Type, list: List(T)) -> Natural, with no body: it
     // computes on a closed repeat only.
     let sort = m.fx.sort();
     let t = m.fx.erased("T", sort);

@@ -104,7 +104,7 @@ pub(crate) fn unfolded<S: Terms>(
 }
 
 /// Whether two equalities, by their arguments, are one of two words and one
-/// of two numbers, `Nat` or `Int`: the case where their arguments differ and
+/// of two numbers, `Natural` or `Integer`: the case where their arguments differ and
 /// what they stand for may not (`lang.md` 1.5).
 pub(crate) fn words_against_numbers<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -128,8 +128,8 @@ pub(crate) fn words_against_numbers<S: Terms>(
     Ok((word(&of) && number(&other_of)) || (number(&of) && word(&other_of)))
 }
 
-/// Two values of an integer type, `Integer(sign, width)`, are equal when
-/// their numbers are: `nat` of each where the sign is `.Unsigned`, `int` of
+/// Two values of an integer type, `MachineInteger(sign, width)`, are equal when
+/// their numbers are: `natural` of each where the sign is `.Unsigned`, `integer` of
 /// each where it is `.Signed` or not known (`lang.md` 1.5).
 fn words<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -595,7 +595,7 @@ fn fieldwise<S: Terms>(
 
 /// Whether two closed numbers are one, where both sides are closed
 /// numbers: their equality is then `Unit` or `Empty` at once, and is not
-/// taken apart one `.Succ` at a time. `None` where a side is no closed
+/// taken apart one `.Successor` at a time. `None` where a side is no closed
 /// number.
 fn numbers<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -610,8 +610,8 @@ fn numbers<S: Terms>(
     })
 }
 
-/// The constructor `value` is written with, and its fields, a closed `Nat`
-/// read as `.Zero` or `.Succ` of the number before it; `None` for a value
+/// The constructor `value` is written with, and its fields, a closed `Natural`
+/// read as `.Zero` or `.Successor` of the number before it; `None` for a value
 /// written with none.
 fn written<S: Terms>(
     kernel: &mut Kernel<'_, S>,

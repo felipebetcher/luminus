@@ -38,11 +38,11 @@ impl World {
 
     fn build(bodies: bool) -> World {
         let mut fx = Fx::new();
-        // Str is a declared type the kernel knows by name.
+        // Text is a declared type the kernel knows by name.
         let many = fx.b.sort_of(SortClass::Many);
-        let str_ty = fx.declare("Str", many, None, GlobalKind::Extern, false);
+        let str_ty = fx.declare("Text", many, None, GlobalKind::Extern, false);
 
-        // List = ghost type (T: Type) { Nil; Cons(head: T, tail: List(T)); };
+        // List = ghost type (T: Type) { Nil; Prepend(head: T, tail: List(T)); };
         let sort = fx.sort();
         let t = fx.erased("T", sort);
         let list = fx.b.declare_type_of("List", &[t], &[], Some(Class::Zero));
@@ -53,9 +53,9 @@ impl World {
         let elem = fx.var(1);
         let tail_ty = fx.b.app(list_head, &[elem]);
         let tail = fx.b.binder(Mark::Many, "tail", tail_ty);
-        let cons = fx.b.declare_ctor(list, "Cons", &[head, tail], &[]);
+        let cons = fx.b.declare_ctor(list, "Prepend", &[head, tail], &[]);
 
-        // replicate: function (T: Type, count: Nat, item: T) -> List(T)
+        // replicate: function (T: Type, count: Natural, item: T) -> List(T)
         let sort = fx.sort();
         let t = fx.b.implicit(Mark::Erased, "T", sort);
         let nat = fx.nat_ty();
@@ -88,12 +88,12 @@ impl World {
         }
     }
 
-    /// `Array(elem, len)`.
+    /// `Array(elem, count)`.
     fn array_of(&mut self, elem: TermId, len: TermId) -> TermId {
         self.fx.b.array(elem, len)
     }
 
-    /// `Nat` and `u64` for terms that are types.
+    /// `Natural` and `u64` for terms that are types.
     fn word(&mut self) -> TermId {
         self.fx.u64_ty()
     }
@@ -102,10 +102,10 @@ impl World {
 /// The body of `replicate`, as the prelude writes it:
 ///
 /// ```text
-/// function (T: Type, count: Nat, item: T) -> List(T) {
+/// function (T: Type, count: Natural, item: T) -> List(T) {
 ///     match count {
 ///         .Zero { .Nil }
-///         .Succ(count1) { .Cons(item, self(count1, item)) }
+///         .Successor(count1) { .Prepend(item, self(count1, item)) }
 ///     }
 /// }
 /// ```
@@ -116,7 +116,7 @@ fn replicate_body(fx: &mut Fx, list: TypeConId, nil: CtorId, cons: CtorId) -> Te
         builtins.ctor(Known::PreludeNatCtorZero),
         builtins.ctor(Known::PreludeNatCtorSucc),
     ) else {
-        panic!("the fixture has Nat");
+        panic!("the fixture has Natural");
     };
     let sort = fx.sort();
     let t = fx.b.implicit(Mark::Erased, "T", sort);
@@ -296,7 +296,7 @@ fn an_array_has_no_size_when_its_element_has_none() {
     assert!(!flat(&w, of_words));
 }
 
-/// The bytes of a string are held behind a `Ref`, and have no layout of
+/// The bytes of a string are held behind a `Pointer`, and have no layout of
 /// their own: nothing says they have no byte (`lang.md` 2.2, 3.3).
 #[test]
 fn a_string_has_no_layout() {

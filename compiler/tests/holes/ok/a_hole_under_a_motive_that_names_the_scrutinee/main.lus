@@ -2,14 +2,14 @@
 // the binding (lang.md 2.6): nothing outside the match expects a type, so the
 // binding writes one, and it names the list that is matched.
 // The two holes are one per branch, each read under the refined type:
-// `Le(0, length(.Nil))` in the first, `Le(length(tail), length(.Cons(head,
+// `NaturalLessOrEqual(0, length(.Nil))` in the first, `NaturalLessOrEqual(length(tail), length(.Prepend(head,
 // tail)))` in the second. Both come from computation alone. `size` occurs in
 // the type of `ok`, so each tuple names it after the hole (lang.md 2.3).
 
-pub trim = function (items: List(u64)) -> Nat {
-    got: (size: Nat, ok: size <= length(items)) = match items {
+public trim = function (items: List(u64)) -> Natural {
+    got: (size: Natural, ok: size <= length(items)) = match items {
         .Nil { (_, size = 0) }
-        .Cons(head, tail) { (_, size = length(tail)) }
+        .Prepend(head, tail) { (_, size = length(tail)) }
     };
     got.size
 };

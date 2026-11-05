@@ -48,7 +48,7 @@ const PROGRAM: &str = "binary_search";
 /// The one line of the header the C file includes. `printf` is all it uses,
 /// and a header of our own keeps the C side the same on every machine, also
 /// on one that has no C library for the other target.
-const STDIO: &str = "int printf(const char *, ...);\n";
+const STDIO: &str = "integer printf(constant char *, ...);\n";
 
 // ---- The command -------------------------------------------------------------
 
@@ -488,7 +488,7 @@ const CLASSES: &[(&str, Class)] = &[
     ("stur", Class::Memory),
     ("stp", Class::Memory),
     // arm64: arithmetic.
-    ("add", Class::Arithmetic),
+    ("natural_sum", Class::Arithmetic),
     ("adds", Class::Arithmetic),
     ("sub", Class::Arithmetic),
     ("subs", Class::Arithmetic),
@@ -498,7 +498,7 @@ const CLASSES: &[(&str, Class)] = &[
     ("and", Class::Arithmetic),
     ("orr", Class::Arithmetic),
     ("eor", Class::Arithmetic),
-    ("neg", Class::Arithmetic),
+    ("negation", Class::Arithmetic),
     ("ubfx", Class::Arithmetic),
     // arm64: compare.
     ("cmp", Class::Compare),
@@ -520,14 +520,14 @@ const CLASSES: &[(&str, Class)] = &[
     ("movn", Class::Move),
     // arm64: branch.
     ("b", Class::Branch),
-    ("b.eq", Class::Branch),
-    ("b.ne", Class::Branch),
+    ("b.equal", Class::Branch),
+    ("b.not_equal", Class::Branch),
     ("b.lo", Class::Branch),
     ("b.hs", Class::Branch),
     ("b.hi", Class::Branch),
     ("b.ls", Class::Branch),
-    ("b.lt", Class::Branch),
-    ("b.le", Class::Branch),
+    ("b.less", Class::Branch),
+    ("b.less_or_equal", Class::Branch),
     ("b.gt", Class::Branch),
     ("b.ge", Class::Branch),
     ("b.mi", Class::Branch),
@@ -864,7 +864,7 @@ fn the_loop_finder_finds_the_one_loop_of_arm64() {
         .iter()
         .map(|i| i.mnemonic.as_str())
         .collect();
-    assert_eq!(mnemonics, ["ldr", "add", "cmp", "b.lo"]);
+    assert_eq!(mnemonics, ["ldr", "natural_sum", "cmp", "b.lo"]);
     assert_eq!(
         found.instructions.first().map(|i| i.operands.clone()),
         Some(vec!["x11".to_string(), "[x2, x9, lsl #3]".to_string()])
@@ -889,7 +889,7 @@ fn the_loop_finder_takes_the_loop_to_the_header_on_x86() {
 #[test]
 fn the_loop_finder_takes_the_inner_of_two_nested_loops() {
     let text = "f:\nL1:\n\tadd\tx0, x0, #1\nL2:\n\tsub\tx1, x1, #1\n\tcbnz\tx1, L2\n\
-                \tcmp\tx0, x2\n\tb.ne\tL1\n\tret\n";
+                \tcmp\tx0, x2\n\tb.not_equal\tL1\n\tret\n";
     let found = innermost_loop(text).unwrap_or_else(|message| panic!("{message}"));
     assert_eq!(found.label, "L2");
     assert_eq!(found.instructions.len(), 2);
@@ -920,7 +920,7 @@ fn a_load_is_a_move_from_memory_and_a_store_is_not() {
     assert!(loads(&compare));
     assert!(loads(&read_instruction("ldr\tx11, [x2, x1, lsl #3]")));
     assert!(!loads(&read_instruction("str\tx11, [x2]")));
-    assert!(!loads(&read_instruction("add\tx1, x9, x11, lsr #1")));
+    assert!(!loads(&read_instruction("natural_sum\tx1, x9, x11, lsr #1")));
 }
 
 #[test]
@@ -935,36 +935,36 @@ fn a_mnemonic_the_table_does_not_know_fails_with_its_name() {
 
 #[test]
 fn the_verdict_refuses_a_call_a_longer_loop_and_a_new_class() {
-    let c = "g:\nL:\n\tldr\tx1, [x0]\n\tadd\tx0, x0, #8\n\tcmp\tx0, x2\n\tb.ne\tL\n";
-    let same = "f:\nL:\n\tldr\tx1, [x0]\n\tadd\tx0, x0, #8\n\tcmp\tx0, x2\n\tb.ne\tL\n";
+    let c = "g:\nL:\n\tldr\tx1, [x0]\n\tadd\tx0, x0, #8\n\tcmp\tx0, x2\n\tb.not_equal\tL\n";
+    let same = "f:\nL:\n\tldr\tx1, [x0]\n\tadd\tx0, x0, #8\n\tcmp\tx0, x2\n\tb.not_equal\tL\n";
     assert!(verdict(same, c).is_ok());
-    let call = "f:\nL:\n\tbl\t_g\n\tcmp\tx0, x2\n\tb.ne\tL\n";
+    let call = "f:\nL:\n\tbl\t_g\n\tcmp\tx0, x2\n\tb.not_equal\tL\n";
     let message = verdict(call, c).err().unwrap_or_default();
     assert!(message.contains("a call: bl\t_g"), "{message}");
-    let trap = "f:\nL:\n\tldr\tx1, [x0]\n\tbrk\t#0x1\n\tb.ne\tL\n";
+    let trap = "f:\nL:\n\tldr\tx1, [x0]\n\tbrk\t#0x1\n\tb.not_equal\tL\n";
     let message = verdict(trap, c).err().unwrap_or_default();
     assert!(message.contains("a trap"), "{message}");
     let longer = "f:\nL:\n\tldr\tx1, [x0]\n\tadd\tx0, x0, #8\n\tadd\tx0, x0, #8\n\
-                  \tcmp\tx0, x2\n\tb.ne\tL\n";
+                  \tcmp\tx0, x2\n\tb.not_equal\tL\n";
     let message = verdict(longer, c).err().unwrap_or_default();
     assert!(message.contains("longer"), "{message}");
     assert!(
         message.contains("Luminus: 5 instructions, 1 loads"),
         "{message}"
     );
-    let select = "f:\nL:\n\tldr\tx1, [x0]\n\tcsel\tx0, x1, x0, lo\n\tb.ne\tL\n";
+    let select = "f:\nL:\n\tldr\tx1, [x0]\n\tcsel\tx0, x1, x0, lo\n\tb.not_equal\tL\n";
     let message = verdict(select, c).err().unwrap_or_default();
     assert!(message.contains("Select"), "{message}");
-    let no_load = "f:\nL:\n\tadd\tx0, x0, #8\n\tcmp\tx0, x2\n\tb.ne\tL\n";
+    let no_load = "f:\nL:\n\tadd\tx0, x0, #8\n\tcmp\tx0, x2\n\tb.not_equal\tL\n";
     let message = verdict(no_load, c).err().unwrap_or_default();
     assert!(message.contains("same number"), "{message}");
 }
 
 #[test]
 fn the_verdict_refuses_more_branches_back_than_the_c_function_has() {
-    let c = "g:\nL:\n\tldr\tx1, [x0]\n\tadd\tx0, x0, #8\n\tcmp\tx0, x2\n\tb.ne\tL\n";
-    let two = "f:\nM:\n\tadd\tx0, x0, #8\nL:\n\tldr\tx1, [x0]\n\tcmp\tx1, x3\n\tb.eq\tM\n\
-               \tcmp\tx0, x2\n\tb.ne\tL\n";
+    let c = "g:\nL:\n\tldr\tx1, [x0]\n\tadd\tx0, x0, #8\n\tcmp\tx0, x2\n\tb.not_equal\tL\n";
+    let two = "f:\nM:\n\tadd\tx0, x0, #8\nL:\n\tldr\tx1, [x0]\n\tcmp\tx1, x3\n\tb.equal\tM\n\
+               \tcmp\tx0, x2\n\tb.not_equal\tL\n";
     let message = verdict(two, c).err().unwrap_or_default();
     assert!(
         message.contains("2 backward conditional branches"),
@@ -1001,11 +1001,11 @@ fn every_mnemonic_of_the_goldens_is_in_the_table() {
     let expected = [
         ("ldr", Class::Memory),
         ("sub", Class::Arithmetic),
-        ("add", Class::Arithmetic),
+        ("natural_sum", Class::Arithmetic),
         ("cmp", Class::Compare),
         ("csel", Class::Select),
         ("csinc", Class::Select),
-        ("b.eq", Class::Branch),
+        ("b.equal", Class::Branch),
         ("b.lo", Class::Branch),
         ("subq", Class::Arithmetic),
         ("shrq", Class::Arithmetic),

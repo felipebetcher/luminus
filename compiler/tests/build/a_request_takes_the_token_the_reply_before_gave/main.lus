@@ -29,10 +29,10 @@ timed = function (got: Result(Unit, system.Stopped)) -> u8 {
 };
 
 twice = async function (file: Descriptor, open: Open(file, .NonBlocking), until: Instant) -> (timed: u8, open: Open(file, .NonBlocking)) {
-    first: Request = .Request(op = .Ready(file, interest = .Readable, waits = .NonBlocking, open = open, nonblocking = .Unit), bound = .Bound(until, shielded = .No));
+    first: Request = .Request(operation = .Ready(file, interest = .Readable, waits = .NonBlocking, open = open, nonblocking = .Unit), bound = .Bound(until, shielded = .No));
     reply = first.await;
     .Ready(result = once, open = back) = reply;
-    second: Request = .Request(op = .Ready(file, interest = .Readable, waits = .NonBlocking, open = back, nonblocking = .Unit), bound = .Bound(until, shielded = .No));
+    second: Request = .Request(operation = .Ready(file, interest = .Readable, waits = .NonBlocking, open = back, nonblocking = .Unit), bound = .Bound(until, shielded = .No));
     answer = second.await;
     .Ready(result = again, open = last) = answer;
     match timed(got = once) == 1 {
@@ -55,7 +55,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Ok(value = (rt = again)) = driver.block_on(fut = twice(file = f, until, open = o), at = cell, rt = here, D = inline) else {
         .Error(reason) { .Error(reason) }
     };
-    (got = (timed = t, open = back)) = memory.move_out(at = cell.result.ref);
+    (got = (timed = t, open = back)) = memory.move_out(at = cell.result.pointer);
     match t == 1 {
         .Yes { puts(text = "both waits reached their deadline"); }
         .No { puts(text = "a wait ended another way"); }

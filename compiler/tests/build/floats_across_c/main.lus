@@ -5,8 +5,8 @@
 //
 // `floats_across_c.c` defines the functions C runs.
 
-(Event, Host, Str, puts) = std.effects;
-(Ref, Access) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+(Pointer, Access) = std.memory;
 (f32, f64, to_precision) = std.floats;
 
 Pair = (a: f32, b: f32);
@@ -14,19 +14,19 @@ Triple = (a: f64, b: f64, c: f64);
 Mixed = (d: f64, w: u64);
 Counted = (f: f32, n: u32);
 
-extern scale: function (x: f32, by: f32) -> f32;
-extern mix: function (a: f64, n: u64, b: f32, c: f64) -> f64;
-extern swap: function (p: Pair) -> Pair;
-extern shift: function (t: Triple, by: f64) -> Triple;
-extern twice: function (m: Mixed) -> Mixed;
-extern next: function (c: Counted) -> Counted;
-extern after_eight: function (a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64, m: Mixed) -> f64;
+external scale: function (x: f32, by: f32) -> f32;
+external mix: function (a: f64, n: u64, b: f32, c: f64) -> f64;
+external swap: function (p: Pair) -> Pair;
+external shift: function (t: Triple, by: f64) -> Triple;
+external twice: function (m: Mixed) -> Mixed;
+external next: function (c: Counted) -> Counted;
+external after_eight: function (a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64, m: Mixed) -> f64;
 
-extern print_two: function (
+external print_two: function (
     done: List(Event),
     host: Host(done),
-    format: Ref(Str),
-    format_bytes: ghost Str,
+    format: Pointer(Text),
+    format_bytes: ghost Text,
     format_read: Access(format, format_bytes, part = _),
     ...,
     x: f64,
@@ -46,8 +46,8 @@ structs = function (done: List(Event), host: Host(done)) -> (host: Host(append(_
     doubled = twice(m = (d = 1.25, w = 3));
     match doubled.d == 2.5 { .Yes { puts(text = "and an f64 beside an integer"); } .No { puts(text = "the f64 of the mixed struct is wrong"); } };
     match doubled.w == 6 { .Yes { puts(text = "and the integer beside it"); } .No { puts(text = "the integer of the mixed struct is wrong"); } };
-    counted = next(c = (f = 0.5, n = 7));
-    match counted.f == 1.5 { .Yes { puts(text = "and an f32 in a word with an integer"); } .No { puts(text = "the f32 of the counted struct is wrong"); } };
+    length_field_counts_items = next(c = (f = 0.5, n = 7));
+    match length_field_counts_items.f == 1.5 { .Yes { puts(text = "and an f32 in a word with an integer"); } .No { puts(text = "the f32 of the counted struct is wrong"); } };
     total = after_eight(a = 1.0, b = 2.0, c = 3.0, d = 4.0, e = 5.0, f = 6.0, g = 7.0, h = 8.0, m = (d = 0.5, w = 4));
     match total == 40.5 { .Yes { puts(text = "and a struct after every vector register"); } .No { puts(text = "the struct after eight doubles is wrong"); } };
 };

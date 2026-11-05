@@ -9,6 +9,6 @@
 // is the word for that.
 // The marker is on the declaration.
 
-pub Heap = linear type { Heap };
+public Heap = linear type { Heap };
 
-pub extern weigh: ghost function (heap: Heap, x: u64) -> Heap;   //~ ERROR LUS6001
+public external weigh: ghost function (heap: Heap, x: u64) -> Heap;   //~ ERROR LUS6001

@@ -154,7 +154,7 @@ const INVARIANT: &str = "\
 atomic = std.atomic;
 invariant = std.invariant;
 (Name) = std.logical;
-(Ref) = std.memory;
+(Pointer) = std.memory;
 (ThreadId, Bound, Below, Mask, Kind, Invariant, Stake, Runs, Owed) = std.invariant;
 (Phase, Write, Cell, Seen) = std.atomic;
 
@@ -167,7 +167,7 @@ pick = function (flag: Flag, thread: ThreadId) -> Kind {
     }
 };
 
-Held = function (at: Ref(u64), id: Name, rule: function (value: u64) -> Phase) -> tracked Type {
+Held = function (at: Pointer(u64), id: Name, rule: function (value: u64) -> Phase) -> tracked Type {
     (value: ghost u64, w: Write, cell: Cell(at, id, rule, value, w))
 };
 ";
@@ -178,7 +178,7 @@ Held = function (at: Ref(u64), id: Name, rule: function (value: u64) -> Phase) -
 /// the kind computes to.
 fn binders(kind: &str) -> String {
     format!(
-        "\x20   at: Ref(u64),\n\
+        "\x20   at: Pointer(u64),\n\
          \x20   id: Name,\n\
          \x20   rule: function (value: u64) -> Phase,\n\
          \x20   name: Name,\n\
@@ -199,10 +199,10 @@ const TWO_LOADS: &str = "\
             (saw = start) = atomic.in_none();
             invariant.open(handle = shared, above = above, runs = runs);
             (got = first, saw = here) = atomic.load(at, order = .Relaxed, saw = start);
-            atomic.at_elim(saw = here);
+            atomic.at_elimination(saw = here);
             (got = second, saw = there) = atomic.load(at, order = .Relaxed, saw = here);
             invariant.close(handle = shared, objective = objective);
-            atomic.at_elim(saw = there);
+            atomic.at_elimination(saw = there);
 ";
 
 /// One load of the cell while the invariant is open.
@@ -211,7 +211,7 @@ const ONE_LOAD: &str = "\
             invariant.open(handle = shared, above = above, runs = runs);
             (got = first, saw = here) = atomic.load(at, order = .Relaxed, saw = start);
             invariant.close(handle = shared, objective = objective);
-            atomic.at_elim(saw = here);
+            atomic.at_elimination(saw = here);
 ";
 
 /// `twice` opens the invariant of the kind `pick(flag, thread)` in each
@@ -288,11 +288,11 @@ fn framed() -> String {
 ";
     let closed = "\
 \x20   invariant.close(handle = shared, objective = objective);
-\x20   atomic.at_elim(saw = here);
+\x20   atomic.at_elimination(saw = here);
 ";
     let cell = "\
 \x20   copy: u64 = first;
-\x20   spot = copy.ref;
+\x20   spot = copy.pointer;
 ";
     let kinds = "\
 owner = function (thread: ThreadId) -> Kind { .Local(thread) };
@@ -339,7 +339,7 @@ const THREADS: &str = "\
 (Event, Host, Blocking) = std.effects;
 (size) = std.memory;
 
-Pair = linear type { pub Pair(thread: Thread(u64), count: u64) };
+Pair = linear type { public Pair(thread: Thread(u64), count: u64) };
 
 hold = function (thread: Thread(u64), count: u64) -> Pair {
     kept: Thread(u64) = thread;
@@ -349,7 +349,7 @@ hold = function (thread: Thread(u64), count: u64) -> Pair {
 parked = function (thread: Thread(u64), done: List(Event), host: Host(done), may: Blocking)
     -> (may, host: Host(append(_, done)), result: u64) {
     slot: Thread(u64) = thread;
-    spot = slot.ref;
+    spot = slot.pointer;
     (result = got) = join(thread = slot);
     (result = got)
 };
@@ -361,10 +361,10 @@ ends = function (pair: Pair, done: List(Event), host: Host(done), may: Blocking)
     (result = got)
 };
 
-word = function () -> size(Thread(u64)) == 8 { .Refl };
-paired = function () -> size(Pair) == 16 { .Refl };
-maybe = function () -> size(Option(Thread(u64))) == 8 { .Refl };
-laid = function () -> layout(Thread(u64)) == .Scalar(.Address, 8, 8) { .Refl };
+word = function () -> size(Thread(u64)) == 8 { .Reflexivity };
+paired = function () -> size(Pair) == 16 { .Reflexivity };
+maybe = function () -> size(Option(Thread(u64))) == 8 { .Reflexivity };
+laid = function () -> layout(Thread(u64)) == .Scalar(.Address, 8, 8) { .Reflexivity };
 ";
 
 #[test]
@@ -399,7 +399,7 @@ fn renumbered(store: &mut TermStore, signature: &Signature, id: GlobalId, from: 
 #[test]
 fn the_size_of_a_thread_is_the_word_of_the_table() {
     // `lang.md` section 5: the table gives a `Thread(R)` eight bytes, so
-    // `.Refl` proves no other size of it, nor of a record that holds one.
+    // `.Reflexivity` proves no other size of it, nor of a record that holds one.
     for (name, from, to) in [("word", 8, 4), ("paired", 16, 12), ("maybe", 8, 16)] {
         let refused = kernel_says(name, THREADS, &[name], &|store, signature, find| {
             renumbered(store, signature, find(name), from, to);

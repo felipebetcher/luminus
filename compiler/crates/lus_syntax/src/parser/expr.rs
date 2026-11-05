@@ -52,14 +52,14 @@ fn compares(op: BinOp) -> bool {
 /// One prefix of an operand.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Prefix {
-    /// `ghost`, `linear`, `tracked`, `free` or `prop`.
+    /// `ghost`, `linear`, `tracked`, `free` or `proposition`.
     Mark(Mark),
-    /// `const`
+    /// `constant`
     Const,
 }
 
 impl Prefix {
-    /// Where the prefix stands among the others: a mark, then `const`
+    /// Where the prefix stands among the others: a mark, then `constant`
     /// (`lang.md` 2.1).
     fn rank(self) -> u8 {
         match self {
@@ -75,15 +75,15 @@ impl Prefix {
             Prefix::Mark(Mark::One) => "linear",
             Prefix::Mark(Mark::Tracked) => "tracked",
             Prefix::Mark(Mark::Many) => "free",
-            Prefix::Mark(Mark::Prop) => "prop",
-            Prefix::Const => "const",
+            Prefix::Mark(Mark::Prop) => "proposition",
+            Prefix::Const => "constant",
         }
     }
 
     /// What may still come after this prefix, for the ordinary message.
     fn what_may_follow(self) -> &'static [&'static str] {
         match self {
-            Prefix::Mark(_) => &["`const`", AN_EXPRESSION],
+            Prefix::Mark(_) => &["`constant`", AN_EXPRESSION],
             Prefix::Const => &[AN_EXPRESSION],
         }
     }
@@ -174,7 +174,7 @@ impl Parser<'_> {
         })
     }
 
-    /// A primary and every `( args )`, `. name`, `. deref`, `. ref`, `. await`
+    /// A primary and every `( arguments )`, `. name`, `. dereference`, `. pointer`, `. await`
     /// and `[ index ]` after it: `e.await` stands where a projection does, so
     /// `f().await.x` reads in the order it runs (`lang.md` 2.5). No postfix follows a primary that ends in `}`, so that a `.` after a
     /// block starts what comes next.
@@ -573,7 +573,7 @@ impl Parser<'_> {
         }
     }
 
-    /// One constructor of a `type` body: `[pub] Name [(binders)] [: type]`.
+    /// One constructor of a `type` body: `[public] Name [(binders)] [: type]`.
     fn ctor_decl(&mut self) -> Parsed<CtorDecl> {
         let first = self.mark();
         let start = self.here();
@@ -631,7 +631,7 @@ impl Parser<'_> {
 
     /// A function or a function type: `( binders ) [-> result] [block]`. With
     /// no block it is a type, which has no label. `declares_c` is true for
-    /// the type of an `extern`, the one place `...` may stand.
+    /// the type of an `external`, the one place `...` may stand.
     fn function_with_params(
         &mut self,
         start: Span,
@@ -660,7 +660,7 @@ impl Parser<'_> {
                 return Err(self.syntax_message(
                     at,
                     "`...`",
-                    "`...` stands in the type of an `extern` alone: it declares a C function that takes more arguments, and the language defines none",
+                    "`...` stands in the type of an `external` alone: it declares a C function that takes more arguments, and the language defines none",
                 ));
             }
             variadic => variadic.map(|(fixed, _)| fixed),

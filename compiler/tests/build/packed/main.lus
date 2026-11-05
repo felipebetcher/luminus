@@ -9,7 +9,7 @@
 // was packed is what is unpacked, so the sum below is known to fit.
 
 (Host, exit, Exited) = std.effects;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 bytes = std.bytes;
 (Unaligned) = std.bytes;
 
@@ -19,7 +19,7 @@ Packet = type {
 
 // Two stores through the address of the record, each at alignment 1.
 stamp = function (
-    at: Ref(Packet),
+    at: Pointer(Packet),
     kind: ghost u8,
     old_length: ghost Unaligned(u32),
     old_stamp: ghost Unaligned(u64),
@@ -32,20 +32,20 @@ stamp = function (
         .Packet(kind, length = bytes.pack(item = length), stamp = bytes.pack(item = time)),
     ),
 ) {
-    mut at.length = bytes.pack(item = length);
-    mut at.stamp = bytes.pack(item = time);
+    mutable at.length = bytes.pack(item = length);
+    mutable at.stamp = bytes.pack(item = time);
 };
 
 main = function (host: Host(.Nil)) -> Exited {
     packet: Packet = .Packet(kind = 1, length = bytes.pack(item = 0), stamp = bytes.pack(item = 0));
-    stamp(at = packet.ref, length = 30, time = 11);
+    stamp(at = packet.pointer, length = 30, time = 11);
     // Two loads at alignment 1.
     length = bytes.unpack(item = packet.length);
     time = bytes.unpack(item = packet.stamp);
     same_length = bytes.unpack_pack(T = u32, item = 30);
     same_time = bytes.unpack_pack(T = u64, item = 11);
-    (to = wide) = convert(x = length, sign = .Unsigned, width = .W64);
-    (to = kind) = convert(x = packet.kind, sign = .Unsigned, width = .W64);
+    (to = wide) = convert(x = length, sign = .Unsigned, width = .Bits64);
+    (to = kind) = convert(x = packet.kind, sign = .Unsigned, width = .Bits64);
     // 30 + 11 + 1.
     exit(status = wide + time + kind)
 };

@@ -26,7 +26,7 @@
 // functions. What is assumed is that `make` and `use` together are a call of
 // `step`, which the checker checked where the trade was made.
 
-pub extern Trade: function (Give: tracked Type, Get: tracked Type, bound: Nat = 0)
+public external Trade: function (Give: tracked Type, Get: tracked Type, bound: Natural = 0)
     -> tracked Type;
 
 // Makes a trade. The kept part is found among the tokens in scope, and goes
@@ -45,12 +45,12 @@ pub extern Trade: function (Give: tracked Type, Get: tracked Type, bound: Nat = 
 //   trade.make(Give = ..., Get = ..., Kept = ..., step = function () { });
 //
 // Nothing fixes `Give`, `Get` and `Kept` but the call, so it writes them.
-pub extern make: tracked function (
+public external make: tracked function (
     Give: tracked Type,
     Get: tracked Type,
-    bound: Nat = 0,
+    bound: Natural = 0,
     Kept: tracked Type,
-    shallow: depth(Kept) < .Succ(bound),
+    shallow: depth(Kept) < .Successor(bound),
     plain: NoMask(Kept),
     kept: Kept,
     step: tracked function (kept: Kept, give: Give) -> (get: Get),
@@ -61,10 +61,10 @@ pub extern make: tracked function (
 // `Give`, `Get` and `bound`, and the `Give` is found after it.
 //
 //   trade.use();
-pub extern use: tracked function (
+public external use: tracked function (
     Give: tracked Type,
     Get: tracked Type,
-    bound: Nat,
+    bound: Natural,
     trade: Trade(Give, Get, bound),
     give: Give,
 ) -> (get: Get);
@@ -79,11 +79,11 @@ pub extern use: tracked function (
 // a `Post` of it, and `trade.use` gives the `Result` for it. Giving up is no
 // step of the trade: a step that gives the update back makes a trade whose step
 // makes a trade, and no recursion that ends writes it (lang.md 2.8).
-pub AtomicUpdate = tracked type (
+public AtomicUpdate = tracked type (
     State: tracked Type,
     Post: tracked Type,
     Result: tracked Type,
-    bound: Nat = 0,
+    bound: Natural = 0,
 ) {
-    pub Update(state: State, confirm: Trade(Post, Result, bound)),
+    public Update(state: State, confirm: Trade(Post, Result, bound)),
 };

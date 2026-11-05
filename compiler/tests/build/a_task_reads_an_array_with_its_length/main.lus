@@ -6,7 +6,7 @@
 // at the type the length still names.
 
 (Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
-(Ref, Heap) = std.memory;
+(Pointer, Heap) = std.memory;
 (Name) = std.logical;
 (ThreadId, Mask) = std.invariant;
 (Loop, TaskCell) = std.driver;
@@ -24,8 +24,8 @@ wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> 
     (until = system.after(now, duration))
 };
 
-counted = async function (n: Nat, values: Ref(Array(u64, n)), count: u64, count_ok: count == n)
-    -> (count: u64, at: Ref(Array(u64, n))) {
+length_field_counts_items = async function (n: Natural, values: Pointer(Array(u64, n)), count: u64, count_ok: count == n)
+    -> (count: u64, at: Pointer(Array(u64, n))) {
     (until) = wake_at(duration = short);
     .Sleep(result = slept) = driver.sleep_until(until).await;
     match slept {
@@ -36,20 +36,20 @@ counted = async function (n: Nat, values: Ref(Array(u64, n)), count: u64, count_
 };
 
 count_four = function (
-    inst: Name,
+    instance: Name,
     thread: ThreadId,
-    rt: Loop(inline, inst, thread),
-    values: Ref(Array(u64, 4)),
+    rt: Loop(inline, instance, thread),
+    values: Pointer(Array(u64, 4)),
     root: Mask(thread, .Top),
     may: Blocking,
     heap: Heap,
     done: List(Event),
     host: Host(done),
-) -> Result((rt: Loop(inline, inst, thread), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))), Exited) {
-    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(counted, (values, count = 4, n = 4, count_ok = .Refl))).made else {
+) -> Result((rt: Loop(inline, instance, thread), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))), Exited) {
+    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(length_field_counts_items, (values, count = 4, n = 4, count_ok = .Reflexivity))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = again)) = driver.block_on(fut = counted(values, count = 4, n = 4, count_ok = .Refl), at = cell, rt, D = inline) else {
+    .Ok(value = (rt = again)) = driver.block_on(fut = length_field_counts_items(values, count = 4, n = 4, count_ok = .Reflexivity), at = cell, rt, D = inline) else {
         .Error(reason) { .Error(reason) }
     };
     match cell.result.count == 4 {
@@ -66,7 +66,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Some(value = (rt = here)) = driver.open(D = inline).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = after)) = count_four(rt = here, values = data.ref) else {
+    .Ok(value = (rt = after)) = count_four(rt = here, values = data.pointer) else {
         .Error(reason) { .Error(reason) }
     };
     driver.close(rt = after);

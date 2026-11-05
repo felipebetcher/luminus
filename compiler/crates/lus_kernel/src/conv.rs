@@ -47,7 +47,7 @@ use crate::{Kernel, Refusal, Why, bound};
 /// once where the two share one allocation. What it found of a pair of calls,
 /// or of values waiting on eliminations, is kept until the outermost call
 /// ends, so a call that a body holds twice, as `bitwise` holds `rest` in
-/// `add(rest, rest)`, is compared once against the other side's: compared
+/// `natural_sum(rest, rest)`, is compared once against the other side's: compared
 /// again at each level of its unfolding, its cost would double at each level.
 /// Two calls of one function are compared by their arguments, first in a mode that
 /// unfolds nothing and, where that cannot tell, in full; the call itself is
@@ -86,7 +86,7 @@ pub fn conv<S: Terms>(
 }
 
 /// [`conv`] with the levels fixed: two sorts are one only at one level,
-/// and no equality of levels is written. Cast-Refl asks so (`lang.md` 1.5,
+/// and no equality of levels is written. Cast-Reflexivity asks so (`lang.md` 1.5,
 /// as the paper's rule checks its levels, 2025 7.2): a cast between two
 /// types is its value where they are one, and the test makes no two
 /// levels one.
@@ -451,7 +451,7 @@ fn compare_forms<S: Terms>(
     let one_call = same_call(kernel, left, right);
     match mode {
         Mode::Rigid => {
-            // A builtin that a literal rule computes, `nat` among them, does
+            // A builtin that a literal rule computes, `natural` among them, does
             // not unfold, but two calls of it are still equal by their
             // arguments.
             let one_global = matches!(
@@ -619,7 +619,7 @@ fn repeats<S: Terms>(
     if one.count != other.count {
         return Ok(Some(Answer::Different));
     }
-    // Each cell of a written list is a `.Cons` of `Content(T)` of the
+    // Each cell of a written list is a `.Prepend` of `Content(T)` of the
     // write that made it, so those types are the repeat's on each side.
     for kept in [&one, &other] {
         if !writes_fit(kernel, depth, kept)? {
@@ -901,7 +901,7 @@ fn shapes<S: Terms>(
             let declared = former_telescope(kernel, *one);
             let found = values_declared(kernel, depth, a, b, mode, &mut |_| Ok(declared.clone()))?;
             // An equality of two words and one of two numbers meet as the
-            // numbers do: the words are read by `nat` or `int` (`lang.md`
+            // numbers do: the words are read by `natural` or `integer` (`lang.md`
             // 1.5).
             if found != Answer::Equal
                 && crate::equality::is_eq(kernel, *one)
@@ -1014,7 +1014,7 @@ fn shapes<S: Terms>(
         (V::Bytes(one), V::Bytes(other)) | (V::FrozenStr(one), V::FrozenStr(other)) => {
             Ok(Answer::of(one == other))
         }
-        // Two mentions of `.ref` of one constant are one address
+        // Two mentions of `.pointer` of one constant are one address
         // (`lang.md` 2.15).
         (V::ConstantAt(one), V::ConstantAt(other))
         | (V::FrozenConstant(one), V::FrozenConstant(other)) => Ok(Answer::of(one == other)),
@@ -1064,7 +1064,7 @@ fn equalities<S: Terms>(
 }
 
 /// Two values one of which at least is a `cast` that does not reduce
-/// (`lang.md` 1.5). Cast-Refl is tried on the left, then on the right: a
+/// (`lang.md` 1.5). Cast-Reflexivity is tried on the left, then on the right: a
 /// cast whose two types convert is its value, whatever its proof. Then two
 /// casts are one where their types, their values and what waits on them
 /// are. Last, a tuple or a record against a cast is compared through its
@@ -1116,7 +1116,7 @@ fn casts<S: Terms>(
     }
 }
 
-/// What `value` is once Cast-Refl drops it, when it is a `cast` whose two
+/// What `value` is once Cast-Reflexivity drops it, when it is a `cast` whose two
 /// types convert: its value, with what waited on the cast. `None` for any
 /// other value. In the mode that unfolds nothing, two types that only
 /// computing could tell apart leave the cast as it is.
@@ -1154,7 +1154,7 @@ fn waits_on_head(value: &Value) -> bool {
     )
 }
 
-/// The fields of `args`, a constructor applied to its parameters and its
+/// The fields of `arguments`, a constructor applied to its parameters and its
 /// fields, when its type has that constructor alone, no index and at least
 /// one field: a record, which eta takes apart (`lang.md` 1.5). With them,
 /// the binders of the fields at those parameters. `None` for any other
@@ -1306,7 +1306,7 @@ fn callable<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
     }
 }
 
-/// A literal against a constructor of `Nat`: `zero` is `0`, and `succ(x)` is
+/// A literal against a constructor of `Natural`: `zero` is `0`, and `successor(x)` is
 /// `n` when `x` is `n - 1` (`lang.md` 2.11). The literal is peeled, never the
 /// other side counted.
 fn peel<S: Terms>(
@@ -1327,7 +1327,7 @@ fn peel<S: Terms>(
     let [pred] = args else {
         return Ok(Answer::Different);
     };
-    // A chain of `.Succ` against a number is read in a loop, one `.Succ`
+    // A chain of `.Successor` against a number is read in a loop, one `.Successor`
     // for one less: the closed length of a long list is a chain as long as
     // the list, and its depth is no depth of the term.
     let mut less = number - 1u32;

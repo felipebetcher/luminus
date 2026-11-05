@@ -1,7 +1,7 @@
-// `Filled(.None)` at `Option(Ref(T))`, with `T` a variable. The layout of the
+// `Filled(.None)` at `Option(Pointer(T))`, with `T` a variable. The layout of the
 // type computes for every `T` (lang.md 2.10), and holds no array, so the
-// hole is `filled_no_array` with `.Refl` (lang.md 3.1).
+// hole is `value_without_array_is_filled` with `.Reflexivity` (lang.md 3.1).
 
-(Ref) = std.memory;
+(Pointer) = std.memory;
 
-none_filled = function (T: linear Type) -> Filled(.None, T = Option(Ref(T))) { _ };
+none_filled = function (T: linear Type) -> Filled(.None, T = Option(Pointer(T))) { _ };

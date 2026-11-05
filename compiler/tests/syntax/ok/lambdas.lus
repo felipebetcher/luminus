@@ -4,13 +4,13 @@
 // `name = pattern`, and a block must follow. `function () {` with no name
 // is a lambda with no parameter.
 
-pub extern fold: function (items: Ref(Array(u64, 4)), state: u64, step: function (state: u64, item: u64) -> u64) -> u64;
+public external fold: function (items: Pointer(Array(u64, 4)), state: u64, step: function (state: u64, item: u64) -> u64) -> u64;
 
-pub sum = function (items: Ref(Array(u64, 4))) -> u64 {
+public sum = function (items: Pointer(Array(u64, 4))) -> u64 {
     fold(items, state = 0, step = function (total, item) { total + item })
 };
 
-pub shapes = function (x: u64) -> u64 {
+public shapes = function (x: u64) -> u64 {
     pair = function ((a, b), c) { a + b + c };
     open = function (.Some(value = v)) { v };
     ignore = function (_) { 0 };

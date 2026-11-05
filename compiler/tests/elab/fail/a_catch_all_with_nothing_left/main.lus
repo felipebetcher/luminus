@@ -1,11 +1,11 @@
 // A catch-all takes every constructor that fits and has no branch yet
-// (lang.md 2.6). After `.Zero` and `.Succ` there is none left, so the branch
+// (lang.md 2.6). After `.Zero` and `.Successor` there is none left, so the branch
 // can never be taken. The marker is on the catch-all.
 
-bad = function (n: Nat) -> Nat {
+bad = function (n: Natural) -> Natural {
     match n {
         .Zero { .Zero }
-        .Succ(p) { .Zero }
+        .Successor(p) { .Zero }
         rest { .Zero }   //~ ERROR LUS2003
     }
 };

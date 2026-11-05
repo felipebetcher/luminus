@@ -8,7 +8,7 @@
 //! What crosses: a leaf (an integer of any width, a `byte` as an `unsigned
 //! char`, a float as a `float` or a `double`, an address, a variant with no
 //! field as a word, a niche variant as its address), a signed integer,
-//! `Int`, a struct, and a variant with fields,
+//! `Integer`, a struct, and a variant with fields,
 //! which crosses as the struct of lang.md 5: the tag word, then the payload.
 //! An array inside a struct is its elements one after the other, which is
 //! what C makes of `T a[n]` in a struct. A struct of size 0 does not cross,
@@ -72,7 +72,7 @@ const MOST_MEMBERS: u64 = 4;
 /// How one parameter or one result of a C function crosses.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pass {
-    /// A leaf or an `Int`: one LLVM argument of the type it has.
+    /// A leaf or an `Integer`: one LLVM argument of the type it has.
     Direct,
     /// A struct as that many words in registers: 1 or 2, or on arm64 the
     /// count of floats of a homogeneous aggregate, 1 to 4.
@@ -408,7 +408,7 @@ pub fn crossing(program: &Program, layouts: &Layouts, ctype: CType) -> Result<Cr
     }
 }
 
-/// A leaf or an `Int`, which crosses in one LLVM argument of its own type.
+/// A leaf or an `Integer`, which crosses in one LLVM argument of its own type.
 fn direct(size: u64) -> Crossing {
     Crossing {
         pass: Pass::Direct,

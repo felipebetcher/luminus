@@ -114,7 +114,7 @@ fn a_local_in_hand_is_filled() {
 }
 
 /// A closed local is held at `ghost`: a parameter of an erased function, which a
-/// caller gives any list of contents, `[.Uninit; 8]` among them.
+/// caller gives any list of contents, `[.Uninitialized; 8]` among them.
 #[test]
 fn a_closed_local_is_not_filled() {
     let mut fx = Fx::new();
@@ -193,7 +193,7 @@ fn a_top_level_definition_of_class_zero_is_not_filled() {
     );
 }
 
-/// How `f` of `held(Array(Byte, 8), f(..))` is declared, an `extern` in
+/// How `f` of `held(Array(Byte, 8), f(..))` is declared, an `external` in
 /// each case but `Local`.
 #[derive(Clone, Copy)]
 enum Callee {
@@ -209,10 +209,10 @@ enum Callee {
     Unknown,
     /// `function (T: free Type, x: T) -> T`, at `Array(Byte, 8)`.
     Generic,
-    /// `function (x: Array(Byte, 8), k: Integer) -> Array(Byte, 8)`, given
+    /// `function (x: Array(Byte, 8), k: MachineInteger) -> Array(Byte, 8)`, given
     /// `k`, which is closed.
     Integer,
-    /// `function (x: Array(Byte, 8)) -> (a: Array(Byte, 8), k: Integer)`,
+    /// `function (x: Array(Byte, 8)) -> (a: Array(Byte, 8), k: MachineInteger)`,
     /// read at its field `a`.
     Field,
     /// A local `f: ghost function (x: Array(Byte, 8)) -> Array(Byte, 8)`, whose
@@ -223,7 +223,7 @@ enum Callee {
 impl Fx {
     /// What the kernel says of `held(Array(Byte, 8), f(.., x))` as a proof of
     /// `Filled`, under `[f, x, k]`: `f` the local of [`Callee::Local`], `x`
-    /// in hand where `in_hand` holds and closed otherwise, and `k: Integer`
+    /// in hand where `in_hand` holds and closed otherwise, and `k: MachineInteger`
     /// closed.
     fn call_filled(callee: Callee, in_hand: bool) -> Result<(), Why> {
         let mut fx = Fx::new();
@@ -231,7 +231,7 @@ impl Fx {
         let b = &mut fx.m.b;
         let many = b.sort_of(SortClass::Many);
         let integer = b.declare_global(
-            "Integer",
+            "MachineInteger",
             many,
             None,
             Unfold::Transparent,

@@ -1,44 +1,44 @@
 // A goal of equality between two values whose fields are numbers: the two
 // arguments in one position count as equal when arithmetic decides it, for
-// two `Nat`, two `Int` and two `Part` (lang.md 3.2).
+// two `Natural`, two `Integer` and two `Part` (lang.md 3.2).
 // `swapped` has the numbers where the goal is written. `joined` has them
 // only in the normal form of its two sides, which are calls that compute to
 // a constructor.
 
 (Part, part_sum) = std.memory;
 
-pub Units = ghost type {
-    pub Nothing,
-    pub Units(more: Nat, owed: Int, part: Part),
+public Units = ghost type {
+    public Nothing,
+    public Units(more: Natural, owed: Integer, part: Part),
 };
 
-pub join = function (a: Units, b: Units) -> Units {
+public join = function (a: Units, b: Units) -> Units {
     match a {
         .Nothing { b }
         .Units(m, x, p) {
             match b {
                 .Nothing { a }
-                .Units(n, y, q) { .Units(.Succ(m + n), x + y, part_sum(p, q)) }
+                .Units(n, y, q) { .Units(.Successor(m + n), x + y, part_sum(p, q)) }
             }
         }
     }
 };
 
-pub swapped = function (m: Nat, n: Nat, x: Int, y: Int, p: Part, q: Part) -> Units.Units(.Succ(m + n), x + y, part_sum(p, q)) == Units.Units(.Succ(n + m), y + x, part_sum(q, p)) {
+public swapped = function (m: Natural, n: Natural, x: Integer, y: Integer, p: Part, q: Part) -> Units.Units(.Successor(m + n), x + y, part_sum(p, q)) == Units.Units(.Successor(n + m), y + x, part_sum(q, p)) {
     _
 };
 
-pub joined = function (a: Units, b: Units) -> join(a, b) == join(b, a) {
+public joined = function (a: Units, b: Units) -> join(a, b) == join(b, a) {
     match a {
         .Nothing {
             match b {
-                .Nothing { .Refl }
-                .Units(_, _, _) { .Refl }
+                .Nothing { .Reflexivity }
+                .Units(_, _, _) { .Reflexivity }
             }
         }
         .Units(m, x, p) {
             match b {
-                .Nothing { .Refl }
+                .Nothing { .Reflexivity }
                 .Units(n, y, q) { _ }
             }
         }

@@ -13,6 +13,6 @@ Slot = type {
 
 bad = function (n: u64, m: u64) -> Slot {
     s: Slot = .Slot(width = n, tag = .Sized);
-    mut s.width = m;
+    mutable s.width = m;
     s   //~ ERROR LUS2001
 };

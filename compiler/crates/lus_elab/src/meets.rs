@@ -27,7 +27,7 @@
 //! the type of the token, so a later `match` on the same scrutinee reads it
 //! back. Anywhere else the content is an erased field of the tuple, which
 //! the type of the token names, and where every branch left the cell full
-//! the field is the value in it and the content `.Init` of the field.
+//! the field is the value in it and the content `.Initialized` of the field.
 
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
@@ -81,8 +81,8 @@ pub struct Open<'r> {
     /// leaves another one than its last expression.
     pub mixed: bool,
     /// Where every branch left the cell full and the content is no `match`
-    /// of the scrutinee: `.Init` and the type of the cell. The field of the
-    /// tuple is then the value in the cell, and the content stays `.Init`
+    /// of the scrutinee: `.Initialized` and the type of the cell. The field of the
+    /// tuple is then the value in the cell, and the content stays `.Initialized`
     /// of it (`lang.md` 2.6).
     pub init: Option<(lus_core::ids::CtorId, Value<'r>)>,
     /// For the trace of a `Host` that stays a field: `append` and the type
@@ -782,8 +782,8 @@ fn mark_mixed<'r>(open: &mut [Open<'r>], ends: &[(usize, bool)]) {
 /// branches leave different is, after it, the `match` of the scrutinee
 /// over what each branch left (`lang.md` 2.6): the type of the token says
 /// so, and a later `match` on the same scrutinee reads it back. Where every
-/// branch left the cell full, the content is `.Init` of the `match` of the
-/// values, and where the scrutinee is no variable, `.Init` of a field of the
+/// branch left the cell full, the content is `.Initialized` of the `match` of the
+/// values, and where the scrutinee is no variable, `.Initialized` of a field of the
 /// tuple of the `match` that holds the value. Any other content stays a
 /// field of the tuple.
 ///
@@ -907,7 +907,7 @@ pub fn contents_by_branch<'r>(
                 Ok(None) | Err(_) => {
                     ctx.rewind(checkpoint);
                     // The value in a cell every branch left full is the
-                    // field, and the content stays `.Init` of it.
+                    // field, and the content stays `.Initialized` of it.
                     let field = match init {
                         Some((ctor, elem, _, _)) => Open {
                             ty: elem,
@@ -1184,7 +1184,7 @@ fn trace_field<'r>(
 }
 
 /// Where the content each branch left, and the one the first path left, is
-/// `.Init` of a value: the constructor, the type of the cell, and the
+/// `.Initialized` of a value: the constructor, the type of the cell, and the
 /// values each branch left as an [`Open`] of that type with the first one.
 fn init_of_each<'r>(
     ctx: &mut Ctx<'_, 'r>,

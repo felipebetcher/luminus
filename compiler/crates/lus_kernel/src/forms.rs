@@ -180,7 +180,7 @@ fn is_whole<S: Terms>(
     conv(kernel, depth, part, &whole)
 }
 
-/// `Ref(ty)`.
+/// `Pointer(ty)`.
 fn ref_to<S: Terms>(kernel: &Kernel<'_, S>, ty: Value, at: Origin) -> Result<Value, Refusal> {
     let id = named(
         kernel,
@@ -204,7 +204,7 @@ fn access_to<S: Terms>(
     Ok(applied_to(id, parts.to_vec()))
 }
 
-/// `.Uninit`, the content of an empty cell of `ty`.
+/// `.Uninitialized`, the content of an empty cell of `ty`.
 fn uninit<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, at: Origin) -> Result<Value, Refusal> {
     match kernel
         .signature
@@ -216,7 +216,7 @@ fn uninit<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, at: Origin) -> Result<Va
     }
 }
 
-/// `.Init(value)`, the content of a full cell of `ty`.
+/// `.Initialized(value)`, the content of a full cell of `ty`.
 fn init<S: Terms>(
     kernel: &Kernel<'_, S>,
     ty: &Value,
@@ -235,13 +235,13 @@ fn init<S: Terms>(
 
 /// What a content is, once it computes to a constructor of `Content`.
 enum Held {
-    /// `.Uninit`: the cell is empty.
+    /// `.Uninitialized`: the cell is empty.
     Empty,
-    /// `.Init(v)`: the cell holds `v`.
+    /// `.Initialized(v)`: the cell holds `v`.
     Full(Value),
 }
 
-/// Reads a content: `.Uninit`, `.Init(v)`, or `None` when it is stuck on
+/// Reads a content: `.Uninitialized`, `.Initialized(v)`, or `None` when it is stuck on
 /// something else.
 fn held<S: Terms>(kernel: &mut Kernel<'_, S>, content: &Value) -> Result<Option<Held>, Refusal> {
     let builtins = lus_core::signature::Signature::builtins(kernel.signature);
@@ -265,7 +265,7 @@ fn held<S: Terms>(kernel: &mut Kernel<'_, S>, content: &Value) -> Result<Option<
 /// The fraction a value of type `Part` stands for, as its top and its bottom
 /// in lowest terms, when it computes to the spelling of a part over closed
 /// numbers (`lang.md` 2.10). A part is its continued fraction: `.Whole(n)` is
-/// `n + 1` and `.Frac(w, rest)` is `w + 1/rest`, and a rest is above 1:
+/// `n + 1` and `.Fraction(w, rest)` is `w + 1/rest`, and a rest is above 1:
 /// `.Last(n)` is `n + 2` and `.More(n, rest)` is `n + 1 + 1/rest`. `None` for
 /// anything else.
 ///
@@ -552,7 +552,7 @@ fn arm_telescope<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, ctor: CtorId) -> 
 /// Which record a cell of type `ty` holding `content` is cut into
 /// (`lang.md` 2.10): `Some(None)` where `ty` is no variant, the record of
 /// its type; `Some(Some(ctor))` where it is a variant and `content` is
-/// `.Init` of `ctor` applied; `None` where it is a variant and `content`
+/// `.Initialized` of `ctor` applied; `None` where it is a variant and `content`
 /// states no constructor, or there is no content, as for a `Device`.
 fn arm_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -1154,12 +1154,12 @@ enum Taken {
 struct Cutting {
     taken: Taken,
     record: Record,
-    /// The value the content holds, or `None` for `.Uninit` and for a
+    /// The value the content holds, or `None` for `.Uninitialized` and for a
     /// `Device`.
     instance: Option<Instance>,
     /// The value of the content that states the erased entries of the
     /// record: the content of the access for a cut, the content of the shell
-    /// for a mend. `None` where it is `.Uninit`.
+    /// for a mend. `None` where it is `.Uninitialized`.
     stated: Option<Instance>,
     /// The address of the record.
     at: Value,
@@ -1172,8 +1172,8 @@ struct Cutting {
 /// Takes apart `Access(ty, at, content, part)`, or `Device(ty, at, part)`
 /// when `content` is `None` (`lang.md` 2.10, 4.6). One token of the same
 /// former stands for each field in the program, at the address of the
-/// field and at the same part. The content of an access is `.Uninit` or
-/// `.Init(v)` (`unreadable` otherwise). A `tracked` field of a full content
+/// field and at the same part. The content of an access is `.Uninitialized` or
+/// `.Initialized(v)` (`unreadable` otherwise). A `tracked` field of a full content
 /// comes out as itself when the part is 1; below 1 only a token that has a
 /// part does, at its part scaled by the part of the cell, and a content
 /// that holds any other token is `Why::NoPart`. A `Device` has no content,
@@ -1184,7 +1184,7 @@ struct Cutting {
 ///
 /// A variant is cut into the fields of the constructor `stated` holds, and
 /// one that states none is not cut (`unreadable`). The content is then
-/// `.Uninit` or of that same constructor: the shell keeps the tag, and
+/// `.Uninitialized` or of that same constructor: the shell keeps the tag, and
 /// another constructor is written whole into the empty cell (`lang.md`
 /// 2.10). A `Device` states no constructor, so the `Device` of a variant
 /// is not cut.
@@ -1338,8 +1338,8 @@ fn piece_type<S: Terms>(
 
 /// The type a token of type `token` comes out at from a content whose
 /// access has the part `outer`, below 1: one of the five tokens that have a
-/// part, an `Access`, an `Alloc`, a `Device`, a `Stake` or a `Seen`, or the
-/// token of an allocator, at `part_of(outer, inner)`, and `None` for a token
+/// part, an `Access`, an `Allocation`, a `Device`, a `Stake` or a `Seen`, or the
+/// token of an allocator, at `part_product(outer, inner)`, and `None` for a token
 /// with no part (`lang.md` 2.10, 4.7). Each takes its part last.
 fn scaled<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -1385,10 +1385,10 @@ fn scaled<S: Terms>(
 /// `memory.lus`, after `Instance` and `State` (`lang.md` 4.7).
 const OWNED: u32 = 2;
 
-/// A token of an allocator, `A.Owned(inst, T, at, part)` with `A` a
+/// A token of an allocator, `A.Owned(instance, T, at, part)` with `A` a
 /// variable of `cx` whose type is `Allocator` of `memory.lus`: the level of
 /// `A`, the number of the field, and the four arguments. Such a token has a part,
-/// its last argument, as an `Alloc` has: the record's `split` and `join`
+/// its last argument, as an `Allocation` has: the record's `split` and `join`
 /// are its moves (`lang.md` 4.7, 3.7).
 ///
 /// # Cost
@@ -1511,8 +1511,8 @@ fn at_stated<S: Terms>(
     eval::substitute(kernel, field_ty, &stated.values).map(Some)
 }
 
-/// The content of the cell of field `number`, of type `cell_ty`: `.Uninit`
-/// in an empty record, and otherwise `.Init` of the field, with what its
+/// The content of the cell of field `number`, of type `cell_ty`: `.Uninitialized`
+/// in an empty record, and otherwise `.Initialized` of the field, with what its
 /// type mentions before it when the cell has the type of a some-type.
 fn cell_content<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -1655,7 +1655,7 @@ pub(crate) fn type_of_form<S: Terms>(
             let literal = Value::new(ValueKind::Str(id));
             Ok(applied_to(frozen, vec![text, literal, content]))
         }
-        // `.ref` of a constant is the address of its value in read-only
+        // `.pointer` of a constant is the address of its value in read-only
         // static data (`lang.md` 2.15).
         Form::ConstantRef(global) => {
             let ty = constant_type(kernel, cx, global, at)?;
@@ -1664,7 +1664,7 @@ pub(crate) fn type_of_form<S: Terms>(
         }
         // The address of a constant comes with its `Frozen`, wherever it is
         // made: the cell holds the value of the constant, and nobody writes
-        // or frees it (`lang.md` 2.15, 4.6). The content is `.Init` of the
+        // or frees it (`lang.md` 2.15, 4.6). The content is `.Initialized` of the
         // name, as a type names the constant: the name is kept, and unfolds
         // to its value form, named at its type, where a step needs the
         // cells (2.10).
@@ -1676,7 +1676,7 @@ pub(crate) fn type_of_form<S: Terms>(
             let address = Value::new(ValueKind::ConstantAt(global));
             Ok(applied_to(frozen, vec![ty, address, content]))
         }
-        // `.ref` of a key or of a local constant is the address of its
+        // `.pointer` of a key or of a local constant is the address of its
         // value in read-only static data, with the same `Frozen` as the
         // address of a top-level constant (`lang.md` 2.15, 4.6). Both are
         // typed by the type the address carries, which the value is checked
@@ -1710,8 +1710,8 @@ pub(crate) fn type_of_form<S: Terms>(
 /// that is a value in the program. So it has a value, it is no function, and
 /// its type is of class `linear` or `free`: what is erased is not in static data.
 /// The name of a cell of static memory, and a declared value of type
-/// `Ref(T)`, is a constant whose value is the address it names: it is
-/// declared with no body, and its type is a `Ref`.
+/// `Pointer(T)`, is a constant whose value is the address it names: it is
+/// declared with no body, and its type is a `Pointer`.
 fn constant_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -1740,7 +1740,7 @@ fn constant_type<S: Terms>(
     }
 }
 
-/// The type `ty` that `.ref` of a key or of a local constant carries, as a
+/// The type `ty` that `.pointer` of a key or of a local constant carries, as a
 /// value, once checked (`lang.md` 2.15). It is a type of class `linear` or `free`
 /// and no function, as the type of a top-level constant is: what is erased
 /// is not in static data. The value is a value form in each copy of the
@@ -1755,7 +1755,7 @@ fn closed_value_type<S: Terms>(
     value: TermId,
     at: Origin,
 ) -> Result<Value, Refusal> {
-    // In a type or a proof `const` is not looked at (`lang.md` 2.15): the
+    // In a type or a proof `constant` is not looked at (`lang.md` 2.15): the
     // value is a value form where the address is in code that runs, where
     // static data holds it.
     if cx.position() != Position::Erased
@@ -1940,7 +1940,7 @@ fn check_cell<S: Terms>(
 
 /// The end of the cell of a local (`lang.md` 2.10): the frame mark of the
 /// cell, read off the binding of the cell itself, and the access to that
-/// cell at part 1, with a content that may die: `.Uninit`, or of class `free`.
+/// cell at part 1, with a content that may die: `.Uninitialized`, or of class `free`.
 fn end_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -2093,8 +2093,8 @@ pub(crate) fn frame_mark_ends<S: Terms>(
     Ok(())
 }
 
-/// The address of a field (`lang.md` 2.10): from the `Ref` of a record to
-/// the `Ref` of the cell of one of its fields in the program (`Why::Cell`
+/// The address of a field (`lang.md` 2.10): from the `Pointer` of a record to
+/// the `Pointer` of the cell of one of its fields in the program (`Why::Cell`
 /// else). The type of the cell is checked against `expected` when the place
 /// states one, and read off the field otherwise ([`cell_type`]).
 ///
@@ -2330,7 +2330,7 @@ fn spine_pairs(left: &[Elim], right: &[Elim]) -> Option<Vec<(Value, Value)>> {
     Some(pairs)
 }
 
-/// True where `expected` is `Ref(F(p))`, the type of `term` is `Ref(S)` of
+/// True where `expected` is `Pointer(F(p))`, the type of `term` is `Pointer(S)` of
 /// a some-type `S`, and `F(p)` is the value of `S` at some values of the
 /// parameters it leaves out (`lang.md` 2.10). It is the address of a cell of
 /// `S` in the type of a token at the full type, which `Empty` or a view made:
@@ -2392,8 +2392,8 @@ pub(crate) fn full_address<S: Terms>(
 /// The type of a view (`lang.md` 2.10, 3.4): an address of a cell of a
 /// some-type, the tuple of the parameters left out and the value, read at the
 /// parameters a value packs, where an access to that same address, or the
-/// shell of its cut, states that the cell holds `.Init(value)`; or at the
-/// full type an access at that address has, which `Empty` gave. Its type is a `Ref` of the type of the
+/// shell of its cut, states that the cell holds `.Initialized(value)`; or at the
+/// full type an access at that address has, which `Empty` gave. Its type is a `Pointer` of the type of the
 /// value's last field with each parameter left out the field of `value` at
 /// its place. The access is read erased: the view mentions it and takes
 /// nothing.
@@ -2563,7 +2563,7 @@ fn shell_type<S: Terms>(
 /// Either it is the content of the shell, and the mend gives it back at the
 /// part of the shell, or the part is 1 (`Why::Whole` else). A variant is
 /// mended to the constructor the content of its shell states, or to
-/// `.Uninit`, and to no other ([`cutting`]). Each token given back holds
+/// `.Uninitialized`, and to no other ([`cutting`]). Each token given back holds
 /// what the content says of its field ([`tokens_held`]).
 fn mend_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -2617,9 +2617,9 @@ fn mend_type<S: Terms>(
 /// content packs. `access` is at the some-type or at the full type at
 /// `params`, each value checked against the type of its parameter; the
 /// access at the other type has the same address and part. An empty cell
-/// says `.Uninit` of that type. A full cell of the some-type, whose content
-/// packs `params` and then a value, says `.Init` of that value at the full
-/// type; a full cell of the full type says `.Init` of `params` and its value
+/// says `.Uninitialized` of that type. A full cell of the some-type, whose content
+/// packs `params` and then a value, says `.Initialized` of that value at the full
+/// type; a full cell of the full type says `.Initialized` of `params` and its value
 /// at the some-type.
 fn empty_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -2843,10 +2843,10 @@ fn shell_names<S: Terms>(
 }
 
 /// True when a token of type `ty` is all its type says (`lang.md` 2.10):
-/// `ty` is an `extern` former applied, no parameter of which is a `tracked
+/// `ty` is an `external` former applied, no parameter of which is a `tracked
 /// Type`, a `type` of one constructor with no field, or a tuple of such
-/// types. An `extern` former has no constructor to tell two tokens apart, so
-/// two tokens of one such type hold the same: an `Access`, an `Alloc`, a
+/// types. An `external` former has no constructor to tell two tokens apart, so
+/// two tokens of one such type hold the same: an `Access`, an `Allocation`, a
 /// `Shell` or a `Stake`. A former that takes a `tracked Type` holds a token
 /// of it. A `type` of one constructor with no field has that one value, and
 /// a tuple of such types has one value at each field. Any other type, and
@@ -2931,9 +2931,9 @@ fn fields_fixed<S: Terms>(
 /// Checks the cell a `match` on an address reads its tag from (`lang.md`
 /// 2.6, `Why::Mismatch` else). The type of the scrutinee, `S`, is a `type`
 /// whose constructors refine no index: a variant or a record. `place.at`
-/// is an address in the program of type `Ref(S)`, and `place.access` is a
-/// token, at any part, of type `Access(S, at, .Init(scrutinee), part)`, or
-/// `Shell(S, at, .Init(scrutinee), part, taken)` where [`shell_keeps_tag`] holds
+/// is an address in the program of type `Pointer(S)`, and `place.access` is a
+/// token, at any part, of type `Access(S, at, .Initialized(scrutinee), part)`, or
+/// `Shell(S, at, .Initialized(scrutinee), part, taken)` where [`shell_keeps_tag`] holds
 /// of `S` (`lang.md` 2.10). The token stands erased: it is mentioned and not
 /// taken, and says which value the cell holds.
 ///
@@ -3090,8 +3090,8 @@ mod shells {
     use lus_core::term::Unfold;
     use lus_core::testing::Builder;
 
-    /// The builder with `u64` and `extern Ref: function (T: Type) -> free Type`,
-    /// and `Ref(u64)`.
+    /// The builder with `u64` and `external Pointer: function (T: Type) -> free Type`,
+    /// and `Pointer(u64)`.
     fn machine() -> (Builder, TermId) {
         let mut b = Builder::new();
         let u64 = b.integers();
@@ -3099,7 +3099,7 @@ mod shells {
         let t = b.erased("T", sort);
         let many = b.sort_of(SortClass::Many);
         let ty = b.pi(&[t], many);
-        let reference = b.declare_global("Ref", ty, None, Unfold::Transparent, GlobalKind::Extern);
+        let reference = b.declare_global("Pointer", ty, None, Unfold::Transparent, GlobalKind::Extern);
         b.signature
             .builtins_mut()
             .set(Known::MemoryRef, Found::Global(reference));
@@ -3109,7 +3109,7 @@ mod shells {
         (b, at)
     }
 
-    /// `Slot = type { Empty, Full(at: Ref(u64)) }`, with the tag width its
+    /// `Slot = type { Empty, Full(at: Pointer(u64)) }`, with the tag width its
     /// definition fixes, if any.
     fn slot(b: &mut Builder, at: TermId, tagged: Option<u32>) -> TermId {
         let name = b.name("Slot");

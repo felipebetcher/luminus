@@ -1,16 +1,16 @@
-// `f` is a `function (x: Nat) -> Nat`: its result erases it, so it is of the
-// kind of `ghost function (x: Nat) -> Nat`, and the two types are one (lang.md
+// `f` is a `function (x: Natural) -> Natural`: its result erases it, so it is of the
+// kind of `ghost function (x: Natural) -> Natural`, and the two types are one (lang.md
 // 2.5). It is given as it is where `congruence` asks a `ghost function`.
 
 (Host, puts) = std.effects;
 
-lift = function (f: function (x: Nat) -> Nat, a: Nat, b: Nat, same: a == b) -> f(a) == f(b) {
+lift = function (f: function (x: Natural) -> Natural, a: Natural, b: Natural, same: a == b) -> f(a) == f(b) {
     congruence(f, same)
 };
 
-double = function (n: Nat) -> Nat { n + n };
+double = function (n: Natural) -> Natural { n + n };
 
-twice = function (a: Nat, b: Nat, same: a == b) -> double(a) == double(b) {
+twice = function (a: Natural, b: Natural, same: a == b) -> double(a) == double(b) {
     lift(double, same)
 };
 

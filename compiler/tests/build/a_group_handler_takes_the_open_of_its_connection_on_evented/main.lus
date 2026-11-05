@@ -7,7 +7,7 @@
 // 2.5, 4.11).
 
 (Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
-(Ref, Access, Alloc) = std.memory;
+(Pointer, Access, Allocation) = std.memory;
 (TaskCell, GroupCell, Group) = std.driver;
 (join_next) = std.group;
 (evented) = std.evented;
@@ -39,15 +39,15 @@ hang_up = function (done: List(Event), host: Host(done), conn: Socket) -> (host:
 
 // Writes zeros over an empty buffer: its cells then, that they are full,
 // and the access.
-zero = function (room: Ref(Array(u8, 16)), access: Access(room, .Uninit))
+zero = function (room: Pointer(Array(u8, 16)), access: Access(room, .Uninitialized))
     -> (cells: ghost Array(u8, 16), full: Filled(cells), access: Access(room, cells)) {
     (access = zeroed) = memory.write(at = room, value = [0; 16], access = access);
     (cells = [0; 16], access = zeroed)
 };
 
 // Gives an empty buffer back to the heap.
-let_go = function (done: List(Event), host: Host(done), room: Ref(Array(u8, 16)), heap: memory.Heap, access: Access(room, .Uninit), owned: Alloc(room)) -> (host: Host(done)) {
-    (state = left) = memory.deallocate(at = room, state = heap, access = access, alloc = owned);
+let_go = function (done: List(Event), host: Host(done), room: Pointer(Array(u8, 16)), heap: memory.Heap, access: Access(room, .Uninitialized), owned: Allocation(room)) -> (host: Host(done)) {
+    (state = left) = memory.deallocate(at = room, state = heap, access = access, allocation = owned);
     close_heap(heap = left);
 };
 
@@ -61,7 +61,7 @@ handle = async function (file: Descriptor, open: Open(file, .NonBlocking)) -> (e
     given = open;
     (heap = mine) = open_heap();
     (made, state = after_alloc) = memory.allocate(T = Array(u8, 16), state = mine);
-    .Some(value = (at = room, access = empty, alloc = owned)) = made else {
+    .Some(value = (at = room, access = empty, allocation = owned)) = made else {
         .None {
             close_heap(heap = after_alloc);
             (echoed = 0, conn = .Socket(file, open = given))
@@ -92,8 +92,8 @@ handle = async function (file: Descriptor, open: Open(file, .NonBlocking)) -> (e
 };
 
 // A group whose members the loop does not name.
-Held = tracked type (gc: Ref(GroupCell(handle, 2))) {
-    Held(seated: ghost List(Option(handle.Args)), group: Group(gc, seated)),
+Held = tracked type (gc: Pointer(GroupCell(handle, 2))) {
+    Held(seated: ghost List(Option(handle.Arguments)), group: Group(gc, seated)),
 };
 
 // Whether a turn of the server accepts: it does while it is not stopping
@@ -123,11 +123,11 @@ less = function (live: u64) -> u64 {
 // connection, ends the group and closes the listener. It gives how many
 // lines its handlers echoed and how many connections it closed.
 serve = async function (
-    gc: Ref(GroupCell(handle, 2)),
+    gc: Pointer(GroupCell(handle, 2)),
     listener: Socket,
     late: Instant,
-    owned: Alloc(gc),
-    opened: Group(gc, driver.empty_seats(2, A = handle.Args)),
+    owned: Allocation(gc),
+    opened: Group(gc, driver.empty_seats(2, A = handle.Arguments)),
 ) -> (echoed: u64, closed: u64) {
     .Socket(file = ear, open = listening) = listener;
     loop (
@@ -136,8 +136,8 @@ serve = async function (
         echoed: u64 = 0,
         closed: u64 = 0,
         ran: List(Event) = .Nil,
-        held: Held(gc) = .Held(seated = driver.empty_seats(2, A = handle.Args), group = opened),
-        cell_alloc: Alloc(gc) = owned,
+        held: Held(gc) = .Held(seated = driver.empty_seats(2, A = handle.Arguments), group = opened),
+        cell_alloc: Allocation(gc) = owned,
         usable: Open(ear, .NonBlocking) = listening,
         host: Host(append(ran, done)),
     ) unbounded {
@@ -145,15 +145,15 @@ serve = async function (
         match accepts(stopping, live) == 1 {
             .Yes {
                 .Accept(result = taken, file = heard, open = back) = driver.accept(file = ear, bound = .Bound(until = late, shielded = .No), open = usable).await;
-                heard_is: heard == ear = .Refl;
+                heard_is: heard == ear = .Reflexivity;
                 match taken {
                     // The deadline ends the accept: the server stops the
                     // handlers, and the next turns join them.
                     .Error {
                         puts(text = "the server stops its handlers");
                         (group = stopped) = driver.stop_all(at = gc, F = handle, n = 2, group = group);
-                        .CancelAll = driver.cancel_all(head = gc.front.head.ref).await;
-                        .Refl = heard_is;
+                        .CancelAll = driver.cancel_all(head = gc.front.head.pointer).await;
+                        .Reflexivity = heard_is;
                         self(stopping = 1, live, echoed, closed, held = .Held(seated = seated, group = stopped), usable = back)
                     }
                     .Ok(value = .Accepted(file = c, open = co)) {
@@ -165,7 +165,7 @@ serve = async function (
                                     run,
                                     step,
                                     F = handle,
-                                    front = gc.front.ref,
+                                    front = gc.front.pointer,
                                     ids = ids,
                                     part = memory.part_half(kept),
                                     sid = sid,
@@ -178,7 +178,7 @@ serve = async function (
                                     ender = ender,
                                     waiter = waiter,
                                 ).await;
-                                .Refl = heard_is;
+                                .Reflexivity = heard_is;
                                 (group = again) = driver.placed(at = gc, s, F = handle, n = 2, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
                                 (sum = more) = wrapping_sum(a = live, b = 1);
                                 self(stopping, live = more, echoed, closed, held = .Held(group = again), usable = back)
@@ -186,10 +186,10 @@ serve = async function (
                             // No seat is free, which a turn that accepts
                             // rules out: the connection is closed.
                             .Error(reason = (fut = refused, group = full)) {
-                                .Future(args = (file = tf, open = to)) = refused;
+                                .Future(arguments = (file = tf, open = to)) = refused;
                                 hang_up(conn = .Socket(file = tf, open = to));
                                 (sum = more) = wrapping_sum(a = closed, b = 1);
-                                .Refl = heard_is;
+                                .Reflexivity = heard_is;
                                 self(stopping, live, echoed, closed = more, held = .Held(seated = seated, group = full), usable = back)
                             }
                         }
@@ -199,10 +199,10 @@ serve = async function (
             .No {
                 (next = answer) = driver.next(at = gc, F = handle, n = 2, group = group);
                 match answer {
-                    .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
-                        (got = (echoed = did, conn = gone), access = emptied) = memory.move_out(at = done_cell.result.ref, T = handle.Output(got_args), access = finished);
+                    .Answered(s = done_seat, cell = done_cell, arguments = got_args, result = finished, joining = joining) {
+                        (got = (echoed = did, conn = gone), access = emptied) = memory.move_out(at = done_cell.result.pointer, T = handle.Output(got_args), access = finished);
                         hang_up(conn = gone);
-                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = handle, n = 2, args = got_args, joining = joining, result = emptied);
+                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = handle, n = 2, arguments = got_args, joining = joining, result = emptied);
                         (sum = lines) = wrapping_sum(a = echoed, b = did);
                         (sum = ends) = wrapping_sum(a = closed, b = 1);
                         self(stopping, live = less(live), echoed = lines, closed = ends, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
@@ -225,7 +225,7 @@ serve = async function (
                                 driver.close_group(at = gc, F = handle, n = 2, group = empty_group, empty = empty);
                                 system.close_descriptor(file = ear, open = usable);
                                 open_heap();
-                                memory.deallocate(at = gc, alloc = cell_alloc);
+                                memory.deallocate(at = gc, allocation = cell_alloc);
                                 close_heap();
                                 (echoed, closed)
                             }
@@ -254,7 +254,7 @@ dial = function (done: List(Event), host: Host(done), may: Blocking, at: Endpoin
     .Yes = mark == 0 else {
         .No {
             line: Array(u8, 5) = [mark, 105, 110, 103, 10];
-            (result, open = after) = system.send_bytes(file, buffer = line.ref, count = 5, waits = .NonBlocking, open = given, may = .Unit);
+            (result, open = after) = system.send_bytes(file, buffer = line.pointer, count = 5, waits = .NonBlocking, open = given, may = .Unit);
             .Ok(value = wrote) = result else {
                 .Error {
                     system.close_descriptor(file, open = after);
@@ -286,7 +286,7 @@ hear = function (done: List(Event), host: Host(done), may: Blocking, conn: Optio
         }
     };
     buffer: Array(u8, 16) = [0; 16];
-    (result = got, open = read) = system.receive_bytes(file, buffer = buffer.ref, size = 16, waits = .NonBlocking, open = waited, may = .Unit);
+    (result = got, open = read) = system.receive_bytes(file, buffer = buffer.pointer, size = 16, waits = .NonBlocking, open = waited, may = .Unit);
     system.close_descriptor(file, open = read);
     .Ok(value = came) = got else { .Error { (same = 0) } };
     .Yes = came.count == 5 else { .No { (same = 0) } };
@@ -312,7 +312,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
 
     (until = late) = deadline(duration = brief);
     .Some(value = (rt = here)) = driver.open(D = evented).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = gc, alloc = owned)) = memory.allocate(T = GroupCell(handle, 2)).made else {
+    .Some(value = (at = gc, allocation = owned)) = memory.allocate(T = GroupCell(handle, 2)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (group = opened) = driver.open_group(at = gc, count = 2, F = handle, n = 2);
@@ -322,7 +322,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Ok(value = (rt = again)) = driver.block_on(fut = serve(gc, listener, late, owned = owned, opened = opened), at = root, rt = here, D = evented) else {
         .Error(reason) { .Error(reason) }
     };
-    (got = (echoed = lines, closed = ends)) = memory.move_out(at = root.result.ref);
+    (got = (echoed = lines, closed = ends)) = memory.move_out(at = root.result.pointer);
     memory.deallocate(at = root);
     driver.close(rt = again);
 

@@ -3,9 +3,9 @@
 //!
 //! It is `lang.md` 2.9 read as an algorithm. A root is a directory with a
 //! name, and a path whose head is the name of a root, and that nothing of the
-//! file hides where it stands, reaches a file: `std.vec` is the file
-//! `vec.lus` of the root `std`, and `std.collections.vec` the file
-//! `collections/vec.lus`. Each such path is an edge of the graph. The walk is
+//! file hides where it stands, reaches a file: `std.array_list` is the file
+//! `array_list.lus` of the root `std`, and `std.collections.array_list` the file
+//! `collections/array_list.lus`. Each such path is an edge of the graph. The walk is
 //! depth first: a file is read when it is first reached, and the modules a
 //! file reaches are taken in source order, the prelude and the machine module
 //! first. A module that is reached again while it is still on the stack
@@ -26,10 +26,10 @@ use crate::session::{Because, Import, InputError, Module, ModuleId, ModuleState,
 
 /// The root whose `prelude` and `machine` every module has in scope.
 const LIBRARY: &str = "std";
-/// The module whose `pub` names are in scope bare in every other module, and
+/// The module whose `public` names are in scope bare in every other module, and
 /// that reaches nothing itself (`lang.md` 2.9).
 const PRELUDE: &str = "std.prelude";
-/// The module whose `pub` names are in scope bare in every module but the
+/// The module whose `public` names are in scope bare in every module but the
 /// prelude, and that reaches the prelude only.
 const MACHINE: &str = "std.machine";
 
@@ -207,21 +207,21 @@ struct Root {
 
 /// What a path from a root reaches.
 enum Reached {
-    /// The module of the file its first `len` names lead to.
+    /// The module of the file its first `count` names lead to.
     Module(ModuleId, usize),
     /// Its first `at` names lead to a folder, `dir`, that has neither a
     /// folder nor a file of the next name.
     Missing { at: usize, dir: String },
     /// Every name leads to a folder, and the last one is `dir`.
     Folder { dir: String },
-    /// Its first `len` names name a file `file` and a folder `dir` that holds
+    /// Its first `count` names name a file `file` and a folder `dir` that holds
     /// modules, and a name is one or the other.
     Both {
         len: usize,
         file: String,
         dir: String,
     },
-    /// Its first `len` names lead to a file that is there and cannot be read.
+    /// Its first `count` names lead to a file that is there and cannot be read.
     Unreadable {
         len: usize,
         path: String,
@@ -547,7 +547,7 @@ impl<'a> Loader<'a> {
         }
     }
 
-    /// Where the first `len` names of the first place of a path are written.
+    /// Where the first `count` names of the first place of a path are written.
     fn first_span(&self, module: ModuleId, spec: &Spec, len: usize) -> Option<Span> {
         let expr = spec.places.first()?.get(len.checked_sub(1)?)?;
         let found = self.session.module(module)?;
@@ -604,7 +604,7 @@ impl<'a> Loader<'a> {
     }
 
     /// The first name of a path that is both a file and a folder, when the
-    /// first `len` names of the path reach a file (`lang.md` 2.9): a folder
+    /// first `count` names of the path reach a file (`lang.md` 2.9): a folder
     /// the path goes through that is also a file beside it, or the file
     /// itself when a folder of its name holds modules.
     fn file_and_folder(&self, root: &str, parts: &[String], len: usize) -> Option<Reached> {
@@ -704,7 +704,7 @@ impl<'a> Loader<'a> {
     }
 
     /// Reports LUS1002 for a name that no file and no folder of the directory
-    /// has: "`std` has no `vec`".
+    /// has: "`std` has no `array_list`".
     fn report_missing(&mut self, loc: Loc, path: &str, above: &str, name: &str, dir: &str) {
         let diag = Diagnostic::new(MODULE_NOT_FOUND, loc, format!("`{above}` has no `{name}`"))
             .with_data("path", Data::str(path))
@@ -974,7 +974,7 @@ impl<'a> Loader<'a> {
 }
 
 /// Makes one import of the paths of a module that reach one module:
-/// `std.vec` and `std.vec.push` are two paths and one module. The first keeps
+/// `std.array_list` and `std.array_list.push` are two paths and one module. The first keeps
 /// its place and takes the expressions of the others.
 fn merge_imports(session: &mut Session) {
     for module in &mut session.modules {
@@ -1173,7 +1173,7 @@ fn join(root: &str, below: &str) -> String {
 ///
 /// A root holds a file when its plain path begins the file's, or when its
 /// identity begins the file's `identity`: `--root std=/absolute/std` holds the
-/// argument `std/vec.lus` when the run is in `/absolute`.
+/// argument `std/array_list.lus` when the run is in `/absolute`.
 fn module_name(roots: &[Root], path: &str, identity: Option<&str>) -> String {
     let path = plain(path);
     let mut closest: Option<(&str, &str)> = None;
@@ -1305,7 +1305,7 @@ mod tests {
 
     #[test]
     fn a_root_holds_a_file_whose_identity_is_below_its_own() {
-        // `--root std=/absolute/std std/vec.lus` run in `/absolute`: the texts share
+        // `--root std=/absolute/std std/array_list.lus` run in `/absolute`: the texts share
         // nothing, the identities do.
         let mut found = Vec::new();
         let _ = add_root(
@@ -1325,7 +1325,7 @@ mod tests {
         // A file whose identity is elsewhere is under no root.
         assert_eq!(
             module_name(&found, "std/vec.lus", Some("/other/std/vec.lus")),
-            "vec"
+            "array_list"
         );
     }
 

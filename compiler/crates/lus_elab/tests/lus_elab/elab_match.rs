@@ -96,7 +96,7 @@ fn main(text: &str) -> Out {
     run_probing(text, None)
 }
 
-/// The same, and then `name(args)` evaluated to its normal form, so that a
+/// The same, and then `name(arguments)` evaluated to its normal form, so that a
 /// test can say what a term means and not only what it prints.
 fn evaluating(text: &str, name: &str, args: &[u64]) -> Out {
     run_probing(text, Some((name, args)))
@@ -123,7 +123,7 @@ fn run_probing(text: &str, probe: Option<(&str, &[u64])>) -> Out {
     }
 }
 
-/// `name(args)` in what the run built, evaluated whole and written out. It is
+/// `name(arguments)` in what the run built, evaluated whole and written out. It is
 /// how a test tells a term that means the right thing from one that only
 /// prints the right way.
 fn evaluated(run: &mut Elaboration, name: &str, args: &[u64]) -> Option<String> {
@@ -151,28 +151,28 @@ fn evaluated(run: &mut Elaboration, name: &str, args: &[u64]) -> Option<String> 
 #[test]
 fn a_match_on_nat_takes_both_branches() {
     let out = main(
-        "f = function (n: Nat) -> Nat {\n\
+        "f = function (n: Natural) -> Natural {\n\
          \x20   match n {\n\
          \x20       .Zero { n }\n\
-         \x20       .Succ(p) { p }\n\
+         \x20       .Successor(p) { p }\n\
          \x20   }\n\
          };\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body("f"),
-        "function (n: Nat) { match n as _ return Nat { Zero with (_: ghost Equal(Nat, n, Zero)) => n, Succ(p) with (_: ghost Equal(Nat, n, Succ(p))) => p, }; }"
+        "function (n: Natural) { match n as _ return Natural { Zero with (_: ghost Equal(Natural, n, Zero)) => n, Successor(p) with (_: ghost Equal(Natural, n, Successor(p))) => p, }; }"
     );
 }
 
 #[test]
 fn the_branches_of_the_term_are_in_declaration_order() {
-    // The source writes `.Succ` first; the core term has `.Zero` first,
+    // The source writes `.Successor` first; the core term has `.Zero` first,
     // because that is the order the type declares them in (lang.md 2.4).
     let out = main(
-        "f = function (n: Nat) -> Nat {\n\
+        "f = function (n: Natural) -> Natural {\n\
          \x20   match n {\n\
-         \x20       .Succ(p) { p }\n\
+         \x20       .Successor(p) { p }\n\
          \x20       .Zero { n }\n\
          \x20   }\n\
          };\n",
@@ -180,7 +180,7 @@ fn the_branches_of_the_term_are_in_declaration_order() {
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body("f"),
-        "function (n: Nat) { match n as _ return Nat { Zero with (_: ghost Equal(Nat, n, Zero)) => n, Succ(p) with (_: ghost Equal(Nat, n, Succ(p))) => p, }; }"
+        "function (n: Natural) { match n as _ return Natural { Zero with (_: ghost Equal(Natural, n, Zero)) => n, Successor(p) with (_: ghost Equal(Natural, n, Successor(p))) => p, }; }"
     );
 }
 
@@ -223,7 +223,7 @@ fn a_catch_all_by_underscore_binds_nothing() {
 #[test]
 fn a_catch_all_alone_covers_every_constructor() {
     let out = main(
-        "f = function (n: Nat) -> Nat {\n\
+        "f = function (n: Natural) -> Natural {\n\
          \x20   match n {\n\
          \x20       rest { rest }\n\
          \x20   }\n\
@@ -231,24 +231,24 @@ fn a_catch_all_alone_covers_every_constructor() {
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
-    assert!(body.contains("_ => { rest: Nat = n; rest; }"), "{body}");
+    assert!(body.contains("_ => { rest: Natural = n; rest; }"), "{body}");
 }
 
 #[test]
 fn a_scrutinee_that_is_a_call_is_bound_by_a_binding_first() {
     // The `Match` of the core is always on a path (lang.md 2.6).
     let out = main(
-        "f = function (a: Nat, b: Nat) -> Nat {\n\
+        "f = function (a: Natural, b: Natural) -> Natural {\n\
          \x20   match a + b {\n\
          \x20       .Zero { a }\n\
-         \x20       .Succ(p) { p }\n\
+         \x20       .Successor(p) { p }\n\
          \x20   }\n\
          };\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
     assert!(
-        body.contains("{ a + b: Nat = add(a, b); match a + b as _ return Nat {"),
+        body.contains("{ a + b: Natural = natural_sum(a, b); match a + b as _ return Natural {"),
         "{body}"
     );
 }
@@ -257,10 +257,10 @@ fn a_scrutinee_that_is_a_call_is_bound_by_a_binding_first() {
 
 #[test]
 fn a_second_branch_for_one_constructor_is_unreachable() {
-    let source = "f = function (n: Nat) -> Nat {\n\
+    let source = "f = function (n: Natural) -> Natural {\n\
                   \x20   match n {\n\
                   \x20       .Zero { n }\n\
-                  \x20       .Succ(p) { p }\n\
+                  \x20       .Successor(p) { p }\n\
                   \x20       .Zero { n }\n\
                   \x20   }\n\
                   };\n";
@@ -273,10 +273,10 @@ fn a_second_branch_for_one_constructor_is_unreachable() {
 
 #[test]
 fn a_catch_all_with_nothing_left_is_unreachable() {
-    let source = "f = function (n: Nat) -> Nat {\n\
+    let source = "f = function (n: Natural) -> Natural {\n\
                   \x20   match n {\n\
                   \x20       .Zero { n }\n\
-                  \x20       .Succ(p) { p }\n\
+                  \x20       .Successor(p) { p }\n\
                   \x20       rest { n }\n\
                   \x20   }\n\
                   };\n";
@@ -287,21 +287,21 @@ fn a_catch_all_with_nothing_left_is_unreachable() {
 
 #[test]
 fn a_constructor_that_fits_and_has_no_branch_is_an_error() {
-    let source = "f = function (n: Nat) -> Nat {\n\
+    let source = "f = function (n: Natural) -> Natural {\n\
                   \x20   match n {\n\
                   \x20       .Zero { n }\n\
                   \x20   }\n\
                   };\n";
     let out = main(source);
     assert_eq!(out.codes(), vec!["LUS2014"]);
-    assert_eq!(out.field("constructors"), vec!["Succ"]);
+    assert_eq!(out.field("constructors"), vec!["Successor"]);
     assert_eq!(out.line(source), 2, "the marker is on the `match`");
 }
 
 #[test]
 fn a_pattern_with_fields_whose_name_is_no_constructor_is_unknown() {
     let out = main(
-        "f = function (n: Nat) -> Nat {\n\
+        "f = function (n: Natural) -> Natural {\n\
          \x20   match n {\n\
          \x20       .Zero { n }\n\
          \x20       .Soem(p) { n }\n\
@@ -310,7 +310,7 @@ fn a_pattern_with_fields_whose_name_is_no_constructor_is_unknown() {
     );
     assert_eq!(out.codes(), vec!["LUS2024"]);
     assert!(
-        out.only().message.contains("`.Zero`, `.Succ`"),
+        out.only().message.contains("`.Zero`, `.Successor`"),
         "{}",
         out.only().message
     );
@@ -318,25 +318,25 @@ fn a_pattern_with_fields_whose_name_is_no_constructor_is_unknown() {
 
 #[test]
 fn too_few_fields_in_a_pattern_is_an_error() {
-    // `Nat` is erased, so `pred` is positional and has to be written
+    // `Natural` is erased, so `predecessor` is positional and has to be written
     // (lang.md 2.6).
     let out = main(
-        "f = function (n: Nat) -> Nat {\n\
+        "f = function (n: Natural) -> Natural {\n\
          \x20   match n {\n\
          \x20       .Zero { n }\n\
-         \x20       .Succ { n }\n\
+         \x20       .Successor { n }\n\
          \x20   }\n\
          };\n",
     );
     assert_eq!(out.codes(), vec!["LUS2008"]);
-    assert_eq!(out.field("parameters"), vec!["pred"]);
+    assert_eq!(out.field("parameters"), vec!["predecessor"]);
 }
 
 // ---- the type of the scrutinee ----------------------------------------------
 
 #[test]
 fn a_match_on_a_function_type_has_nothing_to_look_at() {
-    let source = "f = function (g: function (x: Nat) -> Nat) -> Nat {\n\
+    let source = "f = function (g: function (x: Natural) -> Natural) -> Natural {\n\
                   \x20   match g {\n\
                   \x20       _ { .Zero }\n\
                   \x20   }\n\
@@ -350,39 +350,39 @@ fn a_match_on_a_function_type_has_nothing_to_look_at() {
 #[test]
 fn a_match_on_a_declared_former_has_nothing_to_look_at() {
     let out = main(
-        "f = function (c: Copy(Nat)) -> Nat {\n\
+        "f = function (c: Copy(Natural)) -> Natural {\n\
          \x20   match c {\n\
          \x20       _ { .Zero }\n\
          \x20   }\n\
          };\n",
     );
     assert_eq!(out.codes(), vec!["LUS2013"]);
-    assert_eq!(out.field("declared"), vec!["extern"]);
-    assert_eq!(out.field("type"), vec!["Copy(Nat)"]);
+    assert_eq!(out.field("declared"), vec!["external"]);
+    assert_eq!(out.field("type"), vec!["Copy(Natural)"]);
 }
 
 #[test]
 fn a_match_on_an_extern_type_has_nothing_to_look_at() {
     let out = main(
-        "f = function (x: u64) -> Nat {\n\
+        "f = function (x: u64) -> Natural {\n\
          \x20   match x {\n\
          \x20       _ { .Zero }\n\
          \x20   }\n\
          };\n",
     );
     assert_eq!(out.codes(), vec!["LUS2013"]);
-    assert_eq!(out.field("declared"), vec!["extern"]);
+    assert_eq!(out.field("declared"), vec!["external"]);
 }
 
 // ---- indices ----------------------------------------------------------------
 
 #[test]
 fn a_branch_the_indices_rule_out_is_unreachable() {
-    // `.LeRefl: Le(m, m)`, so for `Le(up(n), .Zero)` its index would make
-    // `.Succ(n)` equal to `.Zero`, and two constructors never unify.
-    let source = "f = function (n: Nat, p: up(n) <= .Zero) -> Nat {\n\
+    // `.LessOrEqualReflexive: NaturalLessOrEqual(m, m)`, so for `NaturalLessOrEqual(up(n), .Zero)` its index would make
+    // `.Successor(n)` equal to `.Zero`, and two constructors never unify.
+    let source = "f = function (n: Natural, p: up(n) <= .Zero) -> Natural {\n\
                   \x20   match p {\n\
-                  \x20       .LeRefl { n }\n\
+                  \x20       .LessOrEqualReflexive { n }\n\
                   \x20   }\n\
                   };\n";
     let out = main(source);
@@ -394,25 +394,25 @@ fn a_branch_the_indices_rule_out_is_unreachable() {
 
 #[test]
 fn a_match_on_an_impossible_proof_needs_no_branch_at_all() {
-    // Neither `.LeRefl` nor `.LeStep` can fit `Le(up(n), .Zero)`, so the `match`
+    // Neither `.LessOrEqualReflexive` nor `.LessOrEqualStep` can fit `NaturalLessOrEqual(up(n), .Zero)`, so the `match`
     // has no branch and control never gets past it.
     let out = main(
-        "f = function (n: Nat, p: up(n) <= .Zero) -> Nat {\n\
+        "f = function (n: Natural, p: up(n) <= .Zero) -> Natural {\n\
          \x20   match p { }\n\
          };\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
-    assert!(body.contains("match p as _ return Nat { }"), "{body}");
+    assert!(body.contains("match p as _ return Natural { }"), "{body}");
 }
 
-/// A closed number counts as `.Zero` or `.Succ` of the number before it
-/// (`lang.md` 2.6), so `0` rules out both constructors of `Le` as `.Zero`
+/// A closed number counts as `.Zero` or `.Successor` of the number before it
+/// (`lang.md` 2.6), so `0` rules out both constructors of `NaturalLessOrEqual` as `.Zero`
 /// does above.
 #[test]
 fn a_closed_number_in_an_index_counts_as_a_constructor() {
     let out = main(
-        "f = function (n: Nat, p: up(n) <= 0) -> Nat {\n\
+        "f = function (n: Natural, p: up(n) <= 0) -> Natural {\n\
          \x20   match p { }\n\
          };\n",
     );
@@ -422,7 +422,7 @@ fn a_closed_number_in_an_index_counts_as_a_constructor() {
 #[test]
 fn a_match_on_a_type_with_no_constructors_needs_no_branch() {
     let out = main(
-        "f = function (e: Empty) -> Nat {\n\
+        "f = function (e: Empty) -> Natural {\n\
          \x20   match e { }\n\
          };\n",
     );
@@ -431,28 +431,28 @@ fn a_match_on_a_type_with_no_constructors_needs_no_branch() {
 
 #[test]
 fn an_index_that_is_a_stuck_call_keeps_its_branch() {
-    // `add` is recursive, so `add(a, b)` against `ghost` stops the unification
-    // of `.LeRefl`: the branch is required, with the equation as its
+    // `natural_sum` is recursive, so `natural_sum(a, b)` against `ghost` stops the unification
+    // of `.LessOrEqualReflexive`: the branch is required, with the equation as its
     // hypothesis (lang.md 2.6).
-    let text = "f = function (a: Nat, b: Nat, p: 0 <= a + b) -> Nat {\n\
+    let text = "f = function (a: Natural, b: Natural, p: 0 <= a + b) -> Natural {\n\
                 \x20   match p {\n";
     let out = main(&format!(
-        "{text}        .LeRefl {{ a }}\n        .LeStep(rest) {{ a }}\n    }}\n}};\n"
+        "{text}        .LessOrEqualReflexive {{ a }}\n        .LessOrEqualStep(rest) {{ a }}\n    }}\n}};\n"
     ));
     assert_eq!(out.codes(), Vec::<String>::new());
-    let source = format!("{text}        .LeStep(rest) {{ a }}\n    }}\n}};\n");
+    let source = format!("{text}        .LessOrEqualStep(rest) {{ a }}\n    }}\n}};\n");
     let out = main(&source);
     assert_eq!(out.codes(), vec!["LUS2014"]);
-    assert_eq!(out.field("constructors"), vec!["LeRefl"]);
+    assert_eq!(out.field("constructors"), vec!["LessOrEqualReflexive"]);
     assert_eq!(out.line(&source), 2, "the marker is on the `match`");
 }
 
 #[test]
 fn a_vector_of_succ_needs_no_nil_branch() {
     let out = main(
-        "f = function (T: Type, n: Nat, v: Vec(T, up(n))) -> Nat {\n\
+        "f = function (T: Type, n: Natural, v: ArrayList(T, up(n))) -> Natural {\n\
          \x20   match v {\n\
-         \x20       .Cons(head, tail) { n }\n\
+         \x20       .Prepend(head, tail) { n }\n\
          \x20   }\n\
          };\n",
     );
@@ -461,10 +461,10 @@ fn a_vector_of_succ_needs_no_nil_branch() {
 
 #[test]
 fn a_nil_branch_on_a_vector_of_succ_is_unreachable() {
-    let source = "f = function (T: Type, n: Nat, v: Vec(T, up(n))) -> Nat {\n\
+    let source = "f = function (T: Type, n: Natural, v: ArrayList(T, up(n))) -> Natural {\n\
                   \x20   match v {\n\
                   \x20       .Nil { n }\n\
-                  \x20       .Cons(head, tail) { n }\n\
+                  \x20       .Prepend(head, tail) { n }\n\
                   \x20   }\n\
                   };\n";
     let out = main(source);
@@ -475,13 +475,13 @@ fn a_nil_branch_on_a_vector_of_succ_is_unreachable() {
 
 #[test]
 fn a_branch_body_uses_what_the_branch_learnt_about_an_index() {
-    // Inside the `.Cons` branch the length `n` is `.Succ(k)`, so
-    // `rebuild(head, tail): Vec(T, up(k))` fits `Vec(T, n)`.
+    // Inside the `.Prepend` branch the length `n` is `.Successor(k)`, so
+    // `node_of_views_is_map(head, tail): ArrayList(T, up(k))` fits `ArrayList(T, n)`.
     let out = main(
-        "f = function (T: Type, n: Nat, v: Vec(T, n)) -> Vec(T, n) {\n\
+        "f = function (T: Type, n: Natural, v: ArrayList(T, n)) -> ArrayList(T, n) {\n\
          \x20   match v {\n\
          \x20       .Nil { v }\n\
-         \x20       .Cons(head, tail) { rebuild(head, tail) }\n\
+         \x20       .Prepend(head, tail) { node_of_views_is_map(head, tail) }\n\
          \x20   }\n\
          };\n",
     );
@@ -490,13 +490,13 @@ fn a_branch_body_uses_what_the_branch_learnt_about_an_index() {
 
 #[test]
 fn a_branch_body_of_the_length_before_the_refinement_does_not_fit() {
-    // The same branch with `tail: Vec(T, k)`, which is one shorter than
+    // The same branch with `tail: ArrayList(T, k)`, which is one shorter than
     // what `n` was refined to.
     let out = main(
-        "f = function (T: Type, n: Nat, v: Vec(T, n)) -> Vec(T, n) {\n\
+        "f = function (T: Type, n: Natural, v: ArrayList(T, n)) -> ArrayList(T, n) {\n\
          \x20   match v {\n\
          \x20       .Nil { v }\n\
-         \x20       .Cons(head, tail) { tail }\n\
+         \x20       .Prepend(head, tail) { tail }\n\
          \x20   }\n\
          };\n",
     );
@@ -508,9 +508,9 @@ fn matching_refl_rewrites_the_goal() {
     // The body has type `Equal(a, a)`, which only fits `Equal(a, b)` once the
     // branch has taught the checker that `b` is `a`.
     let out = main(
-        "f = function (a: Nat, b: Nat, e: a == b) -> a == b {\n\
+        "f = function (a: Natural, b: Natural, e: a == b) -> a == b {\n\
          \x20   match e {\n\
-         \x20       .Refl { same(x = a) }\n\
+         \x20       .Reflexivity { same(x = a) }\n\
          \x20   }\n\
          };\n",
     );
@@ -522,7 +522,7 @@ fn without_the_refinement_the_same_body_does_not_fit() {
     // `same(x = a): Equal(a, a)` where `Equal(a, b)` is asked for and no branch
     // taught anything.
     let out = main(
-        "f = function (a: Nat, b: Nat) -> a == b {\n\
+        "f = function (a: Natural, b: Natural) -> a == b {\n\
          \x20   same(x = a)\n\
          };\n",
     );
@@ -536,10 +536,10 @@ fn a_match_with_no_type_to_go_by_takes_one_from_its_branches() {
     // The binding infers, so the result type is a fresh unknown that the
     // first branch settles (lang.md 2.6).
     let out = main(
-        "f = function (n: Nat) -> Nat {\n\
+        "f = function (n: Natural) -> Natural {\n\
          \x20   m = match n {\n\
          \x20       .Zero { n }\n\
-         \x20       .Succ(p) { p }\n\
+         \x20       .Successor(p) { p }\n\
          \x20   };\n\
          \x20   m\n\
          };\n",
@@ -552,10 +552,10 @@ fn a_match_with_no_type_to_go_by_takes_one_from_its_branches() {
 #[test]
 fn an_implicit_field_is_left_out_of_a_pattern_and_may_be_bound_by_name() {
     let out = main(
-        "f = function (m: Nat, n: Nat, p: m <= n) -> Nat {\n\
+        "f = function (m: Natural, n: Natural, p: m <= n) -> Natural {\n\
          \x20   match p {\n\
-         \x20       .LeRefl { m }\n\
-         \x20       .LeStep(rest, k = j) { j }\n\
+         \x20       .LessOrEqualReflexive { m }\n\
+         \x20       .LessOrEqualStep(rest, k = j) { j }\n\
          \x20   }\n\
          };\n",
     );
@@ -563,7 +563,7 @@ fn an_implicit_field_is_left_out_of_a_pattern_and_may_be_bound_by_name() {
     let body = out.body("f");
     assert!(
         body.contains(
-            "LeStep(rest, j: j) with (_: ghost Equal(Le(m, n), p, LeStep(m, j, rest))) => j"
+            "LessOrEqualStep(rest, j: j) with (_: ghost Equal(NaturalLessOrEqual(m, n), p, LessOrEqualStep(m, j, rest))) => j"
         ),
         "{body}"
     );
@@ -572,10 +572,10 @@ fn an_implicit_field_is_left_out_of_a_pattern_and_may_be_bound_by_name() {
 #[test]
 fn an_implicit_field_left_out_is_still_bound() {
     let out = main(
-        "f = function (m: Nat, n: Nat, p: m <= n) -> Nat {\n\
+        "f = function (m: Natural, n: Natural, p: m <= n) -> Natural {\n\
          \x20   match p {\n\
-         \x20       .LeRefl { m }\n\
-         \x20       .LeStep(rest) { m }\n\
+         \x20       .LessOrEqualReflexive { m }\n\
+         \x20       .LessOrEqualStep(rest) { m }\n\
          \x20   }\n\
          };\n",
     );
@@ -583,7 +583,7 @@ fn an_implicit_field_left_out_is_still_bound() {
     let body = out.body("f");
     assert!(
         body.contains(
-            "LeStep(rest, p.k: p.k) with (_: ghost Equal(Le(m, n), p, LeStep(m, p.k, rest))) => m"
+            "LessOrEqualStep(rest, p.k: p.k) with (_: ghost Equal(NaturalLessOrEqual(m, n), p, LessOrEqualStep(m, p.k, rest))) => m"
         ),
         "{body}"
     );
@@ -592,10 +592,10 @@ fn an_implicit_field_left_out_is_still_bound() {
 #[test]
 fn a_field_by_a_name_that_is_no_field_is_an_error() {
     let out = main(
-        "f = function (m: Nat, n: Nat, p: m <= n) -> Nat {\n\
+        "f = function (m: Natural, n: Natural, p: m <= n) -> Natural {\n\
          \x20   match p {\n\
-         \x20       .LeRefl { m }\n\
-         \x20       .LeStep(rest, j = j) { m }\n\
+         \x20       .LessOrEqualReflexive { m }\n\
+         \x20       .LessOrEqualStep(rest, j = j) { m }\n\
          \x20   }\n\
          };\n",
     );
@@ -608,10 +608,10 @@ fn a_nested_pattern_is_a_match_around_the_branch_body() {
     // `Equal` has one constructor and it fits, so the nested binding is the only
     // case and needs no `else`.
     let out = main(
-        "f = function (a: Nat, b: Nat, o: Option(a == b)) -> Nat {\n\
+        "f = function (a: Natural, b: Natural, o: Option(a == b)) -> Natural {\n\
          \x20   match o {\n\
          \x20       .None { a }\n\
-         \x20       .Some(value = .Refl) { a }\n\
+         \x20       .Some(value = .Reflexivity) { a }\n\
          \x20   }\n\
          };\n",
     );
@@ -619,8 +619,8 @@ fn a_nested_pattern_is_a_match_around_the_branch_body() {
     let body = out.body("f");
     assert!(
         body.contains(concat!(
-            "Some(_) with (_'1: ghost Equal(Option(Equal(Nat, a, b)), o, Some(Equal(Nat, a, b), _))) => ",
-            "match _ as _'2 return Nat { Refl with (_'2: ghost Equal(Equal(Nat, a, b), _, Refl(Nat, a))) => a, }"
+            "Some(_) with (_'1: ghost Equal(Option(Equal(Natural, a, b)), o, Some(Equal(Natural, a, b), _))) => ",
+            "match _ as _'2 return Natural { Reflexivity with (_'2: ghost Equal(Equal(Natural, a, b), _, Reflexivity(Natural, a))) => a, }"
         )),
         "{body}"
     );
@@ -631,10 +631,10 @@ fn a_nested_pattern_that_leaves_a_case_open_names_it() {
     // A nested match is a binding with no `else`, so exactly one constructor
     // of the field's type may fit (lang.md 2.7).
     let out = main(
-        "f = function (o: Option(Nat)) -> Nat {\n\
+        "f = function (o: Option(Natural)) -> Natural {\n\
          \x20   match o {\n\
          \x20       .None { 0 }\n\
-         \x20       .Some(value = .Succ(.Succ(k))) { k }\n\
+         \x20       .Some(value = .Successor(.Successor(k))) { k }\n\
          \x20   }\n\
          };\n",
     );
@@ -650,23 +650,23 @@ fn a_nested_pattern_that_leaves_a_case_open_names_it() {
 #[test]
 fn a_binding_that_is_the_only_case_takes_the_value_apart() {
     let out = main(
-        "f = function (a: Nat, b: Nat, e: a == b) -> a == b {\n\
-         \x20   .Refl = e;\n\
+        "f = function (a: Natural, b: Natural, e: a == b) -> a == b {\n\
+         \x20   .Reflexivity = e;\n\
          \x20   same(x = a)\n\
          };\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
     assert!(
-        body.contains("match e as _ return Equal(Nat, a, b) { Refl with (_: ghost Equal(Equal(Nat, a, b), e, Refl(Nat, a))) => same(Nat, a), }"),
+        body.contains("match e as _ return Equal(Natural, a, b) { Reflexivity with (_: ghost Equal(Equal(Natural, a, b), e, Reflexivity(Natural, a))) => same(Natural, a), }"),
         "{body}"
     );
 }
 
 #[test]
 fn a_binding_that_is_not_the_only_case_names_the_others() {
-    let source = "f = function (n: Nat) -> Nat {\n\
-                  \x20   .Succ(p) = n;\n\
+    let source = "f = function (n: Natural) -> Natural {\n\
+                  \x20   .Successor(p) = n;\n\
                   \x20   p\n\
                   };\n";
     let out = main(source);
@@ -678,8 +678,8 @@ fn a_binding_that_is_not_the_only_case_names_the_others() {
 #[test]
 fn a_binding_with_an_else_covers_the_other_constructors() {
     let out = main(
-        "f = function (n: Nat) -> Nat {\n\
-         \x20   .Succ(p) = n else {\n\
+        "f = function (n: Natural) -> Natural {\n\
+         \x20   .Successor(p) = n else {\n\
          \x20       .Zero { 0 }\n\
          \x20   };\n\
          \x20   p\n\
@@ -688,18 +688,18 @@ fn a_binding_with_an_else_covers_the_other_constructors() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
     assert!(
-        body.contains("match n as _ return Nat { Zero with (_: ghost Equal(Nat, n, Zero)) => 0, Succ(p) with (_: ghost Equal(Nat, n, Succ(p))) => p, }"),
+        body.contains("match n as _ return Natural { Zero with (_: ghost Equal(Natural, n, Zero)) => 0, Successor(p) with (_: ghost Equal(Natural, n, Successor(p))) => p, }"),
         "{body}"
     );
 }
 
 #[test]
 fn a_binding_whose_index_is_a_stuck_call_is_the_only_case() {
-    // `ghost` against `add(a, b)` stops the unification, so `.Refl` has a branch
+    // `ghost` against `natural_sum(a, b)` stops the unification, so `.Reflexivity` has a branch
     // and it is the only one (lang.md 2.6 and 2.7).
     let out = main(
-        "f = function (a: Nat, b: Nat, e: 0 == a + b) -> Nat {\n\
-         \x20   .Refl = e;\n\
+        "f = function (a: Natural, b: Natural, e: 0 == a + b) -> Natural {\n\
+         \x20   .Reflexivity = e;\n\
          \x20   a\n\
          };\n",
     );
@@ -713,10 +713,10 @@ fn a_metavariable_made_outside_a_branch_is_solved_inside_it() {
     // The type of the match is an unknown made before any branch, and the
     // first branch settles it under the definitions that branch made.
     let out = main(
-        "f = function (T: Type, n: Nat, v: Vec(T, n)) -> Nat {\n\
+        "f = function (T: Type, n: Natural, v: ArrayList(T, n)) -> Natural {\n\
          \x20   m = match v {\n\
          \x20       .Nil { n }\n\
-         \x20       .Cons(head, tail) { n }\n\
+         \x20       .Prepend(head, tail) { n }\n\
          \x20   };\n\
          \x20   m\n\
          };\n",
@@ -726,14 +726,14 @@ fn a_metavariable_made_outside_a_branch_is_solved_inside_it() {
 
 #[test]
 fn an_equation_postponed_inside_a_branch_is_solved_after_it() {
-    // `add(?l, ?r) = add(a, b)` is a call that does not reduce on either
+    // `natural_sum(?l, ?r) = natural_sum(a, b)` is a call that does not reduce on either
     // side, so it waits; the pinned step of `lang.md` 2.3 settles it at the
     // end of the definition, long after the branch was left.
     let out = main(
-        "f = function (a: Nat, b: Nat, n: Nat, e: a + b == a + b) -> Nat {\n\
+        "f = function (a: Natural, b: Natural, n: Natural, e: a + b == a + b) -> Natural {\n\
          \x20   match n {\n\
          \x20       .Zero { a }\n\
-         \x20       .Succ(p) { told(_, _, e) }\n\
+         \x20       .Successor(p) { told(_, _, e) }\n\
          \x20   }\n\
          };\n",
     );
@@ -743,11 +743,11 @@ fn an_equation_postponed_inside_a_branch_is_solved_after_it() {
 // ---- tuples and a type written in the file ----------------------------------
 
 /// A `match` on a tuple follows the tuple pattern rules (`lang.md` 2.6 and
-/// 2.13). A tuple of `Nat` is erased, so its fields are positional.
+/// 2.13). A tuple of `Natural` is erased, so its fields are positional.
 #[test]
 fn a_match_on_a_tuple_binds_every_field() {
     let out = main(
-        "f = function (p: (a: Nat, b: Nat)) -> Nat {\n\
+        "f = function (p: (a: Natural, b: Natural)) -> Natural {\n\
          \x20   match p {\n\
          \x20       (a, b) { a }\n\
          \x20   }\n\
@@ -756,17 +756,17 @@ fn a_match_on_a_tuple_binds_every_field() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
     assert!(
-        body.contains("match p as _ return Nat { (a, b) with (_: ghost Equal((a'1: Nat, b'1: Nat), p, (a, b))) => a, }"),
+        body.contains("match p as _ return Natural { (a, b) with (_: ghost Equal((a'1: Natural, b'1: Natural), p, (a, b))) => a, }"),
         "{body}"
     );
 }
 
 /// The same through a binding, which is what
-/// `(got = found, same = found_eq) = vec.get(..);` is (`lang.md` 2.7).
+/// `(got = found, same = found_eq) = array_list.get(..);` is (`lang.md` 2.7).
 #[test]
 fn a_tuple_binding_takes_every_field() {
     let out = main(
-        "f = function (p: (a: Nat, b: Nat)) -> Nat {\n\
+        "f = function (p: (a: Natural, b: Natural)) -> Natural {\n\
          \x20   (a, b) = p;\n\
          \x20   a\n\
          };\n",
@@ -805,7 +805,7 @@ fn a_tuple_pattern_of_one_entry_binds_that_field_alone() {
 fn a_match_on_a_type_of_the_same_file() {
     let out = main(
         "Bit = type { Off, On };\n\
-         g = function (b: Bit) -> Nat {\n\
+         g = function (b: Bit) -> Natural {\n\
          \x20   match b {\n\
          \x20       .Off { 0 }\n\
          \x20       .On { 1 }\n\
@@ -821,9 +821,9 @@ fn a_match_on_a_type_of_the_same_file() {
 // a different index in each. These evaluate the term and do not only read it.
 
 /// Types with one constructor each, so that every nested pattern is the only
-/// case. They hold `Nat`, so they are erased and their fields positional.
+/// case. They hold `Natural`, so they are erased and their fields positional.
 const NESTED: &str = "\
-Two = type { Two(x: Nat, y: Nat) };
+Two = type { Two(x: Natural, y: Natural) };
 Four = type { Four(l: Two, r: Two) };
 Six = type { Six(l: Two, m: Two, r: Two) };
 Deep = type { Deep(l: Four, r: Two) };
@@ -835,7 +835,7 @@ fn each_of_three_nested_fields_reads_its_own_variable() {
         let out = evaluating(
             &format!(
                 "{NESTED}\
-                 g = function (a: Nat, b: Nat, c: Nat, d: Nat, e: Nat, f: Nat) -> Nat {{\n\
+                 g = function (a: Natural, b: Natural, c: Natural, d: Natural, e: Natural, f: Natural) -> Natural {{\n\
                  \x20   x: Six = .Six(.Two(a, b), .Two(c, d), .Two(e, f));\n\
                  \x20   match x {{\n\
                  \x20       .Six(.Two(q, r), .Two(s, t), .Two(v, w)) {{ {body} }}\n\
@@ -855,7 +855,7 @@ fn a_nested_pattern_inside_a_nested_pattern_beside_another_one() {
     let out = evaluating(
         &format!(
             "{NESTED}\
-             g = function (a: Nat, b: Nat, c: Nat, d: Nat, e: Nat, f: Nat) -> Nat {{\n\
+             g = function (a: Natural, b: Natural, c: Natural, d: Natural, e: Natural, f: Natural) -> Natural {{\n\
              \x20   x: Deep = .Deep(.Four(.Two(a, b), .Two(c, d)), .Two(e, f));\n\
              \x20   match x {{\n\
              \x20       .Deep(.Four(.Two(q, r), .Two(s, t)), .Two(v, w)) {{ w }}\n\
@@ -873,8 +873,8 @@ fn a_nested_pattern_inside_a_nested_pattern_beside_another_one() {
 fn two_nested_tuple_fields_in_one_pattern_read_their_own_variables() {
     // The same shape with tuples, which bind every field in one branch.
     let out = evaluating(
-        "g = function (a: Nat, b: Nat, c: Nat, d: Nat) -> Nat {\n\
-         \x20   p: (l: (x: Nat, y: Nat), r: (x: Nat, y: Nat)) = ((a, b), (c, d));\n\
+        "g = function (a: Natural, b: Natural, c: Natural, d: Natural) -> Natural {\n\
+         \x20   p: (l: (x: Natural, y: Natural), r: (x: Natural, y: Natural)) = ((a, b), (c, d));\n\
          \x20   match p {\n\
          \x20       ((q, r), (s, t)) { s }\n\
          \x20   }\n\
@@ -890,10 +890,10 @@ fn two_nested_tuple_fields_in_one_pattern_read_their_own_variables() {
 
 #[test]
 fn a_second_branch_for_a_real_constructor_names_the_first() {
-    let source = "f = function (n: Nat) -> Nat {\n\
+    let source = "f = function (n: Natural) -> Natural {\n\
                   \x20   match n {\n\
                   \x20       .Zero { n }\n\
-                  \x20       .Succ(p) { p }\n\
+                  \x20       .Successor(p) { p }\n\
                   \x20       .Zero { n }\n\
                   \x20   }\n\
                   };\n";
@@ -908,9 +908,9 @@ fn a_second_branch_for_a_real_constructor_names_the_first() {
 
 #[test]
 fn a_catch_all_where_nothing_fits_blames_no_branch() {
-    // No constructor of `Le(up(n), .Zero)` fits, so the catch-all can never be
+    // No constructor of `NaturalLessOrEqual(up(n), .Zero)` fits, so the catch-all can never be
     // taken and there is no earlier branch to point at.
-    let source = "f = function (n: Nat, p: up(n) <= .Zero) -> Nat {\n\
+    let source = "f = function (n: Natural, p: up(n) <= .Zero) -> Natural {\n\
                   \x20   match p {\n\
                   \x20       rest { n }\n\
                   \x20   }\n\
@@ -933,18 +933,18 @@ fn a_catch_all_where_nothing_fits_blames_no_branch() {
 #[test]
 fn a_global_scrutinee_is_a_path_and_gets_no_binding() {
     let out = main(
-        "three: Nat = 3;\n\
-         f = function () -> Nat {\n\
+        "three: Natural = 3;\n\
+         f = function () -> Natural {\n\
          \x20   match three {\n\
          \x20       .Zero { 0 }\n\
-         \x20       .Succ(p) { p }\n\
+         \x20       .Successor(p) { p }\n\
          \x20   }\n\
          };\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = out.body("f");
-    assert!(body.contains("match three as _ return Nat {"), "{body}");
-    assert!(!body.contains("_: Nat = three;"), "{body}");
+    assert!(body.contains("match three as _ return Natural {"), "{body}");
+    assert!(!body.contains("_: Natural = three;"), "{body}");
 }
 
 // ---- an unknown among the indices -------------------------------------------
@@ -955,12 +955,12 @@ fn an_index_the_checker_has_not_worked_out_is_cannot_infer() {
     // so index unification meets an unknown. What cannot be decided is the
     // unknown, not the constructor (lang.md 2.6). In the type of a parameter
     // `_` would be a binder with no name, and no unknown (lang.md 2.3).
-    let source = "extern some: function (T: Type, n: Nat) -> Vec(T, n);\n\
-                  f = function (T: Type) -> Nat {\n\
-                  \x20   v: Vec(T, _) = some();\n\
+    let source = "external some: function (T: Type, n: Natural) -> ArrayList(T, n);\n\
+                  f = function (T: Type) -> Natural {\n\
+                  \x20   v: ArrayList(T, _) = some();\n\
                   \x20   match v {\n\
                   \x20       .Nil { 0 }\n\
-                  \x20       .Cons(head, tail) { 1 }\n\
+                  \x20       .Prepend(head, tail) { 1 }\n\
                   \x20   }\n\
                   };\n";
     let out = main(source);
@@ -1027,40 +1027,40 @@ fn line_of(source: &str, offset: u32) -> u32 {
 // These tests write their types as the source does, in the prelude below, and
 // read the codes and the dump of `main.lus`.
 
-/// The prelude of every test, in the grammar of `lang.md` 2.4: `Nat`, `Le`,
-/// `Is`, `Equal` and `Vec` of `Nat` are of class `ghost`, `Option` and `Pair` hold
-/// runtime values. `up` is `.Succ` behind a name, so an index written with it
-/// still unifies with a constructor; `add` is recursive, so a call of it on
+/// The prelude of every test, in the grammar of `lang.md` 2.4: `Natural`, `NaturalLessOrEqual`,
+/// `Is`, `Equal` and `ArrayList` of `Natural` are of class `ghost`, `Option` and `Pair` hold
+/// runtime values. `up` is `.Successor` behind a name, so an index written with it
+/// still unifies with a constructor; `natural_sum` is recursive, so a call of it on
 /// variables is stuck.
 const TYPES: &str = "\
-pub Nat = type { pub Zero, pub Succ(pred: Self) };
-pub Le = type (m: Nat, n: Nat) {
-    pub LeRefl: Self(m, m),
-    pub LeStep(k: Nat, rest: Self(m, k)): Self(m, .Succ(k)),
+public Natural = type { public Zero, public Successor(predecessor: Self) };
+public NaturalLessOrEqual = type (m: Natural, n: Natural) {
+    public LessOrEqualReflexive: Self(m, m),
+    public LessOrEqualStep(k: Natural, rest: Self(m, k)): Self(m, .Successor(k)),
 };
-pub Is = type (n: Nat) { pub IsZero: Self(.Zero), pub IsSucc(k: Nat): Self(.Succ(k)) };
-pub Option = type (T: Type) { pub None, pub Some(value: T) };
-pub Color = free type { pub Red, pub Green, pub Blue };
-pub Fruit = free type { pub Red, pub Pear };
-pub extern Heap: linear Type;
-pub Pair = type { pub Pair(h: Heap, n: Nat, g: ghost Heap) };
-pub add = function (a: Nat, b: Nat) -> Nat {
+public Is = type (n: Natural) { public IsZero: Self(.Zero), public IsSucc(k: Natural): Self(.Successor(k)) };
+public Option = type (T: Type) { public None, public Some(value: T) };
+public Color = free type { public Red, public Green, public Blue };
+public Fruit = free type { public Red, public Pear };
+public external Heap: linear Type;
+public Pair = type { public Pair(h: Heap, n: Natural, g: ghost Heap) };
+public natural_sum = function (a: Natural, b: Natural) -> Natural {
     match a {
         .Zero { b }
-        .Succ(a1) { .Succ(self(a1, b)) }
+        .Successor(a1) { .Successor(self(a1, b)) }
     }
 };
-pub Empty = type { };
-pub Equal = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
-pub Vec = type (T: Type, len: Nat) {
-    pub Nil: Self(T, .Zero),
-    pub Cons(k: Nat, head: T, tail: Self(T, k)): Self(T, .Succ(k)),
+public Empty = type { };
+public Equal = type (T: Type, left: T, right: T) { public Reflexivity: Self(left, left) };
+public ArrayList = type (T: Type, count: Natural) {
+    public Nil: Self(T, .Zero),
+    public Prepend(k: Natural, head: T, tail: Self(T, k)): Self(T, .Successor(k)),
 };
-pub up = function (n: Nat) -> Nat { .Succ(n) };
-pub same = function (T: Type, x: T) -> x == x { .Refl };
-pub extern rebuild: function (T: Type, k: Nat, head: T, tail: Vec(T, k)) -> Vec(T, up(k));
-pub extern told: function (l: Nat, r: Nat, e: l + r == l + r) -> Nat;
-pub extern Copy: function (T: Type) -> ghost Type;
+public up = function (n: Natural) -> Natural { .Successor(n) };
+public same = function (T: Type, x: T) -> x == x { .Reflexivity };
+public external node_of_views_is_map: function (T: Type, k: Natural, head: T, tail: ArrayList(T, k)) -> ArrayList(T, up(k));
+public external told: function (l: Natural, r: Natural, e: l + r == l + r) -> Natural;
+public external Copy: function (T: Type) -> ghost Type;
 ";
 
 /// What one run of `main.lus` over [`TYPES`] left: the code and message of
@@ -1100,34 +1100,34 @@ fn typed(text: &str) -> Typed {
     Typed { errors, dump }
 }
 
-/// A function of one `Nat` whose body is a `match` on it with these
+/// A function of one `Natural` whose body is a `match` on it with these
 /// branches.
 fn on_nat(branches: &str) -> Typed {
     typed(&format!(
-        "f = function (n: Nat) -> Nat {{\n    match n {{\n{branches}\n    }}\n}};\n"
+        "f = function (n: Natural) -> Natural {{\n    match n {{\n{branches}\n    }}\n}};\n"
     ))
 }
 
-/// The same on an `Option(Nat)`.
+/// The same on an `Option(Natural)`.
 fn on_option(branches: &str) -> Typed {
     typed(&format!(
-        "f = function (o: Option(Nat)) -> Nat {{\n    match o {{\n{branches}\n    }}\n}};\n"
+        "f = function (o: Option(Natural)) -> Natural {{\n    match o {{\n{branches}\n    }}\n}};\n"
     ))
 }
 
-/// The same on a proof of `Le(m, n)`, in an erased function.
+/// The same on a proof of `NaturalLessOrEqual(m, n)`, in an erased function.
 fn on_le(branches: &str) -> Typed {
     typed(&format!(
-        "f = ghost function (m: Nat, n: Nat, le: m <= n) -> Nat {{\n    match le {{\n{branches}\n    }}\n}};\n"
+        "f = ghost function (m: Natural, n: Natural, less_or_equal: m <= n) -> Natural {{\n    match less_or_equal {{\n{branches}\n    }}\n}};\n"
     ))
 }
 
 #[test]
 fn a_misspelled_constructor_lists_the_constructors_of_the_type() {
-    let out = on_nat(".Zeor { .Zero }\n.Succ(p) { p }");
+    let out = on_nat(".Zeor { .Zero }\n.Successor(p) { p }");
     assert_eq!(out.codes(), vec!["LUS2024"]);
     assert!(
-        out.message().contains("`.Zero`, `.Succ`"),
+        out.message().contains("`.Zero`, `.Successor`"),
         "{}",
         out.message()
     );
@@ -1137,19 +1137,19 @@ fn a_misspelled_constructor_lists_the_constructors_of_the_type() {
 fn a_bare_name_is_a_variable_and_never_a_constructor() {
     // `Zero` is a catch-all of both constructors, so the branch after it can
     // never be taken.
-    let out = on_nat("Zero { .Zero }\n.Succ(p) { p }");
+    let out = on_nat("Zero { .Zero }\n.Successor(p) { p }");
     assert_eq!(out.codes(), vec!["LUS2003"]);
     // In an expression a bare name is a local or a definition.
-    let out = typed("x: Nat = Zero;\n");
+    let out = typed("x: Natural = Zero;\n");
     assert_eq!(out.codes(), vec!["LUS1004"]);
 }
 
 #[test]
 fn a_constructor_where_another_type_is_expected_is_unknown_there() {
-    let out = typed("x: Nat = .Red;\n");
+    let out = typed("x: Natural = .Red;\n");
     assert_eq!(out.codes(), vec!["LUS2024"]);
     assert!(
-        out.message().contains("`.Zero`, `.Succ`"),
+        out.message().contains("`.Zero`, `.Successor`"),
         "{}",
         out.message()
     );
@@ -1167,7 +1167,7 @@ fn a_constructor_with_nothing_to_give_its_type_names_the_full_names() {
 
 #[test]
 fn a_constructor_where_a_tuple_type_is_expected_is_unknown() {
-    let out = typed("x: (a: Nat, b: Nat) = .None;\n");
+    let out = typed("x: (a: Natural, b: Natural) = .None;\n");
     assert_eq!(out.codes(), vec!["LUS2024"]);
     assert!(out.message().contains("tuple type"), "{}", out.message());
 }
@@ -1178,7 +1178,7 @@ fn a_catch_all_of_one_constructor_says_which_to_write() {
     assert_eq!(out.codes(), vec!["LUS2026"]);
     assert!(
         out.message()
-            .contains("`_` covers only `.Succ`; write `.Succ(_)`"),
+            .contains("`_` covers only `.Successor`; write `.Successor(_)`"),
         "{}",
         out.message()
     );
@@ -1193,18 +1193,18 @@ fn a_catch_all_of_one_constructor_says_which_to_write() {
 
 #[test]
 fn a_wildcard_on_a_field_is_never_a_catch_all_of_one_constructor() {
-    let out = on_nat(".Zero { .Zero }\n.Succ(_) { .Zero }");
+    let out = on_nat(".Zero { .Zero }\n.Successor(_) { .Zero }");
     assert!(out.codes().is_empty(), "{:?}", out.errors);
 }
 
 #[test]
 fn as_names_the_whole_value_the_pattern_takes_apart() {
     // A use of the name is the value it names, written where the use stands.
-    let out = on_nat(".Zero { .Zero }\n.Succ(p) as whole { whole }");
+    let out = on_nat(".Zero { .Zero }\n.Successor(p) as whole { whole }");
     assert!(out.codes().is_empty(), "{:?}", out.errors);
     assert!(
         out.dump
-            .contains("Succ(p) with (_: ghost Equal(Nat, n, Succ(p))) => Succ(p)"),
+            .contains("Successor(p) with (_: ghost Equal(Natural, n, Successor(p))) => Successor(p)"),
         "{}",
         out.dump
     );
@@ -1257,15 +1257,15 @@ fn the_implicit_fields_of_a_runtime_value_come_after_the_named_ones() {
 
 #[test]
 fn an_erased_value_takes_its_fields_by_position() {
-    let out = on_le(".LeRefl { .Zero }\n.LeStep(rest) { .Zero }");
+    let out = on_le(".LessOrEqualReflexive { .Zero }\n.LessOrEqualStep(rest) { .Zero }");
     assert!(out.codes().is_empty(), "{:?}", out.errors);
-    let out = on_le(".LeRefl { .Zero }\n.LeStep(rest, k = j) { j }");
+    let out = on_le(".LessOrEqualReflexive { .Zero }\n.LessOrEqualStep(rest, k = j) { j }");
     assert!(out.codes().is_empty(), "{:?}", out.errors);
-    let out = on_le(".LeRefl { .Zero }\n.LeStep(k = j, rest) { j }");
+    let out = on_le(".LessOrEqualReflexive { .Zero }\n.LessOrEqualStep(k = j, rest) { j }");
     assert_eq!(out.codes(), vec!["LUS2020"]);
-    let out = on_le(".LeRefl { .Zero }\n.LeStep(rest = r) { .Zero }");
+    let out = on_le(".LessOrEqualReflexive { .Zero }\n.LessOrEqualStep(rest = r) { .Zero }");
     assert_eq!(out.codes(), vec!["LUS2020"]);
-    let out = on_le(".LeRefl { .Zero }\n.LeStep { .Zero }");
+    let out = on_le(".LessOrEqualReflexive { .Zero }\n.LessOrEqualStep { .Zero }");
     assert_eq!(out.codes(), vec!["LUS2008"]);
 }
 
@@ -1279,18 +1279,18 @@ fn a_pattern_with_no_entry_is_written_bare() {
 #[test]
 fn a_scrutinee_that_is_not_a_path_is_abstracted_in_the_expected_type() {
     // Each branch is checked against `Is` of its constructor, which only the
-    // abstraction of `add(a, b)` gives.
+    // abstraction of `natural_sum(a, b)` gives.
     let out = typed(
-        "f = ghost function (a: Nat, b: Nat) -> Is(a + b) {\n    match a + b {\n        .Zero { .IsZero }\n        .Succ(k) { .IsSucc(k = k) }\n    }\n};\n",
+        "f = ghost function (a: Natural, b: Natural) -> Is(a + b) {\n    match a + b {\n        .Zero { .IsZero }\n        .Successor(k) { .IsSucc(k = k) }\n    }\n};\n",
     );
     assert!(out.codes().is_empty(), "{:?}", out.errors);
 }
 
 #[test]
 fn an_index_no_rule_settles_leaves_the_branch_required() {
-    // `add(a, b)` against `.Zero` and `.Succ(k)` is open: both branches are
+    // `natural_sum(a, b)` against `.Zero` and `.Successor(k)` is open: both branches are
     // needed.
-    let text = "f = ghost function (a: Nat, b: Nat, i: Is(a + b)) -> Nat {\n    match i {\n";
+    let text = "f = ghost function (a: Natural, b: Natural, i: Is(a + b)) -> Natural {\n    match i {\n";
     let out = typed(&format!(
         "{text}        .IsZero {{ .Zero }}\n        .IsSucc(k = j) {{ j }}\n    }}\n}};\n"
     ));
@@ -1305,7 +1305,7 @@ fn an_index_no_rule_settles_leaves_the_branch_required() {
 /// and then read by the passes, which report the usage errors.
 /// The prelude has `Unit` too, which a function with no result returns.
 fn checked_with(text: &str, extra: &[(&str, &str)]) -> elab_lib::Out {
-    let prelude = format!("{TYPES}pub Unit = free type {{ pub Unit }};\n");
+    let prelude = format!("{TYPES}public Unit = free type {{ public Unit }};\n");
     let mut files = vec![("lib/prelude.lus", prelude.as_str()), ("main.lus", text)];
     files.extend_from_slice(extra);
     elab_lib::as_written(&files)
@@ -1326,11 +1326,11 @@ fn all_codes(out: &elab_lib::Out) -> Vec<String> {
 #[test]
 fn a_path_scrutinee_is_refined_in_the_expected_type() {
     let out = typed(
-        "R = ghost type { pub R(len: Nat) };\n\
-         f = ghost function (v: R) -> Is(v.len) {\n\
-         \x20   match v.len {\n\
+        "R = ghost type { public R(count: Natural) };\n\
+         f = ghost function (v: R) -> Is(v.count) {\n\
+         \x20   match v.count {\n\
          \x20       .Zero { .IsZero }\n\
-         \x20       .Succ(k) { .IsSucc(k = k) }\n\
+         \x20       .Successor(k) { .IsSucc(k = k) }\n\
          \x20   }\n\
          };\n",
     );
@@ -1340,11 +1340,11 @@ fn a_path_scrutinee_is_refined_in_the_expected_type() {
 #[test]
 fn a_name_bound_to_a_value_is_refined_in_the_expected_type() {
     let out = typed(
-        "f = ghost function (a: Nat, b: Nat) -> Nat {\n\
+        "f = ghost function (a: Natural, b: Natural) -> Natural {\n\
          \x20   x = a + b;\n\
          \x20   p: Is(x) = match x {\n\
          \x20       .Zero { .IsZero }\n\
-         \x20       .Succ(k) { .IsSucc(k = k) }\n\
+         \x20       .Successor(k) { .IsSucc(k = k) }\n\
          \x20   };\n\
          \x20   .Zero\n\
          };\n",
@@ -1352,11 +1352,11 @@ fn a_name_bound_to_a_value_is_refined_in_the_expected_type() {
     assert!(out.codes().is_empty(), "{:?}", out.errors);
     // Refined, the branch is checked against its constructor.
     let out = typed(
-        "f = ghost function (a: Nat, b: Nat) -> Nat {\n\
+        "f = ghost function (a: Natural, b: Natural) -> Natural {\n\
          \x20   x = a + b;\n\
          \x20   p: Is(x) = match x {\n\
          \x20       .Zero { .IsSucc(k = .Zero) }\n\
-         \x20       .Succ(k) { .IsSucc(k = k) }\n\
+         \x20       .Successor(k) { .IsSucc(k = k) }\n\
          \x20   };\n\
          \x20   .Zero\n\
          };\n",
@@ -1369,19 +1369,19 @@ fn the_scrutinee_is_abstracted_under_the_binders_of_the_expected_type() {
     // In a tuple type and in a function type the scrutinee stands under
     // binders of its own.
     let out = typed(
-        "f = ghost function (a: Nat, b: Nat) -> (k: Nat, p: Is(a + b)) {\n\
+        "f = ghost function (a: Natural, b: Natural) -> (k: Natural, p: Is(a + b)) {\n\
          \x20   match a + b {\n\
          \x20       .Zero { (.Zero, .IsZero) }\n\
-         \x20       .Succ(j) { (.Zero, .IsSucc(k = j)) }\n\
+         \x20       .Successor(j) { (.Zero, .IsSucc(k = j)) }\n\
          \x20   }\n\
          };\n",
     );
     assert!(out.codes().is_empty(), "{:?}", out.errors);
     let out = typed(
-        "f = ghost function (a: Nat, b: Nat) -> Nat {\n\
-         \x20   g: function (u: Nat) -> Is(a + b) = match a + b {\n\
+        "f = ghost function (a: Natural, b: Natural) -> Natural {\n\
+         \x20   g: function (u: Natural) -> Is(a + b) = match a + b {\n\
          \x20       .Zero { function (u) { .IsZero } }\n\
-         \x20       .Succ(j) { function (u) { .IsSucc(k = j) } }\n\
+         \x20       .Successor(j) { function (u) { .IsSucc(k = j) } }\n\
          \x20   };\n\
          \x20   .Zero\n\
          };\n",
@@ -1389,20 +1389,20 @@ fn the_scrutinee_is_abstracted_under_the_binders_of_the_expected_type() {
     assert!(out.codes().is_empty(), "{:?}", out.errors);
     // The branches are still checked against their own constructor.
     let out = typed(
-        "f = ghost function (a: Nat, b: Nat) -> Nat {\n\
-         \x20   g: function (u: Nat) -> Is(a + b) = match a + b {\n\
+        "f = ghost function (a: Natural, b: Natural) -> Natural {\n\
+         \x20   g: function (u: Natural) -> Is(a + b) = match a + b {\n\
          \x20       .Zero { function (u) { .IsSucc(k = .Zero) } }\n\
-         \x20       .Succ(j) { function (u) { .IsZero } }\n\
+         \x20       .Successor(j) { function (u) { .IsZero } }\n\
          \x20   };\n\
          \x20   .Zero\n\
          };\n",
     );
     assert_eq!(out.codes(), vec!["LUS2001"]);
     let out = typed(
-        "f = ghost function (a: Nat, b: Nat) -> Nat {\n\
-         \x20   g: (k: Nat, p: Is(a + b)) = match a + b {\n\
+        "f = ghost function (a: Natural, b: Natural) -> Natural {\n\
+         \x20   g: (k: Natural, p: Is(a + b)) = match a + b {\n\
          \x20       .Zero { (.Zero, .IsSucc(k = .Zero)) }\n\
-         \x20       .Succ(j) { (.Zero, .IsZero) }\n\
+         \x20       .Successor(j) { (.Zero, .IsZero) }\n\
          \x20   };\n\
          \x20   .Zero\n\
          };\n",
@@ -1413,10 +1413,10 @@ fn the_scrutinee_is_abstracted_under_the_binders_of_the_expected_type() {
 #[test]
 fn a_mismatch_in_a_branch_prints_the_scrutinee_it_refined() {
     let out = typed(
-        "f = ghost function (a: Nat, b: Nat) -> Is(a + b) {\n\
+        "f = ghost function (a: Natural, b: Natural) -> Is(a + b) {\n\
          \x20   match a + b {\n\
          \x20       .Zero { .IsSucc(k = .Zero) }\n\
-         \x20       .Succ(k) { .IsSucc(k = k) }\n\
+         \x20       .Successor(k) { .IsSucc(k = k) }\n\
          \x20   }\n\
          };\n",
     );
@@ -1430,13 +1430,13 @@ fn a_mismatch_in_a_branch_prints_the_scrutinee_it_refined() {
 
 #[test]
 fn a_mismatch_where_the_expected_type_keeps_the_scrutinee_says_so() {
-    // `Equal(i, i)` with `i: Is(add(a, b))` does not check with `add(a, b)` read
+    // `Equal(i, i)` with `i: Is(natural_sum(a, b))` does not check with `natural_sum(a, b)` read
     // as a constructor, so it keeps the scrutinee.
     let out = checked(
-        "f = ghost function (a: Nat, b: Nat, i: Is(a + b)) -> i == i {\n\
+        "f = ghost function (a: Natural, b: Natural, i: Is(a + b)) -> i == i {\n\
          \x20   match a + b {\n\
          \x20       .Zero { a }\n\
-         \x20       .Succ(k) { .Refl }\n\
+         \x20       .Successor(k) { .Reflexivity }\n\
          \x20   }\n\
          };\n",
     );
@@ -1469,7 +1469,7 @@ fn a_type_and_one_of_its_constructors_is_that_constructor() {
     }
     // The constructor comes with its type: a field of the wrong type is the
     // ordinary mismatch.
-    let out = typed("x: Option(Nat) = Option.Some(value = Color.Red);\n");
+    let out = typed("x: Option(Natural) = Option.Some(value = Color.Red);\n");
     assert_eq!(out.codes(), vec!["LUS2001"]);
     let out = typed("x = Color.Rde;\n");
     assert_eq!(out.codes(), vec!["LUS2024"]);
@@ -1491,7 +1491,7 @@ fn the_full_name_a_missing_type_asks_for_is_one_that_works() {
 fn a_type_of_another_module_is_named_by_its_module() {
     let shade = [(
         "lib/shade.lus",
-        "pub Shade = free type { pub Dark, pub Light };\n",
+        "public Shade = free type { public Dark, public Light };\n",
     )];
     let out = checked_with("x: std.shade.Shade = .Drak;\n", &shade);
     assert_eq!(out.codes(), vec!["LUS2024"], "{:?}", out.messages());
@@ -1511,7 +1511,7 @@ fn a_type_of_another_module_is_named_by_its_module() {
     let out = checked_with("y = std.shade.Shade.Dark;\n", &shade);
     assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
     let out = checked_with(
-        "f = function (s: std.shade.Shade) -> Nat {\n\
+        "f = function (s: std.shade.Shade) -> Natural {\n\
          \x20   match s {\n\
          \x20       .Lihgt { .Zero }\n\
          \x20       _ { .Zero }\n\
@@ -1529,7 +1529,7 @@ fn a_type_of_another_module_is_named_by_its_module() {
 
 #[test]
 fn an_unused_name_of_as_is_no_use_of_the_fields() {
-    let text = "extern drop_heap: function (h: Heap);\n\
+    let text = "external drop_heap: function (h: Heap);\n\
                 f = function (o: Option(Heap)) -> Option(Heap) {\n\
                 \x20   match o {\n\
                 \x20       .None { .None }\n\
@@ -1589,7 +1589,7 @@ fn a_match_on_the_name_of_as_takes_the_value_apart_once() {
 #[test]
 fn a_field_used_by_itself_and_through_the_name_of_as_is_used_twice() {
     let out = checked(
-        "extern drop_heap: function (h: Heap);\n\
+        "external drop_heap: function (h: Heap);\n\
          f = function (o: Option(Heap)) -> Option(Heap) {\n\
          \x20   match o {\n\
          \x20       .None { .None }\n\
@@ -1646,7 +1646,7 @@ fn a_field_left_out_of_a_pattern_on_a_path_is_reached_by_the_path() {
     );
     // Left in the value and never used, it is lost: the error names its path.
     let out = checked(
-        "extern make: function () -> Heap;\n\
+        "external make: function () -> Heap;\n\
          f = function (p: Pair) -> Heap {\n\
          \x20   .Pair(n = m) = p;\n\
          \x20   make()\n\
@@ -1658,8 +1658,8 @@ fn a_field_left_out_of_a_pattern_on_a_path_is_reached_by_the_path() {
 
 #[test]
 fn a_field_left_out_of_a_pattern_on_a_call_is_an_error_at_the_binding() {
-    let text = "extern make: function () -> Heap;\n\
-                extern pair: function () -> Pair;\n\
+    let text = "external make: function () -> Heap;\n\
+                external pair: function () -> Pair;\n\
                 f = function () -> Heap {\n\
                 \x20   .Pair(n = m) = pair();\n\
                 \x20   make()\n\
@@ -1687,7 +1687,7 @@ fn a_pattern_follows_the_class_of_the_type_it_takes_apart() {
     let maybe = "Maybe = free type (P: ghost Type) { Yes(proof: P), No };\n";
     let branches = |yes: &str| {
         format!(
-            "{maybe}f = function (P: ghost Type, m: Maybe(P)) -> Nat {{\n\
+            "{maybe}f = function (P: ghost Type, m: Maybe(P)) -> Natural {{\n\
              \x20   match m {{\n\
              \x20       {yes} {{ .Zero }}\n\
              \x20       .No {{ .Zero }}\n\
@@ -1715,8 +1715,8 @@ fn a_pattern_follows_the_class_of_the_type_it_takes_apart() {
 fn a_defaulted_field_of_an_erased_value_is_positional_too() {
     let text = |pattern: &str| {
         format!(
-            "D = ghost type {{ D(a: Nat, b: Nat = .Zero) }};\n\
-             f = ghost function (d: D) -> Nat {{\n\
+            "D = ghost type {{ D(a: Natural, b: Natural = .Zero) }};\n\
+             f = ghost function (d: D) -> Natural {{\n\
              \x20   {pattern} = d;\n\
              \x20   .Zero\n\
              }};\n"
@@ -1750,7 +1750,7 @@ fn a_name_bound_twice_in_one_pattern_is_an_error() {
 #[test]
 fn a_branch_covered_by_one_with_as_is_named_once() {
     let out = typed(
-        "f = function (o: Option(Option(Nat))) -> Nat {\n\
+        "f = function (o: Option(Option(Natural))) -> Natural {\n\
          \x20   match o {\n\
          \x20       .None { .Zero }\n\
          \x20       .Some as b { .Zero }\n\

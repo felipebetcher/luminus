@@ -5,20 +5,20 @@
 //
 // What the types say and C does not: an offset and the index within the
 // window add up to less than the count, so the 32-bit sum does not wrap, and
-// its extension to 64 bits is the sum of the extensions: `add nuw` (lang.md
+// its extension to 64 bits is the sum of the extensions: `natural_sum nuw` (lang.md
 // 2.12). In C a sum of two `uint32_t` may wrap, so LLVM vectorizes the window
 // behind a test that it does not. Adding in 64 bits, `(uint64_t)start + i`,
 // says the same in C.
 
 memory = std.memory;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 (Host, Exited, exit, open_heap, close_heap) = std.effects;
 data = bench.data;
 report = bench.report;
 
 // An offset whose window of `w` numbers is inside a block of `n`. The bound
 // is erased, and an offset is a 32-bit word.
-Start = function (n: Nat, w: Nat) -> Type {
+Start = function (n: Natural, w: Natural) -> Type {
     (at: u32, at_ok: at + w <= n)
 };
 
@@ -27,28 +27,28 @@ Start = function (n: Nat, w: Nat) -> Type {
 starts = function (
     size: u64,
     width: u32,
-    room: nat(width) < nat(size),
+    room: natural(width) < natural(size),
     small: size < power_of_two(32),
     count: u64,
-    values: Ref(Array(Start(size, width), count)),
-    access: Access(values, [.Uninit; count]),
+    values: Pointer(Array(Start(size, width), count)),
+    access: Access(values, [.Uninitialized; count]),
     seed: u64,
 ) -> (
     cells: ghost Array(Start(size, width), count),
     filled: Filled(cells),
     access: Access(values, cells),
 ) {
-    (to = wide) = convert(x = width, sign = .Unsigned, width = .W64);
+    (to = wide) = convert(x = width, sign = .Unsigned, width = .Bits64);
     last = size - wide;
-    some: 0 < nat(last) = _;
+    some: 0 < natural(last) = _;
     loop (
         i: u64 = 0,
         x = seed,
         xs: List(Start(size, width)) = .Nil,
         xs_ok: i == length(xs),
-        i_ok: nat(i) <= nat(count),
+        i_ok: natural(i) <= natural(count),
         cells: ghost Array(Start(size, width), count),
-        cells_ok: Equal(cells, append(contents(xs), [.Uninit; truncated_difference(count, i)]), T = List(Content(Start(size, width)))),
+        cells_ok: Equal(cells, append(contents(xs), [.Uninitialized; truncated_difference(count, i)]), T = List(Content(Start(size, width)))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {
@@ -62,14 +62,14 @@ starts = function (
         (result = high) = shift_right(a = y, b = 33);
         offset = high % last;
         below = data.rem_below(high, last, some);
-        (to = at) = convert(x = offset, sign = .Unsigned, width = .W32);
+        (to = at) = convert(x = offset, sign = .Unsigned, width = .Bits32);
         value: Start(size, width) = (at);
-        mut values[i] = value;
+        mutable values[i] = value;
         after = i + 1;
-        grown = length_append(xs, .Cons(value, .Nil));
+        grown = length_of_append_is_sum_of_lengths(xs, .Prepend(value, .Nil));
         added = data.snoc_at(xs, value, _, _, i = i, spare = truncated_difference(count, i), rest = truncated_difference(count, after));
-        step = congruence(function (c) { update(c, i, .Init(value)) }, cells_ok, A = List(Content(Start(size, width))), B = List(Content(Start(size, width))));
-        self(i = after, x = y, xs = snoc(xs, value), cells_ok = transitivity(step, added))
+        step = congruence(function (c) { update(c, i, .Initialized(value)) }, cells_ok, A = List(Content(Start(size, width))), B = List(Content(Start(size, width))));
+        self(i = after, x = y, xs = with_last(xs, value), cells_ok = transitivity(step, added))
     }
 };
 
@@ -79,12 +79,12 @@ sums = function (
     size: u64,
     small: size < power_of_two(32),
     width: u32,
-    values: Ref(Array(u64, size)),
+    values: Pointer(Array(u64, size)),
     v: ghost Array(u64, size),
     v_filled: Filled(v),
     v_read: Access(values, v),
     count: u64,
-    table: Ref(Array(Start(size, width), count)),
+    table: Pointer(Array(Start(size, width), count)),
     t: ghost Array(Start(size, width), count),
     t_filled: Filled(t),
     t_read: Access(table, t),
@@ -92,9 +92,9 @@ sums = function (
     loop (j: u64 = 0, total: u64 = 0) {
         .Yes = j < count else { .No { (total) } };
         (at = start) = table[j];
-        sum: u64 = loop (i: u32 = 0, i_ok: nat(i) <= nat(width), sum: u64 = 0) {
+        sum: u64 = loop (i: u32 = 0, i_ok: natural(i) <= natural(width), sum: u64 = 0) {
             .Yes = i < width else { .No { sum } };
-            (to = at) = convert(x = start + i, sign = .Unsigned, width = .W64);
+            (to = at) = convert(x = start + i, sign = .Unsigned, width = .Bits64);
             self(i = i + 1, sum = wrapping_sum(a = sum, b = values[at]).sum)
         };
         self(j = j + 1, total = wrapping_sum(a = total, b = sum).sum)
@@ -127,7 +127,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes = r < passes else { .No { (total, v = v) } };
         (total = sum) = sums(size, width, values, count, table, v = v, v_filled = v_filled, t = t, t_filled = t_filled);
         at = r % size;
-        mut values[at] = wrapping_sum(a = values[at], b = r).sum;
+        mutable values[at] = wrapping_sum(a = values[at], b = r).sum;
         self(r = r + 1, total = wrapping_sum(a = total, b = sum).sum)
     };
     (total) = done;

@@ -14,8 +14,8 @@
 //! what it is a product of than it says of what an atom is.
 //!
 //! Three kinds of statement are needed, and 3.1 names them all. A plain fact
-//! `t >= 0` is what a `Le`, a `Lt` and each half of an `Equal` become. A
-//! `differ` is what `Not(Equal(Nat, a, b))` becomes: `a - b != 0`. A guarded
+//! `t >= 0` is what a `NaturalLessOrEqual`, a `NaturalLess` and each half of an `Equal` become. A
+//! `differ` is what `Not(Equal(Natural, a, b))` becomes: `a - b != 0`. A guarded
 //! fact is how a truncated `truncated_difference(a, b)` is read: a new unknown `d` with
 //! `d = a - b` when `a >= b`, and `d = 0` when `a < b`.
 //!

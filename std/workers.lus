@@ -26,21 +26,21 @@
 // each task's thread is in its own header. Its state is a type of one
 // constructor and no field, of no bytes, which counts as `linear` (lang.md 1.1).
 
-(Ref, Heap) = std.memory;
+(Pointer, Heap) = std.memory;
 (Event, Host, Blocking, Exited) = std.effects;
 (ThreadId, Mask) = std.invariant;
 (Name) = std.logical;
 (Driver, Machine, TaskCell, Fresh, Ended) = std.driver;
 driver = std.driver;
 
-pub Idle = free type { pub Idle };
+public Idle = free type { public Idle };
 
-open = function (inst: Name, thread: ThreadId, root: Mask(thread, .Top), may: Blocking, heap: Heap, tasks: u64, done: List(Event), host: Host(done))
+open = function (instance: Name, thread: ThreadId, root: Mask(thread, .Top), may: Blocking, heap: Heap, tasks: u64, done: List(Event), host: Host(done))
     -> (root, may, heap, host: Host(append(_, done)), made: Option(Idle)) {
     (made = .Some(value = .Idle))
 };
 
-close = function (inst: Name, thread: ThreadId, rt: Idle, heap: Heap, done: List(Event), host: Host(done))
+close = function (instance: Name, thread: ThreadId, rt: Idle, heap: Heap, done: List(Event), host: Host(done))
     -> (heap, host: Host(append(_, done))) {
     .Idle = rt;
 };
@@ -48,11 +48,11 @@ close = function (inst: Name, thread: ThreadId, rt: Idle, heap: Heap, done: List
 // Steps the root task to its end on this thread, and every task it spawns
 // on a thread of its own.
 block_on = function (
-    inst: Name,
+    instance: Name,
     thread: ThreadId,
-    F: const Machine,
-    args: ghost F.Args,
-    at: Ref(TaskCell(F, args)),
+    F: constant Machine,
+    arguments: ghost F.Arguments,
+    at: Pointer(TaskCell(F, arguments)),
     rt: Idle,
     root: Mask(thread, .Top),
     may: Blocking,
@@ -61,10 +61,10 @@ block_on = function (
     done: List(Event),
     host: Host(done),
 ) -> Result((rt: Idle, root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), ended: Ended(at)), Exited) {
-    .Ok(value = (ended = over)) = driver.drive_root(at, spawning = .Apart, F = F, args = args, fresh = fresh) else {
+    .Ok(value = (ended = over)) = driver.drive_root(at, spawning = .Apart, F = F, arguments = arguments, fresh = fresh) else {
         .Error(reason) { .Error(reason) }
     };
     .Ok(value = (rt, ended = over))
 };
 
-pub workers: Driver = .Driver(open, close, block_on, Loop = function (inst, home) { Idle }, Send = function (S) { Unit });
+public workers: Driver = .Driver(open, close, block_on, Loop = function (instance, home) { Idle }, Send = function (S) { Unit });

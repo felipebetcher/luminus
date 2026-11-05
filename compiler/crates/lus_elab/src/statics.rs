@@ -1,7 +1,7 @@
 //! Cells of static memory (`lang.md` 2.2, 2.15 and 4.2).
 //!
 //! A definition at the top level whose value is a call of `memory.static`
-//! makes a cell. Its name is a declared value of type `Ref(T)`: a new
+//! makes a cell. Its name is a declared value of type `Pointer(T)`: a new
 //! address that only its type speaks of, so two cells are never the same
 //! term. The access to the cell is a second declared value that no name of
 //! a program reaches, bound around the body of `main` and nowhere else.
@@ -20,7 +20,7 @@ use crate::items::ItemRef;
 
 /// Declares the cell that the value of a definition makes. `term` is that
 /// value, a call of `memory.static` with every unknown written out, and `ty`
-/// is its type, `Ref(T)`.
+/// is its type, `Pointer(T)`.
 ///
 /// # Cost
 ///
@@ -41,7 +41,7 @@ use crate::items::ItemRef;
 /// # Mirrors
 ///
 /// `lus_kernel::statics::check_cell` checks this again: a cell of static memory
-/// is a name of type Ref(T) with its whole access (`lang.md` 2.15).
+/// is a name of type Pointer(T) with its whole access (`lang.md` 2.15).
 ///
 /// # Called by
 ///
@@ -73,7 +73,7 @@ pub fn define<'r>(
         return Err(malformed());
     };
     // What the checker computed of the argument stands there already: a
-    // value form as it is written, or a `const` with the value form it
+    // value form as it is written, or a `constant` with the value form it
     // computes to (`lang.md` 2.15).
     let origin = store.origin(term).unwrap_or(Origin::CHECKER);
     let depth = ctx.depth();

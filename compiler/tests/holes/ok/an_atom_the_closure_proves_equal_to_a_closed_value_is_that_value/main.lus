@@ -7,11 +7,11 @@
 // computes to is read again, so `append(items, more)` is `[1, 2, 3]` before
 // its length is taken. A field is a call of one argument: `p.count` is `4`.
 
-(Nat, Equal, Le, List, length, append, Unit) = std.prelude;
+(Natural, Equal, NaturalLessOrEqual, List, length, append, Unit) = std.prelude;
 
 taken = function (p: (items: List(u64), same: items == [1, 2, 3, 4])) -> Unit {
     match p.same {
-        .Refl {
+        .Reflexivity {
             long: length(p.items) == 4 = _;
             .Unit
         }
@@ -31,6 +31,6 @@ nested = function (
     _
 };
 
-field = function (p: (count: Nat, size: Nat), same: p == (4, 2)) -> p.count <= 4 {
+field = function (p: (count: Natural, size: Natural), same: p == (4, 2)) -> p.count <= 4 {
     _
 };

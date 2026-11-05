@@ -305,8 +305,8 @@ fn a_runtime_match_on_a_runtime_value_passes() {
     erased_match(false).accepted();
 }
 
-/// `function (n: Nat) -> u64 { match n { zero => 0, succ(p) => 0 } }`: a
-/// `Nat` is of class `ghost` with nothing written (`lang.md` 4.3), so a runtime
+/// `function (n: Natural) -> u64 { match n { zero => 0, successor(p) => 0 } }`: a
+/// `Natural` is of class `ghost` with nothing written (`lang.md` 4.3), so a runtime
 /// match on it is one on an erased value; against `n: u64` read by `Bool`.
 #[test]
 fn a_runtime_match_on_a_value_of_a_type_of_class_zero_is_refused() {
@@ -436,7 +436,7 @@ fn a_definition_that_runs_said_to_run_passes() {
 
 // ---- a `ghost function` declaration is not called at runtime -----------------------
 
-/// `extern open: ghost function (h: ghost Token, n: u64) -> Token;` and `user =
+/// `external open: ghost function (h: ghost Token, n: u64) -> Token;` and `user =
 /// function (h: ghost Token, n: u64) -> Token { open(h, n) }`, and the same with
 /// `open` taking no `n`: an erased function is mentioned in erased
 /// positions only, whatever it takes (`lang.md` 1.2).
@@ -476,7 +476,7 @@ fn a_zero_function_over_tokens_alone_is_refused_at_runtime() {
     declared_call(false).refused(Why::ErasedUse);
 }
 
-/// `extern ghost: ghost function (u: u64) -> u64;` and `alias: ghost function (u:
+/// `external ghost: ghost function (u: u64) -> u64;` and `alias: ghost function (u:
 /// u64) -> u64 = ghost;` with the table saying `alias` runs, against the
 /// table saying it is erased. A `ghost function` has no address, so it is no
 /// value at runtime (`lang.md` 2.2), and a definition of that type is erased
@@ -1141,7 +1141,7 @@ fn a_match_after_a_binding_is_checked_branch_by_branch() {
     tk.refused(pick, Why::Class);
 }
 
-/// `extern seal: function (P: tracked Type) -> Fact;` and `sealed = function
+/// `external seal: function (P: tracked Type) -> Fact;` and `sealed = function
 /// (b: Bool) -> Fact { seal(match b { Yes => Heap, No => <no> }) };`: a
 /// `match` given for a binder of a marked sort is checked branch by branch.
 fn cases_for_a_sort(no: TermId) -> (Tk, GlobalId) {
@@ -1363,7 +1363,7 @@ fn a_resource_in_a_zero_function_writes_its_zero() {
     zero_function_over_a_resource(true).0.accepted();
 }
 
-/// `extern lose: ghost function (heap: Heap) -> u64;`: a token in a `ghost function`
+/// `external lose: ghost function (heap: Heap) -> u64;`: a token in a `ghost function`
 /// writes its `ghost` (`lang.md` 1.2).
 #[test]
 fn a_token_in_a_zero_function_writes_its_zero() {
@@ -1396,7 +1396,7 @@ fn a_resource_makes_a_function_with_a_fact_for_a_result_run() {
     tk.refused_for(witness, Why::Erased);
 }
 
-/// `extern pour: ghost function (t: ghost Thread) -> Thread;` and `f = function (t:
+/// `external pour: ghost function (t: ghost Thread) -> Thread;` and `f = function (t:
 /// Thread) -> Thread { pour(t) }`: an erased function is mentioned in erased
 /// positions only (`lang.md` 1.2).
 #[test]
@@ -1451,7 +1451,7 @@ enum Given {
     Captures,
 }
 
-/// `extern make: tracked function (kept: Heap, f: tracked function (kept:
+/// `external make: tracked function (kept: Heap, f: tracked function (kept:
 /// Heap, give: Heap) -> Heap) -> Heap;` and `g = function (heap: Heap) -> Heap
 /// { make(heap, function (kept, give) { <body> }) }`: a function type that
 /// is tracked is of class `ghost`, so the function stands in an erased position,

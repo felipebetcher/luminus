@@ -5,11 +5,11 @@
 // prove that `bad` ends (lang.md 2.8). The marker is on the recursive
 // call.
 
-extern same: function (n: Nat) -> Nat;
+external same: function (n: Natural) -> Natural;
 
-bad = function (n: Nat) -> Nat {
+bad = function (n: Natural) -> Natural {
     match n {
         .Zero { .Zero }
-        .Succ(n1) { self(same(n1)) }   //~ ERROR LUS5005
+        .Successor(n1) { self(same(n1)) }   //~ ERROR LUS5005
     }
 };

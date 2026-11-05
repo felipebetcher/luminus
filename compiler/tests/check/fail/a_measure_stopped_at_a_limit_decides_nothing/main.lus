@@ -5,23 +5,23 @@
 // ruled out, and the error is the LUS9002 of its hole, not LUS5005 (lang.md
 // 3.1).
 
-count = function (n: Nat) -> Nat {
+count = function (n: Natural) -> Natural {
     match n {
         .Zero { .Zero }
-        .Succ(m) { .Succ(self(m)) }
+        .Successor(m) { .Successor(self(m)) }
     }
 };
 
-deep = function (items: List(u64)) -> Nat {
+deep = function (items: List(u64)) -> Natural {
     match items {
         .Nil { .Zero }
-        .Cons(_, _) { count(20000) }
+        .Prepend(_, _) { count(20000) }
     }
 };
 
-pub go = function (k: Nat, items: List(u64), same: items == [1]) -> Nat {
+public go = function (k: Natural, items: List(u64), same: items == [1]) -> Natural {
     match k {
         .Zero { .Zero }
-        .Succ(m) { self(m + truncated_difference(deep(items), 20000), same) }   //~ ERROR LUS9002
+        .Successor(m) { self(m + truncated_difference(deep(items), 20000), same) }   //~ ERROR LUS9002
     }
 };

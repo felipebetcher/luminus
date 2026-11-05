@@ -1,6 +1,6 @@
 //! The registers of the hardware (`lang.md` 2.2 and 4.2).
 //!
-//! A declared value whose type is a `Ref(T)` is an address the linker
+//! A declared value whose type is a `Pointer(T)` is an address the linker
 //! gives. The right to use it is its `Device`, whole: a value of the
 //! constructor of `Device`, which `device.lus` does not export, at the type
 //! and the address of the declared value and the part 1. It is a global that
@@ -19,7 +19,7 @@ use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
 
 /// Defines the `Device` of the global `value` when it is a declared value
-/// of type `Ref(T)` that has none yet: `.Device` at its type, its address
+/// of type `Pointer(T)` that has none yet: `.Device` at its type, its address
 /// and the part 1 (`lang.md` 4.2). A cell of static memory is no register:
 /// its access is what `main` holds of it. Nothing is defined before
 /// `device.lus` defines `Device`.

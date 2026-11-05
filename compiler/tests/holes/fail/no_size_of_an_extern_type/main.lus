@@ -1,4 +1,4 @@
-// A type declared with `extern` has a size when the backend lays it out, and
+// A type declared with `external` has a size when the backend lays it out, and
 // none otherwise (lang.md 3.3 and 2.2). `u64` is in the backend's table, eight
 // bytes, where `Heap` is not, and the two declarations look the same, which is
 // why the checker reads the table and not the shape.

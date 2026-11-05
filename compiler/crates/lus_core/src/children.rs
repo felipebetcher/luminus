@@ -82,7 +82,7 @@ const IN_PLACE: usize = 8;
 ///
 /// # Invariants
 ///
-/// `few[..len]` holds the children while `more` is empty. Once there are more
+/// `few[..count]` holds the children while `more` is empty. Once there are more
 /// than [`IN_PLACE`] of them, `more` holds all of them, in order, and `few` is
 /// not read again. The slice the type derefs to is whichever of the two is in
 /// use.
@@ -512,7 +512,7 @@ fn terms_with(
 /// parameters of a constructor, which are erased. The arguments of any
 /// other call are all read, since which of them are erased is not written
 /// on the term. A function value runs its body where it is called, and the
-/// value form of a `const` is what runs (`lang.md` 2.15). A form of memory
+/// value form of a `constant` is what runs (`lang.md` 2.15). A form of memory
 /// gives its parts that stand in code.
 ///
 /// # Cost

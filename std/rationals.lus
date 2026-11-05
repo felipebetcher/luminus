@@ -3,199 +3,199 @@
 // about floats reads their values as (floats.lus). prelude.lus and machine.lus
 // are in scope.
 //
-// A Rat is data of class `ghost`, as Nat and Int are. It is zero, or a Part of
+// A Rat is data of class `ghost`, as Natural and Integer are. It is zero, or a Part of
 // memory.lus with a sign: a Part is a positive rational in its one spelling,
 // so every rational has one spelling too, and two equal rationals are one
-// value. Nat, Int and Rat are a tower: `.NonNegative` takes a Nat to an Int, and
-// `int_rat` an Int to a Rat.
+// value. Natural, Integer and Rat are a tower: `.NonNegative` takes a Natural to an Integer, and
+// `rational_of_integer` an Integer to a Rat.
 //
-// Each function reads a rational as a fraction, `rat_top` over `rat_bottom`,
-// an Int over a Nat above zero in lowest terms; computes over Int and Nat;
-// and gives the result in its spelling by `rat_fraction`. The orders compare
-// cross products, as PartLe and PartLt do.
+// Each function reads a rational as a fraction, `rational_top` over `rational_bottom`,
+// an Integer over a Natural above zero in lowest terms; computes over Integer and Natural;
+// and gives the result in its spelling by `rational_fraction`. The orders compare
+// cross products, as PartLessOrEqual and PartLess do.
 
 (
-    Part, part_top, part_bottom, part_fraction, part_top_pos, part_bottom_pos, part_fraction_cross,
-    part_fraction_eq, part_fraction_top_bottom,
+    Part, part_top, part_bottom, part_fraction, part_top_is_positive, part_bottom_is_positive, part_fraction_keeps_ratio,
+    equal_cross_products_give_equal_parts, part_fraction_rebuilds_part,
 ) = std.memory;
 
 // ---- The type --------------------------------------------------------------
 
-pub Rational = ghost type {
-    pub Zero,
-    pub Pos(part: Part),
-    pub Negative(part: Part),
+public Rational = ghost type {
+    public Zero,
+    public Positive(part: Part),
+    public Negative(part: Part),
 };
 
 // The numerator and the denominator, in lowest terms: the sign is on the
 // numerator, and zero is 0 over 1.
-pub rat_top = function (x: Rational) -> Int {
+public rational_top = function (x: Rational) -> Integer {
     match x {
         .Zero { 0 }
-        .Pos(p) { .NonNegative(part_top(p)) }
-        .Negative(p) { int_difference(0, part_top(p)) }
+        .Positive(p) { .NonNegative(part_top(p)) }
+        .Negative(p) { signed_difference(0, part_top(p)) }
     }
 };
 
-pub rat_bottom = function (x: Rational) -> Nat {
+public rational_bottom = function (x: Rational) -> Natural {
     match x {
         .Zero { 1 }
-        .Pos(p) { part_bottom(p) }
+        .Positive(p) { part_bottom(p) }
         .Negative(p) { part_bottom(p) }
     }
 };
 
 // top / bottom in its one spelling, for a bottom above zero.
-pub rat_fraction = function (top: Int, bottom: Nat) -> Rational {
+public rational_fraction = function (top: Integer, bottom: Natural) -> Rational {
     match top {
         .NonNegative(n) {
             match n {
                 .Zero { .Zero }
-                .Succ(_) { .Pos(part_fraction(n, bottom)) }
+                .Successor(_) { .Positive(part_fraction(n, bottom)) }
             }
         }
-        .Negative(p) { .Negative(part_fraction(.Succ(p), bottom)) }
+        .Negative(p) { .Negative(part_fraction(.Successor(p), bottom)) }
     }
 };
 
-pub int_rat = function (n: Int) -> Rational {
-    rat_fraction(n, 1)
+public rational_of_integer = function (n: Integer) -> Rational {
+    rational_fraction(n, 1)
 };
 
 // ---- Arithmetic ------------------------------------------------------------
 
-pub rat_neg = function (x: Rational) -> Rational {
+public rational_negation = function (x: Rational) -> Rational {
     match x {
         .Zero { .Zero }
-        .Pos(p) { .Negative(p) }
-        .Negative(p) { .Pos(p) }
+        .Positive(p) { .Negative(p) }
+        .Negative(p) { .Positive(p) }
     }
 };
 
-pub rat_abs = function (x: Rational) -> Rational {
+public rational_absolute = function (x: Rational) -> Rational {
     match x {
         .Zero { .Zero }
-        .Pos(p) { .Pos(p) }
-        .Negative(p) { .Pos(p) }
+        .Positive(p) { .Positive(p) }
+        .Negative(p) { .Positive(p) }
     }
 };
 
-pub rat_add = function (x: Rational, y: Rational) -> Rational {
-    rat_fraction(
-        rat_top(x) * .NonNegative(rat_bottom(y)) + rat_top(y) * .NonNegative(rat_bottom(x)),
-        rat_bottom(x) * rat_bottom(y),
+public rational_sum = function (x: Rational, y: Rational) -> Rational {
+    rational_fraction(
+        rational_top(x) * .NonNegative(rational_bottom(y)) + rational_top(y) * .NonNegative(rational_bottom(x)),
+        rational_bottom(x) * rational_bottom(y),
     )
 };
 
-pub rat_sub = function (x: Rational, y: Rational) -> Rational {
-    rat_add(x, rat_neg(y))
+public rational_difference = function (x: Rational, y: Rational) -> Rational {
+    rational_sum(x, rational_negation(y))
 };
 
-pub rat_mul = function (x: Rational, y: Rational) -> Rational {
-    rat_fraction(rat_top(x) * rat_top(y), rat_bottom(x) * rat_bottom(y))
+public rational_product = function (x: Rational, y: Rational) -> Rational {
+    rational_fraction(rational_top(x) * rational_top(y), rational_bottom(x) * rational_bottom(y))
 };
 
-// 1 / x, and 0 at zero, as `nat_total_quotient` of the prelude is 0 at a divisor of zero.
-pub rat_inverse = function (x: Rational) -> Rational {
+// 1 / x, and 0 at zero, as `natural_total_quotient` of the prelude is 0 at a divisor of zero.
+public rational_inverse = function (x: Rational) -> Rational {
     match x {
         .Zero { .Zero }
-        .Pos(p) { .Pos(part_fraction(part_bottom(p), part_top(p))) }
+        .Positive(p) { .Positive(part_fraction(part_bottom(p), part_top(p))) }
         .Negative(p) { .Negative(part_fraction(part_bottom(p), part_top(p))) }
     }
 };
 
 // x / y, and 0 where y is zero. A law of a quotient owes that `y` is not.
-pub rat_div = function (x: Rational, y: Rational) -> Rational {
-    rat_mul(x, rat_inverse(y))
+public rational_quotient = function (x: Rational, y: Rational) -> Rational {
+    rational_product(x, rational_inverse(y))
 };
 
 // ---- The orders ------------------------------------------------------------
 
-pub RationalLessOrEqual = function (x: Rational, y: Rational) -> ghost Type {
-    rat_top(x) * .NonNegative(rat_bottom(y)) <= rat_top(y) * .NonNegative(rat_bottom(x))
+public RationalLessOrEqual = function (x: Rational, y: Rational) -> ghost Type {
+    rational_top(x) * .NonNegative(rational_bottom(y)) <= rational_top(y) * .NonNegative(rational_bottom(x))
 };
 
-pub RatLt = function (x: Rational, y: Rational) -> ghost Type {
-    rat_top(x) * .NonNegative(rat_bottom(y)) < rat_top(y) * .NonNegative(rat_bottom(x))
+public RationalLess = function (x: Rational, y: Rational) -> ghost Type {
+    rational_top(x) * .NonNegative(rational_bottom(y)) < rational_top(y) * .NonNegative(rational_bottom(x))
 };
 
 // ---- Fractions -------------------------------------------------------------
-// What a proof over rationals stands on: `rat_fraction` reads only the ratio
+// What a proof over rationals stands on: `rational_fraction` reads only the ratio
 // of its two numbers, and the numerator and denominator of a rational give it
 // back.
 
-pub rat_bottom_pos = function (x: Rational) -> 0 < rat_bottom(x) {
+public rational_bottom_is_positive = function (x: Rational) -> 0 < rational_bottom(x) {
     match x {
         .Zero { _ }
-        .Pos(p) { part_bottom_pos(p) }
-        .Negative(p) { part_bottom_pos(p) }
+        .Positive(p) { part_bottom_is_positive(p) }
+        .Negative(p) { part_bottom_is_positive(p) }
     }
 };
 
 // The fraction of a numerator above zero, and of one below it.
-fraction_pos = function (n: Nat, d: Nat, above: 0 < n) -> rat_fraction(.NonNegative(n), d) == Rational.Pos(part_fraction(n, d)) {
+positive_fraction_is_positive_part = function (n: Natural, d: Natural, above: 0 < n) -> rational_fraction(.NonNegative(n), d) == Rational.Positive(part_fraction(n, d)) {
     match n {
         .Zero { absurd() }
-        .Succ(m) { .Refl }
+        .Successor(m) { .Reflexivity }
     }
 };
 
-fraction_neg = function (n: Nat, d: Nat, above: 0 < n) -> rat_fraction(int_difference(0, n), d) == Rational.Negative(part_fraction(n, d)) {
+negative_fraction_is_negative_part = function (n: Natural, d: Natural, above: 0 < n) -> rational_fraction(signed_difference(0, n), d) == Rational.Negative(part_fraction(n, d)) {
     match n {
         .Zero { absurd() }
-        .Succ(m) { .Refl }
+        .Successor(m) { .Reflexivity }
     }
 };
 
-pub rat_fraction_top_bottom = function (x: Rational) -> rat_fraction(rat_top(x), rat_bottom(x)) == x {
+public rational_fraction_rebuilds_rational = function (x: Rational) -> rational_fraction(rational_top(x), rational_bottom(x)) == x {
     match x {
-        .Zero { .Refl }
-        .Pos(p) {
+        .Zero { .Reflexivity }
+        .Positive(p) {
             transitivity(
-                fraction_pos(part_top(p), part_bottom(p), part_top_pos(p)),
-                congruence(function (q) { Rational.Pos(q) }, part_fraction_top_bottom(p = p)),
+                positive_fraction_is_positive_part(part_top(p), part_bottom(p), part_top_is_positive(p)),
+                congruence(function (q) { Rational.Positive(q) }, part_fraction_rebuilds_part(p = p)),
             )
         }
         .Negative(p) {
             transitivity(
-                fraction_neg(part_top(p), part_bottom(p), part_top_pos(p)),
-                congruence(function (q) { Rational.Negative(q) }, part_fraction_top_bottom(p = p)),
+                negative_fraction_is_negative_part(part_top(p), part_bottom(p), part_top_is_positive(p)),
+                congruence(function (q) { Rational.Negative(q) }, part_fraction_rebuilds_part(p = p)),
             )
         }
     }
 };
 
 // The numerator and the denominator of a fraction are in its ratio.
-pub rat_fraction_cross = function (n: Int, d: Nat, pos: 0 < d) -> rat_top(rat_fraction(n, d)) * .NonNegative(d) == n * .NonNegative(rat_bottom(rat_fraction(n, d))) {
+public rational_fraction_keeps_ratio = function (n: Integer, d: Natural, positive: 0 < d) -> rational_top(rational_fraction(n, d)) * .NonNegative(d) == n * .NonNegative(rational_bottom(rational_fraction(n, d))) {
     match n {
         .NonNegative(a) {
             match a {
-                .Zero { .Refl }
-                .Succ(m) {
-                    known = part_fraction_cross(a, d, _, pos);
-                    congruence(function (k) { Int.NonNegative(k) }, known)
+                .Zero { .Reflexivity }
+                .Successor(m) {
+                    known = part_fraction_keeps_ratio(a, d, _, positive);
+                    congruence(function (k) { Integer.NonNegative(k) }, known)
                 }
             }
         }
         .Negative(p) {
-            known = part_fraction_cross(.Succ(p), d, _, pos);
-            T = part_top(part_fraction(.Succ(p), d));
-            split = int_mul_diff(0, T, d, 0);
+            known = part_fraction_keeps_ratio(.Successor(p), d, _, positive);
+            T = part_top(part_fraction(.Successor(p), d));
+            split = product_of_differences_expands(0, T, d, 0);
             _
         }
     }
 };
 
 // Two fractions whose cross products are equal are one rational.
-pub rat_fraction_eq = function (
-    n1: Int,
-    d1: Nat,
-    n2: Int,
-    d2: Nat,
+public equal_cross_products_give_equal_fractions = function (
+    n1: Integer,
+    d1: Natural,
+    n2: Integer,
+    d2: Natural,
     pos1: 0 < d1,
     pos2: 0 < d2,
     cross: n1 * .NonNegative(d2) == n2 * .NonNegative(d1),
-) -> rat_fraction(n1, d1) == rat_fraction(n2, d2) {
+) -> rational_fraction(n1, d1) == rational_fraction(n2, d2) {
     match n1 {
         .NonNegative(a1) {
             match n2 {
@@ -203,16 +203,16 @@ pub rat_fraction_eq = function (
                     match a1 {
                         .Zero {
                             match a2 {
-                                .Zero { .Refl }
-                                .Succ(m2) { absurd() }
+                                .Zero { .Reflexivity }
+                                .Successor(m2) { absurd() }
                             }
                         }
-                        .Succ(m1) {
+                        .Successor(m1) {
                             match a2 {
                                 .Zero { absurd() }
-                                .Succ(m2) {
+                                .Successor(m2) {
                                     same: a1 * d2 == a2 * d1 = _;
-                                    congruence(function (q) { Rational.Pos(q) }, part_fraction_eq(a1, d1, a2, d2, pos1, pos2, same))
+                                    congruence(function (q) { Rational.Positive(q) }, equal_cross_products_give_equal_parts(a1, d1, a2, d2, pos1, pos2, same))
                                 }
                             }
                         }
@@ -225,8 +225,8 @@ pub rat_fraction_eq = function (
             match n2 {
                 .NonNegative(a2) { absurd() }
                 .Negative(p2) {
-                    same: .Succ(p1) * d2 == .Succ(p2) * d1 = _;
-                    congruence(function (q) { Rational.Negative(q) }, part_fraction_eq(.Succ(p1), d1, .Succ(p2), d2, pos1, pos2, same))
+                    same: .Successor(p1) * d2 == .Successor(p2) * d1 = _;
+                    congruence(function (q) { Rational.Negative(q) }, equal_cross_products_give_equal_parts(.Successor(p1), d1, .Successor(p2), d2, pos1, pos2, same))
                 }
             }
         }
@@ -237,387 +237,387 @@ pub rat_fraction_eq = function (
 // `n1 / d1` and `m1 / e1` are one ratio where n1 e1 = m1 d1. A sum, a
 // product and an order of fractions of one ratio are of one ratio too.
 
-cross_add = function (
-    n1: Int, d1: Nat, m1: Int, e1: Nat,
-    n2: Int, d2: Nat, m2: Int, e2: Nat,
+cross_products_of_sums_agree = function (
+    n1: Integer, d1: Natural, m1: Integer, e1: Natural,
+    n2: Integer, d2: Natural, m2: Integer, e2: Natural,
     first: n1 * .NonNegative(e1) == m1 * .NonNegative(d1),
     second: n2 * .NonNegative(e2) == m2 * .NonNegative(d2),
 ) -> { n1 * .NonNegative(d2) + n2 * .NonNegative(d1) } * .NonNegative(e1 * e2) == { m1 * .NonNegative(e2) + m2 * .NonNegative(e1) } * .NonNegative(d1 * d2) {
-    D1 = Int.NonNegative(d1);
-    D2 = Int.NonNegative(d2);
-    E1 = Int.NonNegative(e1);
-    E2 = Int.NonNegative(e2);
-    left = int_mul_add_left(n1 * D2, n2 * D1, E1 * E2);
-    l1 = int_mul_swap(n1, D2, E1, E2);
+    D1 = Integer.NonNegative(d1);
+    D2 = Integer.NonNegative(d2);
+    E1 = Integer.NonNegative(e1);
+    E2 = Integer.NonNegative(e2);
+    left = integer_product_distributes_over_left_sum(n1 * D2, n2 * D1, E1 * E2);
+    l1 = integer_product_swaps_middle_factors(n1, D2, E1, E2);
     l2 = congruence(function (u) { u * { D2 * E2 } }, first);
-    l3 = congruence(function (v) { n2 * D1 * v }, int_mul_comm(E1, E2));
-    l4 = int_mul_swap(n2, D1, E2, E1);
+    l3 = congruence(function (v) { n2 * D1 * v }, integer_product_is_commutative(E1, E2));
+    l4 = integer_product_swaps_middle_factors(n2, D1, E2, E1);
     l5 = congruence(function (u) { u * { D1 * E1 } }, second);
-    right = int_mul_add_left(m1 * E2, m2 * E1, D1 * D2);
-    r1 = int_mul_swap(m1, E2, D1, D2);
-    r2 = congruence(function (v) { m1 * D1 * v }, int_mul_comm(E2, D2));
-    r3 = congruence(function (v) { m2 * E1 * v }, int_mul_comm(D1, D2));
-    r4 = int_mul_swap(m2, E1, D2, D1);
-    r5 = congruence(function (v) { m2 * D2 * v }, int_mul_comm(E1, D1));
+    right = integer_product_distributes_over_left_sum(m1 * E2, m2 * E1, D1 * D2);
+    r1 = integer_product_swaps_middle_factors(m1, E2, D1, D2);
+    r2 = congruence(function (v) { m1 * D1 * v }, integer_product_is_commutative(E2, D2));
+    r3 = congruence(function (v) { m2 * E1 * v }, integer_product_is_commutative(D1, D2));
+    r4 = integer_product_swaps_middle_factors(m2, E1, D2, D1);
+    r5 = congruence(function (v) { m2 * D2 * v }, integer_product_is_commutative(E1, D1));
     _
 };
 
-cross_mul = function (
-    n1: Int, d1: Nat, m1: Int, e1: Nat,
-    n2: Int, d2: Nat, m2: Int, e2: Nat,
+equal_ratios_multiply_to_equal_ratio = function (
+    n1: Integer, d1: Natural, m1: Integer, e1: Natural,
+    n2: Integer, d2: Natural, m2: Integer, e2: Natural,
     first: n1 * .NonNegative(e1) == m1 * .NonNegative(d1),
     second: n2 * .NonNegative(e2) == m2 * .NonNegative(d2),
 ) -> n1 * n2 * .NonNegative(e1 * e2) == m1 * m2 * .NonNegative(d1 * d2) {
-    D1 = Int.NonNegative(d1);
-    D2 = Int.NonNegative(d2);
-    E1 = Int.NonNegative(e1);
-    E2 = Int.NonNegative(e2);
-    one = int_mul_swap(n1, n2, E1, E2);
+    D1 = Integer.NonNegative(d1);
+    D2 = Integer.NonNegative(d2);
+    E1 = Integer.NonNegative(e1);
+    E2 = Integer.NonNegative(e2);
+    one = integer_product_swaps_middle_factors(n1, n2, E1, E2);
     two = congruence(function (u) { u * { n2 * E2 } }, first);
     three = congruence(function (v) { m1 * D1 * v }, second);
-    four = int_mul_swap(m1, D1, m2, D2);
+    four = integer_product_swaps_middle_factors(m1, D1, m2, D2);
     _
 };
 
 // The order of n1 / d1 and n2 / d2 is that of m1 / e1 and m2 / e2.
-cross_le = function (
-    n1: Int, d1: Nat, m1: Int, e1: Nat,
-    n2: Int, d2: Nat, m2: Int, e2: Nat,
-    pos_d1: 0 < d1, pos_d2: 0 < d2, pos_e1: 0 < e1, pos_e2: 0 < e2,
+equal_ratios_keep_cross_less_or_equal = function (
+    n1: Integer, d1: Natural, m1: Integer, e1: Natural,
+    n2: Integer, d2: Natural, m2: Integer, e2: Natural,
+    positive_d1: 0 < d1, positive_d2: 0 < d2, positive_e1: 0 < e1, positive_e2: 0 < e2,
     first: n1 * .NonNegative(e1) == m1 * .NonNegative(d1),
     second: n2 * .NonNegative(e2) == m2 * .NonNegative(d2),
-    le: n1 * .NonNegative(d2) <= n2 * .NonNegative(d1),
+    less_or_equal: n1 * .NonNegative(d2) <= n2 * .NonNegative(d1),
 ) -> m1 * .NonNegative(e2) <= m2 * .NonNegative(e1) {
-    D1 = Int.NonNegative(d1);
-    D2 = Int.NonNegative(d2);
-    E1 = Int.NonNegative(e1);
-    E2 = Int.NonNegative(e2);
-    scaled = int_mul_le(n1 * D2, n2 * D1, e1 * e2, le);
-    l1 = int_mul_swap(n1, D2, E1, E2);
+    D1 = Integer.NonNegative(d1);
+    D2 = Integer.NonNegative(d2);
+    E1 = Integer.NonNegative(e1);
+    E2 = Integer.NonNegative(e2);
+    scaled = integer_product_by_natural_keeps_less_or_equal(n1 * D2, n2 * D1, e1 * e2, less_or_equal);
+    l1 = integer_product_swaps_middle_factors(n1, D2, E1, E2);
     l2 = congruence(function (u) { u * { D2 * E2 } }, first);
-    l3 = congruence(function (v) { n2 * D1 * v }, int_mul_comm(E1, E2));
-    l4 = int_mul_swap(n2, D1, E2, E1);
+    l3 = congruence(function (v) { n2 * D1 * v }, integer_product_is_commutative(E1, E2));
+    l4 = integer_product_swaps_middle_factors(n2, D1, E2, E1);
     l5 = congruence(function (u) { u * { D1 * E1 } }, second);
-    r1 = int_mul_swap(m1, E2, D1, D2);
-    r2 = congruence(function (v) { m1 * D1 * v }, int_mul_comm(E2, D2));
-    r3 = congruence(function (v) { m2 * E1 * v }, int_mul_comm(D1, D2));
-    r4 = int_mul_swap(m2, E1, D2, D1);
-    r5 = congruence(function (v) { m2 * D2 * v }, int_mul_comm(E1, D1));
-    bottom = mul_pos(d1, d2, pos_d1, pos_d2);
+    r1 = integer_product_swaps_middle_factors(m1, E2, D1, D2);
+    r2 = congruence(function (v) { m1 * D1 * v }, integer_product_is_commutative(E2, D2));
+    r3 = congruence(function (v) { m2 * E1 * v }, integer_product_is_commutative(D1, D2));
+    r4 = integer_product_swaps_middle_factors(m2, E1, D2, D1);
+    r5 = congruence(function (v) { m2 * D2 * v }, integer_product_is_commutative(E1, D1));
+    bottom = natural_product_of_positives_is_positive(d1, d2, positive_d1, positive_d2);
     after: m1 * E2 * .NonNegative(d1 * d2) <= m2 * E1 * .NonNegative(d1 * d2) = _;
-    int_mul_le_cancel(m1 * E2, m2 * E1, d1 * d2, bottom, after)
+    integer_positive_factor_cancels_from_less_or_equal(m1 * E2, m2 * E1, d1 * d2, bottom, after)
 };
 
-cross_lt = function (
-    n1: Int, d1: Nat, m1: Int, e1: Nat,
-    n2: Int, d2: Nat, m2: Int, e2: Nat,
-    pos_d1: 0 < d1, pos_d2: 0 < d2, pos_e1: 0 < e1, pos_e2: 0 < e2,
+equal_ratios_keep_cross_less = function (
+    n1: Integer, d1: Natural, m1: Integer, e1: Natural,
+    n2: Integer, d2: Natural, m2: Integer, e2: Natural,
+    positive_d1: 0 < d1, positive_d2: 0 < d2, positive_e1: 0 < e1, positive_e2: 0 < e2,
     first: n1 * .NonNegative(e1) == m1 * .NonNegative(d1),
     second: n2 * .NonNegative(e2) == m2 * .NonNegative(d2),
-    lt: n1 * .NonNegative(d2) < n2 * .NonNegative(d1),
+    less: n1 * .NonNegative(d2) < n2 * .NonNegative(d1),
 ) -> m1 * .NonNegative(e2) < m2 * .NonNegative(e1) {
-    D1 = Int.NonNegative(d1);
-    D2 = Int.NonNegative(d2);
-    E1 = Int.NonNegative(e1);
-    E2 = Int.NonNegative(e2);
-    top = mul_pos(e1, e2, pos_e1, pos_e2);
-    scaled = int_mul_lt(n1 * D2, n2 * D1, e1 * e2, top, lt);
-    l1 = int_mul_swap(n1, D2, E1, E2);
+    D1 = Integer.NonNegative(d1);
+    D2 = Integer.NonNegative(d2);
+    E1 = Integer.NonNegative(e1);
+    E2 = Integer.NonNegative(e2);
+    top = natural_product_of_positives_is_positive(e1, e2, positive_e1, positive_e2);
+    scaled = integer_product_by_positive_keeps_less(n1 * D2, n2 * D1, e1 * e2, top, less);
+    l1 = integer_product_swaps_middle_factors(n1, D2, E1, E2);
     l2 = congruence(function (u) { u * { D2 * E2 } }, first);
-    l3 = congruence(function (v) { n2 * D1 * v }, int_mul_comm(E1, E2));
-    l4 = int_mul_swap(n2, D1, E2, E1);
+    l3 = congruence(function (v) { n2 * D1 * v }, integer_product_is_commutative(E1, E2));
+    l4 = integer_product_swaps_middle_factors(n2, D1, E2, E1);
     l5 = congruence(function (u) { u * { D1 * E1 } }, second);
-    r1 = int_mul_swap(m1, E2, D1, D2);
-    r2 = congruence(function (v) { m1 * D1 * v }, int_mul_comm(E2, D2));
-    r3 = congruence(function (v) { m2 * E1 * v }, int_mul_comm(D1, D2));
-    r4 = int_mul_swap(m2, E1, D2, D1);
-    r5 = congruence(function (v) { m2 * D2 * v }, int_mul_comm(E1, D1));
-    bottom = mul_pos(d1, d2, pos_d1, pos_d2);
+    r1 = integer_product_swaps_middle_factors(m1, E2, D1, D2);
+    r2 = congruence(function (v) { m1 * D1 * v }, integer_product_is_commutative(E2, D2));
+    r3 = congruence(function (v) { m2 * E1 * v }, integer_product_is_commutative(D1, D2));
+    r4 = integer_product_swaps_middle_factors(m2, E1, D2, D1);
+    r5 = congruence(function (v) { m2 * D2 * v }, integer_product_is_commutative(E1, D1));
+    bottom = natural_product_of_positives_is_positive(d1, d2, positive_d1, positive_d2);
     after: m1 * E2 * .NonNegative(d1 * d2) < m2 * E1 * .NonNegative(d1 * d2) = _;
-    int_mul_lt_cancel(m1 * E2, m2 * E1, d1 * d2, bottom, after)
+    integer_positive_factor_cancels_from_less(m1 * E2, m2 * E1, d1 * d2, bottom, after)
 };
 
 // ---- The functions on fractions --------------------------------------------
 // Each function and each order reads a fraction as the one in lowest terms
 // would be read, so a proof may compute over any fraction of a ratio.
 
-pub rat_add_fraction = function (n1: Int, d1: Nat, n2: Int, d2: Nat, pos1: 0 < d1, pos2: 0 < d2) -> rat_add(rat_fraction(n1, d1), rat_fraction(n2, d2)) == rat_fraction(n1 * .NonNegative(d2) + n2 * .NonNegative(d1), d1 * d2) {
-    a = rat_fraction(n1, d1);
-    b = rat_fraction(n2, d2);
-    same = cross_add(
-        rat_top(a), rat_bottom(a), n1, d1, rat_top(b), rat_bottom(b), n2, d2,
-        rat_fraction_cross(n1, d1, pos1), rat_fraction_cross(n2, d2, pos2),
+public rational_sum_of_fractions_is_cross_sum = function (n1: Integer, d1: Natural, n2: Integer, d2: Natural, pos1: 0 < d1, pos2: 0 < d2) -> rational_sum(rational_fraction(n1, d1), rational_fraction(n2, d2)) == rational_fraction(n1 * .NonNegative(d2) + n2 * .NonNegative(d1), d1 * d2) {
+    a = rational_fraction(n1, d1);
+    b = rational_fraction(n2, d2);
+    same = cross_products_of_sums_agree(
+        rational_top(a), rational_bottom(a), n1, d1, rational_top(b), rational_bottom(b), n2, d2,
+        rational_fraction_keeps_ratio(n1, d1, pos1), rational_fraction_keeps_ratio(n2, d2, pos2),
     );
-    rat_fraction_eq(
-        rat_top(a) * .NonNegative(rat_bottom(b)) + rat_top(b) * .NonNegative(rat_bottom(a)),
-        rat_bottom(a) * rat_bottom(b),
+    equal_cross_products_give_equal_fractions(
+        rational_top(a) * .NonNegative(rational_bottom(b)) + rational_top(b) * .NonNegative(rational_bottom(a)),
+        rational_bottom(a) * rational_bottom(b),
         n1 * .NonNegative(d2) + n2 * .NonNegative(d1),
         d1 * d2,
-        mul_pos(rat_bottom(a), rat_bottom(b), rat_bottom_pos(a), rat_bottom_pos(b)),
-        mul_pos(d1, d2, pos1, pos2),
+        natural_product_of_positives_is_positive(rational_bottom(a), rational_bottom(b), rational_bottom_is_positive(a), rational_bottom_is_positive(b)),
+        natural_product_of_positives_is_positive(d1, d2, pos1, pos2),
         same,
     )
 };
 
-pub rat_mul_fraction = function (n1: Int, d1: Nat, n2: Int, d2: Nat, pos1: 0 < d1, pos2: 0 < d2)
-    -> rat_mul(rat_fraction(n1, d1), rat_fraction(n2, d2)) == rat_fraction(n1 * n2, d1 * d2) {
-    a = rat_fraction(n1, d1);
-    b = rat_fraction(n2, d2);
-    same = cross_mul(
-        rat_top(a), rat_bottom(a), n1, d1, rat_top(b), rat_bottom(b), n2, d2,
-        rat_fraction_cross(n1, d1, pos1), rat_fraction_cross(n2, d2, pos2),
+public rational_product_of_fractions_multiplies_parts = function (n1: Integer, d1: Natural, n2: Integer, d2: Natural, pos1: 0 < d1, pos2: 0 < d2)
+    -> rational_product(rational_fraction(n1, d1), rational_fraction(n2, d2)) == rational_fraction(n1 * n2, d1 * d2) {
+    a = rational_fraction(n1, d1);
+    b = rational_fraction(n2, d2);
+    same = equal_ratios_multiply_to_equal_ratio(
+        rational_top(a), rational_bottom(a), n1, d1, rational_top(b), rational_bottom(b), n2, d2,
+        rational_fraction_keeps_ratio(n1, d1, pos1), rational_fraction_keeps_ratio(n2, d2, pos2),
     );
-    rat_fraction_eq(
-        rat_top(a) * rat_top(b),
-        rat_bottom(a) * rat_bottom(b),
+    equal_cross_products_give_equal_fractions(
+        rational_top(a) * rational_top(b),
+        rational_bottom(a) * rational_bottom(b),
         n1 * n2,
         d1 * d2,
-        mul_pos(rat_bottom(a), rat_bottom(b), rat_bottom_pos(a), rat_bottom_pos(b)),
-        mul_pos(d1, d2, pos1, pos2),
+        natural_product_of_positives_is_positive(rational_bottom(a), rational_bottom(b), rational_bottom_is_positive(a), rational_bottom_is_positive(b)),
+        natural_product_of_positives_is_positive(d1, d2, pos1, pos2),
         same,
     )
 };
 
 // The orders of two fractions are those of their cross products, both ways.
-pub rat_le_fraction = function (
-    n1: Int, d1: Nat, n2: Int, d2: Nat, pos1: 0 < d1, pos2: 0 < d2,
-    le: n1 * .NonNegative(d2) <= n2 * .NonNegative(d1),
-) -> RationalLessOrEqual(rat_fraction(n1, d1), rat_fraction(n2, d2)) {
-    a = rat_fraction(n1, d1);
-    b = rat_fraction(n2, d2);
-    cross_le(
-        n1, d1, rat_top(a), rat_bottom(a), n2, d2, rat_top(b), rat_bottom(b),
-        pos1, pos2, rat_bottom_pos(a), rat_bottom_pos(b),
-        symmetry(rat_fraction_cross(n1, d1, pos1)), symmetry(rat_fraction_cross(n2, d2, pos2)), le,
+public cross_less_or_equal_gives_fraction_less_or_equal = function (
+    n1: Integer, d1: Natural, n2: Integer, d2: Natural, pos1: 0 < d1, pos2: 0 < d2,
+    less_or_equal: n1 * .NonNegative(d2) <= n2 * .NonNegative(d1),
+) -> RationalLessOrEqual(rational_fraction(n1, d1), rational_fraction(n2, d2)) {
+    a = rational_fraction(n1, d1);
+    b = rational_fraction(n2, d2);
+    equal_ratios_keep_cross_less_or_equal(
+        n1, d1, rational_top(a), rational_bottom(a), n2, d2, rational_top(b), rational_bottom(b),
+        pos1, pos2, rational_bottom_is_positive(a), rational_bottom_is_positive(b),
+        symmetry(rational_fraction_keeps_ratio(n1, d1, pos1)), symmetry(rational_fraction_keeps_ratio(n2, d2, pos2)), less_or_equal,
     )
 };
 
-pub rat_fraction_le = function (
-    n1: Int, d1: Nat, n2: Int, d2: Nat, pos1: 0 < d1, pos2: 0 < d2,
-    le: RationalLessOrEqual(rat_fraction(n1, d1), rat_fraction(n2, d2)),
+public fraction_less_or_equal_gives_cross_less_or_equal = function (
+    n1: Integer, d1: Natural, n2: Integer, d2: Natural, pos1: 0 < d1, pos2: 0 < d2,
+    less_or_equal: RationalLessOrEqual(rational_fraction(n1, d1), rational_fraction(n2, d2)),
 ) -> n1 * .NonNegative(d2) <= n2 * .NonNegative(d1) {
-    a = rat_fraction(n1, d1);
-    b = rat_fraction(n2, d2);
-    cross_le(
-        rat_top(a), rat_bottom(a), n1, d1, rat_top(b), rat_bottom(b), n2, d2,
-        rat_bottom_pos(a), rat_bottom_pos(b), pos1, pos2,
-        rat_fraction_cross(n1, d1, pos1), rat_fraction_cross(n2, d2, pos2), le,
+    a = rational_fraction(n1, d1);
+    b = rational_fraction(n2, d2);
+    equal_ratios_keep_cross_less_or_equal(
+        rational_top(a), rational_bottom(a), n1, d1, rational_top(b), rational_bottom(b), n2, d2,
+        rational_bottom_is_positive(a), rational_bottom_is_positive(b), pos1, pos2,
+        rational_fraction_keeps_ratio(n1, d1, pos1), rational_fraction_keeps_ratio(n2, d2, pos2), less_or_equal,
     )
 };
 
-pub rat_lt_fraction = function (
-    n1: Int, d1: Nat, n2: Int, d2: Nat, pos1: 0 < d1, pos2: 0 < d2,
-    lt: n1 * .NonNegative(d2) < n2 * .NonNegative(d1),
-) -> RatLt(rat_fraction(n1, d1), rat_fraction(n2, d2)) {
-    a = rat_fraction(n1, d1);
-    b = rat_fraction(n2, d2);
-    cross_lt(
-        n1, d1, rat_top(a), rat_bottom(a), n2, d2, rat_top(b), rat_bottom(b),
-        pos1, pos2, rat_bottom_pos(a), rat_bottom_pos(b),
-        symmetry(rat_fraction_cross(n1, d1, pos1)), symmetry(rat_fraction_cross(n2, d2, pos2)), lt,
+public cross_less_gives_fraction_less = function (
+    n1: Integer, d1: Natural, n2: Integer, d2: Natural, pos1: 0 < d1, pos2: 0 < d2,
+    less: n1 * .NonNegative(d2) < n2 * .NonNegative(d1),
+) -> RationalLess(rational_fraction(n1, d1), rational_fraction(n2, d2)) {
+    a = rational_fraction(n1, d1);
+    b = rational_fraction(n2, d2);
+    equal_ratios_keep_cross_less(
+        n1, d1, rational_top(a), rational_bottom(a), n2, d2, rational_top(b), rational_bottom(b),
+        pos1, pos2, rational_bottom_is_positive(a), rational_bottom_is_positive(b),
+        symmetry(rational_fraction_keeps_ratio(n1, d1, pos1)), symmetry(rational_fraction_keeps_ratio(n2, d2, pos2)), less,
     )
 };
 
-pub rat_fraction_lt = function (
-    n1: Int, d1: Nat, n2: Int, d2: Nat, pos1: 0 < d1, pos2: 0 < d2,
-    lt: RatLt(rat_fraction(n1, d1), rat_fraction(n2, d2)),
+public fraction_less_gives_cross_less = function (
+    n1: Integer, d1: Natural, n2: Integer, d2: Natural, pos1: 0 < d1, pos2: 0 < d2,
+    less: RationalLess(rational_fraction(n1, d1), rational_fraction(n2, d2)),
 ) -> n1 * .NonNegative(d2) < n2 * .NonNegative(d1) {
-    a = rat_fraction(n1, d1);
-    b = rat_fraction(n2, d2);
-    cross_lt(
-        rat_top(a), rat_bottom(a), n1, d1, rat_top(b), rat_bottom(b), n2, d2,
-        rat_bottom_pos(a), rat_bottom_pos(b), pos1, pos2,
-        rat_fraction_cross(n1, d1, pos1), rat_fraction_cross(n2, d2, pos2), lt,
+    a = rational_fraction(n1, d1);
+    b = rational_fraction(n2, d2);
+    equal_ratios_keep_cross_less(
+        rational_top(a), rational_bottom(a), n1, d1, rational_top(b), rational_bottom(b), n2, d2,
+        rational_bottom_is_positive(a), rational_bottom_is_positive(b), pos1, pos2,
+        rational_fraction_keeps_ratio(n1, d1, pos1), rational_fraction_keeps_ratio(n2, d2, pos2), less,
     )
 };
 
 // A fraction reads only its ratio: a factor of both numbers changes nothing.
-pub rat_fraction_scale = function (n: Int, d: Nat, k: Nat, pos: 0 < d, factor: 0 < k)
-    -> rat_fraction(n * .NonNegative(k), d * k) == rat_fraction(n, d) {
-    one = int_mul_assoc(n, .NonNegative(k), .NonNegative(d));
-    two = congruence(function (v) { n * Int.NonNegative(v) }, mul_comm(k, d));
+public rational_fraction_ignores_common_factor = function (n: Integer, d: Natural, k: Natural, positive: 0 < d, factor: 0 < k)
+    -> rational_fraction(n * .NonNegative(k), d * k) == rational_fraction(n, d) {
+    one = integer_product_is_associative(n, .NonNegative(k), .NonNegative(d));
+    two = congruence(function (v) { n * Integer.NonNegative(v) }, natural_product_is_commutative(k, d));
     cross: n * .NonNegative(k) * .NonNegative(d) == n * .NonNegative(d * k) = _;
-    rat_fraction_eq(n * .NonNegative(k), d * k, n, d, mul_pos(d, k, pos, factor), pos, cross)
+    equal_cross_products_give_equal_fractions(n * .NonNegative(k), d * k, n, d, natural_product_of_positives_is_positive(d, k, positive, factor), positive, cross)
 };
 
 // ---- The laws of the arithmetic --------------------------------------------
 
-pub rat_add_comm = function (x: Rational, y: Rational) -> rat_add(x, y) == rat_add(y, x) {
-    A = rat_top(x) * .NonNegative(rat_bottom(y));
-    B = rat_top(y) * .NonNegative(rat_bottom(x));
+public rational_sum_is_commutative = function (x: Rational, y: Rational) -> rational_sum(x, y) == rational_sum(y, x) {
+    A = rational_top(x) * .NonNegative(rational_bottom(y));
+    B = rational_top(y) * .NonNegative(rational_bottom(x));
     tops: A + B == B + A = _;
     transitivity(
-        congruence(function (n) { rat_fraction(n, rat_bottom(x) * rat_bottom(y)) }, tops),
-        congruence(function (m) { rat_fraction(B + A, m) }, mul_comm(rat_bottom(x), rat_bottom(y))),
+        congruence(function (n) { rational_fraction(n, rational_bottom(x) * rational_bottom(y)) }, tops),
+        congruence(function (m) { rational_fraction(B + A, m) }, natural_product_is_commutative(rational_bottom(x), rational_bottom(y))),
     )
 };
 
-pub rat_add_zero = function (x: Rational) -> rat_add(x, .Zero) == x {
-    tops: rat_top(x) * .NonNegative(1) + int_mul(0, .NonNegative(rat_bottom(x))) == rat_top(x) = _;
-    bottoms: rat_bottom(x) * 1 == rat_bottom(x) = _;
+public rational_sum_with_zero_is_itself = function (x: Rational) -> rational_sum(x, .Zero) == x {
+    tops: rational_top(x) * .NonNegative(1) + integer_product(0, .NonNegative(rational_bottom(x))) == rational_top(x) = _;
+    bottoms: rational_bottom(x) * 1 == rational_bottom(x) = _;
     transitivity(
-        congruence(function (n) { rat_fraction(n, rat_bottom(x) * 1) }, tops),
-        transitivity(congruence(function (m) { rat_fraction(rat_top(x), m) }, bottoms), rat_fraction_top_bottom(x = x)),
+        congruence(function (n) { rational_fraction(n, rational_bottom(x) * 1) }, tops),
+        transitivity(congruence(function (m) { rational_fraction(rational_top(x), m) }, bottoms), rational_fraction_rebuilds_rational(x = x)),
     )
 };
 
-pub rat_add_neg = function (x: Rational) -> rat_add(x, rat_neg(x)) == .Zero {
+public rational_sum_with_negation_is_zero = function (x: Rational) -> rational_sum(x, rational_negation(x)) == .Zero {
     match x {
-        .Zero { .Refl }
-        .Pos(p) {
+        .Zero { .Reflexivity }
+        .Positive(p) {
             T = part_top(p);
             B = part_bottom(p);
-            split = int_mul_diff(0, T, B, 0);
-            zero: int_mul(.NonNegative(T), .NonNegative(B)) + int_difference(0, T) * .NonNegative(B) == 0 = _;
-            congruence(function (n) { rat_fraction(n, B * B) }, zero)
+            split = product_of_differences_expands(0, T, B, 0);
+            zero: integer_product(.NonNegative(T), .NonNegative(B)) + signed_difference(0, T) * .NonNegative(B) == 0 = _;
+            congruence(function (n) { rational_fraction(n, B * B) }, zero)
         }
         .Negative(p) {
             T = part_top(p);
             B = part_bottom(p);
-            split = int_mul_diff(0, T, B, 0);
-            zero: int_difference(0, T) * .NonNegative(B) + int_mul(.NonNegative(T), .NonNegative(B)) == 0 = _;
-            congruence(function (n) { rat_fraction(n, B * B) }, zero)
+            split = product_of_differences_expands(0, T, B, 0);
+            zero: signed_difference(0, T) * .NonNegative(B) + integer_product(.NonNegative(T), .NonNegative(B)) == 0 = _;
+            congruence(function (n) { rational_fraction(n, B * B) }, zero)
         }
     }
 };
 
-pub rat_add_assoc = function (x: Rational, y: Rational, z: Rational) -> rat_add(rat_add(x, y), z) == rat_add(x, rat_add(y, z)) {
-    tx = rat_top(x);
-    ty = rat_top(y);
-    tz = rat_top(z);
-    bx = rat_bottom(x);
-    by = rat_bottom(y);
-    bz = rat_bottom(z);
-    Dx = Int.NonNegative(bx);
-    Dy = Int.NonNegative(by);
-    Dz = Int.NonNegative(bz);
+public rational_sum_is_associative = function (x: Rational, y: Rational, z: Rational) -> rational_sum(rational_sum(x, y), z) == rational_sum(x, rational_sum(y, z)) {
+    tx = rational_top(x);
+    ty = rational_top(y);
+    tz = rational_top(z);
+    bx = rational_bottom(x);
+    by = rational_bottom(y);
+    bz = rational_bottom(z);
+    Dx = Integer.NonNegative(bx);
+    Dy = Integer.NonNegative(by);
+    Dz = Integer.NonNegative(bz);
     xy = tx * Dy + ty * Dx;
     yz = ty * Dz + tz * Dy;
     left = transitivity(
-        congruence(function (w) { rat_add(rat_add(x, y), w) }, symmetry(rat_fraction_top_bottom(x = z))),
-        rat_add_fraction(xy, bx * by, tz, bz, mul_pos(bx, by, rat_bottom_pos(x), rat_bottom_pos(y)), rat_bottom_pos(z)),
+        congruence(function (w) { rational_sum(rational_sum(x, y), w) }, symmetry(rational_fraction_rebuilds_rational(x = z))),
+        rational_sum_of_fractions_is_cross_sum(xy, bx * by, tz, bz, natural_product_of_positives_is_positive(bx, by, rational_bottom_is_positive(x), rational_bottom_is_positive(y)), rational_bottom_is_positive(z)),
     );
     right = transitivity(
-        congruence(function (w) { rat_add(w, rat_add(y, z)) }, symmetry(rat_fraction_top_bottom(x = x))),
-        rat_add_fraction(tx, bx, yz, by * bz, rat_bottom_pos(x), mul_pos(by, bz, rat_bottom_pos(y), rat_bottom_pos(z))),
+        congruence(function (w) { rational_sum(w, rational_sum(y, z)) }, symmetry(rational_fraction_rebuilds_rational(x = x))),
+        rational_sum_of_fractions_is_cross_sum(tx, bx, yz, by * bz, rational_bottom_is_positive(x), natural_product_of_positives_is_positive(by, bz, rational_bottom_is_positive(y), rational_bottom_is_positive(z))),
     );
-    l1 = int_mul_add_left(tx * Dy, ty * Dx, Dz);
-    r1 = int_mul_add_left(ty * Dz, tz * Dy, Dx);
-    a1 = int_mul_assoc(tx, Dy, Dz);
-    a2 = int_mul_right_comm(ty, Dx, Dz);
-    a3 = int_mul_assoc(tz, Dy, Dx);
-    a4 = congruence(function (v) { tz * v }, int_mul_comm(Dx, Dy));
+    l1 = integer_product_distributes_over_left_sum(tx * Dy, ty * Dx, Dz);
+    r1 = integer_product_distributes_over_left_sum(ty * Dz, tz * Dy, Dx);
+    a1 = integer_product_is_associative(tx, Dy, Dz);
+    a2 = integer_product_swaps_last_two_factors(ty, Dx, Dz);
+    a3 = integer_product_is_associative(tz, Dy, Dx);
+    a4 = congruence(function (v) { tz * v }, integer_product_is_commutative(Dx, Dy));
     left_top = xy * Dz + tz * .NonNegative(bx * by);
     right_top = tx * .NonNegative(by * bz) + yz * Dx;
     tops: left_top == right_top = _;
-    bottoms = mul_assoc(bx, by, bz);
+    bottoms = natural_product_is_associative(bx, by, bz);
     transitivity(
         left,
         transitivity(
-            congruence(function (n) { rat_fraction(n, bx * by * bz) }, tops),
-            transitivity(congruence(function (m) { rat_fraction(right_top, m) }, bottoms), symmetry(right)),
+            congruence(function (n) { rational_fraction(n, bx * by * bz) }, tops),
+            transitivity(congruence(function (m) { rational_fraction(right_top, m) }, bottoms), symmetry(right)),
         ),
     )
 };
 
-pub rat_mul_comm = function (x: Rational, y: Rational) -> rat_mul(x, y) == rat_mul(y, x) {
+public rational_product_is_commutative = function (x: Rational, y: Rational) -> rational_product(x, y) == rational_product(y, x) {
     transitivity(
-        congruence(function (n) { rat_fraction(n, rat_bottom(x) * rat_bottom(y)) }, int_mul_comm(rat_top(x), rat_top(y))),
+        congruence(function (n) { rational_fraction(n, rational_bottom(x) * rational_bottom(y)) }, integer_product_is_commutative(rational_top(x), rational_top(y))),
         congruence(
-            function (m) { rat_fraction(rat_top(y) * rat_top(x), m) },
-            mul_comm(rat_bottom(x), rat_bottom(y)),
+            function (m) { rational_fraction(rational_top(y) * rational_top(x), m) },
+            natural_product_is_commutative(rational_bottom(x), rational_bottom(y)),
         ),
     )
 };
 
-pub rat_mul_one = function (x: Rational) -> rat_mul(x, int_rat(1)) == x {
-    tops: rat_top(x) * .NonNegative(1) == rat_top(x) = _;
-    bottoms: rat_bottom(x) * 1 == rat_bottom(x) = _;
+public rational_product_by_one_is_itself = function (x: Rational) -> rational_product(x, rational_of_integer(1)) == x {
+    tops: rational_top(x) * .NonNegative(1) == rational_top(x) = _;
+    bottoms: rational_bottom(x) * 1 == rational_bottom(x) = _;
     transitivity(
-        congruence(function (n) { rat_fraction(n, rat_bottom(x) * 1) }, tops),
-        transitivity(congruence(function (m) { rat_fraction(rat_top(x), m) }, bottoms), rat_fraction_top_bottom(x = x)),
+        congruence(function (n) { rational_fraction(n, rational_bottom(x) * 1) }, tops),
+        transitivity(congruence(function (m) { rational_fraction(rational_top(x), m) }, bottoms), rational_fraction_rebuilds_rational(x = x)),
     )
 };
 
-pub rat_mul_zero = function (x: Rational) -> rat_mul(x, .Zero) == .Zero {
-    tops: rat_top(x) * 0 == 0 = _;
-    congruence(function (n) { rat_fraction(n, rat_bottom(x) * 1) }, tops)
+public rational_product_by_zero_is_zero = function (x: Rational) -> rational_product(x, .Zero) == .Zero {
+    tops: rational_top(x) * 0 == 0 = _;
+    congruence(function (n) { rational_fraction(n, rational_bottom(x) * 1) }, tops)
 };
 
-pub rat_mul_assoc = function (x: Rational, y: Rational, z: Rational) -> rat_mul(rat_mul(x, y), z) == rat_mul(x, rat_mul(y, z)) {
-    tx = rat_top(x);
-    ty = rat_top(y);
-    tz = rat_top(z);
-    bx = rat_bottom(x);
-    by = rat_bottom(y);
-    bz = rat_bottom(z);
+public rational_product_is_associative = function (x: Rational, y: Rational, z: Rational) -> rational_product(rational_product(x, y), z) == rational_product(x, rational_product(y, z)) {
+    tx = rational_top(x);
+    ty = rational_top(y);
+    tz = rational_top(z);
+    bx = rational_bottom(x);
+    by = rational_bottom(y);
+    bz = rational_bottom(z);
     left = transitivity(
-        congruence(function (w) { rat_mul(rat_mul(x, y), w) }, symmetry(rat_fraction_top_bottom(x = z))),
-        rat_mul_fraction(tx * ty, bx * by, tz, bz, mul_pos(bx, by, rat_bottom_pos(x), rat_bottom_pos(y)), rat_bottom_pos(z)),
+        congruence(function (w) { rational_product(rational_product(x, y), w) }, symmetry(rational_fraction_rebuilds_rational(x = z))),
+        rational_product_of_fractions_multiplies_parts(tx * ty, bx * by, tz, bz, natural_product_of_positives_is_positive(bx, by, rational_bottom_is_positive(x), rational_bottom_is_positive(y)), rational_bottom_is_positive(z)),
     );
     right = transitivity(
-        congruence(function (w) { rat_mul(w, rat_mul(y, z)) }, symmetry(rat_fraction_top_bottom(x = x))),
-        rat_mul_fraction(tx, bx, ty * tz, by * bz, rat_bottom_pos(x), mul_pos(by, bz, rat_bottom_pos(y), rat_bottom_pos(z))),
+        congruence(function (w) { rational_product(w, rational_product(y, z)) }, symmetry(rational_fraction_rebuilds_rational(x = x))),
+        rational_product_of_fractions_multiplies_parts(tx, bx, ty * tz, by * bz, rational_bottom_is_positive(x), natural_product_of_positives_is_positive(by, bz, rational_bottom_is_positive(y), rational_bottom_is_positive(z))),
     );
     transitivity(
         left,
         transitivity(
-            congruence(function (n) { rat_fraction(n, bx * by * bz) }, int_mul_assoc(tx, ty, tz)),
-            transitivity(congruence(function (m) { rat_fraction(tx * { ty * tz }, m) }, mul_assoc(bx, by, bz)), symmetry(right)),
+            congruence(function (n) { rational_fraction(n, bx * by * bz) }, integer_product_is_associative(tx, ty, tz)),
+            transitivity(congruence(function (m) { rational_fraction(tx * { ty * tz }, m) }, natural_product_is_associative(bx, by, bz)), symmetry(right)),
         ),
     )
 };
 
 // x (y + z) = x y + x z.
-pub rat_mul_add = function (x: Rational, y: Rational, z: Rational) -> rat_mul(x, rat_add(y, z)) == rat_add(rat_mul(x, y), rat_mul(x, z)) {
-    tx = rat_top(x);
-    ty = rat_top(y);
-    tz = rat_top(z);
-    bx = rat_bottom(x);
-    by = rat_bottom(y);
-    bz = rat_bottom(z);
-    Dx = Int.NonNegative(bx);
-    Dy = Int.NonNegative(by);
-    Dz = Int.NonNegative(bz);
-    px = rat_bottom_pos(x);
-    py = rat_bottom_pos(y);
-    pz = rat_bottom_pos(z);
+public rational_product_distributes_over_sum = function (x: Rational, y: Rational, z: Rational) -> rational_product(x, rational_sum(y, z)) == rational_sum(rational_product(x, y), rational_product(x, z)) {
+    tx = rational_top(x);
+    ty = rational_top(y);
+    tz = rational_top(z);
+    bx = rational_bottom(x);
+    by = rational_bottom(y);
+    bz = rational_bottom(z);
+    Dx = Integer.NonNegative(bx);
+    Dy = Integer.NonNegative(by);
+    Dz = Integer.NonNegative(bz);
+    px = rational_bottom_is_positive(x);
+    py = rational_bottom_is_positive(y);
+    pz = rational_bottom_is_positive(z);
     yz = ty * Dz + tz * Dy;
     left = transitivity(
-        congruence(function (w) { rat_mul(w, rat_add(y, z)) }, symmetry(rat_fraction_top_bottom(x = x))),
-        rat_mul_fraction(tx, bx, yz, by * bz, px, mul_pos(by, bz, py, pz)),
+        congruence(function (w) { rational_product(w, rational_sum(y, z)) }, symmetry(rational_fraction_rebuilds_rational(x = x))),
+        rational_product_of_fractions_multiplies_parts(tx, bx, yz, by * bz, px, natural_product_of_positives_is_positive(by, bz, py, pz)),
     );
-    right = rat_add_fraction(tx * ty, bx * by, tx * tz, bx * bz, mul_pos(bx, by, px, py), mul_pos(bx, bz, px, pz));
-    d1 = int_mul_add(tx, ty * Dz, tz * Dy);
-    d2 = int_mul_add_left(tx * { ty * Dz }, tx * { tz * Dy }, Dx);
-    e1 = int_mul_assoc(tx, ty, Dz);
+    right = rational_sum_of_fractions_is_cross_sum(tx * ty, bx * by, tx * tz, bx * bz, natural_product_of_positives_is_positive(bx, by, px, py), natural_product_of_positives_is_positive(bx, bz, px, pz));
+    d1 = integer_product_distributes_over_right_sum(tx, ty * Dz, tz * Dy);
+    d2 = integer_product_distributes_over_left_sum(tx * { ty * Dz }, tx * { tz * Dy }, Dx);
+    e1 = integer_product_is_associative(tx, ty, Dz);
     e2 = congruence(function (u) { u * Dx }, e1);
-    e3 = int_mul_assoc(tx * ty, Dz, Dx);
-    e4 = congruence(function (v) { tx * ty * v }, int_mul_comm(Dz, Dx));
-    f1 = int_mul_assoc(tx, tz, Dy);
+    e3 = integer_product_is_associative(tx * ty, Dz, Dx);
+    e4 = congruence(function (v) { tx * ty * v }, integer_product_is_commutative(Dz, Dx));
+    f1 = integer_product_is_associative(tx, tz, Dy);
     f2 = congruence(function (u) { u * Dx }, f1);
-    f3 = int_mul_assoc(tx * tz, Dy, Dx);
-    f4 = congruence(function (v) { tx * tz * v }, int_mul_comm(Dy, Dx));
+    f3 = integer_product_is_associative(tx * tz, Dy, Dx);
+    f4 = congruence(function (v) { tx * tz * v }, integer_product_is_commutative(Dy, Dx));
     sum = tx * ty * .NonNegative(bx * bz) + tx * tz * .NonNegative(bx * by);
     d3 = congruence(function (u) { u * Dx }, d1);
     tops: sum == tx * yz * Dx = _;
-    g1 = mul_assoc(bx, by, bx * bz);
-    g2 = mul_assoc(by, bx, bz);
-    g3 = mul_comm(by, bx);
+    g1 = natural_product_is_associative(bx, by, bx * bz);
+    g2 = natural_product_is_associative(by, bx, bz);
+    g3 = natural_product_is_commutative(by, bx);
     g4 = congruence(function (u) { u * bz }, g3);
-    g5 = mul_assoc(bx, by, bz);
-    g6 = mul_comm(bx * { by * bz }, bx);
+    g5 = natural_product_is_associative(bx, by, bz);
+    g6 = natural_product_is_commutative(bx * { by * bz }, bx);
     g7 = congruence(function (v) { bx * v }, transitivity(symmetry(g2), transitivity(g4, g5)));
     bottoms: bx * by * { bx * bz } == bx * { by * bz } * bx = _;
-    scaled = rat_fraction_scale(tx * yz, bx * { by * bz }, bx, mul_pos(bx, by * bz, px, mul_pos(by, bz, py, pz)), px);
+    scaled = rational_fraction_ignores_common_factor(tx * yz, bx * { by * bz }, bx, natural_product_of_positives_is_positive(bx, by * bz, px, natural_product_of_positives_is_positive(by, bz, py, pz)), px);
     transitivity(
         left,
         symmetry(
             transitivity(
                 right,
                 transitivity(
-                    congruence(function (n) { rat_fraction(n, bx * by * { bx * bz }) }, tops),
-                    transitivity(congruence(function (m) { rat_fraction(tx * yz * Dx, m) }, bottoms), scaled),
+                    congruence(function (n) { rational_fraction(n, bx * by * { bx * bz }) }, tops),
+                    transitivity(congruence(function (m) { rational_fraction(tx * yz * Dx, m) }, bottoms), scaled),
                 ),
             ),
         ),
@@ -625,554 +625,554 @@ pub rat_mul_add = function (x: Rational, y: Rational, z: Rational) -> rat_mul(x,
 };
 
 // x / y times y is x, for y not zero.
-pub rat_mul_inverse = function (x: Rational, some: x != .Zero) -> rat_mul(x, rat_inverse(x)) == int_rat(1) {
+public rational_product_with_inverse_is_one = function (x: Rational, some: x != .Zero) -> rational_product(x, rational_inverse(x)) == rational_of_integer(1) {
     match x {
-        .Zero { absurd(e = some(.Refl)) }
-        .Pos(p) {
+        .Zero { absurd(e = some(.Reflexivity)) }
+        .Positive(p) {
             T = part_top(p);
             B = part_bottom(p);
             q = part_fraction(B, T);
-            known = part_fraction_cross(B, T, part_bottom_pos(p), part_top_pos(p));
-            turn = mul_comm(part_top(q), T);
-            cross: int_mul(.NonNegative(T * part_top(q)), .NonNegative(1)) == .NonNegative(1) * .NonNegative(B * part_bottom(q)) = _;
-            rat_fraction_eq(
+            known = part_fraction_keeps_ratio(B, T, part_bottom_is_positive(p), part_top_is_positive(p));
+            turn = natural_product_is_commutative(part_top(q), T);
+            cross: integer_product(.NonNegative(T * part_top(q)), .NonNegative(1)) == .NonNegative(1) * .NonNegative(B * part_bottom(q)) = _;
+            equal_cross_products_give_equal_fractions(
                 .NonNegative(T * part_top(q)), B * part_bottom(q), .NonNegative(1), 1,
-                mul_pos(B, part_bottom(q), part_bottom_pos(p), part_bottom_pos(q)), _, cross,
+                natural_product_of_positives_is_positive(B, part_bottom(q), part_bottom_is_positive(p), part_bottom_is_positive(q)), _, cross,
             )
         }
         .Negative(p) {
             T = part_top(p);
             B = part_bottom(p);
             q = part_fraction(B, T);
-            known = part_fraction_cross(B, T, part_bottom_pos(p), part_top_pos(p));
-            turn = mul_comm(part_top(q), T);
-            split = int_mul_diff(0, T, 0, part_top(q));
-            product: int_difference(0, T) * int_difference(0, part_top(q)) == .NonNegative(T * part_top(q)) = _;
-            cross: int_mul(.NonNegative(T * part_top(q)), .NonNegative(1)) == .NonNegative(1) * .NonNegative(B * part_bottom(q)) = _;
+            known = part_fraction_keeps_ratio(B, T, part_bottom_is_positive(p), part_top_is_positive(p));
+            turn = natural_product_is_commutative(part_top(q), T);
+            split = product_of_differences_expands(0, T, 0, part_top(q));
+            product: signed_difference(0, T) * signed_difference(0, part_top(q)) == .NonNegative(T * part_top(q)) = _;
+            cross: integer_product(.NonNegative(T * part_top(q)), .NonNegative(1)) == .NonNegative(1) * .NonNegative(B * part_bottom(q)) = _;
             transitivity(
-                congruence(function (n) { rat_fraction(n, B * part_bottom(q)) }, product),
-                rat_fraction_eq(
+                congruence(function (n) { rational_fraction(n, B * part_bottom(q)) }, product),
+                equal_cross_products_give_equal_fractions(
                     .NonNegative(T * part_top(q)), B * part_bottom(q), .NonNegative(1), 1,
-                    mul_pos(B, part_bottom(q), part_bottom_pos(p), part_bottom_pos(q)), _, cross,
+                    natural_product_of_positives_is_positive(B, part_bottom(q), part_bottom_is_positive(p), part_bottom_is_positive(q)), _, cross,
                 ),
             )
         }
     }
 };
 
-pub rat_div_mul = function (x: Rational, y: Rational, some: y != .Zero) -> rat_mul(rat_div(x, y), y) == x {
+public rational_quotient_times_divisor_is_dividend = function (x: Rational, y: Rational, some: y != .Zero) -> rational_product(rational_quotient(x, y), y) == x {
     transitivity(
-        rat_mul_assoc(x, rat_inverse(y), y),
+        rational_product_is_associative(x, rational_inverse(y), y),
         transitivity(
-            congruence(function (v) { rat_mul(x, v) }, transitivity(rat_mul_comm(rat_inverse(y), y), rat_mul_inverse(y, some))),
-            rat_mul_one(x = x),
+            congruence(function (v) { rational_product(x, v) }, transitivity(rational_product_is_commutative(rational_inverse(y), y), rational_product_with_inverse_is_one(y, some))),
+            rational_product_by_one_is_itself(x = x),
         ),
     )
 };
 
 // ---- The laws of the orders ------------------------------------------------
 
-pub rat_le_refl = function (x: Rational) -> RationalLessOrEqual(x, x) {
+public rational_less_or_equal_is_reflexive = function (x: Rational) -> RationalLessOrEqual(x, x) {
     _
 };
 
-pub rat_lt_le = function (x: Rational, y: Rational, lt: RatLt(x, y)) -> RationalLessOrEqual(x, y) {
+public rational_less_gives_less_or_equal = function (x: Rational, y: Rational, less: RationalLess(x, y)) -> RationalLessOrEqual(x, y) {
     _
 };
 
-pub rat_le_trans = function (x: Rational, y: Rational, z: Rational, xy: RationalLessOrEqual(x, y), yz: RationalLessOrEqual(y, z)) -> RationalLessOrEqual(x, z) {
-    tx = rat_top(x);
-    ty = rat_top(y);
-    tz = rat_top(z);
-    Dx = Int.NonNegative(rat_bottom(x));
-    Dy = Int.NonNegative(rat_bottom(y));
-    Dz = Int.NonNegative(rat_bottom(z));
-    first = int_mul_le(tx * Dy, ty * Dx, rat_bottom(z), xy);
-    second = int_mul_le(ty * Dz, tz * Dy, rat_bottom(x), yz);
-    one = int_mul_right_comm(tx, Dy, Dz);
-    two = int_mul_right_comm(ty, Dx, Dz);
-    three = int_mul_right_comm(tz, Dy, Dx);
+public rational_less_or_equal_is_transitive = function (x: Rational, y: Rational, z: Rational, xy: RationalLessOrEqual(x, y), yz: RationalLessOrEqual(y, z)) -> RationalLessOrEqual(x, z) {
+    tx = rational_top(x);
+    ty = rational_top(y);
+    tz = rational_top(z);
+    Dx = Integer.NonNegative(rational_bottom(x));
+    Dy = Integer.NonNegative(rational_bottom(y));
+    Dz = Integer.NonNegative(rational_bottom(z));
+    first = integer_product_by_natural_keeps_less_or_equal(tx * Dy, ty * Dx, rational_bottom(z), xy);
+    second = integer_product_by_natural_keeps_less_or_equal(ty * Dz, tz * Dy, rational_bottom(x), yz);
+    one = integer_product_swaps_last_two_factors(tx, Dy, Dz);
+    two = integer_product_swaps_last_two_factors(ty, Dx, Dz);
+    three = integer_product_swaps_last_two_factors(tz, Dy, Dx);
     after: tx * Dz * Dy <= tz * Dx * Dy = _;
-    int_mul_le_cancel(tx * Dz, tz * Dx, rat_bottom(y), rat_bottom_pos(y), after)
+    integer_positive_factor_cancels_from_less_or_equal(tx * Dz, tz * Dx, rational_bottom(y), rational_bottom_is_positive(y), after)
 };
 
-pub rat_lt_trans = function (x: Rational, y: Rational, z: Rational, xy: RatLt(x, y), yz: RatLt(y, z)) -> RatLt(x, z) {
-    tx = rat_top(x);
-    ty = rat_top(y);
-    tz = rat_top(z);
-    Dx = Int.NonNegative(rat_bottom(x));
-    Dy = Int.NonNegative(rat_bottom(y));
-    Dz = Int.NonNegative(rat_bottom(z));
-    first = int_mul_lt(tx * Dy, ty * Dx, rat_bottom(z), rat_bottom_pos(z), xy);
-    second = int_mul_lt(ty * Dz, tz * Dy, rat_bottom(x), rat_bottom_pos(x), yz);
-    one = int_mul_right_comm(tx, Dy, Dz);
-    two = int_mul_right_comm(ty, Dx, Dz);
-    three = int_mul_right_comm(tz, Dy, Dx);
+public rational_less_is_transitive = function (x: Rational, y: Rational, z: Rational, xy: RationalLess(x, y), yz: RationalLess(y, z)) -> RationalLess(x, z) {
+    tx = rational_top(x);
+    ty = rational_top(y);
+    tz = rational_top(z);
+    Dx = Integer.NonNegative(rational_bottom(x));
+    Dy = Integer.NonNegative(rational_bottom(y));
+    Dz = Integer.NonNegative(rational_bottom(z));
+    first = integer_product_by_positive_keeps_less(tx * Dy, ty * Dx, rational_bottom(z), rational_bottom_is_positive(z), xy);
+    second = integer_product_by_positive_keeps_less(ty * Dz, tz * Dy, rational_bottom(x), rational_bottom_is_positive(x), yz);
+    one = integer_product_swaps_last_two_factors(tx, Dy, Dz);
+    two = integer_product_swaps_last_two_factors(ty, Dx, Dz);
+    three = integer_product_swaps_last_two_factors(tz, Dy, Dx);
     after: tx * Dz * Dy < tz * Dx * Dy = _;
-    int_mul_lt_cancel(tx * Dz, tz * Dx, rat_bottom(y), rat_bottom_pos(y), after)
+    integer_positive_factor_cancels_from_less(tx * Dz, tz * Dx, rational_bottom(y), rational_bottom_is_positive(y), after)
 };
 
-pub rat_le_lt_trans = function (x: Rational, y: Rational, z: Rational, xy: RationalLessOrEqual(x, y), yz: RatLt(y, z)) -> RatLt(x, z) {
-    tx = rat_top(x);
-    ty = rat_top(y);
-    tz = rat_top(z);
-    Dx = Int.NonNegative(rat_bottom(x));
-    Dy = Int.NonNegative(rat_bottom(y));
-    Dz = Int.NonNegative(rat_bottom(z));
-    first = int_mul_le(tx * Dy, ty * Dx, rat_bottom(z), xy);
-    second = int_mul_lt(ty * Dz, tz * Dy, rat_bottom(x), rat_bottom_pos(x), yz);
-    one = int_mul_right_comm(tx, Dy, Dz);
-    two = int_mul_right_comm(ty, Dx, Dz);
-    three = int_mul_right_comm(tz, Dy, Dx);
+public rational_less_or_equal_then_less_gives_less = function (x: Rational, y: Rational, z: Rational, xy: RationalLessOrEqual(x, y), yz: RationalLess(y, z)) -> RationalLess(x, z) {
+    tx = rational_top(x);
+    ty = rational_top(y);
+    tz = rational_top(z);
+    Dx = Integer.NonNegative(rational_bottom(x));
+    Dy = Integer.NonNegative(rational_bottom(y));
+    Dz = Integer.NonNegative(rational_bottom(z));
+    first = integer_product_by_natural_keeps_less_or_equal(tx * Dy, ty * Dx, rational_bottom(z), xy);
+    second = integer_product_by_positive_keeps_less(ty * Dz, tz * Dy, rational_bottom(x), rational_bottom_is_positive(x), yz);
+    one = integer_product_swaps_last_two_factors(tx, Dy, Dz);
+    two = integer_product_swaps_last_two_factors(ty, Dx, Dz);
+    three = integer_product_swaps_last_two_factors(tz, Dy, Dx);
     after: tx * Dz * Dy < tz * Dx * Dy = _;
-    int_mul_lt_cancel(tx * Dz, tz * Dx, rat_bottom(y), rat_bottom_pos(y), after)
+    integer_positive_factor_cancels_from_less(tx * Dz, tz * Dx, rational_bottom(y), rational_bottom_is_positive(y), after)
 };
 
-pub rat_lt_le_trans = function (x: Rational, y: Rational, z: Rational, xy: RatLt(x, y), yz: RationalLessOrEqual(y, z)) -> RatLt(x, z) {
-    tx = rat_top(x);
-    ty = rat_top(y);
-    tz = rat_top(z);
-    Dx = Int.NonNegative(rat_bottom(x));
-    Dy = Int.NonNegative(rat_bottom(y));
-    Dz = Int.NonNegative(rat_bottom(z));
-    first = int_mul_lt(tx * Dy, ty * Dx, rat_bottom(z), rat_bottom_pos(z), xy);
-    second = int_mul_le(ty * Dz, tz * Dy, rat_bottom(x), yz);
-    one = int_mul_right_comm(tx, Dy, Dz);
-    two = int_mul_right_comm(ty, Dx, Dz);
-    three = int_mul_right_comm(tz, Dy, Dx);
+public rational_less_then_less_or_equal_gives_less = function (x: Rational, y: Rational, z: Rational, xy: RationalLess(x, y), yz: RationalLessOrEqual(y, z)) -> RationalLess(x, z) {
+    tx = rational_top(x);
+    ty = rational_top(y);
+    tz = rational_top(z);
+    Dx = Integer.NonNegative(rational_bottom(x));
+    Dy = Integer.NonNegative(rational_bottom(y));
+    Dz = Integer.NonNegative(rational_bottom(z));
+    first = integer_product_by_positive_keeps_less(tx * Dy, ty * Dx, rational_bottom(z), rational_bottom_is_positive(z), xy);
+    second = integer_product_by_natural_keeps_less_or_equal(ty * Dz, tz * Dy, rational_bottom(x), yz);
+    one = integer_product_swaps_last_two_factors(tx, Dy, Dz);
+    two = integer_product_swaps_last_two_factors(ty, Dx, Dz);
+    three = integer_product_swaps_last_two_factors(tz, Dy, Dx);
     after: tx * Dz * Dy < tz * Dx * Dy = _;
-    int_mul_lt_cancel(tx * Dz, tz * Dx, rat_bottom(y), rat_bottom_pos(y), after)
+    integer_positive_factor_cancels_from_less(tx * Dz, tz * Dx, rational_bottom(y), rational_bottom_is_positive(y), after)
 };
 
-pub rat_le_antisym = function (x: Rational, y: Rational, xy: RationalLessOrEqual(x, y), yx: RationalLessOrEqual(y, x)) -> x == y {
-    cross: rat_top(x) * .NonNegative(rat_bottom(y)) == rat_top(y) * .NonNegative(rat_bottom(x)) = _;
-    same = rat_fraction_eq(rat_top(x), rat_bottom(x), rat_top(y), rat_bottom(y), rat_bottom_pos(x), rat_bottom_pos(y), cross);
-    transitivity(symmetry(rat_fraction_top_bottom(x = x)), transitivity(same, rat_fraction_top_bottom(x = y)))
+public rational_less_or_equal_is_antisymmetric = function (x: Rational, y: Rational, xy: RationalLessOrEqual(x, y), yx: RationalLessOrEqual(y, x)) -> x == y {
+    cross: rational_top(x) * .NonNegative(rational_bottom(y)) == rational_top(y) * .NonNegative(rational_bottom(x)) = _;
+    same = equal_cross_products_give_equal_fractions(rational_top(x), rational_bottom(x), rational_top(y), rational_bottom(y), rational_bottom_is_positive(x), rational_bottom_is_positive(y), cross);
+    transitivity(symmetry(rational_fraction_rebuilds_rational(x = x)), transitivity(same, rational_fraction_rebuilds_rational(x = y)))
 };
 
 // The order is total: a decision of x <= y, and y < x where it fails.
-pub decide_less_or_equal = ghost function (x: Rational, y: Rational) -> Decision(RationalLessOrEqual(x, y)) {
-    int_le_dec(rat_top(x) * .NonNegative(rat_bottom(y)), rat_top(y) * .NonNegative(rat_bottom(x)))
+public decide_less_or_equal = ghost function (x: Rational, y: Rational) -> Decision(RationalLessOrEqual(x, y)) {
+    decide_integer_less_or_equal(rational_top(x) * .NonNegative(rational_bottom(y)), rational_top(y) * .NonNegative(rational_bottom(x)))
 };
 
-pub rat_not_le = function (x: Rational, y: Rational, not: Not(RationalLessOrEqual(x, y))) -> RatLt(y, x) {
-    A = rat_top(x) * .NonNegative(rat_bottom(y));
-    B = rat_top(y) * .NonNegative(rat_bottom(x));
+public rational_not_less_or_equal_gives_reverse_less = function (x: Rational, y: Rational, not: Not(RationalLessOrEqual(x, y))) -> RationalLess(y, x) {
+    A = rational_top(x) * .NonNegative(rational_bottom(y));
+    B = rational_top(y) * .NonNegative(rational_bottom(x));
     match A - B {
         .NonNegative(d) {
             match d {
                 .Zero {
-                    le: A <= B = _;
-                    absurd(e = not(le))
+                    less_or_equal: A <= B = _;
+                    absurd(e = not(less_or_equal))
                 }
-                .Succ(e) { _ }
+                .Successor(e) { _ }
             }
         }
         .Negative(d) {
-            le: A <= B = _;
-            absurd(e = not(le))
+            less_or_equal: A <= B = _;
+            absurd(e = not(less_or_equal))
         }
     }
 };
 
 // A sum keeps the order, and so does a product by a rational at or above
 // zero.
-pub rat_le_add = function (x: Rational, y: Rational, z: Rational, le: RationalLessOrEqual(x, y)) -> RationalLessOrEqual(rat_add(x, z), rat_add(y, z)) {
-    tx = rat_top(x);
-    ty = rat_top(y);
-    tz = rat_top(z);
-    bx = rat_bottom(x);
-    by = rat_bottom(y);
-    bz = rat_bottom(z);
-    Dx = Int.NonNegative(bx);
-    Dy = Int.NonNegative(by);
-    Dz = Int.NonNegative(bz);
+public rational_sum_keeps_less_or_equal = function (x: Rational, y: Rational, z: Rational, less_or_equal: RationalLessOrEqual(x, y)) -> RationalLessOrEqual(rational_sum(x, z), rational_sum(y, z)) {
+    tx = rational_top(x);
+    ty = rational_top(y);
+    tz = rational_top(z);
+    bx = rational_bottom(x);
+    by = rational_bottom(y);
+    bz = rational_bottom(z);
+    Dx = Integer.NonNegative(bx);
+    Dy = Integer.NonNegative(by);
+    Dz = Integer.NonNegative(bz);
     xz = tx * Dz + tz * Dx;
     yz = ty * Dz + tz * Dy;
-    scaled = int_mul_le(tx * Dy, ty * Dx, bz * bz, le);
-    l1 = int_mul_add_left(tx * Dz, tz * Dx, Dy * Dz);
-    l2 = int_mul_add_left(ty * Dz, tz * Dy, Dx * Dz);
-    s1 = int_mul_swap(tx, Dz, Dy, Dz);
-    s2 = int_mul_swap(ty, Dz, Dx, Dz);
-    s3 = int_mul_swap(tz, Dx, Dy, Dz);
+    scaled = integer_product_by_natural_keeps_less_or_equal(tx * Dy, ty * Dx, bz * bz, less_or_equal);
+    l1 = integer_product_distributes_over_left_sum(tx * Dz, tz * Dx, Dy * Dz);
+    l2 = integer_product_distributes_over_left_sum(ty * Dz, tz * Dy, Dx * Dz);
+    s1 = integer_product_swaps_middle_factors(tx, Dz, Dy, Dz);
+    s2 = integer_product_swaps_middle_factors(ty, Dz, Dx, Dz);
+    s3 = integer_product_swaps_middle_factors(tz, Dx, Dy, Dz);
     cross: xz * .NonNegative(by * bz) <= yz * .NonNegative(bx * bz) = _;
-    px = rat_bottom_pos(x);
-    py = rat_bottom_pos(y);
-    pz = rat_bottom_pos(z);
-    rat_le_fraction(xz, bx * bz, yz, by * bz, mul_pos(bx, bz, px, pz), mul_pos(by, bz, py, pz), cross)
+    px = rational_bottom_is_positive(x);
+    py = rational_bottom_is_positive(y);
+    pz = rational_bottom_is_positive(z);
+    cross_less_or_equal_gives_fraction_less_or_equal(xz, bx * bz, yz, by * bz, natural_product_of_positives_is_positive(bx, bz, px, pz), natural_product_of_positives_is_positive(by, bz, py, pz), cross)
 };
 
-pub rat_lt_add = function (x: Rational, y: Rational, z: Rational, lt: RatLt(x, y)) -> RatLt(rat_add(x, z), rat_add(y, z)) {
-    tx = rat_top(x);
-    ty = rat_top(y);
-    tz = rat_top(z);
-    bx = rat_bottom(x);
-    by = rat_bottom(y);
-    bz = rat_bottom(z);
-    Dx = Int.NonNegative(bx);
-    Dy = Int.NonNegative(by);
-    Dz = Int.NonNegative(bz);
-    px = rat_bottom_pos(x);
-    py = rat_bottom_pos(y);
-    pz = rat_bottom_pos(z);
+public rational_sum_keeps_less = function (x: Rational, y: Rational, z: Rational, less: RationalLess(x, y)) -> RationalLess(rational_sum(x, z), rational_sum(y, z)) {
+    tx = rational_top(x);
+    ty = rational_top(y);
+    tz = rational_top(z);
+    bx = rational_bottom(x);
+    by = rational_bottom(y);
+    bz = rational_bottom(z);
+    Dx = Integer.NonNegative(bx);
+    Dy = Integer.NonNegative(by);
+    Dz = Integer.NonNegative(bz);
+    px = rational_bottom_is_positive(x);
+    py = rational_bottom_is_positive(y);
+    pz = rational_bottom_is_positive(z);
     xz = tx * Dz + tz * Dx;
     yz = ty * Dz + tz * Dy;
-    scaled = int_mul_lt(tx * Dy, ty * Dx, bz * bz, mul_pos(bz, bz, pz, pz), lt);
-    l1 = int_mul_add_left(tx * Dz, tz * Dx, Dy * Dz);
-    l2 = int_mul_add_left(ty * Dz, tz * Dy, Dx * Dz);
-    s1 = int_mul_swap(tx, Dz, Dy, Dz);
-    s2 = int_mul_swap(ty, Dz, Dx, Dz);
-    s3 = int_mul_swap(tz, Dx, Dy, Dz);
+    scaled = integer_product_by_positive_keeps_less(tx * Dy, ty * Dx, bz * bz, natural_product_of_positives_is_positive(bz, bz, pz, pz), less);
+    l1 = integer_product_distributes_over_left_sum(tx * Dz, tz * Dx, Dy * Dz);
+    l2 = integer_product_distributes_over_left_sum(ty * Dz, tz * Dy, Dx * Dz);
+    s1 = integer_product_swaps_middle_factors(tx, Dz, Dy, Dz);
+    s2 = integer_product_swaps_middle_factors(ty, Dz, Dx, Dz);
+    s3 = integer_product_swaps_middle_factors(tz, Dx, Dy, Dz);
     cross: xz * .NonNegative(by * bz) < yz * .NonNegative(bx * bz) = _;
-    rat_lt_fraction(xz, bx * bz, yz, by * bz, mul_pos(bx, bz, px, pz), mul_pos(by, bz, py, pz), cross)
+    cross_less_gives_fraction_less(xz, bx * bz, yz, by * bz, natural_product_of_positives_is_positive(bx, bz, px, pz), natural_product_of_positives_is_positive(by, bz, py, pz), cross)
 };
 
-pub rat_le_mul = function (x: Rational, y: Rational, z: Rational, le: RationalLessOrEqual(x, y), at_least: RationalLessOrEqual(.Zero, z))
-    -> RationalLessOrEqual(rat_mul(x, z), rat_mul(y, z)) {
-    tx = rat_top(x);
-    ty = rat_top(y);
-    tz = rat_top(z);
-    bx = rat_bottom(x);
-    by = rat_bottom(y);
-    bz = rat_bottom(z);
-    Dx = Int.NonNegative(bx);
-    Dy = Int.NonNegative(by);
-    Dz = Int.NonNegative(bz);
-    px = rat_bottom_pos(x);
-    py = rat_bottom_pos(y);
-    pz = rat_bottom_pos(z);
+public rational_product_by_nonnegative_keeps_less_or_equal = function (x: Rational, y: Rational, z: Rational, less_or_equal: RationalLessOrEqual(x, y), at_least: RationalLessOrEqual(.Zero, z))
+    -> RationalLessOrEqual(rational_product(x, z), rational_product(y, z)) {
+    tx = rational_top(x);
+    ty = rational_top(y);
+    tz = rational_top(z);
+    bx = rational_bottom(x);
+    by = rational_bottom(y);
+    bz = rational_bottom(z);
+    Dx = Integer.NonNegative(bx);
+    Dy = Integer.NonNegative(by);
+    Dz = Integer.NonNegative(bz);
+    px = rational_bottom_is_positive(x);
+    py = rational_bottom_is_positive(y);
+    pz = rational_bottom_is_positive(z);
     above: 0 <= tz = _;
     whole = magnitude_same(above, x = tz);
     K = magnitude(tz) * bz;
     factor = congruence(function (u) { u * Dz }, whole);
-    scaled = int_mul_le(tx * Dy, ty * Dx, K, le);
+    scaled = integer_product_by_natural_keeps_less_or_equal(tx * Dy, ty * Dx, K, less_or_equal);
     left = congruence(function (v) { tx * Dy * v }, factor);
     right = congruence(function (v) { ty * Dx * v }, factor);
-    s1 = int_mul_swap(tx, tz, Dy, Dz);
-    s2 = int_mul_swap(ty, tz, Dx, Dz);
+    s1 = integer_product_swaps_middle_factors(tx, tz, Dy, Dz);
+    s2 = integer_product_swaps_middle_factors(ty, tz, Dx, Dz);
     cross: tx * tz * .NonNegative(by * bz) <= ty * tz * .NonNegative(bx * bz) = _;
-    rat_le_fraction(tx * tz, bx * bz, ty * tz, by * bz, mul_pos(bx, bz, px, pz), mul_pos(by, bz, py, pz), cross)
+    cross_less_or_equal_gives_fraction_less_or_equal(tx * tz, bx * bz, ty * tz, by * bz, natural_product_of_positives_is_positive(bx, bz, px, pz), natural_product_of_positives_is_positive(by, bz, py, pz), cross)
 };
 
 // ---- The laws of the sign --------------------------------------------------
 
-pub rat_top_neg = function (x: Rational) -> rat_top(rat_neg(x)) == int_negation(rat_top(x)) {
+public rational_top_of_negation_is_negated_top = function (x: Rational) -> rational_top(rational_negation(x)) == integer_negation(rational_top(x)) {
     match x {
-        .Zero { .Refl }
-        .Pos(p) { .Refl }
+        .Zero { .Reflexivity }
+        .Positive(p) { .Reflexivity }
         .Negative(p) { _ }
     }
 };
 
-pub rat_bottom_neg = function (x: Rational) -> rat_bottom(rat_neg(x)) == rat_bottom(x) {
+public rational_bottom_of_negation_is_bottom = function (x: Rational) -> rational_bottom(rational_negation(x)) == rational_bottom(x) {
     match x {
-        .Zero { .Refl }
-        .Pos(p) { .Refl }
-        .Negative(p) { .Refl }
+        .Zero { .Reflexivity }
+        .Positive(p) { .Reflexivity }
+        .Negative(p) { .Reflexivity }
     }
 };
 
-pub rat_neg_neg = function (x: Rational) -> rat_neg(rat_neg(x)) == x {
+public rational_negation_twice_is_itself = function (x: Rational) -> rational_negation(rational_negation(x)) == x {
     match x {
-        .Zero { .Refl }
-        .Pos(p) { .Refl }
-        .Negative(p) { .Refl }
+        .Zero { .Reflexivity }
+        .Positive(p) { .Reflexivity }
+        .Negative(p) { .Reflexivity }
     }
 };
 
-pub rat_fraction_neg = function (n: Int, d: Nat) -> rat_neg(rat_fraction(n, d)) == rat_fraction(int_negation(n), d) {
+public rational_negation_of_fraction_negates_top = function (n: Integer, d: Natural) -> rational_negation(rational_fraction(n, d)) == rational_fraction(integer_negation(n), d) {
     match n {
         .NonNegative(a) {
             match a {
-                .Zero { .Refl }
-                .Succ(a1) { .Refl }
+                .Zero { .Reflexivity }
+                .Successor(a1) { .Reflexivity }
             }
         }
-        .Negative(p) { .Refl }
+        .Negative(p) { .Reflexivity }
     }
 };
 
-pub rat_abs_neg = function (x: Rational) -> rat_abs(rat_neg(x)) == rat_abs(x) {
+public rational_absolute_of_negation_is_absolute = function (x: Rational) -> rational_absolute(rational_negation(x)) == rational_absolute(x) {
     match x {
-        .Zero { .Refl }
-        .Pos(p) { .Refl }
-        .Negative(p) { .Refl }
+        .Zero { .Reflexivity }
+        .Positive(p) { .Reflexivity }
+        .Negative(p) { .Reflexivity }
     }
 };
 
 // (-x) y = -(x y).
-pub rat_mul_neg = function (x: Rational, y: Rational) -> rat_mul(rat_neg(x), y) == rat_neg(rat_mul(x, y)) {
-    tx = rat_top(x);
-    ty = rat_top(y);
-    bx = rat_bottom(x);
-    by = rat_bottom(y);
-    zero: tx + int_negation(tx) == 0 = _;
-    spread = int_mul_add_left(tx, int_negation(tx), ty);
+public rational_negation_moves_out_of_product = function (x: Rational, y: Rational) -> rational_product(rational_negation(x), y) == rational_negation(rational_product(x, y)) {
+    tx = rational_top(x);
+    ty = rational_top(y);
+    bx = rational_bottom(x);
+    by = rational_bottom(y);
+    zero: tx + integer_negation(tx) == 0 = _;
+    spread = integer_product_distributes_over_left_sum(tx, integer_negation(tx), ty);
     gone = congruence(function (u) { u * ty }, zero);
-    flip: int_negation(tx) * ty == int_negation(tx * ty) = _;
-    tops = congruence(function (u) { u * ty }, rat_top_neg(x));
-    bottoms = congruence(function (m) { m * by }, rat_bottom_neg(x));
+    flip: integer_negation(tx) * ty == integer_negation(tx * ty) = _;
+    tops = congruence(function (u) { u * ty }, rational_top_of_negation_is_negated_top(x));
+    bottoms = congruence(function (m) { m * by }, rational_bottom_of_negation_is_bottom(x));
     transitivity(
-        congruence(function (n) { rat_fraction(n, rat_bottom(rat_neg(x)) * by) }, transitivity(tops, flip)),
+        congruence(function (n) { rational_fraction(n, rational_bottom(rational_negation(x)) * by) }, transitivity(tops, flip)),
         transitivity(
-            congruence(function (m) { rat_fraction(int_negation(tx * ty), m) }, bottoms),
-            symmetry(rat_fraction_neg(tx * ty, bx * by)),
+            congruence(function (m) { rational_fraction(integer_negation(tx * ty), m) }, bottoms),
+            symmetry(rational_negation_of_fraction_negates_top(tx * ty, bx * by)),
         ),
     )
 };
 
 // x times -1 is -x.
-pub rat_mul_minus_one = function (x: Rational) -> rat_mul(x, rat_neg(int_rat(1))) == rat_neg(x) {
+public rational_product_by_minus_one_is_negation = function (x: Rational) -> rational_product(x, rational_negation(rational_of_integer(1))) == rational_negation(x) {
     transitivity(
-        rat_mul_comm(x, rat_neg(int_rat(1))),
+        rational_product_is_commutative(x, rational_negation(rational_of_integer(1))),
         transitivity(
-            rat_mul_neg(int_rat(1), x),
-            congruence(function (z) { rat_neg(z) }, transitivity(rat_mul_comm(int_rat(1), x), rat_mul_one(x = x))),
+            rational_negation_moves_out_of_product(rational_of_integer(1), x),
+            congruence(function (z) { rational_negation(z) }, transitivity(rational_product_is_commutative(rational_of_integer(1), x), rational_product_by_one_is_itself(x = x))),
         ),
     )
 };
 
 // (x - y) w = x w - y w.
-pub rat_sub_mul = function (x: Rational, y: Rational, w: Rational) -> rat_mul(rat_sub(x, y), w) == rat_sub(rat_mul(x, w), rat_mul(y, w)) {
-    one = rat_mul_comm(rat_sub(x, y), w);
-    two = rat_mul_add(w, x, rat_neg(y));
-    three = congruence(function (z) { rat_add(z, rat_mul(w, rat_neg(y))) }, rat_mul_comm(w, x));
-    four = congruence(function (z) { rat_add(rat_mul(x, w), z) }, transitivity(rat_mul_comm(w, rat_neg(y)), rat_mul_neg(y, w)));
+public rational_product_distributes_over_difference = function (x: Rational, y: Rational, w: Rational) -> rational_product(rational_difference(x, y), w) == rational_difference(rational_product(x, w), rational_product(y, w)) {
+    one = rational_product_is_commutative(rational_difference(x, y), w);
+    two = rational_product_distributes_over_sum(w, x, rational_negation(y));
+    three = congruence(function (z) { rational_sum(z, rational_product(w, rational_negation(y))) }, rational_product_is_commutative(w, x));
+    four = congruence(function (z) { rational_sum(rational_product(x, w), z) }, transitivity(rational_product_is_commutative(w, rational_negation(y)), rational_negation_moves_out_of_product(y, w)));
     transitivity(one, transitivity(two, transitivity(three, four)))
 };
 
 // (-x) - (-y) = -(x - y).
-pub rat_sub_neg = function (x: Rational, y: Rational) -> rat_sub(rat_neg(x), rat_neg(y)) == rat_neg(rat_sub(x, y)) {
-    m = rat_neg(int_rat(1));
-    spread = rat_sub_mul(x, y, m);
-    left = congruence(function (z) { rat_sub(z, rat_mul(y, m)) }, rat_mul_minus_one(x));
-    right = congruence(function (z) { rat_sub(rat_neg(x), z) }, rat_mul_minus_one(y));
-    transitivity(symmetry(transitivity(spread, transitivity(left, right))), rat_mul_minus_one(rat_sub(x, y)))
+public rational_difference_of_negations_is_negated_difference = function (x: Rational, y: Rational) -> rational_difference(rational_negation(x), rational_negation(y)) == rational_negation(rational_difference(x, y)) {
+    m = rational_negation(rational_of_integer(1));
+    spread = rational_product_distributes_over_difference(x, y, m);
+    left = congruence(function (z) { rational_difference(z, rational_product(y, m)) }, rational_product_by_minus_one_is_negation(x));
+    right = congruence(function (z) { rational_difference(rational_negation(x), z) }, rational_product_by_minus_one_is_negation(y));
+    transitivity(symmetry(transitivity(spread, transitivity(left, right))), rational_product_by_minus_one_is_negation(rational_difference(x, y)))
 };
 
 // A rational at or above zero is its magnitude, and one at or below zero
 // the negation of it.
-pub rat_abs_nonneg = function (x: Rational, at_least: RationalLessOrEqual(.Zero, x)) -> rat_abs(x) == x {
+public rational_absolute_of_nonnegative_is_itself = function (x: Rational, at_least: RationalLessOrEqual(.Zero, x)) -> rational_absolute(x) == x {
     match x {
-        .Zero { .Refl }
-        .Pos(p) { .Refl }
+        .Zero { .Reflexivity }
+        .Positive(p) { .Reflexivity }
         .Negative(p) {
-            some = part_top_pos(p);
+            some = part_top_is_positive(p);
             absurd()
         }
     }
 };
 
-pub rat_abs_nonpos = function (x: Rational, at_most: RationalLessOrEqual(x, .Zero)) -> rat_abs(x) == rat_neg(x) {
+public rational_absolute_of_nonpositive_is_negation = function (x: Rational, at_most: RationalLessOrEqual(x, .Zero)) -> rational_absolute(x) == rational_negation(x) {
     match x {
-        .Zero { .Refl }
-        .Pos(p) {
-            some = part_top_pos(p);
+        .Zero { .Reflexivity }
+        .Positive(p) {
+            some = part_top_is_positive(p);
             absurd()
         }
-        .Negative(p) { .Refl }
+        .Negative(p) { .Reflexivity }
     }
 };
 
 // A bound of x and of -x bounds the magnitude.
-pub rat_abs_le = function (x: Rational, e: Rational, up: RationalLessOrEqual(x, e), down: RationalLessOrEqual(rat_neg(x), e)) -> RationalLessOrEqual(rat_abs(x), e) {
+public rational_bound_on_both_signs_bounds_absolute = function (x: Rational, e: Rational, up: RationalLessOrEqual(x, e), down: RationalLessOrEqual(rational_negation(x), e)) -> RationalLessOrEqual(rational_absolute(x), e) {
     match x {
         .Zero { up }
-        .Pos(p) { up }
+        .Positive(p) { up }
         .Negative(p) { down }
     }
 };
 
-pub rat_mul_zero_left = function (x: Rational) -> rat_mul(.Zero, x) == .Zero {
-    transitivity(rat_mul_comm(.Zero, x), rat_mul_zero(x))
+public rational_product_with_zero_first_is_zero = function (x: Rational) -> rational_product(.Zero, x) == .Zero {
+    transitivity(rational_product_is_commutative(.Zero, x), rational_product_by_zero_is_zero(x))
 };
 
 // |x w| = |x| w for w at or above zero.
-pub rat_abs_mul = function (x: Rational, w: Rational, at_least: RationalLessOrEqual(.Zero, w)) -> rat_abs(rat_mul(x, w)) == rat_mul(rat_abs(x), w) {
+public rational_absolute_passes_nonnegative_factor = function (x: Rational, w: Rational, at_least: RationalLessOrEqual(.Zero, w)) -> rational_absolute(rational_product(x, w)) == rational_product(rational_absolute(x), w) {
     match x {
         .Zero {
-            gone = rat_mul_zero_left(w);
-            transitivity(congruence(function (z) { rat_abs(z) }, gone), symmetry(gone))
+            gone = rational_product_with_zero_first_is_zero(w);
+            transitivity(congruence(function (z) { rational_absolute(z) }, gone), symmetry(gone))
         }
-        .Pos(p) {
-            above: RationalLessOrEqual(.Zero, Rational.Pos(p)) = { some = part_top_pos(p); _ };
-            low = rat_le_mul(.Zero, Rational.Pos(p), w, above, at_least);
-            product: RationalLessOrEqual(.Zero, rat_mul(Rational.Pos(p), w)) = cast(
+        .Positive(p) {
+            above: RationalLessOrEqual(.Zero, Rational.Positive(p)) = { some = part_top_is_positive(p); _ };
+            low = rational_product_by_nonnegative_keeps_less_or_equal(.Zero, Rational.Positive(p), w, above, at_least);
+            product: RationalLessOrEqual(.Zero, rational_product(Rational.Positive(p), w)) = cast(
                 value = low,
-                Family = function (z) { RationalLessOrEqual(z, rat_mul(Rational.Pos(p), w)) },
-                eq = rat_mul_zero_left(w),
+                Family = function (z) { RationalLessOrEqual(z, rational_product(Rational.Positive(p), w)) },
+                equal = rational_product_with_zero_first_is_zero(w),
             );
-            rat_abs_nonneg(product)
+            rational_absolute_of_nonnegative_is_itself(product)
         }
         .Negative(p) {
-            below: RationalLessOrEqual(Rational.Negative(p), .Zero) = { some = part_top_pos(p); _ };
-            high = rat_le_mul(Rational.Negative(p), .Zero, w, below, at_least);
-            product: RationalLessOrEqual(rat_mul(Rational.Negative(p), w), .Zero) = cast(
+            below: RationalLessOrEqual(Rational.Negative(p), .Zero) = { some = part_top_is_positive(p); _ };
+            high = rational_product_by_nonnegative_keeps_less_or_equal(Rational.Negative(p), .Zero, w, below, at_least);
+            product: RationalLessOrEqual(rational_product(Rational.Negative(p), w), .Zero) = cast(
                 value = high,
-                Family = function (z) { RationalLessOrEqual(rat_mul(Rational.Negative(p), w), z) },
-                eq = rat_mul_zero_left(w),
+                Family = function (z) { RationalLessOrEqual(rational_product(Rational.Negative(p), w), z) },
+                equal = rational_product_with_zero_first_is_zero(w),
             );
-            transitivity(rat_abs_nonpos(rat_mul(Rational.Negative(p), w), product), symmetry(rat_mul_neg(Rational.Negative(p), w)))
+            transitivity(rational_absolute_of_nonpositive_is_negation(rational_product(Rational.Negative(p), w), product), symmetry(rational_negation_moves_out_of_product(Rational.Negative(p), w)))
         }
     }
 };
 
 // A sum with a rational at or above zero is at least the other term, and a
 // product of two such rationals is at or above zero.
-pub rat_le_add_nonneg = function (x: Rational, z: Rational, at_least: RationalLessOrEqual(.Zero, z)) -> RationalLessOrEqual(x, rat_add(x, z)) {
-    step = rat_le_add(.Zero, z, x, at_least);
-    left = transitivity(rat_add_comm(.Zero, x), rat_add_zero(x = x));
-    right = rat_add_comm(z, x);
+public rational_adding_nonnegative_does_not_decrease = function (x: Rational, z: Rational, at_least: RationalLessOrEqual(.Zero, z)) -> RationalLessOrEqual(x, rational_sum(x, z)) {
+    step = rational_sum_keeps_less_or_equal(.Zero, z, x, at_least);
+    left = transitivity(rational_sum_is_commutative(.Zero, x), rational_sum_with_zero_is_itself(x = x));
+    right = rational_sum_is_commutative(z, x);
     cast(
-        value = cast(value = step, Family = function (a) { RationalLessOrEqual(a, rat_add(z, x)) }, eq = left),
+        value = cast(value = step, Family = function (a) { RationalLessOrEqual(a, rational_sum(z, x)) }, equal = left),
         Family = function (b) { RationalLessOrEqual(x, b) },
-        eq = right,
+        equal = right,
     )
 };
 
-pub rat_mul_nonneg = function (x: Rational, y: Rational, left: RationalLessOrEqual(.Zero, x), right: RationalLessOrEqual(.Zero, y)) -> RationalLessOrEqual(.Zero, rat_mul(x, y)) {
-    step = rat_le_mul(.Zero, x, y, left, right);
-    cast(value = step, Family = function (a) { RationalLessOrEqual(a, rat_mul(x, y)) }, eq = rat_mul_zero_left(y))
+public rational_product_of_nonnegatives_is_nonnegative = function (x: Rational, y: Rational, left: RationalLessOrEqual(.Zero, x), right: RationalLessOrEqual(.Zero, y)) -> RationalLessOrEqual(.Zero, rational_product(x, y)) {
+    step = rational_product_by_nonnegative_keeps_less_or_equal(.Zero, x, y, left, right);
+    cast(value = step, Family = function (a) { RationalLessOrEqual(a, rational_product(x, y)) }, equal = rational_product_with_zero_first_is_zero(y))
 };
 
 // ---- The laws of the inverse -----------------------------------------------
 
-pub rat_inverse_neg = function (x: Rational) -> rat_inverse(rat_neg(x)) == rat_neg(rat_inverse(x)) {
+public rational_inverse_of_negation_is_negated_inverse = function (x: Rational) -> rational_inverse(rational_negation(x)) == rational_negation(rational_inverse(x)) {
     match x {
-        .Zero { .Refl }
-        .Pos(p) { .Refl }
-        .Negative(p) { .Refl }
+        .Zero { .Reflexivity }
+        .Positive(p) { .Reflexivity }
+        .Negative(p) { .Reflexivity }
     }
 };
 
 // The inverse of n / d, both above zero, is d / n.
-pub rat_inverse_fraction = function (n: Nat, d: Nat, pos_n: 0 < n, pos_d: 0 < d)
-    -> rat_inverse(rat_fraction(.NonNegative(n), d)) == rat_fraction(.NonNegative(d), n) {
+public rational_inverse_of_fraction_swaps_parts = function (n: Natural, d: Natural, positive_n: 0 < n, positive_d: 0 < d)
+    -> rational_inverse(rational_fraction(.NonNegative(n), d)) == rational_fraction(.NonNegative(d), n) {
     p = part_fraction(n, d);
-    known = part_fraction_cross(n, d, pos_n, pos_d);
-    turn = mul_comm(part_bottom(p), n);
-    flip = mul_comm(d, part_top(p));
-    same = part_fraction_eq(part_bottom(p), part_top(p), d, n, part_top_pos(p), pos_n, _);
-    first = congruence(function (x) { rat_inverse(x) }, fraction_pos(n, d, pos_n));
-    transitivity(first, transitivity(congruence(function (q) { Rational.Pos(q) }, same), symmetry(fraction_pos(d, n, pos_d))))
+    known = part_fraction_keeps_ratio(n, d, positive_n, positive_d);
+    turn = natural_product_is_commutative(part_bottom(p), n);
+    flip = natural_product_is_commutative(d, part_top(p));
+    same = equal_cross_products_give_equal_parts(part_bottom(p), part_top(p), d, n, part_top_is_positive(p), positive_n, _);
+    first = congruence(function (x) { rational_inverse(x) }, positive_fraction_is_positive_part(n, d, positive_n));
+    transitivity(first, transitivity(congruence(function (q) { Rational.Positive(q) }, same), symmetry(positive_fraction_is_positive_part(d, n, positive_d))))
 };
 
 // Two fractions of one rational have equal cross products.
-pub rat_fraction_cross_eq = function (
-    n1: Int,
-    d1: Nat,
-    n2: Int,
-    d2: Nat,
+public equal_fractions_give_equal_cross_products = function (
+    n1: Integer,
+    d1: Natural,
+    n2: Integer,
+    d2: Natural,
     pos1: 0 < d1,
     pos2: 0 < d2,
-    same: rat_fraction(n1, d1) == rat_fraction(n2, d2),
+    same: rational_fraction(n1, d1) == rational_fraction(n2, d2),
 ) -> n1 * .NonNegative(d2) == n2 * .NonNegative(d1) {
-    x = rat_fraction(n1, d1);
-    up: RationalLessOrEqual(x, rat_fraction(n2, d2)) = cast(value = rat_le_refl(x), Family = function (v) { RationalLessOrEqual(x, v) }, eq = same);
-    down: RationalLessOrEqual(rat_fraction(n2, d2), x) = cast(value = rat_le_refl(x), Family = function (v) { RationalLessOrEqual(v, x) }, eq = same);
-    one = rat_fraction_le(n1, d1, n2, d2, pos1, pos2, up);
-    two = rat_fraction_le(n2, d2, n1, d1, pos2, pos1, down);
+    x = rational_fraction(n1, d1);
+    up: RationalLessOrEqual(x, rational_fraction(n2, d2)) = cast(value = rational_less_or_equal_is_reflexive(x), Family = function (v) { RationalLessOrEqual(x, v) }, equal = same);
+    down: RationalLessOrEqual(rational_fraction(n2, d2), x) = cast(value = rational_less_or_equal_is_reflexive(x), Family = function (v) { RationalLessOrEqual(v, x) }, equal = same);
+    one = fraction_less_or_equal_gives_cross_less_or_equal(n1, d1, n2, d2, pos1, pos2, up);
+    two = fraction_less_or_equal_gives_cross_less_or_equal(n2, d2, n1, d1, pos2, pos1, down);
     _
 };
 
 // ---- Integers ----------------------------------------------------------------
 
 // The magnitude of a fraction is the fraction of the magnitude.
-pub rat_abs_fraction = function (n: Int, d: Nat, pos: 0 < d) -> rat_abs(rat_fraction(n, d)) == rat_fraction(.NonNegative(magnitude(n)), d) {
+public rational_absolute_of_fraction_drops_sign = function (n: Integer, d: Natural, positive: 0 < d) -> rational_absolute(rational_fraction(n, d)) == rational_fraction(.NonNegative(magnitude(n)), d) {
     match n {
         .NonNegative(a) {
-            cross: int_mul(0, .NonNegative(d)) <= .NonNegative(a) * .NonNegative(1) = _;
-            rat_abs_nonneg(rat_le_fraction(0, 1, .NonNegative(a), d, _, pos, cross))
+            cross: integer_product(0, .NonNegative(d)) <= .NonNegative(a) * .NonNegative(1) = _;
+            rational_absolute_of_nonnegative_is_itself(cross_less_or_equal_gives_fraction_less_or_equal(0, 1, .NonNegative(a), d, _, positive, cross))
         }
         .Negative(p) {
-            X = rat_fraction(.NonNegative(.Succ(p)), d);
-            cross: int_mul(0, .NonNegative(d)) <= .NonNegative(.Succ(p)) * .NonNegative(1) = _;
-            turned: rat_fraction(.Negative(p), d) == rat_neg(X) = symmetry(rat_fraction_neg(.NonNegative(.Succ(p)), d));
-            transitivity(congruence(function (v) { rat_abs(v) }, turned), transitivity(rat_abs_neg(X), rat_abs_nonneg(rat_le_fraction(0, 1, .NonNegative(.Succ(p)), d, _, pos, cross))))
+            X = rational_fraction(.NonNegative(.Successor(p)), d);
+            cross: integer_product(0, .NonNegative(d)) <= .NonNegative(.Successor(p)) * .NonNegative(1) = _;
+            turned: rational_fraction(.Negative(p), d) == rational_negation(X) = symmetry(rational_negation_of_fraction_negates_top(.NonNegative(.Successor(p)), d));
+            transitivity(congruence(function (v) { rational_absolute(v) }, turned), transitivity(rational_absolute_of_negation_is_absolute(X), rational_absolute_of_nonnegative_is_itself(cross_less_or_equal_gives_fraction_less_or_equal(0, 1, .NonNegative(.Successor(p)), d, _, positive, cross))))
         }
     }
 };
 
 // The sum, the difference and the product of integers as rationals are
 // those of the integers.
-pub rat_add_int = function (i: Int, j: Int) -> rat_add(int_rat(i), int_rat(j)) == int_rat(i + j) {
-    sum = rat_add_fraction(i, 1, j, 1, _, _);
+public rational_sum_of_integers_is_integer_sum = function (i: Integer, j: Integer) -> rational_sum(rational_of_integer(i), rational_of_integer(j)) == rational_of_integer(i + j) {
+    sum = rational_sum_of_fractions_is_cross_sum(i, 1, j, 1, _, _);
     tops: i * .NonNegative(1) + j * .NonNegative(1) == i + j = _;
-    transitivity(sum, congruence(function (t) { rat_fraction(t, 1) }, tops))
+    transitivity(sum, congruence(function (t) { rational_fraction(t, 1) }, tops))
 };
 
-pub rat_sub_int = function (i: Int, j: Int) -> rat_sub(int_rat(i), int_rat(j)) == int_rat(i - j) {
-    negated = congruence(function (v) { rat_add(int_rat(i), v) }, rat_fraction_neg(j, 1));
-    transitivity(negated, rat_add_int(i, int_negation(j)))
+public rational_difference_of_integers_is_integer_difference = function (i: Integer, j: Integer) -> rational_difference(rational_of_integer(i), rational_of_integer(j)) == rational_of_integer(i - j) {
+    negated = congruence(function (v) { rational_sum(rational_of_integer(i), v) }, rational_negation_of_fraction_negates_top(j, 1));
+    transitivity(negated, rational_sum_of_integers_is_integer_sum(i, integer_negation(j)))
 };
 
-pub rat_mul_int = function (i: Int, j: Int) -> rat_mul(int_rat(i), int_rat(j)) == int_rat(i * j) {
-    rat_mul_fraction(i, 1, j, 1, _, _)
+public rational_product_of_integers_is_integer_product = function (i: Integer, j: Integer) -> rational_product(rational_of_integer(i), rational_of_integer(j)) == rational_of_integer(i * j) {
+    rational_product_of_fractions_multiplies_parts(i, 1, j, 1, _, _)
 };
 
 // ---- More laws of the order ----------------------------------------------------
 
-pub int_mul_neg_left = function (x: Int, y: Int) -> int_negation(x) * y == int_negation(x * y) {
-    zero: x + int_negation(x) == 0 = _;
-    spread = int_mul_add_left(x, int_negation(x), y);
+public integer_negation_moves_out_of_product = function (x: Integer, y: Integer) -> integer_negation(x) * y == integer_negation(x * y) {
+    zero: x + integer_negation(x) == 0 = _;
+    spread = integer_product_distributes_over_left_sum(x, integer_negation(x), y);
     gone = congruence(function (u) { u * y }, zero);
     _
 };
 
 // Negation turns the order.
-pub rat_neg_le = function (x: Rational, y: Rational, le: RationalLessOrEqual(rat_neg(x), rat_neg(y))) -> RationalLessOrEqual(y, x) {
-    Dx = Int.NonNegative(rat_bottom(x));
-    Dy = Int.NonNegative(rat_bottom(y));
-    tops: rat_top(rat_neg(x)) * .NonNegative(rat_bottom(rat_neg(y))) <= rat_top(rat_neg(y)) * .NonNegative(rat_bottom(rat_neg(x))) = le;
-    a = congruence(function (t) { int_mul(t, .NonNegative(rat_bottom(rat_neg(y)))) }, rat_top_neg(x));
-    b = congruence(function (m) { int_negation(rat_top(x)) * Int.NonNegative(m) }, rat_bottom_neg(y));
-    c = congruence(function (t) { int_mul(t, .NonNegative(rat_bottom(rat_neg(x)))) }, rat_top_neg(y));
-    d = congruence(function (m) { int_negation(rat_top(y)) * Int.NonNegative(m) }, rat_bottom_neg(x));
-    e = int_mul_neg_left(rat_top(x), Dy);
-    f = int_mul_neg_left(rat_top(y), Dx);
+public rational_negation_reverses_less_or_equal = function (x: Rational, y: Rational, less_or_equal: RationalLessOrEqual(rational_negation(x), rational_negation(y))) -> RationalLessOrEqual(y, x) {
+    Dx = Integer.NonNegative(rational_bottom(x));
+    Dy = Integer.NonNegative(rational_bottom(y));
+    tops: rational_top(rational_negation(x)) * .NonNegative(rational_bottom(rational_negation(y))) <= rational_top(rational_negation(y)) * .NonNegative(rational_bottom(rational_negation(x))) = less_or_equal;
+    a = congruence(function (t) { integer_product(t, .NonNegative(rational_bottom(rational_negation(y)))) }, rational_top_of_negation_is_negated_top(x));
+    b = congruence(function (m) { integer_negation(rational_top(x)) * Integer.NonNegative(m) }, rational_bottom_of_negation_is_bottom(y));
+    c = congruence(function (t) { integer_product(t, .NonNegative(rational_bottom(rational_negation(x)))) }, rational_top_of_negation_is_negated_top(y));
+    d = congruence(function (m) { integer_negation(rational_top(y)) * Integer.NonNegative(m) }, rational_bottom_of_negation_is_bottom(x));
+    e = integer_negation_moves_out_of_product(rational_top(x), Dy);
+    f = integer_negation_moves_out_of_product(rational_top(y), Dx);
     _
 };
 
 // A rational whose half is at most its double is at or above zero.
-pub rat_half_le_double = function (y: Rational, le: RationalLessOrEqual(rat_mul(y, rat_fraction(1, 2)), rat_mul(y, int_rat(2)))) -> RationalLessOrEqual(.Zero, y) {
-    whole = rat_fraction_top_bottom(x = y);
-    pos = rat_bottom_pos(y);
-    match rat_top(y) {
+public rational_half_at_most_double_gives_nonnegative = function (y: Rational, less_or_equal: RationalLessOrEqual(rational_product(y, rational_fraction(1, 2)), rational_product(y, rational_of_integer(2)))) -> RationalLessOrEqual(.Zero, y) {
+    whole = rational_fraction_rebuilds_rational(x = y);
+    positive = rational_bottom_is_positive(y);
+    match rational_top(y) {
         .NonNegative(a) {
-            top: rat_top(y) == .NonNegative(a) = _;
-            spelled: rat_fraction(.NonNegative(a), rat_bottom(y)) == y = transitivity(congruence(function (t) { rat_fraction(t, rat_bottom(y)) }, symmetry(top)), whole);
-            cross: int_mul(0, .NonNegative(rat_bottom(y))) <= .NonNegative(a) * .NonNegative(1) = _;
-            cast(value = rat_le_fraction(0, 1, .NonNegative(a), rat_bottom(y), _, pos, cross), Family = function (v) { RationalLessOrEqual(.Zero, v) }, eq = spelled)
+            top: rational_top(y) == .NonNegative(a) = _;
+            spelled: rational_fraction(.NonNegative(a), rational_bottom(y)) == y = transitivity(congruence(function (t) { rational_fraction(t, rational_bottom(y)) }, symmetry(top)), whole);
+            cross: integer_product(0, .NonNegative(rational_bottom(y))) <= .NonNegative(a) * .NonNegative(1) = _;
+            cast(value = cross_less_or_equal_gives_fraction_less_or_equal(0, 1, .NonNegative(a), rational_bottom(y), _, positive, cross), Family = function (v) { RationalLessOrEqual(.Zero, v) }, equal = spelled)
         }
         .Negative(p) {
-            top: rat_top(y) == .Negative(p) = _;
-            n = Nat.Succ(p);
-            d = rat_bottom(y);
-            z = rat_fraction(.NonNegative(n), d);
-            spelled: rat_fraction(.Negative(p), d) == y = transitivity(congruence(function (t) { rat_fraction(t, d) }, symmetry(top)), whole);
-            turned: rat_neg(z) == y = transitivity(rat_fraction_neg(.NonNegative(n), d), spelled);
-            half = rat_fraction(1, 2);
-            two = int_rat(2);
-            left = transitivity(congruence(function (v) { rat_mul(v, half) }, symmetry(turned)), rat_mul_neg(z, half));
-            right = transitivity(congruence(function (v) { rat_mul(v, two) }, symmetry(turned)), rat_mul_neg(z, two));
-            negated: RationalLessOrEqual(rat_neg(rat_mul(z, half)), rat_neg(rat_mul(z, two))) = cast(
-                value = cast(value = le, Family = function (v) { RationalLessOrEqual(v, rat_mul(y, two)) }, eq = left),
-                Family = function (v) { RationalLessOrEqual(rat_neg(rat_mul(z, half)), v) },
-                eq = right,
+            top: rational_top(y) == .Negative(p) = _;
+            n = Natural.Successor(p);
+            d = rational_bottom(y);
+            z = rational_fraction(.NonNegative(n), d);
+            spelled: rational_fraction(.Negative(p), d) == y = transitivity(congruence(function (t) { rational_fraction(t, d) }, symmetry(top)), whole);
+            turned: rational_negation(z) == y = transitivity(rational_negation_of_fraction_negates_top(.NonNegative(n), d), spelled);
+            half = rational_fraction(1, 2);
+            two = rational_of_integer(2);
+            left = transitivity(congruence(function (v) { rational_product(v, half) }, symmetry(turned)), rational_negation_moves_out_of_product(z, half));
+            right = transitivity(congruence(function (v) { rational_product(v, two) }, symmetry(turned)), rational_negation_moves_out_of_product(z, two));
+            negated: RationalLessOrEqual(rational_negation(rational_product(z, half)), rational_negation(rational_product(z, two))) = cast(
+                value = cast(value = less_or_equal, Family = function (v) { RationalLessOrEqual(v, rational_product(y, two)) }, equal = left),
+                Family = function (v) { RationalLessOrEqual(rational_negation(rational_product(z, half)), v) },
+                equal = right,
             );
-            flipped = rat_neg_le(rat_mul(z, half), rat_mul(z, two), negated);
-            m1 = rat_mul_fraction(.NonNegative(n), d, 1, 2, pos, _);
-            m2 = rat_mul_fraction(.NonNegative(n), d, 2, 1, pos, _);
-            spelled_le: RationalLessOrEqual(rat_fraction(.NonNegative(n) * 2, d * 1), rat_fraction(.NonNegative(n) * 1, d * 2)) = cast(
-                value = cast(value = flipped, Family = function (v) { RationalLessOrEqual(v, rat_mul(z, half)) }, eq = m2),
-                Family = function (v) { RationalLessOrEqual(rat_fraction(.NonNegative(n) * 2, d * 1), v) },
-                eq = m1,
+            flipped = rational_negation_reverses_less_or_equal(rational_product(z, half), rational_product(z, two), negated);
+            m1 = rational_product_of_fractions_multiplies_parts(.NonNegative(n), d, 1, 2, positive, _);
+            m2 = rational_product_of_fractions_multiplies_parts(.NonNegative(n), d, 2, 1, positive, _);
+            spelled_less_or_equal: RationalLessOrEqual(rational_fraction(.NonNegative(n) * 2, d * 1), rational_fraction(.NonNegative(n) * 1, d * 2)) = cast(
+                value = cast(value = flipped, Family = function (v) { RationalLessOrEqual(v, rational_product(z, half)) }, equal = m2),
+                Family = function (v) { RationalLessOrEqual(rational_fraction(.NonNegative(n) * 2, d * 1), v) },
+                equal = m1,
             );
-            cross = rat_fraction_le(.NonNegative(n) * 2, d * 1, .NonNegative(n) * 1, d * 2, _, _, spelled_le);
+            cross = fraction_less_or_equal_gives_cross_less_or_equal(.NonNegative(n) * 2, d * 1, .NonNegative(n) * 1, d * 2, _, _, spelled_less_or_equal);
             X = n * d;
-            one = mul_swap(n, 2, d, 2);
-            two_ = mul_swap(n, 1, d, 1);
-            some = mul_pos(n, d, _, pos);
+            one = natural_product_swaps_middle_factors(n, 2, d, 2);
+            two_ = natural_product_swaps_middle_factors(n, 1, d, 1);
+            some = natural_product_of_positives_is_positive(n, d, _, positive);
             flat: n * 2 * { d * 2 } <= n * 1 * { d * 1 } = _;
             absurd()
         }

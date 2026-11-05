@@ -33,7 +33,7 @@ use crate::unify::Mismatch;
 enum Former {
     /// A `type`: an inductive type former.
     Inductive(TypeConId),
-    /// A declared former: an `axiom` or an `extern` whose type is a function
+    /// A declared former: an `axiom` or an `external` whose type is a function
     /// type to `Type`, and a stuck call of one.
     Declared(GlobalId),
 }
@@ -698,7 +698,7 @@ fn steps_under<'r>(
 }
 
 /// Whether two types of this former are the same type only at the same
-/// arguments: a `type`, `Ref` and `Array` (`lang.md` 3.4). Under one of
+/// arguments: a `type`, `Pointer` and `Array` (`lang.md` 3.4). Under one of
 /// these a `Type` argument that differs is read argument by argument.
 fn taken_apart<'r>(ctx: &Ctx<'_, 'r>, former: Former) -> bool {
     let builtins = ctx.cx().signature().builtins();
@@ -833,7 +833,7 @@ fn applied_forced<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<
             args: args.to_vec(),
         }),
         // A global is a former when its type ends in `Type`: an `axiom`, an
-        // `extern`, a definition of a function type to `Type`, or a forward
+        // `external`, a definition of a function type to `Type`, or a forward
         // declaration of one. A global whose type ends in anything else gives
         // back a value, so a difference found in a call of it is a difference
         // of that value and not of a type former.
@@ -998,7 +998,7 @@ fn depends_later<'r>(
 /// arguments as this step holds them and `x` at the place
 /// (`lang.md` 3.4). Where the step is inside a `Type` argument of other
 /// formers, each of `around` is written around it, the outermost first:
-/// `function (x) { Ref(Array(T, x)); }`.
+/// `function (x) { Pointer(Array(T, x)); }`.
 ///
 /// The body stands under one binder more than the context, so every argument is
 /// written out again at that depth.
@@ -1087,7 +1087,7 @@ fn family_binder<'r>(ctx: &Ctx<'_, 'r>, cast: GlobalId) -> (Mark, bool) {
     let Some(Term::Pi(telescope, _, _)) = store.term(decl.ty) else {
         return fallback;
     };
-    // `cast(T, from, to, Family, value, eq)` of the prelude: the family is the
+    // `cast(T, from, to, Family, value, equal)` of the prelude: the family is the
     // fourth parameter, and it is a function of one argument.
     let Some(shape) = store.telescope(telescope).and_then(|list| list.get(3)) else {
         return fallback;

@@ -1,12 +1,12 @@
 // No state goes down structurally, so the checker tries the list of
-// lang.md 2.8 in order, and the first entry is `truncated_difference(nat(b), nat(a))` for a
+// lang.md 2.8 in order, and the first entry is `truncated_difference(natural(b), natural(a))` for a
 // test `a < b` with a side that leaves. Here the test is `lower < upper`, its
 // `.No` side leaves, and the measure is the width of the range.
-// The holes: the sum `lower + 1` needs `Lt(add(nat(lower), 1), power_of_two(64))`, from
-// `nonempty` and the bound on `nat(upper)`; the call owes the decrease, which
+// The holes: the sum `lower + 1` needs `NaturalLess(natural_sum(natural(lower), 1), power_of_two(64))`, from
+// `nonempty` and the bound on `natural(upper)`; the call owes the decrease, which
 // `nonempty` gives.
 
-pub count_up = function (upper: u64) -> u64 {
+public count_up = function (upper: u64) -> u64 {
     loop (lower: u64 = 0, upper) {
         .Yes(proof = nonempty) = lower < upper else {
             .No { lower }

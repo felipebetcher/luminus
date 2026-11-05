@@ -69,7 +69,7 @@ struct Item {
     owner: Option<String>,
     name: String,
     kind: Kind,
-    /// Seen outside its module: `pub` or `pub(...)`.
+    /// Seen outside its module: `public` or `public(...)`.
     shared: bool,
     /// The file, relative to `compiler/crates`, and the 1-based line.
     file: String,
@@ -286,7 +286,7 @@ fn impl_owner(trimmed: &str) -> Option<String> {
     if let Some(at) = rest.rfind(" for ") {
         rest = rest[at + " for ".len()..].trim_start();
     }
-    let rest = rest.trim_start_matches('&').trim_start_matches("mut ");
+    let rest = rest.trim_start_matches('&').trim_start_matches("mutable ");
     let head: String = rest
         .chars()
         .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == ':')
@@ -319,14 +319,14 @@ fn skip_generics(text: &str) -> &str {
 /// Whether a line opens an item, and then whether it is seen outside its
 /// module, its kind and its name.
 fn item_head(trimmed: &str) -> Option<(bool, Kind, String)> {
-    let (shared, mut rest) = if let Some(rest) = trimmed.strip_prefix("pub(") {
+    let (shared, mut rest) = if let Some(rest) = trimmed.strip_prefix("public(") {
         (true, rest.split_once(") ")?.1)
-    } else if let Some(rest) = trimmed.strip_prefix("pub ") {
+    } else if let Some(rest) = trimmed.strip_prefix("public ") {
         (true, rest)
     } else {
         (false, trimmed)
     };
-    for qualifier in ["const ", "async ", "unsafe ", "extern \"C\" "] {
+    for qualifier in ["constant ", "async ", "unsafe ", "external \"C\" "] {
         rest = rest.strip_prefix(qualifier).unwrap_or(rest);
     }
     let (kind, rest) = if let Some(rest) = rest.strip_prefix("fn ") {
@@ -574,7 +574,7 @@ fn answered(item: &Item, path: &str, crates: &Path, every: &[Item], at: &str) ->
 
 #[test]
 fn a_routine_with_a_body_and_no_cost_is_refused() {
-    let text = "/// Reads.\npub fn read() {\n    a();\n    b();\n    c();\n    d();\n}\n";
+    let text = "/// Reads.\npublic fn read() {\n    a();\n    b();\n    c();\n    d();\n}\n";
     let found = items("lus_core/src/eval.rs", text);
     let wrong = faults(&found[0], Path::new("."), &found);
     assert_eq!(wrong.len(), 1, "{wrong:?}");
@@ -583,7 +583,7 @@ fn a_routine_with_a_body_and_no_cost_is_refused() {
 
 #[test]
 fn sections_out_of_order_are_refused() {
-    let text = "/// Reads.\n///\n/// # Mirrors\n///\n/// [`b`]\n///\n/// # Cost\n///\n/// Once.\npub fn read() {}\n";
+    let text = "/// Reads.\n///\n/// # Mirrors\n///\n/// [`b`]\n///\n/// # Cost\n///\n/// Once.\npublic fn read() {}\n";
     let found = items("lus_core/src/eval.rs", text);
     let wrong = faults(&found[0], Path::new("."), &found);
     assert!(
@@ -594,7 +594,7 @@ fn sections_out_of_order_are_refused() {
 
 #[test]
 fn a_name_in_called_by_is_a_link() {
-    let text = "/// Reads.\n///\n/// # Called by\n///\n/// `run`.\npub fn read() {}\n";
+    let text = "/// Reads.\n///\n/// # Called by\n///\n/// `run`.\npublic fn read() {}\n";
     let found = items("lus_core/src/eval.rs", text);
     let wrong = faults(&found[0], Path::new("."), &found);
     assert!(
@@ -606,8 +606,8 @@ fn a_name_in_called_by_is_a_link() {
 #[test]
 fn a_mirror_in_another_crate_names_this_one_back() {
     let core =
-        "/// Decides.\n///\n/// # Mirrors\n///\n/// `lus_kernel::conv::conv`.\npub fn conv() {}\n";
-    let kernel = "/// Checks.\npub fn conv() {}\n";
+        "/// Decides.\n///\n/// # Mirrors\n///\n/// `lus_kernel::conv::conv`.\npublic fn conv() {}\n";
+    let kernel = "/// Checks.\npublic fn conv() {}\n";
     let mut found = items("lus_core/src/conv.rs", core);
     found.extend(items("lus_kernel/src/conv.rs", kernel));
     let wrong = faults(&found[0], Path::new("."), &found);
@@ -629,7 +629,7 @@ fn a_method_is_named_through_its_type() {
 #[test]
 fn a_test_module_is_skipped() {
     let text =
-        "#[cfg(test)]\nmod tests {\n    pub fn helper() {}\n}\n/// Kept.\npub fn kept() {}\n";
+        "#[cfg(test)]\nmod tests {\n    pub fn helper() {}\n}\n/// Kept.\npublic fn kept() {}\n";
     let found = items("lus_core/src/eval.rs", text);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].name, "kept");

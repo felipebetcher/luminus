@@ -3,6 +3,6 @@
 // follows it from a fixed parameter. Nothing after it is a call that passes
 // no more, which is no error.
 
-extern first: function (..., b: u64) -> (n: u64);   //~ ERROR LUS0001
-extern twice: function (a: u64, ..., b: u64, ..., c: u64) -> (n: u64);   //~ ERROR LUS0001
-extern none_after: function (a: u64, ...) -> (n: u64);
+external first: function (..., b: u64) -> (n: u64);   //~ ERROR LUS0001
+external twice: function (a: u64, ..., b: u64, ..., c: u64) -> (n: u64);   //~ ERROR LUS0001
+external none_after: function (a: u64, ...) -> (n: u64);

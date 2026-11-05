@@ -244,7 +244,7 @@ impl Recursive {
         Recursive { p, list }
     }
 
-    /// Declares `name: function (T: Type) -> Nat` with no body yet.
+    /// Declares `name: function (T: Type) -> Natural` with no body yet.
     fn declare(&mut self, name: &str) -> GlobalId {
         let sort = self.p.b.sort();
         let t = self.p.b.erased("T", sort);
@@ -353,7 +353,7 @@ fn a_definition_that_calls_itself_at_a_larger_type_is_refused() {
 #[test]
 fn a_recursion_at_a_larger_type_names_its_types_as_the_source_writes_them() {
     let region = Region::new();
-    // f(T) calls f(List(T)), first at `u8 = Integer(.Unsigned, .W8)`. Both
+    // f(T) calls f(List(T)), first at `u8 = MachineInteger(.Unsigned, .Bits8)`. Both
     // instances are written with `u8`, not with the type it unfolds to, and
     // the call is still found to ask for a larger type.
     let mut r = Recursive::new();
@@ -467,7 +467,7 @@ fn a_call_at_the_same_type_or_a_smaller_one_is_no_recursion_at_a_larger_type() {
     let mut levels = r.p.b.level_graph();
     let mut cx = r.p.b.take_cx(&region);
     let mut instances = ok(Instances::new(&cx));
-    // f(List(Nat)) calls f(Nat), which is smaller, and f(Nat) calls itself.
+    // f(List(Natural)) calls f(Natural), which is smaller, and f(Natural) calls itself.
     let at_list = closed(&cx, list_of_nat);
     let first =
         ok(instances.instance_of(&mut cx, &mut levels, &Scope::new(&region), f, &[at_list]));
@@ -560,7 +560,7 @@ fn two_definitions_of_one_name_get_two_names() {
 // ---- recursion over two types, and the bound ------------------------------------
 
 impl Recursive {
-    /// Declares `name: function (A: Type, B: Type) -> Nat` with no body yet.
+    /// Declares `name: function (A: Type, B: Type) -> Natural` with no body yet.
     fn declare2(&mut self, name: &str) -> GlobalId {
         let sort = self.p.b.sort();
         let a = self.p.b.erased("A", sort);
@@ -629,7 +629,7 @@ fn run_calls(
 
 #[test]
 fn a_swap_of_two_types_ends() {
-    // f(A, B) calls f(B, A): f(Nat, Tag) and f(Tag, Nat), and no more.
+    // f(A, B) calls f(B, A): f(Natural, Tag) and f(Tag, Natural), and no more.
     let mut r = Recursive::new();
     let f = r.declare2("f");
     let (a, b) = (r.p.b.var(1), r.p.b.var(0));
@@ -641,8 +641,8 @@ fn a_swap_of_two_types_ends() {
 
 #[test]
 fn a_swap_that_grows_one_side_is_refused() {
-    // f(A, B) calls f(B, List(A)): f(Nat, Tag), f(Tag, List(Nat)), then
-    // f(List(Nat), List(Tag)), larger than the first at both places.
+    // f(A, B) calls f(B, List(A)): f(Natural, Tag), f(Tag, List(Natural)), then
+    // f(List(Natural), List(Tag)), larger than the first at both places.
     let mut r = Recursive::new();
     let f = r.declare2("f");
     let (a, b) = (r.p.b.var(1), r.p.b.var(0));

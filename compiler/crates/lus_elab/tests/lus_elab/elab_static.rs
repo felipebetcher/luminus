@@ -18,7 +18,7 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
 }
 
 /// The cell every program here has.
-const COUNTER: &str = "pub counter = memory.static(value = 0, T = u64);\n";
+const COUNTER: &str = "public counter = memory.static(value = 0, T = u64);\n";
 
 /// `main` writes the cell and reads it back with the access it holds from
 /// its first statement, and leaves that access at its `}`.
@@ -26,10 +26,10 @@ const COUNTER: &str = "pub counter = memory.static(value = 0, T = u64);\n";
 fn a_static_cell_is_read_and_written_through_its_access_in_main() {
     let text = format!(
         "{COUNTER}\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
-         \x20   before = counter.deref;\n\
-         \x20   mut counter.deref = 5;\n\
-         \x20   after = counter.deref;\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
+         \x20   before = counter.dereference;\n\
+         \x20   mutable counter.dereference = 5;\n\
+         \x20   after = counter.dereference;\n\
          }};\n"
     );
     let out = passes(
@@ -37,7 +37,7 @@ fn a_static_cell_is_read_and_written_through_its_access_in_main() {
         &text,
     );
     assert!(
-        out.dump.contains("static counter : Ref(u64)"),
+        out.dump.contains("static counter : Pointer(u64)"),
         "{}",
         out.dump
     );
@@ -50,12 +50,12 @@ fn a_static_cell_is_read_and_written_through_its_access_in_main() {
     // one with the content `5`.
     assert!(
         out.dump
-            .contains("Access(u64, counter, Init(u64, 0), 1) = the access to `counter`"),
+            .contains("Access(u64, counter, Initialized(u64, 0), 1) = the access to `counter`"),
         "{}",
         out.dump
     );
     assert!(
-        out.dump.contains("Access(u64, counter, Init(u64, 5), 1)"),
+        out.dump.contains("Access(u64, counter, Initialized(u64, 5), 1)"),
         "{}",
         out.dump
     );
@@ -69,11 +69,11 @@ fn a_function_takes_the_access_and_gives_it_back() {
         "{COUNTER}\
          fill = function (value: ghost u64, access: Access(counter, value))\n\
          \x20   -> (access: Access(counter, 7)) {{\n\
-         \x20   mut counter.deref = 7;\n\
+         \x20   mutable counter.dereference = 7;\n\
          }};\n\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
          \x20   fill();\n\
-         \x20   seven = counter.deref;\n\
+         \x20   seven = counter.dereference;\n\
          }};\n"
     );
     passes("a_function_takes_the_access_and_gives_it_back", &text);
@@ -86,7 +86,7 @@ fn a_call_of_static_inside_a_function_is_refused() {
     let out = fails(
         "a_call_of_static_inside_a_function_is_refused",
         "LUS2029",
-        "pub make = function () -> Ref(u64) {\n\
+        "public make = function () -> Pointer(u64) {\n\
          \x20   memory.static(value = 0, T = u64)\n\
          };\n",
     );
@@ -100,7 +100,7 @@ fn a_call_of_static_inside_a_value_at_the_top_level_is_refused() {
     fails(
         "a_call_of_static_inside_a_value_at_the_top_level_is_refused",
         "LUS2029",
-        "pub maybe: Option(Ref(u64)) = .Some(value = memory.static(value = 0, T = u64));\n",
+        "public maybe: Option(Pointer(u64)) = .Some(value = memory.static(value = 0, T = u64));\n",
     );
 }
 
@@ -110,21 +110,21 @@ fn a_call_of_static_inside_a_value_at_the_top_level_is_refused() {
 fn two_cells_are_two_addresses() {
     let out = passes(
         "two_cells_are_two_addresses",
-        "pub left = memory.static(value = 0, T = u64);\n\
-         pub right = memory.static(value = 0, T = u64);\n\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
-         \x20   mut left.deref = 1;\n\
-         \x20   still = right.deref;\n\
+        "public left = memory.static(value = 0, T = u64);\n\
+         public right = memory.static(value = 0, T = u64);\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
+         \x20   mutable left.dereference = 1;\n\
+         \x20   still = right.dereference;\n\
          };\n",
     );
     assert!(
-        out.dump.contains("Access(u64, left, Init(u64, 1), 1)"),
+        out.dump.contains("Access(u64, left, Initialized(u64, 1), 1)"),
         "{}",
         out.dump
     );
     assert!(
         out.dump.contains(
-            "read(u64, right, Init(u64, 0), 1, Full(u64, 0, _), the access to `right`'1)"
+            "read(u64, right, Initialized(u64, 0), 1, Full(u64, 0, _), the access to `right`'1)"
         ),
         "{}",
         out.dump
@@ -138,9 +138,9 @@ fn two_cells_are_not_equal_by_computation() {
     fails(
         "two_cells_are_not_equal_by_computation",
         "LUS2001",
-        "pub left = memory.static(value = 0, T = u64);\n\
-         pub right = memory.static(value = 0, T = u64);\n\
-         pub same: Equal(left, right) = .Refl;\n",
+        "public left = memory.static(value = 0, T = u64);\n\
+         public right = memory.static(value = 0, T = u64);\n\
+         public same: Equal(left, right) = .Reflexivity;\n",
     );
 }
 
@@ -152,10 +152,10 @@ fn the_access_to_one_cell_does_not_read_another() {
     fails(
         "the_access_to_one_cell_does_not_read_another",
         "LUS4018",
-        "pub left = memory.static(value = 0, T = u64);\n\
-         pub right = memory.static(value = 0, T = u64);\n\
+        "public left = memory.static(value = 0, T = u64);\n\
+         public right = memory.static(value = 0, T = u64);\n\
          peek = function (value: ghost u64, access: Access(left, value)) -> (got: u64, access) {\n\
-         \x20   (got = right.deref, access)\n\
+         \x20   (got = right.dereference, access)\n\
          };\n",
     );
 }
@@ -166,8 +166,8 @@ fn the_access_to_one_cell_does_not_read_another() {
 fn a_write_with_no_access_in_scope_is_refused() {
     let text = format!(
         "{COUNTER}\
-         pub reset = function (to: u64) -> u64 {{\n\
-         \x20   mut counter.deref = to;\n\
+         public reset = function (to: u64) -> u64 {{\n\
+         \x20   mutable counter.dereference = to;\n\
          \x20   to\n\
          }};\n"
     );
@@ -183,8 +183,8 @@ fn a_write_with_no_access_in_scope_is_refused() {
 fn a_write_through_a_part_of_the_access_is_refused() {
     let text = format!(
         "{COUNTER}\
-         pub reset = function (value: ghost u64, read: Access(counter, value, 1/2)) -> (read) {{\n\
-         \x20   mut counter.deref = 0;\n\
+         public reset = function (value: ghost u64, read: Access(counter, value, 1/2)) -> (read) {{\n\
+         \x20   mutable counter.dereference = 0;\n\
          }};\n"
     );
     fails(
@@ -200,7 +200,7 @@ fn a_write_through_a_part_of_the_access_is_refused() {
 fn a_function_that_is_not_main_does_not_leave_the_access() {
     let text = format!(
         "{COUNTER}\
-         pub drop = function (value: ghost u64, access: Access(counter, value)) {{\n\
+         public drop = function (value: ghost u64, access: Access(counter, value)) {{\n\
          }};\n"
     );
     fails(
@@ -210,26 +210,26 @@ fn a_function_that_is_not_main_does_not_leave_the_access() {
     );
 }
 
-/// What the cell starts with is computed as a `const` is: the term is
+/// What the cell starts with is computed as a `constant` is: the term is
 /// closed, and the access says the value form it computes to.
 #[test]
 fn the_value_is_computed_by_the_checker() {
     let out = passes(
         "the_value_is_computed_by_the_checker",
         "second = function (a: u64, b: u64) -> u64 { b };\n\
-         pub steps = memory.static(value = second(a = 1, b = 2), T = u64);\n\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
-         \x20   now = steps.deref;\n\
+         public steps = memory.static(value = second(a = 1, b = 2), T = u64);\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
+         \x20   now = steps.dereference;\n\
          };\n",
     );
     assert!(
-        out.dump.contains("steps = static(u64, const second(1, 2))"),
+        out.dump.contains("steps = static(u64, constant second(1, 2))"),
         "{}",
         out.dump
     );
     assert!(
         out.dump
-            .contains("Access(u64, steps, Init(u64, 2), 1) = the access to `steps`"),
+            .contains("Access(u64, steps, Initialized(u64, 2), 1) = the access to `steps`"),
         "{}",
         out.dump
     );
@@ -239,10 +239,10 @@ fn the_value_is_computed_by_the_checker() {
 
 /// A record in a cell, a table and a record that are constants.
 const PLACES: &str = "\
-pub Pair = type { Pair(left: u64, right: u64) };\n\
-pub cell = memory.static(value = .Pair(left = 5, right = 6), T = Pair);\n\
-pub table: Array(u64, 4) = [1, 2, 4, 8];\n\
-pub pair: Pair = .Pair(left = 3, right = 4);\n";
+public Pair = type { Pair(left: u64, right: u64) };\n\
+public cell = memory.static(value = .Pair(left = 5, right = 6), T = Pair);\n\
+public table: Array(u64, 4) = [1, 2, 4, 8];\n\
+public pair: Pair = .Pair(left = 3, right = 4);\n";
 
 /// The address of a field of a cell of static memory is a value form: the
 /// field is written and read through it, the access to the cell is cut by
@@ -251,10 +251,10 @@ pub pair: Pair = .Pair(left = 3, right = 4);\n";
 fn a_field_of_a_static_cell_is_written_and_read_through_its_address() {
     let text = format!(
         "{PLACES}\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
-         \x20   at = cell.left.ref;\n\
-         \x20   mut at.deref = 9;\n\
-         \x20   got = at.deref;\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
+         \x20   at = cell.left.pointer;\n\
+         \x20   mutable at.dereference = 9;\n\
+         \x20   got = at.dereference;\n\
          \x20   other = cell.right;\n\
          }};\n"
     );
@@ -263,30 +263,30 @@ fn a_field_of_a_static_cell_is_written_and_read_through_its_address() {
         &text,
     );
     assert!(
-        out.dump.contains("Ref(u64) = cell.left.ref"),
+        out.dump.contains("Pointer(u64) = cell.left.pointer"),
         "{}",
         out.dump
     );
 }
 
 /// A definition at the top level may be such an address: it writes no
-/// `const`, and a mention of it is the address.
+/// `constant`, and a mention of it is the address.
 #[test]
 fn an_address_inside_a_static_cell_is_a_definition_at_the_top_level() {
     let text = format!(
         "{PLACES}\
-         pub left_at = cell.left.ref;\n\
-         pub same: Equal(left_at, cell.left.ref) = .Refl;\n\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
-         \x20   mut left_at.deref = 9;\n\
-         \x20   got = left_at.deref;\n\
+         public left_at = cell.left.pointer;\n\
+         public same: Equal(left_at, cell.left.pointer) = .Reflexivity;\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
+         \x20   mutable left_at.dereference = 9;\n\
+         \x20   got = left_at.dereference;\n\
          }};\n"
     );
     let out = passes(
         "an_address_inside_a_static_cell_is_a_definition_at_the_top_level",
         &text,
     );
-    assert!(out.dump.contains("left_at : Ref(u64)"), "{}", out.dump);
+    assert!(out.dump.contains("left_at : Pointer(u64)"), "{}", out.dump);
 }
 
 /// The address of a field of a constant is read through the `Frozen` of
@@ -295,19 +295,19 @@ fn an_address_inside_a_static_cell_is_a_definition_at_the_top_level() {
 fn a_field_of_a_constant_is_read_through_its_address() {
     let text = format!(
         "{PLACES}\
-         pub right_of = function () -> u64 {{\n\
-         \x20   at = pair.right.ref;\n\
-         \x20   at.deref\n\
+         public right_of = function () -> u64 {{\n\
+         \x20   at = pair.right.pointer;\n\
+         \x20   at.dereference\n\
          }};\n"
     );
     let out = passes("a_field_of_a_constant_is_read_through_its_address", &text);
-    assert!(out.dump.contains("pair.ref.right.ref"), "{}", out.dump);
+    assert!(out.dump.contains("pair.pointer.right.pointer"), "{}", out.dump);
     assert!(out.dump.contains("thaw("), "{}", out.dump);
 }
 
 /// The example of `lang.md` 2.15: an address loaded from a table of
 /// addresses has no `Frozen` of its own, and the erased function beside the
-/// table gives the one its `.ref` made. 3.2 reads the address loaded as the
+/// table gives the one its `.pointer` made. 3.2 reads the address loaded as the
 /// read wrote it, and `found.same` with the content of `bounds` says it is
 /// `found.at`: the `Frozen` in the field `found.frozen` answers the read.
 #[test]
@@ -316,31 +316,31 @@ fn an_address_loaded_from_a_table_is_read_through_the_frozen_beside_it() {
         "an_address_loaded_from_a_table_is_read_through_the_frozen_beside_it",
         "low: u64 = 10;\n\
          high: u64 = 20;\n\
-         bounds: Array(Ref(u64), 2) = [low.ref, high.ref];\n\
-         Bound = function (i: Nat) -> Type {\n\
+         bounds: Array(Pointer(u64), 2) = [low.pointer, high.pointer];\n\
+         Bound = function (i: Natural) -> Type {\n\
          \x20   (\n\
-         \x20       at: Ref(u64),\n\
-         \x20       same: .Init(at) == content_at(contents([low.ref, high.ref]), i),\n\
+         \x20       at: Pointer(u64),\n\
+         \x20       same: .Initialized(at) == content_at(contents([low.pointer, high.pointer]), i),\n\
          \x20       value: u64,\n\
-         \x20       frozen: Frozen(at, .Init(value)),\n\
+         \x20       frozen: Frozen(at, .Initialized(value)),\n\
          \x20   )\n\
          };\n\
-         bound_frozen = ghost function (i: Nat, below: i < 2) -> Bound(i) {\n\
+         bound_frozen = ghost function (i: Natural, below: i < 2) -> Bound(i) {\n\
          \x20   match i {\n\
-         \x20       .Zero { (at = low.ref, value = low) }\n\
-         \x20       .Succ(j) {\n\
+         \x20       .Zero { (at = low.pointer, value = low) }\n\
+         \x20       .Successor(j) {\n\
          \x20           match j {\n\
-         \x20               .Zero { (at = high.ref, value = high) }\n\
-         \x20               .Succ(_) { absurd() }\n\
+         \x20               .Zero { (at = high.pointer, value = high) }\n\
+         \x20               .Successor(_) { absurd() }\n\
          \x20           }\n\
          \x20       }\n\
          \x20   }\n\
          };\n\
-         pub bound = function (index: u64, inside: nat(index) < 2) -> u64 {\n\
-         \x20   entry = bounds.ref;\n\
+         public bound = function (index: u64, inside: natural(index) < 2) -> u64 {\n\
+         \x20   entry = bounds.pointer;\n\
          \x20   at = entry[index];\n\
          \x20   found: ghost Bound(index) = bound_frozen(index, inside);\n\
-         \x20   at.deref\n\
+         \x20   at.dereference\n\
          };\n",
     );
     assert!(out.dump.contains("thaw("), "{}", out.dump);
@@ -352,14 +352,14 @@ fn an_address_loaded_from_a_table_is_read_through_the_frozen_beside_it() {
 fn an_element_of_a_constant_at_a_closed_index_is_read_through_its_address() {
     let text = format!(
         "{PLACES}\
-         pub third_at = table[2].ref;\n\
-         pub same: Equal(third_at, table[2].ref) = .Refl;\n\
-         pub third = function () -> u64 {{\n\
-         \x20   at = table[2].ref;\n\
-         \x20   at.deref\n\
+         public third_at = table[2].pointer;\n\
+         public same: Equal(third_at, table[2].pointer) = .Reflexivity;\n\
+         public third = function () -> u64 {{\n\
+         \x20   at = table[2].pointer;\n\
+         \x20   at.dereference\n\
          }};\n\
-         pub by_name = function () -> u64 {{\n\
-         \x20   third_at.deref\n\
+         public by_name = function () -> u64 {{\n\
+         \x20   third_at.dereference\n\
          }};\n"
     );
     let out = passes(
@@ -367,7 +367,7 @@ fn an_element_of_a_constant_at_a_closed_index_is_read_through_its_address() {
         &text,
     );
     assert!(
-        out.dump.contains("at_cell(u64, 4, table.ref, 2)"),
+        out.dump.contains("at_cell(u64, 4, table.pointer, 2)"),
         "{}",
         out.dump
     );
@@ -379,9 +379,9 @@ fn an_element_of_a_constant_at_a_closed_index_is_read_through_its_address() {
 fn a_field_of_a_constant_is_not_written() {
     let text = format!(
         "{PLACES}\
-         pub spoil = function () -> u64 {{\n\
-         \x20   at = pair.right.ref;\n\
-         \x20   mut at.deref = 0;\n\
+         public spoil = function () -> u64 {{\n\
+         \x20   at = pair.right.pointer;\n\
+         \x20   mutable at.dereference = 0;\n\
          \x20   0\n\
          }};\n"
     );
@@ -395,7 +395,7 @@ fn a_field_of_a_constant_is_not_written() {
 fn a_field_is_read_through_a_frozen_on_a_parameter() {
     let text = format!(
         "{PLACES}\
-         pub through = function (at: Ref(Pair), value: ghost Pair, frozen: memory.Frozen(at, value))\n\
+         public through = function (at: Pointer(Pair), value: ghost Pair, frozen: memory.Frozen(at, value))\n\
          \x20   -> u64 {{\n\
          \x20   left = at.left;\n\
          \x20   right = at.right;\n\
@@ -413,9 +413,9 @@ fn a_field_is_read_through_a_frozen_on_a_parameter() {
 fn a_constant_is_read_where_the_access_to_a_cell_is_in_scope() {
     let text = format!(
         "{PLACES}\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
-         \x20   at = table[1].ref;\n\
-         \x20   got = at.deref;\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
+         \x20   at = table[1].pointer;\n\
+         \x20   got = at.dereference;\n\
          }};\n"
     );
     passes(
@@ -430,8 +430,8 @@ fn a_constant_is_read_where_the_access_to_a_cell_is_in_scope() {
 fn an_element_past_the_end_of_a_constant_is_refused() {
     let text = format!(
         "{PLACES}\
-         pub past = function () -> Ref(u64) {{\n\
-         \x20   at = table[5].ref;\n\
+         public past = function () -> Pointer(u64) {{\n\
+         \x20   at = table[5].pointer;\n\
          \x20   at\n\
          }};\n"
     );

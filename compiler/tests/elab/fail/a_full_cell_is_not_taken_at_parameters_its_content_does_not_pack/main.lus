@@ -3,7 +3,7 @@
 // (lang.md 2.10), so it is not given where `Held(other)` is asked.
 
 (Host, puts) = std.effects;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
 Kit = free type { Kit(Gate: tracked Type) };
 
@@ -17,14 +17,14 @@ other: Kit = .Kit(Gate = Shut);
 
 Held = type (K: Kit) { Held(n: u64, m: u64, gate: K.Gate) };
 
-at_other = function (at: Ref(Held(other)), held: ghost Held(other), read: Access(at, held))
+at_other = function (at: Pointer(Held(other)), held: ghost Held(other), read: Access(at, held))
     -> (m: u64, read) {
     (m = at.m)
 };
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
     box: Held(kit) = .Held(n = 3, m = 9, gate = .Open);
-    (m) = at_other(at = box.ref);   //~ ERROR LUS2001
+    (m) = at_other(at = box.pointer);   //~ ERROR LUS2001
     .Held(gate = .Open) = box;
     puts(text = "wrong");
 };

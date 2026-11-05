@@ -273,7 +273,7 @@ pub enum Wrap {
     NotSigned,
 }
 
-/// What an [`Op::Int`] computes of two integers of one width. The sign is
+/// What an [`Operation::Integer`] computes of two integers of one width. The sign is
 /// here and not in the type (`lang.md` 2.12 and 5).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum IntOp {
@@ -410,7 +410,7 @@ impl IntOp {
     }
 }
 
-/// What an [`Op::IntUnary`] computes of one integer. None reads a sign.
+/// What an [`Operation::IntUnary`] computes of one integer. None reads a sign.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum UnaryOp {
     /// Every bit flipped.
@@ -456,7 +456,7 @@ impl UnaryOp {
     }
 }
 
-/// What an [`Op::IntWide`] computes of unsigned integers of one width: a
+/// What an [`Operation::IntWide`] computes of unsigned integers of one width: a
 /// result of twice the width, as its low word and its high word.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum WideOp {
@@ -494,7 +494,7 @@ impl WideOp {
     }
 }
 
-/// What an [`Op::IntChecked`] computes, when its operands allow it.
+/// What an [`Operation::IntChecked`] computes, when its operands allow it.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum CheckedOp {
     /// `a + b`, when the sum fits.
@@ -546,7 +546,7 @@ impl CheckedOp {
     }
 }
 
-/// What an [`Op::IntCompare`] asks of two integers of one width.
+/// What an [`Operation::IntCompare`] asks of two integers of one width.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Compare {
     /// `a < b`, of two unsigned numbers.
@@ -604,7 +604,7 @@ impl Compare {
     }
 }
 
-/// What an [`Op::FloatSign`] does to the sign bit of a float. Each changes
+/// What an [`Operation::FloatSign`] does to the sign bit of a float. Each changes
 /// that bit alone, of a NaN too (`lang.md` 5).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum SignOp {
@@ -640,7 +640,7 @@ impl SignOp {
     }
 }
 
-/// What an [`Op::FloatArith`] computes of floats: the IEEE-754 operation,
+/// What an [`Operation::FloatArith`] computes of floats: the IEEE-754 operation,
 /// rounded to the nearest, a tie to the even one, with no flag of LLVM, so
 /// nothing is contracted or reassociated (`lang.md` 5).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -697,7 +697,7 @@ impl FloatArith {
     }
 }
 
-/// What an [`Op::FloatTest`] asks of the bits of one float.
+/// What an [`Operation::FloatTest`] asks of the bits of one float.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum FloatTest {
     /// The sign bit is set.
@@ -752,7 +752,7 @@ impl FloatTest {
     }
 }
 
-/// What an [`Op::FloatCompare`] asks of two floats: each is false where
+/// What an [`Operation::FloatCompare`] asks of two floats: each is false where
 /// either is a NaN, and holds of -0.0 and +0.0 as of two equal numbers.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum FloatCompare {
@@ -801,7 +801,7 @@ impl FloatCompare {
     }
 }
 
-/// What an [`Op::VectorReduce`] folds the lanes of a vector with. Each is
+/// What an [`Operation::VectorReduce`] folds the lanes of a vector with. Each is
 /// associative and commutative, so the order of the lanes changes nothing.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum ReduceOp {
@@ -871,7 +871,7 @@ impl ReduceOp {
     }
 }
 
-/// The operation of an update in place: `Rmw` of `atomic.lus`, the
+/// The operation of an update in place: `ReadModifyWrite` of `atomic.lus`, the
 /// `atomicrmw` operations of LLVM it lowers to (`lang.md` 4.10).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Rmw {
@@ -889,7 +889,7 @@ impl Rmw {
     /// Every operation, in the order `atomic.lus` declares them.
     pub const ALL: [Rmw; 4] = [Rmw::Add, Rmw::Sub, Rmw::Or, Rmw::And];
 
-    /// The constructor of `Rmw` of `atomic.lus` that names it.
+    /// The constructor of `ReadModifyWrite` of `atomic.lus` that names it.
     pub fn constructor(self) -> &'static str {
         match self {
             Rmw::Add => "Sum",
@@ -1300,7 +1300,7 @@ pub enum CType {
     /// A pointer C reads through and never writes, `const void *` or
     /// `const char *`: a parameter of a fixed C function the backend calls,
     /// the source of `memmove` and `memcpy` and the text of `puts`. A
-    /// `Ref(T)` in the prototype of an extern is `T *`, a `ptr` leaf
+    /// `Pointer(T)` in the prototype of an extern is `T *`, a `ptr` leaf
     /// (`lang.md` 5). It crosses as a `ptr` leaf.
     ConstPtr,
     /// A struct by value, built from its leaves in order.
@@ -1711,7 +1711,7 @@ pub enum Op {
         a: ValueId,
     },
     /// One operation on each pair of lanes of two vectors of the type `ty`:
-    /// what [`Op::Int`] computes of two integers, for an op that
+    /// what [`Operation::Integer`] computes of two integers, for an op that
     /// [`IntOp::on_vectors`]. A shift has a proof that the count of each
     /// lane is below the width.
     VectorInt {
@@ -1725,7 +1725,7 @@ pub enum Op {
         b: ValueId,
     },
     /// One operation on each lane of a vector of the type `ty`: what
-    /// [`Op::IntUnary`] computes of one integer.
+    /// [`Operation::IntUnary`] computes of one integer.
     VectorUnary {
         /// What is computed.
         op: UnaryOp,

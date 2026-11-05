@@ -7,20 +7,20 @@ Flag = linear type { up, down };
 
 Ops = free type { Ops(take: function (n: u64) -> Flag) };
 
-via = function (n: u64, ops: const Ops) -> u64 {
+via = function (n: u64, ops: constant Ops) -> u64 {
     match ops.take(n) {
         .up { 1 }
         .down { 0 }
     }
 };
 
-same = function (n: u64, o: const Ops) -> u64 {
-    t: Equal(via(n = 1, ops = o), via(n = 1, ops = o)) = .Refl;   //~ ERROR LUS4021
+same = function (n: u64, o: constant Ops) -> u64 {
+    t: Equal(via(n = 1, ops = o), via(n = 1, ops = o)) = .Reflexivity;   //~ ERROR LUS4021
     n
 };
 
 // The same through a field a pattern binds from the key.
-by_pattern = function (n: u64, ops: const Ops) -> u64 {
+by_pattern = function (n: u64, ops: constant Ops) -> u64 {
     .Ops(take) = ops;
     match take(n) {
         .up { 1 }
@@ -28,7 +28,7 @@ by_pattern = function (n: u64, ops: const Ops) -> u64 {
     }
 };
 
-kept = function (n: u64, o: const Ops) -> u64 {
-    t: Equal(by_pattern(n = 1, ops = o), by_pattern(n = 1, ops = o)) = .Refl;   //~ ERROR LUS4021
+kept = function (n: u64, o: constant Ops) -> u64 {
+    t: Equal(by_pattern(n = 1, ops = o), by_pattern(n = 1, ops = o)) = .Reflexivity;   //~ ERROR LUS4021
     n
 };

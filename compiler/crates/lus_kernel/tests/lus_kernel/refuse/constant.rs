@@ -1,6 +1,6 @@
-//! `const` and keys (`lang.md` 2.15): a `const` carries the value form its
+//! `constant` and keys (`lang.md` 2.15): a `constant` carries the value form its
 //! closed term computes to, and a key is given, at a call that runs, a value
-//! form or such a `const`. What the key's argument holds counts at the class
+//! form or such a `constant`. What the key's argument holds counts at the class
 //! of the key's type, since the callee uses its value where it uses the key.
 
 use lus_core::ids::{Class, CtorId, GlobalId, TermId, TypeConId};
@@ -17,13 +17,13 @@ fn function(fx: &mut Fx, name: &str, binders: &[Binder], result: TermId, body: T
     fx.define(name, ty, value, false)
 }
 
-/// `extern name: function (binders) -> result;`.
+/// `external name: function (binders) -> result;`.
 fn external(fx: &mut Fx, name: &str, binders: &[Binder], result: TermId) -> GlobalId {
     let ty = fx.b.pi(binders, result);
     fx.declare(name, ty, None, GlobalKind::Extern, false)
 }
 
-/// A binder `name: const ty`, a key.
+/// A binder `name: constant ty`, a key.
 fn key(fx: &mut Fx, name: &str, ty: TermId) -> Binder {
     let mut binder = fx.many(name, ty);
     binder.key = true;
@@ -46,9 +46,9 @@ fn not(fx: &mut Fx) -> GlobalId {
     function(fx, "not", &[b], bool_ty, body)
 }
 
-// ---- a `const` is the value form of its term ---------------------------------
+// ---- a `constant` is the value form of its term ---------------------------------
 
-/// How a test breaks the `const` of `g: Bool = const not(yes);`.
+/// How a test breaks the `constant` of `g: Bool = constant not(yes);`.
 #[derive(Clone, Copy)]
 enum Broken {
     /// Nothing: the value form is `no`.
@@ -105,8 +105,8 @@ fn a_const_whose_term_is_stuck_is_refused() {
     constant(Broken::Stuck).refused(Why::Const);
 }
 
-/// `h = function (b: Bool) -> Bool { const not(b) }`, which carries `no`,
-/// against `const not(yes)`.
+/// `h = function (b: Bool) -> Bool { constant not(b) }`, which carries `no`,
+/// against `constant not(yes)`.
 fn open_term(broken: bool) -> Case {
     let mut fx = Fx::new();
     let not = not(&mut fx);
@@ -132,7 +132,7 @@ fn a_const_whose_term_is_closed_passes() {
     open_term(false).accepted();
 }
 
-// ---- a key is given a value form or a `const` -------------------------------
+// ---- a key is given a value form or a `constant` -------------------------------
 
 /// `One = linear type { mk; }`: owned, and a value form with no token inside.
 fn owned_tag(fx: &mut Fx) -> (TypeConId, CtorId) {
@@ -141,8 +141,8 @@ fn owned_tag(fx: &mut Fx) -> (TypeConId, CtorId) {
     (one, mk)
 }
 
-/// `extern spend: function (t: ty) -> u64;` and
-/// `use_key = function (x: u64, k: const ty) -> u64 { spend(k) }`, which uses
+/// `external spend: function (t: ty) -> u64;` and
+/// `use_key = function (x: u64, k: constant ty) -> u64 { spend(k) }`, which uses
 /// the key's value once at runtime. Both are actions where `ty` is of class
 /// `linear` (rule 6 of `lang.md` 1.3), and `owned` says so.
 fn through_a_key(fx: &mut Fx, ty: TermId, owned: bool) -> (GlobalId, GlobalId) {
@@ -162,7 +162,7 @@ fn through_a_key(fx: &mut Fx, ty: TermId, owned: bool) -> (GlobalId, GlobalId) {
 }
 
 /// The program of a token spent twice, once through a key of class `linear`:
-/// `extern make: function () -> Token; run = function (x: u64) -> u64 {
+/// `external make: function () -> Token; run = function (x: u64) -> u64 {
 /// t = make(); a = use_key(x, k = t); spend(t) }`, against `k = mk` of the
 /// type `One`, a value form, and no second `spend`.
 fn token(broken: bool) -> Case {
@@ -245,9 +245,9 @@ fn an_owned_name_used_once_beside_a_key_given_a_value_form_passes() {
     owned_name(false).accepted();
 }
 
-/// `run = function (x: u64) -> u64 { use_key(x, k = const not(yes)) }`
+/// `run = function (x: u64) -> u64 { use_key(x, k = constant not(yes)) }`
 /// against `k = not(yes)`, a closed term that is neither a value form nor a
-/// `const`, with `use_key` over `Bool`.
+/// `constant`, with `use_key` over `Bool`.
 fn closed_argument(broken: bool) -> Case {
     let mut fx = Fx::new();
     let not = not(&mut fx);
@@ -283,8 +283,8 @@ fn a_key_given_a_const_passes() {
 
 // ---- a key given on as a key -------------------------------------------------
 
-/// `run = function (x: u64, n: const Bool) -> u64 { use_key(x, k = const n) }`,
-/// where the `const` carries `n` itself: each copy of `run` has the value form
+/// `run = function (x: u64, n: constant Bool) -> u64 { use_key(x, k = constant n) }`,
+/// where the `constant` carries `n` itself: each copy of `run` has the value form
 /// of its key there. Against `n: Bool`, a variable of the program.
 fn key_given_on(broken: bool) -> Case {
     let mut fx = Fx::new();

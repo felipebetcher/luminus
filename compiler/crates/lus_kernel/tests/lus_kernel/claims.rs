@@ -13,8 +13,8 @@ use lus_kernel::{Kernel, Why};
 
 use crate::fixture::Fx;
 
-/// A `prop type` of that name, with no parameter or index: a claim
-/// (`lang.md` 1.3, rule 4), declared with the constructors `ctors`, each
+/// A `proposition type` of that name, with no parameter or index: a claim
+/// (`lang.md` 1.3, rule 4), declared with the constructors `constructors`, each
 /// with its fields.
 fn claim(fx: &mut Fx, name: &str, ctors: &[(&str, Vec<Binder>)]) -> (TypeConId, Vec<CtorId>) {
     let name = fx.b.name(name);
@@ -38,7 +38,7 @@ fn claim(fx: &mut Fx, name: &str, ctors: &[(&str, Vec<Binder>)]) -> (TypeConId, 
     (id, made)
 }
 
-/// `Either = prop type { Left, Right }`: a claim of two constructors, so
+/// `Either = proposition type { Left, Right }`: a claim of two constructors, so
 /// two of its proofs are one by the claim alone, not by a single value.
 fn either(fx: &mut Fx) -> (TypeConId, Vec<CtorId>) {
     claim(fx, "Either", &[("Left", Vec::new()), ("Right", Vec::new())])
@@ -72,7 +72,7 @@ fn refl(fx: &Fx) -> CtorId {
     }
 }
 
-/// `Refl(ty, value)`, at `HERE`: a proof of `Equal(ty, value, value)`.
+/// `Reflexivity(ty, value)`, at `HERE`: a proof of `Equal(ty, value, value)`.
 fn refl_of(fx: &mut Fx, ty: TermId, value: TermId) -> TermId {
     let refl = refl(fx);
     let made = fx.ctor_app(refl, &[ty, value]);
@@ -90,9 +90,9 @@ fn says(fx: Fx, global: GlobalId, accepted: bool, why: Why) {
     }
 }
 
-/// `f: function (n: Nat, p: <second>) -> Nat`, declared, and `g = function
-/// (n: Nat, p: <second>, q: <second>) -> Eq(Nat, f(n, p), f(n, q)) {
-/// Refl(Nat, f(n, p)) }`. The proof checks where `p` and `q` are one by
+/// `f: function (n: Natural, p: <second>) -> Natural`, declared, and `g = function
+/// (n: Natural, p: <second>, q: <second>) -> Eq(Natural, f(n, p), f(n, q)) {
+/// Reflexivity(Natural, f(n, p)) }`. The proof checks where `p` and `q` are one by
 /// the declared type of the binder of `f` they are given to.
 fn argument_of(second: impl Fn(&mut Fx) -> TermId) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
@@ -155,14 +155,14 @@ fn two_proofs_given_to_a_binder_of_a_claim_are_one() {
 
 #[test]
 fn two_numbers_given_to_a_binder_of_data_are_two() {
-    // `Nat` is no claim: `f(n, p)` and `f(n, q)` differ.
+    // `Natural` is no claim: `f(n, p)` and `f(n, q)` differ.
     let (fx, g) = argument_of(|fx| fx.nat_ty());
     says(fx, g, false, Why::Mismatch);
 }
 
-/// `Box: function (n: Nat) -> <sort>`, declared, a former of `<sort>`, and
-/// `use` of a `Box(n)`: `g` proves `Equal(Nat, use(n, a), use(n, b))` by
-/// `Refl`.
+/// `Box: function (n: Natural) -> <sort>`, declared, a former of `<sort>`, and
+/// `use` of a `Box(n)`: `g` proves `Equal(Natural, use(n, a), use(n, b))` by
+/// `Reflexivity`.
 fn former_of(sort: SortClass) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
     let nat = fx.nat_ty();
@@ -171,7 +171,7 @@ fn former_of(sort: SortClass) -> (Fx, GlobalId) {
     let sort = fx.b.add(Term::Sort(level, sort));
     let box_ty = fx.b.pi(&[n], sort);
     let boxed = fx.declare("Box", box_ty, None, GlobalKind::Extern, true);
-    // `use: function (n: Nat, t: 0 Box(n)) -> Nat`, then `g` over two
+    // `use: function (n: Natural, t: 0 Box(n)) -> Natural`, then `g` over two
     // boxes of one `n`.
     let nat = fx.nat_ty();
     let n = fx.erased("n", nat);
@@ -214,7 +214,7 @@ fn two_tokens_of_a_former_of_tracked_type_are_one() {
 
 #[test]
 fn two_values_of_a_declared_former_of_data_are_two() {
-    // `Name` and `Frozen` are such formers, as `Ref` and the integers are of
+    // `Name` and `Frozen` are such formers, as `Pointer` and the integers are of
     // `* Type`: two names differ.
     let (fx, g) = former_of(SortClass::Zero);
     says(fx, g, false, Why::Mismatch);
@@ -223,7 +223,7 @@ fn two_values_of_a_declared_former_of_data_are_two() {
 #[test]
 fn a_function_whose_type_ends_in_a_claim_is_a_lemma() {
     let mut fx = Fx::new();
-    // `same = function (n: Nat) -> Either { .Left }`.
+    // `same = function (n: Natural) -> Either { .Left }`.
     let (either, ctors) = either(&mut fx);
     let nat = fx.nat_ty();
     let n = fx.erased("n", nat);
@@ -232,7 +232,7 @@ fn a_function_whose_type_ends_in_a_claim_is_a_lemma() {
     let ty = fx.b.pi(&[n], result);
     let body = fx.b.lam(&[n], body);
     let same = fx.define("same", ty, body, true);
-    // `twice = function (n: Nat) -> Nat { succ(n) }`.
+    // `twice = function (n: Natural) -> Natural { successor(n) }`.
     let nat = fx.nat_ty();
     let n = fx.erased("n", nat);
     let n_at = fx.var(0);
@@ -268,7 +268,7 @@ fn proves(
 
 #[test]
 fn two_constructors_that_differ_are_not_equal() {
-    // `function (e: Equal(Nat, 0, 1)) -> Empty { e }`.
+    // `function (e: Equal(Natural, 0, 1)) -> Empty { e }`.
     let (fx, g) = proves(|fx| {
         let nat = fx.nat_ty();
         let zero = fx.ctor(fx.zero);
@@ -287,7 +287,7 @@ fn two_constructors_that_differ_are_not_equal() {
 
 #[test]
 fn an_equality_of_one_constructor_is_the_tuple_of_its_fields() {
-    // `function (m: Nat, n: Nat, e: Equal(Nat, succ(m), succ(n))) -> Equal(Nat, m,
+    // `function (m: Natural, n: Natural, e: Equal(Natural, successor(m), successor(n))) -> Equal(Natural, m,
     // n) { e.0 }`.
     let (fx, g) = proves(|fx| {
         let nat = fx.nat_ty();
@@ -304,7 +304,7 @@ fn an_equality_of_one_constructor_is_the_tuple_of_its_fields() {
         let nat = fx.nat_ty();
         let result = fx.eq_of(nat, m_at, n_at);
         let e_at = fx.var(0);
-        let name = fx.b.name("pred");
+        let name = fx.b.name("predecessor");
         let projected = fx.b.add(Term::Proj(e_at, 0, name));
         let body = fx.here(projected);
         (vec![m, n, e], result, body)
@@ -314,8 +314,8 @@ fn an_equality_of_one_constructor_is_the_tuple_of_its_fields() {
 
 #[test]
 fn an_equality_of_two_functions_is_their_equality_at_every_point() {
-    // `function (f: function (x: Nat) -> Nat, h: function (x: Nat) -> Nat,
-    // all: function (x: Nat) -> Eq(Nat, f(x), h(x))) -> Eq(<function>, f,
+    // `function (f: function (x: Natural) -> Natural, h: function (x: Natural) -> Natural,
+    // all: function (x: Natural) -> Eq(Natural, f(x), h(x))) -> Eq(<function>, f,
     // h) { all }`, and the proof called back at a point.
     let (fx, g) = proves(|fx| {
         let function = |fx: &mut Fx| {
@@ -352,7 +352,7 @@ fn an_equality_of_two_functions_is_their_equality_at_every_point() {
 
 #[test]
 fn an_equality_of_two_numbers_written_out_is_no_function() {
-    // `function (e: Equal(Nat, 0, 0)) -> Empty { e }`: two equal constructors
+    // `function (e: Equal(Natural, 0, 0)) -> Empty { e }`: two equal constructors
     // with no field give the empty tuple, which is no `Empty`.
     let (fx, g) = proves(|fx| {
         let nat = fx.nat_ty();
@@ -371,7 +371,7 @@ fn an_equality_of_two_numbers_written_out_is_no_function() {
 
 #[test]
 fn two_values_of_a_type_of_one_constructor_with_no_field_are_one() {
-    // `function (a: Unit, b: Unit) -> Equal(Unit, a, b) { Refl(Unit, a) }`.
+    // `function (a: Unit, b: Unit) -> Equal(Unit, a, b) { Reflexivity(Unit, a) }`.
     let (fx, g) = proves(|fx| {
         let unit = fx.b.signature.builtins().type_con(Known::PreludeUnit);
         let Some(unit) = unit else {
@@ -393,7 +393,7 @@ fn two_values_of_a_type_of_one_constructor_with_no_field_are_one() {
 }
 
 /// `f = function (h: <claim>) -> <field type> { h.0 }`, with `<claim>` a
-/// `prop type` of one constructor whose one field is `<field>`.
+/// `proposition type` of one constructor whose one field is `<field>`.
 fn projected(field: impl Fn(&mut Fx) -> TermId) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
     let ty = field(&mut fx);
@@ -486,7 +486,7 @@ fn a_match_on_a_proof_gives_a_claim() {
     says(fx, f, true, Why::Claim);
 }
 
-/// `Fake: prop Type = <ty>`: a definition whose type is the sort of
+/// `Fake: proposition Type = <ty>`: a definition whose type is the sort of
 /// claims holds a claim (`lang.md` 1.4).
 fn of_the_sort_of_claims(ty: impl Fn(&mut Fx) -> TermId) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
@@ -513,9 +513,9 @@ fn a_claim_is_a_member_of_the_sort_of_claims() {
     says(fx, fake, true, Why::Class);
 }
 
-/// `Same = prop type (n: Nat) [m: Nat] { Mk: Self(n, n) }`, then `f =
-/// function (n: Nat, k: Nat, p: Same(n, <k or n>)) -> Eq(Nat, match p {
-/// .Mk { 5 } }, 5) { Refl(Nat, 5) }`. A `match` on a proof takes the branch
+/// `Same = proposition type (n: Natural) [m: Natural] { Mk: Self(n, n) }`, then `f =
+/// function (n: Natural, k: Natural, p: Same(n, <k or n>)) -> Eq(Natural, match p {
+/// .Mk { 5 } }, 5) { Reflexivity(Natural, 5) }`. A `match` on a proof takes the branch
 /// of its one constructor where the indices of its type convert with the
 /// ones the constructor fixes, whatever the proof is (`lang.md` 1.5): the
 /// variable `p` computes so at `Same(n, n)`, and waits at `Same(n, k)`.
@@ -588,7 +588,7 @@ fn a_match_on_a_proof_waits_where_its_indices_do_not_convert() {
     says(fx, f, false, Why::Mismatch);
 }
 
-/// `function (x: Nat) -> <result>`.
+/// `function (x: Natural) -> <result>`.
 fn from_nat(fx: &mut Fx, result: TermId) -> TermId {
     let nat = fx.nat_ty();
     let x = fx.erased("x", nat);
@@ -597,8 +597,8 @@ fn from_nat(fx: &mut Fx, result: TermId) -> TermId {
 
 #[test]
 fn an_equality_of_two_function_types_is_one_of_their_binders_and_results() {
-    // `function (e: Equal(Type, Nat -> Nat, Nat -> Unit)) -> (Equal(Type, Nat,
-    // Nat), function (y: Nat) -> Eq(Type, Nat, Unit)) { e }`.
+    // `function (e: Equal(Type, Natural -> Natural, Natural -> Unit)) -> (Equal(Type, Natural,
+    // Natural), function (y: Natural) -> Eq(Type, Natural, Unit)) { e }`.
     let (fx, g) = proves(|fx| {
         let Some(unit) = fx.b.signature.builtins().type_con(Known::PreludeUnit) else {
             panic!("the fixture has Unit");
@@ -631,7 +631,7 @@ fn an_equality_of_two_function_types_is_one_of_their_binders_and_results() {
 
 #[test]
 fn two_tuple_types_of_two_lengths_are_not_equal() {
-    // `function (e: Equal(Type, (a: Nat), (a: Nat, b: Nat))) -> Empty { e }`.
+    // `function (e: Equal(Type, (a: Natural), (a: Natural, b: Natural))) -> Empty { e }`.
     let (fx, g) = proves(|fx| {
         let sort = fx.sort();
         let nat = fx.nat_ty();
@@ -653,8 +653,8 @@ fn two_tuple_types_of_two_lengths_are_not_equal() {
 
 #[test]
 fn an_equality_of_one_former_gives_the_equality_of_the_fields_of_each_constructor() {
-    // `function (e: Equal(Type, Le(0, 1), Le(2, 3))) -> Equal(Type, (k: Nat, rest:
-    // Le(0, k)), (k: Nat, rest: Le(2, k))) { e.1 }`: the field of
+    // `function (e: Equal(Type, NaturalLessOrEqual(0, 1), NaturalLessOrEqual(2, 3))) -> Equal(Type, (k: Natural, rest:
+    // NaturalLessOrEqual(0, k)), (k: Natural, rest: NaturalLessOrEqual(2, k))) { e.1 }`: the field of
     // `le_step`, at the parameters of each side.
     let (fx, g) = proves(|fx| {
         let le = fx.le;
@@ -687,9 +687,9 @@ fn an_equality_of_one_former_gives_the_equality_of_the_fields_of_each_constructo
 
 #[test]
 fn a_field_whose_type_names_an_earlier_field_is_compared_after_a_cast() {
-    // `function (n: Nat, m: Nat, p: Le(0, n), q: Le(0, m), h: Equal(Type,
-    // Le(0, n), Le(0, m)), e: Eq((x: Nat, y: Le(0, x)), (n, p), (m, q))) ->
-    // Eq(Le(0, m), cast(Le(0, n), Le(0, m), h, p), q) { e.1 }`.
+    // `function (n: Natural, m: Natural, p: NaturalLessOrEqual(0, n), q: NaturalLessOrEqual(0, m), h: Equal(Type,
+    // NaturalLessOrEqual(0, n), NaturalLessOrEqual(0, m)), e: Eq((x: Natural, y: NaturalLessOrEqual(0, x)), (n, p), (m, q))) ->
+    // Eq(NaturalLessOrEqual(0, m), cast(NaturalLessOrEqual(0, n), NaturalLessOrEqual(0, m), h, p), q) { e.1 }`.
     let (fx, g) = proves(|fx| {
         let le = fx.le;
         let le_of = |fx: &mut Fx, at: u32| {
@@ -754,12 +754,12 @@ fn a_field_whose_type_names_an_earlier_field_is_compared_after_a_cast() {
 
 #[test]
 fn a_field_of_a_cast_that_waits_waits_with_it() {
-    // `function (n: Nat, m: Nat, h: Equal(Type, (k: Nat, y: Le(n, k)), (k: Nat,
-    // y: Le(m, k))), p: (k: Nat, y: Le(n, k))) -> Le(m, c.k) { c.y }`, with
+    // `function (n: Natural, m: Natural, h: Equal(Type, (k: Natural, y: NaturalLessOrEqual(n, k)), (k: Natural,
+    // y: NaturalLessOrEqual(m, k))), p: (k: Natural, y: NaturalLessOrEqual(n, k))) -> NaturalLessOrEqual(m, c.k) { c.y }`, with
     // `c` the cast of `p` along `h`. A variable is no tuple, so the cast
     // waits, and the field `k` the type of `c.y` reads waits on it.
     let (fx, g) = proves(|fx| {
-        // `(k: Nat, y: Le(<bound>, k))`, with `<bound>` the variable at `at`.
+        // `(k: Natural, y: NaturalLessOrEqual(<bound>, k))`, with `<bound>` the variable at `at`.
         let pair = |fx: &mut Fx, at: u32| {
             let nat = fx.nat_ty();
             let k = fx.erased("k", nat);
@@ -807,8 +807,8 @@ fn a_field_of_a_cast_that_waits_waits_with_it() {
     says(fx, g, true, Why::Mismatch);
 }
 
-/// `function (n: Nat, m: Nat, e: Equal(Nat, n, <right>)) -> Equal(Type, Le(0, n),
-/// Le(0, m)) { ap(function (x: Nat) { Le(0, x) }, n, m, e) }`, with
+/// `function (n: Natural, m: Natural, e: Equal(Natural, n, <right>)) -> Equal(Type, NaturalLessOrEqual(0, n),
+/// NaturalLessOrEqual(0, m)) { ap(function (x: Natural) { NaturalLessOrEqual(0, x) }, n, m, e) }`, with
 /// `<right>` `m`, or `n` where `e` proves the wrong equality.
 fn ap_over(right_is_m: bool) -> (Fx, GlobalId) {
     proves(|fx| {
@@ -861,8 +861,8 @@ fn ap_along_the_wrong_equality_is_refused() {
     says(fx, g, false, Why::Mismatch);
 }
 
-/// `function (u: <T>, P: function (f: function (x: Nat) -> <T>) -> prop
-/// Type, p: P(function (x: Nat) { u })) -> P(function (x: Nat) { <value> })
+/// `function (u: <T>, P: function (f: function (x: Natural) -> <T>) -> proposition
+/// Type, p: P(function (x: Natural) { u })) -> P(function (x: Natural) { <value> })
 /// { p }`: the two functions are compared at a point, `u` against `<value>`,
 /// and only the scope says what `u` is.
 fn at_a_point(ty: impl Fn(&mut Fx) -> TermId, value: impl Fn(&mut Fx) -> TermId) -> (Fx, GlobalId) {
@@ -878,7 +878,7 @@ fn at_a_point(ty: impl Fn(&mut Fx) -> TermId, value: impl Fn(&mut Fx) -> TermId)
         let sort = fx.b.sort_of(SortClass::Prop);
         let family_ty = fx.b.pi(&[f], sort);
         let family = fx.erased("P", family_ty);
-        // `P(function (x: Nat) { <body> })`, with `P` at `at`.
+        // `P(function (x: Natural) { <body> })`, with `P` at `at`.
         let called = |fx: &mut Fx, at: u32, body: TermId| {
             let nat = fx.nat_ty();
             let x = fx.erased("x", nat);
@@ -933,7 +933,7 @@ fn a_variable_of_a_type_of_two_values_is_neither() {
     says(fx, g, false, Why::Mismatch);
 }
 
-/// `Small = prop type (n: Nat) { Small }`: a claim with a parameter.
+/// `Small = proposition type (n: Natural) { Small }`: a claim with a parameter.
 fn small(fx: &mut Fx) -> TypeConId {
     let name = fx.b.name("Small");
     let nat = fx.nat_ty();
@@ -955,9 +955,9 @@ fn small(fx: &mut Fx) -> TypeConId {
     id
 }
 
-/// `function (i: Nat, j: Nat, p: Small(i), q: Small(j), e: Equal(Nat, i,
-/// <right>)) -> Eq((n: Nat, proof: Small(n)), (i, p), (j, q)) { (e,
-/// Unit.Unit) }`, the tuple written at `(n: Eq(Nat, i, <right>), proof:
+/// `function (i: Natural, j: Natural, p: Small(i), q: Small(j), e: Equal(Natural, i,
+/// <right>)) -> Eq((n: Natural, proof: Small(n)), (i, p), (j, q)) { (e,
+/// Unit.Unit) }`, the tuple written at `(n: Eq(Natural, i, <right>), proof:
 /// Unit)`: the equality of the second fields is at a claim, so it is `Unit`
 /// (`lang.md` 1.5), and the constructor of `Unit` proves it.
 fn pairs_with_a_proof(right_is_j: bool) -> (Fx, GlobalId) {
@@ -1027,7 +1027,7 @@ fn the_equality_of_the_other_fields_is_still_owed() {
     says(fx, g, false, Why::Mismatch);
 }
 
-/// `function (e: Equal(Type, ghost function (x: Nat) -> <R>, function (x: Nat)
+/// `function (e: Equal(Type, ghost function (x: Natural) -> <R>, function (x: Natural)
 /// -> <R>)) -> Empty { e }`, with `T: Type` before `e` where `variable`
 /// holds: `<R>` is given under the binders and `x`, so `T` is at 1 there.
 fn of_two_kinds(variable: bool, result: impl Fn(&mut Fx) -> TermId) -> (Fx, GlobalId) {
@@ -1057,14 +1057,14 @@ fn of_two_kinds(variable: bool, result: impl Fn(&mut Fx) -> TermId) -> (Fx, Glob
 
 #[test]
 fn two_function_types_of_two_kinds_are_not_equal() {
-    // `function (x: Nat) -> u64` runs: it is no `ghost function`.
+    // `function (x: Natural) -> u64` runs: it is no `ghost function`.
     let (fx, g) = of_two_kinds(false, Fx::u64_ty);
     says(fx, g, true, Why::Mismatch);
 }
 
 #[test]
 fn two_function_types_of_kinds_not_known_yet_stay_as_written() {
-    // `function (x: Nat) -> T` is erased where `T` is a type of class
+    // `function (x: Natural) -> T` is erased where `T` is a type of class
     // `ghost`, so its equality with the `ghost function` is not refuted.
     let (fx, g) = of_two_kinds(true, |fx| fx.var(1));
     says(fx, g, false, Why::Mismatch);

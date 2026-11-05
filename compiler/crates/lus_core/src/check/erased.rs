@@ -4,7 +4,7 @@
 //! A definition has its kind by its type (`lang.md` 1.2). A result of class
 //! `ghost`, or a type, with no binder declared used once, is erased with no
 //! count: every binder of it is ghost. A result of class `linear`, `tracked` or
-//! `free`, a binder declared used once, and a function type with a `mut`
+//! `free`, a binder declared used once, and a function type with a `mutable`
 //! parameter, run, and every error in the body is reported where it stands.
 //! A `ghost function` is erased whatever its result, and a `tracked function` is
 //! tracked: it emits no code, and its body is counted as the body of one
@@ -27,7 +27,7 @@
 //! to run: then it is LUS6001 at the declaration, with the parameter or the
 //! result and why its type has a size, and it is not erased but read as if it
 //! produced no code, so that its callers report only their own errors. Where
-//! the library declares `Ref`, an address is a value and an erased function
+//! the library declares `Pointer`, an address is a value and an erased function
 //! may take one and give one, as `at_cell` does (`lang.md` 2.10): there such
 //! a declaration is erased, and LUS6001 is not raised.
 //!
@@ -227,7 +227,7 @@ pub fn check_group<'r>(
                     // take one and give one: `at_cell` names an address in
                     // a type, and is mentioned in erased positions only
                     // (`lang.md` 1.2 and 2.10). So the error stands only in
-                    // a library that declares no `Ref`.
+                    // a library that declares no `Pointer`.
                     let addresses = cx.signature().builtins().global(Known::MemoryRef).is_some();
                     let runs = result_runs(cx, decl.ty)?;
                     if runs && !addresses {
@@ -448,7 +448,7 @@ fn ghost_constant<'r>(cx: &Cx<'r>, ty: TermId) -> Result<Option<Cause>, CoreErro
 }
 
 /// The kind of a definition by its type (`lang.md` 1.2): a `ghost function` is
-/// erased, a `tracked function` is tracked, a function type with a `mut`
+/// erased, a `tracked function` is tracked, a function type with a `mutable`
 /// parameter runs, a function whose result is a type is erased whatever its
 /// binders are, and otherwise a binder declared used once makes it run, and
 /// with none the class of the result decides, through every `Pi` of a

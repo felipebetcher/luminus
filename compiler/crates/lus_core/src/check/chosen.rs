@@ -18,7 +18,7 @@
 //!
 //! A `ghost function` and a tracked function are never compiled, so nothing of
 //! theirs is chosen. Neither is anything in what the checker runs: there a
-//! binder written `const T` is a binder of that function, and no key.
+//! binder written `constant T` is a binder of that function, and no key.
 
 use crate::class::{Class4, Locals};
 use crate::error::{CoreError, MAX_DEPTH};
@@ -34,7 +34,7 @@ use super::{CheckCode, CheckError, Datum};
 /// What a binder chosen at compile time is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Chosen {
-    /// A key, `n: const T`.
+    /// A key, `n: constant T`.
     Key,
     /// A `Type` binder, `T: Type`.
     Type,

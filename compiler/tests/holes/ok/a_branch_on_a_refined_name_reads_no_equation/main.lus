@@ -1,12 +1,12 @@
-// A `match` on a parameter: the branch refines `n` to `.Succ(k)`, so its
-// `Equal(n, .Succ(k))` is `Equal(.Succ(k), .Succ(k))` in the body and no hole
+// A `match` on a parameter: the branch refines `n` to `.Successor(k)`, so its
+// `Equal(n, .Successor(k))` is `Equal(.Successor(k), .Successor(k))` in the body and no hole
 // reads it (lang.md 3.1, "Hypotheses"). The hole is decided from `below`,
-// which the refinement reads as `Lt(.Succ(k), 5)`.
+// which the refinement reads as `NaturalLess(.Successor(k), 5)`.
 
-f = function (n: Nat, below: n < 5) -> Nat {
+f = function (n: Natural, below: n < 5) -> Natural {
     match n {
         .Zero { 0 }
-        .Succ(k) {
+        .Successor(k) {
             fact: k < 4 = _;
             k
         }

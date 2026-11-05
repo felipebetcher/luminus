@@ -2,13 +2,13 @@
 // facts: it is `a - b` when `b` is not above `a`, and `ghost` when it is
 // (lang.md 3.1).
 // The one hole is `small`, which the call leaves out (lang.md 2.3). Its goal
-// is `Le(truncated_difference(nat(a), nat(b)), nat(a))`, with no hypothesis: both cases of the
+// is `NaturalLessOrEqual(truncated_difference(natural(a), natural(b)), natural(a))`, with no hypothesis: both cases of the
 // `truncated_difference` close it on their own.
 
 keep = function (a: u64, b: u64, small: truncated_difference(a, b) <= a) -> u64 {
     a
 };
 
-pub probe = function (a: u64, b: u64) -> u64 {
+public probe = function (a: u64, b: u64) -> u64 {
     keep(a, b)
 };

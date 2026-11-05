@@ -4,21 +4,21 @@
 // What the read gives is that call, and the equation of the branch `.None`
 // is the goal (lang.md 2.6). `last_or` calls itself, and is read the same.
 
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
-Node = type { Node(item: u64, next: Option(Ref(Self))) };
+Node = type { Node(item: u64, next: Option(Pointer(Self))) };
 
-first_or = ghost function (nodes: List(Ref(Node)), after: Option(Ref(Node)))
-    -> Option(Ref(Node)) {
+first_or = ghost function (nodes: List(Pointer(Node)), after: Option(Pointer(Node)))
+    -> Option(Pointer(Node)) {
     match nodes {
         .Nil { after }
-        .Cons(head, _) { .Some(value = head) }
+        .Prepend(head, _) { .Some(value = head) }
     }
 };
 
 ends = function (
-    at: Ref(Node),
-    nodes: List(Ref(Node)),
+    at: Pointer(Node),
+    nodes: List(Pointer(Node)),
     item: ghost u64,
     access: Access(at, .Node(item, next = first_or(nodes, .None))),
 ) -> (access: Access(at, .Node(item, next = first_or(nodes, .None))), last: u64) {
@@ -32,17 +32,17 @@ ends = function (
     }
 };
 
-last_or = ghost function (before: Option(Ref(Node)), nodes: List(Ref(Node)))
-    -> Option(Ref(Node)) {
+last_or = ghost function (before: Option(Pointer(Node)), nodes: List(Pointer(Node)))
+    -> Option(Pointer(Node)) {
     match nodes {
         .Nil { before }
-        .Cons(head, rest) { self(.Some(value = head), rest) }
+        .Prepend(head, rest) { self(.Some(value = head), rest) }
     }
 };
 
 starts = function (
-    at: Ref(Node),
-    nodes: List(Ref(Node)),
+    at: Pointer(Node),
+    nodes: List(Pointer(Node)),
     item: ghost u64,
     access: Access(at, .Node(item, next = last_or(.None, nodes))),
 ) -> (access: Access(at, .Node(item, next = last_or(.None, nodes))), first: u64) {

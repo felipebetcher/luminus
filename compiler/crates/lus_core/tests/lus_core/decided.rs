@@ -50,7 +50,7 @@ fn kind(answer: &Conv) -> &'static str {
     }
 }
 
-/// `Le(m, n)` as a declared type former, and the prelude around it. It stands
+/// `NaturalLessOrEqual(m, n)` as a declared type former, and the prelude around it. It stands
 /// for the goal of a hole: nothing of the core reads which type it is.
 struct Goals {
     p: Prelude,
@@ -64,11 +64,11 @@ impl Goals {
         let m = p.b.binder(Mark::Many, "m", nat);
         let nat = p.nat_ty;
         let n = p.b.binder(Mark::Many, "n", nat);
-        let le = p.b.declare_type("Le", &[m, n], &[]);
+        let le = p.b.declare_type("NaturalLessOrEqual", &[m, n], &[]);
         Goals { p, le }
     }
 
-    /// The type `Le(left, right)` on two closed numbers.
+    /// The type `NaturalLessOrEqual(left, right)` on two closed numbers.
     fn le(&mut self, left: u64, right: u64) -> TermId {
         let head = self.p.b.type_con(self.le);
         let left = self.p.b.nat_lit(left);
@@ -76,8 +76,8 @@ impl Goals {
         self.p.b.app(head, &[left, right])
     }
 
-    /// A decided hole that stood under `binders` names of type `Nat`: its
-    /// goal is the `Pi` over them of `Le(x, 5)`, where `x` is the name
+    /// A decided hole that stood under `binders` names of type `Natural`: its
+    /// goal is the `Pi` over them of `NaturalLessOrEqual(x, 5)`, where `x` is the name
     /// `reads` binders out from the goal.
     fn hole_under(&mut self, binders: u32, reads: u32) -> TermId {
         let mut scope = Vec::new();
@@ -212,7 +212,7 @@ fn a_decided_hole_against_anything_else_is_different() {
     assert_eq!(compare(&mut g, hole, ctor), "different");
 }
 
-/// Two holes of the goal `Le(x, 5)` compared, each applied to the scope it
+/// Two holes of the goal `NaturalLessOrEqual(x, 5)` compared, each applied to the scope it
 /// was decided under. The left one stood under two names and reads the first;
 /// the right one is the same hole when it is given two arguments, and otherwise
 /// a hole that stood under one name alone.
@@ -234,11 +234,11 @@ fn compare_under(left: [u64; 2], right: &[u64]) -> &'static str {
 fn two_calls_of_decided_holes_compare_their_goals_there() {
     // A hole decided under binders is applied to them, and its goal is the
     // result of its `Pi` at what it is applied to (`lang.md` 3.1).
-    // One goal, `Le(1, 5)`, decided under two scopes: the same proof.
+    // One goal, `NaturalLessOrEqual(1, 5)`, decided under two scopes: the same proof.
     assert_eq!(compare_under([1, 2], &[1]), "equal");
     // One hole at two scopes that differ where the goal does not look.
     assert_eq!(compare_under([1, 2], &[1, 3]), "equal");
-    // The goals differ once applied, `Le(1, 5)` and `Le(3, 5)`: two proofs,
+    // The goals differ once applied, `NaturalLessOrEqual(1, 5)` and `NaturalLessOrEqual(3, 5)`: two proofs,
     // of one hole and of two.
     assert_eq!(compare_under([1, 2], &[3, 2]), "different");
     assert_eq!(compare_under([1, 2], &[3]), "different");
@@ -291,10 +291,10 @@ fn a_decided_hole_applied_to_its_context_still_prints_as_one_hole() {
 /// whose goal mentions it.
 fn with_a_solved_meta<'r>(region: &'r Region) -> (Cx<'r>, TermId, MetaId) {
     let mut b = Builder::new();
-    let nat = b.declare_type("Nat", &[], &[]);
+    let nat = b.declare_type("Natural", &[], &[]);
     let nat_ty = b.type_con(nat);
     let m = b.binder(Mark::Many, "m", nat_ty);
-    let le = b.declare_type("Le", &[m], &[]);
+    let le = b.declare_type("NaturalLessOrEqual", &[m], &[]);
     let head = b.type_con(le);
     let mut metas = MetaStore::new();
     let meta = metas.fresh(
@@ -375,7 +375,7 @@ fn the_goal_is_read_in_no_environment() {
     locals.push_bound(nat_value);
     let found = ok(type_of(&mut cx, &mut levels, &mut locals, hole));
     let written = ok(quote(&mut cx, Lvl(1), &found, QuoteMode::Folded));
-    assert_eq!(g.p.b.print_in(&cx, written), "Le(1, 2)");
+    assert_eq!(g.p.b.print_in(&cx, written), "NaturalLessOrEqual(1, 2)");
 }
 
 #[test]

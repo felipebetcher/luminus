@@ -45,20 +45,20 @@ fn origin(result: Result<(), Refusal>) -> Option<Origin> {
     result.err().map(|refusal| refusal.origin)
 }
 
-/// `function (n: Nat) -> Nat`.
+/// `function (n: Natural) -> Natural`.
 fn nat_to_nat(p: &mut Prelude) -> TermId {
     let n = p.b.binder(Mark::Many, "n", p.nat_ty);
     p.b.pi(&[n], p.nat_ty)
 }
 
-/// A global of type `function (n: Nat) -> Nat` whose body comes later, so
+/// A global of type `function (n: Natural) -> Natural` whose body comes later, so
 /// that the body can name it.
 fn declare(p: &mut Prelude, name: &str) -> GlobalId {
     let ty = nat_to_nat(p);
     p.b.declare_global(name, ty, None, Unfold::Transparent, GlobalKind::Def)
 }
 
-/// `function (n: Nat) { match n { zero => zero, succ(m) => step } }`, with
+/// `function (n: Natural) { match n { zero => zero, successor(m) => step } }`, with
 /// `step` made under `[n, m]`.
 fn by_cases(p: &mut Prelude, step: impl FnOnce(&mut Prelude) -> TermId) -> TermId {
     let scrutinee = p.b.var(0);
@@ -91,7 +91,7 @@ fn double(p: &mut Prelude, arg: u32, at: Origin) -> GlobalId {
 
 // ---- hypotheses of a branch and decided holes -------------------------------------
 
-/// `Same = type Same(a: Nat, b: Nat) { }`, a type a hypothesis can be of: the
+/// `Same = type Same(a: Natural, b: Natural) { }`, a type a hypothesis can be of: the
 /// rules of recursion read no type.
 fn same_type(p: &mut Prelude) -> TypeConId {
     let a = p.b.erased("a", p.nat_ty);
@@ -99,7 +99,7 @@ fn same_type(p: &mut Prelude) -> TypeConId {
     p.b.declare_type("Same", &[], &[a, b])
 }
 
-/// `hidden = function (n: Nat) -> Nat { match n { zero => zero, succ(m) =>
+/// `hidden = function (n: Natural) -> Natural { match n { zero => zero, successor(m) =>
 /// m } }`, where the `succ` branch has the hypothesis `Same(hidden(arg),
 /// succ(m))`, the call made under `[n, m]` at `at`. The body calls nothing.
 fn hidden(p: &mut Prelude, arg: u32, at: Origin) -> GlobalId {
@@ -143,8 +143,8 @@ fn a_call_on_a_piece_in_a_hypothesis_of_a_branch_passes() {
     assert_eq!(check(&p, &Table::default(), &[id], id), Ok(()));
 }
 
-/// `seen = function (n: Nat) -> Nat { match n { zero => zero, succ(m) =>
-/// hole(n, m) } }`, where the goal of the hole is `function (n: Nat, k: Nat)
+/// `seen = function (n: Natural) -> Natural { match n { zero => zero, successor(m) =>
+/// hole(n, m) } }`, where the goal of the hole is `function (n: Natural, k: Natural)
 /// -> Same(seen(k), zero)`: the shape of a hole under a `match` on
 /// `self(k)`, whose goal restates the hypothesis of the branch. The hole is
 /// erased, so the call in its goal is no call of the recursion, whatever it
@@ -184,7 +184,7 @@ fn a_call_on_a_piece_of_the_parameter_passes() {
 
 #[test]
 fn a_local_function_on_a_piece_passes() {
-    // `add` of the prelude: a global whose value is a local function.
+    // `natural_sum` of the prelude: a global whose value is a local function.
     let p = Prelude::new(false);
     assert_eq!(check(&p, &Table::default(), &[p.add], p.add), Ok(()));
 }
@@ -326,8 +326,8 @@ fn a_cycle_that_passes_the_parameter_itself_is_refused() {
 
 // ---- local functions and loops -------------------------------------------------
 
-/// A global whose value is the loop `walk(n: Nat)` started at `zero`, with
-/// the body of the `succ` case made under `[n, walk, k]`.
+/// A global whose value is the loop `walk(n: Natural)` started at `zero`, with
+/// the body of the `successor` case made under `[n, walk, k]`.
 fn looping(p: &mut Prelude, unfold: Unfold, step: impl FnOnce(&mut Prelude) -> TermId) -> GlobalId {
     let scrutinee = p.b.var(1);
     let zero = p.b.ctor(p.zero);
@@ -420,7 +420,7 @@ fn a_loop_name_called_in_its_argument_is_refused() {
 fn a_loop_name_called_inside_a_lambda_is_refused() {
     let mut p = Prelude::new(false);
     let id = looping(&mut p, Unfold::Transparent, |p| {
-        // function (x: Nat) { walk(k) }, under [n, walk, k, x].
+        // function (x: Natural) { walk(k) }, under [n, walk, k, x].
         let head = p.b.var(2);
         let k = p.b.var(1);
         let call = p.b.app(head, &[k]);
@@ -459,7 +459,7 @@ fn a_loop_with_no_state_calls_itself_by_its_bare_name() {
 }
 
 /// The type of the fuel of a loop, as `Accessible` of the prelude without its
-/// indices: `Fuel { fuel(below: function (m: Nat) -> Fuel) }`.
+/// indices: `Fuel { fuel(below: function (m: Natural) -> Fuel) }`.
 fn fuel_type(p: &mut Prelude) -> (TypeConId, lus_core::ids::CtorId) {
     let fuel = p.b.declare_type("Fuel", &[], &[]);
     let m = p.b.binder(Mark::Many, "m", p.nat_ty);
@@ -470,7 +470,7 @@ fn fuel_type(p: &mut Prelude) -> (TypeConId, lus_core::ids::CtorId) {
     (fuel, ctor)
 }
 
-/// `loop walk(x: Nat, f: Fuel) { match f { fuel(below) => call } }`, the
+/// `loop walk(x: Natural, f: Fuel) { match f { fuel(below) => call } }`, the
 /// call made under `[x, f, walk, below]`.
 fn decreasing(p: &mut Prelude, call: impl FnOnce(&mut Prelude) -> TermId) -> GlobalId {
     let (fuel, ctor) = fuel_type(p);
@@ -602,7 +602,7 @@ fn a_tuple_branch_in_tail_position_keeps_the_tail() {
 
 // ---- nested loops ----------------------------------------------------------------
 
-/// `loop cols(j: Nat = k) { match j { zero => stop, succ(i) => step } }` of
+/// `loop cols(j: Natural = k) { match j { zero => stop, successor(i) => step } }` of
 /// the kind given, applied to `k`, made under `[n, rows, k]`: `stop` stands
 /// under `[n, rows, k, j, cols]` and `step` under `[n, rows, k, j, cols, i]`.
 fn columns(
@@ -644,7 +644,7 @@ fn jump(p: &mut Prelude, arg: u32, at: Origin) -> TermId {
     p.b.add_at(Term::App(head, range), at)
 }
 
-/// `loop mid(j = k) { loop cols(l = j) { match l { zero => rows(k), succ(i)
+/// `loop mid(j = k) { loop cols(l = j) { match l { zero => rows(k), successor(i)
 /// => cols(i) } } }` made under `[n, rows, k]`, the jump at `at`.
 fn two_deep(p: &mut Prelude, at: Origin) -> TermId {
     // The innermost body, under [n, rows, k, j, mid, l, cols].
@@ -833,7 +833,7 @@ fn below_hole(p: &mut Prelude, below: u32) -> TermId {
     p.b.app(below, &[decided])
 }
 
-/// `nat_well_founded: function (n: Nat) -> Fuel`, where a fuel starts.
+/// `every_natural_is_accessible: function (n: Natural) -> Fuel`, where a fuel starts.
 fn wf_nat(p: &mut Prelude, fuel: TypeConId) -> GlobalId {
     let n = p.b.binder(Mark::Many, "n", p.nat_ty);
     let result = p.b.type_con(fuel);
@@ -843,7 +843,7 @@ fn wf_nat(p: &mut Prelude, fuel: TypeConId) -> GlobalId {
 
 #[test]
 fn a_loop_with_a_fuel_state_passes() {
-    // loop walk(x: Nat = zero, fuel = wf_nat(zero)) { walk(x, fuel.below(_)) }:
+    // loop walk(x: Natural = zero, fuel = wf_nat(zero)) { walk(x, fuel.below(_)) }:
     // the path `fuel.below` applied is a piece of the fuel.
     let mut p = Prelude::new(false);
     let (fuel, _) = fuel_type(&mut p);
@@ -876,7 +876,7 @@ fn a_loop_with_a_fuel_state_passes() {
     assert_eq!(check(&p, &Table::default(), &[entry, id], id), Ok(()));
 }
 
-/// `loop rows(i: Nat, f: Fuel) { match f { fuel(below) => loop cols(j: Nat =
+/// `loop rows(i: Natural, f: Fuel) { match f { fuel(below) => loop cols(j: Natural =
 /// i) { match j { zero => jump, succ(l) => cols(l) } } } }`, the jump made
 /// under `[i, f, rows, below, j, cols]`.
 fn fueled_rows(p: &mut Prelude, jump: impl FnOnce(&mut Prelude) -> TermId) -> GlobalId {
@@ -950,7 +950,7 @@ fn a_jump_that_passes_the_outer_fuel_itself_is_refused() {
     assert_eq!(origin(refused), Some(Origin(9)));
 }
 
-/// `f = function f(n: Nat) -> Nat { function g(m: Nat, fuel: Fuel) -> Nat {
+/// `f = function f(n: Natural) -> Natural { function g(m: Natural, fuel: Fuel) -> Natural {
 /// match fuel { fuel(below) => call } }(n, wf_nat(n)) }`, and `wf_nat`: the
 /// shape of a fuel the checker infers on a function (`lang.md` 2.14). The
 /// declared `Fix` keeps its parameter and never calls itself; the inner one
@@ -1074,7 +1074,7 @@ fn an_entry_true_with_no_reason_is_refused() {
     };
     assert_eq!(why(check(&p, &table, &[id], id)), Some(Why::Ending(id)));
     assert_eq!(check(&p, &Table::default(), &[id], id), Ok(()));
-    // `add` recurses and ends: its entry is false too.
+    // `natural_sum` recurses and ends: its entry is false too.
     let add = Table {
         may_not_end: vec![p.add],
         ..Table::default()
@@ -1252,7 +1252,7 @@ fn the_cycles_are_found_in_the_order_given() {
         cycles.as_ref().map(|cycles| cycles.cycle(p.add).to_vec()),
         Some(vec![p.add])
     );
-    // `add` recurses through its local function, not through its global.
+    // `natural_sum` recurses through its local function, not through its global.
     assert_eq!(cycles.as_ref().map(|c| c.is_recursive(p.add)), Some(false));
     assert_eq!(cycles.as_ref().map(|c| c.is_recursive(odd)), Some(true));
 }
@@ -1276,7 +1276,7 @@ fn former(p: &Prelude, id: GlobalId, type_con: TypeConId) -> Result<(), Refusal>
     check_former_ending(&kernel, type_con)
 }
 
-/// `loop spin (i: Nat) { spin(i) }` started at `zero`: a loop that never
+/// `loop spin (i: Natural) { spin(i) }` started at `zero`: a loop that never
 /// ends, its call standing at `at`.
 fn never_ending(p: &mut Prelude, at: Origin) -> TermId {
     let head = p.b.var(0);
@@ -1296,7 +1296,7 @@ fn never_ending(p: &mut Prelude, at: Origin) -> TermId {
     p.b.app(fix, &[start])
 }
 
-/// `function count (n: Nat) -> Nat { match n { zero => zero, succ(m) =>
+/// `function count (n: Natural) -> Natural { match n { zero => zero, successor(m) =>
 /// count(m) } }` applied to `zero`: a recursion on a piece of its parameter.
 fn counting(p: &mut Prelude) -> TermId {
     let scrutinee = p.b.var(1);
@@ -1341,13 +1341,13 @@ fn unbounded(p: &mut Prelude) -> TermId {
     p.b.app(fix, &[start])
 }
 
-/// A binder of type `Nat` named `k` whose default is `default`.
+/// A binder of type `Natural` named `k` whose default is `default`.
 fn defaulted(p: &mut Prelude, default: TermId) -> Binder {
     p.b.binder(Mark::Many, "k", p.nat_ty)
         .with_default(Some(default))
 }
 
-/// A global with no body and the type `function (x: Nat, k) -> Nat`, `k` the
+/// A global with no body and the type `function (x: Natural, k) -> Natural`, `k` the
 /// binder given.
 fn extern_with(p: &mut Prelude, k: Binder) -> GlobalId {
     let x = p.b.binder(Mark::Many, "x", p.nat_ty);
@@ -1434,7 +1434,7 @@ fn the_type_of_a_forward_declaration_is_checked_before_its_body_comes() {
 
 #[test]
 fn a_loop_that_never_ends_in_a_default_of_the_body_is_refused() {
-    // `function (x: Nat, k: Nat = spin) -> Nat { x }`
+    // `function (x: Natural, k: Natural = spin) -> Natural { x }`
     let mut p = Prelude::new(false);
     let spin = never_ending(&mut p, Origin(25));
     let k = defaulted(&mut p, spin);
@@ -1473,8 +1473,8 @@ fn a_loop_that_never_ends_in_the_default_of_a_local_function_is_refused() {
     );
 }
 
-/// `function count (n: Nat) -> Nat { match n { zero => zero, succ(m) =>
-/// function (k: Nat = count(arg)) { k } } }` as a global, `arg` a variable
+/// `function count (n: Natural) -> Natural { match n { zero => zero, successor(m) =>
+/// function (k: Natural = count(arg)) { k } } }` as a global, `arg` a variable
 /// of `[n, count, m]`.
 fn default_calls_self(p: &mut Prelude, arg: u32) -> GlobalId {
     let scrutinee = p.b.var(1);
@@ -1497,7 +1497,7 @@ fn default_calls_self(p: &mut Prelude, arg: u32) -> GlobalId {
         Unfold::Transparent,
     );
     let ty = p.b.pi(&[n], p.nat_ty);
-    p.b.define("counted", ty, fix)
+    p.b.define("length_field_counts_items", ty, fix)
 }
 
 #[test]

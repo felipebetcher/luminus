@@ -8,10 +8,10 @@
 //! there, and no other line gives one. A mark with no code is a failure too.
 //!
 //! Any other block is a piece of a file. Each definition in it that starts
-//! with `pub` is shown from `std/` or from `examples/`, so it has to be the
+//! with `public` is shown from `std/` or from `examples/`, so it has to be the
 //! text of a top-level definition of that name there, white space and a
 //! trailing `,` aside. `..` and `...` in the reference stand for text it
-//! leaves out, a body or a field. A `pub` definition that neither folder has
+//! leaves out, a body or a field. A `public` definition that neither folder has
 //! is a failure: the reference names something the library does not have.
 
 use std::collections::BTreeSet;
@@ -95,7 +95,7 @@ fn every_definition_shown_from_the_library_is_its_text() {
     let mut failures = Vec::new();
     for block in blocks().iter().filter(|block| block.info != "lus") {
         for (offset, statement) in statements(&block.text) {
-            if !statement.starts_with("pub ") {
+            if !statement.starts_with("public ") {
                 continue;
             }
             let Some(name) = name_of(&statement) else {
@@ -108,7 +108,7 @@ fn every_definition_shown_from_the_library_is_its_text() {
                 .collect();
             if candidates.is_empty() {
                 failures.push(format!(
-                    "lang.md:{line}: `{name}` is shown as a definition, and neither std/ nor examples/ defines it"
+                    "lang.md:{line}: `{name}` is shown as a definition, and either_no_gives_both_no std/ nor examples/ defines it"
                 ));
                 continue;
             }
@@ -352,14 +352,14 @@ fn statements(text: &str) -> Vec<(usize, String)> {
     found
 }
 
-/// The name a statement defines, or declares: `name` of `pub extern name:
+/// The name a statement defines, or declares: `name` of `public external name:
 /// T;` and of `name = e;`. A pattern on a module defines no one name.
 fn name_of(statement: &str) -> Option<String> {
     let rest = statement
-        .strip_prefix("pub ")
+        .strip_prefix("public ")
         .unwrap_or(statement)
         .trim_start();
-    let rest = rest.strip_prefix("extern ").unwrap_or(rest).trim_start();
+    let rest = rest.strip_prefix("external ").unwrap_or(rest).trim_start();
     let name: String = rest
         .chars()
         .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')

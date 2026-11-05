@@ -16,7 +16,7 @@
 // With four seats and four ranges neither happens.
 
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
-(Ref, Access, Alloc) = std.memory;
+(Pointer, Access, Allocation) = std.memory;
 (TaskCell, GroupCell, Group) = std.driver;
 (join_next) = std.group;
 (workers) = std.workers;
@@ -30,7 +30,7 @@ data = memory.static(value = start, T = Array(u64, 16));
 // Where a range is: out in a member, or back.
 Where = free type { Away, Home };
 
-home_of = function (w: Where) -> Nat {
+home_of = function (w: Where) -> Natural {
     match w {
         .Away { 0 }
         .Home { 1 }
@@ -46,7 +46,7 @@ home_le = function (w: Where) -> home_of(w) <= 1 {
 
 // Range `k` of the array, four cells from `4 k`: nothing where it is out,
 // and the access to it where it is back, with what it holds.
-Range = tracked type (k: Nat, w: Where) {
+Range = tracked type (k: Natural, w: Where) {
     Out: Self(k, .Away),
     Back(inside: k < 4, cells: ghost Array(u64, 4), filled: Filled(cells), access: Access(memory.at_offset(data, 4 * k, count = 4), cells)): Self(k, .Home),
 };
@@ -66,20 +66,20 @@ twice = function (k: u64, range: Range(k, .Home)) -> (total: u64, range: Range(k
         .Yes = i < 4 else { .No { (total, range = .Back(cells = items, filled = full)) } };
         x = values[i];
         (sum = y) = wrapping_sum(a = x, b = x);
-        mut values[i] = y;
+        mutable values[i] = y;
         (sum = more) = wrapping_sum(a = total, b = y);
         self(i = i + 1, total = more)
     }
 };
 
 // The four ranges, and how many of them are back.
-Homes = tracked type (n: Nat) {
+Homes = tracked type (n: Natural) {
     Homes(
         w0: ghost Where,
         w1: ghost Where,
         w2: ghost Where,
         w3: ghost Where,
-        counted: home_of(w0) + { home_of(w1) + { home_of(w2) + home_of(w3) } } == n,
+        length_field_counts_items: home_of(w0) + { home_of(w1) + { home_of(w2) + home_of(w3) } } == n,
         r0: Range(0, w0),
         r1: Range(1, w1),
         r2: Range(2, w2),
@@ -98,9 +98,9 @@ scale = async function (k: u64, range: Range(k, .Home)) -> (total: u64, range: R
 
 // Range `k` is back. Where it was back already, two whole accesses would be
 // at one address, which `memory.apart` refutes (lang.md 4.6).
-come_back = tracked function (k: Nat, w: Where, range: Range(k, w), back: Range(k, .Home)) -> (range: Range(k, .Home), was: w == .Away) {
+come_back = tracked function (k: Natural, w: Where, range: Range(k, w), back: Range(k, .Home)) -> (range: Range(k, .Home), was: w == .Away) {
     match range {
-        .Out { (range = back, was = .Refl) }
+        .Out { (range = back, was = .Reflexivity) }
         .Back(access = old) {
             .Back(access = again) = back;
             (fact = differ) = memory.apart(
@@ -109,20 +109,20 @@ come_back = tracked function (k: Nat, w: Where, range: Range(k, w), back: Range(
                 left = old,
                 right = again,
             );
-            match differ(.Refl) { }
+            match differ(.Reflexivity) { }
         }
     }
 };
 
 // Puts range `k` back among the four, one more than were back.
 put = tracked function (
-    n: Nat,
-    k: Nat,
+    n: Natural,
+    k: Natural,
     homes: Homes(n),
     back: Range(k, .Home),
-) -> (homes: Homes(.Succ(n)), below: n < 4) {
+) -> (homes: Homes(.Successor(n)), below: n < 4) {
     .Back(inside = inside, cells = cells, filled = filled, access = access) = back;
-    .Homes(w0 = w0, w1 = w1, w2 = w2, w3 = w3, counted = counted, r0 = r0, r1 = r1, r2 = r2, r3 = r3) = homes;
+    .Homes(w0 = w0, w1 = w1, w2 = w2, w3 = w3, length_field_counts_items = length_field_counts_items, r0 = r0, r1 = r1, r2 = r2, r3 = r3) = homes;
     home_le(w0);
     home_le(w1);
     home_le(w2);
@@ -130,31 +130,31 @@ put = tracked function (
     match k {
         .Zero {
             (range = home, was = e) = come_back(w = w0, range = r0, back = .Back(cells = cells, filled = filled, access = access));
-            .Refl = e;
+            .Reflexivity = e;
             (homes = .Homes(w0 = .Home, w1 = w1, w2 = w2, w3 = w3, r0 = home, r1 = r1, r2 = r2, r3 = r3))
         }
-        .Succ(k1) {
+        .Successor(k1) {
             match k1 {
                 .Zero {
                     (range = home, was = e) = come_back(w = w1, range = r1, back = .Back(cells = cells, filled = filled, access = access));
-                    .Refl = e;
+                    .Reflexivity = e;
                     (homes = .Homes(w0 = w0, w1 = .Home, w2 = w2, w3 = w3, r0 = r0, r1 = home, r2 = r2, r3 = r3))
                 }
-                .Succ(k2) {
+                .Successor(k2) {
                     match k2 {
                         .Zero {
                             (range = home, was = e) = come_back(w = w2, range = r2, back = .Back(cells = cells, filled = filled, access = access));
-                            .Refl = e;
+                            .Reflexivity = e;
                             (homes = .Homes(w0 = w0, w1 = w1, w2 = .Home, w3 = w3, r0 = r0, r1 = r1, r2 = home, r3 = r3))
                         }
-                        .Succ(k3) {
+                        .Successor(k3) {
                             match k3 {
                                 .Zero {
                                     (range = home, was = e) = come_back(w = w3, range = r3, back = .Back(cells = cells, filled = filled, access = access));
-                                    .Refl = e;
+                                    .Reflexivity = e;
                                     (homes = .Homes(w0 = w0, w1 = w1, w2 = w2, w3 = .Home, r0 = r0, r1 = r1, r2 = r2, r3 = home))
                                 }
-                                .Succ(_) {
+                                .Successor(_) {
                                     never: Empty = absurd();
                                     match never { }
                                 }
@@ -170,25 +170,25 @@ put = tracked function (
 // An access to `m` cells at an address equal to range `from` of `base`, at
 // that range, with a count equal to `m`. It moves tokens: no code.
 range_at = tracked function (
-    total: Nat,
-    base: Ref(Array(u64, total)),
-    m: Nat,
-    n: Nat,
-    at: Ref(Array(u64, m)),
-    from: Nat,
+    total: Natural,
+    base: Pointer(Array(u64, total)),
+    m: Natural,
+    n: Natural,
+    at: Pointer(Array(u64, m)),
+    from: Natural,
     same: Equal(at, memory.at_offset(base, from, count = m)),
     long: m == n,
     cells: ghost Array(u64, m),
     filled: Filled(cells),
     access: Access(at, cells),
 ) -> (cells: ghost Array(u64, n), filled: Filled(cells), access: Access(memory.at_offset(base, from, count = n), cells)) {
-    .Refl = same;
-    .Refl = long;
+    .Reflexivity = same;
+    .Reflexivity = long;
     (cells = cells, filled = filled, access = access)
 };
 
 // What is left of the array from range `i` on, all of it full.
-Rest = tracked type (i: Nat) {
+Rest = tracked type (i: Natural) {
     Rest(
         within: i <= 4,
         tail: ghost Array(u64, truncated_difference(16, 4 * i)),
@@ -199,36 +199,36 @@ Rest = tracked type (i: Nat) {
 
 // Range `i` off the front of what is left, and what is left after it.
 take_range = tracked function (
-    i: Nat,
-    j: Nat,
-    step: j == .Succ(i),
+    i: Natural,
+    j: Natural,
+    step: j == .Successor(i),
     inside: i < 4,
     rest: Rest(i),
 ) -> (range: Range(i, .Home), rest: Rest(j)) {
     .Rest(tail = tail, full = full, access = held) = rest;
-    .Refl = step;
+    .Reflexivity = step;
     whole = memory.at_offset(data, 4 * i, count = truncated_difference(16, 4 * i));
     within: 4 <= truncated_difference(16, 4 * i) = _;
     (left = front, right = back) = memory.cut(at = whole, cells = tail, k = 4, within = within, access = held);
     first = memory.offset_of_offset(data, 4 * i, truncated_difference(16, 4 * i), 0, 4);
     second = memory.offset_of_offset(data, 4 * i, truncated_difference(16, 4 * i), 4, truncated_difference(truncated_difference(16, 4 * i), 4));
     zero: 4 * i + 0 == 4 * i = _;
-    four: 4 * i + 4 == mul(4, .Succ(i)) = _;
+    four: 4 * i + 4 == natural_product(4, .Successor(i)) = _;
     (cells = c, filled = fc, access = a) = range_at(
         base = data,
         at = memory.at_offset(whole, 0, count = 4),
         n = 4,
         from = 4 * i,
         same = transitivity(first, congruence(function (z) { memory.at_offset(data, z, count = 4) }, zero)),
-        long = .Refl,
+        long = .Reflexivity,
         cells = take(4, tail),
         access = front,
     );
     (cells = d, filled = fd, access = b) = range_at(
         base = data,
         at = memory.at_offset(whole, 4, count = truncated_difference(truncated_difference(16, 4 * i), 4)),
-        n = truncated_difference(16, 4 * .Succ(i)),
-        from = 4 * .Succ(i),
+        n = truncated_difference(16, 4 * .Successor(i)),
+        from = 4 * .Successor(i),
         same = transitivity(second, congruence(function (z) { memory.at_offset(data, z, count = truncated_difference(truncated_difference(16, 4 * i), 4)) }, four)),
         cells = drop(4, tail),
         access = back,
@@ -242,10 +242,10 @@ End = tracked type {
 };
 
 // What is left past the four ranges: no cell, at the end of the array.
-the_end = tracked function (i: Nat, past: 4 <= i, rest: Rest(i)) -> (end: End) {
+the_end = tracked function (i: Natural, past: 4 <= i, rest: Rest(i)) -> (end: End) {
     .Rest(within = within, tail = tail, full = full, access = left) = rest;
     four: i == 4 = _;
-    .Refl = four;
+    .Reflexivity = four;
     (end = .End(tail = tail, full = full, access = left))
 };
 
@@ -259,7 +259,7 @@ quarters = tracked function (whole: Access(data, start))
         n = 16,
         from = 0,
         same = symmetry(memory.offset_whole(at = data)),
-        long = .Refl,
+        long = .Reflexivity,
         cells = start,
         access = whole,
     );
@@ -272,18 +272,18 @@ quarters = tracked function (whole: Access(data, start))
 };
 
 // An access at an address equal to its own.
-moved = tracked function (T: Type, a: Ref(T), b: Ref(T), same: Equal(a, b), content: Content(T), access: Access(a, content)) -> (access: Access(b, content)) {
-    .Refl = same;
+moved = tracked function (T: Type, a: Pointer(T), b: Pointer(T), same: Equal(a, b), content: Content(T), access: Access(a, content)) -> (access: Access(b, content)) {
+    .Reflexivity = same;
     (access)
 };
 
 // Two ranges of an array, one after the other, mended into one.
 join_ranges = tracked function (
-    total: Nat,
-    base: Ref(Array(u64, total)),
-    from: Nat,
-    m: Nat,
-    n: Nat,
+    total: Natural,
+    base: Pointer(Array(u64, total)),
+    from: Natural,
+    m: Natural,
+    n: Natural,
     x: ghost Array(u64, m),
     y: ghost Array(u64, n),
     fx: Filled(x),
@@ -299,7 +299,7 @@ join_ranges = tracked function (
         n = m,
         from = 0,
         same = transitivity(congruence(function (z) { memory.at_offset(base, z, count = m) }, symmetry(zero)), symmetry(memory.offset_of_offset(base, from, m + n, 0, m))),
-        long = .Refl,
+        long = .Reflexivity,
         cells = x,
         filled = fx,
         access = left,
@@ -326,14 +326,14 @@ Whole = tracked type {
 
 // The four ranges back and the empty end, mended into the whole array.
 gather = tracked function (
-    n: Nat,
+    n: Natural,
     four: n == 4,
     homes: Homes(n),
     end: End,
 ) -> (whole: Whole) {
-    .Refl = four;
+    .Reflexivity = four;
     .End(full = full, access = rest) = end;
-    .Homes(w0 = w0, w1 = w1, w2 = w2, w3 = w3, counted = counted, r0 = r0, r1 = r1, r2 = r2, r3 = r3) = homes;
+    .Homes(w0 = w0, w1 = w1, w2 = w2, w3 = w3, length_field_counts_items = length_field_counts_items, r0 = r0, r1 = r1, r2 = r2, r3 = r3) = homes;
     home_le(w0);
     home_le(w1);
     home_le(w2);
@@ -372,7 +372,7 @@ gather = tracked function (
 
 // What is back where the group was drained before the four ranges were.
 Lost = tracked type {
-    Lost(n: Nat, homes: Homes(n), end: End),
+    Lost(n: Natural, homes: Homes(n), end: End),
 };
 
 // The whole array where the four ranges are back, or what is back where one
@@ -384,32 +384,32 @@ finish = function (total: u64, back: u64, homes: Homes(back), end: End) -> Resul
 };
 
 // A group whose members the code does not name.
-Held = tracked type (gc: Ref(GroupCell(scale, 4))) {
-    Held(seated: ghost List(Option(scale.Args)), group: Group(gc, seated)),
+Held = tracked type (gc: Pointer(GroupCell(scale, 4))) {
+    Held(seated: ghost List(Option(scale.Arguments)), group: Group(gc, seated)),
 };
 
 // The ranges that were not placed.
 Spares = tracked type {
     NoSpare,
-    Spare(k: Nat, range: Range(k, .Home), rest: Self),
+    Spare(k: Natural, range: Range(k, .Home), rest: Self),
 };
 
 // What `spread` gives back where a range finds no free seat: everything it
 // holds, for `main` to stop the program with.
-Stuck = tracked type (gc: Ref(GroupCell(scale, 4))) {
+Stuck = tracked type (gc: Pointer(GroupCell(scale, 4))) {
     Stuck(held: Held(gc), spares: Spares, end: End),
 };
 
 // Cuts the array and places its four ranges, one after the other. Its
 // result holds the count of members placed beside its tokens: a task's
 // result is a value its cell holds.
-spread = async function (gc: Ref(GroupCell(scale, 4)), opened: Group(gc, driver.empty_seats(4, A = scale.Args)), whole: Access(data, start))
+spread = async function (gc: Pointer(GroupCell(scale, 4)), opened: Group(gc, driver.empty_seats(4, A = scale.Arguments)), whole: Access(data, start))
     -> Result((count: u64, held: Held(gc), end: End), Stuck(gc)) {
     (r0 = q0, r1 = q1, r2 = q2, r3 = q3, end = e) = quarters(whole = whole);
     (placed = got0) = driver.place(at = gc, fut = scale(k = 0, range = q0), F = scale, n = 4, group = opened);
     .Ok(value = (s = s0, cell = c0, run = run0, step = step0, at_seat = at0, ids = ids0, kept = kept0, sid = sid0, first = first0, begun = begun0, seen = seen0, nm = nm0, stake = stake0, words = words0, ender = ender0, waiter = waiter0, placing = placing0)) = got0 else {
         .Error(reason = (fut = back, group = full)) {
-            .Future(args = (range = unsent)) = back;
+            .Future(arguments = (range = unsent)) = back;
             held_back: Held(gc) = .Held(group = full);
             .Error(reason = .Stuck(held = held_back, spares = .Spare(range = unsent, rest = .Spare(range = q1, rest = .Spare(range = q2, rest = .Spare(range = q3, rest = .NoSpare)))), end = e))
         }
@@ -419,7 +419,7 @@ spread = async function (gc: Ref(GroupCell(scale, 4)), opened: Group(gc, driver.
         run = run0,
         step = step0,
         F = scale,
-        front = gc.front.ref,
+        front = gc.front.pointer,
         ids = ids0,
         part = memory.part_half(kept0),
         sid = sid0,
@@ -437,7 +437,7 @@ spread = async function (gc: Ref(GroupCell(scale, 4)), opened: Group(gc, driver.
     (placed = got1) = driver.place(at = gc, fut = scale(k = 1, range = q1), F = scale, n = 4, group = g1);
     .Ok(value = (s = s1, cell = c1, run = run1, step = step1, at_seat = at1, ids = ids1, kept = kept1, sid = sid1, first = first1, begun = begun1, seen = seen1, nm = nm1, stake = stake1, words = words1, ender = ender1, waiter = waiter1, placing = placing1)) = got1 else {
         .Error(reason = (fut = back, group = full)) {
-            .Future(args = (range = unsent)) = back;
+            .Future(arguments = (range = unsent)) = back;
             held_back: Held(gc) = .Held(group = full);
             .Error(reason = .Stuck(held = held_back, spares = .Spare(range = unsent, rest = .Spare(range = q2, rest = .Spare(range = q3, rest = .NoSpare))), end = e))
         }
@@ -447,7 +447,7 @@ spread = async function (gc: Ref(GroupCell(scale, 4)), opened: Group(gc, driver.
         run = run1,
         step = step1,
         F = scale,
-        front = gc.front.ref,
+        front = gc.front.pointer,
         ids = ids1,
         part = memory.part_half(kept1),
         sid = sid1,
@@ -465,7 +465,7 @@ spread = async function (gc: Ref(GroupCell(scale, 4)), opened: Group(gc, driver.
     (placed = got2) = driver.place(at = gc, fut = scale(k = 2, range = q2), F = scale, n = 4, group = g2);
     .Ok(value = (s = s2, cell = c2, run = run2, step = step2, at_seat = at2, ids = ids2, kept = kept2, sid = sid2, first = first2, begun = begun2, seen = seen2, nm = nm2, stake = stake2, words = words2, ender = ender2, waiter = waiter2, placing = placing2)) = got2 else {
         .Error(reason = (fut = back, group = full)) {
-            .Future(args = (range = unsent)) = back;
+            .Future(arguments = (range = unsent)) = back;
             held_back: Held(gc) = .Held(group = full);
             .Error(reason = .Stuck(held = held_back, spares = .Spare(range = unsent, rest = .Spare(range = q3, rest = .NoSpare)), end = e))
         }
@@ -475,7 +475,7 @@ spread = async function (gc: Ref(GroupCell(scale, 4)), opened: Group(gc, driver.
         run = run2,
         step = step2,
         F = scale,
-        front = gc.front.ref,
+        front = gc.front.pointer,
         ids = ids2,
         part = memory.part_half(kept2),
         sid = sid2,
@@ -493,7 +493,7 @@ spread = async function (gc: Ref(GroupCell(scale, 4)), opened: Group(gc, driver.
     (placed = got3) = driver.place(at = gc, fut = scale(k = 3, range = q3), F = scale, n = 4, group = g3);
     .Ok(value = (s = s3, cell = c3, run = run3, step = step3, at_seat = at3, ids = ids3, kept = kept3, sid = sid3, first = first3, begun = begun3, seen = seen3, nm = nm3, stake = stake3, words = words3, ender = ender3, waiter = waiter3, placing = placing3)) = got3 else {
         .Error(reason = (fut = back, group = full)) {
-            .Future(args = (range = unsent)) = back;
+            .Future(arguments = (range = unsent)) = back;
             held_back: Held(gc) = .Held(group = full);
             .Error(reason = .Stuck(held = held_back, spares = .Spare(range = unsent, rest = .NoSpare), end = e))
         }
@@ -503,7 +503,7 @@ spread = async function (gc: Ref(GroupCell(scale, 4)), opened: Group(gc, driver.
         run = run3,
         step = step3,
         F = scale,
-        front = gc.front.ref,
+        front = gc.front.pointer,
         ids = ids3,
         part = memory.part_half(kept3),
         sid = sid3,
@@ -524,7 +524,7 @@ spread = async function (gc: Ref(GroupCell(scale, 4)), opened: Group(gc, driver.
 // Joins the members in the order they end, puts each range back, and mends
 // the array once the group is drained. It gives the sum of the doubled
 // numbers, as the members counted them.
-collect = async function (gc: Ref(GroupCell(scale, 4)), owned: Alloc(gc), started: Held(gc), end: End)
+collect = async function (gc: Pointer(GroupCell(scale, 4)), owned: Allocation(gc), started: Held(gc), end: End)
     -> Result((total: u64, whole: Whole), Lost) {
     // `back` counts the ranges back, and `homes` holds them, as many.
     loop (
@@ -534,16 +534,16 @@ collect = async function (gc: Ref(GroupCell(scale, 4)), owned: Alloc(gc), starte
         ran: List(Event) = .Nil,
         held: Held(gc) = started,
         ending: End = end,
-        cell_alloc: Alloc(gc) = owned,
+        cell_alloc: Allocation(gc) = owned,
         host: Host(append(ran, done)),
     ) unbounded {
         .Held(seated = seated, group = group) = held;
         (group = looked) = join_next(at = gc, bound = driver.forever, group = group).await;
         (next = answer) = driver.next(at = gc, F = scale, n = 4, group = looked);
         match answer {
-            .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
-                (got = (total = range_sum, range = r), access = emptied) = memory.move_out(at = done_cell.result.ref, T = scale.Output(got_args), access = finished);
-                (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = scale, n = 4, args = got_args, joining = joining, result = emptied);
+            .Answered(s = done_seat, cell = done_cell, arguments = got_args, result = finished, joining = joining) {
+                (got = (total = range_sum, range = r), access = emptied) = memory.move_out(at = done_cell.result.pointer, T = scale.Output(got_args), access = finished);
+                (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = scale, n = 4, arguments = got_args, joining = joining, result = emptied);
                 // The range comes back at the `k` of the arguments its seat
                 // held: `put` finds its place among the four. `room` keeps
                 // `back + 1` from wrapping.
@@ -562,7 +562,7 @@ collect = async function (gc: Ref(GroupCell(scale, 4)), owned: Alloc(gc), starte
                 puts(text = "no seat is live");
                 driver.close_group(at = gc, F = scale, n = 4, group = empty_group, empty = empty);
                 open_heap();
-                memory.deallocate(at = gc, alloc = cell_alloc);
+                memory.deallocate(at = gc, allocation = cell_alloc);
                 close_heap();
                 finish(total, back, homes = homes, end = ending)
             }
@@ -573,7 +573,7 @@ collect = async function (gc: Ref(GroupCell(scale, 4)), owned: Alloc(gc), starte
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = workers).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = gc, alloc = owned)) = memory.allocate(T = GroupCell(scale, 4)).made else {
+    .Some(value = (at = gc, allocation = owned)) = memory.allocate(T = GroupCell(scale, 4)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (group = opened) = driver.open_group(at = gc, count = 4, F = scale, n = 4);
@@ -583,7 +583,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Ok(value = (rt = between)) = driver.block_on(fut = spread(gc, opened = opened), at = first_root, rt = here, D = workers) else {
         .Error(reason) { .Error(reason) }
     };
-    (got = spread_out) = memory.move_out(at = first_root.result.ref);
+    (got = spread_out) = memory.move_out(at = first_root.result.pointer);
     memory.deallocate(at = first_root);
     .Ok(value = (count = placed, held = started, end = rest)) = spread_out else {
         .Error(reason = stuck) {
@@ -597,16 +597,16 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Ok(value = (rt = again)) = driver.block_on(fut = collect(gc, owned = owned, started = started, end = rest), at = second_root, rt = between, D = workers) else {
         .Error(reason) { .Error(reason) }
     };
-    (got = collected) = memory.move_out(at = second_root.result.ref);
+    (got = collected) = memory.move_out(at = second_root.result.pointer);
     memory.deallocate(at = second_root);
-    .Ok(value = (total = counted, whole = mended)) = collected else {
+    .Ok(value = (total = length_field_counts_items, whole = mended)) = collected else {
         .Error(reason = lost) {
             puts(text = "a range did not come back");
             .Error(reason = exit(status = 1))
         }
     };
     .Whole(cells = after, filled = full, access = written) = mended;
-    match counted == 272 {
+    match length_field_counts_items == 272 {
         .Yes { puts(text = "the members' sums add to 272"); }
         .No { puts(text = "the members' sums add to another value"); }
     };

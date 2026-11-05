@@ -1,6 +1,6 @@
-// `add` has two positional binders (prelude.lus) and this call gives one. A
+// `natural_sum` has two positional binders (prelude.lus) and this call gives one. A
 // call gives its positional arguments in declaration order (lang.md 2.3), so
 // the checker reports LUS2008 with the binders by name. The marker is on the
 // call.
 
-bad: Nat = add(.Zero);   //~ ERROR LUS2008
+bad: Natural = natural_sum(.Zero);   //~ ERROR LUS2008

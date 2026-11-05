@@ -2,24 +2,24 @@
 // of `elab/fail/a_loop_whose_every_exit_names_a_value_bound_inside_it`, each
 // declared with the type its error writes out, copied as it is (lang.md
 // 2.13). That type names an earlier field where the fields' types named the
-// value it holds: `one` for `content`, `bytes` for `nat(n)`, `at` for
+// value it holds: `one` for `content`, `bytes` for `natural(n)`, `at` for
 // `pair.n`. In `named` the error adds the state `i` to the exit as a field
 // of its own name, which the type then names.
 
 (Host, Exited, puts) = std.effects;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 memory = std.memory;
 
 // Two fields hold `content`, and the type of `access` names it.
-twice = function (room: Ref(Array(u8, 4)), content: ghost Array(u8, 4), access: Access(room, content)) -> (access: Access(room, content)) {
+twice = function (room: Pointer(Array(u8, 4)), content: ghost Array(u8, 4), access: Access(room, content)) -> (access: Access(room, content)) {
     both: (one: ghost Array(u8, 4), two: ghost Array(u8, 4), access: Access(room, one)) = (one = content, two = content, access = access);
     (one = x, two = y, access = a) = both;
     (access = a)
 };
 
-// `bytes` holds `nat(n)`, which the type of `cells` names.
+// `bytes` holds `natural(n)`, which the type of `cells` names.
 expression = function (n: u64, cells: Array(u8, n)) -> u64 {
-    held: (bytes: Nat, cells: Array(u8, bytes)) = (cells, bytes = n);
+    held: (bytes: Natural, cells: Array(u8, bytes)) = (cells, bytes = n);
     n
 };
 
@@ -54,11 +54,11 @@ named = function (start: u64) -> u64 {
 };
 
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
-    match held(start = start.deref) == 7 {
+    match held(start = start.dereference) == 7 {
         .Yes { puts(text = "the held loop stopped on 7"); }
         .No { puts(text = "the held loop stopped on another count"); }
     };
-    match named(start = start.deref) == 29 {
+    match named(start = start.dereference) == 29 {
         .Yes { puts(text = "the named loop gave 7 and its start"); }
         .No { puts(text = "the named loop gave another sum"); }
     };

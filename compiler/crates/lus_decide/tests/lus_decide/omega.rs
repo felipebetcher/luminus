@@ -2,8 +2,8 @@
 //! counterexample, and never a third answer.
 //!
 //! The problems here are written by hand the way the checker reads them:
-//! `Le(a, b)` is `b - a >= 0`, `Lt(a, b)` is `b - a - 1 >= 0`, `Not(Le(a, b))`
-//! is `a - b - 1 >= 0`, an `Equal(Nat, a, b)` is two facts, and a truncated `truncated_difference`
+//! `NaturalLessOrEqual(a, b)` is `b - a >= 0`, `NaturalLess(a, b)` is `b - a - 1 >= 0`, `Not(NaturalLessOrEqual(a, b))`
+//! is `a - b - 1 >= 0`, an `Equal(Natural, a, b)` is two facts, and a truncated `truncated_difference`
 //! is an unknown with two guarded facts.
 //!
 //! Every answer is read back: a proof goes through the trusted checker again,
@@ -58,7 +58,7 @@ fn pow2_64() -> BigInt {
     BigInt::from(1u128 << 64)
 }
 
-/// `Lt(nat(x), pow2_64)`, the fact every atom `nat(x)` carries
+/// `NaturalLess(natural(x), pow2_64)`, the fact every atom `natural(x)` carries
 /// (`lang.md` 3.1, "Built in").
 fn bound(unknown: u32) -> Linear {
     wide(pow2_64() - 1u32, &[(unknown, -1)])
@@ -122,11 +122,11 @@ fn counterexample(problem: &Problem) -> Vec<BigUint> {
     }
 }
 
-// ---- a goal of `vec.lus` -----------------------------------------------------
+// ---- a goal of `array_list.lus` -----------------------------------------------------
 
 #[test]
 fn every_capacity_is_at_least_zero() {
-    // `Le(0, nat(cap))` of `vec.lus`, negated: `0 - nat(cap) - 1 >= 0`. It is
+    // `NaturalLessOrEqual(0, natural(capacity))` of `array_list.lus`, negated: `0 - natural(capacity) - 1 >= 0`. It is
     // the fact every unknown carries that refutes it (`lang.md` 3.1).
     let problem = Problem {
         unknowns: 1,
@@ -138,8 +138,8 @@ fn every_capacity_is_at_least_zero() {
 
 #[test]
 fn a_vector_that_is_not_full_has_room() {
-    // `Lt(nat(len), nat(cap))` under `Le(nat(len), nat(cap))` and
-    // `Not(Equal(Nat, nat(len), nat(cap)))`, which is what the `no` branch of
+    // `NaturalLess(natural(count), natural(capacity))` under `NaturalLessOrEqual(natural(count), natural(capacity))` and
+    // `Not(Equal(Natural, natural(count), natural(capacity)))`, which is what the `no` branch of
     // `==` leaves behind. It takes the split in three and `End::Differ`.
     let problem = Problem {
         unknowns: 2,
@@ -551,7 +551,7 @@ fn a_fact_that_is_already_false_is_refuted_on_its_own() {
 
 #[test]
 fn a_difference_that_is_zero_whatever_the_unknowns_are_is_refuted() {
-    // `Not(Equal(Nat, a, a))` reads as `0 != 0`, which nothing meets.
+    // `Not(Equal(Natural, a, a))` reads as `0 != 0`, which nothing meets.
     let problem = Problem {
         unknowns: 1,
         differ: vec![lin(0, &[])],

@@ -6,20 +6,20 @@
 //! answers with a term or with an error that shows why the goal does not
 //! hold.
 //!
-//! **What a goal form is.** A type whose head is `Le`, `Lt`, `Equal`, `Lex` or
+//! **What a goal form is.** A type whose head is `NaturalLessOrEqual`, `NaturalLess`, `Equal`, `Lexicographic` or
 //! `NoSize` of the prelude, or `Not` of a goal form. The head is read twice,
-//! because the prelude states these five as five different things: `Le`, `Equal`
-//! and `Lex` are definitions whose body is a type former, `Lt` and `Not` are
+//! because the prelude states these five as five different things: `NaturalLessOrEqual`, `Equal`
+//! and `Lexicographic` are definitions whose body is a type former, `NaturalLess` and `Not` are
 //! functions, and `NoSize` is an `axiom`. `Not` has to be seen before
-//! anything is unfolded, since it gives a function type, and `Le` has to be
+//! anything is unfolded, since it gives a function type, and `NaturalLessOrEqual` has to be
 //! seen after, since the name of the definition hides the type former.
 //!
-//! **Which procedure decides which goal.** `Le`, `Lt`, `Equal(Nat, ..)` and a
+//! **Which procedure decides which goal.** `NaturalLessOrEqual`, `NaturalLess`, `Equal(Natural, ..)` and a
 //! `Not` of one are linear arithmetic (3.1): the goal is negated, the
 //! hypotheses are read as inequalities, and a certificate refutes the lot.
 //! `Equal(T, ..)` at another `T` is congruence closure (3.2) and leaves a proof
 //! term of `transitivity`, `symmetry` and `congruence`. `NoSize(T)` is a walk over `T` (3.3).
-//! `Lex` is decided as its two cases (2.8), and one of them has to hold.
+//! `Lexicographic` is decided as its two cases (2.8), and one of them has to hold.
 //!
 //! **What the goal is.** The hole stood under the locals of its definition,
 //! and the metavariable is a function of them, so its type is one `Pi` over
@@ -105,7 +105,7 @@ use crate::unify::HoleSolver;
 /// its error code is.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum GoalKind {
-    /// `Le`, `Lt`, `Equal(Nat, ..)` or `Lex`, or a `Not` of one: LUS3001.
+    /// `NaturalLessOrEqual`, `NaturalLess`, `Equal(Natural, ..)` or `Lexicographic`, or a `Not` of one: LUS3001.
     Arithmetic,
     /// `Equal` at another type, or a `Not` of it: LUS3002.
     Equality,
@@ -113,7 +113,7 @@ pub enum GoalKind {
     Layout,
     /// `Objective`: LUS3007.
     Objective,
-    /// `Lt(depth(P), level)` at a `P` the checker reads: LUS3006.
+    /// `NaturalLess(depth(P), level)` at a `P` the checker reads: LUS3006.
     Depth,
     /// `Splits`: LUS4019.
     Parts,
@@ -415,7 +415,7 @@ fn read_of_a_fact<'r>(
     read: &mut Vec<Value<'r>>,
 ) -> Result<(), CoreError> {
     // A hypothesis that says a read is a constructor has brought it
-    // there: `Equal(.Init(got), content_at(cells, i))`, which a read at
+    // there: `Equal(.Initialized(got), content_at(cells, i))`, which a read at
     // an index leaves, asks no step.
     if let Some((_, left, right)) = sides_of_equation(cx, known)? {
         for (one, other) in [(&left, &right), (&right, &left)] {
@@ -1837,7 +1837,7 @@ impl<'r> Decide<'_, 'r> {
                             .to_string(),
                         data: Vec::new(),
                         notes: vec![
-                            "a `Not` of an equality between terms that are not `Nat` is \
+                            "a `Not` of an equality between terms that are not `Natural` is \
                      proved by a lemma (`lang.md` 3.2)"
                                 .to_string(),
                         ],
@@ -2496,7 +2496,7 @@ impl<'r> Decide<'_, 'r> {
             .collect();
         let mut locals = locals_of(cx.region(), scope, scope.depth);
         let found = {
-            // A condition of a step is decided as a `Nat` leaf of 3.2 is:
+            // A condition of a step is decided as a `Natural` leaf of 3.2 is:
             // closed over the binders it reads.
             let here: &Scope = scope;
             let mut close =
@@ -2695,9 +2695,9 @@ impl<'r> Decide<'_, 'r> {
         })
     }
 
-    /// A goal `Equal(T, a, b)` at a `T` that is not `Nat` (`lang.md` 3.2):
+    /// A goal `Equal(T, a, b)` at a `T` that is not `Natural` (`lang.md` 3.2):
     /// congruence closure over the equalities in scope, with the arithmetic
-    /// asked about each pair of `Nat` leaves.
+    /// asked about each pair of `Natural` leaves.
     ///
     /// Every value is read as far as it computes. When one of them, goal or
     /// hypothesis, computes deeper than the checker goes, it is left out. A
@@ -2757,8 +2757,8 @@ impl<'r> Decide<'_, 'r> {
         }
     }
 
-    /// `.Refl`, under the binders of the scope, when the two sides of the
-    /// goal are the same by conversion (`lang.md` 3.2): what `.Refl` proves
+    /// `.Reflexivity`, under the binders of the scope, when the two sides of the
+    /// goal are the same by conversion (`lang.md` 3.2): what `.Reflexivity` proves
     /// written in the program, the hole finds, before the closure reads a
     /// hypothesis. A comparison that goes deeper than the checker goes shows
     /// nothing, and the closure is asked.
@@ -2798,7 +2798,7 @@ impl<'r> Decide<'_, 'r> {
             Ok(_) | Err(CoreError::TooDeep) => return Ok(None),
             Err(error) => return Err(error),
         }
-        // `.Refl` takes the parameters of `Equal`: the type, then the left side
+        // `.Reflexivity` takes the parameters of `Equal`: the type, then the left side
         // for each one after it, since it has no field.
         let ty = quote(cx, scope.depth, ty, QuoteMode::Folded)?;
         let side = quote(cx, scope.depth, left, QuoteMode::Folded)?;
@@ -2811,7 +2811,7 @@ impl<'r> Decide<'_, 'r> {
         ))
     }
 
-    /// A goal between `contents(x)` and a list whose cells are all `.Init`,
+    /// A goal between `contents(x)` and a list whose cells are all `.Initialized`,
     /// which is `contents` of the list of their values by computation: it
     /// holds when `x` is that list, by congruence at `contents`
     /// (`lang.md` 3.2). The closure does not compute, so it never meets the
@@ -3047,7 +3047,7 @@ impl<'r> Decide<'_, 'r> {
                 return Ok(Ok(decided_given(cx, scope, closed, &[], &proof)?));
             }
         }
-        // Otherwise the size computes to `0`, and `.Refl` proves it.
+        // Otherwise the size computes to `0`, and `.Reflexivity` proves it.
         if let Some(proof) = lus_core::check::nosize::by_computation(cx, ty)? {
             return Ok(Ok(decided_given(cx, scope, closed, &[], &proof)?));
         }
@@ -3070,8 +3070,8 @@ impl<'r> Decide<'_, 'r> {
         })))
     }
 
-    /// A goal `Lt(depth(P), level)` (`lang.md` 3.6): one `Lt(bound, level)`
-    /// for each bound that `P` reaches, each by 3.1, and `Lt(0, level)` when
+    /// A goal `NaturalLess(depth(P), level)` (`lang.md` 3.6): one `NaturalLess(bound, level)`
+    /// for each bound that `P` reaches, each by 3.1, and `NaturalLess(0, level)` when
     /// it reaches none. A part of `P` that nothing computes reaches `depth`
     /// of itself, which is an atom, so a `P` that is such a part as a whole
     /// is a goal of 3.1 and nothing else.
@@ -3285,8 +3285,8 @@ impl<'r> Decide<'_, 'r> {
         };
         let why = match &stops.why {
             FilledWhy::Uninit => match stops.cell {
-                Some(cell) => format!("cell {cell} of an array in it is `.Uninit`{stands}"),
-                None => format!("a cell of an array in it is `.Uninit`{stands}"),
+                Some(cell) => format!("cell {cell} of an array in it is `.Uninitialized`{stands}"),
+                None => format!("a cell of an array in it is `.Uninitialized`{stands}"),
             },
             FilledWhy::NotWritten(part, part_ty) => {
                 let part = self.show(cx, scope, part)?;
@@ -3385,7 +3385,7 @@ impl<'r> Decide<'_, 'r> {
             let locals = lus_core::class::Locals::Types(&scope.types);
             read = valid(cx, levels, locals, &program, ty, bytes, true)?;
         }
-        // Then the bound of each `Ref` read from the pieces of an address at
+        // Then the bound of each `Pointer` read from the pieces of an address at
         // a larger type, a goal of 3.1 too.
         if let Valid::Bounds(bounds) = &read {
             for bound in bounds {
@@ -3436,7 +3436,7 @@ impl<'r> Decide<'_, 'r> {
     }
 
     /// The proof at an array over numbers, `Valid(Array(E, n),
-    /// contents(numbers(values)))` (`lang.md` 3.5): `plain_array(E, n, sized,
+    /// contents(numbers(values)))` (`lang.md` 3.5): `array_of_plain_is_plain(E, n, sized,
     /// each)(values, long)`. `sized` and `long` are goals of 3.1, and
     /// `each`, of `Plain(E)`, is the proof of `Valid` at `E` under the two
     /// binders of `Plain`, which comes back here at an array of arrays. No
@@ -3615,7 +3615,7 @@ impl<'r> Decide<'_, 'r> {
     /// A goal `Kept(T, bytes, part)` (`lang.md` 3.5): the bytes of a filled
     /// value of `T` hold it, and other bytes are read as `Valid` reads them,
     /// with a number asked of each byte of an integer, and below part 1
-    /// `.Uninit` of each byte of padding. A fact in scope that is the goal
+    /// `.Uninitialized` of each byte of padding. A fact in scope that is the goal
     /// is the proof, and the facts that say a value is filled are read.
     fn kept_hole(
         &self,
@@ -3731,7 +3731,7 @@ impl<'r> Decide<'_, 'r> {
         }))
     }
 
-    /// LUS3005 for a `Ref` read from the pieces of an address whose cell, at
+    /// LUS3005 for a `Pointer` read from the pieces of an address whose cell, at
     /// the type it is read at, 3.1 does not prove to end below `2^64`
     /// (`lang.md` 3.5, "The bound of an address"): the type, the bytes, the
     /// bound, and what LUS3001 shows of it.
@@ -3755,7 +3755,7 @@ impl<'r> Decide<'_, 'r> {
             false => format!(", in the field `{field}`"),
         };
         // As the program writes it (`lang.md` 2.12): `<` reads the address by
-        // `nat`, and a size that holds a `+` or a `-` is grouped.
+        // `natural`, and a size that holds a `+` or a `-` is grouped.
         let size = match size.contains(" + ") || size.contains(" - ") {
             true => format!("{{ {size} }}"),
             false => size,
@@ -3763,7 +3763,7 @@ impl<'r> Decide<'_, 'r> {
         let owed = format!("address({of}) + {size} < pow2(64)");
         let message = format!(
             "these bytes are not known to be a value of `{shown}`: byte {} is the first \
-             piece of `{of}`, the address of a `{from}`{stands}, and a `Ref({to})` there \
+             piece of `{of}`, the address of a `{from}`{stands}, and a `Pointer({to})` there \
              owes that a cell of `{to}` ends below `2^64`: {}",
             bound.byte, why.message
         );
@@ -3807,7 +3807,7 @@ impl<'r> Decide<'_, 'r> {
                 let of = self.show(cx, scope, of)?;
                 let to = self.show(cx, scope, to)?;
                 let said = format!(
-                    "the address `{of}` is read as a `Ref({to})`, and nothing says that it is \
+                    "the address `{of}` is read as a `Pointer({to})`, and nothing says that it is \
                      not null and that a cell of `{to}` there ends below 2^64"
                 );
                 data.push(("address", Data::str(of)));
@@ -3856,7 +3856,7 @@ impl<'r> Decide<'_, 'r> {
             Leaf::Integer => "at an integer type every byte is full",
             Leaf::Byte => "at `Byte` the byte is full",
         };
-        let pieces = "at a `Ref` the bytes are the eight pieces of one address, in order";
+        let pieces = "at a `Pointer` the bytes are the eight pieces of one address, in order";
         let part = |this: &Self, cx: &mut Cx<'r>, ty: &Value<'r>, under: &[Name]| {
             let mut names = scope.names.clone();
             names.extend(under.iter().copied());
@@ -3864,7 +3864,7 @@ impl<'r> Decide<'_, 'r> {
             this.show_at(cx, depth, &names, ty)
         };
         let why = match &fails.why {
-            Why::Uninit(leaf) => format!("{byte} is `.Uninit`{stands}, and {}", full(leaf)),
+            Why::Uninit(leaf) => format!("{byte} is `.Uninitialized`{stands}, and {}", full(leaf)),
             Why::NotFull(leaf, from) => {
                 let from = self.show(cx, scope, from)?;
                 format!(
@@ -3874,7 +3874,7 @@ impl<'r> Decide<'_, 'r> {
             }
             Why::NotPiece(found, piece) => {
                 let is = match found {
-                    Found::Uninit => "is `.Uninit`".to_string(),
+                    Found::Uninit => "is `.Uninitialized`".to_string(),
                     Found::Number => "is a number, and a number is no address".to_string(),
                     Found::NotKnown => "is not known to be a piece of an address".to_string(),
                     Found::Piece => "is a piece of an address".to_string(),
@@ -3890,7 +3890,7 @@ impl<'r> Decide<'_, 'r> {
                 let from = self.show(cx, scope, from)?;
                 format!(
                     "{byte} is the first piece of the address of a `{from}`{stands}, and \
-                     a `Ref({to})` there owes that a cell of `{to}` ends below `2^64`: \
+                     a `Pointer({to})` there owes that a cell of `{to}` ends below `2^64`: \
                      the address is held in a field of a value and no term names it, so \
                      the bound is not stated"
                 )
@@ -3952,7 +3952,7 @@ impl<'r> Decide<'_, 'r> {
             ),
             Why::NotTag(found) => {
                 let is = match found {
-                    Found::Uninit => "is `.Uninit`",
+                    Found::Uninit => "is `.Uninitialized`",
                     Found::Piece => "is a piece of an address",
                     Found::Number | Found::NotKnown | Found::OtherPiece => {
                         "is not known to be a number"
@@ -3992,7 +3992,7 @@ impl<'r> Decide<'_, 'r> {
             }
             Why::Padding(found) => {
                 let is = match found {
-                    Found::NotKnown => "is not known to be `.Uninit`",
+                    Found::NotKnown => "is not known to be `.Uninitialized`",
                     _ => "is full",
                 };
                 format!(
@@ -4255,7 +4255,7 @@ impl<'r> Decide<'_, 'r> {
         }
     }
 
-    /// A goal `Lex(A, B, less_a, less_b, small, big)` (`lang.md` 2.8), decided
+    /// A goal `Lexicographic(A, B, less_a, less_b, small, big)` (`lang.md` 2.8), decided
     /// as its two cases: the first measure goes down, or it stays and the
     /// second goes down. The proof is the constructor of the case that
     /// holds, with a decided hole for each of its fields.
@@ -4272,8 +4272,8 @@ impl<'r> Decide<'_, 'r> {
         }
     }
 
-    /// The two cases of a `Lex` (`lang.md` 2.8): `.LexFirst` where the first
-    /// measure goes down, or `.LexSecond` where it stays and the second goes
+    /// The two cases of a `Lexicographic` (`lang.md` 2.8): `.LexicographicFirst` where the first
+    /// measure goes down, or `.LexicographicSecond` where it stays and the second goes
     /// down, as a term under the binders of the hole. One of them has to
     /// hold.
     fn lex(
@@ -4328,8 +4328,8 @@ impl<'r> Decide<'_, 'r> {
         }
     }
 
-    /// What one case of a `Lex` owes, as a term under the binders of the
-    /// hole: a `Lex` again where a measure is a pair of measures (`lang.md`
+    /// What one case of a `Lexicographic` owes, as a term under the binders of the
+    /// hole: a `Lexicographic` again where a measure is a pair of measures (`lang.md`
     /// 2.8), and otherwise a decided hole of 3.1.
     fn lex_case(
         &self,
@@ -4395,7 +4395,7 @@ impl<'r> Decide<'_, 'r> {
                 ));
             }
         };
-        // `lang.md` 3.1: an `Equal` between terms that are not `Nat` identifies
+        // `lang.md` 3.1: an `Equal` between terms that are not `Natural` identifies
         // atoms, so the closure is asked which of them are one before the
         // problem is built again. A goal the problem proves as it was read
         // needs none of them, since a proof from fewer facts is a proof.
@@ -4599,15 +4599,15 @@ impl<'r> Decide<'_, 'r> {
     }
 
     /// What every hypothesis `Not(Equal(u64, a, b))` in scope says about numbers:
-    /// `nat(a)` and `nat(b)` differ (`lang.md` 3.1). It is the `no` branch of
+    /// `natural(a)` and `natural(b)` differ (`lang.md` 3.1). It is the `no` branch of
     /// `==`, and without this reading a loop that runs while two numbers
     /// differ has nothing to show that it ends. Between two values of a
-    /// signed type it is `int(a)` and `int(b)` that differ.
+    /// signed type it is `integer(a)` and `integer(b)` that differ.
     ///
-    /// `int_inj` of `machine.lus` is the assumption behind it, so each fact
-    /// carries the term `function (p) { d(int_inj(a, b, p)); }`, which proves
+    /// `integer_injective` of `machine.lus` is the assumption behind it, so each fact
+    /// carries the term `function (p) { d(integer_injective(a, b, p)); }`, which proves
     /// what the fact states and names the assumption it rests on. On an
-    /// unsigned type it cites `nat_inj`, the lemma of `int_inj` over `nat`.
+    /// unsigned type it cites `equal_naturals_give_equal_unsigned`, the lemma of `integer_injective` over `natural`.
     fn numbers_that_differ(
         &self,
         cx: &mut Cx<'r>,
@@ -4663,8 +4663,8 @@ impl<'r> Decide<'_, 'r> {
             // The parameter of the refutation is the innermost binder, so it
             // is index zero there.
             let p = cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER);
-            // `nat_inj` takes what `nat` takes before the two integers, and
-            // `int_inj` what `int` takes: the sign and the width.
+            // `equal_naturals_give_equal_unsigned` takes what `natural` takes before the two integers, and
+            // `integer_injective` what `integer` takes: the sign and the width.
             let mut given = key_terms(cx, &inj_keys);
             given.extend([a, b, p]);
             let args = cx.store_mut().add_terms(&given);
@@ -4688,13 +4688,13 @@ impl<'r> Decide<'_, 'r> {
     }
 
     /// What every hypothesis `Not(Not(Equal(u64, a, b)))` in scope says about
-    /// numbers: `nat(a)` and `nat(b)` are equal (`lang.md` 3.1). It is the
+    /// numbers: `natural(a)` and `natural(b)` are equal (`lang.md` 3.1). It is the
     /// `.No` branch of `!=`. Between two values of a signed type it is
-    /// `int(a)` and `int(b)` that are equal.
+    /// `integer(a)` and `integer(b)` that are equal.
     ///
-    /// Each fact carries the term `nat_not_differ(a, b, proof)` of
+    /// Each fact carries the term `not_differing_unsigned_are_equal_naturals(a, b, proof)` of
     /// `machine.lus`, which decides the two numbers equal, or
-    /// `int_not_differ` with the sign and the width before them.
+    /// `not_differing_values_are_equal_integers` with the sign and the width before them.
     fn numbers_that_do_not_differ(
         &self,
         cx: &mut Cx<'r>,
@@ -4756,12 +4756,12 @@ impl<'r> Decide<'_, 'r> {
     }
 
     /// What every hypothesis `Equal(u64, a, n)` in scope with a literal on one
-    /// side says about numbers: `nat(a)` is the number of the literal
+    /// side says about numbers: `natural(a)` is the number of the literal
     /// (`lang.md` 3.1). It is the `yes` branch of `==` against a literal. A
     /// literal is no atom, so the closure identifies it with none. Between
-    /// two values of a signed type it is `int(a)`.
+    /// two values of a signed type it is `integer(a)`.
     ///
-    /// Each fact carries the term `congruence(function (x) { nat(x) }, proof)`.
+    /// Each fact carries the term `congruence(function (x) { natural(x) }, proof)`.
     fn numbers_of_literals(
         &self,
         cx: &mut Cx<'r>,
@@ -4805,7 +4805,7 @@ impl<'r> Decide<'_, 'r> {
                 },
             };
             let goal = numbers_equal(cx, names, &keys, depth, (&left, &right))?;
-            // cong(T, Nat, function (x: T) { nat(x) }, a, b, proof)
+            // cong(T, Natural, function (x: T) { natural(x) }, a, b, proof)
             let whole = quote(cx, depth, &of, QuoteMode::Folded)?;
             let number = cx.store_mut().add(Term::TypeCon(names.1), Origin::CHECKER);
             let mut given = key_terms(cx, &keys);
@@ -4833,11 +4833,11 @@ impl<'r> Decide<'_, 'r> {
         Ok(found)
     }
 
-    /// The `Equal(Nat, a, b)` facts that the closure proves between two atoms of
+    /// The `Equal(Natural, a, b)` facts that the closure proves between two atoms of
     /// a problem, then those between an atom and the closed value the
     /// closure read modulo evaluation proves it is, each with the proof term
-    /// that stands behind it. Of an atom of type `Int` the fact is an
-    /// `Equal(Int, a, b)`.
+    /// that stands behind it. Of an atom of type `Integer` the fact is an
+    /// `Equal(Integer, a, b)`.
     fn identified_atoms(
         &self,
         cx: &mut Cx<'r>,
@@ -5252,7 +5252,7 @@ impl<'r> Decide<'_, 'r> {
             let Some((ty, left, right)) = sides_of_equation(cx, &fact.ty)? else {
                 continue;
             };
-            // An equation between two `Nat` terms is read as two inequalities
+            // An equation between two `Natural` terms is read as two inequalities
             // (`lang.md` 3.1), so a goal of arithmetic needs nothing of the
             // closure for it. A goal of 3.2 does: it may hold the two sides
             // of a congruence step.
@@ -5370,12 +5370,12 @@ impl<'r> Decide<'_, 'r> {
         Ok(())
     }
 
-    /// Merges the terms of type `Nat`, `Int` and `Part` that linear
+    /// Merges the terms of type `Natural`, `Integer` and `Part` that linear
     /// arithmetic proves equal (`lang.md` 3.2: it is asked, it never asks
     /// back).
     ///
     /// Every such term of the two sides is a leaf, not only the atoms: an
-    /// argument may be a call of its own, and `nat(x)` against `nat(y)` is
+    /// argument may be a call of its own, and `natural(x)` against `natural(y)` is
     /// what 3.1 decides from the bounds in scope. The terms of the equalities
     /// in scope come too, so that a congruence step over them closes as well.
     ///
@@ -5713,7 +5713,7 @@ impl<'r> Decide<'_, 'r> {
         for (at, value) in translated.unknowns.iter().enumerate() {
             // A `truncated_difference` or a `half` is an unknown the reading made, and not an
             // atom a reader wrote. A part and a product of two parts are
-            // written, and each is given a part. An atom of type `Int` is
+            // written, and each is given a part. An atom of type `Integer` is
             // given the integer its unknowns stand for.
             let Some(number) = translated.value_of(at, values) else {
                 continue;
@@ -5793,7 +5793,7 @@ impl<'r> Decide<'_, 'r> {
     /// goal `Empty` reads.
     ///
     /// Two hypotheses may carry one name: the three equations that the
-    /// operators of one expression leave behind are all `eq`
+    /// operators of one expression leave behind are all `equal`
     /// (`lang.md` 2.12). A name that stands for more than one of them is
     /// written with what it states, so that a reader knows which is which.
     ///
@@ -5996,7 +5996,7 @@ impl<'r> Decide<'_, 'r> {
     ///
     /// What a `match` branch says a binder is stands in the print, because it
     /// stood in the decision: the branch where `items` is `nil` decides
-    /// `Lt(0, length(nil))`, and a reader who is shown `Lt(0, length(items))`
+    /// `NaturalLess(0, length(nil))`, and a reader who is shown `NaturalLess(0, length(items))`
     /// is shown another goal than the one that failed (`lang.md` 2.6).
     fn show_at(
         &self,
@@ -6151,11 +6151,11 @@ impl<'r> Decide<'_, 'r> {
         }
     }
 
-    /// LUS3001 for a `Lex` whose two measures are not a pair.
+    /// LUS3001 for a `Lexicographic` whose two measures are not a pair.
     fn lex_is_no_pair(&self) -> Box<HoleError> {
         Box::new(HoleError {
             code: codes::ARITHMETIC_HOLE_FAILS,
-            message: "this hole has to prove a `Lex` whose measures are not a pair \
+            message: "this hole has to prove a `Lexicographic` whose measures are not a pair \
                       of terms"
                 .to_string(),
             data: Vec::new(),
@@ -6163,7 +6163,7 @@ impl<'r> Decide<'_, 'r> {
         })
     }
 
-    /// LUS3001 for a `Lex` where neither case holds: the counterexample of
+    /// LUS3001 for a `Lexicographic` where neither case holds: the counterexample of
     /// each (`lang.md` 2.8).
     fn both_cases(&self, why: Vec<HoleError>) -> Box<HoleError> {
         let mut cases = Vec::new();
@@ -6185,7 +6185,7 @@ impl<'r> Decide<'_, 'r> {
         }
         Box::new(HoleError {
             code: codes::ARITHMETIC_HOLE_FAILS,
-            message: "neither case of this `Lex` holds".to_string(),
+            message: "neither case of this `Lexicographic` holds".to_string(),
             data: vec![("cases", Data::List(cases))],
             notes,
         })
@@ -6391,7 +6391,7 @@ fn terms_of<'r>(facts: &Facts<'r>) -> Vec<TermId> {
     facts.iter().map(|(term, _)| *term).collect()
 }
 
-/// `Equal(Nat, length, size)` for bytes with parts whose length is no number:
+/// `Equal(Natural, length, size)` for bytes with parts whose length is no number:
 /// the lengths of those parts and the count of the others, added up, against
 /// the size of the type (`lang.md` 3.5, "The length").
 fn length_goal<'r>(cx: &mut Cx<'r>, length: &Length<'r>) -> Result<Option<Value<'r>>, CoreError> {
@@ -6417,8 +6417,8 @@ fn length_goal<'r>(cx: &mut Cx<'r>, length: &Length<'r>) -> Result<Option<Value<
     )))
 }
 
-/// The goal that a `Ref(T)` read from the pieces of the address `of` owes
-/// (`lang.md` 3.5, "The bound of an address"): `Lt(add(nat(address(of)),
+/// The goal that a `Pointer(T)` read from the pieces of the address `of` owes
+/// (`lang.md` 3.5, "The bound of an address"): `NaturalLess(natural_sum(natural(address(of)),
 /// size(T)), pow2(64))`.
 fn bound_goal<'r>(cx: &mut Cx<'r>, bound: &Bound<'r>) -> Result<Option<Value<'r>>, CoreError> {
     let builtins = *cx.signature().builtins();
@@ -6505,7 +6505,7 @@ struct Run<'r> {
 impl<'r> Run<'r> {
     /// Whether this run computes and some value of it went too deep, so that
     /// the closure is to be read again folded. A folded run that goes too
-    /// deep only leaves the value out, as [`Run::add`] says.
+    /// deep only leaves the value out, as [`Run::natural_sum`] says.
     fn cut(&self) -> bool {
         self.too_deep && !self.terms.is_folded()
     }
@@ -6589,7 +6589,7 @@ impl Models {
     }
 }
 
-/// The atoms of a problem, each with true when its type is `Int`.
+/// The atoms of a problem, each with true when its type is `Integer`.
 fn atoms_of<'r>(translated: &Translated<'r>) -> Vec<(Value<'r>, bool)> {
     translated
         .kinds
@@ -6793,8 +6793,8 @@ fn negated_claim<'r>(cx: &mut Cx<'r>, ty: &Value<'r>) -> Result<Option<Value<'r>
     Ok(args.first().cloned())
 }
 
-/// `Equal(Nat, nat(a), nat(b))` as a term of a scope of `depth` binders. `keys`
-/// is what `nat` takes before each integer.
+/// `Equal(Natural, natural(a), natural(b))` as a term of a scope of `depth` binders. `keys`
+/// is what `natural` takes before each integer.
 fn numbers_equal<'r>(
     cx: &mut Cx<'r>,
     names: (GlobalId, TypeConId, TypeConId),
@@ -6820,7 +6820,7 @@ fn numbers_equal<'r>(
     Ok(cx.store_mut().add(Term::App(head, args), Origin::CHECKER))
 }
 
-/// `Not(Equal(Nat, nat(a), nat(b)))` as a term of a scope of `depth` binders.
+/// `Not(Equal(Natural, natural(a), natural(b)))` as a term of a scope of `depth` binders.
 fn numbers_differ<'r>(
     cx: &mut Cx<'r>,
     names: (GlobalId, TypeConId, TypeConId),
@@ -6835,14 +6835,14 @@ fn numbers_differ<'r>(
     Ok(cx.store_mut().add(Term::App(head, args), Origin::CHECKER))
 }
 
-/// The keys `nat` takes, as terms.
+/// The keys `natural` takes, as terms.
 fn key_terms<'r>(cx: &mut Cx<'r>, keys: &[CtorId]) -> Vec<TermId> {
     keys.iter()
         .map(|ctor| cx.store_mut().add(Term::Ctor(*ctor), Origin::CHECKER))
         .collect()
 }
 
-/// What `nat` takes before a value of this type, when the type is an
+/// What `natural` takes before a value of this type, when the type is an
 /// unsigned integer type whose width is closed: the width (`lang.md` 2.11).
 /// `None` for any other type.
 ///
@@ -6865,21 +6865,21 @@ pub(crate) fn unsigned<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Result<Option<Vec<Cto
     })
 }
 
-/// What reads a value of a signed integer type as an `Int`.
+/// What reads a value of a signed integer type as an `Integer`.
 struct Signed {
-    /// `int` of `machine.lus`.
+    /// `integer` of `machine.lus`.
     int_of: GlobalId,
-    /// `Int` of the prelude.
+    /// `Integer` of the prelude.
     int: TypeConId,
-    /// `int_inj` of `machine.lus`.
+    /// `integer_injective` of `machine.lus`.
     int_inj: GlobalId,
-    /// `.Signed`, the first key `int` takes before the value.
+    /// `.Signed`, the first key `integer` takes before the value.
     sign: CtorId,
-    /// The width of the type: the second key of `int`, and of `int_inj`.
+    /// The width of the type: the second key of `integer`, and of `integer_injective`.
     width: CtorId,
 }
 
-/// The names that read a value of this type as an `Int`, when the type is a
+/// The names that read a value of this type as an `Integer`, when the type is a
 /// signed integer type whose width is closed. `None` for any other type, and
 /// for a library that declares none of them.
 fn signed<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Result<Option<Signed>, CoreError> {
@@ -7065,11 +7065,11 @@ impl Places {
     }
 }
 
-/// Every term of type `Nat`, `Int` or `Part` inside a value, with the node
+/// Every term of type `Natural`, `Integer` or `Part` inside a value, with the node
 /// it stands for, each one once.
 ///
 /// The terms are collected as the source wrote them and not in normal
-/// form: `truncated_difference` and `add` are what 3.1 reads, and unfolding them leaves a
+/// form: `truncated_difference` and `natural_sum` are what 3.1 reads, and unfolding them leaves a
 /// `match` that it can only take for an atom (`lang.md` 3.1, "Terms").
 fn number_terms<'r>(
     cx: &mut Cx<'r>,
@@ -7121,7 +7121,7 @@ fn number_terms<'r>(
     Ok(())
 }
 
-/// The type of a value in the scope of the hole, when it is `Nat`, `Int` or
+/// The type of a value in the scope of the hole, when it is `Natural`, `Integer` or
 /// `Part`. A value the core cannot read the type of is no number here, and
 /// asking 3.1 about it would state an equation of a type it does not have.
 fn number_sort<'r>(
@@ -7148,10 +7148,10 @@ fn number_sort<'r>(
     typed_sort(cx, levels, scope, run, value)
 }
 
-/// Whether the form of a value leaves its type open to be `Nat`, `Int` or
+/// Whether the form of a value leaves its type open to be `Natural`, `Integer` or
 /// `Part`, each a type with no argument. A type, a function and a tuple
 /// are none, and neither is a value of a constructor of another type or a
-/// literal of a machine integer, whose type is `Integer` at its keys.
+/// literal of a machine integer, whose type is `MachineInteger` at its keys.
 fn may_be_a_number<'r>(cx: &Cx<'r>, value: &Value<'r>) -> bool {
     match value {
         Value::Sort(..)
@@ -7231,7 +7231,7 @@ fn pair_of<'r>(
     Ok(Some((*first, *second)))
 }
 
-/// The types of the parameters of the global `id` at `args`, one for each,
+/// The types of the parameters of the global `id` at `arguments`, one for each,
 /// and the type of its result there.
 fn signature_at<'r>(
     cx: &mut Cx<'r>,
@@ -7265,7 +7265,7 @@ fn is_closed_value<'r>(cx: &mut Cx<'r>, value: &Value<'r>) -> Result<bool, CoreE
     }
 }
 
-/// Whether a type is `Nat`.
+/// Whether a type is `Natural`.
 ///
 /// # Cost
 ///
@@ -7424,7 +7424,7 @@ fn steps(path: &[lus_core::conv::Step]) -> String {
 ///
 /// Each binder carries the type it really has, which `Scope::types` holds at
 /// its own level: the `Decided` is applied to the variables of the scope, and
-/// a `Pi` that said `Type` where `Nat` stands would not be the type of that
+/// a `Pi` that said `Type` where `Natural` stands would not be the type of that
 /// application.
 fn closed_goal<'r>(
     cx: &mut Cx<'r>,
@@ -8614,7 +8614,7 @@ fn decided_body<'r>(
     }
 }
 
-/// The constructor `ctor` of `Lex` at the six arguments of its goal and with
+/// The constructor `ctor` of `Lexicographic` at the six arguments of its goal and with
 /// `fields`, as a term under the binders of the hole (`lang.md` 2.8).
 fn lex_term<'r>(
     cx: &mut Cx<'r>,
@@ -8822,7 +8822,7 @@ struct Parts {
 /// `Pi` over them, `locals` of them, and only those are peeled. What is left is
 /// the type the `_` was written at. A `_` whose own type is a function type to
 /// a proposition is decided under its parameters (`lang.md` section 3), and
-/// those parameters stay in the goal: `flat: function (shares: Nat) ->
+/// those parameters stay in the goal: `flat: function (shares: Natural) ->
 /// NoSize(..)` is one proof for every `shares`, and the goal a reader has to
 /// read is that whole function type, with the name of every variable it speaks
 /// of in it.
@@ -8917,8 +8917,8 @@ pub(crate) fn decides_a_hole<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Optio
 /// The head is read twice. First as the source wrote it, with nothing
 /// unfolded: `Not` is a definition that gives a function type, so unfolding it
 /// would lose the one name that says what it is. Then in head normal form:
-/// `Le` and `Equal` are definitions whose body is the type former, and `Lt` is
-/// one that gives `Le`, so nothing but the forced head names them.
+/// `NaturalLessOrEqual` and `Equal` are definitions whose body is the type former, and `NaturalLess` is
+/// one that gives `NaturalLessOrEqual`, so nothing but the forced head names them.
 ///
 /// A type the checker cannot force is no goal form. Forcing a type that is
 /// not one may not end, and this solver may not turn a hole that nothing
@@ -8928,7 +8928,7 @@ pub(crate) fn decides_a_hole<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Optio
 /// # Cost
 ///
 /// Two forces of the head of the type, one without unfolding and one with, an
-/// [`int_order`] read of it, and some lookups: no walk of the type. A `Not` is
+/// [`order_of_integer`] read of it, and some lookups: no walk of the type. A `Not` is
 /// looked through at most `MAX_NOT` (64) times, one force each.
 ///
 /// # Called by
@@ -8960,7 +8960,7 @@ pub(crate) fn goal_kind<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Option<Goa
             return Some(GoalKind::Layout);
         }
     }
-    // The orders of `Int` are definitions by cases, so a forced one names
+    // The orders of `Integer` are definitions by cases, so a forced one names
     // neither (`lang.md` 3.1).
     if matches!(int_order(cx, ty), Ok(Some(_))) {
         return Some(GoalKind::Arithmetic);
@@ -8992,7 +8992,7 @@ pub(crate) fn goal_kind<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Option<Goa
     }
 }
 
-/// True for `PartLe` and `PartLt` of `memory.lus`, the orders of parts that
+/// True for `PartLessOrEqual` and `PartLess` of `memory.lus`, the orders of parts that
 /// arithmetic decides (`lang.md` 3.1).
 fn is_part_order(builtins: &Builtins, id: GlobalId) -> bool {
     builtins.global(Known::MemoryPartLe) == Some(id)
@@ -9080,9 +9080,9 @@ fn type_con_kind(builtins: &Builtins, id: TypeConId) -> Option<GoalKind> {
 
 /// What a goal really is, once its head is read (`lang.md` section 3).
 enum Shape<'r> {
-    /// `Le`, `Lt`, `Equal(Nat, ..)`, or a `Not` of one: linear arithmetic.
+    /// `NaturalLessOrEqual`, `NaturalLess`, `Equal(Natural, ..)`, or a `Not` of one: linear arithmetic.
     Arithmetic,
-    /// `Equal(T, a, b)` at a `T` that is not `Nat`: congruence closure.
+    /// `Equal(T, a, b)` at a `T` that is not `Natural`: congruence closure.
     Equality {
         ty: Value<'r>,
         left: Value<'r>,
@@ -9094,7 +9094,7 @@ enum Shape<'r> {
     NoSize(Value<'r>),
     /// `Splits(T)`.
     Splits(Value<'r>),
-    /// `Lex(A, B, less_a, less_b, small, big)`.
+    /// `Lexicographic(A, B, less_a, less_b, small, big)`.
     Lex(Box<[Value<'r>; 6]>),
     /// `Objective(P)`.
     Objective(Value<'r>),
@@ -9102,7 +9102,7 @@ enum Shape<'r> {
     Capturable(Value<'r>),
     /// `NoMask(S)`.
     NoMask(Value<'r>),
-    /// `Lt(depth(P), level)`.
+    /// `NaturalLess(depth(P), level)`.
     Depth { of: Value<'r>, level: Value<'r> },
     /// `Valid(T, bytes)`.
     Valid(Value<'r>, Value<'r>),
@@ -9148,7 +9148,7 @@ fn shape_of<'r>(cx: &mut Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Option<Shap
                 return Ok(None);
             }
             return Ok(match shape_of(cx, &inner, rec.saturating_add(1))? {
-                // `Not(Le(a, b))` and `Not(Equal(Nat, a, b))` are read as
+                // `Not(NaturalLessOrEqual(a, b))` and `Not(Equal(Natural, a, b))` are read as
                 // inequalities (`lang.md` 3.1).
                 Some(Shape::Arithmetic) => Some(Shape::Arithmetic),
                 Some(Shape::Equality { .. }) | Some(Shape::NotEquality) => Some(Shape::NotEquality),

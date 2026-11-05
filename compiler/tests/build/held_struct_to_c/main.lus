@@ -15,12 +15,12 @@ Pair = (a: Array(u64, 3000), b: Array(u64, 3000));
 
 Counted = (count: u64, items: Array(u64, 5000));
 
-extern pair_sum: function (pair: Pair) -> u64;
-extern pair_of: function (seed: u64) -> Pair;
-extern counted_last: function (counted: Counted) -> u64;
-extern counted_of: function (count: u64) -> Counted;
-extern option_last: function (rows: Option(Array(u64, 5000))) -> u64;
-extern option_of: function (value: u64) -> Option(Array(u64, 5000));
+external pair_sum: function (pair: Pair) -> u64;
+external pair_of: function (seed: u64) -> Pair;
+external counted_last: function (length_field_counts_items: Counted) -> u64;
+external counted_of: function (count: u64) -> Counted;
+external option_last: function (rows: Option(Array(u64, 5000))) -> u64;
+external option_of: function (value: u64) -> Option(Array(u64, 5000));
 
 // Each check is a function of its own: what one reads is no state of
 // another.
@@ -33,9 +33,9 @@ whole = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, 
 };
 
 written = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
-    counted: Counted = (count = 4999, items = [8; 5000]);
-    match counted_last(counted) == 8 { .Yes { puts(text = "C reads a record that holds a held array"); } .No { puts(text = "the counted record C read is wrong"); } };
-    match xor(a = counted.count, b = counted.items[4999]).result == 5007 { .Yes { puts(text = "and what C wrote in its copy is not seen here"); } .No { puts(text = "C wrote the counted record of the caller"); } };
+    length_field_counts_items: Counted = (count = 4999, items = [8; 5000]);
+    match counted_last(length_field_counts_items) == 8 { .Yes { puts(text = "C reads a record that holds a held array"); } .No { puts(text = "the counted record C read is wrong"); } };
+    match xor(a = length_field_counts_items.count, b = length_field_counts_items.items[4999]).result == 5007 { .Yes { puts(text = "and what C wrote in its copy is not seen here"); } .No { puts(text = "C wrote the counted record of the caller"); } };
     made = counted_of(count = 5000);
     match xor(a = made.count, b = made.items[4999]).result == 15 { .Yes { puts(text = "C gives back a record that holds a held array"); } .No { puts(text = "the counted record C gave back is wrong"); } };
 };

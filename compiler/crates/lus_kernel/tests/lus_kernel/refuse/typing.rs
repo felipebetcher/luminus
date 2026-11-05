@@ -8,7 +8,7 @@ use lus_kernel::Why;
 
 use crate::fixture::{Case, Fx};
 
-/// `f = function (free n: Nat) -> Nat { n; };`
+/// `f = function (free n: Natural) -> Natural { n; };`
 fn identity(fx: &mut Fx) -> GlobalId {
     let nat = fx.nat_ty();
     let n = fx.many("n", nat);
@@ -18,7 +18,7 @@ fn identity(fx: &mut Fx) -> GlobalId {
     fx.define("f", ty, value, false)
 }
 
-/// `tuple (free a: Nat, free b: Nat)`.
+/// `tuple (free a: Natural, free b: Natural)`.
 fn two_nats(fx: &mut Fx) -> lus_core::ids::TermId {
     let nat = fx.nat_ty();
     let a = fx.many("a", nat);
@@ -28,7 +28,7 @@ fn two_nats(fx: &mut Fx) -> lus_core::ids::TermId {
 
 // ---- App: each argument has its binder's type ------------------------------
 
-/// `g: Nat = f(unit);` against `g: Nat = f(zero);`.
+/// `g: Natural = f(unit);` against `g: Natural = f(zero);`.
 fn argument(broken: bool) -> Case {
     let mut fx = Fx::new();
     let f = identity(&mut fx);
@@ -57,7 +57,7 @@ fn an_argument_of_its_binders_type_passes() {
 
 // ---- App: exactly as many arguments as binders ------------------------------
 
-/// `g: Nat = f(zero, zero);` against `g: Nat = f(zero);`.
+/// `g: Natural = f(zero, zero);` against `g: Natural = f(zero);`.
 fn count(broken: bool) -> Case {
     let mut fx = Fx::new();
     let f = identity(&mut fx);
@@ -83,7 +83,7 @@ fn a_call_with_one_argument_for_each_binder_passes() {
 
 // ---- Meta: no unknown reaches the kernel -------------------------------------
 
-/// `g: Nat = ?0;` against `g: Nat = zero;`.
+/// `g: Natural = ?0;` against `g: Natural = zero;`.
 fn meta(broken: bool) -> Case {
     let mut fx = Fx::new();
     let body = if broken {
@@ -110,7 +110,7 @@ fn the_term_that_solves_it_passes() {
 
 // ---- Global: a definition is used after it has a body -----------------------
 
-/// `h: Nat;` with no definition, then `g: Nat = h;`, against `h = zero;`.
+/// `h: Natural;` with no definition, then `g: Natural = h;`, against `h = zero;`.
 fn no_body(broken: bool) -> Case {
     let mut fx = Fx::new();
     let nat = fx.nat_ty();
@@ -139,7 +139,7 @@ fn a_definition_with_its_body_used_passes() {
 
 // ---- Proj: a field of a tuple the tuple has ---------------------------------
 
-/// `function (free t: tuple (free a: Nat, free b: Nat)) -> Nat { t.2; }` against
+/// `function (free t: tuple (free a: Natural, free b: Natural)) -> Natural { t.2; }` against
 /// `t.1`.
 fn past_the_end(broken: bool) -> Case {
     let mut fx = Fx::new();
@@ -172,7 +172,7 @@ fn a_projection_of_the_last_field_passes() {
 
 // ---- Tuple: each field has its binder's type --------------------------------
 
-/// `g: tuple (free a: Nat, free b: Nat) = (zero, unit);` against `(zero, zero)`.
+/// `g: tuple (free a: Natural, free b: Natural) = (zero, unit);` against `(zero, zero)`.
 fn tuple_field(broken: bool) -> Case {
     let mut fx = Fx::new();
     let pair = two_nats(&mut fx);
@@ -201,7 +201,7 @@ fn a_tuple_whose_fields_have_their_types_passes() {
 
 // ---- Let: the value has the declared type -----------------------------------
 
-/// `g: Nat = { x: Nat = unit; x; };` against `x: Nat = zero`.
+/// `g: Natural = { x: Natural = unit; x; };` against `x: Natural = zero`.
 fn let_value(broken: bool) -> Case {
     let mut fx = Fx::new();
     let nat = fx.nat_ty();
@@ -230,7 +230,7 @@ fn a_binding_whose_value_has_its_type_passes() {
 
 // ---- Lam: the body has the result of the type it is checked against ---------
 
-/// `f: function (free n: Nat) -> Nat = function (n) { unit; };` against the body
+/// `f: function (free n: Natural) -> Natural = function (n) { unit; };` against the body
 /// `n`. The function is what is checked against the declared type, so the
 /// refusal stands at it.
 fn lam_body(broken: bool) -> Case {
@@ -258,7 +258,7 @@ fn a_function_whose_body_has_its_result_passes() {
 
 // ---- Fix of kind Loop: the body has the declared result ---------------------
 
-/// `g: Nat = loop l(i: Nat = zero) -> Nat { unit; };` against the body `i`,
+/// `g: Natural = loop l(i: Natural = zero) -> Natural { unit; };` against the body `i`,
 /// which leaves the loop at once.
 fn loop_body(broken: bool) -> Case {
     let mut fx = Fx::new();
@@ -287,7 +287,7 @@ fn a_loop_whose_body_has_its_result_passes() {
 
 // ---- A global's type is a type ----------------------------------------------
 
-/// `g: zero = zero;` against `g: Nat = zero;`.
+/// `g: zero = zero;` against `g: Natural = zero;`.
 fn global_type(broken: bool) -> Case {
     let mut fx = Fx::new();
     let ty = if broken {

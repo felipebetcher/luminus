@@ -94,7 +94,7 @@ fn two_sorts_of_one_level_convert_whatever_types_they_admit() {
 
 #[test]
 fn a_function_type_written_zero_or_tracked_is_another_type() {
-    // The computed one is erased, as `Nat` is of class `ghost`, so it is of one
+    // The computed one is erased, as `Natural` is of class `ghost`, so it is of one
     // kind with the one written `ghost`, and the two convert (`lang.md` 2.5).
     for (left, right, expected) in [(0, 1, true), (0, 2, false), (1, 2, false), (0, 3, true)] {
         let mut p = Prelude::new(true);
@@ -107,7 +107,7 @@ fn a_function_type_written_zero_or_tracked_is_another_type() {
     }
 }
 
-/// `function (x: Nat) -> Nat` computed, written `ghost`, written `tracked`, and
+/// `function (x: Natural) -> Natural` computed, written `ghost`, written `tracked`, and
 /// computed again.
 fn four_function_types(p: &mut Prelude) -> [TermId; 4] {
     let classes = [
@@ -134,7 +134,7 @@ fn a_tuple_type_with_a_written_class_is_another_type() {
 
 #[test]
 fn a_key_is_compared_and_a_role_and_a_default_are_not() {
-    // function (n: Nat) -> Nat against the same with `const n`, with
+    // function (n: Natural) -> Natural against the same with `constant n`, with
     // another role, and with a default.
     let variants: [fn(Binder, TermId) -> Binder; 3] = [
         |binder, _| Binder {
@@ -200,7 +200,7 @@ fn quoting_keeps_every_class_and_every_part_of_a_binder() {
     assert_eq!(b.print_in(&cx, quoted), before);
     assert_eq!(
         before,
-        "ghost function (T: ghost linear Type, n: const linear Type = 8, x: linear T) -> ghost (y: T)"
+        "ghost function (T: ghost linear Type, n: constant linear Type = 8, x: linear T) -> ghost (y: T)"
     );
     // The role rides along too, which printing does not show.
     let Some(Term::Pi(telescope, _, class)) = cx.store().term(quoted) else {
@@ -241,7 +241,7 @@ fn every_class_of_a_sort_prints_in_front_of_type() {
     );
 }
 
-/// `match n { zero => 0, succ(m) with (h: Equal(Nat, n, succ(m))) => m }` under
+/// `match n { zero => 0, successor(m) with (h: Equal(Natural, n, successor(m))) => m }` under
 /// `n`, where the second branch has the hypothesis it owes (`lang.md` 2.6).
 /// `Equal` is declared here and made the builtin.
 fn with_hypothesis(p: &mut Prelude) -> TermId {
@@ -295,7 +295,7 @@ fn a_branch_prints_its_hypotheses_after_its_pattern() {
     );
     assert_eq!(
         text,
-        "match n { zero => 0, succ(pred) with (h: ghost Equal(Nat, n, succ(pred))) => pred, }"
+        "match n { zero => 0, successor(predecessor) with (h: ghost Equal(Natural, n, successor(predecessor))) => predecessor, }"
     );
 }
 
@@ -328,7 +328,7 @@ fn a_call_an_operator_stands_for_prints_as_the_operator_in_a_message() {
     };
     assert_eq!(print(&p, first, true), "x + y + z");
     assert_eq!(print(&p, second, true), "x + { y + z }");
-    assert_eq!(print(&p, second, false), "add(x, add(y, z))");
+    assert_eq!(print(&p, second, false), "natural_sum(x, natural_sum(y, z))");
 }
 
 #[test]
@@ -351,7 +351,7 @@ fn a_match_in_an_error_prints_as_the_source_writes_it() {
         term,
         surface,
     );
-    assert_eq!(text, "match n { .zero { 0 } .succ(pred) { pred } }");
+    assert_eq!(text, "match n { .zero { 0 } .successor(predecessor) { predecessor } }");
 
     // A catch-all, and a branch that gives its positional field a name.
     let scrutinee = p.b.var(0);
@@ -372,7 +372,7 @@ fn a_match_in_an_error_prints_as_the_source_writes_it() {
         term,
         surface,
     );
-    assert_eq!(text, "match n { .succ(m) { m } _ { 1 } }");
+    assert_eq!(text, "match n { .successor(m) { m } _ { 1 } }");
 }
 
 #[test]
@@ -445,10 +445,10 @@ fn zonking_reaches_a_meta_in_a_hypothesis_and_in_a_default() {
     );
     assert_eq!(
         text,
-        "match n { zero => 0, succ(pred) with (h: ghost Nat) => pred, }"
+        "match n { zero => 0, successor(predecessor) with (h: ghost Natural) => predecessor, }"
     );
     let zonked = ok(zonk(&mut cx, Lvl(0), ty));
-    assert_eq!(p.b.print_in(&cx, zonked), "function (x: Nat = Nat) -> Nat");
+    assert_eq!(p.b.print_in(&cx, zonked), "function (x: Natural = Natural) -> Natural");
 }
 
 // ---- evaluation ------------------------------------------------------------------
@@ -456,7 +456,7 @@ fn zonking_reaches_a_meta_in_a_hypothesis_and_in_a_default() {
 #[test]
 fn a_branch_with_hypotheses_is_taken_by_evaluation() {
     // A constructor that reaches the branch settles its hypothesis, and
-    // `refl` stands for its proof: `3` takes the branch of `succ` with `m`
+    // `refl` stands for its proof: `3` takes the branch of `successor` with `m`
     // as `2`.
     let mut p = Prelude::new(true);
     let term = with_hypothesis(&mut p);

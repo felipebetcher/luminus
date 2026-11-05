@@ -2,26 +2,26 @@
 // parameter and a definition of two. The closure asks whether the two are one
 // value, and the answer is no (lang.md 3.2).
 // The one hole is `small`, which the call leaves out. Its goal is
-// `Le(nat(a), nat(b))` and it reads `known`: `nat(a)` and `nat(b)` are one
+// `NaturalLessOrEqual(natural(a), natural(b))` and it reads `known`: `natural(a)` and `natural(b)` are one
 // unknown (lang.md 3.1).
 
-pub One = ghost type {
-    pub One(run: function (a: Nat) -> Nat),
+public One = ghost type {
+    public One(run: function (a: Natural) -> Natural),
 };
 
-pub Two = ghost type {
-    pub Two(run: function (a: Nat, b: Nat) -> Nat),
+public Two = ghost type {
+    public Two(run: function (a: Natural, b: Natural) -> Natural),
 };
 
-pub sum = function (a: Nat, b: Nat) -> Nat {
+public sum = function (a: Natural, b: Natural) -> Natural {
     a + b
 };
 
-order = function (a: u64, b: u64, small: nat(a) <= nat(b)) -> u64 {
+order = function (a: u64, b: u64, small: natural(a) <= natural(b)) -> u64 {
     a
 };
 
-pub probe = function (
+public probe = function (
     a: u64,
     b: u64,
     one: One,

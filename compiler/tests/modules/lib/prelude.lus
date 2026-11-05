@@ -1,5 +1,5 @@
 // The prelude every case gets, as `std.prelude`. Its two names are there
 // for the cases that hide a name of the prelude.
 
-pub add = Type;
-pub size = Type;
+public natural_sum = Type;
+public size = Type;

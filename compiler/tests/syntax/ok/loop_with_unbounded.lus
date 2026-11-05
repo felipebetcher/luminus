@@ -3,27 +3,27 @@
 // list may be empty. A state may leave out its type, its start value, or
 // both. `unbounded` stands after the `)`.
 
-pub spin = function (host: Ref(Host)) {
+public spin = function (host: Pointer(Host)) {
     loop () unbounded {
         puts(host, text = "tick");
         self()
     }
 };
 
-pub serve = function (host: Ref(Host)) {
+public serve = function (host: Pointer(Host)) {
     loop (host) unbounded {
         puts(host, text = "ready");
         self(host)
     }
 };
 
-pub count_to = function (n: u64) -> u64 {
+public count_to = function (n: u64) -> u64 {
     loop (i: u64 = 0, total: u64 = 0, seen = 0) {
         .Yes(_) = i < n else { .No(_) { total } };
         self(i = i + 1, total = total + i, seen)
     }
 };
 
-pub nothing = function () {
+public nothing = function () {
     loop () { }
 };

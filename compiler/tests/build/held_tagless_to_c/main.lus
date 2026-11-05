@@ -15,9 +15,9 @@ Pick = type (wide: Bool) {
 
 Counted = (count: u64, pick: Pick(.Yes));
 
-extern wide_sum: function (pick: Pick(.Yes)) -> u64;
-extern narrow_of: function (small: u32) -> Pick(.No);
-extern counted_sum: function (counted: Counted) -> u64;
+external wide_sum: function (pick: Pick(.Yes)) -> u64;
+external narrow_of: function (small: u32) -> Pick(.No);
+external counted_sum: function (length_field_counts_items: Counted) -> u64;
 
 small_of = function (picked: Pick(.No)) -> u32 {
     match picked {
@@ -36,8 +36,8 @@ taken = function (done: List(Event), host: Host(done), small: u32) -> (host: Hos
 };
 
 held = function (done: List(Event), host: Host(done), count: u64) -> (host: Host(append(_, done))) {
-    counted: Counted = (count, pick = .Wide(low = 30, high = 9));
-    match counted_sum(counted) == 42 { .Yes { puts(text = "C reads a record that holds a pick"); } .No { puts(text = "the record C read is wrong"); } };
+    length_field_counts_items: Counted = (count, pick = .Wide(low = 30, high = 9));
+    match counted_sum(length_field_counts_items) == 42 { .Yes { puts(text = "C reads a record that holds a pick"); } .No { puts(text = "the record C read is wrong"); } };
 };
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {

@@ -23,7 +23,7 @@ threads = std.threads;
 invariant = std.invariant;
 prophecy = std.prophecy;
 (Name) = std.logical;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 (Event, Host, Blocking, exit, Exited) = std.effects;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
 (Phase, Write, Cell, Seen, Turn, none) = std.atomic;
@@ -31,20 +31,20 @@ prophecy = std.prophecy;
 
 // The rule of the flag.
 phase = function (value: u64) -> Phase {
-    match eq(a = value, b = 0) {
+    match decide_machine_integer_equal(a = value, b = 0) {
         .Yes { .Held }
         .No { .Final }
     }
 };
 
 // The content of the invariant: the flag, with its state and its last write.
-Flag = function (at: Ref(u64), id: Name) -> tracked Type {
+Flag = function (at: Pointer(u64), id: Name) -> tracked Type {
     (value: ghost u64, w: Write, cell: Cell(at, id, phase, value, w))
 };
 
 // Makes the flag atomic and puts it in a new invariant. Nothing here runs.
 start = tracked function (
-    at: Ref(u64),
+    at: Pointer(u64),
     thread: ThreadId,
     bound: Bound,
     above: Below(1, bound),
@@ -60,7 +60,7 @@ start = tracked function (
     turn: Turn(at, id, first),
     mask,
 ) {
-    (id = flag_id, w = written, published = nothing, turn = held) = atomic.share(
+    (id = flag_id, w = written, publishing_appends_message_to_chain = nothing, turn = held) = atomic.share(
         at,
         rule = phase,
         P = Unit,
@@ -80,7 +80,7 @@ start = tracked function (
 
 // What the thread that sets the flag is spawned with.
 Setter = (
-    at: Ref(u64),
+    at: Pointer(u64),
     id: Name,
     name: Name,
     first: Write,
@@ -101,7 +101,7 @@ set = function (state: Setter, thread: ThreadId, done: List(Event), host: Host(d
     (saw = start_view) = atomic.in_none();
     invariant.open(handle = fact);
     (same = is_last) = atomic.turn_last(at = flag);
-    .Refl = is_last;
+    .Reflexivity = is_last;
     // The one atomic instruction.
     (seen = lent, saw = here, turn = spent) = atomic.store(
         at = flag,
@@ -112,7 +112,7 @@ set = function (state: Setter, thread: ThreadId, done: List(Event), host: Host(d
         did = .Unit,
     );
     invariant.close(handle = fact);
-    atomic.at_elim(saw = here, kept = lent);
+    atomic.at_elimination(saw = here, kept = lent);
     atomic.at_objective(kept = spent);
 };
 
@@ -120,14 +120,14 @@ set = function (state: Setter, thread: ThreadId, done: List(Event), host: Host(d
 first = ghost function (values: List(u64)) -> u64 {
     match values {
         .Nil { 0 }
-        .Cons(head, _) { head }
+        .Prepend(head, _) { head }
     }
 };
 
 // One load of the flag, which resolves the prophecy with the value loaded.
 // `told` says what the list was: it starts with `got`.
 look = function (
-    at: Ref(u64),
+    at: Pointer(u64),
     id: Name,
     name: Name,
     seer: Name,
@@ -143,7 +143,7 @@ look = function (
 ) -> (
     got: u64,
     rest: List(u64),
-    told: values == .Cons(got, rest),
+    told: values == .Prepend(got, rest),
     stake,
     seen,
     oracle: Prophecy(seer, rest),
@@ -156,37 +156,37 @@ look = function (
     // No instruction: the value loaded is the next of the prophecy.
     (rest = later, same = said) = prophecy.resolve(value = got);
     invariant.close(handle = shared);
-    atomic.at_elim(saw = here, kept = lent);
+    atomic.at_elimination(saw = here, kept = lent);
     (got, rest = later, told = said)
 };
 
 // What `look` found is what was said before it ran.
-kept = function (values: List(u64), got: u64, rest: List(u64), told: values == .Cons(got, rest))
+kept = function (values: List(u64), got: u64, rest: List(u64), told: values == .Prepend(got, rest))
     -> first(values) == got {
-    .Refl = told;
-    .Refl
+    .Reflexivity = told;
+    .Reflexivity
 };
 
 main = function (host: Host(.Nil)) -> Exited {
     done: u64 = 0;
-    (first = written, shared = fact) = start(at = done.ref);
+    (first = written, shared = fact) = start(at = done.pointer);
     // The values the prophecy will be resolved with, and the first of them:
     // what the load below finds. No thread but this one runs yet.
     (values = future) = prophecy.new(V = u64);
     will: ghost u64 = first(future);
     .Ok(value = worker) = threads.spawn(
-        state = (at = done.ref, first = written, shared = fact),
+        state = (at = done.pointer, first = written, shared = fact),
         run = set,
     ).made else {
         .Error { exit(status = 1) }
     };
     // The load: 0 where it comes before the store, 7 where it comes after.
-    (got, rest = later, told = said) = look(at = done.ref, shared = fact);
+    (got, rest = later, told = said) = look(at = done.pointer, shared = fact);
     // Whichever it is, it is `will`.
     as_said: will == got = kept(said);
     prophecy.end();
     threads.join(thread = worker);
     invariant.cancel(handle = fact);
-    atomic.unshare(at = done.ref);
+    atomic.unshare(at = done.pointer);
     exit(status = done)
 };

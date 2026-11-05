@@ -6,10 +6,10 @@
 // and never at a caller.
 // The marker is on the use in `bad`.
 
-inner = ghost function (T: Type, n: Nat, x: T) -> T {
+inner = ghost function (T: Type, n: Natural, x: T) -> T {
     match n {
         .Zero { x }
-        .Succ(pred) { x }
+        .Successor(predecessor) { x }
     }
 };
 

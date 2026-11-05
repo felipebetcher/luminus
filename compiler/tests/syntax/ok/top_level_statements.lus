@@ -2,12 +2,12 @@
 // Statements are told apart by the first `=` or `;` at bracket depth 0
 // (lang.md 2.1). These are the forms the top level takes.
 
-(Heap, alloc) = std.memory;
+(Heap, allocation) = std.memory;
 
 plain = 1;
 typed: u64 = 2;
-pub exported = 3;
+public exported = 3;
 forward: u64;
 forward = 4;
-pub extern size: Ref(u64);
-extern assumed: ghost Type;
+public external size: Pointer(u64);
+external assumed: ghost Type;

@@ -1,7 +1,7 @@
 // The expected type is erased, and its binder `a` occurs bare in its result,
 // so unification finds it: it is implicit (lang.md 2.3). A plain parameter
 // takes a binder the type does not leave out, and there is none. The lambda
-// binds `a` by name, `function (a = a) { .Refl }`, or leaves it out,
-// `function () { .Refl }`. The marker is on the lambda.
+// binds `a` by name, `function (a = a) { .Reflexivity }`, or leaves it out,
+// `function () { .Reflexivity }`. The marker is on the lambda.
 
-bad: function (a: Nat) -> a == a = function (a) { .Refl };   //~ ERROR LUS2008
+bad: function (a: Natural) -> a == a = function (a) { .Reflexivity };   //~ ERROR LUS2008

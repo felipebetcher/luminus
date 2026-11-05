@@ -26,8 +26,8 @@ use crate::elab_lib;
 /// The names of the library a test writes bare.
 const NAMES: &str = "\
 memory = std.memory;
-(Ref, Part, Access, Alloc, Frozen, Heap, at_cell, at_offset) = std.memory;
-(Event, Host, Str, puts) = std.effects;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
 ";
 
 /// What one run left.

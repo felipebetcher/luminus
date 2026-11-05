@@ -47,7 +47,7 @@
 //! its type is in the program, so the function the thread runs is the last
 //! one.
 //!
-//! **Memory** (`lang.md` 2.10 and 5). An address is a `Ref`, and the right
+//! **Memory** (`lang.md` 2.10 and 5). An address is a `Pointer`, and the right
 //! to use it is a token, which is no argument at all. `allocate` and
 //! `allocate_array` are `malloc` of the size, checked against overflow for an
 //! array, and give one word, the address or zero; `resize_array` is
@@ -59,7 +59,7 @@
 //!
 //! `read` and `move_out` are a load of each leaf of `T`, `write` a store of
 //! each, and their forms at an index the same at the address of
-//! cell `i`, marked in bounds since the call owes `Lt(nat(i), n)`. A leaf
+//! cell `i`, marked in bounds since the call owes `NaturalLess(natural(i), n)`. A leaf
 //! of a cell of `Unaligned(T)`, or under a field of that type, is loaded and
 //! stored as one whose address may be any. A leaf that is the address of an
 //! array held in memory is a `memcpy` of the array: into a new slot, which is
@@ -76,7 +76,7 @@
 //! and turns their answer into the program's variant with a switch.
 //!
 //! **C prototypes.** An extern that is no row is a C symbol whose prototype
-//! reads `T *` for a `Ref(T)`, and nothing for an erased binder or a token
+//! reads `T *` for a `Pointer(T)`, and nothing for an erased binder or a token
 //! (`lang.md` 5). An integer crosses at its width, a signed one as the
 //! signed integer of C of that width, and a `Byte` as an `unsigned char`. C
 //! has one prototype for a name, so two of one symbol are refused.
@@ -90,7 +90,7 @@
 //! The cell, the part of the `Seen`, the turn and the mask are tokens, and
 //! the views and the facts are erased, so `load` gives one word and
 //! `compare_exchange` the word that was there and the tag of its `Decision`.
-//! `seq_load`, `seq_store`, `seq_compare_exchange` and `seq_rmw` are the
+//! `sequential_load`, `sequential_store`, `sequential_compare_exchange` and `sequential_read_modify_write` are the
 //! same instructions over a sequential cell: they take no order, and each
 //! is at `seq_cst` in the one order of the accesses of sequential cells,
 //! `seqcell` in the runtime IR.
@@ -112,7 +112,7 @@
 //! address of the same allocation at another number: the address it is
 //! given, moved by the difference of the two numbers in bytes. `expose` is
 //! the number, exposed, and `from_exposed` the address of a number: the
-//! erased address, its `Exposed` and the proofs are not passed. `eq_ref`
+//! erased address, its `Exposed` and the proofs are not passed. `decide_address_equal`
 //! compares the numbers of two addresses.
 //!
 //! **Bytes** (`lang.md` 2.10 and 5). `number` and `value` of `bytes.lus`
@@ -146,7 +146,7 @@
 //! `machine.lus` is declared once, generic in the sign and the width of its
 //! operands, and is one row here, found by its name. Its two keys are
 //! nothing at the call, and their values, closed at every instance, choose
-//! the instruction: `add_exact` at `.Signed` and `.W16` is an add of two
+//! the instruction: `machine_integer_sum` at `.Signed` and `.Bits16` is an add of two
 //! `i16` marked as one that does not wrap as signed numbers. Each operand is
 //! an integer. The exact forms carry the fact their erased argument proves; the wrapping
 //! forms carry none; a checked form gives the variant of its result type,
@@ -247,15 +247,15 @@ pub enum Row {
     AtomicRmw,
     /// `fence(order, ..)` of `atomic.lus`: `Fence`.
     AtomicFence,
-    /// `seq_load(at, ..)` of `atomic.lus`: `AtomicLoad` at `seqcell`.
+    /// `sequential_load(at, ..)` of `atomic.lus`: `AtomicLoad` at `seqcell`.
     SeqLoad,
-    /// `seq_store(at, value, ..)` of `atomic.lus`: `AtomicStore` at
+    /// `sequential_store(at, value, ..)` of `atomic.lus`: `AtomicStore` at
     /// `seqcell`.
     SeqStore,
-    /// `seq_compare_exchange(at, expected, desired, ..)` of `atomic.lus`:
+    /// `sequential_compare_exchange(at, expected, desired, ..)` of `atomic.lus`:
     /// `AtomicExchange` at `seqcell` for both outcomes.
     SeqCompareExchange,
-    /// `seq_rmw(at, by, op, ..)` of `atomic.lus`: `AtomicRmw` at `seqcell`,
+    /// `sequential_read_modify_write(at, by, op, ..)` of `atomic.lus`: `AtomicRmw` at `seqcell`,
     /// by the operation the key `op` names.
     SeqRmw,
     /// `rise_store(at, value, order, ..)` of `atomic.lus`: `AtomicStore` at
@@ -279,9 +279,9 @@ pub enum Row {
     Expose,
     /// `from_exposed(T, a, ..)` of `memory.lus`: `FromExposed`.
     FromExposed,
-    /// `eq_ref(T, a, b)` of `memory.lus`: `Equal` on two addresses.
+    /// `decide_address_equal(T, a, b)` of `memory.lus`: `Equal` on two addresses.
     EqRef,
-    /// `ne_ref(T, a, b)` of `memory.lus`: `Unequal` on two addresses.
+    /// `decide_address_not_equal(T, a, b)` of `memory.lus`: `Unequal` on two addresses.
     NeRef,
     /// `number(n)` of `bytes.lus`: `ByteOf`.
     ByteNumber,
@@ -489,15 +489,15 @@ enum VectorShape {
 /// its keys choose.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum IntegerRow {
-    /// `add_exact(a, b)`: an add marked as one that does not wrap.
+    /// `machine_integer_sum(a, b)`: an add marked as one that does not wrap.
     AddExact,
-    /// `sub_exact(a, b)`: a subtract marked as one that does not wrap.
+    /// `machine_integer_difference(a, b)`: a subtract marked as one that does not wrap.
     SubExact,
-    /// `mul_exact(a, b)`: a multiply marked as one that does not wrap.
+    /// `machine_integer_product(a, b)`: a multiply marked as one that does not wrap.
     MulExact,
-    /// `div_exact(a, b)`: a divide, unsigned or signed.
+    /// `machine_integer_quotient(a, b)`: a divide, unsigned or signed.
     DivExact,
-    /// `rem_exact(a, b)`: a remainder, unsigned or signed.
+    /// `machine_integer_remainder(a, b)`: a remainder, unsigned or signed.
     RemExact,
     /// `and(a, b)`.
     And,
@@ -2525,7 +2525,7 @@ impl<'r> Ask<'_, '_, 'r> {
     /// layouts (`lang.md` 5): the number `size_word` and `align_word` owe by
     /// their equation. The type is closed at an instance, so it computes
     /// where it has a layout. One that has none at the instance, as
-    /// `Array(u64, nat(count))` with `count` a value that runs, is LUS6002
+    /// `Array(u64, natural(count))` with `count` a value that runs, is LUS6002
     /// at the call, as it is wherever the build lays a type out.
     fn layout_number(&mut self, known: Known) -> Result<u64, LowerError> {
         let element = self.element()?;
@@ -2683,7 +2683,7 @@ impl<'r> Ask<'_, '_, 'r> {
     }
 
     /// The operation the key `op` of an update in place names: a
-    /// constructor of `Rmw` of `atomic.lus`, closed at every instance
+    /// constructor of `ReadModifyWrite` of `atomic.lus`, closed at every instance
     /// (`lang.md` 2.15 and 4.10), and the one key of the call that is no
     /// order.
     fn rmw_op(&mut self) -> Result<Rmw, LowerError> {

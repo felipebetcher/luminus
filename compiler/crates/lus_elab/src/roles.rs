@@ -323,7 +323,7 @@ pub fn mentioned<'r>(ctx: &Ctx<'_, 'r>, binders: &[Binder], results: &[TermId], 
 
 /// Whether a type is stated of values: a `type` or a declared former that
 /// takes a value, applied; a `type` with no constructor; or a function type
-/// to one of these (`lang.md` 2.3). A type that takes no value, `Nat` or
+/// to one of these (`lang.md` 2.3). A type that takes no value, `Natural` or
 /// `List(T)`, is data, and so is a type that does not compute to a former.
 pub fn states_a_fact<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>, rec: u32) -> Elab<'r, bool> {
     if rec >= MAX_WALK {
@@ -394,7 +394,7 @@ fn mentions<'r>(ctx: &Ctx<'_, 'r>, term: TermId, target: u32, depth: u32) -> boo
 /// Whether a global is a type former unification sees through: a
 /// declaration with no body whose type ends in a sort, or a definition whose
 /// body is a `type` (`lang.md` 2.3). A declared function that gives a value,
-/// `nat(k)`, is no former, whether its body is to come or never comes.
+/// `natural(k)`, is no former, whether its body is to come or never comes.
 pub(crate) fn is_former<'r>(ctx: &Ctx<'_, 'r>, global: lus_core::ids::GlobalId, rec: u32) -> bool {
     if rec >= MAX_WALK {
         return false;

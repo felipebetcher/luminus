@@ -7,7 +7,7 @@
 //! another:
 //!
 //! ```text
-//! extern hold: function (n: ghost Nat, a: ghost Array(u64, n)) -> Unit;
+//! extern hold: function (n: ghost Natural, a: ghost Array(u64, n)) -> Unit;
 //! f = function (<binders>) -> Unit { hold(<length>, <list>) };
 //! ```
 //!
@@ -31,7 +31,7 @@ enum X {
     V(u32),
     /// `u64`, the type of what a cell holds.
     Word,
-    /// `Nat`.
+    /// `Natural`.
     Nat,
     /// `Type`.
     Sort,
@@ -39,17 +39,17 @@ enum X {
     Content(Box<X>),
     /// `List(T)`.
     List(Box<X>),
-    /// `.Uninit`, the content of a cell of `u64`.
+    /// `.Uninitialized`, the content of a cell of `u64`.
     Uninit,
-    /// `[.Uninit; count]`.
+    /// `[.Uninitialized; count]`.
     Repeat(Box<X>),
-    /// `.Cons(.Uninit, tail)`, over `Content(u64)`.
+    /// `.Prepend(.Uninitialized, tail)`, over `Content(u64)`.
     Cons(Box<X>),
-    /// `.Succ(n)`.
+    /// `.Successor(n)`.
     Succ(Box<X>),
-    /// `Equal(Nat, left, right)`.
+    /// `Equal(Natural, left, right)`.
     Eq(Box<X>, Box<X>),
-    /// `Le(left, right)`.
+    /// `NaturalLessOrEqual(left, right)`.
     Le(Box<X>, Box<X>),
     /// A call of a declaration.
     Call(GlobalId, Vec<X>),
@@ -95,7 +95,7 @@ fn sized(list: &X, proof: X) -> X {
     X::Sized(Box::new(list.clone()), Box::new(proof))
 }
 
-/// The fixture with `length`, the list functions of the prelude, `add` and
+/// The fixture with `length`, the list functions of the prelude, `natural_sum` and
 /// `truncated_difference`, and the equations of the lengths.
 struct Lists {
     m: Mem,
@@ -141,7 +141,7 @@ impl Lists {
         let items = || list(v(0));
         let cells = || list(X::Content(Box::new(v(0))));
         l.length = l.declare("length", &[X::Sort, items()], X::Nat, true);
-        l.add = l.declare("add", &[X::Nat, X::Nat], X::Nat, true);
+        l.add = l.declare("natural_sum", &[X::Nat, X::Nat], X::Nat, true);
         l.sub = l.declare("sub", &[X::Nat, X::Nat], X::Nat, true);
         l.append = l.declare("append", &[X::Sort, items(), items()], items(), true);
         l.take = l.declare("take", &[X::Sort, X::Nat, items()], items(), true);
@@ -172,7 +172,7 @@ impl Lists {
         l
     }
 
-    /// `extern name: function (n: ghost Nat, a: Array(u64, n)) -> Unit`, with
+    /// `external name: function (n: ghost Natural, a: Array(u64, n)) -> Unit`, with
     /// `a` erased or held in the program.
     fn taker(&mut self, name: &str, erased: bool) -> GlobalId {
         let nat = self.m.nat();
@@ -194,7 +194,7 @@ impl Lists {
         X::Call(self.length, vec![of, items])
     }
 
-    /// `length_update` of the prelude, over `T` at level 0 and its other
+    /// `update_keeps_length` of the prelude, over `T` at level 0 and its other
     /// binders after it: `length(update(c, i, value)) = length(c)`.
     fn laws(&mut self) {
         let t = || v(0);
@@ -203,7 +203,7 @@ impl Lists {
         let changed = X::Call(self.update, vec![t(), v(1), v(2), v(3)]);
         let long = self.len(content(), v(1));
         self.update_law = self.declare(
-            "length_update",
+            "update_keeps_length",
             &[X::Sort, cells(), X::Nat, content()],
             eq(self.len(content(), changed), long),
             true,
@@ -289,7 +289,7 @@ impl Lists {
         }
     }
 
-    /// `extern name: function (binders) -> result`, each binder erased and
+    /// `external name: function (binders) -> result`, each binder erased and
     /// its type read under the ones before it.
     fn declare(&mut self, name: &str, binders: &[X], result: X, erased: bool) -> GlobalId {
         let (binders, depth) = self.binders(binders);
@@ -367,7 +367,7 @@ impl Lists {
     }
 }
 
-/// The first binders of every case: `n: Nat`, `cells: List(Content(u64))`
+/// The first binders of every case: `n: Natural`, `cells: List(Content(u64))`
 /// and `whole: Equal(length(cells), n)`, at the levels `N`, `CELLS` and 2, with
 /// `more` after them.
 fn over_cells(l: &Lists, more: Vec<X>) -> Vec<X> {
@@ -408,7 +408,7 @@ fn a_list_whose_length_a_fact_in_scope_states_is_the_content_of_an_array() {
 
 #[test]
 fn a_list_whose_length_nothing_decides_is_no_content_of_an_array() {
-    // `n: Nat` and `cells: List(Content(u64))`, and no fact of the length
+    // `n: Natural` and `cells: List(Content(u64))`, and no fact of the length
     // of `cells`: nothing decides it equal to `n` (`lang.md` 2.10).
     let l = Lists::new();
     let binders = vec![X::Nat, list(cell())];
@@ -417,7 +417,7 @@ fn a_list_whose_length_nothing_decides_is_no_content_of_an_array() {
 
 #[test]
 fn an_erased_field_of_a_tuple_in_scope_states_the_length_of_a_list() {
-    // `n: Nat`, `pair: (cells: List(Content(u64)), whole: Equal(length(cells), n))`.
+    // `n: Natural`, `pair: (cells: List(Content(u64)), whole: Equal(length(cells), n))`.
     // The fact is a field of `pair`, and the list is the field before it
     // (`lang.md` 3.1).
     let case = || {
@@ -439,8 +439,8 @@ fn an_erased_field_of_a_tuple_in_scope_states_the_length_of_a_list() {
 
 #[test]
 fn an_erased_field_of_a_record_with_a_parameter_left_out_states_a_length() {
-    // Holder = type (n: Nat) { Holder(cells: List(Content(u64)), whole: Eq(length(cells), n)) };
-    // `held: (n: Nat, self: Holder(n))`: the path to the fact goes through
+    // Holder = type (n: Natural) { Holder(cells: List(Content(u64)), whole: Eq(length(cells), n)) };
+    // `held: (n: Natural, self: Holder(n))`: the path to the fact goes through
     // the value of the some-type (`lang.md` 2.10).
     let case = |stated: bool| {
         let mut l = Lists::new();
@@ -499,7 +499,7 @@ fn carried(build: fn(&mut Lists) -> (Vec<X>, X, X)) {
 
 #[test]
 fn an_append_carries_the_proof_of_its_length() {
-    // `m: Nat`, `more: List(Content(u64))`, `other: Equal(length(more), m)`.
+    // `m: Natural`, `more: List(Content(u64))`, `other: Equal(length(more), m)`.
     carried(|l| {
         let more = vec![X::Nat, list(cell()), eq(l.len(cell(), v(B)), v(A))];
         let given = X::Call(l.append, vec![cell(), v(CELLS), v(B)]);
@@ -510,13 +510,13 @@ fn an_append_carries_the_proof_of_its_length() {
 #[test]
 fn a_repeat_carries_the_proof_of_its_length() {
     // `replicate` is declared here with no body, so the length of
-    // `[.Uninit; n]` computes to nothing.
+    // `[.Uninitialized; n]` computes to nothing.
     carried(|_| (vec![], X::Repeat(Box::new(v(N))), v(N)));
 }
 
 #[test]
 fn a_take_carries_the_proof_of_its_length() {
-    // `k: Nat`, `fits: Le(k, n)`.
+    // `k: Natural`, `fits: NaturalLessOrEqual(k, n)`.
     carried(|l| {
         let given = X::Call(l.take, vec![cell(), v(A), v(CELLS)]);
         (vec![X::Nat, le(v(A), v(N))], given, v(A))
@@ -525,7 +525,7 @@ fn a_take_carries_the_proof_of_its_length() {
 
 #[test]
 fn a_drop_carries_the_proof_of_its_length() {
-    // `k: Nat`.
+    // `k: Natural`.
     carried(|l| {
         let given = X::Call(l.drop, vec![cell(), v(A), v(CELLS)]);
         (vec![X::Nat], given, X::Call(l.sub, vec![v(N), v(A)]))
@@ -534,7 +534,7 @@ fn a_drop_carries_the_proof_of_its_length() {
 
 #[test]
 fn the_contents_of_a_list_with_one_item_set_carry_the_proof_of_their_length() {
-    // `items: List(u64)`, `i: Nat`, `value: u64`.
+    // `items: List(u64)`, `i: Natural`, `value: u64`.
     carried(|l| {
         let items = X::Call(l.set_nth, vec![X::Word, v(A), v(B), v(C)]);
         let given = X::Call(l.contents, vec![X::Word, items]);
@@ -544,7 +544,7 @@ fn the_contents_of_a_list_with_one_item_set_carry_the_proof_of_their_length() {
 
 #[test]
 fn a_list_a_function_the_kernel_does_not_know_gives_carries_the_proof_of_its_length() {
-    // `extern shuffle: function (T: Type, items: List(T)) -> List(T);`
+    // `external shuffle: function (T: Type, items: List(T)) -> List(T);`
     carried(|l| {
         let shuffle = l.declare("shuffle", &[X::Sort, list(v(0))], list(v(0)), true);
         (vec![], X::Call(shuffle, vec![cell(), v(CELLS)]), v(N))
@@ -554,7 +554,7 @@ fn a_list_a_function_the_kernel_does_not_know_gives_carries_the_proof_of_its_len
 #[test]
 fn a_list_written_out_onto_a_list_carries_the_proof_of_its_length() {
     // `length` is declared here with no body, so it does not compute
-    // through `.Cons`.
+    // through `.Prepend`.
     carried(|_| {
         (
             vec![],
@@ -566,7 +566,7 @@ fn a_list_written_out_onto_a_list_carries_the_proof_of_its_length() {
 
 #[test]
 fn the_proof_a_list_carries_is_any_term_of_its_length() {
-    // `update(cells, i, .Uninit)` with `length_update` for its proof: an
+    // `update(cells, i, .Uninitialized)` with `update_keeps_length` for its proof: an
     // array of `length(cells)` cells, and of no other length.
     let case = |length: fn(&Lists) -> X| {
         let l = Lists::new();
@@ -606,8 +606,8 @@ fn the_body_of_an_erased_function_that_gives_an_array_owes_its_length() {
 
 #[test]
 fn a_list_at_the_end_of_a_block_owes_its_length_under_the_bindings_of_the_block() {
-    // `extern shuffle: function (T: Type, items: List(T)) -> List(T);`
-    // `extern long: function (n: Nat, items: List(Content(u64)))
+    // `external shuffle: function (T: Type, items: List(T)) -> List(T);`
+    // `external long: function (n: Natural, items: List(Content(u64)))
     //     -> Eq(length(shuffle(items)), n);`
     // `f = ghost function (n, cells, whole) -> Array(u64, n) {
     //     fact = long(n, cells); shuffle(cells) }`
@@ -642,7 +642,7 @@ fn a_list_at_the_end_of_a_block_owes_its_length_under_the_bindings_of_the_block(
 
 #[test]
 fn an_array_in_scope_under_a_list_function_is_the_list_of_its_cells() {
-    // `m: Nat`, `a: ghost Array(u64, m)`. In an erased position the array is
+    // `m: Natural`, `a: ghost Array(u64, m)`. In an erased position the array is
     // the list of the contents of its cells, so `append(cells, a)` is a
     // list, and its length is carried as any list's (`lang.md` 2.10).
     carried(|l| {
@@ -654,7 +654,7 @@ fn an_array_in_scope_under_a_list_function_is_the_list_of_its_cells() {
 
 #[test]
 fn an_array_in_scope_given_at_another_length_is_cast_by_the_checker() {
-    // `m: Nat`, `a: ghost Array(u64, m)`, `same: Equal(m, n)`. Two array types
+    // `m: Natural`, `a: ghost Array(u64, m)`, `same: Equal(m, n)`. Two array types
     // are one by conversion only: where 3.1 proves their lengths equal, the
     // checker writes the cast (`lang.md` 3.4), and a term without it is no
     // value of the other type.
@@ -673,7 +673,7 @@ fn a_list_literal_bound_as_an_array_is_the_contents_of_its_items_in_a_type() {
     // of its cells, and a literal of it is `contents` of its items.
     // f = function () -> Unit {
     //     x: Array(u64, 2) = [1, 2];
-    //     fact: ghost Eq(List(Content(u64)), x, contents(u64, [1, second])) = .Refl;
+    //     fact: ghost Eq(List(Content(u64)), x, contents(u64, [1, second])) = .Reflexivity;
     //     ()
     // };
     for (second, accepted) in [(2, true), (3, false)] {

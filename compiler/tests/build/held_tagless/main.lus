@@ -39,7 +39,7 @@ total_and = function (picked: Pick(.Yes), extra: u64) -> u64 {
 small_of = function (picked: Pick(.No)) -> u64 {
     match picked {
         .Narrow(small) {
-            (to) = convert(x = small, sign = .Unsigned, width = .W64);
+            (to) = convert(x = small, sign = .Unsigned, width = .Bits64);
             to
         }
     }
@@ -80,7 +80,7 @@ read = function (side: Side, part: Piece(side)) -> u64 {
         .Right {
             match copy {
                 .Byte(only) {
-                    (to) = convert(x = only, sign = .Unsigned, width = .W64);
+                    (to) = convert(x = only, sign = .Unsigned, width = .Bits64);
                     to
                 }
             }
@@ -114,7 +114,7 @@ passed = function (done: List(Event), host: Host(done), small: u32) -> (host: Ho
 // cell, and a read a `memcpy` out of it into a new slot.
 cell = function (done: List(Event), host: Host(done), low: u64) -> (host: Host(append(_, done))) {
     picks: Array(Pick(.Yes), 2) = [.Wide(low = 1, high = 2), .Wide(low = 3, high = 4)];
-    mut picks[1] = .Wide(low, high = 2);
+    mutable picks[1] = .Wide(low, high = 2);
     copy = picks[1];
     match total(picked = copy) == 42 { .Yes { puts(text = "a pick written into a cell reads back whole"); } .No { puts(text = "the pick in a cell is wrong"); } };
 };

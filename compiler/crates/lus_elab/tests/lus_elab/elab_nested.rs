@@ -19,7 +19,7 @@ fn accepted(text: &str) -> Out {
     out
 }
 
-const EXIT: &str = "(exit, Exited) = std.effects;\nextern halt: function (done: List(Event), host: Host(done)) -> Empty;\n";
+const EXIT: &str = "(exit, Exited) = std.effects;\nexternal halt: function (done: List(Event), host: Host(done)) -> Empty;\n";
 
 #[test]
 fn a_plain_block_statement_leaves_the_token_it_used() {
@@ -47,21 +47,21 @@ fn a_loop_inside_an_argument_gives_the_host_back() {
 #[test]
 fn a_block_inside_an_expression_writes_a_local_read_beside_it() {
     accepted(
-        "pub after = function (a: u64) -> u64 { x: u64 = 1; y: u64 = xor(a = { mut x = a; x }, b = x).result; y };\n\
-         pub before = function (a: u64) -> u64 { x: u64 = 1; y: u64 = xor(a = x, b = { mut x = a; x }).result; xor(a = y, b = x).result };\n",
+        "public after = function (a: u64) -> u64 { x: u64 = 1; y: u64 = xor(a = { mutable x = a; x }, b = x).result; y };\n\
+         public before = function (a: u64) -> u64 { x: u64 = 1; y: u64 = xor(a = x, b = { mutable x = a; x }).result; xor(a = y, b = x).result };\n",
     );
 }
 
-/// The content after the `match` is `.Init` of the `match` of the scrutinee
+/// The content after the `match` is `.Initialized` of the `match` of the scrutinee
 /// over what each branch wrote, and a read of the cell reads it (`lang.md`
 /// 4.6).
 #[test]
 fn a_cell_that_each_branch_fills_is_full_after_the_match() {
     accepted(
-        "pub filled = function (buf: Ref(u64), access: Access(buf, .Uninit), p: Option(u64))\n    \
-         -> (x: u64, access: Access(buf, .Uninit)) {\n    \
-         match p { .Some { mut buf.deref = 1; } .None { mut buf.deref = 3; } };\n    \
-         x = buf.deref;\n    \
+        "public filled = function (buffer: Pointer(u64), access: Access(buffer, .Uninitialized), p: Option(u64))\n    \
+         -> (x: u64, access: Access(buffer, .Uninitialized)) {\n    \
+         match p { .Some { mutable buffer.dereference = 1; } .None { mutable buffer.dereference = 3; } };\n    \
+         x = buffer.dereference;\n    \
          (x)\n};\n",
     );
 }
@@ -74,13 +74,13 @@ fn a_cell_that_each_branch_fills_is_full_after_the_match() {
 #[test]
 fn a_cell_that_each_branch_of_a_nested_match_fills_is_full_after_the_outer_one() {
     accepted(
-        "pub filled = function (buf: Ref(u64), access: Access(buf, .Uninit), p: Option(u64),\n    \
-         q: Option(u64)) -> (x: u64, access: Access(buf, .Uninit)) {\n    \
+        "public filled = function (buffer: Pointer(u64), access: Access(buffer, .Uninitialized), p: Option(u64),\n    \
+         q: Option(u64)) -> (x: u64, access: Access(buffer, .Uninitialized)) {\n    \
          match q {\n        \
-         .Some { match p { .Some { mut buf.deref = 1; } .None { mut buf.deref = 3; } }; }\n        \
-         .None { mut buf.deref = 5; }\n    \
+         .Some { match p { .Some { mutable buffer.dereference = 1; } .None { mutable buffer.dereference = 3; } }; }\n        \
+         .None { mutable buffer.dereference = 5; }\n    \
          };\n    \
-         x = buf.deref;\n    \
+         x = buffer.dereference;\n    \
          (x)\n};\n",
     );
 }
@@ -89,14 +89,14 @@ fn a_cell_that_each_branch_of_a_nested_match_fills_is_full_after_the_outer_one()
 #[test]
 fn a_cell_from_alloc_that_each_branch_of_a_nested_match_fills_is_full_after_it() {
     accepted(
-        "pub filled = function (state: Heap, p: Option(u64), q: Option(u64)) -> (x: u64, state) {\n    \
-         .Some(value = (at = buf)) = memory.allocate(T = u64).made else { .None { (x = 0) } };\n    \
+        "public filled = function (state: Heap, p: Option(u64), q: Option(u64)) -> (x: u64, state) {\n    \
+         .Some(value = (at = buffer)) = memory.allocate(T = u64).made else { .None { (x = 0) } };\n    \
          match q {\n        \
-         .Some { match p { .Some { mut buf.deref = 1; } .None { mut buf.deref = 3; } }; }\n        \
-         .None { mut buf.deref = 5; }\n    \
+         .Some { match p { .Some { mutable buffer.dereference = 1; } .None { mutable buffer.dereference = 3; } }; }\n        \
+         .None { mutable buffer.dereference = 5; }\n    \
          };\n    \
-         x = buf.deref;\n    \
-         memory.deallocate(at = buf);\n    \
+         x = buffer.dereference;\n    \
+         memory.deallocate(at = buffer);\n    \
          (x)\n};\n",
     );
 }
@@ -108,21 +108,21 @@ fn a_cell_from_alloc_that_each_branch_of_a_nested_match_fills_is_full_after_it()
 #[test]
 fn a_cell_that_each_branch_fills_inside_a_block_is_full_after_it() {
     accepted(
-        "pub plain = function (state: Heap, p: Option(u64), q: Option(u64)) -> (x: u64, state) {\n    \
-         .Some(value = (at = buf)) = memory.allocate(T = u64).made else { .None { (x = 0) } };\n    \
+        "public plain = function (state: Heap, p: Option(u64), q: Option(u64)) -> (x: u64, state) {\n    \
+         .Some(value = (at = buffer)) = memory.allocate(T = u64).made else { .None { (x = 0) } };\n    \
          {\n        \
          match q {\n            \
-         .Some { { match p { .Some { mut buf.deref = 1; } .None { mut buf.deref = 3; } }; }; }\n            \
-         .None { mut buf.deref = 5; }\n        \
+         .Some { { match p { .Some { mutable buffer.dereference = 1; } .None { mutable buffer.dereference = 3; } }; }; }\n            \
+         .None { mutable buffer.dereference = 5; }\n        \
          };\n    \
          };\n    \
-         x = buf.deref;\n    \
-         memory.deallocate(at = buf);\n    \
+         x = buffer.dereference;\n    \
+         memory.deallocate(at = buffer);\n    \
          (x)\n};\n\
-         pub valued = function (buf: Ref(u64), access: Access(buf, .Uninit), p: Option(u64))\n    \
-         -> (x: u64, access: Access(buf, .Uninit)) {\n    \
-         y: u64 = { match p { .Some { mut buf.deref = 1; } .None { mut buf.deref = 3; } }; buf.deref };\n    \
-         x = buf.deref;\n    \
+         public valued = function (buffer: Pointer(u64), access: Access(buffer, .Uninitialized), p: Option(u64))\n    \
+         -> (x: u64, access: Access(buffer, .Uninitialized)) {\n    \
+         y: u64 = { match p { .Some { mutable buffer.dereference = 1; } .None { mutable buffer.dereference = 3; } }; buffer.dereference };\n    \
+         x = buffer.dereference;\n    \
          (x = xor(a = x, b = y).result)\n};\n",
     );
 }
@@ -150,7 +150,7 @@ fn a_block_that_binds_a_call_that_is_no_term_is_a_new_value() {
     let opaque = run(
         "probe = function (g: function (x: u64) -> u64) -> u64 {\n    \
          p: (left: u64, right: u64) = { a = g(x = 1); (left = a, right = a) };\n    \
-         same: p.left == p.right = .Refl;\n    \
+         same: p.left == p.right = .Reflexivity;\n    \
          p.left\n};\n",
     );
     assert_eq!(opaque.codes, vec!["LUS2001".to_string()], "{}", opaque.text);
@@ -171,7 +171,7 @@ fn a_match_whose_branch_binds_a_call_that_is_no_term_is_a_new_value() {
          .Yes { a = g(x = 1); (left = a, right = a) }\n        \
          .No { (left = 0, right = 0) }\n    \
          };\n    \
-         same: p == p = .Refl;\n    \
+         same: p == p = .Reflexivity;\n    \
          p.left\n};\n",
     );
 }
@@ -187,13 +187,13 @@ fn a_match_whose_branch_binds_a_call_that_is_no_term_is_a_new_value() {
 #[test]
 fn a_block_that_writes_an_outer_local_with_a_value_that_runs() {
     accepted(
-        "pub xored = function (a: u64, b: u64) -> u64 {\n    \
+        "public xored = function (a: u64, b: u64) -> u64 {\n    \
          x: u64 = 0;\n    \
-         { mut x = xor(a, b).result; };\n    \
+         { mutable x = xor(a, b).result; };\n    \
          x\n};\n\
-         pub summed = function (a: u64, b: u64, ok: a + b < pow2(64)) -> u64 {\n    \
+         public summed = function (a: u64, b: u64, ok: a + b < pow2(64)) -> u64 {\n    \
          x: u64 = 0;\n    \
-         { mut x = a + b; };\n    \
+         { mutable x = a + b; };\n    \
          x\n};\n",
     );
 }
@@ -207,17 +207,17 @@ fn a_block_that_writes_an_outer_local_with_a_value_that_runs() {
 #[test]
 fn a_match_in_a_block_that_writes_an_outer_local_is_read_after_the_block() {
     accepted(
-        "pub statement = function (c: Option(u64), a: u64) -> u64 {\n    \
+        "public statement = function (c: Option(u64), a: u64) -> u64 {\n    \
          x: u64 = 0;\n    \
-         { match c { .Some { mut x = a; } .None { } }; };\n    \
+         { match c { .Some { mutable x = a; } .None { } }; };\n    \
          x\n};\n\
-         pub bound = function (c: Option(u64), a: u64) -> u64 {\n    \
+         public bound = function (c: Option(u64), a: u64) -> u64 {\n    \
          x: u64 = 0;\n    \
-         y: u64 = { match c { .Some { mut x = a; } .None { } }; 3 };\n    \
+         y: u64 = { match c { .Some { mutable x = a; } .None { } }; 3 };\n    \
          xor(a = x, b = y).result\n};\n\
-         pub last = function (c: Option(u64), a: u64) -> u64 {\n    \
+         public last = function (c: Option(u64), a: u64) -> u64 {\n    \
          x: u64 = 0;\n    \
-         { match c { .Some { mut x = a; } .None { mut x = 2; } }; x }\n};\n",
+         { match c { .Some { mutable x = a; } .None { mutable x = 2; } }; x }\n};\n",
     );
 }
 
@@ -228,9 +228,9 @@ fn a_match_in_a_block_that_writes_an_outer_local_is_read_after_the_block() {
 #[test]
 fn a_match_inside_an_expression_whose_other_branch_ends_in_an_operator() {
     accepted(
-        "pub mixed = function (c: Option(u64), a: u64) -> u64 {\n    \
+        "public mixed = function (c: Option(u64), a: u64) -> u64 {\n    \
          x: u64 = 1;\n    \
-         y: u64 = xor(a = match c { .Some { mut x = a; a } .None { xor(a, b = 5).result } }, b = x).result;\n    \
+         y: u64 = xor(a = match c { .Some { mutable x = a; a } .None { xor(a, b = 5).result } }, b = x).result;\n    \
          y\n};\n",
     );
 }
@@ -242,20 +242,20 @@ fn a_match_inside_an_expression_whose_other_branch_ends_in_an_operator() {
 #[test]
 fn a_block_with_a_binding_with_exits_writes_an_outer_local() {
     accepted(
-        "pub statement = function (c: Option(u64), a: u64) -> u64 {\n    \
+        "public statement = function (c: Option(u64), a: u64) -> u64 {\n    \
          x: u64 = a;\n    \
-         { .Some(value = v) = c else { .None { } }; mut x = v; };\n    \
+         { .Some(value = v) = c else { .None { } }; mutable x = v; };\n    \
          x\n};\n\
-         pub bound = function (c: Option(u64), a: u64) -> u64 {\n    \
+         public bound = function (c: Option(u64), a: u64) -> u64 {\n    \
          x: u64 = a;\n    \
-         y: u64 = { .Some(value = v) = c else { .None { xor(a, b = 1).result } }; mut x = v; xor(a = v, b = 2).result };\n    \
+         y: u64 = { .Some(value = v) = c else { .None { xor(a, b = 1).result } }; mutable x = v; xor(a = v, b = 2).result };\n    \
          xor(a = x, b = y).result\n};\n",
     );
 }
 
 /// A type whose argument is a number of the program, so that a write may
 /// change the type of a local of it (`lang.md` 2.7).
-const HOLDS: &str = "Holds = type (k: Nat) { Holds(v: u64, same: v == k) };\n";
+const HOLDS: &str = "Holds = type (k: Natural) { Holds(v: u64, same: v == k) };\n";
 
 /// A block, a `match` and a block whose write stands in a branch of a
 /// binding each change the type of a local from outside them: the local
@@ -265,29 +265,29 @@ const HOLDS: &str = "Holds = type (k: Nat) { Holds(v: u64, same: v == k) };\n";
 fn a_write_that_changes_the_type_of_an_outer_local_leaves_with_that_type() {
     accepted(&format!(
         "{HOLDS}\
-         pub block = function (a: u64, b: u64) -> u64 {{\n    \
-         q = Holds.Holds(v = a, same = .Refl);\n    \
-         {{ mut q = Holds.Holds(v = b, same = .Refl); }};\n    \
-         known: nat(q.v) == nat(b) = q.same;\n    \
+         public block = function (a: u64, b: u64) -> u64 {{\n    \
+         q = Holds.Holds(v = a, same = .Reflexivity);\n    \
+         {{ mutable q = Holds.Holds(v = b, same = .Reflexivity); }};\n    \
+         known: natural(q.v) == natural(b) = q.same;\n    \
          q.v\n}};\n\
-         pub inside = function (a: u64, b: u64) -> u64 {{\n    \
-         q = Holds.Holds(v = a, same = .Refl);\n    \
-         y: u64 = xor(a = 1, b = {{ mut q = Holds.Holds(v = b, same = .Refl); b }}).result;\n    \
-         known: nat(q.v) == nat(b) = q.same;\n    \
+         public inside = function (a: u64, b: u64) -> u64 {{\n    \
+         q = Holds.Holds(v = a, same = .Reflexivity);\n    \
+         y: u64 = xor(a = 1, b = {{ mutable q = Holds.Holds(v = b, same = .Reflexivity); b }}).result;\n    \
+         known: natural(q.v) == natural(b) = q.same;\n    \
          xor(a = y, b = q.v).result\n}};\n\
-         pub branches = function (a: u64, b: u64) -> u64 {{\n    \
-         q = Holds.Holds(v = a, same = .Refl);\n    \
+         public branches = function (a: u64, b: u64) -> u64 {{\n    \
+         q = Holds.Holds(v = a, same = .Reflexivity);\n    \
          match a == 1 {{\n        \
-         .Yes {{ mut q = Holds.Holds(v = b, same = .Refl); }}\n        \
-         .No {{ mut q = Holds.Holds(v = b, same = .Refl); }}\n    \
+         .Yes {{ mutable q = Holds.Holds(v = b, same = .Reflexivity); }}\n        \
+         .No {{ mutable q = Holds.Holds(v = b, same = .Reflexivity); }}\n    \
          }};\n    \
-         known: nat(q.v) == nat(b) = q.same;\n    \
+         known: natural(q.v) == natural(b) = q.same;\n    \
          q.v\n}};\n\
-         pub after_a_pattern = function (a: u64, b: u64, c: Option(u64)) -> u64 {{\n    \
-         q = Holds.Holds(v = a, same = .Refl);\n    \
-         {{ .Some(value = v) = c else {{ .None {{ mut q = Holds.Holds(v = b, same = .Refl); }} }}; \
-         mut q = Holds.Holds(v = b, same = .Refl); }};\n    \
-         known: nat(q.v) == nat(b) = q.same;\n    \
+         public after_a_pattern = function (a: u64, b: u64, c: Option(u64)) -> u64 {{\n    \
+         q = Holds.Holds(v = a, same = .Reflexivity);\n    \
+         {{ .Some(value = v) = c else {{ .None {{ mutable q = Holds.Holds(v = b, same = .Reflexivity); }} }}; \
+         mutable q = Holds.Holds(v = b, same = .Reflexivity); }};\n    \
+         known: natural(q.v) == natural(b) = q.same;\n    \
          q.v\n}};\n"
     ));
 }
@@ -299,9 +299,9 @@ fn a_write_that_changes_the_type_of_an_outer_local_leaves_with_that_type() {
 fn a_type_that_names_a_local_of_the_block_does_not_leave_it() {
     let out = run(&format!(
         "{HOLDS}\
-         pub f = function (a: u64, c: Option(u64)) -> u64 {{\n    \
-         q = Holds.Holds(v = a, same = .Refl);\n    \
-         {{ .Some(value = n) = c else {{ .None {{ }} }}; mut q = Holds.Holds(v = n, same = .Refl); }};\n    \
+         public f = function (a: u64, c: Option(u64)) -> u64 {{\n    \
+         q = Holds.Holds(v = a, same = .Reflexivity);\n    \
+         {{ .Some(value = n) = c else {{ .None {{ }} }}; mutable q = Holds.Holds(v = n, same = .Reflexivity); }};\n    \
          q.v\n}};\n"
     ));
     assert_eq!(out.codes, vec!["LUS4023".to_string()], "{}", out.text);
@@ -319,10 +319,10 @@ fn a_type_that_names_a_local_of_the_block_does_not_leave_it() {
 fn branches_that_leave_a_local_with_two_types_are_refused() {
     let out = run(&format!(
         "{HOLDS}\
-         pub f = function (a: u64, b: u64) -> u64 {{\n    \
-         q = Holds.Holds(v = a, same = .Refl);\n    \
+         public f = function (a: u64, b: u64) -> u64 {{\n    \
+         q = Holds.Holds(v = a, same = .Reflexivity);\n    \
          match a == 1 {{\n        \
-         .Yes {{ mut q = Holds.Holds(v = b, same = .Refl); }}\n        \
+         .Yes {{ mutable q = Holds.Holds(v = b, same = .Reflexivity); }}\n        \
          .No {{ }}\n    \
          }};\n    \
          q.v\n}};\n"
@@ -336,10 +336,10 @@ fn branches_that_leave_a_local_with_two_types_are_refused() {
 #[test]
 fn a_block_with_a_binding_with_exits_writes_an_outer_local_beside_a_token() {
     accepted(
-        "pub Mark = tracked type { Mark };\n\
-         pub f = function (a: u64, b: u64, c: Option(u64), mark: Mark) -> (got: u64, mark: Mark) {\n    \
+        "public Mark = tracked type { Mark };\n\
+         public f = function (a: u64, b: u64, c: Option(u64), mark: Mark) -> (got: u64, mark: Mark) {\n    \
          x: u64 = a;\n    \
-         { .Some(value = v) = c else { .None { mut x = xor(a = b, b = 2).result; } }; mut x = xor(a = v, b = 3).result; };\n    \
+         { .Some(value = v) = c else { .None { mutable x = xor(a = b, b = 2).result; } }; mutable x = xor(a = v, b = 3).result; };\n    \
          (got = x)\n};\n",
     );
 }
@@ -353,13 +353,13 @@ fn a_change_inside_an_erased_value_is_bound_in_front_there() {
     accepted(
         "id = function (n: u64) -> u64 { n };\n\
          some: Option(u64) = .Some(value = 5);\n\
-         pub f = function (a: u64, b: u64, c: Option(u64)) -> u64 {\n    \
-         p: ghost u64 = { y: u64 = a; mut y = b; y };\n    \
-         same: p == b = .Refl;\n    \
-         q: ghost u64 = { y: u64 = 7; match some { .Some(value = v) { mut y = v; } .None { } }; y };\n    \
-         five: q == 5 = .Refl;\n    \
-         r: ghost u64 = { y: u64 = a; z: u64 = id(n = match c { .Some(value = v) { mut y = v; v } .None { a } }); y };\n    \
-         s: ghost u64 = { y: u64 = a; z: u64 = id(n = { mut y = 3; y }); y };\n    \
+         public f = function (a: u64, b: u64, c: Option(u64)) -> u64 {\n    \
+         p: ghost u64 = { y: u64 = a; mutable y = b; y };\n    \
+         same: p == b = .Reflexivity;\n    \
+         q: ghost u64 = { y: u64 = 7; match some { .Some(value = v) { mutable y = v; } .None { } }; y };\n    \
+         five: q == 5 = .Reflexivity;\n    \
+         r: ghost u64 = { y: u64 = a; z: u64 = id(n = match c { .Some(value = v) { mutable y = v; v } .None { a } }); y };\n    \
+         s: ghost u64 = { y: u64 = a; z: u64 = id(n = { mutable y = 3; y }); y };\n    \
          a\n};\n",
     );
 }
@@ -371,9 +371,9 @@ fn a_change_inside_an_erased_value_is_bound_in_front_there() {
 #[test]
 fn an_operator_in_a_statement_of_an_erased_block_is_bound_in_front_of_it() {
     accepted(
-        "pub f = function (a: u64, b: u64) -> u64 {\n    \
+        "public f = function (a: u64, b: u64) -> u64 {\n    \
          p: ghost u64 = { z: u64 = xor(a, b).result; xor(a = z, b = 1).result };\n    \
-         q: { z: u64 = xor(a, b = 1).result; z } == { y: u64 = xor(a, b = 1).result; y } = .Refl;\n    \
+         q: { z: u64 = xor(a, b = 1).result; z } == { y: u64 = xor(a, b = 1).result; y } = .Reflexivity;\n    \
          a\n};\n",
     );
 }

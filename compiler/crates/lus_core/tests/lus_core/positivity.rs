@@ -65,13 +65,13 @@ fn params(info: &CheckInfo, id: TypeConId) -> Vec<bool> {
         .unwrap_or_default()
 }
 
-/// `Nat` with `zero` and `succ`.
+/// `Natural` with `zero` and `successor`.
 fn nat(b: &mut Builder) -> (TypeConId, TermId, CtorId, CtorId) {
-    let id = b.declare_type("Nat", &[], &[]);
+    let id = b.declare_type("Natural", &[], &[]);
     let ty = b.type_con(id);
     let zero = b.declare_ctor(id, "zero", &[], &[]);
-    let pred = b.binder(Mark::Many, "pred", ty);
-    let succ = b.declare_ctor(id, "succ", &[pred], &[]);
+    let pred = b.binder(Mark::Many, "predecessor", ty);
+    let succ = b.declare_ctor(id, "successor", &[pred], &[]);
     (id, ty, zero, succ)
 }
 
@@ -150,7 +150,7 @@ fn list_is_positive_and_uses_its_parameter_positively() {
 
 #[test]
 fn rule_1_a_type_with_no_occurrence_passes_wherever_it_stands() {
-    // `F(Nat)` is a stuck call, which rule 7 would refuse; nothing of the
+    // `F(Natural)` is a stuck call, which rule 7 would refuse; nothing of the
     // group stands in it, so rule 1 takes it.
     let mut b = Builder::new();
     let (nat_id, nat_ty, _, _) = nat(&mut b);
@@ -335,7 +335,7 @@ fn rule_5_a_parameter_that_is_used_positively_passes() {
 fn rule_5_a_parameter_that_is_not_used_positively_fails() {
     let mut b = Builder::new();
     let (nat_id, nat_ty, _, _) = nat(&mut b);
-    // Pred(T) = type Pred(T: Type) { mk(f: function (x: T) -> Nat); };
+    // Pred(T) = type Pred(T: Type) { mk(f: function (x: T) -> Natural); };
     let sort = b.sort();
     let t = b.erased("T", sort);
     let pred_id = b.declare_type("Pred", &[t], &[]);
@@ -400,7 +400,7 @@ fn rule_6_a_type_argument_of_a_declared_former_passes() {
     let t = b.erased("T", sort);
     let sort = b.sort();
     let ptr_ty = b.pi(&[t], sort);
-    let ptr = b.declare("Ref", ptr_ty);
+    let ptr = b.declare("Pointer", ptr_ty);
     let ptr_term = b.global(ptr);
     let id = b.declare_type("Node", &[], &[]);
     let ty = b.type_con(id);
@@ -417,7 +417,7 @@ fn rule_6_a_type_argument_of_a_declared_former_passes() {
 fn rule_6_an_argument_that_is_not_a_type_fails() {
     let mut b = Builder::new();
     let (nat_id, nat_ty, _, _) = nat(&mut b);
-    // axiom Tagged: function (tag: Nat, T: Type) -> Type;
+    // axiom Tagged: function (tag: Natural, T: Type) -> Type;
     let tag = b.erased("tag", nat_ty);
     let sort = b.sort();
     let t = b.erased("T", sort);
@@ -614,9 +614,9 @@ fn a_mutual_pair_that_is_positive_passes() {
     let even_ty = b.type_con(even);
     let odd_ty = b.type_con(odd);
     b.declare_ctor(even, "ezero", &[], &[]);
-    let pred = b.binder(Mark::Many, "pred", odd_ty);
+    let pred = b.binder(Mark::Many, "predecessor", odd_ty);
     b.declare_ctor(even, "esucc", &[pred], &[]);
-    let pred = b.binder(Mark::Many, "pred", even_ty);
+    let pred = b.binder(Mark::Many, "predecessor", even_ty);
     b.declare_ctor(odd, "osucc", &[pred], &[]);
     let region = lus_core::region::Region::new();
     let cx = b.take_cx(&region);
@@ -632,7 +632,7 @@ fn a_mutual_pair_with_one_negative_field_fails() {
     let second = b.declare_type("B", &[], &[]);
     let first_ty = b.type_con(first);
     let second_ty = b.type_con(second);
-    // A { a(f: function (x: B) -> Nat); }
+    // A { a(f: function (x: B) -> Natural); }
     let x = b.binder(Mark::Many, "x", second_ty);
     let arrow = b.pi(&[x], nat_ty);
     let f = b.binder(Mark::Many, "f", arrow);
@@ -826,10 +826,10 @@ fn a_definition_that_recurses_on_a_list_is_read_as_its_head() {
 
 #[test]
 fn a_bad_occurrence_that_needs_a_second_unfolding_is_found() {
-    // `neg = function neg(n, T, U) { match n { zero => function (x: U) -> Nat,
+    // `negation = function negation(n, T, U) { match n { zero => function (x: U) -> Natural,
     // succ(m) => neg(m, T, T) } };` puts its second argument to the left of an
     // arrow, but only after it has gone round once. The field
-    // `f: neg(k, Bad(k), Nat)` is stuck on `k`, so rule 7 refuses it; what the
+    // `f: negation(k, Bad(k), Natural)` is stuck on `k`, so rule 7 refuses it; what the
     // walk must not do is answer that no `Bad` occurs in it.
     let mut b = Builder::new();
     let (nat_id, nat_ty, zero, succ) = nat(&mut b);
@@ -841,7 +841,7 @@ fn a_bad_occurrence_that_needs_a_second_unfolding_is_found() {
     let u = b.erased("U", sort_u);
     let declared = b.pi(&[n, t, u], sort);
     // In the body the name is index 0, `U` is index 1, `T` is index 2 and `n`
-    // is index 3; under the one field of `succ` each of those is one further
+    // is index 3; under the one field of `successor` each of those is one further
     // out and the field is index 0.
     let u_var = b.var(1);
     let x = b.binder(Mark::Many, "x", u_var);
@@ -865,8 +865,8 @@ fn a_bad_occurrence_that_needs_a_second_unfolding_is_found() {
     let sort_u = b.sort();
     let u = b.erased("U", sort_u);
     let result = b.sort();
-    let fix = b.fix("neg", &[n, t, u], result, body, Unfold::Transparent);
-    let neg = b.define("neg", declared, fix);
+    let fix = b.fix("negation", &[n, t, u], result, body, Unfold::Transparent);
+    let neg = b.define("negation", declared, fix);
 
     let k = b.erased("k", nat_ty);
     let id = b.declare_type("Bad", &[k], &[]);

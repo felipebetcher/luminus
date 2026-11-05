@@ -3,11 +3,11 @@
 // only mentions them: its goal is a type. So a value that holds a token, and
 // a token, are not used by a body that is a hole.
 
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 (Valid, to_bytes) = std.bytes;
 
-pub Held = type (at: Ref(u64)) { Held(count: u64, access: Access(at, .Init(count))) };
+public Held = type (at: Pointer(u64)) { Held(count: u64, access: Access(at, .Initialized(count))) };
 
-pub lost = function (at: Ref(u64), item: Held(at), seven: u64) -> Valid(u64, to_bytes(seven)) { _ };   //~ ERROR LUS4001
-pub lost_number = function (at: Ref(u64), item: Held(at)) -> Le(1, 2) { _ };   //~ ERROR LUS4001
-pub lost_access = function (at: Ref(u64), count: u64, access: Access(at, .Init(count))) -> Le(1, 2) { _ };   //~ ERROR LUS4001
+public lost = function (at: Pointer(u64), item: Held(at), seven: u64) -> Valid(u64, to_bytes(seven)) { _ };   //~ ERROR LUS4001
+public lost_number = function (at: Pointer(u64), item: Held(at)) -> NaturalLessOrEqual(1, 2) { _ };   //~ ERROR LUS4001
+public lost_access = function (at: Pointer(u64), count: u64, access: Access(at, .Initialized(count))) -> NaturalLessOrEqual(1, 2) { _ };   //~ ERROR LUS4001

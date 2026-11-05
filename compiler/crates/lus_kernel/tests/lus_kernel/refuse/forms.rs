@@ -77,11 +77,11 @@ pub enum E {
     Bytes(String),
     /// The fact `Frozen` that holds of a string literal.
     Frozen(String),
-    /// `.ref` of a constant: the address of its value in static data.
+    /// `.pointer` of a constant: the address of its value in static data.
     ConstantRef(GlobalId),
     /// The fact `Frozen` that holds of the address of a constant.
     ConstantFrozen(GlobalId),
-    /// `.ref` of a key or of a local constant: the address of that closed
+    /// `.pointer` of a key or of a local constant: the address of that closed
     /// value in static data, with the type of the constant, then the value.
     ValueRef(Box<E>, Box<E>),
     /// The fact `Frozen` that holds of the address of such a value: the
@@ -213,14 +213,14 @@ pub fn unread(certificate: lus_core::arith::certificate::Certificate) -> Evidenc
 pub struct Fm {
     /// The declarations the forms are read against.
     pub c: Cells,
-    /// `extern part_sum: function (p: Part, q: Part) -> Part`.
+    /// `external part_sum: function (p: Part, q: Part) -> Part`.
     pub part_sum: GlobalId,
-    /// `extern split_part: tracked function (T: Type, at: Ref(T), content:
+    /// `external split_part: tracked function (T: Type, at: Pointer(T), content:
     /// Content(T), p: Part, q: Part, splits: Splits(T), access: Access(at,
     /// content, part_sum(p, q))) -> (left: Access(at, content, p), right:
     /// Access(at, content, q))`.
     pub split_part: GlobalId,
-    /// `extern halve: tracked function (T: Type, at: Ref(T), content:
+    /// `external halve: tracked function (T: Type, at: Pointer(T), content:
     /// Content(T), access: Access(at, content)) -> (left: Access(at,
     /// content, 1/2), right: Access(at, content, 1/2))`: `split_part` at two
     /// halves, stated of the whole access, since `part_sum(1/2, 1/2)` is
@@ -229,10 +229,10 @@ pub struct Fm {
     pub halve: GlobalId,
     /// `Res = linear type { Res }`: a resource of no size.
     pub res: GlobalId,
-    /// `extern Heap: tracked Type`: a token with no part.
+    /// `external Heap: tracked Type`: a token with no part.
     pub heap_token: GlobalId,
-    /// `extern Stake: function (name: Name, part: Part) -> tracked Type`:
-    /// a token with a part, of `extern name: Name` with `extern Name: 0
+    /// `external Stake: function (name: Name, part: Part) -> tracked Type`:
+    /// a token with a part, of `external name: Name` with `external Name: 0
     /// Type`.
     pub stake: GlobalId,
     pub name: GlobalId,
@@ -241,8 +241,8 @@ pub struct Fm {
     pub point_of: CtorId,
     /// `Rows = free type (n: u64) { Rows }`.
     pub rows: GlobalId,
-    /// `Buf = type { Buf(cap: u64, data: Rows(cap)) }`: the type of `data`
-    /// mentions `cap`.
+    /// `Buf = type { Buf(capacity: u64, data: Rows(capacity)) }`: the type of `data`
+    /// mentions `capacity`.
     pub buf: TypeConId,
     pub buf_of: CtorId,
     /// `Keeper = type { Keeper(n: u64, heap: Heap) }`: it holds a token
@@ -253,7 +253,7 @@ pub struct Fm {
     /// token with a part that is no `Access`.
     pub staked: TypeConId,
     pub staked_of: CtorId,
-    /// `Held = type (at: Ref(u64)) { Held(n: u64, value: ghost u64, access:
+    /// `Held = type (at: Pointer(u64)) { Held(n: u64, value: ghost u64, access:
     /// Access(at, value)) }`: it holds an erased field and a token with a
     /// part.
     pub held: TypeConId,
@@ -382,8 +382,8 @@ impl Fm {
             "Buf",
             &[],
             &[
-                plain("cap", u64_ty.clone()),
-                plain("data", call(E::Global(fm.rows), &[v("cap")])),
+                plain("capacity", u64_ty.clone()),
+                plain("data", call(E::Global(fm.rows), &[v("capacity")])),
             ],
         );
         (fm.keeper, fm.keeper_of) = fm.record(
@@ -624,7 +624,7 @@ impl Fm {
         E::Con(self.c.unit)
     }
 
-    /// `Ref(ty)`.
+    /// `Pointer(ty)`.
     pub fn ref_of(&self, ty: E) -> E {
         call(E::Global(self.c.ref_type), &[ty])
     }
@@ -634,12 +634,12 @@ impl Fm {
         call(E::Con(self.c.content), &[ty])
     }
 
-    /// `.Init(value)` at `Content(ty)`.
+    /// `.Initialized(value)` at `Content(ty)`.
     pub fn init(&self, ty: E, value: E) -> E {
         call(E::Ctor(self.c.init), &[ty, value])
     }
 
-    /// `.Uninit` at `Content(ty)`.
+    /// `.Uninitialized` at `Content(ty)`.
     pub fn uninit(&self, ty: E) -> E {
         call(E::Ctor(self.c.uninit), &[ty])
     }
@@ -669,12 +669,12 @@ impl Fm {
         call(E::Con(self.c.eq), &[ty, left, right])
     }
 
-    /// `.Refl`, of `Equal(ty, value, value)`.
+    /// `.Reflexivity`, of `Equal(ty, value, value)`.
     pub fn refl(&self, ty: E, value: E) -> E {
         call(E::Ctor(self.c.refl), &[ty, value])
     }
 
-    /// `.Full(value)`, the proof that `.Init(value)` is full.
+    /// `.Full(value)`, the proof that `.Initialized(value)` is full.
     pub fn full(&self, ty: E, value: E) -> E {
         call(E::Ctor(self.c.full_of), &[ty, value])
     }
@@ -690,7 +690,7 @@ impl Fm {
         ])
     }
 
-    /// `write(ty, at, access, value)`, over `.Uninit`.
+    /// `write(ty, at, access, value)`, over `.Uninitialized`.
     pub fn write(&self, ty: E, at: E, access: E, value: E) -> E {
         call(E::Global(self.c.write), &[ty, at, access, value])
     }
@@ -713,7 +713,7 @@ impl Fm {
         tuple_ty(&[("#access", self.access(ty, at, full, whole()))])
     }
 
-    /// `read(ty, at, .Init(value), part, .Full(value), access)`.
+    /// `read(ty, at, .Initialized(value), part, .Full(value), access)`.
     pub fn read(&self, ty: E, at: E, value: E, part: E, access: E) -> E {
         let content = self.init(ty.clone(), value.clone());
         let full = self.full(ty.clone(), value);
@@ -736,7 +736,7 @@ impl Fm {
         ])
     }
 
-    /// `move_out(ty, at, .Init(value), .Full(value), access)`.
+    /// `move_out(ty, at, .Initialized(value), .Full(value), access)`.
     pub fn move_out(&self, ty: E, at: E, value: E, access: E) -> E {
         let content = self.init(ty.clone(), value.clone());
         let full = self.full(ty.clone(), value);
@@ -819,7 +819,7 @@ impl Fm {
 
     // ---- declarations --------------------------------------------------------
 
-    /// `extern name: function (binders) -> result`, of that class.
+    /// `external name: function (binders) -> result`, of that class.
     pub fn declare(
         &mut self,
         name: &str,
@@ -930,13 +930,13 @@ impl Fm {
         id
     }
 
-    /// `extern PartLe: function (p: Part, q: Part) -> ghost Type`, the order of
+    /// `external PartLessOrEqual: function (p: Part, q: Part) -> ghost Type`, the order of
     /// parts, known to the checker by its name (`lang.md` 2.10).
     pub fn part_le(&mut self) -> GlobalId {
         let part = E::Closed(self.c.part_ty);
         let zero = E::Closed(self.c.b.sort_of(SortClass::Zero));
         let binders = [plain("p", part.clone()), plain("q", part)];
-        let id = self.declare("PartLe", &binders, zero, PiClass::Computed);
+        let id = self.declare("PartLessOrEqual", &binders, zero, PiClass::Computed);
         self.c
             .b
             .signature
@@ -948,7 +948,7 @@ impl Fm {
     /// ```text
     /// cast = function (T: Type, from: ghost T, to: ghost T, Family: function (x: T) -> Type,
     ///                  value: Family(from), eq: ghost Eq(from, to)) -> Family(to) {
-    ///     match eq { .Refl { value } }
+    ///     match eq { .Reflexivity { value } }
     /// };
     /// ```
     /// Transport along a proof of an equation (`lang.md` section 3).
@@ -965,12 +965,12 @@ impl Fm {
             ghost("to", v("T")),
             plain("Family", family),
             plain("value", call(v("Family"), &[v("from")])),
-            ghost("eq", self.eq(v("T"), v("from"), v("to"))),
+            ghost("equal", self.eq(v("T"), v("from"), v("to"))),
         ];
         let result = call(v("Family"), &[v("to")]);
         let proved = self.eq(v("T"), v("from"), v("to"));
         let body = E::Match(
-            Box::new(v("eq")),
+            Box::new(v("equal")),
             Box::new(proved),
             self.c.eq,
             Box::new(result.clone()),
@@ -979,7 +979,7 @@ impl Fm {
         self.function("cast", &params, result, body)
     }
 
-    /// `extern NoSize: function (T: Type) -> ghost Type`, known to the checker
+    /// `external NoSize: function (T: Type) -> ghost Type`, known to the checker
     /// by its name (`lang.md` 3.3).
     pub fn no_size(&mut self) -> GlobalId {
         let sort = E::Closed(self.c.b.sort());
@@ -1207,9 +1207,9 @@ pub fn local(how: Local) -> (Fm, GlobalId) {
                 E::Global(fm.halve),
                 &[u.clone(), at.clone(), full.clone(), of("r", 2)],
             );
-            bindings.push(("halves", halves, split));
-            bindings.push(("kept", fm.unit(), sink(half(), of("halves", 1))));
-            bindings.push(("done", fm.unit(), end(of("x", 2), here(of("halves", 0)))));
+            bindings.push(("two_halves_sum_to_whole", halves, split));
+            bindings.push(("kept", fm.unit(), sink(half(), of("two_halves_sum_to_whole", 1))));
+            bindings.push(("done", fm.unit(), end(of("x", 2), here(of("two_halves_sum_to_whole", 0)))));
         }
         Local::MarkOutsideAnEnd => {
             bindings.push(("mark", frame(at.clone()), here(of("x", 2))));
@@ -1348,7 +1348,7 @@ pub enum Point {
 }
 
 /// ```text
-/// point = function (p: Ref(Point), old: ghost Point, other: ghost u64, q: ghost Part,
+/// point = function (p: Pointer(Point), old: ghost Point, other: ghost u64, q: ghost Part,
 ///                   access: Access(p, old, part),
 ///                   spare: Access(p.x, <a value>, <a part>))
 ///     -> Access(p, <the content>, part) {
@@ -1456,7 +1456,7 @@ pub fn point_as(part: E, how: Point, tracked: bool) -> (Fm, GlobalId) {
 }
 
 /// ```text
-/// fill = function (p: Ref(Point), access: Access(p, .Uninit)) -> Access(p, .Point(1, 2)) {
+/// fill = function (p: Pointer(Point), access: Access(p, .Uninitialized)) -> Access(p, .Point(1, 2)) {
 ///     c = cut(access);
 ///     x = write(p.x, c.x, 1);
 ///     y = write(p.y, c.y, 2);
@@ -1504,7 +1504,7 @@ pub fn fill(written: bool) -> (Fm, GlobalId) {
 }
 
 /// ```text
-/// grow = function (p: Ref(Buf), old: ghost Buf, access: Access(p, old),
+/// grow = function (p: Pointer(Buf), old: ghost Buf, access: Access(p, old),
 ///                  cap: u64, data: Rows(cap), wide: u64, rows: Rows(wide))
 ///     -> Access(p, .Buf(cap, data)) {
 ///     c = cut(access);
@@ -1515,17 +1515,17 @@ pub fn fill(written: bool) -> (Fm, GlobalId) {
 ///     mend(.Buf(cap, data), c.shell, first.access, second.access)
 /// };
 /// ```
-/// The cell of `data` has the type of the field with `cap` left out. With
-/// `agree` off, it is written with `rows`, a value at another `cap` than the
-/// cell of `cap` holds.
+/// The cell of `data` has the type of the field with `capacity` left out. With
+/// `agree` off, it is written with `rows`, a value at another `capacity` than the
+/// cell of `capacity` holds.
 pub fn grow(agree: bool) -> (Fm, GlobalId) {
     let mut fm = Fm::new();
     let u = fm.u64();
     let ty = E::Con(fm.buf);
     let rows = |of: E| call(E::Global(fm.rows), &[of]);
     let cell_ty = E::TupleTy(vec![
-        ("#cap".to_string(), Written::Ghost, u.clone()),
-        ("self".to_string(), Written::None, rows(v("#cap"))),
+        ("#capacity".to_string(), Written::Ghost, u.clone()),
+        ("self".to_string(), Written::None, rows(v("#capacity"))),
     ]);
     let old = fm.init(ty.clone(), v("old"));
     let cap_at = field(v("p"), 0);
@@ -1534,7 +1534,7 @@ pub fn grow(agree: bool) -> (Fm, GlobalId) {
     let held = fm.init(cell_ty.clone(), held);
     let pieces = tuple_ty(&[
         (
-            "#cap",
+            "#capacity",
             fm.access(
                 u.clone(),
                 cap_at.clone(),
@@ -1552,7 +1552,7 @@ pub fn grow(agree: bool) -> (Fm, GlobalId) {
         ),
     ]);
     let stored = if agree {
-        tuple(cell_ty.clone(), &[v("cap"), v("data")])
+        tuple(cell_ty.clone(), &[v("capacity"), v("data")])
     } else {
         tuple(cell_ty.clone(), &[v("wide"), v("rows")])
     };
@@ -1570,8 +1570,8 @@ pub fn grow(agree: bool) -> (Fm, GlobalId) {
         ),
         (
             "first",
-            fm.written(u.clone(), cap_at.clone(), v("cap")),
-            fm.write(u.clone(), cap_at, of("emptied", 0), v("cap")),
+            fm.written(u.clone(), cap_at.clone(), v("capacity")),
+            fm.write(u.clone(), cap_at, of("emptied", 0), v("capacity")),
         ),
         (
             "cleared",
@@ -1584,14 +1584,14 @@ pub fn grow(agree: bool) -> (Fm, GlobalId) {
             fm.write(cell_ty, data_at, of("cleared", 0), stored),
         ),
     ];
-    let built = call(E::Ctor(fm.buf_of), &[v("cap"), v("data")]);
+    let built = call(E::Ctor(fm.buf_of), &[v("capacity"), v("data")]);
     let content = fm.init(ty.clone(), built);
     let params = [
         plain("p", fm.ref_of(ty.clone())),
         ghost("old", ty.clone()),
         plain("access", fm.access(ty.clone(), v("p"), old, whole())),
-        plain("cap", u.clone()),
-        plain("data", rows(v("cap"))),
+        plain("capacity", u.clone()),
+        plain("data", rows(v("capacity"))),
         plain("wide", u),
         plain("rows", rows(v("wide"))),
     ];
@@ -1603,7 +1603,7 @@ pub fn grow(agree: bool) -> (Fm, GlobalId) {
 }
 
 /// ```text
-/// open = function (at: Ref(u64), p: Ref(Held(at)), old: ghost Held(at),
+/// open = function (at: Pointer(u64), p: Pointer(Held(at)), old: ghost Held(at),
 ///                  access: Access(p, old, part)) -> Access(p, old, part) {
 ///     c = cut(access);
 ///     mend(old, c.shell, c.n, c.access)
@@ -1647,7 +1647,7 @@ pub fn open(part: E, inside: E) -> (Fm, GlobalId) {
 }
 
 /// ```text
-/// keeper = function (p: Ref(Keeper), old: ghost Keeper, q: ghost Part, access: Access(p, old, part))
+/// keeper = function (p: Pointer(Keeper), old: ghost Keeper, q: ghost Part, access: Access(p, old, part))
 ///     -> Access(p, old, part) {
 ///     c = cut(access);
 ///     mend(old, c.shell, c.n, c.heap)
@@ -1689,7 +1689,7 @@ pub fn keeper(part: E) -> (Fm, GlobalId) {
 }
 
 /// ```text
-/// staked = function (p: Ref(Staked), old: ghost Staked, access: Access(p, old, part))
+/// staked = function (p: Pointer(Staked), old: ghost Staked, access: Access(p, old, part))
 ///     -> Access(p, old, part) {
 ///     c = cut(access);
 ///     mend(old, c.shell, c.n, c.stake)
@@ -1757,8 +1757,8 @@ pub fn proof_of_whole(how: Proof) -> Certificate {
 }
 
 /// ```text
-/// whole = function (p: Ref(Keeper), old: ghost Keeper, q: ghost Part,
-///                   most: ghost PartLe(1, q), least: ghost PartLe(q, 1),
+/// whole = function (p: Pointer(Keeper), old: ghost Keeper, q: ghost Part,
+///                   most: ghost PartLessOrEqual(1, q), least: ghost PartLessOrEqual(q, 1),
 ///                   access: Access(p, old, q)) -> Access(p, old, 1) {
 ///     all: Access(p, old, 1) = cast(q, 1, function (x) { Access(p, old, x) }, access, _);
 ///     c = cut(all);
@@ -1833,13 +1833,13 @@ pub fn whole_by_proof(how: Proof) -> (Fm, GlobalId) {
 }
 
 /// ```text
-/// through = function (p: Ref(Stack), items: ghost u64, old: ghost Stack(items),
+/// through = function (p: Pointer(Stack), items: ghost u64, old: ghost Stack(items),
 ///                     access: Access(p, old)) -> Access(p, old) {
 ///     c = cut(access);
 ///     mend(old, c.shell, c.top, c.tag)
 /// };
 /// ```
-/// `Ref(Stack)` is the address of a cell of the some-type: the tuple type of
+/// `Pointer(Stack)` is the address of a cell of the some-type: the tuple type of
 /// `items`, erased, and of the `Stack`. The cut goes through to the fields
 /// of the `Stack`, and the cell of `tag` has the type of the field at the
 /// `items` the access states (`lang.md` 2.10).
@@ -1893,14 +1893,14 @@ pub fn through() -> (Fm, GlobalId) {
 }
 
 /// ```text
-/// tagged = function (p: Ref(Tagged), access: Access(p, .Uninit))
+/// tagged = function (p: Pointer(Tagged), access: Access(p, .Uninitialized))
 ///     -> Access(p, .Tagged(5, <a proof>)) {
 ///     c = cut(access);
 ///     w = write(p.n, c.n, 5);
 ///     mend(.Tagged(5, <a proof>), c.shell, w.access)
 /// };
 /// ```
-/// The erased field of the content is a proof of `Equal(5, 5)`: `.Refl` at
+/// The erased field of the content is a proof of `Equal(5, 5)`: `.Reflexivity` at
 /// `proved`.
 pub fn tagged(proved: u64) -> (Fm, GlobalId) {
     let mut fm = Fm::new();
@@ -1944,16 +1944,16 @@ pub fn tagged(proved: u64) -> (Fm, GlobalId) {
 }
 
 /// ```text
-/// retagged = function (p: Ref(Tagged), access: Access(p, .Tagged(6, .Refl)))
-///     -> Access(p, .Tagged(5, .Refl)) {
+/// retagged = function (p: Pointer(Tagged), access: Access(p, .Tagged(6, .Reflexivity)))
+///     -> Access(p, .Tagged(5, .Reflexivity)) {
 ///     c = cut(access);
-///     f = forget(p.n, .Init(6), c.n);
+///     f = forget(p.n, .Initialized(6), c.n);
 ///     w = write(p.n, f.access, 5);
 ///     mend(.Tagged(5, <a proof>), c.shell, w.access)
 /// };
 /// ```
-/// The shell holds `.Tagged(6, .Refl)`, and `n` is written 5. The erased
-/// field of the content is `.Refl` at `proved`: at 6 it is the proof the
+/// The shell holds `.Tagged(6, .Reflexivity)`, and `n` is written 5. The erased
+/// field of the content is `.Reflexivity` at `proved`: at 6 it is the proof the
 /// shell holds, of `Equal(6, 6)`, which is not the type of the field at the new
 /// `n`.
 pub fn retagged(proved: u64) -> (Fm, GlobalId) {
@@ -2017,7 +2017,7 @@ pub enum Tracked {
     /// tracked Type) }`: a type a parameter fills in, as `A.Owned` of an
     /// allocator.
     Gate,
-    /// `Access(at, .Init(value))`, in `Held(at)`: an `extern` former, whose
+    /// `Access(at, .Initialized(value))`, in `Held(at)`: an `external` former, whose
     /// type is all there is of a token.
     Access,
     /// `(stake: Stake(name, 1), heap: Heap)`, in `Paired = type { Paired(n:
@@ -2044,8 +2044,8 @@ pub enum Given {
 }
 
 /// ```text
-/// given_back = function (<the record>, p: Ref(R), old: ghost R,
-///                        access: Access(p, .Init(old)), other: T)
+/// given_back = function (<the record>, p: Pointer(R), old: ghost R,
+///                        access: Access(p, .Initialized(old)), other: T)
 ///     -> (access: Access(p, <the content>), left: T) {
 ///     c = cut(access);
 ///     m = mend(<the content>, c.shell, c.n, <a token>);

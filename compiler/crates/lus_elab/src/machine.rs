@@ -2,7 +2,7 @@
 //! `name = async function (params) -> R { ... e.await ... }`.
 //!
 //! The parser puts eleven definitions before the program's: `name#plain`,
-//! `name#Args`, `name#Frame`, `name#Held`, `name#State`, `name#Output`,
+//! `name#Arguments`, `name#Frame`, `name#Held`, `name#State`, `name#Output`,
 //! `name#Children`, `name#Kids`, `name#Asks`, `name#start` and `name#step`,
 //! with `name#afterN` for each `await` and `name#loopN` for each loop that
 //! holds one before the step, each bound to the [`Expr::Machine`] of its
@@ -191,7 +191,7 @@ enum Reach {
     /// By its value, a term under as many binders as its level.
     Value(TermId),
     /// By a field of a name in scope: a parameter, by its number among the
-    /// fields of `args#`, and its name.
+    /// fields of `arguments#`, and its name.
     Field(Symbol, u32, Symbol),
     /// The cell of a local in the frame, which a term names only by its
     /// address: by the name in scope that is the address.
@@ -255,9 +255,9 @@ struct SeenPlace {
 /// by the access in scope.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum CellHeld {
-    /// A value: `.Init(v)`.
+    /// A value: `.Initialized(v)`.
     Full,
-    /// Nothing: `.Uninit`.
+    /// Nothing: `.Uninitialized`.
     Empty,
     /// No access is in scope, or its content is neither.
     Other,
@@ -1005,7 +1005,7 @@ struct Gen<'a> {
     /// `await`, by its node, with its number. Its copy is marked with
     /// [`LOOP_MARK`] and the number, where the checker notes the scope.
     plain_loops: BTreeMap<ExprId, usize>,
-    /// The names a copy reads as fields of `args#`: the parameters, where a
+    /// The names a copy reads as fields of `arguments#`: the parameters, where a
     /// type of the frame names them (`lang.md` 4.11).
     through_args: BTreeSet<Symbol>,
 }
@@ -1678,7 +1678,7 @@ impl<'a> Gen<'a> {
     /// ```text
     /// asked#k: (want: std.driver.Request, same: Eq(want, _)) = e;
     /// (want = want#k, same = same#k) = asked#k;
-    /// .Refl = same#k;
+    /// .Reflexivity = same#k;
     /// ```
     fn request_value(
         &mut self,
@@ -1715,7 +1715,7 @@ impl<'a> Gen<'a> {
         let pat = self.pat_tuple(&[(Some(want_label), want_pat), (Some(same_label), same_pat)]);
         let asked_name = self.name_of(asked);
         out.push(self.let_stmt(pat, None, asked_name, None));
-        let refl = self.pat_ctor("Refl", &[]);
+        let refl = self.pat_ctor("Reflexivity", &[]);
         let same_name = self.name_of(same);
         out.push(self.let_stmt(refl, None, same_name, None));
         Ok(self.name_of(want))
@@ -1981,7 +1981,7 @@ fn gives_a_future<'r>(ctx: &mut Ctx<'_, 'r>, src: &Ast, expr: ExprId) -> bool {
 }
 
 /// Whether a binder of this written type is a key of an async function: of
-/// sort `Type`, of any class, or of type `const T` (`lang.md` 2.15).
+/// sort `Type`, of any class, or of type `constant T` (`lang.md` 2.15).
 fn is_key(src: &Ast, ty: ExprId) -> bool {
     let prefix = crate::function::read_prefix(src, ty);
     if prefix.key.is_some() {
@@ -2197,7 +2197,7 @@ fn build_plain<'s, 'r>(
             ctx.expr_loc(at),
             message,
             "the frame of an async function holds a slot for each callee it awaits, and the checker never boxes a frame to make room",
-            "write the recursion as a loop over an explicit stack of the work left: `loop (stack: Vec(Work) = ..., ...) { ... }`".to_string(),
+            "write the recursion as a loop over an explicit stack of the work left: `loop (stack: ArrayList(Work) = ..., ...) { ... }`".to_string(),
         ));
     }
     // Every `await` stands where a state can: checked once, here.
@@ -2328,7 +2328,7 @@ fn copy_params(tree: &mut Gen, data: &FunctionData) -> Result<Vec<Binder>, Mispl
 /// checked, and its call only says which machine and which arguments.
 ///
 /// ```text
-/// function (F: ghost std.driver.Machine, args: ghost F.Args,
+/// function (F: ghost std.driver.Machine, args: ghost F.Arguments,
 ///     fut: std.driver.Future(F, args), thread, done, host, root, may)
 ///     -> (host, root, may, value: F.Output(args))
 /// ```
@@ -2337,20 +2337,20 @@ fn child_type(tree: &mut Gen) -> ExprId {
     let machine = tree.path(&["std", "driver", "Machine"]);
     let machine = tree.marked(Mark::Zero, machine);
     let f = tree.name("F");
-    let args_ty = tree.field(f, "Args");
+    let args_ty = tree.field(f, "Arguments");
     let args_ty = tree.marked(Mark::Zero, args_ty);
     let future = tree.path(&["std", "driver", "Future"]);
     let f = tree.name("F");
-    let args = tree.name("args");
+    let args = tree.name("arguments");
     let list = [tree.arg(None, f), tree.arg(None, args)];
     let future = tree.call(future, &list);
     params.insert(0, tree.binder("fut", future));
-    params.insert(0, tree.binder("args", args_ty));
+    params.insert(0, tree.binder("arguments", args_ty));
     params.insert(0, tree.binder("F", machine));
     let mut fields = given_fields(tree);
     let f = tree.name("F");
     let output = tree.field(f, "Output");
-    let args = tree.name("args");
+    let args = tree.name("arguments");
     let arg = tree.arg(None, args);
     let value = tree.call(output, &[arg]);
     fields.push(tree.binder("value", value));
@@ -2909,7 +2909,7 @@ struct Lowering<'g, 'a, 'c, 's, 'r> {
     /// The `await`s reached whose resumption is not written yet.
     waiting: Vec<usize>,
     /// The keys of the function, its leading binders of sort `Type` and of
-    /// type `const T`, as written: parameters of the machine, which each part
+    /// type `constant T`, as written: parameters of the machine, which each part
     /// takes first, and not fields of its arguments (`lang.md` 2.5). They
     /// are the first binders of the plain function.
     keys: Vec<Binder>,
@@ -2963,8 +2963,8 @@ struct Lowering<'g, 'a, 'c, 's, 'r> {
     /// The statement of the source that binds each, by `k`.
     frame_stmts: BTreeMap<StmtId, usize>,
     /// The kind of the request of each `await` on a request, by its number:
-    /// the name of the constructor of `std.driver.Op` it asks, and of
-    /// `std.driver.OpKind`.
+    /// the name of the constructor of `std.driver.Operation` it asks, and of
+    /// `std.driver.OperationKind`.
     kinds: BTreeMap<usize, String>,
     /// The kinds of the mails of the record of slots: of each request a
     /// machine with keys awaits, of a stop where a token is live, and every
@@ -2984,7 +2984,7 @@ struct Lowering<'g, 'a, 'c, 's, 'r> {
     step_pre: BTreeMap<usize, Vec<StmtId>>,
     /// Whether a part called where a stop that holds its mail resumes is
     /// given the equations of the parameters the state keeps as the state
-    /// holds them, `held#.f#i`, not as `.Refl`: the frame read there is the
+    /// holds them, `held#.f#i`, not as `.Reflexivity`: the frame read there is the
     /// mend's, and taking those equations apart casts along a proof the
     /// state holds erased, which no family closes over.
     held_by_proof: bool,
@@ -2992,7 +2992,7 @@ struct Lowering<'g, 'a, 'c, 's, 'r> {
     /// does not show where it stands: each stop switches on the operation
     /// when it runs (`lang.md` 2.5).
     unseen: BTreeSet<usize>,
-    /// The constructors of `std.driver.Op`, each a kind, with the names of
+    /// The constructors of `std.driver.Operation`, each a kind, with the names of
     /// its fields, once an `await` of the function needs them.
     ops: Vec<(String, Vec<Symbol>)>,
     /// The branch of such a stop being written: what its state keeps of the
@@ -3209,7 +3209,7 @@ fn build_parts<'s, 'r>(
     {
         return Err(late_key(ctx, src, late));
     }
-    // A `const` key of a type of class `ghost`, `n: const Nat`, is erased in
+    // A `constant` key of a type of class `ghost`, `n: constant Natural`, is erased in
     // every function it is a binder of, so a call gives it by name (`lang.md`
     // 2.3). A type that names an earlier key is read as one that is not.
     let mut keys_erased = Vec::with_capacity(key_count);
@@ -3870,7 +3870,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     ///
     /// ```text
     /// function (params) -> std.driver.Future(name, (params)) {
-    ///     .Future(args = (params), same = .Refl)
+    ///     .Future(args = (params), same = .Reflexivity)
     /// }
     /// ```
     fn future_def(&mut self, name: &str, params: &[Binder]) -> Elab<'r, ExprId> {
@@ -3883,7 +3883,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             });
         }
         // The machine at the keys. The record is a function the checker
-        // runs, so a `const` key is a binder of its own, given by its name,
+        // runs, so a `constant` key is a binder of its own, given by its name,
         // and a type is erased, given after it (`lang.md` 2.3, 2.15).
         let record = self.tree.sym(name);
         let record = self.record_at(record);
@@ -3892,9 +3892,9 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         let list = [self.tree.arg(None, record), self.tree.arg(None, held)];
         let ty = self.tree.call(former, &list);
         let args = self.args_value(params);
-        let refl = self.tree.ctor("Refl");
+        let refl = self.tree.ctor("Reflexivity");
         let fields = [
-            self.tree.arg(Some("args"), args),
+            self.tree.arg(Some("arguments"), args),
             self.tree.arg(Some("same"), refl),
         ];
         let made = self.tree.ctor("Future");
@@ -3908,12 +3908,12 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         Ok(self.tree.function(&binders, Some(ty), Some(value)))
     }
 
-    /// The arguments as a value of `name#Args`: the tuple of the parameters,
-    /// each a bare name, which is the field of its name, or `.Args` where
+    /// The arguments as a value of `name#Arguments`: the tuple of the parameters,
+    /// each a bare name, which is the field of its name, or `.Arguments` where
     /// there are none.
     fn args_value(&mut self, params: &[Binder]) -> ExprId {
         if params.is_empty() {
-            return self.tree.ctor("Args");
+            return self.tree.ctor("Arguments");
         }
         // A token or an erased parameter is given `name = name`, after the
         // ones held in the program (`lang.md` 2.3).
@@ -3966,15 +3966,15 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         Ok((pat, body))
     }
 
-    /// `.Refl = held#.field;`: an equation of what is held, matched.
+    /// `.Reflexivity = held#.field;`: an equation of what is held, matched.
     fn held_refl(&mut self, field: &str) -> StmtId {
-        let refl = self.tree.pat_ctor("Refl", &[]);
+        let refl = self.tree.pat_ctor("Reflexivity", &[]);
         let held = self.tree.name("held#");
         let value = self.tree.field(held, field);
         self.tree.let_stmt(refl, None, value, None)
     }
 
-    /// `.Refl = held#.f#i;` for each parameter kept equal to its argument,
+    /// `.Reflexivity = held#.f#i;` for each parameter kept equal to its argument,
     /// in the order of the parameters.
     fn held_refls(&mut self, values: &[Option<Symbol>], out: &mut Vec<StmtId>) {
         for name in self.held_names(values) {
@@ -3982,9 +3982,9 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         }
     }
 
-    /// `.Refl = name;`.
+    /// `.Reflexivity = name;`.
     fn refl(&mut self, name: &str) -> StmtId {
-        let refl = self.tree.pat_ctor("Refl", &[]);
+        let refl = self.tree.pat_ctor("Reflexivity", &[]);
         let value = self.tree.name(name);
         self.tree.let_stmt(refl, None, value, None)
     }
@@ -4224,14 +4224,14 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             Some(Val::Made(id)) => id,
             None => self.tree.block(&[], None),
         };
-        // `result#: name#Output(args#) = ...;`: a tuple takes its type from
+        // `result#: name#Output(arguments#) = ...;`: a tuple takes its type from
         // where it stands.
         let ty = self.names.map(|names| self.output_at(&names));
         let pat = self.tree.pat_named("result#");
         out.push(self.tree.let_stmt(pat, ty, value, None));
         // Each cell of the frame ends here, as the cell of a local ends at
-        // the `}` of its scope: `.Uninit`, by the moves any request that asks
-        // `.Uninit` makes, `gather` among them (`lang.md` 2.10, 4.6). Each
+        // the `}` of its scope: `.Uninitialized`, by the moves any request that asks
+        // `.Uninitialized` makes, `gather` among them (`lang.md` 2.10, 4.6). Each
         // is asked in a statement of its own, where a move can be written.
         for k in 0..self.frame_cells.len() {
             let place = self.frame_place(k);
@@ -4717,14 +4717,14 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         let span = self.tree.span;
         self.tree.span = self.tree.src.expr_span(node);
         if let Some(machine) = stop.child {
-            // `.Future(args = a#k, same = e#k) = fut; .Refl = e#k;`: the
+            // `.Future(arguments = a#k, same = e#k) = fut; .Reflexivity = e#k;`: the
             // future taken apart, its arguments the ones its type names
             // (`lang.md` 2.5).
             let future = self
                 .tree
                 .copy_expr(request)
                 .map_err(|Misplaced(at)| misplaced(self.ctx, at))?;
-            let parts = ["args", "same"]
+            let parts = ["arguments", "same"]
                 .iter()
                 .zip([format!("a#{at}"), format!("e#{at}")])
                 .map(|(field, name)| (self.tree.sym(field), self.tree.pat_named(&name)))
@@ -4769,7 +4769,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     ///
     /// ```text
     /// (mail = mail#k, same = ms#k) = std.driver.asked(want = <request>, K = .K);
-    /// .Refl = ms#k;
+    /// .Reflexivity = ms#k;
     /// written#: name#State(args#) = .State(frame = .AwaitN(fm# = mail#k, ...), ...);
     /// mut at#.state = written#;
     /// std.driver.stated(at = at#.state.frame.ref);
@@ -4823,7 +4823,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         Ok(self.ok_step(next, after))
     }
 
-    /// `at#.state.frame.fm#.ref`: the address of the mail of the stop the
+    /// `at#.state.frame.fm#.pointer`: the address of the mail of the stop the
     /// state is at, a field of its constructor (`lang.md` 2.10).
     fn stop_mail_address(&mut self) -> ExprId {
         let base = self.tree.name("at#");
@@ -4833,7 +4833,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         self.tree.expr(Expr::AddressOf(mail))
     }
 
-    /// `std.driver.stated(at = at#.state.frame.ref);`: the access to the
+    /// `std.driver.stated(at = at#.state.frame.pointer);`: the access to the
     /// frame of the state written whole, asked as it is, so that it states
     /// the constructor and a field of it has an address, and is cut by
     /// field where the state is held cut (`lang.md` 2.10).
@@ -4887,7 +4887,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         let arg = self.tree.arg(Some("want"), request);
         let call = self.tree.call(split, &[arg]);
         let labels = [
-            ("op", &op_name),
+            ("operation", &op_name),
             ("bound", &bound_name),
             ("same", &same_name),
         ];
@@ -4923,7 +4923,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             let op = self.op_value(&asked);
             let bound = self.tree.name_of(bound);
             let list = [
-                self.tree.arg(Some("op"), op),
+                self.tree.arg(Some("operation"), op),
                 self.tree.arg(Some("bound"), bound),
             ];
             let ctor = self.tree.ctor("Request");
@@ -5098,7 +5098,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         // Each parameter kept equal to the argument it is.
         let mut entries: Vec<Arg> = Vec::new();
         for name in self.held_names(&self.param_fields(stop)) {
-            let value = self.tree.ctor("Refl");
+            let value = self.tree.ctor("Reflexivity");
             entries.push(self.tree.arg(Some(&name), value));
         }
 
@@ -5202,7 +5202,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             }
         }
         for eq in &stop.eqs {
-            let value = self.tree.ctor("Refl");
+            let value = self.tree.ctor("Reflexivity");
             erased.push(Arg {
                 name: Some(Ident::new(eq.field, self.tree.span)),
                 value,
@@ -5215,7 +5215,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             let value = self.tree.name(&format!("after#{at}"));
             erased.push(self.tree.arg(Some(&format!("fs#{at}")), value));
             if stop.args.is_some() {
-                let value = self.tree.ctor("Refl");
+                let value = self.tree.ctor("Reflexivity");
                 erased.push(self.tree.arg(Some(&format!("fg#{at}")), value));
             }
             // `fw#k = .Asking(wk#k, wo#k, wd#k, wb#k)`: what the child
@@ -5295,10 +5295,10 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// result, beside what the step holds of its frame.
     ///
     /// ```text
-    /// function (args#: ghost name#Args, at#: Ref(...), out#: Ref(...),
+    /// function (args#: ghost name#Arguments, at#: Pointer(...), out#: Pointer(...),
     ///     whole#: ghost name#State(args#), f#0: T0, ..., r#k: std.driver.Reply(want),
-    ///     thread, done, host, root, cell#: Access(at#.state.ref, .Uninit),
-    ///     slot#: Access(out#, .Uninit), kids#: ...)
+    ///     thread, done, host, root, cell#: Access(at#.state.ref, .Uninitialized),
+    ///     slot#: Access(out#, .Uninitialized), kids#: ...)
     ///     -> <the result of the step> { x = f#0; ...; <the code after the await> }
     /// ```
     fn after_def(&mut self, at: usize) -> Elab<'r, ExprId> {
@@ -5473,7 +5473,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         let at_ty = self.frame_ref(names);
         binders.push(self.tree.binder("at#", at_ty));
         let output = self.output_at(names);
-        let reference = self.tree.path(&["std", "memory", "Ref"]);
+        let reference = self.tree.path(&["std", "memory", "Pointer"]);
         let arg = self.tree.arg(None, output);
         let out_ty = self.tree.call(reference, &[arg]);
         binders.push(self.tree.binder("out#", out_ty));
@@ -5486,7 +5486,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
 
     /// The equation of each parameter a stop keeps to its argument, as the
     /// state names it: the last binders of a part after an `await` or of a
-    /// loop, which every call gives `.Refl` last.
+    /// loop, which every call gives `.Reflexivity` last.
     fn held_binders(&mut self, stop: &Stop) -> Elab<'r, Vec<Binder>> {
         let params = self.param_binders.clone();
         let values: Vec<Option<Symbol>> = self
@@ -5597,7 +5597,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         Ok(fields)
     }
 
-    /// `fk#k: OpKind, fo#k: ghost OpOf(fk#k), fb#k: ghost Bound,
+    /// `fk#k: OperationKind, fo#k: ghost OperationOf(fk#k), fb#k: ghost Bound,
     /// fq#k: Eq(.Kinded(fk#k, fo#k, fb#k), kinded(<request>))`: the fields of
     /// the state of the `await` numbered `at` on a request whose operation
     /// the code does not show.
@@ -5611,9 +5611,9 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         let op = format!("fo#{at}");
         let bound = format!("fb#{at}");
         let mut fields = Vec::new();
-        let ty = self.tree.path(&["std", "driver", "OpKind"]);
+        let ty = self.tree.path(&["std", "driver", "OperationKind"]);
         fields.push(self.tree.binder(&kind, ty));
-        let op_of = self.tree.path(&["std", "driver", "OpOf"]);
+        let op_of = self.tree.path(&["std", "driver", "OperationOf"]);
         let arg = self.tree.name(&kind);
         let arg = self.tree.arg(None, arg);
         let ty = self.tree.call(op_of, &[arg]);
@@ -5652,14 +5652,14 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// before it calls the part, so a part's binders name no request.
     ///
     /// ```text
-    /// cell#: std.memory.Access(at#.state.ref, .Uninit),
-    /// slot#: std.memory.Access(out#, .Uninit),
-    /// kids#: std.memory.Access(at#.slots.ref, .Uninit),
+    /// cell#: std.memory.Access(at#.state.ref, .Uninitialized),
+    /// slot#: std.memory.Access(out#, .Uninitialized),
+    /// kids#: std.memory.Access(at#.slots.ref, .Uninitialized),
     /// ```
     fn token_binders(&mut self, stop: &Stop) -> Elab<'r, Vec<Binder>> {
         let mut binders = Vec::new();
         let access = |tree: &mut Gen, address: ExprId| -> ExprId {
-            let uninit = tree.ctor("Uninit");
+            let uninit = tree.ctor("Uninitialized");
             let head = tree.path(&["std", "memory", "Access"]);
             let list = [tree.arg(None, address), tree.arg(None, uninit)];
             tree.call(head, &list)
@@ -6028,7 +6028,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                     let held = self.tree.name("held#");
                     self.tree.field(held, &name)
                 }
-                false => self.tree.ctor("Refl"),
+                false => self.tree.ctor("Reflexivity"),
             };
             list.push(self.tree.arg(Some(&name), value));
         }
@@ -6228,7 +6228,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// ```text
     /// .Replied(want = wanted#, same = asked#, access = post#) = got# else {
     ///     .Start(none = none#) { match none# { } } };
-    /// .Refl = asked#;
+    /// .Reflexivity = asked#;
     /// (got = reply#k) = std.memory.move_out(at = at#.slots.m#K.reply.ref);
     /// ```
     ///
@@ -6243,7 +6243,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// own request:
     ///
     /// ```text
-    /// ra#k: std.memory.Ref(std.driver.ReplyOf(.K, fo#k, fb#k)) = at#.slots.m#K.reply.ref;
+    /// ra#k: std.memory.Pointer(std.driver.ReplyOf(.K, fo#k, fb#k)) = at#.slots.m#K.reply.ref;
     /// std.driver.reply_access(at = ra#k, same = fq#k);
     /// (got = reply#k) = std.memory.move_out(at = std.driver.reply_ref(at = ra#k, same = fq#k));
     /// std.driver.reply_emptied(at = ra#k, same = fq#k);
@@ -6269,7 +6269,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 let head = self.tree.path(&["std", "driver", "ReplyOf"]);
                 let reply = self.tree.call(head, &list);
                 let arg = self.tree.arg(None, reply);
-                let head = self.tree.path(&["std", "memory", "Ref"]);
+                let head = self.tree.path(&["std", "memory", "Pointer"]);
                 self.tree.call(head, &[arg])
             };
             let pat = self.tree.pat_named(&place);
@@ -6332,7 +6332,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// ```text
     /// .Replied(want = wanted#, same = asked#, access = post#) = got# else {
     ///     .Start(none = none#) { match none# { } } };
-    /// .Refl = asked#;
+    /// .Reflexivity = asked#;
     /// ```
     fn wake_replied(&mut self, out: &mut Vec<StmtId>) {
         let wanted = self.tree.pat_named("wanted#");
@@ -6358,7 +6358,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         out.push(self.refl("asked#"));
     }
 
-    /// `at#.slots.m#K.reply.ref`: the address of the reply in the mail of
+    /// `at#.slots.m#K.reply.pointer`: the address of the reply in the mail of
     /// the kind `kind`.
     fn reply_address(&mut self, kind: &str) -> ExprId {
         let at = self.tree.name("at#");
@@ -6425,7 +6425,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             .collect()
     }
 
-    /// `name#Asks(at#, state, args# = args#)`: what the task waits on in the
+    /// `name#Asks(at#, state, arguments# = arguments#)`: what the task waits on in the
     /// state `state`, and where. The arguments are left out where the state
     /// names them, so they are given by name, after it (`lang.md` 2.3).
     fn asks_of(&mut self, names: &PartNames, state: ExprId) -> ExprId {
@@ -6433,7 +6433,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         self.asks_at_value(names, at, state)
     }
 
-    /// `name#Asks(at, state, args# = args#)`, with the address of the frame
+    /// `name#Asks(at, state, arguments# = arguments#)`, with the address of the frame
     /// given.
     fn asks_at(&mut self, names: &PartNames, at: ExprId, state: &str) -> ExprId {
         let state = self.tree.name(state);
@@ -6495,7 +6495,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     }
 
     /// [`Lowering::step_child`], with the arguments of the child by the name
-    /// `args`.
+    /// `arguments`.
     fn child_stepped(
         &mut self,
         at: usize,
@@ -6508,7 +6508,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         let reach = Rc::new(BTreeMap::new());
         let child = format!("child#{at}");
         let args = args.to_string();
-        // `child#k: Ref(std.driver.Slot(F, a#k)) = at#.slots.c#j.ref;`, at
+        // `child#k: Pointer(std.driver.Slot(F, a#k)) = at#.slots.c#j.pointer;`, at
         // the slot of the callee.
         let slot_ty = {
             let f = self.core_of(machine.0, machine.1, reach.clone());
@@ -6516,7 +6516,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             let args = self.tree.name(&args);
             let list = [self.tree.arg(None, f), self.tree.arg(None, args)];
             let slot = self.tree.call(former, &list);
-            let reference = self.tree.path(&["std", "memory", "Ref"]);
+            let reference = self.tree.path(&["std", "memory", "Pointer"]);
             let arg = self.tree.arg(None, slot);
             self.tree.call(reference, &[arg])
         };
@@ -6544,7 +6544,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             let args_value = self.tree.name(&args);
             let frame = part(self, &["frame"]);
             let list = [
-                self.tree.arg(Some("args"), args_value),
+                self.tree.arg(Some("arguments"), args_value),
                 self.tree.arg(Some("at"), frame),
                 self.tree.arg(Some("F"), f),
             ];
@@ -6605,7 +6605,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 self.tree.arg(Some("out"), result),
                 self.tree.arg(Some("got"), got),
                 self.tree.arg(Some("F"), f),
-                self.tree.arg(Some("args"), args_value),
+                self.tree.arg(Some("arguments"), args_value),
                 self.tree.arg(Some("state"), state),
             ];
             self.tree.call(step, &list)
@@ -6649,12 +6649,12 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 return Err(ElabError::Core(CoreError::BadId));
             };
             let after = self.write_state(at, &stop, &mut inner)?;
-            // `.Wait(kind = wk#k, box = wb#k, op = wo#k, bound = wd#k, access = asking#)`,
+            // `.Wait(kind = wk#k, box = wb#k, operation = wo#k, bound = wd#k, access = asking#)`,
             // handed up as it is.
             let parts = [
                 ("kind", format!("wk#{at}")),
                 ("box", format!("wb#{at}")),
-                ("op", format!("wo#{at}")),
+                ("operation", format!("wo#{at}")),
                 ("bound", format!("wd#{at}")),
                 ("access", ASKING.to_string()),
             ];
@@ -6686,7 +6686,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             let value = self.tree.pat_named(&format!("r#{at}"));
             let pat = self.tree.pat_tuple(&[(Some(got_sym), value)]);
             inner.push(self.tree.let_stmt(pat, None, call, None));
-            // `std.driver.emptied(at = at#.slots.ref);`: the slots whole and
+            // `std.driver.emptied(at = at#.slots.pointer);`: the slots whole and
             // empty again, the child's at any arguments, so the next `await`
             // on the callee takes it at its own (`lang.md` 2.10). No other
             // child runs: awaits run one after another.
@@ -6873,9 +6873,9 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// leaves the loop. So the slots are empty at each turn, every mail too.
     ///
     /// ```text
-    /// cell#: std.memory.Access(at#.state.ref, .Uninit),
-    /// slot#: std.memory.Access(out#, .Uninit),
-    /// kids#: std.memory.Access(at#.slots.ref, .Uninit),
+    /// cell#: std.memory.Access(at#.state.ref, .Uninitialized),
+    /// slot#: std.memory.Access(out#, .Uninitialized),
+    /// kids#: std.memory.Access(at#.slots.ref, .Uninitialized),
     /// mask#: std.invariant.Mask(thread#, .Top),
     /// ```
     fn written_states(&mut self) -> Vec<LoopState> {
@@ -6889,7 +6889,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         };
         let mut states = Vec::new();
         // The step took the state out of its cell at entry (`lang.md` 4.11).
-        let empty = self.tree.ctor("Uninit");
+        let empty = self.tree.ctor("Uninitialized");
         let ty = token(self, "state", empty);
         states.push(LoopState {
             name: self.tree.ident("cell#"),
@@ -6898,7 +6898,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         });
         let ty = {
             let out = self.tree.name("out#");
-            let uninit = self.tree.ctor("Uninit");
+            let uninit = self.tree.ctor("Uninitialized");
             let access = self.tree.path(&["std", "memory", "Access"]);
             let list = [self.tree.arg(None, out), self.tree.arg(None, uninit)];
             self.tree.call(access, &list)
@@ -6913,7 +6913,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         // out where a turn starts, so each mail is empty: a stop leaves the
         // loop.
         if (!self.futures.is_empty() || !self.mails.is_empty()) && self.frame_cells.is_empty() {
-            let uninit = self.tree.ctor("Uninit");
+            let uninit = self.tree.ctor("Uninitialized");
             let ty = token(self, "slots", uninit);
             states.push(LoopState {
                 name: self.tree.ident("kids#"),
@@ -7702,10 +7702,10 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     ///
     /// ```text
     /// fc#k: ghost T = x, ffc#k: ghost Filled(fc#k),
-    /// cells#: (record: std.memory.Shell(at#.slots.ref, .Uninit),
-    ///          c#j: std.memory.Access(at#.slots.c#j.ref, .Uninit), ...,
-    ///          l#k: std.memory.Access(at#.slots.l#k.ref, .Init(fc#k)), ...,
-    ///          m#K: std.memory.Access(at#.slots.m#K.ref, .Uninit), ...),
+    /// cells#: (record: std.memory.Shell(at#.slots.ref, .Uninitialized),
+    ///          c#j: std.memory.Access(at#.slots.c#j.ref, .Uninitialized), ...,
+    ///          l#k: std.memory.Access(at#.slots.l#k.ref, .Initialized(fc#k)), ...,
+    ///          m#K: std.memory.Access(at#.slots.m#K.ref, .Uninitialized), ...),
     /// ```
     fn frame_states(&mut self, looped: ExprId) -> Vec<LoopState> {
         if self.frame_cells.is_empty() {
@@ -7746,7 +7746,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             let slots = self.tree.field(at, "slots");
             self.tree.expr(Expr::AddressOf(slots))
         };
-        let uninit = self.tree.ctor("Uninit");
+        let uninit = self.tree.ctor("Uninitialized");
         let shell = self.tree.path(&["std", "memory", "Shell"]);
         let list = [self.tree.arg(None, slots), self.tree.arg(None, uninit)];
         let ty = self.tree.call(shell, &list);
@@ -7760,7 +7760,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             let place = self.tree.field(at, "slots");
             let place = self.tree.field(place, &name);
             let place = self.tree.expr(Expr::AddressOf(place));
-            let uninit = self.tree.ctor("Uninit");
+            let uninit = self.tree.ctor("Uninitialized");
             let access = self.tree.path(&["std", "memory", "Access"]);
             let list = [self.tree.arg(None, place), self.tree.arg(None, uninit)];
             let ty = self.tree.call(access, &list);
@@ -7771,12 +7771,12 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             let place = self.tree.expr(Expr::AddressOf(place));
             let content = match live.contains(&k) {
                 true => {
-                    let init = self.tree.ctor("Init");
+                    let init = self.tree.ctor("Initialized");
                     let value = self.tree.name(&format!("fc#{k}"));
                     let arg = self.tree.arg(None, value);
                     self.tree.call(init, &[arg])
                 }
-                false => self.tree.ctor("Uninit"),
+                false => self.tree.ctor("Uninitialized"),
             };
             let access = self.tree.path(&["std", "memory", "Access"]);
             let list = [self.tree.arg(None, place), self.tree.arg(None, content)];
@@ -7790,7 +7790,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             let place = self.tree.field(at, "slots");
             let place = self.tree.field(place, &name);
             let place = self.tree.expr(Expr::AddressOf(place));
-            let uninit = self.tree.ctor("Uninit");
+            let uninit = self.tree.ctor("Uninitialized");
             let access = self.tree.path(&["std", "memory", "Access"]);
             let list = [self.tree.arg(None, place), self.tree.arg(None, uninit)];
             let ty = self.tree.call(access, &list);
@@ -7846,7 +7846,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 out.push(self.tree.let_stmt(pat, None, address, None));
                 continue;
             }
-            // `(access = name) = std.driver.emptied(at = at#.slots.l#k.ref);`
+            // `(access = name) = std.driver.emptied(at = at#.slots.l#k.pointer);`
             let emptied = self.tree.path(&["std", "driver", "emptied"]);
             let arg = self.tree.arg(Some("at"), address);
             let call = self.tree.call(emptied, &[arg]);
@@ -7859,7 +7859,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     }
 
     /// Each parameter the state keeps equal to its argument, reached as
-    /// its field of `args#`, which every part over the arguments binds.
+    /// its field of `arguments#`, which every part over the arguments binds.
     fn params_reach(&self) -> Rc<BTreeMap<u32, Reach>> {
         let args = self.tree.sym("args#");
         let mut reach = BTreeMap::new();
@@ -7883,7 +7883,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         self.tree.field(slots, &format!("l#{k}"))
     }
 
-    /// `name = in_frame(at#.slots.l#k.ref);`: the local bound to its cell in
+    /// `name = in_frame(at#.slots.l#k.pointer);`: the local bound to its cell in
     /// the frame, with nothing written (`lang.md` 2.10, 4.11).
     fn bind_in_frame(&mut self, name: Symbol, k: usize) -> StmtId {
         let place = self.frame_place(k);
@@ -8050,8 +8050,8 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     }
 
     /// Whether a type is a fact the checker decides where a stop leaves it
-    /// out (`lang.md` 3.1): `Equal` over `Nat` or `Int`, `Le`, or a proposition
-    /// a function gives, `Lt`, `Not`, or one of `machine.lus` on integers,
+    /// out (`lang.md` 3.1): `Equal` over `Natural` or `Integer`, `NaturalLessOrEqual`, or a proposition
+    /// a function gives, `NaturalLess`, `Not`, or one of `machine.lus` on integers,
     /// which are those over numbers. Another proof, a fuel or the equation
     /// a branch leaves of a value that is no number, is no such fact.
     fn a_fact(&self, ty: TermId) -> bool {
@@ -8195,13 +8195,13 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         Ok(())
     }
 
-    /// The constructors of `std.driver.Op`, each the name of a kind, with the
+    /// The constructors of `std.driver.Operation`, each the name of a kind, with the
     /// names of its fields: those given by name or position first, then the
     /// others, as a pattern and a call write them (`lang.md` 2.3, 2.6).
     fn op_ctors(&self, node: ExprId) -> Elab<'r, Vec<(String, Vec<Symbol>)>> {
         let cx = self.ctx.cx();
         let signature = cx.signature();
-        let missing = || never(self.ctx, node, "an `await` with no `Op` of `std.driver`");
+        let missing = || never(self.ctx, node, "an `await` with no `Operation` of `std.driver`");
         let op = signature
             .builtins()
             .type_con(lus_core::library::Known::DriverOp)
@@ -8231,7 +8231,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     }
 
     /// The name of the constructor of the operation of a request, a term
-    /// under `depth` binders: `.Request(op = .Read(...), bound)` is a read.
+    /// under `depth` binders: `.Request(operation = .Read(...), bound)` is a read.
     /// A local the term names is read through its value, where its binding
     /// is transparent.
     fn request_kind(&self, seen: &Seen, want: TermId, depth: u32) -> Option<String> {
@@ -8659,7 +8659,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     }
 
     /// The keys as binders of a part: as written in a part that runs, and
-    /// without `const` in an erased one, a `type` or a function of class
+    /// without `constant` in an erased one, a `type` or a function of class
     /// `ghost`, which reads them in types only and is given them as any erased
     /// binder is (`lang.md` 2.15).
     fn key_binders(&mut self, erased: bool) -> Elab<'r, Vec<Binder>> {
@@ -8679,7 +8679,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         Ok(binders)
     }
 
-    /// A part at the keys and `args`: the keys first by position, or, where a
+    /// A part at the keys and `arguments`: the keys first by position, or, where a
     /// later binder of the part names them, by name before the first entry
     /// by name, as entries a call may leave out (`lang.md` 2.3). With no key
     /// and no entry, the bare name.
@@ -8706,7 +8706,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     }
 
     /// Whether a part over the arguments finds the keys through them: where
-    /// the function has no other parameter, `name#Args` is a `type` over the
+    /// the function has no other parameter, `name#Arguments` is a `type` over the
     /// keys.
     fn keys_in_args(&self) -> bool {
         self.params.is_empty()
@@ -8718,7 +8718,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     fn frame_def(&mut self, params: &[Binder], stops: &[(usize, Stop)]) -> Elab<'r, ExprId> {
         // The type of a parameter names the parameters before it as the
         // arguments they equal, as every type of the frame does:
-        // `Ref(Array(u64, args#.n))`.
+        // `Pointer(Array(u64, arguments#.n))`.
         let mut copied = self.start_binders()?;
         let start = self.tree.sym("Start");
         if self.start_needs_no_byte() {
@@ -8785,7 +8785,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
 
     /// The fields of `.Start`, the parameters. The type of a parameter
     /// names the parameters before it as the arguments they equal, as every
-    /// type of the frame does: `Ref(Array(u64, args#.n))`.
+    /// type of the frame does: `Pointer(Array(u64, arguments#.n))`.
     fn start_binders(&mut self) -> Elab<'r, Vec<Binder>> {
         let params = self.param_binders.clone();
         let all: Vec<Option<Symbol>> = self.params.iter().map(|param| Some(*param)).collect();
@@ -8847,12 +8847,12 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         !self.in_state.is_empty() && !(0..self.params.len()).any(|index| self.param_runs(index))
     }
 
-    /// `name#Args`: the parameters as a tuple type; with none, a type of one
-    /// constructor `.Args`, of class `free`, so that the step erases it as it
+    /// `name#Arguments`: the parameters as a tuple type; with none, a type of one
+    /// constructor `.Arguments`, of class `free`, so that the step erases it as it
     /// erases any arguments (`lang.md` 1.2).
     fn args_def(&mut self, params: &[Binder]) -> Elab<'r, ExprId> {
         if params.is_empty() {
-            let name = self.tree.sym("Args");
+            let name = self.tree.sym("Arguments");
             let keys = self.key_binders(true)?;
             return Ok(self
                 .tree
@@ -8959,7 +8959,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 .is_ok_and(|levels| levels.iter().any(|level| *level < keys))
     }
 
-    /// `f#i: Equal(value, args#.p)` for each parameter the state keeps, each
+    /// `f#i: Equal(value, arguments#.p)` for each parameter the state keeps, each
     /// the field `values` names, equal to its argument; a token is left
     /// out (see [`Lowering::param_equated`]). A type of the frame names a
     /// parameter as its argument (`lang.md` 4.11), so both sides of each
@@ -9027,7 +9027,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             .collect()
     }
 
-    /// `Equal((p = value, ...), (p = args#.p, ...), T = (p: P, ...))`: the
+    /// `Equal((p = value, ...), (p = arguments#.p, ...), T = (p: P, ...))`: the
     /// parameters the state keeps, each the field `values` names, equal to
     /// the arguments; a token is left out (see [`Lowering::param_equated`]).
     /// A parameter the state does not keep is not read, and its type may
@@ -9095,7 +9095,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         Ok(self.tree.call(eq, &list))
     }
 
-    /// An entry of a value of `name#Args`: a parameter held in the program
+    /// An entry of a value of `name#Arguments`: a parameter held in the program
     /// and given its own name is the bare name, which `name = name` written
     /// out is not; any other is `param = value` (`lang.md` 2.13).
     fn args_entry(&self, index: usize, param: Symbol, value: ExprId, pun: bool) -> Arg {
@@ -9106,7 +9106,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         }
     }
 
-    /// `args#.param`.
+    /// `arguments#.param`.
     fn arg_of(&mut self, param: Symbol) -> ExprId {
         let base = self.tree.name("args#");
         let field = Ident::new(param, self.tree.span);
@@ -9223,7 +9223,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         Ok(self.tree.type_def(mark, &params, &[(state, fields)]))
     }
 
-    /// `name#State(args#)`.
+    /// `name#State(arguments#)`.
     fn state_at(&mut self, names: &PartNames) -> ExprId {
         let args = self.tree.name("args#");
         let arg = self.tree.arg(None, args);
@@ -9231,7 +9231,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         self.keyed(names.state, vec![arg], found)
     }
 
-    /// `name#Output(args#)`.
+    /// `name#Output(arguments#)`.
     fn output_at(&mut self, names: &PartNames) -> ExprId {
         let args = self.tree.name("args#");
         let arg = self.tree.arg(None, args);
@@ -9239,13 +9239,13 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         self.keyed(names.output, vec![arg], found)
     }
 
-    /// `name#Args`, at the keys.
+    /// `name#Arguments`, at the keys.
     fn args_at(&mut self, names: &PartNames) -> ExprId {
         self.keyed(names.args, Vec::new(), false)
     }
 
-    /// `args#: ghost name#Args` where the arguments are erased, and `args#:
-    /// name#Args` elsewhere.
+    /// `arguments#: ghost name#Arguments` where the arguments are erased, and `arguments#:
+    /// name#Arguments` elsewhere.
     fn args_binder(&mut self, names: &PartNames, erased: bool) -> Binder {
         let ty = self.args_at(names);
         let ty = if erased {
@@ -9388,8 +9388,8 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             let reach = self.field_reach(&stop)?;
             let want = stop.want.ok_or(ElabError::Core(CoreError::BadId))?;
             let want = self.core_of(want, stop.want_level, reach);
-            // `std.driver.asking(<request>, at#.m#K.ref)`: the request, in
-            // the mail of its kind; or `fr#.state.frame.fm#.ref`, the mail of
+            // `std.driver.asking(<request>, at#.m#K.pointer)`: the request, in
+            // the mail of its kind; or `fr#.state.frame.fm#.pointer`, the mail of
             // the stop, the field of the constructor of this branch
             // (`lang.md` 2.10).
             let mail = match self.in_state.contains(&at) {
@@ -9423,7 +9423,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         Ok(self.tree.function(&binders, Some(result), Some(body)))
     }
 
-    /// `at# = fr#.slots.ref;`: the record of slots of the frame a family
+    /// `at# = fr#.slots.pointer;`: the record of slots of the frame a family
     /// is given, by the name the tokens of the slots are written with.
     fn slots_of_frame(&mut self) -> StmtId {
         let frame = self.tree.name(FRAME_AT);
@@ -9440,8 +9440,8 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// 4.11).
     ///
     /// ```text
-    /// function (args#: name#Args, fr#: Ref(Frame(name#State(args#), name#Children(args#))),
-    ///     cell: Access(fr#.state.ref, .Uninit), empty: Access(fr#.slots.ref, .Uninit))
+    /// function (args#: name#Arguments, fr#: Pointer(Frame(name#State(args#), name#Children(args#))),
+    ///     cell: Access(fr#.state.ref, .Uninitialized), empty: Access(fr#.slots.ref, .Uninitialized))
     ///     -> (state: ghost name#State(args#), filled: Filled(state),
     ///         fresh: Eq(name#Asks(fr#, state, args# = args#), .None),
     ///         slots: name#Kids(fr#, state, args# = args#))
@@ -9449,7 +9449,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     ///     first#: name#State(args#) = ...;
     ///     mut fr#.state = first#;
     ///     std.driver.stated(at = fr#.state.frame.ref);
-    ///     (fresh = .Refl, state = first#)
+    ///     (fresh = .Reflexivity, state = first#)
     /// }
     /// ```
     ///
@@ -9466,9 +9466,9 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             let list = [this.tree.arg(None, place), this.tree.arg(None, content)];
             this.tree.call(head, &list)
         };
-        let uninit = self.tree.ctor("Uninit");
+        let uninit = self.tree.ctor("Uninitialized");
         let cell_ty = token_at(self, "Access", "state", uninit);
-        let uninit = self.tree.ctor("Uninit");
+        let uninit = self.tree.ctor("Uninitialized");
         let empty_ty = token_at(self, "Access", "slots", uninit);
         let mut binders = self.key_binders(false)?;
         binders.extend([
@@ -9523,7 +9523,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         let first = self.tree.name(FIRST);
         stmts.push(self.tree.write(target, first));
         stmts.push(self.stated_at(FRAME_AT));
-        let refl = self.tree.ctor("Refl");
+        let refl = self.tree.ctor("Reflexivity");
         let first = self.tree.name(FIRST);
         let entries = [
             self.tree.arg(Some("state"), first),
@@ -9534,10 +9534,10 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         Ok(self.tree.function(&binders, Some(result), Some(body)))
     }
 
-    /// The first state, read off `args#`: `.State(frame = .Start(p =
-    /// args#.p, ...), held = (f#k = .Refl))`. Each parameter, a token too,
+    /// The first state, read off `arguments#`: `.State(frame = .Start(p =
+    /// args#.p, ...), held = (f#k = .Reflexivity))`. Each parameter, a token too,
     /// is read by its path: the type of one may name another, which a path
-    /// names as the type of `args#` does. The value is one expression, with
+    /// names as the type of `arguments#` does. The value is one expression, with
     /// no block: a block states the facts of the accesses in scope in front
     /// of what it makes (`lang.md` 4.6), which gives a token back under a
     /// new name, and the state would then not be the term the types of the
@@ -9570,7 +9570,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         let all: Vec<Option<Symbol>> = self.params.iter().map(|param| Some(*param)).collect();
         let mut eqs = Vec::new();
         for name in self.held_names(&all) {
-            let refl = self.tree.ctor("Refl");
+            let refl = self.tree.ctor("Reflexivity");
             eqs.push(self.tree.arg(Some(&name), refl));
         }
         let held = if eqs.is_empty() {
@@ -9652,8 +9652,8 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// what `AfterOf` asks.
     ///
     /// ```text
-    /// function (args#: ghost name#Args, at#: Ref(Frame(name#State(args#), name#Children(args#))),
-    ///     out#: Ref(name#Output(args#)), state: ghost name#State(args#),
+    /// function (args#: ghost name#Arguments, at#: Pointer(Frame(name#State(args#), name#Children(args#))),
+    ///     out#: Pointer(name#Output(args#)), state: ghost name#State(args#),
     ///     own: OwnOf(..., args#, at#, out#, state),
     ///     got#: Wake(name#Asks(at#.slots.ref, state, args# = args#)),
     ///     thread, done, host, root)
@@ -9662,7 +9662,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     fn step_def(&mut self, names: &PartNames, branches: Vec<(PatId, ExprId)>) -> Elab<'r, ExprId> {
         let args = self.args_binder(names, true);
         let reference = |this: &mut Self, ty: ExprId| -> ExprId {
-            let head = this.tree.path(&["std", "memory", "Ref"]);
+            let head = this.tree.path(&["std", "memory", "Pointer"]);
             let arg = this.tree.arg(None, ty);
             this.tree.call(head, &[arg])
         };
@@ -9832,15 +9832,15 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             let own = self.tree.name("own1#");
             stmts.push(self.tree.let_stmt(pat, None, own, None));
         }
-        // `match at#.state.frame.ref { .C { ... } ... }`: the tag of the
+        // `match at#.state.frame.pointer { .C { ... } ... }`: the tag of the
         // frame, read through the access to it, or through its shell where
         // the frame is held cut; each branch reads the state whole, the
         // mend of what the task holds, and goes on as the branch of its
         // constructor (`lang.md` 2.10).
         if !opens {
-            // `(got = whole#, same = read#) = move_out(at = at#.state.ref);
+            // `(got = whole#, same = read#) = move_out(at = at#.state.pointer);
             // match whole# { .State(frame = phase#, held = held#) { match
-            // phase# { .C(..) { .Refl = read#; ... } ... } } }`: the state is
+            // phase# { .C(..) { .Reflexivity = read#; ... } ... } } }`: the state is
             // read whole, and the equation refines `state#` to what each
             // branch binds (`lang.md` 2.6).
             stmts.push(self.read_state());
@@ -9922,7 +9922,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 let phase = self.tree.name("phase#");
                 let matched = self.tree.matching(phase, &arms);
                 let matched = self.tree.block(&[], Some(matched));
-                // `match move_out(at = at#.state.frame.ref) { (got = phase#,
+                // `match move_out(at = at#.state.frame.pointer) { (got = phase#,
                 // same = read#) { match phase# { ... } } }`: the frame alone,
                 // mended at the reply; the erased `held` stays in the shell.
                 let read_pat = {
@@ -9948,7 +9948,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 continue;
             }
             inner.push(self.read_state());
-            // In the branch of its constructor, `.Refl = read#;`: the state
+            // In the branch of its constructor, `.Reflexivity = read#;`: the state
             // read is the state of the cell, so what the branch binds is
             // what the families of the frame name. The equation refutes
             // every other constructor (`lang.md` 2.6).
@@ -9991,7 +9991,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         Ok(self.tree.function(&binders, Some(result), Some(body)))
     }
 
-    /// `(got = whole#, same = read#) = std.memory.move_out(at = at#.state.ref);`:
+    /// `(got = whole#, same = read#) = std.memory.move_out(at = at#.state.pointer);`:
     /// the state, a value the frame owns, taken out whole; the access to its
     /// cell is the mend of what the task holds of it. A stop writes the next
     /// one back (`lang.md` 2.10, 4.11).
@@ -10075,7 +10075,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         self.tree.call(head, &list)
     }
 
-    /// `std.driver.Wake(name#Asks(at#, state, args# = args#))`:
+    /// `std.driver.Wake(name#Asks(at#, state, arguments# = arguments#))`:
     /// what wakes the task in the state of that name.
     fn wake_type(&mut self, names: &PartNames, state: &str) -> ExprId {
         let state = self.tree.name(state);
@@ -10085,7 +10085,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         self.tree.call(wake, &[arg])
     }
 
-    /// `at#.slots.m#K.ref`: the address of the mail of the kind `kind`.
+    /// `at#.slots.m#K.pointer`: the address of the mail of the kind `kind`.
     fn mail_address(&mut self, kind: &str) -> ExprId {
         let at = self.tree.name("at#");
         let slots = self.tree.field(at, "slots");
@@ -10101,7 +10101,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             .ok_or(ElabError::Core(CoreError::BadId))
     }
 
-    /// `Ref(Frame(name#State(args#), name#Children(args#)))`: the address
+    /// `Pointer(Frame(name#State(arguments#), name#Children(arguments#)))`: the address
     /// of the frame of the task.
     fn frame_ref(&mut self, names: &PartNames) -> ExprId {
         let former = self.tree.path(&["std", "driver", "Frame"]);
@@ -10109,7 +10109,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         let children = self.children_at(names, "args#");
         let list = [self.tree.arg(None, state), self.tree.arg(None, children)];
         let frame = self.tree.call(former, &list);
-        let head = self.tree.path(&["std", "memory", "Ref"]);
+        let head = self.tree.path(&["std", "memory", "Pointer"]);
         let arg = self.tree.arg(None, frame);
         self.tree.call(head, &[arg])
     }
@@ -10124,11 +10124,11 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// ```
     fn family(&mut self, names: &PartNames, family: Family) -> ExprId {
         let (head, binders): (Symbol, &[&str]) = match family {
-            Family::State => (names.state, &["args"]),
-            Family::Output => (names.output, &["args"]),
-            Family::Slots => (names.children, &["args"]),
-            Family::Awaiting => (names.asks, &["args", "at", "state"]),
-            Family::SlotAccess => (names.kids, &["args", "at", "state"]),
+            Family::State => (names.state, &["arguments"]),
+            Family::Output => (names.output, &["arguments"]),
+            Family::Slots => (names.children, &["arguments"]),
+            Family::Awaiting => (names.asks, &["arguments", "at", "state"]),
+            Family::SlotAccess => (names.kids, &["arguments", "at", "state"]),
         };
         // The arguments are left out where a later binder names them, so
         // they are given by name, after the rest (`lang.md` 2.3).
@@ -10140,7 +10140,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
                 self.tree.arg(None, value)
             })
             .collect();
-        let args = self.tree.name("args");
+        let args = self.tree.name("arguments");
         list.push(self.tree.arg((binders.len() > 1).then_some("args#"), args));
         let found = binders.len() > 1 || self.keys_in_args();
         let call = self.keyed(head, list, found);
@@ -10152,17 +10152,17 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         self.tree.lambda(&params, body)
     }
 
-    /// `F.Args`: the type of the arguments of the machine a future awaits.
+    /// `F.Arguments`: the type of the arguments of the machine a future awaits.
     fn child_args_type(
         &mut self,
         machine: (TermId, u32),
         reach: &Rc<BTreeMap<u32, Reach>>,
     ) -> ExprId {
         let f = self.core_of(machine.0, machine.1, reach.clone());
-        self.tree.field(f, "Args")
+        self.tree.field(f, "Arguments")
     }
 
-    /// `F.<part>(args)`: a family of the machine of a child, at the
+    /// `F.<part>(arguments)`: a family of the machine of a child, at the
     /// arguments of that name.
     fn child_part(
         &mut self,
@@ -10178,7 +10178,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         self.tree.call(family, &[arg])
     }
 
-    /// `F.Awaiting(a#k, at#.c#j.frame.ref, s#k)`: what the child waits on in
+    /// `F.Awaiting(a#k, at#.c#j.frame.pointer, s#k)`: what the child waits on in
     /// the state its slot holds, and where, in its own frame.
     fn child_asks(
         &mut self,
@@ -10228,7 +10228,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// (`lang.md` 2.5, 4.11). With none it is the empty record.
     ///
     /// ```text
-    /// type (args#: ghost name#Args) {
+    /// type (args#: ghost name#Arguments) {
     ///     Children(c#j: std.driver.Slot(F = F_j), ..., l#k: T_k, ..., m#K: std.driver.MailOf(.K), ...)
     /// }
     /// ```
@@ -10509,7 +10509,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         Ok(self.tree.function(&binders, Some(result), Some(body)))
     }
 
-    /// `fr#.state.frame.ref`: the cell of the frame of the state.
+    /// `fr#.state.frame.pointer`: the cell of the frame of the state.
     fn state_frame_place(&mut self) -> ExprId {
         let base = self.tree.name(FRAME_AT);
         let state = self.tree.field(base, "state");
@@ -10517,14 +10517,14 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         self.tree.expr(Expr::AddressOf(frame))
     }
 
-    /// `.Init(value)`.
+    /// `.Initialized(value)`.
     fn init_of(&mut self, value: ExprId) -> ExprId {
-        let init = self.tree.ctor("Init");
+        let init = self.tree.ctor("Initialized");
         let arg = self.tree.arg(None, value);
         self.tree.call(init, &[arg])
     }
 
-    /// `std.memory.Access(fr#.state.frame.<field>.ref, .Init(<field>))`:
+    /// `std.memory.Access(fr#.state.frame.<field>.pointer, .Initialized(<field>))`:
     /// the access to a field of the constructor of the frame a branch
     /// names, at the value the branch binds it to (`lang.md` 2.10).
     fn frame_field_access(&mut self, field: Symbol) -> ExprId {
@@ -10736,7 +10736,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         let mut binders = Vec::new();
         // The shell of the record of slots.
         let at_name = self.tree.name(SLOTS);
-        let uninit = self.tree.ctor("Uninit");
+        let uninit = self.tree.ctor("Uninitialized");
         let ty = token(self.tree, "Shell", at_name, uninit, None);
         binders.push(self.tree.binder("record", ty));
         // Each other slot, empty.
@@ -10746,7 +10746,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             }
             let name = format!("c#{other}");
             let place = address(self.tree, &[&name]);
-            let uninit = self.tree.ctor("Uninit");
+            let uninit = self.tree.ctor("Uninitialized");
             let ty = token(self.tree, "Access", place, uninit, None);
             binders.push(self.tree.binder(&name, ty));
         }
@@ -10759,7 +10759,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             self.tree.call(former, &list)
         };
         let place = address(self.tree, &[&slot]);
-        let uninit = self.tree.ctor("Uninit");
+        let uninit = self.tree.ctor("Uninitialized");
         let ty = token(self.tree, "Shell", place, uninit, Some(slot_ty));
         binders.push(self.tree.binder("slot", ty));
         // The shell of the child's frame.
@@ -10771,13 +10771,13 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             self.tree.call(former, &list)
         };
         let place = address(self.tree, &[&slot, "frame"]);
-        let uninit = self.tree.ctor("Uninit");
+        let uninit = self.tree.ctor("Uninitialized");
         let ty = token(self.tree, "Shell", place, uninit, Some(frame_ty));
         binders.push(self.tree.binder("frame", ty));
         // Its result, empty.
         let output = self.child_part(machine, reach, "Output", &format!("a#{at}"));
         let place = address(self.tree, &[&slot, "result"]);
-        let uninit = self.tree.ctor("Uninit");
+        let uninit = self.tree.ctor("Uninitialized");
         let ty = token(self.tree, "Access", place, uninit, Some(output));
         binders.push(self.tree.binder("result", ty));
         // What the child holds of its own frame, its state among it, as
@@ -10796,7 +10796,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             self.tree.call(kids, &list)
         };
         binders.push(self.tree.binder("kids", kids));
-        // `ka#k: Equal(F.Awaiting(a#k, at#.c#j.frame.ref, s#k), .Some(value = w#k))`:
+        // `ka#k: Equal(F.Awaiting(a#k, at#.c#j.frame.pointer, s#k), .Some(value = w#k))`:
         // what the child waits on in its slot is what the state keeps.
         let asks = {
             let asks = self.child_asks(machine, reach, at);
@@ -10842,7 +10842,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     ) -> Elab<'r, ExprId> {
         let mut binders = Vec::new();
         let at_name = self.tree.name(self.slots_name);
-        let uninit = self.tree.ctor("Uninit");
+        let uninit = self.tree.ctor("Uninitialized");
         let shell = self.tree.path(&["std", "memory", "Shell"]);
         let list = [self.tree.arg(None, at_name), self.tree.arg(None, uninit)];
         let ty = self.tree.call(shell, &list);
@@ -10864,15 +10864,15 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         Ok(self.tree.tuple_type(&binders))
     }
 
-    /// `std.memory.Access(at, .Uninit)`.
+    /// `std.memory.Access(at, .Uninitialized)`.
     fn empty_access(&mut self, at: ExprId) -> ExprId {
         let access = self.tree.path(&["std", "memory", "Access"]);
-        let uninit = self.tree.ctor("Uninit");
+        let uninit = self.tree.ctor("Uninitialized");
         let list = [self.tree.arg(None, at), self.tree.arg(None, uninit)];
         self.tree.call(access, &list)
     }
 
-    /// `std.driver.stated(at = at#.slots.<field>.ref);` for the first field
+    /// `std.driver.stated(at = at#.slots.<field>.pointer);` for the first field
     /// of the record of slots whose access the stop holds, where it has one:
     /// a stop that writes no mail there cuts the record so, as `name#Kids`
     /// holds it cut.
@@ -10896,7 +10896,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         Some(self.tree.expr_stmt(call))
     }
 
-    /// `la#k = at#.l#k.ref;` for each cell of the frame: the name a fact
+    /// `la#k = at#.l#k.pointer;` for each cell of the frame: the name a fact
     /// `SlotAccess` keeps reads its address by.
     fn frame_addresses_in_kids(&mut self) -> Vec<StmtId> {
         let mut stmts = Vec::new();
@@ -10945,7 +10945,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         !kept && elsewhere
     }
 
-    /// `std.memory.Access(at#.name.ref, .Init(value))`, or `.Uninit` with no
+    /// `std.memory.Access(at#.name.pointer, .Initialized(value))`, or `.Uninitialized` with no
     /// value.
     fn cell_access(&mut self, name: &str, value: Option<Symbol>) -> ExprId {
         let at_name = self.tree.name(self.slots_name);
@@ -10953,19 +10953,19 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         let place = self.tree.expr(Expr::AddressOf(place));
         let content = match value {
             Some(value) => {
-                let init = self.tree.ctor("Init");
+                let init = self.tree.ctor("Initialized");
                 let value = self.tree.name_of(value);
                 let arg = self.tree.arg(None, value);
                 self.tree.call(init, &[arg])
             }
-            None => self.tree.ctor("Uninit"),
+            None => self.tree.ctor("Uninitialized"),
         };
         let access = self.tree.path(&["std", "memory", "Access"]);
         let list = [self.tree.arg(None, place), self.tree.arg(None, content)];
         self.tree.call(access, &list)
     }
 
-    /// `name#Frame(args#)`, or `name#Frame` where the frame is not typed
+    /// `name#Frame(arguments#)`, or `name#Frame` where the frame is not typed
     /// by the arguments.
     fn frame_at(&mut self, names: &PartNames) -> ExprId {
         if !self.by_args {
@@ -10977,7 +10977,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         self.keyed(names.frame, vec![arg], found)
     }
 
-    /// `name#Children(args)`: the record of the slots, at those arguments.
+    /// `name#Children(arguments)`: the record of the slots, at those arguments.
     fn children_at(&mut self, names: &PartNames, args: &str) -> ExprId {
         let args = self.tree.name(args);
         let arg = self.tree.arg(None, args);
@@ -10985,12 +10985,12 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         self.keyed(names.children, vec![arg], found)
     }
 
-    /// `{ std.memory.Access(at#, .Uninit) }`: what a task holds of slots that
+    /// `{ std.memory.Access(at#, .Uninitialized) }`: what a task holds of slots that
     /// no child is in, the access to the empty record.
     fn empty_kids(&mut self) -> ExprId {
         let access = self.tree.path(&["std", "memory", "Access"]);
         let at = self.tree.name(SLOTS);
-        let uninit = self.tree.ctor("Uninit");
+        let uninit = self.tree.ctor("Uninitialized");
         let list = [self.tree.arg(None, at), self.tree.arg(None, uninit)];
         let call = self.tree.call(access, &list);
         self.tree.block(&[], Some(call))
@@ -11019,7 +11019,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             // type (`lang.md` 2.3).
             self.tree.arg(Some("start"), start),
             self.tree.arg(Some("step"), step),
-            self.tree.arg(Some("Args"), args_ty),
+            self.tree.arg(Some("Arguments"), args_ty),
             self.tree.arg(Some("Output"), output),
             self.tree.arg(Some("State"), state),
             self.tree.arg(Some("Slots"), slots),
@@ -11046,11 +11046,11 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         Ok((function_ty, function))
     }
 
-    /// The field `start` of the record at the keys: `function (args, at,
+    /// The field `start` of the record at the keys: `function (arguments, at,
     /// cell, empty) { name#start(args# = args, fr# = at, K = K, cell = cell,
     /// empty = empty) }`.
     fn keyed_start(&mut self, names: &PartNames) -> ExprId {
-        let args = self.tree.name("args");
+        let args = self.tree.name("arguments");
         let at = self.tree.name("at");
         let cell = self.tree.name("cell");
         let empty = self.tree.name("empty");
@@ -11064,11 +11064,11 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
         list.splice(2..2, self.key_entries());
         let head = self.tree.name_of(names.start);
         let call = self.tree.call(head, &list);
-        self.keyed_lambda(&["args", "at"], &["cell", "empty"], call)
+        self.keyed_lambda(&["arguments", "at"], &["cell", "empty"], call)
     }
 
-    /// The record at the keys: each `const` key by its bare name, then each
-    /// type and each `const` key of a type of class `ghost` `K = K`.
+    /// The record at the keys: each `constant` key by its bare name, then each
+    /// type and each `constant` key of a type of class `ghost` `K = K`.
     fn record_at(&mut self, record: Symbol) -> ExprId {
         let src = self.tree.src;
         let keys = self.keys.clone();
@@ -11120,16 +11120,16 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
             let value = self.tree.name(value);
             list.push(self.tree.arg(Some(binder), value));
         }
-        for (binder, value) in [("args#", "args"), (STATE, "state"), ("own#", "own")] {
+        for (binder, value) in [("args#", "arguments"), (STATE, "state"), ("own#", "own")] {
             let value = self.tree.name(value);
             list.push(self.tree.arg(Some(binder), value));
         }
         // The keys come first of the entries a call may leave out, before
-        // `args#`.
+        // `arguments#`.
         list.splice(3..3, self.key_entries());
         let head = self.tree.name_of(names.step);
         let call = self.tree.call(head, &list);
-        let named = ["args", "state", "own", "thread", "done", "host", "root"];
+        let named = ["arguments", "state", "own", "thread", "done", "host", "root"];
         self.keyed_lambda(&["at", "out", "got"], &named, call)
     }
 

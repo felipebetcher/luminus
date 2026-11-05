@@ -9,7 +9,7 @@
 // the program that runs lays a `Shape` out the same way.
 
 (Host, puts, exit, Exited) = std.effects;
-(Ref) = std.memory;
+(Pointer) = std.memory;
 bytes = std.bytes;
 
 Shape = type {
@@ -20,11 +20,11 @@ Shape = type {
 
 // The one-word shape: the address, and zero for `.End`. The count 8 is
 // checked against `size(Link)`.
-Link = type { End, Next(at: Ref(u64)) };
+Link = type { End, Next(at: Pointer(u64)) };
 
 main = function (host: Host(.Nil)) -> Exited {
     shape: Shape = .Wide(low = 7, high = 9);
-    raw = bytes.bytes_of(at = shape.ref);
+    raw = bytes.bytes_of(at = shape.pointer);
     // The bytes are numbers from here on, and no more a `Shape` to the
     // checker: the numbers of a tag that are not known choose no
     // constructor (lang.md 3.5). The cell is not read before it is written
@@ -41,14 +41,14 @@ main = function (host: Host(.Nil)) -> Exited {
     };
     // A write reads no byte, so the bytes are forgotten and the cell holds
     // a `Shape` again (lang.md 4.6).
-    mut shape = .Narrow(byte = 5);
+    mutable shape = .Narrow(byte = 5);
     match shape {
         .Empty { puts(text = "the cell is empty"); }
         .Narrow { puts(text = "the cell is narrow again"); }
         .Wide { puts(text = "the cell is wide"); }
     };
     link: Link = .End;
-    word = bytes.bytes_of(at = link.ref);
+    word = bytes.bytes_of(at = link.pointer);
     (values = zeros) = bytes.freeze_bytes(count = 8, at = word);
     folded: u8 = loop (i: u64 = 0, sum: u8 = 0) {
         .Yes = i < 8 else {
@@ -64,6 +64,6 @@ main = function (host: Host(.Nil)) -> Exited {
 
     // The cell of `link` is not written again: its end reads no byte
     // either.
-    (to = status) = convert(x = tag, sign = .Unsigned, width = .W64);
+    (to = status) = convert(x = tag, sign = .Unsigned, width = .Bits64);
     exit(status)
 };

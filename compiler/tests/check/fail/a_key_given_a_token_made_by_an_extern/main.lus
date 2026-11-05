@@ -5,11 +5,11 @@
 
 Tok = linear type { Tok(serial: u64) };
 
-extern make: function () -> Tok;
+external make: function () -> Tok;
 
-extern spend: function (t: Tok) -> u64;
+external spend: function (t: Tok) -> u64;
 
-use_key = function (x: u64, k: const Tok) -> u64 { spend(t = k) };
+use_key = function (x: u64, k: constant Tok) -> u64 { spend(t = k) };
 
 twice = function (x: u64) -> u64 {
     t = make();

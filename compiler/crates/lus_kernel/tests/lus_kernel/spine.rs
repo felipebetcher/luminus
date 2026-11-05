@@ -19,7 +19,7 @@ use num_bigint::BigUint;
 
 // ---- helpers -------------------------------------------------------------------
 
-/// The prelude of the tests, with `Nat` known in binary, and `truncated_difference`, `half`
+/// The prelude of the tests, with `Natural` known in binary, and `truncated_difference`, `half`
 /// and `u64` known by name as well.
 struct Fixture {
     p: Prelude,
@@ -39,7 +39,7 @@ impl Fixture {
         let n = p.b.binder(Mark::Many, "n", nat);
         let one = p.b.pi(&[n], nat);
         let half = p.b.declare("half", one);
-        // u64 = Integer(.Unsigned, .W64), as `machine.lus` has it.
+        // u64 = MachineInteger(.Unsigned, .Bits64), as `machine.lus` has it.
         let machine = p.b.integers();
         let builtins = p.b.signature.builtins_mut();
         builtins.set(Known::PreludeSub, Found::Global(sub));
@@ -60,14 +60,14 @@ impl Fixture {
         self.p.nat_ty
     }
 
-    /// `u64`, the runtime data of a record in memory: a `Nat` is of class
+    /// `u64`, the runtime data of a record in memory: a `Natural` is of class
     /// `ghost` and occupies no cell (`lang.md` 2.10).
     fn word(&mut self) -> TermId {
         let machine = self.machine;
         self.b().global(machine)
     }
 
-    /// `Pair(Nat, Nat)`.
+    /// `Pair(Natural, Natural)`.
     fn pair_of_nats(&mut self) -> TermId {
         let (pair, nat) = (self.p.pair, self.p.nat_ty);
         let head = self.b().type_con(pair);
@@ -94,7 +94,7 @@ fn normal(kernel: &mut Kernel, term: TermId) -> Result<Value, Refusal> {
     whnf(kernel, &value)
 }
 
-/// The number a value is, when it is a `Nat` literal.
+/// The number a value is, when it is a `Natural` literal.
 fn number(value: &Value) -> Option<u64> {
     match value.kind() {
         ValueKind::Nat(n) => u64::try_from(n).ok(),
@@ -532,7 +532,7 @@ fn a_record_is_its_own_eta_expansion() {
     assert_eq!(conv(&mut k, Lvl(1), &swapped, &var), Ok(false));
 }
 
-/// Cast-Refl (`lang.md` 1.5): a `cast` between two types that convert is
+/// Cast-Reflexivity (`lang.md` 1.5): a `cast` between two types that convert is
 /// its value, on either side of a comparison and under what waits on it;
 /// one between two types that do not is not. Two casts that stay are one
 /// where their types and values are.
@@ -544,7 +544,7 @@ fn a_cast_between_types_that_convert_is_its_value() {
     let mut k = kernel(&f.p.b, &info);
     let nat = match eval(&mut k, &Env::new(), nat) {
         Ok(nat) => nat,
-        Err(refusal) => panic!("Nat evaluates: {refusal:?}"),
+        Err(refusal) => panic!("Natural evaluates: {refusal:?}"),
     };
     let two = Value::new(ValueKind::Nat(BigUint::from(2u32)));
     let three = Value::new(ValueKind::Nat(BigUint::from(3u32)));
@@ -583,14 +583,14 @@ fn a_cast_between_types_that_convert_is_its_value() {
 fn a_cast_computes_on_the_structure_of_its_types() {
     let mut f = Fixture::new();
     let nat = f.nat();
-    // Under [A, B]: `function (x: Nat) -> A` and `function (x: Nat) -> B`.
+    // Under [A, B]: `function (x: Natural) -> A` and `function (x: Natural) -> B`.
     let x = f.b().binder(Mark::Many, "x", nat);
     let a = f.b().var(2);
     let from = f.b().pi(&[x], a);
     let x = f.b().binder(Mark::Many, "x", nat);
     let b = f.b().var(1);
     let to = f.b().pi(&[x], b);
-    // `Pair(Nat, A)` and `Pair(Nat, B)`, and `pair(Nat, A, 1, a)` with `a`
+    // `Pair(Natural, A)` and `Pair(Natural, B)`, and `pair(Natural, A, 1, a)` with `a`
     // the third variable.
     let (pair, pair_of) = (f.p.pair, f.p.pair_of);
     let head = f.b().type_con(pair);
@@ -642,8 +642,8 @@ fn a_cast_computes_on_the_structure_of_its_types() {
     };
     assert_eq!(*ctor, f.p.pair_of);
     assert_eq!(args.len(), 4);
-    // The second parameter is now `B`, and the first field, cast from `Nat`
-    // to `Nat`, is the number it was.
+    // The second parameter is now `B`, and the first field, cast from `Natural`
+    // to `Natural`, is the number it was.
     assert_eq!(
         conv(&mut k, Lvl(3), &args[1], &Value::var(Lvl(1))),
         Ok(true)
@@ -773,7 +773,7 @@ fn a_difference_of_marks_on_a_binder_is_not_equal() {
     assert!(convertible(&mut k, with_many, with_renamed));
 }
 
-/// `(left: Nat, right: <field>)`, a tuple type of two fields.
+/// `(left: Natural, right: <field>)`, a tuple type of two fields.
 fn pair_ty(f: &mut Fixture, field: lus_core::term::Binder) -> TermId {
     let nat = f.nat();
     let left = f.b().binder(Mark::Many, "left", nat);
@@ -1033,7 +1033,7 @@ fn a_function_has_the_type_of_its_body_under_its_binders() {
     // A lambda with a `Type` binder is the value of a definition at the top
     // level, which is what chooses it (`lang.md` 2.15).
     let defined = f.b().define("identity", identity_ty, identity);
-    // Called: identity(Pair(Nat, Nat)) has the type Pair(Nat, Nat) -> Pair(Nat, Nat).
+    // Called: identity(Pair(Natural, Natural)) has the type Pair(Natural, Natural) -> Pair(Natural, Natural).
     let pair_ty = f.b().app(pair_head, &[nat, nat]);
     let called = f.b().app(identity, &[pair_ty]);
     let value = f.pair_value(1, 2);
@@ -1098,7 +1098,7 @@ fn a_let_checks_its_value_and_defines_its_binder() {
     let mut f = Fixture::new();
     let nat = f.nat();
     let sort = f.b().sort();
-    // { T: Type = Nat; (3: T) }: the body sees that `T` is `Nat`.
+    // { T: Type = Natural; (3: T) }: the body sees that `T` is `Natural`.
     let three = f.b().nat_lit(3);
     let t_var = f.b().var(0);
     let x = f.b().binder(Mark::Many, "x", t_var);
@@ -1253,7 +1253,7 @@ fn a_match_has_its_motive_at_the_scrutinee() {
     );
 }
 
-/// A local function `double(free n: Nat) -> Nat` whose body is `body`, under
+/// A local function `double(free n: Natural) -> Natural` whose body is `body`, under
 /// [n, double].
 fn local_function(f: &mut Fixture, body: TermId, unfold: Unfold) -> TermId {
     let nat = f.nat();
@@ -1324,7 +1324,7 @@ fn literals_have_their_builtin_types() {
     let mut k = kernel(&f.p.b, &info);
     assert!(has_type(&mut k, number, nat));
     assert!(has_type(&mut k, machine, machine_ty));
-    // `Str` is not known here, so a string has no type.
+    // `Text` is not known here, so a string has no type.
     assert_eq!(
         why(type_of(&mut k, &Context::new(), text)),
         Some(Why::Malformed)
@@ -1411,11 +1411,11 @@ fn a_type_former_is_above_the_level_of_its_fields() {
 #[test]
 fn a_constructor_whose_result_index_has_the_wrong_type_is_refused() {
     let mut b = Builder::new();
-    let nat = b.declare_type("Nat", &[], &[]);
+    let nat = b.declare_type("Natural", &[], &[]);
     let nat_ty = b.type_con(nat);
     let zero = b.declare_ctor(nat, "zero", &[], &[]);
     let n = b.binder(Mark::Erased, "n", nat_ty);
-    let vec = b.declare_type("Vec", &[], &[n]);
+    let vec = b.declare_type("ArrayList", &[], &[n]);
     let zero_term = b.ctor(zero);
     let nil = b.declare_ctor(vec, "nil", &[], &[zero_term]);
     let sort = b.sort();
@@ -1533,7 +1533,7 @@ fn a_constructor_takes_the_parameters_of_its_type_as_implicit() {
 
 // ---- closed numbers --------------------------------------------------------------
 
-/// `name: Nat = value`, a constant.
+/// `name: Natural = value`, a constant.
 fn constant(f: &mut Fixture, name: &str, value: TermId) -> GlobalId {
     let nat = f.nat();
     f.b().define(name, nat, value)
@@ -1614,7 +1614,7 @@ fn add_of_a_variable_and_a_literal_unfolds_through_its_body() {
     let Ok(value) = value else {
         panic!("the call unfolds");
     };
-    // `x` is not closed, so no rule computes: `add` unfolds and its `match`
+    // `x` is not closed, so no rule computes: `natural_sum` unfolds and its `match`
     // waits on `x`.
     assert!(matches!(
         value.kind(),
@@ -1624,7 +1624,7 @@ fn add_of_a_variable_and_a_literal_unfolds_through_its_body() {
 
 // ---- calls compared before they unfold -------------------------------------------
 
-/// `s(x) = succ(x)` and `k2(x, y) = y`.
+/// `s(x) = successor(x)` and `k2(x, y) = y`.
 fn s_and_k2(f: &mut Fixture) -> (GlobalId, GlobalId) {
     let nat = f.nat();
     let x = f.b().binder(Mark::Many, "x", nat);
@@ -1785,7 +1785,7 @@ fn the_head_of_greater_height_unfolds_first() {
 fn more_than_a_million_beta_steps_are_refused() {
     let mut f = Fixture::new();
     let nat = f.nat();
-    // twice = function (g: function (x: Nat) -> Nat) { function (x: Nat) { g(g(x)) } }
+    // twice = function (g: function (x: Natural) -> Natural) { function (x: Natural) { g(g(x)) } }
     let x = f.b().binder(Mark::Many, "x", nat);
     let fun_ty = f.b().pi(&[x], nat);
     let g = f.b().binder(Mark::Many, "g", fun_ty);
@@ -1797,7 +1797,7 @@ fn more_than_a_million_beta_steps_are_refused() {
     let outer = f.b().app(g_var, &[inner]);
     let body = f.b().lam(&[x], outer);
     let twice = f.b().lam(&[g], body);
-    // next = function (x: Nat) { succ(x) }
+    // next = function (x: Natural) { succ(x) }
     let x = f.b().binder(Mark::Many, "x", nat);
     let x_var = f.b().var(0);
     let next = f.p.successor(x_var);
@@ -1816,7 +1816,7 @@ fn more_than_a_million_beta_steps_are_refused() {
     let big = f.b().app(big, &[zero]);
     let info = CheckInfo::default();
     let mut k = kernel(&f.p.b, &info);
-    // Three times over is `succ` eight times.
+    // Three times over is `successor` eight times.
     assert_eq!(
         normal(&mut k, small).ok().as_ref().and_then(number),
         Some(8)
@@ -1968,7 +1968,7 @@ fn a_lambda_has_the_class_of_the_function_type_it_is_checked_against() {
 
 #[test]
 fn a_type_given_for_a_marked_sort_has_its_class() {
-    // `u64` is a member of `free Type` and of `linear Type`, `Nat` of `ghost Type` and
+    // `u64` is a member of `free Type` and of `linear Type`, `Natural` of `ghost Type` and
     // not of `free Type`, though conversion says `Type` for each (`lang.md`
     // 1.4).
     let mut f = Fixture::new();
@@ -1991,7 +1991,7 @@ fn a_type_given_for_a_marked_sort_has_its_class() {
 
 #[test]
 fn a_type_of_class_zero_given_for_one_type_is_refused() {
-    // `linear Type` holds the types of class `linear` or `free`, and `Nat` is of class
+    // `linear Type` holds the types of class `linear` or `free`, and `Natural` is of class
     // `ghost` (`lang.md` 1.3, rule 2).
     let mut f = Fixture::new();
     let nat = f.nat();
@@ -2008,7 +2008,7 @@ fn a_type_of_class_zero_given_for_one_type_is_refused() {
 #[test]
 fn a_lambda_whose_expected_result_is_a_marked_sort_gives_a_type_of_that_class() {
     // `function (a) { <body> }` against `function (a: u64) -> ghost Type`: the
-    // body is a type given for `ghost Type`, so `Nat` fits and `u64` does not
+    // body is a type given for `ghost Type`, so `Natural` fits and `u64` does not
     // (`lang.md` 1.3, rule 2), though conversion says `Type` for each.
     let mut f = Fixture::new();
     let word = f.word();

@@ -15,22 +15,22 @@
 // in C.
 
 memory = std.memory;
-(Ref, Access, Heap) = std.memory;
+(Pointer, Access, Heap) = std.memory;
 (Event, Host, Exited, exit, open_heap, close_heap) = std.effects;
 data = bench.data;
 report = bench.report;
 
 // A successor: a node, below `n`. The bound is erased, and a link is one word.
-Link = function (n: Nat) -> Type {
+Link = function (n: Natural) -> Type {
     (to: u64, to_ok: to < n)
 };
 
 // `count` successors from `seed`, whole. The loop is the one of data.lus.
 links = function (
     count: u64,
-    some: 0 < nat(count),
-    values: Ref(Array(Link(count), count)),
-    access: Access(values, [.Uninit; count]),
+    some: 0 < natural(count),
+    values: Pointer(Array(Link(count), count)),
+    access: Access(values, [.Uninitialized; count]),
     seed: u64,
 ) -> (cells: ghost Array(Link(count), count), filled: Filled(cells), access: Access(values, cells)) {
     loop (
@@ -38,9 +38,9 @@ links = function (
         x = seed,
         xs: List(Link(count)) = .Nil,
         xs_ok: i == length(xs),
-        i_ok: nat(i) <= nat(count),
+        i_ok: natural(i) <= natural(count),
         cells: ghost Array(Link(count), count),
-        cells_ok: Equal(cells, append(contents(xs), [.Uninit; truncated_difference(count, i)]), T = List(Content(Link(count)))),
+        cells_ok: Equal(cells, append(contents(xs), [.Uninitialized; truncated_difference(count, i)]), T = List(Content(Link(count)))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {
@@ -55,12 +55,12 @@ links = function (
         to = high % count;
         below = data.rem_below(high, count, some);
         value: Link(count) = (to);
-        mut values[i] = value;
+        mutable values[i] = value;
         after = i + 1;
-        grown = length_append(xs, .Cons(value, .Nil));
+        grown = length_of_append_is_sum_of_lengths(xs, .Prepend(value, .Nil));
         added = data.snoc_at(xs, value, _, _, i = i, spare = truncated_difference(count, i), rest = truncated_difference(count, after));
-        step = congruence(function (c) { update(c, i, .Init(value)) }, cells_ok, A = List(Content(Link(count))), B = List(Content(Link(count))));
-        self(i = after, x = y, xs = snoc(xs, value), cells_ok = transitivity(step, added))
+        step = congruence(function (c) { update(c, i, .Initialized(value)) }, cells_ok, A = List(Content(Link(count))), B = List(Content(Link(count))));
+        self(i = after, x = y, xs = with_last(xs, value), cells_ok = transitivity(step, added))
     }
 };
 
@@ -68,19 +68,19 @@ links = function (
 // `weight2` and `next2`.
 round = function (
     count: u64,
-    weight: Ref(Array(u64, count)),
+    weight: Pointer(Array(u64, count)),
     w: ghost Array(u64, count),
     w_filled: Filled(w),
     w_read: Access(weight, w),
-    next: Ref(Array(Link(count), count)),
+    next: Pointer(Array(Link(count), count)),
     s: ghost Array(Link(count), count),
     s_filled: Filled(s),
     s_read: Access(next, s),
-    weight2: Ref(Array(u64, count)),
+    weight2: Pointer(Array(u64, count)),
     w2: ghost Array(u64, count),
     w2_filled: Filled(w2),
     w2_access: Access(weight2, w2),
-    next2: Ref(Array(Link(count), count)),
+    next2: Pointer(Array(Link(count), count)),
     s2: ghost Array(Link(count), count),
     s2_filled: Filled(s2),
     s2_access: Access(next2, s2),
@@ -105,8 +105,8 @@ round = function (
     ) {
         .Yes = i < count else { .No { (w2 = w2, s2 = s2) } };
         (to = k) = next[i];
-        mut weight2[i] = wrapping_sum(a = weight[i], b = weight[k]).sum;
-        mut next2[i] = next[k];
+        mutable weight2[i] = wrapping_sum(a = weight[i], b = weight[k]).sum;
+        mutable next2[i] = next[k];
         self(i = i + 1)
     }
 };
@@ -118,7 +118,7 @@ jumps = function (
     host: Host(did),
     state: Heap,
     count: u64,
-    some: 0 < nat(count),
+    some: 0 < natural(count),
     small: count < power_of_two(32),
     turns: u64,
 ) -> Result((host: Host(append(_, did)), state: Heap, total: u64), Exited) {

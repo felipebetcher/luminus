@@ -3,7 +3,7 @@
 //! each declared with its class, the builtins set, and the table of answers a
 //! test fills by hand.
 //!
-//! `Nat` is of class `ghost`, as every type whose fields are all of class `ghost`
+//! `Natural` is of class `ghost`, as every type whose fields are all of class `ghost`
 //! (`lang.md` 4.3): it is specification data. The runtime data of a test is
 //! `u64`.
 //!
@@ -46,13 +46,13 @@ pub const HERE: u32 = 1;
 pub struct Fx {
     /// What makes the terms.
     pub b: Builder,
-    /// `Nat`, with `zero` and `succ(free pred: Nat)`.
+    /// `Natural`, with `zero` and `successor(free predecessor: Natural)`.
     pub nat: TypeConId,
     /// `zero`.
     pub zero: CtorId,
-    /// `succ`.
+    /// `successor`.
     pub succ: CtorId,
-    /// `unit` of `Unit`, a `free type`: a value of another type than `Nat`.
+    /// `unit` of `Unit`, a `free type`: a value of another type than `Natural`.
     pub unit: CtorId,
     /// `Bool`, a `free type` with the constructors `yes` and `no` and no field:
     /// a tag that runs.
@@ -63,13 +63,13 @@ pub struct Fx {
     pub no: CtorId,
     /// `Empty`, with no constructor.
     pub empty: TypeConId,
-    /// `Le(m: Nat, n: Nat)`: `m` is a parameter and `n` an index.
+    /// `NaturalLessOrEqual(m: Natural, n: Natural)`: `m` is a parameter and `n` an index.
     pub le: TypeConId,
-    /// `le_refl: Le(m, m)`.
+    /// `view_less_or_equal_is_reflexive: NaturalLessOrEqual(m, m)`.
     pub le_refl: CtorId,
-    /// `Lt(m, n)`, the function that gives `Le(succ(m), n)`.
+    /// `NaturalLess(m, n)`, the function that gives `NaturalLessOrEqual(successor(m), n)`.
     pub lt: GlobalId,
-    /// `Lex` of the prelude, over two tuples.
+    /// `Lexicographic` of the prelude, over two tuples.
     pub lex: TypeConId,
     /// `lex_first`: the first measure goes down.
     pub lex_first: CtorId,
@@ -80,12 +80,12 @@ pub struct Fx {
     /// `Token`, a `linear type` with no constructor: a value of it is used once,
     /// and it has no size.
     pub token: GlobalId,
-    /// `u64`, `Integer(.Unsigned, .W64)`: a type of the backend's table,
+    /// `u64`, `MachineInteger(.Unsigned, .Bits64)`: a type of the backend's table,
     /// so it has a size.
     pub u64: GlobalId,
     /// `Accessible(T, less, x)`, the fuel of a `decreases` (`lang.md` 2.8).
     pub acc_type: TypeConId,
-    /// `acc(below)`, its one constructor.
+    /// `accessible(below)`, its one constructor.
     pub acc: CtorId,
     order: Vec<GlobalId>,
     erased: Vec<bool>,
@@ -101,12 +101,12 @@ impl Fx {
         let mut order = Vec::new();
         let mut erased = Vec::new();
 
-        // Nat = type Nat { zero; succ(free pred: Nat); };
-        let nat = b.declare_type("Nat", &[], &[]);
+        // Natural = type Natural { zero; succ(free pred: Natural); };
+        let nat = b.declare_type("Natural", &[], &[]);
         let zero = b.declare_ctor(nat, "zero", &[], &[]);
         let nat_ty = b.type_con(nat);
-        let pred = b.binder(Mark::Many, "pred", nat_ty);
-        let succ = b.declare_ctor(nat, "succ", &[pred], &[]);
+        let pred = b.binder(Mark::Many, "predecessor", nat_ty);
+        let succ = b.declare_ctor(nat, "successor", &[pred], &[]);
 
         // Unit = free type { unit; }; Empty = type { };
         let unit_ty = b.declare_type_of("Unit", &[], &[], Some(Class::Many));
@@ -118,15 +118,15 @@ impl Fx {
         let yes = b.declare_ctor(boolean, "yes", &[], &[]);
         let no = b.declare_ctor(boolean, "no", &[], &[]);
 
-        // Le = type Le(m: Nat, n: Nat) {
-        //     le_refl: Le(m, m);
-        //     le_step(k: Nat, rest: Le(m, k)): Le(m, succ(k));
+        // NaturalLessOrEqual = type NaturalLessOrEqual(m: Natural, n: Natural) {
+        //     view_less_or_equal_is_reflexive: NaturalLessOrEqual(m, m);
+        //     le_step(k: Natural, rest: NaturalLessOrEqual(m, k)): NaturalLessOrEqual(m, succ(k));
         // };
         let m = b.erased("m", nat_ty);
         let n = b.erased("n", nat_ty);
-        let le = b.declare_type("Le", &[m], &[n]);
+        let le = b.declare_type("NaturalLessOrEqual", &[m], &[n]);
         let m_in_refl = b.var(0);
-        let le_refl = b.declare_ctor(le, "le_refl", &[], &[m_in_refl]);
+        let le_refl = b.declare_ctor(le, "view_less_or_equal_is_reflexive", &[], &[m_in_refl]);
         let k = b.erased("k", nat_ty);
         // `rest` stands under [m, k].
         let le_head = b.type_con(le);
@@ -140,7 +140,7 @@ impl Fx {
         let succ_k = b.app(succ_head, &[k_in_result]);
         let _ = b.declare_ctor(le, "le_step", &[k, rest], &[succ_k]);
 
-        // Lt = function (m: Nat, n: Nat) -> Type { Le(succ(m), n); };
+        // NaturalLess = function (m: Natural, n: Natural) -> Type { NaturalLessOrEqual(succ(m), n); };
         let sort = b.sort();
         let lt_ty = b.pi(&[m, n], sort);
         let succ_head = b.ctor(succ);
@@ -150,7 +150,7 @@ impl Fx {
         let le_head = b.type_con(le);
         let lt_body = b.app(le_head, &[succ_m, n_in_lt]);
         let lt_value = b.lam(&[m, n], lt_body);
-        let lt = b.define("Lt", lt_ty, lt_value);
+        let lt = b.define("NaturalLess", lt_ty, lt_value);
         order.push(lt);
         // A function to `Type` is erased (`lang.md` 1.3, rule 3).
         erased.push(true);
@@ -166,7 +166,7 @@ impl Fx {
         let left_in_refl = b.var(0);
         let _ = b.declare_ctor(eq, "refl", &[], &[left_in_refl]);
 
-        // Lex = type (
+        // Lexicographic = type (
         //     A: Type, B: Type,
         //     less_a: function (small: A, big: A) -> ghost Type,
         //     less_b: function (small: B, big: B) -> ghost Type,
@@ -218,7 +218,7 @@ impl Fx {
             b.erased("big", ty)
         };
         let lex = b.declare_type(
-            "Lex",
+            "Lexicographic",
             &[a_param, b_param, less_a, less_b, small_param, big_param],
             &[],
         );
@@ -279,13 +279,13 @@ impl Fx {
         erased.push(true);
 
         // extern Integer: function (sign: Sign, width: Width) -> free Type;
-        // u64 = Integer(.Unsigned, .W64);
+        // u64 = MachineInteger(.Unsigned, .Bits64);
         let u64 = b.integers();
         let integer = b
             .signature
             .builtins()
             .global(Known::MachineInteger)
-            .expect("`integers` sets `Integer`");
+            .expect("`integers` sets `MachineInteger`");
         order.push(integer);
         // A function to `Type` is erased (`lang.md` 1.3, rule 3).
         erased.push(true);
@@ -293,14 +293,14 @@ impl Fx {
         order.push(u64);
         erased.push(true);
 
-        // Cell = type (T: Type) { Uninit; Init(value: T); };
+        // Cell = type (T: Type) { Uninitialized; Initialized(value: T); };
         let sort = b.sort();
         let t = b.erased("T", sort);
         let cell = b.declare_type("Content", &[t], &[]);
-        let uninit = b.declare_ctor(cell, "Uninit", &[], &[]);
+        let uninit = b.declare_ctor(cell, "Uninitialized", &[], &[]);
         let t_in_value = b.var(0);
         let value = b.erased("value", t_in_value);
-        let init = b.declare_ctor(cell, "Init", &[value], &[]);
+        let init = b.declare_ctor(cell, "Initialized", &[value], &[]);
 
         // Acc = type Acc(T: Type, less: function (small: T, big: T) -> ghost Type,
         //     x: T) {
@@ -337,7 +337,7 @@ impl Fx {
         let below_result = b.app(acc_head, &[t_in_result, less_in_result, y_in_result]);
         let below_ty = b.pi(&[y, smaller], below_result);
         let below = b.erased("below", below_ty);
-        let acc = b.declare_ctor(acc_type, "acc", &[below], &[]);
+        let acc = b.declare_ctor(acc_type, "accessible", &[below], &[]);
 
         let builtins = b.signature.builtins_mut();
         builtins.set(Known::PreludeNat, Found::Type(nat));
@@ -451,7 +451,7 @@ impl Fx {
         self.b.add(Term::Sort(level, SortClass::Any))
     }
 
-    /// The type `Nat`.
+    /// The type `Natural`.
     pub fn nat_ty(&mut self) -> TermId {
         self.b.type_con(self.nat)
     }
@@ -466,7 +466,7 @@ impl Fx {
         self.b.u64_lit(value)
     }
 
-    /// A closed `Nat` literal.
+    /// A closed `Natural` literal.
     pub fn lit(&mut self, value: u64) -> TermId {
         self.b.nat_lit(value)
     }
@@ -494,7 +494,7 @@ impl Fx {
         self.b.app(head, args)
     }
 
-    /// `succ(term)`.
+    /// `successor(term)`.
     pub fn succ_of(&mut self, term: TermId) -> TermId {
         self.ctor_app(self.succ, &[term])
     }
@@ -507,12 +507,12 @@ impl Fx {
         self.type_app(eq, &[ty, a, b])
     }
 
-    /// `Le(a, b)`.
+    /// `NaturalLessOrEqual(a, b)`.
     pub fn le_of(&mut self, a: TermId, b: TermId) -> TermId {
         self.type_app(self.le, &[a, b])
     }
 
-    /// `Lt(a, b)`.
+    /// `NaturalLess(a, b)`.
     pub fn lt_of(&mut self, a: TermId, b: TermId) -> TermId {
         self.call(self.lt, &[a, b])
     }
@@ -1023,7 +1023,7 @@ fn shift_from(b: &mut Builder, term: TermId, by: u32, cutoff: u32) -> TermId {
             data.body = shift_from(b, data.body, by, cutoff + len + 1);
             Term::Fix(b.store.add_fix(data))
         }
-        _ => panic!("no fixture shifts an array, a list or a const yet"),
+        _ => panic!("no fixture shifts an array, a list or a constant yet"),
     };
     b.add_at(made, origin)
 }

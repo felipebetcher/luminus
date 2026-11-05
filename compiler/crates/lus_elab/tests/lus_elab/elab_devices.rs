@@ -1,5 +1,5 @@
 //! The registers of the hardware (`lang.md` 2.2, 4.2 and 4.6), from source.
-//! A declared value whose type is a `Ref(T)` is an address the linker gives,
+//! A declared value whose type is a `Pointer(T)` is an address the linker gives,
 //! and its `Device`, whole, is in scope in `main` from its first statement.
 //! `device.read` and `device.write` take any part of it and give it back. A
 //! value read has no fact, no access is at a declared value, and a `Device`
@@ -14,11 +14,11 @@ const FILE: &str = "elab_devices";
 /// The names a test writes bare, and the register every program here has.
 const NAMES: &str = "\
 memory = std.memory;
-(Ref, Part, Access) = std.memory;
-(Host, Str, puts) = std.effects;
+(Pointer, Part, Access) = std.memory;
+(Host, Text, puts) = std.effects;
 device = std.device;
 (Device) = std.device;
-pub extern UART0: Ref(u64);
+public external UART0: Pointer(u64);
 ";
 
 fn run(text: &str) -> Out {
@@ -46,13 +46,13 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
 fn a_register_is_written_and_read_in_main() {
     let out = passes(
         "a_register_is_written_and_read_in_main",
-        "pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
+        "public main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   device.write(at = UART0, value = 7);\n\
          \x20   got = device.read(at = UART0).got;\n\
          \x20   device.write(at = UART0, value = got);\n\
          };\n",
     );
-    assert!(out.dump.contains("UART0 : Ref(u64)"), "{}", out.dump);
+    assert!(out.dump.contains("UART0 : Pointer(u64)"), "{}", out.dump);
     // The `Device` starts whole.
     assert!(
         out.dump
@@ -63,15 +63,15 @@ fn a_register_is_written_and_read_in_main() {
 }
 
 /// Each declared value has its own `Device`, and one of another type than
-/// a `Ref(T)` has none.
+/// a `Pointer(T)` has none.
 #[test]
 fn each_register_has_its_own_device() {
     let out = passes(
         "each_register_has_its_own_device",
-        "pub Pair = type { Pair(x: u64, y: u64) };\n\
-         pub extern UART1: Ref(Pair);\n\
-         extern unit: Unit;\n\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
+        "public Pair = type { Pair(x: u64, y: u64) };\n\
+         public external UART1: Pointer(Pair);\n\
+         external unit: Unit;\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   device.write(at = UART0, value = 7);\n\
          };\n",
     );
@@ -96,7 +96,7 @@ fn a_program_does_not_make_a_device() {
     fails(
         "a_program_does_not_make_a_device",
         "LUS1005",
-        "pub forge = tracked function () -> (held: Device(UART0)) {\n\
+        "public forge = tracked function () -> (held: Device(UART0)) {\n\
          \x20   (held = .Device)\n\
          };\n",
     );
@@ -108,7 +108,7 @@ fn a_program_does_not_take_a_device_apart() {
     fails(
         "a_program_does_not_take_a_device_apart",
         "LUS2024",
-        "pub drop = tracked function (held: Device(UART0)) -> Unit {\n\
+        "public drop = tracked function (held: Device(UART0)) -> Unit {\n\
          \x20   .Device = held;\n\
          \x20   .Unit\n\
          };\n",
@@ -124,21 +124,21 @@ fn a_private_token_is_not_built_in_its_own_module() {
     fails(
         "a_private_token_is_not_built_in_its_own_module",
         "LUS4018",
-        "pub Token = tracked type { Token };\n\
-         pub make = tracked function () -> (made: Token) {\n\
+        "public Token = tracked type { Token };\n\
+         public make = tracked function () -> (made: Token) {\n\
          };\n",
     );
     passes(
         "a_private_token_is_written_in_its_own_module",
-        "pub Token = tracked type { Token };\n\
-         pub make = tracked function () -> (made: Token) {\n\
+        "public Token = tracked type { Token };\n\
+         public make = tracked function () -> (made: Token) {\n\
          \x20   (made = .Token)\n\
          };\n",
     );
     passes(
         "an_exported_token_is_built",
-        "pub Token = tracked type { pub Token };\n\
-         pub make = tracked function () -> (made: Token) {\n\
+        "public Token = tracked type { public Token };\n\
+         public make = tracked function () -> (made: Token) {\n\
          };\n",
     );
 }
@@ -147,17 +147,17 @@ fn a_private_token_is_not_built_in_its_own_module() {
 /// A `Host` is not.
 #[test]
 fn a_device_is_objective() {
-    const NEED: &str = "pub need = function (P: tracked Type, objective: Objective(P)) -> Unit {\n\
+    const NEED: &str = "public need = function (P: tracked Type, objective: Objective(P)) -> Unit {\n\
          \x20   .Unit\n\
          };\n";
     passes(
         "a_device_is_objective",
-        &format!("{NEED}pub probe = function () -> Unit {{ need(_, P = Device(UART0)) }};\n"),
+        &format!("{NEED}public probe = function () -> Unit {{ need(_, P = Device(UART0)) }};\n"),
     );
     fails(
         "a_host_is_not_objective",
         "LUS3007",
-        &format!("{NEED}pub probe = function () -> Unit {{ need(_, P = Host(.Nil)) }};\n"),
+        &format!("{NEED}public probe = function () -> Unit {{ need(_, P = Host(.Nil)) }};\n"),
     );
 }
 
@@ -168,7 +168,7 @@ fn a_value_read_has_no_fact() {
     let out = fails(
         "a_value_read_has_no_fact",
         "LUS3001",
-        "pub zero = function (held: Device(UART0)) -> (x: u64, zero: nat(x) == 0, held) {\n\
+        "public zero = function (held: Device(UART0)) -> (x: u64, zero: natural(x) == 0, held) {\n\
          \x20   got = device.read(at = UART0).got;\n\
          \x20   (x = got)\n\
          };\n",
@@ -183,8 +183,8 @@ fn two_reads_of_one_register_are_not_known_to_agree() {
     fails(
         "two_reads_of_one_register_are_not_known_to_agree",
         "LUS3001",
-        "pub twice = function (held: Device(UART0))\n\
-         \x20   -> (x: u64, y: u64, same: nat(x) == nat(y), held) {\n\
+        "public twice = function (held: Device(UART0))\n\
+         \x20   -> (x: u64, y: u64, same: natural(x) == natural(y), held) {\n\
          \x20   first = device.read(at = UART0).got;\n\
          \x20   second = device.read(at = UART0).got;\n\
          \x20   (x = first, y = second)\n\
@@ -198,15 +198,15 @@ fn two_reads_of_one_register_are_not_known_to_agree() {
 fn a_function_takes_the_device_and_gives_it_back() {
     let out = passes(
         "a_function_takes_the_device_and_gives_it_back",
-        "pub send = function (byte: u64, held: Device(UART0)) -> (held) {\n\
+        "public send = function (byte: u64, held: Device(UART0)) -> (held) {\n\
          \x20   device.write(at = UART0, value = byte);\n\
          };\n\
-         pub peek = function (part: Part, held: Device(UART0, part)) -> (got: u64, held) {\n\
+         public peek = function (part: Part, held: Device(UART0, part)) -> (got: u64, held) {\n\
          \x20   seen = device.read(at = UART0).got;\n\
          \x20   device.write(at = UART0, value = seen);\n\
          \x20   (got = seen)\n\
          };\n\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   send(byte = 65);\n\
          \x20   last = peek().got;\n\
          \x20   send(byte = last);\n\
@@ -222,7 +222,7 @@ fn a_function_that_is_not_main_does_not_leave_a_device() {
     fails(
         "a_function_that_is_not_main_does_not_leave_a_device",
         "LUS4001",
-        "pub lose = function (held: Device(UART0)) -> (got: u64) {\n\
+        "public lose = function (held: Device(UART0)) -> (got: u64) {\n\
          \x20   seen = device.read(at = UART0).got;\n\
          \x20   (got = seen)\n\
          };\n",
@@ -235,35 +235,35 @@ fn a_register_is_not_used_where_no_device_is_in_scope() {
     fails(
         "a_register_is_not_used_where_no_device_is_in_scope",
         "LUS4018",
-        "pub poke = function (byte: u64) -> (same: u64) {\n\
+        "public poke = function (byte: u64) -> (same: u64) {\n\
          \x20   device.write(at = UART0, value = byte);\n\
          \x20   (same = byte)\n\
          };\n",
     );
 }
 
-/// No `Access` is at a declared value, so `UART0.deref` finds nothing: a
+/// No `Access` is at a declared value, so `UART0.dereference` finds nothing: a
 /// register is read by `device.read` (`lang.md` 4.2).
 #[test]
 fn a_deref_of_a_declared_value_finds_no_access() {
     let out = fails(
         "a_deref_of_a_declared_value_finds_no_access",
         "LUS4018",
-        "pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
-         \x20   seen = UART0.deref;\n\
+        "public main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
+         \x20   seen = UART0.dereference;\n\
          };\n",
     );
     assert!(out.text.contains("Access(UART0"), "{}", out.text);
 }
 
-/// A write through `.deref` is refused the same way.
+/// A write through `.dereference` is refused the same way.
 #[test]
 fn a_write_through_the_deref_of_a_declared_value_finds_no_access() {
     fails(
         "a_write_through_the_deref_of_a_declared_value_finds_no_access",
         "LUS4018",
-        "pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
-         \x20   mut UART0.deref = 1;\n\
+        "public main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
+         \x20   mutable UART0.dereference = 1;\n\
          };\n",
     );
 }
@@ -274,7 +274,7 @@ fn a_write_through_the_deref_of_a_declared_value_finds_no_access() {
 fn a_device_is_split_by_part() {
     let out = passes(
         "a_device_is_split_by_part",
-        "pub halves = tracked function (held: Device(UART0))\n\
+        "public two_halves_sum_to_whole = tracked function (held: Device(UART0))\n\
          \x20   -> (a: Device(UART0, 1/2), b: Device(UART0, 1/2)) {\n\
          };\n",
     );
@@ -291,7 +291,7 @@ fn a_device_is_split_by_part() {
 fn two_parts_of_a_device_are_joined() {
     let out = passes(
         "two_parts_of_a_device_are_joined",
-        "pub whole = tracked function (a: Device(UART0, 1/2), b: Device(UART0, 1/2))\n\
+        "public whole = tracked function (a: Device(UART0, 1/2), b: Device(UART0, 1/2))\n\
          \x20   -> (held: Device(UART0)) {\n\
          };\n",
     );
@@ -304,14 +304,14 @@ fn two_parts_of_a_device_are_joined() {
 fn main_lends_a_half_and_joins_it_back() {
     let out = passes(
         "main_lends_a_half_and_joins_it_back",
-        "pub peek = function (held: Device(UART0, 1/2)) -> (got: u64, held) {\n\
+        "public peek = function (held: Device(UART0, 1/2)) -> (got: u64, held) {\n\
          \x20   seen = device.read(at = UART0).got;\n\
          \x20   (got = seen)\n\
          };\n\
-         pub send = function (byte: u64, held: Device(UART0)) -> (held) {\n\
+         public send = function (byte: u64, held: Device(UART0)) -> (held) {\n\
          \x20   device.write(at = UART0, value = byte);\n\
          };\n\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   last = peek().got;\n\
          \x20   send(byte = last);\n\
          };\n",
@@ -326,10 +326,10 @@ fn the_whole_device_is_not_found_where_a_half_is_held() {
     fails(
         "the_whole_device_is_not_found_where_a_half_is_held",
         "LUS4019",
-        "pub send = function (byte: u64, held: Device(UART0)) -> (held) {\n\
+        "public send = function (byte: u64, held: Device(UART0)) -> (held) {\n\
          \x20   device.write(at = UART0, value = byte);\n\
          };\n\
-         pub try = function (half: Device(UART0, 1/2)) -> (half) {\n\
+         public try = function (half: Device(UART0, 1/2)) -> (half) {\n\
          \x20   send(byte = 1);\n\
          };\n",
     );
@@ -342,16 +342,16 @@ fn the_whole_device_is_not_found_where_a_half_is_held() {
 fn the_address_of_a_register_of_a_block_is_a_value_form() {
     let out = passes(
         "the_address_of_a_register_of_a_block_is_a_value_form",
-        "pub Registers = type { Registers(status: u64, data: u64) };\n\
-         pub extern BLOCK: Ref(Registers);\n\
-         pub status_at = BLOCK.status.ref;\n\
-         pub same: Equal(status_at, BLOCK.status.ref) = .Refl;\n\
-         pub data_at = function () -> Ref(u64) {\n\
-         \x20   BLOCK.data.ref\n\
+        "public Registers = type { Registers(status: u64, data: u64) };\n\
+         public external BLOCK: Pointer(Registers);\n\
+         public status_at = BLOCK.status.pointer;\n\
+         public same: Equal(status_at, BLOCK.status.pointer) = .Reflexivity;\n\
+         public data_at = function () -> Pointer(u64) {\n\
+         \x20   BLOCK.data.pointer\n\
          };\n",
     );
-    assert!(out.dump.contains("status_at : Ref(u64)"), "{}", out.dump);
-    assert!(out.dump.contains("BLOCK.data.ref"), "{}", out.dump);
+    assert!(out.dump.contains("status_at : Pointer(u64)"), "{}", out.dump);
+    assert!(out.dump.contains("BLOCK.data.pointer"), "{}", out.dump);
 }
 
 // ---- a `Device` cut and mended by field (`lang.md` 4.6) ---------------------------
@@ -359,10 +359,10 @@ fn the_address_of_a_register_of_a_block_is_a_value_form() {
 /// A block of two registers behind one declared value, and one with a
 /// block inside.
 const BLOCK: &str = "\
-pub Block = type { Block(status: u64, data: u64) };\n\
-pub Outer = type { Outer(first: u64, inner: Block) };\n\
-pub extern BLOCK: Ref(Block);\n\
-pub extern OUTER: Ref(Outer);\n";
+public Block = type { Block(status: u64, data: u64) };\n\
+public Outer = type { Outer(first: u64, inner: Block) };\n\
+public external BLOCK: Pointer(Block);\n\
+public external OUTER: Pointer(Outer);\n";
 
 /// A register of a block is written and read at its own address: the
 /// `Device` of the block is cut by field, with no shell, and `main` leaves
@@ -371,10 +371,10 @@ pub extern OUTER: Ref(Outer);\n";
 fn a_register_of_a_block_is_written_and_read() {
     let text = format!(
         "{BLOCK}\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
-         \x20   device.write(at = BLOCK.status.ref, value = 1);\n\
-         \x20   got = device.read(at = BLOCK.data.ref).got;\n\
-         \x20   device.write(at = BLOCK.data.ref, value = got);\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
+         \x20   device.write(at = BLOCK.status.pointer, value = 1);\n\
+         \x20   got = device.read(at = BLOCK.data.pointer).got;\n\
+         \x20   device.write(at = BLOCK.data.pointer, value = got);\n\
          }};\n"
     );
     let out = passes("a_register_of_a_block_is_written_and_read", &text);
@@ -384,12 +384,12 @@ fn a_register_of_a_block_is_written_and_read() {
         out.dump
     );
     assert!(
-        out.dump.contains("Device(u64, BLOCK.status.ref, 1)"),
+        out.dump.contains("Device(u64, BLOCK.status.pointer, 1)"),
         "{}",
         out.dump
     );
     assert!(
-        out.dump.contains("Device(u64, BLOCK.data.ref, 1)"),
+        out.dump.contains("Device(u64, BLOCK.data.pointer, 1)"),
         "{}",
         out.dump
     );
@@ -403,10 +403,10 @@ fn the_device_of_a_block_is_mended_from_its_fields() {
     let text = format!(
         "{BLOCK}\
          reset = function (held: Device(BLOCK)) -> (held) {{\n\
-         \x20   device.write(at = BLOCK.status.ref, value = 0);\n\
+         \x20   device.write(at = BLOCK.status.pointer, value = 0);\n\
          }};\n\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
-         \x20   device.write(at = BLOCK.status.ref, value = 1);\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
+         \x20   device.write(at = BLOCK.status.pointer, value = 1);\n\
          \x20   reset();\n\
          }};\n"
     );
@@ -421,11 +421,11 @@ fn a_block_inside_a_block_is_cut_and_mended() {
     let text = format!(
         "{BLOCK}\
          whole = function (held: Device(OUTER)) -> (held) {{\n\
-         \x20   device.write(at = OUTER.inner.data.ref, value = 3);\n\
+         \x20   device.write(at = OUTER.inner.data.pointer, value = 3);\n\
          }};\n"
     );
     let out = passes("a_block_inside_a_block_is_cut_and_mended", &text);
-    assert!(out.dump.contains("mend(OUTER.inner.ref, "), "{}", out.dump);
+    assert!(out.dump.contains("mend(OUTER.inner.pointer, "), "{}", out.dump);
     assert!(out.dump.contains("mend(OUTER, "), "{}", out.dump);
 }
 
@@ -436,13 +436,13 @@ fn a_part_of_a_block_is_cut_at_that_part() {
     let text = format!(
         "{BLOCK}\
          peek = function (held: Device(BLOCK, 1/2)) -> (got: u64, held) {{\n\
-         \x20   got = device.read(at = BLOCK.data.ref).got;\n\
+         \x20   got = device.read(at = BLOCK.data.pointer).got;\n\
          \x20   (got)\n\
          }};\n"
     );
     let out = passes("a_part_of_a_block_is_cut_at_that_part", &text);
     assert!(
-        out.dump.contains("Device(u64, BLOCK.data.ref, 1/2)"),
+        out.dump.contains("Device(u64, BLOCK.data.pointer, 1/2)"),
         "{}",
         out.dump
     );
@@ -454,8 +454,8 @@ fn a_part_of_a_block_is_cut_at_that_part() {
 fn the_device_of_one_field_does_not_answer_for_another() {
     let text = format!(
         "{BLOCK}\
-         poke = function (held: Device(BLOCK.status.ref)) -> (held) {{\n\
-         \x20   device.write(at = BLOCK.data.ref, value = 0);\n\
+         poke = function (held: Device(BLOCK.status.pointer)) -> (held) {{\n\
+         \x20   device.write(at = BLOCK.data.pointer, value = 0);\n\
          }};\n"
     );
     fails(
@@ -470,7 +470,7 @@ fn the_device_of_one_field_does_not_answer_for_another() {
 fn a_block_is_not_mended_where_a_field_is_missing() {
     let text = format!(
         "{BLOCK}\
-         extern keep: function (held: Device(BLOCK.status.ref)) -> Unit;\n\
+         external keep: function (held: Device(BLOCK.status.pointer)) -> Unit;\n\
          lose = function (held: Device(BLOCK)) -> (held) {{\n\
          \x20   keep();\n\
          }};\n"
@@ -492,7 +492,7 @@ fn a_block_is_not_mended_where_a_field_is_missing() {
 fn a_function_that_is_not_main_does_not_leave_the_device_of_a_field() {
     let text = format!(
         "{BLOCK}\
-         extern keep: function (held: Device(BLOCK.status.ref)) -> Unit;\n\
+         external keep: function (held: Device(BLOCK.status.pointer)) -> Unit;\n\
          lose = function (held: Device(BLOCK)) {{\n\
          \x20   keep();\n\
          }};\n"
@@ -507,19 +507,19 @@ fn a_function_that_is_not_main_does_not_leave_the_device_of_a_field() {
 /// A module that declares a block whose constructor only it sees, and the
 /// functions that cut its `Device` and mend it there.
 const REGS: &str = "\
-(Ref) = std.memory;\n\
+(Pointer) = std.memory;\n\
 (Device) = std.device;\n\
-pub Block = type { Block(status: u64, data: u64) };\n\
-pub extern BLOCK: Ref(Block);\n\
-pub reset = function (held: Device(BLOCK)) -> (held) {\n\
-\x20   std.device.write(at = BLOCK.status.ref, value = 0);\n\
+public Block = type { Block(status: u64, data: u64) };\n\
+public external BLOCK: Pointer(Block);\n\
+public reset = function (held: Device(BLOCK)) -> (held) {\n\
+\x20   std.device.write(at = BLOCK.status.pointer, value = 0);\n\
 };\n\
-pub apart = function (held: Device(BLOCK))\n\
-\x20   -> (status: Device(BLOCK.status.ref), data: Device(BLOCK.data.ref)) {\n\
-\x20   std.device.write(at = BLOCK.status.ref, value = 0);\n\
+public apart = function (held: Device(BLOCK))\n\
+\x20   -> (status: Device(BLOCK.status.pointer), data: Device(BLOCK.data.pointer)) {\n\
+\x20   std.device.write(at = BLOCK.status.pointer, value = 0);\n\
 };\n\
-pub status = function (held: Device(BLOCK.status.ref)) -> (held) {\n\
-\x20   std.device.write(at = BLOCK.status.ref, value = 0);\n\
+public status = function (held: Device(BLOCK.status.pointer)) -> (held) {\n\
+\x20   std.device.write(at = BLOCK.status.pointer, value = 0);\n\
 };\n";
 
 /// The `Device` of a block is mended from the `Device`s of its fields only
@@ -531,7 +531,7 @@ fn the_device_of_a_block_is_not_mended_outside_its_module() {
         &[("lib/regs.lus", REGS)],
         "regs = std.regs;\n\
          (Device) = std.device;\n\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   regs.apart();\n\
          \x20   regs.reset();\n\
          };\n",
@@ -557,7 +557,7 @@ fn the_device_of_a_block_is_not_cut_outside_its_module() {
         &[("lib/regs.lus", REGS)],
         "regs = std.regs;\n\
          (Device) = std.device;\n\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   regs.status();\n\
          };\n",
     );
@@ -588,16 +588,16 @@ fn the_device_of_a_block_is_not_cut_outside_its_module() {
 fn a_half_of_a_register_and_a_half_of_its_block_in_one_call() {
     let out = passes(
         "a_half_of_a_register_and_a_half_of_its_block_in_one_call",
-        "pub Block = type { Block(status: u64, data: u64) };\n\
-         pub extern BLOCK: Ref(Block);\n\
-         halves = function (one: Device(BLOCK.status.ref, 1/2), all: Device(BLOCK, 1/2))\n\
+        "public Block = type { Block(status: u64, data: u64) };\n\
+         public external BLOCK: Pointer(Block);\n\
+         two_halves_sum_to_whole = function (one: Device(BLOCK.status.pointer, 1/2), all: Device(BLOCK, 1/2))\n\
          \x20   -> (one, all) {\n\
          };\n\
          reset = function (held: Device(BLOCK)) -> (held) {\n\
          \x20   device.write(at = BLOCK, value = .Block(status = 0, data = 0));\n\
          };\n\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
-         \x20   halves();\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
+         \x20   two_halves_sum_to_whole();\n\
          \x20   reset();\n\
          };\n",
     );
@@ -624,18 +624,18 @@ fn a_half_of_a_register_and_a_half_of_its_block_in_one_call() {
 fn any_part_of_a_register_and_of_its_block_in_one_call() {
     let out = passes(
         "any_part_of_a_register_and_of_its_block_in_one_call",
-        "pub Block = type { Block(status: u64, data: u64) };\n\
-         pub extern BLOCK: Ref(Block);\n\
-         register_first = function (p: Part, q: Part, one: Device(BLOCK.status.ref, p), all: Device(BLOCK, q))\n\
+        "public Block = type { Block(status: u64, data: u64) };\n\
+         public external BLOCK: Pointer(Block);\n\
+         register_first = function (p: Part, q: Part, one: Device(BLOCK.status.pointer, p), all: Device(BLOCK, q))\n\
          \x20   -> (one, all) {\n\
          };\n\
-         block_first = function (q: Part, p: Part, all: Device(BLOCK, q), one: Device(BLOCK.status.ref, p))\n\
+         block_first = function (q: Part, p: Part, all: Device(BLOCK, q), one: Device(BLOCK.status.pointer, p))\n\
          \x20   -> (all, one) {\n\
          };\n\
          reset = function (held: Device(BLOCK)) -> (held) {\n\
          \x20   device.write(at = BLOCK, value = .Block(status = 0, data = 0));\n\
          };\n\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   register_first();\n\
          \x20   reset();\n\
          \x20   block_first();\n\
@@ -663,30 +663,30 @@ fn any_part_of_a_register_and_of_its_block_in_one_call() {
 #[test]
 fn a_register_is_read_at_a_type_every_number_is_a_value_of() {
     let out = run("(Unaligned) = std.bytes;\n\
-         pub Frame = type { Frame(kind: u8, length: Unaligned(u32), body: Array(u16, 3)) };\n\
-         pub extern FRAME: Ref(Frame);\n\
-         pub extern PAIR: Ref((low: u8, high: u64));\n\
-         pub extern RAW: Ref(Array(Byte, 4));\n\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
+         public Frame = type { Frame(kind: u8, length: Unaligned(u32), body: Array(u16, 3)) };\n\
+         public external FRAME: Pointer(Frame);\n\
+         public external PAIR: Pointer((low: u8, high: u64));\n\
+         public external RAW: Pointer(Array(Byte, 4));\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   frame = device.read(at = FRAME).got;\n\
          \x20   pair = device.read(at = PAIR).got;\n\
          \x20   raw = device.read(at = RAW).got;\n\
-         \x20   body = device.read(at = FRAME.body.ref).got;\n\
-         \x20   length = device.read(at = FRAME.length.ref).got;\n\
+         \x20   body = device.read(at = FRAME.body.pointer).got;\n\
+         \x20   length = device.read(at = FRAME.length.pointer).got;\n\
          };\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
 }
 
-/// Read at a `Ref`, the bits would be an address that nothing bounds, the
+/// Read at a `Pointer`, the bits would be an address that nothing bounds, the
 /// null one among them.
 #[test]
 fn a_register_is_not_read_at_an_address() {
     let out = fails(
         "a_register_is_not_read_at_an_address",
         "LUS3005",
-        "pub extern POINTER: Ref(Ref(u64));\n\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
+        "public external POINTER: Pointer(Pointer(u64));\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   at = device.read(at = POINTER).got;\n\
          };\n",
     );
@@ -704,24 +704,24 @@ fn a_register_is_not_read_at_a_type_with_a_tag() {
     let out = fails(
         "a_register_is_not_read_at_a_type_with_a_tag",
         "LUS3005",
-        "pub Shape = type { Dot, Line(length: u8) };\n\
-         pub extern SHAPE: Ref(Shape);\n\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
+        "public Shape = type { Dot, Line(length: u8) };\n\
+         public external SHAPE: Pointer(Shape);\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   shape = device.read(at = SHAPE).got;\n\
          };\n",
     );
     assert!(out.text.contains("the type asks a tag"), "{}", out.text);
 }
 
-/// The niche of `Option(Ref(u64))` is an address or zero, and the bits may
+/// The niche of `Option(Pointer(u64))` is an address or zero, and the bits may
 /// be neither.
 #[test]
 fn a_register_is_not_read_at_a_type_of_the_niche_shape() {
     let out = fails(
         "a_register_is_not_read_at_a_type_of_the_niche_shape",
         "LUS3005",
-        "pub extern LINK: Ref(Option(Ref(u64)));\n\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
+        "public external LINK: Pointer(Option(Pointer(u64)));\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   link = device.read(at = LINK).got;\n\
          };\n",
     );
@@ -736,18 +736,18 @@ fn a_register_is_not_read_at_a_type_of_the_niche_shape() {
 /// beside it are.
 #[test]
 fn a_field_of_a_block_that_is_an_address_is_not_read() {
-    let block = "pub Mixed = type { pub Mixed(count: u64, next: Ref(u64)) };\n\
-         pub extern MIXED: Ref(Mixed);\n";
+    let block = "public Mixed = type { public Mixed(count: u64, next: Pointer(u64)) };\n\
+         public external MIXED: Pointer(Mixed);\n";
     let out = run(&format!(
-        "{block}pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
-         \x20   count = device.read(at = MIXED.count.ref).got;\n\
+        "{block}public main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
+         \x20   count = device.read(at = MIXED.count.pointer).got;\n\
          }};\n"
     ));
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
-    for field in ["MIXED", "MIXED.next.ref"] {
+    for field in ["MIXED", "MIXED.next.pointer"] {
         let out = run(&format!(
-            "{block}pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
+            "{block}public main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
              \x20   got = device.read(at = {field}).got;\n\
              }};\n"
         ));
@@ -763,17 +763,17 @@ fn a_generic_read_takes_the_premise_and_passes_it_on() {
     let lacks = fails(
         "a_register_is_not_read_at_a_type_that_is_not_known",
         "LUS3005",
-        "pub fetch = function (T: free Type, at: Ref(T), held: Device(at)) -> (got: T, held) {\n\
+        "public fetch = function (T: free Type, at: Pointer(T), held: Device(at)) -> (got: T, held) {\n\
          \x20   device.read(at)\n\
          };\n",
     );
     assert!(lacks.text.contains("the layout of `T`"), "{}", lacks.text);
     let out = run("(Plain) = std.bytes;\n\
-         pub fetch = function (T: free Type, at: Ref(T), held: Device(at), plain: Plain(T))\n\
+         public fetch = function (T: free Type, at: Pointer(T), held: Device(at), plain: Plain(T))\n\
          \x20   -> (got: T, held) {\n\
          \x20   device.read(at, plain = plain)\n\
          };\n\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   got = fetch(at = UART0).got;\n\
          };\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
@@ -786,28 +786,28 @@ fn a_generic_read_takes_the_premise_and_passes_it_on() {
 /// declarations `more`.
 fn read_whole(more: &str, ty: &str) -> Out {
     run(&format!(
-        "{more}pub extern BUF: Ref({ty});\n\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
+        "{more}public external BUF: Pointer({ty});\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
          \x20   got = device.read(at = BUF).got;\n\
          }};\n"
     ))
 }
 
-/// The proof of `Plain` at an array is `plain_array` of the proof at its
+/// The proof of `Plain` at an array is `array_of_plain_is_plain` of the proof at its
 /// element: the cell is read once, under the two binders of `Plain`, and no
 /// cell of the array is written out.
 #[test]
 fn an_array_is_plain_by_the_proof_at_its_element() {
     let out = passes(
         "an_array_is_plain_by_the_proof_at_its_element",
-        "pub extern REGS: Ref(Array(u64, 4));\n\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
+        "public external REGS: Pointer(Array(u64, 4));\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   got = device.read(at = REGS).got;\n\
          };\n",
     );
-    assert!(out.dump.contains("plain_array(u64, 4, "), "{}", out.dump);
+    assert!(out.dump.contains("array_of_plain_is_plain(u64, 4, "), "{}", out.dump);
     assert_eq!(
-        out.dump.matches("read_numbers_at(").count(),
+        out.dump.matches("numbers_at_read_as_integer(").count(),
         1,
         "{}",
         out.dump
@@ -821,29 +821,29 @@ fn an_array_of_many_cells_is_plain() {
     let out = read_whole("", "Array(u64, 5000)");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
-    assert!(out.dump.contains("plain_array(u64, 5000, "), "{}", out.dump);
+    assert!(out.dump.contains("array_of_plain_is_plain(u64, 5000, "), "{}", out.dump);
     assert_eq!(
-        out.dump.matches("read_numbers_at(").count(),
+        out.dump.matches("numbers_at_read_as_integer(").count(),
         1,
         "{}",
         out.dump
     );
 }
 
-/// At an array of arrays the proof at the element is `plain_array` again.
+/// At an array of arrays the proof at the element is `array_of_plain_is_plain` again.
 #[test]
 fn an_array_of_arrays_is_plain_by_the_proof_at_the_inner_element() {
     let out = read_whole("", "Array(Array(u8, 3), 1000)");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
     assert!(
-        out.dump.contains("plain_array(Array(u8, 3), 1000, "),
+        out.dump.contains("array_of_plain_is_plain(Array(u8, 3), 1000, "),
         "{}",
         out.dump
     );
-    assert!(out.dump.contains("plain_array(u8, 3, "), "{}", out.dump);
+    assert!(out.dump.contains("array_of_plain_is_plain(u8, 3, "), "{}", out.dump);
     assert_eq!(
-        out.dump.matches("read_numbers_at(").count(),
+        out.dump.matches("numbers_at_read_as_integer(").count(),
         1,
         "{}",
         out.dump
@@ -855,18 +855,18 @@ fn an_array_of_arrays_is_plain_by_the_proof_at_the_inner_element() {
 #[test]
 fn an_array_of_records_of_integers_is_plain() {
     let out = read_whole(
-        "pub Point = type { pub Point(x: u32, y: u16, z: u8) };\n",
+        "public Point = type { public Point(x: u32, y: u16, z: u8) };\n",
         "Array(Point, 1000)",
     );
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
     assert!(
-        out.dump.contains("plain_array(Point, 1000, "),
+        out.dump.contains("array_of_plain_is_plain(Point, 1000, "),
         "{}",
         out.dump
     );
     assert_eq!(
-        out.dump.matches("read_numbers_at(").count(),
+        out.dump.matches("numbers_at_read_as_integer(").count(),
         3,
         "{}",
         out.dump
@@ -880,8 +880,8 @@ fn an_array_of_addresses_is_not_read() {
     let out = fails(
         "an_array_of_addresses_is_not_read",
         "LUS3005",
-        "pub extern LINKS: Ref(Array(Ref(u64), 5000));\n\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
+        "public external LINKS: Pointer(Array(Pointer(u64), 5000));\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   got = device.read(at = LINKS).got;\n\
          };\n",
     );
@@ -896,7 +896,7 @@ fn an_array_of_addresses_is_not_read() {
 // ---- a `Device` cut and mended by range and by cell (`lang.md` 4.6) -------------
 
 /// An array of four registers behind one declared value.
-const ARRAY: &str = "pub extern REGS: Ref(Array(u64, 4));\n";
+const ARRAY: &str = "public external REGS: Pointer(Array(u64, 4));\n";
 
 /// A register of an array is written at its own address: the `Device` of
 /// the array is cut at the index around the register, as an access is, and
@@ -906,8 +906,8 @@ const ARRAY: &str = "pub extern REGS: Ref(Array(u64, 4));\n";
 fn a_register_of_an_array_is_written_at_its_index() {
     let text = format!(
         "{ARRAY}\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
-         \x20   device.write(at = REGS[2].ref, value = 7);\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
+         \x20   device.write(at = REGS[2].pointer, value = 7);\n\
          }};\n"
     );
     let out = passes("a_register_of_an_array_is_written_at_its_index", &text);
@@ -924,8 +924,8 @@ fn a_register_of_an_array_is_written_at_its_index() {
         out.dump
     );
     // A `Device` has no content: nothing is spelled.
-    assert!(!out.dump.contains("take_one("), "{}", out.dump);
-    assert!(!out.dump.contains("array_len("), "{}", out.dump);
+    assert!(!out.dump.contains("one_cell_at_index_is_its_content("), "{}", out.dump);
+    assert!(!out.dump.contains("array_length("), "{}", out.dump);
 }
 
 /// A register is read at an index the program proves below the length,
@@ -936,16 +936,16 @@ fn a_register_read_at_a_proved_index_is_mended_into_the_array() {
     let text = format!(
         "{ARRAY}\
          reset = function (held: Device(REGS)) -> (held) {{\n\
-         \x20   device.write(at = REGS[0].ref, value = 0);\n\
+         \x20   device.write(at = REGS[0].pointer, value = 0);\n\
          }};\n\
-         peek = function (i: u64, below: nat(i) < 4, held: Device(REGS)) -> (got: u64, held) {{\n\
-         \x20   seen = device.read(at = REGS[i].ref).got;\n\
+         peek = function (i: u64, below: natural(i) < 4, held: Device(REGS)) -> (got: u64, held) {{\n\
+         \x20   seen = device.read(at = REGS[i].pointer).got;\n\
          \x20   (got = seen)\n\
          }};\n\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
-         \x20   device.write(at = REGS[2].ref, value = 7);\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
+         \x20   device.write(at = REGS[2].pointer, value = 7);\n\
          \x20   i: u64 = 3;\n\
-         \x20   got = device.read(at = REGS[i].ref).got;\n\
+         \x20   got = device.read(at = REGS[i].pointer).got;\n\
          \x20   last = peek(i = 1).got;\n\
          \x20   reset();\n\
          }};\n"
@@ -970,10 +970,10 @@ fn a_register_read_at_a_proved_index_is_mended_into_the_array() {
 fn a_function_writes_a_register_of_a_range_it_takes() {
     let text = format!(
         "{ARRAY}\
-         poke = function (at: Ref(Array(u64, 2)), held: Device(at)) -> (held) {{\n\
-         \x20   device.write(at = at[1].ref, value = 9);\n\
+         poke = function (at: Pointer(Array(u64, 2)), held: Device(at)) -> (held) {{\n\
+         \x20   device.write(at = at[1].pointer, value = 9);\n\
          }};\n\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
          \x20   (piece) = memory.slice(at = REGS, from = 1, count = 2);\n\
          \x20   poke(at = piece);\n\
          }};\n"
@@ -993,8 +993,8 @@ fn a_function_writes_a_register_of_a_range_it_takes() {
 fn the_device_of_one_register_of_an_array_does_not_answer_for_another() {
     let text = format!(
         "{ARRAY}\
-         poke = function (held: Device(REGS[1].ref)) -> (held) {{\n\
-         \x20   device.write(at = REGS[2].ref, value = 0);\n\
+         poke = function (held: Device(REGS[1].pointer)) -> (held) {{\n\
+         \x20   device.write(at = REGS[2].pointer, value = 0);\n\
          }};\n"
     );
     fails(
@@ -1009,7 +1009,7 @@ fn the_device_of_one_register_of_an_array_does_not_answer_for_another() {
 fn an_array_of_registers_is_not_mended_where_a_register_is_missing() {
     let text = format!(
         "{ARRAY}\
-         extern keep: function (held: Device(REGS[3].ref)) -> Unit;\n\
+         external keep: function (held: Device(REGS[3].pointer)) -> Unit;\n\
          lose = function (held: Device(REGS)) -> (held) {{\n\
          \x20   keep();\n\
          }};\n"
@@ -1027,13 +1027,13 @@ fn an_array_of_registers_is_not_mended_where_a_register_is_missing() {
 /// the block first and then the array.
 #[test]
 fn a_field_of_a_block_in_an_array_of_registers_is_cut_and_mended() {
-    let text = "pub Block = type { Block(status: u64, data: u64) };\n\
-         pub extern BANK: Ref(Array(Block, 2));\n\
+    let text = "public Block = type { Block(status: u64, data: u64) };\n\
+         public external BANK: Pointer(Array(Block, 2));\n\
          reset = function (held: Device(BANK)) -> (held) {\n\
-         \x20   device.write(at = BANK[0].status.ref, value = 0);\n\
+         \x20   device.write(at = BANK[0].status.pointer, value = 0);\n\
          };\n\
-         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
-         \x20   device.write(at = BANK[1].data.ref, value = 3);\n\
+         public main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
+         \x20   device.write(at = BANK[1].data.pointer, value = 3);\n\
          \x20   reset();\n\
          };\n";
     let out = passes(

@@ -4,25 +4,25 @@
 // (lang.md 1.2, 2.5).
 
 (Host, puts) = std.effects;
-(Allocator, Ref, Part, malloc, heap_instance) = std.memory;
+(Allocator, Pointer, Part, malloc, heap_instance) = std.memory;
 
-law = function (n: Nat) -> 0 + n == n { .Refl };
+law = function (n: Natural) -> 0 + n == n { .Reflexivity };
 
-of_a_record = function (A: ghost Allocator, inst: A.Instance, at: Ref(u64), part: Part) -> u64 {
-    proof: function (u: Unit) -> Objective(A.Owned(inst, at, part)) = function (u) { A.objective(inst, at, part) };
+of_a_record = function (A: ghost Allocator, instance: A.Instance, at: Pointer(u64), part: Part) -> u64 {
+    proof: function (u: Unit) -> Objective(A.Owned(instance, at, part)) = function (u) { A.objective(instance, at, part) };
     1
 };
 
-in_a_tuple = function (k: Nat, given: u64) -> u64 {
+in_a_tuple = function (k: Natural, given: u64) -> u64 {
     pair: (n: u64, f: function (u: Unit) -> 0 + k == k) = (n = given, f = function (u) { law(n = k) });
     pair.n
 };
 
-in_a_result = function (k: Nat, given: u64) -> (n: u64, f: function (u: Unit) -> 0 + k == k) {
+in_a_result = function (k: Natural, given: u64) -> (n: u64, f: function (u: Unit) -> 0 + k == k) {
     (n = given, f = function (u) { law(n = k) })
 };
 
-in_a_loop = function (k: Nat, count: u64) -> u64 {
+in_a_loop = function (k: Natural, count: u64) -> u64 {
     loop (i: u64 = 0, f: function (u: Unit) -> 0 + k == k = function (u) { law(n = k) }) {
         match i < count {
             .Yes { self(i = i + 1, f = f) }
@@ -33,7 +33,7 @@ in_a_loop = function (k: Nat, count: u64) -> u64 {
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
     cell: u64 = 0;
-    a = of_a_record(at = cell.ref, A = malloc, inst = heap_instance, part = 1);
+    a = of_a_record(at = cell.pointer, A = malloc, instance = heap_instance, part = 1);
     b = in_a_tuple(given = a + 1, k = 5);
     (n = c) = in_a_result(given = b + 1, k = 5);
     d = in_a_loop(count = c + 1, k = 5);

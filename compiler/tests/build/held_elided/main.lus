@@ -20,7 +20,7 @@ passed = function (n: u64) -> Array(u64, 5000) { made(n) };
 // The cell is written, so it is a block of its own.
 changed = function (n: u64) -> Array(u64, 5000) {
     copy: Array(u64, 5000) = [n; 5000];
-    mut copy[0] = 9;
+    mutable copy[0] = 9;
     copy
 };
 
@@ -33,7 +33,7 @@ checks = function (done: List(Event), host: Host(done), n: u64) -> (host: Host(a
     match last(values = other) == 4 { .Yes { puts(text = "and the others it was made with"); } .No { puts(text = "the rest of the copy is wrong"); } };
     kept: Array(u64, 5000) = [n; 5000];
     local: Array(u64, 5000) = kept;
-    mut local[0] = 7;
+    mutable local[0] = 7;
     match first(values = local) == 7 { .Yes { puts(text = "a local written after it is filled is a copy of its own"); } .No { puts(text = "the local is wrong"); } };
     match first(values = kept) == 4 { .Yes { puts(text = "and the array it was filled from keeps its words"); } .No { puts(text = "the array filled from is wrong"); } };
 };

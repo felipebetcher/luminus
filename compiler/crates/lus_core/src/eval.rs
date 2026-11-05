@@ -7,7 +7,7 @@
 //! is what conversion and quoting do.
 //!
 //! `Cx` owns the store, the signature and the metavariables. Quoting writes
-//! new terms, so it takes `&mut Cx`, and everything here takes `&Cx`: the
+//! new terms, so it takes `&mutable Cx`, and everything here takes `&Cx`: the
 //! borrow checker then says, with no interior mutability and no way to panic,
 //! that evaluation reads and quoting alone writes.
 
@@ -1718,7 +1718,7 @@ pub fn eval_at<'r>(
 
 /// `cast(from, to, e, value)` once its parts are evaluated (`lang.md` 1.5).
 /// Where the two types are plainly one, the cast is its value: that is
-/// Cast-Refl where evaluation sees it without comparing. A tuple between two
+/// Cast-Reflexivity where evaluation sees it without comparing. A tuple between two
 /// tuple types is the tuple of its fields cast, and a constructor between
 /// two applications of its `type` is the constructor of its fields cast,
 /// where the indices it fixes are plainly the ones the cast gives it. A
@@ -1774,7 +1774,7 @@ pub fn cast_of<'r>(
 
 /// The fields of a tuple cast from the telescope `mine` to `theirs`, one at
 /// a time: each field from its type at the earlier fields as they were to
-/// its type at the earlier fields cast, along the field of `eq` that the row
+/// its type at the earlier fields cast, along the field of `equal` that the row
 /// of two tuple types gives it (`lang.md` 1.5). `None` where the two
 /// telescopes are of two lengths.
 fn cast_fields<'r>(
@@ -1825,7 +1825,7 @@ fn cast_fields<'r>(
 
 /// A constructor cast between two applications of its `type`: the
 /// constructor at the parameters of the target, with each field cast along
-/// the field of `eq` its constructor gives (`lang.md` 1.5), and whether the
+/// the field of `equal` its constructor gives (`lang.md` 1.5), and whether the
 /// indices it then fixes are plainly the target's. `None` where the two are
 /// no applications of the constructor's `type`.
 ///
@@ -1908,9 +1908,9 @@ pub(crate) fn cast_constructor<'r>(
     Ok(Some((Value::Ctor(ctor, cx.region().run(whole)), fits)))
 }
 
-/// A cast between two function types applied to `args`, the parameters of
+/// A cast between two function types applied to `arguments`, the parameters of
 /// the target: each argument cast back to the source's parameter in order,
-/// along the fields of `eq` the row of two function types gives, then the
+/// along the fields of `equal` the row of two function types gives, then the
 /// function applied to them and its result cast forward (`lang.md` 1.5).
 /// `None` where the two are not function types of one count and one kind.
 fn cast_applied<'r>(
@@ -2163,7 +2163,7 @@ fn eval_list<'r>(
     {
         return Ok(run);
     }
-    // A short list goes into its run straight from the stack: a `Vec` would
+    // A short list goes into its run straight from the stack: a `ArrayList` would
     // be allocated and copied into the run, which most calls do not need.
     let one = |term: TermId| eval_at(cx, env, term, depth);
     Ok(match terms {
@@ -2301,14 +2301,14 @@ fn fix_is_waiting<'r>(cx: &Cx<'r>, id: FixId, spine: &Spine<'r>) -> bool {
         && (data.kind == FixKind::Function || cx.store.telescope_len(data.telescope) > 0)
 }
 
-/// A constructor applied to what it holds. `zero` and `succ` of the builtins
+/// A constructor applied to what it holds. `zero` and `successor` of the builtins
 /// make a closed number instead (`lang.md` 2.11); when they are not set, no
 /// rule of theirs fires.
 ///
-/// `succ` reads what it holds as a closed number when it is one, so that
-/// `succ(pow2_64)` is one step. It runs no call to find out: `succ(add(a1, b))`
-/// is the body of `add`, and running the inner call there would unfold
-/// `add(2000, b)` into two thousand nested `succ` at once. When what it holds
+/// `successor` reads what it holds as a closed number when it is one, so that
+/// `successor(pow2_64)` is one step. It runs no call to find out: `successor(natural_sum(a1, b))`
+/// is the body of `natural_sum`, and running the inner call there would unfold
+/// `natural_sum(2000, b)` into two thousand nested `successor` at once. When what it holds
 /// is no number now, the value inside the constructor stays the one that was
 /// written, so nothing is unfolded in what a reader sees.
 fn ctor_value<'r>(
@@ -2338,15 +2338,15 @@ fn ctor_value<'r>(
     Ok(Value::Ctor(id, args))
 }
 
-/// A value of type `Nat` as the closed number it is now, in binary
+/// A value of type `Natural` as the closed number it is now, in binary
 /// (`lang.md` 2.11), or `None`.
 ///
 /// It sees through what costs nothing to see through: a solved meta, a local
-/// definition, a constant such as `pow2_64`, a `succ` layer, and a call of
-/// `add`, `truncated_difference`, `mul`, `nat_total_quotient`, `nat_total_remainder`, `half`, `power_of_two` or `nat` whose
+/// definition, a constant such as `pow2_64`, a `successor` layer, and a call of
+/// `natural_sum`, `truncated_difference`, `natural_product`, `natural_total_quotient`, `natural_total_remainder`, `half`, `power_of_two` or `natural` whose
 /// arguments are numbers. Any other call
-/// is not run. Running it would be counting in unary: the body of `add`
-/// gives `succ` of a call of `add`, one layer for each unit of the first
+/// is not run. Running it would be counting in unary: the body of `natural_sum`
+/// gives `successor` of a call of `natural_sum`, one layer for each unit of the first
 /// argument.
 ///
 /// # Mirrors
@@ -2405,7 +2405,7 @@ fn closed_number<'r>(
                     Some(Value::Nat(number)) => return Ok(Some(nat::add(number, &layers))),
                     Some(_) => return Ok(None),
                     // A function the checker knows by name is not run: the
-                    // body of `add` counts in unary.
+                    // body of `natural_sum` counts in unary.
                     None if cx.known_of(id).is_some() => return Ok(None),
                     None if !args_closed(cx, args, step)? => return Ok(None),
                     None => {}
@@ -2485,13 +2485,13 @@ fn glued_constant<'r>(value: &Value<'r>) -> bool {
 }
 
 /// An argument of a builtin as a closed number, when it is one: forced, and
-/// then read by [`closed_number`], since a forced value may be `succ` of one.
+/// then read by [`closed_number`], since a forced value may be `successor` of one.
 ///
 /// # Cost
 ///
 /// One [`force_at`] and one [`closed_number`], which forces layer by layer
-/// through `succ` and reads a call of a builtin on numbers: linear in the
-/// `succ` layers it meets, and in the bits of the numbers it adds.
+/// through `successor` and reads a call of a builtin on numbers: linear in the
+/// `successor` layers it meets, and in the bits of the numbers it adds.
 ///
 /// # Called by
 ///
@@ -2560,7 +2560,7 @@ pub struct Cells<'r> {
 
 impl<'r> Cells<'r> {
     /// The content at a closed index: the last write there, or the copy,
-    /// and `None` past the end, where `content_at` gives `.Uninit`.
+    /// and `None` past the end, where `content_at` gives `.Uninitialized`.
     ///
     /// # Cost
     ///
@@ -2641,7 +2641,7 @@ pub fn cells_of<'r>(
 // ---- eliminations ----------------------------------------------------------
 
 /// A function applied to every argument. The arguments are shared, so a
-/// caller with a `Vec` writes `Args::from(values)`.
+/// caller with a `ArrayList` writes `Arguments::from(values)`.
 ///
 /// # Cost
 ///
@@ -3274,7 +3274,7 @@ fn is_call_already<'r>(cx: &Cx<'r>, fix: &Option<FixId>, spine: &Spine<'r>) -> b
 /// closed numbers now, with the eliminations that wait on it.
 ///
 /// Only the first application is the call: what follows it stands on the
-/// value the rule gives, as a `match` on `half(nat(n))` does, and the caller
+/// value the rule gives, as a `match` on `half(natural(n))` does, and the caller
 /// runs it on that value.
 fn numbers_now<'r>(
     cx: &Cx<'r>,
@@ -3293,14 +3293,14 @@ fn numbers_now<'r>(
 
 /// The value of a call of a global the checker knows, when a rule of
 /// `lang.md` 2.11 or an equation of 2.15 fires on these arguments. The strict
-/// evaluator of `const` asks this before it looks at a body.
+/// evaluator of `constant` asks this before it looks at a body.
 ///
 /// # Cost
 ///
 /// One [`builtin_call`]: a look at which builtin `id` is, then the rule. A
 /// rule on numbers forces each argument and computes in binary
 /// ([`number_of`]), so the cost grows with the bits of the numbers and the
-/// `succ` layers read. The rules for lists of cells read a chain of writes
+/// `successor` layers read. The rules for lists of cells read a chain of writes
 /// ([`cells_of`]). The layout rules walk the type they are asked about.
 ///
 /// # Mirrors
@@ -3344,7 +3344,7 @@ enum Rule {
     Contents,
     /// The lowest byte of a closed number.
     LowByte,
-    /// A machine integer literal as a `Nat` and as an `Int`.
+    /// A machine integer literal as a `Natural` and as an `Integer`.
     MachineNat,
     MachineInt,
     /// The bits of a float literal.
@@ -3389,7 +3389,7 @@ impl Rule {
             Known::FloatsBitsOf => Rule::BitsOf,
             Known::SimdLane => Rule::Lane,
             _ => match Builtins::computed_of(known)? {
-                // `nat`, `int` and `bits_of` are the rules above.
+                // `natural`, `integer` and `bits_of` are the rules above.
                 Computed::Nat | Computed::Int | Computed::BitsOf => return None,
                 computed => Rule::Machine(computed),
             },
@@ -3397,7 +3397,7 @@ impl Rule {
     }
 }
 
-/// The literal a call of `nat` or `int` of `machine.lus` reads, with its
+/// The literal a call of `natural` or `integer` of `machine.lus` reads, with its
 /// sign and its magnitude: the last argument, forced, when it is a literal.
 /// The keys of its type come before it, and the literal carries them itself.
 ///
@@ -3476,10 +3476,10 @@ fn builtin_call<'r>(
         Rule::Sub => {
             Ok(two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(nat::sub(&left, &right)))))
         }
-        // `mul`, `nat_total_quotient` and `nat_total_remainder` compute in binary on closed numbers as well
-        // (`lang.md` 2.11). Their bodies count in unary: `nat_total_remainder(13389, 65536)`
+        // `natural_product`, `natural_total_quotient` and `natural_total_remainder` compute in binary on closed numbers as well
+        // (`lang.md` 2.11). Their bodies count in unary: `natural_total_remainder(13389, 65536)`
         // would run one call for each unit of `13389`. Both divisions are
-        // total, `nat_total_quotient(a, 0)` is `0` and `nat_total_remainder(a, 0)` is `a`.
+        // total, `natural_total_quotient(a, 0)` is `0` and `natural_total_remainder(a, 0)` is `a`.
         Rule::Mul => Ok(two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(left * right)))),
         Rule::Div => {
             Ok(two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(nat::div(&left, &right)))))
@@ -3487,7 +3487,7 @@ fn builtin_call<'r>(
         Rule::Rem => {
             Ok(two(cx)?.map(|(left, right)| Value::Nat(cx.region().nat(nat::rem(&left, &right)))))
         }
-        // `int_difference` of two closed numbers is the integer it spells, in binary
+        // `signed_difference` of two closed numbers is the integer it spells, in binary
         // too (`lang.md` 2.11): its body peels one unit of each at a time.
         Rule::IntDiff => {
             let (Some(non_neg), Some(neg)) = (
@@ -3579,7 +3579,7 @@ fn builtin_call<'r>(
                 return Ok(None);
             };
             // The number is read through every call: the place of a
-            // constructor, `choice(..)`, is a `.Succ` of a call (`lang.md` 3.5).
+            // constructor, `choice(..)`, is a `.Successor` of a call (`lang.md` 3.5).
             let mut layers = BigUint::ZERO;
             let mut current = *of;
             let number = loop {
@@ -3611,8 +3611,8 @@ fn builtin_call<'r>(
             };
             Ok(Some(Value::Integer(ty, low)))
         }
-        // `nat(x)` and `int(x)` of a literal are that literal as a `Nat` and as
-        // an `Int` (`lang.md` 2.11).
+        // `natural(x)` and `integer(x)` of a literal are that literal as a `Natural` and as
+        // an `Integer` (`lang.md` 2.11).
         Rule::MachineNat => {
             let Some((ty, _, magnitude)) = machine_literal(cx, args, depth)? else {
                 return Ok(None);
@@ -3643,7 +3643,7 @@ fn builtin_call<'r>(
             let field = Value::Nat(cx.region().nat(BigUint::from(field)));
             Ok(Some(Value::Ctor(ctor, cx.region().run([field]))))
         }
-        // `bits_of` of a float literal is its bits as a `Nat` (`lang.md` 2.11).
+        // `bits_of` of a float literal is its bits as a `Natural` (`lang.md` 2.11).
         Rule::BitsOf => {
             let [_, x] = args else {
                 return Ok(None);
@@ -3735,8 +3735,8 @@ fn lane_call<'r>(
 // ---- the equations of the machine externs ----------------------------------
 
 /// The equations of `lang.md` 2.15: an extern of `machine.lus` applied to
-/// literals is the value its type names. `add_exact` of `4000` and `96` is
-/// `(4096, .Refl)`, `lt` of `3` and `4` is `.Yes` of a proof, and
+/// literals is the value its type names. `machine_integer_sum` of `4000` and `96` is
+/// `(4096, .Reflexivity)`, `less` of `3` and `4` is `.Yes` of a proof, and
 /// `checked_sum` is `.Ok` of the sum when it fits and `.Error` of the
 /// refutation when not.
 ///
@@ -3763,7 +3763,7 @@ fn machine_call<'r>(
         Computed::Conversion(form) => conversion_call(cx, id, form, args, depth),
         Computed::Named(named) => named_call(cx, id, named, args, depth),
         Computed::Float(op) => float_call(cx, id, op, args, depth),
-        // `nat`, `int` and `bits_of` are read with the functions of `Nat`,
+        // `natural`, `integer` and `bits_of` are read with the functions of `Natural`,
         // and are no `Rule::Machine`.
         Computed::Nat | Computed::Int | Computed::BitsOf => Ok(None),
     }
@@ -3771,18 +3771,18 @@ fn machine_call<'r>(
 
 /// The equation of an operation of `floats.lus` (`lang.md` 2.15): on float
 /// literals, and on an integer literal for `from_integer`, it is the float
-/// or the integer it gives with `.Refl` for its equation. A float it gives
+/// or the integer it gives with `.Reflexivity` for its equation. A float it gives
 /// is the literal of its bits, `from_bits(p, n).x`. `from_bits` has no rule:
 /// its call on a literal is what a float literal is. A test and a
-/// comparison are `.Yes` or `.No`, as `lt` and `eq` of integers are: a test
-/// claims an equation of the class or of the sign, which `.Refl` proves
+/// comparison are `.Yes` or `.No`, as `less` and `equal` of integers are: a test
+/// claims an equation of the class or of the sign, which `.Reflexivity` proves
 /// where it holds, and every other answer holds the decided hole of
 /// `Builtins.equations` for it, applied to the arguments.
 ///
 /// # Mirrors
 ///
 /// `lus_kernel::floats::float` checks this again: the equation of an operation
-/// of floats.lus on literals, with .Refl (`lang.md` 2.15).
+/// of floats.lus on literals, with .Reflexivity (`lang.md` 2.15).
 fn float_call<'r>(
     cx: &Cx<'r>,
     id: GlobalId,
@@ -3998,7 +3998,7 @@ fn float_literal<'r>(
 
 /// The equation of an operation an operator stands for, at the type of its
 /// operands (`lang.md` 2.11 and 2.12): on two literals of one integer type
-/// it is the value the operation gives, with `.Refl` for its equation, or
+/// it is the value the operation gives, with `.Reflexivity` for its equation, or
 /// the side of the `Decision` a comparison decides.
 ///
 /// The arguments are the sign, the width, the two operands, and then what
@@ -4194,7 +4194,7 @@ pub fn owes_what_fails<'r>(
 }
 
 /// The equation of a wrapping form (`lang.md` 2.11): on two literals of one
-/// integer type it is the value modulo `power_of_two` of the width, with `.Refl` for
+/// integer type it is the value modulo `power_of_two` of the width, with `.Reflexivity` for
 /// its equation. `form` is its place among `wrapping_sum`, `wrapping_difference` and
 /// `wrapping_product`.
 ///
@@ -4372,7 +4372,7 @@ fn named_bits(ty: IntegerType, named: Named, operands: &[u64]) -> Option<Vec<u64
 }
 
 /// The equation of a named operation (`lang.md` 2.11): on literals of one
-/// integer type it is the integers it gives, with `.Refl` for its equation.
+/// integer type it is the integers it gives, with `.Reflexivity` for its equation.
 /// Where a carry or a borrow is not 0 or 1 no rule fires and the call stays
 /// stuck.
 ///
@@ -4502,7 +4502,7 @@ fn conversion_call<'r>(
 enum Proof {
     /// `.Yes` of the decided hole applied to the literals.
     Held(Option<DecidedId>),
-    /// `.Yes(.Refl)`: the proposition is an equality of two equal literals.
+    /// `.Yes(.Reflexivity)`: the proposition is an equality of two equal literals.
     Same,
     /// `.No` of the decided hole applied to the literals.
     Refuted(Option<DecidedId>),
@@ -4543,7 +4543,7 @@ fn decided_proof<'r>(
     ))
 }
 
-/// `.Refl` of an equality type, when the type is `Equal` of the prelude.
+/// `.Reflexivity` of an equality type, when the type is `Equal` of the prelude.
 ///
 /// # Cost
 ///
@@ -4552,7 +4552,7 @@ fn decided_proof<'r>(
 ///
 /// # Mirrors
 ///
-/// `lus_kernel::eval::refl_of` checks this again: Refl of an equality whose
+/// `lus_kernel::eval::refl_of` checks this again: Reflexivity of an equality whose
 /// sides convert (`lang.md` 2.15).
 ///
 /// # Called by
@@ -4582,8 +4582,8 @@ pub(crate) fn refl_of<'r>(
     Ok(Some(Value::Ctor(refl, cx.region().run(held))))
 }
 
-/// A pair of a value and the `.Refl` its second field asks for, of this tuple
-/// type: `(sum, .Refl)` of `(sum: u64, eq: Equal(nat(sum), ...))`. The equality
+/// A pair of a value and the `.Reflexivity` its second field asks for, of this tuple
+/// type: `(sum, .Reflexivity)` of `(sum: u64, equal: Equal(natural(sum), ...))`. The equality
 /// holds by computation once the value is a literal, which is what the
 /// equation says.
 fn pair_with_refl<'r>(
@@ -4596,7 +4596,7 @@ fn pair_with_refl<'r>(
 }
 
 /// The same of a tuple type of several values and the equation last:
-/// `(low, high, .Refl)` of `wide_product`.
+/// `(low, high, .Reflexivity)` of `wide_product`.
 fn tuple_with_refl<'r>(
     cx: &Cx<'r>,
     ty: &Value<'r>,
@@ -4616,8 +4616,8 @@ fn tuple_with_refl<'r>(
     if firsts.len() != values.len() {
         return Ok(None);
     }
-    // `.Refl` holds the parameters of `Equal` and never its index, the other
-    // side of the equation, so the index is not computed: a `const` pays it
+    // `.Reflexivity` holds the parameters of `Equal` and never its index, the other
+    // side of the equation, so the index is not computed: a `constant` pays it
     // at every turn of a loop that adds (`lang.md` 2.15). The head is read
     // as a value, since a module may name `Equal` through a path.
     if let Some(Term::App(head, args)) = cx.store.term(last.ty)
@@ -4860,7 +4860,7 @@ pub fn match_value<'r>(
             let bound: Vec<Value> = args.iter().skip(params).cloned().collect();
             take_branch(cx, &data, Some(ctor), bound, &env, next)
         }
-        // A closed number is `zero` or `succ` of the number before it.
+        // A closed number is `zero` or `successor` of the number before it.
         Value::Nat(value) => {
             let builtins = cx.signature.builtins();
             let (ctor, fields) = match nat::pred(value) {
@@ -4872,7 +4872,7 @@ pub fn match_value<'r>(
             };
             match ctor {
                 Some(ctor) => take_branch(cx, &data, Some(ctor), fields, &env, next),
-                // With no `zero` and `succ` nothing says which branch of a
+                // With no `zero` and `successor` nothing says which branch of a
                 // number is which, but a catch-all takes them all.
                 None => match data.default {
                     Some(body) => eval_at(cx, &env, body, next),
@@ -4917,7 +4917,7 @@ pub fn match_value<'r>(
 /// The branch a `match` on a proof takes whatever the proof is, where the
 /// claim has one constructor and the indices the scrutinee is at are those
 /// the constructor gives at the projections of the proof (`lang.md` 1.5):
-/// Cast-Refl at the indices, where evaluation sees it with no comparison
+/// Cast-Reflexivity at the indices, where evaluation sees it with no comparison
 /// ([`plainly_same`]). `None` where it does not take it: the `match` waits,
 /// and conversion compares the indices in full.
 ///
@@ -5081,7 +5081,7 @@ fn under_cast<'r>(
 }
 
 /// The branch of a constructor of a `match`, with its fields: what
-/// conversion takes where Cast-Refl holds at a `match` on a proof
+/// conversion takes where Cast-Reflexivity holds at a `match` on a proof
 /// (`lang.md` 1.5).
 pub(crate) fn branch_of<'r>(
     cx: &Cx<'r>,
@@ -5131,7 +5131,7 @@ fn take_branch<'r>(
 /// `env`, the environment of a `match` with the fields of the branch taken
 /// after it, extended with the proofs of the branch's hypotheses. A value
 /// that reduced to the constructor is equal to it, and its indices are the
-/// constructor's, so each proof is `.Refl` of its `Equal` (`lang.md` 2.6). A
+/// constructor's, so each proof is `.Reflexivity` of its `Equal` (`lang.md` 2.6). A
 /// hypothesis whose type is not an `Equal` is a term that cannot be.
 ///
 /// # Cost
@@ -5555,7 +5555,7 @@ fn force_loop<'r>(
             },
             // A rule of `lang.md` 2.11 fires on closed numbers, and an argument
             // that was an unknown when the call was made is a number once the
-            // unknown is solved: `nat(?count)` is stuck, and `nat(1)` is `1`.
+            // unknown is solved: `natural(?count)` is stuck, and `natural(1)` is `1`.
             // So the rule is tried again here, where a solved meta is seen
             // through. The globals it is about have no body, so this is no
             // unfolding and `Unfolding::No` does it too. The rest of the spine
@@ -5685,7 +5685,7 @@ pub fn solved<'r>(
 }
 
 /// The solution of a meta with each level it may name given the value in
-/// `args`, in the order of [`MetaStore::kept`]. Every other level of its
+/// `arguments`, in the order of [`MetaStore::kept`]. Every other level of its
 /// scope keeps the value it had where the meta was made: a solution never
 /// names it.
 ///
@@ -5746,7 +5746,7 @@ pub struct OpenBinder<'r> {
     pub implicit: bool,
     /// How a call gives its argument.
     pub role: Role,
-    /// True for a `const` binder.
+    /// True for a `constant` binder.
     pub key: bool,
     /// Its default, under the values before it.
     pub default: Option<Value<'r>>,

@@ -1,4 +1,4 @@
-//! Arrays, lists, `const` and layouts (`lang.md` 2.10 and 4.6), typed on
+//! Arrays, lists, `constant` and layouts (`lang.md` 2.10 and 4.6), typed on
 //! terms made by hand with `lus_core::testing`.
 //!
 //! The fixture is the one `lus_core::testing::Memory` declares, with `Unit`.
@@ -213,7 +213,7 @@ fn a_const_whose_value_form_has_another_type_is_refused() {
 #[test]
 fn two_types_have_one_layout_once_their_erased_indices_are_removed() {
     let mut s = setup();
-    // Box(n: ghost Nat) { Box(item: u64) }
+    // Box(n: ghost Natural) { Box(item: u64) }
     let n = s.m.b.erased("n", s.m.nat_ty);
     let boxed = s.m.b.declare_type("Box", &[n], &[]);
     let item = s.m.b.binder(Mark::Many, "item", s.m.u64_ty);
@@ -243,7 +243,7 @@ fn two_types_have_one_layout_once_their_erased_indices_are_removed() {
     }
     assert!(fits(&mut run, &first, &second));
     assert!(fits(&mut run, &short, &short));
-    // Outside a `Ref` an array length is part of the layout.
+    // Outside a `Pointer` an array length is part of the layout.
     assert!(!fits(&mut run, &short, &long));
     assert!(!fits(&mut run, &first, &heap));
 }
@@ -253,7 +253,7 @@ fn two_types_have_one_layout_once_their_erased_indices_are_removed() {
 #[test]
 fn a_type_that_names_itself_in_the_length_of_an_array_is_refused() {
     let mut s = setup();
-    // Odd = type { Odd(n: Nat, items: [u64; size(Odd)]) }, with `size` a
+    // Odd = type { Odd(n: Natural, items: [u64; size(Odd)]) }, with `size` a
     // declared function from a type to a length.
     let sort = s.m.b.sort();
     let t = s.m.b.erased("T", sort);
@@ -276,7 +276,7 @@ fn a_type_that_names_itself_in_the_length_of_an_array_is_refused() {
 // ---- the parameters a layout depends on --------------------------------------
 
 /// `Equal = type (T: Type, x: T, y: T)`, set as the builtin a fact is read
-/// with, and the term `Equal(Nat, left, right)`.
+/// with, and the term `Equal(Natural, left, right)`.
 fn nat_eq(s: &mut Setup, left: TermId, right: TermId) -> TermId {
     let sort = s.m.b.sort();
     let t = s.m.b.erased("T", sort);
@@ -295,7 +295,7 @@ fn nat_eq(s: &mut Setup, left: TermId, right: TermId) -> TermId {
     s.m.b.app(head, &[s.m.nat_ty, left, right])
 }
 
-/// `name = type (n: ghost Nat) { mk(data: field) }`, with `field` under `n`.
+/// `name = type (n: ghost Natural) { mk(data: field) }`, with `field` under `n`.
 fn sized_type(s: &mut Setup, name: &str, field: TermId) -> TypeConId {
     let n = s.m.b.erased("n", s.m.nat_ty);
     let id = s.m.b.declare_type(name, &[n], &[]);
@@ -304,7 +304,7 @@ fn sized_type(s: &mut Setup, name: &str, field: TermId) -> TypeConId {
     id
 }
 
-/// `Buf = type (n: ghost Nat) { mk(data: [u64; n]) }`.
+/// `Buf = type (n: ghost Natural) { mk(data: [u64; n]) }`.
 fn buf_type(s: &mut Setup) -> TypeConId {
     let n = s.m.b.var(0);
     let data = s.m.b.array(s.m.u64_ty, n);
@@ -354,7 +354,7 @@ fn a_type_sized_by_equal_parameters_has_one_layout() {
 #[test]
 fn a_parameter_that_sizes_a_nested_type_is_part_of_the_layout() {
     let mut s = setup();
-    // Wrap = type (n: ghost Nat) { mk(data: Buf(n)) }
+    // Wrap = type (n: ghost Natural) { mk(data: Buf(n)) }
     let buf = buf_type(&mut s);
     let n = s.m.b.var(0);
     let inner = applied(&mut s, buf, &[n]);
@@ -368,7 +368,7 @@ fn a_parameter_that_sizes_a_nested_type_is_part_of_the_layout() {
 #[test]
 fn a_parameter_a_nested_type_does_not_size_is_no_part_of_the_layout() {
     let mut s = setup();
-    // Tag = type (n: ghost Nat) { mk(data: u64) }; Held = type (n: ghost Nat) { mk(data: Tag(n)) }
+    // Tag = type (n: ghost Natural) { mk(data: u64) }; Held = type (n: ghost Natural) { mk(data: Tag(n)) }
     let data = s.m.u64_ty;
     let tag = sized_type(&mut s, "Tag", data);
     let n = s.m.b.var(0);
@@ -383,7 +383,7 @@ fn a_parameter_a_nested_type_does_not_size_is_no_part_of_the_layout() {
 #[test]
 fn a_length_decided_equal_by_a_fact_in_scope_has_one_layout() {
     let mut s = setup();
-    // n: Nat, e: Eq(Nat, n, 4); Buf(n) and Buf(4)
+    // n: Natural, e: Eq(Natural, n, 4); Buf(n) and Buf(4)
     let buf = buf_type(&mut s);
     let (n, four) = (s.m.b.var(0), s.m.b.nat_lit(4));
     let fact = nat_eq(&mut s, n, four);
@@ -411,7 +411,7 @@ fn a_length_no_fact_decides_has_no_one_layout() {
 
 // ---- a field of class 0 by its type ------------------------------------------
 
-/// `Proof = ghost type (n: ghost Nat)`, with no constructor, applied to the term.
+/// `Proof = ghost type (n: ghost Natural)`, with no constructor, applied to the term.
 fn proof_of(s: &mut Setup, n: TermId) -> TermId {
     let m = s.m.b.erased("m", s.m.nat_ty);
     let proof = s.m.b.declare_type_of("Proof", &[m], &[], Some(Class::Zero));
@@ -421,7 +421,7 @@ fn proof_of(s: &mut Setup, n: TermId) -> TermId {
 #[test]
 fn a_field_of_class_zero_by_its_type_is_no_part_of_the_layout() {
     let mut s = setup();
-    // Tagged = type (n: ghost Nat) { mk(item: u64, proof: Proof([u64; n])) },
+    // Tagged = type (n: ghost Natural) { mk(item: u64, proof: Proof([u64; n])) },
     // whose second field has no `ghost` mark.
     let n = s.m.b.var(0);
     let proof = proof_of(&mut s, n);

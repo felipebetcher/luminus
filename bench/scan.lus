@@ -7,20 +7,20 @@
 // counts wraps, and neither is checked.
 
 memory = std.memory;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 (Host, Exited, exit, open_heap, close_heap) = std.effects;
 data = bench.data;
 report = bench.report;
 
 count_of = function (
     count: u64,
-    values: Ref(Array(u8, count)),
+    values: Pointer(Array(u8, count)),
     cells: ghost Array(u8, count),
     filled: Filled(cells),
     read: Access(values, cells),
     byte: u8,
-) -> (found: u64, found_ok: nat(found) <= nat(count), read) {
-    loop (i: u64 = 0, found: u64 = 0, found_ok: nat(found) <= nat(i), i_ok: nat(i) <= nat(count)) {
+) -> (found: u64, found_ok: natural(found) <= natural(count), read) {
+    loop (i: u64 = 0, found: u64 = 0, found_ok: natural(found) <= natural(i), i_ok: natural(i) <= natural(count)) {
         .Yes = i < count else { .No { (found) } };
         match values[i] == byte {
             .Yes { self(i = i + 1, found = found + 1) }
@@ -44,7 +44,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         total_ok: total <= r * count,
     ) {
         .Yes = r < passes else { .No { total } };
-        (to = byte) = convert(x = r % 256, sign = .Unsigned, width = .W8);
+        (to = byte) = convert(x = r % 256, sign = .Unsigned, width = .Bits8);
         (found) = count_of(count, values, byte, cells = cells, filled = filled);
         self(r = r + 1, total = total + found)
     };

@@ -737,10 +737,10 @@ impl<'r> Run<'_, 'r> {
     }
 
     /// Rule 6: a global with no body, applied. It is taken to be positive in
-    /// the arguments whose binder is a `Type`, which is what `Ref(Self)`
+    /// the arguments whose binder is a `Type`, which is what `Pointer(Self)`
     /// needs, and nothing may occur in the others but in the parameters of a
     /// constructor: those repeat the type the value has there, which the
-    /// arguments before it fix, so `Access(at, .Uninit)` over a cell of
+    /// arguments before it fix, so `Access(at, .Uninitialized)` over a cell of
     /// `Option(Self)` passes (`lang.md` 2.4).
     fn in_declared(
         &self,

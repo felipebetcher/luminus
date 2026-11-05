@@ -290,8 +290,8 @@ fn an_access_used_by_two_reads_is_refused() {
 
 #[test]
 fn a_read_of_an_empty_cell_is_refused_by_both() {
-    // The proof given to the read is `.Full(7)`, of `Full(.Init(7))`, where
-    // the cell holds `.Uninit` (`lang.md` 2.10, 3.1).
+    // The proof given to the read is `.Full(7)`, of `Full(.Initialized(7))`, where
+    // the cell holds `.Uninitialized` (`lang.md` 2.10, 3.1).
     both_refuse(forms::local(Local::ReadEmpty), Why::Mismatch);
 }
 
@@ -307,9 +307,9 @@ fn written_alike((mut fm, id): (Fm, GlobalId)) {
 
 #[test]
 fn the_two_agree_on_what_the_cell_of_a_local_gives() {
-    // The kernel takes `x = cell(u64)` at `(at: Ref(u64), access:
-    // Access(at, .Uninit), frame: Frame(at))`. The checker finds `(at:
-    // Ref(u64), access: tracked Access(at, .Uninit), frame: tracked
+    // The kernel takes `x = cell(u64)` at `(at: Pointer(u64), access:
+    // Access(at, .Uninitialized), frame: Frame(at))`. The checker finds `(at:
+    // Pointer(u64), access: tracked Access(at, .Uninitialized), frame: tracked
     // Frame(at))`. The two types do not convert, in either checker, and
     // the kernel refuses the second as a type: an `Access` is of class
     // `tracked` with the mark and without it.
@@ -364,7 +364,7 @@ fn a_cell_of_a_some_type_is_cut_to_the_fields_of_its_value() {
 #[test]
 fn a_tracked_field_comes_out_at_a_cut() {
     // At part 1 as itself, and below it scaled by the part of the cell:
-    // `part_of(part, 1)`, which the definition of `memory.lus` computes to
+    // `part_product(part, 1)`, which the definition of `memory.lus` computes to
     // the part, and which the fixture leaves as it is written.
     let part_of = Fm::new().c.part_of;
     let product = |outer: E, inner: E| call(E::Global(part_of), &[outer, inner]);
@@ -401,14 +401,14 @@ fn a_mend_at_part_1_takes_a_content_with_a_proof_in_an_erased_field() {
 
 #[test]
 fn a_mend_to_a_content_with_a_wrong_proof_is_refused_by_both() {
-    // The erased field of `.Tagged(5, proof)` is `.Refl` at 6, of
+    // The erased field of `.Tagged(5, proof)` is `.Reflexivity` at 6, of
     // `Equal(6, 6)`, where the field has the type `Equal(5, 5)` (`lang.md` 2.10).
     both_refuse(forms::tagged(6), Why::Mismatch);
 }
 
 #[test]
 fn a_mend_keeps_the_proof_of_its_shell_only_where_the_type_is_the_same() {
-    // The shell holds `.Tagged(6, .Refl)` and `n` is written 5: the proof
+    // The shell holds `.Tagged(6, .Reflexivity)` and `n` is written 5: the proof
     // the shell holds is of `Equal(6, 6)`, and the field at the new `n` asks
     // `Equal(5, 5)` (`lang.md` 2.10).
     both_accept(forms::retagged(5));
@@ -463,7 +463,7 @@ fn found(problem: &Problem) -> Certificate {
 }
 
 /// ```text
-/// within = function (p: Part, small: PartLe(p, 1/2)) -> PartLe(p, 1) { _ };
+/// within = function (p: Part, small: PartLessOrEqual(p, 1/2)) -> PartLessOrEqual(p, 1) { _ };
 /// ```
 /// The lemma with its hole decided by `certificate`, the goal as the
 /// checker is asked it, and the fixture.
@@ -517,7 +517,7 @@ fn a_hole_over_parts_with_a_wrong_certificate_is_refused() {
 #[test]
 fn a_hole_over_parts_with_the_certificate_of_another_goal_is_refused() {
     // A certificate found for the same goal with the hypothesis
-    // `PartLe(p, 1/3)`: it multiplies the facts by other numbers.
+    // `PartLessOrEqual(p, 1/3)`: it multiplies the facts by other numbers.
     let other = |problem: &Problem| {
         let mut other = problem.clone();
         if let Some(first) = other.facts.first_mut() {
@@ -536,10 +536,10 @@ fn a_hole_over_parts_with_the_certificate_of_another_goal_is_refused() {
 }
 
 /// The goal of the hole of `forms::whole_by_proof`, as the checker is
-/// asked it: `Equal(q, 1)` from `PartLe(1, q)` and `PartLe(q, 1)`.
+/// asked it: `Equal(q, 1)` from `PartLessOrEqual(1, q)` and `PartLessOrEqual(q, 1)`.
 fn checker_reads_whole(fm: &mut Fm, how: Proof) -> Problem {
     let Some(part_le) = fm.c.b.signature.builtins().global(Known::MemoryPartLe) else {
-        panic!("the fixture declares `PartLe`");
+        panic!("the fixture declares `PartLessOrEqual`");
     };
     let part = E::Closed(fm.c.part_ty);
     let le = |p: E, q: E| call(E::Global(part_le), &[p, q]);
@@ -581,7 +581,7 @@ fn an_access_cast_along_an_equation_of_parts_with_a_wrong_certificate_is_refused
 
 /// ```text
 /// local = function () -> u64 {
-///     x: (at: Ref(u64), access: Access(at, .Uninit, <part>), frame: Frame(at)) = cell(u64);
+///     x: (at: Pointer(u64), access: Access(at, .Uninitialized, <part>), frame: Frame(at)) = cell(u64);
 ///     w = write(x.at, x.access, 7);            // when `written`
 ///     done: <gives> = end(x.frame, <the access>);
 ///     1
@@ -704,7 +704,7 @@ fn ends_holding(what: Ends) -> (Fm, GlobalId) {
 
 #[test]
 fn a_cell_ends_empty_or_holding_a_copyable_content() {
-    // Where a cell ends its content is `.Uninit` or of class `free` (`lang.md`
+    // Where a cell ends its content is `.Uninitialized` or of class `free` (`lang.md`
     // 2.10): a content nothing is known of is of the class of its type.
     both_accept(ends_holding(Ends::SomeWord));
     both_accept(ends_holding(Ends::APoint));
@@ -727,10 +727,10 @@ enum Token {
 }
 
 /// ```text
-/// open = function (at: Ref(u64), p: Ref(Held(at)), w: ghost u64, access: Access(p, .Uninit))
-///     -> Access(p, .Uninit) {
-///     c: (n: Access(p.n, .Uninit), <a token>, shell: Shell(p, .Uninit)) = cut(access);
-///     mend(.Uninit, c.shell, c.n)
+/// open = function (at: Pointer(u64), p: Pointer(Held(at)), w: ghost u64, access: Access(p, .Uninitialized))
+///     -> Access(p, .Uninitialized) {
+///     c: (n: Access(p.n, .Uninitialized), <a token>, shell: Shell(p, .Uninitialized)) = cut(access);
+///     mend(.Uninitialized, c.shell, c.n)
 /// };
 /// ```
 fn empty_held(token: Token) -> (Fm, GlobalId) {
@@ -766,7 +766,7 @@ fn empty_held(token: Token) -> (Fm, GlobalId) {
 
 #[test]
 fn an_empty_record_with_a_tracked_field_is_cut_to_its_cells_alone() {
-    // A `tracked` field of the content comes out at the cut, and `.Uninit`
+    // A `tracked` field of the content comes out at the cut, and `.Uninitialized`
     // has no field: the cut gives the shell and one empty access for each
     // field in the program (`lang.md` 2.10).
     both_accept(empty_held(Token::None));
@@ -787,8 +787,8 @@ enum Built {
 }
 
 /// ```text
-/// build = function (at: Ref(u64), p: Ref(Held(at)), w: ghost u64, z: ghost u64,
-///                   access: Access(p, .Uninit), tok: Access(at, .Init(<w or z>)))
+/// build = function (at: Pointer(u64), p: Pointer(Held(at)), w: ghost u64, z: ghost u64,
+///                   access: Access(p, .Uninitialized), tok: Access(at, .Initialized(<w or z>)))
 ///     -> Access(p, .Held(5, w, tok)) {
 ///     c = cut(access);
 ///     x = write(p.n, c.n, 5);
@@ -890,7 +890,7 @@ enum Shape {
 }
 
 /// ```text
-/// shape = function (p: Ref(<tuple type>), <its fields, erased>, access: Access(p, <the tuple>))
+/// shape = function (p: Pointer(<tuple type>), <its fields, erased>, access: Access(p, <the tuple>))
 ///     -> <the pieces> {
 ///     c: <the pieces> = cut(access);
 ///     c
@@ -1079,7 +1079,7 @@ enum Mentions {
 }
 
 /// ```text
-/// dep = function (p: Ref(R), old: ghost R, access: Access(p, old)) -> <the pieces> {
+/// dep = function (p: Pointer(R), old: ghost R, access: Access(p, old)) -> <the pieces> {
 ///     c: <the pieces> = cut(access);
 ///     c
 /// };
@@ -1266,14 +1266,14 @@ fn the_name_of_the_value_of_a_dependent_cell_is_read_alike_by_both_checkers() {
 /// have.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Address {
-    /// `data` of a `Buf`, at the cell type that leaves `cap` out.
+    /// `data` of a `Buf`, at the cell type that leaves `capacity` out.
     DataLeftOut,
-    /// The same, at `Ref(Rows(3))`.
+    /// The same, at `Pointer(Rows(3))`.
     DataAtThree,
     /// `tag` of the some-type of `Stack`, at the cell type that leaves
     /// `items` out.
     TagLeftOut,
-    /// The same, at the `Ref` of the some-type.
+    /// The same, at the `Pointer` of the some-type.
     TagAsTheWhole,
     /// `access` of a `Held`, a `tracked` field.
     Tracked,
@@ -1281,7 +1281,7 @@ enum Address {
     Erased,
 }
 
-/// `addr = function (at: Ref(u64), p: Ref(R)) -> <a type> { a: <a type> = p.<field>.ref; a };`
+/// `addr = function (at: Pointer(u64), p: Pointer(R)) -> <a type> { a: <a type> = p.<field>.pointer; a };`
 fn field_address(how: Address) -> (Fm, GlobalId) {
     let mut fm = Fm::new();
     let u = fm.u64();
@@ -1290,8 +1290,8 @@ fn field_address(how: Address) -> (Fm, GlobalId) {
     let (cell_ty, number, declared) = match how {
         Address::DataLeftOut | Address::DataAtThree => {
             let left_out = E::TupleTy(vec![
-                entry("#cap", Written::Ghost, u.clone()),
-                entry("self", Written::None, call(E::Global(rows), &[v("#cap")])),
+                entry("#capacity", Written::Ghost, u.clone()),
+                entry("self", Written::None, call(E::Global(rows), &[v("#capacity")])),
             ]);
             let declared = match how {
                 Address::DataLeftOut => left_out,
@@ -1330,7 +1330,7 @@ fn field_address(how: Address) -> (Fm, GlobalId) {
 
 #[test]
 fn the_address_of_a_field_is_a_ref_of_the_type_of_its_cell() {
-    // `p.f.ref` is a `Ref` of the type of the cell of `f`, and an erased
+    // `p.f.pointer` is a `Pointer` of the type of the cell of `f`, and an erased
     // field and a `tracked` field occupy no cell (`lang.md` 2.10).
     both_accept(field_address(Address::DataLeftOut));
     both_refuse(field_address(Address::DataAtThree), Why::Mismatch);
@@ -1343,9 +1343,9 @@ fn the_address_of_a_field_is_a_ref_of_the_type_of_its_cell() {
 // ---- a token that comes out below part 1 -------------------------------------------
 
 /// ```text
-/// Holder = type (at: Ref(u64)) { Holder(n: u64, value: ghost u64, access: Access(at, value, <held>)) };
+/// Holder = type (at: Pointer(u64)) { Holder(n: u64, value: ghost u64, access: Access(at, value, <held>)) };
 ///
-/// parts = function (at: Ref(u64), p: Ref(Holder(at)), old: ghost Holder(at), q: ghost Part,
+/// parts = function (at: Pointer(u64), p: Pointer(Holder(at)), old: ghost Holder(at), q: ghost Part,
 ///                   access: Access(p, old, <part>)) -> Access(p, old, <part>) {
 ///     c: (n: Access(p.n, old.n, <part>), access: Access(at, old.value, <inside>),
 ///         shell: Shell(p, old, <part>)) = cut(access);
@@ -1401,9 +1401,9 @@ fn holder(held: E, part: E, inside: E) -> (Fm, GlobalId) {
 #[test]
 fn a_token_held_at_a_part_comes_out_at_the_product_of_the_two_parts() {
     // Below part 1 a token with a part comes out at its part scaled by the
-    // part of the cell, `part_of(outer, inner)`, the part of the cell first
+    // part of the cell, `part_product(outer, inner)`, the part of the cell first
     // (`lang.md` 2.10). A part is its one spelling, so `4/6` is `2/3`. The
-    // fixture declares `part_of` with no body: that a product of two
+    // fixture declares `part_product` with no body: that a product of two
     // literals computes to a literal is the definition of `memory.lus`,
     // which `holes/ok/parts_computed` checks with both checkers.
     let part_of = Fm::new().c.part_of;
@@ -1437,7 +1437,7 @@ fn a_token_held_at_a_part_comes_out_at_the_product_of_the_two_parts() {
 
 #[test]
 fn the_kernel_takes_the_fixture_where_u64_is_an_integer_as_machine_lus_defines_it() {
-    // `u64 = Integer(.Unsigned, .W64)`, a definition over the one declared
+    // `u64 = MachineInteger(.Unsigned, .Bits64)`, a definition over the one declared
     // former of the integer types, which the table holds (`lang.md` 2.11,
     // section 5). A definition of a type is erased by its type (1.2).
     let fm = Fm::new();

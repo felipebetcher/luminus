@@ -1,13 +1,13 @@
 // What the constructors say of the equations in scope is read until it
 // gives nothing new (lang.md 3.2), within the limit of the steps.
 
-(Nat, Equal, Le, List) = std.prelude;
+(Natural, Equal, NaturalLessOrEqual, List) = std.prelude;
 
 // `n` zeros, and then `x`.
-wrap = function (n: Nat, x: u64) -> List(u64) {
+wrap = function (n: Natural, x: u64) -> List(u64) {
     match n {
-        .Zero { .Cons(x, .Nil) }
-        .Succ(m) { .Cons(0, self(m, x)) }
+        .Zero { .Prepend(x, .Nil) }
+        .Successor(m) { .Prepend(0, self(m, x)) }
     }
 };
 
@@ -15,7 +15,7 @@ wrap = function (n: Nat, x: u64) -> List(u64) {
 within_the_steps = function (
     a: u64,
     b: u64,
-    same: List.Cons(0, wrap(60, a)) == List.Cons(0, wrap(60, b)),
+    same: List.Prepend(0, wrap(60, a)) == List.Prepend(0, wrap(60, b)),
 ) -> a == b {
     _
 };
@@ -26,12 +26,12 @@ through_the_closure = function (
     x: List(u64), y1: List(u64), z1: List(u64), y2: List(u64), z2: List(u64),
     y3: List(u64), z3: List(u64), y4: List(u64), z4: List(u64), y5: List(u64),
     z5: List(u64), a: u64, b: u64,
-    h0: x == .Cons(0, y1), k0: x == .Cons(0, z1),
-    h1: y1 == .Cons(0, y2), k1: z1 == .Cons(0, z2),
-    h2: y2 == .Cons(0, y3), k2: z2 == .Cons(0, z3),
-    h3: y3 == .Cons(0, y4), k3: z3 == .Cons(0, z4),
-    h4: y4 == .Cons(0, y5), k4: z4 == .Cons(0, z5),
-    h5: y5 == .Cons(a, .Nil), k5: z5 == .Cons(b, .Nil),
-) -> (same: a == b, below: nat(a) <= nat(b)) {
+    h0: x == .Prepend(0, y1), k0: x == .Prepend(0, z1),
+    h1: y1 == .Prepend(0, y2), k1: z1 == .Prepend(0, z2),
+    h2: y2 == .Prepend(0, y3), k2: z2 == .Prepend(0, z3),
+    h3: y3 == .Prepend(0, y4), k3: z3 == .Prepend(0, z4),
+    h4: y4 == .Prepend(0, y5), k4: z4 == .Prepend(0, z5),
+    h5: y5 == .Prepend(a, .Nil), k5: z5 == .Prepend(b, .Nil),
+) -> (same: a == b, below: natural(a) <= natural(b)) {
     (_, _)
 };

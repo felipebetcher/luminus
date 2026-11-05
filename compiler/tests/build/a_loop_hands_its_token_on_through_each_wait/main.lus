@@ -20,13 +20,13 @@ soon = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, d
 };
 
 // One less, still at most `top`.
-down = function (top: u64, left: u64, below: nat(left) <= nat(top), more: 0 < nat(left)) -> (left: u64, below: nat(left) <= nat(top)) {
+down = function (top: u64, left: u64, below: natural(left) <= natural(top), more: 0 < natural(left)) -> (left: u64, below: natural(left) <= natural(top)) {
     (left = left - 1)
 };
 
 waits = async function (file: Descriptor, top: u64, open: Open(file, .NonBlocking))
-    -> (left: u64, below: nat(left) <= nat(top), open: Open(file, .NonBlocking)) {
-    loop (left: u64 = top, below: nat(left) <= nat(top), ran: List(Event) = .Nil, host: Host(append(ran, done)), held: Open(file, .NonBlocking)) unbounded {
+    -> (left: u64, below: natural(left) <= natural(top), open: Open(file, .NonBlocking)) {
+    loop (left: u64 = top, below: natural(left) <= natural(top), ran: List(Event) = .Nil, host: Host(append(ran, done)), held: Open(file, .NonBlocking)) unbounded {
         .Yes = 0 < left else { .No { (left, open = held) } };
         (left = next, below = under) = down(top, left, below = below);
         (until) = soon();
@@ -53,7 +53,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Ok(value = (rt = again)) = driver.block_on(fut = waits(file = f, top = 2, open = o), at = cell, rt = here, D = inline) else {
         .Error(reason) { .Error(reason) }
     };
-    (got = (left = n, open = back)) = memory.move_out(at = cell.result.ref);
+    (got = (left = n, open = back)) = memory.move_out(at = cell.result.pointer);
     match n == 0 {
         .Yes { puts(text = "the loop counted down and gave the listener back"); }
         .No { puts(text = "the loop gave another count"); }

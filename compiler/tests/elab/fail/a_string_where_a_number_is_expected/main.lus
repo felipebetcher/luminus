@@ -1,9 +1,9 @@
-// A string literal is a `Ref(Str)`, with `Str` of the module `effects`
+// A string literal is a `Pointer(Text)`, with `Text` of the module `effects`
 // (lang.md 2.11). `puts` is what takes one; a `u64` is not, so the literal
 // does not fit where this function says it answers a number. The marker is on
 // the literal.
 
-Str = std.effects.Str;
+Text = std.effects.Text;
 
 bad = function (n: u64) -> u64 {
     "tick"   //~ ERROR LUS2001

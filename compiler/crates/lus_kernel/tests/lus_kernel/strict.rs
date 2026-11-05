@@ -1,8 +1,8 @@
-//! What the kernel computes for `const` (`lang.md` 2.11, 2.15): the
+//! What the kernel computes for `constant` (`lang.md` 2.11, 2.15): the
 //! equations of the machine operations in conversion and typing; the strict
 //! evaluator of closed terms, its loops, what stops it and its limit; a
-//! `const` checked against the value form it carries; and the rule that a
-//! key is given, at a call, a closed term that is a value form or a `const`.
+//! `constant` checked against the value form it carries; and the rule that a
+//! key is given, at a call, a closed term that is a value form or a `constant`.
 
 use lus_core::check::CheckInfo;
 use lus_core::ids::{Class, CtorId, DecidedId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
@@ -25,12 +25,12 @@ const HERE: Origin = Origin(9);
 
 // ---- the fixture -----------------------------------------------------------------
 
-/// `Nat` of the prelude, and the pieces of `machine.lus` the equations
-/// read: `Sign`, `Width`, `Integer`, `Equal`, `Decision`, `Result`, the operations
-/// `lt`, `eq`, `add_exact` and `sub_exact`, known by their slots, and the
-/// decided holes of the proofs the equations of `lt` and `eq` give on
+/// `Natural` of the prelude, and the pieces of `machine.lus` the equations
+/// read: `Sign`, `Width`, `MachineInteger`, `Equal`, `Decision`, `Result`, the operations
+/// `less`, `equal`, `machine_integer_sum` and `machine_integer_difference`, known by their slots, and the
+/// decided holes of the proofs the equations of `less` and `equal` give on
 /// literals. The operations take the two keys and the two operands only:
-/// the proofs the library adds to `add_exact` and `sub_exact` are never
+/// the proofs the library adds to `machine_integer_sum` and `machine_integer_difference` are never
 /// read by an equation.
 struct Fx {
     b: Builder,
@@ -41,7 +41,7 @@ struct Fx {
     integer: GlobalId,
     unsigned: CtorId,
     w64: CtorId,
-    /// `extern IntegerLess: function (ghost sign, ghost width, a, b) -> Type`.
+    /// `external MachineIntegerLess: function (ghost sign, ghost width, a, b) -> Type`.
     less: GlobalId,
     eq: TypeConId,
     refl: CtorId,
@@ -51,23 +51,23 @@ struct Fx {
     ok: CtorId,
     error: CtorId,
     lt: GlobalId,
-    /// `eq`, the operation, beside `Equal`, the type.
+    /// `equal`, the operation, beside `Equal`, the type.
     equal: GlobalId,
     add: GlobalId,
     sub: GlobalId,
-    /// `extern puts: function (x: u64) -> u64;`, which has no equation.
+    /// `external puts: function (x: u64) -> u64;`, which has no equation.
     puts: GlobalId,
-    /// `extern lemma: function (x: u64) -> IntegerLess(x, x);`, a proof.
+    /// `external lemma: function (x: u64) -> MachineIntegerLess(x, x);`, a proof.
     lemma: GlobalId,
-    /// `extern scan: function (input: u64, n: const u64) -> u64;`.
+    /// `external scan: function (input: u64, n: constant u64) -> u64;`.
     scan: GlobalId,
     /// `Not` of the prelude, an extern here.
     not: GlobalId,
-    /// The proof in `.Yes` of `lt` on literals.
+    /// The proof in `.Yes` of `less` on literals.
     lt_yes: DecidedId,
-    /// The proof in `.No` of `lt` on literals.
+    /// The proof in `.No` of `less` on literals.
     lt_no: DecidedId,
-    /// The proof in `.No` of `eq` on literals.
+    /// The proof in `.No` of `equal` on literals.
     eq_no: DecidedId,
 }
 
@@ -78,11 +78,11 @@ impl Fx {
         let mut b = p.b;
 
         // Sign = ghost type { Unsigned, Signed };
-        // Width = ghost type { W8, W16, W32, W64 };
+        // Width = ghost type { Bits8, Bits16, Bits32, Bits64 };
         let sign = b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
         let signs = ["Unsigned", "Signed"].map(|name| b.declare_ctor(sign, name, &[], &[]));
         let width = b.declare_type_of("Width", &[], &[], Some(Class::Zero));
-        let widths = ["W8", "W16", "W32", "W64"].map(|name| b.declare_ctor(width, name, &[], &[]));
+        let widths = ["Bits8", "Bits16", "Bits32", "Bits64"].map(|name| b.declare_ctor(width, name, &[], &[]));
         // extern Integer: function (sign: Sign, width: Width) -> free Type;
         let sign_ty = b.type_con(sign);
         let sign_key = b.erased("sign", sign_ty);
@@ -90,7 +90,7 @@ impl Fx {
         let width_key = b.erased("width", width_ty);
         let many = b.sort_of(SortClass::Many);
         let ty = b.pi(&[sign_key, width_key], many);
-        let integer = b.declare("Integer", ty);
+        let integer = b.declare("MachineInteger", ty);
 
         // extern Not: function (P: Type) -> Type;
         let sort = b.sort();
@@ -180,14 +180,14 @@ impl Fx {
         fx
     }
 
-    /// `Integer(sign, width)`.
+    /// `MachineInteger(sign, width)`.
     fn integer_of(&mut self, sign: TermId, width: TermId) -> TermId {
         let head = self.b.global(self.integer);
         self.b.app(head, &[sign, width])
     }
 
     /// The binders of an operation: `0 sign: Sign, 0 width: Width,
-    /// a: Integer(sign, width), b: Integer(sign, width)`.
+    /// a: MachineInteger(sign, width), b: MachineInteger(sign, width)`.
     fn operands(&mut self) -> [Binder; 4] {
         let sign_ty = self.b.type_con(self.sign);
         let sign = self.b.erased("sign", sign_ty);
@@ -202,14 +202,14 @@ impl Fx {
         [sign, width, a, b]
     }
 
-    /// `IntegerLess(sign, width, a, b)` under the binders of an operation.
+    /// `MachineIntegerLess(sign, width, a, b)` under the binders of an operation.
     fn less_under_operands(&mut self) -> TermId {
         let vars = [3, 2, 1, 0].map(|ix| self.b.var(ix));
         let head = self.b.global(self.less);
         self.b.app(head, &vars)
     }
 
-    /// `Equal(Integer(sign, width), a, b)` under the binders of an operation.
+    /// `Equal(MachineInteger(sign, width), a, b)` under the binders of an operation.
     fn equal_under_operands(&mut self) -> TermId {
         let (sign, width) = (self.b.var(3), self.b.var(2));
         let of = self.integer_of(sign, width);
@@ -217,8 +217,8 @@ impl Fx {
         self.eq_of(of, a, b)
     }
 
-    /// `IntegerLess`, the four operations and the decided holes of the proofs of
-    /// `lt` and `eq`, each of the goal `function (sign, width, a, b) -> G`,
+    /// `MachineIntegerLess`, the four operations and the decided holes of the proofs of
+    /// `less` and `equal`, each of the goal `function (sign, width, a, b) -> G`,
     /// as the elaborator makes them. The kernel types an application of one
     /// by the equation, never by `G`.
     fn declare_operations(&mut self) {
@@ -226,25 +226,25 @@ impl Fx {
         let operands = self.operands();
         let sort = self.b.sort();
         let ty = self.b.pi(&operands, sort);
-        self.less = self.b.declare("IntegerLess", ty);
+        self.less = self.b.declare("MachineIntegerLess", ty);
 
         // extern lt: function (ghost sign, ghost width, a, b) -> Dec(Less(sign, width, a, b));
         let operands = self.operands();
         let order = self.less_under_operands();
         let decided = self.dec_of(order);
         let ty = self.b.pi(&operands, decided);
-        self.lt = self.b.declare("lt", ty);
+        self.lt = self.b.declare("less", ty);
 
-        // extern eq: function (ghost sign, ghost width, a, b) -> Dec(Eq(Integer(sign, width), a, b));
+        // extern eq: function (ghost sign, ghost width, a, b) -> Dec(Eq(MachineInteger(sign, width), a, b));
         let operands = self.operands();
         let equal = self.equal_under_operands();
         let decided = self.dec_of(equal);
         let ty = self.b.pi(&operands, decided);
-        self.equal = self.b.declare("eq", ty);
+        self.equal = self.b.declare("equal", ty);
 
-        // extern add_exact, sub_exact: function (ghost sign, ghost width, a, b)
-        //     -> (value: Integer(sign, width), 0 same: Eq(Integer(sign, width), value, value));
-        // The equation always holds: the kernel builds `.Refl` of it.
+        // extern machine_integer_sum, machine_integer_difference: function (ghost sign, ghost width, a, b)
+        //     -> (value: MachineInteger(sign, width), 0 same: Eq(MachineInteger(sign, width), value, value));
+        // The equation always holds: the kernel builds `.Reflexivity` of it.
         let pair = |fx: &mut Fx, name: &str| {
             let operands = fx.operands();
             let (sign, width) = (fx.b.var(3), fx.b.var(2));
@@ -259,8 +259,8 @@ impl Fx {
             let ty = fx.b.pi(&operands, result);
             fx.b.declare(name, ty)
         };
-        self.add = pair(self, "add_exact");
-        self.sub = pair(self, "sub_exact");
+        self.add = pair(self, "machine_integer_sum");
+        self.sub = pair(self, "machine_integer_difference");
 
         let lt_yes = self.hole(|fx| fx.less_under_operands());
         let lt_no = self.hole(|fx| {
@@ -339,12 +339,12 @@ impl Fx {
         self.b.app(head, &[ty, left, right])
     }
 
-    /// The keys of `u64`: `.Unsigned` and `.W64`.
+    /// The keys of `u64`: `.Unsigned` and `.Bits64`.
     fn keys(&mut self) -> [TermId; 2] {
         [self.b.ctor(self.unsigned), self.b.ctor(self.w64)]
     }
 
-    /// `u64`, which is `Integer(.Unsigned, .W64)`.
+    /// `u64`, which is `MachineInteger(.Unsigned, .Bits64)`.
     fn word(&mut self) -> TermId {
         let [sign, width] = self.keys();
         self.integer_of(sign, width)
@@ -360,14 +360,14 @@ impl Fx {
         ))
     }
 
-    /// `IntegerLess(.Unsigned, .W64, a, b)`.
+    /// `MachineIntegerLess(.Unsigned, .Bits64, a, b)`.
     fn less_of(&mut self, a: TermId, b: TermId) -> TermId {
         let [sign, width] = self.keys();
         let head = self.b.global(self.less);
         self.b.app(head, &[sign, width, a, b])
     }
 
-    /// The decided hole `hole` applied to `args`.
+    /// The decided hole `hole` applied to `arguments`.
     fn applied(&mut self, hole: DecidedId, args: &[TermId]) -> TermId {
         let head = self.b.add(Term::Decided(hole));
         self.b.app(head, args)
@@ -379,7 +379,7 @@ impl Fx {
         self.applied(hole, &[sign, width, a, b])
     }
 
-    /// A key, `name: const ty`.
+    /// A key, `name: constant ty`.
     fn key(&mut self, name: &str, ty: TermId) -> Binder {
         let mut binder = self.b.binder(Mark::Many, name, ty);
         binder.key = true;
@@ -502,7 +502,7 @@ fn equality_changes_with_the_equations() {
     let more = fx.call2(fx.lt, 4, 3);
     let info = CheckInfo::default();
     let mut kernel = kernel(&fx.b, &info);
-    // `add_exact(a = 1, b = 2).value` and `3` are equal by computation.
+    // `machine_integer_sum(a = 1, b = 2).value` and `3` are equal by computation.
     assert!(convertible(&mut kernel, sum, three));
     // Two calls with the same sum are the same pair.
     assert!(convertible(&mut kernel, one_two, two_one));
@@ -595,7 +595,7 @@ fn length(value: &Value, list: &Rounds) -> Option<u64> {
     }
 }
 
-/// `count(n)` for `count = function (n: u64) -> Rounds { match eq(n, 0)
+/// `count(n)` for `count = function (n: u64) -> Rounds { match equal(n, 0)
 /// { yes => done, no => more(count(n - 1)) } }`: each level waits on the
 /// next.
 fn counting(fx: &mut Fx, list: &Rounds, n: u64) -> TermId {
@@ -622,7 +622,7 @@ fn counting(fx: &mut Fx, list: &Rounds, n: u64) -> TermId {
     fx.b.app(count, &[big])
 }
 
-/// `loop (i: u64, acc: u64) { match lt(i, turns) { yes => self(i + 1,
+/// `loop (i: u64, accessible: u64) { match less(i, turns) { yes => self(i + 1,
 /// acc + i), no => acc } }` from `(0, 0)`: the sum of the numbers below
 /// `turns`.
 fn summing_loop(fx: &mut Fx, turns: u64) -> TermId {
@@ -645,7 +645,7 @@ fn summing_loop(fx: &mut Fx, turns: u64) -> TermId {
     let word = fx.word();
     let i = fx.b.binder(Mark::Many, "i", word);
     let word = fx.word();
-    let acc = fx.b.binder(Mark::Many, "acc", word);
+    let acc = fx.b.binder(Mark::Many, "accessible", word);
     let result = fx.word();
     let turn = fx.b.fix_of_kind(
         "sum",
@@ -869,7 +869,7 @@ fn a_meta_is_refused() {
 
 // ---- keys ---------------------------------------------------------------------------
 
-/// `function (x: u64, k: const u64, ghost g: u64) -> u64 { body }`, where `body`
+/// `function (x: u64, k: constant u64, ghost g: u64) -> u64 { body }`, where `body`
 /// is made under those three binders.
 fn with_params(fx: &mut Fx, body: impl FnOnce(&mut Fx) -> TermId) -> TermId {
     let word = fx.word();
@@ -907,13 +907,13 @@ fn typed(fx: &mut Fx, term: TermId) -> Result<(), Refusal> {
     type_of(&mut kernel, &Context::new(), term).map(|_| ())
 }
 
-/// `add_exact(a = n, b = n).value`, which is `2 * n` on a literal.
+/// `machine_integer_sum(a = n, b = n).value`, which is `2 * n` on a literal.
 fn twice(fx: &mut Fx, n: TermId) -> TermId {
     let call = fx.op(fx.add, n, n);
     fx.first(call)
 }
 
-/// `const add_exact(a = 5, b = 5).value`, carrying the value form `form`.
+/// `constant machine_integer_sum(a = 5, b = 5).value`, carrying the value form `form`.
 fn const_ten(fx: &mut Fx, form: u64) -> TermId {
     let five = fx.lit(5);
     let written = twice(fx, five);
@@ -941,7 +941,7 @@ fn a_key_takes_a_literal_a_key_and_a_const() {
 #[test]
 fn a_key_given_a_ghost_or_a_closed_computation_is_refused() {
     // A ghost is closed, but the checker has no value for it; a closed
-    // computation is computed only under `const` (`lang.md` 2.15).
+    // computation is computed only under `constant` (`lang.md` 2.15).
     let mut fx = Fx::new();
     for ghost in [true, false] {
         let term = with_params(&mut fx, |fx| {
@@ -1225,10 +1225,10 @@ fn erased_arguments_fields_and_bindings_are_not_run() {
         fx.b.signature.builtins().ctor(Known::PreludeNatCtorSucc),
     ) {
         (Some(zero), Some(succ)) => (zero, succ),
-        _ => panic!("the prelude has no Nat"),
+        _ => panic!("the prelude has no Natural"),
     };
     let nat = fx.nat;
-    // lemma = function (n: Nat) -> Nat { match n { zero => zero, succ(m) => m } }
+    // lemma = function (n: Natural) -> Natural { match n { zero => zero, succ(m) => m } }
     let scrutinee = fx.b.var(0);
     let none = fx.b.ctor(zero);
     let piece = fx.b.var(0);
@@ -1238,9 +1238,9 @@ fn erased_arguments_fields_and_bindings_are_not_run() {
     let lam = fx.b.lam(&[n], body);
     let ty = fx.b.pi(&[n], nat);
     let lemma = fx.b.define("lemma", ty, lam);
-    // extern g: Nat, a ghost no rule computes.
+    // extern g: Natural, a ghost no rule computes.
     let ghost = fx.b.declare("g", nat);
-    // use = function (x: u64, 0 w: Nat) -> u64 { x }, given lemma(g).
+    // use = function (x: u64, 0 w: Natural) -> u64 { x }, given lemma(g).
     let word = fx.word();
     let x = fx.b.binder(Mark::Many, "x", word);
     let w = fx.b.erased("w", nat);
@@ -1251,7 +1251,7 @@ fn erased_arguments_fields_and_bindings_are_not_run() {
     let proof = fx.b.app(head, &[g]);
     let three = fx.lit(3);
     let given = fx.b.app(use_it, &[three, proof]);
-    // drain = function (n: Nat) -> Nat { match n { zero => zero, succ(m) => drain(m) } },
+    // drain = function (n: Natural) -> Natural { match n { zero => zero, succ(m) => drain(m) } },
     // twenty million turns.
     let scrutinee = fx.b.var(1);
     let none = fx.b.ctor(zero);
@@ -1263,13 +1263,13 @@ fn erased_arguments_fields_and_bindings_are_not_run() {
     let drain = fx.b.fix("drain", &[n], nat, body, Unfold::Transparent);
     let big = fx.b.nat_lit(20_000_000);
     let long = fx.b.app(drain, &[big]);
-    // (x: u64, 0 p: Nat) = (3, drain(20000000))
+    // (x: u64, 0 p: Natural) = (3, drain(20000000))
     let word = fx.word();
     let x = fx.b.binder(Mark::Many, "x", word);
     let p = fx.b.erased("p", nat);
     let pair_ty = fx.b.tuple_ty(&[x, p]);
     let pair = fx.b.tuple(pair_ty, &[three, long]);
-    // let 0 y: Nat = drain(20000000); 3
+    // let 0 y: Natural = drain(20000000); 3
     let name = fx.b.name("y");
     let id = fx.b.store.add_let(LetData {
         name,
@@ -1335,8 +1335,8 @@ fn a_match_on_a_proof_of_an_equality_takes_its_only_branch() {
 
 #[test]
 fn one_step_is_one_reduction() {
-    // Each turn of the summing loop calls the loop, runs `lt`, takes a
-    // branch, and runs `add_exact` twice with a projection each: seven steps.
+    // Each turn of the summing loop calls the loop, runs `less`, takes a
+    // branch, and runs `machine_integer_sum` twice with a projection each: seven steps.
     // The last turn stops after the first three.
     let turns = 10;
     let steps = 7 * turns + 3;
@@ -1355,7 +1355,7 @@ fn one_step_is_one_reduction() {
     assert_eq!(why(cut), Some(Why::Limit));
 }
 
-/// `loop (i: u64, acc: Rounds) { match eq(i, 0) { yes => acc, no =>
+/// `loop (i: u64, accessible: Rounds) { match equal(i, 0) { yes => accessible, no =>
 /// self(i - 1, more(acc)) } }` from `(n, done)`: a value `n` constructors
 /// deep, built in one turn after another.
 fn building(fx: &mut Fx, list: &Rounds, n: u64) -> TermId {
@@ -1376,7 +1376,7 @@ fn building(fx: &mut Fx, list: &Rounds, n: u64) -> TermId {
         fx.b.match_on(test, fx.dec, this, &[(fx.yes, acc), (fx.no, again)]);
     let word = fx.word();
     let i = fx.b.binder(Mark::Many, "i", word);
-    let acc = fx.b.binder(Mark::Many, "acc", this);
+    let acc = fx.b.binder(Mark::Many, "accessible", this);
     let turn = fx.b.fix_of_kind(
         "build",
         FixKind::Loop,
@@ -1635,19 +1635,19 @@ fn through_the_checker(name: &str, text: &str) -> Result<(), Vec<Refusal>> {
 #[test]
 fn a_constant_decision_holds_the_proof_of_its_equation() {
     let text = "\
-pub three: u64 = 3;
-pub less = const { three < 4 };
+public three: u64 = 3;
+public less = constant { three < 4 };
 ";
-    assert_eq!(through_the_checker("const-decision", text), Ok(()));
+    assert_eq!(through_the_checker("constant-decision", text), Ok(()));
 }
 
 #[test]
 fn a_ghost_taken_from_a_decision_on_literals_is_its_proof() {
     let text = "\
-pub probe = function (x: u64) -> u64 {
+public probe = function (x: u64) -> u64 {
     three: u64 = 3;
     four: u64 = 4;
-    pf: nat(three) < nat(four) = match lt(a = three, b = four) {
+    pf: natural(three) < natural(four) = match less(a = three, b = four) {
         .Yes(proof = proof) { proof }
         .No { _ }
     };
@@ -1660,34 +1660,34 @@ pub probe = function (x: u64) -> u64 {
 #[test]
 fn a_ghost_taken_from_eq_on_equal_literals_is_refl() {
     let text = "\
-pub probe = function (x: u64) -> u64 {
+public probe = function (x: u64) -> u64 {
     three: u64 = 3;
-    pf: Equal(three, 3, T = u64) = match eq(a = three, b = 3) {
+    pf: Equal(three, 3, T = u64) = match equal(a = three, b = 3) {
         .Yes(proof = proof) { proof }
-        .No { .Refl }
+        .No { .Reflexivity }
     };
     x
 };
 ";
-    assert_eq!(through_the_checker("eq-refl", text), Ok(()));
+    assert_eq!(through_the_checker("equal-refl", text), Ok(()));
 }
 
 #[test]
 fn a_constant_with_a_long_computation_in_a_ghost_field_is_checked() {
     let text = "\
-down = function (n: Nat) -> Nat {
+down = function (n: Natural) -> Natural {
     match n {
         .Zero { .Zero }
-        .Succ(m) { self(m) }
+        .Successor(m) { self(m) }
     }
 };
 
-pub both: (x: u64, p: Nat) = const (x = 3, p = down(20000000));
+public both: (x: u64, p: Natural) = constant (x = 3, p = down(20000000));
 ";
     assert_eq!(through_the_checker("ghost-loop", text), Ok(()));
 }
 
-// ---- `const` ------------------------------------------------------------------------
+// ---- `constant` ------------------------------------------------------------------------
 
 #[test]
 fn a_const_is_typed_by_its_term_and_read_as_its_value_form() {
@@ -1699,7 +1699,7 @@ fn a_const_is_typed_by_its_term_and_read_as_its_value_form() {
     let ty = type_of(&mut kernel, &Context::new(), constant);
     let word = fx.word_value();
     let Ok(ty) = ty else {
-        panic!("the const is refused: {ty:?}");
+        panic!("the constant is refused: {ty:?}");
     };
     assert_eq!(conv(&mut kernel, Lvl(0), &ty, &word), Ok(true));
     let value = normal(&mut kernel, constant);
@@ -1724,7 +1724,7 @@ fn a_const_whose_value_form_is_wrong_is_refused() {
 
 #[test]
 fn a_const_whose_term_is_not_closed_or_is_stuck_is_refused() {
-    // Under [x, k, g]: `const add_exact(x, x).value`, `const add_exact(g,
+    // Under [x, k, g]: `constant machine_integer_sum(x, x).value`, `constant machine_integer_sum(g,
     // g).value`, and `const puts(3)`, each carrying a literal.
     let mut fx = Fx::new();
     for case in 0..3 {
@@ -1756,7 +1756,7 @@ fn a_const_whose_term_is_not_closed_or_is_stuck_is_refused() {
 
 #[test]
 fn a_const_that_carries_no_value_form_is_refused() {
-    // `const add_exact(a = 5, b = 5).value` carrying itself.
+    // `constant machine_integer_sum(a = 5, b = 5).value` carrying itself.
     let mut fx = Fx::new();
     let five = fx.lit(5);
     let written = twice(&mut fx, five);
@@ -1811,11 +1811,11 @@ fn max_through_a_key_of_an_order_is_accepted() {
     // `ord.less(a, b)` is of class `ghost`: the field `less` of `Ord(T)` gives a
     // `ghost Type`, and `Decision` asks for one (`lang.md` 4.7).
     let text = "\
-pub pick = function (x: u64) -> u64 {
-    std.ord.max(a = x, b = 4, ord = std.ord.of_u64)
+public pick = function (x: u64) -> u64 {
+    std.ord.machine_integer_maximum(a = x, b = 4, ord = std.ord.of_u64)
 };
 ";
-    assert_eq!(through_the_checker("ord-max", text), Ok(()));
+    assert_eq!(through_the_checker("ord-machine_integer_maximum", text), Ok(()));
 }
 
 // ---- the checker's heap ---------------------------------------------------------
@@ -1856,10 +1856,10 @@ fn heaps(fx: &mut Fx) -> Heaps {
     //     -> (state: Heap, made: Option((at: Heap, access: Heap, alloc: Heap)));
     let sort = b.sort();
     let t = b.erased("T", sort);
-    let inst = b.erased("inst", word);
+    let inst = b.erased("instance", word);
     let state = b.tracked("state", heap);
     let fits = b.binder(Mark::Many, "fits", word);
-    let parts = ["at", "access", "alloc"].map(|name| b.tracked(name, heap));
+    let parts = ["at", "access", "allocation"].map(|name| b.tracked(name, heap));
     let made_ty = b.tuple_ty(&parts);
     let option_head = b.type_con(option);
     let made_ty = b.app(option_head, &[made_ty]);
@@ -1872,8 +1872,8 @@ fn heaps(fx: &mut Fx) -> Heaps {
     //     access: Heap, alloc: Heap) -> (state: Heap);
     let sort = b.sort();
     let t = b.erased("T", sort);
-    let inst = b.erased("inst", word);
-    let binders = ["state", "at", "access", "alloc"].map(|name| b.tracked(name, heap));
+    let inst = b.erased("instance", word);
+    let binders = ["state", "at", "access", "allocation"].map(|name| b.tracked(name, heap));
     let given_state = b.tracked("state", heap);
     let result = b.tuple_ty(&[given_state]);
     let all = [t, inst, binders[0], binders[1], binders[2], binders[3]];
@@ -1899,7 +1899,7 @@ fn heaps(fx: &mut Fx) -> Heaps {
     }
 }
 
-/// `{ h = checker_heap(); r = alloc(u64, 0, h, 0); match r.made { none { 0 }
+/// `{ h = checker_heap(); r = allocation(u64, 0, h, 0); match r.made { none { 0 }
 /// some(value) { free(u64, 0, r.state, value.at, value.access, value.alloc);
 /// 7 } } }`, with `deallocate` called `frees` times.
 fn allocating(fx: &mut Fx, heaps: &Heaps, frees: usize) -> TermId {
@@ -1920,12 +1920,12 @@ fn allocating(fx: &mut Fx, heaps: &Heaps, frees: usize) -> TermId {
         let value = b.var(above);
         let access = b.proj(value, 1, "access");
         let value = b.var(above);
-        let alloc_token = b.proj(value, 2, "alloc");
+        let alloc_token = b.proj(value, 2, "allocation");
         let head = b.global(heaps.free);
         let call = b.app(head, &[word, zero, state, at, access, alloc_token]);
         let given_state = b.tracked("state", heaps.heap);
         let given = b.tuple_ty(&[given_state]);
-        body = b.let_in("freed", given, call, body);
+        body = b.let_in("freeing_appends_cell_to_free_chain", given, call, body);
     }
     let r = b.var(0);
     let made = b.proj(r, 1, "made");
@@ -1943,9 +1943,9 @@ fn allocating(fx: &mut Fx, heaps: &Heaps, frees: usize) -> TermId {
         .signature
         .global(heaps.alloc)
         .map(|decl| decl.ty)
-        .expect("alloc is declared");
+        .expect("allocation is declared");
     let Some(Term::Pi(_, result, _)) = b.store.term(alloc_ty) else {
-        panic!("alloc has a function type");
+        panic!("allocation has a function type");
     };
     let with_r = b.let_in("r", result, alloc_call, found);
     let head = b.global(heaps.checker_heap);
@@ -1956,7 +1956,7 @@ fn allocating(fx: &mut Fx, heaps: &Heaps, frees: usize) -> TermId {
 #[test]
 fn an_allocation_in_the_checkers_memory_is_made_and_freed() {
     // `lang.md` 2.15: the allocators run in the checker's memory, and the
-    // `Alloc` they give ends the cell that `deallocate` takes back.
+    // `Allocation` they give ends the cell that `deallocate` takes back.
     let mut fx = Fx::new();
     let heaps = heaps(&mut fx);
     let once = allocating(&mut fx, &heaps, 1);
@@ -1981,7 +1981,7 @@ fn an_allocation_in_the_checkers_memory_is_made_and_freed() {
 /// run reads of them is their names and the arguments `index` is given.
 fn indexing(fx: &mut Fx) -> (GlobalId, GlobalId) {
     let b = &mut fx.b;
-    // extern at_cell: function (T: Type, n: Nat, at: u64, i: Nat) -> u64;
+    // extern at_cell: function (T: Type, n: Natural, at: u64, i: Natural) -> u64;
     let sort = b.sort();
     let t = b.erased("T", sort);
     let n = b.erased("n", fx.nat);
@@ -1994,8 +1994,8 @@ fn indexing(fx: &mut Fx) -> (GlobalId, GlobalId) {
     let i = b.erased("i", fx.nat);
     let ty = b.pi(&[t, n, at, i], word);
     let at_cell = b.declare("at_cell", ty);
-    // extern index: function (T: Type, n: Nat, at: u64, i: u64, 0 inside: Nat)
-    //     -> (cell: u64, 0 same: Nat);
+    // extern index: function (T: Type, n: Natural, at: u64, i: u64, 0 inside: Natural)
+    //     -> (cell: u64, 0 same: Natural);
     let sort = b.sort();
     let t = b.erased("T", sort);
     let n = b.erased("n", fx.nat);

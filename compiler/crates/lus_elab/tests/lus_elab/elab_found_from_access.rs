@@ -21,7 +21,7 @@ fn passes(text: &str) -> Out {
 /// writes. The fact `long` stands before the access, so the unknown is met
 /// under `length` first, where nothing finds it.
 const FIRST: &str = "\
-pub first = function (n: Nat, items: List(u64), values: Ref(Array(u64, n)), long: length(items) == n,
+public first = function (n: Natural, items: List(u64), values: Pointer(Array(u64, n)), long: length(items) == n,
                       read: Access(values, items, part = _), seed: u64) -> (total: u64, read) {
     (total = seed)
 };
@@ -34,7 +34,7 @@ pub first = function (n: Nat, items: List(u64), values: Ref(Array(u64, n)), long
 fn the_items_under_contents_are_found_from_the_access_that_answers() {
     let out = passes(&format!(
         "{FIRST}\
-         pub over = function (values: Ref(Array(u64, 4)), items: List(u64), long: length(items) == 4,\n\
+         public over = function (values: Pointer(Array(u64, 4)), items: List(u64), long: length(items) == 4,\n\
          \x20                    read: Access(values, items), seed: u64) -> (total: u64, read) {{\n\
          \x20   (total) = first(values, seed);\n\
          \x20   (total)\n\
@@ -50,9 +50,9 @@ fn the_items_under_contents_are_found_from_the_access_that_answers() {
 fn the_items_are_found_from_an_access_that_has_no_name() {
     passes(&format!(
         "{FIRST}\
-         pub Half = (values: Ref(Array(u64, 4)), items: List(u64), long: length(items) == 4,\n\
+         public Half = (values: Pointer(Array(u64, 4)), items: List(u64), long: length(items) == 4,\n\
          \x20           read: Access(values, items));\n\
-         pub over = function (state: Half, seed: u64)\n\
+         public over = function (state: Half, seed: u64)\n\
          \x20   -> (total: u64, read: Access(state.values, state.items)) {{\n\
          \x20   (values) = state;\n\
          \x20   (total) = first(values, seed);\n\
@@ -61,16 +61,16 @@ fn the_items_are_found_from_an_access_that_has_no_name() {
     ));
 }
 
-/// `contents(x)` against a list whose cells are all `.Init` gives `x` as
+/// `contents(x)` against a list whose cells are all `.Initialized` gives `x` as
 /// the list of their values (`lang.md` 2.3): the content of a local array
 /// is that list.
 #[test]
 fn the_items_are_the_values_of_the_full_cells_of_a_local_array() {
     let out = passes(&format!(
         "{FIRST}\
-         pub local = function (a: u64, b: u64) -> (total: u64) {{\n\
+         public local = function (a: u64, b: u64) -> (total: u64) {{\n\
          \x20   data: Array(u64, 2) = [a, b];\n\
-         \x20   (total) = first(values = data.ref, seed = a);\n\
+         \x20   (total) = first(values = data.pointer, seed = a);\n\
          \x20   (total)\n\
          }};\n"
     ));
@@ -84,11 +84,11 @@ fn the_items_are_the_values_of_the_full_cells_of_a_local_array() {
 #[test]
 fn a_family_called_with_a_binder_is_found_from_the_function_given() {
     let out = passes(
-        "pub extern launch: function (S: Type, R: function (state: S) -> Type, state: S,\n\
+        "public external launch: function (S: Type, R: function (state: S) -> Type, state: S,\n\
          \x20                            run: function (state: S) -> R(state)) -> R(state);\n\
-         pub Twice = function (n: u64) -> Type { (a: u64, same: a == n) };\n\
-         pub twice = function (n: u64) -> Twice(n) { (a = n, same = .Refl) };\n\
-         pub both = function (k: u64) -> Twice(k) { launch(state = k, run = twice) };\n",
+         public Twice = function (n: u64) -> Type { (a: u64, same: a == n) };\n\
+         public twice = function (n: u64) -> Twice(n) { (a = n, same = .Reflexivity) };\n\
+         public both = function (k: u64) -> Twice(k) { launch(state = k, run = twice) };\n",
     );
     assert!(
         out.dump
@@ -104,11 +104,11 @@ fn a_family_called_with_a_binder_is_found_from_the_function_given() {
 #[test]
 fn an_access_with_a_part_that_a_branch_makes_leaves_the_branch() {
     passes(
-        "pub Side = free type { pub Left, pub Right };\n\
-         pub extern move_to: function (n: Nat, from: Ref(Array(u64, n)), to: Ref(Array(u64, n)),\n\
+        "public Side = free type { public Left, public Right };\n\
+         public external move_to: function (n: Natural, from: Pointer(Array(u64, n)), to: Pointer(Array(u64, n)),\n\
          \x20                             cells: ghost Array(u64, n), access: Access(from, cells))\n\
          \x20   -> (access: Access(to, cells));\n\
-         pub pick = function (n: Nat, a: Ref(Array(u64, n)), b: Ref(Array(u64, n)), cells: ghost Array(u64, n),\n\
+         public pick = function (n: Natural, a: Pointer(Array(u64, n)), b: Pointer(Array(u64, n)), cells: ghost Array(u64, n),\n\
          \x20                    access: Access(a, cells), flag: Side, seed: u64)\n\
          \x20   -> (got: u64, access: Access(b, cells)) {\n\
          \x20   k: u64 = match flag {\n\

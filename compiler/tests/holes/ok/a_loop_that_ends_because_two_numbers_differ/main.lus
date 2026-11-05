@@ -1,14 +1,14 @@
 // The `.No` branch of `==` gives `Not(Equal(a, b))`, which a hole reads as
-// "nat(a) and nat(b) differ" (lang.md 3.1). `nat_inj` of machine.lus is the
+// "natural(a) and natural(b) differ" (lang.md 3.1). `equal_naturals_give_equal_unsigned` of machine.lus is the
 // assumption behind that reading, and without it this loop has nothing to show
 // that it ends.
-// The loop tests no `a < b`, so the measure the checker infers is `nat(n)`,
+// The loop tests no `a < b`, so the measure the checker infers is `natural(n)`,
 // from the `u64` state (lang.md 2.8).
-// The holes: `n - 1` owes `Le(1, nat(n))` and the call owes
-// `Lt(nat(difference), nat(n))`. Both hold only because `differ` says `nat(n)` is
+// The holes: `n - 1` owes `NaturalLessOrEqual(1, natural(n))` and the call owes
+// `NaturalLess(natural(difference), natural(n))`. Both hold only because `differ` says `natural(n)` is
 // not zero.
 
-pub to_zero = function (n: u64) -> u64 {
+public to_zero = function (n: u64) -> u64 {
     loop (n) {
         .No(refutation = differ) = n == 0 else {
             .Yes { n }

@@ -5,12 +5,12 @@
 // but that is met where its scope ends, after the use through `whole`
 // (lang.md section 8). The marker is on the second use.
 
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
-pub Entry = type { pub Entry(n: u64, at: Ref(u64), v: ghost u64, access: Access(at, .Init(v))) };
+public Entry = type { public Entry(n: u64, at: Pointer(u64), v: ghost u64, access: Access(at, .Initialized(v))) };
 
-pub f = function (e: Entry) -> (got: u64, e: Entry) {
+public f = function (e: Entry) -> (got: u64, e: Entry) {
     .Entry(n, at) as whole = e;
-    got = at.deref;
+    got = at.dereference;
     (got, e = whole)   //~ ERROR LUS4001
 };

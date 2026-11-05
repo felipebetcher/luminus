@@ -46,7 +46,7 @@ fn head(out: &mut String, code: Code, message: &str) {
     }
 }
 
-/// `  --> std/vec.lus:12:9`, indented so that the arrow sits under the
+/// `  --> std/array_list.lus:12:9`, indented so that the arrow sits under the
 /// gutter.
 fn place(out: &mut String, sources: &SourceMap, loc: Loc, width: usize) {
     let start = sources.position(loc.file, loc.span.start);

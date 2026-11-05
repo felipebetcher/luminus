@@ -22,7 +22,7 @@
 //! **A cell holds a value, not bytes.** It is empty, or it holds one value,
 //! or, once a place inside it was read or written, a content for each field
 //! or for each element. `retype` and the views of a value as bytes have no
-//! equation here, and a `const` that reaches one is stuck at it.
+//! equation here, and a `constant` that reaches one is stuck at it.
 //!
 //! **A cell ends.** The end of the cell of a local, `deallocate` and `deallocate_array`
 //! take it out of the memory, and what it held no longer counts against the
@@ -52,7 +52,7 @@ const CELL_LIMIT: u64 = 1 << 24;
 /// What a cell, or a place inside one, holds.
 #[derive(Clone)]
 enum Content<'r> {
-    /// Nothing: `.Uninit`.
+    /// Nothing: `.Uninitialized`.
     Empty,
     /// One value.
     Whole(Value<'r>),
@@ -630,7 +630,7 @@ impl<'r> Run<'_, '_, 'r> {
         }
     }
 
-    /// An array that is `.Uninit` is `[.Uninit; n]` wherever a place inside
+    /// An array that is `.Uninitialized` is `[.Uninitialized; n]` wherever a place inside
     /// it is asked (`lang.md` 2.10): its elements, each empty, of the element
     /// type and the length its type names. So a write at an index runs after
     /// the array moved out, and in the cell of an `alloca`. A length that is
@@ -1169,13 +1169,13 @@ impl<'r> Run<'_, '_, 'r> {
     ///
     /// # Cost
     ///
-    /// One step for the call, and then what the operation does, by `op`.
+    /// One step for the call, and then what the operation does, by `operation`.
     ///
     /// A read or a write of a place opens the path from the cell: each whole
     /// value on the way is taken apart once, so the first access into a value
     /// written as a whole costs its size, and later ones cost the length of the
     /// path. The read clones only the content at the place and builds the value
-    /// again (`rebuild`), then counts its cells of arrays with `cells_of`,
+    /// again (`node_of_views_is_map`), then counts its cells of arrays with `cells_of`,
     /// which walks the value; the write counts the value the same way. Both
     /// then walk the old and the new content with [`leaves`] to keep the count
     /// of the limit. So reading or writing a whole array of `n` cells costs
@@ -1185,7 +1185,7 @@ impl<'r> Run<'_, '_, 'r> {
     /// contents. `allocate_array` and `resize_array` make or move `count` empty
     /// cells: linear in `count`, at most `CELL_LIMIT`. `deallocate` and `deallocate_array`
     /// end one cell with a [`leaves`] walk of what it held. `move_array` counts
-    /// `len` steps and copies the cells it moves.
+    /// `count` steps and copies the cells it moves.
     ///
     /// Every call also builds the type of its result (`result_type`) as a lazy
     /// value from the types of the arguments, made when something reads it.
@@ -1370,7 +1370,7 @@ impl<'r> Run<'_, '_, 'r> {
     }
 
     /// `index(at, i)`: the address of the cell, `at_cell(at, i)` itself, and
-    /// the equation, which is `.Refl`: the address is that term.
+    /// the equation, which is `.Reflexivity`: the address is that term.
     fn index(&mut self, id: GlobalId, args: &[Slot<'r>]) -> Result<Vec<Value<'r>>, Stop> {
         let at = Self::ready(args, 2)?;
         let element = self.count_of(id, Self::ready(args, 3)?)?;
@@ -1401,7 +1401,7 @@ impl<'r> Run<'_, '_, 'r> {
     }
 
     /// `slice(at, from, count)`: the address of the range, `at_offset(at,
-    /// from, count)` itself, and the equation, `.Refl` as for `index`.
+    /// from, count)` itself, and the equation, `.Reflexivity` as for `index`.
     fn slice(&mut self, id: GlobalId, args: &[Slot<'r>]) -> Result<Vec<Value<'r>>, Stop> {
         let at = Self::ready(args, 2)?;
         let from = self.count_of(id, Self::ready(args, 3)?)?;
@@ -1427,9 +1427,9 @@ impl<'r> Run<'_, '_, 'r> {
         Ok(vec![piece, same])
     }
 
-    /// `.Refl` of the equation that the second field of the result of a call
+    /// `.Reflexivity` of the equation that the second field of the result of a call
     /// of `id` states of the first, `address`. An address the run gives by
-    /// a term is that term, so the proof is no name of the run: a `const`
+    /// a term is that term, so the proof is no name of the run: a `constant`
     /// that gives it leaves the run with it (`lang.md` 2.15).
     fn refl(
         &mut self,
@@ -1441,7 +1441,7 @@ impl<'r> Run<'_, '_, 'r> {
         Ok(eval::refl_of(self.cx, &ty, 0)?.ok_or(CoreError::Malformed)?)
     }
 
-    /// `allocate(T)`: a new empty cell, with its access and its `Alloc`. The
+    /// `allocate(T)`: a new empty cell, with its access and its `Allocation`. The
     /// checker's memory never gives `.None`: past its bound the run is cut
     /// short.
     fn alloc(&mut self, id: GlobalId, args: &[Slot<'r>]) -> Result<Vec<Value<'r>>, Stop> {
@@ -1587,7 +1587,7 @@ impl<'r> Run<'_, '_, 'r> {
     ///
     /// # Called by
     ///
-    /// [`crate::strict::Run::list_term`], [`Run::rebuild`],
+    /// [`crate::strict::Run::list_term`], [`Run::node_of_views_is_map`],
     /// [`Run::read_place`], [`Run::repeated`].
     pub(super) fn list_of(
         &mut self,

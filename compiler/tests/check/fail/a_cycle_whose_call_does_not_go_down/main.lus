@@ -4,18 +4,18 @@
 // parameters fails and the error stands at the first call that fails for it.
 // The call in `odd` does pass a piece.
 
-odd: function (n: Nat) -> Nat;
+odd: function (n: Natural) -> Natural;
 
-even = function (n: Nat) -> Nat {
+even = function (n: Natural) -> Natural {
     match n {
         .Zero { .Zero }
-        .Succ(n1) { odd(n) }   //~ ERROR LUS5001
+        .Successor(n1) { odd(n) }   //~ ERROR LUS5001
     }
 };
 
-odd = function (n: Nat) -> Nat {
+odd = function (n: Natural) -> Natural {
     match n {
         .Zero { .Zero }
-        .Succ(n1) { even(n1) }
+        .Successor(n1) { even(n1) }
     }
 };

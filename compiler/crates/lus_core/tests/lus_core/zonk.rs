@@ -78,8 +78,8 @@ fn fresh_in(cx: &mut Cx, number: u32, depth: u32) -> MetaId {
 
 // ---- the fixture -----------------------------------------------------------
 
-/// `Nat` of the prelude, written out: the checker does not know it by name, so
-/// `zero` and `succ` stay constructors and nothing computes in binary.
+/// `Natural` of the prelude, written out: the checker does not know it by name, so
+/// `zero` and `successor` stay constructors and nothing computes in binary.
 struct Fixture {
     b: Builder,
     nat: TypeConId,
@@ -91,11 +91,11 @@ struct Fixture {
 impl Fixture {
     fn new() -> Fixture {
         let mut b = Builder::new();
-        let nat = b.declare_type("Nat", &[], &[]);
+        let nat = b.declare_type("Natural", &[], &[]);
         let nat_ty = b.type_con(nat);
         let zero = b.declare_ctor(nat, "zero", &[], &[]);
-        let pred = b.binder(Mark::Many, "pred", nat_ty);
-        let succ = b.declare_ctor(nat, "succ", &[pred], &[]);
+        let pred = b.binder(Mark::Many, "predecessor", nat_ty);
+        let succ = b.declare_ctor(nat, "successor", &[pred], &[]);
         Fixture {
             b,
             nat,
@@ -105,7 +105,7 @@ impl Fixture {
         }
     }
 
-    /// `succ(succ(...zero))`, the number written out.
+    /// `successor(successor(...zero))`, the number written out.
     fn unary(&mut self, value: u32) -> TermId {
         let mut term = self.b.ctor(self.zero);
         for _ in 0..value {
@@ -134,7 +134,7 @@ impl Fixture {
 fn a_term_with_no_meta_comes_back_as_the_same_id() {
     let region = Region::new();
     let mut f = Fixture::new();
-    // function (free n: Nat) { match n { zero => zero, succ(pred) => pred, }; }
+    // function (free n: Natural) { match n { zero => zero, succ(pred) => pred, }; }
     let n = f.b.binder(Mark::Many, "n", f.nat_ty);
     let scrutinee = f.b.var(0);
     let zero_body = f.b.ctor(f.zero);
@@ -157,7 +157,7 @@ fn a_term_with_no_meta_comes_back_as_the_same_id() {
 fn a_node_that_is_copied_keeps_the_origin_it_had() {
     let region = Region::new();
     let mut f = Fixture::new();
-    // `succ(?0)`, with the call itself at a place in the source.
+    // `successor(?0)`, with the call itself at a place in the source.
     let head = f.b.ctor(f.succ);
     let meta = f.b.meta(0);
     let range = f.b.store.add_terms(&[meta]);
@@ -169,7 +169,7 @@ fn a_node_that_is_copied_keeps_the_origin_it_had() {
     let zonked = ok(zonk(&mut cx, Lvl(0), term));
     assert_ne!(zonked, term);
     assert_eq!(cx.store().origin(zonked), Some(Origin(12)));
-    assert_eq!(f.b.print_in(&cx, zonked), "succ(zero)");
+    assert_eq!(f.b.print_in(&cx, zonked), "successor(zero)");
 }
 
 // ---- where a solved meta may stand -----------------------------------------
@@ -178,7 +178,7 @@ fn a_node_that_is_copied_keeps_the_origin_it_had() {
 fn a_let_is_still_a_let_after_its_value_is_replaced() {
     let region = Region::new();
     let mut f = Fixture::new();
-    // { x: Nat = ?0; succ(x); }
+    // { x: Natural = ?0; succ(x); }
     let value = f.b.meta(0);
     let head = f.b.ctor(f.succ);
     let x = f.b.var(0);
@@ -189,14 +189,14 @@ fn a_let_is_still_a_let_after_its_value_is_replaced() {
     let solution = f.value(&cx, zero);
     solve_next(&mut cx, 0, solution);
     let text = f.zonked(&mut cx, 0, term);
-    assert_eq!(text, "{ x: Nat = zero; succ(x); }");
+    assert_eq!(text, "{ x: Natural = zero; successor(x); }");
 }
 
 #[test]
 fn a_let_whose_value_is_a_constructor_keeps_the_match_on_it() {
     let region = Region::new();
     let mut f = Fixture::new();
-    // { x: Nat = succ(zero); match x { zero => ?0, succ(pred) => pred, }; }
+    // { x: Natural = succ(zero); match x { zero => ?0, succ(pred) => pred, }; }
     // Evaluating this term would run the `match`; zonking leaves it standing,
     // because the body is what gets compiled.
     let one = f.unary(1);
@@ -217,7 +217,7 @@ fn a_let_whose_value_is_a_constructor_keeps_the_match_on_it() {
     let text = f.zonked(&mut cx, 0, term);
     assert_eq!(
         text,
-        "{ x: Nat = succ(zero); match x { zero => zero, succ(pred) => pred, }; }"
+        "{ x: Natural = successor(zero); match x { zero => zero, successor(predecessor) => predecessor, }; }"
     );
 }
 
@@ -262,7 +262,7 @@ fn the_branch_of_a_tuple_binds_the_fields_its_pattern_names() {
     // only come from the names the pattern wrote. It is the rule quoting
     // follows as well.
     let mut f = Fixture::new();
-    // function (free p: tuple (first: Nat, second: Nat)) {
+    // function (free p: tuple (first: Natural, second: Natural)) {
     //     match p { (first, second) => ?0, };
     // }
     let first = f.b.binder(Mark::Many, "first", f.nat_ty);
@@ -289,7 +289,7 @@ fn the_branch_of_a_tuple_binds_the_fields_its_pattern_names() {
     solve_next(&mut cx, 0, Value::var(Lvl(2)));
     assert_eq!(
         f.zonked(&mut cx, 0, term),
-        "function (p: (first: Nat, second: Nat)) \
+        "function (p: (first: Natural, second: Natural)) \
          { match p { (first, second) => second, }; }"
     );
 }
@@ -301,7 +301,7 @@ fn the_solution_of_a_spine_is_read_where_the_meta_stood() {
     // the meta's context, and what it gives back is a variable of the spine,
     // two binders in.
     let mut f = Fixture::new();
-    // function (free x: Nat, free y: Nat) { ?0(x, y); } with ?0 = function (u, v) { u; }
+    // function (free x: Natural, free y: Natural) { ?0(x, y); } with ?0 = function (u, v) { u; }
     let x = f.b.binder(Mark::Many, "x", f.nat_ty);
     let y = f.b.binder(Mark::Many, "y", f.nat_ty);
     let meta = f.b.meta(0);
@@ -320,7 +320,7 @@ fn the_solution_of_a_spine_is_read_where_the_meta_stood() {
     solve_next(&mut cx, 0, solution);
     assert_eq!(
         f.zonked(&mut cx, 0, term),
-        "function (x: Nat, y: Nat) { x; }"
+        "function (x: Natural, y: Natural) { x; }"
     );
 }
 
@@ -328,7 +328,7 @@ fn the_solution_of_a_spine_is_read_where_the_meta_stood() {
 fn a_meta_at_the_head_of_a_call_takes_the_arguments_with_it() {
     let region = Region::new();
     let mut f = Fixture::new();
-    // ?0(?1), with ?0 = function (free k: Nat) { succ(k); } and ?1 = zero.
+    // ?0(?1), with ?0 = function (free k: Natural) { succ(k); } and ?1 = zero.
     let fun = f.b.meta(0);
     let argument = f.b.meta(1);
     let term = f.b.app(fun, &[argument]);
@@ -343,7 +343,7 @@ fn a_meta_at_the_head_of_a_call_takes_the_arguments_with_it() {
     let nothing = f.value(&cx, zero);
     solve_next(&mut cx, 0, function);
     solve_next(&mut cx, 1, nothing);
-    assert_eq!(f.zonked(&mut cx, 0, term), "succ(zero)");
+    assert_eq!(f.zonked(&mut cx, 0, term), "successor(zero)");
 }
 
 #[test]
@@ -354,7 +354,7 @@ fn a_meta_solved_by_another_solved_meta_comes_out_solved() {
     let one = f.unary(1);
     let mut cx = f.b.take_cx(&region);
     let inner = fresh_next(&mut cx, 0);
-    // `?0 = ?1` and `?1 = succ(zero)`: quoting writes a solved meta as its
+    // `?0 = ?1` and `?1 = successor(zero)`: quoting writes a solved meta as its
     // solution, however many of them stand in a row.
     let outer = fresh_next(&mut cx, 1);
     let solution = f.value(&cx, one);
@@ -362,7 +362,7 @@ fn a_meta_solved_by_another_solved_meta_comes_out_solved() {
     assert!(
         lus_core::meta::solve_with_value(&mut cx, inner, Value::Flex(outer, Spine::new())).is_ok()
     );
-    assert_eq!(f.zonked(&mut cx, 0, term), "succ(zero)");
+    assert_eq!(f.zonked(&mut cx, 0, term), "successor(zero)");
 }
 
 // ---- unsolved metas --------------------------------------------------------
@@ -371,7 +371,7 @@ fn a_meta_solved_by_another_solved_meta_comes_out_solved() {
 fn an_unsolved_meta_is_kept_and_found() {
     let region = Region::new();
     let mut f = Fixture::new();
-    // function (free n: Nat) { ?0(n); }
+    // function (free n: Natural) { ?0(n); }
     let n = f.b.binder(Mark::Many, "n", f.nat_ty);
     let meta = f.b.meta(0);
     let n_use = f.b.var(0);
@@ -381,7 +381,7 @@ fn an_unsolved_meta_is_kept_and_found() {
     let unsolved = fresh_next(&mut cx, 0);
     // Nothing changed, so nothing was copied.
     assert_eq!(zonk(&mut cx, Lvl(0), term), Ok(term));
-    assert_eq!(f.b.print_in(&cx, term), "function (n: Nat) { ?0(n); }");
+    assert_eq!(f.b.print_in(&cx, term), "function (n: Natural) { ?0(n); }");
     assert_eq!(has_unsolved_meta(&cx, term), Some(unsolved));
 }
 
@@ -420,7 +420,7 @@ fn an_unsolved_meta_inside_a_solution_is_found_through_it() {
     let mut f = Fixture::new();
     let term = f.b.meta(0);
     let mut cx = f.b.take_cx(&region);
-    // `?0 = succ(?1)` with `?1` open: the hole is still there, one step in.
+    // `?0 = successor(?1)` with `?1` open: the hole is still there, one step in.
     let solved = fresh_next(&mut cx, 0);
     let open = fresh_next(&mut cx, 1);
     let inside = Value::Ctor(f.succ, region.run(vec![Value::Flex(open, Spine::new())]));
@@ -563,7 +563,7 @@ fn what_zonking_writes_where_binders_stand() {
     let telescope_case = f.b.pi(&[t, x], result);
 
     // A `match` whose motive, whose branches and whose catch-all are metas:
-    // function (free n: Nat) {
+    // function (free n: Natural) {
     //     match n as m return ?1 { zero => ?2, succ(pred) => ?3, _ => ?4, };
     // }
     let n = f.b.binder(Mark::Many, "n", f.nat_ty);
@@ -585,7 +585,7 @@ fn what_zonking_writes_where_binders_stand() {
             },
             Arm {
                 ctor: Some(f.succ),
-                names: &["pred"],
+                names: &["predecessor"],
                 body: succ_body,
             },
         ],
@@ -619,7 +619,7 @@ fn what_zonking_writes_where_binders_stand() {
     solve_next(&mut cx, 1, nat);
     // The branch of `zero` binds nothing, so `n` is still the innermost.
     solve_next(&mut cx, 2, Value::var(Lvl(0)));
-    // The branch of `succ` binds one field, which is the variable after `n`.
+    // The branch of `successor` binds one field, which is the variable after `n`.
     solve_next(&mut cx, 3, Value::var(Lvl(1)));
     // The catch-all stands under no binder.
     solve_next(&mut cx, 4, Value::var(Lvl(0)));
@@ -764,7 +764,7 @@ fn an_unsolved_meta_in_a_telescope_stays_and_is_found() {
 fn a_list_of_terms_is_read_at_one_depth() {
     let region = Region::new();
     let mut f = Fixture::new();
-    // The result indices of a constructor: `zero` and `succ(?0)`, both under
+    // The result indices of a constructor: `zero` and `successor(?0)`, both under
     // the same binders.
     let zero = f.b.ctor(f.zero);
     let head = f.b.ctor(f.succ);
@@ -796,16 +796,16 @@ fn a_list_of_terms_is_read_at_one_depth() {
 fn a_type_former_holds_no_solved_meta_once_it_is_zonked() {
     let region = Region::new();
     let mut f = Fixture::new();
-    // type Vec(T: Type)(n: Nat) {
-    //     nil: Vec(T, zero);
-    //     cons(free k: Nat, free head: T, free rest: Vec(T, ?0)): Vec(T, succ(?1));
+    // type ArrayList(T: Type)(n: Natural) {
+    //     nil: ArrayList(T, zero);
+    //     cons(free k: Natural, free head: T, free rest: ArrayList(T, ?0)): ArrayList(T, succ(?1));
     // }
     // `?0` and `?1` stand for the implicit length that unification solves
     // later in the same definition: both of them are the field `k`.
     let sort = f.b.sort();
     let t_param = f.b.erased("T", sort);
     let n_index = f.b.binder(Mark::Many, "n", f.nat_ty);
-    let vec = f.b.declare_type("Vec", &[t_param], &[n_index]);
+    let vec = f.b.declare_type("ArrayList", &[t_param], &[n_index]);
 
     let zero = f.b.ctor(f.zero);
     let nil = f.b.declare_ctor(vec, "nil", &[], &[zero]);
@@ -827,7 +827,7 @@ fn a_type_former_holds_no_solved_meta_once_it_is_zonked() {
         f.b.declare_ctor(vec, "cons", &[k, head_field, rest], &[result]);
 
     // A value of the type, which evaluation takes apart by the counts the
-    // declaration gives: cons(Nat, zero, zero, nil(Nat)).
+    // declaration gives: cons(Natural, zero, zero, nil(Natural)).
     let nil_head = f.b.ctor(nil);
     let nat_of_nil = f.b.type_con(f.nat);
     let empty = f.b.app(nil_head, &[nat_of_nil]);
@@ -1012,7 +1012,7 @@ fn metas_of_term(cx: &Cx, term: TermId, found: &mut Vec<MetaId>) {
             }
         }
         Term::Proj(base, _, _) => metas_of_term(cx, base, found),
-        // A memory term, a built-in form or a `const` binds nothing: its parts
+        // A memory term, a built-in form or a `constant` binds nothing: its parts
         // are part of the term.
         Term::Form(_) | Term::Array(..) | Term::List(..) | Term::Repeat(..) | Term::Const(..) => {
             for part in cx.store().flat_parts(node).unwrap_or_default() {

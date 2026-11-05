@@ -2,16 +2,16 @@
 // each field of the constructor back. Here the access to `count` was frozen,
 // so it never comes back and the cell is not written (lang.md 2.10).
 
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 memory = std.memory;
 
 State = type { Idle, Counting(count: u64) };
 
-stop = function (at: Ref(State), old: ghost State, access: Access(at, old)) -> (now: ghost State, access: Access(at, now)) {
+stop = function (at: Pointer(State), old: ghost State, access: Access(at, old)) -> (now: ghost State, access: Access(at, now)) {
     match at {
         .Counting {
-            pinned = memory.freeze(at = at.count.ref);
-            mut at.deref = .Idle;   //~ ERROR LUS4018
+            pinned = memory.freeze(at = at.count.pointer);
+            mutable at.dereference = .Idle;   //~ ERROR LUS4018
         }
         .Idle { }
     }

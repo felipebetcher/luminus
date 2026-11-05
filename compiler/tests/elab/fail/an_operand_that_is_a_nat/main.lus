@@ -1,8 +1,8 @@
 // An operator takes two operands of one integer type, and finds its sign and
-// its width from the type of an operand (lang.md 2.12). `n` is a `Nat`, the
-// number the checker reasons with, and `nat_total_quotient` is what divides one. The marker
+// its width from the type of an operand (lang.md 2.12). `n` is a `Natural`, the
+// number the checker reasons with, and `natural_total_quotient` is what divides one. The marker
 // is on the operand, whose type is no integer type.
 
-bad = function (n: Nat) -> u64 {
+bad = function (n: Natural) -> u64 {
     n / 2   //~ ERROR LUS2001
 };

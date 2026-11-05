@@ -219,7 +219,7 @@ fn nesting_that_is_too_deep_is_reported_once_and_the_next_statement_parses() {
 
 #[test]
 fn deep_prefixes_and_keywords_are_levels() {
-    let source = format!("x = {}y{};\n", "[const ".repeat(300), "]".repeat(300));
+    let source = format!("x = {}y{};\n", "[constant ".repeat(300), "]".repeat(300));
     assert_eq!(codes(&source), vec![7]);
     let source = format!("x = {}y{};\n", "match ".repeat(400), " { }".repeat(400));
     assert_eq!(codes(&source), vec![7]);
@@ -287,21 +287,21 @@ fn a_file_of_garbage_reports_and_ends() {
         "{",
         "(",
         "[",
-        "pub",
-        "pub pub",
-        "extern",
+        "public",
+        "public public",
+        "external",
         ".",
         "..",
         "as",
         "else",
         "1 1 1",
         "* * *",
-        "ref",
-        "mut ->",
+        "pointer",
+        "mutable ->",
         "type",
         "loop",
         "match",
-        "(pub",
+        "(public",
         "x = [;",
         "x = {;",
         "x = type {;",
@@ -371,7 +371,7 @@ fn as_is_a_level() {
 
 #[test]
 fn a_bad_write_costs_its_statement_only() {
-    let source = "f = function () {\n    mut g(x).f = 1;\n    mut y.f = ;\n    mut z.f = 1\n    k = 1;\n    k\n};\n";
+    let source = "f = function () {\n    mutable g(x).f = 1;\n    mutable y.f = ;\n    mutable z.f = 1\n    k = 1;\n    k\n};\n";
     let (tree, diags) = run(source);
     assert_eq!(codes(source), vec![1, 1, 1], "{diags:?}");
     assert_eq!(lines(source), vec![2, 3, 5]);
@@ -383,7 +383,7 @@ fn a_bad_write_costs_its_statement_only() {
 
 #[test]
 fn a_deref_chain_too_long_is_the_nesting_error() {
-    let source = format!("a = x{};\nb = 1;\n", ".deref".repeat(400));
+    let source = format!("a = x{};\nb = 1;\n", ".dereference".repeat(400));
     let (tree, diags) = run(&source);
     assert_eq!(codes(&source), vec![7], "{diags:?}");
     assert_eq!(tree, "(error) (def b (number 1))");

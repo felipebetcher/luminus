@@ -12,13 +12,13 @@ two = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, do
 
 // The same two writes with the trace written out: conversion alone says it.
 written = function (done: List(Event), host: Host(done))
-    -> (host: Host(.Cons(.Put("b"), .Cons(.Put("a"), done)))) {
+    -> (host: Host(.Prepend(.Put("b"), .Prepend(.Put("a"), done)))) {
     puts(text = "a");
     puts(text = "b");
 };
 
 // A callee's own `did` stands in front of the writes after it, so the trace
-// at the end is `append_assoc` of the prelude away from `append(did, done)`.
+// at the end is `append_is_associative` of the prelude away from `append(did, done)`.
 after = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     puts(text = "c");
     two();

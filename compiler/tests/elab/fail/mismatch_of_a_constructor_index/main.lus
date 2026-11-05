@@ -1,9 +1,9 @@
-// `.Refl : Equal(left, left)` (prelude.lus), so its result index is the left
+// `.Reflexivity : Equal(left, left)` (prelude.lus), so its result index is the left
 // side. A constructor's result indices are unified with the indices of the
-// expected type (lang.md 2.4), which here compares `.Zero` with `.Succ(.Zero)`.
+// expected type (lang.md 2.4), which here compares `.Zero` with `.Successor(.Zero)`.
 // The two types are then one former at an argument that differs, so section
 // 3.4 wraps the constructor in a `cast` and owes `Equal(0, 1)`, which 3.1 refutes:
 // the error is the ordinary mismatch with that equation under it. The marker
 // is on the constructor.
 
-bad: Nat.Zero == Nat.Succ(.Zero) = .Refl;   //~ ERROR LUS2001
+bad: Natural.Zero == Natural.Successor(.Zero) = .Reflexivity;   //~ ERROR LUS2001

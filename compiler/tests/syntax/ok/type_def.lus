@@ -1,9 +1,9 @@
 // type_def.lus
 // An inductive type with a label and parameters (lang.md 2.1). A constructor
-// may be `pub`, may have no fields, may have fields, and may declare its own
+// may be `public`, may have no fields, may have fields, and may declare its own
 // result type, with the label or with `Self`.
 
-Le = type Le (m: Nat, n: Nat) {
-    pub LeRefl: Self(m, m),
-    LeStep(k: Nat, rest: Le(m, k)): Le(m, .Succ(k)),
+NaturalLessOrEqual = type NaturalLessOrEqual (m: Natural, n: Natural) {
+    public LessOrEqualReflexive: Self(m, m),
+    LessOrEqualStep(k: Natural, rest: NaturalLessOrEqual(m, k)): NaturalLessOrEqual(m, .Successor(k)),
 };

@@ -10,7 +10,7 @@
 //! same few hundred goals, random from a fixed seed.
 //!
 //! The fixture declares what `memory.lus` declares of parts: `Part`,
-//! `part_sum`, `part_half`, `part_of`, `PartLe` and `PartLt`, all with no
+//! `part_sum`, `part_half`, `part_product`, `PartLessOrEqual` and `PartLess`, all with no
 //! body, and `size` and `Array`. Every goal stands under the same six names:
 //! three parts `p`, `q` and `r`, a type `T`, and two numbers `n` and `m`.
 
@@ -67,10 +67,10 @@ impl Fixture {
         let mut p = Prelude::new(true);
         let nat_ty = p.nat_ty;
 
-        // Le = type (m: Nat, n: Nat) { .. }; Lt(m, n) = Le(succ(m), n).
+        // NaturalLessOrEqual = type (m: Natural, n: Natural) { .. }; NaturalLess(m, n) = NaturalLessOrEqual(succ(m), n).
         let m = p.b.binder(Mark::Many, "m", nat_ty);
         let n = p.b.binder(Mark::Many, "n", nat_ty);
-        let le_con = p.b.declare_type("Le", &[m, n], &[]);
+        let le_con = p.b.declare_type("NaturalLessOrEqual", &[m, n], &[]);
         let sort = p.b.sort();
         let ty = p.b.pi(&[m, n], sort);
         let head = p.b.type_con(le_con);
@@ -79,9 +79,9 @@ impl Fixture {
         let big = p.b.var(0);
         let body = p.b.app(head, &[small, big]);
         let body = p.b.lam(&[m, n], body);
-        let lt = p.b.define("Lt", ty, body);
+        let lt = p.b.define("NaturalLess", ty, body);
 
-        // Eq = type (T: Type, left: T, right: T) { Refl };
+        // Eq = type (T: Type, left: T, right: T) { Reflexivity };
         let sort = p.b.sort();
         let ty_param = p.b.binder(Mark::Many, "T", sort);
         let first = p.b.var(0);
@@ -119,18 +119,18 @@ impl Fixture {
         let ty = p.b.pi(&[one, other], part_ty);
         let part_sum = p.b.declare("part_sum", ty);
         let ty = p.b.pi(&[one, other], part_ty);
-        let part_of = p.b.declare("part_of", ty);
+        let part_of = p.b.declare("part_product", ty);
         let ty = p.b.pi(&[one], part_ty);
         let part_half = p.b.declare("part_half", ty);
         let sort = p.b.sort();
         let ty = p.b.pi(&[one, other], sort);
-        let part_le = p.b.declare("PartLe", ty);
+        let part_le = p.b.declare("PartLessOrEqual", ty);
         let sort = p.b.sort();
         let ty = p.b.pi(&[one, other], sort);
-        let part_lt = p.b.declare("PartLt", ty);
+        let part_lt = p.b.declare("PartLess", ty);
 
-        // extern size: function (T: Type) -> Nat;
-        // extern Array: function (T: Type, n: Nat) -> Type;
+        // extern size: function (T: Type) -> Natural;
+        // extern Array: function (T: Type, n: Natural) -> Type;
         let sort = p.b.sort();
         let measured = p.b.binder(Mark::Many, "T", sort);
         let ty = p.b.pi(&[measured], nat_ty);
@@ -218,7 +218,7 @@ impl Fixture {
         }
     }
 
-    /// `Lt(0, n)` over `Nat`.
+    /// `NaturalLess(0, n)` over `Natural`.
     fn above_zero(&mut self, n: TermId) -> TermId {
         let zero = self.p.b.nat_lit(0);
         self.p.call(self.lt, &[zero, n])
@@ -254,7 +254,7 @@ impl Fixture {
             may_not_end: vec![false; count],
             ..CheckInfo::default()
         };
-        // `add` gives a `Nat`, of class `ghost`, and is erased (`lang.md` 1.2).
+        // `natural_sum` gives a `Natural`, of class `ghost`, and is erased (`lang.md` 1.2).
         if let Some(entry) = info.erased.get_mut(self.p.add.index() as usize) {
             *entry = Kind::Erased;
         }
@@ -342,7 +342,7 @@ enum Part {
     Sum(Box<Part>, Box<Part>),
     /// `part_half(p)`.
     Half(Box<Part>),
-    /// `part_of(outer, inner)`.
+    /// `part_product(outer, inner)`.
     Of(Box<Part>, Box<Part>),
 }
 
@@ -524,8 +524,8 @@ fn a_third_and_two_thirds_are_the_whole() {
 
 #[test]
 fn a_fact_over_parts_is_stated_in_whole_numbers() {
-    // PartLe(p, 1/2) is `1 - 2p >= 0`, and the negation of
-    // PartLt(part_half(p), q) is `p - 2q >= 0`: each is multiplied by the
+    // PartLessOrEqual(p, 1/2) is `1 - 2p >= 0`, and the negation of
+    // PartLess(part_half(p), q) is `p - 2q >= 0`: each is multiplied by the
     // least common multiple of its denominators and by nothing else.
     let known = Prop::Le(name(P), lit(1, 2));
     let goal = Prop::Lt(half(name(P)), name(Q));
@@ -553,7 +553,7 @@ fn a_part_at_most_a_half_is_at_most_the_whole() {
 
 #[test]
 fn a_sum_above_the_whole_with_a_part_within_it_leaves_the_other_above_zero() {
-    // PartLt(1, part_sum(p, q)) and PartLe(p, 1): `q` is above zero, so `p`
+    // PartLess(1, part_sum(p, q)) and PartLessOrEqual(p, 1): `q` is above zero, so `p`
     // is below the sum. The fact `q > 0` is one of the problem, with a
     // number.
     let above = Prop::Lt(lit(1, 1), sum(name(P), name(Q)));
@@ -566,7 +566,7 @@ fn a_sum_above_the_whole_with_a_part_within_it_leaves_the_other_above_zero() {
 
 #[test]
 fn a_product_met_twice_is_one_unknown() {
-    // part_of(p, q) is one unknown, above zero, and `p` and `q` are not
+    // part_product(p, q) is one unknown, above zero, and `p` and `q` are not
     // read: the half of the product is below the product.
     let product = || of(name(P), name(Q));
     let goal = Prop::Lt(half(product()), product());
@@ -577,7 +577,7 @@ fn a_product_met_twice_is_one_unknown() {
 
 #[test]
 fn a_product_says_nothing_of_what_it_is_a_product_of() {
-    // PartLe(part_of(p, q), p) does not hold of an unknown.
+    // PartLessOrEqual(part_product(p, q), p) does not hold of an unknown.
     let goal = Prop::Le(of(name(P), name(Q)), name(P));
     let mut f = Fixture::new();
     let goal = f.prop(&goal);
@@ -589,7 +589,7 @@ fn a_product_says_nothing_of_what_it_is_a_product_of() {
 
 #[test]
 fn a_product_with_a_literal_on_one_side_is_a_multiple() {
-    // part_of(1/2, p) and part_of(p, 1/2) are both the half of `p`.
+    // part_product(1/2, p) and part_product(p, 1/2) are both the half of `p`.
     let goal = Prop::Eq(of(lit(1, 2), name(P)), of(name(P), lit(1, 2)));
     let problem = proved_of(&goal, &[]);
     assert_eq!(problem.unknowns, 1);
@@ -609,7 +609,7 @@ fn two_parts_in_a_strict_order_are_not_equal() {
 
 #[test]
 fn two_parts_that_differ_and_are_ordered_are_in_a_strict_order() {
-    // Not(Eq(p, q)) is the difference `p - q`, over parts as over `Nat`.
+    // Not(Eq(p, q)) is the difference `p - q`, over parts as over `Natural`.
     let differ = not(Prop::Eq(name(P), name(Q)));
     let ordered = Prop::Le(name(P), name(Q));
     let goal = Prop::Lt(name(P), name(Q));

@@ -3,4 +3,4 @@
 // positional. The type has two fields and the value gives three. The marker is
 // on the value.
 
-bad: (first: Nat, second: Nat) = (.Zero, .Zero, .Zero);   //~ ERROR LUS2008
+bad: (first: Natural, second: Natural) = (.Zero, .Zero, .Zero);   //~ ERROR LUS2008

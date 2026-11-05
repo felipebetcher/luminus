@@ -2,13 +2,13 @@
 //!
 //! A float literal is the field `x` of `from_bits(p, n)`, a call of no
 //! equation, with `p` a constructor of `Precision` and `n` a literal of the
-//! unsigned integer type of its width. `bits_of` of it is `nat(n)`.
+//! unsigned integer type of its width. `bits_of` of it is `natural(n)`.
 //!
 //! An operation of `floats.lus` that gives a float or an integer, on
-//! literals, reduces to that value with `.Refl`. What it gives is read off
+//! literals, reduces to that value with `.Reflexivity`. What it gives is read off
 //! its statement in `floats.lus`, over the bits as a number: the sign bit
 //! is the bit of weight `sign_place`, a float to an integer is `saturated`,
-//! and an integer to a float is `rounded`. `.Refl` is built only when the
+//! and an integer to a float is `rounded`. `.Reflexivity` is built only when the
 //! two sides of the equation convert, so the arithmetic here is held against
 //! the functions the library states each operation with.
 
@@ -297,7 +297,7 @@ fn order_key(precision: Precision, b: u128) -> u128 {
 /// Whether the claim of a test or a comparison holds of the bits, as
 /// `floats.lus` states it: a test is an equation of `class_of` or of
 /// `sign_bit`, and `Before`, `BeforeOrSame` and `Same` are `Ordered`, neither a
-/// NaN, and `Lt`, `Le` or `Equal` of the two keys.
+/// NaN, and `NaturalLess`, `NaturalLessOrEqual` or `Equal` of the two keys.
 fn claim(op: FloatOp, precision: Precision, operands: &[u128]) -> Option<bool> {
     let ordered = |a: u128, b: u128| {
         class_of(precision, a) != ClassOf::Nan && class_of(precision, b) != ClassOf::Nan
@@ -317,7 +317,7 @@ fn claim(op: FloatOp, precision: Precision, operands: &[u128]) -> Option<bool> {
     })
 }
 
-/// Whether the claim of the test or the comparison `op` holds of
+/// Whether the claim of the test or the comparison `operation` holds of
 /// `operands`, its operands after its keys, when each is a float literal of
 /// one precision (`lang.md` 2.11).
 ///
@@ -781,11 +781,11 @@ mod arithmetic {
     }
 }
 
-/// The operation `op`, the extern `id`, on `args`: on float literals, and
+/// The operation `operation`, the extern `id`, on `arguments`: on float literals, and
 /// on an integer literal for `from_integer`, the float or the integer it
-/// gives with `.Refl`. A float it gives is `from_bits(p, n).x` of its bits.
+/// gives with `.Reflexivity`. A float it gives is `from_bits(p, n).x` of its bits.
 /// A test or a comparison is `.Yes` or `.No` of its `Decision`: a test that holds
-/// with `.Refl`, built only when the two sides of its equation convert, and
+/// with `.Reflexivity`, built only when the two sides of its equation convert, and
 /// any other answer with the decided hole of `Builtins.equations` for it,
 /// applied to the keys and the operands, which typing accepts on literals
 /// that satisfy it only. `from_bits` has no equation.
@@ -800,8 +800,8 @@ mod arithmetic {
 /// `u128` and has no loop, so it takes constant time.
 ///
 /// Then it asks [`crate::eval::result_type`] once, which evaluates the type of
-/// the extern, opens it at `args` and puts the result in weak head normal form,
-/// and builds `.Refl` with [`crate::eval::refl_pair`], which converts the two
+/// the extern, opens it at `arguments` and puts the result in weak head normal form,
+/// and builds `.Reflexivity` with [`crate::eval::refl_pair`], which converts the two
 /// sides of the equation. A call costs a fixed number of [`whnf`], one opened
 /// type and one conversion.
 ///

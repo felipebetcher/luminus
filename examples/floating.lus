@@ -7,7 +7,7 @@
 //   number      less               f64  a float before another is no NaN
 //   no_number   difference         f64  an infinity less itself is a NaN
 //   mean        + /                f64  the operators, and a literal
-// `negate`, the tests, `less_equal`, `equal`, `to_integer`, `from_integer`,
+// `negation`, the tests, `less_equal`, `equal`, `to_integer`, `from_integer`,
 // `to_precision`, the arithmetic and its operators are used in `wrong`, on bits no checker
 // knows, and several of them on literals in `main`: on literals each
 // computes, a float or an integer with its equation, a test or a comparison
@@ -15,16 +15,16 @@
 
 (Host, puts) = std.effects;
 (
-    f32, f64, bits_of, bits_inj, to_bits, from_bits, sign_bit, class_of, Before, BeforeOrSame, Same, negate, absolute,
-    copy_sign, is_negative, is_nan, is_infinite, is_zero, is_subnormal, less, less_equal, equal,
-    to_integer, from_integer, sum, difference, product, quotient, square_root, fused_multiply_add, Gives, difference_outcome,
+    f32, f64, bits_of, equal_bits_give_equal_naturals, to_bits, from_bits, sign_bit, class_of, Before, BeforeOrSame, Same, negation, absolute,
+    copy_sign, is_negative, is_nan, is_infinite, is_zero, is_subnormal, decide_before, decide_before_or_same, decide_same,
+    to_integer, from_integer, float_sum, float_difference, float_product, float_quotient, square_root, fused_multiply_add, Gives, difference_outcome,
     to_precision,
 ) = std.floats;
 
 round_trip = function (x: f64) -> (y: f64, same: Equal(y, x)) {
     (bits = b, same = read) = to_bits(x);
     (x = y, same = made) = from_bits(bits = b, precision = .Double);
-    (y, same = bits_inj(transitivity(made, read)))
+    (y, same = equal_bits_give_equal_naturals(transitivity(made, read)))
 };
 
 magnitude = function (x: f64) -> (y: f64, clear: sign_bit(.Double, bits_of(y)) == 0) {
@@ -49,13 +49,13 @@ number = function (a: f64, b: f64, before: a < b)
 // outcome of the difference says so, and no bits more.
 no_number = function (x: f64, infinite: bits_of(x) == 9218868437227405312)
     -> (y: f64, nan: class_of(.Double, bits_of(y)) == .Nan) {
-    (result = y, same = same) = difference(a = x, b = x);
+    (result = y, same = same) = float_difference(a = x, b = x);
     (
         y,
         nan = cast(
             value = same,
             Family = function (b) { Gives(.Double, difference_outcome(.Double, b, b), bits_of(y)) },
-            eq = infinite,
+            equal = infinite,
         ),
     )
 };
@@ -75,13 +75,13 @@ wrong = function (one: u64, nan: u64, tiny: u32, count: i64) -> u64 {
     (x = y) = from_bits(bits = nan, precision = .Double);
     (x = t) = from_bits(bits = tiny, precision = .Single);
     (y = back) = round_trip(x);
-    (result = minus) = negate(x);
+    (result = minus) = negation(x);
     (y = plus) = magnitude(x = minus);
     (r = with_sign) = signed(x = t, y = t);
     (bits = back_bits) = to_bits(x = back);
     (bits = plus_bits) = to_bits(x = plus);
     (bits = sign_bits) = to_bits(x = with_sign);
-    (n = truncated) = to_integer(x = minus, sign = .Signed, width = .W64);
+    (n = truncated) = to_integer(x = minus, sign = .Signed, width = .Bits64);
     (x = made) = from_integer(n = count, precision = .Single);
     (bits = made_bits) = to_bits(x = made);
     // 1.0 at the other precision, and the least f32 above zero, a subnormal
@@ -92,9 +92,9 @@ wrong = function (one: u64, nan: u64, tiny: u32, count: i64) -> u64 {
     (bits = widened_bits) = to_bits(x = widened);
     // 1 + 1, 1 * 1 - 1, 1 / 1, the root of 1, 1 * 1 + 1, and the mean of 1
     // and 1, of a 1.0 no checker knows.
-    (result = two) = sum(a = x, b = x);
-    (result = zero) = difference(a = product(a = x, b = x).result, b = x);
-    (result = ratio) = quotient(a = x, b = x);
+    (result = two) = float_sum(a = x, b = x);
+    (result = zero) = float_difference(a = float_product(a = x, b = x).result, b = x);
+    (result = ratio) = float_quotient(a = x, b = x);
     (result = root) = square_root(x = ratio);
     (result = fused) = fused_multiply_add(a = x, b = x, c = x);
     (bits = two_bits) = to_bits(x = two);
@@ -103,16 +103,16 @@ wrong = function (one: u64, nan: u64, tiny: u32, count: i64) -> u64 {
     (bits = fused_bits) = to_bits(x = fused);
     (bits = mean_bits) = to_bits(x = mean(a = x, b = x));
     wrong: u64 = match back_bits == 4607182418800017408 { .Yes { 0 } .No { 1 } };
-    mut wrong = or(a = wrong, b = match plus_bits == 4607182418800017408 { .Yes { 0 } .No { 2 } }).result;
-    mut wrong = or(a = wrong, b = match sign_bits == 1 { .Yes { 0 } .No { 4 } }).result;
-    mut wrong = or(a = wrong, b = match truncated == -1 { .Yes { 0 } .No { 8 } }).result;
-    mut wrong = or(a = wrong, b = match made_bits == 1266679810 { .Yes { 0 } .No { 16 } }).result;
-    mut wrong = or(a = wrong, b = match is_negative(x = minus) { .Yes { 0 } .No { 32 } }).result;
-    mut wrong = or(a = wrong, b = match is_nan(x = y) { .Yes { 0 } .No { 64 } }).result;
-    mut wrong = or(a = wrong, b = match is_infinite(x = y) { .Yes { 128 } .No { 0 } }).result;
-    mut wrong = or(a = wrong, b = match is_zero(x = plus) { .Yes { 256 } .No { 0 } }).result;
-    mut wrong = or(a = wrong, b = match is_subnormal(x = t) { .Yes { 0 } .No { 512 } }).result;
-    mut wrong = or(a = wrong, b = match less(a = minus, b = x) {
+    mutable wrong = or(a = wrong, b = match plus_bits == 4607182418800017408 { .Yes { 0 } .No { 2 } }).result;
+    mutable wrong = or(a = wrong, b = match sign_bits == 1 { .Yes { 0 } .No { 4 } }).result;
+    mutable wrong = or(a = wrong, b = match truncated == -1 { .Yes { 0 } .No { 8 } }).result;
+    mutable wrong = or(a = wrong, b = match made_bits == 1266679810 { .Yes { 0 } .No { 16 } }).result;
+    mutable wrong = or(a = wrong, b = match is_negative(x = minus) { .Yes { 0 } .No { 32 } }).result;
+    mutable wrong = or(a = wrong, b = match is_nan(x = y) { .Yes { 0 } .No { 64 } }).result;
+    mutable wrong = or(a = wrong, b = match is_infinite(x = y) { .Yes { 128 } .No { 0 } }).result;
+    mutable wrong = or(a = wrong, b = match is_zero(x = plus) { .Yes { 256 } .No { 0 } }).result;
+    mutable wrong = or(a = wrong, b = match is_subnormal(x = t) { .Yes { 0 } .No { 512 } }).result;
+    mutable wrong = or(a = wrong, b = match decide_before(a = minus, b = x) {
         .Yes(proof = proof) {
             // From the proof, `minus` is no NaN.
             no_nan: class_of(.Double, bits_of(minus)) != .Nan = number(minus, x, proof);
@@ -120,16 +120,16 @@ wrong = function (one: u64, nan: u64, tiny: u32, count: i64) -> u64 {
         }
         .No { 1024 }
     }).result;
-    mut wrong = or(a = wrong, b = match less_equal(a = x, b = y) { .Yes { 2048 } .No { 0 } }).result;
-    mut wrong = or(a = wrong, b = match equal(a = x, b = x) { .Yes { 0 } .No { 4096 } }).result;
-    mut wrong = or(a = wrong, b = match two_bits == 4611686018427387904 { .Yes { 0 } .No { 8192 } }).result;
-    mut wrong = or(a = wrong, b = match zero_bits == 0 { .Yes { 0 } .No { 16384 } }).result;
-    mut wrong = or(a = wrong, b = match root_bits == 4607182418800017408 { .Yes { 0 } .No { 32768 } }).result;
-    mut wrong = or(a = wrong, b = match fused_bits == 4611686018427387904 { .Yes { 0 } .No { 65536 } }).result;
-    mut wrong = or(a = wrong, b = match mean_bits == 4607182418800017408 { .Yes { 0 } .No { 131072 } }).result;
-    mut wrong = or(a = wrong, b = match two < x { .Yes { 262144 } .No { 0 } }).result;
-    mut wrong = or(a = wrong, b = match narrowed_bits == 1065353216 { .Yes { 0 } .No { 524288 } }).result;
-    mut wrong = or(a = wrong, b = match widened_bits == 3936146074321813504 { .Yes { 0 } .No { 1048576 } }).result;
+    mutable wrong = or(a = wrong, b = match decide_before_or_same(a = x, b = y) { .Yes { 2048 } .No { 0 } }).result;
+    mutable wrong = or(a = wrong, b = match decide_same(a = x, b = x) { .Yes { 0 } .No { 4096 } }).result;
+    mutable wrong = or(a = wrong, b = match two_bits == 4611686018427387904 { .Yes { 0 } .No { 8192 } }).result;
+    mutable wrong = or(a = wrong, b = match zero_bits == 0 { .Yes { 0 } .No { 16384 } }).result;
+    mutable wrong = or(a = wrong, b = match root_bits == 4607182418800017408 { .Yes { 0 } .No { 32768 } }).result;
+    mutable wrong = or(a = wrong, b = match fused_bits == 4611686018427387904 { .Yes { 0 } .No { 65536 } }).result;
+    mutable wrong = or(a = wrong, b = match mean_bits == 4607182418800017408 { .Yes { 0 } .No { 131072 } }).result;
+    mutable wrong = or(a = wrong, b = match two < x { .Yes { 262144 } .No { 0 } }).result;
+    mutable wrong = or(a = wrong, b = match narrowed_bits == 1065353216 { .Yes { 0 } .No { 524288 } }).result;
+    mutable wrong = or(a = wrong, b = match widened_bits == 3936146074321813504 { .Yes { 0 } .No { 1048576 } }).result;
     wrong
 };
 
@@ -137,47 +137,47 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     // On literals each operation that gives a float or an integer computes,
     // and the checker holds its value: 2^24 + 3 is a tie between two
     // floats of `f32`, and goes to the even one, 2^24 + 4.
-    (x = tie) = const from_integer(n = 16777219, sign = .Signed, width = .W32, precision = .Single);
+    (x = tie) = constant from_integer(n = 16777219, sign = .Signed, width = .Bits32, precision = .Single);
     rounded_up: bits_of(tie) == 1266679810 = _;
-    (n = cut) = const to_integer(
-        x = negate(x = from_bits(bits = 4611686018427387904, precision = .Double).x).result,
+    (n = cut) = constant to_integer(
+        x = negation(x = from_bits(bits = 4611686018427387904, precision = .Double).x).result,
         sign = .Unsigned,
-        width = .W8,
+        width = .Bits8,
     );
     // -2.0 is below zero, and an unsigned type saturates at its lowest value.
-    saturated_low: nat(cut) == 0 = _;
+    saturated_low: natural(cut) == 0 = _;
     // A literal is the float nearest the decimal it writes, and the
     // arithmetic on literals computes: 0.1 + 0.2 is the float after 0.3.
     tenth: f64 = 0.1;
     written: bits_of(tenth) == 4591870180066957722 = _;
-    sum_of_tenths: f64 = const { 0.1 + 0.2 };
+    sum_of_tenths: f64 = constant { 0.1 + 0.2 };
     three_tenths: f64 = 0.3;
     after: bits_of(sum_of_tenths) == bits_of(three_tenths) + 1 = _;
-    third: f64 = const { 1.0 / 3.0 };
+    third: f64 = constant { 1.0 / 3.0 };
     rounded_third: bits_of(third) == 4599676419421066581 = _;
-    infinity: f64 = const { 1.0 / 0.0 };
+    infinity: f64 = constant { 1.0 / 0.0 };
     infinite: bits_of(infinity) == 9218868437227405312 = _;
     // A test and a comparison on literals compute too, to `.Yes` or `.No`
     // with its proof: 0.3 is before 0.1 + 0.2, -0.0 is the same as +0.0, a
     // NaN is after nothing, and 1.0 / 0.0 is an infinity and no NaN.
-    before: Decision(three_tenths < sum_of_tenths) = const less(a = three_tenths, b = sum_of_tenths);
-    is_before: nat(answer(decided = before)) == 1 = _;
+    before: Decision(three_tenths < sum_of_tenths) = constant decide_before(a = three_tenths, b = sum_of_tenths);
+    is_before: natural(answer(decided = before)) == 1 = _;
     minus_zero: f64 = -0.0;
     zero: f64 = 0.0;
-    zeros: Decision(minus_zero == zero) = const equal(a = minus_zero, b = zero);
-    are_same: nat(answer(decided = zeros)) == 1 = _;
+    zeros: Decision(minus_zero == zero) = constant decide_same(a = minus_zero, b = zero);
+    are_same: natural(answer(decided = zeros)) == 1 = _;
     nan: f64 = from_bits(bits = 9221120237041090561, precision = .Double).x;
-    unordered: Decision(nan <= three_tenths) = const less_equal(a = nan, b = three_tenths);
-    not_before: nat(answer(decided = unordered)) == 0 = _;
-    infinite_class: Decision(class_of(.Double, bits_of(infinity)) == .Infinite) = const is_infinite(x = infinity);
-    is_infinity: nat(answer(decided = infinite_class)) == 1 = _;
-    nan_class: Decision(class_of(.Double, bits_of(infinity)) == .Nan) = const is_nan(x = infinity);
-    no_nan: nat(answer(decided = nan_class)) == 0 = _;
+    unordered: Decision(nan <= three_tenths) = constant decide_before_or_same(a = nan, b = three_tenths);
+    not_before: natural(answer(decided = unordered)) == 0 = _;
+    infinite_class: Decision(class_of(.Double, bits_of(infinity)) == .Infinite) = constant is_infinite(x = infinity);
+    is_infinity: natural(answer(decided = infinite_class)) == 1 = _;
+    nan_class: Decision(class_of(.Double, bits_of(infinity)) == .Nan) = constant is_nan(x = infinity);
+    no_nan: natural(answer(decided = nan_class)) == 0 = _;
     // A conversion computes on literals too: 0.1 rounds to the f32 nearest
     // it, which widens with no rounding to an f64 that is not 0.1.
-    narrowed: f32 = const to_precision(x = tenth, precision = .Single).result;
+    narrowed: f32 = constant to_precision(x = tenth, precision = .Single).result;
     rounded_tenth: bits_of(narrowed) == 1036831949 = _;
-    widened: f64 = const to_precision(x = narrowed, precision = .Double).result;
+    widened: f64 = constant to_precision(x = narrowed, precision = .Double).result;
     exact: bits_of(widened) == 4591870180174331904 = _;
 
     words: Array(u64, 2) = [4607182418800017408, 9221120237041090561];

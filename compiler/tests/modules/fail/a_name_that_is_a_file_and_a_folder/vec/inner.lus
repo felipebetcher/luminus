@@ -1,3 +1,3 @@
-// A module in the folder that has the name of the file `vec.lus`.
+// A module in the folder that has the name of the file `array_list.lus`.
 
-pub inner = Type;
+public inner = Type;

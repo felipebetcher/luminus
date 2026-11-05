@@ -5,14 +5,14 @@
 // last measure tried, which is `b`: `self(b1, b)` passes `b` itself at `b`'s
 // position.
 
-bad = function (a: Nat, b: Nat) -> Nat {
+bad = function (a: Natural, b: Natural) -> Natural {
     match a {
         .Zero {
             match b {
                 .Zero { .Zero }
-                .Succ(b1) { self(b1, b) }   //~ ERROR LUS5005
+                .Successor(b1) { self(b1, b) }   //~ ERROR LUS5005
             }
         }
-        .Succ(a1) { self(a, a1) }
+        .Successor(a1) { self(a, a1) }
     }
 };

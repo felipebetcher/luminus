@@ -14,16 +14,16 @@ use std_lib::{Out, run_main};
 /// one of the niche of an address, and one whose niche a proof in a
 /// constructor gives.
 const NAMES: &str = "\
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 memory = std.memory;
 bytes = std.bytes;
 (Valid, Unaligned) = std.bytes;
-pub Pair = type { pub Pair(low: u8, high: u32), };
-pub Proved = type { pub Proved(n: u64, small: nat(n) < 10), };
-pub Held = type (at: Ref(u64)) { pub Held(n: u64, access: Access(at, .Init(n))), };
-pub Shape = type { pub Dot, pub Line(length: u8), pub Box(width: u32, height: u32), };
-pub Link = type { pub Null, pub At(at: Ref(u64)), };
-pub Checked = type { pub Sure(n: u8, small: nat(n) < 10), pub Not, };
+public Pair = type { public Pair(low: u8, high: u32), };
+public Proved = type { public Proved(n: u64, small: natural(n) < 10), };
+public Held = type (at: Pointer(u64)) { public Held(n: u64, access: Access(at, .Initialized(n))), };
+public Shape = type { public Dot, public Line(length: u8), public Box(width: u32, height: u32), };
+public Link = type { public Null, public At(at: Pointer(u64)), };
+public Checked = type { public Sure(n: u8, small: natural(n) < 10), public Not, };
 ";
 
 fn run(text: &str) -> Out {
@@ -32,7 +32,7 @@ fn run(text: &str) -> Out {
 
 /// A definition whose result is `Valid(ty, list)`, proved by a hole.
 fn hole(binders: &str, ty: &str, list: &str) -> String {
-    format!("pub proof = function ({binders}) -> Valid({ty}, {list}) {{ _ }};\n")
+    format!("public proof = function ({binders}) -> Valid({ty}, {list}) {{ _ }};\n")
 }
 
 /// The hole is decided, and the kernel reads the same rule and agrees.
@@ -47,7 +47,7 @@ fn accepted(binders: &str, ty: &str, list: &str) {
 /// address among them is bounded (`lang.md` 2.10).
 fn held_hole(binders: &str, ty: &str, list: &str) -> String {
     format!(
-        "pub proof = function ({binders}) -> (n: u8, valid: Valid({ty}, {list})) {{ (n = 0) }};\n"
+        "public proof = function ({binders}) -> (n: u8, valid: Valid({ty}, {list})) {{ (n = 0) }};\n"
     )
 }
 
@@ -74,7 +74,7 @@ fn pieces(first: u32, second: u32) -> String {
     all.extend(2..8);
     let all: Vec<String> = all
         .iter()
-        .map(|k| format!(".Init(bytes.piece(at, {k}))"))
+        .map(|k| format!(".Initialized(bytes.piece(at, {k}))"))
         .collect();
     format!("[{}]", all.join(", "))
 }
@@ -86,7 +86,7 @@ fn bytes_that_are_numbers_are_an_integer() {
     accepted(
         "a: u8, b: u8",
         "u16",
-        "[.Init(bytes.number(n = a)), .Init(bytes.number(n = b))]",
+        "[.Initialized(bytes.number(n = a)), .Initialized(bytes.number(n = b))]",
     );
 }
 
@@ -99,29 +99,29 @@ fn a_piece_of_an_address_is_no_byte_of_an_integer() {
     refused(
         "a: u8, b: Byte",
         "u16",
-        "[.Init(bytes.number(n = a)), .Init(b)]",
+        "[.Initialized(bytes.number(n = a)), .Initialized(b)]",
         &["byte 1 is not known to be a number"],
     );
     refused(
-        "at: Ref(u64)",
+        "at: Pointer(u64)",
         "u64",
         &pieces(0, 1),
         &["byte 0 is a piece of an address"],
     );
     refused(
-        "item: Ref(u8)",
+        "item: Pointer(u8)",
         "u64",
         "bytes.to_bytes(item)",
         &["byte 0 is a piece of an address"],
     );
     refused(
-        "item: (count: u64, next: Ref(u64))",
+        "item: (count: u64, next: Pointer(u64))",
         "Array(u64, 2)",
         "bytes.to_bytes(item)",
         &["byte 8 is a piece of an address"],
     );
     refused(
-        "at: Ref(u64)",
+        "at: Pointer(u64)",
         "u64",
         "bytes.to_bytes(Link.At(at))",
         &["byte 0 is a piece of an address"],
@@ -145,7 +145,7 @@ fn numbers_are_an_integer() {
     );
 }
 
-/// At an array the numbers are read by `plain_array` of the proof at the
+/// At an array the numbers are read by `array_of_plain_is_plain` of the proof at the
 /// element, under the two binders of `Plain`: no cell is written out.
 #[test]
 fn numbers_are_an_array_by_the_proof_at_its_element() {
@@ -156,9 +156,9 @@ fn numbers_are_an_array_by_the_proof_at_its_element() {
     ));
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
-    assert!(out.dump.contains("plain_array(u16, 3, "), "{}", out.dump);
+    assert!(out.dump.contains("array_of_plain_is_plain(u16, 3, "), "{}", out.dump);
     assert_eq!(
-        out.dump.matches("read_numbers_at(").count(),
+        out.dump.matches("numbers_at_read_as_integer(").count(),
         1,
         "{}",
         out.dump
@@ -215,7 +215,7 @@ fn numbers_of_another_length_are_no_integer() {
 /// The fact may be one a statement of the body gives.
 #[test]
 fn the_length_is_read_from_a_fact_of_a_statement() {
-    let out = run("pub proof = function (values: List(u8), \
+    let out = run("public proof = function (values: List(u8), \
          known: function () -> length(bytes.numbers(values)) == 8)\n\
          \x20   -> Valid(u64, contents(bytes.numbers(values))) {\n\
          \x20   long = known();\n\
@@ -231,23 +231,23 @@ fn the_length_is_read_from_a_fact_of_a_statement() {
 fn bytes_before_a_part_of_no_known_length_are_read_at_their_place() {
     let list = format!("append({}, contents(bytes.numbers(values)))", pieces(0, 1));
     held(
-        "at: Ref(u64), values: List(u8), long: length(bytes.numbers(values)) == 8",
-        "(next: Ref(u64), count: u64)",
+        "at: Pointer(u64), values: List(u8), long: length(bytes.numbers(values)) == 8",
+        "(next: Pointer(u64), count: u64)",
         &list,
     );
     // The numbers after a part of no known length have no place, so no
     // integer is made of them, though every byte is a number.
     refused(
-        "a: u8, n: Nat, values: List(u8), \
+        "a: u8, n: Natural, values: List(u8), \
          long: n + length(bytes.numbers(values)) == 6",
         "(low: u16, high: u16, rest: u32)",
-        "append([.Init(bytes.number(n = a)); 2], append([.Init(bytes.number(n = a)); n], contents(bytes.numbers(values))))",
+        "append([.Initialized(bytes.number(n = a)); 2], append([.Initialized(bytes.number(n = a)); n], contents(bytes.numbers(values))))",
         &["no value of it is read from them"],
     );
     refused(
         "a: u8, values: List(u8), long: length(bytes.numbers(values)) == 8",
-        "(count: u64, next: Ref(u64))",
-        "append([.Init(bytes.number(n = a)); 8], contents(bytes.numbers(values)))",
+        "(count: u64, next: Pointer(u64))",
+        "append([.Initialized(bytes.number(n = a)); 8], contents(bytes.numbers(values)))",
         &[
             "the length of `bytes.numbers(values)` is no number",
             "in the field `next`",
@@ -260,9 +260,9 @@ fn an_empty_byte_is_no_byte_of_an_integer() {
     refused(
         "a: u8",
         "u16",
-        "[.Init(bytes.number(n = a)), .Uninit]",
+        "[.Initialized(bytes.number(n = a)), .Uninitialized]",
         &[
-            "byte 1 is `.Uninit`",
+            "byte 1 is `.Uninitialized`",
             "at an integer type every byte is full",
             "byte: 1",
         ],
@@ -284,7 +284,7 @@ fn fewer_bytes_than_the_type_has_are_no_value() {
     refused(
         "a: u8",
         "u16",
-        "[.Init(bytes.number(n = a))]",
+        "[.Initialized(bytes.number(n = a))]",
         &[
             "they are 1 byte, and the type has 2 bytes",
             "byte 1 is missing",
@@ -297,7 +297,7 @@ fn more_bytes_than_the_type_has_are_no_value() {
     refused(
         "a: u8",
         "u16",
-        "[.Init(bytes.number(n = a)); 3]",
+        "[.Initialized(bytes.number(n = a)); 3]",
         &["the type has 2 bytes, and no rule reads byte 2", "byte: 2"],
     );
 }
@@ -306,7 +306,7 @@ fn more_bytes_than_the_type_has_are_no_value() {
 
 #[test]
 fn a_full_byte_is_a_byte() {
-    accepted("a: u8", "Byte", "[.Init(bytes.number(n = a))]");
+    accepted("a: u8", "Byte", "[.Initialized(bytes.number(n = a))]");
 }
 
 #[test]
@@ -314,8 +314,8 @@ fn an_empty_byte_is_no_byte() {
     refused(
         "",
         "Byte",
-        "[.Uninit]",
-        &["byte 0 is `.Uninit`", "at `Byte` the byte is full"],
+        "[.Uninitialized]",
+        &["byte 0 is `.Uninitialized`", "at `Byte` the byte is full"],
     );
 }
 
@@ -323,7 +323,7 @@ fn an_empty_byte_is_no_byte() {
 
 #[test]
 fn bytes_are_read_at_the_type_under_unaligned() {
-    accepted("a: u8", "Unaligned(u32)", "[.Init(bytes.number(n = a)); 4]");
+    accepted("a: u8", "Unaligned(u32)", "[.Initialized(bytes.number(n = a)); 4]");
 }
 
 #[test]
@@ -331,8 +331,8 @@ fn an_empty_byte_is_no_byte_of_an_unaligned_integer() {
     refused(
         "a: u8",
         "Unaligned(u32)",
-        "append([.Init(bytes.number(n = a)); 3], [.Uninit])",
-        &["byte 3 is `.Uninit`"],
+        "append([.Initialized(bytes.number(n = a)); 3], [.Uninitialized])",
+        &["byte 3 is `.Uninitialized`"],
     );
 }
 
@@ -342,7 +342,7 @@ fn an_unaligned_field_has_no_padding_before_it() {
     accepted(
         "a: u8",
         "(low: u8, high: Unaligned(u32))",
-        "[.Init(bytes.number(n = a)); 5]",
+        "[.Initialized(bytes.number(n = a)); 5]",
     );
 }
 
@@ -350,7 +350,7 @@ fn an_unaligned_field_has_no_padding_before_it() {
 
 #[test]
 fn the_bytes_of_each_element_are_read_at_its_type() {
-    accepted("a: u8", "Array(u16, 2)", "[.Init(bytes.number(n = a)); 4]");
+    accepted("a: u8", "Array(u16, 2)", "[.Initialized(bytes.number(n = a)); 4]");
 }
 
 #[test]
@@ -358,8 +358,8 @@ fn an_empty_byte_in_an_element_is_no_array() {
     refused(
         "a: u8",
         "Array(u16, 2)",
-        "[.Init(bytes.number(n = a)), .Init(bytes.number(n = a)), .Uninit, .Init(bytes.number(n = a))]",
-        &["byte 2 is `.Uninit`", "byte: 2"],
+        "[.Initialized(bytes.number(n = a)), .Initialized(bytes.number(n = a)), .Uninitialized, .Initialized(bytes.number(n = a))]",
+        &["byte 2 is `.Uninitialized`", "byte: 2"],
     );
 }
 
@@ -369,16 +369,16 @@ fn the_padding_of_an_element_is_free() {
     accepted(
         "a: u8",
         "Array((low: u8, high: u16), 2)",
-        "[.Init(bytes.number(n = a)), .Uninit, .Init(bytes.number(n = a)), .Init(bytes.number(n = a)), .Init(bytes.number(n = a)), .Uninit, .Init(bytes.number(n = a)), .Init(bytes.number(n = a))]",
+        "[.Initialized(bytes.number(n = a)), .Uninitialized, .Initialized(bytes.number(n = a)), .Initialized(bytes.number(n = a)), .Initialized(bytes.number(n = a)), .Uninitialized, .Initialized(bytes.number(n = a)), .Initialized(bytes.number(n = a))]",
     );
 }
 
 #[test]
 fn an_array_of_a_length_that_is_no_number_is_not_decided() {
     refused(
-        "n: Nat, a: u8",
+        "n: Natural, a: u8",
         "Array(u8, n)",
-        "[.Init(bytes.number(n = a))]",
+        "[.Initialized(bytes.number(n = a))]",
         &["the layout of `Array(u8, n)` is not known"],
     );
 }
@@ -390,7 +390,7 @@ fn the_bytes_of_padding_are_free_in_a_tuple() {
     accepted(
         "a: u8",
         "(low: u8, high: u16)",
-        "[.Init(bytes.number(n = a)), .Uninit, .Init(bytes.number(n = a)), .Init(bytes.number(n = a))]",
+        "[.Initialized(bytes.number(n = a)), .Uninitialized, .Initialized(bytes.number(n = a)), .Initialized(bytes.number(n = a))]",
     );
 }
 
@@ -399,9 +399,9 @@ fn an_empty_byte_in_a_field_is_no_tuple() {
     refused(
         "a: u8",
         "(low: u8, high: u16)",
-        "[.Init(bytes.number(n = a)), .Uninit, .Init(bytes.number(n = a)), .Uninit]",
+        "[.Initialized(bytes.number(n = a)), .Uninitialized, .Initialized(bytes.number(n = a)), .Uninitialized]",
         &[
-            "byte 3 is `.Uninit`, in the field `high`",
+            "byte 3 is `.Uninitialized`, in the field `high`",
             "byte: 3",
             "field: high",
         ],
@@ -413,7 +413,7 @@ fn the_bytes_of_padding_are_free_in_a_type_with_one_constructor() {
     accepted(
         "a: u8",
         "Pair",
-        "append([.Init(bytes.number(n = a))], append([.Uninit; 3], [.Init(bytes.number(n = a)); 4]))",
+        "append([.Initialized(bytes.number(n = a))], append([.Uninitialized; 3], [.Initialized(bytes.number(n = a)); 4]))",
     );
 }
 
@@ -424,12 +424,12 @@ fn the_padding_at_the_end_is_bytes_of_the_type() {
     accepted(
         "a: u8",
         "(high: u32, low: u8)",
-        "append([.Init(bytes.number(n = a)); 5], [.Uninit; 3])",
+        "append([.Initialized(bytes.number(n = a)); 5], [.Uninitialized; 3])",
     );
     refused(
         "a: u8",
         "(high: u32, low: u8)",
-        "[.Init(bytes.number(n = a)); 5]",
+        "[.Initialized(bytes.number(n = a)); 5]",
         &["they are 5 bytes, and the type has 8 bytes"],
     );
 }
@@ -439,8 +439,8 @@ fn an_empty_byte_in_a_field_is_no_value_of_the_type() {
     refused(
         "a: u8",
         "Pair",
-        "append([.Init(bytes.number(n = a))], [.Uninit; 7])",
-        &["byte 4 is `.Uninit`, in the field `high`", "field: high"],
+        "append([.Initialized(bytes.number(n = a))], [.Uninitialized; 7])",
+        &["byte 4 is `.Uninitialized`, in the field `high`", "field: high"],
     );
 }
 
@@ -450,7 +450,7 @@ fn a_field_of_a_field_is_named_by_its_path() {
     refused(
         "a: u8",
         "(first: u8, rest: (low: u8, high: u8))",
-        "[.Init(bytes.number(n = a)), .Init(bytes.number(n = a)), .Uninit]",
+        "[.Initialized(bytes.number(n = a)), .Initialized(bytes.number(n = a)), .Uninitialized]",
         &["in the field `rest.high`", "field: rest.high"],
     );
 }
@@ -467,7 +467,7 @@ fn a_type_with_an_erased_field_is_no_type_of_bytes() {
     refused(
         "a: u8",
         "(n: u8, hidden: ghost u8)",
-        "[.Init(bytes.number(n = a))]",
+        "[.Initialized(bytes.number(n = a))]",
         &["the field `hidden` is erased", "field: hidden"],
     );
 }
@@ -487,7 +487,7 @@ fn the_bytes_of_a_value_with_an_erased_field_are_not_valid() {
 #[test]
 fn a_type_with_a_tracked_field_is_no_type_of_bytes() {
     refused(
-        "at: Ref(u64), values: List(u8)",
+        "at: Pointer(u64), values: List(u8)",
         "Held(at)",
         "contents(bytes.numbers(values))",
         &["the field `access` is tracked", "field: access"],
@@ -501,7 +501,7 @@ fn an_empty_byte_with_no_place_is_not_decided() {
     refused(
         "values: List(u8), long: length(bytes.numbers(values)) == 3",
         "(low: u8, high: u16)",
-        "append(contents(bytes.numbers(values)), [.Uninit])",
+        "append(contents(bytes.numbers(values)), [.Uninitialized])",
         &["the length of `bytes.numbers(values)` is no number"],
     );
 }
@@ -511,7 +511,7 @@ fn an_empty_byte_with_no_place_is_not_decided() {
 /// The first four bytes of a `Shape`: its tag of one byte, which holds
 /// `number`, and the three bytes of padding before its fields.
 fn tag(number: u8) -> String {
-    format!("append([.Init(bytes.number(n = {number}))], [.Uninit; 3])")
+    format!("append([.Initialized(bytes.number(n = {number}))], [.Uninitialized; 3])")
 }
 
 /// `Shape` is 12 bytes: the last constructor is 2, so the tag is one byte,
@@ -520,19 +520,19 @@ fn tag(number: u8) -> String {
 /// names the constructor whose fields are read.
 #[test]
 fn the_tag_of_each_constructor_chooses_its_fields() {
-    accepted("", "Shape", &format!("append({}, [.Uninit; 8])", tag(0)));
+    accepted("", "Shape", &format!("append({}, [.Uninitialized; 8])", tag(0)));
     accepted(
         "a: u8",
         "Shape",
         &format!(
-            "append({}, append([.Init(bytes.number(n = a))], [.Uninit; 7]))",
+            "append({}, append([.Initialized(bytes.number(n = a))], [.Uninitialized; 7]))",
             tag(1)
         ),
     );
     accepted(
         "a: u8",
         "Shape",
-        &format!("append({}, [.Init(bytes.number(n = a)); 8])", tag(2)),
+        &format!("append({}, [.Initialized(bytes.number(n = a)); 8])", tag(2)),
     );
 }
 
@@ -541,9 +541,9 @@ fn an_empty_byte_in_a_field_of_the_constructor_is_no_value() {
     refused(
         "",
         "Shape",
-        &format!("append({}, [.Uninit; 8])", tag(1)),
+        &format!("append({}, [.Uninitialized; 8])", tag(1)),
         &[
-            "byte 4 is `.Uninit`, in the field `length`",
+            "byte 4 is `.Uninitialized`, in the field `length`",
             "field: length",
         ],
     );
@@ -551,10 +551,10 @@ fn an_empty_byte_in_a_field_of_the_constructor_is_no_value() {
         "a: u8",
         "Shape",
         &format!(
-            "append({}, append([.Init(bytes.number(n = a)); 4], [.Uninit; 4]))",
+            "append({}, append([.Initialized(bytes.number(n = a)); 4], [.Uninitialized; 4]))",
             tag(2)
         ),
-        &["byte 8 is `.Uninit`, in the field `height`"],
+        &["byte 8 is `.Uninitialized`, in the field `height`"],
     );
 }
 
@@ -565,17 +565,17 @@ fn the_bytes_past_a_smaller_constructor_are_free() {
     accepted(
         "a: u8",
         "Shape",
-        &format!("append({}, [.Init(bytes.number(n = a)); 8])", tag(0)),
+        &format!("append({}, [.Initialized(bytes.number(n = a)); 8])", tag(0)),
     );
     accepted(
         "a: u8",
         "Shape",
-        &format!("append({}, [.Init(bytes.number(n = a)); 8])", tag(1)),
+        &format!("append({}, [.Initialized(bytes.number(n = a)); 8])", tag(1)),
     );
     accepted(
         "a: u8",
         "Shape",
-        "append([.Init(bytes.number(n = 1))], [.Init(bytes.number(n = a)); 11])",
+        "append([.Initialized(bytes.number(n = 1))], [.Initialized(bytes.number(n = a)); 11])",
     );
     refused(
         "",
@@ -590,18 +590,18 @@ fn a_number_no_constructor_has_is_no_tag() {
     refused(
         "a: u8",
         "Shape",
-        &format!("append({}, [.Init(bytes.number(n = a)); 8])", tag(3)),
+        &format!("append({}, [.Initialized(bytes.number(n = a)); 8])", tag(3)),
         &["the tag at byte 0 is 3", "the type has 3 constructors"],
     );
     // The byte order is that of the target: the lowest byte first. A tag of
     // eight bytes, which `#[tagged(u64)]` asks, shows it (`lang.md` 5).
     let out = run(&format!(
         "#[tagged(u64)]\n\
-         pub Wide = type {{ pub Dot, pub Line(length: u8), pub Box(width: u32, height: u32), }};\n{}",
+         public Wide = type {{ public Dot, public Line(length: u8), public Box(width: u32, height: u32), }};\n{}",
         hole(
             "a: u8",
             "Wide",
-            "append([.Init(bytes.number(n = 0)); 7], append([.Init(bytes.number(n = 1))], [.Init(bytes.number(n = a)); 8]))",
+            "append([.Initialized(bytes.number(n = 0)); 7], append([.Initialized(bytes.number(n = 1))], [.Initialized(bytes.number(n = a)); 8]))",
         )
     ));
     assert_eq!(out.codes, vec!["LUS3005".to_string()], "{}", out.text);
@@ -619,13 +619,13 @@ fn the_tag_is_read_from_closed_numbers() {
     refused(
         "a: u8",
         "Shape",
-        "[.Init(bytes.number(n = a)); 12]",
+        "[.Initialized(bytes.number(n = a)); 12]",
         &["byte 0 is not known to be a number", "byte: 0"],
     );
     refused(
         "n: u8, a: u8",
         "Shape",
-        "append([.Init(bytes.number(n))], append([.Uninit; 3], [.Init(bytes.number(n = a)); 8]))",
+        "append([.Initialized(bytes.number(n))], append([.Uninitialized; 3], [.Initialized(bytes.number(n = a)); 8]))",
         &["byte 0 is not known to be a number"],
     );
     refused(
@@ -635,16 +635,16 @@ fn the_tag_is_read_from_closed_numbers() {
         &["the length of `bytes.numbers(values)` is no number"],
     );
     refused(
-        "at: Ref(u64), a: u8",
+        "at: Pointer(u64), a: u8",
         "Shape",
-        &format!("append({}, [.Init(bytes.number(n = a)); 4])", pieces(0, 1)),
+        &format!("append({}, [.Initialized(bytes.number(n = a)); 4])", pieces(0, 1)),
         &["byte 0 is a piece of an address"],
     );
     refused(
         "a: u8",
         "Shape",
-        "append([.Uninit; 4], [.Init(bytes.number(n = a)); 8])",
-        &["byte 0 is `.Uninit`"],
+        "append([.Uninitialized; 4], [.Initialized(bytes.number(n = a)); 8])",
+        &["byte 0 is `.Uninitialized`"],
     );
 }
 
@@ -656,7 +656,7 @@ fn a_type_with_a_tag_is_read_where_it_stands() {
         "a: u8",
         "(first: u8, shape: Shape)",
         &format!(
-            "append([.Init(bytes.number(n = a))], append([.Uninit; 3], append({}, [.Uninit; 8])))",
+            "append([.Initialized(bytes.number(n = a))], append([.Uninitialized; 3], append({}, [.Uninitialized; 8])))",
             tag(0)
         ),
     );
@@ -664,7 +664,7 @@ fn a_type_with_a_tag_is_read_where_it_stands() {
         "a: u8",
         "Array(Shape, 2)",
         &format!(
-            "append({}, append([.Uninit; 8], append({}, [.Init(bytes.number(n = a)); 8])))",
+            "append({}, append([.Uninitialized; 8], append({}, [.Initialized(bytes.number(n = a)); 8])))",
             tag(0),
             tag(2)
         ),
@@ -674,16 +674,16 @@ fn a_type_with_a_tag_is_read_where_it_stands() {
     accepted(
         "a: u8",
         "Unaligned(Option(u64))",
-        "append([.Init(bytes.number(n = 1))], append([.Uninit; 7], [.Init(bytes.number(n = a)); 8]))",
+        "append([.Initialized(bytes.number(n = 1))], append([.Uninitialized; 7], [.Initialized(bytes.number(n = a)); 8]))",
     );
     refused(
         "a: u8",
         "(first: u8, shape: Shape)",
         &format!(
-            "append([.Init(bytes.number(n = a))], append([.Uninit; 3], append({}, [.Uninit; 8])))",
+            "append([.Initialized(bytes.number(n = a))], append([.Uninitialized; 3], append({}, [.Uninitialized; 8])))",
             tag(1)
         ),
-        &["byte 8 is `.Uninit`, in the field `shape.length`"],
+        &["byte 8 is `.Uninitialized`, in the field `shape.length`"],
     );
 }
 
@@ -696,13 +696,13 @@ fn a_type_with_an_erased_field_is_made_from_no_bytes() {
     refused(
         "",
         "Checked",
-        "[.Init(bytes.number(n = 255))]",
+        "[.Initialized(bytes.number(n = 255))]",
         &["the field `small` is erased"],
     );
     refused(
         "",
         "Checked",
-        "[.Init(bytes.number(n = 3))]",
+        "[.Initialized(bytes.number(n = 3))]",
         &["the field `small` is erased"],
     );
     refused(
@@ -721,17 +721,17 @@ fn a_type_with_an_erased_field_is_made_from_no_bytes() {
 
 // ---- the niche shape ----------------------------------------------------------
 
-/// `Link` and `Option(Ref(u8))` have the niche shape: the record of the
+/// `Link` and `Option(Pointer(u8))` have the niche shape: the record of the
 /// constructor that holds the address, one word (`lang.md` 5). Any value of
 /// the word but the one taken is that constructor, and is read as an
 /// address. Bytes that are full and whose numbers are not known choose no
 /// constructor (`lang.md` 3.5).
 #[test]
 fn a_type_of_the_niche_of_an_address_is_the_pieces_of_one_address() {
-    held("at: Ref(u64)", "Link", &pieces(0, 1));
-    held("at: Ref(u64)", "Option(Ref(u8))", &pieces(0, 1));
+    held("at: Pointer(u64)", "Link", &pieces(0, 1));
+    held("at: Pointer(u64)", "Option(Pointer(u8))", &pieces(0, 1));
     refused(
-        "at: Ref(u64)",
+        "at: Pointer(u64)",
         "Link",
         &pieces(1, 0),
         &["byte 0 is not piece 0 of an address"],
@@ -739,7 +739,7 @@ fn a_type_of_the_niche_of_an_address_is_the_pieces_of_one_address() {
     refused(
         "a: u8",
         "Link",
-        "[.Init(bytes.number(n = a)); 8]",
+        "[.Initialized(bytes.number(n = a)); 8]",
         &["byte 0 is not known to be a number"],
     );
 }
@@ -749,24 +749,24 @@ fn a_type_of_the_niche_of_an_address_is_the_pieces_of_one_address() {
 /// number is the address, and a number is no address.
 #[test]
 fn the_constructor_the_niche_of_an_address_takes_is_eight_zeros() {
-    accepted("", "Link", "[.Init(bytes.number(n = 0)); 8]");
-    accepted("", "Option(Ref(u8))", "[.Init(bytes.number(n = 0)); 8]");
+    accepted("", "Link", "[.Initialized(bytes.number(n = 0)); 8]");
+    accepted("", "Option(Pointer(u8))", "[.Initialized(bytes.number(n = 0)); 8]");
     refused(
         "",
         "Link",
-        "append([.Init(bytes.number(n = 0))], [.Init(bytes.number(n = 1)); 7])",
+        "append([.Initialized(bytes.number(n = 0))], [.Initialized(bytes.number(n = 1)); 7])",
         &["byte 0 is a number, and a number is no address, in the field `at`"],
     );
     refused(
         "",
         "Link",
-        "[.Init(bytes.number(n = 1)); 8]",
+        "[.Initialized(bytes.number(n = 1)); 8]",
         &["byte 0 is a number, and a number is no address"],
     );
     refused(
         "",
         "Link",
-        "[.Init(bytes.number(n = 0)); 16]",
+        "[.Initialized(bytes.number(n = 0)); 16]",
         &["the type has 8 bytes"],
     );
 }
@@ -777,27 +777,27 @@ fn the_constructor_the_niche_of_an_address_takes_is_eight_zeros() {
 /// (`lang.md` 5).
 #[test]
 fn the_constructor_the_niche_of_a_tag_takes_is_below_it() {
-    let none = "append([.Init(bytes.number(n = 255))], [.Uninit; 11])";
+    let none = "append([.Initialized(bytes.number(n = 255))], [.Uninitialized; 11])";
     accepted("", "Option(Shape)", none);
     accepted("", "(first: Option(Shape))", none);
     accepted(
         "",
         "Option(Shape)",
-        &format!("append({}, [.Uninit; 8])", tag(0)),
+        &format!("append({}, [.Uninitialized; 8])", tag(0)),
     );
     refused(
         "",
         "Option(Shape)",
-        "append([.Init(bytes.number(n = 254))], [.Uninit; 11])",
+        "append([.Initialized(bytes.number(n = 254))], [.Uninitialized; 11])",
         &["the tag at byte 0 is 254", "the type has 3 constructors"],
     );
 }
 
-// ---- `Ref(T)` -----------------------------------------------------------------
+// ---- `Pointer(T)` -----------------------------------------------------------------
 
 #[test]
 fn the_eight_pieces_of_one_address_in_order_are_an_address() {
-    held("at: Ref(u64)", "Ref(u64)", &pieces(0, 1));
+    held("at: Pointer(u64)", "Pointer(u64)", &pieces(0, 1));
 }
 
 /// An address that is not in the program's hand has no bound of its own:
@@ -805,15 +805,15 @@ fn the_eight_pieces_of_one_address_in_order_are_an_address() {
 #[test]
 fn an_address_not_in_hand_owes_its_bound() {
     refused(
-        "at: Ref(u64)",
-        "Ref(u64)",
+        "at: Pointer(u64)",
+        "Pointer(u64)",
         &pieces(0, 1),
         &["nothing says that it is not null"],
     );
     accepted(
-        "at: Ref(u64), low: 0 < nat(memory.address(at)), \
+        "at: Pointer(u64), low: 0 < natural(memory.address(at)), \
          high: memory.address(at) + 8 < pow2(64)",
-        "Ref(u64)",
+        "Pointer(u64)",
         &pieces(0, 1),
     );
 }
@@ -821,8 +821,8 @@ fn an_address_not_in_hand_owes_its_bound() {
 #[test]
 fn pieces_out_of_order_are_no_address() {
     refused(
-        "at: Ref(u64)",
-        "Ref(u64)",
+        "at: Pointer(u64)",
+        "Pointer(u64)",
         &pieces(1, 0),
         &["byte 0 is not piece 0 of an address", "byte: 0"],
     );
@@ -830,10 +830,10 @@ fn pieces_out_of_order_are_no_address() {
 
 #[test]
 fn pieces_of_two_addresses_are_no_address() {
-    let list = pieces(0, 1).replace(".Init(bytes.piece(at, 5))", ".Init(bytes.piece(other, 5))");
+    let list = pieces(0, 1).replace(".Initialized(bytes.piece(at, 5))", ".Initialized(bytes.piece(other, 5))");
     refused(
-        "at: Ref(u64), other: Ref(u64)",
-        "Ref(u64)",
+        "at: Pointer(u64), other: Pointer(u64)",
+        "Pointer(u64)",
         &list,
         &[
             "byte 5 is not piece 5 of the address of the pieces before it",
@@ -847,8 +847,8 @@ fn pieces_of_two_addresses_are_no_address() {
 fn a_number_is_no_address() {
     refused(
         "k: u8",
-        "Ref(u64)",
-        "[.Init(bytes.number(n = k)); 8]",
+        "Pointer(u64)",
+        "[.Initialized(bytes.number(n = k)); 8]",
         &[
             "byte 0 is a number, and a number is no address",
             "the eight pieces of one address, in order",
@@ -858,18 +858,18 @@ fn a_number_is_no_address() {
 
 // ---- the bound of an address --------------------------------------------------
 
-/// A `Ref(T)` says that a cell of `T` at its number ends below `2^64`
+/// A `Pointer(T)` says that a cell of `T` at its number ends below `2^64`
 /// (`lang.md` 2.10). Read from the pieces of the address of a `U`, it does
 /// where `T` is `U`, and where `T` is no larger than `U`, by computation.
 #[test]
 fn an_address_read_at_a_type_no_larger_keeps_its_bound() {
-    held("at: Ref(u64)", "Ref(u32)", &pieces(0, 1));
-    held("at: Ref(Pair)", "Ref(u64)", &pieces(0, 1));
-    held("at: Ref(u64)", "Ref(Pair)", &pieces(0, 1));
-    held("T: Type, at: Ref(T)", "Ref(T)", &pieces(0, 1));
+    held("at: Pointer(u64)", "Pointer(u32)", &pieces(0, 1));
+    held("at: Pointer(Pair)", "Pointer(u64)", &pieces(0, 1));
+    held("at: Pointer(u64)", "Pointer(Pair)", &pieces(0, 1));
+    held("T: Type, at: Pointer(T)", "Pointer(T)", &pieces(0, 1));
     held(
-        "at: Ref(Array(u8, 16))",
-        "Option(Ref(Shape))",
+        "at: Pointer(Array(u8, 16))",
+        "Option(Pointer(Shape))",
         &pieces(0, 1),
     );
 }
@@ -884,29 +884,29 @@ fn an_address_read_at_a_larger_type_owes_its_bound() {
         "a cell of `u64` ends below `2^64`",
         "counterexample",
     ];
-    refused("at: Ref(u8)", "Ref(u64)", &pieces(0, 1), &said);
+    refused("at: Pointer(u8)", "Pointer(u64)", &pieces(0, 1), &said);
     refused(
-        "item: Ref(u8)",
-        "Ref(u64)",
+        "item: Pointer(u8)",
+        "Pointer(u64)",
         "bytes.to_bytes(item)",
         &["a cell of `u64` ends below `2^64`"],
     );
     refused(
-        "at: Ref(u8)",
-        "Option(Ref(u64))",
+        "at: Pointer(u8)",
+        "Option(Pointer(u64))",
         &pieces(0, 1),
         &["a cell of `u64` ends below `2^64`"],
     );
     refused(
-        "at: Ref(u8)",
+        "at: Pointer(u8)",
         "Link",
         &pieces(0, 1),
         &["a cell of `u64` ends below `2^64`"],
     );
-    let list = format!("append([.Init(bytes.number(n = a)); 8], {})", pieces(0, 1));
+    let list = format!("append([.Initialized(bytes.number(n = a)); 8], {})", pieces(0, 1));
     refused(
-        "a: u8, at: Ref(u8)",
-        "(count: u64, next: Ref(u64))",
+        "a: u8, at: Pointer(u8)",
+        "(count: u64, next: Pointer(u64))",
         &list,
         &[
             "byte 8 is the first piece of `at`",
@@ -915,8 +915,8 @@ fn an_address_read_at_a_larger_type_owes_its_bound() {
         ],
     );
     refused(
-        "T: Type, at: Ref(u8)",
-        "Ref(T)",
+        "T: Type, at: Pointer(u8)",
+        "Pointer(T)",
         &pieces(0, 1),
         &["a cell of `T` ends below `2^64`"],
     );
@@ -928,23 +928,23 @@ fn an_address_read_at_a_larger_type_owes_its_bound() {
 #[test]
 fn the_bound_of_an_address_is_read_from_a_fact() {
     held(
-        "at: Ref(u8), fits: memory.address(at) + 8 < pow2(64)",
-        "Ref(u64)",
+        "at: Pointer(u8), fits: memory.address(at) + 8 < pow2(64)",
+        "Pointer(u64)",
         &pieces(0, 1),
     );
     held(
-        "at: Ref(u8), fits: memory.address(at) + 16 < pow2(64)",
-        "(first: Ref(u64), second: Option(Ref(Array(u8, 12))))",
+        "at: Pointer(u8), fits: memory.address(at) + 16 < pow2(64)",
+        "(first: Pointer(u64), second: Option(Pointer(Array(u8, 12))))",
         &format!("append({}, {})", pieces(0, 1), pieces(0, 1)),
     );
     held(
-        "T: Type, at: Ref(u8), fits: memory.address(at) + memory.size(T) < pow2(64)",
-        "Ref(T)",
+        "T: Type, at: Pointer(u8), fits: memory.address(at) + memory.size(T) < pow2(64)",
+        "Pointer(T)",
         &pieces(0, 1),
     );
     refused(
-        "at: Ref(u8), fits: memory.address(at) + 4 < pow2(64)",
-        "Ref(u64)",
+        "at: Pointer(u8), fits: memory.address(at) + 4 < pow2(64)",
+        "Pointer(u64)",
         &pieces(0, 1),
         &["a cell of `u64` ends below `2^64`"],
     );
@@ -954,19 +954,19 @@ fn the_bound_of_an_address_is_read_from_a_fact() {
 
 /// An array is the list of the contents of its cells (`lang.md` 2.10), so
 /// the bytes of one that is not written out are not known to be full: a
-/// caller may give `[.Uninit; 4]`, and four bytes nothing defined are no
+/// caller may give `[.Uninitialized; 4]`, and four bytes nothing defined are no
 /// `u32`.
 #[test]
 fn the_bytes_of_an_array_that_is_not_written_are_not_known_to_be_full() {
     let out = run(
-        "pub probe = function (at: Ref(Array(u8, 4)), cells: ghost Array(u8, 4),\n\
+        "public probe = function (at: Pointer(Array(u8, 4)), cells: ghost Array(u8, 4),\n\
          \x20                      access: Access(at, cells))\n\
          \x20   -> (valid: Valid(u32, bytes.to_bytes(cells)), access) {\n\
          \x20   valid: Valid(u32, bytes.to_bytes(cells)) = _;\n\
          \x20   (valid)\n\
          };\n\
-         pub caller = function (at: Ref(Array(u8, 4)), access: Access(at, [.Uninit; 4]))\n\
-         \x20   -> (valid: Valid(u32, bytes.to_bytes([.Uninit; 4], T = Array(u8, 4))), access) {\n\
+         public caller = function (at: Pointer(Array(u8, 4)), access: Access(at, [.Uninitialized; 4]))\n\
+         \x20   -> (valid: Valid(u32, bytes.to_bytes([.Uninitialized; 4], T = Array(u8, 4))), access) {\n\
          \x20   probe(at)\n\
          };\n",
     );
@@ -980,14 +980,14 @@ fn the_bytes_of_an_array_that_is_not_written_are_not_known_to_be_full() {
     refused(
         "",
         "u32",
-        "bytes.to_bytes([.Uninit; 4], T = Array(u8, 4))",
-        &["byte 0 is `.Uninit`"],
+        "bytes.to_bytes([.Uninitialized; 4], T = Array(u8, 4))",
+        &["byte 0 is `.Uninitialized`"],
     );
     refused(
         "a: u8",
         "u32",
-        "bytes.to_bytes([.Init(a), .Init(a), .Uninit, .Init(a)], T = Array(u8, 4))",
-        &["byte 2 is `.Uninit`"],
+        "bytes.to_bytes([.Initialized(a), .Initialized(a), .Uninitialized, .Initialized(a)], T = Array(u8, 4))",
+        &["byte 2 is `.Uninitialized`"],
     );
     // In a field of a record, and under another array.
     refused(
@@ -999,18 +999,18 @@ fn the_bytes_of_an_array_that_is_not_written_are_not_known_to_be_full() {
     refused(
         "row: Array(u8, 2), a: u8",
         "u32",
-        "bytes.to_bytes([.Init(row), .Init([.Init(a), .Init(a)])], T = Array(Array(u8, 2), 2))",
+        "bytes.to_bytes([.Initialized(row), .Initialized([.Initialized(a), .Initialized(a)])], T = Array(Array(u8, 2), 2))",
         &["is not known to be full"],
     );
 }
 
-/// The cells that are written `.Init` are the bytes of their values.
+/// The cells that are written `.Initialized` are the bytes of their values.
 #[test]
 fn the_bytes_of_an_array_whose_cells_are_full_are_full() {
     accepted(
         "a: u8, b: u8",
         "u32",
-        "bytes.to_bytes([.Init(a), .Init(b), .Init(a), .Init(b)], T = Array(u8, 4))",
+        "bytes.to_bytes([.Initialized(a), .Initialized(b), .Initialized(a), .Initialized(b)], T = Array(u8, 4))",
     );
     // The cells of a list of values are not read one by one: the bytes of
     // their values are not known to be numbers. `numbers` of the list are.
@@ -1021,9 +1021,9 @@ fn the_bytes_of_an_array_whose_cells_are_full_are_full() {
         &["byte 0 is not known to be a number"],
     );
     held(
-        "at: Ref(u64), other: Ref(u64)",
-        "(first: Ref(u8), second: Ref(u8))",
-        "bytes.to_bytes([.Init(at), .Init(other)], T = Array(Ref(u64), 2))",
+        "at: Pointer(u64), other: Pointer(u64)",
+        "(first: Pointer(u8), second: Pointer(u8))",
+        "bytes.to_bytes([.Initialized(at), .Initialized(other)], T = Array(Pointer(u64), 2))",
     );
     // At its own type an array in hand is its bytes.
     held(
@@ -1035,13 +1035,13 @@ fn the_bytes_of_an_array_whose_cells_are_full_are_full() {
 
 /// `contents` of a list is full, but where more of the array follows it,
 /// nothing says how many cells it gives: no cell after it has a place, and
-/// nothing is known of them. Here the last cell is `.Uninit`.
+/// nothing is known of them. Here the last cell is `.Uninitialized`.
 #[test]
 fn the_cells_after_contents_in_the_first_part_of_an_array_are_not_known() {
     refused(
         "values: List(u8), long: length(values) == 3",
         "u32",
-        "bytes.to_bytes(append(contents(values), [.Uninit]), T = Array(u8, 4))",
+        "bytes.to_bytes(append(contents(values), [.Uninitialized]), T = Array(u8, 4))",
         &["is not known to be full"],
     );
 }
@@ -1052,8 +1052,8 @@ fn the_cells_after_contents_in_the_first_part_of_an_array_are_not_known() {
 #[test]
 fn an_address_held_in_a_field_is_read_at_no_larger_type() {
     refused(
-        "item: (count: u64, next: Ref(u8))",
-        "(length: u64, link: Ref(u64))",
+        "item: (count: u64, next: Pointer(u8))",
+        "(length: u64, link: Pointer(u64))",
         "bytes.to_bytes(item)",
         &[
             "byte 8 is the first piece of the address of a `u8`, in the field `link`",
@@ -1061,20 +1061,20 @@ fn an_address_held_in_a_field_is_read_at_no_larger_type() {
         ],
     );
     held(
-        "at: Ref(u8), count: u64, fits: memory.address(at) + 8 < pow2(64)",
-        "(length: u64, link: Ref(u64))",
-        "bytes.to_bytes((count, next = at), T = (count: u64, next: Ref(u8)))",
+        "at: Pointer(u8), count: u64, fits: memory.address(at) + 8 < pow2(64)",
+        "(length: u64, link: Pointer(u64))",
+        "bytes.to_bytes((count, next = at), T = (count: u64, next: Pointer(u8)))",
     );
 }
 
 #[test]
 fn an_address_in_a_field_is_read_at_its_offset() {
-    let list = format!("append([.Init(bytes.number(n = a)); 8], {})", pieces(0, 1));
-    held("a: u8, at: Ref(u64)", "(count: u64, next: Ref(u64))", &list);
+    let list = format!("append([.Initialized(bytes.number(n = a)); 8], {})", pieces(0, 1));
+    held("a: u8, at: Pointer(u64)", "(count: u64, next: Pointer(u64))", &list);
     refused(
         "a: u8",
-        "(count: u64, next: Ref(u64))",
-        "[.Init(bytes.number(n = a)); 16]",
+        "(count: u64, next: Pointer(u64))",
+        "[.Initialized(bytes.number(n = a)); 16]",
         &[
             "byte 8 is a number, and a number is no address, in the field `next`",
             "field: next",
@@ -1089,13 +1089,13 @@ fn no_bytes_are_a_function() {
     refused(
         "a: u8",
         "function (n: u64) -> u64",
-        "[.Init(bytes.number(n = a)); 8]",
+        "[.Initialized(bytes.number(n = a)); 8]",
         &["no bytes are a code address"],
     );
     refused(
         "a: u8",
         "(n: u64, run: function (n: u64) -> u64)",
-        "[.Init(bytes.number(n = a)); 16]",
+        "[.Initialized(bytes.number(n = a)); 16]",
         &["the field `run` is a function", "field: run"],
     );
 }
@@ -1105,7 +1105,7 @@ fn a_type_variable_is_not_decided() {
     refused(
         "T: Type, a: u8",
         "T",
-        "[.Init(bytes.number(n = a))]",
+        "[.Initialized(bytes.number(n = a))]",
         &[
             "not known to be a value of `T`",
             "the layout of `T` is not known",
@@ -1116,14 +1116,14 @@ fn a_type_variable_is_not_decided() {
 // ---- `to_bytes` ---------------------------------------------------------------
 
 /// The bytes of a value of a whole type are `Valid` at it, and read back
-/// as it by `reads_to_bytes`, where the value is in hand. A type variable is
+/// as it by `to_bytes_reads_back`, where the value is in hand. A type variable is
 /// not known to be whole, and a value not in hand has no bound of its own.
 #[test]
 fn the_bytes_of_a_value_are_valid_at_its_type() {
     held("item: Option(u64)", "Option(u64)", "bytes.to_bytes(item)");
     held(
-        "item: (low: u8, next: Ref(Pair))",
-        "(low: u8, next: Ref(Pair))",
+        "item: (low: u8, next: Pointer(Pair))",
+        "(low: u8, next: Pointer(Pair))",
         "bytes.to_bytes(item)",
     );
     refused(
@@ -1145,7 +1145,7 @@ fn the_bytes_of_a_value_are_valid_at_its_type() {
 #[test]
 fn the_bytes_of_a_value_are_read_at_another_type() {
     accepted("item: u32", "(low: u16, high: u16)", "bytes.to_bytes(item)");
-    held("item: Ref(u64)", "Ref(u8)", "bytes.to_bytes(item)");
+    held("item: Pointer(u64)", "Pointer(u8)", "bytes.to_bytes(item)");
 }
 
 /// The bytes of a field that is an address are the eight pieces of that
@@ -1153,14 +1153,14 @@ fn the_bytes_of_a_value_are_read_at_another_type() {
 #[test]
 fn an_address_in_a_field_of_a_value_keeps_its_pieces() {
     held(
-        "item: (count: u64, next: Ref(u64))",
-        "(length: u64, link: Ref(u8))",
+        "item: (count: u64, next: Pointer(u64))",
+        "(length: u64, link: Pointer(u8))",
         "bytes.to_bytes(item)",
     );
     held(
-        "item: (next: Ref(u64), low: u8), a: u8",
-        "(next: Ref(u64), low: u8)",
-        "append(bytes.to_bytes(item), [.Init(bytes.number(n = a)); 0])",
+        "item: (next: Pointer(u64), low: u8), a: u8",
+        "(next: Pointer(u64), low: u8)",
+        "append(bytes.to_bytes(item), [.Initialized(bytes.number(n = a)); 0])",
     );
 }
 
@@ -1169,38 +1169,38 @@ fn an_address_in_a_field_of_a_value_keeps_its_pieces() {
 #[test]
 fn the_bytes_of_a_field_that_is_no_address_are_no_address() {
     refused(
-        "item: (count: u64, next: Ref(u64))",
-        "(link: Ref(u8), length: u64)",
+        "item: (count: u64, next: Pointer(u64))",
+        "(link: Pointer(u8), length: u64)",
         "bytes.to_bytes(item)",
         &["byte 0 is a number, and a number is no address, in the field `link`"],
     );
     refused(
-        "item: (low: u32, first: Unaligned(Ref(u64)), second: Unaligned(Ref(u64)), high: u32)",
-        "(low: u32, gap: Array(Byte, 4), link: Ref(u8), rest: Array(Byte, 8))",
+        "item: (low: u32, first: Unaligned(Pointer(u64)), second: Unaligned(Pointer(u64)), high: u32)",
+        "(low: u32, gap: Array(Byte, 4), link: Pointer(u8), rest: Array(Byte, 8))",
         "bytes.to_bytes(item)",
         &["byte 8 is not piece 0 of an address"],
     );
 }
 
-/// The padding of a value with an address in a field is `.Uninit`.
+/// The padding of a value with an address in a field is `.Uninitialized`.
 #[test]
 fn the_padding_of_a_value_with_an_address_is_no_byte_of_an_integer() {
     refused(
-        "item: (low: u8, next: Ref(u64))",
+        "item: (low: u8, next: Pointer(u64))",
         "Array(u64, 2)",
         "bytes.to_bytes(item)",
-        &["byte 1 is `.Uninit`", "byte: 1"],
+        &["byte 1 is `.Uninitialized`", "byte: 1"],
     );
 }
 
-/// The padding of the value is `.Uninit`, and no integer holds it.
+/// The padding of the value is `.Uninitialized`, and no integer holds it.
 #[test]
 fn the_padding_of_a_value_is_no_byte_of_an_integer() {
     refused(
         "item: (low: u8, high: u16)",
         "u32",
         "bytes.to_bytes(item)",
-        &["byte 1 is `.Uninit`", "byte: 1"],
+        &["byte 1 is `.Uninitialized`", "byte: 1"],
     );
 }
 
@@ -1209,7 +1209,7 @@ fn the_padding_of_a_value_is_no_byte_of_an_integer() {
 fn the_bytes_of_a_number_are_no_address() {
     refused(
         "item: u64",
-        "Ref(u64)",
+        "Pointer(u64)",
         "bytes.to_bytes(item)",
         &["byte 0 is a number, and a number is no address"],
     );
@@ -1222,7 +1222,7 @@ fn the_bytes_of_a_number_are_no_address() {
 #[test]
 fn a_fact_in_scope_is_the_proof() {
     let out = run(
-        "pub proof = function (T: Type, cells: List(Content(Byte)), known: Valid(T, cells))\n\
+        "public proof = function (T: Type, cells: List(Content(Byte)), known: Valid(T, cells))\n\
          \x20   -> Valid(T, cells) { _ };\n",
     );
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
@@ -1232,31 +1232,31 @@ fn a_fact_in_scope_is_the_proof() {
 /// type of a parameter or of a result, is a binder in front, of the type
 /// the place asks: `numbers` is a `match` on `values` that does not
 /// compute, and the length is read from the fact before it. The kernel
-/// reads the branch of `.Refl` on the content as the checker does.
+/// reads the branch of `.Reflexivity` on the content as the checker does.
 #[test]
 fn a_hole_of_valid_in_the_content_of_a_cell_is_a_binder_in_front() {
     let out = run(
-        "pub extern peek: function (at: Ref(u64), held: ghost u64, part: memory.Part,\n\
+        "public external peek: function (at: Pointer(u64), held: ghost u64, part: memory.Part,\n\
          \x20                          access: Access(at, held, part))\n\
          \x20   -> (count: u64, same: count == held, access);\n\
-         pub extern fill: function (at: Ref(u64), held: ghost u64, access: Access(at, held))\n\
+         public external fill: function (at: Pointer(u64), held: ghost u64, access: Access(at, held))\n\
          \x20   -> (values: List(u8), long: length(bytes.numbers(values)) == memory.size(u64),\n\
          \x20       access: Access(at, bytes.from_bytes(_, T = u64,\n\
          \x20                                           bytes = contents(bytes.numbers(values)))));\n\
-         pub held = function (word: Ref(u64), values: List(u8),\n\
+         public held = function (word: Pointer(u64), values: List(u8),\n\
          \x20                    long: length(bytes.numbers(values)) == memory.size(u64),\n\
          \x20                    access: Access(word, bytes.from_bytes(_, T = u64,\n\
          \x20                        bytes = contents(bytes.numbers(values)))))\n\
          \x20   -> (count: u64, access: Access(word, _)) {\n\
          \x20   (count, same = same) = peek(at = word);\n\
-         \x20   .Refl = same;\n\
+         \x20   .Reflexivity = same;\n\
          \x20   (count)\n\
          };\n\
-         pub filled = function (word: Ref(u64), v: ghost u64, access: Access(word, v))\n\
+         public filled = function (word: Pointer(u64), v: ghost u64, access: Access(word, v))\n\
          \x20   -> (count: u64, access: Access(word, _)) {\n\
          \x20   (values) = fill(at = word);\n\
          \x20   (count, same = same) = peek(at = word);\n\
-         \x20   .Refl = same;\n\
+         \x20   .Reflexivity = same;\n\
          \x20   (count)\n\
          };\n",
     );
@@ -1288,25 +1288,25 @@ fn the_bytes_of_a_constructor_are_read_at_another_type() {
         "Result(u64, u8)",
         "bytes.to_bytes(Option.Some(value = n))",
     );
-    // Every byte past the tag of a constructor with no field is `.Uninit`.
+    // Every byte past the tag of a constructor with no field is `.Uninitialized`.
     refused(
         "",
         "(tag: u8, rest: u32, more: u32)",
         "bytes.to_bytes(Shape.Dot)",
-        &["byte 4 is `.Uninit`, in the field `rest`"],
+        &["byte 4 is `.Uninitialized`, in the field `rest`"],
     );
     refused(
         "n: u8",
         "(tag: u8, width: u32, height: u32)",
         "bytes.to_bytes(Shape.Line(length = n))",
-        &["byte 5 is `.Uninit`, in the field `width`"],
+        &["byte 5 is `.Uninitialized`, in the field `width`"],
     );
     // The number of `Line` is 1, which is `Some` of an `Option`.
     refused(
         "n: u8",
         "Option(Array(u32, 2))",
         "bytes.to_bytes(Shape.Line(length = n))",
-        &["byte 5 is `.Uninit`, in the field `value"],
+        &["byte 5 is `.Uninitialized`, in the field `value"],
     );
 }
 
@@ -1333,20 +1333,20 @@ fn the_bytes_of_a_value_that_is_no_constructor_are_not_read() {
 /// computes to neither constructor, they are read at its own type only.
 #[test]
 fn the_bytes_of_a_value_of_one_word_are_its_address_or_zero() {
-    held("at: Ref(u64)", "Ref(u64)", "bytes.to_bytes(Link.At(at))");
+    held("at: Pointer(u64)", "Pointer(u64)", "bytes.to_bytes(Link.At(at))");
     accepted("", "u64", "bytes.to_bytes(Link.Null)");
-    accepted("", "Option(Ref(u8))", "bytes.to_bytes(Link.Null)");
+    accepted("", "Option(Pointer(u8))", "bytes.to_bytes(Link.Null)");
     held("item: Link", "Link", "bytes.to_bytes(item)");
-    held("at: Ref(u64)", "Link", "bytes.to_bytes(at)");
+    held("at: Pointer(u64)", "Link", "bytes.to_bytes(at)");
     refused(
         "",
-        "Ref(u64)",
+        "Pointer(u64)",
         "bytes.to_bytes(Link.Null)",
         &["byte 0 is a number, and a number is no address"],
     );
     refused(
         "item: Link",
-        "Ref(u64)",
+        "Pointer(u64)",
         "bytes.to_bytes(item)",
         &["byte 0 is not known to be a piece of an address"],
     );
@@ -1358,14 +1358,14 @@ fn the_bytes_of_a_value_of_one_word_are_its_address_or_zero() {
 fn an_erased_field_of_a_value_has_no_bytes() {
     accepted("item: Proved", "u64", "bytes.to_bytes(item)");
     accepted(
-        "at: Ref(u64), item: ghost Held(at)",
+        "at: Pointer(u64), item: ghost Held(at)",
         "Array(u16, 4)",
         "bytes.to_bytes(item)",
     );
     // `Checked` is the byte of `n` alone: `.Sure` is the constructor its
     // niche holds.
     accepted(
-        "n: u8, small: nat(n) < 10",
+        "n: u8, small: natural(n) < 10",
         "u8",
         "bytes.to_bytes(Checked.Sure(n, small = small))",
     );
@@ -1378,12 +1378,12 @@ fn an_erased_field_of_a_value_has_no_bytes() {
 /// be a piece of an address, and is not.
 #[test]
 fn a_number_not_known_is_kept_below_part_one() {
-    let out = run("pub proof = function (p: memory.Part, n: u8)\n\
-         \x20   -> bytes.Kept(u8, [.Init(bytes.number(n))], p) { _ };\n");
+    let out = run("public proof = function (p: memory.Part, n: u8)\n\
+         \x20   -> bytes.Kept(u8, [.Initialized(bytes.number(n))], p) { _ };\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
-    let out = run("pub proof = function (p: memory.Part, b: Byte)\n\
-         \x20   -> bytes.Kept(u8, [.Init(b)], p) { _ };\n");
+    let out = run("public proof = function (p: memory.Part, b: Byte)\n\
+         \x20   -> bytes.Kept(u8, [.Initialized(b)], p) { _ };\n");
     assert_eq!(out.codes, vec!["LUS3005".to_string()], "{}", out.text);
 }
 
@@ -1394,7 +1394,7 @@ fn the_cells_after_a_replicate_in_the_first_part_of_an_array_are_read() {
     accepted(
         "a: u8",
         "u32",
-        "bytes.to_bytes(append([.Init(a); 2], [.Init(a); 2]), T = Array(u8, 4))",
+        "bytes.to_bytes(append([.Initialized(a); 2], [.Initialized(a); 2]), T = Array(u8, 4))",
     );
 }
 
@@ -1404,7 +1404,7 @@ fn the_cells_after_a_replicate_in_the_first_part_of_an_array_are_read() {
 #[test]
 fn the_pieces_of_an_address_make_no_integer_cell_at_part_one() {
     let out = run(&format!(
-        "pub made = function (raw: Ref(Array(Byte, 8)), at: Ref(u64),\n\
+        "public made = function (raw: Pointer(Array(Byte, 8)), at: Pointer(u64),\n\
          \x20                     aligned: memory.Aligned(u64, raw),\n\
          \x20                     access: Access(raw, {}))\n\
          \x20   -> (item: ghost u64, cell: Access(bytes.value_at(raw, T = u64), item)) {{\n\
@@ -1422,9 +1422,9 @@ fn the_pieces_of_an_address_make_no_integer_cell_at_part_one() {
     );
     // Over numbers the cell is made, at part 1 and below.
     let out = run(
-        "pub made = function (raw: Ref(Array(Byte, 8)), p: memory.Part,\n\
+        "public made = function (raw: Pointer(Array(Byte, 8)), p: memory.Part,\n\
          \x20                     aligned: memory.Aligned(u64, raw),\n\
-         \x20                     access: Access(raw, [.Init(bytes.number(n = 0)); 8], p))\n\
+         \x20                     access: Access(raw, [.Initialized(bytes.number(n = 0)); 8], p))\n\
          \x20   -> (item: ghost u64, cell: Access(bytes.value_at(raw, T = u64), item, p)) {\n\
          \x20   (cell) = bytes.as_value(raw, T = u64, part = p, aligned = aligned, access = access);\n\
          \x20   (cell)\n\
@@ -1434,26 +1434,26 @@ fn the_pieces_of_an_address_make_no_integer_cell_at_part_one() {
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
 }
 
-/// `[.Uninit]` and `[.Init([.Uninit])]` at `Array(Array(u8, 1), 1)` are one
-/// byte `.Uninit`: the bytes of a value are that value where it is filled
+/// `[.Uninitialized]` and `[.Initialized([.Uninitialized])]` at `Array(Array(u8, 1), 1)` are one
+/// byte `.Uninitialized`: the bytes of a value are that value where it is filled
 /// only, at any part. Two halves of one access would otherwise make a cell
 /// of each, and `agree` equate them.
 #[test]
 fn the_bytes_of_a_value_are_kept_as_it_where_it_is_filled() {
     for part in ["p", "1"] {
         let out = run(&format!(
-            "pub proof = function (p: memory.Part)\n\
+            "public proof = function (p: memory.Part)\n\
              \x20   -> bytes.Kept(Array(Array(u8, 1), 1),\n\
-             \x20                 bytes.to_bytes([.Init([.Uninit])], T = Array(Array(u8, 1), 1)), {part})\n\
+             \x20                 bytes.to_bytes([.Initialized([.Uninitialized])], T = Array(Array(u8, 1), 1)), {part})\n\
              \x20   {{ _ }};\n"
         ));
         assert_eq!(out.codes, vec!["LUS3005".to_string()], "{}", out.text);
     }
-    let out = run("pub proof = function (p: memory.Part, a: u8)\n\
+    let out = run("public proof = function (p: memory.Part, a: u8)\n\
          \x20   -> bytes.Kept(Array(Array(u8, 1), 1),\n\
-         \x20                 bytes.to_bytes([.Init([.Init(a)])], T = Array(Array(u8, 1), 1)), p)\n\
+         \x20                 bytes.to_bytes([.Initialized([.Initialized(a)])], T = Array(Array(u8, 1), 1)), p)\n\
          \x20   { _ };\n\
-         pub said = function (p: memory.Part, rows: Array(Array(u8, 1), 1), filled: Filled(rows))\n\
+         public said = function (p: memory.Part, rows: Array(Array(u8, 1), 1), filled: Filled(rows))\n\
          \x20   -> bytes.Kept(Array(Array(u8, 1), 1), bytes.to_bytes(rows), p) { _ };\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);

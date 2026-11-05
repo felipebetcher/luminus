@@ -27,7 +27,7 @@ wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> 
 // The second cell of what it was given, and of its own after a write.
 second_cells = async function (given: Array(u64, 4)) -> (a: u64, b: u64) {
     mine: Array(u64, 4) = [1, 2, 3, 4];
-    mut mine[1] = 20;
+    mutable mine[1] = 20;
     (until) = wake_at(duration = short);
     .Sleep(result = slept) = driver.sleep_until(until).await;
     match slept {
@@ -38,15 +38,15 @@ second_cells = async function (given: Array(u64, 4)) -> (a: u64, b: u64) {
 };
 
 run = function (
-    inst: Name,
+    instance: Name,
     thread: ThreadId,
-    rt: Loop(inline, inst, thread),
+    rt: Loop(inline, instance, thread),
     root: Mask(thread, .Top),
     may: Blocking,
     heap: Heap,
     done: List(Event),
     host: Host(done),
-) -> Result((rt: Loop(inline, inst, thread), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))), Exited) {
+) -> Result((rt: Loop(inline, instance, thread), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))), Exited) {
     .Some(value = (at = cell)) = memory.allocate(T = TaskCell(second_cells, (given = [5, 7, 9, 11]))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };

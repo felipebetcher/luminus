@@ -24,7 +24,7 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
     }
 }
 
-/// A small number as the big integer a closed `Nat` is kept in.
+/// A small number as the big integer a closed `Natural` is kept in.
 fn big(value: u64) -> BigUint {
     BigUint::from(value)
 }
@@ -58,14 +58,14 @@ struct Fixture<'r> {
     zero: CtorId,
     succ: CtorId,
     pair_of: CtorId,
-    /// `Nat`, as a value, which is one parameter of a `Pair`.
+    /// `Natural`, as a value, which is one parameter of a `Pair`.
     nat_ty: Value<'r>,
-    /// `Pair(Nat, Nat)`, another one, so that two parameters can differ.
+    /// `Pair(Natural, Natural)`, another one, so that two parameters can differ.
     pair_ty: Value<'r>,
-    /// `add(a, b)` with `a` the variable at level 1 and `b` the one at level
+    /// `natural_sum(a, b)` with `a` the variable at level 1 and `b` the one at level
     /// 0: a call of the recursive global, stuck while `a` is a variable.
     stuck: Value<'r>,
-    /// `function (x: Nat) -> n`, with `n` the variable at level 0.
+    /// `function (x: Natural) -> n`, with `n` the variable at level 0.
     under_binder: Value<'r>,
 }
 
@@ -128,7 +128,7 @@ impl<'r> Fixture<'r> {
         Value::Ctor(self.zero, args(self.cx.region(), Vec::new()))
     }
 
-    /// `succ(value)`.
+    /// `successor(value)`.
     fn succ(&self, value: Value<'r>) -> Value<'r> {
         Value::Ctor(self.succ, args(self.cx.region(), vec![value]))
     }
@@ -151,7 +151,7 @@ impl<'r> Fixture<'r> {
     }
 }
 
-/// `function (x: Nat) -> n`, where `n` is the one variable of the context:
+/// `function (x: Natural) -> n`, where `n` is the one variable of the context:
 /// under the binder it is index 1.
 fn a_function_type(cx: &mut Cx<'_>, nat: lus_core::ids::TypeConId) -> TermId {
     let store = cx.store_mut();
@@ -199,7 +199,7 @@ fn a_variable_against_a_value_that_does_not_mention_it_is_defined() {
     let m = f.var(1);
     let answer = f.run(2, &[(value, m)]);
     assert_eq!(levels_of(&answer), vec![Lvl(1)]);
-    // The definition is in force at once, so the variable forces to `succ(n)`.
+    // The definition is in force at once, so the variable forces to `successor(n)`.
     let forced = ok(force(&f.cx, Value::var(Lvl(1))));
     assert!(
         matches!(forced, Value::Ctor(id, _) if id == f.succ),
@@ -210,7 +210,7 @@ fn a_variable_against_a_value_that_does_not_mention_it_is_defined() {
 #[test]
 fn a_variable_against_a_call_that_does_not_compute_is_defined_as_the_call() {
     let region = Region::new();
-    // `k = add(a, b)`: forcing the call gives the `match` of its body, and
+    // `k = natural_sum(a, b)`: forcing the call gives the `match` of its body, and
     // the definition keeps the call as it was written (`lang.md` 3.2).
     let mut f = Fixture::new(&region, true);
     let stuck = f.stuck;
@@ -249,7 +249,7 @@ fn the_variable_bound_later_takes_the_definition() {
 #[test]
 fn a_variable_under_a_constructor_does_not_unify() {
     let region = Region::new();
-    // `n = succ(n)` has no solution: no term is a proper part of itself.
+    // `n = successor(n)` has no solution: no term is a proper part of itself.
     let mut f = Fixture::new(&region, true);
     let cyclic = f.succ(f.var(0));
     let n = f.var(0);
@@ -293,7 +293,7 @@ fn two_different_constructors_do_not_unify() {
 #[test]
 fn an_equation_that_no_rule_fits_stays_open() {
     let region = Region::new();
-    // `succ(n)` against `add(a, b)`, which does not reduce: the answer is
+    // `successor(n)` against `natural_sum(a, b)`, which does not reduce: the answer is
     // neither yes nor no, and LUS2005 shows the two values.
     let mut f = Fixture::new(&region, true);
     let succ = f.succ(f.var(2));
@@ -305,7 +305,7 @@ fn an_equation_that_no_rule_fits_stays_open() {
 #[test]
 fn a_variable_under_a_stuck_call_is_open_and_not_no() {
     let region = Region::new();
-    // `a = add(a, b)` is neither ruled out nor solved: the variable is under a
+    // `a = natural_sum(a, b)` is neither ruled out nor solved: the variable is under a
     // call, which no rule of 2.6 reads through.
     let mut f = Fixture::new(&region, true);
     let a = f.var(1);
@@ -317,7 +317,7 @@ fn a_variable_under_a_stuck_call_is_open_and_not_no() {
 #[test]
 fn a_variable_under_a_binder_is_open() {
     let region = Region::new();
-    // `n = function (x: Nat) -> n`: no rule of 2.6 reads through a binder.
+    // `n = function (x: Natural) -> n`: no rule of 2.6 reads through a binder.
     let mut f = Fixture::new(&region, true);
     let n = f.var(0);
     let pi = f.under_binder;
@@ -344,8 +344,8 @@ fn decided_at_the_variable<'r>(cx: &mut Cx<'r>, goal: TermId) -> Value<'r> {
 #[test]
 fn a_variable_a_decided_hole_is_applied_to_and_its_goal_does_not_read_is_defined() {
     let region = Region::new();
-    // `n = hole(n)`, where the hole proves `function (x: Nat) -> Nat` and so
-    // `Nat` at `n`: the goal was closed over `n` and does not read it, so
+    // `n = hole(n)`, where the hole proves `function (x: Natural) -> Natural` and so
+    // `Natural` at `n`: the goal was closed over `n` and does not read it, so
     // the term does not mention the variable (`lang.md` 2.6, 3.1).
     let mut f = Fixture::new(&region, true);
     let nat = f.nat;
@@ -363,7 +363,7 @@ fn a_variable_a_decided_hole_is_applied_to_and_its_goal_does_not_read_is_defined
 #[test]
 fn a_variable_the_goal_of_a_decided_hole_reads_is_open() {
     let region = Region::new();
-    // `n = hole(n)`, where the hole proves `function (x: Nat) -> x`: the
+    // `n = hole(n)`, where the hole proves `function (x: Natural) -> x`: the
     // goal at `n` is `n`, under a term no rule of 2.6 reads through.
     let mut f = Fixture::new(&region, true);
     let nat = f.nat;
@@ -385,7 +385,7 @@ fn a_variable_the_goal_of_a_decided_hole_reads_is_open() {
 #[test]
 fn a_variable_against_an_array_type_that_does_not_mention_it_is_defined() {
     let region = Region::new();
-    // `m = Array(Nat, n)`: the variable is in neither part of the type, so
+    // `m = Array(Natural, n)`: the variable is in neither part of the type, so
     // the term does not mention it.
     let mut f = Fixture::new(&region, true);
     let array = Value::Array(region.alloc((f.nat_ty, f.var(0))));
@@ -397,7 +397,7 @@ fn a_variable_against_an_array_type_that_does_not_mention_it_is_defined() {
 #[test]
 fn a_variable_in_the_length_of_an_array_type_is_open() {
     let region = Region::new();
-    // `n = Array(Nat, n)`: the array type is a type former, and no rule of
+    // `n = Array(Natural, n)`: the array type is a type former, and no rule of
     // 2.6 reads its length back out.
     let mut f = Fixture::new(&region, true);
     let array = Value::Array(region.alloc((f.nat_ty, f.var(0))));
@@ -438,8 +438,8 @@ fn without_the_builtins_a_closed_number_is_no_constructor() {
 #[test]
 fn a_length_that_is_already_a_successor_teaches_the_field_instead() {
     let region = Region::new();
-    // `Vec(T, succ(n))` against `cons : Vec(T, succ(len))`: the two successors
-    // give `len = n`, and `len` is the one bound later.
+    // `ArrayList(T, successor(n))` against `cons : ArrayList(T, successor(count))`: the two successors
+    // give `count = n`, and `count` is the one bound later.
     let mut f = Fixture::new(&region, true);
     let ctor_index = f.succ(f.var(1));
     let scrutinee_index = f.succ(f.var(0));
@@ -464,7 +464,7 @@ fn the_definitions_come_in_the_order_the_equations_did() {
 #[test]
 fn an_equation_sees_what_the_ones_before_it_settled() {
     let region = Region::new();
-    // `succ(n) = m` first, and then `m = succ(n)`: the second is the K rule,
+    // `successor(n) = m` first, and then `m = successor(n)`: the second is the K rule,
     // because the first one is already in force.
     let mut f = Fixture::new(&region, true);
     let first = f.succ(f.var(0));
@@ -512,7 +512,7 @@ fn an_open_answer_leaves_the_definitions_as_it_found_them() {
 #[test]
 fn an_open_answer_carries_the_equation_as_it_stood() {
     let region = Region::new();
-    // `add` is recursive, so forcing its call gives the `match` of its body.
+    // `natural_sum` is recursive, so forcing its call gives the `match` of its body.
     // The answer holds the call as it was written, which is what an error
     // shows.
     let mut f = Fixture::new(&region, true);
@@ -557,7 +557,7 @@ fn the_fields_of_a_constructor_pair_are_the_equations_that_answer() {
     let Indices::No { left, right } = &answer else {
         panic!("expected a refusal, found {answer:?}");
     };
-    // `succ(zero) = succ(succ(n))` gives `zero = succ(n)`.
+    // `successor(zero) = successor(successor(n))` gives `zero = successor(n)`.
     assert!(
         matches!(left, Value::Ctor(id, _) if *id == f.zero),
         "found {left:?}"
@@ -597,7 +597,7 @@ fn an_error_leaves_the_definitions_as_it_found_them() {
 #[test]
 fn two_closed_numbers_are_compared_as_numbers_and_not_peeled() {
     let region = Region::new();
-    // Counting `20000` down to `10001` one `succ` at a time would pass the
+    // Counting `20000` down to `10001` one `successor` at a time would pass the
     // depth the core stops at.
     let mut f = Fixture::new(&region, true);
     let answer = f.run(

@@ -4,15 +4,15 @@
 // `(count: u64, after: ghost Array(u8, 4), access: Access(room, after))`.
 
 (Host, Exited, puts) = std.effects;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
 // Gives back the content it is given, and the access to it.
-touch = function (room: Ref(Array(u8, 4)), c: ghost Array(u8, 4), access: Access(room, c)) -> (now: ghost Array(u8, 4), access: Access(room, now)) {
+touch = function (room: Pointer(Array(u8, 4)), c: ghost Array(u8, 4), access: Access(room, c)) -> (now: ghost Array(u8, 4), access: Access(room, now)) {
     (now = c, access = access)
 };
 
 // The tuple of each exit makes the loop's type: `access` names `after`.
-dependent = function (room: Ref(Array(u8, 4)), first: ghost Array(u8, 4), access: Access(room, first), n: u64)
+dependent = function (room: Pointer(Array(u8, 4)), first: ghost Array(u8, 4), access: Access(room, first), n: u64)
     -> (count: u64, after: ghost Array(u8, 4), access: Access(room, after)) {
     (count = c, after = last, access = back) = loop (i: u64 = 0, content: ghost Array(u8, 4) = first, whole: Access(room, content) = access) {
         .Yes = i < n else { .No { (count = i, after = content, access = whole) } };
@@ -36,7 +36,7 @@ plain = function (n: u64) -> u64 {
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     cells: Array(u8, 4) = [1, 2, 3, 4];
     first: ghost Array(u8, 4) = [1, 2, 3, 4];
-    (count = c) = dependent(room = cells.ref, n = 5, first = first);
+    (count = c) = dependent(room = cells.pointer, n = 5, first = first);
     match c == 5 {
         .Yes { puts(text = "the dependent loop turned five times"); }
         .No { puts(text = "the dependent loop turned another count"); }

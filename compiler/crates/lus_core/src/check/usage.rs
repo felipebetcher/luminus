@@ -164,7 +164,7 @@ const TRACKED_HAS_NO_TAG: &str = "a value held `tracked` has no tag to tell its 
 enum Reads {
     /// Nobody runs it: a type, a proof, an erased argument.
     Erased,
-    /// The checker runs it: the term a `const` computes (`lang.md` 2.15).
+    /// The checker runs it: the term a `constant` computes (`lang.md` 2.15).
     Computed,
 }
 
@@ -493,7 +493,7 @@ struct Leaf {
     /// may leave (`lang.md` 4.2).
     first_root: bool,
     /// The cell of static memory whose access or `Shell` stands there with
-    /// a content that may not stay at the `}` of `main`: neither `.Uninit`
+    /// a content that may not stay at the `}` of `main`: neither `.Uninitialized`
     /// nor of class `free` (`lang.md` 4.2).
     dies: Option<GlobalId>,
 }
@@ -562,7 +562,7 @@ struct Walk<'a, 'r> {
     /// [`Walk::lam`] takes it, so only the outermost function reads it.
     definition: bool,
     /// Whether the walk stands in what the checker runs: a function whose
-    /// result is `const U`, or the term a `const` computes. Nothing there
+    /// result is `constant U`, or the term a `constant` computes. Nothing there
     /// is compiled, so nothing is chosen at compile time (`lang.md` 2.15).
     checker: bool,
     /// The `Fix` the function counted last hands its binders to, whole:
@@ -1208,7 +1208,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         Ok(found)
     }
 
-    /// The term a `const` computes, counted as code: the checker runs it,
+    /// The term a `constant` computes, counted as code: the checker runs it,
     /// and tokens move and are counted there as anywhere (`lang.md` 2.15),
     /// so a token it makes and leaves, a `Heap` of the checker's memory not
     /// given back, is the error of `lang.md` 1.1 at its binding. It is
@@ -2416,7 +2416,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// The cell of static memory of a token of type `ty` that `main` may
     /// leave, when what it leaves there may not stay: an access to an
     /// address inside the cell, or the `Shell` of a record there, whose
-    /// content is not `.Uninit` and whose type is not of class `free`. A value
+    /// content is not `.Uninitialized` and whose type is not of class `free`. A value
     /// used once in such a cell at the `}` of `main` would be dropped there,
     /// as one in the cell of a local would at its `}` (`lang.md` 4.2). A
     /// tuple of tokens gives the first of its fields that does.

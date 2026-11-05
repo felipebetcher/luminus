@@ -35,7 +35,7 @@ read_and_drop = function (
 ) -> (host: Host(append(_, done)), root, may, result: Read(state)) {
     (handle) = state;
     open_heap();
-    (got) = arc.get(arc = handle.ref);
+    (got) = arc.get(arc = handle.pointer);
     arc.drop(arc = handle);
     close_heap();
     (result = (got))

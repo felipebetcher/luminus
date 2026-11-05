@@ -73,19 +73,19 @@ pub struct Import {
     pub silent: bool,
     /// Where that first path is written, or `None` for a silent one.
     pub span: Option<Span>,
-    /// The module as the path writes it, such as `std.vec`. For a path that
+    /// The module as the path writes it, such as `std.array_list`. For a path that
     /// reaches no file it is the path up to the name that was not found.
     pub module: String,
     /// Every path of the file that names this module, as the expression of
-    /// its module part: `std.vec` in `std.vec.push`.
+    /// its module part: `std.array_list` in `std.array_list.push`.
     pub exprs: Vec<ExprId>,
     /// The module it names, or `None` when the path reaches no file.
     pub target: Option<ModuleId>,
 }
 
 /// A name a module binds that is no item: a module bound by a definition,
-/// `vec = std.vec;`, or a name a pattern on a module takes,
-/// `(Ref, read = rd) = std.memory;` (`lang.md` 2.9).
+/// `array_list = std.array_list;`, or a name a pattern on a module takes,
+/// `(Pointer, read = rd) = std.memory;` (`lang.md` 2.9).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Bound {
     /// The name the file binds, where it is written.
@@ -104,7 +104,7 @@ pub struct Bound {
 pub struct Module {
     /// Its own id, which is its place in the session.
     pub id: ModuleId,
-    /// The name a path reaches it by, such as `std.vec`: the name of the
+    /// The name a path reaches it by, such as `std.array_list`: the name of the
     /// deepest root that holds its file, then its path below that root.
     pub name: String,
     /// Its file in the source map, whose path is the one the run prints.
@@ -188,7 +188,7 @@ impl Session {
     }
 
     /// The last name of a module, which is what a message puts before the
-    /// name of one of its definitions: `vec.Vec` for `Vec` of `std.vec`
+    /// name of one of its definitions: `array_list.ArrayList` for `ArrayList` of `std.array_list`
     /// (`lang.md` 2.9).
     pub fn short_name(&self, id: ModuleId) -> &str {
         let name = self.name_of(id);

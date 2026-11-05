@@ -1033,7 +1033,7 @@ fn in_scope<'r>(
         },
         // Every other node binds nothing, so its parts stand under the scope
         // of the node: the general walk of the core gives them, the elements
-        // of an array or a list and the parts of a `const` or a form among
+        // of an array or a list and the parts of a `constant` or a form among
         // them.
         other => match lus_core::children::children(store, ctx.cx().signature(), other) {
             Ok(children) => {

@@ -9,12 +9,12 @@
 Held = linear type { Held };
 (Event, Host, exit, Exited) = std.effects;
 
-extern close: function (held: Held) -> u64;
-extern spend: function (held: Held) -> u64;
+external close: function (held: Held) -> u64;
+external spend: function (held: Held) -> u64;
 
 bad = function (done: List(Event), host: Host(done), held: Held, a: u64, b: u64) -> Result((done: List(Event), host: Host(done)), Exited) {
     closed = close(held);
-    .Yes = lt(a, b) else {
+    .Yes = decide_machine_integer_less(a, b) else {
         .No { .Error(reason = exit(status = spend(held))) }   //~ ERROR LUS4001
     };
     .Ok(value = { })

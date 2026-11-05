@@ -1,5 +1,5 @@
 //! Calls of functions the checker runs, against the real library (`lang.md`
-//! 2.15): a function whose result is `const U` runs in the checker with the
+//! 2.15): a function whose result is `constant U` runs in the checker with the
 //! checker's memory, and its call stands for the value form it gives.
 
 use lus_core::ids::TermId;
@@ -99,19 +99,19 @@ fn value_of(computed: &[(String, String)], written: &str) -> String {
 /// A function that fills an array in the checker's memory and gives it.
 const POWERS: &str = "(Access) = std.memory;
 
-powers = function () -> const Array(u64, 8) {
+powers = function () -> constant Array(u64, 8) {
     cells: Array(u64, 8) = [0; 8];
-    done: (items: ghost Array(u64, 8), filled: Filled(items), access: Access(cells.ref, items)) = loop (
+    done: (items: ghost Array(u64, 8), filled: Filled(items), access: Access(cells.pointer, items)) = loop (
         i: u64 = 0,
         items: ghost Array(u64, 8) = [0; 8],
         filled: Filled(items) = _,
-        access: Access(cells.ref, items),
+        access: Access(cells.pointer, items),
     ) {
         .Yes = i < 8 else {
             .No { }
         };
         (result = bit) = shift_left(a = 1, b = i);
-        mut cells[i] = bit;
+        mutable cells[i] = bit;
         self(i = i + 1)
     };
     cells
@@ -132,12 +132,12 @@ fn a_function_that_fills_an_array_in_a_loop_gives_the_array() {
 fn a_function_the_checker_runs_reads_what_it_wrote() {
     // An element is written over, and the read after it gives what was
     // written.
-    let (errors, computed) = own("(Ref) = std.memory;
+    let (errors, computed) = own("(Pointer) = std.memory;
 
-total = function () -> const u64 {
+total = function () -> constant u64 {
     cells: Array(u64, 4) = [1, 2, 3, 4];
     first = cells[0];
-    mut cells[1] = 8;
+    mutable cells[1] = 8;
     second = cells[1];
     xor(a = first, b = second).result
 };
@@ -150,16 +150,16 @@ sum = total();
 
 #[test]
 fn a_function_the_checker_runs_writes_at_an_index_of_an_array_moved_out() {
-    // The array moved out is `.Uninit`, which a write at an index reads as
-    // `[.Uninit; 3]` (`lang.md` 2.10): each element is written in its cell.
+    // The array moved out is `.Uninitialized`, which a write at an index reads as
+    // `[.Uninitialized; 3]` (`lang.md` 2.10): each element is written in its cell.
     let (errors, computed) = own("memory = std.memory;
 
-refill = function () -> const u64 {
+refill = function () -> constant u64 {
     cells: Array(u64, 3) = [1, 2, 3];
-    memory.move_out(at = cells.ref);
-    memory.write_at(at = cells.ref, i = 0, value = 7);
-    memory.write_at(at = cells.ref, i = 1, value = 8);
-    mut cells[2] = 9;
+    memory.move_out(at = cells.pointer);
+    memory.write_at(at = cells.pointer, i = 0, value = 7);
+    memory.write_at(at = cells.pointer, i = 1, value = 8);
+    mutable cells[2] = 9;
     xor(a = xor(a = cells[0], b = cells[1]).result, b = cells[2]).result
 };
 
@@ -171,8 +171,8 @@ mixed = refill();
 
 #[test]
 fn a_function_the_checker_runs_calls_another() {
-    let (errors, computed) = own("half = function (n: const u64) -> const u64 { n / 2 };
-quarter = function (n: const u64) -> const u64 {
+    let (errors, computed) = own("half = function (n: constant u64) -> constant u64 { n / 2 };
+quarter = function (n: constant u64) -> constant u64 {
     once = half(n);
     half(n = once)
 };
@@ -188,20 +188,20 @@ three = quarter(n = 12);
 
 #[test]
 fn a_binder_in_the_program_of_a_function_the_checker_runs_is_a_const() {
-    let errors = own("half = function (n: u64) -> const u64 { n / 2 };\n").0;
+    let errors = own("half = function (n: u64) -> constant u64 { n / 2 };\n").0;
     assert_eq!(
         errors,
-        vec!["LUS2033: `half` runs in the checker: write `n: const u64`".to_string()]
+        vec!["LUS2033: `half` runs in the checker: write `n: constant u64`".to_string()]
     );
     // An erased binder is the checker's already.
-    let errors = own("pick = function (n: Nat, m: const u64) -> const u64 { m };\n").0;
+    let errors = own("pick = function (n: Natural, m: constant u64) -> constant u64 { m };\n").0;
     assert_eq!(errors, Vec::<String>::new());
 }
 
 #[test]
 fn a_call_the_checker_runs_in_a_loop_that_runs_is_refused() {
-    let errors = own("half = function (n: const u64) -> const u64 { n / 2 };
-pub run = function (count: u64) -> u64 {
+    let errors = own("half = function (n: constant u64) -> constant u64 { n / 2 };
+public run = function (count: u64) -> u64 {
     loop (i: u64 = 0, total: u64 = 0) {
         .Yes = i < count else {
             .No { total }
@@ -223,8 +223,8 @@ pub run = function (count: u64) -> u64 {
 
 #[test]
 fn a_call_the_checker_runs_that_reaches_an_extern_is_stuck_at_it() {
-    let errors = own("extern mystery: function (n: u64) -> u64;
-ask = function (n: const u64) -> const u64 { mystery(n) };
+    let errors = own("external mystery: function (n: u64) -> u64;
+ask = function (n: constant u64) -> constant u64 { mystery(n) };
 
 answer = ask(n = 4);
 ")
@@ -232,7 +232,7 @@ answer = ask(n = 4);
     assert_eq!(
         errors,
         vec![
-            "LUS2029: this call runs in the checker, and it is stuck at `mystery`, an extern with no equation"
+            "LUS2029: this call runs in the checker, and it is stuck at `mystery`, an external with no equation"
                 .to_string()
         ]
     );
@@ -240,7 +240,7 @@ answer = ask(n = 4);
 
 #[test]
 fn a_call_the_checker_runs_is_cut_short_at_the_limit() {
-    let errors = own("count = function () -> const u64 {
+    let errors = own("count = function () -> constant u64 {
     loop (i: u64 = 0) {
         .Yes = i < 100000000 else {
             .No { i }
@@ -263,11 +263,11 @@ many = count();
 
 #[test]
 fn an_address_of_the_checkers_memory_does_not_leave_it() {
-    let errors = own("(Ref) = std.memory;
+    let errors = own("(Pointer) = std.memory;
 
-leak = function () -> const Ref(u64) {
+leak = function () -> constant Pointer(u64) {
     cell: u64 = 0;
-    cell.ref
+    cell.pointer
 };
 
 address = leak();
@@ -279,13 +279,13 @@ address = leak();
 
 #[test]
 fn the_address_of_a_field_reads_and_writes_that_field() {
-    let (errors, computed) = own("(Ref) = std.memory;
+    let (errors, computed) = own("(Pointer) = std.memory;
 Point = type { Point(x: u64, y: u64) };
 
-sum = function () -> const u64 {
+sum = function () -> constant u64 {
     p: Point = .Point(x = 1, y = 2);
-    at = p.ref;
-    mut at.x = 5;
+    at = p.pointer;
+    mutable at.x = 5;
     first = at.x;
     second = at.y;
     xor(a = first, b = second).result
@@ -304,14 +304,14 @@ fn a_record_is_built_field_by_field_in_a_cell_of_the_checker() {
     let (errors, computed) = own("memory = std.memory;
 Header = type { Header(length: u64, kind: u64) };
 
-build = function () -> const u64 {
+build = function () -> constant u64 {
     heap = memory.checker_heap();
     .Some(value = (at)) = memory.allocate(T = Header).made else {
         .None { memory.close_checker_heap(); 0 }
     };
-    mut at.length = 4;
-    mut at.kind = 3;
-    header = at.deref;
+    mutable at.length = 4;
+    mutable at.kind = 3;
+    header = at.dereference;
     memory.deallocate(at);
     memory.close_checker_heap();
     xor(a = header.length, b = header.kind).result
@@ -325,12 +325,12 @@ s = build();
 
 #[test]
 fn an_address_inside_a_cell_of_the_checker_does_not_leave_it() {
-    for leak in ["cells[1].ref", "point.y.ref"] {
+    for leak in ["cells[1].pointer", "point.y.pointer"] {
         let errors = own(&format!(
-            "(Ref) = std.memory;
+            "(Pointer) = std.memory;
 Point = type {{ Point(x: u64, y: u64) }};
 
-leak = function () -> const Ref(u64) {{
+leak = function () -> constant Pointer(u64) {{
     cells: Array(u64, 2) = [1, 2];
     point: Point = .Point(x = 1, y = 2);
     {leak}
@@ -347,12 +347,12 @@ address = leak();
 
 #[test]
 fn the_address_index_gives_reads_and_writes_that_element() {
-    let (errors, computed) = own("(Ref) = std.memory;
+    let (errors, computed) = own("(Pointer) = std.memory;
 
-pick = function () -> const u64 {
+pick = function () -> constant u64 {
     cells: Array(u64, 4) = [1, 2, 3, 4];
-    at = cells[2].ref;
-    mut at.deref = 9;
+    at = cells[2].pointer;
+    mutable at.dereference = 9;
     xor(a = cells[2], b = cells[1]).result
 };
 
@@ -364,13 +364,13 @@ s = pick();
 
 #[test]
 fn the_address_slice_gives_is_a_range_of_the_array() {
-    let (errors, computed) = own("(Ref) = std.memory;
+    let (errors, computed) = own("(Pointer) = std.memory;
 memory = std.memory;
 
-pick = function () -> const u64 {
+pick = function () -> constant u64 {
     cells: Array(u64, 4) = [1, 2, 3, 4];
-    (piece) = memory.slice(at = cells.ref, from = 1, count = 2);
-    mut piece[0] = 8;
+    (piece) = memory.slice(at = cells.pointer, from = 1, count = 2);
+    mutable piece[0] = 8;
     xor(a = piece[1], b = cells[1]).result
 };
 
@@ -384,13 +384,13 @@ s = pick();
 fn a_cell_of_the_heap_is_allocated_and_freed_in_the_checker() {
     let (errors, computed) = own("memory = std.memory;
 
-boxed = function () -> const u64 {
+boxed = function () -> constant u64 {
     heap = memory.checker_heap();
     .Some(value = (at)) = memory.allocate(T = u64).made else {
         .None { memory.close_checker_heap(); 0 }
     };
-    mut at.deref = 7;
-    got = at.deref;
+    mutable at.dereference = 7;
+    got = at.dereference;
     memory.deallocate(at);
     memory.close_checker_heap();
     got
@@ -404,10 +404,10 @@ s = boxed();
 
 #[test]
 fn move_array_moves_the_cells_of_one_array_of_the_heap_into_another() {
-    let (errors, computed) = own("(Ref) = std.memory;
+    let (errors, computed) = own("(Pointer) = std.memory;
 memory = std.memory;
 
-moved = function () -> const u64 {
+moved = function () -> constant u64 {
     heap = memory.checker_heap();
     .Some(value = (at = from)) = memory.allocate_array(count = 2, T = u64).made else {
         .None { memory.close_checker_heap(); 0 }
@@ -415,8 +415,8 @@ moved = function () -> const u64 {
     .Some(value = (at = to)) = memory.allocate_array(count = 2, T = u64).made else {
         .None { memory.deallocate_array(at = from); memory.close_checker_heap(); 0 }
     };
-    mut from[0] = 5;
-    mut from[1] = 6;
+    mutable from[0] = 5;
+    mutable from[1] = 6;
     memory.move_array(count = 2, source = from, target = to);
     first = to[0];
     second = to[1];
@@ -436,30 +436,30 @@ s = moved();
 fn a_vec_grows_and_is_read_in_the_checker() {
     // The second `grow` finds the block full and resizes it.
     let (errors, computed) = own("memory = std.memory;
-vec = std.vec;
+array_list = std.array_list;
 
-sum = function () -> const u64 {
+sum = function () -> constant u64 {
     heap = memory.checker_heap();
-    .Some(value = numbers) = vec.new(cap = 1, T = u64).made else {
+    .Some(value = numbers) = array_list.new(capacity = 1, T = u64).made else {
         .None { memory.close_checker_heap(); 0 }
     };
-    .Yes = vec.grow(vector = numbers.ref).room else {
-        .No { vec.deallocate(vector = numbers); memory.close_checker_heap(); 0 }
+    .Yes = array_list.grow(vector = numbers.pointer).room else {
+        .No { array_list.deallocate(vector = numbers); memory.close_checker_heap(); 0 }
     };
-    vec.push(vector = numbers.ref, item = 7);
-    .Yes = vec.grow(vector = numbers.ref).room else {
+    array_list.push(vector = numbers.pointer, item = 7);
+    .Yes = array_list.grow(vector = numbers.pointer).room else {
         .No {
-            vec.clear(vector = numbers.ref);
-            vec.deallocate(vector = numbers);
+            array_list.clear(vector = numbers.pointer);
+            array_list.deallocate(vector = numbers);
             memory.close_checker_heap();
             0
         }
     };
-    vec.push(vector = numbers.ref, item = 8);
-    (got = first) = vec.get(vector = numbers.ref, index = 0);
-    (got = second) = vec.get(vector = numbers.ref, index = 1);
-    vec.clear(vector = numbers.ref);
-    vec.deallocate(vector = numbers);
+    array_list.push(vector = numbers.pointer, item = 8);
+    (got = first) = array_list.get(vector = numbers.pointer, index = 0);
+    (got = second) = array_list.get(vector = numbers.pointer, index = 1);
+    array_list.clear(vector = numbers.pointer);
+    array_list.deallocate(vector = numbers);
     memory.close_checker_heap();
     xor(a = first, b = second).result
 };
@@ -474,13 +474,13 @@ s = sum();
 fn alloca_is_computed_in_the_checker() {
     // The cell of an `alloca` is the cell of a local of `Array(T, n)`,
     // empty, and written cell by cell (`lang.md` 4.2).
-    let (errors, computed) = own("(Ref) = std.memory;
+    let (errors, computed) = own("(Pointer) = std.memory;
 memory = std.memory;
 
-stack = function () -> const u64 {
+stack = function () -> constant u64 {
     (at) = memory.alloca(count = 4, T = u64);
-    mut at[0] = 3;
-    mut at[2] = 5;
+    mutable at[0] = 3;
+    mutable at[2] = 5;
     xor(a = at[0], b = at[2]).result
 };
 
@@ -495,16 +495,16 @@ fn the_cell_of_an_alloca_ends_at_the_end_of_its_block() {
     // Twenty turns each take an `alloca` of a million cells apart: past the
     // bound of the checker's memory, two to the twenty-fourth cells, if the
     // cell of a turn did not end at the `}` of its body.
-    let (errors, computed) = own("(Ref) = std.memory;
+    let (errors, computed) = own("(Pointer) = std.memory;
 memory = std.memory;
 
-churn = function () -> const u64 {
+churn = function () -> constant u64 {
     loop (i: u64 = 0, last: u64 = 0) {
         .Yes = i < 20 else {
             .No { last }
         };
         (at) = memory.alloca(count = 1000000, T = u64);
-        mut at[7] = i;
+        mutable at[7] = i;
         got = at[7];
         self(i = i + 1, last = got)
     }
@@ -520,17 +520,17 @@ s = churn();
 /// times.
 fn churn(turns: u64) -> String {
     format!(
-        "(Ref) = std.memory;
+        "(Pointer) = std.memory;
 
 big: Array(u64, 1000) = [0; 1000];
 
-churn = function () -> const u64 {{
+churn = function () -> constant u64 {{
     loop (i: u64 = 0, last: u64 = 0) {{
         .Yes = i < {turns} else {{
             .No {{ last }}
         }};
         cells: Array(u64, 1000) = big;
-        mut cells[3] = i;
+        mutable cells[3] = i;
         got = cells[3];
         self(i = i + 1, last = got)
     }}
@@ -565,10 +565,10 @@ fn a_cell_of_the_heap_ends_at_its_free() {
     // checker's memory, two to the twenty-fourth cells, if a cell freed did
     // not end. An empty cell allocated is built from no value, so it costs
     // no step of its own.
-    let (errors, computed) = own("(Ref) = std.memory;
+    let (errors, computed) = own("(Pointer) = std.memory;
 memory = std.memory;
 
-churn = function () -> const u64 {
+churn = function () -> constant u64 {
     heap = memory.checker_heap();
     turned = loop (i: u64 = 0) {
         .Yes = i < 20 else {
@@ -594,12 +594,12 @@ s = churn();
 fn a_cell_of_the_checker_holds_a_value_and_not_bytes() {
     // `retype`, and a view of the bytes of a cell, which is one, have no
     // equation in the checker's memory (`lang.md` 2.15).
-    let stuck = "LUS2029: this call runs in the checker, and it is stuck at `retype`, an extern with no equation";
+    let stuck = "LUS2029: this call runs in the checker, and it is stuck at `retype`, an external with no equation";
     let errors = own("memory = std.memory;
 
-cast = function () -> const u64 {
+cast = function () -> constant u64 {
     cell: u64 = 7;
-    other = memory.retype(at = cell.ref, U = u64);
+    other = memory.retype(at = cell.pointer, U = u64);
     7
 };
 
@@ -609,9 +609,9 @@ s = cast();
     assert_eq!(errors, vec![stuck.to_string()]);
     let errors = own("bytes = std.bytes;
 
-view = function () -> const u8 {
+view = function () -> constant u8 {
     cell: u64 = 7;
-    raw = bytes.bytes_of(at = cell.ref);
+    raw = bytes.bytes_of(at = cell.pointer);
     first = raw[0];
     bytes.value(b = first)
 };
@@ -622,16 +622,16 @@ s = view();
     assert_eq!(errors, vec![stuck.to_string()]);
 }
 
-/// What `lang.md` 2.15 says of a result `const U` anywhere but on the type
+/// What `lang.md` 2.15 says of a result `constant U` anywhere but on the type
 /// of a definition at the top level or of a declared function.
-const CONST_RESULT: &str = "LUS2018: a result `const U` stands only on the type of a definition \
+const CONST_RESULT: &str = "LUS2018: a result `constant U` stands only on the type of a definition \
      at the top level or of a declared function, since the checker never runs a function value: \
      write this function at the top level";
 
 #[test]
 fn a_local_function_whose_result_is_const_is_refused() {
-    let errors = own("pub run = function (x: u64) -> u64 {
-    total = function () -> const u64 { 7 };
+    let errors = own("public run = function (x: u64) -> u64 {
+    total = function () -> constant u64 { 7 };
     k = total();
     xor(a = x, b = k).result
 };
@@ -643,7 +643,7 @@ fn a_local_function_whose_result_is_const_is_refused() {
 #[test]
 fn a_parameter_whose_function_type_has_a_const_result_is_refused() {
     let errors = own(
-        "pub run = function (f: function (n: u64) -> const u64, x: u64) -> u64 {
+        "public run = function (f: function (n: u64) -> constant u64, x: u64) -> u64 {
     f(n = x)
 };
 ",
@@ -654,8 +654,8 @@ fn a_parameter_whose_function_type_has_a_const_result_is_refused() {
 
 #[test]
 fn a_function_a_definition_gives_back_with_a_const_result_is_refused() {
-    let errors = own("pub make = function () -> function (n: u64) -> const u64 {
-    function (n: u64) -> const u64 { n }
+    let errors = own("public make = function () -> function (n: u64) -> constant u64 {
+    function (n: u64) -> constant u64 { n }
 };
 ")
     .0;

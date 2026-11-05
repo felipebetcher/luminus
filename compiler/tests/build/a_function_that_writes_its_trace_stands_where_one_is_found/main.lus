@@ -2,10 +2,10 @@
 // finds is asked, it stands as the call of it, whose `did` is that event
 // (lang.md 4.2).
 
-(Event, Host, Str, puts) = std.effects;
-(Ref, Part, Access) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+(Pointer, Part, Access) = std.memory;
 
-Say = function (done: List(Event), host: Host(done), text: Ref(Str), bytes: ghost Str, part: Part,
+Say = function (done: List(Event), host: Host(done), text: Pointer(Text), bytes: ghost Text, part: Part,
                 read: Access(text, bytes, part))
     -> (host: Host(append(_, done)), read);
 

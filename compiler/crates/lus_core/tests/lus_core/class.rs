@@ -26,7 +26,7 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
 }
 
 /// The declarations every test reads: `u64: free Type`, `Heap: linear Type`,
-/// `Region: ghost Type`, `Lt: function (a: u64, b: u64) -> ghost Type`, and `Str: *
+/// `Region: ghost Type`, `NaturalLess: function (a: u64, b: u64) -> ghost Type`, and `Text: *
 /// Type`, which the checker knows by name.
 struct Fixture {
     b: Builder,
@@ -53,9 +53,9 @@ impl Fixture {
         let second = b.binder(Mark::Many, "b", u64);
         let proof = b.sort_of(SortClass::Zero);
         let lt_ty = b.pi(&[a, second], proof);
-        let lt = b.declare("Lt", lt_ty);
+        let lt = b.declare("NaturalLess", lt_ty);
         let many = b.sort_of(SortClass::Many);
-        let str_type = b.declare_global("Str", many, None, Unfold::Transparent, GlobalKind::Extern);
+        let str_type = b.declare_global("Text", many, None, Unfold::Transparent, GlobalKind::Extern);
         let builtins = b.signature.builtins_mut();
         builtins.set(Known::EffectsStr, Found::Global(str_type));
         Fixture {
@@ -68,7 +68,7 @@ impl Fixture {
         }
     }
 
-    /// `Lt(x, y)` on two literals: a proposition, of class `ghost`.
+    /// `NaturalLess(x, y)` on two literals: a proposition, of class `ghost`.
     fn fact(&mut self) -> TermId {
         let head = self.b.global(self.lt);
         let x = self.b.u64_lit(1);
@@ -278,8 +278,8 @@ fn a_tuple_type_is_the_largest_class_of_its_fields() {
 
 #[test]
 fn a_tuple_type_takes_the_classes_of_unmarked_fields_from_their_types() {
-    // `(a: u64, h: Heap)` is `linear` through `Heap`, `(a: u64, p: Lt(1, 2))` is
-    // `free` and `(p: Lt(1, 2))` is `ghost`: no field is written `ghost` or `linear`.
+    // `(a: u64, h: Heap)` is `linear` through `Heap`, `(a: u64, p: NaturalLess(1, 2))` is
+    // `free` and `(p: NaturalLess(1, 2))` is `ghost`: no field is written `ghost` or `linear`.
     let mut f = Fixture::new();
     let a = f.b.binder(Mark::Many, "a", f.u64);
     let h = f.b.binder(Mark::Many, "h", f.heap_ty);
@@ -324,7 +324,7 @@ fn a_field_written_zero_adds_nothing_and_one_written_one_adds_one() {
 #[test]
 fn a_field_written_tracked_adds_tracked_only_where_its_type_is_counted() {
     // A mark is read at each instance (`lang.md` 1.2): `(x: tracked u64)`
-    // only mentions a copyable value and `(x: tracked Lt(1, 2))` holds a
+    // only mentions a copyable value and `(x: tracked NaturalLess(1, 2))` holds a
     // fact, so both are `ghost`, while `(x: tracked Heap)` owns its `Heap`.
     let mut f = Fixture::new();
     let copyable = f.b.written(Written::Tracked, "x", f.u64);
@@ -553,14 +553,14 @@ fn a_formula_waits_on_a_parameter_through_another_former() {
 
 #[test]
 fn nat_has_no_runtime_field_and_is_zero() {
-    // `type Nat { zero; succ(pred: Nat); }`: the recursive field starts at
+    // `type Natural { zero; successor(predecessor: Natural); }`: the recursive field starts at
     // `ghost` and nothing raises it.
     let mut b = Builder::new();
-    let nat = b.declare_type("Nat", &[], &[]);
+    let nat = b.declare_type("Natural", &[], &[]);
     b.declare_ctor(nat, "zero", &[], &[]);
     let nat_ty = b.type_con(nat);
-    let pred = b.binder(Mark::Many, "pred", nat_ty);
-    b.declare_ctor(nat, "succ", &[pred], &[]);
+    let pred = b.binder(Mark::Many, "predecessor", nat_ty);
+    b.declare_ctor(nat, "successor", &[pred], &[]);
     let region = Region::new();
     let cx = b.take_cx(&region);
     assert_eq!(
@@ -603,24 +603,24 @@ fn a_list_is_the_class_of_its_items_unless_it_declares_zero() {
 
 #[test]
 fn a_vector_indexed_by_its_length_is_the_class_of_its_items() {
-    // type Vec(T: Type) (n: Nat) {
-    //     vnil: Vec(T, zero);
-    //     vcons(n: Nat, head: T, tail: Vec(T, n)): Vec(T, succ(n));
+    // type ArrayList(T: Type) (n: Natural) {
+    //     vnil: ArrayList(T, zero);
+    //     vcons(n: Natural, head: T, tail: ArrayList(T, n)): ArrayList(T, succ(n));
     // }
     let mut f = Fixture::new();
-    let nat = f.b.declare_type("Nat", &[], &[]);
+    let nat = f.b.declare_type("Natural", &[], &[]);
     let zero = f.b.declare_ctor(nat, "zero", &[], &[]);
     let nat_ty = f.b.type_con(nat);
-    let pred = f.b.binder(Mark::Many, "pred", nat_ty);
-    let succ = f.b.declare_ctor(nat, "succ", &[pred], &[]);
+    let pred = f.b.binder(Mark::Many, "predecessor", nat_ty);
+    let succ = f.b.declare_ctor(nat, "successor", &[pred], &[]);
     let sort = f.b.sort();
     let t = f.b.erased("T", sort);
     let nat_ty = f.b.type_con(nat);
     let n = f.b.erased("n", nat_ty);
-    let vec = f.b.declare_type("Vec", &[t], &[n]);
+    let vec = f.b.declare_type("ArrayList", &[t], &[n]);
     let zero_term = f.b.ctor(zero);
     f.b.declare_ctor(vec, "vnil", &[], &[zero_term]);
-    // Under [T]: n; under [T, n]: head: T; under [T, n, head]: tail: Vec(T, n).
+    // Under [T]: n; under [T, n]: head: T; under [T, n, head]: tail: ArrayList(T, n).
     let nat_ty = f.b.type_con(nat);
     let n = f.b.erased("n", nat_ty);
     let t_var = f.b.var(1);
@@ -999,7 +999,7 @@ fn a_stuck_match_has_the_class_its_branches_share() {
 
 #[test]
 fn a_stuck_match_belongs_to_a_sort_when_each_branch_does() {
-    // `match flag { yes => Lt(1, 2), no => Heap }` where `ghost Type` is
+    // `match flag { yes => NaturalLess(1, 2), no => Heap }` where `ghost Type` is
     // expected: the branch `no` is what the sort does not hold.
     let mut f = Fixture::new();
     let fact = f.fact();
@@ -1290,15 +1290,15 @@ fn a_token_under_two_constructors_needs_a_tag_and_is_one() {
     assert_eq!(ok(formula(&cx, option)), ClassFormula::Param(0));
 }
 
-/// `Slot = type (n: Nat) { Free(heap: Heap): Self(zero), Held(k: Nat, heap:
+/// `Slot = type (n: Natural) { Free(heap: Heap): Self(zero), Held(k: Natural, heap:
 /// Heap): Self(succ(k)) }`, or with `Held` giving `Self(k)` when `apart` is
 /// not set.
 fn slot(t: &mut Tokens, apart: bool) -> TermId {
-    let nat = t.b.declare_type("Nat", &[], &[]);
+    let nat = t.b.declare_type("Natural", &[], &[]);
     let nat_ty = t.b.type_con(nat);
     let zero = t.b.declare_ctor(nat, "Zero", &[], &[]);
-    let pred = t.b.written(Written::None, "pred", nat_ty);
-    let succ = t.b.declare_ctor(nat, "Succ", &[pred], &[]);
+    let pred = t.b.written(Written::None, "predecessor", nat_ty);
+    let succ = t.b.declare_ctor(nat, "Successor", &[pred], &[]);
     let n = t.b.erased("n", nat_ty);
     let slot = t.b.declare_type("Slot", &[], &[n]);
     let heap = t.b.written(Written::None, "heap", t.heap_ty);
@@ -1339,17 +1339,17 @@ fn two_constructors_whose_results_may_unify_need_a_tag() {
     assert_eq!(closed_class(&cx, ty), Class4::One);
 }
 
-/// `Pair = type (i: Nat, j: Nat)` with two constructors over a `Heap`:
-/// `Same(x: Nat, heap: Heap): Self(x, x)`, and `Apart(y: Nat, heap: Heap):
+/// `Pair = type (i: Natural, j: Natural)` with two constructors over a `Heap`:
+/// `Same(x: Natural, heap: Heap): Self(x, x)`, and `Apart(y: Natural, heap: Heap):
 /// Self(zero, succ(y))`, or `Self(f(y), succ(zero))` with `f` declared when
-/// `stuck` is set; then `Same` gives `Self(succ(x), zero)`. Applied to two
+/// `stuck` is set; then `Same` gives `Self(successor(x), zero)`. Applied to two
 /// variables.
 fn pair(t: &mut Tokens, stuck: bool) -> (TermId, TermId) {
-    let nat = t.b.declare_type("Nat", &[], &[]);
+    let nat = t.b.declare_type("Natural", &[], &[]);
     let nat_ty = t.b.type_con(nat);
     let zero = t.b.declare_ctor(nat, "Zero", &[], &[]);
-    let pred = t.b.written(Written::None, "pred", nat_ty);
-    let succ = t.b.declare_ctor(nat, "Succ", &[pred], &[]);
+    let pred = t.b.written(Written::None, "predecessor", nat_ty);
+    let succ = t.b.declare_ctor(nat, "Successor", &[pred], &[]);
     let n = t.b.written(Written::None, "n", nat_ty);
     let f_ty = t.b.pi(&[n], nat_ty);
     let f = t.b.declare("f", f_ty);
@@ -1391,7 +1391,7 @@ fn pair(t: &mut Tokens, stuck: bool) -> (TermId, TermId) {
 }
 
 /// The tag of `lang.md` 3.3 asks as 2.6 does: `x` is solved as `zero`, and
-/// `zero` against `succ(y)` is two constructors that differ.
+/// `zero` against `successor(y)` is two constructors that differ.
 #[test]
 fn a_variable_solved_by_one_index_tells_two_constructors_apart_at_the_next() {
     let mut t = Tokens::new();
@@ -1401,7 +1401,7 @@ fn a_variable_solved_by_one_index_tells_two_constructors_apart_at_the_next() {
     assert_eq!(open_class(&cx, &[nat, nat], ty), Class4::Tracked);
 }
 
-/// `f(y)` against `succ(x)` fits no rule of 2.6, so the unification stops
+/// `f(y)` against `successor(x)` fits no rule of 2.6, so the unification stops
 /// there and the two may unify: the index after it is not read.
 #[test]
 fn an_equation_no_rule_fits_stops_before_an_index_that_differs() {
@@ -1660,7 +1660,7 @@ fn a_zero_type_is_what_its_fields_give_to_a_value_held_tracked() {
         let value = ok(eval(&cx, &Env::empty(), ty));
         ok(class_held_tracked(&cx, Locals::closed(), &value))
     };
-    // `Nil` and `Cons` are told apart by a tag, so a list of tokens is `linear`.
+    // `Nil` and `Prepend` are told apart by a tag, so a list of tokens is `linear`.
     let expected = [Class4::Many, Class4::One, Class4::One, Class4::Zero];
     for (ty, expected) in lists.iter().zip(expected) {
         assert_eq!(closed_class(&cx, *ty), Class4::Zero);

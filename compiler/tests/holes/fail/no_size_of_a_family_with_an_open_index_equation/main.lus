@@ -1,18 +1,18 @@
 // Whether two result types unify is asked with the fields of both
 // constructors as variables, and an equation left open counts as "may unify"
-// (lang.md 3.3). `f(a)` against `.Succ(c)` is such an equation, since `f` is
+// (lang.md 3.3). `f(a)` against `.Successor(c)` is such an equation, since `f` is
 // declared and nothing computes it, so `U(x, y)`, a `free type` and so in the
 // program, takes a tag and has a size. The error shows the equation, with the
 // names of the fields.
 // The marker is on the hole.
 
-extern f: function (n: Nat) -> Nat;
+external f: function (n: Natural) -> Natural;
 
-U = free type (i: Nat, j: Nat) {
-    D1(a: Nat): Self(f(a), .Zero),
-    D2(c: Nat): Self(.Succ(c), 1),
+U = free type (i: Natural, j: Natural) {
+    D1(a: Natural): Self(f(a), .Zero),
+    D2(c: Natural): Self(.Successor(c), 1),
 };
 
-claim = function (x: Nat, y: Nat) -> NoSize(U(x, y)) {
+claim = function (x: Natural, y: Natural) -> NoSize(U(x, y)) {
     _   //~ ERROR LUS3003
 };

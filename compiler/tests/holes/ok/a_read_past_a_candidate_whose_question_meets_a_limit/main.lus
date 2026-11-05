@@ -3,16 +3,16 @@
 // a path is read: a limit, which says nothing of `p` and `q`. `qa` is at
 // `q`, and answers whatever is known of `pa` (lang.md 4.6).
 
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
 Deep = type { Deep(k: u64, same: k == 3) };
 Three = type { Three(d: Deep) };
 Two = type { Two(c: Three) };
 One = type { One(b: Two) };
 
-get = function (p: Ref(u64), q: Ref(u64), deep: ghost One, pa: Access(p, .Init(1)), qa: Access(q, .Init(2)))
-    -> (n: u64, pa: Access(p, .Init(1)), qa: Access(q, .Init(2))) {
-    n = q.deref;
+get = function (p: Pointer(u64), q: Pointer(u64), deep: ghost One, pa: Access(p, .Initialized(1)), qa: Access(q, .Initialized(2)))
+    -> (n: u64, pa: Access(p, .Initialized(1)), qa: Access(q, .Initialized(2))) {
+    n = q.dereference;
     two: n == 2 = _;
     (n)
 };

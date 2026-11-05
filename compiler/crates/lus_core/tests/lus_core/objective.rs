@@ -149,10 +149,10 @@ fn a_type_used_once_is_read_field_by_field() {
     let (_, word) = declared(&mut b, "u64", SortClass::Many);
     let (access, access_ty) = declared(&mut b, "Access", SortClass::Tracked);
     b.signature.set_objective(access, false);
-    let vec = b.declare_type_of("Vec", &[], &[], Some(Class::One));
-    let len = b.binder(Mark::Many, "len", word);
+    let vec = b.declare_type_of("ArrayList", &[], &[], Some(Class::One));
+    let len = b.binder(Mark::Many, "count", word);
     let buffer = b.tracked("buffer", access_ty);
-    b.declare_ctor(vec, "Vec", &[len, buffer], &[]);
+    b.declare_ctor(vec, "ArrayList", &[len, buffer], &[]);
     let pair = b.declare_type_of("Pair", &[], &[], Some(Class::One));
     let first = b.binder(Mark::Many, "first", word);
     let second = b.binder(Mark::Many, "second", word);

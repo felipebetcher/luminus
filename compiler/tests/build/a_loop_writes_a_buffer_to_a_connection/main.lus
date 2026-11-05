@@ -5,7 +5,7 @@
 // after the task ended, and reads what came.
 
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 (TaskCell, Request, Bound) = std.driver;
 (inline) = std.inline;
 (Descriptor, Open) = std.system;
@@ -17,11 +17,11 @@ system = std.system;
 // failed, the socket's Open and the buffer back.
 pushes = async function (
     file: Descriptor,
-    size: usize,
-    buffer: Ref(Array(u8, size)),
+    size: u64,
+    buffer: Pointer(Array(u8, size)),
     items: List(u8),
     long: length(items) == size,
-    within: nat(size) <= nat(size),
+    within: natural(size) <= natural(size),
     full: Filled(contents(items), T = Array(u8, size)),
     bound: Bound,
     open: Open(file, .NonBlocking),
@@ -30,7 +30,7 @@ pushes = async function (
     loop (turns: u64 = 2, writes: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, done)), usable: Open(file, .NonBlocking), whole: Access(buffer, items)) unbounded {
         .Yes = 0 < turns else { .No { (writes, open = usable, access = whole) } };
         next = turns - 1;
-        asked: Request = .Request(op = .Write(file, buffer, count = size, waits = .NonBlocking, open = usable, nonblocking = .Unit, n = size, cells = contents(items), access = whole, within = within, full = full), bound);
+        asked: Request = .Request(operation = .Write(file, buffer, count = size, waits = .NonBlocking, open = usable, nonblocking = .Unit, n = size, cells = contents(items), access = whole, within = within, full = full), bound);
         reply = asked.await;
         .Write(result = went, open = back, access = given) = reply;
         match went {
@@ -55,14 +55,14 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     };
     data: Array(u8, 4) = [104, 105, 33, 10];
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(pushes, (file = s, size = 4, buffer = data.ref, bound = driver.no_bound, open = o))).made else {
+    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(pushes, (file = s, size = 4, buffer = data.pointer, bound = driver.no_bound, open = o))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    fut = pushes(file = s, size = 4, buffer = data.ref, bound = driver.no_bound, open = o);
+    fut = pushes(file = s, size = 4, buffer = data.pointer, bound = driver.no_bound, open = o);
     .Ok(value = (rt = again)) = driver.block_on(fut, at = cell, rt = here, D = inline) else {
         .Error(reason) { .Error(reason) }
     };
-    (got = (writes = n, open = done_with)) = memory.move_out(at = cell.result.ref);
+    (got = (writes = n, open = done_with)) = memory.move_out(at = cell.result.pointer);
     system.close_descriptor(file = s, open = done_with);
     match n == 0 {
         .Yes { puts(text = "the task wrote the buffer twice"); }
@@ -80,7 +80,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Error { .Error(reason = exit(status = 1)) }
     };
     room: Array(u8, 8) = [0, 0, 0, 0, 0, 0, 0, 0];
-    (result = first) = system.read_bytes(file = c, buffer = room.ref, size = 8, open = co);
+    (result = first) = system.read_bytes(file = c, buffer = room.pointer, size = 8, open = co);
     .Ok(value = .Came(count = k)) = first else { .Error { .Error(reason = exit(status = 1)) } };
     match k == 0 {
         .Yes { puts(text = "nothing came"); }

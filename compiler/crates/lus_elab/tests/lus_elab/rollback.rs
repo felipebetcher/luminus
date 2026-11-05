@@ -30,11 +30,11 @@ use lus_syntax::intern::Symbol;
 /// positional one, which a
 /// `_` can stand for.
 const FUNCTIONS: &str = "\
-pub id = function (T: Type, x: T) -> T { x };
-pub first = ghost function (T: Type, n: Nat) -> Nat { n };
+public id = function (T: Type, x: T) -> T { x };
+public first = ghost function (T: Type, n: Natural) -> Natural { n };
 ";
 
-/// The names of the constructors of `Nat` and `Unit`, which nothing of the
+/// The names of the constructors of `Natural` and `Unit`, which nothing of the
 /// source writes, so they are put in the interner before the run.
 struct Ctors {
     zero: Symbol,
@@ -47,13 +47,13 @@ fn session(text: &str) -> (Session, Ctors) {
     let mut session = elab_lib::session(&[("main.lus", text)]);
     let ctors = Ctors {
         zero: session.interner.intern("zero"),
-        succ: session.interner.intern("succ"),
+        succ: session.interner.intern("successor"),
         unit: session.interner.intern("unit"),
     };
     (session, ctors)
 }
 
-/// A run over `main.lus`, with `Nat` and `Unit` behind their axioms.
+/// A run over `main.lus`, with `Natural` and `Unit` behind their axioms.
 fn elaborated<'s>(session: &'s Session, ctors: &Ctors) -> Elaboration<'s, 'static> {
     let (zero, succ, unit) = (ctors.zero, ctors.succ, ctors.unit);
     top::elaborate_with(session, move |ctx| {
@@ -208,9 +208,9 @@ fn trace(ctx: &Ctx<'_, '_>) -> Trace {
     }
 }
 
-/// The type `Nat`, as the elaborator reads it.
+/// The type `Natural`, as the elaborator reads it.
 fn nat<'r>(ctx: &mut Ctx<'_, 'r>, session: &Session) -> Value<'r> {
-    type_named(ctx, session, "Nat")
+    type_named(ctx, session, "Natural")
 }
 
 /// The type `Unit`, as the elaborator reads it.
@@ -244,7 +244,7 @@ fn type_named<'r>(ctx: &mut Ctx<'_, 'r>, session: &Session, name: &str) -> Value
 #[test]
 fn a_definition_elaborated_twice_from_one_checkpoint_gives_the_same_core() {
     let (session, ctors) = session(&format!(
-        "{FUNCTIONS}pub two = function (n: Nat) -> Nat {{ id(x = .succ(id(x = .succ(n)))) }};\n"
+        "{FUNCTIONS}public two = function (n: Natural) -> Natural {{ id(x = .successor(id(x = .successor(n)))) }};\n"
     ));
     let mut run = elaborated(&session, &ctors);
     assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
@@ -265,7 +265,7 @@ fn a_definition_elaborated_twice_from_one_checkpoint_gives_the_same_core() {
     assert_eq!(first, second);
     assert_eq!(trace(ctx), after_first);
     assert!(
-        first.text.contains("id(Nat, succ(id(Nat, succ(n))))"),
+        first.text.contains("id(Natural, successor(id(Natural, successor(n))))"),
         "{}",
         first.text
     );
@@ -275,7 +275,7 @@ fn a_definition_elaborated_twice_from_one_checkpoint_gives_the_same_core() {
 #[test]
 fn an_error_of_the_first_attempt_is_gone_after_the_rewind() {
     let (session, ctors) = session(&format!(
-        "{FUNCTIONS}pub two: Nat = id(x = .succ(.zero));\n"
+        "{FUNCTIONS}public two: Natural = id(x = .successor(.zero));\n"
     ));
     let mut run = elaborated(&session, &ctors);
     assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
@@ -292,12 +292,12 @@ fn an_error_of_the_first_attempt_is_gone_after_the_rewind() {
     assert_ne!(trace(ctx), at);
     ctx.rewind(checkpoint);
     assert_eq!(trace(ctx), at);
-    // Against `Nat` the same value passes, and no unknown the first attempt
+    // Against `Natural` the same value passes, and no unknown the first attempt
     // solved with `Unit` is still solved.
     let right = nat(ctx, &session);
     let passed = attempt(ctx, &two, Some(&right)).expect("the second attempt passes");
     assert!(
-        passed.text.contains("id(Nat, succ(zero))"),
+        passed.text.contains("id(Natural, successor(zero))"),
         "{}",
         passed.text
     );
@@ -312,8 +312,8 @@ fn an_error_of_the_first_attempt_is_gone_after_the_rewind() {
 fn a_definition_after_a_rewind_finds_no_trace_of_the_one_before() {
     let (session, ctors) = session(&format!(
         "{FUNCTIONS}\
-pub bad: Nat = first(_, id(x = .zero));
-pub good: Nat = id(x = .succ(.zero));
+public bad: Natural = first(_, id(x = .zero));
+public good: Natural = id(x = .successor(.zero));
 "
     ));
     let mut run = elaborated(&session, &ctors);
@@ -361,7 +361,7 @@ pub good: Nat = id(x = .succ(.zero));
 #[test]
 fn a_rewind_takes_back_a_global_and_the_type_given_to_an_older_one() {
     let (session, ctors) = session(&format!(
-        "{FUNCTIONS}pub two: Nat = id(x = .succ(.zero));\n"
+        "{FUNCTIONS}public two: Natural = id(x = .successor(.zero));\n"
     ));
     let mut run = elaborated(&session, &ctors);
     assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
@@ -397,7 +397,7 @@ fn a_rewind_takes_back_a_global_and_the_type_given_to_an_older_one() {
 #[test]
 fn a_rewind_puts_back_the_equations_that_waited_and_the_unknowns_they_solved() {
     let (session, ctors) = session(&format!(
-        "{FUNCTIONS}pub step = function (n: Nat) -> Nat {{ .succ(n) }};\n"
+        "{FUNCTIONS}public step = function (n: Natural) -> Natural {{ .successor(n) }};\n"
     ));
     let mut run = elaborated(&session, &ctors);
     assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
@@ -408,7 +408,7 @@ fn a_rewind_puts_back_the_equations_that_waited_and_the_unknowns_they_solved() {
     let origin = Origin::CHECKER;
     let outer = ctx.checkpoint();
     let at_outer = trace(ctx);
-    // `?f : function (n: Nat) -> Nat`, and `?f(zero) = succ(zero)`, which is
+    // `?f : function (n: Natural) -> Natural`, and `?f(zero) = successor(zero)`, which is
     // no pattern: the equation waits.
     let ty = done(lus_elab::expr::global_type(ctx, global), "its type");
     let (_, f) = done(ctx.fresh_meta(&ty, origin), "an unknown");
@@ -416,7 +416,7 @@ fn a_rewind_puts_back_the_equations_that_waited_and_the_unknowns_they_solved() {
         panic!("an unknown stands for itself");
     };
     let zero = constructor(ctx, "zero", Vec::new());
-    let one = constructor(ctx, "succ", vec![zero]);
+    let one = constructor(ctx, "successor", vec![zero]);
     let applied =
         lus_core::eval::apply(ctx.cx(), f, ctx.cx().region().run([zero])).expect("an application");
     assert!(ctx.unify(origin, &applied, &one).is_ok());
@@ -447,7 +447,7 @@ fn a_rewind_puts_back_the_equations_that_waited_and_the_unknowns_they_solved() {
 #[test]
 fn a_rewind_forgets_what_the_search_read_of_a_token_after_the_checkpoint() {
     let (session, ctors) = session(&format!(
-        "{FUNCTIONS}pub step = function (n: Nat) -> Nat {{ .succ(n) }};\n"
+        "{FUNCTIONS}public step = function (n: Natural) -> Natural {{ .successor(n) }};\n"
     ));
     let mut run = elaborated(&session, &ctors);
     assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
@@ -473,8 +473,8 @@ fn a_rewind_forgets_what_the_search_read_of_a_token_after_the_checkpoint() {
     assert!(holds(ctx, &unit));
     assert!(holds(ctx, &unit));
     assert!(!holds(ctx, &nat));
-    // After the rewind the unknown is `Nat`: a search that still read the
-    // token as a `Unit` would not offer it to a request for a `Nat`.
+    // After the rewind the unknown is `Natural`: a search that still read the
+    // token as a `Unit` would not offer it to a request for a `Natural`.
     ctx.rewind(before);
     assert!(!holds(ctx, &unit));
     assert!(ctx.unify(origin, &ty, &nat).is_ok());
@@ -484,13 +484,13 @@ fn a_rewind_forgets_what_the_search_read_of_a_token_after_the_checkpoint() {
     ctx.end_definition();
 }
 
-/// A constructor of `Nat` applied to its fields, as a value.
+/// A constructor of `Natural` applied to its fields, as a value.
 fn constructor<'r>(ctx: &Ctx<'_, 'r>, name: &str, fields: Vec<Value<'r>>) -> Value<'r> {
     let signature = ctx.cx().signature();
     let nat = signature
         .builtins()
         .type_con(Known::PreludeNat)
-        .expect("Nat");
+        .expect("Natural");
     let ctor = signature
         .type_con(nat)
         .and_then(|decl| {

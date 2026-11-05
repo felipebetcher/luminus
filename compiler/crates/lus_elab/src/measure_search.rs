@@ -2,13 +2,13 @@
 //! (`lang.md` 2.14, step 2 of "How it ends").
 //!
 //! The checker tries a fixed list, in order, and takes the first candidate
-//! that goes down at every self call: `truncated_difference(nat(b), nat(a))` for each test
-//! `a < b` in the body with a side that leaves, `nat(x)` for each `u64` state
-//! or parameter, `x` for each `Nat` one and `length(x)` for each `List` one.
+//! that goes down at every self call: `truncated_difference(natural(b), natural(a))` for each test
+//! `a < b` in the body with a side that leaves, `natural(x)` for each `u64` state
+//! or parameter, `x` for each `Natural` one and `length(x)` for each `List` one.
 //!
 //! **One elaboration.** The `loop` or the `function` is elaborated with an
-//! unknown `?m` in place of the measure: a `Nat` of the state. Its fuel is
-//! `Accessible` over `?m` at the state, and every call owes `Lt(?m(new), ?m(old))`
+//! unknown `?m` in place of the measure: a `Natural` of the state. Its fuel is
+//! `Accessible` over `?m` at the state, and every call owes `NaturalLess(?m(new), ?m(old))`
 //! as a hole like any other. The candidates are read from the syntax of the
 //! body and elaborated in the scope of the head, where the state is in
 //! scope, and each keeps the solution it would give `?m`.
@@ -56,7 +56,7 @@ const MAX_WALK: u32 = 512;
 /// for it.
 #[derive(Clone)]
 pub struct Candidate<'r> {
-    /// The measure as a reader would write it in `nat_well_founded(n = ...)`.
+    /// The measure as a reader would write it in `every_natural_is_accessible(n = ...)`.
     pub text: String,
     /// The measure, under the binders of the loop's head.
     pub term: TermId,
@@ -99,7 +99,7 @@ pub struct Head {
 }
 
 /// The measure of a recursion the checker makes a fuel for, made where the
-/// state is in scope: an unknown `Nat` of the scope, its fuel, and the search
+/// state is in scope: an unknown `Natural` of the scope, its fuel, and the search
 /// that will find it, registered on the context. `written` is the `loop` or
 /// the `function`. The number is the place of the search, which the calls
 /// give their decrease holes to.
@@ -292,7 +292,7 @@ fn ruled_out<'r>(ctx: &Ctx<'_, 'r>, candidate: &Candidate<'r>, hole: &FoundHole)
 // ---- the candidates ----------------------------------------------------------
 
 /// The candidates of `lang.md` 2.14 for a recursion, in order, each
-/// elaborated in the scope of its head. A candidate that is not a `Nat` there, or
+/// elaborated in the scope of its head. A candidate that is not a `Natural` there, or
 /// that reads as one already taken, is left out.
 pub fn candidates<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -337,9 +337,9 @@ pub fn candidates<'r>(
 /// The kind of a state variable that gives a candidate.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
-    /// A `u64`: its candidate is `nat(x)`.
+    /// A `u64`: its candidate is `natural(x)`.
     U64,
-    /// A `Nat`: its candidate is `x`.
+    /// A `Natural`: its candidate is `x`.
     Nat,
     /// A `List`: its candidate is `length(x)`.
     List,
@@ -395,7 +395,7 @@ fn states<'r>(ctx: &mut Ctx<'_, 'r>, head: &Head) -> Elab<'r, Vec<(Kind, TermId)
     Ok(found)
 }
 
-/// `truncated_difference(nat(b), nat(a))` for a test `a < b`, with `a` and `b` elaborated as
+/// `truncated_difference(natural(b), natural(a))` for a test `a < b`, with `a` and `b` elaborated as
 /// values of one unsigned type where the loop's head stands: the type of the
 /// side that is no literal, as the operator takes it (`lang.md` 2.12). Two
 /// sides of any other type give no candidate.
@@ -419,7 +419,7 @@ fn width<'r>(ctx: &mut Ctx<'_, 'r>, lower: ExprId, upper: ExprId) -> Option<Term
     Some(call(ctx, sub, &[upper, lower]))
 }
 
-/// `nat(x)`, with what `nat` takes before the integer.
+/// `natural(x)`, with what `natural` takes before the integer.
 fn number<'r>(ctx: &mut Ctx<'_, 'r>, nat: GlobalId, keys: &[CtorId], x: TermId) -> TermId {
     let mut args: Vec<TermId> = keys
         .iter()
@@ -437,7 +437,7 @@ fn call<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId, args: &[TermId]) -> TermId 
     ctx.add(Term::App(head, range), origin)
 }
 
-/// Whether a candidate is a `Nat` in the scope it was built in, which is what
+/// Whether a candidate is a `Natural` in the scope it was built in, which is what
 /// a measure has to be (`lang.md` 2.14). One the core cannot type is none.
 fn is_a_nat<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, bool> {
     let builtins = *ctx.cx().signature().builtins();

@@ -19,7 +19,7 @@ use crate::value::few;
 use crate::value::{Elim, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, arith};
 
-/// `Nat`, as a value.
+/// `Natural`, as a value.
 fn nat_type<S: Terms>(kernel: &Kernel<'_, S>, at: Origin) -> Result<Value, Refusal> {
     match kernel.signature.builtins().type_con(Known::PreludeNat) {
         Some(nat) => Ok(Value::new(ValueKind::TypeCon(nat, Few::new()))),
@@ -29,13 +29,13 @@ fn nat_type<S: Terms>(kernel: &Kernel<'_, S>, at: Origin) -> Result<Value, Refus
 
 // ---- the terms ---------------------------------------------------------------------
 
-/// The type of `Array(elem, len)`: `elem` is a type of class `linear` or `free`, and
-/// `len` is a `Nat` (`lang.md` 2.10).
+/// The type of `Array(elem, count)`: `elem` is a type of class `linear` or `free`, and
+/// `count` is a `Natural` (`lang.md` 2.10).
 ///
 /// # Cost
 ///
 /// One [`is_type`] and one [`eval`] of `elem`, one [`class::class_of`] of its
-/// value, and one [`check`] of `len` against `Nat`: each of the terms is checked
+/// value, and one [`check`] of `count` against `Natural`: each of the terms is checked
 /// once, and the cost is that of those calls.
 ///
 /// # Called by
@@ -83,7 +83,7 @@ pub(crate) fn list_type<S: Terms>(
     list_of(kernel, elem_ty, at)
 }
 
-/// The type of `[item; count]`: a `List` of `elem`, with `count` a `Nat`.
+/// The type of `[item; count]`: a `List` of `elem`, with `count` a `Natural`.
 ///
 /// # Cost
 ///
@@ -177,7 +177,7 @@ pub(crate) fn array_value<S: Terms>(
 /// `Array(T, n)` in a type is the list of the contents of its cells, and a
 /// value of it that is a list of values of `T` is a literal, whose cells
 /// are full: `[a, b]` is `contents([a, b])`, and `[e; n]` is
-/// `[.Init(e); n]`. The rule reaches into the fields of a record and of a
+/// `[.Initialized(e); n]`. The rule reaches into the fields of a record and of a
 /// tuple written out, and into the elements of a literal, at any depth. Any
 /// other value stands as it is: a list of contents given for an array is
 /// that list already, and a name in hand, a constant's too, is the list of
@@ -696,7 +696,7 @@ fn has_proof<S: Terms>(
 }
 
 /// True when two array lengths are decided equal: they convert, or a proof of
-/// `Equal(Nat, n, m)` is in scope (`lang.md` 3.1).
+/// `Equal(Natural, n, m)` is in scope (`lang.md` 3.1).
 fn length_decided<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -1004,7 +1004,7 @@ fn held_by_name_at<S: Terms>(
 }
 
 /// `value` read off a call that is a term and is given values (`lang.md`
-/// 2.10): a global name applied directly, a definition or an `extern` that
+/// 2.10): a global name applied directly, a definition or an `external` that
 /// runs, whose result is declared at `linear` or `free`, and whose every argument
 /// for a binder held in the program is a value in hand or of an integer
 /// type. An argument for a binder held at `ghost` is not looked at. The fields
@@ -1075,7 +1075,7 @@ fn given_values<S: Terms>(
     }))
 }
 
-/// True when `ty` is an integer type, `Integer(sign, width)` (`lang.md`
+/// True when `ty` is an integer type, `MachineInteger(sign, width)` (`lang.md`
 /// 2.11).
 fn is_integer_type<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
     let Some(integer) = kernel.signature.builtins().global(Known::MachineInteger) else {

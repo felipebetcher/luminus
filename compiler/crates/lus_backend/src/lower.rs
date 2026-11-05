@@ -238,7 +238,7 @@ pub enum LowerError {
         /// The type as the source writes it, with the names of its scope.
         ty_text: String,
         /// Written the same way, the erased value the type is stuck on, or
-        /// what runs in the length of the array: `count` of `nat(count)`.
+        /// what runs in the length of the array: `count` of `natural(count)`.
         /// Nothing for the other shapes.
         why_text: Option<String>,
     },
@@ -458,7 +458,7 @@ pub(crate) fn no_layout<'r>(
     }
 }
 
-/// What runs in the length of an array: the integer inside `nat(count)`, or
+/// What runs in the length of an array: the integer inside `natural(count)`, or
 /// the length itself when it is written another way (`lang.md` 2.10).
 fn what_runs<'r>(cx: &Cx<'r>, length: TermId) -> TermId {
     let store = cx.store();
@@ -481,7 +481,7 @@ pub enum NoLayout {
     /// constructor or tuple binds.
     TypeInAField,
     /// The type holds a value of this type by value, in a runtime field not
-    /// behind a `Ref`, or holds this former again at a larger type: a value
+    /// behind a `Pointer`, or holds this former again at a larger type: a value
     /// of it would hold itself, or its layout would never end.
     HoldsItself(TypeConId),
     /// An `extern` type the backend has no layout for: one that its table
@@ -498,7 +498,7 @@ pub enum NoLayout {
     /// that number is known only at runtime, the length times the size of
     /// an element (`lang.md` 4.2 and 5).
     SizeRuns(TermId),
-    /// `Str` bare: it has no size of its own and is held behind a `Ref`
+    /// `Text` bare: it has no size of its own and is held behind a `Pointer`
     /// (`lang.md` 5).
     BareStr,
     /// The type takes `2^64` bytes or more, so no cell of it ends below

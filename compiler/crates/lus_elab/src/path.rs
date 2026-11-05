@@ -91,19 +91,19 @@ pub fn check_path<'r>(
     read_path(ctx, expr, base, field, Read::Value(Some(expected)))
 }
 
-/// One step of a written path: a field, or `.deref`.
+/// One step of a written path: a field, or `.dereference`.
 #[derive(Clone, Copy)]
 pub enum Selector {
     /// `.name`.
     Field(Ident),
-    /// `.deref`, with the place of its text.
+    /// `.dereference`, with the place of its text.
     Deref(Span),
 }
 
-/// The width of the word `deref`, which the span of a step is cut to.
+/// The width of the word `dereference`, which the span of a step is cut to.
 const DEREF_WIDTH: u32 = 5;
 
-/// The place of the word `deref` at the end of the expression `base.deref`.
+/// The place of the word `dereference` at the end of the expression `base.dereference`.
 pub fn deref_span(whole: Span) -> Span {
     Span::new(
         whole.end.saturating_sub(DEREF_WIDTH).max(whole.start),
@@ -111,7 +111,7 @@ pub fn deref_span(whole: Span) -> Span {
     )
 }
 
-/// `base.deref`. Memory has no rule in the checker yet, so no type has a
+/// `base.dereference`. Memory has no rule in the checker yet, so no type has a
 /// cell to point to and the step is read as a field of that name, which no
 /// type has (`lang.md` 2.10).
 pub fn infer_deref<'r>(
@@ -137,7 +137,7 @@ pub(crate) fn select<'r>(
         Selector::Deref(span) => {
             let forced = ctx.force(base_ty)?;
             let names = field_names(ctx, &forced);
-            Err(no_such_field_named(ctx, "deref", span, base_ty, &names))
+            Err(no_such_field_named(ctx, "dereference", span, base_ty, &names))
         }
     }
 }
@@ -282,7 +282,7 @@ fn path_base<'r>(ctx: &mut Ctx<'_, 'r>, base: ExprId) -> Elab<'r, (TermId, Value
 }
 
 /// Whether an expression names a module: a name bound to one, a path from a
-/// root such as `std.vec`, or a field of a module that is itself a module
+/// root such as `std.array_list`, or a field of a module that is itself a module
 /// (`lang.md` 2.9). A path on one is a name and no field, which `expr.rs`
 /// settles.
 fn names_a_module<'r>(ctx: &mut Ctx<'_, 'r>, base: ExprId) -> Elab<'r, bool> {

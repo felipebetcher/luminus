@@ -7,54 +7,54 @@
 // `put` and `twice` reach the cell through `p` alone, and are told so.
 
 (Host, puts, exit, Exited) = std.effects;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
 Box = type {
-    Box(p: Ref(u64)),
+    Box(p: Pointer(u64)),
 };
 
 poke = function (
-    p: ghost Ref(u64),
+    p: ghost Pointer(u64),
     old: ghost u64,
     w: Access(p, old),
-    b: Ref(Box),
+    b: Pointer(Box),
     rb: Access(b, .Box(p), part = _),
 ) -> (w: Access(p, 7), rb) {
     q = b.p;
-    mut q.deref = 7;
+    mutable q.dereference = 7;
 };
 
 both = function (
-    p: Ref(u64),
+    p: Pointer(u64),
     old: ghost u64,
     w: Access(p, old),
-    b: Ref(Box),
+    b: Pointer(Box),
     rb: Access(b, .Box(p), part = _),
 ) -> (x: u64, w: Access(p, 7), rb) {
-    mut p.deref = 1;
-    first = p.deref;
+    mutable p.dereference = 1;
+    first = p.dereference;
     poke(b);
-    second = p.deref;
+    second = p.dereference;
     (x = first + second)
 };
 
-put = function (p: Ref(u64), old: ghost u64, w: Access(p, old), value: u64) -> (w: Access(p, value)) {
-    mut p.deref = value;
+put = function (p: Pointer(u64), old: ghost u64, w: Access(p, old), value: u64) -> (w: Access(p, value)) {
+    mutable p.dereference = value;
 };
 
-twice = function (p: Ref(u64), old: ghost u64, w: Access(p, old)) -> (w: Access(p, 5)) {
+twice = function (p: Pointer(u64), old: ghost u64, w: Access(p, old)) -> (w: Access(p, 5)) {
     put(p, value = 4);
     put(p, value = 5);
 };
 
 main = function (host: Host(.Nil)) -> Exited {
     cell: u64 = 0;
-    box: Box = .Box(p = cell.ref);
-    (x = x) = both(p = cell.ref, b = box.ref);
+    box: Box = .Box(p = cell.pointer);
+    (x = x) = both(p = cell.pointer, b = box.pointer);
     match x == 8 {
         .Yes { puts(text = "the second read is 7"); }
         .No { puts(text = "the second read is stale"); }
     };
-    twice(p = cell.ref);
+    twice(p = cell.pointer);
     exit(status = cell)
 };

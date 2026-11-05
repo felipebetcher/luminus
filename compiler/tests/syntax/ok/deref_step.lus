@@ -1,12 +1,12 @@
 // deref_step.lus
-// `.deref` is a step after an operand, the cell an address points to
+// `.dereference` is a step after an operand, the cell an address points to
 // (lang.md 2.1). It chains with the other steps, and `.val` is an ordinary
 // field name again.
 
-pub first = function (p: Ref(Buf), q: Ref(Ref(Buf))) -> u64 {
-    a = p.deref;
-    b = q.deref.items[0];
-    c = q.deref.deref;
-    d = f(x).deref.val;
+public first = function (p: Pointer(Buf), q: Pointer(Pointer(Buf))) -> u64 {
+    a = p.dereference;
+    b = q.dereference.items[0];
+    c = q.dereference.dereference;
+    d = f(x).dereference.val;
     a.val + b
 };

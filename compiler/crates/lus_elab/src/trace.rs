@@ -2,11 +2,11 @@
 //!
 //! A result or a state of a loop asks `Host(append(did, done))`, with `did`
 //! an erased field nobody wrote, and the token in scope is `Host(held)`.
-//! `did` is what `held` has in front of `done`: each `.Cons` peeled off, and
+//! `did` is what `held` has in front of `done`: each `.Prepend` peeled off, and
 //! each `append` whose front is stuck, a callee's own `did`, kept whole.
-//! Each step is a lemma of the prelude: `append_nil_front` at the bottom,
-//! `cons_same` and `append_cons_front` for an event, `append_same` and
-//! `append_assoc` for a stuck front, and the `match` a `match` left over the
+//! Each step is a lemma of the prelude: `append_with_empty_left_is_itself` at the bottom,
+//! `prepend_same` and `append_prepend_front` for an event, `equal_tails_give_equal_appends` and
+//! `append_is_associative` for a stuck front, and the `match` a `match` left over the
 //! same scrutinee. The proof goes into the cast of the token, which the
 //! kernel checks as any `cast`: no step leans on `append` reducing over a
 //! trace the program holds, which the kernel may not do where that trace
@@ -268,7 +268,7 @@ struct At<'r> {
 
 /// One layer of a trace, outermost first.
 enum Layer<'r> {
-    /// `.Cons(head, tail)`.
+    /// `.Prepend(head, tail)`.
     Cons { head: Value<'r>, tail: Value<'r> },
     /// `append(front, rest)` with `front` stuck: `whole` as it was read.
     Append {
@@ -409,8 +409,8 @@ fn layers_out<'r>(
                 let behind = applied(ctx, at, append, &[*item, (*did), *done])?;
                 let front = Value::Ctor(cons, ctx.cx().region().run(vec![*item, head, (*did)]));
                 if let Some(inner) = *proof {
-                    // cons_same(head, tail, append(did, done), inner), then
-                    // .Cons(head, append(did, done)) = append(.Cons(head, did), done)
+                    // prepend_same(head, tail, append(did, done), inner), then
+                    // .Prepend(head, append(did, done)) = append(.Prepend(head, did), done)
                     let args = [*item, head, tail, behind];
                     let consed = lemma(ctx, at, Known::PreludeConsSame, &args, &[inner])?;
                     let args = [*item, head, (*did), *done];
@@ -696,7 +696,7 @@ fn cases<'r>(
     Ok(Some((did, Some(proof))))
 }
 
-/// `.Refl` at `value`, a list of `item`: the proof that a list is itself.
+/// `.Reflexivity` at `value`, a list of `item`: the proof that a list is itself.
 fn refl_of<'r>(
     ctx: &mut Ctx<'_, 'r>,
     at: &At<'r>,
@@ -719,7 +719,7 @@ fn count(len: usize) -> u32 {
     u32::try_from(len).unwrap_or(u32::MAX)
 }
 
-/// `.Refl` at `append(did, done)`: the proof of a branch where conversion
+/// `.Reflexivity` at `append(did, done)`: the proof of a branch where conversion
 /// alone says it.
 fn refl<'r>(
     ctx: &mut Ctx<'_, 'r>,

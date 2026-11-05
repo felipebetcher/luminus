@@ -24,7 +24,7 @@ pub fn scope_here<'r>(ctx: &mut Ctx<'_, 'r>) -> Scope<'r> {
     }
 }
 
-/// `cast(T, from, to, family, value, eq)` of the prelude, as `cast_with`
+/// `cast(T, from, to, family, value, equal)` of the prelude, as `cast_with`
 /// over the family closed where it names a value the rule keeps out.
 pub fn cast_call<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -37,7 +37,7 @@ pub fn cast_call<'r>(
     Ok(closed::cast(cx, levels, &scope, cast, args, origin)?)
 }
 
-/// `congruence(A, B, f, a, b, eq)` of the prelude, as `congruence_with` over the
+/// `congruence(A, B, f, a, b, equal)` of the prelude, as `congruence_with` over the
 /// function closed where it names a value the rule keeps out.
 pub fn cong_call<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -50,7 +50,7 @@ pub fn cong_call<'r>(
     Ok(closed::cong(cx, levels, &scope, cong, args, origin)?)
 }
 
-/// `ap(family, left, right, eq)` of `lang.md` 1.5, at the type `ty` of its
+/// `ap(family, left, right, equal)` of `lang.md` 1.5, at the type `ty` of its
 /// sides, closed over the pair of what the family names that the rule keeps
 /// out.
 pub fn ap_call<'r>(ctx: &mut Ctx<'_, 'r>, args: [TermId; 5], origin: Origin) -> Elab<'r, TermId> {

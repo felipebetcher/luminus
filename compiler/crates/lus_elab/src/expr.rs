@@ -128,7 +128,7 @@ fn check_form<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, expected: &Value<'r>) -> 
             Err(error) => return Err(error),
         }
     }
-    // A value of `T` where a `Content(T)` is asked is its `.Init`, and so is
+    // A value of `T` where a `Content(T)` is asked is its `.Initialized`, and so is
     // a constructor of `T` there (`lang.md` 2.10).
     if let Some(elem) = crate::content::content_elem(ctx, expected)? {
         match value_for_content(ctx, expr, expected)? {
@@ -227,7 +227,7 @@ fn check_form<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, expected: &Value<'r>) -> 
             Ok(made?.0)
         }
         Expr::TupleType(binders) => tuple::check_tuple_type(ctx, expr, binders, expected),
-        // `const Type` is `Type` (`lang.md` 2.15), and is inferred as it is.
+        // `constant Type` is `Type` (`lang.md` 2.15), and is inferred as it is.
         Expr::Const(inner) if !matches!(ctx.expr(inner), Expr::Type) => {
             Ok(constant(ctx, expr, inner, Some(expected))?.0)
         }
@@ -241,7 +241,7 @@ fn check_form<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, expected: &Value<'r>) -> 
 
 /// How a form meets a `Content(T)` its place asks for.
 enum ForContent {
-    /// It is a value of `T`, checked against `T` and wrapped in `.Init`.
+    /// It is a value of `T`, checked against `T` and wrapped in `.Initialized`.
     Wrap,
     /// It is inferred, and [`check_against`] wraps it when its type is `T`.
     Infer,
@@ -250,8 +250,8 @@ enum ForContent {
 }
 
 /// How a form meets a `Content(T)` (`lang.md` 2.10): a literal, a tuple, a
-/// lambda, an operator and a constructor of `T` are values of `T`; `.Init`
-/// and `.Uninit` are the content's own; a call is inferred, so that one that
+/// lambda, an operator and a constructor of `T` are values of `T`; `.Initialized`
+/// and `.Uninitialized` are the content's own; a call is inferred, so that one that
 /// gives a `T` is wrapped and one that gives a content is not.
 fn value_for_content<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -394,7 +394,7 @@ fn array_of_length<'r>(
         return check_against(ctx, term, &found, expected, origin);
     }
     // A literal of the list that waited for its type, as the `0` of
-    // `replicate(k, Content.Init(0))`, has it now: typed, it no longer holds
+    // `replicate(k, Content.Initialized(0))`, has it now: typed, it no longer holds
     // the length's goal back.
     crate::literal::settle_known(ctx)?;
     match crate::memory::has_the_length(ctx, term, cells, len, origin)? {
@@ -516,8 +516,8 @@ pub fn check_against<'r>(
     expected: &Value<'r>,
     origin: Origin,
 ) -> Elab<'r, TermId> {
-    // A value of an integer type where `Nat` or `Int` is expected is read by
-    // `nat` or `int`, as an operand is (`lang.md` 2.12).
+    // A value of an integer type where `Natural` or `Integer` is expected is read by
+    // `natural` or `integer`, as an operand is (`lang.md` 2.12).
     if let Some(number) = crate::numbers::read_as(ctx, found, expected)? {
         return crate::numbers::reading_of(ctx, (term, found), number, origin);
     }
@@ -620,7 +620,7 @@ pub fn check_against<'r>(
 /// [`check_against`] owes that comparison: it does when the two types cannot
 /// be made equal and they are one former at arguments that differ, and when
 /// the equation only waits on an unknown, which the arguments may still fix.
-/// It owes the reading of an integer where `Nat` or `Int` is expected too
+/// It owes the reading of an integer where `Natural` or `Integer` is expected too
 /// (`lang.md` 2.12).
 ///
 /// An equation that waits is held meanwhile, so that nothing reports it before
@@ -674,8 +674,8 @@ pub enum Owed {
     /// The comparison is owed once the term stands, with the equation the
     /// unifier left waiting over the two, held meanwhile.
     Cast(Option<u32>),
-    /// The form gives an integer where `Nat` or `Int` is expected: its term
-    /// is read by `nat` or `int` once it stands (`lang.md` 2.12).
+    /// The form gives an integer where `Natural` or `Integer` is expected: its term
+    /// is read by `natural` or `integer` once it stands (`lang.md` 2.12).
     Read,
 }
 
@@ -789,7 +789,7 @@ fn marked<'r>(
 ) -> Elab<'r, (TermId, Value<'r>)> {
     match (mark, ctx.expr(inner)) {
         (_, Expr::Type) => sort_of_class(ctx, expr, sort_class(mark)),
-        // `c const Type` is `c Type` (`lang.md` 2.15).
+        // `c constant Type` is `c Type` (`lang.md` 2.15).
         (_, Expr::Const(under)) if matches!(ctx.expr(under), Expr::Type) => {
             sort_of_class(ctx, expr, sort_class(mark))
         }
@@ -824,12 +824,12 @@ fn marked<'r>(
     }
 }
 
-/// Why `prop` anywhere but before `type` or `Type` is LUS2018: it is the
+/// Why `proposition` anywhere but before `type` or `Type` is LUS2018: it is the
 /// class of a claim, which a type states, and a binder holds a proof as its
 /// type says (`lang.md` 1.1, 1.2).
-pub const PROP_PLACE: &str = "`prop` stands before `type` or `Type`: a claim is a type of class `prop`, and a binder holds a proof as its type says";
+pub const PROP_PLACE: &str = "`proposition` stands before `type` or `Type`: a claim is a type of class `proposition`, and a binder holds a proof as its type says";
 
-/// The class a mark before `type` declares. `prop` declares `ghost`, and the
+/// The class a mark before `type` declares. `proposition` declares `ghost`, and the
 /// type is a claim besides.
 fn class_of_mark(mark: AstMark) -> Class {
     match mark {
@@ -900,10 +900,10 @@ pub fn infer<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, (TermId, Value
         // that type; anywhere else it stands inside a larger type, since the
         // head of a binder's type reads its own (`lang.md` 1.2 and 4.6).
         Expr::Marked { mark, inner } => marked(ctx, expr, mark, inner),
-        // `const` before a type is the type of its computed values, and
+        // `constant` before a type is the type of its computed values, and
         // before any other expression it computes it (`lang.md` 2.15). The
         // type stands at the head of a binder's type or of a result, which
-        // read it themselves, so here it is `const Type`, which is `Type`,
+        // read it themselves, so here it is `constant Type`, which is `Type`,
         // or it stands inside a larger type.
         Expr::Const(inner) if matches!(ctx.expr(inner), Expr::Type) => infer(ctx, inner),
         Expr::Const(inner) => constant(ctx, expr, inner, None),
@@ -989,7 +989,7 @@ pub fn infer<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, (TermId, Value
 /// An index step that names no cell (`lang.md` 2.10). A base that has an
 /// error of its own gives that one. What is no array has no cells to index:
 /// LUS2011. An element is reached through the address of the array, so a
-/// library with no `Ref` has no index (LUS1004), a value that is no place has
+/// library with no `Pointer` has no index (LUS1004), a value that is no place has
 /// no address to index through (LUS2038), and in an erased position the
 /// address says nothing of what the cell holds (LUS2011).
 fn not_an_array<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, base: ExprId) -> ElabError<'r> {
@@ -1002,9 +1002,9 @@ fn not_an_array<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, base: ExprId) -> ElabEr
         if !crate::memory::addresses_are_values(ctx) {
             return operator::unknown_builtin(
                 loc,
-                "Ref",
+                "Pointer",
                 "memory",
-                "an element of an array is reached through its address, and `Ref` is of the module `memory`",
+                "an element of an array is reached through its address, and `Pointer` is of the module `memory`",
             );
         }
         if !crate::memory::is_path(ctx, base) {
@@ -1031,7 +1031,7 @@ fn not_an_array<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, base: ExprId) -> ElabEr
 }
 
 /// A path that names a cell in memory, read (`lang.md` 2.10). A library that
-/// declares no `Ref` has no such path.
+/// declares no `Pointer` has no such path.
 fn memory_path<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, Option<(TermId, Value<'r>)>> {
     if crate::memory::addresses_are_values(ctx) {
         return crate::memory::read(ctx, expr);
@@ -1306,7 +1306,7 @@ fn check_path<'r>(
     check_against(ctx, term, &found, expected, origin)
 }
 
-/// LUS1010 when a path names a whole module, `std.vec`, where a type is
+/// LUS1010 when a path names a whole module, `std.array_list`, where a type is
 /// asked: a module stands only where no type is asked (`lang.md` 2.9).
 fn module_as_value<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, ()> {
     let Some(target) = names::module_of(ctx, expr)? else {
@@ -1340,17 +1340,17 @@ pub fn global_type<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId) -> Elab<'r, Valu
     ctx.eval_in(&Env::empty(), ty)
 }
 
-/// Why `const T` anywhere but at a head is LUS2018 (`lang.md` 2.15).
-const CONST_AT_THE_HEAD: &str = "`const T` stands at the head of the type of a binder or of a result, never inside a larger type";
+/// Why `constant T` anywhere but at a head is LUS2018 (`lang.md` 2.15).
+const CONST_AT_THE_HEAD: &str = "`constant T` stands at the head of the type of a binder or of a result, never inside a larger type";
 
-/// `const e`: `e` is elaborated as any expression, and the checker runs it
+/// `constant e`: `e` is elaborated as any expression, and the checker runs it
 /// once the holes of the definition are decided (`lang.md` 2.15). An unknown
 /// stands for the value meanwhile, and the value form solves it. The node
 /// this returns is written as `Const(e, v)` when the term is run, and as
 /// `e` when it is stuck only at keys.
 ///
-/// What adds nothing is LUS2018 (`lang.md` 2.15): `const` inside `const`, and
-/// `const` on a value form as it is written. A `const` on a term of class `ghost`
+/// What adds nothing is LUS2018 (`lang.md` 2.15): `constant` inside `constant`, and
+/// `constant` on a value form as it is written. A `constant` on a term of class `ghost`
 /// is found once its type is known, at the end of the definition.
 fn constant<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -1362,21 +1362,21 @@ fn constant<'r>(
         return Err(function::plain_prefix_error(
             ctx,
             expr,
-            "a `const` inside a `const` adds nothing: the outer one computes all of it",
+            "a `constant` inside a `constant` adds nothing: the outer one computes all of it",
         ));
     }
     if written_value_form(ctx, inner) {
         return Err(function::plain_prefix_error(
             ctx,
             expr,
-            "a value form has nothing to compute: write it without `const`",
+            "a value form has nothing to compute: write it without `constant`",
         ));
     }
     let was = ctx.set_inside_const(ctx.inside_const().saturating_add(1));
     let made = constant_body(ctx, inner, expected);
     ctx.set_inside_const(was);
     let (term, ty) = made?;
-    // What was computed is a type, so the `const` stands before a type, and
+    // What was computed is a type, so the `constant` stands before a type, and
     // not at a head: a head reads its own (`lang.md` 2.15).
     if matches!(ctx.force(&ty)?, Value::Sort(..)) {
         return Err(function::plain_prefix_error(ctx, expr, CONST_AT_THE_HEAD));
@@ -1401,14 +1401,14 @@ fn constant<'r>(
     Ok((node, ty))
 }
 
-/// The value of a binding of type `const T`, named `name` (`lang.md` 2.15).
-/// One written `const e` or as a value form is checked as it is; any other
-/// is computed by the checker as a `const` is, with no `const` written, and
+/// The value of a binding of type `constant T`, named `name` (`lang.md` 2.15).
+/// One written `constant e` or as a value form is checked as it is; any other
+/// is computed by the checker as a `constant` is, with no `constant` written, and
 /// has to be closed.
 ///
 /// # Cost
 ///
-/// A value form or a written `const` is one [`check`]. Any other value is one
+/// A value form or a written `constant` is one [`check`]. Any other value is one
 /// elaboration of the body at a hoist point ([`constant_body`]), one unknown
 /// over the scope ([`Ctx::fresh_term_meta`]), one copy of the whole scope
 /// ([`Ctx::scope`]) for the site, and one try to run it at once
@@ -1443,7 +1443,7 @@ pub fn computed_value<'r>(
         ty,
         kind: crate::ctx::ConstKind::Binding(name),
     };
-    // Computed where it stands when it can be, as a `const` is: what reads
+    // Computed where it stands when it can be, as a `constant` is: what reads
     // the binding after it, the address of a place inside it among them,
     // reads its value form (`lang.md` 2.15).
     if !crate::constant::settle_now(ctx, &site)? {
@@ -1502,9 +1502,9 @@ pub(crate) fn written_value_form<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> bool {
     true
 }
 
-/// The expression under a `const`. It is a point operators are bound in
+/// The expression under a `constant`. It is a point operators are bound in
 /// front of (`lang.md` 2.12), so that what the checker runs holds them: a
-/// `const { 4000 + 96 }` computes its own sum.
+/// `constant { 4000 + 96 }` computes its own sum.
 fn constant_body<'r>(
     ctx: &mut Ctx<'_, 'r>,
     inner: ExprId,

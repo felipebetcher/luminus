@@ -1,7 +1,7 @@
 // prelude.lus
 // Base types and lemmas that every other file assumes.
 //
-// This file and machine.lus are in scope in every file: their `pub` names are
+// This file and machine.lus are in scope in every file: their `public` names are
 // bare, below the file's own names.
 //
 // Every type has a class (lang.md 1.1): `free` is in the program and copied, `linear`
@@ -17,29 +17,29 @@
 // the type of a later parameter or in the result, bare or under a constructor
 // or a type, is implicit: the checker finds it, and the call names it when it
 // cannot. An occurrence under a defined function does not count: `index` in
-// `Lt(index, length(items))` stays positional. A call of a function that runs
+// `NaturalLess(index, length(items))` stays positional. A call of a function that runs
 // names its binders in the program, and its tokens and its erased binders are
 // found (lang.md 2.3).
 //
 // Every lemma here has a body. The only assumptions of the library are its
-// `extern` declarations.
+// `external` declarations.
 
 // Unit has one value, which holds nothing. It is of class `ghost`, and `ghost` before
 // `type` says so of a type with no field: where a type is chosen by a `match`,
 // the branch that holds no token and no fact is Unit, and a binder of that
 // type takes nothing and gives nothing (lang.md 4.8, 4.10).
-pub Unit = ghost type { pub Unit };
-pub Empty = type { };
+public Unit = ghost type { public Unit };
+public Empty = type { };
 
 // Not(P) is the type of functions from a proof of P to the empty type.
-pub Not = function (P: Type) -> Type {
+public Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
 };
 
 // An impossible branch: `absurd()`. The checker decides the `Empty` it needs
 // from the hypotheses in scope, which contradict each other (lang.md 2.6). It
 // runs, as a `match` with no branch does, and compiles to nothing.
-pub absurd = function (T: Type, e: Empty) -> T { match e { } };
+public absurd = function (T: Type, e: Empty) -> T { match e { } };
 
 // ---- Equality --------------------------------------------------------------
 
@@ -47,35 +47,35 @@ pub absurd = function (T: Type, e: Empty) -> T { match e { } };
 // computes from the type of its sides, so two functions equal at every point
 // are equal. A `match` on a proof of it takes its branch where its two sides
 // are one, whatever the proof is.
-pub Equal = prop type (T: Type, left: T, right: T) {
-    pub Refl: Self(left, left),
+public Equal = proposition type (T: Type, left: T, right: T) {
+    public Reflexivity: Self(left, left),
 };
 
-pub symmetry = function (T: Type, a: T, b: T, eq: a == b) -> b == a {
-    match eq {
-        .Refl { .Refl }
+public symmetry = function (T: Type, a: T, b: T, equal: a == b) -> b == a {
+    match equal {
+        .Reflexivity { .Reflexivity }
     }
 };
 
-pub transitivity = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {
+public transitivity = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {
     match bc {
-        .Refl { ab }
+        .Reflexivity { ab }
     }
 };
 
 // Apply a function to both sides. `f` occurs in the result only applied, where
 // unification cannot find it, so it is positional:
-// cong(function (n) { .Succ(n) }, eq).
-pub congruence = function (
+// cong(function (n) { .Successor(n) }, eq).
+public congruence = function (
     A: Type,
     B: Type,
     f: ghost function (x: A) -> B,
     a: A,
     b: A,
-    eq: a == b,
+    equal: a == b,
 ) -> f(a) == f(b) {
-    match eq {
-        .Refl { .Refl }
+    match equal {
+        .Reflexivity { .Reflexivity }
     }
 };
 
@@ -84,16 +84,16 @@ pub congruence = function (
 // value (lang.md 1.3, rule 4) and its branch is cast along the proof: it is
 // `value` where `from` and `to` are one (lang.md 1.5). It compiles to
 // `value`.
-pub cast = function (
+public cast = function (
     T: Type,
     from: ghost T,
     to: ghost T,
     Family: function (x: T) -> Type,
     value: Family(from),
-    eq: from == to,
+    equal: from == to,
 ) -> Family(to) {
-    match eq {
-        .Refl { value }
+    match equal {
+        .Reflexivity { value }
     }
 };
 
@@ -101,7 +101,7 @@ pub cast = function (
 // first binder: what they would capture of the scope around them is given
 // to them (lang.md 2.5). The checker writes these where a family it builds
 // would name what a lambda does not capture (lang.md 3.4).
-pub congruence_with = function (
+public congruence_with = function (
     H: Type,
     A: function (held: H) -> Type,
     B: function (held: H) -> Type,
@@ -109,14 +109,14 @@ pub congruence_with = function (
     held: ghost H,
     a: A(held),
     b: A(held),
-    eq: a == b,
+    equal: a == b,
 ) -> f(held, a) == f(held, b) {
-    match eq {
-        .Refl { .Refl }
+    match equal {
+        .Reflexivity { .Reflexivity }
     }
 };
 
-pub cast_with = function (
+public cast_with = function (
     H: Type,
     T: function (held: H) -> Type,
     Family: function (held: H, x: T(held)) -> Type,
@@ -124,60 +124,60 @@ pub cast_with = function (
     from: ghost T(held),
     to: ghost T(held),
     value: Family(held, from),
-    eq: from == to,
+    equal: from == to,
 ) -> Family(held, to) {
-    match eq {
-        .Refl { value }
+    match equal {
+        .Reflexivity { value }
     }
 };
 
 // ---- Option and decisions --------------------------------------------------
 // Option and Result have the class of what they hold: Option(u64) is copied,
-// Option(Lt(a, b)) is erased, and an Option of a token is used once and is in
+// Option(NaturalLess(a, b)) is erased, and an Option of a token is used once and is in
 // the program, since only its tag says which of the two it is (lang.md 2.4).
 // Dec and Maybe are of class `free` whatever they hold: their tag runs and their
 // proofs are erased.
 
-pub Option = type (T: Type) {
-    pub None,
-    pub Some(value: T),
+public Option = type (T: Type) {
+    public None,
+    public Some(value: T),
 };
 
 // A result that can fail. A function that gives up hands back what it was
 // given, because nothing here can be dropped.
-pub Result = type (T: Type, E: Type) {
-    pub Ok(value: T),
-    pub Error(reason: E),
+public Result = type (T: Type, E: Type) {
+    public Ok(value: T),
+    public Error(reason: E),
 };
 
 // A decision that runs about an erased proposition. Both fields are erased,
 // and `free` before `type` says that the tag runs: in the program Dec(P) is a
 // boolean whose meaning the checker remembers.
-pub Decision = free type (P: ghost Type) {
-    pub Yes(proof: P),
-    pub No(refutation: Not(P)),
+public Decision = free type (P: ghost Type) {
+    public Yes(proof: P),
+    public No(refutation: Not(P)),
 };
 
 // A proof that a test that runs may give, or not. An Option of a proof is
 // erased with the proof, so a `match` that runs cannot take it apart. `free`
 // before `type` says that the tag runs, as it does for Dec. `.No` carries
 // nothing: the test failed, and that refutes nothing.
-pub Maybe = free type (P: ghost Type) {
-    pub Yes(proof: P),
-    pub No,
+public Maybe = free type (P: ghost Type) {
+    public Yes(proof: P),
+    public No,
 };
 
 // A yes or a no of the specification. It is of class `ghost`: a function to Bool
 // says something of an erased value, as Reads and Writes of atomic.lus say
 // what a memory order has in it, and a type chooses by a `match` on it. A test
 // that runs gives a Dec or a Maybe.
-pub Bool = ghost type { pub Yes, pub No };
+public Bool = ghost type { public Yes, public No };
 
 // ---- Judgments on a type --------------------------------------------------
 // Splits(T) says that every token a T holds has a part, so that a T may be
 // held by two at once: an access to a cell of T is split by part only under it
 // (memory.lus). A hole fills it by looking at T.
-pub extern Splits: function (T: Type) -> ghost Type;
+public external Splits: function (T: Type) -> ghost Type;
 
 // Objective(P) says that a P does not depend on what a thread has seen: what
 // one thread holds of it, any other thread holds as it is (lang.md 3.8). It is
@@ -186,7 +186,7 @@ pub extern Splits: function (T: Type) -> ghost Type;
 // A hole fills it by looking at P, as it fills Splits. `P: Type`: a lambda
 // that captures a variable whose type may be of class `ghost` asks it of that type
 // too (lang.md 2.5).
-pub extern Objective: function (P: Type) -> ghost Type;
+public external Objective: function (P: Type) -> ghost Type;
 
 // Capturable(P) says that a P is objective held at `ghost`, as what a lambda
 // captures is: decided as Objective(P), except that a token counts as
@@ -194,58 +194,58 @@ pub extern Objective: function (P: Type) -> ghost Type;
 // 3.8). It is the fact a lambda that captures a value of a type the judgment
 // does not decide asks of that type, and that a generic declaration takes for
 // it. Objective(P) gives it too.
-pub extern Capturable: function (P: Type) -> ghost Type;
+public external Capturable: function (P: Type) -> ghost Type;
 
 // NoMask(S) says that S mentions no Mask or Opened, which are never stored
 // (lang.md 4.8). It is what the state given to a thread, the
 // content of an invariant and the kept part of a trade have to be. A hole fills
 // it by looking at S, as it fills Splits.
-pub extern NoMask: function (S: Type) -> ghost Type;
+public external NoMask: function (S: Type) -> ghost Type;
 
 // ---- Natural numbers -------------------------------------------------------
-// Nat is the number the checker reasons with. It is of class `ghost`: it only ever
+// Natural is the number the checker reasons with. It is of class `ghost`: it only ever
 // appears in erased positions. Machine integers live in machine.lus. It is
 // declared unary and the checker keeps closed values in binary, so `3` and
-// .Succ(.Succ(.Succ(.Zero))) are the same value.
+// .Successor(.Successor(.Successor(.Zero))) are the same value.
 //
 // add, sub and half are the functions a hole `_` interprets (lang.md 3.1), with
 // div and rem by a literal, and pow2 at a closed width is a closed number to
-// it. The lemmas about Le below are proved by hand. New code writes `_`.
+// it. The lemmas about NaturalLessOrEqual below are proved by hand. New code writes `_`.
 
-pub Nat = type {
-    pub Zero,
-    pub Succ(pred: Self),
+public Natural = type {
+    public Zero,
+    public Successor(predecessor: Self),
 };
 
-pub add = function (a: Nat, b: Nat) -> Nat {
+public natural_sum = function (a: Natural, b: Natural) -> Natural {
     match a {
         .Zero { b }
-        .Succ(a1) { .Succ(self(a1, b)) }
+        .Successor(a1) { .Successor(self(a1, b)) }
     }
 };
 
 // Truncated subtraction: sub(a, b) = 0 when b > a. Recursion is on b, so
 // sub(n, .Zero) reduces to n by computation alone.
-pub truncated_difference = function (a: Nat, b: Nat) -> Nat {
+public truncated_difference = function (a: Natural, b: Natural) -> Natural {
     match b {
         .Zero { a }
-        .Succ(b1) {
+        .Successor(b1) {
             match a {
                 .Zero { .Zero }
-                .Succ(a1) { self(a1, b1) }
+                .Successor(a1) { self(a1, b1) }
             }
         }
     }
 };
 
 // n / 2, rounded down. Recursion is two steps at a time.
-pub half = function (n: Nat) -> Nat {
+public half = function (n: Natural) -> Natural {
     match n {
         .Zero { .Zero }
-        .Succ(n1) {
+        .Successor(n1) {
             match n1 {
                 .Zero { .Zero }
-                .Succ(n2) { .Succ(self(n2)) }
+                .Successor(n2) { .Successor(self(n2)) }
             }
         }
     }
@@ -255,45 +255,45 @@ pub half = function (n: Nat) -> Nat {
 // w. `w` occurs nowhere else, so it is positional: pow2(64). On a closed width
 // the checker computes it in binary, so pow2(64) is the literal
 // 18446744073709551616 (lang.md 2.11).
-pub power_of_two = function (w: Nat) -> Nat {
+public power_of_two = function (w: Natural) -> Natural {
     match w {
         .Zero { 1 }
-        .Succ(w1) { self(w1) + self(w1) }
+        .Successor(w1) { self(w1) + self(w1) }
     }
 };
 
 // The product. It is the spec of `*`, and a product of two numbers that are
 // not closed is an atom to a hole (lang.md 3.1).
-pub mul = function (a: Nat, b: Nat) -> Nat {
+public natural_product = function (a: Natural, b: Natural) -> Natural {
     match a {
         .Zero { .Zero }
-        .Succ(a1) { b + self(a1, b) }
+        .Successor(a1) { b + self(a1, b) }
     }
 };
 
 // One step of a division by d + 1 for each unit of `a`. `u` counts down from
 // `d`, and each time it is at zero one more quotient is counted and it starts
-// again. div_count gives the quotients counted, and rem_count what `u` is at
+// again. quotient_count gives the quotients counted, and remainder_count what `u` is at
 // the end: `d` less the remainder.
-div_count = function (a: Nat, d: Nat, q: Nat, u: Nat) -> Nat {
+quotient_count = function (a: Natural, d: Natural, q: Natural, u: Natural) -> Natural {
     match a {
         .Zero { q }
-        .Succ(a1) {
+        .Successor(a1) {
             match u {
-                .Zero { self(a1, d, .Succ(q), d) }
-                .Succ(u1) { self(a1, d, q, u1) }
+                .Zero { self(a1, d, .Successor(q), d) }
+                .Successor(u1) { self(a1, d, q, u1) }
             }
         }
     }
 };
 
-rem_count = function (a: Nat, d: Nat, u: Nat) -> Nat {
+remainder_count = function (a: Natural, d: Natural, u: Natural) -> Natural {
     match a {
         .Zero { u }
-        .Succ(a1) {
+        .Successor(a1) {
             match u {
                 .Zero { self(a1, d, d) }
-                .Succ(u1) { self(a1, d, u1) }
+                .Successor(u1) { self(a1, d, u1) }
             }
         }
     }
@@ -302,42 +302,42 @@ rem_count = function (a: Nat, d: Nat, u: Nat) -> Nat {
 // The quotient, rounded down, and the remainder. Both are total: div(a, 0) is
 // 0 and rem(a, 0) is `a`. What divides on the machine owes that the divisor is
 // not zero (machine.lus).
-pub nat_total_quotient = function (a: Nat, b: Nat) -> Nat {
+public natural_total_quotient = function (a: Natural, b: Natural) -> Natural {
     match b {
         .Zero { .Zero }
-        .Succ(d) { div_count(a, d, .Zero, d) }
+        .Successor(d) { quotient_count(a, d, .Zero, d) }
     }
 };
 
-pub nat_total_remainder = function (a: Nat, b: Nat) -> Nat {
+public natural_total_remainder = function (a: Natural, b: Natural) -> Natural {
     match b {
         .Zero { a }
-        .Succ(d) { truncated_difference(d, rem_count(a, d, d)) }
+        .Successor(d) { truncated_difference(d, remainder_count(a, d, d)) }
     }
 };
 
 // The three operations on bits, and one of them on two bits: `a` and `b` are 0
 // or 1.
-pub Bitwise = type { pub And, pub Or, pub Xor };
+public Bitwise = type { public And, public Or, public Xor };
 
-bit = function (op: Bitwise, a: Nat, b: Nat) -> Nat {
-    match op {
+bit = function (operation: Bitwise, a: Natural, b: Natural) -> Natural {
+    match operation {
         .And {
             match a {
                 .Zero { .Zero }
-                .Succ(_) { b }
+                .Successor(_) { b }
             }
         }
         .Or {
             match a {
                 .Zero { b }
-                .Succ(_) { 1 }
+                .Successor(_) { 1 }
             }
         }
         .Xor {
             match a {
                 .Zero { b }
-                .Succ(_) { truncated_difference(1, b) }
+                .Successor(_) { truncated_difference(1, b) }
             }
         }
     }
@@ -346,23 +346,23 @@ bit = function (op: Bitwise, a: Nat, b: Nat) -> Nat {
 // The operation on the low `w` bits of two numbers, bit by bit. It is the spec
 // of `&`, `|` and `^`. It is an atom to a hole: what a program needs of it is
 // a lemma.
-pub bitwise = function (op: Bitwise, w: Nat, a: Nat, b: Nat) -> Nat {
+public bitwise = function (operation: Bitwise, w: Natural, a: Natural, b: Natural) -> Natural {
     match w {
         .Zero { .Zero }
-        .Succ(w1) {
-            rest = self(op, w1, half(a), half(b));
-            bit(op, nat_total_remainder(a, 2), nat_total_remainder(b, 2)) + { rest + rest }
+        .Successor(w1) {
+            rest = self(operation, w1, half(a), half(b));
+            bit(operation, natural_total_remainder(a, 2), natural_total_remainder(b, 2)) + { rest + rest }
         }
     }
 };
 
-// The lesser and the greater of two numbers, the spec of `min` and `max` on an
+// The lesser and the greater of two numbers, the spec of `machine_integer_minimum` and `machine_integer_maximum` on an
 // unsigned type. Each is a truncated difference, which a hole reads.
-pub nat_minimum = function (a: Nat, b: Nat) -> Nat {
+public natural_minimum = function (a: Natural, b: Natural) -> Natural {
     truncated_difference(a, truncated_difference(a, b))
 };
 
-pub nat_maximum = function (a: Nat, b: Nat) -> Nat {
+public natural_maximum = function (a: Natural, b: Natural) -> Natural {
     b + truncated_difference(a, b)
 };
 
@@ -371,13 +371,13 @@ pub nat_maximum = function (a: Nat, b: Nat) -> Nat {
 // needs of it is a lemma. On closed numbers each computes.
 
 // How many of the low `w` bits of `n` are ones. It is the spec of `count_ones`.
-pub ones = function (w: Nat, n: Nat) -> Nat {
+public ones = function (w: Natural, n: Natural) -> Natural {
     match n {
         .Zero { .Zero }
-        .Succ(_) {
+        .Successor(_) {
             match w {
                 .Zero { .Zero }
-                .Succ(w1) { nat_total_remainder(n, 2) + self(w1, half(n)) }
+                .Successor(w1) { natural_total_remainder(n, 2) + self(w1, half(n)) }
             }
         }
     }
@@ -385,16 +385,16 @@ pub ones = function (w: Nat, n: Nat) -> Nat {
 
 // How many zeros stand above the highest one of `n`, below pow2(w): `w` when
 // `n` is zero. It is the spec of `count_leading_zeros`.
-pub leading_zeros = function (w: Nat, n: Nat) -> Nat {
+public leading_zeros = function (w: Natural, n: Natural) -> Natural {
     match n {
         .Zero { w }
-        .Succ(_) {
+        .Successor(_) {
             match w {
                 .Zero { .Zero }
-                .Succ(w1) {
-                    match nat_total_quotient(n, power_of_two(w1)) {
-                        .Zero { .Succ(self(w1, n)) }
-                        .Succ(_) { .Zero }
+                .Successor(w1) {
+                    match natural_total_quotient(n, power_of_two(w1)) {
+                        .Zero { .Successor(self(w1, n)) }
+                        .Successor(_) { .Zero }
                     }
                 }
             }
@@ -404,16 +404,16 @@ pub leading_zeros = function (w: Nat, n: Nat) -> Nat {
 
 // How many zeros stand below the lowest one of the low `w` bits of `n`: `w`
 // when they are all zeros. It is the spec of `count_trailing_zeros`.
-pub trailing_zeros = function (w: Nat, n: Nat) -> Nat {
+public trailing_zeros = function (w: Natural, n: Natural) -> Natural {
     match n {
         .Zero { w }
-        .Succ(_) {
+        .Successor(_) {
             match w {
                 .Zero { .Zero }
-                .Succ(w1) {
-                    match nat_total_remainder(n, 2) {
-                        .Zero { .Succ(self(w1, half(n))) }
-                        .Succ(_) { .Zero }
+                .Successor(w1) {
+                    match natural_total_remainder(n, 2) {
+                        .Zero { .Successor(self(w1, half(n))) }
+                        .Successor(_) { .Zero }
                     }
                 }
             }
@@ -424,14 +424,14 @@ pub trailing_zeros = function (w: Nat, n: Nat) -> Nat {
 // The low `k` digits of `n` in base pow2(d), in the other order: the lowest
 // digit is the highest. It is the spec of `swap_bytes`, by digits of 8 bits, and
 // of `reverse_bits`, by digits of one.
-pub reverse_digits = function (d: Nat, k: Nat, n: Nat) -> Nat {
+public reverse_digits = function (d: Natural, k: Natural, n: Natural) -> Natural {
     match n {
         .Zero { .Zero }
-        .Succ(_) {
+        .Successor(_) {
             match k {
                 .Zero { .Zero }
-                .Succ(k1) {
-                    nat_total_remainder(n, power_of_two(d)) * power_of_two(d * k1) + self(d, k1, nat_total_quotient(n, power_of_two(d)))
+                .Successor(k1) {
+                    natural_total_remainder(n, power_of_two(d)) * power_of_two(d * k1) + self(d, k1, natural_total_quotient(n, power_of_two(d)))
                 }
             }
         }
@@ -442,118 +442,118 @@ pub reverse_digits = function (d: Nat, k: Nat, n: Nat) -> Nat {
 // up by `s`, and its high `s` bits come down to the bottom. It is the spec of
 // `rotate_left` and `rotate_right`. It takes nothing apart, so a hole reads it
 // through its body: by a closed `s` it is sums of quotients by literals.
-pub rotation = function (w: Nat, s: Nat, n: Nat) -> Nat {
-    nat_total_remainder(n, power_of_two(truncated_difference(w, s))) * power_of_two(s) + nat_total_quotient(n, power_of_two(truncated_difference(w, s)))
+public rotation = function (w: Natural, s: Natural, n: Natural) -> Natural {
+    natural_total_remainder(n, power_of_two(truncated_difference(w, s))) * power_of_two(s) + natural_total_quotient(n, power_of_two(truncated_difference(w, s)))
 };
 
-// Le(m, n): m <= n. `m` is a parameter (same in every constructor), `n` an index.
-pub Le = type (m: Nat, n: Nat) {
-    pub LeRefl: Self(m, m),
-    pub LeStep(k: Nat, rest: Self(m, k)): Self(m, .Succ(k)),
+// NaturalLessOrEqual(m, n): m <= n. `m` is a parameter (same in every constructor), `n` an index.
+public NaturalLessOrEqual = type (m: Natural, n: Natural) {
+    public LessOrEqualReflexive: Self(m, m),
+    public LessOrEqualStep(k: Natural, rest: Self(m, k)): Self(m, .Successor(k)),
 };
 
-// Lt(m, n): m < n, defined as m + 1 <= n.
-pub Lt = function (m: Nat, n: Nat) -> Type {
-    .Succ(m) <= n
+// NaturalLess(m, n): m < n, defined as m + 1 <= n.
+public NaturalLess = function (m: Natural, n: Natural) -> Type {
+    .Successor(m) <= n
 };
 
-// What `a - b`, `a / b` and `a % b` stand for where a `Nat` is expected
+// What `a - b`, `a / b` and `a % b` stand for where a `Natural` is expected
 // (lang.md 2.12). Each owes what the machine's owes and keeps the proof in its
 // term: `b <= a`, and a divisor that is not zero. Each computes as `truncated_difference`,
-// `nat_total_quotient` and `nat_total_remainder`, which are total and are called by name.
-pub exact_sub = function (a: Nat, b: Nat, fits: b <= a) -> Nat {
+// `natural_total_quotient` and `natural_total_remainder`, which are total and are called by name.
+public natural_difference = function (a: Natural, b: Natural, fits: b <= a) -> Natural {
     truncated_difference(a, b)
 };
 
-pub exact_div = function (a: Nat, b: Nat, nonzero: b != 0) -> Nat {
-    nat_total_quotient(a, b)
+public natural_quotient = function (a: Natural, b: Natural, nonzero: b != 0) -> Natural {
+    natural_total_quotient(a, b)
 };
 
-pub exact_rem = function (a: Nat, b: Nat, nonzero: b != 0) -> Nat {
-    nat_total_remainder(a, b)
+public natural_remainder = function (a: Natural, b: Natural, nonzero: b != 0) -> Natural {
+    natural_total_remainder(a, b)
 };
 
-pub le_zero = function (n: Nat) -> .Zero <= n {
+public zero_is_at_most_every_natural = function (n: Natural) -> .Zero <= n {
     match n {
-        .Zero { .LeRefl }
-        .Succ(pred) { .LeStep(self()) }
+        .Zero { .LessOrEqualReflexive }
+        .Successor(predecessor) { .LessOrEqualStep(self()) }
     }
 };
 
-pub le_succ_both = function (m: Nat, n: Nat, le: m <= n) -> Le(.Succ(m), .Succ(n)) {
-    match le {
-        .LeRefl { .LeRefl }
-        .LeStep(rest) { .LeStep(self(rest)) }
+public successor_keeps_less_or_equal = function (m: Natural, n: Natural, less_or_equal: m <= n) -> NaturalLessOrEqual(.Successor(m), .Successor(n)) {
+    match less_or_equal {
+        .LessOrEqualReflexive { .LessOrEqualReflexive }
+        .LessOrEqualStep(rest) { .LessOrEqualStep(self(rest)) }
     }
 };
 
-pub le_trans = function (a: Nat, b: Nat, c: Nat, ab: a <= b, bc: b <= c) -> a <= c {
+public natural_less_or_equal_is_transitive = function (a: Natural, b: Natural, c: Natural, ab: a <= b, bc: b <= c) -> a <= c {
     match bc {
-        .LeRefl { ab }
-        .LeStep(rest) { .LeStep(self(ab, rest)) }
+        .LessOrEqualReflexive { ab }
+        .LessOrEqualStep(rest) { .LessOrEqualStep(self(ab, rest)) }
     }
 };
 
-pub le_of_succ_le = function (m: Nat, n: Nat, le: .Succ(m) <= n) -> m <= n {
-    match le {
-        .LeRefl { .LeStep(.LeRefl) }
-        .LeStep(rest) { .LeStep(self(rest)) }
+public dropping_successor_keeps_less_or_equal = function (m: Natural, n: Natural, less_or_equal: .Successor(m) <= n) -> m <= n {
+    match less_or_equal {
+        .LessOrEqualReflexive { .LessOrEqualStep(.LessOrEqualReflexive) }
+        .LessOrEqualStep(rest) { .LessOrEqualStep(self(rest)) }
     }
 };
 
-pub le_pred_both = function (m: Nat, n: Nat, le: Le(.Succ(m), .Succ(n))) -> m <= n {
-    match le {
-        .LeRefl { .LeRefl }
-        .LeStep(rest) { le_of_succ_le(rest) }
+public predecessor_keeps_less_or_equal = function (m: Natural, n: Natural, less_or_equal: NaturalLessOrEqual(.Successor(m), .Successor(n))) -> m <= n {
+    match less_or_equal {
+        .LessOrEqualReflexive { .LessOrEqualReflexive }
+        .LessOrEqualStep(rest) { dropping_successor_keeps_less_or_equal(rest) }
     }
 };
 
-// `a` and `b` occur only under Lt, a defined function, so they are positional:
-// lt_pred(_, _, lt) lets unification find them.
-pub lt_pred = function (a: Nat, b: Nat, lt: Lt(.Succ(a), .Succ(b))) -> a < b {
-    le_pred_both(lt)
+// `a` and `b` occur only under NaturalLess, a defined function, so they are positional:
+// predecessor_keeps_less(_, _, lt) lets unification find them.
+public predecessor_keeps_less = function (a: Natural, b: Natural, less: NaturalLess(.Successor(a), .Successor(b))) -> a < b {
+    predecessor_keeps_less_or_equal(less)
 };
 
 // a < b and b < c give a + 1 < c.
-pub succ_lt_of_lt_lt = function (a: Nat, b: Nat, c: Nat, ab: a < b, bc: b < c)
-    -> .Succ(a) < c {
-    le_trans(le_succ_both(ab), bc)
+public less_chain_gives_successor_less = function (a: Natural, b: Natural, c: Natural, ab: a < b, bc: b < c)
+    -> .Successor(a) < c {
+    natural_less_or_equal_is_transitive(successor_keeps_less_or_equal(ab), bc)
 };
 
 // a < b and s = a + 1 give s <= b.
-pub le_of_lt = function (a: Nat, b: Nat, s: Nat, lt: a < b, eq: s == .Succ(a)) -> s <= b {
-    match eq {
-        .Refl { lt }
+public less_gives_successor_less_or_equal = function (a: Natural, b: Natural, s: Natural, less: a < b, equal: s == .Successor(a)) -> s <= b {
+    match equal {
+        .Reflexivity { less }
     }
 };
 
 // With len < cap, cap - len is one more than cap - (len + 1).
-pub sub_succ = function (len: Nat, cap: Nat, has_room: len < cap)
-    -> truncated_difference(cap, len) == .Succ(truncated_difference(cap, .Succ(len))) {
-    match len {
+public difference_with_successor_is_one_less = function (count: Natural, capacity: Natural, has_room: count < capacity)
+    -> truncated_difference(capacity, count) == .Successor(truncated_difference(capacity, .Successor(count))) {
+    match count {
         .Zero {
-            match cap {
+            match capacity {
                 .Zero { match has_room { } }
-                .Succ(cap1) { .Refl }
+                .Successor(cap1) { .Reflexivity }
             }
         }
-        .Succ(len1) {
-            match cap {
+        .Successor(len1) {
+            match capacity {
                 .Zero { match has_room { } }
-                .Succ(cap1) { self(len1, cap1, le_pred_both(has_room)) }
+                .Successor(cap1) { self(len1, cap1, predecessor_keeps_less_or_equal(has_room)) }
             }
         }
     }
 };
 
 // The ones of `w` bits are at most `w`.
-pub ones_below = function (w: Nat, n: Nat) -> ones(w, n) <= w {
+public ones_are_at_most_width = function (w: Natural, n: Natural) -> ones(w, n) <= w {
     match n {
-        .Zero { le_zero() }
-        .Succ(m) {
+        .Zero { zero_is_at_most_every_natural() }
+        .Successor(m) {
             match w {
-                .Zero { .LeRefl }
-                .Succ(w1) {
+                .Zero { .LessOrEqualReflexive }
+                .Successor(w1) {
                     rest: ones(w1, half(n)) <= w1 = self(half(n), w = w1);
                     _
                 }
@@ -565,38 +565,38 @@ pub ones_below = function (w: Nat, n: Nat) -> ones(w, n) <= w {
 // A number that is not zero has fewer leading zeros than one more than `w`
 // bits: what makes `count_leading_zeros` of it a count of a shift. In each branch on the
 // quotient `leading_zeros` takes apart, `step` says what it gives there.
-pub leading_zeros_below = function (w: Nat, n: Nat, some: n != 0)
-    -> leading_zeros(.Succ(w), n) < .Succ(w) {
+public leading_zeros_are_below_width = function (w: Natural, n: Natural, some: n != 0)
+    -> leading_zeros(.Successor(w), n) < .Successor(w) {
     match n {
-        .Zero { absurd(e = some(.Refl)) }
-        .Succ(m) {
-            match nat_total_quotient(n, power_of_two(w)) {
+        .Zero { absurd(e = some(.Reflexivity)) }
+        .Successor(m) {
+            match natural_total_quotient(n, power_of_two(w)) {
                 .Zero {
-                    quotient: nat_total_quotient(n, power_of_two(w)) == Nat.Zero = _;
-                    step: leading_zeros(.Succ(w), n) == .Succ(leading_zeros(w, n)) = congruence(
-                        function (d: Nat) -> Nat {
+                    quotient: natural_total_quotient(n, power_of_two(w)) == Natural.Zero = _;
+                    step: leading_zeros(.Successor(w), n) == .Successor(leading_zeros(w, n)) = congruence(
+                        function (d: Natural) -> Natural {
                             match d {
-                                .Zero { Nat.Succ(leading_zeros(w, n)) }
-                                .Succ(_) { Nat.Zero }
+                                .Zero { Natural.Successor(leading_zeros(w, n)) }
+                                .Successor(_) { Natural.Zero }
                             }
                         },
                         quotient,
                     );
                     match w {
                         .Zero { absurd() }
-                        .Succ(v) {
+                        .Successor(v) {
                             below: leading_zeros(w, n) < w = self(v, n, some);
                             _
                         }
                     }
                 }
-                .Succ(k) {
-                    quotient: nat_total_quotient(n, power_of_two(w)) == .Succ(k) = _;
-                    step: leading_zeros(.Succ(w), n) == Nat.Zero = congruence(
-                        function (d: Nat) -> Nat {
+                .Successor(k) {
+                    quotient: natural_total_quotient(n, power_of_two(w)) == .Successor(k) = _;
+                    step: leading_zeros(.Successor(w), n) == Natural.Zero = congruence(
+                        function (d: Natural) -> Natural {
                             match d {
-                                .Zero { Nat.Succ(leading_zeros(w, n)) }
-                                .Succ(_) { Nat.Zero }
+                                .Zero { Natural.Successor(leading_zeros(w, n)) }
+                                .Successor(_) { Natural.Zero }
                             }
                         },
                         quotient,
@@ -608,44 +608,44 @@ pub leading_zeros_below = function (w: Nat, n: Nat, some: n != 0)
     }
 };
 
-// A number below pow2(.Succ(w)) that is not zero has fewer trailing zeros
+// A number below pow2(.Successor(w)) that is not zero has fewer trailing zeros
 // than one more than `w` bits.
-pub trailing_zeros_below = function (
-    w: Nat,
-    n: Nat,
+public trailing_zeros_are_below_width = function (
+    w: Natural,
+    n: Natural,
     some: n != 0,
-    fits: n < power_of_two(.Succ(w)),
-) -> trailing_zeros(.Succ(w), n) < .Succ(w) {
+    fits: n < power_of_two(.Successor(w)),
+) -> trailing_zeros(.Successor(w), n) < .Successor(w) {
     match n {
-        .Zero { absurd(e = some(.Refl)) }
-        .Succ(m) {
-            match nat_total_remainder(n, 2) {
+        .Zero { absurd(e = some(.Reflexivity)) }
+        .Successor(m) {
+            match natural_total_remainder(n, 2) {
                 .Zero {
-                    low: nat_total_remainder(n, 2) == Nat.Zero = _;
-                    step: trailing_zeros(.Succ(w), n) == .Succ(trailing_zeros(w, half(n))) = congruence(
-                        function (d: Nat) -> Nat {
+                    low: natural_total_remainder(n, 2) == Natural.Zero = _;
+                    step: trailing_zeros(.Successor(w), n) == .Successor(trailing_zeros(w, half(n))) = congruence(
+                        function (d: Natural) -> Natural {
                             match d {
-                                .Zero { Nat.Succ(trailing_zeros(w, half(n))) }
-                                .Succ(_) { Nat.Zero }
+                                .Zero { Natural.Successor(trailing_zeros(w, half(n))) }
+                                .Successor(_) { Natural.Zero }
                             }
                         },
                         low,
                     );
                     match w {
                         .Zero { absurd() }
-                        .Succ(v) {
+                        .Successor(v) {
                             below: trailing_zeros(w, half(n)) < w = self(v, half(n), _, _);
                             _
                         }
                     }
                 }
-                .Succ(k) {
-                    low: nat_total_remainder(n, 2) == .Succ(k) = _;
-                    step: trailing_zeros(.Succ(w), n) == Nat.Zero = congruence(
-                        function (d: Nat) -> Nat {
+                .Successor(k) {
+                    low: natural_total_remainder(n, 2) == .Successor(k) = _;
+                    step: trailing_zeros(.Successor(w), n) == Natural.Zero = congruence(
+                        function (d: Natural) -> Natural {
                             match d {
-                                .Zero { Nat.Succ(trailing_zeros(w, half(n))) }
-                                .Succ(_) { Nat.Zero }
+                                .Zero { Natural.Successor(trailing_zeros(w, half(n))) }
+                                .Successor(_) { Natural.Zero }
                             }
                         },
                         low,
@@ -658,7 +658,7 @@ pub trailing_zeros_below = function (
 };
 
 // A decision about a and b is one about their successors.
-eq_succ = ghost function (a: Nat, b: Nat, known: Decision(a == b)) -> Decision(Nat.Succ(a) == Nat.Succ(b)) {
+equal_successor = ghost function (a: Natural, b: Natural, known: Decision(a == b)) -> Decision(Natural.Successor(a) == Natural.Successor(b)) {
     match known {
         .Yes(proof = same) { .Yes }
         .No(refutation = differ) { .No(refutation = function (same) { absurd() }) }
@@ -669,18 +669,18 @@ eq_succ = ghost function (a: Nat, b: Nat, known: Decision(a == b)) -> Decision(N
 // proof left out is decided from the equations of the branches (lang.md 3.1).
 // The steps of the contents split on an equality of two indices with it
 // (lang.md 3.1).
-pub eq_nat = ghost function (a: Nat, b: Nat) -> Decision(a == b) {
+public decide_natural_equal = ghost function (a: Natural, b: Natural) -> Decision(a == b) {
     match a {
         .Zero {
             match b {
-                .Zero { .Yes(proof = .Refl) }
-                .Succ(b1) { .No(refutation = function (same) { absurd() }) }
+                .Zero { .Yes(proof = .Reflexivity) }
+                .Successor(b1) { .No(refutation = function (same) { absurd() }) }
             }
         }
-        .Succ(a1) {
+        .Successor(a1) {
             match b {
                 .Zero { .No(refutation = function (same) { absurd() }) }
-                .Succ(b1) { eq_succ(self(a = a1, b = b1)) }
+                .Successor(b1) { equal_successor(self(a = a1, b = b1)) }
             }
         }
     }

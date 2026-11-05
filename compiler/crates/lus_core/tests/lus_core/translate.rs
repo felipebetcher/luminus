@@ -4,8 +4,8 @@
 //!
 //! The fixture declares the pieces of `prelude.lus` and `machine.lus` that
 //! the reading is about, with the bodies the library really writes, so that a
-//! test sees what the checker sees: `Lt` and `Not` are definitions, `truncated_difference` and
-//! `half` are recursive functions, and `nat` is an axiom.
+//! test sees what the checker sees: `NaturalLess` and `Not` are definitions, `truncated_difference` and
+//! `half` are recursive functions, and `natural` is an axiom.
 //!
 //! Every test checks the problem term by term. The translation is trusted, so
 //! a fact that is one too many or one the wrong way round is the whole
@@ -37,17 +37,17 @@ struct Fixture {
     sub: GlobalId,
     /// `half` of the prelude.
     half: GlobalId,
-    /// `nat` of `machine.lus`, an axiom from an unsigned integer to `Nat`.
+    /// `natural` of `machine.lus`, an axiom from an unsigned integer to `Natural`.
     nat_of: GlobalId,
     /// `pow2_64`, a definition whose body is the literal `2^64`.
     pow2_64: GlobalId,
-    /// An alias of `nat` that only unfolding sees through.
+    /// An alias of `natural` that only unfolding sees through.
     alias: GlobalId,
-    /// `Le`, the definition whose body is the type former.
+    /// `NaturalLessOrEqual`, the definition whose body is the type former.
     le: GlobalId,
-    /// The type former `Le` itself.
+    /// The type former `NaturalLessOrEqual` itself.
     le_con: TypeConId,
-    /// `Lt`, the definition whose body is `Le(succ(m), n)`.
+    /// `NaturalLess`, the definition whose body is `NaturalLessOrEqual(successor(m), n)`.
     lt: GlobalId,
     /// `Equal`, the definition whose body is the type former.
     eq: GlobalId,
@@ -55,17 +55,17 @@ struct Fixture {
     not: GlobalId,
     /// `size`, an axiom whose one argument is a type.
     size: GlobalId,
-    /// `List`, to write an `Equal` at a type that is not `Nat`.
+    /// `List`, to write an `Equal` at a type that is not `Natural`.
     list: TypeConId,
-    /// The term `Nat`.
+    /// The term `Natural`.
     nat_ty: TermId,
     /// The term `Part`, the declared type of `memory.lus`.
     part_ty: TermId,
-    /// `part_sum`, `part_half` and `part_of`, declared with no body.
+    /// `part_sum`, `part_half` and `part_product`, declared with no body.
     part_sum: GlobalId,
     part_half: GlobalId,
     part_of: GlobalId,
-    /// `PartLe` and `PartLt`, declared type formers.
+    /// `PartLessOrEqual` and `PartLess`, declared type formers.
     part_le: GlobalId,
     part_lt: GlobalId,
     /// `Array`, the declared former of the type of `n` values of a `T`.
@@ -85,14 +85,14 @@ impl Fixture {
         let sub = define_sub(&mut p);
         let half = define_half(&mut p);
 
-        // extern nat: function (width: Width, x: Integer(.Unsigned, width)) -> Nat;
+        // extern nat: function (width: Width, x: MachineInteger(.Unsigned, width)) -> Natural;
         let nat_of = p.b.nat_of_integers(nat_ty);
 
-        // pow2_64: Nat = 18446744073709551616;
+        // pow2_64: Natural = 18446744073709551616;
         let literal = p.b.big_nat_lit(BigUint::from(1u128 << 64));
         let pow2_64 = p.b.define("pow2_64", nat_ty, literal);
 
-        // An alias: a name that is `nat(x)` only once it is unfolded.
+        // An alias: a name that is `natural(x)` only once it is unfolded.
         let x = p.b.binder(Mark::Many, "x", u64_ty);
         let ty = p.b.pi(&[x], nat_ty);
         let x = p.b.binder(Mark::Many, "x", u64_ty);
@@ -101,16 +101,16 @@ impl Fixture {
         let body = p.b.lam(&[x], body);
         let alias = p.b.define("as_nat", ty, body);
 
-        // Le = type Le(m: Nat, n: Nat) { .. };
+        // NaturalLessOrEqual = type NaturalLessOrEqual(m: Natural, n: Natural) { .. };
         let m = p.b.binder(Mark::Many, "m", nat_ty);
         let n = p.b.binder(Mark::Many, "n", nat_ty);
-        let le_con = p.b.declare_type("Le", &[m, n], &[]);
+        let le_con = p.b.declare_type("NaturalLessOrEqual", &[m, n], &[]);
         let sort = p.b.sort();
         let ty = p.b.pi(&[m, n], sort);
         let body = p.b.type_con(le_con);
-        let le = p.b.define("Le", ty, body);
+        let le = p.b.define("NaturalLessOrEqual", ty, body);
 
-        // Lt = function (m: Nat, n: Nat) -> Type { Le(succ(m), n); };
+        // NaturalLess = function (m: Natural, n: Natural) -> Type { NaturalLessOrEqual(succ(m), n); };
         let sort = p.b.sort();
         let ty = p.b.pi(&[m, n], sort);
         let head = p.b.global(le);
@@ -119,7 +119,7 @@ impl Fixture {
         let big = p.b.var(0);
         let body = p.b.app(head, &[small, big]);
         let body = p.b.lam(&[m, n], body);
-        let lt = p.b.define("Lt", ty, body);
+        let lt = p.b.define("NaturalLess", ty, body);
 
         // Eq = type Eq(T: Type, left: T, right: T) { refl; };
         let sort = p.b.sort();
@@ -147,13 +147,13 @@ impl Fixture {
         let body = p.b.lam(&[prop], body);
         let not = p.b.define("Not", ty, body);
 
-        // axiom size: function (T: Type) -> Nat; an atom that holds a `Sort`.
+        // axiom size: function (T: Type) -> Natural; an atom that holds a `Sort`.
         let sort = p.b.sort();
         let measured = p.b.binder(Mark::Many, "T", sort);
         let ty = p.b.pi(&[measured], nat_ty);
         let size = p.b.declare("size", ty);
 
-        // List(T), for an `Equal` at a type that is not `Nat`.
+        // List(T), for an `Equal` at a type that is not `Natural`.
         let sort = p.b.sort();
         let item = p.b.binder(Mark::Many, "T", sort);
         let list = p.b.declare_type("List", &[item], &[]);
@@ -167,17 +167,17 @@ impl Fixture {
         let ty = p.b.pi(&[one, other], part_ty);
         let part_sum = p.b.declare("part_sum", ty);
         let ty = p.b.pi(&[one, other], part_ty);
-        let part_of = p.b.declare("part_of", ty);
+        let part_of = p.b.declare("part_product", ty);
         let ty = p.b.pi(&[one], part_ty);
         let part_half = p.b.declare("part_half", ty);
         let sort = p.b.sort();
         let ty = p.b.pi(&[one, other], sort);
-        let part_le = p.b.declare("PartLe", ty);
+        let part_le = p.b.declare("PartLessOrEqual", ty);
         let sort = p.b.sort();
         let ty = p.b.pi(&[one, other], sort);
-        let part_lt = p.b.declare("PartLt", ty);
+        let part_lt = p.b.declare("PartLess", ty);
 
-        // extern Array: function (T: Type, n: Nat) -> Type;
+        // extern Array: function (T: Type, n: Natural) -> Type;
         let sort = p.b.sort();
         let item = p.b.binder(Mark::Many, "T", sort);
         let length = p.b.binder(Mark::Many, "n", nat_ty);
@@ -233,17 +233,17 @@ impl Fixture {
         self.p.b.var(ix)
     }
 
-    /// `nat(x)`.
+    /// `natural(x)`.
     fn nat_of(&mut self, x: TermId) -> TermId {
         self.p.b.nat_of(self.nat_of, x)
     }
 
-    /// `as_nat(x)`, which unfolds to `nat(x)`.
+    /// `as_nat(x)`, which unfolds to `natural(x)`.
     fn alias_of(&mut self, x: TermId) -> TermId {
         self.p.call(self.alias, &[x])
     }
 
-    /// `add(a, b)`.
+    /// `natural_sum(a, b)`.
     fn add_of(&mut self, a: TermId, b: TermId) -> TermId {
         self.p.call(self.p.add, &[a, b])
     }
@@ -258,17 +258,17 @@ impl Fixture {
         self.p.call(self.half, &[t])
     }
 
-    /// `Le(a, b)`.
+    /// `NaturalLessOrEqual(a, b)`.
     fn le(&mut self, a: TermId, b: TermId) -> TermId {
         self.p.call(self.le, &[a, b])
     }
 
-    /// `Lt(a, b)`.
+    /// `NaturalLess(a, b)`.
     fn lt(&mut self, a: TermId, b: TermId) -> TermId {
         self.p.call(self.lt, &[a, b])
     }
 
-    /// `Equal(Nat, a, b)`.
+    /// `Equal(Natural, a, b)`.
     fn eq_nat(&mut self, a: TermId, b: TermId) -> TermId {
         let ty = self.nat_ty;
         self.p.call(self.eq, &[ty, a, b])
@@ -315,17 +315,17 @@ impl Fixture {
         self.p.call(self.part_half, &[p])
     }
 
-    /// `part_of(outer, inner)`.
+    /// `part_product(outer, inner)`.
     fn part_of(&mut self, outer: TermId, inner: TermId) -> TermId {
         self.p.call(self.part_of, &[outer, inner])
     }
 
-    /// `PartLe(p, q)`.
+    /// `PartLessOrEqual(p, q)`.
     fn part_le(&mut self, p: TermId, q: TermId) -> TermId {
         self.p.call(self.part_le, &[p, q])
     }
 
-    /// `PartLt(p, q)`.
+    /// `PartLess(p, q)`.
     fn part_lt(&mut self, p: TermId, q: TermId) -> TermId {
         self.p.call(self.part_lt, &[p, q])
     }
@@ -336,7 +336,7 @@ impl Fixture {
         self.p.call(self.eq, &[ty, p, q])
     }
 
-    /// `List(Nat)`.
+    /// `List(Natural)`.
     fn list_of_nat(&mut self) -> TermId {
         let head = self.p.b.type_con(self.list);
         let item = self.nat_ty;
@@ -447,7 +447,7 @@ fn lin(constant: i64, terms: &[(u32, i64)]) -> Linear {
     )
 }
 
-/// `2^64 - 1 - unknown >= 0`, the bound every `nat(x)` carries.
+/// `2^64 - 1 - unknown >= 0`, the bound every `natural(x)` carries.
 fn bound(unknown: u32) -> Linear {
     Linear::new(
         BigInt::from(u64::MAX),
@@ -503,7 +503,7 @@ fn try_run<'r>(
 
 // ---- the propositions -------------------------------------------------------
 
-/// A goal of `Le(0, 0)`, whose negation is the one fact `-1 >= 0` and which
+/// A goal of `NaturalLessOrEqual(0, 0)`, whose negation is the one fact `-1 >= 0` and which
 /// makes no unknown. Every test about a hypothesis uses it so that what the
 /// hypothesis added is what is left.
 fn trivial_goal(f: &mut Fixture) -> TermId {
@@ -522,7 +522,7 @@ fn le_as_a_hypothesis_is_one_fact() {
     let goal = trivial_goal(&mut f);
     let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[hypothesis]);
-    // `Le(a, b)` is `b - a >= 0`, then the negated goal, then the bounds.
+    // `NaturalLessOrEqual(a, b)` is `b - a >= 0`, then the negated goal, then the bounds.
     assert_eq!(
         out.problem.facts,
         vec![lin(0, &[(0, -1), (1, 1)]), lin(-1, &[]), bound(0), bound(1),]
@@ -541,7 +541,7 @@ fn lt_as_a_hypothesis_unfolds_to_le_of_succ() {
     let goal = trivial_goal(&mut f);
     let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[hypothesis]);
-    // `Lt(a, b)` is `Le(succ(a), b)`, which is `b - a - 1 >= 0`.
+    // `NaturalLess(a, b)` is `NaturalLessOrEqual(successor(a), b)`, which is `b - a - 1 >= 0`.
     assert_eq!(
         out.problem.facts.first(),
         Some(&lin(-1, &[(0, -1), (1, 1)]))
@@ -657,7 +657,7 @@ fn lt_as_a_goal_is_negated() {
     let goal = f.lt(a, b);
     let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[]);
-    // `Lt(a, b)` is `succ(a) <= b`, and negated it is `a - b >= 0`.
+    // `NaturalLess(a, b)` is `successor(a) <= b`, and negated it is `a - b >= 0`.
     assert_eq!(out.problem.facts.first(), Some(&lin(0, &[(0, 1), (1, -1)])));
 }
 
@@ -712,7 +712,7 @@ fn not_eq_as_a_goal_is_two_facts() {
 
 // ---- the interpreted heads --------------------------------------------------
 
-/// The one fact of a goal `Le(term, 0)`, negated: `term - 1 >= 0`. It is how
+/// The one fact of a goal `NaturalLessOrEqual(term, 0)`, negated: `term - 1 >= 0`. It is how
 /// a test reads one term with nothing else in the problem.
 fn only_fact<'a>(out: &'a Translated<'_>) -> &'a Linear {
     match out.problem.facts.first() {
@@ -760,7 +760,7 @@ fn succ_of_an_atom_adds_one() {
     let goal = f.le(a, zero);
     let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 1, goal, &[]);
-    // `succ(nat(x)) <= 0` negated is `nat(x) + 1 - 0 - 1 >= 0`.
+    // `successor(natural(x)) <= 0` negated is `natural(x) + 1 - 0 - 1 >= 0`.
     assert_eq!(only_fact(&out), &lin(0, &[(0, 1)]));
 }
 
@@ -790,7 +790,7 @@ fn sub_is_an_unknown_with_two_guarded_facts() {
     let goal = f.le(difference, zero);
     let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[]);
-    // The unknowns are `nat(x)`, `nat(y)` and the `truncated_difference` itself.
+    // The unknowns are `natural(x)`, `natural(y)` and the `truncated_difference` itself.
     assert_eq!(out.problem.unknowns, 3);
     assert_eq!(only_fact(&out), &lin(-1, &[(2, 1)]));
     assert_eq!(
@@ -896,8 +896,8 @@ fn two_convertible_atoms_are_one_unknown() {
     let goal = f.le(a, b);
     let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 1, goal, &[]);
-    // `as_nat(x)` is `nat(x)` once it is unfolded, so there is one unknown,
-    // and the bound of `nat(x)` holds for it.
+    // `as_nat(x)` is `natural(x)` once it is unfolded, so there is one unknown,
+    // and the bound of `natural(x)` holds for it.
     assert_eq!(out.problem.unknowns, 1);
     assert_eq!(out.problem.facts, vec![lin(-1, &[]), bound(0)]);
 }
@@ -912,7 +912,7 @@ fn a_nat_of_a_literal_is_that_number() {
     let goal = f.le(a, zero);
     let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 0, goal, &[]);
-    // `nat(5)` is `5`, so it is no atom and carries no bound.
+    // `natural(5)` is `5`, so it is no atom and carries no bound.
     assert_eq!(only_fact(&out), &lin(4, &[]));
     assert!(out.unknowns.is_empty());
 }
@@ -936,7 +936,7 @@ fn a_name_that_hides_a_literal_is_that_literal() {
 fn an_atom_that_is_no_call_is_one_unknown() {
     let region = Region::new();
     let mut f = Fixture::new();
-    // A variable of type `Nat` is an atom, and it carries no bound.
+    // A variable of type `Natural` is an atom, and it carries no bound.
     let a = f.var(0);
     let zero = f.p.b.nat_lit(0);
     let goal = f.le(a, zero);
@@ -952,7 +952,7 @@ fn an_atom_that_is_no_call_is_one_unknown() {
 fn a_hypothesis_that_is_no_goal_form_is_skipped() {
     let region = Region::new();
     let mut f = Fixture::new();
-    // A local of type `Nat` says nothing about the goal.
+    // A local of type `Natural` says nothing about the goal.
     let plain = f.nat_ty;
     let list = f.list_of_nat();
     let (x, y) = (f.var(0), f.var(1));
@@ -991,7 +991,7 @@ fn a_goal_that_is_no_goal_form_is_out_of_the_fragment() {
         Err(NotInFragment::Goal(reason)) => reason,
         other => panic!("the goal was read as a proposition: {other:?}"),
     };
-    assert!(reason.contains("not `Le`"), "the reason was {reason}");
+    assert!(reason.contains("not `NaturalLessOrEqual`"), "the reason was {reason}");
 }
 
 #[test]
@@ -1009,7 +1009,7 @@ fn an_eq_at_another_type_as_a_goal_is_out_of_the_fragment() {
     };
     assert_eq!(
         reason,
-        "an `Equal` at a type that is not `Nat`, `Int` or `Part`"
+        "an `Equal` at a type that is not `Natural`, `Integer` or `Part`"
     );
 }
 
@@ -1029,7 +1029,7 @@ fn a_not_of_an_eq_at_another_type_as_a_goal_says_so() {
     };
     assert_eq!(
         reason,
-        "`Not` of an `Equal` at a type that is not `Nat`, `Int` or `Part`"
+        "`Not` of an `Equal` at a type that is not `Natural`, `Integer` or `Part`"
     );
 }
 
@@ -1075,33 +1075,33 @@ fn the_hole_of_a_binary_search_reads_as_a_reader_would_write_it() {
         f.nat_of(x)
     };
 
-    // nonempty: Le(succ(nat(lower)), nat(upper))
+    // nonempty: NaturalLessOrEqual(succ(natural(lower)), natural(upper))
     let lower = nat_of(&mut f, "lower");
     let lower = f.p.successor(lower);
     let upper = nat_of(&mut f, "upper");
     let nonempty = f.le(lower, upper);
 
-    // Eq(Nat, nat(mid), add(nat(lower), nat(h)))
+    // Eq(Natural, natural(mid), add(natural(lower), natural(h)))
     let mid = nat_of(&mut f, "mid");
     let lower = nat_of(&mut f, "lower");
     let h = nat_of(&mut f, "h");
     let sum = f.add_of(lower, h);
     let mid_is = f.eq_nat(mid, sum);
 
-    // Eq(Nat, nat(h), half(nat(diff)))
+    // Eq(Natural, natural(h), half(natural(diff)))
     let h = nat_of(&mut f, "h");
     let diff = nat_of(&mut f, "diff");
     let halved = f.half_of(diff);
     let h_is = f.eq_nat(h, halved);
 
-    // Eq(Nat, nat(diff), sub(nat(upper), nat(lower)))
+    // Eq(Natural, natural(diff), sub(natural(upper), natural(lower)))
     let diff = nat_of(&mut f, "diff");
     let upper = nat_of(&mut f, "upper");
     let lower = nat_of(&mut f, "lower");
     let difference = f.sub_of(upper, lower);
     let diff_is = f.eq_nat(diff, difference);
 
-    // Lt(sub(nat(mid), nat(lower)), sub(nat(upper), nat(lower)))
+    // NaturalLess(sub(natural(mid), natural(lower)), sub(natural(upper), natural(lower)))
     let mid = nat_of(&mut f, "mid");
     let lower = nat_of(&mut f, "lower");
     let left = f.sub_of(mid, lower);
@@ -1120,32 +1120,32 @@ fn the_hole_of_a_binary_search_reads_as_a_reader_would_write_it() {
     );
 
     // The unknowns, in the order the reading meets them:
-    //   0 nat(lower)  1 nat(upper)  2 nat(mid)  3 nat(h)  4 nat(diff)
-    //   5 half(nat(diff))
-    //   6 sub(nat(upper), nat(lower))
-    //   7 sub(nat(mid), nat(lower))
+    //   0 natural(lower)  1 natural(upper)  2 natural(mid)  3 natural(h)  4 natural(diff)
+    //   5 half(natural(diff))
+    //   6 sub(natural(upper), natural(lower))
+    //   7 sub(natural(mid), natural(lower))
     assert_eq!(out.problem.unknowns, 8);
     assert_eq!(out.unknowns.len(), 8);
     assert_eq!(
         out.problem.facts,
         vec![
-            // nonempty: nat(upper) - nat(lower) - 1 >= 0
+            // nonempty: natural(upper) - natural(lower) - 1 >= 0
             lin(-1, &[(0, -1), (1, 1)]),
-            // nat(mid) = nat(lower) + nat(h), as two facts
+            // natural(mid) = natural(lower) + natural(h), as two facts
             lin(0, &[(0, -1), (2, 1), (3, -1)]),
             lin(0, &[(0, 1), (2, -1), (3, 1)]),
-            // what half(nat(diff)) means
+            // what half(natural(diff)) means
             lin(0, &[(4, 1), (5, -2)]),
             lin(1, &[(4, -1), (5, 2)]),
-            // nat(h) = half(nat(diff)), as two facts
+            // natural(h) = half(natural(diff)), as two facts
             lin(0, &[(3, 1), (5, -1)]),
             lin(0, &[(3, -1), (5, 1)]),
-            // nat(diff) = sub(nat(upper), nat(lower)), as two facts
+            // natural(diff) = sub(natural(upper), natural(lower)), as two facts
             lin(0, &[(4, 1), (6, -1)]),
             lin(0, &[(4, -1), (6, 1)]),
             // the negated goal: succ(u7) > u6 is u7 - u6 >= 0
             lin(0, &[(6, -1), (7, 1)]),
-            // the bound of every nat(x)
+            // the bound of every natural(x)
             bound(0),
             bound(1),
             bound(2),
@@ -1214,9 +1214,9 @@ fn a_term_deeper_than_the_checker_allows_is_an_error() {
     let add = f.p.add;
     let le_con = f.le_con;
     let (mut cx, mut levels) = f.take_cx(&region);
-    // A chain of `add` built as a value, so that nothing evaluates it on the
+    // A chain of `natural_sum` built as a value, so that nothing evaluates it on the
     // way in. What is tested is that the reading stops and says so. A chain
-    // of `succ` is one number added, read in a loop, and is no depth.
+    // of `successor` is one number added, read in a loop, and is no depth.
     let mut deep = Value::var(Lvl(0));
     for _ in 0..(MAX_DEPTH + 16) {
         let args = region.run([Value::var(Lvl(0)), deep]);
@@ -1230,7 +1230,7 @@ fn a_term_deeper_than_the_checker_allows_is_an_error() {
     assert_eq!(answer.err(), Some(CoreError::TooDeep));
 }
 
-/// A chain of `succ` longer than the depth the checker allows is one number
+/// A chain of `successor` longer than the depth the checker allows is one number
 /// added: the closed length of a long list is such a chain.
 #[test]
 fn a_long_chain_of_succ_is_one_number_added() {
@@ -1283,7 +1283,7 @@ fn a_chain_reads_the_same_deep_inside_as_at_the_top() {
     let (mut cx, mut levels) = f.take_cx(&region);
     let top = run(&mut cx, &mut levels, 1, top, &[]);
     let whole = run(&mut cx, &mut levels, 1, whole, &[]);
-    // One link is `nat(x) + 1`, so the negated goal is `nat(x) >= 0`.
+    // One link is `natural(x) + 1`, so the negated goal is `natural(x) >= 0`.
     assert_eq!(only_fact(&top), &lin(0, &[(0, 1)]));
     // The chain is that same reading, `LINKS` times over.
     assert_eq!(only_fact(&whole), &lin(LINKS - 1, &[(0, LINKS)]));
@@ -1304,7 +1304,7 @@ fn every_unknown_says_which_rule_made_it() {
     let goal = f.le(halved, zero);
     let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 2, goal, &[]);
-    // `nat(x)`, `nat(y)`, the `truncated_difference` and the `half` over it.
+    // `natural(x)`, `natural(y)`, the `truncated_difference` and the `half` over it.
     assert_eq!(
         out.kinds,
         vec![Kind::Atom, Kind::Atom, Kind::Sub, Kind::Half]
@@ -1340,7 +1340,7 @@ fn an_atom_whose_normal_form_is_nat_carries_the_bound() {
     let goal = f.le(a, zero);
     let (mut cx, mut levels) = f.take_cx(&region);
     let out = run(&mut cx, &mut levels, 1, goal, &[]);
-    // `as_nat(x)` is `nat(x)` in normal form, and nothing else in the problem
+    // `as_nat(x)` is `natural(x)` in normal form, and nothing else in the problem
     // is, so the bound is there on its own account.
     assert_eq!(out.problem.unknowns, 1);
     assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1)]), bound(0)]);
@@ -1382,7 +1382,7 @@ fn a_skipped_hypothesis_does_not_shift_the_numbering() {
     let (x, y) = (f.var(0), f.var(1));
     let (a, b) = (f.nat_of(x), f.nat_of(y));
     let first = f.le(a, b);
-    // A local of type `Nat` sits between the two that are read.
+    // A local of type `Natural` sits between the two that are read.
     let skipped = f.nat_ty;
     let (x, y) = (f.var(0), f.var(1));
     let (a, b) = (f.nat_of(x), f.nat_of(y));
@@ -1416,7 +1416,7 @@ fn a_differ_from_the_goal_and_one_from_a_hypothesis_stand_together() {
     assert_eq!(out.problem.facts, vec![bound(0), bound(1), bound(2)]);
 }
 
-/// A goal `Not(Not(Le(a, b)))` is the claim `Le(a, b)`: its problem holds
+/// A goal `Not(Not(NaturalLessOrEqual(a, b)))` is the claim `NaturalLessOrEqual(a, b)`: its problem holds
 /// the negation of the order (`lang.md` 3.1).
 #[test]
 fn a_not_of_a_not_as_a_goal_is_the_claim() {
@@ -1450,7 +1450,7 @@ fn strict(out: &Translated) -> Vec<u32> {
 #[test]
 fn a_part_that_is_at_most_a_half_is_one_fact_in_whole_numbers() {
     let region = Region::new();
-    // `PartLe(p, 1/2)` is `1/2 - p >= 0`, stated as `1 - 2p >= 0`.
+    // `PartLessOrEqual(p, 1/2)` is `1/2 - p >= 0`, stated as `1 - 2p >= 0`.
     let mut f = Fixture::new();
     let (p, half) = (f.var(0), f.part(1, 2));
     let hypothesis = f.part_le(p, half);
@@ -1471,7 +1471,7 @@ fn a_part_that_is_at_most_a_half_is_one_fact_in_whole_numbers() {
 #[test]
 fn a_strict_order_of_parts_is_a_strict_fact() {
     let region = Region::new();
-    // `PartLt(part_half(p), q)` is `q - p/2 > 0`, stated as `2q - p > 0`.
+    // `PartLess(part_half(p), q)` is `q - p/2 > 0`, stated as `2q - p > 0`.
     let mut f = Fixture::new();
     let (p, q) = (f.var(1), f.var(0));
     let half = f.part_half(p);
@@ -1495,8 +1495,8 @@ fn a_strict_order_of_parts_is_a_strict_fact() {
 #[test]
 fn the_not_of_an_order_of_parts_turns_it_around_and_adds_nothing() {
     let region = Region::new();
-    // The goal `PartLe(p, q)` is negated to `p - q > 0`, and the goal
-    // `PartLt(p, q)` to `p - q >= 0`: there is no next rational.
+    // The goal `PartLessOrEqual(p, q)` is negated to `p - q > 0`, and the goal
+    // `PartLess(p, q)` to `p - q >= 0`: there is no next rational.
     let mut f = Fixture::new();
     let (p, q) = (f.var(1), f.var(0));
     let goal = f.part_le(p, q);
@@ -1512,7 +1512,7 @@ fn the_not_of_an_order_of_parts_turns_it_around_and_adds_nothing() {
     let out = run(&mut cx, &mut levels, 2, other, &[]);
     assert_eq!(out.problem.facts[0], lin(0, &[(0, 1), (1, -1)]));
     assert_eq!(strict(&out), vec![1, 2]);
-    // A written `Not(PartLt(p, q))` as a hypothesis is the same fact.
+    // A written `Not(PartLess(p, q))` as a hypothesis is the same fact.
     let trivial = out.problem.facts[0].clone();
     let out = run(&mut cx, &mut levels, 2, written, &[written]);
     assert_eq!(out.problem.facts[0], trivial);
@@ -1552,10 +1552,10 @@ fn an_equation_between_parts_is_two_facts_and_its_not_is_a_difference() {
 #[test]
 fn a_fact_over_parts_is_multiplied_by_the_least_common_multiple_and_no_more() {
     let region = Region::new();
-    // `PartLe(part_sum(part_of(1/6, p), part_of(q, 1/4)), 2/3)` is
+    // `PartLessOrEqual(part_sum(part_product(1/6, p), part_product(q, 1/4)), 2/3)` is
     // `2/3 - p/6 - q/4 >= 0`, times twelve: `8 - 2p - 3q >= 0`. The common
-    // factor of a fact is left in: `PartLe(part_sum(p, p), 1)` is
-    // `1 - 2p >= 0`, and `PartLe(part_sum(p, p), part_sum(q, q))` stays
+    // factor of a fact is left in: `PartLessOrEqual(part_sum(p, p), 1)` is
+    // `1 - 2p >= 0`, and `PartLessOrEqual(part_sum(p, p), part_sum(q, q))` stays
     // `2q - 2p >= 0`.
     let mut f = Fixture::new();
     let (p, q) = (f.var(1), f.var(0));
@@ -1577,7 +1577,7 @@ fn a_fact_over_parts_is_multiplied_by_the_least_common_multiple_and_no_more() {
 #[test]
 fn a_product_with_a_literal_is_a_multiple_and_half_of_it_is_the_same_term() {
     let region = Region::new();
-    // `Equal(Part, part_of(1/2, p), part_half(p))`: both sides are `p/2`, so the
+    // `Equal(Part, part_product(1/2, p), part_half(p))`: both sides are `p/2`, so the
     // goal negated is the difference `0`, over the one unknown `p`.
     let mut f = Fixture::new();
     let (half, p, again) = (f.part(1, 2), f.var(0), f.var(0));
@@ -1594,7 +1594,7 @@ fn a_product_with_a_literal_is_a_multiple_and_half_of_it_is_the_same_term() {
 #[test]
 fn a_product_of_two_parts_is_one_unknown_and_the_same_product_is_the_same_one() {
     let region = Region::new();
-    // `PartLe(part_of(p, q), r)` and `PartLt(r, part_sum(part_of(p, q), q))`:
+    // `PartLessOrEqual(part_product(p, q), r)` and `PartLess(r, part_sum(part_product(p, q), q))`:
     // the product is unknown 0 both times, `r` is 1 and `q` is 2. `p` is met
     // only inside the product, so it is no unknown at all.
     let mut f = Fixture::new();
@@ -1628,7 +1628,7 @@ fn a_product_of_two_parts_is_one_unknown_and_the_same_product_is_the_same_one() 
 fn the_functions_of_parts_are_read_on_literals() {
     let region = Region::new();
     // `part_sum(1/3, 2/3)` is `1`, `part_half(1/2)` is `1/4`, and
-    // `part_of(2/3, 3/4)` is `1/2`: a goal of literals has no unknown, and
+    // `part_product(2/3, 3/4)` is `1/2`: a goal of literals has no unknown, and
     // its negation is one fact with no unknown.
     let mut f = Fixture::new();
     let (third, rest, one) = (f.part(1, 3), f.part(2, 3), f.part(1, 1));
@@ -1647,7 +1647,7 @@ fn the_functions_of_parts_are_read_on_literals() {
     let out = run(&mut cx, &mut levels, 0, quarter, &[]);
     assert_eq!(out.problem.facts, vec![lin(0, &[])]);
     assert_eq!(strict(&out), vec![0]);
-    // `PartLt(1/2, 1/2)` negated is `0 >= 0`, which every assignment meets.
+    // `PartLess(1/2, 1/2)` negated is `0 >= 0`, which every assignment meets.
     let out = run(&mut cx, &mut levels, 0, below, &[]);
     assert_eq!(out.problem.facts, vec![lin(0, &[])]);
     assert_eq!(strict(&out), Vec::<u32>::new());
@@ -1656,9 +1656,9 @@ fn the_functions_of_parts_are_read_on_literals() {
 #[test]
 fn the_facts_that_are_built_in_are_stated_in_the_order_of_the_unknowns() {
     let region = Region::new();
-    // `Le(nat(x), n)`, `PartLe(p, 1)`, `Le(nat(y), n)`: the unknowns are
-    // `nat(x)`, `n`, `p`, `nat(y)`, and after the negated goal come the bound
-    // of `nat(x)`, then `p > 0`, then the bound of `nat(y)`.
+    // `NaturalLessOrEqual(natural(x), n)`, `PartLessOrEqual(p, 1)`, `NaturalLessOrEqual(natural(y), n)`: the unknowns are
+    // `natural(x)`, `n`, `p`, `natural(y)`, and after the negated goal come the bound
+    // of `natural(x)`, then `p > 0`, then the bound of `natural(y)`.
     let mut f = Fixture::new();
     let (x, n) = (f.var(3), f.var(1));
     let a = f.nat_of(x);
@@ -1696,7 +1696,7 @@ fn the_facts_that_are_built_in_are_stated_in_the_order_of_the_unknowns() {
 #[test]
 fn the_size_of_an_array_is_an_atom_with_two_guarded_facts() {
     let region = Region::new();
-    // `Lt(0, size(Array(T, n)))`: `size(T)` is unknown 0, `n` is 1 and the
+    // `NaturalLess(0, size(Array(T, n)))`: `size(T)` is unknown 0, `n` is 1 and the
     // size of the array is 2. When it is above zero so are `n` and
     // `size(T)`, and when `n` is above zero it is at least `size(T)`.
     let mut f = Fixture::new();
@@ -1776,7 +1776,7 @@ fn terms_read_after_the_hypotheses_share_their_unknowns() {
     let (x, y, z) = (f.var(0), f.var(1), f.var(2));
     let (a, b, c) = (f.nat_of(x), f.nat_of(y), f.nat_of(z));
     let hypothesis = f.eq_nat(a, b);
-    // `nat(x)`, `succ(nat(y))` and `nat(z)`, each named by `Equal(Nat, t, t)`.
+    // `natural(x)`, `successor(natural(y))` and `natural(z)`, each named by `Equal(Natural, t, t)`.
     let succ = f.p.successor(b);
     let terms = [f.eq_nat(a, a), f.eq_nat(succ, succ), f.eq_nat(c, c)];
     let (mut cx, mut levels) = f.take_cx(&region);
@@ -1805,7 +1805,7 @@ fn terms_read_after_the_hypotheses_share_their_unknowns() {
         ]
     );
     assert!(out.problem.differ.is_empty());
-    // `nat(x)` and `nat(y)` are the unknowns of the hypothesis; `nat(z)` is
+    // `natural(x)` and `natural(y)` are the unknowns of the hypothesis; `natural(z)` is
     // a third one.
     let model: Vec<Rational> = [3u32, 3, 5]
         .iter()

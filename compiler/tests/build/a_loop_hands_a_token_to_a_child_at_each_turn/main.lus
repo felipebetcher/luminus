@@ -41,7 +41,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Ok(value = (rt = again)) = driver.block_on(fut = count(turns = 3, start = ticket), at = cell, rt = here, D = inline) else {
         .Error(reason) { .Error(reason) }
     };
-    (got = (left = n, t = back)) = memory.move_out(at = cell.result.ref);
+    (got = (left = n, t = back)) = memory.move_out(at = cell.result.pointer);
     match n == 0 {
         .Yes { puts(text = "the loop handed the ticket on to its end"); }
         .No { puts(text = "the loop ended early"); }

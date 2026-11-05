@@ -13,8 +13,8 @@ use crate::integer::IntegerType;
 ///
 /// # Invariants
 ///
-/// `start` and `len` index one side vector of the store, the one `T` names: a
-/// reader gives the slice `start..start + len` of it, and an empty slice when
+/// `start` and `count` index one side vector of the store, the one `T` names: a
+/// reader gives the slice `start..start + count` of it, and an empty slice when
 /// the run lies outside. A run stays valid until the store is rewound below
 /// its end. It is `Copy` whatever `T` is.
 pub struct Range<T> {
@@ -26,7 +26,7 @@ pub struct Range<T> {
 }
 
 impl<T> Range<T> {
-    /// The run of `len` neighbours that begins at `start`.
+    /// The run of `count` neighbours that begins at `start`.
     ///
     /// # Cost
     ///
@@ -104,7 +104,7 @@ pub enum Unfold {
 pub enum Term {
     /// A local variable, by de Bruijn index.
     Var(Ix),
-    /// A definition, an `extern` or an `axiom`.
+    /// A definition, an `external` or an `axiom`.
     Global(GlobalId),
     /// An inductive type former. It is applied with `App`.
     TypeCon(TypeConId),
@@ -140,7 +140,7 @@ pub enum Term {
     /// can read the marks of the fields. Conversion compares the fields only.
     Tuple(TermId, Range<TermId>),
     /// The field of a tuple or of a one-constructor value, by its number. The
-    /// name rides along so that an error can write `vector.len`.
+    /// name rides along so that an error can write `vector.count`.
     Proj(TermId, u32, Name),
     /// A `match`, with everything it needs in the store.
     Match(MatchId),
@@ -157,15 +157,15 @@ pub enum Term {
     /// store under the id.
     Decided(DecidedId),
     /// The array type `Array(T, n)`: the element type, then the length, a
-    /// `Nat` (`lang.md` 2.10).
+    /// `Natural` (`lang.md` 2.10).
     Array(TermId, TermId),
     /// `[a, b]`: the element type, then the elements. It is the prelude's
     /// `List` of them.
     List(TermId, Range<TermId>),
-    /// `[e; n]`: the element type, the element, then the count, a `Nat`. It is
+    /// `[e; n]`: the element type, the element, then the count, a `Natural`. It is
     /// the prelude's `replicate`.
     Repeat(TermId, TermId, TermId),
-    /// `const e`, and the argument of a key: the term written, then its value
+    /// `constant e`, and the argument of a key: the term written, then its value
     /// form. Evaluation, conversion and the backend read the value form; the
     /// term is kept so that the kernel can compute it again.
     Const(TermId, TermId),
@@ -244,7 +244,7 @@ pub enum Form {
     Arm(TermId, CtorId, u32),
     /// The address of a cell of a some-type, viewed at the parameters the
     /// access to it states: the address, then that access, which says the
-    /// cell holds `.Init(value)`. Its type is a `Ref` of the full type at
+    /// cell holds `.Initialized(value)`. Its type is a `Pointer` of the full type at
     /// the parameters `value` packs (`lang.md` 2.10, 3.4). It is the address
     /// itself: the parameters are erased, and the layout is the same at every
     /// one (section 5). The access stands erased and is not used.
@@ -265,24 +265,24 @@ pub enum Form {
     /// of the parameters it leaves out, or back: the access, then the
     /// some-type and those values, in order. It gives the access at the
     /// other type, at the same address and part (`lang.md` 2.10). An empty
-    /// cell stays `.Uninit`, at any values. A full cell is taken at the
+    /// cell stays `.Uninitialized`, at any values. A full cell is taken at the
     /// values its content packs and holds the value it packs, and taken back
     /// it packs them again. Nothing runs.
     Empty(TermId, Range<TermId>),
-    /// The bytes of a string literal, a `Str`: what the literal is in an
+    /// The bytes of a string literal, a `Text`: what the literal is in an
     /// erased position (`lang.md` 2.11).
     Bytes(StrId),
     /// The fact `Frozen` that holds of a string literal: its bytes are read
     /// through it, and nobody writes or frees them.
     Frozen(StrId),
-    /// `.ref` of a constant: the address of the value of that top-level
+    /// `.pointer` of a constant: the address of the value of that top-level
     /// definition in read-only static data (`lang.md` 2.15). It is a value
     /// form, and two of one definition are one address.
     ConstantRef(GlobalId),
     /// The fact `Frozen` that holds of the address of a constant: its value
     /// is read through it, and nobody writes or frees it (`lang.md` 4.6).
     ConstantFrozen(GlobalId),
-    /// `.ref` of a key or of a local constant: the address of that closed
+    /// `.pointer` of a key or of a local constant: the address of that closed
     /// value in read-only static data, which each copy of the body holds
     /// (`lang.md` 2.15). The type of the constant, then the value, which is
     /// checked against it: the value form of an array is a list. Two of one
@@ -371,7 +371,7 @@ pub enum SortClass {
     /// `tracked Type`: the types of class `tracked` or `ghost`, the types that
     /// are not in the program.
     Tracked,
-    /// `prop Type`: the claims, the types of class `prop` (`lang.md` 1.1).
+    /// `proposition Type`: the claims, the types of class `proposition` (`lang.md` 1.1).
     /// A claim is held, counted and erased as a type of class `ghost` is, so
     /// as a class it is `ghost`, and the sort holds only the types that are
     /// claims (rule 4 of `lang.md` 1.3).
@@ -392,7 +392,7 @@ impl SortClass {
             SortClass::One => "linear",
             SortClass::Many => "free",
             SortClass::Tracked => "tracked",
-            SortClass::Prop => "prop",
+            SortClass::Prop => "proposition",
         }
     }
 }
@@ -496,7 +496,7 @@ pub struct Binder {
     pub implicit: bool,
     /// How a call gives its argument. Conversion does not read it.
     pub role: Role,
-    /// True for a `const` binder, a key.
+    /// True for a `constant` binder, a key.
     pub key: bool,
     /// What stands for the argument when a call leaves it out, under the
     /// binders before this one. Conversion does not read it.
@@ -614,7 +614,7 @@ pub struct MatchData {
     /// A proof says nothing by its value, so a `match` on one reads the
     /// indices it takes apart from here: it takes the branch of the one
     /// constructor where those indices convert with the constructor's, as
-    /// Cast-Refl does (`lang.md` 1.5).
+    /// Cast-Reflexivity does (`lang.md` 1.5).
     pub of: Option<TermId>,
 }
 
@@ -623,7 +623,7 @@ pub struct MatchData {
 pub struct InPlace {
     /// The address of the cell, a term in the program.
     pub at: TermId,
-    /// The access to the cell, which states `.Init` of the scrutinee. It
+    /// The access to the cell, which states `.Initialized` of the scrutinee. It
     /// stands erased and is not used: the tag is read through it.
     pub access: TermId,
 }

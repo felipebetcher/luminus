@@ -1,11 +1,11 @@
 // The list of lang.md 2.8 can be empty: this loop has no test `a < b`,
-// and its one state is a `Switch`, which is none of `u64`, `Nat` and `List`.
+// and its one state is a `Switch`, which is none of `u64`, `Natural` and `List`.
 // So no candidate is tried, and the error says that the list is empty.
 // The marker is on the loop.
 
-pub Switch = type { pub Up, pub Down };
+public Switch = type { public Up, public Down };
 
-pub settle = function (start: Switch) -> Switch {
+public settle = function (start: Switch) -> Switch {
     loop (state: Switch = start) {   //~ ERROR LUS5005
         match state {
             .Up { self(state = .Down) }

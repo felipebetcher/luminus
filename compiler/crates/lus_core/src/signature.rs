@@ -37,7 +37,7 @@ pub struct GlobalDecl {
     pub name: Name,
     /// Its type, closed.
     pub ty: TermId,
-    /// Its body. `None` for an `extern`, or a forward declaration whose
+    /// Its body. `None` for an `external`, or a forward declaration whose
     /// definition has not come yet.
     pub body: Option<TermId>,
     /// `Opaque` for what may not end.
@@ -72,14 +72,14 @@ pub struct Compile {
 
 /// A cell of static memory (`lang.md` 2.2): what the definition that made it
 /// gave `memory.static`. The cell itself is a declared value of type
-/// `Ref(T)`, a name with no body, since its address is a new one that only
+/// `Pointer(T)`, a name with no body, since its address is a new one that only
 /// its type speaks of (`lang.md` 2.15).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct StaticCell {
     /// `T`, the type of what the cell holds, closed.
     pub ty: TermId,
     /// The value the cell holds when the program starts, closed: a value
-    /// form of `T`, or a `const` with the value form it computes to.
+    /// form of `T`, or a `constant` with the value form it computes to.
     pub value: TermId,
     /// The access to the cell, a declared value no name of a program
     /// reaches: it is in scope in `main` from its first statement
@@ -91,7 +91,7 @@ pub struct StaticCell {
 ///
 /// # Invariants
 ///
-/// `ctors` is in declaration order and only [`Signature::add_ctor`] fills it;
+/// `constructors` is in declaration order and only [`Signature::add_ctor`] fills it;
 /// [`Signature::add_type_con`] empties it. The position of a constructor in it
 /// is its `number`.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -106,9 +106,9 @@ pub struct TypeConDecl {
     pub level: LevelId,
     /// The class written in front of `type`, when one was. With none, the
     /// class comes from the fields of the constructors (`lang.md` 2.4). A
-    /// `prop type` writes `ghost` here and sets `claim`.
+    /// `proposition type` writes `ghost` here and sets `claim`.
     pub class: Option<Class>,
-    /// True for a `prop type`: its values are proofs, two of one claim are
+    /// True for a `proposition type`: its values are proofs, two of one claim are
     /// one value, and a `match` on one gives no data out of which
     /// constructor proved it (rule 4 of `lang.md` 1.3, 1.5).
     pub claim: bool,
@@ -124,7 +124,7 @@ pub struct TypeConDecl {
 ///
 /// # Invariants
 ///
-/// `number` is the position of the constructor in [`TypeConDecl::ctors`] of its
+/// `number` is the position of the constructor in [`TypeConDecl::constructors`] of its
 /// type, and [`Signature::add_ctor`] sets it. `fields` stands under the
 /// parameters of the type and `result_indices` under the parameters and the
 /// fields.
@@ -150,7 +150,7 @@ pub struct CtorDecl {
 /// Where a constructor is visible (`lang.md` 2.9).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub enum Visible {
-    /// In every module: the type and the constructor are `pub`.
+    /// In every module: the type and the constructor are `public`.
     #[default]
     Everywhere,
     /// In this module only, by its number in the run: the one that defines
@@ -379,9 +379,9 @@ impl Builtins {
 /// on literals (`lang.md` 2.11 and 2.15).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Computed {
-    /// `nat`, an integer of an unsigned type as a `Nat`.
+    /// `natural`, an integer of an unsigned type as a `Natural`.
     Nat,
-    /// `int`, an integer of either sign as an `Int`.
+    /// `integer`, an integer of either sign as an `Integer`.
     Int,
     /// An operation an operator stands for.
     Operation(Operation),
@@ -393,7 +393,7 @@ pub enum Computed {
     Conversion(usize),
     /// An operation called by name that is no wrapping or checked form.
     Named(Named),
-    /// `bits_of`, the bits of a float as a `Nat`.
+    /// `bits_of`, the bits of a float as a `Natural`.
     BitsOf,
     /// An operation of `floats.lus` that runs.
     Float(FloatOp),
@@ -405,7 +405,7 @@ impl Computed {
     /// of the source and of the target of a conversion, and the width alone
     /// of a named operation on unsigned values only, and the precision of
     /// an operation on floats with the sign and the width of the integer of
-    /// a conversion. `nat` and `int` read the keys off their literal, which
+    /// a conversion. `natural` and `integer` read the keys off their literal, which
     /// comes last, and `bits_of` reads its precision with its float.
     ///
     /// # Cost
@@ -426,23 +426,23 @@ impl Computed {
 /// The proofs the equations of `lang.md` 2.15 put in a `Decision` or a `Result`
 /// of a machine extern applied to literals. Each is a decided hole whose goal
 /// is a function of the extern's parameters, so the proof at one call is it
-/// applied to the literals: the equation is part of what the `extern`
+/// applied to the literals: the equation is part of what the `external`
 /// asserts, as its type is.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub struct Equations {
-    /// `lt` of `a` and `b` is `.Yes` of this when `a < b`.
+    /// `less` of `a` and `b` is `.Yes` of this when `a < b`.
     pub lt_yes: Option<DecidedId>,
-    /// `lt` of `a` and `b` is `.No` of this when `a >= b`.
+    /// `less` of `a` and `b` is `.No` of this when `a >= b`.
     pub lt_no: Option<DecidedId>,
-    /// `le` of `a` and `b` is `.Yes` of this when `a <= b`.
+    /// `less_or_equal` of `a` and `b` is `.Yes` of this when `a <= b`.
     pub le_yes: Option<DecidedId>,
-    /// `le` of `a` and `b` is `.No` of this when `a > b`.
+    /// `less_or_equal` of `a` and `b` is `.No` of this when `a > b`.
     pub le_no: Option<DecidedId>,
-    /// `eq` of `a` and `b` is `.No` of this when `a != b`.
+    /// `equal` of `a` and `b` is `.No` of this when `a != b`.
     pub eq_no: Option<DecidedId>,
-    /// `ne` of `a` and `b` is `.Yes` of this when `a != b`.
+    /// `not_equal` of `a` and `b` is `.Yes` of this when `a != b`.
     pub ne_yes: Option<DecidedId>,
-    /// `ne` of `a` and `b` is `.No` of this when `a == b`.
+    /// `not_equal` of `a` and `b` is `.No` of this when `a == b`.
     pub ne_no: Option<DecidedId>,
     /// A checked form is `.Error` of its own when what its operator owes does
     /// not hold of the two literals, in the order of `Builtins::checked`
@@ -502,7 +502,7 @@ enum Undo {
 ///
 /// # Invariants
 ///
-/// `globals`, `type_cons` and `ctors` are the lengths of the three vectors at the
+/// `globals`, `type_cons` and `constructors` are the lengths of the three vectors at the
 /// mark, `builtins` the table at the mark, and `undo` the length of the log. It
 /// is valid for the signature it was taken from, while no rewind has gone
 /// below it.
@@ -574,7 +574,7 @@ pub struct Signature {
     /// The module each global is defined in, by its number in the run, for
     /// the constructors it sees (`lang.md` 2.9).
     modules: BTreeMap<GlobalId, u32>,
-    /// The functions whose result is `const U`: they run in the checker at
+    /// The functions whose result is `constant U`: they run in the checker at
     /// every call (`lang.md` 2.15).
     checker_runs: BTreeSet<GlobalId>,
     /// The declared C functions written with `...`, each with how many of
@@ -597,7 +597,7 @@ pub struct Signature {
     statics: BTreeMap<GlobalId, StaticCell>,
     /// The cell each access to a cell of static memory is the access to.
     static_accesses: BTreeMap<GlobalId, GlobalId>,
-    /// The declared values whose type is a `Ref(T)`, each with its `Device`
+    /// The declared values whose type is a `Pointer(T)`, each with its `Device`
     /// (`lang.md` 4.2).
     devices: BTreeMap<GlobalId, GlobalId>,
     /// The declared value each such `Device` is the `Device` of.
@@ -653,7 +653,7 @@ impl Signature {
     }
 
     /// The definitional height of a global: `ghost` for one that does not unfold,
-    /// an `extern` or an opaque definition, and one more than the highest
+    /// an `external` or an opaque definition, and one more than the highest
     /// global its body names for any other. A global met again while its
     /// own height is asked counts as `ghost`. Conversion unfolds the higher of two
     /// calls first, so that the two meet at one head before either unfolds
@@ -916,7 +916,7 @@ impl Signature {
     }
 
     /// Marks a function as one the checker runs, because its result is
-    /// written `const U` (`lang.md` 2.15). The elaborator says so as it
+    /// written `constant U` (`lang.md` 2.15). The elaborator says so as it
     /// declares the global, so a rewind to before the declaration takes it
     /// back with the global.
     ///
@@ -935,7 +935,7 @@ impl Signature {
         Ok(())
     }
 
-    /// True when the global is a function whose result is `const U`.
+    /// True when the global is a function whose result is `constant U`.
     pub fn runs_in_checker(&self, id: GlobalId) -> bool {
         self.checker_runs.contains(&id)
     }
@@ -1023,7 +1023,7 @@ impl Signature {
         self.statics.iter().map(|(id, cell)| (*id, cell))
     }
 
-    /// Gives a declared value whose type is a `Ref(T)` its `Device`, a
+    /// Gives a declared value whose type is a `Pointer(T)` its `Device`, a
     /// declared value no name of a program reaches (`lang.md` 4.2). The
     /// elaborator says so as it declares the `Device`, so a rewind to before
     /// the declaration takes it back with it.
@@ -1575,7 +1575,7 @@ impl Signature {
     }
 
     /// The names the checker treats specially, to set them as the prelude and
-    /// `machine.lus` are read. It empties every class formula: `Str`
+    /// `machine.lus` are read. It empties every class formula: `Text`
     /// decides a class.
     ///
     /// # Cost

@@ -6,7 +6,7 @@
 // and is checked against that type, which it meets, so the call owes nothing
 // and the declaration holds the only error.
 
-extern double: ghost function (x: u64) -> u64;   //~ ERROR LUS6001
+external double: ghost function (x: u64) -> u64;   //~ ERROR LUS6001
 
 bad = function (x: u64) -> u64 {
     double(x)

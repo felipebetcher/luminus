@@ -40,7 +40,7 @@ take = function (done: List(Event), host: Host(done), file: Descriptor, open: Op
     -> (host: Host(append(_, done)), open) {
     system.wait_readable(file, milliseconds = 5000);
     buffer: Array(u8, 16) = [0; 16];
-    (result) = system.receive_bytes(file, buffer = buffer.ref, size = 16);
+    (result) = system.receive_bytes(file, buffer = buffer.pointer, size = 16);
     match result {
         .Ok(value = .Came(count)) {
             match count == 4 {
@@ -61,7 +61,7 @@ take = function (done: List(Event), host: Host(done), file: Descriptor, open: Op
 send = function (done: List(Event), host: Host(done), file: Descriptor, waits: system.Waits, open: Open(file, waits), may: system.May(waits))
     -> (host: Host(append(_, done)), open, may) {
     text = ping;
-    match system.send_bytes(file, buffer = text.ref, count = 4).result {
+    match system.send_bytes(file, buffer = text.pointer, count = 4).result {
         .Ok(value = .Wrote(written)) {
             match written == 4 {
                 .Yes { puts(text = "sent four bytes"); }
@@ -94,7 +94,7 @@ talk = function (
     puts(text = "accepted a non-blocking connection");
     // Nothing was sent yet.
     buffer: Array(u8, 16) = [0; 16];
-    match system.receive_bytes(file = server, buffer = buffer.ref, size = 16).result {
+    match system.receive_bytes(file = server, buffer = buffer.pointer, size = 16).result {
         .Ok { puts(text = "bytes came from nowhere"); }
         .Error(reason) { said(error = reason); }
     };
@@ -115,7 +115,7 @@ talk = function (
         }
     };
     take(file = client);
-    match system.receive_bytes(file = client, buffer = buffer.ref, size = 16).result {
+    match system.receive_bytes(file = client, buffer = buffer.pointer, size = 16).result {
         .Ok(value = .Came(count)) {
             match count == 0 {
                 .Yes { puts(text = "the client sees the end"); }

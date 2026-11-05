@@ -194,7 +194,7 @@ impl<'r> Lowering<'_, 'r> {
 
     /// The address a name with no body is: the data symbol of a cell of
     /// static memory, or the symbol the linker gives a declared value of
-    /// type `Ref(T)` (`lang.md` 2.2 and 5).
+    /// type `Pointer(T)` (`lang.md` 2.2 and 5).
     fn address_named(
         &mut self,
         leaves: &mut Leaves<'r>,

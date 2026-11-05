@@ -3,7 +3,7 @@
 //
 // A trait is a record over the type it constrains, and an instance is a value
 // of it (lang.md 4.7). There is no instance search: a function that needs
-// an order takes one as a key, `ord: const Ord(T)`, the call names it or it is
+// an order takes one as a key, `ord: constant Ord(T)`, the call names it or it is
 // found from the other arguments, and the function is compiled once per
 // instance, so every call through a field is direct (lang.md 2.15).
 //
@@ -13,37 +13,37 @@
 // type of `lt`, the laws as holes decided under their parameters (lang.md 3.1).
 // An order that is not arithmetic gives them by name.
 //
-// `lt` and `eq` are code addresses, so Ord is of class `free`, and `free` before
+// `lt` and `equal` are code addresses, so Ord is of class `free`, and `free` before
 // `type` says so: in the program an Ord is two words.
 
-pub Ord = free type (T: Type) {
-    pub Ord(
+public Ord = free type (T: Type) {
+    public Ord(
         less: function (a: T, b: T) -> ghost Type,
         lt: function (a: T, b: T) -> Decision(less(a, b)),
-        eq: function (a: T, b: T) -> Decision(a == b),
+        equal: function (a: T, b: T) -> Decision(a == b),
         transitivity: function (a: T, b: T, c: T, ab: less(a, b), bc: less(b, c)) -> less(a, c),
-        total: function (a: T, b: T, no_lt: Not(less(a, b)), no_eq: a != b) -> less(b, a),
+        total: function (a: T, b: T, no_less: Not(less(a, b)), no_equal: a != b) -> less(b, a),
     ),
 };
 
 // The order of machine integers, one instance for each type. `less` is
-// Lt(nat(a), nat(b)) on an unsigned type and IntLt(int(a), int(b)) on a signed
+// NaturalLess(natural(a), natural(b)) on an unsigned type and IntegerLess(integer(a), integer(b)) on a signed
 // one, and the two laws are arithmetic. An instance is named `of_` and its
 // type: a definition named `u64` would hide the prelude's u64 in its own
-// signature. Each lambda is one comparison, `lt` and `eq` of machine.lus at
+// signature. Each lambda is one comparison, `lt` and `equal` of machine.lus at
 // the sign and the width of its type.
-pub of_u8: Ord(u8) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
-pub of_u16: Ord(u16) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
-pub of_u32: Ord(u32) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
-pub of_u64: Ord(u64) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
-pub of_i8: Ord(i8) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
-pub of_i16: Ord(i16) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
-pub of_i32: Ord(i32) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
-pub of_i64: Ord(i64) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+public of_u8: Ord(u8) = .Ord(lt = function (a, b) { a < b }, equal = function (a, b) { a == b });
+public of_u16: Ord(u16) = .Ord(lt = function (a, b) { a < b }, equal = function (a, b) { a == b });
+public of_u32: Ord(u32) = .Ord(lt = function (a, b) { a < b }, equal = function (a, b) { a == b });
+public of_u64: Ord(u64) = .Ord(lt = function (a, b) { a < b }, equal = function (a, b) { a == b });
+public of_i8: Ord(i8) = .Ord(lt = function (a, b) { a < b }, equal = function (a, b) { a == b });
+public of_i16: Ord(i16) = .Ord(lt = function (a, b) { a < b }, equal = function (a, b) { a == b });
+public of_i32: Ord(i32) = .Ord(lt = function (a, b) { a < b }, equal = function (a, b) { a == b });
+public of_i64: Ord(i64) = .Ord(lt = function (a, b) { a < b }, equal = function (a, b) { a == b });
 
 // The larger of two values, for every instance. `a` and `b` are read by `lt`
 // and one of them is returned, so T is copied: `free Type`.
-pub max = function (T: free Type, ord: const Ord(T), a: T, b: T) -> T {
+public machine_integer_maximum = function (T: free Type, ord: constant Ord(T), a: T, b: T) -> T {
     match ord.lt(a, b) {
         .Yes { b }
         .No { a }

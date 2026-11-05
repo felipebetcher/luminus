@@ -8,16 +8,16 @@ Pair = free type (T: free Type) {
     Pair(left: T, right: T),
 };
 
-extern byte_in: function () -> u8;
+external byte_in: function () -> u8;
 
-grow = function (T: free Type, n: u64, x: T, fuel: Accessible(Lt, n) = nat_well_founded()) -> u64 {
+grow = function (T: free Type, n: u64, x: T, fuel: Accessible(NaturalLess, n) = every_natural_is_accessible()) -> u64 {
     .Yes = 0 < n else {
         .No { 0 }
     };
     self(n = n - 1, x = .Pair(left = x, right = x), T = Pair(T), fuel = fuel.below(_))   //~ ERROR LUS6004
 };
 
-pub main = function (host: Host(.Nil)) -> Exited {
+public main = function (host: Host(.Nil)) -> Exited {
     first: u8 = byte_in();
     exit(status = grow(n = 3, x = first, T = u8))
 };

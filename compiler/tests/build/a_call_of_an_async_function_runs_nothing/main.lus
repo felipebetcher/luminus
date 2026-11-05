@@ -26,7 +26,7 @@ nap = async function (times: u64) -> u64 {
     times
 };
 
-// With no parameters the future holds `.Args`.
+// With no parameters the future holds `.Arguments`.
 rest = async function () -> u64 {
     (until) = wake_at(duration = short);
     .Sleep(result = slept) = driver.sleep_until(until).await;
@@ -38,11 +38,11 @@ rest = async function () -> u64 {
 };
 
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
-    .Future(args = held) = nap(times = 3);
+    .Future(arguments = held) = nap(times = 3);
     match held.times == 3 {
         .Yes { puts(text = "the future holds its arguments, and nothing ran"); }
         .No { puts(text = "the future holds other arguments"); }
     };
-    .Future(args = none) = rest();
+    .Future(arguments = none) = rest();
     .Ok(value = { })
 };

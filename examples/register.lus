@@ -1,7 +1,7 @@
 // register.lus
 // A cell that the linker gives, read and written as a register.
 //
-// A register is a declared value whose type is a Ref: the name is an address
+// A register is a declared value whose type is a Pointer: the name is an address
 // the linker resolves, and the right to use it is its Device, in scope in
 // `main` from its first statement, whole and with no name (lang.md 4.2).
 // `device.read` is a volatile load and `device.write` a volatile store: each
@@ -17,9 +17,9 @@
 
 (Host, puts) = std.effects;
 device = std.device;
-(Ref) = std.memory;
+(Pointer) = std.memory;
 
-extern environ: Ref(u64);
+external environ: Pointer(u64);
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
     before = device.read(at = environ).got;

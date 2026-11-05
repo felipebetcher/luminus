@@ -1,8 +1,8 @@
 //! Memory where an address is a value (`lang.md` 2.10 and 2.11): the
-//! literals of a `Part`, the steps `.ref` and `.deref`, a local with an
+//! literals of a `Part`, the steps `.pointer` and `.dereference`, a local with an
 //! address, and a read and a write through an address.
 //!
-//! Everything here is taken where the library declares `Ref` in
+//! Everything here is taken where the library declares `Pointer` in
 //! `std.memory`. A library that declares none has no memory.
 //!
 //! An address gives no right: a read and a write through it are calls of the
@@ -40,7 +40,7 @@ use crate::holes::Asked;
 use crate::hypotheses::Anonymous;
 use crate::tokens::Request;
 
-/// Whether the library declares `Ref`: an address is then a value, and the
+/// Whether the library declares `Pointer`: an address is then a value, and the
 /// right to use it a token (`lang.md` 2.10).
 pub fn addresses_are_values<'r>(ctx: &Ctx<'_, 'r>) -> bool {
     ctx.cx()
@@ -480,12 +480,12 @@ pub struct State<'r> {
     /// The cells that ended before what is being elaborated, innermost
     /// last, by the level of each cell and the name of its local.
     ended: Vec<(Lvl, Name)>,
-    /// The contents brought to `.Init` of a value whose scope is open,
+    /// The contents brought to `.Initialized` of a value whose scope is open,
     /// innermost last (`lang.md` 4.6).
     opened: Vec<Opened<'r>>,
 }
 
-/// A content of a cell brought to `.Init` of a value (`lang.md` 4.6): the
+/// A content of a cell brought to `.Initialized` of a value (`lang.md` 4.6): the
 /// type of the cell, what the cell held, what it holds from there on, and
 /// the proof that the two are equal. A mend that finds the cell still
 /// holding the second gives back the first.
@@ -684,7 +684,7 @@ pub struct CellPlace<'r> {
 const END_OF: &str = "} of ";
 
 /// The names the fields of what a cell gives are written with.
-const CELL_FIELDS: [&str; 3] = ["ref", "access", "frame"];
+const CELL_FIELDS: [&str; 3] = ["pointer", "access", "frame"];
 
 /// Each local with an address in scope: the level its value was bound at,
 /// then the level of what its cell gave.
@@ -858,13 +858,13 @@ pub(crate) fn var<'r>(ctx: &mut Ctx<'_, 'r>, level: Lvl, origin: Origin) -> Elab
     Ok(ctx.add(Term::Var(ix), origin))
 }
 
-/// What an address of this type points to, when it is a `Ref(T)`.
+/// What an address of this type points to, when it is a `Pointer(T)`.
 pub fn pointee<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Value<'r>>> {
     let forced = ctx.force(ty)?;
     Ok(lus_core::check::tokens::pointee(ctx.cx(), &forced, 0)?)
 }
 
-/// `Ref(ty)`.
+/// `Pointer(ty)`.
 pub(crate) fn ref_of<'r>(ctx: &Ctx<'_, 'r>, ty: Value<'r>) -> Elab<'r, Value<'r>> {
     Ok(lus_core::check::tokens::ref_of(ctx.cx(), ty, 0)?)
 }
@@ -925,7 +925,7 @@ pub(crate) fn form_judged<'r>(
     )?)
 }
 
-/// `u64` of `machine.lus`, the type of an index: `Integer(.Unsigned, .W64)`.
+/// `u64` of `machine.lus`, the type of an index: `MachineInteger(.Unsigned, .Bits64)`.
 fn index_type<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, Value<'r>> {
     Ok(integer_type_value(ctx.cx(), IntegerType::U64, 0)?)
 }
@@ -969,7 +969,7 @@ pub fn scope_leaves<'r>(ctx: &Ctx<'_, 'r>, block: ExprId) -> Rc<[ExprId]> {
 }
 
 /// The local a path starts at, and whether the path is the local alone,
-/// when it goes through no `.deref`.
+/// when it goes through no `.dereference`.
 fn root_of<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> Option<(Symbol, bool)> {
     let mut at = expr;
     let mut alone = true;
@@ -986,7 +986,7 @@ fn root_of<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> Option<(Symbol, bool)> {
     None
 }
 
-/// Whether `.ref` is taken of the local, or of a part of it, under these
+/// Whether `.pointer` is taken of the local, or of a part of it, under these
 /// nodes. A local that is an address is only gone through by a longer path.
 fn address_taken<'r>(ctx: &Ctx<'_, 'r>, sym: Symbol, is_ref: bool, nodes: &[NodeId]) -> bool {
     let Some(ast) = ctx.ast() else {
@@ -1007,7 +1007,7 @@ fn address_taken<'r>(ctx: &Ctx<'_, 'r>, sym: Symbol, is_ref: bool, nodes: &[Node
     false
 }
 
-/// Whether a type holds an `Array` that is not behind a `Ref`.
+/// Whether a type holds an `Array` that is not behind a `Pointer`.
 fn holds_array<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>, rec: u32) -> Elab<'r, bool> {
     if rec > 16 {
         return Ok(false);
@@ -1037,8 +1037,8 @@ fn holds_array<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>, rec: u32) -> Elab<'r, 
 pub type Rest<'a, 'r> = &'a mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>;
 
 /// Makes a cell of each local bound since `first` that has an address
-/// (`lang.md` 2.10): one whose `.ref` is taken under `nodes`, its scope, or
-/// whose type holds an `Array` not behind a `Ref`. The cell is bound in
+/// (`lang.md` 2.10): one whose `.pointer` is taken under `nodes`, its scope, or
+/// whose type holds an `Array` not behind a `Pointer`. The cell is bound in
 /// front of what `body` makes and written with the value of the local, so
 /// its whole access is in scope from there with no name. `leaves` are the
 /// expressions that give the value of the scope.
@@ -1160,7 +1160,7 @@ fn cells<'r>(
     let known = ctx.memory_now().cells.len();
     let made: Elab<_> = (|ctx: &mut Ctx<'_, 'r>| {
         // The cell has the type of the local with its erased value
-        // parameters left out, so `x.ref` is a `Ref` of that some-type, and
+        // parameters left out, so `x.pointer` is a `Pointer` of that some-type, and
         // the cell takes any value of it (`lang.md` 2.10).
         let held = match crate::some::of_type(ctx, ty, origin)? {
             Some(some) => some,
@@ -1252,7 +1252,7 @@ pub(crate) fn binding<'r>(
 
 /// Ends the cell of each local whose scope gives its value at `leaf`, in
 /// front of what `body` makes (`lang.md` 2.10): the innermost first. The
-/// access is asked whole, with a content that is `.Uninit` or of class `free`
+/// access is asked whole, with a content that is `.Uninitialized` or of class `free`
 /// (LUS4019, LUS4006), and the end uses it.
 pub fn end_cells<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -1306,16 +1306,16 @@ fn ends<'r>(
     let text = ctx.text_of(cell.name);
     let at = cell_field(ctx, cell.cell, CELL_AT, origin)?;
     let at = ctx.eval(at)?;
-    // An array whose cells are not of class `free` is asked `.Uninit`: where
-    // each of its cells is `.Uninit`, the request gathers them, as any
-    // request that asks `.Uninit` does (`lang.md` 2.10, 4.6). The move is
+    // An array whose cells are not of class `free` is asked `.Uninitialized`: where
+    // each of its cells is `.Uninitialized`, the request gathers them, as any
+    // request that asks `.Uninitialized` does (`lang.md` 2.10, 4.6). The move is
     // written here, and the end asked again under it. Where the array holds
     // something else, the end asks what it holds, and says why that cannot
     // end.
     let gathers = matches!(ctx.force(&cell.ty)?, Value::Array(_))
         && crate::roles::class_here(ctx, &cell.ty)? != Class4::Many;
-    // A variant of a class not `free` is asked `.Uninit` too: where its access
-    // states its constructor, the cell is cut and mended to `.Uninit` from
+    // A variant of a class not `free` is asked `.Uninitialized` too: where its access
+    // states its constructor, the cell is cut and mended to `.Uninitialized` from
     // the fields of that constructor (`lang.md` 2.10, 4.6).
     let empties = !gathers
         && lus_core::check::tokens::variant(ctx.cx(), &cell.ty, 0)?
@@ -1520,7 +1520,7 @@ pub(crate) fn is_whole<'r>(ctx: &mut Ctx<'_, 'r>, part: &Value<'r>) -> Elab<'r, 
     crate::call::converts_as_is(ctx, part, &whole)
 }
 
-/// Whether a content is `.Uninit`.
+/// Whether a content is `.Uninitialized`.
 pub(crate) fn is_uninit<'r>(ctx: &Ctx<'_, 'r>, content: &Value<'r>) -> Elab<'r, bool> {
     let uninit = ctx
         .cx()
@@ -1530,7 +1530,7 @@ pub(crate) fn is_uninit<'r>(ctx: &Ctx<'_, 'r>, content: &Value<'r>) -> Elab<'r, 
     Ok(matches!(ctx.force(content)?, Value::Ctor(id, _) if Some(id) == uninit))
 }
 
-/// What a full content holds: `v` of `.Init(v)`.
+/// What a full content holds: `v` of `.Initialized(v)`.
 pub(crate) fn held_value<'r>(
     ctx: &Ctx<'_, 'r>,
     content: &Value<'r>,
@@ -1655,7 +1655,7 @@ fn probe<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, rec: u32) -> Elab<'r, Probe<'r
 }
 
 /// Whether a path names a cell in memory: a local with an address, the
-/// `.deref` of an address, or a step that goes through a `Ref`
+/// `.dereference` of an address, or a step that goes through a `Pointer`
 /// (`lang.md` 2.10).
 pub fn is_memory<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> bool {
     addresses_are_values(ctx) && matches!(probe(ctx, expr, 0), Ok(Probe::Cell))
@@ -1757,7 +1757,7 @@ fn with_place<'r>(
                         ctx.loc_of_span(span),
                         format!("write `{path}.{name}`: the step goes through the address"),
                     )
-                    .with_data("name", Data::str("deref")),
+                    .with_data("name", Data::str("dereference")),
                 ));
             }
             with_base(ctx, base, front, &mut |ctx, place| {
@@ -2063,11 +2063,11 @@ fn stated_field<'r>(
 
 /// The access a `match` on an address reads the tag through (`lang.md`
 /// 2.6): the unused access in scope at `at`, with nothing taken, and the
-/// value its content `.Init(v)` holds. Where the access is inside a token
+/// value its content `.Initialized(v)` holds. Where the access is inside a token
 /// around it, or its content is no constructor, the move that brings it out
 /// or opens it is asked first, as a read asks it (4.6), and the statement
 /// is read again under it. With no access at `at`, the shell a cut left
-/// there is read, where its content is `.Init(v)` and it holds the tag
+/// there is read, where its content is `.Initialized(v)` and it holds the tag
 /// (`lang.md` 2.10), before any move. LUS4018 where neither is at `at`.
 pub(crate) fn place_of_match<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -2164,10 +2164,10 @@ pub(crate) fn place_of_match<'r>(
 }
 
 /// The shell in scope at `at` that a `match` on the address reads the tag
-/// through (`lang.md` 2.10), with the value its content `.Init(v)` holds.
+/// through (`lang.md` 2.10), with the value its content `.Initialized(v)` holds.
 /// `None` where no shell is at `at`. LUS4018, reported where no move brings
 /// an access either, where the shell is there and gives no tag: its content
-/// is no `.Init`, so it states no constructor, or the layout of the cell
+/// is no `.Initialized`, so it states no constructor, or the layout of the cell
 /// keeps the tag where the shell holds no byte.
 fn through_shell<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -2197,7 +2197,7 @@ fn through_shell<'r>(
                 ctx.loc(origin),
                 format!(
                     "a `match` on `{place}` reads the tag of its cell, and there is no access \
-                     to it here: the shell `{}` holds `{shown}`, which is no `.Init`, so it \
+                     to it here: the shell `{}` holds `{shown}`, which is no `.Initialized`, so it \
                      says nothing of the tag",
                     token.text
                 ),
@@ -2259,7 +2259,7 @@ fn through_shell<'r>(
 
 /// The constructor of a variant that the token in scope at `at` states, with
 /// nothing taken: the access to the cell, or the shell its cut left, whose
-/// content is `.Init` of a constructor applied (`lang.md` 2.10).
+/// content is `.Initialized` of a constructor applied (`lang.md` 2.10).
 pub(crate) fn stated_constructor<'r>(
     ctx: &mut Ctx<'_, 'r>,
     at: &Value<'r>,
@@ -2290,7 +2290,7 @@ pub(crate) fn stated_constructor<'r>(
     Ok(None)
 }
 
-/// LUS2011: `.deref` on what is no address.
+/// LUS2011: `.dereference` on what is no address.
 fn points_to_nothing<'r>(
     ctx: &mut Ctx<'_, 'r>,
     base: ExprId,
@@ -2310,7 +2310,7 @@ fn points_to_nothing<'r>(
             ctx.loc_of_span(span),
             format!("`{path}` points to nothing: its type is `{shown}`"),
         )
-        .with_data("name", Data::str("deref"))
+        .with_data("name", Data::str("dereference"))
         .with_data("type", Data::str(shown)),
     )
 }
@@ -2336,8 +2336,8 @@ fn with_value<'r>(
     })
 }
 
-/// The place the base of a step names: the cell a `Ref` points to, at any
-/// depth. A `Ref` held in memory is read on the way (`lang.md` 2.10).
+/// The place the base of a step names: the cell a `Pointer` points to, at any
+/// depth. A `Pointer` held in memory is read on the way (`lang.md` 2.10).
 fn with_base<'r>(
     ctx: &mut Ctx<'_, 'r>,
     base: ExprId,
@@ -2484,9 +2484,9 @@ fn materialized<'r>(
 }
 
 /// The address of an element where nothing binds a call of `index`: in an
-/// erased position, `buf[i].ref` in a type. It is `at_cell(at, nat(i))`,
+/// erased position, `buffer[i].pointer` in a type. It is `at_cell(at, natural(i))`,
 /// the name a cut gives the cell (`lang.md` 2.10), so a token is found at it
-/// as at any cell. The bound `x[i].ref` owes is decided here (`lang.md`
+/// as at any cell. The bound `x[i].pointer` owes is decided here (`lang.md`
 /// 3.1); `at_cell` takes no proof, so the term keeps none. In code a
 /// statement binds `index` in front (`lang.md` 2.7), so code never gets
 /// here.
@@ -2734,7 +2734,7 @@ fn with_read<'r>(
     then: Then<'_, 'r, (Lvl, Value<'r>)>,
 ) -> Elab<'r, TermId> {
     // Where nothing is bound, a path only computes an address. In an erased
-    // position it goes through no `Ref` held in memory (`lang.md` 2.10).
+    // position it goes through no `Pointer` held in memory (`lang.md` 2.10).
     let Some(expected) = front else {
         return Err(match ctx.position() {
             Position::Erased => through_an_address(ctx.loc(origin), place.text),
@@ -2812,7 +2812,7 @@ fn with_read<'r>(
 
 /// What the steps of `lang.md` 3.1 say the content at the index of a read
 /// is: the type of the cells, the content as the read writes it, the value
-/// it holds, and the proof that it is `.Init` of that value.
+/// it holds, and the proof that it is `.Initialized` of that value.
 struct KnownAt<'r> {
     elem: Value<'r>,
     held: Value<'r>,
@@ -2868,7 +2868,7 @@ fn content_at_index<'r>(
 /// brought to a constructor by the steps of `lang.md` 3.1, and the value
 /// read is what that constructor holds. The equation the read gives, at the
 /// local `same`, is joined with the one the steps prove, in front of what
-/// `rest` makes: `.Init(got)` is then `.Init(v)`, which `rest` takes apart.
+/// `rest` makes: `.Initialized(got)` is then `.Initialized(v)`, which `rest` takes apart.
 fn known_at_index<'r>(
     ctx: &mut Ctx<'_, 'r>,
     known: &KnownAt<'r>,
@@ -2886,7 +2886,7 @@ fn known_at_index<'r>(
     ) else {
         return rest(ctx);
     };
-    // trans(Content(T), .Init(got), content, .Init(v), same, steps)
+    // trans(Content(T), .Initialized(got), content, .Initialized(v), same, steps)
     let elem = known.elem;
     let content_ty = Value::TypeCon(content, ctx.cx().region().run(vec![elem]));
     let read = Value::Ctor(init, ctx.cx().region().run(vec![elem, Value::var(got)]));
@@ -3013,12 +3013,12 @@ pub(crate) fn pending_full<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, ()> {
 
 /// The proof that the cell a read asks is full, which the steps of the
 /// contents decide where the read stands (`lang.md` 3.1). A cell that is
-/// `.Uninit`, or that nothing says holds a value, is LUS4005.
+/// `.Uninitialized`, or that nothing says holds a value, is LUS4005.
 fn full<'r>(ctx: &mut Ctx<'_, 'r>, made: &Applied<'r>, text: &str, origin: Origin) -> Elab<'r, ()> {
     let Some((unknown, goal)) = made.argument(ctx, "full") else {
         return Ok(());
     };
-    // A content that is `.Init(v)` is full by its one constructor, where
+    // A content that is `.Initialized(v)` is full by its one constructor, where
     // every cell of every array in `v` is (`lang.md` 3.1).
     if let Value::TypeCon(_, args) = ctx.force(&goal)?
         && let [cell, content] = args.as_ref()
@@ -3074,7 +3074,7 @@ fn full<'r>(ctx: &mut Ctx<'_, 'r>, made: &Applied<'r>, text: &str, origin: Origi
             return ctx.unify(origin, &proof, &unknown);
         }
     }
-    // A split may give each side `.Init` of a value of its own: the cell is
+    // A split may give each side `.Initialized` of a value of its own: the cell is
     // full when each value is filled, and the read gives no one value
     // (`lang.md` 3.1).
     if let Some(proof) = full_by_sides(ctx, made, &goal, origin)? {
@@ -3179,9 +3179,9 @@ fn full<'r>(ctx: &mut Ctx<'_, 'r>, made: &Applied<'r>, text: &str, origin: Origi
 }
 
 /// The proof of the goal `Full(T, content)` where the steps of the contents
-/// split on an equality of indices and each side holds `.Init` of a value of
+/// split on an equality of indices and each side holds `.Initialized` of a value of
 /// its own (`lang.md` 3.1): `Filled` of each value is decided here, and the
-/// proof is the `match` of the split. `None` where a side gives no `.Init`
+/// proof is the `match` of the split. `None` where a side gives no `.Initialized`
 /// or its value is not known to be filled.
 fn full_by_sides<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -3229,7 +3229,7 @@ fn full_by_sides<'r>(
 /// The proof that a cell of a filled array is full, where the steps of the
 /// contents give no constructor: an array in hand at an index that is not
 /// known (`lang.md` 2.10, 3.1). Every cell of a value in hand is full, so
-/// `filled_at` of the prelude takes the proof of `Filled` of the array,
+/// `content_of_filled_cells_is_full` of the prelude takes the proof of `Filled` of the array,
 /// `held` of it among others, and the bound of the index. `None` where the
 /// content is no cell of a list whose type is an array, or where either
 /// premise is not decided.
@@ -3332,7 +3332,7 @@ fn full_in_hand<'r>(
 }
 
 /// The proof that a content of a cell of `cell`, no constructor, is full,
-/// which `full_parts` of the prelude takes apart to bring it to `.Init` of a
+/// which `full_content_is_initialized_filled_value` of the prelude takes apart to bring it to `.Initialized` of a
 /// value (`lang.md` 4.6). The steps of 3.1 are tried first, with `Filled`
 /// of the value they reach; then a cell of an array in hand. `None` for a
 /// constructor, and where neither is decided now: nothing waits on an
@@ -3410,7 +3410,7 @@ struct SideNotFull {
 }
 
 /// Where a content is a `match` on a local, as the content a split by case
-/// leaves is (`lang.md` 4.6), the first case whose content is no `.Init`.
+/// leaves is (`lang.md` 4.6), the first case whose content is no `.Initialized`.
 /// The read asks `Full` of the content under each case, and that case is
 /// where the goal fails: LUS4005 says what the content is stuck on
 /// (`lang.md` 8).
@@ -3631,7 +3631,7 @@ fn split_too_often<'r>(
 
 /// What the checker knows of the content of the array a read at an index
 /// goes through (`lang.md` 2.10): it is as many cells as the array has,
-/// by `array_len` of `memory.lus`. It is the fact a step over that content
+/// by `array_length` of `memory.lus`. It is the fact a step over that content
 /// asks its bounds under.
 fn length_of_cells<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -3666,7 +3666,7 @@ fn length_of_cells<'r>(
     let call = ctx.add(Term::App(head, range), origin);
     let mut calls = vec![call];
     // A write leaves `update` in the content, and a list with one cell
-    // written is as long as it was: `length_update` of the prelude says so
+    // written is as long as it was: `update_keeps_length` of the prelude says so
     // of each write, down to the content the writes started from.
     let builtins = *ctx.cx().signature().builtins();
     if let (Some(update), Some(length_update), [elem, _, cells]) = (
@@ -3740,7 +3740,7 @@ fn hypotheses_in_scope<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, Vec<(TermId, Value
 
 /// The facts one value of the scope holds: itself when its type is a goal
 /// form, and else the facts of its fields, read as deep as the hypotheses
-/// of a hole are (`lang.md` 3.1): a bound in `a: (i: u64, ok: Lt(nat(i),
+/// of a hole are (`lang.md` 3.1): a bound in `a: (i: u64, ok: NaturalLess(natural(i),
 /// 4))` is `a.ok`.
 fn facts_of<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -3783,7 +3783,7 @@ fn facts_of<'r>(
 }
 
 /// Reading is knowing (`lang.md` 2.10): the equation a read gives, at the
-/// local `same`, is taken apart as `.Refl = same;` is, around what `then`
+/// local `same`, is taken apart as `.Reflexivity = same;` is, around what `then`
 /// makes.
 fn knowing<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -3816,8 +3816,8 @@ fn knowing<'r>(
     crate::matching::open_token(ctx, (term, &ty, text), refl, origin, expected, then)
 }
 
-/// `mut path = e;` where the path names a cell in memory (`lang.md` 2.10):
-/// a call of `write` over `.Uninit`, and over a content of class `free` a call
+/// `mutable path = e;` where the path names a cell in memory (`lang.md` 2.10):
+/// a call of `write` over `.Uninitialized`, and over a content of class `free` a call
 /// of `forget` in front of it, since such a content needs nothing to end;
 /// and their forms at an index, bound around the rest of the block. A write
 /// over a full content of class `linear` would drop it (LUS4006). `None` when
@@ -3840,7 +3840,7 @@ pub fn write_statement<'r>(
     with_place(ctx, target, Some(expected), &mut |ctx, place| {
         let copies = crate::roles::class_here(ctx, &place.cell)? == Class4::Many;
         // What the access in scope says the cell holds chooses the call:
-        // `write` over `.Uninit`, and `forget` first over a content of
+        // `write` over `.Uninitialized`, and `forget` first over a content of
         // class `free`. At an index it is the cell of the array at it.
         let at = ctx.eval(place.at)?;
         let held = match crate::tokens::token_at(ctx, Former::Global(access), &at, origin)? {
@@ -3915,7 +3915,7 @@ pub fn write_statement<'r>(
     .map(Some)
 }
 
-/// A write the checker writes for `mut path = e;`. The address and the
+/// A write the checker writes for `mutable path = e;`. The address and the
 /// index are the terms the path gave, written as they are at each call, so
 /// what runs computes the address as the path does: each call is bound
 /// inside the one before it, and the terms are shifted under those
@@ -4010,8 +4010,8 @@ impl<'r> Write<'r> {
 
     /// A write at an index over a content of class `free`: `forget_at` then
     /// `write_at`, and the two updates at `i` they leave are one, by
-    /// `update_update` of the prelude, along which the access is cast
-    /// (`lang.md` 2.10). `nat_i` is `nat(i)`.
+    /// `second_update_overwrites_first` of the prelude, along which the access is cast
+    /// (`lang.md` 2.10). `nat_i` is `natural(i)`.
     fn forget_at_then_write_at(
         &self,
         ctx: &mut Ctx<'_, 'r>,
@@ -4030,9 +4030,9 @@ impl<'r> Write<'r> {
         ) else {
             return Err(crate::operator::unknown_builtin(
                 ctx.loc(origin),
-                "update_update",
+                "second_update_overwrites_first",
                 "prelude",
-                "a write at an index over a content of class `free` leaves two updates of the cell, which are one by `update_update` of the prelude",
+                "a write at an index over a content of class `free` leaves two updates of the cell, which are one by `second_update_overwrites_first` of the prelude",
             ));
         };
         let Some(array) = pointee(ctx, &self.at_ty)? else {
@@ -4091,7 +4091,7 @@ impl<'r> Write<'r> {
 
 /// `update(cells, i, value)`, the list `folded`, given for the array of
 /// type `array` with the proof of its length (`lang.md` 2.10):
-/// `length_update` of the prelude to `length(cells)`, then `array_len`,
+/// `update_keeps_length` of the prelude to `length(cells)`, then `array_length`,
 /// since `cells` is the content of that array. The proof is written out,
 /// so nothing is asked of 3.1 where the write stands.
 fn sized_update<'r>(
@@ -4192,7 +4192,7 @@ fn access_field<'r>(ctx: &mut Ctx<'_, 'r>, level: Lvl) -> Elab<'r, Name> {
         .ok_or(ElabError::Core(CoreError::Malformed))
 }
 
-/// `nat(i)` of an index, a `u64`: what `nat` takes before the integer, then
+/// `natural(i)` of an index, a `u64`: what `natural` takes before the integer, then
 /// the integer (`lang.md` 2.11).
 fn index_nat<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -4294,7 +4294,7 @@ fn value_written<'r>(
     }
 }
 
-/// Whether `mut x = e;` writes the cell of a local with an address, and so
+/// Whether `mutable x = e;` writes the cell of a local with an address, and so
 /// is no rebinding (`lang.md` 2.10).
 pub fn writes_a_cell<'r>(ctx: &Ctx<'_, 'r>, target: ExprId) -> bool {
     cell_of_name(ctx, target).is_some()
@@ -4311,7 +4311,7 @@ pub fn binds<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> bool {
         return false;
     }
     match ctx.expr(expr) {
-        // With no `Str` in the run the literal has no type, and the
+        // With no `Text` in the run the literal has no type, and the
         // literal itself says so (LUS1004) when it is elaborated.
         Expr::Str(_) => {
             let builtins = ctx.cx().signature().builtins();
@@ -4348,7 +4348,7 @@ fn is_alloca<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> bool {
 }
 
 /// `alloca(T, count)` in code that runs (`lang.md` 4.2): the cell of a
-/// local of `Array(T, nat(count))`. The cell is bound in front of the
+/// local of `Array(T, natural(count))`. The cell is bound in front of the
 /// statement and its scope is the rest of the innermost block, at whose `}`
 /// it ends as the cell of any local does. What the call gives is the
 /// address and the access of the cell; the frame mark stays in the cell for
@@ -4370,7 +4370,7 @@ fn bind_alloca<'r>(
     let here = ctx.locals_len();
     let known = ctx.memory_now().cells.len();
     let made: Elab<TermId> = (|ctx: &mut Ctx<'_, 'r>| {
-        // `Array(T, nat(count))`, read off the address the call gives.
+        // `Array(T, natural(count))`, read off the address the call gives.
         let Value::TupleTy(fields, _) = ctx.force(&result)? else {
             return Err(bad());
         };
@@ -4449,7 +4449,7 @@ fn bind_alloca<'r>(
 }
 
 /// The constant whose value a top-level name is an address inside of, when
-/// the name is one: `entry = table[3].ref;` at the top level. A mention of
+/// the name is one: `entry = table[3].pointer;` at the top level. A mention of
 /// the name is its value form, so the address is made where it is
 /// mentioned, with the `Frozen` of the constant (`lang.md` 2.15).
 fn names_constant_address<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Option<GlobalId> {
@@ -4723,7 +4723,7 @@ pub(crate) fn is_path<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> bool {
     )
 }
 
-/// LUS2038: `.ref` or an index step on what is no place (`lang.md` 2.10).
+/// LUS2038: `.pointer` or an index step on what is no place (`lang.md` 2.10).
 /// `lacks` says what the value has not, for want of a cell.
 pub(crate) fn no_place<'r>(loc: Loc, lacks: &str) -> ElabError<'r> {
     ElabError::of(
@@ -4736,7 +4736,7 @@ pub(crate) fn no_place<'r>(loc: Loc, lacks: &str) -> ElabError<'r> {
     )
 }
 
-/// `place.ref` (`lang.md` 2.10): the address of a place. `.ref` of what is
+/// `place.pointer` (`lang.md` 2.10): the address of a place. `.pointer` of what is
 /// no place is LUS2038.
 pub fn address<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -4744,20 +4744,20 @@ pub fn address<'r>(
     inner: ExprId,
 ) -> Elab<'r, (TermId, Value<'r>)> {
     let loc = ctx.expr_loc(expr);
-    // `.ref` gives a `Ref` of `memory.lus`, which a run has to have
+    // `.pointer` gives a `Pointer` of `memory.lus`, which a run has to have
     // (`lang.md` 2.10 and section 8, LUS1004).
     if !addresses_are_values(ctx) {
         return Err(crate::operator::unknown_builtin(
             loc,
-            "Ref",
+            "Pointer",
             "memory",
-            "the step `.ref` gives a `Ref` of the module `memory`",
+            "the step `.pointer` gives a `Pointer` of the module `memory`",
         ));
     }
     if !is_path(ctx, inner) {
         return Err(no_place(loc, "it has no address"));
     }
-    // A key and a local constant are constants: `.ref` of one is the
+    // A key and a local constant are constants: `.pointer` of one is the
     // address of its value in read-only static data (`lang.md` 2.15).
     if is_local_constant(ctx, inner) {
         let (ty, value) = local_constant_value(ctx, inner)?;
@@ -4769,7 +4769,7 @@ pub fn address<'r>(
     }
     if !is_memory(ctx, inner) {
         let text = crate::path::text_of(ctx, inner);
-        // A local of the program whose `.ref` is taken is a cell from its
+        // A local of the program whose `.pointer` is taken is a cell from its
         // binding, whatever binds it (`lang.md` 2.10). One that is none is
         // held at `ghost`.
         let in_program = match root_of(ctx, inner) {
@@ -4783,7 +4783,7 @@ pub fn address<'r>(
             return Err(ElabError::Core(CoreError::Malformed));
         }
         // A top-level definition that is a value in the program is a
-        // constant, and `.ref` of it is the address of its value in static
+        // constant, and `.pointer` of it is the address of its value in static
         // data (`lang.md` 2.15): it is a place.
         if let Some(global) = ref_constant_of(ctx, inner) {
             let form = Form::ConstantRef(global);
@@ -4801,7 +4801,7 @@ pub fn address<'r>(
             Diagnostic::new(
                 codes::REF_OF_NO_PLACE,
                 loc,
-                format!("`{text}` is no place, so it has no address: a place is a variable held at `linear` or `free`, a field or an element of a place, or the `.deref` of an address"),
+                format!("`{text}` is no place, so it has no address: a place is a variable held at `linear` or `free`, a field or an element of a place, or the `.dereference` of an address"),
             )
             .with_data("what", Data::str(text)),
         ));
@@ -4836,7 +4836,7 @@ fn address_of_place<'r>(
 }
 
 /// A top-level name whose value is an address the linker resolves: a
-/// declared value of type `Ref(T)`, or the name of a cell of static memory
+/// declared value of type `Pointer(T)`, or the name of a cell of static memory
 /// (`lang.md` 2.2). A path goes through it as through any address.
 fn top_address<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Option<(Value<'r>, Value<'r>)> {
     let global = top_global(ctx, expr)?;
@@ -4934,25 +4934,25 @@ fn constant_place<'r>(
 
 /// The top-level definition `expr` names, when it is a value in the
 /// program: one with a body, of a type of class `linear` or `free` that is no
-/// function type (`lang.md` 2.15). It is a constant, and `.ref` of it is
+/// function type (`lang.md` 2.15). It is a constant, and `.pointer` of it is
 /// the address of its value in static data.
 fn constant_of<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Option<GlobalId> {
     constant_named(ctx, expr, false)
 }
 
-/// The constant whose address `.ref` of `expr` is: [`constant_of`], or the
+/// The constant whose address `.pointer` of `expr` is: [`constant_of`], or the
 /// name of a cell of static memory or of a declared value. Such a name has
-/// no body, and its value is the address it names, so `.ref` of it is the
+/// no body, and its value is the address it names, so `.pointer` of it is the
 /// address of a word of static data that holds that address (`lang.md`
 /// 2.15). A step on such a name goes through the address it names, so only
-/// `.ref` reads it as a constant.
+/// `.pointer` reads it as a constant.
 fn ref_constant_of<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Option<GlobalId> {
     constant_named(ctx, expr, true)
 }
 
-/// Whether `expr` names a key or a local of type `const T` (`lang.md`
+/// Whether `expr` names a key or a local of type `constant T` (`lang.md`
 /// 2.15) whose value is of class `linear` or `free` and no function: a constant,
-/// whose `.ref` is the address of its value in static data.
+/// whose `.pointer` is the address of its value in static data.
 fn is_local_constant<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> bool {
     let Expr::Name(name) = ctx.expr(expr) else {
         return false;
@@ -5018,7 +5018,7 @@ fn constant_named<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, named: bool) -> Optio
 
 /// A path that names a cell in memory, where no hoist point bound its read.
 /// In an erased position a local with an address is the content of its
-/// cell, and a path goes through no `Ref` (`lang.md` 2.10). `None` for a
+/// cell, and a path goes through no `Pointer` (`lang.md` 2.10). `None` for a
 /// path that names no cell, and for one that the rules of a value read.
 pub fn read<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, Option<(TermId, Value<'r>)>> {
     if !is_memory(ctx, expr) {
@@ -5246,7 +5246,7 @@ pub(crate) fn apart_by_fields<'r>(
 /// inside it, `Some(false)` where nothing is known. Each run is brought to
 /// the cells of the array it covers by the laws of addresses
 /// (`lang.md` 3.2): computed where its numbers are written out, and
-/// otherwise asked of 3.1 as `Le(add(i, m), j)`, the first ending at or
+/// otherwise asked of 3.1 as `NaturalLessOrEqual(natural_sum(i, m), j)`, the first ending at or
 /// before the start of the second, or the other way.
 fn runs_apart<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -5365,7 +5365,7 @@ fn covered<'r>(
 /// Whether an address that is asked is the address of a candidate, where
 /// conversion does not say (`lang.md` 4.6): the goal `Equal` of the two is
 /// asked where the statement stands, and then that they are apart. `ty` is
-/// their type, a `Ref`.
+/// their type, a `Pointer`.
 pub fn same_address<'r>(
     ctx: &mut Ctx<'_, 'r>,
     asked: &Value<'r>,
@@ -5555,7 +5555,7 @@ fn placed<'r>(ctx: &mut Ctx<'_, 'r>, at: &Value<'r>) -> Elab<'r, Option<Placed>>
                 let cell = ctx.cx().signature().static_cell(*id).is_some();
                 return Ok(cell.then_some(Placed::Static(*id)));
             }
-            // `x.ref`, the address of what the cell of a local gave.
+            // `x.pointer`, the address of what the cell of a local gave.
             Value::Rigid(Head::Var(level), spine)
                 if matches!(spine.as_slice(), [Elim::Proj(CELL_AT, _)]) =>
             {
@@ -5741,11 +5741,11 @@ pub fn not_known<'r>(ctx: &Ctx<'_, 'r>, request: &Request<'r>, doubt: &Doubt<'r>
 /// address chose (`lang.md` 4.6).
 #[derive(Clone)]
 pub enum Trouble {
-    /// `.Uninit` is asked and the candidate holds a content of class `free`:
+    /// `.Uninitialized` is asked and the candidate holds a content of class `free`:
     /// the content is forgotten first.
     Forget,
-    /// `.Uninit` is asked of a variant whose content states its
-    /// constructor: it is cut first, and mended to `.Uninit` from its
+    /// `.Uninitialized` is asked of a variant whose content states its
+    /// constructor: it is cut first, and mended to `.Uninitialized` from its
     /// fields, emptied or forgotten.
     Emptied,
     /// The contents differ: the two, as a message writes them, and where
@@ -5753,24 +5753,24 @@ pub enum Trouble {
     Content(String, String, Option<Differs>),
     /// A part is asked that is not the part held.
     Part,
-    /// The cells of an array are asked and the array is `.Uninit`: it is
-    /// that many cells that are `.Uninit` (`spread` of `memory.lus`).
+    /// The cells of an array are asked and the array is `.Uninitialized`: it is
+    /// that many cells that are `.Uninitialized` (`spread` of `memory.lus`).
     Spread,
-    /// An array is asked `.Uninit` and each of its cells is: the other
+    /// An array is asked `.Uninitialized` and each of its cells is: the other
     /// way (`gather`).
     Gather,
-    /// The cells of an array of a type of class `free` are asked `.Uninit`:
+    /// The cells of an array of a type of class `free` are asked `.Uninitialized`:
     /// each cell that is full is forgotten (`forget_at`). The two contents
     /// are what the error shows where the cells are not known one by one.
     ForgetCells(String, String),
-    /// `.Uninit` is asked and the candidate holds a value used once, which
+    /// `.Uninitialized` is asked and the candidate holds a value used once, which
     /// nothing may forget: the type of the cell, as a message writes it.
     CannotDie(String),
-    /// `.Init` of a value is asked and the candidate holds a content that is
+    /// `.Initialized` of a value is asked and the candidate holds a content that is
     /// no constructor, which is brought to that form first. The two
     /// contents, as a message writes them.
     Open(String, String),
-    /// `.Init` of a value is asked and the candidate holds a content that is
+    /// `.Initialized` of a value is asked and the candidate holds a content that is
     /// no constructor and is not known to be full: the content, as a
     /// message writes it.
     NotFull(String),
@@ -5819,7 +5819,7 @@ pub fn same_by_proof<'r>(
     if crate::call::converts_as_is(ctx, asked, held)? {
         return Ok(Rest4::Yes);
     }
-    // Two constructors are never the same value: `.Uninit` is no `.Init`.
+    // Two constructors are never the same value: `.Uninitialized` is no `.Initialized`.
     if let (Value::Ctor(one, _), Value::Ctor(other, _)) = (ctx.force(asked)?, ctx.force(held)?)
         && one != other
     {
@@ -5881,7 +5881,7 @@ pub(crate) fn cells_of_contents<'r>(
 }
 
 /// What stands between a request and the candidate its address chose, for
-/// the content: forgetting where `.Uninit` is asked of a content of class
+/// the content: forgetting where `.Uninitialized` is asked of a content of class
 /// `free`, and LUS3002 with the two contents otherwise.
 pub fn content_trouble<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -5891,7 +5891,7 @@ pub fn content_trouble<'r>(
 ) -> Elab<'r, Trouble> {
     if is_uninit(ctx, asked)? && held_value(ctx, held)?.is_some() {
         // A variant whose content states its constructor is emptied field by
-        // field: it is cut, and mended to `.Uninit` (`lang.md` 2.10, 4.6).
+        // field: it is cut, and mended to `.Uninitialized` (`lang.md` 2.10, 4.6).
         if lus_core::check::tokens::variant(ctx.cx(), cell, 0)?
             && matches!(
                 lus_core::check::tokens::stated_arm(ctx.cx(), cell, held, 0)?,
@@ -5914,7 +5914,7 @@ pub fn content_trouble<'r>(
     }
     let names = ctx.names();
     let shown = (ctx.show(held, &names), ctx.show(asked, &names));
-    // An array is `.Uninit`, or the list of the contents of its cells, and
+    // An array is `.Uninitialized`, or the list of the contents of its cells, and
     // the checker goes from one to the other (`lang.md` 2.10).
     if let Value::Array(parts) = ctx.force(cell)? {
         let empty = empty_cells(ctx, &parts.0, &parts.1)?;
@@ -5961,7 +5961,7 @@ pub struct Differs {
     asked: String,
 }
 
-/// The first field, erased ones included, in which two contents `.Init`
+/// The first field, erased ones included, in which two contents `.Initialized`
 /// of one constructor differ, by conversion.
 fn differing_field<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -6014,7 +6014,7 @@ fn differing_field<'r>(
     Ok(None)
 }
 
-/// `[.Uninit; n]` at the type of the cells of an array of `elem`.
+/// `[.Uninitialized; n]` at the type of the cells of an array of `elem`.
 pub(crate) fn empty_cells<'r>(
     ctx: &mut Ctx<'_, 'r>,
     elem: &Value<'r>,
@@ -6057,7 +6057,7 @@ pub fn in_the_way<'r>(
             otherwise: Diagnostic::new(
                 codes::NO_ACCESS_HERE,
                 loc,
-                format!("`{text}` holds a value, and `{name}` asks its cell `.Uninit`"),
+                format!("`{text}` holds a value, and `{name}` asks its cell `.Uninitialized`"),
             )
             .with_data("binder", Data::str(name)),
         })),
@@ -6074,7 +6074,7 @@ pub fn in_the_way<'r>(
             otherwise: Diagnostic::new(
                 codes::NO_ACCESS_HERE,
                 loc,
-                format!("`{text}` holds a value, and `{name}` asks its cell `.Uninit`"),
+                format!("`{text}` holds a value, and `{name}` asks its cell `.Uninitialized`"),
             )
             .with_data("binder", Data::str(name)),
         })),
@@ -6136,7 +6136,7 @@ pub fn in_the_way<'r>(
         }
         Trouble::CannotDie(ty) => {
             let what = match request.callee.as_deref() {
-                Some(callee) if callee.contains("deallocate") => "freed",
+                Some(callee) if callee.contains("deallocate") => "freeing_appends_cell_to_free_chain",
                 _ => "emptied",
             };
             ElabError::of(
@@ -6725,10 +6725,10 @@ pub(crate) fn field_base<'r>(at: &Value<'r>) -> Option<Value<'r>> {
     }
 }
 
-/// A `Ref` of a cell of a some-type where a `Ref` of the full type is asked
+/// A `Pointer` of a cell of a some-type where a `Pointer` of the full type is asked
 /// (`lang.md` 2.10, 3.4): the view of that address at the parameters an
 /// access to it states, `View(address, access)`. The access is a token in
-/// scope whose content is `.Init(value)`; it is only mentioned, and stays
+/// scope whose content is `.Initialized(value)`; it is only mentioned, and stays
 /// where it is. `None` where the two types are no such pair, where no access
 /// to the address states its content, or where the view is not of the type
 /// asked: the mismatch is then reported as it would be.
@@ -6737,7 +6737,7 @@ pub(crate) fn field_base<'r>(at: &Value<'r>) -> Option<Value<'r>> {
 ///
 /// One force of each type, then a read of the locals in scope from the
 /// innermost: for each token, one force of its type and, where it is an
-/// access with a content `.Init`, one unification of its address with this
+/// access with a content `.Initialized`, one unification of its address with this
 /// one, under a checkpoint. The first that fits is typed by
 /// `lus_core::check::tokens::form_type` and unified with the type asked.
 ///
@@ -6850,7 +6850,7 @@ pub fn view<'r>(
     let moved = pieces(ctx, &request, &asked, &held, &otherwise);
     ctx.rewind(checkpoint);
     // Only a move that takes the empty cell out of a token around it: a
-    // view brings no content to `.Uninit`, so nothing is forgotten or
+    // view brings no content to `.Uninitialized`, so nothing is forgotten or
     // mended for it.
     match moved {
         Err(ElabError::Move(made))
@@ -6872,14 +6872,14 @@ pub fn view<'r>(
 /// The view of an address of a cell of a some-type at the parameters an
 /// access or a shell in scope states (`lang.md` 2.10): `View(address,
 /// token)` and its type, the first whose type `fits` takes. The token's
-/// content is `.Init(value)`; the token is only mentioned, and stays where
+/// content is `.Initialized(value)`; the token is only mentioned, and stays where
 /// it is. `None` where no token states the content of the cell.
 ///
 /// # Cost
 ///
 /// A read of the tokens in scope from the innermost, fields of records of
 /// tokens among them: for each, one force of its type and, where it is an
-/// access or a shell with a content `.Init`, one unification of its address
+/// access or a shell with a content `.Initialized`, one unification of its address
 /// with this one under a checkpoint, one typing of the view by
 /// `lus_core::check::tokens::form_type`, and `fits`.
 ///

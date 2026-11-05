@@ -12,26 +12,26 @@ use lus_diag::text::render_text;
 use lus_elab::{passes, top};
 
 /// The prelude: `Unit` is a fact, as the library writes it.
-const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-     pub Unit = ghost type { pub Unit };\n";
+const PRELUDE: &str = "public Natural = type { public Zero, public Successor(predecessor: Self) };\n\
+     public Unit = ghost type { public Unit };\n";
 
 /// The machine: `u64` and one value of it.
-const MACHINE: &str = crate::machine!("pub one: u64 = 1;\n");
+const MACHINE: &str = crate::machine!("public one: u64 = 1;\n");
 
 /// The library. `Token` is a token and `Fact` a fact. `Pending(P)` and
 /// `Released(Q)` are tokens over a type that is not in the program.
 /// `fence(.Left)` takes a `Pending(P)` and gives a `P`; `fence(.Right)`
 /// takes a `Q` and gives a `Released(Q)`. `bounded` takes a `Mask` whose
 /// bound has a default.
-const TOKENS: &str = "(Unit, Nat) = std.prelude;\n\
-     pub extern Token: tracked Type;\n\
-     pub extern Fact: ghost Type;\n\
-     pub Side = ghost type { pub Left, pub Right };\n\
-     pub extern Pending: function (P: tracked Type) -> tracked Type;\n\
-     pub extern Released: function (Q: tracked Type) -> tracked Type;\n\
-     pub extern Mask: function (bound: Nat) -> tracked Type;\n\
-     pub extern fence: function (\n\
-     \x20   order: const Side,\n\
+const TOKENS: &str = "(Unit, Natural) = std.prelude;\n\
+     public external Token: tracked Type;\n\
+     public external Fact: ghost Type;\n\
+     public Side = ghost type { public Left, public Right };\n\
+     public external Pending: function (P: tracked Type) -> tracked Type;\n\
+     public external Released: function (Q: tracked Type) -> tracked Type;\n\
+     public external Mask: function (bound: Natural) -> tracked Type;\n\
+     public external fence: function (\n\
+     \x20   order: constant Side,\n\
      \x20   P: tracked Type = Unit,\n\
      \x20   Q: tracked Type = Unit,\n\
      \x20   pending: tracked match order { .Left { Pending(P) } .Right { Unit } },\n\
@@ -40,12 +40,12 @@ const TOKENS: &str = "(Unit, Nat) = std.prelude;\n\
      \x20   got: tracked match order { .Left { P } .Right { Unit } },\n\
      \x20   released: tracked match order { .Left { Unit } .Right { Released(Q) } },\n\
      );\n\
-     pub extern drop: tracked function (Q: tracked Type, gone: Released(Q));\n\
-     pub extern bounded: tracked function (bound: Nat = .Zero, mask: Mask(bound)) -> (mask);\n\
-     pub extern fresh: tracked function (bound: Nat = .Zero) -> (mask: Mask(bound));\n";
+     public external drop: tracked function (Q: tracked Type, gone: Released(Q));\n\
+     public external bounded: tracked function (bound: Natural = .Zero, mask: Mask(bound)) -> (mask);\n\
+     public external fresh: tracked function (bound: Natural = .Zero) -> (mask: Mask(bound));\n";
 
 /// The names of the library a test writes bare.
-const NAMES: &str = "(Unit, Nat) = std.prelude;\n\
+const NAMES: &str = "(Unit, Natural) = std.prelude;\n\
      (u64) = std.machine;\n\
      (Token, Fact, Side, Pending, Released, Mask, fence, drop, bounded, fresh) = std.tokens;\n";
 
@@ -175,16 +175,16 @@ fn a_tracked_binder_counts_in_a_generic_body() {
 #[test]
 fn a_mark_is_accepted_on_a_type_that_only_counts_as_its_class() {
     passes(
-        "extern keep: tracked function (Q: tracked Type, mine: tracked Q) -> (mine);\n\
-         extern once: function (T: linear Type, x: linear T) -> T;\n",
+        "external keep: tracked function (Q: tracked Type, mine: tracked Q) -> (mine);\n\
+         external once: function (T: linear Type, x: linear T) -> T;\n",
     );
     fails(
         "LUS2018",
-        "extern keep: tracked function (mine: tracked Token) -> (mine);\n",
+        "external keep: tracked function (mine: tracked Token) -> (mine);\n",
     );
     fails(
         "LUS2018",
-        "extern keep: tracked function (known: tracked Fact) -> Fact;\n",
+        "external keep: tracked function (known: tracked Fact) -> Fact;\n",
     );
 }
 
@@ -212,7 +212,7 @@ fn a_token_found_fixes_a_binder_before_its_default() {
          \x20   (got = out) = fence(order = .Left);\n\
          \x20   (got = out)\n\
          };\n\
-         bound = tracked function (n: Nat, mask: Mask(n)) -> (mask) {\n\
+         bound = tracked function (n: Natural, mask: Mask(n)) -> (mask) {\n\
          \x20   bounded();\n\
          };\n",
     );
@@ -222,10 +222,10 @@ fn a_token_found_fixes_a_binder_before_its_default() {
 /// not put in. Where nothing fixes it, the call gets the default.
 #[test]
 fn the_expected_type_fixes_a_binder_of_an_erased_callee_before_its_default() {
-    let key = "Key = type (k: Nat) { Key };\n\
-               make = function (k: Nat = .Zero) -> Key(k) { .Key };\n";
+    let key = "Key = type (k: Natural) { Key };\n\
+               make = function (k: Natural = .Zero) -> Key(k) { .Key };\n";
     passes(&format!(
-        "{key}one = function () -> Key(.Succ(.Zero)) {{\n\
+        "{key}one = function () -> Key(.Successor(.Zero)) {{\n\
          \x20   make()\n\
          }};\n"
     ));
@@ -244,12 +244,12 @@ fn the_expected_type_fixes_a_binder_of_an_erased_callee_before_its_default() {
 #[test]
 fn an_implicit_binder_with_a_default_is_left_out_and_found() {
     passes(
-        "Key = type (k: Nat) { Key };\n\
-         Tag = type (k: Nat = .Zero, key: Key(k)) { Tag };\n\
-         one = function (mine: Key(.Succ(.Zero)), t: Tag(mine)) -> Tag(mine) {\n\
+        "Key = type (k: Natural) { Key };\n\
+         Tag = type (k: Natural = .Zero, key: Key(k)) { Tag };\n\
+         one = function (mine: Key(.Successor(.Zero)), t: Tag(mine)) -> Tag(mine) {\n\
          \x20   t\n\
          };\n\
-         given = function (mine: Key(.Succ(.Zero)), t: Tag(mine, k = .Succ(.Zero))) -> Tag(mine) {\n\
+         given = function (mine: Key(.Successor(.Zero)), t: Tag(mine, k = .Successor(.Zero))) -> Tag(mine) {\n\
          \x20   t\n\
          };\n",
     );
@@ -260,10 +260,10 @@ fn an_implicit_binder_with_a_default_is_left_out_and_found() {
 #[test]
 fn an_implicit_binder_with_a_default_of_an_erased_function_is_found() {
     passes(
-        "Box = ghost type (n: Nat) { Box };\n\
-         count = function (n: Nat = .Zero, b: Box(n)) -> Nat { n };\n\
-         left_out = function (x: Box(.Succ(.Zero))) -> Box(count(x)) { x };\n\
-         written = function (x: Box(.Succ(.Zero))) -> Box(count(x, n = .Succ(.Zero))) { x };\n",
+        "Box = ghost type (n: Natural) { Box };\n\
+         count = function (n: Natural = .Zero, b: Box(n)) -> Natural { n };\n\
+         left_out = function (x: Box(.Successor(.Zero))) -> Box(count(x)) { x };\n\
+         written = function (x: Box(.Successor(.Zero))) -> Box(count(x, n = .Successor(.Zero))) { x };\n",
     );
 }
 
@@ -273,26 +273,26 @@ fn an_implicit_binder_with_a_default_of_an_erased_function_is_found() {
 /// entries that are written come after the positional ones.
 #[test]
 fn a_positional_binder_after_a_default_left_out_is_written_by_name() {
-    let pick = "Box = ghost type (n: Nat) { Box };\n\
-                Held = function (n: Nat) -> Type { Box(n) };\n\
-                pick = function (n: Nat = .Zero, m: Nat, ok: Held(n)) -> Nat { m };\n";
+    let pick = "Box = ghost type (n: Natural) { Box };\n\
+                Held = function (n: Natural) -> Type { Box(n) };\n\
+                pick = function (n: Natural = .Zero, m: Natural, ok: Held(n)) -> Natural { m };\n";
     passes(&format!(
-        "{pick}left_out = function (h: Box(.Zero)) -> Nat {{ pick(m = .Zero, ok = h) }};\n\
-         in_place = function (h: Box(.Succ(.Zero))) -> Nat {{ pick(.Succ(.Zero), .Zero, h) }};\n\
-         by_name = function (h: Box(.Succ(.Zero))) -> Nat {{\n\
-         \x20   pick(m = .Zero, ok = h, n = .Succ(.Zero))\n\
+        "{pick}left_out = function (h: Box(.Zero)) -> Natural {{ pick(m = .Zero, ok = h) }};\n\
+         in_place = function (h: Box(.Successor(.Zero))) -> Natural {{ pick(.Successor(.Zero), .Zero, h) }};\n\
+         by_name = function (h: Box(.Successor(.Zero))) -> Natural {{\n\
+         \x20   pick(m = .Zero, ok = h, n = .Successor(.Zero))\n\
          }};\n"
     ));
     fails(
         "LUS2020",
         &format!(
-            "{pick}early = function (h: Box(.Zero)) -> Nat {{ pick(n = .Zero, m = .Zero, ok = h) }};\n"
+            "{pick}early = function (h: Box(.Zero)) -> Natural {{ pick(n = .Zero, m = .Zero, ok = h) }};\n"
         ),
     );
     fails(
         "LUS2020",
         &format!(
-            "{pick}kept = function (h: Box(.Zero)) -> Nat {{ pick(.Zero, m = .Zero, ok = h) }};\n"
+            "{pick}kept = function (h: Box(.Zero)) -> Natural {{ pick(.Zero, m = .Zero, ok = h) }};\n"
         ),
     );
 }
@@ -308,7 +308,7 @@ fn a_binder_that_nothing_fixes_takes_its_default() {
     );
     fails(
         "LUS4018",
-        "other = tracked function (n: Nat) -> (mask: Mask(.Succ(n))) {\n\
+        "other = tracked function (n: Natural) -> (mask: Mask(.Successor(n))) {\n\
          \x20   fresh();\n\
          };\n",
     );

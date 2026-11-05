@@ -32,7 +32,7 @@ fn refused(fx: &Fx, global: GlobalId, why: Why) {
     );
 }
 
-/// `Count = type Count(n: Nat) { at_zero: Count(zero); at_succ(k: Nat):
+/// `Count = type Count(n: Natural) { at_zero: Count(zero); at_succ(k: Natural):
 /// Count(succ(k)); };`
 struct Count {
     ty: TypeConId,
@@ -57,7 +57,7 @@ fn count(fx: &mut Fx) -> Count {
     }
 }
 
-/// `Twice = type Twice(a: Nat, b: Nat) { twice(k: Nat): Twice(k, succ(k)); };`
+/// `Twice = type Twice(a: Natural, b: Natural) { twice(k: Natural): Twice(k, successor(k)); };`
 fn twice(fx: &mut Fx) -> (TypeConId, CtorId) {
     let nat = fx.nat_ty();
     let a = fx.erased("a", nat);
@@ -71,7 +71,7 @@ fn twice(fx: &mut Fx) -> (TypeConId, CtorId) {
     (ty, ctor)
 }
 
-/// A context of `n` variables of type `Nat`.
+/// A context of `n` variables of type `Natural`.
 fn nats(fx: &Fx, n: u32) -> Context {
     let nat = Value::new(ValueKind::TypeCon(fx.nat, Vec::new().into()));
     let mut cx = Context::new();
@@ -107,14 +107,14 @@ fn succ_value(fx: &Fx, of: Value) -> Value {
 fn zero_does_not_fit_succ_and_succ_fits_succ_with_its_field_bound() {
     let mut fx = Fx::new();
     let count = count(&mut fx);
-    // Under [n]: the scrutinee has the type `Count(succ(n))`.
+    // Under [n]: the scrutinee has the type `Count(successor(n))`.
     let cx = nats(&fx, 1);
     let ty = Value::new(ValueKind::TypeCon(
         count.ty,
         vec![succ_value(&fx, Value::var(Lvl(0)))].into(),
     ));
     assert!(matches!(fit(&fx, &cx, &ty, count.at_zero), Fit::NoFit));
-    // `succ(k)` against `succ(n)`: the field `k`, at the level after the
+    // `successor(k)` against `successor(n)`: the field `k`, at the level after the
     // context, is `n`.
     match fit(&fx, &cx, &ty, count.at_succ) {
         Fit::Fits(bindings) => {
@@ -127,7 +127,7 @@ fn zero_does_not_fit_succ_and_succ_fits_succ_with_its_field_bound() {
                 .collect();
             assert_eq!(read, vec![(Lvl(1), Some(Lvl(0)))]);
         }
-        Fit::NoFit => panic!("succ(k) fits succ(n)"),
+        Fit::NoFit => panic!("successor(k) fits successor(n)"),
     }
 }
 
@@ -168,12 +168,12 @@ fn a_variable_index_fits_every_constructor() {
 fn a_variable_against_a_term_that_holds_it_under_a_constructor_does_not_fit() {
     let mut fx = Fx::new();
     let (ty, ctor) = twice(&mut fx);
-    // `Twice(x, x)` against `Twice(k, succ(k))`: `k := x`, then `x = succ(x)`.
+    // `Twice(x, x)` against `Twice(k, successor(k))`: `k := x`, then `x = successor(x)`.
     let cx = nats(&fx, 1);
     let x = Value::var(Lvl(0));
     let same = Value::new(ValueKind::TypeCon(ty, vec![x.clone(), x.clone()].into()));
     assert!(matches!(fit(&fx, &cx, &same, ctor), Fit::NoFit));
-    // `Twice(x, succ(x))` fits.
+    // `Twice(x, successor(x))` fits.
     let next = Value::new(ValueKind::TypeCon(
         ty,
         vec![x.clone(), succ_value(&fx, x)].into(),
@@ -201,7 +201,7 @@ fn an_equation_no_rule_decides_is_left_open_and_fits() {
     }
 }
 
-/// `Count(succ(f(function (x: Nat) { body })))` under [f], where the function
+/// `Count(successor(f(function (x: Natural) { body })))` under [f], where the function
 /// was written under `f` and the field `k` of `at_succ`, so it holds both.
 /// `body` is under them and then `x`.
 fn count_of_applied_function(fx: &mut Fx, count: &Count, body: u32) -> Value {
@@ -229,8 +229,8 @@ fn a_variable_a_function_holds_and_does_not_read_is_solved() {
     let mut fx = Fx::new();
     let count = count(&mut fx);
     let cx = nats(&fx, 1);
-    // `function (x: Nat) { x }` mentions no variable, whatever was in scope
-    // where it was written: `k := f(function (x: Nat) { x })`.
+    // `function (x: Natural) { x }` mentions no variable, whatever was in scope
+    // where it was written: `k := f(function (x: Natural) { x })`.
     let ty = count_of_applied_function(&mut fx, &count, 0);
     match fit(&fx, &cx, &ty, count.at_succ) {
         Fit::Fits(bindings) => {
@@ -246,7 +246,7 @@ fn a_variable_a_function_reads_is_not_solved() {
     let mut fx = Fx::new();
     let count = count(&mut fx);
     let cx = nats(&fx, 1);
-    // `function (x: Nat) { k }` mentions `k`, so `k` against the call of `f`
+    // `function (x: Natural) { k }` mentions `k`, so `k` against the call of `f`
     // on it is an equation no rule decides.
     let ty = count_of_applied_function(&mut fx, &count, 1);
     match fit(&fx, &cx, &ty, count.at_succ) {
@@ -257,8 +257,8 @@ fn a_variable_a_function_reads_is_not_solved() {
 
 // ---- the branches of a match on a vector --------------------------------------------
 
-/// `Vec = type Vec(T: Type, n: Nat) { nil: Vec(T, zero); cons(m: Nat, * head:
-/// T, * tail: Vec(T, m)): Vec(T, succ(m)); };`
+/// `ArrayList = type ArrayList(T: Type, n: Natural) { nil: ArrayList(T, zero); cons(m: Natural, * head:
+/// T, * tail: ArrayList(T, m)): ArrayList(T, succ(m)); };`
 struct Vector {
     ty: TypeConId,
     nil: CtorId,
@@ -270,7 +270,7 @@ fn vector(fx: &mut Fx) -> Vector {
     let t = fx.erased("T", sort);
     let nat = fx.nat_ty();
     let n = fx.erased("n", nat);
-    let ty = fx.b.declare_type("Vec", &[t], &[n]);
+    let ty = fx.b.declare_type("ArrayList", &[t], &[n]);
     let zero = fx.ctor(fx.zero);
     let nil = fx.b.declare_ctor(ty, "nil", &[], &[zero]);
     // The fields stand under [T]: `m` under [T], `head` under [T, m], `tail`
@@ -290,7 +290,7 @@ fn vector(fx: &mut Fx) -> Vector {
     Vector { ty, nil, cons }
 }
 
-/// `function (T: Type, n: Nat, free v: Vec(T, succ(n))) -> Vec(T, n)`, whose body
+/// `function (T: Type, n: Natural, free v: ArrayList(T, successor(n))) -> ArrayList(T, n)`, whose body
 /// matches `v` and gives the tail of a `cons`, with a `nil` branch when
 /// `with_nil` asks for one.
 fn tail(with_nil: bool) -> (Fx, GlobalId, CtorId) {
@@ -321,7 +321,7 @@ fn tail(with_nil: bool) -> (Fx, GlobalId, CtorId) {
         let body = fx.var(0);
         arms.push((vec.nil, body));
     }
-    // Under [T, n, v, m, head, tail]: `tail` has `Vec(T, m)`, and `m` is `n`.
+    // Under [T, n, v, m, head, tail]: `tail` has `ArrayList(T, m)`, and `m` is `n`.
     let body = fx.var(0);
     arms.push((vec.cons, body));
     let scrutinee = fx.var(0);
@@ -342,7 +342,7 @@ fn a_branch_for_nil_on_a_vector_of_a_successor_length_is_refused() {
 
 #[test]
 fn a_match_on_a_vector_of_a_successor_length_takes_cons_alone() {
-    // The tail has the type `Vec(T, n)` only because the unification defined
+    // The tail has the type `ArrayList(T, n)` only because the unification defined
     // the field `m` as `n`.
     let (fx, global, _) = tail(false);
     accepted(&fx, global);
@@ -350,10 +350,10 @@ fn a_match_on_a_vector_of_a_successor_length_takes_cons_alone() {
 
 // ---- branches under refinement ------------------------------------------------------
 
-/// `function (n: Nat, * c: Count(n)) -> Count(n) { match c { at_zero =>
+/// `function (n: Natural, * c: Count(n)) -> Count(n) { match c { at_zero =>
 /// at_zero, at_succ(k) => .. } }`. In the `at_zero` branch `n` is `zero`, so
 /// `at_zero` has the type the motive asks for; in the `at_succ` branch `n` is
-/// `succ(k)`, and the body is `at_succ(k)`, or `at_zero` when `wrong`.
+/// `successor(k)`, and the body is `at_succ(k)`, or `at_zero` when `wrong`.
 fn rebuild(wrong: bool) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
     let count = count(&mut fx);
@@ -388,7 +388,7 @@ fn rebuild(wrong: bool) -> (Fx, GlobalId) {
     let c_ty_there = shift(&mut fx.b, c_ty, 1);
     let body = fx.with_eq(body, c_ty_there);
     let value = fx.b.lam(&[n, c], body);
-    let global = fx.define("rebuild", ty, value, false);
+    let global = fx.define("node_of_views_is_map", ty, value, false);
     (fx, global)
 }
 
@@ -404,7 +404,7 @@ fn a_branch_body_of_the_wrong_type_under_refinement_is_refused() {
     refused(&fx, global, Why::Mismatch);
 }
 
-/// `function (n: Nat, free c: Count(n)) -> Nat`, whose `match c` has the
+/// `function (n: Natural, free c: Count(n)) -> Natural`, whose `match c` has the
 /// branches `arms` names and a catch-all when `default` asks for one. Every
 /// body is `zero`.
 fn on_count(arms: &[usize], default: bool) -> (Fx, GlobalId, Count) {
@@ -473,12 +473,12 @@ fn branches_out_of_constructor_order_are_refused() {
 
 // ---- the scrutinee is its constructor in its branch --------------------------------
 
-/// `function (free x: Nat) -> Equal(Nat, x, x) { match x as s return Equal(Nat, x, s)
-/// { zero => refl(Nat, zero), succ(p) => refl(Nat, x) } }`. The
-/// motive at `zero` is `Equal(Nat, x, zero)`, which is `refl`'s type only when
-/// `x` is `zero` in that branch. With `wrong` the `succ` branch gives
-/// `refl(Nat, p)`, of type `Equal(Nat, p, p)`, where `Equal(Nat, x, succ(p))` is
-/// asked; without it, `refl(Nat, x)`, which fits once `x` is `succ(p)`.
+/// `function (free x: Natural) -> Equal(Natural, x, x) { match x as s return Equal(Natural, x, s)
+/// { zero => refl(Natural, zero), succ(p) => refl(Natural, x) } }`. The
+/// motive at `zero` is `Equal(Natural, x, zero)`, which is `refl`'s type only when
+/// `x` is `zero` in that branch. With `wrong` the `successor` branch gives
+/// `refl(Natural, p)`, of type `Equal(Natural, p, p)`, where `Equal(Natural, x, successor(p))` is
+/// asked; without it, `refl(Natural, x)`, which fits once `x` is `successor(p)`.
 fn same_as_itself(wrong: bool) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
     let eq = fx.b.signature.builtins().type_con(Known::PreludeEq);
@@ -538,13 +538,13 @@ fn a_scrutinee_that_is_a_variable_is_its_constructor_in_the_branch() {
     refused(&fx, global, Why::Mismatch);
 }
 
-/// `function (free x: Nat) -> Equal(Nat, x, x) { match x as s return Equal(Nat, s, s)
-/// { zero => refl(Nat, zero), succ(p) => match x return Eq(Nat, x, succ(p)) {
-/// zero => refl(Nat, x), succ(q) => refl(Nat, x) } } }`. The outer branch
-/// defines `x` as `succ(p)`, and the inner `match` takes apart that value:
-/// `x` stays `succ(p)` in both of its branches (`lang.md` 2.6), so each
-/// `refl(Nat, x)` has the type the motive asks for. With `wrong` the inner
-/// `succ(q)` branch gives `refl(Nat, q)`, of type `Equal(Nat, q, q)`.
+/// `function (free x: Natural) -> Equal(Natural, x, x) { match x as s return Equal(Natural, s, s)
+/// { zero => refl(Natural, zero), succ(p) => match x return Eq(Natural, x, succ(p)) {
+/// zero => refl(Natural, x), succ(q) => refl(Natural, x) } } }`. The outer branch
+/// defines `x` as `successor(p)`, and the inner `match` takes apart that value:
+/// `x` stays `successor(p)` in both of its branches (`lang.md` 2.6), so each
+/// `refl(Natural, x)` has the type the motive asks for. With `wrong` the inner
+/// `successor(q)` branch gives `refl(Natural, q)`, of type `Equal(Natural, q, q)`.
 fn matched_twice(wrong: bool) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
     let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
@@ -562,7 +562,7 @@ fn matched_twice(wrong: bool) -> (Fx, GlobalId) {
     let x_in_result = fx.var(0);
     let result = fx.type_app(eq, &[nat, x_in_result, x_in_result]);
     let ty = fx.b.pi(&[x], result);
-    // The inner motive stands under [x, p, s]: `Equal(Nat, x, succ(p))`.
+    // The inner motive stands under [x, p, s]: `Equal(Natural, x, successor(p))`.
     let x_in_inner = fx.var(2);
     let p_in_inner = fx.var(1);
     let succ_p = fx.succ_of(p_in_inner);
@@ -615,7 +615,7 @@ fn a_second_match_on_a_variable_a_branch_defined_keeps_its_definition() {
 
 // ---- tuples ---------------------------------------------------------------------
 
-/// `function (free pair: tuple (free a: Nat, free b: Nat)) -> Nat { match pair { (a,
+/// `function (free pair: tuple (free a: Natural, free b: Natural)) -> Natural { match pair { (a,
 /// b) => b } }`, with the names `names` gives the branch.
 fn second(names: &'static [&'static str]) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
@@ -685,11 +685,11 @@ fn a_match_on_nat_has_a_branch_for_zero_and_for_succ() {
 
 // ---- a scrutinee that is a binding ------------------------------------------------
 
-/// `function (x: Nat) -> Equal(Nat, succ(x), succ(x)) { s: Nat = succ(x); match
-/// s as t return Eq(Nat, s, t) { zero => refl(Nat, zero), succ(p) =>
-/// refl(Nat, succ(p)) } }`. The binding `s` stands for `succ(x)`, and each
+/// `function (x: Natural) -> Equal(Natural, successor(x), successor(x)) { s: Natural = successor(x); match
+/// s as t return Eq(Natural, s, t) { zero => refl(Natural, zero), succ(p) =>
+/// refl(Natural, succ(p)) } }`. The binding `s` stands for `succ(x)`, and each
 /// branch refines it to the constructor it takes (`lang.md` 2.6), so the
-/// motive at `zero` is `Equal(Nat, zero, zero)`.
+/// motive at `zero` is `Equal(Natural, zero, zero)`.
 #[test]
 fn a_scrutinee_bound_by_a_let_is_its_constructor_in_the_branch() {
     let mut fx = Fx::new();
@@ -739,13 +739,13 @@ fn a_scrutinee_bound_by_a_let_is_its_constructor_in_the_branch() {
     accepted(&fx, global);
 }
 
-/// `function (free x: Nat) -> Equal(Nat, succ(x), succ(x)) { let s = succ(x); match
-/// s { zero => refl(Nat, zero), succ(p) => match s { zero => refl(Nat, zero),
-/// succ(q) => { let w: Eq(Nat, q, x) = refl(Nat, x); refl(Nat, succ(q)) } } }
+/// `function (free x: Natural) -> Equal(Natural, successor(x), successor(x)) { let s = successor(x); match
+/// s { zero => refl(Natural, zero), succ(p) => match s { zero => refl(Natural, zero),
+/// succ(q) => { let w: Eq(Natural, q, x) = refl(Natural, x); refl(Natural, succ(q)) } } }
 /// }`. The binding is `succ(x)`, so each branch of the `succ` pattern takes
 /// the field to be `x` and defines nothing again (`lang.md` 2.6, 2.7): the
 /// inner branch has `q` as `x`. With `wrong` the annotation of `w` is
-/// `Equal(Nat, q, succ(x))`, which `refl(Nat, x)` does not have.
+/// `Equal(Natural, q, successor(x))`, which `refl(Natural, x)` does not have.
 fn binding_matched_twice(wrong: bool) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
     let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
@@ -823,14 +823,14 @@ fn a_binding_matched_twice_is_its_value_in_both_matches() {
     refused(&fx, global, Why::Mismatch);
 }
 
-/// `function (x: Nat) -> Nat { s: Nat = stuck(x); match s { zero => zero,
-/// succ(p) => { w: Eq(Nat, stuck(x), succ(p)) = refl(Nat, succ(p)); zero } }
-/// }`, with `stuck = function (n: Nat) -> Nat { match n { zero => zero,
+/// `function (x: Natural) -> Natural { s: Natural = stuck(x); match s { zero => zero,
+/// succ(p) => { w: Eq(Natural, stuck(x), succ(p)) = refl(Natural, succ(p)); zero } }
+/// }`, with `stuck = function (n: Natural) -> Natural { match n { zero => zero,
 /// succ(m) => n } }`. Where `s` is a name the program bound, the value it
 /// was bound to is the constructor in the branch, so `stuck(x)` is
-/// `succ(p)` there (`lang.md` 2.6, 2.7). Where `s` is the binding the checker
+/// `successor(p)` there (`lang.md` 2.6, 2.7). Where `s` is the binding the checker
 /// makes of a scrutinee that is no name, the types keep `stuck(x)`, and the
-/// annotation of `w` is not the type of `refl(Nat, succ(p))`.
+/// annotation of `w` is not the type of `refl(Natural, successor(p))`.
 fn a_value_read_in_a_branch_on_its_binding(named: bool) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
     let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
@@ -863,7 +863,7 @@ fn a_value_read_in_a_branch_on_its_binding(named: bool) -> (Fx, GlobalId) {
     let stuck = fx.define("stuck", stuck_ty, stuck_body, false);
     let x = fx.many("x", nat);
     let ty = fx.b.pi(&[x], nat);
-    // The body of the `succ` branch stands under [x, s, p], and that of the
+    // The body of the `successor` branch stands under [x, s, p], and that of the
     // binding of `w` under [x, s, p, w].
     let x_in_branch = fx.var(2);
     let stuck_x = fx.call(stuck, &[x_in_branch]);
@@ -912,9 +912,9 @@ fn a_branch_on_a_name_reads_its_value_as_the_constructor_and_no_other_binding_do
 
 // ---- the unification stops at the first open equation -------------------------
 
-/// `f: function (x: Nat) -> Nat`, an axiom, and `U = type U(i: Nat, j: Nat) {
-/// d1(a: Nat): U(f(a), zero); d2(c: Nat): U(succ(c), 1); }`. The first
-/// equation of `d1` against `d2`, `f(a) = succ(c)`, is open, so the clash of
+/// `f: function (x: Natural) -> Natural`, an axiom, and `U = type U(i: Natural, j: Natural) {
+/// d1(a: Natural): U(f(a), zero); d2(c: Natural): U(succ(c), 1); }`. The first
+/// equation of `d1` against `d2`, `f(a) = successor(c)`, is open, so the clash of
 /// `zero` against `1` after it is not read.
 struct Stuck {
     f: GlobalId,
@@ -963,7 +963,7 @@ fn a_constructor_whose_first_equation_is_open_fits_whatever_follows() {
     let mut fx = Fx::new();
     let stuck = stuck(&mut fx);
     // Under [k]: the scrutinee has the type `U(f(k), zero)`. For `d2`,
-    // `f(k) = succ(c)` is open, and `zero = 1` after it is not read.
+    // `f(k) = successor(c)` is open, and `zero = 1` after it is not read.
     let cx = nats(&fx, 1);
     let f_k = Value::new(ValueKind::Global(
         stuck.f,
@@ -996,11 +996,11 @@ enum Hyps {
     OutOfOrder,
 }
 
-/// `function (k: Nat, * u: U(f(k), zero)) -> Nat { match u { d1(a) => zero,
+/// `function (k: Natural, * u: U(f(k), zero)) -> Natural { match u { d1(a) => zero,
 /// d2(c) => zero } }`, or with the `d1` branch alone. The first equation of
 /// each is open, so each branch has it and the one after it as hypotheses:
-/// `Equal(Nat, f(k), f(a))` and `Equal(Nat, zero, zero)` for `d1`,
-/// `Equal(Nat, f(k), succ(c))` and `Equal(Nat, zero, 1)` for `d2` (`lang.md` 2.6).
+/// `Equal(Natural, f(k), f(a))` and `Equal(Natural, zero, zero)` for `d1`,
+/// `Equal(Natural, f(k), successor(c))` and `Equal(Natural, zero, 1)` for `d2` (`lang.md` 2.6).
 /// `hyps` says what the `d2` branch has instead; the `d1` branch always has
 /// its own.
 fn on_stuck(both: bool, hyps: Hyps) -> (Fx, GlobalId, CtorId) {
@@ -1052,7 +1052,7 @@ fn on_stuck(both: bool, hyps: Hyps) -> (Fx, GlobalId, CtorId) {
             Hyps::FirstOnly => vec![fx.erased("h", open)],
             Hyps::Nothing => Vec::new(),
             Hyps::OutOfOrder => {
-                // `Equal(Nat, zero, 1)` under [k, u, c], and the open one under
+                // `Equal(Natural, zero, 1)` under [k, u, c], and the open one under
                 // [k, u, c, h], where `k` is one further out.
                 let k_later = fx.var(3);
                 let f_k_later = fx.call(stuck.f, &[k_later]);
@@ -1095,7 +1095,7 @@ fn the_open_equation_and_the_ones_after_it_are_the_hypotheses_of_the_branch() {
     refused(&fx, global, Why::Mismatch);
 }
 
-/// `function (k: Nat, * u: U(f(k), zero)) -> Equal(U(f(k), zero), u, u) {
+/// `function (k: Natural, * u: U(f(k), zero)) -> Equal(U(f(k), zero), u, u) {
 /// match u as s return Eq(U(f(k), zero), s, s) { d1(a) => refl(.., u),
 /// d2(c) => refl(.., u) } }`. The first equation of each constructor is open,
 /// so the scrutinee is not refined in its branch, and each body has the
@@ -1167,9 +1167,9 @@ fn refl_of(fx: &Fx) -> Option<CtorId> {
         .and_then(|decl| decl.ctors.first().copied())
 }
 
-/// `function (x: Nat) -> Equal(Nat, f(x), f(x)) { match f(x) as s return
-/// Eq(Nat, f(x), s) { zero => h, succ(p) => h } }`, where `h` is the
-/// hypothesis of each branch, `Equal(Nat, f(x), zero)` and `Equal(Nat, f(x),
+/// `function (x: Natural) -> Equal(Natural, f(x), f(x)) { match f(x) as s return
+/// Eq(Natural, f(x), s) { zero => h, succ(p) => h } }`, where `h` is the
+/// hypothesis of each branch, `Equal(Natural, f(x), zero)` and `Equal(Natural, f(x),
 /// succ(p))`: the scrutinee is no name, so nothing is refined, and what the
 /// branch knows of it is its hypothesis (`lang.md` 2.6).
 #[test]
@@ -1193,7 +1193,7 @@ fn a_branch_reads_its_hypothesis() {
     let scrutinee = fx.call(stuck.f, &[x_in_result]);
     let matched =
         fx.b.match_on(scrutinee, fx.nat, motive, &[(fx.zero, h), (fx.succ, h)]);
-    // The hypothesis of `zero` under [x], of `succ` under [x, p].
+    // The hypothesis of `zero` under [x], of `successor` under [x, p].
     let zero = fx.ctor(fx.zero);
     let own = fx.eq_of(nat, f_x, zero);
     let own = fx.erased("same", own);
@@ -1210,7 +1210,7 @@ fn a_branch_reads_its_hypothesis() {
     accepted(&fx, global);
 }
 
-/// `match 3 as s return Equal(Nat, 3, s) { zero => h, succ(p) => h }`: taken on
+/// `match 3 as s return Equal(Natural, 3, s) { zero => h, successor(p) => h }`: taken on
 /// its constructor, the `match` gives each hypothesis `refl`, since the value
 /// it took apart is the constructor.
 #[test]
@@ -1226,7 +1226,7 @@ fn a_match_that_computes_gives_its_hypothesis_refl() {
     let h = fx.var(0);
     let whole =
         fx.b.match_on(three, fx.nat, motive, &[(fx.zero, h), (fx.succ, h)]);
-    // The hypothesis of `zero`, and of `succ` under [p].
+    // The hypothesis of `zero`, and of `successor` under [p].
     let zero = fx.ctor(fx.zero);
     let own = fx.eq_of(nat, three, zero);
     let own = fx.erased("same", own);
@@ -1256,10 +1256,10 @@ fn a_match_that_computes_gives_its_hypothesis_refl() {
 
 // ---- a scrutinee that is a bound tuple ------------------------------------------
 
-/// `function (a: Nat, b: Nat) -> Equal(Nat, a, a) { t: tuple(a: Nat, b: Nat) =
-/// (a, b); match t { (x, y) => refl(Nat, x) } }`. The binding `t` is its
+/// `function (a: Natural, b: Natural) -> Equal(Natural, a, a) { t: tuple(a: Natural, b: Natural) =
+/// (a, b); match t { (x, y) => refl(Natural, x) } }`. The binding `t` is its
 /// value (`lang.md` 2.7), so `x` is `a` and `y` is `b`. With `wrong` the
-/// result is `Equal(Nat, b, b)`, which `x` does not give.
+/// result is `Equal(Natural, b, b)`, which `x` does not give.
 fn bound_pair(wrong: bool) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
     let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
@@ -1385,7 +1385,7 @@ fn the_work_of_a_run_of_statements_grows_with_their_number() {
     );
 }
 
-/// `function (n: Nat, k: Nat) -> Nat { match n { zero => k, succ(p) => p } }`
+/// `function (n: Natural, k: Natural) -> Natural { match n { zero => k, successor(p) => p } }`
 /// with the type of each hypothesis `Equal(T, n, .C(fields))` written as
 /// `written`, a closed term.
 fn hypothesis_written_as(written: impl Fn(&mut Fx) -> TermId) -> (Fx, GlobalId) {
@@ -1394,7 +1394,7 @@ fn hypothesis_written_as(written: impl Fn(&mut Fx) -> TermId) -> (Fx, GlobalId) 
     let n = fx.many("n", nat);
     let k = fx.many("k", nat);
     let ty = fx.b.pi(&[n, k], nat);
-    // `zero` under [n, k], `succ` under [n, k, p].
+    // `zero` under [n, k], `successor` under [n, k, p].
     let k_in_zero = fx.var(0);
     let p = fx.var(0);
     let scrutinee = fx.var(1);
@@ -1413,8 +1413,8 @@ fn hypothesis_written_as(written: impl Fn(&mut Fx) -> TermId) -> (Fx, GlobalId) 
 
 #[test]
 fn the_type_of_a_hypothesis_is_read_by_its_value() {
-    // `(function (x: Nat) -> Type { Nat })(Type)` is no well typed term,
-    // and its value is `Nat`: the `Equal` the branch owes (`lang.md` 2.6).
+    // `(function (x: Natural) -> Type { Natural })(Type)` is no well typed term,
+    // and its value is `Natural`: the `Equal` the branch owes (`lang.md` 2.6).
     let (fx, global) = hypothesis_written_as(|fx| {
         let nat = fx.nat_ty();
         let x = fx.many("x", nat);

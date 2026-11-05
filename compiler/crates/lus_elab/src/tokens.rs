@@ -153,7 +153,7 @@ struct Candidate<'r> {
 ///
 /// # Invariants
 ///
-/// `len` of a step counts the steps up to and including it.
+/// `count` of a step counts the steps up to and including it.
 #[derive(Clone, Default)]
 pub(crate) struct Path(Option<Rc<Step>>);
 
@@ -558,7 +558,7 @@ pub(crate) fn open_access<'r>(
 
 /// The token a request asks any part of, when it leaves the part open: the
 /// former of its type and the arguments that say which token it is, the
-/// address of an `Access` and every argument but the part of an `Alloc`, a
+/// address of an `Access` and every argument but the part of an `Allocation`, a
 /// `Stake` or a `Seen` (`lang.md` 4.6).
 fn open_part<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -588,7 +588,7 @@ fn open_part<'r>(
 }
 
 /// Whether a request is for a token that is taken by part: an `Access`,
-/// which its address chooses, an `Alloc`, a `Stake` or a `Seen`.
+/// which its address chooses, an `Allocation`, a `Stake` or a `Seen`.
 fn fit_by_part<'r>(ctx: &Ctx<'_, 'r>, asked: &Value<'r>) -> bool {
     fit_by_address(ctx, asked)
         || matches!(lus_core::value::Former::of(asked), Some((former, _))
@@ -812,7 +812,7 @@ fn ask_held<'r>(
     // of its call that ask the same: a part is split in two halves, and
     // parts are joined, until each has one. A request of a fixed part
     // takes any part that is the one asked.
-    // An `Alloc`, a `Stake` and a `Seen` are taken the same way: the
+    // An `Allocation`, a `Stake` and a `Seen` are taken the same way: the
     // candidates that answer are parts of one token.
     let by_address = !request.fact && fit_by_part(ctx, &asked);
     if by_address
@@ -1425,7 +1425,7 @@ fn moved<'r>(
 }
 
 /// The error of a request for a fixed part of an `Access` whose address
-/// chose one candidate of another part, or of an `Alloc`, a `Stake` or a
+/// chose one candidate of another part, or of an `Allocation`, a `Stake` or a
 /// `Seen` held at another part (`lang.md` 4.6): a part that is
 /// more than is asked is split, and the request takes exactly what it
 /// asks. A part that is less is LUS4019, with where each part went.
@@ -1629,7 +1629,7 @@ pub fn token_at<'r>(
 /// # Cost
 ///
 /// For each field of the path, one [`Ctx::force`] of the type and
-/// [`crate::path::fields_of`], which reads every field of the record at that
+/// [`crate::path::assembled_bits_give_back_their_fields`], which reads every field of the record at that
 /// step, and one projection. So linear in the length of the path times the size of
 /// the records on it.
 ///
@@ -1805,7 +1805,7 @@ pub fn taken_apart<'r>(ctx: &mut Ctx<'_, 'r>, root: Lvl, fields: &[u32], at: Loc
 ///
 /// Goes through the aliases of the path, and for each field on it forces the
 /// type, copies the binders of the record, reads all its fields with
-/// [`crate::path::fields_of`], asks [`held_in`] of the field and projects. Linear
+/// [`crate::path::assembled_bits_give_back_their_fields`], asks [`held_in`] of the field and projects. Linear
 /// in the length of the path times the size of the records on it.
 ///
 /// # Called by
@@ -1991,7 +1991,7 @@ fn everything<'r>(ctx: &mut Ctx<'_, 'r>, request: &Request<'r>) -> Elab<'r, Scan
 ///
 /// # Cost
 ///
-/// One forcing of the type, and for a record one [`crate::path::fields_of`]
+/// One forcing of the type, and for a record one [`crate::path::assembled_bits_give_back_their_fields`]
 /// and a walk of each field. A declared `type` is compared by conversion with
 /// each value above it on the path that is of the same former; a tuple type
 /// is compared with none, so a chain of tuples `n` deep costs `n` steps and
@@ -2799,7 +2799,7 @@ fn access_answers<'r>(
         // the content and of the part is found from it by unification.
         if !crate::equal_types::is_known(ctx, &wanted)? {
             let _ = last;
-            // `.Init` of something open, asked of a content that is no
+            // `.Initialized` of something open, asked of a content that is no
             // constructor: the content is brought to that form first, a move
             // of its own (`lang.md` 4.6).
             if place == 2
@@ -2816,7 +2816,7 @@ fn access_answers<'r>(
             {
                 let names = ctx.names();
                 let shown = (ctx.show(has, &names), ctx.show(&wanted, &names));
-                // A content no step brings to `.Init` and not known to be
+                // A content no step brings to `.Initialized` and not known to be
                 // full holds no value to read inside (`lang.md` 3.1).
                 fit.trouble = Some(
                     match crate::memory::opening(ctx, cell, has, request.origin)? {
@@ -2827,7 +2827,7 @@ fn access_answers<'r>(
                 return Ok(Answer::Chosen);
             }
             // A content that is asked full, whatever it holds, is not one
-            // that is `.Uninit`, and the other way.
+            // that is `.Uninitialized`, and the other way.
             if let (2, Value::Ctor(asked, _), Value::Ctor(found, _)) =
                 (place, &wanted, ctx.force(has)?)
                 && *asked != found
@@ -2856,7 +2856,7 @@ fn access_answers<'r>(
     Ok(Answer::Yes)
 }
 
-/// Whether a candidate answers a request for an `Alloc`, a `Stake` or a
+/// Whether a candidate answers a request for an `Allocation`, a `Stake` or a
 /// `Seen` (`lang.md` 4.6): every argument but the part says which token is
 /// asked, and the part is then compared with the one the request fixes, by
 /// conversion and by the goal `Equal` of the two. A candidate that is the
@@ -2974,7 +2974,7 @@ fn same_argument<'r>(
     let Some(ty) = crate::equal_types::argument_type(ctx, whole, place)? else {
         return Ok(Answer::No);
     };
-    // A `Nat` or an `Int` is the candidate's own when 3.2 and 3.1 prove the
+    // A `Natural` or an `Integer` is the candidate's own when 3.2 and 3.1 prove the
     // two equal where the statement stands, and the token is cast along the
     // proof. Any other argument that is no address is compared by
     // conversion only (`lang.md` 4.6).
@@ -3035,7 +3035,7 @@ fn same_argument<'r>(
     )
 }
 
-/// Whether a type is `Nat` or `Int` of the prelude.
+/// Whether a type is `Natural` or `Integer` of the prelude.
 fn is_number<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     let builtins = *ctx.cx().signature().builtins();
     Ok(match ctx.force(ty)? {
@@ -3880,7 +3880,7 @@ fn cannot_infer<'r>(ctx: &mut Ctx<'_, 'r>, request: &Request<'r>) -> ElabError<'
 }
 
 /// The file of the module that declares a type, as a message names it:
-/// `vec.lus`.
+/// `array_list.lus`.
 ///
 /// # Cost
 ///

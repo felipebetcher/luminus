@@ -1,7 +1,7 @@
-// The field of a `pub` constructor of a `pub` type is part of what a
-// client sees, so it mentions `pub` definitions only. `Secret` is not, and
-// LUS1011 is at the `pub` type.
+// The field of a `public` constructor of a `public` type is part of what a
+// client sees, so it mentions `public` definitions only. `Secret` is not, and
+// LUS1011 is at the `public` type.
 
 Secret = type { Hidden };
 
-pub Box = type { pub Full(inside: Secret) };   //~ ERROR LUS1011
+public Box = type { public Full(inside: Secret) };   //~ ERROR LUS1011

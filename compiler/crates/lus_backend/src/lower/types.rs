@@ -1,12 +1,12 @@
 //! The types of a program, each interned to a [`TypeKey`].
 //!
 //! **A key folds the variables of its scope.** A type written in a body may
-//! name variables of that body: `Vec(u64, items)`, or the family of a `cast`
+//! name variables of that body: `ArrayList(u64, items)`, or the family of a `cast`
 //! built over the fields of a branch. Each such variable stands for an erased
 //! value, and a layout cannot depend on an erased value (`lang.md` 5), so
 //! the key replaces every one of them by one placeholder: the key is the type
 //! under a single binder, the placeholder, at level [`PLACEHOLDER`].
-//! `Vec(u64, items)` and `Vec(u64, other)` are then one key. A variable bound
+//! `ArrayList(u64, items)` and `ArrayList(u64, other)` are then one key. A variable bound
 //! inside the type, a binder of a function type or a field of a tuple type,
 //! is not of the scope and stays.
 //!
@@ -14,7 +14,7 @@
 //! decides on their values. Two that conversion cannot tell apart within its
 //! limits are two keys: a key shares a layout and an instance, so that is a
 //! copy and never a wrong one. The type is quoted without unfolding any call,
-//! so a stuck call of a recursive definition (`half(nat(x))`) stays as it
+//! so a stuck call of a recursive definition (`half(natural(x))`) stays as it
 //! was written and the key always ends. The printed text is kept only for
 //! messages: two types can print alike and differ, or print apart and be
 //! convertible, so it is never what decides.
@@ -59,7 +59,7 @@ pub const PLACEHOLDER: Lvl = Lvl(0);
 /// the placeholder, and the same as the caller wrote it.
 ///
 /// The term is quoted from the type unfolded at its head, so that `u8` and
-/// `Integer(.Unsigned, .W8)` read alike to [`TypeKeys::larger`]. The written
+/// `MachineInteger(.Unsigned, .Bits8)` read alike to [`TypeKeys::larger`]. The written
 /// form keeps the call at the head as it is, `u8`: it is what a message
 /// shows, and what an instance binds its type parameter to, so that the
 /// types it asks for are written with it too.
@@ -745,9 +745,9 @@ mod tests {
         }
     }
 
-    /// The fixture with `u64`, `List(T)` and `Vec(T, xs: List(T))`, and the
-    /// terms `u64`, `Nat`, `Vec(u64, nil)` and `Words`, an alias of
-    /// `Vec(u64, nil)`.
+    /// The fixture with `u64`, `List(T)` and `ArrayList(T, xs: List(T))`, and the
+    /// terms `u64`, `Natural`, `ArrayList(u64, nil)` and `Words`, an alias of
+    /// `ArrayList(u64, nil)`.
     struct Fixture {
         p: Prelude,
         list: lus_core::ids::TypeConId,
@@ -777,7 +777,7 @@ mod tests {
         let tail = p.b.binder(Mark::Many, "tail", tail_ty);
         p.b.declare_ctor(list, "cons", &[head, tail], &[]);
 
-        // Vec = type Vec(T: Type)(xs: List(T)) { }; the indices stand under T.
+        // ArrayList = type ArrayList(T: Type)(xs: List(T)) { }; the indices stand under T.
         let sort = p.b.sort();
         let t = p.b.erased("T", sort);
         let list_head = p.b.type_con(list);
@@ -801,7 +801,7 @@ mod tests {
         }
     }
 
-    /// `Vec(u64, nil)`, with the parameter of `nil` written out.
+    /// `ArrayList(u64, nil)`, with the parameter of `nil` written out.
     fn vec_of_nil(
         p: &mut Prelude,
         vec: lus_core::ids::TypeConId,
@@ -914,8 +914,8 @@ mod tests {
         let mut cx = f.p.b.take_cx(&region);
         let mut keys = TypeKeys::new();
         let u64_value = value_of(&cx, f.u64_ty);
-        // `Vec(u64, items)` and `Vec(u64, other)`, two variables of a scope of
-        // three, and `Vec(u64, items)` again in a scope of five.
+        // `ArrayList(u64, items)` and `ArrayList(u64, other)`, two variables of a scope of
+        // three, and `ArrayList(u64, items)` again in a scope of five.
         let at = |level: u32| Value::TypeCon(vec, region.run([u64_value, Value::var(Lvl(level))]));
         let items = ok(keys.key(&mut cx, &mut levels, Lvl(3), &at(1)));
         let other = ok(keys.key(&mut cx, &mut levels, Lvl(3), &at(2)));
@@ -936,8 +936,8 @@ mod tests {
     fn a_variable_bound_inside_the_type_stays() {
         let region = Region::new();
         let mut f = fixture();
-        // `function (x: u64) -> Vec(u64, x)` is not `function (x: u64) ->
-        // Vec(u64, y)` for a `y` of the scope.
+        // `function (x: u64) -> ArrayList(u64, x)` is not `function (x: u64) ->
+        // ArrayList(u64, y)` for a `y` of the scope.
         let u64_ty = f.u64_ty;
         let x = f.p.b.binder(Mark::Many, "x", u64_ty);
         let vec_head = f.p.b.type_con(f.vec);
@@ -995,7 +995,7 @@ mod tests {
     fn the_variables_of_a_term_are_found_past_its_binders() {
         let region = Region::new();
         let mut f = fixture();
-        // Under three variables: `function (x: u64) -> Vec(#1, x)`, where
+        // Under three variables: `function (x: u64) -> ArrayList(#1, x)`, where
         // `#1` is the variable at level 1 of the scope.
         let u64_ty = f.u64_ty;
         let x = f.p.b.binder(Mark::Many, "x", u64_ty);
@@ -1049,7 +1049,7 @@ mod tests {
             sign: Sign::Signed,
             width: Width::W8,
         };
-        // `Vec(3)` holds another `3` of `u8`, and no `3` of `i8` and no `4`.
+        // `ArrayList(3)` holds another `3` of `u8`, and no `3` of `i8` and no `4`.
         let inside = f.p.b.add(Term::Integer(byte, 3));
         let head = f.p.b.type_con(f.vec);
         let big = f.p.b.app(head, &[inside]);

@@ -9,7 +9,7 @@
 // `restrict`.
 
 memory = std.memory;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 (Host, Exited, exit, open_heap, close_heap) = std.effects;
 data = bench.data;
 report = bench.report;
@@ -19,7 +19,7 @@ report = bench.report;
 // turn from the one before (lang.md 3.1).
 set = function (
     count: u64,
-    values: Ref(Array(u64, count)),
+    values: Pointer(Array(u64, count)),
     cells: ghost Array(u64, count),
     filled: Filled(cells),
     access: Access(values, cells),
@@ -32,7 +32,7 @@ set = function (
         access: Access(values, cells),
     ) {
         .Yes = i < count else { .No { (cells) } };
-        mut values[i] = value;
+        mutable values[i] = value;
         self(i = i + 1)
     }
 };
@@ -41,11 +41,11 @@ set = function (
 // written through the whole of its own.
 copy = function (
     count: u64,
-    source: Ref(Array(u64, count)),
+    source: Pointer(Array(u64, count)),
     from: ghost Array(u64, count),
     from_filled: Filled(from),
     read: Access(source, from),
-    target: Ref(Array(u64, count)),
+    target: Pointer(Array(u64, count)),
     cells: ghost Array(u64, count),
     filled: Filled(cells),
     access: Access(target, cells),
@@ -57,7 +57,7 @@ copy = function (
         access: Access(target, cells),
     ) {
         .Yes = i < count else { .No { (cells) } };
-        mut target[i] = source[i];
+        mutable target[i] = source[i];
         self(i = i + 1)
     }
 };

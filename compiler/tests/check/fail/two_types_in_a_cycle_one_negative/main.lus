@@ -7,7 +7,7 @@
 Odd: Type;
 
 Even = type {
-    Even(f: function (x: Odd) -> Nat),   //~ ERROR LUS5004
+    Even(f: function (x: Odd) -> Natural),   //~ ERROR LUS5004
 };
 
 Odd = type {

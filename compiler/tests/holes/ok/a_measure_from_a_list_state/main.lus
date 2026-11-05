@@ -1,25 +1,25 @@
 // The last entry of the list of lang.md 2.14 is `length(x)` for a `List`
 // state. The call takes the rest of the list through `rest_of`, so what it
 // passes is no piece of `rest` and the loop is not structural (lang.md 2.8).
-// `seen` is a `Nat` state and comes before the `List` ones, but it counts up,
+// `seen` is a `Natural` state and comes before the `List` ones, but it counts up,
 // so its own counterexample rules it out. Of the two `List` states `rest` is
 // declared first, and `length(rest)` goes down.
-// The one hole: the call owes `Lt(length(rest_of(.Cons(head, tail))),
-// length(.Cons(head, tail)))`, which computes to `Lt(length(tail),
-// .Succ(length(tail)))`.
+// The one hole: the call owes `NaturalLess(length(rest_of(.Prepend(head, tail))),
+// length(.Prepend(head, tail)))`, which computes to `NaturalLess(length(tail),
+// .Successor(length(tail)))`.
 
-pub rest_of = function (items: List(u64)) -> List(u64) {
+public rest_of = function (items: List(u64)) -> List(u64) {
     match items {
         .Nil { items }
-        .Cons(head, tail) { tail }
+        .Prepend(head, tail) { tail }
     }
 };
 
-pub turn_counted = function (items: List(u64)) -> (kept: List(u64), count: Nat) {
-    loop (seen: Nat = .Zero, rest: List(u64) = items, kept: List(u64) = .Nil) {
+public turn_counted = function (items: List(u64)) -> (kept: List(u64), count: Natural) {
+    loop (seen: Natural = .Zero, rest: List(u64) = items, kept: List(u64) = .Nil) {
         match rest {
             .Nil { (kept, seen) }
-            .Cons(head, tail) { self(seen = .Succ(seen), rest = rest_of(rest), kept = .Cons(head, kept)) }
+            .Prepend(head, tail) { self(seen = .Successor(seen), rest = rest_of(rest), kept = .Prepend(head, kept)) }
         }
     }
 };

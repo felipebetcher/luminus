@@ -36,13 +36,13 @@ to_file = function (done: List(Event), host: Host(done), may: Blocking, file: De
     -> (host: Host(append(_, done)), may, open) {
     text = greeting;
     places: stream.Span = .Span(start = 0, end = 14);
-    source: stream.Memory = .Memory(size = 14, data = text.ref, span = places.ref);
+    source: stream.Memory = .Memory(size = 14, data = text.pointer, span = places.pointer);
     stream.hold(stream = source);
     buffer: Array(u8, 4) = [0; 4];
     (moved, result) = stream.copy(
         reader = source,
         writer = file,
-        buffer = buffer.ref,
+        buffer = buffer.pointer,
         size = 4,
         limit = 1000,
         R = stream.of_memory,
@@ -57,13 +57,13 @@ from_file = function (done: List(Event), host: Host(done), may: Blocking, file: 
     -> (host: Host(append(_, done)), may, open) {
     cells: Array(u8, 32) = [0; 32];
     places: stream.Span = .Span(start = 0, end = 0);
-    sink: stream.Memory = .Memory(size = 32, data = cells.ref, span = places.ref);
+    sink: stream.Memory = .Memory(size = 32, data = cells.pointer, span = places.pointer);
     stream.hold(stream = sink);
     buffer: Array(u8, 4) = [0; 4];
     (moved, result) = stream.copy(
         reader = file,
         writer = sink,
-        buffer = buffer.ref,
+        buffer = buffer.pointer,
         size = 4,
         limit = 1000,
         R = stream.of_file,
@@ -91,13 +91,13 @@ send_greeting = function (done: List(Event), host: Host(done), may: Blocking, cl
     -> (host: Host(append(_, done)), may, open) {
     text = greeting;
     places: stream.Span = .Span(start = 0, end = 14);
-    source: stream.Memory = .Memory(size = 14, data = text.ref, span = places.ref);
+    source: stream.Memory = .Memory(size = 14, data = text.pointer, span = places.pointer);
     stream.hold(stream = source);
     buffer: Array(u8, 4) = [0; 4];
     (moved, result) = stream.copy(
         reader = source,
         writer = client,
-        buffer = buffer.ref,
+        buffer = buffer.pointer,
         size = 4,
         limit = 1000,
         R = stream.of_memory,
@@ -120,13 +120,13 @@ receive_greeting = function (
 ) -> (host: Host(append(_, done)), may, server_open) {
     cells: Array(u8, 32) = [0; 32];
     places: stream.Span = .Span(start = 0, end = 0);
-    sink: stream.Memory = .Memory(size = 32, data = cells.ref, span = places.ref);
+    sink: stream.Memory = .Memory(size = 32, data = cells.pointer, span = places.pointer);
     stream.hold(stream = sink);
     buffer: Array(u8, 4) = [0; 4];
     (moved = first) = stream.copy(
         reader = server,
         writer = sink,
-        buffer = buffer.ref,
+        buffer = buffer.pointer,
         size = 4,
         limit = 5,
         R = stream.of_socket,
@@ -140,7 +140,7 @@ receive_greeting = function (
     (moved = rest, result) = stream.copy(
         reader = server,
         writer = sink,
-        buffer = buffer.ref,
+        buffer = buffer.pointer,
         size = 4,
         limit = 1000,
         R = stream.of_socket,
@@ -162,10 +162,10 @@ overflow = function (done: List(Event), host: Host(done)) -> (host: Host(append(
     text = greeting;
     cells: Array(u8, 8) = [0; 8];
     places: stream.Span = .Span(start = 0, end = 0);
-    sink: stream.Memory = .Memory(size = 8, data = cells.ref, span = places.ref);
+    sink: stream.Memory = .Memory(size = 8, data = cells.pointer, span = places.pointer);
     stream.hold(stream = sink);
     (written, result) =
-        stream.write_all(stream = sink, buffer = text.ref, count = 14, S = stream.of_memory);
+        stream.write_all(stream = sink, buffer = text.pointer, count = 14, S = stream.of_memory);
     stream.release(stream = sink);
     match result {
         .Ok { puts(text = "fourteen bytes fit in eight"); }

@@ -3,6 +3,6 @@
 // tail is LUS1010.
 
 size: Type = {
-    vec = case.vec;
-    vec   //~ ERROR LUS1010
+    array_list = case.array_list;
+    array_list   //~ ERROR LUS1010
 };

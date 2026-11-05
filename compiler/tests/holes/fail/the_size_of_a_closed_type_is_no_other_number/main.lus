@@ -2,35 +2,35 @@
 // gives (lang.md 3.1 and section 5), and no other number: each goal below
 // names the sum of the fields, or the alignment of one field, and is false.
 
-(size, align, Ref) = std.memory;
+(size, align, Pointer) = std.memory;
 
 // Three bytes of padding after `small`, and four at the end: 24 bytes.
-pub Padded = type { Padded(small: u8, middle: u32, wide: u64, last: u16) };
+public Padded = type { Padded(small: u8, middle: u32, wide: u64, last: u16) };
 
 // The erased fields have no bytes: 4 bytes.
-pub Proved = type { Proved(count: u32, below: nat(count) < 10, shadow: ghost u64) };
+public Proved = type { Proved(count: u32, below: natural(count) < 10, shadow: ghost u64) };
 
 // A tag, one word, then the widest constructor: 24 bytes.
-pub Shape = type {
+public Shape = type {
     Empty,
     Narrow(byte: u8),
     Wide(low: u64, high: u64),
 };
 
 // The one-word shape has no tag: 8 bytes.
-pub Link = type { End, Next(at: Ref(u64)) };
+public Link = type { End, Next(at: Pointer(u64)) };
 
 // A record of records: 40 bytes.
-pub Nested = type { Nested(first: u8, shape: Shape, link: Link) };
+public Nested = type { Nested(first: u8, shape: Shape, link: Link) };
 
-pub padded_size: size(Padded) == 15 = _;   //~ ERROR LUS3001
-pub padded_align: align(Padded) == 1 = _;   //~ ERROR LUS3001
-pub tuple_size: size((a: u8, b: u32, c: u16)) == 7 = _;   //~ ERROR LUS3001
-pub proved_size: size(Proved) == 12 = _;   //~ ERROR LUS3001
-pub shape_size: size(Shape) == 17 = _;   //~ ERROR LUS3001
-pub shape_align: align(Shape) == 1 = _;   //~ ERROR LUS3001
-pub link_size: size(Link) == 16 = _;   //~ ERROR LUS3001
-pub nested_size: size(Nested) == 33 = _;   //~ ERROR LUS3001
+public padded_size: size(Padded) == 15 = _;   //~ ERROR LUS3001
+public padded_align: align(Padded) == 1 = _;   //~ ERROR LUS3001
+public tuple_size: size((a: u8, b: u32, c: u16)) == 7 = _;   //~ ERROR LUS3001
+public proved_size: size(Proved) == 12 = _;   //~ ERROR LUS3001
+public shape_size: size(Shape) == 17 = _;   //~ ERROR LUS3001
+public shape_align: align(Shape) == 1 = _;   //~ ERROR LUS3001
+public link_size: size(Link) == 16 = _;   //~ ERROR LUS3001
+public nested_size: size(Nested) == 33 = _;   //~ ERROR LUS3001
 
 // The size is 24, and a `count` at or above it may be 25.
-pub inside = function (count: Nat, fits: size(Padded) <= count) -> count <= 24 { _ };   //~ ERROR LUS3001
+public inside = function (count: Natural, fits: size(Padded) <= count) -> count <= 24 { _ };   //~ ERROR LUS3001

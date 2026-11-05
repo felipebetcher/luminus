@@ -4,12 +4,12 @@
 // declared `tracked Type` and an opaque type `ghost Type`: neither has bytes, so
 // neither is asked of the table.
 
-extern Colour: free Type;   //~ ERROR LUS6009
+external Colour: free Type;   //~ ERROR LUS6009
 
-extern Crate: function (T: Type) -> linear Type;   //~ ERROR LUS6009
+external Crate: function (T: Type) -> linear Type;   //~ ERROR LUS6009
 
-extern Ticket: tracked Type;
+external Ticket: tracked Type;
 
-extern Opaque: ghost Type;
+external Opaque: ghost Type;
 
-extern Family: function (T: Type) -> ghost Type;
+external Family: function (T: Type) -> ghost Type;

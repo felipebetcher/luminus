@@ -293,9 +293,9 @@ fn two_arguments_are_two_congruence_steps() {
 #[test]
 fn a_dependent_position_with_the_same_argument_leaves_the_others_free() {
     let mut closure = Closure::new();
-    // `hold(acc, n, below)`: something depends on `n`, nothing on `acc` and
+    // `hold(accessible, n, below)`: something depends on `n`, nothing on `accessible` and
     // `below`. Two calls that carry the same `n` and the same `below` are
-    // congruent when their `acc` are equal (`lang.md` 3.2).
+    // congruent when their `accessible` are equal (`lang.md` 3.2).
     let hold = atom(&mut closure, 0);
     let a = atom(&mut closure, 1);
     let b = atom(&mut closure, 2);

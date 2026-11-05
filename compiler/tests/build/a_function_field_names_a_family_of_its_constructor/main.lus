@@ -10,7 +10,7 @@ Check = type {
     Check(Fact: function (n: u64) -> ghost Type, test: function (n: u64) -> Maybe(Fact(n))),
 };
 
-Small = function (n: u64) -> ghost Type { nat(n) < 10 };
+Small = function (n: u64) -> ghost Type { natural(n) < 10 };
 
 below_ten = function (n: u64) -> Maybe(Small(n)) {
     match n < 10 {
@@ -25,7 +25,7 @@ seven = memory.static(value = 7, T = u64);
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
     check: Check = .Check(test = below_ten, Fact = Small);
     .Check(test = run) = check;
-    match run(n = seven.deref) {
+    match run(n = seven.dereference) {
         .Yes { puts(text = "the test ran through its field"); }
         .No { puts(text = "the test said no"); }
     };

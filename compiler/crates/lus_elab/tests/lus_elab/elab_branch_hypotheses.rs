@@ -26,7 +26,7 @@ fn accepted(text: &str) {
 #[test]
 fn a_hypothesis_names_a_binding_whose_value_holds_a_call_that_is_no_term() {
     accepted(
-        "pub f = function (n: u64) -> u64 {\n\
+        "public f = function (n: u64) -> u64 {\n\
          \x20   d: Option(function (g: function () -> u64) -> u64) =\n\
          \x20       .Some(value = function (g) { x = g(); x });\n\
          \x20   match d { .Some(value) { n } .None { 0 } }\n\
@@ -40,11 +40,11 @@ fn a_hypothesis_names_a_binding_whose_value_holds_a_call_that_is_no_term() {
 #[test]
 fn a_hypothesis_on_a_call_decides_a_goal_on_that_call_in_the_body() {
     accepted(
-        "(lt) = std.machine;\n\
-         pub f = function (i: u64, n: u64) -> u64 {\n\
+        "(less) = std.machine;\n\
+         public f = function (i: u64, n: u64) -> u64 {\n\
          \x20   match i < n {\n\
          \x20       .Yes(proof = p) {\n\
-         \x20           same: lt(a = i, b = n) == .Yes(proof = p) = _;\n\
+         \x20           same: less(a = i, b = n) == .Yes(proof = p) = _;\n\
          \x20           i\n\
          \x20       }\n\
          \x20       .No { n }\n\

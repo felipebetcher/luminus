@@ -562,8 +562,8 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     }
 
     /// The number of cells of the array at `path` inside the cell at
-    /// `cell`, whose length the program gives as `len`: the number `len`
-    /// is, or the number of cells the array holds already where `len` is an
+    /// `cell`, whose length the program gives as `count`: the number `count`
+    /// is, or the number of cells the array holds already where `count` is an
     /// erased value the run did not compute, as a parameter of a some-type
     /// left out. `None` when neither says.
     fn length(&mut self, len: &Value, cell: Lvl, path: &[Step]) -> Result<Option<u64>, Refusal> {
@@ -750,9 +750,9 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     /// table of places of the run, which is never emptied, so a loop that calls
     /// `index` `n` times holds `n` entries; the length of the array may clone the
     /// cell. `alloca` makes `count` empty cells at once, at most `MAX_SLOTS`
-    /// ([`crate::memory::MAX_SLOTS`]). `move_array` counts `len` steps, clones the
-    /// source ([`crate::memory::Memory::get_place`]), and puts two arrays of `len` cells, each walking
-    /// the slots of what it replaces: linear in `len`.
+    /// ([`crate::memory::MAX_SLOTS`]). `move_array` counts `count` steps, clones the
+    /// source ([`crate::memory::Memory::get_place`]), and puts two arrays of `count` cells, each walking
+    /// the slots of what it replaces: linear in `count`.
     ///
     /// # Mirrors
     ///
@@ -885,12 +885,12 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     }
 
     /// A call of `index` or `slice` of `memory.lus` on an address that is
-    /// no cell of this memory but an address of static memory, as `.ref` of
+    /// no cell of this memory but an address of static memory, as `.pointer` of
     /// a constant or the name of a cell of static memory: the address it
     /// gives is the one its type names,
     /// `at_cell(at, i)` or `at_offset(at, from, count)`, at a closed index
     /// inside the array. Such an address is a symbol and a constant offset,
-    /// and no call runs (`lang.md` 2.15). `args` are those of the call, and
+    /// and no call runs (`lang.md` 2.15). `arguments` are those of the call, and
     /// `from` its index.
     fn address_inside(
         &mut self,
@@ -940,7 +940,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         self.tick()?;
         let place = Value::new(ValueKind::Global(made, few![Elim::App(given.into())]));
         // The address is the one the equation names, so the equation is
-        // `.Refl`. A range is no value form (`lang.md` 2.15), and its
+        // `.Reflexivity`. A range is no value form (`lang.md` 2.15), and its
         // equation, erased, is a token of the run.
         let same = match self.cell_equation(&args[0], &place)? {
             Some(same) if !sliced => same,
@@ -951,7 +951,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         )))))
     }
 
-    /// `.Refl` of `Equal(Ref(ty), place, place)`, the equation `index` gives
+    /// `.Reflexivity` of `Equal(Pointer(ty), place, place)`, the equation `index` gives
     /// for the address `place` of a cell of type `ty`.
     fn cell_equation(&mut self, ty: &Value, place: &Value) -> Result<Option<Value>, Refusal> {
         let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
@@ -1220,7 +1220,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         Ok(tracked)
     }
 
-    /// What a call of a tracked function of type `ty` on `args` gives: a
+    /// What a call of a tracked function of type `ty` on `arguments` gives: a
     /// token, or a tuple of them when its result is a tuple.
     ///
     /// # Cost

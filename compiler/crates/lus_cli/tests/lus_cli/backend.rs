@@ -111,7 +111,7 @@ fn lowered_file(file: &Path, target: Target) -> Program {
             .unwrap_or_else(|| "_".to_string())
     };
     let info = run.check_info().clone();
-    // The `pub` definitions of the file are C symbols (`lang.md` 5), as they
+    // The `public` definitions of the file are C symbols (`lang.md` 5), as they
     // are when the command builds it.
     let public: Vec<(GlobalId, String)> = run
         .definitions()
@@ -191,11 +191,11 @@ fn binary_search_finds_two_and_not_five_and_exits_with_the_index() {
 /// read.
 const REGISTERS: &str = "\
 (Host, puts) = std.effects;
-(Ref) = std.memory;
+(Pointer) = std.memory;
 device = std.device;
 
-extern PORT: Ref(u64);
-extern STATUS: Ref(u32);
+external PORT: Pointer(u64);
+external STATUS: Pointer(u32);
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
     device.write(at = PORT, value = 7);
@@ -219,7 +219,7 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
 /// hardware: two globals.
 const REGISTERS_C: &str = "\
 unsigned long long PORT;
-unsigned int STATUS;
+unsigned integer STATUS;
 ";
 
 /// What is left of the accesses to the two registers in some LLVM IR: how
@@ -355,20 +355,20 @@ fn a_register_is_read_and_written_as_written_and_the_linker_gives_its_address() 
 /// cut by field, and each register is at its own address inside the block.
 const BLOCK: &str = "\
 (Host, puts) = std.effects;
-(Ref) = std.memory;
+(Pointer) = std.memory;
 device = std.device;
 
 Block = type { Block(status: u32, data: u64) };
 
-extern BLOCK: Ref(Block);
+external BLOCK: Pointer(Block);
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
-    first = device.read(at = BLOCK.status.ref).got;
-    second = device.read(at = BLOCK.data.ref).got;
-    device.write(at = BLOCK.status.ref, value = 3);
-    device.write(at = BLOCK.data.ref, value = 7);
-    state = device.read(at = BLOCK.status.ref).got;
-    seen = device.read(at = BLOCK.data.ref).got;
+    first = device.read(at = BLOCK.status.pointer).got;
+    second = device.read(at = BLOCK.data.pointer).got;
+    device.write(at = BLOCK.status.pointer, value = 3);
+    device.write(at = BLOCK.data.pointer, value = 7);
+    state = device.read(at = BLOCK.status.pointer).got;
+    seen = device.read(at = BLOCK.data.pointer).got;
     match first == 5 {
         .Yes { puts(text = \"the status starts at 5\"); }
         .No { puts(text = \"the status starts at something else\"); }
@@ -393,7 +393,7 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
 /// left in it, read by C at the offsets C gives the fields.
 const BLOCK_C: &str = "\
 #include <stdio.h>
-struct block { unsigned int status; unsigned long long data; };
+struct block { unsigned integer status; unsigned long long data; };
 struct block BLOCK = { 5, 9 };
 __attribute__((destructor)) static void left(void) {
     printf(\"C reads %u and %llu\\n\", BLOCK.status, BLOCK.data);
@@ -532,25 +532,25 @@ fn each_register_of_a_block_is_read_and_written_at_its_own_width_and_offset() {
 /// the whole is asked.
 const ARRAY: &str = "\
 (Host, puts) = std.effects;
-(Ref) = std.memory;
+(Pointer) = std.memory;
 memory = std.memory;
 device = std.device;
 (Device) = std.device;
 
-extern REGS: Ref(Array(u64, 4));
+external REGS: Pointer(Array(u64, 4));
 
-poke = function (at: Ref(Array(u64, 2)), held: Device(at)) -> (held) {
-    device.write(at = at[1].ref, value = 9);
+poke = function (at: Pointer(Array(u64, 2)), held: Device(at)) -> (held) {
+    device.write(at = at[1].pointer, value = 9);
 };
 
-peek = function (i: u64, below: nat(i) < 4, held: Device(REGS)) -> (got: u64, held) {
-    seen = device.read(at = REGS[i].ref).got;
+peek = function (i: u64, below: natural(i) < 4, held: Device(REGS)) -> (got: u64, held) {
+    seen = device.read(at = REGS[i].pointer).got;
     (got = seen)
 };
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
-    last = device.read(at = REGS[3].ref).got;
-    device.write(at = REGS[2].ref, value = 7);
+    last = device.read(at = REGS[3].pointer).got;
+    device.write(at = REGS[2].pointer, value = 7);
     seven = peek(i = 2).got;
     (piece) = memory.slice(at = REGS, from = 1, count = 2);
     poke(at = piece);

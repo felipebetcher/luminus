@@ -1,9 +1,9 @@
-// A `const` that only a key stops stays as its term in the generic body, and
+// A `constant` that only a key stops stays as its term in the generic body, and
 // each instance computes it (lang.md 2.15). The hole is the sum below, which
 // the test before it decides.
 
-halved = function (x: u64, n: const u64) -> u64 {
-    k = const { n / 2 };
+halved = function (x: u64, n: constant u64) -> u64 {
+    k = constant { n / 2 };
     match x < k {
         .Yes { x }
         .No { k }
@@ -12,8 +12,8 @@ halved = function (x: u64, n: const u64) -> u64 {
 
 halved_ten = function (x: u64) -> u64 { halved(x, n = 10) };
 
-bumped = function (x: u64, n: const u64) -> u64 {
-    k = const { n / 2 };
+bumped = function (x: u64, n: constant u64) -> u64 {
+    k = constant { n / 2 };
     match x < 10 {
         .Yes { x + 1 }
         .No { k }

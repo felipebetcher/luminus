@@ -162,7 +162,7 @@ fn near(session: &mut Session, target: &str, name: &str) -> Vec<String> {
     session.near_names(id, sym)
 }
 
-/// The names of the items of a module, in source order, each with its `pub`
+/// The names of the items of a module, in source order, each with its `public`
 /// and the statement it is in scope after.
 fn items(session: &Session, name: &str) -> Vec<(String, bool, u32)> {
     let id = module(session, name);
@@ -179,7 +179,7 @@ fn items(session: &Session, name: &str) -> Vec<(String, bool, u32)> {
         .collect()
 }
 
-/// The names a module binds that are no item, each with its `pub`.
+/// The names a module binds that are no item, each with its `public`.
 fn bound(session: &Session, name: &str) -> Vec<(String, bool)> {
     let id = module(session, name);
     session
@@ -240,7 +240,7 @@ fn a_forward_declaration_puts_the_name_in_scope_at_once() {
 #[test]
 fn an_item_carries_its_declaration_and_its_definition() {
     let session =
-        main_file("pub size: Type;\npub size = Type;\nextern one: free Type;\nextern two: Type;\n");
+        main_file("public size: Type;\npublic size = Type;\nexternal one: free Type;\nexternal two: Type;\n");
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
     let id = module(&session, "src.main");
     let found = session.items(id);
@@ -263,7 +263,7 @@ fn an_item_carries_its_declaration_and_its_definition() {
 fn an_item_hides_a_name_of_the_prelude() {
     let mut session = run(
         &[
-            ("lib/prelude.lus", "pub size = Type;\n"),
+            ("lib/prelude.lus", "public size = Type;\n"),
             ("src/main.lus", "size = Type;\nuse = size;\n"),
         ],
         &["src/main.lus"],
@@ -286,7 +286,7 @@ fn a_bare_name_that_is_a_root_and_a_name_of_the_prelude_is_the_prelude_s() {
     // which the graph covers.
     let mut session = run(
         &[
-            ("lib/prelude.lus", "pub src = Type;\n"),
+            ("lib/prelude.lus", "public src = Type;\n"),
             ("src/main.lus", "b = src;\n"),
         ],
         &["src/main.lus"],
@@ -302,8 +302,8 @@ fn a_bare_name_that_is_a_root_and_a_name_of_the_prelude_is_the_prelude_s() {
 fn a_name_bound_from_a_module_hides_a_name_of_the_prelude() {
     let mut session = run(
         &[
-            ("lib/prelude.lus", "pub sym = Type;\n"),
-            ("src/bag.lus", "pub sym = Type;\npub other = Type;\n"),
+            ("lib/prelude.lus", "public sym = Type;\n"),
+            ("src/bag.lus", "public sym = Type;\npublic other = Type;\n"),
             ("src/main.lus", "(sym, other) = src.bag;\nuse = sym;\n"),
         ],
         &["src/main.lus"],
@@ -323,8 +323,8 @@ fn a_name_bound_from_a_module_hides_a_name_of_the_prelude() {
 fn a_name_of_the_prelude_is_bare_in_every_module_but_the_prelude() {
     let mut session = run(
         &[
-            ("lib/prelude.lus", "pub size = Type;\npub other = Type;\n"),
-            ("lib/machine.lus", "pub word = Type;\n"),
+            ("lib/prelude.lus", "public size = Type;\npublic other = Type;\n"),
+            ("lib/machine.lus", "public word = Type;\n"),
             ("src/main.lus", "use = Type;\n"),
         ],
         &["src/main.lus"],
@@ -351,14 +351,14 @@ fn a_name_of_the_prelude_is_bare_in_every_module_but_the_prelude() {
 #[test]
 fn a_definition_whose_value_is_a_module_binds_the_module() {
     let mut session = with(
-        &[("src/vec.lus", "pub new = Type;\n")],
-        "vec = src.vec;\nalso = vec;\nfirst = vec.new;\n",
+        &[("src/array_list.lus", "public new = Type;\n")],
+        "array_list = src.array_list;\nalso = array_list;\nfirst = array_list.new;\n",
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
-    // `vec` and `also` bind the module and are no items; `first` is one.
+    // `array_list` and `also` bind the module and are no items; `first` is one.
     assert_eq!(
         bound(&session, "src.main"),
-        vec![("vec".to_string(), false), ("also".to_string(), false)]
+        vec![("array_list".to_string(), false), ("also".to_string(), false)]
     );
     assert_eq!(
         items(&session, "src.main"),
@@ -366,7 +366,7 @@ fn a_definition_whose_value_is_a_module_binds_the_module() {
     );
     assert_eq!(
         find(&mut session, "src.main", 2, "also"),
-        Some("module src.vec".to_string())
+        Some("module src.array_list".to_string())
     );
 }
 
@@ -375,9 +375,9 @@ fn a_pattern_on_a_module_takes_each_named_field_in_any_order() {
     let mut session = with(
         &[(
             "src/memory.lus",
-            "pub Ref = Type;\npub Heap = Type;\npub read = Type;\n",
+            "public Pointer = Type;\npublic Heap = Type;\npublic read = Type;\n",
         )],
-        "(read = rd, Heap, Ref) = src.memory;\n",
+        "(read = rd, Heap, Pointer) = src.memory;\n",
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
     assert_eq!(
@@ -385,7 +385,7 @@ fn a_pattern_on_a_module_takes_each_named_field_in_any_order() {
         vec![
             ("rd".to_string(), false),
             ("Heap".to_string(), false),
-            ("Ref".to_string(), false)
+            ("Pointer".to_string(), false)
         ]
     );
     assert_eq!(
@@ -399,26 +399,26 @@ fn a_pattern_on_a_module_takes_each_named_field_in_any_order() {
 #[test]
 fn a_pattern_of_one_entry_writes_it_by_name() {
     let mut session = with(
-        &[("src/ord.lus", "pub max = Type;\n")],
-        "(max = max) = src.ord;\n",
+        &[("src/ord.lus", "public machine_integer_maximum = Type;\n")],
+        "(machine_integer_maximum = machine_integer_maximum) = src.ord;\n",
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
     assert_eq!(
-        find(&mut session, "src.main", 1, "max"),
-        Some("src.ord.max".to_string())
+        find(&mut session, "src.main", 1, "machine_integer_maximum"),
+        Some("src.ord.machine_integer_maximum".to_string())
     );
 }
 
 #[test]
 fn a_pattern_of_one_entry_by_name_takes_one_field() {
     let mut session = with(
-        &[("src/ord.lus", "pub max = Type;\n")],
-        "(max = biggest) = src.ord;\n",
+        &[("src/ord.lus", "public machine_integer_maximum = Type;\n")],
+        "(machine_integer_maximum = biggest) = src.ord;\n",
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
     assert_eq!(
         find(&mut session, "src.main", 1, "biggest"),
-        Some("src.ord.max".to_string())
+        Some("src.ord.machine_integer_maximum".to_string())
     );
 }
 
@@ -426,8 +426,8 @@ fn a_pattern_of_one_entry_by_name_takes_one_field() {
 fn pub_in_a_pattern_exports_the_name_the_file_binds() {
     let mut session = run(
         &[
-            ("src/memory.lus", "pub join = Type;\npub split = Type;\n"),
-            ("src/facade.lus", "(pub join = mend, split) = src.memory;\n"),
+            ("src/memory.lus", "public join = Type;\npublic split = Type;\n"),
+            ("src/facade.lus", "(public join = mend, split) = src.memory;\n"),
             ("src/main.lus", "(mend = mend) = src.facade;\n"),
         ],
         &["src/main.lus"],
@@ -437,7 +437,7 @@ fn pub_in_a_pattern_exports_the_name_the_file_binds() {
         member(&mut session, "src.facade", "mend"),
         Ok("src.memory.join".to_string())
     );
-    // A name the pattern binds without `pub` is not a field of the module.
+    // A name the pattern binds without `public` is not a field of the module.
     assert!(matches!(
         member(&mut session, "src.facade", "split"),
         Err(MemberError::NotPub { .. })
@@ -452,35 +452,35 @@ fn pub_in_a_pattern_exports_the_name_the_file_binds() {
 fn a_pub_module_binding_is_a_field_that_is_a_module() {
     let mut session = run(
         &[
-            ("src/vec.lus", "pub push = Type;\n"),
-            ("src/lib.lus", "pub vec = src.vec;\n"),
+            ("src/array_list.lus", "public push = Type;\n"),
+            ("src/lib.lus", "public array_list = src.array_list;\n"),
             (
                 "src/main.lus",
-                "v = src.lib.vec;\n(push = push) = src.lib.vec;\n",
+                "v = src.lib.array_list;\n(push = push) = src.lib.array_list;\n",
             ),
         ],
         &["src/main.lus"],
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
     assert_eq!(
-        member(&mut session, "src.lib", "vec"),
-        Ok("module src.vec".to_string())
+        member(&mut session, "src.lib", "array_list"),
+        Ok("module src.array_list".to_string())
     );
     assert_eq!(
         find(&mut session, "src.main", 1, "v"),
-        Some("module src.vec".to_string())
+        Some("module src.array_list".to_string())
     );
     assert_eq!(
         find(&mut session, "src.main", 2, "push"),
-        Some("src.vec.push".to_string())
+        Some("src.array_list.push".to_string())
     );
 }
 
 #[test]
 fn a_field_written_as_its_own_name_says_to_write_the_name() {
     let mut session = with(
-        &[("src/vec.lus", "pub grow = Type;\npub new = Type;\n")],
-        "(new, grow = grow) = src.vec;\n",
+        &[("src/array_list.lus", "public grow = Type;\npublic new = Type;\n")],
+        "(new, grow = grow) = src.array_list;\n",
     );
     let diag = only(&session);
     assert_eq!(diag.code.to_string(), "LUS2020");
@@ -491,23 +491,23 @@ fn a_field_written_as_its_own_name_says_to_write_the_name() {
     // The name is bound all the same, so the rest of the file finds it.
     assert_eq!(
         find(&mut session, "src.main", 1, "grow"),
-        Some("src.vec.grow".to_string())
+        Some("src.array_list.grow".to_string())
     );
 }
 
 #[test]
 fn a_field_bound_to_nothing_or_to_no_name_is_refused() {
     let session = with(
-        &[("src/vec.lus", "pub grow = Type;\npub new = Type;\n")],
-        "(new, grow = _) = src.vec;\n",
+        &[("src/array_list.lus", "public grow = Type;\npublic new = Type;\n")],
+        "(new, grow = _) = src.array_list;\n",
     );
     assert_eq!(
         only(&session).message,
         "`grow = _` binds nothing: leave it out"
     );
     let session = with(
-        &[("src/vec.lus", "pub grow = Type;\npub new = Type;\n")],
-        "(new, grow = .Yes) = src.vec;\n",
+        &[("src/array_list.lus", "public grow = Type;\npublic new = Type;\n")],
+        "(new, grow = .Yes) = src.array_list;\n",
     );
     assert_eq!(codes(&session), vec!["LUS2020"]);
 }
@@ -524,55 +524,55 @@ fn a_pattern_binding_at_the_top_level_on_a_value_is_refused() {
 fn a_member_is_the_pub_name_of_that_module() {
     let mut session = with(
         &[(
-            "src/vec.lus",
-            "pub new = Type;\npub get = Type;\nhidden = Type;\n",
+            "src/array_list.lus",
+            "public new = Type;\npublic get = Type;\nhidden = Type;\n",
         )],
-        "vec = src.vec;\n",
+        "array_list = src.array_list;\n",
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
     assert_eq!(
-        member(&mut session, "src.vec", "new"),
-        Ok("src.vec.new".to_string())
+        member(&mut session, "src.array_list", "new"),
+        Ok("src.array_list.new".to_string())
     );
     let Err(MemberError::NotPub {
         module: owner,
         span,
-    }) = member(&mut session, "src.vec", "hidden")
+    }) = member(&mut session, "src.array_list", "hidden")
     else {
-        panic!("`hidden` is not pub");
+        panic!("`hidden` is not public");
     };
-    assert_eq!(owner, module(&session, "src.vec"));
+    assert_eq!(owner, module(&session, "src.array_list"));
     assert_eq!(
         span.start,
-        "pub new = Type;\npub get = Type;\n".len() as u32
+        "public new = Type;\npublic get = Type;\n".len() as u32
     );
     assert_eq!(
-        member(&mut session, "src.vec", "nw"),
+        member(&mut session, "src.array_list", "nw"),
         Err(MemberError::Unknown)
     );
-    assert_eq!(near(&mut session, "src.vec", "nw"), vec!["new".to_string()]);
-    // A name that is not `pub` is never offered as a close one.
+    assert_eq!(near(&mut session, "src.array_list", "nw"), vec!["new".to_string()]);
+    // A name that is not `public` is never offered as a close one.
     assert_eq!(
-        member(&mut session, "src.vec", "hidde"),
+        member(&mut session, "src.array_list", "hidde"),
         Err(MemberError::Unknown)
     );
-    assert!(near(&mut session, "src.vec", "hidde").is_empty());
+    assert!(near(&mut session, "src.array_list", "hidde").is_empty());
 }
 
 #[test]
 fn a_name_a_module_does_not_have_offers_the_near_ones() {
     let session = with(
-        &[("src/vec.lus", "pub new = Type;\npub get = Type;\n")],
-        "(nw, get) = src.vec;\n",
+        &[("src/array_list.lus", "public new = Type;\npublic get = Type;\n")],
+        "(nw, get) = src.array_list;\n",
     );
     let diag = only(&session);
     assert_eq!(diag.code.to_string(), "LUS1004");
-    assert_eq!(diag.message, "`vec` has no `nw`");
+    assert_eq!(diag.message, "`array_list` has no `nw`");
     assert_eq!(field(diag, "closest"), vec!["new"]);
-    assert_eq!(field(diag, "where"), vec!["src.vec"]);
+    assert_eq!(field(diag, "where"), vec!["src.array_list"]);
     let session = with(
-        &[("src/vec.lus", "pub new = Type;\npub get = Type;\n")],
-        "(shrink, get) = src.vec;\n",
+        &[("src/array_list.lus", "public new = Type;\npublic get = Type;\n")],
+        "(shrink, get) = src.array_list;\n",
     );
     assert!(!has_field(only(&session), "closest"));
 }
@@ -580,21 +580,21 @@ fn a_name_a_module_does_not_have_offers_the_near_ones() {
 #[test]
 fn a_name_that_is_not_pub_points_at_its_definition() {
     let session = with(
-        &[("src/vec.lus", "hidden = Type;\npub new = Type;\n")],
-        "(hidden, new) = src.vec;\n",
+        &[("src/array_list.lus", "hidden = Type;\npublic new = Type;\n")],
+        "(hidden, new) = src.array_list;\n",
     );
     let diag = only(&session);
     assert_eq!(diag.code.to_string(), "LUS1005");
-    assert_eq!(field(diag, "module"), vec!["src.vec"]);
+    assert_eq!(field(diag, "module"), vec!["src.array_list"]);
     assert_eq!(at(&session, diag), ("src/main.lus".to_string(), 1));
-    assert_eq!(notes(&session, diag), vec![("src/vec.lus".to_string(), 1)]);
+    assert_eq!(notes(&session, diag), vec![("src/array_list.lus".to_string(), 1)]);
 }
 
 #[test]
 fn each_entry_of_a_pattern_is_a_site_of_its_own() {
     let mut session = with(
-        &[("src/vec.lus", "pub new = Type;\nhidden = Type;\n")],
-        "(nw, shrink, hidden, new) = src.vec;\n",
+        &[("src/array_list.lus", "public new = Type;\nhidden = Type;\n")],
+        "(nw, shrink, hidden, new) = src.array_list;\n",
     );
     assert_eq!(codes(&session), vec!["LUS1004", "LUS1004", "LUS1005"]);
     let names: Vec<String> = session
@@ -606,7 +606,7 @@ fn each_entry_of_a_pattern_is_a_site_of_its_own() {
     // The entry that is right is bound all the same.
     assert_eq!(
         find(&mut session, "src.main", 1, "new"),
-        Some("src.vec.new".to_string())
+        Some("src.array_list.new".to_string())
     );
 }
 
@@ -677,7 +677,7 @@ fn a_forward_declaration_after_the_definition_is_the_second_one() {
 #[test]
 fn an_extern_never_defines_a_forward_declaration() {
     for ty in ["Type", "free Type"] {
-        let session = main_file(&format!("size: Type;\nextern size: {ty};\n"));
+        let session = main_file(&format!("size: Type;\nexternal size: {ty};\n"));
         // The declaration was answered, badly, so it is no LUS1006 as well.
         let diag = only(&session);
         assert_eq!(diag.code.to_string(), "LUS1007", "{ty}");
@@ -695,8 +695,8 @@ fn an_extern_never_defines_a_forward_declaration() {
 fn one_name_from_two_modules_is_reported_at_the_second() {
     let session = with(
         &[
-            ("src/one.lus", "pub size = Type;\npub first = Type;\n"),
-            ("src/two.lus", "pub size = Type;\npub second = Type;\n"),
+            ("src/one.lus", "public size = Type;\npublic first = Type;\n"),
+            ("src/two.lus", "public size = Type;\npublic second = Type;\n"),
         ],
         "(size, first) = src.one;\n(size, second) = src.two;\n",
     );
@@ -710,14 +710,14 @@ fn one_name_from_two_modules_is_reported_at_the_second() {
 #[test]
 fn a_name_from_a_module_and_an_item_of_one_name_are_reported_at_the_item() {
     let session = with(
-        &[("src/one.lus", "pub size = Type;\n")],
+        &[("src/one.lus", "public size = Type;\n")],
         "(size) = src.one;\nsize = Type;\n",
     );
     // `(size)` is a pattern of one entry, which takes the field of that name
     // (`lang.md` 2.13), so it is reported as a longer pattern is.
     assert_eq!(codes(&session), vec!["LUS1007"]);
     let session = with(
-        &[("src/one.lus", "pub size = Type;\npub other = Type;\n")],
+        &[("src/one.lus", "public size = Type;\npublic other = Type;\n")],
         "(size, other) = src.one;\nsize = Type;\n",
     );
     let diag = only(&session);
@@ -731,14 +731,14 @@ fn a_name_from_a_module_and_an_item_of_one_name_are_reported_at_the_item() {
 fn two_modules_bound_to_one_name_are_reported_at_the_second() {
     let session = with(
         &[
-            ("src/std/vec.lus", "pub new = Type;\n"),
-            ("src/vec.lus", "pub get = Type;\n"),
+            ("src/std/array_list.lus", "public new = Type;\n"),
+            ("src/array_list.lus", "public get = Type;\n"),
         ],
-        "vec = src.std.vec;\nvec = src.vec;\n",
+        "array_list = src.std.array_list;\narray_list = src.array_list;\n",
     );
     let diag = only(&session);
     assert_eq!(diag.code.to_string(), "LUS1007");
-    assert_eq!(field(diag, "name"), vec!["vec"]);
+    assert_eq!(field(diag, "name"), vec!["array_list"]);
     assert_eq!(at(&session, diag), ("src/main.lus".to_string(), 2));
 }
 
@@ -746,12 +746,12 @@ fn two_modules_bound_to_one_name_are_reported_at_the_second() {
 fn a_definition_that_disagrees_with_its_declaration_on_pub_is_reported() {
     for (text, message) in [
         (
-            "size: Type;\npub size = Type;\n",
-            "`size` is defined `pub` and declared without it",
+            "size: Type;\npublic size = Type;\n",
+            "`size` is defined `public` and declared without it",
         ),
         (
-            "pub size: Type;\nsize = Type;\n",
-            "`size` is declared `pub` and defined without it",
+            "public size: Type;\nsize = Type;\n",
+            "`size` is declared `public` and defined without it",
         ),
     ] {
         let session = main_file(text);
@@ -762,7 +762,7 @@ fn a_definition_that_disagrees_with_its_declaration_on_pub_is_reported() {
         assert_eq!(notes(&session, diag), vec![("src/main.lus".to_string(), 1)]);
     }
     // The declaration is the rule, so the item follows it.
-    let session = main_file("pub size: Type;\nsize = Type;\n");
+    let session = main_file("public size: Type;\nsize = Type;\n");
     assert_eq!(
         items(&session, "src.main"),
         vec![("size".to_string(), true, 0)]
@@ -774,7 +774,7 @@ fn a_member_of_a_module_that_was_not_checked_says_so() {
     let mut session = run(
         &[
             ("src/broken.lus", "x = ;\n"),
-            ("src/middle.lus", "broken = src.broken;\npub size = Type;\n"),
+            ("src/middle.lus", "broken = src.broken;\npublic size = Type;\n"),
             ("src/main.lus", "middle = src.middle;\n"),
         ],
         &["src/main.lus"],
@@ -846,7 +846,7 @@ fn collect_reports_nothing_on_the_library_of_the_repository() {
         Ok("std.memory.allocate".to_string())
     );
     assert_eq!(
-        find(&mut session, "std.vec", 30, "memory"),
+        find(&mut session, "std.array_list", 30, "memory"),
         Some("module std.memory".to_string())
     );
 }

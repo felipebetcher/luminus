@@ -7,27 +7,27 @@
 // runs: the program reads the larger value, 7, and exits with it.
 
 (Host, puts, exit, Exited) = std.effects;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
-pick = function (first: Ref(u64), second: Ref(u64), x: ghost u64, y: ghost u64,
+pick = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64, y: ghost u64,
                  left: Access(first, x, part = _), right: Access(second, y, part = _))
-    -> (is_second: Decision(nat(x) < nat(y)),
-        larger: Ref(u64),
+    -> (is_second: Decision(natural(x) < natural(y)),
+        larger: Pointer(u64),
         same: Equal(larger, match is_second { .Yes { second } .No { first } }),
         left, right) {
-    match first.deref < second.deref {
-        .Yes { (is_second = .Yes, larger = second, same = .Refl) }
-        .No { (is_second = .No, larger = first, same = .Refl) }
+    match first.dereference < second.dereference {
+        .Yes { (is_second = .Yes, larger = second, same = .Reflexivity) }
+        .No { (is_second = .No, larger = first, same = .Reflexivity) }
     }
 };
 
-get = function (at: Ref(u64), v: ghost u64, access: Access(at, v, part = _))
+get = function (at: Pointer(u64), v: ghost u64, access: Access(at, v, part = _))
     -> (value: u64, access) {
-    value = at.deref;
+    value = at.dereference;
     (value)
 };
 
-larger = function (a: Ref(u64), b: Ref(u64), x: ghost u64, y: ghost u64,
+larger = function (a: Pointer(u64), b: Pointer(u64), x: ghost u64, y: ghost u64,
                    left: Access(a, x), right: Access(b, y))
     -> (value: u64, left, right) {
     (larger) = pick(first = a, second = b);
@@ -38,7 +38,7 @@ larger = function (a: Ref(u64), b: Ref(u64), x: ghost u64, y: ghost u64,
 main = function (host: Host(.Nil)) -> Exited {
     a: u64 = 3;
     b: u64 = 7;
-    (value) = larger(a = a.ref, b = b.ref);
+    (value) = larger(a = a.pointer, b = b.pointer);
     match value == 7 {
         .Yes { puts(text = "the larger is 7"); }
         .No { puts(text = "the larger is not 7"); }

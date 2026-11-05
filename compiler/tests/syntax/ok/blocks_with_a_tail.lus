@@ -4,11 +4,11 @@
 // the block has none. `{ e }` groups, and a block of one expression is that
 // expression. A block may stand as a statement, with its `;`.
 
-pub mid = function (lower: u64, upper: u64) -> u64 {
+public mid = function (lower: u64, upper: u64) -> u64 {
     lower + { upper - lower } / 2
 };
 
-pub clamp = function (x: u64, top: u64) -> u64 {
+public clamp = function (x: u64, top: u64) -> u64 {
     limit: u64 = top;
     .Yes(_) = x < limit else { .No(_) { limit } };
     inner = { t = x + 1; t - 1 };
@@ -16,11 +16,11 @@ pub clamp = function (x: u64, top: u64) -> u64 {
     x
 };
 
-pub log = function (host: Ref(Host)) {
+public log = function (host: Pointer(Host)) {
     puts(host, text = "a");
     {
         puts(host, text = "b");
     };
 };
 
-pub two = { 2 };
+public two = { 2 };

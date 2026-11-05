@@ -1,13 +1,13 @@
 // tracked_mark.lus
 // `tracked` is always a mark (lang.md 2.1). It stands before a type, before
 // `Type`, before `type` and before `function` (lang.md 1.2), and before
-// `const` as any mark does.
+// `constant` as any mark does.
 
-pub extern Heap: tracked Type;
-pub extern open_heap: tracked function (host: Host) -> (host, heap: Heap);
+public external Heap: tracked Type;
+public external open_heap: tracked function (host: Host) -> (host, heap: Heap);
 
 Entry = tracked type {
-    Entry(at: Ref(u64), held: Access(at, 0)),
+    Entry(at: Pointer(u64), held: Access(at, 0)),
 };
 
 keep = function (made: tracked Option(Access(at, value)), nodes: tracked List(Entry)) {

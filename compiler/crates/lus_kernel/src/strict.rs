@@ -1,4 +1,4 @@
-//! The strict evaluator of closed terms, which `const` runs (`lang.md` 2.15).
+//! The strict evaluator of closed terms, which `constant` runs (`lang.md` 2.15).
 //!
 //! `eval` and `whnf` are lazy: an argument is kept as it was given, and a
 //! loop of many turns builds a chain of calls that each turn forces again.
@@ -17,7 +17,7 @@
 //! class: it runs where it is written, and the machine is stuck there
 //! (`lang.md` 2.8).
 //!
-//! A `const` inside the term is its value form: typing checks the two apart.
+//! A `constant` inside the term is its value form: typing checks the two apart.
 //!
 //! The machine stops at a head that does not reduce, wherever what runs
 //! needs it: a runtime variable, an extern with no equation or a machine
@@ -72,7 +72,7 @@ use crate::{Kernel, Refusal, Why};
 mod cells;
 mod heap;
 
-/// How many steps one strict evaluation may take (`lang.md` 2.15). A `const`
+/// How many steps one strict evaluation may take (`lang.md` 2.15). A `constant`
 /// cut short there is refused with `Why::Limit`: a limit of the compiler, not
 /// of the language.
 pub const MAX_STRICT_STEPS: u64 = 10_000_000;
@@ -258,7 +258,7 @@ fn holds_symbol(value: &Value, symbols: &BTreeSet<Lvl>) -> bool {
 }
 
 /// True when `term`, evaluated strictly, is the value form `form`: what a
-/// `const` computes is what the elaborator wrote in its place. What runs in
+/// `constant` computes is what the elaborator wrote in its place. What runs in
 /// the two is compared part by part, with a list of its own, so a deep value
 /// form costs no stack; a type, a function and an erased part are compared
 /// by conversion.
@@ -423,8 +423,8 @@ fn env_values(env: &Env, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>) {
     }
 }
 
-/// The value of a call of the machine extern `id` on `args` whose equation
-/// pairs a literal with `.Refl` (`lang.md` 2.11): the literal, computed on
+/// The value of a call of the machine extern `id` on `arguments` whose equation
+/// pairs a literal with `.Reflexivity` (`lang.md` 2.11): the literal, computed on
 /// the literals alone, and the proof as the call's own second field. The
 /// proof is erased, so the run takes it lazily as it takes any erased part,
 /// and its equation is read only where something forces it. `None` where
@@ -927,7 +927,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
 
     /// A variable bound to an array written out, as the program holds it.
     /// The context binds it as a type reads it, the list of its full cells
-    /// (`lang.md` 2.10): `contents(T, items)` for `[a, b]` and `[.Init(e);
+    /// (`lang.md` 2.10): `contents(T, items)` for `[a, b]` and `[.Initialized(e);
     /// n]` for `[e; n]`. What runs reads the values themselves: `items`, and
     /// `[e; n]`. `None` for any other value, which is read as it is. Only an
     /// erased value is a list of contents, and none is read where code runs.
@@ -1078,7 +1078,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                     return Ok(Next::Stuck(Stuck::Unbounded(id)));
                 }
             }
-            // A `const` is its value form, which typing checked against its
+            // A `constant` is its value form, which typing checked against its
             // term (`lang.md` 2.15).
             Term::Const(_, form) => Control::Eval(form, env),
             // A `cast` is its value where the program runs: nothing of it
@@ -1632,7 +1632,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         Ok(Next::Go(control))
     }
 
-    /// `fun` called with `args`, every one that runs a value already. A
+    /// `fun` called with `arguments`, every one that runs a value already. A
     /// function substitutes and runs its body in the place of the call, so a
     /// call in tail position takes no room on the stack.
     fn apply(&mut self, fun: Value, args: Vec<Value>, at: Origin) -> Result<Next, Refusal> {
@@ -1842,7 +1842,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
             .map(|(_, ty)| ty.clone()))
     }
 
-    /// The head that stops a call of the global `id` on `args` that no rule
+    /// The head that stops a call of the global `id` on `arguments` that no rule
     /// computes and no body runs: a variable among the arguments, and the
     /// global otherwise.
     fn waiting(&self, id: GlobalId, args: Vec<Value>) -> Stuck {
@@ -1854,7 +1854,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
 
     /// The `match` `id`, under `env`, on `scrutinee`: the branch of its
     /// constructor with the fields and then the proofs of its hypotheses
-    /// bound, the `zero` or `succ` branch of a literal, the branch of a tuple,
+    /// bound, the `zero` or `successor` branch of a literal, the branch of a tuple,
     /// or the catch-all. A stuck scrutinee stops the evaluation at its head.
     fn take_apart(
         &mut self,

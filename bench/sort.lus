@@ -7,7 +7,7 @@
 // sift ends, since the root goes down the heap at each turn.
 
 memory = std.memory;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 (Host, Exited, exit, open_heap, close_heap) = std.effects;
 data = bench.data;
 report = bench.report;
@@ -15,7 +15,7 @@ report = bench.report;
 // New numbers of the generator over the whole block.
 scramble = function (
     count: u64,
-    values: Ref(Array(u64, count)),
+    values: Pointer(Array(u64, count)),
     given: ghost Array(u64, count),
     given_filled: Filled(given),
     whole: Access(values, given),
@@ -30,7 +30,7 @@ scramble = function (
     ) {
         .Yes = i < count else { .No { (cells) } };
         y = data.next(x);
-        mut values[i] = y;
+        mutable values[i] = y;
         self(i = i + 1, x = y)
     }
 };
@@ -42,26 +42,26 @@ scramble = function (
 sift = function (
     count: u64,
     small: count < power_of_two(62),
-    values: Ref(Array(u64, count)),
+    values: Pointer(Array(u64, count)),
     given: ghost Array(u64, count),
     given_filled: Filled(given),
     whole: Access(values, given),
     start: u64,
     end: u64,
-    end_ok: nat(end) <= nat(count),
-    start_ok: nat(start) < nat(end),
+    end_ok: natural(end) <= natural(count),
+    start_ok: natural(start) < natural(end),
 ) -> (cells: ghost Array(u64, count), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         root: u64 = start,
-        root_ok: nat(root) < nat(end),
-        fuel = nat_well_founded(n = truncated_difference(end, root)),
+        root_ok: natural(root) < natural(end),
+        fuel = every_natural_is_accessible(n = truncated_difference(end, root)),
         cells: ghost Array(u64, count),
         filled: Filled(cells),
         access: Access(values, cells),
     ) {
         child = 2 * root + 1;
         .Yes = child < end else { .No { (cells) } };
-        larger: (index: u64, inside: nat(index) < nat(end), below: nat(root) < nat(index)) =
+        larger: (index: u64, inside: natural(index) < natural(end), below: natural(root) < natural(index)) =
             match child + 1 < end {
                 .Yes {
                     match values[child] < values[child + 1] {
@@ -75,8 +75,8 @@ sift = function (
         under = values[larger.index];
         match top < under {
             .Yes {
-                mut values[root] = under;
-                mut values[larger.index] = top;
+                mutable values[root] = under;
+                mutable values[larger.index] = top;
                 self(root = larger.index, fuel = fuel.below(_))
             }
             .No { (cells) }
@@ -87,7 +87,7 @@ sift = function (
 heap_sort = function (
     count: u64,
     small: count < power_of_two(62),
-    values: Ref(Array(u64, count)),
+    values: Pointer(Array(u64, count)),
     given: ghost Array(u64, count),
     given_filled: Filled(given),
     whole: Access(values, given),
@@ -95,7 +95,7 @@ heap_sort = function (
     // The heap: each cell from the last parent to the first goes down.
     heap: (cells: ghost Array(u64, count), filled: Filled(cells), access: Access(values, cells)) = loop (
         k: u64 = count / 2,
-        k_ok: k <= nat_total_quotient(count, 2),
+        k_ok: k <= natural_total_quotient(count, 2),
         cells: ghost Array(u64, count),
         filled: Filled(cells),
         access: Access(values, cells),
@@ -109,7 +109,7 @@ heap_sort = function (
     // The top of the heap goes behind it, and what was last goes down.
     loop (
         end: u64 = count,
-        end_ok: nat(end) <= nat(count),
+        end_ok: natural(end) <= natural(count),
         cells: ghost Array(u64, count) = built,
         filled: Filled(cells) = built_filled,
         access: Access(values, cells),
@@ -117,8 +117,8 @@ heap_sort = function (
         .Yes = 1 < end else { .No { (cells) } };
         last = end - 1;
         top = values[0];
-        mut values[0] = values[last];
-        mut values[last] = top;
+        mutable values[0] = values[last];
+        mutable values[last] = top;
         (cells = sifted, filled = sifted_filled) = sift(count, values, start = 0, end = last);
         self(end = last)
     }

@@ -9,14 +9,14 @@
 
 Ops = free type {
     Ops(
-        Right: function (n: Nat) -> tracked Type,
-        pass: function (n: Nat, right: Right(n)) -> (right, more: Right(n)),
+        Right: function (n: Natural) -> tracked Type,
+        pass: function (n: Natural, right: Right(n)) -> (right, more: Right(n)),
     ),
 };
 
-Hold = type (O: Ops, n: Nat) { Hold(at: u64, right: O.Right(n)) };
+Hold = type (O: Ops, n: Natural) { Hold(at: u64, right: O.Right(n)) };
 
-through = function (O: const Ops, n: Nat, on: Hold(O, n)) -> (on, more: Hold(O, n)) {
+through = function (O: constant Ops, n: Natural, on: Hold(O, n)) -> (on, more: Hold(O, n)) {
     .Hold(at, right = r) = on;
     (right = back, more = second) = O.pass(right = r);
     (on = .Hold(at, right = back), more = .Hold(at, right = second))

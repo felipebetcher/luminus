@@ -356,9 +356,9 @@ fn a_json_object_without_a_place_is_reported() {
 #[test]
 fn a_path_of_this_machine_never_reaches_a_snapshot() {
     let absolute = repo_root()
-        .join("std/vec.lus")
+        .join("std/array_list.lus")
         .to_string_lossy()
         .into_owned();
     let text = from_the_repository(&format!("  --> {absolute}:6:1\n"));
-    assert_eq!(text, "  --> std/vec.lus:6:1\n");
+    assert_eq!(text, "  --> std/array_list.lus:6:1\n");
 }

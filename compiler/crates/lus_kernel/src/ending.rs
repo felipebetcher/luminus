@@ -191,7 +191,7 @@ pub(crate) fn parts<S: Terms>(store: &S, signature: &Signature, term: Term) -> O
 /// Reads the one node and never what is under its parts. It clears `out` and
 /// pushes one entry per part: linear in the binders of its telescopes, the
 /// arguments of a call and, for a `match`, the hypotheses and the body of each
-/// branch. A form, array, list, repeat or `const` goes through `flat_parts` of
+/// branch. A form, array, list, repeat or `constant` goes through `flat_parts` of
 /// the store, which builds a list of its own. A caller that walks a whole term
 /// calls it once per node, with one `out` for the walk, so the walk costs the
 /// number of nodes; a term the store shares among several parents is read again
@@ -237,7 +237,7 @@ pub(crate) fn parts_into<S: Terms>(
         Some(under)
     };
     match term {
-        // An array type, a list, a built-in form of memory or a `const`
+        // An array type, a list, a built-in form of memory or a `constant`
         // binds nothing, so each of its parts stands under no binder of it.
         Term::Form(_)
         | Term::Array(..)
@@ -1759,7 +1759,7 @@ impl<S: Terms> Rules<'_, S> {
         false
     }
 
-    /// A call of the local function or loop `fix` with `args` arguments at
+    /// A call of the local function or loop `fix` with `arguments` arguments at
     /// `term`. `tail` is the innermost function or loop for which the call
     /// stands in tail position of its body.
     fn call(
@@ -1996,7 +1996,7 @@ impl<S: Terms> Rules<'_, S> {
         Ok(())
     }
 
-    /// A local function or loop, applied to `args` arguments where it stands:
+    /// A local function or loop, applied to `arguments` arguments where it stands:
     /// its binders and result, then its body with its self name bound last,
     /// and then, when it is not opaque and calls itself, the structural check
     /// of `lang.md` 2.8. A loop given all its first values in tail position of
@@ -2225,7 +2225,7 @@ impl<'w, S: Terms> Pieces<'w, S> {
     /// Reads what typing learned in the branch whose body is `body`, entered
     /// at the depth `base`. A definition is an equation, so a variable the
     /// branch made equal to the parameter or to a piece is one too, and so
-    /// is the variable on the other side: `le_refl` says that `m` and the
+    /// is the variable on the other side: `view_less_or_equal_is_reflexive` says that `m` and the
     /// predecessor `n1` are one number, whichever of the two unification
     /// defined (`lang.md` 2.6, 2.8). One equation may name what another made
     /// a piece, so this repeats until nothing changes.

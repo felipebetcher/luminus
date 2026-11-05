@@ -6,37 +6,37 @@
 // forgotten, and the tokens went to `free` (lang.md 2.6, 2.10).
 
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
-(Ref, Access, Alloc, Heap) = std.memory;
+(Pointer, Access, Allocation, Heap) = std.memory;
 memory = std.memory;
 
-Slot = type { Empty, Boxed(at: Ref(u64), held: ghost u64, access: Access(at, held), alloc: Alloc(at)) };
+Slot = type { Empty, Boxed(at: Pointer(u64), held: ghost u64, access: Access(at, held), allocation: Allocation(at)) };
 
 // Adds one to the number in the box, where the slot lies.
-bump = function (slot: Ref(Slot), old: ghost Slot, access: Access(slot, old)) -> (now: ghost Slot, access: Access(slot, now)) {
+bump = function (slot: Pointer(Slot), old: ghost Slot, access: Access(slot, old)) -> (now: ghost Slot, access: Access(slot, now)) {
     match slot {
         .Boxed {
-            n = slot.at.deref;
+            n = slot.at.dereference;
             .Yes = n < 100 else { .No { } };
-            mut slot.at.deref = n + 1;
+            mutable slot.at.dereference = n + 1;
         }
         .Empty { }
     }
 };
 
 // The number in the box, or 0.
-peek = function (slot: Ref(Slot), old: ghost Slot, access: Access(slot, old, part = _)) -> (n: u64, access) {
+peek = function (slot: Pointer(Slot), old: ghost Slot, access: Access(slot, old, part = _)) -> (n: u64, access) {
     match slot {
-        .Boxed { (n = slot.at.deref) }
+        .Boxed { (n = slot.at.dereference) }
         .Empty { (n = 0) }
     }
 };
 
 // Frees the box, and empties the slot.
-clear = function (heap: Heap, slot: Ref(Slot), old: ghost Slot, access: Access(slot, old)) -> (heap, access: Access(slot, .Empty)) {
+clear = function (heap: Heap, slot: Pointer(Slot), old: ghost Slot, access: Access(slot, old)) -> (heap, access: Access(slot, .Empty)) {
     match slot {
         .Boxed {
             memory.deallocate(at = slot.at);
-            mut slot.deref = .Empty;
+            mutable slot.dereference = .Empty;
         }
         .Empty { }
     }
@@ -44,12 +44,12 @@ clear = function (heap: Heap, slot: Ref(Slot), old: ghost Slot, access: Access(s
 
 run = function (heap: Heap, done: List(Event), host: Host(done)) -> Result((heap: Heap, host: Host(append(_, done)), first: u64, second: u64), Exited) {
     .Some(value = (at = box)) = memory.allocate(T = u64).made else { .None { .Error(reason = exit(status = 1)) } };
-    mut box.deref = 41;
+    mutable box.dereference = 41;
     slot: Slot = .Boxed(at = box);
-    bump(slot = slot.ref);
-    (n = first) = peek(slot = slot.ref);
-    clear(slot = slot.ref);
-    (n = second) = peek(slot = slot.ref);
+    bump(slot = slot.pointer);
+    (n = first) = peek(slot = slot.pointer);
+    clear(slot = slot.pointer);
+    (n = second) = peek(slot = slot.pointer);
     .Ok(value = (first, second))
 };
 

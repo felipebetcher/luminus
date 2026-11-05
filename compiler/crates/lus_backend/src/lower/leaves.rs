@@ -30,13 +30,13 @@
 //! former again at a larger type, like `Nest(T)` holding `Nest(Pair(T))`; and
 //! an `extern` type the backend does not know. The third is found while the
 //! leaves are computed: the same type met again inside its own fields, not
-//! behind a `Ref`, or its former met again at `Type` arguments that are
-//! larger, as `types.rs` reads it. A `Nat` index that shrinks and ends is not
+//! behind a `Pointer`, or its former met again at `Type` arguments that are
+//! larger, as `types.rs` reads it. A `Natural` index that shrinks and ends is not
 //! larger, so `Down(k)` is laid out.
 //!
-//! **Memory types** (`lang.md` 2.10 and 5). A `Ref(T)` is one address
-//! whatever `T` is. `Str` has no size of its own, so `Ref(Str)` is one
-//! address and `Str` bare has no layout. `Array(T, n)` is `n` times `T` in
+//! **Memory types** (`lang.md` 2.10 and 5). A `Pointer(T)` is one address
+//! whatever `T` is. `Text` has no size of its own, so `Pointer(Text)` is one
+//! address and `Text` bare has no layout. `Array(T, n)` is `n` times `T` in
 //! memory, and its leaves are those of `T` once per element, up to what the
 //! runtime IR lists (`rir::MOST_LEAVES`); as a value its `n` has to be
 //! closed, or the array has no layout. The layout of a type is read from
@@ -59,9 +59,9 @@
 //! registers ([`MemoryVariant`]).
 //!
 //! **Declared types** (`lang.md` 2.2 and 5). A declared type of class `free` or
-//! `linear` has the layout the backend's table gives it. `Ref`, `Array` and
-//! `Str` are the ones the checker knows by name. The table here has the
-//! others, each found by the builtins: `Integer(sign, width)` of
+//! `linear` has the layout the backend's table gives it. `Pointer`, `Array` and
+//! `Text` are the ones the checker knows by name. The table here has the
+//! others, each found by the builtins: `MachineInteger(sign, width)` of
 //! `machine.lus` has its width, and its two arguments are closed at an
 //! instance (`lang.md` 2.11 and 2.15); `u8` to `i64` are definitions that
 //! unfold to it. `Byte` of `bytes.lus` is one byte of memory, `Unaligned(T)`
@@ -190,7 +190,7 @@ pub enum Declared {
     /// `Thread(R)` of `threads.lus`: one word, the address of the block that
     /// holds the state and the result of the thread.
     Thread,
-    /// `Integer(sign, width)` of `machine.lus`, the former of the eight
+    /// `MachineInteger(sign, width)` of `machine.lus`, the former of the eight
     /// integer types: its arguments say which.
     Integer,
     /// `Float(precision)` of `floats.lus`, the former of `f32` and `f64`.
@@ -330,7 +330,7 @@ struct Ask<'a, 'r> {
 enum Shape<'r> {
     /// One scalar, and what it is as an address.
     Scalar(Ty, LeafFact),
-    /// `[T; n]`: the element type and the length, a `Nat` that has to be
+    /// `[T; n]`: the element type and the length, a `Natural` that has to be
     /// closed for the array to have a layout (`lang.md` 2.10).
     Array { of: Value<'r>, length: Value<'r> },
     /// `Unaligned(T)`: what `T` is made of, at alignment 1.
@@ -482,7 +482,7 @@ impl<'r> Leaves<'r> {
     /// What a place in memory of a type under `depth` variables holds: its
     /// one leaf, an array, or the struct of a record of more leaves, with
     /// nested records nested. A type with no size has none, which is
-    /// `NoLayout::NoSize`, and neither has `Str` bare, `NoLayout::BareStr`.
+    /// `NoLayout::NoSize`, and neither has `Text` bare, `NoLayout::BareStr`.
     pub fn lay_of(
         &mut self,
         cx: &mut Cx<'r>,
@@ -661,7 +661,7 @@ impl<'r> Leaves<'r> {
     }
 
     /// What each leaf of a type under `depth` variables is as an address
-    /// (`lang.md` 2.10): a `Ref` is one, and every other leaf is nothing.
+    /// (`lang.md` 2.10): a `Pointer` is one, and every other leaf is nothing.
     /// There is one entry for each of [`Leaves::leaves_of`]. A leaf inside a
     /// variant is nothing: which constructor holds it is known only at
     /// runtime.
@@ -719,7 +719,7 @@ impl<'r> Leaves<'r> {
         self.in_memory.get(&id)
     }
 
-    /// The layout of the cell behind a `Ref(T)` under `depth` variables:
+    /// The layout of the cell behind a `Pointer(T)` under `depth` variables:
     /// that of `T`, when it has a size that is known. Nothing for any other
     /// type.
     pub fn cell_lay(
@@ -749,7 +749,7 @@ impl<'r> Leaves<'r> {
     // ---- the walk ------------------------------------------------------------
 
     /// What `A` asks of a type under `depth` variables. The walk is the same
-    /// for every answer: the type is forced; `Str` bare, a type stuck on an
+    /// for every answer: the type is forced; `Text` bare, a type stuck on an
     /// erased value and a type that holds itself have no layout; a type with
     /// no size answers as such; and each answer is kept by the key of the
     /// type. Only what each shape gives is the answer's own.
@@ -763,7 +763,7 @@ impl<'r> Leaves<'r> {
             return Err(LeafError::TooDeep);
         }
         let forced = force(ask.cx, *ty)?;
-        // `Str` has no size of its own and is held behind a `Ref`
+        // `Text` has no size of its own and is held behind a `Pointer`
         // (`lang.md` 5): bare, it is no runtime value at all.
         if is_bare_str(ask, &forced) {
             return Err(NoLayout::BareStr.into());
@@ -946,8 +946,8 @@ impl<'r> Leaves<'r> {
     /// that proofs beside it bound narrowed to the values they leave
     /// (`lang.md` 5). The proofs are read as the checker reads them, off the
     /// telescope the record is declared by: a field held at `ghost` whose type
-    /// is written `Lt(nat(f), c)`, `Le(nat(f), c)`, `Lt(c, nat(f))` or
-    /// `Le(c, nat(f))`, `c` a numeral, and several at once intersect. A
+    /// is written `NaturalLess(natural(f), c)`, `NaturalLessOrEqual(natural(f), c)`, `NaturalLess(c, natural(f))` or
+    /// `NaturalLessOrEqual(c, natural(f))`, `c` a numeral, and several at once intersect. A
     /// bound that leaves every value says nothing, and one that leaves none
     /// is no bound: the type has no value then, which no layout reads.
     fn narrowed(
@@ -1073,9 +1073,9 @@ impl<'r> Leaves<'r> {
                     None => {}
                 }
                 let builtins = *ask.cx.signature().builtins();
-                // `Ref(T)` is one word whatever `T` is, the address of a cell
+                // `Pointer(T)` is one word whatever `T` is, the address of a cell
                 // (`lang.md` 5): `T` is not looked into, so a record may hold
-                // the address of its own type, and `Ref(Str)` has a layout. It
+                // the address of its own type, and `Pointer(Text)` has a layout. It
                 // is never null, and says nothing of its cell: the right to use
                 // it is a token, which no signature shows.
                 if builtins.global(Known::MemoryRef) == Some(*id)
@@ -1493,7 +1493,7 @@ trait Answer<'r> {
     /// One scalar, with what it is as an address.
     fn scalar(ty: Ty, fact: LeafFact) -> Self::Out;
 
-    /// `[T; n]`, from the answer of `T` and the length, a `Nat` that has to
+    /// `[T; n]`, from the answer of `T` and the length, a `Natural` that has to
     /// be closed for the array to have a layout (`lang.md` 2.10).
     fn times(
         ask: &mut Ask<'_, 'r>,
@@ -1755,7 +1755,7 @@ impl<'r> Answer<'r> for AskLay {
 }
 
 /// What each leaf of a type is as an address, one entry for each of its
-/// leaves: a `Ref` is one, and every other leaf is nothing.
+/// leaves: a `Pointer` is one, and every other leaf is nothing.
 struct AskFacts;
 
 impl<'r> Answer<'r> for AskFacts {
@@ -1782,7 +1782,7 @@ impl<'r> Answer<'r> for AskFacts {
         repeated(ask, depth, one, length)
     }
 
-    /// The block of a held array says nothing a `Ref` says.
+    /// The block of a held array says nothing a `Pointer` says.
     fn held() -> Result<Vec<LeafFact>, LeafError> {
         Ok(vec![LeafFact::None])
     }
@@ -2042,7 +2042,7 @@ fn past_the_bound(leaves: usize) -> bool {
 pub enum IntegerKey {
     /// `.Unsigned` or `.Signed`: true for the signed one.
     Sign(bool),
-    /// `.W8`, `.W16`, `.W32` or `.W64`: the runtime type of that width.
+    /// `.Bits8`, `.Bits16`, `.Bits32` or `.Bits64`: the runtime type of that width.
     Width(Ty),
 }
 
@@ -2074,10 +2074,10 @@ pub fn integer_key<'r>(
     Ok(match names(decl.name).as_str() {
         "Unsigned" => Some(IntegerKey::Sign(false)),
         "Signed" => Some(IntegerKey::Sign(true)),
-        "W8" => Some(IntegerKey::Width(Ty::I8)),
-        "W16" => Some(IntegerKey::Width(Ty::I16)),
-        "W32" => Some(IntegerKey::Width(Ty::I32)),
-        "W64" => Some(IntegerKey::Width(Ty::I64)),
+        "Bits8" => Some(IntegerKey::Width(Ty::I8)),
+        "Bits16" => Some(IntegerKey::Width(Ty::I16)),
+        "Bits32" => Some(IntegerKey::Width(Ty::I32)),
+        "Bits64" => Some(IntegerKey::Width(Ty::I64)),
         _ => None,
     })
 }
@@ -2291,16 +2291,16 @@ fn numbered(members: &[Option<Lay>]) -> Vec<Option<u32>> {
         .collect()
 }
 
-/// Whether a forced type is `Str` itself, not behind a `Ref`.
+/// Whether a forced type is `Text` itself, not behind a `Pointer`.
 fn is_bare_str<'r>(ask: &Ask<'_, 'r>, forced: &Value<'r>) -> bool {
     let builtins = ask.cx.signature().builtins();
     matches!(forced, Value::Rigid(Head::Global(id), spine)
         if spine.is_empty() && builtins.global(Known::EffectsStr) == Some(*id))
 }
 
-/// The length of an array as a count, when it is closed: a `Nat` literal, or
+/// The length of an array as a count, when it is closed: a `Natural` literal, or
 /// `succ` and `zero` around one. A length that runs has no layout, and the
-/// answer names the length as it was written: "`[u64; nat(count)]` has no
+/// answer names the length as it was written: "`[u64; natural(count)]` has no
 /// layout here: `count` runs" (`lang.md` 2.10). A length past 64 bits is past
 /// what any machine holds.
 fn count_of<'r>(ask: &mut Ask<'_, 'r>, depth: Lvl, length: &Value<'r>) -> Result<u64, LeafError> {

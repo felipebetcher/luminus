@@ -11,7 +11,7 @@ use crate::std_lib;
 use std_lib::{Out, run_main};
 
 const NAMES: &str = "\
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 memory = std.memory;
 bytes = std.bytes;
 ";
@@ -43,7 +43,7 @@ fn refused(text: &str, code: &str, said: &[&str]) {
 #[test]
 fn a_parameter_in_hand_is_read_back_whole() {
     accepted(
-        "pub copy = function (xs: Array(u8, 4)) -> Array(u8, 4) {\n\
+        "public copy = function (xs: Array(u8, 4)) -> Array(u8, 4) {\n\
          \x20   ys: Array(u8, 4) = xs;\n\
          \x20   ys\n\
          };\n",
@@ -60,8 +60,8 @@ fn a_tuple_of_values_in_hand_is_read_back_whole() {
     accepted(
         "probe = function (T: free Type, x: T, y: u64) -> (got: T, n: u64) {
             pair: (got: T, n: u64) = (got = x, n = y);
-            at = pair.ref;
-            at.deref
+            at = pair.pointer;
+            at.dereference
         };",
     );
 }
@@ -82,11 +82,11 @@ fn a_written_filled_of_a_parameter_in_hand_is_decided() {
 #[test]
 fn a_literal_written_is_read_back_whole() {
     accepted(
-        "pub four = function () -> Array(u8, 4) {\n\
+        "public four = function () -> Array(u8, 4) {\n\
          \x20   ys: Array(u8, 4) = [1, 2, 3, 4];\n\
          \x20   ys\n\
          };\n\
-         pub zeros = function () -> Array(u8, 4) {\n\
+         public zeros = function () -> Array(u8, 4) {\n\
          \x20   zs: Array(u8, 4) = [0; 4];\n\
          \x20   zs\n\
          };\n",
@@ -98,17 +98,17 @@ fn a_literal_written_is_read_back_whole() {
 /// what the signature asks; one with an erased array cannot.
 #[test]
 fn an_erased_binder_takes_the_fullness_its_signature_states() {
-    let need = "pub need = function (n: u64, xs: ghost Array(u8, 4), full: Filled(xs)) -> u64 {\n\
+    let need = "public need = function (n: u64, xs: ghost Array(u8, 4), full: Filled(xs)) -> u64 {\n\
                 \x20   n\n\
                 };\n";
     accepted(&format!(
-        "{need}pub caller = function (n: u64, xs: Array(u8, 4)) -> u64 {{\n\
+        "{need}public caller = function (n: u64, xs: Array(u8, 4)) -> u64 {{\n\
          \x20   need(n, xs = xs)\n\
          }};\n"
     ));
     refused(
         &format!(
-            "{need}pub caller = function (n: u64, cells: ghost Array(u8, 4)) -> u64 {{\n\
+            "{need}public caller = function (n: u64, cells: ghost Array(u8, 4)) -> u64 {{\n\
              \x20   need(n, xs = cells)\n\
              }};\n"
         ),
@@ -124,13 +124,13 @@ fn an_erased_binder_takes_the_fullness_its_signature_states() {
 #[test]
 fn the_bytes_of_an_array_in_hand_are_that_array() {
     accepted(
-        "pub word = function (xs: Array(u8, 4)) -> u64 {\n\
+        "public word = function (xs: Array(u8, 4)) -> u64 {\n\
          \x20   proof: bytes.Valid(Array(u8, 4), bytes.to_bytes(xs)) = _;\n\
          \x20   0\n\
          };\n",
     );
     refused(
-        "pub word = function (xs: Array(u8, 4)) -> u64 {\n\
+        "public word = function (xs: Array(u8, 4)) -> u64 {\n\
          \x20   proof: bytes.Valid(u32, bytes.to_bytes(xs)) = _;\n\
          \x20   0\n\
          };\n",
@@ -139,11 +139,11 @@ fn the_bytes_of_an_array_in_hand_are_that_array() {
     );
 }
 
-/// An erased array is a list of contents: a caller may give `[.Uninit; 4]`.
+/// An erased array is a list of contents: a caller may give `[.Uninitialized; 4]`.
 #[test]
 fn the_bytes_of_an_erased_array_are_not_an_integer() {
     refused(
-        "pub word = function (cells: ghost Array(u8, 4)) -> u64 {\n\
+        "public word = function (cells: ghost Array(u8, 4)) -> u64 {\n\
          \x20   proof: bytes.Valid(u32, bytes.to_bytes(cells)) = _;\n\
          \x20   0\n\
          };\n",
@@ -160,7 +160,7 @@ fn the_bytes_of_an_erased_array_are_not_an_integer() {
 #[test]
 fn a_local_literal_is_read_at_an_index_not_known() {
     accepted(
-        "pub pick = function (i: u64, inside: nat(i) < 3) -> u64 {\n\
+        "public pick = function (i: u64, inside: natural(i) < 3) -> u64 {\n\
          \x20   cells: Array(u64, 3) = [2, 3, 4];\n\
          \x20   cells[i]\n\
          };\n",
@@ -171,7 +171,7 @@ fn a_local_literal_is_read_at_an_index_not_known() {
 #[test]
 fn a_copy_of_a_local_literal_is_read() {
     accepted(
-        "pub second = function () -> u64 {\n\
+        "public second = function () -> u64 {\n\
          \x20   xs: Array(u64, 4) = [0; 4];\n\
          \x20   ys = xs;\n\
          \x20   ys[1]\n\
@@ -185,7 +185,7 @@ fn a_copy_of_a_local_literal_is_read() {
 fn a_constant_copied_into_a_local_is_read_at_an_index_not_known() {
     accepted(
         "table: Array(u64, 3) = [1, 2, 3];\n\
-         pub pick = function (i: u64, inside: nat(i) < 3) -> u64 {\n\
+         public pick = function (i: u64, inside: natural(i) < 3) -> u64 {\n\
          \x20   copy: Array(u64, 3) = table;\n\
          \x20   copy[i]\n\
          };\n",
@@ -199,11 +199,11 @@ fn an_array_in_a_record_written_out_is_read_by_index() {
     accepted(
         "Pair = type { Pair(first: u64, rest: Array(u64, 3)) };\n\
          pair: Pair = .Pair(first = 1, rest = [2, 3, 4]);\n\
-         pub written = function () -> u64 {\n\
+         public written = function () -> u64 {\n\
          \x20   copy: Pair = .Pair(first = 1, rest = [2, 3, 4]);\n\
          \x20   copy.rest[1]\n\
          };\n\
-         pub copied = function (i: u64, inside: nat(i) < 3) -> u64 {\n\
+         public copied = function (i: u64, inside: natural(i) < 3) -> u64 {\n\
          \x20   copy = pair;\n\
          \x20   copy.rest[i]\n\
          };\n",
@@ -214,11 +214,11 @@ fn an_array_in_a_record_written_out_is_read_by_index() {
 #[test]
 fn an_array_in_a_tuple_or_in_a_literal_is_read_by_index() {
     accepted(
-        "pub in_tuple = function () -> u64 {\n\
+        "public in_tuple = function () -> u64 {\n\
          \x20   both: (first: u64, rest: Array(u64, 2)) = (first = 1, rest = [5, 6]);\n\
          \x20   both.rest[1]\n\
          };\n\
-         pub nested = function (i: u64, inside: nat(i) < 2) -> u64 {\n\
+         public nested = function (i: u64, inside: natural(i) < 2) -> u64 {\n\
          \x20   rows: Array(Array(u64, 2), 2) = [[1, 2], [3, 4]];\n\
          \x20   row = rows[1];\n\
          \x20   row[i]\n\
@@ -226,15 +226,15 @@ fn an_array_in_a_tuple_or_in_a_literal_is_read_by_index() {
     );
 }
 
-/// A repeat whose count is no number is `[.Init(e); n]` whether it runs or
+/// A repeat whose count is no number is `[.Initialized(e); n]` whether it runs or
 /// is written in a type, so a write of it leaves the content its signature
 /// writes.
 #[test]
 fn a_repeat_of_a_count_not_known_is_spelled_one_way() {
     accepted(
-        "pub zero = function (n: u64, at: Ref(Array(u64, n)), old: ghost Array(u64, n), access: Access(at, old))\n\
+        "public zero = function (n: u64, at: Pointer(Array(u64, n)), old: ghost Array(u64, n), access: Access(at, old))\n\
          \x20   -> (access: Access(at, [0; n])) {\n\
-         \x20   mut at.deref = [0; n];\n\
+         \x20   mutable at.dereference = [0; n];\n\
          };\n",
     );
 }
@@ -245,12 +245,12 @@ fn a_repeat_of_a_count_not_known_is_spelled_one_way() {
 fn a_static_cell_of_a_literal_is_read_by_index() {
     accepted(
         "(Event, Host, exit, Exited) = std.effects;\n\
-         pub cells = memory.static(value = [1, 2, 3], T = Array(u32, 3));\n\
-         pub zeros = memory.static(value = [0; 100], T = Array(u64, 100));\n\
-         pub main = function (host: Host(.Nil)) -> Exited {\n\
+         public cells = memory.static(value = [1, 2, 3], T = Array(u32, 3));\n\
+         public zeros = memory.static(value = [0; 100], T = Array(u64, 100));\n\
+         public main = function (host: Host(.Nil)) -> Exited {\n\
          \x20   x = cells[1];\n\
          \x20   y = zeros[99];\n\
-         \x20   wide = convert(x, sign = .Unsigned, width = .W64);\n\
+         \x20   wide = convert(x, sign = .Unsigned, width = .Bits64);\n\
          \x20   (sum = status) = add_wrap(a = wide.to, b = y);\n\
          \x20   exit(status)\n\
          };\n",
@@ -263,10 +263,10 @@ fn a_static_cell_of_a_literal_is_read_by_index() {
 fn a_key_is_given_an_array_literal() {
     accepted(
         "(Event, Host, exit, Exited) = std.effects;\n\
-         pub first = function (done: List(Event), host: Host(done), i: u64, table: const Array(u32, 3)) -> (x: u64, host: Host(append(_, done))) {\n\
+         public first = function (done: List(Event), host: Host(done), i: u64, table: constant Array(u32, 3)) -> (x: u64, host: Host(append(_, done))) {\n\
          \x20   (x = i, host = host)\n\
          };\n\
-         pub main = function (host: Host(.Nil)) -> Exited {\n\
+         public main = function (host: Host(.Nil)) -> Exited {\n\
          \x20   a = first(i = 1, table = [1, 2, 3]).x;\n\
          \x20   b = first(i = 2, table = [7; 3]).x;\n\
          \x20   (sum = status) = add_wrap(a, b);\n\
@@ -276,13 +276,13 @@ fn a_key_is_given_an_array_literal() {
 }
 
 /// A local of ten thousand cells: its closed length is a chain of ten
-/// thousand `.Succ`, which neither checker reads as a deep term.
+/// thousand `.Successor`, which neither checker reads as a deep term.
 #[test]
 fn a_local_of_ten_thousand_cells_is_written_and_read() {
     accepted(
-        "pub big = function () -> u64 {\n\
+        "public big = function () -> u64 {\n\
          \x20   xs: Array(u64, 10000) = [0; 10000];\n\
-         \x20   mut xs[5] = 3;\n\
+         \x20   mutable xs[5] = 3;\n\
          \x20   xs[5]\n\
          };\n",
     );
@@ -293,7 +293,7 @@ fn a_local_of_ten_thousand_cells_is_written_and_read() {
 #[test]
 fn a_parameter_of_an_erased_function_is_not_in_hand() {
     refused(
-        "pub word = ghost function (xs: Array(u8, 4)) -> bytes.Valid(u32, bytes.to_bytes(xs)) {\n\
+        "public word = ghost function (xs: Array(u8, 4)) -> bytes.Valid(u32, bytes.to_bytes(xs)) {\n\
          \x20   _\n\
          };\n",
         "LUS3005",
@@ -304,12 +304,12 @@ fn a_parameter_of_an_erased_function_is_not_in_hand() {
 // ---- a read at an index that is not known ---------------------------------------
 
 /// An array in hand is full at every cell: a read at an index that is not
-/// known owes `Full` of that cell, which `filled_at` of the prelude gives
+/// known owes `Full` of that cell, which `content_of_filled_cells_is_full` of the prelude gives
 /// from `held` of the array and the bound of the index.
 #[test]
 fn a_parameter_is_read_at_an_index_not_known() {
     accepted(
-        "pub pick = function (cells: Array(u64, 3), i: u64, inside: nat(i) < 3) -> u64 {\n\
+        "public pick = function (cells: Array(u64, 3), i: u64, inside: natural(i) < 3) -> u64 {\n\
          \x20   cells[i]\n\
          };\n",
     );
@@ -320,12 +320,12 @@ fn a_parameter_is_read_at_an_index_not_known() {
 fn an_array_a_call_gave_is_read_by_index() {
     accepted(
         "(Event, Host) = std.effects;\n\
-         pub extern give: function (done: List(Event), host: Host(done)) -> (x: Array(u64, 3), host: Host(append(_, done)));\n\
-         pub second = function (done: List(Event), host: Host(done)) -> (got: u64, host: Host(append(_, done))) {\n\
+         public external give: function (done: List(Event), host: Host(done)) -> (x: Array(u64, 3), host: Host(append(_, done)));\n\
+         public second = function (done: List(Event), host: Host(done)) -> (got: u64, host: Host(append(_, done))) {\n\
          \x20   xs = give().x;\n\
          \x20   (got = xs[1])\n\
          };\n\
-         pub pick = function (done: List(Event), host: Host(done), i: u64, inside: nat(i) < 3) -> (got: u64, host: Host(append(_, done))) {\n\
+         public pick = function (done: List(Event), host: Host(done), i: u64, inside: natural(i) < 3) -> (got: u64, host: Host(append(_, done))) {\n\
          \x20   xs = give().x;\n\
          \x20   (got = xs[i])\n\
          };\n",
@@ -335,20 +335,20 @@ fn an_array_a_call_gave_is_read_by_index() {
 // ---- a call that is a term ------------------------------------------------------
 
 /// A call that is a term, of a function that runs, given values, gives
-/// values (`lang.md` 2.10): a binding of a call of an `extern` names a
+/// values (`lang.md` 2.10): a binding of a call of an `external` names a
 /// value in hand, and an array in a field of it is read by index.
 #[test]
 fn a_field_of_a_call_given_values_is_read_by_index() {
     accepted(
-        "pub Counted = (count: u64, items: Array(u64, 5000));\n\
-         pub extern counted_of: function (count: u64) -> Counted;\n\
-         pub direct = function (n: u64) -> u64 {\n\
-         \x20   counted = counted_of(count = n);\n\
-         \x20   xor(a = counted.count, b = counted.items[4999]).result\n\
+        "public Counted = (count: u64, items: Array(u64, 5000));\n\
+         public external counted_of: function (count: u64) -> Counted;\n\
+         public direct = function (n: u64) -> u64 {\n\
+         \x20   length_field_counts_items = counted_of(count = n);\n\
+         \x20   xor(a = length_field_counts_items.count, b = length_field_counts_items.items[4999]).result\n\
          };\n\
-         pub any = function (n: u64, i: u64, inside: nat(i) < 5000) -> u64 {\n\
-         \x20   counted = counted_of(count = n);\n\
-         \x20   counted.items[i]\n\
+         public any = function (n: u64, i: u64, inside: natural(i) < 5000) -> u64 {\n\
+         \x20   length_field_counts_items = counted_of(count = n);\n\
+         \x20   length_field_counts_items.items[i]\n\
          };\n",
     );
 }
@@ -358,10 +358,10 @@ fn a_field_of_a_call_given_values_is_read_by_index() {
 /// an empty cell, and gives back what it was given (`lang.md` 2.10).
 #[test]
 fn a_call_given_an_erased_array_is_not_in_hand() {
-    let same = "pub extern same: function (a: Array(u64, 2)) -> Array(u64, 2);\n";
+    let same = "public external same: function (a: Array(u64, 2)) -> Array(u64, 2);\n";
     refused(
         &format!(
-            "{same}pub erased = function (cells: ghost Array(u64, 2)) -> u64 {{\n\
+            "{same}public erased = function (cells: ghost Array(u64, 2)) -> u64 {{\n\
              \x20   fact: Filled(same(a = cells)) = _;\n\
              \x20   0\n\
              }};\n"
@@ -370,7 +370,7 @@ fn a_call_given_an_erased_array_is_not_in_hand() {
         &["is not known to hold no empty cell"],
     );
     accepted(&format!(
-        "{same}pub held = function (cells: Array(u64, 2)) -> u64 {{\n\
+        "{same}public held = function (cells: Array(u64, 2)) -> u64 {{\n\
          \x20   fact: Filled(same(a = cells)) = _;\n\
          \x20   0\n\
          }};\n"
@@ -382,7 +382,7 @@ fn a_call_given_an_erased_array_is_not_in_hand() {
 #[test]
 fn absurd_at_an_array_type_is_not_in_hand() {
     refused(
-        "pub probe = function (no: Empty) -> u64 {\n\
+        "public probe = function (no: Empty) -> u64 {\n\
          \x20   fact: Filled(absurd(T = Array(u64, 2), e = no)) = _;\n\
          \x20   0\n\
          };\n",
@@ -396,29 +396,29 @@ fn absurd_at_an_array_type_is_not_in_hand() {
 #[test]
 fn the_address_of_a_key_is_read_at_an_index_not_known() {
     accepted(
-        "pub pick = function (i: u64, inside: nat(i) < 3, table: const Array(u64, 3)) -> u64 {\n\
-         \x20   p = table.ref;\n\
+        "public pick = function (i: u64, inside: natural(i) < 3, table: constant Array(u64, 3)) -> u64 {\n\
+         \x20   p = table.pointer;\n\
          \x20   p[i]\n\
          };\n",
     );
 }
 
 /// An element of a key, and of a constant, is a cell of its value in
-/// static data, read in place with no `.ref`.
+/// static data, read in place with no `.pointer`.
 #[test]
 fn a_constant_is_read_by_index_in_place() {
     accepted(
-        "pub pick = function (i: u64, inside: nat(i) < 3, table: const Array(u64, 3)) -> u64 {\n\
+        "public pick = function (i: u64, inside: natural(i) < 3, table: constant Array(u64, 3)) -> u64 {\n\
          \x20   table[i]\n\
          };\n\
-         pub second = function (table: const Array(u64, 3)) -> u64 {\n\
+         public second = function (table: constant Array(u64, 3)) -> u64 {\n\
          \x20   table[1]\n\
          };\n\
          table: Array(u64, 3) = [1, 2, 3];\n\
-         pub top = function (i: u64, inside: nat(i) < 3) -> u64 {\n\
+         public top = function (i: u64, inside: natural(i) < 3) -> u64 {\n\
          \x20   table[i]\n\
          };\n\
-         pub last = function () -> u64 {\n\
+         public last = function () -> u64 {\n\
          \x20   table[2]\n\
          };\n",
     );
@@ -429,7 +429,7 @@ fn a_constant_is_read_by_index_in_place() {
 #[test]
 fn an_element_of_an_element_is_read_by_two_index_steps() {
     accepted(
-        "pub direct = function (i: u64, inside: nat(i) < 2) -> u64 {\n\
+        "public direct = function (i: u64, inside: natural(i) < 2) -> u64 {\n\
          \x20   rows: Array(Array(u64, 2), 2) = [[1, 2], [3, 4]];\n\
          \x20   rows[1][i]\n\
          };\n",
@@ -439,12 +439,12 @@ fn an_element_of_an_element_is_read_by_two_index_steps() {
 // ---- an index step stands on a place --------------------------------------------
 
 /// The element of an array is reached through the address of the array, so
-/// a value that is no place has none: LUS2038, with `Ref` in scope.
+/// a value that is no place has none: LUS2038, with `Pointer` in scope.
 #[test]
 fn an_index_of_a_call_is_refused() {
     refused(
-        "pub give = function (n: u64) -> Array(u64, 3) { [n; 3] };\n\
-         pub any = function (n: u64, i: u64, inside: nat(i) < 3) -> u64 {\n\
+        "public give = function (n: u64) -> Array(u64, 3) { [n; 3] };\n\
+         public any = function (n: u64, i: u64, inside: natural(i) < 3) -> u64 {\n\
          \x20   give(n)[i]\n\
          };\n",
         "LUS2038",
@@ -456,8 +456,8 @@ fn an_index_of_a_call_is_refused() {
 #[test]
 fn an_index_of_a_call_bound_first_is_read() {
     accepted(
-        "pub give = function (n: u64) -> Array(u64, 3) { [n; 3] };\n\
-         pub any = function (n: u64, i: u64, inside: nat(i) < 3) -> u64 {\n\
+        "public give = function (n: u64) -> Array(u64, 3) { [n; 3] };\n\
+         public any = function (n: u64, i: u64, inside: natural(i) < 3) -> u64 {\n\
          \x20   cells = give(n);\n\
          \x20   cells[i]\n\
          };\n",
@@ -469,7 +469,7 @@ fn an_index_of_a_call_bound_first_is_read() {
 #[test]
 fn an_index_in_a_type_is_refused() {
     refused(
-        "pub any = function (a: Array(u64, 3), i: u64, inside: nat(i) < 3, zero: Equal(a[i], 0)) -> u64 {\n\
+        "public any = function (a: Array(u64, 3), i: u64, inside: natural(i) < 3, zero: Equal(a[i], 0)) -> u64 {\n\
          \x20   a[i]\n\
          };\n",
         "LUS2011",

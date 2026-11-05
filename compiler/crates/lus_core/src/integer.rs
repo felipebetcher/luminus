@@ -1,8 +1,8 @@
 //! The integer types of the machine (`lang.md` 2.11): one for each sign and
-//! width, the eight instances of the declared former `Integer` of
+//! width, the eight instances of the declared former `MachineInteger` of
 //! `machine.lus` at closed keys.
 //!
-//! A type is read here from its forced value: `Integer(sign, width)` whose
+//! A type is read here from its forced value: `MachineInteger(sign, width)` whose
 //! two arguments are constructors of `Sign` and of `Width`.
 
 use crate::error::CoreError;
@@ -25,13 +25,13 @@ pub enum Sign {
 /// The width of an integer type.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Width {
-    /// `.W8`.
+    /// `.Bits8`.
     W8,
-    /// `.W16`.
+    /// `.Bits16`.
     W16,
-    /// `.W32`.
+    /// `.Bits32`.
     W32,
-    /// `.W64`.
+    /// `.Bits64`.
     W64,
 }
 
@@ -65,15 +65,15 @@ impl Width {
     /// Constant time.
     pub fn name(self) -> &'static str {
         match self {
-            Width::W8 => "W8",
-            Width::W16 => "W16",
-            Width::W32 => "W32",
-            Width::W64 => "W64",
+            Width::W8 => "Bits8",
+            Width::W16 => "Bits16",
+            Width::W32 => "Bits32",
+            Width::W64 => "Bits64",
         }
     }
 }
 
-/// One integer type: `Integer(sign, width)` at closed keys.
+/// One integer type: `MachineInteger(sign, width)` at closed keys.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct IntegerType {
     /// Its sign.
@@ -356,9 +356,9 @@ pub enum Named {
     Bswap,
     /// `reverse_bits(a)`: the bits in the other order.
     Bitreverse,
-    /// `min(a, b)`.
+    /// `machine_integer_minimum(a, b)`.
     Min,
-    /// `max(a, b)`.
+    /// `machine_integer_maximum(a, b)`.
     Max,
     /// `rotate_left(a, b)`: the bits turned left by `b` modulo the width.
     RotateLeft,
@@ -423,14 +423,14 @@ impl Named {
     }
 }
 
-/// The type of a literal of an integer type, as a value: `Integer(sign,
+/// The type of a literal of an integer type, as a value: `MachineInteger(sign,
 /// width)` at the constructors of its keys. A library that declares no
-/// `Integer` has no such type, which is `BadId`.
+/// `MachineInteger` has no such type, which is `BadId`.
 ///
 /// # Cost
 ///
 /// Copies the whole [`crate::signature::Builtins`] table, scans the four
-/// widths, and makes one [`apply_at`] of `Integer` to the two keys.
+/// widths, and makes one [`apply_at`] of `MachineInteger` to the two keys.
 ///
 /// # Called by
 ///
@@ -465,9 +465,9 @@ pub fn integer_type_value<'r>(
 /// What a type is to the integer types.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Integer {
-    /// `Integer(sign, width)` with both keys closed.
+    /// `MachineInteger(sign, width)` with both keys closed.
     Closed(IntegerType),
-    /// `Integer(sign, width)` where a key is not a constructor: a variable,
+    /// `MachineInteger(sign, width)` where a key is not a constructor: a variable,
     /// an unknown, a stuck call.
     Open,
     /// Any other type.
@@ -507,7 +507,7 @@ pub fn integer_at<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Integer, 
     })
 }
 
-/// The two keys of `Integer(sign, width)`, closed or not: what an operation
+/// The two keys of `MachineInteger(sign, width)`, closed or not: what an operation
 /// on a value of the type takes as its sign and its width (`lang.md` 2.12).
 /// `None` for any other type.
 ///
@@ -559,9 +559,9 @@ pub fn literal_of<'r>(value: &Value<'r>) -> Option<(IntegerType, u64)> {
     }
 }
 
-/// What `nat` of `machine.lus` takes before a value of this type: its width
-/// (`lang.md` 2.11). `None` for a signed type, whose value is no `Nat`, and
-/// where the library has no `nat`.
+/// What `natural` of `machine.lus` takes before a value of this type: its width
+/// (`lang.md` 2.11). `None` for a signed type, whose value is no `Natural`, and
+/// where the library has no `natural`.
 ///
 /// # Cost
 ///
@@ -580,7 +580,7 @@ pub fn nat_keys<'r>(cx: &Cx<'r>, ty: IntegerType) -> Option<Vec<CtorId>> {
     Some(vec![width])
 }
 
-/// `nat(x)` of a value of a type: the number of an integer of a closed
+/// `natural(x)` of a value of a type: the number of an integer of a closed
 /// unsigned type. `None` for a value of any other type.
 ///
 /// # Cost
@@ -598,11 +598,11 @@ pub fn nat_of<'r>(
     nat_at(cx, ty, value, rec)
 }
 
-/// `nat(x)` of a value of this integer type, when the type is unsigned.
+/// `natural(x)` of a value of this integer type, when the type is unsigned.
 ///
 /// # Cost
 ///
-/// One [`nat_keys`] and one [`apply_at`] of `nat` to the width and the value.
+/// One [`nat_keys`] and one [`apply_at`] of `natural` to the width and the value.
 ///
 /// # Called by
 ///
@@ -632,7 +632,7 @@ pub fn nat_at<'r>(
     )?))
 }
 
-/// The width of `Integer(sign, width)` when it is closed, whatever the sign
+/// The width of `MachineInteger(sign, width)` when it is closed, whatever the sign
 /// is: what the size of the type rests on (`lang.md` 3.3 and section 5).
 /// `None` for an open width and for any other type.
 ///
@@ -665,7 +665,7 @@ pub fn closed_width_at<'r>(
     Ok(width_of(&builtins, &force_at(cx, *width, rec)?))
 }
 
-/// A key of `Integer` read as a sign: the value is forced, and `None` when
+/// A key of `MachineInteger` read as a sign: the value is forced, and `None` when
 /// it is not one of the two constructors of `Sign`.
 ///
 /// # Cost
@@ -686,7 +686,7 @@ pub fn sign_at<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<Option<Si
     Ok(sign_of(&builtins, &force_at(cx, *value, rec)?))
 }
 
-/// A key of `Integer` read as a width: the value is forced, and `None` when
+/// A key of `MachineInteger` read as a width: the value is forced, and `None` when
 /// it is not one of the four constructors of `Width`.
 ///
 /// # Cost

@@ -139,7 +139,7 @@ pub struct Matched<'r> {
     pub given: Vec<Option<ExprId>>,
 }
 
-/// `callee(args)` in `infer`.
+/// `callee(arguments)` in `infer`.
 ///
 /// # Cost
 ///
@@ -162,7 +162,7 @@ pub fn infer_call<'r>(
     call(ctx, expr, callee, args, None)
 }
 
-/// `callee(args)` in `check`: the expected type meets the result type before
+/// `callee(arguments)` in `check`: the expected type meets the result type before
 /// the arguments are checked, so that what it fixes is known.
 ///
 /// # Cost
@@ -191,7 +191,7 @@ fn call<'r>(
     args: Range<Arg>,
     expected: Option<&Value<'r>>,
 ) -> Elab<'r, (TermId, Value<'r>)> {
-    // 1. `.Name(args)`: a constructor of the type the place asks for, and
+    // 1. `.Name(arguments)`: a constructor of the type the place asks for, and
     // nothing else (`lang.md` 2.3).
     if let Expr::Ctor(name) = ctx.expr(callee) {
         let Some(expected) = expected else {
@@ -208,7 +208,7 @@ fn call<'r>(
         let term = inductive::check_constructor(ctx, expr, ctor, args, expected)?;
         return Ok((term, *expected));
     }
-    // 1a. `Type.name(args)`: that constructor of that type (`lang.md` 2.3).
+    // 1a. `Type.name(arguments)`: that constructor of that type (`lang.md` 2.3).
     if let Some(made) = crate::names::type_constructor(ctx, expr, callee, args, expected)? {
         return Ok(made);
     }
@@ -243,7 +243,7 @@ fn call<'r>(
     let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
         return Err(not_a_function(ctx, callee, &fun_ty));
     };
-    // A function whose result is `const U` runs in the checker: its call is
+    // A function whose result is `constant U` runs in the checker: its call is
     // computed where it stands (`lang.md` 2.15). `memory.static` is the one
     // that is not run: it stands as the value of a definition at the top
     // level, where it makes a cell, and anywhere else it is an extern with
@@ -1987,7 +1987,7 @@ fn is_asked(binder: &Binder, call: &Call) -> bool {
 }
 
 /// Whether the binder at `at` of `list` is of a type that is a former of a
-/// key binder before it, applied or not: `state: A.State(inst)` with `A:
+/// key binder before it, applied or not: `state: A.State(instance)` with `A:
 /// const Allocator`. Its class is that of the field's sort at every key, and
 /// the key a call fixes says whether it is a token, which the call leaves
 /// out and the search finds, or a value, which the call writes (`lang.md`
@@ -2312,7 +2312,7 @@ fn read_entries<'r>(
             continue;
         }
         match binder.role {
-            // A former of a key, `A.State(inst)`, is a token or a value by
+            // A former of a key, `A.State(instance)`, is a token or a value by
             // the key the call fixes: asked of the tokens in scope where the
             // call ends, and written where it is a value (`lang.md` 2.3).
             Role::Named if kind == Callee::Runtime && former_of_a_key(ctx, list, at) => {}
@@ -2963,7 +2963,7 @@ fn given<'r>(
 
 /// One argument checked against the type of its binder, in the position
 /// [`position_of`] set. `around` is the position of the call. The argument
-/// of a key at a call that runs is computed by the checker as a `const` is:
+/// of a key at a call that runs is computed by the checker as a `constant` is:
 /// it is elaborated as the term the checker runs, and an operator in it is
 /// bound inside it (`lang.md` 2.12, 2.15).
 fn argument<'r>(

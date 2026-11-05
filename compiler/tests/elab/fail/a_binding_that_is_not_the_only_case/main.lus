@@ -1,9 +1,9 @@
 // An irrefutable binding is accepted when exactly one constructor can unify
-// with the type of its value (lang.md 2.7). Both `.Zero` and `.Succ` fit here,
+// with the type of its value (lang.md 2.7). Both `.Zero` and `.Successor` fit here,
 // and there is no `else` to cover `.Zero`, so LUS2014 answers and names it.
 // The marker is on the binding.
 
-bad = function (n: Nat) -> Nat {
-    .Succ(p) = n;   //~ ERROR LUS2014
+bad = function (n: Natural) -> Natural {
+    .Successor(p) = n;   //~ ERROR LUS2014
     p
 };

@@ -20,7 +20,7 @@ prophecy = std.prophecy;
 invariant = std.invariant;
 (Prophecy) = std.prophecy;
 (Name) = std.logical;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
 ";
 
@@ -155,7 +155,7 @@ fn a_prophecy_is_made_resolved_and_ended() {
     accepted(
         "\
 foresee = function (x: u64)
-    -> (y: u64, future: List(u64), rest: List(u64), told: future == .Cons(y, rest)) {
+    -> (y: u64, future: List(u64), rest: List(u64), told: future == .Prepend(y, rest)) {
     (values = future) = prophecy.new(V = u64);
     y = x + 0;
     (rest = later, same = said) = prophecy.resolve(value = y);
@@ -176,13 +176,13 @@ two = function (x: u64, y: u64) -> (
     last: u64,
     future: List(u64),
     rest: List(u64),
-    told: future == .Cons(x, .Cons(y, rest)),
+    told: future == .Prepend(x, .Prepend(y, rest)),
 ) {
     (values = future) = prophecy.new(V = u64);
     (same = one) = prophecy.resolve(value = x);
     (rest = later, same = other) = prophecy.resolve(value = y);
     prophecy.end();
-    .Refl = other;
+    .Reflexivity = other;
     (last = y, future = future, rest = later, told = one)
 };
 ",
@@ -198,14 +198,14 @@ fn what_was_said_of_the_first_value_holds_of_the_value_resolved() {
 first = ghost function (values: List(u64)) -> u64 {
     match values {
         .Nil { 0 }
-        .Cons(head, _) { head }
+        .Prepend(head, _) { head }
     }
 };
 
-kept = function (values: List(u64), got: u64, rest: List(u64), told: values == .Cons(got, rest))
+kept = function (values: List(u64), got: u64, rest: List(u64), told: values == .Prepend(got, rest))
     -> first(values) == got {
-    .Refl = told;
-    .Refl
+    .Reflexivity = told;
+    .Reflexivity
 };
 
 foresee = function (x: u64) -> (y: u64, will: ghost u64, same: will == y) {
@@ -297,7 +297,7 @@ fn a_prophecy_is_not_resolved_with_what_it_says() {
 first = ghost function (values: List(u64)) -> u64 {
     match values {
         .Nil { 0 }
-        .Cons(head, _) { head }
+        .Prepend(head, _) { head }
     }
 };
 
@@ -340,7 +340,7 @@ Seer = linear type (name: Name, values: List(u64)) { Seer(n: u64, sight: Prophec
 half = tracked function (
     name: Name,
     values: List(u64),
-    at: Ref(Seer(name, values)),
+    at: Pointer(Seer(name, values)),
     held: ghost Seer(name, values),
     piece: Access(at, held, 1/2),
 ) -> (piece) { };
@@ -348,7 +348,7 @@ half = tracked function (
 both = tracked function (
     name: Name,
     values: List(u64),
-    at: Ref(Seer(name, values)),
+    at: Pointer(Seer(name, values)),
     held: ghost Seer(name, values),
     access: Access(at, held),
 ) -> (access) {

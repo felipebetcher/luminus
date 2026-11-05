@@ -4,13 +4,13 @@
 // the function, which is what the note repeats. The marker is on the
 // occurrence.
 
-apply = function (f: function (n: Nat) -> Nat, n: Nat) -> Nat {
+apply = function (f: function (n: Natural) -> Natural, n: Natural) -> Natural {
     f(n)
 };
 
-bad = function (n: Nat) -> Nat {
+bad = function (n: Natural) -> Natural {
     match n {
         .Zero { .Zero }
-        .Succ(n1) { apply(self, n1) }   //~ ERROR LUS5001
+        .Successor(n1) { apply(self, n1) }   //~ ERROR LUS5001
     }
 };

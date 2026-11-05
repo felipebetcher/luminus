@@ -1,21 +1,21 @@
-// A closed `Nat` is binary (lang.md 2.11), so the size of a literal costs
-// nothing. The hole of `first + second` reads `nat(second)` as an unknown
-// with the equation of the first `+`, and `nat(first)` as the number
-// 1000000: `add(1000000, x)` is never unfolded into a million `.Succ`.
-// Each sum is written with `const`: it depends on nothing, so the checker
+// A closed `Natural` is binary (lang.md 2.11), so the size of a literal costs
+// nothing. The hole of `first + second` reads `natural(second)` as an unknown
+// with the equation of the first `+`, and `natural(first)` as the number
+// 1000000: `natural_sum(1000000, x)` is never unfolded into a million `.Successor`.
+// Each sum is written with `constant`: it depends on nothing, so the checker
 // computes it (lang.md 2.15), and the holes of its operators are decided first.
 
-pub sum = function (start: u64) -> u64 {
-    const {
+public sum = function (start: u64) -> u64 {
+    constant {
         first: u64 = 1000000;
         second = first + 1;
         first + second
     }
 };
 
-// The same with the literal on the right of `add`, where nothing recurses.
-pub other = function (start: u64) -> u64 {
-    const {
+// The same with the literal on the right of `natural_sum`, where nothing recurses.
+public other = function (start: u64) -> u64 {
+    constant {
         first: u64 = 1000000;
         second = 1 + first;
         second + first

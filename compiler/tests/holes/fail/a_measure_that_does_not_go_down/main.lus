@@ -7,7 +7,7 @@
 // goes down either.
 // The marker is on the loop, which is what cannot be shown to end.
 
-pub hang = function (count: u64) -> u64 {
+public hang = function (count: u64) -> u64 {
     loop (lower: u64 = 0, upper = count) {   //~ ERROR LUS5005
         .Yes(proof = nonempty) = lower < upper else {
             .No { lower }

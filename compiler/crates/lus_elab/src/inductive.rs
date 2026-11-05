@@ -67,7 +67,7 @@ struct Made<'r> {
     sym: Symbol,
     /// Its name, for printing.
     name: Name,
-    /// True when the source wrote `pub` in front of it.
+    /// True when the source wrote `public` in front of it.
     is_pub: bool,
     /// Its fields, under the parameters of the type.
     fields: TelescopeId,
@@ -83,7 +83,7 @@ struct Made<'r> {
     pending: Option<ElabError<'r>>,
 }
 
-/// `type Self(params) { ctors }`: the type former, its constructors, and the
+/// `type Self(params) { constructors }`: the type former, its constructors, and the
 /// `Lam` over the parameters that the expression stands for.
 pub fn infer_type_def<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -93,13 +93,13 @@ pub fn infer_type_def<'r>(
     infer_type_def_of_class(ctx, expr, id, None)
 }
 
-/// The class written before `type`: `ghost`, `linear`, `tracked` or `free`, or `prop`,
+/// The class written before `type`: `ghost`, `linear`, `tracked` or `free`, or `proposition`,
 /// which is `ghost` and makes the type a claim (`lang.md` 1.1, 2.4).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Stated {
     /// The class the type declares.
     pub class: Class,
-    /// True for `prop type`.
+    /// True for `proposition type`.
     pub claim: bool,
 }
 
@@ -843,7 +843,7 @@ fn add_constructors<'r>(
     let module = ctx.module().index();
     for ctor in made {
         // A constructor is visible outside its module when the type and the
-        // constructor are both `pub` (`lang.md` 2.9).
+        // constructor are both `public` (`lang.md` 2.9).
         let visible = match type_pub && ctor.is_pub {
             true => Visible::Everywhere,
             false => Visible::Module(module),
@@ -1035,7 +1035,7 @@ fn definition_item<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> Option<ItemRef> {
     }
 }
 
-/// True when the item of the type is `pub`, which is what lets another module
+/// True when the item of the type is `public`, which is what lets another module
 /// see its constructors (`lang.md` 2.9).
 fn item_is_pub<'r>(ctx: &Ctx<'_, 'r>, item: ItemRef) -> bool {
     ctx.session()
@@ -1418,7 +1418,7 @@ fn escapes<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId, depth: u32) -> bool {
 
 // ---- a constructor in an expression -----------------------------------------
 
-/// A constructor in an expression, `c` or `c(args)`, whose parameters come
+/// A constructor in an expression, `c` or `c(arguments)`, whose parameters come
 /// from the expected type.
 pub fn check_constructor<'r>(
     ctx: &mut Ctx<'_, 'r>,

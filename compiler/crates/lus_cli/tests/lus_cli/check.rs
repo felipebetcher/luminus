@@ -84,8 +84,8 @@ fn write(path: &Path, text: &str) {
 /// what a case reports comes from the case. Both are `free type`, so a value of
 /// either runs and a `match` on it is a runtime `match` (`lang.md` 2.4).
 const PRELUDE: &str = "\
-pub Unit = free type { pub unit };
-pub Bit = free type { pub off, pub on };
+public Unit = free type { public unit };
+public Bit = free type { public off, public on };
 ";
 
 /// Where the snapshots of the command live.
@@ -238,7 +238,7 @@ fn a_run_that_checks_prints_nothing_and_exits_with_zero() {
     // value that is there at runtime (`lang.md` 1.2 and 2.6).
     write(
         &dir.join("main.lus"),
-        "pub flip = function (b: Bit) -> Bit {\n    match b {\n        .off { .on }\n        .on { .off }\n    }\n};\n",
+        "public flip = function (b: Bit) -> Bit {\n    match b {\n        .off { .on }\n        .on { .off }\n    }\n};\n",
     );
 
     for format in [&[][..], &["--format", "json"][..]] {
@@ -258,7 +258,7 @@ fn a_loop_state_that_a_match_reads_is_raised() {
     // reads a value that is there.
     write(
         &dir.join("main.lus"),
-        "pub last = function (b: Bit) -> Bit {\n    loop (b) unbounded {\n        match b {\n            .off { .off }\n            .on { self(b = .off) }\n        }\n    }\n};\n",
+        "public last = function (b: Bit) -> Bit {\n    loop (b) unbounded {\n        match b {\n            .off { .off }\n            .on { self(b = .off) }\n        }\n    }\n};\n",
     );
 
     let (status, out, err) = check(&dir, &[]);
@@ -277,7 +277,7 @@ fn a_loop_state_read_only_on_the_way_out_is_many() {
     // binding `unused` is never used, and it is a `Bit` too, so it is `free`.
     write(
         &dir.join("main.lus"),
-        "pub last = function (b: Bit, c: Bit) -> Bit {\n    loop (b, kept: Bit = c) unbounded {\n        match b {\n            .off { kept }\n            .on {\n                unused = match kept {\n                    .off { b }\n                    .on { b }\n                };\n                self(b = .off, kept = .on)\n            }\n        }\n    }\n};\n",
+        "public last = function (b: Bit, c: Bit) -> Bit {\n    loop (b, kept: Bit = c) unbounded {\n        match b {\n            .off { kept }\n            .on {\n                unused = match kept {\n                    .off { b }\n                    .on { b }\n                };\n                self(b = .off, kept = .on)\n            }\n        }\n    }\n};\n",
     );
 
     let (status, out, err) = check(&dir, &[]);
@@ -303,7 +303,7 @@ fn an_owned_loop_state_dropped_on_a_path_stays_one_and_names_the_path() {
     // and 2.14).
     write(
         &dir.join("main.lus"),
-        "pub lost = function (b: linear Bit, c: Bit) -> Bit {\n    loop (b: linear Bit, n: Bit = c) unbounded {\n        match n {\n            .off { b }\n            .on { self(b = c, n = .off) }\n        }\n    }\n};\n",
+        "public lost = function (b: linear Bit, c: Bit) -> Bit {\n    loop (b: linear Bit, n: Bit = c) unbounded {\n        match n {\n            .off { b }\n            .on { self(b = c, n = .off) }\n        }\n    }\n};\n",
     );
 
     let (status, out, err) = check(&dir, &[]);
@@ -322,7 +322,7 @@ fn the_same_run_twice_gives_the_same_bytes() {
     write_lib(&dir);
     write(
         &dir.join("main.lus"),
-        "a: Unit = on;\nb = nowhere;\nc: Unit = b;\npub d = function (x: Bit) -> Bit { x; };\n",
+        "a: Unit = on;\nb = nowhere;\nc: Unit = b;\npublic d = function (x: Bit) -> Bit { x; };\n",
     );
 
     for format in [&[][..], &["--format", "json"][..]] {
@@ -340,7 +340,7 @@ fn dump_core_writes_every_definition_of_the_file() {
     write_lib(&dir);
     write(
         &dir.join("main.lus"),
-        "pub flip = ghost function (b: Bit) -> Bit {\n    match b {\n        .off { .on }\n        .on { .off }\n    }\n};\npub extern outside: function (b: Bit) -> Bit;\n",
+        "public flip = ghost function (b: Bit) -> Bit {\n    match b {\n        .off { .on }\n        .on { .off }\n    }\n};\npublic external outside: function (b: Bit) -> Bit;\n",
     );
 
     let (status, out, err) = dump("core", &dir, "main.lus");
@@ -351,7 +351,7 @@ fn dump_core_writes_every_definition_of_the_file() {
     // declares it. `flip` is a `ghost function`, erased whatever its result
     // (`lang.md` 1.2).
     assert!(out.contains("flip erased : "), "{out}");
-    assert!(out.contains("extern outside : "), "{out}");
+    assert!(out.contains("external outside : "), "{out}");
     assert!(!out.contains("outside ="), "{out}");
 }
 
@@ -454,15 +454,15 @@ fn dump_core_of_the_prelude_is_the_last_step_of_the_ladder() {
 
 // ---- holes that stay open ---------------------------------------------------
 
-/// A prelude that states `Le`, so that a hole of it is one the checker owes
-/// (`lang.md` section 3). `Le` has to be in the module `std.prelude` and
-/// nowhere else for the checker to know it by name (`lang.md` 2.11). `Nat`
-/// is a type of class `free`, so a `Nat` runs and a function over it is a
+/// A prelude that states `NaturalLessOrEqual`, so that a hole of it is one the checker owes
+/// (`lang.md` section 3). `NaturalLessOrEqual` has to be in the module `std.prelude` and
+/// nowhere else for the checker to know it by name (`lang.md` 2.11). `Natural`
+/// is a type of class `free`, so a `Natural` runs and a function over it is a
 /// runtime callee.
 const LE_PRELUDE: &str = "\
-pub Nat = free type { pub Zero, pub Succ(before: Self) };
-pub Le = type (m: Nat, n: Nat) {
-    pub le_refl: Self(m, m),
+public Natural = free type { public Zero, public Successor(before: Self) };
+public NaturalLessOrEqual = type (m: Natural, n: Natural) {
+    public view_less_or_equal_is_reflexive: Self(m, m),
 };
 ";
 
@@ -470,16 +470,16 @@ pub Le = type (m: Nat, n: Nat) {
 /// The proof is a binder of class `ghost` of a runtime callee, so the call leaves
 /// it out and the checker decides it (`lang.md` 2.3).
 const ONE_HOLE: &str = "\
-pub extern needs_le: function (a: Nat, b: Nat, proof: a <= b) -> Nat;
-pub probe = function (a: Nat, b: Nat, known: a <= b) -> Nat {
+public external needs_le: function (a: Natural, b: Natural, proof: a <= b) -> Natural;
+public probe = function (a: Natural, b: Natural, known: a <= b) -> Natural {
     needs_le(a, b)
 };
 ";
 
 /// The same hole with nothing in scope that decides it.
 const NO_HYPOTHESIS: &str = "\
-pub extern needs_le: function (a: Nat, b: Nat, proof: a <= b) -> Nat;
-pub probe = function (a: Nat, b: Nat) -> Nat {
+public external needs_le: function (a: Natural, b: Natural, proof: a <= b) -> Natural;
+public probe = function (a: Natural, b: Natural) -> Natural {
     needs_le(a, b)
 };
 ";
@@ -563,7 +563,7 @@ fn dump_holes_writes_every_hole_of_the_file() {
 fn dump_holes_of_a_file_with_no_hole_writes_nothing() {
     let dir = with_le(
         "dump_holes_none",
-        "pub extern next: function (n: Nat) -> Nat;\n",
+        "public external next: function (n: Natural) -> Natural;\n",
     );
 
     let (status, out, err) = dump("holes", &dir, "main.lus");
@@ -633,7 +633,7 @@ const FLAG: &str = "\
 (Event, Host, puts, exit, Exited) = std.effects;
 Flag = linear type { up, down };
 make = function (n: u64) -> Flag {
-    match eq(a = n, b = 3) {
+    match equal(a = n, b = 3) {
         .Yes { .up }
         .No { .down }
     }
@@ -654,7 +654,7 @@ fn a_value_read_once_on_each_path_is_one() {
     let text = format!(
         "{FLAG}run = function (done: List(Event), host: Host(done), n: u64) -> Result((host: Host(append(_, done))), Exited) {{
     flag = make(n);
-    .Yes = lt(a = n, b = 9) else {{
+    .Yes = less(a = n, b = 9) else {{
         .No {{
             spend(flag);
             .Error(reason = exit(status = 1))
@@ -680,7 +680,7 @@ fn a_value_the_branch_that_never_returns_leaves_unused_stays_one() {
     let text = format!(
         "{FLAG}run = function (done: List(Event), host: Host(done), n: u64) -> Result((host: Host(append(_, done))), Exited) {{
     flag = make(n);
-    .Yes = lt(a = n, b = 9) else {{
+    .Yes = less(a = n, b = 9) else {{
         .No {{ .Error(reason = exit(status = 1)) }}
     }};
     spend(flag);
@@ -935,7 +935,7 @@ count = function (n: u64) -> u64 {
 #[test]
 fn two_data_states_that_feed_each_other_are_both_many() {
     let text = "\
-pub spread_ok = function (x: u64, start: u64) -> u64 {
+public spread_ok = function (x: u64, start: u64) -> u64 {
     loop (i: u64 = 0, a: u64 = start, b: u64 = x) {
         .Yes(proof = going) = i < 4 else {
             .No { a }
@@ -1014,7 +1014,7 @@ fn a_state_fed_by_an_owned_parameter_keeps_both_states_at_one() {
 #[test]
 fn a_data_state_read_on_the_way_out_only_is_many() {
     let text = "\
-pub count = function (start: u64) -> u64 {
+public count = function (start: u64) -> u64 {
     loop (i: u64 = 0, total: u64 = start) {
         .Yes(proof = going) = i < 4 else {
             .No { total }
@@ -1038,7 +1038,7 @@ pub count = function (start: u64) -> u64 {
 #[test]
 fn a_nested_data_loop_is_many_at_both_levels() {
     let text = "\
-pub nested = function (start: u64) -> u64 {
+public nested = function (start: u64) -> u64 {
     loop outer(i: u64 = 0, kept: u64 = start) {
         .Yes(proof = going) = i < 4 else {
             .No { kept }
@@ -1093,7 +1093,7 @@ fn an_owned_state_dropped_on_the_way_out_stays_one_and_names_the_exit() {
 #[test]
 fn a_state_whose_first_value_is_a_binding_of_data_is_many() {
     let text = "\
-pub through = function (start: u64) -> u64 {
+public through = function (start: u64) -> u64 {
     held = start / 2;
     loop (i: u64 = 0, kept: u64 = held) {
         .Yes(proof = going) = i < 4 else {
@@ -1121,10 +1121,10 @@ pub through = function (start: u64) -> u64 {
 fn a_pattern_binds_a_match_whose_other_branch_never_returns() {
     let text = "\
 (Event, Host, exit, Exited) = std.effects;
-extern halt: function (done: List(Event), host: Host(done)) -> Empty;
+external halt: function (done: List(Event), host: Host(done)) -> Empty;
 pair = function (n: u64) -> (a: u64, b: u64) { (a = n, b = n) };
 go = function (done: List(Event), host: Host(done), n: u64) -> Exited {
-    (a = x) = match lt(a = n, b = 9) {
+    (a = x) = match less(a = n, b = 9) {
         .Yes { pair(n) }
         .No { match halt() { } }
     };
@@ -1142,10 +1142,10 @@ go = function (done: List(Event), host: Host(done), n: u64) -> Exited {
 fn a_pattern_with_exits_binds_a_match_whose_other_branch_never_returns() {
     let text = "\
 (Event, Host, exit, Exited) = std.effects;
-extern halt: function (done: List(Event), host: Host(done)) -> Empty;
+external halt: function (done: List(Event), host: Host(done)) -> Empty;
 find = function (n: u64) -> Option(u64) { .Some(value = n) };
 go = function (done: List(Event), host: Host(done), n: u64) -> Exited {
-    .Some(value = x) = match lt(a = n, b = 9) {
+    .Some(value = x) = match less(a = n, b = 9) {
         .Yes { find(n) }
         .No { match halt() { } }
     } else {
@@ -1162,26 +1162,26 @@ go = function (done: List(Event), host: Host(done), n: u64) -> Exited {
 // ---- `ghost` on a type that holds nothing to erase ----------------------------------
 
 /// `ghost` on a binder whose type is of class `ghost` says nothing (`lang.md` 1.2):
-/// `Nat`, a proposition, and a list of copyable values are erased by their
+/// `Natural`, a proposition, and a list of copyable values are erased by their
 /// class, on a parameter and on a binding alike.
 #[test]
 fn a_zero_mark_on_a_type_of_class_zero_is_refused() {
     for (name, text) in [
         (
             "zero_on_nat",
-            "pub f = function (n: ghost Nat, x: u64) -> u64 { x };\n",
+            "public f = function (n: ghost Natural, x: u64) -> u64 { x };\n",
         ),
         (
             "zero_on_a_proposition",
-            "pub f = function (x: u64, small: ghost { nat(x) < 9 }) -> u64 { x };\n",
+            "public f = function (x: u64, small: ghost { natural(x) < 9 }) -> u64 { x };\n",
         ),
         (
             "zero_on_a_list_of_numbers",
-            "pub f = function (items: ghost List(u64), x: u64) -> u64 { x };\n",
+            "public f = function (items: ghost List(u64), x: u64) -> u64 { x };\n",
         ),
         (
             "zero_on_a_binding_of_nat",
-            "pub f = function (x: u64) -> u64 {\n    n: ghost Nat = nat(x);\n    x\n};\n",
+            "public f = function (x: u64) -> u64 {\n    n: ghost Natural = natural(x);\n    x\n};\n",
         ),
     ] {
         let (status, out, _) = check_on_the_library(name, text);
@@ -1198,10 +1198,10 @@ fn a_zero_mark_on_a_type_of_class_zero_is_refused() {
 #[test]
 fn a_zero_mark_on_a_type_that_may_hold_something_is_accepted() {
     let text = "\
-pub f = function (held: ghost u64, x: u64, same: x == held) -> u64 { x };
-pub g = function (T: Type, items: ghost List(T), x: u64) -> u64 { x };
-pub h = function (n: Nat, items: List(u64), x: u64) -> u64 {
-    m: Nat = .Succ(n);
+public f = function (held: ghost u64, x: u64, same: x == held) -> u64 { x };
+public g = function (T: Type, items: ghost List(T), x: u64) -> u64 { x };
+public h = function (n: Natural, items: List(u64), x: u64) -> u64 {
+    m: Natural = .Successor(n);
     x
 };
 ";
@@ -1218,12 +1218,12 @@ pub h = function (n: Nat, items: List(u64), x: u64) -> u64 {
 #[test]
 fn a_declared_value_in_the_program_that_is_no_address_is_refused() {
     for (name, text) in [
-        ("declared_number", "pub extern ticks: u64;\n"),
+        ("declared_number", "public external ticks: u64;\n"),
         (
             "declared_record",
-            "pub extern both: (first: u64, second: u64);\n",
+            "public external both: (first: u64, second: u64);\n",
         ),
-        ("declared_option", "pub extern maybe: Option(u64);\n"),
+        ("declared_option", "public external maybe: Option(u64);\n"),
     ] {
         let (status, out, _) = check_on_the_library(name, text);
         assert_eq!(status, 1, "{name}: {out}");
@@ -1238,21 +1238,21 @@ fn a_declared_value_in_the_program_that_is_no_address_is_refused() {
 #[test]
 fn a_declared_address_an_erased_constant_and_a_function_are_accepted() {
     let text = "\
-(Ref) = std.memory;
-pub extern ticks: Ref(u64);
-pub extern limit: Nat;
-pub extern step: function (x: u64) -> u64;
-pub below = function (x: u64, small: x < limit) -> u64 { step(x) };
+(Pointer) = std.memory;
+public external ticks: Pointer(u64);
+public external limit: Natural;
+public external step: function (x: u64) -> u64;
+public below = function (x: u64, small: x < limit) -> u64 { step(x) };
 ";
     let (status, out, _) = check_on_the_library("declared_address", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
 }
 
-// ---- `.ref` of a name that is an address ------------------------------------------
+// ---- `.pointer` of a name that is an address ------------------------------------------
 
 /// The name of a cell of static memory is a constant whose value is the
-/// address of the cell, so `.ref` of it is the address of a word of
+/// address of the cell, so `.pointer` of it is the address of a word of
 /// read-only static data that holds that address (`lang.md` 2.15). The
 /// word is read through its `Frozen`, and the cell is written through the
 /// address read.
@@ -1261,33 +1261,33 @@ fn the_address_of_the_name_of_a_static_cell_is_a_word_that_holds_its_address() {
     let text = "\
 memory = std.memory;
 (Event, Host, exit, Exited) = std.effects;
-pub counter = memory.static(value = 40, T = u64);
-pub main = function (host: Host(.Nil)) -> Exited {
-    at = counter.ref;
-    cell = at.deref;
-    mut cell.deref = 42;
-    exit(status = counter.deref)
+public counter = memory.static(value = 40, T = u64);
+public main = function (host: Host(.Nil)) -> Exited {
+    at = counter.pointer;
+    cell = at.dereference;
+    mutable cell.dereference = 42;
+    exit(status = counter.dereference)
 };
 ";
     let (status, out, dump) = check_on_the_library("ref_of_a_static_cell", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
     assert!(
-        dump.contains("at: free Ref(Ref(u64)) = counter.ref"),
+        dump.contains("at: free Pointer(Pointer(u64)) = counter.pointer"),
         "{dump}"
     );
 }
 
-/// The same for a declared value of type `Ref(T)`.
+/// The same for a declared value of type `Pointer(T)`.
 #[test]
 fn the_address_of_a_declared_value_is_a_word_that_holds_its_address() {
     let text = "\
-(Ref) = std.memory;
+(Pointer) = std.memory;
 (Event, Host, exit, Exited) = std.effects;
-pub extern UART0: Ref(u64);
-pub main = function (host: Host(.Nil)) -> Exited {
-    at = UART0.ref;
-    port: Ref(u64) = at.deref;
+public external UART0: Pointer(u64);
+public main = function (host: Host(.Nil)) -> Exited {
+    at = UART0.pointer;
+    port: Pointer(u64) = at.dereference;
     exit(status = 0)
 };
 ";
@@ -1295,7 +1295,7 @@ pub main = function (host: Host(.Nil)) -> Exited {
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
     assert!(
-        dump.contains("at: free Ref(Ref(u64)) = UART0.ref"),
+        dump.contains("at: free Pointer(Pointer(u64)) = UART0.pointer"),
         "{dump}"
     );
 }
@@ -1306,11 +1306,11 @@ fn the_word_that_holds_the_address_of_a_static_cell_is_not_written() {
     let text = "\
 memory = std.memory;
 (Event, Host, exit, Exited) = std.effects;
-pub counter = memory.static(value = 40, T = u64);
-pub other = memory.static(value = 1, T = u64);
-pub main = function (host: Host(.Nil)) -> Exited {
-    at = counter.ref;
-    mut at.deref = other;
+public counter = memory.static(value = 40, T = u64);
+public other = memory.static(value = 1, T = u64);
+public main = function (host: Host(.Nil)) -> Exited {
+    at = counter.pointer;
+    mutable at.dereference = other;
     exit(status = 0)
 };
 ";
@@ -1327,8 +1327,8 @@ pub main = function (host: Host(.Nil)) -> Exited {
 #[test]
 fn a_call_the_checker_runs_in_a_branch_on_a_value_of_the_program_is_refused() {
     let text = "\
-half = function (n: const u64) -> const u64 { n / 2 };
-pub run = function (count: u64) -> u64 {
+half = function (n: constant u64) -> constant u64 { n / 2 };
+public run = function (count: u64) -> u64 {
     match count == 3 {
         .Yes { half(n = 12) }
         .No { count }
@@ -1348,16 +1348,16 @@ pub run = function (count: u64) -> u64 {
 #[test]
 fn a_call_the_checker_runs_before_the_match_or_in_a_branch_on_a_key_is_accepted() {
     let text = "\
-half = function (n: const u64) -> const u64 { n / 2 };
-pub before = function (count: u64) -> u64 {
+half = function (n: constant u64) -> constant u64 { n / 2 };
+public before = function (count: u64) -> u64 {
     six = half(n = 12);
     match count == 3 {
         .Yes { six }
         .No { count }
     }
 };
-pub on_key = function (count: u64, n: const u64) -> u64 {
-    match const { n == 3 } {
+public on_key = function (count: u64, n: constant u64) -> u64 {
+    match constant { n == 3 } {
         .Yes { half(n = 12) }
         .No { count }
     }
@@ -1370,7 +1370,7 @@ pub on_key = function (count: u64, n: const u64) -> u64 {
 
 // ---- a local constant ------------------------------------------------------------
 
-/// A local of type `const T` given the name of a top-level constant is that
+/// A local of type `constant T` given the name of a top-level constant is that
 /// constant's value, a key form as it is written (`lang.md` 2.15): its
 /// value is known where it stands, so a read of a place inside it and the
 /// types after it name that value. A record written out is named at any
@@ -1379,14 +1379,14 @@ pub on_key = function (count: u64, n: const u64) -> u64 {
 #[test]
 fn a_local_constant_given_a_constant_by_its_name_is_its_value() {
     let text = "\
-pub Pair = free type { pub Pair(first: u64, rest: Array(u64, 3)) };
-pub pair: Pair = .Pair(first = 1, rest = [2, 3, 4]);
-pub first = function () -> u64 { p: const Pair = pair; p.first };
-pub unused = function () -> u64 { p: const Pair = pair; 0 };
-pub second = function () -> u64 { p: const Pair = pair; p.rest[1] };
-pub any = function (j: u64, inside: nat(j) < 3) -> u64 { p: const Pair = pair; p.rest[j] };
-pub written = function (j: u64, inside: nat(j) < 3) -> u64 {
-    p: const Pair = .Pair(first = 1, rest = [2, 3, 4]);
+public Pair = free type { public Pair(first: u64, rest: Array(u64, 3)) };
+public pair: Pair = .Pair(first = 1, rest = [2, 3, 4]);
+public first = function () -> u64 { p: constant Pair = pair; p.first };
+public unused = function () -> u64 { p: constant Pair = pair; 0 };
+public second = function () -> u64 { p: constant Pair = pair; p.rest[1] };
+public any = function (j: u64, inside: natural(j) < 3) -> u64 { p: constant Pair = pair; p.rest[j] };
+public written = function (j: u64, inside: natural(j) < 3) -> u64 {
+    p: constant Pair = .Pair(first = 1, rest = [2, 3, 4]);
     p.rest[j]
 };
 ";
@@ -1447,18 +1447,18 @@ step = tracked function (f: tracked function (tok: Tok) -> (tok: Tok)) -> u64 {
 /// per value (`lang.md` 2.15). A function type with a key is written as the
 /// type of a field, and a value of it is read through a key, where the call
 /// is direct, or held at `ghost`, where a lambda with a key runs nothing. In a
-/// function the checker runs, a binder written `const T` is no key, and a
+/// function the checker runs, a binder written `constant T` is no key, and a
 /// local function may have one.
 #[test]
 fn a_key_on_a_definition_or_on_a_function_type_held_out_of_the_program_is_accepted() {
     let text = "\
-pick = function (x: u64, n: const u64) -> u64 {
-    match const { n == 1 } {
+pick = function (x: u64, n: constant u64) -> u64 {
+    match constant { n == 1 } {
         .Yes { x }
         .No { 0 }
     }
 };
-pub both = function (y: u64) -> u64 {
+public both = function (y: u64) -> u64 {
     a = pick(x = y, n = 1);
     b = pick(x = y, n = 2);
     match a == b {
@@ -1466,24 +1466,24 @@ pub both = function (y: u64) -> u64 {
         .No { b }
     }
 };
-pub Runner = free type {
-    pub Runner(run: function (x: u64, n: const u64) -> u64),
+public Runner = free type {
+    public Runner(run: function (x: u64, n: constant u64) -> u64),
 };
-pub runner: Runner = .Runner(run = pick);
-pub through = function (y: u64, r: const Runner = runner) -> u64 {
+public runner: Runner = .Runner(run = pick);
+public through = function (y: u64, r: constant Runner = runner) -> u64 {
     r.run(x = y, n = 2)
 };
-pub direct = function (y: u64) -> u64 { through(y) };
-pub Pick = function (n: const u64, y: u64) -> u64;
-pub erased = function (x: u64, f: ghost Pick) -> u64 { x };
-pub lambda = function (x: u64) -> u64 {
-    erased(x, f = function (n: const u64, y: u64) -> u64 { y })
+public direct = function (y: u64) -> u64 { through(y) };
+public Pick = function (n: constant u64, y: u64) -> u64;
+public erased = function (x: u64, f: ghost Pick) -> u64 { x };
+public lambda = function (x: u64) -> u64 {
+    erased(x, f = function (n: constant u64, y: u64) -> u64 { y })
 };
-first = function (n: const u64) -> const u64 {
-    plus = function (m: const u64, k: u64) -> u64 { m };
+first = function (n: constant u64) -> constant u64 {
+    plus = function (m: constant u64, k: u64) -> u64 { m };
     plus(k = n, m = n)
 };
-pub three: u64 = const first(n = 3);
+public three: u64 = constant first(n = 3);
 ";
     let (status, out, _) = check_on_the_library("chosen_on_a_definition", text);
     assert_eq!(status, 0, "{out}");
@@ -1497,19 +1497,19 @@ pub three: u64 = const first(n = 3);
 fn a_type_binder_on_an_erased_function_value_is_accepted() {
     let text = "\
 (Event, Host, exit, Exited) = std.effects;
-extern word_in: function () -> u64;
+external word_in: function () -> u64;
 same = ghost function (T: Type, x: T) -> T { x };
 on_type = function (a: u64, f: ghost function (T: Type, x: T) -> T) -> u64 {
-    t: f(a, T = u64) == f(a, T = u64) = .Refl;
+    t: f(a, T = u64) == f(a, T = u64) = .Reflexivity;
     a
 };
 Word = function (n: u64) -> Type { u64 };
 made = ghost function (F: function (n: u64) -> Type, x: F(0)) -> F(0) { x };
 on_family = function (a: u64, f: ghost function (F: function (n: u64) -> Type, x: F(0)) -> F(0)) -> u64 {
-    t: f(Word, a) == f(Word, a) = .Refl;
+    t: f(Word, a) == f(Word, a) = .Reflexivity;
     a
 };
-pub main = function (host: Host(.Nil)) -> Exited {
+public main = function (host: Host(.Nil)) -> Exited {
     a = on_type(a = word_in(), f = same);
     exit(status = on_family(a, f = made))
 };
@@ -1526,13 +1526,13 @@ pub main = function (host: Host(.Nil)) -> Exited {
 /// `linear type` is a value of class `linear` from nothing (`lang.md` 2.2).
 #[test]
 fn a_top_level_array_has_the_class_of_its_items() {
-    let text = "pub table: Array(u64, 8) = [0; 8];\n";
+    let text = "public table: Array(u64, 8) = [0; 8];\n";
     let (status, out, _) = check_on_the_library("top_level_array_of_numbers", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
     let text = "\
-pub Fd = linear type { pub Fd(raw: u64) };
-pub pair: Array(Fd, 2) = [.Fd(raw = 1), .Fd(raw = 2)];
+public Fd = linear type { public Fd(raw: u64) };
+public pair: Array(Fd, 2) = [.Fd(raw = 1), .Fd(raw = 2)];
 ";
     let (status, out, _) = check_on_the_library("top_level_array_of_resources", text);
     assert_eq!(status, 1, "{out}");
@@ -1552,9 +1552,9 @@ trade = std.trade;
 (AtomicUpdate) = std.trade;
 (Event, Host) = std.effects;
 
-extern Post: tracked Type;
-extern Done: tracked Type;
-extern change: tracked function (state: Host(.Nil)) -> (post: Post);
+external Post: tracked Type;
+external Done: tracked Type;
+external change: tracked function (state: Host(.Nil)) -> (post: Post);
 
 look = tracked function (update: AtomicUpdate(Host(.Nil), Post, Done)) -> (result: Done) {
     .Update(state = held, confirm = back) = update;
@@ -1575,8 +1575,8 @@ look = tracked function (update: AtomicUpdate(Host(.Nil), Post, Done)) -> (resul
 
 /// `f1(x0 = in3, x1 = in5)` is a term, so the last `match` reduces it though
 /// its arguments are not closed, as any body reduces (`lang.md` 2.15). The
-/// equations of `^` hold `pattern(k2)`, a `nat_total_remainder` by `2^32` of a closed number
-/// on a negative `i32`, and `nat_total_remainder` of closed numbers computes in binary
+/// equations of `^` hold `pattern(k2)`, a `natural_total_remainder` by `2^32` of a closed number
+/// on a negative `i32`, and `natural_total_remainder` of closed numbers computes in binary
 /// (`lang.md` 2.11), not by its body one unit at a time.
 #[test]
 fn a_scrutinee_over_a_call_of_values_that_are_not_closed_is_checked() {
@@ -1593,8 +1593,8 @@ f1 = function (x0: i32, x1: i32) -> i32 {
 };
 run = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     anchor: u64 = 0;
-    zero_u64: u64 = { and(a = memory.address(at = anchor.ref), b = 0).result };
-    (to = zero_i32) = convert_wrap(x = zero_u64, sign = .Signed, width = .W32);
+    zero_u64: u64 = { and(a = memory.address(at = anchor.pointer), b = 0).result };
+    (to = zero_i32) = convert_wrap(x = zero_u64, sign = .Signed, width = .Bits32);
     k2: i32 = -1112667302;
     in3: i32 = { xor(a = zero_i32, b = k2).result };
     k4: i32 = 893459278;
@@ -1619,8 +1619,8 @@ run = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, do
 #[test]
 fn an_access_taken_by_a_recursion_whose_measure_is_found_is_used_once() {
     let text = "\
-(Ref, Access) = std.memory;
-count = function (cell: Ref(u64), access: Access(cell, .Init(7)), depth: u64) -> (access) {
+(Pointer, Access) = std.memory;
+count = function (cell: Pointer(u64), access: Access(cell, .Initialized(7)), depth: u64) -> (access) {
     match depth == 0 {
         .Yes { (access) }
         .No { self(cell, depth = depth - 1) }
@@ -1645,7 +1645,7 @@ found = function (depth: u64) -> (n: u64) {
     }
 };
 outer = function (depth: u64) -> u64 {
-    written = function (d: u64, fuel: Acc(Lt, d) = wf_nat()) -> (n: u64) {
+    written = function (d: u64, fuel: Acc(NaturalLess, d) = wf_nat()) -> (n: u64) {
         match d == 0 {
             .Yes { (n = 0) }
             .No { (n = m) = self(d = d - 1, fuel = fuel.below(_)); (n = m) }
@@ -1669,35 +1669,35 @@ outer = function (depth: u64) -> u64 {
 fn a_pattern_on_a_call_of_itself_that_is_an_action_reads_a_new_value() {
     let text = "\
 memory = std.memory;
-(Ref, Access, Alloc, Heap) = std.memory;
+(Pointer, Access, Allocation, Heap) = std.memory;
 Node = type {
-    Node(left: Option(Ref(Self)), right: Option(Ref(Self))),
+    Node(left: Option(Pointer(Self)), right: Option(Pointer(Self))),
 };
-Holds = tracked type (root: Option(Ref(Node))) {
+Holds = tracked type (root: Option(Pointer(Node))) {
     Leaf: Self(.None),
     Branch(
-        p: ghost Ref(Node),
-        left: ghost Option(Ref(Node)),
-        right: ghost Option(Ref(Node)),
+        p: ghost Pointer(Node),
+        left: ghost Option(Pointer(Node)),
+        right: ghost Option(Pointer(Node)),
         access: Access(p, .Node(left, right)),
-        alloc: Alloc(p),
+        allocation: Allocation(p),
         lower: Self(left),
         upper: Self(right),
     ): Self(.Some(value = p)),
 };
-make = function (state: Heap, depth: u64) -> (state, tree: Option(Ref(Node)), holds: Holds(tree)) {
+make = function (state: Heap, depth: u64) -> (state, tree: Option(Pointer(Node)), holds: Holds(tree)) {
     .Some(value = (at = p)) = memory.allocate(T = Node).made else {
         .None { (tree = .None, holds = .Leaf) }
     };
     match depth == 0 {
         .Yes {
-            mut p.deref = .Node(left = .None, right = .None);
+            mutable p.dereference = .Node(left = .None, right = .None);
             (tree = .Some(value = p), holds = .Branch(lower = .Leaf, upper = .Leaf))
         }
         .No {
             (tree = l, holds = below_left) = self(depth = depth - 1);
             (tree = r, holds = below_right) = self(depth = depth - 1);
-            mut p.deref = .Node(left = l, right = r);
+            mutable p.dereference = .Node(left = l, right = r);
             (tree = .Some(value = p), holds = .Branch(lower = below_left, upper = below_right))
         }
     }
@@ -1717,14 +1717,14 @@ make = function (state: Heap, depth: u64) -> (state, tree: Option(Ref(Node)), ho
 #[test]
 fn a_token_taken_out_of_a_tuple_with_an_erased_array_is_used_once() {
     let text = "\
-(Ref, Access) = std.memory;
-swapped = function (a0: Ref(Array(u64, 4)), a0_access: Access(a0, [.Uninit; 4]),
-                    b0: Ref(Array(u64, 4)), b0_access: Access(b0, [.Uninit; 4]))
-    -> (a: Ref(Array(u64, 4)), b: Ref(Array(u64, 4)), ac: ghost Array(u64, 4), a_access: Access(a, ac),
+(Pointer, Access) = std.memory;
+swapped = function (a0: Pointer(Array(u64, 4)), a0_access: Access(a0, [.Uninitialized; 4]),
+                    b0: Pointer(Array(u64, 4)), b0_access: Access(b0, [.Uninitialized; 4]))
+    -> (a: Pointer(Array(u64, 4)), b: Pointer(Array(u64, 4)), ac: ghost Array(u64, 4), a_access: Access(a, ac),
         bc: ghost Array(u64, 4), b_access: Access(b, bc)) {
     done: (
-        a: Ref(Array(u64, 4)),
-        b: Ref(Array(u64, 4)),
+        a: Pointer(Array(u64, 4)),
+        b: Pointer(Array(u64, 4)),
         ac: ghost Array(u64, 4),
         a_access: Access(a, ac),
         bc: ghost Array(u64, 4),
@@ -1733,11 +1733,11 @@ swapped = function (a0: Ref(Array(u64, 4)), a0_access: Access(a0, [.Uninit; 4]),
         r: u64 = 0,
         a = a0,
         b = b0,
-        a_access: Access(a, [.Uninit; 4]) = a0_access,
-        b_access: Access(b, [.Uninit; 4]) = b0_access,
+        a_access: Access(a, [.Uninitialized; 4]) = a0_access,
+        b_access: Access(b, [.Uninitialized; 4]) = b0_access,
     ) {
         .Yes = r < 10 else {
-            .No { (a, b, ac = [.Uninit; 4], a_access = a_access, bc = [.Uninit; 4], b_access = b_access) }
+            .No { (a, b, ac = [.Uninitialized; 4], a_access = a_access, bc = [.Uninitialized; 4], b_access = b_access) }
         };
         self(r = r + 1, a = b, b = a, a_access = b_access, b_access = a_access)
     };
@@ -1759,28 +1759,28 @@ swapped = function (a0: Ref(Array(u64, 4)), a0_access: Access(a0, [.Uninit; 4]),
 #[test]
 fn a_hole_of_a_lemma_is_decided_where_a_loop_with_a_found_measure_needs_it() {
     let text = "\
-(Ref, Access) = std.memory;
-step_of = function (T: Type, item: T, k: Nat, next: Nat, grown: next == .Succ(k),
-                    spare: Nat, rest: Nat, room: spare == .Succ(rest)) -> update(append(replicate(k, .Init(item)), replicate(spare, .Uninit)), k, .Init(item)) == append(replicate(next, .Init(item)), replicate(rest, .Uninit)) {
-    .Refl = grown;
-    .Refl = room;
+(Pointer, Access) = std.memory;
+step_of = function (T: Type, item: T, k: Natural, next: Natural, grown: next == .Successor(k),
+                    spare: Natural, rest: Natural, room: spare == .Successor(rest)) -> update(append(replicate(k, .Initialized(item)), replicate(spare, .Uninitialized)), k, .Initialized(item)) == append(replicate(next, .Initialized(item)), replicate(rest, .Uninitialized)) {
+    .Reflexivity = grown;
+    .Reflexivity = room;
     match k {
-        .Zero { .Refl }
-        .Succ(k1) {
-            cons_same(self(item, .Refl, .Refl, k = k1, next = .Succ(k1), spare = .Succ(rest), rest = rest), head = .Init(item))
+        .Zero { .Reflexivity }
+        .Successor(k1) {
+            prepend_same(self(item, .Reflexivity, .Reflexivity, k = k1, next = .Successor(k1), spare = .Successor(rest), rest = rest), head = .Initialized(item))
         }
     }
 };
-fill = function (n: Nat, buffer: Ref(Array(u64, n)), access: Access(buffer, [.Uninit; n]),
+fill = function (n: Natural, buffer: Pointer(Array(u64, n)), access: Access(buffer, [.Uninitialized; n]),
                  count: u64, same: count == n, value: u64)
-    -> (i: u64, i_ok: i <= n, access: Access(buffer, append([Content.Init(value); i], [.Uninit; sub(n, i)]))) {
+    -> (i: u64, i_ok: i <= n, access: Access(buffer, append([Content.Initialized(value); i], [.Uninitialized; sub(n, i)]))) {
     loop (
         i: u64 = 0,
         i_ok: i <= n,
-        access: Access(buffer, append([Content.Init(value); i], [.Uninit; sub(n, i)])),
+        access: Access(buffer, append([Content.Initialized(value); i], [.Uninitialized; sub(n, i)])),
     ) {
         .Yes = i < count else { .No { (i) } };
-        mut buffer[i] = value;
+        mutable buffer[i] = value;
         next = i + 1;
         step = step_of(value, _, _, k = i, next = next, spare = sub(n, i), rest = sub(n, next));
         self(i = next)
@@ -1801,20 +1801,20 @@ fill = function (n: Nat, buffer: Ref(Array(u64, n)), access: Access(buffer, [.Un
 #[test]
 fn a_read_at_a_product_by_a_width_equal_to_a_literal_is_decided() {
     let text = "\
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 get = function (
     count: u64,
-    count_ok: nat(count) == 16384,
+    count_ok: natural(count) == 16384,
     dim: u64,
-    dim_ok: nat(dim) == 128,
-    left: Ref(Array(u64, count)),
+    dim_ok: natural(dim) == 128,
+    left: Pointer(Array(u64, count)),
     first: ghost Array(u64, count),
     first_filled: Filled(first),
     read_a: Access(left, first),
     i: u64,
-    i_ok: nat(i) < 128,
+    i_ok: natural(i) < 128,
     k: u64,
-    k_ok: nat(k) < 128,
+    k_ok: natural(k) < 128,
 ) -> (read_a, value: u64) {
     (value = left[i * dim + k])
 };
@@ -1835,27 +1835,27 @@ get = function (
 #[test]
 fn a_token_in_the_value_of_a_loop_that_captures_is_found_under_its_binding() {
     let text = "\
-(Ref, Access) = std.memory;
-Held = tracked type (size: usize, data: Ref(Array(u8, size))) {
+(Pointer, Access) = std.memory;
+Held = tracked type (size: u64, data: Pointer(Array(u8, size))) {
     Held(cells: ghost Array(u8, size), full: Filled(cells), stored: Access(data, cells)),
 };
 copy = function (
-    size: usize,
-    data: Ref(Array(u8, size)),
+    size: u64,
+    data: Pointer(Array(u8, size)),
     open: Held(size, data),
-    n: Nat,
-    buffer: Ref(Array(u8, n)),
+    n: Natural,
+    buffer: Pointer(Array(u8, n)),
     from: ghost Array(u8, n),
     access: Access(buffer, from),
     full: Filled(from),
-    count: usize,
+    count: u64,
     within: count <= n,
-    fits: nat(count) <= nat(size),
+    fits: natural(count) <= natural(size),
 ) -> (open, access) {
     .Held = open;
     done: (now: ghost Array(u8, size), filled: Filled(now), stored: Access(data, now)) = loop (
-        i: usize = 0,
-        below: nat(i) <= nat(count),
+        i: u64 = 0,
+        below: natural(i) <= natural(count),
         now: ghost Array(u8, size),
         filled: Filled(now) = _,
         stored: Access(data, now),
@@ -1864,7 +1864,7 @@ copy = function (
             .No { }
         };
         byte = buffer[i];
-        mut data[i] = byte;
+        mutable data[i] = byte;
         self(i = i + 1)
     };
     (open = .Held)
@@ -1887,13 +1887,13 @@ copy = function (
 #[test]
 fn a_cycle_through_the_mail_of_a_kind_is_positive() {
     let text = "\
-(Ref, Access) = std.memory;
-OpKind = free type { Read, Spawn };
-SpawnOp: Type;
-ReadOp = type { Read(count: u64) };
-ReadMail = type { Asked(op: ReadOp), Replied(count: u64) };
-SpawnMail = type { Asked(op: SpawnOp), Replied(seat: u64) };
-MailOf = function (kind: OpKind) -> Type {
+(Pointer, Access) = std.memory;
+OperationKind = free type { Read, Spawn };
+SpawnOperation: Type;
+ReadOperation = type { Read(count: u64) };
+ReadMail = type { Asked(operation: ReadOperation), Replied(count: u64) };
+SpawnMail = type { Asked(operation: SpawnOperation), Replied(seat: u64) };
+MailOf = function (kind: OperationKind) -> Type {
     match kind {
         .Read { ReadMail }
         .Spawn { SpawnMail }
@@ -1901,9 +1901,9 @@ MailOf = function (kind: OpKind) -> Type {
 };
 Stepped = type {
     Ended(value: u64),
-    Wait(kind: OpKind, box: Ref(MailOf(kind)), access: Access(box, .Uninit)),
+    Wait(kind: OperationKind, box: Pointer(MailOf(kind)), access: Access(box, .Uninitialized)),
 };
-SpawnOp = type { Spawn(first: Stepped) };
+SpawnOperation = type { Spawn(first: Stepped) };
 ";
     let (status, out, _) = check_on_the_library("cycle_through_the_mail_of_a_kind", text);
     assert_eq!(status, 0, "{out}");
@@ -1922,13 +1922,13 @@ Tree = type {
     Tip,
     Fork(kind: Kind, below: match kind { .Leaf { u64 } .Deep { Self } }),
 };
-depth = function (tree: Tree) -> Nat {
+depth = function (tree: Tree) -> Natural {
     match tree {
         .Tip { .Zero }
         .Fork(kind, below) {
             match kind {
-                .Leaf { .Succ(.Zero) }
-                .Deep { .Succ(self(below)) }
+                .Leaf { .Successor(.Zero) }
+                .Deep { .Successor(self(below)) }
             }
         }
     }

@@ -12,9 +12,9 @@
 //! constructor or a literal is read as that: `append(cons(x, nil), rest)` is
 //! `cons(x, append(nil, rest))`, and the inner call is `rest`. A call whose
 //! unfolding is stuck stays the call as written, and each argument is a node
-//! like any other. `add`, `truncated_difference` and `half` (`lang.md` 3.1) are recursive, so
+//! like any other. `natural_sum`, `truncated_difference` and `half` (`lang.md` 3.1) are recursive, so
 //! over open variables they have no normal form at all, and a side such as
-//! `shape(items, truncated_difference(nat(cap), nat(len)))` read in full would never reach the
+//! `shape(items, truncated_difference(natural(capacity), natural(count)))` read in full would never reach the
 //! closure. Congruence then applies to `truncated_difference` as to any other function, and
 //! what identifies two leaves is conversion (`lang.md` 3.2, "the closure
 //! itself does not compute"), which is the checker's own answer and sees
@@ -70,7 +70,7 @@ use lus_core::library;
 /// may be taken at its arguments (`lang.md` 3.2).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum HeadKind {
-    /// A definition, an `extern` or an `axiom`.
+    /// A definition, an `external` or an `axiom`.
     Global(GlobalId),
     /// A constructor.
     Ctor(CtorId),
@@ -1241,7 +1241,7 @@ fn index_of(under: usize, at: usize) -> u32 {
 /// Whether a term mentions the variable at a de Bruijn index. A binder the term
 /// carries moves the index along with it. The array type and the two list
 /// values of `lang.md` 2.10 and 2.11 bind nothing, so the result
-/// `Ref(Array(T, count))` of `at_offset` mentions `T` and `count` and not
+/// `Pointer(Array(T, count))` of `at_offset` mentions `T` and `count` and not
 /// `from`, where congruence is then taken (`lang.md` 3.2). The goal of a
 /// decided hole is closed (`lang.md` 3.1), so it mentions nothing of the
 /// scope it stands in. A default is not read: conversion does not read it.
@@ -1269,7 +1269,7 @@ fn mentions<'r>(cx: &Cx<'r>, term: TermId, ix: u32, rec: u32) -> Result<bool, Co
 /// `hypotheses[i]` is the term of `Reason::Hypothesis(i)`: an `Equal` hypothesis
 /// in scope, whose type is `Equal(T, a, b)` with `a` and `b` in the order the
 /// caller wrote them in its `merge`. `arithmetic[i]` is the same for
-/// `Reason::Arithmetic(i)`, a decided term of `Equal(Nat, a, b)`
+/// `Reason::Arithmetic(i)`, a decided term of `Equal(Natural, a, b)`
 /// (`lang.md` 3.1).
 #[derive(Clone, Default, Debug)]
 pub struct Reasons {
@@ -1395,7 +1395,7 @@ impl<'r> Proofs<'_, 'r> {
         self.cx.store_mut().add(term, Origin::CHECKER)
     }
 
-    /// `symmetry(T, a, b, eq)`: the equality the other way round.
+    /// `symmetry(T, a, b, equal)`: the equality the other way round.
     fn sym(&mut self, ty: TermId, a: TermId, b: TermId, eq: TermId) -> TermId {
         app(self.cx, Term::Global(self.sym), &[ty, a, b, eq])
     }
@@ -1412,7 +1412,7 @@ impl<'r> Proofs<'_, 'r> {
         app(self.cx, Term::Global(self.trans), &[ty, a, b, c, ab, bc])
     }
 
-    /// `congruence(A, B, f, a, b, eq)`: the same function on both sides.
+    /// `congruence(A, B, f, a, b, equal)`: the same function on both sides.
     fn cong(
         &mut self,
         types: (TermId, TermId),
@@ -2576,7 +2576,7 @@ fn argument_type<'r>(
 /// exception: a list of cells given for an erased `Array(T, n)` (`lang.md`
 /// 2.10). Its own type is `List(Content(T))`, which is no spelling of the
 /// array, so `congruence` is taken at the array and the chain between the two lists
-/// is brought there by `array_eq` of the prelude. Each list owes its length
+/// is brought there by `equal_contents_give_equal_arrays` of the prelude. Each list owes its length
 /// there, and both stood at that position in a call the checker took. At
 /// every other position the argument's own type is the declared one by
 /// conversion, and it is kept as the term reads it, with one exception the
@@ -2796,7 +2796,7 @@ fn family_binder<'r>(run: &Proofs<'_, 'r>) -> (Mark, Name, bool) {
     let Some(binders) = run.cx.store().telescope(telescope) else {
         return fallback;
     };
-    // `congruence(A, B, f, a, b, eq)` of the prelude: the family is the third
+    // `congruence(A, B, f, a, b, equal)` of the prelude: the family is the third
     // parameter, and it is a function of one argument.
     let Some(shape) = binders.get(2) else {
         return fallback;
@@ -2830,11 +2830,11 @@ fn family_binder<'r>(run: &Proofs<'_, 'r>) -> (Mark, Name, bool) {
 /// replaced, so the reading ends. What a merge gives a class is read again:
 /// `length(tail(items))` is `3` once `tail(items)` is `[2, 3, 4]`.
 ///
-/// A call that 3.1 reads by a literal, `mul`, `nat_total_quotient` and `nat_total_remainder` and those of
-/// `Int`, whose arguments the closure proves equal to literals is that call
+/// A call that 3.1 reads by a literal, `natural_product`, `natural_total_quotient` and `natural_total_remainder` and those of
+/// `Integer`, whose arguments the closure proves equal to literals is that call
 /// on them too, by congruence, where it computes to no closed value:
-/// `mul(nat(i), nat(dim))` with `nat(dim)` equal to `128` is
-/// `mul(nat(i), 128)`, which 3.1 reads as a term.
+/// `natural_product(natural(i), natural(dim))` with `natural(dim)` equal to `128` is
+/// `natural_product(natural(i), 128)`, which 3.1 reads as a term.
 ///
 /// It gives back each call whose value went deeper than the checker goes:
 /// that call is not merged. And it gives back each call on literals of the

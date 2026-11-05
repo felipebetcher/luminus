@@ -2,7 +2,7 @@
 // The registers of the hardware. prelude.lus and machine.lus are in scope.
 //
 // A register is at an address that the linker gives: a declared value whose
-// type is a Ref, `extern UART0: Ref(u64);`. The right to use it is a token,
+// type is a Pointer, `external UART0: Pointer(u64);`. The right to use it is a token,
 // its Device, which is in scope in `main` from its first statement, whole and
 // with no name, and which `main` passes on (lang.md 4.2).
 //
@@ -13,7 +13,7 @@
 // and makes the ones it gives, as open_heap and close_heap of effects.lus do
 // with a Heap. The Device of a declared value is the one made outside this
 // file, by the checker (lang.md 4.2). No Access is at a declared value, so
-// `UART0.deref` finds nothing: a register is read and written by the two
+// `UART0.dereference` finds nothing: a register is read and written by the two
 // functions below. A Device is found by its address, and it is cut by field,
 // by range and by part as an access is (lang.md 4.6): a block of registers is
 // one record, declared once, and the Device of one register is cut from the
@@ -26,20 +26,20 @@
 // Each is kept as it is written: none is dropped, merged with another or moved
 // over another.
 
-(Ref, Part, part_sum, at_offset, at_cell) = std.memory;
+(Pointer, Part, part_sum, at_offset, at_cell) = std.memory;
 (Plain) = std.bytes;
 
-pub Device = tracked type (T: Type, at: Ref(T), part: Part = 1) { Device };
+public Device = tracked type (T: Type, at: Pointer(T), part: Part = 1) { Device };
 
 // Any part reads. The result says nothing of `got`. Two reads of one register
 // may differ, so it is no function of its arguments, and it takes a token
 // (lang.md 1.3, rule 6). The hardware gives any bits, so the type is one of
 // which every list of size(T) numbers is a value: `plain`, which a call
-// leaves to the checker. A register is read at no Ref and at no type with a
+// leaves to the checker. A register is read at no Pointer and at no type with a
 // tag.
-pub extern read: function (
+public external read: function (
     T: free Type,
-    at: Ref(T),
+    at: Pointer(T),
     part: Part,
     device: Device(at, part),
     plain: Plain(T),
@@ -47,19 +47,19 @@ pub extern read: function (
 
 // Any part writes: a write leaves nothing that another holder of the Device
 // relies on.
-pub extern write: function (T: free Type, at: Ref(T), part: Part, device: Device(at, part), value: T)
+public external write: function (T: free Type, at: Pointer(T), part: Part, device: Device(at, part), value: T)
     -> (device);
 
 // By part, as an access is: a Device is split into two of the same register
 // whose parts sum to its part, and two are joined into one. They are moves of
-// the checker, as `split_alloc` and `join_alloc` of memory.lus are: it writes
+// the checker, as `split_allocation` and `join_allocation` of memory.lus are: it writes
 // them where a request takes a part of a Device, or asks more than one of the
 // parts in scope has (lang.md 4.6). A Device holds nothing, so there is
 // nothing to ask of T, and nothing to carry from the one taken apart to the
 // ones made.
-pub split_device = tracked function (
+public split_device = tracked function (
     T: Type,
-    at: Ref(T),
+    at: Pointer(T),
     p: Part,
     q: Part,
     device: Device(at, part_sum(p, q)),
@@ -68,9 +68,9 @@ pub split_device = tracked function (
     (left = .Device, right = .Device)
 };
 
-pub join_device = tracked function (
+public join_device = tracked function (
     T: Type,
-    at: Ref(T),
+    at: Pointer(T),
     p: Part,
     q: Part,
     left: Device(at, p),
@@ -90,12 +90,12 @@ pub join_device = tracked function (
 // request asks the array whose pieces it holds (lang.md 4.6). The addresses
 // of the pieces are those of the cut of an access, so the laws of addresses
 // place a piece of a piece inside the array as they do there.
-pub cut_device = tracked function (
+public cut_device = tracked function (
     T: linear Type,
-    n: Nat,
-    at: Ref(Array(T, n)),
+    n: Natural,
+    at: Pointer(Array(T, n)),
     part: Part,
-    k: Nat,
+    k: Natural,
     within: k <= n,
     device: Device(at, part),
 ) -> (
@@ -106,11 +106,11 @@ pub cut_device = tracked function (
     (left = .Device, right = .Device)
 };
 
-pub mend_device = tracked function (
+public mend_device = tracked function (
     T: linear Type,
-    n: Nat,
-    at: Ref(Array(T, n)),
-    k: Nat,
+    n: Natural,
+    at: Pointer(Array(T, n)),
+    k: Natural,
     within: k <= n,
     part: Part,
     left: Device(at_offset(at, 0, count = k), part),
@@ -121,9 +121,9 @@ pub mend_device = tracked function (
     (device = .Device)
 };
 
-pub as_cell_device = tracked function (
+public as_cell_device = tracked function (
     T: linear Type,
-    at: Ref(Array(T, 1)),
+    at: Pointer(Array(T, 1)),
     part: Part,
     device: Device(at, part),
 ) -> (device: Device(at_cell(at, 0), part)) {
@@ -131,9 +131,9 @@ pub as_cell_device = tracked function (
     (device = .Device)
 };
 
-pub as_array_device = tracked function (
+public as_array_device = tracked function (
     T: linear Type,
-    at: Ref(Array(T, 1)),
+    at: Pointer(Array(T, 1)),
     part: Part,
     device: Device(at_cell(at, 0), part),
 ) -> (device: Device(at, part)) {

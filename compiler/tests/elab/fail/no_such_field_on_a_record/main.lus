@@ -6,6 +6,6 @@ Holder = type (T: Type) {
     Holder(value: T),
 };
 
-holder: Holder(Nat) = .Holder(value = .Zero);
+holder: Holder(Natural) = .Holder(value = .Zero);
 
-bad: Nat = holder.content;   //~ ERROR LUS2011
+bad: Natural = holder.content;   //~ ERROR LUS2011

@@ -1,6 +1,6 @@
-//! Machine integers on literals (`lang.md` 2.11, 2.15): `nat` and `int` of
-//! a literal are that literal as a `Nat` and as an `Int`, the functions of
-//! `Nat` compute in binary on closed numbers, and an operation on two
+//! Machine integers on literals (`lang.md` 2.11, 2.15): `natural` and `integer` of
+//! a literal are that literal as a `Natural` and as an `Integer`, the functions of
+//! `Natural` compute in binary on closed numbers, and an operation on two
 //! literals of one type reduces to the value its equation names where the
 //! literals satisfy what it owes.
 //!
@@ -43,7 +43,7 @@ fn bits(ty: IntegerType, number: i128) -> u64 {
 }
 
 /// The integers of `machine.lus` and the numbers of the prelude they speak
-/// of, declared as the library declares them. The functions of `Nat` have
+/// of, declared as the library declares them. The functions of `Natural` have
 /// no body: the rules on closed numbers compute them, and nothing else
 /// does.
 struct World {
@@ -70,38 +70,38 @@ impl World {
         let fx = &mut m.fx;
         let nat = fx.nat_ty();
 
-        // Int = type { NonNeg(value: Nat), Neg(pred: Nat) };
-        let int = fx.b.declare_type("Int", &[], &[]);
+        // Integer = type { NonNeg(value: Natural), Neg(pred: Natural) };
+        let int = fx.b.declare_type("Integer", &[], &[]);
         let value = fx.many("value", nat);
         let non_neg = fx.b.declare_ctor(int, "NonNeg", &[value], &[]);
-        let pred = fx.many("pred", nat);
+        let pred = fx.many("predecessor", nat);
         let neg = fx.b.declare_ctor(int, "Neg", &[pred], &[]);
         let int_ty = fx.b.type_con(int);
 
-        // extern add, sub, mul, div, rem: function (a: Nat, b: Nat) -> Nat;
+        // extern add, sub, mul, div, rem: function (a: Natural, b: Natural) -> Natural;
         let a = fx.many("a", nat);
         let b = fx.many("b", nat);
         let two = fx.b.pi(&[a, b], nat);
-        let [add, sub, mul, div, rem] = ["add", "sub", "mul", "div", "rem"]
+        let [add, sub, mul, div, rem] = ["natural_sum", "sub", "natural_product", "div", "rem"]
             .map(|name| fx.declare(name, two, None, GlobalKind::Extern, true));
-        // extern pow2: function (w: Nat) -> Nat;
+        // extern pow2: function (w: Natural) -> Natural;
         let w = fx.many("w", nat);
         let one = fx.b.pi(&[w], nat);
         let pow2 = fx.declare("pow2", one, None, GlobalKind::Extern, true);
-        // extern int_diff: function (a: Nat, b: Nat) -> Int;
+        // extern int_diff: function (a: Natural, b: Natural) -> Integer;
         let to_int = fx.b.pi(&[a, b], int_ty);
         let int_diff = fx.declare("int_diff", to_int, None, GlobalKind::Extern, true);
 
         // Bitwise = type { And, Or, Xor };
-        // extern bitwise: function (op: Bitwise, w: Nat, a: Nat, b: Nat) -> Nat;
+        // extern bitwise: function (op: Bitwise, w: Natural, a: Natural, b: Natural) -> Natural;
         let ops = fx.b.declare_type("Bitwise", &[], &[]);
         let bit_ops = ["And", "Or", "Xor"].map(|name| fx.b.declare_ctor(ops, name, &[], &[]));
         let ops_ty = fx.b.type_con(ops);
-        let op = fx.many("op", ops_ty);
+        let op = fx.many("operation", ops_ty);
         let four = fx.b.pi(&[op, w, a, b], nat);
         let bitwise = fx.declare("bitwise", four, None, GlobalKind::Extern, true);
 
-        // extern nat: function (width: Width, x: Integer(.Unsigned, width)) -> Nat;
+        // extern nat: function (width: Width, x: MachineInteger(.Unsigned, width)) -> Natural;
         let width_ty = fx.b.type_con(m.width);
         let width = fx.erased("width", width_ty);
         let unsigned = fx.ctor(m.signs[0]);
@@ -109,9 +109,9 @@ impl World {
         let word = fx.call(m.integer, &[unsigned, width_var]);
         let x = fx.many("x", word);
         let nat_ty = fx.b.pi(&[width, x], nat);
-        let nat_of = fx.declare("nat", nat_ty, None, GlobalKind::Extern, true);
+        let nat_of = fx.declare("natural", nat_ty, None, GlobalKind::Extern, true);
 
-        // extern int: function (sign: Sign, width: Width, x: Integer(sign, width)) -> Int;
+        // extern int: function (sign: Sign, width: Width, x: MachineInteger(sign, width)) -> Integer;
         let sign_ty = fx.b.type_con(m.sign);
         let sign = fx.erased("sign", sign_ty);
         let sign_var = fx.var(1);
@@ -119,7 +119,7 @@ impl World {
         let any = fx.call(m.integer, &[sign_var, width_var]);
         let x = fx.many("x", any);
         let of_int = fx.b.pi(&[sign, width, x], int_ty);
-        let int_of = fx.declare("int", of_int, None, GlobalKind::Extern, true);
+        let int_of = fx.declare("integer", of_int, None, GlobalKind::Extern, true);
 
         let builtins = fx.b.signature.builtins_mut();
         builtins.set(Known::PreludeInt, Found::Type(int));
@@ -182,13 +182,13 @@ impl World {
         self.m.fx.b.type_con(self.int)
     }
 
-    /// A closed `Nat`.
+    /// A closed `Natural`.
     fn number(&mut self, value: u128) -> TermId {
         self.m.fx.b.big_nat_lit(BigUint::from(value))
     }
 
-    /// A closed `Int`, as its one spelling: `.NonNegative(value)`, or
-    /// `.Negative(pred)` for `-(pred + 1)`.
+    /// A closed `Integer`, as its one spelling: `.NonNegative(value)`, or
+    /// `.Negative(predecessor)` for `-(predecessor + 1)`.
     fn int(&mut self, value: i128) -> TermId {
         if value >= 0 {
             let field = self.number(value.unsigned_abs());
@@ -199,21 +199,21 @@ impl World {
         }
     }
 
-    /// `nat(x)` of the literal of an unsigned `ty` of that number.
+    /// `natural(x)` of the literal of an unsigned `ty` of that number.
     fn nat_of(&mut self, ty: IntegerType, number: i128) -> TermId {
         let [_, width] = self.keys(ty);
         let x = self.lit(ty, number);
         self.m.fx.call(self.nat_of, &[width, x])
     }
 
-    /// `int(x)` of the literal of `ty` of that number.
+    /// `integer(x)` of the literal of `ty` of that number.
     fn int_of(&mut self, ty: IntegerType, number: i128) -> TermId {
         let [sign, width] = self.keys(ty);
         let x = self.lit(ty, number);
         self.m.fx.call(self.int_of, &[sign, width, x])
     }
 
-    /// A call of a function of two `Nat`.
+    /// A call of a function of two `Natural`.
     fn two(&mut self, function: GlobalId, a: u128, b: u128) -> TermId {
         let a = self.number(a);
         let b = self.number(b);
@@ -246,7 +246,7 @@ impl World {
     }
 
     /// The binders of an operation: `0 sign: Sign, 0 width: Width,
-    /// a: Integer(sign, width), b: Integer(sign, width)`.
+    /// a: MachineInteger(sign, width), b: MachineInteger(sign, width)`.
     fn operands(&mut self) -> [Binder; 4] {
         let fx = &mut self.m.fx;
         let sign_ty = fx.b.type_con(self.m.sign);
@@ -262,7 +262,7 @@ impl World {
         [sign, width, a, b]
     }
 
-    /// `(result: Integer(sign, width), same: Equal(result, other))` under
+    /// `(result: MachineInteger(sign, width), same: Equal(result, other))` under
     /// `depth` binders of which the first two are `sign` and `width`.
     /// `other` is the variable that many binders back from `same`: zero is
     /// `result` itself, an equation that always holds.
@@ -646,7 +646,7 @@ fn the_result_is_built_only_when_its_equation_holds() {
         let id = world
             .m
             .fx
-            .declare("add_exact", ty, None, GlobalKind::Extern, false);
+            .declare("machine_integer_sum", ty, None, GlobalKind::Extern, false);
         world
             .m
             .fx
@@ -690,7 +690,7 @@ fn an_extern_the_signature_does_not_name_stays_stuck() {
 
 // ---- lt and eq -------------------------------------------------------------------
 
-/// `Decision`, `lt` and `eq` of the library, with the proofs their equations
+/// `Decision`, `less` and `equal` of the library, with the proofs their equations
 /// give on literals.
 struct Decisions {
     world: World,
@@ -724,28 +724,28 @@ impl Decisions {
         let no = fx.b.declare_ctor(dec, "No", &[refuted], &[]);
 
         // extern Less: function (sign: Sign, width: Width,
-        //     a: Integer(sign, width), b: Integer(sign, width)) -> Type;
+        //     a: MachineInteger(sign, width), b: MachineInteger(sign, width)) -> Type;
         let operands = world.operands();
         let fx = &mut world.m.fx;
         let sort = fx.sort();
         let family = fx.b.pi(&operands, sort);
-        let less = fx.declare("IntegerLess", family, None, GlobalKind::Extern, true);
+        let less = fx.declare("MachineIntegerLess", family, None, GlobalKind::Extern, true);
 
         // extern lt: function (...) -> Dec(Less(sign, width, a, b));
         let vars = [3, 2, 1, 0].map(|ix| fx.var(ix));
         let order = fx.call(less, &vars);
         let decided = fx.type_app(dec, &[order]);
         let lt_ty = fx.b.pi(&operands, decided);
-        let lt = fx.declare("lt", lt_ty, None, GlobalKind::Extern, false);
+        let lt = fx.declare("less", lt_ty, None, GlobalKind::Extern, false);
 
-        // extern eq: function (...) -> Dec(Eq(Integer(sign, width), a, b));
+        // extern eq: function (...) -> Dec(Eq(MachineInteger(sign, width), a, b));
         let (sign, width) = (fx.var(3), fx.var(2));
         let of = fx.call(world.m.integer, &[sign, width]);
         let (a, b) = (fx.var(1), fx.var(0));
         let equal = fx.eq_of(of, a, b);
         let decided = fx.type_app(dec, &[equal]);
         let eq_ty = fx.b.pi(&operands, decided);
-        let eq = fx.declare("eq", eq_ty, None, GlobalKind::Extern, false);
+        let eq = fx.declare("equal", eq_ty, None, GlobalKind::Extern, false);
 
         // The proofs: the proposition of each `Decision` and its negation, under
         // the binders of the extern.
@@ -797,7 +797,7 @@ impl Decisions {
         [sign, width, a, b]
     }
 
-    /// The proof `hole` applied to `args`, at `HERE`.
+    /// The proof `hole` applied to `arguments`, at `HERE`.
     fn proof(&mut self, hole: DecidedId, args: &[TermId]) -> TermId {
         let fx = &mut self.world.m.fx;
         let head = fx.b.add(Term::Decided(hole));
@@ -805,7 +805,7 @@ impl Decisions {
         fx.here(applied)
     }
 
-    /// `lt(a, b)` at `ty` is `.Yes` when `holds`, and `.No` otherwise, of
+    /// `less(a, b)` at `ty` is `.Yes` when `holds`, and `.No` otherwise, of
     /// the proof its equation gives, taken at the literals `at`.
     fn lt_is(
         mut self,
@@ -828,7 +828,7 @@ impl Decisions {
         self.world.same(of, found, wanted)
     }
 
-    /// `Equal(Integer(sign, width), a, b)` at `ty`, with the type of the two.
+    /// `Equal(MachineInteger(sign, width), a, b)` at `ty`, with the type of the two.
     fn equal(&mut self, ty: IntegerType, a: i128, b: i128) -> (TermId, TermId) {
         let of = self.world.m.ty(ty);
         let a = self.world.lit(ty, a);
@@ -901,7 +901,7 @@ fn eq_on_two_equal_literals_is_yes_of_refl() {
     }
 }
 
-/// `eq(a, b)` at `ty` is `.No` of the proof its equation gives, taken at
+/// `equal(a, b)` at `ty` is `.No` of the proof its equation gives, taken at
 /// the literals `at`.
 fn eq_is_no(ty: IntegerType, (a, b): (i128, i128), at: (i128, i128)) -> Case {
     let mut d = Decisions::new();
@@ -1066,7 +1066,7 @@ impl Checked {
     }
 
     /// `checked_sum(a, b)` at `ty` is `.Ok` of the literal of `wanted`
-    /// with `.Refl`.
+    /// with `.Reflexivity`.
     fn gives_ok(mut self, ty: IntegerType, a: i128, b: i128, wanted: i128) -> Case {
         let [sign, width] = self.world.keys(ty);
         let (a, b) = (self.world.lit(ty, a), self.world.lit(ty, b));

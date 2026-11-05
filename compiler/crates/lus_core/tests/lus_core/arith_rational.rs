@@ -2,8 +2,8 @@
 //! unknown, strict facts, and the steps of a certificate that never round.
 //!
 //! The problems are written by hand the way a goal over parts is read. A part
-//! `p` is an unknown of the rational sort with the fact `p > 0`; `PartLe(p,
-//! q)` is `q - p >= 0`, `PartLt(p, q)` is `q - p > 0`, an `Eq` is two facts,
+//! `p` is an unknown of the rational sort with the fact `p > 0`; `PartLessOrEqual(p,
+//! q)` is `q - p >= 0`, `PartLess(p, q)` is `q - p > 0`, an `Eq` is two facts,
 //! and a fraction is cleared by its denominator: `p <= 1/2` is `1 - 2p >= 0`.
 //! Each certificate is followed by the ways it can be cheated.
 
@@ -93,7 +93,7 @@ fn negative(fact: FactRef) -> Certificate {
 
 // ---- a sum that is strict ----------------------------------------------------
 
-/// `p + q = 1`, `p > 0`, `q > 0`, and the negated goal `PartLt(p, 1)`, which
+/// `p + q = 1`, `p > 0`, `q > 0`, and the negated goal `PartLess(p, 1)`, which
 /// is `p >= 1`.
 fn split_in_two() -> Problem {
     parts(
@@ -351,7 +351,7 @@ fn a_bound_a_rational_does_not_carry_pins_no_difference() {
 
 // ---- an equality between parts ---------------------------------------------------
 
-/// `PartLe(p, q)` and `PartLe(q, p)`, and the negated goal `Equal(p, q)`, which
+/// `PartLessOrEqual(p, q)` and `PartLessOrEqual(q, p)`, and the negated goal `Equal(p, q)`, which
 /// is a difference.
 fn each_at_most_the_other() -> Problem {
     let mut problem = parts(
@@ -545,7 +545,7 @@ fn both_sorts() -> Problem {
 
 #[test]
 fn a_product_of_two_parts_is_an_atom_like_any_other() {
-    // `p`, `q` and `r`, which stands for `part_of(p, q)`. Nothing here says
+    // `p`, `q` and `r`, which stands for `part_product(p, q)`. Nothing here says
     // what `r` is a product of: `r > 0`, `r <= p`, and the negated goal
     // `p <= 0` are facts about three unknowns.
     let problem = parts(

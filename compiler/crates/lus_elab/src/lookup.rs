@@ -1,7 +1,7 @@
 //! What a name at the top level of a module reaches (`lang.md` 2.9).
 //!
 //! A name is looked for among the names of the file that are in scope, its
-//! items and the names it binds from modules, then among the `pub` names of
+//! items and the names it binds from modules, then among the `public` names of
 //! `std.prelude` and `std.machine`. So a definition of the file, or a name
 //! bound from a module, hides a name of the prelude. The name of a root is
 //! outside every file too, and it is only ever the head of a path, which
@@ -21,7 +21,7 @@ use crate::session::{ModuleId, ModuleState, Session};
 pub enum Head {
     /// An item of this run, which is a value.
     Item(ItemRef),
-    /// A module, whose `pub` names are its fields.
+    /// A module, whose `public` names are its fields.
     Module(ModuleId),
 }
 
@@ -59,7 +59,7 @@ pub(crate) enum Scoped {
 
 impl Session {
     /// What a name reaches at the top-level statement `at` of a module: a
-    /// name of the file that is in scope, or else a `pub` name of
+    /// name of the file that is in scope, or else a `public` name of
     /// `std.prelude` or of `std.machine`.
     ///
     /// It needs no case for a module that was not checked: such a module has
@@ -88,7 +88,7 @@ impl Session {
             .map(|bound| bound.target)
     }
 
-    /// The `pub` name of that name of a module, which is a field of the
+    /// The `public` name of that name of a module, which is a field of the
     /// module (`lang.md` 2.9), or why there is none. A module that is not
     /// `Ok` has no name, so it answers `NotChecked` and never that the name
     /// is unknown.
@@ -125,7 +125,7 @@ impl Session {
         Err(MemberError::Unknown)
     }
 
-    /// The `pub` names of a module near `name`: what an error for a name
+    /// The `public` names of a module near `name`: what an error for a name
     /// the module does not have offers.
     pub fn near_names(&self, module: ModuleId, name: Symbol) -> Vec<String> {
         let exported: Vec<&str> = self
@@ -136,7 +136,7 @@ impl Session {
         closest(self.interner.get(name), &exported)
     }
 
-    /// The `pub` names of a module, in source order, items first.
+    /// The `public` names of a module, in source order, items first.
     pub fn pub_names(&self, module: ModuleId) -> Vec<Symbol> {
         let items = self
             .items(module)
@@ -151,7 +151,7 @@ impl Session {
         items.chain(bound).collect()
     }
 
-    /// The last step of a lookup: the `pub` names of `std.prelude` and then
+    /// The last step of a lookup: the `public` names of `std.prelude` and then
     /// of `std.machine`, as far as the module has them. The prelude has
     /// neither and the machine module has the prelude only.
     fn silent(&self, module: ModuleId, name: Symbol) -> Option<Head> {
@@ -172,7 +172,7 @@ impl Session {
         None
     }
 
-    /// The two modules whose `pub` names a module has bare, as far as it has
+    /// The two modules whose `public` names a module has bare, as far as it has
     /// them: `std.prelude`, then `std.machine`.
     pub fn silent_modules(&self, module: ModuleId) -> Vec<ModuleId> {
         self.module(module)
@@ -190,8 +190,8 @@ impl Session {
 
 /// The module an expression of a module names, when it names one: a name
 /// bound to a module, a path from a root that nothing hides, such as
-/// `std.vec`, or a field of a module that is a module, such as
-/// `app.lib.vec` after `pub vec = std.vec;` in `lib.lus` (`lang.md` 2.9).
+/// `std.array_list`, or a field of a module that is a module, such as
+/// `app.lib.array_list` after `public array_list = std.array_list;` in `lib.lus` (`lang.md` 2.9).
 /// Anything else is a value, and `None`.
 ///
 /// `scoped` says what a name of the file is where the expression stands: the

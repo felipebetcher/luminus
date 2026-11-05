@@ -544,7 +544,7 @@ fn is_one<'r>(cx: &lus_core::eval::Cx<'r>, part: &Value<'r>) -> bool {
     }
 }
 
-/// The proof that a cell of this type has a size, `Lt(0, size(T))`, and
+/// The proof that a cell of this type has a size, `NaturalLess(0, size(T))`, and
 /// that type, where 3.1 decides it from the scope.
 fn sized<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -708,7 +708,7 @@ pub enum PairFact {
     Apart,
     /// `agree`: two accesses at one address hold one content.
     Agree,
-    /// `apart_ranges`: two ranges of one array whose parts sum above 1 do
+    /// `held_ranges_do_not_overlap`: two ranges of one array whose parts sum above 1 do
     /// not meet.
     ApartRanges,
 }
@@ -887,7 +887,7 @@ fn turned<'r>(fact: PairFact, of: &[Value<'r>]) -> Vec<Value<'r>> {
     turned
 }
 
-/// Whether an address is the address of a field, `p.f.ref`.
+/// Whether an address is the address of a field, `p.f.pointer`.
 fn is_field_address<'r>(ctx: &mut Ctx<'_, 'r>, at: &Value<'r>) -> Elab<'r, bool> {
     let term = ctx.quote(at)?;
     let store = ctx.cx().store();
@@ -999,7 +999,7 @@ pub fn pairs_read<'r>(
             let Some(function) = fact.function(ctx.cx().signature().builtins()) else {
                 continue;
             };
-            // `apart`, `apart_ranges` and `agree` say the same of their
+            // `apart`, `held_ranges_do_not_overlap` and `agree` say the same of their
             // two tokens in either order.
             let turned = turned(fact, &of);
             if declined(ctx, function, &of)?
@@ -1152,12 +1152,12 @@ fn decided<'r>(
 
 /// The goals of 3.1 the call of a fact of two accesses asks, by the names
 /// of its entries, in the order it asks them (`lang.md` 4.6): for
-/// `apart_ranges`, that each range has a cell; for `apart` and
-/// `apart_ranges`, that the two parts sum above 1; and that the cell has a
+/// `held_ranges_do_not_overlap`, that each range has a cell; for `apart` and
+/// `held_ranges_do_not_overlap`, that the two parts sum above 1; and that the cell has a
 /// size. Each access is given by its cell, its address and its part; the
 /// second by its address and its part. `None` where the library lacks a
 /// name the goals are written with, or where an address of
-/// `apart_ranges` is no range.
+/// `held_ranges_do_not_overlap` is no range.
 fn asked_of_pair<'r>(
     ctx: &mut Ctx<'_, 'r>,
     fact: PairFact,

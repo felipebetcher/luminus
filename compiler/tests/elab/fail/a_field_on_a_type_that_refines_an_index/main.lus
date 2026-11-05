@@ -1,8 +1,8 @@
-// `Equal` has one constructor, but `.Refl : Equal(left, left)` refines an index,
+// `Equal` has one constructor, but `.Reflexivity : Equal(left, left)` refines an index,
 // so a path is not allowed on it: such a value is taken apart with a binding
 // (lang.md 2.10). `left` is a parameter of the type and not a field of the
 // value. The marker is on the path.
 
-same: Nat.Zero == Nat.Zero = .Refl;
+same: Natural.Zero == Natural.Zero = .Reflexivity;
 
-bad: Nat = same.left;   //~ ERROR LUS2011
+bad: Natural = same.left;   //~ ERROR LUS2011

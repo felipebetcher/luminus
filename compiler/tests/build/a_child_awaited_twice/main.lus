@@ -49,7 +49,7 @@ parent = async function () -> u64 {
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(parent, .Args)).made else {
+    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(parent, .Arguments)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = parent(), at = cell, rt = here, D = inline) else { .Error(reason) { .Error(reason) } };

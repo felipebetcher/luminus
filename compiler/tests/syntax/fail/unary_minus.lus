@@ -3,7 +3,7 @@
 // right before its digits, where an operand starts (lang.md 2.1): before a
 // name, before a block or with a space between it is the unexpected token.
 
-negate = function (x: i64) -> i64 {
+negation = function (x: i64) -> i64 {
     a = -x;        //~ ERROR LUS0001 found `-`, expected an expression
     b = - 1;       //~ ERROR LUS0001 found `-`, expected an expression
     c = -{ x };    //~ ERROR LUS0001 found `-`, expected an expression

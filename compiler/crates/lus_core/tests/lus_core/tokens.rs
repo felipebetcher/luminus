@@ -4,7 +4,7 @@
 //! readings of a string literal.
 //!
 //! The fixture is `lus_core::testing::Cells`, a small library that stands
-//! for `memory.lus`: `Ref`, `Part`, `Access`, `Shell`, `Alloc`, `Frozen`, and
+//! for `memory.lus`: `Pointer`, `Part`, `Access`, `Shell`, `Allocation`, `Frozen`, and
 //! the reads and the writes as declarations. On top of it stand a few
 //! records and a few declarations that only a test needs.
 //!
@@ -51,31 +51,31 @@ struct World {
     /// `Point = type { Point(x: u64, y: u64) }`.
     point: TypeConId,
     point_of: CtorId,
-    /// `extern Block: function (n: u64) -> free Type`, a type that depends on
+    /// `external Block: function (n: u64) -> free Type`, a type that depends on
     /// a number.
     block: GlobalId,
-    /// `Slab = type { Slab(cap: u64, data: Block(cap)) }`: the type of
-    /// `data` names `cap`.
+    /// `Slab = type { Slab(capacity: u64, data: Block(capacity)) }`: the type of
+    /// `data` names `capacity`.
     slab: TypeConId,
     slab_of: CtorId,
-    /// `Buffer = type (n: u64) { Buffer(len: u64, base: Block(n)) }`: the
+    /// `Buffer = type (n: u64) { Buffer(count: u64, base: Block(n)) }`: the
     /// type of `base` names the parameter, which a cell of a buffer leaves
     /// out.
     buffer: TypeConId,
     buffer_of: CtorId,
     /// `Line = type { Line(from: Point, to: Point) }`: a record of records.
     line: TypeConId,
-    /// `Owner = type { Owner(at: Ref(u64), held: Access(u64, at, .Uninit,
+    /// `Owner = type { Owner(at: Pointer(u64), held: Access(u64, at, .Uninitialized,
     /// 1)) }`: a word and a token that has a part.
     owner: TypeConId,
-    /// `extern Prophecy: tracked Type`, a token with no part.
+    /// `external Prophecy: tracked Type`, a token with no part.
     prophecy: GlobalId,
     /// `Seer = type { Seer(n: u64, sight: Prophecy) }`.
     seer: TypeConId,
     /// `Tagged = type { Tagged(item: u64, tag: ghost u64) }`: its second field
     /// is erased.
     tagged: TypeConId,
-    /// `extern Thread: linear Type`, a resource.
+    /// `external Thread: linear Type`, a resource.
     thread: GlobalId,
     /// `Holder = type { Holder(n: u64, t: Swap) }`, with `Swap = tracked
     /// type { Left; Right; }`: a token of a type of two values.
@@ -85,21 +85,21 @@ struct World {
     /// `Boxed = type (T: tracked Type) { Boxed(n: u64, t: T) }`: a token of
     /// a type a parameter fills in.
     boxed: TypeConId,
-    /// `extern halve: tracked function (T: Type, at: Ref(T), content:
+    /// `external halve: tracked function (T: Type, at: Pointer(T), content:
     /// Content(T), access: Access(at, content)) -> (left: Access(at,
     /// content, 1/2), right: Access(at, content, 1/2))`.
     halve: GlobalId,
-    /// `extern discard: tracked function (T: Type, at: Ref(T), content:
+    /// `external discard: tracked function (T: Type, at: Pointer(T), content:
     /// Content(T), part: Part, access: Access(at, content, part)) -> Unit`.
     discard: GlobalId,
-    /// `extern conjure: tracked function (T: Type, at: Ref(T), content:
+    /// `external conjure: tracked function (T: Type, at: Pointer(T), content:
     /// Content(T), part: Part) -> (access: Access(at, content, part))`. No
     /// library declares it: a test uses it to hold a token no program has.
     conjure: GlobalId,
-    /// `extern vanish: tracked function (P: tracked Type, token: P) ->
+    /// `external vanish: tracked function (P: tracked Type, token: P) ->
     /// Unit`, which takes any token.
     vanish: GlobalId,
-    /// `extern peek: function (text: Ref(Str), bytes: ghost Str, part: Part,
+    /// `external peek: function (text: Pointer(Text), bytes: ghost Text, part: Part,
     /// read: Access(text, bytes, part)) -> (read: Access(text, bytes,
     /// part))`, which reads a string.
     peek: GlobalId,
@@ -123,7 +123,7 @@ impl Sig {
         self.scope.var(&mut c.b, name)
     }
 
-    /// `T: Type`, `at: Ref(T)`.
+    /// `T: Type`, `at: Pointer(T)`.
     fn cell(c: &mut Cells) -> Sig {
         let mut sig = Sig::default();
         let sort = c.b.sort();
@@ -174,7 +174,7 @@ impl World {
         let ty = c.b.pi(&[n], many);
         let block = c.b.declare("Block", ty);
         let slab = c.b.declare_type("Slab", &[], &[]);
-        let cap = c.b.written(Written::None, "cap", u64_ty);
+        let cap = c.b.written(Written::None, "capacity", u64_ty);
         let under_cap = c.b.var(0);
         let data_ty = c.call(block, &[under_cap]);
         let data = c.b.written(Written::None, "data", data_ty);
@@ -182,8 +182,8 @@ impl World {
 
         let n = c.b.erased("n", u64_ty);
         let buffer = c.b.declare_type("Buffer", &[n], &[]);
-        let len = c.b.written(Written::None, "len", u64_ty);
-        // Under the parameter and `len`.
+        let len = c.b.written(Written::None, "count", u64_ty);
+        // Under the parameter and `count`.
         let under_len = c.b.var(1);
         let base_ty = c.call(block, &[under_len]);
         let base = c.b.written(Written::None, "base", base_ty);
@@ -337,23 +337,23 @@ impl World {
         self.c.b.app(head, &[x, y])
     }
 
-    /// `.Slab(cap, data)`.
+    /// `.Slab(capacity, data)`.
     fn slab_at(&mut self, cap: TermId, data: TermId) -> TermId {
         let head = self.c.b.ctor(self.slab_of);
         self.c.b.app(head, &[cap, data])
     }
 
-    /// `(cap: ghost u64, self: Block(cap))`, the type of the cell of `data`: a
+    /// `(capacity: ghost u64, self: Block(capacity))`, the type of the cell of `data`: a
     /// some-type, with the field as its value.
     fn data_cell(&mut self) -> TermId {
-        let cap = self.c.b.written(Written::Ghost, "cap", self.c.u64_ty);
+        let cap = self.c.b.written(Written::Ghost, "capacity", self.c.u64_ty);
         let under_cap = self.c.b.var(0);
         let data_ty = self.c.call(self.block, &[under_cap]);
         let data = self.c.b.written(Written::None, "self", data_ty);
         self.c.b.tuple_ty(&[cap, data])
     }
 
-    /// `(cap = cap, data = data)` at the type of the cell of `data`.
+    /// `(capacity = capacity, data = data)` at the type of the cell of `data`.
     fn data_of(&mut self, cap: TermId, data: TermId) -> TermId {
         let ty = self.data_cell();
         self.c.b.tuple(ty, &[cap, data])
@@ -650,7 +650,7 @@ fn write_local(w: &mut World, body: &mut Body, value: TermId) {
     w.bind(body, "wrote", wrote);
 }
 
-/// `name = read(u64, cell.at, .Init(value), 1, .Full(value), access)`.
+/// `name = read(u64, cell.at, .Initialized(value), 1, .Full(value), access)`.
 fn read_local(w: &mut World, body: &mut Body, name: &str, value: TermId, access: TermId) {
     let u64_ty = w.c.u64_ty;
     let (at, held, one, full) = (
@@ -738,18 +738,18 @@ fn the_end_of_a_cell_with_a_part_below_one_is_refused() {
         w.field(&body, "cell", CELL_ACCESS),
     );
     let halves = w.c.call(w.halve, &[u64_ty, at, empty, access]);
-    w.bind(&mut body, "halves", halves);
+    w.bind(&mut body, "two_halves_sum_to_whole", halves);
     let (at, empty, half, right) = (
         w.field(&body, "cell", CELL_AT),
         w.c.uninit_of(u64_ty),
         w.c.b.part(1, 2),
-        w.field(&body, "halves", 1),
+        w.field(&body, "two_halves_sum_to_whole", 1),
     );
     let spare = w.c.call(w.discard, &[u64_ty, at, empty, half, right]);
     w.bind(&mut body, "spare", spare);
     let (frame, left) = (
         w.field(&body, "cell", CELL_FRAME),
-        w.field(&body, "halves", 0),
+        w.field(&body, "two_halves_sum_to_whole", 0),
     );
     let end = w.c.b.end(frame, left);
     assert_eq!(w.refused(&body, end), Refused::NotWhole);
@@ -845,7 +845,7 @@ fn with_no_end<'r>(
     (w.check(region), made)
 }
 
-/// `spare = discard(u64, cell.at, .Uninit, 1, cell.access)`.
+/// `spare = discard(u64, cell.at, .Uninitialized, 1, cell.access)`.
 fn discard_local(w: &mut World, body: &mut Body) {
     let u64_ty = w.c.u64_ty;
     let (at, empty, one, access) = (
@@ -984,15 +984,15 @@ fn the_address_of_a_field_is_a_ref_of_the_type_of_its_cell() {
     let y = w.c.b.field_ref(p, 1, "y");
     let expected = w.c.ref_of(u64_ty);
     w.has_type(&body, y, expected);
-    // The type of `data` names `cap`, so its cell takes a block of any
-    // length: the type of the cell leaves `cap` out.
+    // The type of `data` names `capacity`, so its cell takes a block of any
+    // length: the type of the cell leaves `capacity` out.
     let s = w.v(&body, "s");
     let data = w.c.b.field_ref(s, 1, "data");
     let cell = w.data_cell();
     let expected = w.c.ref_of(cell);
     w.has_type(&body, data, expected);
     let shown = w.c.b.lam(&body.params, y);
-    assert!(w.c.b.print(shown).contains("{ p.y.ref; }"));
+    assert!(w.c.b.print(shown).contains("{ p.y.pointer; }"));
     let p = w.v(&body, "p");
     let x = w.c.b.field_ref(p, 0, "x");
     let fields = w.define("fields", body, expected, data);
@@ -1056,8 +1056,8 @@ fn the_address_of_a_field_that_is_not_in_the_program_is_refused() {
 
 // ---- the cut and the mend -----------------------------------------------------------
 
-/// `p: Ref(Point)`, `old: ghost Point` and `access: Access(Point, p,
-/// .Init(old), part)`.
+/// `p: Pointer(Point)`, `old: ghost Point` and `access: Access(Point, p,
+/// .Initialized(old), part)`.
 fn a_point(w: &mut World, body: &mut Body, part: TermId) {
     let point = w.ty(w.point);
     let at = w.c.ref_of(point);
@@ -1349,17 +1349,17 @@ fn a_mend_with_a_field_at_another_part_than_the_shell_is_refused() {
     let (at, x) = (w.c.b.field_ref(p, 0, "x"), w.c.b.proj(old, 0, "x"));
     let (held, piece) = (w.c.init_of(u64_ty, x), w.field(&body, "pieces", 0));
     let halves = w.c.call(w.halve, &[u64_ty, at, held, piece]);
-    w.bind(&mut body, "halves", halves);
+    w.bind(&mut body, "two_halves_sum_to_whole", halves);
     let (p, old, half) = (w.v(&body, "p"), w.v(&body, "old"), w.c.b.part(1, 2));
     let (at, x) = (w.c.b.field_ref(p, 0, "x"), w.c.b.proj(old, 0, "x"));
-    let (held, right) = (w.c.init_of(u64_ty, x), w.field(&body, "halves", 1));
+    let (held, right) = (w.c.init_of(u64_ty, x), w.field(&body, "two_halves_sum_to_whole", 1));
     let spare = w.c.call(w.discard, &[u64_ty, at, held, half, right]);
     w.bind(&mut body, "spare", spare);
     let old = w.v(&body, "old");
     let (content, shell, x, y) = (
         w.c.init_of(point, old),
         w.field(&body, "pieces", 2),
-        w.field(&body, "halves", 0),
+        w.field(&body, "two_halves_sum_to_whole", 0),
         w.field(&body, "pieces", 1),
     );
     let mend = w.c.b.mend(content, shell, &[x, y]);
@@ -1388,9 +1388,9 @@ fn a_mend_with_a_field_at_another_part_than_the_shell_is_refused() {
     assert_eq!(checked.only(uneven).code.number(), 4019);
 }
 
-/// `s: Ref(Slab)`, `old: ghost Slab`, `access: Access(Slab, s, .Init(old), 1)`,
+/// `s: Pointer(Slab)`, `old: ghost Slab`, `access: Access(Slab, s, .Initialized(old), 1)`,
 /// `wide: u64` and `fresh: Block(wide)`, with `pieces` the cut of the access
-/// and both cells written: `cap` with `wide`, and `data` with `fresh` beside
+/// and both cells written: `capacity` with `wide`, and `data` with `fresh` beside
 /// the length `told`.
 fn a_slab_grown(w: &mut World, body: &mut Body, told: fn(&mut World, &Body) -> TermId) {
     let (u64_ty, slab) = (w.c.u64_ty, w.ty(w.slab));
@@ -1410,7 +1410,7 @@ fn a_slab_grown(w: &mut World, body: &mut Body, told: fn(&mut World, &Body) -> T
     // The cell of `data` holds the block beside the length its type
     // names.
     let (s, old, one) = (w.v(body, "s"), w.v(body, "old"), w.c.b.whole());
-    let (cap, data) = (w.c.b.proj(old, 0, "cap"), w.c.b.proj(old, 1, "data"));
+    let (cap, data) = (w.c.b.proj(old, 0, "capacity"), w.c.b.proj(old, 1, "data"));
     let (at, cell, both) = (
         w.c.b.field_ref(s, 1, "data"),
         w.data_cell(),
@@ -1421,7 +1421,7 @@ fn a_slab_grown(w: &mut World, body: &mut Body, told: fn(&mut World, &Body) -> T
     w.has_type(body, piece, expected);
     // mut s.cap = wide;
     let (s, old) = (w.v(body, "s"), w.v(body, "old"));
-    let (at, cap) = (w.c.b.field_ref(s, 0, "cap"), w.c.b.proj(old, 0, "cap"));
+    let (at, cap) = (w.c.b.field_ref(s, 0, "capacity"), w.c.b.proj(old, 0, "capacity"));
     let (held, piece) = (w.c.init_of(u64_ty, cap), w.field(body, "pieces", 0));
     // Over a content of class `free` a write is `forget` then `write`
     // (`lang.md` 2.10).
@@ -1432,12 +1432,12 @@ fn a_slab_grown(w: &mut World, body: &mut Body, told: fn(&mut World, &Body) -> T
         w.field(body, "uncapped", 0),
         w.v(body, "wide"),
     );
-    let at = w.c.b.field_ref(s, 0, "cap");
+    let at = w.c.b.field_ref(s, 0, "capacity");
     let wrote = w.c.call(w.c.write, &[u64_ty, at, access, wide]);
     w.bind(body, "capped", wrote);
     // mut s.data = fresh;
     let (s, old) = (w.v(body, "s"), w.v(body, "old"));
-    let (cap, data) = (w.c.b.proj(old, 0, "cap"), w.c.b.proj(old, 1, "data"));
+    let (cap, data) = (w.c.b.proj(old, 0, "capacity"), w.c.b.proj(old, 1, "data"));
     let (at, cell, both, piece) = (
         w.c.b.field_ref(s, 1, "data"),
         w.data_cell(),
@@ -1455,7 +1455,7 @@ fn a_slab_grown(w: &mut World, body: &mut Body, told: fn(&mut World, &Body) -> T
     w.bind(body, "filled", wrote);
 }
 
-/// `Access(Slab, s, .Init(.Slab(wide, fresh)), 1)`.
+/// `Access(Slab, s, .Initialized(.Slab(wide, fresh)), 1)`.
 fn grown(w: &mut World, body: &Body) -> TermId {
     let slab = w.ty(w.slab);
     let (s, wide, fresh, one) = (
@@ -1520,11 +1520,11 @@ fn a_mend_whose_fields_do_not_check_against_each_other_is_refused() {
     let mut w = World::new();
     let mut body = Body::default();
     // The cell of `data` was written with a block of the old length: it
-    // holds `(cap = old.cap, data = ..)`, and the cell of `cap` holds
+    // holds `(capacity = old.capacity, data = ..)`, and the cell of `capacity` holds
     // `wide`.
     a_slab_grown(&mut w, &mut body, |w, body| {
         let old = w.v(body, "old");
-        w.c.b.proj(old, 0, "cap")
+        w.c.b.proj(old, 0, "capacity")
     });
     let mend = mend_slab(&mut w, &body);
     assert_eq!(w.refused(&body, mend), Refused::AnotherContent(1));
@@ -1545,7 +1545,7 @@ fn the_fields_of_a_cell_whose_type_leaves_a_parameter_out_are_those_of_its_value
     let mut w = World::new();
     let u64_ty = w.c.u64_ty;
     let mut body = Body::default();
-    // b: Ref(Buffer), held: ghost Buffer, access: Access(b, held), with the
+    // b: Pointer(Buffer), held: ghost Buffer, access: Access(b, held), with the
     // parameter `n` of `Buffer` left out of all three.
     let some = w.some_buffer();
     let at = w.c.ref_of(some);
@@ -1568,7 +1568,7 @@ fn the_fields_of_a_cell_whose_type_leaves_a_parameter_out_are_those_of_its_value
         let (held, fresh) = (w.v(body, "held"), w.v(body, "fresh"));
         let n = w.c.b.proj(held, 0, "n");
         let value = w.c.b.proj(held, 1, "self");
-        let len = w.c.b.proj(value, 0, "len");
+        let len = w.c.b.proj(value, 0, "count");
         let head = w.c.b.ctor(w.buffer_of);
         let n_again = {
             let held = w.v(body, "held");
@@ -1580,9 +1580,9 @@ fn the_fields_of_a_cell_whose_type_leaves_a_parameter_out_are_those_of_its_value
     let (b, changed, one) = (w.v(&body, "b"), after(&mut w, &body), w.c.b.whole());
     let given = w.holds(some, b, changed, one);
     let result = w.giving("access", given);
-    // The fields are `len` and `base`, at their addresses in the cell.
+    // The fields are `count` and `base`, at their addresses in the cell.
     let b = w.v(&body, "b");
-    let len_at = w.c.b.field_ref(b, 0, "len");
+    let len_at = w.c.b.field_ref(b, 0, "count");
     let expected = w.c.ref_of(u64_ty);
     w.has_type(&body, len_at, expected);
     let access = w.v(&body, "access");
@@ -1594,9 +1594,9 @@ fn the_fields_of_a_cell_whose_type_leaves_a_parameter_out_are_those_of_its_value
     let shell = w.field(&body, "pieces", 2);
     w.has_type(&body, shell, expected);
     let (b, held, one) = (w.v(&body, "b"), w.v(&body, "held"), w.c.b.whole());
-    let len_at = w.c.b.field_ref(b, 0, "len");
+    let len_at = w.c.b.field_ref(b, 0, "count");
     let value = w.c.b.proj(held, 1, "self");
-    let len = w.c.b.proj(value, 0, "len");
+    let len = w.c.b.proj(value, 0, "count");
     let expected = w.holds(u64_ty, len_at, len, one);
     let piece = w.field(&body, "pieces", 0);
     w.has_type(&body, piece, expected);
@@ -1812,7 +1812,7 @@ fn a_cut_of_a_content_that_is_not_known_is_refused() {
     let mut body = Body::default();
     let at = w.c.ref_of(point);
     w.param(&mut body, Written::None, "p", at);
-    // `held: ghost Content(Point)` is neither `.Uninit` nor a value.
+    // `held: ghost Content(Point)` is neither `.Uninitialized` nor a value.
     let held = w.c.content_of(point);
     w.param(&mut body, Written::Ghost, "held", held);
     let (p, held, one) = (w.v(&body, "p"), w.v(&body, "held"), w.c.b.whole());
@@ -1831,7 +1831,7 @@ fn a_cut_of_a_content_that_is_not_known_is_refused() {
 
 // ---- the token a shell names ---------------------------------------------------------
 
-/// `h: Ref(Holder)`, `old: ghost Holder`, `access: Access(Holder, h, .Init(old),
+/// `h: Pointer(Holder)`, `old: ghost Holder`, `access: Access(Holder, h, .Initialized(old),
 /// 1)`, `other: Swap`, a token the cut did not give, and the cut, whose
 /// pieces are the access to `n`, the token of `t` and the shell.
 fn cut_holder(w: &mut World, body: &mut Body) {
@@ -1977,7 +1977,7 @@ fn a_token_of_a_type_a_parameter_fills_in_is_known_by_the_shell_alone() {
     assert_eq!(w.refused(&body, mend), Refused::AnotherToken(1));
 }
 
-/// `o: Ref(R)`, `old: ghost R` and `access: Access(R, o, .Init(old), part)`.
+/// `o: Pointer(R)`, `old: ghost R` and `access: Access(R, o, .Initialized(old), part)`.
 fn a_record(w: &mut World, body: &mut Body, record: TypeConId, part: TermId) {
     let record = w.ty(record);
     let at = w.c.ref_of(record);
@@ -1989,7 +1989,7 @@ fn a_record(w: &mut World, body: &mut Body, record: TypeConId, part: TermId) {
 }
 
 /// The access to the cell an owner points to, as its content holds it:
-/// `Access(u64, old.at, .Uninit, part)`.
+/// `Access(u64, old.at, .Uninitialized, part)`.
 fn owned(w: &mut World, body: &Body, part: TermId) -> TermId {
     let u64_ty = w.c.u64_ty;
     let old = w.v(body, "old");
@@ -2048,16 +2048,16 @@ fn below_part_one_a_token_comes_out_at_its_part_scaled() {
     let access = w.v(&body, "access");
     let cut = w.c.b.cut(access);
     w.bind(&mut body, "pieces", cut);
-    // part_of(1/3, 1): the part of the token inside the part of its cell.
+    // part_product(1/3, 1): the part of the token inside the part of its cell.
     let (third, one) = (w.c.b.part(1, 3), w.c.b.whole());
     let scaled = w.c.call(w.c.part_of, &[third, one]);
     let expected = owned(&mut w, &body, scaled);
     let token = w.field(&body, "pieces", 1);
     w.has_type(&body, token, expected);
-    // The fixture declares `part_of` with no body, so the product stands as
+    // The fixture declares `part_product` with no body, so the product stands as
     // it is written; the definition of `memory.lus` computes it.
     let shown = w.shown_type(&body, token);
-    assert!(shown.ends_with(", part_of(1/3, 1))"), "{shown}");
+    assert!(shown.ends_with(", part_product(1/3, 1))"), "{shown}");
 }
 
 #[test]
@@ -2078,7 +2078,7 @@ fn below_a_part_that_is_no_literal_a_token_comes_out_at_the_product() {
     let token = w.field(&body, "pieces", 1);
     let shown = w.shown_type(&body, token);
     // `q` is the fifth name back from where the token stands.
-    assert!(shown.ends_with(", part_of(#4, 1))"), "{shown}");
+    assert!(shown.ends_with(", part_product(#4, 1))"), "{shown}");
 }
 
 #[test]
@@ -2420,7 +2420,7 @@ fn a_frame_mark_is_a_token_and_an_address_is_one_word() {
         ok(class_of(&cx, class::Locals::Types(&types), &address)),
         Class4::Many
     );
-    // A token has no size, and a `Ref(T)` has one whatever it points to.
+    // A token has no size, and a `Pointer(T)` has one whatever it points to.
     let sized = ok(no_size(&mut cx, &mut levels, Lvl(1), &address, &[], &[]));
     assert!(matches!(sized, NoSize::No(SizeReason::Extern(id)) if id == w.c.ref_type));
     assert!(ok(no_size(&mut cx, &mut levels, Lvl(1), &mark, &[], &[])).is_yes());
@@ -2434,7 +2434,7 @@ fn a_type_splits_when_every_token_it_holds_has_a_part() {
     let u64_ty = w.c.u64_ty;
     let token = w.c.b.global(w.prophecy);
     let (point, owner, seer) = (w.ty(w.point), w.ty(w.owner), w.ty(w.seer));
-    // Under `at: Ref(u64)`, an access and an `Alloc` at that address.
+    // Under `at: Pointer(u64)`, an access and an `Allocation` at that address.
     let (at, empty, one) = (w.c.b.var(0), w.c.uninit_of(u64_ty), w.c.b.whole());
     let access = w.c.access_of(u64_ty, at, empty, one);
     let (at, heap, one) = (w.c.b.var(0), w.c.b.global(w.c.heap), w.c.b.whole());

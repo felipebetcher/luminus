@@ -5,16 +5,16 @@
 // be and a note that names the limit (lang.md 4.6).
 
 memory = std.memory;
-(Ref, Access, Alloc, Heap, at_offset) = std.memory;
+(Pointer, Access, Allocation, Heap, at_offset) = std.memory;
 
-Tail = type (words: Nat, block: Ref(Array(u64, words))) {
+Tail = type (words: Natural, block: Pointer(Array(u64, words))) {
     Tail(
         top: u64,
-        tail: Access(at_offset(block, top, count = truncated_difference(words, top)), [.Uninit; truncated_difference(words, top)]),
+        tail: Access(at_offset(block, top, count = truncated_difference(words, top)), [.Uninitialized; truncated_difference(words, top)]),
     ),
 };
 
-open = function (count: usize, heap: Heap) -> (heap, made: Option((block: Ref(Array(u64, count)), held: Tail(block), alloc: Alloc(block)))) {
+open = function (count: u64, heap: Heap) -> (heap, made: Option((block: Pointer(Array(u64, count)), held: Tail(block), allocation: Allocation(block)))) {
     .Some(value = (at = block)) = memory.allocate_array(count, T = u64).made else {
         .None { (made = .None) }
     };

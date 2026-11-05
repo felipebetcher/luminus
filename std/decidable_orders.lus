@@ -13,7 +13,7 @@ orders = std.orders;
 // the instance calls with the keys it closes over: a `match` written inside
 // such a lambda is not yet read back where the checker computes the
 // instance.
-reversed_decide = function (T: free Type, decidable_order: const DecidableOrder(T), a: T, b: T)
+reversed_decide = function (T: free Type, decidable_order: constant DecidableOrder(T), a: T, b: T)
     -> Comparison(decidable_order.order.Less(b, a), a == b, decidable_order.order.Less(a, b))
 {
     match decidable_order.decide(a, b) {
@@ -24,7 +24,7 @@ reversed_decide = function (T: free Type, decidable_order: const DecidableOrder(
 };
 
 // The opposite order: a descending sort, a heap of the largest.
-pub reversed = function (T: free Type, decidable_order: const DecidableOrder(T)) -> DecidableOrder(T) {
+public reversed = function (T: free Type, decidable_order: constant DecidableOrder(T)) -> DecidableOrder(T) {
     .DecidableOrder(
         decide = function (a, b) { reversed_decide(a, b, decidable_order = decidable_order) },
         order = orders.reversed(order = decidable_order.order),
@@ -34,8 +34,8 @@ pub reversed = function (T: free Type, decidable_order: const DecidableOrder(T))
 by_key_decide = function (
     T: free Type,
     K: free Type,
-    key: const function (value: T) -> K,
-    key_order: const DecidableOrder(K),
+    key: constant function (value: T) -> K,
+    key_order: constant DecidableOrder(K),
     injective: function (a: T, b: T, same: key(value = a) == key(value = b)) -> a == b,
     a: T,
     b: T,
@@ -53,11 +53,11 @@ by_key_decide = function (
 
 // The order of a key computed from each value, where the key tells any two
 // values apart.
-pub by_key = function (
+public by_key = function (
     T: free Type,
     K: free Type,
-    key: const function (value: T) -> K,
-    key_order: const DecidableOrder(K),
+    key: constant function (value: T) -> K,
+    key_order: constant DecidableOrder(K),
     injective: function (a: T, b: T, same: key(value = a) == key(value = b)) -> a == b,
 ) -> DecidableOrder(T) {
     .DecidableOrder(
@@ -69,8 +69,8 @@ pub by_key = function (
 pair_decide = function (
     A: free Type,
     B: free Type,
-    first: const DecidableOrder(A),
-    second: const DecidableOrder(B),
+    first: constant DecidableOrder(A),
+    second: constant DecidableOrder(B),
     first_objective: Objective(A),
     second_objective: Objective(B),
     a: (first: A, second: B),
@@ -94,11 +94,11 @@ pair_decide = function (
 };
 
 // The order of pairs: the first values decide, and on a tie the second.
-pub pair = function (
+public pair = function (
     A: free Type,
     B: free Type,
-    first: const DecidableOrder(A),
-    second: const DecidableOrder(B),
+    first: constant DecidableOrder(A),
+    second: constant DecidableOrder(B),
     first_objective: Objective(A),
     second_objective: Objective(B),
 ) -> DecidableOrder((first: A, second: B)) {
@@ -112,10 +112,10 @@ pub pair = function (
 
 // An order written by hand: its claim, its comparison and two laws. The
 // trichotomy is the comparison, and `LessOrEqual` is `Not(Less(b, a))`.
-pub from = function (
+public from = function (
     T: free Type,
     Less: function (a: T, b: T) -> ghost Type,
-    decide: const function (a: T, b: T) -> Comparison(Less(a, b), a == b, Less(b, a)),
+    decide: constant function (a: T, b: T) -> Comparison(Less(a, b), a == b, Less(b, a)),
     irreflexive: function (a: T, less: Less(a, a)) -> Empty,
     transitive: function (a: T, b: T, c: T, ab: Less(a, b), bc: Less(b, c)) -> Less(a, c),
 ) -> DecidableOrder(T) {

@@ -8,7 +8,7 @@
 prophecy = std.prophecy;
 (Prophecy) = std.prophecy;
 
-pub tell = function (
+public tell = function (
     seer: Name,
     values: List((n: u64, k: Name)),
     value: (n: u64, k: Name),

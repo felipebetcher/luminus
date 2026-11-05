@@ -1,13 +1,13 @@
-// The branch `.VCons` defines `n` as `.Succ(k)` (lang.md 2.6). The goal of
+// The branch `.VCons` defines `n` as `.Successor(k)` (lang.md 2.6). The goal of
 // the hole mentions `n`, and the type of `v` mentions it too: the closed goal
-// reads `n` as `.Succ(k)` and keeps `k` alone.
+// reads `n` as `.Successor(k)` and keeps `k` alone.
 
-Vect = type (n: Nat) {
+Vect = type (n: Natural) {
     VNil: Self(.Zero),
-    VCons(k: Nat, head: Nat, tail: Self(k)): Self(.Succ(k)),
+    VCons(k: Natural, head: Natural, tail: Self(k)): Self(.Successor(k)),
 };
 
-grow = function (n: Nat, v: Vect(n)) -> Nat {
+grow = function (n: Natural, v: Vect(n)) -> Natural {
     match v {
         .VNil { 0 }
         .VCons(x, t) {

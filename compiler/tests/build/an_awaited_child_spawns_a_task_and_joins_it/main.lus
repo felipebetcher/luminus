@@ -18,7 +18,7 @@ leaf = async function (x: u64) -> u64 {
 spawner = async function () -> u64 {
     (heap = mine) = open_heap();
     (made, state = after) = memory.allocate(T = TaskCell(leaf, (x = 7)), state = mine);
-    .Some(value = (at = cell, access = cell_access, alloc = owned)) = made else {
+    .Some(value = (at = cell, access = cell_access, allocation = owned)) = made else {
         .None {
             close_heap(heap = after);
             0
@@ -26,12 +26,12 @@ spawner = async function () -> u64 {
     };
     close_heap(heap = after);
     (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
-        driver.prepare(fut = leaf(x = 7), at = cell, F = leaf, args = (x = 7), cell = cell_access);
+        driver.prepare(fut = leaf(x = 7), at = cell, F = leaf, arguments = (x = 7), cell = cell_access);
     .Spawn(key, held = promised) = driver.spawn(at = cell, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
     (task) = driver.spawned(at = cell, key, held = promised);
     .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
-    driver.ended(at = cell, held = back, joined = driver.surely(joined));
-    (got) = memory.move_out(at = cell.result.ref);
+    driver.ended(at = cell, held = back, joined = driver.join_forever_gives_joined(joined));
+    (got) = memory.move_out(at = cell.result.pointer);
     open_heap();
     memory.deallocate(at = cell);
     close_heap();
@@ -52,7 +52,7 @@ parent = async function () -> u64 {
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = root)) = memory.allocate(T = TaskCell(parent, .Args)).made else {
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(parent, .Arguments)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = parent(), at = root, rt = here, D = inline) else {

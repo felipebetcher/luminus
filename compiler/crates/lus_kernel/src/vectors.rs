@@ -4,7 +4,7 @@
 //! literal is. Its value form is read as it is written: `splat(sign, width,
 //! lanes, x).v`, and `insert(sign, width, lanes, v, i, x, inside).result`
 //! with `v` a value form of the same keys. The keys are constructors, each
-//! `x` is an integer literal of the lane type, `i` is a `usize` literal below
+//! `x` is an integer literal of the lane type, `i` is a `u64` literal below
 //! the count, and `inside` is any proof: it is erased, and never read here.
 //! As a value the call is one too, as `from_bits(p, n)` is beside its field
 //! `x`.
@@ -50,7 +50,7 @@ impl<'a> VectorCall<'a> {
         VectorCall::of(*head, args, splat, insert)
     }
 
-    /// The parts of a call of `head` on `args`, when `head` is `splat` or
+    /// The parts of a call of `head` on `arguments`, when `head` is `splat` or
     /// `insert` and the call has all its arguments.
     fn of(head: GlobalId, args: &'a [Value], splat: GlobalId, insert: GlobalId) -> Option<Self> {
         let (sign, width, lanes, x, over) = match args {
@@ -77,7 +77,7 @@ impl<'a> VectorCall<'a> {
 /// no part of what runs.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Constant {
-    /// The lane type, `Integer(sign, width)`.
+    /// The lane type, `MachineInteger(sign, width)`.
     pub ty: IntegerType,
     /// `count(lanes)`.
     pub count: u32,
@@ -150,7 +150,7 @@ pub fn constant<S: Terms>(
             constant.items.push((None, x));
             return Ok(found);
         };
-        // `usize` is `u64` (`lang.md` 2.11).
+        // `u64` is `u64` (`lang.md` 2.11).
         let lane = match literal(kernel, k)? {
             Some((of, bits)) if of == IntegerType::U64 && bits < u64::from(count) => bits,
             _ => return Ok(None),
@@ -249,7 +249,7 @@ pub fn is_value_term<S: Terms>(kernel: &Kernel<'_, S>, at: TermId) -> bool {
     }
 }
 
-/// `Integer(sign, width)` of two constructors of `Sign` and `Width`.
+/// `MachineInteger(sign, width)` of two constructors of `Sign` and `Width`.
 fn lane_type(builtins: &Builtins, sign: CtorId, width: CtorId) -> Option<IntegerType> {
     let sign = if builtins.ctor(Known::MachineSignCtorUnsigned) == Some(sign) {
         Sign::Unsigned

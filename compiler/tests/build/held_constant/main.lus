@@ -2,7 +2,7 @@
 // as every value form whose address the program takes is (lang.md 2.15 and
 // 5). Nothing writes it, so a mention of it is the address of its place
 // there, the block of a held array, and no copy is made: `last` reads it
-// where it stands, and `.ref` is the same address.
+// where it stands, and `.pointer` is the same address.
 
 (Event, Host, puts) = std.effects;
 
@@ -10,7 +10,7 @@ sevens: Array(u64, 5000) = [7; 5000];
 
 // A record of a held array and a word: the array is its place in the data,
 // the word a load.
-counted: (values: Array(u64, 5000), count: u64) = (values = [9; 5000], count = 5000);
+length_field_counts_items: (values: Array(u64, 5000), count: u64) = (values = [9; 5000], count = 5000);
 
 last = function (values: Array(u64, 5000)) -> u64 { values[4999] };
 
@@ -21,8 +21,8 @@ mentioned = function (done: List(Event), host: Host(done)) -> (host: Host(append
 };
 
 record = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
-    match last(values = counted.values) == 9 { .Yes { puts(text = "so is the array of a record"); } .No { puts(text = "the record's array is wrong"); } };
-    match count_of(pair = counted) == 5000 { .Yes { puts(text = "and its word is loaded"); } .No { puts(text = "the record's word is wrong"); } };
+    match last(values = length_field_counts_items.values) == 9 { .Yes { puts(text = "so is the array of a record"); } .No { puts(text = "the record's array is wrong"); } };
+    match count_of(pair = length_field_counts_items) == 5000 { .Yes { puts(text = "and its word is loaded"); } .No { puts(text = "the record's word is wrong"); } };
 };
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {

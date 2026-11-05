@@ -25,7 +25,7 @@ fn a_read_with_an_access_already_used_is_refused() {
 #[test]
 fn a_read_of_a_cell_that_is_empty_is_refused() {
     // `Full(content)` is proved by `.Full(value)`, which is a proof only of
-    // a content that is `.Init(value)`.
+    // a content that is `.Initialized(value)`.
     let (fm, id) = forms::local(Local::ReadEmpty);
     fm.refused(id, Why::Mismatch);
 }
@@ -68,7 +68,7 @@ fn an_end_with_the_access_of_another_cell_is_refused() {
 
 #[test]
 fn an_end_with_a_frame_mark_that_no_cell_gave_is_refused() {
-    // end = function (at: Ref(u64), mark: Frame(at), access: Access(at, .Uninit)) -> Unit {
+    // end = function (at: Pointer(u64), mark: Frame(at), access: Access(at, .Uninitialized)) -> Unit {
     //     end(mark, access)
     // };
     let mut fm = Fm::new();
@@ -133,7 +133,7 @@ fn a_cell_of_a_type_that_is_not_in_the_program_is_refused() {
 
 #[test]
 fn a_cell_bound_in_an_erased_function_is_refused() {
-    // same = function (n: u64) -> Eq(n, n) { x = cell(u64); .Refl };
+    // same = function (n: u64) -> Eq(n, n) { x = cell(u64); .Reflexivity };
     let mut fm = Fm::new();
     let u = fm.u64();
     let bindings = [("x", fm.cell_ty(u.clone()), here(cell(u.clone())))];
@@ -180,7 +180,7 @@ fn a_cast_whose_family_mentions_a_value_that_holds_a_token_is_accepted() {
 
 // ---- the address of a field ---------------------------------------------------
 
-/// `address = function (at: Ref(u64), p: Ref(Held(at))) -> Ref(u64) { p.<field>.ref };`
+/// `address = function (at: Pointer(u64), p: Pointer(Held(at))) -> Pointer(u64) { p.<field>.pointer };`
 fn address(number: u32) -> (Fm, lus_core::ids::GlobalId) {
     let mut fm = Fm::new();
     let u = fm.u64();
@@ -224,11 +224,11 @@ fn the_address_of_a_field_of_what_is_no_record_is_refused() {
 
 #[test]
 fn the_cell_of_a_field_that_mentions_another_is_not_a_cell_of_the_field_alone() {
-    // data = function (p: Ref(Buf), cap: u64) -> Ref(Rows(cap)) { p.data.ref };
+    // data = function (p: Pointer(Buf), cap: u64) -> Pointer(Rows(cap)) { p.data.ref };
     let mut fm = Fm::new();
     let u = fm.u64();
-    let params = [plain("p", fm.ref_of(E::Con(fm.buf))), plain("cap", u)];
-    let result = fm.ref_of(call(E::Global(fm.rows), &[v("cap")]));
+    let params = [plain("p", fm.ref_of(E::Con(fm.buf))), plain("capacity", u)];
+    let result = fm.ref_of(call(E::Global(fm.rows), &[v("capacity")]));
     let bindings = [("at", result.clone(), here(field(v("p"), 1)))];
     let id = fm.function("data", &params, result, block(&bindings, v("at")));
     fm.refused(id, Why::Mismatch);
@@ -307,7 +307,7 @@ fn a_mend_that_gives_the_token_of_an_earlier_cut_is_refused() {
 
 #[test]
 fn a_token_of_a_type_a_parameter_fills_in_is_not_fixed_by_its_type() {
-    // `K.Gate(0)` names no `extern` former: two tokens of it may differ,
+    // `K.Gate(0)` names no `external` former: two tokens of it may differ,
     // as two `A.Owned` of an allocator may (`lang.md` 2.10).
     let (fm, id) = forms::given_back(Tracked::Gate, Given::Another);
     fm.refused(id, Why::Mend);
@@ -343,7 +343,7 @@ fn a_mend_whose_content_is_ill_typed_in_an_erased_field_is_refused() {
 }
 
 /// ```text
-/// stuck = function (p: Ref(Point), held: ghost Content(Point), access: Access(p, held))
+/// stuck = function (p: Pointer(Point), held: ghost Content(Point), access: Access(p, held))
 ///     -> Access(p, held) {
 ///     c = cut(access);
 ///     mend(held, c.shell)
@@ -393,8 +393,8 @@ fn a_cut_below_part_1_of_a_content_that_holds_a_token_with_no_part_is_refused() 
 #[test]
 fn a_stake_comes_out_of_a_cut_below_part_1_scaled_by_the_part_of_the_cell() {
     // A `Stake` has a part (`lang.md` 2.10, 3.7), as an `Access` has. Below
-    // part 1 it is `part_of(part, 1)`, as the fixture writes it: its
-    // `part_of` has no body.
+    // part 1 it is `part_product(part, 1)`, as the fixture writes it: its
+    // `part_product` has no body.
     let part_of = Fm::new().c.part_of;
     let product = |outer: E, inner: E| call(E::Global(part_of), &[outer, inner]);
     let (fm, _) = forms::staked(whole(), whole());
@@ -415,8 +415,8 @@ fn a_tracked_field_that_comes_out_below_part_1_at_its_own_part_is_refused() {
 
 #[test]
 fn a_cut_bound_in_an_erased_binding_is_refused() {
-    // same = function (p: Ref(Point), old: ghost Point, access: ghost Access(p, old)) -> Eq(p, p) {
-    //     c = cut(access); .Refl
+    // same = function (p: Pointer(Point), old: ghost Point, access: ghost Access(p, old)) -> Eq(p, p) {
+    //     c = cut(access); .Reflexivity
     // };
     let mut fm = Fm::new();
     let u = fm.u64();
@@ -453,7 +453,7 @@ fn a_cut_bound_in_an_erased_binding_is_refused() {
 
 // ---- parts ---------------------------------------------------------------------
 
-/// `id = function (p: Ref(u64), held: ghost Content(u64), access: Access(p, held, <taken>))
+/// `id = function (p: Pointer(u64), held: ghost Content(u64), access: Access(p, held, <taken>))
 ///     -> Access(p, held, <given>) { access };`
 fn parts(taken: E, given: E) -> (Fm, lus_core::ids::GlobalId) {
     let mut fm = Fm::new();
@@ -570,7 +570,7 @@ fn the_fact_of_one_string_literal_is_no_fact_of_another() {
 
 // ---- the address of a constant -------------------------------------------------
 
-/// `Frozen(T, c.ref, .Init(value))` with `c: u64` a constant.
+/// `Frozen(T, c.pointer, .Initialized(value))` with `c: u64` a constant.
 fn frozen_constant(fm: &Fm, constant: GlobalId, value: E) -> E {
     let content = fm.init(fm.u64(), value);
     call(
@@ -718,18 +718,18 @@ fn the_bytes_of_a_string_literal_in_code_are_refused() {
 // ---- a form whose place states no type ----------------------------------------------
 
 /// The pieces the cut of an access to a `Buf` at `p` that holds `old` gives
-/// (`lang.md` 2.10): the access to the cell of `cap`, the access to the
-/// cell of `data`, whose type mentions `cap` and so is a some-type, and the
+/// (`lang.md` 2.10): the access to the cell of `capacity`, the access to the
+/// cell of `data`, whose type mentions `capacity` and so is a some-type, and the
 /// shell. With `swapped` the two accesses stand in the other order.
 fn pieces_of_a_buf(fm: &Fm, swapped: bool) -> E {
     let u = fm.u64();
     let ty = E::Con(fm.buf);
     let cell_ty = E::TupleTy(vec![
-        ("#cap".to_string(), Written::Ghost, u.clone()),
+        ("#capacity".to_string(), Written::Ghost, u.clone()),
         (
             "self".to_string(),
             Written::None,
-            call(E::Global(fm.rows), &[v("#cap")]),
+            call(E::Global(fm.rows), &[v("#capacity")]),
         ),
     ]);
     let old = fm.init(ty.clone(), v("old"));
@@ -744,13 +744,13 @@ fn pieces_of_a_buf(fm: &Fm, swapped: bool) -> E {
     let data = fm.access(cell_ty, field(v("p"), 1), held, whole());
     let shell = fm.shell(ty, v("p"), old, whole(), &[]);
     if swapped {
-        tuple_ty(&[("#data", data), ("#cap", cap), ("#shell", shell)])
+        tuple_ty(&[("#data", data), ("#capacity", cap), ("#shell", shell)])
     } else {
-        tuple_ty(&[("#cap", cap), ("#data", data), ("#shell", shell)])
+        tuple_ty(&[("#capacity", cap), ("#data", data), ("#shell", shell)])
     }
 }
 
-/// `split = function (p: Ref(Buf), old: ghost Buf, access: Access(p, old)) ->
+/// `split = function (p: Pointer(Buf), old: ghost Buf, access: Access(p, old)) ->
 /// <pieces> { <body> }`.
 fn over_a_buf(result: fn(&Fm) -> E, body: E) -> (Fm, GlobalId) {
     let mut fm = Fm::new();
@@ -789,9 +789,9 @@ fn a_cut_is_no_function_to_call() {
     fm.refused(id, Why::Arity);
 }
 
-/// `data_at = function (p: Ref(Buf)) -> Ref(<cell>) { p.data.ref }`: the
+/// `data_at = function (p: Pointer(Buf)) -> Pointer(<cell>) { p.data.pointer }`: the
 /// cell of `data` holds a `Rows(c)` at any `c`, the type of the field with
-/// `cap` left out (`lang.md` 2.3, 2.10): the tuple type of `cap`, erased,
+/// `capacity` left out (`lang.md` 2.3, 2.10): the tuple type of `capacity`, erased,
 /// and of the value, whose name `value` is. With no name the result says
 /// that the cell holds a `Rows(0)`.
 fn address_of_a_dependent_field(value: Option<&str>) -> (Fm, GlobalId) {
@@ -800,8 +800,8 @@ fn address_of_a_dependent_field(value: Option<&str>) -> (Fm, GlobalId) {
     let rows = |of: E| call(E::Global(fm.rows), &[of]);
     let cell_ty = match value {
         Some(value) => E::TupleTy(vec![
-            ("#cap".to_string(), Written::Ghost, u),
-            (value.to_string(), Written::None, rows(v("#cap"))),
+            ("#capacity".to_string(), Written::Ghost, u),
+            (value.to_string(), Written::None, rows(v("#capacity"))),
         ]),
         None => rows(lit(0)),
     };
@@ -825,14 +825,14 @@ fn the_address_of_a_dependent_field_is_no_address_of_the_field_at_one_value() {
 #[test]
 fn a_tuple_type_whose_value_is_not_named_self_is_a_record_and_no_some_type() {
     // A some-type is told by the name of its value, `self`, which no source
-    // writes (`lang.md` 2.3). `(cap: ghost u64, data: Rows(cap))` is a record
+    // writes (`lang.md` 2.3). `(capacity: ghost u64, data: Rows(capacity))` is a record
     // of two fields, whose cell is cut field by field, and the cell of
     // `data` is a cell of the some-type.
     let (fm, id) = address_of_a_dependent_field(Some("data"));
     fm.refused_for(id, Why::Mismatch);
 }
 
-/// `again = function (p: Ref(Point), old: ghost Point, access: Access(p, old))
+/// `again = function (p: Pointer(Point), old: ghost Point, access: Access(p, old))
 /// -> Access(p, old) { match cut(access) { (x, y, shell) { mend(old, shell,
 /// x, y) } } }`. A branch has a hypothesis between its scrutinee and what it
 /// matched (`lang.md` 2.6), and a cut stands in code only, so no type states
@@ -1046,8 +1046,8 @@ fn the_address_of_a_field_is_taken_only_where_its_constructor_is_visible() {
 // ---- a `match` on an address -------------------------------------------------------
 
 /// ```text
-/// woken = function (p: Ref(Seat), old: ghost Seat, access: Access(p, .Init(old)))
-///     -> Access(p, .Init(old)) {
+/// woken = function (p: Pointer(Seat), old: ghost Seat, access: Access(p, .Initialized(old)))
+///     -> Access(p, .Initialized(old)) {
 ///     r = read(p, access);
 ///     match p {          // the tag read through r.access
 ///         .Woke(ticks) { r.access }

@@ -1,9 +1,9 @@
 //! The allocators of `memory.lus` in the checker's memory (`lang.md` 2.15).
 //! `allocate` and `allocate_array` make a cell, or the cells of an array, empty,
-//! and give its address, the access to it and its `Alloc`: three symbols.
-//! The `Alloc` ends the cell, as a frame mark ends the cell of a local, so
-//! `deallocate` and `deallocate_array` end the cell their `Alloc` made. `resize_array`
-//! ends the array its `Alloc` made and makes one of the new count, with the
+//! and give its address, the access to it and its `Allocation`: three symbols.
+//! The `Allocation` ends the cell, as a frame mark ends the cell of a local, so
+//! `deallocate` and `deallocate_array` end the cell their `Allocation` made. `resize_array`
+//! ends the array its `Allocation` made and makes one of the new count, with the
 //! cells kept and the ones added empty. The `Heap` they take and give back
 //! is the token it was. An allocation never fails here: the bound on the
 //! memory is a limit of the compiler, not a `.None` or an `.Error`.
@@ -26,11 +26,11 @@ enum Call {
     Alloc,
     /// `allocate_array(T, state, count)`.
     AllocArray,
-    /// `free(T, state, at, access, alloc)`.
+    /// `free(T, state, at, access, allocation)`.
     Free,
-    /// `deallocate_array(T, n, state, at, access, alloc)`.
+    /// `deallocate_array(T, n, state, at, access, allocation)`.
     FreeArray,
-    /// `resize_array(T, n, state, at, cells, count, spare, access, alloc)`.
+    /// `resize_array(T, n, state, at, cells, count, spare, access, allocation)`.
     Resize,
 }
 
@@ -129,7 +129,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
 
     /// A new cell, or the `count` cells of an array, and what `allocate` or
     /// `allocate_array` gives of it: the `Heap` back, and `.Some` of the
-    /// address, the access and the `Alloc`.
+    /// address, the access and the `Allocation`.
     fn allocate(
         &mut self,
         id: GlobalId,
@@ -165,10 +165,10 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         Ok(Next::Go(Control::Return(given)))
     }
 
-    /// `resize_array`: the array its `Alloc` made ends, and a new one of
+    /// `resize_array`: the array its `Allocation` made ends, and a new one of
     /// `count` cells holds the first of its cells, the ones past its end
     /// empty. It gives the `Heap` back and `.Ok` of the new address, access
-    /// and `Alloc`.
+    /// and `Allocation`.
     fn resize(&mut self, id: GlobalId, args: &[Value], at: Origin) -> Result<Next, Refusal> {
         let stuck = |machine: &Self| Ok(Next::Stuck(machine.waiting(id, args.to_vec())));
         let ValueKind::Integer(_, count) = args[6].kind() else {
@@ -229,7 +229,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     }
 
     /// `.Some` of the tuple of `parts`, at the type the result of `id` on
-    /// `args` gives the field `made`.
+    /// `arguments` gives the field `made`.
     fn some(
         &mut self,
         id: GlobalId,
@@ -241,7 +241,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     }
 
     /// The first constructor of one field of the type the result of `id` on
-    /// `args` gives the field `made`, after the `Heap` that is the argument
+    /// `arguments` gives the field `made`, after the `Heap` that is the argument
     /// at `state`, given the tuple of `parts`: `.Some` of an `Option`, `.Ok`
     /// of a `Result`.
     fn first_of(

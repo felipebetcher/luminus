@@ -5,11 +5,11 @@
 // since the value is in the cell. So the record is given whole after, used
 // once, with the token it holds.
 
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
 Pair = linear type { Pair(c: Array(u64, 2), k: u64) };
 
-Box = linear type { Box(c: Array(u64, 2), at: Ref(u64), read: Access(at, .Init(5))) };
+Box = linear type { Box(c: Array(u64, 2), at: Pointer(u64), read: Access(at, .Initialized(5))) };
 
 // A cell of the array is read, and the record is given whole.
 first = function (b: Pair) -> (n: u64, b: Pair) {
@@ -25,13 +25,13 @@ first_of_box = function (b: Box) -> (n: u64, b: Box) {
 
 // A field is written, and the record is given whole.
 bump = function (b: Pair) -> (b: Pair) {
-    mut b.k = 7;
+    mutable b.k = 7;
     (b)
 };
 
 // A cell of the array is written, and the record is given whole: the cells
 // not written are those of the value in hand.
 poke = function (b: Pair) -> (b: Pair) {
-    mut b.c[1] = 9;
+    mutable b.c[1] = 9;
     (b)
 };

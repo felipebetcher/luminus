@@ -26,17 +26,17 @@ Halves = type {
 main = function (host: Host(.Nil)) -> Exited {
     // 0x0000000200000001: the low half holds 1 and the high half 2.
     word: u64 = 8589934593;
-    raw = bytes.bytes_of(at = word.ref);
+    raw = bytes.bytes_of(at = word.pointer);
     (values) = bytes.freeze_bytes(count = 8, at = raw);
-    halves = bytes.value_at(raw, T = Halves);
+    two_halves_sum_to_whole = bytes.value_at(raw, T = Halves);
 
     // Written as a u64, read as two u32.
-    (to = low) = convert(x = halves.low, sign = .Unsigned, width = .W64);
-    (to = high) = convert(x = halves.high, sign = .Unsigned, width = .W64);
+    (to = low) = convert(x = two_halves_sum_to_whole.low, sign = .Unsigned, width = .Bits64);
+    (to = high) = convert(x = two_halves_sum_to_whole.high, sign = .Unsigned, width = .Bits64);
 
     // Written as two u32, read as a u64: 0x0000000300000004.
-    mut halves.low = 4;
-    mut halves.high = 3;
+    mutable two_halves_sum_to_whole.low = 4;
+    mutable two_halves_sum_to_whole.high = 3;
     whole = word;
     (result = top) = shift_right(a = whole, b = 32);
     (result = bottom) = and(a = whole, b = 255);

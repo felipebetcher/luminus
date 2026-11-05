@@ -15,7 +15,7 @@
 //! variable once something in it was rebound: it is the constructor of its
 //! type applied to the fields as they are now, or, for a tuple, the tuple of
 //! them. That is what [`read_whole`] builds, and a type it makes fit may be
-//! the type at other parameters: `Vec(T, n)` comes back as `Vec(T, m)` when
+//! the type at other parameters: `ArrayList(T, n)` comes back as `ArrayList(T, m)` when
 //! the length was replaced.
 
 use lus_core::error::CoreError;
@@ -36,7 +36,7 @@ use crate::path::{self, Field, MAX_PATH, Selector};
 /// the reason `expr.rs` gives for any tuple (`lang.md` 2.13).
 const A_TUPLE_TAKES_ITS_TYPE: &str = "a tuple takes its type from where it is used";
 
-/// `mut v.f = e;`: the value is bound to a local with no surface name and
+/// `mutable v.f = e;`: the value is bound to a local with no surface name and
 /// the field becomes `Rebound`. The steps are the fields of `v` from the
 /// outside in; `body` is the rest of the block, which runs with the record
 /// opened, and the term is the binding around what it made.

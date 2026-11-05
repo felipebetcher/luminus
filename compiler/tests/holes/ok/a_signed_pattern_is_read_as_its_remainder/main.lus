@@ -1,12 +1,12 @@
 // `pattern(x)` has no rule of its own in lang.md 3.1, so it is computed, and
-// on a signed `x` it computes to `modulo(int(x), power_of_two(bits(width)))`, a call
+// on a signed `x` it computes to `modulo(integer(x), power_of_two(bits(width)))`, a call
 // of a function 3.1 names. That call is what is read: a remainder by `2^16`,
-// below it, with a quotient and the unknown of `int(x)`. The equations of
+// below it, with a quotient and the unknown of `integer(x)`. The equations of
 // `wrapping_convert` and `wrapping_difference` below are in scope at the hole of `x0 * 158`
 // and are read the same way.
 
-pub f = function (x0: u32, x2: i16) -> u32 {
-    (to = v1) = wrapping_convert(x = x0, sign = .Signed, width = .W16);
+public f = function (x0: u32, x2: i16) -> u32 {
+    (to = v1) = wrapping_convert(x = x0, sign = .Signed, width = .Bits16);
     (difference = v2) = wrapping_difference(a = v1, b = v1);
     match x0 < 174 {
         .Yes { x0 * 158 }
@@ -14,6 +14,6 @@ pub f = function (x0: u32, x2: i16) -> u32 {
     }
 };
 
-pub below = function (x: i16) -> pattern(x) < 65536 {
+public below = function (x: i16) -> pattern(x) < 65536 {
     _
 };

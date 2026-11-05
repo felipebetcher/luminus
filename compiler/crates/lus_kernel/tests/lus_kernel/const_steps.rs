@@ -1,14 +1,14 @@
-//! The one limit of steps of a `const` (`lang.md` 2.15): the checker and the
-//! kernel that checks it again count the same steps, and a `const` cut short
+//! The one limit of steps of a `constant` (`lang.md` 2.15): the checker and the
+//! kernel that checks it again count the same steps, and a `constant` cut short
 //! at 10,000,000 of them is refused. The kernel refuses it with `Why::Limit`,
-//! a limit of the compiler, whatever value form the `const` carries.
+//! a limit of the compiler, whatever value form the `constant` carries.
 //!
-//! The checker refuses such a `const` first, so the refusal is a program it
+//! The checker refuses such a `constant` first, so the refusal is a program it
 //! accepts, with one change made to its terms as a checker that was wrong
 //! would give them: the count of turns of a loop, with the value form it
 //! carries left as it was. The checker counts the steps of a turn, and the
 //! count changed to is one turn past the last that fits. At the last that
-//! fits, with its own value form, the kernel computes the `const` to its end.
+//! fits, with its own value form, the kernel computes the `constant` to its end.
 //!
 //! Each turn of the loop writes a local of a thousand cells whole, so a turn
 //! is a thousand steps and the limit is passed in few turns.
@@ -31,17 +31,17 @@ type Change<'a> = &'a (dyn Fn(&mut TermStore, &mut Signature, Find) + Sync);
 
 /// A loop of `turns` turns, each of which writes a local of a thousand
 /// cells whole, and which gives the number of the last turn.
-const CHURN: &str = "(Ref) = std.memory;
+const CHURN: &str = "(Pointer) = std.memory;
 
 big: Array(u64, 1000) = [0; 1000];
 
-churn = function (turns: const u64) -> const u64 {
+churn = function (turns: constant u64) -> constant u64 {
     loop (i: u64 = 0, last: u64 = 0) {
         .Yes = i < turns else {
             .No { last }
         };
         cells: Array(u64, 1000) = big;
-        mut cells[3] = i;
+        mutable cells[3] = i;
         got = cells[3];
         self(i = i + 1, last = got)
     }
@@ -70,7 +70,7 @@ fn elaborated<T: Send>(
     ask: impl FnOnce(&Elaboration, &[GlobalId], Find, NameOf) -> T + Send,
 ) -> T {
     let repo = lus_testkit::repo_root();
-    let dir = std::env::temp_dir().join(format!("lus-const-steps-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("lus-constant-steps-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     if let Err(error) = std::fs::create_dir_all(&dir) {
         panic!("cannot make {}: {error}", dir.display());
@@ -151,7 +151,7 @@ fn kernel_says(name: &str, text: &str, names: &[&str], change: Change) -> Vec<(S
     })
 }
 
-/// The term the one `const` in the body of `name` computes, and the value
+/// The term the one `constant` in the body of `name` computes, and the value
 /// form it carries.
 fn constant(store: &TermStore, signature: &Signature, name: GlobalId) -> (TermId, TermId) {
     let body = signature
@@ -163,7 +163,7 @@ fn constant(store: &TermStore, signature: &Signature, name: GlobalId) -> (TermId
         _ => None,
     });
     let [one] = found.as_slice() else {
-        panic!("one `const` is expected: {found:?}");
+        panic!("one `constant` is expected: {found:?}");
     };
     *one
 }
@@ -247,7 +247,7 @@ fn checker_steps(name: &str, text: &str, names: &[&str]) -> Vec<u64> {
 /// checker counts its steps.
 fn most_turns() -> u64 {
     let names = ["first", "second", "third"];
-    let steps = checker_steps("counted", &churned(&names), &names);
+    let steps = checker_steps("length_field_counts_items", &churned(&names), &names);
     let [first, second, third] = steps.as_slice() else {
         unreachable!("three constants");
     };
@@ -271,8 +271,8 @@ fn the_kernel_and_the_checker_have_one_limit_of_steps() {
 
 #[test]
 fn a_const_that_runs_past_the_limit_of_steps_is_refused_at_it() {
-    // `lang.md` 2.15: a `const` cut short at the limit is a limit of the
-    // compiler, `Why::Limit`, and not a `const` that computes to another
+    // `lang.md` 2.15: a `constant` cut short at the limit is a limit of the
+    // compiler, `Why::Limit`, and not a `constant` that computes to another
     // value than the one it carries.
     let text = churned(&["last"]);
     let names = ["churn", "last"];
@@ -305,7 +305,7 @@ fn a_const_that_ends_within_the_limit_of_steps_is_computed_to_its_end() {
     assert_eq!(accepted, Vec::new());
 }
 
-/// How many steps the kernel takes to compute the `const` in the body of
+/// How many steps the kernel takes to compute the `constant` in the body of
 /// each of `names` of `text`: the least limit it computes it within.
 fn kernel_steps(name: &str, text: &str, names: &[&str]) -> Vec<u64> {
     elaborated(name, text, |run, _, find, _| {
@@ -344,16 +344,16 @@ fn a_vector_const_takes_as_many_steps_in_the_kernel_as_in_the_checker() {
 
 k: u32 = 7;
 b: u8 = 9;
-first: u32x4 = const [k, 2, 3, 4];
-computed: u32x4 = const [k, k + 1, 3, k * 2];
-wide: u8x16 = const [b, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, b + 1];
+first: u32x4 = constant [k, 2, 3, 4];
+computed: u32x4 = constant [k, k + 1, 3, k * 2];
+wide: u8x16 = constant [b, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, b + 1];
 ";
     let names = ["first", "computed", "wide"];
     let checker = checker_steps("vector-checker", text, &names);
     let kernel = kernel_steps("vector-kernel", text, &names);
     // `first`: `k` unfolded, then four calls and their fields. `computed`:
-    // `k` three times, and `add_exact` and `mul_exact` each a call and a
-    // field. `wide`: `b` twice, `add_exact` and its field, sixteen calls and
+    // `k` three times, and `machine_integer_sum` and `machine_integer_product` each a call and a
+    // field. `wide`: `b` twice, `machine_integer_sum` and its field, sixteen calls and
     // their fields.
     assert_eq!(kernel, vec![9, 15, 36]);
     assert_eq!(kernel, checker);
@@ -366,9 +366,9 @@ fn a_float_const_takes_as_many_steps_in_the_kernel_as_in_the_checker() {
     let text = "(f64) = std.floats;
 
 x: f64 = 1.5;
-summed: f64 = const { 0.1 + 0.2 };
-chained: f64 = const { x * 2.0 + x };
-nested: f64 = const {
+summed: f64 = constant { 0.1 + 0.2 };
+chained: f64 = constant { x * 2.0 + x };
+nested: f64 = constant {
     a = x + 0.25;
     b = x - 0.25;
     a * b / 2.0

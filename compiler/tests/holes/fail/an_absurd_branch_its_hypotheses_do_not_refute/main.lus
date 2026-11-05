@@ -1,12 +1,12 @@
 // `absurd()` asks 3.1 for `Empty` from the hypotheses of its branch alone
-// (lang.md 2.6, 3.1). The hypothesis of `.LeRefl` says that `add(a, b)` is
+// (lang.md 2.6, 3.1). The hypothesis of `.LessOrEqualReflexive` says that `natural_sum(a, b)` is
 // one, which nothing contradicts, so the hole fails and its error lists the
 // hypothesis by the branch it comes from.
 // The marker is on the branch whose hole fails.
 
-pub maybe = function (a: Nat, b: Nat, proof: .Succ(.Zero) <= a + b) -> Nat {
+public maybe = function (a: Natural, b: Natural, proof: .Successor(.Zero) <= a + b) -> Natural {
     match proof {
-        .LeRefl { absurd() }   //~ ERROR LUS3001
-        .LeStep(rest) { .Zero }
+        .LessOrEqualReflexive { absurd() }   //~ ERROR LUS3001
+        .LessOrEqualStep(rest) { .Zero }
     }
 };

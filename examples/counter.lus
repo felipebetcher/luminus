@@ -17,23 +17,23 @@
 (Access) = std.memory;
 memory = std.memory;
 
-pub counter = memory.static(value = 0, T = u64);
+public counter = memory.static(value = 0, T = u64);
 
 // `value` is what the cell holds, found from the access. `now` is what it
 // holds after, found from the access that the write left.
 bump = function (
     value: ghost u64,
-    room: .Succ(value) < power_of_two(64),
+    room: .Successor(value) < power_of_two(64),
     access: Access(counter, value),
-) -> (now: ghost u64, next: nat(now) == .Succ(value), access: Access(counter, now)) {
-    mut counter.deref = counter.deref + 1;
+) -> (now: ghost u64, next: natural(now) == .Successor(value), access: Access(counter, now)) {
+    mutable counter.dereference = counter.dereference + 1;
 };
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
     bump();
     bump();
     bump();
-    count = counter.deref;
+    count = counter.dereference;
     match count == 3 {
         .Yes { puts(text = "the counter is 3"); }
         .No { puts(text = "the counter is wrong"); }

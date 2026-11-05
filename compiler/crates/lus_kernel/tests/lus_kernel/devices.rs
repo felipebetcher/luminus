@@ -30,12 +30,12 @@ const INVARIANT: &str = include_str!("../../../../../std/invariant.lus");
 /// back, two functions that a test rewrites, and `main`.
 const PROGRAM: &str = "\
 (Event, Host, Blocking) = std.effects;
-(Ref) = std.memory;
+(Pointer) = std.memory;
 (Device) = std.device;
 device = std.device;
 
-pub extern UART0: Ref(u64);
-pub extern UART1: Ref(u64);
+public external UART0: Pointer(u64);
+public external UART1: Pointer(u64);
 
 send = function (byte: u64, held: Device(UART0)) -> (held) {
     device.write(at = UART0, value = byte);
@@ -49,7 +49,7 @@ second = function (may: ghost Blocking, host: Host(.Nil)) -> (host: Host(_)) {
     (host)
 };
 
-pub main = function (host: Host(.Nil)) -> (host: Host(_)) {
+public main = function (host: Host(.Nil)) -> (host: Host(_)) {
     send(byte = 65);
     seen = device.read(at = UART0).got;
     device.write(at = UART1, value = seen);
@@ -300,7 +300,7 @@ fn a_device_of_another_address_than_its_type_says_is_refused() {
     );
 }
 
-/// Only a declared value whose type is a `Ref(T)` has a `Device`: a
+/// Only a declared value whose type is a `Pointer(T)` has a `Device`: a
 /// function is no register.
 #[test]
 fn a_device_of_what_is_no_declared_address_is_refused() {
@@ -374,20 +374,20 @@ fn a_device_whose_value_is_another_register_s_is_refused() {
 /// the result.
 const BLOCKS: &str = "\
 (Event, Host) = std.effects;
-(Ref) = std.memory;
+(Pointer) = std.memory;
 (Device) = std.device;
 device = std.device;
 
-pub Block = type { Block(status: u64, data: u64) };
-pub extern BLOCK: Ref(Block);
-pub extern OTHER: Ref(Block);
+public Block = type { Block(status: u64, data: u64) };
+public external BLOCK: Pointer(Block);
+public external OTHER: Pointer(Block);
 
 reset = function (held: Device(BLOCK)) -> (held) {
-    device.write(at = BLOCK.status.ref, value = 0);
+    device.write(at = BLOCK.status.pointer, value = 0);
 };
 
-pub main = function (host: Host(.Nil)) -> (host: Host(_)) {
-    device.write(at = BLOCK.data.ref, value = 1);
+public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    device.write(at = BLOCK.data.pointer, value = 1);
 };
 ";
 
@@ -491,10 +491,10 @@ fn the_tokens_main_holds_are_bound_in_any_order() {
     let text = "\
 (Event, Host) = std.effects;
 (Mask) = std.invariant;
-(Ref) = std.memory;
+(Pointer) = std.memory;
 (Device) = std.device;
-pub extern UART0: Ref(u64);
-pub main = function (host: Host(.Nil)) -> (host: Host(_)) {
+public external UART0: Pointer(u64);
+public main = function (host: Host(.Nil)) -> (host: Host(_)) {
 };
 ";
     assert_eq!(kernel_says_of(text, &|_, _, _| {}), Vec::new());
@@ -541,7 +541,7 @@ fn a_mask_stored_in_a_field_is_refused() {
 Keep = tracked type (thread: ThreadId, bound: Bound) {
     Keep(m: Unit, t: thread == thread, b: bound == bound),
 };
-pub main = function (host: Host(.Nil)) -> (host: Host(_)) {
+public main = function (host: Host(.Nil)) -> (host: Host(_)) {
 };
 ";
     assert_eq!(kernel_says_of(text, &|_, _, _| {}), Vec::new());

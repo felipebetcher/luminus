@@ -85,12 +85,12 @@ fn a_word_stands_before_any_expression() {
         "(def a (mark linear (tuple_type (binder x (type (name T))) (binder y (type (name T))))))",
     );
     same(
-        "a = linear Ref(x);",
-        "(def a (mark linear (call (name Ref) (arg (name x)))))",
+        "a = linear Pointer(x);",
+        "(def a (mark linear (call (name Pointer) (arg (name x)))))",
     );
     same(
-        "a = ghost const x;",
-        "(def a (mark ghost (const (name x))))",
+        "a = ghost constant x;",
+        "(def a (mark ghost (constant (name x))))",
     );
     same("a = free Self;", "(def a (mark free (self_type)))");
     // A block is a type expression too, and one of a single expression is
@@ -168,54 +168,54 @@ fn a_star_after_an_operand_is_the_product() {
 #[test]
 fn the_prefixes_come_in_their_order() {
     same(
-        "a = linear const x;",
-        "(def a (mark linear (const (name x))))",
+        "a = linear constant x;",
+        "(def a (mark linear (constant (name x))))",
     );
     same(
-        "a = tracked const x;",
-        "(def a (mark tracked (const (name x))))",
+        "a = tracked constant x;",
+        "(def a (mark tracked (constant (name x))))",
     );
-    same("a = free const T;", "(def a (mark free (const (name T))))");
+    same("a = free constant T;", "(def a (mark free (constant (name T))))");
 }
 
 #[test]
 fn a_prefix_out_of_order_says_the_order() {
-    syntax("a = const tracked x;", "write `tracked const e`");
-    syntax("a = const linear x;", "write `linear const e`");
-    syntax("a = const ghost x;", "write `ghost const e`");
-    syntax("a = const free T;", "write `free const e`");
+    syntax("a = constant tracked x;", "write `tracked constant e`");
+    syntax("a = constant linear x;", "write `linear constant e`");
+    syntax("a = constant ghost x;", "write `ghost constant e`");
+    syntax("a = constant free T;", "write `free constant e`");
 }
 
 #[test]
 fn a_prefix_written_twice_is_an_ordinary_error() {
     syntax(
         "a = tracked tracked x;",
-        "found `tracked`, expected `const` or an expression",
+        "found `tracked`, expected `constant` or an expression",
     );
     syntax(
-        "a = const const x;",
-        "found `const`, expected an expression",
+        "a = constant constant x;",
+        "found `constant`, expected an expression",
     );
-    // Two words never meet: a word takes `const` or an expression after it.
+    // Two words never meet: a word takes `constant` or an expression after it.
     syntax(
         "a = linear ghost x;",
-        "found `ghost`, expected `const` or an expression",
+        "found `ghost`, expected `constant` or an expression",
     );
 }
 
 #[test]
 fn a_prefix_binds_looser_than_a_postfix_and_tighter_than_an_operator() {
     same(
-        "a = const x.f[i];",
-        "(def a (const (index (path (name x) f) (name i))))",
+        "a = constant x.f[i];",
+        "(def a (constant (index (path (name x) f) (name i))))",
     );
     same(
-        "a = const f(x) + y;",
-        "(def a (binary + (const (call (name f) (arg (name x)))) (name y)))",
+        "a = constant f(x) + y;",
+        "(def a (binary + (constant (call (name f) (arg (name x)))) (name y)))",
     );
     same(
-        "a = x + const y;",
-        "(def a (binary + (name x) (const (name y))))",
+        "a = x + constant y;",
+        "(def a (binary + (name x) (constant (name y))))",
     );
 }
 
@@ -224,8 +224,8 @@ fn a_prefix_binds_looser_than_a_postfix_and_tighter_than_an_operator() {
 #[test]
 fn the_arrow_of_a_function_follows_its_parenthesis() {
     same(
-        "F = function (v: Ref(X)) -> R;",
-        "(def F (function (binder v (type (call (name Ref) (arg (name X))))) (result (name R))))",
+        "F = function (v: Pointer(X)) -> R;",
+        "(def F (function (binder v (type (call (name Pointer) (arg (name X))))) (result (name R))))",
     );
     syntax(
         "F = function (v: X -> Y) -> R;",
@@ -235,7 +235,7 @@ fn the_arrow_of_a_function_follows_its_parenthesis() {
 
 #[test]
 fn an_arrow_after_any_other_prefix_is_an_error() {
-    syntax("a = const x -> y;", "found `->`, expected `;`");
+    syntax("a = constant x -> y;", "found `->`, expected `;`");
     syntax("a = x -> y;", "found `->`, expected `;`");
 }
 
@@ -333,31 +333,31 @@ fn a_tuple_pattern_has_two_fields_or_one_that_binds_a_field() {
 fn a_path_is_never_a_pattern() {
     syntax(
         &in_block("a.b[i] = x;"),
-        "a path is not a pattern: a write is `mut x.f = e`",
+        "a path is not a pattern: a write is `mutable x.f = e`",
     );
     syntax(
         &in_block("a[0] = x;"),
-        "a path is not a pattern: a write is `mut x.f = e`",
+        "a path is not a pattern: a write is `mutable x.f = e`",
     );
     syntax(
         &in_block("(a.b, c) = x;"),
-        "a path is not a pattern: a write is `mut x.f = e`",
+        "a path is not a pattern: a write is `mutable x.f = e`",
     );
     syntax(
         &in_block("(c, a[0]) = x;"),
-        "a path is not a pattern: a write is `mut x.f = e`",
+        "a path is not a pattern: a write is `mutable x.f = e`",
     );
     syntax(
         &in_block(".Some(a.b) = x;"),
-        "a path is not a pattern: a write is `mut x.f = e`",
+        "a path is not a pattern: a write is `mutable x.f = e`",
     );
     syntax(
         "f = match x { a.b { 1 } };",
-        "a path is not a pattern: a write is `mut x.f = e`",
+        "a path is not a pattern: a write is `mutable x.f = e`",
     );
     syntax(
         "f = function (a.b) { 1 };",
-        "a path is not a pattern: a write is `mut x.f = e`",
+        "a path is not a pattern: a write is `mutable x.f = e`",
     );
 }
 
@@ -488,7 +488,7 @@ fn a_bracket_after_an_operand_is_an_index() {
 
 #[test]
 fn no_pattern_starts_with_a_bracket() {
-    let message = "`[a, ..rest]` is not a pattern: write `.Cons(a, rest)`";
+    let message = "`[a, ..rest]` is not a pattern: write `.Prepend(a, rest)`";
     syntax(&in_block("[a, b] = x;"), message);
     syntax("a = match x { [a] { a } };", message);
     syntax("a = function ([a]) { a };", message);
@@ -576,14 +576,14 @@ fn a_function_needs_its_parenthesis() {
 
 #[test]
 fn a_block_takes_no_statement_of_the_top_level() {
-    not_allowed(&in_block("pub x = 1;"), "`pub` is not allowed in a block");
+    not_allowed(&in_block("public x = 1;"), "`public` is not allowed in a block");
     not_allowed(
-        &in_block("pub x: T = 1;"),
-        "`pub` is not allowed in a block",
+        &in_block("public x: T = 1;"),
+        "`public` is not allowed in a block",
     );
     not_allowed(
-        &in_block("extern x: T;"),
-        "`extern` is not allowed in a block",
+        &in_block("external x: T;"),
+        "`external` is not allowed in a block",
     );
     not_allowed(
         &in_block("x: T;"),
@@ -663,7 +663,7 @@ fn an_equals_first_makes_a_binding() {
     );
     syntax(
         &in_block("x.f = e;"),
-        "a path is not a pattern: a write is `mut x.f = e`",
+        "a path is not a pattern: a write is `mutable x.f = e`",
     );
     same(
         &in_block("f(x == e);"),
@@ -704,12 +704,12 @@ fn a_statement_of_the_top_level_that_starts_with_a_name_is_a_definition() {
 #[test]
 fn a_scrutinee_takes_its_prefixes() {
     same(
-        "a = match v.ref { };",
+        "a = match v.pointer { };",
         "(def a (match (address_of (name v))))",
     );
     same(
-        "a = match const v.x { };",
-        "(def a (match (const (path (name v) x))))",
+        "a = match constant v.x { };",
+        "(def a (match (constant (path (name v) x))))",
     );
     same(
         "a = match f(x) == 0 { };",
@@ -763,8 +763,8 @@ fn a_loop_has_no_result_type() {
 #[test]
 fn constructors_are_separated_by_commas() {
     same(
-        "a = type { pub A, B(x: T): Self, };",
-        "(def a (type_def (ctor_decl (pub) A) (ctor_decl B (fields (binder x (type (name T)))) (type (self_type)))))",
+        "a = type { public A, B(x: T): Self, };",
+        "(def a (type_def (ctor_decl (public) A) (ctor_decl B (fields (binder x (type (name T)))) (type (self_type)))))",
     );
     syntax("a = type { A; B };", "constructors are separated by `,`");
     syntax("a = type { A B };", "found `B`, expected `,` or `}`");
@@ -787,24 +787,24 @@ fn as_binds_to_the_pattern_on_its_left_once() {
     syntax(&in_block("x as .A = v;"), "found `.`, expected a name");
 }
 
-// ---- rule 15: `pub` -----------------------------------------------------------------
+// ---- rule 15: `public` -----------------------------------------------------------------
 
 #[test]
 fn pub_stands_before_each_entry_of_a_module_pattern() {
     same(
-        "(pub a, pub b = c) = m;",
-        "(let (tuple (field_pat (pub) (name a)) (field_pat (pub) b (name c))) (name m))",
+        "(public a, public b = c) = m;",
+        "(let (tuple (field_pat (public) (name a)) (field_pat (public) b (name c))) (name m))",
     );
-    syntax("pub (a, b) = m;", "`pub` goes before each name");
+    syntax("public (a, b) = m;", "`public` goes before each name");
 }
 
 #[test]
 fn pub_below_the_top_level_is_not_allowed() {
-    let message = "`pub` in a pattern is not allowed below the top level";
-    not_allowed(&in_block("(pub a, b) = m;"), message);
-    not_allowed("a = match v { .A(pub x) { x } };", message);
-    not_allowed("((pub a, b), c) = m;", message);
-    not_allowed("a = function (pub x) { x };", message);
+    let message = "`public` in a pattern is not allowed below the top level";
+    not_allowed(&in_block("(public a, b) = m;"), message);
+    not_allowed("a = match v { .A(public x) { x } };", message);
+    not_allowed("((public a, b), c) = m;", message);
+    not_allowed("a = function (public x) { x };", message);
 }
 
 // ---- rule 17: the old spellings ------------------------------------------------------
@@ -862,12 +862,12 @@ fn a_tuple_type_and_the_parameters_of_a_type_take_a_trailing_comma() {
 #[test]
 fn the_last_expression_of_a_block_takes_no_statement_of_the_top_level() {
     not_allowed(
-        "f = function () { extern x: T };",
-        "`extern` is not allowed in a block",
+        "f = function () { external x: T };",
+        "`external` is not allowed in a block",
     );
     not_allowed(
-        "f = function () { pub x };",
-        "`pub` is not allowed in a block",
+        "f = function () { public x };",
+        "`public` is not allowed in a block",
     );
     not_allowed(
         "f = function () { x: T };",
@@ -882,23 +882,23 @@ fn the_last_expression_of_a_block_takes_no_statement_of_the_top_level() {
 #[test]
 fn pub_goes_before_a_name_only() {
     for source in [
-        "(pub _, c) = m;",
-        "(pub .A(x), c) = m;",
-        "(pub (a, b), c) = m;",
+        "(public _, c) = m;",
+        "(public .A(x), c) = m;",
+        "(public (a, b), c) = m;",
     ] {
-        syntax(source, "`pub` goes before each name");
+        syntax(source, "`public` goes before each name");
     }
-    let (_, diags) = run("(pub _, pub .A(x), pub (a, b), c) = m;");
+    let (_, diags) = run("(public _, public .A(x), public (a, b), c) = m;");
     let starts: Vec<u32> = diags.iter().map(|diag| diag.loc.span.start).collect();
     assert_eq!(starts, vec![1, 8, 19]);
     assert!(
         diags
             .iter()
-            .all(|diag| diag.message == "`pub` goes before each name")
+            .all(|diag| diag.message == "`public` goes before each name")
     );
     same(
-        "(pub a as b, c) = m;",
-        "(let (tuple (field_pat (pub) (as b (name a))) (field_pat (name c))) (name m))",
+        "(public a as b, c) = m;",
+        "(let (tuple (field_pat (public) (as b (name a))) (field_pat (name c))) (name m))",
     );
 }
 
@@ -906,7 +906,7 @@ fn pub_goes_before_a_name_only() {
 fn a_bracket_at_the_top_level_gives_the_message_of_a_list_pattern() {
     syntax(
         "[a] = m;",
-        "`[a, ..rest]` is not a pattern: write `.Cons(a, rest)`",
+        "`[a, ..rest]` is not a pattern: write `.Prepend(a, rest)`",
     );
     not_allowed("[a];", "an expression is not allowed at the top level");
 }
@@ -915,93 +915,93 @@ fn a_bracket_at_the_top_level_gives_the_message_of_a_list_pattern() {
 
 #[test]
 fn place_words_are_reserved() {
-    // 1. `deref`, `ref` and `mut` are reserved words.
-    let message = "found `deref`, expected a statement";
-    syntax("deref = 1;", message);
-    syntax("ref = 1;", "found `ref`, expected a statement");
-    syntax(&in_block("mut = 1;"), "found `=`, expected a name");
+    // 1. `dereference`, `pointer` and `mutable` are reserved words.
+    let message = "found `dereference`, expected a statement";
+    syntax("dereference = 1;", message);
+    syntax("pointer = 1;", "found `pointer`, expected a statement");
+    syntax(&in_block("mutable = 1;"), "found `=`, expected a name");
     syntax(
-        "a = type { A(deref: T) };",
-        "found `deref`, expected a name",
+        "a = type { A(dereference: T) };",
+        "found `dereference`, expected a name",
     );
     syntax(
-        "a = function (deref: u64);",
-        "found `deref`, expected a pattern",
+        "a = function (dereference: u64);",
+        "found `dereference`, expected a pattern",
     );
     // The near words are names.
     same("Refs = 1;", "(def Refs (number 1))");
     same("derefs = Mutt;", "(def derefs (name Mutt))");
-    // `Ref` is a name, the type former of `memory.lus`.
-    same("Ref = 1;", "(def Ref (number 1))");
+    // `Pointer` is a name, the type former of `memory.lus`.
+    same("Pointer = 1;", "(def Pointer (number 1))");
     same(
-        "a = f(Ref = 1);",
-        "(def a (call (name f) (arg Ref (number 1))))",
+        "a = f(Pointer = 1);",
+        "(def a (call (name f) (arg Pointer (number 1))))",
     );
 }
 
 #[test]
 fn a_word_goes_before_const_and_before_a_list() {
-    // 3. `const` before a type is a type, so a word goes before it.
+    // 3. `constant` before a type is a type, so a word goes before it.
     same(
-        "a = ghost const x;",
-        "(def a (mark ghost (const (name x))))",
+        "a = ghost constant x;",
+        "(def a (mark ghost (constant (name x))))",
     );
-    same("a = free const x;", "(def a (mark free (const (name x))))");
-    // `ref` and `mut` start no operand, and a list is an operand.
-    syntax("a = linear ref x;", "found `ref`, expected an expression");
-    syntax("a = linear mut x;", "found `mut`, expected an expression");
+    same("a = free constant x;", "(def a (mark free (constant (name x))))");
+    // `pointer` and `mutable` start no operand, and a list is an operand.
+    syntax("a = linear pointer x;", "found `pointer`, expected an expression");
+    syntax("a = linear mutable x;", "found `mutable`, expected an expression");
     same("a = ghost [x];", "(def a (mark ghost (list (name x))))");
 }
 
 #[test]
 fn deref_is_a_step_after_an_operand() {
-    // 4. `.deref`, a postfix.
-    same("a = p.deref;", "(def a (deref (name p)))");
+    // 4. `.dereference`, a postfix.
+    same("a = p.dereference;", "(def a (dereference (name p)))");
     same(
-        "a = p.deref.f[i];",
-        "(def a (index (path (deref (name p)) f) (name i)))",
+        "a = p.dereference.f[i];",
+        "(def a (index (path (dereference (name p)) f) (name i)))",
     );
     same(
-        "a = f(x).deref;",
-        "(def a (deref (call (name f) (arg (name x)))))",
+        "a = f(x).dereference;",
+        "(def a (dereference (call (name f) (arg (name x)))))",
     );
-    same("a = p.deref.deref;", "(def a (deref (deref (name p))))");
+    same("a = p.dereference.dereference;", "(def a (dereference (dereference (name p))))");
     // `.val` is an ordinary field again.
     same("a = p.val;", "(def a (path (name p) val))");
-    // No postfix after a primary that ends in `}`, `.deref` included.
-    syntax("a = { x }.deref;", "found `.`, expected `;`");
+    // No postfix after a primary that ends in `}`, `.dereference` included.
+    syntax("a = { x }.dereference;", "found `.`, expected `;`");
 }
 
 #[test]
 fn a_write_is_a_statement_of_its_own() {
-    // 5. `mut name step* = expr ;`.
+    // 5. `mutable name step* = expr ;`.
     same(
-        &in_block("mut x = 1;"),
+        &in_block("mutable x = 1;"),
         "(def f (lambda (body (block (write (name x) (number 1))))))",
     );
     same(
-        &in_block("mut x.f[i].deref.g = e;"),
-        "(def f (lambda (body (block (write (path (deref (index (path (name x) f) (name i))) g) (name e))))))",
+        &in_block("mutable x.f[i].dereference.g = e;"),
+        "(def f (lambda (body (block (write (path (dereference (index (path (name x) f) (name i))) g) (name e))))))",
     );
     same(
-        &in_block("mut w = y.ref;"),
+        &in_block("mutable w = y.pointer;"),
         "(def f (lambda (body (block (write (name w) (address_of (name y)))))))",
     );
-    // A statement that starts with `mut` is a write, and `mut` stands
+    // A statement that starts with `mutable` is a write, and `mutable` stands
     // nowhere else.
-    syntax(&in_block("mut x;"), "found `;`, expected `=`");
+    syntax(&in_block("mutable x;"), "found `;`, expected `=`");
     syntax(
-        &in_block("mut x -> T;"),
+        &in_block("mutable x -> T;"),
         "a write goes to a path: a name and its steps",
     );
-    syntax("a = mut x;", "found `mut`, expected an expression");
+    syntax("a = mutable x;", "found `mutable`, expected an expression");
     syntax(
-        &in_block("f(mut x);"),
-        "found `mut`, expected an expression",
+        &in_block("f(mutable x);"),
+        "found `mutable`, expected an expression",
     );
     // An `=` inside a bracket is a label of an argument, not a write.
     same(
-        &in_block("f(x.ref, n = 1);"),
+        &in_block("f(x.pointer, n = 1);"),
         "(def f (lambda (body (block (expr (call (name f) (arg (address_of (name x))) (arg n (number 1))))))))",
     );
 }
@@ -1009,22 +1009,22 @@ fn a_write_is_a_statement_of_its_own() {
 #[test]
 fn a_write_goes_to_a_path_and_to_a_block() {
     syntax(
-        &in_block("mut g(x).f = 1;"),
+        &in_block("mutable g(x).f = 1;"),
         "a write goes to a path: a name and its steps",
     );
-    syntax(&in_block("mut (x) = 1;"), "found `(`, expected a name");
-    syntax(&in_block("mut x.f = 1"), "found `}`, expected `;`");
+    syntax(&in_block("mutable (x) = 1;"), "found `(`, expected a name");
+    syntax(&in_block("mutable x.f = 1"), "found `}`, expected `;`");
     syntax(
-        &in_block("mut x.f = ;"),
+        &in_block("mutable x.f = ;"),
         "found `;`, expected an expression",
     );
-    not_allowed("mut x.f = 1;", "a write is not allowed at the top level");
+    not_allowed("mutable x.f = 1;", "a write is not allowed at the top level");
 }
 
 #[test]
 fn a_path_is_no_pattern_nested_in_another() {
     // 5. Nested in a tuple, a constructor or a branch.
-    let message = "a path is not a pattern: a write is `mut x.f = e`";
+    let message = "a path is not a pattern: a write is `mutable x.f = e`";
     syntax(&in_block("(a, x.f) = p;"), message);
     syntax(&in_block("(a, x[0]) = p;"), message);
     syntax(&in_block(".Pair(a, x.f) = p;"), message);
@@ -1103,17 +1103,17 @@ fn tracked_is_always_a_mark() {
     );
     // It stands where a mark does: first, and once.
     same(
-        "a = tracked const T;",
-        "(def a (mark tracked (const (name T))))",
+        "a = tracked constant T;",
+        "(def a (mark tracked (constant (name T))))",
     );
-    syntax("a = const tracked T;", "write `tracked const e`");
+    syntax("a = constant tracked T;", "write `tracked constant e`");
     syntax(
         "a = tracked tracked T;",
-        "found `tracked`, expected `const` or an expression",
+        "found `tracked`, expected `constant` or an expression",
     );
     syntax(
         "a = tracked ghost T;",
-        "found `ghost`, expected `const` or an expression",
+        "found `ghost`, expected `constant` or an expression",
     );
     // It binds looser than a postfix and tighter than an operator.
     same(
@@ -1148,8 +1148,8 @@ fn tracked_is_a_reserved_word() {
 fn a_word_is_a_prefix_wherever_an_operand_starts() {
     same("x: linear T;", "(def x (type (mark linear (name T))))");
     same(
-        "x: ghost const T;",
-        "(def x (type (mark ghost (const (name T)))))",
+        "x: ghost constant T;",
+        "(def x (type (mark ghost (constant (name T)))))",
     );
     // A word binds tighter than the product after its operand.
     same(
@@ -1184,122 +1184,122 @@ fn each_word_is_reserved() {
         );
     }
     // The near words are names.
-    same("freed = ghosts;", "(def freed (name ghosts))");
+    same("freeing_appends_cell_to_free_chain = ghosts;", "(def freeing_appends_cell_to_free_chain (name ghosts))");
     same("linearly = Free;", "(def linearly (name Free))");
 }
 
-// ---- the steps `.ref` and `.deref` ----------------------------------------------
+// ---- the steps `.pointer` and `.dereference` ----------------------------------------------
 
 #[test]
 fn ref_is_a_postfix_after_an_operand() {
-    same("a = x.ref;", "(def a (address_of (name x)))");
+    same("a = x.pointer;", "(def a (address_of (name x)))");
     same(
-        "a = point.x.ref;",
+        "a = point.x.pointer;",
         "(def a (address_of (path (name point) x)))",
     );
     same(
-        "a = buffer[i].ref;",
+        "a = buffer[i].pointer;",
         "(def a (address_of (index (name buffer) (name i))))",
     );
-    same("a = p.deref.ref;", "(def a (address_of (deref (name p))))");
-    same("a = x.ref.deref;", "(def a (deref (address_of (name x))))");
+    same("a = p.dereference.pointer;", "(def a (address_of (dereference (name p))))");
+    same("a = x.pointer.dereference;", "(def a (dereference (address_of (name x))))");
     same(
-        "a = f(x).ref;",
+        "a = f(x).pointer;",
         "(def a (address_of (call (name f) (arg (name x)))))",
     );
     same(
-        "a = swap(a = first.ref, b = second.ref);",
+        "a = swap(a = first.pointer, b = second.pointer);",
         "(def a (call (name swap) (arg a (address_of (name first))) (arg b (address_of (name second)))))",
     );
     // A postfix binds tighter than a prefix and than an operator.
     same(
-        "a = const table.ref;",
-        "(def a (const (address_of (name table))))",
+        "a = constant table.pointer;",
+        "(def a (constant (address_of (name table))))",
     );
     same(
-        "a = x.ref == y.ref;",
+        "a = x.pointer == y.pointer;",
         "(def a (binary == (address_of (name x)) (address_of (name y))))",
     );
 }
 
 #[test]
 fn ref_is_no_step_of_a_write() {
-    let told = "`.ref` is no step of a write: a write goes to a place";
-    syntax(&in_block("mut x.ref = 1;"), told);
-    syntax(&in_block("mut x.f.ref = 1;"), told);
-    syntax(&in_block("mut x[i].ref.f = 1;"), told);
-    // `.deref` is one, and `.ref` stands in the value.
+    let told = "`.pointer` is no step of a write: a write goes to a place";
+    syntax(&in_block("mutable x.pointer = 1;"), told);
+    syntax(&in_block("mutable x.f.pointer = 1;"), told);
+    syntax(&in_block("mutable x[i].pointer.f = 1;"), told);
+    // `.dereference` is one, and `.pointer` stands in the value.
     same(
-        &in_block("mut p.deref = q.ref;"),
-        "(def f (lambda (body (block (write (deref (name p)) (address_of (name q)))))))",
+        &in_block("mutable p.dereference = q.pointer;"),
+        "(def f (lambda (body (block (write (dereference (name p)) (address_of (name q)))))))",
     );
 }
 
 #[test]
 fn ref_is_no_step_of_a_pattern() {
-    let message = "a path is not a pattern: a write is `mut x.f = e`";
-    syntax(&in_block("x.ref = 1;"), message);
-    syntax(&in_block("(a, x.ref) = p;"), message);
-    syntax("a = match v { x.ref { 0 } };", message);
-    syntax("a = function (x.ref) { 0 };", message);
+    let message = "a path is not a pattern: a write is `mutable x.f = e`";
+    syntax(&in_block("x.pointer = 1;"), message);
+    syntax(&in_block("(a, x.pointer) = p;"), message);
+    syntax("a = match v { x.pointer { 0 } };", message);
+    syntax("a = function (x.pointer) { 0 };", message);
 }
 
 #[test]
 fn the_name_ref_and_the_step_ref_stand_side_by_side() {
-    // `Ref` is the name of the library, applied like any name.
-    same("a = Ref(T);", "(def a (call (name Ref) (arg (name T))))");
-    // `.ref` after an operand is the step, and `ref` stands after a dot
+    // `Pointer` is the name of the library, applied like any name.
+    same("a = Pointer(T);", "(def a (call (name Pointer) (arg (name T))))");
+    // `.pointer` after an operand is the step, and `pointer` stands after a dot
     // only.
-    same("a = p.ref;", "(def a (address_of (name p)))");
-    syntax("a = ref p;", "found `ref`, expected an expression");
+    same("a = p.pointer;", "(def a (address_of (name p)))");
+    syntax("a = pointer p;", "found `pointer`, expected an expression");
     same(
-        &in_block("at: Ref(u64) = x.ref;"),
-        "(def f (lambda (body (block (let (name at) (type (call (name Ref) (arg (name u64)))) (address_of (name x)))))))",
+        &in_block("at: Pointer(u64) = x.pointer;"),
+        "(def f (lambda (body (block (let (name at) (type (call (name Pointer) (arg (name u64)))) (address_of (name x)))))))",
     );
 }
 
 #[test]
 fn ref_is_a_name_and_a_step_after_a_dot() {
-    same("a = Ref(T);", "(def a (call (name Ref) (arg (name T))))");
+    same("a = Pointer(T);", "(def a (call (name Pointer) (arg (name T))))");
     same(
-        "pub extern Ref: function (T: Type) -> free Type;",
-        "(extern (pub) Ref (type (function (binder T (type (type))) (result (mark free (type))))))",
+        "public external Pointer: function (T: Type) -> free Type;",
+        "(external (public) Pointer (type (function (binder T (type (type))) (result (mark free (type))))))",
     );
     same(
-        "(Ref, Access) = std.memory;",
-        "(let (tuple (field_pat (name Ref)) (field_pat (name Access))) (path (name std) memory))",
+        "(Pointer, Access) = std.memory;",
+        "(let (tuple (field_pat (name Pointer)) (field_pat (name Access))) (path (name std) memory))",
     );
     same(
-        "(Access, Ref) = std.memory;",
-        "(let (tuple (field_pat (name Access)) (field_pat (name Ref))) (path (name std) memory))",
+        "(Access, Pointer) = std.memory;",
+        "(let (tuple (field_pat (name Access)) (field_pat (name Pointer))) (path (name std) memory))",
     );
-    same("Ref = 1;", "(def Ref (number 1))");
-    same("a = memory.Ref;", "(def a (path (name memory) Ref))");
+    same("Pointer = 1;", "(def Pointer (number 1))");
+    same("a = memory.Pointer;", "(def a (path (name memory) Pointer))");
     same(
-        "a = memory.Ref(T);",
-        "(def a (call (path (name memory) Ref) (arg (name T))))",
+        "a = memory.Pointer(T);",
+        "(def a (call (path (name memory) Pointer) (arg (name T))))",
     );
     // A mark goes before the name as before any name.
     same(
-        "a = ghost Ref(T);",
-        "(def a (mark ghost (call (name Ref) (arg (name T)))))",
+        "a = ghost Pointer(T);",
+        "(def a (mark ghost (call (name Pointer) (arg (name T)))))",
     );
     // Alone it is a name too.
-    same("a = Ref;", "(def a (name Ref))");
-    same("a = [Ref];", "(def a (list (name Ref)))");
+    same("a = Pointer;", "(def a (name Pointer))");
+    same("a = [Pointer];", "(def a (list (name Pointer)))");
 }
 
-// ---- `const` before a type ---------------------------------------------------------
+// ---- `constant` before a type ---------------------------------------------------------
 
 #[test]
 fn const_stands_before_a_type() {
     same(
-        "f: function (ord: const Ord(T), n: const u64);",
-        "(def f (type (function (binder ord (type (const (call (name Ord) (arg (name T)))))) (binder n (type (const (name u64)))))))",
+        "f: function (ord: constant Ord(T), n: constant u64);",
+        "(def f (type (function (binder ord (type (constant (call (name Ord) (arg (name T)))))) (binder n (type (constant (name u64)))))))",
     );
     same(
-        "f: function () -> const Heap;",
-        "(def f (type (function (result (const (name Heap))))))",
+        "f: function () -> constant Heap;",
+        "(def f (type (function (result (constant (name Heap))))))",
     );
 }
 
@@ -1406,12 +1406,12 @@ fn one_entry_binds_a_field_in_a_pattern_and_is_the_field_of_its_name_in_a_value(
 #[test]
 fn one_entry_stands_in_every_tuple_pattern() {
     same(
-        "(Ref) = std.memory;",
-        "(let (tuple (field_pat (name Ref))) (path (name std) memory))",
+        "(Pointer) = std.memory;",
+        "(let (tuple (field_pat (name Pointer))) (path (name std) memory))",
     );
     same(
-        "(pub heap) = std.memory;",
-        "(let (tuple (field_pat (pub) (name heap))) (path (name std) memory))",
+        "(public heap) = std.memory;",
+        "(let (tuple (field_pat (public) (name heap))) (path (name std) memory))",
     );
     same(
         &in_block(".Some(value = (at)) = made else { .None { 0 } };"),
@@ -1448,7 +1448,7 @@ fn as_names_the_pattern_of_a_plain_binding() {
 
 // ---- the operators -----------------------------------------------------------------
 
-/// The flat tree of `lhs op rhs`.
+/// The flat tree of `lhs operation rhs`.
 fn binary(op: &str, lhs: &str, rhs: &str) -> String {
     format!("(binary {op} {lhs} {rhs})")
 }
@@ -1606,8 +1606,8 @@ fn a_postfix_and_a_prefix_bind_tighter_than_every_operator() {
         "(def x (binary + (binary * (path (name a) b) (index (name c) (name i))) (call (name f) (arg (name d)))))",
     );
     same(
-        "x = const f(a) * b;",
-        "(def x (binary * (const (call (name f) (arg (name a)))) (name b)))",
+        "x = constant f(a) * b;",
+        "(def x (binary * (constant (call (name f) (arg (name a)))) (name b)))",
     );
 }
 

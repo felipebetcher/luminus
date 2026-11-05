@@ -18,12 +18,12 @@ bytes = std.bytes;
 
 main = function (host: Host(.Nil)) -> Exited {
     word: u64 = 0;
-    buffer = bytes.bytes_of(at = word.ref);
+    buffer = bytes.bytes_of(at = word.pointer);
     (piece) = memory.slice(at = buffer, from = 1, count = 4);
     (values) = bytes.freeze_bytes(count = 4, at = piece);
     field = bytes.value_at(raw = piece, T = Unaligned(u32));
-    mut field.deref = bytes.pack(item = 30);
-    length = bytes.unpack(item = field.deref);
-    (to = status) = convert(x = length, sign = .Unsigned, width = .W64);
+    mutable field.dereference = bytes.pack(item = 30);
+    length = bytes.unpack(item = field.dereference);
+    (to = status) = convert(x = length, sign = .Unsigned, width = .Bits64);
     exit(status)
 };

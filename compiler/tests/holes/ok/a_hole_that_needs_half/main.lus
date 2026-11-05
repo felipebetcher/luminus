@@ -1,17 +1,17 @@
 // `half` is interpreted: a hole reads `half(t)` as an unknown `h` with
 // `t - 2h >= 0` and `2h + 1 - t >= 0`, and no case (lang.md 3.1).
 // The one hole is `smaller`, which the call leaves out (lang.md 2.3). Its
-// goal is `Lt(half(nat(n)), nat(n))` and it reads the hypothesis `positive`,
+// goal is `NaturalLess(half(natural(n)), natural(n))` and it reads the hypothesis `handles_are_positive`,
 // which is what rules out `n` being zero.
 
 shrinks = function (
     n: u64,
-    positive: 0 < nat(n),
+    handles_are_positive: 0 < natural(n),
     smaller: half(n) < n,
 ) -> u64 {
     n
 };
 
-pub probe = function (n: u64, positive: 0 < nat(n)) -> u64 {
-    shrinks(n, positive = positive)
+public probe = function (n: u64, handles_are_positive: 0 < natural(n)) -> u64 {
+    shrinks(n, handles_are_positive = handles_are_positive)
 };

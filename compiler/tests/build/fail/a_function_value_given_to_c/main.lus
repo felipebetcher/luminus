@@ -6,8 +6,8 @@
 
 Holder = (run: function (n: u64) -> u64, n: u64);
 
-extern apply: function (f: function (n: u64) -> u64) -> u64;
-extern apply_held: function (holder: Holder) -> u64;
+external apply: function (f: function (n: u64) -> u64) -> u64;
+external apply_held: function (holder: Holder) -> u64;
 
 one = function (n: u64) -> u64 { n };
 
@@ -19,6 +19,6 @@ held = function (n: u64) -> u64 {
     apply_held(holder = (run = one, n))   //~ ERROR LUS6011
 };
 
-pub main = function (host: Host(.Nil)) -> Exited {
+public main = function (host: Host(.Nil)) -> Exited {
     exit(status = xor(a = alone(n = 1), b = held(n = 2)).result)
 };

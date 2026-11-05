@@ -42,7 +42,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Ok(value = (rt = again)) = driver.block_on(fut = naps(file = f, until, open = o), at = cell, rt = here, D = inline) else {
         .Error(reason) { .Error(reason) }
     };
-    (got = (n = k, open = back)) = memory.move_out(at = cell.result.ref);
+    (got = (n = k, open = back)) = memory.move_out(at = cell.result.pointer);
     match k == 1 {
         .Yes { puts(text = "the parent gave the child's count and the listener back"); }
         .No { puts(text = "the parent gave another count"); }

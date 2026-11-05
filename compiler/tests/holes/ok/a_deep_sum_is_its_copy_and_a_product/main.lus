@@ -1,9 +1,9 @@
 // `sum(n, x)` is `x` added to itself `n` times, and `other` is the same
 // function written again. On a closed `n` and an `x` that is not closed,
-// each call computes to a `match` of `add` that waits on `x`, and each
+// each call computes to a `match` of `natural_sum` that waits on `x`, and each
 // such `match` holds the call on one less (lang.md 2.11).
 //
-// `same` is `.Refl`, so the two sides convert (lang.md 2.3). The two
+// `same` is `.Reflexivity`, so the two sides convert (lang.md 2.3). The two
 // calls on one less are met again under each `match` above them, and are
 // compared once, so the work grows with `n` and not as `2^n`.
 //
@@ -12,26 +12,26 @@
 // tested once for a closed number, so the reading grows with `n` and stays
 // far from the limit of LUS9002 (lang.md section 8).
 
-(Nat, Equal) = std.prelude;
+(Natural, Equal) = std.prelude;
 
-sum = function (n: Nat, x: Nat) -> Nat {
+sum = function (n: Natural, x: Natural) -> Natural {
     match n {
         .Zero { x }
-        .Succ(m) { self(m, x) + x }
+        .Successor(m) { self(m, x) + x }
     }
 };
 
-other = function (n: Nat, x: Nat) -> Nat {
+other = function (n: Natural, x: Natural) -> Natural {
     match n {
         .Zero { x }
-        .Succ(m) { self(m, x) + x }
+        .Successor(m) { self(m, x) + x }
     }
 };
 
-same = function (x: Nat) -> sum(64, x) == other(64, x) {
-    .Refl
+same = function (x: Natural) -> sum(64, x) == other(64, x) {
+    .Reflexivity
 };
 
-times = function (x: Nat) -> sum(256, x) == 257 * x {
+times = function (x: Natural) -> sum(256, x) == 257 * x {
     _
 };

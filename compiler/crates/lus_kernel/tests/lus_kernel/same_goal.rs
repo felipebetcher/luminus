@@ -4,7 +4,7 @@
 //! so the names each hole was decided under do not count, nor what each
 //! used.
 //!
-//! Every term here stands under two variables of type `Nat`, `x` and then
+//! Every term here stands under two variables of type `Natural`, `x` and then
 //! `y`.
 
 use crate::fixture;
@@ -17,7 +17,7 @@ use lus_kernel::eval::eval;
 use lus_kernel::value::{Env, Value};
 use lus_kernel::{Kernel, Refusal};
 
-/// The fixture with `add`, declared with no body.
+/// The fixture with `natural_sum`, declared with no body.
 struct Holes {
     fx: Fx,
     add: GlobalId,
@@ -29,7 +29,7 @@ fn holes() -> Holes {
     let a = fx.many("a", nat);
     let b = fx.many("b", nat);
     let two = fx.b.pi(&[a, b], nat);
-    let add = fx.b.declare("add", two);
+    let add = fx.b.declare("natural_sum", two);
     Holes { fx, add }
 }
 
@@ -38,8 +38,8 @@ const X: u32 = 1;
 const Y: u32 = 0;
 
 impl Holes {
-    /// A hole decided under `locals` names of type `Nat`, whose goal is
-    /// `function (locals) -> Le(a, add(a, more))` with `a` the first of
+    /// A hole decided under `locals` names of type `Natural`, whose goal is
+    /// `function (locals) -> NaturalLessOrEqual(a, natural_sum(a, more))` with `a` the first of
     /// them.
     fn hole(&mut self, locals: u32, more: u64, evidence: Option<Evidence>) -> TermId {
         let nat = self.fx.nat_ty();
@@ -79,7 +79,7 @@ fn some_evidence() -> Option<Evidence> {
 #[test]
 fn two_holes_of_one_goal_under_two_scopes_are_one_term() {
     // One is decided under `x` alone and the other under `x` and `y`: both
-    // prove `Le(x, add(x, 1))`.
+    // prove `NaturalLessOrEqual(x, natural_sum(x, 1))`.
     let mut holes = holes();
     let narrow = holes.hole(1, 1, None);
     let wide = holes.hole(2, 1, None);
@@ -101,7 +101,7 @@ fn what_a_hole_used_does_not_count() {
 
 #[test]
 fn two_holes_whose_goals_differ_are_two_terms() {
-    // `Le(x, add(x, 1))` against `Le(x, add(x, 2))`, under one scope.
+    // `NaturalLessOrEqual(x, natural_sum(x, 1))` against `NaturalLessOrEqual(x, natural_sum(x, 2))`, under one scope.
     let mut holes = holes();
     let one = holes.hole(1, 1, None);
     let two = holes.hole(1, 2, None);
@@ -117,7 +117,7 @@ fn two_holes_whose_goals_differ_are_two_terms() {
 #[test]
 fn one_hole_at_two_values_is_two_terms() {
     // The goal is the type at what the hole is applied to: at `x` it is
-    // `Le(x, add(x, 1))` and at `y` it is `Le(y, add(y, 1))`.
+    // `NaturalLessOrEqual(x, natural_sum(x, 1))` and at `y` it is `NaturalLessOrEqual(y, natural_sum(y, 1))`.
     let mut holes = holes();
     let hole = holes.hole(1, 1, None);
     let left = holes.at(hole, &[X]);

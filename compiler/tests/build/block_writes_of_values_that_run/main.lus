@@ -6,25 +6,25 @@
 
 xored = function (a: u64, b: u64) -> u64 {
     x: u64 = 0;
-    { mut x = xor(a, b).result; };
+    { mutable x = xor(a, b).result; };
     x
 };
 
 summed = function (a: u64, b: u64, ok: a + b < power_of_two(64)) -> u64 {
     x: u64 = 0;
-    { mut x = a + b; };
+    { mutable x = a + b; };
     x
 };
 
 picked = function (c: Option(u64), a: u64) -> u64 {
     x: u64 = 1;
-    { match c { .Some { mut x = a; } .None { } }; };
+    { match c { .Some { mutable x = a; } .None { } }; };
     x
 };
 
 exited = function (c: Option(u64), a: u64) -> u64 {
     x: u64 = a;
-    y: u64 = { .Some(value = v) = c else { .None { xor(a, b = 1).result } }; mut x = v; xor(a = v, b = 2).result };
+    y: u64 = { .Some(value = v) = c else { .None { xor(a, b = 1).result } }; mutable x = v; xor(a = v, b = 2).result };
     xor(a = x, b = y).result
 };
 

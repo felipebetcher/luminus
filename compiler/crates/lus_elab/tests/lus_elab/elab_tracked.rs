@@ -18,12 +18,12 @@ use lus_elab::{dump, passes, top};
 use lus_testkit::{repo_root, snapshot};
 
 /// The prelude, as the library writes it.
-const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-     pub Unit = free type { pub Unit };\n\
-     pub Equal = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };\n";
+const PRELUDE: &str = "public Natural = type { public Zero, public Successor(predecessor: Self) };\n\
+     public Unit = free type { public Unit };\n\
+     public Equal = type (T: Type, left: T, right: T) { public Reflexivity: Self(left, left) };\n";
 
 /// The machine: `u64` and one value of it.
-const MACHINE: &str = crate::machine!("pub one: u64 = 1;\n");
+const MACHINE: &str = crate::machine!("public one: u64 = 1;\n");
 
 /// The library of tokens.
 ///
@@ -34,19 +34,19 @@ const MACHINE: &str = crate::machine!("pub one: u64 = 1;\n");
 /// whose `seal` is of class `free`. `List` is a `ghost type`, which a binder holds
 /// `tracked` to hold tokens in it. `Access` is a token over two erased
 /// values, and `Two` is a type of two constructors and no field.
-const TOKENS: &str = "pub extern Token: tracked Type;\n\
-     pub extern Fact: ghost Type;\n\
-     pub Above = ghost type { Last(n: Nat), More(n: Nat, rest: Self) };\n\
-     pub Part = ghost type { Whole(n: Nat), Frac(whole: Nat, rest: Above) };\n\
-     pub extern Access: function (at: u64, part: Part) -> tracked Type;\n\
-     pub extern make: tracked function () -> (token: Token);\n\
-     pub extern take: tracked function (token: Token);\n\
-     pub extern freeze: tracked function (token: Token) -> Fact;\n\
-     pub extern spend: function (token: Token, x: u64) -> u64;\n\
-     pub pass = tracked function (token: Token) -> (token) { (token) };\n\
-     pub Box = tracked type { pub Box(token: Token, seal: u64) };\n\
-     pub List = ghost type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };\n\
-     pub Two = type { pub Left, pub Right };\n";
+const TOKENS: &str = "public external Token: tracked Type;\n\
+     public external Fact: ghost Type;\n\
+     public Above = ghost type { Last(n: Natural), More(n: Natural, rest: Self) };\n\
+     public Part = ghost type { Whole(n: Natural), Fraction(whole: Natural, rest: Above) };\n\
+     public external Access: function (at: u64, part: Part) -> tracked Type;\n\
+     public external make: tracked function () -> (token: Token);\n\
+     public external take: tracked function (token: Token);\n\
+     public external freeze: tracked function (token: Token) -> Fact;\n\
+     public external spend: function (token: Token, x: u64) -> u64;\n\
+     public pass = tracked function (token: Token) -> (token) { (token) };\n\
+     public Box = tracked type { public Box(token: Token, seal: u64) };\n\
+     public List = ghost type (T: Type) { public Nil, public Prepend(head: T, tail: Self(T)) };\n\
+     public Two = type { public Left, public Right };\n";
 
 /// The names of the library a test writes bare.
 const NAMES: &str =
@@ -139,7 +139,7 @@ fn the_library_declares_its_tokens_and_what_takes_them() {
     let out = run("");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     snapshot(&snapshot_path("library.core"), &out.library);
-    assert!(out.library.contains("extern Token : tracked Type"));
+    assert!(out.library.contains("external Token : tracked Type"));
     assert!(out.library.contains("roles take(token found)"));
     assert!(out.library.contains("roles spend(token found, x named)"));
     assert!(
@@ -202,7 +202,7 @@ fn a_zero_type_held_tracked_is_taken_apart() {
         "drain = tracked function (tokens: tracked List(Token)) {\n\
          \x20   match tokens {\n\
          \x20       .Nil { }\n\
-         \x20       .Cons(head, tail) { take(token = head); self(tokens = tail); }\n\
+         \x20       .Prepend(head, tail) { take(token = head); self(tokens = tail); }\n\
          \x20   }\n\
          };\n",
     );
@@ -218,7 +218,7 @@ fn a_field_of_a_zero_type_held_tracked_is_used_once() {
         "leak = tracked function (tokens: tracked List(Token)) {\n\
          \x20   match tokens {\n\
          \x20       .Nil { }\n\
-         \x20       .Cons(head, tail) { self(tokens = tail); }\n\
+         \x20       .Prepend(head, tail) { self(tokens = tail); }\n\
          \x20   }\n\
          };\n",
     );
@@ -233,7 +233,7 @@ fn a_proposition_over_tokens_with_its_fields_erased_is_a_fact() {
         "a_proposition_over_tokens_with_its_fields_erased_is_a_fact",
         "All = ghost type (tokens: List(Token)) {\n\
          \x20   Done: Self(.Nil),\n\
-         \x20   More(head: ghost Token, rest: ghost List(Token), more: Self(rest)): Self(.Cons(head, rest)),\n\
+         \x20   More(head: ghost Token, rest: ghost List(Token), more: Self(rest)): Self(.Prepend(head, rest)),\n\
          };\n\
          keep = tracked function (tokens: tracked List(Token), all: All(tokens))\n\
          \x20   -> (rest: tracked List(Token), one: All(rest), two: All(rest)) {\n\
@@ -250,7 +250,7 @@ fn a_proposition_over_tokens_with_its_fields_erased_is_a_fact() {
 fn a_proposition_over_tokens_with_a_field_not_erased_is_counted() {
     let out = run("All = ghost type (tokens: List(Token)) {\n\
          \x20   Done: Self(.Nil),\n\
-         \x20   More(head: ghost Token, rest: List(Token), more: Self(rest)): Self(.Cons(head, rest)),\n\
+         \x20   More(head: ghost Token, rest: List(Token), more: Self(rest)): Self(.Prepend(head, rest)),\n\
          };\n\
          keep = tracked function (tokens: tracked List(Token), all: All(tokens))\n\
          \x20   -> (rest: tracked List(Token), one: All(rest)) {\n\
@@ -283,13 +283,13 @@ fn a_copyable_field_of_a_tracked_type_is_only_mentioned() {
 fn a_tracked_binder_at_a_copyable_instance_only_mentions_the_value() {
     accepted(
         "a_tracked_binder_at_a_copyable_instance_only_mentions_the_value",
-        "extern hold: function (T: Type, x: tracked T) -> u64;\n\
-         extern consume: function (a: linear u64, b: u64) -> u64;\n\
+        "external hold: function (T: Type, x: tracked T) -> u64;\n\
+         external consume: function (a: linear u64, b: u64) -> u64;\n\
          copyable = function (y: linear u64) -> u64 {\n\
          \x20   r = hold(x = y);\n\
          \x20   consume(a = y, b = r)\n\
          };\n\
-         erased = function (n: Nat) -> u64 { hold(x = n) };\n",
+         erased = function (n: Natural) -> u64 { hold(x = n) };\n",
     );
 }
 
@@ -317,7 +317,7 @@ fn a_binder_written_one_at_an_instance_not_in_the_program_is_refused() {
     let out = refused(
         "a_binder_written_one_at_an_instance_not_in_the_program_is_refused",
         "LUS2019",
-        "extern once: function (T: Type, x: linear T) -> u64;\n\
+        "external once: function (T: Type, x: linear T) -> u64;\n\
          token = function (t: Token) -> u64 { once(x = t) };\n",
     );
     assert!(
@@ -325,8 +325,8 @@ fn a_binder_written_one_at_an_instance_not_in_the_program_is_refused() {
         "{}",
         out.text
     );
-    let out = run("extern once: function (T: Type, x: linear T) -> u64;\n\
-         erased = function (n: Nat) -> u64 { once(x = n) };\n\
+    let out = run("external once: function (T: Type, x: linear T) -> u64;\n\
+         erased = function (n: Natural) -> u64 { once(x = n) };\n\
          copyable = function (y: u64) -> u64 { once(x = y) };\n");
     assert_eq!(out.codes, vec!["LUS2019".to_string()], "{}", out.text);
     assert!(out.text.contains("of class `ghost`"), "{}", out.text);
@@ -402,7 +402,7 @@ fn a_pattern_of_one_bare_entry_binds_the_field_of_that_name() {
     accepted(
         "a_pattern_of_one_bare_entry_binds_the_field_of_that_name",
         "Is = type (x: u64) { Is };\n\
-         pair = function (x: u64) -> (got: u64, same: got == x) { (got = x, same = .Refl) };\n\
+         pair = function (x: u64) -> (got: u64, same: got == x) { (got = x, same = .Reflexivity) };\n\
          first = function (x: u64) -> u64 { (got) = pair(x); got };\n\
          facts = function (x: u64) -> ghost (a: Is(x), b: Is(x)) { (.Is, .Is) };\n\
          second = function (x: u64) -> Is(x) { (b) = facts(x = x); b };\n\
@@ -418,7 +418,7 @@ fn a_pattern_of_one_bare_entry_that_names_no_field_is_refused() {
     refused(
         "a_pattern_of_one_bare_entry_that_names_no_field_is_refused",
         "LUS2011",
-        "pair = function (x: u64) -> (got: u64, same: got == x) { (got = x, same = .Refl) };\n\
+        "pair = function (x: u64) -> (got: u64, same: got == x) { (got = x, same = .Reflexivity) };\n\
          first = function (x: u64) -> u64 { (gto) = pair(x); x };\n",
     );
 }
@@ -501,10 +501,10 @@ fn a_call_of_an_action_known_only_by_a_later_body_is_bound_in_front() {
 fn a_call_that_gives_a_value_of_class_one_is_bound_in_front() {
     let out = accepted(
         "a_call_that_gives_a_value_of_class_one_is_bound_in_front",
-        "extern Handle: linear Type;\n\
-         extern open: function (x: u64) -> Handle;\n\
-         extern close: function (h: Handle) -> u64;\n\
-         extern both: function (x: u64) -> (h: Handle, n: u64);\n\
+        "external Handle: linear Type;\n\
+         external open: function (x: u64) -> Handle;\n\
+         external close: function (h: Handle) -> u64;\n\
+         external both: function (x: u64) -> (h: Handle, n: u64);\n\
          argument = function (x: u64) -> u64 { close(h = open(x)) };\n\
          head = function (x: u64) -> u64 { close(h = both(x).h) };\n\
          scrutinee = function (x: u64) -> u64 {\n\
@@ -558,7 +558,7 @@ fn a_call_through_a_function_value_inside_an_expression_is_bound_in_front() {
 fn a_type_former_with_a_parameter_used_once_is_an_erased_callee() {
     let out = accepted(
         "a_type_former_with_a_parameter_used_once_is_an_erased_callee",
-        "extern Handle: linear Type;\n\
+        "external Handle: linear Type;\n\
          Kept = ghost type (h: Handle, n: u64) { Kept(same: n == n) };\n\
          keep = function (h: ghost Handle, n: u64, kept: Kept(h, n)) -> Kept(h, n) { kept };\n",
     );
@@ -659,7 +659,7 @@ fn a_state_of_a_loop_is_held_tracked() {
     accepted(
         "a_state_of_a_loop_is_held_tracked",
         "held = function (n: u64, token: Token) -> (token) {\n\
-         \x20   loop (left: u64 = n, tokens: tracked List(Token) = .Cons(token, .Nil)) unbounded {\n\
+         \x20   loop (left: u64 = n, tokens: tracked List(Token) = .Prepend(token, .Nil)) unbounded {\n\
          \x20       self(left, tokens = tokens)\n\
          \x20   }\n\
          };\n",
@@ -700,7 +700,7 @@ fn tracked_on_a_copyable_type_says_to_write_zero() {
     let out = refused(
         "tracked_on_a_copyable_type_says_to_write_zero",
         "LUS2018",
-        "extern held: function (x: tracked u64) -> u64;\n",
+        "external held: function (x: tracked u64) -> u64;\n",
     );
     assert!(out.text.contains("write `ghost u64`"), "{}", out.text);
 }
@@ -711,7 +711,7 @@ fn tracked_on_a_token_type_says_nothing() {
     refused(
         "tracked_on_a_token_type_says_nothing",
         "LUS2018",
-        "extern held: function (x: tracked Token) -> u64;\n",
+        "external held: function (x: tracked Token) -> u64;\n",
     );
 }
 
@@ -721,7 +721,7 @@ fn many_on_a_token_type_is_refused() {
     refused(
         "many_on_a_token_type_is_refused",
         "LUS2018",
-        "extern held: function (x: free Token) -> u64;\n",
+        "external held: function (x: free Token) -> u64;\n",
     );
 }
 
@@ -731,7 +731,7 @@ fn one_on_a_token_type_is_refused() {
     refused(
         "one_on_a_token_type_is_refused",
         "LUS2018",
-        "extern held: function (x: linear Token) -> u64;\n",
+        "external held: function (x: linear Token) -> u64;\n",
     );
 }
 
@@ -756,8 +756,8 @@ fn an_argument_of_the_wrong_sort_is_refused() {
         "an_argument_of_the_wrong_sort_is_refused",
         "LUS2019",
         "Holder = type (P: tracked Type) { Holder(inside: ghost P) };\n\
-         extern fits: Holder(Token);\n\
-         extern wrong: Holder(u64);\n",
+         external fits: Holder(Token);\n\
+         external wrong: Holder(u64);\n",
     );
 }
 
@@ -768,7 +768,7 @@ fn a_default_on_a_token_is_refused() {
     refused(
         "a_default_on_a_token_is_refused",
         "LUS2022",
-        "extern both: function (first: Token, second: Token = first) -> u64;\n",
+        "external both: function (first: Token, second: Token = first) -> u64;\n",
     );
 }
 
@@ -779,7 +779,7 @@ fn a_top_level_token_is_refused() {
     refused(
         "a_top_level_token_is_refused",
         "LUS2031",
-        "extern spare: Token;\n",
+        "external spare: Token;\n",
     );
 }
 
@@ -837,7 +837,7 @@ fn a_bare_result_entry_that_names_no_parameter_is_refused() {
 /// given a type, and a function whose result nothing reduces.
 const FORMERS: &str = "Fits = type (P: tracked Type) { Fits(inside: ghost P) };\n\
      Proof = type (P: ghost Type) { Proof(inside: P) };\n\
-     extern side: function (x: u64) -> Two;\n";
+     external side: function (x: u64) -> Two;\n";
 
 /// One run that has to pass.
 fn passes(text: &str) {
@@ -862,13 +862,13 @@ fn a_former_of_a_declared_sort_is_checked_branch_by_branch() {
         "TurnOf = function (x: u64) -> tracked Type {\n\
          \x20   match side(x) { .Left { Fact } .Right { Token } }\n\
          };\n\
-         extern held: function (x: u64) -> Fits(TurnOf(x));\n",
+         external held: function (x: u64) -> Fits(TurnOf(x));\n",
     );
     passes(
         "Is = function (x: u64) -> ghost Type {\n\
          \x20   match side(x) { .Left { Fact } .Right { x == x } }\n\
          };\n\
-         extern shown: function (x: u64) -> Proof(Is(x));\n",
+         external shown: function (x: u64) -> Proof(Is(x));\n",
     );
 }
 
@@ -898,12 +898,12 @@ fn a_branch_that_the_declared_sort_does_not_hold_is_refused() {
 #[test]
 fn a_match_given_for_a_binder_of_a_marked_sort_is_checked_branch_by_branch() {
     passes(
-        "extern shown: function (x: u64) \
+        "external shown: function (x: u64) \
          -> Proof(match side(x) { .Left { Fact } .Right { x == x } });\n",
     );
     let text = fails(
         "LUS2019",
-        "extern shown: function (x: u64) \
+        "external shown: function (x: u64) \
          -> Proof(match side(x) { .Left { Fact } .Right { Token } });\n",
     );
     assert!(text.contains("Token` is of class `tracked`"), "{text}");
@@ -919,7 +919,7 @@ fn a_call_of_a_former_declared_of_bare_type_counts_as_one() {
         "Loose = function (x: u64) -> Type {\n\
          \x20   match side(x) { .Left { Fact } .Right { Fact } }\n\
          };\n\
-         extern shown: function (x: u64) -> Proof(Loose(x));\n",
+         external shown: function (x: u64) -> Proof(Loose(x));\n",
     );
     assert!(text.contains("`Loose(x)` is of class"), "{text}");
 }
@@ -951,7 +951,7 @@ fn a_binder_whose_type_is_a_match_is_held_at_the_class_the_branches_share() {
 fn a_result_with_a_token_beside_a_field_of_a_class_not_known_makes_an_action() {
     let text = fails(
         "LUS4021",
-        "extern both: function (T: Type, a: T) -> (a: T, token: Token);\n\
+        "external both: function (T: Type, a: T) -> (a: T, token: Token);\n\
          Is = type (T: Type, x: T) { Is };\n\
          typed = function (y: u64) -> u64 {\n\
          \x20   proof: Is(both(a = y)) = .Is;\n\
@@ -966,7 +966,7 @@ fn a_result_with_a_token_beside_a_field_of_a_class_not_known_makes_an_action() {
 #[test]
 fn a_result_of_a_class_not_known_makes_no_action() {
     passes(
-        "extern same: function (T: Type, a: T) -> T;\n\
+        "external same: function (T: Type, a: T) -> T;\n\
          Is = type (T: Type, x: T) { Is };\n\
          typed = function (y: u64) -> u64 {\n\
          \x20   proof: Is(same(a = y)) = .Is;\n\
@@ -1012,7 +1012,7 @@ const KIT: &str = "Kit = free type {\n\
 fn a_call_through_a_field_of_a_key_that_gives_a_token_is_an_action() {
     let out = run(&format!(
         "{KIT}\
-         both = function (K: const Kit, state: K.State) -> (state, got: Token) {{\n\
+         both = function (K: constant Kit, state: K.State) -> (state, got: Token) {{\n\
          \x20   kept = K.grab().got;\n\
          \x20   (got = kept)\n\
          }};\n"
@@ -1026,7 +1026,7 @@ fn a_call_through_a_field_of_a_key_that_gives_a_token_is_an_action() {
 fn a_call_through_a_field_of_a_key_is_a_term_by_the_type_of_the_field() {
     let out = run(&format!(
         "{KIT}\
-         typed = function (K: const Kit, token: Token, y: u64) -> (token) {{\n\
+         typed = function (K: constant Kit, token: Token, y: u64) -> (token) {{\n\
          \x20   proof: Is(K.spend(x = y, token = token)) = .Is;\n\
          \x20   (token)\n\
          }};\n"
@@ -1034,7 +1034,7 @@ fn a_call_through_a_field_of_a_key_is_a_term_by_the_type_of_the_field() {
     assert_eq!(out.codes, vec!["LUS4021".to_string()], "{}", out.text);
     let out = run(&format!(
         "{KIT}\
-         typed = function (K: const Kit, y: u64) -> u64 {{\n\
+         typed = function (K: constant Kit, y: u64) -> u64 {{\n\
          \x20   proof: Is(K.double(x = y)) = .Is;\n\
          \x20   y\n\
          }};\n"
@@ -1063,8 +1063,8 @@ const OPS: &str = "Ops = free type { Ops(run: function (x: u64) -> u64) };\n\
 #[test]
 fn a_call_given_a_record_that_holds_an_action_is_no_term() {
     for (binder, given) in [
-        ("k: const Ops", "burned"),
-        ("k: const Ops", ".Ops(run = burn)"),
+        ("k: constant Ops", "burned"),
+        ("k: constant Ops", ".Ops(run = burn)"),
         ("k: Ops", "burned"),
     ] {
         let out = run(&format!(
@@ -1082,7 +1082,7 @@ fn a_call_given_a_record_that_holds_an_action_is_no_term() {
     // action is a term in a type.
     let out = run(&format!(
         "{OPS}\
-         apply = function (y: u64, k: const Ops) -> u64 {{ k.run(x = y) }};\n\
+         apply = function (y: u64, k: constant Ops) -> u64 {{ k.run(x = y) }};\n\
          bound = function (y: u64) -> u64 {{ z = apply(y, k = burned); z }};\n\
          typed = function (y: u64) -> u64 {{\n\
          \x20   proof: Is(apply(y, k = calmed)) = .Is;\n\
@@ -1235,7 +1235,7 @@ fn a_tracked_function_that_may_not_end_is_refused() {
 }
 
 /// A call that is no term is no closed computation: it is never written
-/// `const`, whatever its arguments are (`lang.md` 2.15).
+/// `constant`, whatever its arguments are (`lang.md` 2.15).
 #[test]
 fn a_closed_call_of_an_action_is_written_bare() {
     accepted(
@@ -1349,7 +1349,7 @@ fn the_tail_of_a_list_of_tokens_counts_what_it_takes() {
         "the_tail_of_a_list_of_tokens_counts_what_it_takes",
         "push = tracked function (a: Token, b: Token, rest: tracked List(Box))\n\
          \x20   -> (all: tracked List(Box)) {\n\
-         \x20   (all = .Cons(.Box(seal = one, token = a), .Cons(.Box(seal = one), rest)))\n\
+         \x20   (all = .Prepend(.Box(seal = one, token = a), .Prepend(.Box(seal = one), rest)))\n\
          };\n",
     );
 }
@@ -1362,7 +1362,7 @@ fn a_token_the_tail_does_not_take_is_left() {
         "LUS4001",
         "push = tracked function (a: Token, b: Token, rest: tracked List(Token))\n\
          \x20   -> (all: tracked List(Token)) {\n\
-         \x20   (all = .Cons(a, rest))\n\
+         \x20   (all = .Prepend(a, rest))\n\
          };\n",
     );
     assert!(out.text.contains("`b` is used 0 times"), "{}", out.text);
@@ -1376,7 +1376,7 @@ fn a_token_in_the_head_and_in_the_tail_is_used_twice() {
         "LUS4001",
         "push = tracked function (a: Token, rest: tracked List(Token))\n\
          \x20   -> (all: tracked List(Token)) {\n\
-         \x20   (all = .Cons(a, .Cons(a, rest)))\n\
+         \x20   (all = .Prepend(a, .Prepend(a, rest)))\n\
          };\n",
     );
     assert!(
@@ -1392,12 +1392,12 @@ fn a_token_in_the_head_and_in_the_tail_is_used_twice() {
 fn a_field_left_out_under_as_leaves_the_branch_in_the_value_of_the_name() {
     accepted(
         "a_field_left_out_under_as_leaves_the_branch_in_the_value_of_the_name",
-        "extern Counted: function (n: Nat) -> tracked Type;\n\
-         Guard = tracked type (state: Nat) {\n\
-         \x20   Live(out: Nat, count: Counted(out)),\n\
+        "external Counted: function (n: Natural) -> tracked Type;\n\
+         Guard = tracked type (state: Natural) {\n\
+         \x20   Live(out: Natural, count: Counted(out)),\n\
          \x20   Over(zero: state == .Zero),\n\
          };\n\
-         keep = tracked function (state: Nat, guard: Guard(state)) -> (got: Guard(state)) {\n\
+         keep = tracked function (state: Natural, guard: Guard(state)) -> (got: Guard(state)) {\n\
          \x20   match guard {\n\
          \x20       .Over as whole { (got = whole) }\n\
          \x20       .Live as whole { (got = whole) }\n\

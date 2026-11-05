@@ -480,7 +480,7 @@ fn a_binder_of_a_family_type_does_not_exist() {
 // ---- presence by class, on core terms from nothing ------------------------------
 
 /// The fixture of the core's tests, with a `u64` of class `free` that has a
-/// size, `Integer(.Unsigned, .W64)` as `machine.lus` defines it, and a token
+/// size, `MachineInteger(.Unsigned, .Bits64)` as `machine.lus` defines it, and a token
 /// `World` of class `linear` that has none.
 fn by_class() -> (Prelude, TermId, TermId) {
     let mut p = Prelude::new(true);
@@ -510,7 +510,7 @@ fn a_binder_is_present_by_the_class_of_its_type() {
             Err(error) => panic!("{error:?}"),
         }
     };
-    // `Nat` holds nothing at runtime: its class is `ghost`, written or not.
+    // `Natural` holds nothing at runtime: its class is `ghost`, written or not.
     assert_eq!(ask(Written::None, nat), (Class::Zero, Presence::Erased));
     assert_eq!(ask(Written::None, word), (Class::Many, Presence::Leaves));
     assert_eq!(ask(Written::Once, word), (Class::One, Presence::Leaves));
@@ -522,7 +522,7 @@ fn a_binder_is_present_by_the_class_of_its_type() {
 #[test]
 fn a_binder_of_a_type_variable_is_present_by_the_class_of_the_instance() {
     let region = Region::new();
-    // same = function (T: Type, x: T) -> T { x }: `x` is erased at `Nat`,
+    // same = function (T: Type, x: T) -> T { x }: `x` is erased at `Natural`,
     // whose class is `ghost`, and has leaves at `u64` (`lang.md` 5).
     let (mut p, word, _) = by_class();
     let nat = p.nat_ty;
@@ -818,7 +818,7 @@ fn a_generic_match_on_a_binder_its_instance_erases_is_refused_there() {
     let region = Region::new();
     // f = function (T: Type, o: Option(T)) -> u64 {
     //     match o { .None { 0 } .Some(v) { 1 } } }
-    // At `Nat`, of class `ghost`, `o` is erased and `Option(Nat)` has a tag to
+    // At `Natural`, of class `ghost`, `o` is erased and `Option(Natural)` has a tag to
     // read: the instance is refused (`lang.md` 5). At `u64` it is a switch.
     let (mut p, word, _) = by_class();
     let sort = p.b.sort();

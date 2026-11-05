@@ -122,7 +122,7 @@ enum Mutation {
     /// A `retype` to a type larger than its size premise says (`lang.md`
     /// 2.10).
     RetypeLarger,
-    /// A proof of `Lex` from the larger pair to the smaller one, the order
+    /// A proof of `Lexicographic` from the larger pair to the smaller one, the order
     /// reversed (`lang.md` 2.8).
     LexReversed,
     /// An atomic instruction given, at its call or through the keys that
@@ -132,7 +132,7 @@ enum Mutation {
     /// A key given, at a call that runs, a variable bound by a function or a
     /// loop in place of its closed term (`lang.md` 2.15).
     KeyFromVariable,
-    /// A `const` that carries another value form than its term computes to
+    /// A `constant` that carries another value form than its term computes to
     /// (`lang.md` 2.15).
     ConstOtherValue,
     /// The entry of a definition in the table of actions turned over (rule 6
@@ -222,7 +222,7 @@ impl Mutation {
             Mutation::LetToZero => "a used binding at `ghost`",
             Mutation::LoopToZero => "a used loop state at `ghost`",
             Mutation::OpaqueToTransparent => "an opaque loop transparent",
-            Mutation::DropPositive => "drop a positive parameter",
+            Mutation::DropPositive => "drop a handles_are_positive parameter",
             Mutation::MayNotEndFalse => "an unbounded loop said to end",
             Mutation::DropHypothesisOfBranch => "drop a hypothesis of a branch",
             Mutation::IndexEquationsForSolved => "a solved branch given its index equations",
@@ -248,7 +248,7 @@ impl Mutation {
             Mutation::LexReversed => "a lexicographic order reversed",
             Mutation::OrderNotAdmitted => "an order its instruction does not admit",
             Mutation::KeyFromVariable => "a key given a variable",
-            Mutation::ConstOtherValue => "a `const` with another value form",
+            Mutation::ConstOtherValue => "a `constant` with another value form",
             Mutation::ActionFlipped => "an entry of the table of actions turned",
         }
     }
@@ -332,7 +332,7 @@ enum Make {
     ArgOrder(usize, CtorId),
     /// The argument at that place replaced by a variable.
     ArgVar(usize, Ix),
-    /// The value form of a `const` replaced by that constructor, or by the
+    /// The value form of a `constant` replaced by that constructor, or by the
     /// next number where there is none.
     ConstValue(Option<CtorId>),
 }
@@ -1272,7 +1272,7 @@ impl Finder<'_> {
 
     /// The mutations of a call by what it calls: a part given to it, its
     /// keys, the target type of a `retype`, and the order of a proof of
-    /// `Lex`.
+    /// `Lexicographic`.
     fn call(
         &mut self,
         term: TermId,
@@ -1348,7 +1348,7 @@ impl Finder<'_> {
             .filter(|at| binders[*at].key)
             .collect();
         for &at in &keys {
-            // An order is a value form, or a `const` that carries one.
+            // An order is a value form, or a `constant` that carries one.
             let given = match store.term(args[at]) {
                 Some(Term::Const(_, value)) => store.term(value),
                 other => other,
@@ -1456,7 +1456,7 @@ fn refused_orders(
         .iter()
         .position(|one| *one == Some(callee))?;
     // `load`, `store`, `compare_exchange` (`success`, then `failure`),
-    // `rmw` (`op`, then `order`), `fence`.
+    // `read_modify_write` (`operation`, then `order`), `fence`.
     Some(match at {
         0 => [builtins.ctor(Known::AtomicOrderCtorRelease), None],
         1 => [builtins.ctor(Known::AtomicOrderCtorAcquire), None],
@@ -2314,7 +2314,7 @@ fn movable(store: &TermStore, term: TermId) -> bool {
     }
 }
 
-/// `term`, a [`movable`] term under exactly `env.len()` binders, with the
+/// `term`, a [`movable`] term under exactly `env.count()` binders, with the
 /// variable of each binder replaced by the term `env` gives it, the last one
 /// for the innermost.
 fn moved(store: &mut TermStore, term: TermId, env: &[TermId]) -> Option<TermId> {
@@ -3115,11 +3115,11 @@ fn hypothesis_mutants(fx: &fixture::Fx, global: GlobalId) -> Vec<(Mutation, Verd
     out
 }
 
-/// `function (n: Nat, k: Nat) -> Nat { match n { zero => k, succ(p) => p }
+/// `function (n: Natural, k: Natural) -> Natural { match n { zero => k, successor(p) => p }
 /// }`, each branch with its hypothesis, as a program of its own: every
 /// hypothesis dropped is refused, and so is an equation read the other way:
 /// the hypothesis is read before the branch refines `n`, where `n` is no
-/// constructor (`lang.md` 2.6). `Nat` has no index, so no branch has index
+/// constructor (`lang.md` 2.6). `Natural` has no index, so no branch has index
 /// equations.
 fn the_hypotheses_of_a_branch_are_mutated() {
     let mut fx = fixture::Fx::new();
@@ -3127,7 +3127,7 @@ fn the_hypotheses_of_a_branch_are_mutated() {
     let n = fx.many("n", nat);
     let k = fx.many("k", nat);
     let ty = fx.b.pi(&[n, k], nat);
-    // `zero` under [n, k], `succ` under [n, k, p].
+    // `zero` under [n, k], `successor` under [n, k, p].
     let k_in_zero = fx.var(0);
     let p = fx.var(0);
     let scrutinee = fx.var(1);
@@ -3150,10 +3150,10 @@ fn the_hypotheses_of_a_branch_are_mutated() {
     assert_eq!(found, expected);
 }
 
-/// `Count = type Count(n: Nat) { at_zero: Count(zero); at_succ(k: Nat):
-/// Count(succ(k)); }` and `function (n: Nat, c: Count(n)) -> Nat { match c
+/// `Count = type Count(n: Natural) { at_zero: Count(zero); at_succ(k: Natural):
+/// Count(succ(k)); }` and `function (n: Natural, c: Count(n)) -> Natural { match c
 /// { at_zero => zero, at_succ(k) => k } }`. Each branch solves `n`, so its
-/// hypothesis is `Equal(Count(zero), c, at_zero)` or `Equal(Count(succ(k)), c,
+/// hypothesis is `Equal(Count(zero), c, at_zero)` or `Equal(Count(successor(k)), c,
 /// at_succ(k))`, the type read under what it solved. Given the `Eq` of its
 /// index in place of that one, it is refused (`lang.md` 2.6).
 fn a_solved_branch_given_its_index_equations_is_refused() {
@@ -3182,7 +3182,7 @@ fn a_solved_branch_given_its_index_equations_is_refused() {
         &[(at_zero, zero_body), (at_succ, k_body)],
     );
     // The type of the scrutinee in each branch is read under what the
-    // branch solved: `Count(zero)`, `Count(succ(k))`.
+    // branch solved: `Count(zero)`, `Count(successor(k))`.
     let zero = fx.ctor(fx.zero);
     let count_zero = fx.type_app(count, &[zero]);
     let c_in_zero = fx.var(0);

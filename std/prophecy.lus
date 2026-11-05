@@ -21,11 +21,11 @@
 (Name) = std.logical;
 (Valid, to_bytes) = std.bytes;
 
-pub extern Prophecy: function (V: Type, name: Name, values: List(V)) -> tracked Type;
+public external Prophecy: function (V: Type, name: Name, values: List(V)) -> tracked Type;
 
 // A new prophecy. Nothing fixes `V` but the call, which writes it. The name and
 // the list are new: only the type of the Prophecy speaks of them.
-pub extern new: tracked function (V: Type)
+public external new: tracked function (V: Type)
     -> (name: Name, values: List(V), prophecy: Prophecy(name, values));
 
 // Resolves the next value: it is `value`. The call owes nothing of the list:
@@ -40,7 +40,7 @@ pub extern new: tracked function (V: Type)
 // cell in it is empty (lang.md 3.5). An erased field is computed by a proof,
 // which may read the prophecy, and two values with the same bytes would make
 // `same` a circle. At an integer type both are decided with no word written.
-pub extern resolve: function (
+public external resolve: function (
     V: free Type,
     name: Name,
     values: List(V),
@@ -48,11 +48,11 @@ pub extern resolve: function (
     filled: Filled(value),
     valid: Valid(V, to_bytes(value)),
     prophecy: Prophecy(name, values),
-) -> (rest: List(V), same: values == .Cons(value, rest), prophecy: Prophecy(name, rest));
+) -> (rest: List(V), same: values == .Prepend(value, rest), prophecy: Prophecy(name, rest));
 
 // Ends a prophecy: nothing resolves it again. What its list still holds is
 // never learned.
-pub extern end: tracked function (
+public external end: tracked function (
     V: Type,
     name: Name,
     values: List(V),

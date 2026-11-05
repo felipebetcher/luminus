@@ -2,6 +2,6 @@
 // and `second`, so `third` is no field of it. The marker is on the path, and
 // LUS2011 lists the fields, the closest first.
 
-pair: (first: Nat, second: Nat) = (.Zero, .Zero);
+pair: (first: Natural, second: Natural) = (.Zero, .Zero);
 
-bad: Nat = pair.third;   //~ ERROR LUS2011
+bad: Natural = pair.third;   //~ ERROR LUS2011

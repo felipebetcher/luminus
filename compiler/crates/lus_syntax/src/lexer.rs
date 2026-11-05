@@ -22,7 +22,7 @@ pub fn lex(file: FileId, text: &str) -> (Vec<Token>, Vec<Diagnostic>) {
 }
 
 /// The bytes of a string literal, quotes and escapes taken off. `literal` is
-/// the text of a `Str` token, with its quotes. A bad escape is kept as it is
+/// the text of a `Text` token, with its quotes. A bad escape is kept as it is
 /// written and a missing closing quote is tolerated, so this never fails.
 pub fn unescape(literal: &str) -> Vec<u8> {
     let body = literal.strip_prefix('"').unwrap_or(literal);
@@ -183,7 +183,7 @@ impl Lexer<'_> {
         }
     }
 
-    /// Takes a token of `len` bytes that is written one way only.
+    /// Takes a token of `count` bytes that is written one way only.
     fn punctuation(&mut self, kind: TokenKind, len: usize) {
         let start = self.at;
         self.at += len;
@@ -652,19 +652,19 @@ mod tests {
             ("else", TokenKind::KwElse),
             ("loop", TokenKind::KwLoop),
             ("unbounded", TokenKind::KwUnbounded),
-            ("pub", TokenKind::KwPub),
-            ("extern", TokenKind::KwExtern),
+            ("public", TokenKind::KwPub),
+            ("external", TokenKind::KwExtern),
             ("self", TokenKind::KwSelf),
             ("Self", TokenKind::KwSelfType),
-            ("const", TokenKind::KwConst),
+            ("constant", TokenKind::KwConst),
             ("free", TokenKind::KwFree),
             ("linear", TokenKind::KwLinear),
             ("ghost", TokenKind::KwGhost),
             ("tracked", TokenKind::KwTracked),
-            ("prop", TokenKind::KwProp),
-            ("ref", TokenKind::KwRef),
-            ("mut", TokenKind::KwMut),
-            ("deref", TokenKind::KwDeref),
+            ("proposition", TokenKind::KwProp),
+            ("pointer", TokenKind::KwRef),
+            ("mutable", TokenKind::KwMut),
+            ("dereference", TokenKind::KwDeref),
             ("async", TokenKind::KwAsync),
             ("await", TokenKind::KwAwait),
         ];
@@ -675,7 +675,7 @@ mod tests {
 
     #[test]
     fn a_word_that_is_no_longer_reserved_is_a_name() {
-        for word in ["tuple", "return", "decreases", "import", "axiom", "Ref"] {
+        for word in ["tuple", "return", "decreases", "import", "axiom", "Pointer"] {
             assert_eq!(clean(word), vec![TokenKind::Name], "{word}");
         }
     }

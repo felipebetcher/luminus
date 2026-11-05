@@ -32,11 +32,11 @@ fn vec_lus() -> (SourceMap, FileId) {
     for line in 1..=9 {
         text.push_str(&format!("// line {line}\n"));
     }
-    text.push_str("push = function (v: Vec) -> Vec {\n");
+    text.push_str("push = function (v: ArrayList) -> ArrayList {\n");
     text.push_str("    let x = 0;\n");
     text.push_str("    foo(;\n");
     text.push_str("}\n");
-    source("std/vec.lus", &text)
+    source("std/array_list.lus", &text)
 }
 
 /// The offset of the first byte of a 1-based line.
@@ -70,14 +70,14 @@ fn the_text_output_matches_the_example() {
     );
     let expected = concat!(
         "error[LUS0001]: syntax error: found `;`, expected an expression\n",
-        "  --> std/vec.lus:12:9\n",
+        "  --> std/array_list.lus:12:9\n",
         "   |\n",
         "12 |     foo(;\n",
         "   |         ^\n",
         "   = found: `;`\n",
         "   = expected: an expression\n",
         "note: the block starts here\n",
-        "  --> std/vec.lus:10:1\n",
+        "  --> std/array_list.lus:10:1\n",
     );
     assert_eq!(render_text(&diag, &sources), expected);
     lus_testkit::snapshot(&snapshot_path("text_example.txt"), expected);
@@ -101,7 +101,7 @@ fn a_span_of_one_column() {
 fn a_span_that_goes_on_to_later_lines() {
     let (sources, file) = source(
         "std/many.lus",
-        "first = function () -> Nat {\n    body;\n}\n",
+        "first = function () -> Natural {\n    body;\n}\n",
     );
     // From `function` on line 1 to the closing brace on line 3.
     let diag = Diagnostic::new(
@@ -160,8 +160,8 @@ fn two_data_fields_of_every_shape() {
     .with_data(
         "counterexample",
         Data::Map(vec![
-            ("nat(lower)".to_string(), Data::str("0")),
-            ("nat(upper)".to_string(), Data::str("1")),
+            ("natural(lower)".to_string(), Data::str("0")),
+            ("natural(upper)".to_string(), Data::str("1")),
         ]),
     );
     lus_testkit::snapshot(
@@ -206,7 +206,7 @@ fn the_json_output_holds_every_field() {
     )
     .with_data(
         "counterexample",
-        Data::Map(vec![("nat(mid)".to_string(), Data::str("0"))]),
+        Data::Map(vec![("natural(mid)".to_string(), Data::str("0"))]),
     )
     .with_note(
         Loc::new(file, Span::empty(line_start(&text, 10))),
@@ -218,7 +218,7 @@ fn the_json_output_holds_every_field() {
     let value: serde_json::Value = serde_json::from_str(&out).expect("the output is JSON");
     assert_eq!(value["code"], "LUS0001");
     assert_eq!(value["error"], "syntax error");
-    assert_eq!(value["file"], "std/vec.lus");
+    assert_eq!(value["file"], "std/array_list.lus");
     assert_eq!(value["start"]["line"], 12);
     assert_eq!(value["start"]["column"], 9);
     assert_eq!(value["start"]["offset"], semi);
@@ -229,8 +229,8 @@ fn the_json_output_holds_every_field() {
     assert_eq!(value["data"]["found"], "`;`");
     assert_eq!(value["data"]["expected"][0], "an expression");
     assert_eq!(value["data"]["expected"][1], "`)`");
-    assert_eq!(value["data"]["counterexample"]["nat(mid)"], "0");
-    assert_eq!(value["notes"][0]["file"], "std/vec.lus");
+    assert_eq!(value["data"]["counterexample"]["natural(mid)"], "0");
+    assert_eq!(value["notes"][0]["file"], "std/array_list.lus");
     assert_eq!(value["notes"][0]["start"]["line"], 10);
     assert_eq!(value["notes"][0]["start"]["column"], 1);
     assert_eq!(value["notes"][0]["end"]["line"], 10);

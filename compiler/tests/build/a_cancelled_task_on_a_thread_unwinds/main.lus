@@ -43,15 +43,15 @@ ticks = async function () -> u64 {
 
 parent = async function () -> u64 {
     (heap = mine) = open_heap();
-    (made, state = after) = memory.allocate(T = TaskCell(ticks, .Args), state = mine);
-    .Some(value = (at = child, access = cell, alloc = owned)) = made else {
+    (made, state = after) = memory.allocate(T = TaskCell(ticks, .Arguments), state = mine);
+    .Some(value = (at = child, access = cell, allocation = owned)) = made else {
         .None {
             close_heap();
             0
         }
     };
     (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
-        driver.prepare(fut = ticks(), at = child, F = ticks, args = .Args, cell = cell);
+        driver.prepare(fut = ticks(), at = child, F = ticks, arguments = .Arguments, cell = cell);
     .Spawn(key, held = promised) =
         driver.spawn(at = child, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
     (task = running) = driver.spawned(at = child, key, held = promised);
@@ -60,8 +60,8 @@ parent = async function () -> u64 {
     .Cancel(key = again, held = stopping) = driver.cancel(task = running).await;
     (task = stopped) = driver.spawned(at = child, key = again, held = stopping);
     .Join(result = joined, held = back) = driver.join(task = stopped, bound = driver.forever).await;
-    driver.ended(at = child, held = back, joined = driver.surely(joined));
-    (got = why) = memory.move_out(at = child.result.ref);
+    driver.ended(at = child, held = back, joined = driver.join_forever_gives_joined(joined));
+    (got = why) = memory.move_out(at = child.result.pointer);
     memory.deallocate(at = child, state = after);
     close_heap();
     why
@@ -70,7 +70,7 @@ parent = async function () -> u64 {
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = workers).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = root)) = memory.allocate(T = TaskCell(parent, .Args)).made else {
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(parent, .Arguments)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = parent(), at = root, rt = here, D = workers) else {

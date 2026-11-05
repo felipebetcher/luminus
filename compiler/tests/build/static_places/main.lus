@@ -21,29 +21,29 @@ cell = memory.static(value = .Pair(left = 5, right = 6), T = Pair);
 table: Array(u64, 4) = [1, 2, 4, 8];
 pair: Pair = .Pair(left = 3, right = 4);
 
-left_at = cell.left.ref;
-right_at = cell.right.ref;
-last_at = table[3].ref;
+left_at = cell.left.pointer;
+right_at = cell.right.pointer;
+last_at = table[3].pointer;
 
 second = function () -> u64 {
-    at = table[1].ref;
-    at.deref
+    at = table[1].pointer;
+    at.dereference
 };
 
 last = function () -> u64 {
-    last_at.deref
+    last_at.dereference
 };
 
 right_of_pair = function () -> u64 {
-    at = pair.right.ref;
-    at.deref
+    at = pair.right.pointer;
+    at.dereference
 };
 
 main = function (host: Host(.Nil)) -> Exited {
-    before = left_at.deref;
-    mut left_at.deref = 20;
-    mut right_at.deref = 10;
-    left = left_at.deref;
+    before = left_at.dereference;
+    mutable left_at.dereference = 20;
+    mutable right_at.dereference = 10;
+    left = left_at.dereference;
     right = cell.right;
     match before == 5 {
         .Yes { puts(text = "the fields are written in place"); }

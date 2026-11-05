@@ -3,38 +3,38 @@
 // names the binding, written before the `match` or inside the branch, and a
 // term that names it in the branch, agree on what it is there.
 
-pair = function (n: Nat) -> (top: Nat, bottom: Nat) {
+pair = function (n: Natural) -> (top: Natural, bottom: Natural) {
     match n {
         .Zero { (1, 0) }
-        .Succ(m) { (m, n) }
+        .Successor(m) { (m, n) }
     }
 };
 
-two_up = function (a: Nat, r: Nat, some: a + 1 == .Succ(.Succ(r))) -> Nat { r };
+above_one_differs_from_one = function (a: Natural, r: Natural, some: a + 1 == .Successor(.Successor(r))) -> Natural { r };
 
-below_next = function (a: Nat, fact: a < a + 1) -> Nat { a };
+below_next = function (a: Natural, fact: a < a + 1) -> Natural { a };
 
 // The binding is a call stuck on a parameter.
-stuck = function (n: Nat) -> Nat {
+stuck = function (n: Natural) -> Natural {
     B = pair(n).bottom;
     before: B < B + 1 = _;
     match B {
         .Zero { 0 }
-        .Succ(b1) {
-            some: B + 1 == .Succ(.Succ(b1)) = _;
-            two_up(B, some, r = b1) + below_next(B, before)
+        .Successor(b1) {
+            some: B + 1 == .Successor(.Successor(b1)) = _;
+            above_one_differs_from_one(B, some, r = b1) + below_next(B, before)
         }
     }
 };
 
 // The binding is a parameter.
-named = function (n: Nat) -> Nat {
+named = function (n: Natural) -> Natural {
     B = n;
     match B {
         .Zero { 0 }
-        .Succ(b1) {
-            some: B + 1 == .Succ(.Succ(b1)) = _;
-            two_up(B, some, r = b1)
+        .Successor(b1) {
+            some: B + 1 == .Successor(.Successor(b1)) = _;
+            above_one_differs_from_one(B, some, r = b1)
         }
     }
 };

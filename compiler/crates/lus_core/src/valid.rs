@@ -2,7 +2,7 @@
 //! of a type. It is decided by looking at the type, then at the bytes:
 //!
 //! - at an integer type and at `Byte`, every byte is full;
-//! - at a `Ref(T)`, the bytes are the eight pieces of one address, in
+//! - at a `Pointer(T)`, the bytes are the eight pieces of one address, in
 //!   order;
 //! - at an `Array(T, n)`, the bytes of each element are read at `T`;
 //! - at a tuple type and at a `type` with one constructor, the bytes of
@@ -27,7 +27,7 @@
 //! in the order they are declared, each at the next offset its alignment
 //! divides, and the size rounded up to the largest alignment. A type of two
 //! constructors, one with no field in the program and one whose one leaf in
-//! the program is a `Ref`, is one word. Every other type of several
+//! the program is a `Pointer`, is one word. Every other type of several
 //! constructors is a tag, one word, then the fields of each constructor as
 //! a struct of its own, every one at the first offset after the tag that
 //! the largest alignment among them divides.
@@ -74,25 +74,25 @@ pub enum Valid<'r> {
     /// 3.5, "The length").
     Length(Length<'r>),
     /// The bytes are a value of the type once each of these is proved: a
-    /// `Ref` read from the pieces of an address whose cell is not known to
+    /// `Pointer` read from the pieces of an address whose cell is not known to
     /// end below `2^64` at the type it is read at (`lang.md` 3.5, "The
     /// bound of an address").
     Bounds(Vec<Bound<'r>>),
 }
 
-/// What a `Ref(T)` read from the pieces of the address `of: Ref(U)` owes:
-/// `Lt(add(nat(address(of)), size(T)), power_of_two(64))`.
+/// What a `Pointer(T)` read from the pieces of the address `of: Pointer(U)` owes:
+/// `NaturalLess(natural_sum(natural(address(of)), size(T)), power_of_two(64))`.
 #[derive(Clone, Debug)]
 pub struct Bound<'r> {
     /// The address whose pieces the bytes are.
     pub of: Value<'r>,
     /// `U`, the type it points to.
     pub from: Value<'r>,
-    /// `T`, the type the `Ref` that is read points to.
+    /// `T`, the type the `Pointer` that is read points to.
     pub to: Value<'r>,
-    /// `size(T)`, a `Nat`: a number where the layout of `T` is closed.
+    /// `size(T)`, a `Natural`: a number where the layout of `T` is closed.
     pub size: Value<'r>,
-    /// The field the `Ref` is in.
+    /// The field the `Pointer` is in.
     pub path: Vec<Name>,
     /// Its first byte.
     pub byte: u64,
@@ -104,7 +104,7 @@ pub struct Bound<'r> {
 pub struct Length<'r> {
     /// The bytes that are counted one by one.
     pub counted: u64,
-    /// The length of each part that is not, in order: a `Nat`.
+    /// The length of each part that is not, in order: a `Natural`.
     pub counts: Vec<Value<'r>>,
     /// The size of the type.
     pub size: u64,
@@ -142,7 +142,7 @@ pub enum Leaf {
 /// number.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Found {
-    /// `.Uninit`.
+    /// `.Uninitialized`.
     Uninit,
     /// A number.
     Number,
@@ -159,7 +159,7 @@ pub enum Found {
 /// whose place is not known.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Placed {
-    /// The pieces of an address: a `Ref`.
+    /// The pieces of an address: a `Pointer`.
     Address,
     /// A tag.
     Tag,
@@ -170,14 +170,14 @@ pub enum Placed {
 /// Why a reading stopped.
 #[derive(Clone, Debug)]
 pub enum Why<'r> {
-    /// A byte is `.Uninit` where the type asks a full one.
+    /// A byte is `.Uninitialized` where the type asks a full one.
     Uninit(Leaf),
     /// This part of the bytes is not known to be full.
     NotFull(Leaf, Value<'r>),
-    /// A byte is not the piece a `Ref` asks. The number is the piece.
+    /// A byte is not the piece a `Pointer` asks. The number is the piece.
     NotPiece(Found, u64),
     /// The bytes are the pieces of an address that a value holds in a field
-    /// and that no term names, and a cell of the type the `Ref` is read at
+    /// and that no term names, and a cell of the type the `Pointer` is read at
     /// is not known to be at most as large as the cell it points to. The
     /// type that is read, and the type the address points to.
     NoBound(Value<'r>, Value<'r>),
@@ -216,7 +216,7 @@ pub enum Why<'r> {
     /// address, or a byte not known to be either. The integer it makes has
     /// bytes that are numbers, so they are not these.
     NotNumber(Found),
-    /// Below part 1, a byte of padding is not `.Uninit`: the value it makes
+    /// Below part 1, a byte of padding is not `.Uninitialized`: the value it makes
     /// has no byte there.
     Padding(Found),
 }
@@ -231,7 +231,7 @@ pub enum Why<'r> {
 /// # Called by
 ///
 /// `lus_elab::holes::Decide::valid_hole`,
-/// `lus_elab::holes::Decide::plain_array`.
+/// `lus_elab::holes::Decide::array_of_plain_is_plain`.
 pub fn valid_of<'r>(
     cx: &Cx<'r>,
     ty: &Value<'r>,
@@ -295,7 +295,7 @@ pub fn kept_goal<'r>(
 /// are then read as runs, a list as written, `append`, `replicate`, `contents`
 /// or `to_bytes`, at most [`MAX_RUNS`] runs and [`MAX_DEPTH`] steps deep, and
 /// `fit` compares the runs of the layout with the runs of the bytes once each,
-/// so it is linear in the two. A `Ref` it reads from the pieces of an address
+/// so it is linear in the two. A `Pointer` it reads from the pieces of an address
 /// adds a [`Bound`] and no work. The caller calls it a second time with `long`
 /// set when the first answer is [`Valid::Length`], so that case costs two
 /// readings.
@@ -382,7 +382,7 @@ pub fn valid<'r>(
 /// `ty` (`lang.md` 3.5, `Kept`). The move writes no byte, so the bytes are
 /// those of the value they make: `to_bytes(value)` at the type of a filled
 /// `value`, or bytes where a byte of an integer is a number, at any part,
-/// and below part 1 a byte of padding is `.Uninit`. Every other byte is
+/// and below part 1 a byte of padding is `.Uninitialized`. Every other byte is
 /// read as `Valid` reads it, and the bound of an address is not asked here:
 /// `Valid` asks it. `part` stands under `locals` too, and so does each fact
 /// of `known`, which may say that `value` is filled. `held` is as `valid`
@@ -581,7 +581,7 @@ fn wrap(value: u64, width: u32) -> u64 {
 enum Holds {
     /// No field in the program.
     Nothing,
-    /// One leaf, a `Ref`.
+    /// One leaf, a `Pointer`.
     Address,
     /// Anything else.
     More,
@@ -594,12 +594,12 @@ struct Asked<'r> {
     count: u64,
     /// The field it is in.
     path: Vec<Name>,
-    /// What the address points to, where the run is a `Ref` or the word of
+    /// What the address points to, where the run is a `Pointer` or the word of
     /// a type of one word.
     target: Option<Target<'r>>,
 }
 
-/// The type a `Ref` points to, as the bound of 3.5 reads it.
+/// The type a `Pointer` points to, as the bound of 3.5 reads it.
 #[derive(Clone, Debug)]
 struct Target<'r> {
     ty: Value<'r>,
@@ -624,14 +624,14 @@ struct Layout<'r> {
     /// are a value of that constructor.
     partial: Option<Fails<'r>>,
     holds: Holds,
-    /// What the one `Ref` it holds points to, where `holds` is `Address`.
+    /// What the one `Pointer` it holds points to, where `holds` is `Address`.
     target: Option<Target<'r>>,
 }
 
 /// What is known of a byte.
 #[derive(Clone, Debug)]
 enum Kind<'r> {
-    /// `.Uninit`.
+    /// `.Uninitialized`.
     Uninit,
     /// A number, and which where it is closed.
     Number(Option<u8>),
@@ -652,7 +652,7 @@ enum Kind<'r> {
 struct Given<'r> {
     kind: Kind<'r>,
     count: Option<u64>,
-    /// The count where it is no number: a `Nat`.
+    /// The count where it is no number: a `Natural`.
     long: Option<Value<'r>>,
     /// The part of the list it was read from.
     from: Value<'r>,
@@ -672,21 +672,21 @@ struct Judge<'a, 'r> {
     walk: Walk<'a, 'r>,
     /// The first part of the bytes that no rule reads.
     unread: Option<Fails<'r>>,
-    /// The bound each `Ref` read so far owes.
+    /// The bound each `Pointer` read so far owes.
     bounds: Vec<Bound<'r>>,
     /// Whether a byte of an integer is a number: the integer it makes has
     /// no other bytes (`lang.md` 3.5). `Valid` and `Kept` both ask it.
     exact: bool,
     /// Whether `Valid` is read and not `Kept`: an address owes its bound.
     bounded: bool,
-    /// Whether `Kept` is read below part 1: a byte of padding is `.Uninit`
+    /// Whether `Kept` is read below part 1: a byte of padding is `.Uninitialized`
     /// too, since another holder keeps the bytes.
     padding: bool,
 }
 
 /// One walk over a type, which gives what 3.5 asks of each of its bytes.
 /// It holds what a [`crate::layout::Laid`] does not: the name of each
-/// field, the type behind each `Ref`, whether a field no bytes make is
+/// field, the type behind each `Pointer`, whether a field no bytes make is
 /// erased or tracked, and which part of the type has no known layout. It
 /// stops at the first field that no bytes make or whose layout is not
 /// known, so it places the fields of a record itself, by the rule of
@@ -805,7 +805,7 @@ impl<'r> Walk<'_, 'r> {
         }))
     }
 
-    /// What a `Ref` points to: the type, and its size where its layout is
+    /// What a `Pointer` points to: the type, and its size where its layout is
     /// known.
     fn target(&self, cx: &Cx<'r>, ty: &Value<'r>) -> Result<Option<Target<'r>>, CoreError> {
         let lookup = |level: Lvl| self.type_of(level);
@@ -1534,11 +1534,11 @@ impl<'r> Judge<'_, 'r> {
     }
 
     /// The bytes of a value, by the layout of its type: a byte of padding
-    /// is `.Uninit`, the bytes of an address are its eight pieces, and any
+    /// is `.Uninitialized`, the bytes of an address are its eight pieces, and any
     /// other is full (`lang.md` 3.5). Where the value computes to a
     /// constructor of a type with a tag, the tag is the bytes of its
     /// number, its fields are read by the layout of that constructor, and
-    /// every other byte is `.Uninit`.
+    /// every other byte is `.Uninitialized`.
     fn bytes_of_value(
         &mut self,
         of: Value<'r>,
@@ -1729,7 +1729,7 @@ impl<'r> Judge<'_, 'r> {
         // field that is erased or tracked has no bytes.
         // The pieces are those of the value where the value is the address,
         // and those of the address it holds where one stands in a field.
-        // An `Unaligned` of an address is no `Ref`: no term of it is one.
+        // An `Unaligned` of an address is no `Pointer`: no term of it is one.
         let is_ref = matches!(
             &forced,
             Value::Rigid(Head::Global(id), _)
@@ -1780,8 +1780,8 @@ impl<'r> Judge<'_, 'r> {
 
     /// The bytes of the cells of an array, `list`, a list of contents of
     /// the type `cell.0` whose layout is `cell.1` (`lang.md` 2.10, 3.5): a
-    /// cell `.Init(x)` is the bytes of `x`, a cell `.Uninit` is as many
-    /// `.Uninit` bytes as the type has, and of a cell that is not written
+    /// cell `.Initialized(x)` is the bytes of `x`, a cell `.Uninitialized` is as many
+    /// `.Uninitialized` bytes as the type has, and of a cell that is not written
     /// nothing is known. `left` is how many cells are still to read, and
     /// `last` holds where nothing follows `list` in the array. False when a
     /// part of them is read by no rule.
@@ -1946,7 +1946,7 @@ impl<'r> Judge<'_, 'r> {
     }
 
     /// The bytes of the fields `binders` at the values `values`, as a C
-    /// struct, then `.Uninit` up to `total` bytes. A field that is erased
+    /// struct, then `.Uninitialized` up to `total` bytes. A field that is erased
     /// or tracked has no bytes.
     #[allow(clippy::too_many_arguments)]
     fn field_runs(
@@ -2167,7 +2167,7 @@ impl<'r> Judge<'_, 'r> {
                     _ => 1,
                 };
                 match (asked.need, &run.kind) {
-                    // Below part 1 a byte of padding is `.Uninit`: the
+                    // Below part 1 a byte of padding is `.Uninitialized`: the
                     // value has none there.
                     (Need::Free, Kind::Uninit) => {}
                     (Need::Free, kind) if self.padding => {
@@ -2274,7 +2274,7 @@ impl<'r> Judge<'_, 'r> {
         }
     }
 
-    /// The bound of a `Ref(T)` read from the pieces of the address `of`
+    /// The bound of a `Pointer(T)` read from the pieces of the address `of`
     /// (`lang.md` 3.5, "The bound of an address"): a cell of `T` at that
     /// address ends below `2^64`. It holds where `T` is the type the
     /// address points to, and where the two sizes are numbers and the size

@@ -5,13 +5,13 @@
 // 832040 / 514229, a ratio of Fibonacci numbers, has 28 terms.
 
 (round, Precision, Mode) = std.floats;
-(rat_fraction) = std.rationals;
+(rational_fraction) = std.rationals;
 
-rounded = function (n: Int, d: Nat) -> Nat {
-    round(.Double, .Nearest, rat_fraction(n, d))
+rounded = function (n: Integer, d: Natural) -> Natural {
+    round(.Double, .Nearest, rational_fraction(n, d))
 };
 
-check = function (x: Nat) -> Nat {
+check = function (x: Natural) -> Natural {
     same: rounded(.NonNegative(832040), 514229) == 4609965796441446119 = _;
     x
 };

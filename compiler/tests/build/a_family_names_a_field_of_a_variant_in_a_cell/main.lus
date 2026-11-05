@@ -1,26 +1,26 @@
 // A family over the state of a cell names a field of the constructor each
-// state is at, `at.m.ref` under the branch `.A` of `match state`, with no
+// state is at, `at.m.pointer` under the branch `.A` of `match state`, with no
 // access in scope: the address grants nothing. A holder of the shell takes
 // what the family lends beside it, here the access to `m`, which ties the
 // address to the cell: the caller hands its own field, cut at `.A`, and
 // gets it back for the mend (lang.md 2.10).
 
 (Event, Host, Exited, puts) = std.effects;
-(Ref, Access, Shell) = std.memory;
+(Pointer, Access, Shell) = std.memory;
 
 S = type { A(m: u64, n: u64), B(k: u64) };
 
 // The first field of the constructor the cell holds.
-lent = function (at: Ref(S), state: ghost S) -> tracked Type {
+lent = function (at: Pointer(S), state: ghost S) -> tracked Type {
     match state {
-        .A(m) { Access(at.m.ref, .Init(m)) }
-        .B(k) { Access(at.k.ref, .Init(k)) }
+        .A(m) { Access(at.m.pointer, .Initialized(m)) }
+        .B(k) { Access(at.k.pointer, .Initialized(k)) }
     }
 };
 
 // The number of the constructor, read through the shell, and `held` given
 // back untouched.
-kind = function (at: Ref(S), state: ghost S, shell: Shell(at, .Init(state)), held: lent(at, state))
+kind = function (at: Pointer(S), state: ghost S, shell: Shell(at, .Initialized(state)), held: lent(at, state))
     -> (k: u64, shell, held) {
     match at {
         .A { (k = 1) }
@@ -30,8 +30,8 @@ kind = function (at: Ref(S), state: ghost S, shell: Shell(at, .Init(state)), hel
 
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     cell: S = .A(m = 5, n = 6);
-    mut cell.n = 9;
-    (k) = kind(at = cell.ref);
+    mutable cell.n = 9;
+    (k) = kind(at = cell.pointer);
     match k == 1 {
         .Yes { puts(text = "the shell read .A"); }
         .No { puts(text = "the shell read another constructor"); }

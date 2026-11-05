@@ -172,7 +172,7 @@ struct Asked<'r> {
     place: usize,
     /// The address asked.
     at: Value<'r>,
-    /// Its type, a `Ref`.
+    /// Its type, a `Pointer`.
     ty: Value<'r>,
     /// Where the request stands.
     origin: Origin,
@@ -1541,7 +1541,7 @@ enum ShapeHead {
 }
 
 impl Shape {
-    /// The value of this head over `args`.
+    /// The value of this head over `arguments`.
     fn with<'r>(&self, region: &'r Region, args: Vec<Value<'r>>) -> Value<'r> {
         match self.head {
             ShapeHead::TypeCon(id) => Value::TypeCon(id, region.run(args)),

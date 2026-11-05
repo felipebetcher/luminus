@@ -6,7 +6,7 @@
 // request: the equation in the `Wake` refutes any other (lang.md 2.6, 4.11).
 
 (Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
-(Ref, Access, Shell, Heap) = std.memory;
+(Pointer, Access, Shell, Heap) = std.memory;
 (ThreadId, Mask) = std.invariant;
 (Machine, Asking, SleepMail, Step, Wake, Frame, AfterOf, TaskCell, Future) = std.driver;
 (inline) = std.inline;
@@ -29,48 +29,48 @@ Nap = type {
 // lies.
 Naps = type { Naps(mail: SleepMail) };
 
-nap_until = function (until: Instant, at: Ref(Naps)) -> Asking { .Asking(.Sleep, .Sleep, .Bound(until, shielded = .No), at.mail.ref) };
+nap_until = function (until: Instant, at: Pointer(Naps)) -> Asking { .Asking(.Sleep, .Sleep, .Bound(until, shielded = .No), at.mail.pointer) };
 
-naps_awaiting = function (args: ghost Times, at: Ref(Frame(Nap, Naps)), state: ghost Nap) -> Option(Asking) {
+naps_awaiting = function (arguments: ghost Times, at: Pointer(Frame(Nap, Naps)), state: ghost Nap) -> Option(Asking) {
     match state {
         .Fresh { .None }
-        .Once(asked) { .Some(value = nap_until(asked, at.slots.ref)) }
-        .Twice(asked) { .Some(value = nap_until(asked, at.slots.ref)) }
+        .Once(asked) { .Some(value = nap_until(asked, at.slots.pointer)) }
+        .Twice(asked) { .Some(value = nap_until(asked, at.slots.pointer)) }
     }
 };
 
-naps_output = function (args: ghost Times) -> Type { u64 };
-naps_state = function (args: ghost Times) -> Type { Nap };
-naps_slots = function (args: ghost Times) -> Type { Naps };
+naps_output = function (arguments: ghost Times) -> Type { u64 };
+naps_state = function (arguments: ghost Times) -> Type { Nap };
+naps_slots = function (arguments: ghost Times) -> Type { Naps };
 
 // What the task holds of its frame: the cell of its state, and of its slots
 // all of them before it asks; the shell while the mail holds its request,
 // which is the driver's.
-naps_access = function (args: ghost Times, at: Ref(Frame(Nap, Naps)), state: ghost Nap) -> tracked Type {
+naps_access = function (arguments: ghost Times, at: Pointer(Frame(Nap, Naps)), state: ghost Nap) -> tracked Type {
     (
-        cell: Access(at.state.ref, .Init(state)),
+        cell: Access(at.state.pointer, .Initialized(state)),
         slots: match state {
-            .Fresh { Access(at.slots.ref, .Uninit) }
-            .Once { (record: Shell(at.slots.ref, .Uninit)) }
-            .Twice { (record: Shell(at.slots.ref, .Uninit)) }
+            .Fresh { Access(at.slots.pointer, .Uninitialized) }
+            .Once { (record: Shell(at.slots.pointer, .Uninitialized)) }
+            .Twice { (record: Shell(at.slots.pointer, .Uninitialized)) }
         },
     )
 };
 
-naps_start = function (args: Times, at: Ref(Frame(Nap, Naps)), cell: Access(at.state.ref, .Uninit), empty: Access(at.slots.ref, .Uninit))
-    -> (state: ghost Nap, filled: Filled(state), fresh: naps_awaiting(args, at, state) == .None, slots: naps_access(args, at, state)) {
-    .Times(first, second) = args;
-    (access = written) = memory.write(at = at.state.ref, value = .Fresh(first, second));
-    (state = .Fresh(first, second), fresh = .Refl, slots = (cell = written, slots = empty))
+naps_start = function (arguments: Times, at: Pointer(Frame(Nap, Naps)), cell: Access(at.state.pointer, .Uninitialized), empty: Access(at.slots.pointer, .Uninitialized))
+    -> (state: ghost Nap, filled: Filled(state), fresh: naps_awaiting(arguments, at, state) == .None, slots: naps_access(arguments, at, state)) {
+    .Times(first, second) = arguments;
+    (access = written) = memory.write(at = at.state.pointer, value = .Fresh(first, second));
+    (state = .Fresh(first, second), fresh = .Reflexivity, slots = (cell = written, slots = empty))
 };
 
 naps_step = function (
-    args: ghost Times,
-    at: Ref(Frame(Nap, Naps)),
-    out: Ref(u64),
+    arguments: ghost Times,
+    at: Pointer(Frame(Nap, Naps)),
+    out: Pointer(u64),
     state: ghost Nap,
-    own: (filled: Filled(state), result: Access(out, .Uninit), slots: naps_access(args, at, state)),
-    got: Wake(naps_awaiting(args, at, state)),
+    own: (filled: Filled(state), result: Access(out, .Uninitialized), slots: naps_access(arguments, at, state)),
+    got: Wake(naps_awaiting(arguments, at, state)),
     thread: ThreadId,
     done: List(Event),
     host: Host(done),
@@ -80,67 +80,67 @@ naps_step = function (
         host: Host(append(_, done)),
         next: Step,
         after: ghost Nap,
-        own: AfterOf(naps_state, naps_output, naps_slots, naps_awaiting, naps_access, args, at, out, next, after),
+        own: AfterOf(naps_state, naps_output, naps_slots, naps_awaiting, naps_access, arguments, at, out, next, after),
         root: Mask(thread, .Top),
     ),
     Exited,
 ) {
     (filled = full, result = slot, slots = (cell = cell, slots = kids)) = own;
-    (got = phase, same = read) = memory.read(at = at.state.ref);
+    (got = phase, same = read) = memory.read(at = at.state.pointer);
     match phase {
         .Fresh(first, second) {
-            .Refl = read;
+            .Reflexivity = read;
             .Start = got else { .Replied(same = same) { match same { } } };
-            mut at.state = .Once(asked = first, second);
-            (access = asking) = memory.write(at = at.slots.mail.ref, value = .Asked(op = .Sleep, bound = .Bound(until = first, shielded = .No)));
-            .Ok(value = (next = .Wait(kind = .Sleep, box = at.slots.mail.ref, access = asking), after = .Once(asked = first, second)))
+            mutable at.state = .Once(asked = first, second);
+            (access = asking) = memory.write(at = at.slots.mail.pointer, value = .Asked(operation = .Sleep, bound = .Bound(until = first, shielded = .No)));
+            .Ok(value = (next = .Wait(kind = .Sleep, box = at.slots.mail.pointer, access = asking), after = .Once(asked = first, second)))
         }
         .Once(asked, second) {
-            .Refl = read;
+            .Reflexivity = read;
             .Replied(want = wanted, same = told, access = replied) = got else { .Start(none = none) { match none { } } };
-            .Refl = told;
-            (got = answer) = memory.move_out(at = at.slots.mail.reply.ref);
+            .Reflexivity = told;
+            (got = answer) = memory.move_out(at = at.slots.mail.reply.pointer);
             .Sleep(result = slept) = answer;
             match slept {
                 .Ok { puts(text = "slept once"); }
                 .Error { puts(text = "the first sleep failed"); }
             };
-            mut at.state = .Twice(asked = second);
-            (access = asking) = memory.write(at = at.slots.mail.ref, value = .Asked(op = .Sleep, bound = .Bound(until = second, shielded = .No)));
-            .Ok(value = (next = .Wait(kind = .Sleep, box = at.slots.mail.ref, access = asking), after = .Twice(asked = second)))
+            mutable at.state = .Twice(asked = second);
+            (access = asking) = memory.write(at = at.slots.mail.pointer, value = .Asked(operation = .Sleep, bound = .Bound(until = second, shielded = .No)));
+            .Ok(value = (next = .Wait(kind = .Sleep, box = at.slots.mail.pointer, access = asking), after = .Twice(asked = second)))
         }
         .Twice(asked) {
-            .Refl = read;
+            .Reflexivity = read;
             .Replied(want = wanted, same = told, access = replied) = got else { .Start(none = none) { match none { } } };
-            .Refl = told;
-            (got = answer) = memory.move_out(at = at.slots.mail.reply.ref);
+            .Reflexivity = told;
+            (got = answer) = memory.move_out(at = at.slots.mail.reply.pointer);
             .Sleep(result = slept) = answer;
             match slept {
                 .Ok { puts(text = "slept twice"); }
                 .Error { puts(text = "the second sleep failed"); }
             };
-            memory.move_out(at = at.state.ref);
-            mut out.deref = 2;
+            memory.move_out(at = at.state.pointer);
+            mutable out.dereference = 2;
             .Ok(value = (next = .Done, after = phase))
         }
     }
 };
 
-naps: Machine = .Machine(start = naps_start, step = naps_step, Args = Times, Output = naps_output, State = naps_state, Slots = naps_slots, Awaiting = naps_awaiting, SlotAccess = naps_access);
+naps: Machine = .Machine(start = naps_start, step = naps_step, Arguments = Times, Output = naps_output, State = naps_state, Slots = naps_slots, Awaiting = naps_awaiting, SlotAccess = naps_access);
 
 // ---- An async parent that spawns it -----------------------------------------
 
 parent = async function (times: Times) -> u64 {
     (heap = mine) = open_heap();
     (made, state = heap) = memory.allocate(T = TaskCell(naps, times), state = mine);
-    .Some(value = (at = child, access = cell, alloc = owned)) = made else {
+    .Some(value = (at = child, access = cell, allocation = owned)) = made else {
         .None {
             close_heap();
             0
         }
     };
     (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
-        driver.prepare(fut = .Future(args = times, same = .Refl), at = child, F = naps, args = times, cell = cell);
+        driver.prepare(fut = .Future(arguments = times, same = .Reflexivity), at = child, F = naps, arguments = times, cell = cell);
     .Spawn(key, held = promised) =
         driver.spawn(at = child, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
     (task) = driver.spawned(at = child, key, held = promised);
@@ -149,8 +149,8 @@ parent = async function (times: Times) -> u64 {
     // (lang.md 4.11).
     .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
     puts(text = "the parent joined the task");
-    driver.ended(at = child, held = back, joined = driver.surely(joined));
-    (got) = memory.move_out(at = child.result.ref);
+    driver.ended(at = child, held = back, joined = driver.join_forever_gives_joined(joined));
+    (got) = memory.move_out(at = child.result.pointer);
     memory.deallocate(at = child);
     close_heap();
     got

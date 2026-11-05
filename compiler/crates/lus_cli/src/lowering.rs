@@ -139,7 +139,7 @@ pub(crate) fn declared_types_with_no_layout(
                     format!(
                         "`{name}` is declared `{class} Type` and the backend has no layout for \
                          it: declare a token `tracked Type`, or an opaque type `ghost Type` held \
-                         behind a `Ref`, or define a `type` with its fields"
+                         behind a `Pointer`, or define a `type` with its fields"
                     ),
                 )
                 .with_data("declaration", Data::str(name))
@@ -273,7 +273,7 @@ pub(crate) fn diagnostic(
             at(*origin),
             format!(
                 "`{}` takes or gives an array by value, and C has none: pass its address, \
-                 a `Ref(Array(..))`, or put the array in a record, which crosses as a C struct",
+                 a `Pointer(Array(..))`, or put the array in a record, which crosses as a C struct",
                 global_name(*declared)
             ),
         )
@@ -509,12 +509,12 @@ fn no_layout_message(
                 .type_con(*id)
                 .map_or_else(|| "_".to_string(), |decl| run.ctx().text_of(decl.name));
             format!(
-                "the type holds a value of `{name}` in a runtime field not behind a `Ref`, \
+                "the type holds a value of `{name}` in a runtime field not behind a `Pointer`, \
                  or holds it again at a larger type"
             )
         }
         NoLayout::UnknownExtern(id) => format!(
-            "the backend has no layout for the extern type `{}`: its table does not have it",
+            "the backend has no layout for the external type `{}`: its table does not have it",
             global_name(*id)
         ),
         NoLayout::NoSize => {
@@ -524,7 +524,7 @@ fn no_layout_message(
         NoLayout::SizeRuns(_) => format!(
             "`{ty}` has no size here: `{on}` runs; multiply the size of an element by `{on}`"
         ),
-        NoLayout::BareStr => "`Str` has no size of its own: hold it behind a `Ref`".to_string(),
+        NoLayout::BareStr => "`Text` has no size of its own: hold it behind a `Pointer`".to_string(),
         NoLayout::TooLarge => {
             "the type takes `2^64` bytes or more, so no cell of it ends below `2^64`".to_string()
         }
@@ -575,8 +575,8 @@ mod tests {
     /// has in scope left empty. `Bit` is a `free type`, so `flip` runs
     /// (`lang.md` 1.2 and 2.4).
     const BIT: &str = "\
-pub Bit = free type { pub off, pub on };
-pub flip = function (b: Bit) -> Bit {
+public Bit = free type { public off, public on };
+public flip = function (b: Bit) -> Bit {
     match b {
         .off { .on }
         .on { .off }
@@ -627,8 +627,8 @@ pub flip = function (b: Bit) -> Bit {
         // uses, so the run compiles nothing and the kernel says nothing
         // (`lang.md` section 8), whatever `flip` is.
         let text = format!(
-            "{BIT}pub wrong = function (b: Bit) -> Bit {{ flip }};\n\
-             pub unused = function (b: linear Bit) -> Bit {{ .off }};\n"
+            "{BIT}public wrong = function (b: Bit) -> Bit {{ flip }};\n\
+             public unused = function (b: linear Bit) -> Bit {{ .off }};\n"
         );
         let dir = written("kernel-with-errors", &text);
         let session = session_in(&dir);
@@ -648,7 +648,7 @@ pub flip = function (b: Bit) -> Bit {
 
         // With no error, every global of the run goes to the kernel, which
         // accepts them.
-        let text = format!("{BIT}pub twice = function (b: Bit) -> Bit {{ flip(b = flip(b)) }};\n");
+        let text = format!("{BIT}public twice = function (b: Bit) -> Bit {{ flip(b = flip(b)) }};\n");
         let dir = written("kernel-clean", &text);
         let session = session_in(&dir);
         let mut run = lus_elab::elaborate(&session);
@@ -759,19 +759,19 @@ pub flip = function (b: Bit) -> Bit {
             origin: Origin::CHECKER,
             ty,
             why: NoLayout::LengthRuns(ty),
-            ty_text: "Array(u64, nat(count))".to_string(),
+            ty_text: "Array(u64, natural(count))".to_string(),
             why_text: Some("count".to_string()),
         };
         let made = diagnostic(&run, main, &names, &length);
         assert_eq!(made.code, codes::RUNTIME_BINDER_HAS_NO_LAYOUT);
         assert_eq!(
             made.message,
-            "`Array(u64, nat(count))` has no layout here: `count` runs; allocate it"
+            "`Array(u64, natural(count))` has no layout here: `count` runs; allocate it"
         );
         assert_eq!(
             made.data,
             vec![
-                ("type", Data::str("Array(u64, nat(count))")),
+                ("type", Data::str("Array(u64, natural(count))")),
                 ("length", Data::str("count")),
             ]
         );
@@ -792,12 +792,12 @@ pub flip = function (b: Bit) -> Bit {
             origin: Origin::CHECKER,
             ty,
             why: NoLayout::BareStr,
-            ty_text: "Str".to_string(),
+            ty_text: "Text".to_string(),
             why_text: None,
         };
         let made = diagnostic(&run, main, &names, &bare);
         assert_eq!(made.code, codes::RUNTIME_BINDER_HAS_NO_LAYOUT);
-        assert!(made.message.contains("behind a `Ref`"), "{}", made.message);
+        assert!(made.message.contains("behind a `Pointer`"), "{}", made.message);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -912,7 +912,7 @@ pub flip = function (b: Bit) -> Bit {
                 LowerError::ErasedAtInstance {
                     origin: at,
                     definition: GlobalId::new(0),
-                    argument: "Lt(0, 1)".to_string(),
+                    argument: "NaturalLess(0, 1)".to_string(),
                     binder: "T".to_string(),
                     used: ErasedUse::Read,
                 },
@@ -1077,7 +1077,7 @@ pub flip = function (b: Bit) -> Bit {
                 assert_eq!(
                     kind,
                     Some(GlobalKind::Extern),
-                    "{row:?}: {}.{} is no extern of std/",
+                    "{row:?}: {}.{} is no external of std/",
                     known.module(),
                     known.name()
                 );

@@ -5,9 +5,9 @@
 // awaits `ask` at a yield and at a sleep, and says what came back.
 
 (Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
-(Ref, Access, Heap) = std.memory;
+(Pointer, Access, Heap) = std.memory;
 (ThreadId, Mask) = std.invariant;
-(Machine, TaskCell, Op, Bound, Reply) = std.driver;
+(Machine, TaskCell, Operation, Bound, Reply) = std.driver;
 (inline) = std.inline;
 memory = std.memory;
 driver = std.driver;
@@ -15,21 +15,21 @@ driver = std.driver;
 // ---- A request its key picks ----------------------------------------------------
 
 // What `ask` waits for: a turn of the thread, or a deadline.
-Pace = free type { pub Yielding, pub Sleeping };
+Pace = free type { public Yielding, public Sleeping };
 
-pace_op = ghost function (P: Pace) -> Op {
+pace_op = ghost function (P: Pace) -> Operation {
     match P {
         .Yielding { .Yield }
         .Sleeping { .Sleep }
     }
 };
 
-ask = async function (P: const Pace, bound: Bound) -> Reply(.Request(op = pace_op(P), bound)) {
-    op: Op = const match P {
+ask = async function (P: constant Pace, bound: Bound) -> Reply(.Request(operation = pace_op(P), bound)) {
+    operation: Operation = constant match P {
         .Yielding { .Yield }
         .Sleeping { .Sleep }
     };
-    .Request(op, bound).await
+    .Request(operation, bound).await
 };
 
 // ---- The parent -----------------------------------------------------------------
@@ -59,8 +59,8 @@ run_parent = function (
     host: Host(done),
 ) -> Result((root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))), Exited) {
     (made = opened) = driver.open(D = inline);
-    .Some(value = (rt, inst = inst)) = opened else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(parent, .Args)).made else {
+    .Some(value = (rt, instance = instance)) = opened else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(parent, .Arguments)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = back)) = driver.block_on(fut = parent(), at = cell, rt, D = inline, F = parent, send = .Unit) else {

@@ -207,13 +207,13 @@ impl Entries {
         }
     }
 
-    /// The first `len` entries, shared with these: the chunks before the cut
+    /// The first `count` entries, shared with these: the chunks before the cut
     /// are the same chunks, and the entries of a chunk cut in two become
     /// links, as pushes would have made them.
     ///
     /// # Cost
     ///
-    /// A copy of the list of `len / 8` chunks and at most seven links when
+    /// A copy of the list of `count / 8` chunks and at most seven links when
     /// the cut falls in the chunks; at most seven steps along the links when
     /// it falls after them.
     fn first(&self, len: usize) -> Self {
@@ -708,7 +708,7 @@ impl Context {
         }
     }
 
-    /// The first `len` locals of this context, shared with it, at its
+    /// The first `count` locals of this context, shared with it, at its
     /// position and inside the body of a tracked function when this one is,
     /// with no function about to be typed: what pushing those locals again
     /// on a context with none gives, with what each entry says of its local
@@ -716,7 +716,7 @@ impl Context {
     ///
     /// # Cost
     ///
-    /// [`Entries::first`] and one [`Env::first`]: `len / 8` links at most,
+    /// [`Entries::first`] and one [`Env::first`]: `count / 8` links at most,
     /// and a logarithm of the depth.
     ///
     /// # Called by
@@ -1094,7 +1094,7 @@ fn type_of_term<S: Terms>(
             None => Err(kernel.refuse(at, Why::Malformed)),
         },
         Term::Integer(ty, bits) => integer_type(kernel, ty, bits, at),
-        // A string literal is the address of its bytes, a `Ref(Str)`
+        // A string literal is the address of its bytes, a `Pointer(Text)`
         // (`lang.md` 2.11).
         Term::Str(_) => {
             let builtins = kernel.signature.builtins();
@@ -1192,7 +1192,7 @@ fn check_in<S: Terms>(
     if cells::array_value(kernel, cx, term, expected)? {
         return Ok(());
     }
-    // A `const` where an array is expected: its term is checked against the
+    // A `constant` where an array is expected: its term is checked against the
     // array, so a list literal there fits by its length, as a list does
     // (`lang.md` 2.10, 2.15).
     if let Some(Term::Const(written, form)) = kernel.store.term(term)
@@ -1381,7 +1381,7 @@ fn class_fits_step<S: Terms>(
             if !class::fits(class, *sort) {
                 return Err(kernel.refuse(at, Why::Class));
             }
-            // `prop Type` holds the claims, and no other type of class `0`
+            // `proposition Type` holds the claims, and no other type of class `0`
             // (`lang.md` 1.3 rule 4, 1.4).
             if *sort == SortClass::Prop && !crate::claims::is_claim(kernel, cx, &given)? {
                 return Err(kernel.refuse(at, Why::Class));
@@ -1551,10 +1551,10 @@ fn fits<S: Terms>(
     crate::conv::conv_in(kernel, cx, &found, &expected)
 }
 
-/// The type of `ap(family, left, right, eq)`, the proof that a family of
+/// The type of `ap(family, left, right, equal)`, the proof that a family of
 /// types gives equal types at equal values (`lang.md` 1.5): `family` is a
 /// function of one binder `x: T` to a sort `S`, `left` and `right` are
-/// values of `T`, and `eq` proves `Equal(T, left, right)`; `ap` proves
+/// values of `T`, and `equal` proves `Equal(T, left, right)`; `ap` proves
 /// `Equal(S, family(left), family(right))`. The equality at `S` is the
 /// primitive one at every level, so it asks no level of its own. Every part
 /// stands erased.
@@ -1783,7 +1783,7 @@ enum Binds {
 /// definition at the top level is that definition, and so is the local
 /// function `restated` names, whose choices are the definition's (see
 /// [`restates_definition`]). In a function the checker runs a binder
-/// written `const T` is no key.
+/// written `constant T` is no key.
 fn written_in_place<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -1931,7 +1931,7 @@ fn is_definition_value<S: Terms>(kernel: &Kernel<'_, S>, telescope: TelescopeId)
 }
 
 /// True when `telescope` is the one the declared type of the global being
-/// checked opens, and its result is written `const U`: a function the
+/// checked opens, and its result is written `constant U`: a function the
 /// checker runs, whose result is no value of the program (`lang.md` 2.15).
 fn gives_const<S: Terms>(kernel: &Kernel<'_, S>, telescope: TelescopeId) -> bool {
     let id = kernel.global;
@@ -1945,7 +1945,7 @@ fn gives_const<S: Terms>(kernel: &Kernel<'_, S>, telescope: TelescopeId) -> bool
 // ---- the rules ------------------------------------------------------------------
 
 /// A global's declared type, evaluated closed. A definition with no body yet
-/// is `Why::NoBody`; an `extern` and an `axiom` have none by nature.
+/// is `Why::NoBody`; an `external` and an `axiom` have none by nature.
 ///
 /// # Cost
 ///
@@ -2134,7 +2134,7 @@ fn objective_captures<S: Terms>(
 
 /// The paths of the scope that the node `node`, standing under `under`
 /// binders of its own, mentions: each a de Bruijn index counted from the
-/// scope and the fields read off it. A lambda that mentions `v.len`
+/// scope and the fields read off it. A lambda that mentions `v.count`
 /// captures that field and not `v` (`lang.md` 2.10).
 fn captured_paths<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -2758,10 +2758,10 @@ fn app_type<S: Terms>(
             }
         }
         // What a key is given in code that runs is closed, and computed as
-        // `const` is: a value form, or a `const` that carries one
+        // `constant` is: a value form, or a `constant` that carries one
         // (`lang.md` 2.3, 2.15). A token has no value form, so it is never
         // given to a key of class `linear`. In a type or a proof every variable
-        // counts `ghost`, and `const` is not looked at there.
+        // counts `ghost`, and `constant` is not looked at there.
         if binder.key && cx.position() == Position::Runtime {
             if !is_closed(kernel, cx, arg)? {
                 return Err(kernel.refuse_at(arg, Why::Key));
@@ -2872,7 +2872,7 @@ enum Callee {
     Other,
 }
 
-/// The proof an equation of a machine extern gives, applied to `args`
+/// The proof an equation of a machine extern gives, applied to `arguments`
 /// (`lang.md` 2.15). The arguments are those of the extern that are no
 /// proof: two integers, after the two keys of their type when the extern is
 /// declared for the eight types. Each is checked against its binder, the
@@ -3329,7 +3329,7 @@ fn is_over_keys<S: Terms>(
     Ok(false)
 }
 
-/// A `const` (`lang.md` 2.15): the term, typed in an erased position since it
+/// A `constant` (`lang.md` 2.15): the term, typed in an erased position since it
 /// never runs, is closed; the value form has the type of the term and is a
 /// value form; and the strict evaluator computes the value form from the
 /// term. A term that is not closed, that is stuck or that computes to
@@ -3388,7 +3388,7 @@ fn const_at<S: Terms>(
     Ok(ty)
 }
 
-/// Checks the value form of a `const` against the type of its term. An
+/// Checks the value form of a `constant` against the type of its term. An
 /// array literal is read by its items, each at the element type of the
 /// array: the length of the literal, and the lengths inside it, are those
 /// of the value the term computes, and the term carries the proof that they
@@ -3422,11 +3422,11 @@ fn check_form<S: Terms>(
 /// tuples of value forms, functions and types (`lang.md` 2.15).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Forms {
-    /// The value form a `const` carries: nothing else.
+    /// The value form a `constant` carries: nothing else.
     Written,
     /// What a key is given at a call: also a key of the context, which is a
     /// value form at each instance, a name bound to such a term, and a
-    /// `const`, which carries one.
+    /// `constant`, which carries one.
     Key,
 }
 
@@ -3471,7 +3471,7 @@ pub fn is_value_form<S: Terms>(
             return Ok(false);
         };
         // An address inside static memory is a symbol and a constant
-        // offset: `table[3].ref`, `pair.right.ref` (`lang.md` 2.15).
+        // offset: `table[3].pointer`, `pair.right.pointer` (`lang.md` 2.15).
         if crate::statics::is_address_form(kernel, at)? {
             continue;
         }
@@ -3496,7 +3496,7 @@ pub fn is_value_form<S: Terms>(
             | Term::Sort(..)
             | Term::Pi(..)
             | Term::TupleTy(..) => {}
-            // `.ref` of a constant is an address the linker resolves
+            // `.pointer` of a constant is an address the linker resolves
             // (`lang.md` 2.15).
             Term::Form(id)
                 if matches!(
@@ -3608,7 +3608,7 @@ fn env_below(cx: &Context, depth: Lvl) -> Env {
     cx.env().first(depth.0)
 }
 
-/// The arguments of `args`, given in `env` to the binders of `telescope`,
+/// The arguments of `arguments`, given in `env` to the binders of `telescope`,
 /// whose binder runs: it is not written `ghost` and its type is not of class `ghost`
 /// (`lang.md` 1.1). A list of the wrong length is `Why::Arity`.
 fn runtime_parts<S: Terms>(
@@ -3822,7 +3822,7 @@ fn match_type<S: Terms>(
 /// the `Pi`. The `Fix` has that `Pi`, except a loop with no binder, which is
 /// its result where it is written (`lang.md` 2.14). An opaque `Fix` stands
 /// only in a definition that may not end (`lang.md` 2.8).
-/// The type of a literal of an integer type: `Integer(sign, width)` at the
+/// The type of a literal of an integer type: `MachineInteger(sign, width)` at the
 /// constructors of its sign and of its width (`lang.md` 2.11). Its bits are
 /// zero above the width, since a literal fits its type (`lang.md` 2.12): one
 /// with a bit above is no literal of that type.

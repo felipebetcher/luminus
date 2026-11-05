@@ -500,7 +500,7 @@ impl Index {
         self.valid = false;
     }
 
-    /// The locals from `len` on left the scope.
+    /// The locals from `count` on left the scope.
     ///
     /// # Cost
     ///

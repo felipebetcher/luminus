@@ -2,7 +2,7 @@
 // 64 seats. Each task yields once and gives its number; the root adds them.
 
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
-(Ref, Alloc) = std.memory;
+(Pointer, Allocation) = std.memory;
 (TaskCell, GroupCell, Group) = std.driver;
 (join_next) = std.group;
 (ring) = std.ring;
@@ -17,20 +17,20 @@ one = async function (x: u64) -> u64 {
     x
 };
 
-Held = tracked type (gc: Ref(GroupCell(one, 64))) {
-    Held(seated: List(Option(one.Args)), group: Group(gc, seated)),
+Held = tracked type (gc: Pointer(GroupCell(one, 64))) {
+    Held(seated: List(Option(one.Arguments)), group: Group(gc, seated)),
 };
 
 // Places a task while fewer than `window` are alive and some are left to
 // spawn; otherwise takes an answer and releases its seat.
-many = async function (gc: Ref(GroupCell(one, 64)), owned: Alloc(gc), opened: Group(gc, driver.empty_seats(64, A = one.Args))) -> u64 {
+many = async function (gc: Pointer(GroupCell(one, 64)), owned: Allocation(gc), opened: Group(gc, driver.empty_seats(64, A = one.Arguments))) -> u64 {
     loop (
         item: u64 = 0,
         live: u64 = 0,
         sum: u64 = 0,
         ran: List(Event) = .Nil,
-        held: Held(gc) = .Held(seated = driver.empty_seats(64, A = one.Args), group = opened),
-        cell_alloc: Alloc(gc) = owned,
+        held: Held(gc) = .Held(seated = driver.empty_seats(64, A = one.Arguments), group = opened),
+        cell_alloc: Allocation(gc) = owned,
         host: Host(append(ran, done)),
     ) unbounded {
         .Held(seated = seated, group = group) = held;
@@ -57,7 +57,7 @@ many = async function (gc: Ref(GroupCell(one, 64)), owned: Alloc(gc), opened: Gr
                     run,
                     step,
                     F = one,
-                    front = gc.front.ref,
+                    front = gc.front.pointer,
                     ids = ids,
                     part = memory.part_half(kept),
                     sid = sid,
@@ -77,9 +77,9 @@ many = async function (gc: Ref(GroupCell(one, 64)), owned: Alloc(gc), opened: Gr
                 (group = looked) = join_next(at = gc, bound = driver.forever, group = group).await;
                 (next = answer) = driver.next(at = gc, F = one, n = 64, group = looked);
                 match answer {
-                    .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
-                        (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = one.Output(got_args), access = finished);
-                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = one, n = 64, args = got_args, joining = joining, result = emptied);
+                    .Answered(s = done_seat, cell = done_cell, arguments = got_args, result = finished, joining = joining) {
+                        (got = value, access = emptied) = memory.move_out(at = done_cell.result.pointer, T = one.Output(got_args), access = finished);
+                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = one, n = 64, arguments = got_args, joining = joining, result = emptied);
                         self(item, live = wrapping_difference(a = live, b = 1).difference, sum = wrapping_sum(a = sum, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
                     }
                     .NotYet(group = waiting) { self(item, live, sum, held = .Held(seated = seated, group = waiting)) }
@@ -94,7 +94,7 @@ many = async function (gc: Ref(GroupCell(one, 64)), owned: Alloc(gc), opened: Gr
                             .No {
                                 driver.close_group(at = gc, F = one, n = 64, group = empty_group, empty = empty);
                                 open_heap();
-                                memory.deallocate(at = gc, alloc = cell_alloc);
+                                memory.deallocate(at = gc, allocation = cell_alloc);
                                 close_heap();
                                 sum
                             }
@@ -109,7 +109,7 @@ many = async function (gc: Ref(GroupCell(one, 64)), owned: Alloc(gc), opened: Gr
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = ring).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = gc, alloc = owned)) = memory.allocate(T = GroupCell(one, 64)).made else {
+    .Some(value = (at = gc, allocation = owned)) = memory.allocate(T = GroupCell(one, 64)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (group = opened) = driver.open_group(at = gc, count = 64, F = one, n = 64);

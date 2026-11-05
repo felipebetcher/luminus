@@ -3,5 +3,5 @@
 // second one is still checked (lang.md section 8). Errors inside a module come
 // in the order of their position, so both markers stand where they are.
 
-first: Nat = Unit;    //~ ERROR LUS2001
-second: Nat = Unit;   //~ ERROR LUS2001
+first: Natural = Unit;    //~ ERROR LUS2001
+second: Natural = Unit;   //~ ERROR LUS2001

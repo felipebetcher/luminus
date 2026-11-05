@@ -27,27 +27,27 @@ use lus_decide::proof::{Reasons, Terms, curry, proof};
 
 /// Where the locals of the fixture stand. Each one is a de Bruijn level.
 mod local {
-    /// `a: Nat`.
+    /// `a: Natural`.
     pub const A: u32 = 0;
-    /// `b: Nat`.
+    /// `b: Natural`.
     pub const B: u32 = 1;
-    /// `c: Nat`.
+    /// `c: Natural`.
     pub const C: u32 = 2;
-    /// `d: Nat`.
+    /// `d: Natural`.
     pub const D: u32 = 3;
-    /// `hab: Equal(Nat, a, b)`.
+    /// `hab: Equal(Natural, a, b)`.
     pub const HAB: u32 = 4;
-    /// `hbc: Equal(Nat, b, c)`.
+    /// `hbc: Equal(Natural, b, c)`.
     pub const HBC: u32 = 5;
-    /// `hac: Equal(Nat, a, c)`.
+    /// `hac: Equal(Natural, a, c)`.
     pub const HAC: u32 = 6;
-    /// `hbd: Equal(Nat, b, d)`.
+    /// `hbd: Equal(Natural, b, d)`.
     pub const HBD: u32 = 7;
-    /// `hcd: Equal(Nat, c, d)`.
+    /// `hcd: Equal(Natural, c, d)`.
     pub const HCD: u32 = 8;
-    /// `haf: Equal(Nat, a, f(zero))`.
+    /// `haf: Equal(Natural, a, f(zero))`.
     pub const HAF: u32 = 9;
-    /// `hfd: Equal(Nat, f(succ(zero)), d)`.
+    /// `hfd: Equal(Natural, f(successor(zero)), d)`.
     pub const HFD: u32 = 10;
     /// `p: Below(a)`, the argument of `pick` that its first one is under.
     pub const P: u32 = 11;
@@ -55,10 +55,10 @@ mod local {
     pub const Q: u32 = 12;
     /// `r: Below(c)`.
     pub const R: u32 = 13;
-    /// `hff: Equal(function (n: Nat) -> Nat, f, f2)`, an equality between two
+    /// `hff: Equal(function (n: Natural) -> Natural, f, f2)`, an equality between two
     /// functions.
     pub const HFF: u32 = 14;
-    /// `hcb: Equal(Nat, c, b)`, which is `hbc` written the other way round.
+    /// `hcb: Equal(Natural, c, b)`, which is `hbc` written the other way round.
     pub const HCB: u32 = 15;
     /// How many locals there are.
     pub const COUNT: u32 = 16;
@@ -80,7 +80,7 @@ mod why {
     pub const CD: Reason = Reason::Hypothesis(4);
     /// `a = f(zero)`.
     pub const AF: Reason = Reason::Hypothesis(5);
-    /// `f(succ(zero)) = d`.
+    /// `f(successor(zero)) = d`.
     pub const FD: Reason = Reason::Hypothesis(6);
     /// `f = f2`.
     pub const FF: Reason = Reason::Hypothesis(7);
@@ -110,12 +110,12 @@ impl<'r> Fixture<'r> {
     fn new(region: &'r Region) -> Fixture<'r> {
         let mut b = Builder::new();
 
-        // Nat = type Nat { zero; succ(free pred: Nat); };
-        let nat_con = b.declare_type("Nat", &[], &[]);
+        // Natural = type Natural { zero; succ(free pred: Natural); };
+        let nat_con = b.declare_type("Natural", &[], &[]);
         let nat = b.type_con(nat_con);
         let zero = b.declare_ctor(nat_con, "zero", &[], &[]);
-        let pred = b.binder(Mark::Many, "pred", nat);
-        let succ = b.declare_ctor(nat_con, "succ", &[pred], &[]);
+        let pred = b.binder(Mark::Many, "predecessor", nat);
+        let succ = b.declare_ctor(nat_con, "successor", &[pred], &[]);
 
         // Eq = type Eq(T: Type, left: T, right: T) { refl: Eq(T, left, left); };
         // `right` is the one parameter a constructor does not give back, so it
@@ -134,7 +134,7 @@ impl<'r> Fixture<'r> {
         let trans = declare_trans(&mut b, eq);
         let cong = declare_cong(&mut b, eq);
 
-        // f, f2: function (n: Nat) -> Nat; g: function (a: Nat, b: Nat) -> Nat;
+        // f, f2: function (n: Natural) -> Natural; g: function (a: Natural, b: Natural) -> Natural;
         let n = b.binder(Mark::Many, "n", nat);
         let one_to_one = b.pi(&[n], nat);
         let f = b.declare("f", one_to_one);
@@ -144,12 +144,12 @@ impl<'r> Fixture<'r> {
         let ty = b.pi(&[first, second], nat);
         let g = b.declare("g", ty);
 
-        // Below = type Below(n: Nat) { below; };
+        // Below = type Below(n: Natural) { below; };
         let n = b.binder(Mark::Many, "n", nat);
         let below = b.declare_type("Below", &[n], &[]);
         b.declare_ctor(below, "below", &[], &[]);
 
-        // pick: function (n: Nat, below: Below(n)) -> Nat;
+        // pick: function (n: Natural, below: Below(n)) -> Natural;
         // Nothing may be proved by congruence at `n`: the type of `below`
         // mentions it (`lang.md` 3.2).
         let n = b.binder(Mark::Many, "n", nat);
@@ -160,10 +160,10 @@ impl<'r> Fixture<'r> {
         let ty = b.pi(&[n, proof_of], nat);
         let pick = b.declare("pick", ty);
 
-        // hold: function (acc: Nat, n: Nat, below: Below(n)) -> Nat;
-        // Nothing depends on `acc` and on `below`, and `n` is between them, so
+        // hold: function (acc: Natural, n: Natural, below: Below(n)) -> Natural;
+        // Nothing depends on `accessible` and on `below`, and `n` is between them, so
         // it is the head that shows a free position after a dependent one.
-        let acc = b.binder(Mark::Many, "acc", nat);
+        let acc = b.binder(Mark::Many, "accessible", nat);
         let n = b.binder(Mark::Many, "n", nat);
         let under_n = b.var(0);
         let head = b.type_con(below);
@@ -172,19 +172,19 @@ impl<'r> Fixture<'r> {
         let ty = b.pi(&[acc, n, proof_of], nat);
         let hold = b.declare("hold", ty);
 
-        // Vec = type Vec(T: Type, n: Nat) { vec(item: T, len: Nat, fits: Below(len)); };
+        // ArrayList = type ArrayList(T: Type, n: Natural) { vec(item: T, len: Natural, fits: Below(len)); };
         let sort = b.sort();
         let t_param = b.erased("T", sort);
         let n_param = b.binder(Mark::Many, "n", nat);
-        let vector = b.declare_type("Vec", &[t_param, n_param], &[]);
+        let vector = b.declare_type("ArrayList", &[t_param, n_param], &[]);
         let under_params = b.var(1);
         let item = b.binder(Mark::Many, "item", under_params);
-        let len = b.binder(Mark::Many, "len", nat);
+        let len = b.binder(Mark::Many, "count", nat);
         let under_len = b.var(0);
         let head = b.type_con(below);
         let below_of_len = b.app(head, &[under_len]);
         let fits = b.binder(Mark::Erased, "fits", below_of_len);
-        let vec_of = b.declare_ctor(vector, "vec", &[item, len, fits], &[]);
+        let vec_of = b.declare_ctor(vector, "array_list", &[item, len, fits], &[]);
 
         let library = Library {
             eq,
@@ -296,13 +296,13 @@ impl<'r> Fixture<'r> {
         self.app(Term::Global(self.g), &[x, y])
     }
 
-    /// `hold(acc, n, below)` over three locals.
+    /// `hold(accessible, n, below)` over three locals.
     fn hold_of(&mut self, acc: u32, n: u32, below: u32) -> TermId {
         let (acc, n, below) = (self.var(acc), self.var(n), self.var(below));
         self.app(Term::Global(self.hold), &[acc, n, below])
     }
 
-    /// `f(n)` for a closed number, written out as `succ` over `zero`.
+    /// `f(n)` for a closed number, written out as `successor` over `zero`.
     fn f_of_number(&mut self, value: u32) -> TermId {
         let mut number = self.add(Term::Ctor(self.zero));
         for _ in 0..value {
@@ -422,7 +422,7 @@ impl<'r> Fixture<'r> {
         );
     }
 
-    /// The proof of two nodes being equal, checked against `Equal(Nat, a, b)`.
+    /// The proof of two nodes being equal, checked against `Equal(Natural, a, b)`.
     fn proved(&mut self, closure: &mut Closure, terms: &Terms<'r>, from: Node, to: Node) -> TermId {
         let term = self
             .proof(closure, terms, from, to)
@@ -441,7 +441,7 @@ impl<'r> Fixture<'r> {
     }
 }
 
-/// `symmetry = function (T: Type, a: T, b: T, eq: Equal(T, a, b)) -> Equal(T, b, a);`
+/// `symmetry = function (T: Type, a: T, b: T, equal: Equal(T, a, b)) -> Equal(T, b, a);`
 fn declare_sym(b: &mut Builder, eq: TypeConId) -> GlobalId {
     let sort = b.sort();
     let t = b.erased("T", sort);
@@ -452,7 +452,7 @@ fn declare_sym(b: &mut Builder, eq: TypeConId) -> GlobalId {
     let (ty, left, right) = (b.var(2), b.var(1), b.var(0));
     let head = b.type_con(eq);
     let equation = b.app(head, &[ty, left, right]);
-    let hypothesis = b.erased("eq", equation);
+    let hypothesis = b.erased("equal", equation);
     let (ty, left, right) = (b.var(3), b.var(1), b.var(2));
     let head = b.type_con(eq);
     let result = b.app(head, &[ty, left, right]);
@@ -485,7 +485,7 @@ fn declare_trans(b: &mut Builder, eq: TypeConId) -> GlobalId {
     b.declare("trans", ty)
 }
 
-/// `congruence = function (A: Type, B: Type, f: function (x: A) -> B, a: A, b: A, eq: Equal(A, a, b))
+/// `congruence = function (A: Type, B: Type, f: function (x: A) -> B, a: A, b: A, equal: Equal(A, a, b))
 /// -> Eq(B, f(a), f(b));`
 fn declare_cong(b: &mut Builder, eq: TypeConId) -> GlobalId {
     let sort = b.sort();
@@ -504,7 +504,7 @@ fn declare_cong(b: &mut Builder, eq: TypeConId) -> GlobalId {
     let (ty, left, right) = (b.var(4), b.var(1), b.var(0));
     let head = b.type_con(eq);
     let equation = b.app(head, &[ty, left, right]);
-    let hypothesis = b.erased("eq", equation);
+    let hypothesis = b.erased("equal", equation);
     let (ty, shape, left, right) = (b.var(4), b.var(3), b.var(2), b.var(1));
     let applied_left = b.app(shape, &[left]);
     let shape = b.var(3);
@@ -531,7 +531,7 @@ struct Library {
 fn local_types(b: &mut Builder, library: &Library) -> Vec<TermId> {
     let (eq, nat) = (library.eq, library.nat);
     let mut types = vec![nat, nat, nat, nat];
-    // `Equal(Nat, x, y)` where `x` and `y` are locals, seen from where the
+    // `Equal(Natural, x, y)` where `x` and `y` are locals, seen from where the
     // hypothesis stands.
     let equation = |b: &mut Builder, at: u32, left: u32, right: u32| {
         let head = b.type_con(eq);
@@ -544,7 +544,7 @@ fn local_types(b: &mut Builder, library: &Library) -> Vec<TermId> {
     types.push(equation(b, local::HAC, local::A, local::C));
     types.push(equation(b, local::HBD, local::B, local::D));
     types.push(equation(b, local::HCD, local::C, local::D));
-    // `haf: Equal(Nat, a, f(zero))` and `hfd: Equal(Nat, f(succ(zero)), d)`: the two
+    // `haf: Equal(Natural, a, f(zero))` and `hfd: Equal(Natural, f(successor(zero)), d)`: the two
     // ends of what decided arithmetic proves in the middle.
     let head = b.type_con(eq);
     let a = b.var(local::HAF - local::A - 1);
@@ -565,7 +565,7 @@ fn local_types(b: &mut Builder, library: &Library) -> Vec<TermId> {
         let subject = b.var(at - of - 1);
         types.push(b.app(head, &[subject]));
     }
-    // `hff: Equal(function (n: Nat) -> Nat, f, f2)`: an equality between what is
+    // `hff: Equal(function (n: Natural) -> Natural, f, f2)`: an equality between what is
     // called, not between an argument.
     let head = b.type_con(eq);
     let left = b.global(library.f);
@@ -575,7 +575,7 @@ fn local_types(b: &mut Builder, library: &Library) -> Vec<TermId> {
     types
 }
 
-/// `f(zero)` or `f(succ(zero))`, which are closed and not convertible.
+/// `f(zero)` or `f(successor(zero))`, which are closed and not convertible.
 fn call_f(b: &mut Builder, f: GlobalId, zero: CtorId, succ: CtorId, times: u32) -> TermId {
     let mut number = b.ctor(zero);
     for _ in 0..times {
@@ -672,9 +672,9 @@ fn a_variable_and_a_number_are_each_a_leaf_of_their_own() {
 /// and is still the constructor (`lang.md` 3.2).
 #[test]
 fn a_constant_read_as_written_is_the_constructor_it_is_defined_as() {
-    // Nat = type Nat { zero }; nothing = zero;
+    // Natural = type Natural { zero }; nothing = zero;
     let mut b = Builder::new();
-    let nat_con = b.declare_type("Nat", &[], &[]);
+    let nat_con = b.declare_type("Natural", &[], &[]);
     let zero = b.declare_ctor(nat_con, "zero", &[], &[]);
     let nat = b.type_con(nat_con);
     let body = b.add(Term::Ctor(zero));
@@ -711,7 +711,7 @@ fn a_successor_of_zero_and_the_number_one_are_one_node() {
     let mut closure = Closure::new();
     let mut terms = Terms::new();
     // A value is brought to normal form before it is numbered (`lang.md` 3.2),
-    // and `succ(zero)` is the number one there (`lang.md` 2.11).
+    // and `successor(zero)` is the number one there (`lang.md` 2.11).
     let zero = fixture.add(Term::Ctor(fixture.zero));
     let one = fixture.app(Term::Ctor(fixture.succ), &[zero]);
     let written = fixture.node(&mut closure, &mut terms, one);
@@ -743,9 +743,9 @@ fn congruence_is_taken_only_where_nothing_depends_on_the_argument() {
     let node = fixture.node(&mut closure, &mut terms, call);
     assert_eq!(flags(&closure, node), vec![true, true]);
 
-    // `vec(T, n, item, len, fits)`: the result of a constructor is its type
+    // `array_list(T, n, item, count, fits)`: the result of a constructor is its type
     // applied to its parameters, so `T` and `n` are positions something
-    // depends on; so is `len`, which the type of `fits` mentions.
+    // depends on; so is `count`, which the type of `fits` mentions.
     let nat = fixture.nat;
     let (b, a, p) = (
         fixture.var(local::B),
@@ -1210,7 +1210,7 @@ fn many_problems_agree_with_the_slow_closure_and_every_proof_is_well_typed() {
         closed.push(fixture.node(&mut closure, &mut terms, call));
 
         // Heads whose positions are not all free: `hold` carries a position
-        // something depends on between two free ones, `vec` is a constructor
+        // something depends on between two free ones, `array_list` is a constructor
         // whose parameters its result depends on, and `pick` has a dependent
         // position first.
         for &atom in atoms.iter().take(3) {

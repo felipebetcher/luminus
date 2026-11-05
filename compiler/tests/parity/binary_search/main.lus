@@ -19,7 +19,7 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     numbers: Array(u64, 2) = [1, 2];
     in_order: search.Sorted(ord.of_u64.less, [1, 2]) = .Step(_, .One);
     (found = place) = search.binary_search(
-        values = numbers.ref,
+        values = numbers.pointer,
         count = 2,
         key = 2,
         ord = ord.of_u64,

@@ -16,22 +16,22 @@
 mutex = std.mutex;
 threads = std.threads;
 (Name) = std.logical;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 logical = std.logical;
 (Event, Host, Blocking, exit, Exited) = std.effects;
 (ThreadId, Mask, Invariant, Stake) = std.invariant;
 (Seen) = std.atomic;
 
 // What the mutex protects.
-Counter = function (at: Ref(u64)) -> tracked Type {
+Counter = function (at: Pointer(u64)) -> tracked Type {
     (value: ghost u64, access: Access(at, value))
 };
 
 // What a thread is spawned with: the two addresses, the fact of the mutex, a
 // half of what opens it, and a ticket.
 Worker = (
-    flag: Ref(u64),
-    counter: Ref(u64),
+    flag: Pointer(u64),
+    counter: Pointer(u64),
     id: Name,
     name: Name,
     book: Name,
@@ -58,12 +58,12 @@ add_one = function (state: Worker, thread: ThreadId, done: List(Event), host: Ho
     // guard are in scope, with no name. The lock waits on the other thread, so
     // it takes this thread's Blocking and gives it back.
     mutex.lock(flag);
-    old = counter.deref;
+    old = counter.dereference;
     next: u64 = match checked_sum(a = old, b = 1) {
         .Ok(value = (sum = more)) { more }
         .Error { old }
     };
-    mut counter.deref = next;
+    mutable counter.dereference = next;
     // What the mutex protects is built from the access as the write left it,
     // and the ticket comes back.
     mutex.unlock(flag, shared = fact);
@@ -75,8 +75,8 @@ main = function (host: Host(.Nil)) -> Exited {
     // The accesses to the two locals go into the mutex, which has a ticket for
     // each thread.
     (shared = fact, all = both) = mutex.make(
-        flag = flag.ref,
-        P = Counter(counter.ref),
+        flag = flag.pointer,
+        P = Counter(counter.pointer),
         level = 1,
         tickets = 2,
     );
@@ -87,11 +87,11 @@ main = function (host: Host(.Nil)) -> Exited {
         own = both,
     );
     (running = first) = threads.start(
-        state = (flag = flag.ref, counter = counter.ref, ticket = one),
+        state = (flag = flag.pointer, counter = counter.pointer, ticket = one),
         run = add_one,
     );
     (running = second) = threads.start(
-        state = (flag = flag.ref, counter = counter.ref, ticket = other),
+        state = (flag = flag.pointer, counter = counter.pointer, ticket = other),
         run = add_one,
     );
     (ticket = one_back) = threads.finish(running = first).result;
@@ -100,6 +100,6 @@ main = function (host: Host(.Nil)) -> Exited {
     // holds the mutex: the flag is a plain cell again, and what the mutex
     // protected is main's.
     (own = all) = logical.join(left = one_back, right = other_back);
-    mutex.cancel(flag = flag.ref, shared = fact, all = all);
+    mutex.cancel(flag = flag.pointer, shared = fact, all = all);
     exit(status = counter)
 };

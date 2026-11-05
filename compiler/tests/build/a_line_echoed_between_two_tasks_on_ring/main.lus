@@ -30,7 +30,7 @@ deadline = function (done: List(Event), host: Host(done), duration: Duration) ->
 send_line = function (done: List(Event), host: Host(done), file: Descriptor, open: system.Open(file, .NonBlocking))
     -> (host: Host(append(_, done)), open, sent: u64) {
     line: Array(u8, 5) = [112, 105, 110, 103, 10];
-    (result) = system.send_bytes(file, buffer = line.ref, count = 5, waits = .NonBlocking, may = .Unit);
+    (result) = system.send_bytes(file, buffer = line.pointer, count = 5, waits = .NonBlocking, may = .Unit);
     match result {
         .Ok(value = wrote) { (sent = wrote.written) }
         .Error { (sent = 0) }
@@ -42,9 +42,9 @@ send_line = function (done: List(Event), host: Host(done), file: Descriptor, ope
 echo_back = function (done: List(Event), host: Host(done), file: Descriptor, open: system.Open(file, .NonBlocking))
     -> (host: Host(append(_, done)), open, echoed: u64) {
     buffer: Array(u8, 16) = [0; 16];
-    (result) = system.receive_bytes(file, buffer = buffer.ref, size = 16, waits = .NonBlocking, may = .Unit);
+    (result) = system.receive_bytes(file, buffer = buffer.pointer, size = 16, waits = .NonBlocking, may = .Unit);
     .Ok(value = came) = result else { .Error { (echoed = 0) } };
-    (result = sent) = system.send_bytes(file, buffer = buffer.ref, count = came.count, waits = .NonBlocking, may = .Unit);
+    (result = sent) = system.send_bytes(file, buffer = buffer.pointer, count = came.count, waits = .NonBlocking, may = .Unit);
     match sent {
         .Ok(value = wrote) { (echoed = wrote.written) }
         .Error { (echoed = 0) }
@@ -55,7 +55,7 @@ echo_back = function (done: List(Event), host: Host(done), file: Descriptor, ope
 read_line = function (done: List(Event), host: Host(done), file: Descriptor, open: system.Open(file, .NonBlocking))
     -> (host: Host(append(_, done)), open, same: u64) {
     buffer: Array(u8, 16) = [0; 16];
-    (result) = system.receive_bytes(file, buffer = buffer.ref, size = 16, waits = .NonBlocking, may = .Unit);
+    (result) = system.receive_bytes(file, buffer = buffer.pointer, size = 16, waits = .NonBlocking, may = .Unit);
     .Ok(value = came) = result else { .Error { (same = 0) } };
     .Yes = came.count == 5 else { .No { (same = 0) } };
     .Yes = buffer[0] == 112 else { .No { (same = 0) } };
@@ -88,8 +88,8 @@ serve = async function (until: Instant, late: Instant, place: Endpoint) -> u64 {
         }
     };
     .Accept(result = taken, file = heard, open = listen_open) = driver.accept(file = listener, bound = .Bound(until, shielded = .No), open = listening).await;
-    heard_is: heard == listener = .Refl;
-    .Refl = heard_is;
+    heard_is: heard == listener = .Reflexivity;
+    .Reflexivity = heard_is;
     .Ok(value = .Accepted(file = server, open = serving)) = taken else {
         .Error {
             system.close_descriptor(file = listener, open = listen_open);
@@ -97,8 +97,8 @@ serve = async function (until: Instant, late: Instant, place: Endpoint) -> u64 {
         }
     };
     .Ready(result = readable, file = served, open = server_open) = driver.ready(file = server, interest = .Readable, bound = .Bound(until, shielded = .No), waits = .NonBlocking, open = serving).await;
-    served_is: served == server = .Refl;
-    .Refl = heard_is;
+    served_is: served == server = .Reflexivity;
+    .Reflexivity = heard_is;
     // A wait that gave up leaves nothing to read: the echo is then empty.
     match readable {
         .Ok { }
@@ -108,8 +108,8 @@ serve = async function (until: Instant, late: Instant, place: Endpoint) -> u64 {
     // The client reads only what this wrote, so this line comes before its.
     puts(text = "the server wrote the line back");
     .Ready(result = silent, open = silent_open) = driver.ready(file = server, interest = .Readable, bound = .Bound(until = late, shielded = .No), waits = .NonBlocking, open = echoed_open).await;
-    .Refl = served_is;
-    .Refl = heard_is;
+    .Reflexivity = served_is;
+    .Reflexivity = heard_is;
     timed_out: u64 = match silent {
         .Ok {
             puts(text = "the server's last wait did not time out");
@@ -138,10 +138,10 @@ serve = async function (until: Instant, late: Instant, place: Endpoint) -> u64 {
 
 // The alignment of a task's cell, held as a token: a token is kept across
 // an `await` by its name, and the join of the task reads the fact.
-Placed = tracked type (T: Type, at: memory.Ref(T)) { Placed(aligned: memory.Aligned(T, at)) };
+Placed = tracked type (T: Type, at: memory.Pointer(T)) { Placed(aligned: memory.Aligned(T, at)) };
 
 // The alignment of the cell `at`, from its access, as a token.
-place_of = tracked function (T: Type, at: memory.Ref(T), access: memory.Access(at, .Uninit)) -> (access: memory.Access(at, .Uninit), kept: Placed(at)) {
+place_of = tracked function (T: Type, at: memory.Pointer(T), access: memory.Access(at, .Uninitialized)) -> (access: memory.Access(at, .Uninitialized), kept: Placed(at)) {
     (aligned = lined) = memory.placed(at, access = access);
     (kept = .Placed(aligned = lined))
 };
@@ -154,10 +154,10 @@ both = async function () -> u64 {
     .Ok(value = .Opened(file = client, open = connecting)) = system.socket_tcp(mode = .NonBlocking).result else { .Error { 0 } };
     (until) = deadline(duration = patience);
     (until = late) = deadline(duration = brief);
-    (until = linger) = deadline(duration = const { brief + brief });
+    (until = linger) = deadline(duration = constant { brief + brief });
     (heap = mine) = open_heap();
     (made = cell_made, state = after_alloc) = memory.allocate(T = TaskCell(serve, (until, late, place)), state = mine);
-    .Some(value = (at = cell, access = empty, alloc = owned)) = cell_made else {
+    .Some(value = (at = cell, access = empty, allocation = owned)) = cell_made else {
         .None {
             close_heap();
             system.close_descriptor(file = client, open = connecting);
@@ -166,7 +166,7 @@ both = async function () -> u64 {
     };
     (access = whole, kept = kept) = place_of(at = cell, access = empty);
     (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = stake, fact = fact, words = words, ender = ender, waiter = waiter) =
-        driver.prepare(fut = serve(until, late, place), at = cell, F = serve, args = (until, late, place), cell = whole);
+        driver.prepare(fut = serve(until, late, place), at = cell, F = serve, arguments = (until, late, place), cell = whole);
     .Spawn(key, held = held) = driver.spawn(at = cell, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = stake, words = words, ender = ender, waiter = waiter).await;
     (task = serving) = driver.spawned(at = cell, key, held = held);
     // The server listens before the client connects: it runs at the next
@@ -174,15 +174,15 @@ both = async function () -> u64 {
     .Yield = driver.yield_now().await;
 
     .Connect(result = connected, file = dialed, open = connected_open) = driver.connect(file = client, to = place, bound = .Bound(until, shielded = .No), open = connecting).await;
-    dialed_is: dialed == client = .Refl;
+    dialed_is: dialed == client = .Reflexivity;
     match connected {
         .Ok { puts(text = "the client connected"); }
         .Error { puts(text = "the client could not connect"); }
     };
     (sent, open = sent_open) = send_line(file = client, open = connected_open);
     .Ready(result = answered, file = asked, open = answered_open) = driver.ready(file = client, interest = .Readable, bound = .Bound(until, shielded = .No), waits = .NonBlocking, open = sent_open).await;
-    .Refl = dialed_is;
-    asked_is: asked == client = .Refl;
+    .Reflexivity = dialed_is;
+    asked_is: asked == client = .Reflexivity;
     (same, open = read_open) = read_line(file = client, open = answered_open);
     match same == 1 {
         .Yes { puts(text = "the line came back"); }
@@ -190,13 +190,13 @@ both = async function () -> u64 {
     };
     // The socket stays open past the server's last wait.
     .Sleep = driver.sleep_until(until = linger).await;
-    .Refl = asked_is;
+    .Reflexivity = asked_is;
     system.close_descriptor(file = client, open = read_open);
 
     .Placed(aligned = lined_again) = kept;
     .Join(result = joined, held = back) = driver.join(task = serving, bound = driver.forever).await;
-    driver.ended(at = cell, held = back, joined = driver.surely(joined));
-    (got = served) = memory.move_out(at = cell.result.ref);
+    driver.ended(at = cell, held = back, joined = driver.join_forever_gives_joined(joined));
+    (got = served) = memory.move_out(at = cell.result.pointer);
     memory.deallocate(at = cell, state = after_alloc);
     close_heap();
     (sum = did) = wrapping_sum(a = served, b = same);
@@ -206,7 +206,7 @@ both = async function () -> u64 {
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = ring).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = root)) = memory.allocate(T = TaskCell(both, .Args)).made else {
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(both, .Arguments)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = both(), at = root, rt = here, D = ring) else {

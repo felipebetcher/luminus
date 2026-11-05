@@ -6,7 +6,7 @@
 //! builds a program, and runs a built program under a time limit so that a
 //! program which loops cannot hang a test suite.
 //!
-//! Every command line is a `Vec` of arguments given to [`std::process::Command`].
+//! Every command line is a `ArrayList` of arguments given to [`std::process::Command`].
 //! No shell is ever involved, so no path and no name needs quoting.
 
 use std::ffi::{OsStr, OsString};

@@ -4,11 +4,11 @@
 // is enough, a call is not needed). The marker is on the erased argument that
 // mentions it.
 
-ignore = function (n: Nat, x: u64) -> u64 {
+ignore = function (n: Natural, x: u64) -> u64 {
     x
 };
 
-forever = function (x: u64) -> Nat {
+forever = function (x: u64) -> Natural {
     loop (x) unbounded {
         self(x)
     }

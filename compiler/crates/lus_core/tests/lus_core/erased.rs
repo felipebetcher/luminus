@@ -169,31 +169,31 @@ fn spinner(s: &mut Setup) -> GlobalId {
 /// erased because a parameter has a size, and functions that take each.
 struct Setup {
     b: Builder,
-    /// `extern Heap: linear Type;`, which has no size (`lang.md` 3.3).
+    /// `external Heap: linear Type;`, which has no size (`lang.md` 3.3).
     heap_id: GlobalId,
     heap: TermId,
-    /// `extern u64: free Type;`, which has a size.
+    /// `external u64: free Type;`, which has a size.
     num: TermId,
-    /// `extern Fact: ghost Type;`, the type of a fact.
+    /// `external Fact: ghost Type;`, the type of a fact.
     fact_id: GlobalId,
     fact_ty: TermId,
-    /// `extern fact: function (x: u64) -> Fact;`, a `ghost function` by its
+    /// `external fact: function (x: u64) -> Fact;`, a `ghost function` by its
     /// result. `x` has a size, so it is erased, and the `u64` it takes stands
     /// at origin 10.
     fact: GlobalId,
-    /// `extern hold: function (n: u64, h: Heap) -> Heap;`
+    /// `external hold: function (n: u64, h: Heap) -> Heap;`
     hold: GlobalId,
-    /// `extern hold_any: function (T: ghost Type, n: u64, x: T) -> T;`, whose
+    /// `external hold_any: function (T: ghost Type, n: u64, x: T) -> T;`, whose
     /// result is of the class of `T`.
     hold_any: GlobalId,
-    /// `extern both: function (a: u64, b: u64) -> u64;`
+    /// `external both: function (a: u64, b: u64) -> u64;`
     both: GlobalId,
-    /// `extern ghost: function (n: ghost u64, m: u64) -> u64;`, whose first
+    /// `external ghost: function (n: ghost u64, m: u64) -> u64;`, whose first
     /// parameter is an erased position.
     ghost: GlobalId,
-    /// `extern fresh: function (n: u64) -> Heap;`
+    /// `external fresh: function (n: u64) -> Heap;`
     fresh_heap: GlobalId,
-    /// `extern join: function (a: Heap, b: Heap) -> Heap;`
+    /// `external join: function (a: Heap, b: Heap) -> Heap;`
     join: GlobalId,
     /// `Two = type { one; two(n: u64); };`, which is no subsingleton.
     two: TypeConId,
@@ -476,7 +476,7 @@ fn keys(error: &CheckError) -> Vec<&str> {
 #[test]
 fn a_zero_function_written_to_run_whose_parameter_has_a_size_says_so_and_is_not_erased() {
     let mut s = Setup::new();
-    // `extern take: ghost function (x: u64) -> Heap;`
+    // `external take: ghost function (x: u64) -> Heap;`
     let x = s.b.written(Written::None, "x", s.num);
     let ty = s.b.pi_of(&[x], s.heap, PiClass::Zero);
     let take = s.b.declare("take", ty);
@@ -504,13 +504,13 @@ fn a_zero_function_written_to_run_whose_parameter_has_a_size_says_so_and_is_not_
 #[test]
 fn where_an_address_is_a_value_a_zero_function_that_gives_one_is_erased() {
     let mut s = Setup::new();
-    // `extern Ref: function (T: Type) -> free Type;`, which the checker knows
-    // by name, and `extern at_cell: ghost function (x: u64) -> u64;`.
+    // `external Pointer: function (T: Type) -> free Type;`, which the checker knows
+    // by name, and `external at_cell: ghost function (x: u64) -> u64;`.
     let sort = s.b.sort();
     let t = s.b.erased("T", sort);
     let many = s.b.sort_of(SortClass::Many);
     let ref_ty = s.b.pi(&[t], many);
-    let ref_type = s.b.declare("Ref", ref_ty);
+    let ref_type = s.b.declare("Pointer", ref_ty);
     s.b.signature
         .builtins_mut()
         .set(Known::MemoryRef, Found::Global(ref_type));
@@ -529,7 +529,7 @@ fn where_an_address_is_a_value_a_zero_function_that_gives_one_is_erased() {
 #[test]
 fn a_zero_function_written_to_run_whose_result_has_a_size_says_so() {
     let mut s = Setup::new();
-    // `extern give: ghost function (h: ghost Heap) -> u64;`
+    // `external give: ghost function (h: ghost Heap) -> u64;`
     let h = s.b.written(Written::Ghost, "h", s.heap);
     let ty = s.b.pi_of(&[h], s.num, PiClass::Zero);
     let give = s.b.declare("give", ty);
@@ -546,7 +546,7 @@ fn a_zero_function_written_to_run_whose_result_has_a_size_says_so() {
 #[test]
 fn a_caller_of_a_zero_function_that_fails_its_size_check_reports_nothing_of_it() {
     let mut s = Setup::new();
-    // `extern give: ghost function (h: ghost Heap) -> u64;` and
+    // `external give: ghost function (h: ghost Heap) -> u64;` and
     // `runner: function (h: ghost Heap) -> u64 = function (h) { give(h) };`
     let h = s.b.written(Written::Ghost, "h", s.heap);
     let ty = s.b.pi_of(&[h], s.num, PiClass::Zero);
@@ -574,7 +574,7 @@ fn a_caller_of_a_zero_function_that_fails_its_size_check_reports_nothing_of_it()
 #[test]
 fn a_zero_function_of_tokens_with_no_size_is_not_erased() {
     let mut s = Setup::new();
-    // `extern split: ghost function (h: ghost Heap) -> Heap;`, which produces no code
+    // `external split: ghost function (h: ghost Heap) -> Heap;`, which produces no code
     // and may be called at runtime.
     let h = s.b.written(Written::Ghost, "h", s.heap);
     let ty = s.b.pi_of(&[h], s.heap, PiClass::Zero);
@@ -589,7 +589,7 @@ fn a_zero_function_of_tokens_with_no_size_is_not_erased() {
 #[test]
 fn a_parameter_written_zero_is_no_runtime_parameter() {
     let mut s = Setup::new();
-    // `extern named: ghost function (x: ghost u64) -> Heap;`: nothing of `x` is
+    // `external named: ghost function (x: ghost u64) -> Heap;`: nothing of `x` is
     // handed over, so the declaration still produces no code.
     let x = s.b.erased("x", s.num);
     let ty = s.b.pi_of(&[x], s.heap, PiClass::Zero);
@@ -604,7 +604,7 @@ fn a_parameter_written_zero_is_no_runtime_parameter() {
 #[test]
 fn a_parameter_of_class_zero_is_no_runtime_parameter() {
     let mut s = Setup::new();
-    // `extern given: ghost function (f: Fact) -> Heap;`: a `Fact` is of class
+    // `external given: ghost function (f: Fact) -> Heap;`: a `Fact` is of class
     // `ghost`, so nothing of it is there at runtime, whatever the size judgment
     // would say of it.
     let f = s.b.written(Written::None, "f", s.fact_ty);
@@ -635,7 +635,7 @@ fn a_zero_function_whose_result_is_of_class_zero_is_erased_by_a_parameter_with_a
 #[test]
 fn a_declared_function_that_runs_is_never_erased() {
     let mut s = Setup::new();
-    // `extern take: function (x: u64) -> Heap;`, a symbol or an instruction.
+    // `external take: function (x: u64) -> Heap;`, a symbol or an instruction.
     let x = s.b.written(Written::None, "x", s.num);
     let ty = s.b.pi(&[x], s.heap);
     let take = s.b.declare("take", ty);
@@ -650,7 +650,7 @@ fn a_declared_function_that_runs_is_never_erased() {
 fn a_declared_value_of_class_many_is_a_symbol_and_never_erased() {
     let mut s = Setup::new();
     // A declared value of a type in the program is a symbol: it has a
-    // size, as `extern port: Ref(u64);` has (`lang.md` 2.2).
+    // size, as `external port: Pointer(u64);` has (`lang.md` 2.2).
     let limit = s.b.declare("limit", s.num);
     let region = Region::new();
     let mut run = Run::of(&region, s);
@@ -662,7 +662,7 @@ fn a_declared_value_of_class_many_is_a_symbol_and_never_erased() {
 #[test]
 fn a_declared_value_of_class_zero_is_a_ghost_constant_and_erased() {
     let mut s = Setup::new();
-    // `extern known: Fact;` is a ghost constant: it has no bits, so a
+    // `external known: Fact;` is a ghost constant: it has no bits, so a
     // runtime mention of it is the second of the three kinds, and the chain
     // says why (`lang.md` 1.2 and 2.2).
     let fact_at = global_at(&mut s.b, s.fact_id, 24);
@@ -1258,7 +1258,7 @@ fn one_binding_is_named_when_aliases_stand_on_one_another() {
 
 #[test]
 fn a_parameter_whose_type_is_written_under_another_name_is_read_through() {
-    // `Token: Type = Heap;` and `extern pass: ghost function (t: Token) ->
+    // `Token: Type = Heap;` and `external pass: ghost function (t: Token) ->
     // Heap;`. `Token` is `Heap`, of class `linear`, so the binder owes its `ghost`
     // (`lang.md` 1.2).
     let mut s = Setup::new();
@@ -1275,7 +1275,7 @@ fn a_parameter_whose_type_is_written_under_another_name_is_read_through() {
     assert!(!run.erased(pass));
     assert_eq!(only(&answer, pass).code, CheckCode::MarkMissing);
 
-    // `Count: Type = u64;` and `extern take: ghost function (n: Count) -> Heap;`.
+    // `Count: Type = u64;` and `external take: ghost function (n: Count) -> Heap;`.
     // `Count` is `u64`, which has a size.
     let mut s = Setup::new();
     let sort = s.b.sort();
@@ -1416,7 +1416,7 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
 
 // ---- a hypothesis that says a type has no size -------------------------------
 
-/// `extern NoSize: function (T: Type) -> ghost Type;`, and the term that names
+/// `external NoSize: function (T: Type) -> ghost Type;`, and the term that names
 /// it. The signature has to know it, because the pass reads a binder of that
 /// type as a hypothesis (`lang.md` 3.3, the last rule).
 fn with_no_size(s: &mut Setup) -> TermId {
@@ -1435,7 +1435,7 @@ fn with_no_size(s: &mut Setup) -> TermId {
 fn a_hypothesis_before_a_parameter_says_its_type_has_no_size() {
     let mut s = Setup::new();
     let head = with_no_size(&mut s);
-    // `extern take: ghost function (flat: NoSize(u64), x: u64) -> Heap;`
+    // `external take: ghost function (flat: NoSize(u64), x: u64) -> Heap;`
     let said = s.b.app(head, &[s.num]);
     let flat = s.b.written(Written::None, "flat", said);
     let x = s.b.written(Written::None, "x", s.num);
@@ -1468,7 +1468,7 @@ fn a_hypothesis_after_the_parameter_it_speaks_of_is_read() {
 
 #[test]
 fn a_hypothesis_in_an_earlier_list_is_read_in_a_later_one() {
-    // `extern take: ghost function (flat: NoSize(u64)) -> function (x: u64) ->
+    // `external take: ghost function (flat: NoSize(u64)) -> function (x: u64) ->
     // Heap;`
     let mut s = Setup::new();
     let head = with_no_size(&mut s);
@@ -1485,7 +1485,7 @@ fn a_hypothesis_in_an_earlier_list_is_read_in_a_later_one() {
     assert!(errors_of(&answer, take).is_empty());
 }
 
-/// `extern take: ghost function (F: function (n: u64) -> Type, k: u64, x: F(k),
+/// `external take: ghost function (F: function (n: u64) -> Type, k: u64, x: F(k),
 /// flat: function (n: u64) -> NoSize(S)) -> Heap;`, where `subject` writes
 /// `S` under every binder before it and `n`.
 fn family_declaration(s: &mut Setup, subject: impl Fn(&mut Builder) -> TermId) -> GlobalId {
@@ -1549,7 +1549,7 @@ fn a_hypothesis_whose_parameter_the_match_leaves_unbound_says_nothing() {
 
 #[test]
 fn a_hypothesis_in_a_later_list_is_not_read_in_an_earlier_one() {
-    // `extern take: ghost function (x: u64) -> function (flat: NoSize(u64)) ->
+    // `external take: ghost function (x: u64) -> function (flat: NoSize(u64)) ->
     // Heap;` A call of the first list gives `x` before any `flat` is given,
     // so the hypothesis says nothing of it (`lang.md` 2.2): `x` has a size.
     let mut s = Setup::new();
@@ -1628,7 +1628,7 @@ fn kind_of(info: &CheckInfo, id: GlobalId) -> Kind {
         .unwrap_or_default()
 }
 
-/// `extern freeze: tracked function (heap: Heap) -> Fact;`
+/// `external freeze: tracked function (heap: Heap) -> Fact;`
 fn freeze(t: &mut Tokens) -> GlobalId {
     let heap = t.b.written(Written::None, "heap", t.heap_ty);
     let ty = t.b.tracked_pi(&[heap], t.fact_ty);

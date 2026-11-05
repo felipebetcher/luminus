@@ -4,35 +4,35 @@
 //! The problem is the hypotheses **and the negated goal**, so a certificate
 //! that refutes it is what proves the goal. Nothing here searches: it only
 //! reads types and terms as inequalities between unknown numbers, natural
-//! numbers for a term of type `Nat`, integers for a term of type `Int` and
+//! numbers for a term of type `Natural`, integers for a term of type `Integer` and
 //! rationals for a term of type `Part`.
 //!
 //! This is part of the trusted checker (`lang.md` section 0): a reading that
 //! says more than the source does would let a false goal be proved. So every
 //! step below is either exact or weaker than the truth. A term that is not
 //! interpreted becomes a fresh unknown, which says only that it is a natural
-//! number, or an integer for a term of type `Int`; a hypothesis that is not
+//! number, or an integer for a term of type `Integer`; a hypothesis that is not
 //! of a goal form is dropped. Both leave the
 //! problem easier to satisfy and so harder to refute, which can lose a proof
 //! but never make one up.
 //!
-//! **What the heads are read as.** `Le(a, b)` is `b - a >= 0`. `Lt(a, b)` is
-//! a definition whose body is `Le(succ(a), b)`, so forcing it is all it takes.
-//! `Equal(Nat, a, b)` is two facts. `Not(P)` is a definition whose body is a
+//! **What the heads are read as.** `NaturalLessOrEqual(a, b)` is `b - a >= 0`. `NaturalLess(a, b)` is
+//! a definition whose body is `NaturalLessOrEqual(successor(a), b)`, so forcing it is all it takes.
+//! `Equal(Natural, a, b)` is two facts. `Not(P)` is a definition whose body is a
 //! function type, so it has to be seen before anything is unfolded, exactly as
 //! `lang.md` 3.1 lists it.
 //!
-//! **What an integer is.** `IntLe(x, y)` is `y - x >= 0` and `IntLt(x, y)` is
-//! `y - x - 1 >= 0`. `Equal(Int, x, y)` is two facts. A term of type `Int` is
-//! read as one of type `Nat` is, with no "at least zero". An unknown of the
-//! integer sort stands for a natural number, so a term of type `Int` that no
+//! **What an integer is.** `MachineIntegerLessOrEqual(x, y)` is `y - x >= 0` and `MachineIntegerLess(x, y)` is
+//! `y - x - 1 >= 0`. `Equal(Integer, x, y)` is two facts. A term of type `Integer` is
+//! read as one of type `Natural` is, with no "at least zero". An unknown of the
+//! integer sort stands for a natural number, so a term of type `Integer` that no
 //! rule interprets is the difference of two unknowns, which is any integer
-//! and says no more. `int(x)` of an `x` of a signed type of `w` bits is one
+//! and says no more. `integer(x)` of an `x` of a signed type of `w` bits is one
 //! unknown less `power_of_two(w - 1)`: the unknown is at least zero, which is the
-//! lowest value of the type, and its bound is the highest. `int(x)` of an
-//! `x` of an unsigned type is the unknown of `nat(x)`, at any width.
+//! lowest value of the type, and its bound is the highest. `integer(x)` of an
+//! `x` of an unsigned type is the unknown of `natural(x)`, at any width.
 //!
-//! **What a part is.** `PartLe(p, q)` is `q - p >= 0` and `PartLt(p, q)` is
+//! **What a part is.** `PartLessOrEqual(p, q)` is `q - p >= 0` and `PartLess(p, q)` is
 //! `q - p > 0`, strict: between two rationals there is no next one. `Equal(Part,
 //! p, q)` is two facts. A term of type `Part` is a sum of unknowns with
 //! fractions as coefficients, and a statement over parts is multiplied by the
@@ -84,7 +84,7 @@ pub struct Translated<'r> {
     /// The hypotheses and the negated goal.
     pub problem: Problem,
     /// The value `Unknown(i)` stands for: an atom, or the `truncated_difference`, the `half`
-    /// or the `part_of` call the unknown names.
+    /// or the `part_product` call the unknown names.
     pub unknowns: Vec<Value<'r>>,
     /// Which rule made each unknown, in the same order. A counterexample is
     /// read out as one line for each atom, so what is an atom is said here
@@ -92,10 +92,10 @@ pub struct Translated<'r> {
     pub kinds: Vec<Kind>,
     /// For each fact of `problem.facts`, the hypothesis it came from.
     /// `None` for a fact of the negated goal, and for a fact that only says
-    /// what an interpreted head or a `nat` atom means.
+    /// what an interpreted head or a `natural` atom means.
     pub facts: Vec<Option<u32>>,
     /// The same for each of `problem.differ`, which is where a
-    /// `Not(Equal(Nat, a, b))` went.
+    /// `Not(Equal(Natural, a, b))` went.
     ///
     pub differ_from: Vec<Option<u32>>,
     /// The same for each of `problem.guarded`: the hypothesis of function
@@ -188,7 +188,7 @@ impl<'r> Translated<'r> {
     /// parts. `None` for an unknown the reading made, and for a model that
     /// gives it no number.
     ///
-    /// An atom of type `Int` is read as more than its own unknown, so its
+    /// An atom of type `Integer` is read as more than its own unknown, so its
     /// number is not the number of that unknown.
     ///
     /// # Cost
@@ -524,7 +524,7 @@ impl Reading {
     ///
     /// # Cost
     ///
-    /// One [`Rational::times`] and one [`Rational::add`] for each unknown the
+    /// One [`Rational::times`] and one [`Rational::natural_sum`] for each unknown the
     /// term mentions.
     pub fn at(&self, values: &[Rational]) -> Option<Rational> {
         let mut total = self.0.constant.clone();
@@ -540,7 +540,7 @@ impl Reading {
     ///
     /// # Cost
     ///
-    /// Copies the terms of both readings, one [`Rational::add`] for each
+    /// Copies the terms of both readings, one [`Rational::natural_sum`] for each
     /// unknown, then makes every coefficient whole by the common multiple of
     /// the denominators.
     pub fn minus(&self, other: &Reading) -> Linear {
@@ -560,23 +560,23 @@ struct Read<'r> {
     negated: bool,
 }
 
-/// How two terms of type `Nat`, two of type `Int` or two of type `Part` are
+/// How two terms of type `Natural`, two of type `Integer` or two of type `Part` are
 /// compared.
 #[derive(Clone, Debug)]
 enum Prop<'r> {
-    /// `Le(a, b)`, which is `a <= b`.
+    /// `NaturalLessOrEqual(a, b)`, which is `a <= b`.
     Le(Value<'r>, Value<'r>),
-    /// `Equal(Nat, a, b)`.
+    /// `Equal(Natural, a, b)`.
     Eq(Value<'r>, Value<'r>),
-    /// `IntLe(x, y)`, which is `x <= y` between two integers.
+    /// `MachineIntegerLessOrEqual(x, y)`, which is `x <= y` between two integers.
     IntLe(Value<'r>, Value<'r>),
-    /// `IntLt(x, y)`, which is `x < y` between two integers.
+    /// `MachineIntegerLess(x, y)`, which is `x < y` between two integers.
     IntLt(Value<'r>, Value<'r>),
-    /// `Equal(Int, x, y)`.
+    /// `Equal(Integer, x, y)`.
     IntEq(Value<'r>, Value<'r>),
-    /// `PartLe(p, q)`, which is `p <= q`.
+    /// `PartLessOrEqual(p, q)`, which is `p <= q`.
     PartLe(Value<'r>, Value<'r>),
-    /// `PartLt(p, q)`, which is `p < q`.
+    /// `PartLess(p, q)`, which is `p < q`.
     PartLt(Value<'r>, Value<'r>),
     /// `Equal(Part, p, q)`.
     PartEq(Value<'r>, Value<'r>),
@@ -599,7 +599,7 @@ impl<'r> Read<'r> {
 /// never the same, whatever their values.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Kind {
-    /// A term of type `Nat` that no rule interprets: what a counterexample
+    /// A term of type `Natural` that no rule interprets: what a counterexample
     /// gives a number to.
     Atom,
     /// A truncated `truncated_difference(a, b)`, which the guarded facts of the problem
@@ -607,10 +607,10 @@ pub enum Kind {
     Sub,
     /// A `half(t)`, which two plain facts describe.
     Half,
-    /// The quotient of a `nat_total_quotient(a, k)` by a literal, which two plain facts
-    /// describe. A `nat_total_remainder(a, k)` is read through it.
+    /// The quotient of a `natural_total_quotient(a, k)` by a literal, which two plain facts
+    /// describe. A `natural_total_remainder(a, k)` is read through it.
     Quotient,
-    /// A term of type `Int` that no rule interprets: what a counterexample
+    /// A term of type `Integer` that no rule interprets: what a counterexample
     /// gives an integer to. It is this unknown less the next one, a
     /// [`Kind::Below`], because an unknown of the integer sort is never
     /// below zero.
@@ -618,21 +618,21 @@ pub enum Kind {
     /// What is taken from the unknown before it, so that the two together
     /// stand for an integer of either sign.
     Below,
-    /// `int(x)` of an `x` of a signed type of this width, above its lowest
-    /// value: the unknown is `int(x) + power_of_two(bits - 1)`.
+    /// `integer(x)` of an `x` of a signed type of this width, above its lowest
+    /// value: the unknown is `integer(x) + power_of_two(bits - 1)`.
     IntOf(Width),
     /// The quotient of an `floored_quotient(x, m)` by a literal, rounded down,
     /// which two plain facts describe. It is this unknown less the next one.
     /// An `modulo(x, m)` is read through it.
     Floor,
-    /// The quotient of an `int_total_quotient(x, k)` by a literal, rounded towards
+    /// The quotient of an `integer_total_quotient(x, k)` by a literal, rounded towards
     /// zero, which two guarded facts describe. It is this unknown less the
-    /// next one. An `int_total_remainder(x, k)` is read through it.
+    /// next one. An `integer_total_remainder(x, k)` is read through it.
     Towards,
     /// A term of type `Part` that no rule interprets: an unknown of the
     /// rational sort, above zero, that a counterexample gives a part to.
     Part,
-    /// A `part_of(p, q)` of two parts that are not literals: one unknown of
+    /// A `part_product(p, q)` of two parts that are not literals: one unknown of
     /// the rational sort, above zero. The problem says nothing of what it is
     /// a product of.
     Product,
@@ -664,7 +664,7 @@ struct Named<'r> {
     /// cannot convert apart without comparing them.
     prints: Prints,
     /// The width of the type of `x` when one of the values this unknown
-    /// stands for is a `nat(x)`, so that it carries the bound of `lang.md`
+    /// stands for is a `natural(x)`, so that it carries the bound of `lang.md`
     /// 3.1, "Built in". Two values that merged into one unknown are
     /// convertible, so the bound of either one holds for both, and the
     /// narrower is kept.
@@ -819,7 +819,7 @@ impl<'a, 'r> Translation<'a, 'r> {
             guarded: self.guarded,
         };
         // A statement over both sorts is refused here too. Well typed terms
-        // give none: a term of type `Nat` is never read as a part.
+        // give none: a term of type `Natural` is never read as a part.
         problem.check().map_err(|_| CoreError::Malformed)?;
         let mut values = Vec::with_capacity(self.named.len());
         let mut kinds = Vec::with_capacity(self.named.len());
@@ -874,8 +874,8 @@ impl<'a, 'r> Translation<'a, 'r> {
     }
 
     /// A hypothesis `function (g: G) -> R` as a guarded fact
-    /// (`lang.md` 3.1): one parameter, `G` an order over `Nat` or `Int`,
-    /// `R` an order or an equation over `Nat` or `Int` that does not mention
+    /// (`lang.md` 3.1): one parameter, `G` an order over `Natural` or `Integer`,
+    /// `R` an order or an equation over `Natural` or `Integer` that does not mention
     /// `g`. The unknowns of `G` are made first, then those of `R`, and the
     /// guarded fact takes the next number of its list after what a `truncated_difference` or
     /// a quotient met on the way stated. Any other type states nothing.
@@ -976,7 +976,7 @@ impl<'a, 'r> Translation<'a, 'r> {
     ///
     /// The head is read twice, as `lang.md` 3.1 states the forms: `Not` is a
     /// definition whose body is a function type, so it is gone once anything
-    /// is unfolded, while `Le`, `Lt` and `Equal` are definitions whose body is
+    /// is unfolded, while `NaturalLessOrEqual`, `NaturalLess` and `Equal` are definitions whose body is
     /// the type former, so only the forced head names them.
     fn read_prop(
         &mut self,
@@ -1001,7 +1001,7 @@ impl<'a, 'r> Translation<'a, 'r> {
             negated = !negated;
             inner = *only;
         }
-        // The orders of `Int` are definitions by cases on their arguments,
+        // The orders of `Integer` are definitions by cases on their arguments,
         // so they are read before anything unfolds them.
         if let Some((strict, left, right)) = int_order(cx, &inner)? {
             let prop = match strict {
@@ -1051,16 +1051,16 @@ impl<'a, 'r> Translation<'a, 'r> {
 
     /// Puts what the proposition says into the problem.
     ///
-    /// `Le(a, b)` is `b - a >= 0` and its `Not` is `a - b - 1 >= 0`, because
+    /// `NaturalLessOrEqual(a, b)` is `b - a >= 0` and its `Not` is `a - b - 1 >= 0`, because
     /// an unknown is a natural number and "not less or equal" is "greater",
-    /// which on whole numbers is "greater by at least one". `Equal(Nat, a, b)`
+    /// which on whole numbers is "greater by at least one". `Equal(Natural, a, b)`
     /// is `a - b >= 0` and `b - a >= 0`, and its `Not` is `a - b != 0`.
     ///
-    /// Over `Int` the orders are read the same way, on whole numbers of
-    /// either sign: `IntLt(x, y)` is `y - x - 1 >= 0`.
+    /// Over `Integer` the orders are read the same way, on whole numbers of
+    /// either sign: `MachineIntegerLess(x, y)` is `y - x - 1 >= 0`.
     ///
     /// Over parts nothing is added to turn an order around: the `Not` of
-    /// `PartLe(p, q)` is `p - q > 0`, and `PartLt(p, q)` is `q - p > 0`.
+    /// `PartLessOrEqual(p, q)` is `p - q > 0`, and `PartLess(p, q)` is `q - p > 0`.
     fn assert(&mut self, cx: &mut Cx<'r>, read: &Read<'r>) -> Result<(), CoreError> {
         match (&read.prop, read.negated) {
             (Prop::Le(left, right), false) => {
@@ -1150,7 +1150,7 @@ impl<'a, 'r> Translation<'a, 'r> {
         Ok((left, right))
     }
 
-    /// Both sides of a proposition over `Int`, read as linear terms.
+    /// Both sides of a proposition over `Integer`, read as linear terms.
     fn two_ints(
         &mut self,
         cx: &mut Cx<'r>,
@@ -1194,7 +1194,7 @@ impl<'a, 'r> Translation<'a, 'r> {
         self.from_each.push(None);
     }
 
-    /// A term of type `Nat` as a linear term.
+    /// A term of type `Natural` as a linear term.
     ///
     /// The walk is a stack and not a recursion, so a term that is nested
     /// deeper than the checker allows gives `CoreError::TooDeep` and never
@@ -1205,13 +1205,13 @@ impl<'a, 'r> Translation<'a, 'r> {
         self.walk(cx, Job::Read(*value))
     }
 
-    /// A term of type `Int` as a linear term (`lang.md` 3.1).
+    /// A term of type `Integer` as a linear term (`lang.md` 3.1).
     fn int_term(&mut self, cx: &mut Cx<'r>, value: &Value<'r>) -> Result<Linear, CoreError> {
         self.walk(cx, Job::ReadInt(*value))
     }
 
-    /// The one walk over terms of both types: a term of type `Int` holds
-    /// terms of type `Nat`, as `.NonNegative(n)` does, and the other way round,
+    /// The one walk over terms of both types: a term of type `Integer` holds
+    /// terms of type `Natural`, as `.NonNegative(n)` does, and the other way round,
     /// as `modulo(x, m)` does.
     fn walk(&mut self, cx: &mut Cx<'r>, first: Job<'r>) -> Result<Linear, CoreError> {
         let mut jobs = vec![first];
@@ -1226,7 +1226,7 @@ impl<'a, 'r> Translation<'a, 'r> {
             match job {
                 Job::Read(value) => match shape_of(cx, &self.builtins, &value)? {
                     Shape::Number(number) => done.push(Linear::constant(BigInt::from(number))),
-                    // A chain of `.Succ` is one constant added, read in a
+                    // A chain of `.Successor` is one constant added, read in a
                     // loop: a closed length of a long list is a chain as
                     // long as the list.
                     Shape::Succ(inner) => {
@@ -1307,7 +1307,7 @@ impl<'a, 'r> Translation<'a, 'r> {
                 Job::ReadInt(value) => match int_shape(cx, &self.builtins, &value)? {
                     IntShape::NonNeg(inner) => jobs.push(Job::Read(inner)),
                     IntShape::Neg(pred) => {
-                        // `.Negative(pred)` is `-(pred + 1)` (`lang.md` 2.11).
+                        // `.Negative(predecessor)` is `-(predecessor + 1)` (`lang.md` 2.11).
                         jobs.push(Job::Scale(BigInt::from(-1)));
                         jobs.push(Job::Succ(1));
                         jobs.push(Job::Read(pred));
@@ -1581,7 +1581,7 @@ impl<'a, 'r> Translation<'a, 'r> {
 
     /// A term of type `Part` as a sum of unknowns with fractions as
     /// coefficients (`lang.md` 3.1). The walk is a stack, as the walk over a
-    /// term of type `Nat` is.
+    /// term of type `Natural` is.
     fn part_term(&mut self, cx: &mut Cx<'r>, value: &Value<'r>) -> Result<Mix, CoreError> {
         let mut jobs = vec![PartJob::Read(*value)];
         let mut done: Vec<Mix> = Vec::new();
@@ -1695,7 +1695,7 @@ impl<'a, 'r> Translation<'a, 'r> {
     }
 
     /// The first unknown of this kind whose arguments are convertible to
-    /// `args`. Arguments that are the very values of one named before are
+    /// `arguments`. Arguments that are the very values of one named before are
     /// found by their identities; only a list the table does not hold is
     /// compared with each unknown before it, and only where `prints`, the
     /// [`print_of`] of each argument, does not tell the two apart.
@@ -1743,7 +1743,7 @@ impl<'a, 'r> Translation<'a, 'r> {
             if named.kind != kind || named.args.len() != args.len() {
                 continue;
             }
-            // `part_of(p, q)` and `part_of(q, p)` are one unknown
+            // `part_product(p, q)` and `part_product(q, p)` are one unknown
             // (`lang.md` 3.1), so a product is apart only in both orders.
             let apart = prints_apart(prints, &named.prints)
                 && (kind != Kind::Product || prints_apart(prints, &swapped(&named.prints)));
@@ -1753,7 +1753,7 @@ impl<'a, 'r> Translation<'a, 'r> {
             let mut theirs = named.args.clone();
             Decisions::one(&cx.decisions().atoms_compared);
             let mut same = self.all_convertible(cx, args, &theirs)?;
-            // `part_of(p, q)` and `part_of(q, p)` are one unknown
+            // `part_product(p, q)` and `part_product(q, p)` are one unknown
             // (`lang.md` 3.1).
             if !same && kind == Kind::Product {
                 theirs.reverse();
@@ -1793,20 +1793,20 @@ impl<'a, 'r> Translation<'a, 'r> {
         Ok((Linear::new(BigInt::ZERO, term), fresh))
     }
 
-    /// The term for a term of type `Int` that no rule interprets.
+    /// The term for a term of type `Integer` that no rule interprets.
     fn free_atom(&mut self, cx: &mut Cx<'r>, atom: Value<'r>) -> Result<Linear, CoreError> {
         let args = vec![atom];
         Ok(self.free(cx, Kind::Int, &args, atom)?.0)
     }
 
-    /// The width of the type of `x` when the value is `nat(x)` of
+    /// The width of the type of `x` when the value is `natural(x)` of
     /// `machine.lus`, which is what carries the built-in bound of `lang.md`
-    /// 3.1, read off the width `nat` takes before `x`. `None` for any other
-    /// value, and for a `nat` at a width that is not closed.
+    /// 3.1, read off the width `natural` takes before `x`. `None` for any other
+    /// value, and for a `natural` at a width that is not closed.
     ///
     /// The head is read in normal form, the very form that says two atoms are
-    /// one unknown: a definition whose body is `nat(x)` is `nat(x)` and is
-    /// bounded like it. `nat` is an axiom, so no unfolding loses it.
+    /// one unknown: a definition whose body is `natural(x)` is `natural(x)` and is
+    /// bounded like it. `natural` is an axiom, so no unfolding loses it.
     fn nat_width(&self, cx: &Cx<'r>, value: &Value<'r>) -> Result<Option<Width>, CoreError> {
         let forced = force_at(cx, *value, 0)?;
         let Some((id, args)) = global_call(cx.region(), &forced) else {
@@ -1840,12 +1840,12 @@ impl<'a, 'r> Translation<'a, 'r> {
     /// What `lang.md` 3.1 lists under "Built in", stated in the order of the
     /// unknowns, in one pass.
     ///
-    /// For an atom `nat(x)` of an `x` of `w` bits it is `Lt(nat(x), power_of_two(w))`,
-    /// which `machine.lus` proves as `nat_bound`: the fact is `nat(x) <=
-    /// 2^w - 1`. For an `int(x)` of a signed `x` of `w` bits the unknown is
-    /// `int(x) + 2^(w - 1)`. That it is at least zero is `int_range_low`,
+    /// For an atom `natural(x)` of an `x` of `w` bits it is `NaturalLess(natural(x), power_of_two(w))`,
+    /// which `machine.lus` proves as `unsigned_value_is_below_power_of_two`: the fact is `natural(x) <=
+    /// 2^w - 1`. For an `integer(x)` of a signed `x` of `w` bits the unknown is
+    /// `integer(x) + 2^(w - 1)`. That it is at least zero is `integer_range_low`,
     /// and the fact stated here, the same `u <= 2^w - 1`, is
-    /// `int_range_high`.
+    /// `integer_range_high`.
     ///
     /// For a `Part` atom and for a product of two parts it is the strict fact
     /// `p > 0`: an unknown of the rational sort carries nothing, and a part is
@@ -1900,22 +1900,22 @@ impl Which {
     }
 }
 
-/// One step of the walk over a term of type `Nat` or of type `Int`.
+/// One step of the walk over a term of type `Natural` or of type `Integer`.
 enum Job<'r> {
-    /// Read this value of type `Nat` and leave what it stands for.
+    /// Read this value of type `Natural` and leave what it stands for.
     Read(Value<'r>),
-    /// Read this value of type `Int` and leave what it stands for.
+    /// Read this value of type `Integer` and leave what it stands for.
     ReadInt(Value<'r>),
     /// Take two terms and leave the first less the second, not truncated.
     Minus,
     /// Take one term and multiply it by this number.
     Scale(BigInt),
-    /// Take what this `nat_total_quotient` or `nat_total_remainder` call divides, name the quotient by
+    /// Take what this `natural_total_quotient` or `natural_total_remainder` call divides, name the quotient by
     /// this literal above zero, and leave that part of the division.
     Div(Value<'r>, Vec<Value<'r>>, BigUint, Which),
     /// The same for an `floored_quotient` or an `modulo` call.
     Floor(Value<'r>, Vec<Value<'r>>, BigUint, Which),
-    /// The same for an `int_total_quotient` or an `int_total_remainder` call, by a literal that is
+    /// The same for an `integer_total_quotient` or an `integer_total_remainder` call, by a literal that is
     /// not zero.
     Towards(Value<'r>, Vec<Value<'r>>, BigInt, Which),
     /// Take one term and add this many ones.
@@ -1951,10 +1951,10 @@ enum PartShape<'r> {
     Literal(Rational),
     /// `part_sum(p, q)`.
     Sum(Value<'r>, Value<'r>),
-    /// `part_half(p)`, or `part_of` with a literal on one side: the other
+    /// `part_half(p)`, or `part_product` with a literal on one side: the other
     /// side times a number.
     Scaled(Rational, Value<'r>),
-    /// `part_of(p, q)` of two parts that are not literals: the call, and its
+    /// `part_product(p, q)` of two parts that are not literals: the call, and its
     /// two arguments.
     Product(Value<'r>, Value<'r>, Value<'r>),
     /// Anything else, which is one unknown.
@@ -1964,7 +1964,7 @@ enum PartShape<'r> {
 /// Which row of the table a term of type `Part` falls in.
 ///
 /// A literal is looked for with the term unfolded, since a name can hide
-/// one, as for a term of type `Nat`, and a call of the functions of parts on
+/// one, as for a term of type `Natural`, and a call of the functions of parts on
 /// literals computes to one (`lang.md` 2.10). Any other call is read as it
 /// was written, before its body unfolds.
 fn part_shape<'r>(
@@ -2098,14 +2098,14 @@ impl Mix {
     }
 }
 
-/// What a term of type `Nat` is, by the table of interpreted heads
+/// What a term of type `Natural` is, by the table of interpreted heads
 /// (`lang.md` 3.1).
 enum Shape<'r> {
     /// A closed number.
     Number(BigUint),
-    /// `succ(t)`.
+    /// `successor(t)`.
     Succ(Value<'r>),
-    /// `add(a, b)`.
+    /// `natural_sum(a, b)`.
     Add(Value<'r>, Value<'r>),
     /// `truncated_difference(a, b)`, which truncates at zero.
     Sub(Value<'r>, Value<'r>),
@@ -2113,12 +2113,12 @@ enum Shape<'r> {
     Half(Value<'r>),
     /// `size(Array(T, n))`: the call, then `T` and `n`.
     Sized(Value<'r>, Value<'r>, Value<'r>),
-    /// `mul` with a literal on one side: the literal and the other side.
+    /// `natural_product` with a literal on one side: the literal and the other side.
     /// It is also what a term that is another term unchanged is read as.
     Scaled(BigUint, Value<'r>),
-    /// `nat_total_quotient(a, k)` by a literal above zero: the call, `a` and `k`.
+    /// `natural_total_quotient(a, k)` by a literal above zero: the call, `a` and `k`.
     Div(Value<'r>, Value<'r>, BigUint),
-    /// `nat_total_remainder(a, k)` by a literal above zero: the call, `a` and `k`.
+    /// `natural_total_remainder(a, k)` by a literal above zero: the call, `a` and `k`.
     Rem(Value<'r>, Value<'r>, BigUint),
     /// `modulo(x, m)` by a literal above zero: the call, `x` and `m`.
     IntMod(Value<'r>, Value<'r>, BigUint),
@@ -2126,28 +2126,28 @@ enum Shape<'r> {
     Atom(Value<'r>),
 }
 
-/// What a term of type `Int` is, by the table of interpreted heads
+/// What a term of type `Integer` is, by the table of interpreted heads
 /// (`lang.md` 3.1).
 enum IntShape<'r> {
-    /// `.NonNegative(n)`: the `Nat` it holds. It is also what a term of type
-    /// `Int` that is a term of type `Nat` unchanged is read as.
+    /// `.NonNegative(n)`: the `Natural` it holds. It is also what a term of type
+    /// `Integer` that is a term of type `Natural` unchanged is read as.
     NonNeg(Value<'r>),
-    /// `.Negative(pred)`, which is `-(pred + 1)`.
+    /// `.Negative(predecessor)`, which is `-(predecessor + 1)`.
     Neg(Value<'r>),
-    /// `int_difference(a, b)` of two `Nat`.
+    /// `signed_difference(a, b)` of two `Natural`.
     Diff(Value<'r>, Value<'r>),
-    /// `int_add(x, y)`.
+    /// `integer_sum(x, y)`.
     Add(Value<'r>, Value<'r>),
-    /// `int_negation(x)`, or `int_mul` with a literal on one side: the literal
+    /// `integer_negation(x)`, or `integer_product` with a literal on one side: the literal
     /// and the other side.
     Scaled(BigInt, Value<'r>),
     /// `floored_quotient(x, m)` by a literal above zero: the call, `x` and `m`.
     Floor(Value<'r>, Value<'r>, BigUint),
-    /// `int_total_quotient(x, k)` by a literal that is not zero: the call, `x` and `k`.
+    /// `integer_total_quotient(x, k)` by a literal that is not zero: the call, `x` and `k`.
     Div(Value<'r>, Value<'r>, BigInt),
-    /// `int_total_remainder(x, k)` by a literal that is not zero: the call, `x` and `k`.
+    /// `integer_total_remainder(x, k)` by a literal that is not zero: the call, `x` and `k`.
     Rem(Value<'r>, Value<'r>, BigInt),
-    /// `int(x)` of an `x` of a signed type of a closed width: the call and
+    /// `integer(x)` of an `x` of a signed type of a closed width: the call and
     /// the width.
     Of(Value<'r>, Width),
     /// Anything else, which is one integer of either sign.
@@ -2156,11 +2156,11 @@ enum IntShape<'r> {
 
 /// A term as it was written, with no glued call unfolded, or the body of
 /// the call when its head is one the table reads through its body:
-/// `nat_op` and `int_op` of `machine.lus`, a `match` on an `op` written at
-/// each use, are the function that `op` names, `add(a, b)` for `.Sum`, and
-/// `int_sub` of the prelude is a sum (`lang.md` 2.11). A call whose body is
-/// no call of a global, at an `op` that is not closed, stays as it was. A
-/// body that is one of them in turn, `int_op` at `.Difference`, is read through
+/// `natural_operation` and `integer_operation` of `machine.lus`, a `match` on an `operation` written at
+/// each use, are the function that `operation` names, `natural_sum(a, b)` for `.Sum`, and
+/// `integer_difference` of the prelude is a sum (`lang.md` 2.11). A call whose body is
+/// no call of a global, at an `operation` that is not closed, stays as it was. A
+/// body that is one of them in turn, `integer_operation` at `.Difference`, is read through
 /// as well.
 fn through_body<'r>(
     cx: &Cx<'r>,
@@ -2197,8 +2197,8 @@ fn through_body<'r>(
 ///
 /// A call of a function `lang.md` 3.1 names that no row read is read
 /// through its definition where conversion reduces it, and is an atom only
-/// where it is stuck: `floored_quotient(.NonNegative(y), 0)` is `.NonNegative(nat_total_quotient(y, 0))`,
-/// and `mul(a, b)` of two terms that are not literals stays the call. So
+/// where it is stuck: `floored_quotient(.NonNegative(y), 0)` is `.NonNegative(natural_total_quotient(y, 0))`,
+/// and `natural_product(a, b)` of two terms that are not literals stays the call. So
 /// its body is the step only when it is no `match` that waits. `bitwise`
 /// is never computed: it is an atom wherever it is not closed.
 fn unfolded_once<'r>(
@@ -2271,12 +2271,12 @@ fn named_in_the_table(builtins: &Builtins, id: GlobalId) -> bool {
 
 /// Which row of the table a term falls in.
 ///
-/// The head is read as it was written first: `add`, `truncated_difference` and `half` are
+/// The head is read as it was written first: `natural_sum`, `truncated_difference` and `half` are
 /// definitions, so unfolding them would leave a `match` on a variable and the
 /// rule would be lost. Only when no row fires is the term computed, one
 /// unfolding at a time, and each step read again: a name can hide a number,
 /// as `pow2_64` of `machine.lus` hides `2^64`, and a call of a function the
-/// table names, as `pattern(x)` of a signed `x` is `modulo(int(x),
+/// table names, as `pattern(x)` of a signed `x` is `modulo(integer(x),
 /// pow2(bits(width)))` (`lang.md` 2.11 and 3.1). A term that computes to
 /// neither is an atom, kept as it was written.
 fn shape_of<'r>(
@@ -2306,7 +2306,7 @@ fn shape_of<'r>(
 ///
 /// A term no row reads is computed, and the result is read when it is a
 /// literal, a constructor or a call of a function the rows name (`lang.md`
-/// 3.1): `double(a)` of a program whose body is `add(n, n)` is `add(a, a)`.
+/// 3.1): `double(a)` of a program whose body is `natural_sum(n, n)` is `natural_sum(a, a)`.
 /// Otherwise the term stays the atom it was written as.
 fn one_step<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
     let folded = force_at_with(cx, *value, 0, Unfolding::No)?;
@@ -2396,7 +2396,7 @@ fn shape_by_head<'r>(
     }
     // A call of closed numbers is the number it computes to, before any
     // rule below reads it (`lang.md` 3.1): `truncated_difference(3, 5)` is `0` and no
-    // unknown, and `nat_total_quotient(7, 2)` is `3` and no quotient.
+    // unknown, and `natural_total_quotient(7, 2)` is `3` and no quotient.
     if of_closed_numbers(cx, builtins, folded)?
         && let Some(number) = closed_nat(cx, builtins, folded)?
     {
@@ -2430,8 +2430,8 @@ fn shape_by_head<'r>(
                 return Ok(Some(Shape::Scaled(by, *left)));
             }
         }
-        // A division by a literal. Both functions are total: `nat_total_quotient(a, 0)` is
-        // `0` and `nat_total_remainder(a, 0)` is `a` (`lang.md` 2.11).
+        // A division by a literal. Both functions are total: `natural_total_quotient(a, 0)` is
+        // `0` and `natural_total_remainder(a, 0)` is `a` (`lang.md` 2.11).
         if (builtins.global(Known::PreludeDiv) == Some(id)
             || builtins.global(Known::PreludeRem) == Some(id))
             && let [of, by] = args.as_ref()
@@ -2473,13 +2473,13 @@ fn shape_by_head<'r>(
     Ok(None)
 }
 
-/// Which row of the table a term of type `Int` falls in.
+/// Which row of the table a term of type `Integer` falls in.
 ///
-/// The head is read as it was written first, as for a term of type `Nat`:
-/// the functions of `Int` are definitions by cases, so unfolding one would
+/// The head is read as it was written first, as for a term of type `Natural`:
+/// the functions of `Integer` are definitions by cases, so unfolding one would
 /// leave a `match` on a variable. Only when no row fires is the term
 /// computed, one unfolding at a time, as [`shape_of`] computes a term of
-/// type `Nat`: a name can hide a number, as `int_low(.W8)` of `machine.lus`
+/// type `Natural`: a name can hide a number, as `integer_low(.Bits8)` of `machine.lus`
 /// hides `-128`, or a call of a function the table names.
 fn int_shape<'r>(
     cx: &Cx<'r>,
@@ -2503,7 +2503,7 @@ fn int_shape<'r>(
     Ok(IntShape::Atom(atom))
 }
 
-/// The row of the table of `Int` a term falls in as it is written, or an
+/// The row of the table of `Integer` a term falls in as it is written, or an
 /// atom.
 fn int_shape_written<'r>(
     cx: &Cx<'r>,
@@ -2524,11 +2524,11 @@ fn int_shape_written<'r>(
     if let Some(shape) = int_literal_shape(builtins, &force_at(cx, current, 0)?) {
         return Ok(shape);
     }
-    // The atom is kept as it was written, as one of type `Nat` is.
+    // The atom is kept as it was written, as one of type `Natural` is.
     Ok(IntShape::Atom(folded))
 }
 
-/// The row of the table the head of a term of type `Int` falls in as it
+/// The row of the table the head of a term of type `Integer` falls in as it
 /// stands, or `None` when no row fires on it.
 fn int_shape_by_head<'r>(
     cx: &Cx<'r>,
@@ -2568,7 +2568,7 @@ fn int_shape_by_head<'r>(
                 }
             }
             // By zero the quotient is `0`, and what was divided is not read.
-            // The remainder is what was divided. Both are as `nat_total_quotient` and `nat_total_remainder`
+            // The remainder is what was divided. Both are as `natural_total_quotient` and `natural_total_remainder`
             // are (`lang.md` 3.1).
             if (builtins.global(Known::PreludeIntDiv) == Some(id)
                 || builtins.global(Known::PreludeIntRem) == Some(id))
@@ -2597,8 +2597,8 @@ fn int_shape_by_head<'r>(
         {
             return Ok(Some(IntShape::Scaled(BigInt::from(-1), *only)));
         }
-        // `int(x)` is read by the keys of the type of `x` (`lang.md` 3.1).
-        // At an unsigned sign it is the term of `nat(x)`, whether the width
+        // `integer(x)` is read by the keys of the type of `x` (`lang.md` 3.1).
+        // At an unsigned sign it is the term of `natural(x)`, whether the width
         // is closed or not. At a signed sign and a closed width it is one
         // unknown above the lowest value of the type. With a sign that is
         // not closed, and at a signed sign with a width that is not, it is
@@ -2626,11 +2626,11 @@ fn int_shape_by_head<'r>(
     Ok(None)
 }
 
-/// `nat(x)` of an `x` of an unsigned type, as a value: what `int(x)` of that
+/// `natural(x)` of an `x` of an unsigned type, as a value: what `integer(x)` of that
 /// `x` is the term of (`lang.md` 3.1). At a closed width it is the call
-/// `nat` of the library takes for that type. At a width that is not closed
-/// it is `nat(width, x)` with the width as it was written, which has no
-/// bound. `None` where the library has no such `nat`.
+/// `natural` of the library takes for that type. At a width that is not closed
+/// it is `natural(width, x)` with the width as it was written, which has no
+/// bound. `None` where the library has no such `natural`.
 fn nat_of_unsigned<'r>(
     cx: &Cx<'r>,
     builtins: &Builtins,
@@ -2653,7 +2653,7 @@ fn nat_of_unsigned<'r>(
 }
 
 /// True when the value is a call and every argument of it computes to a
-/// closed number, of type `Nat` or of type `Int`.
+/// closed number, of type `Natural` or of type `Integer`.
 fn of_closed_numbers<'r>(
     cx: &Cx<'r>,
     builtins: &Builtins,
@@ -2673,7 +2673,7 @@ fn of_closed_numbers<'r>(
     Ok(true)
 }
 
-/// One of the two constructors of `Int` applied to its `Nat`, and `None` for
+/// One of the two constructors of `Integer` applied to its `Natural`, and `None` for
 /// the rest. A closed integer is one of the two with a closed number.
 fn int_literal_shape<'r>(builtins: &Builtins, value: &Value<'r>) -> Option<IntShape<'r>> {
     let Value::Ctor(id, args) = value else {
@@ -2691,7 +2691,7 @@ fn int_literal_shape<'r>(builtins: &Builtins, value: &Value<'r>) -> Option<IntSh
     None
 }
 
-/// The number a term of type `Nat` computes to, when it is closed.
+/// The number a term of type `Natural` computes to, when it is closed.
 fn closed_nat<'r>(
     cx: &Cx<'r>,
     builtins: &Builtins,
@@ -2727,7 +2727,7 @@ fn closed_nat_at<'r>(
         _ => {}
     }
     // A function of numbers on closed numbers is the number it computes to:
-    // `nat_total_remainder(a, align(u64))` is a remainder by 8.
+    // `natural_total_remainder(a, align(u64))` is a remainder by 8.
     let Some((id, args)) = global_call(cx.region(), &forced) else {
         return Ok(None);
     };
@@ -2751,8 +2751,8 @@ fn closed_nat_at<'r>(
     })
 }
 
-/// The number a term of type `Int` computes to, when it is closed:
-/// `.NonNegative(n)` is `n` and `.Negative(pred)` is `-(pred + 1)`.
+/// The number a term of type `Integer` computes to, when it is closed:
+/// `.NonNegative(n)` is `n` and `.Negative(predecessor)` is `-(predecessor + 1)`.
 fn closed_int<'r>(
     cx: &Cx<'r>,
     builtins: &Builtins,
@@ -2776,9 +2776,9 @@ fn closed_int<'r>(
     Ok(None)
 }
 
-/// A closed number, `zero` or `succ` of something, and `None` for the rest.
+/// A closed number, `zero` or `successor` of something, and `None` for the rest.
 ///
-/// With the builtins set, evaluation already turns `zero` and `succ` of a
+/// With the builtins set, evaluation already turns `zero` and `successor` of a
 /// closed number into a binary number (`lang.md` 2.11); the constructors are
 /// read here as well, for a value that was built without going through it.
 fn number_shape<'r>(builtins: &Builtins, value: &Value<'r>) -> Option<Shape<'r>> {
@@ -2799,7 +2799,7 @@ fn number_shape<'r>(builtins: &Builtins, value: &Value<'r>) -> Option<Shape<'r>>
     }
 }
 
-/// True when this type is `Nat`. `Equal` at anything else is not read here:
+/// True when this type is `Natural`. `Equal` at anything else is not read here:
 /// `lang.md` 3.1 gives it to decided equality instead.
 fn is_nat<'r>(cx: &Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<bool, CoreError> {
     Ok(match force_at(cx, *ty, 0)? {
@@ -2810,20 +2810,20 @@ fn is_nat<'r>(cx: &Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<bool, 
     })
 }
 
-/// The two sides of `IntLe(x, y)` or `IntLt(x, y)`, with true for the strict
+/// The two sides of `MachineIntegerLessOrEqual(x, y)` or `MachineIntegerLess(x, y)`, with true for the strict
 /// one, when the type is one of the two or is a call that unfolds to one.
 /// `None` for any other type.
 ///
 /// Both are definitions by cases on `x` and `y` (`lang.md` 2.11), so a
 /// forced one is a `match` on a variable and names neither. The type is
 /// unfolded one call at a time instead, until the call is one of the two:
-/// `IntegerLess(sign, width, a, b)` of `machine.lus` at a signed type is
-/// `IntLt(int(a), int(b))` after one step.
+/// `MachineIntegerLess(sign, width, a, b)` of `machine.lus` at a signed type is
+/// `MachineIntegerLess(integer(a), integer(b))` after one step.
 ///
 /// # Cost
 ///
 /// One [`force_at_with`] without unfolding. Then it unfolds one call at a time,
-/// one more [`force_at_with`] each, until the call is `IntLe` or `IntLt` or the
+/// one more [`force_at_with`] each, until the call is `MachineIntegerLessOrEqual` or `MachineIntegerLess` or the
 /// type stops unfolding: at most `MAX_DEPTH` steps, past which it gives
 /// `TooDeep`.
 ///
@@ -2842,16 +2842,16 @@ pub fn int_order<'r>(
     order_call(cx, ty, orders)
 }
 
-/// The two sides of `PartLe(p, q)` or `PartLt(p, q)`, with true for the
+/// The two sides of `PartLessOrEqual(p, q)` or `PartLess(p, q)`, with true for the
 /// strict one, when the type is one of the two or is a call that unfolds to
 /// one: the order of parts is read where its call stands, before it unfolds
-/// to its cross products (`lang.md` 3.1). `rules.Inv(.Some(value = 1))`,
-/// whose field is a function that gives `PartLe(p, 1)` on `.Some(value =
-/// p)`, is `PartLe(1, 1)` after the steps that apply it.
+/// to its cross products (`lang.md` 3.1). `rules.Invariant(.Some(value = 1))`,
+/// whose field is a function that gives `PartLessOrEqual(p, 1)` on `.Some(value =
+/// p)`, is `PartLessOrEqual(1, 1)` after the steps that apply it.
 ///
 /// # Cost
 ///
-/// As [`int_order`]: at most `MAX_DEPTH` calls unfolded one at a time.
+/// As [`order_of_integer`]: at most `MAX_DEPTH` calls unfolded one at a time.
 ///
 /// # Called by
 ///
@@ -2868,7 +2868,7 @@ pub fn part_order<'r>(
     order_call(cx, ty, orders)
 }
 
-/// The two sides of a call of `le` or of `lt`, with true for `lt`, when the
+/// The two sides of a call of `less_or_equal` or of `less`, with true for `less`, when the
 /// type unfolds to one, one call at a time.
 ///
 /// # Cost
@@ -2878,7 +2878,7 @@ pub fn part_order<'r>(
 ///
 /// # Called by
 ///
-/// [`int_order`], [`part_order`].
+/// [`order_of_integer`], [`order_of_part`].
 fn order_call<'r>(
     cx: &Cx<'r>,
     ty: &Value<'r>,
@@ -2907,7 +2907,7 @@ fn order_call<'r>(
     Err(CoreError::TooDeep)
 }
 
-/// True when this type is `Int` of the prelude, whose equations decided
+/// True when this type is `Integer` of the prelude, whose equations decided
 /// arithmetic reads (`lang.md` 3.1).
 ///
 /// # Cost
@@ -3004,9 +3004,9 @@ fn why_not<'r>(cx: &mut Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<S
         &forced,
         Value::TypeCon(id, args) if builtins.type_con(Known::PreludeEq) == Some(*id) && args.len() == 3
     );
-    let forms = "`Le`, `Lt`, `IntLe`, `IntLt`, `PartLe`, `PartLt`, an `Equal` over `Nat`, \
-                 `Int` or `Part`, or `Not` of one of those";
-    let types = "`Nat`, `Int` or `Part`";
+    let forms = "`NaturalLessOrEqual`, `NaturalLess`, `IntegerLessOrEqual`, `IntegerLess`, `PartLessOrEqual`, `PartLess`, an `Equal` over `Natural`, \
+                 `Integer` or `Part`, or `Not` of one of those";
+    let types = "`Natural`, `Integer` or `Part`";
     Ok(match (negated, at_another_type) {
         (false, true) => format!("an `Equal` at a type that is not {types}"),
         (true, true) => format!("`Not` of an `Equal` at a type that is not {types}"),
@@ -3050,7 +3050,7 @@ type Prints = [Option<u64>; 2];
 /// most a few steps whatever the value is.
 const PRINT_FORMS: u32 = 16;
 
-/// The [`print_of`] of each of `args`, when they are at most two.
+/// The [`print_of`] of each of `arguments`, when they are at most two.
 ///
 /// # Cost
 ///
@@ -3085,7 +3085,7 @@ fn swapped(prints: &Prints) -> Prints {
 /// such forms by their heads, the length of their spines, the kind of each
 /// elimination, the fields and each argument in place, and with no eta for
 /// what is not a function (`crate::conv`): two values whose prints are given
-/// and differ do not convert. A constructor of `Nat`, which converts with a
+/// and differ do not convert. A constructor of `Natural`, which converts with a
 /// number, and any other form, as a metavariable or a stuck `match`, has no
 /// print, and nor has a value that fails to unfold or reads more than
 /// [`PRINT_FORMS`] forms: it is compared.
@@ -3123,7 +3123,7 @@ fn print_into<'r>(
             }
             return Some(());
         }
-        // A constructor of `Nat` converts with a number, and has no print.
+        // A constructor of `Natural` converts with a number, and has no print.
         Value::Ctor(id, args) => {
             let builtins = cx.signature().builtins();
             if [Known::PreludeNatCtorZero, Known::PreludeNatCtorSucc]
@@ -3238,7 +3238,7 @@ mod tests {
         assert!(translated.facts.is_empty());
     }
 
-    /// A context over the fixture of the prelude, with `Nat` known by name.
+    /// A context over the fixture of the prelude, with `Natural` known by name.
     fn prelude_cx(region: &Region) -> (Cx<'_>, crate::testing::Prelude) {
         let prelude = crate::testing::Prelude::new(true);
         let cx = Cx::new(

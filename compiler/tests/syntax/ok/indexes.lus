@@ -1,20 +1,20 @@
 // indexes.lus
-// After an operand `[` is an index (lang.md 2.1). `mut` followed by a name,
+// After an operand `[` is an index (lang.md 2.1). `mutable` followed by a name,
 // fields and indexes on the left of `=` is a write through that path.
 
-pub sum3 = function (buf: Ref(Array(u64, 3))) -> u64 {
-    buf[0] + buf[1] + buf[2]
+public sum3 = function (buffer: Pointer(Array(u64, 3))) -> u64 {
+    buffer[0] + buffer[1] + buffer[2]
 };
 
-pub bump = function (buf: Ref(Array(u64, 4)), i: u64, room: Lt(nat(i), 4)) {
-    mut buf[i] = buf[i] + 1;
+public bump = function (buffer: Pointer(Array(u64, 4)), i: u64, room: NaturalLess(natural(i), 4)) {
+    mutable buffer[i] = buffer[i] + 1;
 };
 
-pub corner = function (grid: Ref(Array(Array(u64, 4), 4))) -> u64 {
+public corner = function (grid: Pointer(Array(Array(u64, 4), 4))) -> u64 {
     grid[0][3]
 };
 
-pub store = function (vector: Ref(Vec(u64)), item: u64) {
-    mut vector.buf[vector.len] = item;
-    mut vector.len = vector.len + 1;
+public store = function (vector: Pointer(ArrayList(u64)), item: u64) {
+    mutable vector.buffer[vector.count] = item;
+    mutable vector.count = vector.count + 1;
 };

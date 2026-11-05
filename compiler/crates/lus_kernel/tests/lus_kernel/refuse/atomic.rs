@@ -48,7 +48,7 @@ impl World {
         self.fx.define(name, ty, value, false)
     }
 
-    /// An `extern` that runs, of this type.
+    /// An `external` that runs, of this type.
     pub fn extern_fn(&mut self, name: &str, params: &[Binder], result: TermId) -> GlobalId {
         let ty = self.fx.b.pi(params, result);
         self.fx.declare(name, ty, None, GlobalKind::Extern, false)
@@ -183,8 +183,8 @@ impl At {
         let local = m.fx.b.declare_ctor(kind, "Local", &[], &[]);
         let sequential = m.fx.b.declare_ctor(kind, "Sequential", &[], &[]);
 
-        // extern Opened: function (name: Nat, kind: Kind, thread: Nat,
-        //     bound: Nat) -> tracked Type;
+        // extern Opened: function (name: Natural, kind: Kind, thread: Natural,
+        //     bound: Natural) -> tracked Type;
         let nat = m.nat();
         let name = m.fx.erased("name", nat);
         let kind_ty = m.fx.b.type_con(kind);
@@ -224,7 +224,7 @@ impl At {
         at.open = at.tracked_extern("open", ty);
 
         // extern close: tracked function (kind: Kind, opened: Opened(zero,
-        //     kind, zero, zero)) -> Nat;
+        //     kind, zero, zero)) -> Natural;
         let kind_here = at.m.fx.var(0);
         let held = at.opened_of(kind_here);
         let taken = at.m.fx.many("opened", held);
@@ -289,7 +289,7 @@ impl At {
         }
     }
 
-    /// `extern name: function (params: u64) -> u64`, which runs.
+    /// `external name: function (params: u64) -> u64`, which runs.
     fn runs(&mut self, name: &str, params: &[&str]) -> GlobalId {
         let mut binders = Vec::with_capacity(params.len());
         for param in params {

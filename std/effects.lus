@@ -18,39 +18,39 @@
 //   main = function (host: Host(.Nil)) -> Exited { ... };
 //   main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) { ... };
 
-(Ref, Part, Access, Heap) = std.memory;
+(Pointer, Part, Access, Heap) = std.memory;
 
 // The bytes of a string, ending in a zero byte. It has no size of its own, so
-// it is never a local or a field: it is held behind a Ref, and Ref(Str) is
-// `char *` in C. A string literal is a Ref(Str), the address of its bytes in
+// it is never a local or a field: it is held behind a Pointer, and Pointer(Text) is
+// `char *` in C. A string literal is a Pointer(Text), the address of its bytes in
 // read-only static data, and Frozen(literal, bytes) holds of it (lang.md 2.11).
-pub extern Str: free Type;
+public external Text: free Type;
 
 // What the Host did, as its trace names it. `Put` is a line `puts` wrote to
 // standard output, `Read` and `Wrote` the bytes a call moved through a
 // descriptor, `Joined` what a thread did before it was joined.
-pub Event = ghost type {
-    pub Read(descriptor: i32, bytes: List(u8)),
-    pub Wrote(descriptor: i32, bytes: List(u8)),
-    pub Put(text: Str),
-    pub Spawned,
-    pub Joined(did: List(Self)),
+public Event = ghost type {
+    public Read(descriptor: i32, bytes: List(u8)),
+    public Wrote(descriptor: i32, bytes: List(u8)),
+    public Put(text: Text),
+    public Spawned,
+    public Joined(did: List(Self)),
 };
 
-pub extern Host: function (done: List(Event)) -> tracked Type;
+public external Host: function (done: List(Event)) -> tracked Type;
 
 // Reads the string through an access of any part, which it gives back. For a
 // literal the Frozen of the literal answers, so `puts(text = "hello");` names
 // no access (lang.md 4.6). Its type writes its event, so it stands where a
 // function of that trace is asked, and where one whose trace is found is.
-pub extern puts: function (
+public external puts: function (
     done: List(Event),
     host: Host(done),
-    text: Ref(Str),
-    bytes: ghost Str,
+    text: Pointer(Text),
+    bytes: ghost Text,
     part: Part,
     read: Access(text, bytes, part),
-) -> (host: Host(.Cons(.Put(bytes), done)), read);
+) -> (host: Host(.Prepend(.Put(bytes), done)), read);
 
 // ---- A Host of its own -----------------------------------------------------
 // A thread or a task that runs beside the one that made it does its effects on
@@ -68,14 +68,14 @@ pub extern puts: function (
 // task's handle), or the program fails to check (LUS4001). `main` gives its
 // own Host back, and a cell of static memory holds nothing linear at the end
 // of `main` (lang.md 4.2), so no child Host outlives the program unjoined. They
-// are `pub` so that a runtime written in Luminus forks and joins as
+// are `public` so that a runtime written in Luminus forks and joins as
 // `threads.lus` does.
 
-pub extern fork_host: tracked function (done: List(Event), host: Host(done))
-    -> (host: Host(.Cons(.Spawned, done)), child: Host(.Nil));
+public external fork_host: tracked function (done: List(Event), host: Host(done))
+    -> (host: Host(.Prepend(.Spawned, done)), child: Host(.Nil));
 
-pub extern join_host: tracked function (done: List(Event), did: List(Event), host: Host(done), child: Host(did))
-    -> (host: Host(.Cons(.Joined(did), done)));
+public external join_host: tracked function (done: List(Event), did: List(Event), host: Host(done), child: Host(did))
+    -> (host: Host(.Prepend(.Joined(did), done)));
 
 // ---- A Host set aside ------------------------------------------------------
 // A driver runs a task on the task's own Host, and does its own effects, the
@@ -86,32 +86,32 @@ pub extern join_host: tracked function (done: List(Event), did: List(Event), hos
 // and comes out only by `take_back`. `ran` is what was done since `done`, so
 // the Host goes back with every effect done on it. None of the three is code.
 
-pub Aside = tracked type (done: List(Event)) { Aside(ran: List(Event), host: Host(append(ran, done))) };
+public Aside = tracked type (done: List(Event)) { Aside(ran: List(Event), host: Host(append(ran, done))) };
 
-pub set_aside = tracked function (done: List(Event), host: Host(done)) -> (aside: Aside(done)) {
+public set_aside = tracked function (done: List(Event), host: Host(done)) -> (aside: Aside(done)) {
     (aside = .Aside(ran = .Nil, host = host))
 };
 
-pub take_back = tracked function (done: List(Event), aside: Aside(done)) -> (host: Host(append(_, done))) {
+public take_back = tracked function (done: List(Event), aside: Aside(done)) -> (host: Host(append(_, done))) {
     .Aside(host = back) = aside;
     (host = back)
 };
 
-pub put_back = tracked function (done: List(Event), ran: List(Event), host: Host(append(ran, done))) -> (aside: Aside(done)) {
+public put_back = tracked function (done: List(Event), ran: List(Event), host: Host(append(ran, done))) -> (aside: Aside(done)) {
     (aside = .Aside(ran = ran, host = host))
 };
 
 // Memory is a token opened from the Host. There is one allocator behind every
 // Heap, so opening two is harmless, and neither function is code: both only
 // move tokens. `open_heap();` puts a Heap in scope, with no name. close_heap
-// does not have to count what is still allocated: an Alloc is used once, and
+// does not have to count what is still allocated: an Allocation is used once, and
 // only a `free` or a `leak` takes one, so a main that returns has freed every
 // cell it allocated, or leaked it by name.
-pub open_heap = tracked function (done: List(Event), host: Host(done)) -> (host, heap: Heap) {
+public open_heap = tracked function (done: List(Event), host: Host(done)) -> (host, heap: Heap) {
     (heap = .Heap)
 };
 
-pub close_heap = tracked function (done: List(Event), host: Host(done), heap: Heap) -> (host) {
+public close_heap = tracked function (done: List(Event), host: Host(done), heap: Heap) -> (host) {
     .Heap = heap;
 };
 
@@ -124,7 +124,7 @@ pub close_heap = tracked function (done: List(Event), host: Host(done), heap: He
 // first thread, and may leave it (lang.md 4.2). A function that does not take
 // one waits on nobody.
 
-pub extern Blocking: tracked Type;
+public external Blocking: tracked Type;
 
 // ---- Stopping --------------------------------------------------------------
 // `exit` ends the process with a status, and never returns. It gives an
@@ -140,6 +140,6 @@ pub extern Blocking: tracked Type;
 // tokens in scope at its end are not an error (lang.md 2.6). No cleanup runs:
 // the process is gone.
 
-pub Exited = tracked type { };
+public Exited = tracked type { };
 
-pub extern exit: function (done: List(Event), host: Host(done), status: u64) -> Exited;
+public external exit: function (done: List(Event), host: Host(done), status: u64) -> Exited;

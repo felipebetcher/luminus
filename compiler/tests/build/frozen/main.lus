@@ -1,6 +1,6 @@
 // Bytes that nothing defined, frozen and read (lang.md 2.10).
 //
-// A cell from `allocate` holds nothing: its eight bytes are `.Uninit`, and no
+// A cell from `allocate` holds nothing: its eight bytes are `.Uninitialized`, and no
 // read takes them (LUS4005). `freeze_bytes` makes each some number, which
 // stays. Eight bytes that are numbers are a `u64` (lang.md 3.5), so the cell
 // is read from there on. Nothing is known of the number but that it is one:
@@ -15,8 +15,8 @@ main = function (host: Host(.Nil)) -> Exited {
     match memory.allocate(T = u64).made {
         .Some(value = (at)) {
             (values) = bytes.freeze_bytes(count = 8, at = bytes.bytes_of(at));
-            seen = at.deref;
-            again = at.deref;
+            seen = at.dereference;
+            again = at.dereference;
             memory.deallocate(at);
             close_heap();
             match seen == again {

@@ -8,7 +8,7 @@ use crate::std_lib;
 use std_lib::run;
 
 /// A claim of two constructors, and a former over it.
-const FACT: &str = "Fact = prop type { Yes, Also };\n\
+const FACT: &str = "Fact = proposition type { Yes, Also };\n\
                     Boxed = type (fact: Fact) { Boxed };\n";
 
 /// Two proofs of one claim are skipped where a former declares them: the
@@ -16,7 +16,7 @@ const FACT: &str = "Fact = prop type { Yes, Also };\n\
 #[test]
 fn two_proofs_of_one_claim_are_one_value() {
     let out = run(&format!(
-        "{FACT}same = function (one: Fact, two: Fact) -> Boxed(one) == Boxed(two) {{ .Refl }};\n"
+        "{FACT}same = function (one: Fact, two: Fact) -> Boxed(one) == Boxed(two) {{ .Reflexivity }};\n"
     ));
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
@@ -24,28 +24,28 @@ fn two_proofs_of_one_claim_are_one_value() {
 /// The same with data in the place of the proof is a mismatch.
 #[test]
 fn two_values_of_data_are_not_one() {
-    let out = run("Boxed = type (n: Nat) { Boxed };\n\
-         same = function (one: Nat, two: Nat) -> Boxed(one) == Boxed(two) { .Refl };\n");
+    let out = run("Boxed = type (n: Natural) { Boxed };\n\
+         same = function (one: Natural, two: Natural) -> Boxed(one) == Boxed(two) { .Reflexivity };\n");
     assert_eq!(out.codes, vec!["LUS2001".to_string()], "{}", out.text);
 }
 
-/// `prop` stands before `type` and `Type` only: on a binder it is LUS2018.
+/// `proposition` stands before `type` and `Type` only: on a binder it is LUS2018.
 #[test]
 fn prop_on_a_binder_is_refused() {
-    let out = run("f = function (x: prop Nat) -> Nat { x };\n");
+    let out = run("f = function (x: proposition Natural) -> Natural { x };\n");
     assert_eq!(out.codes, vec!["LUS2018".to_string()], "{}", out.text);
 }
 
-/// `prop Type` holds the claims and no other type.
+/// `proposition Type` holds the claims and no other type.
 #[test]
 fn prop_type_holds_the_claims_only() {
     let out = run(&format!(
-        "{FACT}Keep = type (P: prop Type) {{ Keep }};\n\
+        "{FACT}Keep = type (P: proposition Type) {{ Keep }};\n\
          kept: Keep(Fact) = .Keep;\n\
-         equal: Keep(Nat.Zero == Nat.Zero) = .Keep;\n"
+         equal: Keep(Natural.Zero == Natural.Zero) = .Keep;\n"
     ));
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
-    let out = run("Keep = type (P: prop Type) { Keep };\nnumber: Keep(Nat) = .Keep;\n");
+    let out = run("Keep = type (P: proposition Type) { Keep };\nnumber: Keep(Natural) = .Keep;\n");
     assert_eq!(out.codes, vec!["LUS2019".to_string()], "{}", out.text);
 }
 
@@ -54,7 +54,7 @@ fn prop_type_holds_the_claims_only() {
 #[test]
 fn a_match_on_a_proof_gives_no_data() {
     let out = run(&format!(
-        "{FACT}which = function (fact: Fact) -> Nat {{\n\
+        "{FACT}which = function (fact: Fact) -> Natural {{\n\
              match fact {{ .Yes {{ 0 }} .Also {{ 1 }} }}\n\
          }};\n"
     ));
@@ -73,26 +73,26 @@ fn a_match_on_a_proof_gives_no_data() {
 #[test]
 fn a_claim_of_one_constructor_is_taken_apart_by_its_fields() {
     let out = run(
-        "Both = prop type (P: prop Type, Q: prop Type) { Both(left: P, right: Q) };\n\
-         count = function (P: prop Type, Q: prop Type, both: Both(P, Q)) -> Nat {\n\
+        "Both = proposition type (P: proposition Type, Q: proposition Type) { Both(left: P, right: Q) };\n\
+         count = function (P: proposition Type, Q: proposition Type, both: Both(P, Q)) -> Natural {\n\
              match both { .Both(_, _) { 3 } }\n\
          };\n",
     );
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
-    let out = run("Some = prop type { Some(n: Nat) };\n\
-         get = function (some: Some) -> Nat { match some { .Some(n) { n } } };\n");
+    let out = run("Some = proposition type { Some(n: Natural) };\n\
+         get = function (some: Some) -> Natural { match some { .Some(n) { n } } };\n");
     assert_eq!(out.codes, vec!["LUS2045".to_string()], "{}", out.text);
 }
 
 /// A field of a proof is read only where its type is a claim.
 #[test]
 fn a_field_of_a_proof_is_read_where_it_is_a_claim() {
-    let out = run("Some = prop type { Some(n: Nat) };\n\
-         get = function (some: Some) -> Nat { some.n };\n");
+    let out = run("Some = proposition type { Some(n: Natural) };\n\
+         get = function (some: Some) -> Natural { some.n };\n");
     assert_eq!(out.codes, vec!["LUS2045".to_string()], "{}", out.text);
     let out = run(
-        "Both = prop type (P: prop Type, Q: prop Type) { Both(left: P, right: Q) };\n\
-         first = function (P: prop Type, Q: prop Type, both: Both(P, Q)) -> P { both.left };\n",
+        "Both = proposition type (P: proposition Type, Q: proposition Type) { Both(left: P, right: Q) };\n\
+         first = function (P: proposition Type, Q: proposition Type, both: Both(P, Q)) -> P { both.left };\n",
     );
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
@@ -101,11 +101,11 @@ fn a_field_of_a_proof_is_read_where_it_is_a_claim() {
 /// their equality.
 #[test]
 fn two_functions_equal_at_every_point_are_equal() {
-    let out = run("add_zero = function (x: Nat) -> x + 0 == x {\n\
-             match x { .Zero { .Refl } .Succ(y) { cong(function (n) { Nat.Succ(n) }, self(x = y)) } }\n\
+    let out = run("add_zero = function (x: Natural) -> x + 0 == x {\n\
+             match x { .Zero { .Reflexivity } .Successor(y) { cong(function (n) { Natural.Successor(n) }, self(x = y)) } }\n\
          };\n\
-         plus_zero = function (x: Nat) -> Nat { x + 0 };\n\
-         same = function (x: Nat) -> Nat { x };\n\
+         plus_zero = function (x: Natural) -> Natural { x + 0 };\n\
+         same = function (x: Natural) -> Natural { x };\n\
          equal: plus_zero == same = function (x) { add_zero(x = x) };\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
@@ -113,8 +113,8 @@ fn two_functions_equal_at_every_point_are_equal() {
 /// Two claims each of which implies the other are equal.
 #[test]
 fn two_claims_each_implying_the_other_are_equal() {
-    let out = run("One = prop type { One };\n\
-         Other = prop type { Other };\n\
+    let out = run("One = proposition type { One };\n\
+         Other = proposition type { Other };\n\
          equal: One == Other = (function (p) { .Other }, function (q) { .One });\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
@@ -124,9 +124,9 @@ fn two_claims_each_implying_the_other_are_equal() {
 #[test]
 fn an_equality_of_constructors_computes() {
     let out = run(
-        "apart = function (n: Nat, same: Nat.Zero == Nat.Succ(n)) -> Empty { same };\n\
-         inside = function (a: Nat, b: Nat, same: Nat.Succ(a) == Nat.Succ(b)) -> a == b {\n\
-             same.pred\n\
+        "apart = function (n: Natural, same: Natural.Zero == Natural.Successor(n)) -> Empty { same };\n\
+         inside = function (a: Natural, b: Natural, same: Natural.Successor(a) == Natural.Successor(b)) -> a == b {\n\
+             same.predecessor\n\
          };\n",
     );
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
@@ -136,18 +136,18 @@ fn an_equality_of_constructors_computes() {
 /// never unfolded, and the `match` of `cast` reads the indices.
 #[test]
 fn a_cast_along_a_lemma_computes_where_its_sides_are_one() {
-    let out = run("two: add(1, 1) == 2 = .Refl;\n\
-         five: Nat = cast(value = 5, Family = function (x: Nat) -> Type { Nat }, eq = two);\n\
-         is_five: five == 5 = .Refl;\n");
+    let out = run("two: natural_sum(1, 1) == 2 = .Reflexivity;\n\
+         five: Natural = cast(value = 5, Family = function (x: Natural) -> Type { Natural }, equal = two);\n\
+         is_five: five == 5 = .Reflexivity;\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
 
 /// Eta for tuples and records: a value is its fields again.
 #[test]
 fn a_value_is_the_tuple_of_its_fields() {
-    let out = run("Pair = type { Pair(first: Nat, second: Nat) };\n\
-         again = function (e: (a: Nat, b: Nat)) -> e == (e.a, e.b) { .Refl };\n\
-         record = function (p: Pair) -> p == Pair.Pair(p.first, p.second) { .Refl };\n");
+    let out = run("Pair = type { Pair(first: Natural, second: Natural) };\n\
+         again = function (e: (a: Natural, b: Natural)) -> e == (e.a, e.b) { .Reflexivity };\n\
+         record = function (p: Pair) -> p == Pair.Pair(p.first, p.second) { .Reflexivity };\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
 
@@ -155,7 +155,7 @@ fn a_value_is_the_tuple_of_its_fields() {
 /// its type read off the variable.
 #[test]
 fn a_value_of_a_type_of_no_field_is_its_constructor() {
-    let out = run("again = function (u: Unit) -> u == Unit.Unit { .Refl };\n");
+    let out = run("again = function (u: Unit) -> u == Unit.Unit { .Reflexivity };\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
 
@@ -164,19 +164,19 @@ fn a_value_of_a_type_of_no_field_is_its_constructor() {
 #[test]
 fn proofs_given_to_a_variable_are_one() {
     let out = run(
-        "same = function (P: prop Type, h: function (p: P) -> Nat, one: P, two: P)\n\
-         \x20   -> h(one) == h(two) { .Refl };\n",
+        "same = function (P: proposition Type, h: function (p: P) -> Natural, one: P, two: P)\n\
+         \x20   -> h(one) == h(two) { .Reflexivity };\n",
     );
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
 
 /// Two functions equal at every point, and the parameters they fill.
-const POINTWISE: &str = "add_zero = function (x: Nat) -> x + 0 == x {\n\
-         \x20   match x { .Zero { .Refl } .Succ(y) { cong(function (n) { Nat.Succ(n) }, self(x = y)) } }\n\
+const POINTWISE: &str = "add_zero = function (x: Natural) -> x + 0 == x {\n\
+         \x20   match x { .Zero { .Reflexivity } .Successor(y) { cong(function (n) { Natural.Successor(n) }, self(x = y)) } }\n\
          };\n\
-         plus_zero = function (x: Nat) -> Nat { x + 0 };\n\
-         ident = function (x: Nat) -> Nat { x };\n\
-         equal: plus_zero == ident = function (x) { add_zero(x = x) };\n";
+         plus_zero = function (x: Natural) -> Natural { x + 0 };\n\
+         identifier = function (x: Natural) -> Natural { x };\n\
+         equal: plus_zero == identifier = function (x) { add_zero(x = x) };\n";
 
 /// A constructor cast between two applications of its type whose
 /// parameters are equal and not convertible is the constructor of its
@@ -184,10 +184,10 @@ const POINTWISE: &str = "add_zero = function (x: Nat) -> x + 0 == x {\n\
 #[test]
 fn a_constructor_cast_along_equal_parameters_computes() {
     let out = run(&format!(
-        "{POINTWISE}Boxed = type (h: function (n: Nat) -> Nat) {{ Box(n: Nat) }};\n\
-         moved: Boxed(ident) = cast(value = Boxed.Box(5), Family = function (h: function (n: Nat) -> Nat) -> Type {{ Boxed(h) }}, eq = equal);\n\
-         read = function (b: Boxed(ident)) -> Nat {{ match b {{ .Box(n) {{ n }} }} }};\n\
-         five: read(moved) == 5 = .Refl;\n"
+        "{POINTWISE}Boxed = type (h: function (n: Natural) -> Natural) {{ Box(n: Natural) }};\n\
+         moved: Boxed(identifier) = cast(value = Boxed.Box(5), Family = function (h: function (n: Natural) -> Natural) -> Type {{ Boxed(h) }}, equal = equal);\n\
+         read = function (b: Boxed(identifier)) -> Natural {{ match b {{ .Box(n) {{ n }} }} }};\n\
+         five: read(moved) == 5 = .Reflexivity;\n"
     ));
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
@@ -197,19 +197,19 @@ fn a_constructor_cast_along_equal_parameters_computes() {
 #[test]
 fn a_match_on_a_constructor_under_a_cast_takes_its_branch() {
     let out = run(&format!(
-        "{POINTWISE}Pin = type (f: function (n: Nat) -> Nat) {{ At: Self(ident) }};\n\
-         back: ident == plus_zero = sym(equal);\n\
-         moved: Pin(plus_zero) = cast(value = Pin.At, Family = function (f: function (n: Nat) -> Nat) -> Type {{ Pin(f) }}, eq = back);\n\
-         read = function (p: Pin(plus_zero)) -> Nat {{ match p {{ .At {{ 3 }} }} }};\n\
-         three: read(moved) == 3 = .Refl;\n"
+        "{POINTWISE}Pin = type (f: function (n: Natural) -> Natural) {{ At: Self(identifier) }};\n\
+         back: identifier == plus_zero = sym(equal);\n\
+         moved: Pin(plus_zero) = cast(value = Pin.At, Family = function (f: function (n: Natural) -> Natural) -> Type {{ Pin(f) }}, equal = back);\n\
+         read = function (p: Pin(plus_zero)) -> Natural {{ match p {{ .At {{ 3 }} }} }};\n\
+         three: read(moved) == 3 = .Reflexivity;\n"
     ));
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
 
 /// A record whose second field's type names its first, and the family of
 /// that type.
-const SIZED: &str = "Sized = type { Sized(n: Nat, xs: Array(u64, n)) };\n\
-                     Items = function (k: Nat) -> Type { Array(u64, k) };\n";
+const SIZED: &str = "Sized = type { Sized(n: Natural, xs: Array(u64, n)) };\n\
+                     Items = function (k: Natural) -> Type { Array(u64, k) };\n";
 
 /// Two records of one constructor whose later field's type names an
 /// earlier field are equal by the equality of the earlier field and, under
@@ -218,8 +218,8 @@ const SIZED: &str = "Sized = type { Sized(n: Nat, xs: Array(u64, n)) };\n\
 #[test]
 fn an_equality_of_dependent_fields_computes() {
     let out = run(&format!(
-        "{SIZED}equal = function (n: Nat, m: Nat, xs: Array(u64, n), ys: Array(u64, m), e: n == m,\n\
-         \x20   f: cast(value = xs, Family = Items, eq = e) == ys) -> Sized.Sized(xs, n = n) == Sized.Sized(xs = ys, n = m) {{\n\
+        "{SIZED}equal = function (n: Natural, m: Natural, xs: Array(u64, n), ys: Array(u64, m), e: n == m,\n\
+         \x20   f: cast(value = xs, Family = Items, equal = e) == ys) -> Sized.Sized(xs, n = n) == Sized.Sized(xs = ys, n = m) {{\n\
          \x20   (e, f)\n\
          }};\n\
          same = function (xs: Array(u64, 1), ys: Array(u64, 1),\n\
@@ -232,8 +232,8 @@ fn an_equality_of_dependent_fields_computes() {
 #[test]
 fn an_equality_of_dependent_tuple_fields_computes() {
     let out = run(&format!(
-        "{SIZED}equal = function (a: (k: Nat, items: Array(u64, k)), b: (k: Nat, items: Array(u64, k)),\n\
-         \x20   e: a.k == b.k, f: cast(value = a.items, Family = Items, eq = e) == b.items) -> a == b {{\n\
+        "{SIZED}equal = function (a: (k: Natural, items: Array(u64, k)), b: (k: Natural, items: Array(u64, k)),\n\
+         \x20   e: a.k == b.k, f: cast(value = a.items, Family = Items, equal = e) == b.items) -> a == b {{\n\
          \x20   (e, f)\n\
          }};\n"
     ));
@@ -245,10 +245,10 @@ fn an_equality_of_dependent_tuple_fields_computes() {
 #[test]
 fn the_fields_of_a_dependent_equality_are_read() {
     let out = run(&format!(
-        "{SIZED}first = function (n: Nat, m: Nat, xs: Array(u64, n), ys: Array(u64, m),\n\
+        "{SIZED}first = function (n: Natural, m: Natural, xs: Array(u64, n), ys: Array(u64, m),\n\
          \x20   h: Sized.Sized(xs, n = n) == Sized.Sized(xs = ys, n = m)) -> n == m {{ h.n }};\n\
-         second = function (n: Nat, m: Nat, xs: Array(u64, n), ys: Array(u64, m),\n\
-         \x20   h: Sized.Sized(xs, n = n) == Sized.Sized(xs = ys, n = m)) -> cast(value = xs, Family = Items, eq = h.n) == ys {{\n\
+         second = function (n: Natural, m: Natural, xs: Array(u64, n), ys: Array(u64, m),\n\
+         \x20   h: Sized.Sized(xs, n = n) == Sized.Sized(xs = ys, n = m)) -> cast(value = xs, Family = Items, equal = h.n) == ys {{\n\
          \x20   h.xs\n\
          }};\n"
     ));
@@ -259,17 +259,17 @@ fn the_fields_of_a_dependent_equality_are_read() {
 #[test]
 fn a_dependent_field_is_still_compared() {
     let out = run(&format!(
-        "{SIZED}equal = function (n: Nat, m: Nat, xs: Array(u64, n), ys: Array(u64, m), e: n == m)\n\
-         \x20   -> Sized.Sized(xs, n = n) == Sized.Sized(xs = ys, n = m) {{ (e, .Refl) }};\n"
+        "{SIZED}equal = function (n: Natural, m: Natural, xs: Array(u64, n), ys: Array(u64, m), e: n == m)\n\
+         \x20   -> Sized.Sized(xs, n = n) == Sized.Sized(xs = ys, n = m) {{ (e, .Reflexivity) }};\n"
     ));
     assert_eq!(out.codes, vec!["LUS2001".to_string()], "{}", out.text);
 }
 
 /// A claim indexed by a number, and a function that takes a proof of it at
 /// its argument and does not compute on a variable.
-const SMALL: &str = "Small = prop type (n: Nat) { Small };\n\
-                     pick = function (n: Nat, proof: Small(n)) -> List(Nat) {\n\
-                     \x20   match n { .Zero { .Nil } .Succ(m) { .Cons(m, .Nil) } }\n\
+const SMALL: &str = "Small = proposition type (n: Natural) { Small };\n\
+                     pick = function (n: Natural, proof: Small(n)) -> List(Natural) {\n\
+                     \x20   match n { .Zero { .Nil } .Successor(m) { .Prepend(m, .Nil) } }\n\
                      };\n";
 
 /// Congruence is taken at an argument a later claim depends on: the proofs
@@ -277,9 +277,9 @@ const SMALL: &str = "Small = prop type (n: Nat) { Small };\n\
 #[test]
 fn congruence_carries_the_proofs_of_a_claim() {
     let out = run(&format!(
-        "{SMALL}same = function (i: Nat, j: Nat, p: Small(i), q: Small(j), e: i == j)\n\
+        "{SMALL}same = function (i: Natural, j: Natural, p: Small(i), q: Small(j), e: i == j)\n\
          \x20   -> pick(p) == pick(q) {{ _ }};\n\
-         also = function (i: Nat, p: Small(i), q: Small(i)) -> pick(p) == pick(q) {{ .Refl }};\n"
+         also = function (i: Natural, p: Small(i), q: Small(i)) -> pick(p) == pick(q) {{ .Reflexivity }};\n"
     ));
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
@@ -288,7 +288,7 @@ fn congruence_carries_the_proofs_of_a_claim() {
 #[test]
 fn congruence_needs_the_equation_of_the_arguments() {
     let out = run(&format!(
-        "{SMALL}same = function (i: Nat, j: Nat, p: Small(i), q: Small(j))\n\
+        "{SMALL}same = function (i: Natural, j: Natural, p: Small(i), q: Small(j))\n\
          \x20   -> pick(p) == pick(q) {{ _ }};\n"
     ));
     assert_ne!(out.codes, Vec::<String>::new(), "{}", out.text);
@@ -300,9 +300,9 @@ fn congruence_needs_the_equation_of_the_arguments() {
 /// of `h.items` holds that cast, and `k` is bound at it.
 #[test]
 fn the_family_of_a_dependent_field_is_closed() {
-    let out = run("Spot = type (T: Type, v: T, n: Nat) { Spot };\n\
-         Tagged = type (T: Type, v: T) { Tagged(n: Nat, items: Spot(v, n)) };\n\
-         get = function (T: Type, v: T, a: Nat, b: Nat, x: Spot(v, a), y: Spot(v, b),\n\
+    let out = run("Spot = type (T: Type, v: T, n: Natural) { Spot };\n\
+         Tagged = type (T: Type, v: T) { Tagged(n: Natural, items: Spot(v, n)) };\n\
+         get = function (T: Type, v: T, a: Natural, b: Natural, x: Spot(v, a), y: Spot(v, b),\n\
          \x20   h: Tagged.Tagged(x) == Tagged.Tagged(y)) -> a == b {\n\
          \x20   k = h.items;\n\
          \x20   h.n\n\
@@ -312,9 +312,9 @@ fn the_family_of_a_dependent_field_is_closed() {
 
 /// A function of a length and an array of that length that does not
 /// compute on a variable.
-const MEASURE: &str = "Items = function (k: Nat) -> Type { Array(u64, k) };\n\
-                       measure = function (n: Nat, xs: Array(u64, n)) -> List(Nat) {\n\
-                       \x20   match n { .Zero { .Nil } .Succ(m) { .Cons(m, .Nil) } }\n\
+const MEASURE: &str = "Items = function (k: Natural) -> Type { Array(u64, k) };\n\
+                       measure = function (n: Natural, xs: Array(u64, n)) -> List(Natural) {\n\
+                       \x20   match n { .Zero { .Nil } .Successor(m) { .Prepend(m, .Nil) } }\n\
                        };\n";
 
 /// Congruence at a position a later argument's type depends on: the later
@@ -322,8 +322,8 @@ const MEASURE: &str = "Items = function (k: Nat) -> Type { Array(u64, k) };\n\
 #[test]
 fn congruence_casts_an_argument_whose_type_depends() {
     let out = run(&format!(
-        "{MEASURE}same = function (n: Nat, m: Nat, xs: Array(u64, n), ys: Array(u64, m), e: n == m,\n\
-         \x20   f: cast(value = xs, Family = Items, eq = e) == ys) -> measure(xs) == measure(ys) {{ _ }};\n"
+        "{MEASURE}same = function (n: Natural, m: Natural, xs: Array(u64, n), ys: Array(u64, m), e: n == m,\n\
+         \x20   f: cast(value = xs, Family = Items, equal = e) == ys) -> measure(xs) == measure(ys) {{ _ }};\n"
     ));
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
@@ -333,7 +333,7 @@ fn congruence_casts_an_argument_whose_type_depends() {
 #[test]
 fn congruence_compares_the_cast_argument() {
     let out = run(&format!(
-        "{MEASURE}same = function (n: Nat, m: Nat, xs: Array(u64, n), ys: Array(u64, m), e: n == m)\n\
+        "{MEASURE}same = function (n: Natural, m: Natural, xs: Array(u64, n), ys: Array(u64, m), e: n == m)\n\
          \x20   -> measure(xs) == measure(ys) {{ _ }};\n"
     ));
     assert_ne!(out.codes, Vec::<String>::new(), "{}", out.text);
@@ -350,7 +350,7 @@ fn function_types_of_two_kinds_are_unequal() {
     );
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     let out = run(
-        "unknown = function (T: Type, e: { ghost function (x: Nat) -> T } == { function (x: Nat) -> T }) -> Empty { e };\n",
+        "unknown = function (T: Type, e: { ghost function (x: Natural) -> T } == { function (x: Natural) -> T }) -> Empty { e };\n",
     );
     assert_eq!(out.codes, vec!["LUS2001".to_string()], "{}", out.text);
 }

@@ -4,10 +4,10 @@
 // cast. A goal that holds an unknown is decided after it (3.1, "When"), even
 // when the unknown was made later.
 
-(Ref) = std.memory;
+(Pointer) = std.memory;
 
-extern hold: function (count: Nat, a: ghost Array(u64, count)) -> Unit;
+external hold: function (count: Natural, a: ghost Array(u64, count)) -> Unit;
 
-joined = function (n: Nat, m: Nat, a: ghost Array(u64, m), same: m == n) -> Unit {
+joined = function (n: Natural, m: Natural, a: ghost Array(u64, m), same: m == n) -> Unit {
     hold(a, count = n)
 };

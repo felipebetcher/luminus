@@ -3,7 +3,7 @@
 //! skips two arguments, fields or items whose declared type is one, and a
 //! function whose type ends in a claim is a lemma, which never unfolds.
 //!
-//! A claim is a `prop type`, a variable or a call whose type ends in `prop
+//! A claim is a `proposition type`, a variable or a call whose type ends in `proposition
 //! Type`, a function type whose result is a claim, a tuple of claims, and a
 //! `match` that does not reduce whose branches are all claims. A type that
 //! is all there is of its values is a claim, a type of a former of `tracked
@@ -118,7 +118,7 @@ fn walk_type<S: Terms>(
     ty: &Value,
     ask: Ask,
 ) -> Result<bool, Refusal> {
-    // A call of a definition declared to give `prop Type` is a claim,
+    // A call of a definition declared to give `proposition Type` is a claim,
     // whatever it computes to: its body is checked against that sort.
     if let ValueKind::Global(id, spine) = ty.kind()
         && crate::eval::unfoldable(kernel, *id)
@@ -199,9 +199,9 @@ fn branches<S: Terms>(
 }
 
 /// True when `value`, a variable, a global or a local function with what
-/// waits on it, has a type that ends in `prop Type` once given its spine
-/// (`lang.md` 1.3, rule 2): a variable `P: prop Type`, a call of a former
-/// that declares `-> prop Type`, a projection to a field of that sort.
+/// waits on it, has a type that ends in `proposition Type` once given its spine
+/// (`lang.md` 1.3, rule 2): a variable `P: proposition Type`, a call of a former
+/// that declares `-> proposition Type`, a projection to a field of that sort.
 fn ends_in_claims<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -238,12 +238,12 @@ fn ends_in_claims<S: Terms>(
     Ok(matches!(whnf(kernel, &ty)?.kind(), ValueKind::Sort(_, sort) if claims(*sort)))
 }
 
-/// True for the sort of claims, `prop Type`.
+/// True for the sort of claims, `proposition Type`.
 fn claims(sort: SortClass) -> bool {
     sort == SortClass::Prop
 }
 
-/// True when the former `id` declares its types claims: a `prop type`, as
+/// True when the former `id` declares its types claims: a `proposition type`, as
 /// `Equal` of the prelude is (`lang.md` 1.3, rule 4; 1.5).
 fn declared_claim<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> bool {
     kernel.signature.type_con(id).is_some_and(|decl| decl.claim)

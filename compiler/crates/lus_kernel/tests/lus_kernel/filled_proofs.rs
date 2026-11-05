@@ -17,10 +17,10 @@ use lus_elab::{DiskFiles, collect, load};
 /// Holes of `Filled` at arrays: cells written out, a list of values, and
 /// two lists side by side.
 const PROGRAM: &str = "\
-pub written = function (a: u64, b: u64) -> Filled([a, b], T = Array(u64, 2)) { _ };
-pub listed = function (items: List(u64), long: length(items) == 3)
+public written = function (a: u64, b: u64) -> Filled([a, b], T = Array(u64, 2)) { _ };
+public listed = function (items: List(u64), long: length(items) == 3)
     -> Filled(contents(items), T = Array(u64, 3)) { _ };
-pub joined = function (left: List(u64), right: List(u64),
+public joined = function (left: List(u64), right: List(u64),
                        one: length(left) == 1, two: length(right) == 2)
     -> Filled(append(contents(left), contents(right)), T = Array(u64, 3)) { _ };
 ";
@@ -112,7 +112,7 @@ impl Program {
     }
 }
 
-/// `head(args)` added to `store`.
+/// `head(arguments)` added to `store`.
 fn call(store: &mut TermStore, head: Term, args: &[TermId]) -> Term {
     let head = store.add(head, Origin::CHECKER);
     let args = store.add_terms(args);
@@ -147,11 +147,11 @@ fn the_proofs_the_checker_wrote_are_accepted_and_others_are_refused() {
         .and_then(|decl| decl.ctors.first().copied());
     let bool_type = program.signature.ctor(no).map(|decl| decl.type_con);
     let (Some(refl), Some(bool_type)) = (refl, bool_type) else {
-        panic!("`Refl` and `Bool`");
+        panic!("`Reflexivity` and `Bool`");
     };
     for (proof, of, value) in proofs {
-        // `filled_no_array(T, value, .Refl)`: `has_array(layout(T))` is
-        // `.Yes` at an array, so `.Refl` proves nothing of it.
+        // `value_without_array_is_filled(T, value, .Reflexivity)`: `has_array(layout(T))` is
+        // `.Yes` at an array, so `.Reflexivity` proves nothing of it.
         let mut store = program.store.clone();
         let laid = call(&mut store, Term::Global(layout), &[of]);
         let laid = store.add(laid, Origin::CHECKER);
@@ -162,7 +162,7 @@ fn the_proofs_the_checker_wrote_are_accepted_and_others_are_refused() {
         let equal = store.add(equal, Origin::CHECKER);
         let wrong = call(&mut store, Term::Global(no_array), &[of, value, equal]);
         store.overwrite_shared(proof, wrong, Origin::CHECKER);
-        assert!(!program.check(&store), "`filled_no_array` at an array");
+        assert!(!program.check(&store), "`value_without_array_is_filled` at an array");
         // `held(T, value)`: the value is written by the program, and no
         // value in hand.
         let mut store = program.store.clone();

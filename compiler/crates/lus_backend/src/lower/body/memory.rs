@@ -517,7 +517,7 @@ impl<'r> Lowering<'_, 'r> {
         }
     }
 
-    /// The cell of a local `Array(T, nat(count))` whose `count` runs: an
+    /// The cell of a local `Array(T, natural(count))` whose `count` runs: an
     /// `alloca` of `count` cells of `T`. The count is the `u64` that the
     /// length is the number of, lowered where the cell stands.
     fn cell_of_length(
@@ -674,7 +674,7 @@ impl<'r> Lowering<'_, 'r> {
         Ok(Count::Runs)
     }
 
-    /// Whether a term is `.Uninit`, the content of an empty cell.
+    /// Whether a term is `.Uninitialized`, the content of an empty cell.
     fn is_uninit(&self, term: TermId) -> bool {
         let store = self.cx.store();
         let uninit = self
@@ -1056,9 +1056,9 @@ impl<'r> Lowering<'_, 'r> {
                         ));
                     }
                 };
-                // `.Uninit` is no value of `T` (`lang.md` 2.11): the
+                // `.Uninitialized` is no value of `T` (`lang.md` 2.11): the
                 // elaborator refuses it where an `Array(T, n)` runs, and
-                // `[.Uninit; n]` of a `List(Content(T))` is erased.
+                // `[.Uninitialized; n]` of a `List(Content(T))` is erased.
                 if self.is_uninit(item) {
                     return Err(internal(origin, "an array of empty cells as a value"));
                 }
@@ -1098,7 +1098,7 @@ impl<'r> Lowering<'_, 'r> {
     }
 }
 
-/// The type a `Ref` points to, when the forced type is one.
+/// The type a `Pointer` points to, when the forced type is one.
 fn ref_pointee<'r>(cx: &Cx<'r>, forced: &Value<'r>) -> Option<Value<'r>> {
     let Value::Rigid(Head::Global(id), spine) = forced else {
         return None;

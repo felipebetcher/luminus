@@ -1,4 +1,4 @@
-// A loop with a token state whose type names another state, a `Nat` that
+// A loop with a token state whose type names another state, a `Natural` that
 // counts the turns and has no bytes. Where the step resumes, the part after
 // the `await` goes on with the turn and calls the loop's part with the next
 // states, that one among them: the token's type is at it (lang.md 2.5,
@@ -11,21 +11,21 @@ memory = std.memory;
 driver = std.driver;
 
 // A token that is used once, at a count.
-Ticket = tracked type (n: Nat) { Ticket };
+Ticket = tracked type (n: Natural) { Ticket };
 
 // The same token, one count up.
-bump = tracked function (n: Nat, t: Ticket(n)) -> (t: Ticket(.Succ(n))) {
+bump = tracked function (n: Natural, t: Ticket(n)) -> (t: Ticket(.Successor(n))) {
     .Ticket = t;
     (t = .Ticket)
 };
 
 // Ends a token at any count.
-done_with = tracked function (n: Nat, t: Ticket(n)) {
+done_with = tracked function (n: Natural, t: Ticket(n)) {
     .Ticket = t;
 };
 
 count = async function (turns: u64, start: Ticket(0)) -> u64 {
-    loop (left: u64 = turns, seen: Nat = 0, ran: List(Event) = .Nil, held: Ticket(seen) = start, host: Host(append(ran, done))) {
+    loop (left: u64 = turns, seen: Natural = 0, ran: List(Event) = .Nil, held: Ticket(seen) = start, host: Host(append(ran, done))) {
         .Yes = 0 < left else {
             .No {
                 done_with(t = held);
@@ -35,7 +35,7 @@ count = async function (turns: u64, start: Ticket(0)) -> u64 {
         next = left - 1;
         .Yield(result = yielded) = driver.yield_now().await;
         (t = again) = bump(t = held);
-        self(left = next, seen = .Succ(seen), held = again)
+        self(left = next, seen = .Successor(seen), held = again)
     }
 };
 

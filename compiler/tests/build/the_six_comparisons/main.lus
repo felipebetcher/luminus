@@ -1,19 +1,19 @@
 // The six comparisons in code (lang.md 2.12): each gives a `Decision` of its claim,
 // on an unsigned and a signed type, on floats, and `!=` on two addresses.
-// `>` and `>=` are `lt` and `le` of the operands the other way round, and a
+// `>` and `>=` are `less` and `less_or_equal` of the operands the other way round, and a
 // comparison of constants is computed by the checker. Every input is read
 // from an array in the frame, so no comparison is a closed computation.
 
 (Host, puts) = std.effects;
-(Ref) = std.memory;
+(Pointer) = std.memory;
 (f64) = std.floats;
 
-lt = function (a: u64, b: u64) -> u64 { match a < b { .Yes { 1 } .No { 0 } } };
-le = function (a: u64, b: u64) -> u64 { match a <= b { .Yes { 1 } .No { 0 } } };
+less = function (a: u64, b: u64) -> u64 { match a < b { .Yes { 1 } .No { 0 } } };
+less_or_equal = function (a: u64, b: u64) -> u64 { match a <= b { .Yes { 1 } .No { 0 } } };
 gt = function (a: u64, b: u64) -> u64 { match a > b { .Yes { 1 } .No { 0 } } };
 ge = function (a: u64, b: u64) -> u64 { match a >= b { .Yes { 1 } .No { 0 } } };
-eq = function (a: u64, b: u64) -> u64 { match a == b { .Yes { 1 } .No { 0 } } };
-ne = function (a: u64, b: u64) -> u64 { match a != b { .Yes { 1 } .No { 0 } } };
+equal = function (a: u64, b: u64) -> u64 { match a == b { .Yes { 1 } .No { 0 } } };
+not_equal = function (a: u64, b: u64) -> u64 { match a != b { .Yes { 1 } .No { 0 } } };
 
 // -3 is below 5 as an i32, and its bits are above them as a u32.
 slt = function (a: i32, b: i32) -> u64 { match a < b { .Yes { 1 } .No { 0 } } };
@@ -26,7 +26,7 @@ fgt = function (a: f64, b: f64) -> u64 { match a > b { .Yes { 1 } .No { 0 } } };
 fge = function (a: f64, b: f64) -> u64 { match a >= b { .Yes { 1 } .No { 0 } } };
 fne = function (a: f64, b: f64) -> u64 { match a != b { .Yes { 1 } .No { 0 } } };
 
-apart = function (T: Type, p: Ref(T), q: Ref(T)) -> u64 { match p != q { .Yes { 1 } .No { 0 } } };
+apart = function (T: Type, p: Pointer(T), q: Pointer(T)) -> u64 { match p != q { .Yes { 1 } .No { 0 } } };
 
 // A proof from a comparison in code is the claim the same comparison writes
 // in a type.
@@ -45,7 +45,7 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     words: Array(u64, 2) = [3, 5];
     ints: Array(i32, 2) = [-3, 5];
     floats: Array(f64, 2) = [1.5, 2.5];
-    match lt(a = words[0], b = words[1]) + le(a = words[1], b = words[1]) == 2 {
+    match decide_machine_integer_less(a = words[0], b = words[1]) + decide_machine_integer_less_or_equal(a = words[1], b = words[1]) == 2 {
         .Yes { }
         .No { puts(text = "< or <= is wrong"); }
     };
@@ -53,7 +53,7 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
         .Yes { }
         .No { puts(text = "> or >= is wrong"); }
     };
-    match eq(a = words[0], b = words[1]) + ne(a = words[0], b = words[1]) == 1 {
+    match decide_machine_integer_equal(a = words[0], b = words[1]) + decide_machine_integer_not_equal(a = words[0], b = words[1]) == 1 {
         .Yes { }
         .No { puts(text = "== or != is wrong"); }
     };
@@ -73,7 +73,7 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
         .Yes { }
         .No { puts(text = "float != is wrong"); }
     };
-    match apart(p = words.ref, q = words.ref) == 0 {
+    match apart(p = words.pointer, q = words.pointer) == 0 {
         .Yes { }
         .No { puts(text = "!= of one address is wrong"); }
     };
@@ -81,11 +81,11 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
         .Yes { }
         .No { puts(text = "the proof of > is wrong"); }
     };
-    match const { limit > 2 } {
+    match constant { limit > 2 } {
         .Yes { }
         .No { puts(text = "> of constants is wrong"); }
     };
-    match const { limit != 3 } {
+    match constant { limit != 3 } {
         .Yes { puts(text = "!= of constants is wrong"); }
         .No { }
     };

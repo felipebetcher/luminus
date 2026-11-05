@@ -63,12 +63,12 @@ impl Prelude {
     fn new() -> Self {
         let mut builder = Builder::new();
 
-        // Nat = type Nat { zero; succ(free pred: Nat); };
-        let nat = builder.declare_type("Nat", &[], &[]);
+        // Natural = type Natural { zero; succ(free pred: Natural); };
+        let nat = builder.declare_type("Natural", &[], &[]);
         let nat_ty = builder.type_con(nat);
         let zero = builder.declare_ctor(nat, "zero", &[], &[]);
-        let pred = builder.binder(Mark::Many, "pred", nat_ty);
-        let succ = builder.declare_ctor(nat, "succ", &[pred], &[]);
+        let pred = builder.binder(Mark::Many, "predecessor", nat_ty);
+        let succ = builder.declare_ctor(nat, "successor", &[pred], &[]);
 
         // Eq = type Eq(T: Type, left: T, right: T) { refl: Eq(T, left, left); };
         // `T` and `left` are the same in the result, so they are parameters,
@@ -84,13 +84,13 @@ impl Prelude {
         let left_in_result = builder.var(0);
         let refl = builder.declare_ctor(eq, "refl", &[], &[left_in_result]);
 
-        // Le = type Le(m: Nat, n: Nat) { le_refl: Le(m, m);
-        //                                le_step(k: Nat, rest: Le(m, k)): Le(m, succ(k)); };
+        // NaturalLessOrEqual = type NaturalLessOrEqual(m: Natural, n: Natural) { view_less_or_equal_is_reflexive: NaturalLessOrEqual(m, m);
+        //                                le_step(k: Natural, rest: NaturalLessOrEqual(m, k)): NaturalLessOrEqual(m, succ(k)); };
         let m_param = builder.erased("m", nat_ty);
         let n_index = builder.erased("n", nat_ty);
-        let le = builder.declare_type("Le", &[m_param], &[n_index]);
+        let le = builder.declare_type("NaturalLessOrEqual", &[m_param], &[n_index]);
         let m_in_result = builder.var(0);
-        let le_refl = builder.declare_ctor(le, "le_refl", &[], &[m_in_result]);
+        let le_refl = builder.declare_ctor(le, "view_less_or_equal_is_reflexive", &[], &[m_in_result]);
         // The fields are under the parameter `m`, so `m` is index 1 under `k`.
         // `k` is mentioned by `rest`, so it is implicit: `le_step(rest, k: k)`.
         let k_field = builder.implicit(Mark::Erased, "k", nat_ty);
@@ -99,7 +99,7 @@ impl Prelude {
         let k_under_k = builder.var(0);
         let le_m_k = builder.app(le_head, &[m_under_k, k_under_k]);
         let rest_field = builder.erased("rest", le_m_k);
-        // Le(m, succ(k)), under `m`, `k` and `rest`.
+        // NaturalLessOrEqual(m, succ(k)), under `m`, `k` and `rest`.
         let succ_head = builder.ctor(succ);
         let k_in_result = builder.var(1);
         let succ_k = builder.app(succ_head, &[k_in_result]);
@@ -118,12 +118,12 @@ impl Prelude {
         let tail = builder.binder(Mark::One, "tail", list_t);
         let cons = builder.declare_ctor(list, "cons", &[head, tail], &[]);
 
-        // add: function (free a: Nat, free b: Nat) -> Nat
+        // add: function (free a: Natural, free b: Natural) -> Natural
         let a_binder = builder.binder(Mark::Many, "a", nat_ty);
         let b_binder = builder.binder(Mark::Many, "b", nat_ty);
         let add_ty = builder.pi(&[a_binder, b_binder], nat_ty);
         let add_body = add_of_the_prelude(&mut builder, nat, zero, succ, nat_ty);
-        let add = builder.define("add", add_ty, add_body);
+        let add = builder.define("natural_sum", add_ty, add_body);
 
         Prelude {
             builder,
@@ -143,7 +143,7 @@ impl Prelude {
     }
 }
 
-/// `add` as `prelude.lus` writes it. It is its own function because the de
+/// `natural_sum` as `prelude.lus` writes it. It is its own function because the de
 /// Bruijn indices only make sense read together.
 fn add_of_the_prelude(
     b: &mut Builder,
@@ -152,7 +152,7 @@ fn add_of_the_prelude(
     succ: CtorId,
     nat_ty: TermId,
 ) -> TermId {
-    // Inside the body the scope is [a, b, add], so `add` is 0, `b` is 1 and
+    // Inside the body the scope is [a, b, add], so `natural_sum` is 0, `b` is 1 and
     // `a` is 2: the function comes last.
     let a = b.binder(Mark::Many, "a", nat_ty);
     let bb = b.binder(Mark::Many, "b", nat_ty);
@@ -172,7 +172,7 @@ fn add_of_the_prelude(
         nat_ty,
         &[(zero, zero_body), (succ, succ_body)],
     );
-    b.fix("add", &[a, bb], nat_ty, body, Unfold::Transparent)
+    b.fix("natural_sum", &[a, bb], nat_ty, body, Unfold::Transparent)
 }
 
 #[test]
@@ -227,7 +227,7 @@ fn functions_print() {
     let mut cases = Cases::new();
     let nat_ty = b.type_con(prelude.nat);
 
-    // function (free a: Nat, free b: Nat) -> Nat
+    // function (free a: Natural, free b: Natural) -> Natural
     let a = b.binder(Mark::Many, "a", nat_ty);
     let bb = b.binder(Mark::Many, "b", nat_ty);
     let term = b.pi(&[a, bb], nat_ty);
@@ -241,7 +241,7 @@ fn functions_print() {
     let term = b.pi(&[erased, owned, copyable], nat_ty);
     cases.add("every mark on a binder", &b.print(term));
 
-    // function () -> Nat: a function with no parameter at all.
+    // function () -> Natural: a function with no parameter at all.
     let term = b.pi(&[], nat_ty);
     cases.add("a function type with no parameter", &b.print(term));
 
@@ -254,7 +254,7 @@ fn functions_print() {
     let term = b.pi(&[t, items], t_result);
     cases.add("a dependent function type", &b.print(term));
 
-    // function (free n: Nat) { succ(n); }
+    // function (free n: Natural) { succ(n); }
     let n = b.binder(Mark::Many, "n", nat_ty);
     let n_var = b.var(0);
     let succ_head = b.ctor(prelude.succ);
@@ -298,14 +298,14 @@ fn functions_print() {
 
     // A global with no explicit parameter keeps its parentheses.
     let unit_ty = b.pi(&[], nat_ty);
-    let le_zero = b.define("le_zero", unit_ty, nat_ty);
+    let le_zero = b.define("zero_is_at_most_every_natural", unit_ty, nat_ty);
     let head = b.global(le_zero);
     let term = b.app(head, &[]);
     cases.add("a call with no argument", &b.print(term));
 
     // add, as `prelude.lus` writes it.
     let term = add_of_the_prelude(b, prelude.nat, prelude.zero, prelude.succ, nat_ty);
-    cases.add("add, a local function that calls itself", &b.print(term));
+    cases.add("natural_sum, a local function that calls itself", &b.print(term));
 
     // A loop, which is the same node with another kind.
     // The body stands under the binder and then the loop itself, so the loop
@@ -349,7 +349,7 @@ fn data_prints() {
     let mut cases = Cases::new();
     let nat_ty = b.type_con(prelude.nat);
 
-    // { x: Nat = 3; succ(x); }
+    // { x: Natural = 3; succ(x); }
     let three = b.nat_lit(3);
     let x = b.var(0);
     let succ_head = b.ctor(prelude.succ);
@@ -431,7 +431,7 @@ fn data_prints() {
     let n = b.binder(Mark::Many, "n", nat_ty);
     let n_var = b.var(0);
     let identity = b.lam(&[n], n_var);
-    let term = b.proj(identity, 0, "len");
+    let term = b.proj(identity, 0, "count");
     cases.add("a projection of a lambda", &b.print(term));
 
     // match n { zero => zero, succ(pred) => pred, }
@@ -448,7 +448,7 @@ fn data_prints() {
     let term = b.lam(&[n], body);
     cases.add("a match on a constructor", &b.print(term));
 
-    // A match with no branch: `match in_bounds { }` of `sub_succ`.
+    // A match with no branch: `match in_bounds { }` of `difference_with_successor_is_one_less`.
     let le_head = b.type_con(prelude.le);
     let zero_head = b.ctor(prelude.zero);
     let le_ty = b.app(le_head, &[zero_head, zero_head]);
@@ -463,7 +463,7 @@ fn data_prints() {
     let le_head = b.type_con(prelude.le);
     let zero_head = b.ctor(prelude.zero);
     let le_ty = b.app(le_head, &[zero_head, zero_head]);
-    let le_binder = b.erased("le", le_ty);
+    let le_binder = b.erased("less_or_equal", le_ty);
     let scrutinee = b.var(0);
     let le_refl_head = b.ctor(prelude.le_refl);
     let rest = b.var(0);
@@ -476,8 +476,8 @@ fn data_prints() {
     let term = b.lam(&[le_binder], body);
     cases.add("a match whose branch binds fields", &b.print(term));
 
-    // The names the source wrote win over the declared field names: `add` of
-    // the prelude writes `succ(a1)`, not `succ(pred)`.
+    // The names the source wrote win over the declared field names: `natural_sum` of
+    // the prelude writes `successor(a1)`, not `successor(predecessor)`.
     let n = b.binder(Mark::Many, "n", nat_ty);
     let scrutinee = b.var(0);
     let zero_head = b.ctor(prelude.zero);
@@ -561,7 +561,7 @@ fn implicit_arguments_are_left_out() {
     let nat_ty = b.type_con(prelude.nat);
     let sort = b.sort();
 
-    // nth: function (T: Type, * items: List(T), * index: Nat, in_bounds: Lt(...)) -> T
+    // nth: function (T: Type, * items: List(T), * index: Natural, in_bounds: NaturalLess(...)) -> T
     // `T` is implicit; `in_bounds` is not mentioned later, so it is positional.
     let t = b.implicit(Mark::Erased, "T", sort);
     let list_head = b.type_con(prelude.list);
@@ -614,7 +614,7 @@ fn implicit_arguments_are_left_out() {
     let scrutinee = b.var(0);
     let zero_head = b.ctor(prelude.zero);
     let pred = b.var(0);
-    // The motive mentions the scrutinee: `Le(zero, x)`.
+    // The motive mentions the scrutinee: `NaturalLessOrEqual(zero, x)`.
     let le_head = b.type_con(prelude.le);
     let zero_in_motive = b.ctor(prelude.zero);
     let x = b.var(0);
@@ -632,7 +632,7 @@ fn implicit_arguments_are_left_out() {
             },
             Arm {
                 ctor: Some(prelude.succ),
-                names: &["pred"],
+                names: &["predecessor"],
                 body: pred,
             },
         ],
@@ -656,7 +656,7 @@ fn an_inner_binder_of_the_same_name_is_told_apart() {
     let nat_ty = b.type_con(prelude.nat);
     let add = b.global(prelude.add);
 
-    // function (n: Nat) -> function (n: Nat) -> add(n, n)
+    // function (n: Natural) -> function (n: Natural) -> add(n, n)
     let outer = b.binder(Mark::Many, "n", nat_ty);
     let inner = b.binder(Mark::Many, "n", nat_ty);
     let innermost = b.var(0);
@@ -689,7 +689,7 @@ fn an_inner_binder_of_the_same_name_is_told_apart() {
     cases.add("a binding that hides a parameter", &b.print(term));
 
     // A branch field of the same name as a parameter.
-    let pred = b.binder(Mark::Many, "pred", nat_ty);
+    let pred = b.binder(Mark::Many, "predecessor", nat_ty);
     let scrutinee = b.var(0);
     let zero_head = b.ctor(prelude.zero);
     let field = b.var(0);
@@ -726,7 +726,7 @@ fn terms_of_the_prelude_print() {
     let a_var = b.var(1);
     let b_var = b.var(0);
     let eq_ty = b.app(eq_head, &[t_var, a_var, b_var]);
-    let eq_binder = b.erased("eq", eq_ty);
+    let eq_binder = b.erased("equal", eq_ty);
     let eq_head = b.type_con(prelude.eq);
     let t_var = b.var(3);
     let b_var = b.var(1);
@@ -746,11 +746,11 @@ fn terms_of_the_prelude_print() {
         &b.print_with(call, PrintOptions::verbose()),
     );
 
-    // sym itself: function (eq: Eq(Nat, zero, zero)) { match eq { refl => refl, }; }
+    // sym itself: function (eq: Eq(Natural, zero, zero)) { match eq { refl => refl, }; }
     let eq_head = b.type_con(prelude.eq);
     let zero_head = b.ctor(prelude.zero);
     let eq_of_nat = b.app(eq_head, &[nat_ty, zero_head, zero_head]);
-    let eq_binder = b.erased("eq", eq_of_nat);
+    let eq_binder = b.erased("equal", eq_of_nat);
     let scrutinee = b.var(0);
     let refl_head = b.ctor(prelude.refl);
     let body = b.match_on(scrutinee, prelude.eq, nat_ty, &[(prelude.refl, refl_head)]);
@@ -759,9 +759,9 @@ fn terms_of_the_prelude_print() {
 
     // add, as prelude.lus writes it.
     let add_body = add_of_the_prelude(b, prelude.nat, prelude.zero, prelude.succ, nat_ty);
-    cases.add("add", &b.print(add_body));
+    cases.add("natural_sum", &b.print(add_body));
 
-    // Lt = function (m: Nat, n: Nat) -> Type { Le(succ(m), n); }
+    // NaturalLess = function (m: Natural, n: Natural) -> Type { NaturalLessOrEqual(succ(m), n); }
     let m = b.erased("m", nat_ty);
     let n = b.erased("n", nat_ty);
     let le_head = b.type_con(prelude.le);
@@ -771,15 +771,15 @@ fn terms_of_the_prelude_print() {
     let n_var = b.var(0);
     let body = b.app(le_head, &[succ_m, n_var]);
     let lt = b.lam(&[m, n], body);
-    cases.add("Lt", &b.print(lt));
+    cases.add("NaturalLess", &b.print(lt));
 
-    // le_succ_both's body: match le { le_refl => le_refl,
+    // successor_keeps_less_or_equal's body: match le { view_less_or_equal_is_reflexive => view_less_or_equal_is_reflexive,
     //                                 le_step(rest, k: k) => le_step(rest, k: k), }
-    // Every argument is in the core term, the parameter `m` of Le included.
+    // Every argument is in the core term, the parameter `m` of NaturalLessOrEqual included.
     let le_head = b.type_con(prelude.le);
     let zero_head = b.ctor(prelude.zero);
     let le_ty = b.app(le_head, &[zero_head, zero_head]);
-    let le_binder = b.erased("le", le_ty);
+    let le_binder = b.erased("less_or_equal", le_ty);
     let scrutinee = b.var(0);
     let le_refl_head = b.ctor(prelude.le_refl);
     let le_step_head = b.ctor(prelude.le_step);
@@ -795,7 +795,7 @@ fn terms_of_the_prelude_print() {
         &[(prelude.le_refl, le_refl_head), (prelude.le_step, step)],
     );
     let term = b.lam(&[le_binder], body);
-    cases.add("a match on Le", &b.print(term));
+    cases.add("a match on NaturalLessOrEqual", &b.print(term));
 
     // length, which calls itself over a list.
     let list_head = b.type_con(prelude.list);
@@ -873,7 +873,7 @@ fn a_local_function_whose_name_one_of_its_binders_hides() {
     let term = b.fix("again", &[same], nat_ty, body, Unfold::Transparent);
     assert_eq!(
         b.print(term),
-        "function again'1(again: Nat) -> Nat { again'1(again); }"
+        "function again'1(again: Natural) -> Natural { again'1(again); }"
     );
 }
 
@@ -894,7 +894,7 @@ fn print_under(b: &mut Builder, scope: &[&str], term: TermId) -> String {
 #[test]
 fn a_free_variable_takes_its_name_from_the_context() {
     // What LUS2001 shows: a type whose variables are the locals of the place,
-    // not binders of the term. `Vec(T, items)` with both free.
+    // not binders of the term. `ArrayList(T, items)` with both free.
     let mut prelude = Prelude::new();
     let b = &mut prelude.builder;
     let sort = b.sort();
@@ -903,15 +903,15 @@ fn a_free_variable_takes_its_name_from_the_context() {
     let t_under_list = b.var(0);
     let list_t = b.app(list_head, &[t_under_list]);
     let items_param = b.erased("items", list_t);
-    let vec = b.declare_type("Vec", &[t_param, items_param], &[]);
+    let vec = b.declare_type("ArrayList", &[t_param, items_param], &[]);
     let head = b.type_con(vec);
     // The context is [T, items], so `items` is index 0 and `T` is index 1.
     let items = b.var(0);
     let t = b.var(1);
     let term = b.app(head, &[t, items]);
-    assert_eq!(print_under(b, &["T", "items"], term), "Vec(T, items)");
+    assert_eq!(print_under(b, &["T", "items"], term), "ArrayList(T, items)");
     // With no context the same term has nothing to name them with.
-    assert_eq!(b.print(term), "Vec(#1, #0)");
+    assert_eq!(b.print(term), "ArrayList(#1, #0)");
 }
 
 #[test]
@@ -928,7 +928,7 @@ fn a_binder_of_the_term_shifts_the_free_variables() {
     let term = b.lam(&[x], body);
     assert_eq!(
         print_under(b, &["n"], term),
-        "function (x: Nat) { add(x, n); }"
+        "function (x: Natural) { natural_sum(x, n); }"
     );
 }
 
@@ -942,7 +942,7 @@ fn a_call_of_a_context_variable_shows_every_argument() {
     let f = b.var(0);
     let one = b.nat_lit(1);
     let term = b.app(f, &[nat_ty, one]);
-    assert_eq!(print_under(b, &["f"], term), "f(Nat, 1)");
+    assert_eq!(print_under(b, &["f"], term), "f(Natural, 1)");
 }
 
 #[test]
@@ -974,7 +974,7 @@ fn a_binder_that_hides_a_context_name_is_told_apart() {
     let term = b.lam(&[n], body);
     assert_eq!(
         print_under(b, &["n"], term),
-        "function (n'1: Nat) { add(n'1, n); }"
+        "function (n'1: Natural) { natural_sum(n'1, n); }"
     );
 }
 
@@ -992,7 +992,7 @@ fn three_context_variables_of_one_name_count_outward() {
     let term = b.app(add, &[outer, rest]);
     assert_eq!(
         print_under(b, &["world", "world", "world"], term),
-        "add(world'2, add(world'1, world))"
+        "natural_sum(world'2, natural_sum(world'1, world))"
     );
 }
 
@@ -1011,7 +1011,7 @@ fn a_mark_of_the_context_does_not_take_another_name() {
     // `heap` sits between the two `world`s and keeps its own name.
     assert_eq!(
         print_under(b, &["world", "heap", "world"], term),
-        "add(world'1, add(heap, world))"
+        "natural_sum(world'1, natural_sum(heap, world))"
     );
 }
 
@@ -1074,7 +1074,7 @@ fn with_role(binder: Binder, role: Role, default: Option<TermId>) -> Binder {
     }
 }
 
-/// `Vec = type (T: free Type, items: List(T))`, whose `T` occurs in the type of
+/// `ArrayList = type (T: free Type, items: List(T))`, whose `T` occurs in the type of
 /// `items` and so is implicit.
 fn declare_vec(prelude: &mut Prelude) -> TypeConId {
     let b = &mut prelude.builder;
@@ -1084,7 +1084,7 @@ fn declare_vec(prelude: &mut Prelude) -> TypeConId {
     let t_under_list = b.var(0);
     let list_t = b.app(list_head, &[t_under_list]);
     let items_param = b.erased("items", list_t);
-    b.declare_type("Vec", &[t_param, items_param], &[])
+    b.declare_type("ArrayList", &[t_param, items_param], &[])
 }
 
 #[test]
@@ -1096,7 +1096,7 @@ fn a_type_former_leaves_its_implicit_parameters_out() {
     let nat_ty = b.type_con(prelude.nat);
     let items = b.var(0);
     let term = b.app(head, &[nat_ty, items]);
-    assert_eq!(print_under(b, &["items"], term), "Vec(items)");
+    assert_eq!(print_under(b, &["items"], term), "ArrayList(items)");
     // The dump shows everything the term holds.
     let names = vec![b.name("items")];
     let shown = print_open_term(
@@ -1107,10 +1107,10 @@ fn a_type_former_leaves_its_implicit_parameters_out() {
         term,
         PrintOptions::verbose(),
     );
-    assert_eq!(shown, "Vec(Nat, items)");
+    assert_eq!(shown, "ArrayList(Natural, items)");
 }
 
-/// `Owned = type (T: free Type, id: Nat = heap, whole: Nat = id)`: two defaulted
+/// `Owned = type (T: free Type, id: Natural = heap, whole: Natural = id)`: two defaulted
 /// binders, the second one's default under the first.
 fn declare_owned(prelude: &mut Prelude) -> (TypeConId, GlobalId, GlobalId) {
     let b = &mut prelude.builder;
@@ -1147,21 +1147,21 @@ fn a_default_that_stands_is_left_out_and_every_later_entry_is_named() {
         cases,
         vec![
             // Both are their defaults.
-            "Owned(Nat)",
+            "Owned(Natural)",
             // `whole` is its default, which is `id` whatever `id` is.
-            "Owned(Nat, other)",
+            "Owned(Natural, other)",
             // `whole` is not `id`, and `id` is written, so `whole` is by
             // position.
-            "Owned(Nat, other, heap)",
+            "Owned(Natural, other, heap)",
             // `id` is left out, so `whole` comes by name.
-            "Owned(Nat, whole = other)",
+            "Owned(Natural, whole = other)",
         ]
     );
 }
 
 #[test]
 fn a_key_binder_is_written_with_const_before_its_type() {
-    // `const` stands at the head of the type of a key (`lang.md` 2.15),
+    // `constant` stands at the head of the type of a key (`lang.md` 2.15),
     // after the class of its binder.
     let mut prelude = Prelude::new();
     let nat = prelude.nat;
@@ -1171,7 +1171,7 @@ fn a_key_binder_is_written_with_const_before_its_type() {
     let n = Binder { key: true, ..n };
     let x = b.binder(Mark::Many, "x", nat_ty);
     let ty = b.pi(&[n, x], nat_ty);
-    assert_eq!(b.print(ty), "function (n: const Nat, x: Nat) -> Nat");
+    assert_eq!(b.print(ty), "function (n: constant Natural, x: Natural) -> Natural");
 }
 
 #[test]
@@ -1193,8 +1193,8 @@ fn a_named_argument_is_written_by_name_and_a_variable_of_its_name_is_a_pun() {
     assert_eq!(print_under(b, &["v"], term), "get(vector = v, index = 1)");
 }
 
-/// The modules of a test: the type former `Vec` and the global `push` come
-/// from the module `vec`, and nothing else is written behind one.
+/// The modules of a test: the type former `ArrayList` and the global `push` come
+/// from the module `array_list`, and nothing else is written behind one.
 struct VecModule {
     vec: TypeConId,
     push: GlobalId,
@@ -1202,11 +1202,11 @@ struct VecModule {
 
 impl ModulePaths for VecModule {
     fn of_global(&self, id: GlobalId, _name: &str) -> Option<String> {
-        (id == self.push).then(|| "vec".to_string())
+        (id == self.push).then(|| "array_list".to_string())
     }
 
     fn of_type_con(&self, id: TypeConId, _name: &str) -> Option<String> {
-        (id == self.vec).then(|| "vec".to_string())
+        (id == self.vec).then(|| "array_list".to_string())
     }
 }
 
@@ -1217,10 +1217,10 @@ fn a_definition_of_another_module_is_written_behind_its_module() {
     let b = &mut prelude.builder;
     let nat_ty = b.type_con(prelude.nat);
     let push = b.declare("push", nat_ty);
-    // `Vec = vec.Vec;` in the file: a renaming, written as what it renames.
+    // `ArrayList = array_list.ArrayList;` in the file: a renaming, written as what it renames.
     let vec_head = b.type_con(vec);
     let sort = b.sort();
-    let renaming = b.define("Vec", sort, vec_head);
+    let renaming = b.define("ArrayList", sort, vec_head);
     let modules = VecModule { vec, push };
     let hooks = Hooks {
         modules: &modules,
@@ -1244,13 +1244,13 @@ fn a_definition_of_another_module_is_written_behind_its_module() {
             hooks,
         )
     };
-    assert_eq!(print(direct), "vec.Vec(items)");
-    assert_eq!(print(through), "vec.Vec");
-    assert_eq!(print(push_term), "vec.push");
+    assert_eq!(print(direct), "array_list.ArrayList(items)");
+    assert_eq!(print(through), "array_list.ArrayList");
+    assert_eq!(print(push_term), "array_list.push");
     // A name of the file itself is written bare.
-    assert_eq!(print(add_term), "add");
+    assert_eq!(print(add_term), "natural_sum");
     // With no hook every name is bare, which is what a dump writes.
-    assert_eq!(print_under(b, &["items"], renamed), "Vec(Nat, items)");
+    assert_eq!(print_under(b, &["items"], renamed), "ArrayList(Natural, items)");
 }
 
 #[test]
@@ -1284,22 +1284,22 @@ fn a_mismatch_that_reads_the_same_names_the_first_argument_that_differs() {
     assert_eq!(
         pair(left, right),
         (
-            "Vec(items, T = Nat)".to_string(),
-            "Vec(items, T = Unit)".to_string()
+            "ArrayList(items, T = Natural)".to_string(),
+            "ArrayList(items, T = Unit)".to_string()
         )
     );
     // The difference may stand inside an argument that is written.
     assert_eq!(
         pair(outer_left, outer_right),
         (
-            "List(Vec(items, T = Nat))".to_string(),
-            "List(Vec(items, T = Unit))".to_string()
+            "List(ArrayList(items, T = Natural))".to_string(),
+            "List(ArrayList(items, T = Unit))".to_string()
         )
     );
     // Two sides that read apart are written as they are.
     assert_eq!(
         pair(left, other),
-        ("Vec(items)".to_string(), "List(Nat)".to_string())
+        ("ArrayList(items)".to_string(), "List(Natural)".to_string())
     );
 }
 
@@ -1331,7 +1331,7 @@ fn the_coercions_are_written_as_their_value() {
         .into_iter()
         .map(|term| print_memory(&mut m, &["x", "xs"], term, PrintOptions::default()))
         .collect();
-    assert_eq!(shown, vec!["x", "xs", "Uninit"]);
+    assert_eq!(shown, vec!["x", "xs", "Uninitialized"]);
 }
 
 // ---- places, in the spelling of places -------------------------------------------

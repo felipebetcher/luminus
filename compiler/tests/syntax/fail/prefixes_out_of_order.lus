@@ -1,12 +1,12 @@
 // prefixes_out_of_order.lus
-// The prefixes stand in the order word, `const`, each at most once (lang.md
+// The prefixes stand in the order word, `constant`, each at most once (lang.md
 // 2.1). Out of order or repeated is a syntax error. Each bad statement is on
 // one line, and recovery skips to its `;`, so each error is on its own line.
 
-use = function (buf: Array(u64, 4)) -> u64 {
-    a = const tracked Heap;   //~ ERROR LUS0001 write `tracked const e`
-    b = const const f(buf);   //~ ERROR LUS0001
+use = function (buffer: Array(u64, 4)) -> u64 {
+    a = constant tracked Heap;   //~ ERROR LUS0001 write `tracked constant e`
+    b = constant constant f(buffer);   //~ ERROR LUS0001
     c = tracked tracked Heap; //~ ERROR LUS0001
-    d = const linear Heap;    //~ ERROR LUS0001 write `linear const e`
-    buf[0]
+    d = constant linear Heap;    //~ ERROR LUS0001 write `linear constant e`
+    buffer[0]
 };

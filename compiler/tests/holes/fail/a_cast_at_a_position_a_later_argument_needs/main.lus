@@ -4,13 +4,13 @@
 // nothing else (lang.md 3.4): the error is the ordinary type mismatch, and the
 // note says to write the `cast` and its `Family`.
 
-Room = free type (n: Nat, ok: n <= n) { Room(size: u64) };
+Room = free type (n: Natural, ok: n <= n) { Room(size: u64) };
 
-extern room_of: function (n: Nat, ok: n <= n, r: Room(ok)) -> u64;
+external room_of: function (n: Natural, ok: n <= n, r: Room(ok)) -> u64;
 
-pub probe = function (
-    a: Nat,
-    b: Nat,
+public probe = function (
+    a: Natural,
+    b: Natural,
     one: a + b <= a + b,
     two: b + a <= b + a,
     r: Room(one),

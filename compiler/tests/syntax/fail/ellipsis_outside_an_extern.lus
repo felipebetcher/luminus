@@ -1,10 +1,10 @@
 // ellipsis_outside_an_extern.lus
-// `...` stands in the type of an `extern` alone (lang.md 5): it declares a C
+// `...` stands in the type of an `external` alone (lang.md 5): it declares a C
 // function that takes more arguments, and the language defines none. A
 // function with a body, a type that is no extern's, a function type inside
 // the type of an extern, and a marked one take none.
 
 f = function (a: u64, ..., b: u64) -> u64 { a };   //~ ERROR LUS0001
 T = function (a: u64, ..., b: u64) -> u64;   //~ ERROR LUS0001
-extern g: function (f: function (a: u64, ..., b: u64) -> u64, x: u64) -> u64;   //~ ERROR LUS0001
-extern h: ghost function (a: u64, ..., b: u64) -> u64;   //~ ERROR LUS0001
+external g: function (f: function (a: u64, ..., b: u64) -> u64, x: u64) -> u64;   //~ ERROR LUS0001
+external h: ghost function (a: u64, ..., b: u64) -> u64;   //~ ERROR LUS0001

@@ -3,6 +3,6 @@
 // is not a binder of `length`. The positional argument is right, so this is
 // the only mistake. The marker is on the call.
 
-empty: List(Nat) = .Nil;
+empty: List(Natural) = .Nil;
 
-bad: Nat = length(empty, U = Nat);   //~ ERROR LUS2009
+bad: Natural = length(empty, U = Natural);   //~ ERROR LUS2009

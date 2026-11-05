@@ -4,20 +4,20 @@
 // token on the floor, which is said once, in the body as it is written, and
 // not again in the step the checker makes of it.
 
-(Ref) = std.memory;
+(Pointer) = std.memory;
 (Request, Bell, Listen, no_bound) = std.driver;
 
-notify = function (ev: Ref(Bell), listen: Listen(ev))
-    -> (want: Request, same: want == .Request(op = .Notify(ev, listen = listen), bound = no_bound)) {
-    (want = .Request(op = .Notify(ev, listen = listen), bound = no_bound), same = .Refl)
+notify = function (ev: Pointer(Bell), listen: Listen(ev))
+    -> (want: Request, same: want == .Request(operation = .Notify(ev, listen = listen), bound = no_bound)) {
+    (want = .Request(operation = .Notify(ev, listen = listen), bound = no_bound), same = .Reflexivity)
 };
 
-kept = async function (ev: Ref(Bell), listen: Listen(ev)) -> (value: u64, listen: Listen(ev)) {
+kept = async function (ev: Pointer(Bell), listen: Listen(ev)) -> (value: u64, listen: Listen(ev)) {
     .Notify(result = rang, listen = back) = notify(ev, listen = listen).await;
     (value = 1, listen = back)
 };
 
-dropped = async function (ev: Ref(Bell), listen: Listen(ev)) -> u64 {
+dropped = async function (ev: Pointer(Bell), listen: Listen(ev)) -> u64 {
     reply = notify(ev, listen = listen).await;   //~ ERROR LUS4001
     1
 };

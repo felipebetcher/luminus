@@ -144,10 +144,10 @@ const EXTRA: [&str; 26] = [
     "//~",
     ".Some",
     "x =",
-    "std.vec",
+    "std.array_list",
     "-1",
-    ".ref",
-    "Ref(",
+    ".pointer",
+    "Pointer(",
     "-> (",
     "\n",
 ];

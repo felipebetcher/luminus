@@ -1,4 +1,4 @@
-// The `pub` type `main` gives a private name to.
+// The `public` type `main` gives a private name to.
 
-pub Shown = type { pub One };
-pub one: Shown = .One;
+public Shown = type { public One };
+public one: Shown = .One;

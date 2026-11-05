@@ -12,7 +12,7 @@ use lus_core::testing::{Arm, Builder};
 use lus_kernel::positivity::check_positivity;
 use lus_kernel::{Kernel, Refusal, Why};
 
-/// A builder that holds `Nat`, which the fields below use.
+/// A builder that holds `Natural`, which the fields below use.
 struct Types {
     b: Builder,
     nat: TypeConId,
@@ -21,11 +21,11 @@ struct Types {
 impl Types {
     fn new() -> Self {
         let mut b = Builder::new();
-        let nat = b.declare_type("Nat", &[], &[]);
+        let nat = b.declare_type("Natural", &[], &[]);
         let nat_ty = b.type_con(nat);
         b.declare_ctor(nat, "zero", &[], &[]);
-        let pred = b.binder(Mark::Many, "pred", nat_ty);
-        b.declare_ctor(nat, "succ", &[pred], &[]);
+        let pred = b.binder(Mark::Many, "predecessor", nat_ty);
+        b.declare_ctor(nat, "successor", &[pred], &[]);
         Types { b, nat }
     }
 
@@ -50,7 +50,7 @@ impl Types {
         list
     }
 
-    /// `function (x: domain) -> Nat`, standing at `origin`.
+    /// `function (x: domain) -> Natural`, standing at `origin`.
     fn arrow_from(&mut self, domain: Term, origin: Origin) -> lus_core::ids::TermId {
         let domain = self.b.add(domain);
         let x = self.b.binder(Mark::Many, "x", domain);
@@ -90,7 +90,7 @@ fn a_list_is_positive_in_itself_and_in_its_parameter() {
 
 #[test]
 fn a_type_to_the_left_of_an_arrow_is_refused() {
-    // type Bad { bad(f: function (x: Bad) -> Nat) }
+    // type Bad { bad(f: function (x: Bad) -> Natural) }
     let mut types = Types::new();
     let bad = types.b.declare_type("Bad", &[], &[]);
     let field_ty = types.arrow_from(Term::TypeCon(bad), Origin(7));
@@ -106,7 +106,7 @@ fn a_type_to_the_left_of_an_arrow_is_refused() {
 
 #[test]
 fn a_type_to_the_right_of_an_arrow_passes() {
-    // type Tree { leaf; node(kids: function (x: Nat) -> Tree) }, as `Accessible`.
+    // type Tree { leaf; node(kids: function (x: Natural) -> Tree) }, as `Accessible`.
     let mut types = Types::new();
     let tree = types.b.declare_type("Tree", &[], &[]);
     types.b.declare_ctor(tree, "leaf", &[], &[]);
@@ -121,7 +121,7 @@ fn a_type_to_the_right_of_an_arrow_passes() {
 
 #[test]
 fn a_parameter_used_in_a_domain_is_not_positive() {
-    // type P(T: Type) { mk(f: function (x: T) -> Nat) }
+    // type P(T: Type) { mk(f: function (x: T) -> Natural) }
     let mut types = Types::new();
     let p = types.with_param("P");
     let field_ty = types.arrow_from(Term::Var(lus_core::ids::Ix(0)), Origin(5));
@@ -203,13 +203,13 @@ fn a_type_in_itself_applied_is_refused() {
 
 #[test]
 fn a_declared_former_is_positive_in_its_type_parameters_only() {
-    // axiom Ref: function (T: Type) -> Type; Node { node(next: Ref(Node)) }.
+    // axiom Pointer: function (T: Type) -> Type; Node { node(next: Pointer(Node)) }.
     let mut types = Types::new();
     let sort = types.b.sort();
     let t = types.b.erased("T", sort);
     let result = types.b.sort();
     let ref_ty = types.b.pi(&[t], result);
-    let reference = types.b.declare("Ref", ref_ty);
+    let reference = types.b.declare("Pointer", ref_ty);
     let node = types.b.declare_type("Node", &[], &[]);
     let head = types.b.global(reference);
     let itself = types.b.type_con(node);
@@ -218,7 +218,7 @@ fn a_declared_former_is_positive_in_its_type_parameters_only() {
     types.b.declare_ctor(node, "node", &[next], &[]);
     assert_eq!(types.check(node, &[]), Ok(()));
 
-    // axiom Pool: function (f: function (n: Nat) -> Type) -> Type; a field
+    // axiom Pool: function (f: function (n: Natural) -> Type) -> Type; a field
     // Pool(function (n) { Self }) puts the type in an argument that is no
     // `Type`.
     let nat = types.b.type_con(types.nat);
@@ -246,7 +246,7 @@ fn a_declared_former_is_positive_in_its_type_parameters_only() {
 
 #[test]
 fn two_types_of_a_cycle_are_selves_in_each_other() {
-    // A { a(f: function (x: B) -> Nat) }, B { b(y: A) }.
+    // A { a(f: function (x: B) -> Natural) }, B { b(y: A) }.
     let mut types = Types::new();
     let a = types.b.declare_type("A", &[], &[]);
     let b = types.b.declare_type("B", &[], &[]);
@@ -267,7 +267,7 @@ fn two_types_of_a_cycle_are_selves_in_each_other() {
 
 #[test]
 fn a_type_to_the_left_of_an_arrow_of_another_type_is_not_a_self() {
-    // B { b(f: function (x: A) -> Nat) } with `A` not mentioning `B`.
+    // B { b(f: function (x: A) -> Natural) } with `A` not mentioning `B`.
     let mut types = Types::new();
     let a = types.b.declare_type("A", &[], &[]);
     types.b.declare_ctor(a, "a", &[], &[]);
@@ -289,7 +289,7 @@ fn a_former_the_signature_does_not_hold_is_malformed() {
 
 #[test]
 fn a_type_under_a_definition_that_unfolds_to_an_arrow_is_refused() {
-    // Not = function (T: Type) -> Type { function (x: T) -> Nat };
+    // Not = function (T: Type) -> Type { function (x: T) -> Natural };
     // type Bad { bad(n: Not(Bad)) } is refused once `Not` is unfolded.
     let mut types = Types::new();
     let sort = types.b.sort();
@@ -336,13 +336,13 @@ fn a_parameter_in_the_cells_of_an_array_is_positive() {
     let four = types.b.nat_lit(4);
     let cells_ty = types.b.array(elem, four);
     let cells = types.b.binder(Mark::Many, "cells", cells_ty);
-    types.b.declare_ctor(buf, "buf", &[cells], &[]);
+    types.b.declare_ctor(buf, "buffer", &[cells], &[]);
     assert_eq!(types.check(buf, &[(buf, vec![true])]), Ok(()));
 }
 
 #[test]
 fn an_array_of_a_type_to_the_left_of_an_arrow_is_refused() {
-    // type Bad { bad(f: function (x: Array(Bad, 2)) -> Nat) }
+    // type Bad { bad(f: function (x: Array(Bad, 2)) -> Natural) }
     let mut types = Types::new();
     let bad = types.b.declare_type("Bad", &[], &[]);
     let elem = types.b.type_con(bad);
@@ -427,7 +427,7 @@ impl Types {
 
 #[test]
 fn a_type_in_a_branch_of_a_stuck_match_passes() {
-    // Node { node(kind: Kind, box: match kind { a => Nat; b => Node }) }
+    // Node { node(kind: Kind, box: match kind { a => Natural; b => Node }) }
     let mut types = Types::new();
     let kind = types.kind();
     let (node, _) = types.node(&kind, |types, node| {
@@ -442,7 +442,7 @@ fn a_type_in_a_branch_of_a_stuck_match_passes() {
 
 #[test]
 fn a_type_to_the_left_of_an_arrow_in_a_branch_is_refused() {
-    // Node { node(kind: Kind, box: match kind { a => Nat; b => function (x: Node) -> Nat }) }
+    // Node { node(kind: Kind, box: match kind { a => Natural; b => function (x: Node) -> Natural }) }
     let mut types = Types::new();
     let kind = types.kind();
     let (node, ctor) = types.node(&kind, |types, node| {
@@ -461,7 +461,7 @@ fn a_type_to_the_left_of_an_arrow_in_a_branch_is_refused() {
 #[test]
 fn a_type_in_the_scrutinee_is_refused() {
     // pick: function (T: Type) -> Kind, declared, so the `match` is stuck on
-    // it; Node { node(kind: Kind, box: match pick(Node) { a => Nat; b => Node }) }
+    // it; Node { node(kind: Kind, box: match pick(Node) { a => Natural; b => Node }) }
     let mut types = Types::new();
     let kind = types.kind();
     let sort = types.b.sort();
@@ -518,7 +518,7 @@ fn a_match_on_a_value_whose_type_holds_the_type_is_refused() {
 #[test]
 fn a_global_whose_type_holds_the_type_is_refused_in_the_scrutinee() {
     // pick: function (k: Kind) -> Node, declared;
-    // Node { node(kind: Kind, box: match pick(kind).kind { a => Nat; b => Node }) }.
+    // Node { node(kind: Kind, box: match pick(kind).kind { a => Natural; b => Node }) }.
     // Nothing in the scrutinee names `Node`, but it reads a `Node` that
     // `pick` makes.
     let mut types = Types::new();
@@ -546,7 +546,7 @@ fn a_global_whose_type_holds_the_type_is_refused_in_the_scrutinee() {
 
 #[test]
 fn a_type_in_the_type_of_a_stuck_match_is_refused() {
-    // Node { node(kind: Kind, box: match kind { a => Nat; b => Node }) },
+    // Node { node(kind: Kind, box: match kind { a => Natural; b => Node }) },
     // the `match` written at the type `Node`.
     let mut types = Types::new();
     let kind = types.kind();
@@ -571,7 +571,7 @@ fn a_type_in_the_type_of_a_stuck_match_is_refused() {
 
 #[test]
 fn a_type_in_a_hypothesis_of_a_branch_is_refused() {
-    // Node { node(kind: Kind, box: match kind { a => Nat; b with (h: Node) => Node }) }
+    // Node { node(kind: Kind, box: match kind { a => Natural; b with (h: Node) => Node }) }
     let mut types = Types::new();
     let kind = types.kind();
     let (node, ctor) = types.node(&kind, |types, node| {
@@ -592,8 +592,8 @@ fn a_type_in_a_hypothesis_of_a_branch_is_refused() {
 
 #[test]
 fn a_stuck_match_that_its_own_branch_reaches_again_is_refused() {
-    // Below = function (n: Nat) -> Type { match n { zero => Node; succ(m) => Below(m) } };
-    // Node { node(n: Nat, box: Below(n)) }
+    // Below = function (n: Natural) -> Type { match n { zero => Node; succ(m) => Below(m) } };
+    // Node { node(n: Natural, box: Below(n)) }
     let mut types = Types::new();
     let node = types.b.declare_type("Node", &[], &[]);
     let ctors = types
@@ -603,7 +603,7 @@ fn a_stuck_match_that_its_own_branch_reaches_again_is_refused() {
         .map(|decl| decl.ctors.clone())
         .unwrap_or_default();
     let [zero, succ] = ctors.as_slice() else {
-        panic!("`Nat` has two constructors");
+        panic!("`Natural` has two constructors");
     };
     // The global made next is `Below`, which its own body calls.
     let below = GlobalId::new(types.b.signature.global_count());

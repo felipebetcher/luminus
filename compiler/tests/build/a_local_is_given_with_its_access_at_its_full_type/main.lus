@@ -4,7 +4,7 @@
 // back at `Held` where `box` is read. Nothing runs for either move.
 
 (Host, puts) = std.effects;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
 Kit = free type { Kit(Gate: tracked Type) };
 
@@ -14,20 +14,20 @@ kit: Kit = .Kit(Gate = Open);
 
 Held = type (K: Kit) { Held(n: u64, m: u64, gate: K.Gate) };
 
-at_kit = function (at: Ref(Held(kit)), held: ghost Held(kit), read: Access(at, held))
+at_kit = function (at: Pointer(Held(kit)), held: ghost Held(kit), read: Access(at, held))
     -> (m: u64, read) {
     (m = at.m)
 };
 
-generic = function (K: ghost Kit, at: Ref(Held(K)), held: ghost Held(K), read: Access(at, held))
+generic = function (K: ghost Kit, at: Pointer(Held(K)), held: ghost Held(K), read: Access(at, held))
     -> (n: u64, read) {
     (n = at.n)
 };
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
     box: Held(kit) = .Held(n = 3, m = 9, gate = .Open);
-    (m) = at_kit(at = box.ref);
-    (n) = generic(at = box.ref);
+    (m) = at_kit(at = box.pointer);
+    (n) = generic(at = box.pointer);
     .Held(gate = .Open) = box;
     match m == 9 {
         .Yes { puts(text = "read 9"); }

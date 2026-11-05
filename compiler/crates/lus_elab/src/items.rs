@@ -4,9 +4,9 @@
 //! It is `lang.md` 2.2 and 2.9 read as an algorithm. [`collect`] walks the
 //! modules in the order of the session, so the names a module takes from
 //! another are there before it is read. A definition whose value is a module,
-//! `vec = std.vec;`, binds that module and is no item; so does a name a
-//! pattern on a module takes, `(Ref, read = rd) = std.memory;`. Every other
-//! definition, `extern` and forward declaration is an item.
+//! `array_list = std.array_list;`, binds that module and is no item; so does a name a
+//! pattern on a module takes, `(Pointer, read = rd) = std.memory;`. Every other
+//! definition, `external` and forward declaration is an item.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,7 +31,7 @@ use crate::session::{Bound, Module, ModuleId, ModuleState, Session};
 pub enum ItemKind {
     /// `name = value;`, with or without a forward declaration.
     Def,
-    /// `extern name: ty;`: whether it exists at runtime is the class of its
+    /// `external name: ty;`: whether it exists at runtime is the class of its
     /// type (`lang.md` 2.2).
     Extern,
 }
@@ -443,7 +443,7 @@ fn tagged_type(ast: &Ast, stmt: StmtId) -> Result<usize, &'static str> {
             value: Some(value), ..
         } => value,
         Stmt::Def { value: None, .. } => return Err("a forward declaration"),
-        Stmt::Extern { .. } => return Err("an `extern`"),
+        Stmt::Extern { .. } => return Err("an `external`"),
         _ => return Err("a pattern on a module"),
     };
     let (mark, value) = match *ast.expr(value) {
@@ -477,7 +477,7 @@ fn misplaced(ast: &Ast, stmt: StmtId) -> Option<&'static str> {
             value: Some(value), ..
         } => value,
         Stmt::Def { value: None, .. } => return Some("a forward declaration"),
-        Stmt::Extern { .. } => return Some("an `extern`"),
+        Stmt::Extern { .. } => return Some("an `external`"),
         _ => return Some("a pattern on a module"),
     };
     let value = match *ast.expr(value) {
@@ -552,13 +552,13 @@ enum State {
     Declared {
         /// The statement that declares it.
         stmt: StmtId,
-        /// Whether the declaration says `pub`.
+        /// Whether the declaration says `public`.
         is_pub: bool,
         /// The top-level statement it is in scope after.
         at: u32,
     },
     /// A name that needs nothing more: an item, a name bound from a module,
-    /// or a declaration that an `extern` took.
+    /// or a declaration that an `external` took.
     Taken,
 }
 
@@ -683,7 +683,7 @@ impl<'a> Collector<'a> {
         module_of_path(self.session, self.id, &self.me.ast, expr, &mut scoped)
     }
 
-    /// `vec = std.vec;`: the name binds the module, and `pub` exports it.
+    /// `array_list = std.array_list;`: the name binds the module, and `public` exports it.
     fn module_definition(
         &mut self,
         stmt: StmtId,
@@ -698,7 +698,7 @@ impl<'a> Collector<'a> {
         self.bind(stmt, at, name, is_pub, Head::Module(target));
     }
 
-    /// `(a, b = c, pub d) = std.m;`: each entry takes the field it names and
+    /// `(a, b = c, public d) = std.m;`: each entry takes the field it names and
     /// binds it under the name the file writes (`lang.md` 2.9). The entries
     /// go in any order, and a field not listed is not bound.
     fn pattern_on_module(&mut self, stmt: StmtId, at: u32, target: ModuleId, fields: &[FieldPat]) {
@@ -796,7 +796,7 @@ impl<'a> Collector<'a> {
         self.report((stmt, None), diag);
     }
 
-    /// LUS1004 for an entry that names no `pub` field of the module, with
+    /// LUS1004 for an entry that names no `public` field of the module, with
     /// the closest ones.
     fn no_such_field(&mut self, site: Site, target: ModuleId, name: Ident, closest: Vec<String>) {
         let text = self.text(name.sym);
@@ -825,14 +825,14 @@ impl<'a> Collector<'a> {
         let mut diag = Diagnostic::new(
             NAME_NOT_PUB,
             self.at(name),
-            format!("`{text}` is not `pub` in `{owner}`"),
+            format!("`{text}` is not `public` in `{owner}`"),
         )
         .with_data("name", Data::str(text.clone()))
         .with_data("module", Data::str(owner));
         if let Some(file) = self.session.module(module).map(|found| found.file) {
             diag = diag.with_note(
                 Loc::new(file, defined),
-                format!("`{text}` is defined here without `pub`"),
+                format!("`{text}` is defined here without `public`"),
             );
         }
         self.report(site, diag);
@@ -898,7 +898,7 @@ impl<'a> Collector<'a> {
         self.add_item(name, is_pub, ItemKind::Def, stmt, at);
     }
 
-    /// `extern name: ty;`. It cannot be the definition of a forward
+    /// `external name: ty;`. It cannot be the definition of a forward
     /// declaration, so one that follows a declaration of its name takes it a
     /// second time.
     fn declared_name(&mut self, stmt: StmtId, name: Ident, is_pub: bool, at: u32, kind: ItemKind) {
@@ -936,7 +936,7 @@ impl<'a> Collector<'a> {
     }
 
     /// The forward declaration of that name that is still waiting for its
-    /// definition: where it is written, its statement, its `pub` and the
+    /// definition: where it is written, its statement, its `public` and the
     /// statement it is in scope after.
     fn waiting(&self, name: Symbol) -> Option<(Ident, StmtId, bool, u32)> {
         match self.slots.get(&name) {
@@ -981,13 +981,13 @@ impl<'a> Collector<'a> {
 
     /// Reports LUS1009 at the definition, with a note at its forward
     /// declaration. `is_pub` is what the definition says, so the message says
-    /// which of the two has the `pub`.
+    /// which of the two has the `public`.
     fn pub_disagrees(&mut self, stmt: StmtId, name: Ident, declaration: Ident, is_pub: bool) {
         let text = self.text(name.sym);
         let message = if is_pub {
-            format!("`{text}` is defined `pub` and declared without it")
+            format!("`{text}` is defined `public` and declared without it")
         } else {
-            format!("`{text}` is declared `pub` and defined without it")
+            format!("`{text}` is declared `public` and defined without it")
         };
         let diag = Diagnostic::new(PUB_DISAGREES, self.at(name), message)
             .with_data("name", Data::str(text))

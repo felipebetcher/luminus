@@ -2,23 +2,23 @@
 // call inside the cycle passes a piece of the caller's parameter, so the pair
 // is structural (lang.md 2.8).
 // Each function has one hole, the bound it hands to the other: in the branch
-// where `n` is `.Succ(k)` the hypothesis `fits` reads `Le(.Succ(k), limit)`
-// and the goal is `Le(k, limit)`. `n` and `limit` occur in the type of `fits`,
+// where `n` is `.Successor(k)` the hypothesis `fits` reads `NaturalLessOrEqual(.Successor(k), limit)`
+// and the goal is `NaturalLessOrEqual(k, limit)`. `n` and `limit` occur in the type of `fits`,
 // so a call finds them or names them (lang.md 2.3), and it names them here,
 // since the hole beside them cannot give them.
 
-odd: function (n: Nat, limit: Nat, fits: n <= limit) -> Nat;
+odd: function (n: Natural, limit: Natural, fits: n <= limit) -> Natural;
 
-even = function (n: Nat, limit: Nat, fits: n <= limit) -> Nat {
+even = function (n: Natural, limit: Natural, fits: n <= limit) -> Natural {
     match n {
         .Zero { 0 }
-        .Succ(k) { odd(_, n = k, limit = limit) }
+        .Successor(k) { odd(_, n = k, limit = limit) }
     }
 };
 
-odd = function (n: Nat, limit: Nat, fits: n <= limit) -> Nat {
+odd = function (n: Natural, limit: Natural, fits: n <= limit) -> Natural {
     match n {
         .Zero { 1 }
-        .Succ(k) { even(_, n = k, limit = limit) }
+        .Successor(k) { even(_, n = k, limit = limit) }
     }
 };

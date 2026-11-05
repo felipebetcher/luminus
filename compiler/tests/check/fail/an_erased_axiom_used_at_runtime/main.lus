@@ -4,11 +4,11 @@
 // an erased definition, the second of the three kinds (lang.md 1.2). The
 // marker is on the mention.
 
-extern seed: Nat;
+external seed: Natural;
 
 bad = function (x: u64) -> u64 {
     match seed {   //~ ERROR LUS4002
         .Zero { x }
-        .Succ(pred) { x }
+        .Successor(predecessor) { x }
     }
 };

@@ -2,12 +2,12 @@
 // `wrapping_product` and `wrapping_sum` on `i8`. Each `pattern` of a signed value is read
 // as the `modulo` it computes to (lang.md 3.1), the same at every width.
 
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
-pub f = function (
-    n: Nat,
+public f = function (
+    n: Natural,
     items: List(i8),
-    values: Ref(Array(i8, n)),
+    values: Pointer(Array(i8, n)),
     long: length(items) == n,
     read: Access(values, items),
     i: u64,

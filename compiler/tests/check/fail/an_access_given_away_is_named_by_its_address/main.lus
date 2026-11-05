@@ -1,16 +1,16 @@
 // The cell of a local ends at the `}` of its scope with its whole access
 // (lang.md 2.10). The access to `cell.first` went to `eat` and does not come
 // back, so the end asks for what is not here. The message names each access
-// by its address as the source writes it: `cell.ref` and `cell.ref.first`.
+// by its address as the source writes it: `cell.pointer` and `cell.pointer.first`.
 
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
 Pair = type { Pair(first: u64, second: u64) };
 
-extern eat: function (v: Ref(u64), x: ghost u64, access: Access(v, x)) -> u64;
+external eat: function (v: Pointer(u64), x: ghost u64, access: Access(v, x)) -> u64;
 
 f = function (n: u64) -> u64 {
     cell: Pair = .Pair(first = n, second = n);
-    got = eat(v = cell.first.ref);
+    got = eat(v = cell.first.pointer);
     got   //~ ERROR LUS4018
 };

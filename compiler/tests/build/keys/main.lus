@@ -5,23 +5,23 @@
 
 (Event, Host, exit, Exited) = std.effects;
 
-first = function (done: List(Event), host: Host(done), width: const Width) -> (x: Integer(.Unsigned, width), small: nat(x) < 10, host) {
+first = function (done: List(Event), host: Host(done), width: constant Width) -> (x: MachineInteger(.Unsigned, width), small: natural(x) < 10, host) {
     match width {
-        .W8 { (x = 3, host = host) }
-        .W16 { (x = 4, host = host) }
-        .W32 { (x = 5, host = host) }
-        .W64 { (x = 6, host = host) }
+        .Bits8 { (x = 3, host = host) }
+        .Bits16 { (x = 4, host = host) }
+        .Bits32 { (x = 5, host = host) }
+        .Bits64 { (x = 6, host = host) }
     }
 };
 
-zero = function (done: List(Event), host: Host(done), sign: const Sign, width: const Width) -> (x: Integer(sign, width), host) {
+zero = function (done: List(Event), host: Host(done), sign: constant Sign, width: constant Width) -> (x: MachineInteger(sign, width), host) {
     (x = 0, host = host)
 };
 
 main = function (host: Host(.Nil)) -> Exited {
-    a = first(width = .W8).x;
-    b = first(width = .W64).x;
-    c = convert(x = a, sign = .Unsigned, width = .W64);
-    z = zero(sign = .Unsigned, width = .W64).x;
+    a = first(width = .Bits8).x;
+    b = first(width = .Bits64).x;
+    c = convert(x = a, sign = .Unsigned, width = .Bits64);
+    z = zero(sign = .Unsigned, width = .Bits64).x;
     exit(status = b + c.to)
 };

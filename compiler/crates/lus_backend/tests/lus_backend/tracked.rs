@@ -35,7 +35,7 @@ struct Hand {
     names: BTreeMap<GlobalId, String>,
     info: CheckInfo,
     /// `Integer` of `machine.lus`, and the keys of `u64`: `.Unsigned` and
-    /// `.W64`.
+    /// `.Bits64`.
     integer: GlobalId,
     unsigned: CtorId,
     w64: CtorId,
@@ -47,14 +47,14 @@ struct Hand {
 
 impl Hand {
     /// `Integer: function (sign: Sign, width: Width) -> free Type`, whose
-    /// `Integer(.Unsigned, .W64)` is `u64`, `Token: tracked Type` and
+    /// `MachineInteger(.Unsigned, .Bits64)` is `u64`, `Token: tracked Type` and
     /// `Option = type (T: Type) { None, Some(value: T) }`.
     fn new() -> Hand {
         let mut b = Builder::new();
         let sign = b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
         let unsigned = b.declare_ctor(sign, "Unsigned", &[], &[]);
         let width = b.declare_type_of("Width", &[], &[], Some(Class::Zero));
-        let w64 = b.declare_ctor(width, "W64", &[], &[]);
+        let w64 = b.declare_ctor(width, "Bits64", &[], &[]);
         let (sign_ty, width_ty) = (b.type_con(sign), b.type_con(width));
         let params = [
             b.written(Written::None, "sign", sign_ty),
@@ -62,7 +62,7 @@ impl Hand {
         ];
         let many = b.sort_of(SortClass::Many);
         let former_ty = b.pi(&params, many);
-        let integer = b.declare("Integer", former_ty);
+        let integer = b.declare("MachineInteger", former_ty);
         let tracked = b.sort_of(SortClass::Tracked);
         let token = b.declare("Token", tracked);
         let sort = b.sort();
@@ -93,7 +93,7 @@ impl Hand {
         }
     }
 
-    /// `u64`, which is `Integer(.Unsigned, .W64)`.
+    /// `u64`, which is `MachineInteger(.Unsigned, .Bits64)`.
     fn word(&mut self) -> TermId {
         let head = self.b.global(self.integer);
         let keys = [self.b.ctor(self.unsigned), self.b.ctor(self.w64)];
@@ -664,13 +664,13 @@ fn an_option_of_a_token_in_the_program_is_a_tag_and_a_match_on_it_a_jump() {
 fn a_match_on_a_value_held_tracked_reads_no_tag() {
     with_big_stack(|| {
         let mut hand = Hand::new();
-        // Nat = type { zero, succ(pred: Nat) }
-        let nat = hand.b.declare_type("Nat", &[], &[]);
+        // Natural = type { zero, succ(pred: Natural) }
+        let nat = hand.b.declare_type("Natural", &[], &[]);
         let nat_ty = hand.b.type_con(nat);
         let zero = hand.b.declare_ctor(nat, "zero", &[], &[]);
         let pred = hand.binder("pred", nat_ty);
         let succ = hand.b.declare_ctor(nat, "succ", &[pred], &[]);
-        // Slot = type (n: Nat) {
+        // Slot = type (n: Natural) {
         //     Free: Slot(zero),
         //     Spare(held: Token): Slot(zero),
         //     Taken(held: Token): Slot(succ(zero)),
@@ -729,13 +729,13 @@ fn a_match_on_a_value_held_tracked_reads_no_tag() {
 fn a_value_of_a_type_that_needs_no_tag_is_held_whole_and_reads_no_tag() {
     with_big_stack(|| {
         let mut hand = Hand::new();
-        // Nat = type { zero, succ(pred: Nat) }
-        let nat = hand.b.declare_type("Nat", &[], &[]);
+        // Natural = type { zero, succ(pred: Natural) }
+        let nat = hand.b.declare_type("Natural", &[], &[]);
         let nat_ty = hand.b.type_con(nat);
         let zero = hand.b.declare_ctor(nat, "zero", &[], &[]);
         let pred = hand.binder("pred", nat_ty);
         let succ = hand.b.declare_ctor(nat, "succ", &[pred], &[]);
-        // Pick = type (n: Nat) {
+        // Pick = type (n: Natural) {
         //     Wide(low: u64, high: u64): Pick(zero),
         //     Narrow(small: u64): Pick(succ(zero)),
         // }
@@ -947,9 +947,9 @@ fn a_call_that_gives_only_a_token_still_runs_once() {
 fn a_type_that_waits_on_what_such_a_binding_names_has_no_layout() {
     let region = Region::new();
     let mut hand = Hand::new();
-    // Nat = type { zero, succ(pred: Nat) }, and count = function () -> Nat
+    // Natural = type { zero, succ(pred: Natural) }, and count = function () -> Natural
     // { zero }, an action.
-    let nat = hand.b.declare_type("Nat", &[], &[]);
+    let nat = hand.b.declare_type("Natural", &[], &[]);
     let nat_ty = hand.b.type_con(nat);
     let zero = hand.b.declare_ctor(nat, "zero", &[], &[]);
     let pred = hand.binder("pred", nat_ty);

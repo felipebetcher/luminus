@@ -205,7 +205,7 @@ pub fn infer_function_of_class<'r>(
         );
     }
     let ran = ctx.set_body_runs(signature.runs);
-    // The body of a function whose result is `const U` is run by the
+    // The body of a function whose result is `constant U` is run by the
     // checker and by nothing else (`lang.md` 2.15).
     let checker_runs = data.result.is_some_and(|result| {
         ctx.ast()
@@ -362,7 +362,7 @@ pub fn signature_of_class<'r>(
     let Some(data) = ctx.function(id) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    // A result `const U` stands on the type of a definition at the top
+    // A result `constant U` stands on the type of a definition at the top
     // level or of a declared function, and on no other function type: the
     // checker never runs a function value (`lang.md` 2.15).
     if let Some(result) = data.result
@@ -423,7 +423,7 @@ pub fn signature_of_class<'r>(
             binder.implicit = true;
         }
     }
-    // In a function the checker runs, `const T` at the head of a binder's
+    // In a function the checker runs, `constant T` at the head of a binder's
     // type makes a binder of that function and no key (`lang.md` 2.15): a
     // call writes it by name, as it writes any binder that runs. What it is
     // given is still closed and computed.
@@ -432,7 +432,7 @@ pub fn signature_of_class<'r>(
             .is_some_and(|ast| under_const(ast, result).is_some())
     });
     if checker_runs && callee == Callee::Runtime && pending.is_none() {
-        // Each binder of it declared `linear` or `free` is a `const` (LUS2033).
+        // Each binder of it declared `linear` or `free` is a `constant` (LUS2033).
         for ((binder, entry), written) in binders.iter().zip(&entries).zip(&list) {
             let in_program = matches!(entry.class, Class4::One | Class4::Many | Class4::Unknown);
             if in_program && !binder.key {
@@ -619,7 +619,7 @@ fn result_type<'r>(
     of_result: LevelId,
 ) -> Elab<'r, TermId> {
     match written_result {
-        // `const U` at the head of a result says the function runs in the
+        // `constant U` at the head of a result says the function runs in the
         // checker; the type of what it gives is `U` (`lang.md` 2.15).
         Some(written) => {
             let written = match ctx.ast() {
@@ -667,14 +667,14 @@ pub fn open_signature<'r>(ctx: &mut Ctx<'_, 'r>, signature: &FunctionSignature<'
 // ---- the prefixes of a binder's type ----------------------------------------
 
 /// What the words at the head of a binder's type say, in the order they
-/// stand: a mark, then `const` (`lang.md` 2.1).
+/// stand: a mark, then `constant` (`lang.md` 2.1).
 #[derive(Clone, Copy, Debug)]
 pub struct Prefix {
     /// The mark and the expression it heads, when one is written. A mark
     /// before `Type`, `type`, `function` or a tuple type with `ghost` is part of
     /// that type and no mark of the binder.
     pub mark: Option<(AstMark, ExprId)>,
-    /// `const`, which makes the binder a key, with the expression it heads.
+    /// `constant`, which makes the binder a key, with the expression it heads.
     pub key: Option<ExprId>,
     /// The type to elaborate.
     pub ty: ExprId,
@@ -694,7 +694,7 @@ pub fn read_prefix(ast: &Ast, ty: ExprId) -> Prefix {
         prefix.mark = Some((mark, ty));
         prefix.ty = inner;
     }
-    // `const T` at the head is a key, and `const Type` is `Type`, whose
+    // `constant T` at the head is a key, and `constant Type` is `Type`, whose
     // binder is a key without the word (`lang.md` 2.15).
     if let Some(inner) = under_const(ast, prefix.ty) {
         if !matches!(ast.expr(inner), Expr::Type) {
@@ -705,10 +705,10 @@ pub fn read_prefix(ast: &Ast, ty: ExprId) -> Prefix {
     prefix
 }
 
-/// The type `T` of a written `const T`, and `None` for a type written with
-/// no `const` at its head (`lang.md` 2.15).
+/// The type `T` of a written `constant T`, and `None` for a type written with
+/// no `constant` at its head (`lang.md` 2.15).
 ///
-/// It is asked where a type is written, so the `const` there stands before a
+/// It is asked where a type is written, so the `constant` there stands before a
 /// type: the type of its computed values, and never a computation.
 pub fn under_const(ast: &Ast, written: ExprId) -> Option<ExprId> {
     match *ast.expr(written) {
@@ -717,12 +717,12 @@ pub fn under_const(ast: &Ast, written: ExprId) -> Option<ExprId> {
     }
 }
 
-/// Whether an expression is `const Type`, which is `Type` (`lang.md` 2.15).
+/// Whether an expression is `constant Type`, which is `Type` (`lang.md` 2.15).
 pub fn is_const_of_type(ast: &Ast, expr: ExprId) -> bool {
     under_const(ast, expr).is_some_and(|inner| matches!(ast.expr(inner), Expr::Type))
 }
 
-/// Whether a written type is a function whose result is `const U`, which
+/// Whether a written type is a function whose result is `constant U`, which
 /// runs in the checker at every call (`lang.md` 2.15). A class written before
 /// `function` is looked through.
 pub fn result_is_const(ast: &Ast, written: ExprId) -> bool {
@@ -734,9 +734,9 @@ pub fn result_is_const(ast: &Ast, written: ExprId) -> bool {
         .is_some_and(|result| under_const(ast, result).is_some())
 }
 
-/// Why a result `const U` anywhere but on the type of a definition at the
+/// Why a result `constant U` anywhere but on the type of a definition at the
 /// top level or of a declared function is LUS2018 (`lang.md` 2.15).
-const CONST_RESULT_ON_A_DEFINITION: &str = "a result `const U` stands only on the type of a \
+const CONST_RESULT_ON_A_DEFINITION: &str = "a result `constant U` stands only on the type of a \
      definition at the top level or of a declared function, since the checker never runs a \
      function value: write this function at the top level";
 
@@ -754,7 +754,7 @@ pub fn function_written(ast: &Ast, written: ExprId) -> Option<FunctionId> {
 }
 
 /// Whether a mark stands on a form whose class it declares: `c Type`,
-/// `c type`, `c function` and `ghost (a: T, ...)` (`lang.md` 4.6). `c const
+/// `c type`, `c function` and `ghost (a: T, ...)` (`lang.md` 4.6). `c constant
 /// Type` is `c Type` (`lang.md` 2.15).
 pub fn is_class_form(ast: &Ast, mark: AstMark, inner: ExprId) -> bool {
     match ast.expr(inner) {
@@ -1080,7 +1080,7 @@ pub fn bare_entry_out_of_place<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> ElabError
 /// no type of a value. A mark inside the type is the type's own and is
 /// elaborated with it.
 ///
-/// `const T` at the head is the type of a computed `T` (`lang.md` 2.15): the
+/// `constant T` at the head is the type of a computed `T` (`lang.md` 2.15): the
 /// binding has the type `T`, and its value is one the checker computes
 /// ([`binds_a_constant`]).
 pub fn binding_type<'r>(ctx: &mut Ctx<'_, 'r>, declared: ExprId) -> Elab<'r, (TermId, Written)> {
@@ -1117,9 +1117,9 @@ pub fn binding_type<'r>(ctx: &mut Ctx<'_, 'r>, declared: ExprId) -> Elab<'r, (Te
     Ok((ty, written))
 }
 
-/// True when a binding declared with this type binds a constant: `const T`
+/// True when a binding declared with this type binds a constant: `constant T`
 /// stands at the head, under a mark or none, and `T` is no `Type`, which
-/// `const` leaves as it is (`lang.md` 2.15).
+/// `constant` leaves as it is (`lang.md` 2.15).
 pub fn binds_a_constant(ast: &Ast, declared: ExprId) -> bool {
     let ty = match *ast.expr(declared) {
         Expr::Marked { mark, inner } if !is_class_form(ast, mark, inner) => inner,

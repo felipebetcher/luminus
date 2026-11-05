@@ -99,14 +99,14 @@ table! {
     /// (`lang.md` 3.6).
     PreludeDepth: "prelude" "depth" Global;
     ///
-    /// `Nat` of the prelude.
-    PreludeNat: "prelude" "Nat" Type;
+    /// `Natural` of the prelude.
+    PreludeNat: "prelude" "Natural" Type;
     ///
-    /// `array_len` of the prelude, the length of the content of an array.
-    PreludeArrayLen: "prelude" "array_len" Global;
+    /// `array_length` of the prelude, the length of the content of an array.
+    PreludeArrayLen: "prelude" "array_length" Global;
     ///
-    /// `add` of the prelude.
-    PreludeAdd: "prelude" "add" Global;
+    /// `natural_sum` of the prelude.
+    PreludeAdd: "prelude" "natural_sum" Global;
     ///
     /// `truncated_difference` of the prelude, which truncates at zero.
     PreludeSub: "prelude" "truncated_difference" Global;
@@ -118,46 +118,46 @@ table! {
     /// (`lang.md` 2.11).
     PreludePow2: "prelude" "power_of_two" Global;
     ///
-    /// `mul`, `nat_total_quotient` and `nat_total_remainder` of the prelude, which compute in binary on
-    /// closed numbers as `add` does (`lang.md` 2.11).
-    PreludeMul: "prelude" "mul" Global;
+    /// `natural_product`, `natural_total_quotient` and `natural_total_remainder` of the prelude, which compute in binary on
+    /// closed numbers as `natural_sum` does (`lang.md` 2.11).
+    PreludeMul: "prelude" "natural_product" Global;
     ///
-    /// `nat_total_quotient` of the prelude: the quotient rounded down, and zero by zero.
-    PreludeDiv: "prelude" "nat_total_quotient" Global;
+    /// `natural_total_quotient` of the prelude: the quotient rounded down, and zero by zero.
+    PreludeDiv: "prelude" "natural_total_quotient" Global;
     ///
-    /// `nat_total_remainder` of the prelude: the remainder, and the dividend by zero.
-    PreludeRem: "prelude" "nat_total_remainder" Global;
+    /// `natural_total_remainder` of the prelude: the remainder, and the dividend by zero.
+    PreludeRem: "prelude" "natural_total_remainder" Global;
     ///
     /// `bitwise` of the prelude, the operation its `Bitwise` names on the
     /// low bits of two numbers (`lang.md` 2.11).
     PreludeBitwise: "prelude" "bitwise" Global;
     ///
-    /// `int_difference` of the prelude, the difference of two `Nat` as an `Int`:
-    /// the one function of `Int` that counts, which every other is written
+    /// `signed_difference` of the prelude, the difference of two `Natural` as an `Integer`:
+    /// the one function of `Integer` that counts, which every other is written
     /// with (`lang.md` 2.11).
-    PreludeIntDiff: "prelude" "int_difference" Global;
+    PreludeIntDiff: "prelude" "signed_difference" Global;
     ///
-    /// `Le` of the prelude, a `type`.
-    PreludeLe: "prelude" "Le" Type;
+    /// `NaturalLessOrEqual` of the prelude, a `type`.
+    PreludeLe: "prelude" "NaturalLessOrEqual" Type;
     ///
-    /// `Lt` of the prelude, a function that gives `Le(succ(m), n)`.
-    PreludeLt: "prelude" "Lt" Global;
+    /// `NaturalLess` of the prelude, a function that gives `NaturalLessOrEqual(successor(m), n)`.
+    PreludeLt: "prelude" "NaturalLess" Global;
     ///
-    /// `exact_sub` of the prelude, what `a - b` stands for where a `Nat` is
+    /// `natural_difference` of the prelude, what `a - b` stands for where a `Natural` is
     /// expected: `truncated_difference` with the proof that `b <= a` (`lang.md` 2.12).
-    PreludeExactSub: "prelude" "exact_sub" Global;
+    PreludeExactSub: "prelude" "natural_difference" Global;
     ///
-    /// `exact_div` and `exact_rem` of the prelude, what `a / b` and `a % b`
-    /// stand for where a `Nat` is expected: `nat_total_quotient` and `nat_total_remainder` with the proof
+    /// `natural_quotient` and `natural_remainder` of the prelude, what `a / b` and `a % b`
+    /// stand for where a `Natural` is expected: `natural_total_quotient` and `natural_total_remainder` with the proof
     /// that `b` is not zero.
-    PreludeExactDiv: "prelude" "exact_div" Global;
-    PreludeExactRem: "prelude" "exact_rem" Global;
+    PreludeExactDiv: "prelude" "natural_quotient" Global;
+    PreludeExactRem: "prelude" "natural_remainder" Global;
     ///
     /// `Equal` of the prelude, a `type`.
     PreludeEq: "prelude" "Equal" Type;
     ///
     /// Its one constructor.
-    PreludeEqCtorRefl: "prelude" "Refl" Ctor(PreludeEq);
+    PreludeEqCtorRefl: "prelude" "Reflexivity" Ctor(PreludeEq);
     ///
     /// `symmetry` of the prelude, which reads an equality the other way round.
     PreludeSym: "prelude" "symmetry" Global;
@@ -189,8 +189,8 @@ table! {
     /// 3.1).
     PreludeEmpty: "prelude" "Empty" Type;
     ///
-    /// `Lex` of the prelude, a `type`.
-    PreludeLex: "prelude" "Lex" Type;
+    /// `Lexicographic` of the prelude, a `type`.
+    PreludeLex: "prelude" "Lexicographic" Type;
     ///
     /// `NoSize` of the prelude, a declared type former.
     PreludeNoSize: "prelude" "NoSize" Global;
@@ -202,47 +202,47 @@ table! {
     /// `Accessible` of the prelude, the type of a fuel (`lang.md` 2.8).
     PreludeAcc: "prelude" "Accessible" Type;
     ///
-    /// `nat_well_founded` of the prelude, the first fuel of one measure.
-    PreludeWfNat: "prelude" "nat_well_founded" Global;
+    /// `every_natural_is_accessible` of the prelude, the first fuel of one measure.
+    PreludeWfNat: "prelude" "every_natural_is_accessible" Global;
     ///
-    /// `Int` of the prelude, the integers of specification (`lang.md` 2.11).
-    PreludeInt: "prelude" "Int" Type;
+    /// `Integer` of the prelude, the integers of specification (`lang.md` 2.11).
+    PreludeInt: "prelude" "Integer" Type;
     ///
-    /// `int_negation` of the prelude.
-    PreludeIntNeg: "prelude" "int_negation" Global;
+    /// `integer_negation` of the prelude.
+    PreludeIntNeg: "prelude" "integer_negation" Global;
     ///
-    /// `int_add` of the prelude.
-    PreludeIntAdd: "prelude" "int_add" Global;
+    /// `integer_sum` of the prelude.
+    PreludeIntAdd: "prelude" "integer_sum" Global;
     ///
-    /// `int_sub` of the prelude, which is not truncated.
-    PreludeIntSub: "prelude" "int_sub" Global;
+    /// `integer_difference` of the prelude, which is not truncated.
+    PreludeIntSub: "prelude" "integer_difference" Global;
     ///
-    /// `int_mul` of the prelude.
-    PreludeIntMul: "prelude" "int_mul" Global;
+    /// `integer_product` of the prelude.
+    PreludeIntMul: "prelude" "integer_product" Global;
     ///
-    /// `int_total_quotient` of the prelude, the quotient rounded towards zero.
-    PreludeIntDiv: "prelude" "int_total_quotient" Global;
+    /// `integer_total_quotient` of the prelude, the quotient rounded towards zero.
+    PreludeIntDiv: "prelude" "integer_total_quotient" Global;
     ///
-    /// `int_total_remainder` of the prelude, the remainder that goes with `int_total_quotient`.
-    PreludeIntRem: "prelude" "int_total_remainder" Global;
+    /// `integer_total_remainder` of the prelude, the remainder that goes with `integer_total_quotient`.
+    PreludeIntRem: "prelude" "integer_total_remainder" Global;
     ///
-    /// `int_exact_div` and `int_exact_rem` of the prelude, what `a / b` and
-    /// `a % b` stand for where an `Int` is expected.
-    PreludeIntExactDiv: "prelude" "int_exact_div" Global;
-    PreludeIntExactRem: "prelude" "int_exact_rem" Global;
+    /// `integer_quotient` and `integer_remainder` of the prelude, what `a / b` and
+    /// `a % b` stand for where an `Integer` is expected.
+    PreludeIntExactDiv: "prelude" "integer_quotient" Global;
+    PreludeIntExactRem: "prelude" "integer_remainder" Global;
     ///
-    /// `floored_quotient` of the prelude, the quotient by a `Nat` rounded down.
+    /// `floored_quotient` of the prelude, the quotient by a `Natural` rounded down.
     PreludeIntFloor: "prelude" "floored_quotient" Global;
     ///
     /// `modulo` of the prelude, the remainder that goes with `floored_quotient`,
-    /// a `Nat`.
+    /// a `Natural`.
     PreludeIntMod: "prelude" "modulo" Global;
     ///
-    /// `IntLe` of the prelude, the order of `Int`.
-    PreludeIntLe: "prelude" "IntLe" Global;
+    /// `MachineIntegerLessOrEqual` of the prelude, the order of `Integer`.
+    PreludeIntLe: "prelude" "IntegerLessOrEqual" Global;
     ///
-    /// `IntLt` of the prelude, the strict order of `Int`.
-    PreludeIntLt: "prelude" "IntLt" Global;
+    /// `MachineIntegerLess` of the prelude, the strict order of `Integer`.
+    PreludeIntLt: "prelude" "IntegerLess" Global;
     ///
     /// `Unit` of the prelude, the type of what gives no value.
     PreludeUnit: "prelude" "Unit" Type;
@@ -257,7 +257,7 @@ table! {
     /// of the type holds has a part (`lang.md` 3.7).
     PreludeSplits: "prelude" "Splits" Global;
     ///
-    /// `Array` of the prelude, the `extern` former of the type of `n` values of
+    /// `Array` of the prelude, the `external` former of the type of `n` values of
     /// a `T` (`lang.md` 2.10).
     PreludeArray: "prelude" "Array" Global;
     ///
@@ -297,120 +297,120 @@ table! {
     /// `length` of the prelude, the length of a content.
     PreludeLength: "prelude" "length" Global;
     ///
-    /// `eq_nat` of the prelude, the decision a split on an index of a content
+    /// `decide_natural_equal` of the prelude, the decision a split on an index of a content
     /// is a `match` on (`lang.md` 3.1).
-    PreludeEqNat: "prelude" "eq_nat" Global;
+    PreludeEqNat: "prelude" "decide_natural_equal" Global;
     ///
-    /// `content_at_update_same` of the prelude, a step of the contents
+    /// `update_writes_its_index` of the prelude, a step of the contents
     /// (`lang.md` 3.1).
-    PreludeContentAtUpdateSame: "prelude" "content_at_update_same" Global;
+    PreludeContentAtUpdateSame: "prelude" "update_writes_its_index" Global;
     ///
-    /// `update_update` of the prelude: two updates of one cell are the
+    /// `second_update_overwrites_first` of the prelude: two updates of one cell are the
     /// second, which is the content a write at an index over a content of
     /// class `free` leaves (`lang.md` 2.10).
-    PreludeUpdateUpdate: "prelude" "update_update" Global;
+    PreludeUpdateUpdate: "prelude" "second_update_overwrites_first" Global;
     ///
-    /// `content_at_update_other` of the prelude, a step of the contents.
-    PreludeContentAtUpdateOther: "prelude" "content_at_update_other" Global;
+    /// `update_keeps_other_indices` of the prelude, a step of the contents.
+    PreludeContentAtUpdateOther: "prelude" "update_keeps_other_indices" Global;
     ///
-    /// `content_at_append_left` of the prelude, a step of the contents.
-    PreludeContentAtAppendLeft: "prelude" "content_at_append_left" Global;
+    /// `append_keeps_left_contents` of the prelude, a step of the contents.
+    PreludeContentAtAppendLeft: "prelude" "append_keeps_left_contents" Global;
     ///
-    /// `content_at_append_right` of the prelude, a step of the contents.
-    PreludeContentAtAppendRight: "prelude" "content_at_append_right" Global;
+    /// `append_shifts_right_contents` of the prelude, a step of the contents.
+    PreludeContentAtAppendRight: "prelude" "append_shifts_right_contents" Global;
     ///
-    /// `content_at_replicate` of the prelude, a step of the contents.
-    PreludeContentAtReplicate: "prelude" "content_at_replicate" Global;
+    /// `every_content_of_replicate_is_value` of the prelude, a step of the contents.
+    PreludeContentAtReplicate: "prelude" "every_content_of_replicate_is_value" Global;
     ///
-    /// `content_at_contents` of the prelude, a step of the contents.
-    PreludeContentAtContents: "prelude" "content_at_contents" Global;
+    /// `contents_hold_initialized_elements` of the prelude, a step of the contents.
+    PreludeContentAtContents: "prelude" "contents_hold_initialized_elements" Global;
     ///
-    /// `content_at_take` of the prelude, a step of the contents.
-    PreludeContentAtTake: "prelude" "content_at_take" Global;
+    /// `take_keeps_contents_below_count` of the prelude, a step of the contents.
+    PreludeContentAtTake: "prelude" "take_keeps_contents_below_count" Global;
     ///
-    /// `take_one` of the prelude: a range of one cell holds that cell.
-    PreludeTakeOne: "prelude" "take_one" Global;
+    /// `one_cell_at_index_is_its_content` of the prelude: a range of one cell holds that cell.
+    PreludeTakeOne: "prelude" "one_cell_at_index_is_its_content" Global;
     ///
-    /// `drop_one` of the prelude: dropping one more is dropping the next.
-    PreludeDropOne: "prelude" "drop_one" Global;
+    /// `drop_one_more_is_drop_of_successor` of the prelude: dropping one more is dropping the next.
+    PreludeDropOne: "prelude" "drop_one_more_is_drop_of_successor" Global;
     ///
-    /// `append_take_drop` of the prelude: the two pieces of a cut by
+    /// `take_then_drop_rebuild_list` of the prelude: the two pieces of a cut by
     /// range, mended as they were cut, are the list.
-    PreludeAppendTakeDrop: "prelude" "append_take_drop" Global;
+    PreludeAppendTakeDrop: "prelude" "take_then_drop_rebuild_list" Global;
     ///
-    /// `mend_cell` of the prelude: the pieces of a cut around one cell,
+    /// `pieces_around_cell_rebuild_list` of the prelude: the pieces of a cut around one cell,
     /// mended as they were cut, are the list.
-    PreludeMendCell: "prelude" "mend_cell" Global;
+    PreludeMendCell: "prelude" "pieces_around_cell_rebuild_list" Global;
     ///
-    /// `mend_update` of the prelude: mended with the cell changed, they
+    /// `pieces_around_new_value_are_update` of the prelude: mended with the cell changed, they
     /// are the list with that cell written.
-    PreludeMendUpdate: "prelude" "mend_update" Global;
+    PreludeMendUpdate: "prelude" "pieces_around_new_value_are_update" Global;
     ///
-    /// `mend_update_after` of the prelude: mended with a cell after the one
+    /// `update_after_cell_moves_into_pieces` of the prelude: mended with a cell after the one
     /// taken changed too, that change comes out of the mend.
-    PreludeMendUpdateAfter: "prelude" "mend_update_after" Global;
+    PreludeMendUpdateAfter: "prelude" "update_after_cell_moves_into_pieces" Global;
     ///
-    /// `mend_same` of the prelude: the pieces around a cell, with that cell
+    /// `equal_cells_give_equal_mends` of the prelude: the pieces around a cell, with that cell
     /// two equal contents, are equal.
-    PreludeMendSame: "prelude" "mend_same" Global;
+    PreludeMendSame: "prelude" "equal_cells_give_equal_mends" Global;
     ///
-    /// `updated_alike` of the prelude: two equal lists written at one index
+    /// `equal_lists_give_equal_updates` of the prelude: two equal lists written at one index
     /// are equal.
-    PreludeUpdatedAlike: "prelude" "updated_alike" Global;
+    PreludeUpdatedAlike: "prelude" "equal_lists_give_equal_updates" Global;
     ///
-    /// `array_eq` of the prelude: an equation between two lists is one
+    /// `equal_contents_give_equal_arrays` of the prelude: an equation between two lists is one
     /// between the arrays they are.
-    PreludeArrayEq: "prelude" "array_eq" Global;
+    PreludeArrayEq: "prelude" "equal_contents_give_equal_arrays" Global;
     ///
-    /// `drop_drop` of the prelude: the back of a back is a back of the
+    /// `drop_twice_is_drop_of_sum` of the prelude: the back of a back is a back of the
     /// list.
-    PreludeDropDrop: "prelude" "drop_drop" Global;
+    PreludeDropDrop: "prelude" "drop_twice_is_drop_of_sum" Global;
     ///
-    /// `mend_range` of the prelude: the three pieces of a cut around a
+    /// `three_pieces_rebuild_list` of the prelude: the three pieces of a cut around a
     /// range, mended as they were cut, are the list.
-    PreludeMendRange: "prelude" "mend_range" Global;
+    PreludeMendRange: "prelude" "three_pieces_rebuild_list" Global;
     ///
-    /// `content_at_drop` of the prelude, a step of the contents.
-    PreludeContentAtDrop: "prelude" "content_at_drop" Global;
+    /// `drop_shifts_contents_by_count` of the prelude, a step of the contents.
+    PreludeContentAtDrop: "prelude" "drop_shifts_contents_by_count" Global;
     ///
-    /// `length_update` of the prelude, a step of the contents.
-    PreludeLengthUpdate: "prelude" "length_update" Global;
+    /// `update_keeps_length` of the prelude, a step of the contents.
+    PreludeLengthUpdate: "prelude" "update_keeps_length" Global;
     ///
-    /// `cons_same`, `append_assoc` and `append_same` of the prelude: the
+    /// `prepend_same`, `append_is_associative` and `equal_tails_give_equal_appends` of the prelude: the
     /// steps of the proof that a trace of the `Host` is `append(did, done)`
     /// (`lang.md` 4.2).
-    PreludeConsSame: "prelude" "cons_same" Global;
-    PreludeAppendAssoc: "prelude" "append_assoc" Global;
-    PreludeAppendSame: "prelude" "append_same" Global;
-    /// `append_nil_front` of the prelude: a step of the trace of the Host.
-    PreludeAppendNilFront: "prelude" "append_nil_front" Global;
-    /// `append_cons_front` of the prelude: a step of the trace of the Host.
-    PreludeAppendConsFront: "prelude" "append_cons_front" Global;
+    PreludeConsSame: "prelude" "prepend_same" Global;
+    PreludeAppendAssoc: "prelude" "append_is_associative" Global;
+    PreludeAppendSame: "prelude" "equal_tails_give_equal_appends" Global;
+    /// `append_with_empty_left_is_itself` of the prelude: a step of the trace of the Host.
+    PreludeAppendNilFront: "prelude" "append_with_empty_left_is_itself" Global;
+    /// `append_prepend_front` of the prelude: a step of the trace of the Host.
+    PreludeAppendConsFront: "prelude" "append_prepend_front" Global;
     ///
-    /// `length_append` of the prelude, a step of the contents.
-    PreludeLengthAppend: "prelude" "length_append" Global;
+    /// `length_of_append_is_sum_of_lengths` of the prelude, a step of the contents.
+    PreludeLengthAppend: "prelude" "length_of_append_is_sum_of_lengths" Global;
     ///
-    /// `length_take` of the prelude, a step of the contents.
-    PreludeLengthTake: "prelude" "length_take" Global;
+    /// `length_of_take_is_count` of the prelude, a step of the contents.
+    PreludeLengthTake: "prelude" "length_of_take_is_count" Global;
     ///
-    /// `length_take_any` of the prelude: the length of a `take`, with no
+    /// `length_of_take_is_minimum` of the prelude: the length of a `take`, with no
     /// premise (`lang.md` 2.10).
-    PreludeLengthTakeAny: "prelude" "length_take_any" Global;
+    PreludeLengthTakeAny: "prelude" "length_of_take_is_minimum" Global;
     ///
-    /// `length_drop` of the prelude, a step of the contents.
-    PreludeLengthDrop: "prelude" "length_drop" Global;
+    /// `length_of_drop_is_difference` of the prelude, a step of the contents.
+    PreludeLengthDrop: "prelude" "length_of_drop_is_difference" Global;
     ///
-    /// `length_contents` of the prelude, a step of the contents.
-    PreludeLengthContents: "prelude" "length_contents" Global;
+    /// `contents_keep_length` of the prelude, a step of the contents.
+    PreludeLengthContents: "prelude" "contents_keep_length" Global;
     ///
-    /// `length_replicate` of the prelude, a step of the contents.
-    PreludeLengthReplicate: "prelude" "length_replicate" Global;
+    /// `length_of_replicate_is_count` of the prelude, a step of the contents.
+    PreludeLengthReplicate: "prelude" "length_of_replicate_is_count" Global;
     ///
-    /// `length_set_nth` of the prelude, a step of the contents.
-    PreludeLengthSetNth: "prelude" "length_set_nth" Global;
+    /// `setting_element_keeps_length` of the prelude, a step of the contents.
+    PreludeLengthSetNth: "prelude" "setting_element_keeps_length" Global;
     ///
-    /// `set_nth_append` of the prelude, a step of the contents.
-    PreludeSetNthAppend: "prelude" "set_nth_append" Global;
+    /// `update_inside_items_sets_element` of the prelude, a step of the contents.
+    PreludeSetNthAppend: "prelude" "update_inside_items_sets_element" Global;
     PreludeBool: "prelude" "Bool" Type;
     PreludeScalar: "prelude" "Scalar" Type;
     ///
@@ -437,63 +437,63 @@ table! {
     /// `held` of the prelude: a value the program has in hand is filled
     /// (`lang.md` 2.10). The kernel takes it of such a value alone.
     PreludeHeld: "prelude" "held" Global;
-    PreludeFilledNoArray: "prelude" "filled_no_array" Global;
-    PreludeSolidNoArray: "prelude" "solid_no_array" Global;
-    PreludeFilledCons: "prelude" "filled_cons" Global;
-    PreludeFilledAppend: "prelude" "filled_append" Global;
-    PreludeFilledContents: "prelude" "filled_contents" Global;
-    PreludeFilledReplicate: "prelude" "filled_replicate" Global;
-    PreludeFilledTake: "prelude" "filled_take" Global;
-    PreludeFilledDrop: "prelude" "filled_drop" Global;
-    PreludeFilledUpdate: "prelude" "filled_update" Global;
+    PreludeFilledNoArray: "prelude" "value_without_array_is_filled" Global;
+    PreludeSolidNoArray: "prelude" "type_without_array_is_solid" Global;
+    PreludeFilledCons: "prelude" "prepend_keeps_cells_filled" Global;
+    PreludeFilledAppend: "prelude" "append_keeps_cells_filled" Global;
+    PreludeFilledContents: "prelude" "contents_of_solid_type_are_filled" Global;
+    PreludeFilledReplicate: "prelude" "replicate_of_filled_is_filled" Global;
+    PreludeFilledTake: "prelude" "take_keeps_cells_filled" Global;
+    PreludeFilledDrop: "prelude" "drop_keeps_cells_filled" Global;
+    PreludeFilledUpdate: "prelude" "update_with_filled_keeps_cells_filled" Global;
     PreludeHasArray: "prelude" "has_array" Global;
     ///
-    /// `filled_at` of the prelude: a cell of full cells, at an index inside
+    /// `content_of_filled_cells_is_full` of the prelude: a cell of full cells, at an index inside
     /// them, is full (`lang.md` 3.1).
-    PreludeFilledAt: "prelude" "filled_at" Global;
+    PreludeFilledAt: "prelude" "content_of_filled_cells_is_full" Global;
     ///
     /// `nth` of the prelude, the element of a list at an index.
     PreludeNth: "prelude" "nth" Global;
     ///
-    /// `filled_nth` of the prelude: an element of filled values, at an index
+    /// `element_of_filled_contents_is_filled` of the prelude: an element of filled values, at an index
     /// inside them, is filled (`lang.md` 3.1).
-    PreludeFilledNth: "prelude" "filled_nth" Global;
+    PreludeFilledNth: "prelude" "element_of_filled_contents_is_filled" Global;
     ///
-    /// `full_parts` of the prelude: a full content taken apart into its
+    /// `full_content_is_initialized_filled_value` of the prelude: a full content taken apart into its
     /// value, the proof that the value is filled, and the equation with
-    /// `.Init` of it (`lang.md` 4.6).
-    PreludeFullParts: "prelude" "full_parts" Global;
+    /// `.Initialized` of it (`lang.md` 4.6).
+    PreludeFullParts: "prelude" "full_content_is_initialized_filled_value" Global;
     ///
     /// Its `zero` constructor.
     PreludeNatCtorZero: "prelude" "Zero" Ctor(PreludeNat);
     ///
-    /// Its `succ` constructor.
-    PreludeNatCtorSucc: "prelude" "Succ" Ctor(PreludeNat);
+    /// Its `successor` constructor.
+    PreludeNatCtorSucc: "prelude" "Successor" Ctor(PreludeNat);
     ///
-    /// Its `acc` constructor, which a loop body takes apart to reach `below`.
+    /// Its `accessible` constructor, which a loop body takes apart to reach `below`.
     PreludeAccCtorAcc: "prelude" "Accessible" Ctor(PreludeAcc);
     ///
-    /// `.Uninit`, the constructor of an empty cell, of `Content`.
-    PreludeContentCtorUninit: "prelude" "Uninit" Ctor(PreludeContent);
+    /// `.Uninitialized`, the constructor of an empty cell, of `Content`.
+    PreludeContentCtorUninit: "prelude" "Uninitialized" Ctor(PreludeContent);
     ///
-    /// `.Init`, the constructor of a full cell, of `Content`. A value where a
-    /// `Content` is expected is its `.Init`.
-    PreludeContentCtorInit: "prelude" "Init" Ctor(PreludeContent);
+    /// `.Initialized`, the constructor of a full cell, of `Content`. A value where a
+    /// `Content` is expected is its `.Initialized`.
+    PreludeContentCtorInit: "prelude" "Initialized" Ctor(PreludeContent);
     ///
     /// Its `Nil` constructor.
     PreludeListCtorNil: "prelude" "Nil" Ctor(PreludeList);
     ///
-    /// Its `Cons` constructor.
-    PreludeListCtorCons: "prelude" "Cons" Ctor(PreludeList);
+    /// Its `Prepend` constructor.
+    PreludeListCtorCons: "prelude" "Prepend" Ctor(PreludeList);
     ///
     /// Its `.Full` constructor.
     PreludeFullCtorFull: "prelude" "Full" Ctor(PreludeFull);
     ///
-    /// Its `.NonNegative` constructor, of a `Nat`.
+    /// Its `.NonNegative` constructor, of a `Natural`.
     PreludeIntCtorNonNeg: "prelude" "NonNegative" Ctor(PreludeInt);
     ///
-    /// Its `.Negative` constructor, of the `Nat` before the distance to zero:
-    /// `.Negative(pred)` is `-(pred + 1)`.
+    /// Its `.Negative` constructor, of the `Natural` before the distance to zero:
+    /// `.Negative(predecessor)` is `-(predecessor + 1)`.
     PreludeIntCtorNeg: "prelude" "Negative" Ctor(PreludeInt);
     ///
     /// `.Unit` of the prelude, the value of a record with no field seen so.
@@ -525,71 +525,71 @@ table! {
     PreludeLayoutCtorLast: "prelude" "Last" Ctor(PreludeLayout);
     PreludeLayoutCtorNiche: "prelude" "Niche" Ctor(PreludeLayout);
     ///
-    /// `Lex.LexFirst`: the first measure goes down.
-    PreludeLexCtorFirst: "prelude" "LexFirst" Ctor(PreludeLex);
+    /// `Lexicographic.LexicographicFirst`: the first measure goes down.
+    PreludeLexCtorFirst: "prelude" "LexicographicFirst" Ctor(PreludeLex);
     ///
-    /// `Lex.LexSecond`: the first measure stays and the second goes down.
-    PreludeLexCtorSecond: "prelude" "LexSecond" Ctor(PreludeLex);
+    /// `Lexicographic.LexicographicSecond`: the first measure stays and the second goes down.
+    PreludeLexCtorSecond: "prelude" "LexicographicSecond" Ctor(PreludeLex);
     // `machine.lus`
     ///
-    /// `Integer` of `machine.lus`, the one declared former of the integer
+    /// `MachineInteger` of `machine.lus`, the one declared former of the integer
     /// types: injective, as every declared former is (`lang.md` 2.11 and
     /// 3.4).
-    MachineInteger: "machine" "Integer" Global;
+    MachineInteger: "machine" "MachineInteger" Global;
     ///
-    /// `Sign` of `machine.lus`, the type of the first key of `Integer`.
+    /// `Sign` of `machine.lus`, the type of the first key of `MachineInteger`.
     MachineSign: "machine" "Sign" Type;
     ///
-    /// `Width` of `machine.lus`, the type of the second key of `Integer`.
+    /// `Width` of `machine.lus`, the type of the second key of `MachineInteger`.
     MachineWidth: "machine" "Width" Type;
     ///
-    /// `nat` of `machine.lus`, the value of an integer of an unsigned type
-    /// as a `Nat`. Where the library declares the integer types by their
+    /// `natural` of `machine.lus`, the value of an integer of an unsigned type
+    /// as a `Natural`. Where the library declares the integer types by their
     /// keys it takes the width first (`lang.md` 2.11).
-    MachineNat: "machine" "nat" Global;
+    MachineNat: "machine" "natural" Global;
     ///
-    /// `pattern` of `machine.lus`, the bits of an integer as a `Nat`: what
+    /// `pattern` of `machine.lus`, the bits of an integer as a `Natural`: what
     /// `lane` of a vector that `splat` or `insert` gives is (`lang.md`
     /// 2.10).
     MachinePattern: "machine" "pattern" Global;
     ///
-    /// `nat_inj` of `machine.lus`, a lemma that reads an equality of two
+    /// `equal_naturals_give_equal_unsigned` of `machine.lus`, a lemma that reads an equality of two
     /// `u64` from the equality of their numbers: what `Not(Equal(u64, a, b))`
     /// means to decided arithmetic (`lang.md` 3.1).
-    MachineNatInj: "machine" "nat_inj" Global;
+    MachineNatInj: "machine" "equal_naturals_give_equal_unsigned" Global;
     ///
-    /// `int_inj` of `machine.lus`, the same for two integers of one type of
-    /// either sign, from the equality of their values as `Int`. It takes the
+    /// `integer_injective` of `machine.lus`, the same for two integers of one type of
+    /// either sign, from the equality of their values as `Integer`. It takes the
     /// sign and the width before them, and a signed type cites it.
-    MachineIntInj: "machine" "int_inj" Global;
+    MachineIntInj: "machine" "integer_injective" Global;
     ///
-    /// `nat_not_differ` of `machine.lus`, a lemma that reads `Not(Not(Equal(a,
+    /// `not_differing_unsigned_are_equal_naturals` of `machine.lus`, a lemma that reads `Not(Not(Equal(a,
     /// b)))` of two values of an unsigned type as the equality of their
     /// numbers: what the `.No` branch of `!=` means to decided arithmetic
     /// (`lang.md` 3.1).
-    MachineNatNotDiffer: "machine" "nat_not_differ" Global;
+    MachineNatNotDiffer: "machine" "not_differing_unsigned_are_equal_naturals" Global;
     ///
-    /// `int_not_differ` of `machine.lus`, the same of either sign, as the
-    /// equality of their values as `Int`. It takes the sign and the width
+    /// `not_differing_values_are_equal_integers` of `machine.lus`, the same of either sign, as the
+    /// equality of their values as `Integer`. It takes the sign and the width
     /// before them, and a signed type cites it.
-    MachineIntNotDiffer: "machine" "int_not_differ" Global;
+    MachineIntNotDiffer: "machine" "not_differing_values_are_equal_integers" Global;
     ///
-    /// `int` of `machine.lus`, the value of an integer of either sign as an
-    /// `Int` (`lang.md` 2.11).
-    MachineInt: "machine" "int" Global;
+    /// `integer` of `machine.lus`, the value of an integer of either sign as an
+    /// `Integer` (`lang.md` 2.11).
+    MachineInt: "machine" "integer" Global;
     ///
-    /// `nat_op` of `machine.lus`, what an operation of arithmetic computes
-    /// of two `Nat`: the function its `op` names (`lang.md` 2.11).
-    MachineNatOp: "machine" "nat_op" Global;
+    /// `natural_operation` of `machine.lus`, what an operation of arithmetic computes
+    /// of two `Natural`: the function its `operation` names (`lang.md` 2.11).
+    MachineNatOp: "machine" "natural_operation" Global;
     ///
-    /// `int_op` of `machine.lus`, what an operation of arithmetic computes
-    /// of two `Int`: the function its `op` names (`lang.md` 2.11).
-    MachineIntOp: "machine" "int_op" Global;
+    /// `integer_operation` of `machine.lus`, what an operation of arithmetic computes
+    /// of two `Integer`: the function its `operation` names (`lang.md` 2.11).
+    MachineIntOp: "machine" "integer_operation" Global;
     ///
-    /// `IntegerLess` and `IntegerLessOrEqual` of `machine.lus`, the claims of `a < b` and of
+    /// `MachineIntegerLess` and `MachineIntegerLessOrEqual` of `machine.lus`, the claims of `a < b` and of
     /// `a <= b` on two integers of one type (`lang.md` 2.12).
-    MachineLess: "machine" "IntegerLess" Global;
-    MachineLessEqual: "machine" "IntegerLessOrEqual" Global;
+    MachineLess: "machine" "MachineIntegerLess" Global;
+    MachineLessEqual: "machine" "MachineIntegerLessOrEqual" Global;
     MachineAddWrap: "machine" "wrapping_sum" Global;
     MachineSubWrap: "machine" "wrapping_difference" Global;
     MachineMulWrap: "machine" "wrapping_product" Global;
@@ -603,28 +603,28 @@ table! {
     MachineConvert: "machine" "convert" Global;
     MachineConvertChecked: "machine" "checked_convert" Global;
     MachineConvertWrap: "machine" "wrapping_convert" Global;
-    MachineAddExact: "machine" "add_exact" Global;
-    MachineSubExact: "machine" "sub_exact" Global;
-    MachineMulExact: "machine" "mul_exact" Global;
-    MachineDivExact: "machine" "div_exact" Global;
-    MachineRemExact: "machine" "rem_exact" Global;
+    MachineAddExact: "machine" "machine_integer_sum" Global;
+    MachineSubExact: "machine" "machine_integer_difference" Global;
+    MachineMulExact: "machine" "machine_integer_product" Global;
+    MachineDivExact: "machine" "machine_integer_quotient" Global;
+    MachineRemExact: "machine" "machine_integer_remainder" Global;
     MachineAnd: "machine" "and" Global;
     MachineOr: "machine" "or" Global;
     MachineXor: "machine" "xor" Global;
     MachineShl: "machine" "shift_left" Global;
     MachineShr: "machine" "shift_right" Global;
-    MachineLt: "machine" "lt" Global;
-    MachineLe: "machine" "le" Global;
-    MachineEq: "machine" "eq" Global;
-    MachineNe: "machine" "ne" Global;
+    MachineLt: "machine" "decide_machine_integer_less" Global;
+    MachineLe: "machine" "decide_machine_integer_less_or_equal" Global;
+    MachineEq: "machine" "decide_machine_integer_equal" Global;
+    MachineNe: "machine" "decide_machine_integer_not_equal" Global;
     MachineNot: "machine" "not" Global;
     MachinePopcount: "machine" "count_ones" Global;
     MachineClz: "machine" "count_leading_zeros" Global;
     MachineCtz: "machine" "count_trailing_zeros" Global;
     MachineBswap: "machine" "swap_bytes" Global;
     MachineBitreverse: "machine" "reverse_bits" Global;
-    MachineMin: "machine" "min" Global;
-    MachineMax: "machine" "max" Global;
+    MachineMin: "machine" "machine_integer_minimum" Global;
+    MachineMax: "machine" "machine_integer_maximum" Global;
     MachineRotateLeft: "machine" "rotate_left" Global;
     MachineRotateRight: "machine" "rotate_right" Global;
     MachineMulWide: "machine" "wide_product" Global;
@@ -636,10 +636,10 @@ table! {
     ///
     /// Its `.Signed` constructor.
     MachineSignCtorSigned: "machine" "Signed" Ctor(MachineSign);
-    MachineWidthCtorW8: "machine" "W8" Ctor(MachineWidth);
-    MachineWidthCtorW16: "machine" "W16" Ctor(MachineWidth);
-    MachineWidthCtorW32: "machine" "W32" Ctor(MachineWidth);
-    MachineWidthCtorW64: "machine" "W64" Ctor(MachineWidth);
+    MachineWidthCtorW8: "machine" "Bits8" Ctor(MachineWidth);
+    MachineWidthCtorW16: "machine" "Bits16" Ctor(MachineWidth);
+    MachineWidthCtorW32: "machine" "Bits32" Ctor(MachineWidth);
+    MachineWidthCtorW64: "machine" "Bits64" Ctor(MachineWidth);
     // `floats.lus`
     ///
     /// `Float` of `floats.lus`, the one declared former of the float types:
@@ -662,7 +662,7 @@ table! {
     FloatsSame: "floats" "Same" Global;
     FloatsToBits: "floats" "to_bits" Global;
     FloatsFromBits: "floats" "from_bits" Global;
-    FloatsNegate: "floats" "negate" Global;
+    FloatsNegate: "floats" "negation" Global;
     FloatsAbs: "floats" "absolute" Global;
     FloatsCopysign: "floats" "copy_sign" Global;
     FloatsIsNegative: "floats" "is_negative" Global;
@@ -670,16 +670,16 @@ table! {
     FloatsIsInfinite: "floats" "is_infinite" Global;
     FloatsIsZero: "floats" "is_zero" Global;
     FloatsIsSubnormal: "floats" "is_subnormal" Global;
-    FloatsLess: "floats" "less" Global;
-    FloatsLessEqual: "floats" "less_equal" Global;
-    FloatsEqual: "floats" "equal" Global;
-    FloatsNotEqual: "floats" "not_equal" Global;
+    FloatsLess: "floats" "decide_before" Global;
+    FloatsLessEqual: "floats" "decide_before_or_same" Global;
+    FloatsEqual: "floats" "decide_same" Global;
+    FloatsNotEqual: "floats" "decide_not_same" Global;
     FloatsToInteger: "floats" "to_integer" Global;
     FloatsFromInteger: "floats" "from_integer" Global;
-    FloatsSum: "floats" "sum" Global;
-    FloatsDifference: "floats" "difference" Global;
-    FloatsProduct: "floats" "product" Global;
-    FloatsQuotient: "floats" "quotient" Global;
+    FloatsSum: "floats" "float_sum" Global;
+    FloatsDifference: "floats" "float_difference" Global;
+    FloatsProduct: "floats" "float_product" Global;
+    FloatsQuotient: "floats" "float_quotient" Global;
     FloatsSquareRoot: "floats" "square_root" Global;
     FloatsFusedMultiplyAdd: "floats" "fused_multiply_add" Global;
     FloatsToPrecision: "floats" "to_precision" Global;
@@ -702,7 +702,7 @@ table! {
     /// lane 0 lowest: what `rep` gives the bytes of (`lang.md` 2.10).
     SimdVectorBits: "simd" "vector_bits" Global;
     ///
-    /// `lane` of `simd.lus`, the bits of one lane as a `Nat`. It computes on
+    /// `lane` of `simd.lus`, the bits of one lane as a `Natural`. It computes on
     /// what `splat` and `insert` give, at a closed lane below the count
     /// (`lang.md` 2.10).
     SimdLane: "simd" "lane" Global;
@@ -713,8 +713,8 @@ table! {
     SimdAddWrap: "simd" "wrapping_sum" Global;
     SimdSubWrap: "simd" "wrapping_difference" Global;
     SimdMulWrap: "simd" "wrapping_product" Global;
-    SimdMin: "simd" "min" Global;
-    SimdMax: "simd" "max" Global;
+    SimdMin: "simd" "lanes_minimum" Global;
+    SimdMax: "simd" "lanes_maximum" Global;
     SimdAnd: "simd" "and" Global;
     SimdOr: "simd" "or" Global;
     SimdXor: "simd" "xor" Global;
@@ -728,8 +728,8 @@ table! {
     SimdCtz: "simd" "count_trailing_zeros" Global;
     SimdBswap: "simd" "swap_bytes" Global;
     SimdBitreverse: "simd" "reverse_bits" Global;
-    SimdLt: "simd" "lt" Global;
-    SimdEq: "simd" "eq" Global;
+    SimdLt: "simd" "lanes_less" Global;
+    SimdEq: "simd" "lanes_equal" Global;
     SimdSelect: "simd" "select" Global;
     SimdReduceAdd: "simd" "reduce_sum" Global;
     SimdReduceAnd: "simd" "reduce_and" Global;
@@ -754,12 +754,12 @@ table! {
     /// `close_checker_heap` of `memory.lus`, which takes it back.
     MemoryCloseCheckerHeap: "memory" "close_checker_heap" Global;
     ///
-    /// `eq_ref` of `memory.lus`, what `a == b` stands for on two addresses
+    /// `decide_address_equal` of `memory.lus`, what `a == b` stands for on two addresses
     /// (`lang.md` 2.12).
-    MemoryEqRef: "memory" "eq_ref" Global;
+    MemoryEqRef: "memory" "decide_address_equal" Global;
     ///
-    /// `ne_ref` of `memory.lus`, what `a != b` stands for on two addresses.
-    MemoryNeRef: "memory" "ne_ref" Global;
+    /// `decide_address_not_equal` of `memory.lus`, what `a != b` stands for on two addresses.
+    MemoryNeRef: "memory" "decide_address_not_equal" Global;
     ///
     /// `Part` of `memory.lus`, the positive rationals: how much of a right a
     /// token is, written as a continued fraction (`lang.md` 2.10).
@@ -768,8 +768,8 @@ table! {
     /// `Part.Whole`: the part `n + 1`.
     MemoryPartCtorWhole: "memory" "Whole" Ctor(MemoryPart);
     ///
-    /// `Part.Frac`: the part `whole + 1/rest`, with `rest` above 1.
-    MemoryPartCtorFrac: "memory" "Frac" Ctor(MemoryPart);
+    /// `Part.Fraction`: the part `whole + 1/rest`, with `rest` above 1.
+    MemoryPartCtorFrac: "memory" "Fraction" Ctor(MemoryPart);
     ///
     /// `Above` of `memory.lus`, the rationals above 1, the tail of a part.
     MemoryAbove: "memory" "Above" Type;
@@ -786,15 +786,15 @@ table! {
     /// `part_half` of `memory.lus`, the half of a part.
     MemoryPartHalf: "memory" "part_half" Global;
     ///
-    /// `part_of` of `memory.lus`, the product of two parts: the part of a
+    /// `part_product` of `memory.lus`, the product of two parts: the part of a
     /// token held inside a content whose access has a part.
-    MemoryPartOf: "memory" "part_of" Global;
+    MemoryPartOf: "memory" "part_product" Global;
     ///
-    /// `PartLe` of `memory.lus`, the order of parts.
-    MemoryPartLe: "memory" "PartLe" Global;
+    /// `PartLessOrEqual` of `memory.lus`, the order of parts.
+    MemoryPartLe: "memory" "PartLessOrEqual" Global;
     ///
-    /// `PartLt` of `memory.lus`, the strict order of parts.
-    MemoryPartLt: "memory" "PartLt" Global;
+    /// `PartLess` of `memory.lus`, the strict order of parts.
+    MemoryPartLt: "memory" "PartLess" Global;
     ///
     /// `size` of `memory.lus`, the size of a type in bytes.
     MemorySize: "memory" "size" Global;
@@ -815,17 +815,17 @@ table! {
     /// program, which the backend fills in at each instance.
     MemoryAlignWord: "memory" "align_word" Global;
     ///
-    /// `Ref` of `memory.lus`, the former of the type of an address: one word,
+    /// `Pointer` of `memory.lus`, the former of the type of an address: one word,
     /// never null, of class `free` whatever it points to (`lang.md` 2.10).
-    MemoryRef: "memory" "Ref" Global;
+    MemoryRef: "memory" "Pointer" Global;
     ///
     /// `Access` of `memory.lus`, the token that is the right to use a cell
     /// (`lang.md` 2.10).
     MemoryAccess: "memory" "Access" Global;
     ///
-    /// `Alloc` of `memory.lus`, the token that is the right to free an
+    /// `Allocation` of `memory.lus`, the token that is the right to free an
     /// allocation (`lang.md` 4.2).
-    MemoryAlloc: "memory" "Alloc" Global;
+    MemoryAlloc: "memory" "Allocation" Global;
     ///
     /// `Allocator` of `memory.lus`, the record of an allocator, whose field
     /// `Owned` is the right to free a cell it gave (`lang.md` 4.7).
@@ -844,14 +844,14 @@ table! {
     /// a `Shell` names them, a type that nothing has (`lang.md` 2.10).
     MemoryGave: "memory" "Gave" Global;
     ///
-    /// `read` of `memory.lus`, a read at a type of class `free`: what `p.deref`
+    /// `read` of `memory.lus`, a read at a type of class `free`: what `p.dereference`
     /// stands for where a value is expected (`lang.md` 2.10).
     MemoryRead: "memory" "read" Global;
     ///
     /// `move_out` of `memory.lus`, a read at any other type.
     MemoryMoveOut: "memory" "move_out" Global;
     ///
-    /// `write` of `memory.lus`, a write over `.Uninit`: what `mut p.deref = e`
+    /// `write` of `memory.lus`, a write over `.Uninitialized`: what `mutable p.dereference = e`
     /// stands for.
     MemoryWrite: "memory" "write" Global;
     ///
@@ -874,7 +874,7 @@ table! {
     /// (`lang.md` 2.10).
     MemoryRetype: "memory" "retype" Global;
     ///
-    /// `index` of `memory.lus`, what `x[i].ref` stands for.
+    /// `index` of `memory.lus`, what `x[i].pointer` stands for.
     MemoryIndex: "memory" "index" Global;
     ///
     /// `slice` of `memory.lus`, the address of a range of an array.
@@ -887,9 +887,9 @@ table! {
     /// range is a range of the array.
     MemoryOffsetOfOffset: "memory" "offset_of_offset" Global;
     ///
-    /// `cell_of_offset` of `memory.lus`, a law of addresses: a cell of a
+    /// `cell_of_offset_range_is_shifted_cell` of `memory.lus`, a law of addresses: a cell of a
     /// range is a cell of the array.
-    MemoryCellOfOffset: "memory" "cell_of_offset" Global;
+    MemoryCellOfOffset: "memory" "cell_of_offset_range_is_shifted_cell" Global;
     ///
     /// `forget` of `memory.lus`, the move that empties a content of class
     /// `free` (`lang.md` 2.10).
@@ -932,11 +932,11 @@ table! {
     /// `thaw` of `memory.lus`, which reads through a `Frozen`.
     MemoryThaw: "memory" "thaw" Global;
     ///
-    /// `split_alloc` of `memory.lus`, the split of an `Alloc` by part.
-    MemorySplitAlloc: "memory" "split_alloc" Global;
+    /// `split_allocation` of `memory.lus`, the split of an `Allocation` by part.
+    MemorySplitAlloc: "memory" "split_allocation" Global;
     ///
-    /// `join_alloc` of `memory.lus`, the join of two parts of an `Alloc`.
-    MemoryJoinAlloc: "memory" "join_alloc" Global;
+    /// `join_allocation` of `memory.lus`, the join of two parts of an `Allocation`.
+    MemoryJoinAlloc: "memory" "join_allocation" Global;
     ///
     /// `bounded` of `memory.lus`, the fact that the part of an access held
     /// is at most 1 (`lang.md` 4.6).
@@ -946,8 +946,8 @@ table! {
     /// above 1 are at two addresses.
     MemoryApart: "memory" "apart" Global;
     ///
-    /// `apart_ranges` of `memory.lus`, the same of two ranges of one array.
-    MemoryApartRanges: "memory" "apart_ranges" Global;
+    /// `held_ranges_do_not_overlap` of `memory.lus`, the same of two ranges of one array.
+    MemoryApartRanges: "memory" "held_ranges_do_not_overlap" Global;
     ///
     /// `agree` of `memory.lus`, the fact that two parts of one address hold
     /// the same content.
@@ -1003,21 +1003,21 @@ table! {
     /// `value_at` of `bytes.lus`, the address of a cell over bytes.
     BytesValueAt: "bytes" "value_at" Global;
     ///
-    /// `value_at_bytes_of` of `bytes.lus`, the law that the cell over the
+    /// `value_at_of_bytes_is_itself` of `bytes.lus`, the law that the cell over the
     /// bytes of a cell is that cell.
-    BytesValueAtBytesOf: "bytes" "value_at_bytes_of" Global;
+    BytesValueAtBytesOf: "bytes" "value_at_of_bytes_is_itself" Global;
     ///
-    /// `bytes_of_value_at` of `bytes.lus`, the law that the bytes of the
+    /// `bytes_of_value_at_is_itself` of `bytes.lus`, the law that the bytes of the
     /// cell over some bytes are those bytes (`lang.md` 2.10).
-    BytesBytesOfValueAt: "bytes" "bytes_of_value_at" Global;
+    BytesBytesOfValueAt: "bytes" "bytes_of_value_at_is_itself" Global;
     ///
     /// `from_to_bytes` of `bytes.lus`, the law that the value the bytes of
     /// a value are is that value.
     BytesFromToBytes: "bytes" "from_to_bytes" Global;
     ///
-    /// `aligned_bytes` of `bytes.lus`, the lemma that the bytes of a cell
+    /// `bytes_keep_alignment` of `bytes.lus`, the lemma that the bytes of a cell
     /// are aligned for its type where the cell is.
-    BytesAlignedBytes: "bytes" "aligned_bytes" Global;
+    BytesAlignedBytes: "bytes" "bytes_keep_alignment" Global;
     ///
     /// `Valid` of `bytes.lus`: bytes that are a value of a type, a type of
     /// one constructor (`lang.md` 3.5).
@@ -1038,23 +1038,23 @@ table! {
     BytesHeldBounded: "bytes" "held_bounded" Global;
     BytesFromNumbers: "bytes" "from_numbers" Global;
     BytesAddressAs: "bytes" "address_as" Global;
-    BytesReadNumbers: "bytes" "read_numbers" Global;
-    BytesReadNumbersAt: "bytes" "read_numbers_at" Global;
-    BytesReadAddress: "bytes" "read_address" Global;
-    BytesBoundedAs: "bytes" "bounded_as" Global;
-    BytesBoundedSmaller: "bytes" "bounded_smaller" Global;
+    BytesReadNumbers: "bytes" "numbers_read_as_integer" Global;
+    BytesReadNumbersAt: "bytes" "numbers_at_read_as_integer" Global;
+    BytesReadAddress: "bytes" "pieces_of_retyped_address_are_same" Global;
+    BytesBoundedAs: "bytes" "retyped_address_is_bounded" Global;
+    BytesBoundedSmaller: "bytes" "retyped_smaller_address_keeps_bound" Global;
     BytesBounded: "bytes" "Bounded" Global;
     BytesBoundedScalar: "bytes" "BoundedScalar" Global;
-    BytesBytesLen: "bytes" "bytes_len" Global;
-    BytesReadsToBytes: "bytes" "reads_to_bytes" Global;
+    BytesBytesLen: "bytes" "length_of_bytes_is_size" Global;
+    BytesReadsToBytes: "bytes" "to_bytes_reads_back" Global;
     BytesNumberAt: "bytes" "number_at" Global;
-    BytesReadNumberAt: "bytes" "read_number_at" Global;
-    BytesExactToBytes: "bytes" "exact_to_bytes" Global;
+    BytesReadNumberAt: "bytes" "number_at_reads_as_byte" Global;
+    BytesExactToBytes: "bytes" "read_and_padded_bytes_are_to_bytes" Global;
     ///
-    /// `plain_array` of `bytes.lus`, the lemma that an array of a type of
+    /// `array_of_plain_is_plain` of `bytes.lus`, the lemma that an array of a type of
     /// which every list of numbers is a value is such a type too: the proof
     /// of `Valid` at an array over numbers (`lang.md` 3.5).
-    BytesPlainArray: "bytes" "plain_array" Global;
+    BytesPlainArray: "bytes" "array_of_plain_is_plain" Global;
     ///
     /// `Kept` of `bytes.lus`: bytes that an access at a part may become a
     /// cell of a type over, a type of two constructors (`lang.md` 3.5).
@@ -1081,9 +1081,9 @@ table! {
     /// `piece` of `bytes.lus`, one byte of an address.
     BytesPiece: "bytes" "piece" Global;
     ///
-    /// `integer_bytes` of `bytes.lus`, the bytes of an integer: what `rep`
+    /// `machine_integer_bytes` of `bytes.lus`, the bytes of an integer: what `rep`
     /// gives of one.
-    BytesIntegerBytes: "bytes" "integer_bytes" Global;
+    BytesIntegerBytes: "bytes" "machine_integer_bytes" Global;
     ///
     /// `digits` of `bytes.lus`, the first bytes of a number, the lowest
     /// first: what `rep` gives of a float, of its bits.
@@ -1101,17 +1101,17 @@ table! {
     /// are a value to the access to the cell.
     BytesAsValue: "bytes" "as_value" Global;
     ///
-    /// `as_uninit` of `bytes.lus`, the same move over bytes that nothing
+    /// `as_uninitialized` of `bytes.lus`, the same move over bytes that nothing
     /// defined.
-    BytesAsUninit: "bytes" "as_uninit" Global;
+    BytesAsUninit: "bytes" "as_uninitialized" Global;
     BytesValue: "bytes" "value" Global;
     BytesUnpack: "bytes" "unpack" Global;
     BytesCopyBytes: "bytes" "copy_bytes" Global;
     BytesFreezeBytes: "bytes" "freeze_bytes" Global;
     // `effects.lus`
     ///
-    /// `Str` of `effects.lus`, the type of a string literal.
-    EffectsStr: "effects" "Str" Global;
+    /// `Text` of `effects.lus`, the type of a string literal.
+    EffectsStr: "effects" "Text" Global;
     ///
     /// The token `main` takes and gives back (`lang.md` 5).
     EffectsHost: "effects" "Host" Global;
@@ -1239,12 +1239,12 @@ table! {
     AtomicLoad: "atomic" "load" Global;
     AtomicStore: "atomic" "store" Global;
     AtomicCompareExchange: "atomic" "compare_exchange" Global;
-    AtomicRmw: "atomic" "rmw" Global;
+    AtomicRmw: "atomic" "read_modify_write" Global;
     AtomicFence: "atomic" "fence" Global;
-    AtomicSeqLoad: "atomic" "seq_load" Global;
-    AtomicSeqStore: "atomic" "seq_store" Global;
-    AtomicSeqCompareExchange: "atomic" "seq_compare_exchange" Global;
-    AtomicSeqRmw: "atomic" "seq_rmw" Global;
+    AtomicSeqLoad: "atomic" "sequential_load" Global;
+    AtomicSeqStore: "atomic" "sequential_store" Global;
+    AtomicSeqCompareExchange: "atomic" "sequential_compare_exchange" Global;
+    AtomicSeqRmw: "atomic" "sequential_read_modify_write" Global;
     ///
     /// `rise_load` of `atomic.lus`, the load of a rising cell (`lang.md`
     /// 4.10).
@@ -1264,7 +1264,7 @@ table! {
     /// `join_seen` of `atomic.lus`, the join of two parts of a `Seen`.
     AtomicJoinSeen: "atomic" "join_seen" Global;
     AtomicCell: "atomic" "Cell" Global;
-    AtomicSeqCell: "atomic" "SeqCell" Global;
+    AtomicSeqCell: "atomic" "SequentialCell" Global;
     ///
     /// `RiseCell` of `atomic.lus`, a rising cell with its state, objective
     /// as a `Cell` is (`lang.md` 4.10).
@@ -1293,10 +1293,10 @@ table! {
     /// `await` on a value of it runs the machine it names (`lang.md` 2.5).
     DriverFuture: "driver" "Future" Type;
     ///
-    /// `Op` of `driver.lus`, the operation of a request: an `await` on a
+    /// `Operation` of `driver.lus`, the operation of a request: an `await` on a
     /// request whose operation it cannot see switches on its constructors
     /// (`lang.md` 2.5).
-    DriverOp: "driver" "Op" Type;
+    DriverOp: "driver" "Operation" Type;
     ///
     /// The traits of operations of the prelude, whose instances the table
     /// gives at the numbers of the language (`lang.md` 4.7).
@@ -1308,8 +1308,8 @@ table! {
     /// `Decision` of the prelude, the type of what `decide` gives.
     PreludeDecision: "prelude" "Decision" Type;
     ///
-    /// `eq_int` of the prelude, the decision of the equality of two `Int`.
-    PreludeEqInt: "prelude" "eq_int" Global;
+    /// `decide_integer_equal` of the prelude, the decision of the equality of two `Integer`.
+    PreludeEqInt: "prelude" "decide_integer_equal" Global;
     PreludeOrder: "prelude" "Order" Type;
     PreludeDecidableOrder: "prelude" "DecidableOrder" Type;
     PreludeDecidableEquality: "prelude" "DecidableEquality" Type;
@@ -1320,92 +1320,92 @@ table! {
     PreludeRemainder: "prelude" "Remainder" Type;
     ///
     /// The instances the table gives, one for each number and trait.
-    PreludeNatOrder: "prelude" "nat_order" Global;
-    PreludeNatAddition: "prelude" "nat_addition" Global;
-    PreludeNatSubtraction: "prelude" "nat_subtraction" Global;
-    PreludeNatMultiplication: "prelude" "nat_multiplication" Global;
-    PreludeNatDivision: "prelude" "nat_division" Global;
-    PreludeNatRemainder: "prelude" "nat_remainder" Global;
-    PreludeIntOrder: "prelude" "int_order" Global;
-    PreludeIntAddition: "prelude" "int_addition" Global;
-    PreludeIntSubtraction: "prelude" "int_subtraction" Global;
-    PreludeIntMultiplication: "prelude" "int_multiplication" Global;
-    PreludeIntDivision: "prelude" "int_division" Global;
-    PreludeIntRemainder: "prelude" "int_remainder" Global;
-    MemoryPartAddition: "memory" "part_addition" Global;
-    MemoryPartMultiplication: "memory" "part_multiplication" Global;
-    MachineU8Order: "machine" "u8_order" Global;
-    MachineU8DecidableOrder: "machine" "u8_decidable_order" Global;
-    MachineU8DecidableEquality: "machine" "u8_decidable_equality" Global;
-    MachineU8Addition: "machine" "u8_addition" Global;
-    MachineU8Subtraction: "machine" "u8_subtraction" Global;
-    MachineU8Multiplication: "machine" "u8_multiplication" Global;
-    MachineU8Division: "machine" "u8_division" Global;
-    MachineU8Remainder: "machine" "u8_remainder" Global;
-    MachineU16Order: "machine" "u16_order" Global;
-    MachineU16DecidableOrder: "machine" "u16_decidable_order" Global;
-    MachineU16DecidableEquality: "machine" "u16_decidable_equality" Global;
-    MachineU16Addition: "machine" "u16_addition" Global;
-    MachineU16Subtraction: "machine" "u16_subtraction" Global;
-    MachineU16Multiplication: "machine" "u16_multiplication" Global;
-    MachineU16Division: "machine" "u16_division" Global;
-    MachineU16Remainder: "machine" "u16_remainder" Global;
-    MachineU32Order: "machine" "u32_order" Global;
-    MachineU32DecidableOrder: "machine" "u32_decidable_order" Global;
-    MachineU32DecidableEquality: "machine" "u32_decidable_equality" Global;
-    MachineU32Addition: "machine" "u32_addition" Global;
-    MachineU32Subtraction: "machine" "u32_subtraction" Global;
-    MachineU32Multiplication: "machine" "u32_multiplication" Global;
-    MachineU32Division: "machine" "u32_division" Global;
-    MachineU32Remainder: "machine" "u32_remainder" Global;
-    MachineU64Order: "machine" "u64_order" Global;
-    MachineU64DecidableOrder: "machine" "u64_decidable_order" Global;
-    MachineU64DecidableEquality: "machine" "u64_decidable_equality" Global;
-    MachineU64Addition: "machine" "u64_addition" Global;
-    MachineU64Subtraction: "machine" "u64_subtraction" Global;
-    MachineU64Multiplication: "machine" "u64_multiplication" Global;
-    MachineU64Division: "machine" "u64_division" Global;
-    MachineU64Remainder: "machine" "u64_remainder" Global;
-    MachineI8Order: "machine" "i8_order" Global;
-    MachineI8DecidableOrder: "machine" "i8_decidable_order" Global;
-    MachineI8DecidableEquality: "machine" "i8_decidable_equality" Global;
-    MachineI8Addition: "machine" "i8_addition" Global;
-    MachineI8Subtraction: "machine" "i8_subtraction" Global;
-    MachineI8Multiplication: "machine" "i8_multiplication" Global;
-    MachineI8Division: "machine" "i8_division" Global;
-    MachineI8Remainder: "machine" "i8_remainder" Global;
-    MachineI16Order: "machine" "i16_order" Global;
-    MachineI16DecidableOrder: "machine" "i16_decidable_order" Global;
-    MachineI16DecidableEquality: "machine" "i16_decidable_equality" Global;
-    MachineI16Addition: "machine" "i16_addition" Global;
-    MachineI16Subtraction: "machine" "i16_subtraction" Global;
-    MachineI16Multiplication: "machine" "i16_multiplication" Global;
-    MachineI16Division: "machine" "i16_division" Global;
-    MachineI16Remainder: "machine" "i16_remainder" Global;
-    MachineI32Order: "machine" "i32_order" Global;
-    MachineI32DecidableOrder: "machine" "i32_decidable_order" Global;
-    MachineI32DecidableEquality: "machine" "i32_decidable_equality" Global;
-    MachineI32Addition: "machine" "i32_addition" Global;
-    MachineI32Subtraction: "machine" "i32_subtraction" Global;
-    MachineI32Multiplication: "machine" "i32_multiplication" Global;
-    MachineI32Division: "machine" "i32_division" Global;
-    MachineI32Remainder: "machine" "i32_remainder" Global;
-    MachineI64Order: "machine" "i64_order" Global;
-    MachineI64DecidableOrder: "machine" "i64_decidable_order" Global;
-    MachineI64DecidableEquality: "machine" "i64_decidable_equality" Global;
-    MachineI64Addition: "machine" "i64_addition" Global;
-    MachineI64Subtraction: "machine" "i64_subtraction" Global;
-    MachineI64Multiplication: "machine" "i64_multiplication" Global;
-    MachineI64Division: "machine" "i64_division" Global;
-    MachineI64Remainder: "machine" "i64_remainder" Global;
-    FloatsF32Addition: "floats" "f32_addition" Global;
-    FloatsF32Subtraction: "floats" "f32_subtraction" Global;
-    FloatsF32Multiplication: "floats" "f32_multiplication" Global;
-    FloatsF32Division: "floats" "f32_division" Global;
-    FloatsF64Addition: "floats" "f64_addition" Global;
-    FloatsF64Subtraction: "floats" "f64_subtraction" Global;
-    FloatsF64Multiplication: "floats" "f64_multiplication" Global;
-    FloatsF64Division: "floats" "f64_division" Global;
+    PreludeNatOrder: "prelude" "order_of_natural" Global;
+    PreludeNatAddition: "prelude" "addition_of_natural" Global;
+    PreludeNatSubtraction: "prelude" "subtraction_of_natural" Global;
+    PreludeNatMultiplication: "prelude" "multiplication_of_natural" Global;
+    PreludeNatDivision: "prelude" "division_of_natural" Global;
+    PreludeNatRemainder: "prelude" "remainder_of_natural" Global;
+    PreludeIntOrder: "prelude" "order_of_integer" Global;
+    PreludeIntAddition: "prelude" "addition_of_integer" Global;
+    PreludeIntSubtraction: "prelude" "subtraction_of_integer" Global;
+    PreludeIntMultiplication: "prelude" "multiplication_of_integer" Global;
+    PreludeIntDivision: "prelude" "division_of_integer" Global;
+    PreludeIntRemainder: "prelude" "remainder_of_integer" Global;
+    MemoryPartAddition: "memory" "addition_of_part" Global;
+    MemoryPartMultiplication: "memory" "multiplication_of_part" Global;
+    MachineU8Order: "machine" "order_of_u8" Global;
+    MachineU8DecidableOrder: "machine" "decidable_order_of_u8" Global;
+    MachineU8DecidableEquality: "machine" "decidable_equality_of_u8" Global;
+    MachineU8Addition: "machine" "addition_of_u8" Global;
+    MachineU8Subtraction: "machine" "subtraction_of_u8" Global;
+    MachineU8Multiplication: "machine" "multiplication_of_u8" Global;
+    MachineU8Division: "machine" "division_of_u8" Global;
+    MachineU8Remainder: "machine" "remainder_of_u8" Global;
+    MachineU16Order: "machine" "order_of_u16" Global;
+    MachineU16DecidableOrder: "machine" "decidable_order_of_u16" Global;
+    MachineU16DecidableEquality: "machine" "decidable_equality_of_u16" Global;
+    MachineU16Addition: "machine" "addition_of_u16" Global;
+    MachineU16Subtraction: "machine" "subtraction_of_u16" Global;
+    MachineU16Multiplication: "machine" "multiplication_of_u16" Global;
+    MachineU16Division: "machine" "division_of_u16" Global;
+    MachineU16Remainder: "machine" "remainder_of_u16" Global;
+    MachineU32Order: "machine" "order_of_u32" Global;
+    MachineU32DecidableOrder: "machine" "decidable_order_of_u32" Global;
+    MachineU32DecidableEquality: "machine" "decidable_equality_of_u32" Global;
+    MachineU32Addition: "machine" "addition_of_u32" Global;
+    MachineU32Subtraction: "machine" "subtraction_of_u32" Global;
+    MachineU32Multiplication: "machine" "multiplication_of_u32" Global;
+    MachineU32Division: "machine" "division_of_u32" Global;
+    MachineU32Remainder: "machine" "remainder_of_u32" Global;
+    MachineU64Order: "machine" "order_of_u64" Global;
+    MachineU64DecidableOrder: "machine" "decidable_order_of_u64" Global;
+    MachineU64DecidableEquality: "machine" "decidable_equality_of_u64" Global;
+    MachineU64Addition: "machine" "addition_of_u64" Global;
+    MachineU64Subtraction: "machine" "subtraction_of_u64" Global;
+    MachineU64Multiplication: "machine" "multiplication_of_u64" Global;
+    MachineU64Division: "machine" "division_of_u64" Global;
+    MachineU64Remainder: "machine" "remainder_of_u64" Global;
+    MachineI8Order: "machine" "order_of_i8" Global;
+    MachineI8DecidableOrder: "machine" "decidable_order_of_i8" Global;
+    MachineI8DecidableEquality: "machine" "decidable_equality_of_i8" Global;
+    MachineI8Addition: "machine" "addition_of_i8" Global;
+    MachineI8Subtraction: "machine" "subtraction_of_i8" Global;
+    MachineI8Multiplication: "machine" "multiplication_of_i8" Global;
+    MachineI8Division: "machine" "division_of_i8" Global;
+    MachineI8Remainder: "machine" "remainder_of_i8" Global;
+    MachineI16Order: "machine" "order_of_i16" Global;
+    MachineI16DecidableOrder: "machine" "decidable_order_of_i16" Global;
+    MachineI16DecidableEquality: "machine" "decidable_equality_of_i16" Global;
+    MachineI16Addition: "machine" "addition_of_i16" Global;
+    MachineI16Subtraction: "machine" "subtraction_of_i16" Global;
+    MachineI16Multiplication: "machine" "multiplication_of_i16" Global;
+    MachineI16Division: "machine" "division_of_i16" Global;
+    MachineI16Remainder: "machine" "remainder_of_i16" Global;
+    MachineI32Order: "machine" "order_of_i32" Global;
+    MachineI32DecidableOrder: "machine" "decidable_order_of_i32" Global;
+    MachineI32DecidableEquality: "machine" "decidable_equality_of_i32" Global;
+    MachineI32Addition: "machine" "addition_of_i32" Global;
+    MachineI32Subtraction: "machine" "subtraction_of_i32" Global;
+    MachineI32Multiplication: "machine" "multiplication_of_i32" Global;
+    MachineI32Division: "machine" "division_of_i32" Global;
+    MachineI32Remainder: "machine" "remainder_of_i32" Global;
+    MachineI64Order: "machine" "order_of_i64" Global;
+    MachineI64DecidableOrder: "machine" "decidable_order_of_i64" Global;
+    MachineI64DecidableEquality: "machine" "decidable_equality_of_i64" Global;
+    MachineI64Addition: "machine" "addition_of_i64" Global;
+    MachineI64Subtraction: "machine" "subtraction_of_i64" Global;
+    MachineI64Multiplication: "machine" "multiplication_of_i64" Global;
+    MachineI64Division: "machine" "division_of_i64" Global;
+    MachineI64Remainder: "machine" "remainder_of_i64" Global;
+    FloatsF32Addition: "floats" "addition_of_f32" Global;
+    FloatsF32Subtraction: "floats" "subtraction_of_f32" Global;
+    FloatsF32Multiplication: "floats" "multiplication_of_f32" Global;
+    FloatsF32Division: "floats" "division_of_f32" Global;
+    FloatsF64Addition: "floats" "addition_of_f64" Global;
+    FloatsF64Subtraction: "floats" "subtraction_of_f64" Global;
+    FloatsF64Multiplication: "floats" "multiplication_of_f64" Global;
+    FloatsF64Division: "floats" "division_of_f64" Global;
 }
 
 impl Known {
@@ -1791,7 +1791,7 @@ mod tests {
         }
     }
 
-    /// A group is read by `globals` or by `ctors`, which see only names of
+    /// A group is read by `globals` or by `constructors`, which see only names of
     /// that kind.
     #[test]
     fn a_group_holds_names_of_one_kind() {
@@ -1847,7 +1847,7 @@ mod tests {
     #[test]
     fn a_name_is_found_by_its_file_and_its_name() {
         assert_eq!(Known::of("memory", "deallocate"), Some(Known::MemoryFree));
-        assert_eq!(Known::of("memory", "Alloc"), Some(Known::MemoryAlloc));
+        assert_eq!(Known::of("memory", "Allocation"), Some(Known::MemoryAlloc));
         assert_eq!(
             Known::of("memory", "allocate"),
             Some(Known::MemoryAllocFunction)

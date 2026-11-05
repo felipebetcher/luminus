@@ -1,4 +1,4 @@
 // The first module that exports `size`.
 
-pub size = Type;
-pub first = Type;
+public size = Type;
+public first = Type;

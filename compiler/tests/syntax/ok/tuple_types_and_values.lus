@@ -5,19 +5,19 @@
 // arguments, bare or as `name = e`. A tuple pattern takes fields, bare or
 // as `name = pattern`.
 
-pub Range = (low: u64, high: u64);
-pub Sized = (n: Nat, items: Array(u64, n));
+public Range = (low: u64, high: u64);
+public Sized = (n: Natural, items: Array(u64, n));
 
-pub make = function (a: u64, b: u64) -> Range {
+public make = function (a: u64, b: u64) -> Range {
     (low = a, high = b)
 };
 
-pub swap = function (p: (x: u64, y: u64)) -> (x: u64, y: u64) {
+public swap = function (p: (x: u64, y: u64)) -> (x: u64, y: u64) {
     (x, y) = p;
     (x = y, y = x)
 };
 
-pub nested = function (a: u64, b: u64, c: u64) -> u64 {
+public nested = function (a: u64, b: u64, c: u64) -> u64 {
     ((first, second), third) = ((a, b), c);
     (low = lower, high) = make(a = first, b = second);
     lower + high + third

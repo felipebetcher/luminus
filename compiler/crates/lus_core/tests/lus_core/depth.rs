@@ -42,7 +42,7 @@ fn reached<'r>(cx: &mut Cx<'r>, types: &[TermId], ty: TermId) -> Vec<Reach<'r>> 
     .0
 }
 
-/// The library a test needs: `Nat`, `depth`, a thread, `Bound` with `.At`,
+/// The library a test needs: `Natural`, `depth`, a thread, `Bound` with `.At`,
 /// `Mask`, `Invariant` and a token. It gives the terms of `Mask(thread,
 /// bound)` at a bound, of `Invariant(P)` at a content, and of the token.
 struct Library {
@@ -63,7 +63,7 @@ impl Library {
 
 fn library(b: &mut Builder) -> Library {
     let erased = b.sort_of(SortClass::Zero);
-    let nat = b.declare("Nat", erased);
+    let nat = b.declare("Natural", erased);
     let nat = b.global(nat);
     let any = b.sort();
     let of = b.erased("P", any);

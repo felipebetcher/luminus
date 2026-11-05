@@ -21,12 +21,12 @@ fn accepted(text: &str) -> Out {
 #[test]
 fn a_match_on_a_key_is_decided_in_each_copy() {
     accepted(
-        "pub first = function (width: const Width) -> (x: Integer(.Unsigned, width)) {\n\
+        "public first = function (width: constant Width) -> (x: MachineInteger(.Unsigned, width)) {\n\
          \x20   match width {\n\
-         \x20       .W8 { (x = 3) }\n\
-         \x20       .W16 { (x = 4) }\n\
-         \x20       .W32 { (x = 5) }\n\
-         \x20       .W64 { (x = 6) }\n\
+         \x20       .Bits8 { (x = 3) }\n\
+         \x20       .Bits16 { (x = 4) }\n\
+         \x20       .Bits32 { (x = 5) }\n\
+         \x20       .Bits64 { (x = 6) }\n\
          \x20   }\n\
          };\n",
     );
@@ -36,10 +36,10 @@ fn a_match_on_a_key_is_decided_in_each_copy() {
 #[test]
 fn a_literal_at_the_sign_and_the_width_of_keys_is_one_per_copy() {
     accepted(
-        "pub zero = function (sign: const Sign, width: const Width) -> (x: Integer(sign, width)) {\n\
+        "public zero = function (sign: constant Sign, width: constant Width) -> (x: MachineInteger(sign, width)) {\n\
          \x20   (x = 0)\n\
          };\n\
-         pub low = function (width: const Width) -> (x: Integer(.Signed, width)) {\n\
+         public low = function (width: constant Width) -> (x: MachineInteger(.Signed, width)) {\n\
          \x20   (x = -100)\n\
          };\n",
     );
@@ -50,14 +50,14 @@ fn a_literal_at_the_sign_and_the_width_of_keys_is_one_per_copy() {
 #[test]
 fn a_literal_at_a_key_fits_every_type_the_key_gives() {
     let out = run_main(
-        "pub big = function (width: const Width) -> (x: Integer(.Unsigned, width)) {\n\
+        "public big = function (width: constant Width) -> (x: MachineInteger(.Unsigned, width)) {\n\
          \x20   (x = 300)\n\
          };\n",
     );
     assert_eq!(out.codes, vec!["LUS2015".to_string()], "{}", out.text);
     assert!(out.text.contains("does not fit `u8`"), "{}", out.text);
     let out = run_main(
-        "pub minus = function (sign: const Sign) -> (x: Integer(sign, .W32)) {\n\
+        "public minus = function (sign: constant Sign) -> (x: MachineInteger(sign, .Bits32)) {\n\
          \x20   (x = -1)\n\
          };\n",
     );
@@ -69,29 +69,29 @@ fn a_literal_at_a_key_fits_every_type_the_key_gives() {
 #[test]
 fn a_literal_at_a_sign_that_is_no_key_cannot_be_typed() {
     let out = run_main(
-        "pub zero = function (sign: Sign) -> (x: ghost Integer(sign, .W32)) {\n\
+        "public zero = function (sign: Sign) -> (x: ghost MachineInteger(sign, .Bits32)) {\n\
          \x20   (x = 0)\n\
          };\n",
     );
     assert_eq!(out.codes, vec!["LUS2002".to_string()], "{}", out.text);
 }
 
-/// `.ref` of a key is the address of its value in read-only static data,
+/// `.pointer` of a key is the address of its value in read-only static data,
 /// read through its `Frozen` (`lang.md` 2.15). Two of one key are one
 /// address.
 #[test]
 fn the_address_of_a_key_holds_its_value() {
     accepted(
-        "(Ref) = std.memory;\n\
-         pub read = function (n: const u64) -> (got: u64, same: got == n) {\n\
-         \x20   p = n.ref;\n\
-         \x20   (got = p.deref)\n\
+        "(Pointer) = std.memory;\n\
+         public read = function (n: constant u64) -> (got: u64, same: got == n) {\n\
+         \x20   p = n.pointer;\n\
+         \x20   (got = p.dereference)\n\
          };\n\
-         pub twice = function (n: const u64) -> u64 {\n\
-         \x20   p = n.ref;\n\
-         \x20   q = n.ref;\n\
-         \x20   one: Equal(p, q) = .Refl;\n\
-         \x20   p.deref\n\
+         public twice = function (n: constant u64) -> u64 {\n\
+         \x20   p = n.pointer;\n\
+         \x20   q = n.pointer;\n\
+         \x20   one: Equal(p, q) = .Reflexivity;\n\
+         \x20   p.dereference\n\
          };\n",
     );
 }
@@ -100,15 +100,15 @@ fn the_address_of_a_key_holds_its_value() {
 #[test]
 fn the_address_of_a_local_constant_and_of_a_field_of_a_key() {
     accepted(
-        "(Ref) = std.memory;\n\
-         pub local = function (a: u64) -> (got: u64, same: got == 40) {\n\
-         \x20   k: const u64 = 40;\n\
-         \x20   q = k.ref;\n\
-         \x20   (got = q.deref)\n\
+        "(Pointer) = std.memory;\n\
+         public local = function (a: u64) -> (got: u64, same: got == 40) {\n\
+         \x20   k: constant u64 = 40;\n\
+         \x20   q = k.pointer;\n\
+         \x20   (got = q.dereference)\n\
          };\n\
-         pub right = function (pair: const (left: u64, right: u64)) -> (got: u64, same: got == pair.right) {\n\
-         \x20   q = pair.right.ref;\n\
-         \x20   (got = q.deref)\n\
+         public right = function (pair: constant (left: u64, right: u64)) -> (got: u64, same: got == pair.right) {\n\
+         \x20   q = pair.right.pointer;\n\
+         \x20   (got = q.dereference)\n\
          };\n",
     );
 }

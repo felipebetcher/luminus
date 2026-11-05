@@ -5,7 +5,7 @@
 //! written with, by an evaluation that knows nothing of the problem.
 //!
 //! The fixture declares what `memory.lus` declares of parts: `Part`,
-//! `part_sum`, `part_half`, `part_of`, `PartLe` and `PartLt`, all with no
+//! `part_sum`, `part_half`, `part_product`, `PartLessOrEqual` and `PartLess`, all with no
 //! body, and `size` and `Array` for the two facts of the size of an array.
 //! Every goal stands under the same six names: three parts `p`, `q` and `r`,
 //! a type `T`, and two numbers `n` and `m`.
@@ -61,14 +61,14 @@ impl Fixture {
         let mut p = Prelude::new(true);
         let nat_ty = p.nat_ty;
 
-        // Le = type (m: Nat, n: Nat) { .. }; Lt(m, n) = Le(succ(m), n).
+        // NaturalLessOrEqual = type (m: Natural, n: Natural) { .. }; NaturalLess(m, n) = NaturalLessOrEqual(succ(m), n).
         let m = p.b.binder(Mark::Many, "m", nat_ty);
         let n = p.b.binder(Mark::Many, "n", nat_ty);
-        let le_con = p.b.declare_type("Le", &[m, n], &[]);
+        let le_con = p.b.declare_type("NaturalLessOrEqual", &[m, n], &[]);
         let sort = p.b.sort();
         let ty = p.b.pi(&[m, n], sort);
         let body = p.b.type_con(le_con);
-        let le = p.b.define("Le", ty, body);
+        let le = p.b.define("NaturalLessOrEqual", ty, body);
         let sort = p.b.sort();
         let ty = p.b.pi(&[m, n], sort);
         let head = p.b.global(le);
@@ -77,9 +77,9 @@ impl Fixture {
         let big = p.b.var(0);
         let body = p.b.app(head, &[small, big]);
         let body = p.b.lam(&[m, n], body);
-        let lt = p.b.define("Lt", ty, body);
+        let lt = p.b.define("NaturalLess", ty, body);
 
-        // Eq = type (T: Type, left: T, right: T) { Refl };
+        // Eq = type (T: Type, left: T, right: T) { Reflexivity };
         let sort = p.b.sort();
         let ty_param = p.b.binder(Mark::Many, "T", sort);
         let first = p.b.var(0);
@@ -114,18 +114,18 @@ impl Fixture {
         let ty = p.b.pi(&[one, other], part_ty);
         let part_sum = p.b.declare("part_sum", ty);
         let ty = p.b.pi(&[one, other], part_ty);
-        let part_of = p.b.declare("part_of", ty);
+        let part_of = p.b.declare("part_product", ty);
         let ty = p.b.pi(&[one], part_ty);
         let part_half = p.b.declare("part_half", ty);
         let sort = p.b.sort();
         let ty = p.b.pi(&[one, other], sort);
-        let part_le = p.b.declare("PartLe", ty);
+        let part_le = p.b.declare("PartLessOrEqual", ty);
         let sort = p.b.sort();
         let ty = p.b.pi(&[one, other], sort);
-        let part_lt = p.b.declare("PartLt", ty);
+        let part_lt = p.b.declare("PartLess", ty);
 
-        // extern size: function (T: Type) -> Nat;
-        // extern Array: function (T: Type, n: Nat) -> Type;
+        // extern size: function (T: Type) -> Natural;
+        // extern Array: function (T: Type, n: Natural) -> Type;
         let sort = p.b.sort();
         let measured = p.b.binder(Mark::Many, "T", sort);
         let ty = p.b.pi(&[measured], nat_ty);
@@ -213,7 +213,7 @@ impl Fixture {
         }
     }
 
-    /// `Lt(0, n)` over `Nat`.
+    /// `NaturalLess(0, n)` over `Natural`.
     fn above_zero(&mut self, n: TermId) -> TermId {
         let zero = self.p.b.nat_lit(0);
         self.p.call(self.lt, &[zero, n])
@@ -251,7 +251,7 @@ enum Part {
     Sum(Box<Part>, Box<Part>),
     /// `part_half(p)`.
     Half(Box<Part>),
-    /// `part_of(outer, inner)`.
+    /// `part_product(outer, inner)`.
     Of(Box<Part>, Box<Part>),
 }
 
@@ -517,7 +517,7 @@ fn two_halves_are_the_whole() {
 
 #[test]
 fn a_part_at_most_one_beside_a_sum_above_one_leaves_the_other_above_zero_and_more() {
-    // `PartLe(p, 1)` and `PartLt(1, part_sum(p, q))`: `q` is above `1 - p`,
+    // `PartLessOrEqual(p, 1)` and `PartLess(1, part_sum(p, q))`: `q` is above `1 - p`,
     // so half of `p` and `q` together are above a half.
     let hypotheses = [
         Prop::Le(name(P), lit(1, 1)),
@@ -557,7 +557,7 @@ fn a_half_by_a_product_is_the_half() {
 
 #[test]
 fn a_product_of_two_parts_is_one_unknown_wherever_it_is_met() {
-    // `PartLe(part_of(p, q), r)` gives that half the product is below `r`:
+    // `PartLessOrEqual(part_product(p, q), r)` gives that half the product is below `r`:
     // the product is above zero, and it is the same unknown in both.
     let hypotheses = [Prop::Le(of(name(P), name(Q)), name(R))];
     proved(Prop::Lt(half(of(name(P), name(Q))), name(R)), &hypotheses);
@@ -587,14 +587,14 @@ fn two_parts_that_differ_are_told_apart() {
 
 #[test]
 fn a_goal_that_fails_gives_the_part_that_breaks_it() {
-    // `PartLe(p, 1/2)` does not give `PartLt(p, 1/2)`: `p` is a half.
+    // `PartLessOrEqual(p, 1/2)` does not give `PartLess(p, 1/2)`: `p` is a half.
     let given = fails(
         Prop::Lt(name(P), lit(1, 2)),
         &[Prop::Le(name(P), lit(1, 2))],
     );
     let p = given.names.get(&P).map(Rational::to_string);
     assert_eq!(p.as_deref(), Some("1/2"));
-    // It does give `PartLe(p, 1)`.
+    // It does give `PartLessOrEqual(p, 1)`.
     proved(
         Prop::Le(name(P), lit(1, 1)),
         &[Prop::Le(name(P), lit(1, 2))],
@@ -614,7 +614,7 @@ fn an_order_of_two_literals_is_decided_as_it_stands() {
 
 // ---- the size of an array -------------------------------------------------------
 
-/// A goal over `Nat` under hypotheses, each made with the fixture, decided.
+/// A goal over `Natural` under hypotheses, each made with the fixture, decided.
 /// True when it is proved.
 fn sizes_proved(make: impl Fn(&mut Fixture) -> (TermId, Vec<TermId>)) -> bool {
     let region = Region::new();

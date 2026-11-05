@@ -45,11 +45,11 @@ whole = function (x: u32) -> u32 {
     x / 10 * 10 + x % 10
 };
 
-middle = function (low: u64, high: u64, ordered: nat(low) <= nat(high)) -> u64 {
+middle = function (low: u64, high: u64, ordered: natural(low) <= natural(high)) -> u64 {
     low + { high - low } / 2
 };
 
-negate = function (x: i8, above: int_low(.W8) < x) -> i8 {
+negation = function (x: i8, above: integer_low(.Bits8) < x) -> i8 {
     0 - x
 };
 
@@ -67,14 +67,14 @@ half_up = function (x: i32) -> i32 {
 // Every value of an i32 is one of an i64, so the conversion owes nothing that
 // the bounds of an i32 do not give.
 double = function (x: i32) -> i64 {
-    (to = wide) = convert(x, sign = .Signed, width = .W64);
+    (to = wide) = convert(x, sign = .Signed, width = .Bits64);
     wide + wide
 };
 
-// A length that C gave as an `int`, as an index: it fits where it is not
+// A length that C gave as an `integer`, as an index: it fits where it is not
 // below zero, which `some` says.
-index_of = function (count: i32, some: 0 <= int(count)) -> u64 {
-    (to = index) = convert(x = count, sign = .Unsigned, width = .W64);
+index_of = function (count: i32, some: 0 <= integer(count)) -> u64 {
+    (to = index) = convert(x = count, sign = .Unsigned, width = .Bits64);
     index
 };
 
@@ -104,7 +104,7 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
         .Yes { }
         .No { puts(text = "u64 is wrong"); }
     };
-    match negate(x = tiny[0]) == 5 {
+    match negation(x = tiny[0]) == 5 {
         .Yes { }
         .No { puts(text = "i8 is wrong"); }
     };
@@ -123,17 +123,17 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     };
 
     // A u8 as a u64, and a u64 as a u16: 300 fits 16 bits, and does not fit 8.
-    (to = wide) = convert(x = bytes[0], sign = .Unsigned, width = .W64);
+    (to = wide) = convert(x = bytes[0], sign = .Unsigned, width = .Bits64);
     match wide == 202 {
         .Yes { }
         .No { puts(text = "convert to a wider type is wrong"); }
     };
-    (to = small) = convert(x = longs[2], sign = .Unsigned, width = .W16);
+    (to = small) = convert(x = longs[2], sign = .Unsigned, width = .Bits16);
     match small == 300 {
         .Yes { }
         .No { puts(text = "convert to a narrower type is wrong"); }
     };
-    match checked_convert(x = longs[2], sign = .Unsigned, width = .W8) {
+    match checked_convert(x = longs[2], sign = .Unsigned, width = .Bits8) {
         .Some { puts(text = "convert_checked is wrong"); }
         .None { }
     };
@@ -144,11 +144,11 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
         .Yes { }
         .No { puts(text = "convert to another sign is wrong"); }
     };
-    match checked_convert(x = odd[0], sign = .Unsigned, width = .W8) {
+    match checked_convert(x = odd[0], sign = .Unsigned, width = .Bits8) {
         .Some { puts(text = "convert_checked of a value below zero is wrong"); }
         .None { }
     };
-    (to = cut) = wrapping_convert(x = odd[0], sign = .Unsigned, width = .W8);
+    (to = cut) = wrapping_convert(x = odd[0], sign = .Unsigned, width = .Bits8);
     match cut == 249 {
         .Yes { }
         .No { puts(text = "convert_wrap is wrong"); }

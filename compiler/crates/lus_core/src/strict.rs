@@ -1,4 +1,4 @@
-//! The strict evaluator of `const` (`lang.md` 2.15): a closed term is run
+//! The strict evaluator of `constant` (`lang.md` 2.15): a closed term is run
 //! to its value form, as the machine would run it, and the value is written
 //! back as a term.
 //!
@@ -40,7 +40,7 @@
 //! calling a tracked function, which runs nothing, take none. Past the
 //! limit the evaluation is cut short, which is a limit of the compiler and
 //! not an error of the program (LUS9005). A head that stops the evaluation
-//! is named: a runtime variable, an `extern` with no equation, a definition
+//! is named: a runtime variable, an `external` with no equation, a definition
 //! that may not end, a function that needs a cell.
 
 use std::cell::{Cell, OnceCell, RefCell};
@@ -65,7 +65,7 @@ use crate::value::{Args, Closure, Elim, Env, Head, Lazy, Spine, UnfoldHead, Valu
 
 mod memory;
 
-/// How many steps a `const` may take before it is cut short (`lang.md`
+/// How many steps a `constant` may take before it is cut short (`lang.md`
 /// 2.15).
 pub const STEP_LIMIT: u64 = 10_000_000;
 
@@ -74,12 +74,12 @@ pub const STEP_LIMIT: u64 = 10_000_000;
 /// count, so a loop of any length stays at one level.
 pub const NESTING_LIMIT: u32 = 2_000;
 
-/// The head a `const` stopped at (`lang.md` 2.15, LUS2029).
+/// The head a `constant` stopped at (`lang.md` 2.15, LUS2029).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Stuck {
-    /// A variable of the scope the `const` stands in, by its level.
+    /// A variable of the scope the `constant` stands in, by its level.
     Var(Lvl),
-    /// An `extern` function with no equation.
+    /// An `external` function with no equation.
     Extern(GlobalId),
     /// A definition that may not end (`lang.md` 2.8).
     MayNotEnd(GlobalId),
@@ -113,7 +113,7 @@ pub enum Stop {
 /// The limit a strict evaluation reached (`lang.md` 2.15, section 8).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Limit {
-    /// More steps than the scope allows, [`STEP_LIMIT`] for a `const`.
+    /// More steps than the scope allows, [`STEP_LIMIT`] for a `constant`.
     Steps,
     /// More than [`NESTING_LIMIT`] calls nested that are not in tail
     /// position.
@@ -322,7 +322,7 @@ enum Slot<'r> {
 enum Make {
     /// The value of the term.
     Value,
-    /// The proof of a hypothesis of a branch, whose type the term is: `.Refl`,
+    /// The proof of a hypothesis of a branch, whose type the term is: `.Reflexivity`,
     /// as the lazy evaluator gives it (`lang.md` 2.6).
     Refl,
     /// A field of the value of the term, by its number and its name: what a
@@ -863,7 +863,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
         }
         let mut found = self.class_by_head_at(ty, &mut Vec::new(), 0)?;
         // A type that names no variable is the same value wherever it is
-        // read, and so is its class: `Integer(Unsigned, W64)`, whose head
+        // read, and so is its class: `MachineInteger(Unsigned, Bits64)`, whose head
         // is a `match` on the width, is read once.
         // A meta names its scope, which no depth reaches here, so a type
         // with one is never read as closed.
@@ -908,9 +908,9 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
             Term::TypeCon(id) => former(id),
             Term::App(head, args) => match store.term(head) {
                 Some(Term::TypeCon(id)) => former(id),
-                // A function that gives a type, `Lt`, has the class of the
+                // A function that gives a type, `NaturalLess`, has the class of the
                 // type its body gives when that body's head says it, whatever
-                // the arguments. One that does not reduce, as `Integer`, has
+                // the arguments. One that does not reduce, as `MachineInteger`, has
                 // the class of the sort its type ends in.
                 Some(Term::Global(id)) => {
                     let decl = signature.global(id).ok_or(CoreError::BadId)?;
@@ -944,7 +944,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                 _ => Ok(None),
             },
             // A `match` has the class its branches share, whichever one it
-            // takes: `Integer(sign, width)` is a word of some width.
+            // takes: `MachineInteger(sign, width)` is a word of some width.
             Term::Match(id) => {
                 let data = store.match_data(id).ok_or(CoreError::BadId)?;
                 let bodies: Vec<TermId> = store
@@ -1202,7 +1202,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                 | Term::Decided(_)
                 | Term::Ap(_)
                 // An array type and a built-in form of memory evaluate as
-                // erased evaluation has them. A `const` is its value form.
+                // erased evaluation has them. A `constant` is its value form.
                 | Term::Array(..)
                 | Term::Form(_)
                 | Term::Const(..) => return Ok(Next::Done(self.lazy(&vars, term)?)),
@@ -2138,7 +2138,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
     }
 
     /// A value a function captures: a runtime variable of the scope in what
-    /// runs of it stops the `const` there. A lazy value, a proof or a type
+    /// runs of it stops the `constant` there. A lazy value, a proof or a type
     /// is erased and captured freely.
     fn captured(&mut self, value: Value<'r>, todo: &mut Vec<Look<'r>>) -> Result<(), Stop> {
         match value {

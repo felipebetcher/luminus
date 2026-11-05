@@ -153,7 +153,7 @@ struct Places {
 enum Back {
     /// The function gives nothing back.
     None,
-    /// One leaf, an `Int` or a variant with no field comes back in a register.
+    /// One leaf, an `Integer` or a variant with no field comes back in a register.
     Direct(CType),
     /// The words of a struct come back in registers and are written into the
     /// block of memory its leaves are then read out of.
@@ -2815,7 +2815,7 @@ impl<'a> Func<'a> {
 
     /// Writes the leaves of one struct argument into its block of memory, each
     /// at the offset `layout.rs` gives it. A leaf that is a variant goes in by
-    /// the same `Op::Store` that writes a variant in memory (`llvm::memory`),
+    /// the same `Operation::Store` that writes a variant in memory (`llvm::memory`),
     /// which is the layout C reads.
     fn write_struct(
         &mut self,

@@ -6,6 +6,6 @@
 // The error names the result and says why its type has a size.
 // The marker is on the declaration.
 
-pub Heap = linear type { Heap };
+public Heap = linear type { Heap };
 
-pub extern fresh: ghost function (heap: Heap) -> u64;   //~ ERROR LUS6001
+public external fresh: ghost function (heap: Heap) -> u64;   //~ ERROR LUS6001

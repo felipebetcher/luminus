@@ -1,4 +1,4 @@
-// Two `pub` names. `new` is one edit from `nw` and `get` is three.
+// Two `public` names. `new` is one edit from `nw` and `get` is three.
 
-pub new = Type;
-pub get = Type;
+public new = Type;
+public get = Type;

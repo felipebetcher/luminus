@@ -93,15 +93,15 @@ pub enum TokenKind {
     KwLoop,
     /// `unbounded`
     KwUnbounded,
-    /// `pub`
+    /// `public`
     KwPub,
-    /// `extern`
+    /// `external`
     KwExtern,
     /// `self`, the innermost function or loop.
     KwSelf,
     /// `Self`, the innermost type.
     KwSelfType,
-    /// `const`
+    /// `constant`
     KwConst,
     /// `free`, the word of a value in the program that is used any number
     /// of times.
@@ -112,13 +112,13 @@ pub enum TokenKind {
     KwGhost,
     /// `tracked`, the word of what is owned out of the program.
     KwTracked,
-    /// `prop`, the word of a claim, written before `type` or `Type`.
+    /// `proposition`, the word of a claim, written before `type` or `Type`.
     KwProp,
-    /// `ref`
+    /// `pointer`
     KwRef,
-    /// `mut`
+    /// `mutable`
     KwMut,
-    /// `deref`, the step to the cell an address points to.
+    /// `dereference`, the step to the cell an address points to.
     KwDeref,
     /// `async`, the mark of a function whose body stops and is resumed.
     KwAsync,
@@ -148,19 +148,19 @@ const RESERVED: [(&str, TokenKind); 23] = [
     ("else", TokenKind::KwElse),
     ("loop", TokenKind::KwLoop),
     ("unbounded", TokenKind::KwUnbounded),
-    ("pub", TokenKind::KwPub),
-    ("extern", TokenKind::KwExtern),
+    ("public", TokenKind::KwPub),
+    ("external", TokenKind::KwExtern),
     ("self", TokenKind::KwSelf),
     ("Self", TokenKind::KwSelfType),
-    ("const", TokenKind::KwConst),
+    ("constant", TokenKind::KwConst),
     ("free", TokenKind::KwFree),
     ("linear", TokenKind::KwLinear),
     ("ghost", TokenKind::KwGhost),
     ("tracked", TokenKind::KwTracked),
-    ("prop", TokenKind::KwProp),
-    ("ref", TokenKind::KwRef),
-    ("mut", TokenKind::KwMut),
-    ("deref", TokenKind::KwDeref),
+    ("proposition", TokenKind::KwProp),
+    ("pointer", TokenKind::KwRef),
+    ("mutable", TokenKind::KwMut),
+    ("dereference", TokenKind::KwDeref),
     ("async", TokenKind::KwAsync),
     ("await", TokenKind::KwAwait),
 ];
@@ -328,19 +328,19 @@ impl TokenKind {
             TokenKind::KwElse => "`else`",
             TokenKind::KwLoop => "`loop`",
             TokenKind::KwUnbounded => "`unbounded`",
-            TokenKind::KwPub => "`pub`",
-            TokenKind::KwExtern => "`extern`",
+            TokenKind::KwPub => "`public`",
+            TokenKind::KwExtern => "`external`",
             TokenKind::KwSelf => "`self`",
             TokenKind::KwSelfType => "`Self`",
-            TokenKind::KwConst => "`const`",
+            TokenKind::KwConst => "`constant`",
             TokenKind::KwFree => "`free`",
             TokenKind::KwLinear => "`linear`",
             TokenKind::KwGhost => "`ghost`",
             TokenKind::KwTracked => "`tracked`",
-            TokenKind::KwProp => "`prop`",
-            TokenKind::KwRef => "`ref`",
-            TokenKind::KwMut => "`mut`",
-            TokenKind::KwDeref => "`deref`",
+            TokenKind::KwProp => "`proposition`",
+            TokenKind::KwRef => "`pointer`",
+            TokenKind::KwMut => "`mutable`",
+            TokenKind::KwDeref => "`dereference`",
             TokenKind::KwAsync => "`async`",
             TokenKind::KwAwait => "`await`",
             TokenKind::Name

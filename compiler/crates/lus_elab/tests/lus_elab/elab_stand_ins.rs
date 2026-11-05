@@ -22,15 +22,15 @@ fn one(code: &str, by: &str) -> Vec<(String, String)> {
 
 #[test]
 fn a_constant_type_away_from_the_head_of_a_binder_is_a_prefix_out_of_place() {
-    // `const T` stands at the head of a binder's type or of a result
+    // `constant T` stands at the head of a binder's type or of a result
     // (`lang.md` 2.15).
-    assert_eq!(owed("pub Fixed = const Nat;\n"), one("LUS2018", ""));
+    assert_eq!(owed("public Fixed = constant Natural;\n"), one("LUS2018", ""));
 }
 
 #[test]
 fn a_deref_is_a_field_that_no_type_has_yet() {
     assert_eq!(
-        owed("pub f = function (x: Nat) -> Nat { x.deref };\n"),
+        owed("public f = function (x: Natural) -> Natural { x.dereference };\n"),
         one("LUS2011", "")
     );
 }
@@ -38,7 +38,7 @@ fn a_deref_is_a_field_that_no_type_has_yet() {
 #[test]
 fn a_write_to_a_local_is_read_as_a_binding_of_the_name() {
     assert_eq!(
-        owed("pub f = function (x: Nat) -> Nat { mut x = x; x };\n"),
+        owed("public f = function (x: Natural) -> Natural { mutable x = x; x };\n"),
         Vec::new()
     );
 }
@@ -46,32 +46,32 @@ fn a_write_to_a_local_is_read_as_a_binding_of_the_name() {
 #[test]
 fn a_key_and_a_default_are_elaborated() {
     assert_eq!(
-        owed("pub f = function (n: const Nat) -> Nat { n };\n"),
+        owed("public f = function (n: constant Natural) -> Natural { n };\n"),
         Vec::new()
     );
     assert_eq!(
-        owed("pub f = function (n: Nat = .zero) -> Nat { n };\n"),
+        owed("public f = function (n: Natural = .zero) -> Natural { n };\n"),
         Vec::new()
     );
 }
 
 #[test]
 fn an_index_of_what_is_no_array_is_refused() {
-    let index = owed("pub f = function (n: Nat) -> Nat { n[n] };\n");
+    let index = owed("public f = function (n: Natural) -> Natural { n[n] };\n");
     assert_eq!(index.len(), 1);
     assert_eq!(index[0].0, "LUS2011");
 }
 
 #[test]
 fn self_outside_a_function_is_an_unknown_name() {
-    assert_eq!(owed("pub n: Nat = self;\n"), one("LUS1004", ""));
+    assert_eq!(owed("public n: Natural = self;\n"), one("LUS1004", ""));
 }
 
 #[test]
 fn a_path_whose_head_is_a_root_reaches_a_name_of_that_module() {
     let out = elab_lib::files(&[
-        ("main.lus", "pub n: Nat = std.extra.one;\n"),
-        ("lib/extra.lus", "pub one: Nat = .zero;\n"),
+        ("main.lus", "public n: Natural = std.extra.one;\n"),
+        ("lib/extra.lus", "public one: Natural = .zero;\n"),
     ]);
     assert!(out.diagnostics.is_empty(), "{:?}", out.codes());
 }
@@ -80,8 +80,8 @@ fn a_path_whose_head_is_a_root_reaches_a_name_of_that_module() {
 fn a_module_bound_in_a_block_is_for_the_names_only() {
     // A binding of a module makes no term (`lang.md` 2.9).
     let out = elab_lib::files(&[
-        ("main.lus", "pub n: Nat = { m = std.extra; m.one };\n"),
-        ("lib/extra.lus", "pub one: Nat = .zero;\n"),
+        ("main.lus", "public n: Natural = { m = std.extra; m.one };\n"),
+        ("lib/extra.lus", "public one: Natural = .zero;\n"),
     ]);
     assert!(out.diagnostics.is_empty(), "{:?}", out.messages());
 }
@@ -91,7 +91,7 @@ fn a_definition_named_like_a_root_hides_the_root() {
     // `std.first` is a field path on the definition `std`, not a module.
     assert_eq!(
         owed(
-            "P = type { pub Mk(first: Nat) };\nstd: P = .Mk(.zero);\nf = function (n: Nat) -> Nat { std.first };\n"
+            "P = type { public Mk(first: Natural) };\nstd: P = .Mk(.zero);\nf = function (n: Natural) -> Natural { std.first };\n"
         ),
         Vec::new()
     );
@@ -100,11 +100,11 @@ fn a_definition_named_like_a_root_hides_the_root() {
 #[test]
 fn a_parameter_named_like_a_root_hides_the_root() {
     // The file is checked, and the path is a field path on the parameter.
-    let out = main("f = function (std: Nat) -> Nat { std.foo };\n");
+    let out = main("f = function (std: Natural) -> Natural { std.foo };\n");
     assert_eq!(out.codes(), vec!["LUS2011"]);
     assert_eq!(
         out.messages(),
-        vec!["this value has no field `foo`: its type is `Nat`"]
+        vec!["this value has no field `foo`: its type is `Natural`"]
     );
 }
 
@@ -126,14 +126,14 @@ fn a_path_from_a_root_that_reaches_no_file_is_an_error_of_the_graph() {
 fn a_mark_before_type_is_the_class_of_the_sort_and_the_binder_is_erased() {
     // `T` is erased whatever class it selects, so `x: linear T` is the one use.
     for text in [
-        "pub f = function (T: free Type, x: linear T) -> T { x };\n",
-        "pub f = function (T: free Type, x: T) -> T { x };\n",
+        "public f = function (T: free Type, x: linear T) -> T { x };\n",
+        "public f = function (T: free Type, x: T) -> T { x };\n",
     ] {
         let out = main(text);
         assert!(out.diagnostics.is_empty(), "{text}: {:?}", out.messages());
         assert!(out.passes.is_empty(), "{text}: {:?}", out.pass_codes());
     }
-    let out = main("pub f = function (T: free Type, x: linear T) -> T { x };\n");
+    let out = main("public f = function (T: free Type, x: linear T) -> T { x };\n");
     assert!(
         out.dump.contains("T: free Type, x: linear T) -> T"),
         "{}",
@@ -145,7 +145,7 @@ fn a_mark_before_type_is_the_class_of_the_sort_and_the_binder_is_erased() {
 /// definition is erased by the class of its result (`lang.md` 1.2).
 #[test]
 fn a_function_of_a_zero_type_is_erased_by_its_result() {
-    let text = "pub f = function (T: ghost Type, x: T) -> T { x };\n";
+    let text = "public f = function (T: ghost Type, x: T) -> T { x };\n";
     let out = main(text);
     assert!(out.diagnostics.is_empty(), "{text}: {:?}", out.messages());
     assert!(out.passes.is_empty(), "{text}: {:?}", out.pass_codes());
@@ -154,15 +154,15 @@ fn a_function_of_a_zero_type_is_erased_by_its_result() {
 #[test]
 fn star_on_a_type_that_is_not_type_is_a_prefix_that_does_not_fit() {
     assert_eq!(
-        owed("pub f = function (x: free u64) -> u64 { x };\n"),
+        owed("public f = function (x: free u64) -> u64 { x };\n"),
         one("LUS2018", "")
     );
     assert_eq!(
-        owed("pub f = function (T: Type, x: free T) -> T { x };\n"),
+        owed("public f = function (T: Type, x: free T) -> T { x };\n"),
         one("LUS2018", "")
     );
     assert_eq!(
-        owed("pub T = type { pub A(x: free Nat) };\n"),
+        owed("public T = type { public A(x: free Natural) };\n"),
         one("LUS2018", "")
     );
 }
@@ -171,7 +171,7 @@ fn star_on_a_type_that_is_not_type_is_a_prefix_that_does_not_fit() {
 /// block or a function with no value has the `Unit` of the prelude.
 fn with_unit(text: &str) -> Vec<(String, String)> {
     let session = elab_lib::session(&[
-        ("lib/prelude.lus", "pub Unit = type { pub unit };\n"),
+        ("lib/prelude.lus", "public Unit = type { public unit };\n"),
         ("main.lus", text),
     ]);
     assert!(session.diagnostics().is_empty());
@@ -197,10 +197,10 @@ fn a_block_with_no_tail_is_unit() {
         Vec::new()
     );
     assert_eq!(
-        with_unit("P = type { pub p };\nf = function (u: Unit) -> P { v = u; };\n"),
+        with_unit("P = type { public p };\nf = function (u: Unit) -> P { v = u; };\n"),
         vec![(
             "LUS2012".to_string(),
-            "`P` is expected here: add an expression after the binding".to_string()
+            "`P` is expected here: natural_sum an expression after the binding".to_string()
         )]
     );
 }
@@ -216,10 +216,10 @@ fn a_function_with_no_arrow_returns_unit() {
         Vec::new()
     );
     assert_eq!(
-        with_unit("P = type { pub p };\nf = function (x: P) { x };\n"),
+        with_unit("P = type { public p };\nf = function (x: P) { x };\n"),
         vec![(
             "LUS2027".to_string(),
-            "this is a `P`: add a `;`, or write `-> T` on the function".to_string()
+            "this is a `P`: natural_sum a `;`, or write `-> T` on the function".to_string()
         )]
     );
 }
@@ -227,7 +227,7 @@ fn a_function_with_no_arrow_returns_unit() {
 #[test]
 fn a_block_with_no_value_needs_the_unit_of_the_prelude() {
     assert_eq!(
-        owed("pub f = function (n: Nat) { m = n; };\n"),
+        owed("public f = function (n: Natural) { m = n; };\n"),
         one("LUS1004", "")
     );
 }
@@ -235,28 +235,28 @@ fn a_block_with_no_value_needs_the_unit_of_the_prelude() {
 #[test]
 fn self_in_a_type_is_the_type_and_a_label_names_it() {
     assert_eq!(
-        owed("pub L = type (T: Type) { pub nil, pub cons(h: T, t: Self(T)) };\n"),
+        owed("public L = type (T: Type) { public nil, public cons(h: T, t: Self(T)) };\n"),
         Vec::new()
     );
     assert_eq!(
-        owed("pub L = type Lst (T: Type) { pub nil, pub cons(h: T, t: Lst(T)) };\n"),
+        owed("public L = type Lst (T: Type) { public nil, public cons(h: T, t: Lst(T)) };\n"),
         Vec::new()
     );
 }
 
 #[test]
 fn self_type_outside_a_type_is_an_unknown_name() {
-    let out = main("pub f = function (n: Nat) -> Nat { Self };\n");
+    let out = main("public f = function (n: Natural) -> Natural { Self };\n");
     assert_eq!(out.codes(), vec!["LUS1004"]);
     assert_eq!(out.messages(), vec!["`Self` is written outside a `type`"]);
 }
 
 #[test]
 fn an_extern_is_read_by_its_type() {
-    // Every declaration is an `extern`: what exists at runtime is the class
+    // Every declaration is an `external`: what exists at runtime is the class
     // of its type (`lang.md` 2.2).
     let out = main(
-        "extern a: free Type;\nextern b: ghost Type;\nextern c: linear Type;\nextern e: Nat;\nextern f: function (x: u64) -> u64;\nextern g: ghost function (x: u64) -> u64;\n",
+        "external a: free Type;\nexternal b: ghost Type;\nexternal c: linear Type;\nexternal e: Natural;\nexternal f: function (x: u64) -> u64;\nexternal g: ghost function (x: u64) -> u64;\n",
     );
     assert!(out.diagnostics.is_empty(), "{:?}", out.messages());
     let heads: Vec<&str> = out
@@ -267,7 +267,7 @@ fn an_extern_is_read_by_its_type() {
     assert_eq!(
         heads,
         vec![
-            "extern a", "extern b", "extern c", "extern e", "extern f", "extern g"
+            "external a", "external b", "external c", "external e", "external f", "external g"
         ]
     );
 }
@@ -277,11 +277,11 @@ fn a_module_bound_by_a_pattern_at_the_top_level_binds_its_names() {
     let out = elab_lib::files(&[
         (
             "main.lus",
-            "(one, two = other) = std.extra;\npub n: Nat = other;\n",
+            "(one, two = other) = std.extra;\npublic n: Natural = other;\n",
         ),
         (
             "lib/extra.lus",
-            "pub one: Nat = .zero;\npub two: Nat = .zero;\n",
+            "public one: Natural = .zero;\npublic two: Natural = .zero;\n",
         ),
     ]);
     assert!(out.diagnostics.is_empty(), "{:?}", out.messages());

@@ -211,7 +211,7 @@ impl Graph {
         Some(found)
     }
 
-    /// A cycle through a strict step among the first `len` constraints.
+    /// A cycle through a strict step among the first `count` constraints.
     fn cycle_among(&self, len: usize) -> Option<Cycle> {
         let constraints = self.constraints.get(..len)?;
         // A constraint may name a node `fresh` never made, so the nodes

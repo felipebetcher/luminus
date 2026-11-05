@@ -9,7 +9,7 @@
 // gives the access back.
 
 (Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
-(Ref, Access, Heap) = std.memory;
+(Pointer, Access, Heap) = std.memory;
 (Name) = std.logical;
 (ThreadId, Mask) = std.invariant;
 (Loop, TaskCell) = std.driver;
@@ -30,7 +30,7 @@ wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> 
 // The largest cell of the buffer.
 largest = function (
     n: u64,
-    values: Ref(Array(u64, n)),
+    values: Pointer(Array(u64, n)),
     items: List(u64),
     long: length(items) == n,
     access: Access(values, items),
@@ -50,7 +50,7 @@ largest = function (
 // sleep. `long` says that the items are as many as the cells (lang.md 2.10).
 largest_later = async function (
     n: u64,
-    values: Ref(Array(u64, n)),
+    values: Pointer(Array(u64, n)),
     items: List(u64),
     long: length(items) == n,
     access: Access(values, items),
@@ -67,10 +67,10 @@ largest_later = async function (
 };
 
 lend = function (
-    inst: Name,
+    instance: Name,
     thread: ThreadId,
-    rt: Loop(inline, inst, thread),
-    values: Ref(Array(u64, 4)),
+    rt: Loop(inline, instance, thread),
+    values: Pointer(Array(u64, 4)),
     items: List(u64),
     long: length(items) == 4,
     access: Access(values, items),
@@ -80,7 +80,7 @@ lend = function (
     done: List(Event),
     host: Host(done),
 ) -> Result(
-    (rt: Loop(inline, inst, thread), access: Access(values, items), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))),
+    (rt: Loop(inline, instance, thread), access: Access(values, items), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))),
     Exited,
 ) {
     .Some(value = (at = cell)) = memory.allocate(
@@ -92,7 +92,7 @@ lend = function (
     .Ok(value = (rt = again)) = driver.block_on(fut, at = cell, rt, D = inline) else {
         .Error(reason) { .Error(reason) }
     };
-    (got = (most = m, first = f, access = back)) = memory.move_out(at = cell.result.ref);
+    (got = (most = m, first = f, access = back)) = memory.move_out(at = cell.result.pointer);
     match m == 9 {
         .Yes {
             match f == 6 {
@@ -112,7 +112,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Some(value = (rt = here)) = driver.open(D = inline).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = after)) = lend(rt = here, values = data.ref) else {
+    .Ok(value = (rt = after)) = lend(rt = here, values = data.pointer) else {
         .Error(reason) { .Error(reason) }
     };
     driver.close(rt = after);

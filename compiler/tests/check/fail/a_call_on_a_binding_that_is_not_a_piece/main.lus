@@ -5,11 +5,11 @@
 // again. So it cannot prove that `bad` ends (lang.md 2.8). The marker is
 // on the recursive call.
 
-bad = function (n: Nat) -> Nat {
+bad = function (n: Natural) -> Natural {
     match n {
         .Zero { .Zero }
-        .Succ(n1) {
-            held: Nat = .Succ(n1);
+        .Successor(n1) {
+            held: Natural = .Successor(n1);
             self(held)   //~ ERROR LUS5005
         }
     }

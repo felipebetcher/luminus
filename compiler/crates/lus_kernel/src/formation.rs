@@ -77,7 +77,7 @@ pub(crate) enum Judgment<'f> {
     /// a family of types (2.15).
     NoChoice,
     /// `depth` (3.6), with the facts on a depth the hole reads: each
-    /// `Le(depth(P), e)` or a function type that ends in one.
+    /// `NaturalLessOrEqual(depth(P), e)` or a function type that ends in one.
     Depth(&'f [Value]),
     /// `NoMask` (4.8), with the facts the hole reads.
     NoMask(&'f [Value]),
@@ -141,7 +141,7 @@ pub(crate) struct Walk<'f> {
 /// parameters that no conversion makes one: in head normal form each is a
 /// variable with its eliminations, and the variables or the numbers of
 /// eliminations differ. A former that grows a parameter at each step, as
-/// `Self(add(lo, k))` does, meets each open instance with a longer chain of
+/// `Self(natural_sum(lo, k))` does, meets each open instance with a longer chain of
 /// calls; conversion compares two such chains call by call before it
 /// unfolds them, and the head normal forms differ at once.
 ///
@@ -656,7 +656,7 @@ impl<'f> Walk<'f> {
                 }
             }
             // An `Access` to a cell of `U` has a part, and its content is
-            // split with it. An `Alloc`, a `Stake`, a `Seen` and a `Shell`
+            // split with it. An `Allocation`, a `Stake`, a `Seen` and a `Shell`
             // have a part; a `Shell` holds no token. Any other
             // declared type of class `tracked` has none, and one of class
             // `free`, `linear` or `ghost` holds no token.
@@ -728,7 +728,7 @@ impl<'f> Walk<'f> {
         let builtins = lus_core::signature::Signature::builtins(kernel.signature);
         match spine {
             _ if Some(id) == builtins.global(Known::InvariantInvariant) => return Ok(()),
-            // `.At(b)` reaches `b`. `.Top` is above every level and no `Nat`
+            // `.At(b)` reaches `b`. `.Top` is above every level and no `Natural`
             // is, so the `Mask` is an atom of 3.1, and so is one whose bound
             // is not computed: it may be `.Top` (3.6).
             [Elim::App(args)] if Some(id) == builtins.global(Known::InvariantMask) => {
@@ -851,7 +851,7 @@ impl<'f> Walk<'f> {
             // One that runs is a code address of one copy of a definition,
             // so it holds a binder chosen at compile time only where its
             // type has one; an erased or a tracked one is never compiled.
-            // In a function the checker runs a binder written `const T` is
+            // In a function the checker runs a binder written `constant T` is
             // no key.
             Judgment::NoChoice => {
                 let keys = !kernel.signature.runs_in_checker(kernel.global);
@@ -927,7 +927,7 @@ impl<'f> Walk<'f> {
             // variable there is checked where the type is applied (4.8).
             Judgment::Stored => Ok(true),
             // A type variable `T: free Type` or `T: ghost Type` holds no token. The
-            // token of an allocator has a part, as an `Alloc` has (3.7, 4.7).
+            // token of an allocator has a part, as an `Allocation` has (3.7, 4.7).
             Judgment::Splits(_) => {
                 if forms::allocator_token(kernel, cx, normal)?.is_some() {
                     return Ok(true);
@@ -964,7 +964,7 @@ impl<'f> Walk<'f> {
 /// (`lang.md` 2.15): a key, a `Type` binder, or a binder of a family of types,
 /// a function type whose result is a sort, at any number of binders.
 /// `keys` says whether a key counts: in a function the checker runs, a
-/// binder written `const T` is no key.
+/// binder written `constant T` is no key.
 ///
 /// # Cost
 ///
@@ -1125,7 +1125,7 @@ fn says<S: Terms>(
     Ok(false)
 }
 
-/// `P` and `e` when `fact` is `Le(depth(P), e)` or `Lt(depth(P), .Succ(e))`.
+/// `P` and `e` when `fact` is `NaturalLessOrEqual(depth(P), e)` or `NaturalLess(depth(P), .Successor(e))`.
 fn depth_at_most<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     fact: &Value,
@@ -1147,7 +1147,7 @@ fn depth_at_most<S: Terms>(
     if let Some(of) = depth_argument(kernel, left)? {
         return Ok(Some((of, bound.clone())));
     }
-    // `Lt(depth(P), .Succ(e))` unfolds to `Le(.Succ(depth(P)), .Succ(e))`,
+    // `NaturalLess(depth(P), .Successor(e))` unfolds to `NaturalLessOrEqual(.Successor(depth(P)), .Successor(e))`,
     // the goal form of a depth: `P` reaches no more than `e` (3.6).
     let (Some(left), Some(bound)) = (succ_of(kernel, left)?, succ_of(kernel, bound)?) else {
         return Ok(None);
@@ -1155,7 +1155,7 @@ fn depth_at_most<S: Terms>(
     Ok(depth_argument(kernel, &left)?.map(|of| (of, bound)))
 }
 
-/// `n` when `value` is `.Succ(n)`, a constructor or a number above zero.
+/// `n` when `value` is `.Successor(n)`, a constructor or a number above zero.
 fn succ_of<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Result<Option<Value>, Refusal> {
     let Some(succ) = kernel.signature.builtins().ctor(Known::PreludeNatCtorSucc) else {
         return Ok(None);
@@ -1191,7 +1191,7 @@ fn depth_argument<S: Terms>(
     })
 }
 
-/// The bound `e` that a fact on a depth, `Le(depth(P), e)` or a function
+/// The bound `e` that a fact on a depth, `NaturalLessOrEqual(depth(P), e)` or a function
 /// type ending in one, gives the part of a type that `parts` are forms of,
 /// read under `cx` (`lang.md` 3.6). Its result is matched against the part
 /// with its parameters as the unknowns, as [`says`] matches a fact, and the
@@ -1357,7 +1357,7 @@ fn fit_heads<S: Terms>(
 /// The arguments of two spines of applications and projections, pair by
 /// pair; `None` when they differ in shape, project two fields, or hold a
 /// `match`. A projection of one field on both sides pairs nothing, so a fact
-/// on the former of a record, `function (at: Ref(U)) -> Objective(A.Owned(at,
+/// on the former of a record, `function (at: Pointer(U)) -> Objective(A.Owned(at,
 /// 1))`, fits that former applied (`lang.md` 3, "The `decided` term").
 ///
 /// # Cost

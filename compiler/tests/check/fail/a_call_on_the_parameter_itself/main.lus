@@ -2,9 +2,9 @@
 // it (lang.md 2.8), and the measure `n` stays where it is, so it cannot prove
 // that `bad` ends (lang.md 2.8). The marker is on the call.
 
-bad = function (n: Nat) -> Nat {
+bad = function (n: Natural) -> Natural {
     match n {
         .Zero { .Zero }
-        .Succ(n1) { self(n) }   //~ ERROR LUS5005
+        .Successor(n1) { self(n) }   //~ ERROR LUS5005
     }
 };

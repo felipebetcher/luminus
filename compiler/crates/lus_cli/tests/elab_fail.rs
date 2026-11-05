@@ -2,7 +2,7 @@
 //! `lus check --root case=CASE --root std=std CASE/main.lus`.
 //!
 //! A case is a folder with a `main.lus` and what else it needs. The real
-//! `std/` is the second root, so a case writes `Nat` and `Unit` and gets
+//! `std/` is the second root, so a case writes `Natural` and `Unit` and gets
 //! the prelude every program gets.
 //!
 //! The checks of each case are the ones of `support::failing`.

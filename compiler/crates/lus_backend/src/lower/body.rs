@@ -96,7 +96,7 @@
 //! (`lang.md` 5).
 //!
 //! **Aliases.** A definition whose value is another global, as a re-export
-//! `pub Vec = std.vec.Vec;` is, is that global: a mention or a call of it is
+//! `pub ArrayList = std.vec.ArrayList;` is, is that global: a mention or a call of it is
 //! one of the global it names, and it has no function of its own
 //! (`lang.md` 5).
 
@@ -2660,8 +2660,8 @@ impl<'a, 'r> Lowering<'a, 'r> {
     /// array in it a literal, `[a, b]` or `[e; n]`, at any depth of a record,
     /// a tuple or another array. The value of an array is the list of its
     /// elements, and a constant unfolds to the list of its full cells, each
-    /// `.Init` of its element (`lang.md` 2.10): either reads back as a
-    /// `Cons` for each element and `Nil`, which is written as the literal it
+    /// `.Initialized` of its element (`lang.md` 2.10): either reads back as a
+    /// `Prepend` for each element and `Nil`, which is written as the literal it
     /// is. A list is a type of class `ghost`, so in a value that runs a list is
     /// an array. Anything else is written back as it stands.
     fn as_array_literal(
@@ -2819,9 +2819,9 @@ impl<'a, 'r> Lowering<'a, 'r> {
             if ctor != cons {
                 return Ok(None);
             }
-            // `Cons` takes the type of its elements, the element and the
+            // `Prepend` takes the type of its elements, the element and the
             // rest; a value the evaluator of a closed term wrote back takes
-            // the element and the rest alone. A full cell is `.Init` of what
+            // the element and the rest alone. A full cell is `.Initialized` of what
             // it holds (`lang.md` 2.10), at any depth of a constant, which no
             // element that runs is, whatever type the list names.
             let (item, rest) = match args.as_ref() {
@@ -3045,7 +3045,7 @@ impl<'a, 'r> Lowering<'a, 'r> {
             (GlobalKind::Extern, Value::Pi(..), _) => {
                 Err(internal(origin, "an extern used as a function value"))
             }
-            // A declared value whose type is a `Ref(T)` is the address the
+            // A declared value whose type is a `Pointer(T)` is the address the
             // linker gives its name, a data symbol the program does not
             // define (`lang.md` 2.2 and 5).
             (GlobalKind::Extern, Value::Rigid(Head::Global(former), spine), _)

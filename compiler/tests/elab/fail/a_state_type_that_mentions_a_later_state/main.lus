@@ -5,7 +5,7 @@
 
 bad = function (n: u64) -> u64 {
     loop (
-        lower_ok: Le(nat(lower), nat(n)),   //~ ERROR LUS1004
+        lower_ok: NaturalLessOrEqual(natural(lower), natural(n)),   //~ ERROR LUS1004
         lower: u64 = 0,
     ) unbounded {
         self(lower)

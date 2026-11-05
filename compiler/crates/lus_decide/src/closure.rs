@@ -73,7 +73,7 @@ pub enum Reason {
     /// An `Equal` hypothesis in scope (`lang.md` 3.1), or a term the caller made
     /// of them, such as `refl` of a call that computes to the other side.
     Hypothesis(u32),
-    /// Two `Nat` terms that decided arithmetic proved equal (`lang.md` 3.2).
+    /// Two `Natural` terms that decided arithmetic proved equal (`lang.md` 3.2).
     Arithmetic(u32),
 }
 

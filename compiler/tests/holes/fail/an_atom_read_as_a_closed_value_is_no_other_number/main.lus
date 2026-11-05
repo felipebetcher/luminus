@@ -4,12 +4,12 @@
 // list the closure knows only up to its tail has no closed length, so
 // `length(items)` stays an atom with no value there.
 
-(Nat, Equal, List, length) = std.prelude;
+(Natural, Equal, List, length) = std.prelude;
 
 other = function (items: List(u64), same: items == [1, 2, 3, 4]) -> length(items) == 3 {
     _   //~ ERROR LUS3001
 };
 
-open = function (items: List(u64), rest: List(u64), same: items == .Cons(1, rest)) -> length(items) == 1 {
+open = function (items: List(u64), rest: List(u64), same: items == .Prepend(1, rest)) -> length(items) == 1 {
     _   //~ ERROR LUS3001
 };

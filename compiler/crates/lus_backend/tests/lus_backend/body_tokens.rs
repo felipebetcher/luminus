@@ -142,7 +142,7 @@ struct World {
     result: TypeConId,
     ok: CtorId,
     error: CtorId,
-    /// `nat` of `machine.lus`, which reads a `u64` as a `Nat`.
+    /// `nat` of `machine.lus`, which reads a `u64` as a `Natural`.
     nat: GlobalId,
     /// `allocate_array` of `memory.lus`.
     alloc_array: GlobalId,
@@ -164,15 +164,15 @@ struct World {
     slice: GlobalId,
     /// `exit` of `effects.lus`.
     exit: GlobalId,
-    /// `extern recast: tracked function (T: Type, at: Ref(T), content:
-    /// Content(T), U: Type, to: Ref(U), access: Access(at, content)) ->
-    /// (access: Access(to, .Uninit))`. No library declares it: it stands for
+    /// `extern recast: tracked function (T: Type, at: Pointer(T), content:
+    /// Content(T), U: Type, to: Pointer(U), access: Access(at, content)) ->
+    /// (access: Access(to, .Uninitialized))`. No library declares it: it stands for
     /// the moves of the checker on the access to an array, which cut it by
     /// range.
     recast: GlobalId,
     /// `puts` of `effects.lus`.
     puts: GlobalId,
-    /// `extern discard: tracked function (T: Type, at: Ref(T), content:
+    /// `extern discard: tracked function (T: Type, at: Pointer(T), content:
     /// Content(T), part: Part, access: Access(at, content, part)) -> Unit`.
     discard: GlobalId,
     /// `Decision = type { Yes, No }`, what a comparison gives. The proofs its
@@ -180,13 +180,13 @@ struct World {
     dec: TypeConId,
     yes: CtorId,
     no: CtorId,
-    /// `.Unsigned` of `Sign` and `.W64` of `Width`, the keys of `u64`.
+    /// `.Unsigned` of `Sign` and `.Bits64` of `Width`, the keys of `u64`.
     unsigned: CtorId,
     w64: CtorId,
     /// `lt` of `machine.lus`: `function (sign: const Sign, width: const
     /// Width, a: u64, b: u64) -> Dec`.
     lt: GlobalId,
-    /// `add_exact` of `machine.lus`: `function (sign: const Sign, width:
+    /// `machine_integer_sum` of `machine.lus`: `function (sign: const Sign, width:
     /// const Width, a: u64, b: u64, fits) -> u64`.
     add: GlobalId,
     /// The qualified name of each definition a test writes.
@@ -197,8 +197,8 @@ impl World {
     fn new() -> World {
         let mut c = Cells::new();
         // `Sign`, `Width` and `Integer` of them are the keys of an operation
-        // on integers (`lang.md` 2.11), and `u64` is `Integer(.Unsigned,
-        // .W64)`, as `machine.lus` defines it.
+        // on integers (`lang.md` 2.11), and `u64` is `MachineInteger(.Unsigned,
+        // .Bits64)`, as `machine.lus` defines it.
         let (sign, width) = (c.sign, c.width);
         let (unsigned, w64) = (c.signs[0], c.widths[3]);
         let (u64_ty, str_ty, part_ty, unit_ty) = (c.u64_ty, c.str_ty, c.part_ty, c.unit_ty);
@@ -208,12 +208,12 @@ impl World {
         let y = c.b.written(Written::None, "y", u64_ty);
         let point_of = c.b.declare_ctor(point, "Point", &[x, y], &[]);
 
-        // Nat = ghost type { Zero, Succ(pred: Nat) }, the type of a length.
-        let nat = c.b.declare_type_of("Nat", &[], &[], Some(Class::Zero));
+        // Natural = ghost type { Zero, Successor(pred: Natural) }, the type of a length.
+        let nat = c.b.declare_type_of("Natural", &[], &[], Some(Class::Zero));
         let zero = c.b.declare_ctor(nat, "Zero", &[], &[]);
         let nat_ty = c.b.type_con(nat);
         let pred = c.b.written(Written::None, "pred", nat_ty);
-        let succ = c.b.declare_ctor(nat, "Succ", &[pred], &[]);
+        let succ = c.b.declare_ctor(nat, "Successor", &[pred], &[]);
         let builtins = c.b.signature.builtins_mut();
         builtins.set(Known::PreludeNat, Found::Type(nat));
         builtins.set(Known::PreludeNatCtorZero, Found::Ctor(zero));
@@ -233,8 +233,8 @@ impl World {
         let (host, events_ty, nil_events, host_ty) = c.b.declare_host();
 
         // alloc: function (T: linear Type, state: Heap) -> (state, made:
-        //     Option((at: Ref(T), access: Access(at, .Uninit), alloc:
-        //     Alloc(at))))
+        //     Option((at: Pointer(T), access: Access(at, .Uninitialized), alloc:
+        //     Allocation(at))))
         let mut sig = Sig::default();
         let one = c.b.sort_of(SortClass::One);
         sig.bind(&mut c, Written::None, "T", one);
@@ -263,8 +263,8 @@ impl World {
         let ty = sig.function(&mut c, 2, PiClass::Computed);
         let alloc = c.b.declare("allocate", ty);
 
-        // free: function (T: linear Type, state: Heap, at: Ref(T), access:
-        //     Access(at, .Uninit), alloc: Alloc(at)) -> (state)
+        // free: function (T: linear Type, state: Heap, at: Pointer(T), access:
+        //     Access(at, .Uninitialized), alloc: Allocation(at)) -> (state)
         let mut sig = Sig::default();
         let one = c.b.sort_of(SortClass::One);
         sig.bind(&mut c, Written::None, "T", one);
@@ -289,7 +289,7 @@ impl World {
         let free = c.b.declare("deallocate", ty);
 
         // The binders the instructions on an array start with: `T`, `n`,
-        // `at: Ref(Array(T, n))` and `cells`, the content of the array.
+        // `at: Pointer(Array(T, n))` and `cells`, the content of the array.
         let array_at = |c: &mut Cells, sort: SortClass| {
             let mut sig = Sig::default();
             let sort = c.b.sort_of(sort);
@@ -338,7 +338,7 @@ impl World {
         let read_at = c.b.declare("read_at", ty);
 
         // index: function (T: linear Type, n, at, i: u64, within) -> (cell:
-        //     Ref(T))
+        //     Pointer(T))
         let mut sig = array_at(&mut c, SortClass::One);
         sig.bind(&mut c, Written::None, "i", u64_ty);
         sig.bind(&mut c, Written::Ghost, "within", unit_ty);
@@ -359,11 +359,11 @@ impl World {
         let failed = c.b.written(Written::None, "error", under);
         let error = c.b.declare_ctor(result, "Error", &[failed], &[]);
 
-        // nat: function (width: Width, x: Integer(.Unsigned, width)) -> Nat
+        // nat: function (width: Width, x: MachineInteger(.Unsigned, width)) -> Natural
         let nat_of = c.b.nat_of_integers(nat_ty);
 
-        // `(name: Ref(Array(T, nat(count))), access: Access(name, .Uninit),
-        // alloc: Alloc(name))`, or without the last, under `T` and `count`.
+        // `(name: Pointer(Array(T, natural(count))), access: Access(name, .Uninitialized),
+        // alloc: Allocation(name))`, or without the last, under `T` and `count`.
         let counted = |c: &mut Cells, outer: &Sig, name: &str, owned: bool| {
             let mut sig = outer.clone();
             let first = sig.binders.len();
@@ -391,7 +391,7 @@ impl World {
             }
             c.b.tuple_ty(&sig.binders[first..])
         };
-        // `Alloc(Array(T, n), at)`.
+        // `Allocation(Array(T, n), at)`.
         let alloc_in = |c: &mut Cells, sig: &Sig| {
             let array = array_in(c, sig);
             let (at, by, one) = (sig.var(c, "at"), c.b.global(c.heap), c.b.whole());
@@ -414,7 +414,7 @@ impl World {
         let alloc_array = c.b.declare("allocate_array", ty);
 
         // resize_array: function (T: linear Type, n, state: Heap, at, cells,
-        //     count: u64, spare, access: Access(at, cells), alloc: Alloc(at))
+        //     count: u64, spare, access: Access(at, cells), alloc: Allocation(at))
         //     -> (state, made: Result((to, access, alloc), (access, alloc)))
         let mut sig = array_at(&mut c, SortClass::One);
         sig.binders.pop();
@@ -448,7 +448,7 @@ impl World {
         let resize_array = c.b.declare("resize_array", ty);
 
         // deallocate_array: function (T: linear Type, n, state: Heap, at, access:
-        //     Access(at, .Uninit), alloc: Alloc(at)) -> (state)
+        //     Access(at, .Uninitialized), alloc: Allocation(at)) -> (state)
         let mut sig = array_at(&mut c, SortClass::One);
         sig.binders.pop();
         sig.names.0.pop();
@@ -466,8 +466,8 @@ impl World {
         let ty = sig.function(&mut c, 6, PiClass::Computed);
         let free_array = c.b.declare("deallocate_array", ty);
 
-        // deallocate_libc: function (T: linear Type, at: Ref(T), access: Access(at,
-        //     .Uninit), alloc: Alloc(at)) -> Unit
+        // deallocate_libc: function (T: linear Type, at: Pointer(T), access: Access(at,
+        //     .Uninitialized), alloc: Allocation(at)) -> Unit
         let mut sig = Sig::default();
         let one = c.b.sort_of(SortClass::One);
         sig.bind(&mut c, Written::None, "T", one);
@@ -559,7 +559,7 @@ impl World {
         let move_out_at = c.b.declare("move_out_at", ty);
 
         // slice: function (T: linear Type, n, at, from: u64, count: u64, fits)
-        //     -> (piece: Ref(Array(T, nat(count))))
+        //     -> (piece: Pointer(Array(T, natural(count))))
         let mut sig = array_at(&mut c, SortClass::One);
         sig.bind(&mut c, Written::None, "from", u64_ty);
         sig.bind(&mut c, Written::None, "count", u64_ty);
@@ -614,7 +614,7 @@ impl World {
         let ty = sig.function(&mut c, 6, PiClass::Tracked);
         let recast = c.b.declare("recast", ty);
 
-        // puts: function (host: Host(.Nil), text: Ref(Str), bytes: ghost Str, part,
+        // puts: function (host: Host(.Nil), text: Pointer(Text), bytes: ghost Text, part,
         //     read: Access(text, bytes, part)) -> (host: Host(.Nil), read)
         let mut sig = Sig::default();
         sig.bind(&mut c, Written::None, "host", host_ty);
@@ -678,7 +678,7 @@ impl World {
         binders.push(c.b.written(Written::None, "b", u64_ty));
         binders.push(c.b.written(Written::Ghost, "fits", unit_ty));
         let ty = c.b.pi(&binders, u64_ty);
-        let add = c.b.declare("add_exact", ty);
+        let add = c.b.declare("machine_integer_sum", ty);
 
         let builtins = c.b.signature.builtins_mut();
         // With no `Equal` known to the checker a branch of a `match` states no
@@ -765,12 +765,12 @@ impl World {
         self.c.b.ctor(self.c.unit_of)
     }
 
-    /// `.Unsigned` and `.W64`, the keys a call on two `u64` gives.
+    /// `.Unsigned` and `.Bits64`, the keys a call on two `u64` gives.
     fn keys(&mut self) -> [TermId; 2] {
         [self.c.b.ctor(self.unsigned), self.c.b.ctor(self.w64)]
     }
 
-    /// `a + b`: a call of `add_exact` at the keys of `u64`, whose proof is
+    /// `a + b`: a call of `machine_integer_sum` at the keys of `u64`, whose proof is
     /// `fits`.
     fn sum(&mut self, a: TermId, b: TermId, fits: TermId) -> TermId {
         let [sign, width] = self.keys();
@@ -951,7 +951,7 @@ impl World {
         self.bind(body, name, wrote);
     }
 
-    /// `name = read(ty, at, .Init(value), 1, .Full(value), access)`.
+    /// `name = read(ty, at, .Initialized(value), 1, .Full(value), access)`.
     fn read(
         &mut self,
         body: &mut Body,
@@ -1068,8 +1068,8 @@ impl World {
 /// text of its name: the module that declares it there, then the text.
 fn library_name(text: &str) -> String {
     match text {
-        "puts" | "exit" | "Host" | "Str" => format!("effects.{text}"),
-        "nat" | "Integer" | "lt" | "add_exact" => format!("machine.{text}"),
+        "puts" | "exit" | "Host" | "Text" => format!("effects.{text}"),
+        "natural" | "MachineInteger" | "lt" | "machine_integer_sum" => format!("machine.{text}"),
         _ => format!("memory.{text}"),
     }
 }
@@ -1235,7 +1235,7 @@ fn a_read_is_one_load_and_a_write_one_store_in_llvm() {
     with_big_stack(|| {
         let mut w = World::new();
         let u64_ty = w.c.u64_ty;
-        // get = function (at: Ref(u64), held: ghost u64, part, access) ->
+        // get = function (at: Pointer(u64), held: ghost u64, part, access) ->
         //     (got: u64, access)
         let mut body = Body::default();
         let at = w.c.ref_of(u64_ty);
@@ -1262,7 +1262,7 @@ fn a_read_is_one_load_and_a_write_one_store_in_llvm() {
         let value = w.v(&body, "got");
         let get = w.define("get", body, result, value);
 
-        // put = function (at: Ref(u64), access: Access(at, .Uninit), value:
+        // put = function (at: Pointer(u64), access: Access(at, .Uninitialized), value:
         //     u64) -> (access: Access(at, value))
         let mut body = Body::default();
         let at = w.c.ref_of(u64_ty);
@@ -1329,7 +1329,7 @@ fn two_locals_are_swapped_through_their_addresses_by_a_function() {
     with_big_stack(|| {
         let mut w = World::new();
         let u64_ty = w.c.u64_ty;
-        // swap = function (a: Ref(u64), b: Ref(u64), x: ghost u64, y: ghost u64,
+        // swap = function (a: Pointer(u64), b: Pointer(u64), x: ghost u64, y: ghost u64,
         //     first: Access(a, x), second: Access(b, y))
         //     -> (was_a: u64, was_b: u64, first: Access(a, was_b),
         //         second: Access(b, was_a))
@@ -1546,7 +1546,7 @@ fn the_cut_and_the_mend_of_a_record_emit_no_instruction() {
     with_big_stack(|| {
         let mut w = World::new();
         let point = w.ty(w.point);
-        // again = function (p: Ref(Point), held: ghost Point, access:
+        // again = function (p: Pointer(Point), held: ghost Point, access:
         //     Access(p, held)) -> (access: Access(p, held)): the access is
         // cut by field and mended as it was.
         let mut body = Body::default();
@@ -1781,8 +1781,8 @@ fn an_array_in_a_local_is_filled_at_an_index_and_read_at_another() {
         let value = w.field(&body, "got", 0);
         let filled = w.define("filled", body, u64_ty, value);
 
-        // cell_of = function (at: Ref(Array(u64, 4)), i: u64) -> (cell:
-        //     Ref(u64)): `x[i].ref`, an addition.
+        // task_cell_from_bytes_is_itself = function (at: Pointer(Array(u64, 4)), i: u64) -> (cell:
+        //     Pointer(u64)): `x[i].ref`, an addition.
         let mut body = Body::default();
         let at = w.c.ref_of(array);
         w.param(&mut body, Written::None, "at", at);
@@ -1822,7 +1822,7 @@ fn an_array_in_a_local_is_filled_at_an_index_and_read_at_another() {
 
 // ---- the allocator --------------------------------------------------------------------
 
-/// `(at: Ref(ty), access: Access(at, .Uninit), alloc: Alloc(at))`, what
+/// `(at: Pointer(ty), access: Access(at, .Uninitialized), alloc: Allocation(at))`, what
 /// `allocate` gives under `.Some`, for a closed `ty`.
 fn owned(w: &mut World, ty: TermId) -> TermId {
     let mut sig = Sig::default();
@@ -1951,13 +1951,13 @@ fn an_option_of_a_ref_is_one_word_and_none_is_null() {
         let u64_ty = w.c.u64_ty;
         let at = w.c.ref_of(u64_ty);
         let maybe = w.option_of(at);
-        // found = function (at: Ref(u64)) -> Option(Ref(u64)) { .Some(at) }
+        // found = function (at: Pointer(u64)) -> Option(Pointer(u64)) { .Some(at) }
         let mut body = Body::default();
         w.param(&mut body, Written::None, "at", at);
         let (head, of, at) = (w.c.b.ctor(w.some), w.c.ref_of(u64_ty), w.v(&body, "at"));
         let value = w.c.b.app(head, &[of, at]);
         let found = w.define("found", body, maybe, value);
-        // missing = function (x: u64) -> Option(Ref(u64)) { .None }
+        // missing = function (x: u64) -> Option(Pointer(u64)) { .None }
         let mut body = Body::default();
         w.param(&mut body, Written::None, "x", u64_ty);
         let (head, of) = (w.c.b.ctor(w.none), w.c.ref_of(u64_ty));
@@ -2005,7 +2005,7 @@ fn a_function_gives_back_the_address_of_its_local_and_the_caller_does_not_use_it
     with_big_stack(|| {
         let mut w = World::new();
         let u64_ty = w.c.u64_ty;
-        // gone = function (x: u64) -> (at: Ref(u64), got: u64): the address
+        // gone = function (x: u64) -> (at: Pointer(u64), got: u64): the address
         // of a local whose cell has ended.
         let mut body = Body::default();
         w.param(&mut body, Written::None, "x", u64_ty);
@@ -2064,7 +2064,7 @@ fn the_address_of_a_local_is_passed_through_a_tail_call() {
         let u64_ty = w.c.u64_ty;
         let at_ty = w.c.ref_of(u64_ty);
         let turns = w.option_of(u64_ty);
-        // turn = function (left: Option(u64), last: Ref(u64)) -> u64 {
+        // turn = function (left: Option(u64), last: Pointer(u64)) -> u64 {
         //     match left { .None { 0 } .Some(value) { x = value; ..
         //     turn(.None, x.ref) } }
         // }: the cell of `x` has ended before the call, which is a jump.
@@ -2226,7 +2226,7 @@ fn a_string_literal_is_the_address_of_its_bytes_in_static_data() {
 
 // ---- arrays on the heap and on the stack --------------------------------------------------
 
-/// `Array(u64, nat(count))` and `nat(count)`, for a closed count.
+/// `Array(u64, natural(count))` and `natural(count)`, for a closed count.
 fn counted_words(w: &mut World, count: u64) -> (TermId, TermId) {
     let count = w.c.b.u64_lit(count);
     let len = w.c.b.nat_of(w.nat, count);
@@ -2234,7 +2234,7 @@ fn counted_words(w: &mut World, count: u64) -> (TermId, TermId) {
 }
 
 /// What `allocate_array` gives under `.Some` and `resize_array` under `.Ok`:
-/// `(at: Ref(Array(u64, nat(count))), access, alloc)`.
+/// `(at: Pointer(Array(u64, natural(count))), access, alloc)`.
 fn owned_words(w: &mut World, count: u64) -> TermId {
     let array = counted_words(w, count).0;
     owned(w, array)
@@ -2740,7 +2740,7 @@ impl World {
     }
 
     /// The parameters of a function that reads a cell of `ty` through its
-    /// address: `at: Ref(ty)`, what the cell holds, erased, and the access
+    /// address: `at: Pointer(ty)`, what the cell holds, erased, and the access
     /// to it. With `index`, the cell is one of an array of `count` cells of
     /// `ty`, and the parameter `i` says which.
     fn reader(&mut self, ty: TermId) -> Body {
@@ -2859,14 +2859,14 @@ fn the_address_of_a_constant_record_is_read_through() {
         let value = w.c.b.u64_lit(4096);
         let limit = w.constant("limit", u64_ty, value);
 
-        // far = function (at: Ref(Line), held: ghost Line, access) -> u64 { at.deref.to.y }
+        // far = function (at: Pointer(Line), held: ghost Line, access) -> u64 { at.deref.to.y }
         let mut body = w.reader(line_ty);
         w.read_whole(&mut body, line_ty);
         let got = w.field(&body, "got", 0);
         let to = w.c.b.proj(got, 1, "to");
         let value = w.c.b.proj(to, 1, "y");
         let far = w.define("far", body, u64_ty, value);
-        // word = function (at: Ref(u64), held: ghost u64, access) -> u64 { at.deref }
+        // word = function (at: Pointer(u64), held: ghost u64, access) -> u64 { at.deref }
         let mut body = w.reader(u64_ty);
         w.read_whole(&mut body, u64_ty);
         let value = w.field(&body, "got", 0);
@@ -2932,7 +2932,7 @@ fn a_constant_array_of_records_is_read_at_an_index() {
         let value = w.c.b.list(point_ty, &points);
         let table = w.constant("table", table_ty, value);
         // `[a, b]` is a `List` to the checker: List = ghost type (T: Type) {
-        // Nil, Cons(head: T, tail: List(T)) }.
+        // Nil, Prepend(head: T, tail: List(T)) }.
         let sort = w.c.b.sort();
         let param = w.c.b.erased("T", sort);
         let list =
@@ -2944,13 +2944,13 @@ fn a_constant_array_of_records_is_read_at_an_index() {
         let (former, elem) = (w.c.b.type_con(list), w.c.b.var(1));
         let tail_ty = w.c.b.app(former, &[elem]);
         let tail = w.c.b.written(Written::None, "tail", tail_ty);
-        let cons = w.c.b.declare_ctor(list, "Cons", &[head, tail], &[]);
+        let cons = w.c.b.declare_ctor(list, "Prepend", &[head, tail], &[]);
         let builtins = w.c.b.signature.builtins_mut();
         builtins.set(Known::PreludeList, Found::Type(list));
         builtins.set(Known::PreludeListCtorNil, Found::Ctor(nil));
         builtins.set(Known::PreludeListCtorCons, Found::Ctor(cons));
 
-        // second = function (at: Ref(Array(Point, 3)), i: u64, cells: 0
+        // second = function (at: Pointer(Array(Point, 3)), i: u64, cells: 0
         //     Content(Array(Point, 3)), access) -> u64 { at[i].y }
         let mut body = Body::default();
         let at = w.c.ref_of(table_ty);
@@ -3026,7 +3026,7 @@ fn a_constant_holds_the_address_of_another_constant() {
         let (pair_ty, value) = w.tuple_of(&[("text", text_ty), ("count", u64_ty)], &[text, count]);
         let greeting = w.constant("greeting", pair_ty, value);
 
-        // text = function (at: Ref((text: Ref(Str), count: u64)), held, access) -> Ref(Str)
+        // text = function (at: Pointer((text: Pointer(Text), count: u64)), held, access) -> Pointer(Text)
         let mut body = w.reader(pair_ty);
         w.read_whole(&mut body, pair_ty);
         let got = w.field(&body, "got", 0);
@@ -3088,7 +3088,7 @@ fn a_constant_option_is_its_one_address_or_its_tag_and_its_field() {
         let value = w.c.b.app(head, &[u64_ty, five]);
         let five = w.constant("five", count_ty, value);
 
-        // pick = function (at: Ref(Option(Ref(Str))), held, access, other: Ref(Str)) -> Ref(Str) {
+        // pick = function (at: Pointer(Option(Pointer(Text))), held, access, other: Pointer(Text)) -> Pointer(Text) {
         //     match at.deref { .None { other } .Some(value) { value } }
         // }
         let mut body = w.reader(maybe_ty);
@@ -3117,7 +3117,7 @@ fn a_constant_option_is_its_one_address_or_its_tag_and_its_field() {
                 .match_full(scrutinee, Some(option), "got", text_ty, &arms, None);
         let pick = w.define("pick", body, text_ty, value);
 
-        // count = function (at: Ref(Option(u64)), held, access) -> u64 {
+        // count = function (at: Pointer(Option(u64)), held, access) -> u64 {
         //     match at.deref { .None { 0 } .Some(value) { value } }
         // }
         let mut body = w.reader(count_ty);
@@ -3169,7 +3169,7 @@ b0():
         let [named, nameless, five] = data.as_slice() else {
             panic!("{data:?}");
         };
-        // `Option(Ref(Str))` is one word: the address, and zero for `.None`.
+        // `Option(Pointer(Text))` is one word: the address, and zero for `.None`.
         let (lay, leaves) = data_of(&program, *named);
         let Lay::Leaf(Ty::Variant(niche)) = lay else {
             panic!("{lay:?}");
@@ -3228,7 +3228,7 @@ fn a_constant_holds_the_address_of_a_function() {
     with_big_stack(|| {
         let mut w = World::new();
         let u64_ty = w.c.u64_ty;
-        // twice = function (x: u64) -> u64 { add_exact(x, x) }
+        // twice = function (x: u64) -> u64 { machine_integer_sum(x, x) }
         let mut body = Body::default();
         w.param(&mut body, Written::None, "x", u64_ty);
         let (x, again, fits) = (w.v(&body, "x"), w.v(&body, "x"), w.fact());
@@ -3559,7 +3559,7 @@ fn loop_sig(w: &mut World, outer: &Names, write: &dyn Fn(&mut World, &mut Sig)) 
 }
 
 impl World {
-    /// `Array(u64, nat(count))` and `nat(count)` where `names` has got to,
+    /// `Array(u64, natural(count))` and `natural(count)` where `names` has got to,
     /// for a count that runs.
     fn words_of(&mut self, names: &Names, count: &str) -> (TermId, TermId) {
         let count = names.var(&mut self.c, count);
@@ -3567,7 +3567,7 @@ impl World {
         (self.c.b.array(self.c.u64_ty, len), len)
     }
 
-    /// `Access(Array(u64, nat(count)), block.0, .Uninit, 1)` where `names`
+    /// `Access(Array(u64, natural(count)), block.0, .Uninitialized, 1)` where `names`
     /// has got to: the whole access to the block `alloca` gave.
     fn block_access(&mut self, names: &Names, count: &str, block: &str) -> TermId {
         let (array, _) = self.words_of(names, count);
@@ -3740,7 +3740,7 @@ fn tally(w: &mut World) -> GlobalId {
 
     // loop sum(i: u64 = 0, total: u64 = 0, access = filled.access) -> (total, access) {
     //     match lt(i, count) {
-    //         .Yes { got = read_at(at = block.at, i); sum(i + 1, add_exact(total, got.got), got.access) }
+    //         .Yes { got = read_at(at = block.at, i); sum(i + 1, machine_integer_sum(total, got.got), got.access) }
     //         .No { (total, access) }
     //     }
     // }
@@ -3866,7 +3866,7 @@ fn the_address_of_a_block_in_the_frame_is_returned_and_not_used() {
     with_big_stack(|| {
         let mut w = World::new();
         let (host_ty, u64_ty) = (w.host_ty, w.c.u64_ty);
-        // given = function (count: u64) -> Ref(Array(u64, nat(count))): the
+        // given = function (count: u64) -> Pointer(Array(u64, natural(count))): the
         // address of a block of its own frame, whose cells ended with it.
         let mut body = Body::default();
         w.param(&mut body, Written::None, "count", u64_ty);
@@ -3923,7 +3923,7 @@ fn the_address_of_a_block_in_the_frame_is_returned_and_not_used() {
 
 // ---- the `pub` definitions of the root module are C symbols ----------------------------
 
-/// `twice = function (x: u64) -> u64 { add_exact(x, x) }`.
+/// `twice = function (x: u64) -> u64 { machine_integer_sum(x, x) }`.
 fn twice(w: &mut World) -> GlobalId {
     let u64_ty = w.c.u64_ty;
     let mut body = Body::default();
@@ -4230,7 +4230,7 @@ fn four_of(w: &mut World, of: CtorId, fields: [TermId; 4]) -> TermId {
 }
 
 /// `name = function (buffer: ty, x: u64) -> (buffer, n: u64) { (buffer, n =
-/// add_exact(buffer.b, x)) }`: the buffer is given back as it was taken.
+/// machine_integer_sum(buffer.b, x)) }`: the buffer is given back as it was taken.
 fn count_in(w: &mut World, name: &str, ty: TermId) -> GlobalId {
     let u64_ty = w.c.u64_ty;
     let mut body = Body::default();
@@ -4283,7 +4283,7 @@ fn a_binder_the_result_names_is_the_address_of_its_cell_and_is_not_returned() {
         let (big, big_of) = four_fields(&mut w, "Big", None);
         let counted = count_in(&mut w, "count", big);
         // caller = function (x: u64) -> u64 { r = count(.Big(1, x, 3, 4),
-        // 5); add_exact(r.n, r.buffer.d) }
+        // 5); machine_integer_sum(r.n, r.buffer.d) }
         let mut body = Body::default();
         w.param(&mut body, Written::None, "x", u64_ty);
         let fields = [
@@ -4336,7 +4336,7 @@ fn what_a_function_gives_back_in_place_is_stored_where_it_changed() {
         let (big, big_of) = four_fields(&mut w, "Big", None);
         let set = set_in(&mut w, big, big_of);
         // caller = function (x: u64) -> u64 { r = set(.Big(1, 2, 3, 4), x);
-        // add_exact(r.old, r.buffer.b) }
+        // machine_integer_sum(r.old, r.buffer.b) }
         let mut body = Body::default();
         w.param(&mut body, Written::None, "x", u64_ty);
         let fields = [1, 2, 3, 4].map(|number| w.c.b.u64_lit(number));
@@ -4368,7 +4368,7 @@ fn a_binder_of_two_words_the_result_names_stays_in_registers() {
         let u64_ty = w.c.u64_ty;
         let point_ty = w.ty(w.point);
         // turn = function (p: Point, x: u64) -> (p, n: u64) { (p, n =
-        // add_exact(p.x, x)) }
+        // machine_integer_sum(p.x, x)) }
         let mut body = Body::default();
         w.param(&mut body, Written::None, "p", point_ty);
         w.param(&mut body, Written::None, "x", u64_ty);
@@ -4529,7 +4529,7 @@ fn a_program_that_gives_buffers_back_in_place_runs_the_same_built_and_interprete
         //     r = count(.Big(1, 2, 3, 4), 5);   -- n = 7
         //     s = set(r.buffer, 9);             -- old = 2, b = 9
         //     t = count(s.buffer, s.old);       -- n = 11
-        //     exit(host, add_exact(r.n, t.n))     -- 18
+        //     exit(host, machine_integer_sum(r.n, t.n))     -- 18
         // }
         let mut body = Body::default();
         w.param(&mut body, Written::None, "host", host_ty);

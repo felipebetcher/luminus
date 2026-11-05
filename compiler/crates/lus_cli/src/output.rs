@@ -118,8 +118,8 @@ mod tests {
     /// A source map with one file, and the two errors the tests print.
     fn made_by_hand() -> (SourceMap, Vec<Diagnostic>) {
         let mut sources = SourceMap::new();
-        let text = "pub double = function (free x: u64) -> u64 {\n    foo(;\n};\n";
-        let file = sources.add("std/vec.lus".to_string(), text.to_string());
+        let text = "public double = function (free x: u64) -> u64 {\n    foo(;\n};\n";
+        let file = sources.add("std/array_list.lus".to_string(), text.to_string());
         let block = Loc::new(file, Span::new(40, 41));
         let diags = vec![
             Diagnostic::new(

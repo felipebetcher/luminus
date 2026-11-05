@@ -1,4 +1,4 @@
-//! Holes over parts (`lang.md` 3.1): `PartLe`, `PartLt` and an `Equal` between
+//! Holes over parts (`lang.md` 3.1): `PartLessOrEqual`, `PartLess` and an `Equal` between
 //! two parts are goal forms, a hypothesis of one of them in scope is read,
 //! and a hole that fails shows a part for each atom, as `m/n`.
 //!
@@ -14,39 +14,39 @@ use lus_elab::{ReportedHole, holes, top};
 /// The prelude of these tests: the two types every test library has, and
 /// `Equal`, `Empty` and `Not` as the library writes them.
 const PRELUDE: &str = "\
-pub Nat = type {
-    pub Zero,
-    pub Succ(pred: Self),
+public Natural = type {
+    public Zero,
+    public Successor(predecessor: Self),
 };
-pub extern Unit: free Type;
-pub Empty = type { };
-pub Not = function (P: Type) -> Type {
+public external Unit: free Type;
+public Empty = type { };
+public Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
 };
-pub Equal = type (T: Type, left: T, right: T) {
-    pub Refl: Self(left, left),
+public Equal = type (T: Type, left: T, right: T) {
+    public Reflexivity: Self(left, left),
 };
 ";
 
 /// `memory` as far as a goal over parts needs it.
 const MEMORY: &str = "\
-pub Above = ghost type {
-    Last(n: Nat),
-    More(n: Nat, rest: Self),
+public Above = ghost type {
+    Last(n: Natural),
+    More(n: Natural, rest: Self),
 };
-pub Part = ghost type {
-    Whole(n: Nat),
-    Frac(whole: Nat, rest: Above),
+public Part = ghost type {
+    Whole(n: Natural),
+    Fraction(whole: Natural, rest: Above),
 };
-pub extern part_sum: function (p: Part, q: Part) -> Part;
-pub extern part_half: function (p: Part) -> Part;
-pub extern part_of: function (outer: Part, inner: Part) -> Part;
-pub extern PartLe: function (p: Part, q: Part) -> ghost Type;
-pub extern PartLt: function (p: Part, q: Part) -> ghost Type;
+public external part_sum: function (p: Part, q: Part) -> Part;
+public external part_half: function (p: Part) -> Part;
+public external part_product: function (outer: Part, inner: Part) -> Part;
+public external PartLessOrEqual: function (p: Part, q: Part) -> ghost Type;
+public external PartLess: function (p: Part, q: Part) -> ghost Type;
 ";
 
 /// What `main.lus` takes from `memory`.
-const NAMES: &str = "(Part, part_sum, part_half, part_of, PartLe, PartLt) = std.memory;\n";
+const NAMES: &str = "(Part, part_sum, part_half, part_product, PartLessOrEqual, PartLess) = std.memory;\n";
 
 /// What one run left: the errors, and every hole the checker looked at.
 struct Out {
@@ -122,13 +122,13 @@ fn run(text: &str) -> Out {
 }
 
 /// A lemma that takes a proof of `goal` about a part `p`, and a definition
-/// that calls it with `PartLe(p, 1/2)` in scope and the proof left out,
+/// that calls it with `PartLessOrEqual(p, 1/2)` in scope and the proof left out,
 /// which asks the checker for it (`lang.md` 2.3).
 fn with_goal(goal: &str) -> Out {
     run(&format!(
         "\
-pub extern lemma: function (p: Part, proof: {goal}) -> u64;
-pub use_it = function (p: Part, small: p <= 1/2) -> u64 {{
+public external lemma: function (p: Part, proof: {goal}) -> u64;
+public use_it = function (p: Part, small: p <= 1/2) -> u64 {{
     lemma(p = p)
 }};
 "
@@ -137,7 +137,7 @@ pub use_it = function (p: Part, small: p <= 1/2) -> u64 {{
 
 #[test]
 fn a_hole_of_an_order_of_parts_is_filled_from_a_hypothesis_in_scope() {
-    // `PartLe(p, 1/2)` gives `PartLe(p, 1)`.
+    // `PartLessOrEqual(p, 1/2)` gives `PartLessOrEqual(p, 1)`.
     let out = with_goal("p <= 1");
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
@@ -152,14 +152,14 @@ fn a_hole_of_a_strict_order_and_of_a_difference_of_parts_is_filled() {
     let out = with_goal("p != 1");
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
-    let out = with_goal("part_sum(part_half(p), part_of(1/2, p)) == p");
+    let out = with_goal("part_sum(part_half(p), part_product(1/2, p)) == p");
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
 }
 
 #[test]
 fn a_hole_over_parts_that_fails_shows_the_part_that_breaks_it() {
-    // `PartLe(p, 1/2)` does not give `PartLt(p, 1/2)`: `p` is a half.
+    // `PartLessOrEqual(p, 1/2)` does not give `PartLess(p, 1/2)`: `p` is a half.
     let out = with_goal("p < 1/2");
     assert_eq!(out.only().code.to_string(), "LUS3001");
     assert_eq!(out.field("goal"), "p < 1/2");
@@ -169,10 +169,10 @@ fn a_hole_over_parts_that_fails_shows_the_part_that_breaks_it() {
 
 #[test]
 fn a_product_of_two_parts_is_one_unknown_in_either_order() {
-    // `part_of(p, q)` and `part_of(q, p)` are one unknown (`lang.md` 3.1).
+    // `part_product(p, q)` and `part_product(q, p)` are one unknown (`lang.md` 3.1).
     let out = run("\
-pub extern lemma: function (p: Part, q: Part, proof: part_of(p, q) <= part_of(q, p)) -> u64;
-pub use_it = function (p: Part, q: Part) -> u64 {
+public external lemma: function (p: Part, q: Part, proof: part_product(p, q) <= part_product(q, p)) -> u64;
+public use_it = function (p: Part, q: Part) -> u64 {
     lemma(p = p, q = q)
 };
 ");
@@ -180,8 +180,8 @@ pub use_it = function (p: Part, q: Part) -> u64 {
     assert!(out.all_decided(), "{:?}", out.goals());
     // Two products of different parts are still two.
     let out = run("\
-pub extern lemma: function (p: Part, q: Part, proof: part_of(p, q) <= part_of(p, p)) -> u64;
-pub use_it = function (p: Part, q: Part) -> u64 {
+public external lemma: function (p: Part, q: Part, proof: part_product(p, q) <= part_product(p, p)) -> u64;
+public use_it = function (p: Part, q: Part) -> u64 {
     lemma(p = p, q = q)
 };
 ");
@@ -192,9 +192,9 @@ pub use_it = function (p: Part, q: Part) -> u64 {
 fn a_product_of_two_parts_is_shown_with_the_part_it_is_given() {
     // Nothing ties the product to `p`, so it is above `p` in the
     // counterexample, and it is listed as it is written.
-    let out = with_goal("part_of(p, p) <= p");
+    let out = with_goal("part_product(p, p) <= p");
     assert_eq!(out.only().code.to_string(), "LUS3001");
     let text = out.field("counterexample");
-    assert!(text.contains("part_of(p, p) = "), "{text}");
+    assert!(text.contains("part_product(p, p) = "), "{text}");
     assert!(text.contains("p = "), "{text}");
 }

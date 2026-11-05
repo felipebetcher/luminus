@@ -30,13 +30,13 @@ const LADDER: &[(&str, &str)] = &[
         "step3_option",
         "Option, Result, Decision, Maybe, Bool, NoSize, Splits, Objective",
     ),
-    ("step4_nat", "Nat and its functions, up to bitwise"),
-    ("step5_le", "Le, Lt, their lemmas and eq_nat"),
+    ("step4_nat", "Natural and its functions, up to bitwise"),
+    ("step5_le", "NaturalLessOrEqual, NaturalLess, their lemmas and decide_natural_equal"),
     (
         "step6_acc",
-        "the laws of mul, div and rem, Int and the laws of int_mul, depth, Acc, acc_below, wf_nat",
+        "the laws of natural_product, div and rem, Integer and the laws of integer_product, depth, Acc, every_natural_below_is_accessible, wf_nat",
     ),
-    ("step7_lex", "Lex, lex_acc, wf_lex"),
+    ("step7_lex", "Lexicographic, lexicographic_accessible, lexicographic_pairs_are_accessible"),
     (
         "step8_list",
         "List and its lemmas, the layouts, the contents and the arrays",
@@ -97,9 +97,9 @@ fn the_same_step_gives_the_same_bytes_twice() {
 /// call leaves a solved metavariable for the `T` of `length` and of `append`,
 /// which the end of the definition has to write out.
 const IMPLICIT_IN_A_FIELD: &str = "
-pub Sized = ghost type (T: Type, n: Nat) {
-    pub Whole(items: List(T), same: length(items) == length(items)): Self(T, length(items)),
-    pub Joined(left: List(T), right: List(T)): Self(T, length(append(left, right))),
+public Sized = ghost type (T: Type, n: Natural) {
+    public Whole(items: List(T), same: length(items) == length(items)): Self(T, length(items)),
+    public Joined(left: List(T), right: List(T)): Self(T, length(append(left, right))),
 };
 ";
 

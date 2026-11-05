@@ -4,18 +4,18 @@
 // hypothesis of the branch equates it with `.VCons(g, u)`. The hole reads the
 // length of `v` before any `match` takes it apart (lang.md 3.1).
 
-Vect = type (n: Nat) {
+Vect = type (n: Natural) {
     VNil: Self(.Zero),
-    VCons(k: Nat, head: Nat, tail: Self(k)): Self(.Succ(k)),
+    VCons(k: Natural, head: Natural, tail: Self(k)): Self(.Successor(k)),
 };
 
-again = function (n: Nat, v: Vect(.Succ(n))) -> Nat {
-    long: n < .Succ(n) = _;
+again = function (n: Natural, v: Vect(.Successor(n))) -> Natural {
+    long: n < .Successor(n) = _;
     match v {
         .VCons(h, t) {
             match v {
                 .VCons(g, u) {
-                    same: v == .VCons(h, t) = .Refl;
+                    same: v == .VCons(h, t) = .Reflexivity;
                     g
                 }
             }

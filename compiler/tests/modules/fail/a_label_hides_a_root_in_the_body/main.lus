@@ -1,7 +1,7 @@
 // The label of a function is in scope in its body, where it hides the
 // root: `case.inner` is a field path on the function, which has no fields.
 
-Box = type { pub Pack(inner: Type) };
+Box = type { public Pack(inner: Type) };
 
 w = function case (n: Box) -> Type {
     case.inner   //~ ERROR LUS2011

@@ -1,12 +1,12 @@
 // A constructor is written `.name` and is looked up in the type being matched,
-// and nowhere else (lang.md 2.6). `Nat` has `.Zero` and `.Succ`, and `.Zeor`
-// is neither, so LUS2024 answers and lists the constructors of `Nat`. A bare
+// and nowhere else (lang.md 2.6). `Natural` has `.Zero` and `.Successor`, and `.Zeor`
+// is neither, so LUS2024 answers and lists the constructors of `Natural`. A bare
 // name is never a constructor, so a misspelling can no longer turn into a
 // catch-all. The marker is on the branch with the misspelled name.
 
-bad = function (n: Nat) -> Nat {
+bad = function (n: Natural) -> Natural {
     match n {
         .Zeor { .Zero }   //~ ERROR LUS2024
-        .Succ(p) { .Zero }
+        .Successor(p) { .Zero }
     }
 };

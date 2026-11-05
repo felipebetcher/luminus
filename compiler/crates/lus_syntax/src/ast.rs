@@ -90,7 +90,7 @@ impl<T> Range<T> {
         _t: PhantomData,
     };
 
-    /// The range of `len` children that starts at `start`.
+    /// The range of `count` children that starts at `start`.
     fn new(start: u32, len: u32) -> Self {
         Range {
             start,
@@ -157,13 +157,13 @@ pub enum Mark {
     Tracked,
     /// `free`
     Many,
-    /// `prop`: before `type` or `Type` only, the class of a claim
+    /// `proposition`: before `type` or `Type` only, the class of a claim
     /// (`lang.md` 1.1).
     Prop,
 }
 
 /// An operator. What it stands for is the expected type's to say: a function
-/// of `Nat` or of `Int`, a claim, or an extern of the machine (`lang.md`
+/// of `Natural` or of `Integer`, a claim, or an extern of the machine (`lang.md`
 /// 2.12).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BinOp {
@@ -253,20 +253,20 @@ pub enum Expr {
     Hole,
     /// `.Name`, a constructor looked up in the type the context expects.
     Ctor(Ident),
-    /// `ghost e`, `linear e`, `tracked e`, `free e` or `prop e`.
+    /// `ghost e`, `linear e`, `tracked e`, `free e` or `proposition e`.
     Marked {
         /// The mark.
         mark: Mark,
         /// What it is written on.
         inner: ExprId,
     },
-    /// `const e`: the value the checker computes, and before a type the type
+    /// `constant e`: the value the checker computes, and before a type the type
     /// of its computed values.
     Const(ExprId),
-    /// `base.deref`: the cell an address points to. In the target of a
+    /// `base.dereference`: the cell an address points to. In the target of a
     /// write it is a step like a field or an index.
     Deref(ExprId),
-    /// `base.ref`: the address of the place `base` names. It is no step of
+    /// `base.pointer`: the address of the place `base` names. It is no step of
     /// the target of a write.
     AddressOf(ExprId),
     /// A bare entry of the tuple type of a result, `read` in `-> (got: T,
@@ -287,14 +287,14 @@ pub enum Expr {
         /// The index.
         index: ExprId,
     },
-    /// `head(args)`.
+    /// `head(arguments)`.
     Call {
         /// What is called.
         head: ExprId,
         /// The arguments, in the order they were written.
         args: Range<Arg>,
     },
-    /// `lhs op rhs`.
+    /// `lhs operation rhs`.
     Binary {
         /// The operator.
         op: BinOp,
@@ -446,7 +446,7 @@ pub const MACHINE_NAMES: &[&str] = &[
     "Unit",
     "Equal",
     "Type",
-    "Refl",
+    "Reflexivity",
     "Start",
     "Replied",
     "Wait",
@@ -489,21 +489,21 @@ pub const MACHINE_NAMES: &[&str] = &[
     "result#",
     "frame#",
     "args#",
-    "Args",
-    "args",
+    "Arguments",
+    "arguments",
     "start",
     "Future",
     "Children",
     "Kids",
     "Access",
-    "Uninit",
+    "Uninitialized",
     "child#",
     "fut",
     "Slot",
     "step_machine",
     "move_out",
     "forget",
-    "init_same",
+    "equal_initialized_give_equal_values",
     "cast",
     "symmetry",
     "Wake",
@@ -518,13 +518,13 @@ pub const MACHINE_NAMES: &[&str] = &[
     "right",
     "content",
     "Family",
-    "eq",
+    "equal",
     "x",
     "a",
     "b",
     "T",
     "F",
-    "Ref",
+    "Pointer",
     "is#",
     "kids#",
     "got0#",
@@ -580,7 +580,7 @@ pub const MACHINE_NAMES: &[&str] = &[
     "MailOf",
     "kind",
     "box",
-    "op",
+    "operation",
     "bound",
     "Read",
     "Write",
@@ -610,8 +610,8 @@ pub const MACHINE_NAMES: &[&str] = &[
     "m#JoinNext",
     "m#CancelAll",
     "m#Room",
-    "OpKind",
-    "OpOf",
+    "OperationKind",
+    "OperationOf",
     "Bound",
     "Kinded",
     "kinded",
@@ -863,7 +863,7 @@ pub struct Binder {
     pub default: Option<ExprId>,
 }
 
-/// One constructor of a `type` body: `[pub] Name [(fields)] [: type]`.
+/// One constructor of a `type` body: `[public] Name [(fields)] [: type]`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CtorDecl {
     /// True when the constructor is exported.
@@ -902,7 +902,7 @@ pub struct Branch {
 /// when the field is bound by name.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct FieldPat {
-    /// True when `pub` was written before the entry.
+    /// True when `public` was written before the entry.
     pub is_pub: bool,
     /// The name in front of the `=`, when the field is bound by name.
     pub name: Option<Ident>,
@@ -910,7 +910,7 @@ pub struct FieldPat {
     pub pat: PatId,
 }
 
-/// One attribute before a definition at the top level: `name [(args)]`
+/// One attribute before a definition at the top level: `name [(arguments)]`
 /// (`lang.md` 2.2). The parser takes any name and any arguments; the names
 /// phase says which fit.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -942,7 +942,7 @@ pub struct FunctionData {
     pub body: Option<ExprId>,
 }
 
-/// `type [label] [(params)] { ctors }`.
+/// `type [label] [(params)] { constructors }`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TypeDefData {
     /// The label written after `type`.
@@ -1002,7 +1002,7 @@ pub enum Pat {
 pub enum Stmt {
     /// What the parser leaves where it could not read a statement.
     Error,
-    /// `[pub] name [: ty] [= value] ;`. With no value it is a forward
+    /// `[public] name [: ty] [= value] ;`. With no value it is a forward
     /// declaration and has a type.
     Def {
         /// True when the name is exported.
@@ -1014,7 +1014,7 @@ pub enum Stmt {
         /// The value, when it was written.
         value: Option<ExprId>,
     },
-    /// `[pub] extern name : ty [= "symbol"] ;`.
+    /// `[public] external name : ty [= "symbol"] ;`.
     Extern {
         /// True when the name is exported.
         is_pub: bool,
@@ -1040,9 +1040,9 @@ pub enum Stmt {
         /// The branches that leave early, when `else` was written.
         exits: Option<Range<Branch>>,
     },
-    /// `mut target = value ;`: a write to the cell a path names, inside a
+    /// `mutable target = value ;`: a write to the cell a path names, inside a
     /// block only. The target is a name followed by field, index and
-    /// `.deref` steps.
+    /// `.dereference` steps.
     Write {
         /// The path, which is a name and its steps.
         target: ExprId,
@@ -1541,7 +1541,7 @@ fn slice<T>(items: &[T], range: Range<T>) -> &[T] {
 ///
 /// A node is added when it is complete, so its children have ids already. A
 /// list is added when it closes: the caller collects its children in a local
-/// `Vec` and hands the whole of it over, so the children of one list are
+/// `ArrayList` and hands the whole of it over, so the children of one list are
 /// always neighbours in their side vector.
 #[derive(Debug)]
 pub struct AstBuilder {
@@ -1835,7 +1835,7 @@ mod tests {
             NodeId::Stmt(id) => match ast.stmt(id) {
                 Stmt::Error => "stmt error",
                 Stmt::Def { .. } => "def",
-                Stmt::Extern { .. } => "extern",
+                Stmt::Extern { .. } => "external",
                 Stmt::Let { .. } => "let",
                 Stmt::Write { .. } => "write",
                 Stmt::Expr(_) => "stmt expr",
@@ -1852,8 +1852,8 @@ mod tests {
                 Expr::Hole => "hole",
                 Expr::Ctor(_) => "ctor",
                 Expr::Marked { .. } => "marked",
-                Expr::Const(_) => "const",
-                Expr::Deref(_) => "deref",
+                Expr::Const(_) => "constant",
+                Expr::Deref(_) => "dereference",
                 Expr::AddressOf(_) => "address of",
                 Expr::Given => "given",
                 Expr::Path { .. } => "path",
@@ -1897,7 +1897,7 @@ mod tests {
     const KINDS: [&str; 51] = [
         "stmt error",
         "def",
-        "extern",
+        "external",
         "let",
         "stmt expr",
         "write",
@@ -1912,8 +1912,8 @@ mod tests {
         "hole",
         "ctor",
         "marked",
-        "const",
-        "deref",
+        "constant",
+        "dereference",
         "address of",
         "given",
         "path",

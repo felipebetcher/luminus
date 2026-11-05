@@ -155,7 +155,7 @@ pub fn unify_indices_at<'r>(
             }
             // The two values are the equation AS IT STOOD, before `force`
             // looked through anything: an error shows what the program wrote,
-            // `zero = add(a, b)` and not the `match` that `add` unfolds to.
+            // `zero = natural_sum(a, b)` and not the `match` that `natural_sum` unfolds to.
             Step::No => {
                 cx.truncate_defs(before);
                 return Ok(Indices::No { left, right });
@@ -336,7 +336,7 @@ fn constructors<'r>(
     right: &Value<'r>,
 ) -> Result<Step<'r>, CoreError> {
     // Two closed numbers are compared as numbers, in one step. Peeling them
-    // one `succ` at a time would count `20000` against `10001` down until the
+    // one `successor` at a time would count `20000` against `10001` down until the
     // depth ran out.
     if let (Value::Nat(one), Value::Nat(other)) = (left, right) {
         return Ok(if one == other { Step::Drop } else { Step::No });
@@ -380,7 +380,7 @@ pub(crate) struct Applied<'r> {
 }
 
 /// The constructor a value is, if it is one. A closed number counts as `zero`
-/// or as `succ` of the number before it (`lang.md` 2.11), which needs the two
+/// or as `successor` of the number before it (`lang.md` 2.11), which needs the two
 /// builtins; with neither set no number is a constructor here.
 ///
 /// A value that does not hold every parameter and every field is no
@@ -390,7 +390,7 @@ pub(crate) struct Applied<'r> {
 /// # Cost
 ///
 /// Constant time for a constructor: two lookups in the signature and the store,
-/// and a clone of its fields. For a closed number, one [`crate::nat::pred`],
+/// and a clone of its fields. For a closed number, one [`crate::natural::predecessor`],
 /// which is linear in the digits, and one number cloned.
 ///
 /// # Called by
@@ -417,7 +417,7 @@ pub(crate) fn as_constructor<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Option<Appli
     }
 }
 
-/// `zero` or `succ(n - 1)` for a closed number.
+/// `zero` or `successor(n - 1)` for a closed number.
 fn nat_constructor<'r>(cx: &Cx<'r>, number: &BigUint) -> Option<Applied<'r>> {
     let builtins = cx.signature().builtins();
     match nat::pred(number) {
@@ -498,7 +498,7 @@ pub(crate) fn occurs<'r>(
         return Err(CoreError::TooDeep);
     }
     let next = rec.saturating_add(1);
-    // A repeat of a closed count is `.Nil` of its type, or `.Cons` of its
+    // A repeat of a closed count is `.Nil` of its type, or `.Prepend` of its
     // copy and a shorter repeat: it holds what its type and its copy hold,
     // under a constructor, and is not unfolded (`lang.md` 2.11).
     if let Some((elem, count, item)) = crate::eval::repeat_of(cx, value, next)? {

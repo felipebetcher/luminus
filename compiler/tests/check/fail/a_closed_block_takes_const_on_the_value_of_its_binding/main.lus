@@ -1,7 +1,7 @@
 // A block whose binding and value depend on nothing is a closed computation
-// (lang.md 2.15). `const` is a prefix of an expression and never of a
+// (lang.md 2.15). `constant` is a prefix of an expression and never of a
 // statement, so the error stands at the value of the binding and says to
-// write `const` there.
+// write `constant` there.
 
 Rounds = free type {
     Done,
@@ -11,7 +11,7 @@ Rounds = free type {
 rounds = function (left: Rounds, crc: u64) -> u64 {
     match left {
         .Done { crc }
-        .More(rest) { self(left = rest, crc = div_exact(a = crc, b = 2).quotient) }
+        .More(rest) { self(left = rest, crc = machine_integer_quotient(a = crc, b = 2).quotient) }
     }
 };
 

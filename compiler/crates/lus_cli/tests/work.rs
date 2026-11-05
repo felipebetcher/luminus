@@ -140,9 +140,9 @@ fn checked_once_whatever_the_branches_before_it((count, most): (usize, u64)) {
 /// asks the checker for one more bound of the same number.
 fn decided(count: usize) -> String {
     let mut text =
-        String::from("steps = function (start: u64, small: nat(start) < 1000) -> u64 {\n");
+        String::from("steps = function (start: u64, small: natural(start) < 1000) -> u64 {\n");
     for at in 1..=count {
-        text.push_str(&format!("    p{at}: nat(start) < {} = _;\n", 1000 + at));
+        text.push_str(&format!("    p{at}: natural(start) < {} = _;\n", 1000 + at));
     }
     text.push_str("    start\n};\n");
     text
@@ -184,17 +184,17 @@ fn costs_what_it_reads_and_not_what_the_scope_holds((count, most): (usize, u64))
 }
 
 /// A function of `count` statements that each bind a fact and ask for one
-/// more bound of `start`. A `mul` of two terms that are not literals is an
+/// more bound of `start`. A `natural_product` of two terms that are not literals is an
 /// atom of its own (`lang.md` 3.1), so the fact of a statement shares no
 /// atom with the goal of any hole, nor with the fact of another statement.
 fn apart(count: usize) -> String {
     let mut text =
-        String::from("steps = function (start: u64, small: nat(start) < 1000) -> u64 {\n");
+        String::from("steps = function (start: u64, small: natural(start) < 1000) -> u64 {\n");
     for at in 1..=count {
         text.push_str(&format!(
-            "    q{at} = le_zero(n = start * {{ start + {at} }});\n"
+            "    q{at} = zero_is_at_most_every_natural(n = start * {{ start + {at} }});\n"
         ));
-        text.push_str(&format!("    p{at}: nat(start) < {} = _;\n", 1000 + at));
+        text.push_str(&format!("    p{at}: natural(start) < {} = _;\n", 1000 + at));
     }
     text.push_str("    start\n};\n");
     text
@@ -228,84 +228,84 @@ fn costs_nothing_for_the_facts_that_share_no_atom_with_its_goal((count, most): (
     );
 }
 
-/// `Vec` and `grow` of `std/vec.lus`: a record behind an address, the facts
+/// `ArrayList` and `grow` of `std/array_list.lus`: a record behind an address, the facts
 /// of five lemmas about its content in scope, and two branches that each
 /// store through two fields and mend the record.
 const GROW: &str = r#"
 memory = std.memory;
-(Ref, Access, Allocator) = std.memory;
+(Pointer, Access, Allocator) = std.memory;
 
-pub Vec = type (T: linear Type, items: List(T), A: Allocator = memory.malloc, inst: A.Instance = A.home(.Unit)) {
-    Vec(
-        len: u64,
-        cap: u64,
-        buf: Ref(Array(T, cap)),
-        len_ok: len == length(items),
-        cap_ok: nat(len) <= nat(cap),
-        buf_access: Access(buf, append(contents(items), [.Uninit; truncated_difference(cap, len)])),
-        alloc: A.Owned(inst, buf, 1),
+public ArrayList = type (T: linear Type, items: List(T), A: Allocator = memory.malloc, instance: A.Instance = A.home(.Unit)) {
+    ArrayList(
+        count: u64,
+        capacity: u64,
+        buffer: Pointer(Array(T, capacity)),
+        length_ok: count == length(items),
+        capacity_ok: natural(count) <= natural(capacity),
+        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; truncated_difference(capacity, count)])),
+        allocation: A.Owned(instance, buffer, 1),
     ),
 };
 
-pub grow = function (
+public grow = function (
     T: linear Type,
-    A: const Allocator,
-    inst: A.Instance,
-    state: A.State(inst),
-    vector: Ref(Vec(T = T, A = A, inst = inst)),
-    held: ghost Vec(T = T, A = A, inst = inst),
+    A: constant Allocator,
+    instance: A.Instance,
+    state: A.State(instance),
+    vector: Pointer(ArrayList(T = T, A = A, instance = instance)),
+    held: ghost ArrayList(T = T, A = A, instance = instance),
     access: Access(vector, held),
     fits: A.Fits(T),
 ) -> (
     state,
-    after: ghost Vec(held.items, A = A, inst = inst),
+    after: ghost ArrayList(held.items, A = A, instance = instance),
     access: Access(vector, after),
-    room: Maybe(nat(after.len) < nat(after.cap)),
+    room: Maybe(natural(after.count) < natural(after.capacity)),
 ) {
-    len = vector.len;
-    cap = vector.cap;
-    .No = len < cap else {
+    count = vector.count;
+    capacity = vector.capacity;
+    .No = count < capacity else {
         .Yes { (state, room = .Yes) }
     };
-    .Ok(value = (sum = double)) = checked_sum(a = cap, b = cap) else {
+    .Ok(value = (sum = double)) = checked_sum(a = capacity, b = capacity) else {
         .Error { (state, room = .No) }
     };
     bigger = double + 1;
-    cells = append(contents(held.items), [.Uninit; truncated_difference(cap, len)]);
-    nothing_dropped = drop_past(cells, .Uninit, _, n = bigger);
-    all_kept = take_past(_, list = cells, n = bigger);
-    regrouped = append_assoc(
+    cells = append(contents(held.items), [.Uninitialized; truncated_difference(capacity, count)]);
+    nothing_dropped = drop_past_end_is_empty(cells, .Uninitialized, _, n = bigger);
+    all_kept = take_past_end_is_whole_list(_, list = cells, n = bigger);
+    regrouped = append_is_associative(
         contents(held.items),
-        [.Uninit; truncated_difference(cap, len)],
-        [.Uninit; truncated_difference(bigger, cap)],
+        [.Uninitialized; truncated_difference(capacity, count)],
+        [.Uninitialized; truncated_difference(bigger, capacity)],
     );
-    joined = replicate_split(
-        .Uninit,
+    joined = replicate_splits_at_any_point(
+        .Uninitialized,
         _,
         T = Content(T),
-        count = truncated_difference(bigger, len),
-        first = truncated_difference(cap, len),
+        count = truncated_difference(bigger, count),
+        first = truncated_difference(capacity, count),
     );
-    buf = vector.buf;
-    (state = resized, made = moved) = A.resize(state, at = buf, count = bigger, inst = inst, fits = fits);
+    buffer = vector.buffer;
+    (state = resized, made = moved) = A.resize(state, at = buffer, count = bigger, instance = instance, fits = fits);
     match moved {
         .Ok(value = (to)) {
-            mut vector.cap = bigger;
-            mut vector.buf = to;
+            mutable vector.capacity = bigger;
+            mutable vector.buffer = to;
             (state = resized, room = .Yes)
         }
         .Error(reason = old) {
-            (state = given, made = got) = A.allocate_array(state = resized, count = bigger, T = T, inst = inst, fits = fits);
+            (state = given, made = got) = A.allocate_array(state = resized, count = bigger, T = T, instance = instance, fits = fits);
             .Some(value = (at = fresh)) = got else {
                 .None { (state = given, room = .No) }
             };
-            fresh_front = take_replicate(.Uninit, _, T = Content(T), m = cap, n = bigger);
-            fresh_back = drop_replicate(cap, bigger, .Uninit, T = Content(T));
-            (piece = front, same = front_at) = memory.slice(at = fresh, from = 0, count = cap);
-            memory.move_array(count = cap, source = buf, target = front);
-            (state = taken) = A.deallocate_array(state = given, at = buf, inst = inst);
-            mut vector.cap = bigger;
-            mut vector.buf = fresh;
+            fresh_front = take_of_replicate_is_shorter_replicate(.Uninitialized, _, T = Content(T), m = capacity, n = bigger);
+            fresh_back = drop_of_replicate_is_shorter_replicate(capacity, bigger, .Uninitialized, T = Content(T));
+            (piece = front, same = front_at) = memory.slice(at = fresh, from = 0, count = capacity);
+            memory.move_array(count = capacity, source = buffer, target = front);
+            (state = taken) = A.deallocate_array(state = given, at = buffer, instance = instance);
+            mutable vector.capacity = bigger;
+            mutable vector.buffer = fresh;
             (state = taken, room = .Yes)
         }
     }
@@ -339,7 +339,7 @@ fn a_definition_with_many_facts_in_scope_stays_within_the_work_of_one() {
 fn read_again(count: usize) -> String {
     let mut text = String::from(
         "table: Array(u64, 2) = [0, 1];\n\
-         read = function (i: u64, below: nat(i) < 2) -> u64 {\n",
+         read = function (i: u64, below: natural(i) < 2) -> u64 {\n",
     );
     for read in 0..count {
         text.push_str(&format!("    a{read} = table[i];\n"));

@@ -1,5 +1,5 @@
 // `h()` is a call of a function of no parameter (lang.md 2.3), and not `h`.
-// In `call0(_, .Refl)` the `_` stands for `h`, and `.Refl` asks `h()` to be
+// In `call0(_, .Reflexivity)` the `_` stands for `h`, and `.Reflexivity` asks `h()` to be
 // 5, so `h` is the function of no parameter that gives 5, never the number 5.
 // `_` stands only where nothing runs (lang.md 2.3), so `call0` and `value` are
 // erased, and `h` is positional: it occurs in the type of `e` only as the head
@@ -10,14 +10,14 @@ call0 = ghost function (h: function () -> u64, e: h() == 5) -> u64 {
     h()
 };
 
-pub value = ghost function () -> u64 {
-    call0(_, .Refl)
+public value = ghost function () -> u64 {
+    call0(_, .Reflexivity)
 };
 
 five = function () -> u64 {
     5
 };
 
-pub next = function () -> u64 {
-    const { five() + 1 }
+public next = function () -> u64 {
+    constant { five() + 1 }
 };

@@ -491,12 +491,12 @@ fn dump_rir_is_its_snapshot(name: String) {
 }
 
 /// The programs that spawn a thread and have a path of their own where no
-/// thread can be made: `halves` sums both halves in `main`,
+/// thread can be made: `two_halves_sum_to_whole` sums both halves in `main`,
 /// `held_thread_state` reads the state it is given back, and the others go
 /// through `threads.start`, which runs the work in the thread that asked.
 const WITHOUT_THREADS: &[&str] = &[
     "dekker",
-    "halves",
+    "two_halves_sum_to_whole",
     "flag",
     "mutex_counter",
     "arc_shared",
@@ -728,7 +728,7 @@ fn an_extern_of_a_file_of_the_program_named_like_one_of_the_library_is_its_own()
     let files = [
         (
             "memory.lus",
-            "pub extern deallocate: function (x: u64) -> u64 = \"free\";\n",
+            "public external deallocate: function (x: u64) -> u64 = \"free\";\n",
         ),
         (
             "main.lus",
@@ -810,7 +810,7 @@ fn a_c_file_an_object_and_a_library_are_linked_in_the_order_given() {
     ];
     for (file, symbol, says) in sources {
         let text =
-            format!("int puts(const char *);\nvoid {symbol}(void) {{ puts(\"{says}\"); }}\n");
+            format!("integer puts(constant char *);\nvoid {symbol}(void) {{ puts(\"{says}\"); }}\n");
         fs::write(dir.join(file), text).unwrap_or_else(|error| panic!("{file}: {error}"));
     }
     tool(&clang, &["-c", "-o", &path("object.o"), &path("object.c")]);
@@ -827,9 +827,9 @@ fn a_c_file_an_object_and_a_library_are_linked_in_the_order_given() {
     fs::write(
         dir.join("main.lus"),
         "(Event, Host) = std.effects;\n\n\
-         extern from_source: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)));\n\
-         extern from_object: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)));\n\
-         extern from_library: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)));\n\n\
+         external from_source: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)));\n\
+         external from_object: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)));\n\
+         external from_library: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)));\n\n\
          main = function (host: Host(.Nil)) -> (host: Host(_)) {\n    \
              from_source();\n    \
              from_object();\n    \

@@ -1,23 +1,23 @@
 // A local constant array is a value in read-only static data (lang.md
-// 2.15): `.ref` of it is its address, and an element of it is read in place,
+// 2.15): `.pointer` of it is its address, and an element of it is read in place,
 // at an index that runs and at a closed one.
 
 (Host, puts) = std.effects;
 
-at_ref = function (index: u64, inside: nat(index) < 3) -> u64 {
-    table: const Array(u64, 3) = [1, 2, 3];
-    entry = table.ref;
+at_ref = function (index: u64, inside: natural(index) < 3) -> u64 {
+    table: constant Array(u64, 3) = [1, 2, 3];
+    entry = table.pointer;
     entry[index]
 };
 
-in_place = function (index: u64, inside: nat(index) < 3) -> u64 {
-    table: const Array(u64, 3) = [10, 20, 30];
+in_place = function (index: u64, inside: natural(index) < 3) -> u64 {
+    table: constant Array(u64, 3) = [10, 20, 30];
     table[index]
 };
 
 closed = function (x: u64) -> u64 {
-    table: const Array(u64, 3) = [4, 5, 6];
-    entry = table.ref;
+    table: constant Array(u64, 3) = [4, 5, 6];
+    entry = table.pointer;
     entry[2]
 };
 

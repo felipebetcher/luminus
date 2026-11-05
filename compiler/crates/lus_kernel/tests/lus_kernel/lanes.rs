@@ -37,18 +37,18 @@ impl Simd {
         let w64 = known.ctors(Known::WIDTHS)[3].expect(missing);
         let nat = fx.nat_ty();
 
-        // extern nat: function (width: Width, x: Integer(.Unsigned, width)) -> Nat;
+        // extern nat: function (width: Width, x: MachineInteger(.Unsigned, width)) -> Natural;
         let width = fx.erased("width", width_ty);
         let unsigned_key = fx.ctor(unsigned);
         let width_var = fx.var(0);
         let x_ty = fx.call(integer, &[unsigned_key, width_var]);
         let x = fx.many("x", x_ty);
         let nat_fn = fx.b.pi(&[width, x], nat);
-        let nat_of = fx.declare("nat", nat_fn, None, GlobalKind::Extern, false);
+        let nat_of = fx.declare("natural", nat_fn, None, GlobalKind::Extern, false);
 
-        // pattern = function (sign: Sign, width: Width, x: Integer(sign, width))
-        //     -> Nat { nat(width, x) };
-        // On an unsigned type `pattern` is `nat` of the integer, and every
+        // pattern = function (sign: Sign, width: Width, x: MachineInteger(sign, width))
+        //     -> Natural { nat(width, x) };
+        // On an unsigned type `pattern` is `natural` of the integer, and every
         // lane here is unsigned.
         let binders = |fx: &mut Fx| {
             let sign = fx.erased("sign", sign_ty);
@@ -108,7 +108,7 @@ impl Simd {
         }
     }
 
-    /// The keys `.Unsigned`, `.W64` and `lanes`.
+    /// The keys `.Unsigned`, `.Bits64` and `lanes`.
     fn keys(&mut self, lanes: TermId) -> [TermId; 3] {
         [self.fx.ctor(self.unsigned), self.fx.ctor(self.w64), lanes]
     }
@@ -156,7 +156,7 @@ impl Simd {
         self.fx.call(self.lane, &[sign, width, lanes, v, i])
     }
 
-    /// `lane(v, i)` at a `Nat` literal.
+    /// `lane(v, i)` at a `Natural` literal.
     fn lane_at(&mut self, lanes: TermId, v: TermId, i: u64) -> TermId {
         let i = self.fx.lit(i);
         self.lane(lanes, v, i)

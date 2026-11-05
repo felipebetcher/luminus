@@ -162,7 +162,7 @@ pub fn lanes_at<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<Option<L
 /// the type of its lanes, its count, and the bits of each lane.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Literal {
-    /// The type of each lane, `Integer(sign, width)`.
+    /// The type of each lane, `MachineInteger(sign, width)`.
     pub lane: IntegerType,
     /// The count of lanes.
     pub lanes: Lanes,
@@ -180,7 +180,7 @@ struct Link<T> {
 
 /// True when a value is a vector literal as a value form (`lang.md` 2.15):
 /// `splat` of closed keys and an integer literal of the lane type, or
-/// `insert` of the same keys, a `usize` literal below the count and such an
+/// `insert` of the same keys, a `u64` literal below the count and such an
 /// item into one, or the vector field of either. Neither call has a rule, so
 /// each stands as its own value, as `from_bits` of an integer literal does.
 ///
@@ -265,7 +265,7 @@ fn link_of_value<'r>(
 /// A vector literal as it is written, when a term is one (`lang.md` 2.15):
 /// the field of `splat` or of `insert` read down to the `splat`, each key a
 /// constructor, each item an integer literal of the lane type and each index
-/// a `usize` literal below the count. The outermost term may be the call
+/// a `u64` literal below the count. The outermost term may be the call
 /// itself. Lane `i` is the item of the outermost call that writes it.
 ///
 /// # Cost

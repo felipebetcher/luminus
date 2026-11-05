@@ -6,18 +6,18 @@
 // defined, so none of them is read as `k`.
 
 (Host, Exited, exit) = std.effects;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
-Box = type (n: Nat) {
+Box = type (n: Natural) {
     Box(count: u64, before: ghost Array(u8, n), full: Filled(before)),
 };
 
-Which = type (k: Option(Nat)) {
+Which = type (k: Option(Natural)) {
     First(x: u64): Self(.Some(value = 1)),
-    Second(y: u64, m: Option(Nat)): Self(m),
+    Second(y: u64, m: Option(Natural)): Self(m),
 };
 
-count_of = function (n: Nat, k: Option(Nat), which: Which(k), box: Box(n)) -> u64 {
+count_of = function (n: Natural, k: Option(Natural), which: Which(k), box: Box(n)) -> u64 {
     match which {
         .First(x) {
             .Box(count = got) = box;
@@ -30,13 +30,13 @@ count_of = function (n: Nat, k: Option(Nat), which: Which(k), box: Box(n)) -> u6
     }
 };
 
-peek = function (p: Ref(u64), old: ghost u64, r: Access(p, .Init(old), part = _)) -> (got: u64, r) {
-    (got = p.deref)
+peek = function (p: Pointer(u64), old: ghost u64, r: Access(p, .Initialized(old), part = _)) -> (got: u64, r) {
+    (got = p.dereference)
 };
 
 main = function (host: Host(.Nil)) -> Exited {
     cell: u64 = 7;
-    (got = seven) = peek(p = cell.ref);
+    (got = seven) = peek(p = cell.pointer);
     box: Box(0) = .Box(count = seven, before = []);
     exit(status = count_of(which = .First(x = seven), box))
 };

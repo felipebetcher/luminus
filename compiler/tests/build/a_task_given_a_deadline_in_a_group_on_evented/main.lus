@@ -7,7 +7,7 @@
 // however fast the machine runs.
 
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
-(Ref, Alloc) = std.memory;
+(Pointer, Allocation) = std.memory;
 (TaskCell, GroupCell, Group, Shielded) = std.driver;
 (join_next) = std.group;
 (evented) = std.evented;
@@ -25,21 +25,21 @@ slow = async function (until: Instant) -> u64 {
 };
 
 // A group whose members the loop does not name.
-Held = tracked type (gc: Ref(GroupCell(slow, 1))) {
-    Held(seated: List(Option(slow.Args)), group: Group(gc, seated)),
+Held = tracked type (gc: Pointer(GroupCell(slow, 1))) {
+    Held(seated: List(Option(slow.Arguments)), group: Group(gc, seated)),
 };
 
 // Spawns the member, then joins the group until `deadline`; past it, stops
 // the member and joins it shielded. It gives the member's result.
-watch = async function (gc: Ref(GroupCell(slow, 1)), owned: Alloc(gc), opened: Group(gc, driver.empty_seats(1, A = slow.Args)), deadline: Instant)
+watch = async function (gc: Pointer(GroupCell(slow, 1)), owned: Allocation(gc), opened: Group(gc, driver.empty_seats(1, A = slow.Arguments)), deadline: Instant)
     -> u64 {
     loop (
         item: u32 = 0,
         stopped: u32 = 0,
         total: u64 = 0,
         ran: List(Event) = .Nil,
-        held: Held(gc) = .Held(seated = driver.empty_seats(1, A = slow.Args), group = opened),
-        cell_alloc: Alloc(gc) = owned,
+        held: Held(gc) = .Held(seated = driver.empty_seats(1, A = slow.Arguments), group = opened),
+        cell_alloc: Allocation(gc) = owned,
         host: Host(append(ran, done)),
     ) unbounded {
         .Held(seated = seated, group = group) = held;
@@ -58,7 +58,7 @@ watch = async function (gc: Ref(GroupCell(slow, 1)), owned: Alloc(gc), opened: G
                     run,
                     step,
                     F = slow,
-                    front = gc.front.ref,
+                    front = gc.front.pointer,
                     ids = ids,
                     part = memory.part_half(kept),
                     sid = sid,
@@ -88,9 +88,9 @@ watch = async function (gc: Ref(GroupCell(slow, 1)), owned: Alloc(gc), opened: G
                 (group = looked) = join_next(at = gc, bound = .Bound(until, shielded = guard), group = group).await;
                 (next = answer) = driver.next(at = gc, F = slow, n = 1, group = looked);
                 match answer {
-                    .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
-                        (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = slow.Output(got_args), access = finished);
-                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = slow, n = 1, args = got_args, joining = joining, result = emptied);
+                    .Answered(s = done_seat, cell = done_cell, arguments = got_args, result = finished, joining = joining) {
+                        (got = value, access = emptied) = memory.move_out(at = done_cell.result.pointer, T = slow.Output(got_args), access = finished);
+                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = slow, n = 1, arguments = got_args, joining = joining, result = emptied);
                         match stopped == 0 {
                             .Yes { puts(text = "the task ended before its deadline"); }
                             .No { puts(text = "the stopped task ended"); }
@@ -103,7 +103,7 @@ watch = async function (gc: Ref(GroupCell(slow, 1)), owned: Alloc(gc), opened: G
                             .Yes {
                                 puts(text = "the deadline passed");
                                 (group = halted) = driver.stop_all(at = gc, F = slow, n = 1, group = waiting);
-                                .CancelAll = driver.cancel_all(head = gc.front.head.ref).await;
+                                .CancelAll = driver.cancel_all(head = gc.front.head.pointer).await;
                                 self(item, stopped = 1, total, held = .Held(seated = seated, group = halted))
                             }
                             .No { self(item, stopped, total, held = .Held(seated = seated, group = waiting)) }
@@ -117,7 +117,7 @@ watch = async function (gc: Ref(GroupCell(slow, 1)), owned: Alloc(gc), opened: G
                     .Drained(group = empty_group, empty = empty) {
                         driver.close_group(at = gc, F = slow, n = 1, group = empty_group, empty = empty);
                         open_heap();
-                        memory.deallocate(at = gc, alloc = cell_alloc);
+                        memory.deallocate(at = gc, allocation = cell_alloc);
                         close_heap();
                         total
                     }
@@ -132,7 +132,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { .Error(reason = exit(status = 1)) } };
     deadline = system.after(now, duration = 0);
     .Some(value = (rt = here)) = driver.open(D = evented).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = gc, alloc = owned)) = memory.allocate(T = GroupCell(slow, 1)).made else {
+    .Some(value = (at = gc, allocation = owned)) = memory.allocate(T = GroupCell(slow, 1)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (group = opened) = driver.open_group(at = gc, count = 1, F = slow, n = 1);

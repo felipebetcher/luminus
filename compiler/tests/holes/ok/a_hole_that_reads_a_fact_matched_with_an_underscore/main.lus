@@ -1,12 +1,12 @@
 // A `_` in a pattern binds no name, and the fact it matched stays in scope as
 // a hypothesis all the same (lang.md 3.1). `bounds` gives an erased pair, so
 // its fields are positional and `_` discards the first (lang.md 2.6).
-// The hole: `inside` needs `Le(a, c)`, from the two facts of the pair; the one
+// The hole: `inside` needs `NaturalLessOrEqual(a, c)`, from the two facts of the pair; the one
 // bound by `_` is listed by where the `_` is.
 
-extern bounds: function (a: Nat, b: Nat, c: Nat) -> (low: a <= b, high: b <= c);
+external bounds: function (a: Natural, b: Natural, c: Natural) -> (low: a <= b, high: b <= c);
 
-pub use_it = function (a: Nat, b: Nat, c: Nat) -> Nat {
+public use_it = function (a: Natural, b: Natural, c: Natural) -> Natural {
     (_, high) = bounds(a = a, b = b, c = c);
     inside: a <= c = _;
     a

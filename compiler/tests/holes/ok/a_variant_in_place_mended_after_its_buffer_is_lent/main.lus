@@ -1,24 +1,24 @@
-// In the branch `.Read` of a `match` on `op`, the buffer is lent and comes
-// back at a content of its own: the mend of `op` builds `.Read` at the new
+// In the branch `.Read` of a `match` on `operation`, the buffer is lent and comes
+// back at a content of its own: the mend of `operation` builds `.Read` at the new
 // content, and its erased fields that nothing else fixes, as `free`, are
 // the ones the shell keeps (lang.md 2.10).
 
-(Ref, Access) = std.memory;
-(Op) = std.driver;
+(Pointer, Access) = std.memory;
+(Operation) = std.driver;
 
-Blocked = type (op: Ref(Op), old: Op) {
-    Blocked(now: ghost Op, access: Access(op, .Init(now))),
+Blocked = type (operation: Pointer(Operation), old: Operation) {
+    Blocked(now: ghost Operation, access: Access(operation, .Initialized(now))),
 };
 
-lend = tracked function (n: Nat, buffer: Ref(Array(u8, n)), before: ghost Array(u8, n), access: Access(buffer, before), full: Filled(before))
+lend = tracked function (n: Natural, buffer: Pointer(Array(u8, n)), before: ghost Array(u8, n), access: Access(buffer, before), full: Filled(before))
     -> (after: ghost Array(u8, n), access: Access(buffer, after), still: Filled(after)) {
     (after = before, access = access, still = full)
 };
 
-read_in = function (op: Ref(Op), old: ghost Op, access: Access(op, .Init(old))) -> (out: Blocked(op, old)) {
-    match op {
+read_in = function (operation: Pointer(Operation), old: ghost Operation, access: Access(operation, .Initialized(old))) -> (out: Blocked(operation, old)) {
+    match operation {
         .Read(full = filled) {
-            buffer = op.buffer;
+            buffer = operation.buffer;
             (access = got, still = kept) = lend(buffer, full = filled);
             (out = .Blocked)
         }

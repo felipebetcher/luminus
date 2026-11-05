@@ -2,4 +2,4 @@
 // not a function type (lang.md 2.3). Applying it reports LUS2010 and shows that
 // type. The marker is on the call.
 
-bad: Type = Unit(Nat);   //~ ERROR LUS2010
+bad: Type = Unit(Natural);   //~ ERROR LUS2010

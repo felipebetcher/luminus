@@ -1,14 +1,14 @@
 // A `match` met again inside a branch is read again on other terms (lang.md
-// 3.6, 3.8). `Swap(n, Unit)` at `.Succ(k)` is `Swap(k, Host)`, whose `.Zero`
+// 3.6, 3.8). `Swap(n, Unit)` at `.Successor(k)` is `Swap(k, Host)`, whose `.Zero`
 // is a `Host`, which is not objective.
 // The marker is on the hole.
 
 (Host, puts, exit) = std.effects;
 
-Swap = function (n: Nat, T: tracked Type) -> tracked Type {
-    match n { .Zero { T } .Succ(k) { self(k, Host(.Nil)) } }
+Swap = function (n: Natural, T: tracked Type) -> tracked Type {
+    match n { .Zero { T } .Successor(k) { self(k, Host(.Nil)) } }
 };
 
-wrong = function (n: Nat) -> Objective(Swap(n, Unit)) {
+wrong = function (n: Natural) -> Objective(Swap(n, Unit)) {
     _   //~ ERROR LUS3007
 };

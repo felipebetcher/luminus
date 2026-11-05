@@ -4,4 +4,4 @@
 
 Endo = function (T: free Type, x: T) -> T;
 
-pub extern puts: function (host: Ref(Host), text: Ref(Str));
+public external puts: function (host: Pointer(Host), text: Pointer(Text));

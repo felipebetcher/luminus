@@ -20,7 +20,7 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
     }
 }
 
-/// `Nat`, and `Box(n: Nat)`, a type with a parameter a binder's type can
+/// `Natural`, and `Box(n: Natural)`, a type with a parameter a binder's type can
 /// name.
 struct Fixture {
     b: Builder,
@@ -34,11 +34,11 @@ struct Fixture {
 impl Fixture {
     fn new() -> Fixture {
         let mut b = Builder::new();
-        let nat = b.declare_type("Nat", &[], &[]);
+        let nat = b.declare_type("Natural", &[], &[]);
         let nat_ty = b.type_con(nat);
         let zero = b.declare_ctor(nat, "zero", &[], &[]);
-        let pred = b.binder(Mark::Many, "pred", nat_ty);
-        let succ = b.declare_ctor(nat, "succ", &[pred], &[]);
+        let pred = b.binder(Mark::Many, "predecessor", nat_ty);
+        let succ = b.declare_ctor(nat, "successor", &[pred], &[]);
         let n = b.binder(Mark::Many, "n", nat_ty);
         let boxed = b.declare_type("Box", &[n], &[]);
         Fixture {
@@ -57,7 +57,7 @@ impl Fixture {
         self.b.app(head, &[arg])
     }
 
-    /// A binder of `Nat`.
+    /// A binder of `Natural`.
     fn nat_binder(&mut self, name: &str) -> Binder {
         let ty = self.nat_ty;
         self.b.binder(Mark::Many, name, ty)
@@ -98,7 +98,7 @@ fn body(printed: &str) -> &str {
 #[test]
 fn a_term_with_no_variable_of_the_outer_scope_comes_back_as_the_same_id() {
     let mut f = Fixture::new();
-    // function (x: Nat) { succ(x) }: x is its own binder.
+    // function (x: Natural) { succ(x) }: x is its own binder.
     let x = f.nat_binder("x");
     let succ = f.b.ctor(f.succ);
     let var = f.b.var(0);
@@ -114,7 +114,7 @@ fn a_term_with_no_variable_of_the_outer_scope_comes_back_as_the_same_id() {
 #[test]
 fn a_variable_below_the_cutoff_stays_and_one_at_it_moves() {
     let mut f = Fixture::new();
-    // Under `m`: function (x: Nat) { succ(m); x }, as the tuple (m, x).
+    // Under `m`: function (x: Natural) { succ(m); x }, as the tuple (m, x).
     let m = f.nat_binder("m");
     let x = f.nat_binder("x");
     let g = f.nat_binder("g");
@@ -157,7 +157,7 @@ fn a_binder_type_under_a_telescope_reads_the_binders_before_it() {
 fn a_branch_body_reads_its_fields_and_then_the_outer_scope() {
     let mut f = Fixture::new();
     // Under `k, n`: match n { zero => k, succ(pred) => succ(pred) }, and
-    // `k` read from inside the branch that binds `pred`.
+    // `k` read from inside the branch that binds `predecessor`.
     let k = f.nat_binder("k");
     let n = f.nat_binder("n");
     let g = f.nat_binder("g");
@@ -184,7 +184,7 @@ fn a_branch_body_reads_its_fields_and_then_the_outer_scope() {
     let region = lus_core::region::Region::new();
     let mut cx = f.b.take_cx(&region);
     let (before, after) = before_and_after(&f, &mut cx, (&[k, n], &[g, h]), term);
-    assert!(before.contains("(succ(pred), k)"), "{before}");
+    assert!(before.contains("(successor(predecessor), k)"), "{before}");
     assert!(before.contains("(k, zero)"), "{before}");
     assert_eq!(body(&before), body(&after), "{before}\n{after}");
 }

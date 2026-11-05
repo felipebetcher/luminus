@@ -3,6 +3,6 @@
 // so the repeated name is the only mistake, and LUS2020 says that `T` is
 // written twice. The marker is on the call.
 
-empty: List(Nat) = .Nil;
+empty: List(Natural) = .Nil;
 
-bad: Nat = length(empty, T = Nat, T = Nat);   //~ ERROR LUS2020
+bad: Natural = length(empty, T = Natural, T = Natural);   //~ ERROR LUS2020

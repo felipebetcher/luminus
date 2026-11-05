@@ -217,7 +217,7 @@ struct Setup {
     join_opt: GlobalId,
     /// `lemma: function(x: u64) -> u64;`, which a test marks erased.
     lemma: GlobalId,
-    /// `extern Wrap: function (n: ghost u64) -> Type;`, to write a type that holds
+    /// `external Wrap: function (n: ghost u64) -> Type;`, to write a type that holds
     /// a term.
     wrap: GlobalId,
     /// `drain: function(a: Heap, b: Heap, n: u64) -> Empty;`
@@ -1403,7 +1403,7 @@ fn a_tuple_field_that_a_pattern_binding_drops_is_refused_at_the_binding() {
 /// not know, whose call stands in code only.
 #[test]
 fn the_type_of_a_hypothesis_is_read_under_the_binders_before_it() {
-    // Eq = type (T: Type, left: T) { Refl: Self(left, left) };
+    // Eq = type (T: Type, left: T) { Reflexivity: Self(left, left) };
     // Coder = type { coder(f: function (y: u64) -> u64); };
     // first = function (T: Type, k: u64) -> Type { T };
     // function (o: Coder, x: u64, g: ghost function (y: u64) -> u64) -> u64 {
@@ -1418,7 +1418,7 @@ fn the_type_of_a_hypothesis_is_read_under_the_binders_before_it() {
     let right = s.b.written(Written::None, "right", under_left);
     let eq = s.b.declare_type("Equal", &[param, left], &[right]);
     let same = s.b.var(0);
-    s.b.declare_ctor(eq, "Refl", &[], &[same]);
+    s.b.declare_ctor(eq, "Reflexivity", &[], &[same]);
     s.b.signature
         .builtins_mut()
         .set(Known::PreludeEq, Found::Type(eq));
@@ -2337,7 +2337,7 @@ fn a_lambda_that_mentions_a_variable_of_a_type_variable_is_refused() {
 
 // ---- a `ghost function` as a value -----------------------------------------------
 
-/// `extern proof: function (x: u64) -> Unit;`, a `ghost function`: its result is
+/// `external proof: function (x: u64) -> Unit;`, a `ghost function`: its result is
 /// of class `ghost` (`lang.md` 2.5).
 fn zero_function(s: &mut Setup) -> GlobalId {
     let x = s.b.written(Written::None, "x", s.num);
@@ -4008,7 +4008,7 @@ fn a_let_id_the_pass_never_met_has_no_class() {
 
 /// An empty `match` is a refutation: it looks at nothing, so rule 5 of
 /// `lang.md` 1.3 lets it stand on an erased value of any type. This is `nth`
-/// of the prelude, which refutes an erased `Lt(index, zero)`.
+/// of the prelude, which refutes an erased `NaturalLess(index, zero)`.
 #[test]
 fn a_runtime_match_with_no_branch_on_an_erased_value_is_allowed() {
     let mut s = Setup::new();
@@ -4490,8 +4490,8 @@ fn an_erased_value_holds_its_token_at_zero() {
     assert_eq!(errors, Vec::new());
 }
 
-/// `extern fold: tracked function (nodes: tracked List(Heap)) -> Heap;` and
-/// the body `match nodes { .Nil { spare } .Cons(head, tail) { cons } }` over
+/// `external fold: tracked function (nodes: tracked List(Heap)) -> Heap;` and
+/// the body `match nodes { .Nil { spare } .Prepend(head, tail) { cons } }` over
 /// the binders `[nodes, spare]`.
 fn take_list(t: &mut Tokens, cons: TermId) -> TermId {
     let spare = var(&mut t.b, 0, 30);
@@ -4531,7 +4531,7 @@ fn list_taker(t: &mut Tokens, written: Written, kind: PiClass) -> (GlobalId, [Bi
 #[test]
 fn a_list_of_tokens_held_tracked_holds_its_head_and_its_tail() {
     // tracked function (nodes: tracked List(Heap), spare: Heap) -> Heap {
-    //     match nodes { .Nil { spare } .Cons(head, tail) { join(join(head, spare), fold(tail)) } }
+    //     match nodes { .Nil { spare } .Prepend(head, tail) { join(join(head, spare), fold(tail)) } }
     // }
     let mut t = Tokens::new();
     let (fold, binders, ty) = list_taker(&mut t, Written::Tracked, PiClass::Tracked);
@@ -4550,7 +4550,7 @@ fn a_list_of_tokens_held_tracked_holds_its_head_and_its_tail() {
 
 #[test]
 fn the_tail_of_a_list_of_tokens_held_tracked_is_not_dropped() {
-    // The same, with `.Cons(head, tail) { join(head, spare) }`.
+    // The same, with `.Prepend(head, tail) { join(head, spare) }`.
     let mut t = Tokens::new();
     let (_, binders, ty) = list_taker(&mut t, Written::Tracked, PiClass::Tracked);
     let head = var(&mut t.b, 1, 2);
@@ -4570,7 +4570,7 @@ fn the_tail_of_a_list_of_tokens_held_tracked_is_not_dropped() {
 #[test]
 fn a_list_of_tokens_with_no_mark_is_specification_data() {
     // tracked function (nodes: List(Heap), spare: Heap) -> Heap {
-    //     match nodes { .Nil { spare } .Cons(head, tail) { join(head, spare) } }
+    //     match nodes { .Nil { spare } .Prepend(head, tail) { join(head, spare) } }
     // }
     let mut t = Tokens::new();
     let (_, binders, ty) = list_taker(&mut t, Written::None, PiClass::Tracked);

@@ -391,17 +391,17 @@ fn is_inside<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, R
 }
 
 /// True when `ty` is the type of a token at an address inside a cell of
-/// static memory, an access or a `Shell`, whose content is neither `.Uninit`
+/// static memory, an access or a `Shell`, whose content is neither `.Uninitialized`
 /// nor of a type of class `free`. `lang.md` 4.2, "What `main` may leave": a
-/// cell of static memory left at the `}` of `main` holds `.Uninit` or a
+/// cell of static memory left at the `}` of `main` holds `.Uninitialized` or a
 /// content of class `free`, the condition the end of the cell of a local asks.
-/// A content the kernel cannot read as `.Uninit` is taken as full.
+/// A content the kernel cannot read as `.Uninitialized` is taken as full.
 ///
 /// # Cost
 ///
 /// One [`whnf`] of the type, the walk of [`is_inside`] outwards from the
 /// address, one [`whnf`] of the content, and one class walk of the type of
-/// the cell where the content is not `.Uninit`.
+/// the cell where the content is not `.Uninitialized`.
 ///
 /// # Mirrors
 ///
@@ -651,7 +651,7 @@ fn globals_in<S: Terms>(kernel: &Kernel<'_, S>, terms: Vec<TermId>) -> FxSet<Glo
 /// Checks the global `id` when it is the `Device` of a declared value
 /// (`lang.md` 2.2, 4.2): a definition of type `Device(value)`, whole, whose
 /// value is the constructor of `Device` at that type, that address and the
-/// part 1, where `value` is a name with no body, of type `Ref(T)`, that is
+/// part 1, where `value` is a name with no body, of type `Pointer(T)`, that is
 /// no cell of static memory.
 fn check_device<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
     let signature = kernel.signature;

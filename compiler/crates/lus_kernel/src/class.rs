@@ -1899,7 +1899,7 @@ impl<S: Terms> Walk<'_, '_, S> {
         )?))
     }
 
-    /// The fields of the former `id` at the parameters `args`, as a telescope
+    /// The fields of the former `id` at the parameters `arguments`, as a telescope
     /// over them, when it is a record: one constructor that refines no index.
     fn record(
         &mut self,
@@ -2150,7 +2150,7 @@ impl<S: Terms> Walk<'_, '_, S> {
         }
     }
 
-    /// The formula of an inner former's instance, `inner` at `args`, as a
+    /// The formula of an inner former's instance, `inner` at `arguments`, as a
     /// formula over the `params` parameters of the outer one.
     fn substitute(
         &mut self,
@@ -2229,7 +2229,7 @@ impl<S: Terms> Walk<'_, '_, S> {
         Ok(out)
     }
 
-    /// The class a formula gives at the arguments `args`, which stand in `cx`.
+    /// The class a formula gives at the arguments `arguments`, which stand in `cx`.
     fn evaluate(
         &mut self,
         cx: &Context,
@@ -2628,17 +2628,17 @@ mod rules {
     impl Fx {
         fn new() -> Fx {
             let mut b = Builder::new();
-            // u64 = Integer(.Unsigned, .W64), as `machine.lus` has it;
+            // u64 = MachineInteger(.Unsigned, .Bits64), as `machine.lus` has it;
             // extern Token: linear Type;
             let u64 = b.integers();
             let sort = b.sort_of(SortClass::One);
             let token = declare(&mut b, "Token", sort);
-            // Nat = type Nat { zero; succ(pred: Nat); };
-            let nat = b.declare_type("Nat", &[], &[]);
+            // Natural = type Natural { zero; succ(pred: Natural); };
+            let nat = b.declare_type("Natural", &[], &[]);
             let zero = b.declare_ctor(nat, "zero", &[], &[]);
             let nat_ty = b.type_con(nat);
-            let pred = b.written(Written::None, "pred", nat_ty);
-            let succ = b.declare_ctor(nat, "succ", &[pred], &[]);
+            let pred = b.written(Written::None, "predecessor", nat_ty);
+            let succ = b.declare_ctor(nat, "successor", &[pred], &[]);
             // Option = type (T: Type) { none; some(value: T); };
             let sort = b.sort();
             let t = b.erased("T", sort);
@@ -2802,7 +2802,7 @@ mod rules {
     fn a_type_has_the_class_of_its_fields_at_its_arguments() {
         let mut fx = Fx::new();
         let nat = fx.b.type_con(fx.nat);
-        // `Nat` is raised by its fields from `ghost`, and `pred` is a `Nat`.
+        // `Natural` is raised by its fields from `ghost`, and `predecessor` is a `Natural`.
         assert_eq!(fx.class(nat), Class4::Zero);
         let u64 = fx.u64_ty();
         let of_word = fx.option_of(u64);
@@ -2904,8 +2904,8 @@ mod rules {
         }
     }
 
-    /// `pick = function (n: Nat) -> sort { match n { zero => on_zero,
-    /// succ(p) => on_succ } }`, and `pick(n)` under `n: Nat`.
+    /// `pick = function (n: Natural) -> sort { match n { zero => on_zero,
+    /// succ(p) => on_succ } }`, and `pick(n)` under `n: Natural`.
     fn pick(fx: &mut Fx, sort: SortClass, on_zero: TermId, on_succ: TermId) -> (TermId, TermId) {
         let nat = fx.b.type_con(fx.nat);
         let n = fx.b.written(Written::None, "n", nat);
@@ -2984,7 +2984,7 @@ mod rules {
 
     #[test]
     fn a_match_that_does_not_reduce_has_the_class_its_branches_share() {
-        // `match n { zero => on_zero, succ(p) => on_succ }` under `n: Nat`.
+        // `match n { zero => on_zero, successor(p) => on_succ }` under `n: Natural`.
         let stuck = |fx: &mut Fx, on_zero: TermId, on_succ: TermId| {
             let nat = fx.b.type_con(fx.nat);
             let scrutinee = fx.b.var(0);
@@ -3003,8 +3003,8 @@ mod rules {
         assert_eq!(stuck(&mut fx, word, token), Class4::Unknown);
         let (word, nat) = (fx.u64_ty(), fx.b.type_con(fx.nat));
         assert_eq!(stuck(&mut fx, word, nat), Class4::Unknown);
-        // A branch reads the fields of its constructor: under `succ(pred)`
-        // the type `Option(Nat)` is of class `ghost`, as `Nat` is under `zero`.
+        // A branch reads the fields of its constructor: under `successor(predecessor)`
+        // the type `Option(Natural)` is of class `ghost`, as `Natural` is under `zero`.
         let nat = fx.b.type_con(fx.nat);
         let inner = fx.b.type_con(fx.nat);
         let option = fx.option_of(inner);
@@ -3013,7 +3013,7 @@ mod rules {
 
     #[test]
     fn a_type_function_that_calls_itself_has_the_class_its_other_branches_share() {
-        // `F = function (k: Nat) -> Type { match k { zero => u64, succ(p) =>
+        // `F = function (k: Natural) -> Type { match k { zero => u64, successor(p) =>
         // <again> } }`, a local function, at a variable `n`: `again` is
         // `F(p)`, or `Option(F(p))`.
         for nested in [false, true] {

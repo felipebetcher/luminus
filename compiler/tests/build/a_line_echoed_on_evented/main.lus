@@ -27,7 +27,7 @@ deadline = function (done: List(Event), host: Host(done), duration: Duration) ->
 send_line = function (done: List(Event), host: Host(done), file: Descriptor, open: system.Open(file, .NonBlocking))
     -> (host: Host(append(_, done)), open, sent: u64) {
     line: Array(u8, 5) = [112, 105, 110, 103, 10];
-    (result) = system.send_bytes(file, buffer = line.ref, count = 5, waits = .NonBlocking, may = .Unit);
+    (result) = system.send_bytes(file, buffer = line.pointer, count = 5, waits = .NonBlocking, may = .Unit);
     match result {
         .Ok(value = wrote) { (sent = wrote.written) }
         .Error { (sent = 0) }
@@ -39,9 +39,9 @@ send_line = function (done: List(Event), host: Host(done), file: Descriptor, ope
 echo_back = function (done: List(Event), host: Host(done), file: Descriptor, open: system.Open(file, .NonBlocking))
     -> (host: Host(append(_, done)), open, echoed: u64) {
     buffer: Array(u8, 16) = [0; 16];
-    (result) = system.receive_bytes(file, buffer = buffer.ref, size = 16, waits = .NonBlocking, may = .Unit);
+    (result) = system.receive_bytes(file, buffer = buffer.pointer, size = 16, waits = .NonBlocking, may = .Unit);
     .Ok(value = came) = result else { .Error { (echoed = 0) } };
-    (result = sent) = system.send_bytes(file, buffer = buffer.ref, count = came.count, waits = .NonBlocking, may = .Unit);
+    (result = sent) = system.send_bytes(file, buffer = buffer.pointer, count = came.count, waits = .NonBlocking, may = .Unit);
     match sent {
         .Ok(value = wrote) { (echoed = wrote.written) }
         .Error { (echoed = 0) }
@@ -52,7 +52,7 @@ echo_back = function (done: List(Event), host: Host(done), file: Descriptor, ope
 read_line = function (done: List(Event), host: Host(done), file: Descriptor, open: system.Open(file, .NonBlocking))
     -> (host: Host(append(_, done)), open, same: u64) {
     buffer: Array(u8, 16) = [0; 16];
-    (result) = system.receive_bytes(file, buffer = buffer.ref, size = 16, waits = .NonBlocking, may = .Unit);
+    (result) = system.receive_bytes(file, buffer = buffer.pointer, size = 16, waits = .NonBlocking, may = .Unit);
     .Ok(value = came) = result else { .Error { (same = 0) } };
     .Yes = came.count == 5 else { .No { (same = 0) } };
     .Yes = buffer[0] == 112 else { .No { (same = 0) } };
@@ -87,7 +87,7 @@ echo = async function (
     .Connect(result = connected, file = dialed, open = connected_open) = driver.connect(file = client, to = address, bound = .Bound(until, shielded = .No), open = connecting).await;
     // A token a reply gives back is kept across a later `await` with the
     // equation that it is of the descriptor asked.
-    dialed_is: dialed == client = .Refl;
+    dialed_is: dialed == client = .Reflexivity;
     .Ok = connected else {
         .Error {
             give_up(listener, client, listening = listening, connecting = connected_open);
@@ -96,8 +96,8 @@ echo = async function (
     };
     puts(text = "the client connected");
     .Accept(result = taken, file = heard, open = listen_open) = driver.accept(file = listener, bound = .Bound(until, shielded = .No), open = listening).await;
-    heard_is: heard == listener = .Refl;
-    .Refl = dialed_is;
+    heard_is: heard == listener = .Reflexivity;
+    .Reflexivity = dialed_is;
     .Ok(value = .Accepted(file = server, open = serving)) = taken else {
         .Error {
             give_up(listener, client, listening = listen_open, connecting = connected_open);
@@ -114,7 +114,7 @@ echo = async function (
             0
         }
     };
-    served_is: served == server = .Refl;
+    served_is: served == server = .Reflexivity;
     (echoed, open = echoed_open) = echo_back(file = server, open = server_open);
     .Ready(result = answered, file = asked, open = answered_open) = driver.ready(file = client, interest = .Readable, bound = .Bound(until, shielded = .No), waits = .NonBlocking, open = sent_open).await;
     .Ok = answered else {
@@ -124,17 +124,17 @@ echo = async function (
             0
         }
     };
-    .Refl = heard_is;
-    .Refl = served_is;
-    asked_is: asked == client = .Refl;
+    .Reflexivity = heard_is;
+    .Reflexivity = served_is;
+    asked_is: asked == client = .Reflexivity;
     (same, open = read_open) = read_line(file = client, open = answered_open);
     match same == 1 {
         .Yes { puts(text = "the line came back"); }
         .No { puts(text = "another line came back"); }
     };
     .Ready(result = silent, open = silent_open) = driver.ready(file = server, interest = .Readable, bound = .Bound(until = late, shielded = .No), waits = .NonBlocking, open = echoed_open).await;
-    .Refl = heard_is;
-    .Refl = asked_is;
+    .Reflexivity = heard_is;
+    .Reflexivity = asked_is;
     match silent {
         .Ok { puts(text = "the last read did not time out"); }
         .Error(reason) {

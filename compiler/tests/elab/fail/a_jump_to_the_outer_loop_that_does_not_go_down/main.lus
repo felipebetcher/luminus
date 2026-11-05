@@ -5,7 +5,7 @@
 // proved to end. The jump stands inside the inner loop, whose own measure is
 // not known while the outer one is sought, and it is judged all the same.
 
-pub f = function (n: u64) -> u64 {
+public f = function (n: u64) -> u64 {
     loop rows (i: u64 = 0, r: u64 = n) {   //~ ERROR LUS5005
         .Yes(proof = more) = i < n else { .No { 0 } };
         .Yes(proof = left) = 0 < r else { .No { 1 } };

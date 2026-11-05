@@ -1,24 +1,24 @@
 // An erased field occupies no cell: a path to it is a projection of the
-// content, and it has no address (lang.md 2.10). Its `.ref` is LUS2038, of a
+// content, and it has no address (lang.md 2.10). Its `.pointer` is LUS2038, of a
 // local and through an address alike. The field in the program has one.
 
 (Host, exit, Exited) = std.effects;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
 Boxed = type { Boxed(x: u64, h: ghost u64) };
 
-through = function (at: Ref(Boxed), held: ghost Boxed, read: Access(at, held, part = _)) -> (read) {
-    q = at.h.ref;   //~ ERROR LUS2038
+through = function (at: Pointer(Boxed), held: ghost Boxed, read: Access(at, held, part = _)) -> (read) {
+    q = at.h.pointer;   //~ ERROR LUS2038
 };
 
-kept = function (at: Ref(Boxed), held: ghost Boxed, read: Access(at, held, part = _))
+kept = function (at: Pointer(Boxed), held: ghost Boxed, read: Access(at, held, part = _))
     -> (got: u64, read) {
-    q = at.x.ref;
-    (got = q.deref)
+    q = at.x.pointer;
+    (got = q.dereference)
 };
 
 main = function (host: Host(.Nil)) -> Exited {
     cell: Boxed = .Boxed(x = 1, h = 2);
-    q = cell.h.ref;   //~ ERROR LUS2038
+    q = cell.h.pointer;   //~ ERROR LUS2038
     exit(status = 0)
 };

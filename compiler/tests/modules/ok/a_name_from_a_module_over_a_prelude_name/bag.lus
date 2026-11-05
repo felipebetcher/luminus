@@ -1,4 +1,4 @@
 // A module with a name the prelude has too.
 
-pub size = Type;
-pub other = Type;
+public size = Type;
+public other = Type;

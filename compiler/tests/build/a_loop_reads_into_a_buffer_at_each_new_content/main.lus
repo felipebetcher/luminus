@@ -7,7 +7,7 @@
 // The peer wrote eight bytes before the task ran, so each read finds four.
 
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 (TaskCell, Request, Bound) = std.driver;
 (inline) = std.inline;
 (Descriptor, Open) = std.system;
@@ -20,18 +20,18 @@ system = std.system;
 // full, at what the last read wrote.
 pulls = async function (
     file: Descriptor,
-    size: usize,
-    buffer: Ref(Array(u8, size)),
+    size: u64,
+    buffer: Pointer(Array(u8, size)),
     items: List(u8),
     long: length(items) == size,
     bound: Bound,
     open: Open(file, .NonBlocking),
     access: Access(buffer, items),
-) -> (last: usize, after: ghost Array(u8, size), full: Filled(after), open: Open(file, .NonBlocking), access: Access(buffer, after)) {
+) -> (last: u64, after: ghost Array(u8, size), full: Filled(after), open: Open(file, .NonBlocking), access: Access(buffer, after)) {
     first: ghost Array(u8, size) = contents(items);
     loop (
         turns: u64 = 2,
-        last: usize = 0,
+        last: u64 = 0,
         content: ghost Array(u8, size) = first,
         full: Filled(content),
         ran: List(Event) = .Nil,
@@ -42,7 +42,7 @@ pulls = async function (
         .Yes = 0 < turns else { .No { (last, after = content, full = full, open = usable, access = whole) } };
         next = turns - 1;
         asked: Request = .Request(
-            op = .Read(file, buffer, size, waits = .NonBlocking, open = usable, nonblocking = .Unit, n = size, before = content, access = whole, whole = .Refl, full = full),
+            operation = .Read(file, buffer, size, waits = .NonBlocking, open = usable, nonblocking = .Unit, n = size, before = content, access = whole, whole = .Reflexivity, full = full),
             bound,
         );
         reply = asked.await;
@@ -69,7 +69,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Error { .Error(reason = exit(status = 1)) }
     };
     sent: Array(u8, 8) = [104, 105, 33, 10, 121, 111, 33, 10];
-    (result = wrote) = system.write_bytes(file = s, buffer = sent.ref, count = 8, open = so, within = .LeRefl);
+    (result = wrote) = system.write_bytes(file = s, buffer = sent.pointer, count = 8, open = so, within = .LessOrEqualReflexive);
     .Ok(value = .Wrote(written = w)) = wrote else { .Error { .Error(reason = exit(status = 1)) } };
     .Yes = w == 8 else { .No { .Error(reason = exit(status = 1)) } };
     // The listener does not block, and `connect` may return before the
@@ -83,14 +83,14 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     };
     room: Array(u8, 4) = [0, 0, 0, 0];
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(pulls, (file = c, size = 4, buffer = room.ref, bound = driver.no_bound, open = co))).made else {
+    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(pulls, (file = c, size = 4, buffer = room.pointer, bound = driver.no_bound, open = co))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    fut = pulls(file = c, size = 4, buffer = room.ref, bound = driver.no_bound, open = co);
+    fut = pulls(file = c, size = 4, buffer = room.pointer, bound = driver.no_bound, open = co);
     .Ok(value = (rt = again)) = driver.block_on(fut, at = cell, rt = here, D = inline) else {
         .Error(reason) { .Error(reason) }
     };
-    (got = (last = k, open = done_with)) = memory.move_out(at = cell.result.ref);
+    (got = (last = k, open = done_with)) = memory.move_out(at = cell.result.pointer);
     memory.deallocate(at = cell);
     driver.close(rt = again);
     match k == 4 {

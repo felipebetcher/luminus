@@ -1,5 +1,5 @@
 //! A decimal literal, which has the type its place asks for (`lang.md`
-//! 2.11): a `Nat`, an `Int`, or an integer type whose sign and width are
+//! 2.11): a `Natural`, an `Integer`, or an integer type whose sign and width are
 //! closed. `-` right before the digits is part of the literal. One with a
 //! point or an exponent is a float literal: a float type, whose precision is
 //! closed or a key.
@@ -127,8 +127,8 @@ fn typed<'r>(
         return deferred(ctx, (expr, digits, negative), expected, origin);
     }
     match forced {
-        // A negative literal is an `Int` or a value of a signed type, so
-        // one where a `Nat` is expected is a value of another type.
+        // A negative literal is an `Integer` or a value of a signed type, so
+        // one where a `Natural` is expected is a value of another type.
         Value::TypeCon(id, _) if builtins.type_con(Known::PreludeNat) == Some(id) && !negative => {
             Ok(nat_term(ctx, number, origin))
         }
@@ -441,13 +441,13 @@ fn by_case<'r>(
     Ok(ctx.add(Term::Match(id), origin))
 }
 
-/// A closed `Nat`, in binary.
+/// A closed `Natural`, in binary.
 fn nat_term<'r>(ctx: &mut Ctx<'_, 'r>, number: BigUint, origin: Origin) -> TermId {
     let nat = ctx.cx_mut().store_mut().add_nat(number);
     ctx.add(Term::Nat(nat), origin)
 }
 
-/// A constructor of `Int` on a closed `Nat`.
+/// A constructor of `Integer` on a closed `Natural`.
 fn applied<'r>(ctx: &mut Ctx<'_, 'r>, ctor: CtorId, number: BigUint, origin: Origin) -> TermId {
     let field = nat_term(ctx, number, origin);
     let head = ctx.add(Term::Ctor(ctor), origin);

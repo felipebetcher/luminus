@@ -32,9 +32,9 @@ fn snap(name: &str, source: &str) {
 fn declarations() {
     snap(
         "declarations",
-        "pub extern u64: free Type;\n\
-         extern exit: function (host: Ref(Host), status: u64);\n\
-         pub pow2: Nat = 18446744073709551616;\n\
+        "public external u64: free Type;\n\
+         external exit: function (host: Pointer(Host), status: u64);\n\
+         public pow2: Natural = 18446744073709551616;\n\
          g: ghost Type;\n\
          x = \"text\";\n",
     );
@@ -44,7 +44,7 @@ fn declarations() {
 fn function() {
     snap(
         "function",
-        "add = function add (a: Nat, b: Nat = zero,) -> Nat {\n    c = a + b;\n    c\n};\n",
+        "natural_sum = function natural_sum (a: Natural, b: Natural = zero,) -> Natural {\n    c = a + b;\n    c\n};\n",
     );
 }
 
@@ -60,7 +60,7 @@ fn lambda() {
 fn self_and_labels() {
     snap(
         "self_and_labels",
-        "Nat = ghost type Nat { Zero, Succ(n: Self) };\nf = function outer (n: Nat) -> Nat { self(n) };\ng = function () -> u64 { loop rows (i: u64 = 0) { rows(i = i + 1) } };\n",
+        "Natural = ghost type Natural { Zero, Successor(n: Self) };\nf = function outer (n: Natural) -> Natural { self(n) };\ng = function () -> u64 { loop rows (i: u64 = 0) { rows(i = i + 1) } };\n",
     );
 }
 
@@ -68,8 +68,8 @@ fn self_and_labels() {
 fn type_def() {
     snap(
         "type_def",
-        "Option = type (T: free Type) {\n    pub None,\n    pub Some(value: T),\n};\n\
-         Equal = ghost type (T: Type, a: T, b: T) { Refl: Self(T, a, a) };\n\
+        "Option = type (T: free Type) {\n    public None,\n    public Some(value: T),\n};\n\
+         Equal = ghost type (T: Type, a: T, b: T) { Reflexivity: Self(T, a, a) };\n\
          Empty = type { };\n",
     );
 }
@@ -78,7 +78,7 @@ fn type_def() {
 fn match_form() {
     snap(
         "match",
-        "x = match cell.ref {\n    .Some(value = p) { p.deref }\n    .Cons(_, _) as whole { first(whole) }\n    (a, b as c) { c }\n    .Yes() { 1 }\n    other { 0 }\n};\ny = match absurd { };\n",
+        "x = match cell.pointer {\n    .Some(value = p) { p.dereference }\n    .Prepend(_, _) as whole { first(whole) }\n    (a, b as c) { c }\n    .Yes() { 1 }\n    other { 0 }\n};\ny = match absurd { };\n",
     );
 }
 
@@ -86,7 +86,7 @@ fn match_form() {
 fn bindings() {
     snap(
         "bindings",
-        "f = function (p: (x: u64, y: u64)) {\n    (x, y) = p;\n    n: u64 = 0;\n    w: Ref(Vec(T, items)) = v.ref;\n    .Yes(_) = x < n else { .No(_) { n } };\n    (get, set = put) = std.vec;\n    mut buf[i] = buf[i] + 1;\n    mut v.buf[v.len].x = item;\n    f(x);\n};\n",
+        "f = function (p: (x: u64, y: u64)) {\n    (x, y) = p;\n    n: u64 = 0;\n    w: Pointer(ArrayList(T, items)) = v.pointer;\n    .Yes(_) = x < n else { .No(_) { n } };\n    (get, set = put) = std.array_list;\n    mutable buffer[i] = buffer[i] + 1;\n    mutable v.buffer[v.count].x = item;\n    f(x);\n};\n",
     );
 }
 
@@ -94,7 +94,7 @@ fn bindings() {
 fn loop_form() {
     snap(
         "loop",
-        "a = function () -> u64 {\n    loop (i: u64 = 0, total = 0, seen, host: Ref(Host)) { self(i = i + 1) }\n};\nb = function () { loop () unbounded { self() } };\n",
+        "a = function () -> u64 {\n    loop (i: u64 = 0, total = 0, seen, host: Pointer(Host)) { self(i = i + 1) }\n};\nb = function () { loop () unbounded { self() } };\n",
     );
 }
 
@@ -102,7 +102,7 @@ fn loop_form() {
 fn primaries() {
     snap(
         "primaries",
-        "a = Type;\nb = _;\nc = self;\nd = Self;\ne = \"text\";\nf = 12;\ng = name;\n",
+        "a = Type;\nb = _;\nc = self;\nd = Self;\not_equal = \"text\";\nf = 12;\ng = name;\n",
     );
 }
 

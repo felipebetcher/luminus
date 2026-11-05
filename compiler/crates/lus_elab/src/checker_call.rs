@@ -1,5 +1,5 @@
 //! A call of a function the checker runs (`lang.md` 2.15): a function whose
-//! result is `const U`. The call writes no `const` and is computed as one
+//! result is `constant U`. The call writes no `constant` and is computed as one
 //! is: its term is run once the holes of the definition are decided, and
 //! what stands for it is its value form.
 
@@ -13,7 +13,7 @@ use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
 
 /// True when a call of a function the checker runs is computed where it
-/// stands. Under a `const`, and in the body of a function the checker runs,
+/// stands. Under a `constant`, and in the body of a function the checker runs,
 /// it is part of what is run already, and nothing is materialized there.
 pub fn stands_alone<'r>(ctx: &Ctx<'_, 'r>) -> bool {
     ctx.inside_const() == 0 && !ctx.checker_body()
@@ -56,8 +56,8 @@ pub fn stand<'r>(
             .with_data("name", Data::str(name)),
         ));
     }
-    // Every argument is closed and computed with the call, so a `const`
-    // inside adds nothing, as inside a `const`.
+    // Every argument is closed and computed with the call, so a `constant`
+    // inside adds nothing, as inside a `constant`.
     let was = ctx.set_inside_const(ctx.inside_const().saturating_add(1));
     let made = make(ctx);
     ctx.set_inside_const(was);
@@ -79,7 +79,7 @@ pub fn stand<'r>(
 }
 
 /// LUS2033: a binder in the program of a function the checker runs that is
-/// not written `const`.
+/// not written `constant`.
 pub fn runtime_binder<'r>(
     ctx: &Ctx<'_, 'r>,
     function: &str,
@@ -92,7 +92,7 @@ pub fn runtime_binder<'r>(
         Diagnostic::new(
             codes::CHECKER_FUNCTION_WITH_A_RUNTIME_BINDER,
             loc,
-            format!("`{function}` runs in the checker: write `{binder}: const {written}`"),
+            format!("`{function}` runs in the checker: write `{binder}: constant {written}`"),
         )
         .with_data("function", Data::str(function))
         .with_data("binder", Data::str(binder)),

@@ -530,7 +530,7 @@ fn projected(
         _ => return Ok(None),
     };
     let mut value = value;
-    // What a `const` stands for is its value form.
+    // What a `constant` stands for is its value form.
     while let Some(Term::Const(_, computed)) = store.term(value) {
         value = computed;
     }

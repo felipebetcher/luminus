@@ -1,16 +1,16 @@
-// In a type a path goes through no address held in memory: `p.buf` would
-// read the field `buf` of the cell `p` points to, and an address says
+// In a type a path goes through no address held in memory: `p.buffer` would
+// read the field `buffer` of the cell `p` points to, and an address says
 // nothing of what its cell holds. The content is named through the access
 // (lang.md 2.10).
 
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
-pub Holder = type { pub Holder(buf: Ref(Array(u64, 4))) };
+public Holder = type { public Holder(buffer: Pointer(Array(u64, 4))) };
 
-pub first = function (
-    p: Ref(Holder),
+public first = function (
+    p: Pointer(Holder),
     c: Content(u64),
-    access: Access(p.buf[0].ref, c),   //~ ERROR LUS2011
+    access: Access(p.buffer[0].pointer, c),   //~ ERROR LUS2011
 ) -> (access) {
     (access)
 };

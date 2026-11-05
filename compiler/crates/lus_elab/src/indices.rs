@@ -1,12 +1,12 @@
 //! The indices a statement builds, named (`lang.md` 4.2).
 //!
 //! A statement that gives a token builds the erased index of its type over
-//! the one before: the trace of a `Host` is `.Cons(e, done)`, the items of a
-//! `Vec` after a push are `snoc(items, item)`. Written out in the type of
+//! the one before: the trace of a `Host` is `.Prepend(e, done)`, the items of a
+//! `ArrayList` after a push are `with_last(items, item)`. Written out in the type of
 //! every statement after it, such an index is as long as the statements
 //! before it, and the body as long as their square. So where a statement
 //! ends, each such part of the type of a token it made is bound to an erased
-//! name, `index = snoc(items, item)`.
+//! name, `index = with_last(items, item)`.
 //!
 //! The name is the identity of the value, which the statements after it
 //! share: every value keeps its whole structure, so whatever reads an index
@@ -151,7 +151,7 @@ fn call_type<'r>(
         return Ok(None);
     }
     // An index grows: the call gives a value of a type with a constructor
-    // built over a smaller one, a `List` or a `Nat`. A call that gives a
+    // built over a smaller one, a `List` or a `Natural`. A call that gives a
     // type, or a value of any other type, is no index.
     let result = ctx.close(&closure, args)?;
     let Value::TypeCon(own, _) = ctx.force(&result)? else {
@@ -200,8 +200,8 @@ fn written<'r>(ctx: &Ctx<'_, 'r>, value: &Value<'r>) -> Elab<'r, Value<'r>> {
     Ok(now)
 }
 
-/// Whether a constructor has a field of the type it belongs to: `.Cons` of
-/// a `List`, `.Succ` of a `Nat`. A value of it is built over a smaller one.
+/// Whether a constructor has a field of the type it belongs to: `.Prepend` of
+/// a `List`, `.Successor` of a `Natural`. A value of it is built over a smaller one.
 fn recursive_ctor<'r>(ctx: &Ctx<'_, 'r>, id: CtorId) -> Elab<'r, bool> {
     let cx = ctx.cx();
     let Some(decl) = cx.signature().ctor(id) else {

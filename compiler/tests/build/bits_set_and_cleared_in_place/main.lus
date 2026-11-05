@@ -7,73 +7,73 @@
 // The program exits with what the last load gives, which it proves is 3.
 
 (Event, Host, puts, exit, Exited) = std.effects;
-(Ref, Part) = std.memory;
+(Pointer, Part) = std.memory;
 (Name) = std.logical;
 (ThreadId, Bound, Mask) = std.invariant;
-(SeqCell, Seen) = std.atomic;
+(SequentialCell, Seen) = std.atomic;
 atomic = std.atomic;
 
 // Bit 1 is set where bits 0 and 2 are, and bit 2 is cleared: the or gives 5
 // back and leaves 7, the and with every bit but bit 2 gives 7 back and
 // leaves 3.
 settle = function (
-    at: Ref(u64),
+    at: Pointer(u64),
     id: Name,
     value: ghost u64,
     five: value == 5,
     part: Part,
     thread: ThreadId,
     bound: Bound,
-    cell: SeqCell(at, id, value),
+    cell: SequentialCell(at, id, value),
     seen: Seen(at, id, part),
     mask: Mask(thread, bound),
     done: List(Event),
     host: Host(done),
-) -> (host: Host(append(_, done)), got: u64, three: nat(got) == 3, last: ghost u64, cell: SeqCell(at, id, last), seen, mask) {
-    .Refl = five;
+) -> (host: Host(append(_, done)), got: u64, three: natural(got) == 3, last: ghost u64, cell: SequentialCell(at, id, last), seen, mask) {
+    .Reflexivity = five;
     (saw = seen_0) = atomic.in_none();
-    (old = before, new = set, updated = set_to, seen = lent_1, saw = here_1) = atomic.seq_rmw(
+    (old = before, new = set, updated = set_to, seen = lent_1, saw = here_1) = atomic.sequential_read_modify_write(
         at,
         by = 2,
-        op = .Or,
+        operation = .Or,
         saw = seen_0,
     );
-    atomic.at_elim(saw = here_1, kept = lent_1);
+    atomic.at_elimination(saw = here_1, kept = lent_1);
     match before == 5 {
         .Yes { puts(text = "the or found 5"); }
         .No { puts(text = "the or found another value"); }
     };
 
     (saw = seen_1) = atomic.in_none();
-    (old = middle, new = cleared, updated = cleared_to, seen = lent_2, saw = here_2) = atomic.seq_rmw(
+    (old = middle, new = cleared, updated = cleared_to, seen = lent_2, saw = here_2) = atomic.sequential_read_modify_write(
         at,
         by = 18446744073709551611,
-        op = .And,
+        operation = .And,
         saw = seen_1,
     );
-    atomic.at_elim(saw = here_2, kept = lent_2);
+    atomic.at_elimination(saw = here_2, kept = lent_2);
     match middle == 7 {
         .Yes { puts(text = "the and found 7"); }
         .No { puts(text = "the and found another value"); }
     };
 
     (saw = seen_2) = atomic.in_none();
-    (got = loaded, seen = lent_3, saw = here_3) = atomic.seq_load(at, saw = seen_2);
-    atomic.at_elim(saw = here_3, kept = lent_3);
+    (got = loaded, seen = lent_3, saw = here_3) = atomic.sequential_load(at, saw = seen_2);
+    atomic.at_elimination(saw = here_3, kept = lent_3);
     // The or of two closed numbers computes, so `set_to` is that the cell
     // holds 7; the and of 7 then computes too.
-    seven: nat(set) == 7 = set_to;
-    three: nat(cleared) == 3 = transitivity(
+    seven: natural(set) == 7 = set_to;
+    three: natural(cleared) == 3 = transitivity(
         cleared_to,
-        congruence(function (bits) { atomic.rmw_value(.And, bits, 18446744073709551611) }, seven),
+        congruence(function (bits) { atomic.read_modify_write_value(.And, bits, 18446744073709551611) }, seven),
     );
     (got = loaded, last = cleared)
 };
 
 main = function (host: Host(.Nil)) -> Exited {
     flags: u64 = 5;
-    atomic.seq_share(at = flags.ref);
-    (got) = settle(at = flags.ref);
-    atomic.seq_unshare(at = flags.ref);
+    atomic.sequential_share(at = flags.pointer);
+    (got) = settle(at = flags.pointer);
+    atomic.sequential_unshare(at = flags.pointer);
     exit(status = got)
 };

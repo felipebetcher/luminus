@@ -1,16 +1,16 @@
-// The write of `len` mends the access to `q` (lang.md 2.10), and the mend
+// The write of `count` mends the access to `q` (lang.md 2.10), and the mend
 // is the constructor at the fields as they are then, with its erased fields
-// found. `late` at the new `len` is a proposition no hypothesis answers:
-// the one in scope speaks of the old `len` (lang.md 2.3).
+// found. `late` at the new `count` is a proposition no hypothesis answers:
+// the one in scope speaks of the old `count` (lang.md 2.3).
 
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
-Q = type (T: linear Type, n: Nat) {
-    Q(len: u64, slots: Array(T, n),
-      late: function (i: Nat, past: len <= i) -> content_at(slots, i) == .Uninit)
+Q = type (T: linear Type, n: Natural) {
+    Q(count: u64, slots: Array(T, n),
+      late: function (i: Natural, past: count <= i) -> content_at(slots, i) == .Uninitialized)
 };
 
-set = function (T: linear Type, n: Nat, q: Ref(Q(T, n)), held: ghost Q(T, n), access: Access(q, held))
+set = function (T: linear Type, n: Natural, q: Pointer(Q(T, n)), held: ghost Q(T, n), access: Access(q, held))
     -> (after: ghost Q(T, n), access: Access(q, after)) {    //~ ERROR LUS2002
-    mut q.len = 7;
+    mutable q.count = 7;
 };

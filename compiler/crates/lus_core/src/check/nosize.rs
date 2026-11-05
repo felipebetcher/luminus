@@ -3,7 +3,7 @@
 //!
 //! The rules are read in the order 3.3 writes them, on the forced type, by
 //! the walk of [`crate::walk`]. A declared type has a size when it is in the
-//! backend's table, `Integer` and `Ref`, and none otherwise; a tuple type has
+//! backend's table, `MachineInteger` and `Pointer`, and none otherwise; a tuple type has
 //! no size when every runtime field has none; a `type` has no size when every
 //! runtime field of every constructor has none and no two constructors have
 //! result types that unify; a function type has a size; an array `[T; n]`
@@ -12,8 +12,8 @@
 //!
 //! The judgment is asked of an applied type, as `NoSize(Chain(head, items))`
 //! is, so the fields of a `type` are read under the parameters the application
-//! gives. `Le(zero, n)` then has no size, since `zero` cannot be the `succ(k)`
-//! of `le_step`, while `Le(m, n)` for an unknown `m` has one.
+//! gives. `NaturalLessOrEqual(zero, n)` then has no size, since `zero` cannot be the `successor(k)`
+//! of `le_step`, while `NaturalLessOrEqual(m, n)` for an unknown `m` has one.
 //!
 //! **What counts as having no size while the answer is being found**: `Self`,
 //! the type at the same parameters of type `Type` or of a family type, and
@@ -713,7 +713,7 @@ fn instance<'r>(
 }
 
 /// What a fact speaks of: the `X` of a judgment `former(X)`, or the `P` of
-/// a bound on a depth, `Le(depth(P), e)` or `Lt(depth(P), .Succ(e))`
+/// a bound on a depth, `NaturalLessOrEqual(depth(P), e)` or `NaturalLess(depth(P), .Successor(e))`
 /// (`lang.md` 3.6).
 #[derive(Clone, Copy)]
 enum Subject {
@@ -737,7 +737,7 @@ fn subject_of<'r>(
     }
 }
 
-/// `P` and `e` when `value` is `Le(depth(P), e)` or `Lt(depth(P), .Succ(e))`.
+/// `P` and `e` when `value` is `NaturalLessOrEqual(depth(P), e)` or `NaturalLess(depth(P), .Successor(e))`.
 fn depth_at_most<'r>(
     cx: &Cx<'r>,
     value: &Value<'r>,
@@ -771,7 +771,7 @@ fn depth_at_most<'r>(
     if let Some(of) = of_depth(cx, left)? {
         return Ok(Some((of, *bound)));
     }
-    // `Lt(depth(P), .Succ(e))` is `Le(.Succ(depth(P)), .Succ(e))`: the goal
+    // `NaturalLess(depth(P), .Successor(e))` is `NaturalLessOrEqual(.Successor(depth(P)), .Successor(e))`: the goal
     // form of a depth (`lang.md` 3.6), which says `P` reaches no more than `e`.
     let (Some(left), Some(bound)) = (succ_of(cx, left, rec)?, succ_of(cx, bound, rec)?) else {
         return Ok(None);
@@ -779,7 +779,7 @@ fn depth_at_most<'r>(
     Ok(of_depth(cx, &left)?.map(|of| (of, bound)))
 }
 
-/// `n` when `value` is `.Succ(n)`, a constructor or a number above zero.
+/// `n` when `value` is `.Successor(n)`, a constructor or a number above zero.
 fn succ_of<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<Option<Value<'r>>, CoreError> {
     let forced = force_at(cx, *value, rec)?;
     let Some(found) = as_constructor(cx, &forced) else {
@@ -791,7 +791,7 @@ fn succ_of<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<Option<Value<
     Ok(found.fields.first().cloned())
 }
 
-/// The bound that a fact `Le(depth(P), e)`, or a function type that ends in
+/// The bound that a fact `NaturalLessOrEqual(depth(P), e)`, or a function type that ends in
 /// one, gives the depth of `ty`: `e` at the instance where `P` is `ty`
 /// (`lang.md` 3.6). `None` when the fact is of another form or does not
 /// cover `ty`.
@@ -833,7 +833,7 @@ pub fn depth_bound_by<'r>(
     Ok(depth_at_most(cx, &instance, rec)?.map(|(_, bound)| bound))
 }
 
-/// Whether a type is a fact on a depth: `Le(depth(P), e)`, or a function
+/// Whether a type is a fact on a depth: `NaturalLessOrEqual(depth(P), e)`, or a function
 /// type whose result is one (`lang.md` 3.6).
 ///
 /// # Cost
@@ -848,7 +848,7 @@ pub fn is_depth_fact<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<bool, 
 }
 
 /// The proof of `NoSize(ty)` where the size of `ty` computes to `0`:
-/// `.Refl` (`lang.md` 3.3).
+/// `.Reflexivity` (`lang.md` 3.3).
 ///
 /// # Cost
 ///
@@ -992,8 +992,8 @@ impl<'r> Matcher<'r> {
                 let second = [other.0, other.1];
                 self.all(cx, levels, &first, &second, rec)
             }
-            // A closed number counts as `zero` or `succ` of the one before it
-            // (`lang.md` 2.11), so `succ(p)` peels one off a literal.
+            // A closed number counts as `zero` or `successor` of the one before it
+            // (`lang.md` 2.11), so `successor(p)` peels one off a literal.
             (Value::Ctor(..), Value::Ctor(..) | Value::Nat(_)) => {
                 let (Some(one), Some(other)) =
                     (as_constructor(cx, &pattern), as_constructor(cx, &forced))
@@ -1105,8 +1105,8 @@ impl<'r> Matcher<'r> {
 }
 
 /// Rule 1: a declared type has a size when it is in the backend's table,
-/// `Integer`, `Float`, `Vector`, `Ref` and `Thread`, and none otherwise (`lang.md` 2.2, 3.3). `Str` is not
-/// in it: it has no size of its own, and its bytes are held behind a `Ref`.
+/// `MachineInteger`, `Float`, `Vector`, `Pointer` and `Thread`, and none otherwise (`lang.md` 2.2, 3.3). `Text` is not
+/// in it: it has no size of its own, and its bytes are held behind a `Pointer`.
 /// A definition that is stuck never unfolds, so nothing of it can be
 /// read.
 fn declared<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<NoSize, CoreError> {
@@ -1118,7 +1118,7 @@ fn declared<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<NoSize, CoreError> {
     })
 }
 
-/// Rule 1 for an integer type: `Integer(sign, width)` has as many bits as
+/// Rule 1 for an integer type: `MachineInteger(sign, width)` has as many bits as
 /// its width, whatever its sign (`lang.md` 3.3 and section 5), so at a closed
 /// width the backend's table gives it a layout. A width that is not closed
 /// names no row of the table: the type is not known, and counts as having a
@@ -1131,7 +1131,7 @@ fn integer<'r>(cx: &Cx<'r>, ty: &Value<'r>, id: GlobalId, rec: u32) -> Result<No
 }
 
 /// Whether a declared type has a size of its own (`lang.md` 2.2, 3.3): an
-/// integer, a float, a vector, a `Byte`, a `Ref` or a `Thread`, of the declared types whose
+/// integer, a float, a vector, a `Byte`, a `Pointer` or a `Thread`, of the declared types whose
 /// layout section 5 states.
 ///
 /// # Cost
@@ -1313,7 +1313,7 @@ pub enum NoPart {
 /// scope around it and `known` the type of each hypothesis `Splits(X)` in
 /// scope.
 ///
-/// An `Alloc`, a `Stake`, a `Seen` and a `Shell` have a part. An `Access`
+/// An `Allocation`, a `Stake`, a `Seen` and a `Shell` have a part. An `Access`
 /// to a cell of `U` holds what a content of `U` holds, so it splits when `U`
 /// does. Any other declared type of class `tracked` is a token with no part.
 /// A declared type of another class holds no token, and an array holds what
@@ -1424,7 +1424,7 @@ impl<'r> Rules<'r> for Parts<'r> {
     }
 
     /// A type variable of `free Type` or of `ghost Type` stands for types that hold
-    /// no token. The token of an allocator has a part, as an `Alloc` has
+    /// no token. The token of an allocator has a part, as an `Allocation` has
     /// (`lang.md` 3.7, 4.7). Any other waits for a hypothesis.
     fn leaf(
         walk: &mut Walk<'_, 'r, Self>,

@@ -175,7 +175,7 @@ fn elaborate_match<'r>(
 /// The subject of a `match` on an address (`lang.md` 2.6): the value the
 /// cell at the address holds, read off the access in scope, which is only
 /// mentioned. `None` where the scrutinee is no address, or stands where
-/// nothing runs: a `Ref` has no constructor there.
+/// nothing runs: a `Pointer` has no constructor there.
 fn in_place<'r>(
     ctx: &mut Ctx<'_, 'r>,
     term: TermId,
@@ -671,7 +671,7 @@ pub(crate) fn named_as_field<'r>(
 /// headed by too. It keeps the walk from comparing every subterm.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Key {
-    /// A definition, an `extern` or an `axiom`.
+    /// A definition, an `external` or an `axiom`.
     Global(GlobalId),
     /// A constructor.
     Ctor(CtorId),
@@ -1784,7 +1784,7 @@ enum Probed {
 
 /// A value as an error shows it, and the first unsolved unknown it mentions.
 ///
-/// `Ctx::show` forces first, so `add(a, b)` would come out as the `match` its
+/// `Ctx::show` forces first, so `natural_sum(a, b)` would come out as the `match` its
 /// body unfolds to. Here the value is forced through solved metas and defined
 /// variables only and quoted `Folded`, so an index reads as the program wrote
 /// it. The unknown is read off that same term.
@@ -1951,7 +1951,7 @@ fn index_answer<'r>(
 
 /// The equations of the fields when both sides of `equation` are one
 /// constructor applied to all its fields, or two tuples of one length, each
-/// side typed by its own telescope; a closed number counts as `succ` against
+/// side typed by its own telescope; a closed number counts as `successor` against
 /// that constructor (`lang.md` 2.6). The kernel splits the same pairs, so the
 /// equations a stuck branch keeps are the ones it reads. `None` for anything
 /// else, which the unifier then reads whole.
@@ -2734,8 +2734,8 @@ fn with_left_out(
 /// A binding is its value (`lang.md` 2.7). Where the value of the binding a
 /// pattern takes apart is the constructor of the pattern applied to its
 /// fields, or a tuple, each field the pattern binds is that field of the
-/// value: the branch defines it so, and it is no new value. A closed `Nat`
-/// above zero counts as `.Succ` of the number before it (`lang.md` 2.6).
+/// value: the branch defines it so, and it is no new value. A closed `Natural`
+/// above zero counts as `.Successor` of the number before it (`lang.md` 2.6).
 /// A value that is no such application defines nothing, and neither does a
 /// scrutinee that is no binding: there the fields are known by the
 /// hypothesis of the branch alone. The answer says whether the value was
@@ -2829,11 +2829,11 @@ fn define_scrutinee<'r>(
 }
 
 /// The body of the branch `.C` of a `match` on an address, where the access
-/// at the address states `.C` (`lang.md` 2.10). A content `.Init(x)` whose
+/// at the address states `.C` (`lang.md` 2.10). A content `.Initialized(x)` whose
 /// `x` the branch defines as `.C(fields)` states it already. Any other, a
-/// path as `want.op`, is cast along what 3.2 reads of the hypothesis of the
+/// path as `want.operation`, is cast along what 3.2 reads of the hypothesis of the
 /// branch, `Equal(x, .C(fields))`: the two contents are equal, and the body has
-/// the access at `.Init(.C(fields))`. A shell the tag was read through is
+/// the access at `.Initialized(.C(fields))`. A shell the tag was read through is
 /// cast the same way.
 fn stated_in_branch<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -4483,7 +4483,7 @@ fn no_constructors<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>, origin: Origin) ->
                 .signature()
                 .global(*global)
                 .and_then(|decl| match decl.kind {
-                    GlobalKind::Extern => Some("extern"),
+                    GlobalKind::Extern => Some("external"),
                     GlobalKind::Def => None,
                 })
         }

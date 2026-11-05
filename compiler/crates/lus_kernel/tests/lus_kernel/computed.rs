@@ -129,7 +129,7 @@ fn through_the_kernel(name: &str, text: &str) -> Result<(), Vec<Refusal>> {
     )
 }
 
-/// Every `const` of the core, as the term written and its value form, in
+/// Every `constant` of the core, as the term written and its value form, in
 /// the order the checker wrote them.
 fn constants(store: &TermStore) -> Vec<(TermId, TermId)> {
     (0..store.term_count())
@@ -143,19 +143,19 @@ fn constants(store: &TermStore) -> Vec<(TermId, TermId)> {
 /// The powers of two from 1 to 128, written into an array in a loop.
 const POWERS: &str = "(Access) = std.memory;
 
-powers = function () -> const Array(u64, 8) {
+powers = function () -> constant Array(u64, 8) {
     cells: Array(u64, 8) = [0; 8];
-    done: (items: ghost Array(u64, 8), filled: Filled(items), access: Access(cells.ref, items)) = loop (
+    done: (items: ghost Array(u64, 8), filled: Filled(items), access: Access(cells.pointer, items)) = loop (
         i: u64 = 0,
         items: ghost Array(u64, 8) = [0; 8],
         filled: Filled(items) = _,
-        access: Access(cells.ref, items),
+        access: Access(cells.pointer, items),
     ) {
         .Yes = i < 8 else {
             .No { }
         };
         (result = bit) = shift_left(a = 1, b = i);
-        mut cells[i] = bit;
+        mutable cells[i] = bit;
         self(i = i + 1)
     };
     cells
@@ -173,13 +173,13 @@ fn a_function_that_fills_an_array_in_a_loop_is_computed_again() {
 /// read by its items (`lang.md` 2.15, 3.4).
 #[test]
 fn a_literal_given_to_a_key_at_a_length_only_arithmetic_decides_is_a_value_form() {
-    let text = "(Ref) = std.memory;
+    let text = "(Pointer) = std.memory;
 
-pick = function (n: Nat, table: const Array(u32, n), at: u64, in_range: at < n) -> u32 {
+pick = function (n: Natural, table: constant Array(u32, n), at: u64, in_range: at < n) -> u32 {
     table[at]
 };
 
-use_it = function (n: Nat, two: n == 2, x: u32) -> u32 {
+use_it = function (n: Natural, two: n == 2, x: u32) -> u32 {
     xor(a = x, b = pick(at = 1, n = n, table = [5, 6])).result
 };
 ";
@@ -191,33 +191,33 @@ use_it = function (n: Nat, two: n == 2, x: u32) -> u32 {
 /// in it (`lang.md` 2.10, 2.15).
 #[test]
 fn a_nested_literal_given_to_a_key_at_a_length_only_arithmetic_decides_is_a_value_form() {
-    let text = "(Ref) = std.memory;
+    let text = "(Pointer) = std.memory;
 
-pick = function (n: Nat, table: const Array(Array(u32, n), 2), at: u64, in_range: at < n) -> u32 {
+pick = function (n: Natural, table: constant Array(Array(u32, n), 2), at: u64, in_range: at < n) -> u32 {
     table[1][at]
 };
 
-use_it = function (n: Nat, two: n == 2, x: u32) -> u32 {
+use_it = function (n: Natural, two: n == 2, x: u32) -> u32 {
     xor(a = x, b = pick(at = 1, n = n, table = [[1, 2], [3, 4]])).result
 };
 ";
     assert_eq!(through_the_kernel("nested_key_length", text), Ok(()));
 }
 
-/// An address inside static memory is a value form a `const` gives
-/// (`lang.md` 2.15): `.ref` of a constant, the address of an element at a
+/// An address inside static memory is a value form a `constant` gives
+/// (`lang.md` 2.15): `.pointer` of a constant, the address of an element at a
 /// closed index inside it, and that of a field.
 #[test]
 fn the_address_of_a_constant_or_of_a_part_of_one_is_a_value_form() {
-    let text = "(Ref) = std.memory;
+    let text = "(Pointer) = std.memory;
 
 Pair = type { Pair(left: u64, right: u64) };
 pair: Pair = .Pair(left = 1, right = 2);
 table: Array(u64, 2) = [1, 2];
 
-whole = function () -> const Ref(Array(u64, 2)) { table.ref };
-second = function () -> const Ref(u64) { table[1].ref };
-right = function () -> const Ref(u64) { pair.right.ref };
+whole = function () -> constant Pointer(Array(u64, 2)) { table.pointer };
+second = function () -> constant Pointer(u64) { table[1].pointer };
+right = function () -> constant Pointer(u64) { pair.right.pointer };
 
 a = whole();
 b = second();
@@ -228,12 +228,12 @@ c = right();
 
 #[test]
 fn a_read_after_a_write_at_an_index_gives_what_was_written() {
-    let text = "(Ref) = std.memory;
+    let text = "(Pointer) = std.memory;
 
-total = function () -> const u64 {
+total = function () -> constant u64 {
     cells: Array(u64, 4) = [1, 2, 3, 4];
     first = cells[0];
-    mut cells[1] = 8;
+    mutable cells[1] = 8;
     second = cells[1];
     xor(a = first, b = second).result
 };
@@ -245,16 +245,16 @@ sum = total();
 
 #[test]
 fn a_write_at_an_index_of_an_array_moved_out_is_computed_again() {
-    // The array moved out is `.Uninit`, and a write at an index reads it as
-    // `[.Uninit; 3]` (`lang.md` 2.10).
+    // The array moved out is `.Uninitialized`, and a write at an index reads it as
+    // `[.Uninitialized; 3]` (`lang.md` 2.10).
     let text = "memory = std.memory;
 
-refill = function () -> const u64 {
+refill = function () -> constant u64 {
     cells: Array(u64, 3) = [1, 2, 3];
-    memory.move_out(at = cells.ref);
-    memory.write_at(at = cells.ref, i = 0, value = 7);
-    memory.write_at(at = cells.ref, i = 1, value = 8);
-    mut cells[2] = 9;
+    memory.move_out(at = cells.pointer);
+    memory.write_at(at = cells.pointer, i = 0, value = 7);
+    memory.write_at(at = cells.pointer, i = 1, value = 8);
+    mutable cells[2] = 9;
     xor(a = xor(a = cells[0], b = cells[1]).result, b = cells[2]).result
 };
 
@@ -265,9 +265,9 @@ mixed = refill();
 
 #[test]
 fn a_local_with_an_address_is_written_whole_and_read() {
-    let text = "bump = function (n: const u64) -> const u64 {
+    let text = "bump = function (n: constant u64) -> constant u64 {
     cell: u64 = n;
-    mut cell = xor(a = cell, b = 1).result;
+    mutable cell = xor(a = cell, b = 1).result;
     cell
 };
 
@@ -278,8 +278,8 @@ next = bump(n = 6);
 
 #[test]
 fn a_function_the_checker_runs_that_calls_another_is_computed_again() {
-    let text = "half = function (n: const u64) -> const u64 { n / 2 };
-quarter = function (n: const u64) -> const u64 {
+    let text = "half = function (n: constant u64) -> constant u64 { n / 2 };
+quarter = function (n: constant u64) -> constant u64 {
     once = half(n);
     half(n = once)
 };
@@ -293,7 +293,7 @@ three = quarter(n = 12);
 fn two_tables() -> String {
     format!(
         "{POWERS}
-others = function () -> const Array(u64, 8) {{
+others = function () -> constant Array(u64, 8) {{
     cells: Array(u64, 8) = [1, 2, 4, 8, 16, 32, 64, 129];
     cells
 }};
@@ -357,28 +357,28 @@ fn a_run_past_its_steps_is_cut_short_and_one_within_them_ends() {
 /// cells of arrays moved by `move_array`, the cell of a local made and ended,
 /// a call of a tracked function and a field of what it gives, a write over a
 /// full cell, and the heap of the checker opened and closed.
-const COUNTED: &str = "(Ref) = std.memory;
+const COUNTED: &str = "(Pointer) = std.memory;
 memory = std.memory;
 
-rows = function () -> const Array(Array(u64, 2), 3) {
+rows = function () -> constant Array(Array(u64, 2), 3) {
     cells: Array(Array(u64, 2), 3) = [[0; 2]; 3];
-    mut cells[1] = [8, 9];
+    mutable cells[1] = [8, 9];
     cells
 };
 
-row = function () -> const Array(u64, 2) {
+row = function () -> constant Array(u64, 2) {
     cells: Array(Array(u64, 2), 3) = [[1, 2], [3, 4], [5, 6]];
     cells[1]
 };
 
-through = function () -> const u64 {
+through = function () -> constant u64 {
     x: u64 = 5;
-    at = x.ref;
-    mut at.deref = 6;
-    at.deref
+    at = x.pointer;
+    mutable at.dereference = 6;
+    at.dereference
 };
 
-moved = function () -> const u64 {
+moved = function () -> constant u64 {
     heap = memory.checker_heap();
     .Some(value = (at = from)) = memory.allocate_array(count = 2, T = Array(u64, 2)).made else {
         .None { memory.close_checker_heap(); 0 }
@@ -386,8 +386,8 @@ moved = function () -> const u64 {
     .Some(value = (at = to)) = memory.allocate_array(count = 2, T = Array(u64, 2)).made else {
         .None { memory.deallocate_array(at = from); memory.close_checker_heap(); 0 }
     };
-    mut from[0] = [1, 2];
-    mut from[1] = [3, 4];
+    mutable from[0] = [1, 2];
+    mutable from[1] = [3, 4];
     memory.move_array(count = 2, source = from, target = to);
     first = to[0];
     second = to[1];
@@ -401,7 +401,7 @@ all_rows = rows();
 one_row = row();
 moves = moved();
 read_back = through();
-closes: u64 = const {
+closes: u64 = constant {
     heap = memory.checker_heap();
     memory.close_checker_heap(heap = heap);
     7
@@ -410,7 +410,7 @@ closes: u64 = const {
 
 #[test]
 fn the_kernel_counts_the_steps_the_checker_counted() {
-    // Both evaluators run a `const` within the one limit of `lang.md` 2.15,
+    // Both evaluators run a `constant` within the one limit of `lang.md` 2.15,
     // so they count the same steps: what the checker computed within its
     // steps the kernel computes within as many, and not within one fewer.
     let text = format!("{COUNTED}{POWERS}\ntable = powers();\n");
@@ -459,13 +459,13 @@ fn the_kernel_counts_the_steps_the_checker_counted() {
 
 #[test]
 fn the_address_of_a_field_reads_and_writes_that_field() {
-    let text = "(Ref) = std.memory;
+    let text = "(Pointer) = std.memory;
 Point = type { Point(x: u64, y: u64) };
 
-sum = function () -> const u64 {
+sum = function () -> constant u64 {
     p: Point = .Point(x = 1, y = 2);
-    at = p.ref;
-    mut at.x = 5;
+    at = p.pointer;
+    mutable at.x = 5;
     first = at.x;
     second = at.y;
     xor(a = first, b = second).result
@@ -481,14 +481,14 @@ fn a_record_is_built_field_by_field_in_a_cell_of_the_checker() {
     let text = "memory = std.memory;
 Header = type { Header(length: u64, kind: u64) };
 
-build = function () -> const u64 {
+build = function () -> constant u64 {
     heap = memory.checker_heap();
     .Some(value = (at)) = memory.allocate(T = Header).made else {
         .None { memory.close_checker_heap(); 0 }
     };
-    mut at.length = 4;
-    mut at.kind = 3;
-    header = at.deref;
+    mutable at.length = 4;
+    mutable at.kind = 3;
+    header = at.dereference;
     memory.deallocate(at);
     memory.close_checker_heap();
     xor(a = header.length, b = header.kind).result
@@ -501,12 +501,12 @@ s = build();
 
 #[test]
 fn the_address_index_gives_reads_and_writes_that_element() {
-    let text = "(Ref) = std.memory;
+    let text = "(Pointer) = std.memory;
 
-pick = function () -> const u64 {
+pick = function () -> constant u64 {
     cells: Array(u64, 4) = [1, 2, 3, 4];
-    at = cells[2].ref;
-    mut at.deref = 9;
+    at = cells[2].pointer;
+    mutable at.dereference = 9;
     xor(a = cells[2], b = cells[1]).result
 };
 
@@ -517,13 +517,13 @@ s = pick();
 
 #[test]
 fn the_address_slice_gives_is_a_range_of_the_array() {
-    let text = "(Ref) = std.memory;
+    let text = "(Pointer) = std.memory;
 memory = std.memory;
 
-pick = function () -> const u64 {
+pick = function () -> constant u64 {
     cells: Array(u64, 4) = [1, 2, 3, 4];
-    (piece) = memory.slice(at = cells.ref, from = 1, count = 2);
-    mut piece[0] = 8;
+    (piece) = memory.slice(at = cells.pointer, from = 1, count = 2);
+    mutable piece[0] = 8;
     xor(a = piece[1], b = cells[1]).result
 };
 
@@ -536,13 +536,13 @@ s = pick();
 fn a_cell_of_the_heap_is_allocated_and_freed_in_the_checker() {
     let text = "memory = std.memory;
 
-boxed = function () -> const u64 {
+boxed = function () -> constant u64 {
     heap = memory.checker_heap();
     .Some(value = (at)) = memory.allocate(T = u64).made else {
         .None { memory.close_checker_heap(); 0 }
     };
-    mut at.deref = 7;
-    got = at.deref;
+    mutable at.dereference = 7;
+    got = at.dereference;
     memory.deallocate(at);
     memory.close_checker_heap();
     got
@@ -555,10 +555,10 @@ s = boxed();
 
 #[test]
 fn move_array_moves_the_cells_of_one_array_of_the_heap_into_another() {
-    let text = "(Ref) = std.memory;
+    let text = "(Pointer) = std.memory;
 memory = std.memory;
 
-moved = function () -> const u64 {
+moved = function () -> constant u64 {
     heap = memory.checker_heap();
     .Some(value = (at = from)) = memory.allocate_array(count = 2, T = u64).made else {
         .None { memory.close_checker_heap(); 0 }
@@ -566,8 +566,8 @@ moved = function () -> const u64 {
     .Some(value = (at = to)) = memory.allocate_array(count = 2, T = u64).made else {
         .None { memory.deallocate_array(at = from); memory.close_checker_heap(); 0 }
     };
-    mut from[0] = 5;
-    mut from[1] = 6;
+    mutable from[0] = 5;
+    mutable from[1] = 6;
     memory.move_array(count = 2, source = from, target = to);
     first = to[0];
     second = to[1];
@@ -585,37 +585,37 @@ s = moved();
 #[test]
 fn a_vec_grows_and_is_read_in_the_checker() {
     let text = "memory = std.memory;
-vec = std.vec;
+array_list = std.array_list;
 
-sum = function () -> const u64 {
+sum = function () -> constant u64 {
     heap = memory.checker_heap();
-    .Some(value = numbers) = vec.new(cap = 1, T = u64).made else {
+    .Some(value = numbers) = array_list.new(capacity = 1, T = u64).made else {
         .None { memory.close_checker_heap(); 0 }
     };
-    .Yes = vec.grow(vector = numbers.ref).room else {
-        .No { vec.deallocate(vector = numbers); memory.close_checker_heap(); 0 }
+    .Yes = array_list.grow(vector = numbers.pointer).room else {
+        .No { array_list.deallocate(vector = numbers); memory.close_checker_heap(); 0 }
     };
-    vec.push(vector = numbers.ref, item = 7);
-    .Yes = vec.grow(vector = numbers.ref).room else {
+    array_list.push(vector = numbers.pointer, item = 7);
+    .Yes = array_list.grow(vector = numbers.pointer).room else {
         .No {
-            vec.clear(vector = numbers.ref);
-            vec.deallocate(vector = numbers);
+            array_list.clear(vector = numbers.pointer);
+            array_list.deallocate(vector = numbers);
             memory.close_checker_heap();
             0
         }
     };
-    vec.push(vector = numbers.ref, item = 8);
-    (got = first) = vec.get(vector = numbers.ref, index = 0);
-    (got = second) = vec.get(vector = numbers.ref, index = 1);
-    vec.clear(vector = numbers.ref);
-    vec.deallocate(vector = numbers);
+    array_list.push(vector = numbers.pointer, item = 8);
+    (got = first) = array_list.get(vector = numbers.pointer, index = 0);
+    (got = second) = array_list.get(vector = numbers.pointer, index = 1);
+    array_list.clear(vector = numbers.pointer);
+    array_list.deallocate(vector = numbers);
     memory.close_checker_heap();
     xor(a = first, b = second).result
 };
 
 s = sum();
 ";
-    assert_eq!(through_the_kernel("vec", text), Ok(()));
+    assert_eq!(through_the_kernel("array_list", text), Ok(()));
 }
 
 #[test]
@@ -624,12 +624,12 @@ fn alloca_is_computed_in_the_checker() {
     // checker reads the `}` of an `alloca` apart from its run and reports
     // what it ends there; the constant it computed is asked of the strict
     // evaluator all the same.
-    let text = "(Ref) = std.memory;
+    let text = "(Pointer) = std.memory;
 memory = std.memory;
 
-stack = function () -> const u64 {
+stack = function () -> constant u64 {
     (at) = memory.alloca(count = 4, T = u64);
-    mut at[0] = 3;
+    mutable at[0] = 3;
     at[0]
 };
 

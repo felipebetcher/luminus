@@ -1,6 +1,6 @@
 //! The measure the checker finds for a recursion that is not structural
-//! (`lang.md` 2.14), over the real library, so that `Nat`, `List`, `length`,
-//! `truncated_difference` and `nat` are the ones the prelude and `machine` define.
+//! (`lang.md` 2.14), over the real library, so that `Natural`, `List`, `length`,
+//! `truncated_difference` and `natural` are the ones the prelude and `machine` define.
 //!
 //! The list of candidates is read from LUS5005: a loop whose call passes its
 //! state on as it is rules out every candidate, and the error lists each one
@@ -142,11 +142,11 @@ fn body_of(out: &Out, name: &str) -> String {
 // ---- the list ---------------------------------------------------------------
 
 /// A test that leaves, then the states: `u64` ones in declaration order, the
-/// `Nat` one, the `List` one. The call passes every state on as it is, so no
+/// `Natural` one, the `List` one. The call passes every state on as it is, so no
 /// candidate goes down and LUS5005 lists them all.
 const EVERY_KIND: &str = "\
-pub stall = function (limit: u64, items: List(u64)) -> Nat {
-    loop (i: u64 = 0, count: Nat = .Zero, rest: List(u64) = items, k: u64 = 0) {
+public stall = function (limit: u64, items: List(u64)) -> Natural {
+    loop (i: u64 = 0, count: Natural = .Zero, rest: List(u64) = items, k: u64 = 0) {
         .Yes(proof = below) = i < limit else {
             .No { count }
         };
@@ -161,9 +161,9 @@ fn the_candidates_come_in_the_order_of_the_list() {
     assert_eq!(
         out.tried(),
         vec![
-            "sub(nat(limit), nat(i))",
-            "nat(i)",
-            "nat(k)",
+            "sub(natural(limit), natural(i))",
+            "natural(i)",
+            "natural(k)",
             "count",
             "length(rest)",
         ]
@@ -173,7 +173,7 @@ fn the_candidates_come_in_the_order_of_the_list() {
 /// Both sides of the test go around, so it is no candidate: only the state
 /// is tried.
 const A_TEST_THAT_DOES_NOT_LEAVE: &str = "\
-pub stall = function (limit: u64) -> u64 {
+public stall = function (limit: u64) -> u64 {
     loop (i: u64 = 0) {
         .Yes(proof = below) = i < limit else {
             .No { self(i) }
@@ -186,13 +186,13 @@ pub stall = function (limit: u64) -> u64 {
 #[test]
 fn a_test_whose_sides_both_go_around_is_no_candidate() {
     let out = run(A_TEST_THAT_DOES_NOT_LEAVE);
-    assert_eq!(out.tried(), vec!["nat(i)"]);
+    assert_eq!(out.tried(), vec!["natural(i)"]);
 }
 
 /// The test is on `j`, which the body binds, so the measure cannot be written
 /// with it where the loop's head stands.
 const A_TEST_ON_A_NAME_OF_THE_BODY: &str = "\
-pub stall = function (limit: u64) -> u64 {
+public stall = function (limit: u64) -> u64 {
     loop (i: u64 = 0) {
         j = i;
         .Yes(proof = below) = j < limit else {
@@ -206,18 +206,18 @@ pub stall = function (limit: u64) -> u64 {
 #[test]
 fn a_test_on_a_name_the_body_binds_is_no_candidate() {
     let out = run(A_TEST_ON_A_NAME_OF_THE_BODY);
-    assert_eq!(out.tried(), vec!["nat(i)"]);
+    assert_eq!(out.tried(), vec!["natural(i)"]);
 }
 
 /// A state the body rebinds before the test is a name of the body there, and
 /// the test speaks of the new value and not of the state.
 const A_TEST_ON_A_REBOUND_STATE: &str = "\
-pub stall = function (limit: u64) -> u64 {
+public stall = function (limit: u64) -> u64 {
     loop (i: u64 = 0) {
         .Yes(proof = small) = i < 10 else {
             .No { i }
         };
-        mut i = i + 1;
+        mutable i = i + 1;
         .Yes(proof = below) = i < limit else {
             .No { i }
         };
@@ -229,13 +229,13 @@ pub stall = function (limit: u64) -> u64 {
 #[test]
 fn a_test_after_a_rebind_of_its_name_is_no_candidate() {
     let out = run(A_TEST_ON_A_REBOUND_STATE);
-    assert_eq!(out.tried(), vec!["sub(nat(10), nat(i))", "nat(i)"]);
+    assert_eq!(out.tried(), vec!["sub(natural(10), natural(i))", "natural(i)"]);
 }
 
 /// A `match a < b` counts as the binding with exits does: its `.No` branch
 /// leaves.
 const A_TEST_IN_A_MATCH: &str = "\
-pub walk = function (limit: u64) -> u64 {
+public walk = function (limit: u64) -> u64 {
     loop (i: u64 = 0) {
         match i < limit {
             .Yes(proof = below) { self(i = i + 1) }
@@ -250,10 +250,10 @@ fn a_test_in_a_match_gives_the_width() {
     let out = run(A_TEST_IN_A_MATCH);
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     let body = body_of(&out, "walk");
-    assert!(body.contains("wf_nat(sub(nat(W64, limit), "), "{body}");
+    assert!(body.contains("wf_nat(sub(natural(Bits64, limit), "), "{body}");
     assert!(
         out.goals()
-            .contains(&"Lt(sub(nat(limit), nat(sum)), sub(nat(limit), nat(i)))".to_string()),
+            .contains(&"NaturalLess(sub(natural(limit), natural(sum)), sub(natural(limit), natural(i)))".to_string()),
         "{:?}",
         out.goals()
     );
@@ -261,7 +261,7 @@ fn a_test_in_a_match_gives_the_width() {
 
 /// No test and no state of a kind the list knows.
 const NO_CANDIDATE: &str = "\
-pub stall = function (start: Unit) -> Unit {
+public stall = function (start: Unit) -> Unit {
     loop (state: Unit = start) {
         self(state = state)
     }
@@ -302,7 +302,7 @@ fn each_candidate_comes_with_its_counterexample() {
     assert!(
         pairs.contains(&(
             "goal".to_string(),
-            Data::Str("Lt(nat(i), nat(i))".to_string())
+            Data::Str("NaturalLess(natural(i), natural(i))".to_string())
         )),
         "{pairs:#?}"
     );
@@ -324,23 +324,23 @@ fn the_error_names_the_states_tried_for_structural_recursion() {
 
 // ---- one search after another -----------------------------------------------
 
-/// `seen` is a `Nat` state and comes before `length(rest)`, but it counts up.
+/// `seen` is a `Natural` state and comes before `length(rest)`, but it counts up.
 /// It is tried first and taken back, and nothing of it is left. The loop
 /// takes the list apart only through a call, so it is no piece of the list and
 /// the structural check refuses it.
 const A_CANDIDATE_TAKEN_BACK: &str = "\
-pub rest_of = function (items: List(u64)) -> List(u64) {
+public rest_of = function (items: List(u64)) -> List(u64) {
     match items {
         .Nil { items }
-        .Cons(head, tail) { tail }
+        .Prepend(head, tail) { tail }
     }
 };
 
-pub count_items = function (items: List(u64)) -> Nat {
-    loop (seen: Nat = .Zero, rest: List(u64) = items) {
+public count_items = function (items: List(u64)) -> Natural {
+    loop (seen: Natural = .Zero, rest: List(u64) = items) {
         match rest {
             .Nil { seen }
-            .Cons(head, tail) { self(seen = .Succ(seen), rest = rest_of(rest)) }
+            .Prepend(head, tail) { self(seen = .Successor(seen), rest = rest_of(rest)) }
         }
     }
 };
@@ -362,7 +362,7 @@ fn a_candidate_that_failed_leaves_nothing_behind() {
 /// Two loops that the checker finds a measure for, one inside the other. Each
 /// search is its own: the inner one judges its calls only.
 const TWO_SEARCHES: &str = "\
-pub grid = function (rows: u64, cols: u64) -> u64 {
+public grid = function (rows: u64, cols: u64) -> u64 {
     loop (row: u64 = 0) {
         .Yes(proof = more_rows) = row < rows else {
             .No { row }
@@ -384,11 +384,11 @@ fn two_loops_have_a_search_each() {
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     let goals = out.goals();
     assert!(
-        goals.contains(&"Lt(sub(nat(cols), nat(sum)), sub(nat(cols), nat(col)))".to_string()),
+        goals.contains(&"NaturalLess(sub(natural(cols), natural(sum)), sub(natural(cols), natural(col)))".to_string()),
         "{goals:?}"
     );
     assert!(
-        goals.contains(&"Lt(sub(nat(rows), nat(sum)), sub(nat(rows), nat(row)))".to_string()),
+        goals.contains(&"NaturalLess(sub(natural(rows), natural(sum)), sub(natural(rows), natural(row)))".to_string()),
         "{goals:?}"
     );
 }
@@ -396,7 +396,7 @@ fn two_loops_have_a_search_each() {
 /// A `function` asks for its measure as a loop does, and its parameters are
 /// the state.
 const A_FUNCTION: &str = "\
-pub up = function (n: u64, limit: u64) -> u64 {
+public up = function (n: u64, limit: u64) -> u64 {
     match n < limit {
         .Yes(proof = more) { self(n = n + 1, limit) }
         .No { n }
@@ -410,7 +410,7 @@ fn a_function_asks_for_its_measure_as_a_loop_does() {
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     assert!(
         out.goals()
-            .contains(&"Lt(sub(nat(limit), nat(sum)), sub(nat(limit), nat(n)))".to_string()),
+            .contains(&"NaturalLess(sub(natural(limit), natural(sum)), sub(natural(limit), natural(n)))".to_string()),
         "{:?}",
         out.goals()
     );
@@ -421,9 +421,9 @@ fn a_function_asks_for_its_measure_as_a_loop_does() {
 /// inner loop, whose fuel is in scope there, and the inner measure is not
 /// known while the outer one is sought. The first candidate of the outer
 /// loop does not go down at the jump, and the search sees it: it takes the
-/// second, `truncated_difference(nat(r), nat(0))` (`lang.md` 2.14).
+/// second, `truncated_difference(natural(r), natural(0))` (`lang.md` 2.14).
 const A_JUMP_HALVING: &str = "\
-pub f = function (n: u64) -> u64 {
+public f = function (n: u64) -> u64 {
     loop rows (i: u64 = 0, r: u64 = n) {
         .Yes(proof = more) = i < n else { .No { 0 } };
         .Yes(proof = left) = 0 < r else { .No { 1 } };
@@ -443,13 +443,13 @@ fn a_jump_from_an_inner_loop_is_judged_before_the_inner_measure_is_known() {
     assert!(
         goals
             .iter()
-            .any(|goal| goal.starts_with("Lt(sub(nat(quotient), ")),
+            .any(|goal| goal.starts_with("NaturalLess(sub(natural(quotient), ")),
         "{goals:?}"
     );
     assert!(
         !goals
             .iter()
-            .any(|goal| goal == "Lt(sub(nat(n), nat(i)), sub(nat(n), nat(i)))"),
+            .any(|goal| goal == "NaturalLess(sub(natural(n), natural(i)), sub(natural(n), natural(i)))"),
         "{goals:?}"
     );
 }
@@ -458,7 +458,7 @@ fn a_jump_from_an_inner_loop_is_judged_before_the_inner_measure_is_known() {
 /// outer loop goes down at it, and that is LUS5005 with all four tried, not
 /// a hole that fails once a candidate was taken.
 const A_JUMP_THAT_STAYS: &str = "\
-pub f = function (n: u64) -> u64 {
+public f = function (n: u64) -> u64 {
     loop rows (i: u64 = 0, r: u64 = n) {
         .Yes(proof = more) = i < n else { .No { 0 } };
         .Yes(proof = left) = 0 < r else { .No { 1 } };
@@ -476,10 +476,10 @@ fn a_jump_from_an_inner_loop_that_does_not_go_down_rules_out_every_candidate() {
     assert_eq!(
         out.tried(),
         vec![
-            "sub(nat(n), nat(i))",
-            "sub(nat(r), nat(0))",
-            "nat(i)",
-            "nat(r)"
+            "sub(natural(n), natural(i))",
+            "sub(natural(r), natural(0))",
+            "natural(i)",
+            "natural(r)"
         ]
     );
 }
@@ -489,13 +489,13 @@ fn a_jump_from_an_inner_loop_that_does_not_go_down_rules_out_every_candidate() {
 /// the goals of `i`, so it is set aside and the measure is the test's
 /// (`lang.md` 3.1).
 const A_PRODUCT_BESIDE_THE_TEST: &str = "\
-pub l = function (x0: u16, x1: u16) -> u16 {
-    loop (i: u64 = 0, acc: u16 = x0) {
-        .Yes = i < 33 else { .No { acc } };
-        (product = t1) = mul_wrap(a = acc, b = 29);
+public l = function (x0: u16, x1: u16) -> u16 {
+    loop (i: u64 = 0, accessible: u16 = x0) {
+        .Yes = i < 33 else { .No { accessible } };
+        (product = t1) = mul_wrap(a = accessible, b = 29);
         match t1 == x1 {
             .Yes { t1 }
-            .No { self(i = i + 1, acc = t1) }
+            .No { self(i = i + 1, accessible = t1) }
         }
     }
 };
@@ -507,7 +507,7 @@ fn a_fact_that_shares_no_atom_with_the_goal_is_set_aside() {
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     let body = body_of(&out, "l");
     assert!(
-        body.contains("Acc(Nat, Lt, sub(33, nat(W64, i'1)))"),
+        body.contains("Acc(Natural, NaturalLess, sub(33, natural(Bits64, i'1)))"),
         "{body}"
     );
 }

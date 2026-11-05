@@ -111,7 +111,7 @@ impl Fuels {
     ///
     /// # Cost
     ///
-    /// One [`Fuels::len`], so linear in the items that have fuels even where
+    /// One [`Fuels::count`], so linear in the items that have fuels even where
     /// the first one would answer.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -137,7 +137,7 @@ pub struct Elaboration<'s, 'r> {
     declared: Vec<Declared>,
     failed: BTreeSet<ItemRef>,
     check: CheckInfo,
-    /// What never reduces, filled as `const` and the rule of closed
+    /// What never reduces, filled as `constant` and the rule of closed
     /// computations ask (`lang.md` 2.15).
     closed: Table,
     /// The fuels each statement starts its first attempt with.
@@ -286,7 +286,7 @@ pub fn elaborate(session: &Session) -> Elaboration<'_, 'static> {
 /// # Cost
 ///
 /// Elaborates every module that is checked, each item once and in source order,
-/// and then checks the levels of the whole run once and the `pub` signatures
+/// and then checks the levels of the whole run once and the `public` signatures
 /// once. An item is taken back and elaborated again for each recursion the
 /// structural check refuses and gives a fuel (`lang.md` 2.14), so a statement
 /// costs its elaboration times the attempts it makes. Each item also scans the
@@ -438,7 +438,7 @@ fn elaborate_once<'s>(
         in_own_region(&mut run, |run| left(run, &whole, true));
     }
     in_own_region(&mut run, universe_cycle);
-    // A `pub` signature names `pub` things, which only the whole run can say
+    // A `public` signature names `public` things, which only the whole run can say
     // (`lang.md` 2.9).
     let refused = crate::pub_signature::check(&run.ctx, &|item| run.failed.contains(&item));
     for (item, diagnostic) in refused {
@@ -593,7 +593,7 @@ fn item_statement<'r>(run: &mut Elaboration<'_, 'r>, item: ItemRef, stmt: StmtId
     } else if global.is_some() && matches!(attempt.made, Made::Defined(..)) {
         note_late_action(run, item);
     }
-    // The C symbol an `extern` names after `=` (`lang.md` 2.2).
+    // The C symbol an `external` names after `=` (`lang.md` 2.2).
     if let Stmt::Extern {
         symbol: Some(symbol),
         ..
@@ -749,7 +749,7 @@ struct Attempt {
 
 /// One statement, elaborated until every recursion in it is known to end
 /// (`lang.md` 2.14, "How it ends"). A declared type is read by the checker as
-/// a body is, so an `extern` or a forward declaration goes through this too
+/// a body is, so an `external` or a forward declaration goes through this too
 /// (`lang.md` 2.8).
 ///
 /// The statement is elaborated with no fuel first, and the structural check
@@ -843,7 +843,7 @@ fn attempts_short<'r>(
 
 /// One elaboration of a statement, with the fuels the context holds.
 fn once<'r>(run: &mut Elaboration<'_, 'r>, attempt: &Attempt) -> Elab<'r, ()> {
-    // The type and the value the item writes are its own: a result `const U`
+    // The type and the value the item writes are its own: a result `constant U`
     // stands on them and on no other function (`lang.md` 2.15).
     let written: Vec<ExprId> = match attempt.made {
         Made::Declared(ty, _) => vec![ty],
@@ -1008,7 +1008,7 @@ fn made_unproved<'r>(
     wanted
 }
 
-/// A fuel is built from `Nat`, `Lt`, `Accessible` and `nat_well_founded` of the prelude
+/// A fuel is built from `Natural`, `NaturalLess`, `Accessible` and `every_natural_is_accessible` of the prelude
 /// (`lang.md` 2.8). A run whose prelude has not got them makes none, and the
 /// structural check reports what it refused.
 fn can_fuel<'r>(ctx: &Ctx<'_, 'r>) -> bool {
@@ -1109,7 +1109,7 @@ fn value_kind<'r>(
     }
 }
 
-/// LUS2031: a declared value in the program whose type is no `Ref(T)`
+/// LUS2031: a declared value in the program whose type is no `Pointer(T)`
 /// (`lang.md` 2.2).
 fn value_from_a_symbol<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>, loc: Loc) -> ElabError<'r> {
     let names = ctx.names();
@@ -1119,7 +1119,7 @@ fn value_from_a_symbol<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>, loc: Loc) -> E
             codes::TOP_LEVEL_VALUE_OF_CLASS_ONE,
             loc,
             format!(
-                "a declared value of `{text}` would be a load from a symbol at each mention: declare its address, a `Ref({text})`, and read it with `.deref`"
+                "a declared value of `{text}` would be a load from a symbol at each mention: declare its address, a `Pointer({text})`, and read it with `.dereference`"
             ),
         )
         .with_data("type", Data::str(text)),
@@ -1152,7 +1152,7 @@ fn value_used_once<'r>(
 /// Which of the two forms a statement is.
 #[derive(Clone, Copy)]
 enum Made {
-    /// `extern`, `axiom`, or a forward declaration: a type and no body.
+    /// `external`, `axiom`, or a forward declaration: a type and no body.
     Declared(ExprId, GlobalKind),
     /// `name [: T] = value;`.
     Defined(Option<ExprId>, ExprId),
@@ -1215,7 +1215,7 @@ fn item_name<'r>(run: &Elaboration<'_, 'r>, item: ItemRef) -> String {
         .unwrap_or_default()
 }
 
-/// `extern name: T;`, `axiom name: T;` and a forward declaration: the type is
+/// `external name: T;`, `axiom name: T;` and a forward declaration: the type is
 /// checked to be a type, and the global has no body.
 fn declare<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -1224,7 +1224,7 @@ fn declare<'r>(
     ty: ExprId,
     kind: GlobalKind,
 ) -> Elab<'r, ()> {
-    // A forward declaration is a `Def` with no body yet; an `extern` is not.
+    // A forward declaration is a `Def` with no body yet; an `external` is not.
     let is_extern = kind != GlobalKind::Def;
     if is_extern {
         bare_type(ctx, ty)?;
@@ -1232,7 +1232,7 @@ fn declare<'r>(
     let loc = ctx.expr_loc(ty);
     let ty_written = ty;
     let ty = a_type(ctx, ty)?;
-    // A type holds no `const` that runs, but one written there is still
+    // A type holds no `constant` that runs, but one written there is still
     // refused or computed as it would be anywhere.
     crate::constant::settle(ctx, &mut Table::new())?;
     ctx.end_of_definition()?;
@@ -1253,7 +1253,7 @@ fn declare<'r>(
     mark_checker_function(ctx, global, ty_written)?;
     mark_variadic(ctx, global, ty_written)?;
     note_builtin(ctx, Builtin::Global(global));
-    // A declared value whose type is a `Ref(T)` has a `Device`
+    // A declared value whose type is a `Pointer(T)` has a `Device`
     // (`lang.md` 4.2). The ones declared before `Device` get theirs where
     // `device.lus` defines it.
     if is_extern {
@@ -1262,7 +1262,7 @@ fn declare<'r>(
     Ok(())
 }
 
-/// A function whose result is written `const U` runs in the checker at every
+/// A function whose result is written `constant U` runs in the checker at every
 /// call (`lang.md` 2.15): its global says so, and a call of it is refused
 /// until the checker's memory is built.
 fn mark_checker_function<'r>(
@@ -1281,7 +1281,7 @@ fn mark_checker_function<'r>(
 
 /// A declared C function written with `...` says after how many of its
 /// binders it stands (`lang.md` 5). The parser takes `...` in the type of an
-/// `extern` alone, so the type written is that function type. The checker
+/// `external` alone, so the type written is that function type. The checker
 /// may add an implicit binder for a `_` in the type of one, so `...` is
 /// placed before the first binder written after it, found by its name in the
 /// type the checker made, or after every binder when none is written after
@@ -1356,7 +1356,7 @@ fn define<'r>(
     let made = value_of_definition(ctx, value, expected.as_ref(), forward);
     let makes_a_cell = site.is_some() && ctx.set_static_site(outside).is_none();
     let (term, ty) = made?;
-    // A `const` is run before the holes are decided: its unknown is one of
+    // A `constant` is run before the holes are decided: its unknown is one of
     // the definition's, and what it runs never reads a proof.
     let skipped = crate::constant::settle(ctx, closed)?;
     ctx.end_of_definition()?;
@@ -1370,7 +1370,7 @@ fn define<'r>(
     }
     no_mention_of_main(ctx, term)?;
     // The call of `memory.static` is no body: the definition is a cell, a
-    // name with a type, and a call the checker runs writes no `const`
+    // name with a type, and a call the checker runs writes no `constant`
     // (`lang.md` 2.15).
     if makes_a_cell {
         crate::statics::define(ctx, item, name, term, &ty)?;
@@ -1386,7 +1386,7 @@ fn define<'r>(
         .global_of_item(item)
         .is_some_and(|global| ctx.cx().signature().is_ghost(global));
     // The body of a function the checker runs is no code that runs: every
-    // call in it is computed already, so none is asked a `const` (`lang.md`
+    // call in it is computed already, so none is asked a `constant` (`lang.md`
     // 2.15).
     let checker_runs = declared.into_iter().chain([value]).any(|written| {
         ctx.ast()
@@ -1589,7 +1589,7 @@ pub fn never_stored<'r>(
 }
 
 /// Replaces every solved unknown in the declared type of a global. A hole in
-/// a declared type (`x: Vec(_, n)`) is solved by the body, so a stored type
+/// a declared type (`x: ArrayList(_, n)`) is solved by the body, so a stored type
 /// only holds what the definition settled.
 fn zonk_global_ty<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId) -> Elab<'r, ()> {
     let Some(ty) = ctx.cx().signature().global(global).map(|decl| decl.ty) else {
@@ -1815,7 +1815,7 @@ fn declare_first_blocking<'r>(ctx: &mut Ctx<'_, 'r>, blocking: GlobalId) {
 
 /// What the checker knows by name (`lang.md` 2.11).
 pub enum Builtin {
-    /// A definition, an `extern` or an `axiom`.
+    /// A definition, an `external` or an `axiom`.
     Global(GlobalId),
     /// An inductive type.
     Type(TypeConId),
@@ -1907,10 +1907,10 @@ pub fn note_known<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, found: Found) -> bool
 }
 
 /// The decided holes the equations of `lang.md` 2.15 give their proofs by:
-/// for `lt`, `le` and `ne` the proposition of the `Decision` and its negation,
-/// for `eq` the negation, and for each checked form the refutation its `.Error` carries.
+/// for `less`, `less_or_equal` and `not_equal` the proposition of the `Decision` and its negation,
+/// for `equal` the negation, and for each checked form the refutation its `.Error` carries.
 /// Of `floats.lus`, a comparison has both, and a test, whose claim is an
-/// equation that `.Refl` proves, the negation. Each goal is the extern's own
+/// equation that `.Reflexivity` proves, the negation. Each goal is the extern's own
 /// parameters over that part of its result type, so it is read off the
 /// declaration and never written twice.
 fn note_equations<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, id: GlobalId) -> Elab<'r, ()> {

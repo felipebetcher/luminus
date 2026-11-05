@@ -1,6 +1,6 @@
-//! Binary arithmetic on closed `Nat` values.
+//! Binary arithmetic on closed `Natural` values.
 
-/// The big integer a closed `Nat` is kept in. It is re-exported so that the
+/// The big integer a closed `Natural` is kept in. It is re-exported so that the
 /// rest of the compiler needs no direct dependency on `num-bigint`.
 pub use num_bigint::BigUint;
 
@@ -43,7 +43,7 @@ pub fn half(a: &BigUint) -> BigUint {
     a >> 1u32
 }
 
-/// `a / b`, rounded down, and zero when `b` is zero: `nat_total_quotient` of the prelude is
+/// `a / b`, rounded down, and zero when `b` is zero: `natural_total_quotient` of the prelude is
 /// total.
 ///
 /// # Cost
@@ -62,7 +62,7 @@ pub fn div(a: &BigUint, b: &BigUint) -> BigUint {
     }
 }
 
-/// What is left of `a` after `nat_total_quotient(a, b)`, and `a` when `b` is zero: `nat_total_remainder` of
+/// What is left of `a` after `natural_total_quotient(a, b)`, and `a` when `b` is zero: `natural_total_remainder` of
 /// the prelude is total.
 ///
 /// # Cost
@@ -101,7 +101,7 @@ pub fn pow2(w: &BigUint) -> Option<BigUint> {
 }
 
 /// The number before `a`, or `None` for zero. It is how a `match` on a closed
-/// number finds what `succ` holds.
+/// number finds what `successor` holds.
 ///
 /// # Cost
 ///

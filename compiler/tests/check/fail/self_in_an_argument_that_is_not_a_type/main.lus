@@ -1,12 +1,12 @@
 // `Share` is a declared former with no body. By lang.md 2.4 such a former is
 // positive only in the arguments whose binder has the type `Type`, and `R` has
-// the type `function (shares: Nat) -> Type`. lang.md 2.4 gives this very shape
+// the type `function (shares: Natural) -> Type`. lang.md 2.4 gives this very shape
 // as the one it rejects: a pool that could hold its own last share would
 // strand its content. The marker is on the field.
 
 Region = std.memory.Region;
 
-extern Share: function (region: Region, R: function (shares: Nat) -> Type) -> tracked Type;
+external Share: function (region: Region, R: function (shares: Natural) -> Type) -> tracked Type;
 
 Bad = type (region: Region) {
     Bad(share: Share(region, function (shares) { Self(region) })),   //~ ERROR LUS5004

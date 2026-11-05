@@ -1,4 +1,4 @@
-// The interpreted heads are the literals, `.Zero`, `.Succ`, `add`, `truncated_difference` and
+// The interpreted heads are the literals, `.Zero`, `.Successor`, `natural_sum`, `truncated_difference` and
 // `half` (lang.md 3.1). `times` is none of them, so `times(a, b)` is an atom,
 // an opaque number with no tie to `a` and to `b`.
 // The goal is true, and a product of two unknowns is outside the fragment, so
@@ -7,17 +7,17 @@
 // hypothesis the hole closes.
 // The marker is on the hole.
 
-times = function (a: Nat, b: Nat) -> Nat {
+times = function (a: Natural, b: Natural) -> Natural {
     match a {
         .Zero { .Zero }
-        .Succ(a1) { b + self(a1, b) }
+        .Successor(a1) { b + self(a1, b) }
     }
 };
 
-grows = function (a: Nat, b: Nat, big: a <= times(a, b)) -> Nat {
+grows = function (a: Natural, b: Natural, big: a <= times(a, b)) -> Natural {
     a
 };
 
-pub probe = function (a: Nat, b: Nat) -> Nat {
+public probe = function (a: Natural, b: Natural) -> Natural {
     grows(b, _, a = a)   //~ ERROR LUS3001
 };

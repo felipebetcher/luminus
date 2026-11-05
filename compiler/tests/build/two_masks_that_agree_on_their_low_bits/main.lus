@@ -1,5 +1,5 @@
 // Two masks of one value whose low 31 bits agree. The types of their
-// results name `bitwise` at each mask, which unfolds to `add(rest, rest)`
+// results name `bitwise` at each mask, which unfolds to `natural_sum(rest, rest)`
 // at each bit (lang.md 2.11): two such types compared, by the checker, the
 // kernel or the keys of the types the backend lays out, compare the two
 // `rest` once each, and not twice at each of the 31 bits.

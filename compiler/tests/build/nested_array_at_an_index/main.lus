@@ -2,12 +2,12 @@
 //
 // `c[i][1]` reads a cell of the element at `i`, and `r = c[i]` reads that
 // element whole. The steps of the contents bring the cell of `c[i]` to
-// `.Init(nth(l, i))`, which is full because every value of `l` is filled
-// (lang.md 3.1, `filled_nth`). The program exits with 2 + 4 + 1 + 3.
+// `.Initialized(nth(l, i))`, which is full because every value of `l` is filled
+// (lang.md 3.1, `element_of_filled_contents_is_filled`). The program exits with 2 + 4 + 1 + 3.
 
 (Host, exit, Exited) = std.effects;
 
-pub main = function (host: Host(.Nil)) -> Exited {
+public main = function (host: Host(.Nil)) -> Exited {
     c: Array(Array(u64, 2), 2) = [[1, 2], [3, 4]];
     total: u64 = loop (i: u64 = 0, sum: u64 = 0) {
         .Yes = i < 2 else {

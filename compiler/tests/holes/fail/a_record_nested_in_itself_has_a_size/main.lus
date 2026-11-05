@@ -3,6 +3,6 @@
 // field `value` is a `u64`, which has a size, so the outer box has one too.
 // The marker is on the hole.
 
-pub Box = type (T: Type) { pub Boxed(value: T) };
+public Box = type (T: Type) { public Boxed(value: T) };
 
-pub wrong: NoSize(Box(Box(u64))) = _;   //~ ERROR LUS3003
+public wrong: NoSize(Box(Box(u64))) = _;   //~ ERROR LUS3003

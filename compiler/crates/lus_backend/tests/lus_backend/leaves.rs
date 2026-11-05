@@ -3,7 +3,7 @@
 //! per element, a record holds one in place, and one whose length runs has
 //! no layout as a value.
 //!
-//! The scope of every test holds one variable, `n: Nat`.
+//! The scope of every test holds one variable, `n: Natural`.
 
 use lus_backend::lower::NoLayout;
 use lus_backend::lower::leaves::{LeafError, Leaves};
@@ -21,8 +21,8 @@ use lus_core::value::{Env, Value};
 /// How many variables the scope has.
 const SCOPE: u32 = 1;
 
-/// The prelude with `u64` as `machine.lus` defines it, `Integer(.Unsigned,
-/// .W64)`. The backend's table knows `Integer` by the builtins.
+/// The prelude with `u64` as `machine.lus` defines it, `MachineInteger(.Unsigned,
+/// .Bits64)`. The backend's table knows `Integer` by the builtins.
 struct Hand {
     p: Prelude,
     u64_ty: TermId,
@@ -35,7 +35,7 @@ impl Hand {
         let sign = b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
         let unsigned = b.declare_ctor(sign, "Unsigned", &[], &[]);
         let width = b.declare_type_of("Width", &[], &[], Some(Class::Zero));
-        let w64 = b.declare_ctor(width, "W64", &[], &[]);
+        let w64 = b.declare_ctor(width, "Bits64", &[], &[]);
         // extern Integer: function (sign: Sign, width: Width) -> free Type;
         let (sign_ty, width_ty) = (b.type_con(sign), b.type_con(width));
         let params = [
@@ -44,7 +44,7 @@ impl Hand {
         ];
         let many = b.sort_of(SortClass::Many);
         let former_ty = b.pi(&params, many);
-        let integer = b.declare("Integer", former_ty);
+        let integer = b.declare("MachineInteger", former_ty);
         let head = b.global(integer);
         let keys = [b.ctor(unsigned), b.ctor(w64)];
         let u64_ty = b.app(head, &keys);

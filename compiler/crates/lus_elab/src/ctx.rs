@@ -169,9 +169,9 @@ pub enum LocalKind<'r> {
 /// What a name a block binds from a module stands for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FromModule {
-    /// A module, `vec = std.vec;`.
+    /// A module, `array_list = std.array_list;`.
     Module(ModuleId),
-    /// A global of a module, `(push) = std.vec;`.
+    /// A global of a module, `(push) = std.array_list;`.
     Global(GlobalId),
 }
 
@@ -368,10 +368,10 @@ pub struct Local<'r> {
     /// True for a parameter that is a key (`lang.md` 2.15): closed, though
     /// it is a variable.
     pub key: bool,
-    /// For a local of type `const T` (`lang.md` 2.15), a constant, which a
+    /// For a local of type `constant T` (`lang.md` 2.15), a constant, which a
     /// write gives a new value in the checker: its value as written, before
     /// a literal where a type names it is the list of its full cells
-    /// (2.10). `.ref` of it is the address of that value.
+    /// (2.10). `.pointer` of it is the address of that value.
     pub constant: Option<Value<'r>>,
     /// True for a variable of the program: a binder held at `linear` or `free` and
     /// no key (`lang.md` 2.15). Evaluation is told of each, since a function
@@ -450,9 +450,9 @@ struct Holding {
 /// # Invariants
 ///
 /// The fields are one moment of [`Ctx`] taken together: `env` holds one value
-/// for each local of `locals` that binds, so `env.len()` is `depth`, and `defs`
+/// for each local of `locals` that binds, so `env.count()` is `depth`, and `defs`
 /// is the stack of local definitions in force then. `opened` positions are
-/// counts of `locals` and never pass `locals.len()`. Putting it back
+/// counts of `locals` and never pass `locals.count()`. Putting it back
 /// ([`Ctx::enter_scope`]) restores all of them or none.
 #[derive(Clone)]
 pub struct Scope<'r> {
@@ -517,14 +517,14 @@ impl TokenUse {
     }
 }
 
-/// A `const e` of the definition being elaborated (`lang.md` 2.15). The
+/// A `constant e` of the definition being elaborated (`lang.md` 2.15). The
 /// checker runs `e` once the holes of the definition are decided, and the
 /// unknown that stands for it meanwhile is solved with the value form.
 #[derive(Clone)]
 pub struct ConstSite<'r> {
     /// The scope `e` stands in.
     pub scope: Scope<'r>,
-    /// Where the `const` is written.
+    /// Where the `constant` is written.
     pub loc: Loc,
     /// The origin of `e`, which the rule of closed computations skips.
     pub inner: Origin,
@@ -546,13 +546,13 @@ pub struct ConstSite<'r> {
 /// What asks the checker to compute a term (`lang.md` 2.15).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum ConstKind {
-    /// `const e`.
+    /// `constant e`.
     Written,
-    /// A call of a function the checker runs, which writes no `const`.
+    /// A call of a function the checker runs, which writes no `constant`.
     Call,
-    /// The value of a binding of type `const T`, named so, that is no value
+    /// The value of a binding of type `constant T`, named so, that is no value
     /// form as it is written: the checker computes it as it computes a
-    /// `const`, and it is closed or LUS2030.
+    /// `constant`, and it is closed or LUS2030.
     Binding(String),
 }
 
@@ -674,7 +674,7 @@ pub struct ClassCheck<'r> {
 /// `locals`, `defs`, `depth` and `env` are the scope of the `_` as it stood
 /// there, and `env` holds one value for each of the `depth` binders in scope.
 /// `binders` lists the levels the metavariable is a function of, so
-/// `binders.len()` is `arity`. A site is read once and is not changed after:
+/// `binders.count()` is `arity`. A site is read once and is not changed after:
 /// the decision runs at the end of the definition, when the scope is gone.
 pub struct HoleSite<'r> {
     /// The metavariable the hole made. A goal asked where its statement
@@ -789,7 +789,7 @@ pub struct CtorInfo {
 pub struct TypeInfo {
     /// The module that defines the type.
     pub module: ModuleId,
-    /// True when the item of the type is `pub`.
+    /// True when the item of the type is `public`.
     pub is_pub: bool,
     /// Its constructors, in declaration order.
     pub ctors: Vec<CtorInfo>,
@@ -925,7 +925,7 @@ impl<'r> MovedNames<'r> {
         self.list.push((key, value));
     }
 
-    /// Drops those moved after the first `len`.
+    /// Drops those moved after the first `count`.
     fn truncate(&mut self, len: usize) {
         for (key, _) in self.list.drain(len.min(self.list.len())..) {
             self.index.remove(&key);
@@ -1083,7 +1083,7 @@ struct ScopeTypes<'r> {
 }
 
 impl<'r> ScopeTypes<'r> {
-    /// The locals are cut at `len`, which leaves `depth` binders.
+    /// The locals are cut at `count`, which leaves `depth` binders.
     fn cut(&mut self, len: usize, depth: Lvl) {
         if self.locals > len {
             self.locals = len;
@@ -1251,18 +1251,18 @@ pub struct Ctx<'s, 'r> {
     /// being elaborated, checked by class once its holes are decided
     /// (`lang.md` 1.3).
     class_checks: Vec<ClassCheck<'r>>,
-    /// The `const` expressions of the definition being elaborated, run by the
+    /// The `constant` expressions of the definition being elaborated, run by the
     /// checker once its holes are decided (`lang.md` 2.15).
     const_sites: Vec<ConstSite<'r>>,
     /// The arguments given to keys in the definition being elaborated,
     /// checked to be closed once its holes are decided (`lang.md` 2.15).
     key_sites: Vec<KeySite<'r>>,
-    /// How many `const` the expression being elaborated stands inside.
+    /// How many `constant` the expression being elaborated stands inside.
     inside_const: u32,
     /// True in the body of a function the checker runs (`lang.md` 2.15).
     checker_body: bool,
     /// The functions the item writes its own type or its value with: the
-    /// only ones whose result may be written `const U` (`lang.md` 2.15).
+    /// only ones whose result may be written `constant U` (`lang.md` 2.15).
     own_functions: Vec<FunctionId>,
     /// How many values made in a walk that is then undone were kept past
     /// it: each stands on terms of the store made in the walk. It is no part
@@ -2913,7 +2913,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         }
     }
 
-    /// The locals whose records a rebind opened after there were `len`
+    /// The locals whose records a rebind opened after there were `count`
     /// locals in scope.
     ///
     /// # Cost
@@ -2948,14 +2948,14 @@ impl<'s, 'r> Ctx<'s, 'r> {
         self.stale = stale;
     }
 
-    /// Leaves a scope: every local past `len` goes away, and so does every
+    /// Leaves a scope: every local past `count` goes away, and so does every
     /// record a rebind opened inside it (`lang.md` 2.10).
     ///
     /// # Cost
     ///
     /// Linear in what leaves: it filters the opened records and the uses of
     /// tokens (each a scan of the whole list, not only of what leaves), drops
-    /// the locals past `len`, and tells evaluation which variables stay of the
+    /// the locals past `count`, and tells evaluation which variables stay of the
     /// program ([`lus_core::eval::Cx::leave_program`], linear in the variables
     /// of the program). The environment and the depth come back with one copy
     /// of the environment kept in the first local to go.
@@ -2976,7 +2976,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         if self.locals.len() <= len {
             return;
         }
-        // A local pushed at `len` from now on is one the trace has not seen:
+        // A local pushed at `count` from now on is one the trace has not seen:
         // the tuple a `match` leaves stands where its branches' locals stood.
         self.trace_seen = self.trace_seen.min(len);
         if let Some(local) = self.locals.get(len) {
@@ -5733,17 +5733,17 @@ impl<'s, 'r> Ctx<'s, 'r> {
         std::mem::take(&mut self.class_checks)
     }
 
-    /// Notes a `const` the checker runs at the end of the definition.
+    /// Notes a `constant` the checker runs at the end of the definition.
     pub fn note_const(&mut self, site: ConstSite<'r>) {
         self.const_sites.push(site);
     }
 
     /// Whether the unknown `meta`, a term, is the head of what stands for a
-    /// `const` or a call the checker runs until the checker computes it.
+    /// `constant` or a call the checker runs until the checker computes it.
     ///
     /// # Cost
     ///
-    /// Linear in the `const` sites noted, with a look at the head of the node
+    /// Linear in the `constant` sites noted, with a look at the head of the node
     /// of each.
     ///
     /// # Called by
@@ -5763,7 +5763,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             .any(|site| matches!(head(site.node), Some(Term::Meta(found)) if found == wanted))
     }
 
-    /// The `const` sites of the definition, taken off the context.
+    /// The `constant` sites of the definition, taken off the context.
     pub fn take_const_sites(&mut self) -> Vec<ConstSite<'r>> {
         std::mem::take(&mut self.const_sites)
     }
@@ -5799,12 +5799,12 @@ impl<'s, 'r> Ctx<'s, 'r> {
         found
     }
 
-    /// Enters or leaves a `const`, and gives how many it stood inside before.
+    /// Enters or leaves a `constant`, and gives how many it stood inside before.
     pub fn set_inside_const(&mut self, count: u32) -> u32 {
         std::mem::replace(&mut self.inside_const, count)
     }
 
-    /// How many `const` the expression being elaborated stands inside.
+    /// How many `constant` the expression being elaborated stands inside.
     pub fn inside_const(&self) -> u32 {
         self.inside_const
     }
@@ -5841,7 +5841,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
     }
 
     /// True when the item writes its own type or its value with this
-    /// function, so a result `const U` stands on it (`lang.md` 2.15).
+    /// function, so a result `constant U` stands on it (`lang.md` 2.15).
     ///
     /// # Cost
     ///
@@ -6927,7 +6927,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         // its loop.
         self.searches.clear();
         self.class_checks.clear();
-        // So are its `const`s and the arguments of its keys, which it runs
+        // So are its `constant`s and the arguments of its keys, which it runs
         // and checks at its end: one that failed before its end never did,
         // and they read terms of its own (`lang.md` 2.15, section 8).
         self.const_sites.clear();
@@ -7016,7 +7016,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         global
     }
 
-    /// A global with a type and no body: an `extern`, an `axiom` or a forward
+    /// A global with a type and no body: an `external`, an `axiom` or a forward
     /// declaration.
     ///
     /// # Cost
@@ -7127,7 +7127,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
     }
 
     /// Whether a constructor of that type is exported: the constructor and
-    /// the item of the type are both `pub` (`lang.md` 2.9).
+    /// the item of the type are both `public` (`lang.md` 2.9).
     ///
     /// # Cost
     ///
@@ -7144,7 +7144,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
 
     /// Whether a constructor of that type is visible in the module being
     /// elaborated: in the module that defines the type always, and elsewhere
-    /// when the constructor and the item of the type are both `pub`
+    /// when the constructor and the item of the type are both `public`
     /// (`lang.md` 2.9).
     ///
     /// # Cost

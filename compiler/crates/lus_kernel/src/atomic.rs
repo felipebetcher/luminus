@@ -476,7 +476,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 Ok(())
             }
             Term::Repeat(_, item, _) => self.walk(cx, item, scale, state),
-            // The term of a `const` never runs; its value form does
+            // The term of a `constant` never runs; its value form does
             // (`lang.md` 2.15).
             Term::Const(_, form) => self.walk(cx, form, scale, state),
             // A `cast` runs its value, and nothing else (`lang.md` 1.5).

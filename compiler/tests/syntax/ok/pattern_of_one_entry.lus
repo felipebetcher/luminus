@@ -4,12 +4,12 @@
 // a pattern on a module and inside another pattern. `as` names the pattern on
 // its left in a binding as in a branch.
 
-(Ref) = std.memory;
-(pub alloc = make) = std.memory;
+(Pointer) = std.memory;
+(public allocation = make) = std.memory;
 
-find = function (vector: Ref(Vec), mid: u64) -> u64 {
-    (got) = vec.get(vector, index = mid);
-    (got = found) = vec.get(vector, index = mid);
+find = function (vector: Pointer(ArrayList), mid: u64) -> u64 {
+    (got) = array_list.get(vector, index = mid);
+    (got = found) = array_list.get(vector, index = mid);
     .Some(value = (at = cell)) = make(T = u64).made else {
         .None { 0 }
     };

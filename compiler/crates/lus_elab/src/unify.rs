@@ -393,7 +393,7 @@ impl<'r> Unifier<'r> {
     ///
     /// Such a meta is solved only under the local definitions that were in
     /// force here (`lang.md` 2.3): in the branch where `b` is `a`,
-    /// `?m = succ(a)` and `?m = succ(b)` are one equation, and outside it they
+    /// `?m = successor(a)` and `?m = successor(b)` are one equation, and outside it they
     /// are two programs, so a solution found inside the branch is not the
     /// value that runs.
     ///
@@ -1152,9 +1152,9 @@ fn waits_on_an_argument<'r>(
 /// True when this value is a call of a global with no body whose arguments hold
 /// an unknown.
 ///
-/// A global with no body is an `extern` or an `axiom`, so nothing unfolds the
-/// call: what it is turns on its arguments alone. `nat(?count)` is such a call,
-/// and `nat(1)` is the closed number `1` (`lang.md` 2.11), so the call against
+/// A global with no body is an `external` or an `axiom`, so nothing unfolds the
+/// call: what it is turns on its arguments alone. `natural(?count)` is such a call,
+/// and `natural(1)` is the closed number `1` (`lang.md` 2.11), so the call against
 /// `linear` decides nothing until `?count` is known. Such an equation waits, as one
 /// that meets a stuck `match` does (`lang.md` 2.3), and is tried again when the
 /// unknown is solved. Once every unknown of the call is solved the call is what
@@ -1525,7 +1525,7 @@ fn inner_telescope<'r>(
 /// It is read as it stands first, so a rigid variable with nothing on it is a
 /// variable here *even when a `match` defined it*: a meta made outside a
 /// branch is still solved inside it, as a function of `n`, where `n` is
-/// `succ(k)`. Only something else is forced.
+/// `successor(k)`. Only something else is forced.
 fn spine_variable<'r>(cx: &Cx<'r>, value: &Value<'r>) -> Result<Option<Lvl>, CoreError> {
     if let Value::Rigid(Head::Var(level), spine) = value
         && spine.is_empty()

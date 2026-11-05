@@ -1,6 +1,6 @@
 //! A form that stands for a name of the library, in a run whose library
 //! lacks that name: LUS1004 names it and the module it is of (`lang.md`
-//! section 8). The small library of `elab_lib` has no `List`, no `Ref` and
+//! section 8). The small library of `elab_lib` has no `List`, no `Pointer` and
 //! no `cast`.
 
 use crate::elab_lib;
@@ -15,29 +15,29 @@ fn lacks(out: &Out, name: &str, module: &str) {
 
 #[test]
 fn a_list_literal_needs_the_list_of_the_prelude() {
-    let out = main("pub f = function (n: Nat) -> Nat { [n; n] };\n");
+    let out = main("public f = function (n: Natural) -> Natural { [n; n] };\n");
     lacks(&out, "List", "prelude");
 }
 
 #[test]
 fn the_step_ref_needs_the_ref_of_memory() {
-    let out = main("pub f = function (x: Nat) -> Nat {\n    p = x.ref;\n    x\n};\n");
-    lacks(&out, "Ref", "memory");
+    let out = main("public f = function (x: Natural) -> Natural {\n    p = x.pointer;\n    x\n};\n");
+    lacks(&out, "Pointer", "memory");
 }
 
-/// The library has `Array` and no `Ref`.
+/// The library has `Array` and no `Pointer`.
 #[test]
 fn a_write_through_an_index_needs_the_ref_of_memory() {
     let prelude =
-        format!("{PRELUDE}pub extern Array: function (T: linear Type, n: Nat) -> linear Type;\n");
+        format!("{PRELUDE}public external Array: function (T: linear Type, n: Natural) -> linear Type;\n");
     let out = files(&[
         ("lib/prelude.lus", &prelude),
         (
             "main.lus",
-            "pub f = function (a: Array(Nat, 2), i: u64, n: Nat) -> Nat {\n    mut a[i] = n;\n    n\n};\n",
+            "public f = function (a: Array(Natural, 2), i: u64, n: Natural) -> Natural {\n    mutable a[i] = n;\n    n\n};\n",
         ),
     ]);
-    lacks(&out, "Ref", "memory");
+    lacks(&out, "Pointer", "memory");
 }
 
 /// The token `t` is at `a`, and the call asks one at `b`: `same` proves the
@@ -48,21 +48,21 @@ fn a_token_found_by_a_proof_of_its_argument_needs_the_cast_of_the_prelude() {
     let out = as_written(&[
         (
             "lib/prelude.lus",
-            "pub Unit = ghost type { pub Unit };\n\
-             pub Equal = type (T: Type, left: T, right: T) {\n\
-             \x20   pub Refl: Self(left, left),\n\
+            "public Unit = ghost type { public Unit };\n\
+             public Equal = type (T: Type, left: T, right: T) {\n\
+             \x20   public Reflexivity: Self(left, left),\n\
              };\n\
-             pub Nat = type {\n\
-             \x20   pub Zero,\n\
-             \x20   pub Succ(pred: Self),\n\
+             public Natural = type {\n\
+             \x20   public Zero,\n\
+             \x20   public Successor(predecessor: Self),\n\
              };\n",
         ),
         ("lib/machine.lus", ""),
         (
             "main.lus",
-            "pub extern Tok: function (n: Nat) -> tracked Type;\n\
-             pub extern spend: function (n: Nat, t: Tok(n)) -> Unit;\n\
-             pub f = function (a: Nat, b: Nat, same: a == b, t: Tok(a)) -> Unit {\n\
+            "public external Tok: function (n: Natural) -> tracked Type;\n\
+             public external spend: function (n: Natural, t: Tok(n)) -> Unit;\n\
+             public f = function (a: Natural, b: Natural, same: a == b, t: Tok(a)) -> Unit {\n\
              \x20   spend(n = b)\n\
              };\n",
         ),

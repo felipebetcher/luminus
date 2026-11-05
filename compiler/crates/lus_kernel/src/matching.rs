@@ -418,7 +418,7 @@ fn ctor_match<S: Terms>(
 /// claim has at most one constructor whose fields are claims that do not
 /// name it: such a proof is taken apart wherever any value is expected,
 /// `Empty` refuting. `ty` is the type of the scrutinee in weak head normal
-/// form, an application of `type_con`, whose constructors are `ctors`.
+/// form, an application of `type_con`, whose constructors are `constructors`.
 fn claim_taken<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -1536,7 +1536,7 @@ pub(crate) fn open_branch<T, S: Terms>(
 ///
 /// # Invariants
 ///
-/// `ctors` is in the order the type declares its constructors, each at most
+/// `constructors` is in the order the type declares its constructors, each at most
 /// once. `params` are the first arguments of the type, as many as the former
 /// has parameters.
 pub(crate) struct Reached {
@@ -1618,8 +1618,8 @@ pub(crate) enum Unified {
 /// does not mention it, is solved, on either side; two applications of one
 /// constructor give an equation for each pair of fields; two different
 /// constructors clash; a variable against a term that has it under
-/// constructors clashes; two equal sides are dropped. A closed `Nat` counts as
-/// `zero` or `succ`. An equation no rule fits is left open, and the
+/// constructors clashes; two equal sides are dropped. A closed `Natural` counts as
+/// `zero` or `successor`. An equation no rule fits is left open, and the
 /// unification stops there with "may unify": a clash after it is not read
 /// (`lang.md` 2.6, 3.3), and it and the equations after it are what a branch
 /// has as hypotheses. `depth` is above every variable the values mention,
@@ -1854,7 +1854,7 @@ fn split<S: Terms>(
             if Some(*id) != succ {
                 return Ok(Split::Open);
             }
-            // `zero` is always the literal `0`, so the constructor is `succ`.
+            // `zero` is always the literal `0`, so the constructor is `successor`.
             let Some([pred]) = fields_of(kernel, *id, args) else {
                 return Ok(Split::Open);
             };
@@ -1862,7 +1862,7 @@ fn split<S: Terms>(
                 return Ok(Split::Clash);
             }
             let less = Value::new(V::Nat(number - 1u32));
-            // Both predecessors are of the type of the field of `succ`.
+            // Both predecessors are of the type of the field of `successor`.
             let typed = match types {
                 Some(_) => field_types(kernel, *id, args)?
                     .and_then(|list| list.into_iter().next())

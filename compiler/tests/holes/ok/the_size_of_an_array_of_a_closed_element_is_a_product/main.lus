@@ -8,6 +8,6 @@ as_large = function (T: Type) -> size(Array(Byte, size(T))) == size(T) {
     _
 };
 
-words = function (n: Nat) -> size(Array(u64, n)) == 8 * n {
+words = function (n: Natural) -> size(Array(u64, n)) == 8 * n {
     _
 };

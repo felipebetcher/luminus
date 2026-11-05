@@ -38,20 +38,20 @@ sizes = async function (file: Descriptor, open: Open(file, .Blocking)) -> (size:
 parent = async function (file: Descriptor, open: Open(file, .Blocking)) -> (size: u64, open: Open(file, .Blocking)) {
     (heap = mine) = open_heap();
     (made, state = after) = memory.allocate(T = TaskCell(sizes, (file, open = open)), state = mine);
-    .Some(value = (at = child, access = cell, alloc = owned)) = made else {
+    .Some(value = (at = child, access = cell, allocation = owned)) = made else {
         .None {
             close_heap();
             (size = 2)
         }
     };
     (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
-        driver.prepare(fut = sizes(file, open = open), at = child, F = sizes, args = (file, open = open), cell = cell);
+        driver.prepare(fut = sizes(file, open = open), at = child, F = sizes, arguments = (file, open = open), cell = cell);
     .Spawn(key, held = promised) =
         driver.spawn(at = child, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
     (task) = driver.spawned(at = child, key, held = promised);
     .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
-    driver.ended(at = child, held = back, joined = driver.surely(joined));
-    (got = (size = count, open = given)) = memory.move_out(at = child.result.ref);
+    driver.ended(at = child, held = back, joined = driver.join_forever_gives_joined(joined));
+    (got = (size = count, open = given)) = memory.move_out(at = child.result.pointer);
     memory.deallocate(at = child, state = after);
     close_heap();
     (size = count, open = given)
@@ -77,7 +77,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Ok(value = (rt = again)) = driver.block_on(fut = parent(file = f, open = o), at = cell, rt = here, D = workers) else {
         .Error(reason) { .Error(reason) }
     };
-    (got = (size = n, open = back)) = memory.move_out(at = cell.result.ref);
+    (got = (size = n, open = back)) = memory.move_out(at = cell.result.pointer);
     match n == 0 {
         .Yes { puts(text = "the file came back from the task's thread, empty"); }
         .No { puts(text = "the task gave another size"); }

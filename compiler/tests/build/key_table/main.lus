@@ -10,7 +10,7 @@
 
 (Host, exit, Exited) = std.effects;
 
-pick = function (i: u64, table: const Array(u32, 3), in_range: nat(i) < 3) -> u32 {
+pick = function (i: u64, table: constant Array(u32, 3), in_range: natural(i) < 3) -> u32 {
     table[i]
 };
 
@@ -30,6 +30,6 @@ main = function (host: Host(.Nil)) -> Exited {
         self(i = i + 1, sum = more)
     };
     .Ok(value = total) = summed else { .Error(reason) { reason } };
-    (to = wide) = convert(x = total, sign = .Unsigned, width = .W64);
+    (to = wide) = convert(x = total, sign = .Unsigned, width = .Bits64);
     exit(status = wide)
 };

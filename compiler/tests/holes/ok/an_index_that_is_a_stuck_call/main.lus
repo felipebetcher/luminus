@@ -3,13 +3,13 @@
 // match whose index is a stuck call keeps both constructors and accepts.
 // Each branch reads its equation in a hole (lang.md 3.1).
 
-stuck = function (a: Nat, b: Nat, proof: .Zero <= a + b) -> Nat {
+stuck = function (a: Natural, b: Natural, proof: .Zero <= a + b) -> Natural {
     match proof {
-        .LeRefl {
+        .LessOrEqualReflexive {
             none: a + b <= 0 = _;
             .Zero
         }
-        .LeStep(rest) {
+        .LessOrEqualStep(rest) {
             some: 0 < a + b = _;
             .Zero
         }

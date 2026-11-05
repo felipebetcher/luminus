@@ -1,6 +1,6 @@
 // A cell goes back to the allocator that gave it. `kept` declares its own
-// right to free, `Mine`, and only `kept.lus` opens one, so the `Alloc` inside
-// does not answer what malloc's `free` asks (lang.md 4.1, 4.6). An `Alloc` of
+// right to free, `Mine`, and only `kept.lus` opens one, so the `Allocation` inside
+// does not answer what malloc's `free` asks (lang.md 4.1, 4.6). An `Allocation` of
 // malloc is no `Mine`, so it does not answer what `kept` asks (lang.md 4.7).
 // The two have one state, the Heap, and still their tokens differ.
 

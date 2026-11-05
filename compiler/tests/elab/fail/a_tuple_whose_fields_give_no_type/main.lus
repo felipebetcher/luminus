@@ -4,18 +4,18 @@
 // an expression whose value a later type names. The error writes out the
 // type to declare.
 
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
 // Two fields hold `content`, and the type of `access` names it.
-twice = function (room: Ref(Array(u8, 4)), content: ghost Array(u8, 4), access: Access(room, content)) -> (access: Access(room, content)) {
+twice = function (room: Pointer(Array(u8, 4)), content: ghost Array(u8, 4), access: Access(room, content)) -> (access: Access(room, content)) {
     both = (one = content, two = content, access = access);   //~ ERROR LUS2002
     (one = x, two = y, access = a) = both;
     (access = a)
 };
 
-// `bytes` holds `nat(n)`, which the type of `cells` names.
+// `bytes` holds `natural(n)`, which the type of `cells` names.
 expression = function (n: u64, cells: Array(u8, n)) -> u64 {
-    held = (bytes = nat(n), cells = cells);   //~ ERROR LUS2002
+    held = (bytes = natural(n), cells = cells);   //~ ERROR LUS2002
     n
 };
 

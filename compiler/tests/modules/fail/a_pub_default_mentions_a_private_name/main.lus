@@ -1,6 +1,6 @@
-// A default is part of the signature of a `pub` function, so it mentions
-// `pub` names only.
+// A default is part of the signature of a `public` function, so it mentions
+// `public` names only.
 
 Secret = type { Hidden };
 
-pub f = function (T: ghost Type = Secret) -> Type { Type };   //~ ERROR LUS1011
+public f = function (T: ghost Type = Secret) -> Type { Type };   //~ ERROR LUS1011

@@ -1,7 +1,7 @@
 //! What the checker can compute, and what it has to be told to (`lang.md`
 //! 2.15).
 //!
-//! **The table.** A definition never reduces when it mentions an `extern`
+//! **The table.** A definition never reduces when it mentions an `external`
 //! function with no equation or a definition that may not end, itself or
 //! through what it mentions. It is read off the terms as they are written,
 //! like the table of what may not end (`lang.md` 2.8): a mention is enough,
@@ -14,7 +14,7 @@
 //! **Closed computations.** A maximal subterm of runtime code, of class `linear`
 //! or `free`, that mentions no runtime variable, is not a value form and
 //! reaches nothing that never reduces is a closed computation: without
-//! `const` it is LUS2028. The walk finds each one. A runtime variable is a
+//! `constant` it is LUS2028. The walk finds each one. A runtime variable is a
 //! parameter, a loop state or a name a pattern binds from a value that is not
 //! closed, of a class that is not `ghost`; a key and an erased binder are not
 //! one, and a binding of a closed value is closed.
@@ -42,7 +42,7 @@ use crate::value::{Env, Value};
 struct Facts {
     /// It may not end (`lang.md` 2.8).
     may_not_end: bool,
-    /// It never reduces: it reaches an `extern` function with no equation
+    /// It never reduces: it reaches an `external` function with no equation
     /// or a definition that may not end.
     blocked: bool,
 }
@@ -99,7 +99,7 @@ impl Table {
         Ok(self.facts(cx, id)?.may_not_end)
     }
 
-    /// Whether the global never reduces: it is or mentions an `extern` with
+    /// Whether the global never reduces: it is or mentions an `external` with
     /// no equation or a definition that may not end.
     ///
     /// # Cost
@@ -246,7 +246,7 @@ struct Pending {
     open: bool,
 }
 
-/// True for an `extern` that runs and has no equation: a function that is
+/// True for an `external` that runs and has no equation: a function that is
 /// not a `ghost function` and not one of the externs the checker computes
 /// (`lang.md` 2.11 and 2.15), or a declared value of a class that runs,
 /// whose value only the linker knows.
@@ -353,7 +353,7 @@ fn mentions<'r>(cx: &Cx<'r>, term: TermId) -> Result<(Vec<GlobalId>, bool), Core
 
 // ---- closed computations ------------------------------------------------------
 
-/// A closed computation written without `const` (LUS2028).
+/// A closed computation written without `constant` (LUS2028).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Computation {
     /// The subterm.
@@ -364,7 +364,7 @@ pub struct Computation {
 
 /// Whether a term is an address inside static memory, written as a value
 /// form (`lang.md` 2.15): a declared value or the name of a cell of static
-/// memory, `.ref` of a constant, or the address of a field or of an
+/// memory, `.pointer` of a constant, or the address of a field or of an
 /// element at a number inside one of those three. The linker resolves it:
 /// a symbol and a constant offset.
 ///
@@ -381,7 +381,7 @@ pub struct Computation {
 ///
 /// # Called by
 ///
-/// `crate::check::usage::Walk::counted`, `lus_elab::memory::static_element`.
+/// `crate::check::usage::Walk::length_field_counts_items`, `lus_elab::memory::static_element`.
 pub fn is_static_address<'r>(cx: &Cx<'r>, term: TermId) -> bool {
     let store = cx.store();
     let mut at = term;
@@ -540,7 +540,7 @@ impl Info {
 /// The closed computations of the runtime code of a definition's value. The
 /// value stands in no scope; `runs` says whether it is itself in a runtime
 /// position, which a value of class `ghost` is not. `skip` names the origins of
-/// what `const` already gave a value.
+/// what `constant` already gave a value.
 ///
 /// # Cost
 ///

@@ -29,7 +29,7 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
     }
 }
 
-/// A small number as the big integer a closed `Nat` is kept in.
+/// A small number as the big integer a closed `Natural` is kept in.
 fn big(value: u64) -> BigUint {
     BigUint::from(value)
 }
@@ -46,7 +46,7 @@ fn context(region: &Region, depth: u32) -> Env<'_> {
 /// The pieces of `prelude.lus` and `machine.lus` the tests are written
 /// against. With `binary` the checker knows them by name, so the rules of
 /// `lang.md` 2.11 fire; without it they are ordinary definitions and the same
-/// programs compute on `zero` and `succ`.
+/// programs compute on `zero` and `successor`.
 struct Prelude {
     b: Builder,
     nat: TypeConId,
@@ -65,18 +65,18 @@ impl Prelude {
     fn new(binary: bool) -> Prelude {
         let mut b = Builder::new();
 
-        // Nat = type Nat { zero; succ(free pred: Nat); };
-        let nat = b.declare_type("Nat", &[], &[]);
+        // Natural = type Natural { zero; succ(free pred: Natural); };
+        let nat = b.declare_type("Natural", &[], &[]);
         let nat_ty = b.type_con(nat);
         let zero = b.declare_ctor(nat, "zero", &[], &[]);
-        let pred = b.binder(Mark::Many, "pred", nat_ty);
-        let succ = b.declare_ctor(nat, "succ", &[pred], &[]);
+        let pred = b.binder(Mark::Many, "predecessor", nat_ty);
+        let succ = b.declare_ctor(nat, "successor", &[pred], &[]);
 
         let add = define_add(&mut b, nat, zero, succ, nat_ty);
         let sub = define_sub(&mut b, nat, zero, succ, nat_ty);
         let half = define_half(&mut b, nat, zero, succ, nat_ty);
 
-        // The integers of `machine.lus` and its `nat`.
+        // The integers of `machine.lus` and its `natural`.
         b.integers();
         let nat_of = b.nat_of_integers(nat_ty);
 
@@ -122,7 +122,7 @@ impl Prelude {
         }
     }
 
-    /// `succ(succ(...zero))`, the number written out.
+    /// `successor(successor(...zero))`, the number written out.
     fn unary(&mut self, value: u64) -> TermId {
         let mut term = self.b.ctor(self.zero);
         for _ in 0..value {
@@ -184,7 +184,7 @@ impl Prelude {
     }
 }
 
-/// `add` as `prelude.lus` writes it: a global whose value is a local function
+/// `natural_sum` as `prelude.lus` writes it: a global whose value is a local function
 /// that calls itself. The de Bruijn indices only make sense read together.
 fn define_add(
     b: &mut Builder,
@@ -213,8 +213,8 @@ fn define_add(
         nat_ty,
         &[(zero, zero_body), (succ, succ_body)],
     );
-    let value = b.fix("add", &[a, second], nat_ty, body, Unfold::Transparent);
-    b.define("add", ty, value)
+    let value = b.fix("natural_sum", &[a, second], nat_ty, body, Unfold::Transparent);
+    b.define("natural_sum", ty, value)
 }
 
 /// `truncated_difference` as `prelude.lus` writes it: the recursion is on the second argument.
@@ -228,10 +228,10 @@ fn define_sub(
     let a = b.binder(Mark::Many, "a", nat_ty);
     let second = b.binder(Mark::Many, "b", nat_ty);
     let ty = b.pi(&[a, second], nat_ty);
-    // The scope is [a, b, sub]: `match b { zero => a, succ(b1) => ... }`.
+    // The scope is [a, b, sub]: `match b { zero => a, successor(b1) => ... }`.
     let outer_scrutinee = b.var(1);
     let outer_zero = b.var(2);
-    // Under [a, b, sub, b1]: `match a { zero => zero, succ(a1) => truncated_difference(a1, b1) }`.
+    // Under [a, b, sub, b1]: `match a { zero => zero, successor(a1) => truncated_difference(a1, b1) }`.
     let inner_scrutinee = b.var(3);
     let inner_zero = b.ctor(zero);
     // Under [a, b, sub, b1, a1].
@@ -329,7 +329,7 @@ fn a_function_with_the_wrong_number_of_arguments_is_an_arity_error() {
 fn a_let_binds_its_value_and_leaves_no_trace() {
     let region = Region::new();
     let mut p = Prelude::new(true);
-    // { x: Nat = 3; succ(x); }
+    // { x: Natural = 3; succ(x); }
     let three = p.b.nat_lit(3);
     let x = p.b.var(0);
     let head = p.b.ctor(p.succ);
@@ -345,7 +345,7 @@ fn a_let_binds_its_value_and_leaves_no_trace() {
 #[test]
 fn a_match_takes_the_branch_of_its_constructor() {
     let region = Region::new();
-    // The builtins are not set, so the scrutinee stays `succ(zero)` and the
+    // The builtins are not set, so the scrutinee stays `successor(zero)` and the
     // branch is picked by the constructor itself.
     let mut p = Prelude::new(false);
     let one = p.unary(1);
@@ -379,7 +379,7 @@ fn a_match_on_a_variable_is_stuck_and_keeps_its_branches() {
     // writes them all back out.
     assert_eq!(
         p.show(&mut cx, &value, QuoteMode::Folded),
-        "function (n: Nat) { match n { zero => zero, succ(pred) => pred, }; }"
+        "function (n: Natural) { match n { zero => zero, successor(predecessor) => predecessor, }; }"
     );
 }
 
@@ -501,7 +501,7 @@ fn a_projection_of_a_one_constructor_value_skips_the_parameters() {
     let head = p.b.ctor(p.pair_of);
     let a_ty = p.b.type_con(p.nat);
     let b_ty = p.b.type_con(p.nat);
-    // pair(Nat, Nat, 1, 2).first is 1: the parameters come first and are no
+    // pair(Natural, Natural, 1, 2).first is 1: the parameters come first and are no
     // field.
     let value = p.b.app(head, &[a_ty, b_ty, one, two]);
     let term = p.b.proj(value, 0, "first");
@@ -525,7 +525,7 @@ fn a_projection_of_a_variable_is_stuck() {
     let value = ok(eval(&cx, &Env::empty(), term));
     assert_eq!(
         p.show(&mut cx, &value, QuoteMode::Folded),
-        "function (v: Pair(Nat, Nat)) { v.first; }"
+        "function (v: Pair(Natural, Natural)) { v.first; }"
     );
 }
 
@@ -543,7 +543,7 @@ fn a_recursive_global_computes_on_unary_numbers() {
     // Folded, the call is still the call that was written.
     assert_eq!(
         p.show(&mut cx, &value, QuoteMode::Folded),
-        "add(succ(succ(zero)), succ(succ(succ(zero))))"
+        "natural_sum(successor(successor(zero)), successor(successor(successor(zero))))"
     );
     assert_eq!(p.number(&cx, value), Some(big(5)));
 }
@@ -596,7 +596,7 @@ fn an_opaque_global_stays_rigid() {
 fn a_transparent_fix_computes() {
     let region = Region::new();
     let mut p = Prelude::new(false);
-    // double = function double(free n: Nat) -> Nat {
+    // double = function double(free n: Natural) -> Natural {
     //     match n { zero => zero, succ(n1) => succ(succ(double(n1))) };
     // };
     let n = p.b.binder(Mark::Many, "n", p.nat_ty);
@@ -631,7 +631,7 @@ fn an_unapplied_local_function_is_a_value() {
     // forcing it gives it back. Calling it is what runs its body, because the
     // body stands under the binders and then the function.
     let mut p = Prelude::new(false);
-    // next = function next(free n: Nat) -> Nat { succ(n); };
+    // next = function next(free n: Natural) -> Natural { succ(n); };
     let n = p.b.binder(Mark::Many, "n", p.nat_ty);
     let head = p.b.ctor(p.succ);
     let argument = p.b.var(1);
@@ -650,7 +650,7 @@ fn an_unapplied_local_function_is_a_value() {
 #[test]
 fn a_local_function_of_no_parameter_waits_for_its_call() {
     let region = Region::new();
-    // `function now() -> Nat { succ(zero); }` is a function (`lang.md` 2.3):
+    // `function now() -> Natural { successor(zero); }` is a function (`lang.md` 2.3):
     // forcing it gives it back, and `now()` runs its body.
     let mut p = Prelude::new(false);
     let head = p.b.ctor(p.succ);
@@ -665,7 +665,7 @@ fn a_local_function_of_no_parameter_waits_for_its_call() {
     assert_eq!(p.number(&cx, value), None);
     assert_eq!(
         p.show(&mut cx, &forced, QuoteMode::Unfolded),
-        "function now() -> Nat { succ(zero); }"
+        "function now() -> Natural { successor(zero); }"
     );
     let called = ok(eval(&cx, &Env::empty(), call));
     assert_eq!(p.number(&cx, called), Some(big(1)));
@@ -720,7 +720,7 @@ fn an_opaque_fix_stays_rigid() {
     );
     assert_eq!(
         p.show(&mut cx, &forced, QuoteMode::Unfolded),
-        "(function spin(n: Nat) -> Nat unbounded { spin(n); })(zero)"
+        "(function spin(n: Natural) -> Natural unbounded { spin(n); })(zero)"
     );
 }
 
@@ -762,10 +762,10 @@ fn force_sees_a_local_definition_until_it_is_popped() {
         "{before:?}"
     );
 
-    // Entering the branch for `succ(k)` teaches that `n` is `succ(k)`.
+    // Entering the branch for `successor(k)` teaches that `n` is `successor(k)`.
     cx.push_def(Lvl(0), definition);
     let inside = ok(force(&cx, n));
-    assert_eq!(p.show(&mut cx, &inside, QuoteMode::Folded), "succ(zero)");
+    assert_eq!(p.show(&mut cx, &inside, QuoteMode::Folded), "successor(zero)");
 
     // Leaving it forgets that again, and the value made before still forces.
     assert!(cx.pop_def());
@@ -869,7 +869,7 @@ fn the_succ_rule_agrees_with_the_unary_one() {
 #[test]
 fn the_match_rule_agrees_with_the_unary_one() {
     let region = Region::new();
-    // `match n { zero => zero, succ(k) => k }` on every number up to the limit.
+    // `match n { zero => zero, successor(k) => k }` on every number up to the limit.
     let mut binary = Prelude::new(true);
     let mut terms = Vec::new();
     for number in 0..=UP_TO {
@@ -912,7 +912,7 @@ fn the_match_rule_agrees_with_the_unary_one() {
 }
 
 /// Runs a global of two arguments on every pair up to the limit, once on
-/// closed numbers and once on `zero` and `succ`, and says the two agree with
+/// closed numbers and once on `zero` and `successor`, and says the two agree with
 /// `expected`.
 fn two_arguments(pick: impl Fn(&Prelude) -> GlobalId, expected: impl Fn(u64, u64) -> u64) {
     let region = Region::new();
@@ -1017,7 +1017,7 @@ fn the_nat_of_u64_rule_reads_a_machine_integer_as_a_number() {
     let value = ok(eval(&cx, &Env::empty(), last));
     assert_eq!(binary.number(&cx, value), Some(big(u64::MAX)));
 
-    // Without the builtin, `nat` is the axiom it was declared as and the call
+    // Without the builtin, `natural` is the axiom it was declared as and the call
     // is stuck.
     let mut unary = Prelude::new(false);
     let seven = unary.b.u64_lit(7);
@@ -1030,7 +1030,7 @@ fn the_nat_of_u64_rule_reads_a_machine_integer_as_a_number() {
     );
     assert_eq!(
         unary.show(&mut cx, &value, QuoteMode::Folded),
-        "nat(W64, 7)"
+        "natural(Bits64, 7)"
     );
 }
 
@@ -1054,7 +1054,7 @@ fn numbers_past_the_machine_word_compute_in_binary() {
     let head = p.b.ctor(p.succ);
     let next = p.b.app(head, &[big_term]);
 
-    // `match 2^64 { zero => 0, succ(k) => k }` is one step, not 2^64 of them.
+    // `match 2^64 { zero => 0, successor(k) => k }` is one step, not 2^64 of them.
     let big_term = p.b.big_nat_lit(two_to_64.clone());
     let zero_body = p.b.nat_lit(0);
     let k = p.b.var(0);
@@ -1118,7 +1118,7 @@ fn bitwise_at_a_closed_width_over_an_open_operand_stays_the_call() {
     // word over a variable keeps the call, and unfolds nothing. On closed
     // numbers it unfolds, and so it does at an open width, one step at a time.
     let mut p = Prelude::new(true);
-    let binders = ["op", "w", "a", "b"].map(|name| p.b.binder(Mark::Many, name, p.nat_ty));
+    let binders = ["operation", "w", "a", "b"].map(|name| p.b.binder(Mark::Many, name, p.nat_ty));
     let ty = p.b.pi(&binders, p.nat_ty);
     let zero = p.b.nat_lit(0);
     let body = p.b.lam(&binders, zero);
@@ -1224,7 +1224,7 @@ fn a_call_on_a_variable_unfolds_as_any_global_does() {
     let value = ok(eval(&cx, &Env::empty(), term));
     assert_eq!(
         p.show(&mut cx, &value, QuoteMode::Folded),
-        "function (x: Nat) { add(x, 1); }"
+        "function (x: Natural) { natural_sum(x, 1); }"
     );
 }
 
@@ -1237,10 +1237,10 @@ fn a_builtin_that_is_not_set_fires_no_rule() {
     let term = p.call(p.add, &[three, four]);
     let mut cx = p.b.take_cx(&region);
     let value = ok(eval(&cx, &Env::empty(), term));
-    // The call is glued, and nothing computed it: `add` is an ordinary
+    // The call is glued, and nothing computed it: `natural_sum` is an ordinary
     // definition here.
     assert!(matches!(value, Value::Unfold(..)), "{value:?}");
-    assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "add(3, 4)");
+    assert_eq!(p.show(&mut cx, &value, QuoteMode::Folded), "natural_sum(3, 4)");
 
     // With the same term and the builtin set, the rule answers at once.
     let mut p = Prelude::new(true);
@@ -1262,7 +1262,7 @@ fn a_glued_value_does_not_keep_what_a_local_definition_made_it() {
     // anything is known about `n` and `m`, forced inside a branch that says
     // they are 3 and 4, and forced again once that branch is left.
     let mut p = Prelude::new(true);
-    // g = function (free a: Nat, free b: Nat) -> Nat { add(a, b); };
+    // g = function (free a: Natural, free b: Natural) -> Natural { add(a, b); };
     let a = p.b.binder(Mark::Many, "a", p.nat_ty);
     let second = p.b.binder(Mark::Many, "b", p.nat_ty);
     let ty = p.b.pi(&[a, second], p.nat_ty);
@@ -1369,7 +1369,7 @@ fn saved_definitions_know_when_another_stack_only_adds_to_them() {
 #[test]
 fn a_unary_sum_of_four_thousand_is_quick() {
     // A clone of a value is one step. While a constructor held a
-    // `Vec` of fields this took seconds and grew fourfold at every doubling.
+    // `ArrayList` of fields this took seconds and grew fourfold at every doubling.
     let (seconds, answer) = lus_testkit::with_big_stack(|| {
         let mut p = Prelude::new(false);
         let left = p.unary(4000);
@@ -1398,7 +1398,7 @@ fn a_constructor_with_more_than_it_takes_is_a_term_that_cannot_be() {
     let head = p.b.ctor(p.succ);
     let eleven = p.b.nat_lit(11);
     let twenty_two = p.b.nat_lit(22);
-    // succ(11, 22): `succ` has one field, so there is no saying what the
+    // succ(11, 22): `successor` has one field, so there is no saying what the
     // second value is.
     let term = p.b.app(head, &[eleven, twenty_two]);
     let cx = p.b.take_cx(&region);
@@ -1553,7 +1553,7 @@ fn what_quoting_writes_back_out() {
     let result = p.b.var(1);
     let dependent = p.b.pi(&[t, x], result);
 
-    // The global `add` itself, which folded is the name and nothing else.
+    // The global `natural_sum` itself, which folded is the name and nothing else.
     let global = p.b.global(p.add);
 
     let mut cx = p.b.take_cx(&region);
@@ -1635,8 +1635,8 @@ fn a_value_applied_by_hand_quotes_as_the_call_it_is() {
 #[test]
 fn succ_of_a_sum_with_an_unknown_is_one_step_and_not_a_million() {
     let region = Region::new();
-    // `add` recurses on its first argument, so the body of `add(1000000, x)`
-    // is `succ(add(999999, x))`. `succ` does not run that call to see whether
+    // `natural_sum` recurses on its first argument, so the body of `natural_sum(1000000, x)`
+    // is `successor(natural_sum(999999, x))`. `successor` does not run that call to see whether
     // it is a number, or it would run a million of them (`lang.md` 2.11).
     let mut binary = Prelude::new(true);
     let million = binary.b.nat_lit(1_000_000);
@@ -1647,7 +1647,7 @@ fn succ_of_a_sum_with_an_unknown_is_one_step_and_not_a_million() {
     let cx = binary.b.take_cx(&region);
     let value = ok(eval(&cx, &context(&region, 1), term));
     let Value::Ctor(id, args) = value else {
-        panic!("succ of a stuck sum is the constructor: {value:?}");
+        panic!("successor of a stuck sum is the constructor: {value:?}");
     };
     assert_eq!(id, binary.succ);
     // Forcing the call is one unfolding too.
@@ -1666,8 +1666,8 @@ fn succ_of_a_sum_with_an_unknown_is_one_step_and_not_a_million() {
 #[test]
 fn succ_of_a_sum_of_numbers_is_a_number() {
     let region = Region::new();
-    // The builtin rule gives `add(1000000, 1)` in binary, and `succ` of it is
-    // a number, as is `succ` of `succ` of one.
+    // The builtin rule gives `natural_sum(1000000, 1)` in binary, and `successor` of it is
+    // a number, as is `successor` of `successor` of one.
     let mut binary = Prelude::new(true);
     let million = binary.b.nat_lit(1_000_000);
     let one = binary.b.nat_lit(1);
@@ -1736,7 +1736,7 @@ fn a_repeat_literal_is_replicate() {
     let cx = memory_cx(&region, &mut m);
     let value = forced(&cx, 0, literal);
     let Value::Rigid(Head::Global(id), spine) = &value else {
-        panic!("`replicate` is an extern here, so its call stays");
+        panic!("`replicate` is an external here, so its call stays");
     };
     assert_eq!(*id, m.replicate);
     let [Elim::App(args)] = spine.as_slice() else {
@@ -1849,7 +1849,7 @@ fn a_const_is_its_value_form() {
     ));
 }
 
-/// `Buf = type (T: linear Type, n: Nat) { Buf(items: [T; n]) }`.
+/// `Buf = type (T: linear Type, n: Natural) { Buf(items: [T; n]) }`.
 fn buf(m: &mut Memory) -> TypeConId {
     let one = m.b.sort_of(SortClass::One);
     let t = m.b.binder(Mark::Erased, "T", one);
@@ -1939,7 +1939,7 @@ fn add_exact_computes_up_to_the_largest_word_and_no_further() {
     let over = fx.call3(add, u64::MAX, 1);
     let over = fx.first(over);
     let call = fx.call3(add, 4000, 96);
-    let equation = fx.p.b.proj(call, 1, "eq");
+    let equation = fx.p.b.proj(call, 1, "equal");
     terms.extend([over, equation]);
     let refl = fx.refl;
     let values = all_forced(&region, &mut fx, &terms);
@@ -2116,8 +2116,8 @@ fn nat_of_the_value_of_an_equation_is_a_closed_number() {
 // ---- the equations of the machine externs ---------------------------------
 
 /// `machine.lus` as the checker knows it, apart from the prelude of the rest
-/// of this file: `u64`, `nat`, the keys `Sign` and `Width`, the operations
-/// `add_exact`, `sub_exact`, `lt` and `eq`, the checked form `checked_sum`,
+/// of this file: `u64`, `natural`, the keys `Sign` and `Width`, the operations
+/// `machine_integer_sum`, `machine_integer_difference`, `less` and `equal`, the checked form `checked_sum`,
 /// and the decided holes of the proofs their equations give (`lang.md` 2.11,
 /// 2.12 and 2.15).
 mod machine {
@@ -2127,8 +2127,8 @@ mod machine {
     use lus_core::term::{Binder, SortClass, Term};
     use lus_core::testing::Prelude;
 
-    /// `Nat` in binary with `add` and `truncated_difference`, and the pieces of `machine.lus`
-    /// the equations read: `u64`, `nat`, `Lt`, `Equal`, `Decision`, `Result`, `Sign`,
+    /// `Natural` in binary with `natural_sum` and `truncated_difference`, and the pieces of `machine.lus`
+    /// the equations read: `u64`, `natural`, `NaturalLess`, `Equal`, `Decision`, `Result`, `Sign`,
     /// `Width`, the five externs that compute, and the decided holes of the
     /// proofs their equations give on literals. The operands are of `u64`:
     /// the rules read the literals and never the type of an operand.
@@ -2169,7 +2169,7 @@ mod machine {
             let two = b.pi(&[a, n], nat);
             let sub = b.declare("sub", two);
 
-            // `Sign`, `Width`, `Integer`, `u64` and `nat` of `machine.lus`.
+            // `Sign`, `Width`, `MachineInteger`, `u64` and `natural` of `machine.lus`.
             let u64 = b.integers();
             let nat_of = b.nat_of_integers(nat);
             let builtins = *b.signature.builtins();
@@ -2182,14 +2182,14 @@ mod machine {
                 unreachable!("the integers set their builtins");
             };
 
-            // extern Lt: function (m: Nat, n: Nat) -> ghost Type;
+            // extern NaturalLess: function (m: Natural, n: Natural) -> ghost Type;
             // extern Not: function (P: Type) -> ghost Type; both are proofs, of
             // class `ghost`, as the prelude's are.
             let m = b.binder(Mark::Many, "m", nat);
             let n = b.binder(Mark::Many, "n", nat);
             let sort = b.sort_of(SortClass::Zero);
             let ty = b.pi(&[m, n], sort);
-            let lt = b.declare("Lt", ty);
+            let lt = b.declare("NaturalLess", ty);
             let sort = b.sort();
             let p_binder = b.binder(Mark::Many, "P", sort);
             let sort = b.sort_of(SortClass::Zero);
@@ -2331,7 +2331,7 @@ mod machine {
             self.p.b.app(head, &[nat, left, right])
         }
 
-        /// `global(nat(a), nat(b))` of two variables.
+        /// `global(natural(a), natural(b))` of two variables.
         fn on_two(&mut self, global: GlobalId, a: u32, b: u32) -> TermId {
             let a = self.p.b.var(a);
             let a = self.nat_of(a);
@@ -2341,7 +2341,7 @@ mod machine {
             self.p.b.app(head, &[a, b])
         }
 
-        /// `(value: u64, ghost eq: Equal(Nat, nat(value), sides))`.
+        /// `(value: u64, ghost equal: Equal(Natural, natural(value), sides))`.
         fn pair_type(&mut self, name: &str, sides: impl FnOnce(&mut Fx) -> TermId) -> TermId {
             let word = self.word();
             let value = self.p.b.binder(Mark::Many, name, word);
@@ -2349,7 +2349,7 @@ mod machine {
             let left = self.nat_of(this);
             let right = sides(self);
             let equality = self.eq_nat(left, right);
-            let eq = self.p.b.erased("eq", equality);
+            let eq = self.p.b.erased("equal", equality);
             self.p.b.tuple_ty(&[value, eq])
         }
 
@@ -2366,19 +2366,19 @@ mod machine {
             let binders = self.integers_and_proof(lt);
             let ty = self.pair_type("sum", |fx| fx.on_two(add, 3, 2));
             let ty = self.p.b.pi(&binders, ty);
-            self.add_exact = self.p.b.declare("add_exact", ty);
+            self.add_exact = self.p.b.declare("machine_integer_sum", ty);
 
             let binders = self.integers_and_proof(lt);
             let ty = self.pair_type("diff", |fx| fx.on_two(sub, 3, 2));
             let ty = self.p.b.pi(&binders, ty);
-            self.sub_exact = self.p.b.declare("sub_exact", ty);
+            self.sub_exact = self.p.b.declare("machine_integer_difference", ty);
 
             let binders = self.integers();
             let fact = self.on_two(lt, 1, 0);
             let head = self.p.b.type_con(self.dec);
             let ty = self.p.b.app(head, &[fact]);
             let ty = self.p.b.pi(&binders, ty);
-            self.lt_op = self.p.b.declare("lt", ty);
+            self.lt_op = self.p.b.declare("less", ty);
 
             let binders = self.integers();
             let word = self.word();
@@ -2389,7 +2389,7 @@ mod machine {
             let head = self.p.b.type_con(self.dec);
             let ty = self.p.b.app(head, &[fact]);
             let ty = self.p.b.pi(&binders, ty);
-            self.eq_op = self.p.b.declare("eq", ty);
+            self.eq_op = self.p.b.declare("equal", ty);
 
             let binders = self.integers();
             let pair = self.pair_type("sum", |fx| fx.on_two(add, 2, 1));
@@ -2415,7 +2415,7 @@ mod machine {
         }
 
         /// `(ghost sign: Sign, ghost width: Width, a: u64, b: u64, ghost fact:
-        /// Lt(nat(a), nat(b)))`.
+        /// NaturalLess(natural(a), natural(b)))`.
         fn integers_and_proof(&mut self, lt: GlobalId) -> Vec<Binder> {
             let mut binders = self.integers();
             let fact = self.on_two(lt, 1, 0);
@@ -2435,7 +2435,7 @@ mod machine {
             self.p.b.u64_lit(value)
         }
 
-        /// `global(.Unsigned, .W64, a, b)`, and the proofs after them.
+        /// `global(.Unsigned, .Bits64, a, b)`, and the proofs after them.
         pub fn call(
             &mut self,
             global: GlobalId,
@@ -2451,14 +2451,14 @@ mod machine {
             self.p.b.app(head, &args)
         }
 
-        /// `global(.Unsigned, .W64, a, b, proof)` on two literals.
+        /// `global(.Unsigned, .Bits64, a, b, proof)` on two literals.
         pub fn call3(&mut self, global: GlobalId, a: u64, b: u64) -> TermId {
             let (a, b) = (self.lit(a), self.lit(b));
             let proof = self.proof();
             self.call(global, a, b, &[proof])
         }
 
-        /// `global(.Unsigned, .W64, a, b)` on two literals.
+        /// `global(.Unsigned, .Bits64, a, b)` on two literals.
         pub fn call2(&mut self, global: GlobalId, a: u64, b: u64) -> TermId {
             let (a, b) = (self.lit(a), self.lit(b));
             self.call(global, a, b, &[])

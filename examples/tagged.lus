@@ -8,7 +8,7 @@
 // exposes the address: a number alone is never turned into one.
 //
 // The tagged address is one byte into the cell, so no access is at it. To read
-// the cell the program takes the tag out, and `with_address_back` of
+// the cell the program takes the tag out, and `moving_back_to_own_number_restores_address` of
 // memory.lus says that what it has then is the address it started from. The
 // access to the cell is found there.
 //
@@ -33,10 +33,10 @@ memory = std.memory;
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
     cell: u64 = 42;
-    at = cell.ref;
+    at = cell.pointer;
     number = memory.address(at);
     // The bit that the tag takes is free.
-    untagged: nat_total_remainder(number, 2) == 0 = _;
+    untagged: natural_total_remainder(number, 2) == 0 = _;
     tagged_number = number + 1;
     (to = tagged) = memory.with_address(at, a = tagged_number);
 
@@ -46,13 +46,13 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     // the checker reads.
     seen = memory.address(at = tagged);
     tag = seen % 2;
-    set: nat(tag) == 1 = _;
+    set: natural(tag) == 1 = _;
     puts(text = "the tag is set");
     plain_number = seen - tag;
     (to = back) = memory.with_address(at = tagged, a = plain_number);
     // `back` is `at`: the two steps end at the number that `at` has.
-    is_at = memory.with_address_back(tagged_number, plain_number, _, _, _, _, _, at = at);
-    value = back.deref;
+    is_at = memory.moving_back_to_own_number_restores_address(tagged_number, plain_number, _, _, _, _, _, at = at);
+    value = back.dereference;
     match value == 42 {
         .Yes { puts(text = "the cell is read through the address"); }
         .No { puts(text = "the cell holds another value"); }

@@ -6,7 +6,7 @@
 // hand. The builders of orders that run are in decidable_orders.lus.
 
 // The opposite order: a descending sort, a heap of the largest.
-pub reversed = function (T: Type, order: Order(T)) -> Order(T) {
+public reversed = function (T: Type, order: Order(T)) -> Order(T) {
     .Order(
         function (a, b) { order.Less(b, a) },
         function (a, b) { order.LessOrEqual(b, a) },
@@ -26,7 +26,7 @@ pub reversed = function (T: Type, order: Order(T)) -> Order(T) {
 
 // The order of a key computed from each value, where the key tells any two
 // values apart: two values whose keys are equal are one.
-pub by_key = function (
+public by_key = function (
     T: Type,
     K: Type,
     key: function (value: T) -> K,
@@ -51,7 +51,7 @@ pub by_key = function (
 };
 
 // The order of pairs: the first values decide, and on a tie the second.
-pub pair = function (
+public pair = function (
     A: Type,
     B: Type,
     first: Order(A),
@@ -78,14 +78,14 @@ pub pair = function (
                     match bc {
                         .Left(two) { .Left(first.transitive(a.first, b.first, c.first, one, two)) }
                         .Right(tie) {
-                            .Left(cast(value = one, Family = function (x) { first.Less(a.first, x) }, eq = tie.same))
+                            .Left(cast(value = one, Family = function (x) { first.Less(a.first, x) }, equal = tie.same))
                         }
                     }
                 }
                 .Right(tie) {
                     match bc {
                         .Left(two) {
-                            .Left(cast(value = two, Family = function (x) { first.Less(x, c.first) }, eq = symmetry(tie.same)))
+                            .Left(cast(value = two, Family = function (x) { first.Less(x, c.first) }, equal = symmetry(tie.same)))
                         }
                         .Right(other) {
                             .Right((

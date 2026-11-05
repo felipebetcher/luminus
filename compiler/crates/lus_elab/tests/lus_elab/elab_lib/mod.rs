@@ -3,7 +3,7 @@
 //! out.
 //!
 //! The prelude of a test is small and written by hand. `type` is source syntax, so
-//! a test that needs `Nat` and its constructors declares `Nat` with an
+//! a test that needs `Natural` and its constructors declares `Natural` with an
 //! `axiom` and [`with_nat`] puts the inductive type behind that name.
 
 #![allow(dead_code)]
@@ -29,19 +29,19 @@ use lus_testkit::memory_files::{self, MemoryFiles as Map};
 pub const SOLVES: bool = true;
 
 /// The `prelude` a test gets when it asks for none.
-pub const PRELUDE: &str = "pub extern Nat: ghost Type;\npub extern Unit: free Type;\n";
+pub const PRELUDE: &str = "public external Natural: ghost Type;\npublic external Unit: free Type;\n";
 
 /// A `machine` of a test: the integer types as `std/machine.lus` declares
-/// them, `Integer` over its two keys and `u64` its definition (`lang.md`
+/// them, `MachineInteger` over its two keys and `u64` its definition (`lang.md`
 /// 2.11), then the text given.
 #[macro_export]
 macro_rules! machine {
     ($($rest:literal),* $(,)?) => {
         concat!(
-            "pub Sign = ghost type { pub Unsigned, pub Signed };\n",
-            "pub Width = ghost type { pub W8, pub W16, pub W32, pub W64 };\n",
-            "pub extern Integer: function (sign: Sign, width: Width) -> free Type;\n",
-            "pub u64 = Integer(.Unsigned, .W64);\n",
+            "public Sign = ghost type { public Unsigned, public Signed };\n",
+            "public Width = ghost type { public Bits8, public Bits16, public Bits32, public Bits64 };\n",
+            "public external MachineInteger: function (sign: Sign, width: Width) -> free Type;\n",
+            "public u64 = MachineInteger(.Unsigned, .Bits64);\n",
             $($rest),*
         )
     };
@@ -154,7 +154,7 @@ fn one_data(value: &Data) -> String {
 }
 
 /// One file `main.lus`, with the prelude and the machine of [`PRELUDE`] and
-/// [`MACHINE`], and `Nat` behind its `axiom`.
+/// [`MACHINE`], and `Natural` behind its `axiom`.
 pub fn main(text: &str) -> Out {
     files(&[("main.lus", text)])
 }
@@ -167,12 +167,12 @@ pub fn files(files: &[(&str, &str)]) -> Out {
 }
 
 /// The same with nothing built by hand: the prelude the caller gives declares
-/// `Nat` and `Unit` as the library does, with `type`.
+/// `Natural` and `Unit` as the library does, with `type`.
 pub fn as_written(files: &[(&str, &str)]) -> Out {
     run_files(files, false)
 }
 
-/// A run over files, with `Nat` and `Unit` put behind the prelude's names by
+/// A run over files, with `Natural` and `Unit` put behind the prelude's names by
 /// hand when `by_hand` is set.
 fn run_files(files: &[(&str, &str)], by_hand: bool) -> Out {
     let mut map = Map::with(&[("lib/prelude.lus", PRELUDE), ("lib/machine.lus", MACHINE)]);
@@ -196,7 +196,7 @@ fn run_files(files: &[(&str, &str)], by_hand: bool) -> Out {
     // The names of the constructors have to be in the interner before the
     // run: nothing of the source writes them until inductive declarations do.
     let zero = session.interner.intern("zero");
-    let succ = session.interner.intern("succ");
+    let succ = session.interner.intern("successor");
     let unit = session.interner.intern("unit");
     let mut run = top::elaborate_with(&session, move |ctx| {
         ctx.report_holes();
@@ -278,17 +278,17 @@ pub fn session(files: &[(&str, &str)]) -> Session {
     session
 }
 
-/// Puts an inductive `Nat` with `zero` and `succ` behind the `axiom Nat` of
+/// Puts an inductive `Natural` with `zero` and `successor` behind the `axiom Natural` of
 /// the prelude, and makes it the builtin. It is what the library builds from
-/// `type Nat { zero; succ(free pred: Nat); }`.
+/// `type Natural { zero; successor(free predecessor: Natural); }`.
 pub fn with_nat(ctx: &mut Ctx, zero: Symbol, succ: Symbol) {
     let Some(module) = ctx.session().module_by_name("std.prelude") else {
         return;
     };
-    let Some(item) = item_named(ctx, "Nat") else {
+    let Some(item) = item_named(ctx, "Natural") else {
         return;
     };
-    let name = ctx.made_name("Nat");
+    let name = ctx.made_name("Natural");
     let level = ctx.fresh_level();
     let empty = ctx.cx_mut().store_mut().add_telescope(&[]);
     let type_con = ctx.cx_mut().signature_mut().add_type_con(TypeConDecl {
@@ -301,7 +301,7 @@ pub fn with_nat(ctx: &mut Ctx, zero: Symbol, succ: Symbol) {
         ctors: Vec::new(),
         tagged: None,
     });
-    let ctors = ["zero", "succ"].map(|text| {
+    let ctors = ["zero", "successor"].map(|text| {
         let name = ctx.made_name(text);
         let fields = nat_fields(ctx, text, type_con);
         ctx.cx_mut()
@@ -426,13 +426,13 @@ pub fn with_unit(ctx: &mut Ctx, unit: Symbol) {
     );
 }
 
-/// The fields of one constructor of `Nat`: none for `zero`, and one `Nat` for
-/// `succ`.
+/// The fields of one constructor of `Natural`: none for `zero`, and one `Natural` for
+/// `successor`.
 fn nat_fields(ctx: &mut Ctx, text: &str, type_con: TypeConId) -> TelescopeId {
     if text == "zero" {
         return ctx.cx_mut().store_mut().add_telescope(&[]);
     }
-    let name = ctx.made_name("pred");
+    let name = ctx.made_name("predecessor");
     let ty = ctx.add(Term::TypeCon(type_con), Origin::CHECKER);
     ctx.cx_mut().store_mut().add_telescope(&[Binder::new(
         name,

@@ -66,9 +66,9 @@ pub fn target_module(machine: &str) -> String {
          // (lang.md 6). A size, a constant or a record that differs between the\n\
          // machines is a `match` on `target`, checked for the machine of the run.\n\
          \n\
-         pub Target = free type {{ pub Arm64Apple, pub X86_64Linux }};\n\
+         public Target = free type {{ public Arm64Apple, public X86_64Linux }};\n\
          \n\
-         pub target: Target = .{machine};\n"
+         public target: Target = .{machine};\n"
     )
 }
 
@@ -154,7 +154,7 @@ fn on_disk(path: &str) -> &Path {
 /// gives `None` when `top` itself cannot be read; a directory below it that
 /// cannot be read is left out.
 ///
-/// The directories that are still to be read are held in a `Vec` and not in
+/// The directories that are still to be read are held in a `ArrayList` and not in
 /// the call stack, so that a deep tree cannot fill it.
 fn walk(top: &Path) -> Option<Vec<String>> {
     let mut found = Vec::new();

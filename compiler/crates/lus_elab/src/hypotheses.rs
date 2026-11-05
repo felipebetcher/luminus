@@ -55,7 +55,7 @@ use crate::path::{Field, fields_of};
 /// binders.
 #[derive(Clone, Debug)]
 pub struct Hypothesis<'r> {
-    /// The name of the local, or the path to the field: `vector.len_ok`.
+    /// The name of the local, or the path to the field: `vector.length_ok`.
     pub text: String,
     /// The proof, as a term of the goal's binders.
     pub term: TermId,

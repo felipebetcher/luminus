@@ -1,9 +1,9 @@
-// `ignore` takes `n`, a `Nat`, so it is erased and the argument is counted at
+// `ignore` takes `n`, a `Natural`, so it is erased and the argument is counted at
 // `Erased`, which counts nothing (lang.md 1.1): it is not counted and is only
 // scanned for what may not end, and the `unbounded` loop here is exactly that
 // (lang.md 2.8). The marker is on the argument.
 
-ignore = function (n: Nat, x: u64) -> u64 {
+ignore = function (n: Natural, x: u64) -> u64 {
     x
 };
 

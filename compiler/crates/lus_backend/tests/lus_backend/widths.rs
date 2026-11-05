@@ -4,8 +4,8 @@
 //! with `lus_core::testing`.
 //!
 //! The fixture declares the integers as `machine.lus` does: `Sign` and
-//! `Width`, `Integer(sign, width)`, and each operation with its two keys
-//! first, its two operands of the type `Integer(sign, width)`, and what it
+//! `Width`, `MachineInteger(sign, width)`, and each operation with its two keys
+//! first, its two operands of the type `MachineInteger(sign, width)`, and what it
 //! owes after them, of a type of class `ghost`. Each definition is counted by
 //! the checker, which has to accept it, then lowered. A function is run by
 //! the interpreter of the runtime IR; a program is run by the interpreter
@@ -91,7 +91,7 @@ struct Lib {
     back_ty: TermId,
     /// `exit` of `effects.lus`.
     exit: GlobalId,
-    /// `add_exact`, `div_exact` and `lt` of `machine.lus`.
+    /// `machine_integer_sum`, `machine_integer_quotient` and `lt` of `machine.lus`.
     add: GlobalId,
     div: GlobalId,
     lt: GlobalId,
@@ -104,7 +104,7 @@ struct Lib {
     named: BTreeMap<GlobalId, String>,
 }
 
-/// `Integer(sign, width)` under `under` binders after the two keys.
+/// `MachineInteger(sign, width)` under `under` binders after the two keys.
 fn operand(b: &mut Core, integer: GlobalId, under: u32) -> TermId {
     let (sign, width, head) = (b.var(under + 1), b.var(under), b.global(integer));
     b.app(head, &[sign, width])
@@ -114,13 +114,13 @@ impl Lib {
     fn new() -> Lib {
         let mut b = Core::new();
         let mut named = BTreeMap::new();
-        // Sign = ghost type { Unsigned, Signed } and Width = ghost type { W8, W16,
-        // W32, W64 }: the keys of an integer type (`lang.md` 2.11).
+        // Sign = ghost type { Unsigned, Signed } and Width = ghost type { Bits8, Bits16,
+        // Bits32, Bits64 }: the keys of an integer type (`lang.md` 2.11).
         let sign = b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
         let unsigned = b.declare_ctor(sign, "Unsigned", &[], &[]);
         let signed = b.declare_ctor(sign, "Signed", &[], &[]);
         let width = b.declare_type_of("Width", &[], &[], Some(Class::Zero));
-        let widths = ["W8", "W16", "W32", "W64"].map(|name| b.declare_ctor(width, name, &[], &[]));
+        let widths = ["Bits8", "Bits16", "Bits32", "Bits64"].map(|name| b.declare_ctor(width, name, &[], &[]));
         let (sign_ty, width_ty) = (b.type_con(sign), b.type_con(width));
         // extern Integer: function (sign: Sign, width: Width) -> free Type;
         let params = [
@@ -129,7 +129,7 @@ impl Lib {
         ];
         let many = b.sort_of(SortClass::Many);
         let ty = b.pi(&params, many);
-        let integer = b.declare("Integer", ty);
+        let integer = b.declare("MachineInteger", ty);
         named.insert(integer, "machine.Integer".to_string());
 
         let dec = b.declare_type_of("Decision", &[], &[], Some(Class::Many));
@@ -141,7 +141,7 @@ impl Lib {
         let owed_ty = b.type_con(owed_ty);
 
         // An operation on two integers: `function (sign: const Sign, width:
-        // const Width, a: Integer(sign, width), b: Integer(sign, width),
+        // const Width, a: MachineInteger(sign, width), b: MachineInteger(sign, width),
         // ..owes) -> result`.
         let mut operation = |b: &mut Core, name: &str, owes: &[&str], result: Option<TermId>| {
             let mut binders = vec![
@@ -167,8 +167,8 @@ impl Lib {
             named.insert(id, format!("machine.{name}"));
             id
         };
-        let add = operation(&mut b, "add_exact", &["fits", "under"], None);
-        let div = operation(&mut b, "div_exact", &["not_zero", "divides"], None);
+        let add = operation(&mut b, "machine_integer_sum", &["fits", "under"], None);
+        let div = operation(&mut b, "machine_integer_quotient", &["not_zero", "divides"], None);
         let lt = operation(&mut b, "lt", &[], Some(dec_ty));
 
         // extern Host: function (done: List(Event)) -> tracked Type; and exit:
@@ -264,7 +264,7 @@ impl Lib {
         [self.b.ctor(sign), self.b.ctor(width)]
     }
 
-    /// The type itself: `Integer(sign, width)` at its keys.
+    /// The type itself: `MachineInteger(sign, width)` at its keys.
     fn ty(&mut self, ty: IntegerType) -> TermId {
         let keys = self.keys(ty);
         let head = self.b.global(self.integer);
@@ -288,12 +288,12 @@ impl Lib {
         self.b.app(head, &args)
     }
 
-    /// `a + b`, with the two proofs `add_exact` is owed.
+    /// `a + b`, with the two proofs `machine_integer_sum` is owed.
     fn sum(&mut self, ty: IntegerType, a: TermId, b: TermId) -> TermId {
         self.call(self.add, ty, a, b, 2)
     }
 
-    /// `a / b`, with the two proofs `div_exact` is owed.
+    /// `a / b`, with the two proofs `machine_integer_quotient` is owed.
     fn quotient(&mut self, ty: IntegerType, a: TermId, b: TermId) -> TermId {
         self.call(self.div, ty, a, b, 2)
     }

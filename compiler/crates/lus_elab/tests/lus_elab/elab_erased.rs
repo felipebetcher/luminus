@@ -11,16 +11,16 @@ use crate::elab_lib;
 #[test]
 fn a_binding_of_a_lemma_result_is_no_runtime_use_of_the_lemma() {
     let out = elab_lib::main(
-        "Wrap = type { Wrap(inside: Nat) };\n\
-         Two = type { Left, Right(x: Nat) };\n\
-         lemma = function (t: Two, n: Nat) -> Wrap {\n\
+        "Wrap = type { Wrap(inside: Natural) };\n\
+         Two = type { Left, Right(x: Natural) };\n\
+         lemma = function (t: Two, n: Natural) -> Wrap {\n\
          \x20   match t { .Left { .Wrap(n) } .Right(x) { .Wrap(x) } }\n\
          };\n\
-         by_name = function (t: Two, n: Nat, v: u64) -> u64 {\n\
+         by_name = function (t: Two, n: Natural, v: u64) -> u64 {\n\
          \x20   w = lemma(t, n);\n\
          \x20   v\n\
          };\n\
-         by_match = function (t: Two, n: Nat, v: u64) -> u64 {\n\
+         by_match = function (t: Two, n: Natural, v: u64) -> u64 {\n\
          \x20   match lemma(t, n) { .Wrap(inside) { v } }\n\
          };\n",
     );

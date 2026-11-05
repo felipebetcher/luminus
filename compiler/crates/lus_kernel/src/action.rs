@@ -237,7 +237,7 @@ fn binds_cell_in<S: Terms>(kernel: &Kernel<'_, S>, body: TermId) -> Result<bool,
         if matches!(forms::form_of(kernel, at), Some(Form::Cell(_))) {
             return Ok(true);
         }
-        // The checker runs the term of a `const`: the body holds its value
+        // The checker runs the term of a `constant`: the body holds its value
         // form only (`lang.md` 2.15).
         if let Term::Const(_, form) = term {
             todo.push(form);
@@ -367,7 +367,7 @@ fn holds_action<S: Terms>(
                     continue;
                 }
             }
-            // The checker runs the term of a `const`: the body holds its value
+            // The checker runs the term of a `constant`: the body holds its value
             // form only (`lang.md` 2.15).
             Term::Const(_, form) => {
                 todo.push((form, depth, under));
@@ -649,7 +649,7 @@ fn held_at_zero<S: Terms>(
 /// True when a call of `fun`, of type `fun_ty` and kind `kind`, in `cx` is a
 /// call through a function value of a type that takes or gives a value used
 /// once, where it runs (rule 6 of `lang.md` 1.3): a mention of an action, as
-/// a call of an action by its name is. `via = function (ops: const Ops(id),
+/// a call of an action by its name is. `via = function (ops: constant Ops(id),
 /// n: u64) -> … { ops.take(n) }` is an action as the same body with a global
 /// name in place of `ops.take` is. A global is read by the table of
 /// actions. A function value held at `ghost` runs nothing: one of an erased or
@@ -706,7 +706,7 @@ fn off_a_local_held_at_zero<S: Terms>(kernel: &Kernel<'_, S>, cx: &Context, term
     }
 }
 
-/// True when the call of `fun` with `args`, typed already in `cx`, is a term
+/// True when the call of `fun` with `arguments`, typed already in `cx`, is a term
 /// (rule 6 of `lang.md` 1.3): its callee is no action, and every argument
 /// that holds a code address is closed and holds no action. A call through a
 /// function value that is not known is no term; a function held at `ghost` is

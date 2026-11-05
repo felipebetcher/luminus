@@ -2,6 +2,6 @@
 // so there is no field to project, whatever the name. A value of such a type
 // is taken apart with a `match` or a binding. The marker is on the path.
 
-maybe: Option(Nat) = .None;
+maybe: Option(Natural) = .None;
 
-bad: Nat = maybe.value;   //~ ERROR LUS2011
+bad: Natural = maybe.value;   //~ ERROR LUS2011

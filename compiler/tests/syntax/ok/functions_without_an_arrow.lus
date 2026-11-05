@@ -5,20 +5,20 @@
 // or its type, and `()` then anything but `->` or `{` is the type
 // `function ()`. A named `function name () {` has no value.
 
-pub report = function (host: Ref(Host), code: u64) {
+public report = function (host: Pointer(Host), code: u64) {
     puts(host, text = "done");
     exit(host, status = code);
 };
 
-pub start = function begin () {
-    again = function (host: Ref(Host)) { begin(); };
+public start = function begin () {
+    again = function (host: Pointer(Host)) { begin(); };
 };
 
-pub one = function () -> u64 {
+public one = function () -> u64 {
     1
 };
 
-pub Unary = function (a: u64) -> u64;
-pub Action = function (host: Ref(Host));
-pub Thunk = function ();
-pub Make = function () -> u64;
+public Unary = function (a: u64) -> u64;
+public Action = function (host: Pointer(Host));
+public Thunk = function ();
+public Make = function () -> u64;

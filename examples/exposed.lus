@@ -20,7 +20,7 @@ memory = std.memory;
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
     cell: u64 = 7;
-    home = cell.ref;
+    home = cell.pointer;
     // The access to `cell` goes and comes back. Exposed(home) stays in scope,
     // with no name.
     (number) = memory.expose(at = home);
@@ -30,7 +30,7 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     stored = handles[0];
     (back) = memory.from_exposed(a = stored, at = home);
     // `back` is `home`, so the access to `cell` answers the read.
-    value = back.deref;
+    value = back.dereference;
     match value == 7 {
         .Yes { puts(text = "the cell is read through the number"); }
         .No { puts(text = "the cell holds another value"); }

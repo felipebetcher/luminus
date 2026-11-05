@@ -1,5 +1,5 @@
 //! `loop`, and how a recursion ends (`lang.md` 2.14 and 2.8), over the real
-//! library, so that `Accessible`, `nat_well_founded` and `Lt` are the ones the prelude
+//! library, so that `Accessible`, `every_natural_is_accessible` and `NaturalLess` are the ones the prelude
 //! defines.
 //!
 //! Each test writes one file beside `std/` and reads the core term the
@@ -131,15 +131,15 @@ fn body_of(out: &Out, name: &str) -> String {
 
 // ---- structural recursion ---------------------------------------------------
 
-/// A `loop` over a `Nat` state that exits at `.Zero` and goes around at
-/// `.Succ(j)`: every call passes a piece of the state, so the structural check
+/// A `loop` over a `Natural` state that exits at `.Zero` and goes around at
+/// `.Successor(j)`: every call passes a piece of the state, so the structural check
 /// accepts it and no fuel is made (`lang.md` 2.14, step 1).
 const STRUCTURAL_LOOP: &str = "\
-pub walk = function (n: Nat) -> Nat {
-    loop (k: Nat = n) {
+public walk = function (n: Natural) -> Natural {
+    loop (k: Natural = n) {
         match k {
             .Zero { k }
-            .Succ(j) { self(k = j) }
+            .Successor(j) { self(k = j) }
         }
     }
 };
@@ -158,10 +158,10 @@ fn a_structural_loop_takes_no_fuel() {
 
 /// The same for a `function`: a structural one is the function as written.
 const STRUCTURAL_FUNCTION: &str = "\
-pub down = function (n: Nat) -> Nat {
+public down = function (n: Natural) -> Natural {
     match n {
         .Zero { n }
-        .Succ(k) { self(k) }
+        .Successor(k) { self(k) }
     }
 };
 ";
@@ -179,10 +179,10 @@ fn a_structural_function_takes_no_fuel() {
 
 /// A loop over `u64` state: no state goes down structurally, so the checker
 /// finds the measure from the test that leaves and makes the fuel
-/// (`lang.md` 2.14, step 2): a state `Accessible(Nat, Lt, m)` started at `nat_well_founded`,
+/// (`lang.md` 2.14, step 2): a state `Accessible(Natural, NaturalLess, m)` started at `every_natural_is_accessible`,
 /// and `below(_)` at each call.
 const COUNTED_LOOP: &str = "\
-pub count_up = function (upper: u64) -> u64 {
+public count_up = function (upper: u64) -> u64 {
     loop (lower: u64 = 0, upper) {
         .Yes(proof = nonempty) = lower < upper else {
             .No { lower }
@@ -216,12 +216,12 @@ fn a_loop_that_is_not_structural_gets_the_fuel_of_its_measure() {
 /// attempt with no fuel is taken back whole, so the hole is reported once,
 /// with the numbers the second attempt gave it.
 const A_HOLE_IN_A_LOOP_WITH_A_FUEL: &str = "\
-pub count_up = function (upper: u64) -> u64 {
+public count_up = function (upper: u64) -> u64 {
     loop (lower: u64 = 0, upper) {
         .Yes(proof = nonempty) = lower < upper else {
             .No { lower }
         };
-        fact: nat(lower) <= nat(upper) = _;
+        fact: natural(lower) <= natural(upper) = _;
         self(lower = lower + 1, upper)
     }
 };
@@ -299,7 +299,7 @@ fn a_rewind_leaves_no_trace_of_the_first_attempt() {
     assert_eq!(
         goals
             .iter()
-            .filter(|goal| goal.as_str() == "nat(lower) <= nat(upper)")
+            .filter(|goal| goal.as_str() == "natural(lower) <= natural(upper)")
             .count(),
         1,
         "{goals:?}"
@@ -318,16 +318,16 @@ fn a_rewind_leaves_no_trace_of_the_first_attempt() {
 
 /// A `function` whose measure the checker finds: the declared function
 /// keeps its binders and calls an inner `Fix` that takes the fuel, entered
-/// with `nat_well_founded` (`lang.md` 2.14).
+/// with `every_natural_is_accessible` (`lang.md` 2.14).
 const COUNTED_FUNCTION: &str = "\
-pub last = function (index: u64, upper: u64) -> u64 {
+public last = function (index: u64, upper: u64) -> u64 {
     .Yes(proof = more) = index < upper else {
         .No { index }
     };
     self(index = index + 1, upper)
 };
 
-pub use_it = function (n: u64) -> u64 {
+public use_it = function (n: u64) -> u64 {
     last(index = 0, upper = n)
 };
 ";
@@ -342,7 +342,7 @@ fn a_function_that_is_not_structural_calls_an_inner_fix_with_the_fuel() {
         "{body}"
     );
     assert!(
-        body.contains("wf_nat(sub(nat(W64, upper), nat(W64, index)))"),
+        body.contains("wf_nat(sub(natural(Bits64, upper), natural(Bits64, index)))"),
         "{body}"
     );
     assert!(body.contains("below("), "{body}");
@@ -362,7 +362,7 @@ fn a_function_that_is_not_structural_calls_an_inner_fix_with_the_fuel() {
 
 /// The same for a local function, which stays a `Fix` of its own.
 const COUNTED_LOCAL_FUNCTION: &str = "\
-pub outer = function (n: u64) -> u64 {
+public outer = function (n: u64) -> u64 {
     go = function (index: u64) -> u64 {
         .Yes(proof = more) = index < n else {
             .No { index }
@@ -379,7 +379,7 @@ fn a_local_function_keeps_its_fix_around_the_one_with_the_fuel() {
     assert!(out.is_clean(), "{:#?}", out.shown());
     let body = body_of(&out, "outer");
     assert!(
-        body.contains("wf_nat(sub(nat(W64, n), nat(W64, index)))"),
+        body.contains("wf_nat(sub(natural(Bits64, n), natural(Bits64, index)))"),
         "{body}"
     );
     // The declared `Fix` and the inner one that takes the fuel.
@@ -388,11 +388,11 @@ fn a_local_function_keeps_its_fix_around_the_one_with_the_fuel() {
 
 // ---- no proof that it ends ---------------------------------------------------
 
-/// No state goes down structurally, and the one candidate, `nat(n)`, stays
+/// No state goes down structurally, and the one candidate, `natural(n)`, stays
 /// where it is: LUS5005 with the candidate and its counterexample, at the loop
 /// (`lang.md` 2.14, step 3).
 const NO_MEASURE: &str = "\
-pub spin = function (n: u64) -> u64 {
+public spin = function (n: u64) -> u64 {
     loop (n) {
         self(n)
     }
@@ -414,7 +414,7 @@ fn a_loop_with_no_measure_cannot_be_proved_to_end() {
     assert!(
         diag.notes
             .iter()
-            .any(|note| note.message.contains("nat(n) = 0 breaks it")),
+            .any(|note| note.message.contains("natural(n) = 0 breaks it")),
         "{diag:#?}"
     );
     // It stands at the loop.
@@ -424,9 +424,9 @@ fn a_loop_with_no_measure_cannot_be_proved_to_end() {
 
 /// A side of a test that holds a loop leaves when that loop's `self` is its
 /// only call: inside the inner loop `self` names it, not the outer one
-/// (`lang.md` 2.14). So `truncated_difference(2, nat(k))` is a candidate, and goes down.
+/// (`lang.md` 2.14). So `truncated_difference(2, natural(k))` is a candidate, and goes down.
 const AN_INNER_LOOP_ON_THE_SIDE_THAT_LEAVES: &str = "\
-pub f = function (a: u64) -> u64 {
+public f = function (a: u64) -> u64 {
     loop (k: u64 = and(a, b = 1).result) {
         .Yes = k < 2 else {
             .No { loop (i: u64 = and(a, b = 1).result) { .Yes = i < 3 else { .No { i } }; self(i = i + 1) } }
@@ -444,10 +444,10 @@ fn an_inner_loop_on_the_side_that_leaves_keeps_the_test() {
 
 /// A function stands at the first call that does not go down.
 const A_FUNCTION_WITH_NO_MEASURE: &str = "\
-pub bad = function (n: Nat) -> Nat {
+public bad = function (n: Natural) -> Natural {
     match n {
         .Zero { .Zero }
-        .Succ(n1) { self(n) }
+        .Successor(n1) { self(n) }
     }
 };
 ";
@@ -469,7 +469,7 @@ fn a_function_with_no_measure_is_refused_at_its_call() {
 
 /// An `unbounded` loop has no fuel and never unfolds (`lang.md` 2.14).
 const UNBOUNDED: &str = "\
-pub walk = function (n: u64) -> u64 {
+public walk = function (n: u64) -> u64 {
     loop (n) unbounded { self(n) }
 };
 ";
@@ -489,7 +489,7 @@ fn an_unbounded_loop_has_no_fuel_and_is_opaque() {
 /// outer loop from its own tail positions (`lang.md` 2.14): both loops get the
 /// measure of their test, and the jump owes the decrease of the outer one.
 const NESTED: &str = "\
-pub first_zero = function (n: u64, m: u64) -> u64 {
+public first_zero = function (n: u64, m: u64) -> u64 {
     found: u64 = loop rows (i: u64 = 0) {
         .Yes(proof = more_rows) = i < n else { .No { n } };
         loop (j: u64 = 0) {
@@ -523,7 +523,7 @@ fn an_inner_loop_in_tail_position_jumps_to_the_outer_one() {
 /// An inner loop bound to a name is not in tail position, so a call of the
 /// outer label from inside it is no jump (`lang.md` 2.14).
 const NESTED_AND_BOUND: &str = "\
-pub bad = function (n: u64) -> u64 {
+public bad = function (n: u64) -> u64 {
     loop outer (n) unbounded {
         m: u64 = loop (m: u64 = n) unbounded {
             outer(n = m)
@@ -545,10 +545,10 @@ fn a_call_of_the_outer_label_from_a_bound_inner_loop_is_refused() {
 /// A state variable with no `= e` whose record a rebind opened before the
 /// loop (`lang.md` 2.10 and 2.14).
 const A_REBOUND_RECORD_AS_A_FIRST_VALUE: &str = "\
-pub Counter = type { pub Counter(seen: u64, left: u64) };
+public Counter = type { public Counter(seen: u64, left: u64) };
 
-pub walk = function (start: u64, c: Counter) -> u64 {
-    mut c.seen = start;
+public walk = function (start: u64, c: Counter) -> u64 {
+    mutable c.seen = start;
     loop (c) unbounded { c.seen }
 };
 ";
@@ -569,7 +569,7 @@ fn a_state_variable_with_no_value_reads_the_record_a_rebind_opened() {
 /// its type is read with that state as a variable, so it follows the state
 /// from turn to turn, and the loop is structural on it (`lang.md` 2.14).
 const A_WRITTEN_FUEL: &str = "\
-pub count_up = function (count: u64) -> u64 {
+public count_up = function (count: u64) -> u64 {
     loop (i: u64 = 0, fuel = wf_nat(n = sub(count, i))) {
         .Yes(proof = more) = i < count else { .No { i } };
         self(i = i + 1, fuel = fuel.below(_))
@@ -583,7 +583,7 @@ fn a_written_fuel_follows_the_state_before_it() {
     assert!(out.is_clean(), "{:#?}", out.shown());
     let body = body_of(&out, "count_up");
     assert!(
-        body.contains("Acc(Nat, Lt, sub(nat(W64, count), nat(W64, i"),
+        body.contains("Acc(Natural, NaturalLess, sub(natural(Bits64, count), natural(Bits64, i"),
         "{body}"
     );
 }
@@ -592,7 +592,7 @@ fn a_written_fuel_follows_the_state_before_it() {
 
 /// The type of the loop comes from the place it stands in.
 const FROM_THE_PLACE: &str = "\
-pub walk = function (n: u64) -> u64 {
+public walk = function (n: u64) -> u64 {
     loop (k: u64 = n) unbounded { k }
 };
 ";
@@ -611,7 +611,7 @@ fn a_loop_takes_the_type_its_place_asks_for() {
 /// A loop with an exit and no `-> R`, whose value is bound: the type comes
 /// from the exit.
 const INFERRED: &str = "\
-pub walk = function (n: u64) -> u64 {
+public walk = function (n: u64) -> u64 {
     found = loop (k = n) unbounded { k };
     found
 };
@@ -625,7 +625,7 @@ fn a_loop_with_an_exit_and_no_result_type_is_inferred() {
 
 /// A loop with no exit and nothing to take its type from (`lang.md` 2.14).
 const NO_EXIT_AND_NO_TYPE: &str = "\
-pub walk = function (n: u64) -> u64 {
+public walk = function (n: u64) -> u64 {
     found = loop (k: u64 = n) unbounded { self(k) };
     n
 };
@@ -640,11 +640,11 @@ fn a_loop_with_no_exit_and_no_type_cannot_be_inferred() {
 /// An invariant is a state of class `ghost` with no start value: found at the
 /// entry and at every `self`, by unification and by 3.1 (`lang.md` 2.14).
 const INVARIANT: &str = "\
-pub fill = function (m: Nat) -> Nat {
-    loop (k: Nat = m, j: Nat = .Zero, inv: k + j == m) {
+public fill = function (m: Natural) -> Natural {
+    loop (k: Natural = m, j: Natural = .Zero, invariant_holds: k + j == m) {
         match k {
             .Zero { j }
-            .Succ(rest) { self(k = rest, j = .Succ(j)) }
+            .Successor(rest) { self(k = rest, j = .Successor(j)) }
         }
     }
 };
@@ -682,15 +682,15 @@ fn passes(text: &str) -> Vec<String> {
 
 #[test]
 fn a_prelude_with_no_fuel_leaves_the_recursion_to_the_structural_check() {
-    // The prelude of this run states `Nat` and nothing of `lang.md` 2.8, so
+    // The prelude of this run states `Natural` and nothing of `lang.md` 2.8, so
     // no fuel can be made: the recursion elaborates as written, and the
     // structural check is what refuses it.
     let out = elab_lib::main(
         "\
-pub walk = function (n: Nat, m: Nat) -> Nat {
+public walk = function (n: Natural, m: Natural) -> Natural {
     match n {
         .zero { m }
-        .succ(k) { self(m, k) }
+        .successor(k) { self(m, k) }
     }
 };
 ",
@@ -704,7 +704,7 @@ pub walk = function (n: Nat, m: Nat) -> Nat {
 /// A start value sees the states before it, and a state with no `= e`
 /// starts from the variable of its name outside (`lang.md` 2.14).
 const STARTS: &str = "\
-pub walk = function (n: u64, other: u64) -> u64 {
+public walk = function (n: u64, other: u64) -> u64 {
     loop (i: u64 = n, j = i, other) unbounded {
         match i < j {
             .Yes { other }
@@ -729,7 +729,7 @@ fn a_start_value_sees_the_states_before_it() {
 
 /// A state's own name in its start value is the one outside the loop.
 const OWN_NAME: &str = "\
-pub walk = function (x: u64) -> u64 {
+public walk = function (x: u64) -> u64 {
     loop (x: u64 = x, y: u64 = x) unbounded {
         x
     }
@@ -748,7 +748,7 @@ fn a_state_s_own_name_in_its_start_value_is_the_outer_one() {
 /// A state of class `ghost` with no start value is found at the entry and at
 /// every `self` (`lang.md` 2.14).
 const FOUND_STATE: &str = "\
-pub walk = function (count: u64, other: u64) -> u64 {
+public walk = function (count: u64, other: u64) -> u64 {
     loop (x = count, other, same: x == x) unbounded {
         match x < other {
             .Yes { x }
@@ -766,7 +766,7 @@ fn a_ghost_state_with_no_start_value_is_found_at_the_entry_and_at_self() {
 
 /// A label on a loop that nothing mentions (`lang.md` 2.14).
 const LABEL_NEVER_MENTIONED: &str = "\
-pub walk = function (n: u64) -> u64 {
+public walk = function (n: u64) -> u64 {
     loop go(n) unbounded { n }
 };
 ";
@@ -782,14 +782,14 @@ fn a_label_on_a_loop_that_nothing_mentions_is_an_error() {
 /// A function that calls itself by the name a forward declaration gave it
 /// gets its fuel as one that calls itself by `self` (`lang.md` 2.2 and 2.8).
 const THROUGH_A_FORWARD_DECLARATION: &str = "\
-pub count: function (n: u64) -> u64;
+public count: function (n: u64) -> u64;
 
-pub count = function (n: u64) -> u64 {
+public count = function (n: u64) -> u64 {
     .Yes(proof = more) = 0 < n else { .No { 0 } };
     count(n = n / 2)
 };
 
-pub use_it = function (n: u64) -> u64 { count(n) };
+public use_it = function (n: u64) -> u64 { count(n) };
 ";
 
 #[test]
@@ -803,14 +803,14 @@ fn a_recursion_through_a_forward_declaration_gets_a_fuel() {
 }
 
 /// A `loop` that never ends in the default of a parameter, and one in the
-/// type of an `extern`: each owes its end (`lang.md` 2.8).
+/// type of an `external`: each owes its end (`lang.md` 2.8).
 const IN_A_DEFAULT: &str = "\
-pub f = function (x: u64, k: Nat = loop (n: Nat = .Succ(.Zero)) { self(n = n) }) -> u64 { x };
+public f = function (x: u64, k: Natural = loop (n: Natural = .Successor(.Zero)) { self(n = n) }) -> u64 { x };
 ";
 
 const IN_AN_EXTERN: &str = "\
-pub zero: Nat = .Zero;
-extern g: function (x: u64, p: Equal(zero, loop (i: u64 = 0) { self(i) })) -> u64;
+public zero: Natural = .Zero;
+external g: function (x: u64, p: Equal(zero, loop (i: u64 = 0) { self(i) })) -> u64;
 ";
 
 #[test]
@@ -826,14 +826,14 @@ fn a_loop_that_never_ends_in_a_default_or_a_declared_type_is_refused() {
 /// The same loop with a measure, in a default: it gets its fuel, and a caller
 /// that leaves the argument out is checked with it.
 const A_MEASURE_IN_A_DEFAULT: &str = "\
-pub f = function (x: u64, k: Nat = loop (n: Nat = .Succ(.Succ(.Zero))) {
+public f = function (x: u64, k: Natural = loop (n: Natural = .Successor(.Successor(.Zero))) {
     match n {
         .Zero { n }
-        .Succ(m) { self(n = half(n)) }
+        .Successor(m) { self(n = half(n)) }
     }
 }) -> u64 { x };
 
-pub use_f = function (x: u64) -> u64 { f(x) };
+public use_f = function (x: u64) -> u64 { f(x) };
 ";
 
 #[test]
@@ -841,17 +841,17 @@ fn a_loop_with_a_measure_in_a_default_gets_its_fuel() {
     let out = run(A_MEASURE_IN_A_DEFAULT);
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert_eq!(passes(A_MEASURE_IN_A_DEFAULT), Vec::<String>::new());
-    assert_eq!(out.goals(), vec!["half(Succ(m)) < Succ(m)"]);
+    assert_eq!(out.goals(), vec!["half(Successor(m)) < Successor(m)"]);
 }
 
 /// A loop that never ends, in the type of a proof the body gives: the
-/// comparison of `.Refl` with that type would unfold it for ever. It is the
+/// comparison of `.Reflexivity` with that type would unfold it for ever. It is the
 /// loop's end that is owed (`lang.md` 2.14).
 const FORCED_IN_THE_BODY: &str = "\
 zero: u64 = 0;
 
-pub f = function (x: u64) -> u64 {
-    p: zero == loop (i: u64 = x) { self(i) } = .Refl;
+public f = function (x: u64) -> u64 {
+    p: zero == loop (i: u64 = x) { self(i) } = .Reflexivity;
     x
 };
 ";
@@ -863,18 +863,18 @@ fn a_loop_that_never_ends_forced_by_the_body_is_refused_for_its_end() {
 }
 
 /// A function whose measure the checker found computes at closed
-/// arguments: its fuel starts from `nat_well_founded`, and `acc_below` of the prelude
+/// arguments: its fuel starts from `every_natural_is_accessible`, and `every_natural_below_is_accessible` of the prelude
 /// gives the `Accessible` of each next turn by taking the number apart, never the
 /// proof a hole gave (`lang.md` 2.14).
 const AN_INFERRED_MEASURE_COMPUTES: &str = "\
-bits = function (n: Nat) -> Nat {
+bits = function (n: Natural) -> Natural {
     match n {
         .Zero { 0 }
-        .Succ(m) { .Succ(self(half(m))) }
+        .Successor(m) { .Successor(self(half(m))) }
     }
 };
 
-two: bits(5) == 2 = .Refl;
+two: bits(5) == 2 = .Reflexivity;
 
 count = function (from: u64) -> u64 {
     loop (i: u64 = from, k: u64 = 0) {
@@ -883,7 +883,7 @@ count = function (from: u64) -> u64 {
     }
 };
 
-one: count(from = 0) == 1 = .Refl;
+one: count(from = 0) == 1 = .Reflexivity;
 ";
 
 #[test]
@@ -898,29 +898,29 @@ fn a_recursion_with_an_inferred_measure_computes_at_closed_arguments() {
 const MENTIONS_ONE_THAT_FAILED: &str = "\
 bad = function (x: u64) -> u64 { loop (i: u64 = x) { self(i) } };
 
-p: bad(x = 3) == 3 = .Refl;
+p: bad(x = 3) == 3 = .Reflexivity;
 ";
 
 /// A write in the body to a local from outside with no address, whole or a
 /// field of it, is a rebinding that the next turn would not see
 /// (`lang.md` 2.14 "Writes"): LUS4023, which says to carry it as a state.
 const REBOUND_IN_THE_BODY: &str = "\
-pub last = function (x: u64) -> u64 {
+public last = function (x: u64) -> u64 {
     y = x;
     loop (i: u64 = 0) {
         .Yes = i < 3 else { .No { y } };
-        mut y = i;
+        mutable y = i;
         self(i = i + 1)
     }
 };
 
-pub Pair = type { pub Pair(left: u64, right: u64) };
+public Pair = type { public Pair(left: u64, right: u64) };
 
-pub field = function (x: u64) -> u64 {
+public field = function (x: u64) -> u64 {
     p = Pair.Pair(left = x, right = x);
     loop (i: u64 = 0) {
         .Yes = i < 3 else { .No { p.left } };
-        mut p.left = i;
+        mutable p.left = i;
         self(i = i + 1)
     }
 };
@@ -949,12 +949,12 @@ fn a_local_from_outside_rebound_in_the_body_is_refused() {
 /// the loop found it, and that hole fails: the cell holds what the turn
 /// wrote.
 const A_CELL_WRITTEN_WITH_NO_STATE: &str = "\
-pub last = function (a: u64) -> u64 {
+public last = function (a: u64) -> u64 {
     x: u64 = a;
-    at = x.ref;
+    at = x.pointer;
     loop (i: u64 = 0) {
         .Yes = i < 3 else { .No { i } };
-        mut x = i;
+        mutable x = i;
         self(i = i + 1)
     }
 };
@@ -978,19 +978,19 @@ fn a_cell_written_in_the_body_with_no_state_for_its_access_is_refused() {
 const A_CELL_WRITTEN_WITH_ITS_ACCESS_AS_A_STATE: &str = "\
 (Access) = std.memory;
 
-pub last = function (a: u64) -> (by_name: u64, by_address: u64) {
+public last = function (a: u64) -> (by_name: u64, by_address: u64) {
     x: u64 = a;
-    at = x.ref;
-    done: (held: ghost u64, access: Access(x.ref, held)) = loop (
+    at = x.pointer;
+    done: (held: ghost u64, access: Access(x.pointer, held)) = loop (
         i: u64 = 0,
         held: ghost u64 = a,
-        access: Access(x.ref, held),
+        access: Access(x.pointer, held),
     ) {
         .Yes = i < 3 else { .No { } };
-        mut x = i;
+        mutable x = i;
         self(i = i + 1)
     };
-    by_address = at.deref;
+    by_address = at.dereference;
     (by_name = x, by_address)
 };
 ";
@@ -1007,13 +1007,13 @@ fn a_cell_written_in_the_body_with_its_access_as_a_state_is_written() {
 /// An address from outside written whole in the body is a rebinding, as
 /// any other local is: a write through it would be a path from it.
 const AN_ADDRESS_REBOUND_IN_THE_BODY: &str = "\
-(Ref) = std.memory;
+(Pointer) = std.memory;
 
-pub last = function (a: u64, r: Ref(u64), s: Ref(u64)) -> u64 {
+public last = function (a: u64, r: Pointer(u64), s: Pointer(u64)) -> u64 {
     t = r;
     loop (i: u64 = and(a, b = 1).result) {
         .Yes = i < 2 else { .No { i } };
-        mut t = s;
+        mutable t = s;
         self(i = i + 1)
     }
 };
@@ -1034,11 +1034,11 @@ fn an_address_from_outside_rebound_in_the_body_is_refused() {
 /// the token the loop holds from turn to turn, so the one the call gives
 /// back is what the `self` finds (`lang.md` 2.14 "Tokens").
 const A_CAPTURED_TOKEN_USED_BY_ITS_NAME: &str = "\
-pub Mark = tracked type { Mark };
+public Mark = tracked type { Mark };
 
 pass = tracked function (mark: Mark) -> (mark: Mark) { (mark) };
 
-pub f = function (a: u64, mark: Mark) -> (got: u64, mark: Mark) {
+public f = function (a: u64, mark: Mark) -> (got: u64, mark: Mark) {
     got: u64 = loop (i: u64 = and(a, b = 1).result) {
         .Yes = i < 3 else { .No { i } };
         pass(mark = mark);
@@ -1056,7 +1056,7 @@ fn a_captured_token_used_by_its_name_is_the_one_the_loop_holds() {
 
 /// The same value carried as a state is what the next turn sees.
 const CARRIED_AS_A_STATE: &str = "\
-pub last = function (x: u64) -> u64 {
+public last = function (x: u64) -> u64 {
     loop (i: u64 = 0, y: u64 = x) {
         .Yes = i < 3 else { .No { y } };
         self(i = i + 1, y = i)
@@ -1090,7 +1090,7 @@ fn a_definition_that_cannot_be_proved_to_end_is_never_unfolded() {
 const LOOPS_THAT_ARE_ACTIONS: &str = "\
 Pend = tracked type { Mk };
 
-pub carries = function (x: u64) -> u64 {
+public carries = function (x: u64) -> u64 {
     b = Pend.Mk;
     done: (n: u64, b: Pend) = loop (i: u64 = 0, b: Pend) {
         .Yes = i < 2 else { .No { (n = i, b = b) } };
@@ -1100,7 +1100,7 @@ pub carries = function (x: u64) -> u64 {
     done.n
 };
 
-pub gives = function (x: u64) -> u64 {
+public gives = function (x: u64) -> u64 {
     done: (n: u64, b: Pend) = loop (i: u64 = 0) {
         .Yes = i < 2 else { .No { (n = i, b = Pend.Mk) } };
         self(i = i + 1)

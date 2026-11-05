@@ -46,15 +46,15 @@ const A_PATTERN: &str = "a pattern";
 /// How `expected` names a statement.
 const A_STATEMENT: &str = "a statement";
 /// What a pattern that starts with `[` is told, wherever it stands.
-const NO_LIST_PATTERN: &str = "`[a, ..rest]` is not a pattern: write `.Cons(a, rest)`";
+const NO_LIST_PATTERN: &str = "`[a, ..rest]` is not a pattern: write `.Prepend(a, rest)`";
 /// What a path in a pattern is told, wherever it stands but at the head of a
 /// binding.
-const A_PATH_IS_NO_PATTERN: &str = "a path is not a pattern: a write is `mut x.f = e`";
+const A_PATH_IS_NO_PATTERN: &str = "a path is not a pattern: a write is `mutable x.f = e`";
 /// What a write with no path before its `=` is told.
 const A_WRITE_TARGET: &str = "a write goes to a path: a name and its steps";
-/// What `.ref` among the steps of a write is told: it makes an address, and
+/// What `.pointer` among the steps of a write is told: it makes an address, and
 /// a write goes to a cell.
-const REF_IN_A_WRITE: &str = "`.ref` is no step of a write: a write goes to a place";
+const REF_IN_A_WRITE: &str = "`.pointer` is no step of a write: a write goes to a place";
 /// How `expected` names a constructor, in the body of a `type`.
 const A_CONSTRUCTOR: &str = "a constructor";
 
@@ -122,7 +122,7 @@ pub(crate) struct Bail;
 /// A parse that gives a node, or that reported an error and stopped.
 pub(crate) type Parsed<T> = Result<T, Bail>;
 
-/// Where a statement or a `pub` was written, for LUS0005.
+/// Where a statement or a `public` was written, for LUS0005.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Place {
     /// Outside every block.
@@ -174,7 +174,7 @@ struct Parser<'a> {
     /// enough there, and both a statement and the block it is in would
     /// otherwise report it.
     reported_at_end: bool,
-    /// The index of the first token of the type of the `extern` being read:
+    /// The index of the first token of the type of the `external` being read:
     /// a `function` that starts there declares a C function, and only it
     /// may take `...` (`lang.md` 5).
     extern_type: Option<usize>,

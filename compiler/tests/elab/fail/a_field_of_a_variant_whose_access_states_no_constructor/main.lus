@@ -2,10 +2,10 @@
 // states. Outside a `match` on the address nothing states one (lang.md
 // 2.10).
 
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
 State = type { Idle, Counting(count: u64) };
 
-peek = function (at: Ref(State), old: ghost State, access: Access(at, old, part = _)) -> (count: u64, access) {
+peek = function (at: Pointer(State), old: ghost State, access: Access(at, old, part = _)) -> (count: u64, access) {
     (count = at.count)   //~ ERROR LUS2011
 };

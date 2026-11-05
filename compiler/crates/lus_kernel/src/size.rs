@@ -254,7 +254,7 @@ pub enum Scalar {
     Number(bool),
     /// A byte.
     Byte,
-    /// The address of a cell, a `Ref`.
+    /// The address of a cell, a `Pointer`.
     Address,
     /// The address of the block of a thread, a `Thread`. It is written as an
     /// address.
@@ -349,7 +349,7 @@ impl Niche {
 }
 
 /// The niche of the layout `laid` (`lang.md` section 5). An address of a
-/// `Ref` or of a `Thread` is never 0. The tag of the tag shape holds no
+/// `Pointer` or of a `Thread` is never 0. The tag of the tag shape holds no
 /// number past the last constructor. The scalar of the niche shape holds the
 /// values it took and those it held. An integer that the proofs of its
 /// record bound holds what they leave ([`proven`]). A record has the niche
@@ -509,7 +509,7 @@ enum Declared {
     Unaligned,
     Thread,
     /// The bytes of a string, which have no size of their own and are held
-    /// behind a `Ref`.
+    /// behind a `Pointer`.
     Str,
 }
 
@@ -594,7 +594,7 @@ pub fn check_table<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result
 /// `layout(ty)` as conversion computes it (`lang.md` 2.10): the value of
 /// `Layout` that section 5 gives the type, or `None` where the call is stuck.
 /// It is computed one former at a time. An array and an `Unaligned` give the
-/// layout of what they hold as a call of `layout`, whatever it is; a `Ref`, a
+/// layout of what they hold as a call of `layout`, whatever it is; a `Pointer`, a
 /// `Thread`, a byte, an integer of a closed sign and width and a function
 /// that runs are one scalar whatever their arguments. A record is laid out
 /// where the layout of each of its fields is known, and a `type` of several
@@ -662,7 +662,7 @@ pub(crate) fn layout_value<S: Terms>(
 /// # Cost
 ///
 /// One [`whnf`] of `ty`. An array and an `Unaligned` are constant time. Any
-/// other type costs one [`closed_laid`], to its budget, and one [`fields_of`],
+/// other type costs one [`closed_laid`], to its budget, and one [`assembled_bits_give_back_their_fields`],
 /// which evaluates the type of each field and projects each field of the value:
 /// linear in the fields. A type of several constructors also wraps the record
 /// once for each constructor before the one chosen, and each wrapper writes the
@@ -897,9 +897,9 @@ pub(crate) fn lane_count<S: Terms>(
 }
 
 /// A scalar seen through its layout (`lang.md` 2.10): an integer is
-/// `integer_bytes` of it, a float `digits` of its bits, a `Byte` the list
+/// `machine_integer_bytes` of it, a float `digits` of its bits, a `Byte` the list
 /// of that one byte, and an address
-/// `at: Ref(T)` is `address_rep(T, at)`, its number, the size of a cell of
+/// `at: Pointer(T)` is `address_rep(T, at)`, its number, the size of a cell of
 /// `T` and its pieces. No rule gives the view of another scalar.
 fn scalar_rep<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, value: &Value) -> Option<Value> {
     let builtins = kernel.signature.builtins();
@@ -1293,7 +1293,7 @@ fn in_program<S: Terms>(
 /// they are declared.
 pub(crate) type Constructors = (Vec<Value>, Vec<CtorId>);
 
-/// The parameters and the constructors of the type `id` applied to `args`.
+/// The parameters and the constructors of the type `id` applied to `arguments`.
 /// `None` when the former is short of arguments.
 ///
 /// # Cost
@@ -1302,7 +1302,7 @@ pub(crate) type Constructors = (Vec<Value>, Vec<CtorId>);
 ///
 /// # Called by
 ///
-/// [`untagged`], [`built_alone`], [`fields_of`], [`lay`],
+/// [`untagged`], [`built_alone`], [`assembled_bits_give_back_their_fields`], [`lay`],
 /// `crate::cells::named_at`.
 pub(crate) fn constructors<S: Terms>(
     kernel: &Kernel<'_, S>,
@@ -1954,7 +1954,7 @@ fn record_layout<S: Terms>(
     )))
 }
 
-/// Whether `ty` is an unsigned integer type, `Integer(.Unsigned, width)`.
+/// Whether `ty` is an unsigned integer type, `MachineInteger(.Unsigned, width)`.
 fn unsigned<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
     let ty = whnf(kernel, ty)?;
     let ValueKind::Global(id, spine) = ty.kind() else {
@@ -1980,12 +1980,12 @@ fn unsigned<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Re
 /// The values that the field at `field` of the record whose fields are
 /// `list`, an unsigned integer of `bits` bits, holds by the proofs of the
 /// record (`lang.md` section 5): `lo ..= hi`, with no wrap. A field after it
-/// whose type is written in the declaration as `Lt(nat(f), c)`,
-/// `Le(nat(f), c)`, `Lt(c, nat(f))` or `Le(c, nat(f))`, `f` that field and `c`
+/// whose type is written in the declaration as `NaturalLess(natural(f), c)`,
+/// `NaturalLessOrEqual(natural(f), c)`, `NaturalLess(c, natural(f))` or `NaturalLessOrEqual(c, natural(f))`, `f` that field and `c`
 /// a numeral, leaves `0 ..= c - 1`, `0 ..= c`, `c + 1 ..= 2^bits - 1` or
-/// `c ..= 2^bits - 1`, and several leave what they all leave. `Lt` and `Le`
-/// are of class `ghost`, so such a field is held at `ghost`. `Lt` is its definition;
-/// `Le` is the type former, or the global a source `Le` is ([`names_le`]).
+/// `c ..= 2^bits - 1`, and several leave what they all leave. `NaturalLess` and `NaturalLessOrEqual`
+/// are of class `ghost`, so such a field is held at `ghost`. `NaturalLess` is its definition;
+/// `NaturalLessOrEqual` is the type former, or the global a source `NaturalLessOrEqual` is ([`names_le`]).
 ///
 /// Only the declaration is read, as it is written: a bound that is a
 /// parameter of the type, or that only a value put in would make a numeral,
@@ -2046,8 +2046,8 @@ enum Bound {
 }
 
 /// The bound the declared type `ty` gives the field `f` that stands at `ix`
-/// from it: `ty` is `Lt(nat(f), c)`, `Le(nat(f), c)`, `Lt(c, nat(f))` or
-/// `Le(c, nat(f))` as written, `c` a numeral (`lang.md` section 5). `None`
+/// from it: `ty` is `NaturalLess(natural(f), c)`, `NaturalLessOrEqual(natural(f), c)`, `NaturalLess(c, natural(f))` or
+/// `NaturalLessOrEqual(c, natural(f))` as written, `c` a numeral (`lang.md` section 5). `None`
 /// where it is no such type.
 fn bound<S: Terms>(kernel: &Kernel<'_, S>, ty: TermId, ix: Ix) -> Option<Bound> {
     let store = kernel.store;
@@ -2067,7 +2067,7 @@ fn bound<S: Terms>(kernel: &Kernel<'_, S>, ty: TermId, ix: Ix) -> Option<Bound> 
         Some(Term::Nat(id)) => store.nat(id).cloned(),
         _ => None,
     };
-    // `nat(width, f)`, whatever the width the declaration gives.
+    // `natural(width, f)`, whatever the width the declaration gives.
     let names_field = |term: TermId| {
         let Some(Term::App(head, args)) = store.term(term) else {
             return false;
@@ -2090,8 +2090,8 @@ fn bound<S: Terms>(kernel: &Kernel<'_, S>, ty: TermId, ix: Ix) -> Option<Bound> 
     None
 }
 
-/// Whether `term`, as written, names the type former `Le` of the prelude:
-/// the former itself, or the global a source `Le` is, whose body is the
+/// Whether `term`, as written, names the type former `NaturalLessOrEqual` of the prelude:
+/// the former itself, or the global a source `NaturalLessOrEqual` is, whose body is the
 /// former, bare or applied to every binder of a function around it, in order
 /// (`lang.md` section 5).
 fn names_le<S: Terms>(kernel: &Kernel<'_, S>, term: Term) -> bool {

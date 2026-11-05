@@ -39,7 +39,7 @@ codes! {
     STRING_NOT_CLOSED = 3, "a string is not closed";
     /// A backslash in a string that names no escape.
     UNKNOWN_ESCAPE = 4, "an unknown escape in a string";
-    /// A statement that this place does not take, such as `pub` in a block or
+    /// A statement that this place does not take, such as `public` in a block or
     /// in a pattern below the top level.
     STATEMENT_NOT_ALLOWED = 5, "a statement that is not allowed here";
     /// Nesting that passes the depth the parser accepts.
@@ -50,18 +50,18 @@ codes! {
     IMPORT_CYCLE = 1003, "modules form a cycle";
     /// A name that is not in scope.
     UNKNOWN_NAME = 1004, "unknown name";
-    /// A name of another module that is not `pub`.
+    /// A name of another module that is not `public`.
     NAME_NOT_PUB = 1005, "a name is not pub";
     /// A forward declaration that no definition follows.
     FORWARD_DECLARATION_HAS_NO_DEFINITION = 1006, "a forward declaration has no definition";
     /// A name that two statements define.
     NAME_DEFINED_TWICE = 1007, "a name is defined twice";
-    /// A definition that is `pub` where its declaration is not, or the reverse.
+    /// A definition that is `public` where its declaration is not, or the reverse.
     PUB_DISAGREES = 1009, "a definition and its forward declaration disagree on pub";
     /// A module where a type is asked: a module has no type that can be written.
     MODULE_WHERE_A_TYPE_IS_ASKED = 1010, "a module or a root where a type or a value is asked";
-    /// The type of a `pub` definition or constructor that mentions a private one.
-    PUB_SIGNATURE_MENTIONS_A_PRIVATE_NAME = 1011, "a `pub` signature mentions a private name";
+    /// The type of a `public` definition or constructor that mentions a private one.
+    PUB_SIGNATURE_MENTIONS_A_PRIVATE_NAME = 1011, "a `public` signature mentions a private name";
     /// A label after `function`, `type` or `loop` that nothing nested mentions.
     LABEL_NEVER_MENTIONED = 1012, "a label is never mentioned";
     /// Two roots of the command line with one name, or one directory named twice.
@@ -100,7 +100,7 @@ codes! {
     OPERATOR_CANNOT_BE_USED_HERE = 2016, "an operator cannot be used here";
     /// A declared type or former that writes bare `Type` and not its class.
     DECLARATION_WRITES_BARE_TYPE = 2017, "a declaration writes bare `Type`";
-    /// A mark or `const` that does not fit its type, repeats what the type
+    /// A mark or `constant` that does not fit its type, repeats what the type
     /// says, or stands inside a larger type.
     PREFIX_DOES_NOT_FIT = 2018, "a prefix that does not fit, says nothing, or stands inside a larger type";
     /// A type given to a binder of a marked sort, `free Type`, `linear Type`,
@@ -126,21 +126,21 @@ codes! {
     /// that has none.
     BLOCK_HAS_A_VALUE = 2027, "a block has a value, and none is expected here";
     /// A term of runtime code that mentions no runtime variable and is not a
-    /// value form, written without `const`.
-    CLOSED_COMPUTATION_WITHOUT_CONST = 2028, "a closed computation without `const`";
-    /// A `const` whose term does not reduce to a value form.
-    CONST_IS_STUCK = 2029, "a `const` is stuck";
+    /// value form, written without `constant`.
+    CLOSED_COMPUTATION_WITHOUT_CONST = 2028, "a closed computation without `constant`";
+    /// A `constant` whose term does not reduce to a value form.
+    CONST_IS_STUCK = 2029, "a `constant` is stuck";
     /// A key given a term that mentions a runtime variable.
     KEY_NOT_CLOSED = 2030, "a key or a constant given a term that is not closed";
     /// A declared or top-level value whose type is used once: of class `linear`
     /// or `tracked`.
     TOP_LEVEL_VALUE_OF_CLASS_ONE = 2031, "a declared value that nothing can give";
     /// A binding whose name is already bound in its scope: a change is
-    /// written `mut x = e`, and there is no shadowing.
+    /// written `mutable x = e`, and there is no shadowing.
     NAME_ALREADY_BOUND = 2032, "a binding takes a name already in scope";
-    /// A function whose result is `const` with a binder declared `linear` or `free`
+    /// A function whose result is `constant` with a binder declared `linear` or `free`
     /// that is not.
-    CHECKER_FUNCTION_WITH_A_RUNTIME_BINDER = 2033, "a function the checker runs has a binder in the program that is not `const`";
+    CHECKER_FUNCTION_WITH_A_RUNTIME_BINDER = 2033, "a function the checker runs has a binder in the program that is not `constant`";
     /// A write to a constant, or a call of a function the checker runs,
     /// under a `match` on a runtime value or inside a loop that runs.
     CONSTANT_WRITTEN_ON_A_RUNTIME_PATH = 2034, "a write to a constant, or a call the checker runs, on a path that depends on the input";
@@ -152,11 +152,11 @@ codes! {
     /// A `type` whose parameter and field have one name: a parameter left
     /// out of the type is reached by its name, as a field is.
     PARAMETER_AND_FIELD_SHARE_A_NAME = 2037, "a parameter and a field of a type share a name";
-    /// A `.ref` on an expression that has no address.
-    REF_OF_NO_PLACE = 2038, "`.ref` or an index on what is no place";
+    /// A `.pointer` on an expression that has no address.
+    REF_OF_NO_PLACE = 2038, "`.pointer` or an index on what is no place";
     /// A part literal `m/n` whose `m` or `n` is zero.
     PART_WRITTEN_WITH_A_ZERO = 2039, "a part written with a zero";
-    /// A `mut` on a name that no write changes: a top-level definition.
+    /// A `mutable` on a name that no write changes: a top-level definition.
     WRITE_TO_A_TOP_LEVEL_NAME = 2040, "a write to a top-level definition";
     /// A mention of `main` other than its definition: a call of it, `self`
     /// inside it, or its name as a value.
@@ -174,7 +174,7 @@ codes! {
     /// constructors, or of fields that are not claims, or a field of a
     /// proof whose type is no claim (rule 4 of `lang.md` 1.3).
     DATA_FROM_A_PROOF = 2045, "data taken out of a proof";
-    /// A function of `Nat` or of `Int`, a claim, or `nat` or `int` of an
+    /// A function of `Natural` or of `Integer`, a claim, or `natural` or `integer` of an
     /// operand, written by name where an operator writes it (`lang.md`
     /// 2.12).
     WRITE_THE_OPERATOR = 2046, "a name written where an operator is the spelling";
@@ -203,7 +203,7 @@ codes! {
     /// A lambda or a local function whose body mentions a runtime variable
     /// from outside it.
     CAPTURES_A_RUNTIME_VARIABLE = 4004, "a lambda or a local function captures a runtime variable";
-    /// A read of a cell whose content is `.Uninit`, or not known to be full.
+    /// A read of a cell whose content is `.Uninitialized`, or not known to be full.
     CELL_NOT_FULL = 4005, "a read of a cell that is not full";
     /// A cell that holds a value of class `linear` where it ends, at `}` or at
     /// `deallocate`, or where a write would drop that value.
@@ -211,9 +211,9 @@ codes! {
     /// Two addresses, or two indices of one array, that the checker proves
     /// neither the same nor apart.
     INDICES_NEITHER_EQUAL_NOR_APART = 4008, "two addresses neither the same nor apart";
-    /// A write `mut x = e` on a local with no address whose `e` has another
+    /// A write `mutable x = e` on a local with no address whose `e` has another
     /// layout than the local.
-    MUT_TYPE_DOES_NOT_FIT = 4016, "a `mut` writes a value of another layout";
+    MUT_TYPE_DOES_NOT_FIT = 4016, "a `mutable` writes a value of another layout";
     /// A request for a token that no candidate in scope answers.
     NO_ACCESS_HERE = 4018, "there is no access here";
     /// Part 1 of an access asked where less is held, at a write, at the end
@@ -272,17 +272,17 @@ codes! {
     DEFINITION_CALLS_ITSELF_AT_A_LARGER_TYPE = 6004, "a definition calls itself at a larger type";
     /// A `main` whose type is not `function (host: Host) -> (host)`.
     MAIN_HAS_THE_WRONG_TYPE = 6005, "`main` has the wrong type";
-    /// An `extern` symbol that two declarations, or two instances of one
+    /// An `external` symbol that two declarations, or two instances of one
     /// generic declaration, give different C types.
-    EXTERN_SYMBOL_HAS_TWO_C_TYPES = 6006, "an `extern` symbol has two C types";
+    EXTERN_SYMBOL_HAS_TWO_C_TYPES = 6006, "an `external` symbol has two C types";
     /// `LUS6008`: a generic body reads or matches on a binder an instance erases.
     ERASED_AT_AN_INSTANCE = 6008, "an instance erases a binder the generic body reads or matches on";
     /// A declared `free Type` or `linear Type` that the backend's table does not have.
     DECLARED_TYPE_UNKNOWN_TO_THE_BACKEND = 6009, "a declared type in the program that the backend does not know";
-    /// An `extern` symbol whose argument or result is an array by value,
+    /// An `external` symbol whose argument or result is an array by value,
     /// which C has no form of.
     ARRAY_TO_C_BY_VALUE = 6010, "an array crosses to C by value";
-    /// An `extern` symbol whose argument or result holds a code address,
+    /// An `external` symbol whose argument or result holds a code address,
     /// which C would call with its own convention.
     CODE_TO_C = 6011, "a code address crosses to C";
     /// A declared C function written with `...` that takes after it what C
@@ -290,7 +290,7 @@ codes! {
     VARIADIC_TAKES_WHAT_C_DOES_NOT_PASS = 6013, "a C function with `...` takes what C does not pass there";
     /// A declared C function named where a function value is asked.
     C_FUNCTION_AS_A_VALUE = 6014, "a declared C function is used as a function value";
-    /// An `extern` symbol whose argument or result holds a vector, which no
+    /// An `external` symbol whose argument or result holds a vector, which no
     /// C prototype carries.
     VECTOR_TO_C = 6015, "a vector crosses to C";
     /// A definition the checker accepted and the kernel, the second checker
@@ -301,8 +301,8 @@ codes! {
     /// The compiler found its own data wrong, or a hole of section 3.1
     /// passed the compiler's budget of work.
     INTERNAL_ERROR = 9003, "an error inside the compiler";
-    /// A `const` whose evaluation passed the step limit of the checker.
-    CONST_EVALUATION_CUT_SHORT = 9005, "the evaluation of a `const` was cut short";
+    /// A `constant` whose evaluation passed the step limit of the checker.
+    CONST_EVALUATION_CUT_SHORT = 9005, "the evaluation of a `constant` was cut short";
     /// A goal on the content of an array that split on more undecided
     /// equalities of indices than the checker takes, a request for a token
     /// whose address is stuck on more scrutinees than it takes, a request

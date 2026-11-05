@@ -4,7 +4,7 @@
 // the view states, and once the content is gone no access holds it.
 // With no access stating the content, the address is of the some-type.
 
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 (TaskCell) = std.driver;
 memory = std.memory;
 
@@ -13,39 +13,39 @@ echo = async function (n: u64) -> u64 { n };
 Parent = type { Parent(count: u64, slot: TaskCell(F = echo)) };
 
 // While the access states the content, the view reads the cell.
-while_held = function (at: Ref(Parent), value: ghost TaskCell(F = echo), whole: Access(at.slot.ref, .Init(value)))
+while_held = function (at: Pointer(Parent), value: ghost TaskCell(F = echo), whole: Access(at.slot.pointer, .Initialized(value)))
     -> (whole) {
-    child: Ref(TaskCell(echo, value.args)) = at.slot.ref;
-    (got = result) = memory.read(at = child.result.ref);
+    child: Pointer(TaskCell(echo, value.arguments)) = at.slot.pointer;
+    (got = result) = memory.read(at = child.result.pointer);
 };
 
-// Once the result is moved out through the view, its access says `.Uninit`:
+// Once the result is moved out through the view, its access says `.Uninitialized`:
 // the access through the view holds no value there, and a read is refused.
-after_emptied = function (at: Ref(Parent), value: ghost TaskCell(F = echo), whole: Access(at.slot.ref, .Init(value))) {
-    child: Ref(TaskCell(echo, value.args)) = at.slot.ref;
-    (got = old) = memory.move_out(at = child.result.ref);
-    (got = again) = memory.read(at = child.result.ref);   //~ ERROR LUS2002
+after_emptied = function (at: Pointer(Parent), value: ghost TaskCell(F = echo), whole: Access(at.slot.pointer, .Initialized(value))) {
+    child: Pointer(TaskCell(echo, value.arguments)) = at.slot.pointer;
+    (got = old) = memory.move_out(at = child.result.pointer);
+    (got = again) = memory.read(at = child.result.pointer);   //~ ERROR LUS2002
 };
 
-// The slot written back to `.Uninit`: the accesses to the fields are mended
+// The slot written back to `.Uninitialized`: the accesses to the fields are mended
 // into the access to the whole cell, at the some-type. The content the view
 // stated is gone: a read through the address viewed finds an empty cell. An
 // empty cell is one of the full type at any parameters, so a write through it
 // is a write of the empty cell at those (lang.md 2.10).
-emptied = function (at: Ref(TaskCell(F = echo)), access: Access(at, .Uninit)) -> (access) { };
+emptied = function (at: Pointer(TaskCell(F = echo)), access: Access(at, .Uninitialized)) -> (access) { };
 
-after_written_back = function (at: Ref(Parent), value: ghost TaskCell(F = echo), whole: Access(at.slot.ref, .Init(value)))
-    -> (whole: Access(at.slot.ref, .Uninit)) {
-    child: Ref(TaskCell(echo, value.args)) = at.slot.ref;
-    memory.move_out(at = child.header.ref);
-    memory.move_out(at = child.result.ref);
-    memory.move_out(at = child.frame.state.ref);
-    memory.move_out(at = child.frame.slots.ref);
-    emptied(at = at.slot.ref);
-    (got = gone) = memory.read(at = child.header.ref);   //~ ERROR LUS2002
+after_written_back = function (at: Pointer(Parent), value: ghost TaskCell(F = echo), whole: Access(at.slot.pointer, .Initialized(value)))
+    -> (whole: Access(at.slot.pointer, .Uninitialized)) {
+    child: Pointer(TaskCell(echo, value.arguments)) = at.slot.pointer;
+    memory.move_out(at = child.header.pointer);
+    memory.move_out(at = child.result.pointer);
+    memory.move_out(at = child.frame.state.pointer);
+    memory.move_out(at = child.frame.slots.pointer);
+    emptied(at = at.slot.pointer);
+    (got = gone) = memory.read(at = child.header.pointer);   //~ ERROR LUS2002
 };
 
 // With no access that states the content, the address is of the some-type.
-not_held = function (at: Ref(Parent), first: ghost echo.Args) {
-    child: Ref(TaskCell(echo, first)) = at.slot.ref;   //~ ERROR LUS2001
+not_held = function (at: Pointer(Parent), first: ghost echo.Arguments) {
+    child: Pointer(TaskCell(echo, first)) = at.slot.pointer;   //~ ERROR LUS2001
 };

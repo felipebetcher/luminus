@@ -5,17 +5,17 @@
 // it is the error reported, and what the branch said is not read
 // (lang.md 2.6).
 
-pub Span = type (from: Nat, to: Nat) { Span(width: u64) };
+public Span = type (from: Natural, to: Natural) { Span(width: u64) };
 
-width_of = function (c: Nat, d: Nat, s: Span(c, d)) -> u64 { s.width };
+width_of = function (c: Natural, d: Natural, s: Span(c, d)) -> u64 { s.width };
 
-pub Pick = type (n: Nat) { Here: Self(.Zero), There(k: Nat): Self(.Succ(k)) };
+public Pick = type (n: Natural) { Here: Self(.Zero), There(k: Natural): Self(.Successor(k)) };
 
-pub IsP = type (n: Nat, q: Pick(n)) { Mk };
+public IsP = type (n: Natural, q: Pick(n)) { Mk };
 
-same = function (n: Nat, p: Pick(n)) -> Pick(n) { p };
+same = function (n: Natural, p: Pick(n)) -> Pick(n) { p };
 
-pub f = ghost function (n: Nat, p: Pick(n), i: IsP(same(p)), s: Span(n, n)) -> i == i {
+public f = ghost function (n: Natural, p: Pick(n), i: IsP(same(p)), s: Span(n, n)) -> i == i {
     w = width_of(s, c = .Zero, d = .Zero);   //~ ERROR LUS2001
-    match same(p) { .Here { n } .There(k) { .Refl } }
+    match same(p) { .Here { n } .There(k) { .Reflexivity } }
 };

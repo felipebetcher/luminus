@@ -2,4 +2,4 @@
 // `new` and from `get`, so `closest` is empty and is left out of the data.
 // LUS1004 is located at the name, so the marker is on the pattern.
 
-(shrink, get) = case.vec;   //~ ERROR LUS1004
+(shrink, get) = case.array_list;   //~ ERROR LUS1004

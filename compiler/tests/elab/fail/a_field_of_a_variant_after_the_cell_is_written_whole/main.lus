@@ -2,16 +2,16 @@
 // constructor. Once the cell is written whole with `.Idle`, no access is at
 // it: the access to the cell states `.Idle` (lang.md 2.10).
 
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
 State = type { Idle, Counting(count: u64) };
 
-stop = function (at: Ref(State), old: ghost State, access: Access(at, old)) -> (now: ghost State, access: Access(at, now)) {
+stop = function (at: Pointer(State), old: ghost State, access: Access(at, old)) -> (now: ghost State, access: Access(at, now)) {
     match at {
         .Counting {
-            count = at.count.ref;
-            mut at.deref = .Idle;
-            mut count.deref = 0;   //~ ERROR LUS4018
+            count = at.count.pointer;
+            mutable at.dereference = .Idle;
+            mutable count.dereference = 0;   //~ ERROR LUS4018
         }
         .Idle { }
     }

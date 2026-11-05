@@ -59,17 +59,17 @@ fn taken_apart(
 }
 
 /// ```text
-/// point = function (p: Ref(Point), old: ghost Point, access: Access(p, .Init(old)))
-///     -> Access(p, .Init(old)) {
+/// point = function (p: Pointer(Point), old: ghost Point, access: Access(p, .Initialized(old)))
+///     -> Access(p, .Initialized(old)) {
 ///     c: T = cut(access);              // with `Taken::Bound`
 ///     match <c or cut(access)> { (x, y, s) =>
 ///         t: T = T{x, y, s};
-///         mend(.Init(old), t.2, t.0, t.1)
+///         mend(.Initialized(old), t.2, t.0, t.1)
 ///     }
 /// };
 /// ```
-/// `T` is `(x: Access(p.x, .Init(old.x)), y: Access(p.y, .Init(old.y)),
-/// shell: Shell(p, .Init(old)))`, the type of the cut.
+/// `T` is `(x: Access(p.x, .Initialized(old.x)), y: Access(p.y, .Initialized(old.y)),
+/// shell: Shell(p, .Initialized(old)))`, the type of the cut.
 fn rebuilt(taken: Taken) -> (Fm, GlobalId) {
     let mut fm = Fm::new();
     let u = fm.u64();

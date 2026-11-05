@@ -1,4 +1,4 @@
-//! A state of a `loop` declared `ghost`, and `.ref` of a top-level name, from
+//! A state of a `loop` declared `ghost`, and `.pointer` of a top-level name, from
 //! source through `lus check` over the real `std/`.
 //!
 //! The start value of a state declared `ghost` stands in an erased position
@@ -44,15 +44,15 @@ fn fill(start: &str) -> String {
          \n\
          fill = function (seed: u64) -> u64 {{\n\
          \x20   cells: Array(u64, 8) = [0; 8];\n\
-         \x20   done: (items: ghost Array(u64, 8), access: Access(cells.ref, items)) = loop (\n\
+         \x20   done: (items: ghost Array(u64, 8), access: Access(cells.pointer, items)) = loop (\n\
          \x20       i: u64 = 0,\n\
          \x20       items: ghost Array(u64, 8) = {start},\n\
-         \x20       access: Access(cells.ref, items),\n\
+         \x20       access: Access(cells.pointer, items),\n\
          \x20   ) {{\n\
          \x20       .Yes = i < 8 else {{\n\
          \x20           .No {{ }}\n\
          \x20       }};\n\
-         \x20       mut cells[i] = seed;\n\
+         \x20       mutable cells[i] = seed;\n\
          \x20       self(i = i + 1)\n\
          \x20   }};\n\
          \x20   seed\n\
@@ -103,24 +103,24 @@ fn an_erased_state_that_starts_at_another_length_is_refused() {
     assert!(err.contains("owes that its length is `8`"), "{err}");
 }
 
-/// `.ref` of a constant is the address of its value in static data, a
+/// `.pointer` of a constant is the address of its value in static data, a
 /// value form (`lang.md` 2.15): a constant is a place.
 #[test]
 fn the_address_of_a_top_level_constant_is_a_value() {
     let (status, err) = check(
         "the_address_of_a_top_level_constant_is_a_value",
-        "(Ref) = std.memory;\n\
+        "(Pointer) = std.memory;\n\
          \n\
          limit: u64 = 4096;\n\
          \n\
-         at = function (seed: u64) -> Ref(u64) {\n\
-         \x20   limit.ref\n\
+         at = function (seed: u64) -> Pointer(u64) {\n\
+         \x20   limit.pointer\n\
          };\n",
     );
     assert_eq!(status, 0, "{err}");
 }
 
-/// A constant has no access and no `Alloc`, only its `Frozen`, so nothing
+/// A constant has no access and no `Allocation`, only its `Frozen`, so nothing
 /// frees it: there is no access (LUS4018, `lang.md` 4.2 and 4.6).
 #[test]
 fn a_free_of_a_constant_is_refused() {
@@ -132,27 +132,27 @@ fn a_free_of_a_constant_is_refused() {
          limit: u64 = 4096;\n\
          \n\
          drop = function (heap: Heap) -> (heap) {\n\
-         \x20   at = limit.ref;\n\
+         \x20   at = limit.pointer;\n\
          \x20   memory.deallocate(at);\n\
          };\n",
     );
     assert_eq!(status, 1);
     assert!(err.contains("error[LUS4018]"), "{err}");
-    assert!(err.contains("memory.Access(limit.ref, Uninit)"), "{err}");
+    assert!(err.contains("memory.Access(limit.pointer, Uninitialized)"), "{err}");
 }
 
-/// A top-level function is no constant in static data: its `.ref` is
+/// A top-level function is no constant in static data: its `.pointer` is
 /// LUS2038.
 #[test]
 fn the_address_of_a_top_level_function_is_refused() {
     let (status, err) = check(
         "the_address_of_a_top_level_function_is_refused",
-        "(Ref) = std.memory;\n\
+        "(Pointer) = std.memory;\n\
          \n\
          double = function (n: u64) -> u64 { n };\n\
          \n\
-         at = function (seed: u64) -> Ref(u64) {\n\
-         \x20   double.ref\n\
+         at = function (seed: u64) -> Pointer(u64) {\n\
+         \x20   double.pointer\n\
          };\n",
     );
     assert_eq!(status, 1);

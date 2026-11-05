@@ -1,6 +1,6 @@
-// A string literal is a `Ref(Str)`, with `Str` of the module `effects`
+// A string literal is a `Pointer(Text)`, with `Text` of the module `effects`
 // (lang.md 2.11). Nothing here reaches that module, so the name the literal
-// needs is nowhere in the run and LUS1004 names `Str`. A program that writes a
+// needs is nowhere in the run and LUS1004 names `Text`. A program that writes a
 // string reaches `std.effects`. The marker is on the literal, which is what
 // asks for the name.
 

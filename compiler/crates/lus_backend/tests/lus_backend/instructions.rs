@@ -7,7 +7,7 @@
 //! and the integers of `machine.lus` (`lang.md` 2.11).
 //!
 //! The programs are written in the core with no library under them. `u64`,
-//! `Ref`, a token, a fact and `Decision` are declared here, and each extern of the
+//! `Pointer`, a token, a fact and `Decision` are declared here, and each extern of the
 //! library is declared under its qualified name, and is that name of the
 //! table of the library, with the binders its file gives it, in order, since the table reads an argument by its place. The
 //! type of a binder that is not in the program is the simplest there is: a
@@ -61,11 +61,11 @@ use lus_testkit::with_big_stack;
 enum Is {
     /// `u64`.
     Word,
-    /// `Ref(u64)`.
+    /// `Pointer(u64)`.
     Cell,
     /// `const MemoryOrder`, a key.
     Order,
-    /// `const Rmw`, the key of an update in place.
+    /// `const ReadModifyWrite`, the key of an update in place.
     Rmw,
     /// `ghost Fact`: erased.
     Erased,
@@ -87,9 +87,9 @@ struct Hand {
     sign: TypeConId,
     width: TypeConId,
     keys: BTreeMap<&'static str, CtorId>,
-    /// `u64`, which is `Integer(.Unsigned, .W64)`.
+    /// `u64`, which is `MachineInteger(.Unsigned, .Bits64)`.
     word: TermId,
-    /// `Ref`, the former.
+    /// `Pointer`, the former.
     reference: GlobalId,
     /// `Token`.
     token: TermId,
@@ -103,7 +103,7 @@ struct Hand {
     /// `MemoryOrder` of `atomic.lus`, and its constructors by name.
     order: TypeConId,
     orders: BTreeMap<&'static str, CtorId>,
-    /// `Rmw` of `atomic.lus`, and its constructors by name.
+    /// `ReadModifyWrite` of `atomic.lus`, and its constructors by name.
     rmw: TypeConId,
     rmws: BTreeMap<&'static str, CtorId>,
     /// `Result = type (T: Type, E: Type) { Ok(value: T), Error(reason: E) }`.
@@ -120,7 +120,7 @@ impl Hand {
         for name in ["Unsigned", "Signed"] {
             keys.insert(name, b.declare_ctor(sign, name, &[], &[]));
         }
-        for name in ["W8", "W16", "W32", "W64"] {
+        for name in ["Bits8", "Bits16", "Bits32", "Bits64"] {
             keys.insert(name, b.declare_ctor(width, name, &[], &[]));
         }
         // extern Integer: function (sign: Sign, width: Width) -> free Type;
@@ -131,17 +131,17 @@ impl Hand {
         ];
         let many = b.sort_of(SortClass::Many);
         let former_ty = b.pi(&params, many);
-        let integer = b.declare("Integer", former_ty);
+        let integer = b.declare("MachineInteger", former_ty);
         names.insert(integer, "machine.Integer".to_string());
         let head = b.global(integer);
-        let word_keys = [b.ctor(keys["Unsigned"]), b.ctor(keys["W64"])];
+        let word_keys = [b.ctor(keys["Unsigned"]), b.ctor(keys["Bits64"])];
         let word = b.app(head, &word_keys);
-        // extern Ref: function (T: Type) -> free Type;
+        // extern Pointer: function (T: Type) -> free Type;
         let sort = b.sort();
         let param = b.written(Written::None, "T", sort);
         let many = b.sort_of(SortClass::Many);
         let ty = b.pi(&[param], many);
-        let reference = b.declare("Ref", ty);
+        let reference = b.declare("Pointer", ty);
         names.insert(reference, "memory.Ref".to_string());
         let tracked = b.sort_of(SortClass::Tracked);
         let token_id = b.declare("Token", tracked);
@@ -164,7 +164,7 @@ impl Hand {
         ] {
             orders.insert(name, b.declare_ctor(order, name, &[], &[]));
         }
-        let rmw = b.declare_type_of("Rmw", &[], &[], Some(Class::Zero));
+        let rmw = b.declare_type_of("ReadModifyWrite", &[], &[], Some(Class::Zero));
         let mut rmws = BTreeMap::new();
         for name in ["Sum", "Difference"] {
             rmws.insert(name, b.declare_ctor(rmw, name, &[], &[]));
@@ -180,7 +180,7 @@ impl Hand {
         b.declare_ctor(result, "Error", &[reason], &[]);
         // The checker gives a declared type a size when it is in the
         // backend's table (`lang.md` 3.3): `Integer` at a closed width, and
-        // `Ref`.
+        // `Pointer`.
         let builtins = b.signature.builtins_mut();
         builtins.set(Known::MachineInteger, Found::Global(integer));
         builtins.set(Known::MachineSign, Found::Type(sign));
@@ -192,7 +192,7 @@ impl Hand {
         builtins.set(Known::MachineWidth, Found::Type(width));
         builtins.set_all(
             Known::WIDTHS,
-            ["W8", "W16", "W32", "W64"].map(|name| Found::Ctor(keys[name])),
+            ["Bits8", "Bits16", "Bits32", "Bits64"].map(|name| Found::Ctor(keys[name])),
         );
         builtins.set(Known::MemoryRef, Found::Global(reference));
         Hand {
@@ -224,7 +224,7 @@ impl Hand {
         self.b.app(head, &[value, reason])
     }
 
-    /// `Ref(ty)`.
+    /// `Pointer(ty)`.
     fn ref_of(&mut self, ty: TermId) -> TermId {
         let head = self.b.global(self.reference);
         self.b.app(head, &[ty])
@@ -788,7 +788,7 @@ impl Atomic {
             ("before", Erased),
             ("released", Erased),
             ("open", Erased),
-            ("never_held", Erased),
+            ("count_rule_is_never_held", Erased),
             ("fits", Erased),
             ("cell", Token),
             ("seen", Token),
@@ -852,7 +852,7 @@ impl Hand {
         args
     }
 
-    /// `get = function (at: Ref(u64), held: Token) -> u64 {
+    /// `get = function (at: Pointer(u64), held: Token) -> u64 {
     ///     atomic.load(at, order).got
     /// }`
     fn get(&mut self, atomic: &Atomic, name: &str, order: &str) -> GlobalId {
@@ -867,7 +867,7 @@ impl Hand {
         self.define(name, body, self.word, got)
     }
 
-    /// `put = function (at: Ref(u64), value: u64, held: Token) -> Token {
+    /// `put = function (at: Pointer(u64), value: u64, held: Token) -> Token {
     ///     atomic.store(at, value, order).cell
     /// }`
     fn put(&mut self, atomic: &Atomic, name: &str, order: &str) -> GlobalId {
@@ -883,7 +883,7 @@ impl Hand {
         self.define(name, body, self.token, cell)
     }
 
-    /// `swap = function (at: Ref(u64), expected: u64, desired: u64, held:
+    /// `swap = function (at: Pointer(u64), expected: u64, desired: u64, held:
     /// Token) -> (found: u64, ok: Dec) {
     ///     did = atomic.compare_exchange(at, expected, desired, success, failure);
     ///     (found = did.found, ok = did.ok)
@@ -915,7 +915,7 @@ impl Hand {
         body
     }
 
-    /// `claimed = function (at: Ref(u64), expected: u64, desired: u64, held:
+    /// `claimed = function (at: Pointer(u64), expected: u64, desired: u64, held:
     /// Token) -> u64 {
     ///     did = atomic.compare_exchange(at, expected, desired, success, failure);
     ///     match did.ok { .Yes { 1 } .No { 0 } }
@@ -929,7 +929,7 @@ impl Hand {
         self.define(name, body, self.word, value)
     }
 
-    /// `step = function (at: Ref(u64), by: u64, held: Token) -> u64 {
+    /// `step = function (at: Pointer(u64), by: u64, held: Token) -> u64 {
     ///     atomic.rmw(at, by, op, order).old
     /// }`, with `op` `.Add` or `.Sub`.
     fn step(&mut self, atomic: &Atomic, name: &str, sub: bool, order: &str) -> GlobalId {
@@ -1075,7 +1075,7 @@ fn one_generic_function_is_lowered_once_for_each_order_of_its_key() {
     with_big_stack(|| {
         let mut hand = Hand::new();
         let atomic = Atomic::new(&mut hand);
-        // ordered = function (order: const Order, at: Ref(u64), held: Token) -> u64 {
+        // ordered = function (order: const Order, at: Pointer(u64), held: Token) -> u64 {
         //     atomic.load(at, order).got
         // }
         let mut body = Body::default();
@@ -1095,7 +1095,7 @@ fn one_generic_function_is_lowered_once_for_each_order_of_its_key() {
         let got = hand.field(&body, "read", 0);
         let word = hand.word;
         let ordered = hand.define("ordered", body, word, got);
-        // both = function (at: Ref(u64), held: Token) -> (a: u64, b: u64) {
+        // both = function (at: Pointer(u64), held: Token) -> (a: u64, b: u64) {
         //     (a = ordered(.Relaxed, at), b = ordered(.Sequential, at))
         // }
         let mut body = Body::default();
@@ -2311,7 +2311,7 @@ struct Registers {
 impl Registers {
     fn new(hand: &mut Hand) -> Registers {
         use Is::{Erased, Token, Word};
-        // `T: Type, at: Ref(T), part: Part, device: Device(at, part)`.
+        // `T: Type, at: Pointer(T), part: Part, device: Device(at, part)`.
         let head = |hand: &mut Hand| {
             let sort = hand.b.sort();
             let param = hand.b.written(Written::None, "T", sort);
@@ -2324,7 +2324,7 @@ impl Registers {
                 hand.binder("device", Token),
             ]
         };
-        // pub extern read: function (T: free Type, at: Ref(T), part: Part,
+        // pub extern read: function (T: free Type, at: Pointer(T), part: Part,
         //     device: Device(at, part), plain: Plain(T)) -> (got: T, device);
         let mut binders = head(hand);
         binders.push(hand.binder("plain", Erased));
@@ -2334,7 +2334,7 @@ impl Registers {
         let result = hand.b.tuple_ty(&[got, device]);
         let read = hand.declare_of("device.read", &binders, result);
 
-        // pub extern write: function (T: free Type, at: Ref(T), part: Part,
+        // pub extern write: function (T: free Type, at: Pointer(T), part: Part,
         //     device: Device(at, part), value: T) -> (device);
         let mut binders = head(hand);
         let under = hand.b.var(3);
@@ -2344,7 +2344,7 @@ impl Registers {
 
         // pub extern resolve: function (V: free Type, name: Name, values: List(V),
         //     value: V, prophecy: Prophecy(name, values))
-        //     -> (rest: List(V), same: Eq(values, .Cons(value, rest)),
+        //     -> (rest: List(V), same: Eq(values, .Prepend(value, rest)),
         //         prophecy: Prophecy(name, rest));
         let sort = hand.b.sort();
         let mut binders = vec![hand.b.written(Written::None, "V", sort)];
@@ -2386,7 +2386,7 @@ impl Hand {
         self.bind(body, name, ty, call);
     }
 
-    /// `peek = function (at: Ref(of), held: Token) -> of {
+    /// `peek = function (at: Pointer(of), held: Token) -> of {
     ///     device.read(of, at, held).got
     /// }`
     fn peek(&mut self, registers: &Registers, name: &str, of: TermId) -> GlobalId {
@@ -2399,7 +2399,7 @@ impl Hand {
         self.define(name, body, of, got)
     }
 
-    /// `poke = function (at: Ref(of), value: of, held: Token) -> Token {
+    /// `poke = function (at: Pointer(of), value: of, held: Token) -> Token {
     ///     device.write(of, at, held, value).device
     /// }`
     fn poke(&mut self, registers: &Registers, name: &str, of: TermId) -> GlobalId {
@@ -2421,7 +2421,7 @@ impl Hand {
         self.define(name, body, self.token, device)
     }
 
-    /// `twice = function (at: Ref(u64), held: Token) -> (first: u64, second: u64) {
+    /// `twice = function (at: Pointer(u64), held: Token) -> (first: u64, second: u64) {
     ///     first = device.read(u64, at, held);
     ///     second = device.read(u64, at, held);
     ///     (first = first.got, second = second.got)
@@ -2440,7 +2440,7 @@ impl Hand {
         self.define("twice", body, registers.pair, value)
     }
 
-    /// `told = function (at: Ref(u64), held: Token) -> Token {
+    /// `told = function (at: Pointer(u64), held: Token) -> Token {
     ///     read = device.read(u64, at, held);
     ///     prophecy.resolve(u64, value = read.got, held).prophecy
     /// }`
@@ -2660,7 +2660,7 @@ fn each_access_of_a_register_is_kept_by_llvm_at_o2() {
 // ---- the numbers of addresses -------------------------------------------------------------
 
 /// The functions of `memory.lus` that go between an address and its number
-/// (`lang.md` 2.10), `eq_ref`, and the two operators of `machine.lus` the
+/// (`lang.md` 2.10), `decide_address_equal`, and the two operators of `machine.lus` the
 /// tests compute a number with.
 struct Numbers {
     address: GlobalId,
@@ -2669,13 +2669,13 @@ struct Numbers {
     /// `(number: u64, same, exposed, access)`.
     exposed: TermId,
     from_exposed: GlobalId,
-    /// `(back: Ref(u64), is, access)`, what `from_exposed` gives at `u64`.
+    /// `(back: Pointer(u64), is, access)`, what `from_exposed` gives at `u64`.
     back: TermId,
     eq_ref: GlobalId,
-    /// `.Unsigned` and `.W64`, the keys of `u64`.
+    /// `.Unsigned` and `.Bits64`, the keys of `u64`.
     unsigned: CtorId,
     w64: CtorId,
-    /// `add_exact` and `sub_exact` of `machine.lus`.
+    /// `machine_integer_sum` and `machine_integer_difference` of `machine.lus`.
     add: GlobalId,
     sub: GlobalId,
     /// `(sum: u64, eq)`, what both give.
@@ -2685,7 +2685,7 @@ struct Numbers {
 impl Numbers {
     fn new(hand: &mut Hand) -> Numbers {
         use Is::{Erased, Token, Word};
-        // `T: Type`, then `name: Ref(T)`.
+        // `T: Type`, then `name: Pointer(T)`.
         let with_cell = |hand: &mut Hand, name: &str, erased: bool| {
             let sort = hand.b.sort();
             let param = hand.b.written(Written::None, "T", sort);
@@ -2698,14 +2698,14 @@ impl Numbers {
             };
             vec![param, hand.b.written(written, name, at)]
         };
-        // pub extern address: function (T: Type, at: Ref(T)) -> u64;
+        // pub extern address: function (T: Type, at: Pointer(T)) -> u64;
         let binders = with_cell(hand, "at", false);
         let word = hand.word;
         let address = hand.function_of("memory.address", &binders, word);
 
-        // pub extern with_address: function (T: Type, at: Ref(T), a: u64,
-        //     not_null: nat(a) != 0, fits: Lt(add(nat(a), size(T)), pow2(64)))
-        //     -> (to: Ref(T), same: Eq(address(to), a));
+        // pub extern with_address: function (T: Type, at: Pointer(T), a: u64,
+        //     not_null: natural(a) != 0, fits: NaturalLess(add(natural(a), size(T)), pow2(64)))
+        //     -> (to: Pointer(T), same: Eq(address(to), a));
         let mut binders = with_cell(hand, "at", false);
         binders.push(hand.binder("a", Word));
         binders.push(hand.binder("not_null", Erased));
@@ -2719,8 +2719,8 @@ impl Numbers {
         let with_address = hand.function_of("memory.with_address", &binders, result);
         let cell = hand.ref_of(hand.word);
 
-        // pub extern expose: function (T: Type, at: Ref(T), content: Content(T),
-        //     part: Part, sized: Lt(0, size(T)), access: Access(at, content, part))
+        // pub extern expose: function (T: Type, at: Pointer(T), content: Content(T),
+        //     part: Part, sized: NaturalLess(0, size(T)), access: Access(at, content, part))
         //     -> (number: u64, same: Eq(number, address(at)), exposed: Exposed(at), access);
         let mut binders = with_cell(hand, "at", false);
         binders.push(hand.binder("content", Erased));
@@ -2735,10 +2735,10 @@ impl Numbers {
         ]);
         let expose = hand.declare_of("memory.expose", &binders, exposed);
 
-        // pub extern from_exposed: function (T: Type, a: u64, at: ghost Ref(T),
+        // pub extern from_exposed: function (T: Type, a: u64, at: ghost Pointer(T),
         //     content: Content(T), part: Part, exposed: Exposed(at),
-        //     same: Eq(nat(a), nat(address(at))), access: Access(at, content, part))
-        //     -> (back: Ref(T), is: Eq(back, at), access);
+        //     same: Eq(natural(a), nat(address(at))), access: Access(at, content, part))
+        //     -> (back: Pointer(T), is: Eq(back, at), access);
         let sort = hand.b.sort();
         let mut binders = vec![hand.b.written(Written::None, "T", sort)];
         binders.push(hand.binder("a", Word));
@@ -2761,7 +2761,7 @@ impl Numbers {
         let from_exposed = hand.declare_of("memory.from_exposed", &binders, result);
         let back = hand.tuple_ty(&[("back", Is::Of(cell)), ("is", Erased), ("access", Token)]);
 
-        // eq_ref: function (T: Type, a: Ref(T), b: Ref(T))
+        // decide_address_equal: function (T: Type, a: Pointer(T), b: Pointer(T))
         //     -> Dec(Eq(address(a), address(b)));
         let mut binders = with_cell(hand, "a", false);
         let under = hand.b.var(1);
@@ -2770,13 +2770,13 @@ impl Numbers {
         let dec = hand.dec_ty();
         let eq_ref = hand.function_of("memory.eq_ref", &binders, dec);
 
-        // `add_exact` and `sub_exact` of `machine.lus`, at their two keys:
-        // `Sign = ghost type { Unsigned, Signed }` and `Width = ghost type { W64 }`.
+        // `machine_integer_sum` and `machine_integer_difference` of `machine.lus`, at their two keys:
+        // `Sign = ghost type { Unsigned, Signed }` and `Width = ghost type { Bits64 }`.
         let sign = hand.b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
         let unsigned = hand.b.declare_ctor(sign, "Unsigned", &[], &[]);
         hand.b.declare_ctor(sign, "Signed", &[], &[]);
         let width = hand.b.declare_type_of("Width", &[], &[], Some(Class::Zero));
-        let w64 = hand.b.declare_ctor(width, "W64", &[], &[]);
+        let w64 = hand.b.declare_ctor(width, "Bits64", &[], &[]);
         let sum = hand.tuple_ty(&[("sum", Word), ("eq", Erased)]);
         let (sign_ty, width_ty) = (hand.b.type_con(sign), hand.b.type_con(width));
         let mut operands = vec![
@@ -2805,7 +2805,7 @@ impl Numbers {
         }
     }
 
-    /// The arguments of `add_exact` or `sub_exact` on two words: the keys
+    /// The arguments of `machine_integer_sum` or `machine_integer_difference` on two words: the keys
     /// of `u64`, the operands, and the proof.
     fn operands(&self, hand: &mut Hand, a: TermId, b: TermId) -> [TermId; 5] {
         let (sign, width) = (hand.b.ctor(self.unsigned), hand.b.ctor(self.w64));
@@ -2854,7 +2854,7 @@ impl Hand {
         let atomic = Atomic::new(self);
         let numbers = Numbers::new(self);
         let one = self.b.u64_lit(1);
-        // tagged = function (at: Ref(u64), held: Token) -> (tag: u64, got: u64) {
+        // tagged = function (at: Pointer(u64), held: Token) -> (tag: u64, got: u64) {
         //     n = address(at);
         //     marked = with_address(at, n + 1).to;    // a tag in the low bit
         //     m = address(marked);
@@ -2890,7 +2890,7 @@ impl Hand {
         let value = self.b.tuple(result, &values);
         let tagged = self.define("tagged", body, result, value);
 
-        // there = function (at: Ref(u64), held: Token) -> u64 {
+        // there = function (at: Pointer(u64), held: Token) -> u64 {
         //     seen = expose(at, held);
         //     back = from_exposed(seen.number, at, seen.access).back;
         //     atomic.load(back).got
@@ -2927,8 +2927,8 @@ impl Hand {
         let got = self.v(&body, "got");
         let there = self.define("there", body, self.word, got);
 
-        // same = function (a: Ref(u64), b: Ref(u64)) -> u64 {
-        //     match eq_ref(a, b) { .Yes { 1 } .No { 0 } }
+        // same = function (a: Pointer(u64), b: Pointer(u64)) -> u64 {
+        //     match decide_address_equal(a, b) { .Yes { 1 } .No { 0 } }
         // }
         let mut body = Body::default();
         self.param(&mut body, "a", Is::Cell);
@@ -3298,7 +3298,7 @@ fn a_byte_is_a_b8_where_llvm_has_the_byte_type() {
 // ---- the rows of bytes.lus --------------------------------------------------------------------
 
 /// The table of externs and the table of leaves over a core that declares
-/// `Integer`, whose `u64` and `u8` the tests ask, `Byte` and `Ref`, and the
+/// `Integer`, whose `u64` and `u8` the tests ask, `Byte` and `Pointer`, and the
 /// externs of `bytes.lus` and of `memory.lus` the tests call, each under its
 /// qualified name, which says which name of the table of the library it is.
 /// The table reads that name and the types of a call, so each extern is
@@ -3331,8 +3331,8 @@ impl<'r> Rows<'r> {
         let sign = b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
         let unsigned = b.declare_ctor(sign, "Unsigned", &[], &[]);
         let width = b.declare_type_of("Width", &[], &[], Some(Class::Zero));
-        let w8 = b.declare_ctor(width, "W8", &[], &[]);
-        let w64 = b.declare_ctor(width, "W64", &[], &[]);
+        let w8 = b.declare_ctor(width, "Bits8", &[], &[]);
+        let w64 = b.declare_ctor(width, "Bits64", &[], &[]);
         let (sign_ty, width_ty) = (b.type_con(sign), b.type_con(width));
         let params = [
             b.written(Written::None, "sign", sign_ty),
@@ -3340,7 +3340,7 @@ impl<'r> Rows<'r> {
         ];
         let many = b.sort_of(SortClass::Many);
         let former_ty = b.pi(&params, many);
-        let integer = b.declare("Integer", former_ty);
+        let integer = b.declare("MachineInteger", former_ty);
         qualified.insert(integer, "machine.Integer".to_string());
         let integer_of = |b: &mut Builder, width: CtorId| {
             let head = b.global(integer);
@@ -3353,7 +3353,7 @@ impl<'r> Rows<'r> {
         let param = b.written(Written::None, "T", sort);
         let many = b.sort_of(SortClass::Many);
         let ty = b.pi(&[param], many);
-        let reference = b.declare("Ref", ty);
+        let reference = b.declare("Pointer", ty);
         qualified.insert(reference, "memory.Ref".to_string());
         terms.extend([("u64", word), ("u8", number), ("Byte", byte)]);
         for (name, of) in [("Ref(u64)", word), ("Ref(Byte)", byte)] {
@@ -3612,7 +3612,7 @@ fn one(function: &mut FunctionBuilder<'_>, op: Op) -> ValueId {
 /// held = read(value_at(raw));                // 0x08070605040302AB
 /// copy_bytes(count = 8, source = raw, target = bytes_of(other.ref));
 /// freeze_bytes(count = 8, at = bytes_of(other.ref));
-/// there: Ref(u64) = cell.ref;                // an address in a cell,
+/// there: Pointer(u64) = cell.ref;                // an address in a cell,
 /// for i in 0..8 { back_raw[i] = there_raw[i] }   // copied byte by byte
 /// through = read(read(back.ref));            // and read through
 /// ```
@@ -3994,7 +3994,7 @@ fn a_c_symbol_takes_a_u8_as_a_number_of_eight_bits_and_a_byte_as_a_byte() {
 // ---- the integers of machine.lus, generic in their sign and width -----------------------------
 
 /// The integers as `machine.lus` declares them (`lang.md` 2.11): `Sign` and
-/// `Width`, `Integer(sign, width)`, which the hand declares, and four of its
+/// `Width`, `MachineInteger(sign, width)`, which the hand declares, and four of its
 /// externs with the binders the file gives each, generic in their keys.
 struct Machine {
     /// `Integer`, the former.
@@ -4022,9 +4022,9 @@ impl Machine {
             convert_wrap: integer,
         };
         let fact = hand.fact_ty;
-        // add_exact(sign: const Sign, width: const Width, a: Integer(sign,
-        // width), b: Integer(sign, width), fits: ghost Fact, under: ghost Fact)
-        //     -> (sum: Integer(sign, width), same: ghost Fact)
+        // machine_integer_sum(sign: const Sign, width: const Width, a: MachineInteger(sign,
+        // width), b: MachineInteger(sign, width), fits: ghost Fact, under: ghost Fact)
+        //     -> (sum: MachineInteger(sign, width), same: ghost Fact)
         let mut binders = machine.keyed(hand, &["sign", "width"]);
         binders.push(machine.operand(hand, "a", 1, 0));
         binders.push(machine.operand(hand, "b", 2, 1));
@@ -4037,7 +4037,7 @@ impl Machine {
         // lt(sign, width, a, b) -> Dec
         let dec = hand.dec_ty();
         machine.lt = hand.function_of("machine.lt", &binders[..4], dec);
-        // div_checked(sign, width, a, b) -> Result(Integer(sign, width), Fact)
+        // div_checked(sign, width, a, b) -> Result(MachineInteger(sign, width), Fact)
         let quotient = machine.of(hand, 3, 2);
         let result = hand.result_of(quotient, fact);
         machine.div_checked = hand.function_of("machine.checked_quotient", &binders[..4], result);
@@ -4069,25 +4069,25 @@ impl Machine {
         binders
     }
 
-    /// `Integer(sign, width)` of two variables in scope, by their indices.
+    /// `MachineInteger(sign, width)` of two variables in scope, by their indices.
     fn of(&self, hand: &mut Hand, sign: u32, width: u32) -> TermId {
         let head = hand.b.global(self.integer);
         let args = [hand.b.var(sign), hand.b.var(width)];
         hand.b.app(head, &args)
     }
 
-    /// A binder of the type `Integer(sign, width)` of two variables.
+    /// A binder of the type `MachineInteger(sign, width)` of two variables.
     fn operand(&self, hand: &mut Hand, name: &str, sign: u32, width: u32) -> Binder {
         let ty = self.of(hand, sign, width);
         hand.b.written(Written::None, name, ty)
     }
 
-    /// A key, a value: `.Signed`, `.W16`.
+    /// A key, a value: `.Signed`, `.Bits16`.
     fn key(&self, hand: &mut Hand, name: &str) -> TermId {
         hand.b.ctor(*self.keys.get(name).expect("a key"))
     }
 
-    /// `Integer(sign, width)` of two closed keys.
+    /// `MachineInteger(sign, width)` of two closed keys.
     fn ty(&self, hand: &mut Hand, sign: &str, width: &str) -> TermId {
         let head = hand.b.global(self.integer);
         let args = [self.key(hand, sign), self.key(hand, width)];
@@ -4100,24 +4100,24 @@ impl Machine {
 ///
 /// ```text
 /// sum = function (a: i16, b: i16) -> i16 {
-///     add_exact(a, b, sign = .Signed, width = .W16).sum
+///     machine_integer_sum(a, b, sign = .Signed, width = .Bits16).sum
 /// }
-/// below = function (a: i16, b: i16) -> Dec { lt(a, b, sign = .Signed, width = .W16) }
+/// below = function (a: i16, b: i16) -> Dec { lt(a, b, sign = .Signed, width = .Bits16) }
 /// over = function (a: u8, b: u8) -> Result(u8, Fact) {
-///     div_checked(a, b, sign = .Unsigned, width = .W8)
+///     div_checked(a, b, sign = .Unsigned, width = .Bits8)
 /// }
 /// bits = function (x: i8) -> u32 {
-///     convert_wrap(x, from_sign = .Signed, from_width = .W8, to_sign =
-///     .Unsigned, to_width = .W32).bits
+///     convert_wrap(x, from_sign = .Signed, from_width = .Bits8, to_sign =
+///     .Unsigned, to_width = .Bits32).bits
 /// }
 /// ```
 fn integers_roots() -> Program {
     let mut hand = Hand::new();
     let machine = Machine::new(&mut hand);
-    let i16_ty = machine.ty(&mut hand, "Signed", "W16");
-    let u8_ty = machine.ty(&mut hand, "Unsigned", "W8");
-    let i8_ty = machine.ty(&mut hand, "Signed", "W8");
-    let u32_ty = machine.ty(&mut hand, "Unsigned", "W32");
+    let i16_ty = machine.ty(&mut hand, "Signed", "Bits16");
+    let u8_ty = machine.ty(&mut hand, "Unsigned", "Bits8");
+    let i8_ty = machine.ty(&mut hand, "Signed", "Bits8");
+    let u32_ty = machine.ty(&mut hand, "Unsigned", "Bits32");
     let fact = hand.fact_ty;
     let keys = |hand: &mut Hand, names: &[&str]| -> Vec<TermId> {
         names.iter().map(|name| machine.key(hand, name)).collect()
@@ -4127,7 +4127,7 @@ fn integers_roots() -> Program {
     let mut body = Body::default();
     hand.param(&mut body, "a", Is::Of(i16_ty));
     hand.param(&mut body, "b", Is::Of(i16_ty));
-    let mut args = keys(&mut hand, &["Signed", "W16"]);
+    let mut args = keys(&mut hand, &["Signed", "Bits16"]);
     args.extend([hand.v(&body, "a"), hand.v(&body, "b")]);
     args.extend([hand.erased(), hand.erased()]);
     let call = hand.call(machine.add_exact, &args);
@@ -4139,7 +4139,7 @@ fn integers_roots() -> Program {
     let mut body = Body::default();
     hand.param(&mut body, "a", Is::Of(i16_ty));
     hand.param(&mut body, "b", Is::Of(i16_ty));
-    let mut args = keys(&mut hand, &["Signed", "W16"]);
+    let mut args = keys(&mut hand, &["Signed", "Bits16"]);
     args.extend([hand.v(&body, "a"), hand.v(&body, "b")]);
     let call = hand.call(machine.lt, &args);
     let dec = hand.dec_ty();
@@ -4148,7 +4148,7 @@ fn integers_roots() -> Program {
     let mut body = Body::default();
     hand.param(&mut body, "a", Is::Of(u8_ty));
     hand.param(&mut body, "b", Is::Of(u8_ty));
-    let mut args = keys(&mut hand, &["Unsigned", "W8"]);
+    let mut args = keys(&mut hand, &["Unsigned", "Bits8"]);
     args.extend([hand.v(&body, "a"), hand.v(&body, "b")]);
     let call = hand.call(machine.div_checked, &args);
     let result = hand.result_of(u8_ty, fact);
@@ -4156,7 +4156,7 @@ fn integers_roots() -> Program {
     // bits
     let mut body = Body::default();
     hand.param(&mut body, "x", Is::Of(i8_ty));
-    let mut args = keys(&mut hand, &["Signed", "W8", "Unsigned", "W32"]);
+    let mut args = keys(&mut hand, &["Signed", "Bits8", "Unsigned", "Bits32"]);
     args.push(hand.v(&body, "x"));
     let call = hand.call(machine.convert_wrap, &args);
     let cut = hand.tuple_ty(&[("bits", Is::Of(u32_ty)), ("same", Is::Erased)]);

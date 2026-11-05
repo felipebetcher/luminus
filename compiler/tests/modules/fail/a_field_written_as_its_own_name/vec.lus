@@ -1,4 +1,4 @@
-// Two `pub` names for the pattern of `main`.
+// Two `public` names for the pattern of `main`.
 
-pub new = Type;
-pub grow = Type;
+public new = Type;
+public grow = Type;

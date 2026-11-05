@@ -3,17 +3,17 @@
 // cuts the cell; the mend asks `ok` again, which fails, so the cell never
 // comes back with `.Some` and the bytes of `.None` (lang.md 2.10).
 
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 memory = std.memory;
 
-B = type { B(n: u64, ok: nat(n) < 10) };
+B = type { B(n: u64, ok: natural(n) < 10) };
 
-laid = function () -> memory.size(Option(B)) == 8 { .Refl };
+laid = function () -> memory.size(Option(B)) == 8 { .Reflexivity };
 
-spoil = function (at: Ref(Option(B)), old: ghost Option(B), access: Access(at, old)) -> (access: Access(at, _)) {
+spoil = function (at: Pointer(Option(B)), old: ghost Option(B), access: Access(at, old)) -> (access: Access(at, _)) {
     match at {
         .Some {   //~ ERROR LUS3001
-            mut at.value.n = 18446744073709551615;
+            mutable at.value.n = 18446744073709551615;
         }
         .None { }
     }

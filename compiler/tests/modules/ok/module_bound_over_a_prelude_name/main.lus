@@ -1,7 +1,7 @@
-// A module bound to the name of a `pub` definition of the prelude. A
-// definition of the file hides the prelude's name, so `add` here is the
-// module, and `add.x` reaches its field. It is no error.
+// A module bound to the name of a `public` definition of the prelude. A
+// definition of the file hides the prelude's name, so `natural_sum` here is the
+// module, and `natural_sum.x` reaches its field. It is no error.
 
-add = case.add;
+natural_sum = case.add;
 
-from_the_module = add.x;
+from_the_module = natural_sum.x;

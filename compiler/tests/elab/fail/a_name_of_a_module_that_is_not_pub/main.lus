@@ -1,7 +1,7 @@
-// A module exports a name with `pub` (lang.md 2.9). `hidden` is an item of
-// `aux` and is not `pub`, so the checker reports LUS1005 at the field name and
+// A module exports a name with `public` (lang.md 2.9). `hidden` is an item of
+// `aux` and is not `public`, so the checker reports LUS1005 at the field name and
 // points at the item. The marker is on the line of the path.
 
 aux = case.aux;
 
-bad: Nat = aux.hidden;   //~ ERROR LUS1005
+bad: Natural = aux.hidden;   //~ ERROR LUS1005

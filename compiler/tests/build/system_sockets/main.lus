@@ -15,7 +15,7 @@ ping: Array(u8, 4) = [112, 105, 110, 103];
 send_ping = function (done: List(Event), host: Host(done), may: Blocking, file: Descriptor, open: Open(file, .Blocking))
     -> (host: Host(append(_, done)), may, open) {
     text = ping;
-    (result) = system.send_bytes(file, buffer = text.ref, count = 4);
+    (result) = system.send_bytes(file, buffer = text.pointer, count = 4);
     match result {
         .Ok(value = .Wrote(written)) {
             match written == 4 {
@@ -41,7 +41,7 @@ echo = function (done: List(Event), host: Host(done), may: Blocking, file: Descr
         .Error { puts(text = "poll failed"); }
     };
     buffer: Array(u8, 16) = [0; 16];
-    (result) = system.receive_bytes(file, buffer = buffer.ref, size = 16);
+    (result) = system.receive_bytes(file, buffer = buffer.pointer, size = 16);
     match result {
         .Ok(value = .Came(count)) {
             match count == 4 {
@@ -50,7 +50,7 @@ echo = function (done: List(Event), host: Host(done), may: Blocking, file: Descr
                         .Yes { puts(text = "received ping"); }
                         .No { puts(text = "received something else"); }
                     };
-                    system.send_bytes(file, buffer = buffer.ref, count);
+                    system.send_bytes(file, buffer = buffer.pointer, count);
                 }
                 .No { puts(text = "received another count"); }
             };
@@ -63,7 +63,7 @@ echo = function (done: List(Event), host: Host(done), may: Blocking, file: Descr
 hear = function (done: List(Event), host: Host(done), may: Blocking, file: Descriptor, open: Open(file, .Blocking))
     -> (host: Host(append(_, done)), may, open) {
     buffer: Array(u8, 16) = [0; 16];
-    (result) = system.read_bytes(file, buffer = buffer.ref, size = 16);
+    (result) = system.read_bytes(file, buffer = buffer.pointer, size = 16);
     match result {
         .Ok(value = .Came(count)) {
             match count == 4 {

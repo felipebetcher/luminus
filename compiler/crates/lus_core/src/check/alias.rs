@@ -3,7 +3,7 @@
 //!
 //! A right follows the token, and an address is copied, so nothing is read
 //! off a signature but which tokens start at the parameter. The body says
-//! the rest. For one parameter `p` of type `Ref(T)`, the walk gives each
+//! the rest. For one parameter `p` of type `Pointer(T)`, the walk gives each
 //! term one of a few answers:
 //!
 //! - an **address** made from `p`: `p` itself, a binding of one, a field of
@@ -74,12 +74,12 @@ impl Table {
     }
 
     /// What may be said of each binder of a definition, in order. A binder
-    /// that is no `Ref`, and every binder of what is no function with a
+    /// that is no `Pointer`, and every binder of what is no function with a
     /// body, has nothing said of it.
     ///
     /// # Cost
     ///
-    /// For each binder of type `Ref` not yet in the table, one walk of the
+    /// For each binder of type `Pointer` not yet in the table, one walk of the
     /// body of the function with [`Table::summary`], reading the terms as
     /// they are written, once, and evaluating nothing. A call met in the walk
     /// asks for the summary of the callee at the binder it passes the
@@ -87,7 +87,7 @@ impl Table {
     /// an address reaches, and never again: the answers are kept for the whole
     /// program. A function reached again while it is walked is answered no
     /// without a walk. Callees are followed up to `MAX_NESTING` deep. A
-    /// function with `r` `Ref` binders costs `r` walks of its body.
+    /// function with `r` `Pointer` binders costs `r` walks of its body.
     ///
     /// # Invariants
     ///
@@ -327,7 +327,7 @@ fn function_of<'a>(
     }
 }
 
-/// True for the type `Ref(T)`, as it is written.
+/// True for the type `Pointer(T)`, as it is written.
 fn is_ref(store: &TermStore, builtins: &Builtins, ty: TermId) -> bool {
     let Some(Term::App(head, _)) = store.term(ty) else {
         return false;

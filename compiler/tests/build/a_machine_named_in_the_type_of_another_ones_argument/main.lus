@@ -5,7 +5,7 @@
 // cell `block_on` gives back.
 
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
-(Ref) = std.memory;
+(Pointer) = std.memory;
 (TaskCell) = std.driver;
 (inline) = std.inline;
 memory = std.memory;
@@ -13,7 +13,7 @@ driver = std.driver;
 
 echo = async function (x: u64) -> u64 { x };
 
-outer = async function (other: Ref(TaskCell(echo, (x = 1)))) -> u64 { 2 };
+outer = async function (other: Pointer(TaskCell(echo, (x = 1)))) -> u64 { 2 };
 
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();

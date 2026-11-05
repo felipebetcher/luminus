@@ -1,6 +1,6 @@
-// `.Uninit` is a value of `Content(T)` and of no other type, so
-// `[.Uninit; n]` is never a value in the program (lang.md 2.10 and 2.11).
-// Where an `Array(T, n)` runs, each cell is a `T`, and `.Uninit` is no
+// `.Uninitialized` is a value of `Content(T)` and of no other type, so
+// `[.Uninitialized; n]` is never a value in the program (lang.md 2.10 and 2.11).
+// Where an `Array(T, n)` runs, each cell is a `T`, and `.Uninitialized` is no
 // constructor of it. A list of contents is of class `ghost`, so no binder that
 // runs takes it.
 
@@ -9,11 +9,11 @@
 keep = function (T: free Type, x: T) -> u64 { 0 };
 
 empty = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
-    cells: Array(u64, 4) = [.Uninit; 4];   //~ ERROR LUS2024
+    cells: Array(u64, 4) = [.Uninitialized; 4];   //~ ERROR LUS2024
 };
 
 listed = function (done: List(Event), host: Host(done)) -> Exited {
-    exit(status = keep(x = [.Uninit; 4], T = List(Content(u64))))   //~ ERROR LUS2019
+    exit(status = keep(x = [.Uninitialized; 4], T = List(Content(u64))))   //~ ERROR LUS2019
 };
 
 main = function (host: Host(.Nil)) -> Exited {

@@ -21,7 +21,7 @@
 
 memory = std.memory;
 threads = std.threads;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 (Event, Host, Blocking, exit, Exited) = std.effects;
 (ThreadId, Mask) = std.invariant;
 
@@ -31,9 +31,9 @@ threads = std.threads;
 // checked: one that does not fit a u64 ends the program. The Host is captured
 // by the loop for that, and comes back as it was where the loop ends.
 sum_of = function (
-    n: Nat,
+    n: Natural,
     items: List(u64),
-    values: Ref(Array(u64, n)),
+    values: Pointer(Array(u64, n)),
     long: length(items) == n,
     read: Access(values, items),
     count: u64,
@@ -55,7 +55,7 @@ sum_of = function (
 // What a thread is spawned with: the address of its half, and the whole access
 // to it.
 Half = (
-    values: Ref(Array(u64, 4)),
+    values: Pointer(Array(u64, 4)),
     items: List(u64),
     long: length(items) == 4,
     read: Access(values, items),
@@ -81,8 +81,8 @@ sum_half = function (state: Half, thread: ThreadId, done: List(Event), host: Hos
 
 main = function (host: Host(.Nil)) -> Exited {
     data: Array(u64, 8) = [1, 2, 3, 4, 5, 6, 7, 8];
-    (piece = left) = memory.slice(at = data.ref, from = 0, count = 4);
-    (piece = right) = memory.slice(at = data.ref, from = 4, count = 4);
+    (piece = left) = memory.slice(at = data.pointer, from = 0, count = 4);
+    (piece = right) = memory.slice(at = data.pointer, from = 4, count = 4);
     // The access to `data` is cut at 4 where the state asks the access to
     // `left`. Each branch leaves the two ranges in scope, as it found them.
     summed: Result((a: u64, b: u64), Exited) = match threads.spawn(state = (values = left), run = sum_half).made {
@@ -112,7 +112,7 @@ main = function (host: Host(.Nil)) -> Exited {
     };
     // The two ranges are here, and the access to `data` is mended where the
     // write asks it.
-    mut data[0] = 0;
+    mutable data[0] = 0;
     .Ok(value = sums) = summed else { .Error(reason) { reason } };
     .Ok(value = (sum = total)) = checked_sum(a = sums.a, b = sums.b) else {
         .Error { exit(status = 1) }

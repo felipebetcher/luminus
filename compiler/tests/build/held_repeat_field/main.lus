@@ -20,16 +20,16 @@ Mixed = type {
 };
 
 rows_ends = function (rows: Rows) -> u64 {
-    (to = tag) = convert(x = rows.tag, sign = .Unsigned, width = .W64);
-    (to = first) = convert(x = rows.a[0], sign = .Unsigned, width = .W64);
-    (to = last) = convert(x = rows.a[2099], sign = .Unsigned, width = .W64);
-    (to = high) = convert(x = rows.b[1050], sign = .Unsigned, width = .W64);
+    (to = tag) = convert(x = rows.tag, sign = .Unsigned, width = .Bits64);
+    (to = first) = convert(x = rows.a[0], sign = .Unsigned, width = .Bits64);
+    (to = last) = convert(x = rows.a[2099], sign = .Unsigned, width = .Bits64);
+    (to = high) = convert(x = rows.b[1050], sign = .Unsigned, width = .Bits64);
     xor(a = xor(a = xor(a = tag, b = first).result, b = last).result, b = high).result
 };
 
 cells = function (head: u8, first: Cell, last: Cell) -> u64 {
-    (to = wide) = convert(x = head, sign = .Unsigned, width = .W64);
-    (to = low) = convert(x = last.x, sign = .Unsigned, width = .W64);
+    (to = wide) = convert(x = head, sign = .Unsigned, width = .Bits64);
+    (to = low) = convert(x = last.x, sign = .Unsigned, width = .Bits64);
     xor(a = xor(a = wide, b = low).result, b = first.y).result
 };
 

@@ -17,7 +17,7 @@ fn accepted(text: &str) {
 
 /// A body that is one operator on `a` and `x`, both `u64`.
 fn body(expr: &str) -> String {
-    format!("pub f = function (a: u64, x: u64) -> u64 {{\n    {expr}\n}};\n")
+    format!("public f = function (a: u64, x: u64) -> u64 {{\n    {expr}\n}};\n")
 }
 
 #[test]

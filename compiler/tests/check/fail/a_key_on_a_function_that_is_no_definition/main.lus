@@ -5,38 +5,38 @@
 // program: a parameter, a local, a field of a value in the program and a
 // result of such a type are an error at their type.
 
-pick = function (n: const u64, y: u64) -> u64 { y };
+pick = function (n: constant u64, y: u64) -> u64 { y };
 
 local = function (x: u64) -> u64 {
-    f = function (n: const u64, y: u64) -> u64 { y };   //~ ERROR LUS2018
+    f = function (n: constant u64, y: u64) -> u64 { y };   //~ ERROR LUS2018
     f(y = x, n = 1)
 };
 
 counting = function (x: u64) -> u64 {
-    down = function (n: const u64, left: Nat) -> u64 {   //~ ERROR LUS2018
+    down = function (n: constant u64, left: Natural) -> u64 {   //~ ERROR LUS2018
         match left {
             .Zero { x }
-            .Succ(rest) { self(n = n, left = rest) }
+            .Successor(rest) { self(n = n, left = rest) }
         }
     };
     down(n = 1, left = .Zero)
 };
 
-apply = function (f: function (n: const u64, y: u64) -> u64, x: u64) -> u64 {   //~ ERROR LUS2018
+apply = function (f: function (n: constant u64, y: u64) -> u64, x: u64) -> u64 {   //~ ERROR LUS2018
     f(y = x, n = 1)
 };
 
 given = function (x: u64) -> u64 {
-    apply(f = function (n: const u64, y: u64) -> u64 { y }, x)   //~ ERROR LUS2018
+    apply(f = function (n: constant u64, y: u64) -> u64 { y }, x)   //~ ERROR LUS2018
 };
 
 kept = function (x: u64) -> u64 {
-    g: function (n: const u64, y: u64) -> u64 = pick;   //~ ERROR LUS2018
+    g: function (n: constant u64, y: u64) -> u64 = pick;   //~ ERROR LUS2018
     x
 };
 
 Step = free type {
-    Step(run: function (n: const u64, y: u64) -> u64),
+    Step(run: function (n: constant u64, y: u64) -> u64),
 };
 
 Machine = free type {
@@ -47,6 +47,6 @@ held = function (machine: Machine, x: u64) -> u64 {   //~ ERROR LUS2018
     x
 };
 
-make = function (a: u64) -> { function (n: const u64) -> u64 } {   //~ ERROR LUS2018
-    function (n: const u64) -> u64 { n }
+make = function (a: u64) -> { function (n: constant u64) -> u64 } {   //~ ERROR LUS2018
+    function (n: constant u64) -> u64 { n }
 };

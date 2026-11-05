@@ -7,7 +7,7 @@ use crate::token::TokenKind;
 /// Where a pattern stands, which says what it may hold.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum PatPlace {
-    /// The tuple pattern of a statement of the top level: `pub` may stand
+    /// The tuple pattern of a statement of the top level: `public` may stand
     /// before each of its entries.
     Module,
     /// Anywhere else: a binding, a branch, a parameter of a lambda, a field
@@ -87,7 +87,7 @@ impl Parser<'_> {
                 Err(self.syntax_message(start, &found, "a constructor is written `.name`"))
             }
             TokenKind::Dot | TokenKind::LBracket => {
-                // A write is a statement of its own that starts with `mut`,
+                // A write is a statement of its own that starts with `mutable`,
                 // so two paths written from one value are two statements.
                 Err(self.syntax_message_here(A_PATH_IS_NO_PATTERN))
             }
@@ -125,21 +125,21 @@ impl Parser<'_> {
         })
     }
 
-    /// One field of a pattern, or one parameter of a lambda: `[pub] pattern`
-    /// or `[pub] name = pattern`. `pub_ok` is true in the tuple pattern of a
-    /// statement of the top level only; anywhere else `pub` is LUS0005.
+    /// One field of a pattern, or one parameter of a lambda: `[public] pattern`
+    /// or `[public] name = pattern`. `pub_ok` is true in the tuple pattern of a
+    /// statement of the top level only; anywhere else `public` is LUS0005.
     pub(crate) fn field_pat(&mut self, pub_ok: bool) -> Parsed<FieldPat> {
         let is_pub = match self.eat(TokenKind::KwPub) {
-            // `pub` exports one name, so a name follows it, bare or as the
+            // `public` exports one name, so a name follows it, bare or as the
             // label of `name = pattern`. The entry is read on all the same,
-            // so that each misplaced `pub` of the pattern is reported.
+            // so that each misplaced `public` of the pattern is reported.
             Some(span) if pub_ok && !self.at_kind(TokenKind::Name) => {
-                let _ = self.syntax_message(span, "`pub`", "`pub` goes before each name");
+                let _ = self.syntax_message(span, "`public`", "`public` goes before each name");
                 false
             }
             Some(_) if pub_ok => true,
             Some(span) => {
-                return Err(self.not_allowed(span, "`pub` in a pattern", Place::BelowTopLevel));
+                return Err(self.not_allowed(span, "`public` in a pattern", Place::BelowTopLevel));
             }
             None => false,
         };

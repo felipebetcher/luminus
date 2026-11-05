@@ -12,13 +12,13 @@
 // 4.6). `restrict` on them would say it in C.
 
 memory = std.memory;
-(Ref, Access, Heap) = std.memory;
+(Pointer, Access, Heap) = std.memory;
 (Event, Host, Exited, exit, open_heap, close_heap) = std.effects;
 data = bench.data;
 report = bench.report;
 
 // A place: an index below `n`. The bound is erased, and a place is one word.
-Place = function (n: Nat) -> Type {
+Place = function (n: Natural) -> Type {
     (to: u64, to_ok: to < n)
 };
 
@@ -26,18 +26,18 @@ Place = function (n: Nat) -> Type {
 // power of two they are a permutation; nothing here depends on it.
 places = function (
     count: u64,
-    some: 0 < nat(count),
+    some: 0 < natural(count),
     small: count < power_of_two(32),
-    values: Ref(Array(Place(count), count)),
-    access: Access(values, [.Uninit; count]),
+    values: Pointer(Array(Place(count), count)),
+    access: Access(values, [.Uninitialized; count]),
 ) -> (cells: ghost Array(Place(count), count), filled: Filled(cells), access: Access(values, cells)) {
     loop (
         i: u64 = 0,
         xs: List(Place(count)) = .Nil,
         xs_ok: i == length(xs),
-        i_ok: nat(i) <= nat(count),
+        i_ok: natural(i) <= natural(count),
         cells: ghost Array(Place(count), count),
-        cells_ok: Equal(cells, append(contents(xs), [.Uninit; truncated_difference(count, i)]), T = List(Content(Place(count)))),
+        cells_ok: Equal(cells, append(contents(xs), [.Uninitialized; truncated_difference(count, i)]), T = List(Content(Place(count)))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {
@@ -51,27 +51,27 @@ places = function (
         to = spread % count;
         below = data.rem_below(spread, count, some);
         value: Place(count) = (to);
-        mut values[i] = value;
+        mutable values[i] = value;
         after = i + 1;
-        grown = length_append(xs, .Cons(value, .Nil));
+        grown = length_of_append_is_sum_of_lengths(xs, .Prepend(value, .Nil));
         added = data.snoc_at(xs, value, _, _, i = i, spare = truncated_difference(count, i), rest = truncated_difference(count, after));
-        step = congruence(function (c) { update(c, i, .Init(value)) }, cells_ok, A = List(Content(Place(count))), B = List(Content(Place(count))));
-        self(i = after, xs = snoc(xs, value), cells_ok = transitivity(step, added))
+        step = congruence(function (c) { update(c, i, .Initialized(value)) }, cells_ok, A = List(Content(Place(count))), B = List(Content(Place(count))));
+        self(i = after, xs = with_last(xs, value), cells_ok = transitivity(step, added))
     }
 };
 
 // One round: each word of `from` goes to its place in `to`, as x ^ (x >> 7).
 round = function (
     count: u64,
-    from: Ref(Array(u64, count)),
+    from: Pointer(Array(u64, count)),
     w: ghost Array(u64, count),
     w_filled: Filled(w),
     w_read: Access(from, w),
-    table: Ref(Array(Place(count), count)),
+    table: Pointer(Array(Place(count), count)),
     p: ghost Array(Place(count), count),
     p_filled: Filled(p),
     p_read: Access(table, p),
-    to: Ref(Array(u64, count)),
+    to: Pointer(Array(u64, count)),
     w2: ghost Array(u64, count),
     w2_filled: Filled(w2),
     w2_access: Access(to, w2),
@@ -85,7 +85,7 @@ round = function (
         .Yes = i < count else { .No { (w2) } };
         (to = k) = table[i];
         x = from[i];
-        mut to[k] = xor(a = x, b = shift_right(a = x, b = 7).result).result;
+        mutable to[k] = xor(a = x, b = shift_right(a = x, b = 7).result).result;
         self(i = i + 1)
     }
 };
@@ -96,7 +96,7 @@ shuffles = function (
     host: Host(did),
     state: Heap,
     count: u64,
-    some: 0 < nat(count),
+    some: 0 < natural(count),
     small: count < power_of_two(32),
     turns: u64,
 ) -> Result((host: Host(append(_, did)), state: Heap, total: u64), Exited) {

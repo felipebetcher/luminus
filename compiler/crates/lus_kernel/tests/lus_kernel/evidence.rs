@@ -1,12 +1,12 @@
 //! The evidence of decided holes (`lang.md` section 3): a certificate runs on
-//! the negation of the goal the kernel translates itself (3.1), a `Lex` case
+//! the negation of the goal the kernel translates itself (3.1), a `Lexicographic` case
 //! owes what it says (2.8), a `NoSize` goal holds by the judgment of 3.3 and
 //! an `Objective` goal by the judgment of 3.8, and a goal on `depth` owes one
 //! case for each bound its type reaches (3.6).
 //!
 //! The problem a goal is read as numbers the facts of the hypotheses first,
 //! in order, then the facts of the negated goal, then the bound of each atom
-//! `nat(x)`; an unknown is numbered when it is first met, the two facts of a
+//! `natural(x)`; an unknown is numbered when it is first met, the two facts of a
 //! `half` are stated right then, and `Equal(a, b)` is `a - b >= 0` then
 //! `b - a >= 0`. The goal `Empty` has no negation, and its problem is the
 //! facts of the hypotheses alone (`lang.md` 3.1). The certificates below are
@@ -28,7 +28,7 @@ use lus_kernel::typing::check_global;
 use lus_kernel::{Kernel, Refusal, Why};
 use num_bigint::BigUint;
 
-/// The fixture with `add`, `truncated_difference`, `half` of the prelude, `nat` of
+/// The fixture with `natural_sum`, `truncated_difference`, `half` of the prelude, `natural` of
 /// `machine.lus` and `Not`, known by name. The first four are declared
 /// without a body: the translation reads them by their name.
 struct Arith {
@@ -46,7 +46,7 @@ fn arith() -> Arith {
     let a = fx.many("a", nat);
     let b = fx.many("b", nat);
     let two = fx.b.pi(&[a, b], nat);
-    let add = fx.b.declare("add", two);
+    let add = fx.b.declare("natural_sum", two);
     let sub = fx.b.declare("sub", two);
     let n = fx.many("n", nat);
     let one = fx.b.pi(&[n], nat);
@@ -131,7 +131,7 @@ impl Arith {
         self.fx.call(global, args)
     }
 
-    /// `nat(.W64, x)` of a `u64`.
+    /// `natural(.Bits64, x)` of a `u64`.
     fn nat_of(&mut self, x: TermId) -> TermId {
         self.fx.b.nat_of(self.nat_of, x)
     }
@@ -155,7 +155,7 @@ fn add_then(parts: &[FactRef], then: Certificate) -> Certificate {
 
 // ---- a certificate proves its own goal -------------------------------------------
 
-/// `function (a: Nat) -> goal(a)`, where `goal` makes the conclusion under
+/// `function (a: Natural) -> goal(a)`, where `goal` makes the conclusion under
 /// [a].
 fn over_a(ar: &mut Arith, goal: impl FnOnce(&mut Arith) -> TermId) -> TermId {
     let nat = ar.fx.nat_ty();
@@ -166,7 +166,7 @@ fn over_a(ar: &mut Arith, goal: impl FnOnce(&mut Arith) -> TermId) -> TermId {
 
 #[test]
 fn a_certificate_for_a_below_a_plus_one_checks() {
-    // The negation of `Le(a, add(a, 1))` is `a - (a + 1) - 1 >= 0`, which is
+    // The negation of `NaturalLessOrEqual(a, natural_sum(a, 1))` is `a - (a + 1) - 1 >= 0`, which is
     // `-2 >= 0`: fact 0 ends the one branch.
     let mut ar = arith();
     let goal = over_a(&mut ar, |ar| {
@@ -181,7 +181,7 @@ fn a_certificate_for_a_below_a_plus_one_checks() {
 
 #[test]
 fn the_same_certificate_on_another_goal_is_refused() {
-    // The negation of `Lt(add(a, 1), a)` is `a + 2 - a - 1 >= 0`, which is
+    // The negation of `NaturalLess(natural_sum(a, 1), a)` is `a + 2 - a - 1 >= 0`, which is
     // `1 >= 0` and ends nothing.
     let mut ar = arith();
     let goal = over_a(&mut ar, |ar| {
@@ -196,7 +196,7 @@ fn the_same_certificate_on_another_goal_is_refused() {
 
 // ---- the problem a certificate came with is compared ---------------------------
 
-/// `function (a: Nat) -> Le(a, add(a, 1))`, refuted at fact 0, with
+/// `function (a: Natural) -> NaturalLessOrEqual(a, natural_sum(a, 1))`, refuted at fact 0, with
 /// `stated` as the problem the certificate came with. The kernel reads one
 /// unknown, `a`, and one fact, `-2 >= 0`.
 fn stated_as(stated: Problem) -> (Arith, GlobalId) {
@@ -288,7 +288,7 @@ fn a_stated_problem_with_one_more_fact_is_refused_past_the_last() {
 
 // ---- a truncated sub is two cases ----------------------------------------------------
 
-/// `function (a: Nat, b: Nat) -> Le(truncated_difference(a, b), a)`. The unknowns are `a`,
+/// `function (a: Natural, b: Natural) -> NaturalLessOrEqual(truncated_difference(a, b), a)`. The unknowns are `a`,
 /// `b` and `d = truncated_difference(a, b)`; the guarded facts are `a - b >= 0` then `d = a -
 /// b`, and `b - a - 1 >= 0` then `d = 0`; fact 0 is the negated goal,
 /// `d - a - 1 >= 0`.
@@ -398,7 +398,7 @@ fn a_certificate_that_covers_one_case_of_a_sub_is_refused() {
 
 #[test]
 fn a_hypothesis_is_numbered_before_the_negated_goal() {
-    // `function (x: Nat, y: Nat, h: Lt(x, y)) -> Le(x, y)`: fact 0 is
+    // `function (x: Natural, y: Natural, h: NaturalLess(x, y)) -> NaturalLessOrEqual(x, y)`: fact 0 is
     // `y - x - 1 >= 0`, fact 1 is `x - y - 1 >= 0`.
     let mut ar = arith();
     let nat = ar.fx.nat_ty();
@@ -435,10 +435,10 @@ fn a_hypothesis_is_numbered_before_the_negated_goal() {
 
 #[test]
 fn an_equality_of_two_u64_states_no_fact() {
-    // `function (x: u64, y: u64, h: Equal(u64, x, y)) -> Equal(Nat, nat(x),
-    // nat(y))`. An equation at `u64` states no fact: what it says of the
-    // numbers comes as a hypothesis `Equal(Nat, nat(x), nat(y))`. So the
-    // problem is the negated goal `nat(x) - nat(y) != 0` and the two bounds,
+    // `function (x: u64, y: u64, h: Equal(u64, x, y)) -> Equal(Natural, natural(x),
+    // natural(y))`. An equation at `u64` states no fact: what it says of the
+    // numbers comes as a hypothesis `Equal(Natural, natural(x), natural(y))`. So the
+    // problem is the negated goal `natural(x) - natural(y) != 0` and the two bounds,
     // and nothing ends it.
     let mut ar = arith();
     let Some(eq) = ar.fx.b.signature.builtins().type_con(Known::PreludeEq) else {
@@ -462,7 +462,7 @@ fn an_equality_of_two_u64_states_no_fact() {
     let lemma = ar.lemma_refuted(goal, &[h_in_goal], same_number());
     ar.refused(lemma, Why::Evidence);
     // With the equation of the numbers as a hypothesis, facts 0 and 1 are
-    // `nat(x) - nat(y) >= 0` and `nat(y) - nat(x) >= 0`, and they pin the
+    // `natural(x) - natural(y) >= 0` and `natural(y) - natural(x) >= 0`, and they pin the
     // difference to zero.
     let mut ar = arith();
     let Some(eq) = ar.fx.b.signature.builtins().type_con(Known::PreludeEq) else {
@@ -496,9 +496,9 @@ fn an_equality_of_two_u64_states_no_fact() {
 
 #[test]
 fn the_bound_of_a_machine_number_comes_after_every_other_fact() {
-    // `function (x: u64) -> Lt(nat(x), 18446744073709551616)`: fact 0 is the
-    // negated goal, `nat(x) + 1 - 2^64 - 1 >= 0`, and fact 1 the bound
-    // `2^64 - 1 - nat(x) >= 0`. Their sum is `-1 >= 0`.
+    // `function (x: u64) -> NaturalLess(natural(x), 18446744073709551616)`: fact 0 is the
+    // negated goal, `natural(x) + 1 - 2^64 - 1 >= 0`, and fact 1 the bound
+    // `2^64 - 1 - natural(x) >= 0`. Their sum is `-1 >= 0`.
     let mut ar = arith();
     let u64 = ar.fx.u64_ty();
     let x = ar.fx.erased("x", u64);
@@ -515,7 +515,7 @@ fn the_bound_of_a_machine_number_comes_after_every_other_fact() {
     ar.accepted(lemma);
 }
 
-/// The type `Integer(.Unsigned, width)` at the width of that number among
+/// The type `MachineInteger(.Unsigned, width)` at the width of that number among
 /// the four, and that width.
 fn widths(ar: &mut Arith, number: usize) -> (TermId, TermId) {
     let builtins = *ar.fx.b.signature.builtins();
@@ -533,9 +533,9 @@ fn widths(ar: &mut Arith, number: usize) -> (TermId, TermId) {
 
 #[test]
 fn the_bound_of_a_machine_number_is_that_of_its_width() {
-    // `function (x: Integer(.Unsigned, width)) -> Lt(nat(x), top)`: fact 0
-    // is the negated goal, `nat(x) - top >= 0`, and fact 1 the bound of the
-    // width, `power_of_two(bits) - 1 - nat(x) >= 0`. Their sum is below zero when
+    // `function (x: MachineInteger(.Unsigned, width)) -> NaturalLess(natural(x), top)`: fact 0
+    // is the negated goal, `natural(x) - top >= 0`, and fact 1 the bound of the
+    // width, `power_of_two(bits) - 1 - natural(x) >= 0`. Their sum is below zero when
     // `top` is `power_of_two(bits)`, and at no lower `top`.
     let lemma_at = |number: usize, top: BigUint| {
         let mut ar = arith();
@@ -561,10 +561,10 @@ fn the_bound_of_a_machine_number_is_that_of_its_width() {
     }
 }
 
-/// `Arithmetic` and `nat_op` of `machine.lus`, with the body the library gives
-/// it: a `match` on `op`, whose branch the translation reads. `mul`, `nat_total_quotient`
-/// and `nat_total_remainder` are declared with no rule, so a call of them is an atom. It
-/// gives `nat_op(op, a, b)` at the operation of that number among the five.
+/// `Arithmetic` and `natural_operation` of `machine.lus`, with the body the library gives
+/// it: a `match` on `operation`, whose branch the translation reads. `natural_product`, `natural_total_quotient`
+/// and `natural_total_remainder` are declared with no rule, so a call of them is an atom. It
+/// gives `natural_operation(operation, a, b)` at the operation of that number among the five.
 fn nat_op(ar: &mut Arith, number: usize, a: TermId, b: TermId) -> TermId {
     let (add, sub) = (ar.add, ar.sub);
     let fx = &mut ar.fx;
@@ -576,8 +576,8 @@ fn nat_op(ar: &mut Arith, number: usize, a: TermId, b: TermId) -> TermId {
     let x = fx.many("a", nat);
     let y = fx.many("b", nat);
     let two = fx.b.pi(&[x, y], nat);
-    let [mul, div, rem] = ["mul", "div", "rem"].map(|name| fx.b.declare(name, two));
-    let op = fx.many("op", ops_ty);
+    let [mul, div, rem] = ["natural_product", "div", "rem"].map(|name| fx.b.declare(name, two));
+    let op = fx.many("operation", ops_ty);
     let ty = fx.b.pi(&[op, x, y], nat);
     let branches: Vec<(CtorId, TermId)> = all
         .into_iter()
@@ -590,7 +590,7 @@ fn nat_op(ar: &mut Arith, number: usize, a: TermId, b: TermId) -> TermId {
     let on = fx.var(2);
     let by = fx.b.match_on(on, ops, nat, &branches);
     let body = fx.b.lam(&[op, x, y], by);
-    let function = fx.b.define("nat_op", ty, body);
+    let function = fx.b.define("natural_operation", ty, body);
     fx.b.signature
         .builtins_mut()
         .set(Known::MachineNatOp, Found::Global(function));
@@ -598,7 +598,7 @@ fn nat_op(ar: &mut Arith, number: usize, a: TermId, b: TermId) -> TermId {
     fx.call(function, &[op, a, b])
 }
 
-/// `function (a: Nat, b: Nat, h: Le(add(a, b), 10)) -> Le(nat_op(op, a, b),
+/// `function (a: Natural, b: Natural, h: NaturalLessOrEqual(natural_sum(a, b), 10)) -> NaturalLessOrEqual(natural_operation(operation, a, b),
 /// 10)` at the operation of that number, with the certificate that adds
 /// its two facts.
 fn below_ten(number: usize) -> (Arith, GlobalId) {
@@ -640,7 +640,7 @@ fn a_nat_op_is_read_as_the_function_its_operation_names() {
 
 #[test]
 fn a_nat_op_at_sub_is_the_truncated_difference() {
-    // `function (a: Nat, b: Nat) -> Le(nat_op(.Difference, a, b), truncated_difference(a, b))`: the
+    // `function (a: Natural, b: Natural) -> NaturalLessOrEqual(natural_operation(.Difference, a, b), truncated_difference(a, b))`: the
     // two sides are one unknown, so the negated goal is `-1 >= 0`.
     let mut ar = arith();
     let nat = ar.fx.nat_ty();
@@ -658,7 +658,7 @@ fn a_nat_op_at_sub_is_the_truncated_difference() {
 
 #[test]
 fn an_equation_states_its_left_side_minus_its_right_first() {
-    // `function (a: Nat, b: Nat, h: Equal(Nat, a, b)) -> Le(a, b)`: fact 0 is
+    // `function (a: Natural, b: Natural, h: Equal(Natural, a, b)) -> NaturalLessOrEqual(a, b)`: fact 0 is
     // `a - b >= 0`, fact 1 `b - a >= 0`, fact 2 the negated goal
     // `a - b - 1 >= 0`. Facts 1 and 2 sum to `-1 >= 0`; facts 0 and 2 do not.
     fn lemma_with(parts: &[FactRef]) -> (Arith, GlobalId) {
@@ -693,7 +693,7 @@ fn an_equation_states_its_left_side_minus_its_right_first() {
 
 #[test]
 fn a_hole_of_a_function_type_is_decided_under_its_parameters() {
-    // `function (a: Nat) -> function (b: Nat) -> Le(b, add(b, 1))`, whose
+    // `function (a: Natural) -> function (b: Natural) -> NaturalLessOrEqual(b, natural_sum(b, 1))`, whose
     // negated goal is `-2 >= 0`.
     let mut ar = arith();
     let nat = ar.fx.nat_ty();
@@ -711,7 +711,7 @@ fn a_hole_of_a_function_type_is_decided_under_its_parameters() {
 
 #[test]
 fn a_parameter_of_a_hole_of_function_type_is_a_hypothesis() {
-    // `function (a: Nat) -> function (h: Le(a, 3)) -> Le(a, 4)`: the
+    // `function (a: Natural) -> function (h: NaturalLessOrEqual(a, 3)) -> NaturalLessOrEqual(a, 4)`: the
     // parameter `h` is a hypothesis like the rest of the scope, read after
     // it. Fact 0 is `3 - a >= 0` and fact 1 the negated goal `a - 5 >= 0`.
     let lemma_with = |certificate: Certificate| {
@@ -745,9 +745,9 @@ fn a_parameter_of_a_hole_of_function_type_is_a_hypothesis() {
 
 #[test]
 fn a_negated_goal_and_half_are_read() {
-    // `function (n: Nat) -> Not(Lt(n, half(n)))`. `half(n)` is `h` with
+    // `function (n: Natural) -> Not(NaturalLess(n, half(n)))`. `half(n)` is `h` with
     // `n - 2h >= 0` (fact 0) and `2h + 1 - n >= 0` (fact 1); the negated goal
-    // is `Lt(n, half(n))`, `h - n - 1 >= 0` (fact 2). Twice fact 2 plus
+    // is `NaturalLess(n, half(n))`, `h - n - 1 >= 0` (fact 2). Twice fact 2 plus
     // fact 0 is `-n - 2 >= 0`, and with `n >= 0` it is `-2 >= 0`.
     let mut ar = arith();
     let nat = ar.fx.nat_ty();
@@ -769,9 +769,9 @@ fn a_negated_goal_and_half_are_read() {
     ar.accepted(lemma);
 }
 
-// ---- Lex ------------------------------------------------------------------------------
+// ---- Lexicographic ------------------------------------------------------------------------------
 
-/// The six arguments of `Lex(Nat, Nat, Lt, Lt, (a, b), (c, d))` of four
+/// The six arguments of `Lexicographic(Natural, Natural, NaturalLess, NaturalLess, (a, b), (c, d))` of four
 /// literals, and the goal.
 fn lex_goal(ar: &mut Arith, small: [u64; 2], big: [u64; 2]) -> ([TermId; 6], TermId) {
     let fx = &mut ar.fx;
@@ -788,7 +788,7 @@ fn lex_goal(ar: &mut Arith, small: [u64; 2], big: [u64; 2]) -> ([TermId; 6], Ter
     (args, fx.type_app(fx.lex, &args))
 }
 
-/// `Lt(m, n)` of two literals.
+/// `NaturalLess(m, n)` of two literals.
 fn lt_of(ar: &mut Arith, m: u64, n: u64) -> TermId {
     let fx = &mut ar.fx;
     let (m, n) = (fx.lit(m), fx.lit(n));
@@ -796,7 +796,7 @@ fn lt_of(ar: &mut Arith, m: u64, n: u64) -> TermId {
     fx.b.app(head, &[m, n])
 }
 
-/// `Equal(Nat, m, n)` of two literals.
+/// `Equal(Natural, m, n)` of two literals.
 fn eq_of(ar: &mut Arith, m: u64, n: u64) -> TermId {
     let fx = &mut ar.fx;
     let nat = fx.nat_ty();
@@ -807,10 +807,10 @@ fn eq_of(ar: &mut Arith, m: u64, n: u64) -> TermId {
     fx.type_app(eq, &[nat, m, n])
 }
 
-/// A lemma of the `Lex` goal whose value is the constructor `ctor` at the
+/// A lemma of the `Lexicographic` goal whose value is the constructor `ctor` at the
 /// six arguments, with a decided hole of each goal of `fields`, refuted
 /// with its certificate, the holes at `HERE`: the proof the checker writes
-/// of a `Lex` (`lang.md` 2.8), which the kernel types as any term.
+/// of a `Lexicographic` (`lang.md` 2.8), which the kernel types as any term.
 fn lex_lemma(
     ar: &mut Arith,
     (args, goal): ([TermId; 6], TermId),
@@ -827,7 +827,7 @@ fn lex_lemma(
     ar.fx.define("lemma", goal, body, true)
 }
 
-/// The certificate of `Equal(Nat, k, k)`: its negation is `0 != 0`, and the sum
+/// The certificate of `Equal(Natural, k, k)`: its negation is `0 != 0`, and the sum
 /// of nothing is `0 >= 0` both ways.
 fn same_number() -> Certificate {
     add_then(
@@ -842,14 +842,14 @@ fn same_number() -> Certificate {
 
 #[test]
 fn a_lex_first_case_owes_the_first_measure_going_down() {
-    // `Lt(2, 3)` is negated as `3 - 3 - 1 >= 0`.
+    // `NaturalLess(2, 3)` is negated as `3 - 3 - 1 >= 0`.
     let mut ar = arith();
     let goal = lex_goal(&mut ar, [2, 9], [3, 1]);
     let down = lt_of(&mut ar, 2, 3);
     let first = ar.fx.lex_first;
     let lemma = lex_lemma(&mut ar, goal, first, &[(down, ends_at(0))]);
     ar.accepted(lemma);
-    // With the first measure the same, the first case owes `Lt(3, 3)`, and
+    // With the first measure the same, the first case owes `NaturalLess(3, 3)`, and
     // no certificate refutes its negation.
     let mut ar = arith();
     let goal = lex_goal(&mut ar, [3, 1], [3, 5]);
@@ -861,7 +861,7 @@ fn a_lex_first_case_owes_the_first_measure_going_down() {
 
 #[test]
 fn a_lex_second_case_owes_the_same_first_and_a_smaller_second() {
-    // `Equal(Nat, 3, 3)`, then `Lt(1, 5)`, negated as `2 - 5 - 1 >= 0`.
+    // `Equal(Natural, 3, 3)`, then `NaturalLess(1, 5)`, negated as `2 - 5 - 1 >= 0`.
     let mut ar = arith();
     let goal = lex_goal(&mut ar, [3, 1], [3, 5]);
     let (same, smaller) = (eq_of(&mut ar, 3, 3), lt_of(&mut ar, 1, 5));
@@ -936,14 +936,14 @@ fn an_atom_on_both_sides_cancels() {
     let x_in_goal = ar.fx.var(0);
     let conclusion = ar.fx.le_of(x_in_goal, x_in_goal);
     let goal = ar.fx.b.pi(&[x], conclusion);
-    // `Le(x, x)` negated is `x - x - 1 >= 0`, which is `-1 >= 0`.
+    // `NaturalLessOrEqual(x, x)` negated is `x - x - 1 >= 0`, which is `-1 >= 0`.
     let lemma = ar.lemma_refuted(goal, &[], ends_at(0));
     ar.accepted(lemma);
 }
 
 // ---- a hole applied where it stands ------------------------------------------------
 
-/// `function (n: Nat, k: Nat) -> Le(succ(k), n)`, which is `Lt(k, n)`.
+/// `function (n: Natural, k: Natural) -> NaturalLessOrEqual(successor(k), n)`, which is `NaturalLess(k, n)`.
 fn below_goal(fx: &mut Fx) -> TermId {
     let nat = fx.nat_ty();
     let n = fx.erased("n", nat);
@@ -955,10 +955,10 @@ fn below_goal(fx: &mut Fx) -> TermId {
     fx.b.pi(&[n, k], conclusion)
 }
 
-/// `function (n: Nat, * c: Count(n)) -> Nat { match c { at_zero => zero,
+/// `function (n: Natural, * c: Count(n)) -> Natural { match c { at_zero => zero,
 /// at_succ(k) => { proof = hole(n, k); zero } } }`, where the hole's goal is
 /// `below_goal`. Closed, its negated goal is `k + 1 - n - 1 >= 0`, which
-/// ends nothing; in the branch `n` is `succ(k)`, and read there it is
+/// ends nothing; in the branch `n` is `successor(k)`, and read there it is
 /// `-1 >= 0`. The certificate that ends at fact 0 holds only where the hole
 /// stands.
 fn in_branch(evidence: Evidence) -> (Arith, GlobalId) {
@@ -1030,7 +1030,7 @@ fn a_hole_applied_in_a_branch_is_checked_with_the_refinements_of_the_branch() {
     closed.refused(lemma, Why::Evidence);
 }
 
-/// `function (n: Nat) -> Le(n, succ(n))`, refuted over its own binder:
+/// `function (n: Natural) -> NaturalLessOrEqual(n, successor(n))`, refuted over its own binder:
 /// negated it is `n - (n + 1) - 1 >= 0`, a negative constant over one
 /// unknown.
 fn below_its_successor(ar: &mut Arith) -> TermId {
@@ -1047,7 +1047,7 @@ fn below_its_successor(ar: &mut Arith) -> TermId {
 
 #[test]
 fn a_hole_is_checked_over_its_own_binders_and_holds_at_any_arguments() {
-    // `function () -> Nat { proof: Le(3, succ(3)) = hole(3); zero }`. The
+    // `function () -> Natural { proof: NaturalLessOrEqual(3, successor(3)) = hole(3); zero }`. The
     // certificate was found over `n`; at `3` the goal reads as a problem of
     // no unknown, and the hole still proves it, by substitution (`lang.md`
     // 3, "Who checks it"): a hole in a signature is used so at a call with
@@ -1072,10 +1072,10 @@ fn a_hole_is_checked_over_its_own_binders_and_holds_at_any_arguments() {
 
 // ---- the goal `Empty` ------------------------------------------------------------
 
-/// `f: function (x: Nat) -> Nat` with no body, `Two = type Two(i: Nat, j:
-/// Nat) { mk(c: Nat): Two(succ(c), 1); }`, and `function (k: Nat, * t:
-/// Two(f(k), zero)) -> Nat { match t { mk(c) => match absurd { } } }`. The
-/// equation `f(k) = succ(c)` is open, so the branch is required, with it and
+/// `f: function (x: Natural) -> Natural` with no body, `Two = type Two(i: Natural, j:
+/// Natural) { mk(c: Natural): Two(succ(c), 1); }`, and `function (k: Natural, * t:
+/// Two(f(k), zero)) -> Natural { match t { mk(c) => match absurd { } } }`. The
+/// equation `f(k) = successor(c)` is open, so the branch is required, with it and
 /// `zero = 1` as its hypotheses `h` and `same` (`lang.md` 2.6). `absurd` is a
 /// hole of `Empty` under [k, t, c, h, same], decided from the hypotheses
 /// alone (3.1): there is no goal to negate.
@@ -1171,9 +1171,9 @@ fn another_type_with_no_constructor_is_not_the_goal_empty() {
     ar.refused(global, Why::Evidence);
 }
 
-/// `lemma: function (a: Nat, h: Le(a, a)) -> G = hole(a, h)`, the hole
+/// `lemma: function (a: Natural, h: NaturalLessOrEqual(a, a)) -> G = hole(a, h)`, the hole
 /// reading `h`, fact 0, `a - a >= 0`, with a certificate that ends at fact 1.
-/// With `G = Le(a, a)`, fact 1 is the negated goal `a - a - 1 >= 0`, which is
+/// With `G = NaturalLessOrEqual(a, a)`, fact 1 is the negated goal `a - a - 1 >= 0`, which is
 /// `-1 >= 0`. With `G = Empty` there is no goal to negate and no fact 1: the
 /// problem is the hypotheses alone, which say nothing false.
 fn empty_under(goal_is_empty: bool) -> (Arith, GlobalId) {
@@ -1211,7 +1211,7 @@ fn a_certificate_of_empty_has_no_fact_for_a_goal() {
 
 // ---- a hole of function type under locals -----------------------------------------
 
-/// `function (a: Nat, b: Nat, h: Le(a, b)) -> function (c: Nat) -> Le(a,
+/// `function (a: Natural, b: Natural, h: NaturalLessOrEqual(a, b)) -> function (c: Natural) -> NaturalLessOrEqual(a,
 /// add(a, c)) { hole(a, b, h) }`, the hole holding `h` as its hypothesis,
 /// or the same with no `h` when `with_h` is false. The hypothesis stands
 /// under the locals `a, b, h` alone, and the goal is decided under `c` too.
@@ -1371,21 +1371,21 @@ fn over_the_library<T: Send>(
 #[test]
 fn a_hole_of_function_type_is_checked_with_the_certificate_the_checker_stores() {
     let with_h = "\
-use_it = function (a: Nat, b: Nat, f: function (c: Nat) -> a <= a + c, x: u64) -> u64 {
+use_it = function (a: Natural, b: Natural, f: function (c: Natural) -> a <= a + c, x: u64) -> u64 {
     0
 };
 
-pub probe = function (a: Nat, b: Nat, h: a <= b, x: u64) -> u64 {
+public probe = function (a: Natural, b: Natural, h: a <= b, x: u64) -> u64 {
     use_it(x, a = a, b = b)
 };
 ";
     assert_eq!(through_the_checker("function-hole", with_h), Ok(()));
     let alone = "\
-use_it = function (a: Nat, b: Nat, f: function (c: Nat) -> a <= a + c, x: u64) -> u64 {
+use_it = function (a: Natural, b: Natural, f: function (c: Natural) -> a <= a + c, x: u64) -> u64 {
     0
 };
 
-pub probe = function (a: Nat, b: Nat, x: u64) -> u64 {
+public probe = function (a: Natural, b: Natural, x: u64) -> u64 {
     use_it(x, a = a, b = b)
 };
 ";
@@ -1394,42 +1394,42 @@ pub probe = function (a: Nat, b: Nat, x: u64) -> u64 {
 
 #[test]
 fn every_atom_whose_normal_form_is_nat_is_bounded() {
-    // `len_nat(x)` computes to `nat(x)`, so it is below `2^64` as `nat(x)`
+    // `len_nat(x)` computes to `natural(x)`, so it is below `2^64` as `natural(x)`
     // is (`lang.md` 3.1, "Built in"). In `met_twice` the atom is met first
-    // as `len_nat(x)`, in the hypothesis, and then as `nat(x)`.
+    // as `len_nat(x)`, in the hypothesis, and then as `natural(x)`.
     let text = "\
-needlt = function (m: Nat, n: Nat, p: m < n, x: u64) -> u64 {
+needlt = function (m: Natural, n: Natural, p: m < n, x: u64) -> u64 {
     0
 };
 
-pub len_nat = function (x: u64) -> Nat {
+public len_nat = function (x: u64) -> Natural {
     x
 };
 
-pub through_a_definition = function (x: u64) -> u64 {
+public through_a_definition = function (x: u64) -> u64 {
     needlt(x, m = len_nat(x), n = pow2(64))
 };
 
-pub met_twice = function (x: u64, h: len_nat(x) <= len_nat(x)) -> u64 {
+public met_twice = function (x: u64, h: len_nat(x) <= len_nat(x)) -> u64 {
     needlt(x, m = x, n = pow2(64))
 };
 ";
-    assert_eq!(through_the_checker("nat-bound", text), Ok(()));
+    assert_eq!(through_the_checker("natural-bound", text), Ok(()));
 }
 
 #[test]
 fn a_hole_under_a_match_on_a_recursive_call_is_checked() {
-    // The hole reads the hypothesis `Equal(Nat, self(k), .Succ(j))` of its
+    // The hole reads the hypothesis `Equal(Natural, self(k), .Successor(j))` of its
     // branch; the call there is no call of the recursion (`lang.md` 2.6,
     // 2.8).
     let text = "\
-g = function (n: Nat) -> Nat {
+g = function (n: Natural) -> Natural {
     match n {
         .Zero { 0 }
-        .Succ(k) {
+        .Successor(k) {
             match self(k) {
                 .Zero { 1 }
-                .Succ(j) { fact: j < j + 1 = _; j }
+                .Successor(j) { fact: j < j + 1 = _; j }
             }
         }
     }
@@ -1440,15 +1440,15 @@ g = function (n: Nat) -> Nat {
 
 #[test]
 fn a_product_of_a_succ_is_read_through_its_definition_by_both_checkers() {
-    // No rule of 3.1 reads `mul(.Succ(k1), s)`, and conversion reduces it:
-    // it is `add(s, mul(k1, s))` (`lang.md` 3.1). So `room` alone gives the
+    // No rule of 3.1 reads `natural_product(.Successor(k1), s)`, and conversion reduces it:
+    // it is `natural_sum(s, natural_product(k1, s))` (`lang.md` 3.1). So `room` alone gives the
     // goal, and the step holds with no hypothesis.
     let text = "\
-pub f = function (k1: Nat, s: Nat, at: Nat, n: Nat, room: at + .Succ(k1) * s <= n) -> at + s <= n {
+public f = function (k1: Natural, s: Natural, at: Natural, n: Natural, room: at + .Successor(k1) * s <= n) -> at + s <= n {
     _
 };
 
-pub step = function (k1: Nat, s: Nat) -> .Succ(k1) * s == s + k1 * s {
+public step = function (k1: Natural, s: Natural) -> .Successor(k1) * s == s + k1 * s {
     _
 };
 ";
@@ -1457,19 +1457,19 @@ pub step = function (k1: Nat, s: Nat) -> .Succ(k1) * s == s + k1 * s {
 
 #[test]
 fn pow2_of_a_succ_is_read_through_its_definition_by_both_checkers() {
-    // `power_of_two(w)` is a closed number at a closed `w`. At `.Succ(k)` no rule
+    // `power_of_two(w)` is a closed number at a closed `w`. At `.Successor(k)` no rule
     // reads it and conversion reduces it to the sum of two `power_of_two(k)`
-    // (`lang.md` 3.1), as a side of its own or inside a `.Succ`.
+    // (`lang.md` 3.1), as a side of its own or inside a `.Successor`.
     let text = "\
-pub twice = function (k: Nat) -> pow2(.Succ(k)) == pow2(k) + pow2(k) {
+public twice = function (k: Natural) -> pow2(.Successor(k)) == pow2(k) + pow2(k) {
     _
 };
 
-pub under_succ = function (k: Nat, n: Nat, h: pow2(.Succ(k)) < n) -> .Succ(pow2(k) + pow2(k)) <= n {
+public under_succ = function (k: Natural, n: Natural, h: pow2(.Successor(k)) < n) -> .Successor(pow2(k) + pow2(k)) <= n {
     _
 };
 
-pub closed = function (n: Nat, h: pow2(2 + 1) <= n) -> 8 <= n {
+public closed = function (n: Natural, h: pow2(2 + 1) <= n) -> 8 <= n {
     _
 };
 ";
@@ -1480,25 +1480,25 @@ pub closed = function (n: Nat, h: pow2(2 + 1) <= n) -> 8 <= n {
 fn the_kernel_reads_a_named_function_no_rule_fits_through_its_definition_until_it_is_stuck() {
     // A call of a function the table of 3.1 names that no rule reads is
     // read through its definition where conversion reduces it, and is one
-    // atom where it is stuck (`lang.md` 3.1). `mul(a, b)` waits on `a` and
+    // atom where it is stuck (`lang.md` 3.1). `natural_product(a, b)` waits on `a` and
     // `power_of_two(w)` on `w`, so each problem is the atom `x` and `n`:
     // `n - x >= 0` from `h`, and `x - n - 1 >= 0` from the negated goal.
-    // `mul(.Succ(k), s)` is `add(s, mul(k, s))`: `s`, the atom `mul(k, s)`
-    // and `n`. `power_of_two(.Succ(k))` is twice the atom `power_of_two(k)`, then `n`.
+    // `natural_product(.Successor(k), s)` is `natural_sum(s, natural_product(k, s))`: `s`, the atom `natural_product(k, s)`
+    // and `n`. `power_of_two(.Successor(k))` is twice the atom `power_of_two(k)`, then `n`.
     let text = "\
-pub open_product = function (a: Nat, b: Nat, n: Nat, h: a * b <= n) -> a * b <= n {
+public open_product = function (a: Natural, b: Natural, n: Natural, h: a * b <= n) -> a * b <= n {
     _
 };
 
-pub open_power = function (w: Nat, n: Nat, h: pow2(w) <= n) -> pow2(w) <= n {
+public open_power = function (w: Natural, n: Natural, h: pow2(w) <= n) -> pow2(w) <= n {
     _
 };
 
-pub product = function (k: Nat, s: Nat, n: Nat, h: .Succ(k) * s <= n) -> .Succ(k) * s <= n {
+public product = function (k: Natural, s: Natural, n: Natural, h: .Successor(k) * s <= n) -> .Successor(k) * s <= n {
     _
 };
 
-pub power = function (k: Nat, n: Nat, h: pow2(.Succ(k)) <= n) -> pow2(.Succ(k)) <= n {
+public power = function (k: Natural, n: Natural, h: pow2(.Successor(k)) <= n) -> pow2(.Successor(k)) <= n {
     _
 };
 ";
@@ -1541,16 +1541,16 @@ pub power = function (k: Nat, n: Nat, h: pow2(.Succ(k)) <= n) -> pow2(.Succ(k)) 
 fn a_call_no_rule_reads_is_read_through_its_definition_by_both_checkers() {
     // Each call takes a step of its definition where its argument is a
     // constructor (`lang.md` 3.1): `floored_quotient` by zero and by a term that
-    // is no literal, `length` of a `.Cons`, `modulo` of a `.Negative`, `mul` of
-    // a `.Succ`, and `nat_total_remainder` by a `.Succ`.
+    // is no literal, `length` of a `.Prepend`, `modulo` of a `.Negative`, `natural_product` of
+    // a `.Successor`, and `natural_total_remainder` by a `.Successor`.
     let text = "\
-(Nat, Int, Equal, Le, Lt, IntLe, List, length, mul, rem, int_floor, int_mod, div) = std.prelude;
-pub a = function (y: Nat) -> int_floor(.NonNeg(y), 0) == 0 { _ };
-pub b = function (y: Nat, m: Nat) -> int_floor(.NonNeg(y), .Succ(m)) == .NonNeg(div(y, .Succ(m))) { _ };
-pub c = function (x: u64, l: List(u64)) -> length(l) < length(.Cons(x, l)) { _ };
-pub d = function (p: Nat, m: Nat) -> int_mod(.Neg(p), m) <= m { _ };
-pub e = function (a: Nat, b: Nat) -> b <= .Succ(a) * b { _ };
-pub f = function (a: Nat, m: Nat) -> rem(a, .Succ(m)) < .Succ(m) { _ };
+(Natural, Integer, Equal, NaturalLessOrEqual, NaturalLess, IntegerLessOrEqual, List, length, natural_product, rem, int_floor, int_mod, div) = std.prelude;
+public a = function (y: Natural) -> int_floor(.NonNeg(y), 0) == 0 { _ };
+public b = function (y: Natural, m: Natural) -> int_floor(.NonNeg(y), .Successor(m)) == .NonNeg(div(y, .Successor(m))) { _ };
+public c = function (x: u64, l: List(u64)) -> length(l) < length(.Prepend(x, l)) { _ };
+public d = function (p: Natural, m: Natural) -> int_mod(.Neg(p), m) <= m { _ };
+public e = function (a: Natural, b: Natural) -> b <= .Successor(a) * b { _ };
+public f = function (a: Natural, m: Natural) -> rem(a, .Successor(m)) < .Successor(m) { _ };
 ";
     assert_eq!(through_the_checker("through-definition", text), Ok(()));
 }
@@ -1698,7 +1698,7 @@ struct Masks {
 
 fn masks() -> Masks {
     let mut ar = arith();
-    // depth: function (P: Type) -> Nat;
+    // depth: function (P: Type) -> Natural;
     let sort = ar.fx.sort();
     let p = ar.fx.erased("P", sort);
     let nat = ar.fx.nat_ty();
@@ -1710,7 +1710,7 @@ fn masks() -> Masks {
     let thread = ar
         .fx
         .declare("ThreadId", fact, None, GlobalKind::Extern, true);
-    // Bound = ghost type { Top, At(level: Nat) };
+    // Bound = ghost type { Top, At(level: Natural) };
     let bound_con = ar
         .fx
         .b
@@ -1763,7 +1763,7 @@ impl Masks {
         self.ar.fx.b.tuple_ty(&[first, second])
     }
 
-    /// `function (t: ThreadId) -> Lt(depth(content), level)`, the content
+    /// `function (t: ThreadId) -> NaturalLess(depth(content), level)`, the content
     /// made under [t].
     fn below(&mut self, content: impl FnOnce(&mut Masks) -> TermId, level: u64) -> TermId {
         let thread = self.ar.fx.b.global(self.thread);
@@ -1775,8 +1775,8 @@ impl Masks {
         self.ar.fx.b.pi(&[t], conclusion)
     }
 
-    /// `function (t: ThreadId, l: Nat, h: Lt(2, l)) ->
-    /// Lt(depth((first: Mask(t, .At(a)), second: Mask(t, .At(b)))), l)`.
+    /// `function (t: ThreadId, l: Natural, h: NaturalLess(2, l)) ->
+    /// NaturalLess(depth((first: Mask(t, .At(a)), second: Mask(t, .At(b)))), l)`.
     fn below_a_level(&mut self, a: u64, b: u64) -> TermId {
         let thread = self.ar.fx.b.global(self.thread);
         let t = self.ar.fx.erased("t", thread);
@@ -1794,13 +1794,13 @@ impl Masks {
     }
 }
 
-/// The certificate of `Lt(a, b)` on two literals with `a < b`: the negation
+/// The certificate of `NaturalLess(a, b)` on two literals with `a < b`: the negation
 /// is a negative constant.
 fn literal() -> Evidence {
     unread(ends_at(0))
 }
 
-/// The certificate of `Lt(n, l)` under `h: Lt(2, l)` for `n <= 2`: fact 0
+/// The certificate of `NaturalLess(n, l)` under `h: NaturalLess(2, l)` for `n <= 2`: fact 0
 /// is `l - 3 >= 0`, fact 1 is `n - l >= 0`, and their sum is `n - 3 >= 0`.
 fn by_the_hypothesis() -> Evidence {
     unread(add_then(
@@ -1860,7 +1860,7 @@ fn a_case_on_depth_is_checked_against_the_bound_of_its_number() {
     let evidence = Evidence::Depth(vec![by_the_hypothesis(), by_the_hypothesis()]);
     let lemma = mk.ar.lemma(goal, &[h], Some(evidence));
     mk.ar.accepted(lemma);
-    // The second bound is 5, and its case proves `Lt(2, l)`.
+    // The second bound is 5, and its case proves `NaturalLess(2, l)`.
     let mut mk = masks();
     let goal = mk.below_a_level(2, 5);
     let h = mk.ar.fx.var(0);
@@ -1893,8 +1893,8 @@ fn a_content_that_reaches_a_mask_at_the_level_is_refused() {
 
 // ---- a hypothesis of function type is a guarded fact -------------------------
 
-/// `function (a: Nat, b: Nat, c: Nat, h: function (g: Le(a, b)) -> Le(c, a),
-/// k: Le(a, b)) -> Le(c, b)`, with `h` and `k` held, or `h` alone taking
+/// `function (a: Natural, b: Natural, c: Natural, h: function (g: NaturalLessOrEqual(a, b)) -> NaturalLessOrEqual(c, a),
+/// k: NaturalLessOrEqual(a, b)) -> NaturalLessOrEqual(c, b)`, with `h` and `k` held, or `h` alone taking
 /// `more` parameters after `g`. The unknowns are `a`, `b`, then `c`; the
 /// guarded fact 0 is `b - a >= 0` then `a - c >= 0`; fact 0 is `k`,
 /// `b - a >= 0`, and fact 1 the negated goal, `c - b - 1 >= 0`.

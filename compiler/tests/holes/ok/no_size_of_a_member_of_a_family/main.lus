@@ -6,9 +6,9 @@
 // The one hole has the goal `NoSize(R(3))` and reads `flat`. Nothing is known
 // of `R` itself, so no rule of 3.3 but the hypothesis answers.
 
-pub third = function (
-    R: function (shares: Nat) -> Type,
-    flat: function (s: Nat) -> NoSize(R(s)),
+public third = function (
+    R: function (shares: Natural) -> Type,
+    flat: function (s: Natural) -> NoSize(R(s)),
 ) -> NoSize(R(3)) {
     _
 };

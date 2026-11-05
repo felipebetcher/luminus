@@ -6,19 +6,19 @@
 // them from `s` and leave nothing to prove. Nothing runs either way: a `cast`
 // compiles to its argument.
 
-pub Span = type (from: Nat, to: Nat) {
+public Span = type (from: Natural, to: Natural) {
     Span(width: u64),
 };
 
-width_of = function (c: Nat, d: Nat, s: Span(c, d)) -> u64 {
+width_of = function (c: Natural, d: Natural, s: Span(c, d)) -> u64 {
     s.width
 };
 
-pub probe = function (
-    a: Nat,
-    b: Nat,
-    c: Nat,
-    d: Nat,
+public probe = function (
+    a: Natural,
+    b: Natural,
+    c: Natural,
+    d: Natural,
     first: a == c,
     second: b == d,
     s: Span(a, b),

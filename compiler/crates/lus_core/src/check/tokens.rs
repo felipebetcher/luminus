@@ -3,16 +3,16 @@
 //! record by field with its mend. Everything else of memory is a declaration
 //! of the library, typed as any call is.
 //!
-//! An address is a value of type `Ref(T)`, and the right to use it is a
+//! An address is a value of type `Pointer(T)`, and the right to use it is a
 //! token, `Access(T, at, content, part)`. The names are those of
 //! `memory.lus`, which the signature holds; a form whose names are not set
 //! is `CoreError::BadId`, a declaration the core does not hold.
 //!
-//! **The cell of a local.** `Cell(T)` gives the tuple `(at: Ref(T), access:
-//! Access(T, at, .Uninit, 1), frame: Frame(at))`, with no mark written: the address of a new cell
+//! **The cell of a local.** `Cell(T)` gives the tuple `(at: Pointer(T), access:
+//! Access(T, at, .Uninitialized, 1), frame: Frame(at))`, with no mark written: the address of a new cell
 //! of `T`, the whole access to it, empty, and its frame mark. `End(frame,
 //! access)` takes the frame mark of the cell at `at` and an `Access(T, at,
-//! content, 1)` whose content may die: it is `.Uninit`, or `T` is of class
+//! content, 1)` whose content may die: it is `.Uninitialized`, or `T` is of class
 //! `free`. The usage pass says where a `Cell` and its frame mark may stand
 //! (`check::usage`).
 //!
@@ -25,15 +25,15 @@
 //! is a record, and it is no record when that is none. The parameters left
 //! out on the way stand before the fields, as variables their types name.
 //!
-//! **The address of a field.** `Field(at, i)` with `at: Ref(R)` and `R` a
+//! **The address of a field.** `Field(at, i)` with `at: Pointer(R)` and `R` a
 //! record is the address of the cell of field `i`, which has to be in the
-//! program. It has the type `Ref` of the type of that cell.
+//! program. It has the type `Pointer` of the type of that cell.
 //!
 //! **The type of the cell of a field** is the type of the field when that
 //! type names no other field and no parameter left out. When it does, it is
 //! the some-type of what it names, erased, in the order it is declared, and
-//! then of the field itself as its value: `(cap: ghost u64, self:
-//! Ref(Array(T, nat(cap))))`.
+//! then of the field itself as its value: `(capacity: ghost u64, self:
+//! Pointer(Array(T, natural(cap))))`.
 //! What one of those names is among them. A type names a field or a
 //! parameter that occurs in it as it stands under them, with no call of a
 //! definition unfolded.
@@ -43,17 +43,17 @@
 //! one token for each field of `R` that is not erased, in order:
 //!
 //! - for a field in the program, the access to its cell at the same part,
-//!   `Access(F, Field(at, i), c, part)`, where `c` is `.Uninit` when the
-//!   content is `.Uninit`, and `.Init` of the field of the value when the
-//!   content is `.Init(v)`: `v.i`, or the tuple of what the type of the cell
+//!   `Access(F, Field(at, i), c, part)`, where `c` is `.Uninitialized` when the
+//!   content is `.Uninitialized`, and `.Initialized` of the field of the value when the
+//!   content is `.Initialized(v)`: `v.i`, or the tuple of what the type of the cell
 //!   leaves out, as `v` has it, and of `v.i`;
-//! - for a field held `tracked`, when the content is `.Init(v)`, the token
+//! - for a field held `tracked`, when the content is `.Initialized(v)`, the token
 //!   it is: at part 1 a value of the type of the field at `v`, and at any
-//!   other part an `Access`, an `Alloc`, a `Device`, a `Stake` or a `Seen`
-//!   at its own part scaled, `part_of(part, q)`. A token of any other type
+//!   other part an `Access`, an `Allocation`, a `Device`, a `Stake` or a `Seen`
+//!   at its own part scaled, `part_product(part, q)`. A token of any other type
 //!   has no part, and the content is not cut.
 //!
-//! A content that is neither `.Uninit` nor `.Init(v)` is not cut. A field
+//! A content that is neither `.Uninitialized` nor `.Initialized(v)` is not cut. A field
 //! of `v` is a projection, which computes on a constructor and is stuck on
 //! anything else, so the record need not be a constructor that is written.
 //!
@@ -109,10 +109,10 @@ pub enum Refused {
     /// The end of a cell, or a mend to another content than the shell has,
     /// with a part that is not 1.
     NotWhole,
-    /// The end of a cell whose content may not die: it is not `.Uninit`,
+    /// The end of a cell whose content may not die: it is not `.Uninitialized`,
     /// and its type is not of class `free`.
     CannotDie,
-    /// A cut of a content that is neither `.Uninit` nor `.Init` of a value.
+    /// A cut of a content that is neither `.Uninitialized` nor `.Initialized` of a value.
     ContentNotKnown,
     /// A cut below part 1 of a content that holds, in that field, a token
     /// with no part.
@@ -178,7 +178,7 @@ impl Refused {
                 "the cell holds a value used once: it ends empty, or holding a value of class `free`"
             }
             Refused::ContentNotKnown => {
-                "the content is not known to be a value or `.Uninit`, so the access to the \
+                "the content is not known to be a value or `.Uninitialized`, so the access to the \
                  record is not cut into its fields"
             }
             Refused::HoldsNoPart(_) => {
@@ -316,11 +316,11 @@ fn arguments<'r>(
         .filter(|args| args.len() == arity))
 }
 
-/// `Ref(ty)`, the type of the address of a cell of `ty`.
+/// `Pointer(ty)`, the type of the address of a cell of `ty`.
 ///
 /// # Cost
 ///
-/// One [`apply_at`] of the global `Ref` to the type. The type is shared, not
+/// One [`apply_at`] of the global `Pointer` to the type. The type is shared, not
 /// copied, so the cost does not grow with its size.
 ///
 /// # Called by
@@ -336,12 +336,12 @@ pub fn ref_of<'r>(cx: &Cx<'r>, ty: Value<'r>, rec: u32) -> Result<Value<'r>, Cor
     applied(cx, former, vec![ty], rec)
 }
 
-/// What an address of this type points to: `T` for a `Ref(T)`, and `None`
+/// What an address of this type points to: `T` for a `Pointer(T)`, and `None`
 /// for any other type.
 ///
 /// # Cost
 ///
-/// One [`force_at`] of the type, and a match on the head against `Ref`.
+/// One [`force_at`] of the type, and a match on the head against `Pointer`.
 ///
 /// # Called by
 ///
@@ -509,9 +509,9 @@ pub fn whole<'r>(cx: &Cx<'r>) -> Result<Value<'r>, CoreError> {
 
 /// What a content is, as far as a cut reads it.
 enum Held<'r> {
-    /// `.Uninit`.
+    /// `.Uninitialized`.
     Empty,
-    /// `.Init(v)`, with `v`.
+    /// `.Initialized(v)`, with `v`.
     Full(Value<'r>),
     /// Anything else: a variable, a `match` that does not reduce.
     Stuck,
@@ -570,7 +570,7 @@ pub fn variant<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<bool, CoreEr
 }
 
 /// Which record a cell of `ty` holding `content` is the cells of: `Some(None)`
-/// for a record, `Some(Some(ctor))` for a variant whose content is `.Init`
+/// for a record, `Some(Some(ctor))` for a variant whose content is `.Initialized`
 /// of that constructor applied, and `None` for a variant whose content
 /// states no constructor and for any other type (`lang.md` 2.10).
 ///
@@ -602,7 +602,7 @@ fn arm_of<'r>(
 
 /// The constructor the content of a cell of `ty` states, where the cell
 /// holds a variant (`lang.md` 2.10): `Some(None)` for a cell of a record,
-/// `Some(Some(ctor))` for a variant whose content is `.Init` of `ctor`
+/// `Some(Some(ctor))` for a variant whose content is `.Initialized` of `ctor`
 /// applied, and `None` where the content states no constructor.
 ///
 /// # Cost
@@ -1009,7 +1009,7 @@ fn cell_of<'r>(
 /// What a cut gives for one field that is not erased.
 enum Piece<'r> {
     /// The access to the cell of a field in the program: the type of the
-    /// cell, its address, and what it holds, `None` for `.Uninit`: the
+    /// cell, its address, and what it holds, `None` for `.Uninitialized`: the
     /// value of each entry the type leaves out, and then of the field.
     Cell {
         field: usize,
@@ -1232,7 +1232,7 @@ impl<'r> At<'_, 'r> {
         Ok(list)
     }
 
-    /// `.Uninit` or `.Init(value)` at the type of a cell.
+    /// `.Uninitialized` or `.Initialized(value)` at the type of a cell.
     fn content(&self, ty: &Value<'r>, value: Option<&Value<'r>>) -> Value<'r> {
         match value {
             Some(value) => Value::Ctor(self.names.init, self.cx.region().run(vec![*ty, *value])),
@@ -1245,7 +1245,7 @@ impl<'r> At<'_, 'r> {
     ///
     /// `stated` is the content that states the erased entries of the record:
     /// the content of the access for a cut, the content of the shell for a
-    /// mend. Where it is `.Init`, the cell of a field whose type names erased
+    /// mend. Where it is `.Initialized`, the cell of a field whose type names erased
     /// entries only is of its type at the values `stated` has there, as the
     /// address of that field is (`lang.md` 2.10). Otherwise those entries
     /// are left out and the cell is of a some-type.
@@ -1390,7 +1390,7 @@ impl<'r> At<'_, 'r> {
         Ok(Ok(pieces))
     }
 
-    /// A token with a part, an `Access`, an `Alloc`, a `Device`, a `Stake`
+    /// A token with a part, an `Access`, an `Allocation`, a `Device`, a `Stake`
     /// or a `Seen`, at its part scaled by the part of the cell that holds it
     /// (`lang.md` 2.10). `None` for a token of any other type: it has no
     /// part.
@@ -1523,7 +1523,7 @@ impl<'r> At<'_, 'r> {
             cx.store_mut().add(Term::App(head, args), Origin::CHECKER)
         };
         // The binders stand under the type of the cell, which the closure
-        // holds: `at: Ref(T)`, then `access: Access(T, at, .Uninit, 1)`,
+        // holds: `at: Pointer(T)`, then `access: Access(T, at, .Uninitialized, 1)`,
         // then `frame: Frame(at)`.
         let cell = add(self.cx, Term::Var(Ix(0)));
         let at_ty = call(self.cx, Term::Global(self.names.ref_type), &[cell]);
@@ -1646,9 +1646,9 @@ impl<'r> At<'_, 'r> {
 
     /// `View(place, access)` (`lang.md` 2.10, 3.4): the address of a cell of
     /// a some-type, at the parameters its content packs. The access, or the
-    /// shell of its cut, is at that address and states `.Init(value)`; or it
+    /// shell of its cut, is at that address and states `.Initialized(value)`; or it
     /// is an access at the full type, which `Empty` gave, and the address is
-    /// at that type. The type is a `Ref` of the
+    /// at that type. The type is a `Pointer` of the
     /// type of `value.self`, which names `value`'s erased fields where the
     /// some-type left them out. With no such access the address stays one of
     /// the some-type, as 2.3 has it.
@@ -1704,9 +1704,9 @@ impl<'r> At<'_, 'r> {
     /// values of the parameters it leaves out, and back; a full cell is one
     /// at the values its content packs. The access is at one of the two
     /// types; the access at the other is at the same address and part. An
-    /// empty cell says `.Uninit` of that type. A full cell of the some-type,
-    /// whose content packs `params` and then a value, says `.Init` of that
-    /// value at the full type; a full cell of the full type says `.Init` of
+    /// empty cell says `.Uninitialized` of that type. A full cell of the some-type,
+    /// whose content packs `params` and then a value, says `.Initialized` of that
+    /// value at the full type; a full cell of the full type says `.Initialized` of
     /// `params` and its value at the some-type. Each value is checked against
     /// the type of its parameter.
     fn empty(&mut self, access: TermId, parts: &[TermId]) -> Result<Judged<'r>, CoreError> {
@@ -2183,13 +2183,13 @@ impl<'r> At<'_, 'r> {
         .map(Ok)
     }
 
-    /// The address of a constant, a `Ref` of its type, and the fact that
+    /// The address of a constant, a `Pointer` of its type, and the fact that
     /// holds of it: `Frozen` of that address and of the value of the
     /// constant (`lang.md` 2.15 and 4.6). A constant is a definition with a
     /// value that is in the program: its type is no function type, and is
     /// of class `linear` or `free`. The name of a cell of static memory and a
-    /// declared value of type `Ref(T)` are constants with no body. The
-    /// content is `.Init` of the name, as a type names a constant: an array
+    /// declared value of type `Pointer(T)` are constants with no body. The
+    /// content is `.Initialized` of the name, as a type names a constant: an array
     /// is the list of its full cells there, and it unfolds only where a step
     /// needs a cell (`lang.md` 2.10).
     fn constant(&mut self, form: Form, global: GlobalId) -> Result<Judged<'r>, CoreError> {
@@ -2230,7 +2230,7 @@ impl<'r> At<'_, 'r> {
         applied(self.cx, frozen, vec![ty, at, content], self.rec).map(Ok)
     }
 
-    /// `.ref` of a key or of a local constant, and its `Frozen` (`lang.md`
+    /// `.pointer` of a key or of a local constant, and its `Frozen` (`lang.md`
     /// 2.15): the value is of class `linear` or `free` and no function, as the value
     /// of a top-level constant is, and its address holds it, read-only.
     ///
@@ -2287,7 +2287,7 @@ impl<'r> At<'_, 'r> {
 /// rule reads of a record is the whole of it: `record_of` evaluates the type of
 /// every field, and `crate::check::tokens::Record::classes` walks the class of
 /// each. The rules of a cut, a mend and an address of a field also compute the
-/// type of the cell of each field in the program with `cell_of`, which reads
+/// type of the cell of each field in the program with `task_cell_from_bytes_is_itself`, which reads
 /// the record twice and quotes the types of the fields it names; so cutting or
 /// mending a record of `n` fields reads the record at least `n` times,
 /// quadratic in `n`. A mend adds one [`typed_against`] of the content and one
@@ -2355,9 +2355,9 @@ pub fn form_type<'r>(
 }
 
 /// Whether the cell a `match` on an address reads its tag from fits its
-/// scrutinee (`lang.md` 2.6): the address is a `Ref` of the type of the
+/// scrutinee (`lang.md` 2.6): the address is a `Pointer` of the type of the
 /// scrutinee, and the access, of any part, is at that address and states
-/// `.Init` of the scrutinee. The token may also be the shell of a cut of
+/// `.Initialized` of the scrutinee. The token may also be the shell of a cut of
 /// that access, where [`shell_keeps_tag`] says the shell holds what the
 /// `match` reads (`lang.md` 2.10). The token is only mentioned.
 ///
@@ -2481,8 +2481,8 @@ pub struct CutPiece<'r> {
 /// # Cost
 ///
 /// One cut of the access: the record read under fresh variables, once more
-/// under the content when it is `.Init`, a class walk for each field, and
-/// `cell_of` for each field in the program, quadratic in the number of fields
+/// under the content when it is `.Initialized`, a class walk for each field, and
+/// `task_cell_from_bytes_is_itself` for each field in the program, quadratic in the number of fields
 /// as [`form_type`] says.
 ///
 /// # Called by
@@ -2554,7 +2554,7 @@ pub fn cut_pieces<'r>(
 /// # Cost
 ///
 /// The record read once under fresh variables, a class walk for each field, and
-/// `cell_of` for each field in the program: quadratic in the number of fields,
+/// `task_cell_from_bytes_is_itself` for each field in the program: quadratic in the number of fields,
 /// as [`form_type`] says.
 ///
 /// # Called by
@@ -2593,7 +2593,7 @@ pub fn device_pieces<'r>(
 ///
 /// # Cost
 ///
-/// The record read once under fresh variables, and then `cell_of` for the one
+/// The record read once under fresh variables, and then `task_cell_from_bytes_is_itself` for the one
 /// field: the record read twice more, and the types of the entries the field
 /// names quoted once each.
 ///
@@ -2697,11 +2697,11 @@ pub fn is_frame(fields: &[u32]) -> bool {
 /// `memory.lus`: its fields are `Instance`, `State`, then `Owned` (`lang.md` 4.7).
 const OWNED: u32 = 2;
 
-/// A token of an allocator, `A.Owned(inst, T, at, part)` with `A` a variable
+/// A token of an allocator, `A.Owned(instance, T, at, part)` with `A` a variable
 /// whose type is `Allocator` of `memory.lus`: the variable with the
 /// projection, and the four arguments. Its part is its last argument, and the record's
 /// `split` and `join` split and join it, so a cut below part 1 gives it at
-/// its part scaled, as it gives an `Alloc` (`lang.md` 2.10, 3.7, 4.7).
+/// its part scaled, as it gives an `Allocation` (`lang.md` 2.10, 3.7, 4.7).
 ///
 /// # Cost
 ///

@@ -7,7 +7,7 @@
 //
 // The content of the invariant says what the count has published by its
 // value. Two marks of ghost state refute what cannot be: the content holds
-// `mark` until main takes the cells, and main holds `alive` until then and
+// `mark` until main takes the cells, and main holds `handle_keeps_state_positive` until then and
 // leaves it in the content. After the join main holds the whole Stake, the
 // whole Seen and the Turn: it ends the invariant and the count is a plain
 // cell again. Where no thread can be made, `spawn` gives the state back, and
@@ -22,7 +22,7 @@ logical = std.logical;
 mutex = std.mutex;
 memory = std.memory;
 (Name) = std.logical;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 (Event, Host, Blocking, exit, Exited) = std.effects;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
 (Write, View, In, At, RiseCell, Seen, Turn, Wrote, view, join) = std.atomic;
@@ -30,11 +30,11 @@ memory = std.memory;
 // What the count has published, by its value: nothing at 0; the first cell,
 // under the stamp of the write of 1, at 1; both cells at 2, each under the
 // stamp of the write that counted it; and nothing once main took them.
-Published = tracked type (id: Name, a: Ref(u64), b: Ref(u64), mark: Name, alive: Name, value: u64) {
-    None(zero: nat(value) == 0, token: mutex.Tickets(mark, 1, 1)),
-    One(one: nat(value) == 1, w1: Write, wrote1: Wrote(id, w1, 1), first: At(Access(a, 7), view(w1)), token: mutex.Tickets(mark, 1, 1)),
+Published = tracked type (id: Name, a: Pointer(u64), b: Pointer(u64), mark: Name, handle_keeps_state_positive: Name, value: u64) {
+    None(zero: natural(value) == 0, token: mutex.Tickets(mark, 1, 1)),
+    One(one: natural(value) == 1, w1: Write, wrote1: Wrote(id, w1, 1), first: At(Access(a, 7), view(w1)), token: mutex.Tickets(mark, 1, 1)),
     Two(
-        two: nat(value) == 2,
+        two: natural(value) == 2,
         w1: Write,
         wrote1: Wrote(id, w1, 1),
         first: At(Access(a, 7), view(w1)),
@@ -43,23 +43,23 @@ Published = tracked type (id: Name, a: Ref(u64), b: Ref(u64), mark: Name, alive:
         second: At(Access(b, 9), view(w2)),
         token: mutex.Tickets(mark, 1, 1),
     ),
-    Taken(two: nat(value) == 2, token: mutex.Tickets(alive, 1, 1)),
+    Taken(two: natural(value) == 2, token: mutex.Tickets(handle_keeps_state_positive, 1, 1)),
 };
 
 // The content of the invariant: the count, with its state and its last write,
 // and what it has published.
-Count = function (at: Ref(u64), id: Name, a: Ref(u64), b: Ref(u64), mark: Name, alive: Name) -> tracked Type {
-    (value: ghost u64, w: Write, cell: RiseCell(at, id, value, w), published: Published(id, a, b, mark, alive, value))
+Count = function (at: Pointer(u64), id: Name, a: Pointer(u64), b: Pointer(u64), mark: Name, handle_keeps_state_positive: Name) -> tracked Type {
+    (value: ghost u64, w: Write, cell: RiseCell(at, id, value, w), publishing_appends_message_to_chain: Published(id, a, b, mark, handle_keeps_state_positive, value))
 };
 
 // Makes the count a rising cell and puts it in a new invariant, with the Turn
 // of the first write for the thread that counts. Nothing here runs.
 start = tracked function (
-    at: Ref(u64),
-    a: Ref(u64),
-    b: Ref(u64),
+    at: Pointer(u64),
+    a: Pointer(u64),
+    b: Pointer(u64),
     mark: Name,
-    alive: Name,
+    handle_keeps_state_positive: Name,
     held: mutex.Tickets(mark, 1, 1),
     thread: ThreadId,
     bound: Bound,
@@ -70,7 +70,7 @@ start = tracked function (
     id: Name,
     name: Name,
     first: Write,
-    shared: Invariant(name, Count(at, id, a, b, mark, alive), .Atomic, 1),
+    shared: Invariant(name, Count(at, id, a, b, mark, handle_keeps_state_positive), .Atomic, 1),
     stake: Stake(name, 1),
     seen: Seen(at, id, 1),
     saw: In(view(first)),
@@ -78,16 +78,16 @@ start = tracked function (
     turn: Turn(at, id, first),
     mask,
 ) {
-    (id = count_id, w = written, published = nothing) = atomic.rise_share(at, P = Unit);
+    (id = count_id, w = written, publishing_appends_message_to_chain = nothing) = atomic.rise_share(at, P = Unit);
     atomic.at_objective(kept = nothing);
     invariant.create(
-        P = function (name) { Count(at, count_id, a, b, mark, alive) },
+        P = function (name) { Count(at, count_id, a, b, mark, handle_keeps_state_positive) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (cell: RiseCell(at, count_id, 0, written), published: Published(count_id, a, b, mark, alive, 0)),
+        Kept = (cell: RiseCell(at, count_id, 0, written), publishing_appends_message_to_chain: Published(count_id, a, b, mark, handle_keeps_state_positive, 0)),
         kind = .Atomic,
         level = 1,
         above = above,
-        kept = (published = .None(zero = .Refl, token = held)),
+        kept = (publishing_appends_message_to_chain = .None(zero = .Reflexivity, token = held)),
         fill = function () { },
     );
     (id = count_id)
@@ -96,22 +96,22 @@ start = tracked function (
 // What the thread that counts is spawned with: a half of what opens the
 // invariant, the Turn of the first write, which it has seen, and the two cells.
 Counter = (
-    at: Ref(u64),
+    at: Pointer(u64),
     id: Name,
-    a: Ref(u64),
-    b: Ref(u64),
+    a: Pointer(u64),
+    b: Pointer(u64),
     mark: Name,
-    alive: Name,
+    handle_keeps_state_positive: Name,
     name: Name,
     first: Write,
-    shared: Invariant(name, Count(at, id, a, b, mark, alive), .Atomic, 1),
+    shared: Invariant(name, Count(at, id, a, b, mark, handle_keeps_state_positive), .Atomic, 1),
     stake: Stake(name, 1/2),
     seen: Seen(at, id, 1/2),
     saw: In(view(first)),
     wrote: Wrote(id, first, 0),
     turn: Turn(at, id, first),
-    left: Access(a, .Uninit),
-    right: Access(b, .Uninit),
+    left: Access(a, .Uninitialized),
+    right: Access(b, .Uninitialized),
 );
 
 // What it gives back: its halves, and the Turn of its last write, of 2.
@@ -129,19 +129,19 @@ Back = function (state: Counter) -> Type {
 // cell under the stamp of its write.
 first_out = tracked function (
     id: Name,
-    a: Ref(u64),
-    b: Ref(u64),
+    a: Pointer(u64),
+    b: Pointer(u64),
     mark: Name,
-    alive: Name,
+    handle_keeps_state_positive: Name,
     old: ghost u64,
-    from_zero: nat(old) == 0,
+    from_zero: natural(old) == 0,
     w1: Write,
     wrote1: Wrote(id, w1, 1),
     first: At(Access(a, 7), view(w1)),
-    published: Published(id, a, b, mark, alive, old),
-) -> (published: Published(id, a, b, mark, alive, 1)) {
-    match published {
-        .None(token = held) { (published = .One(one = .Refl, w1 = w1, wrote1 = wrote1, first = first, token = held)) }
+    publishing_appends_message_to_chain: Published(id, a, b, mark, handle_keeps_state_positive, old),
+) -> (publishing_appends_message_to_chain: Published(id, a, b, mark, handle_keeps_state_positive, 1)) {
+    match publishing_appends_message_to_chain {
+        .None(token = held) { (publishing_appends_message_to_chain = .One(one = .Reflexivity, w1 = w1, wrote1 = wrote1, first = first, token = held)) }
         .One(one = bad) { match transitivity(symmetry(from_zero), bad) { } }
         .Two(two = bad) { match transitivity(symmetry(from_zero), bad) { } }
         .Taken(two = bad) { match transitivity(symmetry(from_zero), bad) { } }
@@ -152,21 +152,21 @@ first_out = tracked function (
 // the stamp of its write.
 second_out = tracked function (
     id: Name,
-    a: Ref(u64),
-    b: Ref(u64),
+    a: Pointer(u64),
+    b: Pointer(u64),
     mark: Name,
-    alive: Name,
+    handle_keeps_state_positive: Name,
     old: ghost u64,
-    from_one: nat(old) == 1,
+    from_one: natural(old) == 1,
     w2: Write,
     wrote2: Wrote(id, w2, 2),
     second: At(Access(b, 9), view(w2)),
-    published: Published(id, a, b, mark, alive, old),
-) -> (published: Published(id, a, b, mark, alive, 2)) {
-    match published {
+    publishing_appends_message_to_chain: Published(id, a, b, mark, handle_keeps_state_positive, old),
+) -> (publishing_appends_message_to_chain: Published(id, a, b, mark, handle_keeps_state_positive, 2)) {
+    match publishing_appends_message_to_chain {
         .None(zero = bad) { match transitivity(symmetry(from_one), bad) { } }
         .One(w1 = w1, wrote1 = wrote1, first = first, token = held) {
-            (published = .Two(two = .Refl, w1 = w1, wrote1 = wrote1, first = first, w2 = w2, wrote2 = wrote2, second = second, token = held))
+            (publishing_appends_message_to_chain = .Two(two = .Reflexivity, w1 = w1, wrote1 = wrote1, first = first, w2 = w2, wrote2 = wrote2, second = second, token = held))
         }
         .Two(two = bad) { match transitivity(symmetry(from_one), bad) { } }
         .Taken(two = bad) { match transitivity(symmetry(from_one), bad) { } }
@@ -180,64 +180,64 @@ second_out = tracked function (
 count = function (state: Counter, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
     -> (host: Host(append(_, done)), root, may, result: Back(state)) {
     (at = place, a, b, first = w0, shared = fact, saw = start_seen, wrote = was, turn = turn) = state;
-    mut a.deref = 7;
-    (v = v1, saw = shown1, kept = held1) = atomic.at_intro(P = Access(a, 7));
+    mutable a.dereference = 7;
+    (v = v1, saw = shown1, kept = held1) = atomic.at_introduction(P = Access(a, 7));
     (saw = both1) = atomic.in_join(left = shown1, right = start_seen);
     invariant.open(handle = fact);
     (same = is_last, value = was_zero) = atomic.rise_turn_last(at = place, turn = turn, wrote = was);
-    .Refl = is_last;
+    .Reflexivity = is_last;
     (next = w1, seen = lent1, saw = here1, turn = turn1, wrote = wrote1, after = grew1, carries = carried1, behind = behind1) = atomic.rise_store(
         at = place,
         value = 1,
         order = .Release,
         saw = both1,
-        knows = atomic.le_join_right(a = v1, b = view(w0)).le,
+        knows = atomic.right_view_is_at_most_join(a = v1, b = view(w0)).less_or_equal,
     );
-    (le = up1) = atomic.le_trans(left = atomic.le_join_left(a = v1, b = view(w0)).le, right = atomic.le_trans(left = grew1, right = carried1).le);
-    (kept = first) = atomic.at_mono(le = up1, kept = held1);
-    (published = one_out) = first_out(a, b, mark = state.mark, alive = state.alive, from_zero = symmetry(congruence(function (x) { nat(x) }, was_zero)), wrote1 = wrote1, first = first);
-    invariant.close(handle = fact, inside = (published = one_out));
-    atomic.at_elim(kept = lent1);
-    (held = turn_now) = atomic.at_elim(kept = turn1);
-    mut b.deref = 9;
-    (v = v2, saw = shown2, kept = held2) = atomic.at_intro(P = Access(b, 9));
+    (less_or_equal = up1) = atomic.natural_less_or_equal_is_transitive(left = atomic.left_view_is_at_most_join(a = v1, b = view(w0)).less_or_equal, right = atomic.natural_less_or_equal_is_transitive(left = grew1, right = carried1).less_or_equal);
+    (kept = first) = atomic.at_mono(less_or_equal = up1, kept = held1);
+    (publishing_appends_message_to_chain = one_out) = first_out(a, b, mark = state.mark, handle_keeps_state_positive = state.handle_keeps_state_positive, from_zero = symmetry(congruence(function (x) { natural(x) }, was_zero)), wrote1 = wrote1, first = first);
+    invariant.close(handle = fact, inside = (publishing_appends_message_to_chain = one_out));
+    atomic.at_elimination(kept = lent1);
+    (held = turn_now) = atomic.at_elimination(kept = turn1);
+    mutable b.dereference = 9;
+    (v = v2, saw = shown2, kept = held2) = atomic.at_introduction(P = Access(b, 9));
     (saw = both2) = atomic.in_join(left = shown2, right = here1);
     invariant.open(handle = fact);
     (same = is_last2, value = was_one) = atomic.rise_turn_last(at = place, turn = turn_now, wrote = wrote1);
-    .Refl = is_last2;
+    .Reflexivity = is_last2;
     (next = w2, seen = lent2, saw = here2, turn = turn2, wrote = wrote2, after = grew2, carries = carried2) = atomic.rise_store(
         at = place,
         value = 2,
         order = .Release,
         saw = both2,
-        knows = atomic.le_trans(left = behind1, right = atomic.le_join_right(a = v2).le).le,
+        knows = atomic.natural_less_or_equal_is_transitive(left = behind1, right = atomic.right_view_is_at_most_join(a = v2).less_or_equal).less_or_equal,
     );
-    (le = up2) = atomic.le_trans(left = atomic.le_join_left(a = v2).le, right = atomic.le_trans(left = grew2, right = carried2).le);
-    (kept = second) = atomic.at_mono(le = up2, kept = held2);
-    (published = two_out) = second_out(a, b, mark = state.mark, alive = state.alive, from_one = symmetry(congruence(function (x) { nat(x) }, was_one)), wrote2 = wrote2, second = second);
-    invariant.close(handle = fact, inside = (published = two_out));
-    atomic.at_elim(kept = lent2);
-    (held = turn_last) = atomic.at_elim(kept = turn2);
+    (less_or_equal = up2) = atomic.natural_less_or_equal_is_transitive(left = atomic.left_view_is_at_most_join(a = v2).less_or_equal, right = atomic.natural_less_or_equal_is_transitive(left = grew2, right = carried2).less_or_equal);
+    (kept = second) = atomic.at_mono(less_or_equal = up2, kept = held2);
+    (publishing_appends_message_to_chain = two_out) = second_out(a, b, mark = state.mark, handle_keeps_state_positive = state.handle_keeps_state_positive, from_one = symmetry(congruence(function (x) { natural(x) }, was_one)), wrote2 = wrote2, second = second);
+    invariant.close(handle = fact, inside = (publishing_appends_message_to_chain = two_out));
+    atomic.at_elimination(kept = lent2);
+    (held = turn_last) = atomic.at_elimination(kept = turn2);
     (result = (last = w2, wrote = wrote2, turn = turn_last))
 };
 
 // What main takes once it read 2 or more: the count is 2, and main holds
-// `alive`, so the cells are there. It takes them with the mark, and leaves
-// `alive`.
+// `handle_keeps_state_positive`, so the cells are there. It takes them with the mark, and leaves
+// `handle_keeps_state_positive`.
 take = tracked function (
     id: Name,
-    a: Ref(u64),
-    b: Ref(u64),
+    a: Pointer(u64),
+    b: Pointer(u64),
     mark: Name,
-    alive: Name,
+    handle_keeps_state_positive: Name,
     value: ghost u64,
     got: ghost u64,
-    enough: Not(nat(got) < 2),
-    below: nat(got) <= nat(value),
-    living: mutex.Tickets(alive, 1, 1),
-    published: Published(id, a, b, mark, alive, value),
+    enough: Not(natural(got) < 2),
+    below: natural(got) <= natural(value),
+    living: mutex.Tickets(handle_keeps_state_positive, 1, 1),
+    publishing_appends_message_to_chain: Published(id, a, b, mark, handle_keeps_state_positive, value),
 ) -> (
-    published: Published(id, a, b, mark, alive, value),
+    publishing_appends_message_to_chain: Published(id, a, b, mark, handle_keeps_state_positive, value),
     w1: Write,
     wrote1: Wrote(id, w1, 1),
     first: At(Access(a, 7), view(w1)),
@@ -246,7 +246,7 @@ take = tracked function (
     second: At(Access(b, 9), view(w2)),
     mark: mutex.Tickets(mark, 1, 1),
 ) {
-    match published {
+    match publishing_appends_message_to_chain {
         .None(zero = zero) {
             logical.forget(own = living);
             match absurd(T = Empty) { }
@@ -257,7 +257,7 @@ take = tracked function (
             match absurd(T = Empty) { }
         }
         .Two(two = two, w1 = w1, wrote1 = wrote1, first = first, w2 = w2, wrote2 = wrote2, second = second, token = held) {
-            (published = .Taken(two = two, token = living), w1 = w1, wrote1 = wrote1, first = first, w2 = w2, wrote2 = wrote2, second = second, mark = held)
+            (publishing_appends_message_to_chain = .Taken(two = two, token = living), w1 = w1, wrote1 = wrote1, first = first, w2 = w2, wrote2 = wrote2, second = second, mark = held)
         }
         .Taken(token = other) {
             (own = both) = logical.join(left = living, right = other);
@@ -271,15 +271,15 @@ take = tracked function (
 // At the end the count is 2 and main holds the mark: the cells were taken.
 ended = tracked function (
     id: Name,
-    a: Ref(u64),
-    b: Ref(u64),
+    a: Pointer(u64),
+    b: Pointer(u64),
     mark: Name,
-    alive: Name,
+    handle_keeps_state_positive: Name,
     value: ghost u64,
     marked: mutex.Tickets(mark, 1, 1),
-    published: Published(id, a, b, mark, alive, value),
+    publishing_appends_message_to_chain: Published(id, a, b, mark, handle_keeps_state_positive, value),
 ) {
-    match published {
+    match publishing_appends_message_to_chain {
         .None(token = other) {
             (own = both) = logical.join(left = marked, right = other);
             (fact = fits) = logical.valid(own = both);
@@ -309,43 +309,43 @@ ended = tracked function (
 // stamp of the write that counted it, at a value up to the one read, so
 // `risen` puts it under the view of the write read, which main has seen.
 wait = function (
-    at: Ref(u64),
+    at: Pointer(u64),
     id: Name,
-    a: Ref(u64),
-    b: Ref(u64),
+    a: Pointer(u64),
+    b: Pointer(u64),
     mark: Name,
-    alive: Name,
+    handle_keeps_state_positive: Name,
     name: Name,
     thread: ThreadId,
     bound: Bound,
-    shared: Invariant(name, Count(at, id, a, b, mark, alive), .Atomic, 1),
+    shared: Invariant(name, Count(at, id, a, b, mark, handle_keeps_state_positive), .Atomic, 1),
     above: Below(1, bound),
     stake: Stake(name, _),
     seen: Seen(at, id, _),
-    living: mutex.Tickets(alive, 1, 1),
+    living: mutex.Tickets(handle_keeps_state_positive, 1, 1),
     mask: Mask(thread, bound),
 ) -> (stake, seen, mask, left: Access(a, 7), right: Access(b, 9), marked: mutex.Tickets(mark, 1, 1)) {
     (saw = start_view) = atomic.in_none();
-    loop (living: mutex.Tickets(alive, 1, 1) = living) unbounded {
+    loop (living: mutex.Tickets(handle_keeps_state_positive, 1, 1) = living) unbounded {
         invariant.open(handle = shared, above = above);
         (got, r = read, saw = here, wrote = was, read = acquired) = atomic.rise_load(at, order = .Acquire);
         invariant.close(handle = shared);
-        atomic.at_elim();
+        atomic.at_elimination();
         match got < 2 {
             .Yes { self() }
             .No(refutation = enough) {
-                (saw = seen_read) = atomic.in_mono(le = acquired, saw = here);
+                (saw = seen_read) = atomic.in_mono(less_or_equal = acquired, saw = here);
                 invariant.open(handle = shared, above = above);
                 (below = under) = atomic.rise_below(at, wrote = was);
                 (w1 = w1, wrote1 = wrote1, first = first, w2 = w2, wrote2 = wrote2, second = second, mark = marked) =
-                    take(a, b, mark = mark, alive = alive, got = got, enough = enough, below = under, living = living);
-                (le = up1) = atomic.risen(at, first = wrote1, second = was);
-                (le = up2) = atomic.risen(at, first = wrote2, second = was);
+                    take(a, b, mark = mark, handle_keeps_state_positive = handle_keeps_state_positive, got = got, enough = enough, below = under, living = living);
+                (less_or_equal = up1) = atomic.risen(at, first = wrote1, second = was);
+                (less_or_equal = up2) = atomic.risen(at, first = wrote2, second = was);
                 invariant.close(handle = shared);
-                (saw = seen1) = atomic.in_mono(le = up1, saw = seen_read);
-                (saw = seen2) = atomic.in_mono(le = up2, saw = seen_read);
-                (held = left) = atomic.at_elim(saw = seen1, kept = first);
-                (held = right) = atomic.at_elim(saw = seen2, kept = second);
+                (saw = seen1) = atomic.in_mono(less_or_equal = up1, saw = seen_read);
+                (saw = seen2) = atomic.in_mono(less_or_equal = up2, saw = seen_read);
+                (held = left) = atomic.at_elimination(saw = seen1, kept = first);
+                (held = right) = atomic.at_elimination(saw = seen2, kept = second);
                 (left = left, right = right, marked = marked)
             }
         }
@@ -357,19 +357,19 @@ main = function (host: Host(.Nil)) -> Exited {
     a: u64 = 0;
     b: u64 = 0;
     (name = mark, token = held) = logical.start(law = mutex.issued(1), state = 1);
-    (name = alive, token = living) = logical.start(law = mutex.issued(1), state = 1);
-    memory.forget(at = a.ref);
-    memory.forget(at = b.ref);
-    (shared = fact) = start(at = count_cell.ref, a = a.ref, b = b.ref, mark = mark, alive = alive, held = held);
-    (running = counter) = threads.start(state = (at = count_cell.ref, a = a.ref, b = b.ref, mark = mark, alive = alive), run = count);
-    (left = got_a, right = got_b, marked = marked) = wait(at = count_cell.ref, a = a.ref, b = b.ref, mark = mark, alive = alive, shared = fact, living = living);
+    (name = handle_keeps_state_positive, token = living) = logical.start(law = mutex.issued(1), state = 1);
+    memory.forget(at = a.pointer);
+    memory.forget(at = b.pointer);
+    (shared = fact) = start(at = count_cell.pointer, a = a.pointer, b = b.pointer, mark = mark, handle_keeps_state_positive = handle_keeps_state_positive, held = held);
+    (running = counter) = threads.start(state = (at = count_cell.pointer, a = a.pointer, b = b.pointer, mark = mark, handle_keeps_state_positive = handle_keeps_state_positive), run = count);
+    (left = got_a, right = got_b, marked = marked) = wait(at = count_cell.pointer, a = a.pointer, b = b.pointer, mark = mark, handle_keeps_state_positive = handle_keeps_state_positive, shared = fact, living = living);
     (result = back) = threads.finish(running = counter);
     (last = last, wrote = last_wrote, turn = last_turn) = back;
-    (inside = (published = published)) = invariant.cancel(handle = fact);
-    ended(a = a.ref, b = b.ref, mark = mark, alive = alive, marked = marked, published = published);
-    (turn = turn_back, same = is_last) = atomic.rise_turn_last(at = count_cell.ref, turn = last_turn, wrote = last_wrote);
-    .Refl = is_last;
-    atomic.rise_unshare(at = count_cell.ref, turn = turn_back);
-    memory.forget(at = count_cell.ref);
+    (inside = (publishing_appends_message_to_chain = publishing_appends_message_to_chain)) = invariant.cancel(handle = fact);
+    ended(a = a.pointer, b = b.pointer, mark = mark, handle_keeps_state_positive = handle_keeps_state_positive, marked = marked, publishing_appends_message_to_chain = publishing_appends_message_to_chain);
+    (turn = turn_back, same = is_last) = atomic.rise_turn_last(at = count_cell.pointer, turn = last_turn, wrote = last_wrote);
+    .Reflexivity = is_last;
+    atomic.rise_unshare(at = count_cell.pointer, turn = turn_back);
+    memory.forget(at = count_cell.pointer);
     exit(status = a + b)
 };

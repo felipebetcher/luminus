@@ -146,7 +146,7 @@ fn a_cycle_where_none_holds_a_loop_ends() {
 
 #[test]
 fn a_total_function_ends() {
-    // `add` of the prelude: a global whose value is a transparent `Fix` that
+    // `natural_sum` of the prelude: a global whose value is a transparent `Fix` that
     // calls itself.
     let p = Prelude::new(false);
     let info = run(&p.b.store, &p.b.signature, &[&[p.add]]);
@@ -155,7 +155,7 @@ fn a_total_function_ends() {
 
 #[test]
 fn a_global_with_no_body_ends() {
-    // An `extern`, an `axiom` and a forward declaration whose definition has
+    // An `external`, an `axiom` and a forward declaration whose definition has
     // not come yet: nothing is there to hold a loop or a mention.
     let mut p = Prelude::new(false);
     let outside = p.b.declare_global(
@@ -197,7 +197,7 @@ fn the_table_grows_to_the_ids_it_is_asked_about() {
     let mut p = Prelude::new(false);
     let spin = define_spinner(&mut p.b, "spin", p.nat_ty, Origin(10));
     let mut info = CheckInfo::default();
-    // The table starts empty, and `add` of the prelude comes before `spin`.
+    // The table starts empty, and `natural_sum` of the prelude comes before `spin`.
     assert!(info.may_not_end.is_empty());
     assert!(!global_may_not_end(&info, spin));
     ok(fill_may_not_end(

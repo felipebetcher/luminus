@@ -234,7 +234,7 @@ impl<'r> Locals<'r> {
         level
     }
 
-    /// Leaves a scope: every binder past `len` goes away, and the environment
+    /// Leaves a scope: every binder past `count` goes away, and the environment
     /// is the one that stood before the first of them.
     ///
     /// # Cost
@@ -482,7 +482,7 @@ pub fn type_of_at<'r>(
             );
             eval_at(cx, &env, pi, next)
         }
-        // A `Nat` literal has the type the checker knows by name (`lang.md`
+        // A `Natural` literal has the type the checker knows by name (`lang.md`
         // 2.11). A builtin the signature never got is a declaration the core
         // does not hold, which is `BadId`.
         Term::Nat(_) => {
@@ -493,10 +493,10 @@ pub fn type_of_at<'r>(
                 .ok_or(CoreError::BadId)?;
             Ok(Value::TypeCon(id, cx.region().run(Vec::new())))
         }
-        // A literal of an integer type carries it: `Integer` of
+        // A literal of an integer type carries it: `MachineInteger` of
         // `machine.lus` at the two constructors of its keys.
         Term::Integer(ty, _) => integer_type_value(cx, ty, next),
-        // A string literal is the address of its bytes, a `Ref(Str)`
+        // A string literal is the address of its bytes, a `Pointer(Text)`
         // (`lang.md` 2.11).
         Term::Str(_) => {
             let id = cx
@@ -952,7 +952,7 @@ fn class4_at<'r>(cx: &Cx<'r>, locals: &Locals<'r>, ty: &Value<'r>) -> Result<Cla
     class_of(cx, class::Locals::Lookup(depth, &lookup), ty)
 }
 
-/// Checks the value form of a `const` against the type of its term. An
+/// Checks the value form of a `constant` against the type of its term. An
 /// array literal is read by its items, each at the element type: the length
 /// of the literal, and those inside it, are the lengths of the value the
 /// term computes, and the term holds the proof that they fit where only
@@ -1068,9 +1068,9 @@ fn is_content_of_array<'r>(
     has_length(cx, levels, locals, &value, &cell, &parts.1, rec)
 }
 
-/// Whether a list of items of type `item` is decided to have `len` items
+/// Whether a list of items of type `item` is decided to have `count` items
 /// (`lang.md` 2.10): its length as [`content_length`] reads it converts
-/// with `len`, or a local in scope is an `Equal` between the two; and so for
+/// with `count`, or a local in scope is an `Equal` between the two; and so for
 /// `length` of the list as it stands, which is what a proof in scope is
 /// most often about.
 ///
@@ -1107,7 +1107,7 @@ pub fn has_length<'r>(
 }
 
 /// The length of a list, read through what builds it, by the equations of
-/// the prelude for each (`lang.md` 2.10): `.Nil` and `.Cons`, `[e; k]`,
+/// the prelude for each (`lang.md` 2.10): `.Nil` and `.Prepend`, `[e; k]`,
 /// `append`, `take`, `drop`, `update`, `set_nth` and `contents`, and a term
 /// of type `Array(T, m)`, whose content has `m` items. `take` and `drop`
 /// truncate, as `truncated_difference` does. Anything else is `length` of it. `None` in a
@@ -1115,7 +1115,7 @@ pub fn has_length<'r>(
 ///
 /// # Cost
 ///
-/// Walks the written `.Cons` cells of the list, forcing each tail once, then
+/// Walks the written `.Prepend` cells of the list, forcing each tail once, then
 /// reads what the list ends in by the equations of the prelude: one recursive
 /// call for `append` (two), `take`, `drop`, `update`, `set_nth` and `contents`.
 /// A term that none of those names is quoted whole with [`quote_at`] and typed
@@ -1327,7 +1327,7 @@ fn array_literal<'r>(
     Ok(Some(same(cx, levels, depth, &count, &len, rec)?))
 }
 
-/// Checks that a term is a `Nat`: the length of an array, the count of a
+/// Checks that a term is a `Natural`: the length of an array, the count of a
 /// `[e; n]`.
 fn is_nat<'r>(
     cx: &mut Cx<'r>,
@@ -1369,7 +1369,7 @@ fn cell_of<'r>(cx: &Cx<'r>, elem: Value<'r>) -> Result<Value<'r>, CoreError> {
 }
 
 /// The type `[T; n]` is a type when `T` is a type of class `linear` or `free` and `n`
-/// a `Nat` (`lang.md` 2.10): a cell of a ghost holds nothing.
+/// a `Natural` (`lang.md` 2.10): a cell of a ghost holds nothing.
 fn array_type<'r>(
     cx: &mut Cx<'r>,
     levels: &mut LevelGraph,
@@ -1709,7 +1709,7 @@ fn fields_move<'r>(
 }
 
 /// Whether a type ends in a sort after its parameters: a family of types,
-/// such as `function (Nat) -> Type`, picks the type of what a former holds,
+/// such as `function (Natural) -> Type`, picks the type of what a former holds,
 /// so it is part of the layout even where it is erased (`lang.md` 4.6).
 fn ends_in_sort<'r>(cx: &Cx<'r>, depth: Lvl, ty: Value<'r>, rec: u32) -> Result<bool, CoreError> {
     let mut ty = ty;
@@ -2539,8 +2539,8 @@ pub fn glue_of(env: &Env, level: Lvl) -> Option<usize> {
 /// A binding is its value (`lang.md` 2.7). Where the value of the binding a
 /// pattern takes apart is the constructor of the pattern applied to its
 /// fields, or a tuple, each field the pattern binds is that field of the
-/// value: the branch defines it so. A closed `Nat` above zero counts as
-/// `.Succ` of the number before it (`lang.md` 2.6). `applied` is what the
+/// value: the branch defines it so. A closed `Natural` above zero counts as
+/// `.Successor` of the number before it (`lang.md` 2.6). `applied` is what the
 /// branch takes the scrutinee to be, over the fields it bound past `outer`.
 fn fields_of_the_value<'r>(
     cx: &mut Cx<'r>,
@@ -2621,7 +2621,7 @@ struct Equation<'r> {
 /// The hypotheses of a branch come into scope after its fields, each under
 /// the fields and the hypotheses before it (`lang.md` 2.6). Each has to be a
 /// type, and that type exactly the `Equal` the branch owes, in order: `owed`.
-/// Evaluation gives each the proof `.Refl` when a constructor reaches the
+/// Evaluation gives each the proof `.Reflexivity` when a constructor reaches the
 /// branch, which only an `Equal` has. A hypothesis is a proof, erased, so it is
 /// bound with no definition and nothing runs it. A program with no `Equal` can
 /// state none, and its branches have none.
@@ -3070,7 +3070,7 @@ fn ctor_branch<'r>(
 
 /// The equations of the fields when both sides of `equation` are one
 /// constructor applied to all its fields, or two tuples of one length, each
-/// side typed by its own telescope; a closed number counts as `succ` against
+/// side typed by its own telescope; a closed number counts as `successor` against
 /// that constructor (`lang.md` 2.6). `None` for anything else, which the
 /// unifier then reads whole.
 fn split<'r>(

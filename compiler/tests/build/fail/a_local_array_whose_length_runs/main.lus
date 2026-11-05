@@ -5,14 +5,14 @@
 
 (Host, exit, Exited) = std.effects;
 
-extern count: function () -> u64;
+external count: function () -> u64;
 
-first = function (n: u64, some: 0 < nat(n)) -> u64 {
+first = function (n: u64, some: 0 < natural(n)) -> u64 {
     xs: Array(u64, n) = [4; n];   //~ ERROR LUS6002
     xs[0]
 };
 
-pub main = function (host: Host(.Nil)) -> Exited {
+public main = function (host: Host(.Nil)) -> Exited {
     n = count();
     match 0 < n {
         .Yes { exit(status = first(n)) }

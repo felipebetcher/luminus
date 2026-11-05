@@ -21,8 +21,8 @@ use crate::value::{Elim, Env, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
 /// True when `term` is written as an address inside static memory
-/// (`lang.md` 2.15): a declared value of type `Ref(T)` or the name of a
-/// cell of static memory, `.ref` of a constant, the address of a field
+/// (`lang.md` 2.15): a declared value of type `Pointer(T)` or the name of a
+/// cell of static memory, `.pointer` of a constant, the address of a field
 /// inside one of them, or the address of the element at a number inside one
 /// of them, where the number is inside the array or one past its end. It is
 /// a value form: a symbol and a constant offset that the
@@ -101,11 +101,11 @@ pub fn is_address_form<S: Terms>(
 }
 
 /// True when `value` is an address inside static memory, as
-/// [`is_address_form`] reads one written (`lang.md` 2.15): `.ref` of a
-/// constant or of a closed value, a declared value of type `Ref(T)` or the
+/// [`is_address_form`] reads one written (`lang.md` 2.15): `.pointer` of a
+/// constant or of a closed value, a declared value of type `Pointer(T)` or the
 /// name of a cell of static memory, the address of a field inside one of
 /// them, or that of the element at a number inside the array. It is a
-/// value form a `const` may give: a symbol and a constant offset.
+/// value form a `constant` may give: a symbol and a constant offset.
 ///
 /// # Cost
 ///
@@ -164,7 +164,7 @@ pub fn is_address_value<S: Terms>(
     }
 }
 
-/// The type `T` when the declared type of the global `id` is `Ref(T)`.
+/// The type `T` when the declared type of the global `id` is `Pointer(T)`.
 ///
 /// # Cost
 ///
@@ -203,7 +203,7 @@ pub(crate) fn points_to<S: Terms>(
 
 /// Checks the global `id` when it is a cell of static memory or the access
 /// to one (`lang.md` 2.2, 2.15, 4.2). A cell is a declared value of type
-/// `Ref(T)`; what it starts with is a value form of `T`; and its access is
+/// `Pointer(T)`; what it starts with is a value form of `T`; and its access is
 /// a declared value of type `Access(cell, value)`, whole. Gives the terms
 /// of the cell, which mention no token `main` holds.
 ///
@@ -251,7 +251,7 @@ pub(crate) fn check_cell<S: Terms>(
         if decl.kind != GlobalKind::Extern || decl.body.is_some() {
             return Err(refuse(kernel));
         }
-        // The name is the address of the cell, a `Ref(T)`.
+        // The name is the address of the cell, a `Pointer(T)`.
         let cx = Context::new();
         typing::is_type(kernel, &cx.erased(), cell.ty)?;
         let held = eval(kernel, &Env::new(), cell.ty)?;
@@ -264,7 +264,7 @@ pub(crate) fn check_cell<S: Terms>(
             return Err(refuse(kernel));
         }
         // What it starts with is computed: a value form of `T`, or a
-        // `const` that carries one. Nothing is in scope, so no key is.
+        // `constant` that carries one. Nothing is in scope, so no key is.
         typing::check(kernel, &cx, cell.value, &held)?;
         if !typing::is_value_form(kernel, &cx, cell.value, Forms::Key)? {
             return Err(kernel.refuse_at(cell.value, Why::Static));

@@ -228,7 +228,7 @@ pub(crate) fn mentions<S: Terms>(
                 }
                 todo.push((base, scope));
             }
-            // The checker runs the term of a `const`: the body holds its
+            // The checker runs the term of a `constant`: the body holds its
             // value form only (2.15).
             Term::Const(_, form) => todo.push((form, scope)),
             // A `cast` runs its value: its types and its proof are erased

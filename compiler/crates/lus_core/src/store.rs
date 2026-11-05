@@ -37,7 +37,7 @@ use crate::term::{
 /// What stands behind a decided hole (`lang.md` section 3).
 ///
 /// A goal of linear arithmetic leaves a certificate, which the checker of
-/// `arith::certificate` reads again (3.1). A `Lex` goal is one of its two
+/// `arith::certificate` reads again (3.1). A `Lexicographic` goal is one of its two
 /// cases and leaves the certificate of each goal that case owes (2.8). A
 /// `Splits` goal leaves nothing: the judgment of 3.7 is a walk over the type
 /// and writes down no proof, so the type itself is the evidence.
@@ -60,9 +60,9 @@ pub enum Evidence {
     /// facts `NoMask` in scope, which answer for the parts the rules do not
     /// decide. It is checked again by running the judgment under those facts.
     NoMask,
-    /// A goal `Lt(depth(P), level)`, decided by reading `P` (`lang.md`
-    /// 3.6): the evidence of `Lt(bound, level)` for each bound that `P`
-    /// reaches, in the order the judgment gives them, and of `Lt(0, level)`
+    /// A goal `NaturalLess(depth(P), level)`, decided by reading `P` (`lang.md`
+    /// 3.6): the evidence of `NaturalLess(bound, level)` for each bound that `P`
+    /// reaches, in the order the judgment gives them, and of `NaturalLess(0, level)`
     /// alone when it reaches none. A part of `P` that nothing computes
     /// reaches `depth` of itself, an atom of 3.1.
     Depth(Vec<Evidence>),
@@ -155,7 +155,7 @@ pub struct StoreStamp {
 /// `terms`, `origins`, `hashes` and `summaries` have one entry for each node
 /// and `TermId` indexes them. A summary is never more precise than what an
 /// overwrite may make of the node and the nodes below it. `shared` and
-/// `leaves` hold the ids of the live nodes an [`TermStore::add`] may give
+/// `leaves` hold the ids of the live nodes an [`TermStore::natural_sum`] may give
 /// back, each in one place only. A node made by [`TermStore::add_apart`], or
 /// one that holds a side list or a vector of its own, is in neither, but for
 /// a call or a list the checker made, which `shared` finds by the terms it
@@ -304,7 +304,7 @@ impl TermStore {
     ///
     /// # Called by
     ///
-    /// `lus_elab::ctx::Ctx::add`.
+    /// `lus_elab::ctx::Ctx::natural_sum`.
     pub fn add(&mut self, term: Term, origin: Origin) -> TermId {
         if let Some((kind, at)) = leaf_slot(term, origin) {
             if let Some(&Some(id)) = self.leaves[kind].get(at) {
@@ -644,7 +644,7 @@ impl TermStore {
         }
     }
 
-    /// Adds `ap(family, left, right, eq)` (`lang.md` 1.5).
+    /// Adds `ap(family, left, right, equal)` (`lang.md` 1.5).
     ///
     /// # Cost
     ///
@@ -654,7 +654,7 @@ impl TermStore {
         self.add(Term::Ap(parts), origin)
     }
 
-    /// Adds `cast(from, to, eq, value)` (`lang.md` 1.5).
+    /// Adds `cast(from, to, equal, value)` (`lang.md` 1.5).
     ///
     /// # Cost
     ///
@@ -844,7 +844,7 @@ impl TermStore {
     // ---- literals ----------------------------------------------------------
 
     /// Adds a closed natural number. Equal numbers are not shared: closed
-    /// `Nat` values are compared as numbers and never as ids.
+    /// `Natural` values are compared as numbers and never as ids.
     pub fn add_nat(&mut self, value: BigUint) -> NatId {
         let id = NatId::new(count(self.nats.len()));
         self.nats.push(value);
@@ -1516,14 +1516,14 @@ impl Reached {
         }
     }
 
-    /// Where the copy holds the list from `start` with `len` terms, when it
+    /// Where the copy holds the list from `start` with `count` terms, when it
     /// holds it with as many at least; the inner `None` when it holds it
     /// but cannot say where.
     fn held_list(&self, start: u32, len: u32) -> Option<Option<Range<TermId>>> {
         held(&self.lists, start, len)
     }
 
-    /// Notes that the copy holds the list from `start` with `len` terms, put
+    /// Notes that the copy holds the list from `start` with `count` terms, put
     /// after those it held, and gives where.
     fn hold_list(&mut self, start: u32, len: u32) -> Option<Range<TermId>> {
         hold(&mut self.lists, &mut self.list_items, start, len)
@@ -1567,7 +1567,7 @@ fn hold<T>(
     at_held(at, len)
 }
 
-/// The run of `len` items from `at` in a copy's own list, marked as held
+/// The run of `count` items from `at` in a copy's own list, marked as held
 /// there, or `None` when it reaches as far as the mark.
 fn at_held<T>(at: u32, len: u32) -> Option<Range<T>> {
     at.checked_add(len)
@@ -1746,7 +1746,7 @@ impl StoreCopy {
         self.held(&self.list_items, range.start, range.len)
     }
 
-    /// The `len` items held from the marked place `start`. A place not
+    /// The `count` items held from the marked place `start`. A place not
     /// marked is no run the copy holds.
     fn held<'a, T>(&self, items: &'a [T], start: u32, len: u32) -> &'a [T] {
         if len == 0 {

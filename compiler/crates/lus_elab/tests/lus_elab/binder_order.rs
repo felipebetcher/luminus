@@ -27,7 +27,7 @@ fn the_order_of_the_scope_stands_when_it_holds() {
 #[test]
 fn a_type_that_mentions_a_later_local_moves_it_after_that_one() {
     // The first local's type mentions the second, as `v: Vect(n)` does once
-    // `n` is `.Succ(k)` with `k` bound after `v`.
+    // `n` is `.Successor(k)` with `k` bound after `v`.
     assert_eq!(
         order(&[(1, &[2]), (2, &[]), (3, &[1])]),
         Some(vec![2, 1, 3])

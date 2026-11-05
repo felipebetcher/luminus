@@ -5,5 +5,5 @@
 // result of a function type. The marker is on the field that holds it.
 
 Bad = type {
-    Bad(f: function (x: Self) -> Nat),   //~ ERROR LUS5004
+    Bad(f: function (x: Self) -> Natural),   //~ ERROR LUS5004
 };

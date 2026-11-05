@@ -6,18 +6,18 @@
 
 (Host, puts,) = std.effects;
 
-Pair = type Pair (left: Nat, right: Nat,) {
-    Pair(first: Nat, second: Nat,),
+Pair = type Pair (left: Natural, right: Natural,) {
+    Pair(first: Natural, second: Natural,),
 };
 
-choose = function (a: Nat, b: Nat,) -> Nat {
+choose = function (a: Natural, b: Natural,) -> Natural {
     which = function (x,) { x };
     match pick(a, b,) {
         .Pair(first, second,) { first }
     }
 };
 
-turn = function (n: Nat) -> Nat {
+turn = function (n: Natural) -> Natural {
     loop go (n,) {
         go(n = n,)
     }

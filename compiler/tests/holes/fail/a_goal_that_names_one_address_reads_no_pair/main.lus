@@ -2,9 +2,9 @@
 // A pair is read only where the problem names the address of each access
 // (lang.md 4.6), so none is stated, and nothing says that `a` is not `c`.
 
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
-both = function (a: Ref(u64), b: Ref(u64), c: Ref(u64), x: ghost u64, y: ghost u64,
+both = function (a: Pointer(u64), b: Pointer(u64), c: Pointer(u64), x: ghost u64, y: ghost u64,
                  left: Access(a, x), right: Access(b, y))
     -> (left, right, apart: Not(Equal(a, c))) {   //~ ERROR LUS3002
 };

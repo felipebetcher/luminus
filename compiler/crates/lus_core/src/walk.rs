@@ -52,7 +52,7 @@ use crate::term::{Binder, Term};
 use crate::value::{Closure, Elim, Env, Head, Value};
 
 /// How many applications of `type`s one walk stands inside at once. A `type`
-/// that holds itself at parameters that never come back, `Self(.Succ(n))`,
+/// that holds itself at parameters that never come back, `Self(.Successor(n))`,
 /// is read without end, and the walk stops here.
 pub const MAX_FORMERS: usize = 256;
 
@@ -211,7 +211,7 @@ struct Open<'r> {
 ///
 /// # Invariants
 ///
-/// The level of the next variable is `outer.depth() + inner.len()`: `inner`
+/// The level of the next variable is `outer.depth() + inner.count()`: `inner`
 /// holds one entry per variable the walk opened, outermost first, and a part
 /// that opens variables truncates it back to where it began when it returns.
 /// An error leaves the stacks as they stood, and the walk is not read after
@@ -915,7 +915,7 @@ impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
     /// [`Walk::same`] per parameter. A walk that opens `d` formers of one
     /// `type` forces `d` times and compares heads `d * d / 2` times: a
     /// parameter is never forced again for each former it is compared with,
-    /// which made a chain of calls `add(add(lo, k), j)` cost the cube of its
+    /// which made a chain of calls `natural_sum(natural_sum(lo, k), j)` cost the cube of its
     /// length.
     fn is_self(
         &mut self,
@@ -1073,7 +1073,7 @@ impl<'a, 'r, R: Rules<'r>> Walk<'a, 'r, R> {
     /// # Cost
     ///
     /// Evaluates and forces the declared type of `id`, opens its telescope
-    /// against `args`, and for each argument whose type is a sort or a family
+    /// against `arguments`, and for each argument whose type is a sort or a family
     /// of types calls [`Walk::judge`] once. A family is read under fresh
     /// variables: one [`close_body`] and one [`apply_at`] per binder of the
     /// family, at most [`MAX_DEPTH`] levels of function types. So it is one
@@ -1199,7 +1199,7 @@ enum Again<'r> {
 /// conversion tells apart at once: another variable at the head, or another
 /// number of eliminations after the same one. Conversion of two calls first
 /// compares their arguments, and each argument the same way down to where
-/// the two differ, so a chain of calls such as `add(add(lo, k), j)` met again
+/// the two differ, so a chain of calls such as `natural_sum(natural_sum(lo, k), j)` met again
 /// one step longer costs it a time that grows with the cube of the chain.
 /// The forced forms answer at once.
 ///

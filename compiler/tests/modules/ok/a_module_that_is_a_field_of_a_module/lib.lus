@@ -1,3 +1,3 @@
 // A module that exports another one as a field.
 
-pub vec = case.vec;
+public array_list = case.array_list;

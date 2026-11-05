@@ -1,7 +1,7 @@
-// An `extern` of an erased type, `ghost Type`, is no definition of a
+// An `external` of an erased type, `ghost Type`, is no definition of a
 // forward declaration either, so it takes the name a second time. LUS1007
-// is located at the `extern` and the note points at the declaration. No
+// is located at the `external` and the note points at the declaration. No
 // LUS1006 is expected on line 6.
 
 size: Type;
-extern size: ghost Type;   //~ ERROR LUS1007
+external size: ghost Type;   //~ ERROR LUS1007

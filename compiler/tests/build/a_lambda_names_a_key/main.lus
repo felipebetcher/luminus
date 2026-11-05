@@ -15,24 +15,24 @@ ops: Ops = .Ops(flip = flip_low);
 three = memory.static(value = 3, T = u64);
 
 // The lambda calls through the key `O`, and passes it on to `apply`.
-lift = function (O: const Ops) -> Step {
+lift = function (O: constant Ops) -> Step {
     function (y) { O.flip(x = y) }
 };
 
-apply = function (O: const Ops, z: u64) -> u64 { O.flip(x = z) };
+apply = function (O: constant Ops, z: u64) -> u64 { O.flip(x = z) };
 
-lift_again = function (O: const Ops) -> Step {
+lift_again = function (O: constant Ops) -> Step {
     function (y) { apply(z = y, O = O) }
 };
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
-    f = const lift(O = ops);
-    g = const lift_again(O = ops);
-    match f(x = three.deref) == 2 {
+    f = constant lift(O = ops);
+    g = constant lift_again(O = ops);
+    match f(x = three.dereference) == 2 {
         .Yes { puts(text = "the first lambda called through the key"); }
         .No { puts(text = "the first lambda lost its key"); }
     };
-    match g(x = three.deref + 1) == 5 {
+    match g(x = three.dereference + 1) == 5 {
         .Yes { puts(text = "the second lambda passed the key on"); }
         .No { puts(text = "the second lambda lost its key"); }
     };

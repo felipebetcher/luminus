@@ -1,26 +1,26 @@
 // vec.lus
 // A growable array.
 //
-// Vec(items) is indexed by the list of elements it holds, so push leaves a
-// Vec(snoc(items, item)) and get returns "the element at index, and a proof that
-// it is nth(items, index)". At runtime a Vec is three words: len, cap and the
+// ArrayList(items) is indexed by the list of elements it holds, so push leaves a
+// ArrayList(snoc(items, item)) and get returns "the element at index, and a proof that
+// it is nth(items, index)". At runtime a ArrayList is three words: len, cap and the
 // address of its block. The index, the two tokens and the two facts are not in
 // the program.
 //
-// The allocator is in the type: `A` defaults to malloc, and a Vec of another
+// The allocator is in the type: `A` defaults to malloc, and a ArrayList of another
 // allocator is another type, by the token `A.Owned` its block carries. The
 // functions that allocate or free take the instance as a key and its state as
 // a token; the others only mention it in types and take it erased (lang.md
 // 4.7).
 //
-// The block is at `buf`, a Ref(Array(T, nat(cap))). The Vec holds the access to
-// it, `buf_access`, whose content says what the block holds: the items, full,
+// The block is at `buffer`, a Pointer(Array(T, natural(cap))). The ArrayList holds the access to
+// it, `buffer_access`, whose content says what the block holds: the items, full,
 // then cap - len empty cells. It holds the right to free the block too,
-// `A.Owned(buf, 1)`, so a Vec is used once, and whoever has the Vec has its
+// `A.Owned(buffer, 1)`, so a ArrayList is used once, and whoever has the ArrayList has its
 // block.
 //
-// A function that works on a Vec where it is takes its address, `vector`, and
-// the access to its cell. `held` is the Vec that the cell holds. The type of
+// A function that works on a ArrayList where it is takes its address, `vector`, and
+// the access to its cell. `held` is the ArrayList that the cell holds. The type of
 // the address leaves `items` out, since it is no part of the three words, and
 // `held.items` names it (lang.md 2.3). A call writes the address and nothing
 // else of the three:
@@ -30,13 +30,13 @@
 //
 // A function that only reads takes any part of the access, `read`, and gives
 // it back as it took it. A function that writes takes the whole access,
-// `access`, and gives it back with the Vec that the cell holds then, `after`,
+// `access`, and gives it back with the ArrayList that the cell holds then, `after`,
 // whose type says what its items are.
 //
 // A read of an element is one load, checked against the content of
-// `buf_access` by the steps of lang.md 3.1. A write is to one field, or to one
-// cell of the block: the access to the Vec is cut by field, the access to the
-// block comes out of it, and the Vec is whole again where the access to it is
+// `buffer_access` by the steps of lang.md 3.1. A write is to one field, or to one
+// cell of the block: the access to the ArrayList is cut by field, the access to the
+// block comes out of it, and the ArrayList is whole again where the access to it is
 // given back. There the constructor is applied to the fields as they are then,
 // and a lemma of the prelude in scope says that the block holds what the new
 // items ask. Cutting and mending are nothing at runtime. Only this file can do
@@ -44,65 +44,65 @@
 
 memory = std.memory;
 trade = std.trade;
-(Ref, Part, Access, Shell, Allocator, at_cell, at_offset) = std.memory;
+(Pointer, Part, Access, Shell, Allocator, at_cell, at_offset) = std.memory;
 (Trade) = std.trade;
 
 // ---- The type --------------------------------------------------------------
-// The type is exported, the constructor is not: outside this file a Vec is only
+// The type is exported, the constructor is not: outside this file a ArrayList is only
 // made by `new` and ended by `free`.
 //
-// The two facts stand before `buf_access`: its content is given for an array
-// of nat(cap) cells, so it owes that length, and the two facts are what decide
+// The two facts stand before `buffer_access`: its content is given for an array
+// of natural(cap) cells, so it owes that length, and the two facts are what decide
 // it (lang.md 2.10).
 
-pub Vec = type (T: linear Type, items: List(T), A: Allocator = memory.malloc, inst: A.Instance = A.home(.Unit)) {
-    Vec(
-        len: usize,
-        cap: usize,
-        buf: Ref(Array(T, cap)),
-        len_ok: len == length(items),
-        cap_ok: nat(len) <= nat(cap),
-        buf_access: Access(buf, append(contents(items), [.Uninit; truncated_difference(cap, len)])),
-        alloc: A.Owned(inst, buf, 1),
+public ArrayList = type (T: linear Type, items: List(T), A: Allocator = memory.malloc, instance: A.Instance = A.home(.Unit)) {
+    ArrayList(
+        count: u64,
+        capacity: u64,
+        buffer: Pointer(Array(T, capacity)),
+        length_ok: count == length(items),
+        capacity_ok: natural(count) <= natural(capacity),
+        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; truncated_difference(capacity, count)])),
+        allocation: A.Owned(instance, buffer, 1),
     ),
 };
 
 // ---- new -------------------------------------------------------------------
-// Allocation can fail, so `new` can: `.None` means no memory. The Vec comes by
-// value: its owner keeps it in a local, and passes `numbers.ref`.
+// Allocation can fail, so `new` can: `.None` means no memory. The ArrayList comes by
+// value: its owner keeps it in a local, and passes `numbers.pointer`.
 
-pub new = function (
+public new = function (
     T: linear Type,
-    A: const Allocator = memory.malloc,
-    inst: A.Instance = A.home(.Unit),
-    state: A.State(inst),
-    cap: usize,
+    A: constant Allocator = memory.malloc,
+    instance: A.Instance = A.home(.Unit),
+    state: A.State(instance),
+    capacity: u64,
     fits: A.Fits(T),
-) -> (state, made: Option(Vec(.Nil, T = T, A = A, inst = inst))) {
-    (state = left, made = got) = A.allocate_array(state, count = cap, T = T, inst = inst, fits = fits);
-    .Some(value = (at = buf)) = got else {
+) -> (state, made: Option(ArrayList(.Nil, T = T, A = A, instance = instance))) {
+    (state = left, made = got) = A.allocate_array(state, count = capacity, T = T, instance = instance, fits = fits);
+    .Some(value = (at = buffer)) = got else {
         .None { (state = left, made = .None) }
     };
     // The access to the block and its right to free are in scope, and the
     // constructor finds them. The block is cap empty cells. The constructor
     // wants .Nil followed by cap - 0 empty cells, which computes to the same
     // list.
-    (state = left, made = .Some(value = .Vec(len = 0, cap, buf)))
+    (state = left, made = .Some(value = .ArrayList(count = 0, capacity, buffer)))
 };
 
 // ---- size ------------------------------------------------------------------
 // The constructor is private, so the length leaves through a function. It comes
 // with the fact that it is the length of the items. One load.
 
-pub size = function (
+public size = function (
     T: linear Type,
     A: ghost Allocator,
-    inst: A.Instance,
-    vector: Ref(Vec(T = T, A = A, inst = inst)),
-    held: ghost Vec(T = T, A = A, inst = inst),
+    instance: A.Instance,
+    vector: Pointer(ArrayList(T = T, A = A, instance = instance)),
+    held: ghost ArrayList(T = T, A = A, instance = instance),
     read: Access(vector, held),
-) -> (count: usize, same: count == length(held.items), read) {
-    (count = vector.len)
+) -> (count: u64, same: count == length(held.items), read) {
+    (count = vector.count)
 };
 
 // ---- capacity --------------------------------------------------------------
@@ -112,22 +112,22 @@ pub size = function (
 // a fact it carries and no `grow` per element:
 //
 //   .Yes = vec.reserve(vector = numbers.ref, extra = n).room else { .No { ... } };
-//   loop (..., room: Le(add(length(items), nat(left)), vec.capacity(held))) {
+//   loop (..., room: NaturalLessOrEqual(add(length(items), natural(left)), vec.capacity(held))) {
 //       vec.counted(held);
 //       vec.push(vector = numbers.ref, item = x);
 //       ...
 //   }
 
 // How many items the block holds.
-pub capacity = function (T: linear Type, A: ghost Allocator, inst: A.Instance, held: ghost Vec(T = T, A = A, inst = inst)) -> Nat {
-    held.cap
+public capacity = function (T: linear Type, A: ghost Allocator, instance: A.Instance, held: ghost ArrayList(T = T, A = A, instance = instance)) -> Natural {
+    held.capacity
 };
 
-// `len` counts the items: what `push`'s `room` reads of the length, in words
+// `count` counts the items: what `push`'s `room` reads of the length, in words
 // a caller can write.
-pub counted = function (T: linear Type, A: ghost Allocator, inst: A.Instance, held: ghost Vec(T = T, A = A, inst = inst))
-    -> held.len == length(held.items) {
-    held.len_ok
+public length_field_counts_items = function (T: linear Type, A: ghost Allocator, instance: A.Instance, held: ghost ArrayList(T = T, A = A, instance = instance))
+    -> held.count == length(held.items) {
+    held.length_ok
 };
 
 // ---- get and set -----------------------------------------------------------
@@ -140,47 +140,47 @@ pub counted = function (T: linear Type, A: ghost Allocator, inst: A.Instance, he
 // back where `read` is given back. Below part 1 the right to free the block
 // comes out at its part too: the token of an allocator has one (lang.md 4.7).
 
-pub get = function (
+public get = function (
     T: free Type,
     A: ghost Allocator,
-    inst: A.Instance,
-    vector: Ref(Vec(T = T, A = A, inst = inst)),
-    held: ghost Vec(T = T, A = A, inst = inst),
+    instance: A.Instance,
+    vector: Pointer(ArrayList(T = T, A = A, instance = instance)),
+    held: ghost ArrayList(T = T, A = A, instance = instance),
     read: Access(vector, held, part = _),
-    index: usize,
+    index: u64,
     in_bounds: index < length(held.items),
     solid: Solid(T),
 ) -> (got: T, same: got == nth(held.items, index, in_bounds), read) {
     // The cell at `index` is inside the items, so it holds their element there,
     // under the bound the checker decided for it. nth does not depend on the
     // bound, and this says so for `in_bounds`.
-    any_bound = nth_same(held.items, index, in_bounds, _);
-    (got = vector.buf[index])
+    any_bound = element_ignores_bound_proof(held.items, index, in_bounds, _);
+    (got = vector.buffer[index])
 };
 
 // One store, after the load of the address of the block. The new content of the
-// block is the old one with the cell written, and set_nth_append says that it
+// block is the old one with the cell written, and update_inside_items_sets_element says that it
 // is the new items followed by the same spare cells: what `after` asks of its
 // block.
-pub set = function (
+public set = function (
     T: free Type,
     A: ghost Allocator,
-    inst: A.Instance,
-    vector: Ref(Vec(T = T, A = A, inst = inst)),
-    held: ghost Vec(T = T, A = A, inst = inst),
+    instance: A.Instance,
+    vector: Pointer(ArrayList(T = T, A = A, instance = instance)),
+    held: ghost ArrayList(T = T, A = A, instance = instance),
     access: Access(vector, held),
-    index: usize,
+    index: u64,
     value: T,
     in_bounds: index < length(held.items),
 ) -> (
-    after: ghost Vec(set_nth(held.items, index, value), A = A, inst = inst),
+    after: ghost ArrayList(set_nth(held.items, index, value), A = A, instance = instance),
     access: Access(vector, after),
 ) {
-    mut vector.buf[index] = value;
-    same_len = length_set_nth(held.items, index, value);
-    stored = set_nth_append(
+    mutable vector.buffer[index] = value;
+    same_length = setting_element_keeps_length(held.items, index, value);
+    stored = update_inside_items_sets_element(
         held.items,
-        [.Uninit; truncated_difference(held.cap, held.len)],
+        [.Uninitialized; truncated_difference(held.capacity, held.count)],
         index,
         value,
         in_bounds,
@@ -192,57 +192,57 @@ pub set = function (
 // access to the block and its right to free back as they were, and this
 // allocates a new block, moves the old one into its first cap cells and frees
 // the old one. `room` says whether it did; every way out before the move
-// leaves the Vec as it was.
+// leaves the ArrayList as it was.
 resize_to = function (
     T: linear Type,
-    A: const Allocator,
-    inst: A.Instance,
-    state: A.State(inst),
-    vector: Ref(Vec(T = T, A = A, inst = inst)),
-    held: ghost Vec(T = T, A = A, inst = inst),
+    A: constant Allocator,
+    instance: A.Instance,
+    state: A.State(instance),
+    vector: Pointer(ArrayList(T = T, A = A, instance = instance)),
+    held: ghost ArrayList(T = T, A = A, instance = instance),
     access: Access(vector, held),
-    bigger: usize,
-    more: nat(held.cap) < nat(bigger),
+    bigger: u64,
+    more: natural(held.capacity) < natural(bigger),
     fits: A.Fits(T),
 ) -> (
     state,
-    after: ghost Vec(held.items, A = A, inst = inst),
+    after: ghost ArrayList(held.items, A = A, instance = instance),
     access: Access(vector, after),
-    room: Maybe(nat(after.cap) == nat(bigger)),
+    room: Maybe(natural(after.capacity) == natural(bigger)),
 ) {
-    len = vector.len;
-    cap = vector.cap;
+    count = vector.count;
+    capacity = vector.capacity;
     // What the block holds. The facts below are about lists, which arithmetic
     // does not reach: each is an instance of a prelude lemma, and the checker
     // chains them by equality.
-    cells = append(contents(held.items), [.Uninit; truncated_difference(cap, len)]);
+    cells = append(contents(held.items), [.Uninitialized; truncated_difference(capacity, count)]);
     // Resizing to more cells drops none: what lies past the end of the content
     // is nothing, and the empty cells asked for are none.
-    nothing_dropped = drop_past(cells, .Uninit, _, n = bigger);
+    nothing_dropped = drop_past_end_is_empty(cells, .Uninitialized, _, n = bigger);
     // What resize keeps is the whole content, and the cells that a bigger block
     // adds join the empty ones the content already ends with.
-    all_kept = take_past(_, list = cells, n = bigger);
-    regrouped = append_assoc(
+    all_kept = take_past_end_is_whole_list(_, list = cells, n = bigger);
+    regrouped = append_is_associative(
         contents(held.items),
-        [.Uninit; truncated_difference(cap, len)],
-        [.Uninit; truncated_difference(bigger, cap)],
+        [.Uninitialized; truncated_difference(capacity, count)],
+        [.Uninitialized; truncated_difference(bigger, capacity)],
     );
-    joined = replicate_split(
-        .Uninit,
+    joined = replicate_splits_at_any_point(
+        .Uninitialized,
         _,
         T = Content(T),
-        count = truncated_difference(bigger, len),
-        first = truncated_difference(cap, len),
+        count = truncated_difference(bigger, count),
+        first = truncated_difference(capacity, count),
     );
-    buf = vector.buf;
-    (state = resized, made = moved) = A.resize(state, at = buf, count = bigger, inst = inst, fits = fits);
+    buffer = vector.buffer;
+    (state = resized, made = moved) = A.resize(state, at = buffer, count = bigger, instance = instance, fits = fits);
     match moved {
         .Ok(value = (to)) {
-            // Two stores. The cell of `buf` takes the address of a block of
+            // Two stores. The cell of `buffer` takes the address of a block of
             // any length (lang.md 2.10), so the order does not matter: the
-            // fields are checked against each other where the Vec is mended.
-            mut vector.cap = bigger;
-            mut vector.buf = to;
+            // fields are checked against each other where the ArrayList is mended.
+            mutable vector.capacity = bigger;
+            mutable vector.buffer = to;
             (state = resized, room = .Yes)
         }
         .Error {
@@ -252,7 +252,7 @@ resize_to = function (
                 state = resized,
                 count = bigger,
                 T = T,
-                inst = inst,
+                instance = instance,
                 fits = fits,
             );
             .Some(value = (at = fresh)) = got else {
@@ -260,17 +260,17 @@ resize_to = function (
             };
             // The new block is cut at cap: its first cap cells are empty, and
             // take the old block; the others stay empty.
-            fresh_front = take_replicate(.Uninit, _, T = Content(T), m = cap, n = bigger);
-            fresh_back = drop_replicate(cap, bigger, .Uninit, T = Content(T));
-            (piece = front) = memory.slice(at = fresh, from = 0, count = cap);
-            // The source is the access proved at `buf`, and the target the
+            fresh_front = take_of_replicate_is_shorter_replicate(.Uninitialized, _, T = Content(T), m = capacity, n = bigger);
+            fresh_back = drop_of_replicate_is_shorter_replicate(capacity, bigger, .Uninitialized, T = Content(T));
+            (piece = front) = memory.slice(at = fresh, from = 0, count = capacity);
+            // The source is the access proved at `buffer`, and the target the
             // piece of the new block proved at `front`. Nothing says of a T of
             // no size that the two are apart, and nothing has to: a token
             // proved at the address is the one asked (lang.md 4.6).
-            memory.move_array(count = cap, source = buf, target = front);
-            (state = taken) = A.deallocate_array(state = given, at = buf, inst = inst);
-            mut vector.cap = bigger;
-            mut vector.buf = fresh;
+            memory.move_array(count = capacity, source = buffer, target = front);
+            (state = taken) = A.deallocate_array(state = given, at = buffer, instance = instance);
+            mutable vector.capacity = bigger;
+            mutable vector.buffer = fresh;
             (state = taken, room = .Yes)
         }
     }
@@ -287,42 +287,42 @@ resize_to = function (
 //   }
 //
 // When the block is full, grow asks the allocator to resize it in place to
-// 2 * cap + 1 cells, so a Vec made with cap 0 grows too. When the allocator
+// 2 * cap + 1 cells, so a ArrayList made with cap 0 grows too. When the allocator
 // cannot, it gives the access to the block and its right to free back as they
 // were, and grow allocates a new block, moves the old one into its first cap
-// cells and frees the old one. Every way out before the move leaves the Vec as it was.
+// cells and frees the old one. Every way out before the move leaves the ArrayList as it was.
 //
 // The items do not change, and the type of `after` says so. `room` is a Maybe
 // and not an Option: an Option of a proof is erased, and the caller tests this
 // one at runtime.
 //
 // Every exit gives `room` and nothing else. The state of the allocator and the
-// access to the Vec are found there, and at each exit the Vec is mended from
+// access to the ArrayList are found there, and at each exit the ArrayList is mended from
 // its fields as that path left them.
 
-pub grow = function (
+public grow = function (
     T: linear Type,
-    A: const Allocator,
-    inst: A.Instance,
-    state: A.State(inst),
-    vector: Ref(Vec(T = T, A = A, inst = inst)),
-    held: ghost Vec(T = T, A = A, inst = inst),
+    A: constant Allocator,
+    instance: A.Instance,
+    state: A.State(instance),
+    vector: Pointer(ArrayList(T = T, A = A, instance = instance)),
+    held: ghost ArrayList(T = T, A = A, instance = instance),
     access: Access(vector, held),
     fits: A.Fits(T),
 ) -> (
     state,
-    after: ghost Vec(held.items, A = A, inst = inst),
+    after: ghost ArrayList(held.items, A = A, instance = instance),
     access: Access(vector, after),
-    room: Maybe(nat(after.len) < nat(after.cap)),
+    room: Maybe(natural(after.count) < natural(after.capacity)),
 ) {
-    len = vector.len;
-    cap = vector.cap;
-    .No = len < cap else {
+    count = vector.count;
+    capacity = vector.capacity;
+    .No = count < capacity else {
         .Yes { (state, room = .Yes) }
     };
     // The double is checked: nothing bounds cap. The one after it is not: an
     // even number below 2^64 is at most 2^64 - 2.
-    .Ok(value = (sum = double)) = checked_sum(a = cap, b = cap) else {
+    .Ok(value = (sum = double)) = checked_sum(a = capacity, b = capacity) else {
         .Error { (state, room = .No) }
     };
     (state = resized, room = sized) = resize_to(state, vector, bigger = double + 1, fits = fits);
@@ -330,45 +330,45 @@ pub grow = function (
     (state = resized, room = .Yes)
 };
 
-// There is room: a store and an increment, between the loads of `len` and of
-// the address of the block and the store of `len`. The increment has no
+// There is room: a store and an increment, between the loads of `count` and of
+// the address of the block and the store of `count`. The increment has no
 // overflow check: len < cap and cap < 2^64 give len + 1 < 2^64, and the hole of
-// `+` sees both. The cell at `len` is the first empty one, so the store drops
-// nothing, and snoc_spare says what the block holds after it.
-pub push = function (
+// `+` sees both. The cell at `count` is the first empty one, so the store drops
+// nothing, and writing_next_spare_cell_appends_item says what the block holds after it.
+public push = function (
     T: linear Type,
     A: ghost Allocator,
-    inst: A.Instance,
-    vector: Ref(Vec(T = T, A = A, inst = inst)),
-    held: ghost Vec(T = T, A = A, inst = inst),
+    instance: A.Instance,
+    vector: Pointer(ArrayList(T = T, A = A, instance = instance)),
+    held: ghost ArrayList(T = T, A = A, instance = instance),
     access: Access(vector, held),
     item: T,
-    room: nat(held.len) < nat(held.cap),
+    room: natural(held.count) < natural(held.capacity),
 ) -> (
-    after: ghost Vec(snoc(held.items, item), A = A, inst = inst),
+    after: ghost ArrayList(with_last(held.items, item), A = A, instance = instance),
     access: Access(vector, after),
     kept: capacity(after) == capacity(held),
 ) {
-    len = vector.len;
-    mut vector.buf[len] = item;
-    len1 = len + 1;
-    mut vector.len = len1;
-    grown = length_append(held.items, .Cons(item, .Nil));
-    filled = snoc_spare(
+    count = vector.count;
+    mutable vector.buffer[count] = item;
+    len1 = count + 1;
+    mutable vector.count = len1;
+    grown = length_of_append_is_sum_of_lengths(held.items, .Prepend(item, .Nil));
+    filled = writing_next_spare_cell_appends_item(
         held.items,
         item,
         _,
-        spare = truncated_difference(held.cap, len),
-        rest = truncated_difference(held.cap, len1),
+        spare = truncated_difference(held.capacity, count),
+        rest = truncated_difference(held.capacity, len1),
     );
 };
 
-// How many cells `reserve` asks for: what is needed, or `2 * cap + 1` where
+// How many cells `reserve` asks for: what is needed, or `2 * capacity + 1` where
 // that is more, so that a caller who reserves a few at a time still grows the
 // block by doubling.
-wanted = function (cap: usize, needed: usize, above: nat(cap) < nat(needed))
-    -> (bigger: usize, more: nat(cap) < nat(bigger), enough: nat(needed) <= nat(bigger)) {
-    .Ok(value = (sum = double)) = checked_sum(a = cap, b = cap) else { .Error { (bigger = needed) } };
+wanted = function (capacity: u64, needed: u64, above: natural(capacity) < natural(needed))
+    -> (bigger: u64, more: natural(capacity) < natural(bigger), enough: natural(needed) <= natural(bigger)) {
+    .Ok(value = (sum = double)) = checked_sum(a = capacity, b = capacity) else { .Error { (bigger = needed) } };
     match needed < double + 1 {
         .Yes { (bigger = double + 1) }
         .No { (bigger = needed) }
@@ -378,30 +378,30 @@ wanted = function (cap: usize, needed: usize, above: nat(cap) < nat(needed))
 // Room for `extra` more items at once, so that a loop that pushes them
 // carries `room` and calls no `grow`. The items do not change. Where the
 // spare cells are too few, one resize makes the block large enough: to the
-// length and `extra`, or to `2 * cap + 1` where that is more.
-pub reserve = function (
+// length and `extra`, or to `2 * capacity + 1` where that is more.
+public reserve = function (
     T: linear Type,
-    A: const Allocator,
-    inst: A.Instance,
-    state: A.State(inst),
-    vector: Ref(Vec(T = T, A = A, inst = inst)),
-    held: ghost Vec(T = T, A = A, inst = inst),
+    A: constant Allocator,
+    instance: A.Instance,
+    state: A.State(instance),
+    vector: Pointer(ArrayList(T = T, A = A, instance = instance)),
+    held: ghost ArrayList(T = T, A = A, instance = instance),
     access: Access(vector, held),
-    extra: usize,
+    extra: u64,
     fits: A.Fits(T),
 ) -> (
     state,
-    after: ghost Vec(held.items, A = A, inst = inst),
+    after: ghost ArrayList(held.items, A = A, instance = instance),
     access: Access(vector, after),
     room: Maybe(length(held.items) + extra <= capacity(after)),
 ) {
-    len = vector.len;
-    cap = vector.cap;
-    .Yes = cap - len < extra else { .No { (state, room = .Yes) } };
-    .Ok(value = (sum = needed)) = checked_sum(a = len, b = extra) else {
+    count = vector.count;
+    capacity = vector.capacity;
+    .Yes = capacity - count < extra else { .No { (state, room = .Yes) } };
+    .Ok(value = (sum = needed)) = checked_sum(a = count, b = extra) else {
         .Error { (state, room = .No) }
     };
-    (bigger) = wanted(cap, needed);
+    (bigger) = wanted(capacity, needed);
     (state = resized, room = sized) = resize_to(state, vector, bigger, fits = fits);
     .Yes = sized else { .No { (state = resized, room = .No) } };
     (state = resized, room = .Yes)
@@ -409,55 +409,55 @@ pub reserve = function (
 
 // ---- clear and free --------------------------------------------------------
 // Only for copyable T: the elements need nothing to end, so their cells are
-// forgotten and count as empty (lang.md 2.10). One store, to `len`: where the
-// Vec is mended with no items, its block is asked empty.
+// forgotten and count as empty (lang.md 2.10). One store, to `count`: where the
+// ArrayList is mended with no items, its block is asked empty.
 
-pub clear = function (
+public clear = function (
     T: free Type,
     A: ghost Allocator,
-    inst: A.Instance,
-    vector: Ref(Vec(T = T, A = A, inst = inst)),
-    held: ghost Vec(T = T, A = A, inst = inst),
+    instance: A.Instance,
+    vector: Pointer(ArrayList(T = T, A = A, instance = instance)),
+    held: ghost ArrayList(T = T, A = A, instance = instance),
     access: Access(vector, held),
 ) -> (
-    after: ghost Vec(.Nil, T = T, A = A, inst = inst),
+    after: ghost ArrayList(.Nil, T = T, A = A, instance = instance),
     access: Access(vector, after),
 ) {
-    mut vector.len = 0;
+    mutable vector.count = 0;
 };
 
-// Only an empty Vec is freed: the elements might be resources themselves. It is
+// Only an empty ArrayList is freed: the elements might be resources themselves. It is
 // taken by value. The pattern puts the access to its block and its right to
 // free in scope. The block is .Nil followed by cap - len empty cells, and
-// `len_ok` says that len is 0: cap empty cells, which is what `deallocate_array`
+// `length_ok` says that len is 0: cap empty cells, which is what `deallocate_array`
 // wants.
-pub deallocate = function (
+public deallocate = function (
     T: linear Type,
-    A: const Allocator,
-    inst: A.Instance,
-    state: A.State(inst),
-    vector: Vec(.Nil, T = T, A = A, inst = inst),
+    A: constant Allocator,
+    instance: A.Instance,
+    state: A.State(instance),
+    vector: ArrayList(.Nil, T = T, A = A, instance = instance),
 ) -> (state) {
-    .Vec(buf) = vector;
-    A.deallocate_array(state, at = buf, inst = inst)
+    .ArrayList(buffer) = vector;
+    A.deallocate_array(state, at = buffer, instance = instance)
 };
 
 // ---- lend ------------------------------------------------------------------
 // The address of one element, with the access to it, for a caller that reads
 // or writes the element in place or passes its address on. The access to the
-// Vec goes: while an element is lent nobody reads the Vec, pushes to it or
+// ArrayList goes: while an element is lent nobody reads the ArrayList, pushes to it or
 // frees it. It comes back through `back`, a Trade that takes the access to the
-// element, with the element it held, and gives the access to the Vec as it was
+// element, with the element it held, and gives the access to the ArrayList as it was
 // (lang.md 4.9).
 //
 //   (element) = vec.lend(vector = numbers.ref, index = 0);
 //   first = element.deref;
 //   trade.use();                   // `piece` goes, and the access to `numbers` is back
 //
-// What the trade keeps is the Vec with one cell of its block missing.
+// What the trade keeps is the ArrayList with one cell of its block missing.
 
 // What `lend` keeps while the element at `index` is lent: the access to the
-// Vec, cut. The cells of its three fields and its shell (lang.md 2.10); the
+// ArrayList, cut. The cells of its three fields and its shell (lang.md 2.10); the
 // block before the element and the block after it; and the right to free the
 // block.
 // The two ranges hold what a cut of the block leaves in them: the `take` and
@@ -468,29 +468,29 @@ pub deallocate = function (
 Rest = function (
     T: linear Type,
     A: Allocator,
-    inst: A.Instance,
-    vector: Ref(Vec(T = T, A = A, inst = inst)),
-    held: ghost Vec(T = T, A = A, inst = inst),
-    index: Nat,
+    instance: A.Instance,
+    vector: Pointer(ArrayList(T = T, A = A, instance = instance)),
+    held: ghost ArrayList(T = T, A = A, instance = instance),
+    index: Natural,
     in_bounds: index < length(held.items),
 ) -> tracked Type {
     (
-        len_cell: Access(vector.len.ref, held.len),
-        cap_cell: Access(vector.cap.ref, held.cap),
-        buf_cell: Access(vector.buf.ref, held.buf),
-        alloc: A.Owned(inst, held.buf, 1),
+        length_cell: Access(vector.count.pointer, held.count),
+        capacity_cell: Access(vector.capacity.pointer, held.capacity),
+        buffer_cell: Access(vector.buffer.pointer, held.buffer),
+        allocation: A.Owned(instance, held.buffer, 1),
         // The shell names the token of `A` the cut gave out, which its type
         // does not fix (lang.md 2.10); the access to the block it fixes.
-        shell: Shell(vector, held, taken = memory.Gave(alloc, Unit)),
+        shell: Shell(vector, held, taken = memory.Gave(allocation, Unit)),
         left: Access(
-            at_offset(held.buf, 0, count = index),
-            take(index, append(contents(held.items), [.Uninit; truncated_difference(held.cap, held.len)])),
+            at_offset(held.buffer, 0, count = index),
+            take(index, append(contents(held.items), [.Uninitialized; truncated_difference(held.capacity, held.count)])),
         ),
         right: Access(
-            at_offset(held.buf, .Succ(index), count = truncated_difference(truncated_difference(held.cap, index), 1)),
+            at_offset(held.buffer, .Successor(index), count = truncated_difference(truncated_difference(held.capacity, index), 1)),
             drop(
-                .Succ(index),
-                append(contents(held.items), [.Uninit; truncated_difference(held.cap, held.len)]),
+                .Successor(index),
+                append(contents(held.items), [.Uninitialized; truncated_difference(held.capacity, held.count)]),
             ),
         ),
     )
@@ -504,20 +504,20 @@ Rest = function (
 // `objective` says that `T` holds no fact of a thread: the `step` of the
 // trade names `held`, whose items are of `T`, and a trade may be the content
 // of an invariant (lang.md 2.5). A call decides it at its `T`.
-pub lend = function (
+public lend = function (
     T: linear Type,
     A: ghost Allocator,
-    inst: A.Instance,
-    vector: Ref(Vec(T = T, A = A, inst = inst)),
-    held: ghost Vec(T = T, A = A, inst = inst),
+    instance: A.Instance,
+    vector: Pointer(ArrayList(T = T, A = A, instance = instance)),
+    held: ghost ArrayList(T = T, A = A, instance = instance),
     access: Access(vector, held),
-    index: usize,
+    index: u64,
     in_bounds: index < length(held.items),
     plain: NoMask(T),
     objective: Objective(T),
 ) -> (
-    element: Ref(T),
-    same: Equal(element, at_cell(held.buf, index)),
+    element: Pointer(T),
+    same: Equal(element, at_cell(held.buffer, index)),
     piece: Access(element, nth(held.items, index, in_bounds)),
     back: Trade(
         Access(element, nth(held.items, index, in_bounds)),
@@ -525,28 +525,28 @@ pub lend = function (
         depth(T),
     ),
 ) {
-    buf = vector.buf;
-    (cell = element) = memory.index(at = buf, i = index);
+    buffer = vector.buffer;
+    (cell = element) = memory.index(at = buffer, i = index);
     item: ghost T = nth(held.items, index, in_bounds);
-    cells = append(contents(held.items), [.Uninit; truncated_difference(held.cap, held.len)]);
+    cells = append(contents(held.items), [.Uninitialized; truncated_difference(held.capacity, held.count)]);
     // The cell at `index` holds the item, as in `get`. It comes back holding
     // the item, so the block mended around it holds what it held: a cell
     // written with its own content leaves the list as it was.
-    any_bound = nth_same(held.items, index, in_bounds, _);
-    unchanged = update_same(index, c = cells);
+    any_bound = element_ignores_bound_proof(held.items, index, in_bounds, _);
+    unchanged = writing_own_content_changes_nothing(index, c = cells);
     // The right to free the block is the token of `A`, which nothing reads
     // here. Its laws are in the record, and in scope as facts they say of it
     // what `make` owes of the kept part and the lambda of what it captures:
     // it mentions no Mask where `T` mentions none, it is objective, and it
     // reaches no more than its cell does (lang.md 3.6, 3.8, 4.8).
-    owned_plain: function (n: Nat, at: Ref(Array(T, n)), part: Part) -> NoMask(A.Owned(inst, at, part)) =
-        function (at, part) { A.plain(inst, at, part, _) };
+    owned_plain: function (n: Natural, at: Pointer(Array(T, n)), part: Part) -> NoMask(A.Owned(instance, at, part)) =
+        function (at, part) { A.plain(instance, at, part, _) };
     owned_objective = A.objective;
     owned_shallow = A.shallow;
     // The kept part is found field by field: the access to the block is cut
     // before the cell and after it, and the cell stays in scope. `step` has an
     // empty body: where it ends, the block is mended from the two ranges and
-    // the cell that came back, and the Vec from its fields and its shell. The
+    // the cell that came back, and the ArrayList from its fields and its shell. The
     // facts above are erased, so the lambda captures them. The kept part
     // reaches what `T` reaches, and no more, so `bound` is `depth(T)`.
     trade.make(
@@ -562,9 +562,9 @@ pub lend = function (
 };
 
 // ---- What the backend sees -------------------------------------------------
-// Vec is { len, cap, buf }. The access to the block, its right to free and the
+// ArrayList is { len, cap, buf }. The access to the block, its right to free and the
 // two facts are absent, and so is every access that a function takes and gives
-// back: a function here receives the address of the Vec, and what it names of
+// back: a function here receives the address of the ArrayList, and what it names of
 // an index, a value or an item.
 // size(v) is one load. get(v, i) is two: buf, then buf + i * size_of(T).
 // set(v, i, x) is a load of buf and one store. push(v, x) is the loads of len
@@ -577,7 +577,7 @@ pub lend = function (
 // reserve(v, n) is the loads of len and cap, a subtract and a compare, then,
 // where the spare cells are too few, a checked add and the resize of grow.
 // capacity and counted are nothing.
-// clear(v) is one store. free(v) is one call to free. A Vec cannot be forgotten
+// clear(v) is one store. free(v) is one call to free. A ArrayList cannot be forgotten
 // (it is of class `linear`) and cannot be freed with elements inside: the type wants
 // .Nil.
 // lend(v, i) is a load of buf and one addition. make and use are nothing.

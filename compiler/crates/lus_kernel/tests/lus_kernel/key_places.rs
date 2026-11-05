@@ -156,7 +156,7 @@ fn keyed_says(name: &str, text: &str, of: &[Of]) -> (Refused, Refused) {
 #[test]
 fn a_key_of_a_definition_at_the_top_level_is_chosen_at_each_call() {
     // `lang.md` 2.15: `pick` is compiled once per value of `n`, here two.
-    let text = "pick = function (n: const u64, x: u64) -> u64 { xor(a = n, b = x).result };\n\
+    let text = "pick = function (n: constant u64, x: u64) -> u64 { xor(a = n, b = x).result };\n\
                 f = function (a: u64) -> u64 {\n\
                 \x20   one = pick(x = a, n = 1);\n\
                 \x20   two = pick(x = a, n = 2);\n\
@@ -324,8 +324,8 @@ fn the_function_of_an_inferred_fuel_passes_the_keys_of_its_definition_on() {
     // (2.8) makes the choices of `f` again and is compiled with `f`, once
     // per value of `k`. A call of it that gives `k` another value would
     // need another copy, which nothing makes.
-    let text = "f: function (x: u64, k: const Nat) -> u64;\n\
-                f = function (x: u64, k: const Nat) -> u64 {\n\
+    let text = "f: function (x: u64, k: constant Natural) -> u64;\n\
+                f = function (x: u64, k: constant Natural) -> u64 {\n\
                 \x20   match x == 0 { .Yes { x } .No { f(x = x - 1, k = k) } }\n\
                 };\n";
     assert_eq!(kernel_says("fuel", text, &["f"], &|_, _, _| {}), Vec::new());

@@ -11,7 +11,7 @@ later: function (x: Flag) -> Flag;
 later = function (x: Flag) -> Flag { x };
 
 #[inline]   //~ ERROR LUS1015
-extern outside: function (x: Flag) -> Flag;
+external outside: function (x: Flag) -> Flag;
 
 #[noinline]   //~ ERROR LUS1015
 Shape = function (x: Flag) -> Flag;

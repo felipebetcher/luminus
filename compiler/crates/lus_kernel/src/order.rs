@@ -1,5 +1,5 @@
 //! The orders an atomic instruction admits (`lang.md` 4.10). An order is a
-//! key, `order: const MemoryOrder`, so it is closed at every call and chooses the
+//! key, `order: constant MemoryOrder`, so it is closed at every call and chooses the
 //! instruction (2.15). A load, and the `failure` of a compare and exchange,
 //! admit `.Relaxed`, `.Acquire` and `.Sequential`; a store admits
 //! `.Relaxed`, `.Release` and `.Sequential`; a fence admits `.Acquire`,
@@ -269,7 +269,7 @@ fn instruction<S: Terms>(
         .iter()
         .position(|one| *one == Some(callee))?;
     // `load`, `store`, `compare_exchange` (`success`, then `failure`),
-    // `rmw` (`op`, which is no order, then `order`), `fence`, `rise_load`,
+    // `read_modify_write` (`operation`, which is no order, then `order`), `fence`, `rise_load`,
     // and `rise_store`, which releases.
     Some(match at {
         0 | 5 => &[Some(READ)],

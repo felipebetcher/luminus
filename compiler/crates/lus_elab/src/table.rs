@@ -5,8 +5,8 @@
 //! number of the language, is filled with that number's instance when the
 //! call leaves it out, as an operator takes its extern from the type of an
 //! operand (`lang.md` 2.12). The instance of a trait `Trait` at a number `n`
-//! is `n_trait` of the number's module: `nat_order` of the prelude,
-//! `u64_decidable_order` of `machine.lus`.
+//! is `trait_of_n` of the number's module: `order_of_natural` of the prelude,
+//! `decidable_order_of_u64` of `machine.lus`.
 
 use lus_core::float::{Float, Precision};
 use lus_core::ids::{Origin, TermId};
@@ -60,7 +60,7 @@ pub(crate) fn instance<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Op
     let Some((module, number)) = number_name(ctx, &arg)? else {
         return Ok(None);
     };
-    let Some(known) = Known::of(module, &format!("{number}_{stem}")) else {
+    let Some(known) = Known::of(module, &format!("{stem}_of_{number}")) else {
         return Ok(None);
     };
     let Some(global) = builtins.global(known) else {
@@ -99,8 +99,8 @@ fn number_name<'r>(
         return Ok(Some((
             "prelude",
             match number {
-                Number::Nat => "nat",
-                Number::Int => "int",
+                Number::Nat => "natural",
+                Number::Int => "integer",
             },
         )));
     }

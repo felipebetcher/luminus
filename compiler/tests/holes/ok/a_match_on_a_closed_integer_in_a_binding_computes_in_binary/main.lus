@@ -1,17 +1,17 @@
 // A closed number is computed in binary (lang.md 2.11). Here `last` is a
-// closed `Int` at the call below, and `top` is a `match` on it, so `top` is
-// a closed number too and `nat_total_quotient` of it is one step, not a count in unary.
+// closed `Integer` at the call below, and `top` is a `match` on it, so `top` is
+// a closed number too and `natural_total_quotient` of it is one step, not a count in unary.
 
-shifted = function (n: Nat, field: Nat, point: Nat) -> Nat {
-    last = int_difference(field, point);
+shifted = function (n: Natural, field: Natural, point: Natural) -> Natural {
+    last = signed_difference(field, point);
     top = match last {
         .NonNegative(_) { n }
-        .Negative(k) { n * power_of_two(.Succ(k)) }
+        .Negative(k) { n * power_of_two(.Successor(k)) }
     };
-    nat_total_quotient(top, 3)
+    natural_total_quotient(top, 3)
 };
 
-check = function (x: Nat) -> Nat {
+check = function (x: Natural) -> Natural {
     same: shifted(1000000000000, 10, 30) == 349525333333333333 = _;
     x
 };

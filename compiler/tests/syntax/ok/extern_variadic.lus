@@ -5,7 +5,7 @@
 // C symbol, so several shapes of one function have names of their own
 // (lang.md 2.2).
 
-extern open: function (path: u64, flags: i32, ..., mode: u32) -> (descriptor: i32);
-extern control: function (descriptor: i32, command: i32, ...) -> (result: i32) = "fcntl";
-extern control_with: function (descriptor: i32, command: i32, ..., argument: i64) -> (result: i32) = "fcntl";
-extern error_location: function () -> (at: u64) = "__errno_location";
+external open: function (path: u64, flags: i32, ..., mode: u32) -> (descriptor: i32);
+external control: function (descriptor: i32, command: i32, ...) -> (result: i32) = "fcntl";
+external control_with: function (descriptor: i32, command: i32, ..., argument: i64) -> (result: i32) = "fcntl";
+external error_location: function () -> (at: u64) = "__errno_location";

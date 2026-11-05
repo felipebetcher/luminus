@@ -5,7 +5,7 @@
 // writes it, and the error is at that call and shows it as the source writes
 // it, with no fuel in it (lang.md 2.8).
 
-pub g = function (n: u64) -> u64 {
+public g = function (n: u64) -> u64 {
     loop rows (sum: u64 = 0) {
         .Yes(proof = more) = sum < n else { .No { sum } };
         loop (j: u64 = rows(sum = sum + 1)) {   //~ ERROR LUS5002

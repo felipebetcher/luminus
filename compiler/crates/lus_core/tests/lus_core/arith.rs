@@ -3,7 +3,7 @@
 //!
 //! The certificates here are written by hand, step by step, the way the
 //! checker has to read them. They stand for the four steps of 3.1 and for the
-//! two readings that feed them: a truncated `truncated_difference`, and a `Not(Equal(Nat, a, b))`.
+//! two readings that feed them: a truncated `truncated_difference`, and a `Not(Equal(Natural, a, b))`.
 //! Each one is followed by the ways it can be cheated, because the checker is
 //! trusted and refusing is the whole of its job.
 

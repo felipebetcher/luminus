@@ -3,7 +3,7 @@
 // says what it is instead (lang.md section 8). The marker is on the `match`,
 // where the scrutinee stands.
 
-bad = function (f: function (x: Nat) -> Nat) -> Nat {
+bad = function (f: function (x: Natural) -> Natural) -> Natural {
     match f {   //~ ERROR LUS2013
         _ { .Zero }
     }

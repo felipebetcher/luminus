@@ -1,5 +1,5 @@
-// `hidden` is a definition and is not `pub`. The note of LUS1005 points
+// `hidden` is a definition and is not `public`. The note of LUS1005 points
 // here.
 
 hidden = Type;
-pub new = Type;
+public new = Type;

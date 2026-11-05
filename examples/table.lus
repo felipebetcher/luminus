@@ -1,11 +1,11 @@
 // table.lus
 // A table that the checker builds, read from two functions.
 //
-// `powers` runs in the checker: its result is `const` (lang.md 2.15). It fills
+// `powers` runs in the checker: its result is `constant` (lang.md 2.15). It fills
 // an array in the checker's memory with a loop, as code that runs would, and
 // what leaves is the value: eight numbers. `table` is that constant, and
-// `table.ref` is its address in read-only static data. The address comes with
-// the fact Frozen(table.ref, .Init(table)) wherever it is made, so any function
+// `table.pointer` is its address in read-only static data. The address comes with
+// the fact Frozen(table.ref, .Initialized(table)) wherever it is made, so any function
 // reads through it, and no access is passed (lang.md 4.6).
 //
 // In the program there is no `powers`: there are eight words of data, and each
@@ -21,19 +21,19 @@
 // which the read of the whole array owes (lang.md 3.1): a hole, decided at
 // each turn from the one before and the write. The value of the loop is that
 // access, which the read of `cells` after it finds.
-powers = function () -> const Array(u64, 8) {
+powers = function () -> constant Array(u64, 8) {
     cells: Array(u64, 8) = [0; 8];
-    done: (items: ghost Array(u64, 8), filled: Filled(items), access: Access(cells.ref, items)) = loop (
+    done: (items: ghost Array(u64, 8), filled: Filled(items), access: Access(cells.pointer, items)) = loop (
         i: u64 = 0,
         items: ghost Array(u64, 8) = [0; 8],
         filled: Filled(items) = _,
-        access: Access(cells.ref, items),
+        access: Access(cells.pointer, items),
     ) {
         .Yes = i < 8 else {
             .No { }
         };
         (result = bit) = shift_left(a = 1, b = i);
-        mut cells[i] = bit;
+        mutable cells[i] = bit;
         self(i = i + 1)
     };
     cells
@@ -42,15 +42,15 @@ powers = function () -> const Array(u64, 8) {
 table = powers();
 
 // The power of two at `index`: one load.
-power = function (index: u64, inside: nat(index) < 8) -> u64 {
-    entry = table.ref;
+power = function (index: u64, inside: natural(index) < 8) -> u64 {
+    entry = table.pointer;
     entry[index]
 };
 
 // The index of `wanted` in the table, when it is a power of two below 256: a
 // scan of eight loads.
 exponent = function (wanted: u64) -> Option(u64) {
-    entry = table.ref;
+    entry = table.pointer;
     loop (i: u64 = 0) {
         .Yes = i < 8 else {
             .No { .None }

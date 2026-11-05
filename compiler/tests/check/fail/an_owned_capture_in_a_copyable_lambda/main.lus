@@ -6,7 +6,7 @@
 
 Heap = linear type { Heap };
 
-extern run: function (f: function (x: u64) -> Heap, x: u64) -> Heap;
+external run: function (f: function (x: u64) -> Heap, x: u64) -> Heap;
 
 bad = function (heap: Heap, x: u64) -> Heap {
     run(f = function (y) { heap }, x)   //~ ERROR LUS4004

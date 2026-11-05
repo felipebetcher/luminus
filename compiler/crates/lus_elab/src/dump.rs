@@ -23,7 +23,7 @@ use crate::holes;
 use crate::session::ModuleId;
 use crate::top::Elaboration;
 
-/// The definitions of one module, in source order. An `extern`, an `axiom`
+/// The definitions of one module, in source order. An `external`, an `axiom`
 /// and a definition that failed have no body and write their type alone, with
 /// the word that declares them.
 pub fn print_module<'r>(run: &mut Elaboration<'_, 'r>, module: ModuleId) -> String {
@@ -120,8 +120,8 @@ impl InferredMarks for Marks<'_> {
 ///
 /// ```text
 /// hole std/vec.lus:75:26
-///   goal Lt(nat(mid), length(items))
-///   hypothesis nonempty: Lt(zero, length(items))
+///   goal NaturalLess(natural(mid), length(items))
+///   hypothesis nonempty: NaturalLess(zero, length(items))
 ///   decided
 /// ```
 ///

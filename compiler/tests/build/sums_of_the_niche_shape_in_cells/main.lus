@@ -4,24 +4,24 @@
 // cell, matched where it lies and read back.
 
 (Host, exit, Exited) = std.effects;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 memory = std.memory;
 
 Error = type { A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, Other(number: i32) };
 Stopped = type { Failed(error: Error), Cancelled, TimedOut };
 
 sizes = function () -> (stopped: memory.size(Stopped) == 8, done: memory.size(Result(Unit, Stopped)) == 8) {
-    (.Refl, .Refl)
+    (.Reflexivity, .Reflexivity)
 };
 
 // The number of the constructor in a cell, read where it lies.
-which = function (at: Ref(Result(Unit, Stopped)), old: ghost Result(Unit, Stopped), access: Access(at, old)) -> (n: u64, access: Access(at, old)) {
+which = function (at: Pointer(Result(Unit, Stopped)), old: ghost Result(Unit, Stopped), access: Access(at, old)) -> (n: u64, access: Access(at, old)) {
     match at {
         .Ok { (n = 1) }
         .Error {
-            match at.reason.ref {
+            match at.reason.pointer {
                 .Failed {
-                    match at.reason.error.ref {
+                    match at.reason.error.pointer {
                         .Other { (n = 2) }
                         _ { (n = 3) }
                     }
@@ -35,19 +35,19 @@ which = function (at: Ref(Result(Unit, Stopped)), old: ghost Result(Unit, Stoppe
 
 main = function (host: Host(.Nil)) -> Exited {
     cell: Result(Unit, Stopped) = .Ok(value = .Unit);
-    (n = a) = which(at = cell.ref);
+    (n = a) = which(at = cell.pointer);
     .Yes = a == 1 else { .No { exit(status = 1) } };
-    mut cell = .Error(reason = .Cancelled);
-    (n = b) = which(at = cell.ref);
+    mutable cell = .Error(reason = .Cancelled);
+    (n = b) = which(at = cell.pointer);
     .Yes = b == 4 else { .No { exit(status = 2) } };
-    mut cell = .Error(reason = .TimedOut);
-    (n = c) = which(at = cell.ref);
+    mutable cell = .Error(reason = .TimedOut);
+    (n = c) = which(at = cell.pointer);
     .Yes = c == 5 else { .No { exit(status = 3) } };
-    mut cell = .Error(reason = .Failed(error = .Other(number = 7)));
-    (n = d) = which(at = cell.ref);
+    mutable cell = .Error(reason = .Failed(error = .Other(number = 7)));
+    (n = d) = which(at = cell.pointer);
     .Yes = d == 2 else { .No { exit(status = 4) } };
-    mut cell = .Error(reason = .Failed(error = .A19));
-    (n = e) = which(at = cell.ref);
+    mutable cell = .Error(reason = .Failed(error = .A19));
+    (n = e) = which(at = cell.pointer);
     .Yes = e == 3 else { .No { exit(status = 5) } };
     exit(status = 0)
 };

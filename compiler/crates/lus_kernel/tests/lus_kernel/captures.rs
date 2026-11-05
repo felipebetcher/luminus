@@ -142,7 +142,7 @@ fn capturing(name: &str, sort: &str, extra: &str) -> String {
     format!(
         "{name} = function (T: {sort}, item: ghost T, {extra})\n\
          \x20   -> {{ function (y: u64) -> T {{ item }} }} == {{ function (y: u64) -> T {{ item }} }} {{\n\
-         \x20   .Refl\n\
+         \x20   .Reflexivity\n\
          }};\n"
     )
 }
@@ -153,7 +153,7 @@ fn a_value_of_a_type_variable_of_any_sort_is_captured_with_its_fact_only() {
     // In(v))` at a call, and so with `T: linear Type`.
     for sort in ["free Type", "linear Type", "tracked Type", "Type"] {
         let text = format!(
-            "Keeps = ghost type (T: Type) {{ pub Keeps(plain: Objective(T)) }};\n{}{}",
+            "Keeps = ghost type (T: Type) {{ public Keeps(plain: Objective(T)) }};\n{}{}",
             capturing("known", sort, "plain: Objective(T)"),
             capturing("field", sort, "keeps: Keeps(T)"),
         );
@@ -191,16 +191,16 @@ fn a_type_that_holds_a_fact_of_a_thread_in_a_field_is_not_objective() {
     // objective, and no fact in scope says otherwise of them.
     let text = "\
 (View, In) = std.atomic;
-pub Tok = linear type { pub Tok };
-counted = function (v: View) -> Type { (n: u64, seen: In(v)) };
+public Tok = linear type { public Tok };
+length_field_counts_items = function (v: View) -> Type { (n: u64, seen: In(v)) };
 owned = function (v: View) -> Type { (t: Tok, x: In(v)) };
 ";
     assert_eq!(
-        judged(text, &["counted", "owned"], objective::objective),
+        judged(text, &["length_field_counts_items", "owned"], objective::objective),
         vec![false, false]
     );
     assert_eq!(
-        judged(text, &["counted", "owned"], objective::captured),
+        judged(text, &["length_field_counts_items", "owned"], objective::captured),
         vec![false, false]
     );
 }
@@ -213,10 +213,10 @@ fn a_declared_token_held_at_zero_counts_as_objective_in_a_capture_only() {
     let text = "\
 (View, In) = std.atomic;
 (Host) = std.effects;
-counted = function () -> Type { (n: u64, host: Host(.Nil)) };
+length_field_counts_items = function () -> Type { (n: u64, host: Host(.Nil)) };
 seen = function (v: View) -> Type { (host: Host(.Nil), seen: In(v)) };
 ";
-    let names = ["counted", "seen"];
+    let names = ["length_field_counts_items", "seen"];
     assert_eq!(judged(text, &names, objective::captured), vec![true, false]);
     assert_eq!(
         judged(text, &names, objective::objective),
@@ -234,11 +234,11 @@ Fact = function (v: View) -> ghost Type { v == v };
 Real = function (v: View) -> ghost Type { In(v) };
 kept = function (rec: ghost (n: u64, host: Host(.Nil)))
     -> { function (y: rec == rec) -> u64 { 0 } } == { function (y: rec == rec) -> u64 { 0 } } {
-    .Refl
+    .Reflexivity
 };
 faced = function (v: View, rec: ghost (host: Host(.Nil), seen: Fact(v)))
     -> { function (y: rec == rec) -> u64 { 0 } } == { function (y: rec == rec) -> u64 { 0 } } {
-    .Refl
+    .Reflexivity
 };
 ";
 
@@ -334,8 +334,8 @@ fn judged(text: &str, names: &[&str], judge: Judge) -> Vec<bool> {
 /// and the hole of its body is decided from `small` alone.
 const HOLED: &str = "\
 (View, In) = std.atomic;
-Below = function (n: u64) -> Type { function (y: u64) -> nat(n) < 5 };
-holed = function (v: View, seen: In(v), n: u64, small: nat(n) < 4) -> Below(n) {
+Below = function (n: u64) -> Type { function (y: u64) -> natural(n) < 5 };
+holed = function (v: View, seen: In(v), n: u64, small: natural(n) < 4) -> Below(n) {
     function (y) { _ }
 };
 ";
@@ -433,8 +433,8 @@ fn a_hole_in_a_lambda_that_names_a_field_of_a_local_mentions_that_field() {
     // core it wrote all the same.
     let text = "\
 (View, In) = std.atomic;
-Below = function (n: u64) -> Type { function (y: u64) -> nat(n) < 5 };
-fielded = function (v: View, pair: (n: u64, seen: In(v)), small: nat(pair.n) < 4)
+Below = function (n: u64) -> Type { function (y: u64) -> natural(n) < 5 };
+fielded = function (v: View, pair: (n: u64, seen: In(v)), small: natural(pair.n) < 4)
     -> Below(pair.n) {
     function (y) { _ }
 };

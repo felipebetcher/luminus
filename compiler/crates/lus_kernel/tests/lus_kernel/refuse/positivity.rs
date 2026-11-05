@@ -28,8 +28,8 @@ fn bind_type(fx: &mut Fx, name: &str, type_con: TypeConId, params: usize) -> Glo
 
 // ---- the type former left of an arrow ----------------------------------------
 
-/// `Bad = type Bad { bad(free f: function (free x: Bad) -> Nat); };` against
-/// `Good = type Good { good(free f: function (free x: Nat) -> Good); };`.
+/// `Bad = type Bad { bad(free f: function (free x: Bad) -> Natural); };` against
+/// `Good = type Good { good(free f: function (free x: Natural) -> Good); };`.
 fn arrow(broken: bool) -> (Case, CtorId) {
     let mut fx = Fx::new();
     let name = if broken { "Bad" } else { "Good" };
@@ -61,7 +61,7 @@ fn a_type_as_the_result_of_a_function_in_its_own_field_passes() {
 
 // ---- a parameter marked positive and used left of an arrow ------------------
 
-/// `Wrap = type (T: Type) { wrap(free f: function (free x: T) -> Nat); };` with its
+/// `Wrap = type (T: Type) { wrap(free f: function (free x: T) -> Natural); };` with its
 /// parameter marked positive, against the same type with it not marked.
 fn marked_positive(broken: bool) -> (Case, CtorId) {
     let mut fx = Fx::new();
@@ -139,7 +139,7 @@ fn a_type_under_a_parameter_marked_positive_passes() {
 // ---- a type former no global is bound to --------------------------------------
 
 /// `Bad`, or `Good`, as in `arrow`, but with no global bound to it: only the
-/// type of `axiom use_it: function (free x: Bad) -> Nat;` mentions it. The former
+/// type of `axiom use_it: function (free x: Bad) -> Natural;` mentions it. The former
 /// is checked all the same, and its refusal names the global that mentions
 /// it.
 fn unbound_arrow(broken: bool) -> (Case, CtorId) {

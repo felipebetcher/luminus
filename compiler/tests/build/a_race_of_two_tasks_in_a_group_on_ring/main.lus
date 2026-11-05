@@ -5,7 +5,7 @@
 // and the stop reaches the other one's next yield.
 
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
-(Ref, Alloc) = std.memory;
+(Pointer, Allocation) = std.memory;
 (TaskCell, GroupCell, Group) = std.driver;
 (join_next) = std.group;
 (ring) = std.ring;
@@ -29,19 +29,19 @@ runner = async function (which: u32) -> u32 {
 };
 
 // A group whose members the loop does not name.
-Held = tracked type (gc: Ref(GroupCell(runner, 2))) {
-    Held(seated: List(Option(runner.Args)), group: Group(gc, seated)),
+Held = tracked type (gc: Pointer(GroupCell(runner, 2))) {
+    Held(seated: List(Option(runner.Arguments)), group: Group(gc, seated)),
 };
 
 // Starts the two runners, takes the first answer, stops the rest, and joins
 // them. It gives the turns of the winner.
-race = async function (gc: Ref(GroupCell(runner, 2)), owned: Alloc(gc), opened: Group(gc, driver.empty_seats(2, A = runner.Args))) -> u32 {
+race = async function (gc: Pointer(GroupCell(runner, 2)), owned: Allocation(gc), opened: Group(gc, driver.empty_seats(2, A = runner.Arguments))) -> u32 {
     loop (
         item: u32 = 0,
         winner: u32 = 0,
         ran: List(Event) = .Nil,
-        held: Held(gc) = .Held(seated = driver.empty_seats(2, A = runner.Args), group = opened),
-        cell_alloc: Alloc(gc) = owned,
+        held: Held(gc) = .Held(seated = driver.empty_seats(2, A = runner.Arguments), group = opened),
+        cell_alloc: Allocation(gc) = owned,
         host: Host(append(ran, done)),
     ) unbounded {
         .Held(seated = seated, group = group) = held;
@@ -60,7 +60,7 @@ race = async function (gc: Ref(GroupCell(runner, 2)), owned: Alloc(gc), opened: 
                     run,
                     step,
                     F = runner,
-                    front = gc.front.ref,
+                    front = gc.front.pointer,
                     ids = ids,
                     part = memory.part_half(kept),
                     sid = sid,
@@ -80,16 +80,16 @@ race = async function (gc: Ref(GroupCell(runner, 2)), owned: Alloc(gc), opened: 
                 (group = looked) = join_next(at = gc, bound = driver.forever, group = group).await;
                 (next = answer) = driver.next(at = gc, F = runner, n = 2, group = looked);
                 match answer {
-                    .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
-                        (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = runner.Output(got_args), access = finished);
-                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = runner, n = 2, args = got_args, joining = joining, result = emptied);
+                    .Answered(s = done_seat, cell = done_cell, arguments = got_args, result = finished, joining = joining) {
+                        (got = value, access = emptied) = memory.move_out(at = done_cell.result.pointer, T = runner.Output(got_args), access = finished);
+                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = runner, n = 2, arguments = got_args, joining = joining, result = emptied);
                         left = driver.reseat(seated, done_seat, .None);
                         match winner == 0 {
                             // The first answer wins: the others are stopped.
                             .Yes {
                                 puts(text = "a runner won");
                                 (group = stopped) = driver.stop_all(at = gc, F = runner, n = 2, group = released);
-                                .CancelAll = driver.cancel_all(head = gc.front.head.ref).await;
+                                .CancelAll = driver.cancel_all(head = gc.front.head.pointer).await;
                                 self(item, winner = value, held = .Held(seated = left, group = stopped))
                             }
                             .No {
@@ -107,7 +107,7 @@ race = async function (gc: Ref(GroupCell(runner, 2)), owned: Alloc(gc), opened: 
                     .Drained(group = empty_group, empty = empty) {
                         driver.close_group(at = gc, F = runner, n = 2, group = empty_group, empty = empty);
                         open_heap();
-                        memory.deallocate(at = gc, alloc = cell_alloc);
+                        memory.deallocate(at = gc, allocation = cell_alloc);
                         close_heap();
                         winner
                     }
@@ -120,7 +120,7 @@ race = async function (gc: Ref(GroupCell(runner, 2)), owned: Alloc(gc), opened: 
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = ring).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = gc, alloc = owned)) = memory.allocate(T = GroupCell(runner, 2)).made else {
+    .Some(value = (at = gc, allocation = owned)) = memory.allocate(T = GroupCell(runner, 2)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (group = opened) = driver.open_group(at = gc, count = 2, F = runner, n = 2);

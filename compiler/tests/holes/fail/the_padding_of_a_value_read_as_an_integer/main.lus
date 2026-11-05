@@ -1,4 +1,4 @@
-// The byte after `low` is padding: `to_bytes` gives `.Uninit` there, and an
+// The byte after `low` is padding: `to_bytes` gives `.Uninitialized` there, and an
 // integer asks every byte full (lang.md 3.5).
 
 bytes = std.bytes;

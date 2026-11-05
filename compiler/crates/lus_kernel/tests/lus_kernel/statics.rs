@@ -27,20 +27,20 @@ const EFFECTS: &str = include_str!("../../../../../std/effects.lus");
 /// functions that a test rewrites, and `main`.
 const PROGRAM: &str = "\
 (Event, Host, Blocking) = std.effects;
-(Access, Ref) = std.memory;
+(Access, Pointer) = std.memory;
 memory = std.memory;
 
-pub counter = memory.static(value = 0, T = u64);
+public counter = memory.static(value = 0, T = u64);
 
 fill = function (value: ghost u64, access: Access(counter, value)) -> (access: Access(counter, 7)) {
-    mut counter.deref = 7;
+    mutable counter.dereference = 7;
 };
 
 keep = function (access: Access(counter, 0)) -> (access: Access(counter, 0)) {
     (access)
 };
 
-place = function (seed: u64) -> Ref(u64) {
+place = function (seed: u64) -> Pointer(u64) {
     counter
 };
 
@@ -48,10 +48,10 @@ second = function (may: ghost Blocking, host: Host(.Nil)) -> (host: Host(_)) {
     (host)
 };
 
-pub main = function (host: Host(.Nil)) -> (host: Host(_)) {
-    before = counter.deref;
+public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    before = counter.dereference;
     fill();
-    after = counter.deref;
+    after = counter.dereference;
 };
 ";
 
@@ -340,44 +340,44 @@ fn the_access_bound_by_a_second_function_of_the_type_of_main_is_refused() {
 /// element of the table.
 const PLACES: &str = "\
 (Event, Host) = std.effects;
-(Access, Ref) = std.memory;
+(Access, Pointer) = std.memory;
 memory = std.memory;
 
-pub Pair = type { Pair(left: u64, right: u64) };
-pub cell = memory.static(value = .Pair(left = 5, right = 6), T = Pair);
-pub table: Array(u64, 4) = [1, 2, 4, 8];
+public Pair = type { Pair(left: u64, right: u64) };
+public cell = memory.static(value = .Pair(left = 5, right = 6), T = Pair);
+public table: Array(u64, 4) = [1, 2, 4, 8];
 
-pub element = function () -> Ref(u64) {
-    table[3].ref
+public element = function () -> Pointer(u64) {
+    table[3].pointer
 };
 ";
 
 /// `main` writes a field of the cell through its address: the access is
 /// cut, and the shell and the accesses to the fields are left.
 const LEAVES_INSIDE: &str = "\
-pub main = function (host: Host(.Nil)) -> (host: Host(_)) {
-    at = cell.left.ref;
-    mut at.deref = 9;
+public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    at = cell.left.pointer;
+    mutable at.dereference = 9;
 };
 ";
 
 /// `main` is given a record that is in no cell of static memory, and cuts
 /// the access to it the same way.
 const LEAVES_OUTSIDE: &str = "\
-extern give: function () -> (at: Ref(Pair), access: Access(at, .Pair(left = 1, right = 2)));
+external give: function () -> (at: Pointer(Pair), access: Access(at, .Pair(left = 1, right = 2)));
 
-pub main = function (host: Host(.Nil)) -> (host: Host(_)) {
+public main = function (host: Host(.Nil)) -> (host: Host(_)) {
     (at) = give();
-    mut at.left = 9;
+    mutable at.left = 9;
 };
 ";
 
 /// `main` is given a cell that is no cell of static memory, and keeps the
 /// access to it.
 const LEAVES_A_CELL_OUTSIDE: &str = "\
-extern give: function () -> (at: Ref(u64), access: Access(at, 7));
+external give: function () -> (at: Pointer(u64), access: Access(at, 7));
 
-pub main = function (host: Host(.Nil)) -> (host: Host(_)) {
+public main = function (host: Host(.Nil)) -> (host: Host(_)) {
     (at) = give();
 };
 ";
@@ -441,7 +441,7 @@ fn an_element_address_inside_the_array_is_accepted() {
 }
 
 /// The length names no element: `index` owes an index below it, so that
-/// no address inside a `Ref` wraps (`lang.md` 2.10). The term is then a
+/// no address inside a `Pointer` wraps (`lang.md` 2.10). The term is then a
 /// call of `at_cell`, which is erased and does not run.
 #[test]
 fn an_element_address_at_the_end_or_past_it_is_refused() {
@@ -502,7 +502,7 @@ fn the_access_mentioned_in_a_type_is_refused() {
 /// `taken` says whether `main` takes it out again before its `}`.
 fn holds_a_ticket(taken: bool) -> String {
     let end = match taken {
-        true => "    .Ticket = slot.deref;\n",
+        true => "    .Ticket = slot.dereference;\n",
         false => "",
     };
     format!(
@@ -510,13 +510,13 @@ fn holds_a_ticket(taken: bool) -> String {
 (Event, Host) = std.effects;
 memory = std.memory;
 
-pub Ticket = linear type {{ pub Ticket(number: u64) }};
+public Ticket = linear type {{ public Ticket(number: u64) }};
 
-pub slot = memory.static(value = .Ticket(number = 0), T = Ticket);
+public slot = memory.static(value = .Ticket(number = 0), T = Ticket);
 
-pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{
-    .Ticket = slot.deref;
-    mut slot.deref = .Ticket(number = 7);
+public main = function (host: Host(.Nil)) -> (host: Host(_)) {{
+    .Ticket = slot.dereference;
+    mutable slot.dereference = .Ticket(number = 7);
 {end}}};
 "
     )

@@ -2,7 +2,7 @@
 // half and a third are not the whole, and no order makes a sixth above a
 // fifth.
 
-(Part, part_sum, part_of, PartLt) = std.memory;
+(Part, part_sum, part_product, PartLess) = std.memory;
 
-short = function () -> part_sum(1/2, 1/3) == 1 { .Refl }; //~ ERROR LUS2001
-order = function () -> 1/5 < part_of(1/3, 1/2) { _ }; //~ ERROR LUS3001
+short = function () -> part_sum(1/2, 1/3) == 1 { .Reflexivity }; //~ ERROR LUS2001
+order = function () -> 1/5 < part_product(1/3, 1/2) { _ }; //~ ERROR LUS3001

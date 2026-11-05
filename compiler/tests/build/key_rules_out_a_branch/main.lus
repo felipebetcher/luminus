@@ -12,9 +12,9 @@ Pick = type (wide: Bool) {
     Empty: Self(.No),
 };
 
-extern six: function () -> u64;
+external six: function () -> u64;
 
-read = function (w: const Bool, p: Pick(w)) -> u64 {
+read = function (w: constant Bool, p: Pick(w)) -> u64 {
     match p {
         .Wide(low) { low }
         .Narrow(small) { xor(a = small, b = 1).result }

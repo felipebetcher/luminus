@@ -1,6 +1,6 @@
 // Both sides of an equality and every hypothesis are brought to normal form
-// before the closure reads them (lang.md 3.2). `append(.Cons(x, .Nil), r)`
-// computes to `.Cons(x, append(.Nil, r))`, and the inner call to `r`, so the
+// before the closure reads them (lang.md 3.2). `append(.Prepend(x, .Nil), r)`
+// computes to `.Prepend(x, append(.Nil, r))`, and the inner call to `r`, so the
 // goal holds by computation alone. Read as written, the two sides have
 // different heads and nothing in scope joins them.
 // `big` speaks of `replicate(16384, 0)`, which computes to a list deeper than
@@ -8,11 +8,11 @@
 // goal does not need it: the proof found without it rests on fewer facts and
 // stands.
 
-pub beside = function (
-    x: Nat,
-    r: List(Nat),
-    other: List(Nat),
+public beside = function (
+    x: Natural,
+    r: List(Natural),
+    other: List(Natural),
     big: other == replicate(16384, 0),
-) -> append(.Cons(x, .Nil), r) == .Cons(x, r) {
+) -> append(.Prepend(x, .Nil), r) == .Prepend(x, r) {
     _
 };

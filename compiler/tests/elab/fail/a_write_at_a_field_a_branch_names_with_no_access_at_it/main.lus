@@ -3,14 +3,14 @@
 // grants nothing: the write asks an access cut at `.A`, and the access to
 // `at` states no constructor (lang.md 2.10).
 
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
 S = type { A(m: u64, n: u64), B(k: u64) };
 
-poke = function (at: Ref(S), state: ghost S, access: Access(at, .Init(state)), other: S)
-    -> (after: ghost S, access: Access(at, .Init(after))) {
+poke = function (at: Pointer(S), state: ghost S, access: Access(at, .Initialized(state)), other: S)
+    -> (after: ghost S, access: Access(at, .Initialized(after))) {
     match other {
-        .A { mut at.m = 1; }   //~ ERROR LUS4018
+        .A { mutable at.m = 1; }   //~ ERROR LUS4018
         .B { }
     }
 };

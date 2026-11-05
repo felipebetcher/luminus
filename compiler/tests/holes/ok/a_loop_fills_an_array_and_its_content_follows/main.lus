@@ -1,25 +1,25 @@
 // A loop fills an array of `count` words, and its state says what the cells
 // hold: the numbers written so far, then the cells not yet written. The step
 // at `self` is decided by the checker from the state before it, the store,
-// and `snoc_spare` (lang.md 3.2). `cells` is an erased array, and it stands
+// and `writing_next_spare_cell_appends_item` (lang.md 3.2). `cells` is an erased array, and it stands
 // where a list of cells is asked, so the equation is taken at the list
 // (lang.md 2.10).
 
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
 fill = function (
     count: u64,
-    values: Ref(Array(u64, count)),
-    access: Access(values, [.Uninit; count]),
+    values: Pointer(Array(u64, count)),
+    access: Access(values, [.Uninitialized; count]),
     small: count < power_of_two(32),
 ) -> (cells: ghost Array(u64, count), access: Access(values, cells)) {
     loop (
         i: u64 = 0,
         xs: List(u64) = .Nil,
         xs_ok: i == length(xs),
-        i_ok: nat(i) <= nat(count),
+        i_ok: natural(i) <= natural(count),
         cells: ghost Array(u64, count),
-        cells_ok: Equal(cells, append(contents(xs), [.Uninit; truncated_difference(count, i)]), T = List(Content(u64))),
+        cells_ok: Equal(cells, append(contents(xs), [.Uninitialized; truncated_difference(count, i)]), T = List(Content(u64))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {
@@ -28,10 +28,10 @@ fill = function (
             }
         };
         value = 3 * i + 1;
-        mut values[i] = value;
+        mutable values[i] = value;
         next = i + 1;
-        grown = length_append(xs, .Cons(value, .Nil));
-        filled = snoc_spare(xs, value, _, spare = truncated_difference(count, i), rest = truncated_difference(count, next));
-        self(i = next, xs = snoc(xs, value))
+        grown = length_of_append_is_sum_of_lengths(xs, .Prepend(value, .Nil));
+        filled = writing_next_spare_cell_appends_item(xs, value, _, spare = truncated_difference(count, i), rest = truncated_difference(count, next));
+        self(i = next, xs = with_last(xs, value))
     }
 };

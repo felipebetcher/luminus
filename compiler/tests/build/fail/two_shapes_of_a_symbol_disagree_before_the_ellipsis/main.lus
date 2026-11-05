@@ -5,10 +5,10 @@
 
 (Host, exit, Exited) = std.effects;
 
-extern control: function (descriptor: i32, command: i32, ...) -> (result: i32) = "fcntl";
-extern control_with: function (descriptor: i32, command: i32, ..., argument: i64) -> (result: i32) = "fcntl";
-extern control_wide: function (descriptor: i64, command: i32, ..., argument: i64) -> (result: i32) = "fcntl";
-extern control_fixed: function (descriptor: i32, command: i32) -> (result: i32) = "fcntl";
+external control: function (descriptor: i32, command: i32, ...) -> (result: i32) = "fcntl";
+external control_with: function (descriptor: i32, command: i32, ..., argument: i64) -> (result: i32) = "fcntl";
+external control_wide: function (descriptor: i64, command: i32, ..., argument: i64) -> (result: i32) = "fcntl";
+external control_fixed: function (descriptor: i32, command: i32) -> (result: i32) = "fcntl";
 
 agreed = function (descriptor: i32) -> i32 {
     xor(a = control(descriptor, command = 1).result, b = control_with(descriptor, command = 2, argument = 1).result).result
@@ -22,7 +22,7 @@ fixed = function (descriptor: i32) -> i32 {
     control_fixed(descriptor, command = 1).result   //~ ERROR LUS6006
 };
 
-pub main = function (host: Host(.Nil)) -> Exited {
+public main = function (host: Host(.Nil)) -> Exited {
     first = agreed(descriptor = 0);
     second = wider(descriptor = 0);
     third = fixed(descriptor = 0);

@@ -1,4 +1,4 @@
-// `a / b` is `div_exact`, which owes that its divisor is not zero, `NotZero(b)`
+// `a / b` is `machine_integer_quotient`, which owes that its divisor is not zero, `NotZero(b)`
 // (lang.md 2.12). Nothing in scope says so of `b`, so the hole the operator
 // leaves fails, and the error is the counterexample: `b` is zero (lang.md 3.1).
 // The marker is on the operator.

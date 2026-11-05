@@ -108,7 +108,7 @@ fn walk(store: &TermStore, signature: &Signature, term: TermId, out: &mut Vec<Te
     }
 }
 
-/// The `const` nodes of the body of `id`, in the order they are written.
+/// The `constant` nodes of the body of `id`, in the order they are written.
 fn consts(store: &TermStore, signature: &Signature, id: GlobalId) -> Vec<TermId> {
     let body = signature
         .global(id)
@@ -124,8 +124,8 @@ fn consts(store: &TermStore, signature: &Signature, id: GlobalId) -> Vec<TermId>
 /// A key of array type, read by the result type of its function, given a
 /// literal.
 const FIRST: &str = "\
-first = function (indices: const Array(u32, 4))
-    -> (x: u32, same: .Init(x) == content_at(indices, 0)) {
+first = function (indices: constant Array(u32, 4))
+    -> (x: u32, same: .Initialized(x) == content_at(indices, 0)) {
     (x = indices[0])
 };
 given = function () -> u32 {
@@ -145,12 +145,12 @@ fn a_key_given_a_literal_is_the_list_of_its_full_cells_in_the_result() {
 
 /// The same key given a constant bound to the literal.
 const BOUND: &str = "\
-first = function (indices: const Array(u32, 4))
-    -> (x: u32, same: .Init(x) == content_at(indices, 0)) {
+first = function (indices: constant Array(u32, 4))
+    -> (x: u32, same: .Initialized(x) == content_at(indices, 0)) {
     (x = indices[0])
 };
 bound = function () -> u32 {
-    k: const Array(u32, 4) = [7, 8, 9, 10];
+    k: constant Array(u32, 4) = [7, 8, 9, 10];
     (x) = first(indices = k);
     x
 };
@@ -168,10 +168,10 @@ fn a_constant_given_to_a_key_computes_to_its_literal() {
     let other = kernel_says("other-form", BOUND, &names, &|store, signature, find| {
         let held = consts(store, signature, find("bound"));
         let [node] = held.as_slice() else {
-            panic!("one `const` in `bound`: {held:?}");
+            panic!("one `constant` in `bound`: {held:?}");
         };
         let Some(Term::Const(term, form)) = store.term(*node) else {
-            unreachable!("a `const` was picked");
+            unreachable!("a `constant` was picked");
         };
         let Some(Term::List(elem, items)) = store.term(form) else {
             panic!("the value form is a literal: {:?}", store.term(form));
@@ -193,27 +193,27 @@ fn a_constant_given_to_a_key_computes_to_its_literal() {
 /// call is a term, bound by a pattern: the hypothesis of the `match` names
 /// the call, and the literal in it fits the array.
 const DECIDED: &str = "\
-below = function (cells: List(Content(u32)), bound: Nat) -> Bool {
+below = function (cells: List(Content(u32)), bound: Natural) -> Bool {
     match cells {
         .Nil { .Yes }
-        .Cons(cell, rest) {
+        .Prepend(cell, rest) {
             match cell {
-                .Uninit { .No }
-                .Init(p) {
+                .Uninitialized { .No }
+                .Initialized(p) {
                     match sub(bound, p) {
                         .Zero { .No }
-                        .Succ(_) { self(rest, bound) }
+                        .Successor(_) { self(rest, bound) }
                     }
                 }
             }
         }
     }
 };
-extern pick: function (
-    indices: const Array(u32, 4),
+external pick: function (
+    indices: constant Array(u32, 4),
     v: u64,
     inside: below(indices, 8) == .Yes,
-) -> (got: u32, same: .Init(got) == content_at(indices, 1));
+) -> (got: u32, same: .Initialized(got) == content_at(indices, 1));
 picked = function (v: u64) -> u32 {
     (got, same = fact) = pick(v, indices = [0, 4, 1, 5]);
     got

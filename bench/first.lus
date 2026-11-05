@@ -8,7 +8,7 @@
 // it knows that only of an array whose size it sees, as a global.
 
 memory = std.memory;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 (Host, Exited, exit, open_heap, close_heap) = std.effects;
 data = bench.data;
 report = bench.report;
@@ -16,13 +16,13 @@ report = bench.report;
 // The first index whose number is `key`, or `count`.
 first = function (
     count: u64,
-    values: Ref(Array(u64, count)),
+    values: Pointer(Array(u64, count)),
     cells: ghost Array(u64, count),
     filled: Filled(cells),
     read: Access(values, cells),
     key: u64,
-) -> (index: u64, index_ok: nat(index) <= nat(count), read) {
-    loop (i: u64 = 0, i_ok: nat(i) <= nat(count)) {
+) -> (index: u64, index_ok: natural(index) <= natural(count), read) {
+    loop (i: u64 = 0, i_ok: natural(i) <= natural(count)) {
         .Yes = i < count else { .No { (index = count) } };
         .No = values[i] == key else { .Yes { (index = i) } };
         self(i = i + 1)

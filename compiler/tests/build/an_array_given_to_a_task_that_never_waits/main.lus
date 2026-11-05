@@ -16,15 +16,15 @@ second = async function (cells: Array(u64, 4)) -> u64 {
 };
 
 run = function (
-    inst: Name,
+    instance: Name,
     thread: ThreadId,
-    rt: Loop(inline, inst, thread),
+    rt: Loop(inline, instance, thread),
     root: Mask(thread, .Top),
     may: Blocking,
     heap: Heap,
     done: List(Event),
     host: Host(done),
-) -> Result((rt: Loop(inline, inst, thread), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))), Exited) {
+) -> Result((rt: Loop(inline, instance, thread), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))), Exited) {
     .Some(value = (at = cell)) = memory.allocate(T = TaskCell(second, (cells = [4, 8, 15, 16]))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };

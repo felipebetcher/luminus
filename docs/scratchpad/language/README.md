@@ -1,7 +1,7 @@
 # Language
 
 What this round decides: the words that mark how a value is used, a sort of
-claims, `prop`, an observational equality, operators and comparisons in
+claims, `proposition`, an observational equality, operators and comparisons in
 types, the names of the operations, and the rules of `lang.md` that refuse
 sound programs. Compatibility is no criterion: `std/` and `examples/` are
 rewritten to whatever the language becomes. Nothing is open: every point
@@ -15,53 +15,53 @@ below is decided and not written yet.
 | `1` | `linear` | yes | exactly one | yes |
 | `0` | `ghost` | no | any | yes |
 | `tracked` | `tracked` | no | exactly one | yes |
-| none | `prop` | no | any | no |
-| `const` | `const` | known when the program is built | | |
+| none | `proposition` | no | any | no |
+| `constant` | `constant` | known when the program is built | | |
 
 - A word stands before any type expression: a name, a call, or a block,
   as in `width: ghost { match wide { .Yes { u64 } .No { u32 } } }`.
 - One word does every job its mark does now: a declared type
   (`linear type`), a set of types (`T: free Type`), a binder
   (`value: ghost u64`), a function (`ghost function`).
-- A word that changes nothing stays an error (LUS2018): `ghost Nat`,
-  `ghost Type`, `prop` before a comparison. One spelling for each thing.
+- A word that changes nothing stays an error (LUS2018): `ghost Natural`,
+  `ghost Type`, `proposition` before a comparison. One spelling for each thing.
 - `free` and `linear` are Austral's two universes. `ghost` and `tracked`
-  are Verus's modes. `prop` is the sort of Lean and Rocq. `ghost`, not
-  `erased`: `tracked` and `prop` are erased too.
+  are Verus's modes. `proposition` is the sort of Lean and Rocq. `ghost`, not
+  `erased`: `tracked` and `proposition` are erased too.
 
 ```
-pub Decision = free type (P: prop Type) { pub Yes(proof: P), pub No(refutation: Not(P)) };
-pub Buffer   = linear type { ... };
+public Decision = free type (P: proposition Type) { public Yes(proof: P), public No(refutation: Not(P)) };
+public Buffer   = linear type { ... };
 Total        = ghost type { ... };
 
 fill = function (T: free Type, value: ghost u64,
-                 access: tracked Access(at, value), F: const Machine) -> ...
+                 access: tracked Access(at, value), F: constant Machine) -> ...
 ```
 
 ## Memory
 
-`alloc` becomes `allocate` and `free` becomes `deallocate`, as Rust's
+`allocation` becomes `allocate` and `free` becomes `deallocate`, as Rust's
 `Allocator`, C++'s `std::allocator` and Austral name them. `free` is then
 the mark.
 
-## `prop`
+## `proposition`
 
-A `prop` is a claim: what matters is that a value exists, not which one.
+A `proposition` is a claim: what matters is that a value exists, not which one.
 
-- Two values of one `prop` are the same. Conversion skips an argument, a
-  field or an element whose declared type is a `prop`, as Agda skips an
+- Two values of one `proposition` are the same. Conversion skips an argument, a
+  field or an element whose declared type is a `proposition`, as Agda skips an
   irrelevant argument, so it needs no types to tell a proof from data.
-- A function whose result is a proof, a value of a `prop`, is never
+- A function whose result is a proof, a value of a `proposition`, is never
   unfolded: a use of a lemma depends on its statement only. A function
-  whose result is a `prop Type`, a claim such as `LessOrEqual`, is no lemma
+  whose result is a `proposition Type`, a claim such as `LessOrEqual`, is no lemma
   and computes. An edit of a proof is then local to the cache; editing the
   body of `symmetry` costs 542G today against a 753G cold run, almost all of it
   `bench/async` reading `symmetry`'s value.
-- A `match` on a value of a `prop` with more than one constructor gives a
-  `prop`, or refutes with no branch. A `prop` with at most one
-  constructor, whose fields are `prop`s that do not name the type itself,
+- A `match` on a value of a `proposition` with more than one constructor gives a
+  `proposition`, or refutes with no branch. A `proposition` with at most one
+  constructor, whose fields are `proposition`s that do not name the type itself,
   gives anything: `Empty` refutes.
-- No impredicativity: a `prop` that quantifies over `prop`s sits a level
+- No impredicativity: a `proposition` that quantifies over `proposition`s sits a level
   up, as a type does. An impredicative sort with this equality makes
   checking undecidable (Pujet 2023, section 6).
 - `Accessible` stays `ghost` and computes (`lang.md` 2.14). In a sort of strict
@@ -70,22 +70,22 @@ A `prop` is a claim: what matters is that a value exists, not which one.
   arguments, and checking has to end.
 - In `std/`: `Equal` (below), `LessOrEqual` and so `Less`, `Empty`, `Not`,
   the facts of `atomic.lus` such as `ViewLessOrEqual`. Not `Accessible`, `Decision`,
-  `MemoryOrder`, nor ghost data such as `List` and `Nat`.
+  `MemoryOrder`, nor ghost data such as `List` and `Natural`.
 - `LessOrEqual` is a function by recursion on the numbers, as Agda's `Prop`
-  recommends: `LessOrEqual(.Zero, n)` is `Unit`, `LessOrEqual(.Succ(m), .Zero)`
-  is `Empty`, `LessOrEqual(.Succ(m), .Succ(n))` is `LessOrEqual(m, n)`. It has
-  no index, its match is never restricted, and `le_pred_both`, `lt_pred`
-  and `le_of_succ_le` are conversion. A call of a lemma of `LessOrEqual`
-  names its numbers, as one of `Lt` does now.
+  recommends: `LessOrEqual(.Zero, n)` is `Unit`, `LessOrEqual(.Successor(m), .Zero)`
+  is `Empty`, `LessOrEqual(.Successor(m), .Successor(n))` is `LessOrEqual(m, n)`. It has
+  no index, its match is never restricted, and `predecessor_keeps_less_or_equal`, `predecessor_keeps_less`
+  and `dropping_successor_keeps_less_or_equal` are conversion. A call of a lemma of `LessOrEqual`
+  names its numbers, as one of `NaturalLess` does now.
 - How to choose: a claim (`LessOrEqual`, `Sorted`, `Reach`, `Aligned`) is a
-  `prop`. A thing a program computes with (`Path`, `Accessible`, a ghost list) is
+  `proposition`. A thing a program computes with (`Path`, `Accessible`, a ghost list) is
   `ghost`.
-- What it buys: `nth_same` and its call in `vec.lus` go; a proof kept in a
+- What it buys: `element_ignores_bound_proof` and its call in `array_list.lus` go; a proof kept in a
   value is one value whatever the proof (`Holds` in
   `examples/binary_search.lus`); a relation by rules (`Reach`, `Perm`)
   needs no restatement as a recursive function.
 - What it costs: a function that computes data from which rule proved a
-  `prop` is refused, and takes a `ghost` type instead (`Path` beside
+  `proposition` is refused, and takes a `ghost` type instead (`Path` beside
   `Reach`).
 - It replaces rationale 1.3 "No `Prop` universe", and the rejected
   alternatives that rest on it: 2.3 (the proposition search, the K rule),
@@ -98,18 +98,18 @@ A `prop` is a claim: what matters is that a value exists, not which one.
 Leray, Tabareau 2025), the equality of Pujet and Tabareau 2022 with
 Cast-Refl.
 
-- `Equal(a, b)` is a `prop` computed from the type of `a` and `b`: two
-  functions pointwise, two `prop`s each implying the other, a constructor
+- `Equal(a, b)` is a `proposition` computed from the type of `a` and `b`: two
+  functions pointwise, two `proposition`s each implying the other, a constructor
   against the same one field by field and against another `Empty`, tuples
   and records field by field, `Type` by the structure of the two types, a
   quotient by its relation. Type formers are injective only in the weak
   form of the paper: full injectivity is inconsistent (2025, 2.3).
 - At a machine integer type, `Equal(a, b)` computes to the equality of the
-  numbers, `Equal(nat(a), nat(b))`, or of `int` where the sort is signed or
+  numbers, `Equal(natural(a), natural(b))`, or of `int` where the sort is signed or
   not known. The reading is injective at a fixed width, which is its set
   model, so a claim about two words is one claim however it is reached,
   and 3.1 reads it.
-- `.Refl` proves `Equal(a, a)`. Uniqueness of identity proofs holds by
+- `.Reflexivity` proves `Equal(a, a)`. Uniqueness of identity proofs holds by
   irrelevance, so the K rule of index unification (2.6) stays.
 - `cast` is primitive and computes on the structure of the two types.
   Cast-Refl is a rule of conversion: a `cast` between two convertible
@@ -120,13 +120,13 @@ Cast-Refl.
   value may then be a constructor under a `cast` where two indices are
   equal and not convertible.
 - Function extensionality, propositional extensionality and quotients are
-  theorems: no `extern`.
+  theorems: no `external`.
 - Containment. The rules are written as the papers state them. The
   rationale states the set model of each rule the papers do not have
-  (types are sets, a `prop` is true or false, classes and erasure vanish).
+  (types are sets, a `proposition` is true or false, classes and erasure vanish).
   The kernel stays written from `lang.md`, apart from `lus_core`.
   Conversion has a bound, and a search that reaches it is an error.
-- The decidability of Cast-Refl is mechanized for `Nat` only (2025, 5);
+- The decidability of Cast-Refl is mechanized for `Natural` only (2025, 5);
   consistency is proved by a set model (2025, 6.5), and for the extension
   with strict propositions in Rocq (2026).
 
@@ -141,7 +141,7 @@ Each has a set model and a decision procedure.
   take any rule. The checker checks confluence by the triangle criterion
   and termination (Cockx, Tabareau, Winterhalter, POPL 2021; Leray et al.,
   ITP 2024).
-- Conversion decides linear arithmetic over `Nat` and `Int` with no
+- Conversion decides linear arithmetic over `Natural` and `Integer` with no
   hypothesis: `Array(T, a + b)` and `Array(T, b + a)` are one type (CoqMT:
   Strub 2010; Jouannaud, Strub 2017). An equality that needs a hypothesis
   stays a `cast` that 3.4 inserts. A partial operation carries its bound
@@ -167,8 +167,8 @@ first = match bag { .Class(items) { items[0] } };      // refused: the first ite
 ## Tokens
 
 A value of a type that is all there is of it is one value in conversion
-everywhere, as a `prop` is: a type of an `extern` former none of whose
-arguments is a `tracked Type` (`Access`, `Alloc`, `Shell`, `Stake`), a
+everywhere, as a `proposition` is: a type of an `external` former none of whose
+arguments is a `tracked Type` (`Access`, `Allocation`, `Shell`, `Stake`), a
 declared type of one constructor with no field, or a tuple of such. Two
 tokens of one such type say the same address, content and part. The
 exception of the mend (2.10) and a shell that names only the other tokens
@@ -177,7 +177,7 @@ follow from it. A token is still used once.
 ## The classical base
 
 An optional module of `std/` declares choice, `Nonempty(T)` to a `ghost T`,
-as its one `extern`. Excluded middle is proved from it with the two
+as its one `external`. Excluded middle is proved from it with the two
 extensionalities (Diaconescu). `std/` never imports the module.
 
 ## Comparisons and operators
@@ -188,14 +188,14 @@ extensionalities (Diaconescu). `std/` never imports the module.
 
 | Type | Arithmetic | Comparisons | Where |
 |---|---|---|---|
-| `Nat`, `Int` | `+ - * / %` | all six | where nothing runs |
+| `Natural`, `Integer` | `+ - * / %` | all six | where nothing runs |
 | `Part` | `+ *` | all six | where nothing runs |
 | the eight integer types | `+ - * / %` | all six | anywhere |
 | `f32`, `f64` | `+ - * /` | all six | anywhere |
-| `Ref(T)` | none | `==`, `!=` | anywhere |
+| `Pointer(T)` | none | `==`, `!=` | anywhere |
 
-- What an operator owes: on `Nat`, `-` owes `b <= a`; on `Nat` and `Int`,
-  `/` and `%` owe a divisor that is not zero, and on `Int` they round
+- What an operator owes: on `Natural`, `-` owes `b <= a`; on `Natural` and `Integer`,
+  `/` and `%` owe a divisor that is not zero, and on `Integer` they round
   towards zero, as 2.12 says of the machine; on the integer types, what
   2.12 says; on `Part` and on floats, nothing. Where no statement can bind
   it, in a type, an operator is its call in place and what it owes is a
@@ -223,36 +223,36 @@ extensionalities (Diaconescu). `std/` never imports the module.
   `Same(a, b)` and `a != b` is `Not(Same(a, b))`, the comparisons of IEEE
   754: `0.0 == -0.0` holds and `Equal(0.0, -0.0)` does not. `NotAfter`
   becomes `BeforeOrSame`: `<=` is false at a NaN, where "not after" holds.
-  On two `Ref(T)`, `a == b` is `Equal(address(at = a), address(at = b))`.
+  On two `Pointer(T)`, `a == b` is `Equal(address(at = a), address(at = b))`.
   At the integer types every claim is the claim about the numbers (below),
   so the `.Yes` of `y == x` in a body proves the `y == x` of a signature.
 - **Which arithmetic.** An operator follows the types of its operands, as
   in code. Two places read machine integers as numbers instead. Where a
-  binder is declared `Nat` or `Int`, a machine integer is read by `nat` or
-  `int`, an operand or not: `buf: Ref(Array(T, cap))` with `cap: u64`
+  binder is declared `Natural` or `Integer`, a machine integer is read by `nat` or
+  `int`, an operand or not: `buf: Pointer(Array(T, cap))` with `cap: u64`
   checks. Under a comparison where a sort is expected, operands of machine
   integer types meet as numbers, so `a + b < c` in a postcondition over
   `u64` is the sum of the numbers and a signature never owes that a sum
   fits. Elsewhere the operator is the machine's, even in a type:
   `Foo(n = x + 1)` with `n: u64` is the machine sum, which owes that it
   fits.
-- **Mixed operands.** Read as numbers, two operands meet in `Int` when one
-  is signed, of a sign not known, or an `Int`, and in `Nat` otherwise: a
-  `Nat` beside an `Int` is read by `.NonNegative`, an `i64` beside a `u64`
-  both by `int`, and `Integer(sign, width)` with `sign` open by `int`,
-  which 3.1 reads as `nat` where the sign is known unsigned (`int_nat`).
+- **Mixed operands.** Read as numbers, two operands meet in `Integer` when one
+  is signed, of a sign not known, or an `Integer`, and in `Natural` otherwise: a
+  `Natural` beside an `Integer` is read by `.NonNegative`, an `i64` beside a `u64`
+  both by `int`, and `MachineInteger(sign, width)` with `sign` open by `int`,
+  which 3.1 reads as `nat` where the sign is known unsigned (`integer_natural`).
   Each reading is injective. Two arguments that meet in one binder whose
   type is still open, `Equal(length(items), len)` and `Equal(len,
   length(items))` alike, follow this rule whichever comes first. A signed
-  integer where `Nat` is declared is a type error, as `nat` reads unsigned
+  integer where `Natural` is declared is a type error, as `nat` reads unsigned
   integers only. `Part` meets no other number, and floats are never read as
   numbers: a float beside another type is a type error. In code that runs
   two types stay a type error.
 - **Literals.** Where nothing runs, a literal that nothing else gives a type
-  is `Nat`, or `Int` where it is negative, decided at the end of its
+  is `Natural`, or `Integer` where it is negative, decided at the end of its
   definition, as 2.11 decides the type of a literal. `m/n` of two digit
   literals waits the same way: a `Part` when anything ties it to a `Part`,
-  as `1/2 + 1/3 < p` does, and otherwise the quotient of `Nat`. At the end
+  as `1/2 + 1/3 < p` does, and otherwise the quotient of `Natural`. At the end
   of a definition the literals are decided first, the binders of the table
   next, and what is still open is LUS2002. In code that runs a literal with
   no type stays LUS2002, since the width matters.
@@ -263,9 +263,9 @@ extensionalities (Diaconescu). `std/` never imports the module.
   of one. The heads it reads are the definitions of each number, which are
   private to their modules (below), so an operator that elaborates to one
   still decides by its instruction. It calls the entry: at the integer
-  types, floats and addresses an `extern`, one instruction, with `Not` the
-  inverse instruction; at `Nat`, `Int` and `Part` a ghost function of the
-  prelude by recursion, as `eq_nat` and `int_le_dec` are now. It binds the
+  types, floats and addresses an `external`, one instruction, with `Not` the
+  inverse instruction; at `Natural`, `Integer` and `Part` a ghost function of the
+  prelude by recursion, as `decide_natural_equal` and `decide_integer_less_or_equal` are now. It binds the
   operands left to right where a statement can, and is the call in place
   elsewhere. Its type is `Decision(P)` with `P` as written; the kernel sees
   only the call. A program writes it only where no operator serves:
@@ -275,7 +275,7 @@ extensionalities (Diaconescu). `std/` never imports the module.
 - **One spelling.** The check is on the source. Where the table fills the
   instance, an operation written by name with its operands, `sum(x, y)`,
   `Less(a, b)`, `decide(Less(a, b))`, `minimum(a, b)` stays legal (below),
-  or `nat(cap)` where it is read alone, is an error that names the
+  or `natural(cap)` where it is read alone, is an error that names the
   operator. A claim that no operator writes stays legal: `Equal(a, b)` of
   two floats or two addresses, `decide(Not(Less(a, b)))`. These are no
   second spelling either:
@@ -303,10 +303,10 @@ extensionalities (Diaconescu). `std/` never imports the module.
   operator either).
 
 ```
-// joined: Ref(Array(T, len + { cap - len })), cap_ok: len <= cap
-buf: Ref(Array(T, cap)) = joined;    // no cast: the proof of len <= cap is inside `-`
+// joined: Pointer(Array(T, len + { cap - len })), capacity_ok: len <= cap
+buf: Pointer(Array(T, cap)) = joined;    // no cast: the proof of len <= cap is inside `-`
 n = len + 1;                         // runs: a u64 sum that owes that it fits
-m: Nat = len + 1;                    // erased: the number nat(len) + 1
+m: Natural = len + 1;                    // erased: the number natural(len) + 1
 .Yes(proof = inside) = i < count else { .No { .None } };   // runs: decide(Less(i, count))
 // from here inside: Less(i, count), the type `i < count` is where a sort is expected
 ```
@@ -321,14 +321,14 @@ language follows the patterns below, the two tables included.
 - **Patterns.**
   - An operation is a noun, the same at every number and in every trait:
     `sum`, `minimum`. The five of arithmetic exist as nouns, `remainder`
-    has no verb, and the float externs are named so already. Where `Nat`
-    and `Int` each have a function that no trait holds, the number's name
-    comes first: `nat_minimum`, `int_total_quotient`. A function only one
+    has no verb, and the float externs are named so already. Where `Natural`
+    and `Integer` each have a function that no trait holds, the number's name
+    comes first: `natural_minimum`, `integer_total_quotient`. A function only one
     number has needs no prefix: `truncated_difference`.
   - What decides is named `decide`: the form `decide(P)`, the operation of
     every trait `DecidableX`, and, with what it decides after it, an entry
     of the table (`decide_less`) and a module's function
-    (`vec.decide_order`).
+    (`array_list.decide_order`).
   - A claim, a type and a field whose value is a type start with a capital:
     `Less`, `Comparison`, `Owes`. Two claims joined read as English, with
     `Or`: `LessOrEqual`, `BeforeOrSame`.
@@ -343,34 +343,41 @@ language follows the patterns below, the two tables included.
     trait, `point.of_decidable_order`. Two of one trait at one type add
     what tells them apart: `person.of_order_by_name`.
 
-| Now | Name |
-|---|---|
-| `Eq`, `Dec` | `Equal`, `Decision` |
-| `Lt`, `Le`, `IntLt`, `IntLe`, `PartLt`, `PartLe`, the `Less` of `machine.lus` and its `LessEqual` | `Less`, `LessOrEqual`: one function each (below) |
-| `add`, `mul` of `Nat`, `exact_sub`, `exact_div`, `exact_rem`, `int_add` and its kin, `int_exact_div`, `int_exact_rem`, `part_sum`, `part_of`, `add_exact` and its kin, the float `sum` and its kin | `sum`, `difference`, `product`, `quotient`, `remainder`: one function each |
-| the total `sub`, `div` and `rem` of `Nat`, which give 0, 0 and `a` where the operator owes | `truncated_difference`, `nat_total_quotient`, `nat_total_remainder` |
-| the total `int_div` and `int_rem`, which give 0 and `x` at a divisor of 0 | `int_total_quotient`, `int_total_remainder` |
-| `int_floor`, `int_mod` | `floored_quotient`, `modulo` |
-| `add_wrap`, `add_checked` and their kin | `wrapping_sum`, `checked_sum` and their kin |
-| `min`, `max` of `machine.lus`, `ord.max`, the claims `Min` and `Max` | `minimum`, `maximum`: one function each (below); the claims `Minimum`, `Maximum` |
-| `min`, `max`, `reduce_min`, `reduce_max`, `reduce_add` of `simd.lus`, lane by lane | `lanes_minimum`, `lanes_maximum`, `reduce_minimum`, `reduce_maximum`, `reduce_sum` |
-| `lesser`, `greater`, `int_lesser`, `int_greater` | `nat_minimum`, `nat_maximum`, `int_minimum`, `int_maximum` |
-| `lt`, `le`, `eq`, `ne` of `machine.lus` and `simd.lus`, `eq_ref`, `ne_ref`, the `less`, `less_equal`, `equal`, `not_equal` of `floats.lus`, `eq_nat`, `eq_int`, `int_le_dec` and their kin | entries of `decide`, named `decide_` and the claim, `decide_less`, `decide_same`, which a program never names |
-| `NotAfter` | `BeforeOrSame` |
-| `Ord` | `Order` and `DecidableOrder` (below); the `Order` of `atomic.lus` becomes `MemoryOrder`, as C++ names it |
+Applied. The full table, every name of `std/` with the statement of each
+lemma, is the file shared on Board as `nomes.md`.
 
-The other short names of `std/` follow the same patterns:
-
-| Now | Name |
+| Was | Name |
 |---|---|
-| `Arith` and its `.Add`, `.Sub`, `.Mul`, `.Div`, `.Rem`; the result field `diff` | `Arithmetic` and `.Sum`, `.Difference`, `.Product`, `.Quotient`, `.Remainder`; `difference` |
-| `sym`, `trans`, `cong`, `cong_with` | `symmetry`, `transitivity`, `congruence`, `congruence_with` |
-| `.NonNeg`, `.Neg`, `int_neg`, `int_diff`, `pow2` | `.NonNegative`, `.Negative`, `int_negation`, `int_difference`, `power_of_two` |
-| `ViewLe`, `Rat`, `RatLe`, `rat_le_dec` | `ViewLessOrEqual`, `Rational`, `RationalLessOrEqual`, an entry `decide_` of `rationals.lus` |
-| `clz`, `ctz`, `bswap`, `bitreverse`, `popcount` | `leading_zeros`, `trailing_zeros`, `swap_bytes`, `reverse_bits`, `count_ones` |
-| `mul_wide`, `add_carry`, `sub_borrow`, `isqrt` | `wide_product`, `sum_with_carry`, `difference_with_borrow`, `integer_square_root` |
-| `abs`, `copysign` | `absolute`, `copy_sign` |
-| `Acc`, `wf_nat` | `Accessible`, `nat_well_founded` |
+| `pub`, `extern`, `const`, `mut`, `prop`, `.ref`, `.deref` | `public`, `external`, `constant`, `mutable`, `proposition`, `.pointer`, `.dereference` |
+| `Nat`, `Int`, `nat(x)`, `int(x)` | `Natural`, `Integer`, `natural(x)`, `integer(x)` |
+| `Integer(sign, width)`, `.W8` … `.W64` | `MachineInteger(sign, width)`, `.Bits8` … `.Bits64` |
+| `Ref(T)` | `Pointer(T)`: a typed address with no right; `address(at = p)` is its number |
+| `usize` | removed: `u64` |
+| `Vec`, `DList` and their modules | `ArrayList` (`array_list`), `LinkedList` (`linked_list`) |
+| `.Succ`, `.Refl`, `.Cons`, `Init`, `Uninit` | `.Successor`, `.Reflexivity`, `.Prepend`, `Initialized`, `Uninitialized` |
+| `Lt`, `Le`, `IntLt`, `IntLe`, `PartLt`, `PartLe`, the `IntegerLess` of `machine.lus` | `NaturalLess`, `NaturalLessOrEqual`, `IntegerLess`, `IntegerLessOrEqual`, `PartLess`, `PartLessOrEqual`, `MachineIntegerLess`, `MachineIntegerLessOrEqual`: each number's own, to become private |
+| `add`, `mul`, `exact_sub`, `exact_div`, `exact_rem` | `natural_sum`, `natural_product`, `natural_difference`, `natural_quotient`, `natural_remainder` |
+| `int_add`, `int_sub`, `int_mul`, `int_exact_div`, `int_exact_rem`; the old `int_difference` of two `Nat` | `integer_sum`, `integer_difference`, `integer_product`, `integer_quotient`, `integer_remainder`; `signed_difference` |
+| `part_of`; `add_exact` and its kin; the float `sum` and its kin | `part_product`; `machine_integer_sum` and its kin; `float_sum` and its kin |
+| `lt`, `le`, `eq`, `ne` of `machine.lus`; `less`, `less_equal`, `equal`, `not_equal` of `floats.lus`; `eq_nat`, `eq_int`, `int_le_dec`; `eq_ref`, `ne_ref` | `decide_machine_integer_less` and its kin; `decide_before`, `decide_before_or_same`, `decide_same`, `decide_not_same`; `decide_natural_equal`, `decide_integer_equal`, `decide_integer_less_or_equal`; `decide_address_equal`, `decide_address_not_equal` |
+| `min`, `max` of `machine.lus`; `min`, `max`, `lt`, `eq` of `simd.lus` | `machine_integer_minimum`, `machine_integer_maximum`; `lanes_minimum`, `lanes_maximum`, `lanes_less`, `lanes_equal` |
+| the instances `nat_order`, `u64_decidable_order` and their kin; `nat_compare`, `u64_compare` | `order_of_natural`, `decidable_order_of_u64`: the trait, `of`, the number, since `natural_remainder` is the operation; `decide_order_of_natural`, `decide_order_of_u64` |
+| `floor_log2`, `negate` | `binary_logarithm`, rounded down as `integer_square_root` is; `negation` |
+| lemmas, `le_trans`, `mul_comm`, `div_rem` | a short sentence of what the lemma states: `natural_less_or_equal_is_transitive`, `natural_product_is_commutative`, `quotient_and_remainder_rebuild_dividend` |
+
+- **A lemma's name is its statement, short.** A law of an operation:
+  the subject, `is_`, the law (`natural_product_is_commutative`). An
+  equation: left side, `is`, right side
+  (`length_of_append_is_sum_of_lengths`). A fact about values in plain
+  English, `<` read `below` and `<=` read `at_most`
+  (`ones_are_at_most_width`). An implication: the premise, `gives`, the
+  conclusion (`less_gives_successor_less_or_equal`). The type comes first
+  only where the module has two types with the law. Five words, seven at
+  most. `cast`, `congruence`, `symmetry` and `transitivity` stay nouns.
+- **Names of the world outside** stay: `malloc`, `libc`, `epoll`, `tcp`,
+  `xor`, `receive` and every C symbol an `external` names.
+- `evented.lus` and `ring.lus` hold copies of the same private lemmas;
+  they are to become one.
 
 - **One function per operation.** `Less`, `LessOrEqual`, `sum`,
   `difference`, `product`, `quotient`, `remainder`, `minimum` and `maximum`
@@ -381,8 +388,8 @@ The other short names of `std/` follow the same patterns:
   `order.Less(a, b)`, `addition.sum(...)`, and `Less(a, b, order = order)`
   is LUS2046 naming `order.Less`.
 - **What a name means at a number** is a definition private to that
-  number's module, which the number's instance holds and no `pub` name
-  reaches: the recursive `LessOrEqual` of `Nat`, its `Less`, and the `Less`
+  number's module, which the number's instance holds and no `public` name
+  reaches: the recursive `LessOrEqual` of `Natural`, its `Less`, and the `Less`
   of `machine.lus` are such. So `std.prelude` and `std.machine`, both in
   scope bare (2.9), hold one `Less` and one `sum` between them, and `decide`
   and 3.1 still read each number's own head. An operator elaborates to that
@@ -394,7 +401,7 @@ The other short names of `std/` follow the same patterns:
   instance they elaborate to the extern, as an operator does: one `min` or
   `max` instruction, whose equation a tuple pattern names,
   `(minimum = m, same = e) = minimum(a, b);`, and whose value 3.1 reads as
-  `nat_minimum`. So `minimum(a, b)` there is no second spelling: no
+  `natural_minimum`. So `minimum(a, b)` there is no second spelling: no
   operator writes it.
 - **Modules.** A program never writes the table's instances (LUS2046). The
   builders of `Order` are in the module `orders` and those of
@@ -415,7 +422,7 @@ or an erased binder, of a function or of a type former,
 `SortedMap(K = u64)` included. It fills after unification and before a
 default; where `T` is still open there, at the end of the definition, after
 the literals. Each entry at the integer types is a function of the sign and
-the width, so it fills at `Integer(sign, width)` with the keys open, as
+the width, so it fills at `MachineInteger(sign, width)` with the keys open, as
 `machine.lus` writes its code. Writing the table's own instance, or one
 that converts to it, is LUS2046, checked on the source: a generic body
 that passes its own instance on writes none, whatever `T` becomes, and any
@@ -426,14 +433,14 @@ takes a default.
 
 | Number | Traits the table gives |
 |---|---|
-| `Nat`, `Int` | `Order`, and the five arithmetic traits |
+| `Natural`, `Integer` | `Order`, and the five arithmetic traits |
 | `Part` | `Order`, `Addition`, `Multiplication` |
 | the eight integer types | `DecidableOrder` and the `Order` inside it, `DecidableEquality`, the five arithmetic traits |
 | `f32`, `f64` | `Addition`, `Subtraction`, `Multiplication`, `Division` |
-| `Ref(T)` | none: its `==` decides the equality of two numbers |
+| `Pointer(T)` | none: its `==` decides the equality of two numbers |
 
 At the integer types the `Order` is read off the numbers: `Less(a, b)` is
-the `Less` of `nat(a)` and `nat(b)`, or of `int` where they are signed,
+the `Less` of `natural(a)` and `natural(b)`, or of `int` where they are signed,
 and `LessOrEqual` likewise, so a claim about two `u64` is the claim about
 their numbers whichever way it is reached. `Equal` computes the same way
 (the equality section).
@@ -447,7 +454,7 @@ nothing. At a number the operator is the extern itself, which gives the
 equation of 2.12; the instance's field wraps it and gives the value alone,
 so generic code knows of a sum its type and nothing more. The class of a
 field is computed at the instance (rule 2 of 1.3), so the `sum` of
-`Addition(Nat)` is erased and that of `Addition(u64)` runs. A generic
+`Addition(Natural)` is erased and that of `Addition(u64)` runs. A generic
 function that adds asks for what each sum owes and passes it, so a total
 over `u64` is refused with its counterexample and one over `f64` passes.
 
@@ -477,20 +484,20 @@ over `u64` is refused with its counterexample and one over `f64` passes.
 
 `decide` takes two values and gives `Comparison(Less(a, b), Equal(a, b),
 Less(b, a))`, one case with its proof. It holds no token, so it is a term:
-it runs under `const`, stands in a type, and a proof may call it. Its
+it runs under `constant`, stands in a type, and a proof may call it. Its
 proofs come from the comparisons of numbers it calls and from `Equal` of a
 record, computed field by field; a case given the wrong proof does not
 check. The prelude declares `Comparison`, `free` as `Decision` is so that
 its tag runs, with the constructors `.Less(proof)`, `.Equal(proof)` and
-`.Greater(proof)`, and `Or`, a `prop`, with `.Left(proof)` and
+`.Greater(proof)`, and `Or`, a `proposition`, with `.Left(proof)` and
 `.Right(proof)`. The form `decide(Less(a, b))` and the field `decide` are
 one word for one act: the form decides a claim of the table, the field
 decides for its instance.
 
-**Data in memory.** A `Vec` is indexed by its items and used once, so no
+**Data in memory.** A `ArrayList` is indexed by its items and used once, so no
 `DecidableOrder` has it as carrier. Its order is that of its contents,
 `orders.list(item)` over `List(T)`, and
-`vec.decide_order(left, right, item)` reads both through their addresses
+`array_list.decide_order(left, right, item)` reads both through their addresses
 with read accesses and gives the `Comparison` of `left.items` and
 `right.items`. Text is ordered the same way, and so is a value used once
 held behind an address, a heap of `Task`s by deadline. A function that
@@ -542,10 +549,10 @@ says so. Their comparisons come from the table: `Before`, `BeforeOrSame`,
 `Same`. Floats with no NaN, modulo `Same`, a quotient, are ordered by `<`.
 
 ```
-pub Order = ghost type (T: Type) {
-    pub Order(
-        Less: function (a: T, b: T) -> prop Type,
-        LessOrEqual: function (a: T, b: T) -> prop Type = function (a, b) { Not(Less(b, a)) },
+public Order = ghost type (T: Type) {
+    public Order(
+        Less: function (a: T, b: T) -> proposition Type,
+        LessOrEqual: function (a: T, b: T) -> proposition Type = function (a, b) { Not(Less(b, a)) },
         irreflexive: function (a: T) -> Not(Less(a, a)),
         transitive: function (a: T, b: T, c: T, ab: Less(a, b), bc: Less(b, c)) -> Less(a, c),
         trichotomy: ghost function (a: T, b: T) -> Comparison(Less(a, b), Equal(a, b), Less(b, a)),
@@ -554,30 +561,30 @@ pub Order = ghost type (T: Type) {
     ),
 };
 
-pub DecidableOrder = free type (T: free Type) {
-    pub DecidableOrder(
+public DecidableOrder = free type (T: free Type) {
+    public DecidableOrder(
         order: Order(T),
         decide: function (a: T, b: T) -> Comparison(order.Less(a, b), Equal(a, b), order.Less(b, a)),
     ),
 };
 
-// money.lus: values that do not run, ordered by cents; the order of Int from the table
-pub of_order: Order(Money) = orders.by_key(key = function (m) { m.cents });
+// money.lus: values that do not run, ordered by cents; the order of Integer from the table
+public of_order: Order(Money) = orders.by_key(key = function (m) { m.cents });
 
 // point.lus: copyable values, ordered by x and then y; the orders of u64 from the table
-pub of_decidable_order: DecidableOrder(Point) = decidable_orders.by_key(
+public of_decidable_order: DecidableOrder(Point) = decidable_orders.by_key(
     key = function (p) { (p.x, p.y) },
     key_order = decidable_orders.pair(),
 );
 
 fact: Sorted(point.of_decidable_order.order.Less, points)       // a claim reads the Order inside
-result = vec.decide_order(left = name.ref, right = other.ref);  // text: the order of u8 from the table
+result = array_list.decide_order(left = name.pointer, right = other.pointer);  // text: the order of u8 from the table
 smaller = minimum(a = x, b = y);                                 // u64: one min instruction
 closer = minimum(a = p, b = q, decidable_order = point.of_decidable_order);
 
-pub total = function (
+public total = function (
     T: free Type,
-    addition: const Addition(T),
+    addition: constant Addition(T),
     never_owes: function (a: T, b: T) -> addition.Owes(a, b),
     zero: T,
     ...
@@ -592,7 +599,7 @@ bytes = total(items = lengths, zero = 0);                                  // u6
 
 - A float crosses to C in the registers the C convention of the target
   gives; LUS6012 goes.
-- A comparison and a test of floats compute in `const`, as their
+- A comparison and a test of floats compute in `constant`, as their
   arithmetic does: `Before` and `Same` are definitions over the bits.
 
 ## Rules of `lang.md` that refuse sound programs
@@ -609,10 +616,10 @@ In this round:
    (1.4, LUS2006). `std/` worked around its absence three times.
 7. Function extensionality: a theorem of `Equal`.
 8. Each said to be needed by no program yet: a spec over a call through a
-   function value (LUS4021), the bound of `nat(x)` at an open width (3.1),
+   function value (LUS4021), the bound of `natural(x)` at an open width (3.1),
    positivity through a type function (LUS5004), a tag over one decided
    pair (5), `Valid` of a tag that is not closed (3.5), ranges of two
-   counts (3.2), a local function with a `const` result (LUS2018), an
+   counts (3.2), a local function with a `constant` result (LUS2018), an
    invariant over a `Type` field (4.8).
 
 The rules of spelling stay: LUS2018, LUS2026, LUS2003, LUS2032, LUS2028,
@@ -630,7 +637,7 @@ LUS1012, LUS2037, LUS4016 each keep one way to write a thing.
 ## Order of work
 
 1. The words, `allocate` and `deallocate`, the bits by name: mechanical.
-2. `prop`, the observational equality, tokens, `LessOrEqual`, and rules 1 to
+2. `proposition`, the observational equality, tokens, `LessOrEqual`, and rules 1 to
    4, in the checker and in the kernel, the kernel from `lang.md`.
 3. Comparisons and operators in types, `decide`, one spelling, the names,
    and the traits of operations with their table.

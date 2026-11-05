@@ -5,12 +5,12 @@
 
 (size) = std.memory;
 
-Two = type (n: Nat, k: Nat) {
+Two = type (n: Natural, k: Natural) {
     A(x: u64): Self(n, n),
     B(y: u64): Self(n, 0),
 };
 
-at_zero: size(Two(0, 0)) == 16 = .Refl;
-at_one: size(Two(1, 1)) == 8 = .Refl;
+at_zero: size(Two(0, 0)) == 16 = .Reflexivity;
+at_one: size(Two(1, 1)) == 8 = .Reflexivity;
 
-anywhere = function (n: Nat) -> size(Two(n, n)) == 16 { .Refl };   //~ ERROR LUS2001
+anywhere = function (n: Natural) -> size(Two(n, n)) == 16 { .Reflexivity };   //~ ERROR LUS2001

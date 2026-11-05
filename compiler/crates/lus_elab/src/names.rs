@@ -27,7 +27,7 @@ use crate::session::ModuleId;
 pub enum Resolved {
     /// A local, by its place in the scope.
     Local(usize),
-    /// A top-level definition, an `extern` or an `axiom`.
+    /// A top-level definition, an `external` or an `axiom`.
     Global(GlobalId),
 }
 
@@ -53,7 +53,7 @@ pub fn constructor_of<'r>(
 }
 
 /// `Type.name` as a value or as the callee of a call: the constructor `name`
-/// of the type `Type` names, applied to `args` (`lang.md` 2.3). `None` when
+/// of the type `Type` names, applied to `arguments` (`lang.md` 2.3). `None` when
 /// `callee` is no path whose base is a type in scope, and then it is some
 /// other path. A type that has no constructor of that name is LUS2024.
 ///
@@ -103,7 +103,7 @@ pub fn type_constructor<'r>(
 
 /// The type a base of a path names, when it names one: a name of the file or
 /// of the prelude that nothing local hides, a name a block bound to one, or a
-/// `pub` name of a module (`lang.md` 2.3 and 2.9).
+/// `public` name of a module (`lang.md` 2.3 and 2.9).
 fn type_of_base<'r>(ctx: &mut Ctx<'_, 'r>, base: ExprId) -> Elab<'r, Option<TypeConId>> {
     let item = match ctx.expr(base) {
         Expr::Name(name) => {
@@ -262,7 +262,7 @@ pub fn type_name<'r>(ctx: &Ctx<'_, 'r>, type_con: TypeConId) -> TypeName {
     let session = ctx.session();
     let module = session.name_of(owner);
     let shown = format!("{}.{bare}", session.short_name(owner));
-    // A path from a root reaches a `pub` name of a module under a root.
+    // A path from a root reaches a `public` name of a module under a root.
     let rooted = module
         .split('.')
         .next()
@@ -348,7 +348,7 @@ fn local_module_name<'r>(ctx: &Ctx<'_, 'r>, at: usize) -> Option<FromModule> {
 }
 
 /// The module an expression names, when it names one: a name bound to a
-/// module, a path from a root that nothing in scope hides, such as `std.vec`,
+/// module, a path from a root that nothing in scope hides, such as `std.array_list`,
 /// or a field of a module that is itself a module (`lang.md` 2.9). Anything
 /// else is a value, and `None`.
 pub fn module_of<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, Option<ModuleId>> {
@@ -540,8 +540,8 @@ pub fn no_constructor<'r>(
     ElabError::of(diagnostic)
 }
 
-/// The former of a some-type, the type of its last field, `Vec` of
-/// `Vec(T = u64)` (`lang.md` 2.3 and 2.13). `None` for any other tuple type.
+/// The former of a some-type, the type of its last field, `ArrayList` of
+/// `ArrayList(T = u64)` (`lang.md` 2.3 and 2.13). `None` for any other tuple type.
 fn some_type_former<'r>(
     ctx: &mut Ctx<'_, 'r>,
     closure: &lus_core::value::Closure<'r>,
@@ -660,7 +660,7 @@ pub fn nothing_gives_its_type<'r>(ctx: &mut Ctx<'_, 'r>, name: Ident) -> ElabErr
     )
 }
 
-/// `module.name`: the `pub` name of that module, which is a field of it
+/// `module.name`: the `public` name of that module, which is a field of it
 /// (`lang.md` 2.9).
 pub fn member<'r>(ctx: &mut Ctx<'_, 'r>, target: ModuleId, field: Ident) -> Elab<'r, Resolved> {
     match ctx.session().member(target, field.sym) {
@@ -682,14 +682,14 @@ pub fn member<'r>(ctx: &mut Ctx<'_, 'r>, target: ModuleId, field: Ident) -> Elab
             let mut diagnostic = Diagnostic::new(
                 codes::NAME_NOT_PUB,
                 loc,
-                format!("`{text}` is not `pub` in `{owner}`"),
+                format!("`{text}` is not `public` in `{owner}`"),
             )
             .with_data("name", Data::str(text.clone()))
             .with_data("module", Data::str(owner));
             if let Some(file) = ctx.session().module(module).map(|found| found.file) {
                 diagnostic = diagnostic.with_note(
                     Loc::new(file, span),
-                    format!("`{text}` is defined here without `pub`"),
+                    format!("`{text}` is defined here without `public`"),
                 );
             }
             Err(ElabError::of(diagnostic))
@@ -743,7 +743,7 @@ fn not_found<'r>(
 }
 
 /// The names that are worth offering for one that was not found: the locals,
-/// the names of this file that are in scope, and the `pub` names of the
+/// the names of this file that are in scope, and the `public` names of the
 /// prelude and of the machine module.
 fn near_names<'r>(ctx: &Ctx<'_, 'r>, text: &str) -> Vec<String> {
     let mut candidates: Vec<String> = Vec::new();

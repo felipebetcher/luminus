@@ -114,13 +114,13 @@ fn run(text: &str) -> Out {
 /// `witness` mentions the fact it asks. `Holds` is a `ghost type` over a value,
 /// and `weaken` is an erased callee that takes one by position.
 const DECLARED: &str = "\
-extern Fits: function (a: Nat, b: Nat) -> ghost Type;
-extern needs: function (a: Nat, b: Nat, fits: Fits(a, b), x: u64) -> u64;
-extern count: function (n: Nat, x: u64) -> u64;
-extern witness: function (a: Nat, b: Nat, fits: Fits(a, b), x: u64)
+external Fits: function (a: Natural, b: Natural) -> ghost Type;
+external needs: function (a: Natural, b: Natural, fits: Fits(a, b), x: u64) -> u64;
+external count: function (n: Natural, x: u64) -> u64;
+external witness: function (a: Natural, b: Natural, fits: Fits(a, b), x: u64)
     -> (got: u64, kept: fits == fits);
-Holds = ghost type (a: Nat) { Holds(b: Nat, fits: Fits(a, b)) };
-weaken = function (a: Nat, holds: Holds(a)) -> Holds(a) { holds };
+Holds = ghost type (a: Natural) { Holds(b: Natural, fits: Fits(a, b)) };
+weaken = function (a: Natural, holds: Holds(a)) -> Holds(a) { holds };
 ";
 
 /// Checks one body under the declarations.
@@ -148,7 +148,7 @@ fn refused(out: &Out, code: &str, says: &str) {
 fn a_hypothesis_of_the_type_answers_a_proposition_left_out() {
     accepted(&with(
         "\
-main = function (a: Nat, b: Nat, h: Fits(a, b), x: u64) -> u64 {
+main = function (a: Natural, b: Natural, h: Fits(a, b), x: u64) -> u64 {
     needs(x, a = a, b = b)
 };
 ",
@@ -160,14 +160,14 @@ main = function (a: Nat, b: Nat, h: Fits(a, b), x: u64) -> u64 {
 fn two_hypotheses_of_one_proposition_are_one_answer() {
     accepted(&with(
         "\
-main = function (a: Nat, b: Nat, h: Fits(a, b), k: Fits(a, b), x: u64) -> u64 {
+main = function (a: Natural, b: Natural, h: Fits(a, b), k: Fits(a, b), x: u64) -> u64 {
     needs(x, a = a, b = b)
 };
 ",
     ));
     accepted(&with(
         "\
-main = function (a: Nat, b: Nat, h: Fits(a, b), k: Fits(a, b), x: u64) -> u64 {
+main = function (a: Natural, b: Natural, h: Fits(a, b), k: Fits(a, b), x: u64) -> u64 {
     needs(x)
 };
 ",
@@ -180,7 +180,7 @@ main = function (a: Nat, b: Nat, h: Fits(a, b), k: Fits(a, b), x: u64) -> u64 {
 fn the_only_hypothesis_that_unifies_fixes_what_the_call_leaves_open() {
     accepted(&with(
         "\
-main = function (a: Nat, b: Nat, h: Fits(a, b), x: u64) -> u64 {
+main = function (a: Natural, b: Natural, h: Fits(a, b), x: u64) -> u64 {
     needs(x)
 };
 ",
@@ -193,7 +193,7 @@ main = function (a: Nat, b: Nat, h: Fits(a, b), x: u64) -> u64 {
 fn two_propositions_that_unify_are_not_chosen_between() {
     let out = with(
         "\
-main = function (a: Nat, b: Nat, c: Nat, h: Fits(a, b), k: Fits(a, c), x: u64) -> u64 {
+main = function (a: Natural, b: Natural, c: Natural, h: Fits(a, b), k: Fits(a, c), x: u64) -> u64 {
     needs(x)
 };
 ",
@@ -211,7 +211,7 @@ main = function (a: Nat, b: Nat, c: Nat, h: Fits(a, b), k: Fits(a, c), x: u64) -
 fn a_hypothesis_of_another_proposition_does_not_answer() {
     let out = with(
         "\
-main = function (a: Nat, b: Nat, h: Fits(b, a), x: u64) -> u64 {
+main = function (a: Natural, b: Natural, h: Fits(b, a), x: u64) -> u64 {
     needs(x, a = a, b = b)
 };
 ",
@@ -225,7 +225,7 @@ main = function (a: Nat, b: Nat, h: Fits(b, a), x: u64) -> u64 {
 fn a_binder_of_data_is_not_searched() {
     let out = with(
         "\
-main = function (m: Nat, x: u64) -> u64 {
+main = function (m: Natural, x: u64) -> u64 {
     count(x)
 };
 ",
@@ -239,7 +239,7 @@ main = function (m: Nat, x: u64) -> u64 {
 fn a_proposition_that_the_signature_mentions_is_not_searched() {
     let out = with(
         "\
-main = function (a: Nat, b: Nat, h: Fits(a, b), x: u64) -> u64 {
+main = function (a: Natural, b: Natural, h: Fits(a, b), x: u64) -> u64 {
     (got) = witness(x, a = a, b = b);
     got
 };
@@ -248,7 +248,7 @@ main = function (a: Nat, b: Nat, h: Fits(a, b), x: u64) -> u64 {
     refused(&out, "LUS2002", "cannot infer `fits`; write `fits = ...`");
     accepted(&with(
         "\
-main = function (a: Nat, b: Nat, h: Fits(a, b), x: u64) -> u64 {
+main = function (a: Natural, b: Natural, h: Fits(a, b), x: u64) -> u64 {
     (got) = witness(x, a = a, b = b, fits = h);
     got
 };
@@ -262,7 +262,7 @@ main = function (a: Nat, b: Nat, h: Fits(a, b), x: u64) -> u64 {
 fn a_hole_in_the_place_of_a_proposition_is_answered_the_same_way() {
     accepted(&with(
         "\
-main = function (a: Nat, h: Holds(a)) -> Holds(a) {
+main = function (a: Natural, h: Holds(a)) -> Holds(a) {
     weaken(_)
 };
 ",
@@ -274,7 +274,7 @@ main = function (a: Nat, h: Holds(a)) -> Holds(a) {
 fn a_field_left_out_of_a_tuple_value_is_answered_by_a_hypothesis() {
     accepted(&with(
         "\
-main = function (a: Nat, b: Nat, h: Fits(a, b), x: u64) -> (got: u64, fits: Fits(a, b)) {
+main = function (a: Natural, b: Natural, h: Fits(a, b), x: u64) -> (got: u64, fits: Fits(a, b)) {
     (got = x)
 };
 ",
@@ -287,8 +287,8 @@ main = function (a: Nat, b: Nat, h: Fits(a, b), x: u64) -> (got: u64, fits: Fits
 fn a_goal_form_is_decided_and_not_searched() {
     accepted(&with(
         "\
-extern below: function (a: Nat, b: Nat, le: a <= b, x: u64) -> u64;
-main = function (a: Nat, b: Nat, c: Nat, ab: a <= b, bc: b <= c, x: u64) -> u64 {
+external below: function (a: Natural, b: Natural, less_or_equal: a <= b, x: u64) -> u64;
+main = function (a: Natural, b: Natural, c: Natural, ab: a <= b, bc: b <= c, x: u64) -> u64 {
     below(x, a = a, b = c)
 };
 ",

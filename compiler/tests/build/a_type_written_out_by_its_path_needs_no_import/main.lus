@@ -6,7 +6,7 @@
 (Host, Exited, puts) = std.effects;
 
 // Two fields hold `content`, and the type of `access` names the first.
-twice = function (room: std.memory.Ref(Array(u8, 4)), content: ghost Array(u8, 4), access: std.memory.Access(room, content)) -> (access: std.memory.Access(room, content)) {
+twice = function (room: std.memory.Pointer(Array(u8, 4)), content: ghost Array(u8, 4), access: std.memory.Access(room, content)) -> (access: std.memory.Access(room, content)) {
     both: (one: ghost Array(u8, 4), two: ghost Array(u8, 4), access: std.memory.Access(room, one)) = (one = content, two = content, access = access);
     (one = x, two = y, access = a) = both;
     (access = a)
@@ -15,7 +15,7 @@ twice = function (room: std.memory.Ref(Array(u8, 4)), content: ghost Array(u8, 4
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     cells: Array(u8, 4) = [1, 2, 3, 4];
     first: ghost Array(u8, 4) = [1, 2, 3, 4];
-    twice(room = cells.ref, content = first);
+    twice(room = cells.pointer, content = first);
     puts(text = "the copied type checked");
     .Ok(value = { })
 };

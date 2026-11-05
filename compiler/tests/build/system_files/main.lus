@@ -13,7 +13,7 @@ greeting: Array(u8, 6) = [104, 101, 108, 108, 111, 10];
 write_greeting = function (done: List(Event), host: Host(done), may: Blocking, file: Descriptor, open: Open(file, .Blocking))
     -> (host: Host(append(_, done)), may, open) {
     text = greeting;
-    (result) = system.write_bytes(file, buffer = text.ref, count = 6);
+    (result) = system.write_bytes(file, buffer = text.pointer, count = 6);
     match result {
         .Ok(value = .Wrote(written)) {
             match written == 6 {
@@ -42,7 +42,7 @@ read_greeting = function (done: List(Event), host: Host(done), may: Blocking, fi
         .Error { puts(text = "no status"); }
     };
     buffer: Array(u8, 16) = [0; 16];
-    (result) = system.read_bytes(file, buffer = buffer.ref, size = 16);
+    (result) = system.read_bytes(file, buffer = buffer.pointer, size = 16);
     match result {
         .Ok(value = .Came(count)) {
             match count == 6 {

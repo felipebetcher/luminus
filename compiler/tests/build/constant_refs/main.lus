@@ -1,23 +1,23 @@
-// `.ref` of a key, of a local constant and of a field of a key: each is the
+// `.pointer` of a key, of a local constant and of a field of a key: each is the
 // address of that value in read-only static data, one place per value
 // (lang.md 2.15).
 
 (Host, exit, Exited) = std.effects;
 
-read = function (n: const u64) -> (got: u64, same: got == n) {
-    p = n.ref;
-    (got = p.deref)
+read = function (n: constant u64) -> (got: u64, same: got == n) {
+    p = n.pointer;
+    (got = p.dereference)
 };
 
 local = function (a: u64) -> (got: u64, same: got == 40) {
-    k: const u64 = 40;
-    q = k.ref;
-    (got = q.deref)
+    k: constant u64 = 40;
+    q = k.pointer;
+    (got = q.dereference)
 };
 
-right = function (pair: const (left: u64, right: u64)) -> (got: u64, same: got == pair.right) {
-    q = pair.right.ref;
-    (got = q.deref)
+right = function (pair: constant (left: u64, right: u64)) -> (got: u64, same: got == pair.right) {
+    q = pair.right.pointer;
+    (got = q.dereference)
 };
 
 main = function (host: Host(.Nil)) -> Exited {

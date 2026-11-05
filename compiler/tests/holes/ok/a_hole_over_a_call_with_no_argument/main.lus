@@ -1,16 +1,16 @@
 // `three()` is a call of a function of no parameter (lang.md 2.3), so it
-// computes to 3: `.Refl` checks against the equation, and the hole reads the
+// computes to 3: `.Reflexivity` checks against the equation, and the hole reads the
 // call as the number its body gives. `three` alone is the function and not
 // its result.
 
-pub three = function () -> Nat {
+public three = function () -> Natural {
     3
 };
 
-pub same: three() == 3 = .Refl;
+public same: three() == 3 = .Reflexivity;
 
-pub decided: three() + 1 == 4 = _;
+public decided: three() + 1 == 4 = _;
 
-pub shifted = function (n: Nat) -> n + three() == 3 + n {
+public shifted = function (n: Natural) -> n + three() == 3 + n {
     _
 };

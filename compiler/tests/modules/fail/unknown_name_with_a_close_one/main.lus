@@ -1,6 +1,6 @@
 // A name in a pattern on a module that the module does not have. LUS1004 is
 // located at the name, so the marker is on the pattern. `nw` is one edit
-// from the `pub` name `new`, so `closest` is `new` alone: `get` is three
+// from the `public` name `new`, so `closest` is `new` alone: `get` is three
 // edits away.
 
-(nw, get) = case.vec;   //~ ERROR LUS1004
+(nw, get) = case.array_list;   //~ ERROR LUS1004

@@ -9,10 +9,10 @@
 // took, as `Option(Stopped)` keeps `.None` at 253.
 
 bytes = std.bytes;
-(Ref, Part) = std.memory;
+(Pointer, Part) = std.memory;
 
 Padded = type {
-    Padded(low: u8, high: u64, next: Ref(u64)),
+    Padded(low: u8, high: u64, next: Pointer(u64)),
 };
 
 Two = type {
@@ -27,7 +27,7 @@ own = function (item: Padded) -> (n: u8, valid: bytes.Valid(Padded, bytes.to_byt
 two_numbers = function (low: u8, high: u8)
     -> bytes.Valid(u16, bytes.to_bytes((low, high), T = (low: u8, high: u8))) { _ };
 
-an_address = function (at: Ref(u64)) -> (n: u8, valid: bytes.Valid(Ref(u64), bytes.to_bytes(at))) {
+an_address = function (at: Pointer(u64)) -> (n: u8, valid: bytes.Valid(Pointer(u64), bytes.to_bytes(at))) {
     (n = 0)
 };
 
@@ -36,12 +36,12 @@ a_constructor = function (y: u16) -> bytes.Valid(Two, bytes.to_bytes(.B(y), T = 
 Error = type { A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, Other(number: i32) };
 Stopped = type { Failed(error: Error), Cancelled, TimedOut };
 
-a_none = function () -> bytes.Valid(Option(Ref(u64)), [.Init(bytes.number(n = 0)); 8]) { _ };
+a_none = function () -> bytes.Valid(Option(Pointer(u64)), [.Initialized(bytes.number(n = 0)); 8]) { _ };
 
-a_nested_none = function () -> bytes.Valid(Option(Option(u8)), [.Init(bytes.number(n = 255)), .Uninit]) { _ };
+a_nested_none = function () -> bytes.Valid(Option(Option(u8)), [.Initialized(bytes.number(n = 255)), .Uninitialized]) { _ };
 
-a_none_below_the_kept_ones = function () -> bytes.Valid(Option(Stopped), [.Init(bytes.number(n = 253)), .Uninit, .Uninit, .Uninit, .Uninit, .Uninit, .Uninit, .Uninit]) { _ };
+a_none_below_the_kept_ones = function () -> bytes.Valid(Option(Stopped), [.Initialized(bytes.number(n = 253)), .Uninitialized, .Uninitialized, .Uninitialized, .Uninitialized, .Uninitialized, .Uninitialized, .Uninitialized]) { _ };
 
-a_kept_constructor = function () -> bytes.Valid(Stopped, [.Init(bytes.number(n = 254)), .Uninit, .Uninit, .Uninit, .Uninit, .Uninit, .Uninit, .Uninit]) { _ };
+a_kept_constructor = function () -> bytes.Valid(Stopped, [.Initialized(bytes.number(n = 254)), .Uninitialized, .Uninitialized, .Uninitialized, .Uninitialized, .Uninitialized, .Uninitialized, .Uninitialized]) { _ };
 
 kept = function (item: Padded, p: Part) -> bytes.Kept(Padded, bytes.to_bytes(item), p) { _ };

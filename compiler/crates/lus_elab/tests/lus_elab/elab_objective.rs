@@ -8,26 +8,26 @@ use lus_diag::text::render_text;
 use lus_elab::{passes, top};
 
 /// The prelude, with `Objective` as the library declares it.
-const PRELUDE: &str = "pub Unit = ghost type { pub Unit };\n\
-     pub extern Objective: function (P: tracked Type) -> ghost Type;\n";
+const PRELUDE: &str = "public Unit = ghost type { public Unit };\n\
+     public external Objective: function (P: tracked Type) -> ghost Type;\n";
 
 /// The machine: `u64`.
 const MACHINE: &str = crate::machine!();
 
 /// A token that is not objective, a fact of one thread, a fact of none, the
 /// stamp, and `share`, which owes that what it takes is objective.
-const ATOMIC: &str = "pub extern View: ghost Type;\n\
-     pub extern Token: tracked Type;\n\
-     pub extern In: function (v: View) -> ghost Type;\n\
-     pub extern ViewLe: function (a: View, b: View) -> ghost Type;\n\
-     pub extern At: function (P: tracked Type, v: View) -> tracked Type;\n\
-     pub Pair = tracked type (v: View) {\n\
-     \x20   Pair(le: ViewLe(v, v), inner: At(Token, v)),\n\
+const ATOMIC: &str = "public external View: ghost Type;\n\
+     public external Token: tracked Type;\n\
+     public external In: function (v: View) -> ghost Type;\n\
+     public external ViewLe: function (a: View, b: View) -> ghost Type;\n\
+     public external At: function (P: tracked Type, v: View) -> tracked Type;\n\
+     public Pair = tracked type (v: View) {\n\
+     \x20   Pair(less_or_equal: ViewLe(v, v), inner: At(Token, v)),\n\
      };\n\
-     pub Holds = tracked type (v: View) {\n\
-     \x20   Holds(le: ViewLe(v, v), inner: Token),\n\
+     public Holds = tracked type (v: View) {\n\
+     \x20   Holds(less_or_equal: ViewLe(v, v), inner: Token),\n\
      };\n\
-     pub extern share: tracked function (P: tracked Type, objective: Objective(P), held: P)\n\
+     public external share: tracked function (P: tracked Type, objective: Objective(P), held: P)\n\
      \x20   -> (held: P);\n";
 
 /// The names of the library a test writes bare.

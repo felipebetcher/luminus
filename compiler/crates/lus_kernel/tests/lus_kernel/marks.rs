@@ -43,10 +43,10 @@ struct Fx {
     option: TypeConId,
     none: CtorId,
     some: CtorId,
-    /// `extern drop: function (t: Token) -> Unit;`, a call that takes the
+    /// `external drop: function (t: Token) -> Unit;`, a call that takes the
     /// token.
     drop: GlobalId,
-    /// `extern eat: function (t: Token) -> u64;`, a call.
+    /// `external eat: function (t: Token) -> u64;`, a call.
     eat: GlobalId,
     erased: Vec<GlobalId>,
     may_not_end: Vec<GlobalId>,
@@ -55,7 +55,7 @@ struct Fx {
 impl Fx {
     fn new() -> Fx {
         let mut b = Builder::new();
-        // u64 = Integer(.Unsigned, .W64), as `machine.lus` has it;
+        // u64 = MachineInteger(.Unsigned, .Bits64), as `machine.lus` has it;
         // Token = linear type { };
         let u64 = b.integers();
         let token_type = b.declare_type_of("Token", &[], &[], Some(Class::One));
@@ -85,12 +85,12 @@ impl Fx {
         let eq = b.declare_type("Equal", &[t, left], &[right]);
         let left_in_refl = b.var(0);
         let refl = b.declare_ctor(eq, "refl", &[], &[left_in_refl]);
-        // Nat = type Nat { zero; succ(pred: Nat); };
-        let nat = b.declare_type("Nat", &[], &[]);
+        // Natural = type Natural { zero; succ(pred: Natural); };
+        let nat = b.declare_type("Natural", &[], &[]);
         let zero = b.declare_ctor(nat, "zero", &[], &[]);
         let nat_ty = b.type_con(nat);
-        let pred = b.written(Written::None, "pred", nat_ty);
-        let succ = b.declare_ctor(nat, "succ", &[pred], &[]);
+        let pred = b.written(Written::None, "predecessor", nat_ty);
+        let succ = b.declare_ctor(nat, "successor", &[pred], &[]);
         // Pair = type { pair(first: Token, second: Token); };
         let pair = b.declare_type("Pair", &[], &[]);
         let token_ty = b.global(token);
@@ -800,7 +800,7 @@ fn a_copyable_loop_state_passed_on_twice_passes() {
 }
 
 /// `function (x: linear u64) -> u64 { loop again(a: <written> u64 = x) unbounded
-/// { again(a) } }`: the first value is counted at the class of its state.
+/// { again(a) } }`: the first value is length_field_counts_items at the class of its state.
 fn first_value(written: Written) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
     let u64 = fx.u64_ty();
@@ -1075,7 +1075,7 @@ fn a_runtime_match_on_a_runtime_boolean_passes() {
     assert_eq!(fx.check(f), Ok(()));
 }
 
-/// `function (n: Nat) -> u64 { match n { zero => 0, succ(p) => 0 } }`: `Nat`
+/// `function (n: Natural) -> u64 { match n { zero => 0, successor(p) => 0 } }`: `Natural`
 /// is of class `ghost` (`lang.md` 4.3), so this looks at an erased value.
 #[test]
 fn a_runtime_match_on_specification_data_is_refused() {
@@ -1098,10 +1098,10 @@ fn a_runtime_match_on_specification_data_is_refused() {
     assert_eq!(fx.check(f), refused(f, Why::ErasedMatch));
 }
 
-/// `Pick = type Pick(n: Nat) { small(x: u64): Pick(zero); large(x: u64, k:
-/// 0 Nat): Pick(succ(k)); }`: its indices leave one constructor at each
+/// `Pick = type Pick(n: Natural) { small(x: u64): Pick(zero); large(x: u64, k:
+/// 0 Natural): Pick(succ(k)); }`: its indices leave one constructor at each
 /// instance, so it needs no tag (`lang.md` 3.3), and its bytes tell no
-/// constructor. `function (n: ghost Nat, p: Pick(index)) -> u64 { match p { .. }
+/// constructor. `function (n: ghost Natural, p: Pick(index)) -> u64 { match p { .. }
 /// }` with `index` the variable `n` or `zero`.
 fn match_on_pick(at_zero: bool) -> (Fx, GlobalId) {
     let mut fx = Fx::new();
@@ -1225,7 +1225,7 @@ fn an_erased_definition_called_in_an_erased_one_passes() {
     assert_eq!(fx.check(user), Ok(()));
 }
 
-/// `extern ghost: ghost function (x: u64) -> u64;` and `user = function (y: u64)
+/// `external ghost: ghost function (x: u64) -> u64;` and `user = function (y: u64)
 /// -> u64 { ghost(y) }`: an erased function is mentioned in erased positions
 /// only (`lang.md` 1.2), and `ghost` takes a value with a size (`lang.md`
 /// 2.2).
@@ -1250,7 +1250,7 @@ fn a_zero_function_declaration_with_a_sized_binder_called_at_runtime_is_refused(
     assert_eq!(fx.check(user), refused(user, Why::ErasedUse));
 }
 
-/// `extern lose: ghost function (t: ghost Token) -> Unit;` and `user = function (t: 0
+/// `external lose: ghost function (t: ghost Token) -> Unit;` and `user = function (t: 0
 /// Token) -> Unit { lose(t) }`: an erased function is mentioned in erased
 /// positions only, though nothing it takes or gives has a size (`lang.md`
 /// 1.2).
@@ -1276,7 +1276,7 @@ fn a_zero_function_declaration_over_what_has_no_size_called_at_runtime_is_refuse
     assert_eq!(fx.check(user), refused(user, Why::ErasedUse));
 }
 
-/// `f = function (n: Nat) -> Nat { n };` erased, as its result says, against
+/// `f = function (n: Natural) -> Natural { n };` erased, as its result says, against
 /// the table saying it may not end: a definition that may not end runs
 /// (`lang.md` 2.8).
 #[test]
@@ -1298,7 +1298,7 @@ fn an_erased_definition_that_may_not_end_is_refused() {
 // ---- the value of a binding (`lang.md` 2.7) -------------------------------------
 
 /// `function (t: Token) -> tuple (a: u64, b: u64) { y: u64 = eat(t); (y, y)
-/// }`: the value of a binding runs once and is counted once, and its result
+/// }`: the value of a binding runs once and is length_field_counts_items once, and its result
 /// is used at the class of the binder.
 #[test]
 fn a_call_bound_at_a_copyable_type_runs_once() {
@@ -1859,7 +1859,7 @@ fn a_copyable_field_of_a_value_held_tracked_is_only_mentioned() {
 }
 
 /// `drain = tracked function (xs: <mark> List(Heap), spare: Heap) -> Heap {
-/// match xs { Nil => spare, Cons(head, tail) => join(head, merge(tail,
+/// match xs { Nil => spare, Prepend(head, tail) => join(head, merge(tail,
 /// spare)) } }`: `List` is a `0 type`, and a binder that writes `tracked`
 /// holds its fields as the table of `lang.md` 2.4 says, so the head is a
 /// token and the tail a list of them. With nothing written the binder holds
@@ -1892,7 +1892,7 @@ fn a_zero_type_held_tracked_holds_its_tokens() {
     tk.refused(drain, Why::Marks);
 }
 
-/// `f = function (heap: Heap) -> Heap { merge(Cons(heap, Nil), fresh()) }`:
+/// `f = function (heap: Heap) -> Heap { merge(Prepend(heap, Nil), fresh()) }`:
 /// building a value follows the same table. Each argument of a constructor
 /// is counted at the class its field is held at where the value is built, so
 /// the token put in a list held `tracked` is used once.

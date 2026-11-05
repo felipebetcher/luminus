@@ -20,7 +20,7 @@ soon = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, d
 
 waits = async function (file: Descriptor, open: Open(file, .NonBlocking), until: Instant) -> (timed: u8, open: Open(file, .NonBlocking)) {
     .Ready(result = got, open = back) =
-        .Request(op = .Ready(file, interest = .Readable, waits = .NonBlocking, open = open, nonblocking = .Unit), bound = .Bound(until, shielded = .No)).await;
+        .Request(operation = .Ready(file, interest = .Readable, waits = .NonBlocking, open = open, nonblocking = .Unit), bound = .Bound(until, shielded = .No)).await;
     .Error(reason = why) = got else { .Ok { (timed = 0, open = back) } };
     match why {
         .TimedOut { (timed = 1, open = back) }
@@ -42,7 +42,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Ok(value = (rt = again)) = driver.block_on(fut = waits(file = f, until, open = o), at = cell, rt = here, D = inline) else {
         .Error(reason) { .Error(reason) }
     };
-    (got = (timed = t, open = back)) = memory.move_out(at = cell.result.ref);
+    (got = (timed = t, open = back)) = memory.move_out(at = cell.result.pointer);
     match t == 1 {
         .Yes { puts(text = "the wait reached its deadline"); }
         .No { puts(text = "the wait ended another way"); }

@@ -311,14 +311,14 @@ fn a_loop_over_a_closed_array_is_checked_at_once() {
 }
 
 /// The integer types of a library of a test, as `machine.lus` declares
-/// them (`lang.md` 2.11): `u64` is a definition of `Integer`, the declared
+/// them (`lang.md` 2.11): `u64` is a definition of `MachineInteger`, the declared
 /// type the backend's table holds.
 macro_rules! machine {
     () => {
-        "pub Sign = ghost type { pub Unsigned, pub Signed };\n\
-         pub Width = ghost type { pub W8, pub W16, pub W32, pub W64 };\n\
-         pub extern Integer: function (sign: Sign, width: Width) -> free Type;\n\
-         pub u64 = Integer(.Unsigned, .W64);\n"
+        "public Sign = ghost type { public Unsigned, public Signed };\n\
+         public Width = ghost type { public Bits8, public Bits16, public Bits32, public Bits64 };\n\
+         public external MachineInteger: function (sign: Sign, width: Width) -> free Type;\n\
+         public u64 = MachineInteger(.Unsigned, .Bits64);\n"
     };
 }
 
@@ -360,13 +360,13 @@ fn codes_of(name: &str, library: &[(&str, &str)], main: &str) -> Vec<String> {
 /// and it is no type that the source wrote.
 fn the_kernel_reads_a_mark_at_each_instance() {
     let library = [
-        ("prelude.lus", "pub Unit = ghost type { pub Unit };\n"),
+        ("prelude.lus", "public Unit = ghost type { public Unit };\n"),
         ("machine.lus", machine!()),
         (
             "tokens.lus",
-            "pub extern Token: tracked Type;\n\
-             pub extern Fact: ghost Type;\n\
-             pub extern give: function (T: Type, x: tracked T) -> (y: tracked T);\n",
+            "public external Token: tracked Type;\n\
+             public external Fact: ghost Type;\n\
+             public external give: function (T: Type, x: tracked T) -> (y: tracked T);\n",
         ),
     ];
     let main = "(u64) = std.machine;\n\
@@ -389,14 +389,14 @@ fn the_kernel_reads_a_mark_at_each_instance() {
 /// in front of the `match`; on a variable the same `match` is accepted.
 fn the_kernel_checks_a_match_on_a_call_branch_by_branch() {
     let library = [
-        ("prelude.lus", "pub Unit = ghost type { pub Unit };\n"),
+        ("prelude.lus", "public Unit = ghost type { public Unit };\n"),
         ("machine.lus", machine!()),
         (
             "tokens.lus",
-            "pub extern Token: tracked Type;\n\
-             pub extern Fact: ghost Type;\n\
-             pub Side = ghost type { pub Left, pub Right };\n\
-             pub extern side: function (x: u64) -> Side;\n",
+            "public external Token: tracked Type;\n\
+             public external Fact: ghost Type;\n\
+             public Side = ghost type { public Left, public Right };\n\
+             public external side: function (x: u64) -> Side;\n",
         ),
     ];
     let main = "(u64) = std.machine;\n\
@@ -418,16 +418,16 @@ fn the_kernel_checks_a_hole_of_objective() {
     let library = [
         (
             "prelude.lus",
-            "pub Unit = ghost type { pub Unit };\n\
-             pub extern Objective: function (P: tracked Type) -> ghost Type;\n",
+            "public Unit = ghost type { public Unit };\n\
+             public external Objective: function (P: tracked Type) -> ghost Type;\n",
         ),
         ("machine.lus", machine!()),
         (
             "atomic.lus",
-            "pub extern View: ghost Type;\n\
-             pub extern Token: tracked Type;\n\
-             pub extern At: function (P: tracked Type, v: View) -> tracked Type;\n\
-             pub extern share: tracked function (P: tracked Type, objective: Objective(P), held: P)\n\
+            "public external View: ghost Type;\n\
+             public external Token: tracked Type;\n\
+             public external At: function (P: tracked Type, v: View) -> tracked Type;\n\
+             public external share: tracked function (P: tracked Type, objective: Objective(P), held: P)\n\
              \x20   -> (held: P);\n",
         ),
     ];
@@ -445,37 +445,37 @@ fn the_kernel_checks_a_hole_of_objective() {
 /// A trade, which records a bound as a `Mask` does and is what a field holds
 /// of the two: a `Mask` is never stored (`lang.md` 4.8).
 const TRADE: &str =
-    "pub extern Trade: function (Give: Type, Get: Type, bound: Nat) -> tracked Type;\n";
+    "public external Trade: function (Give: Type, Get: Type, bound: Natural) -> tracked Type;\n";
 
-/// A hole of type `Lt(depth(P), level)` is decided as one `Lt(bound, level)`
+/// A hole of type `NaturalLess(depth(P), level)` is decided as one `NaturalLess(bound, level)`
 /// for each bound that `P` reaches (`lang.md` 3.6), and its evidence holds
 /// one proof for each, in the order the type gives them.
 fn the_kernel_checks_a_hole_on_depth() {
     let library = [
         (
             "prelude.lus",
-            "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-             pub Unit = ghost type { pub Unit };\n\
-             pub Le = type (m: Nat, n: Nat) {\n\
-             \x20   pub LeRefl: Self(m, m),\n\
-             \x20   pub LeStep(k: Nat, rest: Self(m, k)): Self(m, .Succ(k)),\n\
+            "public Natural = type { public Zero, public Successor(predecessor: Self) };\n\
+             public Unit = ghost type { public Unit };\n\
+             public NaturalLessOrEqual = type (m: Natural, n: Natural) {\n\
+             \x20   public LessOrEqualReflexive: Self(m, m),\n\
+             \x20   public LessOrEqualStep(k: Natural, rest: Self(m, k)): Self(m, .Successor(k)),\n\
              };\n\
-             pub Lt = function (m: Nat, n: Nat) -> Type { .Succ(m) <= n };\n\
-             pub extern depth: function (P: Type) -> Nat;\n",
+             public NaturalLess = function (m: Natural, n: Natural) -> Type { .Successor(m) <= n };\n\
+             public external depth: function (P: Type) -> Natural;\n",
         ),
         ("machine.lus", machine!()),
         ("trade.lus", TRADE),
         (
             "invariant.lus",
             "(Trade) = std.trade;\n\
-             pub extern ThreadId: ghost Type;\n\
-             pub extern Token: tracked Type;\n\
-             pub Bound = ghost type { pub Top, pub At(level: Nat) };\n\
-             pub extern Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;\n\
-             pub Both = tracked type (t: ThreadId) {\n\
-             \x20   Both(token: Token, trade: Trade(Nat, Nat, 2)),\n\
+             public external ThreadId: ghost Type;\n\
+             public external Token: tracked Type;\n\
+             public Bound = ghost type { public Top, public At(level: Natural) };\n\
+             public external Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;\n\
+             public Both = tracked type (t: ThreadId) {\n\
+             \x20   Both(token: Token, trade: Trade(Natural, Natural, 2)),\n\
              };\n\
-             pub extern keep: tracked function (P: tracked Type, level: Nat,\n\
+             public external keep: tracked function (P: tracked Type, level: Natural,\n\
              \x20   deep: depth(P) < level, held: P) -> (held: P);\n",
         ),
     ];
@@ -498,28 +498,28 @@ fn the_kernel_checks_the_depth_of_a_type_that_holds_itself() {
     let library = [
         (
             "prelude.lus",
-            "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-             pub Unit = ghost type { pub Unit };\n\
-             pub Le = type (m: Nat, n: Nat) {\n\
-             \x20   pub LeRefl: Self(m, m),\n\
-             \x20   pub LeStep(k: Nat, rest: Self(m, k)): Self(m, .Succ(k)),\n\
+            "public Natural = type { public Zero, public Successor(predecessor: Self) };\n\
+             public Unit = ghost type { public Unit };\n\
+             public NaturalLessOrEqual = type (m: Natural, n: Natural) {\n\
+             \x20   public LessOrEqualReflexive: Self(m, m),\n\
+             \x20   public LessOrEqualStep(k: Natural, rest: Self(m, k)): Self(m, .Successor(k)),\n\
              };\n\
-             pub Lt = function (m: Nat, n: Nat) -> Type { .Succ(m) <= n };\n\
-             pub extern depth: function (P: Type) -> Nat;\n",
+             public NaturalLess = function (m: Natural, n: Natural) -> Type { .Successor(m) <= n };\n\
+             public external depth: function (P: Type) -> Natural;\n",
         ),
         ("machine.lus", machine!()),
         ("trade.lus", TRADE),
         (
             "invariant.lus",
             "(Trade) = std.trade;\n\
-             pub extern ThreadId: ghost Type;\n\
-             pub Bound = ghost type { pub Top, pub At(level: Nat) };\n\
-             pub extern Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;\n\
-             pub Far = tracked type (t: ThreadId, n: Nat) {\n\
+             public external ThreadId: ghost Type;\n\
+             public Bound = ghost type { public Top, public At(level: Natural) };\n\
+             public external Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;\n\
+             public Far = tracked type (t: ThreadId, n: Natural) {\n\
              \x20   Halt,\n\
-             \x20   Step(m: Trade(Nat, Nat, n), other: Self(t, 9)),\n\
+             \x20   Step(m: Trade(Natural, Natural, n), other: Self(t, 9)),\n\
              };\n\
-             pub extern keep: tracked function (P: tracked Type, level: Nat,\n\
+             public external keep: tracked function (P: tracked Type, level: Natural,\n\
              \x20   deep: depth(P) < level, held: P) -> (held: P);\n",
         ),
     ];
@@ -542,61 +542,61 @@ fn the_kernel_admits_what_stands_while_an_atomic_invariant_is_open() {
     let library = [
         (
             "prelude.lus",
-            "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-             pub Unit = ghost type { pub Unit };\n\
-             pub Equal = prop type (T: Type, left: T, right: T) {\n\
-             \x20   pub Refl: Self(left, left),\n\
+            "public Natural = type { public Zero, public Successor(predecessor: Self) };\n\
+             public Unit = ghost type { public Unit };\n\
+             public Equal = proposition type (T: Type, left: T, right: T) {\n\
+             \x20   public Reflexivity: Self(left, left),\n\
              };\n",
         ),
         (
             "machine.lus",
-            concat!(machine!(), "pub extern work: function (a: u64) -> u64;\n"),
+            concat!(machine!(), "public external work: function (a: u64) -> u64;\n"),
         ),
         (
             "invariant.lus",
-            "pub extern ThreadId: ghost Type;\n\
-             pub extern Name: ghost Type;\n\
-             pub Kind = ghost type {\n\
-             \x20   pub Atomic,\n\
-             \x20   pub Local(thread: ThreadId),\n\
-             \x20   pub Sequential,\n\
+            "public external ThreadId: ghost Type;\n\
+             public external Name: ghost Type;\n\
+             public Kind = ghost type {\n\
+             \x20   public Atomic,\n\
+             \x20   public Local(thread: ThreadId),\n\
+             \x20   public Sequential,\n\
              };\n\
-             pub extern Token: tracked Type;\n\
-             pub Held = tracked type { pub Held(token: Token) };\n\
-             pub Bound = ghost type { pub Top, pub At(level: Nat) };\n\
-             pub extern Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;\n\
-             pub extern Invariant: function (name: Name, kind: Kind, level: Nat) -> ghost Type;\n\
-             pub extern Opened: function (name: Name, kind: Kind, thread: ThreadId, bound: Bound)\n\
+             public external Token: tracked Type;\n\
+             public Held = tracked type { public Held(token: Token) };\n\
+             public Bound = ghost type { public Top, public At(level: Natural) };\n\
+             public external Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;\n\
+             public external Invariant: function (name: Name, kind: Kind, level: Natural) -> ghost Type;\n\
+             public external Opened: function (name: Name, kind: Kind, thread: ThreadId, bound: Bound)\n\
              \x20   -> tracked Type;\n\
-             pub extern open: tracked function (\n\
-             \x20   name: Name, kind: Kind, level: Nat, thread: ThreadId, bound: Bound,\n\
+             public external open: tracked function (\n\
+             \x20   name: Name, kind: Kind, level: Natural, thread: ThreadId, bound: Bound,\n\
              \x20   handle: Invariant(name, kind, level), mask: Mask(thread, bound),\n\
              ) -> (inside: Token, opened: Opened(name, kind, thread, bound),\n\
              \x20     mask: Mask(thread, .At(level)));\n\
-             pub extern close: tracked function (\n\
-             \x20   name: Name, kind: Kind, level: Nat, thread: ThreadId, bound: Bound,\n\
+             public external close: tracked function (\n\
+             \x20   name: Name, kind: Kind, level: Natural, thread: ThreadId, bound: Bound,\n\
              \x20   handle: Invariant(name, kind, level),\n\
              \x20   opened: Opened(name, kind, thread, bound),\n\
              \x20   inside: Token, mask: Mask(thread, .At(level)),\n\
              ) -> (mask: Mask(thread, bound));\n\
-             pub extern step: tracked function (inside: Token) -> (inside: Token);\n\
-             pub extern wrap: tracked function (inside: Token) -> (held: Held);\n",
+             public external step: tracked function (inside: Token) -> (inside: Token);\n\
+             public external wrap: tracked function (inside: Token) -> (held: Held);\n",
         ),
         (
             "atomic.lus",
             "(Token) = std.invariant;\n\
-             pub extern load: function (at: u64, inside: Token) -> (value: u64, inside: Token);\n\
-             pub extern store: function (at: u64, value: u64, inside: Token)\n\
+             public external load: function (at: u64, inside: Token) -> (value: u64, inside: Token);\n\
+             public external store: function (at: u64, value: u64, inside: Token)\n\
              \x20   -> (inside: Token);\n",
         ),
         (
             "prophecy.lus",
-            "pub extern Prophecy: tracked Type;\n\
-             pub extern resolve: function (value: u64, prophecy: Prophecy)\n\
+            "public external Prophecy: tracked Type;\n\
+             public external resolve: function (value: u64, prophecy: Prophecy)\n\
              \x20   -> (prophecy: Prophecy);\n",
         ),
     ];
-    let names = "(Nat, Equal) = std.prelude;\n\
+    let names = "(Natural, Equal) = std.prelude;\n\
          (u64, work) = std.machine;\n\
          (ThreadId, Name, Token, Held, Bound, Mask, Invariant, Opened, open, close, step, wrap)\n\
          \x20   = std.invariant;\n\
@@ -605,15 +605,15 @@ fn the_kernel_admits_what_stands_while_an_atomic_invariant_is_open() {
     let read = |second: &str| {
         format!(
             "{names}\
-             read = function (cell: u64, name: Name, level: Nat, thread: ThreadId, bound: Bound,\n\
+             read = function (cell: u64, name: Name, level: Natural, thread: ThreadId, bound: Bound,\n\
              \x20   shared: Invariant(name, .Atomic, level), top: Mask(thread, bound),\n\
              \x20   same: cell == cell, prophecy: Prophecy)\n\
              \x20   -> (value: u64, told: Prophecy, mask: Mask(thread, bound)) {{\n\
              \x20   first = work(a = cell);\n\
              \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
              \x20   (inside = stepped) = step(inside = held);\n\
-             \x20   .Refl = same;\n\
-             \x20   depth: Nat = level;\n\
+             \x20   .Reflexivity = same;\n\
+             \x20   depth: Natural = level;\n\
              \x20   (held = wrapped) = wrap(inside = stepped);\n\
              \x20   .Held(token = inner) = wrapped;\n\
              \x20   (value = found, inside = after) = load(at = first, inside = inner);\n\
@@ -638,24 +638,24 @@ const MASKS: [(&str, &str); 4] = [
     ("machine.lus", machine!()),
     (
         "prelude.lus",
-        "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-         pub Unit = ghost type { pub Unit };\n\
-         pub List = ghost type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };\n",
+        "public Natural = type { public Zero, public Successor(predecessor: Self) };\n\
+         public Unit = ghost type { public Unit };\n\
+         public List = ghost type (T: Type) { public Nil, public Prepend(head: T, tail: Self(T)) };\n",
     ),
     (
         "effects.lus",
         "(List) = std.prelude;\n\
-         pub Event = ghost type { pub Slept };\n\
-         pub extern Host: function (done: List(Event)) -> tracked Type;\n",
+         public Event = ghost type { public Slept };\n\
+         public external Host: function (done: List(Event)) -> tracked Type;\n",
     ),
     (
         "invariant.lus",
-        "(Nat) = std.prelude;\n\
-         pub extern ThreadId: ghost Type;\n\
-         pub extern first: ThreadId;\n\
-         pub Bound = ghost type { pub Top, pub At(level: Nat) };\n\
-         pub extern Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;\n\
-         pub extern pass: tracked function (thread: ThreadId, bound: Bound, mask: Mask(thread, bound))\n\
+        "(Natural) = std.prelude;\n\
+         public external ThreadId: ghost Type;\n\
+         public external first: ThreadId;\n\
+         public Bound = ghost type { public Top, public At(level: Natural) };\n\
+         public external Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;\n\
+         public external pass: tracked function (thread: ThreadId, bound: Bound, mask: Mask(thread, bound))\n\
          \x20   -> (mask);\n",
     ),
 ];
@@ -719,9 +719,9 @@ fn accepted_over_the_library(name: &'static str, main: &'static str) {
 /// that hole proves and not the scope around it.
 fn the_kernel_checks_three_hundred_holes_of_one_function() {
     let mut main =
-        String::from("steps = function (start: u64, small: nat(start) < 1000) -> u64 {\n");
+        String::from("steps = function (start: u64, small: natural(start) < 1000) -> u64 {\n");
     for at in 1..=300 {
-        main.push_str(&format!("    p{at}: nat(start) < {} = _;\n", 1000 + at));
+        main.push_str(&format!("    p{at}: natural(start) < {} = _;\n", 1000 + at));
     }
     main.push_str("    start\n};\n");
     let codes =
@@ -729,74 +729,74 @@ fn the_kernel_checks_three_hundred_holes_of_one_function() {
     assert_eq!(codes, Vec::<String>::new());
 }
 
-/// `nat(x)` and `int(x)` of a literal are that literal as a `Nat` and as an
-/// `Int`, at every width and at either sign (`lang.md` 2.11): each equation
-/// holds by `.Refl`, for the kernel as for the checker.
+/// `natural(x)` and `integer(x)` of a literal are that literal as a `Natural` and as an
+/// `Integer`, at every width and at either sign (`lang.md` 2.11): each equation
+/// holds by `.Reflexivity`, for the kernel as for the checker.
 fn the_kernel_reads_nat_and_int_of_a_literal() {
     accepted_over_the_library(
         "literal_values",
-        "byte: nat(5, width = .W8) == 5 = .Refl;\n\
-         short: nat(65535, width = .W16) == 65535 = .Refl;\n\
-         word: nat(4294967295, width = .W32) == 4294967295 = .Refl;\n\
-         long: nat(18446744073709551615, width = .W64) == 18446744073709551615 = .Refl;\n\
-         minus: int(-5, sign = .Signed, width = .W8) == -5 = .Refl;\n\
-         lowest: int(-9223372036854775808, sign = .Signed, width = .W64) == int_low(.W64)\n\
-         \x20   = .Refl;\n\
-         plus: int(7, sign = .Unsigned, width = .W16) == 7 = .Refl;\n\
-         same: int(7, sign = .Unsigned, width = .W16) == .NonNeg(nat(7, width = .W16))\n\
-         \x20   = .Refl;\n",
+        "byte: natural(5, width = .Bits8) == 5 = .Reflexivity;\n\
+         short: natural(65535, width = .Bits16) == 65535 = .Reflexivity;\n\
+         word: natural(4294967295, width = .Bits32) == 4294967295 = .Reflexivity;\n\
+         long: natural(18446744073709551615, width = .Bits64) == 18446744073709551615 = .Reflexivity;\n\
+         minus: integer(-5, sign = .Signed, width = .Bits8) == -5 = .Reflexivity;\n\
+         lowest: integer(-9223372036854775808, sign = .Signed, width = .Bits64) == integer_low(.Bits64)\n\
+         \x20   = .Reflexivity;\n\
+         plus: integer(7, sign = .Unsigned, width = .Bits16) == 7 = .Reflexivity;\n\
+         same: integer(7, sign = .Unsigned, width = .Bits16) == .NonNeg(natural(7, width = .Bits16))\n\
+         \x20   = .Reflexivity;\n",
     );
 }
 
 /// Closed numbers compute in binary (`lang.md` 2.11): `power_of_two` of the bits
-/// of a width is one number, and a difference of two `Int` far from zero
+/// of a width is one number, and a difference of two `Integer` far from zero
 /// is one step.
 fn the_kernel_computes_closed_numbers_in_binary() {
     accepted_over_the_library(
         "closed_numbers",
-        "top: pow2(bits(.W64)) == 18446744073709551616 = .Refl;\n\
-         high: int_high(.W64) == 9223372036854775808 = .Refl;\n\
-         far: int_sub(.NonNeg(5), .NonNeg(18446744073709551616)) == .Neg(18446744073709551610) = .Refl;\n\
-         product: mul(40, 40) == 1600 = .Refl;\n\
-         quotient: div(1000, 3) == 333 = .Refl;\n\
-         remainder: rem(1000, 3) == 1 = .Refl;\n\
-         bits_of: bitwise(.Xor, 8, 202, 15) == 197 = .Refl;\n",
+        "top: pow2(bits(.Bits64)) == 18446744073709551616 = .Reflexivity;\n\
+         high: integer_high(.Bits64) == 9223372036854775808 = .Reflexivity;\n\
+         far: integer_difference(.NonNeg(5), .NonNeg(18446744073709551616)) == .Neg(18446744073709551610) = .Reflexivity;\n\
+         product: natural_product(40, 40) == 1600 = .Reflexivity;\n\
+         quotient: div(1000, 3) == 333 = .Reflexivity;\n\
+         remainder: rem(1000, 3) == 1 = .Reflexivity;\n\
+         bits_of: bitwise(.Xor, 8, 202, 15) == 197 = .Reflexivity;\n",
     );
 }
 
-/// `eq` and `lt` on two literals are one side of their `Decision` (`lang.md`
+/// `equal` and `less` on two literals are one side of their `Decision` (`lang.md`
 /// 2.11), so a `match` on one takes its branch: each way, and by the
 /// values on a signed type.
 fn the_kernel_takes_the_branch_of_a_comparison_of_two_literals() {
     accepted_over_the_library(
         "literal_comparisons",
-        "zero = function (v: u8) -> Nat { match eq(a = v, b = 0) { .Yes { 1 } .No { 2 } } };\n\
-         equal: zero(0) == 1 = .Refl;\n\
-         other: zero(3) == 2 = .Refl;\n\
-         negative = function (v: i8) -> Nat {\n\
-         \x20   match lt(a = v, b = 0) { .Yes { 1 } .No { 2 } }\n\
+        "zero = function (v: u8) -> Natural { match equal(a = v, b = 0) { .Yes { 1 } .No { 2 } } };\n\
+         equal: zero(0) == 1 = .Reflexivity;\n\
+         other: zero(3) == 2 = .Reflexivity;\n\
+         negative = function (v: i8) -> Natural {\n\
+         \x20   match less(a = v, b = 0) { .Yes { 1 } .No { 2 } }\n\
          };\n\
-         below: negative(-1) == 1 = .Refl;\n\
-         above: negative(0) == 2 = .Refl;\n",
+         below: negative(-1) == 1 = .Reflexivity;\n\
+         above: negative(0) == 2 = .Reflexivity;\n",
     );
 }
 
 /// An operation on two literals of one type reduces to the value its
 /// equation names (`lang.md` 2.11, 2.15): the sum, the product and the bits
-/// are literals, and `.Refl` proves what each is.
+/// are literals, and `.Reflexivity` proves what each is.
 fn the_kernel_reduces_an_operation_on_two_literals() {
     accepted_over_the_library(
         "literal_operations",
-        "sum = function (v: u8, w: u8, room: nat(v) + nat(w) < 256) -> Nat {\n\
-         \x20   add_exact(a = v, b = w).sum\n\
+        "sum = function (v: u8, w: u8, room: natural(v) + natural(w) < 256) -> Natural {\n\
+         \x20   machine_integer_sum(a = v, b = w).sum\n\
          };\n\
-         seven: sum(3, 4, _) == 7 = .Refl;\n\
-         product = function (v: u32, w: u32, room: v * w < pow2(32)) -> Nat {\n\
-         \x20   mul_exact(a = v, b = w).product\n\
+         seven: sum(3, 4, _) == 7 = .Reflexivity;\n\
+         product = function (v: u32, w: u32, room: v * w < pow2(32)) -> Natural {\n\
+         \x20   machine_integer_product(a = v, b = w).product\n\
          };\n\
-         million: product(1000, 1000, _) == 1000000 = .Refl;\n\
-         mixed = function (v: u8, w: u8) -> Nat { xor(a = v, b = w).result };\n\
-         bits_of: mixed(202, 15) == 197 = .Refl;\n",
+         million: product(1000, 1000, _) == 1000000 = .Reflexivity;\n\
+         mixed = function (v: u8, w: u8) -> Natural { xor(a = v, b = w).result };\n\
+         bits_of: mixed(202, 15) == 197 = .Reflexivity;\n",
     );
 }
 
@@ -806,17 +806,17 @@ fn the_kernel_reduces_an_operation_on_two_literals() {
 fn the_kernel_takes_the_branch_of_a_checked_form_on_two_literals() {
     accepted_over_the_library(
         "literal_checked_forms",
-        "sum = function (v: u8, w: u8) -> Nat {\n\
+        "sum = function (v: u8, w: u8) -> Natural {\n\
          \x20   match add_checked(a = v, b = w) { .Ok { 1 } .Error { 2 } }\n\
          };\n\
-         fits: sum(200, 55) == 1 = .Refl;\n\
-         misses: sum(250, 15) == 2 = .Refl;\n\
-         quotient = function (v: i8, w: i8) -> Nat {\n\
+         fits: sum(200, 55) == 1 = .Reflexivity;\n\
+         misses: sum(250, 15) == 2 = .Reflexivity;\n\
+         quotient = function (v: i8, w: i8) -> Natural {\n\
          \x20   match div_checked(a = v, b = w) { .Ok { 1 } .Error { 2 } }\n\
          };\n\
-         divides: quotient(-7, 2) == 1 = .Refl;\n\
-         by_zero: quotient(-7, 0) == 2 = .Refl;\n\
-         lowest: quotient(-128, -1) == 2 = .Refl;\n",
+         divides: quotient(-7, 2) == 1 = .Reflexivity;\n\
+         by_zero: quotient(-7, 0) == 2 = .Reflexivity;\n\
+         lowest: quotient(-128, -1) == 2 = .Reflexivity;\n",
     );
 }
 
@@ -830,16 +830,16 @@ fn the_kernel_names_a_literal_through_its_cast() {
     accepted_over_the_library(
         "literal_cast",
         "memory = std.memory;\n\
-         items = function (n: Nat, same: n == 2, a: u64) -> u64 {\n\
+         items = function (n: Natural, same: n == 2, a: u64) -> u64 {\n\
          \x20   cells: Array(u64, n) = [a, a];\n\
          \x20   a\n\
          };\n\
-         repeated = function (n: Nat, same: n == 2, a: u64) -> u64 {\n\
+         repeated = function (n: Natural, same: n == 2, a: u64) -> u64 {\n\
          \x20   cells: Array(u64, n) = [a; 2];\n\
          \x20   a\n\
          };\n\
          Tag = type (T: Type, item: T) { Tag(width: u64) };\n\
-         tagged = function (T: Type, item: ghost T, n: Nat, same: n == 2, t: Tag(item)) -> u64 {\n\
+         tagged = function (T: Type, item: ghost T, n: Natural, same: n == 2, t: Tag(item)) -> u64 {\n\
          \x20   cells: Array(Tag(item), n) = [t, t];\n\
          \x20   t.width\n\
          };\n",
@@ -848,46 +848,46 @@ fn the_kernel_names_a_literal_through_its_cast() {
 
 /// A sum of two integers owes that it is below `power_of_two` of the bits of its
 /// width (`lang.md` 2.12). The kernel reads that bound as a closed number
-/// at every width, and the `nat_op` of the goal as the sum it names, so the
+/// at every width, and the `natural_operation` of the goal as the sum it names, so the
 /// certificate of the hole checks: at 64 bits as at 8.
 fn the_kernel_checks_that_a_sum_fits_at_every_width() {
     accepted_over_the_library(
         "sums_that_fit",
-        "long = function (x: u64, y: u64, room: nat(x) + nat(y) < 100) -> u64 {\n\
+        "long = function (x: u64, y: u64, room: natural(x) + natural(y) < 100) -> u64 {\n\
          \x20   x + y\n\
          };\n\
-         byte = function (x: u8, y: u8, room: nat(x) + nat(y) < 100) -> u8 {\n\
+         byte = function (x: u8, y: u8, room: natural(x) + natural(y) < 100) -> u8 {\n\
          \x20   x + y\n\
          };\n\
-         gap = function (x: u64, y: u64, ordered: nat(y) <= nat(x)) -> u64 {\n\
+         gap = function (x: u64, y: u64, ordered: natural(y) <= natural(x)) -> u64 {\n\
          \x20   x - y\n\
          };\n",
     );
 }
 
-/// The order of a signed type is `IntLt` of the two values (`lang.md`
-/// 2.12), and `int(x)` has the bounds of its type (`lang.md` 3.1). The
-/// kernel reads the order where its call stands, and each `int(x)` as one
+/// The order of a signed type is `MachineIntegerLess` of the two values (`lang.md`
+/// 2.12), and `integer(x)` has the bounds of its type (`lang.md` 3.1). The
+/// kernel reads the order where its call stands, and each `integer(x)` as one
 /// unknown, so the certificates of the two laws of an order check, and so
 /// does one that needs the bounds.
 fn the_kernel_checks_the_order_of_a_signed_type() {
     accepted_over_the_library(
         "signed_order",
         "(Ord) = std.ord;\n\
-         mine: Ord(i8) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });\n\
-         chain = function (a: i32, b: i32, c: i32, ab: int(a) < int(b),\n\
-         \x20   bc: int(b) <= int(c)) -> Unit {\n\
-         \x20   ac: int(a) < int(c) = _;\n\
+         mine: Ord(i8) = .Ord(less = function (a, b) { a < b }, equal = function (a, b) { a == b });\n\
+         chain = function (a: i32, b: i32, c: i32, ab: integer(a) < integer(b),\n\
+         \x20   bc: integer(b) <= integer(c)) -> Unit {\n\
+         \x20   ac: integer(a) < integer(c) = _;\n\
          \x20   .Unit\n\
          };\n\
          bounds = function (x: i64) -> Unit {\n\
-         \x20   low: int_low(.W64) <= x = _;\n\
-         \x20   high: x < int_high(.W64) = _;\n\
+         \x20   low: integer_low(.Bits64) <= x = _;\n\
+         \x20   high: x < integer_high(.Bits64) = _;\n\
          \x20   .Unit\n\
          };\n\
          unsigned = function (x: u16) -> Unit {\n\
-         \x20   same: int(x) == .NonNeg(x) = _;\n\
-         \x20   high: int(x) < 65536 = _;\n\
+         \x20   same: integer(x) == .NonNeg(x) = _;\n\
+         \x20   high: integer(x) < 65536 = _;\n\
          \x20   .Unit\n\
          };\n",
     );
@@ -895,21 +895,21 @@ fn the_kernel_checks_the_order_of_a_signed_type() {
 
 /// A sum of two signed integers owes that it is not below the lowest value
 /// of its type and is below one past the highest (`lang.md` 2.12). The
-/// kernel reads the `int_op` of each goal as the sum it names, over the
+/// kernel reads the `integer_operation` of each goal as the sum it names, over the
 /// two values and their hypotheses.
 fn the_kernel_checks_that_a_signed_sum_fits() {
     accepted_over_the_library(
         "signed_sum",
         "sum = function (\n\
          \x20   x: i8, y: i8,\n\
-         \x20   x_low: -10 <= int(x), x_high: int(x) <= 10,\n\
-         \x20   y_low: -10 <= int(y), y_high: int(y) <= 10,\n\
+         \x20   x_low: -10 <= integer(x), x_high: integer(x) <= 10,\n\
+         \x20   y_low: -10 <= integer(y), y_high: integer(y) <= 10,\n\
          ) -> i8 {\n\
          \x20   x + y\n\
          };\n\
-         scaled = function (x: i32, low: -1000 <= int(x), high: int(x) <= 1000) -> i32 {\n\
+         scaled = function (x: i32, low: -1000 <= integer(x), high: integer(x) <= 1000) -> i32 {\n\
          \x20   by = x * -5;\n\
-         \x20   bound: -5000 <= int(by) = _;\n\
+         \x20   bound: -5000 <= integer(by) = _;\n\
          \x20   by\n\
          };\n",
     );
@@ -924,7 +924,7 @@ fn the_kernel_checks_a_quotient_by_a_literal() {
         "quotients",
         "half = function (x: u64) -> u64 {\n\
          \x20   h = x / 2;\n\
-         \x20   below: nat(h) <= nat(x) = _;\n\
+         \x20   below: natural(h) <= natural(x) = _;\n\
          \x20   h\n\
          };\n\
          third = function (x: u32) -> u32 {\n\
@@ -934,33 +934,33 @@ fn the_kernel_checks_a_quotient_by_a_literal() {
          };\n\
          rest = function (x: u32) -> u32 {\n\
          \x20   r = x % 8;\n\
-         \x20   below: nat(r) < 8 = _;\n\
+         \x20   below: natural(r) < 8 = _;\n\
          \x20   r\n\
          };\n\
          signed_half = function (x: i16) -> i16 {\n\
          \x20   h = x / 2;\n\
-         \x20   low: -16384 <= int(h) = _;\n\
-         \x20   high: int(h) <= 16383 = _;\n\
+         \x20   low: -16384 <= integer(h) = _;\n\
+         \x20   high: integer(h) <= 16383 = _;\n\
          \x20   h\n\
          };\n\
          signed_third = function (x: i16) -> i16 {\n\
          \x20   q = x / -3;\n\
-         \x20   low: -10922 <= int(q) = _;\n\
-         \x20   high: int(q) <= 10922 = _;\n\
+         \x20   low: -10922 <= integer(q) = _;\n\
+         \x20   high: integer(q) <= 10922 = _;\n\
          \x20   q\n\
          };\n\
          signed_rest = function (x: i16) -> i16 {\n\
          \x20   r = x % 4;\n\
-         \x20   low: -3 <= int(r) = _;\n\
-         \x20   high: int(r) <= 3 = _;\n\
+         \x20   low: -3 <= integer(r) = _;\n\
+         \x20   high: integer(r) <= 3 = _;\n\
          \x20   r\n\
          };\n\
          shifted = function (x: i32) -> i32 {\n\
          \x20   (result = h) = shift_right(a = x, b = 3);\n\
-         \x20   low: -268435456 <= int(h) = _;\n\
+         \x20   low: -268435456 <= integer(h) = _;\n\
          \x20   h\n\
          };\n\
-         floored = function (x: Int, at: -7 <= x) -> Unit {\n\
+         floored = function (x: Integer, at: -7 <= x) -> Unit {\n\
          \x20   low: -4 <= int_floor(x, 2) = _;\n\
          \x20   bit: int_mod(x, 2) < 2 = _;\n\
          \x20   whole: int_floor(x, 2) * 2 + .NonNeg(int_mod(x, 2)) == x = _;\n\
@@ -975,14 +975,14 @@ fn the_kernel_checks_a_quotient_by_a_literal() {
 fn the_kernel_checks_a_sum_with_a_difference() {
     accepted_over_the_library(
         "sum_with_difference",
-        "back = function (lower: u64, upper: u64, low: nat(lower) < nat(upper)) -> u64 {\n\
+        "back = function (lower: u64, upper: u64, low: natural(lower) < natural(upper)) -> u64 {\n\
          \x20   w = upper - lower;\n\
          \x20   lower + w\n\
          };\n\
-         middle = function (lower: u64, upper: u64, low: nat(lower) < nat(upper)) -> u64 {\n\
+         middle = function (lower: u64, upper: u64, low: natural(lower) < natural(upper)) -> u64 {\n\
          \x20   w = upper - lower;\n\
          \x20   m = lower + w / 2;\n\
-         \x20   below: nat(m) < nat(upper) = _;\n\
+         \x20   below: natural(m) < natural(upper) = _;\n\
          \x20   m\n\
          };\n",
     );
@@ -995,38 +995,38 @@ fn the_kernel_checks_a_sum_with_a_difference() {
 fn the_kernel_reads_the_parameters_of_a_goal_after_the_hypotheses() {
     accepted_over_the_library(
         "parameters_of_a_goal",
-        "pub third = function (x: u16, small: nat(x) < 100) -> u16 { x / 3 };\n\
-         pub padded = function (x: u16, small: nat(x) < 100, pad: u16) -> u16 { x / 3 };\n\
-         pub differ = function (\n\
-         \x20   x: u16, y: u16, d: u16, other: x != y, nz: nat(d) != 0,\n\
+        "public third = function (x: u16, small: natural(x) < 100) -> u16 { x / 3 };\n\
+         public padded = function (x: u16, small: natural(x) < 100, pad: u16) -> u16 { x / 3 };\n\
+         public differ = function (\n\
+         \x20   x: u16, y: u16, d: u16, other: x != y, nz: natural(d) != 0,\n\
          ) -> u16 { x / d };\n\
-         pub equal = function (x: u16, y: u16, same: x == y, above: 0 < nat(y)) -> u16 {\n\
+         public equal = function (x: u16, y: u16, same: x == y, above: 0 < natural(y)) -> u16 {\n\
          \x20   7 / x\n\
          };\n\
-         kept: function (n: Nat, p: n < 3) -> n < 5 = _;\n",
+         kept: function (n: Natural, p: n < 3) -> n < 5 = _;\n",
     );
 }
 
 /// Two `decided` terms with the same goal are the same term, wherever each
 /// was decided (`lang.md` 3.1). The read decides its bound under the scope
 /// of the result, and the `_` of `any_bound` is decided one line before,
-/// under a scope with one name less: both prove `Lt(nat(i),
+/// under a scope with one name less: both prove `NaturalLess(natural(i),
 /// length(items))`, and that is what closes `same`.
 fn the_kernel_reads_two_holes_of_one_goal_under_two_scopes_as_one_term() {
     accepted_over_the_library(
         "one_goal_two_scopes",
-        "(Ref, Access) = std.memory;\n\
+        "(Pointer, Access) = std.memory;\n\
          \n\
          get = function (\n\
          \x20   T: free Type,\n\
          \x20   solid: Solid(T),\n\
          \x20   items: List(T),\n\
-         \x20   values: Ref(Array(T, length(items))),\n\
+         \x20   values: Pointer(Array(T, length(items))),\n\
          \x20   read: Access(values, items, part = _),\n\
          \x20   i: u64,\n\
          \x20   ok: i < length(items),\n\
          ) -> (got: T, same: got == nth(items, i, ok), read) {\n\
-         \x20   any_bound = nth_same(items, i, ok, _);\n\
+         \x20   any_bound = element_ignores_bound_proof(items, i, ok, _);\n\
          \x20   (got = values[i])\n\
          };\n",
     );
@@ -1040,21 +1040,21 @@ fn two_holes_whose_goals_differ_close_nothing() {
     let codes = lus_testkit::with_big_stack(|| {
         codes_over_the_library(
             "two_goals_one_read",
-            "(Ref, Access) = std.memory;\n\
+            "(Pointer, Access) = std.memory;\n\
              \n\
              get = function (\n\
              \x20   T: free Type,\n\
              \x20   solid: Solid(T),\n\
          \x20   solid: Solid(T),\n\
              \x20   items: List(T),\n\
-             \x20   values: Ref(Array(T, length(items))),\n\
+             \x20   values: Pointer(Array(T, length(items))),\n\
              \x20   read: Access(values, items, part = _),\n\
              \x20   i: u64,\n\
              \x20   j: u64,\n\
              \x20   ok: i < length(items),\n\
              \x20   other: j < length(items),\n\
              ) -> (got: T, same: got == nth(items, j, other), read) {\n\
-             \x20   any_bound = nth_same(items, j, other, _);\n\
+             \x20   any_bound = element_ignores_bound_proof(items, j, other, _);\n\
              \x20   (got = values[i])\n\
              };\n",
         )
@@ -1069,13 +1069,13 @@ fn two_holes_whose_goals_differ_close_nothing() {
 fn the_kernel_reads_the_goal_of_a_hole_under_what_a_match_refined() {
     accepted_over_the_library(
         "two_reads_one_access",
-        "(Ref, Access) = std.memory;\n\
+        "(Pointer, Access) = std.memory;\n\
          \n\
-         pub two = function (\n\
+         public two = function (\n\
          \x20   T: free Type,\n\
          \x20   solid: Solid(T),\n\
          \x20   items: List(T),\n\
-         \x20   values: Ref(Array(T, length(items))),\n\
+         \x20   values: Pointer(Array(T, length(items))),\n\
          \x20   read: Access(values, items, part = _),\n\
          \x20   i: u64,\n\
          \x20   j: u64,\n\
@@ -1088,39 +1088,39 @@ fn the_kernel_reads_the_goal_of_a_hole_under_what_a_match_refined() {
 }
 
 /// A record with a parameter left out and an array behind one of its
-/// fields, as `Vec` of the library is.
+/// fields, as `ArrayList` of the library is.
 const STACK: &str = "\
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
-pub Stack = type (items: List(u64)) {
+public Stack = type (items: List(u64)) {
     Stack(
-        len: u64,
-        cap: u64,
-        buf: Ref(Array(u64, cap)),
-        len_ok: len == length(items),
-        cap_ok: nat(len) <= nat(cap),
-        buf_access: Access(buf, append(contents(items), [.Uninit; sub(cap, len)])),
+        count: u64,
+        capacity: u64,
+        buffer: Pointer(Array(u64, capacity)),
+        length_ok: count == length(items),
+        capacity_ok: natural(count) <= natural(capacity),
+        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; sub(capacity, count)])),
     ),
 };
 ";
 
 /// The erased fields of a record in scope are hypotheses (`lang.md` 3.1).
 /// The cut of the access to a `Stack` gives the access to its block, whose
-/// content is as long as the block only by `held.len_ok` and `held.cap_ok`
+/// content is as long as the block only by `held.length_ok` and `held.capacity_ok`
 /// (2.10): the kernel reads them through the path.
 fn the_kernel_reads_the_erased_fields_of_a_record_in_scope() {
     let size = format!(
         "{STACK}\n\
-         pub size = function (s: Ref(Stack), held: ghost Stack, read: Access(s, held, part = _))\n\
+         public size = function (s: Pointer(Stack), held: ghost Stack, read: Access(s, held, part = _))\n\
          \x20   -> (count: u64, read) {{\n\
-         \x20   (count = s.len)\n\
+         \x20   (count = s.count)\n\
          }};\n"
     );
     let clear = format!(
         "{STACK}\n\
-         pub clear = function (s: Ref(Stack), held: ghost Stack, access: Access(s, held))\n\
+         public clear = function (s: Pointer(Stack), held: ghost Stack, access: Access(s, held))\n\
          \x20   -> (after: ghost Stack(.Nil), access: Access(s, after)) {{\n\
-         \x20   mut s.len = 0;\n\
+         \x20   mutable s.count = 0;\n\
          }};\n"
     );
     for (name, main) in [("stack_size", size), ("stack_clear", clear)] {
@@ -1136,21 +1136,21 @@ fn the_kernel_reads_the_erased_fields_of_a_record_in_scope() {
 fn an_alloca_is_the_cell_of_a_local_that_ends_with_its_block() {
     accepted_over_the_library(
         "alloca_ends_with_its_block",
-        "(alloca, Ref) = std.memory;\n\
-         pub bound = function (n: u64) -> u64 {\n\
+        "(alloca, Pointer) = std.memory;\n\
+         public bound = function (n: u64) -> u64 {\n\
          \x20   (at, access) = alloca(count = n, T = u64);\n\
          \x20   n\n\
          };\n\
-         pub statement = function (n: u64) -> u64 {\n\
+         public statement = function (n: u64) -> u64 {\n\
          \x20   alloca(count = n / 2, T = u64);\n\
          \x20   n\n\
          };\n\
-         pub written = function (n: u64, some: 0 < nat(n)) -> u64 {\n\
+         public written = function (n: u64, some: 0 < natural(n)) -> u64 {\n\
          \x20   (at) = alloca(count = n, T = u64);\n\
-         \x20   mut at[0] = 7;\n\
+         \x20   mutable at[0] = 7;\n\
          \x20   at[0]\n\
          };\n\
-         pub branch = function (n: u64) -> u64 {\n\
+         public branch = function (n: u64) -> u64 {\n\
          \x20   match n == 0 {\n\
          \x20       .Yes { 0 }\n\
          \x20       .No {\n\
@@ -1159,13 +1159,13 @@ fn an_alloca_is_the_cell_of_a_local_that_ends_with_its_block() {
          \x20       }\n\
          \x20   }\n\
          };\n\
-         pub outlives = function (n: u64) -> Ref(Array(u64, n)) {\n\
+         public outlives = function (n: u64) -> Pointer(Array(u64, n)) {\n\
          \x20   alloca(count = n, T = u64).at\n\
          };\n",
     );
 }
 
-/// The core of an `alloca` is the cell of a local of `Array(T, nat(count))`
+/// The core of an `alloca` is the cell of a local of `Array(T, natural(count))`
 /// and its end, and no call of the extern (`lang.md` 4.2).
 fn the_core_of_an_alloca_is_a_cell_and_its_end() {
     let std = lus_testkit::repo_root().join("std");
@@ -1173,7 +1173,7 @@ fn the_core_of_an_alloca_is_a_cell_and_its_end() {
     std::fs::create_dir_all(&dir).expect("a directory for the file");
     let path = dir.join("main.lus");
     let main = "(alloca) = std.memory;\n\
-                pub bound = function (n: u64) -> u64 {\n\
+                public bound = function (n: u64) -> u64 {\n\
                 \x20   (at, access) = alloca(count = n, T = u64);\n\
                 \x20   n\n\
                 };\n";
@@ -1193,7 +1193,7 @@ fn the_core_of_an_alloca_is_a_cell_and_its_end() {
     });
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(status, 0, "{core}");
-    assert!(core.contains("= cell(Array(u64, nat(W64, n)));"), "{core}");
+    assert!(core.contains("= cell(Array(u64, natural(Bits64, n)));"), "{core}");
     assert!(
         core.contains("= end(alloca(count = n, T = u64).frame,"),
         "{core}"
@@ -1208,7 +1208,7 @@ fn an_alloca_in_a_loop_body_ends_at_each_turn() {
     accepted_over_the_library(
         "alloca_in_a_loop_body",
         "(alloca) = std.memory;\n\
-         pub turns = function (k: u64) -> u64 {\n\
+         public turns = function (k: u64) -> u64 {\n\
          \x20   loop (i: u64 = k) unbounded {\n\
          \x20       alloca(count = 4, T = u64);\n\
          \x20       self(i)\n\
@@ -1224,8 +1224,8 @@ fn the_cell_of_an_alloca_ends_under_the_rules_of_a_local() {
     accepted_over_the_library(
         "alloca_empty",
         "(alloca) = std.memory;\n\
-         pub Lin = linear type { Lin(x: u64) };\n\
-         pub empty = function (n: u64) -> u64 {\n\
+         public Lin = linear type { Lin(x: u64) };\n\
+         public empty = function (n: u64) -> u64 {\n\
          \x20   (at, access) = alloca(count = n, T = Lin);\n\
          \x20   n\n\
          };\n",
@@ -1234,10 +1234,10 @@ fn the_cell_of_an_alloca_ends_under_the_rules_of_a_local() {
         codes_over_the_library(
             "alloca_left_full",
             "(alloca) = std.memory;\n\
-             pub Lin = linear type { Lin(x: u64) };\n\
-             pub left = function (v: Lin) -> u64 {\n\
+             public Lin = linear type { Lin(x: u64) };\n\
+             public left = function (v: Lin) -> u64 {\n\
              \x20   (at) = alloca(count = 1, T = Lin);\n\
-             \x20   mut at[0] = v;\n\
+             \x20   mutable at[0] = v;\n\
              \x20   0\n\
              };\n",
         )
@@ -1251,8 +1251,8 @@ fn the_cell_of_an_alloca_ends_under_the_rules_of_a_local() {
 fn an_array_parameter_is_in_hand_where_the_body_calls_itself() {
     accepted_over_the_library(
         "array_passed_to_self",
-        "(Ref) = std.memory;\n\
-         pub pick = function (values: Array(u64, 4), k: u64) -> u64 {\n\
+        "(Pointer) = std.memory;\n\
+         public pick = function (values: Array(u64, 4), k: u64) -> u64 {\n\
          \x20   match k == 0 { .Yes { values[0] } .No { self(values, k = 0) } }\n\
          };\n",
     );
@@ -1291,8 +1291,8 @@ fn a_list_given_for_an_array_in_an_erased_field_owes_its_length() {
         "list_for_an_array_in_a_constructor",
         "(Valid, Reads, whole, BoundedRep, OnCells) = std.bytes;\n\
          (size) = std.memory;\n\
-         pub valid_cells = function (\n\
-         \x20   T: free Type, n: Nat, bytes: List(Content(Byte)), cells: List(Content(T)),\n\
+         public read_cells_make_valid_array = function (\n\
+         \x20   T: free Type, n: Natural, bytes: List(Content(Byte)), cells: List(Content(T)),\n\
          \x20   long: length(cells) == n,\n\
          \x20   keeps: whole(layout(Array(T, n))) == .Yes,\n\
          \x20   bytes_long: length(bytes) == size(Array(T, n)),\n\
@@ -1313,10 +1313,10 @@ fn a_write_at_an_index_after_a_move_out_keeps_the_proof_of_the_move_out() {
     accepted_over_the_library(
         "write_at_after_move_out",
         "memory = std.memory;\n\
-         pub f = function () -> u64 {\n\
+         public f = function () -> u64 {\n\
          \x20   arr: Array(u64, 3) = [1, 2, 3];\n\
-         \x20   memory.move_out(at = arr.ref);\n\
-         \x20   memory.write_at(at = arr.ref, i = 0, value = 9);\n\
+         \x20   memory.move_out(at = arr.pointer);\n\
+         \x20   memory.write_at(at = arr.pointer, i = 0, value = 9);\n\
          \x20   0\n\
          };\n",
     );
@@ -1328,9 +1328,9 @@ fn a_write_at_an_index_after_a_move_out_keeps_the_proof_of_the_move_out() {
 fn a_proof_bound_in_a_block_is_read_by_its_declared_type() {
     accepted_over_the_library(
         "proof_bound_in_a_block",
-        "pub f = function (k1: Nat, s: Nat, at: Nat, n: Nat, room: at + .Succ(k1) * s <= n)\n\
+        "public f = function (k1: Natural, s: Natural, at: Natural, n: Natural, room: at + .Successor(k1) * s <= n)\n\
          \x20   -> at + s <= n {\n\
-         \x20   step: .Succ(k1) * s == s + k1 * s = .Refl;\n\
+         \x20   step: .Successor(k1) * s == s + k1 * s = .Reflexivity;\n\
          \x20   _\n\
          };\n",
     );
@@ -1345,10 +1345,10 @@ fn a_field_of_a_value_held_at_zero_is_not_in_hand() {
         codes_over_the_library(
             "field_of_zero_cut",
             "memory = std.memory;\n\
-             (Ref, Access) = std.memory;\n\
-             Buf = type { pub Buf(cap: u64, data: Array(u64, 4)) };\n\
-             demo = function (p: Ref(Buf), held: ghost Buf, access: Access(p, held)) -> (access, got: u64) {\n\
-             \x20   a = p.data.ref;\n\
+             (Pointer, Access) = std.memory;\n\
+             Buf = type { public Buf(capacity: u64, data: Array(u64, 4)) };\n\
+             demo = function (p: Pointer(Buf), held: ghost Buf, access: Access(p, held)) -> (access, got: u64) {\n\
+             \x20   a = p.data.pointer;\n\
              \x20   (got = g) = memory.read(at = a);\n\
              \x20   (got = 0)\n\
              };\n",
@@ -1358,10 +1358,10 @@ fn a_field_of_a_value_held_at_zero_is_not_in_hand() {
     let matched = lus_testkit::with_big_stack(|| {
         codes_over_the_library(
             "field_of_zero_match",
-            "Buf = type { pub Buf(cap: u64, data: Array(u64, 4)) };\n\
+            "Buf = type { public Buf(capacity: u64, data: Array(u64, 4)) };\n\
              demo = function (held: ghost Buf) -> u64 {\n\
              \x20   match held {\n\
-             \x20       .Buf(cap, data) {\n\
+             \x20       .Buf(capacity, data) {\n\
              \x20           f: Filled(data) = _;\n\
              \x20           0\n\
              \x20       }\n\
@@ -1378,20 +1378,20 @@ fn a_field_of_a_value_held_at_zero_is_not_in_hand() {
 fn a_goal_waits_only_on_an_unknown_it_reads() {
     accepted_over_the_library(
         "goal_waits_on_what_it_reads",
-        "(Ref, Access) = std.memory;\n\
+        "(Pointer, Access) = std.memory;\n\
          pick = function (T: free Type, n: u64) -> Option(T) { match n == 0 { .Yes { .None } .No { .None } } };\n\
          take = function (o: u64, k: u64) -> u64 { k };\n\
-         get = function (v: Ref(u64), w: Ref(u64), same: Equal(v, w), x: ghost u64, access: Access(w, x), n: u64)\n\
+         get = function (v: Pointer(u64), w: Pointer(u64), same: Equal(v, w), x: ghost u64, access: Access(w, x), n: u64)\n\
          \x20   -> (y: u64, access: Access(w, x)) {\n\
          \x20   .Some(value = got) = pick(n) else { .None { (y = 0) } };\n\
-         \x20   y = v.deref;\n\
+         \x20   y = v.dereference;\n\
          \x20   z = take(o = got, k = y);\n\
          \x20   (y = z)\n\
          };\n",
     );
 }
 
-/// The value of a `const` of an array type is named in the types after it
+/// The value of a `constant` of an array type is named in the types after it
 /// as any array written out is, the list of the contents of its cells
 /// (`lang.md` 2.10 and 2.15): the cell of the local holds that list, which
 /// the kernel reads as the array.
@@ -1400,22 +1400,22 @@ fn a_const_array_is_named_as_the_contents_of_its_cells() {
         "const_array_named",
         "(Event, Host) = std.effects;\n\
          make = function () -> Array(u64, 4) { [7; 4] };\n\
-         g = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) { data: Array(u64, 4) = const make(); };\n",
+         g = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) { data: Array(u64, 4) = constant make(); };\n",
     );
 }
 
-/// A `const` whose term is closed is computed where it stands, so a read
+/// A `constant` whose term is closed is computed where it stands, so a read
 /// of the local it fills knows its value there: the copy of the array and
 /// the read of a cell take it apart by that value (`lang.md` 2.10, 2.15).
 fn a_const_array_is_read_where_it_is_computed() {
     accepted_over_the_library(
         "const_array_read",
-        "(Ref) = std.memory;\n\
+        "(Pointer) = std.memory;\n\
          (Event, Host, exit, Exited) = std.effects;\n\
          make = function () -> Array(u64, 4) { [7; 4] };\n\
-         copied = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) { data: Array(u64, 4) = const make(); x = data; };\n\
+         copied = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) { data: Array(u64, 4) = constant make(); x = data; };\n\
          main = function (host: Host(.Nil)) -> Exited {\n\
-         \x20   data: Array(u64, 4) = const make();\n\
+         \x20   data: Array(u64, 4) = constant make();\n\
          \x20   exit(status = data[3])\n\
          };\n",
     );
@@ -1434,13 +1434,13 @@ fn a_call_that_gives_an_array_in_an_erased_function_is_that_array() {
 
 /// A function whose measure the checker infers calls itself through the
 /// loop of its fuel, and passes every key and every type unchanged
-/// (`lang.md` 2.15): `k = .Succ(k)` and a larger `T` are LUS6004 at the
+/// (`lang.md` 2.15): `k = .Successor(k)` and a larger `T` are LUS6004 at the
 /// call, `k = k` is accepted by the checker and the kernel, and a key left
 /// out is not inferred.
 fn a_function_with_an_inferred_measure_passes_its_keys_unchanged() {
     let head = "Pair = type (T: free Type) { Pair(a: T, b: T) };\n\
-                f: function (T: free Type, x: u64, k: const Nat, v: T) -> T;\n\
-                f = function (T: free Type, x: u64, k: const Nat, v: T) -> T {\n\
+                f: function (T: free Type, x: u64, k: constant Natural, v: T) -> T;\n\
+                f = function (T: free Type, x: u64, k: constant Natural, v: T) -> T {\n\
                 \x20   match x == 0 { .Yes { v } .No { CALL } }\n\
                 };\n";
     let codes = |name: &str, call: &str| {
@@ -1453,7 +1453,7 @@ fn a_function_with_an_inferred_measure_passes_its_keys_unchanged() {
         Vec::<String>::new()
     );
     assert_eq!(
-        codes("key_grown", "f(x = x - 1, v, k = .Succ(k))"),
+        codes("key_grown", "f(x = x - 1, v, k = .Successor(k))"),
         vec!["LUS6004"]
     );
     assert_eq!(codes("key_left_out", "f(x = x - 1, v)"), vec!["LUS2002"]);
@@ -1467,21 +1467,21 @@ fn a_function_with_an_inferred_measure_passes_its_keys_unchanged() {
 }
 
 /// A cell of an array in hand holds a content that no step brings to
-/// `.Init`, and a read inside it asks that form: the proof that the content
-/// is full is taken apart by `full_parts`, and the access is cast to `.Init`
+/// `.Initialized`, and a read inside it asks that form: the proof that the content
+/// is full is taken apart by `full_content_is_initialized_filled_value`, and the access is cast to `.Initialized`
 /// of its value (`lang.md` 4.6). The read of a row, of a cell of a row at an
 /// index that is not known, and of a field of a record in a cell each go
 /// through it.
 fn a_read_inside_a_cell_of_an_array_in_hand_opens_its_content() {
     accepted_over_the_library(
         "read_inside_a_cell_in_hand",
-        "(Ref) = std.memory;\n\
-         pub P = type { pub P(x: u64, y: u64) };\n\
-         pub last = function (rows: Array(Array(u64, 4), 2)) -> u64 { rows[1][3] };\n\
-         pub at = function (i: u64, inside: nat(i) < 2, rows: Array(Array(u64, 4), 2)) -> u64 {\n\
+        "(Pointer) = std.memory;\n\
+         public P = type { public P(x: u64, y: u64) };\n\
+         public last = function (rows: Array(Array(u64, 4), 2)) -> u64 { rows[1][3] };\n\
+         public at = function (i: u64, inside: natural(i) < 2, rows: Array(Array(u64, 4), 2)) -> u64 {\n\
          \x20   rows[i][3]\n\
          };\n\
-         pub second = function (ps: Array(P, 2)) -> u64 { ps[1].y };\n",
+         public second = function (ps: Array(P, 2)) -> u64 { ps[1].y };\n",
     );
 }
 
@@ -1493,14 +1493,14 @@ fn a_read_inside_a_cell_of_an_array_in_hand_opens_its_content() {
 fn a_part_the_call_fixes_is_split_after_its_statement_is_undone() {
     accepted_over_the_library(
         "part_fixed_by_the_call",
-        "(Ref, Access, Part, part_half) = std.memory;\n\
-         pub Mark = type (p: Part) { pub Mark };\n\
-         peek = function (at: Ref(u64), v: ghost u64, p: Part, mark: Mark(p), access: Access(at, .Init(v), p))\n\
+        "(Pointer, Access, Part, part_half) = std.memory;\n\
+         public Mark = type (p: Part) { public Mark };\n\
+         peek = function (at: Pointer(u64), v: ghost u64, p: Part, mark: Mark(p), access: Access(at, .Initialized(v), p))\n\
          \x20   -> (got: u64, access) {\n\
-         \x20   got = at.deref;\n\
+         \x20   got = at.dereference;\n\
          \x20   (got)\n\
          };\n\
-         pub f = function (at: Ref(u64), v: ghost u64, access: Access(at, .Init(v))) -> (got: u64, access) {\n\
+         public f = function (at: Pointer(u64), v: ghost u64, access: Access(at, .Initialized(v))) -> (got: u64, access) {\n\
          \x20   m: Mark(part_half(1)) = .Mark;\n\
          \x20   (got) = peek(at, mark = m);\n\
          \x20   (got)\n\
@@ -1510,11 +1510,11 @@ fn a_part_the_call_fixes_is_split_after_its_statement_is_undone() {
 
 /// An index is a call of `std.memory`, so a file that writes one reaches
 /// that module with no import (`lang.md` 2.9). The edge puts none of its
-/// names in scope: `Ref` written in a type is still an unknown name.
+/// names in scope: `Pointer` written in a type is still an unknown name.
 fn a_file_that_indexes_reaches_memory_with_no_name_in_scope() {
     accepted_over_the_library(
         "index_with_no_import",
-        "pub first = function (x: u64) -> u64 {\n\
+        "public first = function (x: u64) -> u64 {\n\
          \x20   cells: Array(u64, 2) = [x, 2];\n\
          \x20   cells[0]\n\
          };\n",
@@ -1522,7 +1522,7 @@ fn a_file_that_indexes_reaches_memory_with_no_name_in_scope() {
     let codes = lus_testkit::with_big_stack(|| {
         codes_over_the_library(
             "index_names_ref",
-            "pub first = function (x: u64, at: Ref(u64)) -> u64 {\n\
+            "public first = function (x: u64, at: Pointer(u64)) -> u64 {\n\
              \x20   cells: Array(u64, 2) = [x, 2];\n\
              \x20   cells[0]\n\
              };\n",
@@ -1537,10 +1537,10 @@ fn a_file_that_indexes_reaches_memory_with_no_name_in_scope() {
 fn a_range_based_at_an_offset_is_mended_where_it_is_asked() {
     accepted_over_the_library(
         "range_mended_at_an_offset",
-        "(Ref, Access, Part, at_offset) = std.memory;\n\
+        "(Pointer, Access, Part, at_offset) = std.memory;\n\
          memory = std.memory;\n\
-         pub again = tracked function (\n\
-         \x20   T: linear Type, n: Nat, at: Ref(Array(T, n)), i: Nat, m: Nat, k: Nat, within: k <= m,\n\
+         public again = tracked function (\n\
+         \x20   T: linear Type, n: Natural, at: Pointer(Array(T, n)), i: Natural, m: Natural, k: Natural, within: k <= m,\n\
          \x20   x: ghost Array(T, m), p: Part,\n\
          \x20   left: Access(at_offset(at, i, count = m), x, p),\n\
          ) -> (left) {\n\
@@ -1558,12 +1558,12 @@ fn a_range_based_at_an_offset_is_mended_where_it_is_asked() {
 fn a_range_of_a_range_cut_elsewhere_is_mended_and_cut_again() {
     accepted_over_the_library(
         "range_of_a_range_cut_again",
-        "(Ref, Access, Part, at_offset) = std.memory;\n\
+        "(Pointer, Access, Part, at_offset) = std.memory;\n\
          memory = std.memory;\n\
-         look = tracked function (T: linear Type, at: Ref(Array(T, 2)), x: ghost Array(T, 2), p: Part, access: Access(at, x, p))\n\
+         look = tracked function (T: linear Type, at: Pointer(Array(T, 2)), x: ghost Array(T, 2), p: Part, access: Access(at, x, p))\n\
          \x20   -> (access: Access(at, x, p)) {};\n\
-         pub again = tracked function (\n\
-         \x20   T: linear Type, n: Nat, at: Ref(Array(T, n)), i: Nat, m: Nat, two: 2 <= m,\n\
+         public again = tracked function (\n\
+         \x20   T: linear Type, n: Natural, at: Pointer(Array(T, n)), i: Natural, m: Natural, two: 2 <= m,\n\
          \x20   x: ghost Array(T, m), p: Part,\n\
          \x20   left: Access(at_offset(at, i, count = m), x, p),\n\
          ) -> (left) {\n\
@@ -1580,16 +1580,16 @@ fn a_range_of_a_range_cut_elsewhere_is_mended_and_cut_again() {
 fn a_read_whose_sides_hold_two_values_is_full() {
     accepted_over_the_library(
         "read_of_two_sides",
-        "(Ref, Access) = std.memory;\n\
-         pub two = function (\n\
-         \x20   at: Ref(Array(u64, 4)),\n\
+        "(Pointer, Access) = std.memory;\n\
+         public two = function (\n\
+         \x20   at: Pointer(Array(u64, 4)),\n\
          \x20   cells: ghost Array(u64, 4),\n\
          \x20   access: Access(at, cells),\n\
          \x20   i: u64, j: u64,\n\
-         \x20   ii: nat(i) < 4, jj: nat(j) < 4,\n\
+         \x20   ii: natural(i) < 4, jj: natural(j) < 4,\n\
          ) -> (got: u64, now: ghost Array(u64, 4), access: Access(at, now)) {\n\
-         \x20   mut at[i] = 1;\n\
-         \x20   mut at[j] = 2;\n\
+         \x20   mutable at[i] = 1;\n\
+         \x20   mutable at[j] = 2;\n\
          \x20   got = at[i];\n\
          \x20   (got)\n\
          };\n",
@@ -1603,16 +1603,16 @@ fn a_read_whose_sides_hold_two_values_is_full() {
 fn a_bound_in_a_field_is_a_fact_of_the_steps_of_the_contents() {
     accepted_over_the_library(
         "bound_in_a_field",
-        "(Ref, Access) = std.memory;\n\
-         pub two = function (\n\
-         \x20   at: Ref(Array(u64, 4)),\n\
+        "(Pointer, Access) = std.memory;\n\
+         public two = function (\n\
+         \x20   at: Pointer(Array(u64, 4)),\n\
          \x20   cells: ghost Array(u64, 4),\n\
          \x20   access: Access(at, cells),\n\
-         \x20   a: (i: u64, ok: nat(i) < 4),\n\
-         \x20   b: (i: u64, ok: nat(i) < 4),\n\
+         \x20   a: (i: u64, ok: natural(i) < 4),\n\
+         \x20   b: (i: u64, ok: natural(i) < 4),\n\
          ) -> (got: u64, now: ghost Array(u64, 4), access: Access(at, now)) {\n\
-         \x20   mut at[a.i] = 1;\n\
-         \x20   mut at[b.i] = 1;\n\
+         \x20   mutable at[a.i] = 1;\n\
+         \x20   mutable at[b.i] = 1;\n\
          \x20   got = at[a.i];\n\
          \x20   (got)\n\
          };\n",
@@ -1626,18 +1626,18 @@ fn a_bound_in_a_field_is_a_fact_of_the_steps_of_the_contents() {
 fn an_array_read_inside_a_cell_is_given_back_as_it_was() {
     accepted_over_the_library(
         "read_inside_a_cell_given_back",
-        "(Ref, Access) = std.memory;\n\
-         pub held = function (\n\
+        "(Pointer, Access) = std.memory;\n\
+         public held = function (\n\
          \x20   cells: Array(Array(u64, 2), 2),\n\
-         \x20   values: Ref(Array(Array(u64, 2), 2)),\n\
+         \x20   values: Pointer(Array(Array(u64, 2), 2)),\n\
          \x20   read: Access(values, cells),\n\
          ) -> (got: u64, read) {\n\
          \x20   got = values[1][0];\n\
          \x20   (got)\n\
          };\n\
-         pub listed = function (\n\
+         public listed = function (\n\
          \x20   items: List(Array(u64, 2)),\n\
-         \x20   values: Ref(Array(Array(u64, 2), length(items))),\n\
+         \x20   values: Pointer(Array(Array(u64, 2), length(items))),\n\
          \x20   read: Access(values, contents(items)),\n\
          \x20   big: 1 < length(items),\n\
          \x20   solid: Solid(Array(u64, 2)),\n\
@@ -1654,8 +1654,8 @@ fn an_array_read_inside_a_cell_is_given_back_as_it_was() {
 fn a_hypothesis_fixes_a_binder_before_its_default() {
     accepted_over_the_library(
         "hypothesis_before_default",
-        "pub P = ghost type (n: Nat) { Mk };\n\
-         f = function (n: Nat = 0, h: P(n), x: u64) -> u64 { x };\n\
+        "public P = ghost type (n: Natural) { Mk };\n\
+         f = function (n: Natural = 0, h: P(n), x: u64) -> u64 { x };\n\
          g = function (k: P(5), x: u64) -> u64 { f(x) };\n",
     );
 }
@@ -1666,9 +1666,9 @@ fn a_hypothesis_fixes_a_binder_before_its_default() {
 fn a_token_stuck_on_an_unknown_waits_for_the_propositions() {
     accepted_over_the_library(
         "token_after_propositions",
-        "pub Q = linear type { Q };\n\
-         pub Says = ghost type (b: Bool) { Mk };\n\
-         extern f5: function (b: Bool, held: tracked match b { .Yes { Q } .No { Unit } }, h: Says(b), x: u64) -> u64;\n\
+        "public Q = linear type { Q };\n\
+         public Says = ghost type (b: Bool) { Mk };\n\
+         external f5: function (b: Bool, held: tracked match b { .Yes { Q } .No { Unit } }, h: Says(b), x: u64) -> u64;\n\
          by_hypothesis = function (s: Says(.No), x: u64) -> u64 { f5(x) };\n",
     );
 }
@@ -1680,11 +1680,11 @@ fn a_token_stuck_on_an_unknown_waits_for_the_propositions() {
 fn a_content_written_in_the_call_mends_the_record_it_asks() {
     accepted_over_the_library(
         "content_written_in_the_call",
-        "(Access, Ref) = std.memory;\n\
+        "(Access, Pointer) = std.memory;\n\
          Point = type { Point(x: u64, y: u64) };\n\
-         touch = function (T: Type, at: Ref(T), v: ghost T, access: Access(at, v)) -> (access) { };\n\
-         poke = function (at: Ref(Point), p: ghost Point, access: Access(at, p)) -> (access: Access(at, _)) {\n\
-         \x20   mut at.y = 9;\n\
+         touch = function (T: Type, at: Pointer(T), v: ghost T, access: Access(at, v)) -> (access) { };\n\
+         poke = function (at: Pointer(Point), p: ghost Point, access: Access(at, p)) -> (access: Access(at, _)) {\n\
+         \x20   mutable at.y = 9;\n\
          \x20   touch(at, v = .Point(x = p.x, y = 9));\n\
          };\n",
     );
@@ -1696,7 +1696,7 @@ fn a_content_written_in_the_call_mends_the_record_it_asks() {
 fn a_call_in_the_body_of_a_recursive_function_stands_in_code() {
     accepted_over_the_library(
         "call_in_a_recursive_body",
-        "(Ref) = std.memory;\n\
+        "(Pointer) = std.memory;\n\
          last = function (values: Array(u64, 2)) -> u64 { values[1] };\n\
          down: function (n: u64, values: Array(u64, 2)) -> u64;\n\
          down = function (n: u64, values: Array(u64, 2)) -> u64 {\n\
@@ -1712,9 +1712,9 @@ fn a_call_in_the_body_of_a_recursive_function_stands_in_code() {
 /// it, so its calls of `later` are bound in front of their statements
 /// (rule 6 of `lang.md` 1.3, 2.7), for either order of the declarations.
 fn a_late_action_is_seen_by_a_member_declared_before_it() {
-    let body = "extern Token: tracked Type;\n\
-                extern make: tracked function () -> (token: Token);\n\
-                extern spend: function (token: Token, x: u64) -> u64;\n\
+    let body = "external Token: tracked Type;\n\
+                external make: tracked function () -> (token: Token);\n\
+                external spend: function (token: Token, x: u64) -> u64;\n\
                 pair = function (a: u64, b: u64) -> u64 { a };\n";
     let calls = "mid = function (x: u64) -> u64 {\n\
                  \x20   y = pair(a = later(x), b = later(x));\n\
@@ -1734,11 +1734,11 @@ fn a_late_action_is_seen_by_a_member_declared_before_it() {
 }
 
 /// The length of an erased array is known in a file that imports nothing:
-/// `array_len` is in the prelude with `Array` (`lang.md` 2.10).
+/// `array_length` is in the prelude with `Array` (`lang.md` 2.10).
 fn the_length_of_an_erased_array_is_known_with_no_import() {
     accepted_over_the_library(
         "array_length_with_no_import",
-        "joined = function (n: Nat, cells: ghost Array(u64, n), m: Nat, a: ghost Array(u64, m)) -> Unit {\n\
+        "joined = function (n: Natural, cells: ghost Array(u64, n), m: Natural, a: ghost Array(u64, m)) -> Unit {\n\
          \x20   b: ghost Array(u64, n + m) = append(cells, a);\n\
          \x20   .Unit\n\
          };\n",
@@ -1751,16 +1751,16 @@ fn the_length_of_an_erased_array_is_known_with_no_import() {
 fn an_array_in_an_erased_function_is_a_list_and_no_cell() {
     accepted_over_the_library(
         "array_in_an_erased_function",
-        "(Ref) = std.memory;\n\
+        "(Pointer) = std.memory;\n\
          local = function () -> Unit {\n\
          \x20   x: Array(u64, 2) = [1, 2];\n\
-         \x20   same: contents([1, 2], T = u64) == x = .Refl;\n\
+         \x20   same: contents([1, 2], T = u64) == x = .Reflexivity;\n\
          \x20   .Unit\n\
          };\n\
          param = function (x: Array(u64, 2), given: x == [1, 2])\n\
          \x20   -> contents([1, 2], T = u64) == x {\n\
-         \x20   .Refl = given;\n\
-         \x20   .Refl\n\
+         \x20   .Reflexivity = given;\n\
+         \x20   .Reflexivity\n\
          };\n",
     );
 }

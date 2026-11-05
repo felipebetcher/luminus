@@ -219,17 +219,17 @@ fn a_type_holds_a_code_address_through_itself_at_other_parameters() {
 
 #[test]
 fn a_match_met_again_is_read_again_at_what_it_takes_apart() {
-    // `Swap(.Succ(.Zero), Unit)` is `Host`. The `match` of `Swap(n, Unit)`
+    // `Swap(.Successor(.Zero), Unit)` is `Host`. The `match` of `Swap(n, Unit)`
     // meets itself again at `Swap(k, Host)`, which is no `Self`.
     let text = "\
 (Event, Host) = std.effects;
-Swap = function (n: Nat, T: tracked Type) -> tracked Type {
+Swap = function (n: Natural, T: tracked Type) -> tracked Type {
     match n {
         .Zero { T }
-        .Succ(k) { self(k, Host(.Nil)) }
+        .Successor(k) { self(k, Host(.Nil)) }
     }
 };
-probe = function (n: Nat) -> tracked Type { Swap(n, Unit) };
+probe = function (n: Natural) -> tracked Type { Swap(n, Unit) };
 ";
     assert_eq!(objective("match-again", text), Ok(false));
     assert_eq!(splits("match-again-splits", text), Ok(false));
@@ -255,12 +255,12 @@ fn a_stake_a_device_and_a_seen_have_a_part_and_split() {
     // `lang.md` 3.7: each has a part, and a `Host` has none.
     let parted = "\
 (Event, Host) = std.effects;
-(Ref) = std.memory;
+(Pointer) = std.memory;
 (Name) = std.logical;
 (Stake) = std.invariant;
 (Device) = std.device;
 (Seen) = std.atomic;
-probe = function (name: Name, at: Ref(u64)) -> tracked Type {
+probe = function (name: Name, at: Pointer(u64)) -> tracked Type {
     (stake: Stake(name, 1), device: Device(at), seen: Seen(at, name, 1))
 };
 ";
@@ -278,9 +278,9 @@ fn a_device_is_objective_and_a_host_is_not() {
     // declared type of class `tracked`.
     let device = "\
 (Event, Host) = std.effects;
-(Ref) = std.memory;
+(Pointer) = std.memory;
 (Device) = std.device;
-probe = function (at: Ref(u64)) -> tracked Type {
+probe = function (at: Pointer(u64)) -> tracked Type {
     Device(at)
 };
 ";
@@ -294,10 +294,10 @@ fn far(rest: &str) -> String {
     format!(
         "\
 (Trade) = std.trade;
-Far = tracked type (n: Nat) {{
+Far = tracked type (n: Natural) {{
     Step(trade: Trade(Unit, Unit, n), other: Self({rest})),
 }};
-probe = function (n: Nat) -> tracked Type {{ Far(3) }};
+probe = function (n: Natural) -> tracked Type {{ Far(3) }};
 "
     )
 }
@@ -328,21 +328,21 @@ fn depth_reads_a_type_that_holds_itself_at_other_parameters_there() {
 fn a_reach_that_does_not_end_stops_at_the_limit_of_the_kernel() {
     // `Far(3)` holds `Far(4)`, which holds `Far(5)`, and no two are the
     // same: the walk is refused, never taken as done (`lang.md` 3.6).
-    assert_eq!(reached("far-on", &far(".Succ(n)")), Err(Why::Limit));
+    assert_eq!(reached("far-on", &far(".Successor(n)")), Err(Why::Limit));
 }
 
-/// `Grow(n)` holds a `Grow` at `.Succ(n)`, and `Wide(T)` a `Wide` at a pair
+/// `Grow(n)` holds a `Grow` at `.Successor(n)`, and `Wide(T)` a `Wide` at a pair
 /// of `T`: each holds itself at a bigger argument at each level, so no
 /// instance met again is `Self`. Every other field is clear.
 const GROWING: &str = "\
-Grow = tracked type (n: Nat) {
-    Next(here: Unit, rest: Self(.Succ(n))),
+Grow = tracked type (n: Natural) {
+    Next(here: Unit, rest: Self(.Successor(n))),
 };
 Wide = tracked type (T: tracked Type) {
     Next(here: T, rest: Self((a: T, b: T))),
 };
-Data = type (n: Nat) {
-    Next(here: u64, rest: Self(.Succ(n))),
+Data = type (n: Natural) {
+    Next(here: u64, rest: Self(.Successor(n))),
 };
 ";
 
@@ -352,7 +352,7 @@ fn a_type_whose_arguments_grow_at_each_level_is_never_found_clear() {
     // limit of the compiler, and the hole is not decided (LUS9002). Each
     // judgment that reads the fields refuses, and none says yes.
     for (tag, ty) in [("grow", "Grow(n)"), ("wide", "Wide(Unit)")] {
-        let text = format!("{GROWING}probe = function (n: Nat) -> tracked Type {{ {ty} }};\n");
+        let text = format!("{GROWING}probe = function (n: Natural) -> tracked Type {{ {ty} }};\n");
         assert_eq!(
             objective(&format!("{tag}-objective"), &text),
             Err(Why::Limit),
@@ -376,7 +376,7 @@ fn a_type_whose_arguments_grow_at_each_level_is_never_found_clear() {
     }
     // A value of `Data` is in the program, so whether it holds a code
     // address reads its fields.
-    let text = format!("{GROWING}probe = function (n: Nat) -> Type {{ Data(n) }};\n");
+    let text = format!("{GROWING}probe = function (n: Natural) -> Type {{ Data(n) }};\n");
     assert_eq!(code("data-code", &text), Err(Why::Limit));
     // Nor has it a layout, so it is never found to have no size (3.3,
     // section 5: a record that holds itself has none).
@@ -441,8 +441,8 @@ fn no_mask_reads_no_function_type_no_side_of_a_trade_and_no_invariant() {
 fn family(ty: &str) -> String {
     format!(
         "\
-probe = function (F: function (n: Nat) -> Type, G: function (n: Nat) -> Type,
-    each: function (n: Nat) -> Splits(F(n)), k: Nat) -> Type {{ {ty} }};
+probe = function (F: function (n: Natural) -> Type, G: function (n: Natural) -> Type,
+    each: function (n: Natural) -> Splits(F(n)), k: Natural) -> Type {{ {ty} }};
 "
     )
 }
@@ -450,7 +450,7 @@ probe = function (F: function (n: Nat) -> Type, G: function (n: Nat) -> Type,
 #[test]
 fn a_family_of_facts_says_its_judgment_only_of_its_own_instances() {
     // `lang.md` 3: the result of `each` matched against the part finds `n`.
-    let found = splits_by_facts("family-own", &family("(a: u64, x: F(.Succ(k)))"));
+    let found = splits_by_facts("family-own", &family("(a: u64, x: F(.Successor(k)))"));
     assert_eq!(found, Ok(true));
     let found = splits_by_facts("family-other", &family("(a: u64, x: G(k))"));
     assert_eq!(found, Ok(false));

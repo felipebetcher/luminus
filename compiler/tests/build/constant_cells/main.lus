@@ -11,18 +11,18 @@ Pair = free type { Pair(first: u64, rest: Array(u64, 3)) };
 pair: Pair = .Pair(first = 1, rest = [2, 3, 4]);
 grid: Array(Array(u64, 2), 2) = [[1, 2], [3, 4]];
 
-second = function (i: u64, inside: nat(i) < 2) -> u64 {
+second = function (i: u64, inside: natural(i) < 2) -> u64 {
     grid[i][1]
 };
 
 last = function () -> u64 {
-    at = pair.rest[2].ref;
-    at.deref
+    at = pair.rest[2].pointer;
+    at.dereference
 };
 
-nth = function (j: u64, inside: nat(j) < 3) -> u64 {
-    at = pair.rest[j].ref;
-    at.deref
+nth = function (j: u64, inside: natural(j) < 3) -> u64 {
+    at = pair.rest[j].pointer;
+    at.dereference
 };
 
 main = function (host: Host(.Nil)) -> Exited {

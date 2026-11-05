@@ -2,7 +2,7 @@
 //! content of a cell and the list of the contents of an array (`lang.md`
 //! 2.10).
 //!
-//! A `T` where a `Content(T)` is asked is its `.Init`, and a `List(T)` where
+//! A `T` where a `Content(T)` is asked is its `.Initialized`, and a `List(T)` where
 //! a `List(Content(T))` is asked is `contents` of it: [`coercion`] says
 //! which, and the two terms are built here.
 
@@ -36,7 +36,7 @@ fn apply<'r>(ctx: &mut Ctx<'_, 'r>, global: GlobalId, args: &[Value<'r>]) -> Ela
     ctx.eval(app)
 }
 
-/// `Nat` of the prelude.
+/// `Natural` of the prelude.
 pub fn nat_type<'r>(ctx: &Ctx<'_, 'r>) -> Elab<'r, Value<'r>> {
     let nat = builtin(ctx.cx().signature().builtins().type_con(Known::PreludeNat))?;
     Ok(Value::TypeCon(nat, ctx.cx().region().run(Vec::new())))
@@ -68,7 +68,7 @@ pub fn contents<'r>(
 /// contents of its cells. A value of it that is a list of values of `T`, an
 /// array written out, `[a, b]` or `[e; n]`, or a constant whose value is
 /// one, is a literal there: `[a, b]` is `contents([a, b])` and `[e; n]` is
-/// `[.Init(e); n]`, every cell full. The rule reaches into the fields of a
+/// `[.Initialized(e); n]`, every cell full. The rule reaches into the fields of a
 /// record and of a tuple written out, and into the elements of a literal,
 /// at any depth. Any other value is a list of contents already, and stands
 /// as it is: a name of an array the program has in hand is the list of the
@@ -124,7 +124,7 @@ enum Way {
 
 /// A value as the program has it, where [`as_named`] gave it as the types
 /// name it (`lang.md` 2.10, 2.15). At an `Array(T, n)`, `contents(items)` is
-/// `items` and `[.Init(e); n]` is `[e; n]`, at any depth of a record, a
+/// `items` and `[.Initialized(e); n]` is `[e; n]`, at any depth of a record, a
 /// tuple or a literal written out: what the checker computes for a key is
 /// the array's values, the value form the code receives, and never the
 /// list of contents a type reads, which no program holds.
@@ -418,7 +418,7 @@ fn named_items<'r>(
 /// The most elements of a literal whose elements are named one by one.
 const MAX_ITEMS: usize = 1 << 16;
 
-/// A value of the `type` `former` at `args` where a type names it: a
+/// A value of the `type` `former` at `arguments` where a type names it: a
 /// constructor applied to its fields, each named at its type.
 fn named_record<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -512,13 +512,13 @@ pub fn list_elem<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<V
 }
 
 /// How a value stands where another type is asked (`lang.md` 2.10): as
-/// itself, as `.Init(v)` where a `Content(T)` is asked, or as
+/// itself, as `.Initialized(v)` where a `Content(T)` is asked, or as
 /// `contents(items)` where a `List(Content(T))` is asked.
 #[derive(Clone, Debug)]
 pub enum Coercion<'r> {
     /// The value as it is.
     Itself,
-    /// A `T` where a `Content(T)` is asked: its `.Init`, with `T`.
+    /// A `T` where a `Content(T)` is asked: its `.Initialized`, with `T`.
     Init(Value<'r>),
     /// A `List(T)` where a `List(Content(T))` is asked: `contents` of it,
     /// with `T`.
@@ -556,7 +556,7 @@ pub fn coercion<'r>(
     Ok(Coercion::Itself)
 }
 
-/// The term `.Init(value)` of `Content(elem)`.
+/// The term `.Initialized(value)` of `Content(elem)`.
 pub fn init_term<'r>(
     ctx: &mut Ctx<'_, 'r>,
     elem: &Value<'r>,

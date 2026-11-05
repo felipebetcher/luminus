@@ -1,11 +1,11 @@
-// The second entry of the list of lang.md 2.8 is `nat(x)` for a `u64`
+// The second entry of the list of lang.md 2.8 is `natural(x)` for a `u64`
 // state. This loop has no test `a < b`, so the first entry gives nothing and
-// the measure is `nat(n)`.
-// The holes: the call owes `Lt(half(nat(n)), nat(n))`, which needs `nat(n)`
+// the measure is `natural(n)`.
+// The holes: the call owes `NaturalLess(half(natural(n)), natural(n))`, which needs `natural(n)`
 // above zero, and that comes from `differ`, the `.No` branch of `==`
 // (lang.md 3.1).
 
-pub halve_down = function (n: u64) -> u64 {
+public halve_down = function (n: u64) -> u64 {
     loop (n) {
         .No(refutation = differ) = n == 0 else {
             .Yes { n }

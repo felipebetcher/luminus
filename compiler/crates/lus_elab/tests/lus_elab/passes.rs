@@ -53,7 +53,7 @@ fn main_file(text: &str) -> Out {
             .collect::<Vec<(String, String)>>()
     );
     let zero = session.interner.intern("zero");
-    let succ = session.interner.intern("succ");
+    let succ = session.interner.intern("successor");
     let unit = session.interner.intern("unit");
     let mut run = top::elaborate_with(&session, move |ctx| {
         elab_lib::with_nat(ctx, zero, succ);
@@ -112,7 +112,7 @@ fn only(out: &Out) -> &Diagnostic {
 
 #[test]
 fn a_type_that_mentions_itself_to_the_left_of_an_arrow_is_refused() {
-    let out = main_file("Bad = type { Bad(f: function (x: Self) -> Nat) };\n");
+    let out = main_file("Bad = type { Bad(f: function (x: Self) -> Natural) };\n");
     assert_eq!(only(&out).code.to_string(), "LUS5004");
 }
 
@@ -132,8 +132,8 @@ fn a_loop_call_that_is_not_in_tail_position_is_refused() {
 #[test]
 fn an_unbounded_loop_in_an_erased_argument_is_refused() {
     let out = main_file(
-        "ignore = function (n: Nat, x: u64) -> u64 {\n    x\n};\n\
-         forever = function (x: u64) -> Nat {\n\
+        "ignore = function (n: Natural, x: u64) -> u64 {\n    x\n};\n\
+         forever = function (x: u64) -> Natural {\n\
          \x20   loop (x) unbounded {\n\
          \x20       self(x)\n\
          \x20   }\n\
@@ -146,7 +146,7 @@ fn an_unbounded_loop_in_an_erased_argument_is_refused() {
 #[test]
 fn an_owned_name_used_twice_is_refused() {
     let out = main_file(
-        "pub extern Heap: linear Type;\n\
+        "public external Heap: linear Type;\n\
          keep = function (first: Heap, second: Heap) -> (left: Heap, right: Heap) {\n\
          \x20   (left = first, right = second)\n\
          };\n\
@@ -162,12 +162,12 @@ fn an_owned_name_used_twice_is_refused() {
 #[test]
 fn a_program_that_is_right_reports_nothing() {
     let out = main_file(
-        "add_one = function (n: Nat) -> Nat {\n    .succ(n)\n};\n\
-         twice = function (n: Nat) -> Nat {\n    add_one(add_one(n))\n};\n\
-         count = function (n: Nat) -> Nat {\n\
+        "add_one = function (n: Natural) -> Natural {\n    .successor(n)\n};\n\
+         twice = function (n: Natural) -> Natural {\n    add_one(add_one(n))\n};\n\
+         count = function (n: Natural) -> Natural {\n\
          \x20   match n {\n\
          \x20       .zero { .zero }\n\
-         \x20       .succ(n1) { .succ(self(n1)) }\n\
+         \x20       .successor(n1) { .successor(self(n1)) }\n\
          \x20   }\n\
          };\n",
     );
@@ -184,7 +184,7 @@ fn a_definition_that_two_passes_refuse_reports_the_first_of_them() {
     // gives one error, the first in source order (`lang.md` section 8), and
     // the binder comes before the call.
     let out = main_file(
-        "pub extern Heap: linear Type;\n\
+        "public external Heap: linear Type;\n\
          Count = free type { Done, More(rest: Self) };\n\
          bad = function (n: Count, held: Heap) -> Count {\n\
          \x20   match n {\n\
@@ -227,17 +227,17 @@ fn a_cycle_of_forward_declarations_is_one_group() {
     // Checked one by one, neither would recurse at all and nothing would be
     // reported, so this error is the group.
     let out = main_file(
-        "odd: function (n: Nat) -> Nat;\n\
-         even = function (n: Nat) -> Nat {\n\
+        "odd: function (n: Natural) -> Natural;\n\
+         even = function (n: Natural) -> Natural {\n\
          \x20   match n {\n\
          \x20       .zero { .zero }\n\
-         \x20       .succ(n1) { odd(n) }\n\
+         \x20       .successor(n1) { odd(n) }\n\
          \x20   }\n\
          };\n\
-         odd = function (n: Nat) -> Nat {\n\
+         odd = function (n: Natural) -> Natural {\n\
          \x20   match n {\n\
          \x20       .zero { .zero }\n\
-         \x20       .succ(n1) { even(n1) }\n\
+         \x20       .successor(n1) { even(n1) }\n\
          \x20   }\n\
          };\n",
     );
@@ -251,12 +251,12 @@ fn a_group_runs_after_the_definitions_it_calls() {
     // time, so the answer for `caller` is only right when the group of
     // `forever` ran first.
     let out = main_file(
-        "forever = function (x: u64) -> Nat {\n\
+        "forever = function (x: u64) -> Natural {\n\
          \x20   loop (x) unbounded {\n\
          \x20       self(x)\n\
          \x20   }\n\
          };\n\
-         caller = function (x: u64) -> Nat {\n    forever(x)\n};\n\
+         caller = function (x: u64) -> Natural {\n    forever(x)\n};\n\
          plain = function (x: u64) -> u64 {\n    x\n};\n",
     );
     assert!(out.elaborated.is_empty(), "{:?}", out.elaborated);
@@ -373,11 +373,11 @@ fn an_empty_match_on_an_erased_value_is_a_refutation() {
     // lets it stand on an erased value whatever its type has. This is `nth`
     // of the prelude, which refutes a proof that no constructor fits.
     let out = main_file(
-        "Le = type (m: Nat, n: Nat) {\n\
-         \x20   LeRefl: Self(m, m),\n\
-         \x20   LeStep(k: Nat, rest: Self(m, k)): Self(m, .succ(k)),\n\
+        "NaturalLessOrEqual = type (m: Natural, n: Natural) {\n\
+         \x20   LessOrEqualReflexive: Self(m, m),\n\
+         \x20   LessOrEqualStep(k: Natural, rest: Self(m, k)): Self(m, .successor(k)),\n\
          };\n\
-         refute = function (n: Nat, impossible: Le(.succ(n), .zero), x: u64) -> u64 {\n\
+         refute = function (n: Natural, impossible: NaturalLessOrEqual(.successor(n), .zero), x: u64) -> u64 {\n\
          \x20   match impossible { }\n\
          };\n",
     );
@@ -406,10 +406,10 @@ fn an_error_of_a_pass_writes_a_term_under_the_names_of_its_binders() {
     // A pass hands over a term of the middle of a definition; the names of
     // the binders it stands under are the ones the source wrote.
     let out = main_file(
-        "bad = function (n: Nat) -> Nat {\n\
+        "bad = function (n: Natural) -> Natural {\n\
          \x20   match n {\n\
          \x20       .zero { .zero }\n\
-         \x20       .succ(n1) { self(.succ(n1)) }\n\
+         \x20       .successor(n1) { self(.successor(n1)) }\n\
          \x20   }\n\
          };\n",
     );
@@ -427,13 +427,13 @@ fn an_error_of_a_pass_writes_a_term_under_the_names_of_its_binders() {
     // is a term of the core, whose constructor may print with or without its
     // dot, and the name of the binder is what is asked.
     assert!(
-        shown.iter().any(|entry| entry == "call: self(.succ(n1))"),
+        shown.iter().any(|entry| entry == "call: self(.successor(n1))"),
         "{shown:?}"
     );
     assert!(
         shown
             .iter()
-            .any(|entry| entry.starts_with("argument: ") && entry.ends_with("succ(n1)")),
+            .any(|entry| entry.starts_with("argument: ") && entry.ends_with("successor(n1)")),
         "{shown:?}"
     );
 }
@@ -445,9 +445,9 @@ fn the_names_around_an_error_are_read_from_a_nested_tuple_type_at_once() {
     // would read it again at every level, and three levels of nesting would
     // take longer than anyone waits.
     let out = main_file(
-        "bad = function (n: Nat) -> Nat {\n\
-         \x20   t: (a: (b: (c: Nat, d: Nat), e: Nat), f: Nat) = (((n, n), n), n);\n\
-         \x20   self(.succ(n))\n\
+        "bad = function (n: Natural) -> Natural {\n\
+         \x20   t: (a: (b: (c: Natural, d: Natural), e: Natural), f: Natural) = (((n, n), n), n);\n\
+         \x20   self(.successor(n))\n\
          };\n",
     );
     let error = only(&out);
@@ -461,7 +461,7 @@ fn the_names_around_an_error_are_read_from_a_nested_tuple_type_at_once() {
         })
         .collect();
     assert!(
-        shown.iter().any(|entry| entry == "call: self(.succ(n))"),
+        shown.iter().any(|entry| entry == "call: self(.successor(n))"),
         "{shown:?}"
     );
 }
@@ -475,7 +475,7 @@ fn a_loop_state_of_class_one_used_twice_is_refused() {
         let used = state.split(':').next().unwrap_or(state);
         let used = used.split('=').next().unwrap_or(used).trim();
         let out = main_file(&format!(
-            "pub extern Heap: linear Type;\n\
+            "public external Heap: linear Type;\n\
              keep = function (a: Heap, b: Heap) -> (a: Heap, b: Heap) {{ (a, b) }};\n\
              bad = function (h: Heap) -> (a: Heap, b: Heap) {{\n\
              \x20   loop ({state}) unbounded {{ keep(a = {used}, b = {used}) }}\n\

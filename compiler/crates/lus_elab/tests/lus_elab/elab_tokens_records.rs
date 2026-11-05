@@ -9,7 +9,7 @@ const FILE: &str = "elab_tokens_records";
 
 /// A record of two words, and one whose constructor is its module's alone.
 const POINT: &str = "\
-pub Point = type { Point(x: u64, y: u64) };
+public Point = type { Point(x: u64, y: u64) };
 ";
 
 fn passes(name: &str, text: &str) -> Out {
@@ -28,7 +28,7 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
 fn a_field_is_read_and_the_record_is_mended_as_it_was() {
     let out = passes(
         "a_field_is_read_and_the_record_is_mended_as_it_was",
-        "pub get = function (p: Ref(Point), old: ghost Point, access: Access(p, old)) -> (got: u64, access) {\n\
+        "public get = function (p: Pointer(Point), old: ghost Point, access: Access(p, old)) -> (got: u64, access) {\n\
          \x20   value = p.x;\n\
          \x20   (got = value)\n\
          };\n",
@@ -46,19 +46,19 @@ fn a_field_is_read_and_the_record_is_mended_as_it_was() {
 fn a_record_in_a_heap_cell_is_written_field_by_field_and_read_whole() {
     let out = passes(
         "a_record_in_a_heap_cell_is_written_field_by_field_and_read_whole",
-        "pub build = function (state: Heap) -> (state, first: u64, same: first == 3) {\n\
+        "public build = function (state: Heap) -> (state, first: u64, same: first == 3) {\n\
          \x20   .Some(value = (at = p)) = memory.allocate(T = Point).made else {\n\
-         \x20       .None { (first = 3, same = .Refl) }\n\
+         \x20       .None { (first = 3, same = .Reflexivity) }\n\
          \x20   };\n\
-         \x20   mut p.x = 3;\n\
-         \x20   mut p.y = 4;\n\
-         \x20   whole = p.deref;\n\
+         \x20   mutable p.x = 3;\n\
+         \x20   mutable p.y = 4;\n\
+         \x20   whole = p.dereference;\n\
          \x20   memory.deallocate(at = p);\n\
-         \x20   (first = whole.x, same = .Refl)\n\
+         \x20   (first = whole.x, same = .Reflexivity)\n\
          };\n",
     );
     assert!(
-        out.dump.contains("mend(Init(Point, Point(3, 4)),"),
+        out.dump.contains("mend(Initialized(Point, Point(3, 4)),"),
         "{}",
         out.dump
     );
@@ -72,11 +72,11 @@ fn a_record_in_a_heap_cell_is_written_field_by_field_and_read_whole() {
 fn a_record_cut_below_part_one_is_mended_as_it_was() {
     let out = passes(
         "a_record_cut_below_part_one_is_mended_as_it_was",
-        "pub get = function (p: Ref(Point), old: ghost Point, read: Access(p, old, 1/2)) -> (got: u64, read) {\n\
+        "public get = function (p: Pointer(Point), old: ghost Point, read: Access(p, old, 1/2)) -> (got: u64, read) {\n\
          \x20   value = p.y;\n\
          \x20   (got = value)\n\
          };\n\
-         pub any = function (p: Ref(Point), old: ghost Point, part: Part, read: Access(p, old, part)) -> (got: u64, read) {\n\
+         public any = function (p: Pointer(Point), old: ghost Point, part: Part, read: Access(p, old, part)) -> (got: u64, read) {\n\
          \x20   value = p.y;\n\
          \x20   (got = value)\n\
          };\n",
@@ -84,22 +84,22 @@ fn a_record_cut_below_part_one_is_mended_as_it_was() {
     assert!(out.dump.contains("1/2) = mend("), "{}", out.dump);
 }
 
-/// `p.x.ref` is the address of the cell of a field, and a function that
+/// `p.x.pointer` is the address of the cell of a field, and a function that
 /// takes it writes that cell alone (`lang.md` 2.10): its request cuts the
 /// access to the record, and the record is mended with what it wrote.
 #[test]
 fn a_function_takes_the_address_of_one_field_and_writes_it() {
     let out = passes(
         "a_function_takes_the_address_of_one_field_and_writes_it",
-        "pub seven = function (at: Ref(u64), old: ghost u64, access: Access(at, old)) -> (access: Access(at, 7)) {\n\
-         \x20   mut at.deref = 7;\n\
+        "public seven = function (at: Pointer(u64), old: ghost u64, access: Access(at, old)) -> (access: Access(at, 7)) {\n\
+         \x20   mutable at.dereference = 7;\n\
          };\n\
-         pub caller = function (p: Ref(Point), old: ghost Point, access: Access(p, old))\n\
+         public caller = function (p: Pointer(Point), old: ghost Point, access: Access(p, old))\n\
          \x20   -> (access: Access(p, .Point(x = 7, y = old.y))) {\n\
-         \x20   seven(at = p.x.ref);\n\
+         \x20   seven(at = p.x.pointer);\n\
          };\n",
     );
-    assert!(out.dump.contains("seven(p.x.ref,"), "{}", out.dump);
+    assert!(out.dump.contains("seven(p.x.pointer,"), "{}", out.dump);
 }
 
 /// A cell of a some-type whose content is a variable: a field written,
@@ -110,18 +110,18 @@ fn a_function_takes_the_address_of_one_field_and_writes_it() {
 fn a_field_of_a_content_of_a_some_type_is_written_and_mended() {
     passes(
         "a_field_of_a_content_of_a_some_type_is_written_and_mended",
-        "pub Rows = type (T: linear Type, items: List(T)) { pub Rows(count: u64, more: u64) };\n\
-         pub seven = function (at: Ref(u64), old: ghost u64, access: Access(at, old)) -> (access: Access(at, 7)) {\n\
-         \x20   mut at.deref = 7;\n\
+        "public Rows = type (T: linear Type, items: List(T)) { public Rows(count: u64, more: u64) };\n\
+         public seven = function (at: Pointer(u64), old: ghost u64, access: Access(at, old)) -> (access: Access(at, 7)) {\n\
+         \x20   mutable at.dereference = 7;\n\
          };\n\
-         pub through = function (p: Ref(Rows(T = u64)), c: ghost Rows(T = u64), access: Access(p, c))\n\
+         public through = function (p: Pointer(Rows(T = u64)), c: ghost Rows(T = u64), access: Access(p, c))\n\
          \x20   -> (after: ghost Rows(T = u64), access: Access(p, after)) {\n\
-         \x20   seven(at = p.count.ref);\n\
+         \x20   seven(at = p.count.pointer);\n\
          };\n\
-         pub written = function (p: Ref(Rows(T = u64)), c: ghost Rows(T = u64), access: Access(p, c))\n\
+         public written = function (p: Pointer(Rows(T = u64)), c: ghost Rows(T = u64), access: Access(p, c))\n\
          \x20   -> (after: ghost Rows(T = u64), access: Access(p, after), same: after.items == c.items) {\n\
-         \x20   mut p.count = 7;\n\
-         \x20   (same = .Refl)\n\
+         \x20   mutable p.count = 7;\n\
+         \x20   (same = .Reflexivity)\n\
          };\n",
     );
 }
@@ -133,10 +133,10 @@ fn a_field_of_a_content_of_a_some_type_is_written_and_mended() {
 fn a_field_is_read_and_written_and_the_result_finds_what_it_holds() {
     passes(
         "a_field_is_read_and_written_and_the_result_finds_what_it_holds",
-        "pub move_right = function (p: Ref(Point), old: ghost Point, write: Access(p, old),\n\
+        "public move_right = function (p: Pointer(Point), old: ghost Point, write: Access(p, old),\n\
          \x20                      fits: old.x + 1 < pow2(64))\n\
          \x20   -> (x: ghost u64, moved: x == old.x + 1, write: Access(p, .Point(x, y = old.y))) {\n\
-         \x20   mut p.x = p.x + 1;\n\
+         \x20   mutable p.x = p.x + 1;\n\
          };\n",
     );
 }
@@ -149,19 +149,19 @@ fn a_field_is_read_and_written_and_the_result_finds_what_it_holds() {
 fn a_fact_of_a_record_is_decided_again_after_a_write() {
     let out = passes(
         "a_fact_of_a_record_is_decided_again_after_a_write",
-        "pub Counted = type {\n\
-         \x20   Counted(count: u64, at: Ref(u64), held: ghost u64, access: Access(at, held), ok: held == count),\n\
+        "public Counted = type {\n\
+         \x20   Counted(count: u64, at: Pointer(u64), held: ghost u64, access: Access(at, held), ok: held == count),\n\
          };\n\
-         pub set = function (c: Ref(Counted), old: ghost Counted, access: Access(c, old))\n\
+         public set = function (c: Pointer(Counted), old: ghost Counted, access: Access(c, old))\n\
          \x20   -> (after: ghost Counted, access: Access(c, after), same: after.count == 5) {\n\
-         \x20   mut c.count = 5;\n\
+         \x20   mutable c.count = 5;\n\
          \x20   at = c.at;\n\
-         \x20   mut at.deref = 5;\n\
-         \x20   (same = .Refl)\n\
+         \x20   mutable at.dereference = 5;\n\
+         \x20   (same = .Reflexivity)\n\
          };\n",
     );
     assert!(
-        out.dump.contains("mend(Init(Counted, Counted(5,"),
+        out.dump.contains("mend(Initialized(Counted, Counted(5,"),
         "{}",
         out.dump
     );
@@ -175,12 +175,12 @@ fn a_fact_of_a_record_that_fails_names_its_field() {
     let out = fails(
         "a_fact_of_a_record_that_fails_names_its_field",
         "LUS3002",
-        "pub Counted = type {\n\
-         \x20   Counted(count: u64, at: Ref(u64), held: ghost u64, access: Access(at, held), ok: held == count),\n\
+        "public Counted = type {\n\
+         \x20   Counted(count: u64, at: Pointer(u64), held: ghost u64, access: Access(at, held), ok: held == count),\n\
          };\n\
-         pub set = function (c: Ref(Counted), old: ghost Counted, access: Access(c, old), other: u64)\n\
+         public set = function (c: Pointer(Counted), old: ghost Counted, access: Access(c, old), other: u64)\n\
          \x20   -> (after: ghost Counted, access: Access(c, after)) {\n\
-         \x20   mut c.count = other;\n\
+         \x20   mutable c.count = other;\n\
          };\n",
     );
     assert!(out.text.contains("`ok`"), "{}", out.text);
@@ -194,16 +194,16 @@ fn a_fact_of_a_record_that_fails_names_its_field() {
 fn a_local_record_is_written_through_the_address_of_a_field() {
     let out = passes(
         "a_local_record_is_written_through_the_address_of_a_field",
-        "pub demo = function () -> (got: u64, same: got == 5) {\n\
+        "public demo = function () -> (got: u64, same: got == 5) {\n\
          \x20   point: Point = .Point(x = 1, y = 2);\n\
-         \x20   p = point.ref;\n\
-         \x20   mut p.x = 5;\n\
+         \x20   p = point.pointer;\n\
+         \x20   mutable p.x = 5;\n\
          \x20   after = point;\n\
-         \x20   (got = after.x, same = .Refl)\n\
+         \x20   (got = after.x, same = .Reflexivity)\n\
          };\n",
     );
     assert!(
-        out.dump.contains("mend(Init(Point, Point(5, 2)),"),
+        out.dump.contains("mend(Initialized(Point, Point(5, 2)),"),
         "{}",
         out.dump
     );
@@ -216,10 +216,10 @@ fn a_local_record_is_written_through_the_address_of_a_field() {
 fn a_field_of_a_field_cuts_both_records_and_mends_both() {
     let out = passes(
         "a_field_of_a_field_cuts_both_records_and_mends_both",
-        "pub Line = type { Line(from: Point, to: Point) };\n\
-         pub reach = function (line: Ref(Line), old: ghost Line, access: Access(line, old))\n\
+        "public Line = type { Line(from: Point, to: Point) };\n\
+         public reach = function (line: Pointer(Line), old: ghost Line, access: Access(line, old))\n\
          \x20   -> (access: Access(line, .Line(from = old.from, to = .Point(x = old.to.x, y = 9)))) {\n\
-         \x20   mut line.to.y = 9;\n\
+         \x20   mutable line.to.y = 9;\n\
          };\n",
     );
     assert_eq!(out.dump.matches("cut(").count(), 2, "{}", out.dump);
@@ -233,7 +233,7 @@ fn a_field_of_a_field_cuts_both_records_and_mends_both() {
 fn a_record_is_cut_at_an_address_proved_the_same() {
     let out = passes(
         "a_record_is_cut_at_an_address_proved_the_same",
-        "pub get = function (p: Ref(Point), q: Ref(Point), old: ghost Point, same: Equal(q, p), access: Access(p, old))\n\
+        "public get = function (p: Pointer(Point), q: Pointer(Point), old: ghost Point, same: Equal(q, p), access: Access(p, old))\n\
          \x20   -> (got: u64, access: Access(p, old)) {\n\
          \x20   value = q.x;\n\
          \x20   (got = value)\n\
@@ -250,11 +250,11 @@ fn a_record_is_cut_at_an_address_proved_the_same() {
 fn a_record_is_mended_beside_an_access_not_proved_apart() {
     let out = passes(
         "a_record_is_mended_beside_an_access_not_proved_apart",
-        "pub Held = type { Held(at: Ref(Point), value: ghost Point, access: Access(at, value)) };\n\
-         pub set = function (p: Ref(Point), q: Ref(Point), a: ghost Point, b: ghost Point,\n\
+        "public Held = type { Held(at: Pointer(Point), value: ghost Point, access: Access(at, value)) };\n\
+         public set = function (p: Pointer(Point), q: Pointer(Point), a: ghost Point, b: ghost Point,\n\
          \x20                   left: Access(p, a), right: Access(q, b))\n\
          \x20   -> (held: Held, right) {\n\
-         \x20   mut p.x = 1;\n\
+         \x20   mutable p.x = 1;\n\
          \x20   (held = .Held(at = p))\n\
          };\n",
     );
@@ -263,7 +263,7 @@ fn a_record_is_mended_beside_an_access_not_proved_apart() {
 
 /// A record whose field mentions another: the address of a block of `n`
 /// cells.
-const PAIR: &str = "pub Pair = type { Pair(n: u64, at: Ref(Array(u64, n))) };\n";
+const PAIR: &str = "public Pair = type { Pair(n: u64, at: Pointer(Array(u64, n))) };\n";
 
 /// The cell of a field whose type mentions another field takes a value of
 /// that type at any value of the other (`lang.md` 2.10): the two fields
@@ -274,15 +274,15 @@ fn a_field_that_mentions_another_is_written_while_the_other_stands() {
     let out = passes(
         "a_field_that_mentions_another_is_written_while_the_other_stands",
         &format!(
-            "{PAIR}pub swap_in = function (p: Ref(Pair), old: ghost Pair, access: Access(p, old), m: u64, to: Ref(Array(u64, m)))\n\
+            "{PAIR}public swap_in = function (p: Pointer(Pair), old: ghost Pair, access: Access(p, old), m: u64, to: Pointer(Array(u64, m)))\n\
              \x20   -> (access: Access(p, .Pair(n = m, at = to))) {{\n\
-             \x20   mut p.at = to;\n\
-             \x20   mut p.n = m;\n\
+             \x20   mutable p.at = to;\n\
+             \x20   mutable p.n = m;\n\
              }};\n"
         ),
     );
     assert!(
-        out.dump.contains("mend(Init(Pair, Pair(m, to)),"),
+        out.dump.contains("mend(Initialized(Pair, Pair(m, to)),"),
         "{}",
         out.dump
     );
@@ -295,8 +295,8 @@ fn a_field_that_mentions_another_is_read_at_the_type_of_the_field() {
     passes(
         "a_field_that_mentions_another_is_read_at_the_type_of_the_field",
         &format!(
-            "{PAIR}pub first = function (p: Ref(Pair), old: ghost Pair, access: Access(p, old))\n\
-             \x20   -> (at: Ref(Array(u64, old.n)), access) {{\n\
+            "{PAIR}public first = function (p: Pointer(Pair), old: ghost Pair, access: Access(p, old))\n\
+             \x20   -> (at: Pointer(Array(u64, old.n)), access) {{\n\
              \x20   found = p.at;\n\
              \x20   (at = found)\n\
              }};\n"
@@ -308,14 +308,14 @@ fn a_field_that_mentions_another_is_read_at_the_type_of_the_field() {
 /// of its address leaves out, and that holds the access to its block: the
 /// content of the block is what the items ask.
 const STACK: &str = "\
-pub Stack = type (items: List(u64)) {
+public Stack = type (items: List(u64)) {
     Stack(
-        len: u64,
-        cap: u64,
-        buf: Ref(Array(u64, cap)),
-        len_ok: len == length(items),
-        cap_ok: nat(len) <= nat(cap),
-        buf_access: Access(buf, append(contents(items), [.Uninit; sub(cap, len)])),
+        count: u64,
+        capacity: u64,
+        buffer: Pointer(Array(u64, capacity)),
+        length_ok: count == length(items),
+        capacity_ok: natural(count) <= natural(capacity),
+        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; sub(capacity, count)])),
     ),
 };
 ";
@@ -330,14 +330,14 @@ fn a_store_to_one_field_and_the_whole_asked_with_the_content_the_mend_gives() {
         FILE,
         "a_store_to_one_field_and_the_whole_asked_with_the_content_the_mend_gives",
         &format!(
-            "{STACK}pub clear = function (s: Ref(Stack), held: ghost Stack, access: Access(s, held))\n\
+            "{STACK}public clear = function (s: Pointer(Stack), held: ghost Stack, access: Access(s, held))\n\
              \x20   -> (after: ghost Stack(.Nil), access: Access(s, after)) {{\n\
-             \x20   mut s.len = 0;\n\
+             \x20   mutable s.count = 0;\n\
              }};\n"
         ),
         &[],
     );
-    assert!(out.dump.contains("mend(Init("), "{}", out.dump);
+    assert!(out.dump.contains("mend(Initialized("), "{}", out.dump);
     assert!(out.dump.contains("forget("), "{}", out.dump);
 }
 
@@ -351,12 +351,12 @@ fn a_field_whose_content_needs_an_equation_in_scope_is_cast_along_it() {
         FILE,
         "a_field_whose_content_needs_an_equation_in_scope_is_cast_along_it",
         &format!(
-            "{STACK}pub set = function (s: Ref(Stack), held: ghost Stack, access: Access(s, held), index: u64, value: u64,\n\
+            "{STACK}public set = function (s: Pointer(Stack), held: ghost Stack, access: Access(s, held), index: u64, value: u64,\n\
              \x20                  in_bounds: index < length(held.items))\n\
              \x20   -> (after: ghost Stack(set_nth(held.items, index, value)), access: Access(s, after)) {{\n\
-             \x20   mut s.buf[index] = value;\n\
-             \x20   same_len = length_set_nth(held.items, index, value);\n\
-             \x20   stored = set_nth_append(held.items, [.Uninit; sub(held.cap, held.len)], index, value, in_bounds);\n\
+             \x20   mutable s.buffer[index] = value;\n\
+             \x20   same_length = setting_element_keeps_length(held.items, index, value);\n\
+             \x20   stored = update_inside_items_sets_element(held.items, [.Uninitialized; sub(held.capacity, held.count)], index, value, in_bounds);\n\
              }};\n"
         ),
         &[],
@@ -364,7 +364,7 @@ fn a_field_whose_content_needs_an_equation_in_scope_is_cast_along_it() {
     assert!(out.dump.contains("cast("), "{}", out.dump);
     // The content of the block is an erased array: the equation the cast
     // goes along is the one between the two arrays (`lang.md` 2.10).
-    assert!(out.dump.contains("array_eq("), "{}", out.dump);
+    assert!(out.dump.contains("equal_contents_give_equal_arrays("), "{}", out.dump);
     assert!(!out.dump.contains("function (x: List("), "{}", out.dump);
 }
 
@@ -377,12 +377,12 @@ fn an_equation_in_scope_whose_proof_holds_a_hole_is_read_by_the_mend() {
         FILE,
         "an_equation_in_scope_whose_proof_holds_a_hole_is_read_by_the_mend",
         &format!(
-            "{STACK}pub set = function (s: Ref(Stack), held: ghost Stack, access: Access(s, held), index: u64, value: u64,\n\
+            "{STACK}public set = function (s: Pointer(Stack), held: ghost Stack, access: Access(s, held), index: u64, value: u64,\n\
              \x20                  in_bounds: index < length(held.items))\n\
              \x20   -> (after: ghost Stack(set_nth(held.items, index, value)), access: Access(s, after)) {{\n\
-             \x20   mut s.buf[index] = value;\n\
-             \x20   same_len = length_set_nth(held.items, index, value);\n\
-             \x20   stored = set_nth_append(held.items, [.Uninit; sub(held.cap, held.len)], index, value, _);\n\
+             \x20   mutable s.buffer[index] = value;\n\
+             \x20   same_length = setting_element_keeps_length(held.items, index, value);\n\
+             \x20   stored = update_inside_items_sets_element(held.items, [.Uninitialized; sub(held.capacity, held.count)], index, value, _);\n\
              }};\n"
         ),
         &[],
@@ -397,12 +397,12 @@ fn a_hole_that_fails_in_an_equation_the_mend_needs_is_the_error() {
         "a_hole_that_fails_in_an_equation_the_mend_needs_is_the_error",
         "LUS3001",
         &format!(
-            "{STACK}pub set = function (s: Ref(Stack), held: ghost Stack, access: Access(s, held), index: u64, value: u64,\n\
-             \x20                  in_cap: nat(index) < nat(held.cap))\n\
+            "{STACK}public set = function (s: Pointer(Stack), held: ghost Stack, access: Access(s, held), index: u64, value: u64,\n\
+             \x20                  in_cap: natural(index) < natural(held.capacity))\n\
              \x20   -> (after: ghost Stack(set_nth(held.items, index, value)), access: Access(s, after)) {{\n\
-             \x20   mut s.buf[index] = value;\n\
-             \x20   same_len = length_set_nth(held.items, index, value);\n\
-             \x20   stored = set_nth_append(held.items, [.Uninit; sub(held.cap, held.len)], index, value, _);\n\
+             \x20   mutable s.buffer[index] = value;\n\
+             \x20   same_length = setting_element_keeps_length(held.items, index, value);\n\
+             \x20   stored = update_inside_items_sets_element(held.items, [.Uninitialized; sub(held.capacity, held.count)], index, value, _);\n\
              }};\n"
         ),
     );
@@ -413,11 +413,11 @@ fn a_hole_that_fails_in_an_equation_the_mend_needs_is_the_error() {
 
 /// The module of a record whose constructor is its own.
 const SHAPES: &str = "\
-(Ref, Access) = std.memory;
-pub Size = type { Size(wide: u64, tall: u64) };
-pub make = function (at: Ref(Size), access: Access(at, .Uninit)) -> (access: Access(at, .Size(wide = 1, tall = 2))) {
-    mut at.wide = 1;
-    mut at.tall = 2;
+(Pointer, Access) = std.memory;
+public Size = type { Size(wide: u64, tall: u64) };
+public make = function (at: Pointer(Size), access: Access(at, .Uninitialized)) -> (access: Access(at, .Size(wide = 1, tall = 2))) {
+    mutable at.wide = 1;
+    mutable at.tall = 2;
 };
 ";
 
@@ -432,7 +432,7 @@ fn a_field_asked_outside_the_module_of_its_record_is_refused() {
         "LUS4022",
         &[("lib/shapes.lus", SHAPES)],
         "(Size) = std.shapes;\n\
-         pub get = function (s: Ref(Size), old: ghost Size, access: Access(s, old)) -> (got: u64, access) {\n\
+         public get = function (s: Pointer(Size), old: ghost Size, access: Access(s, old)) -> (got: u64, access) {\n\
          \x20   value = s.wide;\n\
          \x20   (got = value)\n\
          };\n",
@@ -447,8 +447,8 @@ fn a_cut_below_part_one_of_a_content_that_holds_a_token_with_no_part_is_refused(
     let out = fails(
         "a_cut_below_part_one_of_a_content_that_holds_a_token_with_no_part_is_refused",
         "LUS4019",
-        "pub Keeper = type { Keeper(count: u64, heap: Heap) };\n\
-         pub get = function (k: Ref(Keeper), old: ghost Keeper, read: Access(k, old, 1/2)) -> (got: u64, read) {\n\
+        "public Keeper = type { Keeper(count: u64, heap: Heap) };\n\
+         public get = function (k: Pointer(Keeper), old: ghost Keeper, read: Access(k, old, 1/2)) -> (got: u64, read) {\n\
          \x20   value = k.count;\n\
          \x20   (got = value)\n\
          };\n",
@@ -470,8 +470,8 @@ fn a_cut_below_part_one_of_a_content_that_holds_a_stake_scales_the_stake() {
         "a_cut_below_part_one_of_a_content_that_holds_a_stake_scales_the_stake",
         "(Name) = std.logical;\n\
          (Stake) = std.invariant;\n\
-         pub Keeper = type (name: Name) { Keeper(count: u64, stake: Stake(name, 1/2)) };\n\
-         pub get = function (name: Name, k: Ref(Keeper(name)), old: ghost Keeper(name),\n\
+         public Keeper = type (name: Name) { Keeper(count: u64, stake: Stake(name, 1/2)) };\n\
+         public get = function (name: Name, k: Pointer(Keeper(name)), old: ghost Keeper(name),\n\
          \x20   read: Access(k, old, 1/2)) -> (got: u64, read) {\n\
          \x20   value = k.count;\n\
          \x20   (got = value)\n\
@@ -489,8 +489,8 @@ fn a_cut_below_part_one_of_a_content_that_holds_a_device_or_a_seen_scales_it() {
     let out = passes(
         "a_cut_below_part_one_of_a_content_that_holds_a_device_scales_the_device",
         "(Device) = std.device;\n\
-         pub Keeper = type (reg: Ref(u64)) { Keeper(count: u64, device: Device(reg, 1/2)) };\n\
-         pub get = function (reg: Ref(u64), k: Ref(Keeper(reg)), old: ghost Keeper(reg),\n\
+         public Keeper = type (reg: Pointer(u64)) { Keeper(count: u64, device: Device(reg, 1/2)) };\n\
+         public get = function (reg: Pointer(u64), k: Pointer(Keeper(reg)), old: ghost Keeper(reg),\n\
          \x20   read: Access(k, old, 1/2)) -> (got: u64, read) {\n\
          \x20   value = k.count;\n\
          \x20   (got = value)\n\
@@ -502,8 +502,8 @@ fn a_cut_below_part_one_of_a_content_that_holds_a_device_or_a_seen_scales_it() {
         "a_cut_below_part_one_of_a_content_that_holds_a_seen_scales_the_seen",
         "(Name) = std.logical;\n\
          (Seen) = std.atomic;\n\
-         pub Keeper = type (at: Ref(u64), id: Name) { Keeper(count: u64, seen: Seen(at, id, 1/2)) };\n\
-         pub get = function (at: Ref(u64), id: Name, k: Ref(Keeper(at, id)), old: ghost Keeper(at, id),\n\
+         public Keeper = type (at: Pointer(u64), id: Name) { Keeper(count: u64, seen: Seen(at, id, 1/2)) };\n\
+         public get = function (at: Pointer(u64), id: Name, k: Pointer(Keeper(at, id)), old: ghost Keeper(at, id),\n\
          \x20   read: Access(k, old, 1/2)) -> (got: u64, read) {\n\
          \x20   value = k.count;\n\
          \x20   (got = value)\n\
@@ -520,8 +520,8 @@ fn a_record_asked_whole_with_an_empty_field_names_the_field() {
     let out = fails(
         "a_record_asked_whole_with_an_empty_field_names_the_field",
         "LUS4005",
-        "pub half = function (p: Ref(Point), access: Access(p, .Uninit)) -> (after: ghost Point, access: Access(p, after)) {\n\
-         \x20   mut p.x = 3;\n\
+        "public half = function (p: Pointer(Point), access: Access(p, .Uninitialized)) -> (after: ghost Point, access: Access(p, after)) {\n\
+         \x20   mutable p.x = 3;\n\
          };\n",
     );
     assert!(out.text.contains("`p.y` is uninit"), "{}", out.text);
@@ -535,7 +535,7 @@ fn a_mend_to_another_content_below_part_one_is_refused() {
     let out = fails(
         "a_mend_to_another_content_below_part_one_is_refused",
         "LUS4019",
-        "pub other = function (p: Ref(Point), old: ghost Point, new: ghost Point, read: Access(p, old, 1/2))\n\
+        "public other = function (p: Pointer(Point), old: ghost Point, new: ghost Point, read: Access(p, old, 1/2))\n\
          \x20   -> (got: u64, read: Access(p, new, 1/2)) {\n\
          \x20   value = p.x;\n\
          \x20   (got = value)\n\
@@ -557,9 +557,9 @@ fn a_mend_that_would_change_the_content_below_part_one_is_refused() {
         "a_mend_that_would_change_the_content_below_part_one_is_refused",
         "LUS4019",
         &format!(
-            "{STACK}pub other = function (s: Ref(Stack), held: ghost Stack, read: Access(s, held, 1/2))\n\
+            "{STACK}public other = function (s: Pointer(Stack), held: ghost Stack, read: Access(s, held, 1/2))\n\
              \x20   -> (got: u64, after: ghost Stack(.Nil), read: Access(s, after, 1/2)) {{\n\
-             \x20   count = s.len;\n\
+             \x20   count = s.count;\n\
              \x20   (got = count)\n\
              }};\n"
         ),
@@ -579,7 +579,7 @@ fn a_mend_that_would_change_the_content_below_part_one_is_refused() {
 fn a_record_cut_by_field_is_forgotten_field_by_field_where_it_is_freed() {
     let out = passes(
         "a_record_cut_by_field_is_forgotten_field_by_field_where_it_is_freed",
-        "pub take = function (state: Heap, p: Ref(Point), old: ghost Point, access: Access(p, old), alloc: Alloc(p))\n\
+        "public take = function (state: Heap, p: Pointer(Point), old: ghost Point, access: Access(p, old), allocation: Allocation(p))\n\
          \x20   -> (state, got: u64, same: got == old.x) {\n\
          \x20   got = p.x;\n\
          \x20   memory.deallocate(at = p);\n\
@@ -598,9 +598,9 @@ fn a_record_freed_with_a_field_used_once_still_in_it_is_refused() {
     let out = fails(
         "a_record_freed_with_a_field_used_once_still_in_it_is_refused",
         "LUS3002",
-        "pub Once = linear type { Once(word: u64) };\n\
-         pub Kept = type { Kept(count: u64, inner: Once) };\n\
-         pub take = function (state: Heap, p: Ref(Kept), old: ghost Kept, access: Access(p, old), alloc: Alloc(p))\n\
+        "public Once = linear type { Once(word: u64) };\n\
+         public Kept = type { Kept(count: u64, inner: Once) };\n\
+         public take = function (state: Heap, p: Pointer(Kept), old: ghost Kept, access: Access(p, old), allocation: Allocation(p))\n\
          \x20   -> (state, got: u64) {\n\
          \x20   got = p.count;\n\
          \x20   memory.deallocate(at = p);\n\
@@ -609,7 +609,7 @@ fn a_record_freed_with_a_field_used_once_still_in_it_is_refused() {
     );
     assert!(
         out.text.contains(
-            "asks the field `inner` of `p` to hold `Uninit`, and its cell holds `old.inner`"
+            "asks the field `inner` of `p` to hold `Uninitialized`, and its cell holds `old.inner`"
         ),
         "{}",
         out.text
@@ -629,12 +629,12 @@ fn a_result_left_out_is_found_by_the_mend_at_an_exit_inside_a_branch() {
         FILE,
         "a_result_left_out_is_found_by_the_mend_at_an_exit_inside_a_branch",
         &format!(
-            "{STACK}pub room = function (state: Heap, s: Ref(Stack), held: ghost Stack, access: Access(s, held))\n\
+            "{STACK}public room = function (state: Heap, s: Pointer(Stack), held: ghost Stack, access: Access(s, held))\n\
              \x20   -> (state, after: ghost Stack(held.items), access: Access(s, after),\n\
-             \x20       room: Maybe(nat(after.len) < nat(after.cap))) {{\n\
-             \x20   len = s.len;\n\
-             \x20   cap = s.cap;\n\
-             \x20   .No = len < cap else {{\n\
+             \x20       room: Maybe(natural(after.count) < natural(after.capacity))) {{\n\
+             \x20   count = s.count;\n\
+             \x20   capacity = s.capacity;\n\
+             \x20   .No = count < capacity else {{\n\
              \x20       .Yes {{ (room = .Yes) }}\n\
              \x20   }};\n\
              \x20   match memory.allocate_array(count = 4, T = u64).made {{\n\
@@ -656,7 +656,7 @@ fn a_result_left_out_is_found_by_the_mend_at_an_exit_inside_a_branch() {
     );
     assert!(
         out.dump.contains(
-            "mend(Init((items: ghost List(u64), self: Stack(items)), (held.items, held.self)),"
+            "mend(Initialized((items: ghost List(u64), self: Stack(items)), (held.items, held.self)),"
         ),
         "{}",
         out.dump
@@ -666,7 +666,7 @@ fn a_result_left_out_is_found_by_the_mend_at_an_exit_inside_a_branch() {
 /// The same result where a path stored to a field before its exit: the
 /// fields no longer hold what `held` has, so the record is mended as its
 /// fields are, with the items the type of `after` says (`lang.md` 2.10).
-/// `len` is then 0 and the items are still those of `held`: the block does
+/// `count` is then 0 and the items are still those of `held`: the block does
 /// not hold what such a record asks of it, and the error is at that exit.
 #[test]
 fn a_result_left_out_at_an_exit_after_a_store_owes_the_facts_of_the_record() {
@@ -675,11 +675,11 @@ fn a_result_left_out_at_an_exit_after_a_store_owes_the_facts_of_the_record() {
         "a_result_left_out_at_an_exit_after_a_store_owes_the_facts_of_the_record",
         "LUS3002",
         &format!(
-            "{STACK}pub room = function (state: Heap, s: Ref(Stack), held: ghost Stack, access: Access(s, held))\n\
+            "{STACK}public room = function (state: Heap, s: Pointer(Stack), held: ghost Stack, access: Access(s, held))\n\
              \x20   -> (state, after: ghost Stack(held.items), access: Access(s, after), room: Maybe(Unit)) {{\n\
              \x20   match memory.allocate_array(count = 4, T = u64).made {{\n\
              \x20       .None {{\n\
-             \x20           mut s.len = 0;\n\
+             \x20           mutable s.count = 0;\n\
              \x20           (room = .No)\n\
              \x20       }}\n\
              \x20       .Some(value = (at = fresh)) {{\n\
@@ -692,7 +692,7 @@ fn a_result_left_out_at_an_exit_after_a_store_owes_the_facts_of_the_record() {
     );
     assert!(
         out.text
-            .contains("`buf_access` asks the cell to hold `append(held.items, replicate(sub(held.cap, 0), Uninit))`"),
+            .contains("`buffer_access` asks the cell to hold `append(held.items, replicate(sub(held.capacity, 0), Uninitialized))`"),
         "{}",
         out.text
     );
@@ -701,8 +701,8 @@ fn a_result_left_out_at_an_exit_after_a_store_owes_the_facts_of_the_record() {
 /// A trade, as `trade.lus` declares it, with no bound: what `make` keeps
 /// and the function that makes the `Get` from it and a `Give`.
 const TRADE: &str = "\
-pub extern Trade: function (Give: tracked Type, Get: tracked Type) -> tracked Type;
-pub extern make: tracked function (
+public external Trade: function (Give: tracked Type, Get: tracked Type) -> tracked Type;
+public external make: tracked function (
     Give: tracked Type,
     Get: tracked Type,
     Kept: tracked Type,
@@ -715,20 +715,20 @@ pub extern make: tracked function (
 /// lent: the cells of its fields and its shell, and the block before the
 /// cell and after it, each written at an address of the block.
 const REST: &str = "\
-Rest = function (s: Ref(Stack), held: ghost Stack, index: Nat, in_bounds: index < length(held.items))
+Rest = function (s: Pointer(Stack), held: ghost Stack, index: Natural, in_bounds: index < length(held.items))
     -> tracked Type {
     (
-        len_cell: Access(s.len.ref, held.len),
-        cap_cell: Access(s.cap.ref, held.cap),
-        buf_cell: Access(s.buf.ref, held.buf),
+        length_cell: Access(s.count.pointer, held.count),
+        capacity_cell: Access(s.capacity.pointer, held.capacity),
+        buffer_cell: Access(s.buffer.pointer, held.buffer),
         shell: memory.Shell(s, held),
         left: Access(
-            at_offset(held.buf, 0, count = index),
-            take(index, append(contents(held.items), [.Uninit; sub(held.cap, held.len)])),
+            at_offset(held.buffer, 0, count = index),
+            take(index, append(contents(held.items), [.Uninitialized; sub(held.capacity, held.count)])),
         ),
         right: Access(
-            at_offset(held.buf, .Succ(index), count = sub(sub(held.cap, index), 1)),
-            drop(.Succ(index), append(contents(held.items), [.Uninit; sub(held.cap, held.len)])),
+            at_offset(held.buffer, .Successor(index), count = sub(sub(held.capacity, index), 1)),
+            drop(.Successor(index), append(contents(held.items), [.Uninitialized; sub(held.capacity, held.count)])),
         ),
     )
 };
@@ -736,16 +736,16 @@ Rest = function (s: Ref(Stack), held: ghost Stack, index: Nat, in_bounds: index 
 
 /// The same with the block after the cell left out.
 const REST_NO_BACK: &str = "\
-Rest = function (s: Ref(Stack), held: ghost Stack, index: Nat, in_bounds: index < length(held.items))
+Rest = function (s: Pointer(Stack), held: ghost Stack, index: Natural, in_bounds: index < length(held.items))
     -> tracked Type {
     (
-        len_cell: Access(s.len.ref, held.len),
-        cap_cell: Access(s.cap.ref, held.cap),
-        buf_cell: Access(s.buf.ref, held.buf),
+        length_cell: Access(s.count.pointer, held.count),
+        capacity_cell: Access(s.capacity.pointer, held.capacity),
+        buffer_cell: Access(s.buffer.pointer, held.buffer),
         shell: memory.Shell(s, held),
         left: Access(
-            at_offset(held.buf, 0, count = index),
-            take(index, append(contents(held.items), [.Uninit; sub(held.cap, held.len)])),
+            at_offset(held.buffer, 0, count = index),
+            take(index, append(contents(held.items), [.Uninitialized; sub(held.capacity, held.count)])),
         ),
     )
 };
@@ -754,17 +754,17 @@ Rest = function (s: Ref(Stack), held: ghost Stack, index: Nat, in_bounds: index 
 /// The body of a function that lends the cell at `index` of the block of a
 /// `Stack`, over one of the two `Rest` above.
 const LEND: &str = "\
-pub lend = function (s: Ref(Stack), held: ghost Stack, access: Access(s, held), index: u64,
+public lend = function (s: Pointer(Stack), held: ghost Stack, access: Access(s, held), index: u64,
                      in_bounds: index < length(held.items))
-    -> (element: Ref(u64), same: Equal(element, at_cell(held.buf, index)),
+    -> (element: Pointer(u64), same: Equal(element, at_cell(held.buffer, index)),
         piece: Access(element, nth(held.items, index, in_bounds)),
         back: Trade(Access(element, nth(held.items, index, in_bounds)), Access(s, held))) {
-    buf = s.buf;
-    (cell = element, same = cell_at) = memory.index(at = buf, i = index);
+    buffer = s.buffer;
+    (cell = element, same = cell_at) = memory.index(at = buffer, i = index);
     item: ghost u64 = nth(held.items, index, in_bounds);
-    cells = append(contents(held.items), [.Uninit; sub(held.cap, held.len)]);
-    any_bound = nth_same(held.items, index, in_bounds, _);
-    unchanged = update_same(index, c = cells);
+    cells = append(contents(held.items), [.Uninitialized; sub(held.capacity, held.count)]);
+    any_bound = element_ignores_bound_proof(held.items, index, in_bounds, _);
+    unchanged = writing_own_content_changes_nothing(index, c = cells);
     make(
         Give = Access(element, item),
         Get = Access(s, held),
@@ -794,8 +794,8 @@ fn a_lambda_with_an_empty_body_mends_a_block_from_its_pieces_and_then_the_record
         &[],
     );
     assert!(out.dump.contains("as_array("), "{}", out.dump);
-    assert!(out.dump.contains("mend_update("), "{}", out.dump);
-    assert!(out.dump.contains("cell_of_offset("), "{}", out.dump);
+    assert!(out.dump.contains("pieces_around_new_value_are_update("), "{}", out.dump);
+    assert!(out.dump.contains("cell_of_offset_range_is_shifted_cell("), "{}", out.dump);
     assert!(out.dump.contains("offset_of_offset("), "{}", out.dump);
 }
 
@@ -811,5 +811,5 @@ fn a_lambda_whose_kept_part_lacks_a_piece_of_the_block_is_refused() {
         "LUS4018",
         &format!("{STACK}{TRADE}{REST_NO_BACK}{LEND}"),
     );
-    assert!(out.text.contains("buf_access"), "{}", out.text);
+    assert!(out.text.contains("buffer_access"), "{}", out.text);
 }

@@ -35,9 +35,9 @@ fn a_term_inside_a_list_is_shown_under_the_names_around_it() {
     let text = refused(
         &["LUS5001"],
         "Flag = type { On, Off };\n\
-         ping: function (f: Flag) -> Nat;\n\
-         pong = function (f: Flag) -> Nat { ping(f) };\n\
-         ping = function (f: Flag) -> Nat { xs: List(Nat) = [pong(f)]; .Zero };\n",
+         ping: function (f: Flag) -> Natural;\n\
+         pong = function (f: Flag) -> Natural { ping(f) };\n\
+         ping = function (f: Flag) -> Natural { xs: List(Natural) = [pong(f)]; .Zero };\n",
     );
     assert!(text.contains("= argument: f\n"), "{text}");
 }
@@ -51,9 +51,9 @@ fn a_term_inside_a_list_is_shown_under_the_names_around_it() {
 #[test]
 fn a_type_in_a_body_over_a_parameter_is_built_and_used() {
     let dump = accepted(
-        "pub h = function (x: u64) -> u64 {\n\
+        "public h = function (x: u64) -> u64 {\n\
          \x20   Box = type { Box(inner: u64, same: inner == x) };\n\
-         \x20   b: Box = .Box(inner = x, same = .Refl);\n\
+         \x20   b: Box = .Box(inner = x, same = .Reflexivity);\n\
          \x20   b.inner\n\
          };\n",
     );
@@ -67,11 +67,11 @@ fn a_type_in_a_body_over_a_parameter_is_built_and_used() {
 /// nested in a call or bound by a statement of a block (`lang.md` 2.2).
 #[test]
 fn a_call_that_is_no_term_at_the_top_level_is_refused() {
-    const HANDLES: &str = "pub extern Handle: tracked Type;\n\
-                           pub extern open: function (x: u64) -> Handle;\n\
-                           pub extern close: function (h: Handle) -> u64;\n";
+    const HANDLES: &str = "public external Handle: tracked Type;\n\
+                           public external open: function (x: u64) -> Handle;\n\
+                           public external close: function (h: Handle) -> u64;\n";
     for value in ["close(h = open(x = 1))", "{ h = open(x = 1); close(h) }"] {
-        let text = refused(&["LUS4021"], &format!("{HANDLES}pub top: u64 = {value};\n"));
+        let text = refused(&["LUS4021"], &format!("{HANDLES}public top: u64 = {value};\n"));
         assert!(
             text.contains("= where: the value of a top-level definition"),
             "{text}"
@@ -79,7 +79,7 @@ fn a_call_that_is_no_term_at_the_top_level_is_refused() {
     }
     // The same calls in a function run, and pass.
     accepted(&format!(
-        "{HANDLES}pub f = function (y: u64) -> u64 {{ close(h = open(x = y)) }};\n"
+        "{HANDLES}public f = function (y: u64) -> u64 {{ close(h = open(x = y)) }};\n"
     ));
 }
 
@@ -105,11 +105,11 @@ fn a_cycle_of_forward_declarations_writes_its_fuel() {
         "{text}"
     );
     accepted(
-        "down: function (n: u64, fuel: Acc(Lt, n) = wf_nat()) -> u64;\n\
-         up = function (n: u64, fuel: Acc(Lt, n) = wf_nat()) -> u64 {\n\
+        "down: function (n: u64, fuel: Acc(NaturalLess, n) = wf_nat()) -> u64;\n\
+         up = function (n: u64, fuel: Acc(NaturalLess, n) = wf_nat()) -> u64 {\n\
          \x20   match n == 0 { .Yes { 0 } .No { down(n = n - 1, fuel = fuel.below(_)) } }\n\
          };\n\
-         down = function (n: u64, fuel: Acc(Lt, n) = wf_nat()) -> u64 {\n\
+         down = function (n: u64, fuel: Acc(NaturalLess, n) = wf_nat()) -> u64 {\n\
          \x20   match n == 0 { .Yes { 0 } .No { up(n = n - 1, fuel = fuel.below(_)) } }\n\
          };\n\
          start = function (n: u64) -> u64 { up(n) };\n",

@@ -1,12 +1,12 @@
 // `self` is the function around it (lang.md 2.8), and a call of it is
-// checked as any call. This one passes the `i64` where the `Nat` it recurses
-// on belongs, which `nat` does not read: it reads an unsigned type alone
+// checked as any call. This one passes the `i64` where the `Natural` it recurses
+// on belongs, which `natural` does not read: it reads an unsigned type alone
 // (lang.md 2.12). The marker is on the call, whose first argument is the
 // `i64`.
 
-countdown = function (n: Nat, width: i64) -> Nat {
+countdown = function (n: Natural, width: i64) -> Natural {
     match n {
         .Zero { .Zero }
-        .Succ(n1) { self(width, width) }   //~ ERROR LUS2001
+        .Successor(n1) { self(width, width) }   //~ ERROR LUS2001
     }
 };

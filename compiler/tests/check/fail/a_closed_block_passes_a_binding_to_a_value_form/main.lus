@@ -1,6 +1,6 @@
 // A block written as an expression whose every value depends on nothing is
 // a closed computation (lang.md 2.15), and the largest closed term: the
-// error names the block, where `const` goes. `a: u64 = 3` binds a value
+// error names the block, where `constant` goes. `a: u64 = 3` binds a value
 // form, which is never this error, but the block holds `a + 4` too. The
 // braces of a function body are no expression: there the error stands at
 // the first binding that computes.

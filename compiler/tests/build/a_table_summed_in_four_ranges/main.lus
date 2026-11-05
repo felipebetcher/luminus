@@ -6,7 +6,7 @@
 // `inline` none does.
 
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
-(Ref, Alloc) = std.memory;
+(Pointer, Allocation) = std.memory;
 (TaskCell, GroupCell, Group) = std.driver;
 (join_next) = std.group;
 (inline) = std.inline;
@@ -19,7 +19,7 @@ table: Array(u64, 16) = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
 // is a task that waits. The sum wraps, though four of these never reach it.
 quarter = async function (range: u32) -> u64 {
     .Yield(result = yielded) = driver.yield_now().await;
-    (to = wide) = convert(x = range, sign = .Unsigned, width = .W64);
+    (to = wide) = convert(x = range, sign = .Unsigned, width = .Bits64);
     start = wide * 4;
     loop (i: u64 = start, left: u64 = 4, total: u64 = 0) {
         .Yes = 0 < left else { .No { total } };
@@ -29,18 +29,18 @@ quarter = async function (range: u32) -> u64 {
 };
 
 // A group whose members the loop does not name.
-Held = tracked type (gc: Ref(GroupCell(quarter, 4))) {
-    Held(seated: List(Option(quarter.Args)), group: Group(gc, seated)),
+Held = tracked type (gc: Pointer(GroupCell(quarter, 4))) {
+    Held(seated: List(Option(quarter.Arguments)), group: Group(gc, seated)),
 };
 
 // Sums the four ranges and gives the total, with four seats.
-map = async function (gc: Ref(GroupCell(quarter, 4)), owned: Alloc(gc), opened: Group(gc, driver.empty_seats(4, A = quarter.Args))) -> u64 {
+map = async function (gc: Pointer(GroupCell(quarter, 4)), owned: Allocation(gc), opened: Group(gc, driver.empty_seats(4, A = quarter.Arguments))) -> u64 {
     loop (
         item: u32 = 0,
         total: u64 = 0,
         ran: List(Event) = .Nil,
-        held: Held(gc) = .Held(seated = driver.empty_seats(4, A = quarter.Args), group = opened),
-        cell_alloc: Alloc(gc) = owned,
+        held: Held(gc) = .Held(seated = driver.empty_seats(4, A = quarter.Arguments), group = opened),
+        cell_alloc: Allocation(gc) = owned,
         host: Host(append(ran, done)),
     ) unbounded {
         .Held(seated = seated, group = group) = held;
@@ -54,7 +54,7 @@ map = async function (gc: Ref(GroupCell(quarter, 4)), owned: Alloc(gc), opened: 
                             run,
                             step,
                             F = quarter,
-                            front = gc.front.ref,
+                            front = gc.front.pointer,
                             ids = ids,
                             part = memory.part_half(kept),
                             sid = sid,
@@ -78,10 +78,10 @@ map = async function (gc: Ref(GroupCell(quarter, 4)), owned: Alloc(gc), opened: 
                         (group = looked) = join_next(at = gc, bound = driver.forever, group = full).await;
                         (next = answer) = driver.next(at = gc, F = quarter, n = 4, group = looked);
                         match answer {
-                            .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
-                                (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = quarter.Output(got_args), access = finished);
+                            .Answered(s = done_seat, cell = done_cell, arguments = got_args, result = finished, joining = joining) {
+                                (got = value, access = emptied) = memory.move_out(at = done_cell.result.pointer, T = quarter.Output(got_args), access = finished);
                                 puts(text = "a range came back");
-                                (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = quarter, n = 4, args = got_args, joining = joining, result = emptied);
+                                (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = quarter, n = 4, arguments = got_args, joining = joining, result = emptied);
                                 self(item, total = wrapping_sum(a = total, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
                             }
                             .NotYet(group = waiting) { self(item, total, held = .Held(seated = seated, group = waiting)) }
@@ -99,10 +99,10 @@ map = async function (gc: Ref(GroupCell(quarter, 4)), owned: Alloc(gc), opened: 
                 (group = looked) = join_next(at = gc, bound = driver.forever, group = group).await;
                 (next = answer) = driver.next(at = gc, F = quarter, n = 4, group = looked);
                 match answer {
-                    .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
-                        (got = value, access = emptied) = memory.move_out(at = done_cell.result.ref, T = quarter.Output(got_args), access = finished);
+                    .Answered(s = done_seat, cell = done_cell, arguments = got_args, result = finished, joining = joining) {
+                        (got = value, access = emptied) = memory.move_out(at = done_cell.result.pointer, T = quarter.Output(got_args), access = finished);
                         puts(text = "a range came back");
-                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = quarter, n = 4, args = got_args, joining = joining, result = emptied);
+                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = quarter, n = 4, arguments = got_args, joining = joining, result = emptied);
                         self(item, total = wrapping_sum(a = total, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
                     }
                     .NotYet(group = waiting) { self(item, total, held = .Held(seated = seated, group = waiting)) }
@@ -115,7 +115,7 @@ map = async function (gc: Ref(GroupCell(quarter, 4)), owned: Alloc(gc), opened: 
                         puts(text = "no seat is live");
                         driver.close_group(at = gc, F = quarter, n = 4, group = empty_group, empty = empty);
                         open_heap();
-                        memory.deallocate(at = gc, alloc = cell_alloc);
+                        memory.deallocate(at = gc, allocation = cell_alloc);
                         close_heap();
                         total
                     }
@@ -128,7 +128,7 @@ map = async function (gc: Ref(GroupCell(quarter, 4)), owned: Alloc(gc), opened: 
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = gc, alloc = owned)) = memory.allocate(T = GroupCell(quarter, 4)).made else {
+    .Some(value = (at = gc, allocation = owned)) = memory.allocate(T = GroupCell(quarter, 4)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     (group = opened) = driver.open_group(at = gc, count = 4, F = quarter, n = 4);

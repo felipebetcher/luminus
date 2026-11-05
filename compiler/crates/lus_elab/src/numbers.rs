@@ -2,17 +2,17 @@
 //! names an operator is the one spelling of.
 //!
 //! Where a type is expected a comparison is its claim: `a < b` is
-//! `IntegerLess(a, b)` on two integers of one type, `Lt(a, b)` on two `Nat`, and
-//! `a == b` is `Equal(a, b)`. Where a `Nat` or an `Int` is expected, `+`, `-`,
+//! `MachineIntegerLess(a, b)` on two integers of one type, `NaturalLess(a, b)` on two `Natural`, and
+//! `a == b` is `Equal(a, b)`. Where a `Natural` or an `Integer` is expected, `+`, `-`,
 //! `*`, `/` and `%` are the functions of those numbers, with no width, and
-//! an operand of a machine type is read by `nat` or `int`. Any other
+//! an operand of a machine type is read by `natural` or `integer`. Any other
 //! operator is the machine's: the call of its extern, bound in front of its
 //! statement by `hoist.rs`, or, in an erased position where no statement
 //! stands, erased where it is.
 //!
 //! The functions and the claims an operator stands for, written by name
 //! where the operator would make them, are each an error that names the
-//! operator, and so is `nat(x)` or `int(x)` written as an operand that the
+//! operator, and so is `natural(x)` or `integer(x)` written as an operand that the
 //! operator reads so anyway. The definition is still checked as the name
 //! says, which is what the operator makes, so one run reports every one.
 
@@ -33,9 +33,9 @@ use crate::error::{Elab, ElabError};
 /// The two numbers of specification (`lang.md` 2.11).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Number {
-    /// `Nat`.
+    /// `Natural`.
     Nat,
-    /// `Int`.
+    /// `Integer`.
     Int,
 }
 
@@ -75,7 +75,7 @@ impl<'r> Operand<'r> {
 }
 
 /// An operator where no binding stands in front of it: a claim where a type
-/// is expected, a function of `Nat` or of `Int` where one of those is
+/// is expected, a function of `Natural` or of `Integer` where one of those is
 /// expected or is the type of an operand, and the machine's operator erased
 /// where it stands otherwise.
 ///
@@ -154,8 +154,8 @@ pub fn expects_no_machine<'r>(ctx: &mut Ctx<'_, 'r>, expected: &Value<'r>) -> El
     Ok(matches!(forced, Value::Sort(..)) || number_of(ctx, &forced)?.is_some())
 }
 
-/// Whether a type written in the source is `Nat`, `Int` or a sort, read off
-/// its text: `Type`, or a name of the library's `Nat` or `Int`, under a mark
+/// Whether a type written in the source is `Natural`, `Integer` or a sort, read off
+/// its text: `Type`, or a name of the library's `Natural` or `Integer`, under a mark
 /// or none. A hoist point binds no operator that is the value of a binding
 /// declared so.
 ///
@@ -183,7 +183,7 @@ pub fn written_no_machine<'r>(ctx: &mut Ctx<'_, 'r>, declared: ExprId) -> Elab<'
 }
 
 /// For each argument written in a call of a declared function, whether its
-/// binder is of `Nat`, of `Int` or of a sort: an operator given there is no
+/// binder is of `Natural`, of `Integer` or of a sort: an operator given there is no
 /// operator of the machine. Read off the declared type, by name or by the
 /// place among the binders given by position; a binder whose type is not
 /// one of those three by its head is none of them.
@@ -250,7 +250,7 @@ pub fn number_arguments<'r>(
     out
 }
 
-/// Whether a type in the store is a sort, or names `Nat` or `Int` by its
+/// Whether a type in the store is a sort, or names `Natural` or `Integer` by its
 /// head with nothing it stands under.
 fn closed_no_machine<'r>(ctx: &mut Ctx<'_, 'r>, ty: TermId) -> Elab<'r, bool> {
     match ctx.cx().store().term(ty) {
@@ -263,8 +263,8 @@ fn closed_no_machine<'r>(ctx: &mut Ctx<'_, 'r>, ty: TermId) -> Elab<'r, bool> {
     }
 }
 
-/// What an operator a hoist point binds is: the function of `Nat` or of
-/// `Int` where an operand is one of those, with its term and its type, or
+/// What an operator a hoist point binds is: the function of `Natural` or of
+/// `Integer` where an operand is one of those, with its term and its type, or
 /// the machine's, with the operands read so far. The operand with a type of
 /// its own is read first, as the machine's operator reads it, and the other
 /// one too where the first one's type is still to be found (`lang.md` 2.12).
@@ -344,8 +344,8 @@ fn machine_read<'r>(ctx: &mut Ctx<'_, 'r>, operands: &[Operand<'r>; 2]) -> Elab<
     Ok(false)
 }
 
-/// The number whose constructor an operand is: `.Succ` of `Nat`, `.NonNegative`
-/// of `Int`. The numbers are the only ones with constructors.
+/// The number whose constructor an operand is: `.Successor` of `Natural`, `.NonNegative`
+/// of `Integer`. The numbers are the only ones with constructors.
 fn constructor_number<'r>(
     ctx: &mut Ctx<'_, 'r>,
     operands: &[Operand<'r>; 2],
@@ -364,7 +364,7 @@ fn constructor_number<'r>(
     Ok(None)
 }
 
-/// Whether an expression is a constructor of `Nat` or of `Int`, applied or
+/// Whether an expression is a constructor of `Natural` or of `Integer`, applied or
 /// not, by its name.
 pub(crate) fn number_constructor<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> bool {
     let Some(name) = constructor_name(ctx, expr, 0) else {
@@ -433,7 +433,7 @@ fn read_claim_operands<'r>(ctx: &mut Ctx<'_, 'r>, operands: &mut [Operand<'r>; 2
         return Ok(());
     }
     // The right one is checked against the type of the left one, as the
-    // second argument of `Equal` is; where it is of another type, a `Nat`
+    // second argument of `Equal` is; where it is of another type, a `Natural`
     // beside a word, it is read alone.
     if let Some((_, ty)) = lhs.read {
         // A word beside a word of another type is read alone: the two meet as
@@ -477,7 +477,7 @@ fn read_claim_operands<'r>(ctx: &mut Ctx<'_, 'r>, operands: &mut [Operand<'r>; 2
         let checkpoint = ctx.checkpoint();
         match crate::expr::check(ctx, rhs.expr, &ty) {
             Ok(term) => {
-                // `nat(y)` here is an operand: the operator decides whether
+                // `natural(y)` here is an operand: the operator decides whether
                 // it reads `y` so anyway, by the other operand.
                 if reading(ctx, rhs.expr).is_some() {
                     let at = ctx.expr_loc(rhs.expr);
@@ -506,8 +506,8 @@ fn read_typed<'r>(ctx: &mut Ctx<'_, 'r>, operands: &mut [Operand<'r>; 2]) -> Ela
     Ok(())
 }
 
-/// The number an operand read so far is of, by its type: a `Nat` or an
-/// `Int` alone, not a machine integer.
+/// The number an operand read so far is of, by its type: a `Natural` or an
+/// `Integer` alone, not a machine integer.
 fn strong_number<'r>(
     ctx: &mut Ctx<'_, 'r>,
     operands: &[Operand<'r>; 2],
@@ -523,9 +523,9 @@ fn strong_number<'r>(
 }
 
 /// The number two operands of a claim meet in, read as numbers
-/// (`lang.md` 2.12): `Int` when one is an `Int`, a signed integer or one of
-/// a sign not known, beside a number or another word; `Nat` when one is a
-/// `Nat` and none of them is so; and, of two words, the number of their
+/// (`lang.md` 2.12): `Integer` when one is an `Integer`, a signed integer or one of
+/// a sign not known, beside a number or another word; `Natural` when one is a
+/// `Natural` and none of them is so; and, of two words, the number of their
 /// readings only where their types differ, since two words of one type are
 /// compared as their type is. `None` where no operand is a number or a word.
 fn meet<'r>(ctx: &mut Ctx<'_, 'r>, operands: &[Operand<'r>; 2]) -> Elab<'r, Option<Number>> {
@@ -570,7 +570,7 @@ fn meet<'r>(ctx: &mut Ctx<'_, 'r>, operands: &[Operand<'r>; 2]) -> Elab<'r, Opti
     Ok(None)
 }
 
-/// `Nat` or `Int`, as a value, for the operator `expr`.
+/// `Natural` or `Integer`, as a value, for the operator `expr`.
 fn number_type<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, number: Number) -> Elab<'r, Value<'r>> {
     let known = match number {
         Number::Nat => Known::PreludeNat,
@@ -582,7 +582,7 @@ fn number_type<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, number: Number) -> Elab<'r, 
     Ok(Value::TypeCon(id, lus_core::region::Thin::empty()))
 }
 
-/// Which number a type is, when it is `Nat` or `Int`.
+/// Which number a type is, when it is `Natural` or `Integer`.
 pub(crate) fn number_of<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Number>> {
     let builtins = *ctx.cx().signature().builtins();
     Ok(match ctx.force(ty)? {
@@ -726,7 +726,7 @@ fn arithmetic_of<'r>(
 }
 
 /// The number of an operator of arithmetic that nothing outside gives: that
-/// of an operand of `Nat` or of `Int`, else that of an integer type of an
+/// of an operand of `Natural` or of `Integer`, else that of an integer type of an
 /// operand, its sign deciding, else that of an operand that is itself an
 /// operator of arithmetic, which is read here.
 fn number_of_operands<'r>(
@@ -760,8 +760,8 @@ fn number_of_operands<'r>(
     }
 }
 
-/// The number the values of an integer type are: `Nat` of an unsigned type
-/// and `Int` of a signed one, or of one whose sign is not known.
+/// The number the values of an integer type are: `Natural` of an unsigned type
+/// and `Integer` of a signed one, or of one whose sign is not known.
 fn number_of_machine<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Number>> {
     let Some((sign, _)) = lus_core::integer::keys_at(ctx.cx(), ty, 0)? else {
         return Ok(None);
@@ -775,7 +775,7 @@ fn number_of_machine<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Opti
 }
 
 /// An operand as a value of `ty`, the type of the number of its operator:
-/// one of a machine type is read by `nat` or `int`, as any value where a
+/// one of a machine type is read by `natural` or `integer`, as any value where a
 /// number is expected is (`lang.md` 2.12).
 fn as_number<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -786,7 +786,7 @@ fn as_number<'r>(
         return Ok(made);
     }
     let made = match operand.read {
-        // A `Nat` where an `Int` is asked is read by `.NonNegative`
+        // A `Natural` where an `Integer` is asked is read by `.NonNegative`
         // (`lang.md` 2.12).
         Some((term, found))
             if number_of(ctx, &found)? == Some(Number::Nat)
@@ -815,8 +815,8 @@ fn as_number<'r>(
 }
 
 /// The number a value of `found` is read as where `expected` is asked: a
-/// value of an integer type where `Nat` is, by `nat`, which reads an
-/// unsigned type alone, and where `Int` is, by `int` (`lang.md` 2.12).
+/// value of an integer type where `Natural` is, by `natural`, which reads an
+/// unsigned type alone, and where `Integer` is, by `integer` (`lang.md` 2.12).
 ///
 /// # Cost
 ///
@@ -846,11 +846,11 @@ pub(crate) fn read_as<'r>(
     Ok(Some(number))
 }
 
-/// `nat(term)` or `int(term)` of a value of `found`.
+/// `natural(term)` or `integer(term)` of a value of `found`.
 ///
 /// # Cost
 ///
-/// One call of `nat` or `int` by its name, as [`applied`] makes it.
+/// One call of `natural` or `integer` by its name, as [`applied`] makes it.
 ///
 /// # Called by
 ///
@@ -882,8 +882,8 @@ fn claim<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, (TermId, Value<'r>
     let term = match meet(ctx, &operands)? {
         Some(number) => number_claim(ctx, expr, &mut operands, Some(number))?,
         None if arithmetic => number_claim(ctx, expr, &mut operands, None)?,
-        // Two operands that nothing gives a type are numbers: `Nat`, or
-        // `Int` where one is negative (`lang.md` 2.11).
+        // Two operands that nothing gives a type are numbers: `Natural`, or
+        // `Integer` where one is negative (`lang.md` 2.11).
         None if operands.iter().all(|operand| operand.read.is_none()) => {
             let negative = operands
                 .iter()
@@ -937,8 +937,8 @@ pub(crate) fn type_here<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, Val
     )?)
 }
 
-/// A comparison of two numbers where a type is expected: `Lt` and `Le` of
-/// `Nat`, `IntLt` and `IntLe` of `Int`, and `Equal` of either.
+/// A comparison of two numbers where a type is expected: `NaturalLess` and `NaturalLessOrEqual` of
+/// `Natural`, `MachineIntegerLess` and `MachineIntegerLessOrEqual` of `Integer`, and `Equal` of either.
 fn number_claim<'r>(
     ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
@@ -1113,7 +1113,7 @@ fn precision_of<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Va
     Ok(args.first().copied())
 }
 
-/// The type an address points to, when the type is `Ref(T)`.
+/// The type an address points to, when the type is `Pointer(T)`.
 fn pointee_of<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Option<Value<'r>>> {
     let ref_type = ctx.cx().signature().builtins().global(Known::MemoryRef);
     let Value::Rigid(lus_core::value::Head::Global(id), spine) = ty else {
@@ -1193,7 +1193,7 @@ fn text_of<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> String {
         .to_string()
 }
 
-/// The text of an operand of `op` on its `right` side or not, grouped in
+/// The text of an operand of `operation` on its `right` side or not, grouped in
 /// `{ }` where the operator it is would bind otherwise.
 fn operand_text<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, op: BinOp, right: bool) -> String {
     let text = text_of(ctx, expr);
@@ -1205,7 +1205,7 @@ fn operand_text<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, op: BinOp, right: bool) -> 
 }
 
 /// Whether an expression is a function or a function type, under a mark or
-/// `const`: written as an operand it would take the operator into its result
+/// `constant`: written as an operand it would take the operator into its result
 /// type, so it is grouped.
 fn is_function<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, rec: u32) -> bool {
     if rec >= lus_core::error::MAX_DEPTH {
@@ -1226,9 +1226,9 @@ fn needs_group(outer: BinOp, inner: BinOp, right: bool) -> bool {
     inner_level < outer || (inner_level == outer && (right || inner.compares()))
 }
 
-/// The text `a op b` that a name applied to `a` and `b` is written as, in
+/// The text `a operation b` that a name applied to `a` and `b` is written as, in
 /// `{ }` where what stands around it would bind otherwise, with an operand
-/// that `read` names written `nat(x)` or `int(x)`.
+/// that `read` names written `natural(x)` or `integer(x)`.
 fn written_as<'r>(
     ctx: &Ctx<'_, 'r>,
     call: ExprId,
@@ -1295,8 +1295,8 @@ fn spelled<'r>(ctx: &mut Ctx<'_, 'r>, at: ExprId, operator: &str, replacement: &
     ctx.spell(diagnostic);
 }
 
-/// LUS2046 for `nat(x)` or `int(x)` written where `x` is read so anyway:
-/// by its place, where `Nat` or `Int` is expected, or by the operator `by`
+/// LUS2046 for `natural(x)` or `integer(x)` written where `x` is read so anyway:
+/// by its place, where `Natural` or `Integer` is expected, or by the operator `by`
 /// it is an operand of.
 fn read_anyway_at<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -1307,8 +1307,8 @@ fn read_anyway_at<'r>(
 ) {
     let loc = ctx.expr_loc(at);
     let (ty, reading) = match number {
-        Number::Nat => ("a `Nat`", "nat"),
-        Number::Int => ("an `Int`", "int"),
+        Number::Nat => ("a `Natural`", "natural"),
+        Number::Int => ("an `Integer`", "integer"),
     };
     let message = match by {
         Some(op) => format!(
@@ -1328,8 +1328,8 @@ fn read_anyway_at<'r>(
     ctx.spell(diagnostic);
 }
 
-/// The argument of `nat(x)` or `int(x)` written as an operand, when it is
-/// one: a call of `nat` or `int` of `machine.lus` by one entry, whose
+/// The argument of `natural(x)` or `integer(x)` written as an operand, when it is
+/// one: a call of `natural` or `integer` of `machine.lus` by one entry, whose
 /// argument is no operator, whose reading would change.
 fn reading<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> Option<(ExprId, Number)> {
     let Expr::Call { head, args } = ctx.expr(expr) else {
@@ -1356,7 +1356,7 @@ fn reading<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> Option<(ExprId, Number)> {
     }
 }
 
-/// Whether an operand is a number of itself: of type `Nat` or `Int` by what
+/// Whether an operand is a number of itself: of type `Natural` or `Integer` by what
 /// it is and not by a reading, or, in a claim, an operator of arithmetic,
 /// which computes on numbers there.
 fn of_itself<'r>(ctx: &mut Ctx<'_, 'r>, operand: &Operand<'r>, claim: bool) -> Elab<'r, bool> {
@@ -1372,7 +1372,7 @@ fn of_itself<'r>(ctx: &mut Ctx<'_, 'r>, operand: &Operand<'r>, claim: bool) -> E
     }
 }
 
-/// LUS2046 for each operand written `nat(x)` or `int(x)` that the operator
+/// LUS2046 for each operand written `natural(x)` or `integer(x)` that the operator
 /// reads so anyway: where the number is given from outside, or the other
 /// operand is a number of itself.
 fn read_anyway<'r>(
@@ -1404,7 +1404,7 @@ fn read_anyway<'r>(
 pub(crate) struct Asked {
     /// A type is expected.
     claim: bool,
-    /// `Nat` or `Int` is expected.
+    /// `Natural` or `Integer` is expected.
     numbers: bool,
 }
 
@@ -1487,8 +1487,8 @@ fn former_of<'r>(
 }
 
 /// LUS2046 for a call of a function or a claim that an operator is the
-/// spelling of, where the operator would make the same term: `add(a, b)`
-/// where a `Nat` is expected, `Lt(a, b)` and `Equal(a, b)` where a type is.
+/// spelling of, where the operator would make the same term: `natural_sum(a, b)`
+/// where a `Natural` is expected, `NaturalLess(a, b)` and `Equal(a, b)` where a type is.
 /// The call is checked already, and stays as it is.
 ///
 /// # Called by
@@ -1502,7 +1502,7 @@ pub(crate) fn spelled_call<'r>(
     matched: &Matched<'r>,
     asked: Asked,
 ) -> Elab<'r, ()> {
-    // `nat(x)` where a `Nat` is expected, and `int(x)` where an `Int` is:
+    // `natural(x)` where a `Natural` is expected, and `integer(x)` where an `Integer` is:
     // the place reads `x` so anyway.
     if asked.numbers
         && let Some((arg, number)) = reading(ctx, call)
@@ -1554,8 +1554,8 @@ pub(crate) fn spelled_call<'r>(
     let typed = typed_alone(ctx, a) || typed_alone(ctx, b);
     // A function or a claim of numbers is what the operator makes where an
     // operand is a number by its own type, or, in a claim, an operator of
-    // arithmetic. A word its binder reads by `nat` makes the operator the
-    // machine's: `Lt(x, 1)` of `x: u64` is no `x < 1`.
+    // arithmetic. A word its binder reads by `natural` makes the operator the
+    // machine's: `NaturalLess(x, 1)` of `x: u64` is no `x < 1`.
     let own = number_of_itself(ctx, matched, a) || number_of_itself(ctx, matched, b);
     let arithmetic = shape(ctx, a, 0) == Shape::Arithmetic || shape(ctx, b, 0) == Shape::Arithmetic;
     let of_numbers = match known {
@@ -1566,8 +1566,8 @@ pub(crate) fn spelled_call<'r>(
         },
         _ => false,
     };
-    // A word read by its binder is written read: `Lt(x, 10)` of `x: u64` is
-    // `nat(x) < 10`, which makes the same claim.
+    // A word read by its binder is written read: `NaturalLess(x, 10)` of `x: u64` is
+    // `natural(x) < 10`, which makes the same claim.
     let read = [
         implicit_reading(ctx, matched, a),
         implicit_reading(ctx, matched, b),
@@ -1590,7 +1590,7 @@ pub(crate) fn spelled_call<'r>(
     if !serves {
         return Ok(());
     }
-    // `nat(x)` given to the call stays an operand of the operator, which
+    // `natural(x)` given to the call stays an operand of the operator, which
     // judges it by its own rule: its place no longer reads it.
     for arg in [a, b] {
         if reading(ctx, arg).is_some() {
@@ -1608,15 +1608,15 @@ pub(crate) fn spelled_call<'r>(
 }
 
 /// Whether an argument of a function or a claim of numbers is a number by
-/// its own type: a `Nat` or an `Int`, or `nat(x)` and `int(x)` written, and
-/// not a word that its binder reads by `nat` or `int`.
+/// its own type: a `Natural` or an `Integer`, or `natural(x)` and `integer(x)` written, and
+/// not a word that its binder reads by `natural` or `integer`.
 fn number_of_itself<'r>(ctx: &Ctx<'_, 'r>, matched: &Matched<'r>, arg: ExprId) -> bool {
     typed_alone(ctx, arg)
         && (reading(ctx, arg).is_some() || implicit_reading(ctx, matched, arg).is_none())
 }
 
 /// The number a word given to a binder of a number is read as there, by
-/// `nat` or `int` that the call does not write.
+/// `natural` or `integer` that the call does not write.
 fn implicit_reading<'r>(ctx: &Ctx<'_, 'r>, matched: &Matched<'r>, arg: ExprId) -> Option<Number> {
     if !typed_alone(ctx, arg) || reading(ctx, arg).is_some() {
         return None;

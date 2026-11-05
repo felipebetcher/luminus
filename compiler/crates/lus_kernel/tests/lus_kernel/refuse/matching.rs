@@ -14,13 +14,13 @@ use num_bigint::BigUint;
 use crate::fixture::{Case, Fx, shift};
 
 /// The certificate of a closed goal whose negation is one fact with no
-/// unknown and a constant below zero: `Lt(2, 3)` is negated as
+/// unknown and a constant below zero: `NaturalLess(2, 3)` is negated as
 /// `3 - 3 - 1 >= 0`.
 fn at_once() -> Certificate {
     Certificate::End(EndAt::Negative(FactRef::Problem(0)))
 }
 
-/// `function (free n: Nat) -> Nat { match n { zero => zero, succ(pred) => pred } }`,
+/// `function (free n: Natural) -> Natural { match n { zero => zero, successor(predecessor) => predecessor } }`,
 /// with the branches a test chose and the `match` at `HERE`.
 fn on_nat(fx: &mut Fx, branches: &[CtorId]) -> GlobalId {
     let nat = fx.nat_ty();
@@ -29,7 +29,7 @@ fn on_nat(fx: &mut Fx, branches: &[CtorId]) -> GlobalId {
     let arms: Vec<(CtorId, TermId)> = branches
         .iter()
         .map(|&ctor| {
-            // A `zero` branch stands under [n], a `succ` branch under
+            // A `zero` branch stands under [n], a `successor` branch under
             // [n, pred].
             let body = if ctor == fx.zero {
                 fx.ctor(fx.zero)
@@ -78,10 +78,10 @@ fn a_match_with_a_branch_for_each_constructor_passes() {
 
 // ---- no constructor that does not fit has a branch ---------------------------
 
-/// `Count = type Count(n: Nat) { at_zero: Count(zero); at_succ(k: Nat):
-/// Count(succ(k)); };` and `function (n: Nat, * c: Count(succ(n))) -> Nat`,
+/// `Count = type Count(n: Natural) { at_zero: Count(zero); at_succ(k: Natural):
+/// Count(succ(k)); };` and `function (n: Natural, * c: Count(succ(n))) -> Natural`,
 /// whose `match c` has an `at_zero` branch, against one with `at_succ` only.
-/// `zero` never unifies with `succ(n)`.
+/// `zero` never unifies with `successor(n)`.
 fn not_fitting(broken: bool) -> (Case, CtorId) {
     let mut fx = Fx::new();
     let nat = fx.nat_ty();
@@ -138,7 +138,7 @@ fn a_match_with_only_the_constructor_that_fits_passes() {
 
 // ---- one branch for each constructor ----------------------------------------
 
-/// `match n { zero => zero, zero => zero, succ(pred) => pred }` against one
+/// `match n { zero => zero, zero => zero, successor(predecessor) => predecessor }` against one
 /// `zero` branch.
 fn twice(broken: bool) -> Case {
     let mut fx = Fx::new();
@@ -220,9 +220,9 @@ fn a_catch_all_that_stands_for_a_constructor_passes() {
 
 // ---- a branch has the motive at its constructor -----------------------------
 
-/// `function (free n: Nat) -> Le(n, n) { match n as s return Le(s, s) {
-/// zero => le_refl(zero), succ(p) => le_refl(p) } }`, against the branch
-/// `le_refl(succ(p))`. The motive at `succ(p)` is `Le(succ(p), succ(p))`.
+/// `function (free n: Natural) -> NaturalLessOrEqual(n, n) { match n as s return NaturalLessOrEqual(s, s) {
+/// zero => view_less_or_equal_is_reflexive(zero), succ(p) => view_less_or_equal_is_reflexive(p) } }`, against the branch
+/// `view_less_or_equal_is_reflexive(successor(p))`. The motive at `successor(p)` is `NaturalLessOrEqual(successor(p), successor(p))`.
 fn branch_type(broken: bool) -> Case {
     let mut fx = Fx::new();
     let nat = fx.nat_ty();
@@ -271,14 +271,14 @@ fn a_branch_that_has_the_motive_at_its_constructor_passes() {
 
 // ---- a branch has the hypothesis of its constructor --------------------------
 
-/// What the `succ` branch of [`hypothesis`] has as hypotheses.
+/// What the `successor` branch of [`hypothesis`] has as hypotheses.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Given {
-    /// `Equal(Nat, n, succ(pred))`, its own.
+    /// `Equal(Natural, n, successor(predecessor))`, its own.
     Own,
-    /// `Equal(Nat, n, zero)`, the one of the other constructor.
+    /// `Equal(Natural, n, zero)`, the one of the other constructor.
     OtherCtor,
-    /// `Equal(Nat, pred, succ(pred))`, about another value than the scrutinee.
+    /// `Equal(Natural, predecessor, successor(predecessor))`, about another value than the scrutinee.
     OtherValue,
     /// None.
     Nothing,
@@ -286,7 +286,7 @@ enum Given {
     Twice,
 }
 
-/// `function (free n: Nat) -> Nat { match n { zero => zero, succ(pred) => pred }
+/// `function (free n: Natural) -> Natural { match n { zero => zero, successor(predecessor) => predecessor }
 /// }` with the `zero` branch given its own hypothesis and the `succ` branch
 /// given what `given` says. Every branch has the hypothesis `Equal(e,
 /// .C(fields))` between the scrutinee and its constructor (`lang.md` 2.6).
@@ -307,7 +307,7 @@ fn hypothesis(given: Given) -> Case {
     let own_zero = fx.eq_of(nat, n_in_zero, zero);
     let own_zero = fx.erased("same", own_zero);
     let body = fx.b.with_hypotheses(body, 0, &[own_zero]);
-    // The hypotheses of `succ`, under [n, pred], and a second one under
+    // The hypotheses of `successor`, under [n, pred], and a second one under
     // [n, pred, same].
     let n_in_succ = fx.var(1);
     let pred_in_succ = fx.var(0);
@@ -335,7 +335,7 @@ fn hypothesis(given: Given) -> Case {
         }
     };
     let body = fx.b.with_hypotheses(body, 1, &list);
-    // With one hypothesis fewer, `pred` is index 0.
+    // With one hypothesis fewer, `predecessor` is index 0.
     let body = if given == Given::Nothing {
         let pred = fx.var(0);
         let zero = fx.ctor(fx.zero);
@@ -395,9 +395,9 @@ enum Open {
     Dropped,
 }
 
-/// `f: function (x: Nat) -> Nat` with no body, `Two = type Two(i: Nat, j:
-/// Nat) { mk(c: Nat): Two(succ(c), 1); }`, and `function (k: Nat, * t:
-/// Two(f(k), zero)) -> Nat { match t { mk(c) => zero } }`. `f(k) = succ(c)`
+/// `f: function (x: Natural) -> Natural` with no body, `Two = type Two(i: Natural, j:
+/// Natural) { mk(c: Natural): Two(succ(c), 1); }`, and `function (k: Natural, * t:
+/// Two(f(k), zero)) -> Natural { match t { mk(c) => zero } }`. `f(k) = succ(c)`
 /// is open, so the branch is required and its hypotheses are that equation
 /// and `zero = 1` after it, not the `Equal` of the scrutinee and `mk(c)`
 /// (`lang.md` 2.6).
@@ -482,13 +482,13 @@ enum Stopped {
     Skipping,
 }
 
-/// `plus: function (a: Nat, b: Nat) -> Nat` with no body, `Tag = type Tag(n:
-/// Nat) { tag(k: Nat): Tag(succ(k)); }`, `Pair = type Pair(n: Nat, t:
-/// Tag(n), j: Nat) { mk(m: Nat): Pair(succ(m), tag(m), 1); }`, and
-/// `function (a: Nat, b: Nat, t: Tag(plus(a, b)), * x: Pair(plus(a, b), t,
-/// zero)) -> Nat { match x { mk(m) => zero } }`. `plus(a, b) = succ(m)` is
+/// `plus: function (a: Natural, b: Natural) -> Natural` with no body, `Tag = type Tag(n:
+/// Natural) { tag(k: Natural): Tag(succ(k)); }`, `Pair = type Pair(n: Natural, t:
+/// Tag(n), j: Natural) { mk(m: Natural): Pair(succ(m), tag(m), 1); }`, and
+/// `function (a: Natural, b: Natural, t: Tag(plus(a, b)), * x: Pair(plus(a, b), t,
+/// zero)) -> Natural { match x { mk(m) => zero } }`. `plus(a, b) = succ(m)` is
 /// open; `t = tag(m)` after it has `Tag(plus(a, b))` on one side and
-/// `Tag(succ(m))` on the other, so it is dropped, and `zero = 1` after it
+/// `Tag(successor(m))` on the other, so it is dropped, and `zero = 1` after it
 /// with it (`lang.md` 2.6). The `match` is at `HERE`.
 fn two_types(given: Stopped) -> Case {
     let mut fx = Fx::new();
@@ -593,7 +593,7 @@ fn a_branch_that_keeps_an_equation_after_one_of_two_types_is_refused() {
 /// branch, against `ghost p`. A hypothesis is an erased binder, counted at `ghost`
 /// (`lang.md` 2.6), so it may be passed at a `ghost` parameter and not at a `linear`
 /// one, which uses its argument once at runtime. The use is at `HERE`. The
-/// scrutinee is a call, which no branch refines, so `neg(c)` in the body is
+/// scrutinee is a call, which no branch refines, so `negation(c)` in the body is
 /// the value the hypothesis speaks of.
 ///
 /// With `named`, the scrutinee is `c` itself, in the `match`, in the
@@ -631,7 +631,7 @@ fn hypothesis_at_runtime(runtime: bool, named: bool) -> Case {
     );
     let flipped = fx.with_eq(flipped, boolean);
     let neg_value = fx.b.lam(&[x], flipped);
-    let neg = fx.define("neg", neg_ty, neg_value, false);
+    let neg = fx.define("negation", neg_ty, neg_value, false);
 
     let c = fx.many("c", boolean);
     let ty = fx.b.pi(&[c], u64);
@@ -697,7 +697,7 @@ fn a_hypothesis_on_a_named_scrutinee_passed_at_runtime_is_refused() {
 
 // ---- a decided hole carries evidence ----------------------------------------
 
-/// `lt_two_three: Lt(2, 3) = _;` with no certificate, against the one that
+/// `lt_two_three: NaturalLess(2, 3) = _;` with no certificate, against the one that
 /// ends at the negated goal.
 fn no_evidence(broken: bool) -> Case {
     let mut fx = Fx::new();
@@ -732,14 +732,14 @@ fn a_decided_hole_with_its_certificate_passes() {
 /// `match` refined (`lang.md` 2.6, 3.1):
 ///
 /// ```text
-/// pick = function (m: Nat, n: Nat, p: Eq(Nat, m, n)) -> Type { Nat };
-/// lemma = function (a: Nat, b: Nat, e: Eq(Nat, a, b)) -> Le(a, a) {
+/// pick = function (m: Natural, n: Natural, p: Eq(Natural, m, n)) -> Type { Natural };
+/// lemma = function (a: Natural, b: Natural, e: Eq(Natural, a, b)) -> NaturalLessOrEqual(a, a) {
 ///     match e { refl => hole(a, b, e, a) }
 /// };
 /// ```
 ///
-/// The goal of the hole is `Le(a, a)` under `a`, `b`, `e` and
-/// `k: pick(a, b, refl(Nat, a))`. `refl(Nat, a)` is an `Equal(Nat, a, b)` in
+/// The goal of the hole is `NaturalLessOrEqual(a, a)` under `a`, `b`, `e` and
+/// `k: pick(a, b, refl(Natural, a))`. `refl(Natural, a)` is an `Equal(Natural, a, b)` in
 /// the branch, where `b` is `a`, and nowhere else: with `outside`, the hole
 /// stands in place of the `match`. That proof is at `HERE`.
 fn goal_under_a_refinement(outside: bool) -> Case {
@@ -818,8 +818,8 @@ fn the_goal_of_a_hole_that_is_no_type_where_the_hole_stands_is_refused() {
 
 // ---- the certificate refutes the negation of its own goal -------------------
 
-/// `function (x: Nat, y: Nat, h: Le(x, y)) -> Le(y, x)`, decided with the
-/// certificate of `Le(x, y)`, against the goal `Le(x, y)` it was made for.
+/// `function (x: Natural, y: Natural, h: NaturalLessOrEqual(x, y)) -> NaturalLessOrEqual(y, x)`, decided with the
+/// certificate of `NaturalLessOrEqual(x, y)`, against the goal `NaturalLessOrEqual(x, y)` it was made for.
 /// The certificate adds the hypothesis `y - x >= 0` to the negated goal:
 /// `x - y - 1 >= 0` gives `-1 >= 0`, while `y - x - 1 >= 0` gives
 /// `2y - 2x - 1 >= 0`, which ends nothing.
@@ -868,11 +868,11 @@ fn the_certificate_of_its_own_goal_passes() {
     other_goal(false).accepted();
 }
 
-// ---- a Lex case owes what it says -------------------------------------------
+// ---- a Lexicographic case owes what it says -------------------------------------------
 
-/// `Lex(Nat, Nat, Lt, Lt, (2, 1), (3, 5))`, proved by its second case, whose
-/// fields are holes of `Equal(Nat, 2, 3)`, which cannot be proved, and of
-/// `Lt(1, 5)`, against its first case, whose field is a hole of `Lt(2, 3)`
+/// `Lexicographic(Natural, Natural, NaturalLess, NaturalLess, (2, 1), (3, 5))`, proved by its second case, whose
+/// fields are holes of `Equal(Natural, 2, 3)`, which cannot be proved, and of
+/// `NaturalLess(1, 5)`, against its first case, whose field is a hole of `NaturalLess(2, 3)`
 /// (`lang.md` 2.8). The proof is the constructor, typed as any term.
 fn lex_case(broken: bool) -> Case {
     let mut fx = Fx::new();
@@ -965,12 +965,12 @@ fn held_of_a_field(written: lus_core::term::Written) -> (crate::tokens::Tk, Glob
     let said = b.app(head, &[of, given]);
     let ty = b.pi(&[t, value], said);
     let held = b.declare("held", ty);
-    // Nat = type { Zero, Succ(pred: Self) }, the length of an array.
-    let nat = b.declare_type("Nat", &[], &[]);
+    // Natural = type { Zero, Successor(pred: Self) }, the length of an array.
+    let nat = b.declare_type("Natural", &[], &[]);
     let nat_ty = b.type_con(nat);
     let zero = b.declare_ctor(nat, "Zero", &[], &[]);
-    let pred = b.written(Written::None, "pred", nat_ty);
-    let succ = b.declare_ctor(nat, "Succ", &[pred], &[]);
+    let pred = b.written(Written::None, "predecessor", nat_ty);
+    let succ = b.declare_ctor(nat, "Successor", &[pred], &[]);
     let builtins = b.signature.builtins_mut();
     builtins.set(Known::PreludeNat, Found::Type(nat));
     builtins.set(Known::PreludeNatCtorZero, Found::Ctor(zero));

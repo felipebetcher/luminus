@@ -1,11 +1,11 @@
-// `.LeRefl : Le(m, m)`, so for `Le(.Succ(n), .Zero)` its index would make
-// `.Succ(n)` equal to `.Zero`, and two different constructors never unify
+// `.LessOrEqualReflexive : NaturalLessOrEqual(m, m)`, so for `NaturalLessOrEqual(.Successor(n), .Zero)` its index would make
+// `.Successor(n)` equal to `.Zero`, and two different constructors never unify
 // (lang.md 2.6). A branch written for a constructor the indices rule out is
 // an error and shows the two indices that clash, so the marker is on that
 // branch. The whole `match` should have no branches at all.
 
-bad = function (n: Nat, proof: Le(.Succ(n), .Zero)) -> Nat {
+bad = function (n: Natural, proof: NaturalLessOrEqual(.Successor(n), .Zero)) -> Natural {
     match proof {
-        .LeRefl { .Zero }   //~ ERROR LUS2003
+        .LessOrEqualReflexive { .Zero }   //~ ERROR LUS2003
     }
 };

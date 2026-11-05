@@ -1,9 +1,9 @@
-// A path is for a type with one constructor (lang.md 2.10), and `Nat` has
-// `.Zero` and `.Succ`, so no field of a `Nat` can be written: such a value is
-// taken apart with a `match`. `pred` is a field of `.Succ` and is still no
+// A path is for a type with one constructor (lang.md 2.10), and `Natural` has
+// `.Zero` and `.Successor`, so no field of a `Natural` can be written: such a value is
+// taken apart with a `match`. `predecessor` is a field of `.Successor` and is still no
 // path of `n`. The marker is on the name after the dot.
 
-bad = function (n: Nat, k: Nat) -> Nat {
-    mut n.pred = k;   //~ ERROR LUS2011
+bad = function (n: Natural, k: Natural) -> Natural {
+    mutable n.predecessor = k;   //~ ERROR LUS2011
     n
 };

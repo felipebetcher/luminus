@@ -110,7 +110,7 @@ fn table() -> Vec<&'static str> {
         .iter()
         .filter_map(|kind| kind.spelling())
         .collect();
-    words.extend(["x", "foo", "Nat", "Host", "a1"]);
+    words.extend(["x", "foo", "Natural", "Host", "a1"]);
     words.extend(["0", "1", "2", "256", "18446744073709551616"]);
     words.extend(["\"\"", "\"hi\"", "\"a\\n\""]);
     words
@@ -144,7 +144,7 @@ fn an_empty_text_has_one_boundary() {
 }
 
 fn every_cut_of_a_text_is_inside_it() {
-    let text = "add = function (a: Nat) -> Nat { a };";
+    let text = "natural_sum = function (a: Natural) -> Natural { a };";
     for at in boundaries(text) {
         assert!(text.get(..at).is_some(), "the cut at {at} splits a token");
     }

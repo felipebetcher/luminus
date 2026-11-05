@@ -259,19 +259,19 @@ fn a_file_under_no_root_is_named_by_its_file_and_is_checked() {
 fn a_module_in_a_folder_is_reached_by_its_path() {
     let session = src(
         &[
-            ("src/std/vec.lus", ""),
-            ("src/main.lus", "vec = src.std.vec;\nx = src.std.vec.new;\n"),
+            ("src/std/array_list.lus", ""),
+            ("src/main.lus", "array_list = src.std.array_list;\nx = src.std.array_list.new;\n"),
         ],
         &["src/main.lus"],
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
     let Some(vec) = session
-        .module_by_name("src.std.vec")
+        .module_by_name("src.std.array_list")
         .and_then(|id| session.module(id))
     else {
-        panic!("src.std.vec is missing: {:?}", names(&session));
+        panic!("src.std.array_list is missing: {:?}", names(&session));
     };
-    assert_eq!(session.sources.path(vec.file), "src/std/vec.lus");
+    assert_eq!(session.sources.path(vec.file), "src/std/array_list.lus");
     let main = session
         .module_by_name("src.main")
         .and_then(|id| session.module(id));
@@ -279,7 +279,7 @@ fn a_module_in_a_folder_is_reached_by_its_path() {
     let last = main.and_then(|module| module.imports.last());
     assert_eq!(
         last.map(|import| import.module.as_str()),
-        Some("src.std.vec")
+        Some("src.std.array_list")
     );
     assert_eq!(last.map(|import| import.exprs.len()), Some(2));
     assert_eq!(last.and_then(|import| import.target), Some(vec.id));
@@ -336,7 +336,7 @@ fn a_path_that_reaches_no_file_names_the_directory_it_looked_in() {
 fn a_path_that_leaves_the_folders_early_says_where_they_stop() {
     let session = src(
         &[
-            ("src/std/vec.lus", ""),
+            ("src/std/array_list.lus", ""),
             ("src/main.lus", "x = src.std.gone.push;\n"),
         ],
         &["src/main.lus"],
@@ -350,7 +350,7 @@ fn a_path_that_leaves_the_folders_early_says_where_they_stop() {
 #[test]
 fn a_path_that_ends_in_a_folder_reaches_no_file() {
     let session = src(
-        &[("src/std/vec.lus", ""), ("src/main.lus", "x = src.std;\n")],
+        &[("src/std/array_list.lus", ""), ("src/main.lus", "x = src.std;\n")],
         &["src/main.lus"],
     );
     let diag = only(&session);
@@ -730,7 +730,7 @@ fn a_path_from_a_root_name_that_a_name_of_the_file_hides_is_no_edge() {
     let session = src(
         &[(
             "src/main.lus",
-            "std: P = .Mk(.Zero);\nf = function (n: Nat) -> Nat { std.first };\nx = std.vecc.push;\n",
+            "std: P = .Mk(.Zero);\nf = function (n: Natural) -> Natural { std.first };\nx = std.vecc.push;\n",
         )],
         &["src/main.lus"],
     );
@@ -757,25 +757,25 @@ fn a_path_from_a_root_that_a_parameter_hides_is_no_edge() {
 #[test]
 fn a_path_from_a_root_name_that_reaches_a_file_is_an_edge() {
     let session = src(
-        &[("src/main.lus", "x = std.vec.push;\n"), ("lib/vec.lus", "")],
+        &[("src/main.lus", "x = std.array_list.push;\n"), ("lib/array_list.lus", "")],
         &["src/main.lus"],
     );
     assert!(codes(&session).is_empty(), "{:?}", codes(&session));
     assert_eq!(
         imports(&session, "src.main"),
-        vec!["std.prelude", "std.machine", "std.vec"]
+        vec!["std.prelude", "std.machine", "std.array_list"]
     );
 }
 
 #[test]
 fn a_name_that_is_a_file_and_a_folder_is_refused_at_the_path() {
     let files = [
-        ("src/vec.lus", "pub inner = Type;\n"),
-        ("src/vec/inner.lus", ""),
+        ("src/array_list.lus", "public inner = Type;\n"),
+        ("src/array_list/inner.lus", ""),
     ];
     // Through the folder, and ending in the file: each path could mean the
     // other, so each is the error, and no module is made for either file.
-    for main in ["b = src.vec.inner;\n", "v = src.vec;\n"] {
+    for main in ["b = src.array_list.inner;\n", "v = src.array_list;\n"] {
         let mut all = files.to_vec();
         all.push(("src/main.lus", main));
         let session = src(&all, &["src/main.lus"]);
@@ -783,12 +783,12 @@ fn a_name_that_is_a_file_and_a_folder_is_refused_at_the_path() {
         assert_eq!(diag.code.to_string(), "LUS1013", "{main}");
         assert_eq!(
             diag.message,
-            "a name is a file or a folder, not both: `src.vec` is `src/vec.lus` and the folder `src/vec`"
+            "a name is a file or a folder, not both: `src.array_list` is `src/array_list.lus` and the folder `src/array_list`"
         );
-        assert_eq!(pointed(&session, diag), "src.vec");
-        assert_eq!(field(diag, "file"), vec!["src/vec.lus"]);
-        assert_eq!(field(diag, "directory"), vec!["src/vec"]);
-        assert_eq!(because(&session, "src.main"), "src.vec");
+        assert_eq!(pointed(&session, diag), "src.array_list");
+        assert_eq!(field(diag, "file"), vec!["src/array_list.lus"]);
+        assert_eq!(field(diag, "directory"), vec!["src/array_list"]);
+        assert_eq!(because(&session, "src.main"), "src.array_list");
         assert_eq!(
             names(&session),
             vec!["std.prelude", "std.machine", "src.main"]
@@ -798,21 +798,21 @@ fn a_name_that_is_a_file_and_a_folder_is_refused_at_the_path() {
 
 #[test]
 fn a_folder_that_holds_no_module_is_no_folder_beside_a_file() {
-    // `vec/push.lus` is a directory: it is no file, the path is tried with
-    // one name less, and `vec` holds no module, so `vec.lus` is the one
-    // thing `vec` names.
+    // `array_list/push.lus` is a directory: it is no file, the path is tried with
+    // one name less, and `array_list` holds no module, so `array_list.lus` is the one
+    // thing `array_list` names.
     let session = src(
         &[
-            ("src/vec.lus", "pub push = Type;\n"),
-            ("src/vec/push.lus/notes.txt", ""),
-            ("src/main.lus", "b = src.vec.push;\n"),
+            ("src/array_list.lus", "public push = Type;\n"),
+            ("src/array_list/push.lus/notes.txt", ""),
+            ("src/main.lus", "b = src.array_list.push;\n"),
         ],
         &["src/main.lus"],
     );
     assert!(codes(&session).is_empty(), "{:?}", codes(&session));
     assert_eq!(
         imports(&session, "src.main"),
-        vec!["std.prelude", "std.machine", "src.vec"]
+        vec!["std.prelude", "std.machine", "src.array_list"]
     );
 }
 
@@ -835,8 +835,8 @@ fn a_root_name_that_is_also_a_name_of_the_prelude_heads_a_path() {
     // As the head of a path the root wins, so `src.m.x` is an edge.
     let session = src(
         &[
-            ("lib/prelude.lus", "pub src = Type;\n"),
-            ("src/m.lus", "pub x = Type;\n"),
+            ("lib/prelude.lus", "public src = Type;\n"),
+            ("src/m.lus", "public x = Type;\n"),
             ("src/main.lus", "a = src.m.x;\nb = src;\n"),
         ],
         &["src/main.lus"],
@@ -854,8 +854,8 @@ fn a_name_a_pattern_on_a_module_does_not_bind_hides_no_root() {
     // pattern binds `src`, and `src.m.x` is a path from the root.
     let mut session = src(
         &[
-            ("lib/m.lus", "pub x = Type;\n"),
-            ("src/m.lus", "pub x = Type;\n"),
+            ("lib/m.lus", "public x = Type;\n"),
+            ("src/m.lus", "public x = Type;\n"),
             (
                 "src/main.lus",
                 "(nothere = src) = std.m;\nv = Type;\n(x = src) = v;\na = src.m.x;\n",
@@ -878,7 +878,7 @@ fn a_name_a_pattern_on_a_module_does_not_bind_hides_no_root() {
 fn a_name_a_pattern_on_a_module_binds_hides_a_root() {
     let session = src(
         &[
-            ("lib/m.lus", "pub y = Type;\n"),
+            ("lib/m.lus", "public y = Type;\n"),
             ("src/main.lus", "(y = src) = std.m;\na = src.phantom;\n"),
         ],
         &["src/main.lus"],
@@ -953,10 +953,10 @@ fn the_library_of_the_repository_is_read_from_the_disk() {
     );
     assert!(session.module_by_name("examples.binary_search").is_some());
     let vec = session
-        .module_by_name("std.vec")
+        .module_by_name("std.array_list")
         .and_then(|id| session.module(id));
     assert_eq!(
         vec.map(|module| session.sources.path(module.file)),
-        Some(format!("{}/vec.lus", root.join("std").display()).as_str())
+        Some(format!("{}/array_list.lus", root.join("std").display()).as_str())
     );
 }

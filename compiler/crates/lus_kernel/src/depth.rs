@@ -1,5 +1,5 @@
 //! `depth`, the largest bound of a `Mask` that a type reaches (`lang.md`
-//! 3.6). A goal `Lt(depth(P), level)` is one `Lt(bound, level)` for each
+//! 3.6). A goal `NaturalLess(depth(P), level)` is one `NaturalLess(bound, level)` for each
 //! bound that `P` reaches, so what is computed here is the list of those
 //! bounds, in the order the type gives them.
 //!
@@ -16,13 +16,13 @@ use crate::{Kernel, Refusal};
 use lus_core::library::Known;
 use lus_core::store::Terms;
 
-/// `(P, level)` when `goal` is `Lt(depth(P), level)`, which computes to
-/// `Le(.Succ(depth(P)), level)`.
+/// `(P, level)` when `goal` is `NaturalLess(depth(P), level)`, which computes to
+/// `NaturalLessOrEqual(.Successor(depth(P)), level)`.
 ///
 /// # Cost
 ///
 /// Three [`crate::eval::whnf`] calls, one each on the goal, on its first
-/// argument and on the argument of `.Succ`; it clones two values. It does not
+/// argument and on the argument of `.Successor`; it clones two values. It does not
 /// walk a term.
 ///
 /// # Called by
@@ -68,8 +68,8 @@ pub(crate) fn goal_on_depth<S: Terms>(
     })
 }
 
-/// `Lt(bound, level)`, as it computes: `Le(.Succ(bound), level)`. `None`
-/// when the prelude does not define `Le` or `Nat`.
+/// `NaturalLess(bound, level)`, as it computes: `NaturalLessOrEqual(.Successor(bound), level)`. `None`
+/// when the prelude does not define `NaturalLessOrEqual` or `Natural`.
 ///
 /// # Cost
 ///

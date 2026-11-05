@@ -1,35 +1,35 @@
 // Operators where a number or a type is expected (lang.md 2.12). A comparison
 // in a type is its claim, and an operator of arithmetic there is the function
-// of a number, with no width: an operand of a machine type is read by `nat`.
-// `-` on `Nat` owes `len <= cap`, which `cap_ok` gives, and keeps that proof
-// in its term; 3.4 casts `joined` to the length `cap`. A word where a `Nat`
-// is expected, the length `cap`, is read by `nat` as an operand is.
+// of a number, with no width: an operand of a machine type is read by `natural`.
+// `-` on `Natural` owes `count <= capacity`, which `capacity_ok` gives, and keeps that proof
+// in its term; 3.4 casts `joined` to the length `capacity`. A word where a `Natural`
+// is expected, the length `capacity`, is read by `natural` as an operand is.
 
-(Ref, Part) = std.memory;
+(Pointer, Part) = std.memory;
 
-joined_words = function (T: Type, len: u64, cap: u64, cap_ok: len <= cap,
-                         joined: Ref(Array(T, len + { cap - len }))) -> Ref(Array(T, cap)) {
-    buf: Ref(Array(T, cap)) = joined;
-    buf
+joined_words = function (T: Type, count: u64, capacity: u64, capacity_ok: count <= capacity,
+                         joined: Pointer(Array(T, count + { capacity - count }))) -> Pointer(Array(T, capacity)) {
+    buffer: Pointer(Array(T, capacity)) = joined;
+    buffer
 };
 
-joined_numbers = function (T: Type, len: Nat, cap: Nat, cap_ok: len <= cap,
-                           joined: Ref(Array(T, len + { cap - len }))) -> Ref(Array(T, cap)) {
-    buf: Ref(Array(T, cap)) = joined;
-    buf
+joined_numbers = function (T: Type, count: Natural, capacity: Natural, capacity_ok: count <= capacity,
+                           joined: Pointer(Array(T, count + { capacity - count }))) -> Pointer(Array(T, capacity)) {
+    buffer: Pointer(Array(T, capacity)) = joined;
+    buffer
 };
 
 // The same operator runs where a `u64` is expected, and owes that the sum
-// fits; where a `Nat` is expected it is the number, and owes nothing.
-sums = function (len: u64, small: len < 100) -> u64 {
-    m: Nat = len + 1;
-    same: m == len + 1 = .Refl;
-    n = len + 1;
+// fits; where a `Natural` is expected it is the number, and owes nothing.
+sums = function (count: u64, small: count < 100) -> u64 {
+    m: Natural = count + 1;
+    same: m == count + 1 = .Reflexivity;
+    n = count + 1;
     n
 };
 
 // Each claim, over words, over numbers, and over both.
-claims = function (a: u64, b: u64, x: Nat, y: Nat, i: i32, j: i32,
+claims = function (a: u64, b: u64, x: Natural, y: Natural, i: i32, j: i32,
                    one: a < b, two: a <= b, three: b > a, four: b >= a,
                    five: x + 1 <= y, six: a + 1 <= y, seven: i + 1 <= j, eight: a != b) -> u64 {
     a
@@ -37,7 +37,7 @@ claims = function (a: u64, b: u64, x: Nat, y: Nat, i: i32, j: i32,
 
 // A lemma whose numbers are given by operators in code: they are erased with
 // the arguments, and nothing of them runs.
-step = function (p: Nat, q: Nat, pq: p <= q) -> p <= q + 1 { _ };
+step = function (p: Natural, q: Natural, pq: p <= q) -> p <= q + 1 { _ };
 
 calls = function (x: u64, y: u64, xy: x <= y) -> u64 {
     fact = step(_, p = x + 1, q = y + 1);
@@ -45,11 +45,11 @@ calls = function (x: u64, y: u64, xy: x <= y) -> u64 {
 };
 
 // `/` and `%` on numbers owe a divisor that is not zero.
-halves = function (n: Nat) -> n / 2 * 2 + n % 2 == n { _ };
+two_halves_sum_to_whole = function (n: Natural) -> n / 2 * 2 + n % 2 == n { _ };
 
 // The `.No` branch of `!=` says that the two are equal: on words, that their
 // numbers are, and on numbers, the equation itself (lang.md 3.1).
-meet = function (x: u64, y: u64, n: Nat, below: x < n) -> u64 {
+meet = function (x: u64, y: u64, n: Natural, below: x < n) -> u64 {
     .No = x != y else { .Yes { x } };
     fits: y < n = _;
     y
@@ -57,11 +57,11 @@ meet = function (x: u64, y: u64, n: Nat, below: x < n) -> u64 {
 
 meet_signed = function (x: i32, y: i32) -> i32 {
     .No = x != y else { .Yes { x } };
-    same: int(x) == int(y) = _;
+    same: integer(x) == integer(y) = _;
     y
 };
 
-again = function (a: Nat, b: Nat, kept: Not(a != b), lower: a < 5) -> b < 5 { _ };
+again = function (a: Natural, b: Natural, kept: Not(a != b), lower: a < 5) -> b < 5 { _ };
 
 // The orders of parts are `<` and `<=`.
 parts = function (p: Part, q: Part, below: p < q, top: q <= 1) -> p < 1 { _ };

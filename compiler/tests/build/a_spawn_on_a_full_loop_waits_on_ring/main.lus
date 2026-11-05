@@ -4,7 +4,7 @@
 // yields a few times, so it is live when the second is spawned.
 
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
-(Ref, Alloc) = std.memory;
+(Pointer, Allocation) = std.memory;
 (TaskCell, Space) = std.driver;
 (ring) = std.ring;
 memory = std.memory;
@@ -32,43 +32,43 @@ root = async function () -> u64 {
     say(space = before);
     (heap = mine) = open_heap();
     (made, state = after_a) = memory.allocate(T = TaskCell(busy, (x = 3)), state = mine);
-    .Some(value = (at = a, access = a_access, alloc = a_owned)) = made else {
+    .Some(value = (at = a, access = a_access, allocation = a_owned)) = made else {
         .None {
             close_heap(heap = after_a);
             0
         }
     };
     (made = made_b, state = after_b) = memory.allocate(T = TaskCell(busy, (x = 5)), state = after_a);
-    .Some(value = (at = b, access = b_access, alloc = b_owned)) = made_b else {
+    .Some(value = (at = b, access = b_access, allocation = b_owned)) = made_b else {
         .None {
-            (state = freed) = memory.deallocate(at = a, state = after_b, access = a_access, alloc = a_owned);
-            close_heap(heap = freed);
+            (state = freeing_appends_cell_to_free_chain) = memory.deallocate(at = a, state = after_b, access = a_access, allocation = a_owned);
+            close_heap(heap = freeing_appends_cell_to_free_chain);
             0
         }
     };
     close_heap(heap = after_b);
     (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
-        driver.prepare(fut = busy(x = 3), at = a, F = busy, args = (x = 3), cell = a_access);
+        driver.prepare(fut = busy(x = 3), at = a, F = busy, arguments = (x = 3), cell = a_access);
     .Spawn(key, held = promised) = driver.spawn(at = a, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
     (task = task_a) = driver.spawned(at = a, key, held = promised);
     .Room(space = full) = driver.room().await;
     say(space = full);
     (run = run_b, step = step_b, sid = sid_b, first = first_b, begun = begun_b, seen = seen_b, n = n_b, stake = whole_b, fact = sealed_b, words = words_b, ender = ender_b, waiter = waiter_b) =
-        driver.prepare(fut = busy(x = 5), at = b, F = busy, args = (x = 5), cell = b_access);
+        driver.prepare(fut = busy(x = 5), at = b, F = busy, arguments = (x = 5), cell = b_access);
     .Spawn(key = key_b, held = promised_b) = driver.spawn(at = b, run = run_b, step = step_b, sid = sid_b, first = first_b, begun = begun_b, seen = seen_b, n = n_b, stake = whole_b, words = words_b, ender = ender_b, waiter = waiter_b).await;
     (task = task_b) = driver.spawned(at = b, key = key_b, held = promised_b);
     puts(text = "the second task has a seat");
     .Join(result = joined_a, held = back_a) = driver.join(task = task_a, bound = driver.forever).await;
-    driver.ended(at = a, held = back_a, joined = driver.surely(joined_a));
-    (got = got_a) = memory.move_out(at = a.result.ref);
+    driver.ended(at = a, held = back_a, joined = driver.join_forever_gives_joined(joined_a));
+    (got = got_a) = memory.move_out(at = a.result.pointer);
     open_heap();
-    memory.deallocate(at = a, alloc = a_owned);
+    memory.deallocate(at = a, allocation = a_owned);
     close_heap();
     .Join(result = joined_b, held = back_b) = driver.join(task = task_b, bound = driver.forever).await;
-    driver.ended(at = b, held = back_b, joined = driver.surely(joined_b));
-    (got = got_b) = memory.move_out(at = b.result.ref);
+    driver.ended(at = b, held = back_b, joined = driver.join_forever_gives_joined(joined_b));
+    (got = got_b) = memory.move_out(at = b.result.pointer);
     open_heap();
-    memory.deallocate(at = b, alloc = b_owned);
+    memory.deallocate(at = b, allocation = b_owned);
     close_heap();
     wrapping_sum(a = got_a, b = got_b).sum
 };
@@ -76,7 +76,7 @@ root = async function () -> u64 {
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = ring, tasks = 1).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(root, .Args)).made else {
+    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(root, .Arguments)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = after)) = driver.block_on(fut = root(), at = cell, rt = here, D = ring) else {

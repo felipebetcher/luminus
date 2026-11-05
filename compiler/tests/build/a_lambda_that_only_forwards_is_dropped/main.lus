@@ -3,16 +3,16 @@
 // its own binders (lang.md 4.2). Erased, the two take and give the same
 // leaves: the program passes `shout` itself, and the lambda is gone.
 
-(Event, Host, Str, puts) = std.effects;
-(Ref, Part, Access) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+(Pointer, Part, Access) = std.memory;
 
-Say = function (done: List(Event), host: Host(done), text: Ref(Str), bytes: ghost Str, part: Part,
+Say = function (done: List(Event), host: Host(done), text: Pointer(Text), bytes: ghost Text, part: Part,
                 read: Access(text, bytes, part))
     -> (host: Host(append(_, done)), read);
 
-shout = function (done: List(Event), host: Host(done), text: Ref(Str), bytes: ghost Str, part: Part,
+shout = function (done: List(Event), host: Host(done), text: Pointer(Text), bytes: ghost Text, part: Part,
                   read: Access(text, bytes, part))
-    -> (host: Host(.Cons(.Put(bytes), done)), read) {
+    -> (host: Host(.Prepend(.Put(bytes), done)), read) {
     puts(text);
 };
 

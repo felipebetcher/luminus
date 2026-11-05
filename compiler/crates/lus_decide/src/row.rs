@@ -1,5 +1,5 @@
 //! The term a fact of the integer search holds: a `Linear` whose numbers are
-//! `Int`s and so stay machine words while they fit.
+//! `Integer`s and so stay machine words while they fit.
 //!
 //! It keeps the shape of `Linear` (`lang.md` 3.1), sorted by unknown and with
 //! no zero coefficient, so that a term read in and written back is the same

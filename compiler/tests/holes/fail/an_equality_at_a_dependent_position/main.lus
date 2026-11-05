@@ -3,14 +3,14 @@
 // the type of `in_bounds` mentions it, so `i` and `j` have to be equal by
 // computation and `same` does not make them so.
 // The message says that the place is an argument something depends on, and
-// names the lemma that covers it: `nth_same` of the prelude, one lemma for
+// names the lemma that covers it: `element_ignores_bound_proof` of the prelude, one lemma for
 // each such function.
 // The marker is on the hole.
 
-pub read_twice = function (
+public read_twice = function (
     items: List(u64),
-    i: Nat,
-    j: Nat,
+    i: Natural,
+    j: Natural,
     same: i == j,
     fi: i < length(items),
     fj: j < length(items),

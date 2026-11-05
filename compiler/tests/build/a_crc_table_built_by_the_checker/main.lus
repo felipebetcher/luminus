@@ -1,4 +1,4 @@
-// The table of CRC-32, 256 words the checker builds as a `const` (lang.md
+// The table of CRC-32, 256 words the checker builds as a `constant` (lang.md
 // 2.15): each entry is eight shifts that fold in the polynomial with an `xor`
 // on a 32-bit literal. The loop that fills it holds `Filled` of its cells,
 // a proposition of class `ghost` whatever the cells are, so the run of the
@@ -21,28 +21,28 @@ entry = function (n: u32) -> u32 {
     }
 };
 
-crcs = function () -> const Array(u32, 256) {
+crcs = function () -> constant Array(u32, 256) {
     cells: Array(u32, 256) = [0; 256];
-    done: (items: ghost Array(u32, 256), filled: Filled(items), access: Access(cells.ref, items)) = loop (
+    done: (items: ghost Array(u32, 256), filled: Filled(items), access: Access(cells.pointer, items)) = loop (
         i: u64 = 0,
         items: ghost Array(u32, 256) = [0; 256],
         filled: Filled(items) = _,
-        access: Access(cells.ref, items),
+        access: Access(cells.pointer, items),
     ) {
         .Yes = i < 256 else {
             .No { }
         };
-        (to = n) = convert(x = i, sign = .Unsigned, width = .W32);
-        mut cells[i] = entry(n);
+        (to = n) = convert(x = i, sign = .Unsigned, width = .Bits32);
+        mutable cells[i] = entry(n);
         self(i = i + 1)
     };
     cells
 };
 
-table = const crcs();
+table = constant crcs();
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
-    at = table.ref;
+    at = table.pointer;
     match at[1] == 1996959894 {
         .Yes { puts(text = "the entry of 1 is 0x77073096"); }
         .No { puts(text = "wrong"); }

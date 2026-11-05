@@ -1,4 +1,4 @@
-// `Option(Ref(T))` is one word for every `T` (lang.md 2.10, section 5): its
+// `Option(Pointer(T))` is one word for every `T` (lang.md 2.10, section 5): its
 // two constructors have one result type, and the field of `.Some` is an
 // address whatever `T` is. So a generic function lays it out, writes `.None`
 // into a cell of it, reads the cell back whole and matches on what it read.
@@ -6,11 +6,11 @@
 // the layout. It runs at two types, and both read `.None`.
 
 (Host, exit, Exited, puts) = std.effects;
-(Ref, alloca) = std.memory;
+(Pointer, alloca) = std.memory;
 
 none_back = function (T: linear Type) -> u64 {
-    (at, access) = alloca(count = 1, T = Option(Ref(T)));
-    mut at[0] = .None;
+    (at, access) = alloca(count = 1, T = Option(Pointer(T)));
+    mutable at[0] = .None;
     got = at[0];
     match got {
         .None { 1 }

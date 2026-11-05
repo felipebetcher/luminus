@@ -1,10 +1,10 @@
 // Names taken from a module by a pattern, used after it. A name the pattern
 // binds is in scope in the whole file, so the definition below finds `new`
-// without a path, and `vec.get` still reaches the rest through the module
-// bound to `vec`.
+// without a path, and `array_list.get` still reaches the rest through the module
+// bound to `array_list`.
 
-(new, get) = case.vec;
-vec = case.vec;
+(new, get) = case.array_list;
+array_list = case.array_list;
 
 first = new;
-second = vec.get;
+second = array_list.get;

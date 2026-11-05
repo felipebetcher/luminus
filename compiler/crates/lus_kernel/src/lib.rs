@@ -85,7 +85,7 @@ pub enum Why {
     /// A metavariable reached the kernel; the core it reads is fully explicit.
     Meta,
     /// A definition is mentioned before it has a body, and it is not an
-    /// `extern` or an `axiom`.
+    /// `external` or an `axiom`.
     NoBody,
     /// A call gives a function a number of arguments other than its binders.
     Arity,
@@ -99,7 +99,7 @@ pub enum Why {
     /// A decided hole carries no evidence (`lang.md` section 3).
     Unproved,
     /// The evidence of a decided hole does not prove its goal: a certificate
-    /// that does not refute the negation (`lang.md` 3.1), a `Lex` case that
+    /// that does not refute the negation (`lang.md` 3.1), a `Lexicographic` case that
     /// does not owe what it says, or a `NoSize` goal whose type has a size
     /// (3.3).
     Evidence,
@@ -173,9 +173,9 @@ pub enum Why {
     /// result in the program of a type that holds a function type with one
     /// (`lang.md` 2.15).
     Chosen,
-    /// A `const` whose term is not closed, is stuck, or does not compute to
+    /// A `constant` whose term is not closed, is stuck, or does not compute to
     /// the value form it carries; or a key given, at a call that runs, a
-    /// closed term that is neither a value form nor such a `const`
+    /// closed term that is neither a value form nor such a `constant`
     /// (`lang.md` 2.15).
     Const,
     /// The cell of a local is made of a type that is not in the program, or
@@ -195,10 +195,10 @@ pub enum Why {
     /// 2.10).
     Whole,
     /// An access is cut by field that is to no record, whose content is
-    /// neither `.Uninit` nor `.Init`, or that is to a variant whose content
+    /// neither `.Uninitialized` nor `.Initialized`, or that is to a variant whose content
     /// states no constructor (`lang.md` 2.10).
     Cut,
-    /// A mend is given a content that is neither `.Uninit` nor `.Init`, or a
+    /// A mend is given a content that is neither `.Uninitialized` nor `.Initialized`, or a
     /// piece that is not what the cut of its content gives for that field:
     /// another address, another part, another content, or another token;
     /// or a variant is mended to another constructor than its shell keeps

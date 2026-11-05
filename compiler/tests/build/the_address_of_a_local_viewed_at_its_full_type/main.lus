@@ -4,7 +4,7 @@
 // field `gate: K.Gate` of a `tracked Type` does not change (section 5).
 
 (Host, puts) = std.effects;
-(Ref) = std.memory;
+(Pointer) = std.memory;
 
 Kit = free type { Kit(Gate: tracked Type) };
 
@@ -16,7 +16,7 @@ Held = type (K: Kit) { Held(n: u64, m: u64, gate: K.Gate) };
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
     box: Held(kit) = .Held(n = 3, m = 9, gate = .Open);
-    at: Ref(Held(kit)) = box.ref;
+    at: Pointer(Held(kit)) = box.pointer;
     .Held(gate = .Open) = box;
     puts(text = "viewed");
 };

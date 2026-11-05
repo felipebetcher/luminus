@@ -485,7 +485,7 @@ fn loop_pass<'r>(
                         // With no type, the type is the type of the first value under
                         // the states before it as variables, so that a start value
                         // that mentions one gives a type that follows it from turn to
-                        // turn (`lang.md` 2.14): `fuel = nat_well_founded(n = m)` with `i` in
+                        // turn (`lang.md` 2.14): `fuel = every_natural_is_accessible(n = m)` with `i` in
                         // `m`.
                         push_starts(ctx, &starts);
                         let (first, found) = first_value_of(ctx, state, None)?;
@@ -1151,7 +1151,7 @@ pub(crate) fn carried_changes<'r>(
     Ok(carried)
 }
 
-/// The names a loop body writes whole, `mut x = e;` (`lang.md` 2.7): a
+/// The names a loop body writes whole, `mutable x = e;` (`lang.md` 2.7): a
 /// write in a branch leaves no change to find after it. A state of the loop
 /// hides the local of its name, and a lambda or a function changes no local
 /// from outside it (`lang.md` 2.5).
@@ -1999,7 +1999,7 @@ fn push_starts<'r>(ctx: &mut Ctx<'_, 'r>, starts: &[Start<'r>]) -> Vec<Lvl> {
 /// A `function` that calls itself and that the structural check refused,
 /// with the fuel the checker makes (`lang.md` 2.14): the declared function,
 /// with its own binders, around the call of an inner `Fix` that takes one
-/// more binder, the fuel, entered with `nat_well_founded()`. A caller sees the declared
+/// more binder, the fuel, entered with `every_natural_is_accessible()`. A caller sees the declared
 /// parameters only. A local function keeps its own `Fix`, which the call of
 /// the inner one is the whole body of; the function a definition is keeps
 /// its `Lam`, whose self name the inner `Fix` stands for.
@@ -2494,7 +2494,7 @@ struct Made {
 }
 
 /// The `Fix` of a plan, built where the caller stands: the binders, the fuel,
-/// the name, and the body under `acc(below) = fuel;`.
+/// the name, and the body under `accessible(below) = fuel;`.
 ///
 /// It gives too, for each token a loop captures, the first exit whose
 /// value took it.
@@ -2639,8 +2639,8 @@ fn turn<'r>(
     })
 }
 
-/// `acc(below) = fuel;` around the body: a `Match` on the fuel whose one
-/// branch is the `acc` constructor (`lang.md` 2.14). A call then computes
+/// `accessible(below) = fuel;` around the body: a `Match` on the fuel whose one
+/// branch is the `accessible` constructor (`lang.md` 2.14). A call then computes
 /// only when its fuel is a constructor, so a comparison never unfolds a
 /// loop without end. `first` is where the states start among the locals.
 fn open_fuel<'r>(
@@ -2762,7 +2762,7 @@ fn applied_fix<'r>(
     let mut args = entry.firsts.to_vec();
     if let (Some(built), Some(fuel)) = (&plan.fuel, made.fuel) {
         // The first fuel is the measure at the first values, made accessible:
-        // `nat_well_founded(m)`. Where the variables of the start values stand at the
+        // `every_natural_is_accessible(m)`. Where the variables of the start values stand at the
         // levels of the states, the measure written over the states is the
         // measure over them. Written out from the values instead, it would
         // copy each start value into the fuel, and a call in one would stand
@@ -2916,7 +2916,7 @@ fn next_fuel<'r>(
     values: &[Value<'r>],
     origin: Origin,
 ) -> Elab<'r, TermId> {
-    // `below` is the field of the `acc` the body took apart, which is the
+    // `below` is the field of the `accessible` the body took apart, which is the
     // binder that follows the name of the loop.
     let Some(ty) = ctx
         .locals()

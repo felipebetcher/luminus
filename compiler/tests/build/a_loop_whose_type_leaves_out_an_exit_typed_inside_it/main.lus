@@ -33,7 +33,7 @@ below_ten = function (start: u64) -> (at: u64, below: at < 10) {
 };
 
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
-    (at = seven) = below_ten(start = start.deref);
+    (at = seven) = below_ten(start = start.dereference);
     match seven == 7 {
         .Yes { puts(text = "the loop stopped on 7 through its pair"); }
         .No { puts(text = "the loop stopped on another count"); }

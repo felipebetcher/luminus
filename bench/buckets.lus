@@ -11,14 +11,14 @@
 // reaches is inside the block (lang.md 3.1).
 
 memory = std.memory;
-(Ref, Access, Heap) = std.memory;
+(Pointer, Access, Heap) = std.memory;
 (Host, Exited, exit, open_heap, close_heap) = std.effects;
 data = bench.data;
 report = bench.report;
 
 // A width: a power of two, at most 2,048. The facts are erased, and a width
 // is one word.
-Width = (size: u64, k: Nat, power: size == power_of_two(k), some: 0 < nat(size), fits: nat(size) <= 2048);
+Width = (size: u64, k: Natural, power: size == power_of_two(k), some: 0 < natural(size), fits: natural(size) <= 2048);
 
 // The width of a number of the generator, by its top two bits.
 width_of = function (x: u64) -> Width {
@@ -32,8 +32,8 @@ width_of = function (x: u64) -> Width {
 // `count` widths from `seed`, whole. The loop is the one of data.lus.
 widths = function (
     count: u64,
-    values: Ref(Array(Width, count)),
-    access: Access(values, [.Uninit; count]),
+    values: Pointer(Array(Width, count)),
+    access: Access(values, [.Uninitialized; count]),
     seed: u64,
 ) -> (cells: ghost Array(Width, count), filled: Filled(cells), access: Access(values, cells)) {
     loop (
@@ -41,9 +41,9 @@ widths = function (
         x = seed,
         xs: List(Width) = .Nil,
         xs_ok: i == length(xs),
-        i_ok: nat(i) <= nat(count),
+        i_ok: natural(i) <= natural(count),
         cells: ghost Array(Width, count),
-        cells_ok: Equal(cells, append(contents(xs), [.Uninit; truncated_difference(count, i)]), T = List(Content(Width))),
+        cells_ok: Equal(cells, append(contents(xs), [.Uninitialized; truncated_difference(count, i)]), T = List(Content(Width))),
         access: Access(values, cells),
     ) {
         .Yes = i < count else {
@@ -55,27 +55,27 @@ widths = function (
         };
         y = data.next(x);
         value = width_of(x = y);
-        mut values[i] = value;
+        mutable values[i] = value;
         after = i + 1;
-        grown = length_append(xs, .Cons(value, .Nil));
+        grown = length_of_append_is_sum_of_lengths(xs, .Prepend(value, .Nil));
         added = data.snoc_at(xs, value, _, _, i = i, spare = truncated_difference(count, i), rest = truncated_difference(count, after));
-        step = congruence(function (c) { update(c, i, .Init(value)) }, cells_ok, A = List(Content(Width)), B = List(Content(Width)));
-        self(i = after, x = y, xs = snoc(xs, value), cells_ok = transitivity(step, added))
+        step = congruence(function (c) { update(c, i, .Initialized(value)) }, cells_ok, A = List(Content(Width)), B = List(Content(Width)));
+        self(i = after, x = y, xs = with_last(xs, value), cells_ok = transitivity(step, added))
     }
 };
 
 // Every counter is 0.
 zeros = function (
-    counters: Ref(Array(u64, 2048)),
-    access: Access(counters, [.Uninit; 2048]),
+    counters: Pointer(Array(u64, 2048)),
+    access: Access(counters, [.Uninitialized; 2048]),
 ) -> (cells: ghost Array(u64, 2048), filled: Filled(cells), access: Access(counters, cells)) {
     loop (
         i: u64 = 0,
         xs: List(u64) = .Nil,
         xs_ok: i == length(xs),
-        i_ok: nat(i) <= 2048,
+        i_ok: natural(i) <= 2048,
         cells: ghost Array(u64, 2048),
-        cells_ok: Equal(cells, append(contents(xs), [.Uninit; truncated_difference(2048, i)]), T = List(Content(u64))),
+        cells_ok: Equal(cells, append(contents(xs), [.Uninitialized; truncated_difference(2048, i)]), T = List(Content(u64))),
         access: Access(counters, cells),
     ) {
         .Yes = i < 2048 else {
@@ -85,23 +85,23 @@ zeros = function (
                 (cells)
             }
         };
-        mut counters[i] = 0;
+        mutable counters[i] = 0;
         after = i + 1;
-        grown = length_append(xs, .Cons(0, .Nil));
+        grown = length_of_append_is_sum_of_lengths(xs, .Prepend(0, .Nil));
         added = data.snoc_at(xs, 0, _, _, i = i, spare = truncated_difference(2048, i), rest = truncated_difference(2048, after));
-        step = congruence(function (c) { update(c, i, .Init(0)) }, cells_ok, A = List(Content(u64)), B = List(Content(u64)));
-        self(i = after, xs = snoc(xs, 0), cells_ok = transitivity(step, added))
+        step = congruence(function (c) { update(c, i, .Initialized(0)) }, cells_ok, A = List(Content(u64)), B = List(Content(u64)));
+        self(i = after, xs = with_last(xs, 0), cells_ok = transitivity(step, added))
     }
 };
 
 // One pass: each key adds one to the counter of its remainder by `width`.
 count_by = function (
     count: u64,
-    keys: Ref(Array(u64, count)),
+    keys: Pointer(Array(u64, count)),
     k: ghost Array(u64, count),
     k_filled: Filled(k),
     k_read: Access(keys, k),
-    counters: Ref(Array(u64, 2048)),
+    counters: Pointer(Array(u64, 2048)),
     c: ghost Array(u64, 2048),
     c_filled: Filled(c),
     c_access: Access(counters, c),
@@ -118,7 +118,7 @@ count_by = function (
         key = keys[i];
         at = key % size;
         inside = data.rem_below(key, size, some);
-        mut counters[at] = wrapping_sum(a = counters[at], b = 1).sum;
+        mutable counters[at] = wrapping_sum(a = counters[at], b = 1).sum;
         self(i = i + 1)
     }
 };

@@ -6,7 +6,7 @@
 // over those exact arguments takes.
 
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 (ThreadId, Mask) = std.invariant;
 (Machine, Asking, Step, Wake, Frame, NoSlots, AfterOf, TaskCell) = std.driver;
 memory = std.memory;
@@ -15,27 +15,27 @@ memory = std.memory;
 // Its arguments are its first state, it asks nothing, and its one step moves
 // the state to the result.
 
-echo_output = function (args: ghost u64) -> Type { u64 };
-echo_state = function (args: ghost u64) -> Type { u64 };
-echo_awaiting = function (args: ghost u64, at: Ref(Frame(u64, NoSlots)), state: ghost u64) -> Option(Asking) { .None };
-echo_slots = function (args: ghost u64) -> Type { NoSlots };
-echo_access = function (args: ghost u64, at: Ref(Frame(u64, NoSlots)), state: ghost u64) -> tracked Type {
-    (cell: Access(at.state.ref, .Init(state)), slots: Access(at.slots.ref, .Uninit))
+echo_output = function (arguments: ghost u64) -> Type { u64 };
+echo_state = function (arguments: ghost u64) -> Type { u64 };
+echo_awaiting = function (arguments: ghost u64, at: Pointer(Frame(u64, NoSlots)), state: ghost u64) -> Option(Asking) { .None };
+echo_slots = function (arguments: ghost u64) -> Type { NoSlots };
+echo_access = function (arguments: ghost u64, at: Pointer(Frame(u64, NoSlots)), state: ghost u64) -> tracked Type {
+    (cell: Access(at.state.pointer, .Initialized(state)), slots: Access(at.slots.pointer, .Uninitialized))
 };
 
-echo_start = function (args: u64, at: Ref(Frame(u64, NoSlots)), cell: Access(at.state.ref, .Uninit), empty: Access(at.slots.ref, .Uninit))
-    -> (state: ghost u64, filled: Filled(state), fresh: echo_awaiting(args, at, state) == .None, slots: echo_access(args, at, state)) {
-    mut at.state = args;
-    (state = args, fresh = .Refl)
+echo_start = function (arguments: u64, at: Pointer(Frame(u64, NoSlots)), cell: Access(at.state.pointer, .Uninitialized), empty: Access(at.slots.pointer, .Uninitialized))
+    -> (state: ghost u64, filled: Filled(state), fresh: echo_awaiting(arguments, at, state) == .None, slots: echo_access(arguments, at, state)) {
+    mutable at.state = arguments;
+    (state = arguments, fresh = .Reflexivity)
 };
 
 echo_step = function (
-    args: ghost u64,
-    at: Ref(Frame(u64, NoSlots)),
-    out: Ref(u64),
+    arguments: ghost u64,
+    at: Pointer(Frame(u64, NoSlots)),
+    out: Pointer(u64),
     state: ghost u64,
-    own: (filled: Filled(state), result: Access(out, .Uninit), slots: echo_access(args, at, state)),
-    got: Wake(echo_awaiting(args, at, state)),
+    own: (filled: Filled(state), result: Access(out, .Uninitialized), slots: echo_access(arguments, at, state)),
+    got: Wake(echo_awaiting(arguments, at, state)),
     thread: ThreadId,
     done: List(Event),
     host: Host(done),
@@ -45,28 +45,28 @@ echo_step = function (
         host: Host(append(_, done)),
         next: Step,
         after: ghost u64,
-        own: AfterOf(echo_state, echo_output, echo_slots, echo_awaiting, echo_access, args, at, out, next, after),
+        own: AfterOf(echo_state, echo_output, echo_slots, echo_awaiting, echo_access, arguments, at, out, next, after),
         root: Mask(thread, .Top),
     ),
     Exited,
 ) {
     (filled = full, result = slot, slots = (cell = cell, slots = kids)) = own;
     .Start = got else { .Replied(same = same) { match same { } } };
-    (got = value) = memory.move_out(at = at.state.ref);
-    mut out.deref = value;
+    (got = value) = memory.move_out(at = at.state.pointer);
+    mutable out.dereference = value;
     .Ok(value = (next = .Done, after = state))
 };
 
-echo: Machine = .Machine(start = echo_start, step = echo_step, Args = u64, Output = echo_output, State = echo_state, Slots = echo_slots, Awaiting = echo_awaiting, SlotAccess = echo_access);
+echo: Machine = .Machine(start = echo_start, step = echo_step, Arguments = u64, Output = echo_output, State = echo_state, Slots = echo_slots, Awaiting = echo_awaiting, SlotAccess = echo_access);
 
 // ---- The slot ---------------------------------------------------------------
 
 Parent = type { Parent(count: u64, slot: TaskCell(F = echo)) };
 
 // Written over the exact arguments: it reads the state in the cell's frame.
-state_of = function (args: ghost u64, at: Ref(TaskCell(echo, args)), first: ghost u64, state: Access(at.frame.state.ref, .Init(first)))
+state_of = function (arguments: ghost u64, at: Pointer(TaskCell(echo, arguments)), first: ghost u64, state: Access(at.frame.state.pointer, .Initialized(first)))
     -> (state, value: u64) {
-    (got = value) = memory.read(at = at.frame.state.ref);
+    (got = value) = memory.read(at = at.frame.state.pointer);
     (value)
 };
 
@@ -75,24 +75,24 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Some(value = (at = parent)) = memory.allocate(T = Parent).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    mut parent.count = 1;
+    mutable parent.count = 1;
     task: TaskCell(echo, 7) = .TaskCell(
         header = .Header(link = 0, run = 0, waiter = 0),
         result = 0,
         frame = .Frame(state = 7, slots = .NoSlots),
     );
-    mut parent.slot = task;
-    (value = seven) = state_of(at = parent.slot.ref, args = 7);
+    mutable parent.slot = task;
+    (value = seven) = state_of(at = parent.slot.pointer, arguments = 7);
     match seven == 7 {
         .Yes { puts(text = "the view read the state of the task in the slot"); }
         .No { puts(text = "the view read another state"); }
     };
     // The slot is emptied before the record is freed: its access is whole
     // again once the fields the call took are mended.
-    memory.move_out(at = parent.slot.header.ref);
-    memory.move_out(at = parent.slot.result.ref);
-    memory.move_out(at = parent.slot.frame.state.ref);
-    memory.move_out(at = parent.slot.frame.slots.ref);
+    memory.move_out(at = parent.slot.header.pointer);
+    memory.move_out(at = parent.slot.result.pointer);
+    memory.move_out(at = parent.slot.frame.state.pointer);
+    memory.move_out(at = parent.slot.frame.slots.pointer);
     memory.deallocate(at = parent);
     close_heap();
     .Ok(value = { })

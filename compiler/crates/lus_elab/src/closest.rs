@@ -63,7 +63,7 @@ mod tests {
 
     #[test]
     fn the_distance_of_a_name_to_itself_is_nothing() {
-        assert_eq!(distance("vec", "vec"), 0);
+        assert_eq!(distance("array_list", "array_list"), 0);
         assert_eq!(distance("", ""), 0);
     }
 

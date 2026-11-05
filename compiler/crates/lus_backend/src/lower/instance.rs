@@ -9,7 +9,7 @@
 //! **What an instance fixes.** A `Type` binder, a binder of a family type
 //! and a key (`lang.md` 2.15) get the key of their argument, with every variable of the caller folded
 //! into one placeholder (`types.rs`): the layout cannot depend on an erased
-//! value, so `Vec(u64, items)` and `Vec(u64, other)` are one instance. A
+//! value, so `ArrayList(u64, items)` and `ArrayList(u64, other)` are one instance. A
 //! variable of the caller whose sort is `ghost Type` keeps its class there. A
 //! parameter of function type fixes nothing: a function value is a code
 //! address whatever function it is, since a lambda captures erased variables

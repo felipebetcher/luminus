@@ -9,8 +9,8 @@
 // checker could unfold: the comparison stops at `spin(.Zero)`, and `forced`
 // reports its own mistake instead of running the call for ever.
 
-spin = function (n: Nat) -> Nat {
+spin = function (n: Natural) -> Natural {
     self(n)   //~ ERROR LUS5005
 };
 
-forced: spin(.Zero) == .Zero = .Refl;   //~ ERROR LUS2001
+forced: spin(.Zero) == .Zero = .Reflexivity;   //~ ERROR LUS2001

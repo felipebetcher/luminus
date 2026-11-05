@@ -6,29 +6,29 @@
 // the two, and nothing else runs there: the language calls nothing it was
 // not asked to (lang.md 5).
 
-(Event, Host, Str, puts) = std.effects;
-(Ref, Access, read) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+(Pointer, Access, read) = std.memory;
 (target) = std.target;
 
-extern open: function (
+external open: function (
     done: List(Event),
     host: Host(done),
-    path: Ref(Str),
-    path_bytes: ghost Str,
+    path: Pointer(Text),
+    path_bytes: ghost Text,
     path_read: Access(path, path_bytes, part = _),
     flags: i32,
     ...,
 ) -> (host: Host(append(_, done)), path_read, descriptor: i32);
 
 // The cell, its value as C left it, and the right to read it once.
-extern error_cell_of_macos: function (done: List(Event), host: Host(done))
-    -> (host: Host(append(_, done)), at: Ref(i32), number: ghost i32, access: Access(at, .Init(number))) = "__error";
-extern error_cell_of_linux: function (done: List(Event), host: Host(done))
-    -> (host: Host(append(_, done)), at: Ref(i32), number: ghost i32, access: Access(at, .Init(number))) =
+external error_cell_of_macos: function (done: List(Event), host: Host(done))
+    -> (host: Host(append(_, done)), at: Pointer(i32), number: ghost i32, access: Access(at, .Initialized(number))) = "__error";
+external error_cell_of_linux: function (done: List(Event), host: Host(done))
+    -> (host: Host(append(_, done)), at: Pointer(i32), number: ghost i32, access: Access(at, .Initialized(number))) =
     "__errno_location";
 
 // The read is done: the cell stays the thread's.
-extern error_cell_done: tracked function (at: Ref(i32), number: ghost i32, access: Access(at, .Init(number)));
+external error_cell_done: tracked function (at: Pointer(i32), number: ghost i32, access: Access(at, .Initialized(number)));
 
 // The `errno` of the last call of the thread that set it.
 error_number = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), number: i32) {

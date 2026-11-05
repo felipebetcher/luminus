@@ -6,7 +6,7 @@
 //! `to_bytes(item)` at the type of `item`, it is `item`. Otherwise each scalar
 //! is made from the bytes at its place: an integer from the numbers there,
 //! `from_numbers` of them, a `Byte` from the byte, an address from the eight
-//! pieces of one address, `address_as` of it at the type the `Ref` points to,
+//! pieces of one address, `address_as` of it at the type the `Pointer` points to,
 //! and a constructor from its tag. A record, a tuple and an array are made
 //! from the values of their fields and cells.
 //!
@@ -88,10 +88,10 @@ struct Names {
     integer_bytes: GlobalId,
     address_rep: GlobalId,
     pack: GlobalId,
-    /// `from_numbers`, `address_as`, `read_numbers`, `read_numbers_at`,
-    /// `read_address`, `bounded_as`, `bounded_smaller`, `Bounded`,
-    /// `BoundedScalar`, `bytes_len`, `reads_to_bytes`, `number_at`,
-    /// `read_number_at` and `exact_to_bytes` of `bytes.lus`.
+    /// `from_numbers`, `address_as`, `numbers_read_as_integer`, `numbers_at_read_as_integer`,
+    /// `pieces_of_retyped_address_are_same`, `retyped_address_is_bounded`, `retyped_smaller_address_keeps_bound`, `Bounded`,
+    /// `BoundedScalar`, `length_of_bytes_is_size`, `to_bytes_reads_back`, `number_at`,
+    /// `number_at_reads_as_byte` and `read_and_padded_bytes_are_to_bytes` of `bytes.lus`.
     steps: [GlobalId; 14],
 }
 
@@ -312,7 +312,7 @@ impl<'r> Build<'_, 'r> {
             .add(Term::App(head, range), Origin::CHECKER)
     }
 
-    /// `head(args)` with the arguments quoted, then `more`.
+    /// `head(arguments)` with the arguments quoted, then `more`.
     fn call(
         &mut self,
         head: Term,
@@ -1029,8 +1029,8 @@ impl<'r> Build<'_, 'r> {
 
     /// What 3.1 reads of the length of a list of bytes made of parts: for
     /// each `append`, `replicate` and `contents` in it, the lemma that gives
-    /// the length of that part, `length_append`, `length_replicate` and
-    /// `length_contents` of the prelude.
+    /// the length of that part, `length_of_append_is_sum_of_lengths`, `length_of_replicate_is_count` and
+    /// `contents_keep_length` of the prelude.
     fn length_lemmas(&mut self, left: &Value<'r>) -> Result<Vec<(TermId, Value<'r>)>, CoreError> {
         let builtins = *self.cx.signature().builtins();
         let mut lemmas = Vec::new();
@@ -1104,7 +1104,7 @@ impl<'r> Build<'_, 'r> {
     }
 
     /// `Equal(to_bytes(item), bytes)`, where the bytes read as `item` and are
-    /// `.Uninit` where its layout leaves a byte free: `exact_to_bytes`.
+    /// `.Uninitialized` where its layout leaves a byte free: `read_and_padded_bytes_are_to_bytes`.
     fn exact(&mut self, left: &Value<'r>, right: &Value<'r>) -> Result<Option<TermId>, CoreError> {
         let Some(to_bytes) = self.cx.signature().builtins().global(Known::BytesToBytes) else {
             return Ok(None);
@@ -1134,7 +1134,7 @@ impl<'r> Build<'_, 'r> {
     }
 
     /// The word of a `Byte` made from the numbers of a list,
-    /// `[number_at(values, at)]`, read back by `read_number_at`.
+    /// `[number_at(values, at)]`, read back by `number_at_reads_as_byte`.
     fn number_read(&mut self, word: &Value<'r>) -> Result<Option<TermId>, CoreError> {
         let Value::Ctor(id, args) = self.force(word, Unfolding::Yes)? else {
             return Ok(None);
@@ -1162,7 +1162,7 @@ impl<'r> Build<'_, 'r> {
         )?))
     }
 
-    /// The scalar whose bytes `word` is: `X` in `integer_bytes(.., X)` and in
+    /// The scalar whose bytes `word` is: `X` in `machine_integer_bytes(.., X)` and in
     /// the word of `address_rep(.., X)`, read through `scalar_word`.
     fn scalar_made(&mut self, word: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
         let mut current = *word;
@@ -1192,7 +1192,7 @@ impl<'r> Build<'_, 'r> {
 
     /// The type of parameter `index` of the global `id`, at the arguments
     /// given before it, and its result where `index` is past them. The
-    /// parameters past `args` are proofs, and no type of a later one reads
+    /// parameters past `arguments` are proofs, and no type of a later one reads
     /// them.
     fn param_type(
         &mut self,
@@ -1234,8 +1234,8 @@ impl<'r> Build<'_, 'r> {
         Ok(matches!(self.force(left, Unfolding::All)?, Value::Ctor(..)))
     }
 
-    /// The bytes of a value at its own type: their length by `bytes_len`,
-    /// and their reading by `reads_to_bytes`, where the type is whole.
+    /// The bytes of a value at its own type: their length by `length_of_bytes_is_size`,
+    /// and their reading by `to_bytes_reads_back`, where the type is whole.
     fn own_lemma(&mut self, goal: &Value<'r>) -> Result<Option<TermId>, CoreError> {
         let Some((ty, item)) = self.own else {
             return Ok(None);
@@ -1354,7 +1354,7 @@ impl<'r> Build<'_, 'r> {
         )?))
     }
 
-    /// `Ref(to)`.
+    /// `Pointer(to)`.
     fn ref_of(&mut self, to: &Value<'r>) -> Result<Value<'r>, CoreError> {
         let Some(id) = self.cx.signature().builtins().global(Known::MemoryRef) else {
             return Err(CoreError::BadId);
@@ -1365,7 +1365,7 @@ impl<'r> Build<'_, 'r> {
 
 /// The element type, the count and the numbers where `Valid(ty, bytes)` is
 /// `Valid(Array(E, n), contents(numbers(values)))`: the goal that
-/// `plain_array` of `bytes.lus` proves from a proof of `Plain(E)`
+/// `array_of_plain_is_plain` of `bytes.lus` proves from a proof of `Plain(E)`
 /// (`lang.md` 3.5).
 ///
 /// # Cost
@@ -1376,7 +1376,7 @@ impl<'r> Build<'_, 'r> {
 ///
 /// # Called by
 ///
-/// `lus_elab::holes::Decide::plain_array`.
+/// `lus_elab::holes::Decide::array_of_plain_is_plain`.
 pub fn array_over_numbers<'r>(
     cx: &Cx<'r>,
     ty: &Value<'r>,

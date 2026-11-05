@@ -3,9 +3,9 @@
 // an error (lang.md 2.2): a declared type is not an inductive type with no
 // constructors. The marker is on the `match`.
 
-extern Proof: function (n: Nat) -> ghost Type;
+external Proof: function (n: Natural) -> ghost Type;
 
-bad = function (proof: Proof(.Zero)) -> Nat {
+bad = function (proof: Proof(.Zero)) -> Natural {
     match proof {   //~ ERROR LUS2013
         _ { .Zero }
     }

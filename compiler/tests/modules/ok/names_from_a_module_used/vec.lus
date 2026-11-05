@@ -1,4 +1,4 @@
-// `new` and `get` come into `main` bare, and `get` through `vec` as well.
+// `new` and `get` come into `main` bare, and `get` through `array_list` as well.
 
-pub new = Type;
-pub get = Type;
+public new = Type;
+public get = Type;

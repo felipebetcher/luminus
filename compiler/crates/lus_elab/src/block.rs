@@ -2425,7 +2425,7 @@ fn bound_by_its_operator<'r>(ctx: &Ctx<'_, 'r>, stmt: StmtId) -> bool {
 
 /// The value of a binding and the name it binds, when the whole value is one
 /// operator: `mid = lower + (upper - lower) / 2;` is bindings whose last one
-/// is `(mid, e3) = add_exact(lower, t2);` (`lang.md` 2.12), so the
+/// is `(mid, e3) = machine_integer_sum(lower, t2);` (`lang.md` 2.12), so the
 /// operator's own binding is the binding of the source and the statement adds
 /// nothing.
 ///
@@ -2445,7 +2445,7 @@ fn operator_binding<'r>(ctx: &Ctx<'_, 'r>, stmt: StmtId) -> Option<(ExprId, Iden
             };
             (name, value)
         }
-        // `mut x = a + b;` gives `x` a new value as `x = a + b;` binds it
+        // `mutable x = a + b;` gives `x` a new value as `x = a + b;` binds it
         // (`lang.md` 2.7).
         Stmt::Write { target, value } => {
             let Expr::Name(name) = ctx.expr(target) else {
@@ -2470,7 +2470,7 @@ fn operator_binding<'r>(ctx: &Ctx<'_, 'r>, stmt: StmtId) -> Option<(ExprId, Iden
 }
 
 /// The value a statement binds itself: the whole value of `x = e;`, of
-/// `mut x = e;` and of `e;`. A call of an action there is the binding of
+/// `mutable x = e;` and of `e;`. A call of an action there is the binding of
 /// the source (`lang.md` 2.7). The value of a binding with a pattern or
 /// with exits is the scrutinee of a `match`, which is a path, so a call
 /// there is bound in front like any other.
@@ -2537,7 +2537,7 @@ pub(crate) fn bring<'r>(
 fn roots_of<'r>(ctx: &Ctx<'_, 'r>, stmt: StmtId) -> Vec<ExprId> {
     match ctx.stmt(stmt) {
         // The value of a constant is computed by the checker, and is a point
-        // of its own, as a `const` is (`lang.md` 2.15).
+        // of its own, as a `constant` is (`lang.md` 2.15).
         Stmt::Let {
             ty: Some(declared), ..
         } if ctx
@@ -2694,7 +2694,7 @@ fn one_statement<'r>(
                 statements(ctx, block, rest, tail, expected)
             })
         }
-        // `mut path = e;` is read as `path = e;` is: the local takes the new
+        // `mutable path = e;` is read as `path = e;` is: the local takes the new
         // value from here on, and a field of a record opens it (`lang.md`
         // 2.7 and 2.10).
         Stmt::Write { target, value } => {
@@ -2718,18 +2718,18 @@ fn one_statement<'r>(
                 Target::Indexed => {
                     // An index of what has no cells is the error a read of
                     // it is (`lang.md` 2.10). One of what has cells is a call
-                    // of `memory.lus` at a `Ref`, which the run has not got
+                    // of `memory.lus` at a `Pointer`, which the run has not got
                     // (section 8, LUS1004).
                     infer(ctx, target)?;
                     return Err(crate::operator::unknown_builtin(
                         loc,
-                        "Ref",
+                        "Pointer",
                         "memory",
-                        "a write through an index is a call of the module `memory` at a `Ref`",
+                        "a write through an index is a call of the module `memory` at a `Pointer`",
                     ));
                 }
                 // The target of a write is a name and its steps, and the
-                // parser reads nothing else after `mut` (`lang.md` 2.1).
+                // parser reads nothing else after `mutable` (`lang.md` 2.1).
                 Target::Other => {
                     return Err(ElabError::Core(lus_core::error::CoreError::Malformed));
                 }
@@ -2834,11 +2834,11 @@ fn scope_nodes(rest: &[StmtId], tail: Option<ExprId>) -> Vec<NodeId> {
     nodes
 }
 
-/// The value of `mut path = e;` on a local or a field of one. A value with
+/// The value of `mutable path = e;` on a local or a field of one. A value with
 /// no type of its own, a number or a constructor, takes the type the
 /// target has now; any other value keeps its own, which may differ from
 /// the target's where the layout does not (`lang.md` 2.7 "Writes").
-/// Whether a binding statement declares a type `const T`.
+/// Whether a binding statement declares a type `constant T`.
 fn ty_declares_a_constant<'r>(ctx: &Ctx<'_, 'r>, stmt: StmtId) -> bool {
     let Stmt::Let {
         ty: Some(declared), ..
@@ -2850,7 +2850,7 @@ fn ty_declares_a_constant<'r>(ctx: &Ctx<'_, 'r>, stmt: StmtId) -> bool {
         .is_some_and(|ast| crate::function::binds_a_constant(ast, declared))
 }
 
-/// Whether a write names a constant: a local of type `const T`, or a key
+/// Whether a write names a constant: a local of type `constant T`, or a key
 /// (`lang.md` 2.15).
 fn writes_a_constant<'r>(ctx: &Ctx<'_, 'r>, target: ExprId) -> bool {
     let Expr::Name(name) = ctx.expr(target) else {
@@ -2931,7 +2931,7 @@ enum Target {
     Other,
 }
 
-/// Reads the target of a write: a name followed by field, index and `.deref`
+/// Reads the target of a write: a name followed by field, index and `.dereference`
 /// steps.
 fn write_target<'r>(ctx: &Ctx<'_, 'r>, target: ExprId) -> Target {
     let mut steps = Vec::new();
@@ -2992,7 +2992,7 @@ fn erased_write<'r>(ctx: &Ctx<'_, 'r>, target: ExprId) -> Elab<'r, ()> {
             codes::WRITE_IN_AN_ERASED_POSITION,
             ctx.expr_loc(target),
             format!(
-                "`{text}` is bound outside this erased position, where nothing runs: write the change as a statement, `mut {text} = ...;`"
+                "`{text}` is bound outside this erased position, where nothing runs: write the change as a statement, `mutable {text} = ...;`"
             ),
         )
         .with_data("local", Data::str(text)),
@@ -3018,7 +3018,7 @@ pub(crate) fn unbound_change<'r>(at: Loc, why: &str) -> ElabError<'r> {
 }
 
 /// The name a write gives a new value must be a local that is in scope
-/// already: `mut x = e;` writes and never creates (`lang.md` 2.7). Any other
+/// already: `mutable x = e;` writes and never creates (`lang.md` 2.7). Any other
 /// name is what a read of it would say.
 fn written_local<'r>(ctx: &mut Ctx<'_, 'r>, stmt: StmtId) -> Elab<'r, ()> {
     let Stmt::Write { target, .. } = ctx.stmt(stmt) else {
@@ -3074,7 +3074,7 @@ fn created_local<'r>(ctx: &mut Ctx<'_, 'r>, stmt: StmtId) -> Elab<'r, ()> {
         Diagnostic::new(
             codes::NAME_ALREADY_BOUND,
             loc,
-            format!("`{text}` already exists: write `mut {text} = e`"),
+            format!("`{text}` already exists: write `mutable {text} = e`"),
         )
         .with_data("name", Data::str(&text)),
     ))

@@ -5,13 +5,13 @@
 // caller that leaves `k` out gets the loop with its fuel, and has nothing to
 // prove about it. The one hole is the decrease the loop owes.
 
-pub f = function (x: u64, k: Nat = loop (n: Nat = .Succ(.Succ(.Zero))) {
+public f = function (x: u64, k: Natural = loop (n: Natural = .Successor(.Successor(.Zero))) {
     match n {
         .Zero { n }
-        .Succ(m) { self(n = half(n)) }
+        .Successor(m) { self(n = half(n)) }
     }
 }) -> u64 {
     x
 };
 
-pub use_f = function (x: u64) -> u64 { f(x) };
+public use_f = function (x: u64) -> u64 { f(x) };

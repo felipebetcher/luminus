@@ -51,8 +51,8 @@ struct Run<'r> {
 
 /// The answers of the checker the kernel reads here: the table of erased
 /// definitions and the one of what may not end, over every global. Every
-/// entry is `false`, but the one of the prelude's `add`, which returns a
-/// `Nat`, of class `ghost` (`lang.md` 4.3), and is erased (1.2). A test changes
+/// entry is `false`, but the one of the prelude's `natural_sum`, which returns a
+/// `Natural`, of class `ghost` (`lang.md` 4.3), and is erased (1.2). A test changes
 /// the entries of its own definitions.
 fn answers(cx: &Cx, add: GlobalId) -> CheckInfo {
     let count = cx.signature().global_count() as usize;
@@ -261,7 +261,7 @@ impl Findings {
 
 // ---- the fixtures of the checker's tests ------------------------------------------
 
-/// `Vect(A: Type)` indexed by a `Nat`, with `vnil` and `vcons`.
+/// `Vect(A: Type)` indexed by a `Natural`, with `vnil` and `vcons`.
 struct Vect {
     type_con: TypeConId,
     vnil: CtorId,
@@ -296,11 +296,11 @@ fn declare_vect(p: &mut Prelude) -> Vect {
     }
 }
 
-/// `tuple (free len: Nat, data: Vect(Nat, len))`, with `data` held as `mark`
+/// `tuple (free count: Natural, data: Vect(Natural, count))`, with `data` held as `mark`
 /// says.
 fn vector_tuple(p: &mut Prelude, vect: &Vect, mark: Mark) -> TermId {
     let nat_ty = p.nat_ty;
-    let len = p.b.binder(Mark::Many, "len", nat_ty);
+    let len = p.b.binder(Mark::Many, "count", nat_ty);
     let head = p.b.type_con(vect.type_con);
     let nat = p.b.type_con(p.nat);
     let len_in_ty = p.b.var(0);
@@ -309,18 +309,18 @@ fn vector_tuple(p: &mut Prelude, vect: &Vect, mark: Mark) -> TermId {
     p.b.tuple_ty(&[len, data])
 }
 
-/// `Integer` and its keys, by which a literal of `u64` is typed, and `Str`
-/// and `Ref`, known by name.
+/// `MachineInteger` and its keys, by which a literal of `u64` is typed, and `Text`
+/// and `Pointer`, known by name.
 fn literals(p: &mut Prelude) {
     p.b.integers();
     let sort = p.b.sort();
-    let str_type = p.b.declare("Str", sort);
-    // extern Ref: function (T: Type) -> free Type;
+    let str_type = p.b.declare("Text", sort);
+    // extern Pointer: function (T: Type) -> free Type;
     let sort = p.b.sort();
     let t = p.b.erased("T", sort);
     let many = p.b.sort_of(SortClass::Many);
     let ref_ty = p.b.pi(&[t], many);
-    let ref_type = p.b.declare("Ref", ref_ty);
+    let ref_type = p.b.declare("Pointer", ref_ty);
     p.b.signature
         .builtins_mut()
         .set(Known::EffectsStr, Found::Global(str_type));
@@ -428,7 +428,7 @@ fn typing(findings: &mut Findings) {
         let b = p.b.binder(Mark::Many, "b", nat_ty);
         let body = p.b.var(0);
         let lam = p.b.lam(&[a, b], body);
-        // `linear` before `Nat`, of class `ghost`, is a mark the type cannot have
+        // `linear` before `Natural`, of class `ghost`, is a mark the type cannot have
         // (`lang.md` 1.2): from source, LUS2018 in
         // `elab/fail/a_mark_the_type_cannot_have`.
         let a = p.b.binder(Mark::Many, "a", nat_ty);
@@ -437,7 +437,7 @@ fn typing(findings: &mut Findings) {
         let once = p.b.lam(&[a, b], body);
 
         // A lambda that runs chooses no type (`lang.md` 2.15): the element
-        // is `Nat`, and the length is the parameter the result mentions.
+        // is `Natural`, and the length is the parameter the result mentions.
         let n = p.b.binder(Mark::Many, "n", nat_ty);
         let head = p.b.type_con(vect.type_con);
         let nat = p.b.type_con(p.nat);
@@ -447,7 +447,7 @@ fn typing(findings: &mut Findings) {
         let body = p.b.var(0);
         let dependent = p.b.lam(&[n, items], body);
 
-        // `n = 0; items: Vect(Nat, n) = vnil(Nat); items`, and the same with
+        // `n = 0; items: Vect(Natural, n) = vnil(Natural); items`, and the same with
         // `n = 3`, where the value of `items` has another type than the one
         // declared (`lang.md` 2.2): from source, LUS2001 in
         // `elab/fail/mismatch_in_a_declared_binding`.
@@ -514,7 +514,7 @@ fn typing(findings: &mut Findings) {
 
         run.bind(tuple_ty, Mark::Many);
         let base = run.at(0);
-        let len = run.p.b.name("len");
+        let len = run.p.b.name("count");
         let data = run.p.b.name("data");
         let first = run
             .cx
@@ -606,7 +606,7 @@ fn typing(findings: &mut Findings) {
 // ---- `match` and index unification ------------------------------------------------
 
 fn matching(findings: &mut Findings) {
-    // `match n { zero => zero, succ(k) => k }` under [T, n, v: Vect(T, n)].
+    // `match n { zero => zero, successor(k) => k }` under [T, n, v: Vect(T, n)].
     {
         let mut p = Prelude::new(true);
         let vect = declare_vect(&mut p);
@@ -625,7 +625,7 @@ fn matching(findings: &mut Findings) {
             nat_ty,
             &[(p.zero, zero_body), (p.succ, succ_body)],
         );
-        // The same with the `succ` branch left out.
+        // The same with the `successor` branch left out.
         let scrutinee = p.b.var(1);
         let zero_body = p.b.ctor(p.zero);
         let missing =
@@ -674,7 +674,7 @@ fn matching(findings: &mut Findings) {
         );
         findings.note("a_match_on_a_vector_of_any_length", run.typed(on_v));
     }
-    // A vector of length `succ(m)`: `vnil` does not fit, `vcons` does and
+    // A vector of length `successor(m)`: `vnil` does not fit, `vcons` does and
     // teaches `k = m`.
     {
         let mut p = Prelude::new(true);
@@ -686,7 +686,7 @@ fn matching(findings: &mut Findings) {
         let m = p.b.var(0);
         let succ_m = p.b.app(succ, &[m]);
         let v_ty = p.b.app(head, &[nat, succ_m]);
-        // Under [m, v]; the motive is `Nat`.
+        // Under [m, v]; the motive is `Natural`.
         let scrutinee = p.b.var(0);
         let vcons_body = p.b.var(2);
         let only_cons = p.b.match_on(
@@ -704,8 +704,8 @@ fn matching(findings: &mut Findings) {
             nat_ty,
             &[(vect.vnil, vnil_body), (vect.vcons, vcons_body)],
         );
-        // Inside the `vcons` branch, `tail: Vect(Nat, k)` has the type
-        // `Vect(Nat, m)` once `k = m` is known: its identity at that type.
+        // Inside the `vcons` branch, `tail: Vect(Natural, k)` has the type
+        // `Vect(Natural, m)` once `k = m` is known: its identity at that type.
         let scrutinee = p.b.var(0);
         let head2 = p.b.type_con(vect.type_con);
         let nat2 = p.b.type_con(p.nat);
@@ -779,7 +779,7 @@ fn matching(findings: &mut Findings) {
     // The hypothesis of a branch is read before the branch refines the
     // scrutinee (`lang.md` 2.6): under [f, x], `b = f(x); y = b;
     // match b { zero with (g) => 0, succ(k) with (h) => k }`, where `g` and
-    // `h` say `Equal(Nat, e, zero)` and `Equal(Nat, e, succ(k))` with `e` the value
+    // `h` say `Equal(Natural, e, zero)` and `Equal(Natural, e, successor(k))` with `e` the value
     // `f(x)`, the name `b` or the name `y`. Each is the value `b` had, so
     // both checkers type all three. With `e` the constructor the branch
     // reads, the hypothesis says nothing of `b`, and both refuse it.
@@ -837,7 +837,7 @@ fn matching(findings: &mut Findings) {
             &[(p.zero, zero_body), (p.succ, succ_body)],
         );
         let on_b = p.b.with_hypotheses(on_b, 1, &[h]);
-        // The branch `zero` owes `Equal(Nat, e, zero)`, under [f, x, b, y].
+        // The branch `zero` owes `Equal(Natural, e, zero)`, under [f, x, b, y].
         let left_zero = match left_of {
             0 => {
                 let f = p.b.var(3);
@@ -982,7 +982,7 @@ fn conversion(findings: &mut Findings) {
     let x = p.b.binder(Mark::One, "x", nat_ty);
     let body = p.b.var(0);
     let owned = p.b.lam(&[x], body);
-    // `add(0, n)` and `n` (the rule computes on the left only).
+    // `natural_sum(0, n)` and `n` (the rule computes on the left only).
     let zero = p.b.nat_lit(0);
     let n = p.b.var(0);
     let left = p.call(p.add, &[zero, n]);
@@ -994,7 +994,7 @@ fn conversion(findings: &mut Findings) {
     let three = p.b.nat_lit(3);
     let unary = p.unary(3);
     let four = p.b.nat_lit(4);
-    // `add(2, 3)` and `5`, in binary.
+    // `natural_sum(2, 3)` and `5`, in binary.
     let two = p.b.nat_lit(2);
     let three_again = p.b.nat_lit(3);
     let sum = p.call(p.add, &[two, three_again]);
@@ -1101,10 +1101,10 @@ fn refused_by_both(
     }
 }
 
-/// The runtime data of the programs below: `u64`, `Integer(.Unsigned, .W64)`
+/// The runtime data of the programs below: `u64`, `MachineInteger(.Unsigned, .Bits64)`
 /// as `machine.lus` defines it, and
 /// `plus: function (a: u64, b: u64) -> u64`, which uses each argument once.
-/// A `Nat` is of class `ghost` (`lang.md` 4.3) and is no runtime data.
+/// A `Natural` is of class `ghost` (`lang.md` 4.3) and is no runtime data.
 struct Words {
     word: GlobalId,
     plus: GlobalId,
@@ -1151,7 +1151,7 @@ fn one_function(
 }
 
 /// `Coin = tracked type { Coin }` and `join: function (a: Coin, b: Coin)
-/// -> Coin`, an extern that takes two tokens and so is an action by its type
+/// -> Coin`, an external that takes two tokens and so is an action by its type
 /// (rule 6 of `lang.md` 1.3).
 fn coins(p: &mut Prelude) -> (TypeConId, GlobalId) {
     let coin = p.b.declare_type_of("Coin", &[], &[], Some(Class::Tracked));
@@ -1331,7 +1331,7 @@ fn passes(findings: &mut Findings) {
     }
 
     // Actions in a type: `join` takes tokens, so a call of it is no term
-    // (rule 6 of `lang.md` 1.3). With `extern Holds: function (c: ghost Coin)
+    // (rule 6 of `lang.md` 1.3). With `external Holds: function (c: ghost Coin)
     // -> ghost Type`, `same = function (c: ghost Coin) -> ghost Type { Holds(<it>) }`
     // is erased, and a call of `join` there is refused, where `c` itself is
     // a term.
@@ -1383,7 +1383,7 @@ fn passes(findings: &mut Findings) {
     }
 
     // Recursion: `f(x) = f(x)` is not structural, `f(x) = match x { zero =>
-    // zero, succ(k) => f(k) }` is. `f` returns a `Nat`, so it is erased.
+    // zero, succ(k) => f(k) }` is. `f` returns a `Natural`, so it is erased.
     for (case, structural) in [
         ("a_call_on_the_parameter_itself", false),
         ("a_call_on_a_piece_of_the_parameter", true),

@@ -1,6 +1,6 @@
 //! The library the tests of the operators run over (`lang.md` 2.11 and
 //! 2.12): two small files. The prelude declares what the formers of
-//! `machine.lus` speak of, and the functions of `Nat` and of `Int` that no
+//! `machine.lus` speak of, and the functions of `Natural` and of `Integer` that no
 //! test computes are declared with no body. A hole reads each by its name.
 //! The machine module writes the formers and the fourteen operations as
 //! `machine.lus` does.
@@ -8,128 +8,128 @@
 #![allow(dead_code)]
 
 pub const PRELUDE: &str = "\
-pub Unit = ghost type { pub Unit };
-pub Empty = type { };
-pub Not = function (P: Type) -> Type {
+public Unit = ghost type { public Unit };
+public Empty = type { };
+public Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
 };
-pub Equal = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
-pub sym = function (T: Type, a: T, b: T, eq: a == b) -> b == a {
-    match eq {
-        .Refl { .Refl }
+public Equal = type (T: Type, left: T, right: T) { public Reflexivity: Self(left, left) };
+public sym = function (T: Type, a: T, b: T, equal: a == b) -> b == a {
+    match equal {
+        .Reflexivity { .Reflexivity }
     }
 };
-pub trans = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {
+public trans = function (T: Type, a: T, b: T, c: T, ab: a == b, bc: b == c) -> a == c {
     match bc {
-        .Refl { ab }
+        .Reflexivity { ab }
     }
 };
-pub cong = function (
+public cong = function (
     A: Type,
     B: Type,
     f: ghost function (x: A) -> B,
     a: A,
     b: A,
-    eq: a == b,
+    equal: a == b,
 ) -> f(a) == f(b) {
-    match eq {
-        .Refl { .Refl }
+    match equal {
+        .Reflexivity { .Reflexivity }
     }
 };
-pub Nat = type {
-    pub Zero,
-    pub Succ(pred: Self),
+public Natural = type {
+    public Zero,
+    public Successor(predecessor: Self),
 };
-pub Int = type {
-    pub NonNeg(value: Nat),
-    pub Neg(pred: Nat),
+public Integer = type {
+    public NonNeg(value: Natural),
+    public Neg(predecessor: Natural),
 };
-pub Le = type (m: Nat, n: Nat) {
-    pub LeRefl: Self(m, m),
-    pub LeStep(k: Nat, rest: Self(m, k)): Self(m, .Succ(k)),
+public NaturalLessOrEqual = type (m: Natural, n: Natural) {
+    public LessOrEqualReflexive: Self(m, m),
+    public LessOrEqualStep(k: Natural, rest: Self(m, k)): Self(m, .Successor(k)),
 };
-pub Lt = function (m: Nat, n: Nat) -> Type { .Succ(m) <= n };
-pub Decision = free type (P: ghost Type) { pub Yes(proof: P), pub No(refutation: Not(P)) };
-pub extern add: function (a: Nat, b: Nat) -> Nat;
-pub extern sub: function (a: Nat, b: Nat) -> Nat;
-pub extern mul: function (a: Nat, b: Nat) -> Nat;
-pub extern div: function (a: Nat, b: Nat) -> Nat;
-pub extern rem: function (a: Nat, b: Nat) -> Nat;
-pub extern pow2: function (w: Nat) -> Nat;
-pub Bitwise = type { pub And, pub Or, pub Xor };
-pub extern bitwise: function (op: Bitwise, w: Nat, a: Nat, b: Nat) -> Nat;
-pub extern magnitude: function (x: Int) -> Nat;
-pub int_diff = function (a: Nat, b: Nat) -> Int {
+public NaturalLess = function (m: Natural, n: Natural) -> Type { .Successor(m) <= n };
+public Decision = free type (P: ghost Type) { public Yes(proof: P), public No(refutation: Not(P)) };
+public external natural_sum: function (a: Natural, b: Natural) -> Natural;
+public external sub: function (a: Natural, b: Natural) -> Natural;
+public external natural_product: function (a: Natural, b: Natural) -> Natural;
+public external div: function (a: Natural, b: Natural) -> Natural;
+public external rem: function (a: Natural, b: Natural) -> Natural;
+public external pow2: function (w: Natural) -> Natural;
+public Bitwise = type { public And, public Or, public Xor };
+public external bitwise: function (operation: Bitwise, w: Natural, a: Natural, b: Natural) -> Natural;
+public external magnitude: function (x: Integer) -> Natural;
+public int_diff = function (a: Natural, b: Natural) -> Integer {
     match b {
         .Zero { .NonNeg(a) }
-        .Succ(b1) {
+        .Successor(b1) {
             match a {
                 .Zero { .Neg(b1) }
-                .Succ(a1) { self(a1, b1) }
+                .Successor(a1) { self(a1, b1) }
             }
         }
     }
 };
-pub extern int_neg: function (x: Int) -> Int;
-pub extern int_add: function (x: Int, y: Int) -> Int;
-pub int_sub = function (x: Int, y: Int) -> Int {
+public external int_neg: function (x: Integer) -> Integer;
+public external integer_sum: function (x: Integer, y: Integer) -> Integer;
+public integer_difference = function (x: Integer, y: Integer) -> Integer {
     x + int_neg(y)
 };
-pub extern int_mul: function (x: Int, y: Int) -> Int;
-pub extern int_div: function (x: Int, y: Int) -> Int;
-pub extern int_rem: function (x: Int, y: Int) -> Int;
-pub extern int_floor: function (x: Int, m: Nat) -> Int;
-pub extern int_mod: function (x: Int, m: Nat) -> Nat;
-pub extern IntLe: function (x: Int, y: Int) -> ghost Type;
-pub extern IntLt: function (x: Int, y: Int) -> ghost Type;
+public external integer_product: function (x: Integer, y: Integer) -> Integer;
+public external int_div: function (x: Integer, y: Integer) -> Integer;
+public external int_rem: function (x: Integer, y: Integer) -> Integer;
+public external int_floor: function (x: Integer, m: Natural) -> Integer;
+public external int_mod: function (x: Integer, m: Natural) -> Natural;
+public external IntegerLessOrEqual: function (x: Integer, y: Integer) -> ghost Type;
+public external IntegerLess: function (x: Integer, y: Integer) -> ghost Type;
 ";
 
 pub const MACHINE: &str = "\
-pub Sign = ghost type { pub Unsigned, pub Signed };
-pub Width = ghost type { pub W8, pub W16, pub W32, pub W64 };
-pub bits = function (width: Width) -> Nat {
+public Sign = ghost type { public Unsigned, public Signed };
+public Width = ghost type { public Bits8, public Bits16, public Bits32, public Bits64 };
+public bits = function (width: Width) -> Natural {
     match width {
-        .W8 { 8 }
-        .W16 { 16 }
-        .W32 { 32 }
-        .W64 { 64 }
+        .Bits8 { 8 }
+        .Bits16 { 16 }
+        .Bits32 { 32 }
+        .Bits64 { 64 }
     }
 };
-pub extern Integer: function (sign: Sign, width: Width) -> free Type;
-pub u8 = Integer(.Unsigned, .W8);
-pub u16 = Integer(.Unsigned, .W16);
-pub u32 = Integer(.Unsigned, .W32);
-pub u64 = Integer(.Unsigned, .W64);
-pub i8 = Integer(.Signed, .W8);
-pub i16 = Integer(.Signed, .W16);
-pub i32 = Integer(.Signed, .W32);
-pub i64 = Integer(.Signed, .W64);
-pub extern nat: function (width: Width, x: Integer(.Unsigned, width)) -> Nat;
-pub extern int: function (sign: Sign, width: Width, x: Integer(sign, width)) -> Int;
-pub extern nat_inj: function (
+public external MachineInteger: function (sign: Sign, width: Width) -> free Type;
+public u8 = MachineInteger(.Unsigned, .Bits8);
+public u16 = MachineInteger(.Unsigned, .Bits16);
+public u32 = MachineInteger(.Unsigned, .Bits32);
+public u64 = MachineInteger(.Unsigned, .Bits64);
+public i8 = MachineInteger(.Signed, .Bits8);
+public i16 = MachineInteger(.Signed, .Bits16);
+public i32 = MachineInteger(.Signed, .Bits32);
+public i64 = MachineInteger(.Signed, .Bits64);
+public external natural: function (width: Width, x: MachineInteger(.Unsigned, width)) -> Natural;
+public external integer: function (sign: Sign, width: Width, x: MachineInteger(sign, width)) -> Integer;
+public external equal_naturals_give_equal_unsigned: function (
     width: Width,
-    a: Integer(.Unsigned, width),
-    b: Integer(.Unsigned, width),
-    same: nat(a) == nat(b),
+    a: MachineInteger(.Unsigned, width),
+    b: MachineInteger(.Unsigned, width),
+    same: natural(a) == natural(b),
 ) -> a == b;
-pub extern int_inj: function (
+public external integer_injective: function (
     sign: Sign,
     width: Width,
-    a: Integer(sign, width),
-    b: Integer(sign, width),
-    same: int(a) == int(b),
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
+    same: integer(a) == integer(b),
 ) -> a == b;
-pub int_low = function (width: Width) -> Int { int_diff(.Zero, pow2(sub(bits(width), 1))) };
-pub int_high = function (width: Width) -> Int { .NonNeg(pow2(sub(bits(width), 1))) };
-pub pattern = function (sign: Sign, width: Width, x: Integer(sign, width)) -> Nat {
+public integer_low = function (width: Width) -> Integer { int_diff(.Zero, pow2(sub(bits(width), 1))) };
+public integer_high = function (width: Width) -> Integer { .NonNeg(pow2(sub(bits(width), 1))) };
+public pattern = function (sign: Sign, width: Width, x: MachineInteger(sign, width)) -> Natural {
     match sign {
         .Unsigned { x }
         .Signed { int_mod(x, pow2(bits(width))) }
     }
 };
-pub Arith = ghost type { pub Add, pub Sub, pub Mul, pub Div, pub Rem };
-pub nat_op = function (op: Arith, a: Nat, b: Nat) -> Nat {
-    match op {
+public Arith = ghost type { public Add, public Sub, public Mul, public Div, public Rem };
+public natural_operation = function (operation: Arith, a: Natural, b: Natural) -> Natural {
+    match operation {
         .Add { a + b }
         .Sub { sub(a, b) }
         .Mul { a * b }
@@ -137,8 +137,8 @@ pub nat_op = function (op: Arith, a: Nat, b: Nat) -> Nat {
         .Rem { rem(a, b) }
     }
 };
-pub int_op = function (op: Arith, x: Int, y: Int) -> Int {
-    match op {
+public integer_operation = function (operation: Arith, x: Integer, y: Integer) -> Integer {
+    match operation {
         .Add { x + y }
         .Sub { x - y }
         .Mul { x * y }
@@ -146,217 +146,217 @@ pub int_op = function (op: Arith, x: Int, y: Int) -> Int {
         .Rem { int_rem(x, y) }
     }
 };
-pub Is = function (
+public Is = function (
     sign: Sign,
     width: Width,
-    op: Arith,
-    result: Integer(sign, width),
-    a: Integer(sign, width),
-    b: Integer(sign, width),
+    operation: Arith,
+    result: MachineInteger(sign, width),
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
 ) -> ghost Type {
     match sign {
-        .Unsigned { result == nat_op(op, a, b) }
-        .Signed { result == int_op(op, a, b) }
+        .Unsigned { result == natural_operation(operation, a, b) }
+        .Signed { result == integer_operation(operation, a, b) }
     }
 };
-pub Fits = function (
+public Fits = function (
     sign: Sign,
     width: Width,
-    op: Arith,
-    a: Integer(sign, width),
-    b: Integer(sign, width),
+    operation: Arith,
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
 ) -> ghost Type {
     match sign {
         .Unsigned {
-            match op {
-                .Sub { nat(b) <= nat(a) }
-                _ { nat_op(op, a, b) < pow2(bits(width)) }
+            match operation {
+                .Sub { natural(b) <= natural(a) }
+                _ { natural_operation(operation, a, b) < pow2(bits(width)) }
             }
         }
-        .Signed { int_low(width) <= int_op(op, a, b) }
+        .Signed { integer_low(width) <= integer_operation(operation, a, b) }
     }
 };
-pub Under = function (
+public Under = function (
     sign: Sign,
     width: Width,
-    op: Arith,
-    a: Integer(sign, width),
-    b: Integer(sign, width),
+    operation: Arith,
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
 ) -> ghost Type {
     match sign {
         .Unsigned { Unit }
-        .Signed { int_op(op, a, b) < int_high(width) }
+        .Signed { integer_operation(operation, a, b) < integer_high(width) }
     }
 };
-pub IntegerLess = function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width))
+public MachineIntegerLess = function (sign: Sign, width: Width, a: MachineInteger(sign, width), b: MachineInteger(sign, width))
     -> ghost Type {
     match sign {
-        .Unsigned { nat(a) < nat(b) }
-        .Signed { int(a) < int(b) }
+        .Unsigned { natural(a) < natural(b) }
+        .Signed { integer(a) < integer(b) }
     }
 };
-pub IntegerLessOrEqual = function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width))
+public MachineIntegerLessOrEqual = function (sign: Sign, width: Width, a: MachineInteger(sign, width), b: MachineInteger(sign, width))
     -> ghost Type {
     match sign {
-        .Unsigned { nat(a) <= nat(b) }
-        .Signed { int(a) <= int(b) }
+        .Unsigned { natural(a) <= natural(b) }
+        .Signed { integer(a) <= integer(b) }
     }
 };
-pub NotZero = function (sign: Sign, width: Width, b: Integer(sign, width)) -> ghost Type {
+public NotZero = function (sign: Sign, width: Width, b: MachineInteger(sign, width)) -> ghost Type {
     match sign {
-        .Unsigned { nat(b) != 0 }
-        .Signed { int(b) != 0 }
+        .Unsigned { natural(b) != 0 }
+        .Signed { integer(b) != 0 }
     }
 };
-pub Divides = function (
+public Divides = function (
     sign: Sign,
     width: Width,
-    a: Integer(sign, width),
-    b: Integer(sign, width),
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
 ) -> ghost Type {
     match sign {
         .Unsigned { Unit }
-        .Signed { function (lowest: a == int_low(width)) -> int(b) != -1 }
+        .Signed { function (lowest: a == integer_low(width)) -> integer(b) != -1 }
     }
 };
-pub Counts = function (sign: Sign, width: Width, b: Integer(sign, width)) -> ghost Type {
+public Counts = function (sign: Sign, width: Width, b: MachineInteger(sign, width)) -> ghost Type {
     match sign {
         .Unsigned { Unit }
-        .Signed { 0 <= int(b) }
+        .Signed { 0 <= integer(b) }
     }
 };
-pub Shifts = function (sign: Sign, width: Width, b: Integer(sign, width)) -> ghost Type {
+public Shifts = function (sign: Sign, width: Width, b: MachineInteger(sign, width)) -> ghost Type {
     match sign {
         .Unsigned { b < bits(width) }
-        .Signed { int(b) < .NonNeg(bits(width)) }
+        .Signed { integer(b) < .NonNeg(bits(width)) }
     }
 };
-pub shift = function (sign: Sign, width: Width, b: Integer(sign, width)) -> Nat {
+public shift = function (sign: Sign, width: Width, b: MachineInteger(sign, width)) -> Natural {
     match sign {
         .Unsigned { b }
         .Signed { magnitude(b) }
     }
 };
-pub ShiftedRight = function (
+public ShiftedRight = function (
     sign: Sign,
     width: Width,
-    result: Integer(sign, width),
-    a: Integer(sign, width),
-    b: Integer(sign, width),
+    result: MachineInteger(sign, width),
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
 ) -> ghost Type {
     match sign {
         .Unsigned { result == div(a, pow2(shift(b))) }
         .Signed { result == int_floor(a, pow2(shift(b))) }
     }
 };
-pub extern add_exact: function (
-    sign: const Sign,
-    width: const Width,
-    a: Integer(sign, width),
-    b: Integer(sign, width),
+public external machine_integer_sum: function (
+    sign: constant Sign,
+    width: constant Width,
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
     fits: Fits(.Add, a, b),
     under: Under(.Add, a, b),
-) -> (sum: Integer(sign, width), same: Is(.Add, sum, a, b));
-pub extern sub_exact: function (
-    sign: const Sign,
-    width: const Width,
-    a: Integer(sign, width),
-    b: Integer(sign, width),
+) -> (sum: MachineInteger(sign, width), same: Is(.Add, sum, a, b));
+public external machine_integer_difference: function (
+    sign: constant Sign,
+    width: constant Width,
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
     fits: Fits(.Sub, a, b),
     under: Under(.Sub, a, b),
-) -> (diff: Integer(sign, width), same: Is(.Sub, diff, a, b));
-pub extern mul_exact: function (
-    sign: const Sign,
-    width: const Width,
-    a: Integer(sign, width),
-    b: Integer(sign, width),
+) -> (diff: MachineInteger(sign, width), same: Is(.Sub, diff, a, b));
+public external machine_integer_product: function (
+    sign: constant Sign,
+    width: constant Width,
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
     fits: Fits(.Mul, a, b),
     under: Under(.Mul, a, b),
-) -> (product: Integer(sign, width), same: Is(.Mul, product, a, b));
-pub extern div_exact: function (
-    sign: const Sign,
-    width: const Width,
-    a: Integer(sign, width),
-    b: Integer(sign, width),
+) -> (product: MachineInteger(sign, width), same: Is(.Mul, product, a, b));
+public external machine_integer_quotient: function (
+    sign: constant Sign,
+    width: constant Width,
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
     not_zero: NotZero(b),
     divides: Divides(a, b),
-) -> (quotient: Integer(sign, width), same: Is(.Div, quotient, a, b));
-pub extern rem_exact: function (
-    sign: const Sign,
-    width: const Width,
-    a: Integer(sign, width),
-    b: Integer(sign, width),
+) -> (quotient: MachineInteger(sign, width), same: Is(.Div, quotient, a, b));
+public external machine_integer_remainder: function (
+    sign: constant Sign,
+    width: constant Width,
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
     not_zero: NotZero(b),
     divides: Divides(a, b),
-) -> (remainder: Integer(sign, width), same: Is(.Rem, remainder, a, b));
-pub extern and: function (
-    sign: const Sign,
-    width: const Width,
-    a: Integer(sign, width),
-    b: Integer(sign, width),
+) -> (remainder: MachineInteger(sign, width), same: Is(.Rem, remainder, a, b));
+public external and: function (
+    sign: constant Sign,
+    width: constant Width,
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
 ) -> (
-    result: Integer(sign, width),
+    result: MachineInteger(sign, width),
     same: pattern(result) == bitwise(.And, bits(width), pattern(a), pattern(b)),
 );
-pub extern or: function (
-    sign: const Sign,
-    width: const Width,
-    a: Integer(sign, width),
-    b: Integer(sign, width),
+public external or: function (
+    sign: constant Sign,
+    width: constant Width,
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
 ) -> (
-    result: Integer(sign, width),
+    result: MachineInteger(sign, width),
     same: pattern(result) == bitwise(.Or, bits(width), pattern(a), pattern(b)),
 );
-pub extern xor: function (
-    sign: const Sign,
-    width: const Width,
-    a: Integer(sign, width),
-    b: Integer(sign, width),
+public external xor: function (
+    sign: constant Sign,
+    width: constant Width,
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
 ) -> (
-    result: Integer(sign, width),
+    result: MachineInteger(sign, width),
     same: pattern(result) == bitwise(.Xor, bits(width), pattern(a), pattern(b)),
 );
-pub extern shift_left: function (
-    sign: const Sign,
-    width: const Width,
-    a: Integer(sign, width),
-    b: Integer(sign, width),
+public external shift_left: function (
+    sign: constant Sign,
+    width: constant Width,
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
     counts: Counts(b),
     shifts: Shifts(b),
 ) -> (
-    result: Integer(sign, width),
+    result: MachineInteger(sign, width),
     same: pattern(result) == rem(pattern(a) * pow2(shift(b)), pow2(bits(width))),
 );
-pub extern shift_right: function (
-    sign: const Sign,
-    width: const Width,
-    a: Integer(sign, width),
-    b: Integer(sign, width),
+public external shift_right: function (
+    sign: constant Sign,
+    width: constant Width,
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
     counts: Counts(b),
     shifts: Shifts(b),
-) -> (result: Integer(sign, width), same: ShiftedRight(result, a, b));
-pub extern lt: function (
-    sign: const Sign,
-    width: const Width,
-    a: Integer(sign, width),
-    b: Integer(sign, width),
+) -> (result: MachineInteger(sign, width), same: ShiftedRight(result, a, b));
+public external less: function (
+    sign: constant Sign,
+    width: constant Width,
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
 ) -> Decision(a < b);
-pub extern le: function (
-    sign: const Sign,
-    width: const Width,
-    a: Integer(sign, width),
-    b: Integer(sign, width),
+public external less_or_equal: function (
+    sign: constant Sign,
+    width: constant Width,
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
 ) -> Decision(a <= b);
-pub extern eq: function (
-    sign: const Sign,
-    width: const Width,
-    a: Integer(sign, width),
-    b: Integer(sign, width),
+public external equal: function (
+    sign: constant Sign,
+    width: constant Width,
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
 ) -> Decision(a == b);
-pub extern ne: function (
-    sign: const Sign,
-    width: const Width,
-    a: Integer(sign, width),
-    b: Integer(sign, width),
+public external not_equal: function (
+    sign: constant Sign,
+    width: constant Width,
+    a: MachineInteger(sign, width),
+    b: MachineInteger(sign, width),
 ) -> Decision(a != b);
 ";

@@ -3,25 +3,25 @@
 // constructor of the branch, and only the hypothesis of the branch says it
 // is.
 
-P = function (k: Nat) -> Type {
+P = function (k: Natural) -> Type {
     match k {
         .Zero { u8 }
-        .Succ(j) { Nat }
+        .Successor(j) { Natural }
     }
 };
 
-take = function (k: Nat, v: P(k)) -> Nat { 0 };
+take = function (k: Natural, v: P(k)) -> Natural { 0 };
 
-pair = function (n: Nat) -> (top: Nat, bottom: Nat) {
+pair = function (n: Natural) -> (top: Natural, bottom: Natural) {
     match n {
         .Zero { (1, 0) }
-        .Succ(m) { (m, n) }
+        .Successor(m) { (m, n) }
     }
 };
 
-bad = function (n: Nat) -> Nat {
+bad = function (n: Natural) -> Natural {
     match pair(n).bottom {
         .Zero { 0 }
-        .Succ(b1) { take(pair(n).bottom, 3) }   //~ ERROR LUS2001
+        .Successor(b1) { take(pair(n).bottom, 3) }   //~ ERROR LUS2001
     }
 };

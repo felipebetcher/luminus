@@ -1,29 +1,29 @@
 // A goal proved from what was read holds where a limit kept something else
 // from the reading: a proof from fewer facts is a proof (lang.md 3.1).
 
-(Nat, Equal, Le, List) = std.prelude;
+(Natural, Equal, NaturalLessOrEqual, List) = std.prelude;
 
-pub Four = type (limit: Nat) { pub Four(fits: 5 <= limit) };
-pub Three = type (limit: Nat) { pub Three(down: Four(limit)) };
-pub Two = type (limit: Nat) { pub Two(down: Three(limit)) };
-pub One = type (limit: Nat) { pub One(down: Two(limit)) };
+public Four = type (limit: Natural) { public Four(fits: 5 <= limit) };
+public Three = type (limit: Natural) { public Three(down: Four(limit)) };
+public Two = type (limit: Natural) { public Two(down: Three(limit)) };
+public One = type (limit: Natural) { public One(down: Two(limit)) };
 
 // `box` holds a fact past three fields, and `known` says the same.
-past_the_fields = function (limit: Nat, box: One(limit), known: 5 <= limit) -> 5 <= limit {
+past_the_fields = function (limit: Natural, box: One(limit), known: 5 <= limit) -> 5 <= limit {
     _
 };
 
-count = function (n: Nat) -> Nat {
+count = function (n: Natural) -> Natural {
     match n {
         .Zero { .Zero }
-        .Succ(m) { .Succ(self(m)) }
+        .Successor(m) { .Successor(self(m)) }
     }
 };
 
-deep = function (items: List(u64)) -> Nat {
+deep = function (items: List(u64)) -> Natural {
     match items {
         .Nil { .Zero }
-        .Cons(_, _) { count(20000) }
+        .Prepend(_, _) { count(20000) }
     }
 };
 

@@ -2,7 +2,7 @@
 //! in hand that is closed, so a type keeps its name, and the name stands for
 //! the list of the contents of its cells, every one full. Unfolding the name
 //! gives its value form named so: an array in it is the list of its full
-//! cells, `[a, b]` is `contents([a, b])` and `[e; n]` is `[.Init(e); n]`, at
+//! cells, `[a, b]` is `contents([a, b])` and `[e; n]` is `[.Initialized(e); n]`, at
 //! any depth of a record, a tuple or a literal written out.
 
 use crate::class::{self, Class4, class_of};
@@ -202,7 +202,7 @@ fn may_hold_an_array<'r>(cx: &Cx<'r>, ty: &Value<'r>, depth: u32) -> Result<bool
     ))
 }
 
-/// A value of the `type` `former` at `args`: the constructor it is written
+/// A value of the `type` `former` at `arguments`: the constructor it is written
 /// with, applied to its fields, each named at its type.
 fn named_record<'r>(
     cx: &Cx<'r>,

@@ -67,7 +67,7 @@ use crate::operator;
 /// `names` is the expression the point stands for and the name the source
 /// bound it to, when the whole value of a binding is one operator: `lang.md`
 /// 2.12 writes `mid = lower + (upper - lower) / 2;` as bindings whose last one
-/// is `(mid, e3) = add_exact(lower, t2);`, so the value of that operator is
+/// is `(mid, e3) = machine_integer_sum(lower, t2);`, so the value of that operator is
 /// the binding of the source and there is no second one. Every other operator
 /// keeps the name its extern gives the field.
 pub fn point<'r>(
@@ -252,7 +252,7 @@ fn once<'r>(
     let own = own.filter(|own| is_a_call(ast, *own) && !crate::memory::binds(ctx, *own));
     // The value of a top-level definition is the checker's and nothing of it
     // runs (`lang.md` 2.2), so a call that is no term has no code to stand
-    // in there. A `const` says what is stuck in it itself (`lang.md` 2.15).
+    // in there. A `constant` says what is stuck in it itself (`lang.md` 2.15).
     if ctx.at_top_level() && ctx.inside_const() == 0 {
         let action = found
             .iter()
@@ -416,7 +416,7 @@ fn calls_an_action<'r>(ctx: &mut Ctx<'_, 'r>, ast: &Ast, call: ExprId) -> bool {
 
 /// Whether a call stands in code only: it names an action, or it was found
 /// to be no term where it stood, and it is no call of a function whose
-/// result is `const`, which the checker runs (`lang.md` 2.15).
+/// result is `constant`, which the checker runs (`lang.md` 2.15).
 fn runs_as_code<'r>(ctx: &mut Ctx<'_, 'r>, ast: &Ast, call: ExprId) -> bool {
     if !is_a_call(ast, call) {
         return false;
@@ -577,8 +577,8 @@ fn operators<'r>(
         // expected it is read where it stands (`operator::binary`).
         Expr::Binary { .. } if crate::memory::is_fraction(ctx, expr) => {}
         // An operator where a number or a type is expected stands where it
-        // is written, and so does one with a constructor of `Nat` or of
-        // `Int` as an operand, which no integer type has (`lang.md` 2.12).
+        // is written, and so does one with a constructor of `Natural` or of
+        // `Integer` as an operand, which no integer type has (`lang.md` 2.12).
         Expr::Binary { lhs, rhs, .. }
             if ctx.left_operator(expr)
                 || crate::numbers::number_constructor(ctx, lhs)
@@ -605,7 +605,7 @@ fn operators<'r>(
                     continue;
                 }
                 // The argument of a key is computed by the checker, and is a
-                // point of its own, as a `const` is (`lang.md` 2.15). The
+                // point of its own, as a `constant` is (`lang.md` 2.15). The
                 // argument of a binder written `ghost` is only mentioned, and
                 // nothing in it runs (`lang.md` 1.2, 2.12): no call and no
                 // read through an access. A bare name there is still read
@@ -989,9 +989,9 @@ struct Binding {
 
 /// The two shapes of a binding of `lang.md` 2.12.
 enum How {
-    /// `t = lt(a, b);`: one value, bound by the `Let` every binding has.
+    /// `t = less(a, b);`: one value, bound by the `Let` every binding has.
     One,
-    /// `(t, e) = add_exact(a, b);`: a tuple of the value and its equation,
+    /// `(t, e) = machine_integer_sum(a, b);`: a tuple of the value and its equation,
     /// taken apart by a `match` with one branch.
     Tuple {
         /// The scrutinee, which is the variable the `Let` bound.
@@ -1106,12 +1106,12 @@ fn one_operator<'r>(
             Root::None => None,
         },
     };
-    // An operand of `Nat` or of `Int` makes the operator the function of
+    // An operand of `Natural` or of `Integer` makes the operator the function of
     // that number, which gives one value and no equation (`lang.md` 2.12).
     let read = match crate::numbers::bound_operator(ctx, expr)? {
         // One that no binding names is a term with nothing to bind, and is
         // read again where it stands: `match a + b` matches the call, as
-        // `match add(a, b)` does.
+        // `match natural_sum(a, b)` does.
         crate::numbers::Bound::Number(..) if bound.is_none() => {
             return Err(crate::operator::read_again(ctx, expr));
         }
@@ -1168,7 +1168,7 @@ fn reached(ast: &Ast, roots: &[ExprId], operator: ExprId) -> bool {
     false
 }
 
-/// `t = lt(a, b);`: the value is a transparent binding, as `x = e;` in a
+/// `t = less(a, b);`: the value is a transparent binding, as `x = e;` in a
 /// block is. An operator that is the whole value of a binding of the source
 /// binds its name.
 fn one_value<'r>(
@@ -1189,7 +1189,7 @@ fn one_value<'r>(
     Ok(How::One)
 }
 
-/// `(t, e) = add_exact(a, b);`: the tuple is taken apart, so that the value
+/// `(t, e) = machine_integer_sum(a, b);`: the tuple is taken apart, so that the value
 /// and the equation are both binders of the term.
 ///
 /// A binding is its value (`lang.md` 2.7). Where the call computes to a
@@ -1327,7 +1327,7 @@ fn binders_of<'r>(ctx: &Ctx<'_, 'r>, closure: &Closure<'r>) -> Elab<'r, Vec<Bind
 
 /// The operation an operator of the machine stands for (`lang.md` 2.12),
 /// and whether its operands are given to the extern the other way round:
-/// `a > b` is `lt` of `b` and `a`, and `a >= b` is `le` of them. The
+/// `a > b` is `less` of `b` and `a`, and `a >= b` is `less_or_equal` of them. The
 /// operands are bound in the order they are written before the operator
 /// is, so what runs first is still the left one.
 fn operation_of(op: BinOp) -> (Operation, bool) {
@@ -1355,7 +1355,7 @@ fn operation_of(op: BinOp) -> (Operation, bool) {
 /// is the type the place asks for, which gives the keys where neither has
 /// one; with none asked, the left one is read first.
 ///
-/// `==` and `!=` on two addresses are `eq_ref` and `ne_ref` of
+/// `==` and `!=` on two addresses are `decide_address_equal` and `decide_address_not_equal` of
 /// `memory.lus`, which take the type they point to and no key.
 ///
 /// `read` is an operand read already, with its term and its type.
@@ -1452,8 +1452,8 @@ pub(crate) fn operation_call<'r>(
         return crate::call::apply_named(ctx, global, &entries, origin, known.name());
     }
     let (found, name, module) = match (address, operation) {
-        (true, Operation::Ne) => (builtins.global(Known::MemoryNeRef), "ne_ref", "memory"),
-        (true, _) => (builtins.global(Known::MemoryEqRef), "eq_ref", "memory"),
+        (true, Operation::Ne) => (builtins.global(Known::MemoryNeRef), "decide_address_not_equal", "memory"),
+        (true, _) => (builtins.global(Known::MemoryEqRef), "decide_address_equal", "memory"),
         (false, _) => (
             builtins.global(operation.known()),
             operation.known().name(),
@@ -1519,7 +1519,7 @@ fn float_entries<'r>(
 }
 
 /// The sign and the width of an integer type, each as the value form it
-/// computes to, as the two entries a call of an operation gives its keys by. A type that is no `Integer(sign, width)`
+/// computes to, as the two entries a call of an operation gives its keys by. A type that is no `MachineInteger(sign, width)`
 /// gives none, and the call says what it expected of the operand.
 fn key_entries<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -1538,7 +1538,7 @@ fn key_entries<'r>(
     };
     let none = lus_core::region::Thin::empty;
     // A key is given its value form: a type may name it by a call that
-    // computes to one, as `Integer(.Unsigned, width_of(.Double))` of
+    // computes to one, as `MachineInteger(.Unsigned, width_of(.Double))` of
     // `floats.lus` does (`lang.md` 2.15).
     let (sign, width) = (ctx.force(&sign)?, ctx.force(&width)?);
     let sign = ctx.quote(&sign)?;
@@ -1552,7 +1552,7 @@ fn key_entries<'r>(
 }
 
 /// LUS2001 for an operator bound as the function of a number where a word is
-/// expected: there it is the machine's, and its operand of `Nat` or `Int` is
+/// expected: there it is the machine's, and its operand of `Natural` or `Integer` is
 /// no integer type (`lang.md` 2.12).
 ///
 /// # Cost
@@ -1614,7 +1614,7 @@ fn no_integer<'r>(
     )
 }
 
-/// Whether a type is `Ref(T)`, the type of an address.
+/// Whether a type is `Pointer(T)`, the type of an address.
 fn is_address<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
     let ref_type = ctx.cx().signature().builtins().global(Known::MemoryRef);
     Ok(match ctx.force(ty)? {
@@ -1648,7 +1648,7 @@ fn no_type_of_its_own<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> bool {
 }
 
 /// `m / n` of two literals, read where it stands (`lang.md` 2.11 and 2.12):
-/// the first field of the call of `div_exact`, at the sign and the width of
+/// the first field of the call of `machine_integer_quotient`, at the sign and the width of
 /// the type the place asks for. Both operands are literals, so its equation
 /// is no hypothesis that a hole would miss.
 pub fn literal_quotient<'r>(

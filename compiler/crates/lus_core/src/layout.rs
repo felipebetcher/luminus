@@ -3,7 +3,7 @@
 //! `layout(T)` of the prelude is declared with no body. This is its rule:
 //! the value of `Layout` that section 5 gives `T`, read one former at a
 //! time. An array and an `Unaligned` give the layout of what they hold as a
-//! call of `layout`, whatever it is; a `Ref`, a `Thread`, a byte, an integer
+//! call of `layout`, whatever it is; a `Pointer`, a `Thread`, a byte, an integer
 //! of a closed sign and width, and a function, are a scalar whatever their
 //! arguments; a type not in the program has no byte. A record is laid out
 //! where the layout of each of its fields is known, and a `type` of several
@@ -39,7 +39,7 @@ pub enum Scalar {
     Number(bool),
     /// A byte.
     Byte,
-    /// The address of a cell, a `Ref`.
+    /// The address of a cell, a `Pointer`.
     Address,
     /// The address of the block of a thread, a `Thread`. It is written as
     /// an address.
@@ -302,7 +302,7 @@ pub enum Declared {
     Array,
     Unaligned,
     Thread,
-    /// The bytes of a string: no size of their own, held behind a `Ref`.
+    /// The bytes of a string: no size of their own, held behind a `Pointer`.
     Str,
 }
 
@@ -734,10 +734,10 @@ pub fn rep<'r>(
     }
 }
 
-/// A scalar seen through its layout (`lang.md` 2.10): `integer_bytes` of an
+/// A scalar seen through its layout (`lang.md` 2.10): `machine_integer_bytes` of an
 /// integer, `digits` of the bits of a float, `digits` of `vector_bits` of
 /// a vector, the one byte of a `Byte`, and `address_rep` of an address
-/// `Ref(T)`. Any other scalar is stuck.
+/// `Pointer(T)`. Any other scalar is stuck.
 fn scalar_bytes<'r>(
     cx: &Cx<'r>,
     forced: &Value<'r>,
@@ -982,7 +982,7 @@ impl<'r> Reps<'r> {
 /// reads them, at the least. No local is that deep.
 const FIELDS: u32 = 1 << 30;
 
-/// Whether a `type` of several constructors at `args` has the same answer
+/// Whether a `type` of several constructors at `arguments` has the same answer
 /// to two questions whatever the variables its parameters name (`lang.md`
 /// 2.10): whether each pair of its constructors needs a tag, and whether
 /// each constructor is built. The third question, the layout of every
@@ -990,7 +990,7 @@ const FIELDS: u32 = 1 << 30;
 ///
 /// The fields of every constructor stand as variables from a level at or
 /// above `level`, the next one the caller opens, and above every variable
-/// `args` holds. So a variable below the first field is one the parameters
+/// `arguments` holds. So a variable below the first field is one the parameters
 /// name. A pair is decided where the unification of its result indices,
 /// with only the fields solved, clashes, ends with no equation open, or
 /// stops at an equation that, with what it solved put in, names no variable
@@ -1002,7 +1002,7 @@ const FIELDS: u32 = 1 << 30;
 ///
 /// # Cost
 ///
-/// One pass over `args` to find the variables they hold, without forcing.
+/// One pass over `arguments` to find the variables they hold, without forcing.
 /// Then, for each constructor, one [`eval_at`] and one [`force_at`] of each
 /// field type, and a walk of each field type with no former at its head. Then
 /// one [`eval_at`] of each result index, and one
@@ -1842,7 +1842,7 @@ impl<'r> Walk<'_, 'r> {
 /// has a field of a type of no constructor: no value holds such a field, so
 /// such a constructor is never built, and the type is that one alone, a
 /// record with no tag (`lang.md` section 5). `None` where it has one
-/// constructor, or two or more that may be built. `args` are its
+/// constructor, or two or more that may be built. `arguments` are its
 /// parameters, then its indices, and `depth` the binders they stand under.
 ///
 /// # Cost
@@ -2019,8 +2019,8 @@ pub(crate) fn ctor_fields<'r>(cx: &Cx<'r>, ctor: CtorId) -> Result<Vec<Binder>, 
 /// The values each field of a record holds by the fields held at `ghost` beside
 /// it (`lang.md` 5): for each field, the lowest and the highest value its
 /// proofs leave, `None` where none says. A proof is read as it is written in
-/// the declaration: a field of `zero` whose type is `Lt(nat(f), c)`,
-/// `Le(nat(f), c)`, `Lt(c, nat(f))` or `Le(c, nat(f))`, with `f` a field
+/// the declaration: a field of `zero` whose type is `NaturalLess(natural(f), c)`,
+/// `NaturalLessOrEqual(natural(f), c)`, `NaturalLess(c, natural(f))` or `NaturalLessOrEqual(c, natural(f))`, with `f` a field
 /// before it and `c` a numeral. Anything else, a bound a parameter gives
 /// among it, says nothing.
 ///
@@ -2124,7 +2124,7 @@ fn bound<'r>(
     };
     let one = BigUint::from(1u32);
     if let (Some(field), Some(c)) = (field_of(*left), numeral(*right)) {
-        // `nat(f) < c` or `nat(f) <= c`.
+        // `natural(f) < c` or `natural(f) <= c`.
         let high = match strict {
             true => (c > BigUint::ZERO).then(|| c - &one)?,
             false => c,
@@ -2132,7 +2132,7 @@ fn bound<'r>(
         return Some((field, None, Some(high)));
     }
     if let (Some(c), Some(field)) = (numeral(*left), field_of(*right)) {
-        // `c < nat(f)` or `c <= nat(f)`.
+        // `c < natural(f)` or `c <= natural(f)`.
         let low = match strict {
             true => c + &one,
             false => c,

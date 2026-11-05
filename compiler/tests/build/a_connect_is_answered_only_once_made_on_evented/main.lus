@@ -38,7 +38,7 @@ deadline = function (done: List(Event), host: Host(done), duration: Duration) ->
 send_byte = function (done: List(Event), host: Host(done), file: Descriptor, open: system.Open(file, .NonBlocking))
     -> (host: Host(append(_, done)), open, sent: u64) {
     byte: Array(u8, 1) = [33];
-    (result) = system.send_bytes(file, buffer = byte.ref, count = 1, waits = .NonBlocking, may = .Unit);
+    (result) = system.send_bytes(file, buffer = byte.pointer, count = 1, waits = .NonBlocking, may = .Unit);
     match result {
         .Ok(value = wrote) { (sent = wrote.written) }
         .Error { (sent = 0) }
@@ -80,8 +80,8 @@ serve = async function (until: Instant, last: Instant, place: Endpoint) -> u64 {
         }
     };
     .Accept(result = taken, file = heard, open = listen_open) = driver.accept(file = listener, bound = .Bound(until, shielded = .No), open = listening).await;
-    heard_is: heard == listener = .Refl;
-    .Refl = heard_is;
+    heard_is: heard == listener = .Reflexivity;
+    .Reflexivity = heard_is;
     .Ok(value = .Accepted(file = server, open = serving)) = taken else {
         .Error {
             system.close_descriptor(file = listener, open = listen_open);
@@ -89,7 +89,7 @@ serve = async function (until: Instant, last: Instant, place: Endpoint) -> u64 {
         }
     };
     .Sleep = driver.sleep_until(until = last).await;
-    .Refl = heard_is;
+    .Reflexivity = heard_is;
     system.close_descriptor(file = server, open = serving);
     system.close_descriptor(file = listener, open = listen_open);
     1
@@ -97,10 +97,10 @@ serve = async function (until: Instant, last: Instant, place: Endpoint) -> u64 {
 
 // The alignment of a task's cell, held as a token: a token is kept across
 // an `await` by its name, and the join of the task reads the fact.
-Placed = tracked type (T: Type, at: memory.Ref(T)) { Placed(aligned: memory.Aligned(T, at)) };
+Placed = tracked type (T: Type, at: memory.Pointer(T)) { Placed(aligned: memory.Aligned(T, at)) };
 
 // The alignment of the cell `at`, from its access, as a token.
-place_of = tracked function (T: Type, at: memory.Ref(T), access: memory.Access(at, .Uninit)) -> (access: memory.Access(at, .Uninit), kept: Placed(at)) {
+place_of = tracked function (T: Type, at: memory.Pointer(T), access: memory.Access(at, .Uninitialized)) -> (access: memory.Access(at, .Uninitialized), kept: Placed(at)) {
     (aligned = lined) = memory.placed(at, access = access);
     (kept = .Placed(aligned = lined))
 };
@@ -139,7 +139,7 @@ both = async function () -> u64 {
     (until = last) = deadline(duration = close_at);
     (heap = mine) = open_heap();
     (made = cell_made, state = after_alloc) = memory.allocate(T = TaskCell(serve, (until, last, place)), state = mine);
-    .Some(value = (at = cell, access = empty, alloc = owned)) = cell_made else {
+    .Some(value = (at = cell, access = empty, allocation = owned)) = cell_made else {
         .None {
             close_heap();
             system.close_descriptor(file = pending, open = pend);
@@ -151,7 +151,7 @@ both = async function () -> u64 {
     };
     (access = whole, kept = kept) = place_of(at = cell, access = empty);
     (run, step, sid = sid, first = begin, begun = begun, seen = seen, n = n, stake = stake, fact = fact, words = words, ender = ender, waiter = waiter) =
-        driver.prepare(fut = serve(until, last, place), at = cell, F = serve, args = (until, last, place), cell = whole);
+        driver.prepare(fut = serve(until, last, place), at = cell, F = serve, arguments = (until, last, place), cell = whole);
     .Spawn(key, held = held) = driver.spawn(at = cell, run, step, sid = sid, first = begin, begun = begun, seen = seen, n = n, stake = stake, words = words, ender = ender, waiter = waiter).await;
     (task = serving) = driver.spawned(at = cell, key, held = held);
     // The server listens before the client connects: it runs at the next
@@ -159,7 +159,7 @@ both = async function () -> u64 {
     .Yield = driver.yield_now().await;
 
     .Connect(result = connected, file = dialed, open = connected_open) = driver.connect(file = client, to = place, bound = .Bound(until, shielded = .No), open = connecting).await;
-    dialed_is: dialed == client = .Refl;
+    dialed_is: dialed == client = .Reflexivity;
     match connected {
         .Ok { }
         .Error { puts(text = "the client could not connect"); }
@@ -171,8 +171,8 @@ both = async function () -> u64 {
     };
     // The client's registration is now for writes, and this task's.
     .Ready(result = room, file = asked, open = room_open) = driver.ready(file = client, interest = .Writable, bound = .Bound(until, shielded = .No), waits = .NonBlocking, open = sent_open).await;
-    .Refl = dialed_is;
-    asked_is: asked == client = .Refl;
+    .Reflexivity = dialed_is;
+    asked_is: asked == client = .Reflexivity;
     match room {
         .Ok { }
         .Error { puts(text = "the client was not writable"); }
@@ -180,9 +180,9 @@ both = async function () -> u64 {
 
     // The first connection to the full listener fills its queue.
     .Connect(result = queued, file = filled, open = first_open) = driver.connect(file = first, to = there, bound = .Bound(until, shielded = .No), open = firsting).await;
-    .Refl = dialed_is;
-    .Refl = asked_is;
-    filled_is: filled == first = .Refl;
+    .Reflexivity = dialed_is;
+    .Reflexivity = asked_is;
+    filled_is: filled == first = .Reflexivity;
     match queued {
         .Ok { }
         .Error { puts(text = "the first connection to the full listener was not made"); }
@@ -190,11 +190,11 @@ both = async function () -> u64 {
     // The server resets the client while this waits.
     (until = soon) = deadline(duration = brief);
     .Connect(result = made, file = tried, open = pending_open) = driver.connect(file = pending, to = there, bound = .Bound(until = soon, shielded = .No), open = pend).await;
-    .Refl = dialed_is;
-    .Refl = asked_is;
-    .Refl = filled_is;
-    tried_is: tried == pending = .Refl;
-    .Refl = tried_is;
+    .Reflexivity = dialed_is;
+    .Reflexivity = asked_is;
+    .Reflexivity = filled_is;
+    tried_is: tried == pending = .Reflexivity;
+    .Reflexivity = tried_is;
     timed_out: u64 = match made {
         .Ok {
             puts(text = "the connect in progress was answered");
@@ -220,8 +220,8 @@ both = async function () -> u64 {
 
     .Placed(aligned = lined_again) = kept;
     .Join(result = joined, held = back) = driver.join(task = serving, bound = driver.forever).await;
-    driver.ended(at = cell, held = back, joined = driver.surely(joined));
-    (got = served) = memory.move_out(at = cell.result.ref);
+    driver.ended(at = cell, held = back, joined = driver.join_forever_gives_joined(joined));
+    (got = served) = memory.move_out(at = cell.result.pointer);
     memory.deallocate(at = cell, state = after_alloc);
     close_heap();
     (sum = did) = wrapping_sum(a = served, b = timed_out);
@@ -231,7 +231,7 @@ both = async function () -> u64 {
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = evented).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = root)) = memory.allocate(T = TaskCell(both, .Args)).made else {
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(both, .Arguments)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(fut = both(), at = root, rt = here, D = evented) else {

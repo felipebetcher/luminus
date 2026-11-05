@@ -10,7 +10,7 @@
 //! lambda, and the family names nothing of the scope that the rule keeps out.
 //!
 //! A value is a variable with the fields taken from it, `vector.items` or
-//! `data.ref`, and not the whole variable: a family that names the address of
+//! `data.pointer`, and not the whole variable: a family that names the address of
 //! a local cell takes the address, and leaves the frame mark beside it alone
 //! (`lang.md` 2.10). The tuple also takes each other value the family names
 //! whose type names one it takes, so the family is typed where the tuple
@@ -171,7 +171,7 @@ impl<'r> Run<'_, 'r> {
     }
 }
 
-/// `cast(T, from, to, family, value, eq)` of the prelude, as `cast_with`
+/// `cast(T, from, to, family, value, equal)` of the prelude, as `cast_with`
 /// over the family closed where it names a value the rule keeps out. A
 /// proof among the arguments has the calls of its chain closed too.
 pub fn cast<'r>(
@@ -191,7 +191,7 @@ pub fn cast<'r>(
     cast_in(&mut run, cast, chained, origin)
 }
 
-/// `congruence(A, B, f, a, b, eq)` of the prelude, as `congruence_with` over the
+/// `congruence(A, B, f, a, b, equal)` of the prelude, as `congruence_with` over the
 /// function closed where it names a value the rule keeps out. A proof among
 /// the arguments has the calls of its chain closed too.
 pub fn cong<'r>(
@@ -211,10 +211,10 @@ pub fn cong<'r>(
     cong_in(&mut run, cong, chained, origin)
 }
 
-/// `ap(family, left, right, eq)` of `lang.md` 1.5, closed where the family
+/// `ap(family, left, right, equal)` of `lang.md` 1.5, closed where the family
 /// names a value the rule keeps out (section 2.5): then it is the `ap` of
 /// a family over the pair of those values and its binder, between the pairs
-/// of the values with each side, along the pair of `.Refl` and `eq`, which
+/// of the values with each side, along the pair of `.Reflexivity` and `equal`, which
 /// the equality of two pairs computes to. A proof among the arguments has
 /// the calls of its chain closed too.
 ///

@@ -1,17 +1,17 @@
-// A value of type `Span(a, a)` used where `Span(.Succ(a), a)` is expected: the
+// A value of type `Span(a, a)` used where `Span(.Successor(a), a)` is expected: the
 // two types are one former at arguments that differ, so the checker owes
-// `Equal(a, .Succ(a))` (lang.md 3.4). No number is its own successor, so the
+// `Equal(a, .Successor(a))` (lang.md 3.4). No number is its own successor, so the
 // error is the ordinary type mismatch, with the equation it could not prove
 // and the counterexample under it.
 
-pub Span = type (from: Nat, to: Nat) {
+public Span = type (from: Natural, to: Natural) {
     Span(width: u64),
 };
 
-width_of = function (c: Nat, d: Nat, s: Span(c, d)) -> u64 {
+width_of = function (c: Natural, d: Natural, s: Span(c, d)) -> u64 {
     s.width
 };
 
-pub probe = function (a: Nat, s: Span(a, a)) -> u64 {
-    width_of(s, c = .Succ(a), d = a)   //~ ERROR LUS2001
+public probe = function (a: Natural, s: Span(a, a)) -> u64 {
+    width_of(s, c = .Successor(a), d = a)   //~ ERROR LUS2001
 };

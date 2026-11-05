@@ -1,37 +1,37 @@
-// The buffer of a read is lent in a `match` on `op`, and comes back at a
-// content of its own. The mend of `op` builds `.Rd` at the new content. Its
+// The buffer of a read is lent in a `match` on `operation`, and comes back at a
+// content of its own. The mend of `operation` builds `.Rd` at the new content. Its
 // proof `whole` has, at the content of the shell, the type it has now, so it
 // is the shell's (lang.md 2.10): `sized`, the proof the program names, and
 // not another proof of the same fact. So `Laid` holds of the two contents.
 
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 
 Rd = type {
-    Rd(size: u64, n: Nat, whole: size == n, buffer: Ref(Array(u8, n)), before: ghost Array(u8, n), access: Access(buffer, before)),
+    Rd(size: u64, n: Natural, whole: size == n, buffer: Pointer(Array(u8, n)), before: ghost Array(u8, n), access: Access(buffer, before)),
 };
 
 // The read before, and the same read with its buffer at a new content.
 Laid = ghost type (was: Rd, now: Rd) {
-    Laid(size: u64, n: Nat, whole: size == n, buffer: Ref(Array(u8, n)), before: Array(u8, n), access: ghost Access(buffer, before), after: Array(u8, n), got: ghost Access(buffer, after)):
+    Laid(size: u64, n: Natural, whole: size == n, buffer: Pointer(Array(u8, n)), before: Array(u8, n), access: ghost Access(buffer, before), after: Array(u8, n), got: ghost Access(buffer, after)):
         Self(
             .Rd(size, buffer, n = n, whole = whole, before = before, access = access),
             .Rd(size, buffer, n = n, whole = whole, before = after, access = got),
         ),
 };
 
-Lent = type (op: Ref(Rd), asked: Rd) {
-    Lent(now: ghost Rd, laid: Laid(asked, now), access: Access(op, .Init(now))),
+Lent = type (operation: Pointer(Rd), asked: Rd) {
+    Lent(now: ghost Rd, laid: Laid(asked, now), access: Access(operation, .Initialized(now))),
 };
 
-lend = tracked function (n: Nat, buffer: Ref(Array(u8, n)), before: ghost Array(u8, n), access: Access(buffer, before))
+lend = tracked function (n: Natural, buffer: Pointer(Array(u8, n)), before: ghost Array(u8, n), access: Access(buffer, before))
     -> (after: ghost Array(u8, n), access: Access(buffer, after)) {
     (after = before)
 };
 
-read_in = function (op: Ref(Rd), asked: ghost Rd, access: Access(op, .Init(asked))) -> (out: Lent(op, asked)) {
-    match op {
+read_in = function (operation: Pointer(Rd), asked: ghost Rd, access: Access(operation, .Initialized(asked))) -> (out: Lent(operation, asked)) {
+    match operation {
         .Rd(size, n = n, whole = sized, before = before) {
-            buffer = op.buffer;
+            buffer = operation.buffer;
             (after = later, access = got) = lend(buffer);
             (out = .Lent(laid = .Laid(size = size, n = n, whole = sized, buffer = buffer, before = before, access = asked.access, after = later, got = got)))
         }

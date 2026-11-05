@@ -8,7 +8,7 @@
 // mask C writes.
 
 memory = std.memory;
-(Ref, Access) = std.memory;
+(Pointer, Access) = std.memory;
 (Host, Exited, exit, open_heap, close_heap) = std.effects;
 data = bench.data;
 report = bench.report;
@@ -16,7 +16,7 @@ report = bench.report;
 // The reflected polynomial of CRC-32, as zlib's table. The table starts as
 // zeros, so it is full, and each write keeps it so (lang.md 3.1).
 fill_table = function (
-    table: Ref(Array(u32, 256)),
+    table: Pointer(Array(u32, 256)),
     cells: ghost Array(u32, 256),
     filled: Filled(cells),
     access: Access(table, cells),
@@ -35,27 +35,27 @@ fill_table = function (
                 .No { self(k = k + 1, c = shift_right(a = c, b = 1).result) }
             }
         };
-        (to = at) = convert(x = n, sign = .Unsigned, width = .W64);
-        mut table[at] = c;
+        (to = at) = convert(x = n, sign = .Unsigned, width = .Bits64);
+        mutable table[at] = c;
         self(n = n + 1)
     }
 };
 
 crc32 = function (
     count: u64,
-    values: Ref(Array(u8, count)),
+    values: Pointer(Array(u8, count)),
     cells: ghost Array(u8, count),
     filled: Filled(cells),
     read: Access(values, cells),
-    table: Ref(Array(u32, 256)),
+    table: Pointer(Array(u32, 256)),
     entries: ghost Array(u32, 256),
     full: Filled(entries),
     look: Access(table, entries),
 ) -> (crc: u32, read, look) {
     loop (i: u64 = 0, crc: u32 = 4294967295) {
         .Yes = i < count else { .No { (crc = xor(a = crc, b = 4294967295).result) } };
-        (to = byte) = convert(x = values[i], sign = .Unsigned, width = .W32);
-        (to = at) = convert(x = { xor(a = crc, b = byte).result } % 256, sign = .Unsigned, width = .W64);
+        (to = byte) = convert(x = values[i], sign = .Unsigned, width = .Bits32);
+        (to = at) = convert(x = { xor(a = crc, b = byte).result } % 256, sign = .Unsigned, width = .Bits64);
         self(i = i + 1, crc = xor(a = table[at], b = shift_right(a = crc, b = 8).result).result)
     }
 };
@@ -63,7 +63,7 @@ crc32 = function (
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     table: Array(u32, 256) = [0; 256];
-    (cells = entries, filled = full) = fill_table(table = table.ref);
+    (cells = entries, filled = full) = fill_table(table = table.pointer);
     inputs: Array(u64, 2) = [1048576, 150];
     count = inputs[0];
     passes = inputs[1];
@@ -80,10 +80,10 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         access: Access(values, cells),
     ) {
         .Yes = r < passes else { .No { (total, cells = cells) } };
-        (crc) = crc32(count, values, table = table.ref, cells = cells, filled = filled, entries = entries, full = full);
-        (to = wide) = convert(x = crc, sign = .Unsigned, width = .W64);
-        (to = byte) = convert(x = r % 256, sign = .Unsigned, width = .W8);
-        mut values[r] = byte;
+        (crc) = crc32(count, values, table = table.pointer, cells = cells, filled = filled, entries = entries, full = full);
+        (to = wide) = convert(x = crc, sign = .Unsigned, width = .Bits64);
+        (to = byte) = convert(x = r % 256, sign = .Unsigned, width = .Bits8);
+        mutable values[r] = byte;
         self(r = r + 1, total = wrapping_sum(a = wrapping_product(a = total, b = 31).product, b = wide).sum)
     };
     (total) = done;

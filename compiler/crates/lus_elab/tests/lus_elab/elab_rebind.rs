@@ -2,8 +2,8 @@
 //!
 //! The prelude is written as the source writes it, so that the `type`
 //! definitions and the tuple types the tests need are the ones a program
-//! would declare. `Vec` is the smallest record with a field that depends on
-//! another: `ok` ties `len` to the parameter `n`, so replacing `len` alone
+//! would declare. `ArrayList` is the smallest record with a field that depends on
+//! another: `ok` ties `count` to the parameter `n`, so replacing `count` alone
 //! makes a whole read fail and replacing both makes the whole come back at
 //! another parameter.
 
@@ -11,38 +11,38 @@ use crate::elab_lib;
 use lus_diag::diagnostic::Diagnostic;
 use lus_elab::{dump, top};
 
-/// The prelude every test of this file reads. `Nat` is declared `free`, so that
+/// The prelude every test of this file reads. `Natural` is declared `free`, so that
 /// the fields of the records are runtime values, as the scalars of a program
 /// are (`lang.md` 2.4).
 const PRELUDE: &str = "\
-pub Nat = free type { pub Zero, pub Succ(pred: Self) };
+public Natural = free type { public Zero, public Successor(predecessor: Self) };
 
-pub Equal = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
+public Equal = type (T: Type, left: T, right: T) { public Reflexivity: Self(left, left) };
 
-pub Option = type (T: free Type) { pub None, pub Some(value: T) };
+public Option = type (T: free Type) { public None, public Some(value: T) };
 
-pub Bag = type (T: free Type) { pub Bag(size: Nat) };
+public Bag = type (T: free Type) { public Bag(size: Natural) };
 
-pub Vec = type (T: free Type, n: Nat) {
-    pub Vec(len: Nat, items: Bag(T), ok: len == n),
+public ArrayList = type (T: free Type, n: Natural) {
+    public ArrayList(count: Natural, items: Bag(T), ok: count == n),
 };
 
-pub Box = type (T: free Type, n: Nat) { pub Box(inner: Vec(T, n), tag: Nat) };
+public Box = type (T: free Type, n: Natural) { public Box(inner: ArrayList(T, n), tag: Natural) };
 
-pub Two = free type { pub One, pub Two };
+public Two = free type { public One, public Two };
 
-pub Pair = type (A: free Type, B: free Type) { pub Both(left: A, right: B) };
+public Pair = type (A: free Type, B: free Type) { public Both(left: A, right: B) };
 
-pub Outer = type { pub Outer(inner: Pair(Two, Two), tail: Two) };
+public Outer = type { public Outer(inner: Pair(Two, Two), tail: Two) };
 
-pub Holder = type { pub Holder(inner: (first: Nat, second: Nat), tag: Nat) };
+public Holder = type { public Holder(inner: (first: Natural, second: Natural), tag: Natural) };
 
-pub four: Nat = .Succ(pred = .Zero);
-pub five: Nat = .Succ(pred = four);
-pub extern four_is_four: four == four;
-pub a_bag: Bag(Nat) = .Bag(size = four);
-pub extern pair: function () -> (first: Nat, second: Nat);
-pub extern maybe: function () -> Option(Nat);
+public four: Natural = .Successor(predecessor = .Zero);
+public five: Natural = .Successor(predecessor = four);
+public external four_is_four: four == four;
+public a_bag: Bag(Natural) = .Bag(size = four);
+public external pair: function () -> (first: Natural, second: Natural);
+public external maybe: function () -> Option(Natural);
 ";
 
 /// What one run left: the errors and the dump of `main.lus`.
@@ -113,24 +113,24 @@ fn main(text: &str) -> Out {
     }
 }
 
-/// A function of one `Vec(Nat, 3)` whose body is the given statements.
+/// A function of one `ArrayList(Natural, 3)` whose body is the given statements.
 fn over_vec(result: &str, body: &str) -> Out {
     main(&format!(
-        "go = function (v: Vec(Nat, 3)) -> {result} {{\n{body}\n}};\n"
+        "go = function (v: ArrayList(Natural, 3)) -> {result} {{\n{body}\n}};\n"
     ))
 }
 
 /// A function of one tuple whose body is the given statements.
 fn over_tuple(result: &str, body: &str) -> Out {
     main(&format!(
-        "go = function (p: (first: Nat, second: Nat)) -> {result} {{\n{body}\n}};\n"
+        "go = function (p: (first: Natural, second: Natural)) -> {result} {{\n{body}\n}};\n"
     ))
 }
 
-/// A function of one `Box(Nat, 3)` whose body is the given statements.
+/// A function of one `Box(Natural, 3)` whose body is the given statements.
 fn over_box(result: &str, body: &str) -> Out {
     main(&format!(
-        "go = function (b: Box(Nat, 3)) -> {result} {{\n{body}\n}};\n"
+        "go = function (b: Box(Natural, 3)) -> {result} {{\n{body}\n}};\n"
     ))
 }
 
@@ -138,34 +138,34 @@ fn over_box(result: &str, body: &str) -> Out {
 
 #[test]
 fn a_rebind_binds_the_value_and_the_field_reads_it() {
-    let out = over_vec("Nat", "    mut v.len = four;\n    v.len");
+    let out = over_vec("Natural", "    mutable v.count = four;\n    v.count");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body(),
-        "go = function (v: Vec(Nat, 3)) { { _: Nat = four; _; }; }"
+        "go = function (v: ArrayList(Natural, 3)) { { _: Natural = four; _; }; }"
     );
 }
 
 #[test]
 fn a_field_that_was_not_rebound_is_still_the_projection() {
-    let out = over_vec("Bag(Nat)", "    mut v.len = four;\n    v.items");
+    let out = over_vec("Bag(Natural)", "    mutable v.count = four;\n    v.items");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body(),
-        "go = function (v: Vec(Nat, 3)) { { _: Nat = four; v.items; }; }"
+        "go = function (v: ArrayList(Natural, 3)) { { _: Natural = four; v.items; }; }"
     );
 }
 
 #[test]
 fn a_second_rebind_of_one_field_hides_the_first() {
     let out = over_vec(
-        "Nat",
-        "    mut v.len = four;\n    mut v.len = five;\n    v.len",
+        "Natural",
+        "    mutable v.count = four;\n    mutable v.count = five;\n    v.count",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body(),
-        "go = function (v: Vec(Nat, 3)) { { _: Nat = four; { _'1: Nat = five; _'1; }; }; }"
+        "go = function (v: ArrayList(Natural, 3)) { { _: Natural = four; { _'1: Natural = five; _'1; }; }; }"
     );
 }
 
@@ -173,31 +173,31 @@ fn a_second_rebind_of_one_field_hides_the_first() {
 
 #[test]
 fn two_fields_that_depend_on_each_other_are_replaced_one_after_the_other() {
-    // `ok` ties `len` to the parameter, so the whole comes back at the
+    // `ok` ties `count` to the parameter, so the whole comes back at the
     // parameter the new `ok` names (`lang.md` 2.10).
     let out = over_vec(
-        "Vec(Nat, four)",
-        "    mut v.len = four;\n    mut v.ok = four_is_four;\n    v",
+        "ArrayList(Natural, four)",
+        "    mutable v.count = four;\n    mutable v.ok = four_is_four;\n    v",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body(),
-        "go = function (v: Vec(Nat, 3)) { { _: Nat = four; { _'1: Equal(Nat, four, four) = four_is_four; Vec(Nat, four, _, v.items, _'1); }; }; }"
+        "go = function (v: ArrayList(Natural, 3)) { { _: Natural = four; { _'1: Equal(Natural, four, four) = four_is_four; ArrayList(Natural, four, _, v.items, _'1); }; }; }"
     );
 }
 
 #[test]
 fn one_field_of_a_pair_that_depends_on_the_other_does_not_fit() {
-    let out = over_vec("Vec(Nat, 3)", "    mut v.len = four;\n    v");
+    let out = over_vec("ArrayList(Natural, 3)", "    mutable v.count = four;\n    v");
     assert_eq!(out.codes(), vec!["LUS2001".to_string()]);
     assert_eq!(out.field("path"), vec!["v.ok".to_string()]);
 }
 
 #[test]
 fn a_whole_read_with_nothing_rebound_is_the_variable() {
-    let out = over_vec("Vec(Nat, 3)", "    v");
+    let out = over_vec("ArrayList(Natural, 3)", "    v");
     assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(out.body(), "go = function (v: Vec(Nat, 3)) { v; }");
+    assert_eq!(out.body(), "go = function (v: ArrayList(Natural, 3)) { v; }");
 }
 
 // ---- a tuple ----------------------------------------------------------------
@@ -205,13 +205,13 @@ fn a_whole_read_with_nothing_rebound_is_the_variable() {
 #[test]
 fn a_tuple_read_whole_in_check_is_the_tuple_of_its_fields_now() {
     let out = over_tuple(
-        "(first: Nat, second: Nat)",
-        "    mut p.first = four;\n    p",
+        "(first: Natural, second: Natural)",
+        "    mutable p.first = four;\n    p",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body(),
-        "go = function (p: (first: Nat, second: Nat)) { { _: Nat = four; (_, p.second); }; }"
+        "go = function (p: (first: Natural, second: Natural)) { { _: Natural = four; (_, p.second); }; }"
     );
 }
 
@@ -220,8 +220,8 @@ fn a_tuple_read_whole_in_infer_takes_its_type_from_nowhere() {
     // A binding with no declared type infers its value, and a tuple has no
     // type of its own (`lang.md` 2.13).
     let out = over_tuple(
-        "(first: Nat, second: Nat)",
-        "    mut p.first = four;\n    q = p;\n    q",
+        "(first: Natural, second: Natural)",
+        "    mutable p.first = four;\n    q = p;\n    q",
     );
     assert_eq!(out.codes(), vec!["LUS2002".to_string()]);
     assert_eq!(
@@ -238,8 +238,8 @@ fn a_tuple_read_whole_in_infer_takes_its_type_from_nowhere() {
 #[test]
 fn a_write_inside_a_branch_reaches_the_block_after_the_match() {
     let out = over_box(
-        "Nat",
-        "    n = match four {\n        .Zero { four }\n        .Succ(pred = k) {\n            mut b.tag = k;\n            b.tag\n        }\n    };\n    b.tag",
+        "Natural",
+        "    n = match four {\n        .Zero { four }\n        .Successor(predecessor = k) {\n            mutable b.tag = k;\n            b.tag\n        }\n    };\n    b.tag",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(!out.body().ends_with("b.tag; }; }"), "{}", out.body());
@@ -249,34 +249,34 @@ fn a_write_inside_a_branch_reaches_the_block_after_the_match() {
 
 #[test]
 fn a_nested_rebind_is_read_at_each_depth() {
-    let out = over_box("Nat", "    mut b.inner.len = four;\n    b.inner.len");
+    let out = over_box("Natural", "    mutable b.inner.count = four;\n    b.inner.count");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body(),
-        "go = function (b: Box(Nat, 3)) { { _: Nat = four; _; }; }"
+        "go = function (b: Box(Natural, 3)) { { _: Natural = four; _; }; }"
     );
 }
 
 #[test]
 fn a_field_beside_a_nested_rebind_is_the_projection_of_the_projection() {
-    let out = over_box("Bag(Nat)", "    mut b.inner.len = four;\n    b.inner.items");
+    let out = over_box("Bag(Natural)", "    mutable b.inner.count = four;\n    b.inner.items");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body(),
-        "go = function (b: Box(Nat, 3)) { { _: Nat = four; b.inner.items; }; }"
+        "go = function (b: Box(Natural, 3)) { { _: Natural = four; b.inner.items; }; }"
     );
 }
 
 #[test]
 fn a_nested_record_read_whole_is_put_together_again() {
     let out = over_box(
-        "Vec(Nat, four)",
-        "    mut b.inner.len = four;\n    mut b.inner.ok = four_is_four;\n    b.inner",
+        "ArrayList(Natural, four)",
+        "    mutable b.inner.count = four;\n    mutable b.inner.ok = four_is_four;\n    b.inner",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(
         out.body()
-            .contains("Vec(Nat, four, _, b.inner.items, _'1);"),
+            .contains("ArrayList(Natural, four, _, b.inner.items, _'1);"),
         "{}",
         out.body()
     );
@@ -285,13 +285,13 @@ fn a_nested_record_read_whole_is_put_together_again() {
 #[test]
 fn the_record_around_a_nested_rebind_is_put_together_again_too() {
     let out = over_box(
-        "Box(Nat, four)",
-        "    mut b.inner.len = four;\n    mut b.inner.ok = four_is_four;\n    b",
+        "Box(Natural, four)",
+        "    mutable b.inner.count = four;\n    mutable b.inner.ok = four_is_four;\n    b",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(
         out.body()
-            .contains("Box(Nat, four, Vec(Nat, four, _, b.inner.items, _'1), b.tag);"),
+            .contains("Box(Natural, four, ArrayList(Natural, four, _, b.inner.items, _'1), b.tag);"),
         "{}",
         out.body()
     );
@@ -301,27 +301,27 @@ fn the_record_around_a_nested_rebind_is_put_together_again_too() {
 
 #[test]
 fn a_field_that_does_not_exist_is_no_field() {
-    let out = over_vec("Nat", "    mut v.width = four;\n    v.len");
+    let out = over_vec("Natural", "    mutable v.width = four;\n    v.count");
     assert_eq!(out.codes(), vec!["LUS2011".to_string()]);
     assert_eq!(out.field("name"), vec!["width".to_string()]);
     assert_eq!(
         out.field("fields"),
-        vec!["len".to_string(), "items".to_string(), "ok".to_string()]
+        vec!["count".to_string(), "items".to_string(), "ok".to_string()]
     );
 }
 
 #[test]
 fn a_local_that_is_no_record_has_no_field_to_rebind() {
-    let out = main("go = function (n: Nat) -> Nat {\n    mut n.len = four;\n    n\n};\n");
+    let out = main("go = function (n: Natural) -> Natural {\n    mutable n.count = four;\n    n\n};\n");
     assert_eq!(out.codes(), vec!["LUS2011".to_string()]);
-    assert_eq!(out.field("type"), vec!["Nat".to_string()]);
+    assert_eq!(out.field("type"), vec!["Natural".to_string()]);
     assert_eq!(out.field("fields"), Vec::<String>::new());
 }
 
 #[test]
 fn a_type_with_two_constructors_has_no_field_to_rebind() {
     let out = main(
-        "go = function (o: Option(Nat)) -> Option(Nat) {\n    mut o.value = four;\n    o\n};\n",
+        "go = function (o: Option(Natural)) -> Option(Natural) {\n    mutable o.value = four;\n    o\n};\n",
     );
     assert_eq!(out.codes(), vec!["LUS2011".to_string()]);
     assert_eq!(out.field("name"), vec!["value".to_string()]);
@@ -330,7 +330,7 @@ fn a_type_with_two_constructors_has_no_field_to_rebind() {
 
 #[test]
 fn the_head_of_a_path_has_to_be_a_variable_in_scope() {
-    let out = over_vec("Nat", "    mut w.len = four;\n    v.len");
+    let out = over_vec("Natural", "    mutable w.count = four;\n    v.count");
     assert_eq!(out.codes(), vec!["LUS1004".to_string()]);
     assert_eq!(out.field("name"), vec!["w".to_string()]);
     assert_eq!(out.field("closest"), vec!["v".to_string()]);
@@ -341,14 +341,14 @@ fn a_path_is_the_pattern_of_a_binding_only() {
     // A branch and a field of a pattern take no path: a write through a path
     // is a binding of its own (`lang.md` 2.1).
     for body in [
-        "    match four {\n        v.len { four }\n    }",
-        "    (first = v.len) = pair();\n    v.len",
+        "    match four {\n        v.count { four }\n    }",
+        "    (first = v.count) = pair();\n    v.count",
     ] {
         let session = elab_lib::session(&[
             ("lib/prelude.lus", PRELUDE),
             (
                 "main.lus",
-                &format!("go = function (v: Vec(Nat, 3)) -> Nat {{\n{body}\n}};\n"),
+                &format!("go = function (v: ArrayList(Natural, 3)) -> Natural {{\n{body}\n}};\n"),
             ),
         ]);
         let messages: Vec<String> = session
@@ -380,7 +380,7 @@ fn over_pair(result: &str, body: &str) -> Out {
 fn a_block_right_after_a_rebind_does_not_take_the_record_with_it() {
     // The record was opened at the depth this block starts at, so it belongs
     // to the scope the block stands in and not to the block.
-    let out = over_pair("Two", "    mut p.left = t;\n    q = { t };\n    p.left");
+    let out = over_pair("Two", "    mutable p.left = t;\n    q = { t };\n    p.left");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(!out.body().contains("p.left"), "{}", out.body());
 }
@@ -389,7 +389,7 @@ fn a_block_right_after_a_rebind_does_not_take_the_record_with_it() {
 fn a_match_right_after_a_rebind_does_not_take_the_record_with_it() {
     let out = over_pair(
         "Two",
-        "    mut p.left = t;\n    q = match t {\n        .One { t }\n        .Two { t }\n    };\n    p.left",
+        "    mutable p.left = t;\n    q = match t {\n        .One { t }\n        .Two { t }\n    };\n    p.left",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(!out.body().contains("p.left"), "{}", out.body());
@@ -399,7 +399,7 @@ fn a_match_right_after_a_rebind_does_not_take_the_record_with_it() {
 fn a_whole_read_after_a_match_right_after_a_rebind_still_sees_the_rebind() {
     let out = over_pair(
         "Pair(Two, Two)",
-        "    mut p.left = t;\n    q = match t {\n        .One { t }\n        .Two { t }\n    };\n    p",
+        "    mutable p.left = t;\n    q = match t {\n        .One { t }\n        .Two { t }\n    };\n    p",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(
@@ -422,7 +422,7 @@ fn over_outer(result: &str, body: &str) -> Out {
 fn a_rebind_inside_a_field_that_was_replaced_whole_is_read_at_that_field() {
     let out = over_outer(
         "Two",
-        "    mut v.inner = w;\n    mut v.inner.left = t;\n    v.inner.left",
+        "    mutable v.inner = w;\n    mutable v.inner.left = t;\n    v.inner.left",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(out.body().ends_with("_'1; }; }; }"), "{}", out.body());
@@ -432,7 +432,7 @@ fn a_rebind_inside_a_field_that_was_replaced_whole_is_read_at_that_field() {
 fn that_field_read_whole_holds_the_rebind_of_the_field_inside_it() {
     let out = over_outer(
         "Pair(Two, Two)",
-        "    mut v.inner = w;\n    mut v.inner.left = t;\n    v.inner",
+        "    mutable v.inner = w;\n    mutable v.inner.left = t;\n    v.inner",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(
@@ -446,7 +446,7 @@ fn that_field_read_whole_holds_the_rebind_of_the_field_inside_it() {
 fn the_record_around_it_holds_the_rebind_of_the_field_inside_it_too() {
     let out = over_outer(
         "Outer",
-        "    mut v.inner = w;\n    mut v.inner.left = t;\n    v",
+        "    mutable v.inner = w;\n    mutable v.inner.left = t;\n    v",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(
@@ -462,8 +462,8 @@ fn the_record_around_it_holds_the_rebind_of_the_field_inside_it_too() {
 #[test]
 fn a_tuple_field_read_whole_in_check_takes_the_type_of_its_place() {
     let out = main(
-        "go = function (h: Holder) -> (first: Nat, second: Nat) {\n\
-         \x20   mut h.inner.first = four;\n    h.inner\n};\n",
+        "go = function (h: Holder) -> (first: Natural, second: Natural) {\n\
+         \x20   mutable h.inner.first = four;\n    h.inner\n};\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(
@@ -476,8 +476,8 @@ fn a_tuple_field_read_whole_in_check_takes_the_type_of_its_place() {
 #[test]
 fn a_tuple_field_read_whole_in_infer_still_takes_its_type_from_nowhere() {
     let out = main(
-        "go = function (h: Holder) -> (first: Nat, second: Nat) {\n\
-         \x20   mut h.inner.first = four;\n    q = h.inner;\n    q\n};\n",
+        "go = function (h: Holder) -> (first: Natural, second: Natural) {\n\
+         \x20   mutable h.inner.first = four;\n    q = h.inner;\n    q\n};\n",
     );
     assert_eq!(out.codes(), vec!["LUS2002".to_string()]);
     assert_eq!(
@@ -492,7 +492,7 @@ fn a_tuple_field_read_whole_in_infer_still_takes_its_type_from_nowhere() {
 fn a_path_on_a_name_of_a_module_is_still_a_name_and_a_field() {
     // The head of the path is a module, so `std.prelude.a_bag` is a name and
     // the field is read off it.
-    let out = main("size: Nat = std.prelude.a_bag.size;\n");
+    let out = main("size: Natural = std.prelude.a_bag.size;\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(out.body(), "size = a_bag.size");
 }

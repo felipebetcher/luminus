@@ -3,22 +3,22 @@
 // `Mine` is neither made nor taken apart (lang.md 4.1).
 
 memory = std.memory;
-(Ref, Access, Alloc, Heap, Part, heap) = std.memory;
+(Pointer, Access, Allocation, Heap, Part, heap) = std.memory;
 
-pub Mine = tracked type (T: Type, at: Ref(T), part: Part) {
-    Mine(alloc: Alloc(at, heap, part)),
+public Mine = tracked type (T: Type, at: Pointer(T), part: Part) {
+    Mine(allocation: Allocation(at, heap, part)),
 };
 
-pub hand_out = function (T: linear Type, state: Heap)
-    -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Mine(at, 1)))) {
+public hand_out = function (T: linear Type, state: Heap)
+    -> (state, made: Option((at: Pointer(T), access: Access(at, .Uninitialized), allocation: Mine(at, 1)))) {
     .Some(value = (at)) = memory.allocate(T = T).made else {
         .None { (made = .None) }
     };
-    (made = .Some(value = (at, alloc = .Mine)))
+    (made = .Some(value = (at, allocation = .Mine)))
 };
 
-pub take_back = function (T: linear Type, state: Heap, at: Ref(T), access: Access(at, .Uninit), alloc: Mine(at, 1))
+public take_back = function (T: linear Type, state: Heap, at: Pointer(T), access: Access(at, .Uninitialized), allocation: Mine(at, 1))
     -> (state) {
-    .Mine = alloc;
+    .Mine = allocation;
     memory.deallocate(at);
 };

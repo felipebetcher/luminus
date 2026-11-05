@@ -1,24 +1,24 @@
-// The `pub` definitions of the root module are C symbols (lang.md 5).
+// The `public` definitions of the root module are C symbols (lang.md 5).
 (Host, puts) = std.effects;
-(Ref) = std.memory;
+(Pointer) = std.memory;
 
-// What it gives back is a `Ref`, which is never null.
-pub same = function (p: Ref(u64)) -> Ref(u64) { p };
+// What it gives back is a `Pointer`, which is never null.
+public same = function (p: Pointer(u64)) -> Pointer(u64) { p };
 
 // A re-export of a function of the program is another name of its symbol.
-pub again = same;
+public again = same;
 
 // A re-export of a declared symbol is no symbol of its own: the C name is
 // the symbol.
-pub say = puts;
+public say = puts;
 
 // One that takes an array by value or a code address has no C prototype,
 // and is no symbol either: a helper beside `main`.
-pub first = function (rows: Array(u64, 4)) -> u64 { rows[0] };
-pub through = function (f: function (n: u64) -> u64) -> u64 { f(n = 1) };
+public first = function (rows: Array(u64, 4)) -> u64 { rows[0] };
+public through = function (f: function (n: u64) -> u64) -> u64 { f(n = 1) };
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
     cell: u64 = 7;
-    at = again(p = cell.ref);
+    at = again(p = cell.pointer);
     say(text = "exports");
 };

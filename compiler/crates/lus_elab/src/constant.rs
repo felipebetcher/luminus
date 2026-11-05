@@ -1,11 +1,11 @@
-//! `const` and keys at the end of a definition (`lang.md` 2.15).
+//! `constant` and keys at the end of a definition (`lang.md` 2.15).
 //!
-//! A `const e` is run by the checker once the holes of its definition are
+//! A `constant e` is run by the checker once the holes of its definition are
 //! decided: the unknown that stood for its value is solved with the value
 //! form, or the definition fails with the head that stopped it. An argument
 //! given to a key has to be closed, as it is written, and is computed as a
-//! `const` is. And the runtime code of the definition may hold no closed
-//! computation that does not say `const`.
+//! `constant` is. And the runtime code of the definition may hold no closed
+//! computation that does not say `constant`.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -33,13 +33,13 @@ use crate::ctx::{ConstKind, ConstSite, Ctx, KeySite, LocalKind, SelfFunction};
 use crate::error::{Elab, ElabError};
 use crate::roles;
 
-/// Runs every `const` of the definition and solves the unknown that stood for
-/// each with its value form. A `const` stuck only at a key is left as it is
+/// Runs every `constant` of the definition and solves the unknown that stood for
+/// each with its value form. A `constant` stuck only at a key is left as it is
 /// written, since the key has a value at each instance and none here; the
 /// origins of those are given back, so that the rule of closed computations
 /// passes them.
 pub fn settle<'r>(ctx: &mut Ctx<'_, 'r>, table: &mut Table) -> Elab<'r, BTreeSet<Origin>> {
-    // A literal whose integer type waited is typed first: a `const` runs
+    // A literal whose integer type waited is typed first: a `constant` runs
     // the value it gives (`lang.md` 2.3, 2.15).
     crate::literal::settle(ctx)?;
     let mut kept = BTreeSet::new();
@@ -54,9 +54,9 @@ pub fn settle<'r>(ctx: &mut Ctx<'_, 'r>, table: &mut Table) -> Elab<'r, BTreeSet
     Ok(kept)
 }
 
-/// A `const` whose term is closed and holds no unknown, computed where it
+/// A `constant` whose term is closed and holds no unknown, computed where it
 /// stands. Its value is the one the end of the definition would give, and
-/// what reads the `const` after it knows it there: a read of a cell of an
+/// what reads the `constant` after it knows it there: a read of a cell of an
 /// array it fills takes the cell apart by its value (`lang.md` 2.10, 2.15).
 /// Any other waits for the end of the definition. True when it was computed.
 pub fn settle_now<'r>(ctx: &mut Ctx<'_, 'r>, site: &ConstSite<'r>) -> Elab<'r, bool> {
@@ -71,7 +71,7 @@ pub fn settle_now<'r>(ctx: &mut Ctx<'_, 'r>, site: &ConstSite<'r>) -> Elab<'r, b
     Ok(kept.is_none())
 }
 
-/// One `const`, in its own scope.
+/// One `constant`, in its own scope.
 fn settle_one<'r>(
     ctx: &mut Ctx<'_, 'r>,
     table: &mut Table,
@@ -101,17 +101,17 @@ fn settle_one<'r>(
     if written && roles::class_here(ctx, &site.ty)? == Class4::Zero {
         return Err(prefix(
             site.loc,
-            "a term of class `ghost` is the checker's already: `const` adds nothing",
+            "a term of class `ghost` is the checker's already: `constant` adds nothing",
         ));
     }
     if written && is_value_form(ctx, term) {
         return Err(prefix(
             site.loc,
-            "a value form has nothing to compute: write it without `const`",
+            "a value form has nothing to compute: write it without `constant`",
         ));
     }
     if let ConstKind::Binding(name) = &site.kind {
-        // A `T` stands where a `const T` is expected only when the checker
+        // A `T` stands where a `constant T` is expected only when the checker
         // computes it (`lang.md` 2.15).
         if let Some(level) = runtime_variable(ctx, term)? {
             return Err(binding_not_closed(ctx, site.loc, name, level));
@@ -131,7 +131,7 @@ fn settle_one<'r>(
     match run(ctx, table, term) {
         Ok(value) => {
             let written = form_of(ctx, term, &value, &site.ty)?;
-            // The types after the `const` name its value as they name any
+            // The types after the `constant` name its value as they name any
             // array written out: the list of the contents of its cells
             // (`lang.md` 2.10).
             let value = ctx.eval(written)?;
@@ -257,7 +257,7 @@ fn subject(kind: &ConstKind) -> Subject<'_> {
     }
 }
 
-/// What an evaluation computes: a `const`, a call of a function the checker
+/// What an evaluation computes: a `constant`, a call of a function the checker
 /// runs, or the argument of the key of that name.
 #[derive(Clone, Copy)]
 pub(crate) enum Subject<'a> {
@@ -335,7 +335,7 @@ fn stopped<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, stop: Stop, key: Subject<'_>) -> Ela
                 Subject::Key(name) => format!("what the key `{name}` is given"),
                 Subject::Binding(name) => format!("the value of the constant `{name}`"),
                 Subject::Call => "what this call gives".to_string(),
-                Subject::Const => "the value of this `const`".to_string(),
+                Subject::Const => "the value of this `constant`".to_string(),
             };
             ElabError::of(Diagnostic::new(
                 codes::COMPUTED_VALUE_CANNOT_REACH_RUNTIME,
@@ -351,7 +351,7 @@ fn stopped<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, stop: Stop, key: Subject<'_>) -> Ela
                 Subject::Key(name) => format!("the argument of the key `{name}`"),
                 Subject::Binding(name) => format!("the value of the constant `{name}`"),
                 Subject::Call => "this call, which the checker runs,".to_string(),
-                Subject::Const => "this `const`".to_string(),
+                Subject::Const => "this `constant`".to_string(),
             };
             // The limit that stopped the run (`lang.md` section 8).
             let limit = match limit {
@@ -373,7 +373,7 @@ fn stopped<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, stop: Stop, key: Subject<'_>) -> Ela
     }
 }
 
-/// LUS2018 at a `const`.
+/// LUS2018 at a `constant`.
 fn prefix<'r>(loc: Loc, why: &str) -> ElabError<'r> {
     ElabError::of(
         Diagnostic::new(codes::PREFIX_DOES_NOT_FIT, loc, why.to_string())
@@ -383,8 +383,8 @@ fn prefix<'r>(loc: Loc, why: &str) -> ElabError<'r> {
 
 /// True when a term of the scope is a value form as it is written: a
 /// literal, a string, a lambda, the name of a top-level definition, or a
-/// constructor with nothing given. A `const` on one adds nothing (`lang.md`
-/// 2.15). A variable is none: a `const` on one is computed, and is stuck
+/// constructor with nothing given. A `constant` on one adds nothing (`lang.md`
+/// 2.15). A variable is none: a `constant` on one is computed, and is stuck
 /// when the variable runs.
 fn is_value_form<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> bool {
     matches!(
@@ -400,7 +400,7 @@ fn is_value_form<'r>(ctx: &Ctx<'_, 'r>, term: TermId) -> bool {
     )
 }
 
-/// True when a `const` may be stuck at the variable at that level: a key, or
+/// True when a `constant` may be stuck at the variable at that level: a key, or
 /// a `Type` binder, which is a key without the word. Each has a value at
 /// every instance and none in the generic body (`lang.md` 2.15).
 fn known_per_instance<'r>(ctx: &mut Ctx<'_, 'r>, level: Lvl) -> Elab<'r, bool> {
@@ -447,7 +447,7 @@ fn local_name<'r>(ctx: &Ctx<'_, 'r>, level: Lvl) -> String {
         .unwrap_or_else(|| "_".to_string())
 }
 
-/// LUS2029: a `const`, or the argument of a key, stuck at a head, named with
+/// LUS2029: a `constant`, or the argument of a key, stuck at a head, named with
 /// what it is.
 fn stuck_error<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, stuck: Stuck, key: Subject<'_>) -> ElabError<'r> {
     let (head, what) = describe(ctx, loc, stuck);
@@ -458,7 +458,7 @@ fn stuck_error<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, stuck: Stuck, key: Subject<'_>) 
         Subject::Call => {
             format!("this call runs in the checker, and it is stuck at `{head}`, {what}")
         }
-        Subject::Const => format!("this `const` is stuck at `{head}`, {what}"),
+        Subject::Const => format!("this `constant` is stuck at `{head}`, {what}"),
         Subject::Binding(name) => format!(
             "`{name}` is a constant, and the checker cannot compute its value: it is stuck at `{head}`, {what}"
         ),
@@ -488,7 +488,7 @@ fn describe<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, stuck: Stuck) -> (String, String) {
             let what = if kind == Some(GlobalKind::Extern) {
                 "an extern with no equation"
             } else if is_self_definition(ctx, id) {
-                "the function this `const` stands in, whose body is not known yet"
+                "the function this `constant` stands in, whose body is not known yet"
             } else {
                 "a definition with no body to run: it failed, or it is defined later"
             };
@@ -577,7 +577,7 @@ fn fix_line<'r>(ctx: &Ctx<'_, 'r>, id: lus_core::ids::FixId) -> Option<u32> {
 }
 
 /// A variable an evaluation stopped at: a parameter, a loop state, a name a
-/// pattern binds, or the function or loop the `const` stands in.
+/// pattern binds, or the function or loop the `constant` stands in.
 fn describe_local<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, level: Lvl) -> (String, String) {
     let Some(local) = local_at(ctx, level) else {
         return ("_".to_string(), "a parameter".to_string());
@@ -589,8 +589,8 @@ fn describe_local<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, level: Lvl) -> (String, Strin
         "self".to_string()
     };
     let what = match &local.kind {
-        LocalKind::SelfFunction(_) => "the function this `const` stands in",
-        LocalKind::SelfLoop(_) => "the loop this `const` stands in",
+        LocalKind::SelfFunction(_) => "the function this `constant` stands in",
+        LocalKind::SelfLoop(_) => "the loop this `constant` stands in",
         LocalKind::Defined(_) => "a binding",
         LocalKind::Bound | LocalKind::FromModule(_) => {
             if is_loop_state(ctx, level) {
@@ -695,7 +695,7 @@ fn is_parameter<'r>(ctx: &Ctx<'_, 'r>, sym: Symbol, loc: Loc) -> bool {
 // ---- keys ---------------------------------------------------------------------
 
 /// Every argument given to a key is closed as it is written (LUS2030), and
-/// the checker computes it as it computes a `const` (LUS2029, `lang.md`
+/// the checker computes it as it computes a `constant` (LUS2029, `lang.md`
 /// 2.15).
 pub fn check_keys<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, ()> {
     let sites = ctx.take_key_sites();
@@ -756,7 +756,7 @@ fn check_key<'r>(ctx: &mut Ctx<'_, 'r>, table: &mut Table, site: &KeySite<'r>) -
     }
 }
 
-/// The value form a `const` that computed `value` holds: what it computed,
+/// The value form a `constant` that computed `value` holds: what it computed,
 /// written back. A call of a function the checker runs that gives a value
 /// holding a lambda whose body runs an action is its own value form: such a
 /// body is code that is not run again to write it back, and the call
@@ -793,7 +793,7 @@ fn held_term<'r>(ctx: &mut Ctx<'_, 'r>, node: TermId) -> Elab<'r, TermId> {
     Ok(zonk(ctx.cx_mut(), depth, term)?)
 }
 
-/// True when a key can be given the term as it is written, with no `const`
+/// True when a key can be given the term as it is written, with no `constant`
 /// around it: a value form, a constructor or a tuple of such, or a key of
 /// the definition (`lang.md` 2.15).
 fn is_key_form<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, bool> {
@@ -899,7 +899,7 @@ fn repeats_written<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, TermId> 
     }
 }
 
-/// LUS2030: the value of a binding of type `const T` mentions a variable of
+/// LUS2030: the value of a binding of type `constant T` mentions a variable of
 /// the program (`lang.md` 2.15).
 fn binding_not_closed<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, name: &str, level: Lvl) -> ElabError<'r> {
     let variable = local_name(ctx, level);
@@ -995,7 +995,7 @@ fn parts<'r>(ctx: &Ctx<'_, 'r>, node: Term) -> Vec<(TermId, u32)> {
     if let Term::App(fun, _) = node {
         // A decided hole is applied to every binder of its scope by
         // construction; what it proves is closed on its own (`lang.md`
-        // 3.1). So is what stands for a `const` or for a call the
+        // 3.1). So is what stands for a `constant` or for a call the
         // checker runs: the value the checker computes (`lang.md` 2.15).
         // An unknown nothing solved yet is a proof the checker decides
         // later, and a proof is erased (`lang.md` 3.1).
@@ -1020,7 +1020,7 @@ fn parts<'r>(ctx: &Ctx<'_, 'r>, node: Term) -> Vec<(TermId, u32)> {
 /// The top-level definitions in scope whose type is the key's type, by the
 /// names a program writes them with: the instances a message about a key
 /// lists (`lang.md` 4.7). A definition of another module is in scope when it
-/// is `pub`.
+/// is `public`.
 fn instances_of<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Vec<String>> {
     let wanted = ctx.force(ty)?;
     if !matches!(wanted, Value::TypeCon(..)) {
@@ -1077,7 +1077,7 @@ fn instances_of<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, Vec<Strin
 // ---- closed computations ------------------------------------------------------
 
 /// LUS2028: the first closed computation of the runtime code of a definition
-/// written without `const` (`lang.md` 2.15).
+/// written without `constant` (`lang.md` 2.15).
 pub fn closed_computations<'r>(
     ctx: &mut Ctx<'_, 'r>,
     table: &mut Table,
@@ -1092,7 +1092,7 @@ pub fn closed_computations<'r>(
     let Some(first) = found.first() else {
         return Ok(());
     };
-    // `const` stands on an expression and never on a statement (`lang.md`
+    // `constant` stands on an expression and never on a statement (`lang.md`
     // 2.15): a closed body that starts with a binding the source writes is
     // pointed at by the value of that binding, where the word goes. A block
     // written as an expression is pointed at whole: it is the largest closed
@@ -1140,7 +1140,7 @@ pub fn closed_computations<'r>(
     }
     let loc = ctx.loc(origin);
     let text = source_text(ctx, loc);
-    // `const` binds tighter than an operator (`lang.md` 2.15), so a sum takes
+    // `constant` binds tighter than an operator (`lang.md` 2.15), so a sum takes
     // braces to be computed whole.
     let written = if !one_block(&text)
         && [" + ", " - ", " * ", " / ", " % ", " < ", " == "]
@@ -1164,7 +1164,7 @@ pub fn closed_computations<'r>(
 }
 
 /// Whether a text is one block, `{ ... }` from its first character to its
-/// last, which `const` takes as it is.
+/// last, which `constant` takes as it is.
 fn one_block(text: &str) -> bool {
     if !text.starts_with('{') {
         return false;
@@ -1187,7 +1187,7 @@ fn one_block(text: &str) -> bool {
 
 /// The block written as an expression whose first statement starts at
 /// `start`, in the definition whose value is `root`. The braces of a body, of
-/// a function, of a loop or of a branch, are no expression: a `const` does
+/// a function, of a loop or of a branch, are no expression: a `constant` does
 /// not stand there.
 fn expression_block<'r>(ctx: &Ctx<'_, 'r>, root: ExprId, start: u32) -> Option<ExprId> {
     let ast = ctx.ast()?;
