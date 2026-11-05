@@ -645,6 +645,10 @@ pub struct DeferredLiteral<'r> {
     /// The unknown that stands for it meanwhile, applied to the binders in
     /// scope.
     pub stands_for: Value<'r>,
+    /// Whether it stands where nothing runs: there a type that nothing
+    /// fixed is `Natural`, or `Integer` for a negative literal, at the end
+    /// of the definition (`lang.md` 2.11).
+    pub erased: bool,
 }
 
 /// An argument given to a binder of type `c Type`, whose class is checked
@@ -6800,6 +6804,21 @@ impl<'s, 'r> Ctx<'s, 'r> {
             self.spellings.retain(|diagnostic| diagnostic.loc != at);
         }
         found
+    }
+
+    /// The spelling noted at this place, taken off the list: the whole of
+    /// what it stands in is the error instead.
+    pub(crate) fn take_spelling_at(
+        &mut self,
+        at: lus_diag::span::Loc,
+    ) -> Option<lus_diag::diagnostic::Diagnostic> {
+        let found = self
+            .spellings
+            .iter()
+            .position(|diagnostic| diagnostic.loc == at)?;
+        let taken = self.spellings.remove(found);
+        self.spellings.retain(|diagnostic| diagnostic.loc != at);
+        Some(taken)
     }
 
     /// The spellings noted since the last call, each once, in the order of

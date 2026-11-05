@@ -82,10 +82,10 @@ pub fn binary<'r>(
     }
     let Some(level) = level else {
         // `m/n` of two literals is bound by no hoist point: it may be a
-        // literal of `Part` (`lang.md` 2.11). Here it is an integer of the
-        // type the place asks for.
+        // literal of `Part` (`lang.md` 2.11), and where nothing runs its
+        // type may still be to come.
         if crate::memory::is_fraction(ctx, expr) {
-            return crate::hoist::literal_quotient(ctx, expr, expected);
+            return fraction(ctx, expr, expected);
         }
         // A claim, a function of a number, or the machine's operator erased
         // where it stands.
@@ -104,6 +104,40 @@ pub fn binary<'r>(
     let origin = ctx.origin_of_expr(expr);
     let (term, _) = ctx.local_use(at, origin)?;
     Ok((term, ty))
+}
+
+/// `m/n` of two digits that no hoist point bound. Where nothing runs and
+/// nothing gives its type yet, it waits to the end of its definition: a
+/// `Part` where anything ties it to one, and otherwise the quotient of
+/// `Natural` (`lang.md` 2.11). Where a `Natural` or an `Integer` is expected it
+/// is the quotient of that number, and anywhere else the integer of the type
+/// the place asks for.
+fn fraction<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    expected: Option<&Value<'r>>,
+) -> Elab<'r, (TermId, Value<'r>)> {
+    let open = match expected {
+        Some(expected) => matches!(ctx.force(expected)?, Value::Flex(..)),
+        None => true,
+    };
+    if open && ctx.stands_erased() {
+        let ty = match expected {
+            Some(expected) => *expected,
+            None => {
+                let origin = ctx.origin_of_expr(expr);
+                ctx.fresh_type_meta(origin)?.1
+            }
+        };
+        let term = crate::literal::deferred_quotient(ctx, expr, &ty)?;
+        return Ok((term, ty));
+    }
+    if let Some(asked) = expected
+        && crate::numbers::number_of(ctx, asked)?.is_some()
+    {
+        return crate::numbers::unbound(ctx, expr, expected);
+    }
+    crate::hoist::literal_quotient(ctx, expr, expected)
 }
 
 /// A string literal, whose type is the `Text` of the module `effects`.

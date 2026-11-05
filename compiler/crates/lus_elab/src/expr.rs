@@ -109,6 +109,14 @@ fn check_form<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, expected: &Value<'r>) -> 
     if let Some(term) = crate::memory::part_literal(ctx, expr, expected)? {
         return Ok(term);
     }
+    // A name written unapplied where a function is expected is the lambda
+    // that calls it, its other binders found as a call finds them
+    // (`lang.md` 2.12): `Sorted(Less, items)`.
+    if matches!(ctx.expr(expr), Expr::Name(_) | Expr::Path { .. })
+        && let Some(term) = crate::lambda::unapplied(ctx, expr, expected)?
+    {
+        return Ok(term);
+    }
     // An array in an erased position is the list of the contents of its
     // cells, so a constructor and a call there are checked as that list, and
     // owe its length (`lang.md` 2.10). The value of a block is its last

@@ -159,7 +159,191 @@ pub fn check_lambda<'r>(
         ctx.note_rebind(rebind);
     }
     let (telescope, term) = made?;
+    // A lambda that applies an operator to its binders in order is the name
+    // of the operation, where the name has its type (`lang.md` 2.12).
+    crate::numbers::spelled_lambda(ctx, expr, params, body, expected)?;
     Ok(ctx.add(Term::Lam(telescope, term), origin))
+}
+
+/// A name of a function written unapplied where a function type is
+/// expected, whose own binders are more than that type's: the lambda of
+/// the expected type that calls it (`lang.md` 2.12). The binders the
+/// expected type gives go to the binders a call writes, in order; every
+/// other binder is found as a call finds it, from the types or by the
+/// table of instances (`lang.md` 4.7). So `Sorted(Less, items)` and
+/// `fold(items, sum)` check. A binder a call writes that the expected type
+/// has no binder for is what the name owes, and is refused unless its type
+/// is `Unit`: `sum` at `u64` owes that the sum fits, and fits no function of
+/// two arguments. `None` where the name is no function, or where its type
+/// has no more binders than the expected one, which conversion then judges.
+///
+/// # Cost
+///
+/// One read of each function type, then what a lambda of the expected type
+/// costs ([`check_lambda`]) with one call made by the checker as its body
+/// ([`crate::call::apply_named`]).
+///
+/// # Called by
+///
+/// `crate::expr::check_form`.
+pub fn unapplied<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    expected: &Value<'r>,
+) -> Elab<'r, Option<TermId>> {
+    let Some(global) = crate::names::global_named(ctx, expr) else {
+        return Ok(None);
+    };
+    let name = crate::numbers::source_text(ctx, expr);
+    let origin = ctx.origin_of_expr(expr);
+    unapplied_global(ctx, (global, &name), expected, origin)
+}
+
+/// [`unapplied`] of a global named `name` in the source.
+///
+/// # Called by
+///
+/// [`unapplied`], `crate::numbers::spelled_lambda`.
+pub(crate) fn unapplied_global<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    (global, name): (lus_core::ids::GlobalId, &str),
+    expected: &Value<'r>,
+    origin: Origin,
+) -> Elab<'r, Option<TermId>> {
+    let forced = ctx.force(expected)?;
+    let tracked = matches!(forced, Value::Pi(_, PiClass::Tracked));
+    let Value::Pi(closure, _) = forced else {
+        return Ok(None);
+    };
+    let own_ty = crate::expr::global_type(ctx, global)?;
+    let Value::Pi(own, _) = ctx.force(&own_ty)? else {
+        return Ok(None);
+    };
+    let store = ctx.cx().store();
+    let list = store
+        .telescope(closure.telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let own_list = store
+        .telescope(own.telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    if own_list.len() <= list.len() {
+        return Ok(None);
+    }
+    // The binders a call of the name writes, in order.
+    let written: Vec<Binder> = own_list
+        .iter()
+        .filter(|binder| matches!(binder.role, Role::Positional | Role::Named))
+        .copied()
+        .collect();
+    if written.len() < list.len() {
+        return Ok(None);
+    }
+    let runs = !tracked && Callee::of_function(ctx, &forced)? == Callee::Runtime;
+    let outer = ctx.locals_len();
+    let aside = ctx.take_rebinds(0);
+    let ran = ctx.set_body_runs(runs);
+    let around = ctx.enter_body(tracked);
+    let made = eta(ctx, (global, name), &closure, &list, &written, origin);
+    ctx.leave_body(around);
+    ctx.set_body_runs(ran);
+    ctx.take_rebinds(0);
+    ctx.truncate_locals(outer);
+    for rebind in aside {
+        ctx.note_rebind(rebind);
+    }
+    let (telescope, body) = made?;
+    Ok(Some(ctx.add(Term::Lam(telescope, body), origin)))
+}
+
+/// The binders of the expected type in scope, and the call of `global` on
+/// them as the body.
+fn eta<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    (global, name): (lus_core::ids::GlobalId, &str),
+    closure: &Closure<'r>,
+    list: &[Binder],
+    written: &[Binder],
+    origin: Origin,
+) -> Elab<'r, (TelescopeId, TermId)> {
+    let mut values: Vec<Value> = Vec::with_capacity(list.len());
+    let mut made: Vec<Binder> = Vec::with_capacity(list.len());
+    let mut given: Vec<(String, TermId, Value<'r>)> = Vec::with_capacity(list.len());
+    for (binder, to) in list.iter().zip(written) {
+        let env = closure
+            .env
+            .extend(ctx.cx().region(), values.iter().cloned());
+        let ty = ctx.eval_in(&env, binder.ty)?;
+        let quoted = ctx.quote(&ty)?;
+        let default = match binder.default {
+            Some(default) => {
+                let value = ctx.eval_in(&env, default)?;
+                Some(ctx.quote(&value)?)
+            }
+            None => None,
+        };
+        let level = ctx.push_bound(None, binder.name, ty, Some(binder.mark_shim()));
+        values.push(Value::var(level));
+        made.push(binder.with_ty(quoted).with_default(default));
+        let place = ctx.locals_len().saturating_sub(1);
+        let (term, _) = ctx.local_use(place, origin)?;
+        given.push((ctx.text_of(to.name), term, ty));
+    }
+    let entries: Vec<(&str, crate::call::Entry<'r>)> = given
+        .iter()
+        .map(|(to, term, ty)| (to.as_str(), crate::call::Entry::Term(*term, *ty)))
+        .collect();
+    let applied = crate::call::apply_named(ctx, global, &entries, origin, name)?;
+    // A binder a call writes that the expected type has no binder for is
+    // what the name owes: nothing only where its type is `Unit`, which the
+    // call filled.
+    for owed in written.iter().skip(list.len()) {
+        let Some(at) = applied
+            .binders
+            .iter()
+            .position(|binder| binder.name == owed.name)
+        else {
+            continue;
+        };
+        let (Some(value), Some(ty)) = (applied.values.get(at), applied.types.get(at)) else {
+            continue;
+        };
+        if matches!(ctx.force(value)?, Value::Flex(..)) {
+            return Err(owes(ctx, origin, name, owed, ty));
+        }
+    }
+    let result = ctx.close(closure, &values)?;
+    let body = crate::expr::check_against(ctx, applied.term, &applied.result, &result, origin)?;
+    let telescope = ctx.cx_mut().store_mut().add_telescope(&made);
+    Ok((telescope, body))
+}
+
+/// LUS2001: a name written unapplied where the expected function has no
+/// binder for what it owes.
+fn owes<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    origin: Origin,
+    name: &str,
+    owed: &Binder,
+    ty: &Value<'r>,
+) -> ElabError<'r> {
+    let names = ctx.names();
+    let shown = ctx.show(ty, &names);
+    let binder = ctx.text_of(owed.name);
+    let loc = ctx.loc(origin);
+    ElabError::of(
+        Diagnostic::new(
+            codes::TYPE_MISMATCH,
+            loc,
+            format!(
+                "`{name}` owes `{binder}: {shown}` here, and the function expected has no binder for it: write a lambda that gives it"
+            ),
+        )
+        .with_data("name", Data::str(name))
+        .with_data("binder", Data::str(binder))
+        .with_data("owes", Data::str(shown)),
+    )
 }
 
 /// Brings every binder of the function type into scope, with the name the

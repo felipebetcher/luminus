@@ -103,13 +103,25 @@ pub fn unbound<'r>(
     if let Some(forced) = &forced
         && let Some(number) = number_of(ctx, forced)?
     {
-        let (term, _) = arithmetic(ctx, expr, Some(number))?;
+        let (term, _) = arithmetic(ctx, expr, Some(number), false)?;
         return Ok((term, number_type(ctx, expr, number)?));
+    }
+    // Where a `Part` is expected, `+` and `*` are the sum and the product of
+    // parts (`lang.md` 2.11).
+    if let Some(forced) = &forced
+        && is_part(ctx, forced)
+        && matches!(op, BinOp::Add | BinOp::Mul)
+    {
+        let operands = operands_of(ctx, expr)?;
+        return part_arithmetic(ctx, expr, operands);
     }
     // Nothing gives the number: an operand that is one makes the operator
     // that number's, and any other is the machine's.
     let mut operands = operands_of(ctx, expr)?;
     read_typed(ctx, &mut operands)?;
+    if matches!(op, BinOp::Add | BinOp::Mul) && part_read(ctx, &operands)? {
+        return part_arithmetic(ctx, expr, operands);
+    }
     let mut number = strong_number(ctx, &operands)?;
     // A number where a word is expected: the operator there is the
     // machine's, and an operand of a number is no integer type.
@@ -136,11 +148,61 @@ pub fn unbound<'r>(
         }
     }
     if let Some(number) = number {
-        let (term, _) = arithmetic_of(ctx, expr, operands, Some(number))?;
+        let (term, _) = arithmetic_of(ctx, expr, operands, Some(number), false)?;
         return Ok((term, number_type(ctx, expr, number)?));
     }
     let [one, other] = operands;
     crate::hoist::erased_operator(ctx, expr, expected, [one.read, other.read])
+}
+
+/// Whether an operand read so far is a `Part`.
+fn part_read<'r>(ctx: &mut Ctx<'_, 'r>, operands: &[Operand<'r>; 2]) -> Elab<'r, bool> {
+    for operand in operands {
+        if let Some((_, ty)) = &operand.read {
+            let forced = ctx.force(ty)?;
+            if is_part(ctx, &forced) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// `a + b` and `a * b` of two parts: `part_sum` and `part_product` of
+/// `memory.lus`, which owe nothing (`lang.md` 2.11). An operand with no type
+/// of its own is checked as a part, so `1/2` there is a literal of `Part`.
+fn part_arithmetic<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    mut operands: [Operand<'r>; 2],
+) -> Elab<'r, (TermId, Value<'r>)> {
+    let Expr::Binary { op, .. } = ctx.expr(expr) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let known = match op {
+        BinOp::Add => Known::MemoryPartSum,
+        BinOp::Mul => Known::MemoryPartOf,
+        _ => return Err(ElabError::Core(CoreError::Malformed)),
+    };
+    let ty = part_type(ctx, expr)?;
+    let mut terms: Vec<TermId> = Vec::with_capacity(2);
+    for operand in &mut operands {
+        terms.push(as_number(ctx, operand, &ty)?);
+    }
+    let [a, b] = terms.as_slice() else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let origin = ctx.origin_of_expr(expr);
+    let term = applied(ctx, known, &[(*a, ty), (*b, ty)], origin)?;
+    Ok((term, ty))
+}
+
+/// `Part` of `memory.lus`, as a value, for the operator `expr`.
+fn part_type<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, Value<'r>> {
+    let Some(id) = ctx.cx().signature().builtins().type_con(Known::MemoryPart) else {
+        return Err(missing(ctx.expr_loc(expr), Known::MemoryPart));
+    };
+    Ok(Value::TypeCon(id, lus_core::region::Thin::empty()))
 }
 
 /// Whether an operator whose binding a hoist point made stands where a
@@ -271,7 +333,7 @@ fn closed_no_machine<'r>(ctx: &mut Ctx<'_, 'r>, ty: TermId) -> Elab<'r, bool> {
 ///
 /// # Called by
 ///
-/// `crate::hoist::one_operator`.
+/// `crate::hoist::one_operator`, `crate::hoist::whole_call`.
 pub fn bound_operator<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, Bound<'r>> {
     let Expr::Binary { op, lhs, rhs } = ctx.expr(expr) else {
         return Err(ElabError::Core(CoreError::BadId));
@@ -308,7 +370,7 @@ pub fn bound_operator<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, Bound
         let [one, other] = operands;
         return Ok(Bound::Machine([one.read, other.read]));
     }
-    let (term, number) = arithmetic_of(ctx, expr, operands, None)?;
+    let (term, number) = arithmetic_of(ctx, expr, operands, None, false)?;
     Ok(Bound::Number(term, number_type(ctx, expr, number)?))
 }
 
@@ -671,14 +733,18 @@ fn applied<'r>(
 
 /// `a + b` and the other operators of arithmetic, as the function of
 /// `number`, or with `None` of the number an operand is, and that number.
+/// `claim` says that the operator is an operand of a claim, or of an operator
+/// that is one, where its operands are read as numbers whatever they are
+/// (`lang.md` 2.12).
 fn arithmetic<'r>(
     ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     given: Option<Number>,
+    claim: bool,
 ) -> Elab<'r, (TermId, Number)> {
     let mut operands = operands_of(ctx, expr)?;
     read_typed(ctx, &mut operands)?;
-    arithmetic_of(ctx, expr, operands, given)
+    arithmetic_of(ctx, expr, operands, given, claim)
 }
 
 /// The same, with the operands read so far.
@@ -687,6 +753,7 @@ fn arithmetic_of<'r>(
     expr: ExprId,
     mut operands: [Operand<'r>; 2],
     given: Option<Number>,
+    claim: bool,
 ) -> Elab<'r, (TermId, Number)> {
     let Expr::Binary { op, .. } = ctx.expr(expr) else {
         return Err(ElabError::Core(CoreError::BadId));
@@ -694,14 +761,17 @@ fn arithmetic_of<'r>(
     let origin = ctx.origin_of_expr(expr);
     let number = match given {
         Some(number) => number,
-        None => number_of_operands(ctx, expr, &mut operands)?,
+        None => number_of_operands(ctx, expr, &mut operands, claim)?,
     };
     let ty = number_type(ctx, expr, number)?;
     let mut terms: Vec<TermId> = Vec::with_capacity(2);
     for operand in &mut operands {
         terms.push(as_number(ctx, operand, &ty)?);
     }
-    read_anyway(ctx, op, &operands, given.is_some())?;
+    // Under a claim the operands of an operator of arithmetic meet as
+    // numbers, so `natural(x)` there is read so anyway: `natural(x) + natural(y) == 3`
+    // is `x + y == 3`.
+    read_anyway(ctx, op, &operands, given.is_some() || claim)?;
     let [a, b] = terms.as_slice() else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
@@ -733,6 +803,7 @@ fn number_of_operands<'r>(
     ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
     operands: &mut [Operand<'r>; 2],
+    claim: bool,
 ) -> Elab<'r, Number> {
     if let Some(number) = strong_number(ctx, operands)? {
         return Ok(number);
@@ -746,7 +817,7 @@ fn number_of_operands<'r>(
     }
     for operand in operands.iter_mut() {
         if operand.shape == Shape::Arithmetic {
-            let (term, number) = arithmetic(ctx, operand.expr, None)?;
+            let (term, number) = arithmetic(ctx, operand.expr, None, claim)?;
             operand.made = Some(term);
             return Ok(number);
         }
@@ -879,17 +950,14 @@ fn claim<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, (TermId, Value<'r>
     let arithmetic = operands
         .iter()
         .any(|operand| operand.shape == Shape::Arithmetic);
+    // A part meets no other number: an operator of arithmetic beside it is
+    // the sum or the product of parts (`lang.md` 2.11).
+    let part = part_read(ctx, &operands)?;
     let term = match meet(ctx, &operands)? {
         Some(number) => number_claim(ctx, expr, &mut operands, Some(number))?,
-        None if arithmetic => number_claim(ctx, expr, &mut operands, None)?,
-        // Two operands that nothing gives a type are numbers: `Natural`, or
-        // `Integer` where one is negative (`lang.md` 2.11).
+        None if arithmetic && !part => number_claim(ctx, expr, &mut operands, None)?,
         None if operands.iter().all(|operand| operand.read.is_none()) => {
-            let negative = operands
-                .iter()
-                .any(|operand| matches!(ctx.expr(operand.expr), Expr::Negative(_)));
-            let number = if negative { Number::Int } else { Number::Nat };
-            number_claim(ctx, expr, &mut operands, Some(number))?
+            untyped_claim(ctx, expr, op, &mut operands, origin)?
         }
         None => {
             let Some((first, (_, ty))) = operands
@@ -897,10 +965,6 @@ fn claim<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, (TermId, Value<'r>
                 .enumerate()
                 .find_map(|(at, operand)| operand.read.map(|read| (at, read)))
             else {
-                // Two operands with no type of their own: the left one read
-                // alone says so.
-                let lhs = operands.first().map_or(expr, |operand| operand.expr);
-                crate::expr::infer(ctx, lhs)?;
                 return Err(ElabError::Core(CoreError::Malformed));
             };
             let mut terms: Vec<TermId> = Vec::with_capacity(2);
@@ -923,6 +987,74 @@ fn claim<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId) -> Elab<'r, (TermId, Value<'r>
     };
     let ty = type_here(ctx, term)?;
     Ok((term, ty))
+}
+
+/// A claim of two operands that nothing gives a type. A constructor of a
+/// number makes it that number's. Two literals, a digit or `m/n` of two, wait
+/// with the rest of their definition: their type is an unknown, which the
+/// end of the definition makes `Natural`, or `Integer` where one is negative,
+/// unless something ties it first (`lang.md` 2.11). The claim at that unknown
+/// is the order of the prelude, `Less` or `LessOrEqual`, whose instance the
+/// table fills once the type is known (`lang.md` 4.7), or `Equal`.
+fn untyped_claim<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    op: BinOp,
+    operands: &mut [Operand<'r>; 2],
+    origin: Origin,
+) -> Elab<'r, TermId> {
+    if let Some(number) = constructor_number(ctx, operands)? {
+        return number_claim(ctx, expr, operands, Some(number));
+    }
+    let literals = operands
+        .iter()
+        .all(|operand| is_literal(ctx, operand.expr, 0));
+    if !literals {
+        // A hole or a lambda beside a literal: the number the literal is.
+        let negative = operands
+            .iter()
+            .any(|operand| matches!(ctx.expr(operand.expr), Expr::Negative(_)));
+        let number = if negative { Number::Int } else { Number::Nat };
+        return number_claim(ctx, expr, operands, Some(number));
+    }
+    let (_, ty) = ctx.fresh_type_meta(origin)?;
+    let mut terms: Vec<TermId> = Vec::with_capacity(2);
+    for operand in operands.iter() {
+        terms.push(crate::expr::check(ctx, operand.expr, &ty)?);
+    }
+    let [a, b] = terms.as_slice() else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let (a, b) = ((*a, ty), (*b, ty));
+    match op {
+        BinOp::Lt => applied(ctx, Known::PreludeLess, &[a, b], origin),
+        BinOp::Le => applied(ctx, Known::PreludeLessOrEqual, &[a, b], origin),
+        BinOp::Gt => applied(ctx, Known::PreludeLess, &[b, a], origin),
+        BinOp::Ge => applied(ctx, Known::PreludeLessOrEqual, &[b, a], origin),
+        BinOp::EqEq => applied(ctx, Known::PreludeEq, &[a, b], origin),
+        BinOp::Ne => {
+            let same = applied(ctx, Known::PreludeEq, &[a, b], origin)?;
+            negated(ctx, same, origin)
+        }
+        _ => Err(ElabError::Core(CoreError::Malformed)),
+    }
+}
+
+/// Whether an operand is a literal of a number, through blocks that only
+/// group: digits, `-` and digits, or `m/n` of two digits.
+fn is_literal<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, rec: u32) -> bool {
+    if rec >= lus_core::error::MAX_DEPTH {
+        return false;
+    }
+    match ctx.expr(expr) {
+        Expr::Number(_) | Expr::Negative(_) => true,
+        Expr::Binary { .. } => crate::memory::is_fraction(ctx, expr),
+        Expr::Block {
+            stmts,
+            tail: Some(tail),
+        } if ctx.stmt_list(stmts).is_empty() => is_literal(ctx, tail, rec.saturating_add(1)),
+        _ => false,
+    }
 }
 
 /// The type of a term the checker built here.
@@ -951,7 +1083,7 @@ fn number_claim<'r>(
     let origin = ctx.origin_of_expr(expr);
     let number = match given {
         Some(number) => number,
-        None => number_of_operands(ctx, expr, operands)?,
+        None => number_of_operands(ctx, expr, operands, true)?,
     };
     let ty = number_type(ctx, expr, number)?;
     let mut terms: Vec<TermId> = Vec::with_capacity(2);
@@ -1238,8 +1370,8 @@ fn written_as<'r>(
 ) -> String {
     let [read_a, read_b] = read;
     let operand = |expr: ExprId, read: Option<Number>, right: bool| match read {
-        Some(Number::Nat) => format!("nat({})", text_of(ctx, expr)),
-        Some(Number::Int) => format!("int({})", text_of(ctx, expr)),
+        Some(Number::Nat) => format!("natural({})", text_of(ctx, expr)),
+        Some(Number::Int) => format!("integer({})", text_of(ctx, expr)),
         None => operand_text(ctx, expr, op, right),
     };
     let text = format!(
@@ -1513,6 +1645,9 @@ pub(crate) fn spelled_call<'r>(
         read_anyway_at(ctx, call, number, None, &text);
         return Ok(());
     }
+    if spelled_instance(ctx, call, fun, written, matched)? {
+        return Ok(());
+    }
     let Some((known, op)) = operator_of(ctx, fun) else {
         return Ok(());
     };
@@ -1605,6 +1740,422 @@ pub(crate) fn spelled_call<'r>(
     let text = written_as(ctx, call, op, (a, b), read);
     spelled(ctx, call, op.written(), &text);
     Ok(())
+}
+
+/// The functions of the prelude that read an instance of their trait, one
+/// for each operation: the operator each is where the table fills the
+/// instance, if any, and the field of the trait that is the operation.
+const GENERIC: [(Known, Option<BinOp>, &str); 9] = [
+    (Known::PreludeLess, Some(BinOp::Lt), "Less"),
+    (Known::PreludeLessOrEqual, Some(BinOp::Le), "LessOrEqual"),
+    (Known::PreludeSum, Some(BinOp::Add), "sum"),
+    (Known::PreludeDifference, Some(BinOp::Sub), "difference"),
+    (Known::PreludeProduct, Some(BinOp::Mul), "product"),
+    (Known::PreludeQuotient, Some(BinOp::Div), "quotient"),
+    (Known::PreludeRemainderOf, Some(BinOp::Rem), "remainder"),
+    (Known::PreludeMinimum, None, "minimum"),
+    (Known::PreludeMaximum, None, "maximum"),
+];
+
+/// A binder of a call whose type is a trait the table fills at a number of
+/// the language (`lang.md` 4.7).
+struct TableBinder {
+    /// Its name.
+    name: String,
+    /// Whether the call wrote it.
+    written: bool,
+    /// Whether the value it has is the table's instance, or converts to it.
+    is_the_table: bool,
+}
+
+/// The binders of a call of a global whose type is a trait the table fills
+/// at the type they are at here.
+fn table_binders<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    (fun, origin): (TermId, Origin),
+    written: &[Arg],
+    matched: &Matched<'r>,
+) -> Elab<'r, Vec<TableBinder>> {
+    let Some(Term::Global(global)) = ctx.cx().store().term(fun) else {
+        return Ok(Vec::new());
+    };
+    let fun_ty = crate::expr::global_type(ctx, global)?;
+    let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
+        return Ok(Vec::new());
+    };
+    let binders = crate::call::Binders::of_function(&closure);
+    let list = ctx
+        .cx()
+        .store()
+        .telescope(closure.telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let mut found = Vec::new();
+    for (at, binder) in list.iter().enumerate() {
+        let Some(before) = matched.values.get(..at) else {
+            break;
+        };
+        let env = binders.under(ctx, before)?;
+        let ty = ctx.eval_in(&env, binder.ty)?;
+        if !crate::table::is_trait(ctx, &ty)? {
+            continue;
+        }
+        let Some(instance) = crate::table::instance(ctx, &ty)? else {
+            continue;
+        };
+        let Some(value) = matched.values.get(at).copied() else {
+            continue;
+        };
+        let name = ctx.text_of(binder.name);
+        let by_name = written
+            .iter()
+            .any(|arg| arg.name.is_some_and(|given| ctx.text(given.sym) == name));
+        let table = ctx.eval(instance)?;
+        // Whether the value is the table's is a question of conversion,
+        // which fixes nothing of the definition.
+        let checkpoint = ctx.checkpoint();
+        let is_the_table = ctx.unify(origin, &value, &table).is_ok();
+        ctx.rewind(checkpoint);
+        found.push(TableBinder {
+            name,
+            written: by_name,
+            is_the_table,
+        });
+    }
+    Ok(found)
+}
+
+/// LUS2046 for a call that writes what the table gives (`lang.md` 2.12,
+/// 4.7). The functions of the prelude that read an instance are the
+/// operation itself where the table fills it: `Less(a, b)` at `u64` is
+/// `a < b`, and `sum(a, b)` at `Natural` is `a + b`. One given an instance by
+/// name is the field of that instance: `Less(a, b, order = order)` is
+/// `order.Less(a, b)`, and with the table's own instance it is the operator
+/// again. Any other call that writes the table's own instance, or one that
+/// converts to it, writes what the table gives: it is left out. An instance
+/// in scope as a binder is no instance of the table, so a generic body that
+/// passes its own on writes none, whatever its type becomes. Says whether a
+/// spelling was noted.
+fn spelled_instance<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    call: ExprId,
+    fun: TermId,
+    written: &[Arg],
+    matched: &Matched<'r>,
+) -> Elab<'r, bool> {
+    let builtins = *ctx.cx().signature().builtins();
+    let global = match ctx.cx().store().term(fun) {
+        Some(Term::Global(global)) => Some(global),
+        _ => None,
+    };
+    let generic = GENERIC
+        .iter()
+        .find(|(known, _, _)| global.is_some() && builtins.global(*known) == global)
+        .copied();
+    let values: Vec<ExprId> = written.iter().map(|arg| arg.value).collect();
+    if !written_here(ctx, call, &values) {
+        return Ok(false);
+    }
+    let origin = ctx.origin_of_expr(call);
+    let found = table_binders(ctx, (fun, origin), written, matched)?;
+    let instance_of = |ctx: &Ctx<'_, 'r>, name: &str| {
+        written
+            .iter()
+            .find(|arg| arg.name.is_some_and(|given| ctx.text(given.sym) == name))
+            .map(|arg| arg.value)
+    };
+    if let Some((_, Some(op), field)) = generic {
+        let Some(binder) = found.first() else {
+            return Ok(false);
+        };
+        // The two operands, by position or by the names `a` and `b`, and
+        // nothing else but the instance.
+        let mut positional = written.iter().filter(|arg| arg.name.is_none());
+        let first = positional.next().map(|arg| arg.value);
+        let second = positional.next().map(|arg| arg.value);
+        let (named_a, named_b) = (instance_of(ctx, "a"), instance_of(ctx, "b"));
+        let (Some(a), Some(b)) = (first.or(named_a), second.or(named_b)) else {
+            return Ok(false);
+        };
+        let others = written.iter().any(|arg| {
+            arg.name.is_some_and(|given| {
+                let given = ctx.text(given.sym);
+                given != "a" && given != "b" && given != binder.name
+            })
+        });
+        if others {
+            return Ok(false);
+        }
+        if !binder.written || binder.is_the_table {
+            let text = written_as(ctx, call, op, (a, b), [None, None]);
+            spelled(ctx, call, op.written(), &text);
+            return Ok(true);
+        }
+        let Some(instance) = instance_of(ctx, &binder.name) else {
+            return Ok(false);
+        };
+        let operation = format!("{}.{field}", operand_text(ctx, instance, BinOp::Mul, false));
+        let replacement = format!("{operation}({}, {})", text_of(ctx, a), text_of(ctx, b));
+        spelled(ctx, call, &operation, &replacement);
+        return Ok(true);
+    }
+    let Some(binder) = found
+        .iter()
+        .find(|binder| binder.written && binder.is_the_table)
+    else {
+        return Ok(false);
+    };
+    let Some(instance) = instance_of(ctx, &binder.name) else {
+        return Ok(false);
+    };
+    let loc = ctx.expr_loc(call);
+    let given = text_of(ctx, instance);
+    let name = binder.name.clone();
+    let diagnostic = Diagnostic::new(
+        codes::WRITE_THE_OPERATOR,
+        loc,
+        format!("leave out `{name} = {given}`: the table gives `{name}` here"),
+    )
+    .with_data("binder", Data::str(name))
+    .with_data("instance", Data::str(given));
+    ctx.spell(diagnostic);
+    Ok(true)
+}
+
+/// LUS2046 for `decide(P)` where the operator decides `P` (`lang.md` 2.12):
+/// `decide(a < b)` and `decide(Less(a, b))` are `a < b`, which decides its
+/// proposition where no sort is expected. A spelling noted for the whole of
+/// `P` is this one. `decide(Not(a < b))` stays: no operator writes it.
+///
+/// # Called by
+///
+/// `crate::decide::form`, once the proposition is checked.
+pub(crate) fn spelled_decide<'r>(ctx: &mut Ctx<'_, 'r>, call: ExprId, arg: ExprId) {
+    let mut own = arg;
+    for _ in 0..lus_core::error::MAX_DEPTH {
+        match ctx.expr(own) {
+            Expr::Block {
+                stmts,
+                tail: Some(tail),
+            } if ctx.stmt_list(stmts).is_empty() => own = tail,
+            _ => break,
+        }
+    }
+    let replacement = match ctx.expr(own) {
+        Expr::Binary { op, .. } if op.compares() => {
+            Some((op.written().to_string(), text_of(ctx, own)))
+        }
+        Expr::Call { .. } => {
+            let at = ctx.expr_loc(own);
+            ctx.take_spelling_at(at).and_then(|noted| {
+                let text = |key: &str| {
+                    noted.data.iter().find_map(|(name, data)| match data {
+                        Data::Str(text) if *name == key => Some(text.clone()),
+                        _ => None,
+                    })
+                };
+                Some((text("operator")?, text("replacement")?))
+            })
+        }
+        _ => None,
+    };
+    if let Some((operator, replacement)) = replacement {
+        spelled(ctx, call, &operator, &replacement);
+    }
+}
+
+/// The text of an expression as the source wrote it.
+///
+/// # Called by
+///
+/// `crate::lambda::unapplied`.
+pub(crate) fn source_text<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> String {
+    text_of(ctx, expr)
+}
+
+/// LUS2046 for a lambda that applies an operator to its two binders in
+/// order, where the name of the operation has its type and the table fills
+/// its instance (`lang.md` 2.12): `function (a, b) { a < b }` is `Less`, and
+/// `function (a, b) { a + b }` at `Natural` is `sum`. `function (a, b) { b < a
+/// }` and `function (a, b) { a < b + 1 }` name nothing.
+///
+/// # Called by
+///
+/// `crate::lambda::check_lambda`, once the lambda is checked.
+pub(crate) fn spelled_lambda<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    params: lus_syntax::ast::Range<lus_syntax::ast::FieldPat>,
+    body: ExprId,
+    expected: &Value<'r>,
+) -> Elab<'r, ()> {
+    let Some(ast) = ctx.ast() else {
+        return Ok(());
+    };
+    let written = ast.field_pats(params).to_vec();
+    let [first, second] = written.as_slice() else {
+        return Ok(());
+    };
+    if first.name.is_some() || second.name.is_some() {
+        return Ok(());
+    }
+    let (lus_syntax::ast::Pat::Name(one), lus_syntax::ast::Pat::Name(other)) =
+        (ctx.pat(first.pat), ctx.pat(second.pat))
+    else {
+        return Ok(());
+    };
+    let mut own = body;
+    for _ in 0..lus_core::error::MAX_DEPTH {
+        match ctx.expr(own) {
+            Expr::Block {
+                stmts,
+                tail: Some(tail),
+            } if ctx.stmt_list(stmts).is_empty() => own = tail,
+            _ => break,
+        }
+    }
+    let Expr::Binary { op, lhs, rhs } = ctx.expr(own) else {
+        return Ok(());
+    };
+    let names = |expr: ExprId, wanted: lus_syntax::ast::Ident| matches!(ctx.expr(expr), Expr::Name(name) if name.sym == wanted.sym);
+    if !names(lhs, one) || !names(rhs, other) {
+        return Ok(());
+    }
+    let (known, trait_known) = match op {
+        BinOp::Lt => (Known::PreludeLess, Known::PreludeOrder),
+        BinOp::Le => (Known::PreludeLessOrEqual, Known::PreludeOrder),
+        BinOp::Add => (Known::PreludeSum, Known::PreludeAddition),
+        BinOp::Sub => (Known::PreludeDifference, Known::PreludeSubtraction),
+        BinOp::Mul => (Known::PreludeProduct, Known::PreludeMultiplication),
+        BinOp::Div => (Known::PreludeQuotient, Known::PreludeDivision),
+        BinOp::Rem => (Known::PreludeRemainderOf, Known::PreludeRemainder),
+        _ => return Ok(()),
+    };
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(global), Some(trait_id)) = (builtins.global(known), builtins.type_con(trait_known))
+    else {
+        return Ok(());
+    };
+    // The type of the binders, where the table fills the instance.
+    let Value::Pi(closure, _) = ctx.force(expected)? else {
+        return Ok(());
+    };
+    let Some(binder) = ctx
+        .cx()
+        .store()
+        .telescope(closure.telescope)
+        .and_then(|list| list.first().copied())
+    else {
+        return Ok(());
+    };
+    let ty = ctx.eval_in(&closure.env, binder.ty)?;
+    let instance_ty = Value::TypeCon(trait_id, ctx.cx().region().run(vec![ty]));
+    if crate::table::instance(ctx, &instance_ty)?.is_none() {
+        return Ok(());
+    }
+    // The name has the type of the lambda where its call through the
+    // expected type checks, what it owes included.
+    let origin = ctx.origin_of_expr(expr);
+    let checkpoint = ctx.checkpoint();
+    let fits = matches!(
+        crate::lambda::unapplied_global(ctx, (global, known.name()), expected, origin),
+        Ok(Some(_))
+    );
+    ctx.rewind(checkpoint);
+    if fits {
+        spelled(ctx, expr, known.name(), known.name());
+    }
+    Ok(())
+}
+
+/// The number two or more arguments meet in where they go to binders of one
+/// type that is still an unknown, by the rule of mixed operands (`lang.md`
+/// 2.12): a `Natural` beside a word, or two words of two types, meet in
+/// `Natural`, or in `Integer` where one is an `Integer`, a signed word or a word
+/// whose sign is not known. So `Equal(len, length(items))` with `len: u64`
+/// is over `Natural`, as `Equal(length(items), len)` is, whichever comes first.
+/// `None` where they need no meeting, all of one type, and where a `Natural`
+/// would meet an `Integer`, whose `.NonNegative` a binder does not write.
+/// Each argument with a type of its own is read once and the reading
+/// undone: the call reads it again against the type found.
+///
+/// # Cost
+///
+/// One inference of each argument with a type of its own, undone.
+///
+/// # Called by
+///
+/// `crate::call::match_with`.
+pub(crate) fn meeting_number<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    exprs: &[ExprId],
+) -> Elab<'r, Option<Value<'r>>> {
+    let mut strong: Vec<Number> = Vec::new();
+    let mut words: Vec<(
+        Number,
+        Option<(Option<Sign>, Option<lus_core::integer::Width>)>,
+    )> = Vec::new();
+    for expr in exprs {
+        if !typed_alone(ctx, *expr) {
+            continue;
+        }
+        let checkpoint = ctx.checkpoint();
+        let read = crate::expr::infer(ctx, *expr);
+        let found = match read {
+            Ok((_, ty)) => Some(ctx.force(&ty)?),
+            Err(_) => None,
+        };
+        let kind = match found {
+            Some(ty) => match number_of(ctx, &ty)? {
+                Some(number) => Some(Ok(number)),
+                None => match lus_core::integer::keys_at(ctx.cx(), &ty, 0)? {
+                    Some((sign, width)) => {
+                        let sign = lus_core::integer::sign_at(ctx.cx(), &sign, 0)?;
+                        let width = lus_core::integer::width_at(ctx.cx(), &width, 0)?;
+                        let number = match sign {
+                            Some(Sign::Unsigned) => Number::Nat,
+                            _ => Number::Int,
+                        };
+                        let keys = match (sign, width) {
+                            (Some(sign), Some(width)) => Some((Some(sign), Some(width))),
+                            _ => None,
+                        };
+                        Some(Err((number, keys)))
+                    }
+                    None => None,
+                },
+            },
+            None => None,
+        };
+        ctx.rewind(checkpoint);
+        match kind {
+            Some(Ok(number)) => strong.push(number),
+            Some(Err(word)) => words.push(word),
+            None => {}
+        }
+    }
+    let apart = match words.as_slice() {
+        [] | [_] => false,
+        [first, rest @ ..] => rest
+            .iter()
+            .any(|(_, keys)| keys.is_none() || first.1.is_none() || *keys != first.1),
+    };
+    if words.is_empty() || (strong.is_empty() && !apart) {
+        return Ok(None);
+    }
+    let int =
+        strong.contains(&Number::Int) || words.iter().any(|(number, _)| *number == Number::Int);
+    if int && strong.contains(&Number::Nat) {
+        return Ok(None);
+    }
+    let known = match int {
+        true => Known::PreludeInt,
+        false => Known::PreludeNat,
+    };
+    let Some(id) = ctx.cx().signature().builtins().type_con(known) else {
+        return Ok(None);
+    };
+    Ok(Some(Value::TypeCon(id, lus_core::region::Thin::empty())))
 }
 
 /// Whether an argument of a function or a claim of numbers is a number by

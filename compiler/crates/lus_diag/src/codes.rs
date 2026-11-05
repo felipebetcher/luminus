@@ -170,13 +170,15 @@ codes! {
     /// driver's `Later`, a token in a field of a record, a type that names
     /// what the driver gives.
     NOT_KEPT_ACROSS_AN_AWAIT = 2044, "what lives across an `await` cannot be kept";
-    /// A `match` that gives data out of a proof of a claim of several
-    /// constructors, or of fields that are not claims, or a field of a
-    /// proof whose type is no claim (rule 4 of `lang.md` 1.3).
+    /// A `match` that gives data out of a proof of a proposition of several
+    /// constructors, or of fields that are not propositions, or a field of a
+    /// proof whose type is no proposition (rule 4 of `lang.md` 1.3).
     DATA_FROM_A_PROOF = 2045, "data taken out of a proof";
-    /// A function of `Natural` or of `Integer`, a claim, or `natural` or `integer` of an
-    /// operand, written by name where an operator writes it (`lang.md`
-    /// 2.12).
+    /// What the table gives, written by name (`lang.md` 2.12, 4.7): an
+    /// operation of the prelude where the table fills its instance, as
+    /// `Less(a, b)` at `u64` for `a < b`, a lambda that is one, an instance
+    /// of the table passed by name, `decide` of what an operator decides,
+    /// or `natural` or `integer` of an operand that is read so anyway.
     WRITE_THE_OPERATOR = 2046, "a name written where an operator is the spelling";
     /// An arithmetic goal that section 3.1 could not close.
     ARITHMETIC_HOLE_FAILS = 3001, "an arithmetic hole fails";

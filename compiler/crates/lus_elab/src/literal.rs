@@ -45,22 +45,92 @@ enum Waits {
 
 /// The literals whose integer type waited, each typed by what the rest of
 /// its definition fixed, or LUS2002 where nothing did (`lang.md` 2.3).
+///
+/// Where nothing runs, a literal whose type nothing fixed is a number: an
+/// `Integer` where it is negative, and a `Natural` otherwise; `m/n` of two
+/// digits is then the quotient of `Natural` (`lang.md` 2.11). The negative
+/// ones are typed first, so `-1 < 2` meets in `Integer` whichever literal
+/// comes first.
 pub(crate) fn settle<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, ()> {
-    for literal in ctx.take_deferred_literals() {
+    let literals = ctx.take_deferred_literals();
+    let (negative, others): (Vec<_>, Vec<_>) =
+        literals.into_iter().partition(|literal| literal.negative);
+    for literal in negative.into_iter().chain(others) {
         let was = ctx.enter_scope(literal.scope.clone());
         let origin = ctx.origin_of_expr(literal.expr);
-        let made = typed(
-            ctx,
-            (literal.expr, literal.digits, literal.negative),
-            &literal.expected,
-            Waits::No,
-        )
-        .and_then(|term| ctx.solve_for(origin, &literal.stands_for, term));
+        let made = number_where_nothing_runs(ctx, &literal, origin)
+            .and_then(|()| settled(ctx, &literal))
+            .and_then(|term| ctx.solve_for(origin, &literal.stands_for, term));
         ctx.enter_scope(was);
         made?;
     }
     // A binder an operation on those literals left out may be `Unit` now.
     crate::call::settle_units(ctx)
+}
+
+/// The literal that waited, typed at what its type is now.
+fn settled<'r>(ctx: &mut Ctx<'_, 'r>, literal: &DeferredLiteral<'r>) -> Elab<'r, TermId> {
+    // `m/n` of two digits waited as one literal: a `Part` where its type is
+    // one, and otherwise the quotient at its type (`lang.md` 2.11).
+    if crate::memory::is_fraction(ctx, literal.expr) {
+        return crate::expr::check(ctx, literal.expr, &literal.expected);
+    }
+    typed(
+        ctx,
+        (literal.expr, literal.digits, literal.negative),
+        &literal.expected,
+        Waits::No,
+    )
+}
+
+/// The type of a literal that stood where nothing runs, still an unknown at
+/// the end of its definition, made `Natural`, or `Integer` where the literal is
+/// negative (`lang.md` 2.11). A literal where the program runs keeps its
+/// unknown, which is LUS2002: there the width matters.
+fn number_where_nothing_runs<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    literal: &DeferredLiteral<'r>,
+    origin: Origin,
+) -> Elab<'r, ()> {
+    if !literal.erased || !matches!(ctx.force(&literal.expected)?, Value::Flex(..)) {
+        return Ok(());
+    }
+    let known = match literal.negative {
+        true => Known::PreludeInt,
+        false => Known::PreludeNat,
+    };
+    let Some(id) = ctx.cx().signature().builtins().type_con(known) else {
+        return Ok(());
+    };
+    let number = Value::TypeCon(id, lus_core::region::Thin::empty());
+    ctx.unify(origin, &number, &literal.expected)
+}
+
+/// `m/n` of two digits where its type is still an unknown and nothing runs:
+/// an unknown stands for it until the end of its definition, where it is a
+/// `Part` if anything tied it to one, as `1/2 + 1/3 < p` does, and otherwise
+/// the quotient of `Natural` (`lang.md` 2.11).
+///
+/// # Cost
+///
+/// One fresh unknown and one note on the context.
+///
+/// # Called by
+///
+/// `crate::operator::binary`.
+pub(crate) fn deferred_quotient<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    expr: ExprId,
+    expected: &Value<'r>,
+) -> Elab<'r, TermId> {
+    let lus_syntax::ast::Expr::Binary { lhs, .. } = ctx.expr(expr) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let lus_syntax::ast::Expr::Number(digits) = ctx.expr(lhs) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let origin = ctx.origin_of_expr(expr);
+    deferred(ctx, (expr, digits, false), expected, origin)
 }
 
 /// The literals that waited and whose type is fixed now, each typed at it;
@@ -86,13 +156,8 @@ pub(crate) fn settle_known<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, ()> {
         }
         let was = ctx.enter_scope(literal.scope.clone());
         let origin = ctx.origin_of_expr(literal.expr);
-        let made = typed(
-            ctx,
-            (literal.expr, literal.digits, literal.negative),
-            &literal.expected,
-            Waits::No,
-        )
-        .and_then(|term| ctx.solve_for(origin, &literal.stands_for, term));
+        let made = settled(ctx, &literal)
+            .and_then(|term| ctx.solve_for(origin, &literal.stands_for, term));
         ctx.enter_scope(was);
         made?;
     }
@@ -336,6 +401,7 @@ fn deferred<'r>(
         negative,
         expected: *expected,
         stands_for: value,
+        erased: ctx.stands_erased(),
     });
     Ok(node)
 }

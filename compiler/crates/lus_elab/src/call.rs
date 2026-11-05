@@ -984,6 +984,34 @@ fn match_with<'r>(
         }
         sequence.push((at, *written));
     }
+    // Two arguments that meet in one binder type still open follow the rule
+    // of mixed operands whichever comes first (`lang.md` 2.12): the type is
+    // the number they meet in before either is read against it.
+    if ctx.stands_erased() {
+        let mut groups: Vec<(lus_core::ids::MetaId, Value<'r>, Vec<ExprId>)> = Vec::new();
+        for (at, written) in &sequence {
+            let Some(binder) = list.get(*at).copied() else {
+                continue;
+            };
+            let ty = binder_type(ctx, binders, &metas, *at, binder)?;
+            let forced = ctx.force(&ty)?;
+            let Value::Flex(meta, _) = forced else {
+                continue;
+            };
+            match groups.iter_mut().find(|group| group.0 == meta) {
+                Some((_, _, exprs)) => exprs.push(written.expr),
+                None => groups.push((meta, forced, vec![written.expr])),
+            }
+        }
+        for (_, ty, exprs) in groups {
+            if exprs.len() < 2 {
+                continue;
+            }
+            if let Some(number) = crate::numbers::meeting_number(ctx, &exprs)? {
+                ctx.unify(origin, &number, &ty)?;
+            }
+        }
+    }
     for (at, written) in sequence {
         let Some(binder) = list.get(at).copied() else {
             return Err(ElabError::Core(CoreError::BadId));
@@ -1846,6 +1874,10 @@ pub fn apply_binders<'r>(
         types.push(ty);
         running_list.push(running);
     }
+    // A binder of a trait of operations at a number of the language, left
+    // out, takes the number's instance (`lang.md` 4.7), as in a call the
+    // program writes.
+    fill_from_table(ctx, binders, &list, &values, &left_out, origin, true)?;
     // A binder that is left out whose type is `Unit` at this call is
     // `.Unit` (`lang.md` 2.3): what an operation owes on one sign may be
     // nothing on the other (`lang.md` 2.11).
