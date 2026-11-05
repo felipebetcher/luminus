@@ -5607,7 +5607,10 @@ the expected type, and a binder of a trait of the table is filled, so
 Natural` and `fold(items, sum)` with `items` of `f64` check. The checker makes
 it the lambda over the binders of the expected type, `function (a, b) {
 Less(T = u64, order = …, a = a, b = b) }`, a call with every argument: no
-call is partial. A binder of the name that the expected type has no binder
+call is partial. Where the table fills the instance at a number, the name is
+the definition that instance holds there, as an operator is: `Accessible(Less,
+m)` with `m: Natural` is `Accessible(NaturalLess, m)`, so what reads the
+relation by its head, `Accessible` and 3.1, reads the number's own. A binder of the name that the expected type has no binder
 for is filled as a binder left out is, and a proposition among them that
 nothing fills is refused: `sum` at `u64` owes `Fits` and `Under`, so it fits
 `function (a: u64, b: u64, owes: (Fits(.Sum, a, b), Under(.Sum, a, b))) ->
