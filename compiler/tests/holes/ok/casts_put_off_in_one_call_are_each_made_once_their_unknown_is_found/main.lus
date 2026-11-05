@@ -1,0 +1,28 @@
+// `step` asks for `first` bounded by `group(n)` and for `row` of length
+// `group(n)`, and `caller` has both by `words`. `n` is found from `cells`, an
+// entry after them, so both casts along `whole` wait for it and are settled
+// in turn at the end of the call (lang.md 3.4). Settling `row` tries again
+// every equation that waited, the one of `within` among them: each value is
+// cast, and no equation of a type against its place is left unproved.
+
+group = function (n: Natural) -> Natural { natural_total_quotient(n + 63, 64) };
+
+external step: function (
+    n: Natural,
+    first: u64,
+    within: first < group(n),
+    row: ghost Array(u64, group(n)),
+    cells: ghost Array(u64, n),
+) -> u64;
+
+caller = function (
+    n: Natural,
+    words: u64,
+    whole: words == group(n),
+    first: u64,
+    within: natural(first) < natural(words),
+    row: ghost Array(u64, words),
+    cells: ghost Array(u64, n),
+) -> u64 {
+    step(first, within = within, row = row, cells = cells)
+};

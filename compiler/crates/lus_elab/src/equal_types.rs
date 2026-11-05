@@ -133,7 +133,9 @@ pub enum Settled<'r> {
 ///
 /// The scope is put back on every path, on an error as on success, so the
 /// context is as it was. The unknown that stood for the value is solved in every
-/// case that gives [`Settled::Done`].
+/// case that gives [`Settled::Done`]. The equation the cast held is taken back
+/// only where the cast was made: a cast that gives up, or stops with an error,
+/// lets it go again.
 ///
 /// # Called by
 ///
@@ -259,8 +261,11 @@ fn settle_in_scope<'r>(
         // value (`lang.md` 3.4).
         Cast::Stops(why) => {
             stands_as_written(ctx, &cast)?;
+            // No cast covers the equation, so it is the unifier's again, as
+            // where nothing was made: only a cast that was made takes it
+            // back.
             if let Some(mark) = cast.waiting {
-                ctx.forget_equation(mark);
+                ctx.release_equation(mark);
             }
             Err(ElabError::CastFailed(Box::new(CastFailure {
                 mismatch: cast.mismatch,
