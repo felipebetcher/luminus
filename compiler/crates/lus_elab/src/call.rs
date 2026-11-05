@@ -2872,6 +2872,25 @@ fn waits<'r>(
     arg: ExprId,
     binder: Binder,
 ) -> Elab<'r, bool> {
+    // An operation of the prelude named unapplied is the number's own
+    // definition once the number is known (`lang.md` 2.12): it waits while
+    // the type of the first binder of its function type is still open.
+    if crate::numbers::is_operation(ctx, arg) {
+        let ty = binder_type(ctx, binders, metas, at, binder)?;
+        let Value::Pi(closure, _) = ctx.force(&ty)? else {
+            return Ok(false);
+        };
+        let Some(first) = ctx
+            .cx()
+            .store()
+            .telescope(closure.telescope)
+            .and_then(|list| list.first().copied())
+        else {
+            return Ok(false);
+        };
+        let first = ctx.eval_in(&closure.env, first.ty)?;
+        return Ok(matches!(ctx.force(&first)?, Value::Flex(..)));
+    }
     if !takes_its_type(ctx, arg) {
         return Ok(false);
     }

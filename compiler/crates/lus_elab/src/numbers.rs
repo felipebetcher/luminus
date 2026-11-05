@@ -2099,6 +2099,25 @@ pub(crate) fn spelled_decide<'r>(ctx: &mut Ctx<'_, 'r>, call: ExprId, arg: ExprI
     }
 }
 
+/// Whether an expression names, unapplied, an operation of the prelude that
+/// reads an instance of its trait: `Less`, `sum` and their kin.
+///
+/// # Called by
+///
+/// `crate::call::waits`.
+pub(crate) fn is_operation<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> bool {
+    if !matches!(ctx.expr(expr), Expr::Name(_) | Expr::Path { .. }) {
+        return false;
+    }
+    let Some(global) = crate::names::global_named(ctx, expr) else {
+        return false;
+    };
+    let builtins = ctx.cx().signature().builtins();
+    GENERIC
+        .iter()
+        .any(|(known, _, _)| builtins.global(*known) == Some(global))
+}
+
 /// The number's own definition that an operation of the prelude, named
 /// unapplied where a function of that number is expected, stands for:
 /// `Less` where a function of two `Natural` is expected is `NaturalLess`, as
