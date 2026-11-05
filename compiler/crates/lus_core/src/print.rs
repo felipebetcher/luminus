@@ -575,32 +575,126 @@ struct OperatorCall {
     numbers: bool,
 }
 
+/// Where the two operands of a call an operator stands for are among its
+/// arguments.
+#[derive(Clone, Copy)]
+enum Operands {
+    /// After this many arguments, the keys of the number; a proof the
+    /// operator owes follows them.
+    At(usize),
+    /// The last two, after the type or the keys.
+    Last,
+}
+
 /// The functions and the claims an operator stands for: the operator,
-/// whether they are of `Natural` or `Integer`, and whether the two operands are the
-/// first arguments, where a proof the operator owes follows them, or the
-/// last ones, after the type or the keys.
-const OPERATORS: [(Known, Operator, bool, bool); 21] = [
-    (Known::PreludeAdd, Operator::Add, true, false),
-    (Known::PreludeIntAdd, Operator::Add, true, false),
-    (Known::PreludeExactSub, Operator::Sub, true, true),
-    (Known::PreludeIntSub, Operator::Sub, true, false),
-    (Known::PreludeMul, Operator::Mul, true, false),
-    (Known::PreludeIntMul, Operator::Mul, true, false),
-    (Known::PreludeExactDiv, Operator::Div, true, true),
-    (Known::PreludeIntExactDiv, Operator::Div, true, true),
-    (Known::PreludeExactRem, Operator::Rem, true, true),
-    (Known::PreludeIntExactRem, Operator::Rem, true, true),
-    (Known::PreludeLt, Operator::Less, true, false),
-    (Known::PreludeIntLt, Operator::Less, true, false),
-    (Known::PreludeLe, Operator::AtMost, true, false),
-    (Known::PreludeIntLe, Operator::AtMost, true, false),
-    (Known::MachineLess, Operator::Less, false, false),
-    (Known::MachineLessEqual, Operator::AtMost, false, false),
-    (Known::FloatsBefore, Operator::Less, false, false),
-    (Known::FloatsNotAfter, Operator::AtMost, false, false),
-    (Known::MemoryPartLt, Operator::Less, false, false),
-    (Known::MemoryPartLe, Operator::AtMost, false, false),
-    (Known::FloatsSame, Operator::Equal, false, false),
+/// whether they are of `Natural` or `Integer`, and where the operands are.
+/// Each number's own definitions are named only so the checker finds them,
+/// and a message writes the operator in their place (`lang.md` 2.12).
+const OPERATORS: [(Known, Operator, bool, Operands); 23] = [
+    (Known::PreludeAdd, Operator::Add, true, Operands::At(0)),
+    (Known::PreludeIntAdd, Operator::Add, true, Operands::At(0)),
+    (Known::PreludeExactSub, Operator::Sub, true, Operands::At(0)),
+    (Known::PreludeIntSub, Operator::Sub, true, Operands::At(0)),
+    (Known::PreludeMul, Operator::Mul, true, Operands::At(0)),
+    (Known::PreludeIntMul, Operator::Mul, true, Operands::At(0)),
+    (Known::PreludeExactDiv, Operator::Div, true, Operands::At(0)),
+    (
+        Known::PreludeIntExactDiv,
+        Operator::Div,
+        true,
+        Operands::At(0),
+    ),
+    (Known::PreludeExactRem, Operator::Rem, true, Operands::At(0)),
+    (
+        Known::PreludeIntExactRem,
+        Operator::Rem,
+        true,
+        Operands::At(0),
+    ),
+    (Known::PreludeLt, Operator::Less, true, Operands::At(0)),
+    (Known::PreludeIntLt, Operator::Less, true, Operands::At(0)),
+    (Known::PreludeLe, Operator::AtMost, true, Operands::At(0)),
+    (Known::PreludeIntLe, Operator::AtMost, true, Operands::At(0)),
+    (Known::MachineLess, Operator::Less, false, Operands::Last),
+    (
+        Known::MachineLessEqual,
+        Operator::AtMost,
+        false,
+        Operands::Last,
+    ),
+    (Known::FloatsBefore, Operator::Less, false, Operands::Last),
+    (
+        Known::FloatsNotAfter,
+        Operator::AtMost,
+        false,
+        Operands::Last,
+    ),
+    (Known::MemoryPartLt, Operator::Less, false, Operands::Last),
+    (Known::MemoryPartLe, Operator::AtMost, false, Operands::Last),
+    (Known::FloatsSame, Operator::Equal, false, Operands::Last),
+    (Known::MemoryPartSum, Operator::Add, false, Operands::At(0)),
+    (Known::MemoryPartOf, Operator::Mul, false, Operands::At(0)),
+];
+
+/// The externs of an operator whose call gives the value and its equation,
+/// `(sum, same)`: the operator stands for the first field of the call, and
+/// the operands follow the keys (`lang.md` 2.12).
+const FIELD_OPERATORS: [(Known, Operator, usize); 9] = [
+    (Known::MachineAddExact, Operator::Add, 2),
+    (Known::MachineSubExact, Operator::Sub, 2),
+    (Known::MachineMulExact, Operator::Mul, 2),
+    (Known::MachineDivExact, Operator::Div, 2),
+    (Known::MachineRemExact, Operator::Rem, 2),
+    (Known::FloatsSum, Operator::Add, 1),
+    (Known::FloatsDifference, Operator::Sub, 1),
+    (Known::FloatsProduct, Operator::Mul, 1),
+    (Known::FloatsQuotient, Operator::Div, 1),
+];
+
+/// The functions of the prelude that read an instance of the trait of their
+/// operation, `Less(T, order, a, b)` and `sum(T, addition, a, b, owes)`. At
+/// an instance the table gives each is the operator itself (`lang.md` 2.12,
+/// 4.7).
+const TRAIT_OPERATORS: [(Known, Operator); 7] = [
+    (Known::PreludeLess, Operator::Less),
+    (Known::PreludeLessOrEqual, Operator::AtMost),
+    (Known::PreludeSum, Operator::Add),
+    (Known::PreludeDifference, Operator::Sub),
+    (Known::PreludeProduct, Operator::Mul),
+    (Known::PreludeQuotient, Operator::Div),
+    (Known::PreludeRemainderOf, Operator::Rem),
+];
+
+/// The instances the table gives (`lang.md` 4.7): a global, or a function of
+/// the keys of the number applied to them.
+const TABLE_INSTANCES: [Known; 27] = [
+    Known::PreludeNatOrder,
+    Known::PreludeNatAddition,
+    Known::PreludeNatSubtraction,
+    Known::PreludeNatMultiplication,
+    Known::PreludeNatDivision,
+    Known::PreludeNatRemainder,
+    Known::PreludeIntOrder,
+    Known::PreludeIntAddition,
+    Known::PreludeIntSubtraction,
+    Known::PreludeIntMultiplication,
+    Known::PreludeIntDivision,
+    Known::PreludeIntRemainder,
+    Known::MemoryPartOrder,
+    Known::MemoryPartAddition,
+    Known::MemoryPartMultiplication,
+    Known::MachineOrder,
+    Known::MachineDecidableOrder,
+    Known::MachineDecidableEquality,
+    Known::MachineAddition,
+    Known::MachineSubtraction,
+    Known::MachineMultiplication,
+    Known::MachineDivision,
+    Known::MachineRemainder,
+    Known::FloatsAddition,
+    Known::FloatsSubtraction,
+    Known::FloatsMultiplication,
+    Known::FloatsDivision,
 ];
 
 /// How many renamings the printer follows from one name to what it renames.
@@ -861,7 +955,12 @@ impl<'a> Printer<'a> {
             {
                 self.term(base, Place::Head, next);
             }
-            Term::Proj(base, _, name) => {
+            Term::Proj(base, field, name) => {
+                // The first field of the call of an operator's extern is
+                // the operator (`lang.md` 2.12).
+                if field == 0 && self.field_operator(base, place, next) {
+                    return;
+                }
                 self.term(base, Place::Head, next);
                 let field = (self.names)(name);
                 let _ = write!(self.out, ".{field}");
@@ -1124,6 +1223,47 @@ impl<'a> Printer<'a> {
         let Some(call) = self.operator_call(fun, &args) else {
             return false;
         };
+        self.write_operator(call, place, depth);
+        true
+    }
+
+    /// Writes the first field of the call `base` as the operator its extern
+    /// stands for, `a + b` for `machine_integer_sum(a, b, ..).sum` (`lang.md`
+    /// 2.12). False, and nothing written, for any other base.
+    fn field_operator(&mut self, base: TermId, place: Place, depth: u32) -> bool {
+        if !self.writes_operators(base) {
+            return false;
+        }
+        let Some(Term::App(fun, args)) = self.store.term(base) else {
+            return false;
+        };
+        let Some(Term::Global(id)) = self.store.term(fun) else {
+            return false;
+        };
+        let builtins = self.signature.builtins();
+        let Some((_, op, at)) = FIELD_OPERATORS
+            .into_iter()
+            .find(|(known, ..)| builtins.global(*known) == Some(id))
+        else {
+            return false;
+        };
+        let args = self.store.terms(args);
+        let rhs = at.checked_add(1).and_then(|next| args.get(next)).copied();
+        let (Some(lhs), Some(rhs)) = (args.get(at).copied(), rhs) else {
+            return false;
+        };
+        let call = OperatorCall {
+            op,
+            operands: [lhs, rhs],
+            numbers: false,
+        };
+        self.write_operator(call, place, depth);
+        true
+    }
+
+    /// Writes `call` as its operator, in `{ }` where what stands around it
+    /// would bind otherwise (`lang.md` 2.12).
+    fn write_operator(&mut self, call: OperatorCall, place: Place, depth: u32) {
         let grouped = match place {
             Place::Head => true,
             Place::Operand(Around {
@@ -1159,7 +1299,6 @@ impl<'a> Printer<'a> {
         if grouped {
             self.out.push_str(" }");
         }
-        true
     }
 
     /// How an operand of an operator on numbers stands, given the other
@@ -1214,17 +1353,17 @@ impl<'a> Printer<'a> {
                 ..equal
             });
         }
-        let two = |first: bool| -> Option<[TermId; 2]> {
-            let at = match first {
-                true => 0,
-                false => args.len().checked_sub(2)?,
+        let two = |operands: Operands| -> Option<[TermId; 2]> {
+            let at = match operands {
+                Operands::At(at) => at,
+                Operands::Last => args.len().checked_sub(2)?,
             };
             Some([*args.get(at)?, *args.get(at.checked_add(1)?)?])
         };
         // `Equal(T, a, b)` is of numbers where `T` is one; `==` of two
         // addresses is the equation of their numbers.
         if is(Known::PreludeEq) {
-            let operands = two(false)?;
+            let operands = two(Operands::Last)?;
             let numbers = args.first().is_some_and(|ty| self.is_number_type(*ty));
             let addresses = operands.map(|operand| self.address_of(operand));
             let operands = match addresses {
@@ -1237,12 +1376,43 @@ impl<'a> Printer<'a> {
                 numbers: numbers && addresses.iter().all(Option::is_none),
             });
         }
-        let (_, op, numbers, first) = OPERATORS.into_iter().find(|(known, ..)| is(*known))?;
+        // `Less(T, order, a, b)` and `sum(T, addition, a, b, owes)` at an
+        // instance the table gives are the operator of `T`.
+        if let Some((_, op)) = TRAIT_OPERATORS.into_iter().find(|(known, _)| is(*known)) {
+            let [ty, instance, ..] = args else {
+                return None;
+            };
+            if !self.table_instance(*instance) {
+                return None;
+            }
+            return Some(OperatorCall {
+                op,
+                operands: two(Operands::At(2))?,
+                numbers: self.is_number_type(*ty),
+            });
+        }
+        let (_, op, numbers, operands) = OPERATORS.into_iter().find(|(known, ..)| is(*known))?;
         Some(OperatorCall {
             op,
-            operands: two(first)?,
+            operands: two(operands)?,
             numbers,
         })
+    }
+
+    /// Whether a term is an instance the table gives: one of its globals,
+    /// or one of them applied to the keys of the number (`lang.md` 4.7).
+    fn table_instance(&self, term: TermId) -> bool {
+        let head = match self.store.term(term) {
+            Some(Term::App(fun, _)) => fun,
+            _ => term,
+        };
+        let Some(Term::Global(id)) = self.store.term(head) else {
+            return false;
+        };
+        let builtins = self.signature.builtins();
+        TABLE_INSTANCES
+            .into_iter()
+            .any(|known| builtins.global(known) == Some(id))
     }
 
     /// Whether a term is an operator of arithmetic on numbers.
@@ -2339,6 +2509,74 @@ mod tests {
     fn an_id_the_store_does_not_hold_prints_instead_of_panicking() {
         let builder = Builder::new();
         assert_eq!(builder.print(TermId::new(0)), "<term #0>");
+    }
+
+    /// A global of the table of the library, of no type that matters here.
+    fn known(builder: &mut Builder, qualified: &str) -> TermId {
+        let sort = builder.sort();
+        let (_, name) = qualified.split_once('.').unwrap_or(("", qualified));
+        let id = builder.declare(name, sort);
+        builder.note_known(id, qualified);
+        builder.global(id)
+    }
+
+    fn with_operators(builder: &Builder, term: TermId) -> String {
+        let options = PrintOptions {
+            operators: true,
+            ..PrintOptions::default()
+        };
+        builder.print_with(term, options)
+    }
+
+    #[test]
+    fn each_numbers_own_definitions_print_as_their_operator() {
+        let mut b = Builder::new();
+        let (one, two) = (b.nat_lit(1), b.nat_lit(2));
+        let part_sum = known(&mut b, "memory.part_sum");
+        let sum = b.app(part_sum, &[one, two]);
+        assert_eq!(with_operators(&b, sum), "1 + 2");
+        // A function by recursion, shown before it unfolds.
+        let at_most = known(&mut b, "prelude.NaturalLessOrEqual");
+        let claim = b.app(at_most, &[one, two]);
+        assert_eq!(with_operators(&b, claim), "1 <= 2");
+        // `Not(Same(precision, a, b))` is `a != b`.
+        let same = known(&mut b, "floats.Same");
+        let precision = b.nat_lit(0);
+        let equal = b.app(same, &[precision, one, two]);
+        let not = known(&mut b, "prelude.Not");
+        let unequal = b.app(not, &[equal]);
+        assert_eq!(with_operators(&b, unequal), "1 != 2");
+        // Off, the names stand.
+        assert_eq!(b.print(sum), "part_sum(1, 2)");
+    }
+
+    #[test]
+    fn the_first_field_of_the_call_of_an_operators_extern_is_the_operator() {
+        let mut b = Builder::new();
+        let (one, two, key) = (b.nat_lit(1), b.nat_lit(2), b.nat_lit(0));
+        let extern_sum = known(&mut b, "machine.machine_integer_sum");
+        let call = b.app(extern_sum, &[key, key, one, two, key, key]);
+        let value = b.proj(call, 0, "sum");
+        assert_eq!(with_operators(&b, value), "1 + 2");
+        // The equation is no operator.
+        let same = b.proj(call, 1, "same");
+        assert!(with_operators(&b, same).ends_with(".same"));
+    }
+
+    #[test]
+    fn a_function_of_a_trait_at_an_instance_of_the_table_is_the_operator() {
+        let mut b = Builder::new();
+        let (one, two, key) = (b.nat_lit(1), b.nat_lit(2), b.nat_lit(0));
+        let ty = b.sort();
+        let less = known(&mut b, "prelude.Less");
+        let order_of = known(&mut b, "machine.order_of_machine_integer");
+        let order = b.app(order_of, &[key, key]);
+        let claim = b.app(less, &[ty, order, one, two]);
+        assert_eq!(with_operators(&b, claim), "1 < 2");
+        // At an instance the table does not give, the call stands.
+        let other = known(&mut b, "prelude.order_of_mine");
+        let claim = b.app(less, &[ty, other, one, two]);
+        assert!(!with_operators(&b, claim).contains('<'));
     }
 
     #[test]
