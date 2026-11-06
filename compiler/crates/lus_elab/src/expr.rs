@@ -728,7 +728,8 @@ pub fn owed_cast<'r>(
 /// into the equations the checker makes, and by the time the cast is settled
 /// no one of those places can be found again. The unknown is in all of them,
 /// so solving it once puts the value, or the cast around it, everywhere it
-/// belongs.
+/// belongs. Nothing else solves it: an equation that meets it meanwhile waits,
+/// and is checked against the value once it is in.
 fn defer<'r>(
     ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
@@ -738,7 +739,7 @@ fn defer<'r>(
     mismatch: Box<Mismatch<'r>>,
     waiting: Option<u32>,
 ) -> Elab<'r, TermId> {
-    let (stands_for, value) = ctx.fresh_term_meta(expected, origin)?;
+    let (stands_for, value) = ctx.fresh_put_off_meta(expected, origin)?;
     ctx.defer_cast(DeferredCast {
         scope: ctx.scope(),
         origin,

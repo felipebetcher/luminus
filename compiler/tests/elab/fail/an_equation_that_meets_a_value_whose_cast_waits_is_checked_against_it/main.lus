@@ -1,0 +1,28 @@
+// `at = buffer` takes a cast along `whole`, which waits for `n`, found from
+// `table` (lang.md 3.4). `same = .Reflexivity` asks `at == spare` before the
+// cast is made. What stands at `at` is the cast of `buffer` and nothing else,
+// so that equation is checked against it once it is made, and fails: `spare`
+// does not take the place of `buffer`.
+
+(Pointer) = std.memory;
+
+group = function (n: Natural) -> Natural { natural_total_quotient(n + 63, 64) };
+
+external fill: function (
+    n: Natural,
+    at: Pointer(Array(u64, group(n))),
+    table: Pointer(Array(u64, n)),
+    spare: Pointer(Array(u64, group(n))),
+    same: at == spare,
+) -> u64;
+
+caller = function (
+    n: Natural,
+    words: u64,
+    whole: words == group(n),
+    buffer: Pointer(Array(u64, words)),
+    table: Pointer(Array(u64, n)),
+    spare: Pointer(Array(u64, group(n))),
+) -> u64 {
+    fill(at = buffer, table, spare, same = .Reflexivity)   //~ ERROR LUS2001
+};

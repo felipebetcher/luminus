@@ -596,7 +596,8 @@ pub struct DeferredCast<'r> {
     /// The term as it was inferred, which is the one a cast would wrap.
     pub term: TermId,
     /// The unknown that stands for the value meanwhile, applied to the binders
-    /// in scope.
+    /// in scope. Only the value or its cast solves it
+    /// ([`Ctx::fresh_put_off_meta`]).
     pub stands_for: Value<'r>,
     /// The type the value has.
     pub found: Value<'r>,
@@ -643,7 +644,7 @@ pub struct DeferredLiteral<'r> {
     /// The type its place asks for.
     pub expected: Value<'r>,
     /// The unknown that stands for it meanwhile, applied to the binders in
-    /// scope.
+    /// scope. Only the literal solves it ([`Ctx::fresh_put_off_meta`]).
     pub stands_for: Value<'r>,
     /// Whether it stands where nothing runs: there a type that nothing
     /// fixed is `Natural`, or `Integer` for a negative literal, at the end
@@ -4303,14 +4304,42 @@ impl<'s, 'r> Ctx<'s, 'r> {
     ///
     /// # Called by
     ///
-    /// `crate::expr::defer`, `crate::expr::constant`,
-    /// `crate::expr::computed_value`, `crate::literal::deferred`.
+    /// [`Ctx::fresh_put_off_meta`], `crate::expr::constant`,
+    /// `crate::expr::computed_value`.
     pub fn fresh_term_meta(
         &mut self,
         ty: &Value<'r>,
         origin: Origin,
     ) -> Elab<'r, (TermId, Value<'r>)> {
         self.meta_in_scope(ty, origin, true)
+    }
+
+    /// The same, for a value the source wrote whose term is put off: a value
+    /// whose cast of `lang.md` 3.4 waits for its two types, or a literal
+    /// whose integer type waits (2.11). The unknown stands for that value
+    /// and for nothing else, so only [`Ctx::solve_for`] solves it. An
+    /// equation that would solve it waits for it instead, and a hole is not
+    /// decided in its place: what goes in is the value or its cast, and the
+    /// equation is then checked against it.
+    ///
+    /// # Cost
+    ///
+    /// As [`Ctx::fresh_meta`], and one insertion in the set of reserved
+    /// unknowns of the unifier.
+    ///
+    /// # Called by
+    ///
+    /// `crate::expr::defer`, `crate::literal::deferred`.
+    pub fn fresh_put_off_meta(
+        &mut self,
+        ty: &Value<'r>,
+        origin: Origin,
+    ) -> Elab<'r, (TermId, Value<'r>)> {
+        let (node, value) = self.fresh_term_meta(ty, origin)?;
+        if let Value::Flex(meta, _) = value {
+            self.unifier.reserve(meta);
+        }
+        Ok((node, value))
     }
 
     /// A type of the scope as a closed type: the `Pi` over the binders of an
@@ -5076,8 +5105,11 @@ impl<'s, 'r> Ctx<'s, 'r> {
 
     fn decide_hole_turns(&mut self, meta: MetaId, rec: u32) -> Elab<'r, bool> {
         loop {
+            // An unknown that stands for a value put off is no hole: the
+            // value the source wrote goes in there ([`Ctx::solve_for`]).
             if self.cx.metas().is_solved(meta)
                 || self.cx.metas().mode(meta) != Some(MetaMode::Erased)
+                || self.unifier.is_reserved(meta)
             {
                 return Ok(false);
             }
@@ -5407,12 +5439,12 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// the source wrote and its value is not written out again.
     ///
     /// It is one equation like any other, so the unifier does the renaming and
-    /// the scope check. An unknown that another equation already gave a value
-    /// is left with it: the two stand for one and the same value of the
-    /// source, and the error of the definition is not this one. The solution
-    /// may decide an equation that waited on it, and one it decides false is
-    /// the error of the definition: the type of a value against its place,
-    /// held by a cast that was not made, is one.
+    /// the scope check. The unknown was made with [`Ctx::fresh_put_off_meta`],
+    /// so nothing solved it before: an equation that would have solved it
+    /// waited for it instead. The solution tries each such equation again, and
+    /// one the value does not meet is the error of the definition, as it would
+    /// be had the value been in from the start. So the term holds the value
+    /// the source wrote, or its cast, and never another value an equation gave.
     ///
     /// # Cost
     ///
@@ -5422,7 +5454,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
     /// # Called by
     ///
     /// `crate::equal_types::settle_in_scope`,
-    /// `crate::equal_types::stands_as_written`, `crate::literal::settle`.
+    /// `crate::equal_types::stands_as_written`, `crate::literal::settle`,
+    /// `crate::literal::settle_known`.
     pub fn solve_for(
         &mut self,
         origin: Origin,
@@ -5443,14 +5476,12 @@ impl<'s, 'r> Ctx<'s, 'r> {
                 self.eval_in(&env, term)?
             }
         };
-        match self.unify(origin, &value, stands_for) {
-            Ok(()) => Ok(()),
-            Err(ElabError::Mismatch(_)) => match self.unifier.failed() {
-                Some(failed) => Err(ElabError::Mismatch(failed)),
-                None => Ok(()),
-            },
-            Err(other) => Err(other),
+        // The value is in: the unknown is the unifier's to solve, with this
+        // value.
+        if let Value::Flex(meta, _) = stands_for {
+            self.unifier.unreserve(*meta);
         }
+        self.unify(origin, &value, stands_for)
     }
 
     /// The value as written of the local constant `term` names, when it

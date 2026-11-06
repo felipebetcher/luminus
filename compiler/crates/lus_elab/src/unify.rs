@@ -12,6 +12,12 @@
 //! force where it was made ([`Unifier::made_runtime`]), because a value that
 //! rests on what a branch taught is not the value that runs.
 //!
+//! A meta that stands for a value the source wrote, whose term is put off, is
+//! solved by no comparison ([`Unifier::reserve`]). An equation that would
+//! solve it waits on it, and is tried again once the value is in, so a value
+//! it does not meet is its error and never a value put in place of the one
+//! written.
+//!
 //! The end of a definition runs a fixed-point pass, takes the pinned step of `lang.md` 2.3, asks the
 //! [`HoleSolver`] about every unsolved erased meta, and then reports the first
 //! error that is left. An equation that only waits is no error of its own:
@@ -19,7 +25,7 @@
 
 mod rename;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use lus_core::conv::{Conv, ConvAt, ConvMode, FlexHandler, Step, convert_in};
@@ -329,6 +335,10 @@ impl<'r> From<Failed<'r>> for EndError<'r> {
 /// finds false is kept in `failed`, and every pass after gives its error
 /// again, so the definition ends with it whatever a caller did with the
 /// error the first time.
+///
+/// A meta in `reserved` is solved by no comparison and decided as no hole: an
+/// equation that would solve it waits on it, and is tried again once
+/// [`crate::ctx::Ctx::solve_for`] takes it out of the set and solves it.
 #[derive(Clone, Default)]
 pub struct Unifier<'r> {
     postponed: Vec<Postponed<'r>>,
@@ -354,6 +364,13 @@ pub struct Unifier<'r> {
     /// would otherwise lose an equation that does not hold, and the value
     /// would stand at its place with no cast (`lang.md` 3.4).
     failed: Option<Box<Mismatch<'r>>>,
+    /// The metas that stand for a value the source wrote whose term is put
+    /// off: a cast of `lang.md` 3.4 that waits, or a literal whose type
+    /// waits (2.11). Another equation that gave one a value would put that
+    /// value where the source wrote its own. It is shared with the copies a
+    /// checkpoint takes, and copied only where a meta goes in or out while
+    /// one holds it.
+    reserved: Rc<BTreeSet<MetaId>>,
 }
 
 impl<'r> Unifier<'r> {
@@ -382,6 +399,7 @@ impl<'r> Unifier<'r> {
             runtime: Rc::default(),
             reported: Vec::new(),
             failed: None,
+            reserved: Rc::default(),
         }
     }
 
@@ -390,8 +408,8 @@ impl<'r> Unifier<'r> {
     ///
     /// # Cost
     ///
-    /// Empties the waiting equations, the announced metas and the reported ones:
-    /// linear in what they hold.
+    /// Empties the waiting equations, the announced metas, the reported ones
+    /// and the reserved ones: linear in what they hold.
     ///
     /// # Called by
     ///
@@ -402,6 +420,7 @@ impl<'r> Unifier<'r> {
         self.runtime = Rc::default();
         self.reported.clear();
         self.failed = None;
+        self.reserved = Rc::default();
     }
 
     /// Notes where a `Runtime` meta was made. The elaborator calls this for
@@ -469,7 +488,7 @@ impl<'r> Unifier<'r> {
         };
         let mut equation = equation;
         self.made = None;
-        let mut solver = Solver::new(&self.runtime);
+        let mut solver = Solver::new(&self.runtime, &self.reserved);
         Read::begin(cx);
         let answer = convert_in(
             cx,
@@ -529,8 +548,9 @@ impl<'r> Unifier<'r> {
     /// the elaborator made gives its unknown that term: reading the value
     /// back would walk every part it shares with another as often as it is
     /// shared. False, with nothing done, where the unknown is solved, stands
-    /// under a spine, is read at run time, or the term names a level its
-    /// scope does not keep; the caller then compares the two.
+    /// under a spine, is read at run time, stands for a value put off, or the
+    /// term names a level its scope does not keep; the caller then compares
+    /// the two.
     ///
     /// # Cost
     ///
@@ -555,7 +575,7 @@ impl<'r> Unifier<'r> {
         if !spine.is_empty()
             || cx.metas().lookup(meta).is_some()
             || cx.metas().has_solution(meta)
-            || !Solver::new(&self.runtime).may_solve(cx, meta)
+            || !Solver::new(&self.runtime, &self.reserved).may_solve(cx, meta)
         {
             return Ok(false);
         }
@@ -671,7 +691,12 @@ impl<'r> Unifier<'r> {
         while index < cx.metas().count() {
             let meta = MetaId::new(index);
             index = index.saturating_add(1);
-            if cx.metas().is_solved(meta) || cx.metas().mode(meta) != Some(MetaMode::Erased) {
+            // A meta that stands for a value put off is no hole: the value
+            // the source wrote goes in there, and one still out is reported.
+            if cx.metas().is_solved(meta)
+                || cx.metas().mode(meta) != Some(MetaMode::Erased)
+                || self.reserved.contains(&meta)
+            {
                 continue;
             }
             if holes.solve(cx, levels, meta)? {
@@ -765,17 +790,51 @@ impl<'r> Unifier<'r> {
         self.postponed.iter().any(|equation| equation.mark == mark)
     }
 
-    /// The error of the waiting equation a pass found false, when one was.
+    /// Keeps a meta for the value the source wrote whose term is put off: no
+    /// comparison solves it, and no hole is decided in its place, until
+    /// [`Unifier::unreserve`].
     ///
     /// # Cost
     ///
-    /// A copy of the error.
+    /// One insertion in an ordered set, and a copy of the set where a
+    /// checkpoint holds it.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx::fresh_put_off_meta`.
+    pub fn reserve(&mut self, meta: MetaId) {
+        Rc::make_mut(&mut self.reserved).insert(meta);
+    }
+
+    /// Gives a reserved meta back to the comparisons: the value it stood for
+    /// is in, and the next comparison solves it with that value.
+    ///
+    /// # Cost
+    ///
+    /// One removal from an ordered set, and a copy of the set where a
+    /// checkpoint holds it.
     ///
     /// # Called by
     ///
     /// `crate::ctx::Ctx::solve_for`.
-    pub fn failed(&self) -> Option<Box<Mismatch<'r>>> {
-        self.failed.clone()
+    pub fn unreserve(&mut self, meta: MetaId) {
+        if self.reserved.contains(&meta) {
+            Rc::make_mut(&mut self.reserved).remove(&meta);
+        }
+    }
+
+    /// Whether a meta stands for a value put off, which nothing but that
+    /// value solves.
+    ///
+    /// # Cost
+    ///
+    /// One lookup in an ordered set.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx::decide_hole_turns`.
+    pub fn is_reserved(&self, meta: MetaId) -> bool {
+        self.reserved.contains(&meta)
     }
 
     /// Takes back one equation that waits.
@@ -937,7 +996,7 @@ impl<'r> Unifier<'r> {
                     continue;
                 }
                 let held = equation.held;
-                let mut solver = Solver::new(&self.runtime);
+                let mut solver = Solver::new(&self.runtime, &self.reserved);
                 let saved = cx.swap_defs(equation.defs.clone());
                 Read::begin(cx);
                 let answer = convert_in(
@@ -1267,25 +1326,36 @@ struct Solver<'a, 'r> {
     solved: bool,
     /// Where each `Runtime` meta of the definition was made.
     runtime: &'a BTreeMap<MetaId, SavedDefs<'r>>,
+    /// The metas that stand for a value put off, which no comparison solves.
+    reserved: &'a BTreeSet<MetaId>,
 }
 
 impl<'a, 'r> Solver<'a, 'r> {
     /// A handler that has solved nothing yet.
-    fn new(runtime: &'a BTreeMap<MetaId, SavedDefs<'r>>) -> Solver<'a, 'r> {
+    fn new(
+        runtime: &'a BTreeMap<MetaId, SavedDefs<'r>>,
+        reserved: &'a BTreeSet<MetaId>,
+    ) -> Solver<'a, 'r> {
         Solver {
             solved: false,
             runtime,
+            reserved,
         }
     }
 
     /// True when this meta may be solved where the comparison stands.
     ///
-    /// An `Erased` meta always may: its solution is checked by the core where
-    /// it stands and never runs. A `Runtime` one may only under the local
-    /// definitions that were in force where it was made (`lang.md` 2.3), so
-    /// leaving a branch is fine and entering one is not. One nobody announced
-    /// may only when no definition is in force at all.
+    /// A meta that stands for a value put off never may: only that value
+    /// solves it, and the equation waits for it. An `Erased` meta otherwise
+    /// always may: its solution is checked by the core where it stands and
+    /// never runs. A `Runtime` one may only under the local definitions that
+    /// were in force where it was made (`lang.md` 2.3), so leaving a branch is
+    /// fine and entering one is not. One nobody announced may only when no
+    /// definition is in force at all.
     fn may_solve(&self, cx: &Cx<'r>, meta: MetaId) -> bool {
+        if self.reserved.contains(&meta) {
+            return false;
+        }
         if cx.metas().mode(meta) != Some(MetaMode::Runtime) {
             return true;
         }
@@ -1604,7 +1674,8 @@ mod tests {
         let ty = eval(&cx, &Env::empty(), fun_ty).unwrap_or(Value::Integer(IntegerType::U64, 0));
         let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
         let nowhere = BTreeMap::new();
-        let mut solver = Solver::new(&nowhere);
+        let none = BTreeSet::new();
+        let mut solver = Solver::new(&nowhere, &none);
         let at = ConvAt {
             depth: Lvl(0),
             mode: ConvMode::Full,
@@ -1640,7 +1711,8 @@ mod tests {
         let ty = Value::TypeCon(p.nat, Thin::empty());
         let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
         let nowhere = BTreeMap::new();
-        let mut solver = Solver::new(&nowhere);
+        let none = BTreeSet::new();
+        let mut solver = Solver::new(&nowhere, &none);
         let at = ConvAt {
             depth: Lvl(1),
             mode: ConvMode::Full,

@@ -1,0 +1,9 @@
+error[LUS2001]: type mismatch: expected `cast(value = buffer)`, found `spare`
+  --> compiler/tests/elab/fail/an_equation_that_meets_a_value_whose_cast_waits_is_checked_against_it/main.lus:27:30
+   |
+27 |     fill(at = buffer, table, spare, same = .Reflexivity)   //~ ERROR LUS2001
+   |                              ^^^^^
+   = expected: cast(value = buffer)
+   = found: spare
+   = difference: at = the whole type, expected = cast(Pointer(Array(u64, words)), Pointer(Array(u64, group(n))), ap(function (_: Natural) { Pointer(Array(u64, _)); }, natural(words), group(n), _), buffer), found = spare
+1 error

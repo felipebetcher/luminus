@@ -393,7 +393,7 @@ fn deferred<'r>(
     expected: &Value<'r>,
     origin: Origin,
 ) -> Elab<'r, TermId> {
-    let (node, value) = ctx.fresh_term_meta(expected, origin)?;
+    let (node, value) = ctx.fresh_put_off_meta(expected, origin)?;
     ctx.defer_literal(DeferredLiteral {
         scope: ctx.scope(),
         expr,
