@@ -350,6 +350,40 @@ fn rename_at<'r>(
     Ok(made)
 }
 
+/// When `left` and `right` are one definition, or copies of one, the levels
+/// they stand at that are not the same: for each own level of the
+/// definition, the level each of them renames it to. Equal there, the two
+/// are one term (`lang.md` 1.4). `None` when they are two definitions.
+///
+/// # Cost
+///
+/// A lookup of each in the copies of the signature, and one pass over the
+/// own levels of the definition.
+pub fn one_definition(
+    signature: &Signature,
+    left: GlobalId,
+    right: GlobalId,
+) -> Option<Vec<(LevelId, LevelId)>> {
+    if left == right {
+        return Some(Vec::new());
+    }
+    let (one, other) = (signature.instance(left), signature.instance(right));
+    if signature.base_of(left) != signature.base_of(right) {
+        return None;
+    }
+    let renamed = |instance: Option<&Instance>, level: LevelId| {
+        instance
+            .and_then(|instance| instance.levels.iter().find(|&&(from, _)| from == level))
+            .map_or(level, |&(_, to)| to)
+    };
+    let own = one.or(other)?.levels.iter().map(|&(from, _)| from);
+    Some(
+        own.map(|level| (renamed(one, level), renamed(other, level)))
+            .filter(|(mine, theirs)| mine != theirs)
+            .collect(),
+    )
+}
+
 /// True when the edges of `graph` from `first_edge` on close a cycle through
 /// a `<` (`lang.md` 1.4), the lowest level among its levels. Every level of
 /// such a cycle that misses the lowest level is reached from the end of one

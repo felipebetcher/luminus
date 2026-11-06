@@ -60,8 +60,8 @@ use crate::eval::{
 };
 use crate::eval::{OpenBinder, open_telescope};
 use crate::ids::{
-    CtorId, DecidedId, FixId, IdMap, IdSet, Ix, LevelId, Lvl, MatchId, MetaId, Name, Origin,
-    TelescopeId, TermId,
+    CtorId, DecidedId, FixId, GlobalId, IdMap, IdSet, Ix, LevelId, Lvl, MatchId, MetaId, Name,
+    Origin, TelescopeId, TermId,
 };
 use crate::level::LevelGraph;
 use crate::library::Known;
@@ -1517,7 +1517,7 @@ impl<'r> Conversion<'_, 'r> {
     ) -> Result<Conv<'r>, CoreError> {
         if let (Value::Unfold(left_head, left_spine, _), Value::Unfold(right_head, right_spine, _)) =
             (left, right)
-            && same_head(left_head, right_head)
+            && same_head(self.cx.signature(), left_head, right_head)
         {
             let attempt = self.attempt(at, |run, at| {
                 run.glued(
@@ -1675,6 +1675,23 @@ impl<'r> Conversion<'_, 'r> {
         }
     }
 
+    /// Whether the globals `left` and `right` are one definition, or copies
+    /// of it, with the levels that make them one term gathered as equalities
+    /// (`lang.md` 1.4): a copy against its definition is compared by its
+    /// arguments, as two calls of one definition are, and a recursion at a
+    /// variable is never unfolded to tell them apart.
+    fn one_definition(&mut self, at: At, left: GlobalId, right: GlobalId) -> bool {
+        match crate::instance::one_definition(self.cx.signature(), left, right) {
+            Some(levels) => {
+                let origin = at.origin;
+                self.pending
+                    .extend(levels.into_iter().map(|(one, other)| (one, other, origin)));
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Writes every level equality the comparison gathered, in the order they
     /// were met. Only an answer of `Equal` does this.
     fn flush(&mut self) -> Result<(), CoreError> {
@@ -1821,6 +1838,9 @@ impl<'r> Conversion<'_, 'r> {
         right: (&UnfoldHead<'r>, &Spine<'r>),
     ) -> Result<Conv<'r>, CoreError> {
         let mut places = Places::default();
+        if let (UnfoldHead::Global(left_id), UnfoldHead::Global(right_id)) = (left.0, right.0) {
+            self.one_definition(at, *left_id, *right_id);
+        }
         if let (UnfoldHead::Fix(left_id, left_env), UnfoldHead::Fix(right_id, right_env)) =
             (left.0, right.0)
         {
@@ -2367,7 +2387,9 @@ impl<'r> Conversion<'_, 'r> {
             (Head::Var(left_level), Head::Var(right_level)) if left_level == right_level => {
                 Ok(Conv::Equal)
             }
-            (Head::Global(left_id), Head::Global(right_id)) if left_id == right_id => {
+            (Head::Global(left_id), Head::Global(right_id))
+                if self.one_definition(at, *left_id, *right_id) =>
+            {
                 Ok(Conv::Equal)
             }
             // Two decided holes that come here have something else than their
@@ -3054,11 +3076,6 @@ fn same_variable<'r>(left: &Value<'r>, right: &Value<'r>) -> bool {
     )
 }
 
-/// True when two glued calls may be compared without unfolding. Two calls of
-/// one global are; so are two calls of local functions, whether or not they
-/// are the same one, because a local function is compared by what it holds and
-/// an id is only a shortcut for "the same term". What the head holds is
-/// compared apart, as part of the attempt.
 /// Whether two stuck values wait on one variable or one global.
 fn same_rigid_head<'r>(left: &Head<'r>, right: &Head<'r>) -> bool {
     match (left, right) {
@@ -3068,9 +3085,21 @@ fn same_rigid_head<'r>(left: &Head<'r>, right: &Head<'r>) -> bool {
     }
 }
 
-fn same_head<'r>(left: &UnfoldHead<'r>, right: &UnfoldHead<'r>) -> bool {
+/// True when two glued calls may be compared without unfolding. Two calls of
+/// one definition are, or of copies of it, at the levels that make them one
+/// (`lang.md` 1.4); so are two calls of local functions, whether or not they
+/// are the same one, because a local function is compared by what it holds and
+/// an id is only a shortcut for "the same term". What the head holds is
+/// compared apart, as part of the attempt.
+fn same_head<'r>(
+    signature: &crate::signature::Signature,
+    left: &UnfoldHead<'r>,
+    right: &UnfoldHead<'r>,
+) -> bool {
     match (left, right) {
-        (UnfoldHead::Global(left), UnfoldHead::Global(right)) => left == right,
+        (UnfoldHead::Global(left), UnfoldHead::Global(right)) => {
+            left == right || crate::instance::one_definition(signature, *left, *right).is_some()
+        }
         (UnfoldHead::Fix(..), UnfoldHead::Fix(..)) => true,
         _ => false,
     }
