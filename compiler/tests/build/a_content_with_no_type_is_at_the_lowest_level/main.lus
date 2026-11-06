@@ -1,0 +1,15 @@
+// The content of an invariant is at the lowest level (lang.md 1.4, 4.8).
+// `Count` holds a number and a list of numbers, and no type, so it is at
+// that level. The invariant is erased, and nothing of it runs.
+
+(Host, puts) = std.effects;
+(Invariant) = std.invariant;
+(Name) = std.logical;
+
+Count = tracked type { Count(n: Natural, seen: List(Natural)) };
+
+probe = function (name: Name, handle: Invariant(name, Count, .Atomic, 1)) -> u64 { 0 };
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    puts(text = "a content with no type");
+};
