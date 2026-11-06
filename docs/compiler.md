@@ -1481,8 +1481,15 @@ them instead (`lus_testkit::snapshot`), and only those whose text changed:
 --no-fail-fast` writes them all, and `git diff` is the review. Read each one
 before it is committed. It never writes a `//~` mark, what a program of
 `build/` or `rir/` prints when it runs, or an expectation written in Rust.
+A snapshot with no case beside it fails the suite of its directory.
+
 A failing source file marks the errors it owes on their lines,
-`//~ ERROR LUS3001`, and the set found has to be exactly the set marked.
+`//~ ERROR LUS3001`, and the set found has to be exactly the set marked:
+that is what a failing case checks. The text of its run is a snapshot
+`NAME.expected` only where the text is what the case tests, the wording, the
+data or the notes of `lang.md` 8: where its comment says what its error
+shows, and for a case of each code a suite marks. The crate doc of
+`lus_testkit` gives the rule and why.
 
 A missing `clang` fails a test and never skips it. On a machine that is
 neither target, `backend.rs` returns without building.
@@ -1492,14 +1499,14 @@ neither target, `backend.rs` returns without building.
 | Folder | What it holds | Run by | What it proves |
 |---|---|---|---|
 | `corpus/` | The AST of each of the 36 files of `std/` and `examples/`, and `modules.txt`, what `lus dump modules` says of the library | `lus_cli/tests/lus_cli/snapshots.rs`, `modules.rs` | The parser and the module graph on the real library |
-| `syntax/ok`, `syntax/fail` | 48 small files, one for each form of the grammar, each with its AST; 54 files that fail, each with its `//~` markers and the text of its errors (`.expected`) | `snapshots.rs`, `syntax_fail.rs`, `lus_syntax/tests/lus_syntax/fixtures.rs` | Each rule of 2.1, and each syntax error |
-| `modules/ok`, `modules/fail`, `modules/lib` | Cases of roots, paths and names, over a small library | `modules.rs` | 2.9 and the errors of the top level |
+| `syntax/ok`, `syntax/fail` | 48 small files, one for each form of the grammar, each with its AST; 57 files that fail, each with its `//~` markers, and the text of its errors (`.expected`) for one file of each code | `snapshots.rs`, `syntax_fail.rs`, `lus_syntax/tests/lus_syntax/fixtures.rs` | Each rule of 2.1, and each syntax error |
+| `modules/ok`, `modules/fail`, `modules/lib` | Cases of roots, paths and names, over a small library, the failing ones marked with `//~`, with the text of their errors (`.expected`) where a note or the data is what they test | `modules.rs` | 2.9 and the errors of the top level |
 | `elab/dump` | For every file of `std/` and `examples/`: its core (`.core`) and what `lus check` says of it (`.check`) | `library.rs` | The library is the corpus: every file checks with no error, and any change to what it elaborates to is a diff |
 | `elab/ladder` | `std/prelude.lus` cut into eight steps, each a prefix of the one after, each with its core. The last is the whole prelude | `lus_elab/tests/lus_elab/ladder.rs` | The prelude elaborates from its first line up |
-| `elab/fail` | Programs the elaborator refuses, each a folder with a `main.lus` and its output (`.expected`), over the real `std/` | `elab_fail.rs` | Each error of the elaborator outside the holes: the errors found are exactly the ones marked, and each code of a fixed list, of names, types, recursion and LUS9002, has a case |
-| `holes/ok`, `holes/fail` | Programs whose holes are decided, with what `lus dump holes` writes, and programs whose holes fail, with their errors | `holes.rs` | Section 3 |
+| `elab/fail` | Programs the elaborator refuses, each a folder with a `main.lus` marked with `//~`, over the real `std/`, with its output (`.expected`) where the text is what it tests | `elab_fail.rs` | Each error of the elaborator outside the holes: the errors found are exactly the ones marked, and each code of a fixed list, of names, types, recursion and LUS9002, has a case |
+| `holes/ok`, `holes/fail` | Programs whose holes are decided, with what `lus dump holes` writes, and programs whose holes fail, marked with `//~`, with their errors (`.expected`) where the goal, the hypotheses or the counterexample is what they test | `holes.rs` | Section 3 |
 | `check/fail`, `check/erased.txt` | One folder for each program the passes refuse, over the real `std/`, its errors marked on their lines; and, for every definition of `prelude.lus` and `machine.lus`, whether it is erased and what it is still refused with | `lus_cli/tests/check_fail.rs`, `lus_elab/tests/lus_elab/passes.rs` | The errors of the passes and of the checks at the end of a definition: usage, recursion, positivity, kinds, actions, what is chosen at compile time, closed computations, the orders; and that every lemma of the library is erased and every function that runs is not |
-| `build/` | Programs, each a folder with a `main.lus`, with what they print and their status (`.expected`) and their runtime IR (`.rir`). `NAME.example` names a file of `examples/`; a `NAME.c` beside a case is linked with it. `build/fail/` holds programs `check` accepts and `build` refuses, marked with `//~` | `build.rs`, and `kernel.rs` | Each is built with and without `--no-attributes` and run: the two agree with the expected output |
+| `build/` | Programs, each a folder with a `main.lus`, with what they print and their status (`.expected`) and their runtime IR (`.rir`). `NAME.example` names a file of `examples/`; a `NAME.c` beside a case is linked with it. `build/fail/` holds programs `check` accepts and `build` refuses, marked with `//~`, with the text of the errors of one program of each code | `build.rs`, and `kernel.rs` | Each is built with and without `--no-attributes` and run: the two agree with the expected output |
 | `rir/` | Programs written by hand in the text form of the runtime IR, with their output, and C files some link with | `lus_backend/tests/run.rs`, and `interp.rs`, `rir_programs.rs`, `facts.rs`, `llvm.rs`, `abi.rs` in `lus_backend/tests/lus_backend/` | The emitter through `clang`, and the interpreter, give the same transcript, with the facts and without them |
 | `parity/` | A program around `binary_search` of `examples/`, and the functions cut from the assembly of it and of the C file | `lus_cli/tests/lus_cli/parity.rs` | Parity with C, below |
 | `lus_elab/`, `lus_kernel/`, `lus_cli/`, `lus_backend/`, `lus_syntax/` | The programs of the suites of each crate, by suite, beside their snapshots and the libraries they run over | the suite of the same name | What the suite says of it |

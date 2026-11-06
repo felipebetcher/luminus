@@ -13,11 +13,14 @@
 //! `fail/` holds programs that are wrong, each with `//~ ERROR` markers on the
 //! lines that owe an error. The JSON form gives the file, the line and the code
 //! of every error, and that set has to be exactly the set the markers expect.
-//! The text form of the same run is the snapshot `NAME.expected` beside the
-//! case, so that a change of wording shows up as a diff.
+//! The text form of the same run is the snapshot `NAME.expected` beside a
+//! case whose text is what it tests: the goal, the hypotheses and the
+//! counterexample a failing hole shows, as the doc of `lus_testkit` says.
+//! Every code of `fail/` has a case that keeps its text.
 //!
-//! Write `LUS_BLESS=1` in the environment to record the snapshots again, and
-//! read each one against the source it came from before it is kept.
+//! A snapshot of either directory with no case beside it fails. Write
+//! `LUS_BLESS=1` in the environment to record the snapshots again, and read
+//! each one against the source it came from before it is kept.
 
 mod support;
 
@@ -25,7 +28,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use lus_testkit::{repo_root, snapshot};
-use support::{Found, cases, compare, errors_of_json, leaf, markers_of, on_case};
+use support::{Found, cases, compare, errors_of_json, leaf, markers_of, on_case, text_of};
 
 /// One case of `ok/`, checked once and its holes dumped once, and every
 /// check of the two.
@@ -83,7 +86,12 @@ fn fail_case(case: PathBuf) {
         }),
         (
             "the_text_output_of_every_failing_case_is_the_snapshot_beside_it",
-            &|| snapshot(&case.with_extension("expected"), &text),
+            &|| {
+                let path = text_of(&case);
+                if path.is_file() {
+                    snapshot(&path, &text);
+                }
+            },
         ),
         ("every_failing_case_reaches_its_hole", &|| {
             reaches_its_hole(&name, &text);
@@ -198,6 +206,30 @@ fn every_code_of_a_hole_has_a_failing_case() {
     }
 }
 
+/// Every code the cases of `fail/` mark has a case that keeps its text.
+fn every_code_of_fail_has_a_case_that_keeps_its_text() {
+    let mut each = Vec::new();
+    for case in cases(&fail_dir()) {
+        let codes = markers_of(&case)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(_, _, code)| code)
+            .collect();
+        each.push((leaf(&case), codes, text_of(&case).is_file()));
+    }
+    if let Err(message) = support::every_code_keeps_its_text(&each) {
+        panic!("\n{message}");
+    }
+}
+
+/// Every `.holes` of `ok/` and every `.expected` of `fail/` has its case.
+fn every_snapshot_has_its_case() {
+    let ok = support::every_snapshot_has_its_case(&ok_dir(), &["holes", "expected"]);
+    let fail = support::every_snapshot_has_its_case(&fail_dir(), &["holes", "expected"]);
+    let failures: Vec<String> = [ok, fail].into_iter().filter_map(Result::err).collect();
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
 fn a_case_is_run_the_same_way_twice() {
     let case = ok_dir().join("two_measures_under_wf_lex");
     assert_eq!(check(&case, &[]), check(&case, &[]));
@@ -277,6 +309,11 @@ fn main() {
             "a_case_is_run_the_same_way_twice",
             a_case_is_run_the_same_way_twice,
         ),
+        support::plain(
+            "every_code_of_fail_has_a_case_that_keeps_its_text",
+            every_code_of_fail_has_a_case_that_keeps_its_text,
+        ),
+        support::plain("every_snapshot_has_its_case", every_snapshot_has_its_case),
     ];
     let (ok, fail) = (|| named(&ok_dir()), || named(&fail_dir()));
     trials.extend(support::each(

@@ -4,8 +4,11 @@
 //! Each file is run through `lus check`. The JSON form gives the code and the
 //! line of every error, and that set has to be exactly the set the markers of
 //! the file expect: an error that no marker expects fails the test as much as
-//! one that is missing. The text form of the same run is a snapshot beside the
-//! file, so that a change of wording shows up as a diff to it.
+//! one that is missing. The text form of the same run is the snapshot
+//! `NAME.expected` beside a file whose text is what it tests, as the doc of
+//! `lus_testkit` says, and every code the files mark has such a file. A
+//! marker that writes a message after its code is compared with the message
+//! of the parser by `lus_syntax`'s own suite of these files.
 //!
 //! `check` finds the modules of a run, so every file needs a
 //! `prelude` and a `machine` and gets the modules it imports. These files are
@@ -59,11 +62,39 @@ fn every_failing_file_reports_what_its_markers_say() {
 #[test]
 fn the_text_output_of_every_failing_file_is_the_snapshot_beside_it() {
     for path in failing_files() {
+        let snapshot_path = support::text_of(&path);
+        if !snapshot_path.is_file() {
+            continue;
+        }
         let (_, out, err) = check(&[], &path);
-        snapshot(
-            &path.with_extension("expected"),
-            &printed(&path, &out, &err),
-        );
+        snapshot(&snapshot_path, &printed(&path, &out, &err));
+    }
+}
+
+#[test]
+fn every_code_has_a_failing_file_that_keeps_its_text() {
+    let mut each = Vec::new();
+    for path in failing_files() {
+        let codes = expectations(&support::read_text(&path))
+            .into_iter()
+            .map(|(_, code)| code)
+            .collect();
+        each.push((
+            support::stem(&path),
+            codes,
+            support::text_of(&path).is_file(),
+        ));
+    }
+    if let Err(message) = support::every_code_keeps_its_text(&each) {
+        panic!("\n{message}");
+    }
+}
+
+#[test]
+fn every_snapshot_has_its_failing_file() {
+    let dir = repo_root().join("compiler/tests/syntax/fail");
+    if let Err(message) = support::every_snapshot_has_its_case(&dir, &["expected"]) {
+        panic!("{message}");
     }
 }
 

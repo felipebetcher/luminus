@@ -22,12 +22,16 @@
 //!
 //! `fail/` holds programs that `lus check` accepts and `lus build` refuses,
 //! each with `//~ ERROR` markers on the lines that owe an error. The build
-//! has to report exactly the codes and lines the markers expect, and what it
-//! writes is the snapshot `NAME.expected` beside the case.
+//! has to report exactly the codes and lines the markers expect. What it
+//! writes is the snapshot `NAME.expected` beside a case whose text is what
+//! it tests, as the doc of `lus_testkit` says, and every code the cases mark
+//! has such a case. A snapshot of `fail/` with no case beside it fails.
 //!
 //! Write `LUS_BLESS=1` in the environment to record the `.rir` and the
 //! `fail/` snapshots again, and read each one against its program before it
-//! is kept.
+//! is kept. What a program prints is never written so: it is what the
+//! program owes, and the build with the facts and the build without them
+//! are both held to it.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -642,7 +646,7 @@ fn markers_of(name: &str) -> BTreeSet<Found> {
 }
 
 /// One program of `fail/` is refused with what its markers say, and what
-/// the build writes is its snapshot.
+/// the build writes is its snapshot where it keeps one.
 fn is_refused_with_what_its_markers_say(name: String) {
     let dir = scratch(&format!("refused/{name}"));
     let std = std_arg();
@@ -670,7 +674,36 @@ fn is_refused_with_what_its_markers_say(name: String) {
         found == expected,
         "{name}: the markers expect {expected:?} and the build reported {found:?}\n{err}"
     );
-    snapshot(&fail_dir().join(format!("{name}.expected")), &err);
+    let text = fail_dir().join(format!("{name}.expected"));
+    if text.is_file() {
+        snapshot(&text, &err);
+    }
+}
+
+/// Every code the programs of `fail/` mark has a program that keeps its
+/// text.
+fn every_code_of_fail_has_a_program_that_keeps_its_text() {
+    let each: Vec<support::CaseText> = fail_cases()
+        .into_iter()
+        .map(|name| {
+            let codes = markers_of(&name)
+                .into_iter()
+                .map(|(_, _, code)| code)
+                .collect();
+            let kept = fail_dir().join(format!("{name}.expected")).is_file();
+            (name, codes, kept)
+        })
+        .collect();
+    if let Err(message) = support::every_code_keeps_its_text(&each) {
+        panic!("\n{message}");
+    }
+}
+
+/// Every snapshot of `fail/` has its program beside it.
+fn every_snapshot_of_fail_has_its_program() {
+    if let Err(message) = support::every_snapshot_has_its_case(&fail_dir(), &["expected"]) {
+        panic!("{message}");
+    }
 }
 
 /// The modules a root holds: the stem of every `.lus` file at its top.
@@ -1142,6 +1175,14 @@ fn main() {
         support::plain(
             "the_system_library_passes_each_machine_its_own_constants_and_shapes",
             the_system_library_passes_each_machine_its_own_constants_and_shapes,
+        ),
+        support::plain(
+            "every_code_of_fail_has_a_program_that_keeps_its_text",
+            every_code_of_fail_has_a_program_that_keeps_its_text,
+        ),
+        support::plain(
+            "every_snapshot_of_fail_has_its_program",
+            every_snapshot_of_fail_has_its_program,
         ),
     ];
     let named = |names: Vec<String>| names.into_iter().map(|name| (name.clone(), name)).collect();
