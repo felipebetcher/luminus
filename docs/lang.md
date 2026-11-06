@@ -585,7 +585,7 @@ position that runs or is tracked is reported at the mention (LUS4002).
    field of a key, `A.allocate(T = Node)` with `A: constant Allocator`
    (section 4.7). The last is about binders in the program: an argument
    for an erased binder is only mentioned. A closed argument is read as it
-   computes: `pick(1)`, with `pick = function (a: u64) -> Option(Step) {
+   computes: `pick(a = 1)`, with `pick = function (a: u64) -> Option(Step) {
    .Some(noisy) }`, holds the action `noisy`, though `pick` is no action and
    its call is a term. Any other call stands in code
    only: in a position that runs or is tracked, never in a type, in a
@@ -657,9 +657,10 @@ position that runs or is tracked is reported at the mention (LUS4002).
    its tokens, and is no term wherever `step` is held. A function that calls
    through a function value that runs still reduces when it is given a
    known function. With `twice = function
-   (f: function (x: u64) -> u64, n: u64) -> u64 { f(f(n)) }` and `succ` a
-   definition that is no action, `twice(successor, 1)` is `3` in a type, and
-   `twice(g, 1)` with `g` a parameter is bound and does not reduce.
+   (f: function (x: u64) -> u64, n: u64) -> u64 { f(x = f(x = n)) }` and
+   `successor` a definition that is no action, `twice(f = successor, n = 1)`
+   is `3` in a type, and `twice(f = g, n = 1)` with `g` a parameter is bound
+   and does not reduce.
 
    A declared function that runs and neither takes nor gives a value used
    once is no action: it is a function of its arguments, and equal arguments
@@ -834,10 +835,10 @@ the field of `a` is cast to that type at the fields of `b`, along `ap` of
 the type over the tuple of the earlier fields (below), and is equal there to
 the field of `b`. The earlier equalities of the tuple prove the earlier
 fields equal for that `ap`. With `Sized = type { Sized(n: Natural, xs:
-Array(u64, n)) }`, `Equal(Sized.Sized(xs, n = n), Sized.Sized(xs = ys, n = m))`
+Array(u64, n)) }`, `Equal(Sized.Sized(n, xs), Sized.Sized(n = m, xs = ys))`
 is the tuple of `Equal(n, m)` and of the equality of `xs` cast along it with
-`ys`, so `(e, f)` proves it from `e: Equal(n, m)` and `f: Equal(cast(value = xs,
-Family = function (k: Natural) -> Type { Array(u64, k) }, eq = e), ys)`. Where
+`ys`, so `(e, f)` proves it from `e: Equal(n, m)` and `f: Equal(cast(Family =
+function (k: Natural) -> Type { Array(u64, k) }, value = xs, equal = e), ys)`. Where
 `a` or `b` is stuck, `Equal(a, b)` is stuck with it, but at a type of one
 constructor, where the stuck side is read by eta. Two function types are of
 one kind where conversion makes them one (section 2.5): a written `ghost
@@ -920,8 +921,8 @@ of two casts, and takes the first that holds. A cast computes with what waits
 on it: a projection or a `match` on a constructor under a cast that does not
 compute reads it as the indexed types below say. So with `same: Equal(a, b)`
 and `Plain = type (asked: Natural) { Plain(count: u64) }`,
-`cast(value = .Plain(count), Family = function (x: Natural) -> Type {
-Plain(x) }, equal = same).count` converts with `count`.
+`cast(Family = function (x: Natural) -> Type { Plain(x) }, value =
+.Plain(count), equal = same).count` converts with `count`.
 
 **Indexed types.** A constructor whose result type fixes an index, as
 `Self(m, m)` does, holds the equality between the index it fixes and the
@@ -1336,7 +1337,7 @@ constructor when it is a resource:
 (Event, Host) = std.effects;
 
 public Pipe = linear type { Pipe(read: u64, write: u64) };
-public external pipe_new: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), made: Pipe);
+public external pipe_new: function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)), made: Pipe);
 ```
 
 An opaque C type is a `ghost Type`, held behind a `Pointer`: the program handles
@@ -1374,7 +1375,7 @@ does. It is how two tokens that exclude each other are stated:
 
 external Red: function (name: Name) -> tracked Type;
 external Green: function (name: Name) -> tracked Type;
-external never_both: tracked function (name: Name, red: Red(name), green: Green(name)) -> Empty;
+external never_both: tracked function (name: Name = _, red: Red(name) = _, green: Green(name) = _) -> Empty;
 ```
 
 `match never_both() { }` ends a path where both are in scope (section 2.6).
@@ -1417,7 +1418,7 @@ at the top level and nowhere else:
 ```lus
 memory = std.memory;
 
-public counter = memory.static(value = 0, T = u64);
+public counter = memory.static(T = u64, value = 0);
 ```
 
 The name is the address of the cell, a `constant Pointer(u64)` that the linker
@@ -1682,8 +1683,8 @@ have: `fits = h`. `_` in the place of a positional binder of an erased
 callee asks the same.
 
 ```
-public external at_mono: tracked function (P: tracked Type, a: View, b: View,
-                                      less_or_equal: ViewLessOrEqual(a, b), kept: At(P, a))
+public external at_mono: tracked function (P: tracked Type = _, a: View = _, b: View = _,
+                                      less_or_equal: ViewLessOrEqual(a, b) = _, kept: At(P, a) = _)
     -> (kept: At(P, b));
 
 // carries: ViewLessOrEqual(old, now), the only ViewLessOrEqual(old, _) in scope
@@ -1774,30 +1775,30 @@ are asked. The message says to write the trace in its signature.
 (Event, Host, Text, puts) = std.effects;
 (Pointer, Part, Access) = std.memory;
 
-Say = function (done: List(Event), host: Host(done), text: Pointer(Text), bytes: ghost Text, part: Part,
-                read: Access(text, bytes, part = part))
-    -> (host: Host(append(_, done)), read);
+Say = function (done: List(Event) = _, host: Host(done) = _, text: Pointer(Text), bytes: ghost Text = _, part: Part = _,
+                read: Access(text, bytes, part = part) = _)
+    -> (host: Host(append(_, done)) = _, read = _);
 
-Exact = function (done: List(Event), host: Host(done), text: Pointer(Text), bytes: ghost Text, part: Part,
-                  read: Access(text, bytes, part = part))
-    -> (host: Host(.Prepend(.Put(bytes), done)), read);
+Exact = function (done: List(Event) = _, host: Host(done) = _, text: Pointer(Text), bytes: ghost Text = _, part: Part = _,
+                  read: Access(text, bytes, part = part) = _)
+    -> (host: Host(.Prepend(.Put(bytes), done)) = _, read = _);
 
-shout = function (done: List(Event), host: Host(done), text: Pointer(Text), bytes: ghost Text, part: Part,
-                  read: Access(text, bytes, part = part))
-    -> (host: Host(append(_, done)), read) {
+shout = function (done: List(Event) = _, host: Host(done) = _, text: Pointer(Text), bytes: ghost Text = _, part: Part = _,
+                  read: Access(text, bytes, part = part) = _)
+    -> (host: Host(append(_, done)) = _, read = _) {
     puts(text);
 };
 
-twice = function (done: List(Event), host: Host(done), say: Say) -> (host: Host(append(_, done))) {
+twice = function (done: List(Event) = _, host: Host(done) = _, say: Say) -> (host: Host(append(_, done)) = _) {
     say(text = "hello");
     say(text = "again");
 };
 
-exactly = function (done: List(Event), host: Host(done), say: Exact) -> (host: Host(append(_, done))) {
+exactly = function (done: List(Event) = _, host: Host(done) = _, say: Exact) -> (host: Host(append(_, done)) = _) {
     say(text = "hello");
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     twice(say = puts);       // the checker writes the lambda around `puts`
     twice(say = shout);
     exactly(say = puts);
@@ -1911,13 +1912,13 @@ where a function is wanted, the program writes the lambda
 stands, a constructor `.name`, a number, a lambda, a tuple, a `match` or a
 `loop`, is checked after the other arguments when its type is still
 unknown. Implicit arguments written by name are checked before the other
-arguments, so in `cast(value = content, Family = function (x) { ArrayList(x) },
-eq = same)` the family is known when the type of `content` is compared with
-`Family(from)`. A lambda for a tracked function type whose type still holds
+arguments, so in `cast(Family = function (x) { ArrayList(x) }, value = content,
+equal = same)` the two ends of `same` are known when the type of `content` is
+compared with `Family(from)`. A lambda for a tracked function type whose type still holds
 an unknown after the other arguments is checked after the tokens of its call
 are found (section 4.6): its tokens are its binders, and a token that the
-call finds may be what fixes their types. In `atomic.at_step(Q = Guards(...),
-step = function () { ... })` the `kept` that is found fixes `P`, and the body
+call finds may be what fixes their types. In `atomic.at_step(step = function
+() { ... }, Q = Guards(...))` the `kept` that is found fixes `P`, and the body
 of `step` then finds its tokens in `held: P`.
 
 **Unification.** Unification is higher-order pattern unification: an
@@ -2304,7 +2305,7 @@ as two lambdas are (section 2.3).
 emits no code:
 
 ```
-public external leak: tracked function (T: Type, at: Pointer(T), by: Region, part: Part, allocation: Allocation(at, by = by, part = part));
+public external leak: tracked function (T: Type = _, at: Pointer(T), by: Region = _, part: Part = _, allocation: Allocation(at, by = by, part = part) = _);
 ```
 
 A call of it uses the tokens it takes and brings the ones it gives into
@@ -2322,8 +2323,8 @@ parameter's type:
 ```lus
 (Pointer, Access) = std.memory;
 
-show = function (at: Pointer(u64), value: ghost u64, read: Access(at, value, part = _))
-    -> (copy: u64, same: Equal(copy, value), read) {
+show = function (at: Pointer(u64), value: ghost u64 = _, read: Access(at, value, part = _) = _)
+    -> (copy: u64, same: Equal(copy, value) = _, read = _) {
     (copy = at.dereference)
 };
 ```
@@ -2336,18 +2337,18 @@ field with its new type:
 ```lus
 (Pointer, Access) = std.memory;
 
-swap = function (a: Pointer(u64), b: Pointer(u64), x: ghost u64, y: ghost u64,
-                 left: Access(a, x), right: Access(b, y))
-    -> (left: Access(a, y), right: Access(b, x)) {
+swap = function (a: Pointer(u64), b: Pointer(u64), x: ghost u64 = _, y: ghost u64 = _,
+                 left: Access(a, x) = _, right: Access(b, y) = _)
+    -> (left: Access(a, y) = _, right: Access(b, x) = _) {
     t = a.dereference;
     mutable a.dereference = b.dereference;
     mutable b.dereference = t;
 };
 ```
 
-The body gives the named fields of the result, and the others are found
-where it ends (section 2.3): `show` writes `copy`, and `same` and `read` are
-found. When the result is a tuple type of class `tracked`, no field of it is
+The body gives the fields of the result it writes, and the others, declared
+`= _`, are found where it ends (section 2.3): `show` writes `copy`, and `same`
+and `read` are found. When the result is a tuple type of class `tracked`, no field of it is
 named and there is nothing to write: the body has no value, as the body of
 `swap`, and the result is found at each of its exits. A call of such a
 function is a statement (section 2.7).
@@ -2462,9 +2463,9 @@ it.
 
 ```
 // in scope: seen: In(v), and a token At(At(Inner, v), w)
-atomic.at_step(Q = Inner, step = function (held = stamped) {
+atomic.at_step(step = function (held = stamped) {
     atomic.at_elimination(saw = seen, kept = stamped);    // error: `seen` is an `In`, a fact of the thread that holds it (LUS4028)
-});
+}, Q = Inner);
 ```
 
 `step` of `at_step` runs under the view of its stamp, `w`, which need not be
@@ -2502,11 +2503,11 @@ T, token: P)`.
   (keys) -> const Machine`, which the checker runs (rule 6 of 1.3), as `ArrayList`
   is a function from `T` to a type; the checker makes one machine for each
   instance, as it compiles a generic function once for each (section 5). A
-  call writes the arguments, then the keys, by name, as any call writes an
-  erased entry after the ones that run (section 2.3): `identifier(x = 5, T =
-  u64)`. A key is found where an argument fixes it, and a bare literal fixes
-  no integer type. A machine is a key like any other, so `retry(..., F =
-  fetch)` takes the async function it runs. The machine at its keys,
+  call writes its entries as any call does (section 2.3). A key declared
+  `= _` is found where an argument fixes it, and is written by name after
+  the others where none does: a bare literal fixes no integer type, so
+  `identifier(x = 5, T = u64)`. A machine is a key like any other, so
+  `retry(..., F = fetch)` takes the async function it runs. The machine at its keys,
 `identifier(T = u64)`, is a value form (section 2.15).
 - **A call.** `name(arguments)` runs nothing. It evaluates the arguments, finds
   the tokens as any call does, and gives a `Future(name, arguments)`, which holds
@@ -2776,7 +2777,7 @@ the types in scope keep `e`, as above.
 binding with no name above, and that value computes to the constructor of
 the branch applied to its fields, or to a tuple, each field the branch binds
 is that field of the value. It is no new value: after `(to = wide) =
-convert(x = 3, sign = .Unsigned, width = .Bits64);` the name `wide` is `3`
+convert(sign = .Unsigned, width = .Bits64, x = 3);` the name `wide` is `3`
 wherever it stands, in a type and in a goal of 3.1, and after `s =
 Natural.Successor(x);` the branch `.Successor(p)` of `match s` has `p` as `x`. A closed
 `Natural` above zero is `.Successor` of the number before it. The hypothesis of the
@@ -3617,15 +3618,15 @@ operator is a call of an extern of `machine.lus` (section 2.12). Each is one
 load or one store (section 5):
 
 ```
-public external read: function (T: free Type, at: Pointer(T), content: Content(T), part: Part,
-                           full: Full(content), access: Access(at, content, part = part))
+public external read: function (T: free Type = _, at: Pointer(T), content: Content(T) = _, part: Part = _,
+                           full: Full(content) = _, access: Access(at, content, part = part) = _)
     -> (got: T, same: Equal(.Initialized(got), content), access);
 
-public external move_out: function (T: linear Type, at: Pointer(T), content: Content(T),
-                               full: Full(content), access: Access(at, content))
+public external move_out: function (T: linear Type = _, at: Pointer(T), content: Content(T) = _,
+                               full: Full(content) = _, access: Access(at, content) = _)
     -> (got: T, same: Equal(.Initialized(got), content), access: Access(at, .Uninitialized));
 
-public external write: function (T: linear Type, at: Pointer(T), access: Access(at, .Uninitialized), value: T)
+public external write: function (T: linear Type = _, at: Pointer(T), access: Access(at, .Uninitialized), value: T)
     -> (access: Access(at, value));
 ```
 
@@ -3767,11 +3768,11 @@ has the type of `x` up to its erased value parameters, and `x` then has the
 type of the new value.
 
 ```
-fill = function (T: free Type, n: Natural, buffer: Pointer(Array(T, n)), old: ghost Array(T, n),
-                 access: Access(buffer, old), count: u64, same: count == n, value: T)
+fill = function (T: free Type = _, n: Natural = _, buffer: Pointer(Array(T, n)), old: ghost Array(T, n) = _,
+                 access: Access(buffer, old) = _, count: u64, same: count == n = _, value: T)
     -> (access: Access(buffer, [value; n])) { ... };
 
-demo = function () -> (total: u64, same: natural(total) == 14) {
+demo = function () -> (total: u64, same: natural(total) == 14 = _) {
     pair: Array(u64, 2) = [3, 4];                    // in the frame, with Access(pair.pointer, [3, 4]) in scope
     fill(buffer = pair.pointer, count = 2, value = 7);   // the access goes, and comes back as [7; 2]
     (total = pair[0] + pair[1])                      // read by name, through the same access
@@ -3781,7 +3782,7 @@ demo = function () -> (total: u64, same: natural(total) == 14) {
 ```lus
 (Pointer, Access) = std.memory;
 
-escape = function () -> (at: Pointer(u64), access: Access(at, 1)) {
+escape = function () -> (at: Pointer(u64), access: Access(at, 1) = _) {
     x: u64 = 1;
     (at = x.pointer)                   // error: there is no access to `x` here: it went to the `}` of `x` (LUS4018)
 };
@@ -4052,9 +4053,9 @@ and the fields. The checker does both, where a field or the whole is asked
 
 Point = type { Point(x: u64, y: u64) };
 
-move_right = function (p: Pointer(Point), old: ghost Point, write: Access(p, old),
-                       fits: old.x + 1 < power_of_two(64))
-    -> (x: ghost u64, moved: x == old.x + 1, write: Access(p, .Point(x, y = old.y))) {
+move_right = function (p: Pointer(Point), old: ghost Point = _, write: Access(p, old) = _,
+                       fits: old.x + 1 < power_of_two(64) = _)
+    -> (x: ghost u64 = _, moved: x == old.x + 1 = _, write: Access(p, .Point(x, y = old.y)) = _) {
     mutable p.x = p.x + 1;             // one load and one store, at the offset of `x`
 };
 ```
@@ -4346,20 +4347,20 @@ index, takes the access to the array, owes `inside`, and leaves `update` in
 the content. `cells` is the content of the array, an erased array:
 
 ```
-public external read_at: function (T: free Type, n: Natural, at: Pointer(Array(T, n)), cells: ghost Array(T, n),
-                              part: Part, i: u64, inside: i < n,
-                              full: Full(content_at(cells, i)), access: Access(at, cells, part = part))
+public external read_at: function (T: free Type = _, n: Natural = _, at: Pointer(Array(T, n)), cells: ghost Array(T, n) = _,
+                              part: Part = _, i: u64, inside: i < n = _,
+                              full: Full(content_at(cells, i)) = _, access: Access(at, cells, part = part))
     -> (got: T, same: .Initialized(got) == content_at(cells, i), access);
 
-public external move_out_at: function (T: linear Type, n: Natural, at: Pointer(Array(T, n)), cells: ghost Array(T, n),
+public external move_out_at: function (T: linear Type = _, n: Natural = _, at: Pointer(Array(T, n)), cells: ghost Array(T, n) = _,
                                   i: u64, inside: i < n,
                                   full: Full(content_at(cells, i)), access: Access(at, cells))
     -> (got: T, same: .Initialized(got) == content_at(cells, i),
         access: Access(at, update(cells, i, .Uninitialized)));
 
-public external write_at: function (T: linear Type, n: Natural, at: Pointer(Array(T, n)), cells: ghost Array(T, n),
+public external write_at: function (T: linear Type = _, n: Natural = _, at: Pointer(Array(T, n)), cells: ghost Array(T, n) = _,
                                i: u64, inside: i < n,
-                               empty: content_at(cells, i) == .Uninitialized,
+                               empty: content_at(cells, i) == .Uninitialized = _,
                                access: Access(at, cells), value: T)
     -> (access: Access(at, update(cells, i, value)));
 ```
@@ -4373,7 +4374,7 @@ content it leaves is `update(cells, natural(i), value)`: the two updates at `i`
 are one, by `second_update_overwrites_first` of the prelude, and the access is cast along it.
 
 ```
-.Some(value = (at = buffer)) = memory.allocate_array(count = 4, T = u64).made else {
+.Some(value = (at = buffer)) = memory.allocate_array(T = u64, count = 4).made else {
     .None { ... }
 };                                 // Access(buffer, [.Uninitialized; 4]) is in scope
 mutable buffer[0] = 10;
@@ -4393,15 +4394,15 @@ and a call of `at_cell` is unfolded at many sites:
 public external at_offset: ghost function (T: linear Type = _, n: Natural = _, at: Pointer(Array(T, n)), from: Natural, count: Natural = _)
     -> Pointer(Array(T, count));
 public at_cell = ghost function (T: linear Type = _, n: Natural = _, at: Pointer(Array(T, n)), i: Natural) -> Pointer(T) {
-    retype(at = at_offset(at, i, count = 1), U = T, fits = element_fits_in_array_of_one(T))
+    retype(U = T, at = at_offset(at, i), fits = element_fits_in_array_of_one(T))
 };
 
-public external index: function (T: linear Type, n: Natural, at: Pointer(Array(T, n)), i: u64, inside: i < n)
+public external index: function (T: linear Type = _, n: Natural = _, at: Pointer(Array(T, n)), i: u64, inside: i < n = _)
     -> (cell: Pointer(T), same: Equal(cell, at_cell(at, i)));
 
-public external slice: function (T: linear Type, n: Natural, at: Pointer(Array(T, n)), from: u64, count: u64,
-                            fits: from + count <= n)
-    -> (piece: Pointer(Array(T, count)), same: Equal(piece, at_offset(at, from, count)));
+public external slice: function (T: linear Type = _, n: Natural = _, at: Pointer(Array(T, n)), from: u64, count: u64,
+                            fits: from + count <= n = _)
+    -> (piece: Pointer(Array(T, count)), same: Equal(piece, at_offset(at, from)));
 ```
 
 `count` of `at_offset` is `count: Natural = _`, so it is implicit (section
@@ -4682,7 +4683,7 @@ Every operation states its result over the bits of its operands, with
 functions of `Natural` and of `Integer`; the arithmetic reads a finite float as the
 rational it is, and rounds a rational to bits (below). A float literal,
 `1.0`, is the float `from_bits` gives of the integer literal of its bits,
-`from_bits(bits = 4607182418800017408, precision = .Double).x`, and it is a
+`from_bits(precision = .Double, bits = 4607182418800017408).x`, and it is a
 value form (sections 2.11, 2.15).
 
 The bits are three fields, from the top: the sign, one bit; the exponent,
@@ -4877,15 +4878,16 @@ v: u32x4 = [10, 20, 30, 40];
 It has exactly `count(lanes)` items, each a value of the lane type,
 `MachineInteger(sign, width)`, and its lane `i` is its item `i`. It is the vector
 that `splat` of item 0 builds, then `insert` of item `i` at lane `i` for each
-`i` from 1 up, in order: here `insert(v = insert(v = insert(v = splat(x =
-10).v, i = 1, x = 20).result, i = 2, x = 30).result, i = 3, x = 40).result`,
+`i` from 1 up, in order: here `insert(v = insert(v = insert(v = splat(lanes =
+.X4, x = 10).v, i = 1, x = 20).result, i = 2, x = 30).result, i = 3, x =
+40).result`,
 each `inside` decided. Where an item is not closed it runs as those calls
 run, and its items are values in the program, computed in order. Where every
 item is an integer literal it is a value form, a vector constant, and where
 every item is closed the checker computes it to one (section 2.15). The sign, the width and the count
 are those of the expected type, and each is closed there. A literal of
 another number of items is a type mismatch that names both counts (LUS2001),
-and so is `[e; n]`, which builds no vector: `splat(x = e)` gives every lane
+and so is `[e; n]`, which builds no vector: `splat(lanes, x = e)` gives every lane
 `e`. An item that is no value of the lane type is the mismatch of that item.
 A vector literal only builds a vector: no operator takes one (section 2.12).
 
@@ -5060,18 +5062,18 @@ that a cell of `U` is no larger than a cell of `T`, so the cell still ends
 below `2^64`, as a `Pointer` says (above):
 
 ```
-public external retype: function (T: Type, U: Type, at: Pointer(T), fits: size(U) <= size(T)) -> Pointer(U);
+public external retype: function (T: Type = _, U: Type, at: Pointer(T), fits: size(U) <= size(T) = _) -> Pointer(U);
 ```
 
-`U` occurs in the result only, so a call names it, `retype(at, U = u64)`, and
+`U` occurs in the result only, so a call names it, `retype(U = u64, at)`, and
 `fits` is erased, so a call leaves it out and a hole of 3.1 decides it.
 Three laws are declared with it, and nothing else is known of it:
 
 | | |
 |---|---|
-| `retype_same` | `retype(at, U = T)` is `at`, with `at: Pointer(T)` |
-| `retype_retype` | `retype(at = retype(at, U = U), U = V)` is `retype(at, U = V)` |
-| `address_retype` | `address(at = retype(at, U = U))` is `address(at)` |
+| `retype_same` | `retype(U = T, at)` is `at`, with `at: Pointer(T)` |
+| `retype_retype` | `retype(U = V, at = retype(U, at))` is `retype(U = V, at)` |
+| `address_retype` | `address(at = retype(U, at))` is `address(at)` |
 
 `at_cell` is `retype` of a range of one cell, and `bytes_of` and `value_at` of
 `bytes.lus` are `retype` (below). The address of a field (`p.f.pointer`) is no
@@ -5084,23 +5086,23 @@ other (section 3.5).
 address and its number:
 
 ```
-public external address: function (T: Type, at: Pointer(T)) -> u64;
+public external address: function (T: Type = _, at: Pointer(T)) -> u64;
 
-public external with_address: function (T: Type, at: Pointer(T), a: u64,
-                                   not_null: natural(a) != 0,
-                                   fits: a + size(T) < power_of_two(64))
+public external with_address: function (T: Type = _, at: Pointer(T), a: u64,
+                                   not_null: natural(a) != 0 = _,
+                                   fits: a + size(T) < power_of_two(64) = _)
     -> (to: Pointer(T), same: Equal(address(at = to), a));
 
 public external Exposed: function (T: Type = _, at: Pointer(T)) -> ghost Type;
 
-public external expose: function (T: Type, at: Pointer(T), content: Content(T), part: Part,
-                             sized: 0 < size(T), access: Access(at, content, part = part))
+public external expose: function (T: Type = _, at: Pointer(T), content: Content(T) = _, part: Part = _,
+                             sized: 0 < size(T) = _, access: Access(at, content, part = part) = _)
     -> (number: u64, same: Equal(number, address(at)), exposed: Exposed(at), access);
 
-public external from_exposed: function (T: Type, a: u64, at: ghost Pointer(T), content: Content(T),
-                                   part: Part, exposed: Exposed(at),
-                                   same: natural(a) == natural(address(at)),
-                                   access: Access(at, content, part = part))
+public external from_exposed: function (T: Type = _, a: u64, at: ghost Pointer(T), content: Content(T) = _,
+                                   part: Part = _, exposed: Exposed(at) = _,
+                                   same: natural(a) == natural(address(at)) = _,
+                                   access: Access(at, content, part = part) = _)
     -> (back: Pointer(T), is: Equal(back, at), access);
 ```
 
@@ -5208,7 +5210,7 @@ byte of an address.
   that `from_bytes` of the bytes of a filled value is that value.
 - An access to a cell is an access to its bytes. `bytes_of(at)`, with `at:
   Pointer(T)`, is a `Pointer(Array(Byte, size(T)))`: the address of the bytes of the
-  cell, which is the same address, `retype(at, U = Array(Byte, size(T)))`. The access to the cell at `at` is an access
+  cell, which is the same address, `retype(U = Array(Byte, size(T)), at)`. The access to the cell at `at` is an access
   at `bytes_of(at)`, at the same part, whose content is `content_bytes` of the
   content of the cell. It is an `Access` as any other: it is cut by range,
   split by part and found by the search, with no rule of its own (section
@@ -5221,7 +5223,7 @@ byte of an address.
   `address_of_bytes_is_address` from `address_retype`, so it keeps the fact: the lemma `bytes_keep_alignment` gives `Aligned(T,
   bytes_of(at))` from `Aligned(T, at)`.
 - `value_at(raw)`, with `raw: Pointer(Array(Byte, size(T)))`, is a `Pointer(T)` at the
-  same address, `retype(at = raw, U = T)`. An access at `raw` whose content is `bytes` is an access to a
+  same address, `retype(U = T, at = raw)`. An access at `raw` whose content is `bytes` is an access to a
   cell of `T` at `value_at(raw)` when `Valid(T, bytes)` and `Aligned(T, raw)`
   hold, and its content is then `from_bytes(valid)`. It owes `Kept(T, bytes,
   part)` too: the cell keeps its bytes, so they are the bytes of the value
@@ -5389,8 +5391,8 @@ Each is declared once, for the eight types. Its sign and its width are keys
 
 ```
 public external machine_integer_sum: function (
-    sign: constant Sign,
-    width: constant Width,
+    sign: constant Sign = _,
+    width: constant Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
     fits: Fits(.Sum, a, b),
@@ -5471,26 +5473,26 @@ to any other, between two signs too:
 
 ```
 public external convert: function (
-    from_sign: constant Sign,
-    from_width: constant Width,
+    from_sign: constant Sign = _,
+    from_width: constant Width = _,
     sign: constant Sign,
     width: constant Width,
     x: MachineInteger(from_sign, from_width),
-    fits: range_low(sign, width) <= x,
-    under: x < range_high(sign, width),
+    fits: range_low(sign, width) <= x = _,
+    under: x < range_high(sign, width) = _,
 ) -> (to: MachineInteger(sign, width), same: integer(to) == integer(x));
 
 public external checked_convert: function (
-    from_sign: constant Sign,
-    from_width: constant Width,
+    from_sign: constant Sign = _,
+    from_width: constant Width = _,
     sign: constant Sign,
     width: constant Width,
     x: MachineInteger(from_sign, from_width),
 ) -> Option((to: MachineInteger(sign, width), same: integer(to) == integer(x)));
 
 public external wrapping_convert: function (
-    from_sign: constant Sign,
-    from_width: constant Width,
+    from_sign: constant Sign = _,
+    from_width: constant Width = _,
     sign: constant Sign,
     width: constant Width,
     x: MachineInteger(from_sign, from_width),
@@ -5498,9 +5500,9 @@ public external wrapping_convert: function (
 ```
 
 - `from_sign` and `from_width` are those of the source, found from the type of
-  `x`. `sign` and `width` are those of the target: the call writes them, or the
-  type that is expected gives them. `convert(x = count, sign = .Unsigned, width
-  = .Bits64)` makes an index of a C `int`.
+  `x`. `sign` and `width` are those of the target, and the call writes them:
+  `convert(sign = .Unsigned, width = .Bits64, x = count)` makes an index of a
+  C `int`.
 - `convert` keeps the value. It owes that the value fits the target: `fits`,
   that it is not below the lowest value, and `under`, that it is below one past
   the highest. Both are holes of 3.1. To a type that holds every value of the
@@ -5521,7 +5523,7 @@ is of a sign or a width. It is the float nearest the decimal number it
 writes, a tie to the one whose last digit is even, and an infinity past the
 largest finite float, as IEEE-754 says of a conversion from decimal, so
 `0.1` is the `f64` of bits `4591870180066957722`, and `-0.0` has the sign
-bit set. It stands as `from_bits(bits = n, precision = p).x` of those bits,
+bit set. It stands as `from_bits(precision = p, bits = n).x` of those bits,
 a value form (section 2.15), so the kernel reads a float literal as it
 reads `from_bits` of an integer literal, and nothing of the decimal. A
 literal with no point and no exponent is no float: where a float is
@@ -5992,7 +5994,7 @@ LUS2046 too:
   At `Less` and the other functions of one operation the error names the
   operator: `Less(a, b, order = order_of_natural)` is `a < b`. At any other
   call it says to leave the instance out: `minimum(a = x, b = y,
-  decidable_order = decidable_order_of_machine_integer(.Unsigned, .Bits64))`
+  decidable_order = decidable_order_of_machine_integer(sign = .Unsigned, width = .Bits64))`
   is `minimum(a = x, b = y)`. Any other instance at a number is legal: with
   `items` of `u64`, `sort(items, decidable_order = decidable_orders.reversed())`
   sorts down;
@@ -6026,7 +6028,7 @@ the expected type, and a binder of a trait of the table is filled, so
 `Sorted(Less, items)` with `items: List(u64)`, `Accessible(Less, m)` with `m:
 Natural` and `fold(items, sum)` with `items` of `f64` check. The checker makes
 it the lambda over the binders of the expected type, `function (a, b) {
-Less(T = u64, order = …, a = a, b = b) }`, a call with every argument: no
+Less(a, b, T = u64, order = …) }`, a call with every argument: no
 call is partial. Where the table fills the instance at a number, the name is
 the definition that instance holds there, as an operator is: `Accessible(Less,
 m)` with `m: Natural` is `Accessible(NaturalLess, m)`, so what reads the
@@ -6357,8 +6359,8 @@ says how far it is filled:
 ```lus
 (Pointer, Access) = std.memory;
 
-fill = function (n: Natural, buffer: Pointer(Array(u64, n)), access: Access(buffer, [.Uninitialized; n]),
-                 count: u64, same: count == n, value: u64)
+fill = function (n: Natural = _, buffer: Pointer(Array(u64, n)), access: Access(buffer, [.Uninitialized; n]) = _,
+                 count: u64, same: count == n = _, value: u64)
     -> (access: Access(buffer, [value; n])) {
     loop (
         i: u64 = 0,
@@ -6420,7 +6422,7 @@ found: Option((row: u64, col: u64)) = loop rows (i: u64 = 0) {
     }
 };
 
-serve = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+serve = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)) = _) {
     loop (ran: List(Event) = .Nil, host: Host(append(ran, done))) unbounded {
         .Some(value = command) = poll().got else { .None { self() } };   // the Host is found, and comes back
         match command {
@@ -6434,8 +6436,8 @@ serve = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, 
 In `serve` the `Host` is a state: `poll` takes it and gives it back with
 what it did in front, so it is not at every `self` what it was at the entry.
 `ran` is found at each `self`, what the turns so far did. The loop is the
-last expression of `serve`, so its value is the result `(host: Host(append(_,
-done)))`: at the exit that value takes the `Host`, once, and its `_` is
+last expression of `serve`, so its value is the result `(host:
+Host(append(_, done)) = _)`: at the exit that value takes the `Host`, once, and its `_` is
 what the last `poll` did in front of `ran`.
 
 **How it ends.** A `loop` that says `unbounded` owes nothing. A `function`
@@ -6904,9 +6906,9 @@ key is written the same way. A local bound to a value form with no `constant`,
 
 ```
 n: constant u64 = 4;
-scan(input = x, n = n);                 // scan compiled for n = 4
+scan(input = x, n);                     // scan compiled for n = 4
 mutable n = constant { n + n };
-scan(input = x, n = n);                 // and for n = 8
+scan(input = x, n);                     // and for n = 8
 ```
 
 **The checker's memory.** Under `constant`, and in a function the checker runs,
@@ -6966,7 +6968,7 @@ function a block binds by its name:
 
 ```
 run = function (x: u64) -> u64 {
-    bump = function (n: constant u64, small: n < 100) -> constant u64 { n + 1 };
+    bump = function (n: constant u64, small: n < 100 = _) -> constant u64 { n + 1 };
     k = bump(n = 7);                    // runs in the checker: 8
     xor(a = x, b = k).result
 };
@@ -6984,9 +6986,9 @@ that is no binding of a name. A function whose result is a type is the
 checker's already (section 2.5), and its body may use the checker's memory
 the same way.
 
-**`memory.static`** is a function the checker runs. `memory.static(value = e)`
+**`memory.static`** is a function the checker runs. `memory.static(T = A, value = e)`
 makes a cell of static memory that holds `e` when the program starts, and gives
-its address, a `constant Pointer(T)`. `value` is a `constant T`: the checker computes it,
+its address, a `constant Pointer(A)`. `value` is a `constant A`: the checker computes it,
 and it holds no token. The call stands as the value of a definition at the top
 level and nowhere else (section 2.2), and it is no term: each definition is a
 cell of its own, and its name is a new address that only its type speaks of.
@@ -7012,7 +7014,7 @@ section with no variable of the program in scope, and section 2.2 states them.
   float or an integer, on float literals, and `from_integer` on an integer
   literal, reduces the same way, with `.Reflexivity` for its equation, and a float
   it gives is the float literal of its bits: `negation` of 1.0 is
-  `from_bits(bits = 13830554455654793216, precision = .Double).x`.
+  `from_bits(precision = .Double, bits = 13830554455654793216).x`.
   `bits_of` of a float literal is its bits. `from_bits` of an integer
   literal is a float literal and stays as it is written. A test or a
   comparison of floats on float literals reduces to `.Yes` or `.No`, as `3 <
@@ -8655,7 +8657,7 @@ public external depth: function (P: Type) -> Natural;
 - a `type` that holds itself reaches, at `Self` with all the same parameters,
   nothing more than it already reaches, and at other parameters what it
   reaches there, read where the field stands: with `Step(back: Trade(P, Q,
-  n), other: Self(9))`, `Far(3)` reaches 3 and then 9. A reach that does
+  bound = n), other: Self(9))`, `Far(3)` reaches 3 and then 9. A reach that does
   not end, as with `other: Self(.Successor(n))`, stops at a limit of the
   compiler, and the hole is not decided (LUS9002);
 - a `type` met again at the same parameters, anywhere in the type, after
@@ -8993,26 +8995,26 @@ public Event = ghost type {
 public external Host: function (done: List(Event)) -> tracked Type;
 
 public external puts: function (
-    done: List(Event),
-    host: Host(done),
+    done: List(Event) = _,
+    host: Host(done) = _,
     text: Pointer(Text),
-    bytes: ghost Text,
-    part: Part,
-    read: Access(text, bytes, part = part),
+    bytes: ghost Text = _,
+    part: Part = _,
+    read: Access(text, bytes, part = part) = _,
 ) -> (host: Host(.Prepend(.Put(bytes), done)), read);
 
-public external fork_host: tracked function (done: List(Event), host: Host(done))
+public external fork_host: tracked function (done: List(Event) = _, host: Host(done) = _)
     -> (host: Host(.Prepend(.Spawned, done)), child: Host(.Nil));
-public external join_host: tracked function (done: List(Event), did: List(Event), host: Host(done), child: Host(did))
+public external join_host: tracked function (done: List(Event) = _, did: List(Event) = _, host: Host(done) = _, child: Host(did))
     -> (host: Host(.Prepend(.Joined(did), done)));
 
 public Exited = tracked type { };
-public external exit: function (done: List(Event), host: Host(done), status: u64) -> Exited;
+public external exit: function (done: List(Event) = _, host: Host(done) = _, status: u64) -> Exited;
 
-public open_heap = tracked function (done: List(Event), host: Host(done)) -> (host, heap: Heap) {
+public open_heap = tracked function (done: List(Event) = _, host: Host(done) = _) -> (host = _, heap: Heap) {
     (heap = .Heap)
 };
-public close_heap = tracked function (done: List(Event), host: Host(done), heap: Heap) -> (host) {
+public close_heap = tracked function (done: List(Event) = _, host: Host(done) = _, heap: Heap = _) -> (host = _) {
     .Heap = heap;
 };
 ```
@@ -9048,23 +9050,24 @@ so the `Host` inside is found nowhere else (section 4.6), and the search
 for a `Host` sees one (LUS4020). The three are tracked and no code.
 
 **The trace of a function.** A function with effects takes `done:
-List(Event), host: Host(done)` and gives `host: Host(append(_, done))`:
+List(Event) = _, host: Host(done) = _` and gives `host: Host(append(_, done))
+= _`:
 
 ```lus
 (Event, Host, puts) = std.effects;
 
-greet = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+greet = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)) = _) {
     puts(text = "hello");
     puts(text = "world");
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     greet();
     greet();
 };
 ```
 
-`done` is implicit: a call finds it from the `Host` in scope. The `_` is a
+A call finds the `Host` in scope, and `done` from it. The `_` is a
 field of the result with no name (section 2.3): what the body did, which the
 checker finds at each exit. It is no part of the function's type, so a
 caller knows that the trace it gets back is its own with something in
@@ -9107,7 +9110,7 @@ with exits (section 2.7), up to `main` if need be:
 ```lus
 (Event, Host, Exited, exit) = std.effects;
 
-first = function (found: Option(u64), done: List(Event), host: Host(done))
+first = function (found: Option(u64), done: List(Event) = _, host: Host(done) = _)
     -> Result((got: u64, host: Host(done)), Exited) {
     .Some(value = got) = found else { .None { .Error(reason = exit(status = 1)) } };
     .Ok(value = (got))
@@ -9135,7 +9138,7 @@ end, and the fields its tuple asks are owed to no one (section 2.6).
 Summed = function (state: Half) -> Type { Result((total: u64, read: Access(state.values, state.items)), Exited) };
 
 sum_half = function (state: Half, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
-    -> (host: Host(append(_, done)), root, may, result: Summed(state)) {
+    -> (host: Host(append(_, done)) = _, root = _, may = _, result: Summed(state)) {
     (values) = state;
     .Ok(value = (total)) = sum_of(values, count = 4) else {
         .Error(reason) { (result = .Error(reason)) }   // no `host`, no `root`, no `may`
@@ -9154,7 +9157,7 @@ public Heap = tracked type (instance: Name = heap_instance) { public Heap };
 ```
 
 The program has one `Heap`, so `malloc` has one instance, a constant
-`Name`, the default of the index: `Heap` is `Heap(heap_instance)`, and a
+`Name`, the default of the index: `Heap` is `Heap(instance = heap_instance)`, and a
 call finds the instance from the `Heap` in scope, so a program that uses
 `malloc` writes no name. No ghost state is made at it. A `Heap` says
 nothing of memory, so one made from nothing proves nothing, and its
@@ -9192,13 +9195,13 @@ what is shared is not freed until its parts are joined.
 
 **Allocation.** An allocator gives and takes back cells by five operations,
 the fields of `Allocator` (section 4.7). For `malloc` they are the externs
-of `memory.lus` over `Heap(instance)`:
+of `memory.lus` over `Heap(instance = instance)`:
 
 ```
-public external allocate: function (T: linear Type, instance: Name, state: Heap(instance), fits: Unit)
+public external allocate: function (T: linear Type, instance: Name = _, state: Heap(instance = instance) = _, fits: Unit = _)
     -> (state, made: Option((at: Pointer(T), access: Access(at, .Uninitialized), allocation: Allocation(at))));
 
-public external allocate_array: function (T: linear Type, instance: Name, state: Heap(instance), count: u64, fits: Unit)
+public external allocate_array: function (T: linear Type, instance: Name = _, state: Heap(instance = instance) = _, count: u64, fits: Unit = _)
     -> (
         state,
         made: Option((
@@ -9212,7 +9215,7 @@ public external resize_array: function (
     T: linear Type,
     n: Natural,
     instance: Name,
-    state: Heap(instance),
+    state: Heap(instance = instance),
     at: Pointer(Array(T, n)),
     cells: ghost Array(T, n),
     count: u64,
@@ -9233,34 +9236,34 @@ public external resize_array: function (
 );
 
 public external deallocate: function (
-    T: linear Type,
-    instance: Name,
-    state: Heap(instance),
+    T: linear Type = _,
+    instance: Name = _,
+    state: Heap(instance = instance) = _,
     at: Pointer(T),
-    access: Access(at, .Uninitialized),
-    allocation: Allocation(at),
+    access: Access(at, .Uninitialized) = _,
+    allocation: Allocation(at) = _,
 ) -> (state);
 
 public external deallocate_array: function (
-    T: linear Type,
-    n: Natural,
-    instance: Name,
-    state: Heap(instance),
+    T: linear Type = _,
+    n: Natural = _,
+    instance: Name = _,
+    state: Heap(instance = instance) = _,
     at: Pointer(Array(T, n)),
-    access: Access(at, [.Uninitialized; n]),
-    allocation: Allocation(at),
+    access: Access(at, [.Uninitialized; n]) = _,
+    allocation: Allocation(at) = _,
 ) -> (state);
 
 public external move_array: function (
-    T: linear Type,
-    n: Natural,
+    T: linear Type = _,
+    n: Natural = _,
     count: u64,
-    same: count == n,
-    cells: ghost Array(T, n),
+    same: count == n = _,
+    cells: ghost Array(T, n) = _,
     source: Pointer(Array(T, n)),
     target: Pointer(Array(T, n)),
-    from: Access(source, cells),
-    to: Access(target, [.Uninitialized; n]),
+    from: Access(source, cells) = _,
+    to: Access(target, [.Uninitialized; n]) = _,
 ) -> (from: Access(source, [.Uninitialized; n]), to: Access(target, cells));
 ```
 
@@ -9316,7 +9319,7 @@ An `Allocation` left at the `}` of its scope is the usage error of 1.1 (section
 2.7). `memory.leak` gives one up by name:
 
 ```
-public external leak: tracked function (T: Type, at: Pointer(T), by: Region, part: Part, allocation: Allocation(at, by = by, part = part));
+public external leak: tracked function (T: Type = _, at: Pointer(T), by: Region = _, part: Part = _, allocation: Allocation(at, by = by, part = part) = _);
 ```
 
 It takes an `Allocation` of any region and of any part, and gives nothing. Nobody
@@ -9356,7 +9359,7 @@ gave, and that C's `free` takes back. Nothing allocates in it from Luminus, so i
 
 ```
 public libc: Region = .Libc;
-public external deallocate_libc: function (T: linear Type, at: Pointer(T), access: Access(at, .Uninitialized), allocation: Allocation(at, by = libc));
+public external deallocate_libc: function (T: linear Type = _, at: Pointer(T), access: Access(at, .Uninitialized) = _, allocation: Allocation(at, by = libc) = _);
 ```
 
 An `external` that gives memory gives the access to it, and its `Allocation` says
@@ -9366,7 +9369,7 @@ whose it is:
 (Pointer, Access, Allocation, libc) = std.memory;
 (Text) = std.effects;
 
-external strdup: function (text: Pointer(Text), bytes: ghost Text, read: Access(text, bytes, part = _))
+external strdup: function (text: Pointer(Text), bytes: ghost Text = _, read: Access(text, bytes, part = _) = _)
     -> (read, made: Option((copy: Pointer(Text), access: Access(copy, bytes), allocation: Allocation(copy, by = libc))));
 ```
 
@@ -9377,10 +9380,10 @@ a request for an `Allocation(copy)`, so `memory.deallocate(at = copy)` is LUS401
 
 **Static memory.** The access to a cell of static memory (section 2.2) is in
 scope in `main` from its first statement, whole, with the content the cell
-starts with, and with no name: with `public counter = memory.static(value =
-0, T = u64);` it is `Access(counter, 0)`. A function that reads or writes the cell
+starts with, and with no name: with `public counter = memory.static(T = u64,
+value = 0);` it is `Access(counter, 0)`. A function that reads or writes the cell
 takes the access as it takes any other, `read: Access(counter, value, part =
-_)`, and `main` or what `main` called passes it on. Where no access to the
+_) = _`, and `main` or what `main` called passes it on. Where no access to the
 cell is in scope, a read or a write of it is LUS4018. Two cells of static
 memory are apart, and so are such a cell and the cell of a local (section
 3.2), so a read of one where only the access to another is in scope is
@@ -9394,47 +9397,47 @@ access: it gives its `Frozen` wherever its address is made (section 2.15).
 ```
 public Device = tracked type (T: Type = _, at: Pointer(T), part: Part = 1) { Device };
 
-public external read: function (T: free Type, at: Pointer(T), part: Part, device: Device(at, part),
-                           plain: Plain(T))
+public external read: function (T: free Type = _, at: Pointer(T), part: Part = _, device: Device(at, part = part) = _,
+                           plain: Plain(T) = _)
     -> (got: T, device);
 
-public external write: function (T: free Type, at: Pointer(T), part: Part, device: Device(at, part), value: T)
+public external write: function (T: free Type = _, at: Pointer(T), part: Part = _, device: Device(at, part = part) = _, value: T)
     -> (device);
 
 public split_device = tracked function (T: Type, at: Pointer(T), p: Part, q: Part,
-    device: Device(at, part_sum(p, q))) -> (left: Device(at, p), right: Device(at, q)) {
+    device: Device(at, part = part_sum(p, q))) -> (left: Device(at, part = p), right: Device(at, part = q)) {
     .Device = device;
     (left = .Device, right = .Device)
 };
 public join_device = tracked function (T: Type, at: Pointer(T), p: Part, q: Part,
-    left: Device(at, p), right: Device(at, q)) -> (device: Device(at, part_sum(p, q))) {
+    left: Device(at, part = p), right: Device(at, part = q)) -> (device: Device(at, part = part_sum(p, q))) {
     .Device = left;
     .Device = right;
     (device = .Device)
 };
 
 public cut_device = tracked function (T: linear Type, n: Natural, at: Pointer(Array(T, n)), part: Part,
-    k: Natural, within: k <= n, device: Device(at, part))
-    -> (left: Device(at_offset(at, 0, count = k), part),
-        right: Device(at_offset(at, k, count = truncated_difference(n, k)), part)) {
+    k: Natural, within: k <= n, device: Device(at, part = part))
+    -> (left: Device(at_offset(at, 0, count = k), part = part),
+        right: Device(at_offset(at, k, count = truncated_difference(n, k)), part = part)) {
     .Device = device;
     (left = .Device, right = .Device)
 };
 public mend_device = tracked function (T: linear Type, n: Natural, at: Pointer(Array(T, n)), k: Natural,
     within: k <= n, part: Part,
-    left: Device(at_offset(at, 0, count = k), part),
-    right: Device(at_offset(at, k, count = truncated_difference(n, k)), part)) -> (device: Device(at, part)) {
+    left: Device(at_offset(at, 0, count = k), part = part),
+    right: Device(at_offset(at, k, count = truncated_difference(n, k)), part = part)) -> (device: Device(at, part = part)) {
     .Device = left;
     .Device = right;
     (device = .Device)
 };
 public as_cell_device = tracked function (T: linear Type, at: Pointer(Array(T, 1)), part: Part,
-    device: Device(at, part)) -> (device: Device(at_cell(at, 0), part)) {
+    device: Device(at, part = part)) -> (device: Device(at_cell(at, 0), part = part)) {
     .Device = device;
     (device = .Device)
 };
 public as_array_device = tracked function (T: linear Type, at: Pointer(Array(T, 1)), part: Part,
-    device: Device(at_cell(at, 0), part)) -> (device: Device(at, part)) {
+    device: Device(at_cell(at, 0), part = part)) -> (device: Device(at, part = part)) {
     .Device = device;
     (device = .Device)
 };
@@ -9495,7 +9498,7 @@ waits on nobody. What waits on another asks it and gives it back:
   `block_on`, which waits for what the tasks it runs asked (section 4.11):
 
   ```
-  public external wait_bell: function (done: List(Event), host: Host(done), may: Blocking, ev: Pointer(Bell), listen: Listen(ev))
+  public external wait_bell: function (done: List(Event) = _, host: Host(done) = _, may: Blocking = _, ev: Pointer(Bell), listen: Listen(ev) = _)
       -> (host: Host(append(_, done)), may, listen, rung: Rung(ev));
   ```
 
@@ -9534,17 +9537,17 @@ other token left there is the usage error of 1.1 (LUS4001).
 public external Thread: function (R: Type) -> linear Type;
 
 public external spawn: function (
-    S: Type,
-    R: function (state: S) -> Type,
+    S: Type = _,
+    R: function (state: S) -> Type = _,
     state: S,
-    plain: NoMask(S),
-    done: List(Event),
-    host: Host(done),
+    plain: NoMask(S) = _,
+    done: List(Event) = _,
+    host: Host(done) = _,
     run: function (state: S, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
         -> (host: Host(append(_, done)), root, may, result: R(state)),
 ) -> (host: Host(.Prepend(.Spawned, done)), made: Result(Thread(R(state)), (back: S, same: Equal(back, state))));
 
-public external join: function (R: Type, thread: Thread(R), done: List(Event), host: Host(done), may: Blocking)
+public external join: function (R: Type = _, thread: Thread(R), done: List(Event) = _, host: Host(done) = _, may: Blocking = _)
     -> (may, did: List(Event), host: Host(.Prepend(.Joined(did), done)), result: R);
 ```
 
@@ -9608,18 +9611,18 @@ holds the state and the result of a thread is allocated by `spawn` with
 `malloc` and freed by `join` (section 5).
 
 ```
-count_zero = function (n: Natural, values: Pointer(Array(u64, n)), cells: ghost Array(u64, n),
-                       read: Access(values, cells, part = _))
+count_zero = function (n: Natural = _, values: Pointer(Array(u64, n)), cells: ghost Array(u64, n) = _,
+                       read: Access(values, cells, part = _) = _)
     -> (count: u64, at_most: count <= n, read) { ... };
 
-Half = (values: Pointer(Array(u64, 500)), cells: ghost Array(u64, 500), read: Access(values, cells));
+Half = (values: Pointer(Array(u64, 500)), cells: ghost Array(u64, 500) = _, read: Access(values, cells) = _);
 
 Counted = function (state: Half) -> Type {
     (count: u64, at_most: natural(count) <= 500, read: Access(state.values, state.cells))
 };
 
 count_half = function (state: Half, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
-    -> (host: Host(append(_, done)), root, may, result: Counted(state)) {
+    -> (host: Host(append(_, done)) = _, root = _, may = _, result: Counted(state)) {
     (values) = state;                  // `read` goes into scope with no name
     (count) = count_zero(values);      // `read` goes, and comes back
     (result = (count))                 // `at_most`, `read`, `host`, `root` and `may` are found
@@ -9885,17 +9888,17 @@ or at a cell of that token cuts it.
 A token whose type has no part is taken whole.
 
 ```
-count_zero = function (n: Natural, values: Pointer(Array(u64, n)), cells: ghost Array(u64, n),
-                       read: Access(values, cells, part = _))
+count_zero = function (n: Natural = _, values: Pointer(Array(u64, n)), cells: ghost Array(u64, n) = _,
+                       read: Access(values, cells, part = _) = _)
     -> (count: u64, at_most: count <= n, read) { ... };
 
-same_cells = function (n: Natural, a: Pointer(Array(u64, n)), b: Pointer(Array(u64, n)),
-                       x: ghost Array(u64, n), y: ghost Array(u64, n),
-                       left: Access(a, x, part = _), right: Access(b, y, part = _))
+same_cells = function (n: Natural = _, a: Pointer(Array(u64, n)), b: Pointer(Array(u64, n)),
+                       x: ghost Array(u64, n) = _, y: ghost Array(u64, n) = _,
+                       left: Access(a, x, part = _) = _, right: Access(b, y, part = _) = _)
     -> (equal: Decision(Equal(x, y)), left, right) { ... };
 
-keep_half = function (n: Natural, values: Pointer(Array(u64, n)), cells: ghost Array(u64, n),
-                      half: Access(values, cells, part = 1/2)) { ... };
+keep_half = function (n: Natural = _, values: Pointer(Array(u64, n)), cells: ghost Array(u64, n) = _,
+                      half: Access(values, cells, part = 1/2) = _) { ... };
 
 // data: a local array, with its whole access in scope
 count_zero(values = data.pointer);             // takes all that is held, and gives it back
@@ -10093,8 +10096,8 @@ more than eight scrutinees is refused as a limit of the compiler, not of the
 language (LUS9006).
 
 ```
-pick = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64, y: ghost u64,
-                 left: Access(first, x, part = _), right: Access(second, y, part = _))
+pick = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64 = _, y: ghost u64 = _,
+                 left: Access(first, x, part = _) = _, right: Access(second, y, part = _) = _)
     -> (is_second: Decision(natural(x) < natural(y)),
         larger: Pointer(u64),
         same: Equal(larger, match is_second { .Yes { second } .No { first } }),
@@ -10189,9 +10192,9 @@ public external bounded: tracked function (T: Type, at: Pointer(T), content: Con
                                       sized: 0 < size(T), access: Access(at, content, part = part))
     -> (access, fact: part <= 1);
 
-public external apart: tracked function (T: Type, a: Pointer(T), b: Pointer(T), x: Content(T), y: Content(T),
-                                    p: Part, q: Part, above: 1 < part_sum(p, q),
-                                    sized: 0 < size(T), left: Access(a, x, part = p), right: Access(b, y, part = q))
+public external apart: tracked function (T: Type, a: Pointer(T), b: Pointer(T), x: Content(T) = _, y: Content(T) = _,
+                                    p: Part = _, q: Part = _, above: 1 < part_sum(p, q),
+                                    sized: 0 < size(T) = _, left: Access(a, x, part = p), right: Access(b, y, part = q))
     -> (left, right, fact: Not(Equal(a, b)));
 ```
 
@@ -10256,8 +10259,8 @@ binder only mentions is no token in scope, and gives nothing.
 ```
 public external Frozen: function (T: Type = _, at: Pointer(T), content: Content(T)) -> ghost Type;
 
-public external freeze: tracked function (T: Type, at: Pointer(T), content: Content(T), part: Part,
-                                     access: Access(at, content, part = part))
+public external freeze: tracked function (T: Type = _, at: Pointer(T), content: Content(T) = _, part: Part = _,
+                                     access: Access(at, content, part = part) = _)
     -> Frozen(at, content);
 ```
 
@@ -10478,7 +10481,7 @@ public DecidableEquality = free type (T: free Type) {
 public Addition = type (T: Type) {
     public Addition(
         Owes: function (a: T, b: T) -> proposition Type = function (a, b) { Unit },
-        sum: function (a: T, b: T, owes: Owes(a, b)) -> T,
+        sum: function (a: T, b: T, owes: Owes(a, b) = _) -> T,
     ),
 };
 ```
@@ -10540,14 +10543,14 @@ the value alone, so generic code knows of a sum its type and nothing more.
 **An instance** is a value of the trait, a definition of a module:
 
 ```
-order_of_natural: Order(Natural) = .Order(NaturalLess, NaturalLessOrEqual, _, _, decide_order_of_natural, _, _);
+order_of_natural: Order(Natural) = .Order(NaturalLess, _, _, decide_order_of_natural, _, _, LessOrEqual = NaturalLessOrEqual);
 
 public decidable_order_of_machine_integer = function (sign: constant Sign, width: constant Width)
     -> DecidableOrder(MachineInteger(sign, width))
 {
     .DecidableOrder(
+        order = order_of_machine_integer(),
         decide = function (a, b) { decide_order_of_machine_integer(a, b) },
-        order = order_of_machine_integer(sign, width),
     )
 };
 ```
@@ -10629,7 +10632,7 @@ and `minimum` and `maximum` are written once over a `DecidableOrder`:
 ```
 public Less = function (T: Type = _, order: constant Order(T) = _, a: T, b: T) -> proposition Type { order.Less(a, b) };
 
-public minimum = function (T: free Type, decidable_order: constant DecidableOrder(T), a: T, b: T) -> T {
+public minimum = function (T: free Type = _, decidable_order: constant DecidableOrder(T) = _, a: T, b: T) -> T {
     match decidable_order.decide(a, b) {
         .Less { a }
         .Equal { a }
@@ -10665,22 +10668,22 @@ A generic function that adds asks what each sum owes and passes it:
 
 ```
 public total = function (
-    T: free Type,
-    addition: constant Addition(T),
-    never_owes: function (a: T, b: T) -> addition.Owes(a, b),
+    T: free Type = _,
+    addition: constant Addition(T) = _,
+    never_owes: function (a: T, b: T) -> addition.Owes(a, b) = _,
     zero: T,
     items: List(T),
 ) -> T { ... addition.sum(a = so_far, b = item, owes = never_owes(so_far, item)) ... };
 
-cost = total(items = prices, zero = 0.0);                                  // f64: from the table, owes nothing
-moved = total(items = moves, zero = origin, addition = vec3.of_addition);  // Vec3: passed
-bytes = total(items = lengths, zero = 0);                                  // u64: refused, 2^63 + 2^63 does not fit
+cost = total(zero = 0.0, items = prices);                                  // f64: from the table, owes nothing
+moved = total(zero = origin, items = moves, addition = vec3.of_addition);  // Vec3: passed
+bytes = total(zero = 0, items = lengths);                                  // u64: refused, 2^63 + 2^63 does not fit
 ```
 
 **Data in memory.** An `ArrayList` is indexed by its items and used once, so
 no `DecidableOrder` has it as carrier. Its order is that of its contents:
 `orders.list(item)`, the `Order` of `List(T)` item by item. `array_list.
-decide_order(left, right, item)` reads two vectors through their addresses
+decide_order(left, right)` reads two vectors through their addresses
 with read accesses and gives the `Comparison` of `left`'s items and
 `right`'s in that order; `item` is the `DecidableOrder` of `T`, which the
 table fills at a number. `left` and `right` may be one vector: each read
@@ -10753,7 +10756,7 @@ back. It chooses the type of its instances, `Instance`, and three formers
 over an instance: `State(instance)`, what a program holds to reach it,
 `Owned(instance, at, part)`, the right to free a cell it gave, and `Fits(T)`,
 what it asks of the type of a cell. Its five operations have the types of
-the externs of section 4.2, with `State(instance)` in the place of `Heap(instance)`,
+the externs of section 4.2, with `State(instance)` in the place of `Heap(instance = instance)`,
 `Owned(instance, …)` in the place of `Allocation` and `Fits(T)` in the place of
 `Unit`. `split`, `join` and `leak` are the moves of `split_allocation`,
 `join_allocation` and `leak` over `Owned`:
@@ -10773,12 +10776,12 @@ public Allocator = free type {
         allocate_array: ...,
         resize: ...,
         deallocate: function (
-            T: linear Type,
+            T: linear Type = _,
             instance: Instance,
             state: State(instance),
             at: Pointer(T),
-            access: Access(at, .Uninitialized),
-            allocation: Owned(instance, at, 1),
+            access: Access(at, .Uninitialized) = _,
+            allocation: Owned(instance, at, 1) = _,
         ) -> (state),
         deallocate_array: ...,
         split: tracked function (
@@ -10792,11 +10795,11 @@ public Allocator = free type {
         join: ...,
         leak: tracked function (instance: Instance, T: Type, at: Pointer(T), part: Part, allocation: Owned(instance, at, part)),
         plain: function (instance: Instance, T: Type = _, at: Pointer(T), part: Part, plain: NoMask(T))
-            -> NoMask(Owned(instance, at, part)),
-        objective: function (instance: Instance, T: Type = _, at: Pointer(T), part: Part) -> Objective(Owned(instance, at, part)),
+            -> NoMask(Owned(instance, at, part)) = _,
+        objective: function (instance: Instance, T: Type = _, at: Pointer(T), part: Part) -> Objective(Owned(instance, at, part)) = _,
         shallow: function (instance: Instance, T: Type = _, at: Pointer(T), part: Part)
-            -> depth(Owned(instance, at, part)) < .Successor(depth(T)),
-        objective_instance: Objective(Instance),
+            -> depth(Owned(instance, at, part)) < .Successor(depth(T)) = _,
+        objective_instance: Objective(Instance) = _,
         home: function (here: Unit) -> Instance,
     ),
 };
@@ -10819,7 +10822,7 @@ public malloc: Allocator = .Allocator(
 ```
 
 `malloc` is the one instance of the library. Its `Instance` is `Name`, its
-home `heap_instance`, its state `Heap(instance)`, its token an `Allocation` of `heap`
+home `heap_instance`, its state `Heap(instance = instance)`, its token an `Allocation` of `heap`
 at its part, and its `Fits` is `Unit`; `heap_split`, `heap_join` and
 `heap_leak` are `split_allocation`, `join_allocation` and `leak` at `heap`. It is a
 value form: a constructor applied to the names of the functions and the
@@ -10830,7 +10833,7 @@ stands in a type (rule 6 of 1.3).
 
 A state is a value of class `linear`, what a program holds to reach the
 instance: the words of an arena's top and count, with the tokens of its
-block beside them. `malloc`'s is a `Heap(instance)`, a token with no byte, which
+block beside them. `malloc`'s is a `Heap(instance = instance)`, a token with no byte, which
 stands where `linear Type` is asked, since the class of a type is a bound (rule 2
 of 1.3). A binder whose type is a former of a key, `state: A.State(instance)`
 with `A: constant Allocator`, is a token or a value by the key a call fixes. A
@@ -10909,10 +10912,10 @@ public ArrayList = type (T: linear Type = _, items: List(T), A: Allocator = memo
         count: u64,
         capacity: u64,
         buffer: Pointer(Array(T, capacity)),
-        length_ok: count == length(items),
-        capacity_ok: natural(count) <= natural(capacity),
-        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; truncated_difference(capacity, count)])),
-        allocation: A.Owned(instance, buffer, 1),
+        length_ok: count == length(items) = _,
+        capacity_ok: natural(count) <= natural(capacity) = _,
+        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; truncated_difference(capacity, count)])) = _,
+        allocation: A.Owned(instance, buffer, 1) = _,
     ),
 };
 ```
@@ -10941,17 +10944,17 @@ public new = function (
     instance: A.Instance = A.home(.Unit),
     state: A.State(instance),
     capacity: u64,
-    fits: A.Fits(T),
+    fits: A.Fits(T) = _,
 ) -> (state, made: Option(ArrayList(.Nil, T = T, A = A, instance = instance))) { ... };
 
-.Some(value = numbers) = array_list.new(capacity = 16, T = u64).made else {
+.Some(value = numbers) = array_list.new(T = u64, capacity = 16).made else {
     .None { ... }
 };                                 // `A` is `malloc`, `instance` is `heap_instance`, and the `Heap` in scope is found
 ```
 
 `A.State(instance)` does not determine `A`, so `A` is the default or is given by
-name. On an arena the state is a value and is written: `array_list.new(state =
-mine, cap = 16, T = u64, A = arena, inst = place)`. A generic function
+name. On an arena the state is a value and is written: `array_list.new(T =
+u64, state = mine, capacity = 16, A = arena, instance = place)`. A generic function
 that calls through `A` writes its state and binds the one that comes back.
 
 **A trait with a token for each value.** Where each value of the type has
@@ -10962,12 +10965,12 @@ operation takes the right of its value and gives it back. `Stream` of
 ```
 public Stream = free type (T: free Type) {
     public Stream(
-        Open: function (stream: T, waits: Waits) -> tracked Type,
-        read: function (done: List(Event), host: Host(done), stream: T, waits: Waits,
-            open: Open(stream, waits), may: May(waits), ...)
+        Open: function (stream: T, waits: Waits) -> tracked Type = _,
+        read: function (done: List(Event) = _, host: Host(done) = _, stream: T, waits: Waits,
+            open: Open(stream, waits) = _, may: May(waits) = _, ...)
             -> (host: Host(append(_, done)), open, may, ...),
-        write: function (done: List(Event), host: Host(done), stream: T, waits: Waits,
-            open: Open(stream, waits), may: May(waits), ...)
+        write: function (done: List(Event) = _, host: Host(done) = _, stream: T, waits: Waits,
+            open: Open(stream, waits) = _, may: May(waits) = _, ...)
             -> (host: Host(append(_, done)), open, may, ...),
         flush: function (done: List(Event), host: Host(done), stream: T, waits: Waits,
             open: Open(stream, waits), may: May(waits))
@@ -11100,40 +11103,40 @@ public Runs = function (kind: Kind, thread: ThreadId) -> ghost Type {
 public external create: tracked function (
     P: function (name: Name) -> tracked Type, Left: function (name: Name) -> tracked Type,
     Kept: tracked Type,
-    kind: Kind, level: Natural, thread: ThreadId, bound: Bound,
-    deep: function (name: Name) -> depth(P(name)) < level,
-    plain: function (name: Name) -> NoMask(P(name)), above: Below(level, bound),
-    runs: Runs(kind, thread),
-    objective: Owed(kind, function (name: Name) -> Objective(P(name))),
-    kept: Kept,
-    fill: tracked function (name: Name, stake: Stake(name, 1), kept: Kept)
-        -> (inside: P(name), left: Left(name)),
-    mask: Mask(thread, bound),
+    kind: Kind, level: Natural = _, thread: ThreadId = _, bound: Bound = _,
+    deep: function (name: Name) -> depth(P(name)) < level = _,
+    plain: function (name: Name) -> NoMask(P(name)) = _, above: Below(level, bound) = _,
+    runs: Runs(kind, thread) = _,
+    objective: Owed(kind, function (name: Name) -> Objective(P(name))) = _,
+    kept: Kept = _,
+    fill: tracked function (name: Name = _, stake: Stake(name, 1) = _, kept: Kept = _)
+        -> (inside: P(name) = _, left: Left(name) = _),
+    mask: Mask(thread, bound) = _,
 ) -> (name: Name, handle: Invariant(name, P(name), kind, level), left: Left(name), mask);
 
-public external open: tracked function (name: Name, P: tracked Type, kind: Kind, level: Natural,
-                                   thread: ThreadId, bound: Bound,
-                                   handle: Invariant(name, P, kind, level), above: Below(level, bound),
-                                   runs: Runs(kind, thread),
-                                   stake: Stake(name, _), mask: Mask(thread, bound))
+public external open: tracked function (name: Name = _, P: tracked Type = _, kind: Kind = _, level: Natural = _,
+                                   thread: ThreadId = _, bound: Bound = _,
+                                   handle: Invariant(name, P, kind, level), above: Below(level, bound) = _,
+                                   runs: Runs(kind, thread) = _,
+                                   stake: Stake(name, _) = _, mask: Mask(thread, bound) = _)
     -> (inside: P, opened: Opened(name, kind, thread, bound), stake, mask: Mask(thread, .At(level)));
 
-public external close: tracked function (name: Name, P: tracked Type, kind: Kind, level: Natural,
-                                    thread: ThreadId, bound: Bound,
+public external close: tracked function (name: Name = _, P: tracked Type = _, kind: Kind = _, level: Natural = _,
+                                    thread: ThreadId = _, bound: Bound = _,
                                     handle: Invariant(name, P, kind, level),
-                                    objective: Owed(kind, Objective(P)),
-                                    opened: Opened(name, kind, thread, bound),
-                                    inside: P, mask: Mask(thread, .At(level)))
+                                    objective: Owed(kind, Objective(P)) = _,
+                                    opened: Opened(name, kind, thread, bound) = _,
+                                    inside: P = _, mask: Mask(thread, .At(level)) = _)
     -> (mask: Mask(thread, bound));
 
-public external cancel: tracked function (name: Name, P: tracked Type, kind: Kind, level: Natural,
-                                     thread: ThreadId, bound: Bound,
-                                     handle: Invariant(name, P, kind, level), above: Below(level, bound),
-                                     runs: Runs(kind, thread),
-                                     stake: Stake(name, 1), mask: Mask(thread, bound))
+public external cancel: tracked function (name: Name = _, P: tracked Type = _, kind: Kind = _, level: Natural = _,
+                                     thread: ThreadId = _, bound: Bound = _,
+                                     handle: Invariant(name, P, kind, level), above: Below(level, bound) = _,
+                                     runs: Runs(kind, thread) = _,
+                                     stake: Stake(name, 1) = _, mask: Mask(thread, bound) = _)
     -> (inside: P, mask);
 
-public external make_permanent: tracked function (name: Name, stake: Stake(name, 1)) -> Permanent(name);
+public external make_permanent: tracked function (name: Name = _, stake: Stake(name, 1) = _) -> Permanent(name);
 ```
 
 - `create` takes the content as a family over the name, `P`, and gives the
@@ -11184,16 +11187,16 @@ public external make_permanent: tracked function (name: Name, stake: Stake(name,
   `Permanent(name)`, bare.
 
 ```
-public external open_permanent: tracked function (name: Name, P: tracked Type, kind: Kind, level: Natural,
-                                             thread: ThreadId, bound: Bound,
-                                             handle: Invariant(name, P, kind, level), above: Below(level, bound),
-                                             runs: Runs(kind, thread),
-                                             permanent: Permanent(name), mask: Mask(thread, bound))
+public external open_permanent: tracked function (name: Name = _, P: tracked Type = _, kind: Kind = _, level: Natural = _,
+                                             thread: ThreadId = _, bound: Bound = _,
+                                             handle: Invariant(name, P, kind, level), above: Below(level, bound) = _,
+                                             runs: Runs(kind, thread) = _,
+                                             permanent: Permanent(name), mask: Mask(thread, bound) = _)
     -> (inside: P, opened: Opened(name, kind, thread, bound), mask: Mask(thread, .At(level)));
 
-public external split_stake: tracked function (name: Name, p: Part, q: Part, stake: Stake(name, part_sum(p, q)))
+public external split_stake: tracked function (name: Name = _, p: Part, q: Part, stake: Stake(name, part_sum(p, q)))
     -> (left: Stake(name, p), right: Stake(name, q));
-public external join_stake: tracked function (name: Name, p: Part, q: Part,
+public external join_stake: tracked function (name: Name = _, p: Part = _, q: Part = _,
                                          left: Stake(name, p), right: Stake(name, q))
     -> (stake: Stake(name, part_sum(p, q)));
 ```
@@ -11406,31 +11409,31 @@ nobody builds one. An invariant and an atomic cell have a `Name` each
 is assumed of ghost state:
 
 ```
-public external make: tracked function (M: ghost Type, algebra: Algebra(M), value: M,
-                                   valid: algebra.Valid(value))
+public external make: tracked function (M: ghost Type = _, algebra: Algebra(M), value: M = _,
+                                   valid: algebra.Valid(value) = _)
     -> (name: Name, own: Own(algebra, name, value));
 
-public external cut: tracked function (M: ghost Type, algebra: Algebra(M), name: Name, a: M, b: M,
-                                  own: Own(algebra, name, algebra.join(a, b)))
+public external cut: tracked function (M: ghost Type = _, algebra: Algebra(M) = _, name: Name = _, a: M = _, b: M = _,
+                                  own: Own(algebra, name, algebra.join(a, b)) = _)
     -> (left: Own(algebra, name, a), right: Own(algebra, name, b));
 
-public external join: tracked function (M: ghost Type, algebra: Algebra(M), name: Name, a: M, b: M,
+public external join: tracked function (M: ghost Type = _, algebra: Algebra(M) = _, name: Name = _, a: M = _, b: M = _,
                                    left: Own(algebra, name, a), right: Own(algebra, name, b))
     -> (own: Own(algebra, name, algebra.join(a, b)));
 
-public external valid: tracked function (M: ghost Type, algebra: Algebra(M), name: Name, value: M,
-                                    objective: Objective(algebra.Valid(value)),
+public external valid: tracked function (M: ghost Type = _, algebra: Algebra(M) = _, name: Name = _, value: M = _,
+                                    objective: Objective(algebra.Valid(value)) = _,
                                     own: Own(algebra, name, value))
     -> (own, fact: algebra.Valid(value));
 
 public external update: tracked function (
-    M: ghost Type, algebra: Algebra(M), name: Name, a: M, b: M,
+    M: ghost Type = _, algebra: Algebra(M) = _, name: Name = _, a: M = _, b: M = _,
     framed: function (frame: M, valid: algebra.Valid(algebra.join(a, frame)))
         -> algebra.Valid(algebra.join(b, frame)),
-    own: Own(algebra, name, a),
+    own: Own(algebra, name, a) = _,
 ) -> (own: Own(algebra, name, b));
 
-public external forget: tracked function (M: ghost Type, algebra: Algebra(M), name: Name, value: M,
+public external forget: tracked function (M: ghost Type = _, algebra: Algebra(M) = _, name: Name = _, value: M = _,
                                      own: Own(algebra, name, value));
 ```
 
@@ -11657,13 +11660,13 @@ order. Three functions of `prophecy.lus` make one, resolve it and end it:
 public external new: tracked function (V: Type)
     -> (name: Name, values: List(V), prophecy: Prophecy(name, values));
 
-public external resolve: function (V: free Type, name: Name, values: List(V), value: V,
-                              filled: Filled(value), valid: Valid(V, to_bytes(value)),
-                              prophecy: Prophecy(name, values))
+public external resolve: function (V: free Type = _, name: Name = _, values: List(V) = _, value: V,
+                              filled: Filled(value) = _, valid: Valid(V, to_bytes(value)) = _,
+                              prophecy: Prophecy(name, values) = _)
     -> (rest: List(V), same: Equal(values, .Prepend(value, rest)), prophecy: Prophecy(name, rest));
 
-public external end: tracked function (V: Type, name: Name, values: List(V),
-                                  prophecy: Prophecy(name, values));
+public external end: tracked function (V: Type = _, name: Name = _, values: List(V) = _,
+                                  prophecy: Prophecy(name, values) = _);
 ```
 
 - `prophecy.new` makes a `Prophecy`, with a new name and a new list. The
@@ -11718,13 +11721,13 @@ functions:
 public external Trade: function (Give: tracked Type, Get: tracked Type, bound: Natural = 0) -> tracked Type;
 
 public external make: tracked function (Give: tracked Type, Get: tracked Type, bound: Natural = 0,
-                                   Kept: tracked Type, shallow: depth(Kept) < .Successor(bound),
-                                   plain: NoMask(Kept), kept: Kept,
-                                   step: tracked function (kept: Kept, give: Give) -> (get: Get))
-    -> (trade: Trade(Give, Get, bound));
+                                   Kept: tracked Type, shallow: depth(Kept) < .Successor(bound) = _,
+                                   plain: NoMask(Kept) = _, kept: Kept = _,
+                                   step: tracked function (kept: Kept = _, give: Give = _) -> (get: Get = _))
+    -> (trade: Trade(Give, Get, bound = bound));
 
-public external use: tracked function (Give: tracked Type, Get: tracked Type, bound: Natural,
-                                  trade: Trade(Give, Get, bound), give: Give)
+public external use: tracked function (Give: tracked Type = _, Get: tracked Type = _, bound: Natural = _,
+                                  trade: Trade(Give, Get, bound = bound) = _, give: Give = _)
     -> (get: Get);
 ```
 
@@ -11743,7 +11746,7 @@ public external use: tracked function (Give: tracked Type, Get: tracked Type, bo
   `Trade` in scope the call writes nothing: the `Trade` is found, it fixes
   `Give`, and the `Give` is found after it.
 - `step` and `use` give a tuple, `(get: Get)`, and `make` gives `(trade:
-  Trade(Give, Get, bound))`. The field `get` is found where the body of
+  Trade(Give, Get, bound = bound))`. The field `get` is found where the body of
   `step` ends (section 2.5).
 - The kept part is no field: a `Trade` has no constructor, and its type does
   not name `Kept`. A field that is a type would put a `Trade` one level up
@@ -11762,16 +11765,16 @@ takes it back for the access to the vector:
 
 ```
 public lend = function (
-    T: linear Type,
-    A: ghost Allocator,
-    instance: A.Instance,
+    T: linear Type = _,
+    A: ghost Allocator = _,
+    instance: A.Instance = _,
     vector: Pointer(ArrayList(T = T, A = A, instance = instance)),
-    held: ghost ArrayList(T = T, A = A, instance = instance),
-    access: Access(vector, held),
+    held: ghost ArrayList(T = T, A = A, instance = instance) = _,
+    access: Access(vector, held) = _,
     index: u64,
-    in_bounds: index < length(held.items),
-    plain: NoMask(T),
-    objective: Objective(T),
+    in_bounds: index < length(held.items) = _,
+    plain: NoMask(T) = _,
+    objective: Objective(T) = _,
 ) -> (
     element: Pointer(T),
     same: Equal(element, at_cell(held.buffer, index)),
@@ -11779,7 +11782,7 @@ public lend = function (
     back: Trade(
         Access(element, nth(held.items, index, in_bounds)),
         Access(vector, held),
-        depth(T),
+        bound = depth(T),
     ),
 ) { ... };
 
@@ -11816,7 +11819,7 @@ library, and no rule of the language: a `tracked type` over the state and a
 ```
 public AtomicUpdate = tracked type (State: tracked Type, Post: tracked Type, Result: tracked Type,
                                  bound: Natural = 0) {
-    public Update(state: State, confirm: Trade(Post, Result, bound)),
+    public Update(state: State, confirm: Trade(Post, Result, bound = bound)),
 };
 ```
 
@@ -11919,31 +11922,31 @@ by unification. Its laws are proved, and so are the moves of `Pending` and
 
 ```
 public view_less_or_equal_is_reflexive = tracked function (a: View) -> (less_or_equal: ViewLessOrEqual(a, a)) { .. };
-public natural_less_or_equal_is_transitive = tracked function (a: View, b: View, c: View, left: ViewLessOrEqual(a, b), right: ViewLessOrEqual(b, c))
+public natural_less_or_equal_is_transitive = tracked function (a: View = _, b: View = _, c: View = _, left: ViewLessOrEqual(a, b), right: ViewLessOrEqual(b, c))
     -> (less_or_equal: ViewLessOrEqual(a, c)) { .. };
 public left_view_is_at_most_join = tracked function (a: View, b: View) -> (less_or_equal: ViewLessOrEqual(a, join(a, b))) { .. };
 public right_view_is_at_most_join = tracked function (a: View, b: View) -> (less_or_equal: ViewLessOrEqual(b, join(a, b))) { .. };
 public external in_none: tracked function () -> (saw: In(none));
-public external in_mono: tracked function (a: View, b: View, less_or_equal: ViewLessOrEqual(a, b), saw: In(b)) -> (saw: In(a));
-public external in_join: tracked function (a: View, b: View, left: In(a), right: In(b)) -> (saw: In(join(a, b)));
-public external sees_introduction: tracked function (v: View, saw: In(v)) -> (sees: Sees(v));
-public external sees_elimination: tracked function (v: View, sees: Sees(v)) -> (sees, saw: In(v));
-public external sees_forget: tracked function (v: View, sees: Sees(v));
+public external in_mono: tracked function (a: View = _, b: View = _, less_or_equal: ViewLessOrEqual(a, b) = _, saw: In(b)) -> (saw: In(a));
+public external in_join: tracked function (a: View = _, b: View = _, left: In(a), right: In(b)) -> (saw: In(join(a, b)));
+public external sees_introduction: tracked function (v: View = _, saw: In(v)) -> (sees: Sees(v));
+public external sees_elimination: tracked function (v: View = _, sees: Sees(v)) -> (sees, saw: In(v));
+public external sees_forget: tracked function (v: View = _, sees: Sees(v));
 
-public external at_introduction: tracked function (P: tracked Type, held: P) -> (v: View, saw: In(v), kept: At(P, v));
-public external at_elimination: tracked function (P: tracked Type, v: View, saw: In(v), kept: At(P, v)) -> (held: P);
-public external at_mono: tracked function (P: tracked Type, a: View, b: View, less_or_equal: ViewLessOrEqual(a, b), kept: At(P, a))
+public external at_introduction: tracked function (P: tracked Type, held: P = _) -> (v: View, saw: In(v), kept: At(P, v));
+public external at_elimination: tracked function (P: tracked Type = _, v: View = _, saw: In(v) = _, kept: At(P, v) = _) -> (held: P);
+public external at_mono: tracked function (P: tracked Type = _, a: View = _, b: View = _, less_or_equal: ViewLessOrEqual(a, b) = _, kept: At(P, a) = _)
     -> (kept: At(P, b));
-public external at_pair: tracked function (P: tracked Type, Q: tracked Type, v: View, left: At(P, v), right: At(Q, v))
+public external at_pair: tracked function (P: tracked Type = _, Q: tracked Type = _, v: View = _, left: At(P, v), right: At(Q, v))
     -> (kept: At((left: P, right: Q), v));
-public external at_unpair: tracked function (P: tracked Type, Q: tracked Type, v: View, kept: At((left: P, right: Q), v))
+public external at_unpair: tracked function (P: tracked Type = _, Q: tracked Type = _, v: View = _, kept: At((left: P, right: Q), v) = _)
     -> (left: At(P, v), right: At(Q, v));
-public external at_plain: tracked function (P: tracked Type, v: View, objective: Objective(P), held: P)
+public external at_plain: tracked function (P: tracked Type, v: View = _, objective: Objective(P) = _, held: P = _)
     -> (kept: At(P, v));
-public external at_objective: tracked function (P: tracked Type, v: View, objective: Objective(P), kept: At(P, v))
+public external at_objective: tracked function (P: tracked Type = _, v: View = _, objective: Objective(P) = _, kept: At(P, v))
     -> (held: P);
-public external at_step: tracked function (P: tracked Type, Q: tracked Type, v: View, kept: At(P, v),
-                                      step: tracked function (held: P) -> (got: Q))
+public external at_step: tracked function (P: tracked Type = _, Q: tracked Type = _, v: View = _, kept: At(P, v) = _,
+                                      step: tracked function (held: P = _) -> (got: Q))
     -> (kept: At(Q, v));
 
 public external acquires_join: tracked function (a: View, b: View, thread: ThreadId,
@@ -11953,8 +11956,8 @@ public external releases_join: tracked function (a: View, b: View, thread: Threa
                                             left: Releases(a, thread), right: Releases(b, thread))
     -> (did: Releases(join(a, b), thread));
 
-public pending_at = tracked function (P: tracked Type, v: View, thread: ThreadId,
-                                   will: Acquires(v, thread), kept: At(P, v))
+public pending_at = tracked function (P: tracked Type = _, v: View = _, thread: ThreadId = _,
+                                   will: Acquires(v, thread) = _, kept: At(P, v) = _)
     -> (pending: Pending(P, thread)) { .. };
 public pending_objective = tracked function (P: tracked Type, thread: ThreadId, objective: Objective(P),
                                           pending: Pending(P, thread))
@@ -11969,20 +11972,20 @@ public pending_unpair = tracked function (P: tracked Type, Q: tracked Type, thre
 public external acquires_none: tracked function (thread: ThreadId) -> (will: Acquires(none, thread));
 public external released_none: tracked function (thread: ThreadId) -> (did: Releases(none, thread));
 public external releases_in: tracked function (v: View, thread: ThreadId, bound: Bound,
-                                          did: Releases(v, thread), mask: Mask(thread, bound))
+                                          did: Releases(v, thread), mask: Mask(thread, bound) = _)
     -> (saw: In(v), mask);
 public released_at = tracked function (P: tracked Type, v: View, thread: ThreadId,
                                     did: Releases(v, thread), kept: At(P, v))
     -> (released: Released(P, thread)) { .. };
 public released_view = tracked function (P: tracked Type, thread: ThreadId, bound: Bound,
                                       released: Released(P, thread), mask: Mask(thread, bound))
-    -> (v: View, saw: In(v), did: Releases(v, thread), kept: At(P, v), mask) { .. };
+    -> (v: View, saw: In(v), did: Releases(v, thread), kept: At(P, v), mask = _) { .. };
 public released_objective = tracked function (P: tracked Type, thread: ThreadId, objective: Objective(P),
                                           held: P)
     -> (released: Released(P, thread)) {
-    (did = nothing) = released_none(thread = thread);
-    (kept = stamped) = at_plain(P = P, v = none, objective = objective, held = held);
-    released_at(P = P, v = none, thread = thread, did = nothing, kept = stamped)
+    (did = nothing) = released_none(thread);
+    (kept = stamped) = at_plain(P, v = none, objective = objective, held = held);
+    released_at(P, v = none, thread, did = nothing, kept = stamped)
 };
 public released_pair = tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
                                       left: Released(P, thread), right: Released(Q, thread))
@@ -12009,10 +12012,10 @@ public released_unpair = tracked function (P: tracked Type, Q: tracked Type, thr
   class `tracked`. A call that asks one finds it whole, or builds it field
   by field from a view, its fact and an `At` in scope, as it builds the
   content of an invariant (section 4.6). A `Pending` that a call gives back
-  in a field with no name is in scope as its fields, so a call that leaves
-  `P` to the search, `fence(order = .Acquire)`, finds no whole `Pending`
-  there and `P` takes its default: the program names it, `(pending =
-  waiting) = atomic.pending_at();`.
+  in a field with no name is in scope as its fields, and no whole `Pending`
+  is there to find. `fence` writes its `pending`, so the program names the
+  one it builds, `(pending = waiting) = atomic.pending_at();`, and passes
+  it, `atomic.fence(order = .Acquire, pending = waiting)`.
 - `pending_at` and `released_at` build the tuple. `pending_objective` takes
   `P` out by `at_objective`. `pending_pair` and `released_pair` move both
   stamps to the join of the two views by `at_mono`, over `left_view_is_at_most_join` and
@@ -12063,10 +12066,10 @@ thread is not turned by this one. The `Mask` is found, as any token is.
 ```
 public external fence: function (
     order: constant MemoryOrder,
-    P: tracked Type = Unit, Q: tracked Type = Unit, thread: ThreadId, bound: Bound,
+    P: tracked Type = Unit, Q: tracked Type = Unit, thread: ThreadId = _, bound: Bound = _,
     pending: tracked match Reads(order) { .Yes { Pending(P, thread) } .No { Unit } },
-    held: tracked match Writes(order) { .Yes { Q } .No { Unit } },
-    mask: Mask(thread, bound),
+    held: tracked match Writes(order) { .Yes { Q } .No { Unit } } = _,
+    mask: Mask(thread, bound) = _,
 ) -> (got: tracked match Reads(order) { .Yes { P } .No { Unit } },
       released: tracked match Writes(order) { .Yes { Released(Q, thread) } .No { Unit } },
       mask);
@@ -12107,37 +12110,37 @@ public TurnOf = function (at: Pointer(u64), id: Name, rule: function (value: u64
 };
 
 public external share: tracked function (
-    at: Pointer(u64), value: ghost u64, rule: function (value: u64) -> Phase, P: tracked Type,
-    access: Access(at, value), publish: P,
+    at: Pointer(u64), value: ghost u64 = _, rule: function (value: u64) -> Phase, P: tracked Type,
+    access: Access(at, value) = _, publish: P = _,
 ) -> (id: Name, w: Write, cell: Cell(at, id, rule, value, w), seen: Seen(at, id, 1),
       saw: In(view(w)), publishing_appends_message_to_chain: At(P, view(w)), wrote: Wrote(id, w, value),
       turn: TurnOf(at, id, rule, value, w));
 
 public external unshare: tracked function (
-    at: Pointer(u64), id: Name, rule: function (value: u64) -> Phase, value: ghost u64, w: Write,
-    cell: Cell(at, id, rule, value, w), seen: Seen(at, id, 1),
+    at: Pointer(u64), id: Name = _, rule: function (value: u64) -> Phase = _, value: ghost u64 = _, w: Write = _,
+    cell: Cell(at, id, rule, value, w) = _, seen: Seen(at, id, 1) = _,
 ) -> (access: Access(at, value));
 
-public external split_seen: tracked function (at: Pointer(u64), id: Name, p: Part, q: Part,
+public external split_seen: tracked function (at: Pointer(u64), id: Name = _, p: Part, q: Part,
                                          seen: Seen(at, id, part_sum(p, q)))
     -> (left: Seen(at, id, p), right: Seen(at, id, q));
-public external join_seen: tracked function (at: Pointer(u64), id: Name, p: Part, q: Part,
+public external join_seen: tracked function (at: Pointer(u64), id: Name = _, p: Part = _, q: Part = _,
                                         left: Seen(at, id, p), right: Seen(at, id, q))
     -> (seen: Seen(at, id, part_sum(p, q)));
 
 public external whole_seen: tracked function (
-    at: Pointer(u64), id: Name, rule: function (value: u64) -> Phase, value: ghost u64, w: Write,
-    cell: Cell(at, id, rule, value, w), seen: Seen(at, id, 1),
+    at: Pointer(u64), id: Name = _, rule: function (value: u64) -> Phase = _, value: ghost u64 = _, w: Write = _,
+    cell: Cell(at, id, rule, value, w) = _, seen: Seen(at, id, 1) = _,
 ) -> (cell, seen, saw: In(view(w)));
 
 public external wrote_last: tracked function (
-    at: Pointer(u64), id: Name, rule: function (value: u64) -> Phase, value: ghost u64, w: Write,
-    r: Write, got: ghost u64, cell: Cell(at, id, rule, value, w), wrote: Wrote(id, r, got),
+    at: Pointer(u64), id: Name = _, rule: function (value: u64) -> Phase = _, value: ghost u64 = _, w: Write = _,
+    r: Write = _, got: ghost u64 = _, cell: Cell(at, id, rule, value, w) = _, wrote: Wrote(id, r, got) = _,
 ) -> (cell, fact: function (final: Equal(rule(got), .Final)) -> (same: Equal(r, w), value: Equal(got, value)));
 
 public external turn_last: tracked function (
-    at: Pointer(u64), id: Name, rule: function (value: u64) -> Phase, value: ghost u64, w: Write, r: Write,
-    cell: Cell(at, id, rule, value, w), turn: Turn(at, id, r),
+    at: Pointer(u64), id: Name = _, rule: function (value: u64) -> Phase = _, value: ghost u64 = _, w: Write = _, r: Write = _,
+    cell: Cell(at, id, rule, value, w) = _, turn: Turn(at, id, r) = _,
 ) -> (cell, turn, same: Equal(r, w), held: Equal(rule(value), .Held));
 ```
 
@@ -12240,10 +12243,10 @@ no mark (rule 2 of 1.3).
 ```
 public external load: function (
     at: Pointer(u64), order: constant MemoryOrder,
-    id: Name, rule: function (value: u64) -> Phase, value: ghost u64, w: Write,
-    part: Part, thread: ThreadId, bound: Bound, before: View,
-    cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before),
-    mask: Mask(thread, bound),
+    id: Name = _, rule: function (value: u64) -> Phase = _, value: ghost u64 = _, w: Write = _,
+    part: Part = _, thread: ThreadId = _, bound: Bound = _, before: View = _,
+    cell: Cell(at, id, rule, value, w) = _, seen: Seen(at, id, part) = _, saw: In(before) = _,
+    mask: Mask(thread, bound) = _,
 ) -> (got: u64, r: Write, now: View,
       cell, seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLessOrEqual(before, now),
       wrote: Wrote(id, r, got),
@@ -12252,11 +12255,11 @@ public external load: function (
 
 public external store: function (
     at: Pointer(u64), value: u64, order: constant MemoryOrder,
-    id: Name, rule: function (value: u64) -> Phase, old: ghost u64, w: Write,
-    part: Part, thread: ThreadId, bound: Bound, before: View, released: View,
-    cell: Cell(at, id, rule, old, w), seen: Seen(at, id, part), turn: Turn(at, id, w), saw: In(before),
-    did: Did(order, released, thread),
-    mask: Mask(thread, bound),
+    id: Name = _, rule: function (value: u64) -> Phase = _, old: ghost u64 = _, w: Write = _,
+    part: Part = _, thread: ThreadId = _, bound: Bound = _, before: View = _, released: View,
+    cell: Cell(at, id, rule, old, w) = _, seen: Seen(at, id, part) = _, turn: Turn(at, id, w) = _, saw: In(before) = _,
+    did: Did(order, released, thread) = _,
+    mask: Mask(thread, bound) = _,
 ) -> (next: Write, now: View,
       cell: Cell(at, id, rule, value, next), seen: At(Seen(at, id, part), now), saw: In(now),
       turn: At(TurnOf(at, id, rule, value, next), now),
@@ -12288,12 +12291,12 @@ public Exchanged = function (
 
 public external compare_exchange: function (
     at: Pointer(u64), expected: u64, desired: u64, success: constant MemoryOrder, failure: constant MemoryOrder,
-    id: Name, rule: function (value: u64) -> Phase, value: ghost u64, w: Write,
-    part: Part, thread: ThreadId, bound: Bound, before: View, released: View,
-    open: Equal(rule(expected), .Open),
-    cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before),
-    did: Did(success, released, thread),
-    mask: Mask(thread, bound),
+    id: Name = _, rule: function (value: u64) -> Phase = _, value: ghost u64 = _, w: Write = _,
+    part: Part = _, thread: ThreadId = _, bound: Bound = _, before: View = _, released: View = _,
+    open: Equal(rule(expected), .Open) = _,
+    cell: Cell(at, id, rule, value, w) = _, seen: Seen(at, id, part) = _, saw: In(before) = _,
+    did: Did(success, released, thread) = _,
+    mask: Mask(thread, bound) = _,
 ) -> (found: u64, ok: Decision(Equal(found, expected)), now: View,
       seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLessOrEqual(before, now),
       outcome: tracked Exchanged(at, id, rule, value, w, desired, success, failure,
@@ -12314,14 +12317,14 @@ public ReadModifyWriteFits = function (operation: ReadModifyWrite, value: Natura
 };
 public external read_modify_write: function (
     at: Pointer(u64), by: u64, operation: constant ReadModifyWrite, order: constant MemoryOrder,
-    id: Name, rule: function (value: u64) -> Phase, value: ghost u64, w: Write,
-    part: Part, thread: ThreadId, bound: Bound, before: View, released: View,
+    id: Name = _, rule: function (value: u64) -> Phase = _, value: ghost u64 = _, w: Write = _,
+    part: Part = _, thread: ThreadId = _, bound: Bound = _, before: View = _, released: View,
     open: Equal(rule(value), .Open),
     count_rule_is_never_held: function (any: u64) -> Not(Equal(rule(any), .Held)),
-    fits: ReadModifyWriteFits(operation, value, by),
-    cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before),
+    fits: ReadModifyWriteFits(operation, value, by) = _,
+    cell: Cell(at, id, rule, value, w) = _, seen: Seen(at, id, part) = _, saw: In(before) = _,
     did: Did(order, released, thread),
-    mask: Mask(thread, bound),
+    mask: Mask(thread, bound) = _,
 ) -> (old: u64, same: Equal(old, value), new: ghost u64,
       updated: new == read_modify_write_value(operation, value, by),
       next: Write, now: View,
@@ -12504,10 +12507,10 @@ Counter = function (at: Pointer(u64), id: Name) -> tracked Type {
     (value: ghost u64, w: atomic.Write, cell: atomic.Cell(at, id, any, value, w))
 };
 
-peek = function (at: Pointer(u64), id: Name, name: Name, level: Natural, thread: ThreadId, bound: Bound, part: Part,
-                 shared: Invariant(name, Counter(at, id), .Atomic, level),
-                 stake: Stake(name, part), seen: atomic.Seen(at, id, part),
-                 mask: Mask(thread, bound), above: Below(level, bound))
+peek = function (at: Pointer(u64), id: Name = _, name: Name = _, level: Natural = _, thread: ThreadId = _, bound: Bound = _, part: Part = _,
+                 shared: Invariant(name, Counter(at, id), .Atomic, level) = _,
+                 stake: Stake(name, part) = _, seen: atomic.Seen(at, id, part) = _,
+                 mask: Mask(thread, bound) = _, above: Below(level, bound) = _)
     -> (got: u64, stake, seen, mask) {
     (saw = start) = atomic.in_none();      // In(none)
     invariant.open(handle = shared, above = above);   // the content, the `Opened` and `Mask(thread, .At(level))` are in scope
@@ -12534,11 +12537,11 @@ no rule: the value that its last write wrote.
 ```
 public external SequentialCell: function (at: Pointer(u64), id: Name, value: u64) -> tracked Type;
 
-public external sequential_share: tracked function (at: Pointer(u64), value: ghost u64, access: Access(at, value))
+public external sequential_share: tracked function (at: Pointer(u64), value: ghost u64 = _, access: Access(at, value) = _)
     -> (id: Name, cell: SequentialCell(at, id, value), seen: Seen(at, id, 1));
 
-public external sequential_unshare: tracked function (at: Pointer(u64), id: Name, value: ghost u64,
-                                          cell: SequentialCell(at, id, value), seen: Seen(at, id, 1))
+public external sequential_unshare: tracked function (at: Pointer(u64), id: Name = _, value: ghost u64 = _,
+                                          cell: SequentialCell(at, id, value) = _, seen: Seen(at, id, 1) = _)
     -> (access: Access(at, value));
 ```
 
@@ -12570,33 +12573,33 @@ instruction of the target at `seq_cst` (section 5):
 ```
 public external sequential_load: function (
     at: Pointer(u64),
-    id: Name, value: ghost u64, part: Part, thread: ThreadId, bound: Bound, before: View,
-    cell: SequentialCell(at, id, value), seen: Seen(at, id, part), saw: In(before),
-    mask: Mask(thread, bound),
+    id: Name = _, value: ghost u64 = _, part: Part = _, thread: ThreadId = _, bound: Bound = _, before: View = _,
+    cell: SequentialCell(at, id, value) = _, seen: Seen(at, id, part) = _, saw: In(before),
+    mask: Mask(thread, bound) = _,
 ) -> (got: u64, same: Equal(got, value), now: View,
       cell, seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLessOrEqual(before, now),
       mask);
 
 public external sequential_store: function (
     at: Pointer(u64), value: u64,
-    id: Name, old: ghost u64, part: Part, thread: ThreadId, bound: Bound, before: View,
-    cell: SequentialCell(at, id, old), seen: Seen(at, id, part), saw: In(before),
-    mask: Mask(thread, bound),
+    id: Name = _, old: ghost u64 = _, part: Part = _, thread: ThreadId = _, bound: Bound = _, before: View = _,
+    cell: SequentialCell(at, id, old) = _, seen: Seen(at, id, part) = _, saw: In(before),
+    mask: Mask(thread, bound) = _,
 ) -> (now: View,
       cell: SequentialCell(at, id, value), seen: At(Seen(at, id, part), now), saw: In(now),
       after: ViewLessOrEqual(before, now),
       mask);
 
-public swapped = function (value: u64, expected: ghost u64, desired: u64, found: ghost u64,
+public swapped = function (value: u64, expected: ghost u64 = _, desired: u64, found: ghost u64 = _,
                         ok: Decision(Equal(found, expected))) -> u64 {
     match ok { .Yes { desired } .No { value } }
 };
 
 public external sequential_compare_exchange: function (
     at: Pointer(u64), expected: u64, desired: u64,
-    id: Name, value: ghost u64, part: Part, thread: ThreadId, bound: Bound, before: View,
-    cell: SequentialCell(at, id, value), seen: Seen(at, id, part), saw: In(before),
-    mask: Mask(thread, bound),
+    id: Name = _, value: ghost u64 = _, part: Part = _, thread: ThreadId = _, bound: Bound = _, before: View = _,
+    cell: SequentialCell(at, id, value) = _, seen: Seen(at, id, part) = _, saw: In(before),
+    mask: Mask(thread, bound) = _,
 ) -> (found: u64, ok: Decision(Equal(found, expected)), same: Equal(found, value), now: View,
       cell: SequentialCell(at, id, swapped(value, desired, ok)),
       seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLessOrEqual(before, now),
@@ -12604,10 +12607,10 @@ public external sequential_compare_exchange: function (
 
 public external sequential_read_modify_write: function (
     at: Pointer(u64), by: u64, operation: constant ReadModifyWrite,
-    id: Name, value: ghost u64, part: Part, thread: ThreadId, bound: Bound, before: View,
-    fits: ReadModifyWriteFits(operation, value, by),
-    cell: SequentialCell(at, id, value), seen: Seen(at, id, part), saw: In(before),
-    mask: Mask(thread, bound),
+    id: Name = _, value: ghost u64 = _, part: Part = _, thread: ThreadId = _, bound: Bound = _, before: View = _,
+    fits: ReadModifyWriteFits(operation, value, by) = _,
+    cell: SequentialCell(at, id, value) = _, seen: Seen(at, id, part) = _, saw: In(before),
+    mask: Mask(thread, bound) = _,
 ) -> (old: u64, same: Equal(old, value), new: ghost u64,
       updated: new == read_modify_write_value(operation, value, by),
       now: View,
@@ -12661,10 +12664,10 @@ Counter = function (at: Pointer(u64), id: Name) -> tracked Type {
     (value: ghost u64, cell: atomic.SequentialCell(at, id, value))
 };
 
-peek = function (at: Pointer(u64), id: Name, name: Name, thread: ThreadId, bound: Bound, part: Part,
-                 shared: Invariant(name, Counter(at, id), .Sequential(.Prepend(at, .Nil)), 1),
-                 stake: Stake(name, part), seen: atomic.Seen(at, id, part),
-                 mask: Mask(thread, bound), above: Below(1, bound))
+peek = function (at: Pointer(u64), id: Name = _, name: Name = _, thread: ThreadId = _, bound: Bound = _, part: Part = _,
+                 shared: Invariant(name, Counter(at, id), .Sequential(.Prepend(at, .Nil)), 1) = _,
+                 stake: Stake(name, part) = _, seen: atomic.Seen(at, id, part) = _,
+                 mask: Mask(thread, bound) = _, above: Below(1, bound) = _)
     -> (got: u64, stake, seen, mask) {
     (saw = start) = atomic.in_none();
     invariant.open(handle = shared, above = above);
@@ -12692,40 +12695,40 @@ published.
 public external RiseCell: function (at: Pointer(u64), id: Name, value: u64, w: Write) -> tracked Type;
 
 public external rise_share: tracked function (
-    at: Pointer(u64), value: ghost u64, P: tracked Type, access: Access(at, value), publish: P,
+    at: Pointer(u64), value: ghost u64 = _, P: tracked Type, access: Access(at, value) = _, publish: P = _,
 ) -> (id: Name, w: Write, cell: RiseCell(at, id, value, w), seen: Seen(at, id, 1),
       saw: In(view(w)), publishing_appends_message_to_chain: At(P, view(w)), wrote: Wrote(id, w, value), turn: Turn(at, id, w));
 
-public external rise_unshare: tracked function (at: Pointer(u64), id: Name, value: ghost u64, w: Write,
+public external rise_unshare: tracked function (at: Pointer(u64), id: Name = _, value: ghost u64 = _, w: Write = _,
                                            cell: RiseCell(at, id, value, w), seen: Seen(at, id, 1),
                                            turn: Turn(at, id, w))
     -> (access: Access(at, value));
 
-public external rise_whole_seen: tracked function (at: Pointer(u64), id: Name, value: ghost u64, w: Write,
+public external rise_whole_seen: tracked function (at: Pointer(u64), id: Name = _, value: ghost u64 = _, w: Write = _,
                                               cell: RiseCell(at, id, value, w), seen: Seen(at, id, 1))
     -> (cell, seen, saw: In(view(w)));
 
 public external rise_turn_last: tracked function (
-    at: Pointer(u64), id: Name, value: ghost u64, w: Write, r: Write, mine: ghost u64,
-    cell: RiseCell(at, id, value, w), turn: Turn(at, id, r), wrote: Wrote(id, r, mine),
+    at: Pointer(u64), id: Name = _, value: ghost u64 = _, w: Write = _, r: Write = _, mine: ghost u64 = _,
+    cell: RiseCell(at, id, value, w) = _, turn: Turn(at, id, r), wrote: Wrote(id, r, mine),
 ) -> (cell, turn, same: Equal(r, w), value: Equal(mine, value));
 
 public external rise_below: tracked function (
-    at: Pointer(u64), id: Name, value: ghost u64, w: Write, r: Write, got: ghost u64,
+    at: Pointer(u64), id: Name = _, value: ghost u64 = _, w: Write = _, r: Write = _, got: ghost u64 = _,
     cell: RiseCell(at, id, value, w), wrote: Wrote(id, r, got),
 ) -> (cell, below: natural(got) <= natural(value));
 
 public external risen: tracked function (
-    at: Pointer(u64), id: Name, value: ghost u64, w: Write, r1: Write, v1: ghost u64, r2: Write, v2: ghost u64,
+    at: Pointer(u64), id: Name = _, value: ghost u64 = _, w: Write = _, r1: Write = _, v1: ghost u64 = _, r2: Write = _, v2: ghost u64 = _,
     cell: RiseCell(at, id, value, w), first: Wrote(id, r1, v1), second: Wrote(id, r2, v2),
-    less_or_equal: natural(v1) <= natural(v2),
+    less_or_equal: natural(v1) <= natural(v2) = _,
 ) -> (cell, less_or_equal: ViewLessOrEqual(view(r1), view(r2)));
 
 public external rise_load: function (
     at: Pointer(u64), order: constant MemoryOrder,
-    id: Name, value: ghost u64, w: Write, part: Part, thread: ThreadId, bound: Bound, before: View,
-    cell: RiseCell(at, id, value, w), seen: Seen(at, id, part), saw: In(before),
-    mask: Mask(thread, bound),
+    id: Name = _, value: ghost u64 = _, w: Write = _, part: Part = _, thread: ThreadId = _, bound: Bound = _, before: View = _,
+    cell: RiseCell(at, id, value, w) = _, seen: Seen(at, id, part), saw: In(before),
+    mask: Mask(thread, bound) = _,
 ) -> (got: u64, r: Write, now: View,
       cell, seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLessOrEqual(before, now),
       wrote: Wrote(id, r, got), below: natural(got) <= natural(value),
@@ -12734,10 +12737,10 @@ public external rise_load: function (
 
 public external rise_store: function (
     at: Pointer(u64), value: u64, order: constant MemoryOrder,
-    id: Name, old: ghost u64, w: Write, part: Part, thread: ThreadId, bound: Bound, before: View,
-    cell: RiseCell(at, id, old, w), seen: Seen(at, id, part), turn: Turn(at, id, w), saw: In(before),
-    grows: natural(old) < natural(value), knows: ViewLessOrEqual(view(w), before),
-    mask: Mask(thread, bound),
+    id: Name = _, old: ghost u64 = _, w: Write = _, part: Part = _, thread: ThreadId = _, bound: Bound = _, before: View = _,
+    cell: RiseCell(at, id, old, w) = _, seen: Seen(at, id, part), turn: Turn(at, id, w) = _, saw: In(before),
+    grows: natural(old) < natural(value) = _, knows: ViewLessOrEqual(view(w), before),
+    mask: Mask(thread, bound) = _,
 ) -> (next: Write, now: View,
       cell: RiseCell(at, id, value, next), seen: At(Seen(at, id, part), now), saw: In(now),
       turn: At(Turn(at, id, next), now),
@@ -12923,7 +12926,7 @@ public Wake = type (asked: Option(Asking)) {
     public Start(none: Equal(asked, .None)),
     public Replied(
         want: Asking,
-        reply: ghost ReplyOf(want.kind, want.operation, want.bound),
+        reply: ghost ReplyOf(want.kind, want.operation, want.bound) = _,
         same: Equal(asked, .Some(value = want)),
         access: Access(want.box, RepliedOf(want.kind, want.operation, want.bound, reply)),
     ),
@@ -13563,7 +13566,7 @@ again only when both come back.
 ```
 public Bell = type { public Bell(state: u32, pad: u32, waiter: u64) };
 public Listen = tracked type (ev: Pointer(Bell)) { Listen };
-public Ring = tracked type (ev: Pointer(Bell)) { Ring(state: ghost Bell, access: Access(ev, state)) };
+public Ring = tracked type (ev: Pointer(Bell)) { Ring(state: ghost Bell = _, access: Access(ev, state) = _) };
 public Rung = ghost type (ev: Pointer(Bell)) { Rung };
 ```
 
@@ -14505,7 +14508,7 @@ definition and every tracked function. After that:
     variant, which C promotes to `int` before such a call, an `f32`, which
     C promotes to `double`, and a struct, which each target passes there in
     its own way: write a `u32`, an `i32`, a wider integer, a `Pointer` or an
-    `f64`, which `to_precision(x, precision = .Double)` makes of an `f32`
+    `f64`, which `to_precision(precision = .Double, x)` makes of an `f32`
     with no rounding (LUS6013). An `f64` there goes where the target passes a `double`
     of `...`: on the stack on Apple arm64, and in the next vector register
     on x86-64, where `%al` is a bound of the count of vector registers the
@@ -14692,17 +14695,17 @@ external File: ghost Type;
 external Open: function (file: Pointer(File)) -> tracked Type;
 
 external fopen: function (
-    done: List(Event),
-    host: Host(done),
+    done: List(Event) = _,
+    host: Host(done) = _,
     path: Pointer(Text),
-    path_bytes: ghost Text,
-    path_read: Access(path, path_bytes, part = _),
+    path_bytes: ghost Text = _,
+    path_read: Access(path, path_bytes, part = _) = _,
     mode: Pointer(Text),
-    mode_bytes: ghost Text,
-    mode_read: Access(mode, mode_bytes, part = _),
+    mode_bytes: ghost Text = _,
+    mode_read: Access(mode, mode_bytes, part = _) = _,
 ) -> (host: Host(append(_, done)), path_read, mode_read, made: Option((file: Pointer(File), open: Open(file))));
 
-external fclose: function (done: List(Event), host: Host(done), file: Pointer(File), open: Open(file))
+external fclose: function (done: List(Event) = _, host: Host(done) = _, file: Pointer(File), open: Open(file) = _)
     -> (host: Host(append(_, done)), status: i32);
 ```
 
@@ -14725,14 +14728,14 @@ the cell stays the thread's.
 (Pointer, Access, read) = std.memory;
 (target) = std.target;
 
-external error_cell_of_macos: function (done: List(Event), host: Host(done))
+external error_cell_of_macos: function (done: List(Event) = _, host: Host(done) = _)
     -> (host: Host(append(_, done)), at: Pointer(i32), number: ghost i32, access: Access(at, .Initialized(number))) = "__error";
-external error_cell_of_linux: function (done: List(Event), host: Host(done))
+external error_cell_of_linux: function (done: List(Event) = _, host: Host(done) = _)
     -> (host: Host(append(_, done)), at: Pointer(i32), number: ghost i32, access: Access(at, .Initialized(number))) =
     "__errno_location";
-external error_cell_done: tracked function (at: Pointer(i32), number: ghost i32, access: Access(at, .Initialized(number)));
+external error_cell_done: tracked function (at: Pointer(i32), number: ghost i32 = _, access: Access(at, .Initialized(number)) = _);
 
-error_number = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), number: i32) {
+error_number = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)) = _, number: i32) {
     (at) = match target {
         .Arm64Apple { error_cell_of_macos() }
         .X86_64Linux { error_cell_of_linux() }
@@ -14780,9 +14783,9 @@ it. Each comes back.
 ```
 public Waits = ghost type { public Never, public Blocking, public NonBlocking };
 public Open = tracked type (file: Descriptor, waits: Waits) { Open };
-public Opened = type (waits: Waits) { public Opened(file: Descriptor, open: Open(file, waits)) };
+public Opened = type (waits: Waits) { public Opened(file: Descriptor, open: Open(file, waits) = _) };
 public Accepted = type (waits: Waits) {
-    public Accepted(file: Descriptor, open: Open(file, waits), peer: Endpoint),
+    public Accepted(file: Descriptor, open: Open(file, waits) = _, peer: Endpoint),
 };
 public Stopped = type { public Failed(error: Error), public Cancelled, public TimedOut };
 public May = function (waits: Waits) -> tracked Type {
@@ -15169,7 +15172,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS6010 | an array crosses to C by value | The call and the `external`: "pass its address, a `Pointer(Array(..))`, or put the array in a record". |
 | LUS6011 | a code address crosses to C | The call and the `external`: "C calls with its own convention, and a function of the program has another". |
 | LUS6012 | retired | Was "a float crosses to C". A float crosses where the C convention of the target puts it (section 5). |
-| LUS6013 | a C function with `...` takes what C does not pass there | The call, the `external` and the binder: one after `...` narrower than 32 bits, "C promotes it to `int` before the call: write `u32` or `i32`"; an `f32`, "C promotes it to `double` before the call: write an `f64`, which `to_precision(x, precision = .Double)` makes of it with no rounding"; a struct, "pass its address"; a token or a value of no size, "put it before `...`"; nothing that crosses before `...`; a struct before it or as the result (section 5). |
+| LUS6013 | a C function with `...` takes what C does not pass there | The call, the `external` and the binder: one after `...` narrower than 32 bits, "C promotes it to `int` before the call: write `u32` or `i32`"; an `f32`, "C promotes it to `double` before the call: write an `f64`, which `to_precision(precision = .Double, x)` makes of it with no rounding"; a struct, "pass its address"; a token or a value of no size, "put it before `...`"; nothing that crosses before `...`; a struct before it or as the result (section 5). |
 | LUS6014 | a declared C function is used as a function value | The mention and the `external`: "call it, or wrap the call in a function of the program" (section 5). |
 | LUS6015 | a vector crosses to C | The call and the `external`: "no vector crosses to C: pass the address of a cell that holds it". |
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
