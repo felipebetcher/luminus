@@ -3,9 +3,9 @@ memory = std.memory;
 
 public Ticket = linear type { public Ticket(number: u64) };
 
-public slot = memory.static(value = .Ticket(number = 0), T = Ticket);
+public slot = memory.static(T = Ticket, value = .Ticket(number = 0));
 
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+public main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     .Ticket = slot.dereference;
     mutable slot.dereference = .Ticket(number = 7);
     .Ticket = slot.dereference;

@@ -8,17 +8,15 @@ public Held = type (at: Pointer(u64)) { public Held(n: u64, access: Access(at, .
 public Shape = type { public Dot, public Line(length: u8), public Box(width: u32, height: u32), };
 public Link = type { public Null, public At(at: Pointer(u64)), };
 public Checked = type { public Sure(n: u8, small: natural(n) < 10), public Not, };
-public external peek: function (at: Pointer(u64), held: ghost u64, part: memory.Part,
-                           access: Access(at, held, part))
+public external peek: function (at: Pointer(u64), held: ghost u64 = _, part: memory.Part = _,
+                           access: Access(at, held, part = part) = _)
     -> (count: u64, same: count == held, access);
-public external fill: function (at: Pointer(u64), held: ghost u64, access: Access(at, held))
+public external fill: function (at: Pointer(u64), held: ghost u64 = _, access: Access(at, held) = _)
     -> (values: List(u8), long: length(bytes.numbers(values)) == memory.size(u64),
-        access: Access(at, bytes.from_bytes(_, T = u64,
-                                            bytes = contents(bytes.numbers(values)))));
+        access: Access(at, bytes.from_bytes(_)));
 public held = function (word: Pointer(u64), values: List(u8),
                      long: length(bytes.numbers(values)) == memory.size(u64),
-                     access: Access(word, bytes.from_bytes(_, T = u64,
-                         bytes = contents(bytes.numbers(values)))))
+                     access: Access(word, bytes.from_bytes(_)))
     -> (count: u64, access: Access(word, _)) {
     (count, same = same) = peek(at = word);
     .Reflexivity = same;

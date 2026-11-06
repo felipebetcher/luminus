@@ -13,7 +13,7 @@ public tell = function (
     values: List((n: u64, k: Name)),
     value: (n: u64, k: Name),
     oracle: Prophecy(seer, values),
-) -> (rest: List((n: u64, k: Name)), oracle: Prophecy(seer, rest)) {
+) -> (rest: List((n: u64, k: Name)), oracle: Prophecy(seer, rest) = _) {
     (rest = later) = prophecy.resolve(value);   //~ ERROR LUS3005
     (rest = later)
 };

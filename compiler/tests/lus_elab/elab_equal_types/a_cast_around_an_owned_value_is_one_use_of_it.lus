@@ -7,5 +7,5 @@ public external Held: function (n: Natural) -> linear Type;
 external hold: function (n: Natural, h: Held(n)) -> u64;
 
 public probe = function (a: Natural, b: Natural, h: Held(a + b)) -> u64 {
-    hold(h, n = b + a)
+    hold(n = b + a, h)
 };

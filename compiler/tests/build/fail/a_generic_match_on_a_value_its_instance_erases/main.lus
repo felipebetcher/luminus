@@ -15,6 +15,6 @@ pick = function (T: Type, o: Option(T), d: u8) -> (kept: Option(T), n: u8) {
 };
 
 public main = function (host: Host(.Nil)) -> Exited {
-    picked = pick(o = .None, d = byte_in(), T = Unit);
+    picked = pick(T = Unit, o = .None, d = byte_in());
     exit(status = 0)
 };

@@ -23,22 +23,22 @@ external next: function (c: Counted) -> Counted;
 external after_eight: function (a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64, m: Mixed) -> f64;
 
 external print_two: function (
-    done: List(Event),
-    host: Host(done),
+    done: List(Event) = _,
+    host: Host(done) = _,
     format: Pointer(Text),
-    format_bytes: ghost Text,
-    format_read: Access(format, format_bytes, part = _),
+    format_bytes: ghost Text = _,
+    format_read: Access(format, format_bytes, part = _) = _,
     ...,
     x: f64,
     y: f64,
 ) -> (host: Host(append(_, done)), format_read, count: i32) = "printf";
 
-alone = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+alone = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)) = _) {
     match scale(x = 1.5, by = 4.0) == 6.0 { .Yes { puts(text = "C takes and gives an f32"); } .No { puts(text = "the f32 C gave is wrong"); } };
     match mix(a = 0.5, n = 2, b = 0.25, c = 1.25) == 4.0 { .Yes { puts(text = "and f64 beside an integer"); } .No { puts(text = "the f64 C gave is wrong"); } };
 };
 
-structs = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+structs = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)) = _) {
     swapped = swap(p = (a = 1.0, b = 2.0));
     match swapped.a == 2.0 { .Yes { puts(text = "C takes and gives a struct of two f32"); } .No { puts(text = "the pair C gave is wrong"); } };
     shifted = shift(t = (a = 1.0, b = 2.0, c = 3.0), by = 0.5);
@@ -52,10 +52,10 @@ structs = function (done: List(Event), host: Host(done)) -> (host: Host(append(_
     match total == 40.5 { .Yes { puts(text = "and a struct after every vector register"); } .No { puts(text = "the struct after eight doubles is wrong"); } };
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     alone();
     structs();
     print_two(format = "%.2f and %.3f, through printf\n", x = 1.5, y = 0.125);
     single: f32 = scale(x = 0.75, by = 2.0);
-    print_two(format = "%.2f and %.3f, an f32 widened\n", x = to_precision(x = single, precision = .Double).result, y = 0.25);
+    print_two(format = "%.2f and %.3f, an f32 widened\n", x = to_precision(precision = .Double, x = single).result, y = 0.25);
 };

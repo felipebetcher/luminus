@@ -18,7 +18,7 @@ last = function () -> lane(bytes, 15) == 15 { .Reflexivity };
 second = function () -> lane(computed, 1) == 8 { .Reflexivity };
 
 // Each copy reads the key it was given.
-at = function (v: constant u32x4, i: u64, inside: natural(i) < 4) -> u32 {
+at = function (v: constant u32x4, i: u64, inside: natural(i) < 4 = _) -> u32 {
     (x) = extract(v, i);
     x
 };
@@ -41,9 +41,9 @@ mixed = function (y: u32) -> u32 {
 
 main = function (host: Host(.Nil)) -> Exited {
     wrong: u64 = match top() == 15 { .Yes { 0 } .No { 1 } };
-    mutable wrong = or(a = wrong, b = match at(i = 2, v = computed) == 3 { .Yes { 0 } .No { 2 } }).result;
-    mutable wrong = or(a = wrong, b = match at(i = 1, v = computed) == 8 { .Yes { 0 } .No { 4 } }).result;
-    mutable wrong = or(a = wrong, b = match at(i = 2, v = [5, 6, 7, 8]) == 7 { .Yes { 0 } .No { 8 } }).result;
+    mutable wrong = or(a = wrong, b = match at(v = computed, i = 2) == 3 { .Yes { 0 } .No { 2 } }).result;
+    mutable wrong = or(a = wrong, b = match at(v = computed, i = 1) == 8 { .Yes { 0 } .No { 4 } }).result;
+    mutable wrong = or(a = wrong, b = match at(v = [5, 6, 7, 8], i = 2) == 7 { .Yes { 0 } .No { 8 } }).result;
     mutable wrong = or(a = wrong, b = match mixed(y = 1) == 8 { .Yes { 0 } .No { 16 } }).result;
     exit(status = or(a = 64, b = wrong).result)
 };

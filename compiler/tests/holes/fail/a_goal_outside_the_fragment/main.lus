@@ -19,5 +19,5 @@ grows = function (a: Natural, b: Natural, big: a <= times(a, b)) -> Natural {
 };
 
 public probe = function (a: Natural, b: Natural) -> Natural {
-    grows(b, _, a = a)   //~ ERROR LUS3001
+    grows(a, b, _)   //~ ERROR LUS3001
 };

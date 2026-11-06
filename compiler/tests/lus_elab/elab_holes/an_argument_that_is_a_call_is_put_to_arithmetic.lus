@@ -1,5 +1,5 @@
 external f: function (n: Natural) -> List(u64);
-external lemma: function (xs: List(u64), ys: List(u64), same: xs == ys) -> u64;
+external lemma: function (xs: List(u64), ys: List(u64), same: xs == ys = _) -> u64;
 
 public use_it = function (
     x: u64,

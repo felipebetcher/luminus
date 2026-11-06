@@ -16,12 +16,12 @@ system = std.system;
 short: Duration = 1000000;
 
 // The instant `duration` from now, or never where the clock fails.
-wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+wake_at = function (done: List(Event) = _, host: Host(done) = _, duration: Duration) -> (host: Host(append(_, done)) = _, until: Instant) {
     .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
     (until = system.after(now, duration))
 };
 
-sizes = async function (file: Descriptor, open: Open(file, .Blocking)) -> (size: u64, open: Open(file, .Blocking)) {
+sizes = async function (file: Descriptor, open: Open(file, .Blocking)) -> (size: u64, open: Open(file, .Blocking) = _) {
     (until) = wake_at(duration = short);
     .Sleep(result = slept) = driver.sleep_until(until).await;
     match slept {
@@ -35,9 +35,9 @@ sizes = async function (file: Descriptor, open: Open(file, .Blocking)) -> (size:
     (size = n)
 };
 
-parent = async function (file: Descriptor, open: Open(file, .Blocking)) -> (size: u64, open: Open(file, .Blocking)) {
+parent = async function (file: Descriptor, open: Open(file, .Blocking)) -> (size: u64, open: Open(file, .Blocking) = _) {
     (heap = mine) = open_heap();
-    (made, state = after) = memory.allocate(T = TaskCell(sizes, (file, open = open)), state = mine);
+    (made, state = after) = memory.allocate(T = TaskCell(sizes, (file, open)), state = mine);
     .Some(value = (at = child, access = cell, allocation = owned)) = made else {
         .None {
             close_heap();
@@ -45,9 +45,9 @@ parent = async function (file: Descriptor, open: Open(file, .Blocking)) -> (size
         }
     };
     (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, fact = sealed, ender = ender, waiter = waiter) =
-        driver.prepare(fut = sizes(file, open = open), at = child, F = sizes, arguments = (file, open = open), cell = cell);
+        driver.prepare(F = sizes, arguments = (file, open), fut = sizes(file, open), at = child, cell = cell);
     .Spawn(key, held = promised) =
-        driver.spawn(at = child, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
+        driver.spawn(at = child, sid, first, begun, seen, n, stake = whole, run, step, words, ender, waiter).await;
     (task) = driver.spawned(at = child, key, held = promised);
     .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
     driver.ended(at = child, fact = sealed, held = back, joined = driver.join_forever_gives_joined(joined));
@@ -57,7 +57,7 @@ parent = async function (file: Descriptor, open: Open(file, .Blocking)) -> (size
     (size = count, open = given)
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     made = system.open_file(
         path = "held_on_a_thread.txt",
@@ -74,7 +74,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Some(value = (at = cell)) = memory.allocate(T = TaskCell(parent, (file = f, open = o))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = again)) = driver.block_on(fut = parent(file = f, open = o), at = cell, rt = here, D = workers) else {
+    .Ok(value = (rt = again)) = driver.block_on(D = workers, fut = parent(file = f, open = o), at = cell, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     (got = (size = n, open = back)) = memory.move_out(at = cell.result.pointer);

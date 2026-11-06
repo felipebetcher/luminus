@@ -10,15 +10,15 @@
 (Host, puts, open_heap, close_heap) = std.effects;
 array_list = std.array_list;
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     open_heap();
-    .Some(value = short) = array_list.new(capacity = 2, T = u64).made else {
+    .Some(value = short) = array_list.new(T = u64, capacity = 2).made else {
         .None {
             puts(text = "out of memory");
             close_heap();
         }
     };
-    .Some(value = long) = array_list.new(capacity = 2, T = u64).made else {
+    .Some(value = long) = array_list.new(T = u64, capacity = 2).made else {
         .None {
             puts(text = "out of memory");
             array_list.deallocate(vector = short);

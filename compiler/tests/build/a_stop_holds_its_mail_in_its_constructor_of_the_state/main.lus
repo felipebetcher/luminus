@@ -32,7 +32,7 @@ reader = async function (
 ) -> (count: u64, open: Open(file, waits), after: ghost Array(u8, 64), access: Access(buffer, after)) {
     .Yield(result = slept) = driver.yield_now().await;
     asked: driver.Request = .Request(
-        operation = .Read(file, buffer, size = 64, waits = waits, open = open, nonblocking = nonblocking, n = 64, before = before, access = access, whole = .Reflexivity, full = full),
+        operation = .Read(file, waits, open, nonblocking, n = 64, buffer, before, access, size = 64, whole = .Reflexivity, full),
         bound,
     );
     reply = asked.await;
@@ -59,17 +59,17 @@ reader_size = function (
     access: ghost Access(buffer, before),
     full: Filled(before),
     bound: Bound,
-) -> memory.size(TaskCell(reader, (file, buffer, bound, waits = waits, open = open, nonblocking = nonblocking, before = before, access = access, full = full))) == 120 {
+) -> memory.size(TaskCell(reader, (file, waits, open, nonblocking, buffer, before, access, full, bound))) == 120 {
     .Reflexivity
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (rt = start)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
     .Some(value = (at = one)) = memory.allocate(T = TaskCell(yielder, (count = 10))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = after_one)) = driver.block_on(fut = yielder(count = 10), at = one, rt = start, D = inline) else {
+    .Ok(value = (rt = after_one)) = driver.block_on(D = inline, fut = yielder(count = 10), at = one, rt = start) else {
         .Error(reason) { .Error(reason) }
     };
     match one.result == 12 {

@@ -13,30 +13,30 @@ Pair = type {
 
 table: Array(u64, 3) = [1, 2, 3];
 pair: Pair = .Pair(first = 1, rest = [2, 3, 4]);
-cells = memory.static(value = [10, 20, 30], T = Array(u32, 3));
-zeros = memory.static(value = [0; 100], T = Array(u64, 100));
+cells = memory.static(T = Array(u32, 3), value = [10, 20, 30]);
+zeros = memory.static(T = Array(u64, 100), value = [0; 100]);
 
 // A constant copied into a local.
-from_constant = function (i: u64, inside: natural(i) < 3) -> u64 {
+from_constant = function (i: u64, inside: natural(i) < 3 = _) -> u64 {
     copy: Array(u64, 3) = table;
     copy[i]
 };
 
 // A local literal.
-from_local = function (i: u64, inside: natural(i) < 3) -> u64 {
+from_local = function (i: u64, inside: natural(i) < 3 = _) -> u64 {
     local: Array(u64, 3) = [2, 3, 4];
     local[i]
 };
 
 // A local copied from a local.
-from_copy = function (i: u64, inside: natural(i) < 4) -> u64 {
+from_copy = function (i: u64, inside: natural(i) < 4 = _) -> u64 {
     xs: Array(u64, 4) = [5; 4];
     ys = xs;
     ys[i]
 };
 
 // An array in a record written out, and in a constant record.
-from_record = function (i: u64, inside: natural(i) < 3) -> u64 {
+from_record = function (i: u64, inside: natural(i) < 3 = _) -> u64 {
     written: Pair = .Pair(first = 1, rest = [2, 3, 4]);
     copy = pair;
     (sum) = wrapping_sum(a = written.rest[i], b = copy.rest[i]);
@@ -44,15 +44,15 @@ from_record = function (i: u64, inside: natural(i) < 3) -> u64 {
 };
 
 // Ten thousand cells, written and read.
-big = function (i: u64, inside: natural(i) < 10000) -> u64 {
+big = function (i: u64, inside: natural(i) < 10000 = _) -> u64 {
     xs: Array(u64, 10000) = [0; 10000];
     mutable xs[i] = 7;
     xs[i]
 };
 
 // A key given a literal: one copy of the body for each value.
-keyed = function (done: List(Event), host: Host(done), i: u64, table: constant Array(u64, 3)) -> (x: u64, host) {
-    (x = i, host = host)
+keyed = function (done: List(Event) = _, host: Host(done) = _, i: u64, table: constant Array(u64, 3)) -> (x: u64, host) {
+    (x = i, host)
 };
 
 main = function (host: Host(.Nil)) -> Exited {

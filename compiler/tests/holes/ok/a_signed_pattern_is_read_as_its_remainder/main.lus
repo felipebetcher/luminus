@@ -6,7 +6,7 @@
 // and are read the same way.
 
 public f = function (x0: u32, x2: i16) -> u32 {
-    (to = v1) = wrapping_convert(x = x0, sign = .Signed, width = .Bits16);
+    (to = v1) = wrapping_convert(sign = .Signed, width = .Bits16, x = x0);
     (difference = v2) = wrapping_difference(a = v1, b = v1);
     match x0 < 174 {
         .Yes { x0 * 158 }

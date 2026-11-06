@@ -4,6 +4,6 @@ memory = std.memory;
 public Rec = linear type { public Rec(item: u64, t: Heap) };
 public f = function (cell: Pointer(Rec), access: Access(cell, .Uninitialized), allocation: Allocation(cell), heap: Heap, t: Heap)
     -> (heap: Heap) {
-    mutable cell.dereference = .Rec(item = 1, t = t);
+    mutable cell.dereference = .Rec(item = 1, t);
     memory.deallocate(at = cell);
 };

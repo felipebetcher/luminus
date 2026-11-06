@@ -2,13 +2,13 @@
 (Device) = std.device;
 public Block = type { Block(status: u64, data: u64) };
 public external BLOCK: Pointer(Block);
-public reset = function (held: Device(BLOCK)) -> (held) {
+public reset = function (held: Device(BLOCK)) -> (held = _) {
     std.device.write(at = BLOCK.status.pointer, value = 0);
 };
 public apart = function (held: Device(BLOCK))
-    -> (status: Device(BLOCK.status.pointer), data: Device(BLOCK.data.pointer)) {
+    -> (status: Device(BLOCK.status.pointer) = _, data: Device(BLOCK.data.pointer) = _) {
     std.device.write(at = BLOCK.status.pointer, value = 0);
 };
-public status = function (held: Device(BLOCK.status.pointer)) -> (held) {
+public status = function (held: Device(BLOCK.status.pointer)) -> (held = _) {
     std.device.write(at = BLOCK.status.pointer, value = 0);
 };

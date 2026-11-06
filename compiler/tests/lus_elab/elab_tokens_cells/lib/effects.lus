@@ -6,8 +6,8 @@ public external puts: function (
     text: Pointer(Text),
     bytes: ghost Text,
     part: Part,
-    read: Access(text, bytes, part),
+    read: Access(text, bytes, part = part),
 ) -> (host, read);
-public external named: function (text: Pointer(Text), bytes: ghost Text, frozen: Frozen(text, bytes)) -> u64;
+public external named: function (text: Pointer(Text), bytes: ghost Text = _, frozen: Frozen(text, bytes) = _) -> u64;
 public external Thread: linear Type;
 public external join: function (thread: Thread) -> u64;

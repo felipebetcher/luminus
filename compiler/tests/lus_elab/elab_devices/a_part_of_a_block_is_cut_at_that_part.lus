@@ -8,7 +8,7 @@ public Block = type { Block(status: u64, data: u64) };
 public Outer = type { Outer(first: u64, inner: Block) };
 public external BLOCK: Pointer(Block);
 public external OUTER: Pointer(Outer);
-peek = function (held: Device(BLOCK, 1/2)) -> (got: u64, held) {
+peek = function (held: Device(BLOCK, part = 1/2)) -> (got: u64, held) {
     got = device.read(at = BLOCK.data.pointer).got;
     (got)
 };

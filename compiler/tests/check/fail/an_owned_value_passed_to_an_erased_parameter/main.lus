@@ -14,5 +14,5 @@ bad = function (
     heap: Heap,   //~ ERROR LUS4001
     x: u64,
 ) -> u64 {
-    ignore(x, heap = heap)
+    ignore(heap, x)
 };

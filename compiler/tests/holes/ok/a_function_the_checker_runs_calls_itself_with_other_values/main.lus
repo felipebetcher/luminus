@@ -16,10 +16,10 @@ lowest = function (n: constant u64) -> constant u64 {
     }
 };
 
-bump = function (n: constant u64, small: n < 100) -> constant u64 { n + 1 };
+bump = function (n: constant u64, small: n < 100 = _) -> constant u64 { n + 1 };
 
 // `twice` gives `bump` its own binder, which is no key.
-twice = function (n: constant u64, small: n < 50) -> constant u64 { bump(n) };
+twice = function (n: constant u64, small: n < 50 = _) -> constant u64 { bump(n) };
 
 public halves = function (x: u64) -> u64 {
     xor(a = x, b = lowest(n = 24)).result

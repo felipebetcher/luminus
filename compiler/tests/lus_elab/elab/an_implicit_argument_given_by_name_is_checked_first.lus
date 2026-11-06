@@ -1,1 +1,1 @@
-public n: Natural = id(x = one, T = Natural);
+public n: Natural = id(x = one);

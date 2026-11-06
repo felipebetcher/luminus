@@ -34,7 +34,7 @@ under = function (
     stake: Stake(name, _),
     seen: Seen(at, id, _),
     mask: Mask(thread, bound),
-) -> (stake, seen, mask) {
+) -> (stake = _, seen = _, mask = _) {
     (saw = start) = atomic.in_none();
     invariant.open(handle = shared, above = above, runs = runs);
     (got = first, saw = here) = atomic.load(at, order = .Relaxed, saw = start);
@@ -57,7 +57,7 @@ after = function (
     stake: Stake(name, _),
     seen: Seen(at, id, _),
     mask: Mask(thread, bound),
-) -> (stake, seen, mask) {
+) -> (stake = _, seen = _, mask = _) {
     (saw = start) = atomic.in_none();
     invariant.open(handle = shared, above = above, runs = runs);
     (got = first, saw = here) = atomic.load(at, order = .Relaxed, saw = start);

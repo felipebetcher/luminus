@@ -1,4 +1,4 @@
 public Q = linear type { Q };
 public Says = ghost type (b: Bool) { Mk };
-external f5: function (b: Bool, held: tracked match b { .Yes { Q } .No { Unit } }, h: Says(b), x: u64) -> u64;
+external f5: function (b: Bool = _, held: tracked match b { .Yes { Q } .No { Unit } } = _, h: Says(b) = _, x: u64) -> u64;
 by_hypothesis = function (s: Says(.No), x: u64) -> u64 { f5(x) };

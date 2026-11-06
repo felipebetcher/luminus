@@ -4,6 +4,6 @@ memory = std.memory;
 public Point = type { Point(x: u64, y: u64) };
 public Line = type { Line(from: Point, to: Point) };
 public reach = function (line: Pointer(Line), old: ghost Line, access: Access(line, old))
-    -> (access: Access(line, .Line(from = old.from, to = .Point(x = old.to.x, y = 9)))) {
+    -> (access: Access(line, .Line(from = old.from, to = .Point(x = old.to.x, y = 9))) = _) {
     mutable line.to.y = 9;
 };

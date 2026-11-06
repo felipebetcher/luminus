@@ -2,6 +2,6 @@ public external Natural: ghost Type;
 public external Unit: free Type;
 public external ArrayList: function (T: Type, n: Natural) -> ghost Type;
 public external one: Natural;
-public external id: function (T: Type, x: T) -> T;
+public external id: function (T: Type = _, x: T) -> T;
 public external idz: ghost function (T: Type = _, x: T) -> T;
 public external twice: function (a: Natural, b: Natural) -> Natural;

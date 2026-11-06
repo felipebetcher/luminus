@@ -16,7 +16,7 @@ short: Duration = 1000000;
 round_length: Duration = 2000000;
 
 // The instant `duration` from now, or never where the clock fails.
-wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+wake_at = function (done: List(Event) = _, host: Host(done) = _, duration: Duration) -> (host: Host(append(_, done)) = _, until: Instant) {
     .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
     (until = system.after(now, duration))
 };
@@ -71,14 +71,14 @@ rounds = async function (first: Instant) -> u64 {
 
 // ---- The program ------------------------------------------------------------
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
     (until = first) = wake_at(duration = short);
     .Some(value = (at = counter)) = memory.allocate(T = TaskCell(counts, (first))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = once)) = driver.block_on(fut = counts(first), at = counter, rt = here, D = inline) else {
+    .Ok(value = (rt = once)) = driver.block_on(D = inline, fut = counts(first), at = counter, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     match counter.result == 0 {
@@ -90,7 +90,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Some(value = (at = rounder)) = memory.allocate(T = TaskCell(rounds, (first = later))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = twice)) = driver.block_on(fut = rounds(first = later), at = rounder, rt = once, D = inline) else {
+    .Ok(value = (rt = twice)) = driver.block_on(D = inline, fut = rounds(first = later), at = rounder, rt = once) else {
         .Error(reason) { .Error(reason) }
     };
     match rounder.result == 0 {

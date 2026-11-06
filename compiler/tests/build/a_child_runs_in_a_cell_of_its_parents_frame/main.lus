@@ -20,13 +20,13 @@ twice = async function (n: u64) -> u64 {
 };
 
 parent = async function (n: u64) -> u64 {
-    (kids, cells) = memory.alloca(count = 1, T = TaskCell(twice, (n)));
+    (kids, cells) = memory.alloca(T = TaskCell(twice, (n)), count = 1);
     memory.as_cell(at = kids);
     (cell = kid, same = placed) = memory.index(at = kids, i = 0);
     (run, step, sid = sid, first = first, begun = begun, seen = seen, n = name, stake = whole, words = words, fact = sealed, ender = ender, waiter = waiter) =
-        driver.prepare(fut = twice(n), at = kid, F = twice, arguments = (n));
+        driver.prepare(F = twice, arguments = (n), fut = twice(n), at = kid);
     .Spawn(key, held = promised) =
-        driver.spawn(at = kid, run, step, sid = sid, first = first, begun = begun, seen = seen, n = name, stake = whole, words = words, ender = ender, waiter = waiter).await;
+        driver.spawn(at = kid, sid, first, begun, seen, n = name, stake = whole, run, step, words, ender, waiter).await;
     (task) = driver.spawned(at = kid, key, held = promised);
     puts(text = "the parent spawned the child into its frame");
     .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
@@ -42,13 +42,13 @@ parent = async function (n: u64) -> u64 {
     got
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
     .Some(value = (at = root)) = memory.allocate(T = TaskCell(parent, (n = 21))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = again)) = driver.block_on(fut = parent(n = 21), at = root, rt = here, D = inline) else {
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut = parent(n = 21), at = root, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     match root.result == 42 {

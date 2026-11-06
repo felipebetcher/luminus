@@ -16,6 +16,6 @@ nap = async function (times: u64) -> u64 {
     times
 };
 
-dropped = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+dropped = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)) = _) {
     fut = nap(times = 3);   //~ ERROR LUS4001
 };

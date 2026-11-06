@@ -2,12 +2,12 @@ memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
 (Event, Host, Text, puts) = std.effects;
 public Side = free type { public Left, public Right };
-public external move_to: function (n: Natural, from: Pointer(Array(u64, n)), to: Pointer(Array(u64, n)),
-                              cells: ghost Array(u64, n), access: Access(from, cells))
+public external move_to: function (n: Natural = _, from: Pointer(Array(u64, n)), to: Pointer(Array(u64, n)),
+                              cells: ghost Array(u64, n) = _, access: Access(from, cells) = _)
     -> (access: Access(to, cells));
 public pick = function (n: Natural, a: Pointer(Array(u64, n)), b: Pointer(Array(u64, n)), cells: ghost Array(u64, n),
                      access: Access(a, cells), flag: Side, seed: u64)
-    -> (got: u64, access: Access(b, cells)) {
+    -> (got: u64, access: Access(b, cells) = _) {
     k: u64 = match flag {
         .Left {
             (access = moved) = move_to(from = a, to = b);

@@ -8,4 +8,4 @@ mid = function (x: u64) -> u64 {
     y = pair(a = later(x), b = later(x));
     match later(x = y) == 0 { .Yes { 1 } .No { 2 } }
 };
-later = function (x: u64) -> u64 { spend(x, token = make().token) };
+later = function (x: u64) -> u64 { spend(token = make().token, x) };

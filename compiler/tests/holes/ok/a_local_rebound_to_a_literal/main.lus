@@ -1,5 +1,5 @@
 // A local rebound to a literal reads as the literal after it (lang.md 2.7).
-public f = function (a: u64) -> (got: u64, one: got == 1) {
+public f = function (a: u64) -> (got: u64, one: got == 1 = _) {
     x = a;
     mutable x = 1;
     (got = x)

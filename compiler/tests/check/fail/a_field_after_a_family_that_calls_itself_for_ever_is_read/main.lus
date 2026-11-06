@@ -1,7 +1,7 @@
 // The walk goes on after a family that calls itself for ever (lang.md
 // 4.8), so the field `other` is read, and nothing says `R` holds no mask.
 
-take = function (T: Type, x: T, plain: NoMask(T)) -> T { x };
+take = function (T: Type = _, x: T, plain: NoMask(T) = _) -> T { x };
 
 Holder = type (S: Type = _, state: ghost S, R: Type) {
     Holder(filled: Filled(state), other: R)

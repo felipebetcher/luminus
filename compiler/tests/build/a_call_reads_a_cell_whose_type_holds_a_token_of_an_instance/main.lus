@@ -16,12 +16,12 @@ kit: Kit = .Kit(Gate = Open);
 
 Held = type (items: Natural, K: Kit = kit) { Held(n: u64, m: u64, gate: K.Gate(n)) };
 
-last = function (K: ghost Kit, at: Pointer(Held(K = K)), held: ghost Held(K = K), read: Access(at, held))
-    -> (m: u64, read) {
+last = function (K: ghost Kit = _, at: Pointer(Held(K = K)), held: ghost Held(K = K) = _, read: Access(at, held) = _)
+    -> (m: u64, read = _) {
     (m = at.m)
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     box: Held(3) = .Held(n = 3, m = 9, gate = .Open);
     (m) = last(at = box.pointer);
     .Held(gate = .Open) = box;

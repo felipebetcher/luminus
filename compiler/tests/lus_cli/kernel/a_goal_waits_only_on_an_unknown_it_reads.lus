@@ -1,8 +1,8 @@
 (Pointer, Access) = std.memory;
-pick = function (T: free Type, n: u64) -> Option(T) { match n == 0 { .Yes { .None } .No { .None } } };
+pick = function (T: free Type = _, n: u64) -> Option(T) { match n == 0 { .Yes { .None } .No { .None } } };
 take = function (o: u64, k: u64) -> u64 { k };
 get = function (v: Pointer(u64), w: Pointer(u64), same: Equal(v, w), x: ghost u64, access: Access(w, x), n: u64)
-    -> (y: u64, access: Access(w, x)) {
+    -> (y: u64, access: Access(w, x) = _) {
     .Some(value = got) = pick(n) else { .None { (y = 0) } };
     y = v.dereference;
     z = take(o = got, k = y);

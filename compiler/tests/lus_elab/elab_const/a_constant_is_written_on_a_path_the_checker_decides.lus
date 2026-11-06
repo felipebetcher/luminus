@@ -1,9 +1,9 @@
 public scan = function (input: u64, n: constant u64) -> u64 { input };
 public f = function (x: u64) -> u64 {
     n: constant u64 = 4;
-    y = scan(input = x, n = n);
+    y = scan(input = x, n);
     mutable n = n + n;
-    z = scan(input = y, n = n);
+    z = scan(input = y, n);
     mutable n = constant { n * 2 };
-    scan(input = z, n = n)
+    scan(input = z, n)
 };

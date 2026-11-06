@@ -7,13 +7,13 @@
 (Pointer, Access, at_cell, at_offset) = std.memory;
 
 public external look: function (
-    n: Natural, at: Pointer(Array(u64, n)), k: Natural, inside: k < n, m: Natural,
-    c: Content(u64), d: ghost Array(u64, m),
-    cell: Access(at_cell(at, k), c),
-    rest: Access(at_offset(at, k + 1, count = m), d),
+    n: Natural = _, at: Pointer(Array(u64, n)), k: Natural, inside: k < n = _, m: Natural,
+    c: Content(u64) = _, d: ghost Array(u64, m) = _,
+    cell: Access(at_cell(at, k), c) = _,
+    rest: Access(at_offset(at, k + 1, count = m), d) = _,
 ) -> (cell, rest);
 
 public f = function (n: Natural, at: Pointer(Array(u64, n)), cells: ghost Array(u64, n), access: Access(at, cells), k: Natural, inside: k < n, m: Natural)
     -> (now: ghost Array(u64, n), access: Access(at, now)) {
-    look(at, k = k, m = m);   //~ ERROR LUS4018
+    look(at, k, m);   //~ ERROR LUS4018
 };

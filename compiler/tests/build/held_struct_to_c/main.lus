@@ -24,7 +24,7 @@ external option_of: function (value: u64) -> Option(Array(u64, 5000));
 
 // Each check is a function of its own: what one reads is no state of
 // another.
-whole = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+whole = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)) = _) {
     pair: Pair = (a = [3; 3000], b = [4; 3000]);
     match pair_sum(pair) == 7 { .Yes { puts(text = "C reads a record held whole"); } .No { puts(text = "the record C read is wrong"); } };
     match xor(a = pair.a[2999], b = pair.b[2999]).result == 7 { .Yes { puts(text = "and what C wrote in its copy is not seen here"); } .No { puts(text = "C wrote the record of the caller"); } };
@@ -32,7 +32,7 @@ whole = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, 
     match xor(a = made.a[2999], b = made.b[2999]).result == 3 { .Yes { puts(text = "C gives back a record held whole"); } .No { puts(text = "the record C gave back is wrong"); } };
 };
 
-written = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+written = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)) = _) {
     length_field_counts_items: Counted = (count = 4999, items = [8; 5000]);
     match counted_last(length_field_counts_items) == 8 { .Yes { puts(text = "C reads a record that holds a held array"); } .No { puts(text = "the counted record C read is wrong"); } };
     match xor(a = length_field_counts_items.count, b = length_field_counts_items.items[4999]).result == 5007 { .Yes { puts(text = "and what C wrote in its copy is not seen here"); } .No { puts(text = "C wrote the counted record of the caller"); } };
@@ -40,7 +40,7 @@ written = function (done: List(Event), host: Host(done)) -> (host: Host(append(_
     match xor(a = made.count, b = made.items[4999]).result == 15 { .Yes { puts(text = "C gives back a record that holds a held array"); } .No { puts(text = "the counted record C gave back is wrong"); } };
 };
 
-option = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+option = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)) = _) {
     data: Array(u64, 5000) = [6; 5000];
     match option_last(rows = .Some(value = data)) == 6 { .Yes { puts(text = "C reads a held option"); } .No { puts(text = "the option C read is wrong"); } };
     match option_last(rows = .None) == 0 { .Yes { puts(text = "and an empty one"); } .No { puts(text = "the empty option C read is wrong"); } };
@@ -52,7 +52,7 @@ option = function (done: List(Event), host: Host(done)) -> (host: Host(append(_,
     match got == 2 { .Yes { puts(text = "C gives back a held option"); } .No { puts(text = "the option C gave back is wrong"); } };
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     whole();
     written();
     option();

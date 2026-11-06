@@ -3,7 +3,7 @@ Pend = tracked type { Mk };
 public carries = function (x: u64) -> u64 {
     b = Pend.Mk;
     done: (n: u64, b: Pend) = loop (i: u64 = 0, b: Pend) {
-        .Yes = i < 2 else { .No { (n = i, b = b) } };
+        .Yes = i < 2 else { .No { (n = i, b) } };
         self(i = i + 1, b = b)
     };
     .Mk = done.b;

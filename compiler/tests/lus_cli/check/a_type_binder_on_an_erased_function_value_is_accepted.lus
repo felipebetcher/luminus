@@ -2,7 +2,7 @@
 external word_in: function () -> u64;
 same = ghost function (T: Type, x: T) -> T { x };
 on_type = function (a: u64, f: ghost function (T: Type, x: T) -> T) -> u64 {
-    t: f(a, T = u64) == f(a, T = u64) = .Reflexivity;
+    t: f(u64, a) == f(u64, a) = .Reflexivity;
     a
 };
 Word = function (n: u64) -> Type { u64 };

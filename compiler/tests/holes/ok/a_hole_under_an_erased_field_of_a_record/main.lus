@@ -9,10 +9,10 @@ public Bounded = type (limit: Natural) {
     Bounded(value: u64, value_ok: value <= limit),
 };
 
-keep = function (n: u64, limit: Natural, small: natural(n) < .Successor(limit)) -> u64 {
+keep = function (n: u64, limit: Natural, small: natural(n) < .Successor(limit) = _) -> u64 {
     n
 };
 
 public probe = function (limit: Natural, box: Bounded(limit)) -> u64 {
-    keep(n = box.value, limit = limit)
+    keep(n = box.value, limit)
 };

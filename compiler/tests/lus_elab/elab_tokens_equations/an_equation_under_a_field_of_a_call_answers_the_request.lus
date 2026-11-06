@@ -9,7 +9,7 @@ public external moved_back: function (
     a: u64,
     not_null: natural(a) != 0,
     same: natural(a) == natural(number(at)),
-) -> Equal(moved(at, a, not_null = not_null).to, at);
+) -> Equal(moved(at, a, not_null).to, at);
 public external from_number: function (a: u64, at: ghost Pointer(u64), same: natural(a) == natural(number(at)))
     -> (back: Pointer(u64), is: Equal(back, at));
 public external moved_twice: function (
@@ -29,10 +29,10 @@ public through = function (
     second: natural(b) != 0,
     same: natural(b) == natural(number(at = p)),
     access: Access(p, x),
-) -> (got: u64, access: Access(p, x)) {
+) -> (got: u64, access: Access(p, x) = _) {
     (to = tagged) = moved(at = p, a, not_null = first);
     (to = back) = moved(at = tagged, a = b, not_null = second);
-    is = moved_twice(a, b, first, second, same, at = p);
+    is = moved_twice(a, b, first, second, same);
     value = back.dereference;
     (got = value)
 };

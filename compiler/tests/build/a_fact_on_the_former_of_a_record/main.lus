@@ -16,10 +16,10 @@ Held = type (K: Kit) {
 pass = function (
     K: ghost Kit,
     held: ghost Held(K),
-    objective: function (n: Natural) -> Objective(K.Gate(n)),
-    done: List(Event),
-    host: Host(done),
-) -> (host: Host(append(_, done))) {
+    objective: function (n: Natural) -> Objective(K.Gate(n)) = _,
+    done: List(Event) = _,
+    host: Host(done) = _,
+) -> (host: Host(append(_, done)) = _) {
     kept: ghost function (u: Unit) -> Held(K) = function (u) { held };
     puts(text = "the capture is objective");
 };
@@ -28,6 +28,6 @@ Open = tracked type (n: Natural) { Open };
 
 kit: Kit = .Kit(Gate = Open);
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     pass(K = kit, held = .Held(n = 1, gate = .Open));
 };

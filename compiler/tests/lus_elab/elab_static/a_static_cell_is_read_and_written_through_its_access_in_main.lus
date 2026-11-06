@@ -1,8 +1,8 @@
 memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
 (Event, Host, Text, puts) = std.effects;
-public counter = memory.static(value = 0, T = u64);
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+public counter = memory.static(T = u64, value = 0);
+public main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     before = counter.dereference;
     mutable counter.dereference = 5;
     after = counter.dereference;

@@ -1,9 +1,9 @@
 (Trade) = std.trade;
-Two = tracked type { Two(a: Trade(Unit, Unit, 3), b: Trade(Unit, Unit, 9)) };
+Two = tracked type { Two(a: Trade(Unit, Unit, bound = 3), b: Trade(Unit, Unit, bound = 9)) };
 Three = tracked type {
-    Three(a: Trade(Unit, Unit, 2), b: Trade(Unit, Unit, 7), c: Trade(Unit, Unit, 5))
+    Three(a: Trade(Unit, Unit, bound = 2), b: Trade(Unit, Unit, bound = 7), c: Trade(Unit, Unit, bound = 5))
 };
-One = tracked type { One(a: Trade(Unit, Unit, 4)) };
+One = tracked type { One(a: Trade(Unit, Unit, bound = 4)) };
 both = function (n: Natural) -> depth(Two) <= 9 { _ };
 three = function (n: Natural) -> depth(Three) == 7 { _ };
 single = function (n: Natural) -> depth(One) == 4 { _ };

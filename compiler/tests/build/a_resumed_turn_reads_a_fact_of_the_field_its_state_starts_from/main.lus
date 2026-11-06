@@ -14,8 +14,8 @@ driver = std.driver;
 (Descriptor, Waits, Open, Stopped) = std.system;
 
 // A range at one count is the range at a count equal to it.
-range_at_equal_count_is_same_range = function (n: Natural = _, buffer: Pointer(Array(u8, n)), from: Natural, s: Natural = _, t: Natural = _, same: s == t, piece: Pointer(Array(u8, s)) = _, at: Equal(piece, at_offset(buffer, from, count = s)))
-    -> Equal(cast(value = piece, Family = function (c: Natural) -> Type { Pointer(Array(u8, c)) }, equal = same), at_offset(buffer, from, count = t)) {
+range_at_equal_count_is_same_range = function (n: Natural = _, buffer: Pointer(Array(u8, n)), from: Natural, s: Natural = _, t: Natural = _, same: s == t, piece: Pointer(Array(u8, s)) = _, at: Equal(piece, at_offset(buffer, from)))
+    -> Equal(cast(Family = function (c: Natural) -> Type { Pointer(Array(u8, c)) }, value = piece, equal = same), at_offset(buffer, from)) {
     match same {
         .Reflexivity { at }
     }
@@ -32,21 +32,21 @@ cut_from = function (
     within: natural(from) <= natural(size),
 ) -> (
     piece: Pointer(Array(u8, truncated_difference(size, from))),
-    on: Equal(piece, at_offset(buffer, from, count = truncated_difference(size, from))),
+    on: Equal(piece, at_offset(buffer, from)),
     cells: ghost Array(u8, truncated_difference(size, from)),
     is: cells == drop(from, contents(items)),
-    full: Filled(cells),
+    full: Filled(cells) = _,
     front: Access(at_offset(buffer, 0, count = from), take(from, contents(items))),
     lent: Access(piece, cells),
 ) {
     rest = size - from;
     (piece, same = sliced) = memory.slice(at = buffer, from, count = rest);
     length_field_counts_items: rest == truncated_difference(size, from) = _;
-    at = cast(value = piece, Family = function (c: Natural) -> Type { Pointer(Array(u8, c)) }, equal = length_field_counts_items);
+    at = cast(Family = function (c: Natural) -> Type { Pointer(Array(u8, c)) }, value = piece, equal = length_field_counts_items);
     on = range_at_equal_count_is_same_range(buffer, from, length_field_counts_items, sliced);
     (left = front, right = back) = memory.cut(at = buffer, k = from, access = access);
-    lent = cast(value = back, Family = function (a: Pointer(Array(u8, truncated_difference(size, from)))) -> tracked Type { Access(a, drop(from, contents(items))) }, equal = symmetry(on));
-    (piece = at, on = on, cells = drop(from, contents(items)), is = .Reflexivity, front = front, lent = lent)
+    lent = cast(Family = function (a: Pointer(Array(u8, truncated_difference(size, from)))) -> tracked Type { Access(a, drop(from, contents(items))) }, value = back, equal = symmetry(on));
+    (piece = at, on, cells = drop(from, contents(items)), is = .Reflexivity, front, lent)
 };
 
 mend_from = function (
@@ -57,16 +57,16 @@ mend_from = function (
     from: u64,
     within: natural(from) <= natural(size),
     piece: Pointer(Array(u8, truncated_difference(size, from))),
-    on: Equal(piece, at_offset(buffer, from, count = truncated_difference(size, from))),
+    on: Equal(piece, at_offset(buffer, from)),
     cells: ghost Array(u8, truncated_difference(size, from)),
     is: cells == drop(from, contents(items)),
     front: Access(at_offset(buffer, 0, count = from), take(from, contents(items))),
     lent: Access(piece, cells),
 ) -> (access: Access(buffer, items)) {
     .Reflexivity = is;
-    back = cast(value = lent, Family = function (a: Pointer(Array(u8, truncated_difference(size, from)))) -> tracked Type { Access(a, drop(from, contents(items))) }, equal = on);
+    back = cast(Family = function (a: Pointer(Array(u8, truncated_difference(size, from)))) -> tracked Type { Access(a, drop(from, contents(items))) }, value = lent, equal = on);
     (access = mended) = memory.mend(at = buffer, k = from, within = within, left = front, right = back);
-    (access = cast(value = mended, Family = function (c: Array(u8, size)) -> tracked Type { Access(buffer, c) }, equal = equal_contents_give_equal_arrays(take_then_drop_rebuild_list(from, items = contents(items)), n = size)))
+    (access = cast(Family = function (c: Array(u8, size)) -> tracked Type { Access(buffer, c) }, value = mended, equal = equal_contents_give_equal_arrays(take_then_drop_rebuild_list(from, items = contents(items)), n = size)))
 };
 
 remaining = function (size: u64, count: u64, sent: u64, within: natural(count) <= natural(size), below: natural(sent) <= natural(count))
@@ -76,27 +76,27 @@ remaining = function (size: u64, count: u64, sent: u64, within: natural(count) <
 };
 
 advance = function (count: u64, sent: u64, left: u64, written: u64, ends: sent + left <= count, wrote: natural(written) <= natural(left))
-    -> (sent: u64, below: natural(sent) <= natural(count)) {
+    -> (sent: u64, below: natural(sent) <= natural(count) = _) {
     (sent = sent + written)
 };
 
-one = function (left: u64) -> (written: u64, wrote: natural(written) <= natural(left)) { (written = 0) };
+one = function (left: u64) -> (written: u64, wrote: natural(written) <= natural(left) = _) { (written = 0) };
 
 twice = async function (file: Descriptor, waits: Waits, open: Open(file, waits), nonblocking: Free(waits), size: u64, buffer: Pointer(Array(u8, size)), items: List(u8), long: length(items) == size, access: Access(buffer, items), count: u64, within: natural(count) <= natural(size), bound: Bound)
-    -> (sent: u64, below: natural(sent) <= natural(count), result: Result(Unit, Stopped), open: Open(file, waits), access: Access(buffer, items)) {
+    -> (sent: u64, below: natural(sent) <= natural(count) = _, result: Result(Unit, Stopped), open: Open(file, waits), access: Access(buffer, items)) {
     loop (sent: u64 = 0, below: natural(sent) <= natural(count), ran: List(Event) = .Nil, host: Host(append(ran, done)), usable: Open(file, waits), whole: Access(buffer, items)) unbounded {
         .No = sent == count else { .Yes { (sent, result = .Ok(value = .Unit), open = usable, access = whole) } };
-        (left, ends = ends, fits = fits, inside = inside) = remaining(size, count, sent, within = within, below = below);
-        (piece, on = on, cells = cells, is = is, full = full, front = front, lent = lent) = cut_from(size, buffer, from = sent, items = items, long = long, access = whole, within = inside);
-        .Ready(result = got, open = back) = driver.ready(file, interest = .Readable, bound, waits = waits, open = usable, nonblocking = nonblocking).await;
-        (access = again) = mend_from(size, buffer, from = sent, piece, items = items, long = long, within = inside, on = on, cells = cells, is = is, front = front, lent = lent);
+        (left, ends = ends, fits = fits, inside = inside) = remaining(size, count, sent, within, below);
+        (piece, on = on, cells = cells, is = is, full = full, front = front, lent = lent) = cut_from(size, buffer, items, long, access = whole, from = sent, within = inside);
+        .Ready(result = got, open = back) = driver.ready(file, waits, open = usable, interest = .Readable, bound, nonblocking = nonblocking).await;
+        (access = again) = mend_from(size, buffer, items, long, from = sent, within = inside, piece, on, cells, is, front, lent);
         .Ok = got else { .Error(reason) { (sent, result = .Error(reason), open = back, access = again) } };
         (written, wrote = wrote) = one(left);
-        (sent = next, below = under) = advance(count, sent, left, written, ends = ends, wrote = wrote);
+        (sent = next, below = under) = advance(count, sent, left, written, ends, wrote);
         self(sent = next, below = under, usable = back, whole = again)
     }
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     puts(text = "the loop around the wait checks");
 };

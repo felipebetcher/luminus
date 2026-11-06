@@ -5,15 +5,15 @@
 
 (Pointer, Access) = std.memory;
 
-Pair = type { Pair(n: u64, ok: natural(n) <= 9) };
+Pair = type { Pair(n: u64, ok: natural(n) <= 9 = _) };
 
-need = function (at: Pointer(Pair), v: ghost Pair, cell: (state: Access(at, .Initialized(v)))) -> (cell) { };
+need = function (at: Pointer(Pair), v: ghost Pair, cell: (state: Access(at, .Initialized(v))) = _) -> (cell = _) { };
 
 give = function (
     B: function (k: Natural) -> tracked Type,
     may: B(0),
     at: Pointer(Pair),
     access: Access(at, .Initialized(.Pair(n = 1))),
-) -> (may, access: Access(at, .Initialized(.Pair(n = 1)))) {
+) -> (may = _, access: Access(at, .Initialized(.Pair(n = 1))) = _) {
     need(at, v = .Pair(n = 1));
 };

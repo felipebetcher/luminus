@@ -1,6 +1,6 @@
 (Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
 keep = function (x: u64, token: Token) -> (got: u64, token) {
-    (got = x, token = token)
+    (got = x, token)
 };
 whole = function (x: u64) -> u64 {
     (token = made) = make();

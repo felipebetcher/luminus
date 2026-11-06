@@ -1,5 +1,5 @@
 named = function () -> Unit {
     x: Array(u64, 2) = [1, 2];
-    fact: x == contents([1, 2], T = u64) = .Reflexivity;
+    fact: x == contents([1, 2]) = .Reflexivity;
     .Unit
 };

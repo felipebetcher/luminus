@@ -3,7 +3,7 @@ memory = std.memory;
 (Event, Host, Text, puts) = std.effects;
 public store = function (n: Natural, a: Pointer(Array(u64, n)), cells: ghost Array(u64, n), access: Access(a, cells),
                       i: u64, inside: i < n, v: u64)
-    -> (got: u64, same: got == v, access: Access(a, update(cells, i, v))) {
+    -> (got: u64, same: got == v, access: Access(a, update(cells, i, v)) = _) {
     mutable a[i] = v;
     back = a[i];
     (got = back, same = .Reflexivity)

@@ -6,16 +6,16 @@ Node = type {
 Holds = tracked type (root: Option(Pointer(Node))) {
     Leaf: Self(.None),
     Branch(
-        p: ghost Pointer(Node),
-        left: ghost Option(Pointer(Node)),
-        right: ghost Option(Pointer(Node)),
-        access: Access(p, .Node(left, right)),
-        allocation: Allocation(p),
+        p: ghost Pointer(Node) = _,
+        left: ghost Option(Pointer(Node)) = _,
+        right: ghost Option(Pointer(Node)) = _,
+        access: Access(p, .Node(left, right)) = _,
+        allocation: Allocation(p) = _,
         lower: Self(left),
         upper: Self(right),
     ): Self(.Some(value = p)),
 };
-make = function (state: Heap, depth: u64) -> (state, tree: Option(Pointer(Node)), holds: Holds(tree)) {
+make = function (state: Heap = _, depth: u64) -> (state = _, tree: Option(Pointer(Node)), holds: Holds(tree)) {
     .Some(value = (at = p)) = memory.allocate(T = Node).made else {
         .None { (tree = .None, holds = .Leaf) }
     };

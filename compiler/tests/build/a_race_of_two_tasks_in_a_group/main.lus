@@ -36,60 +36,60 @@ Held = tracked type (gc: Pointer(GroupCell(runner, 2))) {
 
 // Starts the two runners, takes the first answer, stops the rest, and joins
 // them. It gives the turns of the winner.
-race = async function (gc: Pointer(GroupCell(runner, 2)), owned: Allocation(gc), opened: Group(gc, driver.empty_seats(2, A = runner.Arguments))) -> u32 {
+race = async function (gc: Pointer(GroupCell(runner, 2)), owned: Allocation(gc), opened: Group(gc, driver.empty_seats(2))) -> u32 {
     loop (
         item: u32 = 0,
         winner: u32 = 0,
         ran: List(Event) = .Nil,
-        held: Held(gc) = .Held(seated = driver.empty_seats(2, A = runner.Arguments), group = opened),
+        held: Held(gc) = .Held(seated = driver.empty_seats(2), group = opened),
         cell_alloc: Allocation(gc) = owned,
         host: Host(append(ran, done)),
     ) unbounded {
         .Held(seated = seated, group = group) = held;
         match item < 2 {
             .Yes {
-                (placed = got) = driver.place(at = gc, fut = runner(which = item), F = runner, n = 2, group = group);
+                (placed = got) = driver.place(F = runner, n = 2, at = gc, fut = runner(which = item), group);
                 // Two seats hold two runners, so a seat is free.
                 .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
                     .Error(reason = (fut = back, group = full)) {
                         .Future = back;
-                        self(item = item + 1, winner, held = .Held(seated = seated, group = full))
+                        self(item = item + 1, winner, held = .Held(seated, group = full))
                     }
                 };
                 .Spawn(key, held = promised) = driver.member_spawn(
-                    cell = seat,
-                    run,
-                    step,
                     F = runner,
+                    cell = seat,
                     front = gc.front.pointer,
-                    ids = ids,
+                    ids,
                     part = memory.part_half(kept),
-                    sid = sid,
-                    first = first,
-                    begun = begun,
-                    seen = seen,
+                    sid,
+                    first,
+                    begun,
+                    seen,
                     n = nm,
                     stake = sealed,
-                    words = words,
-                    ender = ender,
-                    waiter = waiter,
+                    run,
+                    step,
+                    words,
+                    ender,
+                    waiter,
                 ).await;
-                (group = again) = driver.placed(at = gc, s, F = runner, n = 2, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
+                (group = again) = driver.placed(F = runner, n = 2, at = gc, s, cell = seat, at_seat, ids, kept, placing, held = promised);
                 self(item = item + 1, winner, held = .Held(seated = driver.reseat(seated, s, .Some(value = (which = item))), group = again))
             }
             .No {
-                (group = looked) = join_next(at = gc, bound = driver.forever, group = group).await;
-                (next = answer) = driver.next(at = gc, F = runner, n = 2, group = looked);
+                (group = looked) = join_next(at = gc, group, bound = driver.forever).await;
+                (next = answer) = driver.next(F = runner, n = 2, at = gc, group = looked);
                 match answer {
                     .Answered(s = done_seat, cell = done_cell, arguments = got_args, result = finished, joining = joining) {
                         (got = value, access = emptied) = memory.move_out(at = done_cell.result.pointer, T = runner.Output(got_args), access = finished);
-                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = runner, n = 2, arguments = got_args, joining = joining, result = emptied);
+                        (group = released) = driver.release(F = runner, n = 2, at = gc, s = done_seat, cell = done_cell, arguments = got_args, joining, result = emptied);
                         left = driver.reseat(seated, done_seat, .None);
                         match winner == 0 {
                             // The first answer wins: the others are stopped.
                             .Yes {
                                 puts(text = "a runner won");
-                                (group = stopped) = driver.stop_all(at = gc, F = runner, n = 2, group = released);
+                                (group = stopped) = driver.stop_all(F = runner, n = 2, at = gc, group = released);
                                 .CancelAll = driver.cancel_all(head = gc.front.head.pointer).await;
                                 self(item, winner = value, held = .Held(seated = left, group = stopped))
                             }
@@ -99,14 +99,14 @@ race = async function (gc: Pointer(GroupCell(runner, 2)), owned: Allocation(gc),
                             }
                         }
                     }
-                    .NotYet(group = waiting) { self(item, winner, held = .Held(seated = seated, group = waiting)) }
+                    .NotYet(group = waiting) { self(item, winner, held = .Held(seated, group = waiting)) }
                     .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
                         .Join(held = joined) = driver.join(task, bound = driver.forever).await;
-                        (group = again) = driver.rejoined(F = runner, n = 2, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away = away, held = joined);
-                        self(item, winner, held = .Held(seated = seated, group = again))
+                        (group = again) = driver.rejoined(F = runner, n = 2, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away, held = joined);
+                        self(item, winner, held = .Held(seated, group = again))
                     }
                     .Drained(group = empty_group, empty = empty) {
-                        driver.close_group(at = gc, F = runner, n = 2, group = empty_group, empty = empty);
+                        driver.close_group(F = runner, n = 2, at = gc, group = empty_group, empty = empty);
                         open_heap();
                         memory.deallocate(at = gc, allocation = cell_alloc);
                         close_heap();
@@ -118,17 +118,17 @@ race = async function (gc: Pointer(GroupCell(runner, 2)), owned: Allocation(gc),
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
     .Some(value = (at = gc, allocation = owned)) = memory.allocate(T = GroupCell(runner, 2)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    (group = opened) = driver.open_group(at = gc, count = 2, F = runner, n = 2);
-    .Some(value = (at = root)) = memory.allocate(T = TaskCell(race, (gc, owned = owned, opened = opened))).made else {
+    (group = opened) = driver.open_group(F = runner, n = 2, at = gc, count = 2);
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(race, (gc, owned, opened))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = again)) = driver.block_on(fut = race(gc, owned = owned, opened = opened), at = root, rt = here, D = inline) else {
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut = race(gc, owned, opened), at = root, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     match root.result == 3 {

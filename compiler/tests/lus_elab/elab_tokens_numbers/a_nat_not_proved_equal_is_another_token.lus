@@ -3,7 +3,7 @@ memory = std.memory;
 (Event, Host, Text, puts) = std.effects;
 public external Tok: function (n: Natural) -> tracked Type;
 public external make: tracked function (n: Natural) -> (tok: Tok(n));
-public external take: tracked function (n: Natural, tok: Tok(n)) -> Unit;
+public external take: tracked function (n: Natural, tok: Tok(n) = _) -> Unit;
 public external Count: function (x: Integer) -> tracked Type;
 public external count: tracked function (x: Integer) -> (tok: Count(x));
 public external uncount: tracked function (x: Integer, tok: Count(x)) -> Unit;

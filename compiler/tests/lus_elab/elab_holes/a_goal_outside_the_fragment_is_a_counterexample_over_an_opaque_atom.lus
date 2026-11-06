@@ -1,8 +1,8 @@
 public external lemma: function (
     xs: List(u64),
     ys: List(u64),
-    proof: length(xs) <= length(append(xs, ys)),
+    proof: length(xs) <= length(append(xs, ys)) = _,
 ) -> u64;
 public use_it = function (xs: List(u64), ys: List(u64)) -> u64 {
-    lemma(xs = xs, ys = ys)
+    lemma(xs, ys)
 };

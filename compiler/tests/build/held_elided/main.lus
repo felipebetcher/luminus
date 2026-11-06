@@ -25,7 +25,7 @@ changed = function (n: u64) -> Array(u64, 5000) {
 };
 
 // What is made depends on `n`, so each call runs.
-checks = function (done: List(Event), host: Host(done), n: u64) -> (host: Host(append(_, done))) {
+checks = function (done: List(Event) = _, host: Host(done) = _, n: u64) -> (host: Host(append(_, done)) = _) {
     data = passed(n);
     other = changed(n);
     match last(values = data) == 4 { .Yes { puts(text = "an array made in the caller's slot holds its words"); } .No { puts(text = "the array made is wrong"); } };
@@ -38,6 +38,6 @@ checks = function (done: List(Event), host: Host(done), n: u64) -> (host: Host(a
     match first(values = kept) == 4 { .Yes { puts(text = "and the array it was filled from keeps its words"); } .No { puts(text = "the array filled from is wrong"); } };
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     checks(n = 4);
 };

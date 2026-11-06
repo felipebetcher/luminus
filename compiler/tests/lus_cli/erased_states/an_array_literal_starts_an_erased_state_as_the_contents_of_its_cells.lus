@@ -2,7 +2,7 @@
 
 fill = function (seed: u64) -> u64 {
     cells: Array(u64, 8) = [0; 8];
-    done: (items: ghost Array(u64, 8), access: Access(cells.pointer, items)) = loop (
+    done: (items: ghost Array(u64, 8) = _, access: Access(cells.pointer, items) = _) = loop (
         i: u64 = 0,
         items: ghost Array(u64, 8) = [0; 8],
         access: Access(cells.pointer, items),

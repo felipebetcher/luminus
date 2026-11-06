@@ -27,20 +27,20 @@ small_of = function (picked: Pick(.No)) -> u32 {
 
 // Each check is a function of its own: what one reads is no state of
 // another.
-given = function (done: List(Event), host: Host(done), low: u64) -> (host: Host(append(_, done))) {
+given = function (done: List(Event) = _, host: Host(done) = _, low: u64) -> (host: Host(append(_, done)) = _) {
     match wide_sum(pick = .Wide(low, high = 2)) == 42 { .Yes { puts(text = "C reads a pick as its bytes"); } .No { puts(text = "the pick C read is wrong"); } };
 };
 
-taken = function (done: List(Event), host: Host(done), small: u32) -> (host: Host(append(_, done))) {
+taken = function (done: List(Event) = _, host: Host(done) = _, small: u32) -> (host: Host(append(_, done)) = _) {
     match small_of(picked = narrow_of(small)) == 8 { .Yes { puts(text = "C gives back a pick as its bytes"); } .No { puts(text = "the pick C gave back is wrong"); } };
 };
 
-held = function (done: List(Event), host: Host(done), count: u64) -> (host: Host(append(_, done))) {
+held = function (done: List(Event) = _, host: Host(done) = _, count: u64) -> (host: Host(append(_, done)) = _) {
     length_field_counts_items: Counted = (count, pick = .Wide(low = 30, high = 9));
     match counted_sum(length_field_counts_items) == 42 { .Yes { puts(text = "C reads a record that holds a pick"); } .No { puts(text = "the record C read is wrong"); } };
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     given(low = 40);
     taken(small = 7);
     held(count = 3);

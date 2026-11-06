@@ -18,13 +18,13 @@ parent = async function () -> u64 {
 
 // ---- The program ------------------------------------------------------------
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
     .Some(value = (at = cell)) = memory.allocate(T = TaskCell(parent, .Arguments)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = again)) = driver.block_on(fut = parent(), at = cell, rt = here, D = inline) else { .Error(reason) { .Error(reason) } };
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut = parent(), at = cell, rt = here) else { .Error(reason) { .Error(reason) } };
     match cell.result == 2 {
         .Yes { puts(text = "the parent ended with what naps gave"); }
         .No { puts(text = "the parent gave another result"); }

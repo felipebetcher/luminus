@@ -18,5 +18,5 @@ keep = function (n: Natural, x: Slot(n)) -> u64 {   //~ ERROR LUS6002
 };
 
 public main = function (host: Host(.Nil)) -> Exited {
-    exit(status = keep(x = seed(), n = 0))
+    exit(status = keep(n = 0, x = seed()))
 };

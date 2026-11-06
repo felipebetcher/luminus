@@ -7,6 +7,6 @@ public external UART0: Pointer(u64);
 public Pair = type { Pair(x: u64, y: u64) };
 public external UART1: Pointer(Pair);
 external unit: Unit;
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+public main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     device.write(at = UART0, value = 7);
 };

@@ -21,7 +21,7 @@ Socket = type { Socket(file: Descriptor, open: Open(file, .NonBlocking)) };
 
 // Writes zeros over an empty buffer.
 zero = function (room: Pointer(Array(u8, 32)), access: Access(room, .Uninitialized))
-    -> (cells: ghost Array(u8, 32), full: Filled(cells), access: Access(room, cells)) {
+    -> (cells: ghost Array(u8, 32), full: Filled(cells) = _, access: Access(room, cells)) {
     (access = zeroed) = memory.write(at = room, value = [0; 32], access = access);
     (cells = [0; 32], access = zeroed)
 };
@@ -55,7 +55,7 @@ handle = async function (conn: Socket) -> (served: u64, conn: Socket) {
     ) {
         .Yes = 0 < budget else { .No { (served, after = content, open = usable, access = whole, allocation = kept) } };
         asked: Request = .Request(
-            operation = .Read(file, buffer = room, size = 32, waits = .NonBlocking, open = usable, nonblocking = .Unit, n = 32, before = content, access = whole, whole = .Reflexivity, full = full),
+            operation = .Read(file, waits = .NonBlocking, open = usable, nonblocking = .Unit, n = 32, buffer = room, before = content, access = whole, size = 32, whole = .Reflexivity, full),
             bound = driver.no_bound,
         );
         reply = asked.await;

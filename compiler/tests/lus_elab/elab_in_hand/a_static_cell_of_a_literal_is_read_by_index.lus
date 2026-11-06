@@ -2,8 +2,8 @@
 memory = std.memory;
 bytes = std.bytes;
 (Event, Host, exit, Exited) = std.effects;
-public cells = memory.static(value = [1, 2, 3], T = Array(u32, 3));
-public zeros = memory.static(value = [0; 100], T = Array(u64, 100));
+public cells = memory.static(T = Array(u32, 3), value = [1, 2, 3]);
+public zeros = memory.static(T = Array(u64, 100), value = [0; 100]);
 public main = function (host: Host(.Nil)) -> Exited {
     x = cells[1];
     y = zeros[99];

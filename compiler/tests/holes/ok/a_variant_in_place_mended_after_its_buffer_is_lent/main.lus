@@ -7,12 +7,12 @@
 (Operation) = std.driver;
 
 Blocked = type (operation: Pointer(Operation), old: Operation) {
-    Blocked(now: ghost Operation, access: Access(operation, .Initialized(now))),
+    Blocked(now: ghost Operation = _, access: Access(operation, .Initialized(now)) = _),
 };
 
-lend = tracked function (n: Natural, buffer: Pointer(Array(u8, n)), before: ghost Array(u8, n), access: Access(buffer, before), full: Filled(before))
+lend = tracked function (n: Natural = _, buffer: Pointer(Array(u8, n)), before: ghost Array(u8, n) = _, access: Access(buffer, before) = _, full: Filled(before))
     -> (after: ghost Array(u8, n), access: Access(buffer, after), still: Filled(after)) {
-    (after = before, access = access, still = full)
+    (after = before, access, still = full)
 };
 
 read_in = function (operation: Pointer(Operation), old: ghost Operation, access: Access(operation, .Initialized(old))) -> (out: Blocked(operation, old)) {

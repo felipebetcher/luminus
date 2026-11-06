@@ -16,16 +16,16 @@ last = function (values: Array(u64, 5000)) -> u64 { values[4999] };
 
 count_of = function (pair: (values: Array(u64, 5000), count: u64)) -> u64 { pair.count };
 
-mentioned = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+mentioned = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)) = _) {
     match last(values = sevens) == 7 { .Yes { puts(text = "a constant of 5000 words is read in its data"); } .No { puts(text = "the constant is wrong"); } };
 };
 
-record = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+record = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)) = _) {
     match last(values = length_field_counts_items.values) == 9 { .Yes { puts(text = "so is the array of a record"); } .No { puts(text = "the record's array is wrong"); } };
     match count_of(pair = length_field_counts_items) == 5000 { .Yes { puts(text = "and its word is loaded"); } .No { puts(text = "the record's word is wrong"); } };
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     mentioned();
     record();
 };

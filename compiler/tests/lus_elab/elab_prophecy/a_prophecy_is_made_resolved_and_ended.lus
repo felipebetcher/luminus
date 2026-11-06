@@ -10,5 +10,5 @@ foresee = function (x: u64)
     y = x + 0;
     (rest = later, same = said) = prophecy.resolve(value = y);
     prophecy.end();
-    (y, future = future, rest = later, told = said)
+    (y, future, rest = later, told = said)
 };

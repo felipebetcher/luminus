@@ -2,7 +2,7 @@ memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
 (Event, Host, Text, puts) = std.effects;
 (open_heap, close_heap) = std.effects;
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     open_heap();
     match memory.allocate(T = u64).made {
         .Some(value = (at)) {

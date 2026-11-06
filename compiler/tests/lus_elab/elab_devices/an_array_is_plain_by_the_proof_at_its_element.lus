@@ -5,6 +5,6 @@ device = std.device;
 (Device) = std.device;
 public external UART0: Pointer(u64);
 public external REGS: Pointer(Array(u64, 4));
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+public main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     got = device.read(at = REGS).got;
 };

@@ -5,10 +5,10 @@ device = std.device;
 (Device) = std.device;
 public external UART0: Pointer(u64);
 (Plain) = std.bytes;
-public fetch = function (T: free Type, at: Pointer(T), held: Device(at), plain: Plain(T))
+public fetch = function (T: free Type = _, at: Pointer(T), held: Device(at) = _, plain: Plain(T) = _)
     -> (got: T, held) {
     device.read(at, plain = plain)
 };
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+public main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     got = fetch(at = UART0).got;
 };

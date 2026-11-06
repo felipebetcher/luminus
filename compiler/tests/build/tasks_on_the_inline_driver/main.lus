@@ -58,7 +58,7 @@ naps_access = function (arguments: ghost Times, at: Pointer(Frame(Nap, Naps)), s
 };
 
 naps_start = function (arguments: Times, at: Pointer(Frame(Nap, Naps)), cell: Access(at.state.pointer, .Uninitialized), empty: Access(at.slots.pointer, .Uninitialized))
-    -> (state: ghost Nap, filled: Filled(state), fresh: naps_awaiting(arguments, at, state) == .None, slots: naps_access(arguments, at, state)) {
+    -> (state: ghost Nap, filled: Filled(state) = _, fresh: naps_awaiting(arguments, at, state) == .None, slots: naps_access(arguments, at, state)) {
     .Times(first, second) = arguments;
     (access = written) = memory.write(at = at.state.pointer, value = .Fresh(first, second));
     (state = .Fresh(first, second), fresh = .Reflexivity, slots = (cell = written, slots = empty))
@@ -77,11 +77,11 @@ naps_step = function (
     root: Mask(thread, .Top),
 ) -> Result(
     (
-        host: Host(append(_, done)),
+        host: Host(append(_, done)) = _,
         next: Step,
         after: ghost Nap,
-        own: AfterOf(naps_state, naps_output, naps_slots, naps_awaiting, naps_access, arguments, at, out, next, after),
-        root: Mask(thread, .Top),
+        own: AfterOf(naps_state, naps_output, naps_slots, naps_awaiting, naps_access, arguments, at, out, next, after) = _,
+        root: Mask(thread, .Top) = _,
     ),
     Exited,
 ) {
@@ -126,7 +126,7 @@ naps_step = function (
     }
 };
 
-naps: Machine = .Machine(start = naps_start, step = naps_step, Arguments = Times, Output = naps_output, State = naps_state, Slots = naps_slots, Awaiting = naps_awaiting, SlotAccess = naps_access);
+naps: Machine = .Machine(Arguments = Times, Output = naps_output, State = naps_state, Slots = naps_slots, Awaiting = naps_awaiting, SlotAccess = naps_access, start = naps_start, step = naps_step);
 
 // ---- An async parent that spawns it -----------------------------------------
 
@@ -140,9 +140,9 @@ parent = async function (times: Times) -> u64 {
         }
     };
     (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, fact = sealed, ender = ender, waiter = waiter) =
-        driver.prepare(fut = .Future(arguments = times, same = .Reflexivity), at = child, F = naps, arguments = times, cell = cell);
+        driver.prepare(F = naps, arguments = times, fut = .Future(arguments = times, same = .Reflexivity), at = child, cell = cell);
     .Spawn(key, held = promised) =
-        driver.spawn(at = child, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
+        driver.spawn(at = child, sid, first, begun, seen, n, stake = whole, run, step, words, ender, waiter).await;
     (task) = driver.spawned(at = child, key, held = promised);
     puts(text = "the parent spawned the task");
     // No deadline and no stop reach this join, so it gives what ended
@@ -158,7 +158,7 @@ parent = async function (times: Times) -> u64 {
 
 // ---- The program ------------------------------------------------------------
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { .Error(reason = exit(status = 1)) } };
     first = system.after(now, duration = 1000000);
@@ -168,7 +168,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Some(value = (at = root)) = memory.allocate(T = TaskCell(parent, (times))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = again)) = driver.block_on(fut = parent(times), at = root, rt = here, D = inline) else {
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut = parent(times), at = root, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     match root.result == 2 {

@@ -4,8 +4,8 @@
 (ThreadId, first, Name, Kind, Token, Bound, Mask, Opened, lower, create) = std.invariant;
 (spawn) = std.threads;
 trade = std.trade;
-work = tracked function (bound: Bound, mask: Mask(first, bound)) -> (mask) {
+work = tracked function (bound: Bound = _, mask: Mask(first, bound) = _) -> (mask = _) {
 };
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     work();
 };

@@ -28,7 +28,7 @@ main = function (host: Host(.Nil)) -> Exited {
     word: u64 = 8589934593;
     raw = bytes.bytes_of(at = word.pointer);
     (values) = bytes.freeze_bytes(count = 8, at = raw);
-    two_halves_sum_to_whole = bytes.value_at(raw, T = Halves);
+    two_halves_sum_to_whole = bytes.value_at(T = Halves, raw);
 
     // Written as a u64, read as two u32.
     (to = low) = convert(x = two_halves_sum_to_whole.low, sign = .Unsigned, width = .Bits64);

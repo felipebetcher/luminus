@@ -4,7 +4,7 @@ memory = std.memory;
 public Point = type { Point(x: u64, y: u64) };
 public Pair = type { Pair(n: u64, at: Pointer(Array(u64, n))) };
 public first = function (p: Pointer(Pair), old: ghost Pair, access: Access(p, old))
-    -> (at: Pointer(Array(u64, old.n)), access) {
+    -> (at: Pointer(Array(u64, old.n)), access = _) {
     found = p.at;
     (at = found)
 };

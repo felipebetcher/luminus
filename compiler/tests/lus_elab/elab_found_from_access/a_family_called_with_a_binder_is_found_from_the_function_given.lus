@@ -1,7 +1,7 @@
 memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
 (Event, Host, Text, puts) = std.effects;
-public external launch: function (S: Type, R: function (state: S) -> Type, state: S,
+public external launch: function (S: Type = _, R: function (state: S) -> Type = _, state: S,
                              run: function (state: S) -> R(state)) -> R(state);
 public Twice = function (n: u64) -> Type { (a: u64, same: a == n) };
 public twice = function (n: u64) -> Twice(n) { (a = n, same = .Reflexivity) };

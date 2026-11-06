@@ -11,7 +11,7 @@ public demo = function (n: Natural) -> u64 {
     7
 };
 public demo2 = tracked function (n: Natural, p: Pending(n)) -> (p: Pending(.Zero)) {
-    down = tracked function (m: Natural, q: Pending(m)) -> (q: Pending(.Zero)) {
+    down = tracked function (m: Natural, q: Pending(m) = _) -> (q: Pending(.Zero)) {
         match m {
             .Zero { (q) }
             .Successor(k) { step(n = k, p = q); self(m = k) }

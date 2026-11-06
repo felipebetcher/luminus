@@ -2,6 +2,6 @@ public external ArrayList: function (T: Type, n: Natural) -> linear Type;
 public external empty: function (T: Type) -> ArrayList(T, one);
 public first: function (T: Type, v: ArrayList(T, one)) -> T;
 public first = function (T: Type, v: ArrayList(T, one)) -> T {
-    first(v, T = T)
+    first(T, v)
 };
 public n: Natural = { x: Natural = twice(one, one); twice(x, one) };

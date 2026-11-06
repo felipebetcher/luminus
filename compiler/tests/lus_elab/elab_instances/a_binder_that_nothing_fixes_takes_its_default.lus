@@ -1,6 +1,6 @@
 (Unit, Natural) = std.prelude;
 (u64) = std.machine;
 (Token, Fact, Side, Pending, Released, Mask, fence, drop, bounded, fresh) = std.tokens;
-zero = tracked function () -> (mask: Mask(.Zero)) {
+zero = tracked function () -> (mask: Mask(.Zero) = _) {
     fresh();
 };

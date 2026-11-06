@@ -1,7 +1,7 @@
 R = ghost type { public R(count: Natural) };
-f = ghost function (v: R) -> Is(v.count) {
+f = function (v: R) -> Is(v.count) {
     match v.count {
         .Zero { .IsZero }
-        .Successor(k) { .IsSucc(k = k) }
+        .Successor(k) { .IsSucc }
     }
 };

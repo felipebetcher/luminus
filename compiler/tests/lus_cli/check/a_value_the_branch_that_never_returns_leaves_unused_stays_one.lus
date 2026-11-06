@@ -6,7 +6,7 @@ make = function (n: u64) -> Flag {
         .No { .down }
     }
 };
-spend = function (done: List(Event), host: Host(done), flag: Flag) -> (host: Host(append(_, done))) {
+spend = function (done: List(Event), host: Host(done), flag: Flag) -> (host: Host(append(_, done)) = _) {
     match flag {
         .up { puts(text = "up"); }
         .down { puts(text = "down"); }

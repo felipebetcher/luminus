@@ -8,7 +8,7 @@
 (Pointer, Access) = std.memory;
 memory = std.memory;
 
-R = function (size: u64) -> Type { (filled: u64, below: natural(filled) <= natural(size)) };
+R = function (size: u64) -> Type { (filled: u64, below: natural(filled) <= natural(size) = _) };
 L = (filled: u64, below: natural(filled) <= 16);
 Bounded = type { Bounded(filled: u64, below: natural(filled) <= 16) };
 
@@ -22,7 +22,7 @@ sizes = function () -> (
 };
 
 // The bound in the cell, read where it lies.
-filled = function (at: Pointer(Option(R(16))), old: ghost Option(R(16)), access: Access(at, old)) -> (n: u64, access: Access(at, old)) {
+filled = function (at: Pointer(Option(R(16))), old: ghost Option(R(16)) = _, access: Access(at, old) = _) -> (n: u64, access: Access(at, old) = _) {
     match at {
         .Some { (n = at.value.pointer.filled) }
         .None { (n = 0) }

@@ -12,15 +12,15 @@ Tagged = type (T: free Type, tag: Natural) {
 keep = function (
     T: free Type,
     held: ghost Tagged(T = T),
-    kept: Objective(Tagged(T = T)),
-    done: List(Event),
-    host: Host(done),
-) -> (host: Host(append(_, done))) {
+    kept: Objective(Tagged(T = T)) = _,
+    done: List(Event) = _,
+    host: Host(done) = _,
+) -> (host: Host(append(_, done)) = _) {
     again: ghost function (u: Unit) -> Tagged(T = T) = function (u) { held };
     puts(text = "the whole type is objective");
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     held: ghost Tagged(u64, 4) = .Tagged(value = 7);
-    keep(T = u64, held = held);
+    keep(T = u64, held);
 };

@@ -3,10 +3,10 @@ memory = std.memory;
 
 moved = function () -> constant u64 {
     heap = memory.checker_heap();
-    .Some(value = (at = from)) = memory.allocate_array(count = 2, T = u64).made else {
+    .Some(value = (at = from)) = memory.allocate_array(T = u64, count = 2).made else {
         .None { memory.close_checker_heap(); 0 }
     };
-    .Some(value = (at = to)) = memory.allocate_array(count = 2, T = u64).made else {
+    .Some(value = (at = to)) = memory.allocate_array(T = u64, count = 2).made else {
         .None { memory.deallocate_array(at = from); memory.close_checker_heap(); 0 }
     };
     mutable from[0] = 5;

@@ -4,7 +4,7 @@
 
 (Event, Host, exit, Exited) = std.effects;
 
-touch = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) { };
+touch = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)) = _) { };
 
 stops = function (done: List(Event), host: Host(done)) -> Result((done: List(Event), host: Host(done)), Exited) {
     reason = exit(status = 1);

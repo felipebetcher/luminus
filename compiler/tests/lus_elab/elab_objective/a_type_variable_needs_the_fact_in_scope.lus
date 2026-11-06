@@ -2,5 +2,5 @@
 (u64) = std.machine;
 (View, Token, In, ViewLe, At, Pair, Holds, share) = std.atomic;
 open = tracked function (P: tracked Type, held: P) -> (held: P) {
-    share(held = held)
+    share(held)
 };

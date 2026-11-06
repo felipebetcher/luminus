@@ -3,9 +3,9 @@
 (Event, Host, puts, open_heap, close_heap, exit, Exited) = std.effects;
 array_list = std.array_list;
 
-public run = function (done: List(Event), host: Host(done), n: u64) -> Result((done: List(Event), host: Host(done)), Exited) {
+public run = function (done: List(Event), host: Host(done), n: u64) -> Result((done: List(Event) = _, host: Host(done) = _), Exited) {
     open_heap();
-    .Some(value = numbers) = array_list.new(capacity = 16, T = u64).made else {
+    .Some(value = numbers) = array_list.new(T = u64, capacity = 16).made else {
         .None {
             puts(text = "out of memory");
             close_heap();

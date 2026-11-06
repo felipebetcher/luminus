@@ -17,21 +17,21 @@ second = function (rows: Array(Array(u64, 5000), 2)) -> u64 {
 
 // Each check is a function of its own: what one reads is no state of
 // another.
-sevens = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+sevens = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)) = _) {
     // Seven is not one byte repeated: a loop.
     match last(values = [7; 5000]) == 7 { .Yes { puts(text = "the last of 5000 sevens is 7"); } .No { puts(text = "the sevens are wrong"); } };
 };
 
-zeros = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+zeros = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)) = _) {
     // Zero is: `memset`.
     match last(values = [0; 5000]) == 0 { .Yes { puts(text = "the last of 5000 zeros is 0"); } .No { puts(text = "the zeros are wrong"); } };
 };
 
-rows = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+rows = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)) = _) {
     match second(rows = [[1; 5000], [2; 5000]]) == 2 { .Yes { puts(text = "the second of two rows of 5000 ends in 2"); } .No { puts(text = "the rows are wrong"); } };
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     sevens();
     zeros();
     rows();

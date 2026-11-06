@@ -6,10 +6,10 @@
 (Heap, Pointer, Access) = std.memory;
 memory = std.memory;
 
-public external fill: function (at: Pointer(Array(u64, 70)), access: Access(at, [.Uninitialized; 70])) -> (access: Access(at, [.Initialized(0); 70]));
+public external fill: function (at: Pointer(Array(u64, 70)), access: Access(at, [.Uninitialized; 70]) = _) -> (access: Access(at, [.Initialized(0); 70]));
 
 public block = function (state: Heap) -> (state) {
-    .Some(value = (at = buffer)) = memory.allocate_array(count = 70, T = u64).made else {
+    .Some(value = (at = buffer)) = memory.allocate_array(T = u64, count = 70).made else {
         .None { }
     };
     fill(at = buffer);

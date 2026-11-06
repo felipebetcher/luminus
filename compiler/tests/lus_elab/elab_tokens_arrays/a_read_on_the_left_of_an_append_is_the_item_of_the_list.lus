@@ -4,7 +4,7 @@ memory = std.memory;
 public get = function (T: free Type, solid: Solid(T), items: List(T), spare: Natural, values: Pointer(Array(T, length(items) + spare)),
                     read: Access(values, append(contents(items), [.Uninitialized; spare]), part = _),
                     i: u64, inside: i < length(items))
-    -> (got: T, same: got == nth(items, i, inside), read) {
+    -> (got: T, same: got == nth(items, i, inside), read = _) {
     v = values[i];
     (got = v, same = element_ignores_bound_proof(items, i, _, inside))
 };

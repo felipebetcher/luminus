@@ -16,15 +16,15 @@ keep = tracked function (
     above: Below(1, bound),
     cell: SequentialCell(at, id, 0),
     mask: Mask(thread, bound),
-) -> (name: Name, shared: Invariant(name, Inside(at, id), .Atomic, 1), stake: Stake(name, 1), mask) {
+) -> (name: Name, shared: Invariant(name, Inside(at, id), .Atomic, 1), stake: Stake(name, 1) = _, mask = _) {
     (name = made, handle = fact) = invariant.create(
         P = function (name) { Inside(at, id) },
         Left = function (name) { Stake(name, 1) },
         Kept = (cell: SequentialCell(at, id, 0)),
         kind = .Atomic,
+        fill = function () { },
         level = 1,
         above = above,
-        fill = function () { },
     );
     (name = made, shared = fact)
 };

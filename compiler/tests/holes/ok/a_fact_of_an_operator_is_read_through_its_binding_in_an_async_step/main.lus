@@ -32,7 +32,7 @@ largest_later = async function (
     items: List(u64),
     long: length(items) == n,
     access: Access(values, items),
-) -> (most: u64, access: Access(values, items)) {
+) -> (most: u64, access: Access(values, items) = _) {
     .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (most = 0) } };
     .Sleep(result = slept) = driver.sleep_until(until = system.after(now, duration = short)).await;
     match slept {
@@ -51,30 +51,30 @@ largest_later = async function (
 };
 
 lend = function (
-    instance: Name,
-    thread: ThreadId,
+    instance: Name = _,
+    thread: ThreadId = _,
     rt: Loop(inline, instance, thread),
     values: Pointer(Array(u64, 4)),
-    items: List(u64),
-    long: length(items) == 4,
-    access: Access(values, items),
-    root: Mask(thread, .Top),
-    may: Blocking,
-    heap: Heap,
-    done: List(Event),
-    host: Host(done),
+    items: List(u64) = _,
+    long: length(items) == 4 = _,
+    access: Access(values, items) = _,
+    root: Mask(thread, .Top) = _,
+    may: Blocking = _,
+    heap: Heap = _,
+    done: List(Event) = _,
+    host: Host(done) = _,
 ) -> Result(
-    (rt: Loop(inline, instance, thread), access: Access(values, items), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))),
+    (rt: Loop(inline, instance, thread), access: Access(values, items), root: Mask(thread, .Top) = _, may: Blocking = _, heap: Heap = _, host: Host(append(_, done)) = _),
     Exited,
 ) {
     .Some(value = (at = cell)) = memory.allocate(
-        T = TaskCell(largest_later, (n = 4, values, items = items, long = long, access = access)),
+        T = TaskCell(largest_later, (n = 4, values, items, long, access)),
     ).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     // The future is named, so the access it holds is in no type of `block_on`.
-    fut = largest_later(n = 4, values, items = items, long = long, access = access);
-    .Ok(value = (rt = again)) = driver.block_on(fut, at = cell, rt, D = inline) else {
+    fut = largest_later(n = 4, values, items, long, access);
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut, at = cell, rt) else {
         .Error(reason) { .Error(reason) }
     };
     (got = (most = m, access = back)) = memory.move_out(at = cell.result.pointer);
@@ -86,7 +86,7 @@ lend = function (
     .Ok(value = (rt = again, access = back))
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     data: Array(u64, 4) = [3, 9, 4, 1];
     .Some(value = (rt = here)) = driver.open(D = inline).made else {

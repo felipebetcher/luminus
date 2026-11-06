@@ -22,5 +22,5 @@ foresee = function (x: u64) -> (y: u64, will: ghost u64, same: will == y) {
     will: ghost u64 = first(future);
     (same = said) = prophecy.resolve(value = x);
     prophecy.end();
-    (y = x, will = will, same = kept(said))
+    (y = x, will, same = kept(said))
 };

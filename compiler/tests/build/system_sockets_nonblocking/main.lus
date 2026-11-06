@@ -14,7 +14,7 @@ system = std.system;
 ping: Array(u8, 4) = [112, 105, 110, 103];
 
 // Says whether a call that would have waited said so.
-said = function (done: List(Event), host: Host(done), error: Error) -> (host: Host(append(_, done))) {
+said = function (done: List(Event) = _, host: Host(done) = _, error: Error) -> (host: Host(append(_, done)) = _) {
     match error {
         .WouldBlock { puts(text = "it would block"); }
         _ { puts(text = "another error"); }
@@ -22,7 +22,7 @@ said = function (done: List(Event), host: Host(done), error: Error) -> (host: Ho
 };
 
 // Says what a wait found.
-readiness = function (done: List(Event), host: Host(done), found: Result(system.Readiness, Error)) -> (host: Host(append(_, done))) {
+readiness = function (done: List(Event) = _, host: Host(done) = _, found: Result(system.Readiness, Error)) -> (host: Host(append(_, done)) = _) {
     match found {
         .Ok(value = ready) {
             match ready {
@@ -36,8 +36,8 @@ readiness = function (done: List(Event), host: Host(done), found: Result(system.
 
 // Reads what waits on `file`, after waiting for it, and says how many bytes
 // came: 0 is the end of the stream.
-take = function (done: List(Event), host: Host(done), file: Descriptor, open: Open(file, .NonBlocking))
-    -> (host: Host(append(_, done)), open) {
+take = function (done: List(Event) = _, host: Host(done) = _, file: Descriptor, open: Open(file, .NonBlocking) = _)
+    -> (host: Host(append(_, done)) = _, open = _) {
     system.wait_readable(file, milliseconds = 5000);
     buffer: Array(u8, 16) = [0; 16];
     (result) = system.receive_bytes(file, buffer = buffer.pointer, size = 16);
@@ -58,8 +58,8 @@ take = function (done: List(Event), host: Host(done), file: Descriptor, open: Op
 };
 
 // Sends the four bytes.
-send = function (done: List(Event), host: Host(done), file: Descriptor, waits: system.Waits, open: Open(file, waits), may: system.May(waits))
-    -> (host: Host(append(_, done)), open, may) {
+send = function (done: List(Event) = _, host: Host(done) = _, file: Descriptor, waits: system.Waits = _, open: Open(file, waits) = _, may: system.May(waits) = _)
+    -> (host: Host(append(_, done)) = _, open = _, may = _) {
     text = ping;
     match system.send_bytes(file, buffer = text.pointer, count = 4).result {
         .Ok(value = .Wrote(written)) {
@@ -74,13 +74,13 @@ send = function (done: List(Event), host: Host(done), file: Descriptor, waits: s
 
 // A connection taken at once, both ends, and the four bytes each way.
 talk = function (
-    done: List(Event),
-    host: Host(done),
-    may: Blocking,
+    done: List(Event) = _,
+    host: Host(done) = _,
+    may: Blocking = _,
     listener: Descriptor,
-    open: Open(listener, .NonBlocking),
+    open: Open(listener, .NonBlocking) = _,
     bound: system.Endpoint,
-) -> (host: Host(append(_, done)), may, open) {
+) -> (host: Host(append(_, done)) = _, may = _, open = _) {
     .Ok(value = .Opened(file = client)) = system.connect_tcp(to = bound).result else {
         .Error { puts(text = "cannot connect"); }
     };
@@ -128,7 +128,7 @@ talk = function (
     system.close_descriptor(file = server);
 };
 
-run = function (done: List(Event), host: Host(done), may: Blocking) -> (host: Host(append(_, done)), may) {
+run = function (done: List(Event) = _, host: Host(done) = _, may: Blocking = _) -> (host: Host(append(_, done)) = _, may = _) {
     at: system.Endpoint = .Endpoint(address = system.loopback, port = 0);
     .Ok(value = .Opened(file = listener)) = system.listen_tcp(at, backlog = 4, mode = .NonBlocking).result else {
         .Error { puts(text = "cannot listen"); }
@@ -169,6 +169,6 @@ run = function (done: List(Event), host: Host(done), may: Blocking) -> (host: Ho
     };
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     run();
 };

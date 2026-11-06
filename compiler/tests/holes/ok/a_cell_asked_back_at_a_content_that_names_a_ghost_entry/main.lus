@@ -11,7 +11,7 @@ Operation = type { Read(n: u64), Write(m: u64) };
 Mail = type { Asked(operation: Operation, bound: u64), Replied(r: u64) };
 
 Tried = type (box: Pointer(Mail), asked: Operation, bound: u64) {
-    Waiting(now: ghost Operation, access: Access(box, .Initialized(.Asked(operation = now, bound)))),
+    Waiting(now: ghost Operation, access: Access(box, .Initialized(.Asked(operation = now, bound))) = _),
 };
 
 look = function (box: Pointer(Mail), asked: ghost Operation, bound: ghost u64, access: Access(box, .Initialized(.Asked(operation = asked, bound))))

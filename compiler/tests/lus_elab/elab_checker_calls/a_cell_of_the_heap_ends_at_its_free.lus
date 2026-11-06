@@ -7,7 +7,7 @@ churn = function () -> constant u64 {
         .Yes = i < 20 else {
             .No { i }
         };
-        .Some(value = (at)) = memory.allocate_array(count = 1000000, T = u64).made else {
+        .Some(value = (at)) = memory.allocate_array(T = u64, count = 1000000).made else {
             .None { i }
         };
         memory.deallocate_array(at);

@@ -1,5 +1,5 @@
 public external Tok: function (n: Natural) -> tracked Type;
-public external spend: function (n: Natural, t: Tok(n)) -> Unit;
+public external spend: function (n: Natural, t: Tok(n) = _) -> Unit;
 public f = function (a: Natural, b: Natural, same: a == b, t: Tok(a)) -> Unit {
     spend(n = b)
 };

@@ -16,7 +16,7 @@ shared = function (
     p: Part,
     aligned: Aligned(Padded, raw),
     access: Access(raw, [.Initialized(bytes.number(n = 0)); 16], part = p),
-) -> (item: ghost Padded, cell: Access(bytes.value_at(raw, T = Padded), item, part = p)) {
-    (cell) = bytes.as_value(raw, T = Padded, part = p, aligned = aligned, access = access);   //~ ERROR LUS3005
+) -> (item: ghost Padded, cell: Access(bytes.value_at(T = Padded, raw), item, part = p)) {
+    (cell) = bytes.as_value(T = Padded, raw, aligned, access);   //~ ERROR LUS3005
     (cell)
 };

@@ -21,16 +21,16 @@ by_key = function (k: constant function (x: u64) -> u64, x: u64) -> (value: u64,
 // A key passes its own value on: what the caller gave it is what reaches
 // `by_key`.
 passes_on = function (j: constant function (x: u64) -> u64, x: u64) -> u64 {
-    (value) = by_key(x, k = j);
+    (value) = by_key(k = j, x);
     value
 };
 
 through = function (x: u64) -> u64 {
-    passes_on(x, j = noisy)   //~ ERROR LUS4021
+    passes_on(j = noisy, x)   //~ ERROR LUS4021
 };
 
 fine = function (x: u64) -> u64 {
-    passes_on(x, j = identity)
+    passes_on(j = identity, x)
 };
 
 // A record of functions given to a key is read field by field.
@@ -43,7 +43,7 @@ by_ops = function (ops: constant Ops, x: u64) -> u64 {
 };
 
 with_ops = function (x: u64) -> u64 {
-    by_ops(x, ops = noisy_ops)   //~ ERROR LUS4021
+    by_ops(ops = noisy_ops, x)   //~ ERROR LUS4021
 };
 
 // A field whose type takes a value used once is an action by its type: a
@@ -56,7 +56,7 @@ Runs = type { Runs(run: function (x: u64, token: Token) -> (value: u64, token: T
 run_counted = function (x: u64, token: Token) -> (value: u64, token: Token) {
     cell = x;
     p = cell.pointer;
-    (value = x, token = token)
+    (value = x, token)
 };
 
 counted: Runs = .Runs(run = run_counted);
@@ -64,5 +64,5 @@ counted: Runs = .Runs(run = run_counted);
 by_runs = function (runs: constant Runs, x: u64) -> u64 { x };
 
 with_runs = function (x: u64) -> u64 {
-    by_runs(x, runs = counted)
+    by_runs(runs = counted, x)
 };

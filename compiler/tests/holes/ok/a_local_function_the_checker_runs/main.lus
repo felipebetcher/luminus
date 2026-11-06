@@ -8,7 +8,7 @@
 // decided at the end of `bump` with its own `small`.
 public run = function (x: u64) -> u64 {
     seven = function () -> constant u64 { 7 };
-    bump = function (n: constant u64, small: n < 100) -> constant u64 { n + 1 };
+    bump = function (n: constant u64, small: n < 100 = _) -> constant u64 { n + 1 };
     k = bump(n = seven());
     xor(a = x, b = k).result
 };
@@ -16,6 +16,6 @@ public run = function (x: u64) -> u64 {
 // The definition around it may have keys of its own: the local function
 // names none of them, and what it needs it takes as a binder.
 public scaled = function (x: u64, k: constant u64) -> u64 {
-    twice = function (n: constant u64, small: n < 1000) -> constant u64 { n + n };
+    twice = function (n: constant u64, small: n < 1000 = _) -> constant u64 { n + n };
     xor(a = x, b = twice(n = 21)).result
 };

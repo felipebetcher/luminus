@@ -8,11 +8,11 @@ public external fill_word: function (at: Pointer(Array(Byte, size(u64))),
                                 cells: ghost Array(Byte, size(u64)), access: Access(at, cells))
     -> (values: ghost Array(Byte, size(u64)), valid: Valid(u64, values),
         kept: bytes.Kept(u64, values, 1), access: Access(at, values));
-public external peek: function (at: Pointer(u64), held: ghost u64, part: Part, access: Access(at, held, part))
+public external peek: function (at: Pointer(u64), held: ghost u64, part: Part, access: Access(at, held, part = part))
     -> (count: u64, access);
 public copy = function (a: Pointer(u64), b: Pointer(u64), v: ghost u64, w: ghost u64,
                      from: Access(a, v), to: Access(b, w))
-    -> (from: Access(a, v), to: Access(b, v)) {
+    -> (from: Access(a, v) = _, to: Access(b, v) = _) {
     bytes.copy_bytes(count = 8, source = bytes.bytes_of(at = a),
                      target = bytes.bytes_of(at = b));
 };

@@ -1,1 +1,1 @@
-public f = function f(x: u64) -> u64 { x };
+public f = function(x: u64) -> u64 { x };

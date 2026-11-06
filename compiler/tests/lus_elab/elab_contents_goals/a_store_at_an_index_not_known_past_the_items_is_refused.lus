@@ -4,6 +4,6 @@ memory = std.memory;
 public put = function (T: linear Type, items: List(T), spare: Natural, buffer: Pointer(Array(T, length(items) + spare)),
                     access: Access(buffer, append(contents(items), [.Uninitialized; spare])),
                     i: u64, inside: i < length(items) + spare, item: T)
-    -> (access: Access(buffer, update(append(contents(items), [.Uninitialized; spare]), i, .Initialized(item)))) {
+    -> (access: Access(buffer, update(append(contents(items), [.Uninitialized; spare]), i, .Initialized(item))) = _) {
     mutable buffer[i] = item;
 };

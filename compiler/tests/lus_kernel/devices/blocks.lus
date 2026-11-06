@@ -7,10 +7,10 @@ public Block = type { Block(status: u64, data: u64) };
 public external BLOCK: Pointer(Block);
 public external OTHER: Pointer(Block);
 
-reset = function (held: Device(BLOCK)) -> (held) {
+reset = function (held: Device(BLOCK)) -> (held = _) {
     device.write(at = BLOCK.status.pointer, value = 0);
 };
 
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+public main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     device.write(at = BLOCK.data.pointer, value = 1);
 };

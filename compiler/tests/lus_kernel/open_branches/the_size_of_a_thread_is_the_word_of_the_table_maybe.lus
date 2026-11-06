@@ -10,7 +10,7 @@ hold = function (thread: Thread(u64), count: u64) -> Pair {
 };
 
 parked = function (thread: Thread(u64), done: List(Event), host: Host(done), may: Blocking)
-    -> (may, host: Host(append(_, done)), result: u64) {
+    -> (may = _, host: Host(append(_, done)) = _, result: u64) {
     slot: Thread(u64) = thread;
     spot = slot.pointer;
     (result = got) = join(thread = slot);
@@ -18,7 +18,7 @@ parked = function (thread: Thread(u64), done: List(Event), host: Host(done), may
 };
 
 ends = function (pair: Pair, done: List(Event), host: Host(done), may: Blocking)
-    -> (may, host: Host(append(_, done)), result: u64) {
+    -> (may = _, host: Host(append(_, done)) = _, result: u64) {
     .Pair(thread = made, count = n) = pair;
     (result = got) = join(thread = made);
     (result = got)

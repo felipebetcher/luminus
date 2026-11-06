@@ -19,7 +19,7 @@ system = std.system;
 short: Duration = 1000000;
 
 // The instant `duration` from now, or never where the clock fails.
-wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+wake_at = function (done: List(Event) = _, host: Host(done) = _, duration: Duration) -> (host: Host(append(_, done)) = _, until: Instant) {
     .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
     (until = system.after(now, duration))
 };
@@ -38,19 +38,19 @@ second_cells = async function (given: Array(u64, 4)) -> (a: u64, b: u64) {
 };
 
 run = function (
-    instance: Name,
-    thread: ThreadId,
+    instance: Name = _,
+    thread: ThreadId = _,
     rt: Loop(inline, instance, thread),
-    root: Mask(thread, .Top),
-    may: Blocking,
-    heap: Heap,
-    done: List(Event),
-    host: Host(done),
-) -> Result((rt: Loop(inline, instance, thread), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))), Exited) {
+    root: Mask(thread, .Top) = _,
+    may: Blocking = _,
+    heap: Heap = _,
+    done: List(Event) = _,
+    host: Host(done) = _,
+) -> Result((rt: Loop(inline, instance, thread), root: Mask(thread, .Top) = _, may: Blocking = _, heap: Heap = _, host: Host(append(_, done)) = _), Exited) {
     .Some(value = (at = cell)) = memory.allocate(T = TaskCell(second_cells, (given = [5, 7, 9, 11]))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = again)) = driver.block_on(fut = second_cells(given = [5, 7, 9, 11]), at = cell, rt, D = inline) else {
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut = second_cells(given = [5, 7, 9, 11]), at = cell, rt) else {
         .Error(reason) { .Error(reason) }
     };
     first = cell.result.a;
@@ -68,7 +68,7 @@ run = function (
     .Ok(value = (rt = again))
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else {
         .None { .Error(reason = exit(status = 1)) }

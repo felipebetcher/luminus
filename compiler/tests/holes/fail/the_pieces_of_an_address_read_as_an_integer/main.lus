@@ -6,6 +6,6 @@ bytes = std.bytes;
 (Pointer) = std.memory;
 
 number = function (at: Pointer(u64))
-    -> (n: u8, valid: bytes.Valid(u64, bytes.to_bytes(at))) {
+    -> (n: u8, valid: bytes.Valid(u64, bytes.to_bytes(at)) = _) {
     (n = 0)   //~ ERROR LUS3005
 };

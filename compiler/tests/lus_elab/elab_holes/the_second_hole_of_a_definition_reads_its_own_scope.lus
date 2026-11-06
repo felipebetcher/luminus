@@ -1,7 +1,7 @@
-public external lemma: function (a: Natural, b: Natural, proof: a <= b) -> u64;
+public external lemma: function (a: Natural, b: Natural, proof: a <= b = _) -> u64;
 
 public use_it = function (a: Natural, b: Natural, known: b <= a) -> u64 {
-    first = lemma(a = a, b = b);
+    first = lemma(a, b);
     second: b <= b + a = _;
     first
 };

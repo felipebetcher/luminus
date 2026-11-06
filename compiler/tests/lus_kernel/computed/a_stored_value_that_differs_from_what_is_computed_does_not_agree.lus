@@ -2,7 +2,7 @@
 
 powers = function () -> constant Array(u64, 8) {
     cells: Array(u64, 8) = [0; 8];
-    done: (items: ghost Array(u64, 8), filled: Filled(items), access: Access(cells.pointer, items)) = loop (
+    done: (items: ghost Array(u64, 8) = _, filled: Filled(items) = _, access: Access(cells.pointer, items) = _) = loop (
         i: u64 = 0,
         items: ghost Array(u64, 8) = [0; 8],
         filled: Filled(items) = _,

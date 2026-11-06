@@ -3,7 +3,7 @@ memory = std.memory;
 (Event, Host, Text, puts) = std.effects;
 (Name, Stake, keep_half, open, cancel, send) = std.invariant;
 (Seen, twice, unshare) = std.atomic;
-public external keep_alloc: tracked function (at: Pointer(u64), half: Allocation(at, part = 1/2));
-public halve = tracked function (p: Pointer(u64), allocation: Allocation(p)) -> (rest: Allocation(p, part = 1/2)) {
+public external keep_alloc: tracked function (at: Pointer(u64), half: Allocation(at, part = 1/2) = _);
+public halve = tracked function (p: Pointer(u64), allocation: Allocation(p)) -> (rest: Allocation(p, part = 1/2) = _) {
     keep_alloc(at = p);
 };

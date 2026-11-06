@@ -7,4 +7,4 @@
 
 Kept = type { Kept(n: u64, may: Blocking) };   //~ ERROR LUS4025
 
-pass = function (done: List(Event), host: Host(done), may: Blocking) -> (host: Host(append(_, done)), may) { };
+pass = function (done: List(Event), host: Host(done), may: Blocking) -> (host: Host(append(_, done)) = _, may = _) { };

@@ -3,19 +3,19 @@ memory = std.memory;
 (Event, Host, Text, puts) = std.effects;
 public both = function (a: Pointer(u64), b: Pointer(u64), x: ghost u64, y: ghost u64,
                      left: Access(a, x, part = _), right: Access(b, y, part = _))
-    -> (first: u64, left, right) {
+    -> (first: u64, left = _, right = _) {
     value = a.dereference;
     (first = value)
 };
-public external keep_half: function (at: Pointer(u64), x: ghost u64, half: Access(at, x, 1/2));
+public external keep_half: function (at: Pointer(u64), x: ghost u64, half: Access(at, x, part = 1/2));
 public Pair = free type { public Pair(a: u64, b: u64) };
-public field_first = function (at: Pointer(Pair), x: Content(u64), y: Content(Pair),
-                            one: Access(at.a.pointer, x, part = _), all: Access(at, y, part = _))
-    -> (one, all) {
+public field_first = function (at: Pointer(Pair), x: Content(u64) = _, y: Content(Pair) = _,
+                            one: Access(at.a.pointer, x, part = _) = _, all: Access(at, y, part = _) = _)
+    -> (one = _, all = _) {
 };
-public whole_first = function (at: Pointer(Pair), x: Content(u64), y: Content(Pair),
-                            all: Access(at, y, part = _), one: Access(at.a.pointer, x, part = _))
-    -> (all, one) {
+public whole_first = function (at: Pointer(Pair), x: Content(u64) = _, y: Content(Pair) = _,
+                            all: Access(at, y, part = _) = _, one: Access(at.a.pointer, x, part = _) = _)
+    -> (all = _, one = _) {
 };
 public field = function () -> (got: u64) {
     b = Pair.Pair(a = 1, b = 2);

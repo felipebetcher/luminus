@@ -10,12 +10,12 @@ memory = std.memory;
 Tail = type (words: Natural = _, block: Pointer(Array(u64, words))) {
     Tail(
         top: u64,
-        tail: Access(at_offset(block, top, count = truncated_difference(words, top)), [.Uninitialized; truncated_difference(words, top)]),
+        tail: Access(at_offset(block, top, count = truncated_difference(words, top)), [.Uninitialized; truncated_difference(words, top)]) = _,
     ),
 };
 
 open = function (count: u64, heap: Heap) -> (heap, made: Option((block: Pointer(Array(u64, count)), held: Tail(block), allocation: Allocation(block)))) {
-    .Some(value = (at = block)) = memory.allocate_array(count, T = u64).made else {
+    .Some(value = (at = block)) = memory.allocate_array(T = u64, count).made else {
         .None { (made = .None) }
     };
     whole = memory.offset_whole(at = block);

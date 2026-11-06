@@ -4,6 +4,6 @@ memory = std.memory;
 device = std.device;
 (Device) = std.device;
 public external UART0: Pointer(u64);
-public whole = tracked function (a: Device(UART0, 1/2), b: Device(UART0, 1/2))
-    -> (held: Device(UART0)) {
+public whole = tracked function (a: Device(UART0, part = 1/2), b: Device(UART0, part = 1/2))
+    -> (held: Device(UART0) = _) {
 };

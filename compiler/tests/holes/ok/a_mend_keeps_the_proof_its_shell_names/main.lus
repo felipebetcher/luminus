@@ -14,17 +14,17 @@ Rd = type {
 Laid = ghost type (was: Rd, now: Rd) {
     Laid(size: u64 = _, n: Natural = _, whole: size == n = _, buffer: Pointer(Array(u8, n)) = _, before: Array(u8, n) = _, access: ghost Access(buffer, before) = _, after: Array(u8, n) = _, got: ghost Access(buffer, after) = _):
         Self(
-            .Rd(size, buffer, n = n, whole = whole, before = before, access = access),
-            .Rd(size, buffer, n = n, whole = whole, before = after, access = got),
+            .Rd(size, n, whole, buffer, before, access),
+            .Rd(size, n, whole, buffer, before = after, access = got),
         ),
 };
 
 Lent = type (operation: Pointer(Rd), asked: Rd) {
-    Lent(now: ghost Rd, laid: Laid(asked, now), access: Access(operation, .Initialized(now))),
+    Lent(now: ghost Rd = _, laid: Laid(asked, now), access: Access(operation, .Initialized(now)) = _),
 };
 
-lend = tracked function (n: Natural, buffer: Pointer(Array(u8, n)), before: ghost Array(u8, n), access: Access(buffer, before))
-    -> (after: ghost Array(u8, n), access: Access(buffer, after)) {
+lend = tracked function (n: Natural = _, buffer: Pointer(Array(u8, n)), before: ghost Array(u8, n) = _, access: Access(buffer, before) = _)
+    -> (after: ghost Array(u8, n), access: Access(buffer, after) = _) {
     (after = before)
 };
 

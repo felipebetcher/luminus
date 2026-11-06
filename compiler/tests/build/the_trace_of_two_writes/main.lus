@@ -5,27 +5,27 @@
 
 (Event, Host, puts) = std.effects;
 
-two = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+two = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)) = _) {
     puts(text = "a");
     puts(text = "b");
 };
 
 // The same two writes with the trace written out: conversion alone says it.
-written = function (done: List(Event), host: Host(done))
-    -> (host: Host(.Prepend(.Put("b"), .Prepend(.Put("a"), done)))) {
+written = function (done: List(Event) = _, host: Host(done) = _)
+    -> (host: Host(.Prepend(.Put("b"), .Prepend(.Put("a"), done))) = _) {
     puts(text = "a");
     puts(text = "b");
 };
 
 // A callee's own `did` stands in front of the writes after it, so the trace
 // at the end is `append_is_associative` of the prelude away from `append(did, done)`.
-after = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+after = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)) = _) {
     puts(text = "c");
     two();
     puts(text = "d");
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     puts(text = "first");
     puts(text = "second");
     two();

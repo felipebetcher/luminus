@@ -6,11 +6,11 @@
 (Pointer, Access, at_offset) = std.memory;
 
 public external look: function (
-    n: Natural, at: Pointer(Array(u64, n)), m: Natural, d: ghost Array(u64, m),
-    rest: Access(at_offset(at, 0, count = m), d),
+    n: Natural = _, at: Pointer(Array(u64, n)), m: Natural, d: ghost Array(u64, m) = _,
+    rest: Access(at_offset(at, 0, count = m), d) = _,
 ) -> (rest);
 
 public f = function (n: Natural, at: Pointer(Array(u64, n)), k: Natural, m: Natural, cells: ghost Array(u64, k), access: Access(at_offset(at, 0, count = k), cells))
     -> (now: ghost Array(u64, k), access: Access(at_offset(at, 0, count = k), now)) {
-    look(at, m = m);   //~ ERROR LUS4018
+    look(at, m);   //~ ERROR LUS4018
 };

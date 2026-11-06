@@ -2,5 +2,5 @@ memory = std.memory;
 (Pointer, Access) = std.memory;
 public probe = function (p: Pointer(u64), q: Pointer(u64), r: Pointer(u64), x: ghost u64, y: ghost u64,
                      left: Access(p, x), right: Access(q, y))
-    -> (left, right, fact: Not(Equal(p, r))) {
+    -> (left = _, right = _, fact: Not(Equal(p, r)) = _) {
 };

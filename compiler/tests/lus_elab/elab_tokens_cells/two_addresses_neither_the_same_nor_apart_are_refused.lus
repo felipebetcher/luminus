@@ -2,8 +2,8 @@ memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap) = std.memory;
 (Host, Text, puts, named, Thread, join) = std.effects;
 public external slot: function (base: Pointer(u64), i: Natural) -> Pointer(u64);
-public other = function (base: Pointer(u64), i: u64, j: u64, x: ghost u64, access: Access(slot(base, i = i), x))
-    -> (got: u64, access: Access(slot(base, i = i), x)) {
+public other = function (base: Pointer(u64), i: u64, j: u64, x: ghost u64, access: Access(slot(base, i), x))
+    -> (got: u64, access: Access(slot(base, i), x)) {
     q = slot(base, i = j);
     value = q.dereference;
     (got = value)

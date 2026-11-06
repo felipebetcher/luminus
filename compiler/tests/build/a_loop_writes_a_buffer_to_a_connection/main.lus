@@ -19,18 +19,18 @@ pushes = async function (
     file: Descriptor,
     size: u64,
     buffer: Pointer(Array(u8, size)),
-    items: List(u8),
-    long: length(items) == size,
-    within: natural(size) <= natural(size),
-    full: Filled(contents(items), T = Array(u8, size)),
+    items: List(u8) = _,
+    long: length(items) == size = _,
+    within: natural(size) <= natural(size) = _,
+    full: Filled(contents(items), T = Array(u8, size)) = _,
     bound: Bound,
     open: Open(file, .NonBlocking),
-    access: Access(buffer, items),
+    access: Access(buffer, items) = _,
 ) -> (writes: u64, open: Open(file, .NonBlocking), access: Access(buffer, items)) {
     loop (turns: u64 = 2, writes: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, done)), usable: Open(file, .NonBlocking), whole: Access(buffer, items)) unbounded {
         .Yes = 0 < turns else { .No { (writes, open = usable, access = whole) } };
         next = turns - 1;
-        asked: Request = .Request(operation = .Write(file, buffer, count = size, waits = .NonBlocking, open = usable, nonblocking = .Unit, n = size, cells = contents(items), access = whole, within = within, full = full), bound);
+        asked: Request = .Request(operation = .Write(file, waits = .NonBlocking, open = usable, nonblocking = .Unit, n = size, buffer, cells = contents(items), access = whole, count = size, full, within = within), bound);
         reply = asked.await;
         .Write(result = went, open = back, access = given) = reply;
         match went {
@@ -40,7 +40,7 @@ pushes = async function (
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Ok(value = .Opened(file = l, open = lo)) =
         system.listen_tcp(at = .Endpoint(address = system.loopback, port = 0), backlog = 1, mode = .NonBlocking).result else {
@@ -59,7 +59,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .None { .Error(reason = exit(status = 1)) }
     };
     fut = pushes(file = s, size = 4, buffer = data.pointer, bound = driver.no_bound, open = o);
-    .Ok(value = (rt = again)) = driver.block_on(fut, at = cell, rt = here, D = inline) else {
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut, at = cell, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     (got = (writes = n, open = done_with)) = memory.move_out(at = cell.result.pointer);
@@ -76,7 +76,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Error { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = .Accepted(file = c, open = co)) =
-        system.accept_connection(listener = l, waits = .NonBlocking, may = .Unit, mode = .Blocking).result else {
+        system.accept_connection(listener = l, mode = .Blocking, waits = .NonBlocking, may = .Unit).result else {
         .Error { .Error(reason = exit(status = 1)) }
     };
     room: Array(u8, 8) = [0, 0, 0, 0, 0, 0, 0, 0];

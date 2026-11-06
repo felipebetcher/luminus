@@ -9,7 +9,7 @@ system = std.system;
 millisecond: u64 = 1000000;
 
 // Says whether a millisecond went by from `earlier` to `later`.
-measure = function (done: List(Event), host: Host(done), earlier: Instant, later: Instant) -> (host: Host(append(_, done))) {
+measure = function (done: List(Event) = _, host: Host(done) = _, earlier: Instant, later: Instant) -> (host: Host(append(_, done)) = _) {
     match system.elapsed(earlier, later) {
         .Some(value = gone) {
             match gone < millisecond {
@@ -23,7 +23,7 @@ measure = function (done: List(Event), host: Host(done), earlier: Instant, later
 
 // Sleeps to a millisecond from `start`, and says whether the clock is past it
 // after.
-reach = function (done: List(Event), host: Host(done), start: Instant) -> (host: Host(append(_, done))) {
+reach = function (done: List(Event) = _, host: Host(done) = _, start: Instant) -> (host: Host(append(_, done)) = _) {
     deadline = system.after(now = start, duration = millisecond);
     match system.sleep_until(until = deadline).result {
         .Ok { puts(text = "slept to the deadline"); }
@@ -54,7 +54,7 @@ reach = function (done: List(Event), host: Host(done), start: Instant) -> (host:
     };
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     (result = first) = system.now(clock = .Monotonic);
     (result = slept) = system.sleep(duration = millisecond);
     match slept {

@@ -4,5 +4,5 @@
 (ThreadId, first, Name, Kind, Token, Bound, Mask, Opened, lower, create) = std.invariant;
 (spawn) = std.threads;
 trade = std.trade;
-other = function (host: Host(.Nil), root: Mask(first, .Top)) -> (host: Host(_)) {
+other = function (host: Host(.Nil), root: Mask(first, .Top)) -> (host: Host(_) = _) {
 };

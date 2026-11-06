@@ -1,4 +1,4 @@
-keep = function (a: u64, b: u64, d: natural(a) != natural(b)) -> u64 { a };
+keep = function (a: u64, b: u64, d: natural(a) != natural(b) = _) -> u64 { a };
 public probe = function (a: u64, b: u64, differ: a != b) -> u64 {
     keep(a, b)
 };

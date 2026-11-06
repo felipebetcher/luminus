@@ -1,12 +1,12 @@
 (Pointer, Access, Part, at_offset) = std.memory;
 memory = std.memory;
-look = tracked function (T: linear Type, at: Pointer(Array(T, 2)), x: ghost Array(T, 2), p: Part, access: Access(at, x, p))
-    -> (access: Access(at, x, p)) {};
+look = tracked function (T: linear Type = _, at: Pointer(Array(T, 2)), x: ghost Array(T, 2) = _, p: Part = _, access: Access(at, x, part = p) = _)
+    -> (access: Access(at, x, part = p) = _) {};
 public again = tracked function (
     T: linear Type, n: Natural, at: Pointer(Array(T, n)), i: Natural, m: Natural, two: 2 <= m,
     x: ghost Array(T, m), p: Part,
-    left: Access(at_offset(at, i, count = m), x, p),
-) -> (left) {
-    (left = front, right = rest) = memory.cut(at = at_offset(at, i, count = m), cells = x, part = p, k = 1, access = left);
+    left: Access(at_offset(at, i, count = m), x, part = p),
+) -> (left = _) {
+    (left = front, right = rest) = memory.cut(at = at_offset(at, i), k = 1, cells = x, part = p, access = left);
     look(at = at_offset(at_offset(at, i, count = m), 0, count = 2));
 };

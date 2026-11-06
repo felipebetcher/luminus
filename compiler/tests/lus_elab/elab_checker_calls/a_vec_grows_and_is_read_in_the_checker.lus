@@ -3,7 +3,7 @@ array_list = std.array_list;
 
 sum = function () -> constant u64 {
     heap = memory.checker_heap();
-    .Some(value = numbers) = array_list.new(capacity = 1, T = u64).made else {
+    .Some(value = numbers) = array_list.new(T = u64, capacity = 1).made else {
         .None { memory.close_checker_heap(); 0 }
     };
     .Yes = array_list.grow(vector = numbers.pointer).room else {

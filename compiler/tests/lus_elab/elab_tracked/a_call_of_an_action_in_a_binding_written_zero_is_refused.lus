@@ -1,5 +1,5 @@
 (Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
 erased = function (token: Token, y: u64) -> u64 {
-    x: ghost u64 = spend(x = y, token = token);
+    x: ghost u64 = spend(token, x = y);
     y
 };

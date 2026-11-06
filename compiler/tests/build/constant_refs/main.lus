@@ -4,18 +4,18 @@
 
 (Host, exit, Exited) = std.effects;
 
-read = function (n: constant u64) -> (got: u64, same: got == n) {
+read = function (n: constant u64) -> (got: u64, same: got == n = _) {
     p = n.pointer;
     (got = p.dereference)
 };
 
-local = function (a: u64) -> (got: u64, same: got == 40) {
+local = function (a: u64) -> (got: u64, same: got == 40 = _) {
     k: constant u64 = 40;
     q = k.pointer;
     (got = q.dereference)
 };
 
-right = function (pair: constant (left: u64, right: u64)) -> (got: u64, same: got == pair.right) {
+right = function (pair: constant (left: u64, right: u64)) -> (got: u64, same: got == pair.right = _) {
     q = pair.right.pointer;
     (got = q.dereference)
 };

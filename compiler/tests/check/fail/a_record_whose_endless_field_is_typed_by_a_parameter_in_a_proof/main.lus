@@ -21,7 +21,7 @@ boxed: Box(function (t: Tok) -> (t: Tok, no: Empty)) = .Box(go = spin);
 
 held: Held = .Held(go = spin);
 
-reads = function (G: free Type, ops: ghost Box(G), x: u64) -> u64 { x };
+reads = function (G: free Type = _, ops: ghost Box(G), x: u64) -> u64 { x };
 
 holds = function (ops: ghost Held, x: u64) -> u64 { x };
 
@@ -30,13 +30,13 @@ Go = function (t: Tok) -> (t: Tok, no: Empty);
 calls = function (go: ghost Go, x: u64) -> u64 { x };
 
 bad = function (x: u64) -> u64 {
-    reads(x, ops = boxed)   //~ ERROR LUS5003
+    reads(ops = boxed, x)   //~ ERROR LUS5003
 };
 
 good = function (x: u64) -> u64 {
-    holds(x, ops = held)
+    holds(ops = held, x)
 };
 
 also_bad = function (x: u64) -> u64 {
-    calls(x, go = held.go)   //~ ERROR LUS5003
+    calls(go = held.go, x)   //~ ERROR LUS5003
 };

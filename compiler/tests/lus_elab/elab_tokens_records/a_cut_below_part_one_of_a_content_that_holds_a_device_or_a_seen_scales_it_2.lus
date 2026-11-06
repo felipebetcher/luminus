@@ -6,7 +6,7 @@ public Point = type { Point(x: u64, y: u64) };
 (Seen) = std.atomic;
 public Keeper = type (at: Pointer(u64), id: Name) { Keeper(count: u64, seen: Seen(at, id, 1/2)) };
 public get = function (at: Pointer(u64), id: Name, k: Pointer(Keeper(at, id)), old: ghost Keeper(at, id),
-    read: Access(k, old, 1/2)) -> (got: u64, read) {
+    read: Access(k, old, part = 1/2)) -> (got: u64, read = _) {
     value = k.count;
     (got = value)
 };

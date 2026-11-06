@@ -12,7 +12,7 @@ Gate = tracked type { Gate };
 Back = function (state: u64) -> Type { Result((gate: Gate), Exited) };
 
 work = function (state: u64, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
-    -> (host: Host(append(_, done)), root, may, result: Back(state)) {
+    -> (host: Host(append(_, done)) = _, root = _, may = _, result: Back(state)) {
     puts(text = "the thread ran");
     (result = .Ok(value = (gate = .Gate)))
 };

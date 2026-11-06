@@ -3,15 +3,15 @@ memory = std.memory;
 (Event, Host, Text, puts) = std.effects;
 public Point = type { Point(x: u64, y: u64) };
 public Rows = type (T: linear Type = _, items: List(T)) { public Rows(count: u64, more: u64) };
-public seven = function (at: Pointer(u64), old: ghost u64, access: Access(at, old)) -> (access: Access(at, 7)) {
+public seven = function (at: Pointer(u64), old: ghost u64 = _, access: Access(at, old) = _) -> (access: Access(at, 7) = _) {
     mutable at.dereference = 7;
 };
 public through = function (p: Pointer(Rows(T = u64)), c: ghost Rows(T = u64), access: Access(p, c))
-    -> (after: ghost Rows(T = u64), access: Access(p, after)) {
+    -> (after: ghost Rows(T = u64) = _, access: Access(p, after) = _) {
     seven(at = p.count.pointer);
 };
 public written = function (p: Pointer(Rows(T = u64)), c: ghost Rows(T = u64), access: Access(p, c))
-    -> (after: ghost Rows(T = u64), access: Access(p, after), same: after.items == c.items) {
+    -> (after: ghost Rows(T = u64) = _, access: Access(p, after) = _, same: after.items == c.items) {
     mutable p.count = 7;
     (same = .Reflexivity)
 };

@@ -33,19 +33,19 @@ parent = async function () -> u64 {
 // ---- The program ------------------------------------------------------------
 
 run_parent = function (
-    thread: ThreadId,
-    root: Mask(thread, .Top),
-    may: Blocking,
-    heap: Heap,
-    done: List(Event),
-    host: Host(done),
-) -> Result((root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))), Exited) {
+    thread: ThreadId = _,
+    root: Mask(thread, .Top) = _,
+    may: Blocking = _,
+    heap: Heap = _,
+    done: List(Event) = _,
+    host: Host(done) = _,
+) -> Result((root: Mask(thread, .Top) = _, may: Blocking = _, heap: Heap = _, host: Host(append(_, done)) = _), Exited) {
     (made = opened) = driver.open(D = inline);
     .Some(value = (rt, instance = instance)) = opened else { .None { .Error(reason = exit(status = 1)) } };
     .Some(value = (at = cell)) = memory.allocate(T = TaskCell(parent, .Arguments)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = back)) = driver.block_on(fut = parent(), at = cell, rt, D = inline, F = parent, send = .Unit) else {
+    .Ok(value = (rt = back)) = driver.block_on(D = inline, fut = parent(), at = cell, rt, F = parent, send = .Unit) else {
         .Error(reason) { .Error(reason) }
     };
     match cell.result == 5 {
@@ -57,7 +57,7 @@ run_parent = function (
     .Ok(value = { })
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Ok = run_parent() else { .Error(reason) { .Error(reason) } };
     close_heap();

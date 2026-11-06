@@ -1,6 +1,6 @@
 (alloca) = std.memory;
 public Lin = linear type { Lin(x: u64) };
 public empty = function (n: u64) -> u64 {
-    (at, access) = alloca(count = n, T = Lin);
+    (at, access) = alloca(T = Lin, count = n);
     n
 };

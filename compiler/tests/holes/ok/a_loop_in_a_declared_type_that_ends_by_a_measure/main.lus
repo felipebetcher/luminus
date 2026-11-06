@@ -10,4 +10,4 @@ public f: function (x: u64, p: zero == loop (n: Natural = .Successor(.Zero)) {
         .Zero { n }
         .Successor(m) { self(n = half(n)) }
     }
-}) -> u64 = function (x) { x };
+} = _) -> u64 = function (x) { x };

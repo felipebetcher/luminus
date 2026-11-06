@@ -1,7 +1,7 @@
 (Access, Pointer) = std.memory;
 Point = type { Point(x: u64, y: u64) };
-touch = function (T: Type, at: Pointer(T), v: ghost T, access: Access(at, v)) -> (access) { };
-poke = function (at: Pointer(Point), p: ghost Point, access: Access(at, p)) -> (access: Access(at, _)) {
+touch = function (T: Type = _, at: Pointer(T), v: ghost T, access: Access(at, v) = _) -> (access = _) { };
+poke = function (at: Pointer(Point), p: ghost Point, access: Access(at, p)) -> (access: Access(at, _) = _) {
     mutable at.y = 9;
     touch(at, v = .Point(x = p.x, y = 9));
 };

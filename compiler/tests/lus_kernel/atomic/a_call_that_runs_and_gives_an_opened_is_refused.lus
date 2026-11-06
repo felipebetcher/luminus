@@ -4,7 +4,7 @@
     = std.invariant;
 (load, store, sequential_load, sequential_store) = std.atomic;
 (Prophecy, resolve) = std.prophecy;
-leave = function (cell: u64, name: Name, level: Natural, thread: ThreadId, bound: Natural,
+leave = function (cell: u64, name: Name = _, level: Natural = _, thread: ThreadId = _, bound: Natural = _,
     shared: Invariant(name, .Atomic, level), top: Mask(thread, bound))
     -> (value: u64, inside: Token, opened: Opened(name, .Atomic, thread, bound),
         mask: Mask(thread, level)) {
@@ -23,7 +23,7 @@ finish = function (cell: u64, name: Name, level: Natural, thread: ThreadId, boun
 read = function (cell: u64, name: Name, level: Natural, thread: ThreadId, bound: Natural,
     shared: Invariant(name, .Atomic, level), top: Mask(thread, bound)) -> (value: u64, mask: Mask(thread, bound)) {
     (value = found, inside = held, opened = key, mask = low)
-        = leave(cell, shared = shared, top = top);
+        = leave(cell, shared, top);
     (inside = after) = store(at = cell, value = found, inside = held);
     (mask = back) = close(handle = shared, opened = key, inside = after, mask = low);
     (value = found, mask = back)

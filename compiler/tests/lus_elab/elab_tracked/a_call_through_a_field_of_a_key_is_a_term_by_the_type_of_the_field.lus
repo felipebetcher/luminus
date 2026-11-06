@@ -9,6 +9,6 @@ Kit = free type {
 };
 Is = type (x: u64) { Is };
 typed = function (K: constant Kit, token: Token, y: u64) -> (token) {
-    proof: Is(K.spend(x = y, token = token)) = .Is;
+    proof: Is(K.spend(token, x = y)) = .Is;
     (token)
 };

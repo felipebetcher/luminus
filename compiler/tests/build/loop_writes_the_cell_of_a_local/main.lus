@@ -8,7 +8,7 @@
 turns = function (a: u64) -> (via_name: u64, via_address: u64) {
     x: u64 = a;
     at = x.pointer;
-    done: (held: ghost u64, access: Access(x.pointer, held)) = loop (
+    done: (held: ghost u64 = _, access: Access(x.pointer, held) = _) = loop (
         i: u64 = 0,
         held: ghost u64 = a,
         access: Access(x.pointer, held),
@@ -21,7 +21,7 @@ turns = function (a: u64) -> (via_name: u64, via_address: u64) {
     (via_name = x, via_address)
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     inputs: Array(u64, 1) = [9];
     (via_name, via_address) = turns(a = inputs[0]);
     match via_name == 2 {

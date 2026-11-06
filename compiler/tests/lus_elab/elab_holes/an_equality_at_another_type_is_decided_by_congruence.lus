@@ -1,7 +1,7 @@
 public external lemma: function (
     xs: List(u64),
     ys: List(u64),
-    proof: xs == ys,
+    proof: xs == ys = _,
 ) -> u64;
 
 public use_it = function (a: u64, b: u64, xs: List(u64), known: a == b) -> u64 {

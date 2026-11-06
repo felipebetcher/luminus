@@ -13,7 +13,7 @@ threads = std.threads;
 Stopped = function (state: u64) -> Type { Result(u64, Exited) };
 
 work = function (state: u64, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
-    -> (host: Host(append(_, done)), root, may, result: Stopped(state)) {
+    -> (host: Host(append(_, done)) = _, root = _, may = _, result: Stopped(state)) {
     .Yes = state < 5 else { .No { (result = .Error(reason = exit(status = state))) } };
     puts(text = "the thread returns");
     (result = .Ok(value = state + 1))
@@ -21,7 +21,7 @@ work = function (state: u64, thread: ThreadId, done: List(Event), host: Host(don
 
 // The result of a thread on `state`, or of the work done here where no
 // thread could be made.
-run_one = function (state: u64, done: List(Event), host: Host(done), may: Blocking) -> Result((got: u64, done: List(Event), host: Host(done), may: Blocking), Exited) {
+run_one = function (state: u64, done: List(Event) = _, host: Host(done) = _, may: Blocking = _) -> Result((got: u64, done: List(Event) = _, host: Host(done) = _, may: Blocking = _), Exited) {
     match threads.spawn(state, run = work).made {
         .Ok(value = worker) {
             .Ok(value = got) = threads.join(thread = worker).result else { .Error(reason) { .Error(reason) } };

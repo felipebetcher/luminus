@@ -18,18 +18,18 @@ atomic = std.atomic;
 // leaves 3.
 settle = function (
     at: Pointer(u64),
-    id: Name,
-    value: ghost u64,
-    five: value == 5,
-    part: Part,
-    thread: ThreadId,
-    bound: Bound,
-    cell: SequentialCell(at, id, value),
-    seen: Seen(at, id, part),
-    mask: Mask(thread, bound),
-    done: List(Event),
-    host: Host(done),
-) -> (host: Host(append(_, done)), got: u64, three: natural(got) == 3, last: ghost u64, cell: SequentialCell(at, id, last), seen, mask) {
+    id: Name = _,
+    value: ghost u64 = _,
+    five: value == 5 = _,
+    part: Part = _,
+    thread: ThreadId = _,
+    bound: Bound = _,
+    cell: SequentialCell(at, id, value) = _,
+    seen: Seen(at, id, part) = _,
+    mask: Mask(thread, bound) = _,
+    done: List(Event) = _,
+    host: Host(done) = _,
+) -> (host: Host(append(_, done)) = _, got: u64, three: natural(got) == 3 = _, last: ghost u64, cell: SequentialCell(at, id, last) = _, seen = _, mask = _) {
     .Reflexivity = five;
     (saw = seen_0) = atomic.in_none();
     (old = before, new = set, updated = set_to, seen = lent_1, saw = here_1) = atomic.sequential_read_modify_write(

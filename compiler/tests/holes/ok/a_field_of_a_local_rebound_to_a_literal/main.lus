@@ -2,7 +2,7 @@
 // it, and the other field as it was (lang.md 2.7).
 public Pair = type { public Pair(item: u64, other: u64) };
 
-public f = function (a: u64, b: u64) -> (got: u64, five: got == 5, kept: u64, same: kept == b) {
+public f = function (a: u64, b: u64) -> (got: u64, five: got == 5 = _, kept: u64, same: kept == b = _) {
     r: Pair = .Pair(item = a, other = b);
     mutable r.item = 5;
     (got = r.item, kept = r.other)

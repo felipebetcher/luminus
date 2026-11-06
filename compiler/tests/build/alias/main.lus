@@ -14,23 +14,23 @@ Box = type {
 };
 
 poke = function (
-    p: ghost Pointer(u64),
-    old: ghost u64,
-    w: Access(p, old),
+    p: ghost Pointer(u64) = _,
+    old: ghost u64 = _,
+    w: Access(p, old) = _,
     b: Pointer(Box),
-    rb: Access(b, .Box(p), part = _),
-) -> (w: Access(p, 7), rb) {
+    rb: Access(b, .Box(p), part = _) = _,
+) -> (w: Access(p, 7) = _, rb = _) {
     q = b.p;
     mutable q.dereference = 7;
 };
 
 both = function (
     p: Pointer(u64),
-    old: ghost u64,
-    w: Access(p, old),
+    old: ghost u64 = _,
+    w: Access(p, old) = _,
     b: Pointer(Box),
-    rb: Access(b, .Box(p), part = _),
-) -> (x: u64, w: Access(p, 7), rb) {
+    rb: Access(b, .Box(p), part = _) = _,
+) -> (x: u64, w: Access(p, 7) = _, rb = _) {
     mutable p.dereference = 1;
     first = p.dereference;
     poke(b);
@@ -38,11 +38,11 @@ both = function (
     (x = first + second)
 };
 
-put = function (p: Pointer(u64), old: ghost u64, w: Access(p, old), value: u64) -> (w: Access(p, value)) {
+put = function (p: Pointer(u64), old: ghost u64 = _, w: Access(p, old) = _, value: u64) -> (w: Access(p, value) = _) {
     mutable p.dereference = value;
 };
 
-twice = function (p: Pointer(u64), old: ghost u64, w: Access(p, old)) -> (w: Access(p, 5)) {
+twice = function (p: Pointer(u64), old: ghost u64 = _, w: Access(p, old) = _) -> (w: Access(p, 5) = _) {
     put(p, value = 4);
     put(p, value = 5);
 };

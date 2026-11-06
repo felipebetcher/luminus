@@ -1,1 +1,1 @@
-public T = type T { public A(x: u64) };
+public T = type { public A(x: u64) };

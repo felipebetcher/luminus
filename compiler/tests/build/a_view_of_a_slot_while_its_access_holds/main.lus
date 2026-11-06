@@ -24,7 +24,7 @@ echo_access = function (arguments: ghost u64, at: Pointer(Frame(u64, NoSlots)), 
 };
 
 echo_start = function (arguments: u64, at: Pointer(Frame(u64, NoSlots)), cell: Access(at.state.pointer, .Uninitialized), empty: Access(at.slots.pointer, .Uninitialized))
-    -> (state: ghost u64, filled: Filled(state), fresh: echo_awaiting(arguments, at, state) == .None, slots: echo_access(arguments, at, state)) {
+    -> (state: ghost u64, filled: Filled(state) = _, fresh: echo_awaiting(arguments, at, state) == .None, slots: echo_access(arguments, at, state) = _) {
     mutable at.state = arguments;
     (state = arguments, fresh = .Reflexivity)
 };
@@ -42,11 +42,11 @@ echo_step = function (
     root: Mask(thread, .Top),
 ) -> Result(
     (
-        host: Host(append(_, done)),
+        host: Host(append(_, done)) = _,
         next: Step,
         after: ghost u64,
-        own: AfterOf(echo_state, echo_output, echo_slots, echo_awaiting, echo_access, arguments, at, out, next, after),
-        root: Mask(thread, .Top),
+        own: AfterOf(echo_state, echo_output, echo_slots, echo_awaiting, echo_access, arguments, at, out, next, after) = _,
+        root: Mask(thread, .Top) = _,
     ),
     Exited,
 ) {
@@ -57,20 +57,20 @@ echo_step = function (
     .Ok(value = (next = .Done, after = state))
 };
 
-echo: Machine = .Machine(start = echo_start, step = echo_step, Arguments = u64, Output = echo_output, State = echo_state, Slots = echo_slots, Awaiting = echo_awaiting, SlotAccess = echo_access);
+echo: Machine = .Machine(Arguments = u64, Output = echo_output, State = echo_state, Slots = echo_slots, Awaiting = echo_awaiting, SlotAccess = echo_access, start = echo_start, step = echo_step);
 
 // ---- The slot ---------------------------------------------------------------
 
 Parent = type { Parent(count: u64, slot: TaskCell(F = echo)) };
 
 // Written over the exact arguments: it reads the state in the cell's frame.
-state_of = function (arguments: ghost u64, at: Pointer(TaskCell(echo, arguments)), first: ghost u64, state: Access(at.frame.state.pointer, .Initialized(first)))
+state_of = function (arguments: ghost u64, at: Pointer(TaskCell(echo, arguments)), first: ghost u64 = _, state: Access(at.frame.state.pointer, .Initialized(first)) = _)
     -> (state, value: u64) {
     (got = value) = memory.read(at = at.frame.state.pointer);
     (value)
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (at = parent)) = memory.allocate(T = Parent).made else {
         .None { .Error(reason = exit(status = 1)) }
@@ -82,7 +82,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         frame = .Frame(state = 7, slots = .NoSlots),
     );
     mutable parent.slot = task;
-    (value = seven) = state_of(at = parent.slot.pointer, arguments = 7);
+    (value = seven) = state_of(arguments = 7, at = parent.slot.pointer);
     match seven == 7 {
         .Yes { puts(text = "the view read the state of the task in the slot"); }
         .No { puts(text = "the view read another state"); }

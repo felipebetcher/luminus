@@ -12,7 +12,7 @@ public Reply = type (asked: Natural) {
 // type that names the field itself.
 public sized = function (k: Natural, b: Natural, count: Natural, same: .Successor(k) == b,
                          cells: Array(u64, count))
-    -> Array(u64, cast(value = .Reply(k, count), Family = function (x: Natural) -> Type { Reply(x) }, equal = same).count) {
+    -> Array(u64, cast(Family = function (x: Natural) -> Type { Reply(x) }, value = .Reply(k, count), equal = same).count) {
     cells
 };
 
@@ -20,13 +20,13 @@ public sized = function (k: Natural, b: Natural, count: Natural, same: .Successo
 // field.
 public bounded = function (k: Natural, b: Natural, count: Natural, same: .Successor(k) == b, small: count < 10)
     -> (got: Natural, bounded: got < 10) {
-    reply: Reply(b) = cast(value = .Reply(k, count), Family = function (x: Natural) -> Type { Reply(x) }, equal = same);
+    reply: Reply(b) = cast(Family = function (x: Natural) -> Type { Reply(x) }, value = .Reply(k, count), equal = same);
     (got = reply.count)
 };
 
 // A `match` on the cast takes the branch of the constructor under it.
 public matched = function (k: Natural, b: Natural, count: Natural, same: .Successor(k) == b)
     -> (got: Natural, kept: got == count) {
-    reply: Reply(b) = cast(value = .Reply(k, count), Family = function (x: Natural) -> Type { Reply(x) }, equal = same);
+    reply: Reply(b) = cast(Family = function (x: Natural) -> Type { Reply(x) }, value = .Reply(k, count), equal = same);
     (got = match reply { .Reply(_, count) { count } })
 };

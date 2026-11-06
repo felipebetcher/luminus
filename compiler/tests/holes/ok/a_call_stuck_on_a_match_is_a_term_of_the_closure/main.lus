@@ -21,7 +21,7 @@ ends = function (
     nodes: List(Pointer(Node)),
     item: ghost u64,
     access: Access(at, .Node(item, next = first_or(nodes, .None))),
-) -> (access: Access(at, .Node(item, next = first_or(nodes, .None))), last: u64) {
+) -> (access: Access(at, .Node(item, next = first_or(nodes, .None))) = _, last: u64) {
     next = at.next;
     match next {
         .None {
@@ -45,7 +45,7 @@ starts = function (
     nodes: List(Pointer(Node)),
     item: ghost u64,
     access: Access(at, .Node(item, next = last_or(.None, nodes))),
-) -> (access: Access(at, .Node(item, next = last_or(.None, nodes))), first: u64) {
+) -> (access: Access(at, .Node(item, next = last_or(.None, nodes))) = _, first: u64) {
     next = at.next;
     match next {
         .None {

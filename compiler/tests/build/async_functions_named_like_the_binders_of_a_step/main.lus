@@ -31,13 +31,13 @@ root = async function () -> u64 {
     wrapping_sum(a, b = wrapping_sum(a = b, b = 2).sum).sum
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
     .Some(value = (at = cell)) = memory.allocate(T = TaskCell(root, .Arguments)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = after)) = driver.block_on(fut = root(), at = cell, rt = here, D = inline) else {
+    .Ok(value = (rt = after)) = driver.block_on(D = inline, fut = root(), at = cell, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     match cell.result == 6 {

@@ -2,9 +2,9 @@
 (u64) = std.machine;
 (View, Token, In, ViewLe, At, Pair, Holds, share) = std.atomic;
 closed = tracked function (P: tracked Type, known: Objective(P), held: P) -> (held: P) {
-    share(held = held)
+    share(held)
 };
 under = tracked function (P: tracked Type, known: Objective(P), v: View,
     held: (first: P, second: At(Token, v))) -> (held: (first: P, second: At(Token, v))) {
-    share(held = held)
+    share(held)
 };

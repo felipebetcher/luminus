@@ -1,2 +1,2 @@
 rel = function (less: function (a: u64, b: u64) -> ghost Type, t: u64) -> u64 { t };
-f = function (t: u64) -> u64 { rel(t, less = function (a, b) { Heap }) };
+f = function (t: u64) -> u64 { rel(less = function (a, b) { Heap }, t) };

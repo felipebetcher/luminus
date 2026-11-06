@@ -55,13 +55,13 @@ field_size: memory.size(TaskCell(field, (pair = .Pair(a = 3, b = 4)))) == 80 = .
 address_size = function (place: Pointer(Pair)) -> memory.size(TaskCell(address, (place))) == 72 { .Reflexivity };
 computed_size: memory.size(TaskCell(computed, (count = 10))) == 80 = .Reflexivity;
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (rt = start)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
     .Some(value = (at = one)) = memory.allocate(T = TaskCell(literal, (count = 10))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = after_one)) = driver.block_on(fut = literal(count = 10), at = one, rt = start, D = inline) else {
+    .Ok(value = (rt = after_one)) = driver.block_on(D = inline, fut = literal(count = 10), at = one, rt = start) else {
         .Error(reason) { .Error(reason) }
     };
     match one.result == 12 {
@@ -72,7 +72,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Some(value = (at = two)) = memory.allocate(T = TaskCell(alias, (count = 10))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = after_two)) = driver.block_on(fut = alias(count = 10), at = two, rt = after_one, D = inline) else {
+    .Ok(value = (rt = after_two)) = driver.block_on(D = inline, fut = alias(count = 10), at = two, rt = after_one) else {
         .Error(reason) { .Error(reason) }
     };
     match two.result == 20 {
@@ -83,7 +83,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Some(value = (at = three)) = memory.allocate(T = TaskCell(field, (pair = .Pair(a = 3, b = 4)))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = after_three)) = driver.block_on(fut = field(pair = .Pair(a = 3, b = 4)), at = three, rt = after_two, D = inline) else {
+    .Ok(value = (rt = after_three)) = driver.block_on(D = inline, fut = field(pair = .Pair(a = 3, b = 4)), at = three, rt = after_two) else {
         .Error(reason) { .Error(reason) }
     };
     match three.result == 7 {
@@ -95,7 +95,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Some(value = (at = four)) = memory.allocate(T = TaskCell(address, (place = pair))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = after_four)) = driver.block_on(fut = address(place = pair), at = four, rt = after_three, D = inline) else {
+    .Ok(value = (rt = after_four)) = driver.block_on(D = inline, fut = address(place = pair), at = four, rt = after_three) else {
         .Error(reason) { .Error(reason) }
     };
     match four.result == memory.address(at = pair.b.pointer) % 1000 + memory.address(at = pair) % 1000 {
@@ -107,7 +107,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Some(value = (at = five)) = memory.allocate(T = TaskCell(computed, (count = 10))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = after_five)) = driver.block_on(fut = computed(count = 10), at = five, rt = after_four, D = inline) else {
+    .Ok(value = (rt = after_five)) = driver.block_on(D = inline, fut = computed(count = 10), at = five, rt = after_four) else {
         .Error(reason) { .Error(reason) }
     };
     match five.result == 15 {

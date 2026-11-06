@@ -14,5 +14,5 @@ public below = function (cells: List(Content(u32)), bound: Natural) -> Bool {
         }
     }
 };
-public f = function (xs: Array(u32, 2), inside: below(xs, 8) == .Yes) -> u32 { xs[0] };
+public f = function (xs: Array(u32, 2), inside: below(xs, 8) == .Yes = _) -> u32 { xs[0] };
 public use_it = function () -> u32 { f(xs = [1, 2]) };

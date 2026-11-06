@@ -17,7 +17,7 @@ channel = std.channel;
 count: u64 = 100;
 
 // A cell of the heap that holds a number, with its access and its Allocation.
-Boxed = type { Boxed(at: Pointer(u64), value: ghost u64, access: Access(at, .Initialized(value)), allocation: Allocation(at)) };
+Boxed = type { Boxed(at: Pointer(u64), value: ghost u64 = _, access: Access(at, .Initialized(value)) = _, allocation: Allocation(at)) };
 
 Ring = Channel(Boxed, 4);
 
@@ -49,15 +49,15 @@ send_all = async function (at: Pointer(Ring), names: Names, sender: Sender(at, n
         host: Host(append(ran, done)),
     ) unbounded {
         waiting = channel.waiting_after(spins);
-        (result = sent, sender = kept) = channel.try_send(at, item, waiting, sender = sender);
+        (result = sent, sender = kept) = channel.try_send(at, sender, item, waiting);
         match sent {
             .Sent {
                 next = wrapping_sum(a = i, b = 1).sum;
-                .Yes = next < count else { .No { (sent = next, sender = kept, space = space, heap = heap) } };
-                (made = boxed, heap = after) = new_box(i = next, heap = heap);
+                .Yes = next < count else { .No { (sent = next, sender = kept, space, heap) } };
+                (made = boxed, heap = after) = new_box(i = next, heap);
                 match boxed {
                     .Some(value = more) { self(i = next, item = more, spins = 0, sender = kept, heap = after) }
-                    .None { (sent = next, sender = kept, space = space, heap = after) }
+                    .None { (sent = next, sender = kept, space, heap = after) }
                 }
             }
             .Full(item) {
@@ -67,7 +67,7 @@ send_all = async function (at: Pointer(Ring), names: Names, sender: Sender(at, n
                         self(i, item, spins = next, sender = kept)
                     }
                     .Sleeps {
-                        .Notify(listen = heard) = driver.notify(ev = at.sender_bell.pointer, bound = driver.no_bound, listen = space).await;
+                        .Notify(listen = heard) = driver.notify(ev = at.sender_bell.pointer, listen = space, bound = driver.no_bound).await;
                         self(i, item, spins, sender = kept, space = heard)
                     }
                 }
@@ -85,11 +85,11 @@ produce = async function (at: Pointer(Ring), names: Names, sender: Sender(at, na
     match boxed {
         .None {
             close_heap(heap = after);
-            (closed = shut) = channel.close(at, sender = sender);
-            (sent = 0, closed = shut, space = space)
+            (closed = shut) = channel.close(at, sender);
+            (sent = 0, closed = shut, space)
         }
         .Some(value = first) {
-            (sent = total, sender = kept, space = heard, heap = left) = send_all(at, from = 0, first, names = names, sender = sender, space = space, heap = after).await;
+            (sent = total, sender = kept, space = heard, heap = left) = send_all(at, names, sender, space, from = 0, first, heap = after).await;
             close_heap(heap = left);
             (closed = shut) = channel.close(at, sender = kept);
             (sent = total, closed = shut, space = heard)
@@ -120,10 +120,10 @@ receive = async function (at: Pointer(Ring), names: Names, receiver: Receiver(at
         host: Host(append(ran, done)),
     ) unbounded {
         waiting = channel.waiting_after(spins);
-        (result = came) = channel.try_receive(at, waiting, receiver = receiver);
+        (result = came) = channel.try_receive(at, receiver, waiting);
         match came {
             .Got(value = boxed, receiver = kept) {
-                (number, heap = after) = open_box(item = boxed, heap = heap);
+                (number, heap = after) = open_box(item = boxed, heap);
                 (sum = more) = wrapping_sum(a = sum, b = number);
                 self(sum = more, spins = 0, receiver = kept, heap = after)
             }
@@ -134,14 +134,14 @@ receive = async function (at: Pointer(Ring), names: Names, receiver: Receiver(at
                         self(sum, spins = next, receiver = kept, heap = heap)
                     }
                     .Sleeps {
-                        .Notify(listen = heard) = driver.notify(ev = at.receiver_bell.pointer, bound = driver.no_bound, listen = items).await;
+                        .Notify(listen = heard) = driver.notify(ev = at.receiver_bell.pointer, listen = items, bound = driver.no_bound).await;
                         self(sum, spins, receiver = kept, items = heard, heap = heap)
                     }
                 }
             }
             .Ended(drained = all) {
                 close_heap(heap = heap);
-                (sum, drained = all, items = items)
+                (sum, drained = all, items)
             }
         }
     }
@@ -161,15 +161,15 @@ start = async function () -> u64 {
         }
     };
     (names = names, sender = sender, space = space, receiver = receiver, items = items) =
-        channel.make(at = ch, capacity = 4, access = ring_cell);
+        channel.make(at = ch, access = ring_cell, capacity = 4);
     (made = cell_made, state = after_cell) =
-        memory.allocate(T = TaskCell(produce, (at = ch, names = names, sender = sender, space = space)), state = after_ring);
+        memory.allocate(T = TaskCell(produce, (at = ch, names, sender, space)), state = after_ring);
     close_heap();
     match cell_made {
         .None {
-            (closed = shut) = channel.close(at = ch, sender = sender);
-            (sum = none, drained = drained, items = items_back) = receive(at = ch, names = names, receiver = receiver, items = items).await;
-            channel.end(at = ch, closed = shut, drained = drained, space = space, items = items_back);
+            (closed = shut) = channel.close(at = ch, sender);
+            (sum = none, drained = drained, items = items_back) = receive(at = ch, names, receiver, items).await;
+            channel.end(at = ch, closed = shut, drained, space, items = items_back);
             open_heap();
             memory.deallocate(at = ch);
             close_heap();
@@ -177,14 +177,14 @@ start = async function () -> u64 {
         }
         .Some(value = (at = child, access = cell, allocation = owned)) {
             (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, fact = sealed, ender = ender, waiter = waiter) =
-                driver.prepare(fut = produce(at = ch, names = names, sender = sender, space = space), at = child, F = produce, arguments = (at = ch, names = names, sender = sender, space = space), cell = cell);
-            .Spawn(key, held = promised) = driver.spawn(at = child, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
+                driver.prepare(F = produce, arguments = (at = ch, names, sender, space), fut = produce(at = ch, names, sender, space), at = child, cell = cell);
+            .Spawn(key, held = promised) = driver.spawn(at = child, sid, first, begun, seen, n, stake = whole, run, step, words, ender, waiter).await;
             (task) = driver.spawned(at = child, key, held = promised);
-            (sum = total, drained = drained, items = items_back) = receive(at = ch, names = names, receiver = receiver, items = items).await;
+            (sum = total, drained = drained, items = items_back) = receive(at = ch, names, receiver, items).await;
             .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
             driver.ended(at = child, fact = sealed, held = back, joined = driver.join_forever_gives_joined(joined));
             (got = (sent, closed = shut, space = space_back)) = memory.move_out(at = child.result.pointer);
-            channel.end(at = ch, closed = shut, drained = drained, space = space_back, items = items_back);
+            channel.end(at = ch, closed = shut, drained, space = space_back, items = items_back);
             open_heap();
             memory.deallocate(at = child);
             memory.deallocate(at = ch);
@@ -197,13 +197,13 @@ start = async function () -> u64 {
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = workers).made else { .None { .Error(reason = exit(status = 1)) } };
     .Some(value = (at = cell)) = memory.allocate(T = TaskCell(start, .Arguments)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = after)) = driver.block_on(fut = start(), at = cell, rt = here, D = workers) else {
+    .Ok(value = (rt = after)) = driver.block_on(D = workers, fut = start(), at = cell, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     match cell.result == 4950 {

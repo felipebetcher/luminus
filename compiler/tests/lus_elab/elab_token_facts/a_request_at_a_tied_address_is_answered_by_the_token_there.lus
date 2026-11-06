@@ -1,7 +1,7 @@
 memory = std.memory;
 (Pointer, Access) = std.memory;
-public peek = function (at: Pointer(u64), held: ghost u64, access: Access(at, held))
-    -> (count: u64, access) {
+public peek = function (at: Pointer(u64), held: ghost u64 = _, access: Access(at, held) = _)
+    -> (count: u64, access = _) {
     (count = at.dereference)
 };
 public keep = function (at: Pointer(u64), allocation: memory.Allocation(at)) -> u64 {

@@ -4,7 +4,7 @@ memory = std.memory;
 public external Tok: tracked Type;
 public external Tok2: tracked Type;
 public external Pending: function (P: tracked Type) -> tracked Type;
-public external take: function (P: tracked Type = Unit, pending: Pending(P)) -> (got: P);
+public external take: function (P: tracked Type = Unit, pending: Pending(P) = _) -> (got: P);
 public external give: function (t: Tok) -> u64;
 public demo = function (waiting: Pending(Tok), other: Pending(Tok2)) -> (got: u64, other) {
     r = give(t = take().got);

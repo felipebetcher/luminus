@@ -3,7 +3,7 @@ memory = std.memory;
 public again = tracked function (
     T: linear Type, n: Natural, at: Pointer(Array(T, n)), i: Natural, m: Natural, k: Natural, within: k <= m,
     x: ghost Array(T, m), p: Part,
-    left: Access(at_offset(at, i, count = m), x, p),
-) -> (left) {
-    (left = front, right = rest) = memory.cut(at = at_offset(at, i, count = m), cells = x, part = p, k = k, access = left);
+    left: Access(at_offset(at, i, count = m), x, part = p),
+) -> (left = _) {
+    (left = front, right = rest) = memory.cut(at = at_offset(at, i), k, cells = x, part = p, access = left);
 };

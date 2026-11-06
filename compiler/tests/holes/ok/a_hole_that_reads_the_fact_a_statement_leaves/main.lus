@@ -7,8 +7,8 @@
 external grows: function (a: Natural) -> a <= a + 1;
 
 public use_it = function (a: Natural, b: Natural, near: a + 1 <= b) -> Natural {
-    grows(a = a);
-    _ = grows(a = b);
+    grows(a);
+    _ = grows(b);
     far: a <= b + 1 = _;
     a
 };

@@ -3,7 +3,7 @@
 (View, Token, Fact, In, ViewLe, At, at_elimination, at_step) = std.atomic;
 (Inside, family, apply, run, lemma, Sealed, Open) = std.atomic;
 copied = tracked function (T: free Type, head: ghost T, v: View, w: View,
-    stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {
+    stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w) = _) {
     at_step(held = stamped, step = function (held = inner) {
         same: head == head = .Reflexivity;
         (given = inner)

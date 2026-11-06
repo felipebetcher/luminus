@@ -20,7 +20,7 @@ busy = async function (x: u64) -> u64 {
 };
 
 // What `room` answered, said.
-say = function (done: List(Event), host: Host(done), space: Space) -> (host: Host(append(_, done))) {
+say = function (done: List(Event) = _, host: Host(done) = _, space: Space) -> (host: Host(append(_, done)) = _) {
     match space {
         .Free { puts(text = "a seat is free"); }
         .Full { puts(text = "the loop is full"); }
@@ -48,14 +48,14 @@ root = async function () -> u64 {
     };
     close_heap(heap = after_b);
     (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, fact = sealed, ender = ender, waiter = waiter) =
-        driver.prepare(fut = busy(x = 3), at = a, F = busy, arguments = (x = 3), cell = a_access);
-    .Spawn(key, held = promised) = driver.spawn(at = a, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
+        driver.prepare(F = busy, arguments = (x = 3), fut = busy(x = 3), at = a, cell = a_access);
+    .Spawn(key, held = promised) = driver.spawn(at = a, sid, first, begun, seen, n, stake = whole, run, step, words, ender, waiter).await;
     (task = task_a) = driver.spawned(at = a, key, held = promised);
     .Room(space = full) = driver.room().await;
     say(space = full);
     (run = run_b, step = step_b, sid = sid_b, first = first_b, begun = begun_b, seen = seen_b, n = n_b, stake = whole_b, words = words_b, fact = sealed_b, ender = ender_b, waiter = waiter_b) =
-        driver.prepare(fut = busy(x = 5), at = b, F = busy, arguments = (x = 5), cell = b_access);
-    .Spawn(key = key_b, held = promised_b) = driver.spawn(at = b, run = run_b, step = step_b, sid = sid_b, first = first_b, begun = begun_b, seen = seen_b, n = n_b, stake = whole_b, words = words_b, ender = ender_b, waiter = waiter_b).await;
+        driver.prepare(F = busy, arguments = (x = 5), fut = busy(x = 5), at = b, cell = b_access);
+    .Spawn(key = key_b, held = promised_b) = driver.spawn(at = b, sid = sid_b, first = first_b, begun = begun_b, seen = seen_b, n = n_b, stake = whole_b, run = run_b, step = step_b, words = words_b, ender = ender_b, waiter = waiter_b).await;
     (task = task_b) = driver.spawned(at = b, key = key_b, held = promised_b);
     puts(text = "the second task has a seat");
     .Join(result = joined_a, held = back_a) = driver.join(task = task_a, bound = driver.forever).await;

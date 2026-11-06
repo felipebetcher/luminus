@@ -4,6 +4,6 @@ memory = std.memory;
 Sized = type { Sized(n: Natural, xs: Array(u64, n)) };
 Items = function (k: Natural) -> Type { Array(u64, k) };
 equal = function (a: (k: Natural, items: Array(u64, k)) = _, b: (k: Natural, items: Array(u64, k)) = _,
-    e: a.k == b.k, f: cast(value = a.items, Family = Items, equal = e) == b.items) -> a == b {
+    e: a.k == b.k, f: cast(Family = Items, value = a.items, equal = e) == b.items) -> a == b {
     (e, f)
 };

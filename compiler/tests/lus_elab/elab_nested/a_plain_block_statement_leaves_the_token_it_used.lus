@@ -3,4 +3,4 @@ memory = std.memory;
 (Event, Host, Text, puts) = std.effects;
 (exit, Exited) = std.effects;
 external halt: function (done: List(Event), host: Host(done)) -> Empty;
-main = function (host: Host(.Nil)) -> (host: Host(_)) { { puts(text = "a"); }; puts(text = "b"); };
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) { { puts(text = "a"); }; puts(text = "b"); };

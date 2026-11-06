@@ -4,7 +4,7 @@ memory = std.memory;
 device = std.device;
 (Device) = std.device;
 public external UART0: Pointer(u64);
-public zero = function (held: Device(UART0)) -> (x: u64, zero: natural(x) == 0, held) {
+public zero = function (held: Device(UART0)) -> (x: u64, zero: natural(x) == 0 = _, held = _) {
     got = device.read(at = UART0).got;
     (x = got)
 };

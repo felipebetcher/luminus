@@ -9,7 +9,7 @@ Proved = type {
     Proved(n: u64, small: natural(n) < 10),
 };
 
-again = function (item: Proved) -> (n: u8, valid: bytes.Valid(Proved, bytes.to_bytes(item))) {
+again = function (item: Proved) -> (n: u8, valid: bytes.Valid(Proved, bytes.to_bytes(item)) = _) {
     (n = 0)   //~ ERROR LUS3005
 };
 

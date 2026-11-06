@@ -24,13 +24,13 @@ Pair = type {
     Pair(left: u64, right: u64),
 };
 
-one = memory.static(value = 10, T = u64);
-two = memory.static(value = 20, T = u64);
-cell = memory.static(value = .Pair(left = 5, right = 6), T = Pair);
+one = memory.static(T = u64, value = 10);
+two = memory.static(T = u64, value = 20);
+cell = memory.static(T = Pair, value = .Pair(left = 5, right = 6));
 table: Array(u64, 4) = [1, 2, 4, 8];
 
 places: Array(memory.Pointer(u64), 4) = [one, two, cell.right.pointer, table[3].pointer];
-current = memory.static(value = two, T = memory.Pointer(u64));
+current = memory.static(T = memory.Pointer(u64), value = two);
 first = one;
 
 main = function (host: Host(.Nil)) -> Exited {

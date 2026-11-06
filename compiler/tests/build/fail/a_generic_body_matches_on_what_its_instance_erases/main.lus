@@ -20,6 +20,6 @@ which = function (T: Type, x: Pick(T), n: u64) -> (value: T, n: u64) {
 };
 
 public main = function (host: Host(.Nil)) -> Exited {
-    (n) = which(x = .A(value = 5), n = seed(), T = Natural);
+    (n) = which(T = Natural, x = .A(value = 5), n = seed());
     exit(status = n)
 };

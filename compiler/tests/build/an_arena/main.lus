@@ -759,7 +759,7 @@ away_in = function (
                     joined = logical.lookup_in_join_is_join_of_lookups(part_joins, natural_key, map_singleton(natural_key, i, 1), parts, i);
                     one = logical.lookup_in_singleton_at_key_is_value(natural_key, i, F = Part, value = 1);
                     .Filled(some, value = q) = join_some_left(part_joins, map_lookup(natural_key, parts, i), one);
-                    .Out(_, known, away, info = got) = before(transitivity(joined, some), i = i, q = q);
+                    .Out(_, known, away, info = got) = before(transitivity(joined, some), i = i);
                     known_joined = logical.lookup_in_join_is_join_of_lookups(
                         info_joins,
                         natural_key,
@@ -957,9 +957,9 @@ out_in = function (
                 .Held(chunks) {
                     .Fine(before, _, _) = holds;
                     joined = logical.lookup_in_join_is_join_of_lookups(part_joins, natural_key, map_singleton(natural_key, i, p), parts, i);
-                    one = logical.lookup_in_singleton_at_key_is_value(natural_key, i, F = Part, value = p);
+                    one = logical.lookup_in_singleton_at_key_is_value(natural_key, i, value = p);
                     .Filled(some, value = q) = join_some_left(part_joins, map_lookup(natural_key, parts, i), one);
-                    .Out(_, known, away, info = got) = before(transitivity(joined, some), i = i, q = q);
+                    .Out(_, known, away, info = got) = before(transitivity(joined, some), i = i);
                     known_joined = logical.lookup_in_join_is_join_of_lookups(
                         info_joins,
                         natural_key,
@@ -993,19 +993,19 @@ out_in = function (
 // way back asks: its words are one at least, and aligned for words.
 
 Holds = tracked type (words: Natural = _, block: Pointer(Array(u64, words)), chunks: List(Chunk), lo: Natural) {
-    End(at: Natural): Self(block, .Nil, at),
+    End(at: Natural = _): Self(block, .Nil, at),
     Back(
-        at: Natural,
-        k: Natural,
-        after: List(Chunk),
-        cells: Access(at_offset(block, at, count = k), [.Uninitialized; k]),
+        at: Natural = _,
+        k: Natural = _,
+        after: List(Chunk) = _,
+        cells: Access(at_offset(block, at, count = k), [.Uninitialized; k]) = _,
         more: Self(block, after, at + k),
     ): Self(block, .Prepend(.Back(k), after), at),
     Away(
-        at: Natural,
-        k: Natural,
-        cell: Natural,
-        after: List(Chunk),
+        at: Natural = _,
+        k: Natural = _,
+        cell: Natural = _,
+        after: List(Chunk) = _,
         wide: 0 < k,
         fits: cell <= size(Array(u64, k)),
         aligned: Aligned(Array(u64, k), at_offset(block, at, count = k)),
@@ -1028,8 +1028,8 @@ words_whole = function (k: Natural, wide: 0 < k) -> bytes.whole(layout(Array(u64
 // The cell at chunk `i` comes back: its bytes and the slack are its words
 // again, and the chunk is back.
 give_back = tracked function (
-    words: Natural,
-    block: ghost Pointer(Array(u64, words)),
+    words: Natural = _,
+    block: ghost Pointer(Array(u64, words)) = _,
     lo: Natural,
     chunks: List(Chunk),
     i: Natural,
@@ -1038,7 +1038,7 @@ give_back = tracked function (
     front: Access(
         at_offset(bytes_of(at = at_offset(block, info.lo, count = info.k)), 0, count = info.cell),
         [.Uninitialized; info.cell],
-    ),
+    ) = _,
     holds: Holds(block, chunks, lo),
 ) -> (holds: Holds(block, set_back(chunks, i, info.k), lo)) {
     match holds {
@@ -1047,7 +1047,7 @@ give_back = tracked function (
             match i {
                 .Zero { match away { } }
                 .Successor(j) {
-                    (holds = given) = self(lo = lo + k, chunks = after, i = j, info = info, away = away, holds = later);
+                    (holds = given) = self(lo = lo + k, chunks = after, i = j, info, away, holds = later);
                     (holds = .Back(more = given))
                 }
             }
@@ -1059,10 +1059,10 @@ give_back = tracked function (
                         .Reflexivity {
                             whole_bytes = replicate_splits_at_any_point(
                                 .Uninitialized,
+                                size(Array(u64, k)),
                                 fits,
+                                cell,
                                 T = Content(Byte),
-                                count = size(Array(u64, k)),
-                                first = cell,
                             );
                             memory.mend(at = bytes_of(at = at_offset(block, lo, count = k)), k = cell, within = fits);
                             at_bytes = bytes_keep_alignment(at_offset(block, lo, count = k), aligned);
@@ -1089,21 +1089,21 @@ give_back = tracked function (
 
 // A chunk out at the end of the chunks, at `at`.
 extend = tracked function (
-    words: Natural,
-    block: ghost Pointer(Array(u64, words)),
+    words: Natural = _,
+    block: ghost Pointer(Array(u64, words)) = _,
     lo: Natural,
     chunks: List(Chunk),
     at: Natural,
     k: Natural,
     cell: Natural,
-    ends: at == lo + span(chunks),
+    ends: at == lo + span(chunks) = _,
     wide: 0 < k,
     fits: cell <= size(Array(u64, k)),
     aligned: Aligned(Array(u64, k), at_offset(block, at, count = k)),
     slack: Access(
         at_offset(bytes_of(at = at_offset(block, at, count = k)), cell, count = truncated_difference(size(Array(u64, k)), cell)),
         [.Uninitialized; truncated_difference(size(Array(u64, k)), cell)],
-    ),
+    ) = _,
     holds: Holds(block, chunks, lo),
 ) -> (holds: Holds(block, with_last(chunks, .Away(.Info(at, k, cell))), lo)) {
     match holds {
@@ -1111,7 +1111,7 @@ extend = tracked function (
             here: at == lo = _;
             match here {
                 .Reflexivity {
-                    (holds = .Away(wide = wide, fits = fits, aligned = aligned, slack = slack, more = .End))
+                    (holds = .Away(wide, fits, aligned, slack, more = .End))
                 }
             }
         }
@@ -1119,12 +1119,12 @@ extend = tracked function (
             (holds = given) = self(
                 lo = lo + j,
                 chunks = after,
-                at = at,
-                k = k,
-                cell = cell,
-                wide = wide,
-                fits = fits,
-                aligned = aligned,
+                at,
+                k,
+                cell,
+                wide,
+                fits,
+                aligned,
                 holds = later,
             );
             (holds = .Back(more = given))
@@ -1133,12 +1133,12 @@ extend = tracked function (
             (holds = given) = self(
                 lo = lo + j,
                 chunks = after,
-                at = at,
-                k = k,
-                cell = cell,
-                wide = wide,
-                fits = fits,
-                aligned = aligned,
+                at,
+                k,
+                cell,
+                wide,
+                fits,
+                aligned,
                 holds = later,
             );
             (holds = .Away(wide = w, fits = f, aligned = a, slack = s, more = given))
@@ -1149,18 +1149,18 @@ extend = tracked function (
 // With no chunk out, every chunk is back: the words of all of them and of the
 // `m` words after them are one range, from `lo`.
 mend_all = tracked function (
-    words: Natural,
-    block: ghost Pointer(Array(u64, words)),
+    words: Natural = _,
+    block: ghost Pointer(Array(u64, words)) = _,
     lo: Natural,
     chunks: List(Chunk),
     at: Natural,
     m: Natural,
     n: Natural,
-    ends: at == lo + span(chunks),
-    total: n == span(chunks) + m,
+    ends: at == lo + span(chunks) = _,
+    total: n == span(chunks) + m = _,
     none: outs(chunks) == 0,
     holds: Holds(block, chunks, lo),
-    tail: Access(at_offset(block, at, count = m), [.Uninitialized; m]),
+    tail: Access(at_offset(block, at, count = m), [.Uninitialized; m]) = _,
 ) -> (all: Access(at_offset(block, lo, count = n), [.Uninitialized; n])) {
     match holds {
         .End {
@@ -1178,10 +1178,10 @@ mend_all = tracked function (
             (all = rest) = self(
                 lo = lo + j,
                 chunks = after,
-                at = at,
-                m = m,
+                at,
+                m,
                 n = truncated_difference(n, j),
-                none = none,
+                none,
                 holds = later,
             );
             whole_cells = replicate_splits_at_any_point(.Uninitialized, _, T = Content(u64), count = n, first = j);
@@ -1251,7 +1251,7 @@ carve = tracked function (
     divides: WordAlign(align(T)),
     words: Access(range, [.Uninitialized; k]),
 ) -> (
-    cell: Access(value_at(raw = at_offset(bytes_of(at = range), 0, count = size(T)), T = T), .Uninitialized),
+    cell: Access(value_at(T, raw = at_offset(bytes_of(at = range), 0)), .Uninitialized),
     slack: Access(
         at_offset(bytes_of(at = range), size(T), count = truncated_difference(size(Array(u64, k)), size(T))),
         [.Uninitialized; truncated_difference(size(Array(u64, k)), size(T))],
@@ -1487,23 +1487,23 @@ State = type (instance: Id) {
         at_block: Equal(base, instance.block),
         sized: size == instance.words,
         chunks: List(Chunk),
-        spans: span(chunks) == top,
-        length_field_counts_items: outs(chunks) == out,
-        few: natural(out) <= natural(top),
-        below: top <= instance.words,
+        spans: span(chunks) == top = _,
+        length_field_counts_items: outs(chunks) == out = _,
+        few: natural(out) <= natural(top) = _,
+        below: top <= instance.words = _,
         holds: Holds(instance.block, chunks, 0),
         tail: Access(
             at_offset(instance.block, top, count = truncated_difference(instance.words, top)),
             [.Uninitialized; truncated_difference(instance.words, top)],
         ),
-        allocation: Allocation(instance.block),
+        allocation: Allocation(instance.block) = _,
         token: Token(book, instance.name, .Pieces(.Held(chunks), .Nothing, .Nothing)),
     ),
 };
 
 // The cell of a chunk: the front of its words, at `T`.
 task_cell_from_bytes_is_itself = ghost function (T: linear Type = _, words: Natural = _, block: Pointer(Array(u64, words)), info: Info) -> Pointer(T) {
-    value_at(raw = at_offset(bytes_of(at = at_offset(block, info.lo, count = info.k)), 0, count = size(T)), T = T)
+    value_at(T, raw = at_offset(bytes_of(at = at_offset(block, info.lo, count = info.k)), 0))
 };
 
 // The number of a cell is the block's and its place in words.
@@ -1515,9 +1515,9 @@ cell_number = function (
     inside: info.lo + info.k <= words,
     fits: size(T) <= size(Array(u64, info.k)),
 ) -> address(at = task_cell_from_bytes_is_itself(block, info, T = T)) == address(at = block) + info.lo * size(u64) {
-    range: ghost Pointer(Array(u64, info.k)) = at_offset(block, info.lo, count = info.k);
-    raw: ghost Pointer(Array(Byte, size(T))) = at_offset(bytes_of(at = range), 0, count = size(T));
-    cell_bytes = congruence(function (x) { natural(x) }, address_of_bytes_is_address(value_at(raw, T = T)));
+    range: ghost Pointer(Array(u64, info.k)) = at_offset(block, info.lo);
+    raw: ghost Pointer(Array(Byte, size(T))) = at_offset(bytes_of(at = range), 0);
+    cell_bytes = congruence(function (x) { natural(x) }, address_of_bytes_is_address(value_at(T, raw)));
     back = congruence(function (r) { natural(address(at = r)) }, bytes.bytes_of_value_at_is_itself(T, raw = raw));
     front = address_offset(bytes_of(at = range), 0, size(T), fits);
     bytes_at = congruence(function (x) { natural(x) }, address_of_bytes_is_address(range));
@@ -1531,7 +1531,7 @@ Owned = tracked type (instance: Id, T: Type = _, at: Pointer(T), part: Part) {
     Owned(
         i: Natural,
         info: Info,
-        here: Equal(at, task_cell_from_bytes_is_itself(instance.block, info, T = T)),
+        here: Equal(at, task_cell_from_bytes_is_itself(instance.block, info)),
         sized: info.cell == size(T),
         inside: info.lo + info.k <= instance.words,
         fits: size(T) <= size(Array(u64, info.k)),
@@ -1557,14 +1557,14 @@ nothing_out: Sound(.Pieces(.Held(.Nil), .Nothing, .Nothing)) = .Fine(
 );
 
 // An arena of `count` words, from malloc.
-open = function (count: u64, heap: Heap) -> (heap, made: Option((instance: Id, arena: State(instance)))) {
-    .Some(value = (at = block, access = cells)) = memory.allocate_array(count, T = u64).made else {
+open = function (count: u64, heap: Heap = _) -> (heap = _, made: Option((instance: Id, arena: State(instance)))) {
+    .Some(value = (at = block, access = cells)) = memory.allocate_array(T = u64, count).made else {
         .None { (made = .None) }
     };
     (name = name, token = token) = logical.start(law = book, state = .Pieces(.Held(.Nil), .Nothing, .Nothing), holds = nothing_out);
     tail = cast(
-        value = cells,
         Family = function (a: Pointer(Array(u64, count))) -> tracked Type { Access(a, [.Uninitialized; count]) },
+        value = cells,
         equal = symmetry(memory.offset_whole(at = block)),
     );
     instance: Id = .Id(name, block);
@@ -1576,13 +1576,13 @@ open = function (count: u64, heap: Heap) -> (heap, made: Option((instance: Id, a
         at_block = .Reflexivity,
         sized = .Reflexivity,
         chunks = .Nil,
+        holds = .End,
+        tail,
+        token,
         spans = .Reflexivity,
         length_field_counts_items = .Reflexivity,
-        holds = .End,
-        tail = tail,
-        token = token,
     );
-    (made = .Some(value = (arena, instance = instance)))
+    (made = .Some(value = (instance, arena)))
 };
 
 // The arena given back to malloc, where no cell is out. Where one is, the
@@ -1610,13 +1610,13 @@ close = function (instance: Id, arena: State(instance), heap: Heap) -> (heap, le
             none = transitivity(length_field_counts_items, congruence(function (x) { natural(x) }, empty));
             (all = mended) = mend_all(
                 lo = 0,
-                chunks = chunks,
+                chunks,
                 at = top,
                 m = truncated_difference(instance.words, top),
                 n = instance.words,
+                none,
+                holds,
                 ends = symmetry(spans),
-                none = none,
-                holds = holds,
                 tail = tail,
             );
             back = transitivity(memory.offset_whole(at = instance.block), symmetry(at_block));
@@ -1659,7 +1659,7 @@ close = function (instance: Id, arena: State(instance), heap: Heap) -> (heap, le
 };
 
 // The words of a cell of `n` bytes: `n` rounded up to words, and one at least.
-words_for = function (n: u64) -> (k: u64, wide: 0 < natural(k), fits: n <= size(Array(u64, k))) {
+words_for = function (n: u64) -> (k: u64, wide: 0 < natural(k) = _, fits: n <= size(Array(u64, k)) = _) {
     q = n / 8;
     match n % 8 == 0 {
         .Yes(proof = even) {
@@ -1680,10 +1680,10 @@ range_at_equal_count_is_same_range = function (
     t: Natural = _,
     same: s == t,
     piece: Pointer(Array(Byte, s)) = _,
-    at: Equal(piece, at_offset(whole, 0, count = s)),
+    at: Equal(piece, at_offset(whole, 0)),
 ) -> Equal(
-    cast(value = piece, Family = function (c: Natural) -> Type { Pointer(Array(Byte, c)) }, equal = same),
-    at_offset(whole, 0, count = t),
+    cast(Family = function (c: Natural) -> Type { Pointer(Array(Byte, c)) }, value = piece, equal = same),
+    at_offset(whole, 0),
 ) {
     match same {
         .Reflexivity { at }
@@ -1694,7 +1694,7 @@ range_at_equal_count_is_same_range = function (
 // Where they are not, the arena comes back as it was.
 carve_top = function (
     U: linear Type,
-    instance: Id,
+    instance: Id = _,
     state: State(instance),
     n: u64,
     bytes_n: n == size(U),
@@ -1728,17 +1728,17 @@ carve_top = function (
                     top,
                     out,
                     size = limit,
-                    at_block = at_block,
-                    sized = sized,
-                    chunks = chunks,
+                    at_block,
+                    sized,
+                    chunks,
+                    holds,
+                    tail,
+                    token,
                     spans = spans,
                     length_field_counts_items = length_field_counts_items,
                     few = few,
                     below = below,
-                    holds = holds,
-                    tail = tail,
                     allocation = allocation,
-                    token = token,
                 ),
                 made = .None,
             )
@@ -1888,9 +1888,9 @@ carve_top = function (
 
 arena_alloc = function (T: linear Type, instance: Id, state: State(instance), fits: Fits(T))
     -> (state, made: Option((at: Pointer(T), access: Access(at, .Uninitialized), allocation: Owned(instance, at, 1)))) {
-    .Fitting(whole, _, divides) = fitting(fits, T = T);
-    (n, same = bytes_n) = memory.size_word(T = T);
-    carve_top(state, n, U = T, bytes_n = bytes_n, whole = whole, divides = divides)
+    .Fitting(whole, _, divides) = fitting(fits);
+    (n, same = bytes_n) = memory.size_word(T);
+    carve_top(U = T, state, n, bytes_n, whole, divides)
 };
 
 arena_alloc_array = function (T: linear Type, instance: Id, state: State(instance), count: u64, fits: Fits(T))
@@ -1902,18 +1902,18 @@ arena_alloc_array = function (T: linear Type, instance: Id, state: State(instanc
             allocation: Owned(instance, at, 1),
         )),
     ) {
-    .Fitting(whole, sized, divides) = fitting(fits, T = T);
-    (n = each, same = each_bytes) = memory.size_word(T = T);
+    .Fitting(whole, sized, divides) = fitting(fits);
+    (n = each, same = each_bytes) = memory.size_word(T);
     .Ok(value = (product = n, same = times)) = checked_product(a = count, b = each) else {
         .Error { (state, made = .None) }
     };
     (state = after, made = got) = carve_top(
+        U = Array(T, count),
         state,
         n,
-        U = Array(T, count),
         bytes_n = transitivity(times, congruence(function (x) { count * x }, each_bytes)),
         whole = bytes.array_of_whole_is_whole(layout(T), count, whole, sized),
-        divides = divides,
+        divides,
     );
     .Some(value = (at = cells, access = empty, allocation = owned)) = got else {
         .None { (state = after, made = .None) }
@@ -1946,11 +1946,11 @@ arena_resize = function (
         (access: Access(at, cells), allocation: Owned(instance, at, 1)),
     ),
 ) {
-    (state, made = .Error(reason = (access = access, allocation = allocation)))
+    (state, made = .Error(reason = (access, allocation)))
 };
 
 // A cell given back: its bytes are its words again, and one cell less is out.
-arena_free = function (T: linear Type, instance: Id, state: State(instance), at: Pointer(T), access: Access(at, .Uninitialized), allocation: Owned(instance, at, 1))
+arena_free = function (T: linear Type, instance: Id = _, state: State(instance), at: Pointer(T), access: Access(at, .Uninitialized), allocation: Owned(instance, at, 1))
     -> (state) {
     .Owned(i = i, info = info, here = here, sized = sized_cell, piece = mine) = allocation;
     .State(
@@ -1971,34 +1971,29 @@ arena_free = function (T: linear Type, instance: Id, state: State(instance), at:
         token = token,
     ) = state;
     (own = joined) = logical.join(
-        algebra = logical.algebra(book),
-        a = .Pieces(.Held(chunks), .Nothing, .Nothing),
-        b = .Pieces(.Free, map_singleton(natural_key, i, .Known(info)), map_singleton(natural_key, i, 1)),
         left = token,
         right = mine,
     );
     (own = checked, fact = admitted) = logical.valid(
-        algebra = logical.algebra(book),
-        value = .Pieces(.Held(chunks), map_singleton(natural_key, i, .Known(info)), map_singleton(natural_key, i, 1)),
         own = joined,
     );
     away = away_of(i, admitted);
-    cell = cast(value = access, Family = function (a: Pointer(T)) -> tracked Type { Access(a, .Uninitialized) }, equal = here);
-    front_at: ghost Pointer(Array(Byte, size(T))) = at_offset(bytes_of(at = at_offset(instance.block, info.lo, count = info.k)), 0, count = size(T));
-    (bytes = raw) = bytes.as_bytes(at = value_at(raw = front_at, T = T), access = cell);
+    cell = cast(Family = function (a: Pointer(T)) -> tracked Type { Access(a, .Uninitialized) }, value = access, equal = here);
+    front_at: ghost Pointer(Array(Byte, size(T))) = at_offset(bytes_of(at = at_offset(instance.block, info.lo, count = info.k)), 0);
+    (bytes = raw) = bytes.as_bytes(at = value_at(T, raw = front_at), access = cell);
     front = cast(
-        value = raw,
         Family = function (a: Pointer(Array(Byte, size(T)))) -> tracked Type { Access(a, [.Uninitialized; size(T)]) },
+        value = raw,
         equal = bytes.bytes_of_value_at_is_itself(T, raw = front_at),
     );
     front_cell = cast(
-        value = front,
         Family = function (c: Natural) -> tracked Type {
             Access(at_offset(bytes_of(at = at_offset(instance.block, info.lo, count = info.k)), 0, count = c), [.Uninitialized; c])
         },
+        value = front,
         equal = symmetry(sized_cell),
     );
-    (holds = back) = give_back(lo = 0, chunks = chunks, i = i, info = info, away = away, front = front_cell, holds = holds);
+    (holds = back) = give_back(lo = 0, chunks, i, info, away, holds, front = front_cell);
     (token = given) = logical.step(law = book, by = .Give(i, info, chunks = chunks), token = checked);
     .Given(fewer, same) = given_back(away);
     less = out - 1;
@@ -2008,13 +2003,13 @@ arena_free = function (T: linear Type, instance: Id, state: State(instance), at:
             top,
             out = less,
             size = limit,
-            at_block = at_block,
-            sized = sized,
+            at_block,
+            sized,
             chunks = set_back(chunks, i, info.k),
             holds = back,
-            tail = tail,
-            allocation = block_alloc,
+            tail,
             token = given,
+            allocation = block_alloc,
         ),
     )
 };
@@ -2029,7 +2024,7 @@ arena_free_array = function (
     allocation: Owned(instance, at, 1),
 ) -> (state) {
     (access = whole) = memory.gather(at, access = access);
-    arena_free(state, at, T = Array(T, n), access = whole, allocation = allocation)
+    arena_free(T = Array(T, n), state, at, access = whole, allocation)
 };
 
 // Two parts of a slot are its fragment at their sum: the place agrees with
@@ -2144,22 +2139,22 @@ arena_leak = tracked function (instance: Id, T: Type, at: Pointer(T), part: Part
 
 // The block of the instance a type names where it names none: no words, at
 // a cell of its own.
-nowhere = memory.static(value = [], T = Array(u64, 0));
+nowhere = memory.static(T = Array(u64, 0), value = []);
 
 arena: Allocator = .Allocator(
+    Instance = Id,
+    State,
+    Owned,
+    Fits,
     allocate = arena_alloc,
     allocate_array = arena_alloc_array,
     resize = arena_resize,
     deallocate = arena_free,
     deallocate_array = arena_free_array,
-    Instance = Id,
-    State = State,
-    Owned = Owned,
-    Fits = Fits,
-    split = arena_split,
     join = arena_join,
     leak = arena_leak,
     home = function (here) { .Id(heap_instance, nowhere) },
+    split = arena_split,
 );
 
 main = function (host: Host(.Nil)) -> Exited {
@@ -2170,7 +2165,7 @@ main = function (host: Host(.Nil)) -> Exited {
             exit(status = 1)
         }
     };
-    (state = made_state, made = got) = array_list.new(state = opened, capacity = 0, T = u64, A = arena, instance = place);
+    (state = made_state, made = got) = array_list.new(T = u64, state = opened, capacity = 0, A = arena, instance = place);
     .Some(value = numbers) = got else {
         .None {
             puts(text = "the arena is full");

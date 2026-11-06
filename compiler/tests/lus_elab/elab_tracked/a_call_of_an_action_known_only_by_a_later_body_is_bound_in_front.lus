@@ -2,4 +2,4 @@
 id = function (a: u64) -> u64 { a };
 later: function (x: u64) -> u64;
 early = function (x: u64) -> u64 { id(a = later(x)) };
-later = function (x: u64) -> u64 { spend(x, token = make().token) };
+later = function (x: u64) -> u64 { spend(token = make().token, x) };

@@ -39,10 +39,10 @@ pulls = async function (
         usable: Open(file, .NonBlocking),
         whole: Access(buffer, content),
     ) unbounded {
-        .Yes = 0 < turns else { .No { (last, after = content, full = full, open = usable, access = whole) } };
+        .Yes = 0 < turns else { .No { (last, after = content, full, open = usable, access = whole) } };
         next = turns - 1;
         asked: Request = .Request(
-            operation = .Read(file, buffer, size, waits = .NonBlocking, open = usable, nonblocking = .Unit, n = size, before = content, access = whole, whole = .Reflexivity, full = full),
+            operation = .Read(file, waits = .NonBlocking, open = usable, nonblocking = .Unit, n = size, buffer, before = content, access = whole, size, whole = .Reflexivity, full),
             bound,
         );
         reply = asked.await;

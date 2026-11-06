@@ -10,8 +10,8 @@ public Link = type { public Null, public At(at: Pointer(u64)), };
 public Checked = type { public Sure(n: u8, small: natural(n) < 10), public Not, };
 public made = function (raw: Pointer(Array(Byte, 8)), p: memory.Part,
                       aligned: memory.Aligned(u64, raw),
-                      access: Access(raw, [.Initialized(bytes.number(n = 0)); 8], p))
-    -> (item: ghost u64, cell: Access(bytes.value_at(raw, T = u64), item, p)) {
-    (cell) = bytes.as_value(raw, T = u64, part = p, aligned = aligned, access = access);
+                      access: Access(raw, [.Initialized(bytes.number(n = 0)); 8], part = p))
+    -> (item: ghost u64, cell: Access(bytes.value_at(T = u64, raw), item, part = p)) {
+    (cell) = bytes.as_value(T = u64, raw, aligned, access);
     (cell)
 };

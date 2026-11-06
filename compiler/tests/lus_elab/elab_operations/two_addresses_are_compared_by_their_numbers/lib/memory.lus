@@ -1,4 +1,4 @@
 public external Pointer: function (T: linear Type) -> free Type;
-public external address: function (T: linear Type, at: Pointer(T)) -> u64;
+public external address: function (T: linear Type = _, at: Pointer(T)) -> u64;
 public external decide_address_equal: function (T: linear Type, a: Pointer(T), b: Pointer(T))
     -> Decision(address(at = a) == address(at = b));

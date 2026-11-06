@@ -1,4 +1,4 @@
 public lemma = function (x: ghost u64, y: u64) -> u64 { y };
 public good = function (a: u64) -> u64 {
-    lemma(y = a, x = a + a)
+    lemma(x = a + a, y = a)
 };

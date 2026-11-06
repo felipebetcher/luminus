@@ -8,6 +8,6 @@ sum = function (x: u64, y: u64, n: Natural) -> Unit {
 };
 
 small = function (x: u64) -> Unit {
-    four: natural(x) + 1 <= 4 = _;   //~ ERROR LUS3001
+    four: x + 1 <= 4 = _;   //~ ERROR LUS3001
     .Unit
 };

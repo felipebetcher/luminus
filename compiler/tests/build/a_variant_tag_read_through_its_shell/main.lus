@@ -10,14 +10,14 @@ S = type { A(m: u64, n: u64), B(k: u64) };
 
 // The number of the constructor, read through the shell: one load at
 // offset 0.
-kind = function (at: Pointer(S), s: ghost S, shell: Shell(at, .Initialized(s))) -> (k: u64, shell) {
+kind = function (at: Pointer(S), s: ghost S = _, shell: Shell(at, .Initialized(s)) = _) -> (k: u64, shell = _) {
     match at {
         .A { (k = 1) }
         .B { (k = 2) }
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     cell: S = .A(m = 5, n = 6);
     mutable cell.m = 7;
     (k) = kind(at = cell.pointer);

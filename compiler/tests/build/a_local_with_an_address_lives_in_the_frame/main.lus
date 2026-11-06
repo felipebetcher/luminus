@@ -36,13 +36,13 @@ sums = async function (first: u64) -> u64 {
     got
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
     .Some(value = (at = cell)) = memory.allocate(T = TaskCell(sums, (first = 4))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = again)) = driver.block_on(fut = sums(first = 4), at = cell, rt = here, D = inline) else {
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut = sums(first = 4), at = cell, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     match cell.result == 43 {

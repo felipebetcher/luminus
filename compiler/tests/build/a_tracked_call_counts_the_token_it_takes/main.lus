@@ -14,11 +14,11 @@ eat = tracked function (waits: Waits, nonblocking: Free(waits), may: May(waits))
     }
 };
 
-settle = function (done: List(Event), host: Host(done), waits: Waits, nonblocking: Free(waits), may: May(waits)) -> (host: Host(append(_, done))) {
-    eat(waits = waits, nonblocking = nonblocking, may = may);
+settle = function (done: List(Event) = _, host: Host(done) = _, waits: Waits, nonblocking: Free(waits), may: May(waits)) -> (host: Host(append(_, done)) = _) {
+    eat(waits, nonblocking, may);
     puts(text = "the token is settled");
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     settle(waits = .Never, nonblocking = .Unit, may = .Unit);
 };

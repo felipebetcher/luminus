@@ -18,5 +18,5 @@ Given = tracked type (t: ThreadId, n: Natural) {
     Step(k: Natural, m: Trade(Natural, Natural, k), other: Self(t, n)),
 };
 above = tracked function (t: ThreadId, held: Chain(t, 3)) -> (held: Chain(t, 3)) {
-    keep(level = 4, held = held)
+    keep(level = 4, held)
 };

@@ -7,8 +7,8 @@ invariant = std.invariant;
 read = function (at: Pointer(u64), id: Name, value: ghost u64, part: Part, thread: ThreadId, bound: Bound, before: View,
     cell: SequentialCell(at, id, value), seen: Seen(at, id, part), saw: In(before),
     mask: Mask(thread, bound),
-) -> (got: u64, same: got == value, cell, seen, mask) {
-    (got, same = read, seen = lent, saw = here) = atomic.sequential_load(at, saw = saw);
+) -> (got: u64, same: got == value, cell = _, seen = _, mask = _) {
+    (got, same = read, seen = lent, saw = here) = atomic.sequential_load(at, saw);
     atomic.at_elimination(saw = here, kept = lent);
     (got, same = read)
 };
@@ -16,8 +16,8 @@ read = function (at: Pointer(u64), id: Name, value: ghost u64, part: Part, threa
 write = function (at: Pointer(u64), id: Name, value: ghost u64, part: Part, thread: ThreadId, bound: Bound, before: View,
     cell: SequentialCell(at, id, value), seen: Seen(at, id, part), saw: In(before),
     mask: Mask(thread, bound),
-) -> (cell: SequentialCell(at, id, 7), seen, mask) {
-    (seen = lent, saw = here) = atomic.sequential_store(at, value = 7, saw = saw);
+) -> (cell: SequentialCell(at, id, 7) = _, seen = _, mask = _) {
+    (seen = lent, saw = here) = atomic.sequential_store(at, value = 7, saw);
     atomic.at_elimination(saw = here, kept = lent);
 };
 
@@ -31,7 +31,7 @@ bump = function (at: Pointer(u64), id: Name, value: ghost u64, part: Part, threa
         at,
         by = 1,
         operation = .Add,
-        saw = saw,
+        saw,
     );
     atomic.at_elimination(saw = here, kept = lent);
     (old, same = was, new = sum, added = grew)

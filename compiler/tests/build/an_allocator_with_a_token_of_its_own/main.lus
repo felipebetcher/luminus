@@ -18,12 +18,12 @@ State = function (instance: Name) -> tracked Type { Heap };
 Fits = function (T: Type) -> ghost Type { Unit };
 
 Mine = tracked type (instance: Name, T: Type = _, at: Pointer(T), part: Part) {
-    Mine(allocation: Allocation(at, by = heap, part = part)),
+    Mine(allocation: Allocation(at, by = heap, part = part) = _),
 };
 
 hand_out = function (T: linear Type, instance: Name, state: Heap, fits: Unit)
-    -> (state, made: Option((at: Pointer(T), access: Access(at, .Uninitialized), allocation: Mine(instance, at, 1)))) {
-    .Some(value = (at)) = memory.allocate(T = T).made else {
+    -> (state = _, made: Option((at: Pointer(T), access: Access(at, .Uninitialized) = _, allocation: Mine(instance, at, 1)))) {
+    .Some(value = (at)) = memory.allocate(T).made else {
         .None { (made = .None) }
     };
     (made = .Some(value = (at, allocation = .Mine)))
@@ -31,14 +31,14 @@ hand_out = function (T: linear Type, instance: Name, state: Heap, fits: Unit)
 
 hand_out_array = function (T: linear Type, instance: Name, state: Heap, count: u64, fits: Unit)
     -> (
-        state,
+        state = _,
         made: Option((
             at: Pointer(Array(T, count)),
-            access: Access(at, [.Uninitialized; count]),
+            access: Access(at, [.Uninitialized; count]) = _,
             allocation: Mine(instance, at, 1),
         )),
     ) {
-    .Some(value = (at)) = memory.allocate_array(count, T = T).made else {
+    .Some(value = (at)) = memory.allocate_array(T, count).made else {
         .None { (made = .None) }
     };
     (made = .Some(value = (at, allocation = .Mine)))
@@ -57,25 +57,25 @@ resize = function (
     allocation: Mine(instance, at, 1),
     fits: Unit,
 ) -> (
-    state,
+    state = _,
     made: Result(
         (
             to: Pointer(Array(T, count)),
-            access: Access(to, append(take(count, cells), [.Uninitialized; truncated_difference(count, n)])),
+            access: Access(to, append(take(count, cells), [.Uninitialized; truncated_difference(count, n)])) = _,
             allocation: Mine(instance, to, 1),
         ),
-        (access: Access(at, cells), allocation: Mine(instance, at, 1)),
+        (access: Access(at, cells) = _, allocation: Mine(instance, at, 1)),
     ),
 ) {
     .Mine = allocation;
-    match memory.resize_array(at, count, cells = cells, spare = spare).made {
+    match memory.resize_array(at, cells, count, spare).made {
         .Ok(value = (to)) { (made = .Ok(value = (to, allocation = .Mine))) }
         .Error { (made = .Error(reason = (allocation = .Mine))) }
     }
 };
 
 take_back = function (T: linear Type, instance: Name, state: Heap, at: Pointer(T), access: Access(at, .Uninitialized), allocation: Mine(instance, at, 1))
-    -> (state) {
+    -> (state = _) {
     .Mine = allocation;
     memory.deallocate(at);
 };
@@ -88,7 +88,7 @@ take_back_array = function (
     at: Pointer(Array(T, n)),
     access: Access(at, [.Uninitialized; n]),
     allocation: Mine(instance, at, 1),
-) -> (state) {
+) -> (state = _) {
     .Mine = allocation;
     memory.deallocate_array(at);
 };
@@ -114,24 +114,24 @@ leak = tracked function (instance: Name, T: Type, at: Pointer(T), part: Part, al
 };
 
 kept: Allocator = .Allocator(
+    Instance = Name,
+    State,
+    Owned = Mine,
+    Fits,
     allocate = hand_out,
     allocate_array = hand_out_array,
     resize,
     deallocate = take_back,
     deallocate_array = take_back_array,
-    Instance = Name,
-    State = State,
-    Owned = Mine,
-    Fits = Fits,
-    split = split,
-    join = join,
-    leak = leak,
+    join,
+    leak,
     home = function (here) { heap_instance },
+    split = split,
 );
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
     open_heap();
-    .Some(value = numbers) = array_list.new(capacity = 0, T = u64, A = kept).made else {
+    .Some(value = numbers) = array_list.new(T = u64, capacity = 0, A = kept).made else {
         .None {
             puts(text = "out of memory");
             close_heap();

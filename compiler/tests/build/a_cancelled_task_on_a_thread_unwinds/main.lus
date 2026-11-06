@@ -15,7 +15,7 @@ system = std.system;
 tick: Duration = 1000000;
 
 // The instant `duration` from now, or never where the clock fails.
-wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+wake_at = function (done: List(Event) = _, host: Host(done) = _, duration: Duration) -> (host: Host(append(_, done)) = _, until: Instant) {
     .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
     (until = system.after(now, duration))
 };
@@ -51,9 +51,9 @@ parent = async function () -> u64 {
         }
     };
     (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, fact = sealed, ender = ender, waiter = waiter) =
-        driver.prepare(fut = ticks(), at = child, F = ticks, arguments = .Arguments, cell = cell);
+        driver.prepare(F = ticks, arguments = .Arguments, fut = ticks(), at = child, cell = cell);
     .Spawn(key, held = promised) =
-        driver.spawn(at = child, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
+        driver.spawn(at = child, sid, first, begun, seen, n, stake = whole, run, step, words, ender, waiter).await;
     (task = running) = driver.spawned(at = child, key, held = promised);
     (until) = wake_at(duration = 20000000);
     .Sleep = driver.sleep_until(until).await;
@@ -67,13 +67,13 @@ parent = async function () -> u64 {
     why
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = workers).made else { .None { .Error(reason = exit(status = 1)) } };
     .Some(value = (at = root)) = memory.allocate(T = TaskCell(parent, .Arguments)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = again)) = driver.block_on(fut = parent(), at = root, rt = here, D = workers) else {
+    .Ok(value = (rt = again)) = driver.block_on(D = workers, fut = parent(), at = root, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     match root.result == 1 {

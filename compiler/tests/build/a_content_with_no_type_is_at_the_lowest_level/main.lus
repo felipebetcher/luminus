@@ -10,6 +10,6 @@ Count = tracked type { Count(n: Natural, seen: List(Natural)) };
 
 probe = function (name: Name, handle: Invariant(name, Count, .Atomic, 1)) -> u64 { 0 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     puts(text = "a content with no type");
 };

@@ -6,6 +6,6 @@ device = std.device;
 public external UART0: Pointer(u64);
 public Mixed = type { public Mixed(count: u64, next: Pointer(u64)) };
 public external MIXED: Pointer(Mixed);
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+public main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     count = device.read(at = MIXED.count.pointer).got;
 };

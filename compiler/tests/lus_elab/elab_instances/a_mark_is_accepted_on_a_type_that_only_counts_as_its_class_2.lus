@@ -1,4 +1,4 @@
 (Unit, Natural) = std.prelude;
 (u64) = std.machine;
 (Token, Fact, Side, Pending, Released, Mask, fence, drop, bounded, fresh) = std.tokens;
-external keep: tracked function (mine: tracked Token) -> (mine);
+external keep: tracked function (mine: Token) -> (mine);

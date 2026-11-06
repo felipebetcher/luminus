@@ -8,7 +8,7 @@
 // computation alone. A `List` is erased, so the function is too.
 
 public behind = ghost function (count: Natural, items: List(u64)) -> (first: u64, left: List(u64)) {
-    got: (first: u64, left: List(u64), ok: length(left) <= length(drop(count, items))) =
+    got: (first: u64, left: List(u64), ok: length(left) <= length(drop(count, items)) = _) =
         match drop(count, items) {
             .Nil { (first = 0, left = .Nil) }
             .Prepend(head, tail) { (first = head, left = tail) }

@@ -5,10 +5,10 @@ device = std.device;
 (Device) = std.device;
 public external UART0: Pointer(u64);
 public external REGS: Pointer(Array(u64, 4));
-poke = function (at: Pointer(Array(u64, 2)), held: Device(at)) -> (held) {
+poke = function (at: Pointer(Array(u64, 2)), held: Device(at) = _) -> (held = _) {
     device.write(at = at[1].pointer, value = 9);
 };
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+public main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     (piece) = memory.slice(at = REGS, from = 1, count = 2);
     poke(at = piece);
 };

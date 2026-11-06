@@ -6,7 +6,7 @@ step_of = function (T: Type, item: T, k: Natural, next: Natural, grown: next == 
     match k {
         .Zero { .Reflexivity }
         .Successor(k1) {
-            prepend_same(self(item, .Reflexivity, .Reflexivity, k = k1, next = .Successor(k1), spare = .Successor(rest), rest = rest), head = .Initialized(item))
+            prepend_same(self(item, .Reflexivity, k1, .Reflexivity, .Successor(k1), .Successor(rest), rest), head = .Initialized(item))
         }
     }
 };

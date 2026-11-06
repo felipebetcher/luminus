@@ -8,7 +8,7 @@ public Block = type { Block(status: u64, data: u64) };
 public Outer = type { Outer(first: u64, inner: Block) };
 public external BLOCK: Pointer(Block);
 public external OUTER: Pointer(Outer);
-external keep: function (held: Device(BLOCK.status.pointer)) -> Unit;
+external keep: function (held: Device(BLOCK.status.pointer) = _) -> Unit;
 lose = function (held: Device(BLOCK)) -> (held) {
     keep();
 };

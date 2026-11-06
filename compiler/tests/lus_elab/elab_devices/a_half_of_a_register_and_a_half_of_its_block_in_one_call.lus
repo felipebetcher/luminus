@@ -6,13 +6,13 @@ device = std.device;
 public external UART0: Pointer(u64);
 public Block = type { Block(status: u64, data: u64) };
 public external BLOCK: Pointer(Block);
-two_halves_sum_to_whole = function (one: Device(BLOCK.status.pointer, 1/2), all: Device(BLOCK, 1/2))
-    -> (one, all) {
+two_halves_sum_to_whole = function (one: Device(BLOCK.status.pointer, part = 1/2) = _, all: Device(BLOCK, part = 1/2) = _)
+    -> (one = _, all = _) {
 };
-reset = function (held: Device(BLOCK)) -> (held) {
+reset = function (held: Device(BLOCK) = _) -> (held = _) {
     device.write(at = BLOCK, value = .Block(status = 0, data = 0));
 };
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+public main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     two_halves_sum_to_whole();
     reset();
 };

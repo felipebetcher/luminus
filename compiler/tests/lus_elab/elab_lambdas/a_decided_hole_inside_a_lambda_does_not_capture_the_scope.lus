@@ -2,11 +2,11 @@
 (u64, natural_sum) = std.machine;
 (View, Token, Fact, In, ViewLe, At, at_elimination, at_step) = std.atomic;
 (Inside, family, apply, run, lemma, Sealed, Open) = std.atomic;
-external flip: tracked function (a: Natural, b: Natural, same: b == a) -> Fact;
+external flip: tracked function (a: Natural, b: Natural, same: b == a = _) -> Fact;
 fine = tracked function (v: View, w: View, a: Natural, b: Natural, known: a == b,
-    seen: In(v), stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {
+    seen: In(v), stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w) = _) {
     at_step(held = stamped, step = function (held = inner) {
-        shown = flip(a = a, b = b);
+        shown = flip(a, b);
         (given = inner)
     });
 };

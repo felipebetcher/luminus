@@ -9,16 +9,16 @@
 Box = linear type { Box(c: Array(u64, 2), at: Pointer(u64), read: Access(at, .Initialized(5))) };
 
 make = function (at: Pointer(u64), read: Access(at, .Initialized(5))) -> Box {
-    .Box(c = [1, 2], at, read = read)
+    .Box(c = [1, 2], at, read)
 };
 
 take = function (b: Box) -> (b: Box) { (b) };
 
 // A number below the length of the array, whose bound the checker decides.
-below = function (k: u64, small: natural(k) < 2) -> u64 { k };
+below = function (k: u64, small: natural(k) < 2 = _) -> u64 { k };
 
 use = function (at: Pointer(u64), read: Access(at, .Initialized(5)), k: u64, small: natural(k) < 1) -> (b: Box, k: u64) {
-    boxed = make(at, read = read);
+    boxed = make(at, read);
     kept = below(k);
     (b = take(b = boxed).b, k = kept)
 };

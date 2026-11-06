@@ -7,5 +7,5 @@ invariant = std.invariant;
 f = tracked function (x: u64, name: Name, values: List(u64), seer: Prophecy(name, values))
     -> (rest: List(u64), left: Prophecy(name, rest)) {
     (rest = later, prophecy = left) = prophecy.resolve(value = x, prophecy = seer);
-    (rest = later, left = left)
+    (rest = later, left)
 };

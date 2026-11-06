@@ -5,5 +5,5 @@
 (spawn) = std.threads;
 trade = std.trade;
 pass = tracked function (thread: ThreadId, bound: Bound, mask: Mask(thread, bound))
-    -> (mask) {
+    -> (mask = _) {
 };

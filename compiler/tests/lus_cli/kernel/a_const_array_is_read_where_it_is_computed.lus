@@ -1,7 +1,7 @@
 (Pointer) = std.memory;
 (Event, Host, exit, Exited) = std.effects;
 make = function () -> Array(u64, 4) { [7; 4] };
-copied = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) { data: Array(u64, 4) = constant make(); x = data; };
+copied = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)) = _) { data: Array(u64, 4) = constant make(); x = data; };
 main = function (host: Host(.Nil)) -> Exited {
     data: Array(u64, 4) = constant make();
     exit(status = data[3])

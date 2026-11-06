@@ -21,13 +21,13 @@ forge = function (o: Inner, x: u64) -> Empty { o.go(x) };
 holds = function (o: ghost Inner, x: u64) -> u64 { x };
 
 bad_named = function (x: u64) -> u64 {
-    holds(x, o = outer.inner)   //~ ERROR LUS5003
+    holds(o = outer.inner, x)   //~ ERROR LUS5003
 };
 
 bad_written = function (x: u64) -> u64 {
-    holds(x, o = .Inner(go = spin))   //~ ERROR LUS5003
+    holds(o = .Inner(go = spin), x)   //~ ERROR LUS5003
 };
 
 bad_made = function (x: u64) -> u64 {
-    holds(x, o = make(x))   //~ ERROR LUS5003
+    holds(o = make(x), x)   //~ ERROR LUS5003
 };

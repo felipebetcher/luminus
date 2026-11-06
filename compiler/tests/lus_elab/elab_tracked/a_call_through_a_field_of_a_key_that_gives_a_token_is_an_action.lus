@@ -2,13 +2,13 @@
 Kit = free type {
     Kit(
         State: tracked Type,
-        grab: function (state: State) -> (state, got: Token),
+        grab: function (state: State = _) -> (state, got: Token),
         spend: function (token: Token, x: u64) -> u64,
         double: function (x: u64) -> u64,
     )
 };
 Is = type (x: u64) { Is };
-both = function (K: constant Kit, state: K.State) -> (state, got: Token) {
+both = function (K: constant Kit, state: K.State) -> (state = _, got: Token) {
     kept = K.grab().got;
     (got = kept)
 };

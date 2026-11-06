@@ -4,9 +4,9 @@ memory = std.memory;
 device = std.device;
 (Device) = std.device;
 public external UART0: Pointer(u64);
-public send = function (byte: u64, held: Device(UART0)) -> (held) {
+public send = function (byte: u64, held: Device(UART0) = _) -> (held = _) {
     device.write(at = UART0, value = byte);
 };
-public try = function (half: Device(UART0, 1/2)) -> (half) {
+public try = function (half: Device(UART0, part = 1/2)) -> (half) {
     send(byte = 1);
 };

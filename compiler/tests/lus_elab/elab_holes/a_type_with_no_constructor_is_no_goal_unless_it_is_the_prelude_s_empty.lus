@@ -1,5 +1,5 @@
 public Void = type { };
-public external lemma: function (a: Natural, proof: Void) -> u64;
+public external lemma: function (a: Natural, proof: Void = _) -> u64;
 public use_it = function (a: Natural) -> u64 {
-    lemma(a = a)
+    lemma(a)
 };

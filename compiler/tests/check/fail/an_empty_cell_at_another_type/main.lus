@@ -9,7 +9,7 @@
 echo = async function (n: u64) -> u64 { n };
 
 // Empty: taken at the full type, and back.
-emptied = function (at: Pointer(TaskCell(F = echo)), empty: Access(at, .Uninitialized)) -> (empty) {
+emptied = function (at: Pointer(TaskCell(F = echo)), empty: Access(at, .Uninitialized)) -> (empty = _) {
     child: Pointer(TaskCell(echo, (n = 7))) = at;
 };
 

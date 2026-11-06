@@ -6,7 +6,7 @@
 
 (Event, Host, puts, exit, Exited) = std.effects;
 
-small = function (n: u64, done: List(Event), host: Host(done)) -> Result((done: List(Event), host: Host(done)), Exited) {
+small = function (n: u64, done: List(Event) = _, host: Host(done) = _) -> Result((done: List(Event) = _, host: Host(done) = _), Exited) {
     .Yes = n < 5 else { .No { .Error(reason = exit(status = 4)) } };
     puts(text = "small");
     .Ok(value = { })

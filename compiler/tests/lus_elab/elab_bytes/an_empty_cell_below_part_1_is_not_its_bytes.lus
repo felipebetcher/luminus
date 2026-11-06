@@ -8,10 +8,10 @@ public external fill_word: function (at: Pointer(Array(Byte, size(u64))),
                                 cells: ghost Array(Byte, size(u64)), access: Access(at, cells))
     -> (values: ghost Array(Byte, size(u64)), valid: Valid(u64, values),
         kept: bytes.Kept(u64, values, 1), access: Access(at, values));
-public external peek: function (at: Pointer(u64), held: ghost u64, part: Part, access: Access(at, held, part))
+public external peek: function (at: Pointer(u64), held: ghost u64, part: Part, access: Access(at, held, part = part))
     -> (count: u64, access);
-public half = function (word: Pointer(u64), access: Access(word, .Uninitialized, 1/2))
+public half = function (word: Pointer(u64), access: Access(word, .Uninitialized, part = 1/2))
     -> (raw: Pointer(Array(Byte, size(u64))),
-        access: Access(raw, [.Uninitialized; size(u64)], 1/2)) {
+        access: Access(raw, [.Uninitialized; size(u64)], part = 1/2)) {
     (raw = bytes.bytes_of(at = word))
 };

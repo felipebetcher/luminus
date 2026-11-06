@@ -5,7 +5,7 @@
 
 (Host, exit, Exited) = std.effects;
 
-Width = (size: u64, k: Natural, power: size == power_of_two(k), some: 0 < natural(size));
+Width = (size: u64, k: Natural, power: size == power_of_two(k) = _, some: 0 < natural(size) = _);
 
 low = function (x: u64, width: Width) -> u64 {
     (size, some = some) = width;
@@ -16,8 +16,8 @@ low_of = function (
     x: u64,
     size: u64,
     k: Natural,
-    power: size == power_of_two(k),
-    some: 0 < natural(size),
+    power: size == power_of_two(k) = _,
+    some: 0 < natural(size) = _,
 ) -> u64 {
     x % size
 };

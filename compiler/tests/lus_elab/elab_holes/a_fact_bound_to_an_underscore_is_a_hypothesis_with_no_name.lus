@@ -1,7 +1,7 @@
 public external grows: function (a: Natural) -> a <= a + 1;
-public external lemma: function (a: Natural, b: Natural, proof: a <= b) -> u64;
+public external lemma: function (a: Natural, b: Natural, proof: a <= b = _) -> u64;
 
 public use_it = function (a: Natural) -> u64 {
-    _ = grows(a = a);
-    lemma(a = a, b = a + 1)
+    _ = grows(a);
+    lemma(a, b = a + 1)
 };

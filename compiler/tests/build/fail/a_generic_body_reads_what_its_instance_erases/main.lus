@@ -4,10 +4,10 @@
 
 (Host, exit, Exited) = std.effects;
 
-external keep: function (T: Type, x: T) -> u64;
+external keep: function (T: Type = _, x: T) -> u64;
 
 pass = function (T: Type, x: T) -> u64 { keep(x) };   //~ ERROR LUS6008
 
 public main = function (host: Host(.Nil)) -> Exited {
-    exit(status = pass(x = 5, T = Natural))
+    exit(status = pass(T = Natural, x = 5))
 };

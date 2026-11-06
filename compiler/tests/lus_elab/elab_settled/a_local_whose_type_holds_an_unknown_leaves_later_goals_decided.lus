@@ -2,14 +2,14 @@ memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
 (Event, Host, Text, puts) = std.effects;
 public size_of = function (T: Type, items: ghost List(T), x: u64) -> u64 { x };
-public block = function (state: Heap) -> (state, got: u64) {
-    .Some(value = (at = buffer)) = memory.allocate_array(count = 4, T = u64).made else {
+public block = function (state: Heap) -> (state = _, got: u64) {
+    .Some(value = (at = buffer)) = memory.allocate_array(T = u64, count = 4).made else {
         .None { (got = 10) }
     };
     empty = List.Nil;
     mutable buffer[1] = 10;
     first = buffer[1];
     memory.deallocate_array(at = buffer);
-    r = size_of(x = first, T = u64, items = empty);
+    r = size_of(T = u64, items = empty, x = first);
     (got = r)
 };

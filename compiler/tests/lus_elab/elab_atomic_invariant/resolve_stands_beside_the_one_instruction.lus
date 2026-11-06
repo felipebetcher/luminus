@@ -9,7 +9,7 @@ read = function (cell: u64, name: Name, level: Natural, thread: ThreadId, bound:
     -> (value: u64, told: Prophecy, mask: Mask(thread, bound)) {
     (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);
     (value = found, inside = after) = load(at = cell, inside = held);
-    (prophecy = known) = resolve(value = found, prophecy = prophecy);
+    (prophecy = known) = resolve(value = found, prophecy);
     (mask = back) = close(handle = shared, opened = key, inside = after, mask = low);
     (value = found, told = known, mask = back)
 };

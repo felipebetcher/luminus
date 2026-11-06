@@ -4,8 +4,8 @@ memory = std.memory;
 Sized = type { Sized(n: Natural, xs: Array(u64, n)) };
 Items = function (k: Natural) -> Type { Array(u64, k) };
 equal = function (n: Natural = _, m: Natural = _, xs: Array(u64, n) = _, ys: Array(u64, m) = _, e: n == m,
-    f: cast(value = xs, Family = Items, equal = e) == ys) -> Sized.Sized(xs, n = n) == Sized.Sized(xs = ys, n = m) {
+    f: cast(Family = Items, value = xs, equal = e) == ys) -> Sized.Sized(n, xs) == Sized.Sized(n = m, xs = ys) {
     (e, f)
 };
 same = function (xs: Array(u64, 1) = _, ys: Array(u64, 1) = _,
-    h: Sized.Sized(xs, n = 1) == Sized.Sized(xs = ys, n = 1)) -> xs == ys { h.xs };
+    h: Sized.Sized(n = 1, xs) == Sized.Sized(n = 1, xs = ys)) -> xs == ys { h.xs };

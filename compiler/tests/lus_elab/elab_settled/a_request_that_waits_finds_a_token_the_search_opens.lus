@@ -3,7 +3,7 @@ memory = std.memory;
 (Event, Host, Text, puts) = std.effects;
 public external Tok: tracked Type;
 public external Pending: function (P: tracked Type) -> tracked Type;
-public external take: function (P: tracked Type, pending: Pending(P)) -> P;
+public external take: function (P: tracked Type = _, pending: Pending(P) = _) -> P;
 public external give: function (Q: tracked Type = Unit, t: Q) -> u64;
 public Box = tracked type { public Box(waiting: Pending(Tok), n: u64) };
 public demo = function (b: Box) -> u64 {

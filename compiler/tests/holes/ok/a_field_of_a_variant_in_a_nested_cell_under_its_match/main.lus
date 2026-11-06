@@ -9,7 +9,7 @@
 // A cell that holds a request, or what is left once it is answered.
 Mail = type { Asked(want: Request), Replied(want: ghost Request) };
 
-file_of = function (box: Pointer(Mail), want: ghost Request, access: Access(box, .Initialized(.Asked(want)))) -> (access) {
+file_of = function (box: Pointer(Mail), want: ghost Request, access: Access(box, .Initialized(.Asked(want)))) -> (access = _) {
     match box.want.operation.pointer {
         .Read {
             file = box.want.operation.file;

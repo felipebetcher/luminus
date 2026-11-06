@@ -8,7 +8,7 @@
 group = function (n: Natural) -> Natural { natural_total_quotient(n + 63, 64) };
 
 external step: function (
-    n: Natural,
+    n: Natural = _,
     first: u64,
     within: first < group(n),
     row: ghost Array(u64, group(n)),
@@ -24,5 +24,5 @@ caller = function (
     row: ghost Array(u64, words),
     cells: ghost Array(u64, n),
 ) -> u64 {
-    step(first, within = within, row = row, cells = cells)
+    step(first, within, row, cells)
 };

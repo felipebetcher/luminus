@@ -15,17 +15,17 @@ through = function (O: constant Ops, on: Hold(O)) -> (on) {
 };
 
 Key = tracked type { Key };
-keep = function (right: Key) -> (right) { };
-ops: Ops = .Ops(pass = keep, Right = Key);
+keep = function (right: Key) -> (right = _) { };
+ops: Ops = .Ops(Right = Key, pass = keep);
 
-run = function (done: List(Event), host: Host(done), at: u64) -> (host: Host(append(_, done)), back: u64) {
+run = function (done: List(Event) = _, host: Host(done) = _, at: u64) -> (host: Host(append(_, done)), back: u64) {
     on: Hold(ops) = .Hold(at, right = .Key);
-    (on = again) = through(on, O = ops);
+    (on = again) = through(O = ops, on);
     .Hold(at = back, right = .Key) = again;
     puts(text = "passed");
     (back)
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     (back) = run(at = 7);
 };

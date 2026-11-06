@@ -6,4 +6,4 @@ match x { .Zero { .Reflexivity } .Successor(y) { cong(function (n) { Natural.Suc
 };
 plus_zero = function (x: Natural) -> Natural { x + 0 };
 same = function (x: Natural) -> Natural { x };
-equal: plus_zero == same = function (x) { add_zero(x = x) };
+equal: plus_zero == same = function (x) { add_zero() };

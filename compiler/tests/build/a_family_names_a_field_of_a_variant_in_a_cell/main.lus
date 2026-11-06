@@ -20,15 +20,15 @@ lent = function (at: Pointer(S), state: ghost S) -> tracked Type {
 
 // The number of the constructor, read through the shell, and `held` given
 // back untouched.
-kind = function (at: Pointer(S), state: ghost S, shell: Shell(at, .Initialized(state)), held: lent(at, state))
-    -> (k: u64, shell, held) {
+kind = function (at: Pointer(S), state: ghost S = _, shell: Shell(at, .Initialized(state)) = _, held: lent(at, state) = _)
+    -> (k: u64, shell = _, held = _) {
     match at {
         .A { (k = 1) }
         .B { (k = 2) }
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     cell: S = .A(m = 5, n = 6);
     mutable cell.n = 9;
     (k) = kind(at = cell.pointer);

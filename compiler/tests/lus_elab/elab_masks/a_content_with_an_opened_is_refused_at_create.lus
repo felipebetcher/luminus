@@ -4,6 +4,6 @@
 (ThreadId, first, Name, Kind, Token, Bound, Mask, Opened, lower, create) = std.invariant;
 (spawn) = std.threads;
 trade = std.trade;
-share = tracked function (thread: ThreadId, token: Token) -> (token: Token) {
+share = tracked function (thread: ThreadId, token: Token) -> (token: Token = _) {
     create(P = function (name) { (open: Opened(name, .Atomic, thread, .At(.Zero))) });
 };

@@ -1,7 +1,7 @@
 memory = std.memory;
 (Pointer, Access) = std.memory;
 public source = function (at: Pointer(u64)) -> (to: Pointer(u64)) { (to = at) };
-public sink = function (to: Pointer(u64), low: 0 < natural(memory.address(at = to))) -> u64 { 0 };
+public sink = function (to: Pointer(u64), low: 0 < natural(memory.address(at = to)) = _) -> u64 { 0 };
 public probe = function (at: Pointer(u64)) -> u64 {
     sink(to = source(at).to)
 };

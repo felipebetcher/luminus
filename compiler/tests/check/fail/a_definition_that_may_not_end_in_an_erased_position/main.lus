@@ -15,5 +15,5 @@ forever = function (x: u64) -> Natural {
 };
 
 bad = function (x: u64) -> u64 {
-    ignore(x, n = forever(x))   //~ ERROR LUS5003
+    ignore(n = forever(x), x)   //~ ERROR LUS5003
 };

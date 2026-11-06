@@ -25,7 +25,7 @@ echo_access = function (arguments: ghost u64, at: Pointer(Frame(u64, NoSlots)), 
 };
 
 echo_start = function (arguments: u64, at: Pointer(Frame(u64, NoSlots)), cell: Access(at.state.pointer, .Uninitialized), empty: Access(at.slots.pointer, .Uninitialized))
-    -> (state: ghost u64, filled: Filled(state), fresh: echo_awaiting(arguments, at, state) == .None, slots: echo_access(arguments, at, state)) {
+    -> (state: ghost u64, filled: Filled(state) = _, fresh: echo_awaiting(arguments, at, state) == .None, slots: echo_access(arguments, at, state) = _) {
     mutable at.state = arguments;
     (state = arguments, fresh = .Reflexivity)
 };
@@ -43,11 +43,11 @@ echo_step = function (
     root: Mask(thread, .Top),
 ) -> Result(
     (
-        host: Host(append(_, done)),
+        host: Host(append(_, done)) = _,
         next: Step,
         after: ghost u64,
-        own: AfterOf(echo_state, echo_output, echo_slots, echo_awaiting, echo_access, arguments, at, out, next, after),
-        root: Mask(thread, .Top),
+        own: AfterOf(echo_state, echo_output, echo_slots, echo_awaiting, echo_access, arguments, at, out, next, after) = _,
+        root: Mask(thread, .Top) = _,
     ),
     Exited,
 ) {
@@ -58,13 +58,13 @@ echo_step = function (
     .Ok(value = (next = .Done, after = state))
 };
 
-echo: Machine = .Machine(start = echo_start, step = echo_step, Arguments = u64, Output = echo_output, State = echo_state, Slots = echo_slots, Awaiting = echo_awaiting, SlotAccess = echo_access);
+echo: Machine = .Machine(Arguments = u64, Output = echo_output, State = echo_state, Slots = echo_slots, Awaiting = echo_awaiting, SlotAccess = echo_access, start = echo_start, step = echo_step);
 
 // ---- The slot ---------------------------------------------------------------
 
 Parent = type { Parent(count: u64, slot: TaskCell(F = echo)) };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (at = parent)) = memory.allocate(T = Parent).made else {
         .None { .Error(reason = exit(status = 1)) }
@@ -73,7 +73,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
     // `block_on` asks a cell of `TaskCell(echo, 7)`: the empty slot is taken
     // at those arguments, and its fields stay at them while the task runs.
-    .Ok(value = (rt = again)) = driver.block_on(fut = .Future(arguments = 7, same = .Reflexivity), at = parent.slot.pointer, rt = here, D = inline, F = echo, arguments = 7) else {
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut = .Future(arguments = 7, same = .Reflexivity), at = parent.slot.pointer, rt = here, F = echo, arguments = 7) else {
         .Error(reason) { .Error(reason) }
     };
     driver.close(rt = again);

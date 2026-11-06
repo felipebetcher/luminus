@@ -13,12 +13,12 @@ public external Invariant: function (name: Name, kind: Kind, level: Natural) -> 
 public external Opened: function (name: Name, kind: Kind, thread: ThreadId, bound: Natural)
     -> tracked Type;
 public external open: tracked function (
-    name: Name, kind: Kind, level: Natural, thread: ThreadId, bound: Natural,
+    name: Name = _, kind: Kind = _, level: Natural = _, thread: ThreadId = _, bound: Natural = _,
     handle: Invariant(name, kind, level),
     mask: Mask(thread, bound),
 ) -> (inside: Token, opened: Opened(name, kind, thread, bound), mask: Mask(thread, level));
 public external close: tracked function (
-    name: Name, kind: Kind, level: Natural, thread: ThreadId, bound: Natural,
+    name: Name = _, kind: Kind = _, level: Natural = _, thread: ThreadId = _, bound: Natural = _,
     handle: Invariant(name, kind, level),
     opened: Opened(name, kind, thread, bound),
     inside: Token,
@@ -27,6 +27,6 @@ public external close: tracked function (
 public external step: tracked function (inside: Token) -> (inside: Token);
 public external wrap: tracked function (inside: Token) -> (held: Held);
 public external pass: tracked function (
-    name: Name, kind: Kind, thread: ThreadId, bound: Natural,
+    name: Name = _, kind: Kind = _, thread: ThreadId = _, bound: Natural = _,
     opened: Opened(name, kind, thread, bound),
 ) -> (opened: Opened(name, kind, thread, bound));

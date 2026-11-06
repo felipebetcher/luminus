@@ -10,7 +10,7 @@ external leave: function (
 ) -> (value: u64, inside: Token, opened: Opened(name, .Atomic, thread, bound),
     mask: Mask(thread, level));
 external finish: function (
-    cell: u64, name: Name, level: Natural, thread: ThreadId, bound: Natural,
+    cell: u64, name: Name = _, level: Natural = _, thread: ThreadId = _, bound: Natural = _,
     shared: Invariant(name, .Atomic, level), held: Token,
     key: Opened(name, .Atomic, thread, bound), low: Mask(thread, level),
 ) -> (value: u64, mask: Mask(thread, bound));
@@ -18,6 +18,6 @@ read = function (cell: u64, name: Name, level: Natural, thread: ThreadId, bound:
     shared: Invariant(name, .Atomic, level), top: Mask(thread, bound)) -> (value: u64, mask: Mask(thread, bound)) {
     (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);
     (value = found, mask = back)
-        = finish(cell, shared = shared, held = held, key = key, low = low);
+        = finish(cell, shared, held, key, low);
     (value = found, mask = back)
 };

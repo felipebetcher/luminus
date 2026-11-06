@@ -4,4 +4,4 @@ memory = std.memory;
 Sized = type { Sized(n: Natural, xs: Array(u64, n)) };
 Items = function (k: Natural) -> Type { Array(u64, k) };
 equal = function (n: Natural = _, m: Natural = _, xs: Array(u64, n) = _, ys: Array(u64, m) = _, e: n == m)
-    -> Sized.Sized(xs, n = n) == Sized.Sized(xs = ys, n = m) { (e, .Reflexivity) };
+    -> Sized.Sized(n, xs) == Sized.Sized(n = m, xs = ys) { (e, .Reflexivity) };

@@ -18,10 +18,10 @@ Mail = type { Asked(want: Request), Replied(want: ghost Request, reply: Reply(wa
 
 take = function (
     mail: Pointer(Mail),
-    wanted: ghost Request,
+    wanted: ghost Request = _,
     told: wanted == .Sleep(n = 1),
-    r: ghost Reply(wanted),
-    access: Access(mail, .Initialized(.Replied(reply = r, want = wanted))),
+    r: ghost Reply(wanted) = _,
+    access: Access(mail, .Initialized(.Replied(want = wanted, reply = r))) = _,
 ) -> (v: u64, access: Access(mail, .Uninitialized)) {
     .Reflexivity = told;
     (got = answer) = memory.move_out(at = mail.reply.pointer);
@@ -30,7 +30,7 @@ take = function (
 };
 
 main = function (host: Host(.Nil)) -> Exited {
-    mail: Mail = .Replied(reply = .Slept(v = 42, n = 1), want = .Sleep(n = 1));
+    mail: Mail = .Replied(want = .Sleep(n = 1), reply = .Slept(n = 1, v = 42));
     (v) = take(mail = mail.pointer, told = .Reflexivity);
     exit(status = v)
 };

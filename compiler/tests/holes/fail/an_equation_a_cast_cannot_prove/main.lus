@@ -13,5 +13,5 @@ width_of = function (c: Natural, d: Natural, s: Span(c, d)) -> u64 {
 };
 
 public probe = function (a: Natural, s: Span(a, a)) -> u64 {
-    width_of(s, c = .Successor(a), d = a)   //~ ERROR LUS2001
+    width_of(c = .Successor(a), d = a, s)   //~ ERROR LUS2001
 };

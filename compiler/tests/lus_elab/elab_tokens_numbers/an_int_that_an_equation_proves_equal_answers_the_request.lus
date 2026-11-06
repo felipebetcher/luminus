@@ -6,8 +6,8 @@ public external make: tracked function (n: Natural) -> (tok: Tok(n));
 public external take: tracked function (n: Natural, tok: Tok(n)) -> Unit;
 public external Count: function (x: Integer) -> tracked Type;
 public external count: tracked function (x: Integer) -> (tok: Count(x));
-public external uncount: tracked function (x: Integer, tok: Count(x)) -> Unit;
+public external uncount: tracked function (x: Integer, tok: Count(x) = _) -> Unit;
 public f = tracked function (x: Integer, y: Integer, same: x == y) -> Unit {
-    count(x = x);
+    count(x);
     uncount(x = y)
 };

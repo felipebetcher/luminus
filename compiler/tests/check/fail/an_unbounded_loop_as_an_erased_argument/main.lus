@@ -8,5 +8,5 @@ ignore = function (n: Natural, x: u64) -> u64 {
 };
 
 bad = function (x: u64) -> u64 {
-    ignore(x, n = loop () unbounded { self() })   //~ ERROR LUS5003
+    ignore(n = loop () unbounded { self() }, x)   //~ ERROR LUS5003
 };

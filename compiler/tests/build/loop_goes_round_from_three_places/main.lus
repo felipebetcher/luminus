@@ -12,7 +12,7 @@
 (Host, exit, Exited) = std.effects;
 (alloca) = std.memory;
 
-turns = function (n: u64, some: 0 < natural(n)) -> u64 {
+turns = function (n: u64, some: 0 < natural(n) = _) -> u64 {
     loop outer (i: u64 = 0, found: u64 = 0, found_ok: natural(found) <= natural(i)) {
         .Yes = i < 90000 else { .No { found } };
         match i % 3 == 0 {
@@ -20,7 +20,7 @@ turns = function (n: u64, some: 0 < natural(n)) -> u64 {
             .No {
                 match i % 3 == 1 {
                     .Yes {
-                        (at, access) = alloca(count = n, T = u64);
+                        (at, access) = alloca(T = u64, count = n);
                         mutable at[n - 1] = i;
                         got = at[n - 1];
                         self(i = got + 1, found)

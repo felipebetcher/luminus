@@ -18,9 +18,9 @@ short: Duration = 1000000;
 largest = function (
     n: u64,
     values: Pointer(Array(u64, n)),
-    items: List(u64),
-    long: length(items) == n,
-    access: Access(values, items),
+    items: List(u64) = _,
+    long: length(items) == n = _,
+    access: Access(values, items) = _,
 ) -> (most: u64, access: Access(values, items)) {
     loop (i: u64 = 0, most: u64 = 0) {
         .Yes = i < n else {
@@ -41,7 +41,7 @@ largest_later = async function (
     items: List(u64),
     long: length(items) == n,
     access: Access(values, items),
-) -> (most: u64, access: Access(values, items)) {
+) -> (most: u64, access: Access(values, items) = _) {
     .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (most = 0) } };
     .Sleep(result = slept) = driver.sleep_until(until = system.after(now, duration = short)).await;
     match slept {
@@ -52,32 +52,32 @@ largest_later = async function (
 };
 
 lend = function (
-    instance: Name,
-    thread: ThreadId,
+    instance: Name = _,
+    thread: ThreadId = _,
     rt: Loop(inline, instance, thread),
     values: Pointer(Array(u64, 4)),
-    items: List(u64),
-    long: length(items) == 4,
-    access: Access(values, items),
-    root: Mask(thread, .Top),
-    may: Blocking,
-    heap: Heap,
-    done: List(Event),
-    host: Host(done),
+    items: List(u64) = _,
+    long: length(items) == 4 = _,
+    access: Access(values, items) = _,
+    root: Mask(thread, .Top) = _,
+    may: Blocking = _,
+    heap: Heap = _,
+    done: List(Event) = _,
+    host: Host(done) = _,
 ) -> Result(
-    (rt: Loop(inline, instance, thread), access: Access(values, items), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))),
+    (rt: Loop(inline, instance, thread), access: Access(values, items), root: Mask(thread, .Top) = _, may: Blocking = _, heap: Heap = _, host: Host(append(_, done)) = _),
     Exited,
 ) {
     .Some(value = (at = cell)) = memory.allocate(
-        T = TaskCell(largest_later, (n = 4, values, items = items, long = long, access = access)),
+        T = TaskCell(largest_later, (n = 4, values, items, long, access)),
     ).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     .Ok(value = (rt = again)) = driver.block_on(
-        fut = largest_later(n = 4, values, items = items, long = long, access = access),
+        D = inline,
+        fut = largest_later(n = 4, values, items, long, access),
         at = cell,
         rt,
-        D = inline,
     ) else {
         .Error(reason) { .Error(reason) }
     };
@@ -90,7 +90,7 @@ lend = function (
     .Ok(value = (rt = again, access = back))
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     data: Array(u64, 4) = [3, 9, 4, 1];
     .Some(value = (rt = here)) = driver.open(D = inline).made else {

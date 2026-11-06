@@ -4,17 +4,17 @@
 (Event, Host, Text, puts) = std.effects;
 (Pointer, Part, Access) = std.memory;
 
-Exact = function (done: List(Event), host: Host(done), text: Pointer(Text), bytes: ghost Text, part: Part,
-                  read: Access(text, bytes, part = part))
+Exact = function (done: List(Event) = _, host: Host(done) = _, text: Pointer(Text), bytes: ghost Text = _, part: Part = _,
+                  read: Access(text, bytes, part = part) = _)
     -> (host: Host(.Prepend(.Put(bytes), done)), read);
 
 shout = function (done: List(Event), host: Host(done), text: Pointer(Text), bytes: ghost Text, part: Part,
                   read: Access(text, bytes, part = part))
-    -> (host: Host(append(_, done)), read) {
+    -> (host: Host(append(_, done)) = _, read = _) {
     puts(text);
 };
 
-say_with = function (done: List(Event), host: Host(done), say: Exact) -> (host: Host(append(_, done))) {
+say_with = function (done: List(Event) = _, host: Host(done) = _, say: Exact) -> (host: Host(append(_, done)) = _) {
     say(text = "hello");
 };
 

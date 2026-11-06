@@ -5,5 +5,5 @@ device = std.device;
 (Device) = std.device;
 public external UART0: Pointer(u64);
 public two_halves_sum_to_whole = tracked function (held: Device(UART0))
-    -> (a: Device(UART0, 1/2), b: Device(UART0, 1/2)) {
+    -> (a: Device(UART0, part = 1/2) = _, b: Device(UART0, part = 1/2) = _) {
 };

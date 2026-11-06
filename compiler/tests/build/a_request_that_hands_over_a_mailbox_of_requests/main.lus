@@ -30,7 +30,7 @@ Operation = type {
 
 Request = type { Request(operation: Operation) };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (at = box)) = memory.allocate(T = Option(Request)).made else { .None { .Error(reason = exit(status = 1)) } };
     first: Option(Request) = .Some(value = .Request(operation = .Ping(count = 7)));
@@ -44,10 +44,10 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         Left = function (name) { Stake(name, 1) },
         Kept = (kept: At((want: ghost Option(Request), access: Access(box, .Initialized(want))), v)),
         kind = .Atomic,
-        level = 1,
         fill = function (name = own) { },
+        level = 1,
     );
-    handed: Request = .Request(operation = .Hand(box, n = n, v = v, saw = saw, stake = stake, fact = fact));
+    handed: Request = .Request(operation = .Hand(box, n, v, saw, stake, fact));
     .Request(operation) = handed;
     .Hand(box = got, saw = seen, stake = whole, fact = held) = operation else { .Ping { .Error(reason = exit(status = 1)) } };
     (inside = packed) = invariant.cancel(handle = held, stake = whole);

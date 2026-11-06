@@ -11,27 +11,27 @@
 (target) = std.target;
 
 external open: function (
-    done: List(Event),
-    host: Host(done),
+    done: List(Event) = _,
+    host: Host(done) = _,
     path: Pointer(Text),
-    path_bytes: ghost Text,
-    path_read: Access(path, path_bytes, part = _),
+    path_bytes: ghost Text = _,
+    path_read: Access(path, path_bytes, part = _) = _,
     flags: i32,
     ...,
 ) -> (host: Host(append(_, done)), path_read, descriptor: i32);
 
 // The cell, its value as C left it, and the right to read it once.
-external error_cell_of_macos: function (done: List(Event), host: Host(done))
+external error_cell_of_macos: function (done: List(Event) = _, host: Host(done) = _)
     -> (host: Host(append(_, done)), at: Pointer(i32), number: ghost i32, access: Access(at, .Initialized(number))) = "__error";
-external error_cell_of_linux: function (done: List(Event), host: Host(done))
+external error_cell_of_linux: function (done: List(Event) = _, host: Host(done) = _)
     -> (host: Host(append(_, done)), at: Pointer(i32), number: ghost i32, access: Access(at, .Initialized(number))) =
     "__errno_location";
 
 // The read is done: the cell stays the thread's.
-external error_cell_done: tracked function (at: Pointer(i32), number: ghost i32, access: Access(at, .Initialized(number)));
+external error_cell_done: tracked function (at: Pointer(i32), number: ghost i32 = _, access: Access(at, .Initialized(number)) = _);
 
 // The `errno` of the last call of the thread that set it.
-error_number = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), number: i32) {
+error_number = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)) = _, number: i32) {
     (at) = match target {
         .Arm64Apple { error_cell_of_macos() }
         .X86_64Linux { error_cell_of_linux() }
@@ -44,7 +44,7 @@ error_number = function (done: List(Event), host: Host(done)) -> (host: Host(app
 // `ENOENT`, alike on both.
 no_such_file: i32 = 2;
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     missing = open(path = "/no/such/file", flags = 0).descriptor;
     (number) = error_number();
     match missing < 0 {

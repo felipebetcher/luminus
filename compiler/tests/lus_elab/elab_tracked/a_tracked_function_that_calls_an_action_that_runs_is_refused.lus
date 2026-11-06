@@ -1,4 +1,4 @@
 (Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
 runs = tracked function (token: Token, y: u64) {
-    z = spend(x = y, token = token);
+    z = spend(token, x = y);
 };

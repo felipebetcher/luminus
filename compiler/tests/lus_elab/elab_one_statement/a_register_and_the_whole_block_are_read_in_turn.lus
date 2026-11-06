@@ -5,9 +5,9 @@ device = std.device;
 Device = std.device.Device;
 public Block = free type { public Block(status: u32, data: u32) };
 public external BLOCK: Pointer(Block);
-public field_first = function (held: Device(BLOCK)) -> (one: u32, all: Block, held) {
+public field_first = function (held: Device(BLOCK)) -> (one: u32, all: Block, held = _) {
     (one = device.read(at = BLOCK.status.pointer).got, all = device.read(at = BLOCK).got)
 };
-public whole_first = function (held: Device(BLOCK)) -> (all: Block, one: u32, held) {
+public whole_first = function (held: Device(BLOCK)) -> (all: Block, one: u32, held = _) {
     (all = device.read(at = BLOCK).got, one = device.read(at = BLOCK.status.pointer).got)
 };

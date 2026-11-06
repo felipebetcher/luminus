@@ -6,7 +6,7 @@ public Counted = type {
     Counted(count: u64, at: Pointer(u64), held: ghost u64, access: Access(at, held), ok: held == count),
 };
 public set = function (c: Pointer(Counted), old: ghost Counted, access: Access(c, old))
-    -> (after: ghost Counted, access: Access(c, after), same: after.count == 5) {
+    -> (after: ghost Counted = _, access: Access(c, after) = _, same: after.count == 5) {
     mutable c.count = 5;
     at = c.at;
     mutable at.dereference = 5;

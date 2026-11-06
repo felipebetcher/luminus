@@ -15,14 +15,14 @@ Gated = function (n: u64) -> tracked Type {
     }
 };
 
-pass = function (done: List(Event), host: Host(done), n: u64, may: Gated(n)) -> (host: Host(append(_, done)), may) {
+pass = function (done: List(Event) = _, host: Host(done) = _, n: u64, may: Gated(n)) -> (host: Host(append(_, done)) = _, may = _) {
     match n < 5 {
         .Yes { puts(text = "the gate is asked"); }
         .No { puts(text = "nothing is asked"); }
     };
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     (may = back) = pass(n = 3, may = .Gate);
     .Gate = back;
     pass(n = 7, may = .Unit);

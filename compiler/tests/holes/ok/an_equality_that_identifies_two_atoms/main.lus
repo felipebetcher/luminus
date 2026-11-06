@@ -5,7 +5,7 @@
 // `NaturalLessOrEqual(natural(a), natural(b))` and it reads the hypothesis `known`. Without `known`
 // the two atoms are unrelated and the goal has a counterexample.
 
-order = function (a: u64, b: u64, small: natural(a) <= natural(b)) -> u64 {
+order = function (a: u64, b: u64, small: natural(a) <= natural(b) = _) -> u64 {
     a
 };
 

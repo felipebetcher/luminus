@@ -1,5 +1,5 @@
 (Trade) = std.trade;
 Far = tracked type (n: Natural) {
-    Step(trade: Trade(Unit, Unit, n), other: Self(.Successor(n))),
+    Step(trade: Trade(Unit, Unit, bound = n), other: Self(.Successor(n))),
 };
 probe = function (n: Natural) -> tracked Type { Far(3) };

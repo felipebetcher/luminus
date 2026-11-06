@@ -7,7 +7,7 @@
 external bounds: function (a: Natural, b: Natural, c: Natural) -> (low: a <= b, high: b <= c);
 
 public use_it = function (a: Natural, b: Natural, c: Natural) -> Natural {
-    (_, high) = bounds(a = a, b = b, c = c);
+    (_, high) = bounds(a, b, c);
     inside: a <= c = _;
     a
 };

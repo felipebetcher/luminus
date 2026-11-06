@@ -18,10 +18,10 @@ swapped = function (a0: Pointer(Array(u64, 4)), a0_access: Access(a0, [.Uninitia
         b_access: Access(b, [.Uninitialized; 4]) = b0_access,
     ) {
         .Yes = r < 10 else {
-            .No { (a, b, ac = [.Uninitialized; 4], a_access = a_access, bc = [.Uninitialized; 4], b_access = b_access) }
+            .No { (a, b, ac = [.Uninitialized; 4], a_access, bc = [.Uninitialized; 4], b_access) }
         };
         self(r = r + 1, a = b, b = a, a_access = b_access, b_access = a_access)
     };
     (a, b, ac = ac, a_access = x, bc = bc, b_access = z) = done;
-    (a, b, ac = ac, a_access = x, bc = bc, b_access = z)
+    (a, b, ac, a_access = x, bc, b_access = z)
 };

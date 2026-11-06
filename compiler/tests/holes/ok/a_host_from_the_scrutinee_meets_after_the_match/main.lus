@@ -6,9 +6,9 @@
 
 (Event, Host) = std.effects;
 
-external did_something: function (done: List(Event), host: Host(done))
+external did_something: function (done: List(Event) = _, host: Host(done) = _)
     -> (did: List(Event), host: Host(.Prepend(.Joined(did), done)));
-external try_it: function (done: List(Event), host: Host(done))
+external try_it: function (done: List(Event) = _, host: Host(done) = _)
     -> Result((n: u64, host: Host(.Prepend(.Spawned, done))), (host: Host(done)));
 
 // Each branch leaves the Host the scrutinee gave it.

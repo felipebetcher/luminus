@@ -1,8 +1,8 @@
 memory = std.memory;
 (Pointer, Access) = std.memory;
 bytes = std.bytes;
-public keep = function (at: Pointer(Array(Byte, 8)), cells: ghost Array(Byte, 8),
-                     access: Access(at, cells)) -> u64 {
+public keep = function (at: Pointer(Array(Byte, 8)), cells: ghost Array(Byte, 8) = _,
+                     access: Access(at, cells) = _) -> u64 {
     pinned = memory.freeze(at);
     0
 };

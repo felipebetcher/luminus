@@ -1,8 +1,8 @@
 memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
 (Event, Host, Text, puts) = std.effects;
-public first = function (n: Natural, items: List(u64), values: Pointer(Array(u64, n)), long: length(items) == n,
-                      read: Access(values, items, part = _), seed: u64) -> (total: u64, read) {
+public first = function (n: Natural = _, items: List(u64) = _, values: Pointer(Array(u64, n)), long: length(items) == n = _,
+                      read: Access(values, items, part = _) = _, seed: u64) -> (total: u64, read = _) {
     (total = seed)
 };
 public over = function (values: Pointer(Array(u64, 4)), items: List(u64), long: length(items) == 4,

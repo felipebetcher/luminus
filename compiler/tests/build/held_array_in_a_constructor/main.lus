@@ -23,7 +23,7 @@ small = function (value: u32) -> Block {
 };
 
 // The cell at `index` of a large block, and the field of a small one.
-cell = function (block: Block, index: u64, inside: natural(index) < 5000) -> u64 {
+cell = function (block: Block, index: u64, inside: natural(index) < 5000 = _) -> u64 {
     match block {
         .Small(value) {
             (to) = convert(x = value, sign = .Unsigned, width = .Bits64);
@@ -46,7 +46,7 @@ around = function (block: Block) -> u64 {
     }
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     inputs: Array(u64, 1) = [42];
     seed = inputs[0];
     sizes: Array(u32, 1) = [7];

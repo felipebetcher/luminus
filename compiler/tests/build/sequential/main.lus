@@ -75,7 +75,7 @@ Mark = function (name: Name) -> tracked Type {
 };
 
 mark_new = tracked function () -> (name: Name, mark: Mark(name)) {
-    (name = made, token = whole) = logical.start(law = marks, state = .Held(.Unit), holds = .Unit);
+    (name = made, token = whole) = logical.start(law = marks, state = .Held(.Unit));
     (name = made, mark = whole)
 };
 
@@ -86,8 +86,8 @@ never_two = function (fits: Admits(marks, .Clash)) -> Empty {
 };
 
 // Two marks of one name are never held.
-clash = tracked function (name: Name, left: Mark(name), right: Mark(name)) -> (never: Empty) {
-    (own = joined) = logical.join(left = left, right = right);
+clash = tracked function (name: Name = _, left: Mark(name), right: Mark(name)) -> (never: Empty) {
+    (own = joined) = logical.join(left, right);
     (own = checked, fact = fits) = logical.valid(own = joined);
     match never_two(fits) { }
 };
@@ -113,9 +113,9 @@ Counter = function (at: Pointer(u64), id: Name, t1: Name, r1: Name, t2: Name, r2
     (
         a: Natural,
         b: Natural,
-        value: ghost u64,
-        sum: value == a + b,
-        cell: SequentialCell(at, id, value),
+        value: ghost u64 = _,
+        sum: value == a + b = _,
+        cell: SequentialCell(at, id, value) = _,
         first: Slot(t1, r1, a),
         second: Slot(t2, r2, b),
     )
@@ -124,9 +124,9 @@ Counter = function (at: Pointer(u64), id: Name, t1: Name, r1: Name, t2: Name, r2
 // A thread that holds its ticket has not added. It leaves the ticket and takes
 // the receipt.
 pay = tracked function (
-    ticket: Name,
-    receipt: Name,
-    count: Natural,
+    ticket: Name = _,
+    receipt: Name = _,
+    count: Natural = _,
     slot: Slot(ticket, receipt, count),
     mine: Mark(ticket),
 ) -> (slot: Slot(ticket, receipt, 1), paid: Mark(receipt), zero: count == 0) {
@@ -151,9 +151,9 @@ at_most = function (ticket: Name = _, receipt: Name = _, count: Natural = _, slo
 
 // The holder of the receipt knows that the ticket is in.
 paid_for = tracked function (
-    ticket: Name,
-    receipt: Name,
-    count: Natural,
+    ticket: Name = _,
+    receipt: Name = _,
+    count: Natural = _,
     slot: Slot(ticket, receipt, count),
     paid: Mark(receipt),
 ) -> (slot, paid, one: count == 1) {
@@ -162,7 +162,7 @@ paid_for = tracked function (
             match clash(left = other, right = paid).never { }
         }
         .Added(left = kept, one = once) {
-            (slot = .Added(left = kept, one = once), paid = paid, one = once)
+            (slot = .Added(left = kept, one = once), paid, one = once)
         }
     }
 };
@@ -170,9 +170,9 @@ paid_for = tracked function (
 // At the end the two marks of a thread are given up: ghost state is no
 // resource of the machine.
 finish = tracked function (
-    ticket: Name,
-    receipt: Name,
-    count: Natural,
+    ticket: Name = _,
+    receipt: Name = _,
+    count: Natural = _,
     slot: Slot(ticket, receipt, count),
     paid: Mark(receipt),
 ) {
@@ -191,11 +191,11 @@ finish = tracked function (
 // two receipts. Nothing here runs.
 start = tracked function (
     at: Pointer(u64),
-    thread: ThreadId,
-    bound: Bound,
-    above: Below(1, bound),
-    access: Access(at, 0),
-    mask: Mask(thread, bound),
+    thread: ThreadId = _,
+    bound: Bound = _,
+    above: Below(1, bound) = _,
+    access: Access(at, 0) = _,
+    mask: Mask(thread, bound) = _,
 ) -> (
     id: Name,
     name: Name,
@@ -204,11 +204,11 @@ start = tracked function (
     t2: Name,
     r2: Name,
     shared: Invariant(name, Counter(at, id, t1, r1, t2, r2), Only(at), 1),
-    stake: Stake(name, 1),
-    seen: Seen(at, id, 1),
+    stake: Stake(name, 1) = _,
+    seen: Seen(at, id, 1) = _,
     first: Mark(t1),
     second: Mark(t2),
-    mask,
+    mask = _,
 ) {
     (id = counter_id, cell = made_cell) = atomic.sequential_share(at);
     (name = ticket_1, mark = first_ticket) = mark_new();
@@ -220,22 +220,22 @@ start = tracked function (
         Left = function (name) { Stake(name, 1) },
         Kept = (cell: SequentialCell(at, counter_id, 0), one: Mark(receipt_1), two: Mark(receipt_2)),
         kind = Only(at),
-        level = 1,
-        above = above,
-        kept = (cell = made_cell, one = first_receipt, two = second_receipt),
         fill = function (kept = (cell = held, one = paid_1, two = paid_2)) {
             (
                 inside = (
                     a = 0,
                     b = 0,
+                    first = .Waiting(paid = paid_1, zero = .Reflexivity),
+                    second = .Waiting(paid = paid_2, zero = .Reflexivity),
                     value = 0,
                     sum = .Reflexivity,
                     cell = held,
-                    first = .Waiting(paid = paid_1, zero = .Reflexivity),
-                    second = .Waiting(paid = paid_2, zero = .Reflexivity),
                 ),
             )
         },
+        level = 1,
+        above = above,
+        kept = (cell = made_cell, one = first_receipt, two = second_receipt),
     );
     (
         id = counter_id,
@@ -257,49 +257,49 @@ start = tracked function (
 // which is `t1` for the first thread and `t2` for the second.
 First = (
     at: Pointer(u64),
-    id: Name,
-    name: Name,
-    t1: Name,
-    r1: Name,
-    t2: Name,
-    r2: Name,
+    id: Name = _,
+    name: Name = _,
+    t1: Name = _,
+    r1: Name = _,
+    t2: Name = _,
+    r2: Name = _,
     shared: Invariant(name, Counter(at, id, t1, r1, t2, r2), Only(at), 1),
-    stake: Stake(name, 1/2),
-    seen: Seen(at, id, 1/2),
+    stake: Stake(name, 1/2) = _,
+    seen: Seen(at, id, 1/2) = _,
     mine: Mark(t1),
 );
 
 FirstBack = function (state: First) -> Type {
-    (stake: Stake(state.name, 1/2), seen: Seen(state.at, state.id, 1/2), paid: Mark(state.r1))
+    (stake: Stake(state.name, 1/2) = _, seen: Seen(state.at, state.id, 1/2) = _, paid: Mark(state.r1))
 };
 
 Second = (
     at: Pointer(u64),
-    id: Name,
-    name: Name,
-    t1: Name,
-    r1: Name,
-    t2: Name,
-    r2: Name,
+    id: Name = _,
+    name: Name = _,
+    t1: Name = _,
+    r1: Name = _,
+    t2: Name = _,
+    r2: Name = _,
     shared: Invariant(name, Counter(at, id, t1, r1, t2, r2), Only(at), 1),
-    stake: Stake(name, 1/2),
-    seen: Seen(at, id, 1/2),
+    stake: Stake(name, 1/2) = _,
+    seen: Seen(at, id, 1/2) = _,
     mine: Mark(t2),
 );
 
 SecondBack = function (state: Second) -> Type {
-    (stake: Stake(state.name, 1/2), seen: Seen(state.at, state.id, 1/2), paid: Mark(state.r2))
+    (stake: Stake(state.name, 1/2) = _, seen: Seen(state.at, state.id, 1/2) = _, paid: Mark(state.r2))
 };
 
 // The first thread adds one to the counter, with one instruction.
 add_first = function (state: First, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
-    -> (host: Host(append(_, done)), root, may, result: FirstBack(state)) {
+    -> (host: Host(append(_, done)) = _, root = _, may = _, result: FirstBack(state)) {
     (at = counter, id = counter_id, shared = fact, mine = ticket) = state;
     (saw = start_view) = atomic.in_none();
     (inside = (a = added, b = theirs, sum = total, first = slot, second = other)) = invariant.open(
         handle = fact,
     );
-    (slot = left, paid = receipt, zero = none) = pay(slot = slot, mine = ticket);
+    (slot = left, paid = receipt, zero = none) = pay(slot, mine = ticket);
     few = at_most(other);
     // The one instruction: the counter holds at most one, so the sum fits.
     (new = more, updated = grew, seen = lent, saw = here) = atomic.sequential_read_modify_write(
@@ -310,7 +310,7 @@ add_first = function (state: First, thread: ThreadId, done: List(Event), host: H
     );
     invariant.close(
         handle = fact,
-        inside = (a = 1, b = theirs, value = more, first = left, second = other),
+        inside = (a = 1, b = theirs, first = left, second = other, value = more),
     );
     // The part of the Seen is the thread's again.
     atomic.at_elimination(saw = here, kept = lent);
@@ -319,13 +319,13 @@ add_first = function (state: First, thread: ThreadId, done: List(Event), host: H
 
 // The second thread does the same, with the second ticket.
 add_second = function (state: Second, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
-    -> (host: Host(append(_, done)), root, may, result: SecondBack(state)) {
+    -> (host: Host(append(_, done)) = _, root = _, may = _, result: SecondBack(state)) {
     (at = counter, id = counter_id, shared = fact, mine = ticket) = state;
     (saw = start_view) = atomic.in_none();
     (inside = (a = theirs, b = added, sum = total, first = other, second = slot)) = invariant.open(
         handle = fact,
     );
-    (slot = right, paid = receipt, zero = none) = pay(slot = slot, mine = ticket);
+    (slot = right, paid = receipt, zero = none) = pay(slot, mine = ticket);
     few = at_most(other);
     (new = more, updated = grew, seen = lent, saw = here) = atomic.sequential_read_modify_write(
         at = counter,
@@ -335,7 +335,7 @@ add_second = function (state: Second, thread: ThreadId, done: List(Event), host:
     );
     invariant.close(
         handle = fact,
-        inside = (a = theirs, b = 1, value = more, first = other, second = right),
+        inside = (a = theirs, b = 1, first = other, second = right, value = more),
     );
     atomic.at_elimination(saw = here, kept = lent);
     (result = (paid = receipt))
@@ -373,7 +373,7 @@ main = function (host: Host(.Nil)) -> Exited {
     );
     invariant.close(
         handle = fact,
-        inside = (a = left, b = right, sum = total, first = in_1, second = in_2),
+        inside = (a = left, b = right, first = in_1, second = in_2, sum = total),
     );
     atomic.at_elimination(saw = here, kept = lent);
     proved: natural(got) == 2 = _;

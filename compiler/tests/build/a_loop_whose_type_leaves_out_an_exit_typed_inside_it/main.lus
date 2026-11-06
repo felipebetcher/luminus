@@ -9,7 +9,7 @@
 memory = std.memory;
 
 // The first count, read where the program runs.
-start = memory.static(value = 22, T = u64);
+start = memory.static(T = u64, value = 22);
 
 // Steps down from `start` by 3 until the count is below 10, and stops on 7
 // through a pair it builds.
@@ -32,7 +32,7 @@ below_ten = function (start: u64) -> (at: u64, below: at < 10) {
     (at = stop, below = fact)
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     (at = seven) = below_ten(start = start.dereference);
     match seven == 7 {
         .Yes { puts(text = "the loop stopped on 7 through its pair"); }

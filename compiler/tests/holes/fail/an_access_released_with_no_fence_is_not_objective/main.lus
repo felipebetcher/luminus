@@ -37,9 +37,9 @@ publish = function (
     turn: Turn(at, id, w),
     gift: Access(data, 7),
     mask: Mask(thread, bound),
-) -> (next: Write, cell: Cell(at, id, phase, 1, next), seen, publishing_appends_message_to_chain: At(Access(data, 7), view(next)), mask) {
+) -> (next: Write, cell: Cell(at, id, phase, 1, next) = _, seen = _, publishing_appends_message_to_chain: At(Access(data, 7), view(next)), mask = _) {
     (saw = start) = atomic.in_none();
-    (released = out) = atomic.released_objective(P = Access(data, 7), thread = thread, held = gift);   //~ ERROR LUS3007
+    (released = out) = atomic.released_objective(P = Access(data, 7), thread, held = gift);   //~ ERROR LUS3007
     (v = shown, did = done, kept = stamped) = atomic.released_view(released = out);
     // The one atomic instruction. Its write carries what the thread released.
     (next = written, seen = lent, saw = here, turn = spent, carries = carried) = atomic.store(

@@ -2,6 +2,6 @@
 (Trade) = std.trade;
 (Host) = std.effects;
 f = function (t: ThreadId) -> NoMask(tracked function (m: Mask(t, .At(1))) -> (m)) { _ };
-g = function (t: ThreadId) -> NoMask(Trade(Mask(t, .At(1)), Unit, 1)) { _ };
+g = function (t: ThreadId) -> NoMask(Trade(Mask(t, .At(1)), Unit, bound = 1)) { _ };
 h = function (S: Type, plain: NoMask(S)) -> NoMask((a: u64, s: S, h: Host(.Nil))) { _ };
 k = function (t: ThreadId) -> NoMask(Array((a: u64, h: Host(.Nil)), 4)) { _ };

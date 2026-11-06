@@ -10,7 +10,7 @@
 
 (Host, exit, Exited) = std.effects;
 
-pick = function (i: u64, table: constant Array(u32, 3), in_range: natural(i) < 3) -> u32 {
+pick = function (i: u64, table: constant Array(u32, 3), in_range: natural(i) < 3 = _) -> u32 {
     table[i]
 };
 

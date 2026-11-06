@@ -8,7 +8,7 @@ system = std.system;
 short: Duration = 1000000;
 
 // The instant `duration` from now, or never where the clock fails.
-wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+wake_at = function (done: List(Event) = _, host: Host(done) = _, duration: Duration) -> (host: Host(append(_, done)) = _, until: Instant) {
     .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
     (until = system.after(now, duration))
 };

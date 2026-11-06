@@ -17,8 +17,8 @@ other: Kit = .Kit(Gate = Shut);
 
 Held = type (K: Kit) { Held(n: u64, m: u64, gate: K.Gate) };
 
-at_other = function (at: Pointer(Held(other)), held: ghost Held(other), read: Access(at, held))
-    -> (m: u64, read) {
+at_other = function (at: Pointer(Held(other)), held: ghost Held(other) = _, read: Access(at, held) = _)
+    -> (m: u64, read = _) {
     (m = at.m)
 };
 

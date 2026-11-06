@@ -4,13 +4,13 @@
 
 (Host, puts) = std.effects;
 
-at_ref = function (index: u64, inside: natural(index) < 3) -> u64 {
+at_ref = function (index: u64, inside: natural(index) < 3 = _) -> u64 {
     table: constant Array(u64, 3) = [1, 2, 3];
     entry = table.pointer;
     entry[index]
 };
 
-in_place = function (index: u64, inside: natural(index) < 3) -> u64 {
+in_place = function (index: u64, inside: natural(index) < 3 = _) -> u64 {
     table: constant Array(u64, 3) = [10, 20, 30];
     table[index]
 };
@@ -21,7 +21,7 @@ closed = function (x: u64) -> u64 {
     entry[2]
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     inputs: Array(u64, 1) = [2];
     i = inputs[0];
     match at_ref(index = i) == 3 {

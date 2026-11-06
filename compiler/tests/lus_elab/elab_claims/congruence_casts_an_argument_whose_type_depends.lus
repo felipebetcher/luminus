@@ -6,4 +6,4 @@ measure = function (n: Natural = _, xs: Array(u64, n)) -> List(Natural) {
     match n { .Zero { .Nil } .Successor(m) { .Prepend(m, .Nil) } }
 };
 same = function (n: Natural = _, m: Natural = _, xs: Array(u64, n), ys: Array(u64, m) = _, e: n == m,
-    f: cast(value = xs, Family = Items, equal = e) == ys) -> measure(xs) == measure(ys) { _ };
+    f: cast(Family = Items, value = xs, equal = e) == ys) -> measure(xs) == measure(ys) { _ };

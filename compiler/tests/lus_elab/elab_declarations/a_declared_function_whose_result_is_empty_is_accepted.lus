@@ -2,7 +2,7 @@
 (u64) = std.machine;
 external Red: tracked Type;
 external Green: tracked Type;
-external never_both: tracked function (red: Red, green: Green) -> Empty;
+external never_both: tracked function (red: Red = _, green: Green = _) -> Empty;
 external never: function (x: u64) -> Empty;
 ends = tracked function (red: Red, green: Green) -> (red) {
     match never_both() { }

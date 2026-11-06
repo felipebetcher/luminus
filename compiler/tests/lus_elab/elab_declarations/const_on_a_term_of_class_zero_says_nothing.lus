@@ -1,3 +1,3 @@
 (Natural, Unit, Empty) = std.prelude;
 (u64) = std.machine;
-pick = function (n: Natural) -> Natural { constant n };
+pick = function (n: Natural) -> Natural { n };

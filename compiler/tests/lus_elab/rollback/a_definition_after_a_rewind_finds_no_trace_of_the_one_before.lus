@@ -1,4 +1,4 @@
-public id = function (T: Type, x: T) -> T { x };
-public first = ghost function (T: Type, n: Natural) -> Natural { n };
+public id = function (T: Type = _, x: T) -> T { x };
+public first = function (T: Type, n: Natural) -> Natural { n };
 public bad: Natural = first(_, id(x = .zero));
 public good: Natural = id(x = .successor(.zero));

@@ -23,16 +23,16 @@ make = tracked function (i: Natural) -> (t: Ticket(i)) {
 // The member: it yields once, and gives its item back with its ticket.
 hold = async function (x: u32, t: Ticket(x)) -> (v: u32, t: Ticket(x)) {
     .Yield(result = yielded) = driver.yield_now().await;
-    (v = x, t = t)
+    (v = x, t)
 };
 
 // A group whose members the loop does not name.
 Held = tracked type (gc: Pointer(GroupCell(hold, 2))) {
-    Held(seated: ghost List(Option(hold.Arguments)), group: Group(gc, seated)),
+    Held(seated: ghost List(Option(hold.Arguments)) = _, group: Group(gc, seated)),
 };
 
 // Places the items 0 and 1, each with its ticket.
-spread = async function (gc: Pointer(GroupCell(hold, 2)), opened: Group(gc, driver.empty_seats(2, A = hold.Arguments))) -> (n: u32, held: Held(gc)) {
+spread = async function (gc: Pointer(GroupCell(hold, 2)), opened: Group(gc, driver.empty_seats(2))) -> (n: u32, held: Held(gc)) {
     loop (
         item: u32 = 0,
         ran: List(Event) = .Nil,
@@ -40,9 +40,9 @@ spread = async function (gc: Pointer(GroupCell(hold, 2)), opened: Group(gc, driv
         host: Host(append(ran, done)),
     ) unbounded {
         .Held(seated = seated, group = group) = held;
-        .Yes(proof = fits) = item < 2 else { .No { (n = item, held = .Held(group = group)) } };
+        .Yes(proof = fits) = item < 2 else { .No { (n = item, held = .Held(group)) } };
         (t = tk) = make(i = item);
-        (placed = got) = driver.place(at = gc, fut = hold(x = item, t = tk), F = hold, n = 2, group = group);
+        (placed = got) = driver.place(F = hold, n = 2, at = gc, fut = hold(x = item, t = tk), group);
         .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
             .Error(reason = (fut = back, group = full)) {
                 .Future(arguments = (t = tb)) = back;
@@ -50,8 +50,8 @@ spread = async function (gc: Pointer(GroupCell(hold, 2)), opened: Group(gc, driv
                 self(item = item + 1, held = .Held(group = full))
             }
         };
-        .Spawn(key, held = promised) = driver.member_spawn(cell = seat, run, step, F = hold, front = gc.front.pointer, ids = ids, part = memory.part_half(kept), sid = sid, first = first, begun = begun, seen = seen, n = nm, stake = sealed, words = words, ender = ender, waiter = waiter).await;
-        (group = again) = driver.placed(at = gc, s, F = hold, n = 2, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
+        .Spawn(key, held = promised) = driver.member_spawn(F = hold, cell = seat, front = gc.front.pointer, ids, part = memory.part_half(kept), sid, first, begun, seen, n = nm, stake = sealed, run, step, words, ender, waiter).await;
+        (group = again) = driver.placed(F = hold, n = 2, at = gc, s, cell = seat, at_seat, ids, kept, placing, held = promised);
         puts(text = "an item is out");
         self(item = item + 1, held = .Held(group = again))
     }
@@ -67,26 +67,26 @@ drain = async function (gc: Pointer(GroupCell(hold, 2)), owned: Allocation(gc), 
         host: Host(append(ran, done)),
     ) unbounded {
         .Held(seated = seated, group = group) = held;
-        (group = looked) = join_next(at = gc, bound = driver.forever, group = group).await;
-        (next = answer) = driver.next(at = gc, F = hold, n = 2, group = looked);
+        (group = looked) = join_next(at = gc, group, bound = driver.forever).await;
+        (next = answer) = driver.next(F = hold, n = 2, at = gc, group = looked);
         match answer {
             .Answered(s = done_seat, cell = done_cell, arguments = got_args, result = finished, joining = joining) {
                 (got = (v = value, t = back), access = emptied) = memory.move_out(at = done_cell.result.pointer, T = hold.Output(got_args), access = finished);
                 .Ticket = back;
                 puts(text = "an item came back with its ticket");
-                (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = hold, n = 2, arguments = got_args, joining = joining, result = emptied);
+                (group = released) = driver.release(F = hold, n = 2, at = gc, s = done_seat, cell = done_cell, arguments = got_args, joining, result = emptied);
                 (result = odd) = and(a = value, b = 1);
                 self(total = or(a = total, b = odd).result, held = .Held(group = released))
             }
             .NotYet(group = waiting) { self(total, held = .Held(group = waiting)) }
             .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
                 .Join(held = joined) = driver.join(task, bound = driver.forever).await;
-                (group = again) = driver.rejoined(F = hold, n = 2, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away = away, held = joined);
+                (group = again) = driver.rejoined(F = hold, n = 2, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away, held = joined);
                 self(total, held = .Held(group = again))
             }
             .Drained(group = empty_group, empty = empty) {
                 puts(text = "no seat is live");
-                driver.close_group(at = gc, F = hold, n = 2, group = empty_group, empty = empty);
+                driver.close_group(F = hold, n = 2, at = gc, group = empty_group, empty = empty);
                 open_heap();
                 memory.deallocate(at = gc, allocation = cell_alloc);
                 close_heap();
@@ -96,17 +96,17 @@ drain = async function (gc: Pointer(GroupCell(hold, 2)), owned: Allocation(gc), 
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
     .Some(value = (at = gc, allocation = owned)) = memory.allocate(T = GroupCell(hold, 2)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    (group = opened) = driver.open_group(at = gc, count = 2, F = hold, n = 2);
-    .Some(value = (at = first)) = memory.allocate(T = TaskCell(spread, (gc, opened = opened))).made else {
+    (group = opened) = driver.open_group(F = hold, n = 2, at = gc, count = 2);
+    .Some(value = (at = first)) = memory.allocate(T = TaskCell(spread, (gc, opened))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = between)) = driver.block_on(fut = spread(gc, opened = opened), at = first, rt = here, D = inline) else {
+    .Ok(value = (rt = between)) = driver.block_on(D = inline, fut = spread(gc, opened), at = first, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     (got = (n = p, held = spread_held)) = memory.move_out(at = first.result.pointer);
@@ -115,10 +115,10 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .Yes { puts(text = "two items were placed"); }
         .No { puts(text = "another count of items was placed"); }
     };
-    .Some(value = (at = second)) = memory.allocate(T = TaskCell(drain, (gc, owned = owned, spread_held = spread_held))).made else {
+    .Some(value = (at = second)) = memory.allocate(T = TaskCell(drain, (gc, owned, spread_held))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = again)) = driver.block_on(fut = drain(gc, owned = owned, spread_held = spread_held), at = second, rt = between, D = inline) else {
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut = drain(gc, owned, spread_held), at = second, rt = between) else {
         .Error(reason) { .Error(reason) }
     };
     match second.result == 1 {

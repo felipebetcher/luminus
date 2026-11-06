@@ -12,8 +12,8 @@ system = std.system;
 ping: Array(u8, 4) = [112, 105, 110, 103];
 
 // Sends the four bytes, and says whether all of them went.
-send_ping = function (done: List(Event), host: Host(done), may: Blocking, file: Descriptor, open: Open(file, .Blocking))
-    -> (host: Host(append(_, done)), may, open) {
+send_ping = function (done: List(Event) = _, host: Host(done) = _, may: Blocking = _, file: Descriptor, open: Open(file, .Blocking) = _)
+    -> (host: Host(append(_, done)) = _, may = _, open = _) {
     text = ping;
     (result) = system.send_bytes(file, buffer = text.pointer, count = 4);
     match result {
@@ -28,8 +28,8 @@ send_ping = function (done: List(Event), host: Host(done), may: Blocking, file: 
 };
 
 // Waits for bytes, takes them, and sends them back.
-echo = function (done: List(Event), host: Host(done), may: Blocking, file: Descriptor, open: Open(file, .Blocking))
-    -> (host: Host(append(_, done)), may, open) {
+echo = function (done: List(Event) = _, host: Host(done) = _, may: Blocking = _, file: Descriptor, open: Open(file, .Blocking) = _)
+    -> (host: Host(append(_, done)) = _, may = _, open = _) {
     (result = ready) = system.wait_readable(file, milliseconds = 5000);
     match ready {
         .Ok(value = readiness) {
@@ -60,8 +60,8 @@ echo = function (done: List(Event), host: Host(done), may: Blocking, file: Descr
 };
 
 // Takes the echo back.
-hear = function (done: List(Event), host: Host(done), may: Blocking, file: Descriptor, open: Open(file, .Blocking))
-    -> (host: Host(append(_, done)), may, open) {
+hear = function (done: List(Event) = _, host: Host(done) = _, may: Blocking = _, file: Descriptor, open: Open(file, .Blocking) = _)
+    -> (host: Host(append(_, done)) = _, may = _, open = _) {
     buffer: Array(u8, 16) = [0; 16];
     (result) = system.read_bytes(file, buffer = buffer.pointer, size = 16);
     match result {
@@ -83,7 +83,7 @@ hear = function (done: List(Event), host: Host(done), may: Blocking, file: Descr
 // The whole program. Opening a path and using a socket wait on a peer, so
 // they ask the Blocking that `main` holds, which comes back at every exit
 // (lang.md 4.2).
-run = function (done: List(Event), host: Host(done), may: Blocking) -> (host: Host(append(_, done)), may) {
+run = function (done: List(Event) = _, host: Host(done) = _, may: Blocking = _) -> (host: Host(append(_, done)) = _, may = _) {
     at: system.Endpoint = .Endpoint(address = system.loopback, port = 0);
     .Ok(value = .Opened(file = listener)) = system.listen_tcp(at, backlog = 1, mode = .Blocking).result else {
         .Error { puts(text = "cannot listen"); }
@@ -134,6 +134,6 @@ run = function (done: List(Event), host: Host(done), may: Blocking) -> (host: Ho
     };
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     run();
 };

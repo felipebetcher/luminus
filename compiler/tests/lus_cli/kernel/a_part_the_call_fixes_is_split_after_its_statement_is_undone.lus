@@ -1,6 +1,6 @@
 (Pointer, Access, Part, part_half) = std.memory;
 public Mark = type (p: Part) { public Mark };
-peek = function (at: Pointer(u64), v: ghost u64, p: Part, mark: Mark(p), access: Access(at, .Initialized(v), p))
+peek = function (at: Pointer(u64), v: ghost u64 = _, p: Part = _, mark: Mark(p), access: Access(at, .Initialized(v), part = p) = _)
     -> (got: u64, access) {
     got = at.dereference;
     (got)

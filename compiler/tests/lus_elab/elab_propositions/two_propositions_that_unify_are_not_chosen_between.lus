@@ -1,5 +1,5 @@
 external Fits: function (a: Natural, b: Natural) -> ghost Type;
-external needs: function (a: Natural, b: Natural, fits: Fits(a, b), x: u64) -> u64;
+external needs: function (a: Natural = _, b: Natural = _, fits: Fits(a, b) = _, x: u64) -> u64;
 external count: function (n: Natural, x: u64) -> u64;
 external witness: function (a: Natural, b: Natural, fits: Fits(a, b), x: u64)
     -> (got: u64, kept: fits == fits);

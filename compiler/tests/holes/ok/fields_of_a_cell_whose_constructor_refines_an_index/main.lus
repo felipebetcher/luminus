@@ -19,7 +19,7 @@ Counted = type (size: Natural) {
 // A field read in place, at any part.
 count_at = function (asked: Natural, at: Pointer(Reply(asked)), held: ghost Reply(asked), q: Part,
                      read: Access(at, .Initialized(held), part = q))
-    -> (n: u64, same: n == held.count, read: Access(at, .Initialized(held), part = q)) {
+    -> (n: u64, same: n == held.count = _, read: Access(at, .Initialized(held), part = q) = _) {
     (n = at.count)
 };
 
@@ -27,7 +27,7 @@ count_at = function (asked: Natural, at: Pointer(Reply(asked)), held: ghost Repl
 // gives the index at its fields, so the mend owes nothing more.
 set_count = function (asked: Natural, at: Pointer(Reply(asked)), held: ghost Reply(asked),
                       write: Access(at, .Initialized(held)), n: u64)
-    -> (written: ghost Reply(asked), write: Access(at, .Initialized(written)), same: written.count == n) {
+    -> (written: ghost Reply(asked) = _, write: Access(at, .Initialized(written)) = _, same: written.count == n = _) {
     mutable at.count = n;
 };
 
@@ -35,20 +35,20 @@ set_count = function (asked: Natural, at: Pointer(Reply(asked)), held: ghost Rep
 // which `fits` proves.
 recount = function (size: Natural, at: Pointer(Counted(size)), held: ghost Counted(size),
                     write: Access(at, .Initialized(held)), n: u64, fits: n == size)
-    -> (written: ghost Counted(size), write: Access(at, .Initialized(written))) {
+    -> (written: ghost Counted(size) = _, write: Access(at, .Initialized(written)) = _) {
     mutable at.count = n;
 };
 
 // So at an index written out, which the value taken apart does not define.
 recount_at = function (m: u64, at: Pointer(Counted(m)), held: ghost Counted(m),
                        write: Access(at, .Initialized(held)), n: u64, fits: n == m)
-    -> (written: ghost Counted(m), write: Access(at, .Initialized(written))) {
+    -> (written: ghost Counted(m) = _, write: Access(at, .Initialized(written)) = _) {
     mutable at.count = n;
 };
 
 // A cell of `Counted`, of some size: the mend finds the size at the fields.
 recount_some = function (at: Pointer(Counted), held: ghost Counted, write: Access(at, .Initialized(held)), n: u64)
-    -> (written: ghost Counted, write: Access(at, .Initialized(written)), same: written.count == n) {
+    -> (written: ghost Counted = _, write: Access(at, .Initialized(written)) = _, same: written.count == n = _) {
     mutable at.count = n;
 };
 

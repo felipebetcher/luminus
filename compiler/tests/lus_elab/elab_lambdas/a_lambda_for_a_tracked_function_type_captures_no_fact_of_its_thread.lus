@@ -3,7 +3,7 @@
 (View, Token, Fact, In, ViewLe, At, at_elimination, at_step) = std.atomic;
 (Inside, family, apply, run, lemma, Sealed, Open) = std.atomic;
 bad = tracked function (v: View, w: View, seen: In(v), stamped: At(At(Token, v), w))
-    -> (given: At(Token, w)) {
+    -> (given: At(Token, w) = _) {
     at_step(held = stamped, step = function (held = inner) {
         (held = out) = at_elimination(saw = seen, kept = inner);
         (given = out)

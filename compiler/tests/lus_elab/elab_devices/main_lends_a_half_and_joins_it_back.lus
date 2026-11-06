@@ -4,14 +4,14 @@ memory = std.memory;
 device = std.device;
 (Device) = std.device;
 public external UART0: Pointer(u64);
-public peek = function (held: Device(UART0, 1/2)) -> (got: u64, held) {
+public peek = function (held: Device(UART0, part = 1/2) = _) -> (got: u64, held = _) {
     seen = device.read(at = UART0).got;
     (got = seen)
 };
-public send = function (byte: u64, held: Device(UART0)) -> (held) {
+public send = function (byte: u64, held: Device(UART0) = _) -> (held = _) {
     device.write(at = UART0, value = byte);
 };
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+public main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     last = peek().got;
     send(byte = last);
 };

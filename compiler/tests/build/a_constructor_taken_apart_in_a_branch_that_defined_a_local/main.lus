@@ -9,7 +9,7 @@
 (Pointer, Access) = std.memory;
 
 Box = type (n: Natural) {
-    Box(count: u64, before: ghost Array(u8, n), full: Filled(before)),
+    Box(count: u64, before: ghost Array(u8, n), full: Filled(before) = _),
 };
 
 Which = type (k: Option(Natural)) {
@@ -17,7 +17,7 @@ Which = type (k: Option(Natural)) {
     Second(y: u64, m: Option(Natural)): Self(m),
 };
 
-count_of = function (n: Natural, k: Option(Natural), which: Which(k), box: Box(n)) -> u64 {
+count_of = function (n: Natural = _, k: Option(Natural) = _, which: Which(k), box: Box(n)) -> u64 {
     match which {
         .First(x) {
             .Box(count = got) = box;
@@ -30,7 +30,7 @@ count_of = function (n: Natural, k: Option(Natural), which: Which(k), box: Box(n
     }
 };
 
-peek = function (p: Pointer(u64), old: ghost u64, r: Access(p, .Initialized(old), part = _)) -> (got: u64, r) {
+peek = function (p: Pointer(u64), old: ghost u64 = _, r: Access(p, .Initialized(old), part = _) = _) -> (got: u64, r = _) {
     (got = p.dereference)
 };
 

@@ -8,12 +8,12 @@ public external fill_word: function (at: Pointer(Array(Byte, size(u64))),
                                 cells: ghost Array(Byte, size(u64)), access: Access(at, cells))
     -> (values: ghost Array(Byte, size(u64)), valid: Valid(u64, values),
         kept: bytes.Kept(u64, values, 1), access: Access(at, values));
-public external peek: function (at: Pointer(u64), held: ghost u64, part: Part, access: Access(at, held, part))
+public external peek: function (at: Pointer(u64), held: ghost u64, part: Part, access: Access(at, held, part = part))
     -> (count: u64, access);
 public again = function (word: Pointer(u64), cells: ghost Array(Byte, size(u64)),
                       aligned: Aligned(u64, bytes.bytes_of(at = word)),
-                      left: Access(bytes.bytes_of(at = word), cells, 1/2),
-                      right: Access(bytes.bytes_of(at = word), cells, 1/2))
-    -> (access: Access(word, 7)) {
+                      left: Access(bytes.bytes_of(at = word), cells, part = 1/2),
+                      right: Access(bytes.bytes_of(at = word), cells, part = 1/2))
+    -> (access: Access(word, 7) = _) {
     mutable word.dereference = 7;
 };

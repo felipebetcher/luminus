@@ -23,4 +23,4 @@ freed_by_kept = function (state: Heap) -> (state) {
     kept.take_back(at = theirs);   //~ ERROR LUS4018
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) { };
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) { };

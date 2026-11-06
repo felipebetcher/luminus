@@ -1,3 +1,3 @@
 public P = ghost type (n: Natural) { Mk };
-f = function (n: Natural = 0, h: P(n), x: u64) -> u64 { x };
+f = function (n: Natural = 0, h: P(n) = _, x: u64) -> u64 { x };
 g = function (k: P(5), x: u64) -> u64 { f(x) };

@@ -1,3 +1,3 @@
 (Event, Host) = std.effects;
 make = function () -> Array(u64, 4) { [7; 4] };
-g = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) { data: Array(u64, 4) = constant make(); };
+g = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)) = _) { data: Array(u64, 4) = constant make(); };

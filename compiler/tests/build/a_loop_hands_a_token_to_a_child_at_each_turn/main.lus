@@ -31,14 +31,14 @@ count = async function (turns: u64, start: Ticket(3)) -> (left: u64, t: Ticket(3
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     ticket: Ticket(3) = .Ticket;
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
     .Some(value = (at = cell)) = memory.allocate(T = TaskCell(count, (turns = 3, start = ticket))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = again)) = driver.block_on(fut = count(turns = 3, start = ticket), at = cell, rt = here, D = inline) else {
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut = count(turns = 3, start = ticket), at = cell, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     (got = (left = n, t = back)) = memory.move_out(at = cell.result.pointer);

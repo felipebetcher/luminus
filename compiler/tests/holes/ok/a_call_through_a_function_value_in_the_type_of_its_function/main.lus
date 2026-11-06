@@ -15,7 +15,7 @@ apply = function (k: function (x: u64) -> u64, x: u64) -> (value: u64, same: val
 // Two calls through `k` on one argument give one value, where the type names
 // the call: `kept` makes `k` a binder the type calls through.
 twice = function (k: function (x: u64) -> u64, x: u64)
-    -> (first: u64, second: u64, kept: first == k(x), same: first == second) {
+    -> (first: u64, second: u64, kept: first == k(x) = _, same: first == second = _) {
     first = k(x);
     second = k(x);
     (first, second)

@@ -1,6 +1,6 @@
 (Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
 Is = type (x: u64) { Is };
 typed = function (token: Token, y: u64) -> (token) {
-    proof: Is(spend(x = y, token = token)) = .Is;
+    proof: Is(spend(token, x = y)) = .Is;
     (token)
 };

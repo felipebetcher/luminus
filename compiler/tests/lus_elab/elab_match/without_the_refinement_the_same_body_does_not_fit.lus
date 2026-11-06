@@ -1,3 +1,3 @@
 f = function (a: Natural = _, b: Natural = _) -> a == b {
-    same(x = a)
+    same()
 };

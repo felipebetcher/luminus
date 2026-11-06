@@ -33,47 +33,47 @@ Held = tracked type (gc: Pointer(GroupCell(slow, 1))) {
 
 // Spawns the member, then joins the group until `deadline`; past it, stops
 // the member and joins it shielded. It gives the member's result.
-watch = async function (gc: Pointer(GroupCell(slow, 1)), owned: Allocation(gc), opened: Group(gc, driver.empty_seats(1, A = slow.Arguments)), deadline: Instant)
+watch = async function (gc: Pointer(GroupCell(slow, 1)), owned: Allocation(gc), opened: Group(gc, driver.empty_seats(1)), deadline: Instant)
     -> u64 {
     loop (
         item: u32 = 0,
         stopped: u32 = 0,
         total: u64 = 0,
         ran: List(Event) = .Nil,
-        held: Held(gc) = .Held(seated = driver.empty_seats(1, A = slow.Arguments), group = opened),
+        held: Held(gc) = .Held(seated = driver.empty_seats(1), group = opened),
         cell_alloc: Allocation(gc) = owned,
         host: Host(append(ran, done)),
     ) unbounded {
         .Held(seated = seated, group = group) = held;
         match item < 1 {
             .Yes {
-                (placed = got) = driver.place(at = gc, fut = slow(turns = 2), F = slow, n = 1, group = group);
+                (placed = got) = driver.place(F = slow, n = 1, at = gc, fut = slow(turns = 2), group);
                 // A fresh group of one seat has it free.
                 .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
                     .Error(reason = (fut = back, group = full)) {
                         .Future = back;
-                        self(item = 1, stopped, total, held = .Held(seated = seated, group = full))
+                        self(item = 1, stopped, total, held = .Held(seated, group = full))
                     }
                 };
                 .Spawn(key, held = promised) = driver.member_spawn(
-                    cell = seat,
-                    run,
-                    step,
                     F = slow,
+                    cell = seat,
                     front = gc.front.pointer,
-                    ids = ids,
+                    ids,
                     part = memory.part_half(kept),
-                    sid = sid,
-                    first = first,
-                    begun = begun,
-                    seen = seen,
+                    sid,
+                    first,
+                    begun,
+                    seen,
                     n = nm,
                     stake = sealed,
-                    words = words,
-                    ender = ender,
-                    waiter = waiter,
+                    run,
+                    step,
+                    words,
+                    ender,
+                    waiter,
                 ).await;
-                (group = again) = driver.placed(at = gc, s, F = slow, n = 1, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
+                (group = again) = driver.placed(F = slow, n = 1, at = gc, s, cell = seat, at_seat, ids, kept, placing, held = promised);
                 self(item = 1, stopped, total, held = .Held(seated = driver.reseat(seated, s, .Some(value = (turns = 2))), group = again))
             }
             .No {
@@ -87,12 +87,12 @@ watch = async function (gc: Pointer(GroupCell(slow, 1)), owned: Allocation(gc), 
                     .Yes { .No }
                     .No { .Yes }
                 };
-                (group = looked) = join_next(at = gc, bound = .Bound(until, shielded = guard), group = group).await;
-                (next = answer) = driver.next(at = gc, F = slow, n = 1, group = looked);
+                (group = looked) = join_next(at = gc, group, bound = .Bound(until, shielded = guard)).await;
+                (next = answer) = driver.next(F = slow, n = 1, at = gc, group = looked);
                 match answer {
                     .Answered(s = done_seat, cell = done_cell, arguments = got_args, result = finished, joining = joining) {
                         (got = value, access = emptied) = memory.move_out(at = done_cell.result.pointer, T = slow.Output(got_args), access = finished);
-                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = slow, n = 1, arguments = got_args, joining = joining, result = emptied);
+                        (group = released) = driver.release(F = slow, n = 1, at = gc, s = done_seat, cell = done_cell, arguments = got_args, joining, result = emptied);
                         match stopped == 0 {
                             .Yes { puts(text = "the task ended before its deadline"); }
                             .No { puts(text = "the stopped task ended"); }
@@ -104,20 +104,20 @@ watch = async function (gc: Pointer(GroupCell(slow, 1)), owned: Allocation(gc), 
                             // The deadline passed: the member is stopped.
                             .Yes {
                                 puts(text = "the deadline passed");
-                                (group = halted) = driver.stop_all(at = gc, F = slow, n = 1, group = waiting);
+                                (group = halted) = driver.stop_all(F = slow, n = 1, at = gc, group = waiting);
                                 .CancelAll = driver.cancel_all(head = gc.front.head.pointer).await;
-                                self(item, stopped = 1, total, held = .Held(seated = seated, group = halted))
+                                self(item, stopped = 1, total, held = .Held(seated, group = halted))
                             }
-                            .No { self(item, stopped, total, held = .Held(seated = seated, group = waiting)) }
+                            .No { self(item, stopped, total, held = .Held(seated, group = waiting)) }
                         }
                     }
                     .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
                         .Join(held = joined) = driver.join(task, bound = driver.forever).await;
-                        (group = again) = driver.rejoined(F = slow, n = 1, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away = away, held = joined);
-                        self(item, stopped, total, held = .Held(seated = seated, group = again))
+                        (group = again) = driver.rejoined(F = slow, n = 1, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away, held = joined);
+                        self(item, stopped, total, held = .Held(seated, group = again))
                     }
                     .Drained(group = empty_group, empty = empty) {
-                        driver.close_group(at = gc, F = slow, n = 1, group = empty_group, empty = empty);
+                        driver.close_group(F = slow, n = 1, at = gc, group = empty_group, empty = empty);
                         open_heap();
                         memory.deallocate(at = gc, allocation = cell_alloc);
                         close_heap();
@@ -129,7 +129,7 @@ watch = async function (gc: Pointer(GroupCell(slow, 1)), owned: Allocation(gc), 
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { .Error(reason = exit(status = 1)) } };
     deadline = system.after(now, duration = 1000000);
@@ -137,11 +137,11 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Some(value = (at = gc, allocation = owned)) = memory.allocate(T = GroupCell(slow, 1)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    (group = opened) = driver.open_group(at = gc, count = 1, F = slow, n = 1);
-    .Some(value = (at = root)) = memory.allocate(T = TaskCell(watch, (gc, deadline, owned = owned, opened = opened))).made else {
+    (group = opened) = driver.open_group(F = slow, n = 1, at = gc, count = 1);
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(watch, (gc, owned, opened, deadline))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = again)) = driver.block_on(fut = watch(gc, deadline, owned = owned, opened = opened), at = root, rt = here, D = inline) else {
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut = watch(gc, owned, opened, deadline), at = root, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     match root.result == 7 {

@@ -4,12 +4,12 @@
 
 (Event, Host, puts, exit, Exited) = std.effects;
 
-two = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), made: u64) {
+two = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)) = _, made: u64) {
     puts(text = "two");
     (made = 7)
 };
 
-say = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), made: u64) {
+say = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)), made: u64) {
     puts(text = "one");
     two()
 };

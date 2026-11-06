@@ -2,7 +2,7 @@ memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
 (Event, Host, Text, puts) = std.effects;
 public external number: function (at: Pointer(u64)) -> u64;
-public external moved: function (at: Pointer(u64), a: u64, not_null: natural(a) != 0)
+public external moved: function (at: Pointer(u64), a: u64, not_null: natural(a) != 0 = _)
     -> (to: Pointer(u64), same: number(at = to) == a);
 public external moved_back: function (
     at: Pointer(u64) = _,
@@ -19,7 +19,7 @@ public through = function (
     above: 0 < natural(a),
     same: natural(a) == natural(number(at = p)),
     access: Access(p, x),
-) -> (got: u64, access: Access(p, x)) {
+) -> (got: u64, access: Access(p, x) = _) {
     (to = q) = moved(at = p, a);
     is = moved_back(a, _, _, at = p);
     value = q.dereference;

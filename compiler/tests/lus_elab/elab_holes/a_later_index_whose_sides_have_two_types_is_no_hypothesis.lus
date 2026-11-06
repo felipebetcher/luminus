@@ -2,7 +2,7 @@ public Tag = type (n: Natural) {
     T(k: Natural = _): Self(.Successor(k)),
 };
 public Pair = type (n: Natural = _, t: Tag(n)) {
-    Mk(m: Natural = _): Self(.T(k = m), n = .Successor(m)),
+    Mk(m: Natural = _): Self(.T, n = .Successor(m)),
 };
 public f = function (a: Natural, b: Natural, t: Tag(a + b) = _, x: Pair(t, n = a + b)) -> Natural {
     match x {

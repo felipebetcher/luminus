@@ -22,31 +22,31 @@ echo = async function (x: u64) -> u64 {
 
 // Places the member and spawns it; where no seat is free, the future comes
 // back, and the program gives the value itself.
-spawn_one = async function (gc: Pointer(GroupCell(echo, 1)), opened: Group(gc, driver.empty_seats(1, A = echo.Arguments)))
-    -> (seat: Result(u64, driver.Future(echo, (x = 21))), group: Group(gc, driver.spawned_into(driver.empty_seats(1, A = echo.Arguments), seat, F = echo, arguments = (x = 21)))) {
-    (placed = got) = driver.place(at = gc, fut = echo(x = 21), F = echo, n = 1, group = opened);
+spawn_one = async function (gc: Pointer(GroupCell(echo, 1)), opened: Group(gc, driver.empty_seats(1)))
+    -> (seat: Result(u64, driver.Future(echo, (x = 21))), group: Group(gc, driver.spawned_into(driver.empty_seats(1, A = echo.Arguments), seat))) {
+    (placed = got) = driver.place(F = echo, n = 1, at = gc, fut = echo(x = 21), group = opened);
     .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
         .Error(reason = (fut = back, group = full)) { (seat = .Error(reason = back), group = full) }
     };
     .Spawn(key, held = promised) = driver.member_spawn(
-        cell = seat,
-        run,
-        step,
         F = echo,
+        cell = seat,
         front = gc.front.pointer,
-        ids = ids,
+        ids,
         part = memory.part_half(kept),
-        sid = sid,
-        first = first,
-        begun = begun,
-        seen = seen,
+        sid,
+        first,
+        begun,
+        seen,
         n = nm,
         stake = sealed,
-        words = words,
-        ender = ender,
-        waiter = waiter,
+        run,
+        step,
+        words,
+        ender,
+        waiter,
     ).await;
-    (group = again) = driver.placed(at = gc, s, F = echo, n = 1, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
+    (group = again) = driver.placed(F = echo, n = 1, at = gc, s, cell = seat, at_seat, ids, kept, placing, held = promised);
     puts(text = "the task is in its seat");
     (seat = .Ok(value = s), group = again)
 };
@@ -80,26 +80,26 @@ drain = async function (
             .No { system.never }
         };
         .Held(seated = seated, group = group) = held;
-        (group = looked) = join_next(at = gc, bound = .Bound(until, shielded = .Yes), group = group).await;
-        (next = answer) = driver.next(at = gc, F = echo, n = 1, group = looked);
+        (group = looked) = join_next(at = gc, group, bound = .Bound(until, shielded = .Yes)).await;
+        (next = answer) = driver.next(F = echo, n = 1, at = gc, group = looked);
         match answer {
             .Answered(s = seat, cell = done_cell, arguments = got_args, result = finished, joining = joining) {
                 (got = value, access = emptied) = memory.move_out(at = done_cell.result.pointer, T = echo.Output(got_args), access = finished);
                 puts(text = "the task ended");
-                (group = released) = driver.release(at = gc, s = seat, cell = done_cell, F = echo, n = 1, arguments = got_args, joining = joining, result = emptied);
+                (group = released) = driver.release(F = echo, n = 1, at = gc, s = seat, cell = done_cell, arguments = got_args, joining, result = emptied);
                 self(wait = 0, total = value, held = .Held(seated = driver.reseat(seated, seat, .None), group = released))
             }
-            .NotYet(group = waiting) { self(wait = 1, total, held = .Held(seated = seated, group = waiting)) }
+            .NotYet(group = waiting) { self(wait = 1, total, held = .Held(seated, group = waiting)) }
             // A member that ran on a thread of its own is joined, and its
             // seat answered at the next turn. On `ring` none does.
             .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
                 .Join(held = back) = driver.join(task, bound = driver.forever).await;
-                (group = again) = driver.rejoined(F = echo, n = 1, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away = away, held = back);
-                self(wait = 0, total, held = .Held(seated = seated, group = again))
+                (group = again) = driver.rejoined(F = echo, n = 1, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away, held = back);
+                self(wait = 0, total, held = .Held(seated, group = again))
             }
             .Drained(group = empty_group, empty = empty) {
                 puts(text = "no seat is live");
-                driver.close_group(at = gc, F = echo, n = 1, group = empty_group, empty = empty);
+                driver.close_group(F = echo, n = 1, at = gc, group = empty_group, empty = empty);
                 open_heap();
                 memory.deallocate(at = gc, allocation = cell_alloc);
                 close_heap();
@@ -109,17 +109,17 @@ drain = async function (
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = ring).made else { .None { .Error(reason = exit(status = 1)) } };
     .Some(value = (at = gc, allocation = owned)) = memory.allocate(T = GroupCell(echo, 1)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    (group = opened) = driver.open_group(at = gc, count = 1, F = echo, n = 1);
-    .Some(value = (at = first_root)) = memory.allocate(T = TaskCell(spawn_one, (gc, opened = opened))).made else {
+    (group = opened) = driver.open_group(F = echo, n = 1, at = gc, count = 1);
+    .Some(value = (at = first_root)) = memory.allocate(T = TaskCell(spawn_one, (gc, opened))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = between)) = driver.block_on(fut = spawn_one(gc, opened = opened), at = first_root, rt = here, D = ring) else {
+    .Ok(value = (rt = between)) = driver.block_on(D = ring, fut = spawn_one(gc, opened), at = first_root, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     (got = (seat = s, group = spawned)) = memory.move_out(at = first_root.result.pointer);
@@ -132,10 +132,10 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
             .Error(reason = exit(status = 1))
         }
     };
-    .Some(value = (at = second_root)) = memory.allocate(T = TaskCell(drain, (gc, owned = owned, first = driver.reseat(driver.empty_seats(1, A = echo.Arguments), placed, .Some(value = (x = 21))), started = spawned))).made else {
+    .Some(value = (at = second_root)) = memory.allocate(T = TaskCell(drain, (gc, owned, first = driver.reseat(driver.empty_seats(1), placed, .Some(value = (x = 21))), started = spawned))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = again)) = driver.block_on(fut = drain(gc, owned = owned, first = driver.reseat(driver.empty_seats(1, A = echo.Arguments), placed, .Some(value = (x = 21))), started = spawned), at = second_root, rt = between, D = ring) else {
+    .Ok(value = (rt = again)) = driver.block_on(D = ring, fut = drain(gc, owned, first = driver.reseat(driver.empty_seats(1, A = echo.Arguments), placed, .Some(value = (x = 21))), started = spawned), at = second_root, rt = between) else {
         .Error(reason) { .Error(reason) }
     };
     match second_root.result == 21 {

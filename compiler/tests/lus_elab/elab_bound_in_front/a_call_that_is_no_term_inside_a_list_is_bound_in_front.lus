@@ -1,8 +1,8 @@
 memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
 (Event, Host, Text, puts) = std.effects;
-public external tick: function (done: List(Event), host: Host(done)) -> (value: u64, host: Host(append(_, done)));
-public both = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), value: u64) {
+public external tick: function (done: List(Event) = _, host: Host(done) = _) -> (value: u64, host: Host(append(_, done)));
+public both = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)) = _, value: u64) {
     pair: Array(u64, 2) = [tick().value, 2];
     same: Array(u64, 2) = [tick().value; 2];
     (value = pair[0])

@@ -5,7 +5,7 @@ invariant = std.invariant;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
 (SequentialCell, Seen, View, In) = std.atomic;
 Inside = function (at: Pointer(u64), id: Name) -> tracked Type {
-    (value: ghost u64, cell: SequentialCell(at, id, value))
+    (value: ghost u64, cell: SequentialCell(at, id, value) = _)
 };
 
 read = function (
@@ -20,7 +20,7 @@ read = function (
 ) -> (got: u64, first, second, seen, mask) {
     (inside = (value = far)) = invariant.open(handle = wide, above = above);
     (inside = (value = near)) = invariant.open(handle = narrow);
-    (got, seen = lent, saw = here) = atomic.sequential_load(at = a, saw = saw);
+    (got, seen = lent, saw = here) = atomic.sequential_load(at = a, saw);
     invariant.close(handle = narrow, inside = (value = near));
     invariant.close(handle = wide, inside = (value = far));
     atomic.at_elimination(saw = here, kept = lent);

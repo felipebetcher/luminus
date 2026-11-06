@@ -3,5 +3,5 @@
 (ThreadId, Token, Bound, Mask, Invariant, Wrap, Both, keep, make) = std.invariant;
 fact = tracked function (t: ThreadId, held: Invariant(Mask(t, .At(9)), 9))
     -> (held: Invariant(Mask(t, .At(9)), 9)) {
-    keep(level = 1, held = held)
+    keep(level = 1, held)
 };

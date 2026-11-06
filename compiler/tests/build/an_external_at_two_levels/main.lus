@@ -7,8 +7,8 @@
 
 external same: ghost function (T: Type = _, value: T) -> T;
 
-again: ghost function (T: Type = _, value: T) -> T = same(same, T = ghost function (T: Type = _, value: T) -> T);
+again: ghost function (T: Type = _, value: T) -> T = same(same);
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     puts(text = "an external at two levels");
 };

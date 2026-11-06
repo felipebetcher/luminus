@@ -6,19 +6,19 @@ memory = std.memory;
 (Pointer, Access, Allocation, Heap, Part, heap) = std.memory;
 
 public Mine = tracked type (T: Type = _, at: Pointer(T), part: Part) {
-    Mine(allocation: Allocation(at, by = heap, part = part)),
+    Mine(allocation: Allocation(at, by = heap, part = part) = _),
 };
 
-public hand_out = function (T: linear Type, state: Heap)
-    -> (state, made: Option((at: Pointer(T), access: Access(at, .Uninitialized), allocation: Mine(at, 1)))) {
-    .Some(value = (at)) = memory.allocate(T = T).made else {
+public hand_out = function (T: linear Type, state: Heap = _)
+    -> (state = _, made: Option((at: Pointer(T), access: Access(at, .Uninitialized) = _, allocation: Mine(at, 1)))) {
+    .Some(value = (at)) = memory.allocate(T).made else {
         .None { (made = .None) }
     };
     (made = .Some(value = (at, allocation = .Mine)))
 };
 
-public take_back = function (T: linear Type, state: Heap, at: Pointer(T), access: Access(at, .Uninitialized), allocation: Mine(at, 1))
-    -> (state) {
+public take_back = function (T: linear Type = _, state: Heap = _, at: Pointer(T), access: Access(at, .Uninitialized) = _, allocation: Mine(at, 1) = _)
+    -> (state = _) {
     .Mine = allocation;
     memory.deallocate(at);
 };

@@ -1,4 +1,4 @@
-public external small: ghost function (i: u64, m: Natural) -> i < m;
+public external small: function (i: u64, m: Natural) -> i < m;
 public external use_it: function (i: u64) -> u64;
 public probe = function (i: u64) -> u64 {
     known = small(i, _);

@@ -1,8 +1,8 @@
 (Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
-apply = function (f: tracked function (token: Token) -> (token), token: Token) -> (token) {
+apply = function (f: tracked function (token: Token = _) -> (token), token: Token) -> (token) {
     (token = f(token = token).token)
 };
 uses = function (token: Token) -> (token) {
-    (token = back) = apply(f = function (token = inside) { (token = inside) }, token = token);
+    (token = back) = apply(f = function (token = inside) { (token = inside) }, token);
     (token = back)
 };

@@ -13,7 +13,7 @@ public external read: function (
     content: Content(T),
     part: Part,
     full: Full(content),
-    access: Access(at, content, part),
+    access: Access(at, content, part = part),
 ) -> (got: T, same: .Initialized(got) == content, access);
 public external move_out: function (
     T: linear Type,
@@ -29,14 +29,14 @@ public external heap: Region;
 public external Heap: tracked Type;
 public external Allocation: function (T: Type = _, at: Pointer(T), by: Region = heap, part: Part = 1)
     -> tracked Type;
-public external allocate: function (T: linear Type, state: Heap)
+public external allocate: function (T: linear Type, state: Heap = _)
     -> (state, made: Option((at: Pointer(T), access: Access(at, .Uninitialized), allocation: Allocation(at))));
 public external deallocate: function (
-    T: linear Type,
-    state: Heap,
+    T: linear Type = _,
+    state: Heap = _,
     at: Pointer(T),
-    access: Access(at, .Uninitialized),
-    allocation: Allocation(at),
+    access: Access(at, .Uninitialized) = _,
+    allocation: Allocation(at) = _,
 ) -> (state);
 public external forget: tracked function (
     T: free Type,
@@ -45,9 +45,9 @@ public external forget: tracked function (
     access: Access(at, content),
 ) -> (access: Access(at, .Uninitialized));
 public external freeze: tracked function (
-    T: Type,
+    T: Type = _,
     at: Pointer(T),
-    content: Content(T),
-    part: Part,
-    access: Access(at, content, part),
+    content: Content(T) = _,
+    part: Part = _,
+    access: Access(at, content, part = part) = _,
 ) -> Frozen(at, content);

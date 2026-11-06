@@ -2,5 +2,5 @@
 (u64) = std.machine;
 (ThreadId, Token, Bound, Mask, Invariant, Wrap, Both, keep, make) = std.invariant;
 bad = tracked function (held: Token) -> (held: Token) {
-    keep(level = 0, held = held)
+    keep(level = 0, held)
 };

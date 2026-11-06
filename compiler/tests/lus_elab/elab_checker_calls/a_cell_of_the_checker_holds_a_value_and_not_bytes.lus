@@ -2,7 +2,7 @@ memory = std.memory;
 
 cast = function () -> constant u64 {
     cell: u64 = 7;
-    other = memory.retype(at = cell.pointer, U = u64);
+    other = memory.retype(U = u64, at = cell.pointer);
     7
 };
 

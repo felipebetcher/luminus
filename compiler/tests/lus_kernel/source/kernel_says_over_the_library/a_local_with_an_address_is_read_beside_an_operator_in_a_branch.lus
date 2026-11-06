@@ -1,6 +1,6 @@
 (Pointer, Access) = std.memory;
 public external pass: function (v: u64, w: u64) -> u64;
-public external touch: function (at: Pointer(u64), old: ghost u64, access: Access(at, old))
+public external touch: function (at: Pointer(u64), old: ghost u64 = _, access: Access(at, old) = _)
     -> (access: Access(at, old));
 public demo = function (n: u64, x: u64) -> u64 {
     touch(at = x.pointer);

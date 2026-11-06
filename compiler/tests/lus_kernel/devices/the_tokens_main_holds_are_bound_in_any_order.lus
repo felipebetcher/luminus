@@ -3,5 +3,5 @@
 (Pointer) = std.memory;
 (Device) = std.device;
 public external UART0: Pointer(u64);
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+public main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
 };

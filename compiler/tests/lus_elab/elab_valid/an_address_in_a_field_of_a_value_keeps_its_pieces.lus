@@ -8,4 +8,4 @@ public Held = type (at: Pointer(u64)) { public Held(n: u64, access: Access(at, .
 public Shape = type { public Dot, public Line(length: u8), public Box(width: u32, height: u32), };
 public Link = type { public Null, public At(at: Pointer(u64)), };
 public Checked = type { public Sure(n: u8, small: natural(n) < 10), public Not, };
-public proof = function (item: (count: u64, next: Pointer(u64))) -> (n: u8, valid: Valid((length: u64, link: Pointer(u8)), bytes.to_bytes(item))) { (n = 0) };
+public proof = function (item: (count: u64, next: Pointer(u64))) -> (n: u8, valid: Valid((length: u64, link: Pointer(u8)), bytes.to_bytes(item)) = _) { (n = 0) };

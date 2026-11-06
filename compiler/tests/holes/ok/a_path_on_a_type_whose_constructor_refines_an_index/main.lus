@@ -5,7 +5,7 @@
 // it fixes at the fields as they are then.
 
 public Reply = type (asked: Natural) {
-    public Reply(k: Natural, count: u64, small: natural(count) < 10): Self(.Successor(k)),
+    public Reply(k: Natural, count: u64, small: natural(count) < 10 = _): Self(.Successor(k)),
 };
 
 public Ticket = linear type { public Ticket(serial: u64) };
@@ -50,6 +50,6 @@ public filled_of = function (T: Type = _, content: Content(T) = _, full: Full(co
 // and a path reads its field there too.
 public cast_count = function (k: Natural, b: Natural, count: u64, small: natural(count) < 10, same: .Successor(k) == b)
     -> u64 {
-    reply: Reply(b) = cast(value = .Reply(count, k = k), Family = function (x: Natural) -> Type { Reply(x) }, equal = same);
+    reply: Reply(b) = cast(Family = function (x: Natural) -> Type { Reply(x) }, value = .Reply(k, count), equal = same);
     reply.count
 };

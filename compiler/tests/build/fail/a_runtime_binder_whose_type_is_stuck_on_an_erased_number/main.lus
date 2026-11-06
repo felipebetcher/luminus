@@ -18,5 +18,5 @@ widen = function (n: Natural, x: Slot(n)) -> u64 { 0 };   //~ ERROR LUS6002
 
 public main = function (host: Host(.Nil)) -> Exited {
     small: u8 = byte_in();
-    exit(status = widen(x = small, n = 0))
+    exit(status = widen(n = 0, x = small))
 };

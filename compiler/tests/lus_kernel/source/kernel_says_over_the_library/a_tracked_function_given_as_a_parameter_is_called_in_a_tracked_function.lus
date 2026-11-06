@@ -1,5 +1,5 @@
 step = tracked function (S: tracked Type, change: tracked function (n: Natural) -> Unit) -> Unit { change(n = 3) };
 give = tracked function (S: tracked Type, P: tracked Type, held: S,
-    change: tracked function (state: S) -> (post: P)) -> (post: P) {
+    change: tracked function (state: S) -> (post: P)) -> (post: P = _) {
     change(state = held);
 };

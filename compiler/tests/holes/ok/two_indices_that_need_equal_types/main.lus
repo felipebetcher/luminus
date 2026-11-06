@@ -23,5 +23,5 @@ public probe = function (
     second: b == d,
     s: Span(a, b),
 ) -> u64 {
-    width_of(s, c = c, d = d)
+    width_of(c, d, s)
 };

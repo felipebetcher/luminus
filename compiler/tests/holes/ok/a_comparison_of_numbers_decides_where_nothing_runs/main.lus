@@ -14,7 +14,7 @@ Holds = function (P: proposition Type = _, decision: Decision(P)) -> proposition
     }
 };
 
-naturals = ghost function (m: Natural, n: Natural) -> Natural {
+naturals = function (m: Natural, n: Natural) -> Natural {
     three: Natural = 3;
     known: Holds(2 < three) = .Unit;
     match m < n {
@@ -37,7 +37,7 @@ naturals = ghost function (m: Natural, n: Natural) -> Natural {
     }
 };
 
-natural_equal = ghost function (m: Natural, n: Natural) -> Natural {
+natural_equal = function (m: Natural, n: Natural) -> Natural {
     match m == n {
         .Yes(proof = same) {
             fact: n <= m = _;
@@ -47,7 +47,7 @@ natural_equal = ghost function (m: Natural, n: Natural) -> Natural {
     }
 };
 
-integers = ghost function (x: Integer, y: Integer) -> Natural {
+integers = function (x: Integer, y: Integer) -> Natural {
     minus_one: Integer = -1;
     known: Holds(minus_one < 2) = .Unit;
     match x < y {
@@ -70,7 +70,7 @@ integers = ghost function (x: Integer, y: Integer) -> Natural {
     }
 };
 
-integer_equal = ghost function (x: Integer, y: Integer) -> Natural {
+integer_equal = function (x: Integer, y: Integer) -> Natural {
     match x == y {
         .Yes(proof = same) {
             fact: y <= x = _;
@@ -80,7 +80,7 @@ integer_equal = ghost function (x: Integer, y: Integer) -> Natural {
     }
 };
 
-parts = ghost function (p: Part, q: Part) -> Natural {
+parts = function (p: Part, q: Part) -> Natural {
     half: Part = 1/2;
     known: Holds(half < 1) = .Unit;
     match p < q {
@@ -103,7 +103,7 @@ parts = ghost function (p: Part, q: Part) -> Natural {
     }
 };
 
-part_equal = ghost function (p: Part, q: Part) -> Natural {
+part_equal = function (p: Part, q: Part) -> Natural {
     match p == q {
         .Yes(proof = same) {
             fact: q <= p = _;

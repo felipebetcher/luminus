@@ -7,10 +7,10 @@ public Bound = ghost type { public Top, public At(level: Natural) };
 public external Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;
 public external Opened: function (name: Name, kind: Kind, thread: ThreadId, bound: Bound)
     -> tracked Type;
-public external lower: tracked function (thread: ThreadId, mask: Mask(thread, .Top))
+public external lower: tracked function (thread: ThreadId = _, mask: Mask(thread, .Top) = _)
     -> (mask: Mask(thread, .At(.Zero)));
 public external create: tracked function (
     P: function (name: Name) -> tracked Type,
-    plain: function (name: Name) -> NoMask(P(name)),
-    token: Token,
+    plain: function (name: Name) -> NoMask(P(name)) = _,
+    token: Token = _,
 ) -> (token: Token);

@@ -12,19 +12,19 @@ memory = std.memory;
 
 // Two fields hold `content`, and the type of `access` names it.
 twice = function (room: Pointer(Array(u8, 4)), content: ghost Array(u8, 4), access: Access(room, content)) -> (access: Access(room, content)) {
-    both: (one: ghost Array(u8, 4), two: ghost Array(u8, 4), access: Access(room, one)) = (one = content, two = content, access = access);
+    both: (one: ghost Array(u8, 4), two: ghost Array(u8, 4), access: Access(room, one)) = (one = content, two = content, access);
     (one = x, two = y, access = a) = both;
     (access = a)
 };
 
 // `bytes` holds `natural(n)`, which the type of `cells` names.
 expression = function (n: u64, cells: Array(u8, n)) -> u64 {
-    held: (bytes: Natural, cells: Array(u8, bytes)) = (cells, bytes = n);
+    held: (bytes: Natural, cells: Array(u8, bytes)) = (bytes = n, cells);
     n
 };
 
 // The first count, read where the program runs.
-start = memory.static(value = 22, T = u64);
+start = memory.static(T = u64, value = 22);
 
 // `at` holds `pair.n`, and the type of `below` names it.
 held = function (start: u64) -> u64 {
@@ -53,7 +53,7 @@ named = function (start: u64) -> u64 {
     wrapping_sum(a = stop, b = c).sum
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     match held(start = start.dereference) == 7 {
         .Yes { puts(text = "the held loop stopped on 7"); }
         .No { puts(text = "the held loop stopped on another count"); }

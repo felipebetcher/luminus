@@ -33,7 +33,7 @@ twice = function (
     stake: Stake(name, _),
     seen: Seen(at, id, _),
     mask: Mask(thread, bound),
-) -> (stake, seen, mask) {
+) -> (stake = _, seen = _, mask = _) {
     match flag {
         .Yes {
 (saw = start) = atomic.in_none();

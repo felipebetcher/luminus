@@ -2,7 +2,7 @@
 Ops = free type { Ops(run: function (x: u64) -> u64) };
 burn = function (x: u64) -> u64 {
     (token = made) = make();
-    spend(x, token = made)
+    spend(token = made, x)
 };
 calm = function (x: u64) -> u64 { x };
 burned: Ops = .Ops(run = burn);

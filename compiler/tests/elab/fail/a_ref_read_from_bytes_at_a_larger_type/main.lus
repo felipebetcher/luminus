@@ -20,7 +20,7 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     slot: Pointer(Byte) = high;
     raw = bytes.bytes_of(at = slot.pointer);
     (number = seen) = memory.expose(at = raw);
-    other = bytes.value_at(raw, T = Pointer(Pair));
+    other = bytes.value_at(T = Pointer(Pair), raw);
     pair = other.dereference;   //~ ERROR LUS3005
     second = pair.second.pointer;
     link: Option(Pointer(u64)) = .Some(value = second);

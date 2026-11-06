@@ -2,8 +2,8 @@ public Bounded = type (limit: Natural) {
     public Bounded(value: u64, value_ok: value <= limit),
 };
 
-public external lemma: function (n: u64, limit: Natural, small: natural(n) < .Successor(limit)) -> u64;
+public external lemma: function (n: u64, limit: Natural, small: natural(n) < .Successor(limit) = _) -> u64;
 
 public use_it = function (limit: Natural, box: Bounded(limit)) -> u64 {
-    lemma(n = box.value, limit = limit)
+    lemma(n = box.value, limit)
 };

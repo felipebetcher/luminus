@@ -7,11 +7,11 @@
 shrinks = function (
     n: u64,
     handles_are_positive: 0 < natural(n),
-    smaller: half(n) < n,
+    smaller: half(n) < n = _,
 ) -> u64 {
     n
 };
 
 public probe = function (n: u64, handles_are_positive: 0 < natural(n)) -> u64 {
-    shrinks(n, handles_are_positive = handles_are_positive)
+    shrinks(n, handles_are_positive)
 };

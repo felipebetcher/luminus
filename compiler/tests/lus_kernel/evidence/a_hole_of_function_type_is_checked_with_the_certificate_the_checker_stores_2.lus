@@ -1,7 +1,7 @@
-use_it = function (a: Natural, b: Natural, f: function (c: Natural) -> a <= a + c, x: u64) -> u64 {
+use_it = function (a: Natural, b: Natural, f: function (c: Natural) -> a <= a + c = _, x: u64) -> u64 {
     0
 };
 
 public probe = function (a: Natural, b: Natural, x: u64) -> u64 {
-    use_it(x, a = a, b = b)
+    use_it(a, b, x)
 };

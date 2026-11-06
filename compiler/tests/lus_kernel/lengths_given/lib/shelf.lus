@@ -1,6 +1,6 @@
 (Region, heap) = std.memory;
 public Keeper = free type (id: Region) {
-    public Keeper(State: tracked Type, touch: function (state: State, x: u64) -> (state, got: u64)),
+    public Keeper(State: tracked Type = _, touch: function (state: State, x: u64) -> (state, got: u64)),
 };
 public external Plain: tracked Type;
 public external plain_touch: function (state: Plain, x: u64) -> (state, got: u64);

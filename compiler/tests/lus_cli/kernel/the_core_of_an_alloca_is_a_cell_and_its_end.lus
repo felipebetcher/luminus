@@ -1,5 +1,5 @@
 (alloca) = std.memory;
 public bound = function (n: u64) -> u64 {
-    (at, access) = alloca(count = n, T = u64);
+    (at, access) = alloca(T = u64, count = n);
     n
 };

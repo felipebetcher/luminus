@@ -2,10 +2,10 @@ memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
 (Event, Host, Text, puts) = std.effects;
 public Point = type { Point(x: u64, y: u64) };
-public seven = function (at: Pointer(u64), old: ghost u64, access: Access(at, old)) -> (access: Access(at, 7)) {
+public seven = function (at: Pointer(u64), old: ghost u64 = _, access: Access(at, old) = _) -> (access: Access(at, 7) = _) {
     mutable at.dereference = 7;
 };
 public caller = function (p: Pointer(Point), old: ghost Point, access: Access(p, old))
-    -> (access: Access(p, .Point(x = 7, y = old.y))) {
+    -> (access: Access(p, .Point(x = 7, y = old.y)) = _) {
     seven(at = p.x.pointer);
 };

@@ -6,7 +6,7 @@ make = function (n: u64) -> Flag {
         .No { .down }
     }
 };
-spend = function (done: List(Event), host: Host(done), flag: Flag) -> (host: Host(append(_, done))) {
+spend = function (done: List(Event) = _, host: Host(done) = _, flag: Flag) -> (host: Host(append(_, done)) = _) {
     match flag {
         .up { puts(text = "up"); }
         .down { puts(text = "down"); }
@@ -15,7 +15,7 @@ spend = function (done: List(Event), host: Host(done), flag: Flag) -> (host: Hos
 pick = function (n: u64) -> Option(Flag) {
     .Some(value = make(n))
 };
-run = function (done: List(Event), host: Host(done), n: u64) -> (host: Host(append(_, done))) {
+run = function (done: List(Event), host: Host(done), n: u64) -> (host: Host(append(_, done)) = _) {
     held = pick(n);
     match held {
         .Some(value = flag) { spend(flag); }

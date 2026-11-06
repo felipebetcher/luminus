@@ -2,17 +2,17 @@
 (u64) = std.machine;
 (ThreadId, Token, Bound, Mask, Invariant, Wrap, Both, keep, make) = std.invariant;
 none = tracked function (held: Token) -> (held: Token) {
-    keep(level = 1, held = held)
+    keep(level = 1, held)
 };
 mask = tracked function (t: ThreadId, held: Mask(t, .At(2))) -> (held: Mask(t, .At(2))) {
-    keep(level = 3, held = held)
+    keep(level = 3, held)
 };
 former = tracked function (t: ThreadId, held: Wrap(Mask(t, .At(2)))) -> (held: Wrap(Mask(t, .At(2)))) {
-    keep(level = 3, held = held)
+    keep(level = 3, held)
 };
 fields = tracked function (t: ThreadId, held: Both(t)) -> (held: Both(t)) {
-    keep(level = 3, held = held)
+    keep(level = 3, held)
 };
 bound = tracked function (t: ThreadId, n: Natural, held: Mask(t, .At(n))) -> (held: Mask(t, .At(n))) {
-    keep(level = .Successor(n), held = held)
+    keep(level = .Successor(n), held)
 };

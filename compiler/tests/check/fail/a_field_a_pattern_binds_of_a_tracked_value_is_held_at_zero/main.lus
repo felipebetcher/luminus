@@ -5,7 +5,7 @@
 
 (Pointer, Access) = std.memory;
 
-public Entry = type { public Entry(n: u64, at: Pointer(u64), v: ghost u64, access: Access(at, .Initialized(v))) };
+public Entry = type { public Entry(n: u64, at: Pointer(u64), v: ghost u64 = _, access: Access(at, .Initialized(v)) = _) };
 
 public f = function (e: tracked Entry) -> (got: u64, e: tracked Entry) {
     .Entry(n, at) = e;

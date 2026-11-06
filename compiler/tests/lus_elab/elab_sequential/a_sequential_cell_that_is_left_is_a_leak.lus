@@ -4,7 +4,7 @@ invariant = std.invariant;
 (Pointer, Part, Access) = std.memory;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
 (SequentialCell, Seen, View, In) = std.atomic;
-drop = tracked function (at: Pointer(u64), access: Access(at, 0)) -> (id: Name, seen: Seen(at, id, 1)) {
+drop = tracked function (at: Pointer(u64), access: Access(at, 0)) -> (id: Name, seen: Seen(at, id, 1) = _) {
     (id = made) = atomic.sequential_share(at);
     (id = made)
 };

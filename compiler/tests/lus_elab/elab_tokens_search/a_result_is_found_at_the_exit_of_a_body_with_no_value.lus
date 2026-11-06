@@ -1,7 +1,7 @@
 (Token, Other, Stake, make, make_other, take, both, spend, keep, pass, stake, claim, Pair, take_pair, Holds, take_holds, Sealed, seal, take_sealed, say, open, close, decide, known, claim_next, Deal, stash, settle, unpair, Seat, sit_next, with, swap, hold, Frozen, freeze, peek) = std.tokens;
 (one) = std.machine;
-renew = function (token: Token) -> (token) {
+renew = function (token: Token) -> (token = _) {
     take();
     make();
 };
-as_it_was = tracked function (token: Token, other: Other) -> (other, token) { };
+as_it_was = tracked function (token: Token, other: Other) -> (other = _, token = _) { };

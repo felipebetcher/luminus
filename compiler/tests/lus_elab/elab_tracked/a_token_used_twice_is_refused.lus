@@ -1,5 +1,5 @@
 (Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
 twice = function (token: Token) -> (token) {
-    take(token = token);
+    take(token);
     (token)
 };

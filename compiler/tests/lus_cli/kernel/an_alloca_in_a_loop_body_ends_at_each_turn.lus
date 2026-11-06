@@ -1,7 +1,7 @@
 (alloca) = std.memory;
 public turns = function (k: u64) -> u64 {
     loop (i: u64 = k) unbounded {
-        alloca(count = 4, T = u64);
+        alloca(T = u64, count = 4);
         self(i)
     }
 };

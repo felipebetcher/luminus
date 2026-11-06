@@ -1,3 +1,3 @@
 (Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
-external once: function (T: Type, x: linear T) -> u64;
+external once: function (T: Type = _, x: linear T) -> u64;
 token = function (t: Token) -> u64 { once(x = t) };

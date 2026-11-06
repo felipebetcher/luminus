@@ -6,6 +6,6 @@ device = std.device;
 public external UART0: Pointer(u64);
 public Point = type { public Point(x: u32, y: u16, z: u8) };
 public external BUF: Pointer(Array(Point, 1000));
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+public main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     got = device.read(at = BUF).got;
 };

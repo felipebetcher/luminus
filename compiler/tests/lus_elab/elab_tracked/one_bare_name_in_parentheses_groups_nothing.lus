@@ -1,2 +1,2 @@
 (Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
-group = function (x: u64) -> u64 { (x) };
+group = function (x: u64) -> u64 { { x } };

@@ -11,5 +11,5 @@ finish = function (cell: u64, name: Name, level: Natural, thread: ThreadId, boun
     (value = found, inside = read) = load(at = cell, inside = held);
     (inside = after) = store(at = cell, value = found, inside = read);
     (mask = back) = close(handle = shared, opened = key, inside = after, mask = low);
-    (value = found, mask = back, top = top)
+    (value = found, mask = back, top)
 };

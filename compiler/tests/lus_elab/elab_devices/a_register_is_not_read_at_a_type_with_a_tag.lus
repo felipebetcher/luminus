@@ -6,6 +6,6 @@ device = std.device;
 public external UART0: Pointer(u64);
 public Shape = type { Dot, Line(length: u8) };
 public external SHAPE: Pointer(Shape);
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+public main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     shape = device.read(at = SHAPE).got;
 };

@@ -4,5 +4,5 @@ public width_of = function (c: Natural, d: Natural, s: Span(c, d)) -> u64 {
     s.width
 };
 public probe = function (a: Natural, b: Natural, flag: Option(u64), s: Span(a + b, b)) -> u64 {
-    width_of(s = match flag { .None { s } .Some(value) { s } }, c = b + a, d = b)
+    width_of(c = b + a, d = b, s = match flag { .None { s } .Some(value) { s } })
 };

@@ -3,9 +3,9 @@ memory = std.memory;
 (Event, Host, Text, puts) = std.effects;
 public Point = type { Point(x: u64, y: u64) };
 (Device) = std.device;
-public Keeper = type (reg: Pointer(u64)) { Keeper(count: u64, device: Device(reg, 1/2)) };
+public Keeper = type (reg: Pointer(u64)) { Keeper(count: u64, device: Device(reg, part = 1/2)) };
 public get = function (reg: Pointer(u64), k: Pointer(Keeper(reg)), old: ghost Keeper(reg),
-    read: Access(k, old, 1/2)) -> (got: u64, read) {
+    read: Access(k, old, part = 1/2)) -> (got: u64, read = _) {
     value = k.count;
     (got = value)
 };

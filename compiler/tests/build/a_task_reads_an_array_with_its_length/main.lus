@@ -19,7 +19,7 @@ system = std.system;
 short: Duration = 1000000;
 
 // The instant `duration` from now, or never where the clock fails.
-wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+wake_at = function (done: List(Event) = _, host: Host(done) = _, duration: Duration) -> (host: Host(append(_, done)) = _, until: Instant) {
     .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
     (until = system.after(now, duration))
 };
@@ -36,20 +36,20 @@ length_field_counts_items = async function (n: Natural, values: Pointer(Array(u6
 };
 
 count_four = function (
-    instance: Name,
-    thread: ThreadId,
+    instance: Name = _,
+    thread: ThreadId = _,
     rt: Loop(inline, instance, thread),
     values: Pointer(Array(u64, 4)),
-    root: Mask(thread, .Top),
-    may: Blocking,
-    heap: Heap,
-    done: List(Event),
-    host: Host(done),
-) -> Result((rt: Loop(inline, instance, thread), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))), Exited) {
-    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(length_field_counts_items, (values, count = 4, n = 4, count_ok = .Reflexivity))).made else {
+    root: Mask(thread, .Top) = _,
+    may: Blocking = _,
+    heap: Heap = _,
+    done: List(Event) = _,
+    host: Host(done) = _,
+) -> Result((rt: Loop(inline, instance, thread), root: Mask(thread, .Top) = _, may: Blocking = _, heap: Heap = _, host: Host(append(_, done)) = _), Exited) {
+    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(length_field_counts_items, (n = 4, values, count = 4, count_ok = .Reflexivity))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = again)) = driver.block_on(fut = length_field_counts_items(values, count = 4, n = 4, count_ok = .Reflexivity), at = cell, rt, D = inline) else {
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut = length_field_counts_items(n = 4, values, count = 4, count_ok = .Reflexivity), at = cell, rt) else {
         .Error(reason) { .Error(reason) }
     };
     match cell.result.count == 4 {
@@ -60,7 +60,7 @@ count_four = function (
     .Ok(value = (rt = again))
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     data: Array(u64, 4) = [3, 9, 4, 1];
     .Some(value = (rt = here)) = driver.open(D = inline).made else {

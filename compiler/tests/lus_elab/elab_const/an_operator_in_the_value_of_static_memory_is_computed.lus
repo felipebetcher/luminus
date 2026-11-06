@@ -1,4 +1,4 @@
 memory = std.memory;
 k: u64 = 4000;
-public a = memory.static(value = k + 96, T = u64);
-public b = memory.static(value = constant { k + 96 }, T = u64);
+public a = memory.static(T = u64, value = k + 96);
+public b = memory.static(T = u64 }, value = constant { k + 96);

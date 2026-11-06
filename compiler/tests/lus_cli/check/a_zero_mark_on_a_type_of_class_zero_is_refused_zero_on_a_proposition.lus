@@ -1,1 +1,1 @@
-public f = function (x: u64, small: ghost { natural(x) < 9 }) -> u64 { x };
+public f = function (x: u64, small: natural(x) < 9 }) -> u64 { x };

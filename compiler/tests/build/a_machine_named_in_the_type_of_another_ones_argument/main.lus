@@ -15,12 +15,12 @@ echo = async function (x: u64) -> u64 { x };
 
 outer = async function (other: Pointer(TaskCell(echo, (x = 1)))) -> u64 { 2 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
     .Some(value = (at = child)) = memory.allocate(T = TaskCell(echo, (x = 1))).made else { .None { .Error(reason = exit(status = 1)) } };
     .Some(value = (at = root)) = memory.allocate(T = TaskCell(outer, (other = child))).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Ok(value = (rt = again)) = driver.block_on(fut = outer(other = child), at = root, rt = here, D = inline) else {
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut = outer(other = child), at = root, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     match root.result == 2 {

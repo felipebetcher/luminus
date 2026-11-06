@@ -3,7 +3,7 @@ memory = std.memory;
 (Event, Host, Text, puts) = std.effects;
 public Point = type { Point(x: u64, y: u64) };
 public get = function (p: Pointer(Point), q: Pointer(Point), old: ghost Point, same: Equal(q, p), access: Access(p, old))
-    -> (got: u64, access: Access(p, old)) {
+    -> (got: u64, access: Access(p, old) = _) {
     value = q.x;
     (got = value)
 };

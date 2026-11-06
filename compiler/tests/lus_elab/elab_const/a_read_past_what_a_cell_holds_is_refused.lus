@@ -4,4 +4,4 @@ f = function () -> constant u64 {
     v = cells[4];
     v
 };
-k = f();
+k = constant f();

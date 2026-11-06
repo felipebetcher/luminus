@@ -5,7 +5,7 @@ public Shelf = type (T: free Type, items: List(T)) {
     public Shelf(count: u64, length_ok: count == length(items)),
 };
 public external peek: function (
-    vector: Pointer(Shelf(T = u64)),
+    vector: Pointer(Shelf(u64)),
     held: ghost Shelf(T = u64),
     part: Part,
     read: Access(vector, held, part),

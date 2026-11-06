@@ -6,7 +6,7 @@ Block = type { Block(status: u32, data: u64) };
 
 external BLOCK: Pointer(Block);
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     first = device.read(at = BLOCK.status.pointer).got;
     second = device.read(at = BLOCK.data.pointer).got;
     device.write(at = BLOCK.status.pointer, value = 3);

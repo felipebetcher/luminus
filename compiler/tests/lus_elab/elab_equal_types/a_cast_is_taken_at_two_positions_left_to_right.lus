@@ -4,5 +4,5 @@ public width_of = function (c: Natural, d: Natural, s: Span(c, d)) -> u64 {
     s.width
 };
 public probe = function (a: Natural, b: Natural, s: Span(a + b, a + b)) -> u64 {
-    width_of(s, c = b + a, d = b + a)
+    width_of(c = b + a, d = b + a, s)
 };

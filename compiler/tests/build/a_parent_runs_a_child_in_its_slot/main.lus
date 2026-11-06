@@ -22,7 +22,7 @@ system = std.system;
 short: Duration = 1000000;
 
 // The instant `duration` from now, or never where the clock fails.
-wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+wake_at = function (done: List(Event) = _, host: Host(done) = _, duration: Duration) -> (host: Host(append(_, done)) = _, until: Instant) {
     .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
     (until = system.after(now, duration))
 };
@@ -91,7 +91,7 @@ parent_access = function (arguments: ghost PArgs, at: Pointer(Frame(PState, Kids
 };
 
 parent_start = function (arguments: PArgs, at: Pointer(Frame(PState, Kids0)), cell: Access(at.state.pointer, .Uninitialized), empty: Access(at.slots.pointer, .Uninitialized))
-    -> (state: ghost PState, filled: Filled(state), fresh: parent_awaiting(arguments, at, state) == .None, slots: parent_access(arguments, at, state)) {
+    -> (state: ghost PState, filled: Filled(state) = _, fresh: parent_awaiting(arguments, at, state) == .None, slots: parent_access(arguments, at, state)) {
     (access = written) = memory.write(at = at.state.pointer, value = .PStart);
     (state = .PStart, fresh = .Reflexivity, slots = (cell = written, slots = empty))
 };
@@ -109,11 +109,11 @@ parent_step = function (
     root: Mask(thread, .Top),
 ) -> Result(
     (
-        host: Host(append(_, done)),
+        host: Host(append(_, done)) = _,
         next: Step,
         after: ghost PState,
-        own: AfterOf(parent_state, parent_output, parent_slots, parent_awaiting, parent_access, arguments, at, out, next, after),
-        root: Mask(thread, .Top),
+        own: AfterOf(parent_state, parent_output, parent_slots, parent_awaiting, parent_access, arguments, at, out, next, after) = _,
+        root: Mask(thread, .Top) = _,
     ),
     Exited,
 ) {
@@ -124,22 +124,22 @@ parent_step = function (
             .Reflexivity = read;
             .Start = got else { .Replied(same = same) { match same { } } };
             child: Pointer(Slot(naps, .Arguments)) = at.slots.c0.pointer;
-            (state = first, filled = whole, fresh = none, slots = held) = driver.start_machine(arguments = .Arguments, at = child.frame.pointer, F = naps);
+            (state = first, filled = whole, fresh = none, slots = held) = driver.start_machine(F = naps, arguments = .Arguments, at = child.frame.pointer);
             .Ok(value = (next, after = a, own = left)) = driver.step_machine(
-                at = child.frame.pointer,
-                out = child.result.pointer,
-                got = .Start(none = none),
                 F = naps,
                 arguments = .Arguments,
+                at = child.frame.pointer,
+                out = child.result.pointer,
                 state = first,
-                own = (filled = whole, slots = held),
+                own = (slots = held, filled = whole),
+                got = .Start(none),
             ) else {
                 .Error(reason) { .Error(reason) }
             };
             match next {
                 .Wait(kind = k, box = b, operation = o, bound = d, access = asking) {
                     mutable at.state = .PAwait(s = a, w = .Asking(k, o, d, b));
-                    .Ok(value = (next = .Wait(kind = k, box = b, operation = o, bound = d, access = asking), after = .PAwait(s = a, w = .Asking(k, o, d, b))))
+                    .Ok(value = (next = .Wait(kind = k, box = b, access = asking), after = .PAwait(s = a, w = .Asking(k, o, d, b))))
                 }
                 .Done {
                     (got = r) = memory.move_out(at = child.result.pointer);
@@ -154,22 +154,22 @@ parent_step = function (
             .Reflexivity = read;
             child: Pointer(Slot(naps, .Arguments)) = at.slots.c0.pointer;
             (record = r_shell, slot = s_shell, frame = f_shell, result = c_result, kids = c_kids, asks = c_asks) = kids;
-            (got = woke) = driver.woken_as(got, same = c_asks);
+            (got = woke) = driver.woken_as(same = c_asks, got);
             .Ok(value = (next, after = a, own = left)) = driver.step_machine(
-                at = child.frame.pointer,
-                out = child.result.pointer,
-                got = woke,
                 F = naps,
                 arguments = .Arguments,
+                at = child.frame.pointer,
+                out = child.result.pointer,
                 state = s,
-                own = (result = c_result, slots = c_kids),
+                own = (slots = c_kids, result = c_result),
+                got = woke,
             ) else {
                 .Error(reason) { .Error(reason) }
             };
             match next {
                 .Wait(kind = k, box = b, operation = o, bound = d, access = asking) {
                     mutable at.state = .PAwait(s = a, w = .Asking(k, o, d, b));
-                    .Ok(value = (next = .Wait(kind = k, box = b, operation = o, bound = d, access = asking), after = .PAwait(s = a, w = .Asking(k, o, d, b))))
+                    .Ok(value = (next = .Wait(kind = k, box = b, access = asking), after = .PAwait(s = a, w = .Asking(k, o, d, b))))
                 }
                 .Done {
                     (got = r) = memory.move_out(at = child.result.pointer);
@@ -184,26 +184,26 @@ parent_step = function (
 };
 
 parent: Machine = .Machine(
-    start = parent_start,
-    step = parent_step,
     Arguments = PArgs,
     Output = parent_output,
     State = parent_state,
     Slots = parent_slots,
     Awaiting = parent_awaiting,
     SlotAccess = parent_access,
+    start = parent_start,
+    step = parent_step,
 );
 
 // ---- The program ------------------------------------------------------------
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
     none: PArgs = .PArgs;
     .Some(value = (at = cell)) = memory.allocate(T = TaskCell(parent, none)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = again)) = driver.block_on(fut = .Future(arguments = none, same = .Reflexivity), at = cell, rt = here, D = inline, F = parent, arguments = none) else {
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut = .Future(arguments = none, same = .Reflexivity), at = cell, rt = here, F = parent, arguments = none) else {
         .Error(reason) { .Error(reason) }
     };
     match cell.result == 2 {

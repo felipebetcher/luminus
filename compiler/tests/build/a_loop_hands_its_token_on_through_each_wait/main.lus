@@ -14,24 +14,24 @@ driver = std.driver;
 system = std.system;
 
 // The instant a millisecond from now, or never where the clock fails.
-soon = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), until: Instant) {
+soon = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)) = _, until: Instant) {
     .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
     (until = system.after(now, duration = 1000000))
 };
 
 // One less, still at most `top`.
-down = function (top: u64, left: u64, below: natural(left) <= natural(top), more: 0 < natural(left)) -> (left: u64, below: natural(left) <= natural(top)) {
+down = function (top: u64, left: u64, below: natural(left) <= natural(top), more: 0 < natural(left) = _) -> (left: u64, below: natural(left) <= natural(top) = _) {
     (left = left - 1)
 };
 
 waits = async function (file: Descriptor, top: u64, open: Open(file, .NonBlocking))
-    -> (left: u64, below: natural(left) <= natural(top), open: Open(file, .NonBlocking)) {
+    -> (left: u64, below: natural(left) <= natural(top) = _, open: Open(file, .NonBlocking)) {
     loop (left: u64 = top, below: natural(left) <= natural(top), ran: List(Event) = .Nil, host: Host(append(ran, done)), held: Open(file, .NonBlocking)) unbounded {
         .Yes = 0 < left else { .No { (left, open = held) } };
-        (left = next, below = under) = down(top, left, below = below);
+        (left = next, below = under) = down(top, left, below);
         (until) = soon();
         .Ready(result = got, open = back) =
-            driver.ready(file, interest = .Readable, bound = .Bound(until, shielded = .No), waits = .NonBlocking, open = held, nonblocking = .Unit).await;
+            driver.ready(file, waits = .NonBlocking, open = held, interest = .Readable, bound = .Bound(until, shielded = .No), nonblocking = .Unit).await;
         match got {
             .Ok { puts(text = "a connection came"); }
             .Error { puts(text = "a wait reached its deadline"); }
@@ -40,7 +40,7 @@ waits = async function (file: Descriptor, top: u64, open: Open(file, .NonBlockin
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Ok(value = .Opened(file = f, open = o)) =
         system.listen_tcp(at = .Endpoint(address = system.loopback, port = 0), backlog = 1, mode = .NonBlocking).result else {
@@ -50,7 +50,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Some(value = (at = cell)) = memory.allocate(T = TaskCell(waits, (file = f, top = 2, open = o))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = again)) = driver.block_on(fut = waits(file = f, top = 2, open = o), at = cell, rt = here, D = inline) else {
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut = waits(file = f, top = 2, open = o), at = cell, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     (got = (left = n, open = back)) = memory.move_out(at = cell.result.pointer);

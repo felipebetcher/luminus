@@ -3,7 +3,7 @@
 // a type error, since an instruction takes one width: a `u64` and a `u32`
 // given to one `T` are LUS2001. The marker is on the call.
 
-pick = function (T: free Type, a: T, b: T) -> T {
+pick = function (T: free Type = _, a: T, b: T) -> T {
     a
 };
 

@@ -5,7 +5,7 @@ device = std.device;
 (Device) = std.device;
 public external UART0: Pointer(u64);
 public external REGS: Pointer(Array(u64, 4));
-external keep: function (held: Device(REGS[3].pointer)) -> Unit;
+external keep: function (held: Device(REGS[3].pointer) = _) -> Unit;
 lose = function (held: Device(REGS)) -> (held) {
     keep();
 };

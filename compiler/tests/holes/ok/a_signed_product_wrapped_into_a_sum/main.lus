@@ -13,7 +13,7 @@ public f = function (
     i: u64,
     inside: i < n,
     x: i8,
-) -> (total: i8, read) {
+) -> (total: i8, read = _) {
     (product = s) = wrapping_product(a = x, b = 3);
     (sum = t) = wrapping_sum(a = s, b = values[i]);
     (total = t)

@@ -15,7 +15,7 @@ system = std.system;
 short: Duration = 1000000;
 
 // The instant `duration` from now, or never where the clock fails.
-wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+wake_at = function (done: List(Event) = _, host: Host(done) = _, duration: Duration) -> (host: Host(append(_, done)) = _, until: Instant) {
     .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
     (until = system.after(now, duration))
 };
@@ -45,13 +45,13 @@ parent = async function () -> u64 {
 
 // ---- The program ------------------------------------------------------------
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
     .Some(value = (at = cell)) = memory.allocate(T = TaskCell(parent, .Arguments)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = again)) = driver.block_on(fut = parent(), at = cell, rt = here, D = inline) else { .Error(reason) { .Error(reason) } };
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut = parent(), at = cell, rt = here) else { .Error(reason) { .Error(reason) } };
     match cell.result == 6 {
         .Yes { puts(text = "the parent gave 6"); }
         .No { puts(text = "the parent gave another result"); }

@@ -9,7 +9,7 @@
 group = function (n: Natural) -> Natural { natural_total_quotient(n + 63, 64) };
 
 external fill: function (
-    n: Natural,
+    n: Natural = _,
     at: Pointer(Array(u64, group(n))),
     table: Pointer(Array(u64, n)),
     spare: Pointer(Array(u64, group(n))),

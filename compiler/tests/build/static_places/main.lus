@@ -17,7 +17,7 @@ Pair = type {
     Pair(left: u64, right: u64),
 };
 
-cell = memory.static(value = .Pair(left = 5, right = 6), T = Pair);
+cell = memory.static(T = Pair, value = .Pair(left = 5, right = 6));
 table: Array(u64, 4) = [1, 2, 4, 8];
 pair: Pair = .Pair(left = 3, right = 4);
 

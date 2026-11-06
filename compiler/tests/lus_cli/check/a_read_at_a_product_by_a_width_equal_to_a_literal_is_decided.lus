@@ -12,6 +12,6 @@ get = function (
     i_ok: natural(i) < 128,
     k: u64,
     k_ok: natural(k) < 128,
-) -> (read_a, value: u64) {
+) -> (read_a = _, value: u64) {
     (value = left[i * dim + k])
 };

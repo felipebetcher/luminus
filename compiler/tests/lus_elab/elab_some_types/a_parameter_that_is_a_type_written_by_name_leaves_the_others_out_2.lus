@@ -1,6 +1,6 @@
 memory = std.memory;
 (Pointer, Part, Access, Region, heap, at_cell) = std.memory;
 (Shelf, Keeper, Rack, Seen, Tagged, Pool, Stack, Pair, Wrap, stir, odd) = std.shelf;
-public inside = function (wrap: Wrap(T = u64, n = .Zero)) -> u64 {
+public inside = function (wrap: Wrap(u64, .Zero)) -> u64 {
     wrap.inside
 };

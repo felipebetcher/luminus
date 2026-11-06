@@ -10,7 +10,7 @@ external show: function (T: free Type, x: T) -> u64;
 
 public main = function (host: Host(.Nil)) -> Exited {
     small: u8 = byte_in();
-    first = show(x = small, T = u8);
-    second = show(x = first, T = u64);   //~ ERROR LUS6006
+    first = show(T = u8, x = small);
+    second = show(T = u64, x = first);   //~ ERROR LUS6006
     exit(status = second)
 };

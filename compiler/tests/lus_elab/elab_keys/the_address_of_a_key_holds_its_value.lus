@@ -1,5 +1,5 @@
 (Pointer) = std.memory;
-public read = function (n: constant u64) -> (got: u64, same: got == n) {
+public read = function (n: constant u64) -> (got: u64, same: got == n = _) {
     p = n.pointer;
     (got = p.dereference)
 };

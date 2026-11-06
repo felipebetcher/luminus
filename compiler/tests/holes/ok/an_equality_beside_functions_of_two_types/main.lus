@@ -17,7 +17,7 @@ public sum = function (a: Natural, b: Natural) -> Natural {
     a + b
 };
 
-order = function (a: u64, b: u64, small: natural(a) <= natural(b)) -> u64 {
+order = function (a: u64, b: u64, small: natural(a) <= natural(b) = _) -> u64 {
     a
 };
 

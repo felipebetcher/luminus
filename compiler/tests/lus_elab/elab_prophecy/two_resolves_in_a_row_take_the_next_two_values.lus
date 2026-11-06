@@ -15,5 +15,5 @@ two = function (x: u64, y: u64) -> (
     (rest = later, same = other) = prophecy.resolve(value = y);
     prophecy.end();
     .Reflexivity = other;
-    (last = y, future = future, rest = later, told = one)
+    (last = y, future, rest = later, told = one)
 };

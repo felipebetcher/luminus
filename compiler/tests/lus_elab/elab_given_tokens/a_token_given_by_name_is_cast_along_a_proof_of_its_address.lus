@@ -1,12 +1,12 @@
 memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
 (Event, Host, Text, puts) = std.effects;
-public external take4: function (p: Pointer(u64), a: Access(p, .Initialized(4))) -> (a);
+public external take4: function (p: Pointer(u64), a: Access(p, .Initialized(4)) = _) -> (a);
 public named = function (base: Pointer(Array(u64, 2)), left: Pointer(u64), same: Equal(left, at_cell(base, 0)),
-                     a: Access(at_cell(base, 0), .Initialized(4))) -> (a: Access(left, .Initialized(4))) {
+                     a: Access(at_cell(base, 0), .Initialized(4))) -> (a: Access(left, .Initialized(4)) = _) {
     take4(p = left, a = a);
 };
 public found = function (base: Pointer(Array(u64, 2)), left: Pointer(u64), same: Equal(left, at_cell(base, 0)),
-                     a: Access(at_cell(base, 0), .Initialized(4))) -> (a: Access(left, .Initialized(4))) {
+                     a: Access(at_cell(base, 0), .Initialized(4))) -> (a: Access(left, .Initialized(4)) = _) {
     take4(p = left);
 };

@@ -9,7 +9,7 @@
 (Pointer, alloca) = std.memory;
 
 none_back = function (T: linear Type) -> u64 {
-    (at, access) = alloca(count = 1, T = Option(Pointer(T)));
+    (at, access) = alloca(T = Option(Pointer(T)), count = 1);
     mutable at[0] = .None;
     got = at[0];
     match got {

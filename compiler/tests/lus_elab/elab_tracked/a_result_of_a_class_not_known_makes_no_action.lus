@@ -2,7 +2,7 @@
 Fits = type (P: tracked Type) { Fits(inside: ghost P) };
 Proof = type (P: ghost Type) { Proof(inside: P) };
 external side: function (x: u64) -> Two;
-external same: function (T: Type, a: T) -> T;
+external same: function (T: Type = _, a: T) -> T;
 Is = type (T: Type = _, x: T) { Is };
 typed = function (y: u64) -> u64 {
     proof: Is(same(a = y)) = .Is;

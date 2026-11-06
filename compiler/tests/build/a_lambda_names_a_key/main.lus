@@ -12,7 +12,7 @@ flip_low = function (x: u64) -> u64 { xor(a = x, b = 1).result };
 ops: Ops = .Ops(flip = flip_low);
 
 // Read at run time, so that the calls below are not computed by the checker.
-three = memory.static(value = 3, T = u64);
+three = memory.static(T = u64, value = 3);
 
 // The lambda calls through the key `O`, and passes it on to `apply`.
 lift = function (O: constant Ops) -> Step {
@@ -22,10 +22,10 @@ lift = function (O: constant Ops) -> Step {
 apply = function (O: constant Ops, z: u64) -> u64 { O.flip(x = z) };
 
 lift_again = function (O: constant Ops) -> Step {
-    function (y) { apply(z = y, O = O) }
+    function (y) { apply(O, z = y) }
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     f = constant lift(O = ops);
     g = constant lift_again(O = ops);
     match f(x = three.dereference) == 2 {

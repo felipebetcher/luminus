@@ -2,7 +2,7 @@ memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
 (Event, Host, Text, puts) = std.effects;
 public Pair = free type { public Pair(a: u64, b: u64) };
-public peek = function (at: Pointer(u64), access: Access(at, .Initialized(1))) -> (got: u64, access) { (got = 1) };
-public both = function (p: Pointer(Pair), whole: Access(p, .Initialized(.Pair(a = 1, b = 2)))) -> (whole, got: u64) {
+public peek = function (at: Pointer(u64), access: Access(at, .Initialized(1)) = _) -> (got: u64, access = _) { (got = 1) };
+public both = function (p: Pointer(Pair), whole: Access(p, .Initialized(.Pair(a = 1, b = 2)))) -> (whole = _, got: u64) {
     (got = peek(at = p.a.pointer).got)
 };

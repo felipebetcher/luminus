@@ -3,7 +3,7 @@ memory = std.memory;
 (Event, Host, Text, puts) = std.effects;
 public Point = type { Point(x: u64, y: u64) };
 public Keeper = type { Keeper(count: u64, heap: Heap) };
-public get = function (k: Pointer(Keeper), old: ghost Keeper, read: Access(k, old, 1/2)) -> (got: u64, read) {
+public get = function (k: Pointer(Keeper), old: ghost Keeper, read: Access(k, old, part = 1/2)) -> (got: u64, read) {
     value = k.count;
     (got = value)
 };

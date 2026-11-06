@@ -9,10 +9,10 @@
 (Pointer, Access, Allocation, Heap) = std.memory;
 memory = std.memory;
 
-Slot = type { Empty, Boxed(at: Pointer(u64), held: ghost u64, access: Access(at, held), allocation: Allocation(at)) };
+Slot = type { Empty, Boxed(at: Pointer(u64), held: ghost u64 = _, access: Access(at, held) = _, allocation: Allocation(at) = _) };
 
 // Adds one to the number in the box, where the slot lies.
-bump = function (slot: Pointer(Slot), old: ghost Slot, access: Access(slot, old)) -> (now: ghost Slot, access: Access(slot, now)) {
+bump = function (slot: Pointer(Slot), old: ghost Slot = _, access: Access(slot, old) = _) -> (now: ghost Slot = _, access: Access(slot, now) = _) {
     match slot {
         .Boxed {
             n = slot.at.dereference;
@@ -24,7 +24,7 @@ bump = function (slot: Pointer(Slot), old: ghost Slot, access: Access(slot, old)
 };
 
 // The number in the box, or 0.
-peek = function (slot: Pointer(Slot), old: ghost Slot, access: Access(slot, old, part = _)) -> (n: u64, access) {
+peek = function (slot: Pointer(Slot), old: ghost Slot = _, access: Access(slot, old, part = _) = _) -> (n: u64, access = _) {
     match slot {
         .Boxed { (n = slot.at.dereference) }
         .Empty { (n = 0) }
@@ -32,7 +32,7 @@ peek = function (slot: Pointer(Slot), old: ghost Slot, access: Access(slot, old,
 };
 
 // Frees the box, and empties the slot.
-clear = function (heap: Heap, slot: Pointer(Slot), old: ghost Slot, access: Access(slot, old)) -> (heap, access: Access(slot, .Empty)) {
+clear = function (heap: Heap = _, slot: Pointer(Slot), old: ghost Slot = _, access: Access(slot, old) = _) -> (heap = _, access: Access(slot, .Empty) = _) {
     match slot {
         .Boxed {
             memory.deallocate(at = slot.at);
@@ -42,7 +42,7 @@ clear = function (heap: Heap, slot: Pointer(Slot), old: ghost Slot, access: Acce
     }
 };
 
-run = function (heap: Heap, done: List(Event), host: Host(done)) -> Result((heap: Heap, host: Host(append(_, done)), first: u64, second: u64), Exited) {
+run = function (heap: Heap = _, done: List(Event) = _, host: Host(done) = _) -> Result((heap: Heap = _, host: Host(append(_, done)) = _, first: u64, second: u64), Exited) {
     .Some(value = (at = box)) = memory.allocate(T = u64).made else { .None { .Error(reason = exit(status = 1)) } };
     mutable box.dereference = 41;
     slot: Slot = .Boxed(at = box);
@@ -53,7 +53,7 @@ run = function (heap: Heap, done: List(Event), host: Host(done)) -> Result((heap
     .Ok(value = (first, second))
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Ok(value = (first, second)) = run() else { .Error(reason) { .Error(reason) } };
     close_heap();

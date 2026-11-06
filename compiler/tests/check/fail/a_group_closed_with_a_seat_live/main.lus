@@ -16,7 +16,7 @@ close_live = function (
     thread: ThreadId,
     root: Mask(thread, .Top),
 ) -> (root: Mask(thread, .Top), cell: Access(at, .Uninitialized)) {
-    driver.close_group(at, F = F, n = 1, group = group)   //~ ERROR LUS2002
+    driver.close_group(F, n = 1, at, group)   //~ ERROR LUS2002
 };
 
 main = function () -> u8 { 0 };

@@ -1,6 +1,6 @@
 (Token, Stake, make, take, say, spend, keep, halt, decide, stake, claim, raise, Maybe, drop_maybe, Slot, fill, drain, full_of_zero, not_full) = std.tokens;
 (one, Count, Three) = std.machine;
-maybe = function (x: u64, token: Token) -> (token) {
+maybe = function (x: u64, token: Token) -> (token = _) {
     match decide(x) {
         .True { }
         .False { say(x); }

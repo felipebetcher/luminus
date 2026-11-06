@@ -41,5 +41,5 @@ combine = function (f: function (a: f64, b: f64) -> f64, x: f64, y: f64) -> f64 
 };
 
 total = function (x: f64, y: f64) -> f64 {
-    combine(f = sum, x = x, y = y)
+    combine(f = sum, x, y)
 };

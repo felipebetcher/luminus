@@ -18,7 +18,7 @@ system = std.system;
 short: Duration = 1000000;
 
 // The instant `duration` from now, or never where the clock fails.
-wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+wake_at = function (done: List(Event) = _, host: Host(done) = _, duration: Duration) -> (host: Host(append(_, done)) = _, until: Instant) {
     .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
     (until = system.after(now, duration))
 };
@@ -29,7 +29,7 @@ fill_later = async function (
     buffer: Pointer(Array(u8, n)),
     cells: ghost Array(u8, n),
     access: Access(buffer, cells),
-) -> (sum: u8, after: ghost Array(u8, n), access: Access(buffer, after)) {
+) -> (sum: u8, after: ghost Array(u8, n) = _, access: Access(buffer, after) = _) {
     (until) = wake_at(duration = short);
     .Sleep(result = slept) = driver.sleep_until(until).await;
     match slept {
@@ -45,28 +45,28 @@ fill_later = async function (
 };
 
 lend = function (
-    instance: Name,
-    thread: ThreadId,
+    instance: Name = _,
+    thread: ThreadId = _,
     rt: Loop(inline, instance, thread),
     values: Pointer(Array(u8, 16)),
-    cells: ghost Array(u8, 16),
-    access: Access(values, cells),
-    root: Mask(thread, .Top),
-    may: Blocking,
-    heap: Heap,
-    done: List(Event),
-    host: Host(done),
+    cells: ghost Array(u8, 16) = _,
+    access: Access(values, cells) = _,
+    root: Mask(thread, .Top) = _,
+    may: Blocking = _,
+    heap: Heap = _,
+    done: List(Event) = _,
+    host: Host(done) = _,
 ) -> Result(
-    (rt: Loop(inline, instance, thread), after: ghost Array(u8, 16), access: Access(values, after), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))),
+    (rt: Loop(inline, instance, thread), after: ghost Array(u8, 16), access: Access(values, after), root: Mask(thread, .Top) = _, may: Blocking = _, heap: Heap = _, host: Host(append(_, done)) = _),
     Exited,
 ) {
     .Some(value = (at = cell)) = memory.allocate(
-        T = TaskCell(fill_later, (n = 16, buffer = values, cells = cells, access = access)),
+        T = TaskCell(fill_later, (n = 16, buffer = values, cells, access)),
     ).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    fut = fill_later(n = 16, buffer = values, cells = cells, access = access);
-    .Ok(value = (rt = again)) = driver.block_on(fut, at = cell, rt, D = inline) else {
+    fut = fill_later(n = 16, buffer = values, cells, access);
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut, at = cell, rt) else {
         .Error(reason) { .Error(reason) }
     };
     (got = (sum = s, after = filled, access = back)) = memory.move_out(at = cell.result.pointer);
@@ -78,7 +78,7 @@ lend = function (
     .Ok(value = (rt = again, after = filled, access = back))
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     data: Array(u8, 16) = [0; 16];
     .Some(value = (rt = here)) = driver.open(D = inline).made else {

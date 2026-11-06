@@ -17,7 +17,7 @@ system = std.system;
 patience: Duration = 1000000000;
 
 // The deadline `duration` from now, or never where the clock fails.
-deadline = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+deadline = function (done: List(Event) = _, host: Host(done) = _, duration: Duration) -> (host: Host(append(_, done)) = _, until: Instant) {
     .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
     (until = system.after(now, duration))
 };
@@ -37,7 +37,7 @@ reads = async function (
 ) -> (why: u64, after: ghost Array(u8, 8), access: Access(buffer, after), still: Filled(after)) {
     .Socket(file, open = reading) = socket;
     asked: Request = .Request(
-        operation = .Read(file, buffer, size = 8, waits = .NonBlocking, open = reading, nonblocking = .Unit, n = 8, before = cells, access = lent, whole = .Reflexivity, full = filled_before),
+        operation = .Read(file, waits = .NonBlocking, open = reading, nonblocking = .Unit, n = 8, buffer, before = cells, access = lent, size = 8, whole = .Reflexivity, full = filled_before),
         bound = .Bound(until = never, shielded = .No),
     );
     reply = asked.await;
@@ -60,7 +60,7 @@ reads = async function (
 Placed = tracked type (T: Type = _, at: Pointer(T)) { Placed(aligned: memory.Aligned(T, at)) };
 
 // The alignment of the cell `at`, from its access, as a token.
-place_of = tracked function (T: Type, at: Pointer(T), access: Access(at, .Uninitialized)) -> (access: Access(at, .Uninitialized), kept: Placed(at)) {
+place_of = tracked function (T: Type = _, at: Pointer(T), access: Access(at, .Uninitialized)) -> (access: Access(at, .Uninitialized) = _, kept: Placed(at)) {
     (aligned = lined) = memory.placed(at, access = access);
     (kept = .Placed(aligned = lined))
 };
@@ -72,9 +72,9 @@ place_of = tracked function (T: Type, at: Pointer(T), access: Access(at, .Uninit
 both = async function (
     buffer: Pointer(Array(u8, 8)),
     cells: ghost Array(u8, 8),
-    access: Access(buffer, cells),
-    full: Filled(cells),
-) -> (why: u64, after: ghost Array(u8, 8), access: Access(buffer, after), still: Filled(after)) {
+    access: Access(buffer, cells) = _,
+    full: Filled(cells) = _,
+) -> (why: u64, after: ghost Array(u8, 8), access: Access(buffer, after) = _, still: Filled(after)) {
     .Ok(value = .Opened(file = listener, open = listened)) = system.listen_tcp(at = .Endpoint(address = loopback, port = 0), backlog = 1, mode = .NonBlocking).result else {
         .Error { (why = 0, after = cells, still = full) }
     };
@@ -92,9 +92,9 @@ both = async function (
         }
     };
     (until) = deadline(duration = patience);
-    .Connect(result = connected, file = dialed, open = connected_open) = driver.connect(file = client, to = place, bound = .Bound(until, shielded = .No), open = connecting).await;
+    .Connect(result = connected, file = dialed, open = connected_open) = driver.connect(file = client, open = connecting, to = place, bound = .Bound(until, shielded = .No)).await;
     dialed_is: dialed == client = .Reflexivity;
-    .Accept(result = taken, file = heard, open = listen_open) = driver.accept(file = listener, bound = .Bound(until, shielded = .No), open = named).await;
+    .Accept(result = taken, file = heard, open = listen_open) = driver.accept(file = listener, open = named, bound = .Bound(until, shielded = .No)).await;
     heard_is: heard == listener = .Reflexivity;
     .Reflexivity = dialed_is;
     .Reflexivity = heard_is;
@@ -107,7 +107,7 @@ both = async function (
     };
     socket: Socket = .Socket(file = server, open = serving);
     (heap = mine) = open_heap();
-    (made, state = after_alloc) = memory.allocate(T = TaskCell(reads, (socket, buffer, cells = cells, lent = access, filled_before = full)), state = mine);
+    (made, state = after_alloc) = memory.allocate(T = TaskCell(reads, (socket, buffer, cells, lent = access, filled_before = full)), state = mine);
     .Some(value = (at = cell, access = empty, allocation = owned)) = made else {
         .None {
             close_heap();
@@ -119,26 +119,26 @@ both = async function (
     };
     (access = whole, kept = kept) = place_of(at = cell, access = empty);
     (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = stake, words = words, fact = fact, ender = ender, waiter = waiter) =
-        driver.prepare(fut = reads(socket, buffer, cells = cells, lent = access, filled_before = full), at = cell, F = reads, arguments = (socket, buffer, cells = cells, lent = access, filled_before = full), cell = whole);
-    .Spawn(key, held = held) = driver.spawn(at = cell, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = stake, words = words, ender = ender, waiter = waiter).await;
-    (task = reading) = driver.spawned(at = cell, key, held = held);
+        driver.prepare(F = reads, arguments = (socket, buffer, cells, lent = access, filled_before = full), fut = reads(socket, buffer, cells, lent = access, filled_before = full), at = cell, cell = whole);
+    .Spawn(key, held = held) = driver.spawn(at = cell, sid, first, begun, seen, n, stake, run, step, words, ender, waiter).await;
+    (task = reading) = driver.spawned(at = cell, key, held);
     // The task runs at the next turn, and its read sleeps on the socket.
     .Yield = driver.yield_now().await;
     .Cancel(key = again, held = stopping) = driver.cancel(task = reading).await;
     (task = stopped) = driver.spawned(at = cell, key = again, held = stopping);
     .Placed(aligned = lined) = kept;
     .Join(result = joined, held = back) = driver.join(task = stopped, bound = driver.forever).await;
-    driver.ended(at = cell, fact = fact, held = back, joined = driver.join_forever_gives_joined(joined));
+    driver.ended(at = cell, fact, held = back, joined = driver.join_forever_gives_joined(joined));
     (got = (why = code, after = now, access = given, still = filled)) = memory.move_out(at = cell.result.pointer);
     memory.deallocate(at = cell, state = after_alloc);
     close_heap();
     .Reflexivity = dialed_is;
     system.close_descriptor(file = client, open = connected_open);
-    (why = code, after = now, access = given, still = filled)
+    (why = code, after = now, still = filled, access = given)
 };
 
 // Whether every byte of the buffer is 7.
-sevens = function (buffer: Pointer(Array(u8, 8)), cells: ghost Array(u8, 8), full: Filled(cells), held: Access(buffer, cells)) -> (all: u64, held: Access(buffer, cells)) {
+sevens = function (buffer: Pointer(Array(u8, 8)), cells: ghost Array(u8, 8) = _, full: Filled(cells), held: Access(buffer, cells)) -> (all: u64, held: Access(buffer, cells) = _) {
     loop (i: u64 = 0) {
         .Yes = i < 8 else { .No { (all = 1) } };
         match buffer[i] == 7 {
@@ -148,7 +148,7 @@ sevens = function (buffer: Pointer(Array(u8, 8)), cells: ghost Array(u8, 8), ful
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     buffer: Array(u8, 8) = [7; 8];
     held: ghost Array(u8, 8) = [7; 8];
@@ -156,7 +156,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Some(value = (at = root)) = memory.allocate(T = TaskCell(both, (buffer = buffer.pointer, cells = held))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = again)) = driver.block_on(fut = both(buffer = buffer.pointer, cells = held), at = root, rt = here, D = evented) else {
+    .Ok(value = (rt = again)) = driver.block_on(D = evented, fut = both(buffer = buffer.pointer, cells = held), at = root, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     (got = (why = code, after = now, access = given, still = filled)) = memory.move_out(at = root.result.pointer);

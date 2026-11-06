@@ -5,7 +5,7 @@ device = std.device;
 (Device) = std.device;
 public external UART0: Pointer(u64);
 public twice = function (held: Device(UART0))
-    -> (x: u64, y: u64, same: natural(x) == natural(y), held) {
+    -> (x: u64, y: u64, same: natural(x) == natural(y) = _, held = _) {
     first = device.read(at = UART0).got;
     second = device.read(at = UART0).got;
     (x = first, y = second)

@@ -5,5 +5,5 @@ device = std.device;
 (Device) = std.device;
 public external UART0: Pointer(u64);
 public Token = tracked type { Token };
-public make = tracked function () -> (made: Token) {
+public make = tracked function () -> (made: Token = _) {
 };

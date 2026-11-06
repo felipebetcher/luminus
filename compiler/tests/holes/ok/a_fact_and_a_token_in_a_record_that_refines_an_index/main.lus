@@ -10,13 +10,13 @@ public Reply = type (asked: Natural) {
 };
 
 // The fact of the record proves the goal on its field.
-public small_count = function (asked: Natural, reply: Reply(asked)) -> (count: u64, small: natural(count) < 10) {
+public small_count = function (asked: Natural, reply: Reply(asked)) -> (count: u64, small: natural(count) < 10 = _) {
     (count = reply.count)
 };
 
 // So two records deep: a tuple that holds such a record.
 public small_in_pair = function (asked: Natural, pair: (first: Reply(asked), second: u64))
-    -> (count: u64, small: natural(count) < 10) {
+    -> (count: u64, small: natural(count) < 10 = _) {
     (count = pair.first.count)
 };
 
@@ -27,7 +27,7 @@ public Boxed = linear type (asked: Natural) {
 // The read through the address asks `Access(boxed.at, _)`, and the field
 // `boxed.read` answers it; the access the read gives back is the result.
 public peek = function (asked: Natural, boxed: Boxed(asked))
-    -> (n: u64, at: Pointer(u64), read: Access(at, .Initialized(5))) {
+    -> (n: u64, at: Pointer(u64), read: Access(at, .Initialized(5)) = _) {
     n = boxed.at.dereference;
     (n, at = boxed.at)
 };

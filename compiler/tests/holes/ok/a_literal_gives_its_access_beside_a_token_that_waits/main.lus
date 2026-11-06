@@ -21,11 +21,11 @@ Sorted = proposition type (T: Type = _, less: function (a: T, b: T) -> propositi
 };
 
 external search: function (
-    T: free Type,
-    items: List(T),
+    T: free Type = _,
+    items: List(T) = _,
     values: Pointer(Array(T, length(items))),
-    read: Access(values, items),
-    decidable_order: constant DecidableOrder(T),
+    read: Access(values, items) = _,
+    decidable_order: constant DecidableOrder(T) = _,
     sorted: Sorted(decidable_order.order.Less, items),
 ) -> (found: Option(u64), read);
 

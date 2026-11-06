@@ -16,6 +16,6 @@ public IsP = type (n: Natural = _, q: Pick(n)) { Mk };
 same = function (n: Natural = _, p: Pick(n)) -> Pick(n) { p };
 
 public f = ghost function (n: Natural = _, p: Pick(n), i: IsP(same(p)) = _, s: Span(n, n)) -> i == i {
-    w = width_of(s, c = .Zero, d = .Zero);   //~ ERROR LUS2001
+    w = width_of(c = .Zero, d = .Zero, s);   //~ ERROR LUS2001
     match same(p) { .Here { n } .There(k) { .Reflexivity } }
 };

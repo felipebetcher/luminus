@@ -14,17 +14,17 @@ kit: Kit = .Kit(Gate = Open);
 
 Held = type (K: Kit) { Held(n: u64, m: u64, gate: K.Gate) };
 
-at_kit = function (at: Pointer(Held(kit)), held: ghost Held(kit), read: Access(at, held))
-    -> (m: u64, read) {
+at_kit = function (at: Pointer(Held(kit)), held: ghost Held(kit) = _, read: Access(at, held) = _)
+    -> (m: u64, read = _) {
     (m = at.m)
 };
 
-generic = function (K: ghost Kit, at: Pointer(Held(K)), held: ghost Held(K), read: Access(at, held))
-    -> (n: u64, read) {
+generic = function (K: ghost Kit = _, at: Pointer(Held(K)), held: ghost Held(K) = _, read: Access(at, held) = _)
+    -> (n: u64, read = _) {
     (n = at.n)
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     box: Held(kit) = .Held(n = 3, m = 9, gate = .Open);
     (m) = at_kit(at = box.pointer);
     (n) = generic(at = box.pointer);

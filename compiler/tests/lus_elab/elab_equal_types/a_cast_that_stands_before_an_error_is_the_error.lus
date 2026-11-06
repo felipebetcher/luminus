@@ -4,6 +4,6 @@ public width_of = function (c: Natural, d: Natural, s: Span(c, d)) -> u64 {
     s.width
 };
 public probe = function (a: Natural, s: Span(a, a)) -> u64 {
-    w = width_of(s, c = .Successor(a), d = a);
+    w = width_of(c = .Successor(a), d = a, s);
     no_such_name(w)
 };

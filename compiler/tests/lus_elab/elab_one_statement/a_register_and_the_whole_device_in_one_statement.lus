@@ -5,6 +5,6 @@ device = std.device;
 Device = std.device.Device;
 public Block = free type { public Block(status: u64, data: u64) };
 public external BLOCK: Pointer(Block);
-public both = function (whole: Device(BLOCK)) -> (whole, got: u64) {
+public both = function (whole: Device(BLOCK)) -> (whole = _, got: u64) {
     (got = device.read(at = BLOCK.status.pointer).got)
 };

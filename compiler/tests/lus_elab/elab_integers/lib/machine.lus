@@ -9,11 +9,11 @@ public i8 = MachineInteger(.Signed, .Bits8);
 public i16 = MachineInteger(.Signed, .Bits16);
 public i32 = MachineInteger(.Signed, .Bits32);
 public i64 = MachineInteger(.Signed, .Bits64);
-public external keep: function (sign: Sign, width: Width, x: MachineInteger(sign, width))
+public external keep: function (sign: Sign = _, width: Width = _, x: MachineInteger(sign, width))
     -> MachineInteger(sign, width);
 public external pick: function (
-    sign: Sign,
-    width: Width,
+    sign: Sign = _,
+    width: Width = _,
     a: MachineInteger(sign, width),
     b: MachineInteger(sign, width),
 ) -> MachineInteger(sign, width);

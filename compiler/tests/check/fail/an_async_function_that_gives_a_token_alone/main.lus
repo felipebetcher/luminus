@@ -7,16 +7,16 @@
 (Request, Bell, Listen, no_bound) = std.driver;
 
 notify = function (ev: Pointer(Bell), listen: Listen(ev))
-    -> (want: Request, same: want == .Request(operation = .Notify(ev, listen = listen), bound = no_bound)) {
-    (want = .Request(operation = .Notify(ev, listen = listen), bound = no_bound), same = .Reflexivity)
+    -> (want: Request, same: want == .Request(operation = .Notify(ev, listen), bound = no_bound)) {
+    (want = .Request(operation = .Notify(ev, listen), bound = no_bound), same = .Reflexivity)
 };
 
 beside = async function (ev: Pointer(Bell), listen: Listen(ev)) -> (value: u64, listen: Listen(ev)) {
-    .Notify(result = rang, listen = back) = notify(ev, listen = listen).await;
+    .Notify(result = rang, listen = back) = notify(ev, listen).await;
     (value = 1, listen = back)
 };
 
 alone = async function (ev: Pointer(Bell), listen: Listen(ev)) -> (listen: Listen(ev)) {   //~ ERROR LUS2019
-    .Notify(result = rang, listen = back) = notify(ev, listen = listen).await;
+    .Notify(result = rang, listen = back) = notify(ev, listen).await;
     (listen = back)
 };

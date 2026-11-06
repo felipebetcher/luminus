@@ -34,7 +34,7 @@ below = function (i: u64, n: u64, ok: n > i) -> u64 { n - i };
 
 gap = function (i: u64, n: u64) -> u64 {
     match n > i {
-        .Yes(proof = ok) { below(i, n, ok = ok) }
+        .Yes(proof = ok) { below(i, n, ok) }
         .No { 0 }
     }
 };

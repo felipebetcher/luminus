@@ -5,7 +5,7 @@
 
 (Event, Host, puts) = std.effects;
 
-count = function (done: List(Event), host: Host(done), limit: u64) -> (got: u64, host: Host(append(_, done))) {
+count = function (done: List(Event) = _, host: Host(done) = _, limit: u64) -> (got: u64, host: Host(append(_, done))) {
     puts(text = "before");
     got: u64 = loop (i: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, .Prepend(.Put("before"), done)))) {
         .Yes = i < limit else { .No { i } };
@@ -16,7 +16,7 @@ count = function (done: List(Event), host: Host(done), limit: u64) -> (got: u64,
     (got)
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     limits: Array(u64, 1) = [2];
     (got) = count(limit = limits[0]);
     match got == 2 {

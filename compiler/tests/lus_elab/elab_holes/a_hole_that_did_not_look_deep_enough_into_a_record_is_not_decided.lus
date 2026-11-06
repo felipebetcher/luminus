@@ -1,4 +1,4 @@
-public external lemma: function (a: Natural, b: Natural, proof: a <= b) -> u64;
+public external lemma: function (a: Natural, b: Natural, proof: a <= b = _) -> u64;
 
 public Four = type (limit: Natural) { public Four(fits: 0 <= limit) };
 public Three = type (limit: Natural) { public Three(down: Four(limit)) };

@@ -17,7 +17,7 @@ public say = puts;
 public first = function (rows: Array(u64, 4)) -> u64 { rows[0] };
 public through = function (f: function (n: u64) -> u64) -> u64 { f(n = 1) };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     cell: u64 = 7;
     at = again(p = cell.pointer);
     say(text = "exports");

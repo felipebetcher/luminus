@@ -8,5 +8,5 @@ public probe = function (
     two: b + a <= b + a,
     r: Room(one),
 ) -> u64 {
-    room_of(r, n = b + a, ok = two)
+    room_of(n = b + a, ok = two, r)
 };

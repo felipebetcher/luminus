@@ -4,7 +4,7 @@ memory = std.memory;
 Meta = type { Meta(count: u64) };
 field = function (at: Pointer(Array(u64, 4)), cells: ghost Array(u64, 4), access: Access(at, cells),
                  held: Meta, count: u64, same: count == held.count, inside: natural(held.count) < 4)
-    -> (got: u64, same_value: got == 7, access: Access(at, _)) {
+    -> (got: u64, same_value: got == 7, access: Access(at, _) = _) {
     mutable at[count] = 7;
     v = at[held.count];
     (got = v, same_value = .Reflexivity)

@@ -7,5 +7,5 @@ public probe = function (
     two: ys == zs,
 ) -> u64 {
     same: xs == zs = _;
-    use_it(xs = xs)
+    use_it(xs)
 };

@@ -11,7 +11,7 @@ public Checked = type { public Sure(n: u8, small: natural(n) < 10), public Not, 
 public made = function (raw: Pointer(Array(Byte, 8)), at: Pointer(u64),
                       aligned: memory.Aligned(u64, raw),
                       access: Access(raw, [.Initialized(bytes.piece(at, 0)), .Initialized(bytes.piece(at, 1)), .Initialized(bytes.piece(at, 2)), .Initialized(bytes.piece(at, 3)), .Initialized(bytes.piece(at, 4)), .Initialized(bytes.piece(at, 5)), .Initialized(bytes.piece(at, 6)), .Initialized(bytes.piece(at, 7))]))
-    -> (item: ghost u64, cell: Access(bytes.value_at(raw, T = u64), item)) {
-    (cell) = bytes.as_value(raw, T = u64, aligned = aligned, access = access);
+    -> (item: ghost u64, cell: Access(bytes.value_at(T = u64, raw), item)) {
+    (cell) = bytes.as_value(T = u64, raw, aligned, access);
     (cell)
 };

@@ -6,7 +6,7 @@
 
 Heap = linear type { Heap };
 
-twice = function (T: free Type, x: T) -> T {
+twice = function (T: free Type = _, x: T) -> T {
     x
 };
 

@@ -1551,7 +1551,7 @@ public lexicographic_pairs_are_accessible = function (
     pair: (first: A, second: B) = _,
 ) -> Accessible(function (small, big) { Lexicographic(less_a, less_b, small, big) }, pair) {
     (first, second) = pair;
-    lexicographic_accessible(all_b, all_a(a = first), all_b(b = second), objective_a, objective_b)
+    lexicographic_accessible(all_b, all_a(), all_b(), objective_a, objective_b)
 };
 
 // ---- Lists -----------------------------------------------------------------

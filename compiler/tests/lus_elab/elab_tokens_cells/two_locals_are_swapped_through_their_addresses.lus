@@ -1,8 +1,8 @@
 memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap) = std.memory;
 (Host, Text, puts, named, Thread, join) = std.effects;
-public swap = function (a: Pointer(u64), b: Pointer(u64), x: ghost u64, y: ghost u64, left: Access(a, x), right: Access(b, y))
-    -> (left: Access(a, y), right: Access(b, x)) {
+public swap = function (a: Pointer(u64), b: Pointer(u64), x: ghost u64 = _, y: ghost u64 = _, left: Access(a, x) = _, right: Access(b, y) = _)
+    -> (left: Access(a, y) = _, right: Access(b, x) = _) {
     first = a.dereference;
     second = b.dereference;
     mutable a.dereference = second;

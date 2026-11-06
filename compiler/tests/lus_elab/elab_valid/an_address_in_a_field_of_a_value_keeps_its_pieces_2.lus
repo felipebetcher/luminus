@@ -8,4 +8,4 @@ public Held = type (at: Pointer(u64)) { public Held(n: u64, access: Access(at, .
 public Shape = type { public Dot, public Line(length: u8), public Box(width: u32, height: u32), };
 public Link = type { public Null, public At(at: Pointer(u64)), };
 public Checked = type { public Sure(n: u8, small: natural(n) < 10), public Not, };
-public proof = function (item: (next: Pointer(u64), low: u8), a: u8) -> (n: u8, valid: Valid((next: Pointer(u64), low: u8), append(bytes.to_bytes(item), [.Initialized(bytes.number(n = a)); 0]))) { (n = 0) };
+public proof = function (item: (next: Pointer(u64), low: u8), a: u8) -> (n: u8, valid: Valid((next: Pointer(u64), low: u8), append(bytes.to_bytes(item), [.Initialized(bytes.number(n = a)); 0])) = _) { (n = 0) };

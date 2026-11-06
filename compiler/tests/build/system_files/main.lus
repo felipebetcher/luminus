@@ -10,8 +10,8 @@ system = std.system;
 // "hello\n".
 greeting: Array(u8, 6) = [104, 101, 108, 108, 111, 10];
 
-write_greeting = function (done: List(Event), host: Host(done), may: Blocking, file: Descriptor, open: Open(file, .Blocking))
-    -> (host: Host(append(_, done)), may, open) {
+write_greeting = function (done: List(Event) = _, host: Host(done) = _, may: Blocking = _, file: Descriptor, open: Open(file, .Blocking) = _)
+    -> (host: Host(append(_, done)) = _, may = _, open = _) {
     text = greeting;
     (result) = system.write_bytes(file, buffer = text.pointer, count = 6);
     match result {
@@ -25,8 +25,8 @@ write_greeting = function (done: List(Event), host: Host(done), may: Blocking, f
     };
 };
 
-read_greeting = function (done: List(Event), host: Host(done), may: Blocking, file: Descriptor, open: Open(file, .Blocking))
-    -> (host: Host(append(_, done)), may, open) {
+read_greeting = function (done: List(Event) = _, host: Host(done) = _, may: Blocking = _, file: Descriptor, open: Open(file, .Blocking) = _)
+    -> (host: Host(append(_, done)) = _, may = _, open = _) {
     (result = status) = system.file_status(file);
     match status {
         .Ok(value = .FileStatus(size, kind)) {
@@ -62,7 +62,7 @@ read_greeting = function (done: List(Event), host: Host(done), may: Blocking, fi
 // The whole program. Opening a path and using a socket wait on a peer, so
 // they ask the Blocking that `main` holds, which comes back at every exit
 // (lang.md 4.2).
-run = function (done: List(Event), host: Host(done), may: Blocking) -> (host: Host(append(_, done)), may) {
+run = function (done: List(Event) = _, host: Host(done) = _, may: Blocking = _) -> (host: Host(append(_, done)) = _, may = _) {
     made = system.open_file(
         path = "greeting.txt",
         purpose = .Writing,
@@ -127,6 +127,6 @@ run = function (done: List(Event), host: Host(done), may: Blocking) -> (host: Ho
     };
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     run();
 };

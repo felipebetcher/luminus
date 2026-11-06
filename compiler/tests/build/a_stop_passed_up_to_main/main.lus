@@ -17,7 +17,7 @@ memory = std.memory;
 // The checker lays it out as the backend does: one u64.
 one_word: memory.size(Result(u64, Exited)) == 8 = .Reflexivity;
 
-count = function (n: u64, done: List(Event), host: Host(done)) -> Result((got: u64, host: Host(append(_, done))), Exited) {
+count = function (n: u64, done: List(Event) = _, host: Host(done) = _) -> Result((got: u64, host: Host(append(_, done))), Exited) {
     open_heap();
     r: Result(u64, Exited) = loop (i: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
         .Yes = i < n else { .No { .Ok(value = i) } };

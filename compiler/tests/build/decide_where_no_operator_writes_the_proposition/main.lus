@@ -46,10 +46,10 @@ floats = function (a: f64, b: f64) -> u64 {
     }
 };
 
-same_address = function (T: Type, p: Pointer(T), q: Pointer(T)) -> u64 { match p == q { .Yes { 1 } .No { 0 } } };
-other_address = function (T: Type, p: Pointer(T), q: Pointer(T)) -> u64 { match p != q { .Yes { 1 } .No { 0 } } };
+same_address = function (T: Type = _, p: Pointer(T), q: Pointer(T)) -> u64 { match p == q { .Yes { 1 } .No { 0 } } };
+other_address = function (T: Type = _, p: Pointer(T), q: Pointer(T)) -> u64 { match p != q { .Yes { 1 } .No { 0 } } };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     numbers: Array(u64, 2) = [3, 5];
     others: Array(u64, 2) = [3, 5];
     ints: Array(i32, 2) = [-3, 5];

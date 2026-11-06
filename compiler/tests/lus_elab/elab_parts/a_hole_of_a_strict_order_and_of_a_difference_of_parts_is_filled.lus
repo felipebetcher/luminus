@@ -1,6 +1,6 @@
 (Part, part_sum, part_half, part_product, PartLessOrEqual, PartLess) = std.memory;
 
-public external lemma: function (p: Part, proof: part_half(p) < 1) -> u64;
+public external lemma: function (p: Part, proof: part_half(p) < 1 = _) -> u64;
 public use_it = function (p: Part, small: p <= 1/2) -> u64 {
-    lemma(p = p)
+    lemma(p)
 };

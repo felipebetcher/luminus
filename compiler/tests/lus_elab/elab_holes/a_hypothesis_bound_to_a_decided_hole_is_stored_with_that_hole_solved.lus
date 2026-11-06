@@ -1,5 +1,5 @@
-public external lemma: function (a: Natural, b: Natural, proof: a < b) -> u64;
+public external lemma: function (a: Natural, b: Natural, proof: a < b = _) -> u64;
 public use_it = function (a: Natural, b: Natural, known: a < b) -> u64 {
     fits: a <= b = _;
-    lemma(a = a, b = b)
+    lemma(a, b)
 };

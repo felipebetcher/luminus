@@ -20,17 +20,17 @@ Packet = type {
 // Two stores through the address of the record, each at alignment 1.
 stamp = function (
     at: Pointer(Packet),
-    kind: ghost u8,
-    old_length: ghost Unaligned(u32),
-    old_stamp: ghost Unaligned(u64),
-    access: Access(at, .Packet(kind, length = old_length, stamp = old_stamp)),
+    kind: ghost u8 = _,
+    old_length: ghost Unaligned(u32) = _,
+    old_stamp: ghost Unaligned(u64) = _,
+    access: Access(at, .Packet(kind, length = old_length, stamp = old_stamp)) = _,
     length: u32,
     time: u64,
 ) -> (
     access: Access(
         at,
         .Packet(kind, length = bytes.pack(item = length), stamp = bytes.pack(item = time)),
-    ),
+    ) = _,
 ) {
     mutable at.length = bytes.pack(item = length);
     mutable at.stamp = bytes.pack(item = time);

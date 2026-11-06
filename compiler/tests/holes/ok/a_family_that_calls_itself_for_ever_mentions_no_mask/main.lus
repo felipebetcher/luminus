@@ -2,7 +2,7 @@
 // layout that nothing computes, at other values, for ever. It mentions no
 // mask the walk meets (lang.md 4.8), so `Holder(state)` mentions none.
 
-take = function (T: Type, x: T, plain: NoMask(T)) -> T { x };
+take = function (T: Type = _, x: T, plain: NoMask(T) = _) -> T { x };
 
 Holder = type (S: Type = _, state: ghost S) { Holder(filled: Filled(state)) };
 

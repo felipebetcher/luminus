@@ -17,7 +17,7 @@ cop: Drv = .Drv(Running = Word);
 lin: Drv = .Drv(Running = Mark);
 
 a_value = function (heap: Heap, done: List(Event), host: Host(done))
-    -> Result((heap: Heap, host: Host(append(_, done))), Exited) {
+    -> Result((heap: Heap = _, host: Host(append(_, done)) = _), Exited) {
     .Some(value = (at = cell)) = memory.allocate(T = Box(cop, 0)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
@@ -26,7 +26,7 @@ a_value = function (heap: Heap, done: List(Event), host: Host(done))
 };
 
 a_token = function (heap: Heap, done: List(Event), host: Host(done))
-    -> Result((heap: Heap, host: Host(append(_, done))), Exited) {
+    -> Result((heap: Heap = _, host: Host(append(_, done)) = _), Exited) {
     .Some(value = (at = cell)) = memory.allocate(T = Box(lin, 0)).made else {   //~ ERROR LUS2019
         .None { .Error(reason = exit(status = 1)) }
     };

@@ -60,7 +60,7 @@ given = function (k: function (x: u64) -> u64) -> (value: u64, same: h(k) == h(k
 // The type relates two calls through `k` and names none: `k` may be an
 // action, whose two calls are two values.
 twice = function (k: function (x: u64) -> u64, x: u64)
-    -> (first: u64, second: u64, same: first == second) {
+    -> (first: u64, second: u64, same: first == second = _) {
     first = k(x);
     second = k(x);
     (first, second)   //~ ERROR LUS3002

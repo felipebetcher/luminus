@@ -2,4 +2,4 @@
 (Trade) = std.trade;
 (Name) = std.logical;
 (Event, Host) = std.effects;
-probe = function (t: ThreadId, n: Name) -> Type { (k: Trade(Mask(t, .At(1)), Opened(n, .Atomic, t, .At(1)), 1)) };
+probe = function (t: ThreadId, n: Name) -> Type { (k: Trade(Mask(t, .At(1)), Opened(n, .Atomic, t, .At(1)), bound = 1)) };

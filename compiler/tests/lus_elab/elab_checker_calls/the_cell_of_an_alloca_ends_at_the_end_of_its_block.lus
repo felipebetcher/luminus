@@ -6,7 +6,7 @@ churn = function () -> constant u64 {
         .Yes = i < 20 else {
             .No { last }
         };
-        (at) = memory.alloca(count = 1000000, T = u64);
+        (at) = memory.alloca(T = u64, count = 1000000);
         mutable at[7] = i;
         got = at[7];
         self(i = i + 1, last = got)

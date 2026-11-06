@@ -4,13 +4,13 @@
 
 (Event, Host, puts, fork_host, join_host) = std.effects;
 
-work = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+work = function (done: List(Event) = _, host: Host(done)) -> (host: Host(append(_, done)) = _) {
     puts(text = "the child runs on its own Host");
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     (host = mine, child = fresh) = fork_host();
     (host = grown) = work(host = fresh);
-    join_host(host = mine, child = grown);
+    join_host(child = grown, host = mine);
     puts(text = "joined");
 };

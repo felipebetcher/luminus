@@ -14,13 +14,13 @@ driver = std.driver;
 Ticket = tracked type (n: Natural) { Ticket };
 
 // The same token, one count up.
-bump = tracked function (n: Natural, t: Ticket(n)) -> (t: Ticket(.Successor(n))) {
+bump = tracked function (n: Natural = _, t: Ticket(n)) -> (t: Ticket(.Successor(n))) {
     .Ticket = t;
     (t = .Ticket)
 };
 
 // Ends a token at any count.
-done_with = tracked function (n: Natural, t: Ticket(n)) {
+done_with = tracked function (n: Natural = _, t: Ticket(n)) {
     .Ticket = t;
 };
 
@@ -39,14 +39,14 @@ count = async function (turns: u64, start: Ticket(0)) -> u64 {
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     ticket: Ticket(0) = .Ticket;
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
     .Some(value = (at = cell)) = memory.allocate(T = TaskCell(count, (turns = 3, start = ticket))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = again)) = driver.block_on(fut = count(turns = 3, start = ticket), at = cell, rt = here, D = inline) else {
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut = count(turns = 3, start = ticket), at = cell, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     match cell.result == 0 {

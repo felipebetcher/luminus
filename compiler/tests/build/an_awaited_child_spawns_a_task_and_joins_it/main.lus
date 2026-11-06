@@ -26,8 +26,8 @@ spawner = async function () -> u64 {
     };
     close_heap(heap = after);
     (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, fact = sealed, ender = ender, waiter = waiter) =
-        driver.prepare(fut = leaf(x = 7), at = cell, F = leaf, arguments = (x = 7), cell = cell_access);
-    .Spawn(key, held = promised) = driver.spawn(at = cell, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
+        driver.prepare(F = leaf, arguments = (x = 7), fut = leaf(x = 7), at = cell, cell = cell_access);
+    .Spawn(key, held = promised) = driver.spawn(at = cell, sid, first, begun, seen, n, stake = whole, run, step, words, ender, waiter).await;
     (task) = driver.spawned(at = cell, key, held = promised);
     .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
     driver.ended(at = cell, fact = sealed, held = back, joined = driver.join_forever_gives_joined(joined));
@@ -49,13 +49,13 @@ parent = async function () -> u64 {
     got
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
     .Some(value = (at = root)) = memory.allocate(T = TaskCell(parent, .Arguments)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = again)) = driver.block_on(fut = parent(), at = root, rt = here, D = inline) else {
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut = parent(), at = root, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     memory.deallocate(at = root);

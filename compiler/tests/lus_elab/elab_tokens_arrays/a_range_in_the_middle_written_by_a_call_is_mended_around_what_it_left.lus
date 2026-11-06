@@ -1,10 +1,10 @@
 memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
 (Event, Host, Text, puts) = std.effects;
-public external clear: function (k: Natural, at: Pointer(Array(u64, k)), old: ghost Array(u64, k), access: Access(at, old))
+public external clear: function (k: Natural = _, at: Pointer(Array(u64, k)), old: ghost Array(u64, k) = _, access: Access(at, old) = _)
     -> (access: Access(at, [.Initialized(0); k]));
 public middle = function (buffer: Pointer(Array(u64, 4)), cells: ghost Array(u64, 4), access: Access(buffer, cells),
-                       mid: Pointer(Array(u64, 2)), is_mid: Equal(mid, at_offset(buffer, 1, count = 2)))
-    -> (access: Access(buffer, append(take(1, cells), append([.Initialized(0); 2], drop(3, cells), T = Content(u64))))) {
+                       mid: Pointer(Array(u64, 2)), is_mid: Equal(mid, at_offset(buffer, 1)))
+    -> (access: Access(buffer, append(take(1, cells), append([.Initialized(0); 2], drop(3, cells)))) = _) {
     clear(at = mid);
 };

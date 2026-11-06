@@ -10,7 +10,7 @@
 Ops = free type {
     Ops(
         Right: function (n: Natural) -> tracked Type,
-        pass: function (n: Natural, right: Right(n)) -> (right, more: Right(n)),
+        pass: function (n: Natural = _, right: Right(n)) -> (right, more: Right(n)),
     ),
 };
 
@@ -24,6 +24,6 @@ through = function (O: constant Ops, n: Natural, on: Hold(O, n)) -> (on, more: H
 
 // What is checked is the entry of `through` in the table of actions, which
 // the checker and the kernel each work out. No instance of it is built.
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     puts(text = "through is no action");
 };

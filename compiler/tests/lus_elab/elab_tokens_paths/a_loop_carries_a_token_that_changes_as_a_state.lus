@@ -1,6 +1,6 @@
 (Token, Stake, make, take, say, spend, keep, halt, decide, stake, claim, raise, Maybe, drop_maybe, Slot, fill, drain, full_of_zero, not_full) = std.tokens;
 (one, Count, Three) = std.machine;
-climb = tracked function (n: Natural, held: Stake(.Zero)) -> (top: Natural, stake: Stake(top)) {
+climb = tracked function (n: Natural, held: Stake(.Zero)) -> (top: Natural = _, stake: Stake(top) = _) {
     loop (n, level: Natural, stake: Stake(level)) {
         match n {
             .Zero { }

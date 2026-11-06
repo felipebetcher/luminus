@@ -1,6 +1,6 @@
 (Pointer, Access) = std.memory;
 Held = tracked type (size: u64, data: Pointer(Array(u8, size))) {
-    Held(cells: ghost Array(u8, size), full: Filled(cells), stored: Access(data, cells)),
+    Held(cells: ghost Array(u8, size) = _, full: Filled(cells) = _, stored: Access(data, cells) = _),
 };
 copy = function (
     size: u64,
@@ -14,9 +14,9 @@ copy = function (
     count: u64,
     within: count <= n,
     fits: natural(count) <= natural(size),
-) -> (open, access) {
+) -> (open, access = _) {
     .Held = open;
-    done: (now: ghost Array(u8, size), filled: Filled(now), stored: Access(data, now)) = loop (
+    done: (now: ghost Array(u8, size) = _, filled: Filled(now) = _, stored: Access(data, now) = _) = loop (
         i: u64 = 0,
         below: natural(i) <= natural(count),
         now: ghost Array(u8, size),

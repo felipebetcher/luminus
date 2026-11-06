@@ -12,7 +12,7 @@ public external read: function (
     content: Content(T),
     part: Part,
     full: Full(content),
-    access: Access(at, content, part),
+    access: Access(at, content, part = part),
 ) -> (got: T, same: .Initialized(got) == content, access);
 public external move_out: function (
     T: linear Type,

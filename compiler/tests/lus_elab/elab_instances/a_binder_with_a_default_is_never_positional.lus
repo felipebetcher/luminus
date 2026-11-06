@@ -6,5 +6,5 @@ Held = function (n: Natural) -> Type { Box(n) };
 pick = function (n: Natural = .Zero, m: Natural, ok: Held(n)) -> Natural { m };
 left_out = function (h: Box(.Zero)) -> Natural { pick(.Zero, h) };
 by_name = function (h: Box(.Successor(.Zero))) -> Natural {
-    pick(.Zero, h, n = .Successor(.Zero))
+    pick(.Zero, h)
 };

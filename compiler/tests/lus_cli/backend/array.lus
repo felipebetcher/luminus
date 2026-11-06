@@ -6,16 +6,16 @@ device = std.device;
 
 external REGS: Pointer(Array(u64, 4));
 
-poke = function (at: Pointer(Array(u64, 2)), held: Device(at)) -> (held) {
+poke = function (at: Pointer(Array(u64, 2)), held: Device(at) = _) -> (held = _) {
     device.write(at = at[1].pointer, value = 9);
 };
 
-peek = function (i: u64, below: natural(i) < 4, held: Device(REGS)) -> (got: u64, held) {
+peek = function (i: u64, below: natural(i) < 4 = _, held: Device(REGS) = _) -> (got: u64, held = _) {
     seen = device.read(at = REGS[i].pointer).got;
     (got = seen)
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     last = device.read(at = REGS[3].pointer).got;
     device.write(at = REGS[2].pointer, value = 7);
     seven = peek(i = 2).got;

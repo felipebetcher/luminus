@@ -2,7 +2,7 @@ memory = std.memory;
 (Pointer, Access) = std.memory;
 public Pair = type { public Pair(first: u64, second: u64) };
 public through = function (at: Pointer(u64), x: ghost u64, access: Access(at, x))
-    -> (value: u64, same: value == x, access) {
+    -> (value: u64, same: value == x = _, access = _) {
     number = memory.address(at);
     tagged_number = number + 1;
     (to = tagged) = memory.with_address(at, a = tagged_number);

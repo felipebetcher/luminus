@@ -13,14 +13,14 @@ driver = std.driver;
 system = std.system;
 
 // The instant a millisecond from now, or never where the clock fails.
-soon = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), until: Instant) {
+soon = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done)) = _, until: Instant) {
     .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
     (until = system.after(now, duration = 1000000))
 };
 
 waits = async function (file: Descriptor, open: Open(file, .NonBlocking), until: Instant) -> (timed: u8, open: Open(file, .NonBlocking)) {
     .Ready(result = got, open = back) =
-        .Request(operation = .Ready(file, interest = .Readable, waits = .NonBlocking, open = open, nonblocking = .Unit), bound = .Bound(until, shielded = .No)).await;
+        .Request(operation = .Ready(file, waits = .NonBlocking, open, nonblocking = .Unit, interest = .Readable), bound = .Bound(until, shielded = .No)).await;
     .Error(reason = why) = got else { .Ok { (timed = 0, open = back) } };
     match why {
         .TimedOut { (timed = 1, open = back) }
@@ -28,7 +28,7 @@ waits = async function (file: Descriptor, open: Open(file, .NonBlocking), until:
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Ok(value = .Opened(file = f, open = o)) =
         system.listen_tcp(at = .Endpoint(address = system.loopback, port = 0), backlog = 1, mode = .NonBlocking).result else {
@@ -36,10 +36,10 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     };
     (until) = soon();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
-    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(waits, (file = f, until, open = o))).made else {
+    .Some(value = (at = cell)) = memory.allocate(T = TaskCell(waits, (file = f, open = o, until))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = again)) = driver.block_on(fut = waits(file = f, until, open = o), at = cell, rt = here, D = inline) else {
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut = waits(file = f, open = o, until), at = cell, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     (got = (timed = t, open = back)) = memory.move_out(at = cell.result.pointer);

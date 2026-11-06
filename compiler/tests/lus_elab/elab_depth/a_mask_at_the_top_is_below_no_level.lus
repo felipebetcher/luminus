@@ -2,5 +2,5 @@
 (u64) = std.machine;
 (ThreadId, Token, Bound, Mask, Invariant, Wrap, Both, keep, make) = std.invariant;
 top = tracked function (t: ThreadId, held: (m: Mask(t, .Top))) -> (held: (m: Mask(t, .Top))) {
-    keep(level = 9, held = held)
+    keep(level = 9, held)
 };

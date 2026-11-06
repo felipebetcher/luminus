@@ -14,7 +14,7 @@ Parent = type { Parent(count: u64, slot: TaskCell(F = echo)) };
 
 // While the access states the content, the view reads the cell.
 while_held = function (at: Pointer(Parent), value: ghost TaskCell(F = echo), whole: Access(at.slot.pointer, .Initialized(value)))
-    -> (whole) {
+    -> (whole = _) {
     child: Pointer(TaskCell(echo, value.arguments)) = at.slot.pointer;
     (got = result) = memory.read(at = child.result.pointer);
 };
@@ -32,10 +32,10 @@ after_emptied = function (at: Pointer(Parent), value: ghost TaskCell(F = echo), 
 // stated is gone: a read through the address viewed finds an empty cell. An
 // empty cell is one of the full type at any parameters, so a write through it
 // is a write of the empty cell at those (lang.md 2.10).
-emptied = function (at: Pointer(TaskCell(F = echo)), access: Access(at, .Uninitialized)) -> (access) { };
+emptied = function (at: Pointer(TaskCell(F = echo)), access: Access(at, .Uninitialized) = _) -> (access = _) { };
 
 after_written_back = function (at: Pointer(Parent), value: ghost TaskCell(F = echo), whole: Access(at.slot.pointer, .Initialized(value)))
-    -> (whole: Access(at.slot.pointer, .Uninitialized)) {
+    -> (whole: Access(at.slot.pointer, .Uninitialized) = _) {
     child: Pointer(TaskCell(echo, value.arguments)) = at.slot.pointer;
     memory.move_out(at = child.header.pointer);
     memory.move_out(at = child.result.pointer);

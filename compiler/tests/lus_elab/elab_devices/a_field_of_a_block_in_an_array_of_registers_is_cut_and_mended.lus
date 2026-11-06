@@ -6,10 +6,10 @@ device = std.device;
 public external UART0: Pointer(u64);
 public Block = type { Block(status: u64, data: u64) };
 public external BANK: Pointer(Array(Block, 2));
-reset = function (held: Device(BANK)) -> (held) {
+reset = function (held: Device(BANK) = _) -> (held = _) {
     device.write(at = BANK[0].status.pointer, value = 0);
 };
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+public main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     device.write(at = BANK[1].data.pointer, value = 3);
     reset();
 };

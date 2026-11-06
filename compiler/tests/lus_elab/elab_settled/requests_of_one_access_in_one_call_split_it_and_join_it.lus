@@ -1,15 +1,15 @@
 memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
 (Event, Host, Text, puts) = std.effects;
-public external three: function (at: Pointer(u64), old: Content(u64),
-    a: Access(at, old, part = _), b: Access(at, old, part = _), c: Access(at, old, part = _))
+public external three: function (at: Pointer(u64), old: Content(u64) = _,
+    a: Access(at, old, part = _) = _, b: Access(at, old, part = _) = _, c: Access(at, old, part = _) = _)
     -> (a, b, c);
-public demo = function (p: Pointer(u64), v: Content(u64), access: Access(p, v)) -> (access: Access(p, v)) {
+public demo = function (p: Pointer(u64), v: Content(u64), access: Access(p, v)) -> (access: Access(p, v) = _) {
     three(at = p);
 };
-public external two: function (at: Pointer(u64), old: Content(u64),
-    a: Access(at, old, part = _), b: Access(at, old, part = _))
+public external two: function (at: Pointer(u64), old: Content(u64) = _,
+    a: Access(at, old, part = _) = _, b: Access(at, old, part = _) = _)
     -> (a, b);
-public halved = function (p: Pointer(u64), v: Content(u64), q: Part, access: Access(p, v, q)) -> (access: Access(p, v, q)) {
+public halved = function (p: Pointer(u64), v: Content(u64), q: Part, access: Access(p, v, part = q)) -> (access: Access(p, v, part = q) = _) {
     two(at = p);
 };

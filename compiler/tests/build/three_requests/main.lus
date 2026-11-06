@@ -16,16 +16,16 @@ three = function (
     a: Pointer(Array(u64, 2)),
     b: Pointer(Array(u64, 2)),
     c: Pointer(Array(u64, 2)),
-    x: List(u64),
-    y: List(u64),
-    z: List(u64),
-    long_x: length(x) == 2,
-    long_y: length(y) == 2,
-    long_z: length(z) == 2,
-    first: Access(a, x, part = _),
-    second: Access(b, y, part = _),
-    third: Access(c, z, part = _),
-) -> (one: u64, two: u64, last: u64, first, second, third) {
+    x: List(u64) = _,
+    y: List(u64) = _,
+    z: List(u64) = _,
+    long_x: length(x) == 2 = _,
+    long_y: length(y) == 2 = _,
+    long_z: length(z) == 2 = _,
+    first: Access(a, x, part = _) = _,
+    second: Access(b, y, part = _) = _,
+    third: Access(c, z, part = _) = _,
+) -> (one: u64, two: u64, last: u64, first = _, second = _, third = _) {
     (one = a[0], two = b[1], last = c[0])
 };
 

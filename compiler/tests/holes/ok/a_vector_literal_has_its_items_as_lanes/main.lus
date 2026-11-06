@@ -21,7 +21,7 @@ eight = function (x: i16, y: i16) -> (v: i16x8, same: lane(v, 3) == lane(v, 0)) 
 sixteen = function () -> (v: u8x16, last: lane(v, 15) <= 255) {
     v: u8x16 = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 255];
     last: lane(v, 15) <= 255 = _;
-    (v, last = last)
+    (v, last)
 };
 
 // Two lanes of 64 bits, signed: the bits of -1 are all ones.
@@ -37,5 +37,5 @@ wide = function (x: u16) -> (v: Vector(.Unsigned, .Bits16, .X32), top: lane(v, 3
         16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, x,
     ];
     top: lane(v, 31) == x = _;
-    (v, top = top)
+    (v, top)
 };

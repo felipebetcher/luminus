@@ -10,6 +10,6 @@ public two = function (
     j: u64,
     oki: i < length(items),
     okj: j < length(items),
-) -> (first: T, second: T, read) {
+) -> (first: T, second: T, read = _) {
     (first = values[i], second = values[j])
 };

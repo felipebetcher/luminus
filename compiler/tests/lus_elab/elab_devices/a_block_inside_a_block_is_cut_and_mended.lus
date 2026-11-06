@@ -8,6 +8,6 @@ public Block = type { Block(status: u64, data: u64) };
 public Outer = type { Outer(first: u64, inner: Block) };
 public external BLOCK: Pointer(Block);
 public external OUTER: Pointer(Outer);
-whole = function (held: Device(OUTER)) -> (held) {
+whole = function (held: Device(OUTER)) -> (held = _) {
     device.write(at = OUTER.inner.data.pointer, value = 3);
 };

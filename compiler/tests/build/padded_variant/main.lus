@@ -51,21 +51,21 @@ pick_sum = function (picked: Pick(.Yes)) -> u64 {
 
 // Each check is a function of its own: what one reads is no state of
 // another.
-tagged = function (done: List(Event), host: Host(done), flag: u8) -> (host: Host(append(_, done))) {
+tagged = function (done: List(Event) = _, host: Host(done) = _, flag: u8) -> (host: Host(append(_, done)) = _) {
     shapes: Array(Shape, 2) = [.Narrow(small = 1), .Narrow(small = 2)];
     mutable shapes[1] = .Wide(pair = (a = 100, b = 20), flag);
     copy = shapes[1];
     match shape_sum(shape = copy) == 123 { .Yes { puts(text = "a shape in a cell keeps the field after its record"); } .No { puts(text = "the shape in the cell is wrong"); } };
 };
 
-untagged = function (done: List(Event), host: Host(done), flag: u8) -> (host: Host(append(_, done))) {
+untagged = function (done: List(Event) = _, host: Host(done) = _, flag: u8) -> (host: Host(append(_, done)) = _) {
     picks: Array(Pick(.Yes), 1) = [.Wide(pair = (a = 1, b = 2), flag = 3)];
     mutable picks[0] = .Wide(pair = (a = 200, b = 30), flag);
     copy = picks[0];
     match pick_sum(picked = copy) == 234 { .Yes { puts(text = "a pick in a cell keeps the field after its record"); } .No { puts(text = "the pick in the cell is wrong"); } };
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     tagged(flag = 3);
     untagged(flag = 4);
 };

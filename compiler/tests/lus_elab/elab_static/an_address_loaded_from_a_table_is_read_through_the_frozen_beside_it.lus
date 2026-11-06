@@ -7,9 +7,9 @@ bounds: Array(Pointer(u64), 2) = [low.pointer, high.pointer];
 Bound = function (i: Natural) -> Type {
     (
         at: Pointer(u64),
-        same: .Initialized(at) == content_at(contents([low.pointer, high.pointer]), i),
+        same: .Initialized(at) == content_at(contents([low.pointer, high.pointer]), i) = _,
         value: u64,
-        frozen: Frozen(at, .Initialized(value)),
+        frozen: Frozen(at, .Initialized(value)) = _,
     )
 };
 bound_frozen = ghost function (i: Natural, below: i < 2) -> Bound(i) {

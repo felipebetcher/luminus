@@ -11,6 +11,6 @@ Squash = proposition type (A: Type = _, objective: Objective(A) = _) {
     Squash(value: A),
 };
 
-hidden = function (T: Type, at: Pointer(T), held: Squash(Access(at, .Uninitialized))) -> u64 {   //~ ERROR LUS3007
+hidden = function (T: Type, at: Pointer(T), held: Squash(A = Access(at, .Uninitialized))) -> u64 {   //~ ERROR LUS3007
     0
 };

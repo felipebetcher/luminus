@@ -4,7 +4,7 @@
 (Inside, family, apply, run, lemma, Sealed, Open) = std.atomic;
 Law = ghost type (S: ghost Type) { public Law(empty: S, plain: Objective(S)) };
 nested = tracked function (S: ghost Type, both: (law: Law(S), less_or_equal: Fact), v: View, w: View,
-    p: S, stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {
+    p: S, stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w) = _) {
     at_step(held = stamped, step = function (held = inner) {
         again: S = p;
         (given = inner)

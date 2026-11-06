@@ -7,7 +7,7 @@
 
 Pick = free type { First, Second };
 
-either = function (done: List(Event), host: Host(done), pick: Pick) -> (host: Host(append(_, done))) {
+either = function (done: List(Event) = _, host: Host(done) = _, pick: Pick) -> (host: Host(append(_, done)) = _) {
     match pick {
         .First { puts(text = "first"); }
         .Second {
@@ -18,7 +18,7 @@ either = function (done: List(Event), host: Host(done), pick: Pick) -> (host: Ho
     puts(text = "after");
 };
 
-by_value = function (done: List(Event), host: Host(done), count: u64) -> (host: Host(append(_, done))) {
+by_value = function (done: List(Event) = _, host: Host(done) = _, count: u64) -> (host: Host(append(_, done)) = _) {
     match count == 2 {
         .Yes { puts(text = "two"); }
         .No { }
@@ -26,7 +26,7 @@ by_value = function (done: List(Event), host: Host(done), count: u64) -> (host: 
     puts(text = "counted");
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     picks: Array(u64, 2) = [1, 2];
     either(pick = .Second);
     either(pick = .First);

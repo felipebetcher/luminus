@@ -17,13 +17,12 @@ same_word = function (
     p: Part,
     aligned: Aligned(u64, at),
     access: Access(at, w, part = p),
-) -> (item: ghost u64, cell: Access(bytes.value_at(raw = bytes.bytes_of(at), T = u64), item, part = p)) {
+) -> (item: ghost u64, cell: Access(bytes.value_at(T = u64, raw = bytes.bytes_of(at)), item, part = p)) {
     raw = bytes.bytes_of(at);
-    (bytes = held) = bytes.as_full_bytes(at, item = w, part = p, access = access);
+    (bytes = held) = bytes.as_full_bytes(at, part = p, access);
     (cell) = bytes.as_value(
-        raw,
         T = u64,
-        part = p,
+        raw,
         aligned = bytes.bytes_keep_alignment(at, aligned),
         access = held,
     );
@@ -34,7 +33,7 @@ whole = function (
     raw: Pointer(Array(Byte, 16)),
     aligned: Aligned(Padded, raw),
     access: Access(raw, [.Initialized(bytes.number(n = 0)); 16]),
-) -> (item: ghost Padded, cell: Access(bytes.value_at(raw, T = Padded), item)) {
-    (cell) = bytes.as_value(raw, T = Padded, part = 1, aligned = aligned, access = access);
+) -> (item: ghost Padded, cell: Access(bytes.value_at(T = Padded, raw), item)) {
+    (cell) = bytes.as_value(T = Padded, raw, aligned, access);
     (cell)
 };

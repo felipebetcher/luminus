@@ -5,17 +5,17 @@
 
 (Event, Host, exit, Exited) = std.effects;
 
-first = function (done: List(Event), host: Host(done), width: constant Width) -> (x: MachineInteger(.Unsigned, width), small: natural(x) < 10, host) {
+first = function (done: List(Event) = _, host: Host(done) = _, width: constant Width) -> (x: MachineInteger(.Unsigned, width), small: natural(x) < 10 = _, host) {
     match width {
-        .Bits8 { (x = 3, host = host) }
-        .Bits16 { (x = 4, host = host) }
-        .Bits32 { (x = 5, host = host) }
-        .Bits64 { (x = 6, host = host) }
+        .Bits8 { (x = 3, host) }
+        .Bits16 { (x = 4, host) }
+        .Bits32 { (x = 5, host) }
+        .Bits64 { (x = 6, host) }
     }
 };
 
-zero = function (done: List(Event), host: Host(done), sign: constant Sign, width: constant Width) -> (x: MachineInteger(sign, width), host) {
-    (x = 0, host = host)
+zero = function (done: List(Event) = _, host: Host(done) = _, sign: constant Sign, width: constant Width) -> (x: MachineInteger(sign, width), host) {
+    (x = 0, host)
 };
 
 main = function (host: Host(.Nil)) -> Exited {

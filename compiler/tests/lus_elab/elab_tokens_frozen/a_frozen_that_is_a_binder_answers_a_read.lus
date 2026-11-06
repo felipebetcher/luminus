@@ -2,6 +2,6 @@ memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
 (Event, Host, Text, puts) = std.effects;
 public say = function (done: List(Event), host: Host(done), text: Pointer(Text), bytes: ghost Text, pinned: Frozen(text, bytes))
-    -> (host: Host(append(_, done))) {
+    -> (host: Host(append(_, done)) = _) {
     puts(text);
 };

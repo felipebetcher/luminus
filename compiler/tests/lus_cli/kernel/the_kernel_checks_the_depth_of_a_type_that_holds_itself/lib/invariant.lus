@@ -6,5 +6,5 @@ public Far = tracked type (t: ThreadId, n: Natural) {
     Halt,
     Step(m: Trade(Natural, Natural, n), other: Self(t, 9)),
 };
-public external keep: tracked function (P: tracked Type, level: Natural,
-    deep: depth(P) < level, held: P) -> (held: P);
+public external keep: tracked function (P: tracked Type = _, level: Natural,
+    deep: depth(P) < level = _, held: P) -> (held: P);

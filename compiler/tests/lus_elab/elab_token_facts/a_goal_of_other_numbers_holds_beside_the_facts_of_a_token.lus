@@ -2,6 +2,6 @@ memory = std.memory;
 (Pointer, Access) = std.memory;
 T = u64;
 public probe = function (at: Pointer(T), x: ghost T, access: Access(at, x, part = _), n: u64)
-    -> (access) {
+    -> (access = _) {
     fact: natural(n) <= 18446744073709551615 = _;
 };

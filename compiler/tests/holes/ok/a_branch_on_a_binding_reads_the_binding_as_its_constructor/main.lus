@@ -22,7 +22,7 @@ stuck = function (n: Natural) -> Natural {
         .Zero { 0 }
         .Successor(b1) {
             some: B + 1 == .Successor(.Successor(b1)) = _;
-            above_one_differs_from_one(B, some, r = b1) + below_next(B, before)
+            above_one_differs_from_one(B, some) + below_next(B, before)
         }
     }
 };
@@ -34,7 +34,7 @@ named = function (n: Natural) -> Natural {
         .Zero { 0 }
         .Successor(b1) {
             some: B + 1 == .Successor(.Successor(b1)) = _;
-            above_one_differs_from_one(B, some, r = b1)
+            above_one_differs_from_one(B, some)
         }
     }
 };

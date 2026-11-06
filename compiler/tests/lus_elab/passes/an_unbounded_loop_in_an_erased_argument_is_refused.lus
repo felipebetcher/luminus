@@ -7,5 +7,5 @@ forever = function (x: u64) -> Natural {
     }
 };
 bad = function (x: u64) -> u64 {
-    ignore(x, n = forever(x))
+    ignore(n = forever(x), x)
 };

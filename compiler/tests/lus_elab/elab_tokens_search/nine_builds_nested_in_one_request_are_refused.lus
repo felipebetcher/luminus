@@ -9,7 +9,7 @@ public N6 = tracked type { public N6(inner: N5) };
 public N7 = tracked type { public N7(inner: N6) };
 public N8 = tracked type { public N8(inner: N7) };
 public N9 = tracked type { public N9(inner: N8) };
-external take_deep: tracked function (deep: N9);
+external take_deep: tracked function (deep: N9 = _);
 deep = tracked function (token: Token) {
     take_deep();
 };

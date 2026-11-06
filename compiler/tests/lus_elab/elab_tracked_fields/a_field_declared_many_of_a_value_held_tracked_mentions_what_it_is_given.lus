@@ -4,8 +4,8 @@ memory = std.memory;
 public external Tok: tracked Type;
 public Pair = type { Pair(n: u64, t: Tok) };
 runs = function (k: linear u64, t: Tok) -> (k, p: tracked Pair) {
-    (k, p = .Pair(n = k, t = t))
+    (k, p = .Pair(n = k, t))
 };
 tracks = tracked function (k: linear u64, t: Tok) -> (k, p: Pair) {
-    (k, p = .Pair(n = k, t = t))
+    (k, p = .Pair(n = k, t))
 };

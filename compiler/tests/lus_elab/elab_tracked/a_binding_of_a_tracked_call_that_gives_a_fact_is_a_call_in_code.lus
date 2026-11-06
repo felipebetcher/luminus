@@ -1,5 +1,5 @@
 (Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
 frozen = function (token: Token, x: u64) -> u64 {
-    pinned = freeze(token = token);
+    pinned = freeze(token);
     x
 };

@@ -5,5 +5,5 @@ open_box = function (n: Natural, T: Type, b: Box(n, T)) -> u64 {
 };
 
 public probe = function (a: Natural, b: Box(.Successor(a), Natural)) -> u64 {
-    open_box(b, n = a, T = u64)
+    open_box(n = a, T = u64, b)
 };

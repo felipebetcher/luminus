@@ -4,7 +4,7 @@ split = tracked function (
     plain: Deal(Token),
     staked: Deal(Stake(.Zero)),
     pair: Deal((left: Token, right: Other)),
-) -> (plain, staked, left: Deal(Token), right: Deal(Other)) {
+) -> (plain = _, staked = _, left: Deal(Token), right: Deal(Other)) {
     (left = first, right = second) = unpair();
     (left = first, right = second)
 };

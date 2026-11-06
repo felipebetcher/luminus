@@ -10,7 +10,7 @@ Words = type {
     Words(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64, k: u64, l: u64)
 };
 
-same = function (x: Pointer(Words), y: Pointer(Words), is: Equal(x, y)) -> u64 { 0 };
+same = function (x: Pointer(Words), y: Pointer(Words), is: Equal(x, y) = _) -> u64 { 0 };
 
 look = function (
     t: Pointer(Words),

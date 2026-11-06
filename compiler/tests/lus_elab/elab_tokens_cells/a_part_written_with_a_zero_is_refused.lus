@@ -1,4 +1,4 @@
 memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap) = std.memory;
 (Host, Text, puts, named, Thread, join) = std.effects;
-public zero = function (at: Pointer(u64), x: ghost u64, read: Access(at, x, 0/2)) -> (read) { };
+public zero = function (at: Pointer(u64), x: ghost u64, read: Access(at, x, part = 0/2)) -> (read) { };

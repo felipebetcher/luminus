@@ -12,7 +12,7 @@ forge = function (x: u64) -> Empty {
     }
 };
 
-ops: Ops = .Ops(forge = forge);
+ops: Ops = .Ops(forge);
 
 forged = function (O: constant Ops, x: u64) -> Empty {
     O.forge(x)

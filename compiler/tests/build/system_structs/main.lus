@@ -32,12 +32,12 @@ address_family_internet: u16 = 2;
 clock_monotonic: i32 = constant match target { .Arm64Apple { 6 } .X86_64Linux { 1 } };
 
 external clock_gettime: function (
-    done: List(Event),
-    host: Host(done),
+    done: List(Event) = _,
+    host: Host(done) = _,
     clock: i32,
     at: Pointer(Time),
-    old: ghost Time,
-    access: Access(at, old),
+    old: ghost Time = _,
+    access: Access(at, old) = _,
 ) -> (host: Host(append(_, done)), now: ghost Time, access: Access(at, now), status: i32);
 
 external time_is: function (time: Time) -> (fits: i32);
@@ -46,7 +46,7 @@ external address_is: function (address: InternetAddress) -> (fits: i32);
 external time_of: function () -> Time;
 
 // Says whether C found each field where the program put it.
-say = function (done: List(Event), host: Host(done), fits: i32) -> (host: Host(append(_, done))) {
+say = function (done: List(Event) = _, host: Host(done) = _, fits: i32) -> (host: Host(append(_, done)) = _) {
     match fits == 1 {
         .Yes { puts(text = "as C reads it"); }
         .No { puts(text = "a field is not where C reads it"); }
@@ -64,7 +64,7 @@ address_of = function (port: u16) -> InternetAddressOn(target) {
     }
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     puts(text = "timespec:");
     say(fits = time_is(time = .Time(seconds = 5, nanoseconds = 7)).fits);
     puts(text = "pollfd:");

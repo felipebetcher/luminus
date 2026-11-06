@@ -1,4 +1,4 @@
-public external lemma: function (a: Natural, b: Natural, proof: a <= b) -> u64;
+public external lemma: function (a: Natural, b: Natural, proof: a <= b = _) -> u64;
 
 public Boxed = type (a: Natural, b: Natural) {
     public Boxed(value: u64, both: (low: a <= b, high: b <= a)),
@@ -6,5 +6,5 @@ public Boxed = type (a: Natural, b: Natural) {
 
 public use_it = function (a: Natural, b: Natural, box: Boxed(a, b)) -> u64 {
     .Boxed(value, both = (_, _)) = box;
-    lemma(a = a, b = b)
+    lemma(a, b)
 };

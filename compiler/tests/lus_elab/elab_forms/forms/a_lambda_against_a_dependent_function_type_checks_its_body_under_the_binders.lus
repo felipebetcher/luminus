@@ -1,1 +1,1 @@
-public f: function (T: free Type, x: T) -> T = function (x) { x };
+public f: function (T: free Type = _, x: T) -> T = function (x) { x };

@@ -12,13 +12,13 @@ odd: function (n: Natural, limit: Natural, fits: n <= limit) -> Natural;
 even = function (n: Natural, limit: Natural, fits: n <= limit) -> Natural {
     match n {
         .Zero { 0 }
-        .Successor(k) { odd(_, n = k, limit = limit) }
+        .Successor(k) { odd(k, _, limit) }
     }
 };
 
 odd = function (n: Natural, limit: Natural, fits: n <= limit) -> Natural {
     match n {
         .Zero { 1 }
-        .Successor(k) { even(_, n = k, limit = limit) }
+        .Successor(k) { even(k, _, limit) }
     }
 };

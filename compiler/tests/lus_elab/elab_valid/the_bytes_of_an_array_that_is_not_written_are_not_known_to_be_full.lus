@@ -8,8 +8,8 @@ public Held = type (at: Pointer(u64)) { public Held(n: u64, access: Access(at, .
 public Shape = type { public Dot, public Line(length: u8), public Box(width: u32, height: u32), };
 public Link = type { public Null, public At(at: Pointer(u64)), };
 public Checked = type { public Sure(n: u8, small: natural(n) < 10), public Not, };
-public probe = function (at: Pointer(Array(u8, 4)), cells: ghost Array(u8, 4),
-                       access: Access(at, cells))
+public probe = function (at: Pointer(Array(u8, 4)), cells: ghost Array(u8, 4) = _,
+                       access: Access(at, cells) = _)
     -> (valid: Valid(u32, bytes.to_bytes(cells)), access) {
     valid: Valid(u32, bytes.to_bytes(cells)) = _;
     (valid)

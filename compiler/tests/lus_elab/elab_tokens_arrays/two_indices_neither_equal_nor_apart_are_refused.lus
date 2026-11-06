@@ -1,7 +1,7 @@
 memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
 (Event, Host, Text, puts) = std.effects;
-public external keep: function (at: Pointer(u64), c: Content(u64), access: Access(at, c));
+public external keep: function (at: Pointer(u64), c: Content(u64) = _, access: Access(at, c) = _);
 public other = function (n: Natural, buffer: Pointer(Array(u64, n)), x: Content(u64), i: u64, j: u64,
                       within: j <= n, access: Access(at_cell(buffer, i), x)) {
     keep(at = buffer[j].pointer);

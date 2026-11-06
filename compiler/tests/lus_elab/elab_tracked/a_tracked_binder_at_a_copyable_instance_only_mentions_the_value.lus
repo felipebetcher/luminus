@@ -1,5 +1,5 @@
 (Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
-external hold: function (T: Type, x: tracked T) -> u64;
+external hold: function (T: Type = _, x: tracked T) -> u64;
 external consume: function (a: linear u64, b: u64) -> u64;
 copyable = function (y: linear u64) -> u64 {
     r = hold(x = y);

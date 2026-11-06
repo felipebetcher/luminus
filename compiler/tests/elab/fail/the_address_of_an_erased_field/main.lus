@@ -12,7 +12,7 @@ through = function (at: Pointer(Boxed), held: ghost Boxed, read: Access(at, held
 };
 
 kept = function (at: Pointer(Boxed), held: ghost Boxed, read: Access(at, held, part = _))
-    -> (got: u64, read) {
+    -> (got: u64, read = _) {
     q = at.x.pointer;
     (got = q.dereference)
 };

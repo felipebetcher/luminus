@@ -1,1 +1,1 @@
-external f: function (h: linear Heap) -> Natural;
+external f: function (h: Heap) -> Natural;

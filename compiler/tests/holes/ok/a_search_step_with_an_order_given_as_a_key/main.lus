@@ -5,12 +5,12 @@
 // all from `lower < upper`.
 
 public probe = function (
-    T: free Type,
+    T: free Type = _,
     at: function (i: u64) -> T,
     lower: u64,
     upper: u64,
     key: T,
-    decidable_order: constant DecidableOrder(T),
+    decidable_order: constant DecidableOrder(T) = _,
 ) -> Option(u64) {
     .Yes = lower < upper else {
         .No { .None }

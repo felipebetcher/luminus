@@ -16,15 +16,15 @@ keep = tracked function (
     above: Below(1, bound),
     sight: Prophecy(seer, values),
     mask: Mask(thread, bound),
-) -> (name: Name, shared: Invariant(name, Inside(seer, values), .Atomic, 1), stake: Stake(name, 1), mask) {
+) -> (name: Name, shared: Invariant(name, Inside(seer, values), .Atomic, 1), stake: Stake(name, 1) = _, mask = _) {
     (name = made, handle = fact) = invariant.create(
         P = function (name) { Inside(seer, values) },
         Left = function (name) { Stake(name, 1) },
         Kept = (sight: Prophecy(seer, values)),
         kind = .Atomic,
+        fill = function () { },
         level = 1,
         above = above,
-        fill = function () { },
     );
     (name = made, shared = fact)
 };

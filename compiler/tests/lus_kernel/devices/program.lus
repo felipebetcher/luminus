@@ -6,7 +6,7 @@ device = std.device;
 public external UART0: Pointer(u64);
 public external UART1: Pointer(u64);
 
-send = function (byte: u64, held: Device(UART0)) -> (held) {
+send = function (byte: u64, held: Device(UART0) = _) -> (held = _) {
     device.write(at = UART0, value = byte);
 };
 
@@ -18,7 +18,7 @@ second = function (may: ghost Blocking, host: Host(.Nil)) -> (host: Host(_)) {
     (host)
 };
 
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+public main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     send(byte = 65);
     seen = device.read(at = UART0).got;
     device.write(at = UART1, value = seen);

@@ -3,7 +3,7 @@ memory = std.memory;
 (Event, Host, Text, puts) = std.effects;
 public corner = function (at: Pointer(Array(Array(u64, 2), 2)), v: Array(Array(u64, 2), 2),
                         access: Access(at, .Initialized(v)))
-    -> (got: u64, access: Access(at, .Initialized(v))) {
+    -> (got: u64, access: Access(at, .Initialized(v)) = _) {
     r = at[1][0].pointer;
     (got = r.dereference)
 };

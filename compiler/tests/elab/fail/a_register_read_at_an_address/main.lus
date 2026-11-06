@@ -10,7 +10,7 @@ device = std.device;
 external POINTER: Pointer(Pointer(u64));
 external WORDS: Pointer((low: u32, high: u64));
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     words = device.read(at = WORDS).got;
     at = device.read(at = POINTER).got;   //~ ERROR LUS3005
     link: Option(Pointer(u64)) = .Some(value = at);

@@ -28,7 +28,7 @@ public List = type (T: Type) {
 
 public ArrayList = type (T: Type, n: Natural) {
     public VNil: Self(T, .Zero),
-    public VCons(k: Natural, head: T, tail: Self(T, k)): Self(T, .Successor(k)),
+    public VCons(k: Natural = _, head: T, tail: Self(T, k)): Self(T, .Successor(k)),
 };
 
 public external natural_sum: function (a: Natural, b: Natural) -> Natural;

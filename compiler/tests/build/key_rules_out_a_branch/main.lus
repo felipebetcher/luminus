@@ -23,5 +23,5 @@ read = function (w: constant Bool, p: Pick(w)) -> u64 {
 };
 
 main = function (host: Host(.Nil)) -> Exited {
-    exit(status = xor(a = read(p = .Wide(low = six()), w = .Yes), b = read(p = .Narrow(small = six()), w = .No)).result)
+    exit(status = xor(a = read(w = .Yes, p = .Wide(low = six())), b = read(w = .No, p = .Narrow(small = six()))).result)
 };

@@ -1,5 +1,5 @@
 (Host, exit, Exited) = std.effects;
-big = function (i: u64, inside: natural(i) < 100000) -> u64 {
+big = function (i: u64, inside: natural(i) < 100000 = _) -> u64 {
     xs: Array(u64, 100000) = [0; 100000];
     mutable xs[i] = 7;
     xs[i]

@@ -1,1 +1,1 @@
-public r: one == one = .Reflexivity();
+public r: one == one = .Reflexivity;

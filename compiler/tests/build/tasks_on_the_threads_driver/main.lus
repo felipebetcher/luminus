@@ -22,7 +22,7 @@ counts = async function (to: u64) -> u64 {
 };
 
 listens = async function (ev: Pointer(Bell), listen: Listen(ev)) -> (heard: u64, listen: Listen(ev)) {
-    .Notify(result = rang, listen = back) = driver.notify(ev, bound = driver.no_bound, listen = listen).await;
+    .Notify(result = rang, listen = back) = driver.notify(ev, listen, bound = driver.no_bound).await;
     match rang {
         .Ok { (heard = 1, listen = back) }
         .Error { (heard = 0, listen = back) }
@@ -61,17 +61,17 @@ parent = async function () -> u64 {
     };
 
     (run = counter_run, step = counter_step, sid = counter_sid, first = counter_first, begun = counter_begun, seen = counter_seen, n = counter_n, stake = counter_stake, words = counter_words, fact = counter_fact, ender = counter_ender, waiter = counter_waiter) =
-        driver.prepare(fut = counts(to = 4), at = counter, F = counts, arguments = (to = 4), cell = counter_cell);
+        driver.prepare(F = counts, arguments = (to = 4), fut = counts(to = 4), at = counter, cell = counter_cell);
     .Spawn(key = counter_key, held = counter_promised) = driver.spawn(
         at = counter,
-        run = counter_run,
-        step = counter_step,
         sid = counter_sid,
         first = counter_first,
         begun = counter_begun,
         seen = counter_seen,
         n = counter_n,
         stake = counter_stake,
+        run = counter_run,
+        step = counter_step,
         words = counter_words,
         ender = counter_ender,
         waiter = counter_waiter,
@@ -79,17 +79,17 @@ parent = async function () -> u64 {
     (task = counting) = driver.spawned(at = counter, key = counter_key, held = counter_promised);
 
     (run = listener_run, step = listener_step, sid = listener_sid, first = listener_first, begun = listener_begun, seen = listener_seen, n = listener_n, stake = listener_stake, words = listener_words, fact = listener_fact, ender = listener_ender, waiter = listener_waiter) =
-        driver.prepare(fut = listens(ev, listen = ear), at = listener, F = listens, arguments = (ev, listen = ear), cell = listener_cell);
+        driver.prepare(F = listens, arguments = (ev, listen = ear), fut = listens(ev, listen = ear), at = listener, cell = listener_cell);
     .Spawn(key = listener_key, held = listener_promised) = driver.spawn(
         at = listener,
-        run = listener_run,
-        step = listener_step,
         sid = listener_sid,
         first = listener_first,
         begun = listener_begun,
         seen = listener_seen,
         n = listener_n,
         stake = listener_stake,
+        run = listener_run,
+        step = listener_step,
         words = listener_words,
         ender = listener_ender,
         waiter = listener_waiter,
@@ -116,13 +116,13 @@ parent = async function () -> u64 {
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = workers).made else { .None { .Error(reason = exit(status = 1)) } };
     .Some(value = (at = root)) = memory.allocate(T = TaskCell(parent, .Arguments)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = again)) = driver.block_on(fut = parent(), at = root, rt = here, D = workers) else {
+    .Ok(value = (rt = again)) = driver.block_on(D = workers, fut = parent(), at = root, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     match root.result == 10 {

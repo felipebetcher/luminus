@@ -14,12 +14,12 @@ of_a_record = function (A: ghost Allocator, instance: A.Instance, at: Pointer(u6
 };
 
 in_a_tuple = function (k: Natural, given: u64) -> u64 {
-    pair: (n: u64, f: function (u: Unit) -> 0 + k == k) = (n = given, f = function (u) { law(n = k) });
+    pair: (n: u64, f: function (u: Unit) -> 0 + k == k) = (n = given, f = function (u) { law() });
     pair.n
 };
 
 in_a_result = function (k: Natural, given: u64) -> (n: u64, f: function (u: Unit) -> 0 + k == k) {
-    (n = given, f = function (u) { law(n = k) })
+    (n = given, f = function (u) { law() })
 };
 
 in_a_loop = function (k: Natural, count: u64) -> u64 {
@@ -31,12 +31,12 @@ in_a_loop = function (k: Natural, count: u64) -> u64 {
     }
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     cell: u64 = 0;
-    a = of_a_record(at = cell.pointer, A = malloc, instance = heap_instance, part = 1);
-    b = in_a_tuple(given = a + 1, k = 5);
-    (n = c) = in_a_result(given = b + 1, k = 5);
-    d = in_a_loop(count = c + 1, k = 5);
+    a = of_a_record(A = malloc, instance = heap_instance, at = cell.pointer, part = 1);
+    b = in_a_tuple(k = 5, given = a + 1);
+    (n = c) = in_a_result(k = 5, given = b + 1);
+    d = in_a_loop(k = 5, count = c + 1);
     match a + b + c + d == 10 {
         .Yes { puts(text = "ten"); }
         .No { puts(text = "wrong"); }

@@ -4,7 +4,7 @@
 (Inside, family, apply, run, lemma, Sealed, Open) = std.atomic;
 Law = ghost type (S: ghost Type) { public Law(empty: S, plain: Objective(S)) };
 closed = tracked function (S: ghost Type, law: Law(S), v: View, w: View, p: S,
-    stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {
+    stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w) = _) {
     at_step(held = stamped, step = function (held = inner) {
         again: S = p;
         (given = inner)

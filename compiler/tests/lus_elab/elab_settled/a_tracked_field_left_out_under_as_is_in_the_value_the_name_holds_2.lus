@@ -2,7 +2,7 @@ memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
 (Event, Host, Text, puts) = std.effects;
 public external Tok: tracked Type;
-public external use_tok: function (t: Tok) -> u64;
+public external use_tok: function (t: Tok = _) -> u64;
 public Box = tracked type { public Box(t: Tok, n: u64) };
 public external drop_box: tracked function (b: Box);
 public twice = function (b: Box) -> u64 {

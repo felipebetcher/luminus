@@ -1,6 +1,6 @@
 memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
 (Event, Host, Text, puts) = std.effects;
-public left = memory.static(value = 0, T = u64);
-public right = memory.static(value = 0, T = u64);
+public left = memory.static(T = u64, value = 0);
+public right = memory.static(T = u64, value = 0);
 public same: Equal(left, right) = .Reflexivity;

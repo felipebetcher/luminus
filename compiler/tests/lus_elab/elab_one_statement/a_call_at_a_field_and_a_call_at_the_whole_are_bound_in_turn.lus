@@ -2,15 +2,15 @@ memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
 (Event, Host, Text, puts) = std.effects;
 public Pair = free type { public Pair(a: u64, b: u64) };
-public peek = function (at: Pointer(u64), x: Content(u64), access: Access(at, x, part = _))
-    -> (got: u64, access) { (got = 1) };
-public peek_all = function (at: Pointer(Pair), x: Content(Pair), access: Access(at, x, part = _))
-    -> (got: u64, access) { (got = 2) };
+public peek = function (at: Pointer(u64), x: Content(u64) = _, access: Access(at, x, part = _) = _)
+    -> (got: u64, access = _) { (got = 1) };
+public peek_all = function (at: Pointer(Pair), x: Content(Pair) = _, access: Access(at, x, part = _) = _)
+    -> (got: u64, access = _) { (got = 2) };
 public field_first = function (p: Pointer(Pair), whole: Access(p, .Initialized(_)))
-    -> (one: u64, all: u64, whole) {
+    -> (one: u64, all: u64, whole = _) {
     (one = peek(at = p.a.pointer).got, all = peek_all(at = p).got)
 };
 public whole_first = function (p: Pointer(Pair), whole: Access(p, .Initialized(_)))
-    -> (all: u64, one: u64, whole) {
+    -> (all: u64, one: u64, whole = _) {
     (all = peek_all(at = p).got, one = peek(at = p.a.pointer).got)
 };

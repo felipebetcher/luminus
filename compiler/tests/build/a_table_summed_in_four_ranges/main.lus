@@ -34,40 +34,40 @@ Held = tracked type (gc: Pointer(GroupCell(quarter, 4))) {
 };
 
 // Sums the four ranges and gives the total, with four seats.
-map = async function (gc: Pointer(GroupCell(quarter, 4)), owned: Allocation(gc), opened: Group(gc, driver.empty_seats(4, A = quarter.Arguments))) -> u64 {
+map = async function (gc: Pointer(GroupCell(quarter, 4)), owned: Allocation(gc), opened: Group(gc, driver.empty_seats(4))) -> u64 {
     loop (
         item: u32 = 0,
         total: u64 = 0,
         ran: List(Event) = .Nil,
-        held: Held(gc) = .Held(seated = driver.empty_seats(4, A = quarter.Arguments), group = opened),
+        held: Held(gc) = .Held(seated = driver.empty_seats(4), group = opened),
         cell_alloc: Allocation(gc) = owned,
         host: Host(append(ran, done)),
     ) unbounded {
         .Held(seated = seated, group = group) = held;
         match item < 4 {
             .Yes {
-                (placed = got) = driver.place(at = gc, fut = quarter(range = item), F = quarter, n = 4, group = group);
+                (placed = got) = driver.place(F = quarter, n = 4, at = gc, fut = quarter(range = item), group);
                 match got {
                     .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) {
                         .Spawn(key, held = promised) = driver.member_spawn(
-                            cell = seat,
-                            run,
-                            step,
                             F = quarter,
+                            cell = seat,
                             front = gc.front.pointer,
-                            ids = ids,
+                            ids,
                             part = memory.part_half(kept),
-                            sid = sid,
-                            first = first,
-                            begun = begun,
-                            seen = seen,
+                            sid,
+                            first,
+                            begun,
+                            seen,
                             n = nm,
                             stake = sealed,
-                            words = words,
-                            ender = ender,
-                            waiter = waiter,
+                            run,
+                            step,
+                            words,
+                            ender,
+                            waiter,
                         ).await;
-                        (group = again) = driver.placed(at = gc, s, F = quarter, n = 4, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
+                        (group = again) = driver.placed(F = quarter, n = 4, at = gc, s, cell = seat, at_seat, ids, kept, placing, held = promised);
                         puts(text = "a range is out");
                         self(item = item + 1, total, held = .Held(seated = driver.reseat(seated, s, .Some(value = (range = item))), group = again))
                     }
@@ -75,45 +75,45 @@ map = async function (gc: Pointer(GroupCell(quarter, 4)), owned: Allocation(gc),
                     // the turn joins one.
                     .Error(reason = (fut = back, group = full)) {
                         .Future = back;
-                        (group = looked) = join_next(at = gc, bound = driver.forever, group = full).await;
-                        (next = answer) = driver.next(at = gc, F = quarter, n = 4, group = looked);
+                        (group = looked) = join_next(at = gc, group = full, bound = driver.forever).await;
+                        (next = answer) = driver.next(F = quarter, n = 4, at = gc, group = looked);
                         match answer {
                             .Answered(s = done_seat, cell = done_cell, arguments = got_args, result = finished, joining = joining) {
                                 (got = value, access = emptied) = memory.move_out(at = done_cell.result.pointer, T = quarter.Output(got_args), access = finished);
                                 puts(text = "a range came back");
-                                (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = quarter, n = 4, arguments = got_args, joining = joining, result = emptied);
+                                (group = released) = driver.release(F = quarter, n = 4, at = gc, s = done_seat, cell = done_cell, arguments = got_args, joining, result = emptied);
                                 self(item, total = wrapping_sum(a = total, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
                             }
-                            .NotYet(group = waiting) { self(item, total, held = .Held(seated = seated, group = waiting)) }
+                            .NotYet(group = waiting) { self(item, total, held = .Held(seated, group = waiting)) }
                             .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
                                 .Join(held = joined) = driver.join(task, bound = driver.forever).await;
-                                (group = again) = driver.rejoined(F = quarter, n = 4, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away = away, held = joined);
-                                self(item, total, held = .Held(seated = seated, group = again))
+                                (group = again) = driver.rejoined(F = quarter, n = 4, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away, held = joined);
+                                self(item, total, held = .Held(seated, group = again))
                             }
-                            .Drained(group = empty_group) { self(item, total, held = .Held(seated = seated, group = empty_group)) }
+                            .Drained(group = empty_group) { self(item, total, held = .Held(seated, group = empty_group)) }
                         }
                     }
                 }
             }
             .No {
-                (group = looked) = join_next(at = gc, bound = driver.forever, group = group).await;
-                (next = answer) = driver.next(at = gc, F = quarter, n = 4, group = looked);
+                (group = looked) = join_next(at = gc, group, bound = driver.forever).await;
+                (next = answer) = driver.next(F = quarter, n = 4, at = gc, group = looked);
                 match answer {
                     .Answered(s = done_seat, cell = done_cell, arguments = got_args, result = finished, joining = joining) {
                         (got = value, access = emptied) = memory.move_out(at = done_cell.result.pointer, T = quarter.Output(got_args), access = finished);
                         puts(text = "a range came back");
-                        (group = released) = driver.release(at = gc, s = done_seat, cell = done_cell, F = quarter, n = 4, arguments = got_args, joining = joining, result = emptied);
+                        (group = released) = driver.release(F = quarter, n = 4, at = gc, s = done_seat, cell = done_cell, arguments = got_args, joining, result = emptied);
                         self(item, total = wrapping_sum(a = total, b = value).sum, held = .Held(seated = driver.reseat(seated, done_seat, .None), group = released))
                     }
-                    .NotYet(group = waiting) { self(item, total, held = .Held(seated = seated, group = waiting)) }
+                    .NotYet(group = waiting) { self(item, total, held = .Held(seated, group = waiting)) }
                     .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {
                         .Join(held = joined) = driver.join(task, bound = driver.forever).await;
-                        (group = again) = driver.rejoined(F = quarter, n = 4, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away = away, held = joined);
-                        self(item, total, held = .Held(seated = seated, group = again))
+                        (group = again) = driver.rejoined(F = quarter, n = 4, at = gc, s = away_seat, cell = away_cell, ids = away_ids, m = away_m, away, held = joined);
+                        self(item, total, held = .Held(seated, group = again))
                     }
                     .Drained(group = empty_group, empty = empty) {
                         puts(text = "no seat is live");
-                        driver.close_group(at = gc, F = quarter, n = 4, group = empty_group, empty = empty);
+                        driver.close_group(F = quarter, n = 4, at = gc, group = empty_group, empty = empty);
                         open_heap();
                         memory.deallocate(at = gc, allocation = cell_alloc);
                         close_heap();
@@ -125,17 +125,17 @@ map = async function (gc: Pointer(GroupCell(quarter, 4)), owned: Allocation(gc),
     }
 };
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
     .Some(value = (at = gc, allocation = owned)) = memory.allocate(T = GroupCell(quarter, 4)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    (group = opened) = driver.open_group(at = gc, count = 4, F = quarter, n = 4);
-    .Some(value = (at = root)) = memory.allocate(T = TaskCell(map, (gc, owned = owned, opened = opened))).made else {
+    (group = opened) = driver.open_group(F = quarter, n = 4, at = gc, count = 4);
+    .Some(value = (at = root)) = memory.allocate(T = TaskCell(map, (gc, owned, opened))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = again)) = driver.block_on(fut = map(gc, owned = owned, opened = opened), at = root, rt = here, D = inline) else {
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut = map(gc, owned, opened), at = root, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     match root.result == 136 {

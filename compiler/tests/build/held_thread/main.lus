@@ -13,12 +13,12 @@ Rows = function (state: u64) -> Type { Array(u64, 5000) };
 last = function (values: Array(u64, 5000)) -> u64 { values[4999] };
 
 fill = function (state: u64, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
-    -> (host: Host(append(_, done)), root, may, result: Rows(state)) {
+    -> (host: Host(append(_, done)) = _, root = _, may = _, result: Rows(state)) {
     rows: Array(u64, 5000) = [7; 5000];
     (result = rows)
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     match threads.spawn(state = 7, run = fill).made {
         .Ok(value = worker) {
             rows = threads.join(thread = worker).result;

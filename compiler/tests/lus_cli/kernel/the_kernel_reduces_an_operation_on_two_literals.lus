@@ -1,4 +1,4 @@
-sum = function (v: u8, w: u8, room: natural(v) + natural(w) < 256) -> Natural {
+sum = function (v: u8, w: u8, room: v + w < 256) -> Natural {
     machine_integer_sum(a = v, b = w).sum
 };
 seven: sum(3, 4, _) == 7 = .Reflexivity;

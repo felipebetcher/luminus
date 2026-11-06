@@ -4,7 +4,7 @@ memory = std.memory;
 device = std.device;
 (Device) = std.device;
 public external UART0: Pointer(u64);
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+public main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     device.write(at = UART0, value = 7);
     got = device.read(at = UART0).got;
     device.write(at = UART0, value = got);

@@ -5,5 +5,5 @@ open_box = function (T: Type, b: Box(T)) -> u64 {
 };
 
 public probe = function (b: Box(Natural)) -> u64 {
-    open_box(b, T = Unit)
+    open_box(T = Unit, b)
 };

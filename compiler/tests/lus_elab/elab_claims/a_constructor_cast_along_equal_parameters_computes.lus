@@ -6,8 +6,8 @@ add_zero = function (x: Natural = _) -> x + 0 == x {
 };
 plus_zero = function (x: Natural) -> Natural { x + 0 };
 identifier = function (x: Natural) -> Natural { x };
-equal: plus_zero == identifier = function (x) { add_zero(x = x) };
+equal: plus_zero == identifier = function (x) { add_zero() };
 Boxed = type (h: function (n: Natural) -> Natural) { Box(n: Natural) };
-moved: Boxed(identifier) = cast(value = Boxed.Box(5), Family = function (h: function (n: Natural) -> Natural) -> Type { Boxed(h) }, equal = equal);
+moved: Boxed(identifier) = cast(Family = function (h: function (n: Natural) -> Natural) -> Type { Boxed(h) }, value = Boxed.Box(5), equal = equal);
 read = function (b: Boxed(identifier)) -> Natural { match b { .Box(n) { n } } };
 five: read(moved) == 5 = .Reflexivity;

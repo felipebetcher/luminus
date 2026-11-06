@@ -6,16 +6,16 @@ device = std.device;
 public external UART0: Pointer(u64);
 public Block = type { Block(status: u64, data: u64) };
 public external BLOCK: Pointer(Block);
-register_first = function (p: Part, q: Part, one: Device(BLOCK.status.pointer, p), all: Device(BLOCK, q))
-    -> (one, all) {
+register_first = function (p: Part = _, q: Part = _, one: Device(BLOCK.status.pointer, part = p) = _, all: Device(BLOCK, part = q) = _)
+    -> (one = _, all = _) {
 };
-block_first = function (q: Part, p: Part, all: Device(BLOCK, q), one: Device(BLOCK.status.pointer, p))
-    -> (all, one) {
+block_first = function (q: Part = _, p: Part = _, all: Device(BLOCK, part = q) = _, one: Device(BLOCK.status.pointer, part = p) = _)
+    -> (all = _, one = _) {
 };
-reset = function (held: Device(BLOCK)) -> (held) {
+reset = function (held: Device(BLOCK) = _) -> (held = _) {
     device.write(at = BLOCK, value = .Block(status = 0, data = 0));
 };
-public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+public main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     register_first();
     reset();
     block_first();

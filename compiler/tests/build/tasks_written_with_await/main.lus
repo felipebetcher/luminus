@@ -45,9 +45,9 @@ parent = async function (times: Times) -> u64 {
         }
     };
     (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, fact = sealed, ender = ender, waiter = waiter) =
-        driver.prepare(fut = naps(times), at = child, F = naps, arguments = (times), cell = cell);
+        driver.prepare(F = naps, arguments = (times), fut = naps(times), at = child, cell = cell);
     .Spawn(key, held = promised) =
-        driver.spawn(at = child, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
+        driver.spawn(at = child, sid, first, begun, seen, n, stake = whole, run, step, words, ender, waiter).await;
     (task) = driver.spawned(at = child, key, held = promised);
     puts(text = "the parent spawned the task");
     // No deadline and no stop reach this join, so it gives what ended
@@ -63,7 +63,7 @@ parent = async function (times: Times) -> u64 {
 
 // ---- The program ------------------------------------------------------------
 
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { .Error(reason = exit(status = 1)) } };
     first = system.after(now, duration = 1000000);
@@ -73,7 +73,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     .Some(value = (at = root)) = memory.allocate(T = TaskCell(parent, (times))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = again)) = driver.block_on(fut = parent(times), at = root, rt = here, D = inline) else {
+    .Ok(value = (rt = again)) = driver.block_on(D = inline, fut = parent(times), at = root, rt = here) else {
         .Error(reason) { .Error(reason) }
     };
     match root.result == 2 {

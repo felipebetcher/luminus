@@ -10,8 +10,8 @@ half = tracked function (
     at: Pointer(u64), id: Name, value: ghost u64,
     place: Pointer(Box(at, id, value)),
     held: ghost Box(at, id, value),
-    piece: Access(place, held, 1/2),
-) -> (piece) { };
+    piece: Access(place, held, part = 1/2),
+) -> (piece = _) { };
 
 both = tracked function (
     at: Pointer(u64), id: Name, value: ghost u64,

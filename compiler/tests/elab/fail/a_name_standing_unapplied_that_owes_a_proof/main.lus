@@ -11,5 +11,5 @@ combine = function (f: function (a: u64, b: u64) -> u64, x: u64, y: u64) -> u64 
 };
 
 total = function (x: u64, y: u64) -> u64 {
-    combine(f = sum, x = x, y = y)   //~ ERROR LUS2001
+    combine(f = sum, x, y)   //~ ERROR LUS2001
 };

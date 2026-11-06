@@ -8,12 +8,12 @@
 
 keep = function (T: free Type, x: T) -> u64 { 0 };
 
-empty = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+empty = function (done: List(Event) = _, host: Host(done) = _) -> (host: Host(append(_, done))) {
     cells: Array(u64, 4) = [.Uninitialized; 4];   //~ ERROR LUS2024
 };
 
-listed = function (done: List(Event), host: Host(done)) -> Exited {
-    exit(status = keep(x = [.Uninitialized; 4], T = List(Content(u64))))   //~ ERROR LUS2019
+listed = function (done: List(Event) = _, host: Host(done) = _) -> Exited {
+    exit(status = keep(T = List(Content(u64)), x = [.Uninitialized; 4]))   //~ ERROR LUS2019
 };
 
 main = function (host: Host(.Nil)) -> Exited {

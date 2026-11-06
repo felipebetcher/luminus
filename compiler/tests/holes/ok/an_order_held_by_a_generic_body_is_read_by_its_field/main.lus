@@ -12,5 +12,5 @@ not_both = function (T: Type = _, order: constant Order(T), a: T, b: T, less: or
 };
 
 never_back = function (n: Natural) -> Not(n + 1 < n) {
-    not_both(a = n, b = n + 1, less = _)
+    not_both(n, n + 1, _)
 };

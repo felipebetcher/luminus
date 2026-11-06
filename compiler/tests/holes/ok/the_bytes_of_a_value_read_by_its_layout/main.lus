@@ -20,14 +20,14 @@ Two = type {
     B(y: u16),
 };
 
-own = function (item: Padded) -> (n: u8, valid: bytes.Valid(Padded, bytes.to_bytes(item))) {
+own = function (item: Padded) -> (n: u8, valid: bytes.Valid(Padded, bytes.to_bytes(item)) = _) {
     (n = 0)
 };
 
 two_numbers = function (low: u8, high: u8)
     -> bytes.Valid(u16, bytes.to_bytes((low, high), T = (low: u8, high: u8))) { _ };
 
-an_address = function (at: Pointer(u64)) -> (n: u8, valid: bytes.Valid(Pointer(u64), bytes.to_bytes(at))) {
+an_address = function (at: Pointer(u64)) -> (n: u8, valid: bytes.Valid(Pointer(u64), bytes.to_bytes(at)) = _) {
     (n = 0)
 };
 

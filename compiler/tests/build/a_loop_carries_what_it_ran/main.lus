@@ -5,7 +5,7 @@
 
 (Event, Host, puts) = std.effects;
 
-times = function (done: List(Event), host: Host(done), count: u64) -> (host: Host(append(_, done))) {
+times = function (done: List(Event) = _, host: Host(done) = _, count: u64) -> (host: Host(append(_, done)) = _) {
     loop (i: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
         .Yes = i < count else { .No { } };
         puts(text = "turn");
@@ -13,7 +13,7 @@ times = function (done: List(Event), host: Host(done), count: u64) -> (host: Hos
     }
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+main = function (host: Host(.Nil)) -> (host: Host(_) = _) {
     counts: Array(u64, 1) = [3];
     times(count = counts[0]);
     puts(text = "done");

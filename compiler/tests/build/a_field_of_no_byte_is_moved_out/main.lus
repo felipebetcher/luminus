@@ -6,7 +6,7 @@
 memory = std.memory;
 Nothing = free type { Nothing };
 Box = type { Box(count: u64, result: u64, none: Nothing) };
-main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+main = function (host: Host(.Nil)) -> Result((host: Host(_) = _), Exited) {
     open_heap();
     .Some(value = (at = box)) = memory.allocate(T = Box).made else { .None { .Error(reason = exit(status = 1)) } };
     mutable box.dereference = .Box(count = 2, result = 3, none = .Nothing);

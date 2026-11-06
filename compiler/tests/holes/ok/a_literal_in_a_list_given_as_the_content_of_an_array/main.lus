@@ -8,7 +8,7 @@ memory = std.memory;
 
 first = function (k: u64, base: Pointer(Array(u64, k)), access: Access(base, replicate(k, Content.Initialized(0))))
     -> (got: u64, access: Access(base, replicate(k, Content.Initialized(0)))) {
-    .Yes = 0 < k else { .No { (got = 0, access = access) } };
-    (got = value, access = back) = memory.read_at(at = base, i = 0, access = access);
+    .Yes = 0 < k else { .No { (got = 0, access) } };
+    (got = value, access = back) = memory.read_at(at = base, i = 0, access);
     (got = value, access = back)
 };

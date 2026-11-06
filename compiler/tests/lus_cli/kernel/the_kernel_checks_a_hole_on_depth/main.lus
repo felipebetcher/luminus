@@ -1,7 +1,7 @@
 (ThreadId, Token, Mask, Both, keep) = std.invariant;
 none = tracked function (held: Token) -> (held: Token) {
-    keep(level = 1, held = held)
+    keep(level = 1, held)
 };
 fields = tracked function (t: ThreadId, held: Both(t)) -> (held: Both(t)) {
-    keep(level = 3, held = held)
+    keep(level = 3, held)
 };

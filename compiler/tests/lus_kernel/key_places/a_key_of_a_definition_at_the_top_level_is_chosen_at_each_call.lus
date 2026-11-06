@@ -1,6 +1,6 @@
 pick = function (n: constant u64, x: u64) -> u64 { xor(a = n, b = x).result };
 f = function (a: u64) -> u64 {
-    one = pick(x = a, n = 1);
-    two = pick(x = a, n = 2);
+    one = pick(n = 1, x = a);
+    two = pick(n = 2, x = a);
     xor(a = one, b = two).result
 };

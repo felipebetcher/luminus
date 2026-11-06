@@ -4,5 +4,5 @@ memory = std.memory;
 public Box = tracked type { public Box(t: Host(.Nil), n: u64) };
 public field = function (b: Box) -> (got: u64, b: Box) {
     .Box(n, t = held) = b;
-    (got = n, b = .Box(n, t = held))
+    (got = n, b = .Box(t = held, n))
 };

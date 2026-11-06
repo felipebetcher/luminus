@@ -11,8 +11,8 @@ half = tracked function (
     values: List(u64),
     at: Pointer(Seer(name, values)),
     held: ghost Seer(name, values),
-    piece: Access(at, held, 1/2),
-) -> (piece) { };
+    piece: Access(at, held, part = 1/2),
+) -> (piece = _) { };
 
 both = tracked function (
     name: Name,
