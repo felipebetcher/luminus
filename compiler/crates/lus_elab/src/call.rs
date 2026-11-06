@@ -1600,9 +1600,9 @@ fn found_anyway<'r>(
         }
         dropped.push(place);
         let text = ctx.text(name.sym).to_string();
-        let message = match binder.role {
-            Role::Defaulted => format!("`{text}` is given its default: leave it out"),
-            _ => format!("`{text}` is what the checker finds here: leave it out"),
+        let message = match binder.default {
+            Some(_) => format!("`{text}` is given its default: leave it out"),
+            None => format!("`{text}` is what the checker finds here: leave it out"),
         };
         let entry = crate::edits::entry_span(ctx, arg);
         let mut diagnostic = Diagnostic::new(
@@ -2953,7 +2953,10 @@ fn read_entries<'r>(
                     }) else {
                         return Err(error);
                     };
-                    let name = list.get(at).map(|binder| ctx.text_of(binder.name)).unwrap_or_default();
+                    let name = list
+                        .get(at)
+                        .map(|binder| ctx.text_of(binder.name))
+                        .unwrap_or_default();
                     let ElabError::Plain(mut diagnostic) = error else {
                         return Err(error);
                     };
