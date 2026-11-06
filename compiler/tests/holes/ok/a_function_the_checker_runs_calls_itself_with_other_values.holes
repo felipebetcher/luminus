@@ -1,0 +1,32 @@
+hole compiler/tests/holes/ok/a_function_the_checker_runs_calls_itself_with_other_values/main.lus:11:19
+  goal NotZero(2)
+  hypothesis the `refutation` that `.No` leaves out at line 10: n != 0
+  hypothesis the hypothesis of the branch `.No` at line 10: decide_machine_integer_equal(a = n, b = 0) == No
+  hypothesis proof: 2 == 0
+  decided
+hole compiler/tests/holes/ok/a_function_the_checker_runs_calls_itself_with_other_values/main.lus:12:33
+  goal NotZero(2)
+  hypothesis the `refutation` that `.No` leaves out at line 10: n != 0
+  hypothesis the hypothesis of the branch `.No` at line 10: decide_machine_integer_equal(a = n, b = 0) == No
+  hypothesis the `same` of `n % 2` at line 11: Is(Remainder, remainder, n, 2)
+  hypothesis the `proof` that `.Yes` leaves out at line 12: remainder == 0
+  hypothesis the hypothesis of the branch `.Yes` at line 12: decide_machine_integer_equal(a = remainder, b = 0) == Yes
+  hypothesis proof: 2 == 0
+  decided
+hole compiler/tests/holes/ok/a_function_the_checker_runs_calls_itself_with_other_values/main.lus:12:24
+  goal natural(quotient) < natural(n)
+  hypothesis the `refutation` that `.No` leaves out at line 10: n != 0
+  hypothesis the hypothesis of the branch `.No` at line 10: decide_machine_integer_equal(a = n, b = 0) == No
+  hypothesis the `same` of `n % 2` at line 11: Is(Remainder, remainder, n, 2)
+  hypothesis the `proof` that `.Yes` leaves out at line 12: remainder == 0
+  hypothesis the hypothesis of the branch `.Yes` at line 12: decide_machine_integer_equal(a = remainder, b = 0) == Yes
+  hypothesis the `same` of `n / 2` at line 12: Is(Quotient, quotient, n, 2)
+  decided
+hole compiler/tests/holes/ok/a_function_the_checker_runs_calls_itself_with_other_values/main.lus:19:69
+  goal Fits(Sum, n, 1)
+  hypothesis small: n < 100
+  decided
+hole compiler/tests/holes/ok/a_function_the_checker_runs_calls_itself_with_other_values/main.lus:22:69
+  goal n < 100
+  hypothesis small: n < 50
+  decided

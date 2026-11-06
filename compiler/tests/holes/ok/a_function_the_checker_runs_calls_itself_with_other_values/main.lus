@@ -1,0 +1,30 @@
+// In a function the checker runs, a binder written `constant T` is no key:
+// the function is compiled nowhere, so a call of it from its own body, or
+// from the body of another one the checker runs, gives that binder any value
+// of the run (lang.md 2.15).
+
+// `lowest` halves `n` until it is odd: 24, 12, 6, 3.
+lowest = function (n: constant u64) -> constant u64 {
+    match n == 0 {
+        .Yes { 0 }
+        .No {
+            match n % 2 == 0 {
+                .Yes { self(n = n / 2) }
+                .No { n }
+            }
+        }
+    }
+};
+
+bump = function (n: constant u64, small: n < 100) -> constant u64 { n + 1 };
+
+// `twice` gives `bump` its own binder, which is no key.
+twice = function (n: constant u64, small: n < 50) -> constant u64 { bump(n) };
+
+public halves = function (x: u64) -> u64 {
+    xor(a = x, b = lowest(n = 24)).result
+};
+
+public bumped = function (x: u64) -> u64 {
+    xor(a = x, b = twice(n = 7)).result
+};

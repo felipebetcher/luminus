@@ -2281,7 +2281,14 @@ pub fn call_of_self<'r>(
     // A function calls itself with each key it has: its argument is no key
     // to compute, but the key itself (`lang.md` 2.15).
     let function = loop_data.kind == FixKind::Function;
-    let keys: Vec<bool> = written_state.iter().map(|binder| binder.key).collect();
+    // In a function the checker runs a binder written `constant T` is no
+    // key: nothing is compiled once per value, so a call of itself gives it
+    // any value of the run (`lang.md` 2.15).
+    let checker = ctx.checker_body();
+    let keys: Vec<bool> = written_state
+        .iter()
+        .map(|binder| binder.key && !checker)
+        .collect();
     if function {
         for binder in &mut written_state {
             binder.key = false;
