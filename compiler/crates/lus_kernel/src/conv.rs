@@ -1097,12 +1097,13 @@ fn equalities<S: Terms>(
     compare(kernel, depth, &one, &other, mode)
 }
 
-/// Two values one of which at least is a `cast` that does not reduce
-/// (`lang.md` 1.5). Cast-Reflexivity is tried on the left, then on the right: a
-/// cast whose two types convert is its value, whatever its proof. Then two
-/// casts are one where their types, their values and what waits on them
-/// are. Last, a tuple or a record against a cast is compared through its
-/// projections, as against any value that waits.
+/// Two values one of which at least is a `cast` (`lang.md` 1.5).
+/// Cast-Reflexivity is tried on the left, then on the right: a cast whose two
+/// types convert is its value, whatever its proof. Then a cast that computes
+/// is compared as what it computes to, the left first. Then two casts are one
+/// where their types, their values and what waits on them are. Last, a tuple
+/// or a record against a cast is compared through its projections, as
+/// against any value that waits.
 fn casts<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,
@@ -1116,6 +1117,18 @@ fn casts<S: Terms>(
     }
     if let Some(dropped) = refl(kernel, depth, right, mode)? {
         return compare(kernel, depth, left, &dropped, mode);
+    }
+    // A cast is no call, so the lazy walk does not unfold it, and its step
+    // is taken here: a projection or a `match` waiting on it reaches the
+    // fields it computes to (`lang.md` 1.5, 2.10). The mode that unfolds
+    // nothing takes no step.
+    if mode == Mode::Unfold {
+        if let Some(computed) = cast_computed(kernel, left)? {
+            return compare(kernel, depth, &computed, right, mode);
+        }
+        if let Some(computed) = cast_computed(kernel, right)? {
+            return compare(kernel, depth, left, &computed, mode);
+        }
     }
     match (left.kind(), right.kind()) {
         (V::Cast(from, to, one, s), V::Cast(other_from, other_to, other, t)) => {
@@ -1171,6 +1184,25 @@ fn refl<S: Terms>(
     }
     let dropped = eval::replay(kernel, cast.clone(), spine, Origin::CHECKER)?;
     Ok(Some(whnf(kernel, &dropped)?))
+}
+
+/// What `value` computes to in weak head normal form, when it is a `cast`
+/// that computes on its two types and its value, or with a projection or a
+/// `match` waiting on it that reads the constructor under it (`lang.md` 1.5,
+/// 2.10). `None` for any other value.
+fn cast_computed<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    value: &Value,
+) -> Result<Option<Value>, Refusal> {
+    let ValueKind::Cast(from, to, cast, spine) = value.kind() else {
+        return Ok(None);
+    };
+    let from = whnf(kernel, from)?;
+    let to = whnf(kernel, to)?;
+    match eval::cast_computed(kernel, (&from, &to), cast, spine)? {
+        Some(computed) => Ok(Some(whnf(kernel, &computed)?)),
+        None => Ok(None),
+    }
 }
 
 /// True when `value` is stuck on a head that no rule takes apart: a

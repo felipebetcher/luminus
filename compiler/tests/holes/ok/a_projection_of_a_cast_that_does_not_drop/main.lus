@@ -1,0 +1,30 @@
+// A cast between two applications of a type at parameters that do not
+// convert does not drop: on a constructor it computes to the constructor at
+// the other parameters, each field cast to its type there (lang.md 1.5). So
+// a field read through the cast is the field cast, and drops where its type
+// does not change. The checker and the kernel compare it so, in a type and in
+// a goal of 3.1.
+
+public Plain = type (asked: Natural) { public Plain(count: u64) };
+
+public plain_kept = function (a: Natural, b: Natural, count: u64, same: a == b)
+    -> (got: u64, kept: got == count) {
+    plain: Plain(b) = cast(value = .Plain(count), Family = function (x: Natural) -> Type { Plain(x) }, equal = same);
+    (got = plain.count)
+};
+
+public Counted = type (asked: Natural) { public Counted(count: Natural) };
+
+// The goal reads the field through the cast as `count`.
+public counted_kept = function (a: Natural, b: Natural, count: Natural, same: a == b)
+    -> (got: Natural, kept: got == count) {
+    counted: Counted(b) = cast(value = .Counted(count), Family = function (x: Natural) -> Type { Counted(x) }, equal = same);
+    (got = counted.count)
+};
+
+// A `match` on the cast takes the branch of the constructor it computes to.
+public plain_matched = function (a: Natural, b: Natural, count: u64, same: a == b)
+    -> (got: u64, kept: got == count) {
+    plain: Plain(b) = cast(value = .Plain(count), Family = function (x: Natural) -> Type { Plain(x) }, equal = same);
+    (got = match plain { .Plain(count) { count } })
+};
