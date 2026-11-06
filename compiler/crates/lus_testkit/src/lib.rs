@@ -31,6 +31,34 @@
 //!   program are held to, so that writing it from one run would accept a
 //!   miscompile;
 //! - an expectation written in Rust.
+//!
+//! The suite that owns a directory of cases fails on a snapshot with no case
+//! beside it, so that a case renamed or removed leaves no file the run never
+//! reads again.
+//!
+//! # Failing cases
+//!
+//! A failing case marks each error it owes on its line: `//~ ERROR LUS4001`
+//! at the end of the line, or `//~^ ERROR LUS4001` on a line below it, one
+//! `^` for each line up ([`expectations`]). The errors a run reports, by file,
+//! line and code, are exactly the errors the marks expect: one more or one
+//! fewer fails the case. That is what a case checks: which rule refuses the
+//! program, and where.
+//!
+//! The text of the run is a snapshot, `NAME.expected` beside the case, only
+//! where that text is itself what the case tests: the wording of the
+//! message, its data, its notes, the fix it gives, which `lang.md` section 8
+//! makes part of the reference for each code. A case keeps one when its
+//! comment says what its error shows. Each suite keeps one for a case of
+//! each code it marks, so that the text of every code is read once, and the
+//! suite fails on a code with none.
+//!
+//! No case keeps one for its positions. A column, the line of source a
+//! message quotes and the caret under it move with every edit of the
+//! program, and the mark already says where the error is: a snapshot of
+//! every case would be one more file to read at each such edit, which
+//! checks nothing the mark does not. To give a case its text, write an empty
+//! `NAME.expected` beside it and run the case with `LUS_BLESS=1`.
 
 pub mod generate;
 pub mod memory_files;

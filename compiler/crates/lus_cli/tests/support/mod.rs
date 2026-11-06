@@ -190,6 +190,79 @@ pub fn compare(expected: &[Found], found: &[Found]) -> Result<(), String> {
     Err(message)
 }
 
+/// The snapshot of the text of a failing case, `NAME.expected` beside the
+/// case `NAME`, a folder or a `NAME.lus`. A case keeps one only where its
+/// text is what it tests (the doc of `lus_testkit` says which).
+pub fn text_of(case: &Path) -> PathBuf {
+    case.with_extension("expected")
+}
+
+/// Every snapshot of `dir`, a file `NAME.KIND` for a `KIND` of `kinds`, has
+/// its case `NAME` beside it, a folder or a `NAME.lus`. A case renamed or
+/// removed would leave its snapshot behind, which no run reads and no
+/// blessed run writes again.
+pub fn every_snapshot_has_its_case(dir: &Path, kinds: &[&str]) -> Result<(), String> {
+    let entries =
+        fs::read_dir(dir).unwrap_or_else(|error| panic!("cannot read {}: {error}", dir.display()));
+    let mut alone = Vec::new();
+    for entry in entries {
+        let path = entry
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", dir.display()))
+            .path();
+        let Some(kind) = path.extension().and_then(|kind| kind.to_str()) else {
+            continue;
+        };
+        if !kinds.contains(&kind) || path.is_dir() {
+            continue;
+        }
+        let case = path.with_extension("");
+        if !case.is_dir() && !case.with_extension("lus").is_file() {
+            alone.push(relative(&path));
+        }
+    }
+    alone.sort();
+    if alone.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "these snapshots have no case beside them; remove each, or rename it with its case:\n  {}",
+        alone.join("\n  ")
+    ))
+}
+
+/// One case as [`every_code_keeps_its_text`] reads it: its name, the codes
+/// its marks expect, and whether it keeps its text.
+pub type CaseText = (String, Vec<String>, bool);
+
+/// Every code the marks of the cases expect has a case that keeps its text,
+/// so that what the error of each code shows (`lang.md` section 8) is read
+/// once.
+pub fn every_code_keeps_its_text(cases: &[CaseText]) -> Result<(), String> {
+    let codes: BTreeSet<&String> = cases.iter().flat_map(|(_, codes, _)| codes).collect();
+    let mut message = String::new();
+    for code in codes {
+        let of_code: Vec<&CaseText> = cases
+            .iter()
+            .filter(|(_, codes, _)| codes.contains(code))
+            .collect();
+        if of_code.iter().any(|(_, _, kept)| *kept) {
+            continue;
+        }
+        let names: Vec<&str> = of_code.iter().map(|(name, _, _)| name.as_str()).collect();
+        let _ = writeln!(
+            message,
+            "  no case of {code} keeps its text: write an empty NAME.expected beside one of \
+             {} and run it with LUS_BLESS=1",
+            names.join(", ")
+        );
+    }
+    if message.is_empty() {
+        Ok(())
+    } else {
+        Err(message)
+    }
+}
+
 /// One parsed file: the tree as `print_ast` writes it, and its diagnostics in
 /// text form, ready to go into the message of a failure.
 pub struct Parsed {

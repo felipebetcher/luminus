@@ -5,8 +5,11 @@
 //! `lus check --root case=CASE --root std=compiler/tests/modules/lib CASE/main.lus`.
 //! The JSON form gives the file, the line and the code of every error, and
 //! that set has to be exactly the set the `//~` markers of the files of the
-//! case expect. The text form of the same run is the snapshot
-//! `CASE/expected.txt`, so that a change of wording shows up as a diff to it.
+//! case expect. The text form of the same run is the snapshot `CASE.expected`
+//! beside a case whose text is what it tests, as the doc of `lus_testkit`
+//! says: here most often where a note points, and the name in the data.
+//! Every code the cases mark has such a case, and a snapshot with no case
+//! beside it fails.
 //!
 //! The command is given the paths of this machine and what came out is written
 //! back the way the repository writes it, so a snapshot holds no absolute path
@@ -67,10 +70,42 @@ fn every_failing_case_reports_what_its_markers_say() {
 }
 
 #[test]
-fn the_text_output_of_every_failing_case_is_the_snapshot_in_it() {
+fn the_text_output_of_every_failing_case_is_the_snapshot_beside_it() {
     for case in cases("fail") {
+        let text = support::text_of(&case);
+        if !text.is_file() {
+            continue;
+        }
         let (_, out, err) = check(&case, &[]);
-        snapshot(&case.join("expected.txt"), &format!("{out}{err}"));
+        snapshot(&text, &format!("{out}{err}"));
+    }
+}
+
+#[test]
+fn every_code_has_a_failing_case_that_keeps_its_text() {
+    let mut each = Vec::new();
+    for case in cases("fail") {
+        let codes = markers_of(&case)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(_, _, code)| code)
+            .collect();
+        each.push((
+            support::relative(&case),
+            codes,
+            support::text_of(&case).is_file(),
+        ));
+    }
+    if let Err(message) = support::every_code_keeps_its_text(&each) {
+        panic!("\n{message}");
+    }
+}
+
+#[test]
+fn every_snapshot_has_its_case() {
+    let dir = repo_root().join("compiler/tests/modules/fail");
+    if let Err(message) = support::every_snapshot_has_its_case(&dir, &["expected"]) {
+        panic!("{message}");
     }
 }
 
