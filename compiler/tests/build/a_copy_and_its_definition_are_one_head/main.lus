@@ -1,0 +1,29 @@
+// `count` recurses on its list. `Big: Small = Small` closes a cycle of
+// levels, so `same` is checked again with each mention of a definition a
+// copy of it, its own type among them, while the type of `counted` names
+// `count` as it was checked (lang.md 1.4). So the copy of `count` meets
+// `count` at a list that is a variable. Unfolded, each would stop at a
+// `match` whose branches meet the two again one list deeper; they are one
+// head instead, compared by their arguments with their levels made equal.
+
+(Host, puts) = std.effects;
+
+Small = Type;
+
+count = function (T: Type = _, items: List(T)) -> Natural {
+    match items {
+        .Nil { .Zero }
+        .Prepend(_, tail) { .Successor(self(tail)) }
+    }
+};
+
+counted = function (T: Type = _, items: List(T)) -> count(items) == count(items) { .Reflexivity };
+
+same = function (T: Type = _, items: List(T)) -> count(items) == count(items) {
+    Big: Small = Small;
+    counted(items)
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    puts(text = "one head");
+};

@@ -69,25 +69,39 @@ fn two_definitions_whose_levels_only_go_up_pass() {
     two_definitions(false).accepted();
 }
 
+/// What the body of the copy in [`a_copy`] is.
+enum Body {
+    /// `Type@l2`: the body of `T` at the levels the copy says.
+    Renamed,
+    /// A variable: no copy of the body of `T`.
+    Another,
+    /// `Type@m`, at a level the copy does not rename `l` to.
+    Elsewhere,
+}
+
 /// `T: Type@k = Type@l;` and a copy of it at `k2` and `l2`, used as a value
-/// of `T`: `U: T = Copy;`. Against the copy whose body is another level, the
-/// broken one gives the body `Type@k2`, its own type: the copy is checked as
-/// a definition at its own levels, and is also `T` but for levels (`lang.md`
-/// 1.4), so a body that is no copy of `T`'s is refused before its levels are
-/// read.
-fn a_copy(broken: bool) -> Case {
+/// of `T`: `U: T = Copy;`. The copy is checked as a definition at its own
+/// levels, and is also `T` at the levels it says (`lang.md` 1.4), since
+/// conversion takes the two as one head once those levels are equal. So a
+/// body that is no copy of `T`'s, or a sort at another level than the one
+/// the copy renames its level to, is refused before its levels are read.
+fn a_copy(body: Body) -> Case {
     let mut fx = Fx::new();
     let k = fx.b.level();
     let l = fx.b.level();
     let ty = fx.sort_at(k);
-    let body = fx.sort_at(l);
-    let t = fx.define("T", ty, body, true);
+    let base_body = fx.sort_at(l);
+    let t = fx.define("T", ty, base_body, true);
     let k2 = fx.b.level();
     let l2 = fx.b.level();
     let copy_ty = fx.sort_at(k2);
-    let copy_body = match broken {
-        true => fx.var(0),
-        false => fx.sort_at(l2),
+    let copy_body = match body {
+        Body::Renamed => fx.sort_at(l2),
+        Body::Another => fx.var(0),
+        Body::Elsewhere => {
+            let m = fx.b.level();
+            fx.sort_at(m)
+        }
     };
     let copy_body = fx.here(copy_body);
     let copy = fx.define("T", copy_ty, copy_body, true);
@@ -104,10 +118,15 @@ fn a_copy(broken: bool) -> Case {
 
 #[test]
 fn a_copy_that_is_its_definition_but_for_levels_passes() {
-    a_copy(false).accepted();
+    a_copy(Body::Renamed).accepted();
 }
 
 #[test]
 fn a_copy_with_another_body_is_refused() {
-    a_copy(true).refused(Why::Copy);
+    a_copy(Body::Another).refused(Why::Copy);
+}
+
+#[test]
+fn a_copy_with_a_sort_at_a_level_it_does_not_rename_to_is_refused() {
+    a_copy(Body::Elsewhere).refused(Why::Copy);
 }
