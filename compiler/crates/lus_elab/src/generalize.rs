@@ -93,6 +93,10 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, item: ItemRef, window: Window) -> Elab<'
     let Some(decl) = signature.global(global).copied() else {
         return Ok(Closed::Kept);
     };
+    if decl.kind == GlobalKind::Extern || ctx.type_of_item(item).is_some() {
+        mention_scheme(ctx, item, global, window)?;
+        return Ok(Closed::Kept);
+    }
     let Some(body) = decl.body else {
         return Ok(Closed::Kept);
     };
@@ -142,6 +146,85 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, item: ItemRef, window: Window) -> Elab<'
     );
     ctx.cx_mut().signature_mut().set_scheme(global, scheme);
     Ok(Closed::Kept)
+}
+
+/// The scheme of the `external` or of the top-level `type` that the statement
+/// begun at `window` made, whose every mention stands at levels of its own
+/// (`lang.md` 1.4). The own levels of an `external` are those its type names.
+/// Those of a `type` are those its name, its parameters, its indices and its
+/// sort name, and a level that a field or the result of a constructor names
+/// is kept: it is one level at every mention, since the values of the type
+/// are read at it. So is a level a copy made here names. A `type` declared
+/// ahead, and a statement that made more than its one former or another
+/// global but copies, keep their levels.
+///
+/// # Cost
+///
+/// One walk of the type of the global, of its body, and of the telescopes of
+/// the former and of its constructors, and two searches from each own level
+/// over the constraints the statement added.
+fn mention_scheme<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    item: ItemRef,
+    global: GlobalId,
+    window: Window,
+) -> Elab<'r, ()> {
+    let signature = ctx.cx().signature();
+    let Some(decl) = signature.global(global).copied() else {
+        return Ok(());
+    };
+    let former = ctx.type_of_item(item);
+    let formers = signature.type_con_count().saturating_sub(window.type_cons);
+    let count = signature.global_count();
+    let alone = global.index() >= window.globals
+        && formers == u32::from(former.is_some())
+        && former.is_none_or(|id| id.index() >= window.type_cons)
+        && (window.globals..count)
+            .map(GlobalId::new)
+            .all(|made| made == global || signature.instance(made).is_some());
+    if !alone {
+        return Ok(());
+    }
+    let store = ctx.cx().store();
+    let mut roots: Vec<_> = [Some(decl.ty), decl.body].into_iter().flatten().collect();
+    let mut kept_roots = Vec::new();
+    if let Some(id) = former {
+        let (outer, inner) = lus_core::instance::former_parts(store, signature, id)?;
+        roots.extend(outer);
+        kept_roots.extend(inner);
+    }
+    for made in (window.globals..count).map(GlobalId::new) {
+        if let Some(copy) = signature.global(made).filter(|_| made != global) {
+            kept_roots.extend([Some(copy.ty), copy.body].into_iter().flatten());
+        }
+    }
+    let mut named = BTreeSet::new();
+    let mut kept = BTreeSet::new();
+    lus_core::instance::levels_of(store, signature, &roots, &mut named, &mut kept)?;
+    let mut fixed = BTreeSet::new();
+    lus_core::instance::levels_of(store, signature, &kept_roots, &mut fixed, &mut kept)?;
+    kept.extend(fixed);
+    let own: Vec<_> = named
+        .into_iter()
+        .filter(|level| level.index() >= window.levels && !kept.contains(level))
+        .collect();
+    if own.is_empty() {
+        return Ok(());
+    }
+    let scheme = lus_core::instance::scheme(
+        ctx.levels(),
+        own,
+        window.levels,
+        window.edges as usize,
+        &kept,
+        Vec::new(),
+    );
+    let signature = ctx.cx_mut().signature_mut();
+    if let Some(id) = former {
+        signature.set_former_scheme(id, scheme.clone());
+    }
+    signature.set_mention_scheme(global, scheme);
+    Ok(())
 }
 
 /// The global a mention of `global` at `origin` names: `global` itself, or,

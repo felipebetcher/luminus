@@ -205,7 +205,7 @@ pub fn unapplied<'r>(
         return Ok(Some(term));
     }
     let term = ctx.add(Term::Global(own), origin);
-    let ty = crate::expr::global_type(ctx, own)?;
+    let ty = crate::expr::mention_type(ctx, own, origin)?;
     Ok(Some(crate::expr::check_against(
         ctx, term, &ty, expected, origin,
     )?))
@@ -227,7 +227,7 @@ pub(crate) fn unapplied_global<'r>(
     let Value::Pi(closure, _) = forced else {
         return Ok(None);
     };
-    let own_ty = crate::expr::global_type(ctx, global)?;
+    let own_ty = crate::expr::mention_type(ctx, global, origin)?;
     let Value::Pi(own, _) = ctx.force(&own_ty)? else {
         return Ok(None);
     };

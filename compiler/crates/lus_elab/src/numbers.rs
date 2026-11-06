@@ -821,7 +821,7 @@ fn applied<'r>(
     let Some(global) = global else {
         return Err(missing(ctx.loc(origin), known));
     };
-    let fun_ty = crate::expr::global_type(ctx, global)?;
+    let fun_ty = crate::expr::mention_type(ctx, global, origin)?;
     let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
@@ -1914,7 +1914,7 @@ fn table_binders<'r>(
     let Some(Term::Global(global)) = ctx.cx().store().term(fun) else {
         return Ok(Vec::new());
     };
-    let fun_ty = crate::expr::global_type(ctx, global)?;
+    let fun_ty = crate::expr::mention_type(ctx, global, origin)?;
     let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
         return Ok(Vec::new());
     };
