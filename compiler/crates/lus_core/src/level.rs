@@ -3,7 +3,9 @@
 //! `lang.md` 1.4 is the specification. Checking a program collects `a <= b`
 //! and `a < b` between the levels its `Type`s stand for. The program is
 //! accepted when no cycle of the graph goes through a `<`. A cycle of `<=`
-//! only says that those levels are equal, which is fine.
+//! only says that those levels are equal, which is fine. The lowest level is
+//! below every level, with no edge written for it: a `<` into a level that
+//! is at most the lowest one goes around a cycle through it.
 //!
 //! Nothing here recurses on the Rust stack and nothing here reads a hash map,
 //! so a program with a long chain of levels is checked without a deep stack
@@ -97,6 +99,7 @@ impl LevelCycle {
 pub struct LevelMark {
     levels: usize,
     edges: usize,
+    bottom: Option<LevelId>,
 }
 
 /// The constraints between the universe levels of one program.
@@ -128,6 +131,9 @@ pub struct LevelGraph {
     /// in the order they were added. `LevelId` indexes this, so its length is
     /// also the number of levels.
     out: Vec<Vec<u32>>,
+    /// The lowest level, once one was asked for: every level is at least it,
+    /// with no edge written for that (`lang.md` 1.4).
+    bottom: Option<LevelId>,
 }
 
 impl LevelGraph {
@@ -204,6 +210,7 @@ impl LevelGraph {
         LevelMark {
             levels: self.out.len(),
             edges: self.edges.len(),
+            bottom: self.bottom,
         }
     }
 
@@ -233,6 +240,33 @@ impl LevelGraph {
         }
         self.edges.truncate(mark.edges);
         self.out.truncate(mark.levels);
+        self.bottom = mark.bottom;
+    }
+
+    /// The lowest level (`lang.md` 1.4): every level is at least it. It is
+    /// made at the first call and is the same at every later one.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::top::declare`, for the content of `Invariant`.
+    pub fn bottom(&mut self) -> LevelId {
+        match self.bottom {
+            Some(bottom) => bottom,
+            None => {
+                let bottom = self.fresh();
+                self.bottom = Some(bottom);
+                bottom
+            }
+        }
+    }
+
+    /// The lowest level, if one was made.
+    pub fn lowest(&self) -> Option<LevelId> {
+        self.bottom
     }
 
     /// How many levels the graph holds.
@@ -308,7 +342,7 @@ impl LevelGraph {
             .copied()
             .find(|edge| edge.strict && same_component(&component, edge.from, edge.to));
         let Some(strict) = strict else {
-            return Ok(());
+            return self.check_bottom();
         };
         // Every level on a path from `strict.to` back to `strict.from` lies in
         // their component, so the search stays inside it.
@@ -316,6 +350,70 @@ impl LevelGraph {
         let mut edges = Vec::with_capacity(back.len() + 1);
         edges.push(strict);
         edges.extend(back);
+        Err(LevelCycle { strict, edges })
+    }
+
+    /// The cycles that go through the lowest level: every level is at least
+    /// it, so a `<` into a level that reaches it goes around one, back from
+    /// the lowest level to the smaller side of the `<`. The cycle is the
+    /// first such `<`, a shortest path from its larger side down to the
+    /// lowest level, and the step from that level back up, which no edge
+    /// writes and which stands where the `<` does.
+    ///
+    /// # Cost
+    ///
+    /// Nothing without a lowest level. With one, a list of the edges that
+    /// enter each level, one search back from the lowest level and one
+    /// forward from the `<` it finds: linear in the levels and the edges.
+    fn check_bottom(&self) -> Result<(), LevelCycle> {
+        let Some(bottom) = self.bottom else {
+            return Ok(());
+        };
+        let size = self.out.len();
+        let mut into: Vec<Vec<u32>> = vec![Vec::new(); size];
+        for edge in &self.edges {
+            if let Some(list) = into.get_mut(edge.to.index() as usize) {
+                list.push(edge.from.index());
+            }
+        }
+        let mut reaches = vec![false; size];
+        raise(&mut reaches, bottom.index() as usize);
+        let mut todo = vec![bottom.index()];
+        while let Some(at) = todo.pop() {
+            for &from in into.get(at as usize).map(Vec::as_slice).unwrap_or(&[]) {
+                if !flag(&reaches, from as usize) {
+                    raise(&mut reaches, from as usize);
+                    todo.push(from);
+                }
+            }
+        }
+        let strict = self
+            .edges
+            .iter()
+            .copied()
+            .find(|edge| edge.strict && flag(&reaches, edge.to.index() as usize));
+        let Some(strict) = strict else {
+            return Ok(());
+        };
+        // Every level on a path from the larger side down to the lowest level
+        // reaches it, so the search stays among them.
+        let marks: Vec<u32> = reaches
+            .iter()
+            .map(|&reached| if reached { 0 } else { NONE })
+            .collect();
+        let down = self.shortest_path(strict.to, bottom, &marks);
+        let up = LevelEdge {
+            from: bottom,
+            to: strict.from,
+            strict: false,
+            origin: strict.origin,
+        };
+        let mut edges = Vec::with_capacity(down.len() + 2);
+        edges.push(strict);
+        edges.extend(down);
+        if bottom != strict.from {
+            edges.push(up);
+        }
         Err(LevelCycle { strict, edges })
     }
 
@@ -780,6 +878,49 @@ mod tests {
         assert_eq!(graph.add_le(at(&ids, 1), at(&ids, 0), Origin(2)), Ok(()));
         assert_eq!(graph.add_lt(at(&ids, 1), at(&ids, 2), Origin(3)), Ok(()));
         assert_eq!(graph.check(), Ok(()));
+    }
+
+    #[test]
+    fn a_lt_into_a_level_at_the_bottom_is_a_cycle_through_it() {
+        let mut graph = LevelGraph::new();
+        let ids = levels(&mut graph, 3);
+        let (low, pinned, field) = (at(&ids, 0), at(&ids, 1), at(&ids, 2));
+        let bottom = graph.bottom();
+        assert_eq!(graph.bottom(), bottom, "the lowest level is one level");
+        assert_eq!(graph.add_le(pinned, bottom, Origin(1)), Ok(()));
+        assert_eq!(graph.add_le(low, pinned, Origin(2)), Ok(()));
+        // A level at most the lowest one, with nothing strictly below it.
+        assert_eq!(graph.check(), Ok(()));
+        assert_eq!(graph.add_lt(field, low, Origin(3)), Ok(()));
+        let Err(cycle) = graph.check() else {
+            panic!("a `<` into a level at the bottom has to fail")
+        };
+        assert_eq!(cycle.strict_edge().origin, Origin(3));
+        let ends: Vec<(LevelId, LevelId)> = cycle
+            .edges()
+            .iter()
+            .map(|edge| (edge.from, edge.to))
+            .collect();
+        assert_eq!(
+            ends,
+            vec![
+                (field, low),
+                (low, pinned),
+                (pinned, bottom),
+                (bottom, field)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rewind_before_the_bottom_was_made_forgets_it() {
+        let mut graph = LevelGraph::new();
+        let mark = graph.mark();
+        let bottom = graph.bottom();
+        graph.rewind(mark);
+        assert_eq!(graph.lowest(), None);
+        let again = graph.bottom();
+        assert_eq!(again, bottom, "the level is made again at the same place");
     }
 
     #[test]
