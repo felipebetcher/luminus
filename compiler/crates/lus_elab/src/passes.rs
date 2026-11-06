@@ -675,6 +675,24 @@ fn diagnostic<'r>(ctx: &mut Ctx<'_, 'r>, error: &CheckError, loc: Loc) -> Diagno
     for note in &error.notes {
         made = made.with_note(loc, (*note).to_string());
     }
+    // A mark missing is one of two spellings: `ghost function` whose result
+    // erases it already loses the `ghost`, and a binder of a `ghost function`
+    // used once takes one (`lang.md` 1.2).
+    if error.code == CheckCode::MarkMissing {
+        let source = ctx.session().sources.text(loc.file);
+        let at = loc.span.start as usize;
+        let binder = error.data.iter().any(|(key, _)| *key == "binder");
+        if binder {
+            let here = lus_diag::span::Span::empty(loc.span.start);
+            made = made.with_edit(Loc::new(loc.file, here), "ghost ");
+        } else if source
+            .get(at..)
+            .is_some_and(|text| text.starts_with("ghost function"))
+        {
+            let word = lus_diag::span::Span::new(loc.span.start, loc.span.start.saturating_add(6));
+            made = made.with_edit(Loc::new(loc.file, word), "");
+        }
+    }
     if future {
         made = made
             .with_data(

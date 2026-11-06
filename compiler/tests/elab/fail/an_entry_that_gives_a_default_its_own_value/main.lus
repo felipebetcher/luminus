@@ -1,0 +1,8 @@
+// A default is what a call that leaves the binder out gets (lang.md 2.3):
+// writing its own value is a second spelling, and the fix takes it out.
+
+scaled = function (n: Natural, by: Natural = 2) -> Natural { n * by };
+
+four = function () -> Natural {
+    scaled(2, by = 2)   //~ ERROR LUS2052
+};

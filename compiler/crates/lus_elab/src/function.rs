@@ -372,7 +372,10 @@ pub fn signature_of_class<'r>(
         && roles::class_here(ctx, &result_ty)? == Class4::Unknown;
     match waiting {
         true => roles::assign_waiting(ctx, callee, &mut binders, &entries)?,
-        false => roles::assign(ctx, callee, &mut binders, &entries)?,
+        false => {
+            roles::assign(ctx, callee, &mut binders, &entries)?;
+            roles::check_found(ctx, &binders, &entries, &[result])?;
+        }
     }
     // A hidden binder is always left out: the call finds it.
     for at in hidden {
@@ -1020,6 +1023,7 @@ pub fn elab_binder_waiting<'r>(
         key: prefix.key.is_some(),
         default_found: found,
         default,
+        declared: here,
     };
     Ok(MadeBinder {
         binder,
@@ -1104,6 +1108,7 @@ pub fn elab_binder_naming<'r>(
                 key: false,
                 default: None,
                 default_found: false,
+                declared: Origin::CHECKER,
             },
             ty,
         );
@@ -1169,6 +1174,8 @@ fn given_binder<'r>(
     };
     let value = parameter.ty;
     let ty = ctx.quote(&value)?;
+    // A bare entry is declared at its name, which stands for its type.
+    let at_name = ctx.origin_of_span(written.name.span);
     // The field is a type at the level of the parameter's, which is at most
     // the level of the whole (`lang.md` 1.4).
     if let Some(level) = within {
@@ -1187,6 +1194,28 @@ fn given_binder<'r>(
         None => Written::None,
     };
     let class = roles::class_here(ctx, &value)?;
+    // A bare entry may have a default, `read = _`, as any field may
+    // (`lang.md` 2.13).
+    let found = written
+        .default
+        .is_some_and(|default| matches!(ctx.expr(default), Expr::Hole));
+    let (default, default_at, pending) = match written.default {
+        Some(default) if found => (None, Some(ctx.expr_loc(default)), None),
+        Some(default) => {
+            let at = Some(ctx.expr_loc(default));
+            let locals = ctx.locals_len();
+            let position = ctx.position();
+            match elab_default(ctx, default, &value) {
+                Ok(term) => (Some(term), at, None),
+                Err(error) => {
+                    ctx.truncate_locals(locals);
+                    ctx.set_position(position);
+                    (None, at, Some(error))
+                }
+            }
+        }
+        None => (None, None, None),
+    };
     Ok(MadeBinder {
         binder: Binder {
             name: ctx.name(sym),
@@ -1195,16 +1224,17 @@ fn given_binder<'r>(
             implicit: false,
             role: Role::Positional,
             key: false,
-            default: None,
-            default_found: false,
+            default,
+            default_found: found,
+            declared: at_name,
         },
         value,
         entry: Entry {
             class: roles::effective(written_mark, class),
-            default_at: None,
+            default_at,
             ty: value,
         },
-        pending: None,
+        pending,
     })
 }
 
@@ -1440,16 +1470,28 @@ fn prefix_error<'r>(
     let names = ctx.names();
     let text = ctx.show(ty, &names);
     let loc = ctx.expr_loc(at);
-    let class = roles::class_text(class);
-    ElabError::of(
-        Diagnostic::new(
-            codes::PREFIX_DOES_NOT_FIT,
-            loc,
-            format!("this prefix does not fit `{text}`, of class `{class}`: {why}"),
-        )
-        .with_data("type", Data::str(text))
-        .with_data("class", Data::str(class)),
+    let class_name = roles::class_text(class);
+    let mut diagnostic = Diagnostic::new(
+        codes::PREFIX_DOES_NOT_FIT,
+        loc,
+        format!("this prefix does not fit `{text}`, of class `{class_name}`: {why}"),
     )
+    .with_data("type", Data::str(text))
+    .with_data("class", Data::str(class_name));
+    // A mark that says nothing goes, and `tracked` on a copyable value is
+    // `ghost`: either way one mark is the one spelling (`lang.md` 1.2).
+    let replacement = match (why.contains("says nothing"), class) {
+        (true, _) => Some(""),
+        (false, Class4::Many) if why.starts_with("a copyable value out of the program") => {
+            Some("ghost ")
+        }
+        _ => None,
+    };
+    if let (Some(replacement), Expr::Marked { inner, .. }) = (replacement, ctx.expr(at)) {
+        let keyword = lus_diag::span::Span::new(loc.span.start, ctx.expr_loc(inner).span.start);
+        diagnostic = diagnostic.with_edit(ctx.loc_of_span(keyword), replacement);
+    }
+    ElabError::of(diagnostic)
 }
 
 /// LUS2018 on a prefix whatever the type: the reason says it all.

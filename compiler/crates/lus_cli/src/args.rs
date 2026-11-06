@@ -2,7 +2,8 @@
 //!
 //! ```text
 //! lus check [--root NAME=DIR]... [--target arm64-apple|x86_64-linux]
-//!           [--format text|json] [--timings] PATH...
+//!           [--format text|json] [--timings] [--fix] [--fix-only CODES]
+//!           [--positional] [--runs FILE] PATH...
 //! lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux]
 //!           [--no-attributes] [--emit-ir] [--timings] [-l NAME] [-L DIR]...
 //!           -o OUT FILE [INPUT]...
@@ -34,7 +35,7 @@ pub(crate) type Root = (String, String);
 /// The value of `--root`, `name=dir`. A root without a name, or with a name
 /// that is no identifier, is a wrong use: the name is the head of a path in
 /// the source, so it is written as a name is (`lang.md` 2.1).
-fn root_named(value: &str) -> Option<Root> {
+pub(crate) fn root_named(value: &str) -> Option<Root> {
     let (name, dir) = value.split_once('=')?;
     if !is_identifier(name) {
         return None;
@@ -84,6 +85,26 @@ pub(crate) struct Check {
     pub(crate) timings: bool,
     /// The machine `std.target` names, or `None` for this one.
     pub(crate) target: Option<Target>,
+    /// What `--fix` applies: nothing without it, every fix, or the fixes of
+    /// the codes `--fix-only` names.
+    pub(crate) fix: Fixing,
+    /// Whether `--positional` makes written each binder declared `= _` that
+    /// every call of the runs writes.
+    pub(crate) positional: bool,
+    /// The file `--runs` names, whose lines are the roots and paths of one
+    /// run each, in place of those of the command line.
+    pub(crate) runs: Option<String>,
+}
+
+/// What `lus check` applies of the fixes of its errors.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) enum Fixing {
+    /// Nothing: the run reports.
+    No,
+    /// Every fix.
+    Every,
+    /// The fixes of these codes.
+    Only(Vec<lus_diag::codes::Code>),
 }
 
 /// The arguments of `build`.
@@ -201,12 +222,31 @@ fn check(args: &[String]) -> Option<Command> {
     let mut paths = Vec::new();
     let mut timings = false;
     let mut target = None;
+    let mut fix = Fixing::No;
+    let mut positional = false;
+    let mut runs = None;
     let mut at = 0;
     while let Some(arg) = args.get(at) {
         match arg.as_str() {
             "--timings" => {
                 timings = true;
                 at += 1;
+            }
+            "--fix" if fix == Fixing::No => {
+                fix = Fixing::Every;
+                at += 1;
+            }
+            "--fix-only" if fix == Fixing::No => {
+                fix = Fixing::Only(crate::fix::codes_named(args.get(at + 1)?)?);
+                at += 2;
+            }
+            "--positional" => {
+                positional = true;
+                at += 1;
+            }
+            "--runs" if runs.is_none() => {
+                runs = Some(args.get(at + 1)?.clone());
+                at += 2;
             }
             "--target" => {
                 if target.is_some() {
@@ -230,7 +270,14 @@ fn check(args: &[String]) -> Option<Command> {
             }
         }
     }
-    if paths.is_empty() {
+    // The runs of a file take their roots and paths from it, and the
+    // command line gives none; `--positional` applies fixes, so it goes
+    // with `--fix`.
+    let given = !roots.is_empty() || !paths.is_empty();
+    if (runs.is_some() && given) || (runs.is_none() && paths.is_empty()) {
+        return None;
+    }
+    if positional && fix == Fixing::No {
         return None;
     }
     Some(Command::Check(Check {
@@ -239,6 +286,9 @@ fn check(args: &[String]) -> Option<Command> {
         paths,
         timings,
         target,
+        fix,
+        positional,
+        runs,
     }))
 }
 
@@ -555,6 +605,43 @@ mod tests {
     fn check_needs_a_path() {
         assert_eq!(read(&["check"]), None);
         assert_eq!(read(&["check", "--format", "json"]), None);
+    }
+
+    #[test]
+    fn check_fixes_every_error_or_the_codes_it_names() {
+        assert_eq!(checked(&["check", "std"]).fix, Fixing::No);
+        assert_eq!(checked(&["check", "--fix", "std"]).fix, Fixing::Every);
+        assert_eq!(
+            checked(&["check", "--fix-only", "LUS2052,LUS2054", "std"]).fix,
+            Fixing::Only(vec![
+                lus_diag::codes::Code(2052),
+                lus_diag::codes::Code(2054)
+            ])
+        );
+        assert_eq!(read(&["check", "--fix-only", "2052", "std"]), None);
+        assert_eq!(read(&["check", "--fix", "--fix", "std"]), None);
+        assert_eq!(
+            read(&["check", "--fix", "--fix-only", "LUS2052", "std"]),
+            None
+        );
+    }
+
+    #[test]
+    fn positional_goes_with_fix() {
+        assert!(checked(&["check", "--fix", "--positional", "std"]).positional);
+        assert_eq!(read(&["check", "--positional", "std"]), None);
+    }
+
+    #[test]
+    fn runs_take_the_place_of_the_roots_and_the_paths() {
+        let check = checked(&["check", "--runs", "runs.txt"]);
+        assert_eq!(check.runs.as_deref(), Some("runs.txt"));
+        assert!(check.paths.is_empty());
+        assert_eq!(read(&["check", "--runs", "runs.txt", "std"]), None);
+        assert_eq!(
+            read(&["check", "--runs", "runs.txt", "--root", "std=std"]),
+            None
+        );
     }
 
     #[test]

@@ -1,0 +1,13 @@
+// A binder declared `= _` is left out where the checker finds it (lang.md
+// 2.3). Here the box fixes `T`, so writing it is a second spelling, and the
+// fix takes the entry out.
+
+Box = ghost type (T: Type) { Box(value: T) };
+
+open = function (T: Type = _, b: Box(T)) -> T {
+    match b { .Box(value) { value } }
+};
+
+take = function (b: Box(Natural)) -> Natural {
+    open(b, T = Natural)   //~ ERROR LUS2052
+};

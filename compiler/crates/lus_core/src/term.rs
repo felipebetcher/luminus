@@ -4,7 +4,7 @@
 use std::marker::PhantomData;
 
 use crate::ids::{CertificateId, Class, CtorId, DecidedId, FixId, FormId, GlobalId, Ix, LetId};
-use crate::ids::{LevelId, Mark, MatchId, MetaId, Name, NatId, StrId, TelescopeId};
+use crate::ids::{LevelId, Mark, MatchId, MetaId, Name, NatId, Origin, StrId, TelescopeId};
 use crate::ids::{TermId, TypeConId};
 use crate::integer::IntegerType;
 
@@ -462,8 +462,17 @@ impl Written {
 /// where the telescope is declared.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Role {
-    /// Given by its name.
+    /// Given by its name: a binder of a counted callee that runs.
     Named,
+    /// Given by its name, though it does not run: a type, a proof, a fact, a
+    /// token or a key of a counted callee whose declaration writes no `= _`.
+    /// A `_` in its place asks the checker for it at that call, and the search
+    /// where `token` says it is a token, as its class read at the
+    /// declaration says.
+    Written {
+        /// Whether the binder holds a token.
+        token: bool,
+    },
     /// Left out and inferred.
     Implicit,
     /// Left out and found among the tokens in scope, or given by its name:
@@ -473,6 +482,13 @@ pub enum Role {
     Positional,
     /// Left out, and then its default stands for it.
     Defaulted,
+}
+
+impl Role {
+    /// Whether a call writes the binder by name though it does not run.
+    pub fn is_written(self) -> bool {
+        matches!(self, Role::Written { .. })
+    }
 }
 
 /// One binder of a telescope. In a telescope the type of binder `i` is under
@@ -507,6 +523,11 @@ pub struct Binder {
     /// checker finds it at each call (`lang.md` 2.3). Conversion does not
     /// read it.
     pub default_found: bool,
+    /// Where the binder is declared in the source: the origin of its written
+    /// type, or the checker's for a binder the checker made. A copy of the
+    /// telescope keeps it, so that an error at a call can mend the
+    /// declaration. Conversion does not read it.
+    pub declared: Origin,
 }
 
 impl Binder {
@@ -530,6 +551,7 @@ impl Binder {
             key: false,
             default: None,
             default_found: false,
+            declared: Origin::CHECKER,
         }
     }
 

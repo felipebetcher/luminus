@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use crate::codes;
-use crate::diagnostic::{Data, Diagnostic, Note};
+use crate::diagnostic::{Data, Diagnostic, Edit, Note};
 use crate::source::{Position, SourceMap};
 use crate::span::Loc;
 
@@ -19,6 +19,7 @@ pub fn render_json(diag: &Diagnostic, sources: &SourceMap) -> String {
     field(&mut out, "message", &quoted(&diag.message), false);
     field(&mut out, "data", &data_object(&diag.data), false);
     field(&mut out, "notes", &notes(sources, &diag.notes), false);
+    field(&mut out, "edits", &edits(sources, &diag.edits), false);
     out.push('}');
     out
 }
@@ -104,6 +105,24 @@ fn notes(sources: &SourceMap, notes: &[Note]) -> String {
     out
 }
 
+/// The edits of the fix as an array, each with its own place and the text
+/// that replaces it.
+fn edits(sources: &SourceMap, edits: &[Edit]) -> String {
+    let mut out = String::new();
+    out.push('[');
+    for (at, edit) in edits.iter().enumerate() {
+        if at > 0 {
+            out.push_str(", ");
+        }
+        out.push('{');
+        place(&mut out, sources, edit.loc, true);
+        field(&mut out, "replacement", &quoted(&edit.replacement), false);
+        out.push('}');
+    }
+    out.push(']');
+    out
+}
+
 /// A JSON string. It escapes `"`, `\` and the control characters, and leaves
 /// every other UTF-8 character as it is. It is public so that what a command
 /// writes beside the errors, such as the object of a module that was not
@@ -150,6 +169,7 @@ mod tests {
             "\"message\"",
             "\"data\"",
             "\"notes\"",
+            "\"edits\"",
         ];
         let mut at = 0;
         for key in order {

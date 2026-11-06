@@ -1,0 +1,9 @@
+// A binder is left out where its declaration writes `= _` (lang.md 2.3).
+// `small` does not run, and every call writes it, so this call is the
+// error; the fix writes `= _` where `small` is declared.
+
+below = function (n: u64, small: n < 100) -> u64 { n };
+
+keep = function (k: u64, fits: k < 100) -> u64 {
+    below(n = k)   //~ ERROR LUS2054
+};

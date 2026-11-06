@@ -58,6 +58,7 @@ pub mod ctx;
 pub mod decide;
 pub mod devices;
 pub mod dump;
+pub mod edits;
 pub mod equal_types;
 pub mod error;
 pub mod expr;

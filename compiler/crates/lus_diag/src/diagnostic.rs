@@ -19,6 +19,19 @@ pub struct Diagnostic {
     pub data: Vec<(&'static str, Data)>,
     /// Further places the reader has to see.
     pub notes: Vec<Note>,
+    /// The fix of an error of spelling: edits applied together or not at
+    /// all, each in any file of the run, that write the one spelling.
+    pub edits: Vec<Edit>,
+}
+
+/// One edit of a fix: the bytes of `loc` give way to `replacement`. An
+/// empty span inserts, and an empty replacement deletes.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Edit {
+    /// The bytes that are replaced.
+    pub loc: Loc,
+    /// What stands there instead.
+    pub replacement: String,
 }
 
 /// A further place an error points at, such as the earlier branch or the
@@ -51,6 +64,7 @@ impl Diagnostic {
             message: message.into(),
             data: Vec::new(),
             notes: Vec::new(),
+            edits: Vec::new(),
         }
     }
 
@@ -58,6 +72,16 @@ impl Diagnostic {
     #[must_use]
     pub fn with_data(mut self, key: &'static str, value: Data) -> Self {
         self.data.push((key, value));
+        self
+    }
+
+    /// Adds one edit to the fix of the error.
+    #[must_use]
+    pub fn with_edit(mut self, loc: Loc, replacement: impl Into<String>) -> Self {
+        self.edits.push(Edit {
+            loc,
+            replacement: replacement.into(),
+        });
         self
     }
 

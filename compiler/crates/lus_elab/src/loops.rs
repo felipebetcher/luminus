@@ -2446,6 +2446,7 @@ fn state_arguments<'r>(
         one_entry: crate::call::OneEntry::No,
         constructor: false,
         tuple: false,
+        made: false,
     };
     call::match_entries(
         ctx,

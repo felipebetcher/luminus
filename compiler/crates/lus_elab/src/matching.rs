@@ -4839,7 +4839,8 @@ fn one_constructor<'r>(ctx: &mut Ctx<'_, 'r>, pat: PatId, ctor: CtorId) -> ElabE
         )
         .with_data("catch_all", Data::str(written))
         .with_data("constructor", Data::str(ctor_text(ctx, ctor)))
-        .with_data("write", Data::str(write)),
+        .with_data("write", Data::str(write.as_str()))
+        .with_edit(loc, write),
     )
 }
 
@@ -4857,6 +4858,27 @@ fn entry_error<'r>(
     )
 }
 
+/// LUS2020 at an entry of a pattern whose fix is `replacement` in its place.
+fn entry_error_fixed<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    span: Span,
+    message: String,
+    rule: &str,
+    replacement: String,
+) -> ElabError<'r> {
+    let loc = ctx.loc_of_span(span);
+    let mut diagnostic = Diagnostic::new(codes::ENTRY_NOT_WRITTEN_AS_ASKED, loc, message)
+        .with_data("rule", Data::str(rule));
+    // A pattern the checker made for a part of an async function stands at
+    // the text of the whole function, which is no pattern to write again.
+    let source = ctx.session().sources.text(loc.file);
+    let written = source.get(span.range()).unwrap_or_default();
+    if written.len() <= replacement.len().saturating_mul(2).saturating_add(8) {
+        diagnostic = diagnostic.with_edit(loc, replacement);
+    }
+    ElabError::of(diagnostic)
+}
+
 /// The span of a pattern as the source wrote it.
 fn pat_span<'r>(ctx: &Ctx<'_, 'r>, pat: PatId) -> Span {
     ctx.ast()
@@ -4868,11 +4890,12 @@ fn pat_span<'r>(ctx: &Ctx<'_, 'r>, pat: PatId) -> Span {
 fn write_bare<'r>(ctx: &mut Ctx<'_, 'r>, pat: PatId, name: Ident) -> ElabError<'r> {
     let text = ctx.text(name.sym).to_string();
     let span = pat_span(ctx, pat);
-    entry_error(
+    entry_error_fixed(
         ctx,
         span,
         format!("a pattern with no entry is written bare: write `.{text}`"),
         &format!("write `.{text}`"),
+        format!(".{text}"),
     )
 }
 
@@ -4982,11 +5005,12 @@ fn leave_it_out<'r>(ctx: &mut Ctx<'_, 'r>, label: Ident, pat: PatId) -> ElabErro
 /// LUS2020: `name = name`, which the pun says once.
 fn write_the_name<'r>(ctx: &mut Ctx<'_, 'r>, label: Ident, bound: Ident) -> ElabError<'r> {
     let text = ctx.text(label.sym).to_string();
-    entry_error(
+    entry_error_fixed(
         ctx,
         label.span.join(bound.span),
         format!("`{text} = {text}` names the field twice: write `{text}`"),
         &format!("write `{text}`"),
+        text.clone(),
     )
 }
 

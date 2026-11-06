@@ -368,6 +368,7 @@ impl Lexer<'_> {
             message,
             data,
             notes: Vec::new(),
+            edits: Vec::new(),
         });
     }
 

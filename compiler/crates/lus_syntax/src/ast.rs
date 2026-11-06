@@ -1239,6 +1239,12 @@ impl Ast {
         slice(&self.binders, range)
     }
 
+    /// Every binder of the file, of every list, in the order they were read:
+    /// what finds the binder whose type stands at a place.
+    pub fn every_binder(&self) -> &[Binder] {
+        &self.binders
+    }
+
     /// The branches of a `match` or of an `else`.
     pub fn branches(&self, range: Range<Branch>) -> &[Branch] {
         slice(&self.branches, range)

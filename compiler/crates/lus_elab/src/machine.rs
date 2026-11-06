@@ -3875,11 +3875,24 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
     /// ```
     fn future_def(&mut self, name: &str, params: &[Binder]) -> Elab<'r, ExprId> {
         let mut binders = self.key_binders(false)?;
+        // A call of the future leaves out what a call of the function leaves
+        // out: the default, `= _` included, comes along (`lang.md` 2.3).
+        let keys = self.keys.clone();
+        for (binder, key) in binders.iter_mut().zip(&keys) {
+            binder.default = match key.default {
+                Some(default) => Some(self.copy_expr(default)?),
+                None => None,
+            };
+        }
         for binder in params {
+            let default = match binder.default {
+                Some(default) => Some(self.copy_expr(default)?),
+                None => None,
+            };
             binders.push(Binder {
                 name: binder.name,
                 ty: self.copy_expr(binder.ty)?,
-                default: None,
+                default,
             });
         }
         // The machine at the keys. The record is a function the checker

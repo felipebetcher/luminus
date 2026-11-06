@@ -2199,13 +2199,29 @@ pub fn found_result<'r>(
         .store()
         .telescope(closure.telescope)
         .ok_or(CoreError::BadId)?;
-    let found = binders
+    // A field a value writes that does not run is left out here as one
+    // declared `= _` is, and the exit is the error that says so (`lang.md`
+    // 2.3).
+    let found = binders.iter().all(|binder| {
+        matches!(
+            binder.role,
+            Role::Found | Role::Implicit | Role::Defaulted | Role::Written { .. }
+        )
+    });
+    let tokens = binders
         .iter()
-        .all(|binder| matches!(binder.role, Role::Found | Role::Implicit | Role::Defaulted));
-    if !found || !binders.iter().any(|binder| binder.role == Role::Found) {
+        .any(|binder| matches!(binder.role, Role::Found | Role::Written { token: true }));
+    if !found || !tokens {
         return Ok(None);
     }
-    let matched = match_tuple(ctx, class, &Binders::of(&closure), &[], origin, false)?;
+    let matched = match_tuple(
+        ctx,
+        class,
+        &Binders::of(&closure),
+        &[],
+        origin,
+        (false, false),
+    )?;
     let ty = ctx.quote(expected)?;
     let range = ctx.cx_mut().store_mut().add_terms(&matched.terms);
     Ok(Some(ctx.add(Term::Tuple(ty, range), origin)))
@@ -3593,10 +3609,15 @@ fn build<'r>(
     asked: &Value<'r>,
     pass: Pass,
 ) -> Elab<'r, Built> {
+    // The search builds a value by its class: a field a call writes, which
+    // does not run, is found here as any field that does not run is.
     let found_only = |binders: &[Binder]| {
-        binders
-            .iter()
-            .all(|binder| matches!(binder.role, Role::Found | Role::Implicit | Role::Defaulted))
+        binders.iter().all(|binder| {
+            matches!(
+                binder.role,
+                Role::Found | Role::Implicit | Role::Defaulted | Role::Written { .. }
+            )
+        })
     };
     let plan = match asked {
         Value::TupleTy(closure, class) => {
@@ -3665,14 +3686,14 @@ fn build<'r>(
                     &Binders::of(closure),
                     &[],
                     request.origin,
-                    false,
+                    (false, true),
                 )?;
                 let ty = ctx.quote(asked)?;
                 let range = ctx.cx_mut().store_mut().add_terms(&matched.terms);
                 ctx.add(Term::Tuple(ty, range), request.origin)
             }
             Plan::Ctor(ctor) => {
-                crate::inductive::apply_constructor(ctx, request.origin, *ctor, &[], asked)?
+                crate::inductive::apply_constructor(ctx, request.origin, *ctor, &[], asked, true)?
             }
         };
         // Nothing more will be known of a field of a value the checker

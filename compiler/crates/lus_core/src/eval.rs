@@ -6159,6 +6159,8 @@ pub struct OpenBinder<'r> {
     pub default: Option<Value<'r>>,
     /// True for a binder declared `= _` (`lang.md` 2.3).
     pub default_found: bool,
+    /// Where it is declared in the source.
+    pub declared: crate::ids::Origin,
     /// Its type, under the values before it.
     pub ty: Value<'r>,
 }
@@ -6211,6 +6213,7 @@ pub fn open_telescope<'r>(
             key: binder.key,
             default,
             default_found: binder.default_found,
+            declared: binder.declared,
             ty,
         });
         // No binder stands under the last value.

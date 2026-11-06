@@ -1555,18 +1555,25 @@ pub fn check_constructor<'r>(
 ) -> Elab<'r, TermId> {
     let origin = ctx.origin_of_expr(expr);
     let written = ctx.args(args);
-    apply_constructor(ctx, origin, ctor, &written, expected)
+    // A constructor the checker writes, as between the parts of an async
+    // function, stands at text that is not its own (`lang.md` 2.5).
+    let values: Vec<ExprId> = written.iter().map(|arg| arg.value).collect();
+    let made = !written.is_empty()
+        && (!crate::numbers::written_here(ctx, expr, &values)
+            || !crate::edits::written_in_order(ctx, &written));
+    apply_constructor(ctx, origin, ctor, &written, expected, made)
 }
 
 /// A constructor applied to these entries, against the type its place asks
-/// for. With no entry it is the constructor the search builds, each field
-/// found (`lang.md` 4.6).
+/// for. With no entry and `made` it is the constructor the search builds,
+/// each field found (`lang.md` 4.6).
 pub fn apply_constructor<'r>(
     ctx: &mut Ctx<'_, 'r>,
     origin: Origin,
     ctor: CtorId,
     written: &[Arg],
     expected: &Value<'r>,
+    made: bool,
 ) -> Elab<'r, TermId> {
     let Some(decl) = ctx.cx().signature().ctor(ctor).copied() else {
         return Err(ElabError::Core(CoreError::BadId));
@@ -1632,6 +1639,7 @@ pub fn apply_constructor<'r>(
         written,
         origin,
         Some(&mut between),
+        made,
     )?;
     let head = ctx.add(Term::Ctor(ctor), origin);
     let mut terms = Vec::with_capacity(count.saturating_add(matched.terms.len()));

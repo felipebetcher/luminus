@@ -3,13 +3,14 @@
 use std::fmt::Write as _;
 
 use crate::codes::{self, Code};
-use crate::diagnostic::{Data, Diagnostic, Note};
+use crate::diagnostic::{Data, Diagnostic, Edit, Note};
 use crate::source::{Position, SourceMap};
 use crate::span::Loc;
 
 /// The error as a reader sees it: the head line, the place, the source line
-/// with carets under the span, one line for each data field, and the notes.
-/// It ends with one newline and carries no colour.
+/// with carets under the span, one line for each data field, one for each
+/// edit of its fix, and the notes. It ends with one newline and carries no
+/// colour.
 pub fn render_text(diag: &Diagnostic, sources: &SourceMap) -> String {
     let start = sources.position(diag.loc.file, diag.loc.span.start);
     // The gutter is as wide as the line number of the place the error points at.
@@ -28,6 +29,9 @@ pub fn render_text(diag: &Diagnostic, sources: &SourceMap) -> String {
 
     for (key, value) in &diag.data {
         let _ = writeln!(out, "{bar}= {key}: {}", render_data(value));
+    }
+    for edit in &diag.edits {
+        let _ = writeln!(out, "{bar}= edit: {}", edit_line(sources, edit));
     }
     for note in &diag.notes {
         note_lines(&mut out, sources, note, width);
@@ -58,6 +62,31 @@ fn place(out: &mut String, sources: &SourceMap, loc: Loc, width: usize) {
         start.line,
         start.column
     );
+}
+
+/// `std/memory.lus:12:30: insert ` = _``: where the edit stands, and
+/// whether it inserts, deletes or replaces, with the text it takes and the
+/// text it gives. A line break in either is written `\n`, so the edit stays
+/// on one line.
+fn edit_line(sources: &SourceMap, edit: &Edit) -> String {
+    let start = sources.position(edit.loc.file, edit.loc.span.start);
+    let place = format!(
+        "{}:{}:{}",
+        sources.path(edit.loc.file),
+        start.line,
+        start.column
+    );
+    let old = sources
+        .text(edit.loc.file)
+        .get(edit.loc.span.range())
+        .unwrap_or_default()
+        .replace('\n', "\\n");
+    let new = edit.replacement.replace('\n', "\\n");
+    match (old.is_empty(), new.is_empty()) {
+        (true, _) => format!("{place}: insert `{new}`"),
+        (false, true) => format!("{place}: delete `{old}`"),
+        (false, false) => format!("{place}: replace `{old}` with `{new}`"),
+    }
 }
 
 /// A note is one `note:` line and one `-->` line, with no source line.
@@ -137,6 +166,26 @@ mod tests {
     fn a_span_at_the_end_of_the_file_still_gets_a_caret() {
         let out = one("ab", Span::empty(2));
         assert!(out.contains("\n1 | ab\n  |   ^\n"), "{out}");
+    }
+
+    #[test]
+    fn an_edit_says_what_it_inserts_deletes_or_replaces() {
+        let (sources, file) = map("f(a, n = 0)\n");
+        let at = |start, end| Loc::new(file, Span::new(start, end));
+        let diag = Diagnostic::new(codes::SYNTAX_ERROR, at(5, 10), "here")
+            .with_edit(at(3, 10), "")
+            .with_edit(at(1, 1), "x")
+            .with_edit(at(2, 3), "b");
+        let out = render_text(&diag, &sources);
+        assert!(
+            out.contains("= edit: a.lus:1:4: delete `, n = 0`\n"),
+            "{out}"
+        );
+        assert!(out.contains("= edit: a.lus:1:2: insert `x`\n"), "{out}");
+        assert!(
+            out.contains("= edit: a.lus:1:3: replace `a` with `b`\n"),
+            "{out}"
+        );
     }
 
     #[test]

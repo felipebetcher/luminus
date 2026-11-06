@@ -3142,14 +3142,31 @@ fn created_local<'r>(ctx: &mut Ctx<'_, 'r>, stmt: StmtId) -> Elab<'r, ()> {
     };
     let text = ctx.text(name.sym).to_string();
     let loc = ctx.loc_of_span(name.span);
-    Err(ElabError::of(
-        Diagnostic::new(
-            codes::NAME_ALREADY_BOUND,
-            loc,
-            format!("`{text}` already exists: write `mutable {text} = e`"),
-        )
-        .with_data("name", Data::str(&text)),
-    ))
+    let mut diagnostic = Diagnostic::new(
+        codes::NAME_ALREADY_BOUND,
+        loc,
+        format!("`{text}` already exists: write `mutable {text} = e`"),
+    )
+    .with_data("name", Data::str(&text));
+    // A statement `name = e;` that binds the name alone is the write
+    // `mutable name = e;`, which is what it says where there is no
+    // shadowing (`lang.md` 2.7).
+    let source = ctx.session().sources.text(loc.file);
+    let before = source
+        .get(..name.span.start as usize)
+        .and_then(|text| text.trim_end().chars().last());
+    let after = source
+        .get(name.span.end as usize..)
+        .map(str::trim_start)
+        .unwrap_or_default();
+    if matches!(before, None | Some(';' | '{' | '}'))
+        && after.starts_with('=')
+        && !after.starts_with("==")
+    {
+        let at = lus_diag::span::Span::empty(name.span.start);
+        diagnostic = diagnostic.with_edit(ctx.loc_of_span(at), "mutable ");
+    }
+    Err(ElabError::of(diagnostic))
 }
 
 /// Whether the rest of a block names the local.

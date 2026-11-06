@@ -1,12 +1,11 @@
 //! Roles: how a call gives the argument of each binder (`lang.md` 2.3).
 //!
-//! The role is decided once, where a telescope is written, from the class of
-//! the callee's type read at the declaration. A runtime callee names its
-//! binders of class `linear` or `free` and leaves out its binders of class `ghost`, its
-//! ghosts and its keys; a binder declared `tracked` is found among the
-//! tokens in scope, or written by name. An erased callee takes its binders by
-//! position, except the ones with a default, which a call leaves out or writes
-//! by name: `= _` is found by the checker at each call.
+//! The role is decided once, where a telescope is written. A binder is
+//! implicit when its declaration writes a default, `= e`, or `= _`, which the
+//! checker finds at each call; every other binder is written. The class of
+//! the callee's type, read at the declaration, says how a written binder is
+//! written: by name at a counted callee, by position at an erased one. A
+//! `= _` binder of class `tracked` is found among the tokens in scope.
 
 use lus_core::children::children;
 use lus_core::class::{Class4, Locals, class_held_tracked, class_of};
@@ -107,13 +106,12 @@ pub fn effective(written: Written, class: Class4) -> Class4 {
 }
 
 /// Gives the binders of a declared function or a type former their roles,
-/// read off the declaration alone (`lang.md` 2.3). Of a function that runs,
-/// a binder that runs is named, and every other is implicit by its class,
-/// with no mark: a type, a proof, a fact or a key is found by the checker,
-/// and a token by the search for tokens; a default on a binder that runs is
-/// LUS2022. Of a type former or an erased function, a binder with a default
-/// is implicit, `= _` one the checker finds at each call, and every other is
-/// written by position, in order.
+/// read off the declaration alone (`lang.md` 2.3). A binder with a default is
+/// implicit: `= e` puts `e` in, and `= _` has the checker find it at each
+/// call, a token by the search for tokens. Every other binder is written: by
+/// name at a counted callee, whatever its class, and by position at an
+/// erased one. A default on a binder that runs is LUS2022, and so is `= e` on
+/// a token, which the search finds or the call names.
 ///
 /// # Cost
 ///
@@ -129,7 +127,7 @@ pub fn assign<'r>(
     binders: &mut [Binder],
     entries: &[Entry<'r>],
 ) -> Elab<'r, ()> {
-    assign_or_wait(ctx, callee, binders, entries, false)
+    assign_or_wait(ctx, callee, binders, entries, Rule::Declared)
 }
 
 /// The roles as [`assign`] gives them, for a type whose class is not known
@@ -149,7 +147,16 @@ pub fn assign_waiting<'r>(
     binders: &mut [Binder],
     entries: &[Entry<'r>],
 ) -> Elab<'r, ()> {
-    assign_or_wait(ctx, callee, binders, entries, true)
+    assign_or_wait(ctx, callee, binders, entries, Rule::Waiting)
+}
+
+/// Which rule gives a counted callee's binders their roles.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rule {
+    /// What the declaration writes: a default or `= _` is implicit.
+    Declared,
+    /// The same, for a type whose class is not known yet.
+    Waiting,
 }
 
 fn assign_or_wait<'r>(
@@ -157,8 +164,9 @@ fn assign_or_wait<'r>(
     callee: Callee,
     binders: &mut [Binder],
     entries: &[Entry<'r>],
-    waiting: bool,
+    rule: Rule,
 ) -> Elab<'r, ()> {
+    let waiting = rule == Rule::Waiting;
     for (at, binder) in binders.iter_mut().enumerate() {
         let Some(entry) = entries.get(at) else {
             continue;
@@ -166,17 +174,17 @@ fn assign_or_wait<'r>(
         let role = match callee {
             Callee::Runtime => {
                 let token = !binder.key && entry.class == Class4::Tracked;
-                let left_out = binder.key || entry.class == Class4::Zero;
+                let runs = !binder.key && !token && entry.class != Class4::Zero;
                 match entry.default_at {
-                    Some(_) if !left_out && waiting => Role::Implicit,
-                    Some(loc) if !left_out => {
+                    Some(_) if runs && waiting => Role::Implicit,
+                    Some(loc) if runs || (token && binder.default.is_some()) => {
                         return Err(default_that_runs(ctx, loc, binder, &entry.ty, token));
                     }
+                    Some(_) if token => Role::Found,
                     Some(_) if binder.default.is_some() => Role::Defaulted,
                     Some(_) => Role::Implicit,
-                    None if token => Role::Found,
-                    None if left_out => Role::Implicit,
-                    None => Role::Named,
+                    None if runs => Role::Named,
+                    None => Role::Written { token },
                 }
             }
             Callee::Erased if entry.default_at.is_some() => Role::Implicit,
@@ -209,9 +217,22 @@ pub fn runtime_roles<'r>(
     for (at, binder) in binders.iter().enumerate() {
         let ty = ctx.eval_in(&env, binder.ty)?;
         let class = class_here(ctx, &ty)?;
+        let class = effective(binder.written, class);
+        // A binder that runs is named, whatever default its erased reading
+        // gave it; any other keeps what its declaration leaves out. A
+        // default `_` has no term: the binder's type says where it is.
+        let runs = !binder.key && !matches!(class, Class4::Zero | Class4::Tracked);
+        let default_at = binder
+            .default
+            .or(binder.default_found.then_some(binder.ty))
+            .filter(|_| !runs)
+            .map(|default| {
+                let origin = ctx.cx().store().origin(default).unwrap_or_default();
+                ctx.loc(origin)
+            });
         entries.push(Entry {
-            class: effective(binder.written, class),
-            default_at: None,
+            class,
+            default_at,
             ty,
         });
         env = env.push(
@@ -240,11 +261,182 @@ fn default_that_runs<'r>(
         }
         false => format!("`{text}` runs; a value that runs is written at the call"),
     };
-    ElabError::of(
-        Diagnostic::new(codes::DEFAULT_THE_CALL_CANNOT_LEAVE_OUT, loc, message)
-            .with_data("binder", Data::str(name))
-            .with_data("type", Data::str(text)),
-    )
+    let mut diagnostic = Diagnostic::new(codes::DEFAULT_THE_CALL_CANNOT_LEAVE_OUT, loc, message)
+        .with_data("binder", Data::str(name))
+        .with_data("type", Data::str(text));
+    // The one spelling of a value that runs is the value at each call: the
+    // fix takes the default off.
+    if let Some(edit) = crate::edits::declared(ctx, binder).and_then(|declared| {
+        declared.without_default().filter(|_| {
+            declared
+                .default
+                .map(|default| Loc::new(declared.file, default))
+                == Some(loc)
+        })
+    }) {
+        diagnostic.edits.push(edit);
+    }
+    ElabError::of(diagnostic)
+}
+
+/// LUS2053 for each binder declared `= _` that nothing finds (`lang.md`
+/// 2.3): no later binder and no result fixes it where unification inverts,
+/// and it is no proof, token or key that the checker decides or searches.
+/// Every call would have to write it, so it is written, and the fix takes
+/// the `= _` off. The declaration is checked as it is written.
+///
+/// `results` stand under every binder: the result type of the function.
+/// It is asked of functions whose result is no type alone: a constructor, a
+/// type former, a function whose result is a type and a tuple type are
+/// applied in the types the checker unifies, and their application gives
+/// every binder back.
+///
+/// # Cost
+///
+/// For each binder declared `= _`, a walk of the types of the binders after
+/// it and of the results, and a look at its own type.
+///
+/// # Called by
+///
+/// `crate::function` and [`function_type_again`].
+pub fn check_found<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binders: &[Binder],
+    entries: &[Entry<'r>],
+    results: &[TermId],
+) -> Elab<'r, ()> {
+    // A function whose result is a type is a former: its calls are compared
+    // in the types the checker unifies, which gives each binder back.
+    if results.iter().any(|result| ends_in_sort(ctx, *result)) {
+        return Ok(());
+    }
+    for (at, binder) in binders.iter().enumerate() {
+        if !binder.default_found || binder.role != Role::Implicit {
+            continue;
+        }
+        let Some(entry) = entries.get(at) else {
+            continue;
+        };
+        if finds(ctx, binders, results, at, entry)? {
+            continue;
+        }
+        let Some(loc) = entry.default_at else {
+            continue;
+        };
+        let name = ctx.text_of(binder.name);
+        let mut diagnostic = Diagnostic::new(
+            codes::FOUND_DEFAULT_THAT_NOTHING_FINDS,
+            loc,
+            format!(
+                "nothing finds `{name}`: no binder after it and no result fixes it, and it is no proof, token or key the checker finds; take `= _` off, and every call writes it"
+            ),
+        )
+        .with_data("binder", Data::str(name));
+        if let Some(edit) =
+            crate::edits::declared(ctx, binder).and_then(|declared| declared.without_default())
+        {
+            diagnostic.edits.push(edit);
+        }
+        ctx.spell(diagnostic);
+    }
+    Ok(())
+}
+
+/// Whether something finds the binder at `at` at a call that leaves it out:
+/// a later binder or a result fixes it where unification inverts, or it is
+/// a token the search finds, a key the table gives, a fact or a goal that
+/// the checker decides or answers from a hypothesis, or a `Unit`.
+fn finds<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    binders: &[Binder],
+    results: &[TermId],
+    at: usize,
+    entry: &Entry<'r>,
+) -> Elab<'r, bool> {
+    let later = binders.iter().enumerate().skip(at.saturating_add(1));
+    for (other, binder) in later {
+        let target = to_u32(other.saturating_sub(at).saturating_sub(1));
+        if inverts(ctx, binder.ty, target, 0) {
+            return Ok(true);
+        }
+    }
+    let target = to_u32(binders.len().saturating_sub(at).saturating_sub(1));
+    if results
+        .iter()
+        .any(|result| inverts(ctx, *result, target, 0))
+    {
+        return Ok(true);
+    }
+    let Some(binder) = binders.get(at) else {
+        return Ok(true);
+    };
+    let ty = &entry.ty;
+    if !binder.key && entry.class == Class4::Tracked {
+        return Ok(true);
+    }
+    if binder.key {
+        return crate::table::is_trait(ctx, ty);
+    }
+    if entry.class != Class4::Zero {
+        return Ok(true);
+    }
+    let unit = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(lus_core::library::Known::PreludeUnit);
+    if let Value::TypeCon(found, _) = ctx.force(ty)?
+        && Some(found) == unit
+    {
+        return Ok(true);
+    }
+    Ok(!is_data(ctx, ty)?)
+}
+
+/// Whether a type is data, which no proof stands for and the checker never
+/// searches: a sort, or a former applied that takes no value, as `Natural`,
+/// `List(T)` and `MemoryOrder` (`lang.md` 2.3). Any other type of class
+/// `ghost` may be a proposition at a call, a variable or a field of a
+/// trait applied included, and the checker decides it, answers it from a
+/// hypothesis or builds it there.
+fn is_data<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
+    if crate::holes::decides_a_hole(ctx.cx(), ty, 0).is_some() || ctx.reads_fact(ty)? {
+        return Ok(false);
+    }
+    Ok(match ctx.force(ty)? {
+        Value::Sort(..) => true,
+        Value::TypeCon(..) => !states_a_fact(ctx, ty, 0)?,
+        Value::Rigid(lus_core::value::Head::Global(id), _) => {
+            is_former(ctx, id, 0) && !states_a_fact(ctx, ty, 0)?
+        }
+        _ => false,
+    })
+}
+
+/// Whether the variable of index `target`, counted outside `depth` binders
+/// the walk opened, occurs where unification can solve it from the other
+/// side: anywhere. An application of a defined function counts, which the
+/// step of unification on stuck calls takes apart; so does a `match`, which
+/// the arguments of a call may make reduce, and a projection, whose record
+/// unification finds from a record of the same field (`lang.md` 2.3).
+fn inverts<'r>(ctx: &Ctx<'_, 'r>, term: TermId, target: u32, depth: u32) -> bool {
+    if depth >= MAX_WALK {
+        return false;
+    }
+    let store = ctx.cx().store();
+    let Some(found) = store.term(term) else {
+        return false;
+    };
+    match found {
+        Term::Var(Ix(index)) => index == target.saturating_add(depth),
+        Term::Meta(_) => false,
+        _ => match children(store, ctx.cx().signature(), found) {
+            Ok(parts) => parts
+                .iter()
+                .any(|child| inverts(ctx, child.term, target, depth.saturating_add(child.binders))),
+            Err(_) => false,
+        },
+    }
 }
 
 /// Whether the signature mentions a binder beside its own declaration: its
@@ -623,6 +815,7 @@ fn function_type_again<'r>(
         }
     };
     assign(ctx, callee, &mut binders, &entries)?;
+    check_found(ctx, &binders, &entries, &[result])?;
     let origin = ctx.cx().store().origin(term).unwrap_or_default();
     let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
     Ok(ctx.add(Term::Pi(telescope, result, class), origin))
@@ -709,6 +902,7 @@ fn line<'r>(ctx: &Ctx<'_, 'r>, out: &mut String, name: &str, telescope: Telescop
         .map(|binder| {
             let role = match binder.role {
                 Role::Named => "named",
+                Role::Written { .. } => "written",
                 Role::Implicit => "implicit",
                 Role::Found => "found",
                 Role::Positional => "positional",

@@ -87,6 +87,8 @@ pub fn check_lambda<'r>(
     let written = ctx
         .ast()
         .map_or(Vec::new(), |ast| ast.field_pats(params).to_vec());
+    let mut list = list;
+    written_left_out(ctx, &mut list, &written, expr)?;
 
     // The names are checked before the count of the plain parameters, as they
     // are in a call.
@@ -461,6 +463,108 @@ fn take_apart<'r>(
         expected,
         &mut rest,
     )
+}
+
+/// LUS2054 for a lambda that lists the binders of its type as if the ones a
+/// call writes, which do not run, were left out: it binds one of them by
+/// name, or lists the others only. Each is then read as one declared `= _`,
+/// as its class read it before a declaration said so, and the fix writes
+/// that `= _` at its declaration (`lang.md` 2.3).
+fn written_left_out<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    list: &mut [Binder],
+    written: &[lus_syntax::ast::FieldPat],
+    expr: ExprId,
+) -> Elab<'r, ()> {
+    if !list.iter().any(|binder| binder.role.is_written()) {
+        return Ok(());
+    }
+    let plain = written
+        .iter()
+        .filter(|parameter| parameter.name.is_none())
+        .count();
+    let names_one = written
+        .iter()
+        .filter_map(|parameter| parameter.name)
+        .any(|name| {
+            let wanted = ctx.name(name.sym);
+            list.iter()
+                .any(|binder| binder.role.is_written() && binder.name == wanted)
+        });
+    let listed = list.iter().filter(|binder| !left_out(binder)).count();
+    let without = list
+        .iter()
+        .filter(|binder| !left_out(binder) && !binder.role.is_written())
+        .count();
+    if (!names_one && listed == plain) || without != plain {
+        return Ok(());
+    }
+    let declared: Vec<Binder> = list.to_vec();
+    let mut missing = Vec::new();
+    for (at, binder) in list.iter_mut().enumerate() {
+        if !binder.role.is_written() {
+            continue;
+        }
+        binder.role = match binder.role {
+            Role::Written { token: true } => Role::Found,
+            _ => Role::Implicit,
+        };
+        binder.implicit = binder.role == Role::Implicit;
+        missing.push(at);
+    }
+    let loc = ctx.expr_loc(expr);
+    // A lambda the checker writes, as between the parts of an async
+    // function, stands at text that is not its own, and is read as the
+    // checker reads what it writes (`lang.md` 2.5).
+    let source = ctx.session().sources.text(loc.file);
+    if !source
+        .get(loc.span.range())
+        .is_some_and(|text| text.starts_with("function"))
+    {
+        return Ok(());
+    }
+    let names: Vec<String> = missing
+        .iter()
+        .filter_map(|at| declared.get(*at))
+        .map(|binder| ctx.text_of(binder.name))
+        .collect();
+    let mut diagnostic = lus_diag::diagnostic::Diagnostic::new(
+        lus_diag::codes::LEFT_OUT_WITH_NO_FOUND_DEFAULT,
+        loc,
+        format!(
+            "this lambda leaves out {}: a call writes them, and their declarations write no `= _`; list them, or write `= _` where they are declared",
+            names
+                .iter()
+                .map(|name| format!("`{name}`"))
+                .collect::<Vec<String>>()
+                .join(", ")
+        ),
+    )
+    .with_data(
+        "binders",
+        lus_diag::diagnostic::Data::List(
+            names
+                .iter()
+                .map(|name| lus_diag::diagnostic::Data::str(name.as_str()))
+                .collect(),
+        ),
+    );
+    let mut edits = Vec::new();
+    for at in &missing {
+        match declared
+            .get(*at)
+            .and_then(|binder| crate::edits::declared(ctx, binder))
+        {
+            Some(found) if found.default.is_none() => edits.push(found.add_found()),
+            _ => {
+                edits.clear();
+                break;
+            }
+        }
+    }
+    diagnostic.edits = edits;
+    ctx.spell(diagnostic);
+    Ok(())
 }
 
 /// Whether a call through the type leaves the binder out, so that a lambda

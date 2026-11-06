@@ -1013,6 +1013,8 @@ pub struct Checkpoint<'r> {
     /// A spelling an attempt noted is undone with it, and one it dropped
     /// comes back, so they are kept whole.
     spellings: Vec<lus_diag::diagnostic::Diagnostic>,
+    /// How many calls through a binder declared `= _` were read.
+    implicit_calls: usize,
     /// A statement puts in the defaults of its calls, so they are kept whole.
     defaults: Vec<crate::call::DeferredDefault<'r>>,
     /// The binders of the table that wait are filled where the definition
@@ -1212,6 +1214,13 @@ pub struct Ctx<'s, 'r> {
     /// wrote by name (`lang.md` 2.12). Each is an error that leaves the
     /// definition checked, so one run reports all of them.
     spellings: Vec<lus_diag::diagnostic::Diagnostic>,
+    /// The binders of the source by the place of their types, and the calls
+    /// through a binder declared `= _` read so far (`crate::edits`).
+    sites: crate::edits::Sites,
+    /// True while a call is elaborated again with an entry left out, to see
+    /// whether the checker finds what it writes (`lang.md` 2.3): a call
+    /// inside it asks nothing of the kind again.
+    probing: bool,
     /// True while the value at the end of a path is made, and its requests
     /// asked: where it gives an `Exited`, one that no token answers is the
     /// `match` with no branch on it (`lang.md` 2.6).
@@ -1504,6 +1513,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
             errors_in_full: true,
             errors_short: 0,
             spellings: Vec::new(),
+            sites: crate::edits::Sites::default(),
+            probing: false,
             stopping: false,
             stopped: None,
             pushes: 0,
@@ -1645,6 +1656,8 @@ impl<'s, 'r> Ctx<'s, 'r> {
             errors_in_full: self.errors_in_full,
             errors_short: self.errors_short,
             spellings: self.spellings,
+            sites: self.sites,
+            probing: self.probing,
             stopping: self.stopping,
             stopped: None,
             pushes: self.pushes,
@@ -6492,6 +6505,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             deferred: self.deferred.clone(),
             literals: self.literals.len(),
             spellings: self.spellings.clone(),
+            implicit_calls: self.sites.calls.len(),
             defaults: self.defaults.clone(),
             instances: self.instances.clone(),
             searches: self.searches.clone(),
@@ -6640,6 +6654,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
             deferred,
             literals,
             spellings,
+            implicit_calls,
             defaults,
             instances,
             searches,
@@ -6661,6 +6676,7 @@ impl<'s, 'r> Ctx<'s, 'r> {
         }
         self.tries.go_back(tries);
         self.spellings = spellings;
+        self.sites.calls.truncate(implicit_calls);
         self.requests = requests;
         self.pending_full = pending_full;
         self.pending_units = pending_units;
@@ -6934,6 +6950,39 @@ impl<'s, 'r> Ctx<'s, 'r> {
         });
         taken.dedup_by(|one, other| one.loc == other.loc);
         taken
+    }
+
+    /// The binders of the source by the place of their types, and the calls
+    /// through a binder declared `= _` read so far.
+    pub(crate) fn sites(&self) -> &crate::edits::Sites {
+        &self.sites
+    }
+
+    /// The same, to add to.
+    pub(crate) fn sites_mut(&mut self) -> &mut crate::edits::Sites {
+        &mut self.sites
+    }
+
+    /// The calls through a binder declared `= _` read since the last call,
+    /// each call of each binder once.
+    pub(crate) fn take_implicit_calls(&mut self) -> Vec<crate::edits::ImplicitCall> {
+        self.sites.claimed.clear();
+        let mut taken = std::mem::take(&mut self.sites.calls);
+        let mut seen = std::collections::BTreeSet::new();
+        taken.retain(|call| seen.insert((call.binder, call.call)));
+        taken
+    }
+
+    /// Whether a call is elaborated again with an entry left out, and so
+    /// asks nothing of the kind of its own.
+    pub(crate) fn probing(&self) -> bool {
+        self.probing
+    }
+
+    /// Says whether a call is elaborated again with an entry left out, and
+    /// gives what it was.
+    pub(crate) fn set_probing(&mut self, probing: bool) -> bool {
+        std::mem::replace(&mut self.probing, probing)
     }
 
     /// Notes an error built short.

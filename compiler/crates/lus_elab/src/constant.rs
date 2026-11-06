@@ -98,16 +98,26 @@ fn settle_one<'r>(
     let depth = ctx.depth();
     let term = zonk(ctx.cx_mut(), depth, site.term)?;
     let written = site.kind == ConstKind::Written;
+    // The fix of a `constant` that adds nothing takes the word off.
+    let word = (!site.inner.is_checker()).then(|| {
+        let inner = ctx.loc(site.inner);
+        Loc::new(
+            site.loc.file,
+            lus_diag::span::Span::new(site.loc.span.start, inner.span.start),
+        )
+    });
     if written && roles::class_here(ctx, &site.ty)? == Class4::Zero {
         return Err(prefix(
             site.loc,
             "a term of class `ghost` is the checker's already: `constant` adds nothing",
+            word,
         ));
     }
     if written && is_value_form(ctx, term) {
         return Err(prefix(
             site.loc,
             "a value form has nothing to compute: write it without `constant`",
+            word,
         ));
     }
     if let ConstKind::Binding(name) = &site.kind {
@@ -373,12 +383,14 @@ fn stopped<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, stop: Stop, key: Subject<'_>) -> Ela
     }
 }
 
-/// LUS2018 at a `constant`.
-fn prefix<'r>(loc: Loc, why: &str) -> ElabError<'r> {
-    ElabError::of(
-        Diagnostic::new(codes::PREFIX_DOES_NOT_FIT, loc, why.to_string())
-            .with_data("reason", Data::str(why)),
-    )
+/// LUS2018 at a `constant`, whose fix takes `word` off where there is one.
+fn prefix<'r>(loc: Loc, why: &str, word: Option<Loc>) -> ElabError<'r> {
+    let mut diagnostic = Diagnostic::new(codes::PREFIX_DOES_NOT_FIT, loc, why.to_string())
+        .with_data("reason", Data::str(why));
+    if let Some(word) = word.filter(|word| word.span.start < word.span.end) {
+        diagnostic = diagnostic.with_edit(word, "");
+    }
+    ElabError::of(diagnostic)
 }
 
 /// True when a term of the scope is a value form as it is written: a
@@ -1147,9 +1159,9 @@ pub fn closed_computations<'r>(
             .iter()
             .any(|operator| text.contains(operator))
     {
-        format!("const {{ {text} }}")
+        format!("constant {{ {text} }}")
     } else {
-        format!("const {text}")
+        format!("constant {text}")
     };
     Err(ElabError::of(
         Diagnostic::new(
@@ -1159,7 +1171,8 @@ pub fn closed_computations<'r>(
                 "`{text}` depends on nothing: write `{written}` for the checker to compute it, or give it an input"
             ),
         )
-        .with_data("term", Data::str(text)),
+        .with_data("term", Data::str(text))
+        .with_edit(loc, written),
     ))
 }
 

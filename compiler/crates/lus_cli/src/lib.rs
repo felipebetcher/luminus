@@ -11,6 +11,7 @@ mod args;
 mod build;
 mod dump;
 mod files;
+mod fix;
 mod layouts;
 mod lowering;
 mod output;
@@ -33,13 +34,13 @@ use lus_syntax::lexer::lex;
 use lus_syntax::parser::parse;
 use lus_syntax::print::print_ast;
 
-use crate::args::{Check, Command, Dump, Format, Root};
+use crate::args::{Check, Command, Dump, Fixing, Format, Root};
 use crate::output::NotChecked;
 use crate::pipeline::Pipeline;
 
 /// The ten lines of the usage, printed on a wrong use.
 const USAGE: &str = "\
-lus check [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--format text|json] [--timings] PATH...
+lus check [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--format text|json] [--timings] [--fix] [--fix-only CODES] [--positional] [--runs FILE] PATH...
 lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--no-attributes] [--emit-ir] [--timings] [-l NAME] [-L DIR]... -o OUT FILE [INPUT]...
 lus run [--root NAME=DIR]... [-l NAME] [-L DIR]... FILE [INPUT]...
 lus dump tokens FILE
@@ -298,13 +299,133 @@ enum OneFile {
 /// `lus check`: finds the modules of the run, names their top level, checks
 /// the types of every definition, runs the kernel on those with no error,
 /// and prints the diagnostics to standard output in the order of the modules.
+///
+/// With `--runs` it does so for each run the file lists, one after the
+/// other. With `--fix` it applies the fixes of the errors and checks again,
+/// until a round applies none, and prints what the last round found; with
+/// `--positional`, once no error has a fix, it makes written each binder
+/// declared `= _` that every call of the runs writes (`crate::fix`).
 fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    let runs = match &check.runs {
+        None => vec![(check.roots.clone(), check.paths.clone())],
+        Some(file) => match runs_in(file) {
+            Ok(runs) => runs,
+            Err(reason) => {
+                output::io_error(err, file, &reason);
+                return 2;
+            }
+        },
+    };
+    if check.runs.is_some() {
+        for (roots, _) in &runs {
+            if let Some(status) = refuse_roots(roots, check.format, out, err) {
+                return status;
+            }
+        }
+    }
+    let only = match &check.fix {
+        Fixing::Only(codes) => Some(codes.as_slice()),
+        Fixing::No | Fixing::Every => None,
+    };
+    let mut rounds = 0;
+    let mut written = fix::Applied::new();
+    // The text of each file after each round: a round that brings every
+    // file it writes back to a text it had is a cycle of fixes, and stops.
+    let mut seen: std::collections::BTreeSet<(std::path::PathBuf, String)> =
+        std::collections::BTreeSet::new();
+    let mut cycle = false;
+    loop {
+        let made: Vec<Checked> = runs
+            .iter()
+            .map(|(roots, paths)| check_run(check, roots, paths, only))
+            .collect();
+        let mut fixes: Vec<fix::Fix> = match check.fix {
+            Fixing::No => Vec::new(),
+            Fixing::Every | Fixing::Only(_) => made
+                .iter()
+                .flat_map(|run| run.gathered.fixes.iter().cloned())
+                .collect(),
+        };
+        if fixes.is_empty() && check.positional {
+            let calls: Vec<&fix::Call> = made.iter().flat_map(|run| &run.gathered.calls).collect();
+            fixes = fix::positional(&calls);
+        }
+        let mut texts = std::collections::BTreeMap::new();
+        for run in &made {
+            for (path, text) in &run.gathered.texts {
+                texts.entry(path.clone()).or_insert_with(|| text.clone());
+            }
+        }
+        for (path, text) in &texts {
+            seen.insert((path.clone(), text.clone()));
+        }
+        let applied = match fixes.is_empty() || rounds >= fix::MOST_ROUNDS || cycle {
+            true => fix::Applied::new(),
+            false => match fix::apply(&fixes, &texts) {
+                Ok(applied) => applied,
+                Err(reason) => {
+                    let _ = writeln!(err, "lus: {reason}");
+                    return 2;
+                }
+            },
+        };
+        if applied.is_empty() {
+            let mut status = 0;
+            for run in &made {
+                let _ = out.write_all(&run.out);
+                let _ = err.write_all(&run.err);
+                status = status.max(run.status);
+            }
+            write_fixed(err, &written);
+            if cycle {
+                let _ = writeln!(err, "lus: the fixes undo each other, and stopped");
+            } else if !fixes.is_empty() && rounds >= fix::MOST_ROUNDS {
+                let _ = writeln!(
+                    err,
+                    "lus: fixes are still left after {} rounds",
+                    fix::MOST_ROUNDS
+                );
+            }
+            return status;
+        }
+        cycle = applied.keys().all(|path| {
+            std::fs::read_to_string(path).is_ok_and(|text| seen.contains(&(path.clone(), text)))
+        });
+        for (path, count) in applied {
+            *written.entry(path).or_insert(0) += count;
+        }
+        rounds += 1;
+    }
+}
+
+/// One run of `lus check`: its roots and its paths.
+type Run = (Vec<Root>, Vec<String>);
+
+/// What one run of `lus check` wrote, the status it ends with, and what
+/// `--fix` reads of it.
+struct Checked {
+    out: Vec<u8>,
+    err: Vec<u8>,
+    status: u8,
+    gathered: fix::Gathered,
+}
+
+/// One run of `lus check` over `roots` and `paths`, as [`check_files`]
+/// says, with what it writes kept apart.
+fn check_run(
+    check: &Check,
+    roots: &[Root],
+    paths: &[String],
+    only: Option<&[codes::Code]>,
+) -> Checked {
+    let mut out = Vec::new();
+    let mut err = Vec::new();
     let mut clock = Clock::new();
     let target = check.target.unwrap_or_else(build::default_target);
-    let session = session_of(&check.roots, &check.paths, target);
+    let session = session_of(roots, paths, target);
     clock.lap("modules and names");
     for input in session.input_errors() {
-        output::io_error(err, &input.path, &input.reason);
+        output::io_error(&mut err, &input.path, &input.reason);
     }
     let (mut run, passed, pipeline) = elaborate_beside_kernel(&session);
     clock.lap("types and holes");
@@ -318,11 +439,11 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
     passes.extend(refused);
     clock.lap("kernel");
     let diags = all_diagnostics(&session, &run, passes);
-    output::write_diagnostics(out, &diags, &session.sources, check.format);
+    output::write_diagnostics(&mut out, &diags, &session.sources, check.format);
     clock.lap("output");
     if check.timings {
-        clock.write(err);
-        write_counts(err, run.ctx());
+        clock.write(&mut err);
+        write_counts(&mut err, run.ctx());
     }
     // What the command makes goes to standard output, and that is what was
     // not checked as much as the errors. Only the count is left on standard
@@ -330,14 +451,77 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
     let not_checked = not_checked(&session, &run);
     match check.format {
         Format::Text => {
-            output::write_not_checked(out, &not_checked);
-            output::write_count(err, diags.len());
+            output::write_not_checked(&mut out, &not_checked);
+            output::write_count(&mut err, diags.len());
         }
         Format::Json => {
-            output::write_not_checked_json(out, &not_checked);
+            output::write_not_checked_json(&mut out, &not_checked);
         }
     }
-    status(!session.input_errors().is_empty(), diags.len())
+    let gathered = match check.fix {
+        Fixing::No => fix::Gathered::default(),
+        Fixing::Every | Fixing::Only(_) => {
+            fix::gather(&diags, run.implicit_calls(), &session.sources, only)
+        }
+    };
+    Checked {
+        out,
+        err,
+        status: status(!session.input_errors().is_empty(), diags.len()),
+        gathered,
+    }
+}
+
+/// The runs of a file of `--runs`: one on each line, its roots as `--root
+/// NAME=DIR` and then its paths, the words split at spaces. A blank line and
+/// one that starts with `#` are no run.
+fn runs_in(file: &str) -> Result<Vec<Run>, String> {
+    let text = std::fs::read_to_string(file).map_err(|error| error.to_string())?;
+    let mut runs = Vec::new();
+    for (number, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let wrong = || {
+            format!(
+                "line {}: a run is `--root NAME=DIR`... and its paths",
+                number + 1
+            )
+        };
+        let mut roots = Vec::new();
+        let mut paths = Vec::new();
+        let mut words = line.split_whitespace();
+        while let Some(word) = words.next() {
+            match word {
+                "--root" => {
+                    let value = words.next().ok_or_else(wrong)?;
+                    roots.push(args::root_named(value).ok_or_else(wrong)?);
+                }
+                option if option.starts_with('-') => return Err(wrong()),
+                path => paths.push(path.to_string()),
+            }
+        }
+        if paths.is_empty() {
+            return Err(wrong());
+        }
+        runs.push((roots, paths));
+    }
+    Ok(runs)
+}
+
+/// One line on standard error for each file `--fix` wrote, with how many
+/// edits it took, by the path from the directory the command runs in.
+fn write_fixed(err: &mut dyn Write, written: &fix::Applied) {
+    let here = std::env::current_dir().ok();
+    for (path, count) in written {
+        let shown = here
+            .as_ref()
+            .and_then(|here| path.strip_prefix(here).ok())
+            .unwrap_or(path);
+        let edits = if *count == 1 { "edit" } else { "edits" };
+        let _ = writeln!(err, "fixed: {} ({count} {edits})", shown.display());
+    }
 }
 
 /// One line for each count of the work of the elaborator, and for the

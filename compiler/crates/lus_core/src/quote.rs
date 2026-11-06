@@ -1484,6 +1484,7 @@ fn quote_telescope<'r, V: Vars<'r>, S: Sink<'r>>(
             key: binder.key,
             default,
             default_found: binder.default_found,
+            declared: binder.declared,
         });
         level = Lvl(level.0.saturating_add(1));
     }

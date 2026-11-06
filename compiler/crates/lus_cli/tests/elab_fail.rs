@@ -22,7 +22,7 @@ use lus_testkit::repo_root;
 const CODES: &[&str] = &[
     "LUS1004", "LUS1005", "LUS2001", "LUS2002", "LUS2003", "LUS2006", "LUS2008", "LUS2009",
     "LUS2010", "LUS2011", "LUS2012", "LUS2013", "LUS2014", "LUS2015", "LUS2020", "LUS2024",
-    "LUS2025", "LUS2046", "LUS5005", "LUS9002",
+    "LUS2025", "LUS2046", "LUS2052", "LUS2053", "LUS2054", "LUS5005", "LUS9002",
 ];
 
 fn main() {

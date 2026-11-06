@@ -1528,7 +1528,7 @@ fn written_as<'r>(
 /// and each argument inside it in order. A tree the checker builds, the
 /// parts of an async function, holds nodes that stand at the text of the
 /// whole function, and those are no call the program wrote.
-fn written_here<'r>(ctx: &Ctx<'_, 'r>, call: ExprId, args: &[ExprId]) -> bool {
+pub(crate) fn written_here<'r>(ctx: &Ctx<'_, 'r>, call: ExprId, args: &[ExprId]) -> bool {
     let Expr::Call { head, .. } = ctx.expr(call) else {
         return false;
     };
@@ -1558,7 +1558,8 @@ fn spelled<'r>(ctx: &mut Ctx<'_, 'r>, at: ExprId, operator: &str, replacement: &
         format!("write `{replacement}`: `{operator}` is the spelling of `{written}`"),
     )
     .with_data("operator", Data::str(operator))
-    .with_data("replacement", Data::str(replacement));
+    .with_data("replacement", Data::str(replacement))
+    .with_edit(loc, replacement);
     ctx.spell(diagnostic);
 }
 
@@ -1588,7 +1589,8 @@ fn read_anyway_at<'r>(
     };
     let mut diagnostic = Diagnostic::new(codes::WRITE_THE_OPERATOR, loc, message)
         .with_data("reads", Data::str(reading))
-        .with_data("replacement", Data::str(replacement));
+        .with_data("replacement", Data::str(replacement))
+        .with_edit(loc, replacement);
     if let Some(op) = by {
         diagnostic = diagnostic.with_data("operator", Data::str(op.written()));
     }
@@ -2046,13 +2048,21 @@ fn spelled_instance<'r>(
     let loc = ctx.expr_loc(call);
     let given = text_of(ctx, instance);
     let name = binder.name.clone();
-    let diagnostic = Diagnostic::new(
+    let mut diagnostic = Diagnostic::new(
         codes::WRITE_THE_OPERATOR,
         loc,
         format!("leave out `{name} = {given}`: the table gives `{name}` here"),
     )
-    .with_data("binder", Data::str(name))
+    .with_data("binder", Data::str(name.as_str()))
     .with_data("instance", Data::str(given));
+    // The fix takes the entry out of the call, with its comma.
+    if let Some(place) = written
+        .iter()
+        .position(|arg| arg.name.is_some_and(|given| ctx.text(given.sym) == name))
+        && let Some(edit) = crate::edits::without_entry(ctx, written, place)
+    {
+        diagnostic.edits.push(edit);
+    }
     ctx.spell(diagnostic);
     Ok(true)
 }

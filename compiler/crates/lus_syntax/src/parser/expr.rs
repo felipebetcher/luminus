@@ -699,19 +699,24 @@ impl Parser<'_> {
     }
 
     /// One entry of the tuple type of a result: a binder, or the bare name of
-    /// a parameter, which is a field of that name with the parameter's type.
+    /// a parameter, which is a field of that name with the parameter's type,
+    /// and may have a default, `read = _` (`lang.md` 2.13).
     fn given(&mut self) -> Parsed<Binder> {
-        let bare = matches!(self.peek_ahead(1), TokenKind::Comma | TokenKind::RParen);
+        let bare = matches!(
+            self.peek_ahead(1),
+            TokenKind::Comma | TokenKind::RParen | TokenKind::Eq
+        );
         if !(bare && self.at_kind(TokenKind::Name)) {
             return self.binder();
         }
         let name = self.name()?;
         let ty = self.builder.add_expr(Expr::Given, name.span);
-        Ok(Binder {
-            name,
-            ty,
-            default: None,
-        })
+        let default = if self.eat(TokenKind::Eq).is_some() {
+            Some(self.expression()?)
+        } else {
+            None
+        };
+        Ok(Binder { name, ty, default })
     }
 
     /// `function (fields) { body }`, whose parameter types come from the

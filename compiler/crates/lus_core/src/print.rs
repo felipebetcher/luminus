@@ -1658,7 +1658,9 @@ impl<'a> Printer<'a> {
         }
         // A runtime callee names its runtime binders, and an entry written
         // after them is written by name too (`lang.md` 2.3).
-        let runtime = slots.iter().any(|slot| slot.role == Role::Named);
+        let runtime = slots
+            .iter()
+            .any(|slot| matches!(slot.role, Role::Named | Role::Written { .. }));
         // Once a defaulted binder is left out, every later one is written by
         // name.
         let mut left_out = false;
@@ -1670,7 +1672,7 @@ impl<'a> Printer<'a> {
                 continue;
             };
             let how = match slot.role {
-                Role::Named => Shown::ByName(slot.name),
+                Role::Named | Role::Written { .. } => Shown::ByName(slot.name),
                 Role::Positional if left_out => Shown::After(slot.name),
                 Role::Positional => Shown::ByValue,
                 Role::Implicit if revealed => Shown::After(slot.name),
@@ -2143,7 +2145,11 @@ impl<'a> Printer<'a> {
                 Role::Positional => in_place.push(text),
                 Role::Named | Role::Defaulted if text == declared => in_place.push(text),
                 Role::Named | Role::Defaulted => in_place.push(format!("{declared} = {text}")),
-                Role::Implicit | Role::Found => after.push(format!("{declared} = {text}")),
+                // A pattern takes a field that does not run by name, after
+                // the others, whether or not a call writes it (`lang.md` 2.6).
+                Role::Implicit | Role::Found | Role::Written { .. } => {
+                    after.push(format!("{declared} = {text}"));
+                }
             }
         }
         in_place.extend(after);

@@ -193,17 +193,24 @@ fn labels_never_mentioned(
             continue;
         }
         let text = session.interner.get(label.sym).to_string();
-        found.push(
-            Diagnostic::new(
-                codes::LABEL_NEVER_MENTIONED,
-                Loc::new(file, label.span),
-                format!(
-                    "`{text}` names this `{what}`, and nothing mentions it; `{own}` names the innermost one: drop the label"
-                ),
-            )
-            .with_data("label", Data::str(text))
-            .with_data("names", Data::str(what)),
-        );
+        let mut diagnostic = Diagnostic::new(
+            codes::LABEL_NEVER_MENTIONED,
+            Loc::new(file, label.span),
+            format!(
+                "`{text}` names this `{what}`, and nothing mentions it; `{own}` names the innermost one: drop the label"
+            ),
+        )
+        .with_data("label", Data::str(text))
+        .with_data("names", Data::str(what));
+        // The fix drops the label with the space before it.
+        let source = session.sources.text(file);
+        let start = label.span.start as usize;
+        if start > 0 && source.get(start.saturating_sub(1)..start) == Some(" ") {
+            let span =
+                lus_diag::span::Span::new(label.span.start.saturating_sub(1), label.span.end);
+            diagnostic = diagnostic.with_edit(Loc::new(file, span), "");
+        }
+        found.push(diagnostic);
     }
     found
 }

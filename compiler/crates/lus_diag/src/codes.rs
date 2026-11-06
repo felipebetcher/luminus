@@ -192,6 +192,17 @@ codes! {
     /// it overlaps another rule, or a pair it makes with a definition does
     /// not convert.
     NO_RULE_OF_COMPUTATION = 2051, "a lemma that states a rule is no rule of computation";
+    /// An entry a call writes that leaving it out gives as well: a binder
+    /// declared `= _` that the checker finds there, or a default's own
+    /// value.
+    ENTRY_THAT_LEAVING_OUT_GIVES = 2052, "an entry that leaving out gives as well";
+    /// A binder declared `= _` that nothing finds: no later binder and no
+    /// result fixes it where unification inverts, and it is no proof, token
+    /// or key that the checker decides or searches.
+    FOUND_DEFAULT_THAT_NOTHING_FINDS = 2053, "`= _` on a binder that nothing finds";
+    /// A call that leaves out a binder it writes, which does not run, and
+    /// whose declaration writes no `= _`.
+    LEFT_OUT_WITH_NO_FOUND_DEFAULT = 2054, "a binder left out whose declaration writes no `= _`";
     /// An arithmetic goal that section 3.1 could not close.
     ARITHMETIC_HOLE_FAILS = 3001, "an arithmetic hole fails";
     /// An equality goal that section 3.2 could not close.

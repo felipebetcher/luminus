@@ -222,7 +222,22 @@ pub fn check_tuple<'r>(
         ));
     };
     let binders = Binders::of(&closure);
-    let matched = match_tuple(ctx, class, &binders, &written, origin, bare.is_some())?;
+    // A tuple the checker writes, as between the parts of an async function,
+    // stands at text that is not its own (`lang.md` 2.5).
+    let whole = ctx.expr_loc(expr);
+    let source = ctx.session().sources.text(whole.file);
+    let made = !crate::edits::written_in_order(ctx, &written)
+        || !source
+            .get(whole.span.range())
+            .is_some_and(|text| text.starts_with('('));
+    let matched = match_tuple(
+        ctx,
+        class,
+        &binders,
+        &written,
+        origin,
+        (bare.is_some(), made),
+    )?;
     // Every core term has a type that can be read off it, so the tuple keeps
     // the type it was checked against, as it was written.
     let ty = ctx.quote(expected)?;
@@ -720,7 +735,8 @@ pub fn grouping<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId, name: Ident) -> ElabError<'
                 "a list of one entry is not a value: write `{{ {text} }}`; `({text})` is a tuple only where one with a field `{text}` is expected"
             ),
         )
-        .with_data("found", Data::str(format!("({text})"))),
+        .with_data("found", Data::str(format!("({text})")))
+        .with_edit(ctx.expr_loc(expr), format!("{{ {text} }}")),
     )
 }
 
