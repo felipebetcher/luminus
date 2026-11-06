@@ -112,12 +112,12 @@ spawner = async function () -> u64 {
         }
     };
     close_heap(heap = after);
-    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
+    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, fact = sealed, ender = ender, waiter = waiter) =
         driver.prepare(fut = mid(base = 7), at = cell, F = mid, arguments = (base = 7), cell = cell_access);
     .Spawn(key, held = promised) = driver.spawn(at = cell, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
     (task) = driver.spawned(at = cell, key, held = promised);
     .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
-    driver.ended(at = cell, held = back, joined = driver.join_forever_gives_joined(joined));
+    driver.ended(at = cell, fact = sealed, held = back, joined = driver.join_forever_gives_joined(joined));
     (got) = memory.move_out(at = cell.result.pointer);
     open_heap();
     memory.deallocate(at = cell);

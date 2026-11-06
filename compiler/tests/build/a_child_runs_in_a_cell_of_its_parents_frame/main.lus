@@ -23,7 +23,7 @@ parent = async function (n: u64) -> u64 {
     (kids, cells) = memory.alloca(count = 1, T = TaskCell(twice, (n)));
     memory.as_cell(at = kids);
     (cell = kid, same = placed) = memory.index(at = kids, i = 0);
-    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = name, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
+    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = name, stake = whole, words = words, fact = sealed, ender = ender, waiter = waiter) =
         driver.prepare(fut = twice(n), at = kid, F = twice, arguments = (n));
     .Spawn(key, held = promised) =
         driver.spawn(at = kid, run, step, sid = sid, first = first, begun = begun, seen = seen, n = name, stake = whole, words = words, ender = ender, waiter = waiter).await;
@@ -34,7 +34,7 @@ parent = async function (n: u64) -> u64 {
         .Ok { puts(text = "the parent joined the child"); }
         .Error { puts(text = "the join gave up"); }
     };
-    driver.ended(at = kid, held = back, joined = driver.join_forever_gives_joined(joined));
+    driver.ended(at = kid, fact = sealed, held = back, joined = driver.join_forever_gives_joined(joined));
     (got) = memory.move_out(at = kid.result.pointer);
     // The array of one empty cell is the empty array again, which the end of
     // the scope gathers.

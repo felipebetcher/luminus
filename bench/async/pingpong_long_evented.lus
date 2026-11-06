@@ -264,7 +264,7 @@ start = async function () -> u64 {
         }
     };
     close_heap();
-    (run = a_run, step = a_step, sid = a_sid, first = a_first, begun = a_begun, seen = a_seen, n = a_n, stake = a_stake, fact = a_fact, words = a_words, ender = a_ender, waiter = a_waiter) =
+    (run = a_run, step = a_step, sid = a_sid, first = a_first, begun = a_begun, seen = a_seen, n = a_n, stake = a_stake, words = a_words, fact = a_fact, ender = a_ender, waiter = a_waiter) =
         driver.prepare(
             fut = play(serves = 1, out = ping, back = pong, out_names = pi, sender = ping_tx, space = ping_space, back_names = po, receiver = pong_rx, items = pong_items),
             at = a,
@@ -274,7 +274,7 @@ start = async function () -> u64 {
         );
     .Spawn(key = a_key, held = a_promised) = driver.spawn(at = a, run = a_run, step = a_step, sid = a_sid, first = a_first, begun = a_begun, seen = a_seen, n = a_n, stake = a_stake, words = a_words, ender = a_ender, waiter = a_waiter).await;
     (task = a_task) = driver.spawned(at = a, key = a_key, held = a_promised);
-    (run = b_run, step = b_step, sid = b_sid, first = b_first, begun = b_begun, seen = b_seen, n = b_n, stake = b_stake, fact = b_fact, words = b_words, ender = b_ender, waiter = b_waiter) =
+    (run = b_run, step = b_step, sid = b_sid, first = b_first, begun = b_begun, seen = b_seen, n = b_n, stake = b_stake, words = b_words, fact = b_fact, ender = b_ender, waiter = b_waiter) =
         driver.prepare(
             fut = play(serves = 0, out = pong, back = ping, out_names = po, sender = pong_tx, space = pong_space, back_names = pi, receiver = ping_rx, items = ping_items),
             at = b,
@@ -286,8 +286,8 @@ start = async function () -> u64 {
     (task = b_task) = driver.spawned(at = b, key = b_key, held = b_promised);
     .Join(result = a_joined, held = a_back) = driver.join(task = a_task, bound = driver.forever).await;
     .Join(result = b_joined, held = b_back) = driver.join(task = b_task, bound = driver.forever).await;
-    driver.ended(at = a, held = a_back, joined = driver.join_forever_gives_joined(a_joined));
-    driver.ended(at = b, held = b_back, joined = driver.join_forever_gives_joined(b_joined));
+    driver.ended(at = a, fact = a_fact, held = a_back, joined = driver.join_forever_gives_joined(a_joined));
+    driver.ended(at = b, fact = b_fact, held = b_back, joined = driver.join_forever_gives_joined(b_joined));
     (got = (played = a_played, closed = ping_closed, space = ping_space_back, drained = pong_drained, items = pong_items_back)) = memory.move_out(at = a.result.pointer);
     (got = (played = b_played, closed = pong_closed, space = pong_space_back, drained = ping_drained, items = ping_items_back)) = memory.move_out(at = b.result.pointer);
     channel.end(at = ping, closed = ping_closed, drained = ping_drained, space = ping_space_back, items = ping_items_back);

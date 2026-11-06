@@ -49,7 +49,7 @@ parent = async function () -> u64 {
         }
     };
 
-    (run = low_run, step = low_step, sid = low_sid, first = low_first, begun = low_begun, seen = low_seen, n = low_n, stake = low_stake, fact = low_fact, words = low_words, ender = low_ender, waiter = low_waiter) =
+    (run = low_run, step = low_step, sid = low_sid, first = low_first, begun = low_begun, seen = low_seen, n = low_n, stake = low_stake, words = low_words, fact = low_fact, ender = low_ender, waiter = low_waiter) =
         driver.prepare(fut = adds(from = 0, to = 50), at = low, F = adds, arguments = (from = 0, to = 50), cell = low_cell);
     .Spawn(key = low_key, held = low_promised) = driver.spawn(
         at = low,
@@ -67,7 +67,7 @@ parent = async function () -> u64 {
     ).await;
     (task = lower) = driver.spawned(at = low, key = low_key, held = low_promised);
 
-    (run = cells_split_at_ring_end, step = high_step, sid = high_sid, first = high_first, begun = high_begun, seen = high_seen, n = high_n, stake = high_stake, fact = high_fact, words = high_words, ender = high_ender, waiter = high_waiter) =
+    (run = cells_split_at_ring_end, step = high_step, sid = high_sid, first = high_first, begun = high_begun, seen = high_seen, n = high_n, stake = high_stake, words = high_words, fact = high_fact, ender = high_ender, waiter = high_waiter) =
         driver.prepare(fut = adds(from = 50, to = 100), at = high, F = adds, arguments = (from = 50, to = 100), cell = high_cell);
     .Spawn(key = high_key, held = high_promised) = driver.spawn(
         at = high,
@@ -86,11 +86,11 @@ parent = async function () -> u64 {
     (task = higher) = driver.spawned(at = high, key = high_key, held = high_promised);
 
     .Join(result = low_joined, held = low_back) = driver.join(task = lower, bound = driver.forever).await;
-    driver.ended(at = low, held = low_back, joined = driver.join_forever_gives_joined(low_joined));
+    driver.ended(at = low, fact = low_fact, held = low_back, joined = driver.join_forever_gives_joined(low_joined));
     (got = first) = memory.move_out(at = low.result.pointer);
     (state = after_free) = memory.deallocate(at = low, state = after_high);
     .Join(result = high_joined, held = high_back) = driver.join(task = higher, bound = driver.forever).await;
-    driver.ended(at = high, held = high_back, joined = driver.join_forever_gives_joined(high_joined));
+    driver.ended(at = high, fact = high_fact, held = high_back, joined = driver.join_forever_gives_joined(high_joined));
     (got = second) = memory.move_out(at = high.result.pointer);
     memory.deallocate(at = high, state = after_free);
     close_heap();

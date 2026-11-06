@@ -35,13 +35,13 @@ parent = async function () -> u64 {
             0
         }
     };
-    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
+    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, fact = sealed, ender = ender, waiter = waiter) =
         driver.prepare(fut = holds(ev, listen = ear), at = child, F = holds, arguments = (ev, listen = ear), cell = cell);
     .Spawn(key, held = promised) = driver.spawn(at = child, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
     (task) = driver.spawned(at = child, key, held = promised);
     .Yield = driver.yield_now().await;
     .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
-    driver.ended(at = child, held = back, joined = driver.join_forever_gives_joined(joined));
+    driver.ended(at = child, fact = sealed, held = back, joined = driver.join_forever_gives_joined(joined));
     (got = (value = one, listen = ear_back)) = memory.move_out(at = child.result.pointer);
     (state = after_free) = memory.deallocate(at = child, state = after_cell);
     end_bell(ev, listen = ear_back, ring = bell);
