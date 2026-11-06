@@ -791,10 +791,12 @@ public external Access: function (T: Type = _, at: Pointer(T), content: Content(
 // reads (lang.md 4.6). `freeze` and `thaw` below make one and read through one.
 public external Frozen: function (T: Type = _, at: Pointer(T), content: Content(T)) -> ghost Type;
 
-// The tokens a cut gave out, as a shell names them: `Gave(T, token, rest)`
-// names `token`, of type `T`, then those of `rest`, and `Unit` none. A type
-// that nothing has: it only names (lang.md 2.10).
-public external Gave: function (T: tracked Type = _, token: ghost T, rest: Type) -> ghost Type;
+// A token a cut gave out, with its type, as a shell names it: the `taken` of
+// a shell is a list of them, in the order of the fields (lang.md 2.10). A
+// piece only names its token, so it holds it erased.
+public Piece = ghost type {
+    public Piece(T: tracked Type = _, token: ghost T),
+};
 
 // Shell(at, content, part, taken) is what is left of the access to a record
 // when the accesses to its fields are taken: its erased fields and its
@@ -813,7 +815,7 @@ public external Shell: function (
     at: Pointer(T),
     content: Content(T),
     part: Part = 1,
-    taken: Type = Unit,
+    taken: List(Piece) = .Nil,
 ) -> tracked Type;
 
 // ---- Reads and writes ------------------------------------------------------

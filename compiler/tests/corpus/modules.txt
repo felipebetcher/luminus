@@ -504,7 +504,7 @@ module std.memory
   item pub part_fraction_eq def after 36
   item pub Access extern after 37
   item pub Frozen extern after 38
-  item pub Gave extern after 39
+  item pub Piece def after 39
   item pub Shell extern after 40
   item pub read extern after 41
   item pub move_out extern after 42

@@ -1510,10 +1510,19 @@ pub struct Cells {
     /// `external Access: function (T: Type, at: Pointer(T), content: Content(T),
     /// part: Part) -> tracked Type`.
     pub access: GlobalId,
-    /// `external Shell`, of the type of `Access` and `taken: Type`.
+    /// `external Shell`, of the type of `Access` and `taken: List(Piece)`.
     pub shell: GlobalId,
-    /// `external Gave: function (T: tracked Type, token: ghost T, rest: Type) -> ghost Type`.
-    pub gave: GlobalId,
+    /// `List = ghost type (T: Type) { Nil, Prepend(head: T, tail: List(T)) }`.
+    pub list: TypeConId,
+    /// `.Nil` of `List`.
+    pub nil: CtorId,
+    /// `.Prepend` of `List`.
+    pub cons: CtorId,
+    /// `Piece = ghost type { Piece(T: tracked Type, token: ghost T) }`, a
+    /// token a cut gave out as its shell names it (`lang.md` 2.10).
+    pub piece: TypeConId,
+    /// `.Piece` of `Piece`.
+    pub piece_of: CtorId,
     /// `external Region: ghost Type`, applied to nothing.
     pub region_ty: TermId,
     /// `external heap: Region`.
@@ -1599,18 +1608,26 @@ impl Cells {
             b.app(head, &[ty])
         };
 
-        // extern Gave: function (T: tracked Type, token: ghost T, rest: Type) -> ghost Type;
-        let gave = {
-            let tracked = b.sort_of(SortClass::Tracked);
-            let t = b.erased("T", tracked);
-            let token_ty = b.var(0);
-            let token = b.erased("token", token_ty);
-            let sort = b.sort();
-            let rest = b.erased("rest", sort);
-            let zero = b.sort_of(SortClass::Zero);
-            let ty = b.pi(&[t, token, rest], zero);
-            b.declare("Gave", ty)
-        };
+        // List = ghost type (T: Type) { Nil, Prepend(head: T, tail: List(T)) };
+        let sort = b.sort();
+        let item = b.erased("T", sort);
+        let list = b.declare_type_of("List", &[item], &[], Some(Class::Zero));
+        let nil = b.declare_ctor(list, "Nil", &[], &[]);
+        let head_ty = b.var(0);
+        let head = b.written(Written::None, "head", head_ty);
+        let list_head = b.type_con(list);
+        let elem = b.var(1);
+        let tail_ty = b.app(list_head, &[elem]);
+        let tail = b.written(Written::None, "tail", tail_ty);
+        let cons = b.declare_ctor(list, "Prepend", &[head, tail], &[]);
+
+        // Piece = ghost type { Piece(T: tracked Type, token: ghost T) };
+        let piece = b.declare_type_of("Piece", &[], &[], Some(Class::Zero));
+        let tracked = b.sort_of(SortClass::Tracked);
+        let t = b.erased("T", tracked);
+        let token_ty = b.var(0);
+        let token = b.erased("token", token_ty);
+        let piece_of = b.declare_ctor(piece, "Piece", &[t, token], &[]);
 
         // Full = ghost type (T: Type, content: Content(T)) {
         //     Full(value: T): Self(.Initialized(value)),
@@ -1698,8 +1715,12 @@ impl Cells {
             let held = content_of(&mut b, cell);
             t.bind(&mut b, "content", held);
             t.bind(&mut b, "part", part_ty);
-            let sort = b.sort();
-            t.bind(&mut b, "taken", sort);
+            let pieces = {
+                let head = b.type_con(list);
+                let piece = b.type_con(piece);
+                b.app(head, &[piece])
+            };
+            t.bind(&mut b, "taken", pieces);
             let tracked = b.sort_of(SortClass::Tracked);
             let ty = b.pi(&t.binders, tracked);
             b.declare("Shell", ty)
@@ -1893,7 +1914,11 @@ impl Cells {
         builtins.set(Known::MemoryPartOf, Found::Global(part_of));
         builtins.set(Known::MemoryAccess, Found::Global(access));
         builtins.set(Known::MemoryShell, Found::Global(shell));
-        builtins.set(Known::MemoryGave, Found::Global(gave));
+        builtins.set(Known::PreludeList, Found::Type(list));
+        builtins.set(Known::PreludeListCtorNil, Found::Ctor(nil));
+        builtins.set(Known::PreludeListCtorCons, Found::Ctor(cons));
+        builtins.set(Known::MemoryPiece, Found::Type(piece));
+        builtins.set(Known::MemoryPieceCtorPiece, Found::Ctor(piece_of));
         builtins.set(Known::MemoryAlloc, Found::Global(alloc));
         builtins.set(Known::MemoryFrozen, Found::Global(frozen));
         builtins.set(Known::MemoryRead, Found::Global(read));
@@ -1935,7 +1960,11 @@ impl Cells {
             part_of,
             access,
             shell,
-            gave,
+            list,
+            nil,
+            cons,
+            piece,
+            piece_of,
             region_ty,
             heap,
             alloc,
@@ -1994,14 +2023,19 @@ impl Cells {
         self.call(self.shell, &[ty, at, content, part, taken])
     }
 
-    /// `taken` of a shell: `Gave(T, token, ..)` for each pair, in order, on
-    /// `Unit`, which is `Unit` alone for none (`lang.md` 2.10).
+    /// `taken` of a shell: the `List` of `.Piece(T, token)` for each pair, in
+    /// order, which is `.Nil` alone for none (`lang.md` 2.10).
     pub fn taken(&mut self, pieces: &[(TermId, TermId)]) -> TermId {
-        let mut chain = self.unit_ty;
+        let piece = self.b.type_con(self.piece);
+        let nil = self.b.ctor(self.nil);
+        let mut list = self.b.app(nil, &[piece]);
         for (ty, token) in pieces.iter().rev() {
-            chain = self.call(self.gave, &[*ty, *token, chain]);
+            let one = self.b.ctor(self.piece_of);
+            let head = self.b.app(one, &[*ty, *token]);
+            let cons = self.b.ctor(self.cons);
+            list = self.b.app(cons, &[piece, head, list]);
         }
-        chain
+        list
     }
 
     /// `Full(ty, content)`, the type.

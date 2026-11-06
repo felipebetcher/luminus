@@ -256,9 +256,31 @@ struct Names {
     content: TypeConId,
     uninit: CtorId,
     init: CtorId,
-    /// `Gave` of `memory.lus` and `Unit`, which name the tokens a cut gave
-    /// out in its shell; `None` in a signature with neither.
-    gave: Option<(GlobalId, TypeConId)>,
+    /// What names the tokens a cut gave out in its shell, a `List` of
+    /// `Piece` of `memory.lus`; `None` in a signature without them.
+    pieces: Option<Pieces>,
+}
+
+/// The `Piece` of `memory.lus`, its constructor, and the two constructors of
+/// the prelude's `List`, which together write the `taken` of a shell
+/// (`lang.md` 2.10).
+#[derive(Clone, Copy)]
+struct Pieces {
+    piece: TypeConId,
+    one: CtorId,
+    nil: CtorId,
+    cons: CtorId,
+}
+
+impl Pieces {
+    fn of(builtins: &crate::signature::Builtins) -> Option<Pieces> {
+        Some(Pieces {
+            piece: builtins.type_con(Known::MemoryPiece)?,
+            one: builtins.ctor(Known::MemoryPieceCtorPiece)?,
+            nil: builtins.ctor(Known::PreludeListCtorNil)?,
+            cons: builtins.ctor(Known::PreludeListCtorCons)?,
+        })
+    }
 }
 
 impl Names {
@@ -281,9 +303,7 @@ impl Names {
             init: builtins
                 .ctor(Known::PreludeContentCtorInit)
                 .ok_or(CoreError::BadId)?,
-            gave: builtins
-                .global(Known::MemoryGave)
-                .zip(builtins.type_con(Known::PreludeUnit)),
+            pieces: Pieces::of(builtins),
         })
     }
 }
@@ -395,8 +415,8 @@ fn token<'r>(
     })
 }
 
-/// The tokens a shell names, in order: its `taken` written out as
-/// `Gave(T, token, rest)` down to `Unit` (`lang.md` 2.10). `None` where it
+/// The tokens a shell names, in order: its `taken` written out as a `List`
+/// of `.Piece(T, token)` down to `.Nil` (`lang.md` 2.10). `None` where it
 /// is not written out, so it names none.
 ///
 /// # Cost
@@ -412,30 +432,29 @@ pub fn shell_taken<'r>(
     taken: &Value<'r>,
     rec: u32,
 ) -> Result<Option<Vec<Value<'r>>>, CoreError> {
-    let builtins = *cx.signature().builtins();
-    let (Some(gave), Some(unit)) = (
-        builtins.global(Known::MemoryGave),
-        builtins.type_con(Known::PreludeUnit),
-    ) else {
+    let Some(pieces) = Pieces::of(cx.signature().builtins()) else {
         return Ok(None);
     };
     let mut tokens = Vec::new();
     let mut chain = *taken;
     for _ in 0..MAX_DEPTH {
-        let forced = force_at(cx, chain, rec)?;
-        if let Value::TypeCon(id, _) = &forced
-            && *id == unit
-        {
-            return Ok(Some(tokens));
+        match force_at(cx, chain, rec)? {
+            Value::Ctor(id, _) if id == pieces.nil => return Ok(Some(tokens)),
+            Value::Ctor(id, args) if id == pieces.cons => {
+                let [_, head, rest] = args.as_ref() else {
+                    return Err(CoreError::Malformed);
+                };
+                let Value::Ctor(one, fields) = force_at(cx, *head, rec)? else {
+                    return Ok(None);
+                };
+                let ([_, token], true) = (fields.as_ref(), one == pieces.one) else {
+                    return Ok(None);
+                };
+                tokens.push(*token);
+                chain = *rest;
+            }
+            _ => return Ok(None),
         }
-        let Some(args) = Former::Global(gave).arguments(&forced) else {
-            return Ok(None);
-        };
-        let [_, token, rest] = args.as_ref() else {
-            return Err(CoreError::Malformed);
-        };
-        tokens.push(*token);
-        chain = *rest;
     }
     Err(CoreError::TooDeep)
 }
@@ -1836,21 +1855,22 @@ impl<'r> At<'_, 'r> {
     /// by the binders that hold them, each with its type. No piece names
     /// another. The types are values the closure holds after the pieces'
     /// own: the type of each piece, then the four arguments the shell has
-    /// of the access, then `Unit`.
+    /// of the access, then the empty `List` of `Piece`.
     fn cut_tuple(
         &mut self,
         fields: Vec<(Name, Value<'r>, bool)>,
         whole: &Token<'r>,
     ) -> Result<Value<'r>, CoreError> {
-        let (gave, unit) = self.names.gave.ok_or(CoreError::BadId)?;
+        let pieces = self.names.pieces.ok_or(CoreError::BadId)?;
         let k = fields.len();
         let mut held: Vec<Value> = fields.iter().map(|(_, ty, _)| *ty).collect();
+        let piece = Value::TypeCon(pieces.piece, self.cx.region().run(Vec::new()));
         held.extend([
             whole.ty,
             whole.at,
             whole.content,
             whole.part,
-            Value::TypeCon(unit, self.cx.region().run(Vec::new())),
+            Value::Ctor(pieces.nil, self.cx.region().run([piece])),
         ]);
         let n = held.len();
         let add = |cx: &mut Cx<'r>, term| cx.store_mut().add(term, Origin::CHECKER);
@@ -1875,14 +1895,19 @@ impl<'r> At<'_, 'r> {
                 named.push(j);
             }
         }
-        // `Gave(T, token, rest)` from the last token to the first, on `Unit`.
+        // `.Prepend(.Piece(T, token), rest)` from the last token to the
+        // first, on `.Nil`.
         let mut taken = add(self.cx, Term::Var(value_at(k + 4)));
         for j in named.into_iter().rev() {
             let ty = add(self.cx, Term::Var(value_at(j)));
             let made = add(self.cx, Term::Var(piece_at(j)));
-            let head = add(self.cx, Term::Global(gave));
-            let args = self.cx.store_mut().add_terms(&[ty, made, taken]);
-            taken = add(self.cx, Term::App(head, args));
+            let one = add(self.cx, Term::Ctor(pieces.one));
+            let fields = self.cx.store_mut().add_terms(&[ty, made]);
+            let head = add(self.cx, Term::App(one, fields));
+            let elem = add(self.cx, Term::TypeCon(pieces.piece));
+            let cons = add(self.cx, Term::Ctor(pieces.cons));
+            let args = self.cx.store_mut().add_terms(&[elem, head, taken]);
+            taken = add(self.cx, Term::App(cons, args));
         }
         let mut args = Vec::with_capacity(5);
         for p in k..k + 4 {

@@ -703,8 +703,8 @@ const ADDRESSES: &str = "public external Pointer: function (T: Type) -> free Typ
      public Part = ghost type { Whole(n: Natural), Fraction(whole: Natural, rest: Above) };\n\
      public external Access: function (T: Type = _, at: Pointer(T), content: Content(T), part: Part = 1)\n\
      \x20   -> tracked Type;\n\
-     public external Gave: function (T: tracked Type = _, token: ghost T, rest: Type) -> ghost Type;\n\
-     public external Shell: function (T: Type = _, at: Pointer(T), content: Content(T), part: Part = 1, taken: Type = Unit)\n\
+     public Piece = ghost type { public Piece(T: tracked Type = _, token: ghost T) };\n\
+     public external Shell: function (T: Type = _, at: Pointer(T), content: Content(T), part: Part = 1, taken: List(Piece) = .Nil)\n\
      \x20   -> tracked Type;\n\
      public external write: function (T: linear Type, at: Pointer(T), access: Access(at, .Uninitialized), value: T)\n\
      \x20   -> (access: Access(at, value));\n\

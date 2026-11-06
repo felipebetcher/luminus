@@ -864,9 +864,12 @@ table! {
     /// mend takes one.
     MemoryShell: "memory" "Shell" Global;
     ///
-    /// `Gave` of `memory.lus`, the tokens a cut gave out as the `taken` of
-    /// a `Shell` names them, a type that nothing has (`lang.md` 2.10).
-    MemoryGave: "memory" "Gave" Global;
+    /// `Piece` of `memory.lus`: a token a cut gave out with its type, as the
+    /// `taken` of a `Shell`, a `List` of them, names it (`lang.md` 2.10).
+    MemoryPiece: "memory" "Piece" Type;
+    ///
+    /// Its one constructor, `.Piece(T, token)`.
+    MemoryPieceCtorPiece: "memory" "Piece" Ctor(MemoryPiece);
     ///
     /// `read` of `memory.lus`, a read at a type of class `free`: what `p.dereference`
     /// stands for where a value is expected (`lang.md` 2.10).
