@@ -411,11 +411,13 @@ const FIELD_FACTS: usize = 4096;
 
 /// The types of the fields of the record `value`, of type `ty`, each at the
 /// fields before it, and of the records among those fields, down to
-/// `depth` paths: the erased fields of a record in scope whose constructor
-/// refines no index are hypotheses (`lang.md` 3.1). Such a record is a
-/// tuple, or a value of a type with one constructor and no index, and its
-/// field is the projection of it (`lang.md` 2.10). A field whose type is no
-/// goal form states nothing, as a local of that type does.
+/// `depth` paths: the erased fields of a record in scope are hypotheses
+/// (`lang.md` 3.1). A record is a tuple, or a value of a type with one
+/// constructor, but a quotient, whatever index that constructor refines,
+/// and its field is the projection of it: the type of a field stands under
+/// the parameters and the fields before it, never an index (`lang.md`
+/// 2.10). A field whose type is no goal form states nothing, as a local of
+/// that type does.
 fn field_facts<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
@@ -432,6 +434,9 @@ fn field_facts<S: Terms>(
         ValueKind::TupleTy(telescope, _) => telescope.clone(),
         ValueKind::TypeCon(type_con, args) => {
             let store = kernel.store;
+            // The value of a class is read by a `match` alone (`lang.md` 2.6).
+            let quotient =
+                kernel.signature.builtins().type_con(Known::PreludeQuotient) == Some(*type_con);
             let found = kernel.signature.type_con(*type_con).and_then(|decl| {
                 let [ctor] = decl.ctors.as_slice() else {
                     return None;
@@ -439,12 +444,13 @@ fn field_facts<S: Terms>(
                 let params = store.telescope(decl.params)?.len();
                 let indices = store.telescope(decl.indices)?.len();
                 let fields = kernel.signature.ctor(*ctor)?.fields;
-                (indices == 0 && args.len() == params).then_some(fields)
+                let whole = args.len() == params.saturating_add(indices);
+                (whole && !quotient).then_some((fields, args.get(..params)?))
             });
-            let Some(fields) = found else {
+            let Some((fields, given)) = found else {
                 return Ok(());
             };
-            Telescope::of_term(Env::new().extend(args), fields)
+            Telescope::of_term(Env::new().extend(given), fields)
         }
         _ => return Ok(()),
     };

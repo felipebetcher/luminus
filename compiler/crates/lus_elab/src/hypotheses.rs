@@ -41,7 +41,7 @@ use lus_diag::span::Loc;
 
 use crate::ctx::{Ctx, HoleSite, Local, LocalKind, OpenedField, SelfFunction};
 use crate::holes::decides_a_hole;
-use crate::path::{Field, searched_fields};
+use crate::path::{Field, fields_of};
 
 /// One fact a hole may use: how a reader names it, the proof term, and the
 /// type it proves. Both terms stand under the binders of the hole's
@@ -778,7 +778,7 @@ fn fields_hold_a_fact<'r>(
         let Ok(forced) = ctx.force(&local.ty) else {
             return false;
         };
-        let Ok(Some(fields)) = searched_fields(ctx, &forced, &value) else {
+        let Ok(Some(fields)) = fields_of(ctx, &forced, &value) else {
             return false;
         };
         fields
@@ -802,7 +802,7 @@ fn facts_of_a_statement<'r>(
     let Ok(forced) = ctx.force(&local.ty) else {
         return;
     };
-    let Ok(Some(fields)) = searched_fields(ctx, &forced, &value) else {
+    let Ok(Some(fields)) = fields_of(ctx, &forced, &value) else {
         return;
     };
     for field in fields {
@@ -958,7 +958,7 @@ fn gather_into<'r>(
     let Ok(forced) = ctx.force(ty) else {
         return;
     };
-    let Ok(Some(fields)) = searched_fields(ctx, &forced, value) else {
+    let Ok(Some(fields)) = fields_of(ctx, &forced, value) else {
         return;
     };
     if depth >= MAX_FIELDS {
@@ -1031,7 +1031,7 @@ fn could_hold_a_fact<'r>(
         let Ok(field_value) = ctx.eval(term) else {
             continue;
         };
-        let Ok(Some(inner)) = searched_fields(ctx, &forced, &field_value) else {
+        let Ok(Some(inner)) = fields_of(ctx, &forced, &field_value) else {
             continue;
         };
         let record = match &forced {
