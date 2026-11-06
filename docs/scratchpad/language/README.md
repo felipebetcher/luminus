@@ -710,17 +710,19 @@ In this round:
 6. Level polymorphism, inferred per definition with no variable written
    (1.4, LUS2006). `std/` worked around its absence three times.
 7. Function extensionality: a theorem of `Equal`.
-8. Each said to be needed by no program yet, and not lifted yet: `Valid` of
-   a tag that is not closed (3.5), ranges of two counts (3.2), an invariant
-   over a `Type` field (4.8). The rule of 4.8 is not checked today: a
-   content with a `Type` field is accepted.
+8. Not lifted yet: ranges of two counts (3.2).
 
-Defects found, to fix in this round:
-- A key `k: constant function (x: u64) -> u64` takes an action while a type
-  reads calls through `k` as terms: `passes_on(x, j = noisy)` is accepted.
-- A function the checker runs that calls itself reads its own `constant`
-  binder as a key at that call (LUS2030).
-- `first = k(x); second = k(x)` does not prove `first == second`.
+Decided: the rule of 4.8 stays, and is checked. The content of an invariant
+is at the lowest level of 1.4, and the driver binds a task's state in one, so
+the state of an async function keeps no type or family of types as a value
+across an `await` (4.11, LUS2006). What a term over its indices and its small
+kept values names is no field: `f(P) { g(P).await }` and
+`Q = pick(x); g(Q).await` pass, and a family an `await` gave is refused. The
+driver's requests carry names, not families. Rejected: the later modality of
+Iris in the model, which costs a credit at every open of an invariant and
+fails two ghost opens in a row; a content that holds codes is unsound
+without it (Krebbers et al., ESOP 2017). It comes back if a real program
+keeps a family an `await` gave.
 
 The rules of spelling stay: LUS2018, LUS2026, LUS2003, LUS2032, LUS2028,
 LUS1012, LUS2037, LUS4016 each keep one way to write a thing.
