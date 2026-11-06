@@ -1,0 +1,14 @@
+// Each mention of an `external` stands at levels of its own (lang.md 1.4).
+// `same` is given itself: the type `T` of the mention it is given holds a
+// `Type` of that mention, so the mention that takes it stands a level above.
+// It is erased, and nothing of it runs.
+
+(Host, puts) = std.effects;
+
+external same: ghost function (T: Type = _, value: T) -> T;
+
+again: ghost function (T: Type = _, value: T) -> T = same(same, T = ghost function (T: Type = _, value: T) -> T);
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    puts(text = "an external at two levels");
+};
