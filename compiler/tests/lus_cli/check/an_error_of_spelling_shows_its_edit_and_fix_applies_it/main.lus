@@ -1,0 +1,11 @@
+Two = ghost type { A, B };
+Is = ghost type (t: Two) { Is };
+Box = ghost type (T: Type) { Box(value: T) };
+
+choose = function (t: Two = _) -> Is(t) { .Is };
+open = function (T: Type = _, b: Box(T)) -> Two { .A };
+
+pick = function (b: Box(Two)) -> Two {
+    made = choose(t = .A);
+    open(b, T = Two)
+};

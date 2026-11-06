@@ -1,0 +1,8 @@
+error[LUS2052]: an entry that leaving out gives as well: `T` is what the checker finds here: leave it out
+  --> compiler/tests/elab/fail/an_entry_the_checker_finds_there/main.lus:10:13
+   |
+10 |     size(b, T = Natural)   //~ ERROR LUS2052
+   |             ^^^^^^^^^^^
+   = binder: T
+   = edit: compiler/tests/elab/fail/an_entry_the_checker_finds_there/main.lus:10:11: delete `, T = Natural`
+1 error

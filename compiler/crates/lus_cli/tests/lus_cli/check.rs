@@ -1244,28 +1244,14 @@ fn a_type_in_a_branch_of_a_field_typed_by_a_match_is_positive_and_recursed_on() 
 
 // ---- the fixes of the errors of spelling ------------------------------------
 
-/// A program over the empty library with an entry the checker finds there,
-/// and a binder declared `= _` that every call writes (`lang.md` 2.3).
-const SPELLED: &str = "\
-Two = ghost type { A, B };
-Is = ghost type (t: Two) { Is };
-Box = ghost type (T: Type) { Box(value: T) };
-
-choose = function (t: Two = _) -> Is(t) { .Is };
-open = function (T: Type = _, b: Box(T)) -> Two { .A };
-
-pick = function (b: Box(Two)) -> Two {
-    made = choose(t = .A);
-    open(b, T = Two)
-};
-";
-
 #[test]
 fn an_error_of_spelling_shows_its_edit_and_fix_applies_it() {
     let dir = scratch("check_fix_applies_the_edit");
-    write_lib(&dir);
+    lus_testkit::copy_program!(
+        "an_error_of_spelling_shows_its_edit_and_fix_applies_it",
+        &dir
+    );
     let file = dir.join("main.lus");
-    write(&file, SPELLED);
     let (status, out, _) = check(&dir, &[]);
     assert_eq!(status, 1, "{out}");
     assert!(out.contains("error[LUS2052]"), "{out}");
@@ -1284,9 +1270,11 @@ fn an_error_of_spelling_shows_its_edit_and_fix_applies_it() {
 #[test]
 fn positional_takes_found_off_a_binder_every_call_writes() {
     let dir = scratch("check_fix_positional");
-    write_lib(&dir);
+    lus_testkit::copy_program!(
+        "positional_takes_found_off_a_binder_every_call_writes",
+        &dir
+    );
     let file = dir.join("main.lus");
-    write(&file, SPELLED);
     let (status, out, err) = check(&dir, &["--fix", "--positional"]);
     assert_eq!(status, 0, "{out}{err}");
     let fixed = fs::read_to_string(&file).unwrap_or_default();
@@ -1304,10 +1292,10 @@ fn positional_takes_found_off_a_binder_every_call_writes() {
 #[test]
 fn fix_only_leaves_the_errors_of_other_codes() {
     let dir = scratch("check_fix_only");
-    write_lib(&dir);
+    lus_testkit::copy_program!("fix_only_leaves_the_errors_of_other_codes", &dir);
     let file = dir.join("main.lus");
-    write(&file, SPELLED);
+    let before = fs::read_to_string(&file).unwrap_or_default();
     let (status, out, _) = check(&dir, &["--fix-only", "LUS2054"]);
     assert_eq!(status, 1, "{out}");
-    assert_eq!(fs::read_to_string(&file).unwrap_or_default(), SPELLED);
+    assert_eq!(fs::read_to_string(&file).unwrap_or_default(), before);
 }

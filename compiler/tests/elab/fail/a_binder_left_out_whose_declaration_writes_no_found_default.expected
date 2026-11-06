@@ -1,0 +1,8 @@
+error[LUS2054]: a binder left out whose declaration writes no `= _`: missing `small = ...`: `small` does not run, and its declaration writes no `= _`; write it, or write `= _` where it is declared
+ --> compiler/tests/elab/fail/a_binder_left_out_whose_declaration_writes_no_found_default/main.lus:8:5
+  |
+8 |     below(n = k)   //~ ERROR LUS2054
+  |     ^^^^^^^^^^^^
+  = binders: small
+  = edit: compiler/tests/elab/fail/a_binder_left_out_whose_declaration_writes_no_found_default/main.lus:5:41: insert ` = _`
+1 error

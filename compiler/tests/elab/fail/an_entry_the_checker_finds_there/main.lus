@@ -4,10 +4,8 @@
 
 Box = ghost type (T: Type) { Box(value: T) };
 
-open = function (T: Type = _, b: Box(T)) -> T {
-    match b { .Box(value) { value } }
-};
+size = function (T: Type = _, b: Box(T)) -> Natural { 0 };
 
 take = function (b: Box(Natural)) -> Natural {
-    open(b, T = Natural)   //~ ERROR LUS2052
+    size(b, T = Natural)   //~ ERROR LUS2052
 };
