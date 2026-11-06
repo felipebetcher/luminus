@@ -483,6 +483,9 @@ pub struct State<'r> {
     /// The contents brought to `.Initialized` of a value whose scope is open,
     /// innermost last (`lang.md` 4.6).
     opened: Vec<Opened<'r>>,
+    /// The moves written in front of the statement being elaborated, in
+    /// the order they were written (`lang.md` 4.6).
+    pub(crate) written: Vec<crate::moves::Done<'r>>,
 }
 
 /// A content of a cell brought to `.Initialized` of a value (`lang.md` 4.6): the

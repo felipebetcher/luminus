@@ -520,7 +520,7 @@ pub fn retried<'r>(
     body: Rest<'_, 'r>,
 ) -> Elab<'r, TermId> {
     frozen_again(ctx, expected, &mut |ctx| {
-        retried_at(ctx, Some(expected), &mut *body, 0, Retries::Moves)
+        retried_at(ctx, Some(expected), &mut *body, Retries::Moves)
     })
 }
 
@@ -537,18 +537,120 @@ pub fn statement<'r>(
 ) -> Elab<'r, TermId> {
     ctx.counts_mut().statements += 1;
     let Some(expected) = expected else {
-        return retried_at(ctx, None, body, 0, Retries::Statement);
+        return own_moves(ctx, &mut |ctx| {
+            retried_at(ctx, None, &mut *body, Retries::Statement)
+        });
     };
-    frozen_again(ctx, expected, &mut |ctx| {
-        retried_at(ctx, Some(expected), &mut *body, 0, Retries::Statement)
+    own_moves(ctx, &mut |ctx| {
+        frozen_again(ctx, expected, &mut |ctx| {
+            retried_at(ctx, Some(expected), &mut *body, Retries::Statement)
+        })
     })
+}
+
+/// A move written in front of the statement being elaborated: what kind of
+/// move it is, and, for a cut or a mend of an array, where it stands
+/// (`lang.md` 4.6). A checkpoint keeps the list, so a move undone is no
+/// longer in it.
+#[derive(Clone)]
+pub(crate) struct Done<'r> {
+    /// The cut of a cell, of a range, or the mend of an array, at an
+    /// address and an index; `None` for any other move.
+    place: Option<(Place, Value<'r>, Option<Value<'r>>)>,
+}
+
+/// Which move of an array a [`Done`] is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    CutCell,
+    CutRange,
+    MendArray,
+}
+
+/// What `body` makes, with a list of moves of its own: the moves of a
+/// statement are counted, and compared, among themselves (`lang.md` 4.6).
+fn own_moves<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    body: &mut dyn FnMut(&mut Ctx<'_, 'r>) -> Elab<'r, TermId>,
+) -> Elab<'r, TermId> {
+    let outer = std::mem::take(&mut ctx.memory().written);
+    let made = body(ctx);
+    ctx.memory().written = outer;
+    made
+}
+
+/// Where a move of an array stands, as a [`Done`] records it: the cell
+/// asked, the token cut by range and its count, or the array mended.
+fn place_of<'r>(ctx: &mut Ctx<'_, 'r>, made: &Move<'r>) -> Elab<'r, Done<'r>> {
+    let place = match &made.kind {
+        Kind::CutCell { to, .. } => Some((Place::CutCell, *to, None)),
+        Kind::MendArray { at, .. } => Some((Place::MendArray, *at, None)),
+        Kind::CutRange { token, at } => {
+            match crate::tokens::at_path(ctx, token.root, &token.steps, made.at) {
+                Ok((_, _, ty)) => match Taken::of_type(ctx, &ty)? {
+                    Some((_, args)) => args
+                        .get(1)
+                        .map(|address| (Place::CutRange, *address, Some(*at))),
+                    None => None,
+                },
+                Err(_) => None,
+            }
+        }
+        _ => None,
+    };
+    Ok(Done { place })
+}
+
+/// Whether a move of an array at that place was written in front of the
+/// statement already: the same kind of move, at an address and an index
+/// that convert.
+fn written_before<'r>(ctx: &mut Ctx<'_, 'r>, written: &Done<'r>) -> Elab<'r, bool> {
+    let Some((kind, at, index)) = &written.place else {
+        return Ok(false);
+    };
+    let before: Vec<Done<'r>> = ctx.memory().written.clone();
+    for one in &before {
+        let Some((other_kind, other_at, other_index)) = &one.place else {
+            continue;
+        };
+        if kind != other_kind || !crate::call::converts_as_is(ctx, at, other_at)? {
+            continue;
+        }
+        let same = match (index, other_index) {
+            (Some(one), Some(other)) => crate::call::converts_as_is(ctx, one, other)?,
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The error of a request whose move the statement wrote already: another
+/// request of the statement took those cells back, so the two ask cells in
+/// common, and no order of moves answers both (`lang.md` 4.6). It is the
+/// error of the request with no move, and a note that says so.
+fn written_again<'r>(error: ElabError<'r>) -> ElabError<'r> {
+    match error {
+        ElabError::Plain(diagnostic) => {
+            let loc = diagnostic.loc;
+            ElabError::Plain(Box::new(diagnostic.with_note(
+                loc,
+                "the checker wrote the move that answers it in front of this statement once already, \
+                 and another request of the statement took those cells back: the two ask cells in common"
+                    .to_string(),
+            )))
+        }
+        other => other,
+    }
 }
 
 fn retried_at<'r>(
     ctx: &mut Ctx<'_, 'r>,
     expected: Option<&Value<'r>>,
     body: Rest<'_, 'r>,
-    moves: u32,
     retries: Retries,
 ) -> Elab<'r, TermId> {
     if retries == Retries::Moves
@@ -577,9 +679,6 @@ fn retried_at<'r>(
         let Some(expected) = expected else {
             return Err(ElabError::Move(made));
         };
-        if moves >= MAX_MOVES {
-            return Err(at_the_most_moves(made.error()));
-        }
         // The request stands in what is undone, and its place with it: the
         // move is written at the same place of the source.
         let at = ctx.loc(made.at);
@@ -589,13 +688,7 @@ fn retried_at<'r>(
         // What the move brings into scope is a candidate for a request that
         // waits, too.
         ctx.requests_see_from(ctx.locals_len());
-        return moved(
-            ctx,
-            *made,
-            expected,
-            body,
-            (moves.saturating_add(1), retries),
-        );
+        return moved(ctx, *made, expected, body, retries);
     }
 }
 
@@ -617,7 +710,15 @@ pub(crate) fn write_here<'r>(
     made.at = ctx.origin_of_span(at.span);
     forget_undone(ctx, &mut made)?;
     ctx.requests_see_from(ctx.locals_len());
-    moved(ctx, *made, expected, body, (1, Retries::Moves))
+    own_moves(ctx, &mut |ctx| {
+        moved(
+            ctx,
+            made.as_ref().clone(),
+            expected,
+            &mut *body,
+            Retries::Moves,
+        )
+    })
 }
 
 /// Undoes what was elaborated since `checkpoint` to write `made` in front of
@@ -683,15 +784,28 @@ fn moved<'r>(
     made: Move<'r>,
     expected: &Value<'r>,
     body: Rest<'_, 'r>,
-    (moves, retries): (u32, Retries),
+    retries: Retries,
 ) -> Elab<'r, TermId> {
     ctx.counts_mut().moves += 1;
+    // The moves of one statement are bounded, however deep the bindings they
+    // write nest: each counts once in the statement (`lang.md` 4.6).
+    if ctx.memory().written.len() >= MAX_MOVES as usize {
+        return Err(at_the_most_moves(made.error()));
+    }
+    // A move of an array that the statement wrote already was undone by
+    // another of its requests: written again, the two would undo each other
+    // without end.
+    let written = place_of(ctx, &made)?;
+    if written_before(ctx, &written)? {
+        return Err(written_again(made.error()));
+    }
     // A token taken apart or a content forgotten is written as a pattern
     // binding or a call is, and the statement is elaborated again under
     // it as it stands.
     if let Kind::Open { .. } | Kind::Forget { .. } | Kind::OpenContent { .. } = made.kind {
+        ctx.memory().written.push(written);
         let mut again =
-            |ctx: &mut Ctx<'_, 'r>| retried_at(ctx, Some(expected), &mut *body, moves, retries);
+            |ctx: &mut Ctx<'_, 'r>| retried_at(ctx, Some(expected), &mut *body, retries);
         return write_move(ctx, &made, expected, &mut again);
     }
     // A token that came into scope inside what was undone is gone: the
@@ -702,7 +816,7 @@ fn moved<'r>(
         // not stated: the statement is read again without it.
         if let Kind::Pair { fact, of, .. } = &made.kind {
             crate::facts::decline(ctx, *fact, of);
-            return retried_at(ctx, Some(expected), body, moves, retries);
+            return retried_at(ctx, Some(expected), body, retries);
         }
         return Err(ElabError::Move(Box::new(made)));
     }
@@ -718,15 +832,19 @@ fn moved<'r>(
         }
     }
     crate::memory::pieces_changed(ctx, &cut);
-    let mut again =
-        |ctx: &mut Ctx<'_, 'r>| retried_at(ctx, Some(expected), &mut *body, moves, retries);
-    if !matches!(made.kind, Kind::Mend(_) | Kind::MendArray { .. }) || moves >= MAX_MOVES {
+    let mut again = |ctx: &mut Ctx<'_, 'r>| retried_at(ctx, Some(expected), &mut *body, retries);
+    if !matches!(made.kind, Kind::Mend(_) | Kind::MendArray { .. }) {
+        ctx.memory().written.push(written);
         return make(ctx, &made, expected, &mut again);
     }
+    // A mend may ask a move of its own before it is written: that one is
+    // written first, and the mend is asked again under it. The mend counts
+    // where it is written.
     let checkpoint = ctx.checkpoint();
     let mut reached = false;
     let outcome = make(ctx, &made, expected, &mut |ctx| {
         reached = true;
+        ctx.memory().written.push(written.clone());
         again(ctx)
     });
     let mut first = match outcome {
@@ -736,13 +854,7 @@ fn moved<'r>(
     let at = ctx.loc(first.at);
     undo(ctx, checkpoint, &first);
     first.at = ctx.origin_of_span(at.span);
-    moved(
-        ctx,
-        *first,
-        expected,
-        body,
-        (moves.saturating_add(1), retries),
-    )
+    moved(ctx, *first, expected, body, retries)
 }
 
 /// Writes one move around what `body` makes. Nothing is frozen again
@@ -3663,7 +3775,47 @@ pub fn array_move<'r>(
         }
     }
     // No one token covers what is asked: the pieces are mended first.
-    mend_above(ctx, taken, former, &pieces, at)
+    mend_above(ctx, taken, former, &pieces, (at, origin))
+}
+
+/// Whether the token at `current`, an address on the way from the root of
+/// the array to `at`, covers the cells `at` asks, as 3.1 proves it: they
+/// start at or after its first cell and end at or before its end. Above the
+/// root of `at`, the root is one cell of it, and the cells asked are to be
+/// inside the root.
+fn covers<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    current: &Value<'r>,
+    at: &Value<'r>,
+    origin: Origin,
+) -> Elab<'r, bool> {
+    let asked = inside(ctx, at)?;
+    let here = inside(ctx, current)?;
+    let (start, extent) = match crate::call::converts_as_is(ctx, &here.root, &asked.root)? {
+        true => (here.start, *current),
+        false => (Value::Nat(ctx.cx().region().nat(0u32.into())), asked.root),
+    };
+    let extent_ty = type_of(ctx, &extent)?;
+    let Some((_, cells)) = crate::memory::pointee(ctx, &extent_ty)?
+        .map(|pointed| array_of(ctx, &pointed))
+        .transpose()?
+        .flatten()
+    else {
+        return Ok(false);
+    };
+    let end = sum(ctx, &start, &cells)?;
+    let from = order(ctx, false, &start, &asked.start)?;
+    if !proved(ctx, &from, origin)? {
+        return Ok(false);
+    }
+    let to = match &asked.count {
+        Some(count) => {
+            let asked_end = sum(ctx, &asked.start, count)?;
+            order(ctx, false, &asked_end, &end)?
+        }
+        None => order(ctx, true, &asked.start, &end)?,
+    };
+    proved(ctx, &to, origin)
 }
 
 /// The move before a cut by cell or by range of an access whose content is
@@ -3695,14 +3847,17 @@ fn opened_first<'r>(
 /// the pieces are mended at the nearest step above it, or at it, that a cut
 /// took apart (`lang.md` 4.6). That is the address asked, a range of a
 /// range that nobody here holds the array around, or the outermost array.
-/// A request that the token mended covers then cuts it down again.
-/// `Ok(None)` where no piece was cut from any of them.
+/// A request that the token mended covers then cuts it down again. The
+/// mend is made only where 3.1 proves that token covers the cells asked:
+/// one that does not answers nothing, and a cut that another request of the
+/// statement asks would take it apart again, without end. `Ok(None)` where
+/// no piece was cut from any of them, or the mend would not cover them.
 fn mend_above<'r>(
     ctx: &mut Ctx<'_, 'r>,
     taken: Taken,
     former: Former,
     pieces: &[(&Unused<'r>, Value<'r>, Inside<'r>)],
-    at: &Value<'r>,
+    (at, origin): (&Value<'r>, Origin),
 ) -> Elab<'r, Option<Kind<'r>>> {
     // A piece no step below its root is a whole array, which no cut made.
     if pieces.iter().all(|(_, _, place)| place.steps == 0) {
@@ -3711,7 +3866,8 @@ fn mend_above<'r>(
     let mut current = written(ctx, at)?;
     for _ in 0..crate::path::MAX_PATH {
         if cut_from(ctx, former, taken.arity(), pieces, &current)? {
-            return Ok(Some(Kind::MendArray { taken, at: current }));
+            return Ok(covers(ctx, &current, at, origin)?
+                .then_some(Kind::MendArray { taken, at: current }));
         }
         current = match crate::address::step(ctx, &current)? {
             Some(Step::Range { base, .. } | Step::Cell { base, .. }) => written(ctx, &base)?,

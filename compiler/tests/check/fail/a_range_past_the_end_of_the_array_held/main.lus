@@ -1,0 +1,19 @@
+// A callee asks the cell at `k` and the range after it with
+// `truncated_difference(n, k)` cells, one cell more than the array holds
+// after `k`. No token covers that range, and no mend would make one, so the
+// checker asks no move: the request is refused as it stands, with the piece
+// at that address and its count (lang.md 4.6, "Cutting and mending").
+
+(Pointer, Access, at_cell, at_offset) = std.memory;
+
+public external look: function (
+    n: Natural, at: Pointer(Array(u64, n)), k: Natural, inside: k < n,
+    c: Content(u64), d: ghost Array(u64, truncated_difference(n, k)),
+    cell: Access(at_cell(at, k), c),
+    rest: Access(at_offset(at, k + 1, count = truncated_difference(n, k)), d),
+) -> (cell, rest);
+
+public f = function (n: Natural, at: Pointer(Array(u64, n)), cells: ghost Array(u64, n), access: Access(at, cells), k: Natural, inside: k < n)
+    -> (now: ghost Array(u64, n), access: Access(at, now)) {
+    look(at, k = k);   //~ ERROR LUS4018
+};
