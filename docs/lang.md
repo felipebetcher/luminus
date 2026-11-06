@@ -639,7 +639,12 @@ position that runs or is tracked is reported at the mention (LUS4002).
    identity, x)` gives `same: value == identity(x)`, which computes to `value
    == x`. A lambda has no type of its own, so a binder of one is no such
    binder, and neither is one the body alone calls through. A call of another
-   function given the binder, `h(k)` in the type, is no call through it.
+   function given the binder, `h(k)` in the type, is no call through it. So a
+   type that relates two calls through `k` names a call through it: with
+   `first = k(x); second = k(x);` the type `(first: u64, second: u64, same:
+   first == second)` is refused, since `k` may be an action whose two calls
+   are two values, and `(first: u64, second: u64, kept: first == k(x), same:
+   first == second)` is accepted.
 
    A function value held at `ghost` is closed, so a call through it is a term,
    unless its type takes or gives a value used once: `Equal(f(a), f(b))` in

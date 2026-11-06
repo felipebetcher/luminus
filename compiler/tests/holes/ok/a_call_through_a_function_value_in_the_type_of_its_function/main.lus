@@ -12,6 +12,15 @@ apply = function (k: function (x: u64) -> u64, x: u64) -> (value: u64, same: val
     (value)
 };
 
+// Two calls through `k` on one argument give one value, where the type names
+// the call: `kept` makes `k` a binder the type calls through.
+twice = function (k: function (x: u64) -> u64, x: u64)
+    -> (first: u64, second: u64, kept: first == k(x), same: first == second) {
+    first = k(x);
+    second = k(x);
+    (first, second)
+};
+
 // A declared function may state what it gives, and what it is given.
 public external make: function (k: function (x: u64) -> u64) -> (value: u64, same: value == k(x = 1));
 public external checked: function (k: function (x: u64) -> u64, kept: k(x = 1) == 1) -> u64;
