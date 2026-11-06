@@ -619,12 +619,10 @@ pub fn open_signature<'r>(ctx: &mut Ctx<'_, 'r>, signature: &FunctionSignature<'
 /// lambda has no type of its own, so none of its binders is one.
 pub fn open_signature_of<'r>(ctx: &mut Ctx<'_, 'r>, signature: &FunctionSignature<'r>, own: bool) {
     let called = match own {
-        true => lus_core::check::action::called_through(
-            ctx.cx(),
-            signature.telescope,
-            signature.result,
-        )
-        .unwrap_or_default(),
+        true => {
+            lus_core::check::action::called_through(ctx.cx(), signature.telescope, signature.result)
+                .unwrap_or_default()
+        }
         false => Vec::new(),
     };
     // A key is closed inside the body (`lang.md` 2.15), so the local keeps

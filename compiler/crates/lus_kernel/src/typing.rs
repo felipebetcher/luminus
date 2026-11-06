@@ -1058,14 +1058,8 @@ fn type_of_term<S: Terms>(
             // A binder the type calls through is a function value whose
             // calls are terms (rule 6 of `lang.md` 1.3).
             let called = crate::action::called_through(kernel, telescope, body);
-            let (inner, mut levels) = open_telescope_called(
-                kernel,
-                cx,
-                (telescope, &called),
-                kind,
-                Binds::Function,
-                at,
-            )?;
+            let (inner, mut levels) =
+                open_telescope_called(kernel, cx, (telescope, &called), kind, Binds::Function, at)?;
             let inner = held_by_kind(kernel, cx, &inner, read)?;
             levels.push((is_type(kernel, &inner.erased(), body)?, place(kernel, body)));
             if !gives_const(kernel, telescope) {
@@ -2572,14 +2566,8 @@ fn lam_type<S: Terms>(
         true => asked_calls(kernel, asked.as_ref(), telescope, at)?,
         false => Vec::new(),
     };
-    let (inner, _) = open_telescope_called(
-        kernel,
-        cx,
-        (telescope, &called),
-        kind,
-        Binds::Function,
-        at,
-    )?;
+    let (inner, _) =
+        open_telescope_called(kernel, cx, (telescope, &called), kind, Binds::Function, at)?;
     let inner = match kind {
         Kind::Tracked => inner.tracked_function(),
         Kind::Runs | Kind::Erased => inner,
@@ -2638,7 +2626,11 @@ fn lam_type<S: Terms>(
 /// type of the body is found and compared, as the type of any term is.
 /// Whether the function with this telescope and body is the value of the
 /// definition being checked: the one function with a type of its own.
-pub(crate) fn own_body<S: Terms>(kernel: &Kernel<'_, S>, telescope: TelescopeId, body: TermId) -> bool {
+pub(crate) fn own_body<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    telescope: TelescopeId,
+    body: TermId,
+) -> bool {
     kernel
         .signature
         .global(kernel.global)

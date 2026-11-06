@@ -643,7 +643,12 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// (rule 6 of `lang.md` 1.3), read under the locals in scope.
     fn acts(&self, ty: &Value<'r>) -> Result<bool, CoreError> {
         let locals = &self.locals;
-        super::action::acts_by_type(self.cx, locals.depth(), &|level| locals.ty(level).cloned(), ty)
+        super::action::acts_by_type(
+            self.cx,
+            locals.depth(),
+            &|level| locals.ty(level).cloned(),
+            ty,
+        )
     }
 
     /// Brings a variable into scope at its class. `slots` and `locals` grow

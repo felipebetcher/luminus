@@ -1631,7 +1631,10 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             return Ok(inner);
         }
         let called = crate::action::called_through(self.kernel, declared, result);
-        let binders = store.telescope(telescope).map(<[_]>::to_vec).unwrap_or_default();
+        let binders = store
+            .telescope(telescope)
+            .map(<[_]>::to_vec)
+            .unwrap_or_default();
         let mut inner = inner;
         for (place, binder) in binders.iter().enumerate() {
             let class = classes.get(place).copied().unwrap_or(Class::Zero);
@@ -1641,7 +1644,9 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             {
                 continue;
             }
-            let lvl = Lvl(base.0.saturating_add(u32::try_from(place).unwrap_or(u32::MAX)));
+            let lvl = Lvl(base
+                .0
+                .saturating_add(u32::try_from(place).unwrap_or(u32::MAX)));
             let Some(local) = inner.typing.at_level(lvl) else {
                 continue;
             };
