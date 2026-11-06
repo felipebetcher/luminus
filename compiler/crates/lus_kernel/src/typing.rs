@@ -2870,6 +2870,12 @@ fn app_type<S: Terms>(
             if !is_value_form(kernel, cx, arg, Forms::Key)? && !is_over_keys(kernel, cx, arg)? {
                 return Err(kernel.refuse_at(arg, Why::Const));
             }
+            // A call through a key is a term in the body: what the key holds
+            // is no action its type does not show (rule 6 of `lang.md` 1.3,
+            // 2.15).
+            if kind == Some(Kind::Runs) && crate::action::hides_action(kernel, cx, arg)? {
+                return Err(kernel.refuse_at(arg, Why::Action));
+            }
         }
         // What a binder the type of the callee calls through is given stands
         // in that type: a call through it is a term there. So it is closed,

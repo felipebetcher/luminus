@@ -1,0 +1,68 @@
+// A key is a closed value inside the body, and a call through it is a term
+// there (rule 6 of lang.md 1.3, 2.15). So what a call gives a key holds no
+// action that its type does not show: `noisy` takes and gives nothing used
+// once, and is an action, since its local has an address. An action by its
+// type, one that takes or gives a token, may be given: a call through it is
+// no term by its type.
+
+noisy = function (x: u64) -> u64 {
+    cell = x;
+    p = cell.pointer;
+    x
+};
+
+identity = function (x: u64) -> u64 { x };
+
+by_key = function (k: constant function (x: u64) -> u64, x: u64) -> (value: u64, same: value == k(x)) {
+    value = k(x);
+    (value)
+};
+
+// A key passes its own value on: what the caller gave it is what reaches
+// `by_key`.
+passes_on = function (j: constant function (x: u64) -> u64, x: u64) -> u64 {
+    (value) = by_key(x, k = j);
+    value
+};
+
+through = function (x: u64) -> u64 {
+    passes_on(x, j = noisy)   //~ ERROR LUS4021
+};
+
+fine = function (x: u64) -> u64 {
+    passes_on(x, j = identity)
+};
+
+// A record of functions given to a key is read field by field.
+Ops = type { Ops(apply: function (x: u64) -> u64) };
+
+noisy_ops: Ops = .Ops(apply = noisy);
+
+by_ops = function (ops: constant Ops, x: u64) -> u64 {
+    ops.apply(x)
+};
+
+with_ops = function (x: u64) -> u64 {
+    by_ops(x, ops = noisy_ops)   //~ ERROR LUS4021
+};
+
+// A field whose type takes a value used once is an action by its type: a
+// call through it is no term, so it may hold any action, here one that binds
+// a local with an address.
+Token = tracked type { Token };
+
+Runs = type { Runs(run: function (x: u64, token: Token) -> (value: u64, token: Token)) };
+
+run_counted = function (x: u64, token: Token) -> (value: u64, token: Token) {
+    cell = x;
+    p = cell.pointer;
+    (value = x, token = token)
+};
+
+counted: Runs = .Runs(run = run_counted);
+
+by_runs = function (runs: constant Runs, x: u64) -> u64 { x };
+
+with_runs = function (x: u64) -> u64 {
+    by_runs(x, runs = counted)
+};
