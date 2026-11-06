@@ -102,9 +102,9 @@ extern Access erased : function (T: Type, at: Ref(T), content: Content(T), part:
 roles Access(T implicit, at positional, content positional, part defaulted)
 extern Frozen erased : function (T: Type, at: Ref(T), content: Content(T)) -> ghost Type
 roles Frozen(T implicit, at positional, content positional)
-extern Gave : function (T: tracked Type, token: ghost T, rest: Type) -> ghost Type
-roles Gave(T implicit, token positional, rest positional)
-extern Shell erased : function (T: Type, at: Ref(T), content: Content(T), part: Part = 1, taken: Type = Unit) -> tracked Type
+Piece erased : Type
+Piece = Piece
+extern Shell erased : function (T: Type, at: Ref(T), content: Content(T), part: Part = 1, taken: List(Piece) = Nil(Piece)) -> tracked Type
 roles Shell(T implicit, at positional, content positional, part defaulted, taken defaulted)
 extern read : function (T: free Type, at: Ref(T), content: Content(T), part: Part, full: Full(T, content), access: Access(T, at, content, part)) -> (got: T, same: Equal(Content(T), Init(T, got), content), access'1: Access(T, at, content, part))
 roles read(T implicit, at named, content implicit, part implicit, full implicit, access found)
@@ -283,6 +283,7 @@ roles Above.Last(n positional)
 roles Above.More(n positional, rest positional)
 roles Part.Whole(n positional)
 roles Part.Frac(whole positional, rest positional)
+roles Piece.Piece(T implicit, token positional)
 roles Region.Malloc()
 roles Region.Libc()
 roles Heap.Heap()

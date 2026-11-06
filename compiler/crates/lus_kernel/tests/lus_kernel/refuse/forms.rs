@@ -649,18 +649,15 @@ impl Fm {
         call(E::Global(self.c.access), &[ty, at, content, part])
     }
 
-    /// `Shell(ty, at, content, part, taken)`, with `taken` the chain
-    /// `Gave(T, x, rest)` of each pair `(T, x)` in order, ending in `Unit`.
+    /// `Shell(ty, at, content, part, taken)`, with `taken` the `List` of
+    /// `.Piece(T, x)` of each pair `(T, x)` in order.
     pub fn shell(&self, ty: E, at: E, content: E, part: E, taken: &[(E, E)]) -> E {
-        let taken = taken
-            .iter()
-            .rev()
-            .fold(self.unit(), |rest, (token_ty, token)| {
-                call(
-                    E::Global(self.c.gave),
-                    &[token_ty.clone(), token.clone(), rest],
-                )
-            });
+        let piece = E::Con(self.c.piece);
+        let nil = call(E::Ctor(self.c.nil), std::slice::from_ref(&piece));
+        let taken = taken.iter().rev().fold(nil, |rest, (token_ty, token)| {
+            let head = call(E::Ctor(self.c.piece_of), &[token_ty.clone(), token.clone()]);
+            call(E::Ctor(self.c.cons), &[piece.clone(), head, rest])
+        });
         call(E::Global(self.c.shell), &[ty, at, content, part, taken])
     }
 

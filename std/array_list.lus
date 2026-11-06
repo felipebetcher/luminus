@@ -725,7 +725,7 @@ Rest = function (
         allocation: A.Owned(instance, held.buffer, 1),
         // The shell names the token of `A` the cut gave out, which its type
         // does not fix (lang.md 2.10); the access to the block it fixes.
-        shell: Shell(vector, held, taken = memory.Gave(allocation, Unit)),
+        shell: Shell(vector, held, taken = [.Piece(allocation)]),
         left: Access(
             at_offset(held.buffer, 0, count = index),
             take(index, append(contents(held.items), [.Uninitialized; truncated_difference(held.capacity, held.count)])),

@@ -5046,23 +5046,21 @@
       (result
         (mark ghost
           (type))))))
-(extern (pub) Gave
-  (type
-    (function
-      (binder T
-        (type
-          (mark tracked
-            (type))))
-      (binder token
-        (type
-          (mark ghost
-            (name T))))
-      (binder rest
-        (type
-          (type)))
-      (result
-        (mark ghost
-          (type))))))
+(def (pub) Piece
+  (mark ghost
+    (type_def
+      (ctor_decl (pub) Piece
+        (fields
+          (binder T
+            (type
+              (mark tracked
+                (type)))
+            (default
+              (hole)))
+          (binder token
+            (type
+              (mark ghost
+                (name T)))))))))
 (extern (pub) Shell
   (type
     (function
@@ -5088,9 +5086,12 @@
           (number 1)))
       (binder taken
         (type
-          (type))
+          (call
+            (name List)
+            (arg
+              (name Piece))))
         (default
-          (name Unit)))
+          (ctor Nil)))
       (result
         (mark tracked
           (type))))))

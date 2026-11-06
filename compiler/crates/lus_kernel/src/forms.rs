@@ -2525,9 +2525,10 @@ fn check_cut<S: Terms>(
 
 /// `Shell(ty, at, content, part, taken)`, the shell the cut `cut` gives
 /// beside its pieces, whose variables are `vars` (`lang.md` 2.10). `taken`
-/// is `Gave(T, x, rest)` for each token that comes out and is not fixed by
-/// its type ([`fixed_by_type`]), in the order of the fields, `T` its type
-/// and `x` the variable of its piece, and ends in `Unit`.
+/// is the `List` of `Piece` of `memory.lus` that holds `.Piece(T, x)` for
+/// each token that comes out and is not fixed by its type
+/// ([`fixed_by_type`]), in the order of the fields, `T` its type and `x` the
+/// variable of its piece.
 fn shell_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cut: &Cutting,
@@ -2536,14 +2537,17 @@ fn shell_type<S: Terms>(
     at: Origin,
 ) -> Result<Value, Refusal> {
     let builtins = lus_core::signature::Signature::builtins(kernel.signature);
-    let (Some(shell), Some(gave), Some(unit)) = (
+    let (Some(shell), Some(named), Some(one), Some(nil), Some(cons)) = (
         builtins.global(Known::MemoryShell),
-        builtins.global(Known::MemoryGave),
-        builtins.type_con(Known::PreludeUnit),
+        builtins.type_con(Known::MemoryPiece),
+        builtins.ctor(Known::MemoryPieceCtorPiece),
+        builtins.ctor(Known::PreludeListCtorNil),
+        builtins.ctor(Known::PreludeListCtorCons),
     ) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    let mut taken = Value::new(ValueKind::TypeCon(unit, Few::new()));
+    let elem = Value::new(ValueKind::TypeCon(named, Few::new()));
+    let mut taken = Value::new(ValueKind::Ctor(nil, few![elem.clone()]));
     for (piece, var) in cut.pieces.iter().zip(vars).rev() {
         let Piece::Token(_, token) = piece else {
             continue;
@@ -2551,7 +2555,8 @@ fn shell_type<S: Terms>(
         if fixed_by_type(kernel, token)? {
             continue;
         }
-        taken = applied_to(gave, vec![token.clone(), var.clone(), taken]);
+        let head = Value::new(ValueKind::Ctor(one, few![token.clone(), var.clone()]));
+        taken = Value::new(ValueKind::Ctor(cons, few![elem.clone(), head, taken]));
     }
     Ok(applied_to(shell, vec![ty, record_at, content, part, taken]))
 }
@@ -2818,22 +2823,36 @@ fn tokens_held<S: Terms>(
     Ok(())
 }
 
-/// The tokens a shell names, `x` of each `Gave(T, x, rest)` of `taken` in
-/// order, read as far as the first `count` of them. The chain names no more
-/// where it is anything else, `Unit` at its end.
+/// The tokens a shell names, `x` of each `.Piece(T, x)` of the list `taken`
+/// in order, read as far as the first `count` of them. The list names no
+/// more where it is anything else, `.Nil` at its end.
 fn shell_names<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     taken: &Value,
     count: usize,
 ) -> Result<Vec<Value>, Refusal> {
-    let gave = kernel.signature.builtins().global(Known::MemoryGave);
+    let builtins = kernel.signature.builtins();
+    let (Some(one), Some(cons)) = (
+        builtins.ctor(Known::MemoryPieceCtorPiece),
+        builtins.ctor(Known::PreludeListCtorCons),
+    ) else {
+        return Ok(Vec::new());
+    };
     let mut names = Vec::with_capacity(count);
     let mut rest = taken.clone();
     while names.len() < count {
-        let Some(args) = arguments(kernel, &rest, gave, 3)? else {
+        let normal = whnf(kernel, &rest)?;
+        let ValueKind::Ctor(id, args) = normal.kind() else {
             break;
         };
-        let [_, token, tail] = args.as_slice() else {
+        let (true, [_, head, tail]) = (*id == cons, args.as_slice()) else {
+            break;
+        };
+        let head = whnf(kernel, head)?;
+        let ValueKind::Ctor(piece, fields) = head.kind() else {
+            break;
+        };
+        let (true, [_, token]) = (*piece == one, fields.as_slice()) else {
             break;
         };
         names.push(token.clone());

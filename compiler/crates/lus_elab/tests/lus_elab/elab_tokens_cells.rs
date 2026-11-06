@@ -71,6 +71,10 @@ public Natural = type {
     public Zero,
     public Successor(predecessor: Self),
 };
+public List = ghost type (T: Type) {
+    public Nil,
+    public Prepend(head: T, tail: Self(T)),
+};
 public Content = ghost type (T: Type) {
     public Uninitialized,
     public Initialized(value: T),
@@ -97,8 +101,8 @@ public Part = ghost type { Whole(n: Natural), Fraction(whole: Natural, rest: Abo
 public external Access: function (T: Type = _, at: Pointer(T), content: Content(T), part: Part = 1)
     -> tracked Type;
 public external Frozen: function (T: Type = _, at: Pointer(T), content: Content(T)) -> ghost Type;
-public external Gave: function (T: tracked Type = _, token: ghost T, rest: Type) -> ghost Type;
-public external Shell: function (T: Type = _, at: Pointer(T), content: Content(T), part: Part = 1, taken: Type = Unit)
+public Piece = ghost type { public Piece(T: tracked Type = _, token: ghost T) };
+public external Shell: function (T: Type = _, at: Pointer(T), content: Content(T), part: Part = 1, taken: List(Piece) = .Nil)
     -> tracked Type;
 public external read: function (
     T: free Type,
