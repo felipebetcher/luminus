@@ -1,0 +1,18 @@
+// `step` is a lemma called where the program runs. Its binders take their
+// unknowns before the entries are read, and `within` takes one made where
+// code runs, as its type is stuck on the unknown `n` there. The `_` given to
+// it holds `n` too, which `sized` fixes after it, so it is decided at the end
+// of the definition (lang.md 3.1, "When"). The equation between the two
+// unknowns solves the one of the binder with the hole, which the search
+// then decides.
+
+group = function (n: Natural) -> Natural { natural_total_quotient(n + 63, 64) };
+
+step = function (n: Natural = _, first: Natural, within: first < group(n), sized: n == 9) -> first < group(9) {
+    cast(value = within, Family = function (m) { first < group(m) }, equal = sized)
+};
+
+caller = function (k: Natural, first: Natural, within: first < group(k), sized: k == 9) -> u64 {
+    fact = step(first, _, sized);
+    0
+};

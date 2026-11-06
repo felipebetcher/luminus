@@ -4676,6 +4676,9 @@ impl<'s, 'r> Ctx<'s, 'r> {
         decides: bool,
     ) {
         if let Value::Flex(meta, _) = value {
+            if decides {
+                self.unifier.note_searched(*meta);
+            }
             let abstraction = self.abstraction();
             // A hole is decided with its type closed over the binders of its
             // scope, which is written here, where the types of those binders

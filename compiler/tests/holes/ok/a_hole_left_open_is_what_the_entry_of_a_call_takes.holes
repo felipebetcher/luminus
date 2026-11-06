@@ -1,0 +1,5 @@
+hole compiler/tests/holes/ok/a_hole_left_open_is_what_the_entry_of_a_call_takes/main.lus:16:24
+  goal first < group(k)
+  hypothesis within: first < group(k)
+  hypothesis sized: k == 9
+  decided

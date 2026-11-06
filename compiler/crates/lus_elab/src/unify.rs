@@ -339,6 +339,9 @@ impl<'r> From<Failed<'r>> for EndError<'r> {
 /// A meta in `reserved` is solved by no comparison and decided as no hole: an
 /// equation that would solve it waits on it, and is tried again once
 /// [`crate::ctx::Ctx::solve_for`] takes it out of the set and solves it.
+///
+/// A meta in `searched` is the hole of a goal the checker decides: an
+/// equation between it and another unknown solves the other one.
 #[derive(Clone, Default)]
 pub struct Unifier<'r> {
     postponed: Vec<Postponed<'r>>,
@@ -371,6 +374,13 @@ pub struct Unifier<'r> {
     /// checkpoint takes, and copied only where a meta goes in or out while
     /// one holds it.
     reserved: Rc<BTreeSet<MetaId>>,
+    /// The holes of a goal the checker decides (`lang.md` 3.1): the search
+    /// fills them, at their site or at the end. An unknown that only stands
+    /// for an entry, as the one a call makes for each binder, takes the hole
+    /// as its value, so the hole stays open for the search and is not made
+    /// the copy of an unknown no search decides. Shared with the copies a
+    /// checkpoint takes, as `reserved` is.
+    searched: Rc<BTreeSet<MetaId>>,
 }
 
 impl<'r> Unifier<'r> {
@@ -400,6 +410,7 @@ impl<'r> Unifier<'r> {
             reported: Vec::new(),
             failed: None,
             reserved: Rc::default(),
+            searched: Rc::default(),
         }
     }
 
@@ -408,8 +419,8 @@ impl<'r> Unifier<'r> {
     ///
     /// # Cost
     ///
-    /// Empties the waiting equations, the announced metas, the reported ones
-    /// and the reserved ones: linear in what they hold.
+    /// Empties the waiting equations, the announced metas, the reported ones,
+    /// the reserved ones and the searched ones: linear in what they hold.
     ///
     /// # Called by
     ///
@@ -421,6 +432,7 @@ impl<'r> Unifier<'r> {
         self.reported.clear();
         self.failed = None;
         self.reserved = Rc::default();
+        self.searched = Rc::default();
     }
 
     /// Notes where a `Runtime` meta was made. The elaborator calls this for
@@ -488,7 +500,7 @@ impl<'r> Unifier<'r> {
         };
         let mut equation = equation;
         self.made = None;
-        let mut solver = Solver::new(&self.runtime, &self.reserved);
+        let mut solver = Solver::new(&self.runtime, &self.reserved, &self.searched);
         Read::begin(cx);
         let answer = convert_in(
             cx,
@@ -575,7 +587,7 @@ impl<'r> Unifier<'r> {
         if !spine.is_empty()
             || cx.metas().lookup(meta).is_some()
             || cx.metas().has_solution(meta)
-            || !Solver::new(&self.runtime, &self.reserved).may_solve(cx, meta)
+            || !Solver::new(&self.runtime, &self.reserved, &self.searched).may_solve(cx, meta)
         {
             return Ok(false);
         }
@@ -823,6 +835,21 @@ impl<'r> Unifier<'r> {
         }
     }
 
+    /// Notes a meta as the hole of a goal the checker decides: an equation
+    /// between it and another unknown solves the other one.
+    ///
+    /// # Cost
+    ///
+    /// One insertion in an ordered set, and a copy of the set where a
+    /// checkpoint holds it.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx::note_hole_site`.
+    pub fn note_searched(&mut self, meta: MetaId) {
+        Rc::make_mut(&mut self.searched).insert(meta);
+    }
+
     /// Whether a meta stands for a value put off, which nothing but that
     /// value solves.
     ///
@@ -996,7 +1023,7 @@ impl<'r> Unifier<'r> {
                     continue;
                 }
                 let held = equation.held;
-                let mut solver = Solver::new(&self.runtime, &self.reserved);
+                let mut solver = Solver::new(&self.runtime, &self.reserved, &self.searched);
                 let saved = cx.swap_defs(equation.defs.clone());
                 Read::begin(cx);
                 let answer = convert_in(
@@ -1328,6 +1355,9 @@ struct Solver<'a, 'r> {
     runtime: &'a BTreeMap<MetaId, SavedDefs<'r>>,
     /// The metas that stand for a value put off, which no comparison solves.
     reserved: &'a BTreeSet<MetaId>,
+    /// The holes the search decides, which an equation with another unknown
+    /// leaves open.
+    searched: &'a BTreeSet<MetaId>,
 }
 
 impl<'a, 'r> Solver<'a, 'r> {
@@ -1335,11 +1365,13 @@ impl<'a, 'r> Solver<'a, 'r> {
     fn new(
         runtime: &'a BTreeMap<MetaId, SavedDefs<'r>>,
         reserved: &'a BTreeSet<MetaId>,
+        searched: &'a BTreeSet<MetaId>,
     ) -> Solver<'a, 'r> {
         Solver {
             solved: false,
             runtime,
             reserved,
+            searched,
         }
     }
 
@@ -1452,15 +1484,21 @@ impl<'r> FlexHandler<'r> for Solver<'_, 'r> {
             return Ok(None);
         };
         let mut order = vec![(meta, pattern, *other)];
-        // Two metas that are both patterns: the one made later is solved with
-        // the one made earlier, and the other way when the scope check
-        // refuses.
+        // Two metas that are both patterns: a hole the search decides is
+        // left open and the other is solved with it; otherwise the one made
+        // later is solved with the one made earlier. Either way the other one
+        // is tried when the scope check refuses.
         if let Value::Flex(other_meta, other_spine) = other
             && *other_meta != meta
             && let Some(other_pattern) = pattern_of(cx, *other_meta, other_spine)?
         {
             let theirs = (*other_meta, other_pattern, Value::Flex(meta, *spine));
-            if other_meta.index() > meta.index() {
+            let mine_searched = self.searched.contains(&meta);
+            let theirs_first = match mine_searched == self.searched.contains(other_meta) {
+                true => other_meta.index() > meta.index(),
+                false => mine_searched,
+            };
+            if theirs_first {
                 order.insert(0, theirs);
             } else {
                 order.push(theirs);
@@ -1675,7 +1713,7 @@ mod tests {
         let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
         let nowhere = BTreeMap::new();
         let none = BTreeSet::new();
-        let mut solver = Solver::new(&nowhere, &none);
+        let mut solver = Solver::new(&nowhere, &none, &none);
         let at = ConvAt {
             depth: Lvl(0),
             mode: ConvMode::Full,
@@ -1712,7 +1750,7 @@ mod tests {
         let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
         let nowhere = BTreeMap::new();
         let none = BTreeSet::new();
-        let mut solver = Solver::new(&nowhere, &none);
+        let mut solver = Solver::new(&nowhere, &none, &none);
         let at = ConvAt {
             depth: Lvl(1),
             mode: ConvMode::Full,
