@@ -374,10 +374,12 @@ pub fn type_of_at<'r>(
         }
         Term::Global(id) => {
             let ty = cx.signature().global(id).ok_or(CoreError::BadId)?.ty;
+            let scheme = cx.signature().mention_scheme(id).cloned();
+            let ty = at_mention(cx, levels, scheme.as_ref(), ty, term)?;
             eval_at(cx, &Env::empty(), ty, next)
         }
-        Term::TypeCon(id) => type_con_type(cx, id, next),
-        Term::Ctor(id) => ctor_type(cx, id, next),
+        Term::TypeCon(id) => type_con_type(cx, levels, id, term, next),
+        Term::Ctor(id) => ctor_type(cx, levels, id, term, next),
         // No metavariable should reach the core, so one here is a malformed
         // term rather than a term with a type.
         Term::Meta(_) | Term::MetaIn(..) => Err(CoreError::BadId),
@@ -880,9 +882,39 @@ fn lam_result<'r>(
     quote_at(cx, depth, &result, QuoteMode::Folded, rec)
 }
 
+/// `ty`, a part of the statement of a declaration whose every mention stands
+/// at levels of its own, read at new levels for the mention `at` under
+/// `scheme` (`lang.md` 1.4); `ty` itself where there is no scheme.
+///
+/// # Cost
+///
+/// Nothing without a scheme. With one, a new level for each of its own
+/// levels, a constraint for each of its edges, and one walk of `ty` with a
+/// new node for each node above a renamed sort.
+fn at_mention<'r>(
+    cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
+    scheme: Option<&crate::instance::Scheme>,
+    ty: TermId,
+    at: TermId,
+) -> Result<TermId, CoreError> {
+    let Some(scheme) = scheme.filter(|scheme| !scheme.own.is_empty()) else {
+        return Ok(ty);
+    };
+    let origin = cx.store().origin(at).unwrap_or(Origin::CHECKER);
+    let renamed = crate::instance::mention(levels, scheme, origin)?;
+    crate::instance::rename(cx, ty, &renamed, &std::collections::BTreeMap::new())
+}
+
 /// The type of an inductive type former: a `Pi` over its parameters and then
-/// its indices, to `Type` at its level.
-fn type_con_type<'r>(cx: &mut Cx<'r>, id: TypeConId, rec: u32) -> Result<Value<'r>, CoreError> {
+/// its indices, to `Type` at its level, at the levels of the mention `at`.
+fn type_con_type<'r>(
+    cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
+    id: TypeConId,
+    at: TermId,
+    rec: u32,
+) -> Result<Value<'r>, CoreError> {
     let (params, indices, level) = {
         let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
         (decl.params, decl.indices, decl.level)
@@ -893,24 +925,33 @@ fn type_con_type<'r>(cx: &mut Cx<'r>, id: TypeConId, rec: u32) -> Result<Value<'
         .ok_or(CoreError::BadId)?
         .to_vec();
     binders.extend_from_slice(cx.store().telescope(indices).ok_or(CoreError::BadId)?);
-    if binders.is_empty() {
-        return Ok(Value::Sort(level, SortClass::Any));
-    }
     let sort = cx
         .store_mut()
         .add(Term::Sort(level, SortClass::Any), Origin::CHECKER);
-    let telescope = cx.store_mut().add_telescope(&binders);
-    let pi = cx.store_mut().add(
-        Term::Pi(telescope, sort, PiClass::Computed),
-        Origin::CHECKER,
-    );
-    eval_at(cx, &Env::empty(), pi, rec)
+    let ty = if binders.is_empty() {
+        sort
+    } else {
+        let telescope = cx.store_mut().add_telescope(&binders);
+        cx.store_mut().add(
+            Term::Pi(telescope, sort, PiClass::Computed),
+            Origin::CHECKER,
+        )
+    };
+    let scheme = cx.signature().former_scheme(id).cloned();
+    let ty = at_mention(cx, levels, scheme.as_ref(), ty, at)?;
+    eval_at(cx, &Env::empty(), ty, rec)
 }
 
 /// The type of a constructor: a `Pi` over the parameters of its type, erased
 /// and implicit, then its fields, to the type applied to the parameters and
-/// the result indices (`lang.md` 2.4).
-fn ctor_type<'r>(cx: &mut Cx<'r>, id: CtorId, rec: u32) -> Result<Value<'r>, CoreError> {
+/// the result indices (`lang.md` 2.4), at the levels of the mention `at`.
+fn ctor_type<'r>(
+    cx: &mut Cx<'r>,
+    levels: &mut LevelGraph,
+    id: CtorId,
+    at: TermId,
+    rec: u32,
+) -> Result<Value<'r>, CoreError> {
     let decl = *cx.signature().ctor(id).ok_or(CoreError::BadId)?;
     let params_id = cx
         .signature()
@@ -964,6 +1005,8 @@ fn ctor_type<'r>(cx: &mut Cx<'r>, id: CtorId, rec: u32) -> Result<Value<'r>, Cor
         Term::Pi(telescope, result, PiClass::Computed),
         Origin::CHECKER,
     );
+    let scheme = cx.signature().former_scheme(decl.type_con).cloned();
+    let pi = at_mention(cx, levels, scheme.as_ref(), pi, at)?;
     eval_at(cx, &Env::empty(), pi, rec)
 }
 

@@ -627,6 +627,11 @@ pub struct Signature {
     /// Each global that is a definition at levels of its own, with what it
     /// is a copy of (`lang.md` 1.4).
     instances: BTreeMap<GlobalId, crate::instance::Instance>,
+    /// The scheme of each `external`, and of each name of a `type`, whose
+    /// every mention stands at new levels for its free ones (`lang.md` 1.4).
+    mentions: BTreeMap<GlobalId, crate::instance::Scheme>,
+    /// The same of each type former, which its constructors share.
+    formers: BTreeMap<TypeConId, crate::instance::Scheme>,
 }
 
 impl Signature {
@@ -1721,6 +1726,10 @@ impl Signature {
             .retain(|id, _| (id.index() as usize) < mark.globals);
         self.instances
             .retain(|id, _| (id.index() as usize) < mark.globals);
+        self.mentions
+            .retain(|id, _| (id.index() as usize) < mark.globals);
+        self.formers
+            .retain(|id, _| (id.index() as usize) < mark.type_cons);
         self.builtins = mark.builtins;
         self.forget_class_formulas();
         // A global that stays has a body that names only globals that stay,
@@ -1758,6 +1767,29 @@ impl Signature {
     /// a copy of.
     pub fn base_of(&self, id: GlobalId) -> GlobalId {
         self.instances.get(&id).map_or(id, |instance| instance.base)
+    }
+
+    /// Keeps the scheme of an `external`, or of the name of a `type`, whose
+    /// mentions stand at levels of their own.
+    pub fn set_mention_scheme(&mut self, id: GlobalId, scheme: crate::instance::Scheme) {
+        self.mentions.insert(id, scheme);
+    }
+
+    /// The scheme a mention of the global `id` is read under, if its
+    /// mentions stand at levels of their own (`lang.md` 1.4).
+    pub fn mention_scheme(&self, id: GlobalId) -> Option<&crate::instance::Scheme> {
+        self.mentions.get(&id)
+    }
+
+    /// Keeps the scheme of a type former, which its constructors share.
+    pub fn set_former_scheme(&mut self, id: TypeConId, scheme: crate::instance::Scheme) {
+        self.formers.insert(id, scheme);
+    }
+
+    /// The scheme a mention of the former `id`, or of one of its
+    /// constructors, is read under, if it has one (`lang.md` 1.4).
+    pub fn former_scheme(&self, id: TypeConId) -> Option<&crate::instance::Scheme> {
+        self.formers.get(&id)
     }
 
     // ---- prefixes ----------------------------------------------------------

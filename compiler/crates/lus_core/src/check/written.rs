@@ -7,6 +7,8 @@
 //! what it checks; these types it builds, so their constraints are read here,
 //! off the terms, the way the kernel reads them when it types each binding.
 
+use std::collections::BTreeMap;
+
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::Cx;
 use crate::ids::{GlobalId, IdSet, LevelId, Origin, TermId};
@@ -109,14 +111,26 @@ impl<'r> Walk<'_, 'r> {
                 self.levels.add_lt(level, above, origin)?;
                 Some(above)
             }
-            Term::TypeCon(id) => Some(self.former_level(id)?),
-            Term::Global(id) => self.result_level(id, 0)?,
+            Term::TypeCon(id) => {
+                let renamed = self.mention(ty, origin)?;
+                Some(renamed_level(&renamed, self.former_level(id)?))
+            }
+            Term::Global(id) => {
+                let renamed = self.mention(ty, origin)?;
+                self.result_level(id, 0)?
+                    .map(|level| renamed_level(&renamed, level))
+            }
             Term::App(head, args) => {
                 let args = store.terms(args).to_vec();
-                self.arguments(head, &args, origin, next)?;
+                let renamed = self.mention(head, origin)?;
+                self.arguments(head, &args, &renamed, origin, next)?;
                 match store.term(head) {
-                    Some(Term::TypeCon(id)) => Some(self.former_level(id)?),
-                    Some(Term::Global(id)) => self.result_level(id, args.len())?,
+                    Some(Term::TypeCon(id)) => {
+                        Some(renamed_level(&renamed, self.former_level(id)?))
+                    }
+                    Some(Term::Global(id)) => self
+                        .result_level(id, args.len())?
+                        .map(|level| renamed_level(&renamed, level)),
                     _ => None,
                 }
             }
@@ -157,6 +171,7 @@ impl<'r> Walk<'_, 'r> {
         &mut self,
         head: TermId,
         args: &[TermId],
+        renamed: &BTreeMap<LevelId, LevelId>,
         origin: Origin,
         rec: u32,
     ) -> Result<(), CoreError> {
@@ -182,7 +197,7 @@ impl<'r> Walk<'_, 'r> {
         };
         for (binder, &arg) in binders.iter().zip(args) {
             let declared = match store.term(binder.ty) {
-                Some(Term::Sort(level, _)) => Some(level),
+                Some(Term::Sort(level, _)) => Some(renamed_level(renamed, level)),
                 _ => None,
             };
             let found = self.level(arg, origin, rec)?;
@@ -191,6 +206,27 @@ impl<'r> Walk<'_, 'r> {
             }
         }
         Ok(())
+    }
+
+    /// The levels the mention `head` stands at, as a renaming of the levels
+    /// of its declaration: new ones under its scheme, where it is a former
+    /// or a global whose every mention stands at levels of its own
+    /// (`lang.md` 1.4), and its declared ones otherwise.
+    fn mention(
+        &mut self,
+        head: TermId,
+        origin: Origin,
+    ) -> Result<BTreeMap<LevelId, LevelId>, CoreError> {
+        let signature = self.cx.signature();
+        let scheme = match self.cx.store().term(head) {
+            Some(Term::TypeCon(id)) => signature.former_scheme(id),
+            Some(Term::Global(id)) => signature.mention_scheme(id),
+            _ => None,
+        };
+        match scheme {
+            Some(scheme) => crate::instance::mention(self.levels, scheme, origin),
+            None => Ok(BTreeMap::new()),
+        }
     }
 
     /// The level a `type` is declared at.
@@ -218,4 +254,9 @@ impl<'r> Walk<'_, 'r> {
             _ => None,
         })
     }
+}
+
+/// `level` as a mention renamed it, or as it is where the mention kept it.
+fn renamed_level(renamed: &BTreeMap<LevelId, LevelId>, level: LevelId) -> LevelId {
+    *renamed.get(&level).unwrap_or(&level)
 }

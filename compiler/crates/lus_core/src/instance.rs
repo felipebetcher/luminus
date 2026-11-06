@@ -192,6 +192,63 @@ fn reached(
     out
 }
 
+/// The levels one mention of a declaration stands at, where every mention
+/// stands at levels of its own (`lang.md` 1.4): a new level for each level
+/// of `scheme.own`, with the constraints of the scheme put on the new ones.
+/// A level the scheme does not hold is not in the map, and stays.
+///
+/// # Cost
+///
+/// One new level for each own level, and one constraint for each edge of
+/// the scheme.
+pub fn mention(
+    graph: &mut LevelGraph,
+    scheme: &Scheme,
+    origin: crate::ids::Origin,
+) -> Result<BTreeMap<LevelId, LevelId>, CoreError> {
+    let levels: BTreeMap<LevelId, LevelId> = scheme
+        .own
+        .iter()
+        .map(|&level| (level, graph.fresh()))
+        .collect();
+    let at = |level: LevelId| *levels.get(&level).unwrap_or(&level);
+    for &(from, to, strict) in &scheme.edges {
+        match strict {
+            true => graph.add_lt(at(from), at(to), origin)?,
+            false => graph.add_le(at(from), at(to), origin)?,
+        }
+    }
+    Ok(levels)
+}
+
+/// The terms of the statement of the former `id` that name its levels: its
+/// parameters and indices, and the fields and the result of each of its
+/// constructors. The first are what its mentions read; the second are what
+/// its values are read at, so a level they name is held: one at every
+/// mention (`lang.md` 1.4).
+pub fn former_parts<S: Terms + ?Sized>(
+    store: &S,
+    signature: &Signature,
+    id: crate::ids::TypeConId,
+) -> Result<(Vec<TermId>, Vec<TermId>), CoreError> {
+    let decl = signature.type_con(id).ok_or(CoreError::BadId)?;
+    let binder_types = |telescope| {
+        store
+            .telescope(telescope)
+            .map(|binders| binders.iter().map(|binder| binder.ty).collect::<Vec<_>>())
+            .ok_or(CoreError::BadId)
+    };
+    let mut outer = binder_types(decl.params)?;
+    outer.extend(binder_types(decl.indices)?);
+    let mut inner = Vec::new();
+    for &ctor in &decl.ctors {
+        let data = signature.ctor(ctor).ok_or(CoreError::BadId)?;
+        inner.extend(binder_types(data.fields)?);
+        inner.extend(store.terms(data.result_indices).iter().copied());
+    }
+    Ok((outer, inner))
+}
+
 /// A copy of `term` with each level of `levels` renamed, and each mention of
 /// a global of `names` made a mention of the global it maps to. A node with
 /// nothing renamed in it is given back as it was.
