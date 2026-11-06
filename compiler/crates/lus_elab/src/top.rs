@@ -1267,7 +1267,10 @@ fn declare<'r>(
     };
     mark_checker_function(ctx, global, ty_written)?;
     mark_variadic(ctx, global, ty_written)?;
-    note_builtin(ctx, Builtin::Global(global));
+    if note_builtin(ctx, Builtin::Global(global)) == Some(Known::InvariantInvariant) {
+        let origin = ctx.origin_of_expr(ty_written);
+        content_at_the_bottom(ctx, ty, origin)?;
+    }
     // A declared value whose type is a `Pointer(T)` has a `Device`
     // (`lang.md` 4.2). The ones declared before `Device` get theirs where
     // `device.lus` defines it.
@@ -1275,6 +1278,25 @@ fn declare<'r>(
         crate::devices::declare(ctx, global)?;
     }
     Ok(())
+}
+
+/// Puts the content `P` of `Invariant`, the sort of its second binder, at the
+/// lowest level (`lang.md` 1.4, 4.8). The constraint is made in the statement
+/// of `Invariant`, so its scheme holds it and every mention keeps `P` there.
+fn content_at_the_bottom<'r>(ctx: &mut Ctx<'_, 'r>, ty: TermId, origin: Origin) -> Elab<'r, ()> {
+    let store = ctx.cx().store();
+    let Some(Term::Pi(telescope, _, _)) = store.term(ty) else {
+        return Ok(());
+    };
+    let content = store
+        .telescope(telescope)
+        .and_then(|binders| binders.get(1))
+        .and_then(|binder| store.term(binder.ty));
+    let Some(Term::Sort(level, _)) = content else {
+        return Ok(());
+    };
+    let bottom = ctx.levels_mut().bottom();
+    ctx.level_le(level, bottom, origin)
 }
 
 /// A function whose result is written `constant U` runs in the checker at every

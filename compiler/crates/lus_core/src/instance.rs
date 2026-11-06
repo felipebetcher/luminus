@@ -121,8 +121,13 @@ pub fn scheme(
     inner: Vec<GlobalId>,
 ) -> Scheme {
     let mine: BTreeSet<LevelId> = own.iter().copied().collect();
+    // The lowest level is one at every use, even where the check made it.
+    let bottom = graph.lowest();
     let between = |level: LevelId| {
-        level.index() >= first_level && !mine.contains(&level) && !kept.contains(&level)
+        level.index() >= first_level
+            && !mine.contains(&level)
+            && !kept.contains(&level)
+            && Some(level) != bottom
     };
     let window = graph.edges().get(first_edge..).unwrap_or(&[]);
     let mut forward: BTreeMap<LevelId, Vec<(LevelId, bool)>> = BTreeMap::new();

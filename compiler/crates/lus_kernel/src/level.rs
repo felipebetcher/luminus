@@ -1,7 +1,9 @@
 //! Universe levels (`lang.md` 1.4). The kernel does not read the checker's
 //! level graph: it builds its own, one node for each level of the core and
 //! one for each level it needs, and the constraints typing finds between
-//! them. The graph must have no cycle through a strict step.
+//! them. The graph must have no cycle through a strict step. The lowest
+//! level is below every node with no constraint written for it, so a strict
+//! step into a node that is at most the lowest one is such a cycle.
 
 use lus_core::store::Terms;
 use std::collections::{BTreeMap, VecDeque};
@@ -64,6 +66,9 @@ pub struct Graph {
     /// The scheme of each declaration whose every mention stands at levels
     /// of its own, read off its check (`lang.md` 1.4).
     schemes: BTreeMap<Declared, Scheme>,
+    /// The lowest level, once asked for: every node is at least it
+    /// (`lang.md` 1.4).
+    bottom: Option<Level>,
 }
 
 /// A declaration whose every mention stands at levels of its own: an
@@ -148,6 +153,24 @@ impl Graph {
             *slot = true;
         }
         level
+    }
+
+    /// The lowest level (`lang.md` 1.4), made at the first call. It is one
+    /// node at every use, so no scheme reads through it.
+    pub fn bottom(&mut self) -> Level {
+        if let Some(bottom) = self.bottom {
+            return bottom;
+        }
+        let bottom = self.fresh();
+        let at = bottom.0 as usize;
+        if self.core.len() <= at {
+            self.core.resize(at.saturating_add(1), false);
+        }
+        if let Some(slot) = self.core.get_mut(at) {
+            *slot = true;
+        }
+        self.bottom = Some(bottom);
+        bottom
     }
 
     /// The scheme of `declared`, once its check gave it one.
@@ -390,7 +413,9 @@ impl Graph {
         let strict = constraints.iter().find(|c| {
             c.strict && component.get(c.lower.0 as usize) == component.get(c.upper.0 as usize)
         });
-        let strict = strict?;
+        let Some(strict) = strict else {
+            return self.cycle_through_bottom(constraints, &successors);
+        };
         let within = component.get(strict.lower.0 as usize).copied();
         let nodes = path_within(
             &successors,
@@ -439,6 +464,67 @@ fn ends(
         }
     }
     out
+}
+
+impl Graph {
+    /// A cycle through the lowest level among `constraints`, whose successor
+    /// lists are `successors`: a strict step into a node that reaches the
+    /// lowest level, which is at most every node, the smaller side of the
+    /// step among them.
+    ///
+    /// # Cost
+    ///
+    /// Nothing without a lowest level. With one, the lists of the steps that
+    /// enter each node, a search back from the lowest level and one forward
+    /// from the step it finds: linear in the nodes and the constraints.
+    fn cycle_through_bottom(
+        &self,
+        constraints: &[Constraint],
+        successors: &[Vec<u32>],
+    ) -> Option<Cycle> {
+        let bottom = self.bottom?;
+        let mut into: Vec<Vec<u32>> = vec![Vec::new(); successors.len()];
+        for (from, out) in successors.iter().enumerate() {
+            for &to in out {
+                if let Some(list) = into.get_mut(to as usize) {
+                    list.push(u32::try_from(from).unwrap_or(u32::MAX));
+                }
+            }
+        }
+        let mut reaches = vec![false; successors.len()];
+        if let Some(slot) = reaches.get_mut(bottom.0 as usize) {
+            *slot = true;
+        }
+        let mut todo = vec![bottom.0];
+        while let Some(at) = todo.pop() {
+            for &from in into.get(at as usize).into_iter().flatten() {
+                if let Some(slot) = reaches.get_mut(from as usize)
+                    && !*slot
+                {
+                    *slot = true;
+                    todo.push(from);
+                }
+            }
+        }
+        let strict = constraints
+            .iter()
+            .find(|c| c.strict && reaches.get(c.upper.0 as usize).copied().unwrap_or(false))?;
+        // The nodes that reach the lowest level are one component of the
+        // graph with the steps up from it.
+        let component: Vec<u32> = reaches.iter().map(|&reached| u32::from(!reached)).collect();
+        let down = path_within(successors, &component, Some(0), strict.upper.0, bottom.0);
+        let mut nodes = vec![strict.lower];
+        nodes.extend(
+            down.into_iter()
+                .filter(|node| *node != strict.lower.0)
+                .map(Level),
+        );
+        Some(Cycle {
+            closing: *strict,
+            strict: *strict,
+            nodes,
+        })
+    }
 }
 
 /// A cycle of the level graph that goes through a strict step.
@@ -632,6 +718,45 @@ pub fn check_levels<S: Terms>(kernel: &Kernel<'_, S>) -> Result<(), Refusal> {
     }
 }
 
+/// Puts the content `P` of the library's `Invariant`, the sort of the second
+/// binder of its type, at the lowest level (`lang.md` 1.4, 4.8), as asked by
+/// the check of `id` when `id` is that `external`. The constraint is part of
+/// that check, so the scheme of `Invariant` holds it and every mention keeps
+/// `P` at the lowest level.
+///
+/// # Cost
+///
+/// A lookup of the name, and for `Invariant` one read of its type.
+///
+/// # Called by
+///
+/// `crate::Checking::module`.
+pub fn pin_content<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) {
+    use lus_core::term::Term;
+    let builtins = kernel.signature.builtins();
+    if builtins.global(lus_core::library::Known::InvariantInvariant) != Some(id) {
+        return;
+    }
+    let Some(decl) = kernel.signature.global(id).copied() else {
+        return;
+    };
+    let store = kernel.store;
+    let Some(Term::Pi(telescope, _, _)) = store.term(decl.ty) else {
+        return;
+    };
+    let content = store
+        .telescope(telescope)
+        .and_then(|binders| binders.get(1))
+        .and_then(|binder| store.term(binder.ty));
+    let Some(Term::Sort(level, _)) = content else {
+        return;
+    };
+    let origin = store.origin(decl.ty).unwrap_or(Origin::CHECKER);
+    let node = kernel.levels.of_core(level);
+    let bottom = kernel.levels.bottom();
+    kernel.levels.at_most(node, bottom, id, origin);
+}
+
 /// Reads the scheme of the global `id` off its check, which recorded the
 /// constraints from `first` on and made the nodes from `made` on, where every
 /// mention of it stands at levels of its own (`lang.md` 1.4): an `external`,
@@ -764,6 +889,25 @@ mod tests {
         let component = strong_components(&successors);
         assert_eq!(component[0], count - 1);
         assert_eq!(component[(count - 1) as usize], 0);
+    }
+
+    #[test]
+    fn a_strict_step_into_a_node_at_the_bottom_is_a_cycle() {
+        let mut graph = Graph::new();
+        let (low, pinned, field) = (graph.fresh(), graph.fresh(), graph.fresh());
+        let bottom = graph.bottom();
+        assert_eq!(graph.bottom(), bottom);
+        let global = GlobalId::new(0);
+        graph.at_most(pinned, bottom, global, Origin(1));
+        graph.at_most(low, pinned, global, Origin(2));
+        assert_eq!(graph.cycle(), None);
+        graph.less(field, low, global, Origin(3));
+        let cycle = graph.cycle();
+        assert_eq!(
+            cycle.as_ref().map(|cycle| cycle.nodes.clone()),
+            Some(vec![field, low, pinned, bottom])
+        );
+        assert_eq!(cycle.map(|cycle| cycle.closing.origin), Some(Origin(3)));
     }
 
     #[test]
