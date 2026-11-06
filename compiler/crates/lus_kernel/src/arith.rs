@@ -2896,7 +2896,10 @@ impl Translation {
             let one = Value::new(ValueKind::Nat(BigUint::from(1u32)));
             count = call(difference, &count, &one);
         }
-        let top = Value::new(ValueKind::Global(power, few![Elim::App(vec![count].into())]));
+        let top = Value::new(ValueKind::Global(
+            power,
+            few![Elim::App(vec![count].into())],
+        ));
         self.term(kernel, &top).map(Some)
     }
 

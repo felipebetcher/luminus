@@ -1984,7 +1984,9 @@ impl<'a, 'r> Translation<'a, 'r> {
         };
         let builtins = self.builtins;
         let (sign, width) = match args.as_ref() {
-            [width, _] if builtins.global(Known::MachineNat) == Some(id) => (Sign::Unsigned, *width),
+            [width, _] if builtins.global(Known::MachineNat) == Some(id) => {
+                (Sign::Unsigned, *width)
+            }
             [sign, width, _] if builtins.global(Known::MachineInt) == Some(id) => {
                 if sign_at(cx, sign, 0)? != Some(Sign::Signed) {
                     return Ok(None);
@@ -2022,9 +2024,19 @@ impl<'a, 'r> Translation<'a, 'r> {
         let mut count = apply_at(cx, global_value(cx, bits)?, region.run([width]), 0)?;
         if sign == Sign::Signed {
             let one = Value::Nat(region.nat(BigUint::from(1u32)));
-            count = apply_at(cx, global_value(cx, difference)?, region.run([count, one]), 0)?;
+            count = apply_at(
+                cx,
+                global_value(cx, difference)?,
+                region.run([count, one]),
+                0,
+            )?;
         }
-        Ok(Some(apply_at(cx, global_value(cx, power)?, region.run([count]), 0)?))
+        Ok(Some(apply_at(
+            cx,
+            global_value(cx, power)?,
+            region.run([count]),
+            0,
+        )?))
     }
 }
 
