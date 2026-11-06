@@ -713,6 +713,14 @@ it is checked again with each mention of a definition that has a scheme made
 a new copy of it, and a cycle then is LUS2006. Levels are erased with the
 types: a copy runs as the definition it copies.
 
+Conversion reads a definition and its copies as one head at several sets of
+levels: each own level stands at itself in the definition, and at the level
+a copy renames it to in that copy. Two calls of them are one where their
+arguments are one and each own level stands at equal levels in the two, and
+those equalities join the graph when the comparison holds. Only where that
+fails do the two calls unfold, so a recursion at a variable is never
+unfolded to tell a copy from its definition.
+
 A top-level `type`, its constructors and an `external` are polymorphic in
 their levels too, and nothing of them is copied: a mention names no level,
 so each mention stands at levels of its own. The own levels of an
