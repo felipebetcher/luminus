@@ -3751,13 +3751,7 @@ cell of the field `f` inside the cell of `p`, the address of `p` and an offset,
 erased field and a `tracked` field occupy no cell: a path to one is a
 projection of the content, and never a load.
 
-A cell of a type whose one constructor refines an index is not cut, and a
-path to a field of one is LUS2011: "`p` holds a `Reply`, whose constructor
-refines an index: read the cell whole to reach a field". A local with an
-address of such a type is such a cell. The value read whole is taken apart
-by a path or a binding.
-
-An access to a record whose constructor is visible and refines no index is
+An access to a record whose constructor is visible is
 **cut** into one access for each field in the program, at the same part, and
 one token more, the **shell** of the record. It is **mended** from the shell
 and the fields. The checker does both, where a field or the whole is asked
@@ -3919,6 +3913,28 @@ and the fields. The checker does both, where a field or the whole is asked
   `Splits` says it of a type (section 3.7).
 - Where the constructor is not visible the access is not cut, and no token
   comes out of it (LUS4022, section 2.9).
+- A record whose one constructor refines an index is cut and mended as any
+  other, and so is a local with an address of such a type: the type of a
+  field names the parameters and the fields before it, never an index
+  (above). The content of the access, where it is a variable that nothing
+  took apart, is taken apart by a pattern binding where index unification
+  defines it (section 2.6): each index of its type is a variable of the
+  scope that nothing defines, and no two are one. The cells then hold the
+  variables of the binding, and the binding gives the equation of the
+  index. Elsewhere unification could leave an equation open, and the cut
+  names the fields of the content by projection.
+- The mend that gives back the content of the shell owes nothing more. The
+  mend that builds the constructor at the fields as they are builds it at
+  the index the constructor fixes at them. An index that the type of the
+  cell leaves out, in a cell of some value of the former (section 2.3), is
+  that one. Any other index that does not convert with the one of the cell
+  is an equation the mend owes, decided by 3.1 and 3.2 with the hypotheses
+  in scope where the whole is asked, and the content is the constructor
+  cast along its proof (sections 1.5 and 3.4). Where it does not hold, that
+  is the error of the hole there: "`p` is asked whole, and its constructor
+  fixes another index than its cell has". The equation of the index of a
+  value is no hypothesis (section 3.1): where the fields the index reads are
+  those of a content that no binding took apart, the program states it.
 
 ```lus
 (Pointer, Access) = std.memory;
@@ -14827,7 +14843,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2008 | wrong number of arguments | The explicit parameters, by name, and how many arguments came. The same for the parameters of a lambda, the fields of a tuple value, the arguments of a `type` with parameters, and the fields a pattern takes by position. |
 | LUS2009 | no binder of that name | The name, and the binders of what is called: "`name` is not a binder of `f`". In a pattern, the fields of the constructor or of the tuple: "`name` is not a field of `.Some`". A name that the binders of a lambda or the entries of a pattern give twice is the same error. |
 | LUS2010 | a value that is not a function is called | Its type. |
-| LUS2011 | a value has no such field | The type, and its fields when it has any, the closest first. A module shows its `public` names: "`memory` has no `Hepa`". A tuple pattern of one entry that names no field of the tuple shows the closest field. A step goes through an address, so `.dereference` before a field or an index is "write `p.x`: the step goes through the address", and `.dereference` on what is no `Pointer` is "`x` points to nothing". An index on a value with no cells: its type. In an erased position a path through an address names no content, and an index step is such a path: the content is named through the access. A field of a variant whose access states no constructor: "`p` holds a `Seat`, of several constructors: `match p` to reach a field" (section 2.10). A field of a cell whose one constructor refines an index: "`p` holds a `Reply`, whose constructor refines an index: read the cell whole to reach a field" (section 2.10). |
+| LUS2011 | a value has no such field | The type, and its fields when it has any, the closest first. A module shows its `public` names: "`memory` has no `Hepa`". A tuple pattern of one entry that names no field of the tuple shows the closest field. A step goes through an address, so `.dereference` before a field or an index is "write `p.x`: the step goes through the address", and `.dereference` on what is no `Pointer` is "`x` points to nothing". An index on a value with no cells: its type. In an erased position a path through an address names no content, and an index step is such a path: the content is named through the access. A field of a variant whose access states no constructor: "`p` holds a `Seat`, of several constructors: `match p` to reach a field" (section 2.10). |
 | LUS2012 | a block has no value, and one is expected here | The block, the `;` or the binding it ends with, and the type that is expected. The fix is to drop the `;` of the last expression, or to add an expression. Where a tuple type of class `tracked` is expected a block with no value is accepted: no field of it is named, and its fields are found (section 2.7). |
 | LUS2013 | a match on a value whose type has no constructors to look at | The type, and whether it is declared with `external`, or what it is when it is not a declared type: a function type, `Type`. A `match` on an address whose cell holds no `type`, or a `type` whose constructors refine an index: the type of the cell; or whose content holds a value that is no name, no path and no constructor: that value (section 2.6). |
 | LUS2014 | a constructor has no branch | The constructors that fit and have none, each as the branch to write, with its fields named. A `match` on a tuple with no branch: a tuple has one. |
