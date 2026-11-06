@@ -20,6 +20,10 @@ use crate::term::{Range, Term, Unfold};
 /// `ghost`: a bound on the walk, which only orders what conversion unfolds.
 const HEIGHT_DEPTH: usize = 256;
 
+/// The heights a query found that do not hold for good, each with the
+/// reads that found it (`Signature::height_asking`).
+type Unsettled = BTreeMap<GlobalId, (u32, Kept)>;
+
 /// What kind of top-level thing a global is.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum GlobalKind {
@@ -921,7 +925,8 @@ impl Signature {
     /// the bodies of every global the body reaches, down to `HEIGHT_DEPTH` deep. A
     /// global met again while it is asked counts `ghost`. A height is kept only when no
     /// definition it read was missing a body; one that is not kept is walked again at
-    /// the next call, and the walk takes the size of the bodies it reaches.
+    /// the next call, once in that call whatever names it, so the walk takes the size
+    /// of the bodies it reaches.
     ///
     /// # Mirrors
     ///
@@ -934,28 +939,44 @@ impl Signature {
     /// each of the two heads.
     pub fn height(&self, store: &TermStore, id: GlobalId) -> u32 {
         let mut asking = Vec::new();
-        self.height_asking(store, id, &mut asking).0
+        let mut unsettled = BTreeMap::new();
+        self.height_asking(store, id, (&mut asking, &mut unsettled))
+            .0
     }
 
     /// The same, with the globals whose height is being asked, and whether
     /// the height holds for good: it reads no definition whose body has not
     /// come yet. Only such a height is kept, with the reads that found it:
     /// the declaration and the body of each global it reaches. So giving a
-    /// body forgets none.
+    /// body forgets none. One that does not hold is kept in `unsettled` for
+    /// the rest of the call, with its reads too: a definition that reaches
+    /// one with no body, as one whose body failed, would otherwise be walked
+    /// again for each global that names it, which is a number of walks
+    /// exponential in the depth of the bodies.
     fn height_asking(
         &self,
         store: &TermStore,
         id: GlobalId,
-        asking: &mut Vec<GlobalId>,
+        (asking, unsettled): (&mut Vec<GlobalId>, &mut Unsettled),
     ) -> (u32, bool) {
         let cell = self.heights.get(id.index() as usize);
         if let Some(known) = cell.and_then(Memo::get) {
             return (*known, true);
         }
-        let ((height, holds), reads) =
-            crate::read_set::capture(|| self.height_of(store, id, asking));
-        if holds && let Some(cell) = cell {
-            cell.keep(height, reads);
+        if let Some((known, reads)) = unsettled.get(&id)
+            && reads.as_ref().is_none_or(crate::read_set::rest_on)
+        {
+            return (*known, false);
+        }
+        let ((height, holds), reads) = crate::read_set::capture(|| {
+            self.height_of(store, id, (&mut *asking, &mut *unsettled))
+        });
+        match (holds, cell) {
+            (true, Some(cell)) => cell.keep(height, reads),
+            (true, None) => {}
+            (false, _) => {
+                unsettled.insert(id, (height, reads));
+            }
         }
         (height, holds)
     }
@@ -966,7 +987,7 @@ impl Signature {
         &self,
         store: &TermStore,
         id: GlobalId,
-        asking: &mut Vec<GlobalId>,
+        (asking, unsettled): (&mut Vec<GlobalId>, &mut Unsettled),
     ) -> (u32, bool) {
         let Some(decl) = self.global(id) else {
             return (0, true);
@@ -994,7 +1015,7 @@ impl Signature {
             if let Term::Global(named) = node
                 && named != id
             {
-                let (height, held) = self.height_asking(store, named, asking);
+                let (height, held) = self.height_asking(store, named, (asking, unsettled));
                 highest = highest.max(height);
                 holds &= held;
             }
