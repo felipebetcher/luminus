@@ -1,0 +1,17 @@
+// The mend of a cell of a type whose one constructor refines an index
+// builds the constructor at the fields as they are, which is at the index
+// it fixes at them. The cell is at the index of its type, so the mend owes
+// the equation of the two where the whole is asked (lang.md 2.10): here
+// `n == size`, which nothing in scope proves.
+
+(Pointer, Access) = std.memory;
+
+Counted = type (size: Natural) {
+    Counted(count: u64, extra: u64): Self(count),
+};
+
+recount = function (size: Natural, at: Pointer(Counted(size)), held: ghost Counted(size),
+                    write: Access(at, .Initialized(held)), n: u64)
+    -> (written: ghost Counted(size), write: Access(at, .Initialized(written))) {   //~ ERROR LUS3001
+    mutable at.count = n;
+};

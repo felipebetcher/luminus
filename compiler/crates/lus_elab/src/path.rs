@@ -451,25 +451,6 @@ pub(crate) fn the_one_constructor<'r>(ctx: &Ctx<'_, 'r>, type_con: TypeConId) ->
     ctx.ctor_is_visible(type_con, only).then_some(only)
 }
 
-/// Whether a type has exactly one constructor and that constructor refines
-/// an index. A path reads its fields, but its cell is not cut (`lang.md`
-/// 2.10).
-pub(crate) fn refines_an_index<'r>(ctx: &Ctx<'_, 'r>, ty: &Value<'r>) -> bool {
-    let Value::TypeCon(type_con, _) = ty else {
-        return false;
-    };
-    let signature = ctx.cx().signature();
-    let Some(decl) = signature.type_con(*type_con) else {
-        return false;
-    };
-    let [only] = decl.ctors[..] else {
-        return false;
-    };
-    signature
-        .ctor(only)
-        .is_some_and(|ctor| !ctor.result_indices.is_empty())
-}
-
 /// LUS2045 on a field of a proof whose type is no claim (rule 4 of
 /// `lang.md` 1.3).
 fn data_from_a_proof<'r>(ctx: &mut Ctx<'_, 'r>, expr: ExprId, claim: &Value<'r>) -> ElabError<'r> {

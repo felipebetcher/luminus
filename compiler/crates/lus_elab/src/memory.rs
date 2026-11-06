@@ -1808,16 +1808,6 @@ fn with_place<'r>(
                             },
                         );
                     }
-                    // A cell whose one constructor refines an index is not
-                    // cut: its value is read whole and taken apart there
-                    // (`lang.md` 2.10).
-                    let forced = ctx.force(&record)?;
-                    if crate::path::refines_an_index(ctx, &forced)
-                        && let Value::TypeCon(type_con, _) = &forced
-                        && crate::path::the_one_constructor(ctx, *type_con).is_some()
-                    {
-                        return Err(indexed_cell(ctx, &place.text, &forced, field));
-                    }
                     let found = match crate::path::field_by_name(ctx, &record, &stand_in, field) {
                         Ok(found) => found,
                         Err(other) => {
@@ -1902,30 +1892,6 @@ fn with_place<'r>(
         }),
         _ => Err(ElabError::Core(CoreError::BadId)),
     }
-}
-
-/// LUS2011 for a path to a field of a cell whose one constructor refines an
-/// index: the cell is not cut, and its value is read whole (`lang.md` 2.10).
-fn indexed_cell<'r>(
-    ctx: &mut Ctx<'_, 'r>,
-    place: &str,
-    record: &Value<'r>,
-    field: lus_syntax::ast::Ident,
-) -> ElabError<'r> {
-    let names = ctx.names();
-    let shown = ctx.show(record, &names);
-    let loc = ctx.loc_of_span(field.span);
-    ElabError::of(
-        Diagnostic::new(
-            codes::NO_SUCH_FIELD,
-            loc,
-            format!(
-                "`{place}` holds a `{shown}`, whose constructor refines an index: read the cell whole to reach a field"
-            ),
-        )
-        .with_data("name", Data::str(ctx.text(field.sym).to_string()))
-        .with_data("type", Data::str(shown)),
-    )
 }
 
 /// The address of the field `field` of the constructor the access in scope

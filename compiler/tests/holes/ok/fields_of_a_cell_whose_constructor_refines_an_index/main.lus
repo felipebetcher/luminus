@@ -1,0 +1,68 @@
+// A cell of a type whose one constructor refines an index is cut by field
+// as any record (lang.md 2.10): a field is read and written in place. The
+// mend that gives back the content of the shell owes nothing. The mend that
+// builds the constructor at the fields as they are is at the index the
+// constructor fixes at them, and owes its equation with the index of the
+// cell where the whole is asked. A cell of the type of some value of the
+// former finds that index instead.
+
+(Pointer, Access, Part) = std.memory;
+
+Reply = type (asked: Natural) {
+    Reply(k: Natural, count: u64): Self(.Successor(k)),
+};
+
+Counted = type (size: Natural) {
+    Counted(count: u64, extra: u64): Self(count),
+};
+
+// A field read in place, at any part.
+count_at = function (asked: Natural, at: Pointer(Reply(asked)), held: ghost Reply(asked), q: Part,
+                     read: Access(at, .Initialized(held), part = q))
+    -> (n: u64, same: n == held.count, read: Access(at, .Initialized(held), part = q)) {
+    (n = at.count)
+};
+
+// A field the index does not read, written in place: the value taken apart
+// gives the index at its fields, so the mend owes nothing more.
+set_count = function (asked: Natural, at: Pointer(Reply(asked)), held: ghost Reply(asked),
+                      write: Access(at, .Initialized(held)), n: u64)
+    -> (written: ghost Reply(asked), write: Access(at, .Initialized(written)), same: written.count == n) {
+    mutable at.count = n;
+};
+
+// The field the index reads, written in place: the mend owes `n == size`,
+// which `fits` proves.
+recount = function (size: Natural, at: Pointer(Counted(size)), held: ghost Counted(size),
+                    write: Access(at, .Initialized(held)), n: u64, fits: n == size)
+    -> (written: ghost Counted(size), write: Access(at, .Initialized(written))) {
+    mutable at.count = n;
+};
+
+// So at an index written out, which the value taken apart does not define.
+recount_at = function (m: u64, at: Pointer(Counted(m)), held: ghost Counted(m),
+                       write: Access(at, .Initialized(held)), n: u64, fits: n == m)
+    -> (written: ghost Counted(m), write: Access(at, .Initialized(written))) {
+    mutable at.count = n;
+};
+
+// A cell of `Counted`, of some size: the mend finds the size at the fields.
+recount_some = function (at: Pointer(Counted), held: ghost Counted, write: Access(at, .Initialized(held)), n: u64)
+    -> (written: ghost Counted, write: Access(at, .Initialized(written)), same: written.count == n) {
+    mutable at.count = n;
+};
+
+// A local with an address is such a cell: a field is read in place.
+local_read = function (size: Natural, c: Counted(size)) -> (n: u64, c: Counted(size)) {
+    p = c.pointer;
+    n = c.extra;
+    (n, c)
+};
+
+// A field written in place, and the local read whole at its type: the mend
+// finds the size at the fields, and the read owes `c.count == size`.
+local_write = function (size: Natural, c: Counted(size), e: u64, fits: c.count == size) -> (c: Counted(size)) {
+    p = c.pointer;
+    mutable c.extra = e;
+    (c)
+};

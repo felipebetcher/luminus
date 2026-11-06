@@ -465,14 +465,17 @@ fn level_of(var: &Value) -> Option<Lvl> {
 }
 
 /// The fields of a type in weak head normal form that has fields: a tuple
-/// type, or a `type` with one constructor that refines no index (`lang.md`
-/// 2.10).
+/// type, or a `type` with one constructor, whose fields stand under the
+/// parameters of the type, whatever index it refines (`lang.md` 2.10).
 fn telescope_of<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value) -> Option<Telescope> {
     match ty.kind() {
         ValueKind::TupleTy(telescope, _) => Some(telescope.clone()),
         ValueKind::TypeCon(id, args) => {
-            let fields = one_constructor(kernel, *id, args.len())?;
-            Some(Telescope::of_term(Env::new().extend(args), fields))
+            let (fields, params) = one_constructor(kernel, *id, args.len())?;
+            Some(Telescope::of_term(
+                Env::new().extend(args.get(..params)?),
+                fields,
+            ))
         }
         _ => None,
     }
@@ -590,19 +593,22 @@ fn is_ctor<S: Terms>(
 }
 
 /// The fields of the one constructor of a `type` given `given` arguments,
-/// when it has exactly one and that one refines no index.
+/// its parameters and its indices, when it has exactly one, and how many
+/// parameters the fields stand under. The constructor may refine an index:
+/// the type of a field never names one (`lang.md` 2.10).
 fn one_constructor<S: Terms>(
     kernel: &Kernel<'_, S>,
     id: TypeConId,
     given: usize,
-) -> Option<lus_core::ids::TelescopeId> {
+) -> Option<(lus_core::ids::TelescopeId, usize)> {
     let decl = kernel.signature.type_con(id)?;
     let [only] = decl.ctors.as_slice() else {
         return None;
     };
     let ctor = kernel.signature.ctor(*only)?;
     let params = kernel.store.telescope_len(decl.params) as usize;
-    (ctor.result_indices.is_empty() && given == params).then_some(ctor.fields)
+    let indices = kernel.store.telescope_len(decl.indices) as usize;
+    (given == params.saturating_add(indices)).then_some((ctor.fields, params))
 }
 
 /// The value and the parameters left out of a some-type, given its fields: a

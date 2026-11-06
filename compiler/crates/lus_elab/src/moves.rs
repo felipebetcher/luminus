@@ -1125,12 +1125,48 @@ fn content_variable<'r>(
     let Some(ctor) = crate::path::the_one_constructor(ctx, type_con) else {
         return Ok(None);
     };
+    // Index unification defines the variable as the constructor, and gives
+    // the equation of the index, where each index of its type is a variable
+    // of the scope that nothing defines, each another one (`lang.md` 2.6).
+    // Elsewhere it may leave an equation open, and the variable stands as it
+    // was: the cut names its fields by projection then.
     let refines = ctx
         .cx()
         .signature()
         .ctor(ctor)
         .is_none_or(|decl| !decl.result_indices.is_empty());
-    Ok((!refines).then_some((level, ty, ctor)))
+    if refines && !indices_are_free_variables(ctx, &ty)? {
+        return Ok(None);
+    }
+    Ok(Some((level, ty, ctor)))
+}
+
+/// Whether each index of a type, the arguments after its parameters, is a
+/// variable of the scope that nothing defines, and no two are one: index
+/// unification then defines each, and takes the value apart.
+fn indices_are_free_variables<'r>(ctx: &mut Ctx<'_, 'r>, ty: &Value<'r>) -> Elab<'r, bool> {
+    let Value::TypeCon(type_con, args) = ctx.force(ty)? else {
+        return Ok(false);
+    };
+    let Some(params) = ctx
+        .cx()
+        .signature()
+        .type_con(type_con)
+        .map(|decl| ctx.cx().store().telescope_len(decl.params) as usize)
+    else {
+        return Ok(false);
+    };
+    let mut seen = Vec::new();
+    for index in args.iter().skip(params) {
+        let Value::Rigid(Head::Var(level), spine) = ctx.force(index)? else {
+            return Ok(false);
+        };
+        if !spine.is_empty() || ctx.cx().def(level).is_some() || seen.contains(&level) {
+            return Ok(false);
+        }
+        seen.push(level);
+    }
+    Ok(true)
 }
 
 /// The cut by field of a token at a record (`Form::Cut`), around what
@@ -2210,9 +2246,22 @@ fn constructed<'r>(
                 .ctor(ctor)
                 .copied()
                 .ok_or(ElabError::Core(CoreError::BadId))?;
+            // The fields stand under the parameters, which come first in the
+            // arguments of the type, and never under an index (`lang.md`
+            // 2.10).
+            let params = ctx
+                .cx()
+                .signature()
+                .type_con(type_con)
+                .map(|owner| ctx.cx().store().telescope_len(owner.params) as usize)
+                .ok_or(ElabError::Core(CoreError::BadId))?;
+            let given_params = args
+                .get(..params)
+                .ok_or(ElabError::Core(CoreError::Malformed))?;
             let binders = Binders {
                 results: Vec::new(),
-                env: lus_core::value::Env::empty().extend(ctx.cx().region(), args.iter().cloned()),
+                env: lus_core::value::Env::empty()
+                    .extend(ctx.cx().region(), given_params.iter().cloned()),
                 telescope: decl.fields,
             };
             debug_assert_eq!(decl.type_con, type_con);
@@ -2221,10 +2270,15 @@ fn constructed<'r>(
             crate::tokens::settle_statement(ctx, waiting)?;
             kept_by_the_shell(ctx, &binders, &mut given, kept, origin)?;
             decided_now(ctx, &given, origin, place)?;
-            let mut whole: Vec<Value> = args.to_vec();
+            let mut whole: Vec<Value> = given_params.to_vec();
             whole.extend(given.values.iter().cloned());
             let tokens = tokens_of(ctx, &given);
-            Ok((Value::Ctor(ctor, ctx.cx().region().run(whole)), tokens))
+            let value = Value::Ctor(ctor, ctx.cx().region().run(whole));
+            if decl.result_indices.is_empty() {
+                return Ok((value, tokens));
+            }
+            let value = at_the_index_of_the_cell(ctx, value, (cell, params), origin, place)?;
+            Ok((value, tokens))
         }
         Value::TupleTy(closure, _) => {
             let list = ctx
@@ -2293,6 +2347,78 @@ fn constructed<'r>(
     }
 }
 
+/// The constructor `value` a mend builds, of a type whose constructor
+/// refines an index, as a value of the type of its cell (`lang.md` 2.10):
+/// the constructor is at the index it fixes at its fields, and the cell at
+/// the index of its type. An index the cell leaves to be found is the one the
+/// fields fix. Any other that differs is an equation the mend owes where it
+/// stands, decided by 3.1 and 3.2 with the hypotheses in scope, and the
+/// content is the constructor cast along its proof (3.4); where it does not
+/// hold, that is the error, at the place asked whole.
+fn at_the_index_of_the_cell<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    value: Value<'r>,
+    (cell, params): (&Value<'r>, usize),
+    origin: Origin,
+    place: &str,
+) -> Elab<'r, Value<'r>> {
+    let found =
+        crate::memory::type_of_value(ctx, &value).ok_or(ElabError::Core(CoreError::Malformed))?;
+    if crate::call::converts_as_is(ctx, &found, cell)? {
+        return Ok(value);
+    }
+    if !crate::equal_types::is_known(ctx, cell)? {
+        ctx.unify(origin, &found, cell)?;
+        return Ok(value);
+    }
+    let eq = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeEq)
+        .ok_or(ElabError::Core(CoreError::BadId))?;
+    let (Value::TypeCon(_, have), Value::TypeCon(_, want)) = (ctx.force(&found)?, ctx.force(cell)?)
+    else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let mut term = ctx.quote(&value)?;
+    let mut ty = found;
+    for at in params..have.len().min(want.len()) {
+        let (Some(from), Some(to)) = (have.get(at).copied(), want.get(at).copied()) else {
+            return Err(ElabError::Core(CoreError::Malformed));
+        };
+        if crate::call::converts_as_is(ctx, &from, &to)? {
+            continue;
+        }
+        let index_ty = crate::equal_types::argument_type(ctx, &ty, at)?
+            .ok_or(ElabError::Core(CoreError::Malformed))?;
+        let goal = Value::TypeCon(eq, ctx.cx().region().run(vec![index_ty, from, to]));
+        let proof = match ctx.ask(&goal, origin)? {
+            crate::holes::Asked::Proved(proof) => proof,
+            crate::holes::Asked::Waits(_) => {
+                let term = crate::expr::check_against(ctx, term, &ty, cell, origin)?;
+                return ctx.eval(term);
+            }
+            crate::holes::Asked::Refuted(error) => {
+                let mut found = crate::holes::diagnostic(ctx.loc(origin), &error);
+                found.message = format!(
+                    "`{place}` is asked whole, and its constructor fixes another index than its cell has: {}",
+                    error.message
+                );
+                return Err(ElabError::of(found));
+            }
+        };
+        let Some((made, made_ty)) =
+            crate::equal_types::cast_along(ctx, origin, term, &ty, (at, &to), proof)?
+        else {
+            return Err(ElabError::Core(CoreError::Malformed));
+        };
+        term = made;
+        ty = made_ty;
+    }
+    ctx.eval(term)
+}
+
 /// The erased fields of the record a mend builds that the shell keeps
 /// (`lang.md` 2.10): each one whose type, at the content of the shell, is
 /// the type it has now. One still open takes the shell's value. A
@@ -2311,14 +2437,34 @@ fn kept_by_the_shell<'r>(
     let Some(kept) = kept else {
         return Ok(());
     };
-    let Value::Ctor(_, held) = ctx.force(kept)? else {
-        return Ok(());
-    };
-    // The parameters of the type come first, then the fields.
-    let Some(first) = held.len().checked_sub(given.binders.len()) else {
-        return Ok(());
-    };
     let list = given.binders.clone();
+    // The fields of the content of the shell: the arguments of the
+    // constructor where it is written out, after the parameters of the type.
+    // A record whose constructor refines an index is not always taken apart
+    // by a binding, since index unification may leave an equation open: its
+    // fields are its projections, as a record is its fields (`lang.md` 2.10).
+    let fields: Vec<Value> = match ctx.force(kept)? {
+        Value::Ctor(_, held) => {
+            let Some(first) = held.len().checked_sub(list.len()) else {
+                return Ok(());
+            };
+            held.get(first..).unwrap_or_default().to_vec()
+        }
+        _ if !refines_an_index(ctx, kept)? => return Ok(()),
+        whole => {
+            let mut fields = Vec::with_capacity(list.len());
+            for (at, binder) in list.iter().enumerate() {
+                let number = u32::try_from(at).unwrap_or(u32::MAX);
+                fields.push(lus_core::eval::project(
+                    ctx.cx(),
+                    whole,
+                    number,
+                    binder.name,
+                )?);
+            }
+            fields
+        }
+    };
     for (at, binder) in list.iter().enumerate() {
         let (Some(value), Some(ty)) = (given.values.get(at).cloned(), given.types.get(at).cloned())
         else {
@@ -2329,11 +2475,13 @@ fn kept_by_the_shell<'r>(
         {
             continue;
         }
-        let Some(was) = held.get(first.saturating_add(at)).cloned() else {
+        let Some(was) = fields.get(at).cloned() else {
             continue;
         };
-        let before = held.get(..first.saturating_add(at)).unwrap_or_default();
-        let env = lus_core::value::Env::empty().extend(ctx.cx().region(), before.iter().cloned());
+        let before = fields.get(..at).unwrap_or_default();
+        let env = binders
+            .env
+            .extend(ctx.cx().region(), before.iter().cloned());
         let was_ty = ctx.eval_in(&env, binder.ty)?;
         if !crate::call::converts_as_is(ctx, &was_ty, &ty)? {
             continue;
@@ -2354,6 +2502,25 @@ fn kept_by_the_shell<'r>(
         }
     }
     Ok(())
+}
+
+/// Whether `value` is of a type whose one constructor refines an index.
+fn refines_an_index<'r>(ctx: &mut Ctx<'_, 'r>, value: &Value<'r>) -> Elab<'r, bool> {
+    let Some(ty) = crate::memory::type_of_value(ctx, value) else {
+        return Ok(false);
+    };
+    let Value::TypeCon(type_con, _) = ctx.force(&ty)? else {
+        return Ok(false);
+    };
+    let signature = ctx.cx().signature();
+    Ok(signature
+        .type_con(type_con)
+        .is_some_and(|decl| match decl.ctors.as_slice() {
+            [only] => signature
+                .ctor(*only)
+                .is_some_and(|ctor| !ctor.result_indices.is_empty()),
+            _ => false,
+        }))
 }
 
 /// Decides each proof a mend leaves to the checker where the mend stands
