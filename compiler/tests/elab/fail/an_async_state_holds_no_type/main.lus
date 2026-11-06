@@ -1,0 +1,14 @@
+// The state of an async function holds no type (lang.md 2.5, 4.11): a
+// driver keeps a task's state in the content of an invariant, which is at
+// the lowest level (lang.md 1.4, 4.8). `held` is kept across the `await`,
+// and its type holds a type, so the state sits a level above that type.
+
+driver = std.driver;
+
+Holder = type { Holder(T: Type) };
+
+keeps_a_type = async function (n: u64) -> u64 {   //~ ERROR LUS2006
+    held: Holder = .Holder(u64);
+    .Sleep(result = slept) = driver.sleep_until(until = 0).await;
+    match held { .Holder(T) { n } }
+};
