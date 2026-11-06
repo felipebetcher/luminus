@@ -1,0 +1,10 @@
+(Token, Stake, make, take, say, spend, keep, halt, decide, stake, claim, raise, Maybe, drop_maybe, Slot, fill, drain, full_of_zero, not_full) = std.tokens;
+(one, Count, Three) = std.machine;
+fresh = function (x: u64) -> u64 {
+    held: (got: u64, token: Token) = match decide(x) {
+        .True { make(); (got = x) }
+        .False { make(); (got = one) }
+    };
+    take();
+    held.got
+};

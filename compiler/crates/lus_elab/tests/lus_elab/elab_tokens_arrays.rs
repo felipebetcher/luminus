@@ -29,13 +29,7 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
 fn a_read_and_a_write_at_an_index_leave_the_content_updated() {
     let out = passes(
         "a_read_and_a_write_at_an_index_leave_the_content_updated",
-        "public store = function (n: Natural, a: Pointer(Array(u64, n)), cells: ghost Array(u64, n), access: Access(a, cells),\n\
-         \x20                     i: u64, inside: i < n, v: u64)\n\
-         \x20   -> (got: u64, same: got == v, access: Access(a, update(cells, i, v))) {\n\
-         \x20   mutable a[i] = v;\n\
-         \x20   back = a[i];\n\
-         \x20   (got = back, same = .Reflexivity)\n\
-         };\n",
+        &lus_testkit::program!("a_read_and_a_write_at_an_index_leave_the_content_updated"),
         &[],
     );
     for call in [
@@ -60,12 +54,7 @@ fn a_read_and_a_write_at_an_index_leave_the_content_updated() {
 fn a_read_at_an_index_is_the_item_of_the_list_at_that_index() {
     let out = passes(
         "a_read_at_an_index_is_the_item_of_the_list_at_that_index",
-        "public get = function (T: free Type, solid: Solid(T), items: List(T), values: Pointer(Array(T, length(items))),\n\
-         \x20                   read: Access(values, items, part = _), i: u64, inside: i < length(items))\n\
-         \x20   -> (got: T, bound: i < length(items), same: got == nth(items, i, bound), read) {\n\
-         \x20   v = values[i];\n\
-         \x20   (got = v, same = .Reflexivity)\n\
-         };\n",
+        &lus_testkit::program!("a_read_at_an_index_is_the_item_of_the_list_at_that_index"),
         &[],
     );
     assert!(
@@ -82,15 +71,7 @@ fn a_read_at_an_index_is_the_item_of_the_list_at_that_index() {
 fn a_read_through_the_items_is_the_item_under_a_bound_left_out() {
     let out = passes(
         "a_read_through_the_items_is_the_item_under_a_bound_left_out",
-        "public Holds = type (T: Type = _, items: List(T), key: T, index: u64) {\n\
-         \x20   public Holds(in_bounds: index < length(items), same: nth(items, index, in_bounds) == key),\n\
-         };\n\
-         public get = function (T: free Type, solid: Solid(T), items: List(T), values: Pointer(Array(T, length(items))),\n\
-         \x20                   read: Access(values, items, part = _), i: u64, inside: i < length(items))\n\
-         \x20   -> (got: T, holds: Holds(items, got, i), read) {\n\
-         \x20   v = values[i];\n\
-         \x20   (got = v, holds = .Holds(_, .Reflexivity))\n\
-         };\n",
+        &lus_testkit::program!("a_read_through_the_items_is_the_item_under_a_bound_left_out"),
         &[],
     );
     assert!(
@@ -108,13 +89,7 @@ fn a_read_through_the_items_is_the_item_under_a_bound_left_out() {
 fn a_read_on_the_left_of_an_append_is_the_item_of_the_list() {
     let out = passes(
         "a_read_on_the_left_of_an_append_is_the_item_of_the_list",
-        "public get = function (T: free Type, solid: Solid(T), items: List(T), spare: Natural, values: Pointer(Array(T, length(items) + spare)),\n\
-         \x20                   read: Access(values, append(contents(items), [.Uninitialized; spare]), part = _),\n\
-         \x20                   i: u64, inside: i < length(items))\n\
-         \x20   -> (got: T, same: got == nth(items, i, inside), read) {\n\
-         \x20   v = values[i];\n\
-         \x20   (got = v, same = element_ignores_bound_proof(items, i, _, inside))\n\
-         };\n",
+        &lus_testkit::program!("a_read_on_the_left_of_an_append_is_the_item_of_the_list"),
         &[],
     );
     assert!(
@@ -138,13 +113,7 @@ fn a_read_at_an_index_not_known_below_the_length_is_refused() {
     let out = fails(
         "a_read_at_an_index_not_known_below_the_length_is_refused",
         "LUS4005",
-        "public get = function (T: free Type, solid: Solid(T), items: List(T), spare: Natural, values: Pointer(Array(T, length(items) + spare)),\n\
-         \x20                   read: Access(values, append(contents(items), [.Uninitialized; spare]), part = _),\n\
-         \x20                   i: u64, inside: i < length(items) + spare)\n\
-         \x20   -> (got: T, read) {\n\
-         \x20   v = values[i];\n\
-         \x20   (got = v)\n\
-         };\n",
+        &lus_testkit::program!("a_read_at_an_index_not_known_below_the_length_is_refused"),
     );
     assert!(out.text.contains("`values[..]`"), "{}", out.text);
     assert!(out.text.contains("`i < length(items)`"), "{}", out.text);
@@ -158,13 +127,7 @@ fn a_read_on_the_right_of_an_append_is_an_empty_cell() {
     let out = fails(
         "a_read_on_the_right_of_an_append_is_an_empty_cell",
         "LUS4005",
-        "public get = function (T: free Type, solid: Solid(T), items: List(T), spare: Natural, values: Pointer(Array(T, length(items) + spare)),\n\
-         \x20                   read: Access(values, append(contents(items), [.Uninitialized; spare]), part = _),\n\
-         \x20                   i: u64, past: length(items) <= i, inside: i < length(items) + spare)\n\
-         \x20   -> (got: T, read) {\n\
-         \x20   v = values[i];\n\
-         \x20   (got = v)\n\
-         };\n",
+        &lus_testkit::program!("a_read_on_the_right_of_an_append_is_an_empty_cell"),
     );
     assert!(out.text.contains("`values[..]`"), "{}", out.text);
 }
@@ -176,11 +139,7 @@ fn a_read_on_the_right_of_an_append_is_an_empty_cell() {
 fn a_local_array_holds_its_cells_and_is_read_at_an_index() {
     let out = passes(
         "a_local_array_holds_its_cells_and_is_read_at_an_index",
-        "public second = function () -> (got: u64, same: got == 4) {\n\
-         \x20   pair: Array(u64, 2) = [3, 4];\n\
-         \x20   value = pair[1];\n\
-         \x20   (got = value, same = .Reflexivity)\n\
-         };\n",
+        &lus_testkit::program!("a_local_array_holds_its_cells_and_is_read_at_an_index"),
         &[],
     );
     assert!(
@@ -199,16 +158,7 @@ fn a_local_array_holds_its_cells_and_is_read_at_an_index() {
 fn a_block_is_cleared_by_forgetting_each_full_cell() {
     let out = passes(
         "a_block_is_cleared_by_forgetting_each_full_cell",
-        "public block = function (state: Heap) -> (state, got: u64, same: got == 10) {\n\
-         \x20   .Some(value = (at = buffer)) = memory.allocate_array(count = 4, T = u64).made else {\n\
-         \x20       .None { (got = 10, same = .Reflexivity) }\n\
-         \x20   };\n\
-         \x20   mutable buffer[0] = 10;\n\
-         \x20   mutable buffer[1] = 20;\n\
-         \x20   first = buffer[0];\n\
-         \x20   memory.deallocate_array(at = buffer);\n\
-         \x20   (got = first, same = .Reflexivity)\n\
-         };\n",
+        &lus_testkit::program!("a_block_is_cleared_by_forgetting_each_full_cell"),
         &[],
     );
     assert_eq!(
@@ -226,15 +176,7 @@ fn a_block_is_cleared_by_forgetting_each_full_cell() {
 fn an_empty_array_is_spread_into_its_cells_and_gathered() {
     let out = passes(
         "an_empty_array_is_spread_into_its_cells_and_gathered",
-        "public Handle = linear type { Handle(fd: u64) };\n\
-         public external look: function (at: Pointer(Array(Handle, 2)), access: Access(at, [.Uninitialized; 2])) -> (access);\n\
-         public both = function (state: Heap) -> (state) {\n\
-         \x20   .Some(value = (at = buffer)) = memory.allocate(T = Array(Handle, 2)).made else {\n\
-         \x20       .None { }\n\
-         \x20   };\n\
-         \x20   look(at = buffer);\n\
-         \x20   memory.deallocate(at = buffer);\n\
-         };\n",
+        &lus_testkit::program!("an_empty_array_is_spread_into_its_cells_and_gathered"),
         &[],
     );
     assert!(
@@ -249,10 +191,6 @@ fn an_empty_array_is_spread_into_its_cells_and_gathered() {
     );
 }
 
-/// A function that takes the access to one cell and keeps it.
-const KEEP: &str =
-    "public external keep: function (at: Pointer(u64), c: Content(u64), access: Access(at, c));\n";
-
 /// `buffer[i].pointer` is the address of one cell of an array, and a request at
 /// it cuts the access to the array around the cell (`lang.md` 4.6): the
 /// cells before it, the cell, taken as an access to a cell, and the cells
@@ -264,19 +202,7 @@ const KEEP: &str =
 fn the_address_of_an_element_cuts_the_array_around_one_cell() {
     let out = passes(
         "the_address_of_an_element_cuts_the_array_around_one_cell",
-        &format!(
-            "{KEEP}public around = function (n: Natural, buffer: Pointer(Array(u64, n)), cells: ghost Array(u64, n), access: Access(buffer, cells),\n\
-             \x20                      i: u64, inside: i < n)\n\
-             \x20   -> (\n\
-             \x20       front: Access(at_offset(buffer, 0, count = i), take(i, cells)),\n\
-             \x20       back: Access(\n\
-             \x20           at_offset(at_offset(buffer, i, count = sub(n, i)), 1, count = sub(sub(n, i), 1)),\n\
-             \x20           drop(.Successor(i), cells),\n\
-             \x20       ),\n\
-             \x20   ) {{\n\
-             \x20   keep(at = buffer[i].pointer);\n\
-             }};\n"
-        ),
+        &lus_testkit::program!("the_address_of_an_element_cuts_the_array_around_one_cell"),
         &[],
     );
     assert_eq!(out.dump.matches("= cut(u64,").count(), 2, "{}", out.dump);
@@ -294,10 +220,6 @@ fn the_address_of_an_element_cuts_the_array_around_one_cell() {
     );
 }
 
-/// A function that writes 7 in a cell.
-const SEVEN: &str = "public external seven: function (at: Pointer(u64), old: Content(u64), access: Access(at, old))\n\
-                     \x20   -> (access: Access(at, 7));\n";
-
 /// The address of an element given to a call that writes it, and the whole
 /// access asked afterwards (`lang.md` 4.6): the pieces are mended into the
 /// access to the array, whose content is `update` of what it was at that
@@ -306,13 +228,7 @@ const SEVEN: &str = "public external seven: function (at: Pointer(u64), old: Con
 fn a_cell_written_by_a_call_is_mended_into_the_array_updated() {
     let out = passes(
         "a_cell_written_by_a_call_is_mended_into_the_array_updated",
-        &format!(
-            "{SEVEN}public write = function (n: Natural, buffer: Pointer(Array(u64, n)), cells: ghost Array(u64, n), access: Access(buffer, cells),\n\
-             \x20                     i: u64, inside: i < n)\n\
-             \x20   -> (access: Access(buffer, update(cells, i, 7))) {{\n\
-             \x20   seven(at = buffer[i].pointer);\n\
-             }};\n"
-        ),
+        &lus_testkit::program!("a_cell_written_by_a_call_is_mended_into_the_array_updated"),
         &[],
     );
     assert!(out.dump.contains("= as_array(u64,"), "{}", out.dump);
@@ -332,25 +248,7 @@ fn a_cell_written_by_a_call_is_mended_into_the_array_updated() {
 fn a_cell_at_an_end_of_its_array_is_mended_into_the_array() {
     passes(
         "a_cell_at_an_end_of_its_array_is_mended_into_the_array",
-        &format!(
-            "{SEVEN}public one = function (buffer: Pointer(Array(u64, 1)), c: Content(u64), access: Access(buffer, [c]))\n\
-             \x20   -> (access: Access(buffer, [7])) {{\n\
-             \x20   seven(at = buffer[0].pointer);\n\
-             }};\n\
-             public first = function (buffer: Pointer(Array(u64, 2)), cells: ghost Array(u64, 2), access: Access(buffer, cells))\n\
-             \x20   -> (access: Access(buffer, update(cells, 0, 7))) {{\n\
-             \x20   seven(at = buffer[0].pointer);\n\
-             }};\n\
-             public last = function (buffer: Pointer(Array(u64, 2)), c: Content(u64), d: Content(u64), access: Access(buffer, [c, d]))\n\
-             \x20   -> (access: Access(buffer, [c, 7])) {{\n\
-             \x20   seven(at = buffer[1].pointer);\n\
-             }};\n\
-             public only = function (buffer: Pointer(Array(u64, 1)), cells: ghost Array(u64, 1), access: Access(buffer, cells),\n\
-             \x20                    i: u64, inside: natural(i) < 1)\n\
-             \x20   -> (access: Access(buffer, update(cells, i, 7))) {{\n\
-             \x20   seven(at = buffer[i].pointer);\n\
-             }};\n"
-        ),
+        &lus_testkit::program!("a_cell_at_an_end_of_its_array_is_mended_into_the_array"),
         &[],
     );
 }
@@ -362,14 +260,7 @@ fn a_cell_at_an_end_of_its_array_is_mended_into_the_array() {
 fn two_cells_written_one_by_one_are_mended_into_the_whole() {
     let out = passes(
         "two_cells_written_one_by_one_are_mended_into_the_whole",
-        &format!(
-            "{SEVEN}public two = function (n: Natural, buffer: Pointer(Array(u64, n)), cells: ghost Array(u64, n), access: Access(buffer, cells),\n\
-             \x20                   i: u64, j: u64, inside: j < n, apart: natural(i) < natural(j))\n\
-             \x20   -> (access: Access(buffer, update(update(cells, i, 7), j, 7))) {{\n\
-             \x20   seven(at = buffer[i].pointer);\n\
-             \x20   seven(at = buffer[j].pointer);\n\
-             }};\n"
-        ),
+        &lus_testkit::program!("two_cells_written_one_by_one_are_mended_into_the_whole"),
         &[],
     );
     assert!(
@@ -386,15 +277,7 @@ fn two_cells_written_one_by_one_are_mended_into_the_whole() {
 fn a_cell_written_by_a_call_is_read_at_its_index() {
     let out = passes(
         "a_cell_written_by_a_call_is_read_at_its_index",
-        &format!(
-            "{SEVEN}public write = function (n: Natural, buffer: Pointer(Array(u64, n)), cells: ghost Array(u64, n), access: Access(buffer, cells),\n\
-             \x20                     i: u64, inside: i < n)\n\
-             \x20   -> (got: u64, same: got == 7, access: Access(buffer, update(cells, i, 7))) {{\n\
-             \x20   seven(at = buffer[i].pointer);\n\
-             \x20   back = buffer[i];\n\
-             \x20   (got = back, same = .Reflexivity)\n\
-             }};\n"
-        ),
+        &lus_testkit::program!("a_cell_written_by_a_call_is_read_at_its_index"),
         &[],
     );
     assert!(
@@ -409,15 +292,6 @@ fn a_cell_written_by_a_call_is_read_at_its_index() {
     );
 }
 
-/// A function that fills a range of an array with zeros.
-const CLEAR: &str = "public external clear: function (k: Natural, at: Pointer(Array(u64, k)), old: ghost Array(u64, k), access: Access(at, old))\n\
-                     \x20   -> (access: Access(at, [.Initialized(0); k]));\n";
-
-/// A function that takes the access to a range of an array and gives it
-/// back as it was.
-const LOOK: &str = "public external look_at: function (k: Natural, at: Pointer(Array(u64, k)), old: ghost Array(u64, k), access: Access(at, old))\n\
-                    \x20   -> (access: Access(at, old));\n";
-
 /// The address of a range cuts the access to the array at an index
 /// (`lang.md` 4.6), and the two halves, each given to a call that leaves
 /// it as it was, are mended into the access they were cut from: its
@@ -429,15 +303,7 @@ const LOOK: &str = "public external look_at: function (k: Natural, at: Pointer(A
 fn two_halves_given_to_two_calls_are_mended_as_they_were_cut() {
     let out = passes(
         "two_halves_given_to_two_calls_are_mended_as_they_were_cut",
-        &format!(
-            "{LOOK}public two_halves_sum_to_whole = function (buffer: Pointer(Array(u64, 4)), cells: ghost Array(u64, 4), access: Access(buffer, cells),\n\
-             \x20                      left: Pointer(Array(u64, 2)), is_left: Equal(left, at_offset(buffer, 0, count = 2)),\n\
-             \x20                      right: Pointer(Array(u64, 2)), is_right: Equal(right, at_offset(buffer, 2, count = 2)))\n\
-             \x20   -> (access: Access(buffer, cells)) {{\n\
-             \x20   look_at(at = left);\n\
-             \x20   look_at(at = right);\n\
-             }};\n"
-        ),
+        &lus_testkit::program!("two_halves_given_to_two_calls_are_mended_as_they_were_cut"),
         &[],
     );
     assert_eq!(out.dump.matches("= cut(u64,").count(), 1, "{}", out.dump);
@@ -456,15 +322,7 @@ fn two_halves_given_to_two_calls_are_mended_as_they_were_cut() {
 fn two_halves_written_by_two_calls_are_mended_into_the_two_contents() {
     let out = passes(
         "two_halves_written_by_two_calls_are_mended_into_the_two_contents",
-        &format!(
-            "{CLEAR}public two_halves_sum_to_whole = function (buffer: Pointer(Array(u64, 4)), cells: ghost Array(u64, 4), access: Access(buffer, cells),\n\
-             \x20                      left: Pointer(Array(u64, 2)), is_left: Equal(left, at_offset(buffer, 0, count = 2)),\n\
-             \x20                      right: Pointer(Array(u64, 2)), is_right: Equal(right, at_offset(buffer, 2, count = 2)))\n\
-             \x20   -> (access: Access(buffer, append([.Initialized(0); 2], [.Initialized(0); 2], T = Content(u64)))) {{\n\
-             \x20   clear(at = left);\n\
-             \x20   clear(at = right);\n\
-             }};\n"
-        ),
+        &lus_testkit::program!("two_halves_written_by_two_calls_are_mended_into_the_two_contents"),
         &[],
     );
     assert_eq!(out.dump.matches("= cut(u64,").count(), 1, "{}", out.dump);
@@ -482,13 +340,7 @@ fn two_halves_written_by_two_calls_are_mended_into_the_two_contents() {
 fn a_range_in_the_middle_given_to_a_call_is_mended_as_it_was_cut() {
     let out = passes(
         "a_range_in_the_middle_given_to_a_call_is_mended_as_it_was_cut",
-        &format!(
-            "{LOOK}public middle = function (buffer: Pointer(Array(u64, 4)), cells: ghost Array(u64, 4), access: Access(buffer, cells),\n\
-             \x20                      mid: Pointer(Array(u64, 2)), is_mid: Equal(mid, at_offset(buffer, 1, count = 2)))\n\
-             \x20   -> (access: Access(buffer, cells)) {{\n\
-             \x20   look_at(at = mid);\n\
-             }};\n"
-        ),
+        &lus_testkit::program!("a_range_in_the_middle_given_to_a_call_is_mended_as_it_was_cut"),
         &[],
     );
     assert_eq!(out.dump.matches("= cut(u64,").count(), 2, "{}", out.dump);
@@ -514,12 +366,8 @@ fn a_range_in_the_middle_given_to_a_call_is_mended_as_it_was_cut() {
 fn a_range_in_the_middle_written_by_a_call_is_mended_around_what_it_left() {
     let out = passes(
         "a_range_in_the_middle_written_by_a_call_is_mended_around_what_it_left",
-        &format!(
-            "{CLEAR}public middle = function (buffer: Pointer(Array(u64, 4)), cells: ghost Array(u64, 4), access: Access(buffer, cells),\n\
-             \x20                      mid: Pointer(Array(u64, 2)), is_mid: Equal(mid, at_offset(buffer, 1, count = 2)))\n\
-             \x20   -> (access: Access(buffer, append(take(1, cells), append([.Initialized(0); 2], drop(3, cells), T = Content(u64))))) {{\n\
-             \x20   clear(at = mid);\n\
-             }};\n"
+        &lus_testkit::program!(
+            "a_range_in_the_middle_written_by_a_call_is_mended_around_what_it_left"
         ),
         &[],
     );
@@ -547,12 +395,7 @@ fn two_indices_neither_equal_nor_apart_are_refused() {
     let out = fails(
         "two_indices_neither_equal_nor_apart_are_refused",
         "LUS4008",
-        &format!(
-            "{KEEP}public other = function (n: Natural, buffer: Pointer(Array(u64, n)), x: Content(u64), i: u64, j: u64,\n\
-             \x20                     within: j <= n, access: Access(at_cell(buffer, i), x)) {{\n\
-             \x20   keep(at = buffer[j].pointer);\n\
-             }};\n"
-        ),
+        &lus_testkit::program!("two_indices_neither_equal_nor_apart_are_refused"),
     );
     assert!(out.text.contains("`natural(j) = 1`"), "{}", out.text);
     assert!(out.text.contains("`natural(i) = 0`"), "{}", out.text);
@@ -565,15 +408,7 @@ fn a_read_of_an_empty_cell_at_an_index_is_refused() {
     let out = fails(
         "a_read_of_an_empty_cell_at_an_index_is_refused",
         "LUS4005",
-        "public block = function (state: Heap) -> (state, got: u64) {\n\
-         \x20   .Some(value = (at = buffer)) = memory.allocate_array(count = 4, T = u64).made else {\n\
-         \x20       .None { (got = 10) }\n\
-         \x20   };\n\
-         \x20   mutable buffer[0] = 10;\n\
-         \x20   third = buffer[2];\n\
-         \x20   memory.deallocate_array(at = buffer);\n\
-         \x20   (got = third)\n\
-         };\n",
+        &lus_testkit::program!("a_read_of_an_empty_cell_at_an_index_is_refused"),
     );
     assert!(out.text.contains("`buffer[..]`"), "{}", out.text);
 }
@@ -588,12 +423,7 @@ fn a_read_of_a_cell_stuck_on_its_array_names_the_array_and_no_case() {
     let out = fails(
         "a_read_of_a_cell_stuck_on_its_array_names_the_array_and_no_case",
         "LUS4005",
-        "public look = function (n: Natural, at: Pointer(Array(u64, n)), cells: ghost Array(u64, n), access: Access(at, cells),\n\
-         \x20                    j: u64, inside: j < n, full: Full(content_at(cells, j)))\n\
-         \x20   -> (got: u64, access: Access(at, _)) {\n\
-         \x20   back = at[j];\n\
-         \x20   (got = back)\n\
-         };\n",
+        &lus_testkit::program!("a_read_of_a_cell_stuck_on_its_array_names_the_array_and_no_case"),
     );
     assert!(out.text.contains("is stuck on `cells`"), "{}", out.text);
     assert!(!out.text.contains(".Nil"), "{}", out.text);
@@ -607,15 +437,7 @@ fn a_read_of_a_cell_stuck_on_its_array_names_the_array_and_no_case() {
 fn two_ranges_that_start_at_numbers_decided_equal_are_one_address() {
     let out = passes(
         "two_ranges_that_start_at_numbers_decided_equal_are_one_address",
-        "public same = function (n: Natural = _, a: Pointer(Array(u64, n)), k: Natural, c: Natural)\n\
-         \x20   -> Equal(at_offset(a, k + 1, count = c), at_offset(a, .Successor(k), count = c)) {\n\
-         \x20   _\n\
-         };\n\
-         public inner = function (n: Natural = _, a: Pointer(Array(u64, n)), k: Natural, c: Natural)\n\
-         \x20   -> Equal(at_offset(at_offset(a, k, count = sub(n, k)), 1, count = c), at_offset(a, .Successor(k), count = c)) {\n\
-         \x20   law = memory.offset_of_offset(a, k, sub(n, k), 1, c);\n\
-         \x20   _\n\
-         };\n",
+        &lus_testkit::program!("two_ranges_that_start_at_numbers_decided_equal_are_one_address"),
         &[],
     );
     assert!(out.dump.contains("cong("), "{}", out.dump);
@@ -628,32 +450,11 @@ fn two_ranges_that_start_at_numbers_nothing_relates_are_not_one_address() {
     let out = fails(
         "two_ranges_that_start_at_numbers_nothing_relates_are_not_one_address",
         "LUS3002",
-        "public same = function (n: Natural = _, a: Pointer(Array(u64, n)), k: Natural, j: Natural, c: Natural)\n\
-         \x20   -> Equal(at_offset(a, j, count = c), at_offset(a, k, count = c)) {\n\
-         \x20   _\n\
-         };\n",
+        &lus_testkit::program!(
+            "two_ranges_that_start_at_numbers_nothing_relates_are_not_one_address"
+        ),
     );
     assert!(out.text.contains("left = j, right = k"), "{}", out.text);
-}
-
-/// A function that writes `count` cells at indices nothing relates to `j`
-/// and then reads the cell at `j`: the read splits once on each write.
-fn writes_then_a_read(count: usize) -> String {
-    let mut binders = String::new();
-    let mut writes = String::new();
-    for at in 0..count {
-        binders.push_str(&format!("i{at}: u64, in{at}: i{at} < n, "));
-        writes.push_str(&format!("    mutable a[i{at}] = 0;\n"));
-    }
-    format!(
-        "public store = function (n: Natural, a: Pointer(Array(u64, n)), access: Access(a, [0; n]),\n\
-         \x20                     {binders}j: u64, inside: j < n)\n\
-         \x20   -> (got: u64, access: Access(a, _)) {{\n\
-         {writes}\
-         \x20   back = a[j];\n\
-         \x20   (got = back)\n\
-         }};\n"
-    )
 }
 
 /// A read over writes at indices that 3.1 decides neither equal to its own
@@ -663,7 +464,11 @@ fn writes_then_a_read(count: usize) -> String {
 /// checks it.
 #[test]
 fn a_read_over_eight_writes_at_undecided_indices_is_split_eight_times() {
-    let out = std_lib::run(&writes_then_a_read(8));
+    // `store` writes eight cells at indices nothing relates to `j`, and then
+    // reads the cell at `j`: the read splits once on each write.
+    let out = std_lib::run(&lus_testkit::program!(
+        "a_read_over_eight_writes_at_undecided_indices_is_split_eight_times"
+    ));
     assert!(out.codes.is_empty(), "{}", out.text);
     assert!(
         out.dump.contains("decide_natural_equal("),
@@ -680,7 +485,7 @@ fn a_read_that_needs_a_ninth_split_is_a_limit_of_the_compiler() {
     let out = fails(
         "a_read_that_needs_a_ninth_split_is_a_limit_of_the_compiler",
         "LUS9006",
-        &writes_then_a_read(9),
+        &lus_testkit::program!("a_read_that_needs_a_ninth_split_is_a_limit_of_the_compiler"),
     );
     assert!(out.text.contains("more than 8 splits"), "{}", out.text);
     assert!(
@@ -700,13 +505,7 @@ fn a_read_whose_side_of_a_split_is_not_full_shows_that_side() {
     let out = fails(
         "a_read_whose_side_of_a_split_is_not_full_shows_that_side",
         "LUS4008",
-        "public store = function (n: Natural, a: Pointer(Array(u64, n)), cells: ghost Array(u64, n), access: Access(a, cells),\n\
-         \x20                     i: u64, in_i: i < n, j: u64, in_j: j < n)\n\
-         \x20   -> (got: u64, access: Access(a, _)) {\n\
-         \x20   mutable a[i] = 0;\n\
-         \x20   back = a[j];\n\
-         \x20   (got = back)\n\
-         };\n",
+        &lus_testkit::program!("a_read_whose_side_of_a_split_is_not_full_shows_that_side"),
     );
     assert!(
         out.text.contains("where `natural(i) != natural(j)`"),
@@ -724,13 +523,7 @@ fn a_read_after_a_write_at_an_index_known_to_differ_is_not_split() {
     let out = fails(
         "a_read_after_a_write_at_an_index_known_to_differ_is_not_split",
         "LUS4005",
-        "public store = function (n: Natural, a: Pointer(Array(u64, n)), cells: ghost Array(u64, n), access: Access(a, cells),\n\
-         \x20                     i: u64, in_i: i < n, j: u64, in_j: j < n, apart: i != j)\n\
-         \x20   -> (got: u64, access: Access(a, _)) {\n\
-         \x20   mutable a[i] = 0;\n\
-         \x20   back = a[j];\n\
-         \x20   (got = back)\n\
-         };\n",
+        &lus_testkit::program!("a_read_after_a_write_at_an_index_known_to_differ_is_not_split"),
     );
     assert!(!out.text.contains("LUS4008"), "{}", out.text);
 }
@@ -741,18 +534,13 @@ fn a_read_after_a_write_at_an_index_known_to_differ_is_not_split() {
 /// the end of its cell. Each index reads its own cell.
 #[test]
 fn a_read_through_the_address_of_an_element_of_a_local_array() {
-    for (index, value) in [(0, 5), (1, 32)] {
+    for index in [0, 1] {
         let name = format!("a_read_through_the_address_of_element_{index}_of_a_local_array");
         let out = passes(
             &name,
-            &format!(
-                "public element = function () -> (got: u64, same: got == {value}) {{\n\
-                 \x20   cells: Array(u64, 2) = [5, 32];\n\
-                 \x20   p = cells[{index}].pointer;\n\
-                 \x20   x = p.dereference;\n\
-                 \x20   (got = x, same = .Reflexivity)\n\
-                 }};\n"
-            ),
+            &lus_testkit::program!(&format!(
+                "a_read_through_the_address_of_an_element_of_a_local_array_{index}"
+            )),
             &[],
         );
         assert!(out.dump.contains("as_cell(u64,"), "{}", out.dump);
@@ -768,13 +556,7 @@ fn a_read_through_the_address_of_an_element_of_a_local_array() {
 fn a_read_through_the_address_of_a_field_of_an_element() {
     let out = passes(
         "a_read_through_the_address_of_a_field_of_an_element",
-        "Pair = type { Pair(x: u64, y: u64) };\n\
-         public second = function () -> (got: u64, same: got == 4) {\n\
-         \x20   pairs: Array(Pair, 2) = [.Pair(x = 1, y = 2), .Pair(x = 3, y = 4)];\n\
-         \x20   p = pairs[1].y.pointer;\n\
-         \x20   v = p.dereference;\n\
-         \x20   (got = v, same = .Reflexivity)\n\
-         };\n",
+        &lus_testkit::program!("a_read_through_the_address_of_a_field_of_an_element"),
         &[],
     );
     assert!(out.dump.contains("as_cell(Pair,"), "{}", out.dump);
@@ -789,13 +571,9 @@ fn a_read_through_the_address_of_a_field_of_an_element() {
 fn a_read_at_an_index_equal_to_the_one_written_reads_what_was_written() {
     let out = passes(
         "a_read_at_an_index_equal_to_the_one_written_reads_what_was_written",
-        "plain = function (at: Pointer(Array(u64, 4)), cells: ghost Array(u64, 4), access: Access(at, cells),\n\
-         \x20                j: u64, k: u64, same: k == j, jj: natural(j) < 4, kk: natural(k) < 4)\n\
-         \x20   -> (got: u64, same_value: got == 7, access: Access(at, _)) {\n\
-         \x20   mutable at[j] = 7;\n\
-         \x20   v = at[k];\n\
-         \x20   (got = v, same_value = .Reflexivity)\n\
-         };\n",
+        &lus_testkit::program!(
+            "a_read_at_an_index_equal_to_the_one_written_reads_what_was_written"
+        ),
         &[],
     );
     assert!(
@@ -812,14 +590,9 @@ fn a_read_at_an_index_equal_to_the_one_written_reads_what_was_written() {
 fn a_read_at_a_field_equal_to_the_index_written_reads_what_was_written() {
     let out = passes(
         "a_read_at_a_field_equal_to_the_index_written_reads_what_was_written",
-        "Meta = type { Meta(count: u64) };\n\
-         field = function (at: Pointer(Array(u64, 4)), cells: ghost Array(u64, 4), access: Access(at, cells),\n\
-         \x20                held: Meta, count: u64, same: count == held.count, inside: natural(held.count) < 4)\n\
-         \x20   -> (got: u64, same_value: got == 7, access: Access(at, _)) {\n\
-         \x20   mutable at[count] = 7;\n\
-         \x20   v = at[held.count];\n\
-         \x20   (got = v, same_value = .Reflexivity)\n\
-         };\n",
+        &lus_testkit::program!(
+            "a_read_at_a_field_equal_to_the_index_written_reads_what_was_written"
+        ),
         &[],
     );
     assert!(
@@ -837,12 +610,7 @@ fn a_read_at_a_field_equal_to_the_index_written_reads_what_was_written() {
 fn the_address_of_a_cell_of_an_array_field_is_cut_from_its_record() {
     passes(
         "the_address_of_a_cell_of_an_array_field_is_cut_from_its_record",
-        "public Pair = free type { public Pair(first: u64, rest: Array(u64, 3)) };\n\
-         public third = function (p: Pointer(Pair), v: Pair, access: Access(p, .Initialized(v)))\n\
-         \x20   -> (got: u64, access: Access(p, .Initialized(v))) {\n\
-         \x20   at = p.rest[2].pointer;\n\
-         \x20   (got = at.dereference)\n\
-         };\n",
+        &lus_testkit::program!("the_address_of_a_cell_of_an_array_field_is_cut_from_its_record"),
         &[],
     );
 }
@@ -856,8 +624,9 @@ fn the_address_of_a_cell_of_an_array_field_is_cut_from_its_record() {
 fn a_cell_of_a_constant_array_of_arrays_is_read_at_an_index_that_runs() {
     passes(
         "a_cell_of_a_constant_array_of_arrays_is_read_at_an_index_that_runs",
-        "grid: Array(Array(u64, 2), 2) = [[1, 2], [3, 4]];\n\
-         public second = function (i: u64, inside: natural(i) < 2) -> u64 { grid[i][1] };\n",
+        &lus_testkit::program!(
+            "a_cell_of_a_constant_array_of_arrays_is_read_at_an_index_that_runs"
+        ),
         &[],
     );
 }
@@ -870,10 +639,7 @@ fn a_cell_of_a_constant_array_of_arrays_is_read_at_an_index_that_runs() {
 fn the_address_of_a_cell_of_an_array_field_of_a_constant_is_read() {
     passes(
         "the_address_of_a_cell_of_an_array_field_of_a_constant_is_read",
-        "public Pair = free type { public Pair(first: u64, rest: Array(u64, 3)) };\n\
-         pair: Pair = .Pair(first = 1, rest = [2, 3, 4]);\n\
-         public last = function () -> u64 { at = pair.rest[2].pointer; at.dereference };\n\
-         public nth = function (j: u64, inside: natural(j) < 3) -> u64 { at = pair.rest[j].pointer; at.dereference };\n",
+        &lus_testkit::program!("the_address_of_a_cell_of_an_array_field_of_a_constant_is_read"),
         &[],
     );
 }
@@ -886,11 +652,9 @@ fn the_address_of_a_cell_of_an_array_field_of_a_constant_is_read() {
 fn a_read_through_the_address_of_a_constant_in_a_branch_thaws_it_there() {
     passes(
         "a_read_through_the_address_of_a_constant_in_a_branch_thaws_it_there",
-        "table: Array(u64, 4) = [5, 6, 7, 8];\n\
-         public at_or_zero = function (i: u64) -> u64 {\n\
-         \x20   entry = table.pointer;\n\
-         \x20   match i < 4 { .Yes { entry[i] } .No { 0 } }\n\
-         };\n",
+        &lus_testkit::program!(
+            "a_read_through_the_address_of_a_constant_in_a_branch_thaws_it_there"
+        ),
         &[],
     );
 }
@@ -902,12 +666,7 @@ fn a_read_through_the_address_of_a_constant_in_a_branch_thaws_it_there() {
 fn the_address_of_a_cell_of_an_array_of_arrays_is_cut_twice() {
     passes(
         "the_address_of_a_cell_of_an_array_of_arrays_is_cut_twice",
-        "public corner = function (at: Pointer(Array(Array(u64, 2), 2)), v: Array(Array(u64, 2), 2),\n\
-         \x20                       access: Access(at, .Initialized(v)))\n\
-         \x20   -> (got: u64, access: Access(at, .Initialized(v))) {\n\
-         \x20   r = at[1][0].pointer;\n\
-         \x20   (got = r.dereference)\n\
-         };\n",
+        &lus_testkit::program!("the_address_of_a_cell_of_an_array_of_arrays_is_cut_twice"),
         &[],
     );
 }
@@ -921,19 +680,9 @@ fn the_address_of_a_cell_of_an_array_of_arrays_is_cut_twice() {
 /// long and says nothing a shorter case does not.
 #[test]
 fn three_addresses_into_an_array_of_arrays_are_written_and_read() {
-    let out = run("public In = type { public In(a: u64, b: u64) };\n\
-         public f = function () -> u64 {\n\
-         \x20   g: Array(Array(In, 3), 3) = [[.In(a = 1, b = 2); 3]; 3];\n\
-         \x20   r = g.pointer;\n\
-         \x20   c = r[2][1].b.pointer;\n\
-         \x20   d = r[0][2].a.pointer;\n\
-         \x20   e = r[1][1].pointer;\n\
-         \x20   mutable c.dereference = 5;\n\
-         \x20   mutable d.dereference = 6;\n\
-         \x20   x = e.dereference;\n\
-         \x20   mutable r[2][2].a = x.a;\n\
-         \x20   c.dereference\n\
-         };\n");
+    let out = run(&lus_testkit::program!(
+        "three_addresses_into_an_array_of_arrays_are_written_and_read"
+    ));
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
     assert!(!out.dump.contains("= apart("), "{}", out.dump);
@@ -947,26 +696,10 @@ fn three_addresses_into_an_array_of_arrays_are_written_and_read() {
 /// still no token at it, so no proof is asked of the two numbers.
 #[test]
 fn the_address_of_a_cell_of_an_array_of_arrays_in_a_record_is_read() {
-    let grid = "public Grid = free type { public Grid(a: u64, rows: Array(Array(u64, 2), 2)) };\n";
-    for text in [
-        "(exit, Exited) = std.effects;\n\
-         public main = function (host: Host(.Nil)) -> Exited {\n\
-         \x20   p: Grid = .Grid(a = 1, rows = [[1, 2], [3, 4]]);\n\
-         \x20   at = p.rows[1][0].pointer;\n\
-         \x20   w = at.dereference;\n\
-         \x20   match w == 3 { .Yes { exit(status = 0) } .No { exit(status = 1) } }\n\
-         };\n",
-        "public pair: Grid = .Grid(a = 1, rows = [[1, 2], [3, 4]]);\n\
-         public read = function () -> u64 {\n\
-         \x20   at = pair.rows[1][0].pointer;\n\
-         \x20   at.dereference\n\
-         };\n",
-        "public read = function (p: constant Grid) -> (value: u64) {\n\
-         \x20   at = p.rows[1][0].pointer;\n\
-         \x20   (value = at.dereference)\n\
-         };\n",
-    ] {
-        let out = run(&format!("{grid}{text}"));
+    for case in 1..=3 {
+        let out = run(&lus_testkit::program!(&format!(
+            "the_address_of_a_cell_of_an_array_of_arrays_in_a_record_is_read_case_{case}"
+        )));
         assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
         assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
     }
@@ -977,15 +710,9 @@ fn the_address_of_a_cell_of_an_array_of_arrays_in_a_record_is_read() {
 /// reading of 3.1, as 2.11 keeps them, and are never their cells.
 #[test]
 fn a_record_of_long_repeats_is_read_after_a_call_takes_it() {
-    let out = run(
-        "public Pair = (a: Array(u64, 3000), b: Array(u64, 3000));\n\
-         public external pair_sum: function (pair: Pair) -> u64;\n\
-         public f = function (n: u64) -> u64 {\n\
-         \x20   pair: Pair = (a = [3; 3000], b = [4; 3000]);\n\
-         \x20   s = pair_sum(pair);\n\
-         \x20   xor(a = s, b = pair.a[2999]).result\n\
-         };\n",
-    );
+    let out = run(&lus_testkit::program!(
+        "a_record_of_long_repeats_is_read_after_a_call_takes_it"
+    ));
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
 }
@@ -997,13 +724,7 @@ fn a_record_of_long_repeats_is_read_after_a_call_takes_it() {
 fn a_field_of_a_cell_of_an_array_field_is_cut_from_the_record() {
     passes(
         "a_field_of_a_cell_of_an_array_field_is_cut_from_the_record",
-        "public In = type { public In(a: u64, b: u64) };\n\
-         public S = type { public S(n: u64, items: Array(In, 3)) };\n\
-         public second = function (s: Pointer(S), v: S, access: Access(s, .Initialized(v)))\n\
-         \x20   -> (got: u64, access: Access(s, .Initialized(v))) {\n\
-         \x20   at = s.items[1].b.pointer;\n\
-         \x20   (got = at.dereference)\n\
-         };\n",
+        &lus_testkit::program!("a_field_of_a_cell_of_an_array_field_is_cut_from_the_record"),
         &[],
     );
 }

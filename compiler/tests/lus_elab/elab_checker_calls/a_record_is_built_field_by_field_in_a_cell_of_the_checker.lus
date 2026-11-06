@@ -1,0 +1,17 @@
+memory = std.memory;
+Header = type { Header(length: u64, kind: u64) };
+
+build = function () -> constant u64 {
+    heap = memory.checker_heap();
+    .Some(value = (at)) = memory.allocate(T = Header).made else {
+        .None { memory.close_checker_heap(); 0 }
+    };
+    mutable at.length = 4;
+    mutable at.kind = 3;
+    header = at.dereference;
+    memory.deallocate(at);
+    memory.close_checker_heap();
+    xor(a = header.length, b = header.kind).result
+};
+
+s = build();

@@ -1,0 +1,12 @@
+sum = function (
+    x: i8, y: i8,
+    x_low: -10 <= integer(x), x_high: integer(x) <= 10,
+    y_low: -10 <= integer(y), y_high: integer(y) <= 10,
+) -> i8 {
+    x + y
+};
+scaled = function (x: i32, low: -1000 <= integer(x), high: integer(x) <= 1000) -> i32 {
+    by = x * -5;
+    bound: -5000 <= integer(by) = _;
+    by
+};

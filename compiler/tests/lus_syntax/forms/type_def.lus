@@ -1,0 +1,6 @@
+Option = type (T: free Type) {
+    public None,
+    public Some(value: T),
+};
+Equal = ghost type (T: Type, a: T, b: T) { Reflexivity: Self(T, a, a) };
+Empty = type { };

@@ -1,0 +1,26 @@
+prophecy = std.prophecy;
+invariant = std.invariant;
+(Prophecy) = std.prophecy;
+(Name) = std.logical;
+(Pointer, Access) = std.memory;
+(ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
+first = ghost function (values: List(u64)) -> u64 {
+    match values {
+        .Nil { 0 }
+        .Prepend(head, _) { head }
+    }
+};
+
+kept = function (values: List(u64) = _, got: u64 = _, rest: List(u64) = _, told: values == .Prepend(got, rest))
+    -> first(values) == got {
+    .Reflexivity = told;
+    .Reflexivity
+};
+
+foresee = function (x: u64) -> (y: u64, will: ghost u64, same: will == y) {
+    (values = future) = prophecy.new(V = u64);
+    will: ghost u64 = first(future);
+    (same = said) = prophecy.resolve(value = x);
+    prophecy.end();
+    (y = x, will = will, same = kept(said))
+};

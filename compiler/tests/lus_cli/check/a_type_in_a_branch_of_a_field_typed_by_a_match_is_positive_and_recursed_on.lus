@@ -1,0 +1,16 @@
+Kind = free type { Leaf, Deep };
+Tree = type {
+    Tip,
+    Fork(kind: Kind, below: match kind { .Leaf { u64 } .Deep { Self } }),
+};
+depth = function (tree: Tree) -> Natural {
+    match tree {
+        .Tip { .Zero }
+        .Fork(kind, below) {
+            match kind {
+                .Leaf { .Successor(.Zero) }
+                .Deep { .Successor(self(below)) }
+            }
+        }
+    }
+};

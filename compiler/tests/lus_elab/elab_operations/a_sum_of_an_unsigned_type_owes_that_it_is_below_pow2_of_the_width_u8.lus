@@ -1,0 +1,2 @@
+public f = function (a: u8, b: u8, room: a + b < 256)
+    -> u8 { a + b };

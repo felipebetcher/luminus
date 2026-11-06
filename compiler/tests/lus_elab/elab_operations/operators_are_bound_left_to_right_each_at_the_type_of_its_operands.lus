@@ -1,0 +1,1 @@
+public f = function (a: i16, b: i16, c: i16) -> i16 { or(a = and(a, b).result, b = xor(a = c, b = 1).result).result };

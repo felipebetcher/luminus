@@ -1,0 +1,2 @@
+# harness: each program is read as std/a_goal_asked_in_place.lus, a module of the root std
+std=../../../../std

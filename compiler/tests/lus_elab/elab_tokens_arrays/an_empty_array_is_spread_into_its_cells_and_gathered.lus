@@ -1,0 +1,12 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public Handle = linear type { Handle(fd: u64) };
+public external look: function (at: Pointer(Array(Handle, 2)), access: Access(at, [.Uninitialized; 2])) -> (access);
+public both = function (state: Heap) -> (state) {
+    .Some(value = (at = buffer)) = memory.allocate(T = Array(Handle, 2)).made else {
+        .None { }
+    };
+    look(at = buffer);
+    memory.deallocate(at = buffer);
+};

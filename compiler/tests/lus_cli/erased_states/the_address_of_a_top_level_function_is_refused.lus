@@ -1,0 +1,7 @@
+(Pointer) = std.memory;
+
+double = function (n: u64) -> u64 { n };
+
+at = function (seed: u64) -> Pointer(u64) {
+    double.pointer
+};

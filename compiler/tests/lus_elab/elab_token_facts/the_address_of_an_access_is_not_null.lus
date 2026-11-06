@@ -1,0 +1,7 @@
+memory = std.memory;
+(Pointer, Access) = std.memory;
+public probe = function (T: Type, at: Pointer(T), x: ghost T, access: Access(at, x, part = _))
+    -> (fact: 0 < natural(memory.address(at)), access) {
+    fact: 0 < natural(memory.address(at)) = _;
+    (fact)
+};

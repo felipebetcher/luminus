@@ -1,0 +1,3 @@
+public g = function (x: u64) -> u64 {
+    apply(f = function (a: u64) -> u64 { twice(a, b = a) }, a = x)
+};

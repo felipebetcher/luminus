@@ -1,0 +1,12 @@
+(Natural, Equal, Flag) = std.prelude;
+(u64, work) = std.machine;
+(ThreadId, Name, Kind, Token, Held, Mask, Invariant, Opened, open, close, step, wrap, pass)
+    = std.invariant;
+(load, store, sequential_load, sequential_store) = std.atomic;
+(Prophecy, resolve) = std.prophecy;
+relay = tracked function (name: Name, thread: ThreadId, bound: Natural,
+    key: Opened(name, .Atomic, thread, bound))
+    -> (opened: Opened(name, .Atomic, thread, bound)) {
+    (opened = again) = pass(opened = key);
+    (opened = again)
+};

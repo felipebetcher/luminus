@@ -1,0 +1,17 @@
+(Pointer, Part, Access, size, align, Aligned) = std.memory;
+bytes = std.bytes;
+(Valid) = std.bytes;
+public external fill: function (n: Natural, at: Pointer(Array(Byte, n)), cells: ghost Array(Byte, n),
+                           access: Access(at, cells))
+    -> (values: ghost Array(Byte, n), access: Access(at, values));
+public external fill_word: function (at: Pointer(Array(Byte, size(u64))),
+                                cells: ghost Array(Byte, size(u64)), access: Access(at, cells))
+    -> (values: ghost Array(Byte, size(u64)), valid: Valid(u64, values),
+        kept: bytes.Kept(u64, values, 1), access: Access(at, values));
+public external peek: function (at: Pointer(u64), held: ghost u64, part: Part, access: Access(at, held, part))
+    -> (count: u64, access);
+Mode = ghost type { A, B };
+Gate = function (mode: Mode) -> ghost Type { match mode { .A { Unit } .B { Empty } } };
+public Item = type { One(mode: Mode, gate: Gate(mode), n: u64), Two(n: u64) };
+public sixteen = function (at: Pointer(Array(Byte, size(Item))))
+    -> Pointer(Array(Byte, 16)) { at };

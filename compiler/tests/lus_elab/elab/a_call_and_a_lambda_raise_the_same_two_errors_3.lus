@@ -1,0 +1,1 @@
+public n: Natural = id(x = one, U = Natural);

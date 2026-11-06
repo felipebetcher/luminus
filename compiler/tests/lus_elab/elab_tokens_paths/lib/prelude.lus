@@ -1,0 +1,6 @@
+public Natural = type { public Zero, public Successor(predecessor: Self) };
+public Unit = free type { public Unit };
+public Bool = free type { public False, public True };
+public Empty = type { };
+public Content = ghost type (T: Type) { public Uninitialized, public Initialized(value: T) };
+public Equal = type (T: Type = _, left: T, right: T) { public Reflexivity: Self(left, left) };

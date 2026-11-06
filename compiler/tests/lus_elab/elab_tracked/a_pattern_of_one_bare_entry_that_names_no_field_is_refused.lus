@@ -1,0 +1,3 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+pair = function (x: u64) -> (got: u64, same: got == x) { (got = x, same = .Reflexivity) };
+first = function (x: u64) -> u64 { (gto) = pair(x); x };

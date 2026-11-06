@@ -1,0 +1,5 @@
+f = function (p: (a: Natural, b: Natural)) -> Natural {
+    match p {
+        (a, b) { a }
+    }
+};

@@ -1,0 +1,6 @@
+public flip = function (b: Bit) -> Bit {
+    match b {
+        .off { .on }
+        .on { .off }
+    }
+};

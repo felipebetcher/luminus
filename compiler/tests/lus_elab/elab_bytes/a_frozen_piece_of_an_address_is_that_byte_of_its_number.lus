@@ -1,0 +1,24 @@
+(Pointer, Part, Access, size, align, Aligned) = std.memory;
+bytes = std.bytes;
+(Valid) = std.bytes;
+public external fill: function (n: Natural, at: Pointer(Array(Byte, n)), cells: ghost Array(Byte, n),
+                           access: Access(at, cells))
+    -> (values: ghost Array(Byte, n), access: Access(at, values));
+public external fill_word: function (at: Pointer(Array(Byte, size(u64))),
+                                cells: ghost Array(Byte, size(u64)), access: Access(at, cells))
+    -> (values: ghost Array(Byte, size(u64)), valid: Valid(u64, values),
+        kept: bytes.Kept(u64, values, 1), access: Access(at, values));
+public external peek: function (at: Pointer(u64), held: ghost u64, part: Part, access: Access(at, held, part))
+    -> (count: u64, access);
+(address) = std.memory;
+public low = function (slot: Pointer(Pointer(u64)), p: ghost Pointer(u64), access: Access(slot, p))
+    -> (values: List(u8),
+        byte: content_at(contents(bytes.numbers(values)), 0) == .Initialized(bytes.number(n = bytes.value(b = bytes.piece(p, 0)))),
+        number: bytes.value(b = bytes.piece(p, 0)) == rem(div(address(at = p), pow2(8 * 0)), 256),
+        long: length(bytes.numbers(values)) == 8,
+        access: Access(bytes.bytes_of(at = slot), contents(bytes.numbers(values)))) {
+    frozen = bytes.freeze_bytes(count = 8, at = bytes.bytes_of(at = slot));
+    byte = frozen.pieces(0, p, 0, .Reflexivity);
+    (values = frozen.values, byte = byte, number = bytes.value_piece(p, 0, _),
+     long = frozen.long)
+};

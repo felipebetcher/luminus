@@ -1,0 +1,19 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+threads = std.threads;
+(ThreadId, Mask) = std.invariant;
+(Blocking) = std.effects;
+Kept = function (thread: ThreadId) -> Type { (count: u64, mask: Mask(thread, .At(0))) };
+Back = function (thread: ThreadId, state: Kept(thread)) -> Type { u64 };
+start = function (
+    thread: ThreadId,
+    state: Kept(thread),
+    done: List(Event),
+    host: Host(done),
+    run: function (state: Kept(thread), t: ThreadId, done: List(Event), host: Host(done), root: Mask(t, .Top), may: Blocking)
+        -> (host: Host(append(_, done)), root, may, result: Back(thread, state)),
+) -> (host: Host(append(_, done)), made: Result(threads.Thread(Back(thread, state)), (back: Kept(thread), same: back == state))) {
+    (made) = threads.spawn(state, run);
+    (made)
+};

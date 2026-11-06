@@ -1,0 +1,40 @@
+(Pointer) = std.memory;
+public external Name: ghost Type;
+public Phase = ghost type { public Open, public Held, public Final };
+public external Cell: function (
+    at: Pointer(u64),
+    id: Name,
+    rule: function (value: u64) -> Phase,
+    value: u64,
+) -> tracked Type;
+public ReadModifyWrite = ghost type { public Add, public Sub };
+public read_modify_write_value = function (operation: ReadModifyWrite, value: Natural, by: Natural) -> Natural {
+    match operation {
+        .Add { value + by }
+        .Sub { sub(value, by) }
+    }
+};
+public ReadModifyWriteFits = function (operation: ReadModifyWrite, value: Natural, by: Natural) -> ghost Type {
+    match operation {
+        .Add { value + by < pow2(64) }
+        .Sub { by <= value }
+    }
+};
+public external read_modify_write: function (
+    at: Pointer(u64),
+    by: u64,
+    operation: constant ReadModifyWrite,
+    id: Name,
+    rule: function (value: u64) -> Phase,
+    value: ghost u64,
+    open: rule(value) == .Open,
+    count_rule_is_never_held: function (any: u64) -> rule(any) != .Held,
+    fits: ReadModifyWriteFits(operation, value, by),
+    cell: Cell(at, id, rule, value),
+) -> (
+    old: u64,
+    same: old == value,
+    new: ghost u64,
+    updated: new == read_modify_write_value(operation, value, by),
+    cell: Cell(at, id, rule, new),
+);

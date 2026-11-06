@@ -1,0 +1,3 @@
+f = function (e: Empty) -> Natural {
+    match e { }
+};

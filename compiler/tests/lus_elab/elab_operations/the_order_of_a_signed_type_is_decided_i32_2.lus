@@ -1,0 +1,2 @@
+public total = function (a: i32, b: i32, no_less: Not(integer(a) < integer(b)))
+    -> i32 { keep: integer(b) < integer(a) = _; a };

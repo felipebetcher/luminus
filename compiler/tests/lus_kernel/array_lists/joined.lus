@@ -1,0 +1,3 @@
+(Pointer, Access) = std.memory;
+external joined: function (n: Natural, cells: ghost Array(u64, n), m: Natural, a: ghost Array(u64, m),
+    at: Pointer(Array(u64, n + m))) -> (access: Access(at, append(cells, a)));

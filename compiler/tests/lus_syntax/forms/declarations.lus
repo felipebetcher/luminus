@@ -1,0 +1,5 @@
+public external u64: free Type;
+external exit: function (host: Pointer(Host), status: u64);
+public pow2: Natural = 18446744073709551616;
+g: ghost Type;
+x = "text";

@@ -1,0 +1,15 @@
+public quotient = function (o: Decision(Unit), v: u64) -> u64 {
+    match o { .Yes { v / 2 } .No { 0 } }
+};
+
+public remainder = function (o: Decision(Unit), v: u64) -> u64 {
+    match o { .Yes { v % 2 } .No { 0 } }
+};
+
+public wrapped = function (o: Decision(Unit), v: u64) -> u64 {
+    match o { .Yes { add_wrap(a = v, b = 2).sum } .No { 0 } }
+};
+
+public held = function (o: Option(u64)) -> u64 {
+    match o { .Some(value) { sub_wrap(a = value, b = 2).diff } .None { 0 } }
+};

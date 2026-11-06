@@ -1,0 +1,4 @@
+public narrow = function (x: u8) -> u8 {
+    limit = constant { 4000 + 96 };
+    match x < limit { .Yes { x } .No { limit } }
+};

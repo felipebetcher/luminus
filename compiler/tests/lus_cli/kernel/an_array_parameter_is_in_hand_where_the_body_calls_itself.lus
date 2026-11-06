@@ -1,0 +1,4 @@
+(Pointer) = std.memory;
+public pick = function (values: Array(u64, 4), k: u64) -> u64 {
+    match k == 0 { .Yes { values[0] } .No { self(values, k = 0) } }
+};

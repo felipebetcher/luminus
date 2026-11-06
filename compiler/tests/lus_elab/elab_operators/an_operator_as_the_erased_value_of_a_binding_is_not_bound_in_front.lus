@@ -1,0 +1,4 @@
+public good = function (a: u64) -> u64 {
+    p: ghost u64 = a + a;
+    a
+};

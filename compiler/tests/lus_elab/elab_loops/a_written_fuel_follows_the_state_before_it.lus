@@ -1,0 +1,6 @@
+public count_up = function (count: u64) -> u64 {
+    loop (i: u64 = 0, fuel = wf_nat(n = sub(count, i))) {
+        .Yes(proof = more) = i < count else { .No { i } };
+        self(i = i + 1, fuel = fuel.below(_))
+    }
+};

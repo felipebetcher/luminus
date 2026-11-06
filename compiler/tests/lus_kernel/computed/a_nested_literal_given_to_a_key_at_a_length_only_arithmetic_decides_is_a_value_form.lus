@@ -1,0 +1,9 @@
+(Pointer) = std.memory;
+
+pick = function (n: Natural, table: constant Array(Array(u32, n), 2), at: u64, in_range: at < n) -> u32 {
+    table[1][at]
+};
+
+use_it = function (n: Natural, two: n == 2, x: u32) -> u32 {
+    xor(a = x, b = pick(at = 1, n = n, table = [[1, 2], [3, 4]])).result
+};

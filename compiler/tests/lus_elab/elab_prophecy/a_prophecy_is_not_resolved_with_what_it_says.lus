@@ -1,0 +1,19 @@
+prophecy = std.prophecy;
+invariant = std.invariant;
+(Prophecy) = std.prophecy;
+(Name) = std.logical;
+(Pointer, Access) = std.memory;
+(ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
+first = ghost function (values: List(u64)) -> u64 {
+    match values {
+        .Nil { 0 }
+        .Prepend(head, _) { head }
+    }
+};
+
+f = function (x: u64) -> (y: u64) {
+    (values = future) = prophecy.new(V = u64);
+    (rest = later) = prophecy.resolve(value = first(future));
+    prophecy.end();
+    (y = x)
+};

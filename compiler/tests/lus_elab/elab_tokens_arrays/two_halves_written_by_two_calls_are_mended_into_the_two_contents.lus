@@ -1,0 +1,12 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public external clear: function (k: Natural, at: Pointer(Array(u64, k)), old: ghost Array(u64, k), access: Access(at, old))
+    -> (access: Access(at, [.Initialized(0); k]));
+public two_halves_sum_to_whole = function (buffer: Pointer(Array(u64, 4)), cells: ghost Array(u64, 4), access: Access(buffer, cells),
+                       left: Pointer(Array(u64, 2)), is_left: Equal(left, at_offset(buffer, 0, count = 2)),
+                       right: Pointer(Array(u64, 2)), is_right: Equal(right, at_offset(buffer, 2, count = 2)))
+    -> (access: Access(buffer, append([.Initialized(0); 2], [.Initialized(0); 2], T = Content(u64)))) {
+    clear(at = left);
+    clear(at = right);
+};

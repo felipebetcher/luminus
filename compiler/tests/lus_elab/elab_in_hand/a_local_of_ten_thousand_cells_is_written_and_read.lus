@@ -1,0 +1,8 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+bytes = std.bytes;
+public big = function () -> u64 {
+    xs: Array(u64, 10000) = [0; 10000];
+    mutable xs[5] = 3;
+    xs[5]
+};

@@ -1,0 +1,8 @@
+public signed = function (x: i8) -> i8 {
+    y: i8 = -7;
+    quotient = constant { y / 2 };
+    remainder = constant { y % 2 };
+    one: Equal(quotient, -3, T = i8) = .Reflexivity;
+    two: Equal(remainder, -1, T = i8) = .Reflexivity;
+    xor(a = quotient, b = x).result
+};

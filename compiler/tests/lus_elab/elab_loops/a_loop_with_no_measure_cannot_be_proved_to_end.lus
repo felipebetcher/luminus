@@ -1,0 +1,5 @@
+public spin = function (n: u64) -> u64 {
+    loop (n) {
+        self(n)
+    }
+};

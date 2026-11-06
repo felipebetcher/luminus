@@ -1,0 +1,15 @@
+
+T = free type (n: Nat) {
+    A(p: Nat): Self(p),
+    B: Self(.Zero),
+};
+
+W = free type (x: T(.Zero)) {
+    Wrap(t: T(.Zero)): Self(t),
+};
+
+get = function (v: W(.B)) -> T(.Zero) {
+    match v {
+        .Wrap(t) { t }
+    }
+};

@@ -1,0 +1,2 @@
+public f = function (a: i32, b: i32, low: 0 <= integer(b), high: integer(b) < 16)
+    -> i32 { shift_left(a, b).result };

@@ -1,0 +1,6 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+held = function (n: u64, token: Token) -> (token) {
+    loop (left: u64 = n, tokens: tracked List(Token) = .Prepend(token, .Nil)) unbounded {
+        self(left, tokens = tokens)
+    }
+};

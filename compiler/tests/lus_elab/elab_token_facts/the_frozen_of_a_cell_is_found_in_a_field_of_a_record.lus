@@ -1,0 +1,7 @@
+memory = std.memory;
+(Pointer, Access) = std.memory;
+public probe = function (at: Pointer(u64), x: ghost u64, y: ghost u64, p: memory.Part, kept: (pinned: memory.Frozen(at, y), count: u64), access: Access(at, x, part = p))
+    -> (fact: p < 1, access) {
+    fact: p < 1 = _;
+    (fact)
+};

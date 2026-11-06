@@ -1,0 +1,5 @@
+public f = function (a: i32, b: i32, same: a == b) -> i32 {
+    keep: integer(a) == integer(b) = _;
+    also: integer(a) <= integer(b) = _;
+    a
+};

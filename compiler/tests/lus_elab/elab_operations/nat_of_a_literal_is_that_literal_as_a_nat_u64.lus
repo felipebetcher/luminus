@@ -1,0 +1,2 @@
+public seven: u64 = 7;
+public same: natural(seven) == 7 = .Reflexivity;

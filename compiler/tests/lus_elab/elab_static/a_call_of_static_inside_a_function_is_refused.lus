@@ -1,0 +1,6 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public make = function () -> Pointer(u64) {
+    memory.static(value = 0, T = u64)
+};

@@ -1,0 +1,8 @@
+public count_up = function (upper: u64) -> u64 {
+    loop (lower: u64 = 0, upper) {
+        .Yes(proof = nonempty) = lower < upper else {
+            .No { lower }
+        };
+        self(lower = lower + 1, upper)
+    }
+};

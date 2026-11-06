@@ -1,0 +1,6 @@
+f = function (n: Natural) -> Natural {
+    match n {
+.Zero { .Zero }
+_ { .Zero }
+    }
+};

@@ -1,0 +1,3 @@
+public f = function (x: u64) -> (got: u64, other: u64) {
+    (got = x)
+};

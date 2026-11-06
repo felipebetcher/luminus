@@ -1,0 +1,11 @@
+(Natural, Equal, Objective) = std.prelude;
+(u64, natural_sum) = std.machine;
+(View, Token, Fact, In, ViewLe, At, at_elimination, at_step) = std.atomic;
+(Inside, family, apply, run, lemma, Sealed, Open) = std.atomic;
+sealed = tracked function (S: ghost Type, law: Sealed(S), v: View, w: View, p: S,
+    stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {
+    at_step(held = stamped, step = function (held = inner) {
+        again: S = p;
+        (given = inner)
+    });
+};

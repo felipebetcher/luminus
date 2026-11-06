@@ -1,0 +1,22 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public external seven: function (at: Pointer(u64), old: Content(u64), access: Access(at, old))
+    -> (access: Access(at, 7));
+public one = function (buffer: Pointer(Array(u64, 1)), c: Content(u64), access: Access(buffer, [c]))
+    -> (access: Access(buffer, [7])) {
+    seven(at = buffer[0].pointer);
+};
+public first = function (buffer: Pointer(Array(u64, 2)), cells: ghost Array(u64, 2), access: Access(buffer, cells))
+    -> (access: Access(buffer, update(cells, 0, 7))) {
+    seven(at = buffer[0].pointer);
+};
+public last = function (buffer: Pointer(Array(u64, 2)), c: Content(u64), d: Content(u64), access: Access(buffer, [c, d]))
+    -> (access: Access(buffer, [c, 7])) {
+    seven(at = buffer[1].pointer);
+};
+public only = function (buffer: Pointer(Array(u64, 1)), cells: ghost Array(u64, 1), access: Access(buffer, cells),
+                     i: u64, inside: natural(i) < 1)
+    -> (access: Access(buffer, update(cells, i, 7))) {
+    seven(at = buffer[i].pointer);
+};

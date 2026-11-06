@@ -2405,24 +2405,13 @@ fn kernel_refuses(name: &str, text: &str, names: &[&str]) -> Vec<(String, lus_ke
     answer
 }
 
-/// A program over the library that states the size of an `Option` of a
-/// record whose byte a proof bounds below.
-const SMALL: &str = "\
-(size) = std.memory;
-
-Small = type { public Small(n: u8, low: 3 <= natural(n)) };
-
-one = function () -> size(Option(Small)) == 1 { .Reflexivity };
-twice = function () -> size(Option(Option(Small))) == 1 { .Reflexivity };
-";
-
 #[test]
 fn the_library_s_le_bounds_a_byte_and_its_option_is_one_byte() {
     // `Small(n: u8, low: NaturalLessOrEqual(3, natural(n)))` holds `3 ..= 255`: `Option` of it
     // puts `.None` at 2, and `Option` of that at 1, each one byte (`lang.md`
     // section 5). The kernel lays it out by its own reading of `NaturalLessOrEqual`.
     assert_eq!(
-        kernel_refuses("small", SMALL, &["one", "twice"]),
+        kernel_refuses("small", &lus_testkit::program!("small"), &["one", "twice"]),
         Vec::new()
     );
 }

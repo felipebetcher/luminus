@@ -1,0 +1,5 @@
+(ThreadId, Mask, Opened, Invariant) = std.invariant;
+(Trade) = std.trade;
+(Name) = std.logical;
+(Event, Host) = std.effects;
+probe = function (t: ThreadId, n: Name) -> Type { Array((a: u64, m: ghost Mask(t, .At(1))), 4) };

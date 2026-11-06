@@ -1,0 +1,4 @@
+go = function (h: Holder) -> (first: Natural, second: Natural) {
+    mutable h.inner.first = four;
+    h.inner
+};

@@ -725,25 +725,10 @@ fn an_extern_of_a_file_of_the_program_named_like_one_of_the_library_is_its_own()
     let dir = scratch("own_memory");
     let app = dir.join("app");
     fs::create_dir_all(&app).unwrap_or_else(|error| panic!("cannot make the root: {error}"));
-    let files = [
-        (
-            "memory.lus",
-            "public external deallocate: function (x: u64) -> u64 = \"free\";\n",
-        ),
-        (
-            "main.lus",
-            "(Event, Host, exit, Exited) = std.effects;\n\
-             (deallocate) = app.memory;\n\
-             \n\
-             main = function (host: Host(.Nil)) -> Exited {\n    \
-                 exit(status = deallocate(x = 3))\n\
-             };\n",
-        ),
-    ];
-    for (name, text) in files {
-        fs::write(app.join(name), text)
-            .unwrap_or_else(|error| panic!("cannot write {name}: {error}"));
-    }
+    lus_testkit::copy_program!(
+        "an_extern_of_a_file_of_the_program_named_like_one_of_the_library_is_its_own",
+        &app
+    );
     let std = std_arg();
     let root = format!("app={}", app.to_string_lossy());
     let out = dir.join("own_memory").to_string_lossy().into_owned();
@@ -825,19 +810,10 @@ fn a_c_file_an_object_and_a_library_are_linked_in_the_order_given() {
     let library = lib.join("libarchived.a").to_string_lossy().into_owned();
     tool("ar", &["rcs", &library, &path("archived.o")]);
     tool("ar", &["rcs", &archive, &path("archived.o")]);
-    fs::write(
-        dir.join("main.lus"),
-        "(Event, Host) = std.effects;\n\n\
-         external from_source: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)));\n\
-         external from_object: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)));\n\
-         external from_library: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)));\n\n\
-         main = function (host: Host(.Nil)) -> (host: Host(_)) {\n    \
-             from_source();\n    \
-             from_object();\n    \
-             from_library();\n\
-         };\n",
-    )
-    .unwrap_or_else(|error| panic!("main.lus: {error}"));
+    lus_testkit::copy_program!(
+        "a_c_file_an_object_and_a_library_are_linked_in_the_order_given",
+        &dir
+    );
     let std = std_arg();
     let main = path("main.lus");
     let (source, object) = (path("source.c"), path("object.o"));

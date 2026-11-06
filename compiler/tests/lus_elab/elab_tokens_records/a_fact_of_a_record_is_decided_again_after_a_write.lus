@@ -1,0 +1,14 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public Point = type { Point(x: u64, y: u64) };
+public Counted = type {
+    Counted(count: u64, at: Pointer(u64), held: ghost u64, access: Access(at, held), ok: held == count),
+};
+public set = function (c: Pointer(Counted), old: ghost Counted, access: Access(c, old))
+    -> (after: ghost Counted, access: Access(c, after), same: after.count == 5) {
+    mutable c.count = 5;
+    at = c.at;
+    mutable at.dereference = 5;
+    (same = .Reflexivity)
+};

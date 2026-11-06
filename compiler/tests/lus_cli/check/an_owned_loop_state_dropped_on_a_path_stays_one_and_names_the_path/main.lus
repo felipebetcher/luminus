@@ -1,0 +1,8 @@
+public lost = function (b: linear Bit, c: Bit) -> Bit {
+    loop (b: linear Bit, n: Bit = c) unbounded {
+        match n {
+            .off { b }
+            .on { self(b = c, n = .off) }
+        }
+    }
+};

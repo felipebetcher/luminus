@@ -1,0 +1,3 @@
+public f = function (x: u64) -> u64 {
+    loop outer(x) unbounded { x }
+};

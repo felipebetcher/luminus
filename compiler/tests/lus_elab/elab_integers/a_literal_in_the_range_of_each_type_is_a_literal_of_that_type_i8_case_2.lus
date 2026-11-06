@@ -1,0 +1,2 @@
+public n: i8 = 127;
+public f = function () -> i8 { 127 };

@@ -1,0 +1,10 @@
+byte: natural(5, width = .Bits8) == 5 = .Reflexivity;
+short: natural(65535, width = .Bits16) == 65535 = .Reflexivity;
+word: natural(4294967295, width = .Bits32) == 4294967295 = .Reflexivity;
+long: natural(18446744073709551615, width = .Bits64) == 18446744073709551615 = .Reflexivity;
+minus: integer(-5, sign = .Signed, width = .Bits8) == -5 = .Reflexivity;
+lowest: integer(-9223372036854775808, sign = .Signed, width = .Bits64) == integer_low(.Bits64)
+    = .Reflexivity;
+plus: integer(7, sign = .Unsigned, width = .Bits16) == 7 = .Reflexivity;
+same: integer(7, sign = .Unsigned, width = .Bits16) == .NonNeg(natural(7, width = .Bits16))
+    = .Reflexivity;

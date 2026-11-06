@@ -1,0 +1,3 @@
+public id = function (T: Type, x: T) -> T { x };
+public first = ghost function (T: Type, n: Natural) -> Natural { n };
+public two = function (n: Natural) -> Natural { id(x = .successor(id(x = .successor(n)))) };

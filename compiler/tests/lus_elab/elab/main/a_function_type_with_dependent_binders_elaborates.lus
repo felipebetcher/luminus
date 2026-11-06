@@ -1,0 +1,2 @@
+public external ArrayList: function (T: Type, n: Natural) -> linear Type;
+public external head: function (T: Type, n: Natural, v: ArrayList(T, n)) -> T;

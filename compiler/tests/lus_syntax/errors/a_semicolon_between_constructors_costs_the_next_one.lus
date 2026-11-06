@@ -1,0 +1,6 @@
+Color = type {
+    Red;
+    Green,
+    Blue;
+};
+x = 1;

@@ -1,0 +1,7 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+bytes = std.bytes;
+public copy = function (xs: Array(u8, 4)) -> Array(u8, 4) {
+    ys: Array(u8, 4) = xs;
+    ys
+};

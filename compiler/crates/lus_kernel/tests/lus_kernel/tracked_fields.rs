@@ -139,27 +139,13 @@ fn in_the_program(store: &mut TermStore, signature: &Signature, name: GlobalId) 
     assert!(store.overwrite_shared(body, Term::Lam(written, inner), Origin::CHECKER));
 }
 
-/// `pick` binds the fields of a `Pair` held as `held` says, and states an
-/// equation of two calls through its field `f`.
-fn picking(held: &str) -> String {
-    format!(
-        "Tok = tracked type {{ Tok }};\n\
-         Pair = type {{ Pair(f: function (x: u64) -> u64, tok: Tok) }};\n\
-         pick = function (p: {held}Pair) -> (tok: Tok) {{\n\
-         \x20   .Pair(f, tok = tok) = p;\n\
-         \x20   same: f(x = 1) == f(x = 1) = .Reflexivity;\n\
-         \x20   (tok)\n\
-         }};\n"
-    )
-}
-
 #[test]
 fn a_call_through_a_field_of_a_value_held_tracked_is_a_term() {
     // `lang.md` 2.4: `f` is a field of class `free` of a value held `tracked`,
     // so it is held at `ghost`, and a call through it stands in a type.
-    let text = picking("tracked ");
+    let text = &lus_testkit::program!("a_call_through_a_field_of_a_value_held_tracked_is_a_term");
     assert_eq!(
-        kernel_says("tracked", &text, &["pick"], &|_, _, _| {}),
+        kernel_says("tracked", text, &["pick"], &|_, _, _| {}),
         Vec::new()
     );
 }
@@ -168,8 +154,9 @@ fn a_call_through_a_field_of_a_value_held_tracked_is_a_term() {
 fn a_call_through_a_field_of_a_value_in_the_program_is_no_term() {
     // `lang.md` 2.4, rule 6 of 1.3: out of a value in the program, `f` is in
     // the program, and a call through it stands in code only.
-    let text = picking("tracked ");
-    let refused = kernel_says("in-program", &text, &["pick"], &|store, signature, find| {
+    let text =
+        &lus_testkit::program!("a_call_through_a_field_of_a_value_in_the_program_is_no_term");
+    let refused = kernel_says("in-program", text, &["pick"], &|store, signature, find| {
         in_the_program(store, signature, find("pick"));
     });
     assert_eq!(refused, vec![("pick".to_string(), Why::Action)]);

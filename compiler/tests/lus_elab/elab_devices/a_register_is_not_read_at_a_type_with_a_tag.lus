@@ -1,0 +1,11 @@
+memory = std.memory;
+(Pointer, Part, Access) = std.memory;
+(Host, Text, puts) = std.effects;
+device = std.device;
+(Device) = std.device;
+public external UART0: Pointer(u64);
+public Shape = type { Dot, Line(length: u8) };
+public external SHAPE: Pointer(Shape);
+public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    shape = device.read(at = SHAPE).got;
+};

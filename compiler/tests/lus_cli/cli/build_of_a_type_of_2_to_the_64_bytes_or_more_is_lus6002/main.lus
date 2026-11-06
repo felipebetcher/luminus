@@ -1,0 +1,6 @@
+(Pointer) = std.memory;
+(Host) = std.effects;
+public R = type { public R(a: Array(Array(u64, 8589934592), 8589934592), b: u64) };
+public field = function (at: Pointer(R)) -> Pointer(u64) { at.b.pointer };
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+};

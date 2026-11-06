@@ -1,0 +1,5 @@
+public external Heap: linear Type;
+keep = function (a: Heap, b: Heap) -> (a: Heap, b: Heap) { (a, b) };
+bad = function (h: Heap) -> (a: Heap, b: Heap) {
+    loop (k = h) unbounded { keep(a = k, b = k) }
+};

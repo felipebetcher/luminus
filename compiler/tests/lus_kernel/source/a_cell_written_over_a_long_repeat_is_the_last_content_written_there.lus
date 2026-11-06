@@ -1,0 +1,27 @@
+memory = std.memory;
+(Pointer, Part, Access, Region, heap) = std.memory;
+(Keeper, Rack, Point, odd, plain) = std.shelf;
+public last = function (e: Content(u64), v: Content(u64), w: Content(u64))
+    -> content_at(update(update(replicate(1099511627776, e), 1099511627775, v), 1099511627775, w), 1099511627775) == w {
+    .Reflexivity
+};
+public other = function (e: Content(u64), v: Content(u64), w: Content(u64))
+    -> content_at(update(update(replicate(1099511627776, e), 1099511627775, v), 3, w), 1099511627775) == v {
+    .Reflexivity
+};
+public copy = function (e: Content(u64), v: Content(u64))
+    -> content_at(update(replicate(1099511627776, e), 1099511627775, v), 4) == e {
+    .Reflexivity
+};
+public past = function (e: Content(u64), v: Content(u64))
+    -> content_at(update(replicate(1099511627776, e), 1099511627775, v), 1099511627776) == .Uninitialized {
+    .Reflexivity
+};
+public long = function (e: Content(u64), v: Content(u64))
+    -> length(update(replicate(1099511627776, e), 1099511627775, v)) == 1099511627776 {
+    .Reflexivity
+};
+public full = function (e: u64)
+    -> contents(replicate(1099511627776, e)) == replicate(1099511627776, .Initialized(e)) {
+    .Reflexivity
+};

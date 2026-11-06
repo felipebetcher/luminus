@@ -1,0 +1,27 @@
+(Region, heap) = std.memory;
+public Shelf = type (T: free Type = _, items: List(T), id: Region = heap) {
+    public Shelf(count: u64, length_ok: count == length(items)),
+};
+public Keeper = free type (id: Region) {
+    public Keeper(State: tracked Type, touch: function (state: State, x: u64) -> (state, got: u64)),
+};
+public external Plain: tracked Type;
+public external plain_touch: function (state: Plain, x: u64) -> (state, got: u64);
+public plain: Keeper(heap) = .Keeper(touch = plain_touch);
+public external other: Region;
+public external Odd: tracked Type;
+public external odd_touch: function (state: Odd, x: u64) -> (state, got: u64);
+public odd: Keeper(other) = .Keeper(touch = odd_touch);
+public Rack = type (T: free Type = _, items: List(T), id: Region = _, K: Keeper(id) = plain) {
+    public Rack(count: u64),
+};
+public Seen = ghost type (T: Type = _, items: List(T)) { public Seen };
+public Tagged = type (T: free Type = _, items: List(T)) {
+    public Tagged(first: u64, seen: Seen(items)),
+};
+public Pool = type (id: Region = heap) { public Pool(size: u64) };
+public Stack = type (items: List(u64), id: Region = heap) { public Stack(depth: u64) };
+public Pair = type (a: Natural, b: Natural) { public Pair(sum: u64) };
+public Wrap = type (T: Type, n: Natural) { public Wrap(inside: u64) };
+public external stir: function (id: Region, K: constant Keeper(id), state: K.State, x: u64)
+    -> (state, got: u64);

@@ -1,0 +1,5 @@
+main = function (a: u64 = _, b: u64 = _, c: u64 = _, d: u64 = _, rest: List(u64) = _, more: List(u64) = _,
+                 h: List.Prepend(a, .Prepend(c, rest)) == List.Prepend(b, .Prepend(d, more)))
+    -> (heads: c == d, tails: rest == more) {
+    (_, _)
+};

@@ -1,0 +1,3 @@
+Decision = free type (P: ghost Type) { Yes(proof: P), No };
+List = ghost type (T: Type) { Nil, Prepend(head: T, tail: Self(T)) };
+Fd = linear type { Fd(raw: Region) };

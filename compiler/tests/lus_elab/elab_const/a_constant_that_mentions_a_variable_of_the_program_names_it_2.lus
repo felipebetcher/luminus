@@ -1,0 +1,2 @@
+(Event, Host, puts) = std.effects;
+public f = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), n: u64) { k: constant u64 = puts(text = "a"); (n = k) };

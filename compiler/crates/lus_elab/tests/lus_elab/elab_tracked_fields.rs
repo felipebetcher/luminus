@@ -8,13 +8,6 @@
 use crate::std_lib;
 use std_lib::{Out, run};
 
-/// A pair of a number and a token: in the program it is of class `linear`.
-fn pair(n: &str, text: &str) -> String {
-    format!(
-        "public external Tok: tracked Type;\npublic Pair = type {{ Pair(n: {n}, t: Tok) }};\n{text}"
-    )
-}
-
 fn accepted(text: &str) -> Out {
     let out = run(text);
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
@@ -26,14 +19,8 @@ fn accepted(text: &str) -> Out {
 /// mentions it.
 #[test]
 fn a_field_declared_many_of_a_value_held_tracked_mentions_what_it_is_given() {
-    accepted(&pair(
-        "u64",
-        "runs = function (k: linear u64, t: Tok) -> (k, p: tracked Pair) {\n\
-         \x20   (k, p = .Pair(n = k, t = t))\n\
-         };\n\
-         tracks = tracked function (k: linear u64, t: Tok) -> (k, p: Pair) {\n\
-         \x20   (k, p = .Pair(n = k, t = t))\n\
-         };\n",
+    accepted(&lus_testkit::program!(
+        "a_field_declared_many_of_a_value_held_tracked_mentions_what_it_is_given"
     ));
 }
 
@@ -42,12 +29,8 @@ fn a_field_declared_many_of_a_value_held_tracked_mentions_what_it_is_given() {
 /// refuses it with `Marks`.
 #[test]
 fn a_binding_written_tracked_holds_a_field_declared_many_at_zero() {
-    let out = run(&pair(
-        "u64",
-        "bound = function (k: linear u64, t: Tok) -> (k, p: tracked Pair) {\n\
-         \x20   p: tracked Pair = .Pair(n = k, t = t);\n\
-         \x20   (k, p = p)\n\
-         };\n",
+    let out = run(&lus_testkit::program!(
+        "a_binding_written_tracked_holds_a_field_declared_many_at_zero"
     ));
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
 }
@@ -56,11 +39,8 @@ fn a_binding_written_tracked_holds_a_field_declared_many_at_zero() {
 /// `k`: `k` is counted `free` there (`lang.md` 1.1).
 #[test]
 fn a_field_declared_many_of_a_value_in_the_program_copies_what_it_is_given() {
-    let out = run(&pair(
-        "u64",
-        "runs = function (k: linear u64, t: Tok) -> (k, p: Pair) {\n\
-         \x20   (k, p = .Pair(n = k, t = t))\n\
-         };\n",
+    let out = run(&lus_testkit::program!(
+        "a_field_declared_many_of_a_value_in_the_program_copies_what_it_is_given"
     ));
     assert_eq!(out.codes, vec!["LUS4001".to_string()], "{}", out.text);
     assert!(
@@ -74,15 +54,10 @@ fn a_field_declared_many_of_a_value_in_the_program_copies_what_it_is_given() {
 /// `k` is used there and in the result: twice.
 #[test]
 fn a_field_declared_one_of_a_value_held_tracked_uses_what_it_is_given() {
-    for text in [
-        "runs = function (k: linear u64, t: Tok) -> (k, p: tracked Pair) {\n\
-         \x20   (k, p = .Pair(n = k, t = t))\n\
-         };\n",
-        "tracks = tracked function (k: linear u64, t: Tok) -> (k, p: Pair) {\n\
-         \x20   (k, p = .Pair(n = k, t = t))\n\
-         };\n",
-    ] {
-        let out = run(&pair("linear u64", text));
+    for case in 1..=2 {
+        let out = run(&lus_testkit::program!(&format!(
+            "a_field_declared_one_of_a_value_held_tracked_uses_what_it_is_given_case_{case}"
+        )));
         assert_eq!(out.codes, vec!["LUS4001".to_string()], "{}", out.text);
         assert!(out.text.contains("is used more than once"), "{}", out.text);
     }

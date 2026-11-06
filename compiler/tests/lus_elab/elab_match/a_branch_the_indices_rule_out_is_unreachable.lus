@@ -1,0 +1,5 @@
+f = function (n: Natural, p: up(n) <= .Zero) -> Natural {
+    match p {
+        .LessOrEqualReflexive { n }
+    }
+};

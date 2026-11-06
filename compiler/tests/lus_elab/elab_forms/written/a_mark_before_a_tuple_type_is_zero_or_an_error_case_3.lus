@@ -1,0 +1,1 @@
+external f: function (p: linear (a: Heap, b: u64)) -> u64;

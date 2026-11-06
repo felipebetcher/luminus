@@ -1,0 +1,3 @@
+public g = function (x: u64) { };
+public f = function (x: u64) { g(x) };
+public h = function (n: Natural) { match n { .Zero { } .Successor(p) { } } };

@@ -1,0 +1,25 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public external peek: function (at: Pointer(u64), c: Content(u64), access: Access(at, c, part = _))
+    -> (value: u64, access);
+pick = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64, y: ghost u64,
+                 left: Access(first, x, part = _), right: Access(second, y, part = _),
+                 is_second: Decision(natural(x) < natural(y)))
+    -> (larger: Pointer(u64),
+        same: Equal(larger, match is_second { .Yes { second } .No { first } }),
+        left, right) {
+    match is_second {
+        .Yes { (larger = second, same = .Reflexivity) }
+        .No { (larger = first, same = .Reflexivity) }
+    }
+};
+public external decide: function (test: function (v: u64) -> u64, v: u64) -> Decision(v == 0);
+public larger = function (first: Pointer(u64), second: Pointer(u64), x: ghost u64, y: ghost u64,
+                      left: Access(first, x), right: Access(second, y), n: u64)
+    -> (value: u64, left, right) {
+    (value = got) = peek(at = match decide(test = function (v: u64) -> u64 { v }, v = n) {
+        .Yes { second } .No { first }
+    });
+    (value = got)
+};

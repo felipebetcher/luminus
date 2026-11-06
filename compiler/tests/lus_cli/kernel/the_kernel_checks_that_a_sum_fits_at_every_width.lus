@@ -1,0 +1,9 @@
+long = function (x: u64, y: u64, room: natural(x) + natural(y) < 100) -> u64 {
+    x + y
+};
+byte = function (x: u8, y: u8, room: natural(x) + natural(y) < 100) -> u8 {
+    x + y
+};
+gap = function (x: u64, y: u64, ordered: natural(y) <= natural(x)) -> u64 {
+    x - y
+};

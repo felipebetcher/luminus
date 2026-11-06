@@ -1,0 +1,7 @@
+NaturalLessOrEqual = type (m: Natural, n: Natural) {
+    LessOrEqualReflexive: Self(m, m),
+    LessOrEqualStep(k: Natural = _, rest: Self(m, k)): Self(m, .successor(k)),
+};
+refute = function (n: Natural, impossible: NaturalLessOrEqual(.successor(n), .zero), x: u64) -> u64 {
+    match impossible { }
+};

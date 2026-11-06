@@ -1,0 +1,10 @@
+(Unit, Natural) = std.prelude;
+(u64) = std.machine;
+(Token, Fact, Side, Pending, Released, Mask, fence, drop, bounded, fresh) = std.tokens;
+found = function (P: tracked Type, waiting: Pending(P)) -> (got: P) {
+    (got = out) = fence(order = .Left);
+    (got = out)
+};
+bound = tracked function (n: Natural, mask: Mask(n)) -> (mask) {
+    bounded();
+};

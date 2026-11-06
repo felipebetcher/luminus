@@ -1,0 +1,2 @@
+Fd = linear type { Fd(raw: u64) };
+Read = ghost function (state: Fd) -> Type { u64 };

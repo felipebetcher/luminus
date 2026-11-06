@@ -1,0 +1,5 @@
+public Natural = type { public Zero, public Successor(predecessor: Self) };
+public Equal = type (T: Type = _, left: T, right: T) { public Reflexivity: Self(left, left) };
+public Box = type (T: Type) { public Box(value: T) };
+public external Heap: linear Type;
+public external Region: ghost Type;

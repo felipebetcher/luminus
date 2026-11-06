@@ -1,0 +1,1 @@
+public f = function (items: List(u64), a: u64) -> u64 { mutable items[0] = a; a };

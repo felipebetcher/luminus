@@ -1,0 +1,22 @@
+memory = std.memory;
+(Pointer, Access) = std.memory;
+public Pair = type { public Pair(first: u64, second: u64) };
+at_cell = memory.at_cell;
+public touch = function (n: Natural, buffer: Pointer(Array(u64, n)), i: u64, inside: i < n,
+    c: Content(u64), access: Access(buffer[i].pointer, c)) -> (access) {
+    (access)
+};
+public caller = function () -> u64 {
+    pair: Array(u64, 2) = [3, 4];
+    touch(buffer = pair.pointer, i = 1, c = .Initialized(4));
+    pair[1]
+};
+public second = function (n: Natural, buffer: Pointer(Array(Pair, n)), i: u64, inside: i < n,
+    c: Content(u64), access: Access(buffer[i].second.pointer, c)) -> (access) {
+    (access)
+};
+public table: Array(u64, 4) = [1, 2, 3, 4];
+public named = function (i: u64, inside: natural(i) < 4)
+    -> (same: Equal(table[i].pointer, at_cell(table.pointer, i))) {
+    (same = .Reflexivity)
+};

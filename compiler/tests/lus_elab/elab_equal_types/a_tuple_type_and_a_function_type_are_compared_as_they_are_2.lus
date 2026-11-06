@@ -1,0 +1,5 @@
+public external take: function (f: function (n: Natural) -> Natural) -> u64;
+
+public probe = function (g: function (n: Natural) -> u64) -> u64 {
+    take(f = g)
+};

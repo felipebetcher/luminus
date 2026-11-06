@@ -1,0 +1,3015 @@
+// prelude.lus
+// Base types and lemmas that every other file assumes.
+//
+// This file and machine.lus are in scope in every file: their `public` names are
+// bare, below the file's own names.
+//
+// Every type has a class (lang.md 1.1): `free` is in the program and copied, `linear`
+// is in the program and used once, `tracked` is used once and has no bytes,
+// `ghost` exists only for the checker. A declared type writes its class. A `type`
+// has the class its fields give, or the class written before the word `type`.
+// A function whose result is of class `ghost` or is a type, and that takes nothing
+// used once, is erased: a lemma, a spec function or a type former. `nth`
+// returns a bare `T`, so it is written `ghost function` to be erased whatever `T`
+// is.
+//
+// A call of an erased function is positional. A parameter whose name occurs in
+// the type of a later parameter or in the result, bare or under a constructor
+// or a type, is implicit: the checker finds it, and the call names it when it
+// cannot. An occurrence under a defined function does not count: `index` in
+// `NaturalLess(index, length(items))` stays positional. A call of a function that runs
+// names its binders in the program, and its tokens and its erased binders are
+// found (lang.md 2.3).
+//
+// Every lemma here has a body. The only assumptions of the library are its
+// `external` declarations.
+
+// Unit has one value, which holds nothing. It is of class `ghost`, and `ghost` before
+// `type` says so of a type with no field: where a type is chosen by a `match`,
+// the branch that holds no token and no fact is Unit, and a binder of that
+// type takes nothing and gives nothing (lang.md 4.8, 4.10).
+public Unit = ghost type { public Unit };
+public Empty = type { };
+
+// Not(P) is the type of functions from a proof of P to the empty type.
+public Not = function (P: Type) -> Type {
+    function (proof: P) -> Empty
+};
+
+// An impossible branch: `absurd()`. The checker decides the `Empty` it needs
+// from the hypotheses in scope, which contradict each other (lang.md 2.6). It
+// runs, as a `match` with no branch does, and compiles to nothing.
+public absurd = function (T: Type, e: Empty) -> T { match e { } };
+
+// ---- Equality --------------------------------------------------------------
+
+// Eq is a claim (lang.md 1.5): two proofs of it are one value, and it
+// computes from the type of its sides, so two functions equal at every point
+// are equal. A `match` on a proof of it takes its branch where its two sides
+// are one, whatever the proof is.
+public Equal = proposition type (T: Type = _, left: T, right: T) {
+    public Reflexivity: Self(left, left),
+};
+
+public symmetry = function (T: Type = _, a: T = _, b: T = _, equal: a == b) -> b == a {
+    match equal {
+        .Reflexivity { .Reflexivity }
+    }
+};
+
+public transitivity = function (T: Type = _, a: T = _, b: T = _, c: T = _, ab: a == b, bc: b == c) -> a == c {
+    match bc {
+        .Reflexivity { ab }
+    }
+};
+
+// Apply a function to both sides. `f` occurs in the result only applied, where
+// unification cannot find it, so it is positional:
+// cong(function (n) { .Successor(n) }, eq).
+public congruence = function (
+    A: Type = _,
+    B: Type = _,
+    f: ghost function (x: A) -> B,
+    a: A = _,
+    b: A = _,
+    equal: a == b,
+) -> f(a) == f(b) {
+    match equal {
+        .Reflexivity { .Reflexivity }
+    }
+};
+
+// Transport: give `value` the type Family(to) using a proof that from = to.
+// Eq is a claim of one constructor and no field, so its `match` gives any
+// value (lang.md 1.3, rule 4) and its branch is cast along the proof: it is
+// `value` where `from` and `to` are one (lang.md 1.5). It compiles to
+// `value`.
+public cast = function (
+    T: Type,
+    from: ghost T,
+    to: ghost T,
+    Family: function (x: T) -> Type,
+    value: Family(from),
+    equal: from == to,
+) -> Family(to) {
+    match equal {
+        .Reflexivity { value }
+    }
+};
+
+// The same two under a function and a family that take a value as their
+// first binder: what they would capture of the scope around them is given
+// to them (lang.md 2.5). The checker writes these where a family it builds
+// would name what a lambda does not capture (lang.md 3.4).
+public congruence_with = function (
+    H: Type = _,
+    A: function (held: H) -> Type,
+    B: function (held: H) -> Type,
+    f: ghost function (held: H, x: A(held)) -> B(held),
+    held: ghost H,
+    a: A(held) = _,
+    b: A(held) = _,
+    equal: a == b,
+) -> f(held, a) == f(held, b) {
+    match equal {
+        .Reflexivity { .Reflexivity }
+    }
+};
+
+public cast_with = function (
+    H: Type,
+    T: function (held: H) -> Type,
+    Family: function (held: H, x: T(held)) -> Type,
+    held: ghost H,
+    from: ghost T(held),
+    to: ghost T(held),
+    value: Family(held, from),
+    equal: from == to,
+) -> Family(held, to) {
+    match equal {
+        .Reflexivity { value }
+    }
+};
+
+// ---- Option and decisions --------------------------------------------------
+// Option and Result have the class of what they hold: Option(u64) is copied,
+// Option(NaturalLess(a, b)) is erased, and an Option of a token is used once and is in
+// the program, since only its tag says which of the two it is (lang.md 2.4).
+// Dec and Maybe are of class `free` whatever they hold: their tag runs and their
+// proofs are erased.
+
+public Option = type (T: Type) {
+    public None,
+    public Some(value: T),
+};
+
+// A result that can fail. A function that gives up hands back what it was
+// given, because nothing here can be dropped.
+public Result = type (T: Type, E: Type) {
+    public Ok(value: T),
+    public Error(reason: E),
+};
+
+// A decision that runs about an erased proposition. Both fields are erased,
+// and `free` before `type` says that the tag runs: in the program Dec(P) is a
+// boolean whose meaning the checker remembers.
+public Decision = free type (P: ghost Type) {
+    public Yes(proof: P),
+    public No(refutation: Not(P)),
+};
+
+// A proof that a test that runs may give, or not. An Option of a proof is
+// erased with the proof, so a `match` that runs cannot take it apart. `free`
+// before `type` says that the tag runs, as it does for Dec. `.No` carries
+// nothing: the test failed, and that refutes nothing.
+public Maybe = free type (P: ghost Type) {
+    public Yes(proof: P),
+    public No,
+};
+
+// A yes or a no of the specification. It is of class `ghost`: a function to Bool
+// says something of an erased value, as Reads and Writes of atomic.lus say
+// what a memory order has in it, and a type chooses by a `match` on it. A test
+// that runs gives a Dec or a Maybe.
+public Bool = ghost type { public Yes, public No };
+
+// ---- Judgments on a type --------------------------------------------------
+// Splits(T) says that every token a T holds has a part, so that a T may be
+// held by two at once: an access to a cell of T is split by part only under it
+// (memory.lus). A hole fills it by looking at T.
+public external Splits: function (T: Type) -> ghost Type;
+
+// Objective(P) says that a P does not depend on what a thread has seen: what
+// one thread holds of it, any other thread holds as it is (lang.md 3.8). It is
+// what the content of an invariant that any thread opens has to be, and what
+// moves between two threads with no memory order (invariant.lus, atomic.lus).
+// A hole fills it by looking at P, as it fills Splits. `P: Type`: a lambda
+// that captures a variable whose type may be of class `ghost` asks it of that type
+// too (lang.md 2.5).
+public external Objective: function (P: Type) -> ghost Type;
+
+// Capturable(P) says that a P is objective held at `ghost`, as what a lambda
+// captures is: decided as Objective(P), except that a token counts as
+// objective, since held at `ghost` it is no resource and gives no fact (lang.md 2.5,
+// 3.8). It is the fact a lambda that captures a value of a type the judgment
+// does not decide asks of that type, and that a generic declaration takes for
+// it. Objective(P) gives it too.
+public external Capturable: function (P: Type) -> ghost Type;
+
+// NoMask(S) says that S mentions no Mask or Opened, which are never stored
+// (lang.md 4.8). It is what the state given to a thread, the
+// content of an invariant and the kept part of a trade have to be. A hole fills
+// it by looking at S, as it fills Splits.
+public external NoMask: function (S: Type) -> ghost Type;
+
+// ---- Natural numbers -------------------------------------------------------
+// Natural is the number the checker reasons with. It is of class `ghost`: it only ever
+// appears in erased positions. Machine integers live in machine.lus. It is
+// declared unary and the checker keeps closed values in binary, so `3` and
+// .Successor(.Successor(.Successor(.Zero))) are the same value.
+//
+// add, sub and half are the functions a hole `_` interprets (lang.md 3.1), with
+// div and rem by a literal, and pow2 at a closed width is a closed number to
+// it. The lemmas about NaturalLessOrEqual below are proved by hand. New code writes `_`.
+
+public Natural = type {
+    public Zero,
+    public Successor(predecessor: Self),
+};
+
+public natural_sum = function (a: Natural, b: Natural) -> Natural {
+    match a {
+        .Zero { b }
+        .Successor(a1) { .Successor(self(a1, b)) }
+    }
+};
+
+// Truncated subtraction: sub(a, b) = 0 when b > a. Recursion is on b, so
+// sub(n, .Zero) reduces to n by computation alone.
+public truncated_difference = function (a: Natural, b: Natural) -> Natural {
+    match b {
+        .Zero { a }
+        .Successor(b1) {
+            match a {
+                .Zero { .Zero }
+                .Successor(a1) { self(a1, b1) }
+            }
+        }
+    }
+};
+
+// n / 2, rounded down. Recursion is two steps at a time.
+public half = function (n: Natural) -> Natural {
+    match n {
+        .Zero { .Zero }
+        .Successor(n1) {
+            match n1 {
+                .Zero { .Zero }
+                .Successor(n2) { .Successor(self(n2)) }
+            }
+        }
+    }
+};
+
+// 2 to the power w: one past the largest value of an unsigned integer of width
+// w. `w` occurs nowhere else, so it is positional: pow2(64). On a closed width
+// the checker computes it in binary, so pow2(64) is the literal
+// 18446744073709551616 (lang.md 2.11).
+public power_of_two = function (w: Natural) -> Natural {
+    match w {
+        .Zero { 1 }
+        .Successor(w1) { self(w1) + self(w1) }
+    }
+};
+
+// The product. It is the spec of `*`, and a product of two numbers that are
+// not closed is an atom to a hole (lang.md 3.1).
+public natural_product = function (a: Natural, b: Natural) -> Natural {
+    match a {
+        .Zero { .Zero }
+        .Successor(a1) { b + self(a1, b) }
+    }
+};
+
+// One step of a division by d + 1 for each unit of `a`. `u` counts down from
+// `d`, and each time it is at zero one more quotient is counted and it starts
+// again. quotient_count gives the quotients counted, and remainder_count what `u` is at
+// the end: `d` less the remainder.
+quotient_count = function (a: Natural, d: Natural, q: Natural, u: Natural) -> Natural {
+    match a {
+        .Zero { q }
+        .Successor(a1) {
+            match u {
+                .Zero { self(a1, d, .Successor(q), d) }
+                .Successor(u1) { self(a1, d, q, u1) }
+            }
+        }
+    }
+};
+
+remainder_count = function (a: Natural, d: Natural, u: Natural) -> Natural {
+    match a {
+        .Zero { u }
+        .Successor(a1) {
+            match u {
+                .Zero { self(a1, d, d) }
+                .Successor(u1) { self(a1, d, u1) }
+            }
+        }
+    }
+};
+
+// The quotient, rounded down, and the remainder. Both are total: div(a, 0) is
+// 0 and rem(a, 0) is `a`. What divides on the machine owes that the divisor is
+// not zero (machine.lus).
+public natural_total_quotient = function (a: Natural, b: Natural) -> Natural {
+    match b {
+        .Zero { .Zero }
+        .Successor(d) { quotient_count(a, d, .Zero, d) }
+    }
+};
+
+public natural_total_remainder = function (a: Natural, b: Natural) -> Natural {
+    match b {
+        .Zero { a }
+        .Successor(d) { truncated_difference(d, remainder_count(a, d, d)) }
+    }
+};
+
+// The three operations on bits, and one of them on two bits: `a` and `b` are 0
+// or 1.
+public Bitwise = type { public And, public Or, public Xor };
+
+bit = function (operation: Bitwise, a: Natural, b: Natural) -> Natural {
+    match operation {
+        .And {
+            match a {
+                .Zero { .Zero }
+                .Successor(_) { b }
+            }
+        }
+        .Or {
+            match a {
+                .Zero { b }
+                .Successor(_) { 1 }
+            }
+        }
+        .Xor {
+            match a {
+                .Zero { b }
+                .Successor(_) { truncated_difference(1, b) }
+            }
+        }
+    }
+};
+
+// The operation on the low `w` bits of two numbers, bit by bit. It is the spec
+// of `&`, `|` and `^`. It is an atom to a hole: what a program needs of it is
+// a lemma.
+public bitwise = function (operation: Bitwise, w: Natural, a: Natural, b: Natural) -> Natural {
+    match w {
+        .Zero { .Zero }
+        .Successor(w1) {
+            rest = self(operation, w1, half(a), half(b));
+            bit(operation, natural_total_remainder(a, 2), natural_total_remainder(b, 2)) + { rest + rest }
+        }
+    }
+};
+
+// The lesser and the greater of two numbers, the spec of `machine_integer_minimum` and `machine_integer_maximum` on an
+// unsigned type. Each is a truncated difference, which a hole reads.
+public natural_minimum = function (a: Natural, b: Natural) -> Natural {
+    truncated_difference(a, truncated_difference(a, b))
+};
+
+public natural_maximum = function (a: Natural, b: Natural) -> Natural {
+    b + truncated_difference(a, b)
+};
+
+// The functions on the bits of `n` below look at `n` before anything else.
+// Where `n` is not closed each is stuck, an atom to a hole: what a program
+// needs of it is a lemma. On closed numbers each computes.
+
+// How many of the low `w` bits of `n` are ones. It is the spec of `count_ones`.
+public ones = function (w: Natural, n: Natural) -> Natural {
+    match n {
+        .Zero { .Zero }
+        .Successor(_) {
+            match w {
+                .Zero { .Zero }
+                .Successor(w1) { natural_total_remainder(n, 2) + self(w1, half(n)) }
+            }
+        }
+    }
+};
+
+// How many zeros stand above the highest one of `n`, below pow2(w): `w` when
+// `n` is zero. It is the spec of `count_leading_zeros`.
+public leading_zeros = function (w: Natural, n: Natural) -> Natural {
+    match n {
+        .Zero { w }
+        .Successor(_) {
+            match w {
+                .Zero { .Zero }
+                .Successor(w1) {
+                    match natural_total_quotient(n, power_of_two(w1)) {
+                        .Zero { .Successor(self(w1, n)) }
+                        .Successor(_) { .Zero }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// How many zeros stand below the lowest one of the low `w` bits of `n`: `w`
+// when they are all zeros. It is the spec of `count_trailing_zeros`.
+public trailing_zeros = function (w: Natural, n: Natural) -> Natural {
+    match n {
+        .Zero { w }
+        .Successor(_) {
+            match w {
+                .Zero { .Zero }
+                .Successor(w1) {
+                    match natural_total_remainder(n, 2) {
+                        .Zero { .Successor(self(w1, half(n))) }
+                        .Successor(_) { .Zero }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// The low `k` digits of `n` in base pow2(d), in the other order: the lowest
+// digit is the highest. It is the spec of `swap_bytes`, by digits of 8 bits, and
+// of `reverse_bits`, by digits of one.
+public reverse_digits = function (d: Natural, k: Natural, n: Natural) -> Natural {
+    match n {
+        .Zero { .Zero }
+        .Successor(_) {
+            match k {
+                .Zero { .Zero }
+                .Successor(k1) {
+                    natural_total_remainder(n, power_of_two(d)) * power_of_two(d * k1) + self(d, k1, natural_total_quotient(n, power_of_two(d)))
+                }
+            }
+        }
+    }
+};
+
+// `n`, below pow2(w), turned left by `s`, at most `w`: its low w - s bits go
+// up by `s`, and its high `s` bits come down to the bottom. It is the spec of
+// `rotate_left` and `rotate_right`. It takes nothing apart, so a hole reads it
+// through its body: by a closed `s` it is sums of quotients by literals.
+public rotation = function (w: Natural, s: Natural, n: Natural) -> Natural {
+    natural_total_remainder(n, power_of_two(truncated_difference(w, s))) * power_of_two(s) + natural_total_quotient(n, power_of_two(truncated_difference(w, s)))
+};
+
+// NaturalLessOrEqual(m, n): m <= n. `m` is a parameter (same in every constructor), `n` an index.
+public NaturalLessOrEqual = type (m: Natural, n: Natural) {
+    public LessOrEqualReflexive: Self(m, m),
+    public LessOrEqualStep(k: Natural = _, rest: Self(m, k)): Self(m, .Successor(k)),
+};
+
+// NaturalLess(m, n): m < n, defined as m + 1 <= n.
+public NaturalLess = function (m: Natural, n: Natural) -> Type {
+    .Successor(m) <= n
+};
+
+// What `a - b`, `a / b` and `a % b` stand for where a `Natural` is expected
+// (lang.md 2.12). Each owes what the machine's owes and keeps the proof in its
+// term: `b <= a`, and a divisor that is not zero. Each computes as `truncated_difference`,
+// `natural_total_quotient` and `natural_total_remainder`, which are total and are called by name.
+public natural_difference = function (a: Natural, b: Natural, fits: b <= a) -> Natural {
+    truncated_difference(a, b)
+};
+
+public natural_quotient = function (a: Natural, b: Natural, nonzero: b != 0) -> Natural {
+    natural_total_quotient(a, b)
+};
+
+public natural_remainder = function (a: Natural, b: Natural, nonzero: b != 0) -> Natural {
+    natural_total_remainder(a, b)
+};
+
+public zero_is_at_most_every_natural = function (n: Natural) -> .Zero <= n {
+    match n {
+        .Zero { .LessOrEqualReflexive }
+        .Successor(predecessor) { .LessOrEqualStep(self()) }
+    }
+};
+
+public successor_keeps_less_or_equal = function (m: Natural, n: Natural, less_or_equal: m <= n) -> NaturalLessOrEqual(.Successor(m), .Successor(n)) {
+    match less_or_equal {
+        .LessOrEqualReflexive { .LessOrEqualReflexive }
+        .LessOrEqualStep(rest) { .LessOrEqualStep(self(rest)) }
+    }
+};
+
+public natural_less_or_equal_is_transitive = function (a: Natural, b: Natural, c: Natural, ab: a <= b, bc: b <= c) -> a <= c {
+    match bc {
+        .LessOrEqualReflexive { ab }
+        .LessOrEqualStep(rest) { .LessOrEqualStep(self(ab, rest)) }
+    }
+};
+
+public dropping_successor_keeps_less_or_equal = function (m: Natural, n: Natural, less_or_equal: .Successor(m) <= n) -> m <= n {
+    match less_or_equal {
+        .LessOrEqualReflexive { .LessOrEqualStep(.LessOrEqualReflexive) }
+        .LessOrEqualStep(rest) { .LessOrEqualStep(self(rest)) }
+    }
+};
+
+public predecessor_keeps_less_or_equal = function (m: Natural, n: Natural, less_or_equal: NaturalLessOrEqual(.Successor(m), .Successor(n))) -> m <= n {
+    match less_or_equal {
+        .LessOrEqualReflexive { .LessOrEqualReflexive }
+        .LessOrEqualStep(rest) { dropping_successor_keeps_less_or_equal(rest) }
+    }
+};
+
+// `a` and `b` occur only under NaturalLess, a defined function, so they are positional:
+// predecessor_keeps_less(_, _, lt) lets unification find them.
+public predecessor_keeps_less = function (a: Natural, b: Natural, less: NaturalLess(.Successor(a), .Successor(b))) -> a < b {
+    predecessor_keeps_less_or_equal(less)
+};
+
+// a < b and b < c give a + 1 < c.
+public less_chain_gives_successor_less = function (a: Natural, b: Natural, c: Natural, ab: a < b, bc: b < c)
+    -> .Successor(a) < c {
+    natural_less_or_equal_is_transitive(successor_keeps_less_or_equal(ab), bc)
+};
+
+// a < b and s = a + 1 give s <= b.
+public less_gives_successor_less_or_equal = function (a: Natural, b: Natural, s: Natural, less: a < b, equal: s == .Successor(a)) -> s <= b {
+    match equal {
+        .Reflexivity { less }
+    }
+};
+
+// With len < cap, cap - len is one more than cap - (len + 1).
+public difference_with_successor_is_one_less = function (count: Natural, capacity: Natural, has_room: count < capacity)
+    -> truncated_difference(capacity, count) == .Successor(truncated_difference(capacity, .Successor(count))) {
+    match count {
+        .Zero {
+            match capacity {
+                .Zero { match has_room { } }
+                .Successor(cap1) { .Reflexivity }
+            }
+        }
+        .Successor(len1) {
+            match capacity {
+                .Zero { match has_room { } }
+                .Successor(cap1) { self(len1, cap1, predecessor_keeps_less_or_equal(has_room)) }
+            }
+        }
+    }
+};
+
+// The ones of `w` bits are at most `w`.
+public ones_are_at_most_width = function (w: Natural, n: Natural) -> ones(w, n) <= w {
+    match n {
+        .Zero { zero_is_at_most_every_natural() }
+        .Successor(m) {
+            match w {
+                .Zero { .LessOrEqualReflexive }
+                .Successor(w1) {
+                    rest: ones(w1, half(n)) <= w1 = self(half(n), w = w1);
+                    _
+                }
+            }
+        }
+    }
+};
+
+// A number that is not zero has fewer leading zeros than one more than `w`
+// bits: what makes `count_leading_zeros` of it a count of a shift. In each branch on the
+// quotient `leading_zeros` takes apart, `step` says what it gives there.
+public leading_zeros_are_below_width = function (w: Natural, n: Natural, some: n != 0)
+    -> leading_zeros(.Successor(w), n) < .Successor(w) {
+    match n {
+        .Zero { absurd(e = some(.Reflexivity)) }
+        .Successor(m) {
+            match natural_total_quotient(n, power_of_two(w)) {
+                .Zero {
+                    quotient: natural_total_quotient(n, power_of_two(w)) == Natural.Zero = _;
+                    step: leading_zeros(.Successor(w), n) == .Successor(leading_zeros(w, n)) = congruence(
+                        function (d: Natural) -> Natural {
+                            match d {
+                                .Zero { Natural.Successor(leading_zeros(w, n)) }
+                                .Successor(_) { Natural.Zero }
+                            }
+                        },
+                        quotient,
+                    );
+                    match w {
+                        .Zero { absurd() }
+                        .Successor(v) {
+                            below: leading_zeros(w, n) < w = self(v, n, some);
+                            _
+                        }
+                    }
+                }
+                .Successor(k) {
+                    quotient: natural_total_quotient(n, power_of_two(w)) == .Successor(k) = _;
+                    step: leading_zeros(.Successor(w), n) == Natural.Zero = congruence(
+                        function (d: Natural) -> Natural {
+                            match d {
+                                .Zero { Natural.Successor(leading_zeros(w, n)) }
+                                .Successor(_) { Natural.Zero }
+                            }
+                        },
+                        quotient,
+                    );
+                    _
+                }
+            }
+        }
+    }
+};
+
+// A number below pow2(.Successor(w)) that is not zero has fewer trailing zeros
+// than one more than `w` bits.
+public trailing_zeros_are_below_width = function (
+    w: Natural,
+    n: Natural,
+    some: n != 0,
+    fits: n < power_of_two(.Successor(w)),
+) -> trailing_zeros(.Successor(w), n) < .Successor(w) {
+    match n {
+        .Zero { absurd(e = some(.Reflexivity)) }
+        .Successor(m) {
+            match natural_total_remainder(n, 2) {
+                .Zero {
+                    low: natural_total_remainder(n, 2) == Natural.Zero = _;
+                    step: trailing_zeros(.Successor(w), n) == .Successor(trailing_zeros(w, half(n))) = congruence(
+                        function (d: Natural) -> Natural {
+                            match d {
+                                .Zero { Natural.Successor(trailing_zeros(w, half(n))) }
+                                .Successor(_) { Natural.Zero }
+                            }
+                        },
+                        low,
+                    );
+                    match w {
+                        .Zero { absurd() }
+                        .Successor(v) {
+                            below: trailing_zeros(w, half(n)) < w = self(v, half(n), _, _);
+                            _
+                        }
+                    }
+                }
+                .Successor(k) {
+                    low: natural_total_remainder(n, 2) == .Successor(k) = _;
+                    step: trailing_zeros(.Successor(w), n) == Natural.Zero = congruence(
+                        function (d: Natural) -> Natural {
+                            match d {
+                                .Zero { Natural.Successor(trailing_zeros(w, half(n))) }
+                                .Successor(_) { Natural.Zero }
+                            }
+                        },
+                        low,
+                    );
+                    _
+                }
+            }
+        }
+    }
+};
+
+// A decision about a and b is one about their successors.
+equal_successor = ghost function (a: Natural = _, b: Natural = _, known: Decision(a == b)) -> Decision(Natural.Successor(a) == Natural.Successor(b)) {
+    match known {
+        .Yes(proof = same) { .Yes }
+        .No(refutation = differ) { .No(refutation = function (same) { absurd() }) }
+    }
+};
+
+// Whether two numbers are equal. Recursion is on a; each `absurd()` and each
+// proof left out is decided from the equations of the branches (lang.md 3.1).
+// The steps of the contents split on an equality of two indices with it
+// (lang.md 3.1).
+public decide_natural_equal = ghost function (a: Natural = _, b: Natural = _) -> Decision(a == b) {
+    match a {
+        .Zero {
+            match b {
+                .Zero { .Yes(proof = .Reflexivity) }
+                .Successor(b1) { .No(refutation = function (same) { absurd() }) }
+            }
+        }
+        .Successor(a1) {
+            match b {
+                .Zero { .No(refutation = function (same) { absurd() }) }
+                .Successor(b1) { equal_successor(self(a = a1, b = b1)) }
+            }
+        }
+    }
+};
+
+// ---- Products and quotients -----------------------------------------------
+// The laws of `natural_product`, `natural_total_quotient` and `natural_total_remainder` that a hole does not decide: a product
+// of two numbers that are not closed is an atom to it (lang.md 3.1), so a
+// proof over products names one of these and the hole reads the equation.
+
+public product_by_successor_adds_factor = function (a: Natural, b: Natural) -> a * .Successor(b) == a + a * b {
+    match a {
+        .Zero { .Reflexivity }
+        .Successor(a1) {
+            rest = self(a1, b);
+            _
+        }
+    }
+};
+
+public natural_product_is_commutative = function (a: Natural, b: Natural) -> a * b == b * a {
+    match a {
+        .Zero { _ }
+        .Successor(a1) {
+            rest = self(a1, b);
+            step = product_by_successor_adds_factor(b, a1);
+            _
+        }
+    }
+};
+
+public natural_product_distributes_over_left_sum = function (a: Natural, b: Natural, c: Natural) -> { a + b } * c == a * c + b * c {
+    match a {
+        .Zero { .Reflexivity }
+        .Successor(a1) {
+            rest = self(a1, b, c);
+            _
+        }
+    }
+};
+
+public natural_product_distributes_over_right_sum = function (a: Natural, b: Natural, c: Natural) -> a * { b + c } == a * b + a * c {
+    one = natural_product_is_commutative(a, b + c);
+    two = natural_product_distributes_over_left_sum(b, c, a);
+    three = natural_product_is_commutative(b, a);
+    four = natural_product_is_commutative(c, a);
+    _
+};
+
+public natural_product_is_associative = function (a: Natural, b: Natural, c: Natural) -> a * b * c == a * { b * c } {
+    match a {
+        .Zero { .Reflexivity }
+        .Successor(a1) {
+            rest = self(a1, b, c);
+            step = natural_product_distributes_over_left_sum(b, a1 * b, c);
+            _
+        }
+    }
+};
+
+// (ab)(cd) = (ac)(bd).
+public natural_product_swaps_middle_factors = function (a: Natural, b: Natural, c: Natural, d: Natural) -> a * b * { c * d } == a * c * { b * d } {
+    one = natural_product_is_associative(a, b, c * d);
+    two = natural_product_is_associative(b, c, d);
+    three = congruence(function (k) { k * d }, natural_product_is_commutative(b, c));
+    four = natural_product_is_associative(c, b, d);
+    five = natural_product_is_associative(a, c, b * d);
+    six = congruence(function (k) { a * k }, transitivity(symmetry(two), transitivity(three, four)));
+    transitivity(one, transitivity(six, symmetry(five)))
+};
+
+// A product by more grows with it.
+public natural_product_keeps_less_or_equal = function (a: Natural, b: Natural, c: Natural, less_or_equal: a <= b) -> a * c <= b * c {
+    match less_or_equal {
+        .LessOrEqualReflexive { .LessOrEqualReflexive }
+        .LessOrEqualStep(rest) {
+            below = self(c, rest);
+            _
+        }
+    }
+};
+
+public natural_product_by_positive_keeps_less = function (a: Natural, b: Natural, c: Natural, less: a < b, positive: 0 < c) -> a * c < b * c {
+    less_or_equal: .Successor(a) * c <= b * c = natural_product_keeps_less_or_equal(c, less);
+    _
+};
+
+// Of two products by one number above zero, the order is that of the other
+// factors.
+public natural_positive_factor_cancels_from_less_or_equal = function (a: Natural, b: Natural, c: Natural, less_or_equal: a * c <= b * c, positive: 0 < c) -> a <= b {
+    match a {
+        .Zero { zero_is_at_most_every_natural() }
+        .Successor(a1) {
+            match b {
+                .Zero { absurd() }
+                .Successor(b1) {
+                    rest = self(c, _, positive);
+                    successor_keeps_less_or_equal(rest)
+                }
+            }
+        }
+    }
+};
+
+public natural_positive_factor_cancels_from_equality = function (a: Natural, b: Natural, c: Natural, same: a * c == b * c, positive: 0 < c) -> a == b {
+    one: a <= b = natural_positive_factor_cancels_from_less_or_equal(c, _, positive);
+    two: b <= a = natural_positive_factor_cancels_from_less_or_equal(c, _, positive);
+    _
+};
+
+public natural_product_of_positives_is_positive = function (a: Natural, b: Natural, left: 0 < a, right: 0 < b) -> 0 < a * b {
+    match a {
+        .Zero { absurd() }
+        .Successor(a1) { _ }
+    }
+};
+
+// What quotient_count and remainder_count keep: the units counted, `q` groups of d + 1
+// and d - u in the open group, and those of `a` still to count, are as many
+// at the end as at the start.
+counting_division_keeps_invariant = function (a: Natural, d: Natural, q: Natural, u: Natural, within: u <= d) -> (
+    same: quotient_count(a, d, q, u) * .Successor(d) + truncated_difference(d, remainder_count(a, d, u)) == q * .Successor(d) + truncated_difference(d, u) + a,
+    below: remainder_count(a, d, u) <= d,
+) {
+    match a {
+        .Zero { (.Reflexivity, within) }
+        .Successor(a1) {
+            match u {
+                .Zero {
+                    rest = self(a1, .Successor(q), .LessOrEqualReflexive, d = d, u = d);
+                    (_, rest.below)
+                }
+                .Successor(u1) {
+                    rest = self(a1, q, dropping_successor_keeps_less_or_equal(within));
+                    (_, rest.below)
+                }
+            }
+        }
+    }
+};
+
+// a is the quotient times b, and the remainder below b.
+public quotient_and_remainder_rebuild_dividend = function (a: Natural, b: Natural, positive: 0 < b) -> (
+    same: natural_total_quotient(a, b) * b + natural_total_remainder(a, b) == a,
+    below: natural_total_remainder(a, b) < b,
+) {
+    match b {
+        .Zero { absurd() }
+        .Successor(d) {
+            length_field_counts_items = counting_division_keeps_invariant(a, 0, .LessOrEqualReflexive, d = d, u = d);
+            (_, _)
+        }
+    }
+};
+
+// The quotient and the remainder are the only two numbers that do so.
+public quotient_and_remainder_are_unique = function (a: Natural, b: Natural, q: Natural, r: Natural, below: r < b, same: q * b + r == a) -> (
+    quotient: natural_total_quotient(a, b) == q,
+    remainder: natural_total_remainder(a, b) == r,
+) {
+    known = quotient_and_remainder_rebuild_dividend(b, _, a = a);
+    match truncated_difference(natural_total_quotient(a, b), q) {
+        .Zero {
+            match truncated_difference(q, natural_total_quotient(a, b)) {
+                .Zero {
+                    quotient: natural_total_quotient(a, b) == q = _;
+                    product = congruence(function (n) { n * b }, quotient);
+                    (quotient, _)
+                }
+                .Successor(k) {
+                    ge: .Successor(natural_total_quotient(a, b)) <= q = _;
+                    more = natural_product_keeps_less_or_equal(b, ge);
+                    absurd()
+                }
+            }
+        }
+        .Successor(k) {
+            ge: .Successor(q) <= natural_total_quotient(a, b) = _;
+            more = natural_product_keeps_less_or_equal(b, ge);
+            absurd()
+        }
+    }
+};
+
+// A quotient reads only the ratio of the two numbers, and the remainder
+// grows with them.
+public common_factor_keeps_quotient_scales_remainder = function (k: Natural, t: Natural, b: Natural, factor: 0 < k, positive: 0 < b) -> (
+    quotient: natural_total_quotient(k * t, k * b) == natural_total_quotient(t, b),
+    remainder: natural_total_remainder(k * t, k * b) == k * natural_total_remainder(t, b),
+) {
+    known = quotient_and_remainder_rebuild_dividend(b, positive, a = t);
+    whole = congruence(function (n) { k * n }, known.same);
+    spread = natural_product_distributes_over_right_sum(k, natural_total_quotient(t, b) * b, natural_total_remainder(t, b));
+    first = natural_product_is_associative(natural_total_quotient(t, b), k, b);
+    second = natural_product_is_commutative(natural_total_quotient(t, b), k);
+    third = congruence(function (n) { n * b }, second);
+    fourth = natural_product_is_associative(k, natural_total_quotient(t, b), b);
+    small = natural_product_by_positive_keeps_less(natural_total_remainder(t, b), b, k, known.below, factor);
+    turn_small = natural_product_is_commutative(natural_total_remainder(t, b), k);
+    turn_big = natural_product_is_commutative(b, k);
+    quotient_and_remainder_are_unique(k * b, _, _, a = k * t, q = natural_total_quotient(t, b), r = k * natural_total_remainder(t, b))
+};
+
+// ---- Integers --------------------------------------------------------------
+// Integer is the integers of specification, as Natural is the natural numbers: the
+// value of a signed machine integer is an Integer (machine.lus). It is of class
+// `ghost`. .Neg(pred) is the number below zero -(pred + 1), so every integer has
+// one spelling. A literal where an Integer is expected is one of the two: `5` is
+// .NonNeg(5) and `-1` is .Neg(0). The checker keeps closed values in binary.
+//
+// The functions mirror those of Natural, and a hole interprets them as it does
+// those, with no "at least zero" and a difference that is not truncated
+// (lang.md 3.1).
+
+public Integer = type {
+    public NonNegative(value: Natural),
+    public Negative(predecessor: Natural),
+};
+
+// a - b, of two natural numbers.
+public signed_difference = function (a: Natural, b: Natural) -> Integer {
+    match b {
+        .Zero { .NonNegative(a) }
+        .Successor(b1) {
+            match a {
+                .Zero { .Negative(b1) }
+                .Successor(a1) { self(a1, b1) }
+            }
+        }
+    }
+};
+
+public integer_negation = function (x: Integer) -> Integer {
+    match x {
+        .NonNegative(a) { signed_difference(.Zero, a) }
+        .Negative(p) { .NonNegative(.Successor(p)) }
+    }
+};
+
+// How far from zero.
+public magnitude = function (x: Integer) -> Natural {
+    match x {
+        .NonNegative(a) { a }
+        .Negative(p) { .Successor(p) }
+    }
+};
+
+// Whether two integers are equal: of one constructor, and of equal numbers in
+// it. Each refutation left to a hole is decided from the equations of its
+// branch (lang.md 3.1).
+public decide_integer_equal = ghost function (x: Integer = _, y: Integer = _) -> Decision(x == y) {
+    match x {
+        .NonNegative(a) {
+            match y {
+                .NonNegative(b) {
+                    match decide_natural_equal(a = a, b = b) {
+                        .Yes(proof = same) { .Yes(proof = congruence(function (n) { Integer.NonNegative(n) }, same)) }
+                        .No(refutation = differ) { .No(refutation = function (same) { differ(_) }) }
+                    }
+                }
+                .Negative(q) { .No(refutation = function (same) { absurd() }) }
+            }
+        }
+        .Negative(p) {
+            match y {
+                .NonNegative(b) { .No(refutation = function (same) { absurd() }) }
+                .Negative(q) {
+                    match decide_natural_equal(a = p, b = q) {
+                        .Yes(proof = same) { .Yes(proof = congruence(function (n) { Integer.Negative(n) }, same)) }
+                        .No(refutation = differ) { .No(refutation = function (same) { differ(_) }) }
+                    }
+                }
+            }
+        }
+    }
+};
+
+public integer_sum = function (x: Integer, y: Integer) -> Integer {
+    match x {
+        .NonNegative(a) {
+            match y {
+                .NonNegative(b) { .NonNegative(a + b) }
+                .Negative(q) { signed_difference(a, .Successor(q)) }
+            }
+        }
+        .Negative(p) {
+            match y {
+                .NonNegative(b) { signed_difference(b, .Successor(p)) }
+                .Negative(q) { .Negative(.Successor(p + q)) }
+            }
+        }
+    }
+};
+
+public integer_difference = function (x: Integer, y: Integer) -> Integer {
+    x + integer_negation(y)
+};
+
+public integer_product = function (x: Integer, y: Integer) -> Integer {
+    match x {
+        .NonNegative(a) {
+            match y {
+                .NonNegative(b) { .NonNegative(a * b) }
+                .Negative(q) { signed_difference(.Zero, a * .Successor(q)) }
+            }
+        }
+        .Negative(p) {
+            match y {
+                .NonNegative(b) { signed_difference(.Zero, .Successor(p) * b) }
+                .Negative(q) { .NonNegative(.Successor(p) * .Successor(q)) }
+            }
+        }
+    }
+};
+
+// The quotient rounded towards zero, and the remainder that goes with it, which
+// has the sign of `x`: what the division of the machine gives.
+public integer_total_quotient = function (x: Integer, y: Integer) -> Integer {
+    match x {
+        .NonNegative(a) {
+            match y {
+                .NonNegative(b) { .NonNegative(natural_total_quotient(a, b)) }
+                .Negative(q) { signed_difference(.Zero, natural_total_quotient(a, .Successor(q))) }
+            }
+        }
+        .Negative(p) {
+            match y {
+                .NonNegative(b) { signed_difference(.Zero, natural_total_quotient(.Successor(p), b)) }
+                .Negative(q) { .NonNegative(natural_total_quotient(.Successor(p), .Successor(q))) }
+            }
+        }
+    }
+};
+
+public integer_total_remainder = function (x: Integer, y: Integer) -> Integer {
+    match x {
+        .NonNegative(a) { .NonNegative(natural_total_remainder(a, magnitude(y))) }
+        .Negative(p) { signed_difference(.Zero, natural_total_remainder(.Successor(p), magnitude(y))) }
+    }
+};
+
+// The quotient by a natural number rounded down, and the remainder that goes
+// with it, which is never below zero: -1 gives -1 and m - 1. They are the spec
+// of a shift right of a signed integer, and of its bits.
+public floored_quotient = function (x: Integer, m: Natural) -> Integer {
+    match x {
+        .NonNegative(a) { .NonNegative(natural_total_quotient(a, m)) }
+        .Negative(p) { .Negative(natural_total_quotient(p, m)) }
+    }
+};
+
+public modulo = function (x: Integer, m: Natural) -> Natural {
+    match x {
+        .NonNegative(a) { natural_total_remainder(a, m) }
+        .Negative(p) { truncated_difference(truncated_difference(m, 1), natural_total_remainder(p, m)) }
+    }
+};
+
+// The lesser and the greater of two integers, the spec of `machine_integer_minimum` and `machine_integer_maximum` on a
+// signed type. Of two numbers below zero the lesser has the greater `predecessor`.
+public integer_minimum = function (x: Integer, y: Integer) -> Integer {
+    match x {
+        .NonNegative(a) {
+            match y {
+                .NonNegative(b) { .NonNegative(natural_minimum(a, b)) }
+                .Negative(q) { .Negative(q) }
+            }
+        }
+        .Negative(p) {
+            match y {
+                .NonNegative(b) { .Negative(p) }
+                .Negative(q) { .Negative(natural_maximum(p, q)) }
+            }
+        }
+    }
+};
+
+public integer_maximum = function (x: Integer, y: Integer) -> Integer {
+    match x {
+        .NonNegative(a) {
+            match y {
+                .NonNegative(b) { .NonNegative(natural_maximum(a, b)) }
+                .Negative(q) { .NonNegative(a) }
+            }
+        }
+        .Negative(p) {
+            match y {
+                .NonNegative(b) { .NonNegative(b) }
+                .Negative(q) { .Negative(natural_minimum(p, q)) }
+            }
+        }
+    }
+};
+
+// The orders. A number below zero is below every other, and two of them are in
+// the order opposite to that of their `predecessor`.
+public IntegerLessOrEqual = function (x: Integer, y: Integer) -> ghost Type {
+    match x {
+        .NonNegative(a) {
+            match y {
+                .NonNegative(b) { a <= b }
+                .Negative(q) { Empty }
+            }
+        }
+        .Negative(p) {
+            match y {
+                .NonNegative(b) { Unit }
+                .Negative(q) { q <= p }
+            }
+        }
+    }
+};
+
+public IntegerLess = function (x: Integer, y: Integer) -> ghost Type {
+    x + 1 <= y
+};
+
+// What `x / y` and `x % y` stand for where an `Integer` is expected: `integer_total_quotient`
+// and `integer_total_remainder` with the proof that `y` is not zero (lang.md 2.12).
+public integer_quotient = function (x: Integer, y: Integer, nonzero: y != 0) -> Integer {
+    integer_total_quotient(x, y)
+};
+
+public integer_remainder = function (x: Integer, y: Integer, nonzero: y != 0) -> Integer {
+    integer_total_remainder(x, y)
+};
+
+// The law of `magnitude`: at or above zero, an integer is .NonNeg of how far it
+// is from zero. A hole reads `magnitude(x)` as an atom, so a program that
+// reasons about it, as the count of a shift of a signed integer, has this in
+// scope (lang.md 3.1).
+public magnitude_same = function (x: Integer, least: 0 <= x) -> Integer.NonNegative(magnitude(x)) == x {
+    match x {
+        .NonNegative(a) { .Reflexivity }
+        .Negative(p) { absurd() }
+    }
+};
+
+// ---- Products of integers ---------------------------------------------------
+// The laws of `integer_product` that a hole does not decide, as those of `natural_product` above.
+// Each integer is the difference of two natural numbers, and a product of two
+// differences is a difference of sums of products of natural numbers, which
+// the laws of `natural_product` rearrange.
+
+// The two natural numbers whose difference an integer is.
+positive_part = function (x: Integer) -> Natural {
+    match x {
+        .NonNegative(a) { a }
+        .Negative(p) { 0 }
+    }
+};
+
+negative_part = function (x: Integer) -> Natural {
+    match x {
+        .NonNegative(a) { 0 }
+        .Negative(p) { .Successor(p) }
+    }
+};
+
+integer_is_difference_of_its_parts = function (x: Integer = _) -> signed_difference(positive_part(x), negative_part(x)) == x {
+    match x {
+        .NonNegative(a) { .Reflexivity }
+        .Negative(p) { .Reflexivity }
+    }
+};
+
+nonnegative_product_distributes_over_difference = function (a: Natural, c: Natural, d: Natural)
+    -> .NonNegative(a) * signed_difference(c, d) == signed_difference(a * c, a * d) {
+    match d {
+        .Zero { _ }
+        .Successor(d1) {
+            match c {
+                .Zero { _ }
+                .Successor(c1) {
+                    rest = self(a, c1, d1);
+                    up = product_by_successor_adds_factor(a, c1);
+                    down = product_by_successor_adds_factor(a, d1);
+                    _
+                }
+            }
+        }
+    }
+};
+
+negative_product_distributes_over_difference = function (b: Natural, c: Natural, d: Natural)
+    -> .Negative(b) * signed_difference(c, d) == signed_difference(.Successor(b) * d, .Successor(b) * c) {
+    match d {
+        .Zero { _ }
+        .Successor(d1) {
+            match c {
+                .Zero { _ }
+                .Successor(c1) {
+                    rest = self(b, c1, d1);
+                    up = product_by_successor_adds_factor(.Successor(b), c1);
+                    down = product_by_successor_adds_factor(.Successor(b), d1);
+                    _
+                }
+            }
+        }
+    }
+};
+
+// (a - b)(c - d) = (ac + bd) - (ad + bc).
+public product_of_differences_expands = function (a: Natural, b: Natural, c: Natural, d: Natural)
+    -> signed_difference(a, b) * signed_difference(c, d) == signed_difference(a * c + b * d, a * d + b * c) {
+    match b {
+        .Zero {
+            known = nonnegative_product_distributes_over_difference(a, c, d);
+            _
+        }
+        .Successor(b1) {
+            match a {
+                .Zero {
+                    known = negative_product_distributes_over_difference(b1, c, d);
+                    _
+                }
+                .Successor(a1) {
+                    rest = self(a1, b1, c, d);
+                    _
+                }
+            }
+        }
+    }
+};
+
+// A product of two integers, as a difference over their two parts.
+integer_product_expands_by_parts = function (x: Integer, y: Integer) -> x * y == signed_difference(
+        positive_part(x) * positive_part(y) + negative_part(x) * negative_part(y),
+        positive_part(x) * negative_part(y) + negative_part(x) * positive_part(y),
+    ) {
+    left = congruence(function (u) { u * y }, symmetry(integer_is_difference_of_its_parts(x = x)));
+    right = congruence(function (v) { signed_difference(positive_part(x), negative_part(x)) * v }, symmetry(integer_is_difference_of_its_parts(x = y)));
+    transitivity(left, transitivity(right, product_of_differences_expands(positive_part(x), negative_part(x), positive_part(y), negative_part(y))))
+};
+
+public integer_product_is_commutative = function (x: Integer, y: Integer) -> x * y == y * x {
+    left = integer_product_expands_by_parts(x, y);
+    right = integer_product_expands_by_parts(y, x);
+    one = natural_product_is_commutative(positive_part(x), positive_part(y));
+    two = natural_product_is_commutative(negative_part(x), negative_part(y));
+    three = natural_product_is_commutative(positive_part(x), negative_part(y));
+    four = natural_product_is_commutative(negative_part(x), positive_part(y));
+    _
+};
+
+public integer_product_distributes_over_right_sum = function (x: Integer, y: Integer, z: Integer) -> x * { y + z } == x * y + x * z {
+    sx = integer_is_difference_of_its_parts(x = x);
+    sy = integer_is_difference_of_its_parts(x = y);
+    sz = integer_is_difference_of_its_parts(x = z);
+    px = positive_part(x);
+    nx = negative_part(x);
+    py = positive_part(y);
+    ny = negative_part(y);
+    pz = positive_part(z);
+    nz = negative_part(z);
+    sum: y + z == signed_difference(py + pz, ny + nz) = _;
+    whole = transitivity(
+        congruence(function (u) { u * { y + z } }, symmetry(sx)),
+        transitivity(
+            congruence(function (v) { signed_difference(px, nx) * v }, sum),
+            product_of_differences_expands(px, nx, py + pz, ny + nz),
+        ),
+    );
+    xy = integer_product_expands_by_parts(x, y);
+    xz = integer_product_expands_by_parts(x, z);
+    one = natural_product_distributes_over_right_sum(px, py, pz);
+    two = natural_product_distributes_over_right_sum(nx, ny, nz);
+    three = natural_product_distributes_over_right_sum(px, ny, nz);
+    four = natural_product_distributes_over_right_sum(nx, py, pz);
+    _
+};
+
+// The two sides of associativity, each as a difference of four products of
+// three parts, which the laws of `natural_product` then match one by one.
+// A product of a product by an integer, as a difference over the parts of
+// the first product and of the integer.
+product_expands_by_left_difference = function (w: Integer, z: Integer, a: Natural, b: Natural, parts: w == signed_difference(a, b))
+    -> w * z == signed_difference(a * positive_part(z) + b * negative_part(z), a * negative_part(z) + b * positive_part(z)) {
+    transitivity(
+        congruence(function (u) { u * z }, parts),
+        transitivity(
+            congruence(function (v) { signed_difference(a, b) * v }, symmetry(integer_is_difference_of_its_parts(x = z))),
+            product_of_differences_expands(a, b, positive_part(z), negative_part(z)),
+        ),
+    )
+};
+
+left_grouped_product_expands_by_parts = function (x: Integer, y: Integer, z: Integer) -> x * y * z == signed_difference(
+        positive_part(x) * positive_part(y) * positive_part(z) + negative_part(x) * negative_part(y) * positive_part(z) + { positive_part(x) * negative_part(y) * negative_part(z) + negative_part(x) * positive_part(y) * negative_part(z) },
+        positive_part(x) * positive_part(y) * negative_part(z) + negative_part(x) * negative_part(y) * negative_part(z) + { positive_part(x) * negative_part(y) * positive_part(z) + negative_part(x) * positive_part(y) * positive_part(z) },
+    ) {
+    A = positive_part(x) * positive_part(y) + negative_part(x) * negative_part(y);
+    B = positive_part(x) * negative_part(y) + negative_part(x) * positive_part(y);
+    left = product_expands_by_left_difference(z, A, B, integer_product_expands_by_parts(x, y));
+    l1 = natural_product_distributes_over_left_sum(positive_part(x) * positive_part(y), negative_part(x) * negative_part(y), positive_part(z));
+    l2 = natural_product_distributes_over_left_sum(positive_part(x) * negative_part(y), negative_part(x) * positive_part(y), negative_part(z));
+    l3 = natural_product_distributes_over_left_sum(positive_part(x) * positive_part(y), negative_part(x) * negative_part(y), negative_part(z));
+    l4 = natural_product_distributes_over_left_sum(positive_part(x) * negative_part(y), negative_part(x) * positive_part(y), positive_part(z));
+    _
+};
+
+// An integer by a product, as a difference over the parts of the integer and
+// of the product.
+product_expands_by_right_difference = function (x: Integer, w: Integer, c: Natural, d: Natural, parts: w == signed_difference(c, d))
+    -> x * w == signed_difference(positive_part(x) * c + negative_part(x) * d, positive_part(x) * d + negative_part(x) * c) {
+    transitivity(
+        congruence(function (v) { x * v }, parts),
+        transitivity(
+            congruence(function (u) { u * signed_difference(c, d) }, symmetry(integer_is_difference_of_its_parts(x = x))),
+            product_of_differences_expands(positive_part(x), negative_part(x), c, d),
+        ),
+    )
+};
+
+right_grouped_product_expands_by_parts = function (x: Integer, y: Integer, z: Integer) -> x * { y * z } == signed_difference(
+        positive_part(x) * { positive_part(y) * positive_part(z) } + negative_part(x) * { negative_part(y) * positive_part(z) } + { positive_part(x) * { negative_part(y) * negative_part(z) } + negative_part(x) * { positive_part(y) * negative_part(z) } },
+        positive_part(x) * { positive_part(y) * negative_part(z) } + negative_part(x) * { negative_part(y) * negative_part(z) } + { positive_part(x) * { negative_part(y) * positive_part(z) } + negative_part(x) * { positive_part(y) * positive_part(z) } },
+    ) {
+    C = positive_part(y) * positive_part(z) + negative_part(y) * negative_part(z);
+    D = positive_part(y) * negative_part(z) + negative_part(y) * positive_part(z);
+    right = product_expands_by_right_difference(x, C, D, integer_product_expands_by_parts(y, z));
+    r1 = natural_product_distributes_over_right_sum(positive_part(x), positive_part(y) * positive_part(z), negative_part(y) * negative_part(z));
+    r2 = natural_product_distributes_over_right_sum(negative_part(x), positive_part(y) * negative_part(z), negative_part(y) * positive_part(z));
+    r3 = natural_product_distributes_over_right_sum(positive_part(x), positive_part(y) * negative_part(z), negative_part(y) * positive_part(z));
+    r4 = natural_product_distributes_over_right_sum(negative_part(x), positive_part(y) * positive_part(z), negative_part(y) * negative_part(z));
+    _
+};
+
+public integer_product_is_associative = function (x: Integer, y: Integer, z: Integer) -> x * y * z == x * { y * z } {
+    px = positive_part(x);
+    nx = negative_part(x);
+    py = positive_part(y);
+    ny = negative_part(y);
+    pz = positive_part(z);
+    nz = negative_part(z);
+    left = left_grouped_product_expands_by_parts(x, y, z);
+    right = right_grouped_product_expands_by_parts(x, y, z);
+    a1 = natural_product_is_associative(px, py, pz);
+    a2 = natural_product_is_associative(nx, ny, pz);
+    a3 = natural_product_is_associative(px, ny, nz);
+    a4 = natural_product_is_associative(nx, py, nz);
+    a5 = natural_product_is_associative(px, py, nz);
+    a6 = natural_product_is_associative(nx, ny, nz);
+    a7 = natural_product_is_associative(px, ny, pz);
+    a8 = natural_product_is_associative(nx, py, pz);
+    _
+};
+
+public integer_product_distributes_over_left_sum = function (x: Integer, y: Integer, z: Integer)
+    -> { x + y } * z == x * z + y * z {
+    one = integer_product_is_commutative(x + y, z);
+    two = integer_product_distributes_over_right_sum(z, x, y);
+    three = integer_product_is_commutative(z, x);
+    four = integer_product_is_commutative(z, y);
+    _
+};
+
+// (ab)(cd) = (ac)(bd).
+public integer_product_swaps_middle_factors = function (a: Integer, b: Integer, c: Integer, d: Integer)
+    -> a * b * { c * d } == a * c * { b * d } {
+    one = integer_product_is_associative(a, b, c * d);
+    two = integer_product_is_associative(b, c, d);
+    three = integer_product_is_commutative(b, c);
+    four = congruence(function (u) { u * d }, three);
+    five = integer_product_is_associative(c, b, d);
+    six = integer_product_is_associative(a, c, b * d);
+    seven = congruence(function (v) { a * v }, transitivity(symmetry(two), transitivity(four, five)));
+    transitivity(one, transitivity(seven, symmetry(six)))
+};
+
+// (ab)c = (ac)b.
+public integer_product_swaps_last_two_factors = function (a: Integer, b: Integer, c: Integer) -> a * b * c == a * c * b {
+    one = integer_product_is_associative(a, b, c);
+    two = congruence(function (v) { a * v }, integer_product_is_commutative(b, c));
+    three = integer_product_is_associative(a, c, b);
+    transitivity(one, transitivity(two, symmetry(three)))
+};
+
+// A product by a natural number keeps the order, and a product by one above
+// zero keeps it both ways.
+public integer_product_by_natural_keeps_less_or_equal = function (x: Integer, y: Integer, k: Natural, less_or_equal: x <= y) -> x * .NonNegative(k) <= y * .NonNegative(k) {
+    sx = integer_product_expands_by_parts(x, .NonNegative(k));
+    sy = integer_product_expands_by_parts(y, .NonNegative(k));
+    px = positive_part(x);
+    nx = negative_part(x);
+    py = positive_part(y);
+    ny = negative_part(y);
+    x_parts = integer_is_difference_of_its_parts(x = x);
+    y_parts = integer_is_difference_of_its_parts(x = y);
+    sums: px + ny <= py + nx = _;
+    scaled = natural_product_keeps_less_or_equal(k, sums);
+    one = natural_product_distributes_over_left_sum(px, ny, k);
+    two = natural_product_distributes_over_left_sum(py, nx, k);
+    _
+};
+
+public integer_positive_factor_cancels_from_less_or_equal = function (x: Integer, y: Integer, k: Natural, positive: 0 < k, less_or_equal: x * .NonNegative(k) <= y * .NonNegative(k))
+    -> x <= y {
+    sx = integer_product_expands_by_parts(x, .NonNegative(k));
+    sy = integer_product_expands_by_parts(y, .NonNegative(k));
+    px = positive_part(x);
+    nx = negative_part(x);
+    py = positive_part(y);
+    ny = negative_part(y);
+    x_parts = integer_is_difference_of_its_parts(x = x);
+    y_parts = integer_is_difference_of_its_parts(x = y);
+    one = natural_product_distributes_over_left_sum(px, ny, k);
+    two = natural_product_distributes_over_left_sum(py, nx, k);
+    scaled: { px + ny } * k <= { py + nx } * k = _;
+    sums = natural_positive_factor_cancels_from_less_or_equal(k, scaled, positive);
+    _
+};
+
+public integer_product_by_positive_keeps_less = function (x: Integer, y: Integer, k: Natural, positive: 0 < k, less: x < y)
+    -> x * .NonNegative(k) < y * .NonNegative(k) {
+    step: x + 1 <= y = less;
+    scaled = integer_product_by_natural_keeps_less_or_equal(x + 1, y, k, step);
+    spread = integer_product_distributes_over_left_sum(x, 1, .NonNegative(k));
+    _
+};
+
+public integer_positive_factor_cancels_from_less = function (x: Integer, y: Integer, k: Natural, positive: 0 < k, less: x * .NonNegative(k) < y * .NonNegative(k))
+    -> x < y {
+    match y - x {
+        .NonNegative(d) {
+            match d {
+                .Zero {
+                    same: y == x = _;
+                    times = congruence(function (u) { integer_product(u, .NonNegative(k)) }, same);
+                    absurd()
+                }
+                .Successor(e) { _ }
+            }
+        }
+        .Negative(d) {
+            less_or_equal: y <= x = _;
+            scaled = integer_product_by_natural_keeps_less_or_equal(y, x, k, less_or_equal);
+            absurd()
+        }
+    }
+};
+
+// Whether one integer is at most another.
+public decide_integer_less_or_equal = ghost function (x: Integer, y: Integer) -> Decision(x <= y) {
+    match y - x {
+        .NonNegative(k) { .Yes }
+        .Negative(k) { .No(refutation = function (less_or_equal) { absurd() }) }
+    }
+};
+
+// ---- Depth -----------------------------------------------------------------
+// depth(P) is the largest bound of a Mask that the type P reaches, and 0 when
+// it reaches none (lang.md 3.6). The checker computes it by looking at P, as it
+// decides Splits, and on a type variable it is an atom of the
+// arithmetic. It is declared here, after Natural, which it gives. A Trade says with
+// it how deep the part it keeps may be (trade.lus).
+
+public external depth: function (P: Type) -> Natural;
+
+// ---- Termination -----------------------------------------------------------
+// Acc(less, x): every chain x > y1 > y2 > ... under `less` is finite. To hold an
+// Acc of x is to hold an Acc of every y below x. A function that takes
+// `fuel: Accessible(less, measure)` and calls itself with `fuel.below(smaller)`
+// recurses structurally on `fuel`, which is the only recursion the core knows
+// (lang.md 2.8). When no parameter goes down structurally, the checker infers
+// the measure and adds such a fuel itself (lang.md 2.14). Acc has one
+// constructor and only erased fields, so code that runs may take it apart, and
+// nothing of it reaches the binary.
+
+public Accessible = ghost type (T: Type = _, less: function (small: T, big: T) -> ghost Type, x: T) {
+    public Accessible(below: function (y: T = _, smaller: less(y, x)) -> Self(less, y)),
+};
+
+// Everything below n is accessible. Recursion is on n, at n1, the
+// predecessor: what lies below m lies below n1, since m is below n. It takes
+// apart n and never the proof, and gives an Acc at once, so a fuel made from
+// a closed number computes at every step: a recursion that the checker gives
+// a fuel computes at closed arguments (lang.md 2.14), and one whose measure
+// is not closed stops where the fuel is taken apart.
+public every_natural_below_is_accessible = function (n: Natural, m: Natural, smaller: m < n) -> Accessible(NaturalLess, m) {
+    match n {
+        .Zero { match smaller { } }
+        .Successor(n1) { .Accessible(function (lower) { self(n1, _) }) }
+    }
+};
+
+// Every Natural is accessible. A fuel parameter starts here: `fuel: Accessible(NaturalLess, m) =
+// wf_nat()`, and a call from outside leaves it out.
+public every_natural_is_accessible = function (n: Natural = _) -> Accessible(NaturalLess, n) {
+    .Accessible(function (smaller) { every_natural_below_is_accessible(n, smaller) })
+};
+
+// Two measures, the first one counting more. A pair goes down when its first
+// part does, or when the first part stays and the second goes down. The second
+// constructor carries an equation and not a repeated index, so a hole decides
+// Lexicographic as "less, or equal and less" (lang.md 3.1).
+public Lexicographic = ghost type (
+    A: Type = _,
+    B: Type = _,
+    less_a: function (small: A, big: A) -> ghost Type,
+    less_b: function (small: B, big: B) -> ghost Type,
+    small: (first: A, second: B),
+    big: (first: A, second: B),
+) {
+    public LexicographicFirst(smaller: less_a(small.first, big.first)),
+    public LexicographicSecond(same: small.first == big.first, smaller: less_b(small.second, big.second)),
+};
+
+// Pairs are accessible when both parts are. Recursion is on the fuel of the
+// first part, and inside it on the fuel of the second. When the first part
+// goes down the second starts again from anywhere, which is why `all_b` covers
+// every b and not just the one at hand. `inner` calls the outer function, so
+// the outer one keeps its label. The fuel that `.Accessible` builds is a lambda whose
+// body speaks of the pair above: `objective_a` and `objective_b` say that
+// neither part holds a fact of a thread, which a lambda does not capture
+// (lang.md 2.5). A call writes `_` for each, and the checker decides them.
+public lexicographic_accessible = function lexicographic_accessible(
+    A: Type = _,
+    B: Type = _,
+    less_a: function (small: A, big: A) -> ghost Type = _,
+    less_b: function (small: B, big: B) -> ghost Type = _,
+    all_b: function (b: B = _) -> Accessible(less_b, b),
+    a: A = _,
+    fuel_a: Accessible(less_a, a),
+    b: B = _,
+    fuel_b: Accessible(less_b, b),
+    objective_a: Objective(A),
+    objective_b: Objective(B),
+) -> Accessible(
+    function (small, big) { Lexicographic(less_a, less_b, small, big) },
+    (first = a, second = b),
+    T = (first: A, second: B),
+) {
+    inner = function (b: B = _, fuel_b: Accessible(less_b, b)) -> Accessible(
+        function (small, big) { Lexicographic(less_a, less_b, small, big) },
+        (first = a, second = b),
+        T = (first: A, second: B),
+    ) {
+        // `y`, the pair below, is implicit: bound by name, to take it apart.
+        // The indices of `smaller` then speak of its two parts.
+        .Accessible(function (smaller, y = pair) {
+            (first, second) = pair;
+            match smaller {
+                .LexicographicFirst(down) {
+                    lexicographic_accessible(all_b, fuel_a.below(down), all_b(b = second), _, _, a = first, b = second)
+                }
+                .LexicographicSecond(same, down) {
+                    .Reflexivity = same;
+                    self(fuel_b.below(down), b = second)
+                }
+            }
+        })
+    };
+    inner(fuel_b)
+};
+
+// What starts a fuel over two measures: lexicographic_pairs_are_accessible(wf_nat, wf_nat, _, _). The
+// checker decides `objective_a` and `objective_b` at the type of each measure.
+public lexicographic_pairs_are_accessible = function (
+    A: Type = _,
+    B: Type = _,
+    less_a: function (small: A, big: A) -> ghost Type = _,
+    less_b: function (small: B, big: B) -> ghost Type = _,
+    all_a: function (a: A = _) -> Accessible(less_a, a),
+    all_b: function (b: B = _) -> Accessible(less_b, b),
+    objective_a: Objective(A),
+    objective_b: Objective(B),
+    pair: (first: A, second: B) = _,
+) -> Accessible(function (small, big) { Lexicographic(less_a, less_b, small, big) }, pair) {
+    (first, second) = pair;
+    lexicographic_accessible(all_b, all_a(a = first), all_b(b = second), objective_a, objective_b)
+};
+
+// ---- Lists -----------------------------------------------------------------
+// Like Natural, List is specification only. Its constructors hold types that are in
+// the program, so `ghost` before `type` declares it erased. A binder that writes
+// `tracked` holds a list of tokens: `nodes: tracked List(Entry)` (lang.md 2.4).
+
+public List = ghost type (T: Type) {
+    public Nil,
+    public Prepend(head: T, tail: Self(T)),
+};
+
+public length = function (T: Type = _, items: List(T)) -> Natural {
+    match items {
+        .Nil { .Zero }
+        .Prepend(_, tail) { .Successor(self(tail)) }
+    }
+};
+
+public append = function (T: Type = _, left: List(T), right: List(T)) -> List(T) {
+    match left {
+        .Nil { right }
+        .Prepend(head, tail) { .Prepend(head, self(tail, right)) }
+    }
+};
+
+public replicate = function (T: Type = _, count: Natural, item: T) -> List(T) {
+    match count {
+        .Zero { .Nil }
+        .Successor(count1) { .Prepend(item, self(count1, item)) }
+    }
+};
+
+public take = function (T: Type = _, count: Natural, items: List(T)) -> List(T) {
+    match count {
+        .Zero { .Nil }
+        .Successor(count1) {
+            match items {
+                .Nil { .Nil }
+                .Prepend(head, tail) { .Prepend(head, self(count1, tail)) }
+            }
+        }
+    }
+};
+
+public drop = function (T: Type = _, count: Natural, items: List(T)) -> List(T) {
+    match count {
+        .Zero { items }
+        .Successor(count1) {
+            match items {
+                .Nil { .Nil }
+                .Prepend(_, tail) { self(count1, tail) }
+            }
+        }
+    }
+};
+
+// `items` with `item` at the end. It is an append, so a proof about `append`
+// is a proof about `with_last`.
+public with_last = function (T: Type = _, items: List(T), item: T) -> List(T) {
+    append(items, .Prepend(item, .Nil))
+};
+
+// `items` with `value` at index `i`. Out of range it is `items` unchanged.
+public set_nth = function (T: Type = _, items: List(T), i: Natural, value: T) -> List(T) {
+    match items {
+        .Nil { .Nil }
+        .Prepend(head, tail) {
+            match i {
+                .Zero { .Prepend(value, tail) }
+                .Successor(i1) { .Prepend(head, self(tail, i1, value)) }
+            }
+        }
+    }
+};
+
+// The element at `index`. The proof makes the .Nil case impossible:
+// NaturalLess(index, .Zero) is NaturalLessOrEqual(.Successor(index), .Zero), which no constructor of NaturalLessOrEqual
+// produces, so the empty match is accepted.
+public nth = ghost function (
+    T: Type,
+    items: List(T),
+    index: Natural,
+    in_bounds: index < length(items),
+) -> T {
+    match items {
+        .Nil { match in_bounds { } }
+        .Prepend(head, tail) {
+            match index {
+                .Zero { head }
+                .Successor(index1) { self(tail, index1, predecessor_keeps_less(_, _, in_bounds)) }
+            }
+        }
+    }
+};
+
+// nth does not depend on which proof of the bound it was given. Two reads of the
+// same index speak of two proofs, and this is what makes them the same element.
+public element_ignores_bound_proof = function (
+    T: Type,
+    items: List(T),
+    index: Natural,
+    first: index < length(items),
+    second: index < length(items),
+) -> nth(items, index, first) == nth(items, index, second) {
+    match items {
+        .Nil { match first { } }
+        .Prepend(head, tail) {
+            match index {
+                .Zero { .Reflexivity }
+                .Successor(index1) { self(tail, index1, predecessor_keeps_less(_, _, first), predecessor_keeps_less(_, _, second)) }
+            }
+        }
+    }
+};
+
+// Two equal lists stay equal under the same head. `congruence` with
+// `function (rest) { .Prepend(head, rest) }` says it too, but that lambda
+// captures `head`, whose type may hold a fact of a thread (lang.md 2.5).
+// Here `head` is a binder, so nothing is captured.
+public prepend_same = function (T: Type = _, head: T = _, a: List(T) = _, b: List(T) = _, same: a == b)
+    -> List.Prepend(head, a) == List.Prepend(head, b) {
+    match same {
+        .Reflexivity { .Reflexivity }
+    }
+};
+
+public append_with_empty_right_is_itself = function (T: Type = _, list: List(T) = _) -> append(list, .Nil) == list {
+    match list {
+        .Nil { .Reflexivity }
+        .Prepend(head, tail) { prepend_same(self(list = tail), head = head) }
+    }
+};
+
+public append_is_associative = function (T: Type = _, a: List(T), b: List(T), c: List(T))
+    -> append(append(a, b), c) == append(a, append(b, c)) {
+    match a {
+        .Nil { .Reflexivity }
+        .Prepend(head, tail) { prepend_same(self(tail, b, c), head = head) }
+    }
+};
+
+// Two equal lists stay equal behind the same list. The trace of the Host is
+// read so: what a callee did stands in front of the events after it
+// (lang.md 4.2).
+public equal_tails_give_equal_appends = function (T: Type = _, front: List(T), a: List(T) = _, b: List(T) = _, same: a == b)
+    -> append(front, a) == append(front, b) {
+    match same {
+        .Reflexivity { .Reflexivity }
+    }
+};
+
+// `append` of a list that starts empty, or with one item, by its first
+// step. Both hold by computation over variables; a proof of the trace of
+// the Host names them, so the checker never has to reduce `append` over a
+// trace the program holds (lang.md 4.2).
+public append_with_empty_left_is_itself = function (T: Type = _, list: List(T) = _) -> list == append(List.Nil, list) {
+    .Reflexivity
+};
+
+public append_prepend_front = function (T: Type = _, head: T = _, front: List(T), rest: List(T))
+    -> List.Prepend(head, append(front, rest)) == append(List.Prepend(head, front), rest) {
+    .Reflexivity
+};
+
+public length_of_append_is_sum_of_lengths = function (T: Type, left: List(T), right: List(T))
+    -> length(append(left, right)) == length(left) + length(right) {
+    match left {
+        .Nil { .Reflexivity }
+        .Prepend(_, tail) { congruence(function (n) { .Successor(n) }, self(tail, right)) }
+    }
+};
+
+public appending_one_adds_one_to_length = function (T: Type = _, items: List(T), item: T)
+    -> length(append(items, .Prepend(item, .Nil))) == .Successor(length(items)) {
+    match items {
+        .Nil { .Reflexivity }
+        .Prepend(_, tail) { congruence(function (n) { .Successor(n) }, self(tail, item)) }
+    }
+};
+
+public length_of_replicate_is_count = function (T: Type = _, count: Natural = _, item: T)
+    -> length(replicate(count, item)) == count {
+    match count {
+        .Zero { .Reflexivity }
+        .Successor(count1) { congruence(function (n) { .Successor(n) }, self(item, count = count1)) }
+    }
+};
+
+public length_of_take_is_count = function (
+    T: Type,
+    items: List(T),
+    count: Natural,
+    fits: count <= length(items),
+) -> length(take(count, items)) == count {
+    match count {
+        .Zero { .Reflexivity }
+        .Successor(count1) {
+            match items {
+                .Nil { match fits { } }
+                .Prepend(_, tail) {
+                    congruence(function (n) { .Successor(n) }, self(tail, predecessor_keeps_less_or_equal(fits)))
+                }
+            }
+        }
+    }
+};
+
+// The same with nothing owed: `count`, or the whole length where the list is
+// shorter. `truncated_difference` is truncated, so one equation says both, and the arithmetic
+// of the checker reads it. It is how the length of a `take` is read where a
+// list is given for the content of an array (lang.md 2.10). The two holes are
+// arithmetic: a number less itself, and one more on both sides.
+public length_of_take_is_minimum = function (T: Type = _, items: List(T), count: Natural)
+    -> length(take(count, items)) == truncated_difference(length(items), truncated_difference(length(items), count)) {
+    match count {
+        .Zero { _ }
+        .Successor(count1) {
+            match items {
+                .Nil { .Reflexivity }
+                .Prepend(_, tail) {
+                    shorter = self(tail, count1);
+                    _
+                }
+            }
+        }
+    }
+};
+
+// Truncated: past the end, drop gives .Nil and the length is zero.
+public length_of_drop_is_difference = function (T: Type = _, items: List(T), count: Natural)
+    -> length(drop(count, items)) == truncated_difference(length(items), count) {
+    match count {
+        .Zero { .Reflexivity }
+        .Successor(count1) {
+            match items {
+                .Nil { .Reflexivity }
+                .Prepend(_, tail) { self(tail, count1) }
+            }
+        }
+    }
+};
+
+public setting_element_keeps_length = function (T: Type = _, items: List(T), i: Natural, value: T)
+    -> length(set_nth(items, i, value)) == length(items) {
+    match items {
+        .Nil { .Reflexivity }
+        .Prepend(_, tail) {
+            match i {
+                .Zero { .Reflexivity }
+                .Successor(i1) { congruence(function (n) { .Successor(n) }, self(tail, i1, value)) }
+            }
+        }
+    }
+};
+
+// `count` copies are `first` copies followed by the rest of them.
+public replicate_splits_at_any_point = function (T: Type, item: T, count: Natural, first: Natural, fits: first <= count)
+    -> replicate(count, item) == append(replicate(first, item), replicate(truncated_difference(count, first), item)) {
+    match first {
+        .Zero { .Reflexivity }
+        .Successor(first1) {
+            match count {
+                .Zero { match fits { } }
+                .Successor(count1) {
+                    prepend_same(self(item, predecessor_keeps_less_or_equal(fits)), head = item)
+                }
+            }
+        }
+    }
+};
+
+// The first `length(left)` items of an append are `left`, and the rest are
+// `right`.
+public taking_left_length_gives_left = function (T: Type = _, left: List(T) = _, right: List(T))
+    -> take(length(left), append(left, right)) == left {
+    match left {
+        .Nil { .Reflexivity }
+        .Prepend(head, tail) { prepend_same(self(right, left = tail), head = head) }
+    }
+};
+
+public dropping_left_length_gives_right = function (T: Type = _, left: List(T), right: List(T) = _)
+    -> drop(length(left), append(left, right)) == right {
+    match left {
+        .Nil { .Reflexivity }
+        .Prepend(_, tail) { self(tail) }
+    }
+};
+
+// A list cut anywhere and put back is the list. Past the end the first piece
+// is the whole list and the second is empty. It is what the access to an array
+// holds once it was cut by range and mended (lang.md 4.6).
+public take_then_drop_rebuild_list = function (T: Type = _, count: Natural, items: List(T) = _)
+    -> append(take(count, items), drop(count, items)) == items {
+    match count {
+        .Zero { .Reflexivity }
+        .Successor(count1) {
+            match items {
+                .Nil { .Reflexivity }
+                .Prepend(head, tail) {
+                    prepend_same(self(count1, items = tail), head = head)
+                }
+            }
+        }
+    }
+};
+
+// Taking or dropping from copies of one item leaves copies of it.
+public take_of_replicate_is_shorter_replicate = function (T: Type, m: Natural, n: Natural, item: T, fits: m <= n)
+    -> take(m, replicate(n, item)) == replicate(m, item) {
+    match m {
+        .Zero { .Reflexivity }
+        .Successor(m1) {
+            match n {
+                .Zero { match fits { } }
+                .Successor(n1) {
+                    prepend_same(self(item, predecessor_keeps_less_or_equal(fits)), head = item)
+                }
+            }
+        }
+    }
+};
+
+public drop_of_replicate_is_shorter_replicate = function (T: Type = _, m: Natural, n: Natural, item: T)
+    -> drop(m, replicate(n, item)) == replicate(truncated_difference(n, m), item) {
+    match m {
+        .Zero { .Reflexivity }
+        .Successor(m1) {
+            match n {
+                .Zero { .Reflexivity }
+                .Successor(n1) { self(m1, n1, item) }
+            }
+        }
+    }
+};
+
+// Past the end, take keeps everything and drop keeps nothing. The copies of
+// `item` in drop_past_end_is_empty are zero of them, written so that their count can be
+// compared with another by arithmetic.
+public take_past_end_is_whole_list = function (T: Type, list: List(T), n: Natural, past: length(list) <= n)
+    -> take(n, list) == list {
+    match n {
+        .Zero {
+            match list {
+                .Nil { .Reflexivity }
+                .Prepend(_, _) { match past { } }
+            }
+        }
+        .Successor(n1) {
+            match list {
+                .Nil { .Reflexivity }
+                .Prepend(head, tail) {
+                    prepend_same(self(predecessor_keeps_less_or_equal(past), list = tail), head = head)
+                }
+            }
+        }
+    }
+};
+
+public drop_past_end_is_empty = function (T: Type, list: List(T), n: Natural, item: T, past: length(list) <= n)
+    -> drop(n, list) == replicate(truncated_difference(length(list), n), item) {
+    match n {
+        .Zero {
+            match list {
+                .Nil { .Reflexivity }
+                .Prepend(_, _) { match past { } }
+            }
+        }
+        .Successor(n1) {
+            match list {
+                .Nil { .Reflexivity }
+                .Prepend(_, tail) { self(tail, item, predecessor_keeps_less_or_equal(past)) }
+            }
+        }
+    }
+};
+
+// ---- Layouts ---------------------------------------------------------------
+// layout(T) is the layout that section 5 of lang.md gives T, as data. It is
+// declared with no body: the checker computes it one former at a time, and the
+// backend lays every type out by its own code and refuses to build where the
+// two differ (lang.md 2.10, section 5). size and align of memory.lus are its
+// numbers. A layout is specification: nothing of it runs.
+
+// One byte of memory, a declared type of the backend's table, as u8 is. It is
+// a value in the program: it is read, written, copied and forgotten as any
+// value of class `free` is. What it is differs from a u8: a Byte is a number, or
+// one byte of an address. There is no arithmetic on a Byte. A byte that
+// nothing defined is no Byte: it is the content .Uninitialized of its cell, as for
+// every cell, and it is not read. So the bytes of memory are a list of
+// contents, a List(Content(Byte)). bytes.lus makes and reads them.
+public external Byte: free Type;
+
+// What the bits of a scalar are: an integer, of a sign; a byte; an address, of
+// a Pointer or of a Thread; a code address, of a function that runs.
+public Scalar = ghost type {
+    public Number(signed: Bool),
+    public Byte,
+    public Address,
+    public Code,
+};
+
+// A record is the chain of its fields in the order they are declared to
+// `.End`: each at its offset with its layout, or `.Erased`, with no bytes,
+// where it is held at `ghost` or tracked. A type of several constructors is the
+// chain of their records, `.Choice` to `.Last`. One of the tag shape has its
+// tag in its first `tag` bytes, and each record starts at `start`. One of the
+// niche shape has each record at offset 0: the constructor at `held` is its
+// record, and the `j`-th other is the number `low + j` in the `width` bytes at
+// `at`, and no byte else. One that needs no tag has each record at offset 0.
+// A link of a chain has no size of its own (lang.md 2.10, 5).
+public Layout = ghost type {
+    public Scalar(kind: Scalar, size: Natural, align: Natural),
+    public Array(element: Self, count: Natural),
+    public Unaligned(inner: Self),
+    public Record(fields: Self, size: Natural, align: Natural),
+    public Field(offset: Natural, layout: Self, rest: Self),
+    public Erased(rest: Self),
+    public End,
+    public Tagged(constructors: Self, tag: Natural, start: Natural, size: Natural, align: Natural),
+    public Untagged(constructors: Self, size: Natural, align: Natural),
+    public Choice(record: Self, rest: Self),
+    public Last(record: Self),
+    public Niche(constructors: Self, held: Natural, at: Natural, width: Natural, low: Natural, size: Natural, align: Natural),
+};
+
+public external layout: function (T: Type) -> Layout;
+
+// The size in bytes, padding included, and the alignment of a layout.
+public size_of = function (layout: Layout) -> Natural {
+    match layout {
+        .Scalar(_, size, _) { size }
+        .Array(element, count) { count * self(element) }
+        .Unaligned(inner) { self(inner) }
+        .Record(_, size, _) { size }
+        .Field(_, _, _) { 0 }
+        .Erased(_) { 0 }
+        .End { 0 }
+        .Tagged(_, _, _, size, _) { size }
+        .Untagged(_, size, _) { size }
+        .Choice(_, _) { 0 }
+        .Last(_) { 0 }
+        .Niche(_, _, _, _, _, size, _) { size }
+    }
+};
+
+public align_of = function (layout: Layout) -> Natural {
+    match layout {
+        .Scalar(_, _, align) { align }
+        .Array(element, _) { self(element) }
+        .Unaligned(_) { 1 }
+        .Record(_, _, align) { align }
+        .Field(_, _, _) { 1 }
+        .Erased(_) { 1 }
+        .End { 1 }
+        .Tagged(_, _, _, _, align) { align }
+        .Untagged(_, _, align) { align }
+        .Choice(_, _) { 1 }
+        .Last(_) { 1 }
+        .Niche(_, _, _, _, _, _, align) { align }
+    }
+};
+
+// NoSize(T) says that a T occupies nothing when the program runs: its layout
+// has no byte (lang.md 3.3). A hole of it is proved by computation where the
+// size computes, as `.Reflexivity`, or by a fact in scope.
+public NoSize = function (T: Type) -> ghost Type { size_of(layout(T)) == 0 };
+
+// ---- Contents and arrays ---------------------------------------------------
+// A cell is a place in memory that holds a T, and its content is a value of
+// Content(T): .Uninitialized or .Initialized(value) (lang.md 2.10). The access to the cell
+// says which, in its type. The content of an array Array(T, n) is a
+// List(Content(T)) of length n. Programs write .Uninitialized, in types and in
+// [.Uninitialized; n], and never .Initialized: a T where a Content(T) is expected is its
+// .Initialized, and a List(T) where a List(Content(T)) is expected is its `contents`.
+//
+// An erased value of Array(T, n) is such a list, and its length is known to be
+// `n`. A list given where one is expected owes that length. The checker reads
+// `length` through the functions of this file by the lemmas of this file:
+// length_of_append_is_sum_of_lengths, length_of_replicate_is_count, length_of_take_is_minimum, length_of_drop_is_difference, update_keeps_length
+// and contents_keep_length. It decides the rest by arithmetic (lang.md 2.10).
+//
+// content_at and update read and write one content of a list. Both are total:
+// out of range content_at is .Uninitialized and update changes nothing. The checker
+// reduces them in types and proofs with the steps of lang.md 3.1, and the
+// lemmas after them are those steps, each with its conditions as hypotheses.
+
+// n values of T at consecutive addresses, of the class of T. The checker and
+// the backend know it, as they know Pointer (lang.md 2.10). [e; n] and [a, b, c]
+// are its values. In an erased position it is the list of the contents of its
+// cells.
+public external Array: function (T: linear Type, n: Natural) -> linear Type;
+
+public Content = ghost type (T: Type) {
+    public Uninitialized,
+    public Initialized(value: T),
+};
+
+// Two contents `.Initialized` are one only where their values are: what a read of a
+// cell says of its content says of the value read.
+public equal_initialized_give_equal_values = function (T: Type = _, a: T = _, b: T = _, same: Content.Initialized(a) == Content.Initialized(b)) -> a == b {
+    .Reflexivity = same;
+    .Reflexivity
+};
+
+// The content of an array Array(T, n) is n cells long. It is the one equation
+// of an array the checker takes on trust (lang.md 2.10). `a` is erased, so it
+// is the content of the array, a List(Content(T)). It is here, with Array, so
+// that it holds wherever an array can be written, whatever the file imports.
+//
+// So a binder that stands for the content of an array is written as an erased
+// array, `cells: ghost Array(T, n)`, and never as a bare list: its length is then
+// known to be `n`. A list given where the content of an Array(T, n) is
+// expected owes that its length is `n`, which the checker decides.
+public external array_length: function (T: linear Type, n: Natural, a: ghost Array(T, n)) -> length(a) == n;
+
+// A content that is full: what a read asks of the cell it reads (lang.md
+// 2.10). `content` is an index, so the one constructor fits only .Initialized. The
+// checker decides it, by the steps of the contents below, and `value` is then
+// what the read gives (lang.md 3.1).
+//
+// Full is deep: the value has no empty cell in it. An array is the list of
+// the contents of its cells, so `.Initialized(cells)` alone says nothing of them.
+// Filled(value) says that every cell of every array in `value` is full, at
+// any depth (lang.md 3.1). It is read through the layout of T: a value seen
+// through it is the contents of the cells of an array, the fields of a record,
+// or which constructor of several it is. A scalar holds no cell.
+
+// What a scalar is seen as: its bytes, and for an address beside them its
+// number and the size of a cell of what it points to, which say where that
+// cell ends (lang.md 2.10).
+public ScalarRep = function (kind: Scalar) -> Type {
+    match kind {
+        .Number(_) { List(Byte) }
+        .Byte { List(Byte) }
+        .Address { (number: Natural, reach: Natural, word: List(Byte)) }
+        .Code { List(Byte) }
+    }
+};
+
+// The value of a type seen through its layout (lang.md 2.10).
+public Rep = function (layout: Layout) -> Type {
+    match layout {
+        .Scalar(kind, _, _) { ScalarRep(kind) }
+        .Array(element, _) { List(Content(self(element))) }
+        .Unaligned(inner) { self(inner) }
+        .Record(fields, _, _) { self(fields) }
+        .Field(_, layout, rest) { (head: self(layout), tail: self(rest)) }
+        .Erased(rest) { self(rest) }
+        .End { Unit }
+        .Tagged(constructors, _, _, _, _) { self(constructors) }
+        .Untagged(constructors, _, _) { self(constructors) }
+        .Choice(record, rest) { Result(self(record), self(rest)) }
+        .Last(record) { self(record) }
+        .Niche(constructors, _, _, _, _, _, _) { self(constructors) }
+    }
+};
+
+// `value` seen through the layout of its type. It is declared with no body:
+// the checker computes it where the layout of T computes, at an integer, a
+// Byte and a Pointer whatever the value is (`machine_integer_bytes`, the byte, and
+// `address_rep` of bytes.lus), at a record whatever the value is, at
+// an array as `rep_cells` of its cells, and at a type of several constructors
+// where the value is one of them (lang.md 2.10).
+public external rep: ghost function (T: Type = _, value: T) -> Rep(layout(T));
+
+// The contents of the cells of an array, each value seen through the layout
+// of the element.
+public rep_cells = function (T: Type = _, cells: List(Content(T))) -> List(Content(Rep(layout(T)))) {
+    match cells {
+        .Nil { .Nil }
+        .Prepend(cell, rest) {
+            match cell {
+                .Uninitialized { .Prepend(.Uninitialized, self(rest)) }
+                .Initialized(value) { .Prepend(.Initialized(rep(value)), self(rest)) }
+            }
+        }
+    }
+};
+
+// Every cell is full, of a value `P` holds of.
+public AllFull = function (T: Type = _, P: function (value: T) -> ghost Type, cells: List(Content(T)))
+    -> ghost Type {
+    match cells {
+        .Nil { Unit }
+        .Prepend(cell, rest) {
+            match cell {
+                .Uninitialized { Empty }
+                .Initialized(value) { (head: P(value), tail: self(P, rest)) }
+            }
+        }
+    }
+};
+
+// `P` of the value of an `.Ok`, or `Q` of the reason of an `.Error`.
+public OnSide = function (
+    A: Type = _,
+    B: Type = _,
+    P: function (value: A) -> ghost Type,
+    Q: function (reason: B) -> ghost Type,
+    result: Result(A, B),
+) -> ghost Type {
+    match result {
+        .Ok(value) { P(value) }
+        .Error(reason) { Q(reason) }
+    }
+};
+
+// Every cell of every array of a value seen through a layout is full.
+public FilledRep = function (layout: Layout, value: Rep(layout)) -> ghost Type {
+    match layout {
+        .Scalar(_, _, _) { Unit }
+        .Array(element, _) { AllFull(function (cell) { self(element, cell) }, value) }
+        .Unaligned(inner) { self(inner, value) }
+        .Record(fields, _, _) { self(fields, value) }
+        .Field(_, layout, rest) { (head: self(layout, value.head), tail: self(rest, value.tail)) }
+        .Erased(rest) { self(rest, value) }
+        .End { Unit }
+        .Tagged(constructors, _, _, _, _) { self(constructors, value) }
+        .Untagged(constructors, _, _) { self(constructors, value) }
+        .Choice(record, rest) {
+            OnSide(function (this) { self(record, this) }, function (other) { self(rest, other) }, value)
+        }
+        .Last(record) { self(record, value) }
+        .Niche(constructors, _, _, _, _, _, _) { self(constructors, value) }
+    }
+};
+
+public Filled = function (T: Type = _, value: T) -> ghost Type {
+    FilledRep(layout(T), rep(value))
+};
+
+// Every value of T is filled: T holds no array. A hole fills it for a type
+// that is known, and a generic function that reads a T whole takes it as a
+// premise and passes it on.
+public Solid = function (T: Type) -> ghost Type {
+    function (value: ghost T) -> Filled(value)
+};
+
+public Full = ghost type (T: Type = _, content: Content(T)) {
+    public Full(value: T = _, filled: Filled(value)): Self(.Initialized(value)),
+};
+
+// A full content taken apart: the value it holds, that the value is filled,
+// and that the content is `.Initialized` of it. The checker opens the content of a
+// cell with it where a step inside the cell asks `.Initialized` of a value
+// (lang.md 4.6).
+public full_content_is_initialized_filled_value = function (T: Type = _, content: Content(T) = _, full: Full(content))
+    -> (value: ghost T = _, filled: Filled(value), same: content == .Initialized(value)) {
+    match full {
+        .Full(filled, value = value) { (filled, .Reflexivity, value = value) }
+    }
+};
+
+// The content of an array full of `items`.
+public contents = function (T: Type = _, items: List(T)) -> List(Content(T)) {
+    match items {
+        .Nil { .Nil }
+        .Prepend(head, tail) { .Prepend(.Initialized(head), self(tail)) }
+    }
+};
+
+public content_at = function (T: Type = _, c: List(Content(T)), i: Natural) -> Content(T) {
+    match c {
+        .Nil { .Uninitialized }
+        .Prepend(head, tail) {
+            match i {
+                .Zero { head }
+                .Successor(i1) { self(tail, i1) }
+            }
+        }
+    }
+};
+
+public update = function (T: Type = _, c: List(Content(T)), i: Natural, value: Content(T)) -> List(Content(T)) {
+    match c {
+        .Nil { .Nil }
+        .Prepend(head, tail) {
+            match i {
+                .Zero { .Prepend(value, tail) }
+                .Successor(i1) { .Prepend(head, self(tail, i1, value)) }
+            }
+        }
+    }
+};
+
+// A cell just written holds what was written.
+public update_writes_its_index = function (
+    T: Type,
+    c: List(Content(T)),
+    i: Natural,
+    value: Content(T),
+    in_range: i < length(c),
+) -> content_at(update(c, i, value), i) == value {
+    match c {
+        .Nil { match in_range { } }
+        .Prepend(_, tail) {
+            match i {
+                .Zero { .Reflexivity }
+                .Successor(i1) { self(tail, i1, predecessor_keeps_less(_, _, in_range)) }
+            }
+        }
+    }
+};
+
+// A write to another cell leaves this one as it was.
+public update_keeps_other_indices = function (
+    T: Type = _,
+    c: List(Content(T)),
+    i: Natural,
+    j: Natural,
+    value: Content(T),
+    other: i != j,
+) -> content_at(update(c, i, value), j) == content_at(c, j) {
+    match c {
+        .Nil { .Reflexivity }
+        .Prepend(_, tail) {
+            match i {
+                .Zero {
+                    match j {
+                        .Zero { match other(.Reflexivity) { } }
+                        .Successor(j1) { .Reflexivity }
+                    }
+                }
+                .Successor(i1) {
+                    match j {
+                        .Zero { .Reflexivity }
+                        .Successor(j1) { self(tail, i1, j1, value, _) }
+                    }
+                }
+            }
+        }
+    }
+};
+
+public append_keeps_left_contents = function (
+    T: Type,
+    left: List(Content(T)),
+    right: List(Content(T)),
+    i: Natural,
+    in_left: i < length(left),
+) -> content_at(append(left, right), i) == content_at(left, i) {
+    match left {
+        .Nil { match in_left { } }
+        .Prepend(_, tail) {
+            match i {
+                .Zero { .Reflexivity }
+                .Successor(i1) { self(tail, right, i1, predecessor_keeps_less(_, _, in_left)) }
+            }
+        }
+    }
+};
+
+public append_shifts_right_contents = function (
+    T: Type,
+    left: List(Content(T)),
+    right: List(Content(T)),
+    i: Natural,
+    past: length(left) <= i,
+) -> content_at(append(left, right), i) == content_at(right, truncated_difference(i, length(left))) {
+    match left {
+        .Nil { .Reflexivity }
+        .Prepend(_, tail) {
+            match i {
+                .Zero { match past { } }
+                .Successor(i1) { self(tail, right, predecessor_keeps_less_or_equal(past)) }
+            }
+        }
+    }
+};
+
+public every_content_of_replicate_is_value = function (T: Type, n: Natural, value: Content(T), i: Natural, in_range: i < n)
+    -> content_at(replicate(n, value), i) == value {
+    match n {
+        .Zero { match in_range { } }
+        .Successor(n1) {
+            match i {
+                .Zero { .Reflexivity }
+                .Successor(i1) { self(n1, i1, predecessor_keeps_less(_, _, in_range)) }
+            }
+        }
+    }
+};
+
+// A cell of a full array holds the element at its index.
+public contents_hold_initialized_elements = function (T: Type, items: List(T), i: Natural, in_bounds: i < length(items))
+    -> content_at(contents(items), i) == .Initialized(nth(items, i, in_bounds)) {
+    match items {
+        .Nil { match in_bounds { } }
+        .Prepend(_, tail) {
+            match i {
+                .Zero { .Reflexivity }
+                .Successor(i1) { self(tail, i1, predecessor_keeps_less(_, _, in_bounds)) }
+            }
+        }
+    }
+};
+
+// The two pieces of an array cut by range: `take` and `drop` of the content.
+public take_keeps_contents_below_count = function (T: Type, c: List(Content(T)), n: Natural, i: Natural, in_range: i < n)
+    -> content_at(take(n, c), i) == content_at(c, i) {
+    match n {
+        .Zero { match in_range { } }
+        .Successor(n1) {
+            match c {
+                .Nil { .Reflexivity }
+                .Prepend(_, tail) {
+                    match i {
+                        .Zero { .Reflexivity }
+                        .Successor(i1) { self(tail, n1, i1, predecessor_keeps_less(_, _, in_range)) }
+                    }
+                }
+            }
+        }
+    }
+};
+
+public drop_shifts_contents_by_count = function (T: Type, c: List(Content(T)), n: Natural, i: Natural)
+    -> content_at(drop(n, c), i) == content_at(c, n + i) {
+    match n {
+        .Zero { .Reflexivity }
+        .Successor(n1) {
+            match c {
+                .Nil { .Reflexivity }
+                .Prepend(_, tail) { self(tail, n1, i) }
+            }
+        }
+    }
+};
+
+public update_keeps_length = function (T: Type = _, c: List(Content(T)), i: Natural, value: Content(T))
+    -> length(update(c, i, value)) == length(c) {
+    match c {
+        .Nil { .Reflexivity }
+        .Prepend(_, tail) {
+            match i {
+                .Zero { .Reflexivity }
+                .Successor(i1) { congruence(function (n) { .Successor(n) }, self(tail, i1, value)) }
+            }
+        }
+    }
+};
+
+public contents_keep_length = function (T: Type = _, items: List(T)) -> length(contents(items)) == length(items) {
+    match items {
+        .Nil { .Reflexivity }
+        .Prepend(_, tail) { congruence(function (n) { .Successor(n) }, self(tail)) }
+    }
+};
+
+// A write inside the full part of an array, which a `spare` part follows, is a
+// set_nth of the items: the content of a ArrayList after a store.
+public update_inside_items_sets_element = function (
+    T: Type,
+    items: List(T),
+    spare: List(Content(T)),
+    i: Natural,
+    value: T,
+    in_range: i < length(items),
+) -> update(append(contents(items), spare), i, .Initialized(value)) == append(contents(set_nth(items, i, value)), spare) {
+    match items {
+        .Nil { match in_range { } }
+        .Prepend(head, tail) {
+            match i {
+                .Zero { .Reflexivity }
+                .Successor(i1) {
+                    prepend_same(
+                        self(tail, spare, i1, value, predecessor_keeps_less(_, _, in_range)),
+                        head = .Initialized(head),
+                    )
+                }
+            }
+        }
+    }
+};
+
+// A write to the first empty cell after the full part adds the item at the end:
+// the content of a ArrayList after a push.
+public writing_next_cell_appends_item = function (T: Type = _, items: List(T), item: T, rest: List(Content(T))) -> update(append(contents(items), .Prepend(.Uninitialized, rest)), length(items), .Initialized(item)) == append(contents(with_last(items, item)), rest) {
+    match items {
+        .Nil { .Reflexivity }
+        .Prepend(head, tail) {
+            prepend_same(self(tail, item, rest), head = .Initialized(head))
+        }
+    }
+};
+
+// The same, with the empty cells counted: `spare` of them before the write,
+// `rest` after it.
+public writing_next_spare_cell_appends_item = function (
+    T: Type = _,
+    items: List(T),
+    item: T,
+    spare: Natural = _,
+    rest: Natural = _,
+    room: spare == .Successor(rest),
+) -> update(append(contents(items), replicate(spare, .Uninitialized)), length(items), .Initialized(item)) == append(contents(with_last(items, item)), replicate(rest, .Uninitialized)) {
+    .Reflexivity = room;
+    writing_next_cell_appends_item(items, item, replicate(rest, .Uninitialized))
+};
+
+// A write of `item` to the first empty cell after `k` cells that hold it: the
+// cells that hold it are `next`, one more, and the empty ones `rest`, one
+// fewer. The content of an array a loop fills with one value.
+public writing_next_cell_grows_filled_prefix = function (
+    T: Type = _,
+    item: T,
+    k: Natural = _,
+    next: Natural = _,
+    grown: next == .Successor(k),
+    spare: Natural = _,
+    rest: Natural = _,
+    room: spare == .Successor(rest),
+) -> update(append(replicate(k, .Initialized(item)), replicate(spare, .Uninitialized)), k, .Initialized(item)) == append(replicate(next, .Initialized(item)), replicate(rest, .Uninitialized)) {
+    .Reflexivity = grown;
+    .Reflexivity = room;
+    match k {
+        .Zero { .Reflexivity }
+        .Successor(k1) {
+            prepend_same(
+                self(item, .Reflexivity, .Reflexivity, k = k1, next = .Successor(k1), spare = .Successor(rest), rest = rest),
+                head = .Initialized(item),
+            )
+        }
+    }
+};
+
+// The same array once no empty cell is left: `n` cells that hold `item`.
+public filled_prefix_without_spare_is_full = function (T: Type, item: T, k: Natural, n: Natural, full: k == n, spare: Natural, none: spare == 0)
+    -> append(replicate(k, Content.Initialized(item)), replicate(spare, .Uninitialized)) == replicate(n, .Initialized(item)) {
+    .Reflexivity = full;
+    .Reflexivity = none;
+    append_with_empty_right_is_itself(list = replicate(k, .Initialized(item)))
+};
+
+// ---- Filled ----------------------------------------------------------------
+// The steps a hole of Filled is proved by (lang.md 3.1). The checker decides
+// such a hole by looking at the type and then at the value, and writes the
+// proof its reading amounts to with these lemmas.
+
+// Whether one of two is yes.
+public either = function (a: Bool, b: Bool) -> Bool {
+    match a {
+        .Yes { .Yes }
+        .No { b }
+    }
+};
+
+// Neither of two is yes.
+public either_no_gives_both_no = function (a: Bool = _, b: Bool = _, none: either(a, b) == .No)
+    -> (left: a == .No, right: b == .No) {
+    match a {
+        .Yes { match none { } }
+        .No { (.Reflexivity, none) }
+    }
+};
+
+// Whether a layout holds an array, at any depth.
+public has_array = function (layout: Layout) -> Bool {
+    match layout {
+        .Scalar(_, _, _) { .No }
+        .Array(_, _) { .Yes }
+        .Unaligned(inner) { self(inner) }
+        .Record(fields, _, _) { self(fields) }
+        .Field(_, layout, rest) { either(self(layout), self(rest)) }
+        .Erased(rest) { self(rest) }
+        .End { .No }
+        .Tagged(constructors, _, _, _, _) { self(constructors) }
+        .Untagged(constructors, _, _) { self(constructors) }
+        .Choice(record, rest) { either(self(record), self(rest)) }
+        .Last(record) { self(record) }
+        .Niche(constructors, _, _, _, _, _, _) { self(constructors) }
+    }
+};
+
+// A value seen through a layout that holds no array has no empty cell.
+public representation_without_array_is_filled = function (
+    layout: Layout,
+    value: Rep(layout),
+    none: has_array(layout) == .No,
+) -> FilledRep(layout, value) {
+    match layout {
+        .Scalar(_, _, _) { .Unit }
+        .Array(_, _) { match none { } }
+        .Unaligned(inner) { self(inner, value, none) }
+        .Record(fields, _, _) { self(fields, value, none) }
+        .Field(_, layout, rest) {
+            parts = either_no_gives_both_no(none);
+            (self(layout, value.head, parts.left), self(rest, value.tail, parts.right))
+        }
+        .Erased(rest) { self(rest, value, none) }
+        .End { .Unit }
+        .Tagged(constructors, _, _, _, _) { self(constructors, value, none) }
+        .Untagged(constructors, _, _) { self(constructors, value, none) }
+        .Choice(record, rest) {
+            parts = either_no_gives_both_no(none);
+            match value {
+                .Ok(value = this) { self(record, this, parts.left) }
+                .Error(reason = other) { self(rest, other, parts.right) }
+            }
+        }
+        .Last(record) { self(record, value, none) }
+        .Niche(constructors, _, _, _, _, _, _) { self(constructors, value, none) }
+    }
+};
+
+// A value of a type whose layout holds no array is filled. The checker
+// proves `none` by computation where the type is known: `.Reflexivity`.
+public value_without_array_is_filled = function (T: Type = _, value: T, none: has_array(layout(T)) == .No)
+    -> Filled(value) {
+    representation_without_array_is_filled(layout(T), rep(value), none)
+};
+
+// Every value of such a type is filled.
+public type_without_array_is_solid = function (T: Type, none: has_array(layout(T)) == .No) -> Solid(T) {
+    function (value) { value_without_array_is_filled(value, none) }
+};
+
+// A value the program has in hand is filled (lang.md 2.10): an array in hand
+// is n values, each in its cell. The checker writes it in the proof of a hole
+// for such a value alone, and the kernel checks that the value is one.
+external held: function (T: Type = _, value: T) -> Filled(value);
+
+// The cells of a list of contents are full, each of a filled value: what
+// `Filled` of an array of T computes to.
+public FilledCells = function (T: Type = _, cells: List(Content(T))) -> ghost Type {
+    AllFull(function (cell) { FilledRep(layout(T), cell) }, rep_cells(cells))
+};
+
+// A full cell of a filled value, before full cells.
+public prepend_keeps_cells_filled = function (
+    T: Type = _,
+    value: T,
+    rest: List(Content(T)),
+    here: Filled(value),
+    others: FilledCells(rest),
+) -> FilledCells(.Prepend(.Initialized(value), rest)) {
+    (here, others)
+};
+
+// Full cells, then full cells.
+public append_keeps_cells_filled = function (
+    T: Type = _,
+    left: List(Content(T)),
+    right: List(Content(T)),
+    first: FilledCells(left),
+    second: FilledCells(right),
+) -> FilledCells(append(left, right)) {
+    match left {
+        .Nil { second }
+        .Prepend(cell, rest) {
+            match cell {
+                .Uninitialized { match first { } }
+                .Initialized(value) {
+                    (first.head, self(rest, right, first.tail, second))
+                }
+            }
+        }
+    }
+};
+
+// The cells of an array full of `items`, each of a type whose every value is
+// filled.
+public contents_of_solid_type_are_filled = function (T: Type = _, items: List(T), every: Solid(T))
+    -> FilledCells(contents(items)) {
+    match items {
+        .Nil { .Unit }
+        .Prepend(head, tail) { (every(head), self(tail, every)) }
+    }
+};
+
+// Cells that all hold one filled value.
+public replicate_of_filled_is_filled = function (T: Type = _, count: Natural, value: T, here: Filled(value))
+    -> FilledCells(replicate(count, .Initialized(value))) {
+    match count {
+        .Zero { .Unit }
+        .Successor(count1) { (here, self(count1, value, here)) }
+    }
+};
+
+// The first cells of full cells.
+public take_keeps_cells_filled = function (T: Type = _, count: Natural, cells: List(Content(T)), all: FilledCells(cells))
+    -> FilledCells(take(count, cells)) {
+    match count {
+        .Zero { .Unit }
+        .Successor(count1) {
+            match cells {
+                .Nil { .Unit }
+                .Prepend(cell, rest) {
+                    match cell {
+                        .Uninitialized { match all { } }
+                        .Initialized(_) { (all.head, self(count1, rest, all.tail)) }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// The cells after the first ones of full cells.
+public drop_keeps_cells_filled = function (T: Type = _, count: Natural, cells: List(Content(T)), all: FilledCells(cells))
+    -> FilledCells(drop(count, cells)) {
+    match count {
+        .Zero { all }
+        .Successor(count1) {
+            match cells {
+                .Nil { .Unit }
+                .Prepend(cell, rest) {
+                    match cell {
+                        .Uninitialized { match all { } }
+                        .Initialized(_) { self(count1, rest, all.tail) }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// Full cells with one of them written with a filled value.
+public update_with_filled_keeps_cells_filled = function (
+    T: Type = _,
+    cells: List(Content(T)),
+    at: Natural,
+    value: T,
+    all: FilledCells(cells),
+    here: Filled(value),
+) -> FilledCells(update(cells, at, .Initialized(value))) {
+    match cells {
+        .Nil { .Unit }
+        .Prepend(cell, rest) {
+            match cell {
+                .Uninitialized { match all { } }
+                .Initialized(old) {
+                    match at {
+                        .Zero { (here, all.tail) }
+                        .Successor(at1) { (all.head, self(rest, at1, value, all.tail, here)) }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// An element of filled values, at an index inside them, is filled: what a
+// read of an element of an array of arrays at an index that is not known
+// owes of the value it reaches (lang.md 3.1).
+public element_of_filled_contents_is_filled = function (
+    T: Type,
+    items: List(T),
+    index: Natural,
+    in_bounds: index < length(items),
+    all: FilledCells(contents(items)),
+) -> Filled(nth(items, index, in_bounds)) {
+    match items {
+        .Nil { match in_bounds { } }
+        .Prepend(head, tail) {
+            match index {
+                .Zero { all.head }
+                .Successor(index1) { self(tail, index1, predecessor_keeps_less(_, _, in_bounds), all.tail) }
+            }
+        }
+    }
+};
+
+// A cell of full cells, at an index inside them, is full: what a read at an
+// index that is not known owes of an array in hand (lang.md 3.1).
+public content_of_filled_cells_is_full = function (
+    T: Type,
+    cells: List(Content(T)),
+    at: Natural,
+    all: FilledCells(cells),
+    inside: at < length(cells),
+) -> Full(content_at(cells, at)) {
+    match cells {
+        .Nil { match inside { } }
+        .Prepend(cell, rest) {
+            match cell {
+                .Uninitialized { match all { } }
+                .Initialized(_) {
+                    match at {
+                        .Zero { .Full(all.head) }
+                        .Successor(at1) { self(rest, at1, all.tail, predecessor_keeps_less(_, _, inside)) }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// ---- Pieces of an array ----------------------------------------------------
+// The access to an array is cut by range and by cell, and mended from its
+// pieces (lang.md 4.6). The content of a piece is spelled one way, whatever
+// cuts made it:
+//   the first k cells            take(k, cells)
+//   the cells from k on          drop(k, cells)
+//   count cells from `from`      take(count, drop(from, cells))
+//   the cell at i                content_at(cells, i)
+// The lemmas below bring a piece of a piece to that spelling, and say what the
+// pieces hold once they are mended. The checker calls them where it cuts and
+// where it mends, so a program states none of them.
+
+// The front of a front is a front of the list.
+public take_of_longer_take_is_take = function (T: Type, items: List(T), m: Natural, n: Natural, fits: m <= n)
+    -> take(m, take(n, items)) == take(m, items) {
+    match m {
+        .Zero { .Reflexivity }
+        .Successor(m1) {
+            match n {
+                .Zero { match fits { } }
+                .Successor(n1) {
+                    match items {
+                        .Nil { .Reflexivity }
+                        .Prepend(head, tail) {
+                            prepend_same(self(tail, predecessor_keeps_less_or_equal(fits)), head = head)
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// The back of a front is a range of the list.
+public drop_of_take_is_take_of_drop = function (T: Type, from: Natural, count: Natural, items: List(T))
+    -> drop(from, take(from + count, items)) == take(count, drop(from, items)) {
+    match from {
+        .Zero { .Reflexivity }
+        .Successor(from1) {
+            match items {
+                .Nil {
+                    match count {
+                        .Zero { .Reflexivity }
+                        .Successor(_) { .Reflexivity }
+                    }
+                }
+                .Prepend(_, tail) { self(from1, count, tail) }
+            }
+        }
+    }
+};
+
+// The back of a back is a back of the list.
+public drop_twice_is_drop_of_sum = function (T: Type, from: Natural, count: Natural, items: List(T))
+    -> drop(count, drop(from, items)) == drop(from + count, items) {
+    match from {
+        .Zero { .Reflexivity }
+        .Successor(from1) {
+            match items {
+                .Nil {
+                    match count {
+                        .Zero { .Reflexivity }
+                        .Successor(_) { .Reflexivity }
+                    }
+                }
+                .Prepend(_, tail) { self(from1, count, tail) }
+            }
+        }
+    }
+};
+
+// The same for one cell, with the successor written: dropping one more is
+// dropping the next.
+public drop_one_more_is_drop_of_successor = function (T: Type, i: Natural, items: List(T))
+    -> drop(1, drop(i, items)) == drop(.Successor(i), items) {
+    match i {
+        .Zero { .Reflexivity }
+        .Successor(i1) {
+            match items {
+                .Nil { .Reflexivity }
+                .Prepend(_, tail) { self(i1, tail) }
+            }
+        }
+    }
+};
+
+// The cells from `i` on are the cell at `i` and the cells after it.
+public drop_at_index_starts_with_its_content = function (T: Type, c: List(Content(T)), i: Natural, inside: i < length(c))
+    -> drop(i, c) == .Prepend(content_at(c, i), drop(.Successor(i), c)) {
+    match c {
+        .Nil { match inside { } }
+        .Prepend(_, tail) {
+            match i {
+                .Zero { .Reflexivity }
+                .Successor(i1) { self(tail, i1, predecessor_keeps_less(_, _, inside)) }
+            }
+        }
+    }
+};
+
+// A range of one cell holds that cell: what the access to one cell of an array
+// holds when it is taken as the access to a cell.
+public one_cell_at_index_is_its_content = function (T: Type, c: List(Content(T)), i: Natural, inside: i < length(c))
+    -> take(1, drop(i, c)) == .Prepend(content_at(c, i), .Nil) {
+    match c {
+        .Nil { match inside { } }
+        .Prepend(_, tail) {
+            match i {
+                .Zero { .Reflexivity }
+                .Successor(i1) { self(tail, i1, predecessor_keeps_less(_, _, inside)) }
+            }
+        }
+    }
+};
+
+// The three pieces of a cut around a range, mended as they were cut, are the
+// list. With the range changed to `r` they are
+// append(take(from, items), append(r, drop(add(from, count), items))), which
+// is what two mends give and needs no lemma.
+public three_pieces_rebuild_list = function (T: Type, from: Natural, count: Natural, items: List(T))
+    -> append(
+            take(from, items),
+            append(take(count, drop(from, items)), drop(from + count, items)),
+        ) == items {
+    match from {
+        .Zero { take_then_drop_rebuild_list(count) }
+        .Successor(from1) {
+            match items {
+                .Nil {
+                    match count {
+                        .Zero { .Reflexivity }
+                        .Successor(_) { .Reflexivity }
+                    }
+                }
+                .Prepend(head, tail) {
+                    prepend_same(self(from1, count, items = tail), head = head)
+                }
+            }
+        }
+    }
+};
+
+// The pieces of a cut around one cell, mended as they were cut, are the list.
+public pieces_around_cell_rebuild_list = function (T: Type, c: List(Content(T)), i: Natural, inside: i < length(c))
+    -> append(take(i, c), .Prepend(content_at(c, i), drop(.Successor(i), c))) == c {
+    match c {
+        .Nil { match inside { } }
+        .Prepend(head, tail) {
+            match i {
+                .Zero { .Reflexivity }
+                .Successor(i1) {
+                    prepend_same(self(i1, predecessor_keeps_less(_, _, inside), c = tail), head = head)
+                }
+            }
+        }
+    }
+};
+
+// Mended with the cell changed to `value`, they are the list with that cell
+// written.
+public pieces_around_new_value_are_update = function (
+    T: Type,
+    c: List(Content(T)),
+    i: Natural,
+    value: Content(T),
+    inside: i < length(c),
+) -> append(take(i, c), .Prepend(value, drop(.Successor(i), c))) == update(c, i, value) {
+    match c {
+        .Nil { match inside { } }
+        .Prepend(head, tail) {
+            match i {
+                .Zero { .Reflexivity }
+                .Successor(i1) {
+                    prepend_same(self(tail, i1, value, predecessor_keeps_less(_, _, inside)), head = head)
+                }
+            }
+        }
+    }
+};
+
+// Mended with a cell after the one taken changed too, the change after it
+// comes out of the mend, at its index in the list.
+public update_after_cell_moves_into_pieces = function (
+    T: Type,
+    c: List(Content(T)),
+    i: Natural,
+    value: Content(T),
+    rest: List(Content(T)),
+    m: Natural,
+    later: Content(T),
+    inside: i < length(c),
+) -> append(take(i, c), .Prepend(value, update(rest, m, later))) == update(append(take(i, c), .Prepend(value, rest)), .Successor(i) + m, later) {
+    match c {
+        .Nil { match inside { } }
+        .Prepend(head, tail) {
+            match i {
+                .Zero { .Reflexivity }
+                .Successor(i1) {
+                    prepend_same(self(tail, i1, value, rest, m, later, predecessor_keeps_less(_, _, inside)), head = head)
+                }
+            }
+        }
+    }
+};
+
+// The pieces of a cut around one cell whose cell is two equal contents are
+// equal. The checker mends with it, and writes no function over the pieces:
+// one would capture the list, whose contents may hold facts of one thread
+// (lang.md 2.5, 3.8).
+public equal_cells_give_equal_mends = function (T: Type = _, front: List(Content(T)), a: Content(T) = _, b: Content(T) = _, tail: List(Content(T)), same: a == b)
+    -> append(front, .Prepend(a, tail)) == append(front, .Prepend(b, tail)) {
+    match same { .Reflexivity { .Reflexivity } }
+};
+
+// The same list written at one index, of two equal lists, is the same.
+public equal_lists_give_equal_updates = function (T: Type = _, a: List(Content(T)) = _, b: List(Content(T)) = _, i: Natural, value: Content(T), same: a == b)
+    -> update(a, i, value) == update(b, i, value) {
+    match same { .Reflexivity { .Reflexivity } }
+};
+
+// A cell written with what it holds leaves the list as it was: the content of
+// an array whose cell was taken and came back unchanged.
+public writing_own_content_changes_nothing = function (T: Type = _, c: List(Content(T)) = _, i: Natural)
+    -> update(c, i, content_at(c, i)) == c {
+    match c {
+        .Nil { .Reflexivity }
+        .Prepend(head, tail) {
+            match i {
+                .Zero { .Reflexivity }
+                .Successor(i1) { prepend_same(self(i1, c = tail), head = head) }
+            }
+        }
+    }
+};
+
+// A cell written twice holds the second value, and the first write is gone:
+// the content of an array whose cell was forgotten and then written (lang.md
+// 2.10).
+public second_update_overwrites_first = function (T: Type = _, c: List(Content(T)), i: Natural, first: Content(T), second: Content(T))
+    -> update(update(c, i, first), i, second) == update(c, i, second) {
+    match c {
+        .Nil { .Reflexivity }
+        .Prepend(head, tail) {
+            match i {
+                .Zero { .Reflexivity }
+                .Successor(i1) { prepend_same(self(tail, i1, first, second), head = head) }
+            }
+        }
+    }
+};
+
+// An equation between two lists is one between the arrays they are, where
+// both have the length of the array (lang.md 2.10). A lemma of this file is
+// about lists, and the content of an array is an erased array: this is how
+// the access to an array is cast along such a lemma. The checker calls it
+// where it cuts and where it mends.
+public equal_contents_give_equal_arrays = function (
+    T: Type,
+    n: Natural,
+    a: ghost Array(T, n),
+    b: ghost Array(T, n),
+    same: Equal(a, b, T = List(Content(T))),
+) -> a == b {
+    .Reflexivity = same;
+    .Reflexivity
+};
+
+public Sized = ghost type (T: Type, n: Natural) {
+    public Whole(items: List(T), same: length(items) == length(items)): Self(T, length(items)),
+    public Joined(left: List(T), right: List(T)): Self(T, length(append(left, right))),
+};

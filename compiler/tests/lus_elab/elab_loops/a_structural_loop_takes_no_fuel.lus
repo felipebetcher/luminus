@@ -1,0 +1,8 @@
+public walk = function (n: Natural) -> Natural {
+    loop (k: Natural = n) {
+        match k {
+            .Zero { k }
+            .Successor(j) { self(k = j) }
+        }
+    }
+};

@@ -1,0 +1,8 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+(exit, Exited) = std.effects;
+external halt: function (done: List(Event), host: Host(done)) -> Empty;
+main = function (done: List(Event), host: Host(done), c: u64) -> Exited {
+    exit(status = match c == 1 { .Yes { puts(text = "a"); 1 } .No { 2 } })
+};

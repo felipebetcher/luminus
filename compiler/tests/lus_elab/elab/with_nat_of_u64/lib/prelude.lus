@@ -1,0 +1,3 @@
+public external Natural: ghost Type;
+public external Unit: free Type;
+public Equal = type (T: Type = _, left: T, right: T) { public Reflexivity: Self(left, left) };

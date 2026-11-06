@@ -1,0 +1,4 @@
+f: function (x: u64, k: constant Natural) -> u64;
+f = function (x: u64, k: constant Natural) -> u64 {
+    match x == 0 { .Yes { x } .No { f(x = x - 1, k = k) } }
+};

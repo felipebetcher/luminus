@@ -1,0 +1,6 @@
+bad = function (n: Natural) -> Natural {
+    match n {
+        .zero { .zero }
+        .successor(n1) { self(.successor(n1)) }
+    }
+};

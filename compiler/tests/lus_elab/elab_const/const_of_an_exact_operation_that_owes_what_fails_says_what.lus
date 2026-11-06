@@ -1,0 +1,7 @@
+public big = function () -> u8 { 250 };
+public none = function () -> u8 { 0 };
+public wide = function () -> u8 { 9 };
+
+public sum = function (x: u8) -> u8 { d = constant { big() + 10 }; xor(a = d, b = x).result };
+public quotient = function (x: u8) -> u8 { d = constant { 7 / none() }; xor(a = d, b = x).result };
+public shifted = function (x: u8) -> u8 { d = constant { shift_left(a = 7, b = wide()).result }; xor(a = d, b = x).result };

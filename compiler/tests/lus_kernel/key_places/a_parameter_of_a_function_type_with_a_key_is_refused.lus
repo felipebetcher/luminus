@@ -1,0 +1,1 @@
+f = function (k: function (m: u64) -> u64, n: u64) -> u64 { k(m = n) };

@@ -1,0 +1,13 @@
+public Vect = type (n: Natural) {
+    VNil: Self(.Zero),
+    VCons(k: Natural = _, head: Natural, tail: Self(k)): Self(.Successor(k)),
+};
+public grow = function (n: Natural = _, v: Vect(n)) -> Natural {
+    match v {
+        .VNil { 0 }
+        .VCons(x, t) {
+            fact: 0 < n + 1 = _;
+            x
+        }
+    }
+};

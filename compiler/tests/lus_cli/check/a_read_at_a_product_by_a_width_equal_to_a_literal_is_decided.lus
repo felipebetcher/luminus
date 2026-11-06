@@ -1,0 +1,17 @@
+(Pointer, Access) = std.memory;
+get = function (
+    count: u64,
+    count_ok: natural(count) == 16384,
+    dim: u64,
+    dim_ok: natural(dim) == 128,
+    left: Pointer(Array(u64, count)),
+    first: ghost Array(u64, count),
+    first_filled: Filled(first),
+    read_a: Access(left, first),
+    i: u64,
+    i_ok: natural(i) < 128,
+    k: u64,
+    k_ok: natural(k) < 128,
+) -> (read_a, value: u64) {
+    (value = left[i * dim + k])
+};

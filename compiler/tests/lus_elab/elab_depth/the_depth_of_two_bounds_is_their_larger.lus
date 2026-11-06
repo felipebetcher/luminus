@@ -1,0 +1,5 @@
+(Natural, NaturalLessOrEqual, NaturalLess, depth) = std.prelude;
+(u64) = std.machine;
+(ThreadId, Token, Bound, Mask, Invariant, Wrap, Both, keep, make) = std.invariant;
+open = function (t: ThreadId, k: Natural = _, m: Natural, small: k <= 4)
+    -> depth((a: Mask(t, .At(k)), b: Mask(t, .At(m)))) <= 4 { _ };

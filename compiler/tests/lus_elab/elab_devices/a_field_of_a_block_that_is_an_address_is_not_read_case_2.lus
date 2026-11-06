@@ -1,0 +1,11 @@
+memory = std.memory;
+(Pointer, Part, Access) = std.memory;
+(Host, Text, puts) = std.effects;
+device = std.device;
+(Device) = std.device;
+public external UART0: Pointer(u64);
+public Mixed = type { public Mixed(count: u64, next: Pointer(u64)) };
+public external MIXED: Pointer(Mixed);
+public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    got = device.read(at = MIXED.next.pointer).got;
+};

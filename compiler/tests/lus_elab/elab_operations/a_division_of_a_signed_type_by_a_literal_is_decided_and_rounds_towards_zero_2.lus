@@ -1,0 +1,5 @@
+public f = function (a: i16) -> i16 {
+    h = a / 2;
+    high: integer(h) <= 16382 = _;
+    h
+};

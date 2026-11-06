@@ -31,9 +31,7 @@ fn count(text: &str, what: &str) -> usize {
 fn a_string_literal_is_read_through_its_frozen() {
     let out = passes(
         "a_string_literal_is_read_through_its_frozen",
-        "public say = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {\n\
-         \x20   puts(text = \"hello\");\n\
-         };\n",
+        &lus_testkit::program!("a_string_literal_is_read_through_its_frozen"),
         &[],
     );
     assert_eq!(count(&out.dump, "thaw("), 1, "{}", out.dump);
@@ -46,11 +44,7 @@ fn a_string_literal_is_read_through_its_frozen() {
 fn the_same_literal_is_read_twice() {
     let out = passes(
         "the_same_literal_is_read_twice",
-        "public say = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {\n\
-         \x20   text = \"hello\";\n\
-         \x20   puts(text);\n\
-         \x20   puts(text);\n\
-         };\n",
+        &lus_testkit::program!("the_same_literal_is_read_twice"),
         &[],
     );
     assert_eq!(count(&out.dump, "thaw("), 2, "{}", out.dump);
@@ -62,10 +56,7 @@ fn the_same_literal_is_read_twice() {
 fn a_frozen_that_is_a_binder_answers_a_read() {
     let out = passes(
         "a_frozen_that_is_a_binder_answers_a_read",
-        "public say = function (done: List(Event), host: Host(done), text: Pointer(Text), bytes: ghost Text, pinned: Frozen(text, bytes))\n\
-         \x20   -> (host: Host(append(_, done))) {\n\
-         \x20   puts(text);\n\
-         };\n",
+        &lus_testkit::program!("a_frozen_that_is_a_binder_answers_a_read"),
         &[],
     );
     assert_eq!(count(&out.dump, "thaw("), 1, "{}", out.dump);
@@ -78,11 +69,7 @@ fn a_frozen_that_is_a_binder_answers_a_read() {
 fn a_cell_is_read_through_a_frozen() {
     let out = passes(
         "a_cell_is_read_through_a_frozen",
-        "public get = function (cell: Pointer(u64), held: ghost u64, pinned: Frozen(cell, held))\n\
-         \x20   -> (got: u64, same: got == held) {\n\
-         \x20   value = cell.dereference;\n\
-         \x20   (got = value, same = .Reflexivity)\n\
-         };\n",
+        &lus_testkit::program!("a_cell_is_read_through_a_frozen"),
         &[],
     );
     assert_eq!(count(&out.dump, "thaw("), 1, "{}", out.dump);
@@ -96,9 +83,7 @@ fn a_write_through_a_frozen_is_refused() {
     let out = fails(
         "a_write_through_a_frozen_is_refused",
         "LUS4018",
-        "public poke = function (cell: Pointer(u64), held: ghost u64, pinned: Frozen(cell, held)) {\n\
-         \x20   mutable cell.dereference = 7;\n\
-         };\n",
+        &lus_testkit::program!("a_write_through_a_frozen_is_refused"),
     );
     assert!(out.text.contains("there is no access"), "{}", out.text);
 }
@@ -111,13 +96,7 @@ fn a_write_through_a_frozen_is_refused() {
 fn a_constant_is_read_through_the_frozen_of_its_address() {
     let out = passes(
         "a_constant_is_read_through_the_frozen_of_its_address",
-        "limit: u64 = 4096;\n\
-         \n\
-         public get = function (seed: u64) -> (got: u64, same: got == 4096) {\n\
-         \x20   at = limit.pointer;\n\
-         \x20   value = at.dereference;\n\
-         \x20   (got = value, same = .Reflexivity)\n\
-         };\n",
+        &lus_testkit::program!("a_constant_is_read_through_the_frozen_of_its_address"),
         &[],
     );
     assert_eq!(
@@ -136,18 +115,7 @@ fn a_constant_is_read_through_the_frozen_of_its_address() {
 fn a_table_is_read_at_an_index_from_two_functions() {
     let out = passes(
         "a_table_is_read_at_an_index_from_two_functions",
-        "table: Array(u64, 4) = [1, 2, 4, 8];\n\
-         \n\
-         public power = function (index: u64, inside: natural(index) < 4) -> u64 {\n\
-         \x20   entry = table.pointer;\n\
-         \x20   entry[index]\n\
-         };\n\
-         \n\
-         public second = function (seed: u64) -> (got: u64, same: got == 2) {\n\
-         \x20   entry = table.pointer;\n\
-         \x20   value = entry[1];\n\
-         \x20   (got = value, same = .Reflexivity)\n\
-         };\n",
+        &lus_testkit::program!("a_table_is_read_at_an_index_from_two_functions"),
         &[],
     );
     assert_eq!(
@@ -166,16 +134,7 @@ fn a_table_is_read_at_an_index_from_two_functions() {
 fn the_reads_of_a_top_level_constant_name_it_and_not_its_list() {
     let out = passes(
         "the_reads_of_a_top_level_constant_name_it_and_not_its_list",
-        "table: Array(u64, 64) = [0, 7, 14, 21, 28, 35, 42, 49, 56, 63, 70, 77, 84, 91, 98, 105, 112, 119, 126, 133, 140, 147, 154, 161, 168, 175, 182, 189, 196, 203, 210, 217, 224, 231, 238, 245, 1, 8, 15, 22, 29, 36, 43, 50, 57, 64, 71, 78, 85, 92, 99, 106, 113, 120, 127, 134, 141, 148, 155, 162, 169, 176, 183, 190];\n\
-         \n\
-         public four = function (seed: u64) -> (got: u64, same: got == 7) {\n\
-         \x20   entry = table.pointer;\n\
-         \x20   one = entry[1];\n\
-         \x20   two = entry[2];\n\
-         \x20   three = entry[3];\n\
-         \x20   four = entry[4];\n\
-         \x20   (got = one, same = .Reflexivity)\n\
-         };\n",
+        &lus_testkit::program!("the_reads_of_a_top_level_constant_name_it_and_not_its_list"),
         &[],
     );
     assert_eq!(
@@ -199,10 +158,7 @@ fn the_reads_of_a_top_level_constant_name_it_and_not_its_list() {
 fn the_fact_of_the_address_of_a_key_names_the_key() {
     let out = passes(
         "the_fact_of_the_address_of_a_key_names_the_key",
-        "public second = function (table: constant Array(u64, 4), seed: u64) -> u64 {\n\
-         \x20   entry = table.pointer;\n\
-         \x20   entry[1]\n\
-         };\n",
+        &lus_testkit::program!("the_fact_of_the_address_of_a_key_names_the_key"),
         &[],
     );
     assert!(
@@ -219,12 +175,7 @@ fn the_fact_of_the_address_of_a_key_names_the_key() {
 fn the_fact_of_the_address_of_a_local_constant_holds_its_value() {
     let out = passes(
         "the_fact_of_the_address_of_a_local_constant_holds_its_value",
-        "public second = function (seed: u64) -> (got: u64, same: got == 2) {\n\
-         \x20   table: constant Array(u64, 4) = [1, 2, 4, 8];\n\
-         \x20   entry = table.pointer;\n\
-         \x20   value = entry[1];\n\
-         \x20   (got = value, same = .Reflexivity)\n\
-         };\n",
+        &lus_testkit::program!("the_fact_of_the_address_of_a_local_constant_holds_its_value"),
         &[],
     );
     assert!(
@@ -240,14 +191,7 @@ fn the_fact_of_the_address_of_a_local_constant_holds_its_value() {
 fn two_mentions_of_the_address_of_a_constant_are_one_address() {
     passes(
         "two_mentions_of_the_address_of_a_constant_are_one_address",
-        "limit: u64 = 4096;\n\
-         \n\
-         public get = function (seed: u64) -> u64 {\n\
-         \x20   one = limit.pointer;\n\
-         \x20   two = limit.pointer;\n\
-         \x20   same: Equal(one, two) = .Reflexivity;\n\
-         \x20   two.dereference\n\
-         };\n",
+        &lus_testkit::program!("two_mentions_of_the_address_of_a_constant_are_one_address"),
         &[],
     );
 }
@@ -259,11 +203,7 @@ fn two_mentions_of_the_address_of_a_constant_are_one_address() {
 fn the_address_of_a_constant_is_a_value_form() {
     let out = passes(
         "the_address_of_a_constant_is_a_value_form",
-        "limit: u64 = 4096;\n\
-         \n\
-         public at = function (seed: u64) -> Pointer(u64) {\n\
-         \x20   limit.pointer\n\
-         };\n",
+        &lus_testkit::program!("the_address_of_a_constant_is_a_value_form"),
         &[],
     );
     assert!(out.dump.contains("limit.pointer"), "{}", out.dump);
@@ -276,12 +216,7 @@ fn a_write_through_the_address_of_a_constant_is_refused() {
     let out = fails(
         "a_write_through_the_address_of_a_constant_is_refused",
         "LUS4018",
-        "limit: u64 = 4096;\n\
-         \n\
-         public poke = function (seed: u64) {\n\
-         \x20   at = limit.pointer;\n\
-         \x20   mutable at.dereference = seed;\n\
-         };\n",
+        &lus_testkit::program!("a_write_through_the_address_of_a_constant_is_refused"),
     );
     assert!(out.text.contains("there is no access"), "{}", out.text);
 }
@@ -293,12 +228,7 @@ fn a_write_at_an_index_of_a_constant_table_is_refused() {
     let out = fails(
         "a_write_at_an_index_of_a_constant_table_is_refused",
         "LUS4018",
-        "table: Array(u64, 4) = [1, 2, 4, 8];\n\
-         \n\
-         public poke = function (seed: u64) {\n\
-         \x20   entry = table.pointer;\n\
-         \x20   mutable entry[0] = seed;\n\
-         };\n",
+        &lus_testkit::program!("a_write_at_an_index_of_a_constant_table_is_refused"),
     );
     assert!(out.text.contains("there is no access"), "{}", out.text);
 }

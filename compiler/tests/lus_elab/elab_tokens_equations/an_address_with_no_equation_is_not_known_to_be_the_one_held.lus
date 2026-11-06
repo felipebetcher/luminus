@@ -1,0 +1,21 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public external number: function (at: Pointer(u64)) -> u64;
+public external moved: function (at: Pointer(u64), a: u64, not_null: natural(a) != 0)
+    -> (to: Pointer(u64), same: number(at = to) == a);
+public external moved_back: function (
+    at: Pointer(u64) = _,
+    a: u64,
+    not_null: natural(a) != 0,
+    same: natural(a) == natural(number(at)),
+) -> Equal(moved(at, a, not_null = not_null).to, at);
+public external from_number: function (a: u64, at: ghost Pointer(u64), same: natural(a) == natural(number(at)))
+    -> (back: Pointer(u64), is: Equal(back, at));
+public through = function (a: u64, not_null: natural(a) != 0) -> (got: u64) {
+    cell: u64 = 7;
+    p = cell.pointer;
+    (to = q) = moved(at = p, a, not_null = not_null);
+    value = q.dereference;
+    (got = value)
+};

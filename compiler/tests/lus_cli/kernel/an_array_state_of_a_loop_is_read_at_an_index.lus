@@ -1,0 +1,14 @@
+(Event, Host, exit, Exited) = std.effects;
+main = function (host: Host(.Nil)) -> Exited {
+    total: u64 = loop (i: u64 = 0, sum: u64 = 0, values: Array(u64, 4) = [1; 4]) {
+        match i < 4 {
+            .Yes {
+                v = values[i];
+                (sum = next) = add_wrap(a = sum, b = v);
+                self(i = i + 1, sum = next, values)
+            }
+            .No { sum }
+        }
+    };
+    exit(status = total)
+};

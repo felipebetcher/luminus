@@ -1,0 +1,23 @@
+(Natural, Equal, Flag) = std.prelude;
+(u64, work) = std.machine;
+(ThreadId, Name, Kind, Token, Held, Mask, Invariant, Opened, open, close, step, wrap, pass)
+    = std.invariant;
+(load, store, sequential_load, sequential_store) = std.atomic;
+(Prophecy, resolve) = std.prophecy;
+external leave: function (
+    cell: u64, name: Name, level: Natural, thread: ThreadId, bound: Natural,
+    shared: Invariant(name, .Atomic, level), top: Mask(thread, bound),
+) -> (value: u64, inside: Token, opened: Opened(name, .Atomic, thread, bound),
+    mask: Mask(thread, level));
+external finish: function (
+    cell: u64, name: Name, level: Natural, thread: ThreadId, bound: Natural,
+    shared: Invariant(name, .Atomic, level), held: Token,
+    key: Opened(name, .Atomic, thread, bound), low: Mask(thread, level),
+) -> (value: u64, mask: Mask(thread, bound));
+read = function (cell: u64, name: Name, level: Natural, thread: ThreadId, bound: Natural,
+    shared: Invariant(name, .Atomic, level), top: Mask(thread, bound)) -> (value: u64, mask: Mask(thread, bound)) {
+    (value = found, inside = held, opened = key, mask = low)
+        = leave(cell, shared = shared, top = top);
+    (mask = back) = close(handle = shared, opened = key, inside = held, mask = low);
+    (value = found, mask = back)
+};

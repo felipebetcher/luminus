@@ -1,0 +1,5 @@
+Natural = type { Zero, Successor(predecessor: Self) };
+NaturalLessOrEqual = type (m: Natural, n: Natural) {
+    LessOrEqualReflexive: Self(m, m),
+    LessOrEqualStep(k: Natural = _, rest: Self(m, k)): Self(m, .Successor(k)),
+};

@@ -1,0 +1,12 @@
+public external Room: function (n: Natural = _, ok: n <= n) -> free Type;
+public external room_of: function (n: Natural, ok: n <= n, r: Room(ok)) -> u64;
+
+public probe = function (
+    a: Natural,
+    b: Natural,
+    one: a + b <= a + b,
+    two: b + a <= b + a,
+    r: Room(one),
+) -> u64 {
+    room_of(r, n = b + a, ok = two)
+};

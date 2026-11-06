@@ -1,0 +1,8 @@
+public last = function (b: Bit) -> Bit {
+    loop (b) unbounded {
+        match b {
+            .off { .off }
+            .on { self(b = .off) }
+        }
+    }
+};

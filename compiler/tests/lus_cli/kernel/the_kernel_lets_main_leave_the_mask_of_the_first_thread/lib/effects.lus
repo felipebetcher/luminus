@@ -1,0 +1,3 @@
+(List) = std.prelude;
+public Event = ghost type { public Slept };
+public external Host: function (done: List(Event)) -> tracked Type;

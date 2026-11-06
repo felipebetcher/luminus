@@ -1,0 +1,5 @@
+public f = function (T: Type) -> Type {
+    Chain = type { End, Link(value: T, rest: Self) };
+    Pair = type (U: Type) { Both(left: T, right: U) };
+    Pair(Chain)
+};

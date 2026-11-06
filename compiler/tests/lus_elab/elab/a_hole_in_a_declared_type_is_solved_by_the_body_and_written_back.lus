@@ -1,0 +1,2 @@
+public external mk: function (T: Type = _, x: T) -> ArrayList(T, one);
+public v: ArrayList(_, one) = mk(one);

@@ -1,0 +1,13 @@
+public Above = ghost type {
+    Last(n: Natural),
+    More(n: Natural, rest: Self),
+};
+public Part = ghost type {
+    Whole(n: Natural),
+    Fraction(whole: Natural, rest: Above),
+};
+public external part_sum: function (p: Part, q: Part) -> Part;
+public external part_half: function (p: Part) -> Part;
+public external part_product: function (outer: Part, inner: Part) -> Part;
+public external PartLessOrEqual: function (p: Part, q: Part) -> ghost Type;
+public external PartLess: function (p: Part, q: Part) -> ghost Type;

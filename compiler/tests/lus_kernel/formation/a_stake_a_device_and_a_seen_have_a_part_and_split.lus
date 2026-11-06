@@ -1,0 +1,9 @@
+(Event, Host) = std.effects;
+(Pointer) = std.memory;
+(Name) = std.logical;
+(Stake) = std.invariant;
+(Device) = std.device;
+(Seen) = std.atomic;
+probe = function (name: Name, at: Pointer(u64)) -> tracked Type {
+    (stake: Stake(name, 1), device: Device(at), seen: Seen(at, name, 1))
+};

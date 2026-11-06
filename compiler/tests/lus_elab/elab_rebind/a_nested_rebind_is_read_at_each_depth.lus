@@ -1,0 +1,4 @@
+go = function (b: Box(Natural, 3)) -> Natural {
+    mutable b.inner.count = four;
+    b.inner.count
+};

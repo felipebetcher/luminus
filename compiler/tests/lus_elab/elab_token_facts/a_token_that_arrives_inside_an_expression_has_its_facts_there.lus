@@ -1,0 +1,14 @@
+memory = std.memory;
+(Pointer, Access) = std.memory;
+public source = function (at: Pointer(u64), x: ghost u64, access: Access(at, x))
+    -> (to: Pointer(u64), y: ghost u64, access: Access(to, y)) {
+    (to = at, y = x, access = access)
+};
+public sink = function (to: Pointer(u64), y: ghost u64, low: 0 < natural(memory.address(at = to)),
+                     access: Access(to, y)) -> u64 {
+    pinned = memory.freeze(at = to);
+    0
+};
+public probe = function (at: Pointer(u64), x: ghost u64, access: Access(at, x)) -> u64 {
+    sink(to = source(at).to)
+};

@@ -1,0 +1,7 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+g = function (p: (a: u64, b: u64)) -> u64 {
+    (a = x, b = y) as whole = p;
+    whole.a
+};

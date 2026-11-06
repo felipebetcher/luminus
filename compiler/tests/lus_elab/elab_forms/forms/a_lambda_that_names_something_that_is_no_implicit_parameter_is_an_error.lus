@@ -1,0 +1,1 @@
+public bad: function (T: free Type, x: T) -> T = function (x, U = V) { x };

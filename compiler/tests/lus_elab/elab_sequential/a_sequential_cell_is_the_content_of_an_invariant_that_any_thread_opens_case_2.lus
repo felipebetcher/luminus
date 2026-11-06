@@ -1,0 +1,30 @@
+atomic = std.atomic;
+invariant = std.invariant;
+(Name) = std.logical;
+(Pointer, Part, Access) = std.memory;
+(ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
+(SequentialCell, Seen, View, In) = std.atomic;
+Inside = function (at: Pointer(u64), id: Name) -> tracked Type {
+    (value: ghost u64, cell: SequentialCell(at, id, value))
+};
+
+keep = tracked function (
+    at: Pointer(u64),
+    id: Name,
+    thread: ThreadId,
+    bound: Bound,
+    above: Below(1, bound),
+    cell: SequentialCell(at, id, 0),
+    mask: Mask(thread, bound),
+) -> (name: Name, shared: Invariant(name, Inside(at, id), .Sequential(.Prepend(at, .Nil)), 1), stake: Stake(name, 1), mask) {
+    (name = made, handle = fact) = invariant.create(
+        P = function (name) { Inside(at, id) },
+        Left = function (name) { Stake(name, 1) },
+        Kept = (cell: SequentialCell(at, id, 0)),
+        kind = .Sequential(.Prepend(at, .Nil)),
+        level = 1,
+        above = above,
+        fill = function () { },
+    );
+    (name = made, shared = fact)
+};

@@ -1,0 +1,14 @@
+public external lemma: function (
+    xs: List(u64),
+    ys: List(u64),
+    proof: xs == ys,
+) -> u64;
+
+public use_it = function (
+    a: u64,
+    xs: List(u64),
+    other: List(Natural),
+    big: other == replicate(16384, 0),
+) -> u64 {
+    lemma(xs = append(.Prepend(a, .Nil), xs), ys = .Prepend(a, xs))
+};

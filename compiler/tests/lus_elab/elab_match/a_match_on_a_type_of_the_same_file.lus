@@ -1,0 +1,7 @@
+Bit = type { Off, On };
+g = function (b: Bit) -> Natural {
+    match b {
+        .Off { 0 }
+        .On { 1 }
+    }
+};

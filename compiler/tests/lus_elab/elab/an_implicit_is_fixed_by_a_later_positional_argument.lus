@@ -1,0 +1,2 @@
+public external later: function (T: Type = _, n: Natural, x: T) -> Natural;
+public n: Natural = later(one, one);

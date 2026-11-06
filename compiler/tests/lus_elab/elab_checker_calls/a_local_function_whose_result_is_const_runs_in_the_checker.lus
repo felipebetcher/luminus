@@ -1,0 +1,5 @@
+public run = function (x: u64) -> u64 {
+    total = function () -> constant u64 { 7 };
+    k = total();
+    xor(a = x, b = k).result
+};

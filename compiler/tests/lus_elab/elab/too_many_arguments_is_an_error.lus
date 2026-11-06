@@ -1,0 +1,1 @@
+public n: Natural = twice(one, one, one);

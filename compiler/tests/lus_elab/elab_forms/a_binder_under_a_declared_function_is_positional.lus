@@ -1,0 +1,7 @@
+external natural: function (x: u64) -> Natural;
+g: function (n: Natural) -> Natural;
+external h: ghost function (n: Natural) -> Natural;
+external f: function (x: u64, y: u64, e: natural(x) == natural(y)) -> Natural;
+external k: function (x: Natural, y: Natural, e: g(x) == g(y)) -> Natural;
+external m: function (x: Natural, y: Natural, e: h(x) == h(y)) -> Natural;
+g = function (n: Natural) -> Natural { n };

@@ -1,0 +1,17 @@
+count = function (n: u64) -> u64 {
+    loop (i: u64 = 0, found: u64 = 0) {
+        .Yes(proof = below) = i < n else {
+            .No { found }
+        };
+        x: Option(u64) = .Some(value = i);
+        match x {
+            .Some(value = v) {
+                match v == 3 {
+                    .Yes { self(i = i + 1, found = v) }
+                    .No { self(i = i + 1, found) }
+                }
+            }
+            .None { self(i = i + 1, found) }
+        }
+    }
+};

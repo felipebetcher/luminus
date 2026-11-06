@@ -7,62 +7,9 @@ use crate::elab_lib;
 use lus_diag::text::render_text;
 use lus_elab::{passes, top};
 
-/// The prelude: the numbers, their order, and `depth` as the library
-/// declares it.
-const PRELUDE: &str = "public Natural = type { public Zero, public Successor(predecessor: Self) };\n\
-     public Unit = ghost type { public Unit };\n\
-     public NaturalLessOrEqual = type (m: Natural, n: Natural) {\n\
-     \x20   public LessOrEqualReflexive: Self(m, m),\n\
-     \x20   public LessOrEqualStep(k: Natural = _, rest: Self(m, k)): Self(m, .Successor(k)),\n\
-     };\n\
-     public NaturalLess = function (m: Natural, n: Natural) -> Type { .Successor(m) <= n };\n\
-     public external depth: function (P: Type) -> Natural;\n";
-
-/// The machine: `u64`.
-const MACHINE: &str = crate::machine!();
-
-/// A trade, which records a bound as a `Mask` does and is what a field
-/// holds of the two: a `Mask` is never stored (`lang.md` 4.8).
-const TRADE: &str =
-    "public external Trade: function (Give: Type, Get: Type, bound: Natural) -> tracked Type;\n";
-
-/// The masks, the fact of an invariant, a former over a type, and two
-/// functions that owe that a level is above the depth of a content.
-const INVARIANT: &str = "(Trade) = std.trade;\n\
-     public external ThreadId: ghost Type;\n\
-     public external Token: tracked Type;\n\
-     public Bound = ghost type { public Top, public At(level: Natural) };\n\
-     public external Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;\n\
-     public external Invariant: function (P: tracked Type, level: Natural) -> ghost Type;\n\
-     public external Wrap: function (P: tracked Type) -> tracked Type;\n\
-     public Both = tracked type (t: ThreadId) {\n\
-     \x20   Both(token: Token, trade: Trade(Natural, Natural, 2)),\n\
-     };\n\
-     public external keep: tracked function (P: tracked Type, level: Natural, deep: depth(P) < level,\n\
-     \x20   held: P) -> (held: P);\n\
-     public external make: tracked function (P: function (n: Natural) -> tracked Type, level: Natural,\n\
-     \x20   deep: function (n: Natural) -> depth(P(n)) < level, token: Token) -> (token: Token);\n";
-
-/// The names of the library a test writes bare.
-const NAMES: &str = "(Natural, NaturalLessOrEqual, NaturalLess, depth) = std.prelude;\n\
-     (u64) = std.machine;\n\
-     (ThreadId, Token, Bound, Mask, Invariant, Wrap, Both, keep, make) = std.invariant;\n";
-
 /// The codes of the errors of one file over the library, and their text.
 fn run(text: &str) -> (Vec<String>, String) {
-    run_under(NAMES, text)
-}
-
-/// The same, of a file that starts with `names`.
-fn run_under(names: &str, text: &str) -> (Vec<String>, String) {
-    let main = format!("{names}{text}");
-    let session = elab_lib::session(&[
-        ("lib/prelude.lus", PRELUDE),
-        ("lib/machine.lus", MACHINE),
-        ("lib/trade.lus", TRADE),
-        ("lib/invariant.lus", INVARIANT),
-        ("main.lus", &main),
-    ]);
+    let session = elab_lib::session(&elab_lib::over(&lus_testkit::suite_dir!(), text));
     let phase_one: Vec<String> = session
         .diagnostics()
         .iter()
@@ -102,23 +49,9 @@ fn fails(code: &str, text: &str) -> String {
 /// its fields reach.
 #[test]
 fn a_level_above_every_bound_is_decided() {
-    passes(
-        "none = tracked function (held: Token) -> (held: Token) {\n\
-         \x20   keep(level = 1, held = held)\n\
-         };\n\
-         mask = tracked function (t: ThreadId, held: Mask(t, .At(2))) -> (held: Mask(t, .At(2))) {\n\
-         \x20   keep(level = 3, held = held)\n\
-         };\n\
-         former = tracked function (t: ThreadId, held: Wrap(Mask(t, .At(2)))) -> (held: Wrap(Mask(t, .At(2)))) {\n\
-         \x20   keep(level = 3, held = held)\n\
-         };\n\
-         fields = tracked function (t: ThreadId, held: Both(t)) -> (held: Both(t)) {\n\
-         \x20   keep(level = 3, held = held)\n\
-         };\n\
-         bound = tracked function (t: ThreadId, n: Natural, held: Mask(t, .At(n))) -> (held: Mask(t, .At(n))) {\n\
-         \x20   keep(level = .Successor(n), held = held)\n\
-         };\n",
-    );
+    passes(&lus_testkit::program!(
+        "a_level_above_every_bound_is_decided"
+    ));
 }
 
 /// A bound that is the level, or above it, fails the hole: the error names
@@ -127,9 +60,7 @@ fn a_level_above_every_bound_is_decided() {
 fn a_bound_at_the_level_fails_the_hole() {
     let text = fails(
         "LUS3006",
-        "bad = tracked function (t: ThreadId, held: Both(t)) -> (held: Both(t)) {\n\
-         \x20   keep(level = 2, held = held)\n\
-         };\n",
+        &lus_testkit::program!("a_bound_at_the_level_fails_the_hole"),
     );
     assert!(text.contains("type: Both(t)"), "{text}");
     assert!(text.contains("level: 2"), "{text}");
@@ -146,9 +77,7 @@ fn a_bound_at_the_level_fails_the_hole() {
 fn a_level_of_zero_fails_the_hole() {
     let text = fails(
         "LUS3006",
-        "bad = tracked function (held: Token) -> (held: Token) {\n\
-         \x20   keep(level = 0, held = held)\n\
-         };\n",
+        &lus_testkit::program!("a_level_of_zero_fails_the_hole"),
     );
     assert!(text.contains("reaches no `Mask`"), "{text}");
 }
@@ -156,12 +85,9 @@ fn a_level_of_zero_fails_the_hole() {
 /// An `Invariant` reaches nothing, whatever its content reaches.
 #[test]
 fn the_fact_of_an_invariant_reaches_nothing() {
-    passes(
-        "fact = tracked function (t: ThreadId, held: Invariant(Mask(t, .At(9)), 9))\n\
-         \x20   -> (held: Invariant(Mask(t, .At(9)), 9)) {\n\
-         \x20   keep(level = 1, held = held)\n\
-         };\n",
-    );
+    passes(&lus_testkit::program!(
+        "the_fact_of_an_invariant_reaches_nothing"
+    ));
 }
 
 /// On a type variable `depth(P)` is an atom, so a generic declaration takes
@@ -170,43 +96,26 @@ fn the_fact_of_an_invariant_reaches_nothing() {
 fn a_type_variable_is_an_atom() {
     fails(
         "LUS3001",
-        "open = tracked function (P: tracked Type, n: Natural, held: P) -> (held: P) {\n\
-         \x20   keep(level = n, held = held)\n\
-         };\n",
+        &lus_testkit::program!("a_type_variable_is_an_atom"),
     );
     let text = fails(
         "LUS3006",
-        "under = tracked function (P: tracked Type, n: Natural, held: Wrap(P)) -> (held: Wrap(P)) {\n\
-         \x20   keep(level = n, held = held)\n\
-         };\n",
+        &lus_testkit::program!("a_type_variable_is_an_atom_2"),
     );
     assert!(text.contains("reaches: P"), "{text}");
-    passes(
-        "closed = tracked function (P: tracked Type, n: Natural, deep: depth(P) < n, held: P)\n\
-         \x20   -> (held: P) {\n\
-         \x20   keep(level = n, held = held)\n\
-         };\n\
-         under = tracked function (P: tracked Type, n: Natural, deep: depth(P) < n, held: Wrap(P))\n\
-         \x20   -> (held: Wrap(P)) {\n\
-         \x20   keep(level = n, held = held)\n\
-         };\n",
-    );
+    passes(&lus_testkit::program!("a_type_variable_is_an_atom_3"));
 }
 
 /// A content that is a family over a name owes it at every name: the hole
 /// is decided under the parameter.
 #[test]
 fn a_family_is_decided_under_its_parameter() {
-    passes(
-        "family = tracked function (t: ThreadId, token: Token) -> (token: Token) {\n\
-         \x20   make(P = function (n) { Mask(t, .At(2)) }, level = 3, token = token)\n\
-         };\n",
-    );
+    passes(&lus_testkit::program!(
+        "a_family_is_decided_under_its_parameter"
+    ));
     let text = fails(
         "LUS3006",
-        "family = tracked function (t: ThreadId, token: Token) -> (token: Token) {\n\
-         \x20   make(P = function (n) { Mask(t, .At(n)) }, level = 3, token = token)\n\
-         };\n",
+        &lus_testkit::program!("a_family_is_decided_under_its_parameter_2"),
     );
     assert!(text.contains("reaches: Mask(t, At(n))"), "{text}");
 }
@@ -218,62 +127,34 @@ fn a_family_is_decided_under_its_parameter() {
 fn a_mask_at_the_top_is_below_no_level() {
     let text = fails(
         "LUS3006",
-        "top = tracked function (t: ThreadId, held: (m: Mask(t, .Top))) -> (held: (m: Mask(t, .Top))) {\n\
-         \x20   keep(level = 9, held = held)\n\
-         };\n",
+        &lus_testkit::program!("a_mask_at_the_top_is_below_no_level"),
     );
     assert!(text.contains("reaches: Mask(t, Top)"), "{text}");
     fails(
         "LUS3006",
-        "any = tracked function (t: ThreadId, b: Bound, held: (m: Mask(t, b))) -> (held: (m: Mask(t, b))) {\n\
-         \x20   keep(level = 9, held = held)\n\
-         };\n",
+        &lus_testkit::program!("a_mask_at_the_top_is_below_no_level_2"),
     );
 }
 
-/// Four `type`s that hold themselves: at the same parameters, at other
-/// parameters that come back, at parameters that never do, and one whose
-/// `Trade` has the bound a field gives.
-const HELD: &str = "(Natural, NaturalLessOrEqual, NaturalLess, depth) = std.prelude;\n\
-     (ThreadId, Token, Mask, keep) = std.invariant;\n\
-     (Trade) = std.trade;\n\
-     Chain = tracked type (t: ThreadId, n: Natural) {\n\
-     \x20   Halt,\n\
-     \x20   Step(m: Trade(Natural, Natural, n), other: Self(t, n)),\n\
-     };\n\
-     Far = tracked type (t: ThreadId, n: Natural) {\n\
-     \x20   Halt,\n\
-     \x20   Step(m: Trade(Natural, Natural, n), other: Self(t, 9)),\n\
-     };\n\
-     Grows = tracked type (t: ThreadId, n: Natural) {\n\
-     \x20   Halt,\n\
-     \x20   Step(m: Trade(Natural, Natural, n), other: Self(t, .Successor(n))),\n\
-     };\n\
-     Given = tracked type (t: ThreadId, n: Natural) {\n\
-     \x20   Halt,\n\
-     \x20   Step(k: Natural, m: Trade(Natural, Natural, k), other: Self(t, n)),\n\
-     };\n";
-
-/// The codes of one file over the library that declares those `type`s.
+/// The codes of one file that declares four `type`s that hold themselves:
+/// at the same parameters, at other parameters that come back, at
+/// parameters that never do, and one whose `Trade` has the bound a field
+/// gives.
 fn held(text: &str) -> (Vec<String>, String) {
-    run_under(HELD, text)
+    run(text)
 }
 
 /// `Self` at all the same parameters reaches nothing more than the type
 /// already reaches (`lang.md` 3.6): the one bound of `Chain(t, 3)` is 3.
 #[test]
 fn a_type_that_holds_itself_at_the_same_parameters_reaches_nothing_more() {
-    let (codes, shown) = held(
-        "above = tracked function (t: ThreadId, held: Chain(t, 3)) -> (held: Chain(t, 3)) {\n\
-         \x20   keep(level = 4, held = held)\n\
-         };\n",
-    );
+    let (codes, shown) = held(&lus_testkit::program!(
+        "a_type_that_holds_itself_at_the_same_parameters_reaches_nothing_more"
+    ));
     assert_eq!(codes, Vec::<String>::new(), "{shown}");
-    let (codes, shown) = held(
-        "at = tracked function (t: ThreadId, held: Chain(t, 3)) -> (held: Chain(t, 3)) {\n\
-         \x20   keep(level = 3, held = held)\n\
-         };\n",
-    );
+    let (codes, shown) = held(&lus_testkit::program!(
+        "a_type_that_holds_itself_at_the_same_parameters_reaches_nothing_more_2"
+    ));
     assert_eq!(codes, vec!["LUS3006".to_string()], "{shown}");
 }
 
@@ -283,27 +164,21 @@ fn a_type_that_holds_itself_at_the_same_parameters_reaches_nothing_more() {
 /// that lead to it.
 #[test]
 fn a_type_that_holds_itself_at_other_parameters_reaches_what_it_reaches_there() {
-    let (codes, shown) = held(
-        "above = tracked function (t: ThreadId, held: Far(t, 3)) -> (held: Far(t, 3)) {\n\
-         \x20   keep(level = 10, held = held)\n\
-         };\n",
-    );
+    let (codes, shown) = held(&lus_testkit::program!(
+        "a_type_that_holds_itself_at_other_parameters_reaches_what_it_reaches_there"
+    ));
     assert_eq!(codes, Vec::<String>::new(), "{shown}");
     for level in [4, 9] {
-        let (codes, shown) = held(&format!(
-            "between = tracked function (t: ThreadId, held: Far(t, 3)) -> (held: Far(t, 3)) {{\n\
-             \x20   keep(level = {level}, held = held)\n\
-             }};\n"
-        ));
+        let (codes, shown) = held(&lus_testkit::program!(&format!(
+            "a_type_that_holds_itself_at_other_parameters_reaches_what_it_reaches_there_{level}"
+        )));
         assert_eq!(codes, vec!["LUS3006".to_string()], "{shown}");
         assert!(shown.contains("`Trade(Natural, Natural, 9)`"), "{shown}");
         assert!(shown.contains("`other.m`"), "{shown}");
     }
-    let (codes, shown) = held(
-        "first = tracked function (t: ThreadId, held: Far(t, 3)) -> (held: Far(t, 3)) {\n\
-         \x20   keep(level = 3, held = held)\n\
-         };\n",
-    );
+    let (codes, shown) = held(&lus_testkit::program!(
+        "a_type_that_holds_itself_at_other_parameters_reaches_what_it_reaches_there_2"
+    ));
     assert_eq!(codes, vec!["LUS3006".to_string()], "{shown}");
     assert!(shown.contains("`Trade(Natural, Natural, 3)`"), "{shown}");
 }
@@ -312,11 +187,9 @@ fn a_type_that_holds_itself_at_other_parameters_reaches_what_it_reaches_there() 
 /// (`lang.md` 3.6): no level is above every bound of `Grows(t, 3)`.
 #[test]
 fn a_reach_that_does_not_end_is_not_decided() {
-    let (codes, shown) = held(
-        "never = tracked function (t: ThreadId, held: Grows(t, 3)) -> (held: Grows(t, 3)) {\n\
-         \x20   keep(level = 1000, held = held)\n\
-         };\n",
-    );
+    let (codes, shown) = held(&lus_testkit::program!(
+        "a_reach_that_does_not_end_is_not_decided"
+    ));
     assert_eq!(codes, vec!["LUS9002".to_string()], "{shown}");
 }
 
@@ -324,11 +197,9 @@ fn a_reach_that_does_not_end_is_not_decided() {
 /// (`lang.md` 3.6): nothing in the scope of the hole compares it.
 #[test]
 fn a_bound_that_a_field_gives_is_below_no_level() {
-    let (codes, shown) = held(
-        "given = tracked function (t: ThreadId, held: Given(t, 3)) -> (held: Given(t, 3)) {\n\
-         \x20   keep(level = 1000, held = held)\n\
-         };\n",
-    );
+    let (codes, shown) = held(&lus_testkit::program!(
+        "a_bound_that_a_field_gives_is_below_no_level"
+    ));
     assert_eq!(codes, vec!["LUS3006".to_string()], "{shown}");
     assert!(shown.contains("whose bound a field gives"), "{shown}");
 }
@@ -340,16 +211,9 @@ fn a_bound_that_a_field_gives_is_below_no_level() {
 /// above and from below.
 #[test]
 fn depth_is_computed_in_any_goal_of_arithmetic() {
-    passes(
-        "one = function (t: ThreadId) -> 3 <= depth(Mask(t, .At(3))) { _ };\n\
-         none = function () -> depth(Token) <= 0 { _ };\n\
-         most = function (t: ThreadId) -> depth((a: Mask(t, .At(2)), b: Mask(t, .At(5)))) <= 5 { _ };\n\
-         least = function (t: ThreadId) -> 5 <= depth((a: Mask(t, .At(2)), b: Mask(t, .At(5)))) { _ };\n\
-         either = function (t: ThreadId, k: Natural = _, m: Natural)\n\
-         \x20   -> k <= depth((a: Mask(t, .At(k)), b: Mask(t, .At(m)))) { _ };\n\
-         below = function (t: ThreadId, k: Natural = _, m: Natural = _, small: k <= 4, smaller: m <= 4)\n\
-         \x20   -> depth((a: Mask(t, .At(k)), b: Mask(t, .At(m)))) <= 4 { _ };\n",
-    );
+    passes(&lus_testkit::program!(
+        "depth_is_computed_in_any_goal_of_arithmetic"
+    ));
 }
 
 /// The larger of two bounds is no more than what the hypotheses say of
@@ -359,8 +223,7 @@ fn depth_is_computed_in_any_goal_of_arithmetic() {
 fn the_depth_of_two_bounds_is_their_larger() {
     fails(
         "LUS3001",
-        "open = function (t: ThreadId, k: Natural = _, m: Natural, small: k <= 4)\n\
-         \x20   -> depth((a: Mask(t, .At(k)), b: Mask(t, .At(m)))) <= 4 { _ };\n",
+        &lus_testkit::program!("the_depth_of_two_bounds_is_their_larger"),
     );
 }
 
@@ -370,7 +233,9 @@ fn the_depth_of_two_bounds_is_their_larger() {
 fn depth_of_a_type_variable_is_an_atom_in_any_goal() {
     fails(
         "LUS3001",
-        "open = function (P: tracked Type) -> depth(P) <= 0 { _ };\n",
+        &lus_testkit::program!("depth_of_a_type_variable_is_an_atom_in_any_goal"),
     );
-    passes("same = function (P: tracked Type) -> depth(P) <= depth(P) { _ };\n");
+    passes(&lus_testkit::program!(
+        "depth_of_a_type_variable_is_an_atom_in_any_goal_2"
+    ));
 }

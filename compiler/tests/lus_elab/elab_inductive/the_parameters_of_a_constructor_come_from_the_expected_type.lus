@@ -1,0 +1,2 @@
+public x: Option(Natural) = .None;
+public y: Option(Natural) = .Some(value = .Zero);

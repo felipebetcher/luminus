@@ -1,0 +1,10 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+plain = function (at: Pointer(Array(u64, 4)), cells: ghost Array(u64, 4), access: Access(at, cells),
+                 j: u64, k: u64, same: k == j, jj: natural(j) < 4, kk: natural(k) < 4)
+    -> (got: u64, same_value: got == 7, access: Access(at, _)) {
+    mutable at[j] = 7;
+    v = at[k];
+    (got = v, same_value = .Reflexivity)
+};

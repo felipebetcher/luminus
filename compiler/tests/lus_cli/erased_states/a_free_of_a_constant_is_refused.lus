@@ -1,0 +1,9 @@
+memory = std.memory;
+(Heap) = std.memory;
+
+limit: u64 = 4096;
+
+drop = function (heap: Heap) -> (heap) {
+    at = limit.pointer;
+    memory.deallocate(at);
+};

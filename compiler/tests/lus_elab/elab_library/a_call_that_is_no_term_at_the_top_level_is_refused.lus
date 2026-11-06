@@ -1,0 +1,7 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public external Handle: tracked Type;
+public external open: function (x: u64) -> Handle;
+public external close: function (h: Handle) -> u64;
+public f = function (y: u64) -> u64 { close(h = open(x = y)) };

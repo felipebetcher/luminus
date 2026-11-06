@@ -1,0 +1,2 @@
+public both: (first: u64, second: u64) = (first = one, second = one);
+public n: u64 = both.second;

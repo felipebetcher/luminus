@@ -1,0 +1,6 @@
+(size) = std.memory;
+
+Small = type { public Small(n: u8, low: 3 <= natural(n)) };
+
+one = function () -> size(Option(Small)) == 1 { .Reflexivity };
+twice = function () -> size(Option(Option(Small))) == 1 { .Reflexivity };

@@ -1,0 +1,5 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+id = function (a: u64) -> u64 { a };
+later: function (x: u64) -> u64;
+early = function (x: u64) -> u64 { id(a = later(x)) };
+later = function (x: u64) -> u64 { spend(x, token = make().token) };

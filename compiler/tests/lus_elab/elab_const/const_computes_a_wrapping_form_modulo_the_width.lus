@@ -1,0 +1,15 @@
+public unsigned = function (x: u8) -> u8 {
+    y: u8 = 250;
+    sum = constant { add_wrap(a = y, b = 10).sum };
+    one: Equal(sum, 4, T = u8) = .Reflexivity;
+    xor(a = sum, b = x).result
+};
+
+public signed = function (x: i8) -> i8 {
+    y: i8 = -128;
+    diff = constant { sub_wrap(a = y, b = 1).diff };
+    product = constant { mul_wrap(a = y, b = 3).product };
+    one: Equal(diff, 127, T = i8) = .Reflexivity;
+    two: Equal(product, -128, T = i8) = .Reflexivity;
+    xor(a = diff, b = x).result
+};

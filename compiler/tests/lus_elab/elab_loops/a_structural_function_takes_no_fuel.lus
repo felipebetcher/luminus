@@ -1,0 +1,6 @@
+public down = function (n: Natural) -> Natural {
+    match n {
+        .Zero { n }
+        .Successor(k) { self(k) }
+    }
+};

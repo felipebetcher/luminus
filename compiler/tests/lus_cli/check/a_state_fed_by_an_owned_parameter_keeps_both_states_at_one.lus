@@ -1,0 +1,15 @@
+Flag = linear type { up, down };
+make = function (n: u64) -> Flag {
+    match n == 3 {
+        .Yes { .up }
+        .No { .down }
+    }
+};
+spread = function (n: u64, x: Flag, start: Flag) -> Flag {
+    loop (i: u64 = 0, a: Flag = start, b: Flag = x) {
+        .Yes(proof = going) = i < 4 else {
+            .No { a }
+        };
+        self(i = i + 1, a = b, b = make(n = i))
+    }
+};

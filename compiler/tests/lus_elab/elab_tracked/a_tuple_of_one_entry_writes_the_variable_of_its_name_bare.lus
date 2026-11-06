@@ -1,0 +1,2 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+body = function (x: u64) -> (got: u64) { got = x; (got = got) };

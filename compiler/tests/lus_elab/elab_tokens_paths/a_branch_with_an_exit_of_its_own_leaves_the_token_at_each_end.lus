@@ -1,0 +1,15 @@
+(Token, Stake, make, take, say, spend, keep, halt, decide, stake, claim, raise, Maybe, drop_maybe, Slot, fill, drain, full_of_zero, not_full) = std.tokens;
+(one, Count, Three) = std.machine;
+twice = function (x: u64, token: Token) -> (token) {
+    match decide(x) {
+        .True {
+            .True = decide(x) else {
+                .False { say(x); }
+            };
+            say(x);
+            say(x);
+        }
+        .False { }
+    };
+    say(x);
+};

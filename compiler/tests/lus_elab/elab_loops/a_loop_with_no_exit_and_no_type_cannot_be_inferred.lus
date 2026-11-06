@@ -1,0 +1,4 @@
+public walk = function (n: u64) -> u64 {
+    found = loop (k: u64 = n) unbounded { self(k) };
+    n
+};

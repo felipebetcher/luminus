@@ -1,0 +1,55 @@
+atomic = std.atomic;
+invariant = std.invariant;
+(Name) = std.logical;
+(Pointer) = std.memory;
+(ThreadId, Bound, Below, Mask, Kind, Invariant, Stake, Runs, Owed) = std.invariant;
+(Phase, Write, Cell, Seen) = std.atomic;
+
+Flag = free type { Yes, No };
+
+pick = function (flag: Flag, thread: ThreadId) -> Kind {
+    match flag {
+        .Yes { .Local(thread) }
+        .No { .Atomic }
+    }
+};
+
+Held = function (at: Pointer(u64), id: Name, rule: function (value: u64) -> Phase) -> tracked Type {
+    (value: ghost u64, w: Write, cell: Cell(at, id, rule, value, w))
+};
+
+twice = function (
+    flag: Flag,
+    at: Pointer(u64),
+    id: Name,
+    rule: function (value: u64) -> Phase,
+    name: Name,
+    thread: ThreadId,
+    bound: Bound,
+    shared: Invariant(name, Held(at, id, rule), pick(flag, thread), 1),
+    above: Below(1, bound),
+    runs: Runs(pick(flag, thread), thread),
+    objective: Owed(pick(flag, thread), Objective(Held(at, id, rule))),
+    stake: Stake(name, _),
+    seen: Seen(at, id, _),
+    mask: Mask(thread, bound),
+) -> (stake, seen, mask) {
+    match flag {
+        .Yes {
+(saw = start) = atomic.in_none();
+            invariant.open(handle = shared, above = above, runs = runs);
+            (got = first, saw = here) = atomic.load(at, order = .Relaxed, saw = start);
+            atomic.at_elimination(saw = here);
+            (got = second, saw = there) = atomic.load(at, order = .Relaxed, saw = here);
+            invariant.close(handle = shared, objective = objective);
+            atomic.at_elimination(saw = there);
+        }
+        .No {
+(saw = start) = atomic.in_none();
+            invariant.open(handle = shared, above = above, runs = runs);
+            (got = first, saw = here) = atomic.load(at, order = .Relaxed, saw = start);
+            invariant.close(handle = shared, objective = objective);
+            atomic.at_elimination(saw = here);
+        }
+    }
+};

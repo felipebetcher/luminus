@@ -1,0 +1,5 @@
+public walk = function (x: u64) -> u64 {
+    loop (x: u64 = x, y: u64 = x) unbounded {
+        x
+    }
+};

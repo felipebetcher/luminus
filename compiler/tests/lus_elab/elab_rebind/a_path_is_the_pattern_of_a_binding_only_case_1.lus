@@ -1,0 +1,5 @@
+go = function (v: ArrayList(Natural, 3)) -> Natural {
+    match four {
+        v.count { four }
+    }
+};

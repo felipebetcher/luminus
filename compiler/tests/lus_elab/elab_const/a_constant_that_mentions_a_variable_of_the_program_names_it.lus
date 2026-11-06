@@ -1,0 +1,1 @@
+public f = function (y: u64) -> u64 { k: constant u64 = y + 1; k };

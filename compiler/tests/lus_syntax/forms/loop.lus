@@ -1,0 +1,4 @@
+a = function () -> u64 {
+    loop (i: u64 = 0, total = 0, seen, host: Pointer(Host)) { self(i = i + 1) }
+};
+b = function () { loop () unbounded { self() } };

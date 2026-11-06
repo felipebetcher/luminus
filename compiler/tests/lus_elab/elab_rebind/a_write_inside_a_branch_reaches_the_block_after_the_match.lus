@@ -1,0 +1,10 @@
+go = function (b: Box(Natural, 3)) -> Natural {
+    n = match four {
+        .Zero { four }
+        .Successor(predecessor = k) {
+            mutable b.tag = k;
+            b.tag
+        }
+    };
+    b.tag
+};

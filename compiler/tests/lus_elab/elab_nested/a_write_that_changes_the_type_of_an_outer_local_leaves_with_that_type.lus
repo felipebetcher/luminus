@@ -1,0 +1,31 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+Holds = type (k: Natural) { Holds(v: u64, same: v == k) };
+public block = function (a: u64, b: u64) -> u64 {
+    q = Holds.Holds(v = a, same = .Reflexivity);
+    { mutable q = Holds.Holds(v = b, same = .Reflexivity); };
+    known: natural(q.v) == natural(b) = q.same;
+    q.v
+};
+public inside = function (a: u64, b: u64) -> u64 {
+    q = Holds.Holds(v = a, same = .Reflexivity);
+    y: u64 = xor(a = 1, b = { mutable q = Holds.Holds(v = b, same = .Reflexivity); b }).result;
+    known: natural(q.v) == natural(b) = q.same;
+    xor(a = y, b = q.v).result
+};
+public branches = function (a: u64, b: u64) -> u64 {
+    q = Holds.Holds(v = a, same = .Reflexivity);
+    match a == 1 {
+        .Yes { mutable q = Holds.Holds(v = b, same = .Reflexivity); }
+        .No { mutable q = Holds.Holds(v = b, same = .Reflexivity); }
+    };
+    known: natural(q.v) == natural(b) = q.same;
+    q.v
+};
+public after_a_pattern = function (a: u64, b: u64, c: Option(u64)) -> u64 {
+    q = Holds.Holds(v = a, same = .Reflexivity);
+    { .Some(value = v) = c else { .None { mutable q = Holds.Holds(v = b, same = .Reflexivity); } }; mutable q = Holds.Holds(v = b, same = .Reflexivity); };
+    known: natural(q.v) == natural(b) = q.same;
+    q.v
+};

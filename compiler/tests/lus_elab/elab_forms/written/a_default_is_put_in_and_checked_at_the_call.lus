@@ -1,0 +1,6 @@
+public f = function (a: u64, b: u64) -> u64 { a };
+public h = function (T: Type, a: T) -> T { a };
+public k = function (T: Type, n: u64) -> u64 { n };
+public e = function (a: Natural = _, b: Natural) -> a == a { .Reflexivity };
+public d = function (n: u64, m: Natural = .Zero) -> u64 { n };
+public g: u64 = constant d(n = one);

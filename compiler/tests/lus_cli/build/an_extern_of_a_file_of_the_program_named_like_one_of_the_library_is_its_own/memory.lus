@@ -1,0 +1,1 @@
+public external deallocate: function (x: u64) -> u64 = "free";

@@ -1,0 +1,9 @@
+memory = std.memory;
+(Pointer, Access) = std.memory;
+public Pair = type { public Pair(first: u64, second: u64) };
+public round = function (at: Pointer(Pair), x: ghost Pair, access: Access(at, x, part = _))
+    -> (back: Pointer(Pair), is: Equal(back, at), access) {
+    (number) = memory.expose(at);
+    (back, is = is) = memory.from_exposed(a = number, at = at);
+    (back, is = is)
+};

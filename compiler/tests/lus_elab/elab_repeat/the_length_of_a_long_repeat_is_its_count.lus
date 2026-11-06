@@ -1,0 +1,5 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+seven: Natural = 7;
+long: length(replicate(100000, seven)) == 100000 = .Reflexivity;

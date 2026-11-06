@@ -1,0 +1,5 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+show = function (x: ghost u64, y: u64) -> u64 { y };
+given = function (f: function (y: u64) -> u64, y: u64) -> u64 {
+    show(y, x = f(y))
+};

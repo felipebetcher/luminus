@@ -1,0 +1,4 @@
+public bad = function (T: Type = _, x: List(T), y: List(T))
+    -> length(append(x, y)) == length(y) + length(x) {
+    .Reflexivity
+};

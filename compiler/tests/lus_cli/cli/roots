@@ -1,0 +1,2 @@
+# harness: each test copies its program into a directory of its own and runs
+# harness: the command there, with the roots its arguments name.

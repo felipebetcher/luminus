@@ -1,0 +1,6 @@
+(Natural, NaturalLessOrEqual, NaturalLess, depth) = std.prelude;
+(u64) = std.machine;
+(ThreadId, Token, Bound, Mask, Invariant, Wrap, Both, keep, make) = std.invariant;
+under = tracked function (P: tracked Type, n: Natural, held: Wrap(P)) -> (held: Wrap(P)) {
+    keep(level = n, held = held)
+};

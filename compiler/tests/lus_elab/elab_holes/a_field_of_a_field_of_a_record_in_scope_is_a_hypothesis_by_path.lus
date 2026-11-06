@@ -1,0 +1,13 @@
+public Inner = type (limit: Natural) {
+    public Inner(value: u64, value_ok: value <= limit),
+};
+
+public Outer = type (limit: Natural) {
+    public Outer(box: Inner(limit)),
+};
+
+public external lemma: function (n: u64, limit: Natural, small: natural(n) < .Successor(limit)) -> u64;
+
+public use_it = function (limit: Natural, wrap: Outer(limit)) -> u64 {
+    lemma(n = wrap.box.value, limit = limit)
+};

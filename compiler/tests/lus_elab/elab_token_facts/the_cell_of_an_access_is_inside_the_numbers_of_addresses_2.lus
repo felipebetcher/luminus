@@ -1,0 +1,8 @@
+memory = std.memory;
+(Pointer, Access) = std.memory;
+T = u64;
+public probe = function (at: Pointer(T) = _, x: ghost T = _, access: ghost Access(at, x, part = _))
+    -> (fact: memory.address(at) + 8 < 18446744073709551616) {
+    fact: memory.address(at) + 8 < 18446744073709551616 = _;
+    (fact)
+};

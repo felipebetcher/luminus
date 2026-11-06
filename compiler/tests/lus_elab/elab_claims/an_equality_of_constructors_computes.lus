@@ -1,0 +1,7 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+apart = function (n: Natural = _, same: Natural.Zero == Natural.Successor(n)) -> Empty { same };
+inside = function (a: Natural = _, b: Natural = _, same: Natural.Successor(a) == Natural.Successor(b)) -> a == b {
+same.predecessor
+};

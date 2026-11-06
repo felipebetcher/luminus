@@ -1,0 +1,7 @@
+(Pointer) = std.memory;
+last = function (values: Array(u64, 2)) -> u64 { values[1] };
+down: function (n: u64, values: Array(u64, 2)) -> u64;
+down = function (n: u64, values: Array(u64, 2)) -> u64 {
+    .Yes = n == 0 else { .No { down(n = n - 1, values) } };
+    last(values)
+};

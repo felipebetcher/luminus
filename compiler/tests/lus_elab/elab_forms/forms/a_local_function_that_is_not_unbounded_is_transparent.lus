@@ -1,0 +1,7 @@
+public external k: Natural;
+public external empty: ArrayList(Natural, k);
+public v: ArrayList(Natural, k) = {
+    f = function (a: Natural) -> Natural { a };
+    w: ArrayList(Natural, f(k)) = empty;
+    w
+};

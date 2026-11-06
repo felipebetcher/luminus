@@ -1,0 +1,10 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+public Rec = type { public Rec(n: u64, rest: Array(u8, 4)), };
+public Plain = type { public Plain(n: u64, m: u32), };
+public Once = linear type { public Once(n: u64), };
+public row = function (at: Pointer(Array(Array(Once, 2), 2)), first: ghost Array(Once, 2),
+                     access: Access(at, [.Initialized(first), .Uninitialized]))
+    -> (got: Array(Once, 2), access: Access(at, [.Uninitialized, .Uninitialized])) {
+    (got = at[0])
+};

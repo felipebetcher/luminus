@@ -1,0 +1,4 @@
+main = function (n: u64 = _, m: u64 = _, h: Option.Some(value = n) == Option.Some(value = m))
+    -> natural(n) <= natural(m) {
+    _
+};

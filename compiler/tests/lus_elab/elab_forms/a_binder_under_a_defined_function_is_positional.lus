@@ -1,0 +1,2 @@
+Id = function (n: Natural) -> Natural { n };
+external g: function (m: Natural = _, n: Natural, p: Id(n) == m) -> m == m;

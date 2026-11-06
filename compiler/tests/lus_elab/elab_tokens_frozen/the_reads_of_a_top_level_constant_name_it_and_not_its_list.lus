@@ -1,0 +1,13 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+table: Array(u64, 64) = [0, 7, 14, 21, 28, 35, 42, 49, 56, 63, 70, 77, 84, 91, 98, 105, 112, 119, 126, 133, 140, 147, 154, 161, 168, 175, 182, 189, 196, 203, 210, 217, 224, 231, 238, 245, 1, 8, 15, 22, 29, 36, 43, 50, 57, 64, 71, 78, 85, 92, 99, 106, 113, 120, 127, 134, 141, 148, 155, 162, 169, 176, 183, 190];
+
+public four = function (seed: u64) -> (got: u64, same: got == 7) {
+    entry = table.pointer;
+    one = entry[1];
+    two = entry[2];
+    three = entry[3];
+    four = entry[4];
+    (got = one, same = .Reflexivity)
+};

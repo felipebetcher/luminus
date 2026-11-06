@@ -39,8 +39,7 @@ fn lines(source: &str) -> Vec<usize> {
 
 #[test]
 fn a_bad_list_costs_its_statement_only() {
-    let source =
-        "f = function () {\n    a = (1);\n    c = ();\n    d = (e, g: T);\n    h = 1;\n    h\n};\n";
+    let source = &lus_testkit::program!("a_bad_list_costs_its_statement_only");
     let (tree, diags) = run(source);
     assert_eq!(codes(source), vec![1, 1, 1], "{diags:?}");
     assert_eq!(lines(source), vec![2, 3, 4]);
@@ -52,8 +51,7 @@ fn a_bad_list_costs_its_statement_only() {
 
 #[test]
 fn a_bad_array_or_list_pattern_costs_its_statement_only() {
-    let source =
-        "f = function () {\n    a = [x; y; z];\n    [p] = q;\n    b = [x, y; z];\n    c = 1;\n};\n";
+    let source = &lus_testkit::program!("a_bad_array_or_list_pattern_costs_its_statement_only");
     let (tree, _) = run(source);
     assert_eq!(codes(source), vec![1, 1, 1]);
     assert_eq!(lines(source), vec![2, 3, 4]);
@@ -65,7 +63,8 @@ fn a_bad_array_or_list_pattern_costs_its_statement_only() {
 
 #[test]
 fn a_binding_that_is_last_with_no_semicolon_leaves_the_block() {
-    let source = "a = function (y: u64) -> u64 { x = f(y) };\nb = 1;\n";
+    let source =
+        &lus_testkit::program!("a_binding_that_is_last_with_no_semicolon_leaves_the_block");
     let (tree, diags) = run(source);
     assert_eq!(diags.len(), 1, "{diags:?}");
     assert_eq!(
@@ -76,7 +75,8 @@ fn a_binding_that_is_last_with_no_semicolon_leaves_the_block() {
 
 #[test]
 fn two_bad_statements_in_a_block_leave_the_good_one_between_them() {
-    let source = "f = function () {\n    a b;\n    good;\n    c d;\n};\n";
+    let source =
+        &lus_testkit::program!("two_bad_statements_in_a_block_leave_the_good_one_between_them");
     let (tree, diags) = run(source);
     assert_eq!(diags.len(), 2, "{diags:?}");
     assert_eq!(lines(source), vec![2, 4]);
@@ -88,13 +88,13 @@ fn two_bad_statements_in_a_block_leave_the_good_one_between_them() {
 
 #[test]
 fn a_statement_reports_one_error_only() {
-    let source = "x = f(a b, c d) e;\ny = 1;\nz = g(h i;\n";
+    let source = &lus_testkit::program!("a_statement_reports_one_error_only");
     assert_eq!(codes(source), vec![1, 1]);
 }
 
 #[test]
 fn the_old_spellings_cost_their_statements_only() {
-    let source = "import memory;\naxiom x: T;\ny = 1;\n";
+    let source = &lus_testkit::program!("the_old_spellings_cost_their_statements_only");
     let (tree, _) = run(source);
     assert_eq!(codes(source), vec![5, 1]);
     assert_eq!(lines(source), vec![1, 2]);
@@ -103,7 +103,7 @@ fn the_old_spellings_cost_their_statements_only() {
 
 #[test]
 fn a_bad_branch_costs_the_statement_of_its_match() {
-    let source = "f = function (v: T) {\n    a = match v {\n        .A => 1\n        .B { 2 }\n    };\n    b = 3;\n};\n";
+    let source = &lus_testkit::program!("a_bad_branch_costs_the_statement_of_its_match");
     let (tree, _) = run(source);
     assert_eq!(codes(source), vec![1]);
     assert_eq!(lines(source), vec![3]);
@@ -117,7 +117,7 @@ fn a_bad_branch_costs_the_statement_of_its_match() {
 
 #[test]
 fn recovery_skips_a_semicolon_inside_brackets() {
-    let source = "x = f(a a, [0; 4]);\ny = 1;\n";
+    let source = &lus_testkit::program!("recovery_skips_a_semicolon_inside_brackets");
     let (tree, diags) = run(source);
     assert_eq!(diags.len(), 1, "{diags:?}");
     assert_eq!(tree, "(error) (def y (number 1))");
@@ -125,7 +125,7 @@ fn recovery_skips_a_semicolon_inside_brackets() {
 
 #[test]
 fn recovery_skips_a_semicolon_inside_braces() {
-    let source = "x = f(a { b; c } d);\ny = 1;\n";
+    let source = &lus_testkit::program!("recovery_skips_a_semicolon_inside_braces");
     let (tree, diags) = run(source);
     assert_eq!(diags.len(), 1, "{diags:?}");
     assert_eq!(tree, "(error) (def y (number 1))");
@@ -135,7 +135,7 @@ fn recovery_skips_a_semicolon_inside_braces() {
 fn recovery_does_not_count_parentheses() {
     // No `;` is rightly inside parentheses with no brace or bracket between,
     // so the first `;` ends the bad statement and `g(b);` is parsed.
-    let source = "f = function () {\n    f(a; g(b);\n};\n";
+    let source = &lus_testkit::program!("recovery_does_not_count_parentheses");
     let (tree, diags) = run(source);
     assert_eq!(diags.len(), 1, "{diags:?}");
     assert_eq!(
@@ -148,7 +148,7 @@ fn recovery_does_not_count_parentheses() {
 fn a_brace_resets_the_count_of_brackets() {
     // The `[` that no `]` closes would hide every `;` after it; the `}` of the
     // block ends its count, so the next definition parses.
-    let source = "second = function (a: u64) -> u64 {\n    row = [a a;\n    a\n};\n\nthird = 1;\n";
+    let source = &lus_testkit::program!("a_brace_resets_the_count_of_brackets");
     let (tree, diags) = run(source);
     assert_eq!(diags.len(), 1, "{diags:?}");
     assert_eq!(lines(source), vec![2]);
@@ -160,7 +160,7 @@ fn a_brace_resets_the_count_of_brackets() {
 
 #[test]
 fn a_brace_resets_the_count_at_the_top_level_too() {
-    let source = "x = [a a { b; };\ny = 1;\n";
+    let source = &lus_testkit::program!("a_brace_resets_the_count_at_the_top_level_too");
     let (tree, diags) = run(source);
     assert_eq!(diags.len(), 1, "{diags:?}");
     assert_eq!(tree, "(error) (def y (number 1))");
@@ -170,7 +170,7 @@ fn a_brace_resets_the_count_at_the_top_level_too() {
 
 #[test]
 fn a_semicolon_between_constructors_costs_the_next_one() {
-    let source = "Color = type {\n    Red;\n    Green,\n    Blue;\n};\nx = 1;\n";
+    let source = &lus_testkit::program!("a_semicolon_between_constructors_costs_the_next_one");
     let (tree, diags) = run(source);
     assert_eq!(codes(source), vec![1, 1]);
     assert_eq!(lines(source), vec![2, 4]);
@@ -187,7 +187,7 @@ fn a_semicolon_between_constructors_costs_the_next_one() {
 
 #[test]
 fn a_bad_constructor_costs_that_constructor() {
-    let source = "T = type {\n    good,\n    bad(a b, [c; d]),\n    other(x: Array(u64, 4)),\n};\n";
+    let source = &lus_testkit::program!("a_bad_constructor_costs_that_constructor");
     let (tree, diags) = run(source);
     assert_eq!(diags.len(), 1, "{diags:?}");
     assert_eq!(lines(source), vec![3]);
@@ -199,7 +199,9 @@ fn a_bad_constructor_costs_that_constructor() {
 
 #[test]
 fn a_type_that_never_closes_reports_at_the_end() {
-    let (_, diags) = run("T = type { A, B(x: T)");
+    let (_, diags) = run(&lus_testkit::program!(
+        "a_type_that_never_closes_reports_at_the_end"
+    ));
     assert_eq!(diags.len(), 1, "{diags:?}");
     assert_eq!(diags[0].code, codes::SYNTAX_ERROR);
 }
@@ -256,15 +258,29 @@ fn deep_nesting_that_is_allowed_gives_no_error() {
 
 #[test]
 fn a_bad_character_or_an_open_string_keeps_no_error_of_the_parser() {
-    assert_eq!(codes("x = 1 \u{00a7} 2;\n"), vec![2]);
-    assert_eq!(codes("x = a >= b;\n"), vec![2]);
-    let (tree, _) = run("x = 1 \u{00a7} 2;\ny = 3;\n");
+    assert_eq!(
+        codes(&lus_testkit::program!(
+            "a_bad_character_or_an_open_string_keeps_no_error_of_the_parser"
+        )),
+        vec![2]
+    );
+    assert_eq!(
+        codes(&lus_testkit::program!(
+            "a_bad_character_or_an_open_string_keeps_no_error_of_the_parser_2"
+        )),
+        vec![2]
+    );
+    let (tree, _) = run(&lus_testkit::program!(
+        "a_bad_character_or_an_open_string_keeps_no_error_of_the_parser_3"
+    ));
     assert_eq!(tree, "(error) (def y (number 3))");
 }
 
 #[test]
 fn a_fat_arrow_is_an_ordinary_syntax_error() {
-    let (_, diags) = run("x = a => b;\n");
+    let (_, diags) = run(&lus_testkit::program!(
+        "a_fat_arrow_is_an_ordinary_syntax_error"
+    ));
     assert_eq!(diags.len(), 1, "{diags:?}");
     assert_eq!(diags[0].code, codes::SYNTAX_ERROR);
     assert_eq!(diags[0].message, "found `=>`, expected `;`");
@@ -371,7 +387,7 @@ fn as_is_a_level() {
 
 #[test]
 fn a_bad_write_costs_its_statement_only() {
-    let source = "f = function () {\n    mutable g(x).f = 1;\n    mutable y.f = ;\n    mutable z.f = 1\n    k = 1;\n    k\n};\n";
+    let source = &lus_testkit::program!("a_bad_write_costs_its_statement_only");
     let (tree, diags) = run(source);
     assert_eq!(codes(source), vec![1, 1, 1], "{diags:?}");
     assert_eq!(lines(source), vec![2, 3, 5]);

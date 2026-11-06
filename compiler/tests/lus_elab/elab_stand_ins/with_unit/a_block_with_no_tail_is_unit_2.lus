@@ -1,0 +1,2 @@
+P = type { public p };
+f = function (u: Unit) -> P { v = u; };

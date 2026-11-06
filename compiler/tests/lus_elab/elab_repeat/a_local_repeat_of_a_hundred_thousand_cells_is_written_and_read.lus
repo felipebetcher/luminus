@@ -1,0 +1,13 @@
+(Host, exit, Exited) = std.effects;
+
+big = function (i: u64, inside: natural(i) < 100000) -> u64 {
+    xs: Array(u64, 100000) = [0; 100000];
+    mutable xs[i] = 7;
+    xs[i]
+};
+
+main = function (host: Host(.Nil)) -> Exited {
+    inputs: Array(u64, 2) = [1, 2];
+    i = inputs[0];
+    exit(status = big(i))
+};

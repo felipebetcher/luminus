@@ -1,0 +1,10 @@
+(Pointer) = std.memory;
+
+public last = function (a: u64, r: Pointer(u64), s: Pointer(u64)) -> u64 {
+    t = r;
+    loop (i: u64 = and(a, b = 1).result) {
+        .Yes = i < 2 else { .No { i } };
+        mutable t = s;
+        self(i = i + 1)
+    }
+};

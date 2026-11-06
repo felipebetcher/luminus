@@ -1,0 +1,2 @@
+public want = function (n: u64 = _, p: half(n) == 1, m: n == 2) -> Natural { 0 };
+public ok = function () -> Natural { want(.Reflexivity, .Reflexivity) };

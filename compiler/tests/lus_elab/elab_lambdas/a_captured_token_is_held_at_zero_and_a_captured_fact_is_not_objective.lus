@@ -1,0 +1,8 @@
+(Natural, Equal, Objective) = std.prelude;
+(u64, natural_sum) = std.machine;
+(View, Token, Fact, In, ViewLe, At, at_elimination, at_step) = std.atomic;
+(Inside, family, apply, run, lemma, Sealed, Open) = std.atomic;
+Holder = tracked type { public Holder(n: u64, token: Token) };
+token = function (h: ghost Holder = _) -> (f: function (p: h == h) -> Unit) {
+    (f = function (p: h == h) { .Unit })
+};

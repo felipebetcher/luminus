@@ -1,0 +1,12 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+read = function (at: u64, access: Access(at, _)) -> (got: u64, access) {
+    (got = at, access = access)
+};
+twice = function (at: u64, part: Part, access: Access(at, part))
+    -> (got: u64, access: Access(at, part)) {
+    (got = first, access = back) = read(at, access = access);
+    (got = first, access = back)
+};
+some = function (at: u64, part: Part, access: Access(at, part)) -> (piece: Access(at, _)) {
+    (piece = access)
+};

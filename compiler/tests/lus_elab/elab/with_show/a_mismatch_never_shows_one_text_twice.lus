@@ -1,0 +1,4 @@
+public external tag: function (n: Natural = _, ok: n == n) -> Natural;
+public external Holds: function (m: Natural) -> ghost Type;
+public external at_zero: Holds(tag(.Reflexivity, n = .Zero));
+public at_one: Holds(tag(.Reflexivity, n = .Successor(.Zero))) = at_zero;

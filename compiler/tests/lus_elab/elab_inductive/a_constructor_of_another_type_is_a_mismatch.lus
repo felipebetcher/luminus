@@ -1,0 +1,1 @@
+public bad: Natural = natural_sum(.Zero, .Unit);

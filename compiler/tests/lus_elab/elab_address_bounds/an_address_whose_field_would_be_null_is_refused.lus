@@ -1,0 +1,7 @@
+memory = std.memory;
+(Pointer, Access) = std.memory;
+public Pair = type { public Pair(first: u64, second: u64) };
+public null_ref = function (at: Pointer(Pair)) -> (found: Option(Pointer(u64))) {
+    (to = top) = memory.with_address(at, a = 18446744073709551608);
+    (found = .Some(value = top.second.pointer))
+};

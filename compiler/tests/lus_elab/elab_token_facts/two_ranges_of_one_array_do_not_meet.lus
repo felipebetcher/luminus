@@ -1,0 +1,11 @@
+memory = std.memory;
+(Pointer, Access) = std.memory;
+public probe = function (n: Natural, at: Pointer(Array(u64, n)), i: Natural, m: Natural, j: Natural, k: Natural,
+                     x: ghost Array(u64, m), y: ghost Array(u64, k),
+                     some: 0 < m, more: 0 < k, meet: j < i + m,
+                     left: Access(memory.at_offset(at, i, count = m), x),
+                     right: Access(memory.at_offset(at, j, count = k), y))
+    -> (fact: j + k <= i, left, right) {
+    fact: j + k <= i = _;
+    (fact)
+};

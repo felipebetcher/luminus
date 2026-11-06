@@ -1,0 +1,10 @@
+f = function (p: (x: u64, y: u64)) {
+    (x, y) = p;
+    n: u64 = 0;
+    w: Pointer(ArrayList(T, items)) = v.pointer;
+    .Yes(_) = x < n else { .No(_) { n } };
+    (get, set = put) = std.array_list;
+    mutable buffer[i] = buffer[i] + 1;
+    mutable v.buffer[v.count].x = item;
+    f(x);
+};

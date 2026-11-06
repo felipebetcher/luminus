@@ -1,0 +1,7 @@
+(Natural, Integer, Equal, IntegerLessOrEqual, List, length, natural_product, rem, int_floor, int_mod, div) = std.prelude;
+public a = function (y: Natural) -> int_floor(.NonNeg(y), 0) == 0 { _ };
+public b = function (y: Natural, m: Natural) -> int_floor(.NonNeg(y), .Successor(m)) == .NonNeg(div(y, .Successor(m))) { _ };
+public c = function (x: u64, l: List(u64)) -> length(l) < length(.Prepend(x, l)) { _ };
+public d = function (p: Natural, m: Natural) -> int_mod(.Neg(p), m) <= m { _ };
+public e = function (a: Natural, b: Natural) -> b <= .Successor(a) * b { _ };
+public f = function (a: Natural, m: Natural) -> rem(a, .Successor(m)) < .Successor(m) { _ };

@@ -1,0 +1,3 @@
+public external ArrayList: function (T: Type, n: Natural) -> ghost Type;
+public n: Natural = 3;
+public bad: Natural = missing;

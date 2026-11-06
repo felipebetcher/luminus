@@ -1,0 +1,12 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+public Rec = type { public Rec(n: u64, rest: Array(u8, 4)), };
+public Plain = type { public Plain(n: u64, m: u32), };
+public Once = linear type { public Once(n: u64), };
+public every = function (at: Pointer(Array(u8, 2)), cells: ghost Array(u8, 2), access: Access(at, cells))
+    -> (got: Array(u8, 2), access: Access(at, _)) {
+    mutable at[0] = 1;
+    mutable at[1] = 2;
+    got = at.dereference;
+    (got)
+};

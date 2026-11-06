@@ -1,0 +1,6 @@
+(Part, part_sum, part_half, part_product, PartLessOrEqual, PartLess) = std.memory;
+
+public external lemma: function (p: Part, q: Part, proof: part_product(p, q) <= part_product(p, p)) -> u64;
+public use_it = function (p: Part, q: Part) -> u64 {
+    lemma(p = p, q = q)
+};

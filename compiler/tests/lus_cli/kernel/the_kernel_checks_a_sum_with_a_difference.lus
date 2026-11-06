@@ -1,0 +1,10 @@
+back = function (lower: u64, upper: u64, low: natural(lower) < natural(upper)) -> u64 {
+    w = upper - lower;
+    lower + w
+};
+middle = function (lower: u64, upper: u64, low: natural(lower) < natural(upper)) -> u64 {
+    w = upper - lower;
+    m = lower + w / 2;
+    below: natural(m) < natural(upper) = _;
+    m
+};

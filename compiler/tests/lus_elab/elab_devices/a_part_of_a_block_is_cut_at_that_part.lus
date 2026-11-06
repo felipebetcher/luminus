@@ -1,0 +1,14 @@
+memory = std.memory;
+(Pointer, Part, Access) = std.memory;
+(Host, Text, puts) = std.effects;
+device = std.device;
+(Device) = std.device;
+public external UART0: Pointer(u64);
+public Block = type { Block(status: u64, data: u64) };
+public Outer = type { Outer(first: u64, inner: Block) };
+public external BLOCK: Pointer(Block);
+public external OUTER: Pointer(Outer);
+peek = function (held: Device(BLOCK, 1/2)) -> (got: u64, held) {
+    got = device.read(at = BLOCK.data.pointer).got;
+    (got)
+};

@@ -1,0 +1,2 @@
+public g = function (x: u64) { };
+public f = function (x: u64) { y = g(x); };

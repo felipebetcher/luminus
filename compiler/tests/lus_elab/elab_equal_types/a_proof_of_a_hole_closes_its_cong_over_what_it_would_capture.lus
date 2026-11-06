@@ -1,0 +1,4 @@
+public probe = function (T: Type = _, item: ghost T = _, a: List(T) = _, b: List(T) = _, same: a == b)
+    -> List.Prepend(item, a) == List.Prepend(item, b) {
+    _
+};

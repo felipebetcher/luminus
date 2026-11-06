@@ -1,0 +1,14 @@
+public grid = function (rows: u64, cols: u64) -> u64 {
+    loop (row: u64 = 0) {
+        .Yes(proof = more_rows) = row < rows else {
+            .No { row }
+        };
+        done: u64 = loop (col: u64 = 0) {
+            .Yes(proof = more_cols) = col < cols else {
+                .No { col }
+            };
+            self(col = col + 1)
+        };
+        self(row = row + 1)
+    }
+};

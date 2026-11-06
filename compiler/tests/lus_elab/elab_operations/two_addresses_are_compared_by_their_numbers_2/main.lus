@@ -1,0 +1,2 @@
+(Pointer) = std.memory;
+public less = function (a: Pointer(u8), b: Pointer(u8)) -> Unit { match a < b { _ { .Unit } } };

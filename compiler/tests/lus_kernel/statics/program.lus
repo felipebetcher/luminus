@@ -1,0 +1,27 @@
+(Event, Host, Blocking) = std.effects;
+(Access, Pointer) = std.memory;
+memory = std.memory;
+
+public counter = memory.static(value = 0, T = u64);
+
+fill = function (value: ghost u64, access: Access(counter, value)) -> (access: Access(counter, 7)) {
+    mutable counter.dereference = 7;
+};
+
+keep = function (access: Access(counter, 0)) -> (access: Access(counter, 0)) {
+    (access)
+};
+
+place = function (seed: u64) -> Pointer(u64) {
+    counter
+};
+
+second = function (may: ghost Blocking, host: Host(.Nil)) -> (host: Host(_)) {
+    (host)
+};
+
+public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    before = counter.dereference;
+    fill();
+    after = counter.dereference;
+};

@@ -1,0 +1,2 @@
+public Fd = linear type { public Fd(raw: u64) };
+public pair: Array(Fd, 2) = [.Fd(raw = 1), .Fd(raw = 2)];

@@ -1,0 +1,5 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+apart = function (e: { function (x: u64) -> u64 } == { ghost function (x: u64) -> u64 }) -> Empty { e };
+also = function (e: { tracked function (x: u64) -> u64 } == { ghost function (x: u64) -> u64 }) -> Empty { e };

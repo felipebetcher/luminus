@@ -12,22 +12,12 @@ use std_lib::{Out, accepted, refused};
 
 const FILE: &str = "elab_tokens_numbers";
 
-/// The declarations every program here starts with.
-const TOKENS: &str = "\
-public external Tok: function (n: Natural) -> tracked Type;
-public external make: tracked function (n: Natural) -> (tok: Tok(n));
-public external take: tracked function (n: Natural, tok: Tok(n)) -> Unit;
-public external Count: function (x: Integer) -> tracked Type;
-public external count: tracked function (x: Integer) -> (tok: Count(x));
-public external uncount: tracked function (x: Integer, tok: Count(x)) -> Unit;
-";
-
 fn passes(name: &str, text: &str) -> Out {
-    accepted(FILE, name, &format!("{TOKENS}{text}"))
+    accepted(FILE, name, text)
 }
 
 fn fails(name: &str, code: &str, text: &str) -> Out {
-    refused(FILE, name, code, &format!("{TOKENS}{text}"))
+    refused(FILE, name, code, text)
 }
 
 /// `same` says that `a` is `b`, so the token over `a` answers the request
@@ -36,10 +26,7 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
 fn a_nat_that_an_equation_proves_equal_answers_the_request() {
     let out = passes(
         "a_nat_that_an_equation_proves_equal_answers_the_request",
-        "public f = tracked function (a: Natural, b: Natural, same: a == b) -> Unit {\n\
-         \x20   make(n = a);\n\
-         \x20   take(n = b)\n\
-         };\n",
+        &lus_testkit::program!("a_nat_that_an_equation_proves_equal_answers_the_request"),
     );
     assert!(out.dump.contains("cast(Natural, a, b,"), "{}", out.dump);
 }
@@ -49,10 +36,7 @@ fn a_nat_that_an_equation_proves_equal_answers_the_request() {
 fn a_nat_that_arithmetic_proves_equal_answers_the_request() {
     let out = passes(
         "a_nat_that_arithmetic_proves_equal_answers_the_request",
-        "public f = tracked function (a: Natural, b: Natural, up: a <= b, down: b <= a) -> Unit {\n\
-         \x20   make(n = a);\n\
-         \x20   take(n = b)\n\
-         };\n",
+        &lus_testkit::program!("a_nat_that_arithmetic_proves_equal_answers_the_request"),
     );
     assert!(out.dump.contains("cast(Natural, a, b,"), "{}", out.dump);
 }
@@ -62,10 +46,7 @@ fn a_nat_that_arithmetic_proves_equal_answers_the_request() {
 fn an_int_that_an_equation_proves_equal_answers_the_request() {
     let out = passes(
         "an_int_that_an_equation_proves_equal_answers_the_request",
-        "public f = tracked function (x: Integer, y: Integer, same: x == y) -> Unit {\n\
-         \x20   count(x = x);\n\
-         \x20   uncount(x = y)\n\
-         };\n",
+        &lus_testkit::program!("an_int_that_an_equation_proves_equal_answers_the_request"),
     );
     assert!(out.dump.contains("cast(Integer, x, y,"), "{}", out.dump);
 }
@@ -76,12 +57,7 @@ fn an_int_that_an_equation_proves_equal_answers_the_request() {
 fn a_nat_not_proved_equal_is_another_token() {
     passes(
         "a_nat_not_proved_equal_is_another_token",
-        "public f = tracked function (a: Natural, b: Natural, c: Natural, same: a == b) -> Unit {\n\
-         \x20   make(n = a);\n\
-         \x20   make(n = c);\n\
-         \x20   take(n = b);\n\
-         \x20   take(n = c)\n\
-         };\n",
+        &lus_testkit::program!("a_nat_not_proved_equal_is_another_token"),
     );
 }
 
@@ -91,10 +67,7 @@ fn a_nat_with_no_proof_answers_nothing() {
     let out = fails(
         "a_nat_with_no_proof_answers_nothing",
         "LUS4018",
-        "public f = tracked function (a: Natural, b: Natural) -> Unit {\n\
-         \x20   make(n = a);\n\
-         \x20   take(n = b)\n\
-         };\n",
+        &lus_testkit::program!("a_nat_with_no_proof_answers_nothing"),
     );
     assert!(out.text.contains("no `Tok(b)`"), "{}", out.text);
 }
@@ -106,11 +79,6 @@ fn two_nats_proved_equal_are_two_answers() {
     fails(
         "two_nats_proved_equal_are_two_answers",
         "LUS4020",
-        "public f = tracked function (a: Natural, b: Natural, c: Natural, one: a == b, other: c == b)\n\
-         \x20   -> Unit {\n\
-         \x20   make(n = a);\n\
-         \x20   make(n = c);\n\
-         \x20   take(n = b)\n\
-         };\n",
+        &lus_testkit::program!("two_nats_proved_equal_are_two_answers"),
     );
 }

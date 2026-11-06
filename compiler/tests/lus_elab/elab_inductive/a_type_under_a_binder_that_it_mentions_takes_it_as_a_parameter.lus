@@ -1,0 +1,4 @@
+public f = function (T: Type) -> Type {
+    Holder = type { Hold(value: T) };
+    Holder
+};

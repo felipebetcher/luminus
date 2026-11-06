@@ -1,0 +1,7 @@
+(alloca) = std.memory;
+public Lin = linear type { Lin(x: u64) };
+public left = function (v: Lin) -> u64 {
+    (at) = alloca(count = 1, T = Lin);
+    mutable at[0] = v;
+    0
+};

@@ -1,0 +1,27 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public both = function (a: Pointer(u64), b: Pointer(u64), x: ghost u64, y: ghost u64,
+                     left: Access(a, x, part = _), right: Access(b, y, part = _))
+    -> (first: u64, left, right) {
+    value = a.dereference;
+    (first = value)
+};
+public external keep_half: function (at: Pointer(u64), x: ghost u64, half: Access(at, x, 1/2));
+public Row = type (T: linear Type = _, items: List(T)) {
+    Row(
+        count: u64,
+        capacity: u64,
+        buffer: Pointer(Array(T, capacity)),
+        length_ok: count == length(items),
+        capacity_ok: natural(count) <= natural(capacity),
+        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; sub(capacity, count)])),
+    ),
+};
+public get = function (
+    T: free Type, solid: Solid(T), row: Pointer(Row(T = T)), held: ghost Row(T = T),
+    read: Access(row, held, part = _),
+    index: u64, in_block: natural(index) < natural(held.capacity),
+) -> (got: T, read) {
+    (got = row.buffer[index])
+};

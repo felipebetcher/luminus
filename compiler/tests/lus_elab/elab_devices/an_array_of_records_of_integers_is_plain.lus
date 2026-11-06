@@ -1,0 +1,11 @@
+memory = std.memory;
+(Pointer, Part, Access) = std.memory;
+(Host, Text, puts) = std.effects;
+device = std.device;
+(Device) = std.device;
+public external UART0: Pointer(u64);
+public Point = type { public Point(x: u32, y: u16, z: u8) };
+public external BUF: Pointer(Array(Point, 1000));
+public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    got = device.read(at = BUF).got;
+};

@@ -1,0 +1,25 @@
+prophecy = std.prophecy;
+invariant = std.invariant;
+(Prophecy) = std.prophecy;
+(Name) = std.logical;
+(Pointer, Access) = std.memory;
+(ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
+Seer = linear type (name: Name, values: List(u64)) { Seer(n: u64, sight: Prophecy(name, values)) };
+
+half = tracked function (
+    name: Name,
+    values: List(u64),
+    at: Pointer(Seer(name, values)),
+    held: ghost Seer(name, values),
+    piece: Access(at, held, 1/2),
+) -> (piece) { };
+
+both = tracked function (
+    name: Name,
+    values: List(u64),
+    at: Pointer(Seer(name, values)),
+    held: ghost Seer(name, values),
+    access: Access(at, held),
+) -> (access) {
+    half(at);
+};

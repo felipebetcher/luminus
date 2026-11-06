@@ -1,0 +1,18 @@
+memory = std.memory;
+(Pointer, Part, Access, Region, heap, at_cell) = std.memory;
+(Shelf, Keeper, Rack, Seen, Tagged, Pool, Stack, Pair, Wrap, stir, odd) = std.shelf;
+public seven = function (at: Pointer(u64), old: ghost u64, access: Access(at, old))
+    -> (access: Access(at, 7)) {
+    mutable at.dereference = 7;
+};
+public Steps = type { public Done, public More(step: u64, rest: Self) };
+public down = function (steps: Steps, x: u64) -> u64 {
+    go = function (left: Steps, y: u64) -> u64 {
+        seven(at = y.pointer);
+        match left {
+            .Done { y }
+            .More(step, rest) { self(left = rest, y = step) }
+        }
+    };
+    go(left = steps, y = x)
+};

@@ -1,0 +1,8 @@
+public fill = function (m: Natural) -> Natural {
+    loop (k: Natural = m, j: Natural = .Zero, invariant_holds: k + j == m) {
+        match k {
+            .Zero { j }
+            .Successor(rest) { self(k = rest, j = .Successor(j)) }
+        }
+    }
+};

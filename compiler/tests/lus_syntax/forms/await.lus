@@ -1,0 +1,5 @@
+a = async function () -> u64 {
+    x = f().await.x;
+    .One(answer = got) = .One(leaf = l).await;
+    x
+};

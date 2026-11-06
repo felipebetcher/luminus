@@ -1,0 +1,2 @@
+public external T: ghost Type;
+public f: T = _;

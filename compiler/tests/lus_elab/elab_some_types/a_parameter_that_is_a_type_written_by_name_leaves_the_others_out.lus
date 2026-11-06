@@ -1,0 +1,10 @@
+memory = std.memory;
+(Pointer, Part, Access, Region, heap, at_cell) = std.memory;
+(Shelf, Keeper, Rack, Seen, Tagged, Pool, Stack, Pair, Wrap, stir, odd) = std.shelf;
+public inside = function (wrap: Wrap(T = u64)) -> u64 {
+    wrap.inside
+};
+public which = function (wrap: ghost Wrap(T = u64)) -> Natural { wrap.n };
+public packed = function (n: Natural, wrap: Wrap(u64, n)) -> u64 {
+    inside(wrap)
+};

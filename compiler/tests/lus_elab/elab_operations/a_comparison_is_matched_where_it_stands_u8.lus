@@ -1,0 +1,6 @@
+public pick = function (a: u8, b: u8) -> u8 {
+    match a < b {
+        .Yes { a }
+        .No { b }
+    }
+};

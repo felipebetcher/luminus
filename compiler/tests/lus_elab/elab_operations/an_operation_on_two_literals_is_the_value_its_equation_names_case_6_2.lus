@@ -1,0 +1,1 @@
+public same: or(a = 12, b = 10, sign = .Unsigned, width = .Bits64).result == 5 = .Reflexivity;

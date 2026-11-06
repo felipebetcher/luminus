@@ -1,0 +1,2 @@
+public f = function (a: i16, b: i16, low: 0 <= integer(b))
+    -> i16 { shift_right(a, b).result };

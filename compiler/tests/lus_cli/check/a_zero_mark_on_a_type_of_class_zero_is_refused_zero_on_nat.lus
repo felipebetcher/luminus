@@ -1,0 +1,1 @@
+public f = function (n: ghost Natural, x: u64) -> u64 { x };

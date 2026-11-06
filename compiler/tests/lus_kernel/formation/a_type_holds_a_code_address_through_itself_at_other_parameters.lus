@@ -1,0 +1,18 @@
+(Event, Host) = std.effects;
+Pick = function (b: Bool) -> Type {
+    match b {
+        .Yes { function (x: u64) -> u64 }
+        .No { Unit }
+    }
+};
+Flip = function (b: Bool) -> Bool {
+    match b {
+        .Yes { .No }
+        .No { .Yes }
+    }
+};
+Loop = type (b: Bool) {
+    Here(x: Pick(b)),
+    Next(rest: Self(Flip(b))),
+};
+probe = function (b: Bool) -> Type { Loop(.No) };

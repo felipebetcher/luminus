@@ -1,0 +1,1 @@
+Good = free type (T: free Type) { Good(value: T) };

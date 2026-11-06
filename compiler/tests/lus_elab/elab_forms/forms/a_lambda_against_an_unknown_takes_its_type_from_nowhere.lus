@@ -1,0 +1,1 @@
+public bad: _ = id(x = function (x) { x });

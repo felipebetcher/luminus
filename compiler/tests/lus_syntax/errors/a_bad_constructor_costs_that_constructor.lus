@@ -1,0 +1,5 @@
+T = type {
+    good,
+    bad(a b, [c; d]),
+    other(x: Array(u64, 4)),
+};

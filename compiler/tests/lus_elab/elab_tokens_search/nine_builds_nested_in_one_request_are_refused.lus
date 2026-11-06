@@ -1,0 +1,15 @@
+(Token, Other, Stake, make, make_other, take, both, spend, keep, pass, stake, claim, Pair, take_pair, Holds, take_holds, Sealed, seal, take_sealed, say, open, close, decide, known, claim_next, Deal, stash, settle, unpair, Seat, sit_next, with, swap, hold, Frozen, freeze, peek) = std.tokens;
+(one) = std.machine;
+public N1 = tracked type { public N1(token: Token) };
+public N2 = tracked type { public N2(inner: N1) };
+public N3 = tracked type { public N3(inner: N2) };
+public N4 = tracked type { public N4(inner: N3) };
+public N5 = tracked type { public N5(inner: N4) };
+public N6 = tracked type { public N6(inner: N5) };
+public N7 = tracked type { public N7(inner: N6) };
+public N8 = tracked type { public N8(inner: N7) };
+public N9 = tracked type { public N9(inner: N8) };
+external take_deep: tracked function (deep: N9);
+deep = tracked function (token: Token) {
+    take_deep();
+};

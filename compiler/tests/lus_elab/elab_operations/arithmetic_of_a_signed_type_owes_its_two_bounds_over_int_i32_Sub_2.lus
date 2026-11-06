@@ -1,0 +1,8 @@
+public f = function (
+    a: i32,
+    b: i32,
+    a_low: -100 <= integer(a),
+    a_high: integer(a) < 100,
+    b_low: -100 <= integer(b),
+    b_high: integer(b) < 100,
+) -> i32 { a - b };

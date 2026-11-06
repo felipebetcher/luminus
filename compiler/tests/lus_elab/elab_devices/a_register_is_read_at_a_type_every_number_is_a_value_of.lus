@@ -1,0 +1,18 @@
+memory = std.memory;
+(Pointer, Part, Access) = std.memory;
+(Host, Text, puts) = std.effects;
+device = std.device;
+(Device) = std.device;
+public external UART0: Pointer(u64);
+(Unaligned) = std.bytes;
+public Frame = type { Frame(kind: u8, length: Unaligned(u32), body: Array(u16, 3)) };
+public external FRAME: Pointer(Frame);
+public external PAIR: Pointer((low: u8, high: u64));
+public external RAW: Pointer(Array(Byte, 4));
+public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    frame = device.read(at = FRAME).got;
+    pair = device.read(at = PAIR).got;
+    raw = device.read(at = RAW).got;
+    body = device.read(at = FRAME.body.pointer).got;
+    length = device.read(at = FRAME.length.pointer).got;
+};

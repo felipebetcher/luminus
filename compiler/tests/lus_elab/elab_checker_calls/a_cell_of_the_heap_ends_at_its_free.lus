@@ -1,0 +1,20 @@
+(Pointer) = std.memory;
+memory = std.memory;
+
+churn = function () -> constant u64 {
+    heap = memory.checker_heap();
+    turned = loop (i: u64 = 0) {
+        .Yes = i < 20 else {
+            .No { i }
+        };
+        .Some(value = (at)) = memory.allocate_array(count = 1000000, T = u64).made else {
+            .None { i }
+        };
+        memory.deallocate_array(at);
+        self(i = i + 1)
+    };
+    memory.close_checker_heap();
+    turned
+};
+
+s = churn();

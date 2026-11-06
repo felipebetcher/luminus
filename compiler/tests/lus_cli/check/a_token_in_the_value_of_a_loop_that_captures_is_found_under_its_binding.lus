@@ -1,0 +1,34 @@
+(Pointer, Access) = std.memory;
+Held = tracked type (size: u64, data: Pointer(Array(u8, size))) {
+    Held(cells: ghost Array(u8, size), full: Filled(cells), stored: Access(data, cells)),
+};
+copy = function (
+    size: u64,
+    data: Pointer(Array(u8, size)),
+    open: Held(size, data),
+    n: Natural,
+    buffer: Pointer(Array(u8, n)),
+    from: ghost Array(u8, n),
+    access: Access(buffer, from),
+    full: Filled(from),
+    count: u64,
+    within: count <= n,
+    fits: natural(count) <= natural(size),
+) -> (open, access) {
+    .Held = open;
+    done: (now: ghost Array(u8, size), filled: Filled(now), stored: Access(data, now)) = loop (
+        i: u64 = 0,
+        below: natural(i) <= natural(count),
+        now: ghost Array(u8, size),
+        filled: Filled(now) = _,
+        stored: Access(data, now),
+    ) {
+        .Yes = i < count else {
+            .No { }
+        };
+        byte = buffer[i];
+        mutable data[i] = byte;
+        self(i = i + 1)
+    };
+    (open = .Held)
+};

@@ -1,0 +1,21 @@
+Tok = tracked type { Tok };
+Ops = free type {
+    Ops(
+        make: function (n: u64) -> (n: u64, tok: Tok),
+        take: function (n: u64, tok: Tok) -> u64,
+    ),
+};
+make_tok = function (n: u64) -> (n: u64, tok: Tok) { (n, tok = .Tok) };
+take_tok = function (n: u64, tok: Tok) -> u64 {
+    .Tok = tok;
+    n
+};
+table: Ops = .Ops(make = make_tok, take = take_tok);
+written: Ops = .Ops(
+    make = function (n: u64) -> (n: u64, tok: Tok) { (n, tok = .Tok) },
+    take = function (n: u64, tok: Tok) -> u64 { .Tok = tok; n },
+);
+via = function (n: u64, ops: constant Ops) -> u64 {
+    (n = m, tok = t) = ops.make(n);
+    ops.take(n = m, tok = t)
+};

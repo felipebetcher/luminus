@@ -1,0 +1,5 @@
+public above = function (a: u64, b: u64, fits: a + b < pow2(64)) -> u64 {
+    sum = a + b;
+    grown: natural(a) <= natural(sum) = _;
+    sum
+};

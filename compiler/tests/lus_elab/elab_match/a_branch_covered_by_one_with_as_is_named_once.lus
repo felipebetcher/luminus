@@ -1,0 +1,7 @@
+f = function (o: Option(Option(Natural))) -> Natural {
+    match o {
+        .None { .Zero }
+        .Some as b { .Zero }
+        .Some(value = .None) { .Zero }
+    }
+};

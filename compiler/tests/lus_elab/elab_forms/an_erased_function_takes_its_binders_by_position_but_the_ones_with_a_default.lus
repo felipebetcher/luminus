@@ -1,0 +1,1 @@
+external sym: function (a: Natural = _, b: Natural = _, e: a == b) -> b == a;

@@ -1,0 +1,4 @@
+public f = function (a: i16, b: i16) -> i16 {
+    keep: integer(a) <= integer(b) = _;
+    a
+};

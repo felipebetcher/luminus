@@ -1,0 +1,17 @@
+(Pointer, Access) = std.memory;
+
+public Stack = type (items: List(u64)) {
+    Stack(
+        count: u64,
+        capacity: u64,
+        buffer: Pointer(Array(u64, capacity)),
+        length_ok: count == length(items),
+        capacity_ok: natural(count) <= natural(capacity),
+        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; sub(capacity, count)])),
+    ),
+};
+
+public size = function (s: Pointer(Stack), held: ghost Stack, read: Access(s, held, part = _))
+    -> (count: u64, read) {
+    (count = s.count)
+};

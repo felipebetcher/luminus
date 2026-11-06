@@ -7,17 +7,15 @@ use std_lib::{Out, accepted, accepted_but, refused, refused_beside};
 
 const FILE: &str = "elab_tokens_records";
 
-/// A record of two words, and one whose constructor is its module's alone.
-const POINT: &str = "\
-public Point = type { Point(x: u64, y: u64) };
-";
-
+/// A program that every pass and the kernel accept. Each program starts
+/// with a record of two words, and one whose constructor is its module's
+/// alone.
 fn passes(name: &str, text: &str) -> Out {
-    accepted(FILE, name, &format!("{POINT}{text}"))
+    accepted(FILE, name, text)
 }
 
 fn fails(name: &str, code: &str, text: &str) -> Out {
-    refused(FILE, name, code, &format!("{POINT}{text}"))
+    refused(FILE, name, code, text)
 }
 
 /// A read of `p.x` cuts the access to `p` (`lang.md` 2.10): the cell of `x`
@@ -28,10 +26,7 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
 fn a_field_is_read_and_the_record_is_mended_as_it_was() {
     let out = passes(
         "a_field_is_read_and_the_record_is_mended_as_it_was",
-        "public get = function (p: Pointer(Point), old: ghost Point, access: Access(p, old)) -> (got: u64, access) {\n\
-         \x20   value = p.x;\n\
-         \x20   (got = value)\n\
-         };\n",
+        &lus_testkit::program!("a_field_is_read_and_the_record_is_mended_as_it_was"),
     );
     assert!(out.dump.contains("cut("), "{}", out.dump);
     assert!(out.dump.contains("mend("), "{}", out.dump);
@@ -46,16 +41,7 @@ fn a_field_is_read_and_the_record_is_mended_as_it_was() {
 fn a_record_in_a_heap_cell_is_written_field_by_field_and_read_whole() {
     let out = passes(
         "a_record_in_a_heap_cell_is_written_field_by_field_and_read_whole",
-        "public build = function (state: Heap) -> (state, first: u64, same: first == 3) {\n\
-         \x20   .Some(value = (at = p)) = memory.allocate(T = Point).made else {\n\
-         \x20       .None { (first = 3, same = .Reflexivity) }\n\
-         \x20   };\n\
-         \x20   mutable p.x = 3;\n\
-         \x20   mutable p.y = 4;\n\
-         \x20   whole = p.dereference;\n\
-         \x20   memory.deallocate(at = p);\n\
-         \x20   (first = whole.x, same = .Reflexivity)\n\
-         };\n",
+        &lus_testkit::program!("a_record_in_a_heap_cell_is_written_field_by_field_and_read_whole"),
     );
     assert!(
         out.dump.contains("mend(Initialized(Point, Point(3, 4)),"),
@@ -72,14 +58,7 @@ fn a_record_in_a_heap_cell_is_written_field_by_field_and_read_whole() {
 fn a_record_cut_below_part_one_is_mended_as_it_was() {
     let out = passes(
         "a_record_cut_below_part_one_is_mended_as_it_was",
-        "public get = function (p: Pointer(Point), old: ghost Point, read: Access(p, old, 1/2)) -> (got: u64, read) {\n\
-         \x20   value = p.y;\n\
-         \x20   (got = value)\n\
-         };\n\
-         public any = function (p: Pointer(Point), old: ghost Point, part: Part, read: Access(p, old, part)) -> (got: u64, read) {\n\
-         \x20   value = p.y;\n\
-         \x20   (got = value)\n\
-         };\n",
+        &lus_testkit::program!("a_record_cut_below_part_one_is_mended_as_it_was"),
     );
     assert!(out.dump.contains("1/2) = mend("), "{}", out.dump);
 }
@@ -91,13 +70,7 @@ fn a_record_cut_below_part_one_is_mended_as_it_was() {
 fn a_function_takes_the_address_of_one_field_and_writes_it() {
     let out = passes(
         "a_function_takes_the_address_of_one_field_and_writes_it",
-        "public seven = function (at: Pointer(u64), old: ghost u64, access: Access(at, old)) -> (access: Access(at, 7)) {\n\
-         \x20   mutable at.dereference = 7;\n\
-         };\n\
-         public caller = function (p: Pointer(Point), old: ghost Point, access: Access(p, old))\n\
-         \x20   -> (access: Access(p, .Point(x = 7, y = old.y))) {\n\
-         \x20   seven(at = p.x.pointer);\n\
-         };\n",
+        &lus_testkit::program!("a_function_takes_the_address_of_one_field_and_writes_it"),
     );
     assert!(out.dump.contains("seven(p.x.pointer,"), "{}", out.dump);
 }
@@ -110,19 +83,7 @@ fn a_function_takes_the_address_of_one_field_and_writes_it() {
 fn a_field_of_a_content_of_a_some_type_is_written_and_mended() {
     passes(
         "a_field_of_a_content_of_a_some_type_is_written_and_mended",
-        "public Rows = type (T: linear Type = _, items: List(T)) { public Rows(count: u64, more: u64) };\n\
-         public seven = function (at: Pointer(u64), old: ghost u64, access: Access(at, old)) -> (access: Access(at, 7)) {\n\
-         \x20   mutable at.dereference = 7;\n\
-         };\n\
-         public through = function (p: Pointer(Rows(T = u64)), c: ghost Rows(T = u64), access: Access(p, c))\n\
-         \x20   -> (after: ghost Rows(T = u64), access: Access(p, after)) {\n\
-         \x20   seven(at = p.count.pointer);\n\
-         };\n\
-         public written = function (p: Pointer(Rows(T = u64)), c: ghost Rows(T = u64), access: Access(p, c))\n\
-         \x20   -> (after: ghost Rows(T = u64), access: Access(p, after), same: after.items == c.items) {\n\
-         \x20   mutable p.count = 7;\n\
-         \x20   (same = .Reflexivity)\n\
-         };\n",
+        &lus_testkit::program!("a_field_of_a_content_of_a_some_type_is_written_and_mended"),
     );
 }
 
@@ -133,11 +94,7 @@ fn a_field_of_a_content_of_a_some_type_is_written_and_mended() {
 fn a_field_is_read_and_written_and_the_result_finds_what_it_holds() {
     passes(
         "a_field_is_read_and_written_and_the_result_finds_what_it_holds",
-        "public move_right = function (p: Pointer(Point), old: ghost Point, write: Access(p, old),\n\
-         \x20                      fits: old.x + 1 < pow2(64))\n\
-         \x20   -> (x: ghost u64, moved: x == old.x + 1, write: Access(p, .Point(x, y = old.y))) {\n\
-         \x20   mutable p.x = p.x + 1;\n\
-         };\n",
+        &lus_testkit::program!("a_field_is_read_and_written_and_the_result_finds_what_it_holds"),
     );
 }
 
@@ -149,16 +106,7 @@ fn a_field_is_read_and_written_and_the_result_finds_what_it_holds() {
 fn a_fact_of_a_record_is_decided_again_after_a_write() {
     let out = passes(
         "a_fact_of_a_record_is_decided_again_after_a_write",
-        "public Counted = type {\n\
-         \x20   Counted(count: u64, at: Pointer(u64), held: ghost u64, access: Access(at, held), ok: held == count),\n\
-         };\n\
-         public set = function (c: Pointer(Counted), old: ghost Counted, access: Access(c, old))\n\
-         \x20   -> (after: ghost Counted, access: Access(c, after), same: after.count == 5) {\n\
-         \x20   mutable c.count = 5;\n\
-         \x20   at = c.at;\n\
-         \x20   mutable at.dereference = 5;\n\
-         \x20   (same = .Reflexivity)\n\
-         };\n",
+        &lus_testkit::program!("a_fact_of_a_record_is_decided_again_after_a_write"),
     );
     assert!(
         out.dump.contains("mend(Initialized(Counted, Counted(5,"),
@@ -175,13 +123,7 @@ fn a_fact_of_a_record_that_fails_names_its_field() {
     let out = fails(
         "a_fact_of_a_record_that_fails_names_its_field",
         "LUS3002",
-        "public Counted = type {\n\
-         \x20   Counted(count: u64, at: Pointer(u64), held: ghost u64, access: Access(at, held), ok: held == count),\n\
-         };\n\
-         public set = function (c: Pointer(Counted), old: ghost Counted, access: Access(c, old), other: u64)\n\
-         \x20   -> (after: ghost Counted, access: Access(c, after)) {\n\
-         \x20   mutable c.count = other;\n\
-         };\n",
+        &lus_testkit::program!("a_fact_of_a_record_that_fails_names_its_field"),
     );
     assert!(out.text.contains("`ok`"), "{}", out.text);
 }
@@ -194,13 +136,7 @@ fn a_fact_of_a_record_that_fails_names_its_field() {
 fn a_local_record_is_written_through_the_address_of_a_field() {
     let out = passes(
         "a_local_record_is_written_through_the_address_of_a_field",
-        "public demo = function () -> (got: u64, same: got == 5) {\n\
-         \x20   point: Point = .Point(x = 1, y = 2);\n\
-         \x20   p = point.pointer;\n\
-         \x20   mutable p.x = 5;\n\
-         \x20   after = point;\n\
-         \x20   (got = after.x, same = .Reflexivity)\n\
-         };\n",
+        &lus_testkit::program!("a_local_record_is_written_through_the_address_of_a_field"),
     );
     assert!(
         out.dump.contains("mend(Initialized(Point, Point(5, 2)),"),
@@ -216,11 +152,7 @@ fn a_local_record_is_written_through_the_address_of_a_field() {
 fn a_field_of_a_field_cuts_both_records_and_mends_both() {
     let out = passes(
         "a_field_of_a_field_cuts_both_records_and_mends_both",
-        "public Line = type { Line(from: Point, to: Point) };\n\
-         public reach = function (line: Pointer(Line), old: ghost Line, access: Access(line, old))\n\
-         \x20   -> (access: Access(line, .Line(from = old.from, to = .Point(x = old.to.x, y = 9)))) {\n\
-         \x20   mutable line.to.y = 9;\n\
-         };\n",
+        &lus_testkit::program!("a_field_of_a_field_cuts_both_records_and_mends_both"),
     );
     assert_eq!(out.dump.matches("cut(").count(), 2, "{}", out.dump);
     assert_eq!(out.dump.matches("mend(").count(), 2, "{}", out.dump);
@@ -233,11 +165,7 @@ fn a_field_of_a_field_cuts_both_records_and_mends_both() {
 fn a_record_is_cut_at_an_address_proved_the_same() {
     let out = passes(
         "a_record_is_cut_at_an_address_proved_the_same",
-        "public get = function (p: Pointer(Point), q: Pointer(Point), old: ghost Point, same: Equal(q, p), access: Access(p, old))\n\
-         \x20   -> (got: u64, access: Access(p, old)) {\n\
-         \x20   value = q.x;\n\
-         \x20   (got = value)\n\
-         };\n",
+        &lus_testkit::program!("a_record_is_cut_at_an_address_proved_the_same"),
     );
     assert!(out.dump.contains("cut(cast("), "{}", out.dump);
 }
@@ -250,20 +178,10 @@ fn a_record_is_cut_at_an_address_proved_the_same() {
 fn a_record_is_mended_beside_an_access_not_proved_apart() {
     let out = passes(
         "a_record_is_mended_beside_an_access_not_proved_apart",
-        "public Held = type { Held(at: Pointer(Point), value: ghost Point, access: Access(at, value)) };\n\
-         public set = function (p: Pointer(Point), q: Pointer(Point), a: ghost Point, b: ghost Point,\n\
-         \x20                   left: Access(p, a), right: Access(q, b))\n\
-         \x20   -> (held: Held, right) {\n\
-         \x20   mutable p.x = 1;\n\
-         \x20   (held = .Held(at = p))\n\
-         };\n",
+        &lus_testkit::program!("a_record_is_mended_beside_an_access_not_proved_apart"),
     );
     assert!(out.dump.contains("mend("), "{}", out.dump);
 }
-
-/// A record whose field mentions another: the address of a block of `n`
-/// cells.
-const PAIR: &str = "public Pair = type { Pair(n: u64, at: Pointer(Array(u64, n))) };\n";
 
 /// The cell of a field whose type mentions another field takes a value of
 /// that type at any value of the other (`lang.md` 2.10): the two fields
@@ -273,13 +191,7 @@ const PAIR: &str = "public Pair = type { Pair(n: u64, at: Pointer(Array(u64, n))
 fn a_field_that_mentions_another_is_written_while_the_other_stands() {
     let out = passes(
         "a_field_that_mentions_another_is_written_while_the_other_stands",
-        &format!(
-            "{PAIR}public swap_in = function (p: Pointer(Pair), old: ghost Pair, access: Access(p, old), m: u64, to: Pointer(Array(u64, m)))\n\
-             \x20   -> (access: Access(p, .Pair(n = m, at = to))) {{\n\
-             \x20   mutable p.at = to;\n\
-             \x20   mutable p.n = m;\n\
-             }};\n"
-        ),
+        &lus_testkit::program!("a_field_that_mentions_another_is_written_while_the_other_stands"),
     );
     assert!(
         out.dump.contains("mend(Initialized(Pair, Pair(m, to)),"),
@@ -294,31 +206,9 @@ fn a_field_that_mentions_another_is_written_while_the_other_stands() {
 fn a_field_that_mentions_another_is_read_at_the_type_of_the_field() {
     passes(
         "a_field_that_mentions_another_is_read_at_the_type_of_the_field",
-        &format!(
-            "{PAIR}public first = function (p: Pointer(Pair), old: ghost Pair, access: Access(p, old))\n\
-             \x20   -> (at: Pointer(Array(u64, old.n)), access) {{\n\
-             \x20   found = p.at;\n\
-             \x20   (at = found)\n\
-             }};\n"
-        ),
+        &lus_testkit::program!("a_field_that_mentions_another_is_read_at_the_type_of_the_field"),
     );
 }
-
-/// A record whose type has a parameter, the items it holds, that the type
-/// of its address leaves out, and that holds the access to its block: the
-/// content of the block is what the items ask.
-const STACK: &str = "\
-public Stack = type (items: List(u64)) {
-    Stack(
-        count: u64,
-        capacity: u64,
-        buffer: Pointer(Array(u64, capacity)),
-        length_ok: count == length(items),
-        capacity_ok: natural(count) <= natural(capacity),
-        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; sub(capacity, count)])),
-    ),
-};
-";
 
 /// One store to a field, and a result that asks the whole with a content
 /// the mend itself gives (`lang.md` 2.10): `after` is the constructor
@@ -329,11 +219,8 @@ fn a_store_to_one_field_and_the_whole_asked_with_the_content_the_mend_gives() {
     let out = accepted_but(
         FILE,
         "a_store_to_one_field_and_the_whole_asked_with_the_content_the_mend_gives",
-        &format!(
-            "{STACK}public clear = function (s: Pointer(Stack), held: ghost Stack, access: Access(s, held))\n\
-             \x20   -> (after: ghost Stack(.Nil), access: Access(s, after)) {{\n\
-             \x20   mutable s.count = 0;\n\
-             }};\n"
+        &lus_testkit::program!(
+            "a_store_to_one_field_and_the_whole_asked_with_the_content_the_mend_gives"
         ),
         &[],
     );
@@ -350,15 +237,7 @@ fn a_field_whose_content_needs_an_equation_in_scope_is_cast_along_it() {
     let out = accepted_but(
         FILE,
         "a_field_whose_content_needs_an_equation_in_scope_is_cast_along_it",
-        &format!(
-            "{STACK}public set = function (s: Pointer(Stack), held: ghost Stack, access: Access(s, held), index: u64, value: u64,\n\
-             \x20                  in_bounds: index < length(held.items))\n\
-             \x20   -> (after: ghost Stack(set_nth(held.items, index, value)), access: Access(s, after)) {{\n\
-             \x20   mutable s.buffer[index] = value;\n\
-             \x20   same_length = setting_element_keeps_length(held.items, index, value);\n\
-             \x20   stored = update_inside_items_sets_element(held.items, [.Uninitialized; sub(held.capacity, held.count)], index, value, in_bounds);\n\
-             }};\n"
-        ),
+        &lus_testkit::program!("a_field_whose_content_needs_an_equation_in_scope_is_cast_along_it"),
         &[],
     );
     assert!(out.dump.contains("cast("), "{}", out.dump);
@@ -380,15 +259,7 @@ fn an_equation_in_scope_whose_proof_holds_a_hole_is_read_by_the_mend() {
     accepted_but(
         FILE,
         "an_equation_in_scope_whose_proof_holds_a_hole_is_read_by_the_mend",
-        &format!(
-            "{STACK}public set = function (s: Pointer(Stack), held: ghost Stack, access: Access(s, held), index: u64, value: u64,\n\
-             \x20                  in_bounds: index < length(held.items))\n\
-             \x20   -> (after: ghost Stack(set_nth(held.items, index, value)), access: Access(s, after)) {{\n\
-             \x20   mutable s.buffer[index] = value;\n\
-             \x20   same_length = setting_element_keeps_length(held.items, index, value);\n\
-             \x20   stored = update_inside_items_sets_element(held.items, [.Uninitialized; sub(held.capacity, held.count)], index, value, _);\n\
-             }};\n"
-        ),
+        &lus_testkit::program!("an_equation_in_scope_whose_proof_holds_a_hole_is_read_by_the_mend"),
         &[],
     );
 }
@@ -400,30 +271,12 @@ fn a_hole_that_fails_in_an_equation_the_mend_needs_is_the_error() {
     let out = fails(
         "a_hole_that_fails_in_an_equation_the_mend_needs_is_the_error",
         "LUS3001",
-        &format!(
-            "{STACK}public set = function (s: Pointer(Stack), held: ghost Stack, access: Access(s, held), index: u64, value: u64,\n\
-             \x20                  in_cap: natural(index) < natural(held.capacity))\n\
-             \x20   -> (after: ghost Stack(set_nth(held.items, index, value)), access: Access(s, after)) {{\n\
-             \x20   mutable s.buffer[index] = value;\n\
-             \x20   same_length = setting_element_keeps_length(held.items, index, value);\n\
-             \x20   stored = update_inside_items_sets_element(held.items, [.Uninitialized; sub(held.capacity, held.count)], index, value, _);\n\
-             }};\n"
-        ),
+        &lus_testkit::program!("a_hole_that_fails_in_an_equation_the_mend_needs_is_the_error"),
     );
     assert!(out.text.contains("index < length("), "{}", out.text);
 }
 
 // ---- what is refused ------------------------------------------------------------
-
-/// The module of a record whose constructor is its own.
-const SHAPES: &str = "\
-(Pointer, Access) = std.memory;
-public Size = type { Size(wide: u64, tall: u64) };
-public make = function (at: Pointer(Size), access: Access(at, .Uninitialized)) -> (access: Access(at, .Size(wide = 1, tall = 2))) {
-    mutable at.wide = 1;
-    mutable at.tall = 2;
-};
-";
 
 /// The access to a record is cut only where the constructor of the record
 /// is visible (`lang.md` 2.10 and 2.9): outside its module a field of it is
@@ -434,12 +287,7 @@ fn a_field_asked_outside_the_module_of_its_record_is_refused() {
         FILE,
         "a_field_asked_outside_the_module_of_its_record_is_refused",
         "LUS4022",
-        &[("lib/shapes.lus", SHAPES)],
-        "(Size) = std.shapes;\n\
-         public get = function (s: Pointer(Size), old: ghost Size, access: Access(s, old)) -> (got: u64, access) {\n\
-         \x20   value = s.wide;\n\
-         \x20   (got = value)\n\
-         };\n",
+        &lus_testkit::program_files!("a_field_asked_outside_the_module_of_its_record_is_refused"),
     );
     assert!(out.text.contains("only `shapes.lus` opens"), "{}", out.text);
 }
@@ -451,11 +299,9 @@ fn a_cut_below_part_one_of_a_content_that_holds_a_token_with_no_part_is_refused(
     let out = fails(
         "a_cut_below_part_one_of_a_content_that_holds_a_token_with_no_part_is_refused",
         "LUS4019",
-        "public Keeper = type { Keeper(count: u64, heap: Heap) };\n\
-         public get = function (k: Pointer(Keeper), old: ghost Keeper, read: Access(k, old, 1/2)) -> (got: u64, read) {\n\
-         \x20   value = k.count;\n\
-         \x20   (got = value)\n\
-         };\n",
+        &lus_testkit::program!(
+            "a_cut_below_part_one_of_a_content_that_holds_a_token_with_no_part_is_refused"
+        ),
     );
     assert!(
         out.text.contains("the content holds a `Heap`"),
@@ -472,14 +318,9 @@ fn a_cut_below_part_one_of_a_content_that_holds_a_token_with_no_part_is_refused(
 fn a_cut_below_part_one_of_a_content_that_holds_a_stake_scales_the_stake() {
     let out = passes(
         "a_cut_below_part_one_of_a_content_that_holds_a_stake_scales_the_stake",
-        "(Name) = std.logical;\n\
-         (Stake) = std.invariant;\n\
-         public Keeper = type (name: Name) { Keeper(count: u64, stake: Stake(name, 1/2)) };\n\
-         public get = function (name: Name, k: Pointer(Keeper(name)), old: ghost Keeper(name),\n\
-         \x20   read: Access(k, old, 1/2)) -> (got: u64, read) {\n\
-         \x20   value = k.count;\n\
-         \x20   (got = value)\n\
-         };\n",
+        &lus_testkit::program!(
+            "a_cut_below_part_one_of_a_content_that_holds_a_stake_scales_the_stake"
+        ),
     );
     assert!(out.dump.contains("cut("), "{}", out.dump);
     assert!(out.dump.contains("Stake(name, 1/4)"), "{}", out.dump);
@@ -492,26 +333,17 @@ fn a_cut_below_part_one_of_a_content_that_holds_a_stake_scales_the_stake() {
 fn a_cut_below_part_one_of_a_content_that_holds_a_device_or_a_seen_scales_it() {
     let out = passes(
         "a_cut_below_part_one_of_a_content_that_holds_a_device_scales_the_device",
-        "(Device) = std.device;\n\
-         public Keeper = type (reg: Pointer(u64)) { Keeper(count: u64, device: Device(reg, 1/2)) };\n\
-         public get = function (reg: Pointer(u64), k: Pointer(Keeper(reg)), old: ghost Keeper(reg),\n\
-         \x20   read: Access(k, old, 1/2)) -> (got: u64, read) {\n\
-         \x20   value = k.count;\n\
-         \x20   (got = value)\n\
-         };\n",
+        &lus_testkit::program!(
+            "a_cut_below_part_one_of_a_content_that_holds_a_device_or_a_seen_scales_it"
+        ),
     );
     assert!(out.dump.contains("cut("), "{}", out.dump);
     assert!(out.dump.contains("Device(u64, reg, 1/4)"), "{}", out.dump);
     let out = passes(
         "a_cut_below_part_one_of_a_content_that_holds_a_seen_scales_the_seen",
-        "(Name) = std.logical;\n\
-         (Seen) = std.atomic;\n\
-         public Keeper = type (at: Pointer(u64), id: Name) { Keeper(count: u64, seen: Seen(at, id, 1/2)) };\n\
-         public get = function (at: Pointer(u64), id: Name, k: Pointer(Keeper(at, id)), old: ghost Keeper(at, id),\n\
-         \x20   read: Access(k, old, 1/2)) -> (got: u64, read) {\n\
-         \x20   value = k.count;\n\
-         \x20   (got = value)\n\
-         };\n",
+        &lus_testkit::program!(
+            "a_cut_below_part_one_of_a_content_that_holds_a_device_or_a_seen_scales_it_2"
+        ),
     );
     assert!(out.dump.contains("cut("), "{}", out.dump);
     assert!(out.dump.contains("Seen(at, id, 1/4)"), "{}", out.dump);
@@ -524,9 +356,7 @@ fn a_record_asked_whole_with_an_empty_field_names_the_field() {
     let out = fails(
         "a_record_asked_whole_with_an_empty_field_names_the_field",
         "LUS4005",
-        "public half = function (p: Pointer(Point), access: Access(p, .Uninitialized)) -> (after: ghost Point, access: Access(p, after)) {\n\
-         \x20   mutable p.x = 3;\n\
-         };\n",
+        &lus_testkit::program!("a_record_asked_whole_with_an_empty_field_names_the_field"),
     );
     assert!(out.text.contains("`p.y` is uninit"), "{}", out.text);
 }
@@ -539,11 +369,7 @@ fn a_mend_to_another_content_below_part_one_is_refused() {
     let out = fails(
         "a_mend_to_another_content_below_part_one_is_refused",
         "LUS4019",
-        "public other = function (p: Pointer(Point), old: ghost Point, new: ghost Point, read: Access(p, old, 1/2))\n\
-         \x20   -> (got: u64, read: Access(p, new, 1/2)) {\n\
-         \x20   value = p.x;\n\
-         \x20   (got = value)\n\
-         };\n",
+        &lus_testkit::program!("a_mend_to_another_content_below_part_one_is_refused"),
     );
     assert!(
         out.text.contains("which needs part 1: 1/2 is here"),
@@ -560,13 +386,7 @@ fn a_mend_that_would_change_the_content_below_part_one_is_refused() {
     let out = fails(
         "a_mend_that_would_change_the_content_below_part_one_is_refused",
         "LUS4019",
-        &format!(
-            "{STACK}public other = function (s: Pointer(Stack), held: ghost Stack, read: Access(s, held, 1/2))\n\
-             \x20   -> (got: u64, after: ghost Stack(.Nil), read: Access(s, after, 1/2)) {{\n\
-             \x20   count = s.count;\n\
-             \x20   (got = count)\n\
-             }};\n"
-        ),
+        &lus_testkit::program!("a_mend_that_would_change_the_content_below_part_one_is_refused"),
     );
     assert!(
         out.text.contains("which needs part 1: 1/2 is here"),
@@ -583,12 +403,9 @@ fn a_mend_that_would_change_the_content_below_part_one_is_refused() {
 fn a_record_cut_by_field_is_forgotten_field_by_field_where_it_is_freed() {
     let out = passes(
         "a_record_cut_by_field_is_forgotten_field_by_field_where_it_is_freed",
-        "public take = function (state: Heap, p: Pointer(Point), old: ghost Point, access: Access(p, old), allocation: Allocation(p))\n\
-         \x20   -> (state, got: u64, same: got == old.x) {\n\
-         \x20   got = p.x;\n\
-         \x20   memory.deallocate(at = p);\n\
-         \x20   (got)\n\
-         };\n",
+        &lus_testkit::program!(
+            "a_record_cut_by_field_is_forgotten_field_by_field_where_it_is_freed"
+        ),
     );
     assert!(out.dump.contains("forget("), "{}", out.dump);
     assert!(out.dump.contains("mend("), "{}", out.dump);
@@ -602,14 +419,7 @@ fn a_record_freed_with_a_field_used_once_still_in_it_is_refused() {
     let out = fails(
         "a_record_freed_with_a_field_used_once_still_in_it_is_refused",
         "LUS3002",
-        "public Once = linear type { Once(word: u64) };\n\
-         public Kept = type { Kept(count: u64, inner: Once) };\n\
-         public take = function (state: Heap, p: Pointer(Kept), old: ghost Kept, access: Access(p, old), allocation: Allocation(p))\n\
-         \x20   -> (state, got: u64) {\n\
-         \x20   got = p.count;\n\
-         \x20   memory.deallocate(at = p);\n\
-         \x20   (got)\n\
-         };\n",
+        &lus_testkit::program!("a_record_freed_with_a_field_used_once_still_in_it_is_refused"),
     );
     assert!(
         out.text.contains(
@@ -632,31 +442,7 @@ fn a_result_left_out_is_found_by_the_mend_at_an_exit_inside_a_branch() {
     let out = accepted(
         FILE,
         "a_result_left_out_is_found_by_the_mend_at_an_exit_inside_a_branch",
-        &format!(
-            "{STACK}public room = function (state: Heap, s: Pointer(Stack), held: ghost Stack, access: Access(s, held))\n\
-             \x20   -> (state, after: ghost Stack(held.items), access: Access(s, after),\n\
-             \x20       room: Maybe(natural(after.count) < natural(after.capacity))) {{\n\
-             \x20   count = s.count;\n\
-             \x20   capacity = s.capacity;\n\
-             \x20   .No = count < capacity else {{\n\
-             \x20       .Yes {{ (room = .Yes) }}\n\
-             \x20   }};\n\
-             \x20   match memory.allocate_array(count = 4, T = u64).made {{\n\
-             \x20       .None {{ (room = .No) }}\n\
-             \x20       .Some(value = (at = fresh)) {{\n\
-             \x20           .Some(value = (at = other)) = memory.allocate_array(count = 4, T = u64).made else {{\n\
-             \x20               .None {{\n\
-             \x20                   memory.deallocate_array(at = fresh);\n\
-             \x20                   (room = .No)\n\
-             \x20               }}\n\
-             \x20           }};\n\
-             \x20           memory.deallocate_array(at = fresh);\n\
-             \x20           memory.deallocate_array(at = other);\n\
-             \x20           (room = .No)\n\
-             \x20       }}\n\
-             \x20   }}\n\
-             }};\n"
-        ),
+        &lus_testkit::program!("a_result_left_out_is_found_by_the_mend_at_an_exit_inside_a_branch"),
     );
     assert!(
         out.dump.contains(
@@ -678,20 +464,8 @@ fn a_result_left_out_at_an_exit_after_a_store_owes_the_facts_of_the_record() {
         FILE,
         "a_result_left_out_at_an_exit_after_a_store_owes_the_facts_of_the_record",
         "LUS3002",
-        &format!(
-            "{STACK}public room = function (state: Heap, s: Pointer(Stack), held: ghost Stack, access: Access(s, held))\n\
-             \x20   -> (state, after: ghost Stack(held.items), access: Access(s, after), room: Maybe(Unit)) {{\n\
-             \x20   match memory.allocate_array(count = 4, T = u64).made {{\n\
-             \x20       .None {{\n\
-             \x20           mutable s.count = 0;\n\
-             \x20           (room = .No)\n\
-             \x20       }}\n\
-             \x20       .Some(value = (at = fresh)) {{\n\
-             \x20           memory.deallocate_array(at = fresh);\n\
-             \x20           (room = .Yes)\n\
-             \x20       }}\n\
-             \x20   }}\n\
-             }};\n"
+        &lus_testkit::program!(
+            "a_result_left_out_at_an_exit_after_a_store_owes_the_facts_of_the_record"
         ),
     );
     assert!(
@@ -701,83 +475,6 @@ fn a_result_left_out_at_an_exit_after_a_store_owes_the_facts_of_the_record() {
         out.text
     );
 }
-
-/// A trade, as `trade.lus` declares it, with no bound: what `make` keeps
-/// and the function that makes the `Get` from it and a `Give`.
-const TRADE: &str = "\
-public external Trade: function (Give: tracked Type, Get: tracked Type) -> tracked Type;
-public external make: tracked function (
-    Give: tracked Type,
-    Get: tracked Type,
-    Kept: tracked Type,
-    kept: Kept,
-    step: tracked function (kept: Kept, give: Give) -> (get: Get),
-) -> (trade: Trade(Give, Get));
-";
-
-/// What is kept of the access to a `Stack` while one cell of its block is
-/// lent: the cells of its fields and its shell, and the block before the
-/// cell and after it, each written at an address of the block.
-const REST: &str = "\
-Rest = function (s: Pointer(Stack), held: ghost Stack, index: Natural, in_bounds: index < length(held.items))
-    -> tracked Type {
-    (
-        length_cell: Access(s.count.pointer, held.count),
-        capacity_cell: Access(s.capacity.pointer, held.capacity),
-        buffer_cell: Access(s.buffer.pointer, held.buffer),
-        shell: memory.Shell(s, held),
-        left: Access(
-            at_offset(held.buffer, 0, count = index),
-            take(index, append(contents(held.items), [.Uninitialized; sub(held.capacity, held.count)])),
-        ),
-        right: Access(
-            at_offset(held.buffer, .Successor(index), count = sub(sub(held.capacity, index), 1)),
-            drop(.Successor(index), append(contents(held.items), [.Uninitialized; sub(held.capacity, held.count)])),
-        ),
-    )
-};
-";
-
-/// The same with the block after the cell left out.
-const REST_NO_BACK: &str = "\
-Rest = function (s: Pointer(Stack), held: ghost Stack, index: Natural, in_bounds: index < length(held.items))
-    -> tracked Type {
-    (
-        length_cell: Access(s.count.pointer, held.count),
-        capacity_cell: Access(s.capacity.pointer, held.capacity),
-        buffer_cell: Access(s.buffer.pointer, held.buffer),
-        shell: memory.Shell(s, held),
-        left: Access(
-            at_offset(held.buffer, 0, count = index),
-            take(index, append(contents(held.items), [.Uninitialized; sub(held.capacity, held.count)])),
-        ),
-    )
-};
-";
-
-/// The body of a function that lends the cell at `index` of the block of a
-/// `Stack`, over one of the two `Rest` above.
-const LEND: &str = "\
-public lend = function (s: Pointer(Stack), held: ghost Stack, access: Access(s, held), index: u64,
-                     in_bounds: index < length(held.items))
-    -> (element: Pointer(u64), same: Equal(element, at_cell(held.buffer, index)),
-        piece: Access(element, nth(held.items, index, in_bounds)),
-        back: Trade(Access(element, nth(held.items, index, in_bounds)), Access(s, held))) {
-    buffer = s.buffer;
-    (cell = element, same = cell_at) = memory.index(at = buffer, i = index);
-    item: ghost u64 = nth(held.items, index, in_bounds);
-    cells = append(contents(held.items), [.Uninitialized; sub(held.capacity, held.count)]);
-    any_bound = element_ignores_bound_proof(held.items, index, in_bounds, _);
-    unchanged = writing_own_content_changes_nothing(index, c = cells);
-    make(
-        Give = Access(element, item),
-        Get = Access(s, held),
-        Kept = Rest(s, held, index, in_bounds),
-        step = function () { },
-    );
-    (element)
-};
-";
 
 /// A lambda with an empty body whose result is the access to a record
 /// (`lang.md` 4.9): its kept part is the record cut by field and its block
@@ -794,7 +491,9 @@ fn a_lambda_with_an_empty_body_mends_a_block_from_its_pieces_and_then_the_record
     let out = accepted_but(
         FILE,
         "a_lambda_with_an_empty_body_mends_a_block_from_its_pieces_and_then_the_record",
-        &format!("{STACK}{TRADE}{REST}{LEND}"),
+        &lus_testkit::program!(
+            "a_lambda_with_an_empty_body_mends_a_block_from_its_pieces_and_then_the_record"
+        ),
         &[],
     );
     assert!(out.dump.contains("as_array("), "{}", out.dump);
@@ -821,7 +520,7 @@ fn a_lambda_whose_kept_part_lacks_a_piece_of_the_block_is_refused() {
         FILE,
         "a_lambda_whose_kept_part_lacks_a_piece_of_the_block_is_refused",
         "LUS4018",
-        &format!("{STACK}{TRADE}{REST_NO_BACK}{LEND}"),
+        &lus_testkit::program!("a_lambda_whose_kept_part_lacks_a_piece_of_the_block_is_refused"),
     );
     assert!(out.text.contains("buffer_access"), "{}", out.text);
 }

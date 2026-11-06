@@ -1,0 +1,6 @@
+public by_zero = function (y: Natural) -> int_floor(.NonNeg(y), 0) == 0 { _ };
+public by_a_term = function (y: Natural, m: Natural) -> int_floor(.NonNeg(y), .Successor(m)) == .NonNeg(div(y, .Successor(m))) { _ };
+public one_more = function (x: u64, l: List(u64)) -> length(l) < length(.Prepend(x, l)) { _ };
+public left_of_floor = function (p: Natural, m: Natural) -> int_mod(.Neg(p), m) <= m { _ };
+public product = function (a: Natural, b: Natural) -> b <= .Successor(a) * b { _ };
+public remainder = function (a: Natural, m: Natural) -> rem(a, .Successor(m)) < .Successor(m) { _ };

@@ -11,23 +11,6 @@ use lus_diag::diagnostic::Diagnostic;
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, top};
 
-/// What a self name of a local function needs from the unifier: the meta the
-/// call of `apply` makes for its first argument is solved with the `self` of
-/// `inner`, which is a variable of the context.
-const SELF_NAME: &str = "\
-public probe = function (n: Natural) -> Natural {
-    inner = function (k: Natural) -> Natural { apply(self, k) };
-    inner(n)
-};
-";
-
-/// A prelude with the one function the source above calls.
-const PRELUDE: &str = "\
-public external Natural: ghost Type;
-public external Unit: free Type;
-public apply = function (f: function (k: Natural) -> Natural, m: Natural) -> Natural { f(m) };
-";
-
 /// Every diagnostic of a run over the real `std/`, phase 1 and phase 2.
 fn diagnostics_of(inputs: &[&str]) -> Vec<Diagnostic> {
     let root = lus_testkit::repo_root();
@@ -191,17 +174,12 @@ fn the_prelude_and_the_machine_module_elaborate_with_no_error() {
 /// stuck `match`es of one `MatchId` are compared by their environments alone,
 /// so the answer is `Stuck`, the equation waits, and the argument `equal` solves
 /// `?m`.
-const STUCK_ON_A_VARIABLE: &str = "\
-diverges = function (T: Type = _, left: List(T), a: Natural = _, b: Natural = _, equal: a == b)
-    -> append(left, take(a, left)) == append(left, take(b, left)) {
-    cong(function (n) { append(left, take(n, left)) }, equal)
-};
-";
-
 #[test]
 fn a_call_stuck_on_a_variable_with_an_unknown_in_it_ends() {
     lus_testkit::with_big_stack(|| {
-        let found = diagnostics_of_source(STUCK_ON_A_VARIABLE);
+        let found = diagnostics_of_source(&lus_testkit::program!(
+            "a_call_stuck_on_a_variable_with_an_unknown_in_it_ends"
+        ));
         assert!(found.is_empty(), "{:#?}", shown(&found));
     });
 }
@@ -212,7 +190,9 @@ fn a_local_function_that_passes_itself_as_an_argument_is_elaborated() {
     // the body of `inner`, its `self` is a variable of the context that
     // no metavariable made there is a function of, so the equation that would
     // solve one with it waits to the end and is LUS2002.
-    let out = elab_lib::files(&[("lib/prelude.lus", PRELUDE), ("main.lus", SELF_NAME)]);
+    let out = elab_lib::files(&lus_testkit::program_files!(
+        "a_local_function_that_passes_itself_as_an_argument_is_elaborated"
+    ));
     assert!(out.diagnostics.is_empty(), "{:?}", out.messages());
 }
 
@@ -221,23 +201,12 @@ fn a_local_function_that_passes_itself_as_an_argument_is_elaborated() {
 /// positional, and can only be read once `T` is known. The order of the
 /// entries must not decide whether the call checks, so it is the same
 /// program as one whose `item` is typed before the call (`lang.md` 2.3).
-const NAMED_OUT_OF_ORDER: &str = "\
-out_of_order = function (n: Natural) -> Natural {
-    empty_len = length_of_replicate_is_count(.None, T = Option(Natural), count = n);
-    n
-};
-
-in_order = function (n: Natural) -> Natural {
-    none: Option(Natural) = .None;
-    empty_len = length_of_replicate_is_count(none, count = n);
-    n
-};
-";
-
 #[test]
 fn an_argument_by_name_waits_for_the_one_that_types_it() {
     lus_testkit::with_big_stack(|| {
-        let found = diagnostics_of_source(NAMED_OUT_OF_ORDER);
+        let found = diagnostics_of_source(&lus_testkit::program!(
+            "an_argument_by_name_waits_for_the_one_that_types_it"
+        ));
         assert!(found.is_empty(), "{:#?}", shown(&found));
     });
 }
@@ -255,11 +224,14 @@ fn codes_of_source(text: &str) -> Vec<String> {
 #[test]
 fn a_runtime_constructor_takes_its_runtime_field_by_name_or_pun() {
     // `Option` is a runtime callee, so `value` is named (`lang.md` 2.3).
-    let by_name = "public f = function (x: u64) -> Option(u64) { .Some(value = x) };\n";
+    let by_name =
+        &lus_testkit::program!("a_runtime_constructor_takes_its_runtime_field_by_name_or_pun");
     assert_eq!(codes_of_source(by_name), Vec::<String>::new());
-    let pun = "public f = function (value: u64) -> Option(u64) { .Some(value) };\n";
+    let pun =
+        &lus_testkit::program!("a_runtime_constructor_takes_its_runtime_field_by_name_or_pun_2");
     assert_eq!(codes_of_source(pun), Vec::<String>::new());
-    let bare = "public f = function (x: u64) -> Option(u64) { .Some(x) };\n";
+    let bare =
+        &lus_testkit::program!("a_runtime_constructor_takes_its_runtime_field_by_name_or_pun_3");
     assert_eq!(codes_of_source(bare), vec!["LUS2020"]);
 }
 
@@ -269,11 +241,13 @@ fn a_runtime_constructor_with_only_implicit_fields_takes_no_hole() {
     // `_` in its place is "leave it out", even though no field is named
     // (`lang.md` 2.3).
     let given =
-        "public f = function (x: u64) -> Decision(x == x) { .Yes(proof = .Reflexivity) };\n";
+        &lus_testkit::program!("a_runtime_constructor_with_only_implicit_fields_takes_no_hole");
     assert_eq!(codes_of_source(given), Vec::<String>::new());
-    let hole = "public f = function (x: u64) -> Decision(x == x) { .Yes(proof = _) };\n";
+    let hole =
+        &lus_testkit::program!("a_runtime_constructor_with_only_implicit_fields_takes_no_hole_2");
     assert_eq!(codes_of_source(hole), vec!["LUS2020"]);
-    let bare_hole = "public f = function (x: u64) -> Decision(x == x) { .Yes(_) };\n";
+    let bare_hole =
+        &lus_testkit::program!("a_runtime_constructor_with_only_implicit_fields_takes_no_hole_3");
     assert_eq!(codes_of_source(bare_hole), vec!["LUS2020"]);
 }
 
@@ -281,13 +255,13 @@ fn a_runtime_constructor_with_only_implicit_fields_takes_no_hole() {
 fn a_label_that_nothing_mentions_is_an_error() {
     // `self` names the innermost one, so a label is for what is not
     // innermost (`lang.md` 2.2, 2.5 and 2.14).
-    let function = "public f = function f(x: u64) -> u64 { x };\n";
+    let function = &lus_testkit::program!("a_label_that_nothing_mentions_is_an_error");
     assert_eq!(codes_of_source(function), vec!["LUS1012"]);
-    let former = "public T = type T { public A(x: u64) };\n";
+    let former = &lus_testkit::program!("a_label_that_nothing_mentions_is_an_error_2");
     assert_eq!(codes_of_source(former), vec!["LUS1012"]);
-    let inner = "public f = function (x: u64) -> u64 {\n    loop outer(x) unbounded { x }\n};\n";
+    let inner = &lus_testkit::program!("a_label_that_nothing_mentions_is_an_error_3");
     assert_eq!(codes_of_source(inner), vec!["LUS1012"]);
-    let used = "public f = function f(x: u64) -> u64 {\n    loop (y: u64 = x) unbounded { f(x = y) }\n};\n";
+    let used = &lus_testkit::program!("a_label_that_nothing_mentions_is_an_error_4");
     assert!(!codes_of_source(used).contains(&"LUS1012".to_string()));
 }
 
@@ -295,17 +269,9 @@ fn a_label_that_nothing_mentions_is_an_error() {
 fn a_lambda_binds_a_left_out_binder_by_name() {
     // `y` of `below` occurs in the type of `smaller`: the lambda lists
     // `smaller` and binds `y` by name (`lang.md` 2.3).
-    let text = "\
-public step = function (n: Natural, fuel: Acc(NaturalLess, n)) -> Acc(NaturalLess, n) {
-    .Acc(function (smaller, y = m) { fuel.below(smaller) })
-};
-";
+    let text = &lus_testkit::program!("a_lambda_binds_a_left_out_binder_by_name");
     assert_eq!(codes_of_source(text), Vec::<String>::new());
-    let wrong = "\
-public step = function (n: Natural, fuel: Acc(NaturalLess, n)) -> Acc(NaturalLess, n) {
-    .Acc(function (smaller, z = m) { fuel.below(smaller) })
-};
-";
+    let wrong = &lus_testkit::program!("a_lambda_binds_a_left_out_binder_by_name_2");
     assert_eq!(codes_of_source(wrong), vec!["LUS2009"]);
 }
 
@@ -314,16 +280,10 @@ fn the_default_of_a_local_function_type_is_checked_at_the_call() {
     // A default is typed where it is written and checked against its binder
     // at each call that leaves it out; one that does not fit is LUS2022
     // there (`lang.md` 2.3).
-    let text = "\
-public f = function (g: function (x: u64, k: Natural = .Zero) -> u64) -> u64 {
-    g(x = 1)
-};
-";
+    let text =
+        &lus_testkit::program!("the_default_of_a_local_function_type_is_checked_at_the_call");
     assert_eq!(codes_of_source(text), Vec::<String>::new());
-    let wrong = "\
-public f = function (g: function (x: u64, k: Natural = x) -> u64) -> u64 {
-    g(x = 1)
-};
-";
+    let wrong =
+        &lus_testkit::program!("the_default_of_a_local_function_type_is_checked_at_the_call_2");
     assert_eq!(codes_of_source(wrong), vec!["LUS2022"]);
 }

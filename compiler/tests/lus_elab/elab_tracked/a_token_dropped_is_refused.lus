@@ -1,0 +1,2 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+dropped = function (token: Token, x: u64) -> u64 { x };

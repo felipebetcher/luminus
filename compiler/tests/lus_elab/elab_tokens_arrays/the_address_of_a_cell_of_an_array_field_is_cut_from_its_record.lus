@@ -1,0 +1,9 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public Pair = free type { public Pair(first: u64, rest: Array(u64, 3)) };
+public third = function (p: Pointer(Pair), v: Pair, access: Access(p, .Initialized(v)))
+    -> (got: u64, access: Access(p, .Initialized(v))) {
+    at = p.rest[2].pointer;
+    (got = at.dereference)
+};

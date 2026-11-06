@@ -1,0 +1,4 @@
+
+stop = function (e: Empty) -> u64 {
+    match e { }
+};

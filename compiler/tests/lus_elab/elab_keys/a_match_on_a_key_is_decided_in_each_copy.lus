@@ -1,0 +1,8 @@
+public first = function (width: constant Width) -> (x: MachineInteger(.Unsigned, width)) {
+    match width {
+        .Bits8 { (x = 3) }
+        .Bits16 { (x = 4) }
+        .Bits32 { (x = 5) }
+        .Bits64 { (x = 6) }
+    }
+};

@@ -1,0 +1,5 @@
+public f = function (k1: Natural, s: Natural, at: Natural, n: Natural, room: at + .Successor(k1) * s <= n)
+    -> at + s <= n {
+    step: .Successor(k1) * s == s + k1 * s = .Reflexivity;
+    _
+};

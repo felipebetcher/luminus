@@ -1,0 +1,19 @@
+(Pointer, Access) = std.memory;
+public held = function (
+    cells: Array(Array(u64, 2), 2),
+    values: Pointer(Array(Array(u64, 2), 2)),
+    read: Access(values, cells),
+) -> (got: u64, read) {
+    got = values[1][0];
+    (got)
+};
+public listed = function (
+    items: List(Array(u64, 2)),
+    values: Pointer(Array(Array(u64, 2), length(items))),
+    read: Access(values, contents(items)),
+    big: 1 < length(items),
+    solid: Solid(Array(u64, 2)),
+) -> (got: u64, read) {
+    got = values[1][0];
+    (got)
+};

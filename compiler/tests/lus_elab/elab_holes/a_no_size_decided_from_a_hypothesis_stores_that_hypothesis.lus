@@ -1,0 +1,4 @@
+public use_it = function (T: Type = _, known: NoSize(T)) -> Natural {
+    flat: NoSize(T) = _;
+    0
+};

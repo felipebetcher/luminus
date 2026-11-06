@@ -1,0 +1,2 @@
+external F: function (n: Natural) -> ghost Type;
+external f: function (a: Natural = _, e: F(a)) -> Natural;

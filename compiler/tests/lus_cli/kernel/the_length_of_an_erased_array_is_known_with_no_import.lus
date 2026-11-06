@@ -1,0 +1,4 @@
+joined = function (n: Natural, cells: ghost Array(u64, n), m: Natural, a: ghost Array(u64, m)) -> Unit {
+    b: ghost Array(u64, n + m) = append(cells, a);
+    .Unit
+};

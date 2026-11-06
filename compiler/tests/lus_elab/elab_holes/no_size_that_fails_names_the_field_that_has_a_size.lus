@@ -1,0 +1,5 @@
+public Heavy = type {
+    public Heavy(weight: u64),
+};
+
+public flat: NoSize(Heavy) = _;

@@ -1,0 +1,2 @@
+# harness: the root std holds only the files of std/ the test reads.
+std=../../../../std

@@ -1,0 +1,3 @@
+public external Fam: function (T: Type) -> ghost Type;
+public external weird: function (T: Type = _, p: Fam(T), n: Natural) -> Natural;
+public n: Natural = weird(_, one);

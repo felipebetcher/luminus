@@ -11,54 +11,10 @@ use crate::elab_lib;
 use lus_diag::text::render_text;
 use lus_elab::{passes, top};
 
-/// The prelude: `Unit` is a fact, as the library writes it.
-const PRELUDE: &str = "public Natural = type { public Zero, public Successor(predecessor: Self) };\n\
-     public Unit = ghost type { public Unit };\n";
-
-/// The machine: `u64` and one value of it.
-const MACHINE: &str = crate::machine!("public one: u64 = 1;\n");
-
-/// The library. `Token` is a token and `Fact` a fact. `Pending(P)` and
-/// `Released(Q)` are tokens over a type that is not in the program.
-/// `fence(.Left)` takes a `Pending(P)` and gives a `P`; `fence(.Right)`
-/// takes a `Q` and gives a `Released(Q)`. `bounded` takes a `Mask` whose
-/// bound has a default.
-const TOKENS: &str = "(Unit, Natural) = std.prelude;\n\
-     public external Token: tracked Type;\n\
-     public external Fact: ghost Type;\n\
-     public Side = ghost type { public Left, public Right };\n\
-     public external Pending: function (P: tracked Type) -> tracked Type;\n\
-     public external Released: function (Q: tracked Type) -> tracked Type;\n\
-     public external Mask: function (bound: Natural) -> tracked Type;\n\
-     public external fence: function (\n\
-     \x20   order: constant Side,\n\
-     \x20   P: tracked Type = Unit,\n\
-     \x20   Q: tracked Type = Unit,\n\
-     \x20   pending: tracked match order { .Left { Pending(P) } .Right { Unit } },\n\
-     \x20   held: tracked match order { .Left { Unit } .Right { Q } },\n\
-     ) -> (\n\
-     \x20   got: tracked match order { .Left { P } .Right { Unit } },\n\
-     \x20   released: tracked match order { .Left { Unit } .Right { Released(Q) } },\n\
-     );\n\
-     public external drop: tracked function (Q: tracked Type, gone: Released(Q));\n\
-     public external bounded: tracked function (bound: Natural = .Zero, mask: Mask(bound)) -> (mask);\n\
-     public external fresh: tracked function (bound: Natural = .Zero) -> (mask: Mask(bound));\n";
-
-/// The names of the library a test writes bare.
-const NAMES: &str = "(Unit, Natural) = std.prelude;\n\
-     (u64) = std.machine;\n\
-     (Token, Fact, Side, Pending, Released, Mask, fence, drop, bounded, fresh) = std.tokens;\n";
-
 /// The codes of the errors of one file over the library, the ones of the
 /// elaborator and then the ones of the passes over the core, and their text.
 fn run(text: &str) -> (Vec<String>, String) {
-    let main = format!("{NAMES}{text}");
-    let session = elab_lib::session(&[
-        ("lib/prelude.lus", PRELUDE),
-        ("lib/machine.lus", MACHINE),
-        ("lib/tokens.lus", TOKENS),
-        ("main.lus", &main),
-    ]);
+    let session = elab_lib::session(&elab_lib::over(&lus_testkit::suite_dir!(), text));
     let phase_one: Vec<String> = session
         .diagnostics()
         .iter()
@@ -101,16 +57,9 @@ fn fails(code: &str, text: &str) -> String {
 /// scope (`lang.md` 2.3).
 #[test]
 fn a_binder_and_a_field_of_type_unit_at_the_call_are_left_out() {
-    passes(
-        "acquire = function (waiting: Pending(Token)) -> (got: Token) {\n\
-         \x20   (got = out) = fence(order = .Left, pending = waiting);\n\
-         \x20   (got = out)\n\
-         };\n\
-         release = function (mine: Token) -> (released: Released(Token)) {\n\
-         \x20   (released = out) = fence(order = .Right, held = mine);\n\
-         \x20   (released = out)\n\
-         };\n",
-    );
+    passes(&lus_testkit::program!(
+        "a_binder_and_a_field_of_type_unit_at_the_call_are_left_out"
+    ));
 }
 
 /// The field that is no `Unit` there is a token: left in scope with no
@@ -119,10 +68,7 @@ fn a_binder_and_a_field_of_type_unit_at_the_call_are_left_out() {
 fn the_field_that_is_a_token_at_the_call_is_counted() {
     let text = fails(
         "LUS4001",
-        "leak = function (waiting: Pending(Token), x: u64) -> u64 {\n\
-         \x20   (got = out) = fence(order = .Left, pending = waiting);\n\
-         \x20   x\n\
-         };\n",
+        &lus_testkit::program!("the_field_that_is_a_token_at_the_call_is_counted"),
     );
     assert!(text.contains("out"), "{text}");
 }
@@ -133,36 +79,21 @@ fn the_field_that_is_a_token_at_the_call_is_counted() {
 /// only mentioned.
 #[test]
 fn a_tracked_binder_holds_a_fact_where_its_type_is_of_class_zero() {
-    passes(
-        "quiet = function (waiting: Pending(Fact), x: u64) -> u64 {\n\
-         \x20   (got = seen) = fence(order = .Left, pending = waiting);\n\
-         \x20   x\n\
-         };\n\
-         publish = function (known: Fact) -> (released: Released(Fact)) {\n\
-         \x20   (released = out) = fence(order = .Right, held = known);\n\
-         \x20   (released = out)\n\
-         };\n",
-    );
+    passes(&lus_testkit::program!(
+        "a_tracked_binder_holds_a_fact_where_its_type_is_of_class_zero"
+    ));
 }
 
 /// In a generic body the type counts as `linear`, and the binder is held as its
 /// mark says: a `Q` given for `held` is used by the call.
 #[test]
 fn a_tracked_binder_counts_in_a_generic_body() {
-    passes(
-        "release = function (Q: tracked Type, mine: tracked Q) -> (released: Released(Q)) {\n\
-         \x20   (released = out) = fence(order = .Right, held = mine);\n\
-         \x20   (released = out)\n\
-         };\n",
-    );
+    passes(&lus_testkit::program!(
+        "a_tracked_binder_counts_in_a_generic_body"
+    ));
     let text = fails(
         "LUS4001",
-        "twice = function (Q: tracked Type, mine: tracked Q) -> (released: Released(Q)) {\n\
-         \x20   (released = first) = fence(order = .Right, held = mine);\n\
-         \x20   (released = out) = fence(order = .Right, held = mine);\n\
-         \x20   drop(gone = first);\n\
-         \x20   (released = out)\n\
-         };\n",
+        &lus_testkit::program!("a_tracked_binder_counts_in_a_generic_body_2"),
     );
     assert!(text.contains("mine"), "{text}");
 }
@@ -174,17 +105,16 @@ fn a_tracked_binder_counts_in_a_generic_body() {
 /// (`lang.md` 1.2).
 #[test]
 fn a_mark_is_accepted_on_a_type_that_only_counts_as_its_class() {
-    passes(
-        "external keep: tracked function (Q: tracked Type, mine: tracked Q) -> (mine);\n\
-         external once: function (T: linear Type, x: linear T) -> T;\n",
+    passes(&lus_testkit::program!(
+        "a_mark_is_accepted_on_a_type_that_only_counts_as_its_class"
+    ));
+    fails(
+        "LUS2018",
+        &lus_testkit::program!("a_mark_is_accepted_on_a_type_that_only_counts_as_its_class_2"),
     );
     fails(
         "LUS2018",
-        "external keep: tracked function (mine: tracked Token) -> (mine);\n",
-    );
-    fails(
-        "LUS2018",
-        "external keep: tracked function (known: tracked Fact) -> Fact;\n",
+        &lus_testkit::program!("a_mark_is_accepted_on_a_type_that_only_counts_as_its_class_3"),
     );
 }
 
@@ -195,45 +125,29 @@ fn a_mark_is_accepted_on_a_type_that_only_counts_as_its_class() {
 /// `Q`, which takes its default.
 #[test]
 fn a_default_is_what_the_call_gets_where_nothing_fixes_the_binder() {
-    passes(
-        "acquire = function (P: tracked Type, waiting: Pending(P)) -> (got: P) {\n\
-         \x20   (got = out) = fence(order = .Left, pending = waiting);\n\
-         \x20   (got = out)\n\
-         };\n",
-    );
+    passes(&lus_testkit::program!(
+        "a_default_is_what_the_call_gets_where_nothing_fixes_the_binder"
+    ));
 }
 
 /// A token the search finds fixes the binder too: the default comes after
 /// the search.
 #[test]
 fn a_token_found_fixes_a_binder_before_its_default() {
-    passes(
-        "found = function (P: tracked Type, waiting: Pending(P)) -> (got: P) {\n\
-         \x20   (got = out) = fence(order = .Left);\n\
-         \x20   (got = out)\n\
-         };\n\
-         bound = tracked function (n: Natural, mask: Mask(n)) -> (mask) {\n\
-         \x20   bounded();\n\
-         };\n",
-    );
+    passes(&lus_testkit::program!(
+        "a_token_found_fixes_a_binder_before_its_default"
+    ));
 }
 
 /// Of an erased callee too: the expected type fixes `k`, and its default is
 /// not put in. Where nothing fixes it, the call gets the default.
 #[test]
 fn the_expected_type_fixes_a_binder_of_an_erased_callee_before_its_default() {
-    let key = "Key = type (k: Natural) { Key };\n\
-               make = function (k: Natural = .Zero) -> Key(k) { .Key };\n";
-    passes(&format!(
-        "{key}one = function () -> Key(.Successor(.Zero)) {{\n\
-         \x20   make()\n\
-         }};\n"
+    passes(&lus_testkit::program!(
+        "the_expected_type_fixes_a_binder_of_an_erased_callee_before_its_default"
     ));
-    passes(&format!(
-        "{key}zero = function () -> Key(.Zero) {{\n\
-         \x20   made = make();\n\
-         \x20   made\n\
-         }};\n"
+    passes(&lus_testkit::program!(
+        "the_expected_type_fixes_a_binder_of_an_erased_callee_before_its_default_2"
     ));
 }
 
@@ -242,28 +156,18 @@ fn the_expected_type_fixes_a_binder_of_an_erased_callee_before_its_default() {
 /// binder fixes it before its default is looked at.
 #[test]
 fn an_implicit_binder_with_a_default_is_left_out_and_found() {
-    passes(
-        "Key = type (k: Natural) { Key };\n\
-         Tag = type (k: Natural = .Zero, key: Key(k)) { Tag };\n\
-         one = function (mine: Key(.Successor(.Zero)) = _, t: Tag(mine)) -> Tag(mine) {\n\
-         \x20   t\n\
-         };\n\
-         given = function (mine: Key(.Successor(.Zero)) = _, t: Tag(mine, k = .Successor(.Zero))) -> Tag(mine) {\n\
-         \x20   t\n\
-         };\n",
-    );
+    passes(&lus_testkit::program!(
+        "an_implicit_binder_with_a_default_is_left_out_and_found"
+    ));
 }
 
 /// The same of an erased function: `n` is left out, and `x` fixes it at one
 /// before its default, zero, is looked at, so the call computes to one.
 #[test]
 fn an_implicit_binder_with_a_default_of_an_erased_function_is_found() {
-    passes(
-        "Box = ghost type (n: Natural) { Box };\n\
-         count = function (n: Natural = .Zero, b: Box(n)) -> Natural { n };\n\
-         left_out = function (x: Box(.Successor(.Zero))) -> Box(count(x)) { x };\n\
-         written = function (x: Box(.Successor(.Zero))) -> Box(count(x, n = .Successor(.Zero))) { x };\n",
-    );
+    passes(&lus_testkit::program!(
+        "an_implicit_binder_with_a_default_of_an_erased_function_is_found"
+    ));
 }
 
 /// A binder of an erased callee with a default is never positional, even
@@ -272,32 +176,20 @@ fn an_implicit_binder_with_a_default_of_an_erased_function_is_found() {
 /// the positional entries, so leaving it out shifts no position.
 #[test]
 fn a_binder_with_a_default_is_never_positional() {
-    let pick = "Box = ghost type (n: Natural) { Box };\n\
-                Held = function (n: Natural) -> Type { Box(n) };\n\
-                pick = function (n: Natural = .Zero, m: Natural, ok: Held(n)) -> Natural { m };\n";
-    passes(&format!(
-        "{pick}left_out = function (h: Box(.Zero)) -> Natural {{ pick(.Zero, h) }};\n\
-         by_name = function (h: Box(.Successor(.Zero))) -> Natural {{\n\
-         \x20   pick(.Zero, h, n = .Successor(.Zero))\n\
-         }};\n"
+    passes(&lus_testkit::program!(
+        "a_binder_with_a_default_is_never_positional"
     ));
     fails(
         "LUS2020",
-        &format!(
-            "{pick}early = function (h: Box(.Zero)) -> Natural {{ pick(n = .Zero, .Zero, h) }};\n"
-        ),
+        &lus_testkit::program!("a_binder_with_a_default_is_never_positional_2"),
     );
     fails(
         "LUS2020",
-        &format!(
-            "{pick}named = function (h: Box(.Zero)) -> Natural {{ pick(m = .Zero, ok = h) }};\n"
-        ),
+        &lus_testkit::program!("a_binder_with_a_default_is_never_positional_3"),
     );
     fails(
         "LUS2008",
-        &format!(
-            "{pick}in_place = function (h: Box(.Successor(.Zero))) -> Natural {{ pick(.Successor(.Zero), .Zero, h) }};\n"
-        ),
+        &lus_testkit::program!("a_binder_with_a_default_is_never_positional_4"),
     );
 }
 
@@ -305,15 +197,11 @@ fn a_binder_with_a_default_is_never_positional() {
 /// a `Mask(.Zero)`.
 #[test]
 fn a_binder_that_nothing_fixes_takes_its_default() {
-    passes(
-        "zero = tracked function () -> (mask: Mask(.Zero)) {\n\
-         \x20   fresh();\n\
-         };\n",
-    );
+    passes(&lus_testkit::program!(
+        "a_binder_that_nothing_fixes_takes_its_default"
+    ));
     fails(
         "LUS4018",
-        "other = tracked function (n: Natural) -> (mask: Mask(.Successor(n))) {\n\
-         \x20   fresh();\n\
-         };\n",
+        &lus_testkit::program!("a_binder_that_nothing_fixes_takes_its_default_2"),
     );
 }

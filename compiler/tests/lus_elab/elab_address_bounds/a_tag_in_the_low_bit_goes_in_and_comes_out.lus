@@ -1,0 +1,14 @@
+memory = std.memory;
+(Pointer, Access) = std.memory;
+public Pair = type { public Pair(first: u64, second: u64) };
+public through = function (at: Pointer(u64), x: ghost u64, access: Access(at, x))
+    -> (value: u64, same: value == x, access) {
+    number = memory.address(at);
+    tagged_number = number + 1;
+    (to = tagged) = memory.with_address(at, a = tagged_number);
+    seen = memory.address(at = tagged);
+    plain_number = seen - seen % 2;
+    (to = back) = memory.with_address(at = tagged, a = plain_number);
+    is_at = memory.moving_back_to_own_number_restores_address(tagged_number, plain_number, _, _, _, _, _, at = at);
+    (value = back.dereference)
+};

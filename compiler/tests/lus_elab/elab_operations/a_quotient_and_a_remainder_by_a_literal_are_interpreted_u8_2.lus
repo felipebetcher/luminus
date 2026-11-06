@@ -1,0 +1,5 @@
+public g = function (a: u8) -> u8 {
+    r = a % 8;
+    keep: natural(r) < 7 = _;
+    r
+};

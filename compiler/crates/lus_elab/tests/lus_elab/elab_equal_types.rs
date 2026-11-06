@@ -139,16 +139,6 @@ fn shown(value: &Data) -> String {
     }
 }
 
-/// The two declarations every test below builds on: a type over two numbers,
-/// and a reader of it that names both.
-const SPAN: &str = "\
-public Span = type (from: Natural, to: Natural) { Span(width: u64) };
-
-public width_of = function (c: Natural, d: Natural, s: Span(c, d)) -> u64 {
-    s.width
-};
-";
-
 /// One source of a test, elaborated against the real library.
 fn run(text: &str) -> Out {
     lus_testkit::with_big_stack(|| {
@@ -185,9 +175,10 @@ fn run(text: &str) -> Out {
     })
 }
 
-/// The same with the two declarations of [`SPAN`] in front.
+/// A program that starts with the two declarations every test below
+/// builds on: a type over two numbers, and a reader of it that names both.
 fn with_span(text: &str) -> Out {
-    run(&format!("{SPAN}{text}"))
+    run(text)
 }
 
 // ---- one position ------------------------------------------------------------
@@ -195,13 +186,9 @@ fn with_span(text: &str) -> Out {
 #[test]
 fn a_value_whose_index_differs_by_arithmetic_is_cast() {
     // `natural_sum(a, b)` against `natural_sum(b, a)` is linear arithmetic (`lang.md` 3.1).
-    let out = with_span(
-        "\
-public probe = function (a: Natural, b: Natural, s: Span(a + b, b)) -> u64 {
-    width_of(s, c = b + a, d = b)
-};
-",
-    );
+    let out = with_span(&lus_testkit::program!(
+        "a_value_whose_index_differs_by_arithmetic_is_cast"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     out.owes(&["a + b == b + a"]);
     assert!(out.all_decided(), "{:?}", out.goals());
@@ -222,13 +209,7 @@ public probe = function (a: Natural, b: Natural, s: Span(a + b, b)) -> u64 {
 fn a_length_under_an_address_is_cast() {
     // `Pointer` and `Array` are taken apart, so the argument that differs is
     // the length, and the family goes around it (`lang.md` 3.4).
-    let out = run("\
-(Pointer) = std.memory;
-
-public probe = function (a: Natural, b: Natural, at: Pointer(Array(u64, a + b))) -> Pointer(Array(u64, b + a)) {
-    at
-};
-");
+    let out = run(&lus_testkit::program!("a_length_under_an_address_is_cast"));
     assert!(out.is_clean(), "{:#?}", out.shown());
     out.owes(&["a + b == b + a"]);
     assert!(out.all_decided(), "{:?}", out.goals());
@@ -245,19 +226,9 @@ public probe = function (a: Natural, b: Natural, at: Pointer(Array(u64, a + b)))
 /// the type of the value.
 #[test]
 fn a_length_under_an_address_is_cast_as_the_kernel_reads_it() {
-    let out = std_lib::run_main(
-        "(Pointer) = std.memory;\n\
-         public join = function (T: Type, count: u64, capacity: u64, capacity_ok: natural(count) <= natural(capacity),\n\
-         \x20                   joined: Pointer(Array(T, count + sub(capacity, count))))\n\
-         \x20   -> Pointer(Array(T, capacity)) {\n\
-         \x20   buffer: Pointer(Array(T, capacity)) = joined;\n\
-         \x20   buffer\n\
-         };\n\
-         public erased = ghost function (T: Type = _, a: Natural, b: Natural, items: Array(T, a + b))\n\
-         \x20   -> Array(T, b + a) {\n\
-         \x20   items\n\
-         };\n",
-    );
+    let out = std_lib::run(&lus_testkit::program!(
+        "a_length_under_an_address_is_cast_as_the_kernel_reads_it"
+    ));
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
     assert!(
@@ -271,13 +242,9 @@ fn a_length_under_an_address_is_cast_as_the_kernel_reads_it() {
 fn a_cast_is_taken_at_two_positions_left_to_right() {
     // Both indices differ, so there are two families and two equations, and
     // the second family already holds the first replacement (`lang.md` 3.4).
-    let out = with_span(
-        "\
-public probe = function (a: Natural, b: Natural, s: Span(a + b, a + b)) -> u64 {
-    width_of(s, c = b + a, d = b + a)
-};
-",
-    );
+    let out = with_span(&lus_testkit::program!(
+        "a_cast_is_taken_at_two_positions_left_to_right"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     out.owes(&["a + b == b + a", "a + b == b + a"]);
     assert!(out.all_decided(), "{:?}", out.goals());
@@ -298,17 +265,9 @@ public probe = function (a: Natural, b: Natural, s: Span(a + b, a + b)) -> u64 {
 fn an_argument_of_type_type_takes_no_cast() {
     // `lang.md` 3.4: never for an argument of type `Type`. The error is the
     // ordinary mismatch, with no equation under it.
-    let out = run("\
-public Box = type (T: Type) { Box(width: u64) };
-
-open_box = function (T: Type, b: Box(T)) -> u64 {
-    b.width
-};
-
-public probe = function (b: Box(Natural)) -> u64 {
-    open_box(b, T = Unit)
-};
-");
+    let out = run(&lus_testkit::program!(
+        "an_argument_of_type_type_takes_no_cast"
+    ));
     assert_eq!(out.only().code.to_string(), "LUS2001", "{:?}", out.shown());
     let notes = out.notes();
     assert!(
@@ -325,20 +284,9 @@ fn a_position_a_later_argument_depends_on_takes_no_cast() {
     // The family `function (x) { Room(one, n = x) }` is no type, because the type
     // of `ok` mentions the position (`lang.md` 3.4), so the checker tries
     // nothing else and the program writes the `cast` itself.
-    let out = run("\
-public external Room: function (n: Natural = _, ok: n <= n) -> free Type;
-public external room_of: function (n: Natural, ok: n <= n, r: Room(ok)) -> u64;
-
-public probe = function (
-    a: Natural,
-    b: Natural,
-    one: a + b <= a + b,
-    two: b + a <= b + a,
-    r: Room(one),
-) -> u64 {
-    room_of(r, n = b + a, ok = two)
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_position_a_later_argument_depends_on_takes_no_cast"
+    ));
     assert_eq!(out.only().code.to_string(), "LUS2001", "{:?}", out.shown());
     let notes = out.notes();
     assert!(
@@ -355,11 +303,9 @@ public probe = function (
 fn a_tuple_type_and_a_function_type_are_compared_as_they_are() {
     // `lang.md` 3.4: neither is a type former applied to arguments, so the
     // error is the ordinary mismatch.
-    let tuple = run("\
-public probe = function (a: u64, b: i64) -> (one: u64, two: Natural) {
-    (one = a, two = b)
-};
-");
+    let tuple = run(&lus_testkit::program!(
+        "a_tuple_type_and_a_function_type_are_compared_as_they_are"
+    ));
     assert_eq!(
         tuple.only().code.to_string(),
         "LUS2001",
@@ -367,13 +313,9 @@ public probe = function (a: u64, b: i64) -> (one: u64, two: Natural) {
         tuple.shown()
     );
     assert!(tuple.notes().is_empty(), "{:?}", tuple.notes());
-    let function = run("\
-public external take: function (f: function (n: Natural) -> Natural) -> u64;
-
-public probe = function (g: function (n: Natural) -> u64) -> u64 {
-    take(f = g)
-};
-");
+    let function = run(&lus_testkit::program!(
+        "a_tuple_type_and_a_function_type_are_compared_as_they_are_2"
+    ));
     assert_eq!(
         function.only().code.to_string(),
         "LUS2001",
@@ -389,13 +331,9 @@ public probe = function (g: function (n: Natural) -> u64) -> u64 {
 fn an_equation_the_checker_refutes_is_the_mismatch_with_the_counterexample() {
     // `a` and `.Successor(a)` are never equal, so the cast fails and the error is
     // the ordinary LUS2001 with the equation and what LUS3001 shows.
-    let out = with_span(
-        "\
-public probe = function (a: Natural, s: Span(a, a)) -> u64 {
-    width_of(s, c = .Successor(a), d = a)
-};
-",
-    );
+    let out = with_span(&lus_testkit::program!(
+        "an_equation_the_checker_refutes_is_the_mismatch_with_the_counterexample"
+    ));
     assert_eq!(out.only().code.to_string(), "LUS2001", "{:?}", out.shown());
     // The data of LUS2001 stay what they are.
     assert!(
@@ -430,15 +368,9 @@ fn a_cast_waits_for_the_argument_that_fixes_the_type() {
     // The type of the first argument holds the unknown `n`, which the second
     // argument fixes. 3.4 runs only on two types that are fully known
     // (`lang.md` 3.4), so the cast waits for it.
-    let out = run("\
-public external Room: function (n: Natural) -> free Type;
-public external Tag: function (n: Natural) -> free Type;
-external probe: function (n: Natural, r: Room(n + .Zero), t: Tag(n)) -> u64;
-
-public use_it = function (a: Natural, r: Room(a), t: Tag(a)) -> u64 {
-    probe(r, t)
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_cast_waits_for_the_argument_that_fixes_the_type"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     out.owes(&["a == a + 0"]);
     assert!(out.all_decided(), "{:?}", out.goals());
@@ -455,16 +387,9 @@ public use_it = function (a: Natural, r: Room(a), t: Tag(a)) -> u64 {
 fn a_cast_around_an_owned_value_is_one_use_of_it() {
     // The `value` parameter of `cast` is `linear`, so the value inside a cast is
     // used exactly once and the usage pass is happy (`lang.md` 1.2 and 3.4).
-    let out = with_span(
-        "\
-public external Held: function (n: Natural) -> linear Type;
-external hold: function (n: Natural, h: Held(n)) -> u64;
-
-public probe = function (a: Natural, b: Natural, h: Held(a + b)) -> u64 {
-    hold(h, n = b + a)
-};
-",
-    );
+    let out = with_span(&lus_testkit::program!(
+        "a_cast_around_an_owned_value_is_one_use_of_it"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
     assert!(out.body("probe").contains("cast("), "{}", out.body("probe"));
@@ -476,17 +401,7 @@ public probe = function (a: Natural, b: Natural, h: Held(a + b)) -> u64 {
 fn a_call_used_as_a_value_is_cast() {
     // `lang.md` 3.4 puts no condition on the form of the value: the whole call
     // is what the cast wraps, exactly as a name bound to it would be.
-    let out = with_span(
-        "\
-make2 = function (c: Natural, d: Natural, w: u64) -> Span(c + d, d) {
-    .Span(width = w)
-};
-
-public probe = function (a: Natural, b: Natural, w: u64) -> u64 {
-    width_of(s = make2(w, c = a, d = b), c = b + a, d = b)
-};
-",
-    );
+    let out = with_span(&lus_testkit::program!("a_call_used_as_a_value_is_cast"));
     assert!(out.is_clean(), "{:#?}", out.shown());
     out.owes(&["a + b == b + a"]);
     assert!(out.all_decided(), "{:?}", out.goals());
@@ -503,13 +418,7 @@ fn a_match_used_as_a_value_is_cast() {
     // The place gives the `match` its type (`lang.md` 2.6), `Span(natural_sum(b, a), b)`,
     // and each branch gives a `Span(natural_sum(a, b), b)`, so each branch value is
     // cast to it (`lang.md` 3.4). The scrutinee refines nothing in either type.
-    let out = with_span(
-        "\
-public probe = function (a: Natural, b: Natural, flag: Option(u64), s: Span(a + b, b)) -> u64 {
-    width_of(s = match flag { .None { s } .Some(value) { s } }, c = b + a, d = b)
-};
-",
-    );
+    let out = with_span(&lus_testkit::program!("a_match_used_as_a_value_is_cast"));
     assert!(out.is_clean(), "{:#?}", out.shown());
     out.owes(&["a + b == b + a", "a + b == b + a"]);
     assert!(out.all_decided(), "{:?}", out.goals());
@@ -520,11 +429,7 @@ public probe = function (a: Natural, b: Natural, flag: Option(u64), s: Span(a + 
 fn a_constructor_call_is_cast() {
     // `.Reflexivity` gives `Equal(a, a)` where `Equal(a, b)` is asked for, and the
     // hypothesis makes the two indices equal (`lang.md` 3.2 and 3.4).
-    let out = run("\
-public probe = function (a: Natural = _, b: Natural = _, same: a == b) -> a == b {
-    .Reflexivity
-};
-");
+    let out = run(&lus_testkit::program!("a_constructor_call_is_cast"));
     assert!(out.is_clean(), "{:#?}", out.shown());
     out.owes(&["a == b"]);
     assert!(out.all_decided(), "{:?}", out.goals());
@@ -538,14 +443,9 @@ fn a_cast_that_stands_before_an_error_is_the_error() {
     // A definition gives the first error in it (`lang.md` section 8). The
     // verdict on a cast comes at the end of the definition, and the unknown
     // name on the next line must not take its place.
-    let out = with_span(
-        "\
-public probe = function (a: Natural, s: Span(a, a)) -> u64 {
-    w = width_of(s, c = .Successor(a), d = a);
-    no_such_name(w)
-};
-",
-    );
+    let out = with_span(&lus_testkit::program!(
+        "a_cast_that_stands_before_an_error_is_the_error"
+    ));
     assert_eq!(out.only().code.to_string(), "LUS2001", "{:?}", out.shown());
     let notes = out.notes();
     assert!(
@@ -565,14 +465,9 @@ public probe = function (a: Natural, s: Span(a, a)) -> u64 {
 fn an_error_before_a_cast_is_the_error() {
     // The other way round: the unknown name stands first, so it is the one
     // error of the definition (`lang.md` section 8).
-    let out = with_span(
-        "\
-public probe = function (a: Natural, s: Span(a, a)) -> u64 {
-    w = no_such_name(a);
-    width_of(s, c = .Successor(a), d = a)
-};
-",
-    );
+    let out = with_span(&lus_testkit::program!(
+        "an_error_before_a_cast_is_the_error"
+    ));
     assert_eq!(out.only().code.to_string(), "LUS1004", "{:?}", out.shown());
 }
 
@@ -584,17 +479,9 @@ fn a_later_position_that_takes_no_cast_leaves_no_equation_behind() {
     // takes no cast (`lang.md` 3.4). The checker tries nothing else, so it
     // must not owe the equation of the first position either: a refuted one
     // would report a cast that was never made.
-    let out = run("\
-public Box = type (n: Natural, T: Type) { Box(width: u64) };
-
-open_box = function (n: Natural, T: Type, b: Box(n, T)) -> u64 {
-    b.width
-};
-
-public probe = function (a: Natural, b: Box(.Successor(a), Natural)) -> u64 {
-    open_box(b, n = a, T = u64)
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_later_position_that_takes_no_cast_leaves_no_equation_behind"
+    ));
     assert_eq!(out.only().code.to_string(), "LUS2001", "{:?}", out.shown());
     let notes = out.notes();
     assert!(
@@ -608,26 +495,12 @@ public probe = function (a: Natural, b: Box(.Successor(a), Natural)) -> u64 {
 
 // ---- a family closed over what it would capture ------------------------------
 
-/// A type that names a value of any type, and a call that wants it at an
-/// index that differs by arithmetic.
-const TAG: &str = "\
-public Tag = type (T: Type = _, item: T, n: Natural) { Tag(width: u64) };
-
-public width_of_tag = function (T: Type, item: ghost T, n: Natural, t: Tag(item, n)) -> u64 {
-    t.width
-};
-";
-
 #[test]
 fn a_family_that_names_a_value_of_a_type_variable_takes_it_as_a_binder() {
     // `item: T` with no `Objective(T)` is no capture (`lang.md` 2.5), so the
     // family takes it from a tuple and the cast is `cast_with` (3.4).
-    let out = run(&format!(
-        "{TAG}
-public probe = function (T: Type, item: ghost T, a: Natural, b: Natural, t: Tag(item, a + b)) -> u64 {{
-    width_of_tag(t, item = item, n = b + a)
-}};
-"
+    let out = run(&lus_testkit::program!(
+        "a_family_that_names_a_value_of_a_type_variable_takes_it_as_a_binder"
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     let body = out.body("probe");
@@ -639,12 +512,8 @@ public probe = function (T: Type, item: ghost T, a: Natural, b: Natural, t: Tag(
 #[test]
 fn a_family_whose_values_are_objective_stays_as_it_is() {
     // A `Natural` holds no fact of a thread, so the family may name `item`.
-    let out = run(&format!(
-        "{TAG}
-public probe = function (item: Natural, a: Natural, b: Natural, t: Tag(item, a + b)) -> u64 {{
-    width_of_tag(t, item = item, n = b + a)
-}};
-"
+    let out = run(&lus_testkit::program!(
+        "a_family_whose_values_are_objective_stays_as_it_is"
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     let body = out.body("probe");
@@ -659,14 +528,8 @@ public probe = function (item: Natural, a: Natural, b: Natural, t: Tag(item, a +
 fn a_family_takes_the_field_it_names_and_not_the_whole_variable() {
     // `pair.item` is taken alone: the tuple holds the field, and `pair`,
     // which holds a value of `T` too, is named nowhere in the family.
-    let out = run(&format!(
-        "{TAG}
-public probe = function (
-    T: Type, pair: (n: u64, item: T), a: Natural, b: Natural, t: Tag(pair.item, a + b),
-) -> u64 {{
-    width_of_tag(t, item = pair.item, n = b + a)
-}};
-"
+    let out = run(&lus_testkit::program!(
+        "a_family_takes_the_field_it_names_and_not_the_whole_variable"
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     let body = out.body("probe");
@@ -679,12 +542,8 @@ public probe = function (
 /// tuple.
 #[test]
 fn a_family_closed_over_a_value_checks_in_the_kernel() {
-    let out = std_lib::run_main(&format!(
-        "{TAG}
-public probe = function (T: Type, item: ghost T, a: Natural, b: Natural, t: Tag(item, a + b)) -> u64 {{
-    width_of_tag(t, item = item, n = b + a)
-}};
-"
+    let out = std_lib::run(&lus_testkit::program!(
+        "a_family_closed_over_a_value_checks_in_the_kernel"
     ));
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
@@ -696,12 +555,9 @@ public probe = function (T: Type, item: ghost T, a: Natural, b: Natural, t: Tag(
 /// (`lang.md` 3.4): here `function (x) { .Prepend(item, x) }`.
 #[test]
 fn a_proof_of_a_hole_closes_its_cong_over_what_it_would_capture() {
-    let out = std_lib::run_main(
-        "public probe = function (T: Type = _, item: ghost T = _, a: List(T) = _, b: List(T) = _, same: a == b)\n\
-         \x20   -> List.Prepend(item, a) == List.Prepend(item, b) {\n\
-         \x20   _\n\
-         };\n",
-    );
+    let out = std_lib::run(&lus_testkit::program!(
+        "a_proof_of_a_hole_closes_its_cong_over_what_it_would_capture"
+    ));
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
     assert!(out.dump.contains("cong_with("), "{}", out.dump);

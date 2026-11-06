@@ -1,0 +1,1 @@
+lost: function (n: Natural, p: n < 3) -> n < 2 = _;

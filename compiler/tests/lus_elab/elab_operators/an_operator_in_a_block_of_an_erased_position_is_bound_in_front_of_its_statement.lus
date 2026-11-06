@@ -1,0 +1,7 @@
+public good = function (a: u64) -> u64 {
+    p: ghost u64 = { z: u64 = a + a; z + a };
+    a
+};
+public typed = function (a: u64, ok: natural({ z: u64 = a + a; z }) <= natural(a)) -> u64 {
+    a
+};

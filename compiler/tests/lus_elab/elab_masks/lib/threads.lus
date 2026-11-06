@@ -1,0 +1,2 @@
+(u64) = std.machine;
+public external spawn: function (S: Type, state: S, plain: NoMask(S)) -> u64;

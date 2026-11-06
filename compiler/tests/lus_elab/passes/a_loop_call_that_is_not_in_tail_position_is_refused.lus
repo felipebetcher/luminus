@@ -1,0 +1,8 @@
+same = function (x: u64) -> u64 {
+    x
+};
+bad = function (x: u64) -> u64 {
+    loop (x) unbounded {
+        same(x = self(x))
+    }
+};

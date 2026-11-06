@@ -1,0 +1,5 @@
+public Natural = type { public Zero, public Successor(predecessor: Self) };
+public Unit = ghost type { public Unit };
+public Equal = proposition type (T: Type, left: T, right: T) {
+    public Reflexivity: Self(left, left),
+};

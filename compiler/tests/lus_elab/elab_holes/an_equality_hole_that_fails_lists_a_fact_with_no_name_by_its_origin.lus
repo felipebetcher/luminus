@@ -1,0 +1,6 @@
+public external grows: function (a: Natural) -> a <= a + 1;
+
+public same = function (a: Natural, items: List(u64) = _) -> append(items, .Nil) == items {
+    grows(a = a);
+    _
+};

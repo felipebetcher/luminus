@@ -1,0 +1,15 @@
+Flag = linear type { up, down };
+make = function (n: u64) -> Flag {
+    match n == 3 {
+        .Yes { .up }
+        .No { .down }
+    }
+};
+dropped_out = function (n: u64, flag: Flag) -> u64 {
+    loop (i: u64 = 0, w: Flag = flag) {
+        .Yes(proof = going) = i < 4 else {
+            .No { n }
+        };
+        self(i = i + 1, w)
+    }
+};

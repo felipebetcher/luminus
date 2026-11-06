@@ -1,0 +1,25 @@
+below = function (cells: List(Content(u32)), bound: Natural) -> Bool {
+    match cells {
+        .Nil { .Yes }
+        .Prepend(cell, rest) {
+            match cell {
+                .Uninitialized { .No }
+                .Initialized(p) {
+                    match sub(bound, p) {
+                        .Zero { .No }
+                        .Successor(_) { self(rest, bound) }
+                    }
+                }
+            }
+        }
+    }
+};
+external pick: function (
+    indices: constant Array(u32, 4),
+    v: u64,
+    inside: below(indices, 8) == .Yes,
+) -> (got: u32, same: .Initialized(got) == content_at(indices, 1));
+picked = function (v: u64) -> u32 {
+    (got, same = fact) = pick(v, indices = [0, 4, 1, 5]);
+    got
+};

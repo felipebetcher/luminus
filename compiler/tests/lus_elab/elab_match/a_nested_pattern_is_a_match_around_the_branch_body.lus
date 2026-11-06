@@ -1,0 +1,6 @@
+f = function (a: Natural = _, b: Natural = _, o: Option(a == b)) -> Natural {
+    match o {
+        .None { a }
+        .Some(value = .Reflexivity) { a }
+    }
+};

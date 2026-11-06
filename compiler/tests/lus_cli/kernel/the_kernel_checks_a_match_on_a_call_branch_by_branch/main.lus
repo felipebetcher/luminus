@@ -1,0 +1,8 @@
+(u64) = std.machine;
+(Token, Fact, Side, side) = std.tokens;
+OnVariable = function (s: Side) -> tracked Type {
+    match s { .Left { Fact } .Right { Token } }
+};
+OnCall = function (x: u64) -> tracked Type {
+    match side(x) { .Left { Fact } .Right { Token } }
+};

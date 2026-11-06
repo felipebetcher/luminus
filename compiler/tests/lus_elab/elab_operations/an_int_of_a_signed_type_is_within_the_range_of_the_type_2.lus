@@ -1,0 +1,1 @@
+public f = function (a: i16) -> i16 { low: -32767 <= integer(a) = _; a };

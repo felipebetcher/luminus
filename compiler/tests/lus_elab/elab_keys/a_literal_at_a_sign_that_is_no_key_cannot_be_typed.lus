@@ -1,0 +1,3 @@
+public zero = function (sign: Sign = _) -> (x: ghost MachineInteger(sign, .Bits32)) {
+    (x = 0)
+};

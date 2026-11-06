@@ -1,0 +1,1 @@
+v: Option(Color) = Option.Some(value = .Red);

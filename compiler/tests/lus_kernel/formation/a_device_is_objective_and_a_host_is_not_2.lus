@@ -1,0 +1,6 @@
+(Event, Host) = std.effects;
+(Pointer) = std.memory;
+(Device) = std.device;
+probe = function (at: Pointer(u64)) -> tracked Type {
+    Host(.Nil)
+};

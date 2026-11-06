@@ -1,0 +1,44 @@
+half = function (x: u64) -> u64 {
+    h = x / 2;
+    below: natural(h) <= natural(x) = _;
+    h
+};
+third = function (x: u32) -> u32 {
+    q = x / 3;
+    below: 3 * q <= x = _;
+    q
+};
+rest = function (x: u32) -> u32 {
+    r = x % 8;
+    below: natural(r) < 8 = _;
+    r
+};
+signed_half = function (x: i16) -> i16 {
+    h = x / 2;
+    low: -16384 <= integer(h) = _;
+    high: integer(h) <= 16383 = _;
+    h
+};
+signed_third = function (x: i16) -> i16 {
+    q = x / -3;
+    low: -10922 <= integer(q) = _;
+    high: integer(q) <= 10922 = _;
+    q
+};
+signed_rest = function (x: i16) -> i16 {
+    r = x % 4;
+    low: -3 <= integer(r) = _;
+    high: integer(r) <= 3 = _;
+    r
+};
+shifted = function (x: i32) -> i32 {
+    (result = h) = shift_right(a = x, b = 3);
+    low: -268435456 <= integer(h) = _;
+    h
+};
+floored = function (x: Integer, at: -7 <= x) -> Unit {
+    low: -4 <= int_floor(x, 2) = _;
+    bit: int_mod(x, 2) < 2 = _;
+    whole: int_floor(x, 2) * 2 + .NonNeg(int_mod(x, 2)) == x = _;
+    .Unit
+};

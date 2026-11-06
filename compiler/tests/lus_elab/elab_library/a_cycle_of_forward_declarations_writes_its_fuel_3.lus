@@ -1,0 +1,6 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+up = function (n: u64) -> u64 {
+    match n == 0 { .Yes { 0 } .No { self(n = n - 1) } }
+};

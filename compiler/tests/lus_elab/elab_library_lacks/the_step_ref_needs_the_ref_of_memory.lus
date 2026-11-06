@@ -1,0 +1,4 @@
+public f = function (x: Natural) -> Natural {
+    p = x.pointer;
+    x
+};

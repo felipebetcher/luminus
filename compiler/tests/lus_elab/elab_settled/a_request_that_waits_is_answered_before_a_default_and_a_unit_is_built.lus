@@ -1,0 +1,19 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public external Tok: tracked Type;
+public external Pending: function (P: tracked Type) -> tracked Type;
+public external take: function (P: tracked Type, pending: Pending(P)) -> P;
+public external give: function (Q: tracked Type = Unit, t: Q) -> u64;
+public demo = function (waiting: Pending(Tok)) -> u64 {
+    give(t = take())
+};
+public external settle: function (P: tracked Type, pending: Pending(P), held: tracked P) -> u64;
+public unit = function (waiting: Pending(Unit)) -> u64 {
+    settle()
+};
+public external settle_out: function (P: tracked Type, pending: Pending(P), held: tracked P) -> (got: u64, out: P);
+public external give_any: function (Q: tracked Type, t: Q) -> u64;
+public later = function (waiting: Pending(Unit)) -> u64 {
+    give_any(t = settle_out().out)
+};

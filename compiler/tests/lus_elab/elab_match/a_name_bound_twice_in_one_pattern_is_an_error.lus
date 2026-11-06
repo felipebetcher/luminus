@@ -1,0 +1,4 @@
+f = function (p: Pair) -> Heap {
+    .Pair(h = x, n = x) = p;
+    x
+};

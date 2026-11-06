@@ -1,0 +1,8 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+public Rec = type { public Rec(n: u64, rest: Array(u8, 4)), };
+public Plain = type { public Plain(n: u64, m: u32), };
+public Once = linear type { public Once(n: u64), };
+public six = function (T: Type = _, solid: Solid(T), items: ghost List(T),
+    long: length(items) == 2)
+    -> Filled(contents(items), T = Array(T, 2)) { _ };

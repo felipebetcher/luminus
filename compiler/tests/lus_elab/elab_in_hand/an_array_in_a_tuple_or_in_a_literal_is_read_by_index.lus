@@ -1,0 +1,12 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+bytes = std.bytes;
+public in_tuple = function () -> u64 {
+    both: (first: u64, rest: Array(u64, 2)) = (first = 1, rest = [5, 6]);
+    both.rest[1]
+};
+public nested = function (i: u64, inside: natural(i) < 2) -> u64 {
+    rows: Array(Array(u64, 2), 2) = [[1, 2], [3, 4]];
+    row = rows[1];
+    row[i]
+};

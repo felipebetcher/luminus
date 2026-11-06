@@ -1,0 +1,2 @@
+public n: i64 = 0;
+public f = function () -> i64 { 0 };

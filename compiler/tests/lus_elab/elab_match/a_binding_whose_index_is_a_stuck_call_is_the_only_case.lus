@@ -1,0 +1,4 @@
+f = function (a: Natural, b: Natural, e: 0 == a + b) -> Natural {
+    .Reflexivity = e;
+    a
+};

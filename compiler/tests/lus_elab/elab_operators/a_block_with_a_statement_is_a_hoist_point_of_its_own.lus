@@ -1,0 +1,5 @@
+public twice = function (a: u64) -> u64 { a };
+public use_it = function (a: u64, b: u64) -> u64 {
+    total = twice(a = { c = b; a + c });
+    total
+};

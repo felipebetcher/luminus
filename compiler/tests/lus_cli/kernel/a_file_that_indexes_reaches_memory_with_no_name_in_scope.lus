@@ -1,0 +1,4 @@
+public first = function (x: u64) -> u64 {
+    cells: Array(u64, 2) = [x, 2];
+    cells[0]
+};

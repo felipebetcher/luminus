@@ -1,0 +1,13 @@
+(Pointer) = std.memory;
+Point = type { Point(x: u64, y: u64) };
+
+sum = function () -> constant u64 {
+    p: Point = .Point(x = 1, y = 2);
+    at = p.pointer;
+    mutable at.x = 5;
+    first = at.x;
+    second = at.y;
+    xor(a = first, b = second).result
+};
+
+s = sum();

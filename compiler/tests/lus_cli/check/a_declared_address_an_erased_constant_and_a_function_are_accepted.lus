@@ -1,0 +1,5 @@
+(Pointer) = std.memory;
+public external ticks: Pointer(u64);
+public external limit: Natural;
+public external step: function (x: u64) -> u64;
+public below = function (x: u64, small: x < limit) -> u64 { step(x) };

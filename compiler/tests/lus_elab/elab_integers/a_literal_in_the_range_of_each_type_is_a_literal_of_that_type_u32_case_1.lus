@@ -1,0 +1,2 @@
+public n: u32 = 0;
+public f = function () -> u32 { 0 };

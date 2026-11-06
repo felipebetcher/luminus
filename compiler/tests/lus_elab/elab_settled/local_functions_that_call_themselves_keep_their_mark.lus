@@ -1,0 +1,21 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public external Pending: function (n: Natural) -> tracked Type;
+public external step: tracked function (n: Natural, p: Pending(.Successor(n))) -> (p: Pending(n));
+public demo = function (n: Natural) -> u64 {
+    zero = ghost function (m: Natural) -> u64 {
+        match m { .Zero { 0 } .Successor(k) { self(k) } }
+    };
+    same: zero(n) == zero(n) = .Reflexivity;
+    7
+};
+public demo2 = tracked function (n: Natural, p: Pending(n)) -> (p: Pending(.Zero)) {
+    down = tracked function (m: Natural, q: Pending(m)) -> (q: Pending(.Zero)) {
+        match m {
+            .Zero { (q) }
+            .Successor(k) { step(n = k, p = q); self(m = k) }
+        }
+    };
+    down(m = n, q = p)
+};

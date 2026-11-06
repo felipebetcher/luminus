@@ -1,0 +1,7 @@
+public count_to = function (count: u64) -> u64 {
+    sum: u64 = loop (i: u64 = 0) { .Yes = i < count else { .No { i } }; self(i = i + 1) };
+    match sum == 3 {
+        .Yes { 1 }
+        .No { 0 }
+    }
+};

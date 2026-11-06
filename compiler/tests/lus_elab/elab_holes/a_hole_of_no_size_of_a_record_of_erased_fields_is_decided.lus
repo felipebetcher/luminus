@@ -1,0 +1,5 @@
+public Witness = type (n: Natural) {
+    public Witness(small: 0 <= n, same: n == n),
+};
+
+public flat: NoSize(Witness(3)) = _;

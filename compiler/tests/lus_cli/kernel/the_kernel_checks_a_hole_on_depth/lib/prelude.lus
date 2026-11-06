@@ -1,0 +1,8 @@
+public Natural = type { public Zero, public Successor(predecessor: Self) };
+public Unit = ghost type { public Unit };
+public NaturalLessOrEqual = type (m: Natural, n: Natural) {
+    public LessOrEqualReflexive: Self(m, m),
+    public LessOrEqualStep(k: Natural, rest: Self(m, k)): Self(m, .Successor(k)),
+};
+public NaturalLess = function (m: Natural, n: Natural) -> Type { .Successor(m) <= n };
+public external depth: function (P: Type) -> Natural;

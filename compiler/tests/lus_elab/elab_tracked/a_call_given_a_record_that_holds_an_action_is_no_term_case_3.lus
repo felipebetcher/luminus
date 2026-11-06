@@ -1,0 +1,15 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+Ops = free type { Ops(run: function (x: u64) -> u64) };
+burn = function (x: u64) -> u64 {
+    (token = made) = make();
+    spend(x, token = made)
+};
+calm = function (x: u64) -> u64 { x };
+burned: Ops = .Ops(run = burn);
+calmed: Ops = .Ops(run = calm);
+Is = type (x: u64) { Is };
+apply = function (y: u64, k: Ops) -> u64 { k.run(x = y) };
+typed = function (y: u64) -> u64 {
+    proof: Is(apply(y, k = burned)) = .Is;
+    y
+};

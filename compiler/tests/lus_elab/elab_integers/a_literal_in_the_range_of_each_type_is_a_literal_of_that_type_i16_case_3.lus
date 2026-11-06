@@ -1,0 +1,2 @@
+public n: i16 = 0;
+public f = function () -> i16 { 0 };

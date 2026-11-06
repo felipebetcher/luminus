@@ -328,19 +328,12 @@ fn body_of(out: &Out, name: &str) -> String {
         .to_string()
 }
 
-/// A lemma that takes a proof of `goal`, and a definition that calls it. The
-/// lemma is a runtime callee whose binders are all erased, so they are
-/// implicit: the two numbers are written by name and the proof is left out,
-/// which asks the checker for it (`lang.md` 2.3).
-fn with_goal(goal: &str) -> Out {
-    run(&format!(
-        "\
-public external lemma: function (a: Natural, b: Natural, proof: {goal}) -> u64;
-public use_it = function (a: Natural, b: Natural) -> u64 {{
-    lemma(a = a, b = b)
-}};
-"
-    ))
+/// A program of a lemma that takes a proof of a goal, and a definition that
+/// calls it. The lemma is a runtime callee whose binders are all erased, so
+/// they are implicit: the two numbers are written by name and the proof is
+/// left out, which asks the checker for it (`lang.md` 2.3).
+fn with_goal(text: &str) -> Out {
+    run(text)
 }
 
 // ---- the goal forms of linear arithmetic (lang.md 3.1) ----------------------
@@ -348,7 +341,9 @@ public use_it = function (a: Natural, b: Natural) -> u64 {{
 #[test]
 fn a_hole_of_le_is_decided_and_leaves_a_hole_in_the_core() {
     // `a <= a + b` holds for every pair of natural numbers.
-    let out = with_goal("a <= a + b");
+    let out = with_goal(&lus_testkit::program!(
+        "a_hole_of_le_is_decided_and_leaves_a_hole_in_the_core"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
     assert_eq!(out.goals(), vec!["a <= a + b"]);
@@ -359,7 +354,9 @@ fn a_hole_of_le_is_decided_and_leaves_a_hole_in_the_core() {
 
 #[test]
 fn a_hole_of_lt_is_decided_although_lt_is_a_definition() {
-    let out = with_goal("a < .Successor(a + b)");
+    let out = with_goal(&lus_testkit::program!(
+        "a_hole_of_lt_is_decided_although_lt_is_a_definition"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
 }
@@ -367,21 +364,27 @@ fn a_hole_of_lt_is_decided_although_lt_is_a_definition() {
 #[test]
 fn a_hole_of_an_equality_between_two_nat_terms_is_decided_by_arithmetic() {
     // `Equal` over `Natural` is two inequalities and no congruence (`lang.md` 3.1).
-    let out = with_goal("a + b == b + a");
+    let out = with_goal(&lus_testkit::program!(
+        "a_hole_of_an_equality_between_two_nat_terms_is_decided_by_arithmetic"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
 }
 
 #[test]
 fn a_hole_of_a_not_of_an_inequality_is_decided() {
-    let out = with_goal("Not(.Successor(a) <= a)");
+    let out = with_goal(&lus_testkit::program!(
+        "a_hole_of_a_not_of_an_inequality_is_decided"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
 }
 
 #[test]
 fn a_hole_of_a_not_of_an_equality_between_two_nat_terms_is_decided() {
-    let out = with_goal("a != .Successor(a)");
+    let out = with_goal(&lus_testkit::program!(
+        "a_hole_of_a_not_of_an_equality_between_two_nat_terms_is_decided"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
 }
@@ -389,31 +392,19 @@ fn a_hole_of_a_not_of_an_equality_between_two_nat_terms_is_decided() {
 #[test]
 fn a_hole_that_needs_a_truncated_sub_and_a_half_is_decided() {
     // `truncated_difference` is truncated and `half` is two facts (`lang.md` 3.1).
-    let out = with_goal("half(sub(a, b)) <= a");
+    let out = with_goal(&lus_testkit::program!(
+        "a_hole_that_needs_a_truncated_sub_and_a_half_is_decided"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
 }
 
 // ---- decided equality (lang.md 3.2) -----------------------------------------
 
-/// A lemma over lists, so that the goal is an `Equal` at a type that is not
-/// `Natural` and the closure has to decide it.
-const LISTS: &str = "\
-public external lemma: function (
-    xs: List(u64),
-    ys: List(u64),
-    proof: xs == ys,
-) -> u64;
-";
-
 #[test]
 fn an_equality_at_another_type_is_decided_from_a_hypothesis() {
-    let out = run(&format!(
-        "{LISTS}
-public use_it = function (xs: List(u64), ys: List(u64), known: xs == ys) -> u64 {{
-    lemma(xs = xs, ys = ys)
-}};
-"
+    let out = run(&lus_testkit::program!(
+        "an_equality_at_another_type_is_decided_from_a_hypothesis"
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
@@ -426,12 +417,8 @@ public use_it = function (xs: List(u64), ys: List(u64), known: xs == ys) -> u64 
 fn an_equality_at_another_type_is_decided_by_congruence() {
     // `.Prepend` takes its head at a position nothing depends on, so `congruence`
     // closes the goal from an equality between the heads (`lang.md` 3.2).
-    let out = run(&format!(
-        "{LISTS}
-public use_it = function (a: u64, b: u64, xs: List(u64), known: a == b) -> u64 {{
-    lemma(xs = .Prepend(a, xs), ys = .Prepend(b, xs))
-}};
-"
+    let out = run(&lus_testkit::program!(
+        "an_equality_at_another_type_is_decided_by_congruence"
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
@@ -447,17 +434,8 @@ fn a_proof_the_computed_reading_finds_stands_beside_a_value_too_deep() {
     // as written, the two sides have different heads and nothing joins them,
     // so the hole is decided only because the proof of the computed reading
     // is kept (`lang.md` 3.2).
-    let out = run(&format!(
-        "{LISTS}
-public use_it = function (
-    a: u64,
-    xs: List(u64),
-    other: List(Natural),
-    big: other == replicate(16384, 0),
-) -> u64 {{
-    lemma(xs = append(.Prepend(a, .Nil), xs), ys = .Prepend(a, xs))
-}};
-"
+    let out = run(&lus_testkit::program!(
+        "a_proof_the_computed_reading_finds_stands_beside_a_value_too_deep"
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
@@ -474,16 +452,9 @@ fn a_function_that_ends_in_years_is_cut_short() {
     // `twice(64)` calls itself twice at each step: it is 64 calls deep and
     // `2^64` calls long. The calls are counted, so the check ends, with the
     // limit of the compiler (`lang.md` section 8, LUS9002).
-    let out = run("
-public twice = function (w: Natural) -> Natural {
-    match w {
-        .Zero { 1 }
-        .Successor(w1) { self(w1) + self(w1) }
-    }
-};
-
-public small = function (x: Natural, below: x < twice(64)) -> x < .Successor(twice(64)) { _ };
-");
+    let out = run(&lus_testkit::program!(
+        "a_function_that_ends_in_years_is_cut_short"
+    ));
     let codes: Vec<String> = out
         .diagnostics
         .iter()
@@ -498,12 +469,9 @@ fn a_goal_the_computed_reading_cannot_decide_is_read_again_folded() {
     // reading leaves a side out and proves nothing. Read as written, `big`
     // joins `other` with that call, and `.Prepend(1, _)` of both is congruence:
     // the folded reading decides it, with `big` in the proof.
-    let out = run("\
-public deep = function (other: List(Natural) = _, big: other == replicate(16384, 0))
-    -> Equal(.Prepend(1, other), .Prepend(1, replicate(16384, 0)), T = List(Natural)) {
-    _
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_goal_the_computed_reading_cannot_decide_is_read_again_folded"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
     let body = body_of(&out, "deep");
@@ -514,28 +482,25 @@ public deep = function (other: List(Natural) = _, big: other == replicate(16384,
 
 #[test]
 fn a_hole_of_no_size_of_a_declared_type_is_decided() {
-    let out = run("\
-public external Heap: tracked Type;
-
-public flat: NoSize(Heap) = _;
-");
+    let out = run(&lus_testkit::program!(
+        "a_hole_of_no_size_of_a_declared_type_is_decided"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
     // The library decides holes of its own; this file adds one goal to them.
-    let mut expected = run("").goals();
+    let mut expected = run(&lus_testkit::program!(
+        "a_hole_of_no_size_of_a_declared_type_is_decided_2"
+    ))
+    .goals();
     expected.push("NoSize(Heap)".to_string());
     assert_eq!(out.goals(), expected);
 }
 
 #[test]
 fn a_hole_of_no_size_of_a_record_of_erased_fields_is_decided() {
-    let out = run("\
-public Witness = type (n: Natural) {
-    public Witness(small: 0 <= n, same: n == n),
-};
-
-public flat: NoSize(Witness(3)) = _;
-");
+    let out = run(&lus_testkit::program!(
+        "a_hole_of_no_size_of_a_record_of_erased_fields_is_decided"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
 }
@@ -544,13 +509,9 @@ public flat: NoSize(Witness(3)) = _;
 fn a_hole_of_a_function_type_to_no_size_is_decided_under_its_parameter() {
     // One proof for every `shares`, decided under the parameter, which stays
     // in the goal a reader sees (`lang.md` section 3).
-    let out = run("\
-public Witness = type (n: Natural) {
-    public Witness(same: n == n),
-};
-
-public flat: function (shares: Natural) -> NoSize(Witness(shares)) = _;
-");
+    let out = run(&lus_testkit::program!(
+        "a_hole_of_a_function_type_to_no_size_is_decided_under_its_parameter"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
     // A `_` checked against a function type is that function, so the goal
@@ -560,26 +521,10 @@ public flat: function (shares: Natural) -> NoSize(Witness(shares)) = _;
 
 // ---- Lexicographic, decided as its two cases (lang.md 2.8) -----------------------------
 
-/// A lemma that takes a `Lexicographic` over two `Natural` measures, both ordered by `NaturalLess`
-/// through a definition of its own.
-const LEX: &str = "\
-public less = function (m: Natural, n: Natural) -> Type { m < n };
-";
-
 #[test]
 fn a_hole_of_lex_is_decided_when_the_first_measure_goes_down() {
-    let out = run(&format!(
-        "{LEX}
-public external lemma: function (
-    a: Natural,
-    b: Natural,
-    proof: Lexicographic(less, less, (first = a, second = b), (first = .Successor(a), second = .Successor(b))),
-) -> u64;
-
-public use_it = function (a: Natural, b: Natural) -> u64 {{
-    lemma(a = a, b = b)
-}};
-"
+    let out = run(&lus_testkit::program!(
+        "a_hole_of_lex_is_decided_when_the_first_measure_goes_down"
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
@@ -587,18 +532,8 @@ public use_it = function (a: Natural, b: Natural) -> u64 {{
 
 #[test]
 fn a_hole_of_lex_is_decided_when_the_first_stays_and_the_second_goes_down() {
-    let out = run(&format!(
-        "{LEX}
-public external lemma: function (
-    a: Natural,
-    b: Natural,
-    proof: Lexicographic(less, less, (first = a, second = b), (first = a, second = .Successor(b))),
-) -> u64;
-
-public use_it = function (a: Natural, b: Natural) -> u64 {{
-    lemma(a = a, b = b)
-}};
-"
+    let out = run(&lus_testkit::program!(
+        "a_hole_of_lex_is_decided_when_the_first_stays_and_the_second_goes_down"
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
@@ -606,18 +541,8 @@ public use_it = function (a: Natural, b: Natural) -> u64 {{
 
 #[test]
 fn a_hole_of_lex_that_neither_case_holds_shows_both_counterexamples() {
-    let out = run(&format!(
-        "{LEX}
-public external lemma: function (
-    a: Natural,
-    b: Natural,
-    proof: Lexicographic(less, less, (first = .Successor(a), second = .Successor(b)), (first = a, second = b)),
-) -> u64;
-
-public use_it = function (a: Natural, b: Natural) -> u64 {{
-    lemma(a = a, b = b)
-}};
-"
+    let out = run(&lus_testkit::program!(
+        "a_hole_of_lex_that_neither_case_holds_shows_both_counterexamples"
     ));
     assert_eq!(out.shown().len(), 1, "{:#?}", out.shown());
     assert_eq!(out.only().code.to_string(), "LUS3001");
@@ -631,18 +556,10 @@ public use_it = function (a: Natural, b: Natural) -> u64 {{
 
 // ---- what a hole reads out of the scope (lang.md 3.1) ------------------------
 
-/// A lemma that wants `a <= b`.
-const LE: &str =
-    "public external lemma: function (a: Natural, b: Natural, proof: a <= b) -> u64;\n";
-
 #[test]
 fn an_erased_local_of_a_goal_form_is_a_hypothesis() {
-    let out = run(&format!(
-        "{LE}
-public use_it = function (a: Natural, b: Natural, known: a <= b, other: Natural) -> u64 {{
-    lemma(a = a, b = b)
-}};
-"
+    let out = run(&lus_testkit::program!(
+        "an_erased_local_of_a_goal_form_is_a_hypothesis"
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
@@ -652,17 +569,9 @@ public use_it = function (a: Natural, b: Natural, known: a <= b, other: Natural)
 
 #[test]
 fn an_erased_field_of_a_record_in_scope_is_a_hypothesis_by_path() {
-    let out = run("\
-public Bounded = type (limit: Natural) {
-    public Bounded(value: u64, value_ok: value <= limit),
-};
-
-public external lemma: function (n: u64, limit: Natural, small: natural(n) < .Successor(limit)) -> u64;
-
-public use_it = function (limit: Natural, box: Bounded(limit)) -> u64 {
-    lemma(n = box.value, limit = limit)
-};
-");
+    let out = run(&lus_testkit::program!(
+        "an_erased_field_of_a_record_in_scope_is_a_hypothesis_by_path"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
     assert_eq!(
@@ -675,21 +584,9 @@ public use_it = function (limit: Natural, box: Bounded(limit)) -> u64 {
 fn a_field_of_a_field_of_a_record_in_scope_is_a_hypothesis_by_path() {
     // Fields of fields are read too, and the path a reader sees is the whole
     // path (`lang.md` 2.10).
-    let out = run("\
-public Inner = type (limit: Natural) {
-    public Inner(value: u64, value_ok: value <= limit),
-};
-
-public Outer = type (limit: Natural) {
-    public Outer(box: Inner(limit)),
-};
-
-public external lemma: function (n: u64, limit: Natural, small: natural(n) < .Successor(limit)) -> u64;
-
-public use_it = function (limit: Natural, wrap: Outer(limit)) -> u64 {
-    lemma(n = wrap.box.value, limit = limit)
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_field_of_a_field_of_a_record_in_scope_is_a_hypothesis_by_path"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
     assert_eq!(
@@ -703,13 +600,9 @@ fn the_equation_an_operator_leaves_behind_is_a_hypothesis_named_by_the_operator(
     // `a + b` is a binding whose second field, `same`, says what the sum is
     // (`lang.md` 2.12), which every later hole reads. The program has no name
     // for it, so it is listed by the operator (`lang.md` 3.1).
-    let out = run("\
-public above = function (a: u64, b: u64, fits: a + b < pow2(64)) -> u64 {
-    sum = a + b;
-    grown: natural(a) <= natural(sum) = _;
-    sum
-};
-");
+    let out = run(&lus_testkit::program!(
+        "the_equation_an_operator_leaves_behind_is_a_hypothesis_named_by_the_operator"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
     let last = out.hypotheses(out.holes.len().saturating_sub(1));
@@ -720,25 +613,13 @@ public above = function (a: u64, b: u64, fits: a + b < pow2(64)) -> u64 {
     );
 }
 
-/// A runtime decision that brings a proof into scope, and a lemma that wants
-/// one (`lang.md` section 3).
-const A_DECISION: &str = "\
-public external decide_le: function (a: Natural, b: Natural) -> Decision(a <= b);
-public external lemma: function (a: Natural, b: Natural, proof: a <= b) -> u64;
-";
-
 #[test]
 fn a_fact_a_pattern_leaves_out_is_a_hypothesis_with_no_name() {
     // The `.Yes` branch of a decision brings an erased proof into scope. Bound
     // by name it is listed by that name; left out it is still in scope, and
     // it is listed by the pattern that left it out (`lang.md` 2.6 and 3.1).
-    let named = run(&format!(
-        "{A_DECISION}
-public probe = function (a: Natural, b: Natural) -> u64 {{
-    .Yes(proof = small) = decide_le(a = a, b = b) else {{ .No {{ 0 }} }};
-    lemma(a = a, b = b)
-}};
-"
+    let named = run(&lus_testkit::program!(
+        "a_fact_a_pattern_leaves_out_is_a_hypothesis_with_no_name"
     ));
     assert!(named.is_clean(), "{:#?}", named.shown());
     assert!(named.all_decided(), "{:?}", named.goals());
@@ -751,13 +632,8 @@ public probe = function (a: Natural, b: Natural) -> u64 {{
         ]
     );
 
-    let nameless = run(&format!(
-        "{A_DECISION}
-public probe = function (a: Natural, b: Natural) -> u64 {{
-    .Yes = decide_le(a = a, b = b) else {{ .No {{ 0 }} }};
-    lemma(a = a, b = b)
-}};
-"
+    let nameless = run(&lus_testkit::program!(
+        "a_fact_a_pattern_leaves_out_is_a_hypothesis_with_no_name_2"
     ));
     assert!(nameless.is_clean(), "{:#?}", nameless.shown());
     assert!(nameless.all_decided(), "{:?}", nameless.goals());
@@ -776,14 +652,8 @@ fn a_fact_matched_with_an_underscore_is_a_hypothesis_with_no_name() {
     // A `_` binds no name, and the fact it matched stays in scope all the
     // same (`lang.md` 3.1). The pair is erased, so its fields are positional
     // and `_` discards one (`lang.md` 2.6).
-    let out = run(&format!(
-        "{LE}
-public external both: function (a: Natural, b: Natural) -> (low: a <= b, high: b <= a);
-public use_it = function (a: Natural, b: Natural) -> u64 {{
-    (_, high) = both(a = a, b = b);
-    lemma(a = a, b = b)
-}};
-"
+    let out = run(&lus_testkit::program!(
+        "a_fact_matched_with_an_underscore_is_a_hypothesis_with_no_name"
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
@@ -802,17 +672,8 @@ public use_it = function (a: Natural, b: Natural) -> u64 {{
 #[test]
 fn a_fact_under_a_nested_underscore_is_a_hypothesis_with_no_name() {
     // `_` inside a nested pattern keeps its fact as well (`lang.md` 3.1).
-    let out = run(&format!(
-        "{LE}
-public Boxed = type (a: Natural, b: Natural) {{
-    public Boxed(value: u64, both: (low: a <= b, high: b <= a)),
-}};
-
-public use_it = function (a: Natural, b: Natural, box: Boxed(a, b)) -> u64 {{
-    .Boxed(value, both = (_, _)) = box;
-    lemma(a = a, b = b)
-}};
-"
+    let out = run(&lus_testkit::program!(
+        "a_fact_under_a_nested_underscore_is_a_hypothesis_with_no_name"
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
@@ -825,20 +686,12 @@ public use_it = function (a: Natural, b: Natural, box: Boxed(a, b)) -> u64 {{
     );
 }
 
-/// A lemma that states a fact and runs nothing.
-const A_FACT: &str = "public external grows: function (a: Natural) -> a <= a + 1;\n";
-
 #[test]
 fn the_fact_a_statement_leaves_is_a_hypothesis_with_no_name() {
     // `grows(a = a);` is the instance of the lemma in scope, with no name
     // (`lang.md` 2.7), and it is listed by the statement.
-    let out = run(&format!(
-        "{A_FACT}{LE}
-public use_it = function (a: Natural) -> u64 {{
-    grows(a = a);
-    lemma(a = a, b = a + 1)
-}};
-"
+    let out = run(&lus_testkit::program!(
+        "the_fact_a_statement_leaves_is_a_hypothesis_with_no_name"
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
@@ -851,13 +704,8 @@ public use_it = function (a: Natural) -> u64 {{
 #[test]
 fn a_fact_bound_to_an_underscore_is_a_hypothesis_with_no_name() {
     // `_ = grows(a = a);` is the statement `grows(a = a);` (`lang.md` 2.7).
-    let out = run(&format!(
-        "{A_FACT}{LE}
-public use_it = function (a: Natural) -> u64 {{
-    _ = grows(a = a);
-    lemma(a = a, b = a + 1)
-}};
-"
+    let out = run(&lus_testkit::program!(
+        "a_fact_bound_to_an_underscore_is_a_hypothesis_with_no_name"
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
@@ -871,13 +719,8 @@ public use_it = function (a: Natural) -> u64 {{
 fn a_hole_that_fails_lists_a_fact_with_no_name_by_its_origin() {
     // LUS3001 lists what it read by name, and a fact with no name by where it
     // comes from (`lang.md` 3.1).
-    let out = run(&format!(
-        "{A_DECISION}
-public probe = function (a: Natural, b: Natural) -> u64 {{
-    .Yes = decide_le(a = a, b = b) else {{ .No {{ 0 }} }};
-    lemma(a = b, b = a)
-}};
-"
+    let out = run(&lus_testkit::program!(
+        "a_hole_that_fails_lists_a_fact_with_no_name_by_its_origin"
     ));
     assert_eq!(out.only().code.to_string(), "LUS3001", "{:#?}", out.shown());
     assert_eq!(
@@ -891,21 +734,11 @@ public probe = function (a: Natural, b: Natural) -> u64 {{
 /// hypotheses and error.
 #[test]
 fn a_hole_is_written_out_without_a_report_only_when_it_is_not_decided() {
-    let source = format!(
-        "{A_DECISION}
-public good = function (a: Natural, b: Natural) -> u64 {{
-    .Yes = decide_le(a = a, b = b) else {{ .No {{ 0 }} }};
-    lemma(a = a, b = b)
-}};
-
-public probe = function (a: Natural, b: Natural) -> u64 {{
-    .Yes = decide_le(a = a, b = b) else {{ .No {{ 0 }} }};
-    lemma(a = b, b = a)
-}};
-"
+    let source = &lus_testkit::program!(
+        "a_hole_is_written_out_without_a_report_only_when_it_is_not_decided"
     );
-    let reported = run_reporting(&source, true);
-    let quiet = run_reporting(&source, false);
+    let reported = run_reporting(source, true);
+    let quiet = run_reporting(source, false);
     assert_eq!(reported.holes.len(), 2, "{:#?}", reported.holes);
     assert_eq!(quiet.holes.len(), 2, "{:#?}", quiet.holes);
     assert_eq!(reported.diagnostics, quiet.diagnostics);
@@ -931,13 +764,8 @@ public probe = function (a: Natural, b: Natural) -> u64 {{
 #[test]
 fn an_equality_hole_that_fails_lists_a_fact_with_no_name_by_its_origin() {
     // LUS3002 lists the facts in scope the same way (`lang.md` 3.1).
-    let out = run(&format!(
-        "{A_FACT}
-public same = function (a: Natural, items: List(u64) = _) -> append(items, .Nil) == items {{
-    grows(a = a);
-    _
-}};
-"
+    let out = run(&lus_testkit::program!(
+        "an_equality_hole_that_fails_lists_a_fact_with_no_name_by_its_origin"
     ));
     assert_eq!(out.only().code.to_string(), "LUS3002", "{:#?}", out.shown());
     assert_eq!(out.field("hypotheses"), "the fact `grows(a = a)` at line 4");
@@ -947,15 +775,9 @@ public same = function (a: Natural, items: List(u64) = _) -> append(items, .Nil)
 fn a_goal_is_read_under_what_a_match_branch_refines() {
     // The branch says `items` is `.Prepend(head, tail)`, so `length(items)` is
     // `.Successor(length(tail))` there (`lang.md` 2.6).
-    let out = run("\
-public trim = function (items: List(u64)) -> Natural {
-    got: (size: Natural, ok: size <= length(items)) = match items {
-        .Nil { (_, size = 0) }
-        .Prepend(head, tail) { (_, size = length(tail)) }
-    };
-    got.size
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_goal_is_read_under_what_a_match_branch_refines"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
     assert_eq!(out.goals().len(), 2, "{:?}", out.goals());
@@ -965,14 +787,8 @@ public trim = function (items: List(u64)) -> Natural {
 fn the_second_hole_of_a_definition_reads_its_own_scope() {
     // The first hole fails, and what the second reads is the scope it stands
     // in and nothing of that failure.
-    let out = run(&format!(
-        "{LE}
-public use_it = function (a: Natural, b: Natural, known: b <= a) -> u64 {{
-    first = lemma(a = a, b = b);
-    second: b <= b + a = _;
-    first
-}};
-"
+    let out = run(&lus_testkit::program!(
+        "the_second_hole_of_a_definition_reads_its_own_scope"
     ));
     assert_eq!(out.holes.len(), 2, "{:?}", out.goals());
     // The holes are found by their goals: the order they are listed in is
@@ -995,7 +811,9 @@ public use_it = function (a: Natural, b: Natural, known: b <= a) -> u64 {{
 
 #[test]
 fn an_arithmetic_hole_that_fails_shows_a_counterexample() {
-    let out = with_goal("b <= a");
+    let out = with_goal(&lus_testkit::program!(
+        "an_arithmetic_hole_that_fails_shows_a_counterexample"
+    ));
     assert_eq!(out.only().code.to_string(), "LUS3001");
     assert_eq!(out.field("goal"), "b <= a");
     assert_eq!(out.field("counterexample"), "b = 1, a = 0");
@@ -1007,16 +825,9 @@ fn a_goal_outside_the_fragment_is_a_counterexample_over_an_opaque_atom() {
     // `length(append(xs, ys))` are two atoms with no tie between them and the
     // goal has an assignment that breaks it (`lang.md` 3.1, "Atoms are
     // opaque"). The missing fact is a lemma.
-    let out = run("\
-public external lemma: function (
-    xs: List(u64),
-    ys: List(u64),
-    proof: length(xs) <= length(append(xs, ys)),
-) -> u64;
-public use_it = function (xs: List(u64), ys: List(u64)) -> u64 {
-    lemma(xs = xs, ys = ys)
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_goal_outside_the_fragment_is_a_counterexample_over_an_opaque_atom"
+    ));
     assert_eq!(out.only().code.to_string(), "LUS3001");
     let text = out.field("counterexample");
     assert!(text.contains("length("), "{text}");
@@ -1026,11 +837,9 @@ public use_it = function (xs: List(u64), ys: List(u64)) -> u64 {
 fn an_equality_hole_that_fails_shows_the_two_forms_and_the_difference() {
     // No rule about `List` is built in, so `append(items, .Nil)` and `items`
     // differ at their heads (`lang.md` 3.2).
-    let out = run("\
-public same = function (items: List(u64) = _) -> append(items, .Nil) == items {
-    _
-};
-");
+    let out = run(&lus_testkit::program!(
+        "an_equality_hole_that_fails_shows_the_two_forms_and_the_difference"
+    ));
     assert_eq!(out.only().code.to_string(), "LUS3002");
     assert_eq!(out.field("left"), "append(items, [])");
     assert_eq!(out.field("right"), "items");
@@ -1042,18 +851,9 @@ public same = function (items: List(u64) = _) -> append(items, .Nil) == items {
 fn an_equality_hole_at_a_dependent_position_says_so_and_gives_the_lemma() {
     // The type of `in_bounds` mentions `index`, so congruence is not taken
     // there and a lemma covers it (`lang.md` 3.2).
-    let out = run("\
-public read_twice = function (
-    items: List(u64),
-    i: Natural = _,
-    j: Natural = _,
-    same: i == j,
-    fi: i < length(items),
-    fj: j < length(items),
-) -> nth(items, i, fi) == nth(items, j, fj) {
-    _
-};
-");
+    let out = run(&lus_testkit::program!(
+        "an_equality_hole_at_a_dependent_position_says_so_and_gives_the_lemma"
+    ));
     assert_eq!(out.only().code.to_string(), "LUS3002");
     assert!(
         out.notes()
@@ -1067,13 +867,9 @@ public read_twice = function (
 
 #[test]
 fn no_size_that_fails_names_the_field_that_has_a_size() {
-    let out = run("\
-public Heavy = type {
-    public Heavy(weight: u64),
-};
-
-public flat: NoSize(Heavy) = _;
-");
+    let out = run(&lus_testkit::program!(
+        "no_size_that_fails_names_the_field_that_has_a_size"
+    ));
     assert_eq!(out.only().code.to_string(), "LUS3003");
     assert!(
         out.field("reason").contains("weight"),
@@ -1084,7 +880,9 @@ public flat: NoSize(Heavy) = _;
 
 #[test]
 fn no_size_that_fails_names_the_two_constructors_whose_results_unify() {
-    let out = run("public flat: NoSize(Decision(Unit)) = _;\n");
+    let out = run(&lus_testkit::program!(
+        "no_size_that_fails_names_the_two_constructors_whose_results_unify"
+    ));
     assert_eq!(out.only().code.to_string(), "LUS3003");
     let reason = out.field("reason");
     assert!(reason.contains("Yes"), "{reason}");
@@ -1093,14 +891,6 @@ fn no_size_that_fails_names_the_two_constructors_whose_results_unify() {
 
 // ---- what a decided hole stores (lang.md 3.1) -------------------------------
 
-/// A lemma over lists reached through a function of a `Natural`, so that the
-/// closure has to take a congruence step whose argument is a `Natural` and 3.1
-/// has to decide it.
-const THROUGH_A_FUNCTION: &str = "\
-external f: function (n: Natural) -> List(u64);
-external lemma: function (xs: List(u64), ys: List(u64), same: xs == ys) -> u64;
-";
-
 #[test]
 fn the_goal_of_an_arithmetic_leaf_names_the_type_of_every_binder() {
     // The arithmetic leaf of a congruence step is a decided hole of its own
@@ -1108,12 +898,8 @@ fn the_goal_of_an_arithmetic_leaf_names_the_type_of_every_binder() {
     // definition. Each binder carries the type it really has: the `Decided`
     // is applied to those very variables, so a `Pi` that said anything else
     // would not be the type of that application.
-    let out = run(&format!(
-        "{THROUGH_A_FUNCTION}
-public use_it = function (m: Natural, n: Natural, one: m <= n, two: n <= m) -> u64 {{
-    lemma(xs = f(m), ys = f(n))
-}};
-"
+    let out = run(&lus_testkit::program!(
+        "the_goal_of_an_arithmetic_leaf_names_the_type_of_every_binder"
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
@@ -1131,12 +917,9 @@ fn a_no_size_decided_from_a_hypothesis_stores_that_hypothesis() {
     // Conversion knows no class of a type variable, so the hypothesis in
     // scope is what decides the goal (`lang.md` 3.3): it is the proof, and
     // the decision stores no hypothesis beside it.
-    let out = run("\
-public use_it = function (T: Type = _, known: NoSize(T)) -> Natural {
-    flat: NoSize(T) = _;
-    0
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_no_size_decided_from_a_hypothesis_stores_that_hypothesis"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
     assert_eq!(out.goals(), vec!["NoSize(T)"]);
@@ -1150,12 +933,9 @@ fn a_refutation_of_an_equality_of_two_u64_says_their_numbers_differ() {
     // The `.No` branch of `==` gives `Not(Equal(a, b))` over `u64`, which a hole
     // reads as "`natural(a)` and `natural(b)` differ" (`lang.md` 3.1). `equal_naturals_give_equal_unsigned` of
     // `machine.lus` is the assumption behind that reading.
-    let out = run("\
-keep = function (a: u64, b: u64, d: natural(a) != natural(b)) -> u64 { a };
-public probe = function (a: u64, b: u64, differ: a != b) -> u64 {
-    keep(a, b)
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_refutation_of_an_equality_of_two_u64_says_their_numbers_differ"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
 }
@@ -1165,16 +945,9 @@ fn a_loop_ends_because_two_numbers_differ() {
     // Without that reading this loop has nothing to show that it ends: the
     // decrease of `n - 1` holds only because `differ` says `natural(n)` is not
     // zero. The checker finds the measure `natural(n)` (`lang.md` 2.14).
-    let out = run("\
-public to_zero = function (n: u64) -> u64 {
-    loop (n) {
-        .No(refutation = differ) = n == 0 else {
-            .Yes { n }
-        };
-        self(n = n - 1)
-    }
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_loop_ends_because_two_numbers_differ"
+    ));
     assert!(out.all_decided(), "{:#?}", out.goals());
 }
 
@@ -1184,17 +957,8 @@ fn an_argument_that_is_a_call_is_put_to_arithmetic() {
     // decides their `Equal` (`lang.md` 3.2), and an argument that is itself a
     // call is one of them: `natural(x)` and `natural(y)` are a call each, and the two
     // bounds in scope say they are one number.
-    let out = run(&format!(
-        "{THROUGH_A_FUNCTION}
-public use_it = function (
-    x: u64,
-    y: u64,
-    one: natural(x) <= natural(y),
-    two: natural(y) <= natural(x),
-) -> u64 {{
-    lemma(xs = f(x), ys = f(y))
-}};
-"
+    let out = run(&lus_testkit::program!(
+        "an_argument_that_is_a_call_is_put_to_arithmetic"
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
@@ -1208,16 +972,8 @@ fn a_hole_reads_every_hypothesis_of_its_scope() {
     // Every hypothesis in scope is read, however many there are
     // (`lang.md` 3.1): the one that decides the goal comes after three
     // hundred that say nothing of it.
-    let mut binders = String::new();
-    for at in 0..300 {
-        binders.push_str(&format!(", h{at}: a <= a"));
-    }
-    let out = run(&format!(
-        "{LE}
-public use_it = function (a: Natural, b: Natural{binders}, known: a <= b) -> u64 {{
-    lemma(a = a, b = b)
-}};
-"
+    let out = run(&lus_testkit::program!(
+        "a_hole_reads_every_hypothesis_of_its_scope"
     ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
@@ -1227,16 +983,8 @@ public use_it = function (a: Natural, b: Natural{binders}, known: a <= b) -> u64
 fn a_hole_with_every_hypothesis_read_has_no_note() {
     // A counterexample over a large scope satisfies every hypothesis of it,
     // so the error has nothing to say of a limit.
-    let mut binders = String::new();
-    for at in 0..300 {
-        binders.push_str(&format!(", h{at}: a <= a"));
-    }
-    let out = run(&format!(
-        "{LE}
-public use_it = function (a: Natural, b: Natural{binders}) -> u64 {{
-    lemma(a = b, b = a)
-}};
-"
+    let out = run(&lus_testkit::program!(
+        "a_hole_with_every_hypothesis_read_has_no_note"
     ));
     assert_eq!(out.only().code.to_string(), "LUS3001");
     assert!(out.notes().is_empty(), "{:?}", out.notes());
@@ -1248,17 +996,8 @@ fn a_hole_that_did_not_look_deep_enough_into_a_record_is_not_decided() {
     // fourth field is no hypothesis. The limit may have cut what decides
     // the goal, so the hole is LUS9002 with no counterexample, and the note
     // says which fields were left out.
-    let out = run(&format!(
-        "{LE}
-public Four = type (limit: Natural) {{ public Four(fits: 0 <= limit) }};
-public Three = type (limit: Natural) {{ public Three(down: Four(limit)) }};
-public Two = type (limit: Natural) {{ public Two(down: Three(limit)) }};
-public One = type (limit: Natural) {{ public One(down: Two(limit)) }};
-
-public use_it = function (limit: Natural, box: One(limit)) -> u64 {{
-    lemma(a = .Successor(limit), b = limit)
-}};
-"
+    let out = run(&lus_testkit::program!(
+        "a_hole_that_did_not_look_deep_enough_into_a_record_is_not_decided"
     ));
     assert_eq!(out.only().code.to_string(), "LUS9002");
     assert!(
@@ -1343,13 +1082,9 @@ fn a_hypothesis_bound_to_a_decided_hole_is_stored_with_that_hole_solved() {
     // stores is a term of the core, which is fully explicit, so no unknown
     // is left in it. The second hole holds the one hypothesis its
     // certificate names (`lang.md` section 3).
-    let out = run("\
-public external lemma: function (a: Natural, b: Natural, proof: a < b) -> u64;
-public use_it = function (a: Natural, b: Natural, known: a < b) -> u64 {
-    fits: a <= b = _;
-    lemma(a = a, b = b)
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_hypothesis_bound_to_a_decided_hole_is_stored_with_that_hole_solved"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
     assert_eq!(out.hypotheses(1), vec!["known: a < b", "fits: a <= b"]);
@@ -1369,12 +1104,9 @@ fn the_proof_that_two_numbers_differ_has_the_type_it_states() {
     // and the fact carries a proof of that through `equal_naturals_give_equal_unsigned` (`lang.md` 3.1).
     // The parameter of that proof stands where the goal's binders do, and its
     // type is an equation at `Natural`.
-    let out = run("\
-public use_it = function (n: u64, differ: n != 0) -> Natural {
-    small: 1 <= natural(n) = _;
-    .Zero
-};
-");
+    let out = run(&lus_testkit::program!(
+        "the_proof_that_two_numbers_differ_has_the_type_it_states"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
     let found: Vec<(String, Option<String>)> = out
@@ -1402,12 +1134,9 @@ public use_it = function (n: u64, differ: n != 0) -> Natural {
 fn a_lex_hole_is_its_constructor_and_each_field_stores_what_it_reads() {
     // A decided `Lexicographic` is `.LexicographicSecond` of a decided hole for each field
     // (`lang.md` 2.8 and 3.1): the equation reads `same`, the order `less`.
-    let out = run("\
-public use_it = function (a: Natural = _, b: Natural, c: Natural = _, d: Natural, same: a == c, less: b < d) -> Natural {
-    goes_down: Lexicographic(NaturalLess, NaturalLess, (first = a, second = b), (first = c, second = d)) = _;
-    a
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_lex_hole_is_its_constructor_and_each_field_stores_what_it_reads"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
     let stored: Vec<Vec<String>> = out
@@ -1426,12 +1155,9 @@ fn the_fields_of_a_lex_hole_read_different_facts() {
     // The field that says the first measure stays needs `natural(x)` and `natural(y)`
     // to be one, which the closure finds from `same` (`lang.md` 3.2); the
     // field that says the second goes down needs `less` alone.
-    let out = run("\
-public use_it = function (x: u64 = _, y: u64 = _, a: Natural, b: Natural, same: x == y, less: a < b) -> Natural {
-    goes_down: Lexicographic(NaturalLess, NaturalLess, (first = y, second = a), (first = x, second = b)) = _;
-    a
-};
-");
+    let out = run(&lus_testkit::program!(
+        "the_fields_of_a_lex_hole_read_different_facts"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
     let [equation, order] = out.stored.as_slice() else {
@@ -1450,16 +1176,9 @@ fn no_size_over_an_open_index_equation_shows_the_equation_and_fails() {
     // two constructors may unify and `U(x, y)`, which is in the program, has
     // a tag (`lang.md` 3.3). The equation speaks of the fields of both
     // constructors, and is shown with their names.
-    let out = run("\
-external f: function (n: Natural) -> Natural;
-U = free type (i: Natural, j: Natural) {
-    D1(a: Natural): Self(f(a), .Zero),
-    D2(c: Natural): Self(.Successor(c), 1),
-};
-claim = function (x: Natural = _, y: Natural = _) -> NoSize(U(x, y)) {
-    _
-};
-");
+    let out = run(&lus_testkit::program!(
+        "no_size_over_an_open_index_equation_shows_the_equation_and_fails"
+    ));
     assert_eq!(out.only().code.to_string(), "LUS3003", "{:#?}", out.shown());
     assert_eq!(
         out.notes(),
@@ -1477,22 +1196,9 @@ fn a_later_index_whose_sides_have_two_types_is_no_hypothesis() {
     // `natural_sum(a, b)` against `.Successor(m)` is stuck, and `t: Tag(natural_sum(a, b))`
     // against `.T(m): Tag(.Successor(m))` equates two values of two types: it is
     // dropped, and the branch has the first equation alone (`lang.md` 2.6).
-    let out = run("\
-public Tag = type (n: Natural) {
-    T(k: Natural = _): Self(.Successor(k)),
-};
-public Pair = type (n: Natural = _, t: Tag(n)) {
-    Mk(m: Natural = _): Self(.T(k = m), n = .Successor(m)),
-};
-public f = function (a: Natural, b: Natural, t: Tag(a + b) = _, x: Pair(t, n = a + b)) -> Natural {
-    match x {
-        .Mk(m = m) {
-            fact: m < a + b = _;
-            m
-        }
-    }
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_later_index_whose_sides_have_two_types_is_no_hypothesis"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
     assert_eq!(
@@ -1508,19 +1214,9 @@ public f = function (a: Natural, b: Natural, t: Tag(a + b) = _, x: Pair(t, n = a
 fn a_later_index_of_one_type_after_a_stuck_one_is_a_hypothesis_too() {
     // `c` against `.Zero` comes after the stuck equation and its two sides
     // are two `Natural`: it is kept, in order (`lang.md` 2.6).
-    let out = run("\
-public Two = type (i: Natural, j: Natural) {
-    Mk(k: Natural = _): Self(.Successor(k), .Zero),
-};
-public f = function (a: Natural, b: Natural, c: Natural = _, x: Two(a + b, c)) -> Natural {
-    match x {
-        .Mk(k = k) {
-            fact: c < a + b = _;
-            k
-        }
-    }
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_later_index_of_one_type_after_a_stuck_one_is_a_hypothesis_too"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
     assert_eq!(
@@ -1538,13 +1234,9 @@ fn a_type_with_no_constructor_is_no_goal_unless_it_is_the_prelude_s_empty() {
     // `Empty` of the prelude is the goal form of `lang.md` 3.1; a type of the
     // program's own with no constructor is not, and its hole is an unknown
     // like any other.
-    let out = run("\
-public Void = type { };
-public external lemma: function (a: Natural, proof: Void) -> u64;
-public use_it = function (a: Natural) -> u64 {
-    lemma(a = a)
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_type_with_no_constructor_is_no_goal_unless_it_is_the_prelude_s_empty"
+    ));
     assert!(
         out.holes.iter().all(|hole| !hole.is_decided()),
         "{:?}",
@@ -1559,21 +1251,9 @@ public use_it = function (a: Natural) -> u64 {
 fn a_hole_in_a_branch_that_defined_a_name_is_closed_over_what_it_reads() {
     // `.VCons` defines `n` as `.Successor(k)`. The closed goal reads `n` as that:
     // `n` is defined, so it is no binder, and `v` is read by nothing.
-    let out = run("\
-public Vect = type (n: Natural) {
-    VNil: Self(.Zero),
-    VCons(k: Natural = _, head: Natural, tail: Self(k)): Self(.Successor(k)),
-};
-public grow = function (n: Natural = _, v: Vect(n)) -> Natural {
-    match v {
-        .VNil { 0 }
-        .VCons(x, t) {
-            fact: 0 < n + 1 = _;
-            x
-        }
-    }
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_hole_in_a_branch_that_defined_a_name_is_closed_over_what_it_reads"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
     assert_eq!(out.decided.len(), 1, "{:?}", out.decided);
@@ -1593,18 +1273,9 @@ fn the_locals_of_a_closed_goal_stand_where_each_type_reads_only_earlier_ones() {
     // The type of `zero` is `Equal(n, .Zero)` and a branch made `n` be
     // `.Successor(k)`, with `k` a field bound after `zero`. The dead branch reads
     // `zero`, so `k` has to come before `zero` in the closed goal.
-    let out = run("\
-public Vect = type (n: Natural) {
-    VNil: Self(.Zero),
-    VCons(k: Natural = _, head: Natural, tail: Self(k)): Self(.Successor(k)),
-};
-public same = function (n: Natural = _, v: Vect(n), zero: n == .Zero) -> Vect(n) {
-    match v {
-        .VNil { .VNil }
-        .VCons(x, t) { absurd() }
-    }
-};
-");
+    let out = run(&lus_testkit::program!(
+        "the_locals_of_a_closed_goal_stand_where_each_type_reads_only_earlier_ones"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     let first = out.decided.iter().find(|goal| goal.contains("Empty"));
     let Some(goal) = first else {
@@ -1617,12 +1288,9 @@ public same = function (n: Natural = _, v: Vect(n), zero: n == .Zero) -> Vect(n)
 
 #[test]
 fn a_hole_in_a_branch_that_defined_nothing_is_closed_over_every_local() {
-    let out = run("\
-public kept = function (n: Natural, m: Natural, small: m < n) -> Natural {
-    fact: m <= n = _;
-    n
-};
-");
+    let out = run(&lus_testkit::program!(
+        "a_hole_in_a_branch_that_defined_nothing_is_closed_over_every_local"
+    ));
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert_eq!(
         out.decided,

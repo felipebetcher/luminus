@@ -1,0 +1,3 @@
+public Pair = type { public Pair(a: u64, b: u64) };
+public f = function (x: u64, v: ghost Pair, same: v == .Pair(a = one, b = one)) -> u64 { x };
+public h = function (n: u64) -> Pair { .Pair(a = _, b = n) };

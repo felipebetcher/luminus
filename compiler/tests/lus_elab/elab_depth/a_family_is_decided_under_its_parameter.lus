@@ -1,0 +1,6 @@
+(Natural, NaturalLessOrEqual, NaturalLess, depth) = std.prelude;
+(u64) = std.machine;
+(ThreadId, Token, Bound, Mask, Invariant, Wrap, Both, keep, make) = std.invariant;
+family = tracked function (t: ThreadId, token: Token) -> (token: Token) {
+    make(P = function (n) { Mask(t, .At(2)) }, level = 3, token = token)
+};

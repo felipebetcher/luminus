@@ -1,0 +1,5 @@
+f = function (x: u64) -> Natural {
+    match x {
+        _ { .Zero }
+    }
+};

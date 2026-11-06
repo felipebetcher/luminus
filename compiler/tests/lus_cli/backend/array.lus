@@ -1,0 +1,37 @@
+(Host, puts) = std.effects;
+(Pointer) = std.memory;
+memory = std.memory;
+device = std.device;
+(Device) = std.device;
+
+external REGS: Pointer(Array(u64, 4));
+
+poke = function (at: Pointer(Array(u64, 2)), held: Device(at)) -> (held) {
+    device.write(at = at[1].pointer, value = 9);
+};
+
+peek = function (i: u64, below: natural(i) < 4, held: Device(REGS)) -> (got: u64, held) {
+    seen = device.read(at = REGS[i].pointer).got;
+    (got = seen)
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    last = device.read(at = REGS[3].pointer).got;
+    device.write(at = REGS[2].pointer, value = 7);
+    seven = peek(i = 2).got;
+    (piece) = memory.slice(at = REGS, from = 1, count = 2);
+    poke(at = piece);
+    nine = peek(i = 2).got;
+    match last == 13 {
+        .Yes { puts(text = "the last register starts at 13"); }
+        .No { puts(text = "the last register starts at something else"); }
+    };
+    match seven == 7 {
+        .Yes { puts(text = "the third register is 7"); }
+        .No { puts(text = "the third register is something else"); }
+    };
+    match nine == 9 {
+        .Yes { puts(text = "the third register is 9"); }
+        .No { puts(text = "the third register is something else"); }
+    };
+};

@@ -1,0 +1,2 @@
+public Color = type { public Red, Green };
+public g: Color = .Green;

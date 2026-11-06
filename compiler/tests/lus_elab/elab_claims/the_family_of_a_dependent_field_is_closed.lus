@@ -1,0 +1,10 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+Spot = type (T: Type = _, v: T, n: Natural) { Spot };
+Tagged = type (T: Type = _, v: T) { Tagged(n: Natural = _, items: Spot(v, n)) };
+get = function (T: Type = _, v: T = _, a: Natural = _, b: Natural = _, x: Spot(v, a) = _, y: Spot(v, b) = _,
+    h: Tagged.Tagged(x) == Tagged.Tagged(y)) -> a == b {
+    k = h.items;
+    h.n
+};

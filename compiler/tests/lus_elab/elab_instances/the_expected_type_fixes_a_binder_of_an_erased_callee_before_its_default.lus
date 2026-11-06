@@ -1,0 +1,8 @@
+(Unit, Natural) = std.prelude;
+(u64) = std.machine;
+(Token, Fact, Side, Pending, Released, Mask, fence, drop, bounded, fresh) = std.tokens;
+Key = type (k: Natural) { Key };
+make = function (k: Natural = .Zero) -> Key(k) { .Key };
+one = function () -> Key(.Successor(.Zero)) {
+    make()
+};

@@ -1,0 +1,10 @@
+public f = function (a: u8) -> u8 {
+    h = a / 2;
+    keep: natural(h) <= natural(a) = _;
+    h
+};
+public g = function (a: u8) -> u8 {
+    r = a % 8;
+    keep: natural(r) < 8 = _;
+    r
+};

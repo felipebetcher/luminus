@@ -1,0 +1,8 @@
+(Host, puts) = std.effects;
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    bytes: Array(u8, 1) = [202];
+    longs: Array(u64, 1) = [300];
+    (to = wide) = convert(x = bytes[0], sign = .Unsigned, width = .Bits64);
+    (to = small) = convert(x = longs[0], sign = .Unsigned, width = .Bits16);
+};

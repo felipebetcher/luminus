@@ -1,0 +1,7 @@
+(Unit, Natural) = std.prelude;
+(u64) = std.machine;
+(Token, Fact, Side, Pending, Released, Mask, fence, drop, bounded, fresh) = std.tokens;
+acquire = function (P: tracked Type, waiting: Pending(P)) -> (got: P) {
+    (got = out) = fence(order = .Left, pending = waiting);
+    (got = out)
+};

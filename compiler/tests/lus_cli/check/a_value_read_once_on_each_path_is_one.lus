@@ -1,0 +1,25 @@
+(Event, Host, puts, exit, Exited) = std.effects;
+Flag = linear type { up, down };
+make = function (n: u64) -> Flag {
+    match equal(a = n, b = 3) {
+        .Yes { .up }
+        .No { .down }
+    }
+};
+spend = function (done: List(Event), host: Host(done), flag: Flag) -> (host: Host(append(_, done))) {
+    match flag {
+        .up { puts(text = "up"); }
+        .down { puts(text = "down"); }
+    }
+};
+run = function (done: List(Event), host: Host(done), n: u64) -> Result((host: Host(append(_, done))), Exited) {
+    flag = make(n);
+    .Yes = less(a = n, b = 9) else {
+        .No {
+            spend(flag);
+            .Error(reason = exit(status = 1))
+        }
+    };
+    spend(flag);
+    .Ok(value = { })
+};

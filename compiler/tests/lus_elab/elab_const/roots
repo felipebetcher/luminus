@@ -1,0 +1,2 @@
+# harness: each program is read as std/a_const_of_a_test.lus, a module of the root std
+std=../../../../std

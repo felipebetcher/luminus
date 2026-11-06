@@ -1,0 +1,6 @@
+memory = std.memory;
+f = function () -> constant u64 {
+    x: u64 = 1;
+    memory.address(at = x.pointer)
+};
+k = f();

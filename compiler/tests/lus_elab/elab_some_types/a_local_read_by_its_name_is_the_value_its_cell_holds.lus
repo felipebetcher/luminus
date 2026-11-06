@@ -1,0 +1,13 @@
+memory = std.memory;
+(Pointer, Part, Access, Region, heap, at_cell) = std.memory;
+(Shelf, Keeper, Rack, Seen, Tagged, Pool, Stack, Pair, Wrap, stir, odd) = std.shelf;
+public external peek: function (
+    vector: Pointer(Shelf(T = u64)),
+    held: ghost Shelf(T = u64),
+    part: Part,
+    read: Access(vector, held, part),
+) -> (count: u64, read);
+public demo = function (items: List(u64), shelf: Shelf(items)) -> Shelf(T = u64) {
+    (count = seen) = peek(vector = shelf.pointer);
+    shelf
+};

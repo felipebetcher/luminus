@@ -1,0 +1,17 @@
+(Access) = std.memory;
+
+public last = function (a: u64) -> (by_name: u64, by_address: u64) {
+    x: u64 = a;
+    at = x.pointer;
+    done: (held: ghost u64, access: Access(x.pointer, held)) = loop (
+        i: u64 = 0,
+        held: ghost u64 = a,
+        access: Access(x.pointer, held),
+    ) {
+        .Yes = i < 3 else { .No { } };
+        mutable x = i;
+        self(i = i + 1)
+    };
+    by_address = at.dereference;
+    (by_name = x, by_address)
+};

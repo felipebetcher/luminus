@@ -1,0 +1,11 @@
+(Unit, Natural) = std.prelude;
+(u64) = std.machine;
+(Token, Fact, Side, Pending, Released, Mask, fence, drop, bounded, fresh) = std.tokens;
+quiet = function (waiting: Pending(Fact), x: u64) -> u64 {
+    (got = seen) = fence(order = .Left, pending = waiting);
+    x
+};
+publish = function (known: Fact) -> (released: Released(Fact)) {
+    (released = out) = fence(order = .Right, held = known);
+    (released = out)
+};

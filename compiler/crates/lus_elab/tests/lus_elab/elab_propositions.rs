@@ -108,24 +108,14 @@ fn run(text: &str) -> Out {
     })
 }
 
-/// The declarations every program here starts with. `Fits` is a declared
-/// fact of two numbers. `needs` asks one that nothing else in its signature
-/// mentions, `count` asks a number that nothing mentions, and the result of
-/// `witness` mentions the fact it asks. `Holds` is a `ghost type` over a value,
-/// and `weaken` is an erased callee that takes one by position.
-const DECLARED: &str = "\
-external Fits: function (a: Natural, b: Natural) -> ghost Type;
-external needs: function (a: Natural, b: Natural, fits: Fits(a, b), x: u64) -> u64;
-external count: function (n: Natural, x: u64) -> u64;
-external witness: function (a: Natural, b: Natural, fits: Fits(a, b), x: u64)
-    -> (got: u64, kept: fits == fits);
-Holds = ghost type (a: Natural) { Holds(b: Natural = _, fits: Fits(a, b)) };
-weaken = function (a: Natural = _, holds: Holds(a)) -> Holds(a) { holds };
-";
-
-/// Checks one body under the declarations.
-fn with(body: &str) -> Out {
-    run(&format!("{DECLARED}{body}"))
+/// Checks one program that starts with the declarations every program here
+/// starts with. `Fits` is a declared fact of two numbers. `needs` asks one
+/// that nothing else in its signature mentions, `count` asks a number that
+/// nothing mentions, and the result of `witness` mentions the fact it asks.
+/// `Holds` is a `ghost type` over a value, and `weaken` is an erased callee
+/// that takes one by position.
+fn with(text: &str) -> Out {
+    run(text)
 }
 
 fn accepted(out: &Out) {
@@ -146,58 +136,38 @@ fn refused(out: &Out, code: &str, says: &str) {
 /// The call fixes both numbers, and the one hypothesis of that type answers.
 #[test]
 fn a_hypothesis_of_the_type_answers_a_proposition_left_out() {
-    accepted(&with(
-        "\
-main = function (a: Natural, b: Natural, h: Fits(a, b), x: u64) -> u64 {
-    needs(x, a = a, b = b)
-};
-",
-    ));
+    accepted(&with(&lus_testkit::program!(
+        "a_hypothesis_of_the_type_answers_a_proposition_left_out"
+    )));
 }
 
 /// Two hypotheses of one type say the same: the innermost is taken.
 #[test]
 fn two_hypotheses_of_one_proposition_are_one_answer() {
-    accepted(&with(
-        "\
-main = function (a: Natural, b: Natural, h: Fits(a, b), k: Fits(a, b), x: u64) -> u64 {
-    needs(x, a = a, b = b)
-};
-",
-    ));
-    accepted(&with(
-        "\
-main = function (a: Natural, b: Natural, h: Fits(a, b), k: Fits(a, b), x: u64) -> u64 {
-    needs(x)
-};
-",
-    ));
+    accepted(&with(&lus_testkit::program!(
+        "two_hypotheses_of_one_proposition_are_one_answer"
+    )));
+    accepted(&with(&lus_testkit::program!(
+        "two_hypotheses_of_one_proposition_are_one_answer_2"
+    )));
 }
 
 /// The call fixes neither number: the only hypothesis that unifies fixes
 /// both.
 #[test]
 fn the_only_hypothesis_that_unifies_fixes_what_the_call_leaves_open() {
-    accepted(&with(
-        "\
-main = function (a: Natural, b: Natural, h: Fits(a, b), x: u64) -> u64 {
-    needs(x)
-};
-",
-    ));
+    accepted(&with(&lus_testkit::program!(
+        "the_only_hypothesis_that_unifies_fixes_what_the_call_leaves_open"
+    )));
 }
 
 /// Two hypotheses that state two propositions both unify: nothing is
 /// chosen, and the error names them.
 #[test]
 fn two_propositions_that_unify_are_not_chosen_between() {
-    let out = with(
-        "\
-main = function (a: Natural, b: Natural, c: Natural, h: Fits(a, b), k: Fits(a, c), x: u64) -> u64 {
-    needs(x)
-};
-",
-    );
+    let out = with(&lus_testkit::program!(
+        "two_propositions_that_unify_are_not_chosen_between"
+    ));
     refused(
         &out,
         "LUS2002",
@@ -209,13 +179,9 @@ main = function (a: Natural, b: Natural, c: Natural, h: Fits(a, b), k: Fits(a, c
 /// is no answer.
 #[test]
 fn a_hypothesis_of_another_proposition_does_not_answer() {
-    let out = with(
-        "\
-main = function (a: Natural, b: Natural, h: Fits(b, a), x: u64) -> u64 {
-    needs(x, a = a, b = b)
-};
-",
-    );
+    let out = with(&lus_testkit::program!(
+        "a_hypothesis_of_another_proposition_does_not_answer"
+    ));
     refused(&out, "LUS2002", "cannot infer `fits`; write `fits = ...`");
 }
 
@@ -223,13 +189,7 @@ main = function (a: Natural, b: Natural, h: Fits(b, a), x: u64) -> u64 {
 /// is taken.
 #[test]
 fn a_binder_of_data_is_not_searched() {
-    let out = with(
-        "\
-main = function (m: Natural, x: u64) -> u64 {
-    count(x)
-};
-",
-    );
+    let out = with(&lus_testkit::program!("a_binder_of_data_is_not_searched"));
     refused(&out, "LUS2002", "cannot infer `n`; write `n = ...`");
 }
 
@@ -237,60 +197,37 @@ main = function (m: Natural, x: u64) -> u64 {
 /// shows in the type of the call: the call names it.
 #[test]
 fn a_proposition_that_the_signature_mentions_is_not_searched() {
-    let out = with(
-        "\
-main = function (a: Natural, b: Natural, h: Fits(a, b), x: u64) -> u64 {
-    (got) = witness(x, a = a, b = b);
-    got
-};
-",
-    );
-    refused(&out, "LUS2002", "cannot infer `fits`; write `fits = ...`");
-    accepted(&with(
-        "\
-main = function (a: Natural, b: Natural, h: Fits(a, b), x: u64) -> u64 {
-    (got) = witness(x, a = a, b = b, fits = h);
-    got
-};
-",
+    let out = with(&lus_testkit::program!(
+        "a_proposition_that_the_signature_mentions_is_not_searched"
     ));
+    refused(&out, "LUS2002", "cannot infer `fits`; write `fits = ...`");
+    accepted(&with(&lus_testkit::program!(
+        "a_proposition_that_the_signature_mentions_is_not_searched_2"
+    )));
 }
 
 /// `_` in the place of a positional binder of an erased callee asks the
 /// same, for a `ghost type` over a value.
 #[test]
 fn a_hole_in_the_place_of_a_proposition_is_answered_the_same_way() {
-    accepted(&with(
-        "\
-main = function (a: Natural, h: Holds(a)) -> Holds(a) {
-    weaken(_)
-};
-",
-    ));
+    accepted(&with(&lus_testkit::program!(
+        "a_hole_in_the_place_of_a_proposition_is_answered_the_same_way"
+    )));
 }
 
 /// A field of a tuple value that is a proposition is found as a binder is.
 #[test]
 fn a_field_left_out_of_a_tuple_value_is_answered_by_a_hypothesis() {
-    accepted(&with(
-        "\
-main = function (a: Natural, b: Natural, h: Fits(a, b), x: u64) -> (got: u64, fits: Fits(a, b)) {
-    (got = x)
-};
-",
-    ));
+    accepted(&with(&lus_testkit::program!(
+        "a_field_left_out_of_a_tuple_value_is_answered_by_a_hypothesis"
+    )));
 }
 
 /// An order is a goal form: section 3 decides it from the hypotheses, and
 /// the search is not asked.
 #[test]
 fn a_goal_form_is_decided_and_not_searched() {
-    accepted(&with(
-        "\
-external below: function (a: Natural, b: Natural, less_or_equal: a <= b, x: u64) -> u64;
-main = function (a: Natural, b: Natural, c: Natural, ab: a <= b, bc: b <= c, x: u64) -> u64 {
-    below(x, a = a, b = c)
-};
-",
-    ));
+    accepted(&with(&lus_testkit::program!(
+        "a_goal_form_is_decided_and_not_searched"
+    )));
 }

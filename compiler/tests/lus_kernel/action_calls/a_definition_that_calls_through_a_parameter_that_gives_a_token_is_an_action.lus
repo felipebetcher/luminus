@@ -1,0 +1,9 @@
+Tok = tracked type { Tok };
+apply = function (
+    n: u64,
+    make: function (n: u64) -> (n: u64, tok: Tok),
+    take: function (n: u64, tok: Tok) -> u64,
+) -> u64 {
+    (n = m, tok = t) = make(n);
+    take(n = m, tok = t)
+};

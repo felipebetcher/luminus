@@ -25,15 +25,6 @@ use lus_elab::{check, infer};
 use lus_syntax::ast::{ExprId, Stmt};
 use lus_syntax::intern::Symbol;
 
-/// The functions the definitions below call: `id` has an implicit argument,
-/// which each call leaves to an unknown, and `first`, an erased callee, a
-/// positional one, which a
-/// `_` can stand for.
-const FUNCTIONS: &str = "\
-public id = function (T: Type, x: T) -> T { x };
-public first = ghost function (T: Type, n: Natural) -> Natural { n };
-";
-
 /// The names of the constructors of `Natural` and `Unit`, which nothing of the
 /// source writes, so they are put in the interner before the run.
 struct Ctors {
@@ -243,8 +234,8 @@ fn type_named<'r>(ctx: &mut Ctx<'_, 'r>, session: &Session, name: &str) -> Value
 
 #[test]
 fn a_definition_elaborated_twice_from_one_checkpoint_gives_the_same_core() {
-    let (session, ctors) = session(&format!(
-        "{FUNCTIONS}public two = function (n: Natural) -> Natural {{ id(x = .successor(id(x = .successor(n)))) }};\n"
+    let (session, ctors) = session(&lus_testkit::program!(
+        "a_definition_elaborated_twice_from_one_checkpoint_gives_the_same_core"
     ));
     let mut run = elaborated(&session, &ctors);
     assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
@@ -276,8 +267,8 @@ fn a_definition_elaborated_twice_from_one_checkpoint_gives_the_same_core() {
 
 #[test]
 fn an_error_of_the_first_attempt_is_gone_after_the_rewind() {
-    let (session, ctors) = session(&format!(
-        "{FUNCTIONS}public two: Natural = id(x = .successor(.zero));\n"
+    let (session, ctors) = session(&lus_testkit::program!(
+        "an_error_of_the_first_attempt_is_gone_after_the_rewind"
     ));
     let mut run = elaborated(&session, &ctors);
     assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
@@ -312,11 +303,8 @@ fn an_error_of_the_first_attempt_is_gone_after_the_rewind() {
 
 #[test]
 fn a_definition_after_a_rewind_finds_no_trace_of_the_one_before() {
-    let (session, ctors) = session(&format!(
-        "{FUNCTIONS}\
-public bad: Natural = first(_, id(x = .zero));
-public good: Natural = id(x = .successor(.zero));
-"
+    let (session, ctors) = session(&lus_testkit::program!(
+        "a_definition_after_a_rewind_finds_no_trace_of_the_one_before"
     ));
     let mut run = elaborated(&session, &ctors);
     // `bad` leaves the `_` of its type argument open: its one error.
@@ -362,8 +350,8 @@ public good: Natural = id(x = .successor(.zero));
 
 #[test]
 fn a_rewind_takes_back_a_global_and_the_type_given_to_an_older_one() {
-    let (session, ctors) = session(&format!(
-        "{FUNCTIONS}public two: Natural = id(x = .successor(.zero));\n"
+    let (session, ctors) = session(&lus_testkit::program!(
+        "a_rewind_takes_back_a_global_and_the_type_given_to_an_older_one"
     ));
     let mut run = elaborated(&session, &ctors);
     assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
@@ -398,8 +386,8 @@ fn a_rewind_takes_back_a_global_and_the_type_given_to_an_older_one() {
 
 #[test]
 fn a_rewind_puts_back_the_equations_that_waited_and_the_unknowns_they_solved() {
-    let (session, ctors) = session(&format!(
-        "{FUNCTIONS}public step = function (n: Natural) -> Natural {{ .successor(n) }};\n"
+    let (session, ctors) = session(&lus_testkit::program!(
+        "a_rewind_puts_back_the_equations_that_waited_and_the_unknowns_they_solved"
     ));
     let mut run = elaborated(&session, &ctors);
     assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
@@ -448,8 +436,8 @@ fn a_rewind_puts_back_the_equations_that_waited_and_the_unknowns_they_solved() {
 /// solution of the unknown back, and what was read with it.
 #[test]
 fn a_rewind_forgets_what_the_search_read_of_a_token_after_the_checkpoint() {
-    let (session, ctors) = session(&format!(
-        "{FUNCTIONS}public step = function (n: Natural) -> Natural {{ .successor(n) }};\n"
+    let (session, ctors) = session(&lus_testkit::program!(
+        "a_rewind_forgets_what_the_search_read_of_a_token_after_the_checkpoint"
     ));
     let mut run = elaborated(&session, &ctors);
     assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());

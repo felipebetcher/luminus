@@ -1,0 +1,13 @@
+(Pointer, Part, Access, Frozen) = std.memory;
+public external Host: tracked Type;
+public external Text: free Type;
+public external puts: function (
+    host: Host,
+    text: Pointer(Text),
+    bytes: ghost Text,
+    part: Part,
+    read: Access(text, bytes, part),
+) -> (host, read);
+public external named: function (text: Pointer(Text), bytes: ghost Text, frozen: Frozen(text, bytes)) -> u64;
+public external Thread: linear Type;
+public external join: function (thread: Thread) -> u64;

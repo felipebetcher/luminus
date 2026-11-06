@@ -1,0 +1,1 @@
+external bad: ghost (items: ArrayList(Natural, count), count: Natural);

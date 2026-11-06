@@ -1,0 +1,9 @@
+public stall = function (limit: u64) -> u64 {
+    loop (i: u64 = 0) {
+        j = i;
+        .Yes(proof = below) = j < limit else {
+            .No { j }
+        };
+        self(i)
+    }
+};

@@ -1,0 +1,32 @@
+pick = function (x: u64, n: constant u64) -> u64 {
+    match constant { n == 1 } {
+        .Yes { x }
+        .No { 0 }
+    }
+};
+public both = function (y: u64) -> u64 {
+    a = pick(x = y, n = 1);
+    b = pick(x = y, n = 2);
+    match a == b {
+        .Yes { a }
+        .No { b }
+    }
+};
+public Runner = free type {
+    public Runner(run: function (x: u64, n: constant u64) -> u64),
+};
+public runner: Runner = .Runner(run = pick);
+public through = function (y: u64, r: constant Runner = runner) -> u64 {
+    r.run(x = y, n = 2)
+};
+public direct = function (y: u64) -> u64 { through(y) };
+public Pick = function (n: constant u64, y: u64) -> u64;
+public erased = function (x: u64, f: ghost Pick) -> u64 { x };
+public lambda = function (x: u64) -> u64 {
+    erased(x, f = function (n: constant u64, y: u64) -> u64 { y })
+};
+first = function (n: constant u64) -> constant u64 {
+    plus = function (m: constant u64, k: u64) -> u64 { m };
+    plus(k = n, m = n)
+};
+public three: u64 = constant first(n = 3);

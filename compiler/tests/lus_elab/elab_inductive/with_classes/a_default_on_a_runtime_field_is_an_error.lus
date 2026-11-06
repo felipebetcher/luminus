@@ -1,0 +1,2 @@
+Natural = type { Zero, Successor(predecessor: Self) };
+Box = type { Box(h: Heap, n: Natural = .Zero) };

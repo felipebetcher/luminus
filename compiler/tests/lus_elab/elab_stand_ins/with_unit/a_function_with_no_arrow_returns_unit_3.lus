@@ -1,0 +1,2 @@
+P = type { public p };
+f = function (x: P) { x };

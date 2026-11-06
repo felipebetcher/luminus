@@ -1,0 +1,4 @@
+
+fam = function (F: function (x: u64) -> Type, n: u64) -> u64 {
+    n
+};

@@ -1,0 +1,12 @@
+public Mark = tracked type { Mark };
+
+pass = tracked function (mark: Mark) -> (mark: Mark) { (mark) };
+
+public f = function (a: u64, mark: Mark) -> (got: u64, mark: Mark) {
+    got: u64 = loop (i: u64 = and(a, b = 1).result) {
+        .Yes = i < 3 else { .No { i } };
+        pass(mark = mark);
+        self(i = i + 1)
+    };
+    (got)
+};

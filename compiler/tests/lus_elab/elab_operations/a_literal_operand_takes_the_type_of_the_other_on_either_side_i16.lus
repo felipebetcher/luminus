@@ -1,0 +1,2 @@
+public right = function (a: i16) -> i16 { and(a, b = 3).result };
+public left = function (a: i16) -> i16 { and(a = 3, b = a).result };

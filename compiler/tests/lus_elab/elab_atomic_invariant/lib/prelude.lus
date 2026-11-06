@@ -1,0 +1,7 @@
+public Natural = type { public Zero, public Successor(predecessor: Self) };
+public Unit = ghost type { public Unit };
+public Equal = type (T: Type = _, left: T, right: T) {
+    public Reflexivity: Self(left, left),
+};
+public Flag = free type { public Yes, public No };
+public List = ghost type (T: Type) { public Nil, public Prepend(head: T, tail: Self(T)) };

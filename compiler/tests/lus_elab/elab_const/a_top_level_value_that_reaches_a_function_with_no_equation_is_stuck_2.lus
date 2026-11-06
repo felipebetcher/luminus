@@ -1,0 +1,3 @@
+public external plain: function (x: u64) -> u64;
+public f = function (x: u64) -> u64 { plain(x) };
+public g: function (x: u64) -> u64 = f;

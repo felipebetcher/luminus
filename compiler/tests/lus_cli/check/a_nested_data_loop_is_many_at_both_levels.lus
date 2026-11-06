@@ -1,0 +1,14 @@
+public nested = function (start: u64) -> u64 {
+    loop outer(i: u64 = 0, kept: u64 = start) {
+        .Yes(proof = going) = i < 4 else {
+            .No { kept }
+        };
+        found: u64 = loop (j: u64 = 0, seen: u64 = i) {
+            .Yes(proof = more) = j < 4 else {
+                .No { seen }
+            };
+            self(j = j + 1, seen = j)
+        };
+        outer(i = i + 1, kept = found)
+    }
+};

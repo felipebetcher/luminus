@@ -1,0 +1,1 @@
+public f = function (y: u8) -> u8 { pick(a = 256, b = y) };

@@ -1,0 +1,3 @@
+public scan = function (input: u64, n: constant u64) -> u64 { input };
+public good = function (x: u64) -> u64 { scan(input = x, n = 8) };
+public bad = function (x: u64) -> u64 { scan(input = x, n = x) };

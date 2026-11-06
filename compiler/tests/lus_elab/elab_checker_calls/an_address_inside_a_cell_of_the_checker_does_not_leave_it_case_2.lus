@@ -1,0 +1,10 @@
+(Pointer) = std.memory;
+Point = type { Point(x: u64, y: u64) };
+
+leak = function () -> constant Pointer(u64) {
+    cells: Array(u64, 2) = [1, 2];
+    point: Point = .Point(x = 1, y = 2);
+    point.y.pointer
+};
+
+address = leak();

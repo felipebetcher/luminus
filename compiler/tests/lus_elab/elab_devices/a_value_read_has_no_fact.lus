@@ -1,0 +1,10 @@
+memory = std.memory;
+(Pointer, Part, Access) = std.memory;
+(Host, Text, puts) = std.effects;
+device = std.device;
+(Device) = std.device;
+public external UART0: Pointer(u64);
+public zero = function (held: Device(UART0)) -> (x: u64, zero: natural(x) == 0, held) {
+    got = device.read(at = UART0).got;
+    (x = got)
+};

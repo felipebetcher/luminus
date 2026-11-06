@@ -1,0 +1,7 @@
+bump = function (n: constant u64) -> constant u64 {
+    cell: u64 = n;
+    mutable cell = xor(a = cell, b = 1).result;
+    cell
+};
+
+next = bump(n = 6);

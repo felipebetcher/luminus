@@ -1,0 +1,6 @@
+g = function (a: Natural, b: Natural, c: Natural, d: Natural) -> Natural {
+    p: (l: (x: Natural, y: Natural), r: (x: Natural, y: Natural)) = ((a, b), (c, d));
+    match p {
+        ((q, r), (s, t)) { s }
+    }
+};

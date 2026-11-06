@@ -1,0 +1,8 @@
+external some: function (T: Type = _, n: Natural = _) -> ArrayList(T, n);
+f = function (T: Type) -> Natural {
+    v: ArrayList(T, _) = some();
+    match v {
+        .Nil { 0 }
+        .Prepend(head, tail) { 1 }
+    }
+};

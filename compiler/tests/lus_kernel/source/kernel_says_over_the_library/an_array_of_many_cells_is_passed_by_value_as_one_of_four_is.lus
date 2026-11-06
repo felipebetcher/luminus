@@ -1,0 +1,11 @@
+(Host, exit, Exited) = std.effects;
+keep = function (xs: Array(u64, 100000)) -> Array(u64, 100000) {
+    xs
+};
+main = function (host: Host(.Nil)) -> Exited {
+    inputs: Array(u64, 2) = [1, 2];
+    i = inputs[0];
+    xs: Array(u64, 100000) = [1; 100000];
+    ys = keep(xs);
+    exit(status = i)
+};

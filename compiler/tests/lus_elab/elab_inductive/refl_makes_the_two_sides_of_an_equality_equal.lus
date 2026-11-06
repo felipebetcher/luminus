@@ -1,0 +1,1 @@
+public p: Equal(.Successor(.Zero), .Successor(.Zero), T = Natural) = .Reflexivity;

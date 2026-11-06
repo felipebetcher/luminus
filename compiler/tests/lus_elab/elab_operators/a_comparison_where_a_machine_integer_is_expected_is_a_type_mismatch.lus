@@ -1,0 +1,4 @@
+public bad = function (a: u64, b: u64) -> u64 {
+    answer = a < b;
+    answer
+};

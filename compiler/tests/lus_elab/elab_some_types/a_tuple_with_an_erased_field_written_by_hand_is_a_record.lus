@@ -1,0 +1,9 @@
+memory = std.memory;
+(Pointer, Part, Access, Region, heap, at_cell) = std.memory;
+(Shelf, Keeper, Rack, Seen, Tagged, Pool, Stack, Pair, Wrap, stir, odd) = std.shelf;
+public Point = type { public Point(x: u64, y: u64) };
+public demo = function (p: Pointer((k: ghost u64, v: Point))) -> u64 {
+    whole: Pointer(Point) = p.v.pointer;
+    second: Pointer(u64) = p.v.y.pointer;
+    0
+};

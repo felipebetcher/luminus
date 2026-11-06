@@ -1,0 +1,13 @@
+(Pointer) = std.memory;
+
+Pair = type { Pair(left: u64, right: u64) };
+pair: Pair = .Pair(left = 1, right = 2);
+table: Array(u64, 2) = [1, 2];
+
+whole = function () -> constant Pointer(Array(u64, 2)) { table.pointer };
+second = function () -> constant Pointer(u64) { table[1].pointer };
+right = function () -> constant Pointer(u64) { pair.right.pointer };
+
+a = whole();
+b = second();
+c = right();

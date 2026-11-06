@@ -1,0 +1,17 @@
+(Pointer, Access) = std.memory;
+OperationKind = free type { Read, Spawn };
+SpawnOperation: Type;
+ReadOperation = type { Read(count: u64) };
+ReadMail = type { Asked(operation: ReadOperation), Replied(count: u64) };
+SpawnMail = type { Asked(operation: SpawnOperation), Replied(seat: u64) };
+MailOf = function (kind: OperationKind) -> Type {
+    match kind {
+        .Read { ReadMail }
+        .Spawn { SpawnMail }
+    }
+};
+Stepped = type {
+    Ended(value: u64),
+    Wait(kind: OperationKind, box: Pointer(MailOf(kind)), access: Access(box, .Uninitialized)),
+};
+SpawnOperation = type { Spawn(first: Stepped) };

@@ -1,0 +1,2 @@
+public n: Natural = 3;
+public external bad: n;

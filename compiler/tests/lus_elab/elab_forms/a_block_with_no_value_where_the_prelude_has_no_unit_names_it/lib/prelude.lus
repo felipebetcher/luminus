@@ -1,0 +1,1 @@
+public Natural = type { public Zero };

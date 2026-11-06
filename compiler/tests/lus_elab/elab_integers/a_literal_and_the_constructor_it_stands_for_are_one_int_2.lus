@@ -1,0 +1,2 @@
+public Same = type (x: Integer, y: Integer) { public Reflexivity: Self(x, x) };
+public apart: Same(-1, 1) = .Reflexivity;

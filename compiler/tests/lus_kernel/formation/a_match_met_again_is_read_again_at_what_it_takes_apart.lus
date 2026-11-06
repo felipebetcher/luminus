@@ -1,0 +1,8 @@
+(Event, Host) = std.effects;
+Swap = function (n: Natural, T: tracked Type) -> tracked Type {
+    match n {
+        .Zero { T }
+        .Successor(k) { self(k, Host(.Nil)) }
+    }
+};
+probe = function (n: Natural) -> tracked Type { Swap(n, Unit) };

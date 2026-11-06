@@ -1,0 +1,1 @@
+public bad = function (y: u16) -> u32 { y };

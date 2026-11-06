@@ -1,0 +1,6 @@
+f = ghost function (m: Natural = _, n: Natural = _, less_or_equal: m <= n) -> Natural {
+    match less_or_equal {
+.LessOrEqualReflexive { .Zero }
+.LessOrEqualStep(rest) { .Zero }
+    }
+};

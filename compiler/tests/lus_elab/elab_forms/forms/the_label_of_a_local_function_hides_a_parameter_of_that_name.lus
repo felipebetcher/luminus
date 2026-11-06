@@ -1,0 +1,4 @@
+public g = function (x: u64) -> u64 {
+    h = function h(h: u64) -> u64 { h(h = x) };
+    x
+};

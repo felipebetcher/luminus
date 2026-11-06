@@ -1,0 +1,8 @@
+x = match cell.pointer {
+    .Some(value = p) { p.dereference }
+    .Prepend(_, _) as whole { first(whole) }
+    (a, b as c) { c }
+    .Yes() { 1 }
+    other { 0 }
+};
+y = match absurd { };

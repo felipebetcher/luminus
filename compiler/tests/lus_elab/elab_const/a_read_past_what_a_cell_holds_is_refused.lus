@@ -1,0 +1,7 @@
+(Pointer) = std.memory;
+f = function () -> constant u64 {
+    cells: Array(u64, 4) = [1, 2, 3, 4];
+    v = cells[4];
+    v
+};
+k = f();

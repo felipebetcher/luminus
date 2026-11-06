@@ -1,0 +1,11 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+probe = function (g: function (x: u64) -> u64) -> u64 {
+    p: (left: u64, right: u64) = match g(x = 0) == 1 {
+        .Yes { a = g(x = 1); (left = a, right = a) }
+        .No { (left = 0, right = 0) }
+    };
+    same: p == p = .Reflexivity;
+    p.left
+};

@@ -1,0 +1,9 @@
+memory = std.memory;
+(Pointer, Part, Access, Region, heap, at_cell) = std.memory;
+(Shelf, Keeper, Rack, Seen, Tagged, Pool, Stack, Pair, Wrap, stir, odd) = std.shelf;
+public twice = function (id: Region, K: constant Keeper(id), state: K.State, x: u64)
+    -> (state, got: u64) {
+    (got = once) = stir(x, K = K);
+    (got = again) = stir(x = once, K = K);
+    (got = again)
+};

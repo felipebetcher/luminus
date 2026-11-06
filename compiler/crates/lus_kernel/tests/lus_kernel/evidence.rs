@@ -1370,25 +1370,13 @@ fn over_the_library<T: Send>(
 
 #[test]
 fn a_hole_of_function_type_is_checked_with_the_certificate_the_checker_stores() {
-    let with_h = "\
-use_it = function (a: Natural, b: Natural, f: function (c: Natural) -> a <= a + c, x: u64) -> u64 {
-    0
-};
-
-public probe = function (a: Natural, b: Natural, h: a <= b, x: u64) -> u64 {
-    use_it(x, a = a, b = b)
-};
-";
+    let with_h = &lus_testkit::program!(
+        "a_hole_of_function_type_is_checked_with_the_certificate_the_checker_stores"
+    );
     assert_eq!(through_the_checker("function-hole", with_h), Ok(()));
-    let alone = "\
-use_it = function (a: Natural, b: Natural, f: function (c: Natural) -> a <= a + c, x: u64) -> u64 {
-    0
-};
-
-public probe = function (a: Natural, b: Natural, x: u64) -> u64 {
-    use_it(x, a = a, b = b)
-};
-";
+    let alone = &lus_testkit::program!(
+        "a_hole_of_function_type_is_checked_with_the_certificate_the_checker_stores_2"
+    );
     assert_eq!(through_the_checker("function-hole-alone", alone), Ok(()));
 }
 
@@ -1397,23 +1385,7 @@ fn every_atom_whose_normal_form_is_nat_is_bounded() {
     // `len_nat(x)` computes to `natural(x)`, so it is below `2^64` as `natural(x)`
     // is (`lang.md` 3.1, "Built in"). In `met_twice` the atom is met first
     // as `len_nat(x)`, in the hypothesis, and then as `natural(x)`.
-    let text = "\
-needlt = function (m: Natural, n: Natural, p: m < n, x: u64) -> u64 {
-    0
-};
-
-public len_nat = function (x: u64) -> Natural {
-    x
-};
-
-public through_a_definition = function (x: u64) -> u64 {
-    needlt(x, m = len_nat(x), n = pow2(64))
-};
-
-public met_twice = function (x: u64, h: len_nat(x) <= len_nat(x)) -> u64 {
-    needlt(x, m = x, n = pow2(64))
-};
-";
+    let text = &lus_testkit::program!("every_atom_whose_normal_form_is_nat_is_bounded");
     assert_eq!(through_the_checker("natural-bound", text), Ok(()));
 }
 
@@ -1422,19 +1394,7 @@ fn a_hole_under_a_match_on_a_recursive_call_is_checked() {
     // The hole reads the hypothesis `Equal(Natural, self(k), .Successor(j))` of its
     // branch; the call there is no call of the recursion (`lang.md` 2.6,
     // 2.8).
-    let text = "\
-g = function (n: Natural) -> Natural {
-    match n {
-        .Zero { 0 }
-        .Successor(k) {
-            match self(k) {
-                .Zero { 1 }
-                .Successor(j) { fact: j < j + 1 = _; j }
-            }
-        }
-    }
-};
-";
+    let text = &lus_testkit::program!("a_hole_under_a_match_on_a_recursive_call_is_checked");
     assert_eq!(through_the_checker("hole-under-self", text), Ok(()));
 }
 
@@ -1443,15 +1403,9 @@ fn a_product_of_a_succ_is_read_through_its_definition_by_both_checkers() {
     // No rule of 3.1 reads `natural_product(.Successor(k1), s)`, and conversion reduces it:
     // it is `natural_sum(s, natural_product(k1, s))` (`lang.md` 3.1). So `room` alone gives the
     // goal, and the step holds with no hypothesis.
-    let text = "\
-public f = function (k1: Natural, s: Natural, at: Natural, n: Natural, room: at + .Successor(k1) * s <= n) -> at + s <= n {
-    _
-};
-
-public step = function (k1: Natural, s: Natural) -> .Successor(k1) * s == s + k1 * s {
-    _
-};
-";
+    let text = &lus_testkit::program!(
+        "a_product_of_a_succ_is_read_through_its_definition_by_both_checkers"
+    );
     assert_eq!(through_the_checker("product-step", text), Ok(()));
 }
 
@@ -1460,19 +1414,8 @@ fn pow2_of_a_succ_is_read_through_its_definition_by_both_checkers() {
     // `power_of_two(w)` is a closed number at a closed `w`. At `.Successor(k)` no rule
     // reads it and conversion reduces it to the sum of two `power_of_two(k)`
     // (`lang.md` 3.1), as a side of its own or inside a `.Successor`.
-    let text = "\
-public twice = function (k: Natural) -> pow2(.Successor(k)) == pow2(k) + pow2(k) {
-    _
-};
-
-public under_succ = function (k: Natural, n: Natural, h: pow2(.Successor(k)) < n) -> .Successor(pow2(k) + pow2(k)) <= n {
-    _
-};
-
-public closed = function (n: Natural, h: pow2(2 + 1) <= n) -> 8 <= n {
-    _
-};
-";
+    let text =
+        &lus_testkit::program!("pow2_of_a_succ_is_read_through_its_definition_by_both_checkers");
     assert_eq!(through_the_checker("pow2-step", text), Ok(()));
 }
 
@@ -1485,23 +1428,6 @@ fn the_kernel_reads_a_named_function_no_rule_fits_through_its_definition_until_i
     // `n - x >= 0` from `h`, and `x - n - 1 >= 0` from the negated goal.
     // `natural_product(.Successor(k), s)` is `natural_sum(s, natural_product(k, s))`: `s`, the atom `natural_product(k, s)`
     // and `n`. `power_of_two(.Successor(k))` is twice the atom `power_of_two(k)`, then `n`.
-    let text = "\
-public open_product = function (a: Natural, b: Natural, n: Natural, h: a * b <= n) -> a * b <= n {
-    _
-};
-
-public open_power = function (w: Natural, n: Natural, h: pow2(w) <= n) -> pow2(w) <= n {
-    _
-};
-
-public product = function (k: Natural, s: Natural, n: Natural, h: .Successor(k) * s <= n) -> .Successor(k) * s <= n {
-    _
-};
-
-public power = function (k: Natural, n: Natural, h: pow2(.Successor(k)) <= n) -> pow2(.Successor(k)) <= n {
-    _
-};
-";
     let atom_and_n = Problem {
         unknowns: 2,
         facts: vec![
@@ -1532,7 +1458,13 @@ public power = function (k: Natural, n: Natural, h: pow2(.Successor(k)) <= n) ->
         ("product", &sum),
         ("power", &twice),
     ] {
-        let read = kernel_readings("named-step", text, definition);
+        let read = kernel_readings(
+            "named-step",
+            &lus_testkit::program!(&format!(
+                "the_kernel_reads_a_named_function_no_rule_fits_through_its_definition_until_it_is_stuck_{definition}"
+            )),
+            definition,
+        );
         assert_eq!(read, vec![Some(problem.clone())], "{definition}");
     }
 }
@@ -1543,15 +1475,9 @@ fn a_call_no_rule_reads_is_read_through_its_definition_by_both_checkers() {
     // constructor (`lang.md` 3.1): `floored_quotient` by zero and by a term that
     // is no literal, `length` of a `.Prepend`, `modulo` of a `.Negative`, `natural_product` of
     // a `.Successor`, and `natural_total_remainder` by a `.Successor`.
-    let text = "\
-(Natural, Integer, Equal, IntegerLessOrEqual, List, length, natural_product, rem, int_floor, int_mod, div) = std.prelude;
-public a = function (y: Natural) -> int_floor(.NonNeg(y), 0) == 0 { _ };
-public b = function (y: Natural, m: Natural) -> int_floor(.NonNeg(y), .Successor(m)) == .NonNeg(div(y, .Successor(m))) { _ };
-public c = function (x: u64, l: List(u64)) -> length(l) < length(.Prepend(x, l)) { _ };
-public d = function (p: Natural, m: Natural) -> int_mod(.Neg(p), m) <= m { _ };
-public e = function (a: Natural, b: Natural) -> b <= .Successor(a) * b { _ };
-public f = function (a: Natural, m: Natural) -> rem(a, .Successor(m)) < .Successor(m) { _ };
-";
+    let text = &lus_testkit::program!(
+        "a_call_no_rule_reads_is_read_through_its_definition_by_both_checkers"
+    );
     assert_eq!(through_the_checker("through-definition", text), Ok(()));
 }
 

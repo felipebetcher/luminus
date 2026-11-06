@@ -1,0 +1,23 @@
+steps = function (start: u64, small: natural(start) < 1000) -> u64 {
+    p1: natural(start) < 1001 = _;
+    p2: natural(start) < 1002 = _;
+    p3: natural(start) < 1003 = _;
+    p4: natural(start) < 1004 = _;
+    p5: natural(start) < 1005 = _;
+    p6: natural(start) < 1006 = _;
+    p7: natural(start) < 1007 = _;
+    p8: natural(start) < 1008 = _;
+    p9: natural(start) < 1009 = _;
+    p10: natural(start) < 1010 = _;
+    p11: natural(start) < 1011 = _;
+    p12: natural(start) < 1012 = _;
+    p13: natural(start) < 1013 = _;
+    p14: natural(start) < 1014 = _;
+    p15: natural(start) < 1015 = _;
+    p16: natural(start) < 1016 = _;
+    p17: natural(start) < 1017 = _;
+    p18: natural(start) < 1018 = _;
+    p19: natural(start) < 1019 = _;
+    p20: natural(start) < 1020 = _;
+    start
+};

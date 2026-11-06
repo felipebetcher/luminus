@@ -1,0 +1,7 @@
+(Event, Host) = std.effects;
+(ThreadId, Bound) = std.invariant;
+Keep = tracked type (thread: ThreadId, bound: Bound) {
+    Keep(m: Unit, t: thread == thread, b: bound == bound),
+};
+public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+};

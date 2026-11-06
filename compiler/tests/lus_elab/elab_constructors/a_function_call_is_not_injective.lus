@@ -1,0 +1,4 @@
+external f: function (x: u64) -> Option(u64);
+main = function (a: u64 = _, b: u64 = _, h: f(x = a) == f(x = b)) -> a == b {
+    _
+};

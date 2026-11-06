@@ -1,0 +1,8 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public external Tok: tracked Type;
+public Pair = type { Pair(n: linear u64, t: Tok) };
+tracks = tracked function (k: linear u64, t: Tok) -> (k, p: Pair) {
+    (k, p = .Pair(n = k, t = t))
+};

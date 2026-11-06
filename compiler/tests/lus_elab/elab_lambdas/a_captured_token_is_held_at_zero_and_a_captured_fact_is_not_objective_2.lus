@@ -1,0 +1,8 @@
+(Natural, Equal, Objective) = std.prelude;
+(u64, natural_sum) = std.machine;
+(View, Token, Fact, In, ViewLe, At, at_elimination, at_step) = std.atomic;
+(Inside, family, apply, run, lemma, Sealed, Open) = std.atomic;
+Mixed = tracked type (v: View) { public Mixed(token: Token, seen: In(v)) };
+fact = function (v: View = _, m: ghost Mixed(v) = _) -> (f: function (p: m == m) -> Unit) {
+    (f = function (p: m == m) { .Unit })
+};

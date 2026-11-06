@@ -1,0 +1,3 @@
+public good = function (a: u64, ok: a + a <= a) -> u64 {
+    a
+};

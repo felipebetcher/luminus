@@ -19,22 +19,6 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
     refused(FILE, name, code, text)
 }
 
-/// A record that holds a block as `ArrayList` of `array_list.lus` does: the items, full,
-/// then `capacity - count` empty cells.
-const STACK: &str = "\
-public Stack = type (T: linear Type = _, items: List(T)) {
-    Stack(
-        count: u64,
-        capacity: u64,
-        buffer: Pointer(Array(T, capacity)),
-        length_ok: count == length(items),
-        capacity_ok: natural(count) <= natural(capacity),
-        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; sub(capacity, count)])),
-        allocation: Allocation(buffer),
-    ),
-};
-";
-
 /// The `length` of an `append` is an atom to 3.1 as it is written. The
 /// steps bring it to the sum of the two lengths, the `length` of a
 /// `contents` to the length of its items and the `length` of a repeat to
@@ -44,12 +28,7 @@ public Stack = type (T: linear Type = _, items: List(T)) {
 fn a_goal_of_arithmetic_reads_the_length_of_a_content_by_the_steps() {
     let out = passes(
         "a_goal_of_arithmetic_reads_the_length_of_a_content_by_the_steps",
-        "public fits = function (T: Type = _, items: List(T), count: u64 = _, capacity: u64, bigger: u64,\n\
-         \x20                    length_ok: count == length(items), capacity_ok: natural(count) <= natural(capacity),\n\
-         \x20                    more: natural(capacity) < natural(bigger))\n\
-         \x20   -> (kept: take(bigger, append(contents(items), [.Uninitialized; sub(capacity, count)])) == append(contents(items), [.Uninitialized; sub(capacity, count)])) {\n\
-         \x20   (kept = take_past_end_is_whole_list(_, list = append(contents(items), [.Uninitialized; sub(capacity, count)]), n = bigger))\n\
-         };\n",
+        &lus_testkit::program!("a_goal_of_arithmetic_reads_the_length_of_a_content_by_the_steps"),
         &[],
     );
     assert!(
@@ -66,12 +45,7 @@ fn a_length_of_a_content_that_the_facts_do_not_bound_is_refused() {
     let out = fails(
         "a_length_of_a_content_that_the_facts_do_not_bound_is_refused",
         "LUS3001",
-        "public fits = function (T: Type = _, items: List(T), count: u64 = _, capacity: u64, bigger: u64,\n\
-         \x20                    length_ok: count == length(items), capacity_ok: natural(count) <= natural(capacity),\n\
-         \x20                    more: natural(count) < natural(bigger))\n\
-         \x20   -> (kept: take(bigger, append(contents(items), [.Uninitialized; sub(capacity, count)])) == append(contents(items), [.Uninitialized; sub(capacity, count)])) {\n\
-         \x20   (kept = take_past_end_is_whole_list(_, list = append(contents(items), [.Uninitialized; sub(capacity, count)]), n = bigger))\n\
-         };\n",
+        &lus_testkit::program!("a_length_of_a_content_that_the_facts_do_not_bound_is_refused"),
     );
     assert!(out.text.contains("counterexample"), "{}", out.text);
     assert!(out.text.contains("natural(capacity) = "), "{}", out.text);
@@ -85,12 +59,7 @@ fn a_length_of_a_content_that_the_facts_do_not_bound_is_refused() {
 fn a_store_past_the_items_finds_the_cell_empty_by_the_steps() {
     let out = passes(
         "a_store_past_the_items_finds_the_cell_empty_by_the_steps",
-        "public put = function (T: linear Type, items: List(T), spare: Natural, buffer: Pointer(Array(T, length(items) + spare)),\n\
-         \x20                   access: Access(buffer, append(contents(items), [.Uninitialized; spare])),\n\
-         \x20                   i: u64, at_end: i == length(items), room: 0 < spare, item: T)\n\
-         \x20   -> (access: Access(buffer, update(append(contents(items), [.Uninitialized; spare]), i, .Initialized(item)))) {\n\
-         \x20   mutable buffer[i] = item;\n\
-         };\n",
+        &lus_testkit::program!("a_store_past_the_items_finds_the_cell_empty_by_the_steps"),
         &[],
     );
     assert!(
@@ -113,12 +82,7 @@ fn a_store_at_an_index_not_known_past_the_items_is_refused() {
     let out = fails(
         "a_store_at_an_index_not_known_past_the_items_is_refused",
         "LUS3002",
-        "public put = function (T: linear Type, items: List(T), spare: Natural, buffer: Pointer(Array(T, length(items) + spare)),\n\
-         \x20                   access: Access(buffer, append(contents(items), [.Uninitialized; spare])),\n\
-         \x20                   i: u64, inside: i < length(items) + spare, item: T)\n\
-         \x20   -> (access: Access(buffer, update(append(contents(items), [.Uninitialized; spare]), i, .Initialized(item)))) {\n\
-         \x20   mutable buffer[i] = item;\n\
-         };\n",
+        &lus_testkit::program!("a_store_at_an_index_not_known_past_the_items_is_refused"),
     );
     assert!(
         out.text.contains("equal to `Uninitialized`"),
@@ -137,16 +101,11 @@ fn a_store_at_an_index_not_known_past_the_items_is_refused() {
 /// (`lang.md` 2.10).
 #[test]
 fn the_block_of_an_empty_record_is_as_many_empty_cells_as_it_has() {
-    let text = format!(
-        "{STACK}\
-         public end = function (T: linear Type, state: Heap, stack: Stack(.Nil, T = T)) -> (state) {{\n\
-         \x20   .Stack(buffer) = stack;\n\
-         \x20   memory.deallocate_array(at = buffer);\n\
-         }};\n"
-    );
+    let text =
+        &lus_testkit::program!("the_block_of_an_empty_record_is_as_many_empty_cells_as_it_has");
     let out = passes(
         "the_block_of_an_empty_record_is_as_many_empty_cells_as_it_has",
-        &text,
+        text,
         &[],
     );
     assert!(
@@ -164,12 +123,7 @@ fn the_block_of_an_empty_record_is_as_many_empty_cells_as_it_has() {
 fn an_access_written_as_an_argument_is_cast_over_the_array() {
     let out = passes(
         "an_access_written_as_an_argument_is_cast_over_the_array",
-        "public end = function (T: linear Type, state: Heap, capacity: u64, count: u64, none: natural(count) == 0,\n\
-         \x20                   buffer: Pointer(Array(T, capacity)),\n\
-         \x20                   access: Access(buffer, [.Uninitialized; sub(capacity, count)]), allocation: Allocation(buffer))\n\
-         \x20   -> (state) {\n\
-         \x20   memory.deallocate_array(at = buffer, access = access);\n\
-         };\n",
+        &lus_testkit::program!("an_access_written_as_an_argument_is_cast_over_the_array"),
         &[],
     );
     assert!(
@@ -190,17 +144,11 @@ fn an_access_written_as_an_argument_is_cast_over_the_array() {
 /// not equal, and the error shows both (LUS3002).
 #[test]
 fn the_block_of_a_record_with_items_is_not_empty_cells() {
-    let text = format!(
-        "{STACK}\
-         public end = function (T: linear Type, state: Heap, items: List(T), stack: Stack(items, T = T)) -> (state) {{\n\
-         \x20   .Stack(buffer) = stack;\n\
-         \x20   memory.deallocate_array(at = buffer);\n\
-         }};\n"
-    );
+    let text = &lus_testkit::program!("the_block_of_a_record_with_items_is_not_empty_cells");
     let out = fails(
         "the_block_of_a_record_with_items_is_not_empty_cells",
         "LUS3002",
-        &text,
+        text,
     );
     assert!(out.text.contains("asks the cell to hold"), "{}", out.text);
 }
@@ -214,10 +162,9 @@ fn the_block_of_a_record_with_items_is_not_empty_cells() {
 fn two_contents_of_an_array_equal_cell_by_cell_are_equal_at_the_array() {
     let out = passes(
         "two_contents_of_an_array_equal_cell_by_cell_are_equal_at_the_array",
-        "same = function (a: u64, b: u64 = _, c: u64 = _, h: b == c)\n\
-         \x20   -> Equal([a, b], [a, c], T = Content(Array(u64, 2))) {\n\
-         \x20   _\n\
-         };\n",
+        &lus_testkit::program!(
+            "two_contents_of_an_array_equal_cell_by_cell_are_equal_at_the_array"
+        ),
         &[],
     );
     assert!(

@@ -1,0 +1,12 @@
+(View, In) = std.atomic;
+(Host) = std.effects;
+Fact = function (v: View) -> ghost Type { v == v };
+Real = function (v: View) -> ghost Type { In(v) };
+kept = function (rec: ghost (n: u64, host: Host(.Nil)))
+    -> { function (y: rec == rec) -> u64 { 0 } } == { function (y: rec == rec) -> u64 { 0 } } {
+    .Reflexivity
+};
+faced = function (v: View, rec: ghost (host: Host(.Nil), seen: Fact(v)))
+    -> { function (y: rec == rec) -> u64 { 0 } } == { function (y: rec == rec) -> u64 { 0 } } {
+    .Reflexivity
+};

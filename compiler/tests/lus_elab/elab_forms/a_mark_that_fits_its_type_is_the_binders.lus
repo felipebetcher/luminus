@@ -1,0 +1,1 @@
+external f: function (x: linear u64, y: ghost Heap, T: free Type, z: linear T) -> Natural;

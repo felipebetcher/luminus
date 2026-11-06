@@ -1,0 +1,1 @@
+public f = function (a: u64) -> u64 { k: constant u64 = 7; match a == 1 { .Yes { mutable k = 3; } .No { } }; k };

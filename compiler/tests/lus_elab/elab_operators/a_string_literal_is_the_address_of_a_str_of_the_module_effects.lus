@@ -1,0 +1,4 @@
+Text = std.effects.Text;
+Pointer = std.memory.Pointer;
+
+public greeting: Pointer(Text) = "hello";

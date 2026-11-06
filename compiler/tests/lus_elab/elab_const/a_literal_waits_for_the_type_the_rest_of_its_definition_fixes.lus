@@ -1,0 +1,4 @@
+public clamp = function (x: u64) -> u64 {
+    limit = constant { 4000 + 96 };
+    match x < limit { .Yes { x } .No { limit } }
+};

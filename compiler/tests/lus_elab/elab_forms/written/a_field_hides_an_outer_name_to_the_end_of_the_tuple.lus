@@ -1,0 +1,2 @@
+count: u64 = one;
+external sized: ghost (count: Natural = _, items: ArrayList(Natural, count));

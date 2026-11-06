@@ -1,0 +1,2 @@
+public less = function (a: u64, b: u64) -> Decision(natural(a) < natural(b)) { a < b };
+public same = function (a: u64, b: u64) -> Decision(a == b) { a == b };

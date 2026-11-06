@@ -1,0 +1,4 @@
+go = function (v: ArrayList(Natural, 3)) -> Natural {
+    mutable v.width = four;
+    v.count
+};

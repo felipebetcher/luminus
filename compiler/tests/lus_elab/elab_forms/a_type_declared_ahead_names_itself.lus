@@ -1,0 +1,2 @@
+T: linear Type;
+T = free type { A(x: Box(T)) };

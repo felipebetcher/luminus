@@ -1,0 +1,9 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+(exit, Exited) = std.effects;
+external halt: function (done: List(Event), host: Host(done)) -> Empty;
+main = function (done: List(Event), host: Host(done), c: Decision(Unit)) -> (host: Host(append(_, done))) {
+    puts(text = "b");
+    match c { .Yes { match halt() { } } .No { match halt() { } } }
+};

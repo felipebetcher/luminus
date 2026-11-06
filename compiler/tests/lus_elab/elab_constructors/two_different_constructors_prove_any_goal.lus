@@ -1,0 +1,13 @@
+equal = function (x: Option(u64) = _, a: u64 = _, c: u64 = _, d: u64 = _, h: x == .Some(value = a),
+                  k: x == .None) -> c == d {
+    _
+};
+
+below = function (x: Option(u64) = _, a: u64 = _, n: Natural, h: x == .Some(value = a),
+                  k: x == .None) -> n < 0 {
+    _
+};
+
+direct = function (a: u64 = _, n: Natural, h: Option.Some(value = a) == Option.None) -> n < 0 {
+    _
+};

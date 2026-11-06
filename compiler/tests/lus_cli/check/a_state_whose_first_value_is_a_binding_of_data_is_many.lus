@@ -1,0 +1,9 @@
+public through = function (start: u64) -> u64 {
+    held = start / 2;
+    loop (i: u64 = 0, kept: u64 = held) {
+        .Yes(proof = going) = i < 4 else {
+            .No { kept }
+        };
+        self(i = i + 1, kept = i)
+    }
+};

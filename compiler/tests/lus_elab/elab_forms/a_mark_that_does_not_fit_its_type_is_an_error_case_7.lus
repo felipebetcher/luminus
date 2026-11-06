@@ -1,0 +1,1 @@
+external f: linear function (x: u64) -> u64;

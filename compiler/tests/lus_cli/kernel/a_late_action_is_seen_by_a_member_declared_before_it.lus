@@ -1,0 +1,11 @@
+external Token: tracked Type;
+external make: tracked function () -> (token: Token);
+external spend: function (token: Token, x: u64) -> u64;
+pair = function (a: u64, b: u64) -> u64 { a };
+mid: function (x: u64) -> u64;
+later: function (x: u64) -> u64;
+mid = function (x: u64) -> u64 {
+    y = pair(a = later(x), b = later(x));
+    match later(x = y) == 0 { .Yes { 1 } .No { 2 } }
+};
+later = function (x: u64) -> u64 { spend(x, token = make().token) };

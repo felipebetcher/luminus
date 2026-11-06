@@ -1,0 +1,23 @@
+(Host, puts) = std.effects;
+(Pointer) = std.memory;
+device = std.device;
+
+external PORT: Pointer(u64);
+external STATUS: Pointer(u32);
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    device.write(at = PORT, value = 7);
+    device.write(at = PORT, value = 7);
+    unused = device.read(at = PORT).got;
+    seen = device.read(at = PORT).got;
+    device.write(at = STATUS, value = 3);
+    state = device.read(at = STATUS).got;
+    match seen == 7 {
+        .Yes { puts(text = "the port holds 7"); }
+        .No { puts(text = "the port holds something else"); }
+    };
+    match state == 3 {
+        .Yes { puts(text = "the status is 3"); }
+        .No { puts(text = "the status is something else"); }
+    };
+};

@@ -1,0 +1,16 @@
+(Pointer) = std.memory;
+memory = std.memory;
+
+churn = function () -> constant u64 {
+    loop (i: u64 = 0, last: u64 = 0) {
+        .Yes = i < 20 else {
+            .No { last }
+        };
+        (at) = memory.alloca(count = 1000000, T = u64);
+        mutable at[7] = i;
+        got = at[7];
+        self(i = i + 1, last = got)
+    }
+};
+
+s = churn();

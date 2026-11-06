@@ -1,0 +1,2 @@
+(one, two = other) = std.extra;
+public n: Natural = other;

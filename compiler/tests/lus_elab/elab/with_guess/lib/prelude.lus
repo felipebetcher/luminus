@@ -1,0 +1,10 @@
+public Natural = type { public Zero, public Successor(predecessor: Self) };
+public Colour = free type { public Red, public Blue };
+public Flag = free type { public Red, public Green };
+public Held = type (T: Type = _, it: T) { public Holding };
+public Copyable = type (T: Type) { public Copyable };
+public external keep: function (T: Type = _, item: T = _, count: Natural) -> Held(item);
+public external keep_as: function (T: Type = _, item: T = _, how: Copyable(T)) -> Held(item);
+public external of_two: function (T: Type = _, value: T, how: Copyable(T)) -> Natural;
+public external nat_copy: Copyable(Natural);
+public external step_copy: Copyable(function (x: Natural) -> Natural);

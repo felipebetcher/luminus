@@ -1,0 +1,17 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public Point = type { Point(x: u64, y: u64) };
+public Rows = type (T: linear Type = _, items: List(T)) { public Rows(count: u64, more: u64) };
+public seven = function (at: Pointer(u64), old: ghost u64, access: Access(at, old)) -> (access: Access(at, 7)) {
+    mutable at.dereference = 7;
+};
+public through = function (p: Pointer(Rows(T = u64)), c: ghost Rows(T = u64), access: Access(p, c))
+    -> (after: ghost Rows(T = u64), access: Access(p, after)) {
+    seven(at = p.count.pointer);
+};
+public written = function (p: Pointer(Rows(T = u64)), c: ghost Rows(T = u64), access: Access(p, c))
+    -> (after: ghost Rows(T = u64), access: Access(p, after), same: after.items == c.items) {
+    mutable p.count = 7;
+    (same = .Reflexivity)
+};

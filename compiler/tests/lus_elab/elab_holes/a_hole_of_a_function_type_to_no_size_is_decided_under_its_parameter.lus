@@ -1,0 +1,5 @@
+public Witness = type (n: Natural) {
+    public Witness(same: n == n),
+};
+
+public flat: function (shares: Natural) -> NoSize(Witness(shares)) = _;

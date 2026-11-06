@@ -1,0 +1,10 @@
+external Fits: function (a: Natural, b: Natural) -> ghost Type;
+external needs: function (a: Natural, b: Natural, fits: Fits(a, b), x: u64) -> u64;
+external count: function (n: Natural, x: u64) -> u64;
+external witness: function (a: Natural, b: Natural, fits: Fits(a, b), x: u64)
+    -> (got: u64, kept: fits == fits);
+Holds = ghost type (a: Natural) { Holds(b: Natural = _, fits: Fits(a, b)) };
+weaken = function (a: Natural = _, holds: Holds(a)) -> Holds(a) { holds };
+main = function (a: Natural, b: Natural, h: Fits(a, b), x: u64) -> (got: u64, fits: Fits(a, b)) {
+    (got = x)
+};

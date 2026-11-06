@@ -1,0 +1,8 @@
+public f = function (
+    a: i16,
+    b: i16,
+    a_low: -100 <= integer(a),
+    a_high: integer(a) < 100,
+    b_low: -100 <= integer(b),
+    b_high: integer(b) < 100,
+) -> i16 { a - b };

@@ -1,0 +1,4 @@
+(Token) = std.invariant;
+public external load: function (at: u64, inside: Token) -> (value: u64, inside: Token);
+public external store: function (at: u64, value: u64, inside: Token)
+    -> (inside: Token);

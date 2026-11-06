@@ -1,0 +1,10 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+Pair = type { Pair(x: u64, y: u64) };
+public second = function () -> (got: u64, same: got == 4) {
+    pairs: Array(Pair, 2) = [.Pair(x = 1, y = 2), .Pair(x = 3, y = 4)];
+    p = pairs[1].y.pointer;
+    v = p.dereference;
+    (got = v, same = .Reflexivity)
+};

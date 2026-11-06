@@ -1,0 +1,1 @@
+external holder: ghost (what: Type, value: Natural);

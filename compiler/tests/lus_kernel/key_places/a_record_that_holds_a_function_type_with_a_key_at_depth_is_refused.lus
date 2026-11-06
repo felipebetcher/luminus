@@ -1,0 +1,7 @@
+Inner = type { Inner(g: function (m: u64) -> u64) };
+Outer = type { Outer(inner: Inner) };
+f = function (o: Outer, n: u64) -> u64 {
+    .Outer(inner) = o;
+    .Inner(g) = inner;
+    g(m = n)
+};

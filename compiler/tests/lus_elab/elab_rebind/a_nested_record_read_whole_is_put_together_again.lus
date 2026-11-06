@@ -1,0 +1,5 @@
+go = function (b: Box(Natural, 3)) -> ArrayList(Natural, four) {
+    mutable b.inner.count = four;
+    mutable b.inner.ok = four_is_four;
+    b.inner
+};

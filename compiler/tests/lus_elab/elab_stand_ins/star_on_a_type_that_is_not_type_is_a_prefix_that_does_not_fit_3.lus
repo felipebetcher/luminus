@@ -1,0 +1,1 @@
+public T = type { public A(x: free Natural) };

@@ -1,0 +1,4 @@
+public scale = function (a: u64) -> u64 {
+    bigger = a * 2;
+    bigger
+};

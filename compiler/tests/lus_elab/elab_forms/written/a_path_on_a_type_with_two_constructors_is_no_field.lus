@@ -1,0 +1,2 @@
+external n: Natural;
+public bad: Natural = n.predecessor;

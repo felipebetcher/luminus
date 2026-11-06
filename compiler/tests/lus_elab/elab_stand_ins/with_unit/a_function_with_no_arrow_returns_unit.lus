@@ -1,0 +1,2 @@
+f = function (u: Unit) { v = u; };
+g: Unit = f(.unit);

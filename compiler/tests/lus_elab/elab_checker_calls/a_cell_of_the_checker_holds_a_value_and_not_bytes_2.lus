@@ -1,0 +1,10 @@
+bytes = std.bytes;
+
+view = function () -> constant u8 {
+    cell: u64 = 7;
+    raw = bytes.bytes_of(at = cell.pointer);
+    first = raw[0];
+    bytes.value(b = first)
+};
+
+s = view();

@@ -1,0 +1,5 @@
+external T: free Type;
+public g = function (x: u64) -> u64 {
+    f = function (a: u64) -> T { a };
+    x
+};

@@ -1,0 +1,8 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public Grid = free type { public Grid(a: u64, rows: Array(Array(u64, 2), 2)) };
+public read = function (p: constant Grid) -> (value: u64) {
+    at = p.rows[1][0].pointer;
+    (value = at.dereference)
+};

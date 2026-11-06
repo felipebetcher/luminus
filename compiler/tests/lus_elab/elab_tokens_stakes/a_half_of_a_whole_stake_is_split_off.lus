@@ -1,0 +1,9 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+(Name, Stake, keep_half, open, cancel, send) = std.invariant;
+(Seen, twice, unshare) = std.atomic;
+public external keep_alloc: tracked function (at: Pointer(u64), half: Allocation(at, part = 1/2));
+public halve = tracked function (name: Name, stake: Stake(name, 1)) -> (rest: Stake(name, 1/2)) {
+    keep_half(name = name);
+};

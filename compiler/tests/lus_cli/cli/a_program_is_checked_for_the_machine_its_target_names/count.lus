@@ -1,0 +1,3 @@
+(target) = std.target;
+Count = match target { .Arm64Apple { u32 } .X86_64Linux { u64 } };
+big: Count = 5000000000;

@@ -1,0 +1,9 @@
+memory = std.memory;
+(Pointer, Access) = std.memory;
+Buf = type { public Buf(capacity: u64, data: Pointer(Array(u64, capacity))) };
+demo = function (p: Pointer(Buf), held: ghost Buf, access: Access(p, held))
+    -> (access, got: u64) {
+    a = p.data.pointer;
+    (got = g) = memory.read(at = a);
+    (got = 0)
+};

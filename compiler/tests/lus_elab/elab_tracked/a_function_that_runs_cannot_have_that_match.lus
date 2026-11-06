@@ -1,0 +1,4 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+choose = function (which: Two, token: Token) -> (token) {
+    match which { .Left { (token) } .Right { (token) } }
+};

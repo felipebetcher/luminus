@@ -1,0 +1,13 @@
+public external Token: tracked Type;
+public external Fact: ghost Type;
+public Above = ghost type { Last(n: Natural), More(n: Natural, rest: Self) };
+public Part = ghost type { Whole(n: Natural), Fraction(whole: Natural, rest: Above) };
+public external Access: function (at: u64, part: Part) -> tracked Type;
+public external make: tracked function () -> (token: Token);
+public external take: tracked function (token: Token);
+public external freeze: tracked function (token: Token) -> Fact;
+public external spend: function (token: Token, x: u64) -> u64;
+public pass = tracked function (token: Token) -> (token) { (token) };
+public Box = tracked type { public Box(token: Token, seal: u64) };
+public List = ghost type (T: Type) { public Nil, public Prepend(head: T, tail: Self(T)) };
+public Two = type { public Left, public Right };

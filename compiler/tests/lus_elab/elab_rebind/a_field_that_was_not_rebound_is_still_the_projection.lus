@@ -1,0 +1,4 @@
+go = function (v: ArrayList(Natural, 3)) -> Bag(Natural) {
+    mutable v.count = four;
+    v.items
+};

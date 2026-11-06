@@ -1,0 +1,1 @@
+public f = function (y: i16) -> i16 { pick(a = -5, b = y) };

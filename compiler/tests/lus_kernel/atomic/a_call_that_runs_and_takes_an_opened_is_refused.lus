@@ -1,0 +1,30 @@
+(Natural, Equal, Flag) = std.prelude;
+(u64, work) = std.machine;
+(ThreadId, Name, Kind, Token, Held, Mask, Invariant, Opened, open, close, step, wrap, pass)
+    = std.invariant;
+(load, store, sequential_load, sequential_store) = std.atomic;
+(Prophecy, resolve) = std.prophecy;
+leave = function (cell: u64, name: Name, level: Natural, thread: ThreadId, bound: Natural,
+    shared: Invariant(name, .Atomic, level), top: Mask(thread, bound))
+    -> (value: u64, inside: Token, opened: Opened(name, .Atomic, thread, bound),
+        mask: Mask(thread, level)) {
+    (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);
+    (value = found, inside = read) = load(at = cell, inside = held);
+    (value = found, inside = read, opened = key, mask = low)
+};
+finish = function (cell: u64, name: Name, level: Natural, thread: ThreadId, bound: Natural,
+    shared: Invariant(name, .Atomic, level), held: Token,
+    key: Opened(name, .Atomic, thread, bound), low: Mask(thread, level))
+    -> (value: u64, mask: Mask(thread, bound)) {
+    (value = found, inside = after) = load(at = cell, inside = held);
+    (mask = back) = close(handle = shared, opened = key, inside = after, mask = low);
+    (value = found, mask = back)
+};
+read = function (cell: u64, name: Name, level: Natural, thread: ThreadId, bound: Natural,
+    shared: Invariant(name, .Atomic, level), top: Mask(thread, bound)) -> (value: u64, mask: Mask(thread, bound)) {
+    (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);
+    (value = first, inside = read) = load(at = cell, inside = held);
+    (value = found, mask = back)
+        = finish(cell, shared = shared, held = read, key = key, low = low);
+    (value = found, mask = back)
+};

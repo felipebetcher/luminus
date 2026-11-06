@@ -1,0 +1,4 @@
+given = function (n: Natural, m: Natural, a: ghost Array(u64, m), same: m == n) -> Unit {
+    b: ghost Array(u64, n) = a;
+    .Unit
+};

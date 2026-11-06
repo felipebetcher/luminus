@@ -1,0 +1,2 @@
+public external Heap: linear Type;
+public external Region: ghost Type;

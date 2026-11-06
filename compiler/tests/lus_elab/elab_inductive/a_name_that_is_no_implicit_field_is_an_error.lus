@@ -1,0 +1,1 @@
+public bad: NaturalLessOrEqual(.Zero, .Successor(.Zero)) = .LessOrEqualStep(.LessOrEqualReflexive, j = .Zero);

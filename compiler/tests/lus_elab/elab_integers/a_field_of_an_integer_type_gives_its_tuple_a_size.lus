@@ -1,0 +1,1 @@
+public flat: NoSize((a: i16, b: Unit)) = _;

@@ -1,0 +1,3 @@
+public external plain: function (x: u64) -> u64;
+public top: u64 = plain(x = 1);
+public nested: u64 = { y: u64 = plain(x = 2); y };

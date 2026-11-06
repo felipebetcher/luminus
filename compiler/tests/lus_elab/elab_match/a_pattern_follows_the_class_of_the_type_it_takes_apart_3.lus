@@ -1,0 +1,7 @@
+Maybe = free type (P: ghost Type) { Yes(proof: P), No };
+f = function (P: ghost Type = _, m: Maybe(P)) -> Natural {
+    match m {
+        .Yes(proof) { .Zero }
+        .No { .Zero }
+    }
+};

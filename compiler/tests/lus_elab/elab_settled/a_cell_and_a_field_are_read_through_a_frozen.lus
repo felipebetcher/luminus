@@ -1,0 +1,11 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public demo = function (p: Pointer(u64), v: u64, pinned: Frozen(p, v)) -> (got: u64, same: got == v) {
+    x = p.dereference;
+    (got = x, same = .Reflexivity)
+};
+public Pair = type { public Pair(left: u64, right: u64) };
+public demo2 = function (p: Pointer(Pair), v: Pair, pinned: Frozen(p, v)) -> u64 {
+    p.right
+};

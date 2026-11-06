@@ -1,0 +1,9 @@
+
+public twice = function (w: Natural) -> Natural {
+    match w {
+        .Zero { 1 }
+        .Successor(w1) { self(w1) + self(w1) }
+    }
+};
+
+public small = function (x: Natural, below: x < twice(64)) -> x < .Successor(twice(64)) { _ };

@@ -1,0 +1,9 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+bytes = std.bytes;
+public need = function (n: u64, xs: ghost Array(u8, 4), full: Filled(xs)) -> u64 {
+    n
+};
+public caller = function (n: u64, xs: Array(u8, 4)) -> u64 {
+    need(n, xs = xs)
+};

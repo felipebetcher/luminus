@@ -1,0 +1,10 @@
+memory = std.memory;
+(Pointer, Access) = std.memory;
+public Pair = type { public Pair(first: u64, second: u64) };
+public inside = function (at: Pointer(Array(Pair, 4)))
+    -> (field: Pointer(u64), middle: Pointer(Array(Pair, 2)), end: Pointer(Array(Pair, 0))) {
+    (cell) = memory.index(at, i = 3);
+    (piece = middle) = memory.slice(at, from = 1, count = 2);
+    (piece = end) = memory.slice(at, from = 4, count = 0);
+    (field = cell.second.pointer, middle, end)
+};

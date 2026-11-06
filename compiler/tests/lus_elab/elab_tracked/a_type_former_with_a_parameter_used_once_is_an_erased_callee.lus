@@ -1,0 +1,4 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+external Handle: linear Type;
+Kept = ghost type (h: Handle, n: u64) { Kept(same: n == n) };
+keep = function (h: ghost Handle = _, n: u64 = _, kept: Kept(h, n)) -> Kept(h, n) { kept };

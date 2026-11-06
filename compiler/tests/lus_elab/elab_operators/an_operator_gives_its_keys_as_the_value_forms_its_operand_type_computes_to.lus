@@ -1,0 +1,4 @@
+public wide = function () -> Width { .Bits64 };
+public same = function (a: MachineInteger(.Unsigned, wide()), b: MachineInteger(.Unsigned, wide())) -> Decision(a == b) {
+    a == b
+};

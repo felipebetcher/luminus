@@ -1,0 +1,5 @@
+public probe = function (x: u64) -> u64 {
+    items: ghost Array(u64, 8) = [0; 8];
+    same: items == items = .Reflexivity;
+    x
+};

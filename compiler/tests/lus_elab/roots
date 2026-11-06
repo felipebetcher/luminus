@@ -1,0 +1,3 @@
+# harness: `main` and `files` of the tests make `Natural` and `Unit` of
+# harness: lib/prelude.lus inductive by hand; `as_written` reads the text as it is.
+std=lib

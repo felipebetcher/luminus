@@ -1,0 +1,8 @@
+public spread_ok = function (x: u64, start: u64) -> u64 {
+    loop (i: u64 = 0, a: u64 = start, b: u64 = x) {
+        .Yes(proof = going) = i < 4 else {
+            .No { a }
+        };
+        self(i = i + 1, a = b, b = 7)
+    }
+};

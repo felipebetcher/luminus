@@ -1,0 +1,7 @@
+(Pointer) = std.memory;
+public P = type { public P(x: u64, y: u64) };
+public last = function (rows: Array(Array(u64, 4), 2)) -> u64 { rows[1][3] };
+public at = function (i: u64, inside: natural(i) < 2, rows: Array(Array(u64, 4), 2)) -> u64 {
+    rows[i][3]
+};
+public second = function (ps: Array(P, 2)) -> u64 { ps[1].y };

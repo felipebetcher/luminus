@@ -1,0 +1,2 @@
+Fact = ghost type { Fact };
+lemma = ghost function (n: u64) -> Fact { .Fact };

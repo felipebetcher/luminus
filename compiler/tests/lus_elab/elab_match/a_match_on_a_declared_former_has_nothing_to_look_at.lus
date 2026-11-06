@@ -1,0 +1,5 @@
+f = function (c: Copy(Natural)) -> Natural {
+    match c {
+        _ { .Zero }
+    }
+};

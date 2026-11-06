@@ -1,0 +1,4 @@
+memory = std.memory;
+table: Array(u64, 4) = [1, 2, 3, 4];
+x = constant { (cell = c) = memory.index(at = table.pointer, i = 1); c };
+y = constant { memory.index(at = table.pointer, i = 2) };

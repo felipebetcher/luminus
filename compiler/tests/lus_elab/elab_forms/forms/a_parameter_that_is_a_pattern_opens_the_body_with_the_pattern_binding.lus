@@ -1,0 +1,2 @@
+public f: function (p: (first: u64, second: u64)) -> u64
+    = function ((first = a, second = b)) { a };

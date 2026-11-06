@@ -1,0 +1,4 @@
+external heap: Region;
+external Pool: function (id: Region) -> ghost Type;
+external malloc: Pool(heap);
+external f: function (id: Region = _, p: Pool(id) = malloc) -> Natural;

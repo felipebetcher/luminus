@@ -1,0 +1,4 @@
+public good = function (a: u64, ok: a <= a) -> u64 {
+    same: a <= a = ok;
+    a
+};

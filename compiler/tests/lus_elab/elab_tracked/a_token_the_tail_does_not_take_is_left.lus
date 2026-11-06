@@ -1,0 +1,5 @@
+(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;
+push = tracked function (a: Token, b: Token, rest: tracked List(Token))
+    -> (all: tracked List(Token)) {
+    (all = .Prepend(a, rest))
+};

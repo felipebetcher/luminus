@@ -1,0 +1,10 @@
+(Trade) = std.trade;
+public external ThreadId: ghost Type;
+public external Token: tracked Type;
+public Bound = ghost type { public Top, public At(level: Natural) };
+public external Mask: function (thread: ThreadId, bound: Bound) -> tracked Type;
+public Both = tracked type (t: ThreadId) {
+    Both(token: Token, trade: Trade(Natural, Natural, 2)),
+};
+public external keep: tracked function (P: tracked Type, level: Natural,
+    deep: depth(P) < level, held: P) -> (held: P);

@@ -1,0 +1,17 @@
+(Event, Host, exit, Exited) = std.effects;
+external word_in: function () -> u64;
+same = ghost function (T: Type, x: T) -> T { x };
+on_type = function (a: u64, f: ghost function (T: Type, x: T) -> T) -> u64 {
+    t: f(a, T = u64) == f(a, T = u64) = .Reflexivity;
+    a
+};
+Word = function (n: u64) -> Type { u64 };
+made = ghost function (F: function (n: u64) -> Type, x: F(0)) -> F(0) { x };
+on_family = function (a: u64, f: ghost function (F: function (n: u64) -> Type, x: F(0)) -> F(0)) -> u64 {
+    t: f(Word, a) == f(Word, a) = .Reflexivity;
+    a
+};
+public main = function (host: Host(.Nil)) -> Exited {
+    a = on_type(a = word_in(), f = same);
+    exit(status = on_family(a, f = made))
+};

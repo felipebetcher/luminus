@@ -1,0 +1,8 @@
+memory = std.memory;
+(Pointer, Access) = std.memory;
+T = u64;
+public probe = function (at: Pointer(T) = _, x: ghost T = _, access: ghost Access(at, x, part = _))
+    -> (fact: rem(memory.address(at), 2) == 0) {
+    fact: rem(memory.address(at), 2) == 0 = _;
+    (fact)
+};

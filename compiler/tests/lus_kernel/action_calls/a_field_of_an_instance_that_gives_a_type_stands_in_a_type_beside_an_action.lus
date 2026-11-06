@@ -1,0 +1,15 @@
+Tok = tracked type (n: u64) { Tok };
+Ops = free type {
+    Ops(
+        Held: function (n: u64) -> tracked Type,
+        take: function (n: u64, tok: Held(n)) -> u64,
+    ),
+};
+take_tok = function (n: u64, tok: Tok(n)) -> u64 {
+    .Tok = tok;
+    n
+};
+kinds: Ops = .Ops(take = take_tok);
+spend = function (n: u64, tok: kinds.Held(n)) -> u64 {
+    kinds.take(n)
+};

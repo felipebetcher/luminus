@@ -1,0 +1,20 @@
+(Unit, Natural) = std.prelude;
+public external Token: tracked Type;
+public external Fact: ghost Type;
+public Side = ghost type { public Left, public Right };
+public external Pending: function (P: tracked Type) -> tracked Type;
+public external Released: function (Q: tracked Type) -> tracked Type;
+public external Mask: function (bound: Natural) -> tracked Type;
+public external fence: function (
+    order: constant Side,
+    P: tracked Type = Unit,
+    Q: tracked Type = Unit,
+    pending: tracked match order { .Left { Pending(P) } .Right { Unit } },
+    held: tracked match order { .Left { Unit } .Right { Q } },
+) -> (
+    got: tracked match order { .Left { P } .Right { Unit } },
+    released: tracked match order { .Left { Unit } .Right { Released(Q) } },
+);
+public external drop: tracked function (Q: tracked Type, gone: Released(Q));
+public external bounded: tracked function (bound: Natural = .Zero, mask: Mask(bound)) -> (mask);
+public external fresh: tracked function (bound: Natural = .Zero) -> (mask: Mask(bound));

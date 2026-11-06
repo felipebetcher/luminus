@@ -1,0 +1,7 @@
+(Unit, Natural) = std.prelude;
+(u64) = std.machine;
+(Token, Fact, Side, Pending, Released, Mask, fence, drop, bounded, fresh) = std.tokens;
+leak = function (waiting: Pending(Token), x: u64) -> u64 {
+    (got = out) = fence(order = .Left, pending = waiting);
+    x
+};

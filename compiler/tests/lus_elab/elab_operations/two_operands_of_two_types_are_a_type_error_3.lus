@@ -1,0 +1,1 @@
+public f = function (a: Natural, b: Natural) -> u64 { a * b };

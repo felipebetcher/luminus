@@ -1,0 +1,1 @@
+x: Option(Natural) = Option.Some(value = Color.Red);

@@ -1,0 +1,4 @@
+(Natural, Unit, Empty) = std.prelude;
+(u64) = std.machine;
+Never = function (x: u64) -> Type { Empty };
+external hidden: Never(4);

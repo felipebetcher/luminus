@@ -1,0 +1,9 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+public second = function (seed: u64) -> (got: u64, same: got == 2) {
+    table: constant Array(u64, 4) = [1, 2, 4, 8];
+    entry = table.pointer;
+    value = entry[1];
+    (got = value, same = .Reflexivity)
+};

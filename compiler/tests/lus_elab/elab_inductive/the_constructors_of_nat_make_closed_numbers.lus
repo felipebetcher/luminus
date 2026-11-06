@@ -1,0 +1,2 @@
+public n: Natural = .Successor(.Successor(.Successor(.Zero)));
+public p: n == 3 = .Reflexivity;

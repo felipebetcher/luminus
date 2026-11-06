@@ -1,0 +1,5 @@
+(ThreadId, Mask, Opened, Invariant) = std.invariant;
+(Trade) = std.trade;
+(Name) = std.logical;
+(Event, Host) = std.effects;
+probe = function (t: ThreadId, n: Name) -> Type { tracked function (a: Mask(t, .At(3)), b: Mask(t, .Top)) -> (a, b) };

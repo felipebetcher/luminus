@@ -197,17 +197,13 @@ fn value_in<'r>(cx: &Cx<'r>, scope: &Scope<'r>, term: TermId) -> Value<'r> {
 
 // ---- main ---------------------------------------------------------------------
 
-const WRONG_MAIN: &str = "
-main = function () -> u64 {
-    7
-};
-";
-
 #[test]
 fn a_main_that_takes_no_host_is_refused() {
     with_run(
         &["std/prelude.lus", "std/machine.lus"],
-        Some(WRONG_MAIN),
+        Some(&lus_testkit::program!(
+            "a_main_that_takes_no_host_is_refused"
+        )),
         |lib| {
             let main = lib.def("main", "main");
             let names = lib.names();

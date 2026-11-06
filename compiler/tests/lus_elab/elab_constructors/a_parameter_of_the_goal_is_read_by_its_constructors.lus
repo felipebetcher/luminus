@@ -1,0 +1,5 @@
+main = function (n: u64, m: u64) -> Unit {
+    step: function (h: Option.Some(value = n) == Option.Some(value = m))
+        -> natural(n) <= natural(m) = _;
+    .Unit
+};

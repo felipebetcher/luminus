@@ -1,0 +1,14 @@
+(Pointer) = std.memory;
+(Device) = std.device;
+public Block = type { Block(status: u64, data: u64) };
+public external BLOCK: Pointer(Block);
+public reset = function (held: Device(BLOCK)) -> (held) {
+    std.device.write(at = BLOCK.status.pointer, value = 0);
+};
+public apart = function (held: Device(BLOCK))
+    -> (status: Device(BLOCK.status.pointer), data: Device(BLOCK.data.pointer)) {
+    std.device.write(at = BLOCK.status.pointer, value = 0);
+};
+public status = function (held: Device(BLOCK.status.pointer)) -> (held) {
+    std.device.write(at = BLOCK.status.pointer, value = 0);
+};

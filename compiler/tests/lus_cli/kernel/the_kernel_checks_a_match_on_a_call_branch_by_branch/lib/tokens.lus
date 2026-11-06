@@ -1,0 +1,4 @@
+public external Token: tracked Type;
+public external Fact: ghost Type;
+public Side = ghost type { public Left, public Right };
+public external side: function (x: u64) -> Side;

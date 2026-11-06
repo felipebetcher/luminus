@@ -140,32 +140,10 @@ fn constants(store: &TermStore) -> Vec<(TermId, TermId)> {
         .collect()
 }
 
-/// The powers of two from 1 to 128, written into an array in a loop.
-const POWERS: &str = "(Access) = std.memory;
-
-powers = function () -> constant Array(u64, 8) {
-    cells: Array(u64, 8) = [0; 8];
-    done: (items: ghost Array(u64, 8), filled: Filled(items), access: Access(cells.pointer, items)) = loop (
-        i: u64 = 0,
-        items: ghost Array(u64, 8) = [0; 8],
-        filled: Filled(items) = _,
-        access: Access(cells.pointer, items),
-    ) {
-        .Yes = i < 8 else {
-            .No { }
-        };
-        (result = bit) = shift_left(a = 1, b = i);
-        mutable cells[i] = bit;
-        self(i = i + 1)
-    };
-    cells
-};
-";
-
 #[test]
 fn a_function_that_fills_an_array_in_a_loop_is_computed_again() {
-    let text = format!("{POWERS}\ntable = powers();\n");
-    assert_eq!(through_the_kernel("fills", &text), Ok(()));
+    let text = &lus_testkit::program!("a_function_that_fills_an_array_in_a_loop_is_computed_again");
+    assert_eq!(through_the_kernel("fills", text), Ok(()));
 }
 
 /// A key given an array literal whose length only 3.1 decides: the term
@@ -173,16 +151,9 @@ fn a_function_that_fills_an_array_in_a_loop_is_computed_again() {
 /// read by its items (`lang.md` 2.15, 3.4).
 #[test]
 fn a_literal_given_to_a_key_at_a_length_only_arithmetic_decides_is_a_value_form() {
-    let text = "(Pointer) = std.memory;
-
-pick = function (n: Natural, table: constant Array(u32, n), at: u64, in_range: at < n) -> u32 {
-    table[at]
-};
-
-use_it = function (n: Natural, two: n == 2, x: u32) -> u32 {
-    xor(a = x, b = pick(at = 1, n = n, table = [5, 6])).result
-};
-";
+    let text = &lus_testkit::program!(
+        "a_literal_given_to_a_key_at_a_length_only_arithmetic_decides_is_a_value_form"
+    );
     assert_eq!(through_the_kernel("key_length", text), Ok(()));
 }
 
@@ -191,16 +162,9 @@ use_it = function (n: Natural, two: n == 2, x: u32) -> u32 {
 /// in it (`lang.md` 2.10, 2.15).
 #[test]
 fn a_nested_literal_given_to_a_key_at_a_length_only_arithmetic_decides_is_a_value_form() {
-    let text = "(Pointer) = std.memory;
-
-pick = function (n: Natural, table: constant Array(Array(u32, n), 2), at: u64, in_range: at < n) -> u32 {
-    table[1][at]
-};
-
-use_it = function (n: Natural, two: n == 2, x: u32) -> u32 {
-    xor(a = x, b = pick(at = 1, n = n, table = [[1, 2], [3, 4]])).result
-};
-";
+    let text = &lus_testkit::program!(
+        "a_nested_literal_given_to_a_key_at_a_length_only_arithmetic_decides_is_a_value_form"
+    );
     assert_eq!(through_the_kernel("nested_key_length", text), Ok(()));
 }
 
@@ -209,37 +173,14 @@ use_it = function (n: Natural, two: n == 2, x: u32) -> u32 {
 /// closed index inside it, and that of a field.
 #[test]
 fn the_address_of_a_constant_or_of_a_part_of_one_is_a_value_form() {
-    let text = "(Pointer) = std.memory;
-
-Pair = type { Pair(left: u64, right: u64) };
-pair: Pair = .Pair(left = 1, right = 2);
-table: Array(u64, 2) = [1, 2];
-
-whole = function () -> constant Pointer(Array(u64, 2)) { table.pointer };
-second = function () -> constant Pointer(u64) { table[1].pointer };
-right = function () -> constant Pointer(u64) { pair.right.pointer };
-
-a = whole();
-b = second();
-c = right();
-";
+    let text =
+        &lus_testkit::program!("the_address_of_a_constant_or_of_a_part_of_one_is_a_value_form");
     assert_eq!(through_the_kernel("addresses", text), Ok(()));
 }
 
 #[test]
 fn a_read_after_a_write_at_an_index_gives_what_was_written() {
-    let text = "(Pointer) = std.memory;
-
-total = function () -> constant u64 {
-    cells: Array(u64, 4) = [1, 2, 3, 4];
-    first = cells[0];
-    mutable cells[1] = 8;
-    second = cells[1];
-    xor(a = first, b = second).result
-};
-
-sum = total();
-";
+    let text = &lus_testkit::program!("a_read_after_a_write_at_an_index_gives_what_was_written");
     assert_eq!(through_the_kernel("reads", text), Ok(()));
 }
 
@@ -247,68 +188,29 @@ sum = total();
 fn a_write_at_an_index_of_an_array_moved_out_is_computed_again() {
     // The array moved out is `.Uninitialized`, and a write at an index reads it as
     // `[.Uninitialized; 3]` (`lang.md` 2.10).
-    let text = "memory = std.memory;
-
-refill = function () -> constant u64 {
-    cells: Array(u64, 3) = [1, 2, 3];
-    memory.move_out(at = cells.pointer);
-    memory.write_at(at = cells.pointer, i = 0, value = 7);
-    memory.write_at(at = cells.pointer, i = 1, value = 8);
-    mutable cells[2] = 9;
-    xor(a = xor(a = cells[0], b = cells[1]).result, b = cells[2]).result
-};
-
-mixed = refill();
-";
+    let text =
+        &lus_testkit::program!("a_write_at_an_index_of_an_array_moved_out_is_computed_again");
     assert_eq!(through_the_kernel("refill", text), Ok(()));
 }
 
 #[test]
 fn a_local_with_an_address_is_written_whole_and_read() {
-    let text = "bump = function (n: constant u64) -> constant u64 {
-    cell: u64 = n;
-    mutable cell = xor(a = cell, b = 1).result;
-    cell
-};
-
-next = bump(n = 6);
-";
+    let text = &lus_testkit::program!("a_local_with_an_address_is_written_whole_and_read");
     assert_eq!(through_the_kernel("whole", text), Ok(()));
 }
 
 #[test]
 fn a_function_the_checker_runs_that_calls_another_is_computed_again() {
-    let text = "half = function (n: constant u64) -> constant u64 { n / 2 };
-quarter = function (n: constant u64) -> constant u64 {
-    once = half(n);
-    half(n = once)
-};
-
-three = quarter(n = 12);
-";
+    let text =
+        &lus_testkit::program!("a_function_the_checker_runs_that_calls_another_is_computed_again");
     assert_eq!(through_the_kernel("calls", text), Ok(()));
-}
-
-/// Two tables that differ in one cell.
-fn two_tables() -> String {
-    format!(
-        "{POWERS}
-others = function () -> constant Array(u64, 8) {{
-    cells: Array(u64, 8) = [1, 2, 4, 8, 16, 32, 64, 129];
-    cells
-}};
-
-table = powers();
-other = others();
-"
-    )
 }
 
 #[test]
 fn a_stored_value_that_differs_from_what_is_computed_does_not_agree() {
     let answers = checked(
         "differs",
-        &two_tables(),
+        &lus_testkit::program!("a_stored_value_that_differs_from_what_is_computed_does_not_agree"),
         |store, signature, info, _, _, _| {
             let mut kernel = Kernel::new(store, signature, info);
             let cx = Context::new();
@@ -333,8 +235,8 @@ fn a_stored_value_that_differs_from_what_is_computed_does_not_agree() {
 
 #[test]
 fn a_run_past_its_steps_is_cut_short_and_one_within_them_ends() {
-    let text = format!("{POWERS}\ntable = powers();\n");
-    let answers = checked("limit", &text, |store, signature, info, _, _, _| {
+    let text = &lus_testkit::program!("a_run_past_its_steps_is_cut_short_and_one_within_them_ends");
+    let answers = checked("limit", text, |store, signature, info, _, _, _| {
         let mut kernel = Kernel::new(store, signature, info);
         let cx = Context::new();
         let found = constants(store);
@@ -352,69 +254,13 @@ fn a_run_past_its_steps_is_cut_short_and_one_within_them_ends() {
     assert_eq!(answers, Ok([Err(Why::Limit), Ok(true)]));
 }
 
-/// Constants whose steps are of every kind: arrays built, read and written
-/// whole, at every depth, an element that is an array read and written, the
-/// cells of arrays moved by `move_array`, the cell of a local made and ended,
-/// a call of a tracked function and a field of what it gives, a write over a
-/// full cell, and the heap of the checker opened and closed.
-const COUNTED: &str = "(Pointer) = std.memory;
-memory = std.memory;
-
-rows = function () -> constant Array(Array(u64, 2), 3) {
-    cells: Array(Array(u64, 2), 3) = [[0; 2]; 3];
-    mutable cells[1] = [8, 9];
-    cells
-};
-
-row = function () -> constant Array(u64, 2) {
-    cells: Array(Array(u64, 2), 3) = [[1, 2], [3, 4], [5, 6]];
-    cells[1]
-};
-
-through = function () -> constant u64 {
-    x: u64 = 5;
-    at = x.pointer;
-    mutable at.dereference = 6;
-    at.dereference
-};
-
-moved = function () -> constant u64 {
-    heap = memory.checker_heap();
-    .Some(value = (at = from)) = memory.allocate_array(count = 2, T = Array(u64, 2)).made else {
-        .None { memory.close_checker_heap(); 0 }
-    };
-    .Some(value = (at = to)) = memory.allocate_array(count = 2, T = Array(u64, 2)).made else {
-        .None { memory.deallocate_array(at = from); memory.close_checker_heap(); 0 }
-    };
-    mutable from[0] = [1, 2];
-    mutable from[1] = [3, 4];
-    memory.move_array(count = 2, source = from, target = to);
-    first = to[0];
-    second = to[1];
-    memory.deallocate_array(at = from);
-    memory.deallocate_array(at = to);
-    memory.close_checker_heap();
-    xor(a = first[0], b = second[1]).result
-};
-
-all_rows = rows();
-one_row = row();
-moves = moved();
-read_back = through();
-closes: u64 = constant {
-    heap = memory.checker_heap();
-    memory.close_checker_heap(heap = heap);
-    7
-};
-";
-
 #[test]
 fn the_kernel_counts_the_steps_the_checker_counted() {
     // Both evaluators run a `constant` within the one limit of `lang.md` 2.15,
     // so they count the same steps: what the checker computed within its
     // steps the kernel computes within as many, and not within one fewer.
-    let text = format!("{COUNTED}{POWERS}\ntable = powers();\n");
-    let answers = elaborated("steps", &text, &[], |cx, info, _, _, some| {
+    let text = &lus_testkit::program!("the_kernel_counts_the_steps_the_checker_counted");
+    let answers = elaborated("steps", text, &[], |cx, info, _, _, some| {
         let mut kernel = Kernel::new(cx.store(), cx.signature(), info);
         kernel.some_value = some;
         let kcx = Context::new();
@@ -459,162 +305,44 @@ fn the_kernel_counts_the_steps_the_checker_counted() {
 
 #[test]
 fn the_address_of_a_field_reads_and_writes_that_field() {
-    let text = "(Pointer) = std.memory;
-Point = type { Point(x: u64, y: u64) };
-
-sum = function () -> constant u64 {
-    p: Point = .Point(x = 1, y = 2);
-    at = p.pointer;
-    mutable at.x = 5;
-    first = at.x;
-    second = at.y;
-    xor(a = first, b = second).result
-};
-
-s = sum();
-";
+    let text = &lus_testkit::program!("the_address_of_a_field_reads_and_writes_that_field");
     assert_eq!(through_the_kernel("field", text), Ok(()));
 }
 
 #[test]
 fn a_record_is_built_field_by_field_in_a_cell_of_the_checker() {
-    let text = "memory = std.memory;
-Header = type { Header(length: u64, kind: u64) };
-
-build = function () -> constant u64 {
-    heap = memory.checker_heap();
-    .Some(value = (at)) = memory.allocate(T = Header).made else {
-        .None { memory.close_checker_heap(); 0 }
-    };
-    mutable at.length = 4;
-    mutable at.kind = 3;
-    header = at.dereference;
-    memory.deallocate(at);
-    memory.close_checker_heap();
-    xor(a = header.length, b = header.kind).result
-};
-
-s = build();
-";
+    let text = &lus_testkit::program!("a_record_is_built_field_by_field_in_a_cell_of_the_checker");
     assert_eq!(through_the_kernel("record", text), Ok(()));
 }
 
 #[test]
 fn the_address_index_gives_reads_and_writes_that_element() {
-    let text = "(Pointer) = std.memory;
-
-pick = function () -> constant u64 {
-    cells: Array(u64, 4) = [1, 2, 3, 4];
-    at = cells[2].pointer;
-    mutable at.dereference = 9;
-    xor(a = cells[2], b = cells[1]).result
-};
-
-s = pick();
-";
+    let text = &lus_testkit::program!("the_address_index_gives_reads_and_writes_that_element");
     assert_eq!(through_the_kernel("index", text), Ok(()));
 }
 
 #[test]
 fn the_address_slice_gives_is_a_range_of_the_array() {
-    let text = "(Pointer) = std.memory;
-memory = std.memory;
-
-pick = function () -> constant u64 {
-    cells: Array(u64, 4) = [1, 2, 3, 4];
-    (piece) = memory.slice(at = cells.pointer, from = 1, count = 2);
-    mutable piece[0] = 8;
-    xor(a = piece[1], b = cells[1]).result
-};
-
-s = pick();
-";
+    let text = &lus_testkit::program!("the_address_slice_gives_is_a_range_of_the_array");
     assert_eq!(through_the_kernel("slice", text), Ok(()));
 }
 
 #[test]
 fn a_cell_of_the_heap_is_allocated_and_freed_in_the_checker() {
-    let text = "memory = std.memory;
-
-boxed = function () -> constant u64 {
-    heap = memory.checker_heap();
-    .Some(value = (at)) = memory.allocate(T = u64).made else {
-        .None { memory.close_checker_heap(); 0 }
-    };
-    mutable at.dereference = 7;
-    got = at.dereference;
-    memory.deallocate(at);
-    memory.close_checker_heap();
-    got
-};
-
-s = boxed();
-";
+    let text = &lus_testkit::program!("a_cell_of_the_heap_is_allocated_and_freed_in_the_checker");
     assert_eq!(through_the_kernel("heap", text), Ok(()));
 }
 
 #[test]
 fn move_array_moves_the_cells_of_one_array_of_the_heap_into_another() {
-    let text = "(Pointer) = std.memory;
-memory = std.memory;
-
-moved = function () -> constant u64 {
-    heap = memory.checker_heap();
-    .Some(value = (at = from)) = memory.allocate_array(count = 2, T = u64).made else {
-        .None { memory.close_checker_heap(); 0 }
-    };
-    .Some(value = (at = to)) = memory.allocate_array(count = 2, T = u64).made else {
-        .None { memory.deallocate_array(at = from); memory.close_checker_heap(); 0 }
-    };
-    mutable from[0] = 5;
-    mutable from[1] = 6;
-    memory.move_array(count = 2, source = from, target = to);
-    first = to[0];
-    second = to[1];
-    memory.deallocate_array(at = from);
-    memory.deallocate_array(at = to);
-    memory.close_checker_heap();
-    xor(a = first, b = second).result
-};
-
-s = moved();
-";
+    let text =
+        &lus_testkit::program!("move_array_moves_the_cells_of_one_array_of_the_heap_into_another");
     assert_eq!(through_the_kernel("moved", text), Ok(()));
 }
 
 #[test]
 fn a_vec_grows_and_is_read_in_the_checker() {
-    let text = "memory = std.memory;
-array_list = std.array_list;
-
-sum = function () -> constant u64 {
-    heap = memory.checker_heap();
-    .Some(value = numbers) = array_list.new(capacity = 1, T = u64).made else {
-        .None { memory.close_checker_heap(); 0 }
-    };
-    .Yes = array_list.grow(vector = numbers.pointer).room else {
-        .No { array_list.deallocate(vector = numbers); memory.close_checker_heap(); 0 }
-    };
-    array_list.push(vector = numbers.pointer, item = 7);
-    .Yes = array_list.grow(vector = numbers.pointer).room else {
-        .No {
-            array_list.clear(vector = numbers.pointer);
-            array_list.deallocate(vector = numbers);
-            memory.close_checker_heap();
-            0
-        }
-    };
-    array_list.push(vector = numbers.pointer, item = 8);
-    (got = first) = array_list.get(vector = numbers.pointer, index = 0);
-    (got = second) = array_list.get(vector = numbers.pointer, index = 1);
-    array_list.clear(vector = numbers.pointer);
-    array_list.deallocate(vector = numbers);
-    memory.close_checker_heap();
-    xor(a = first, b = second).result
-};
-
-s = sum();
-";
+    let text = &lus_testkit::program!("a_vec_grows_and_is_read_in_the_checker");
     assert_eq!(through_the_kernel("array_list", text), Ok(()));
 }
 
@@ -624,17 +352,7 @@ fn alloca_is_computed_in_the_checker() {
     // checker reads the `}` of an `alloca` apart from its run and reports
     // what it ends there; the constant it computed is asked of the strict
     // evaluator all the same.
-    let text = "(Pointer) = std.memory;
-memory = std.memory;
-
-stack = function () -> constant u64 {
-    (at) = memory.alloca(count = 4, T = u64);
-    mutable at[0] = 3;
-    at[0]
-};
-
-s = stack();
-";
+    let text = &lus_testkit::program!("alloca_is_computed_in_the_checker");
     let agreed = checked_past(
         "alloca",
         text,

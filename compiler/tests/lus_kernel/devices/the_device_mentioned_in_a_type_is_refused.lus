@@ -1,0 +1,27 @@
+(Event, Host, Blocking) = std.effects;
+(Pointer) = std.memory;
+(Device) = std.device;
+device = std.device;
+
+public external UART0: Pointer(u64);
+public external UART1: Pointer(u64);
+
+send = function (byte: u64, held: Device(UART0)) -> (held) {
+    device.write(at = UART0, value = byte);
+};
+
+keep = function (held: Device(UART0)) -> (held: Device(UART0)) {
+    (held)
+};
+
+second = function (may: ghost Blocking, host: Host(.Nil)) -> (host: Host(_)) {
+    (host)
+};
+
+public main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    send(byte = 65);
+    seen = device.read(at = UART0).got;
+    device.write(at = UART1, value = seen);
+};
+
+Same = ghost type { Same(held: ghost Device(UART0), same: held == held) };

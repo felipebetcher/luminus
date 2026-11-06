@@ -1,0 +1,4 @@
+public f = function (a: i16, low: -100 <= integer(a), high: integer(a) < 100)
+    -> i16 { a * 3 };
+public g = function (a: i16, low: -100 <= integer(a), high: integer(a) < 100)
+    -> i16 { -3 * a };

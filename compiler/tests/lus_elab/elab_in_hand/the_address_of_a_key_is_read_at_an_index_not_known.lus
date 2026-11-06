@@ -1,0 +1,7 @@
+(Pointer, Access) = std.memory;
+memory = std.memory;
+bytes = std.bytes;
+public pick = function (i: u64, inside: natural(i) < 3, table: constant Array(u64, 3)) -> u64 {
+    p = table.pointer;
+    p[i]
+};

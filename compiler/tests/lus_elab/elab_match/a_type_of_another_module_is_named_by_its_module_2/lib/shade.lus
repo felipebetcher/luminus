@@ -1,0 +1,1 @@
+public Shade = free type { public Dark, public Light };

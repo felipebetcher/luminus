@@ -1,0 +1,6 @@
+public zero = function (sign: constant Sign, width: constant Width) -> (x: MachineInteger(sign, width)) {
+    (x = 0)
+};
+public low = function (width: constant Width) -> (x: MachineInteger(.Signed, width)) {
+    (x = -100)
+};

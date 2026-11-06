@@ -1,0 +1,8 @@
+public stall = function (limit: u64, items: List(u64)) -> Natural {
+    loop (i: u64 = 0, count: Natural = .Zero, rest: List(u64) = items, k: u64 = 0) {
+        .Yes(proof = below) = i < limit else {
+            .No { count }
+        };
+        self(i, k, count = count, rest = rest)
+    }
+};

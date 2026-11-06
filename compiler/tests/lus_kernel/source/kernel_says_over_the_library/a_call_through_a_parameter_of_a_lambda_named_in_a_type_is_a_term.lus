@@ -1,0 +1,10 @@
+public external decide: function (
+    test: function (g: function (y: u64) -> Decision(y == 0), v: u64) -> u64,
+    v: u64,
+) -> Decision(v == 0);
+public use_it = function (n: u64) -> u64 {
+    d = decide(test = function (g: function (y: u64) -> Decision(y == 0), v: u64) -> u64 {
+        match g(y = v) { .Yes { 0 } .No { 1 } }
+    }, v = n);
+    match d { .Yes { 0 } .No { 1 } }
+};

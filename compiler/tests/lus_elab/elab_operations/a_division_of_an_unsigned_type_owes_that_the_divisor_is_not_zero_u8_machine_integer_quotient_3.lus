@@ -1,0 +1,2 @@
+public f = function (a: u8, b: u8, some: natural(b) != 0)
+    -> u8 { a / b };

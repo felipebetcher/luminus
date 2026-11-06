@@ -1,0 +1,2 @@
+# harness: each program is read as std/one_source_of_the_token_facts.lus, a module of the root std
+std=../../../../std

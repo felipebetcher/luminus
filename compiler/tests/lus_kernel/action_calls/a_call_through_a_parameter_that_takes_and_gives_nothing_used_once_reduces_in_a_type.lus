@@ -1,0 +1,8 @@
+flip = function (x: u64) -> u64 { xor(a = x, b = 1).result };
+twice = function (f: function (x: u64) -> u64, n: u64) -> u64 {
+    f(x = f(x = n))
+};
+used = function (n: u64) -> u64 {
+    same: twice(f = flip, n = 1) == 1 = .Reflexivity;
+    n
+};

@@ -1,0 +1,13 @@
+(Host, puts) = std.effects;
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    cells: Array(u64, 2) = [5, 32];
+    x = cells[0];
+    match x == 5 {
+        .Yes { puts(text = "a"); }
+        .No { puts(text = "b"); }
+    };
+    match x == 32 {
+        .Yes { puts(text = "c"); }
+        .No { }
+    };
+};

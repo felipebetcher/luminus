@@ -1,0 +1,1 @@
+public L = type Lst (T: Type) { public nil, public cons(h: T, t: Lst(T)) };

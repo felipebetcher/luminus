@@ -1,0 +1,4 @@
+public Color = type { Red, Green };
+public Fruit = type { Red, Pear };
+public a: Color = .Red;
+public b: Fruit = .Red;

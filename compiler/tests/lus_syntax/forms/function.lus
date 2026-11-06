@@ -1,0 +1,4 @@
+natural_sum = function natural_sum (a: Natural, b: Natural = zero,) -> Natural {
+    c = a + b;
+    c
+};

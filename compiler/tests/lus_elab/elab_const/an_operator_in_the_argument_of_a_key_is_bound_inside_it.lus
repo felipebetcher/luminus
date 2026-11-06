@@ -1,0 +1,5 @@
+k: u64 = 4000;
+public scan = function (input: u64, n: constant u64) -> u64 { input };
+public plain = function (x: u64) -> u64 { scan(input = x, n = k + 1) };
+public computed = function (x: u64) -> u64 { scan(input = x, n = constant { k + 1 }) };
+public runs = function (x: u64) -> u64 { scan(input = x, n = xor(a = x, b = 1).result) };

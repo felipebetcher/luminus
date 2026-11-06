@@ -9,24 +9,15 @@ use std_lib::{Out, accepted, accepted_but, refused};
 
 const FILE: &str = "elab_tokens_by_part";
 
-/// Two functions that read: one takes any part of two accesses and gives
-/// both back, and one takes a half and keeps it.
-const READERS: &str = "\
-public both = function (a: Pointer(u64), b: Pointer(u64), x: ghost u64, y: ghost u64,
-                     left: Access(a, x, part = _), right: Access(b, y, part = _))
-    -> (first: u64, left, right) {
-    value = a.dereference;
-    (first = value)
-};
-public external keep_half: function (at: Pointer(u64), x: ghost u64, half: Access(at, x, 1/2));
-";
-
+/// A program that every pass and the kernel accept. Each program starts
+/// with two functions that read: one takes any part of two accesses and
+/// gives both back, and one takes a half and keeps it.
 fn passes(name: &str, text: &str) -> Out {
-    accepted(FILE, name, &format!("{READERS}{text}"))
+    accepted(FILE, name, text)
 }
 
 fn fails(name: &str, code: &str, text: &str) -> Out {
-    refused(FILE, name, code, &format!("{READERS}{text}"))
+    refused(FILE, name, code, text)
 }
 
 /// One access answers two requests of any part in one call (`lang.md`
@@ -36,11 +27,7 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
 fn two_readers_of_one_address_in_one_call_take_a_half_each() {
     let out = passes(
         "two_readers_of_one_address_in_one_call_take_a_half_each",
-        "public twice = function (p: Pointer(u64), x: ghost u64, access: Access(p, x)) -> (got: u64, access: Access(p, 5)) {\n\
-         \x20   (first = seen) = both(a = p, b = p);\n\
-         \x20   mutable p.dereference = 5;\n\
-         \x20   (got = seen)\n\
-         };\n",
+        &lus_testkit::program!("two_readers_of_one_address_in_one_call_take_a_half_each"),
     );
     assert!(
         out.dump
@@ -63,11 +50,7 @@ fn two_readers_of_one_address_in_one_call_take_a_half_each() {
 fn a_function_keeps_a_half_and_the_caller_reads_with_the_rest() {
     let out = passes(
         "a_function_keeps_a_half_and_the_caller_reads_with_the_rest",
-        "public halve = function (p: Pointer(u64), x: ghost u64, access: Access(p, x)) -> (got: u64, rest: Access(p, x, 1/2)) {\n\
-         \x20   keep_half(at = p);\n\
-         \x20   value = p.dereference;\n\
-         \x20   (got = value)\n\
-         };\n",
+        &lus_testkit::program!("a_function_keeps_a_half_and_the_caller_reads_with_the_rest"),
     );
     assert!(
         out.dump
@@ -85,12 +68,7 @@ fn a_part_that_is_a_variable_is_halved_and_joined() {
     let out = accepted(
         FILE,
         "a_part_that_is_a_variable_is_halved_and_joined",
-        &format!(
-            "{READERS}public twice = function (p: Pointer(u64), x: ghost u64, part: Part, read: Access(p, x, part)) -> (got: u64, read) {{\n\
-             \x20   (first = seen) = both(a = p, b = p);\n\
-             \x20   (got = seen)\n\
-             }};\n"
-        ),
+        &lus_testkit::program!("a_part_that_is_a_variable_is_halved_and_joined"),
     );
     assert!(out.dump.contains("part_half(part)"), "{}", out.dump);
     assert!(out.dump.contains("join_part("), "{}", out.dump);
@@ -102,11 +80,7 @@ fn a_part_that_is_a_variable_is_halved_and_joined() {
 fn a_request_of_any_part_takes_all_the_parts_that_are_held() {
     let out = passes(
         "a_request_of_any_part_takes_all_the_parts_that_are_held",
-        "public all = function (p: Pointer(u64), x: ghost u64, one: Access(p, x, 1/4), other: Access(p, x, 1/2))\n\
-         \x20   -> (got: u64, read: Access(p, x, 3/4)) {\n\
-         \x20   value = p.dereference;\n\
-         \x20   (got = value)\n\
-         };\n",
+        &lus_testkit::program!("a_request_of_any_part_takes_all_the_parts_that_are_held"),
     );
     assert!(
         out.dump
@@ -127,17 +101,9 @@ fn a_request_of_any_part_takes_all_the_parts_that_are_held() {
 fn a_part_fixed_only_by_the_call_is_split_after_its_statement_is_undone() {
     let out = passes(
         "a_part_fixed_only_by_the_call_is_split_after_its_statement_is_undone",
-        "public Mark = type (p: Part) { public Mark };\n\
-         peek = function (at: Pointer(u64), v: ghost u64, p: Part, mark: Mark(p), access: Access(at, v, p))\n\
-         \x20   -> (got: u64, access) {\n\
-         \x20   got = at.dereference;\n\
-         \x20   (got)\n\
-         };\n\
-         public f = function (at: Pointer(u64), v: ghost u64, access: Access(at, v)) -> (got: u64, access) {\n\
-         \x20   m: Mark(memory.part_half(1)) = .Mark;\n\
-         \x20   (got) = peek(at, mark = m);\n\
-         \x20   (got)\n\
-         };\n",
+        &lus_testkit::program!(
+            "a_part_fixed_only_by_the_call_is_split_after_its_statement_is_undone"
+        ),
     );
     assert!(
         out.dump
@@ -156,10 +122,7 @@ fn a_write_with_a_half_is_refused() {
     let out = fails(
         "a_write_with_a_half_is_refused",
         "LUS4019",
-        "public write = function (p: Pointer(u64), x: ghost u64, access: Access(p, x)) -> (rest: Access(p, 2, 1/2)) {\n\
-         \x20   keep_half(at = p);\n\
-         \x20   mutable p.dereference = 2;\n\
-         };\n",
+        &lus_testkit::program!("a_write_with_a_half_is_refused"),
     );
     assert!(
         out.text.contains(
@@ -179,11 +142,7 @@ fn a_function_named_read_keeps_the_half_it_takes() {
     let out = fails(
         "a_function_named_read_keeps_the_half_it_takes",
         "LUS4019",
-        "public external read: function (at: Pointer(u64), x: ghost u64, half: Access(at, x, 1/2));\n\
-         public write = function (p: Pointer(u64), x: ghost u64, access: Access(p, x)) -> (rest: Access(p, 2, 1/2)) {\n\
-         \x20   read(at = p);\n\
-         \x20   mutable p.dereference = 2;\n\
-         };\n",
+        &lus_testkit::program!("a_function_named_read_keeps_the_half_it_takes"),
     );
     assert!(
         out.text
@@ -200,16 +159,7 @@ fn the_same_address_twice_at_part_one_in_one_call_is_refused() {
     let out = fails(
         "the_same_address_twice_at_part_one_in_one_call_is_refused",
         "LUS4019",
-        "public swap = function (a: Pointer(u64), b: Pointer(u64), x: ghost u64, y: ghost u64, left: Access(a, x), right: Access(b, y))\n\
-         \x20   -> (left: Access(a, y), right: Access(b, x)) {\n\
-         \x20   first = a.dereference;\n\
-         \x20   second = b.dereference;\n\
-         \x20   mutable a.dereference = second;\n\
-         \x20   mutable b.dereference = first;\n\
-         };\n\
-         public twice = function (p: Pointer(u64), x: ghost u64, access: Access(p, x)) -> (access: Access(p, x)) {\n\
-         \x20   swap(a = p, b = p);\n\
-         };\n",
+        &lus_testkit::program!("the_same_address_twice_at_part_one_in_one_call_is_refused"),
     );
     assert!(
         out.text
@@ -227,12 +177,7 @@ fn a_split_of_a_content_that_holds_a_token_with_no_part_is_refused() {
     let out = fails(
         "a_split_of_a_content_that_holds_a_token_with_no_part_is_refused",
         "LUS4019",
-        "public external Ticket: tracked Type;\n\
-         public Keeper = type { Keeper(count: u64, ticket: Ticket) };\n\
-         public external share: function (at: Pointer(Keeper), old: ghost Keeper, half: Access(at, old, 1/2));\n\
-         public give = function (k: Pointer(Keeper), old: ghost Keeper, access: Access(k, old)) -> (rest: Access(k, old, 1/2)) {\n\
-         \x20   share(at = k);\n\
-         };\n",
+        &lus_testkit::program!("a_split_of_a_content_that_holds_a_token_with_no_part_is_refused"),
     );
     assert!(
         out.text.contains("the content holds a `Ticket`"),
@@ -247,9 +192,7 @@ fn a_part_asked_that_is_more_than_what_is_held_is_refused() {
     let out = fails(
         "a_part_asked_that_is_more_than_what_is_held_is_refused",
         "LUS4019",
-        "public more = function (p: Pointer(u64), x: ghost u64, one: Access(p, x, 1/4)) -> (rest: Access(p, x, 1/4)) {\n\
-         \x20   keep_half(at = p);\n\
-         };\n",
+        &lus_testkit::program!("a_part_asked_that_is_more_than_what_is_held_is_refused"),
     );
     assert!(
         out.text.contains("`half` needs part 1/2: 1/4 is here"),
@@ -257,16 +200,6 @@ fn a_part_asked_that_is_more_than_what_is_held_is_refused() {
         out.text
     );
 }
-
-/// A record with two fields, and a function that asks a half of a field of
-/// it and a half of the whole, the field first.
-const PAIR: &str = "\
-public Pair = free type { public Pair(a: u64, b: u64) };
-public two_halves_sum_to_whole = function (at: Pointer(Pair), x: Content(u64), y: Content(Pair),
-                       one: Access(at.a.pointer, x, 1/2), all: Access(at, y, 1/2))
-    -> (one, all) {
-};
-";
 
 /// The request at the record is answered by the one access at its address,
 /// so it takes its half first, and the field is cut from the other half,
@@ -277,32 +210,11 @@ public two_halves_sum_to_whole = function (at: Pointer(Pair), x: Content(u64), y
 fn a_half_of_a_field_and_a_half_of_the_record_in_one_call() {
     let out = passes(
         "a_half_of_a_field_and_a_half_of_the_record_in_one_call",
-        &format!(
-            "{PAIR}\
-             public whole_after = function (p: Pointer(Pair), access: Access(p, .Initialized(_)))\n\
-             \x20   -> (access: Access(p, .Initialized(.Pair(a = 1, b = 2)))) {{\n\
-             \x20   two_halves_sum_to_whole(at = p);\n\
-             \x20   mutable p.dereference = .Pair(a = 1, b = 2);\n\
-             }};\n"
-        ),
+        &lus_testkit::program!("a_half_of_a_field_and_a_half_of_the_record_in_one_call"),
     );
     assert!(out.dump.contains("split_part(Pair, p,"), "{}", out.dump);
     assert!(out.dump.contains("join_part(Pair, p,"), "{}", out.dump);
 }
-
-/// Two functions that ask any part of a field of a record and of the whole
-/// record, in both orders of the binders.
-const ANY_PAIR: &str = "\
-public Pair = free type { public Pair(a: u64, b: u64) };
-public field_first = function (at: Pointer(Pair), x: Content(u64), y: Content(Pair),
-                            one: Access(at.a.pointer, x, part = _), all: Access(at, y, part = _))
-    -> (one, all) {
-};
-public whole_first = function (at: Pointer(Pair), x: Content(u64), y: Content(Pair),
-                            all: Access(at, y, part = _), one: Access(at.a.pointer, x, part = _))
-    -> (all, one) {
-};
-";
 
 /// Two requests of an open part in one call, one at a field of a record
 /// and one at the whole: one access answers both, so they take a half each
@@ -314,21 +226,7 @@ public whole_first = function (at: Pointer(Pair), x: Content(u64), y: Content(Pa
 fn any_part_of_a_field_and_of_the_record_in_one_call() {
     let out = passes(
         "any_part_of_a_field_and_of_the_record_in_one_call",
-        &format!(
-            "{ANY_PAIR}\
-             public field = function (p: Pointer(Pair), access: Access(p, .Initialized(_))) -> (access) {{\n\
-             \x20   field_first(at = p);\n\
-             }};\n\
-             public whole = function (p: Pointer(Pair), access: Access(p, .Initialized(_))) -> (access) {{\n\
-             \x20   whole_first(at = p);\n\
-             }};\n\
-             public written = function (p: Pointer(Pair), access: Access(p, .Initialized(_)))\n\
-             \x20   -> (access: Access(p, .Initialized(.Pair(a = 1, b = 2)))) {{\n\
-             \x20   field_first(at = p);\n\
-             \x20   whole_first(at = p);\n\
-             \x20   mutable p.dereference = .Pair(a = 1, b = 2);\n\
-             }};\n"
-        ),
+        &lus_testkit::program!("any_part_of_a_field_and_of_the_record_in_one_call"),
     );
     assert!(
         out.dump
@@ -347,41 +245,9 @@ fn any_part_of_a_field_and_of_the_record_in_one_call() {
 fn a_local_split_by_a_call_at_a_field_and_at_the_whole_ends_whole() {
     passes(
         "a_local_split_by_a_call_at_a_field_and_at_the_whole_ends_whole",
-        &format!(
-            "{ANY_PAIR}\
-             public field = function () -> (got: u64) {{\n\
-             \x20   b = Pair.Pair(a = 1, b = 2);\n\
-             \x20   field_first(at = b.pointer);\n\
-             \x20   (got = b.a)\n\
-             }};\n\
-             public whole = function () -> (got: u64) {{\n\
-             \x20   b = Pair.Pair(a = 1, b = 2);\n\
-             \x20   whole_first(at = b.pointer);\n\
-             \x20   (got = b.b)\n\
-             }};\n\
-             public nothing_after = function () -> (got: u64) {{\n\
-             \x20   b = Pair.Pair(a = 1, b = 2);\n\
-             \x20   field_first(at = b.pointer);\n\
-             \x20   (got = 3)\n\
-             }};\n"
-        ),
+        &lus_testkit::program!("a_local_split_by_a_call_at_a_field_and_at_the_whole_ends_whole"),
     );
 }
-
-/// A record whose content holds the access to its block, as `ArrayList` of
-/// `array_list.lus` does.
-const BLOCK: &str = "\
-public Row = type (T: linear Type = _, items: List(T)) {
-    Row(
-        count: u64,
-        capacity: u64,
-        buffer: Pointer(Array(T, capacity)),
-        length_ok: count == length(items),
-        capacity_ok: natural(count) <= natural(capacity),
-        buffer_access: Access(buffer, append(contents(items), [.Uninitialized; sub(capacity, count)])),
-    ),
-};
-";
 
 /// A token inside a content is used by following the path (`lang.md`
 /// 2.10): the address of the block is read through `read`, cut by field,
@@ -393,15 +259,8 @@ fn a_read_through_a_field_of_a_record_held_at_any_part_goes_through_the_token_in
     let out = accepted_but(
         FILE,
         "a_read_through_a_field_of_a_record_held_at_any_part_goes_through_the_token_inside",
-        &format!(
-            "{READERS}{BLOCK}public get = function (\n\
-             \x20   T: free Type, solid: Solid(T), row: Pointer(Row(T = T)), held: ghost Row(T = T),\n\
-             \x20   read: Access(row, held, part = _),\n\
-             \x20   index: u64, in_bounds: index < length(held.items),\n\
-             ) -> (got: T, same: got == nth(held.items, index, in_bounds), read) {{\n\
-             \x20   any_bound = element_ignores_bound_proof(held.items, index, in_bounds, _);\n\
-             \x20   (got = row.buffer[index])\n\
-             }};\n"
+        &lus_testkit::program!(
+            "a_read_through_a_field_of_a_record_held_at_any_part_goes_through_the_token_inside"
         ),
         &[],
     );
@@ -416,14 +275,8 @@ fn a_read_through_the_token_inside_of_a_cell_not_known_full_is_refused() {
     let out = fails(
         "a_read_through_the_token_inside_of_a_cell_not_known_full_is_refused",
         "LUS4005",
-        &format!(
-            "{BLOCK}public get = function (\n\
-             \x20   T: free Type, solid: Solid(T), row: Pointer(Row(T = T)), held: ghost Row(T = T),\n\
-             \x20   read: Access(row, held, part = _),\n\
-             \x20   index: u64, in_block: natural(index) < natural(held.capacity),\n\
-             ) -> (got: T, read) {{\n\
-             \x20   (got = row.buffer[index])\n\
-             }};\n"
+        &lus_testkit::program!(
+            "a_read_through_the_token_inside_of_a_cell_not_known_full_is_refused"
         ),
     );
     assert!(out.text.contains("is not known to be full"), "{}", out.text);

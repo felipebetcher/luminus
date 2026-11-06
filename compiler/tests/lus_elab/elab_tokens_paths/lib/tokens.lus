@@ -1,0 +1,20 @@
+public external Token: tracked Type;
+public external Stake: function (n: Natural) -> tracked Type;
+public external make: tracked function () -> (token: Token);
+public external take: tracked function (token: Token);
+public external say: function (token: Token, x: u64) -> (token);
+public external spend: function (token: Token, x: u64) -> u64;
+public external keep: function (x: u64, token: Token) -> (got: u64, token);
+public external halt: function (token: Token) -> Empty;
+public external decide: function (x: u64) -> Bool;
+public external stake: tracked function (n: Natural) -> (stake: Stake(n));
+public external claim: tracked function (n: Natural, stake: Stake(n));
+public external raise: tracked function (n: Natural, stake: Stake(n)) -> (stake: Stake(.Successor(n)));
+public Maybe = tracked type { public No, public Yes(token: Token) };
+public external drop_maybe: tracked function (maybe: Maybe);
+public external Slot: function (id: Natural, content: Content(Natural)) -> tracked Type;
+public external fill: tracked function (id: Natural, was: Content(Natural), slot: Slot(id, was), value: Natural)
+    -> (slot: Slot(id, .Initialized(value)));
+public external drain: tracked function (id: Natural, was: Content(Natural), slot: Slot(id, was));
+public external full_of_zero: tracked function (id: Natural, slot: Slot(id, .Initialized(.Zero)));
+public external not_full: tracked function (id: Natural, slot: Slot(id, .Uninitialized));

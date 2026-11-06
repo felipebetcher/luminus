@@ -1,0 +1,12 @@
+(Event, Host) = std.effects;
+(Pointer, Access) = std.memory;
+public external fresh: function (T: Type, done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), made: Option(T));
+public external keep: function (o: Option(u64)) -> u64;
+public probe = function (done: List(Event), host: Host(done), at: Pointer(u64), b: Pointer(u64), same: Equal(at, b), v: ghost u64,
+                      access: Access(b, .Initialized(v))) -> (host: Host(append(_, done)), got: u64, access) {
+    (made) = fresh();
+    back: Equal(b, at) = _;
+    got = at.dereference;
+    kept = keep(o = made);
+    (got)
+};

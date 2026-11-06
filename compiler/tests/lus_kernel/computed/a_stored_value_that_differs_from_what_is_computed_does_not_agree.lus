@@ -1,0 +1,27 @@
+(Access) = std.memory;
+
+powers = function () -> constant Array(u64, 8) {
+    cells: Array(u64, 8) = [0; 8];
+    done: (items: ghost Array(u64, 8), filled: Filled(items), access: Access(cells.pointer, items)) = loop (
+        i: u64 = 0,
+        items: ghost Array(u64, 8) = [0; 8],
+        filled: Filled(items) = _,
+        access: Access(cells.pointer, items),
+    ) {
+        .Yes = i < 8 else {
+            .No { }
+        };
+        (result = bit) = shift_left(a = 1, b = i);
+        mutable cells[i] = bit;
+        self(i = i + 1)
+    };
+    cells
+};
+
+others = function () -> constant Array(u64, 8) {
+    cells: Array(u64, 8) = [1, 2, 4, 8, 16, 32, 64, 129];
+    cells
+};
+
+table = powers();
+other = others();

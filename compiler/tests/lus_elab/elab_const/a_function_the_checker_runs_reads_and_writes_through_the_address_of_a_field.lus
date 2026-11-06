@@ -1,0 +1,19 @@
+(Pointer) = std.memory;
+Point = type { Point(x: u64, y: u64) };
+f = function () -> constant u64 {
+    pt: Point = .Point(x = 1, y = 2);
+    q = pt.y.pointer;
+    v = q.dereference;
+    v
+};
+k = f();
+seen: k == 2 = .Reflexivity;
+g = function () -> constant u64 {
+    pt: Point = .Point(x = 1, y = 2);
+    q = pt.x.pointer;
+    mutable q.dereference = 5;
+    .Point(x, y) = pt;
+    x * 10 + y
+};
+m = g();
+written: m == 52 = .Reflexivity;

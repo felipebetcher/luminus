@@ -1,0 +1,3 @@
+# harness: the case root is given only to a case of more than one file.
+case=*
+std=../../../../std

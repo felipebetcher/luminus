@@ -1,0 +1,6 @@
+f = function (c: Color) -> Color {
+    match c {
+        .Red { c }
+        rest { rest }
+    }
+};

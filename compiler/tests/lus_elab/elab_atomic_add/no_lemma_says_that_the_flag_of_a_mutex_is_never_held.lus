@@ -1,0 +1,33 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+atomic = std.atomic;
+(Name, Phase, Cell) = std.atomic;
+
+public counter = function (value: u64) -> Phase { .Open };
+
+public flag_of = function (value: u64 = _, zero: Decision(value == 0)) -> Phase {
+    match zero {
+        .Yes { .Open }
+        .No { .Held }
+    }
+};
+
+public flag = function (value: u64) -> Phase {
+    flag_of(equal(a = value, b = 0))
+};
+
+flag_open = function (value: u64 = _, zero: Decision(value == 0), clear: value == 0)
+    -> flag_of(zero) == .Open {
+    match zero {
+        .Yes { .Reflexivity }
+        .No(refutation = taken) { match taken(clear) { } }
+    }
+};
+not_held = function (value: u64 = _, zero: Decision(value == 0), held: flag_of(zero) == .Held)
+    -> Empty {
+    match zero {
+        .Yes { match held { } }
+        .No { match held { } }
+    }
+};

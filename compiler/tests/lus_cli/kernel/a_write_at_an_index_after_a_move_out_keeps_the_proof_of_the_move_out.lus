@@ -1,0 +1,7 @@
+memory = std.memory;
+public f = function () -> u64 {
+    arr: Array(u64, 3) = [1, 2, 3];
+    memory.move_out(at = arr.pointer);
+    memory.write_at(at = arr.pointer, i = 0, value = 9);
+    0
+};

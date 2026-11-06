@@ -1,0 +1,14 @@
+memory = std.memory;
+(Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
+(Event, Host, Text, puts) = std.effects;
+id = function (n: u64) -> u64 { n };
+some: Option(u64) = .Some(value = 5);
+public f = function (a: u64, b: u64, c: Option(u64)) -> u64 {
+    p: ghost u64 = { y: u64 = a; mutable y = b; y };
+    same: p == b = .Reflexivity;
+    q: ghost u64 = { y: u64 = 7; match some { .Some(value = v) { mutable y = v; } .None { } }; y };
+    five: q == 5 = .Reflexivity;
+    r: ghost u64 = { y: u64 = a; z: u64 = id(n = match c { .Some(value = v) { mutable y = v; v } .None { a } }); y };
+    s: ghost u64 = { y: u64 = a; z: u64 = id(n = { mutable y = 3; y }); y };
+    a
+};

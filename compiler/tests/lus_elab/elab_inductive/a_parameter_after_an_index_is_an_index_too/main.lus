@@ -1,0 +1,4 @@
+public Natural = type { Zero, Successor(predecessor: Self) };
+public Pair = type (n: Natural, T: Type) {
+    One: Self(.Zero, Natural),
+};

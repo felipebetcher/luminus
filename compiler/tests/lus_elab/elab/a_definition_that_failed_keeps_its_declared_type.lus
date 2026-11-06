@@ -1,0 +1,3 @@
+public external T: ghost Type;
+public bad: Natural = missing;
+public good: Natural = twice(bad, one);

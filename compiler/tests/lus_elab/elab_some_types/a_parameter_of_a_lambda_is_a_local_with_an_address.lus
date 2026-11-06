@@ -1,0 +1,10 @@
+memory = std.memory;
+(Pointer, Part, Access, Region, heap, at_cell) = std.memory;
+(Shelf, Keeper, Rack, Seen, Tagged, Pool, Stack, Pair, Wrap, stir, odd) = std.shelf;
+public demo = function (x: u64) -> u64 {
+    f = function (y: u64) -> u64 {
+        at = y.pointer;
+        y
+    };
+    f(y = x)
+};

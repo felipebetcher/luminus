@@ -1,0 +1,9 @@
+memory = std.memory;
+(Pointer, Part, Access, Region, heap, at_cell) = std.memory;
+(Shelf, Keeper, Rack, Seen, Tagged, Pool, Stack, Pair, Wrap, stir, odd) = std.shelf;
+public at_home = function (held: ghost Shelf(T = u64)) -> Natural {
+    length(held.items)
+};
+public away = function (r: Region = _, held: ghost Shelf(T = u64, id = r)) -> Natural {
+    length(held.items)
+};

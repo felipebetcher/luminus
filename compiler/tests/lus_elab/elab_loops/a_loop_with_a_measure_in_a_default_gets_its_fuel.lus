@@ -1,0 +1,8 @@
+public f = function (x: u64, k: Natural = loop (n: Natural = .Successor(.Successor(.Zero))) {
+    match n {
+        .Zero { n }
+        .Successor(m) { self(n = half(n)) }
+    }
+}) -> u64 { x };
+
+public use_f = function (x: u64) -> u64 { f(x) };
