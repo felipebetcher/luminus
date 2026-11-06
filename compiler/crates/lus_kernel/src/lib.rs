@@ -898,7 +898,10 @@ impl Checking {
             let first = kernel.levels.constraints().len();
             let made = kernel.levels.nodes();
             match check_types(&mut kernel, id) {
-                Ok(()) => level::note_scheme(&mut kernel, id, first, made),
+                Ok(()) => {
+                    level::pin_content(&mut kernel, id);
+                    level::note_scheme(&mut kernel, id, first, made);
+                }
                 Err(refusal) => refusals.push(refusal),
             }
         }
