@@ -1,11 +1,11 @@
-//! A literal of an integer type, an operation of `machine.lus` at the keys
+//! A literal of an integer type, an operation of `fixed_integers.lus` at the keys
 //! of a call, and the `Mask` of the first thread around the body of
 //! `main` (`lang.md` 2.11, 2.12, 4.2, 4.8 and 5), on core terms made by hand
 //! with `lus_core::testing`.
 //!
-//! The fixture declares the integers as `machine.lus` does: `Sign` and
-//! `Width`, `MachineInteger(sign, width)`, and each operation with its two keys
-//! first, its two operands of the type `MachineInteger(sign, width)`, and what it
+//! The fixture declares the integers as `fixed_integers.lus` does: `Sign` and
+//! `Width`, `FixedInteger(sign, width)`, and each operation with its two keys
+//! first, its two operands of the type `FixedInteger(sign, width)`, and what it
 //! owes after them, of a type of class `ghost`. Each definition is counted by
 //! the checker, which has to accept it, then lowered. A function is run by
 //! the interpreter of the runtime IR; a program is run by the interpreter
@@ -67,14 +67,14 @@ const I64: IntegerType = IntegerType {
 
 // ---- the fixture ------------------------------------------------------------------
 
-/// The library: the integers of `machine.lus`, `exit` of `effects.lus`, and
+/// The library: the integers of `fixed_integers.lus`, `exit` of `effects.lus`, and
 /// the `Mask` of `invariant.lus` with the token of the first thread.
 struct Lib {
     b: Core,
     unsigned: CtorId,
     signed: CtorId,
     widths: [CtorId; 4],
-    /// `Integer` of `machine.lus`.
+    /// `Integer` of `fixed_integers.lus`.
     integer: GlobalId,
     /// `Decision = type { Yes, No }`, what a comparison gives. The proofs its
     /// constructors hold in `prelude.lus` are erased, and left out here.
@@ -91,7 +91,7 @@ struct Lib {
     back_ty: TermId,
     /// `exit` of `effects.lus`.
     exit: GlobalId,
-    /// `machine_integer_sum`, `machine_integer_quotient` and `lt` of `machine.lus`.
+    /// `fixed_integer_sum`, `fixed_integer_quotient` and `lt` of `fixed_integers.lus`.
     add: GlobalId,
     div: GlobalId,
     lt: GlobalId,
@@ -104,7 +104,7 @@ struct Lib {
     named: BTreeMap<GlobalId, String>,
 }
 
-/// `MachineInteger(sign, width)` under `under` binders after the two keys.
+/// `FixedInteger(sign, width)` under `under` binders after the two keys.
 fn operand(b: &mut Core, integer: GlobalId, under: u32) -> TermId {
     let (sign, width, head) = (b.var(under + 1), b.var(under), b.global(integer));
     b.app(head, &[sign, width])
@@ -130,7 +130,7 @@ impl Lib {
         ];
         let many = b.sort_of(SortClass::Many);
         let ty = b.pi(&params, many);
-        let integer = b.declare("MachineInteger", ty);
+        let integer = b.declare("FixedInteger", ty);
         named.insert(integer, "machine.Integer".to_string());
 
         let dec = b.declare_type_of("Decision", &[], &[], Some(Class::Many));
@@ -142,7 +142,7 @@ impl Lib {
         let owed_ty = b.type_con(owed_ty);
 
         // An operation on two integers: `function (sign: const Sign, width:
-        // const Width, a: MachineInteger(sign, width), b: MachineInteger(sign, width),
+        // const Width, a: FixedInteger(sign, width), b: FixedInteger(sign, width),
         // ..owes) -> result`.
         let mut operation = |b: &mut Core, name: &str, owes: &[&str], result: Option<TermId>| {
             let mut binders = vec![
@@ -168,10 +168,10 @@ impl Lib {
             named.insert(id, format!("machine.{name}"));
             id
         };
-        let add = operation(&mut b, "machine_integer_sum", &["fits", "under"], None);
+        let add = operation(&mut b, "fixed_integer_sum", &["fits", "under"], None);
         let div = operation(
             &mut b,
-            "machine_integer_quotient",
+            "fixed_integer_quotient",
             &["not_zero", "divides"],
             None,
         );
@@ -225,7 +225,7 @@ impl Lib {
         builtins.set(Known::MachineSignCtorSigned, Found::Ctor(signed));
         builtins.set(Known::MachineWidth, Found::Type(width));
         builtins.set_all(Known::WIDTHS, widths.map(Found::Ctor));
-        builtins.set(Known::MachineInteger, Found::Global(integer));
+        builtins.set(Known::FixedInteger, Found::Global(integer));
         builtins.set(Known::EffectsHost, Found::Global(host));
         builtins.set(Known::InvariantFirst, Found::Global(first));
         builtins.set(Known::InvariantMask, Found::Global(mask));
@@ -270,7 +270,7 @@ impl Lib {
         [self.b.ctor(sign), self.b.ctor(width)]
     }
 
-    /// The type itself: `MachineInteger(sign, width)` at its keys.
+    /// The type itself: `FixedInteger(sign, width)` at its keys.
     fn ty(&mut self, ty: IntegerType) -> TermId {
         let keys = self.keys(ty);
         let head = self.b.global(self.integer);
@@ -294,12 +294,12 @@ impl Lib {
         self.b.app(head, &args)
     }
 
-    /// `a + b`, with the two proofs `machine_integer_sum` is owed.
+    /// `a + b`, with the two proofs `fixed_integer_sum` is owed.
     fn sum(&mut self, ty: IntegerType, a: TermId, b: TermId) -> TermId {
         self.call(self.add, ty, a, b, 2)
     }
 
-    /// `a / b`, with the two proofs `machine_integer_quotient` is owed.
+    /// `a / b`, with the two proofs `fixed_integer_quotient` is owed.
     fn quotient(&mut self, ty: IntegerType, a: TermId, b: TermId) -> TermId {
         self.call(self.div, ty, a, b, 2)
     }

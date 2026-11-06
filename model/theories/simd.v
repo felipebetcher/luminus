@@ -1,4 +1,4 @@
-(** The vectors of machine integers: [Vector(sign, width, lanes)] of
+(** The vectors of fixed integers: [Vector(sign, width, lanes)] of
     [simd.lus], and its operations, as programs over the pure operators of
     the machine.
 
@@ -10,7 +10,7 @@
     operation that gives a vector ends in a call of [ok] with the words of
     its lanes, lane 0 first, as [mul_wide] of [widths.v] ends in a call with
     two words. Each lane of the result is the program of the scalar
-    operation of [machine.lus] on the words of that lane, the one [widths.v]
+    operation of [fixed_integers.lus] on the words of that lane, the one [widths.v]
     proves: LLVM states each instruction on a vector lane by lane. A
     reduction is the scalar operation folded over the lanes, lane 0 first,
     each step named before the next reads it. A shuffle is the words of the
@@ -487,7 +487,7 @@ Definition vector_extract (a : list expr) (i : expr) : expr := lane_at a i 0.
 Definition vector_insert (a : list expr) (i x : expr) (ok : val) : expr :=
   App (of_val ok) (imap (λ j e, if: i = #(Z.of_nat j) then x else e)%E a).
 
-(** The operations of [machine.lus], lane by lane. *)
+(** The operations of [fixed_integers.lus], lane by lane. *)
 Definition vector_add_wrap s w := lanes2 (add_wrap s w).
 Definition vector_sub_wrap s w := lanes2 (sub_wrap s w).
 Definition vector_mul_wrap s w := lanes2 (mul_wrap s w).

@@ -4,7 +4,7 @@
 //! The programs are small and written by hand, with the prelude of
 //! `elab_lib`. The last test is the real library: it writes
 //! `compiler/tests/check/erased.txt`, which says for every definition of
-//! `prelude.lus` and `machine.lus` whether the checker found it erased and
+//! `prelude.lus` and `fixed_integers.lus` whether the checker found it erased and
 //! what it still refuses. A reader holds that file against the source: every
 //! lemma is erased, every function that runs is not.
 
@@ -225,7 +225,7 @@ fn a_group_runs_after_the_definitions_it_calls() {
 // ---- the library -------------------------------------------------------------
 
 /// The two files a reader holds `erased.txt` against.
-const LIBRARY: &[&str] = &["std/prelude.lus", "std/machine.lus"];
+const LIBRARY: &[&str] = &["std/prelude.lus", "std/fixed_integers.lus"];
 
 #[test]
 fn the_library_says_which_of_its_definitions_are_erased() {

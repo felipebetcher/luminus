@@ -1583,9 +1583,9 @@ mod tests {
         assert_eq!(format!("{env:?}"), expected);
         // Each value is printed once, however the trees share it.
         let long = every_prefix(&region, 64).pop().unwrap_or_default();
-        let per_value = format!("{:?}", nat(0)).matches("MachineInteger").count();
+        let per_value = format!("{:?}", nat(0)).matches("FixedInteger").count();
         assert_eq!(
-            format!("{long:?}").matches("MachineInteger").count(),
+            format!("{long:?}").matches("FixedInteger").count(),
             per_value * (64 + 22)
         );
     }

@@ -390,7 +390,7 @@ fn open_body_or_signature(lib: &mut Lib, global: GlobalId) -> (Scope<'static>, V
 #[test]
 fn a_match_with_no_branch_is_refuted() {
     with_run(
-        &["std/prelude.lus", "std/machine.lus"],
+        &["std/prelude.lus", "std/fixed_integers.lus"],
         Some(&lus_testkit::program!("a_match_with_no_branch_is_refuted")),
         |lib| {
             let found = found_in(lib, "main", "stop");
@@ -409,7 +409,7 @@ fn a_match_with_no_branch_is_refuted() {
 #[test]
 fn a_field_of_a_branch_is_asked_above_every_field() {
     with_run(
-        &["std/prelude.lus", "std/machine.lus"],
+        &["std/prelude.lus", "std/fixed_integers.lus"],
         Some(&lus_testkit::program!(
             "a_field_of_a_branch_is_asked_above_every_field"
         )),
@@ -432,7 +432,7 @@ fn a_field_of_a_branch_is_asked_above_every_field() {
 #[test]
 fn a_binder_of_a_family_type_does_not_exist() {
     with_run(
-        &["std/prelude.lus", "std/machine.lus"],
+        &["std/prelude.lus", "std/fixed_integers.lus"],
         Some(&lus_testkit::program!(
             "a_binder_of_a_family_type_does_not_exist"
         )),
@@ -455,7 +455,7 @@ fn a_binder_of_a_family_type_does_not_exist() {
 // ---- presence by class, on core terms from nothing ------------------------------
 
 /// The fixture of the core's tests, with a `u64` of class `free` that has a
-/// size, `MachineInteger(.Unsigned, .Bits64)` as `machine.lus` defines it, and a token
+/// size, `FixedInteger(.Unsigned, .Bits64)` as `fixed_integers.lus` defines it, and a token
 /// `World` of class `linear` that has none.
 fn by_class() -> (Prelude, TermId, TermId) {
     let mut p = Prelude::new(true);
@@ -579,7 +579,7 @@ fn a_declaration_exists_when_it_makes_code_or_data() {
     let integer =
         p.b.signature
             .builtins()
-            .global(Known::MachineInteger)
+            .global(Known::FixedInteger)
             .expect("`Integer`");
     let mut levels = p.b.level_graph();
     let mut cx = p.b.take_cx(&region);

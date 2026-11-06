@@ -1,5 +1,5 @@
 (Token, Stake, make, take, say, spend, keep, halt, decide, stake, claim, raise, Maybe, drop_maybe, Slot, fill, drain, full_of_zero, not_full) = std.tokens;
-(one, Count, Three) = std.machine;
+(one, Count, Three) = std.fixed_integers;
 rows = function (n: Count, m: Count, x: u64, token: Token) -> (token = _) {
     loop outer (n) {
         match n {

@@ -5,7 +5,7 @@
 
 (Event, Host, exit, Exited) = std.effects;
 
-first = function (done: List(Event) = _, host: Host(done) = _, width: constant Width) -> (x: MachineInteger(.Unsigned, width), small: natural(x) < 10 = _, host) {
+first = function (done: List(Event) = _, host: Host(done) = _, width: constant Width) -> (x: FixedInteger(.Unsigned, width), small: natural(x) < 10 = _, host) {
     match width {
         .Bits8 { (x = 3, host) }
         .Bits16 { (x = 4, host) }
@@ -14,7 +14,7 @@ first = function (done: List(Event) = _, host: Host(done) = _, width: constant W
     }
 };
 
-zero = function (done: List(Event) = _, host: Host(done) = _, sign: constant Sign, width: constant Width) -> (x: MachineInteger(sign, width), host) {
+zero = function (done: List(Event) = _, host: Host(done) = _, sign: constant Sign, width: constant Width) -> (x: FixedInteger(sign, width), host) {
     (x = 0, host)
 };
 

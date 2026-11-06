@@ -28,10 +28,10 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `erasure.v` | Prophecies are erased: a safe program is safe with them taken out. `expose` and `from_exposed` are their own erasure. |
 | `example.v` | Two small programs proved with the lemmas and nothing else, and safe by soundness. |
 | `numbers.v` | The number of an address: `address`, `with_address`, `expose`, `from_exposed`, `==`, `placed`, and two programs proved safe; `size_word` and `align_word`. |
-| `widths.v` | The integers of every sign and width, the operations of `machine.lus` as programs over the pure operators of the machine, and the bytes of an integer. |
+| `widths.v` | The integers of every sign and width, the operations of `fixed_integers.lus` as programs over the pure operators of the machine, and the bytes of an integer. |
 | `floats.v` | The floats of both precisions as the words of their bits, the operations of `floats.lus` as programs over the pure operators of the machine, and the functions of `floats.lus` that their statements name. |
 | `rounding.v` | The value of a float and its rounding, as `floats.lus` writes them, and the outcome of each operation of arithmetic and of the conversion between precisions of `floats.lus`, held against Flocq. |
-| `simd.v` | The vectors of machine integers as their lanes, the operations of `simd.lus` as programs over the pure operators of the machine, lane by lane, the loads and the stores of lanes in the cells of an array, the functions of `simd.lus` that their statements name, and the bytes of a vector. |
+| `simd.v` | The vectors of fixed integers as their lanes, the operations of `simd.lus` as programs over the pure operators of the machine, lane by lane, the loads and the stores of lanes in the cells of an array, the functions of `simd.lus` that their statements name, and the bytes of a vector. |
 | `std/memory.v` | `retype`: the same address at another type, its three laws, and `at_cell` over it. |
 | `std/parts.v` | `Part` and its functions, as `memory.lus` writes them, and its reading as a `Qp`: a bijection that agrees with the functions and the orders. |
 | `assumptions.v` | `Print Assumptions` on each lemma of the tables below. |
@@ -82,7 +82,7 @@ read again against its extern and the file is written again with
 | `device.lus` | 2 | | | 2 | 2 | | |
 | `effects.lus` | 7 | 3 | | 4 | 4 | | |
 | `bytes.lus` | 26 | 5 | | 21 | 21 | | |
-| `machine.lus` | 45 | 3 | | 42 | 42 | | |
+| `fixed_integers.lus` | 45 | 3 | | 42 | 42 | | |
 | `floats.lus` | 24 | 2 | | 22 | 16 | 6 | |
 | `simd.lus` | 39 | 2 | | 37 | 37 | | |
 | `prelude.lus` | 11 | 9 | | 2 | 2 | | |
@@ -107,7 +107,7 @@ reads each tuple as gpfsl's modality, both ways (`pending_tuple_thread`,
 `le_join_right` of `atomic.lus` are proved from the
 order of `Nat`, and `open_heap`, `close_heap`, `checker_heap` and
 `close_checker_heap` build a `Heap`, which is data with one constructor.
-`nat_bound` and `nat_inj` of `machine.lus` are proved from `int_nat`,
+`nat_bound` and `nat_inj` of `fixed_integers.lus` are proved from `int_nat`,
 `int_range_high` and `int_inj`. The model has a lemma of each still, which no extern asks. The six moves
 of a `Device`, `split_device`, `join_device`, `cut_device`,
 `mend_device`, `as_cell_device` and `as_array_device`, take a `Device`
@@ -762,9 +762,9 @@ kernel made inside `enter_ring`: it is the statement of `read` of
 | `map`, `unmap`, `uring.close` | call to C | | | none |
 | `landed` | move | | | none |
 
-### `machine.lus`, `prelude.lus`
+### `fixed_integers.lus`, `prelude.lus`
 
-Names of `machine.lus`: `Integer` (`integer`), `nat` (`nat_of`), `int`
+Names of `fixed_integers.lus`: `Integer` (`integer`), `nat` (`nat_of`), `int`
 (`int_of`). The four facts and the thirty-eight instructions have a lemma in
 `widths.v`, each read against its extern and the same: the section "The
 integers of every width" lists them, and says how the functions of the
@@ -1985,7 +1985,7 @@ Each of these is a lemma, and each shows that a premise is needed.
 
 ## The integers of every width
 
-`widths.v` proves the externs of `machine.lus` over the machine as it is.
+`widths.v` proves the externs of `fixed_integers.lus` over the machine as it is.
 A word of the machine is an integer with no width. An integer of
 `Integer(sign, width)` is a word in the range of its type (`integer`):
 `int_of` is the word, and `nat_of` is the word of an unsigned type as a
@@ -2175,7 +2175,7 @@ of Rocq's library, as Flocq does.
 | `fused_multiply_add` | `fused_outcome_spec` | `rounding.v` |
 | `to_precision` | `converted_outcome_spec` | `rounding.v` |
 
-## The vectors of machine integers
+## The vectors of fixed integers
 
 `simd.v` proves the externs of `simd.lus` over the machine as it is. The
 machine has no vector. A vector is its lanes: `count(lanes)` integers of

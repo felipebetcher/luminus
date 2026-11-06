@@ -3505,7 +3505,7 @@ pub fn reduce_builtin<'r>(
 }
 
 /// A rule of [`builtin_call`]: the globals it reads by name, and the externs
-/// of `machine.lus` and `floats.lus` it computes (`lang.md` 2.11, 2.15).
+/// of `fixed_integers.lus` and `floats.lus` it computes (`lang.md` 2.11, 2.15).
 /// Each variant but the last is the global of the name it is called after.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Rule {
@@ -3532,7 +3532,7 @@ enum Rule {
     Contents,
     /// The lowest byte of a closed number.
     LowByte,
-    /// A machine integer literal as a `Natural` and as an `Integer`.
+    /// A fixed integer literal as a `Natural` and as an `Integer`.
     MachineNat,
     MachineInt,
     /// The bits of a float literal.
@@ -3743,7 +3743,7 @@ fn with_offset<'r>(
     )
 }
 
-/// The literal a call of `natural` or `integer` of `machine.lus` reads, with its
+/// The literal a call of `natural` or `integer` of `fixed_integers.lus` reads, with its
 /// sign and its magnitude: the last argument, forced, when it is a literal.
 /// The keys of its type come before it, and the literal carries them itself.
 ///
@@ -4100,8 +4100,8 @@ fn lane_call<'r>(
 
 // ---- the equations of the machine externs ----------------------------------
 
-/// The equations of `lang.md` 2.15: an extern of `machine.lus` applied to
-/// literals is the value its type names. `machine_integer_sum` of `4000` and `96` is
+/// The equations of `lang.md` 2.15: an extern of `fixed_integers.lus` applied to
+/// literals is the value its type names. `fixed_integer_sum` of `4000` and `96` is
 /// `(4096, .Reflexivity)`, `less` of `3` and `4` is `.Yes` of a proof, and
 /// `checked_sum` is `.Ok` of the sum when it fits and `.Error` of the
 /// refutation when not.
@@ -4109,7 +4109,7 @@ fn lane_call<'r>(
 /// A proof the equation gives and no term holds is the decided hole of
 /// [`Equations`](crate::signature::Equations) applied to the literals. When an
 /// argument is no literal, or a type the rule needs is not the one
-/// `machine.lus` declares, no rule fires and the call stays stuck.
+/// `fixed_integers.lus` declares, no rule fires and the call stays stuck.
 ///
 /// # Mirrors
 ///
@@ -4427,7 +4427,7 @@ fn operation_call<'r>(
     pair_with_refl(cx, &ty, value, depth)
 }
 
-/// The two operands of an operation of `machine.lus`, after its sign and its
+/// The two operands of an operation of `fixed_integers.lus`, after its sign and its
 /// width, when both are literals of one integer type: the type and the bits
 /// of each.
 ///

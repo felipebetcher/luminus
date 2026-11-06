@@ -162,7 +162,7 @@ pub fn lanes_at<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<Option<L
 /// the type of its lanes, its count, and the bits of each lane.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Literal {
-    /// The type of each lane, `MachineInteger(sign, width)`.
+    /// The type of each lane, `FixedInteger(sign, width)`.
     pub lane: IntegerType,
     /// The count of lanes.
     pub lanes: Lanes,

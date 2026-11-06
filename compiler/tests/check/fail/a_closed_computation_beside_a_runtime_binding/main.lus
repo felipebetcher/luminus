@@ -10,15 +10,15 @@ Rounds = free type {
 rounds = function (left: Rounds, crc: u64) -> u64 {
     match left {
         .Done { crc }
-        .More(rest) { self(left = rest, crc = machine_integer_quotient(a = crc, b = 2).quotient) }
+        .More(rest) { self(left = rest, crc = fixed_integer_quotient(a = crc, b = 2).quotient) }
     }
 };
 
 two: Rounds = .More(rest = .More(rest = .Done));
 
 beside = function (x: u64) -> u64 {
-    y = machine_integer_quotient(a = x, b = 2);
-    s = machine_integer_quotient(a = 9, b = 2, sign = .Unsigned, width = .Bits64).quotient;   //~ ERROR LUS2028
+    y = fixed_integer_quotient(a = x, b = 2);
+    s = fixed_integer_quotient(a = 9, b = 2, sign = .Unsigned, width = .Bits64).quotient;   //~ ERROR LUS2028
     y.quotient
 };
 

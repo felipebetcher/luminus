@@ -7,7 +7,7 @@
 //! operand (`lang.md` 2.12). At `Natural`, `Integer` and `Part` the instance
 //! is a constant, `order_of_natural`; at an integer type it is a function of
 //! the sign and the width applied to the type's keys,
-//! `order_of_machine_integer(sign, width)`, and at a float type a function
+//! `order_of_fixed_integer(sign, width)`, and at a float type a function
 //! of the precision, so the table fills where the keys are open too.
 
 use lus_core::ids::{Origin, TermId};

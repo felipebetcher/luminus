@@ -1,6 +1,6 @@
 // floats.lus
 // Floating-point numbers as data: `f32` and `f64`, the binary32 and binary64
-// formats of IEEE-754. prelude.lus and machine.lus are in scope.
+// formats of IEEE-754. prelude.lus and fixed_integers.lus are in scope.
 //
 // A float is plain data: its class is `free`, and it is its bits. The checker
 // reasons about it through them: `bits_of(x)` is the Natural of its bits, and
@@ -74,11 +74,11 @@ public f64 = Float(.Double);
 public external bits_of: function (precision: Precision = _, x: Float(precision)) -> Natural;
 
 public external to_bits: function (precision: constant Precision = _, x: Float(precision))
-    -> (bits: MachineInteger(.Unsigned, width_of(precision)), same: bits == bits_of(x));
+    -> (bits: FixedInteger(.Unsigned, width_of(precision)), same: bits == bits_of(x));
 
 public external from_bits: function (
     precision: constant Precision,
-    bits: MachineInteger(.Unsigned, width_of(precision)),
+    bits: FixedInteger(.Unsigned, width_of(precision)),
 ) -> (x: Float(precision), same: bits_of(x) == bits);
 
 public external equal_bits_give_equal_naturals: function (
@@ -352,7 +352,7 @@ public external to_integer: function (
     sign: constant Sign,
     width: constant Width,
     x: Float(precision),
-) -> (n: MachineInteger(sign, width), same: n == saturated(sign, width, precision, bits_of(x)));
+) -> (n: FixedInteger(sign, width), same: n == saturated(sign, width, precision, bits_of(x)));
 
 // The float of the precision the call names nearest `n`, a tie to the even
 // one. Where `n` has at most `fraction_bits + 1` digits it is `n` exactly.
@@ -360,7 +360,7 @@ public external from_integer: function (
     sign: constant Sign = _,
     width: constant Width = _,
     precision: constant Precision,
-    n: MachineInteger(sign, width),
+    n: FixedInteger(sign, width),
 ) -> (x: Float(precision), same: bits_of(x) == rounded(precision, n));
 
 // ---- The value -------------------------------------------------------------

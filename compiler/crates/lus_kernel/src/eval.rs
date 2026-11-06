@@ -1,7 +1,7 @@
 //! Evaluation: a term under an environment becomes a value, and a value
 //! becomes its weak head normal form. Evaluation is structural; a call of a
 //! transparent global or `Fix` unfolds, a `match` on a constructor or a `Natural`
-//! literal takes its branch, a machine extern of `machine.lus` on literals
+//! literal takes its branch, a machine extern of `fixed_integers.lus` on literals
 //! reduces to the value its equation names (`lang.md` 2.15), and everything
 //! else is stuck.
 //!
@@ -2555,7 +2555,7 @@ pub fn whnf<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Result<Value
 
 /// The head of `value` unfolded as `whnf` unfolds it, but no further than
 /// a call of one of `heads`: such a call is given back as it stands. It is
-/// how a proposition that is a function with a body, as `MachineIntegerLessOrEqual` is, is read
+/// how a proposition that is a function with a body, as `FixedIntegerLessOrEqual` is, is read
 /// by its name (`lang.md` 3.1).
 ///
 /// # Cost
@@ -2591,7 +2591,7 @@ pub(crate) fn whnf_to<S: Terms>(
 /// # Cost
 ///
 /// Constant time: a fixed number of lookups in the signature, among them
-/// [`machine`], which scans the lists of the machine externs.
+/// [`fixed_integers`], which scans the lists of the machine externs.
 ///
 /// # Called by
 ///
@@ -3050,7 +3050,7 @@ fn unfold_fix<S: Terms>(
 
 /// The builtins a literal rule computes (`lang.md` 2.11): the functions of
 /// `Natural` that count, the one function of `Integer` that does, and the value of
-/// a machine integer.
+/// a fixed integer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Builtin {
     Add,
@@ -3941,7 +3941,7 @@ fn read_closed<S: Terms>(
 
 // ---- the equations of the machine externs ------------------------------------
 
-/// The externs of `machine.lus` that reduce on literals to the value their
+/// The externs of `fixed_integers.lus` that reduce on literals to the value their
 /// equation names (`lang.md` 2.11, 2.15). Every other extern has no equation
 /// and never reduces.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -3964,7 +3964,7 @@ pub enum Machine {
     Float(FloatOp),
 }
 
-/// The three conversions of `machine.lus` (`lang.md` 2.11).
+/// The three conversions of `fixed_integers.lus` (`lang.md` 2.11).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Conversion {
     /// `convert`: the value, where the target holds it.
@@ -4001,7 +4001,7 @@ pub fn machine<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Machine
     kernel.specials.get(&id).and_then(|special| special.machine)
 }
 
-/// [`machine`], read off the table of the names of the library.
+/// [`fixed_integers`], read off the table of the names of the library.
 fn machine_of(builtins: &lus_core::signature::Builtins, id: GlobalId) -> Option<Machine> {
     let named = |global: &Option<GlobalId>| *global == Some(id);
     let named_float = named;
@@ -4266,7 +4266,7 @@ pub fn hole_operands(hole: Hole, count: usize) -> usize {
 /// them, read off the extern's own result type (`lang.md` 2.15). The kernel
 /// decides the equation first: `None` when an argument is no literal, when
 /// the literals do not satisfy the equation, so that the proof would state
-/// what is false, or when the extern is not declared as `machine.lus`
+/// what is false, or when the extern is not declared as `fixed_integers.lus`
 /// declares it.
 ///
 /// # Cost

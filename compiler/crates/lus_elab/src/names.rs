@@ -759,7 +759,7 @@ fn not_found<'r>(
 
 /// The names that are worth offering for one that was not found: the locals,
 /// the names of this file that are in scope, and the `public` names of the
-/// prelude and of the machine module.
+/// prelude and of the fixed integers module.
 fn near_names<'r>(ctx: &Ctx<'_, 'r>, text: &str) -> Vec<String> {
     let mut candidates: Vec<String> = Vec::new();
     for local in ctx.locals() {

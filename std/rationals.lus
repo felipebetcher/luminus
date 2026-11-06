@@ -1,6 +1,6 @@
 // rationals.lus
 // The rational numbers of specification, of either sign: the numbers a proof
-// about floats reads their values as (floats.lus). prelude.lus and machine.lus
+// about floats reads their values as (floats.lus). prelude.lus and fixed_integers.lus
 // are in scope.
 //
 // A Rat is data of class `ghost`, as Natural and Integer are. It is zero, or a Part of

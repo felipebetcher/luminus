@@ -29,7 +29,7 @@ use lus_kernel::{Kernel, Refusal, Why};
 use num_bigint::BigUint;
 
 /// The fixture with `natural_sum`, `truncated_difference`, `half` of the prelude, `natural` of
-/// `machine.lus` and `Not`, known by name. The first four are declared
+/// `fixed_integers.lus` and `Not`, known by name. The first four are declared
 /// without a body: the translation reads them by their name.
 struct Arith {
     fx: Fx,
@@ -515,12 +515,12 @@ fn the_bound_of_a_machine_number_comes_after_every_other_fact() {
     ar.accepted(lemma);
 }
 
-/// The type `MachineInteger(.Unsigned, width)` at the width of that number among
+/// The type `FixedInteger(.Unsigned, width)` at the width of that number among
 /// the four, and that width.
 fn widths(ar: &mut Arith, number: usize) -> (TermId, TermId) {
     let builtins = *ar.fx.b.signature.builtins();
     let (Some(integer), Some(unsigned), Some(width)) = (
-        builtins.global(Known::MachineInteger),
+        builtins.global(Known::FixedInteger),
         builtins.ctor(Known::MachineSignCtorUnsigned),
         builtins.ctors(Known::WIDTHS)[number],
     ) else {
@@ -533,7 +533,7 @@ fn widths(ar: &mut Arith, number: usize) -> (TermId, TermId) {
 
 #[test]
 fn the_bound_of_a_machine_number_is_that_of_its_width() {
-    // `function (x: MachineInteger(.Unsigned, width)) -> NaturalLess(natural(x), top)`: fact 0
+    // `function (x: FixedInteger(.Unsigned, width)) -> NaturalLess(natural(x), top)`: fact 0
     // is the negated goal, `natural(x) - top >= 0`, and fact 1 the bound of the
     // width, `power_of_two(bits) - 1 - natural(x) >= 0`. Their sum is below zero when
     // `top` is `power_of_two(bits)`, and at no lower `top`.
@@ -561,7 +561,7 @@ fn the_bound_of_a_machine_number_is_that_of_its_width() {
     }
 }
 
-/// `Arithmetic` and `natural_operation` of `machine.lus`, with the body the library gives
+/// `Arithmetic` and `natural_operation` of `fixed_integers.lus`, with the body the library gives
 /// it: a `match` on `operation`, whose branch the translation reads. `natural_product`, `natural_total_quotient`
 /// and `natural_total_remainder` are declared with no rule, so a call of them is an atom. It
 /// gives `natural_operation(operation, a, b)` at the operation of that number among the five.

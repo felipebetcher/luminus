@@ -63,7 +63,7 @@ fn a_frozen_that_is_a_binder_answers_a_read() {
     assert_eq!(count(&out.dump, "freeze("), 1, "{}", out.dump);
 }
 
-/// A cell of a machine integer is read through its `Frozen` too: a read is
+/// A cell of a fixed integer is read through its `Frozen` too: a read is
 /// a call that gives its access back (`lang.md` 2.10).
 #[test]
 fn a_cell_is_read_through_a_frozen() {

@@ -1,5 +1,5 @@
 // memory.lus
-// Memory as a library. prelude.lus and machine.lus are in scope.
+// Memory as a library. prelude.lus and fixed_integers.lus are in scope.
 //
 // An address is a value, a `Pointer(T)`: one word, copied as a u64 is. The right to
 // use it is a token, which the checker counts and the program does not run
@@ -821,7 +821,7 @@ public external Shell: function (
 // ---- Reads and writes ------------------------------------------------------
 // `p.dereference` and `p.f` where a value is expected are calls of `read` or of
 // `move_out`, and `mutable p.dereference = e;` is a call of `write`, as an operator is
-// a call of an extern of machine.lus (lang.md 2.10). Each is one load or one
+// a call of an extern of fixed_integers.lus (lang.md 2.10). Each is one load or one
 // store. The call names `at`, and `value` for a write: the access is found,
 // and what comes back goes into scope with no name. A write over a content of
 // class `free` is `forget` then `write`: the content needs nothing to end, and

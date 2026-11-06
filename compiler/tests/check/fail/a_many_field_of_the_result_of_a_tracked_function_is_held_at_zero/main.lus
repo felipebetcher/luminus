@@ -3,7 +3,7 @@
 // It is only mentioned, so a function that runs may not give it as a value.
 // The marker is on the use of `n`.
 
-(u64) = std.machine;
+(u64) = std.fixed_integers;
 
 tf = tracked function (k: u64) -> (n: u64) {
     (n = k)

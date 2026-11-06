@@ -742,7 +742,7 @@ fn identity<'r>(cx: &Cx<'r>, depth: Lvl) -> Env<'r> {
     )
 }
 
-/// The row of an integer type, `MachineInteger(sign, width)`: the equality of the
+/// The row of an integer type, `FixedInteger(sign, width)`: the equality of the
 /// numbers of the two sides, read by `natural` where the sign is `.Unsigned`
 /// and by `integer` otherwise. The reading is injective at a fixed width, so the
 /// row holds exactly when the two sides are one value (`lang.md` 1.5).

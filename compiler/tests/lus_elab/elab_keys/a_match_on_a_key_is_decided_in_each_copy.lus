@@ -1,4 +1,4 @@
-public first = function (width: constant Width) -> (x: MachineInteger(.Unsigned, width)) {
+public first = function (width: constant Width) -> (x: FixedInteger(.Unsigned, width)) {
     match width {
         .Bits8 { (x = 3) }
         .Bits16 { (x = 4) }

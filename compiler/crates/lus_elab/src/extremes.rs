@@ -2,7 +2,7 @@
 //!
 //! The prelude writes each once, for every type with an order that runs. On
 //! an integer type the machine has each as one instruction, the extern
-//! `machine_integer_minimum` or `machine_integer_maximum`, whose equation
+//! `fixed_integer_minimum` or `fixed_integer_maximum`, whose equation
 //! says which of the two it gave. So a call that leaves the order to the
 //! table, on two values of one integer type, is that extern, and is bound in
 //! front of its statement as an operator of arithmetic is (`hoist.rs`): its
@@ -97,7 +97,7 @@ pub(crate) fn machine_call<'r>(
     let Some((machine, [a, b])) = of_call(ctx, expr) else {
         return Ok(None);
     };
-    // Without the module `machine` there is no instruction to call, and the
+    // Without the module `fixed_integers` there is no instruction to call, and the
     // prelude's function is what the program wrote.
     let Some(global) = ctx.cx().signature().builtins().global(machine) else {
         return Ok(None);

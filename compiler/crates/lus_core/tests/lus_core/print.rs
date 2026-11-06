@@ -210,7 +210,7 @@ fn every_atom_prints() {
     cases.add("a natural number past 2^64", &b.print(term));
 
     let term = b.u64_lit(18_446_744_073_709_551_615);
-    cases.add("a machine integer", &b.print(term));
+    cases.add("a fixed integer", &b.print(term));
 
     let term = b.str_lit("hello\n\tworld \"quoted\" \\ done");
     cases.add("a string with escapes", &b.print(term));

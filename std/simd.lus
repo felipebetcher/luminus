@@ -1,6 +1,6 @@
 // simd.lus
-// Vectors: a fixed count of lanes, each a machine integer, and the operations
-// that act on every lane at once. prelude.lus and machine.lus are in scope.
+// Vectors: a fixed count of lanes, each a fixed integer, and the operations
+// that act on every lane at once. prelude.lus and fixed_integers.lus are in scope.
 //
 // A vector is plain data: its class is `free`. The checker reasons about it
 // through its lanes: `lane(v, i)` is the Natural of the bits of lane `i`, as
@@ -8,7 +8,7 @@
 // operation states its result lane by lane, as a function of those of its
 // operands: a statement of the form `function (i: Natural, below: i <
 // count(lanes)) -> ...` holds of each lane below the count. The statement of
-// each lane is that of the scalar operation of machine.lus, over the same
+// each lane is that of the scalar operation of fixed_integers.lus, over the same
 // functions of Natural and Integer, so a vector is checked once for every count of
 // lanes.
 //
@@ -174,7 +174,7 @@ public external splat: function (
     sign: constant Sign = _,
     width: constant Width = _,
     lanes: constant Lanes,
-    x: MachineInteger(sign, width),
+    x: FixedInteger(sign, width),
 ) -> (
     v: Vector(sign, width, lanes),
     same: function (i: Natural, below: i < count(lanes)) -> lane(v, i) == pattern(x),
@@ -188,7 +188,7 @@ public external extract: function (
     v: Vector(sign, width, lanes),
     i: u64,
     inside: i < count(lanes) = _,
-) -> (x: MachineInteger(sign, width), same: pattern(x) == lane(v, i));
+) -> (x: FixedInteger(sign, width), same: pattern(x) == lane(v, i));
 
 // `v` with lane `i` made `x`, and every other lane as it was.
 public external insert: function (
@@ -197,7 +197,7 @@ public external insert: function (
     lanes: constant Lanes = _,
     v: Vector(sign, width, lanes),
     i: u64,
-    x: MachineInteger(sign, width),
+    x: FixedInteger(sign, width),
     inside: i < count(lanes) = _,
 ) -> (
     result: Vector(sign, width, lanes),
@@ -272,7 +272,7 @@ public external shuffle: function (
 
 // ---- Arithmetic ------------------------------------------------------------
 // The wrapping forms: each lane modulo pow2 of the width, as add_wrap,
-// sub_wrap and mul_wrap of machine.lus give it.
+// sub_wrap and mul_wrap of fixed_integers.lus give it.
 
 public external wrapping_sum: function (
     sign: constant Sign = _,
@@ -601,7 +601,7 @@ public external reduce_sum: function (
     lanes: constant Lanes = _,
     v: Vector(sign, width, lanes),
 ) -> (
-    sum: MachineInteger(sign, width),
+    sum: FixedInteger(sign, width),
     same: pattern(sum) == natural_total_remainder(sum_lanes(v, count(lanes)), power_of_two(bits(width))),
 );
 
@@ -610,35 +610,35 @@ public external reduce_and: function (
     width: constant Width = _,
     lanes: constant Lanes = _,
     v: Vector(sign, width, lanes),
-) -> (result: MachineInteger(sign, width), same: pattern(result) == bits_lanes(.And, v, count(lanes)));
+) -> (result: FixedInteger(sign, width), same: pattern(result) == bits_lanes(.And, v, count(lanes)));
 
 public external reduce_or: function (
     sign: constant Sign = _,
     width: constant Width = _,
     lanes: constant Lanes = _,
     v: Vector(sign, width, lanes),
-) -> (result: MachineInteger(sign, width), same: pattern(result) == bits_lanes(.Or, v, count(lanes)));
+) -> (result: FixedInteger(sign, width), same: pattern(result) == bits_lanes(.Or, v, count(lanes)));
 
 public external reduce_xor: function (
     sign: constant Sign = _,
     width: constant Width = _,
     lanes: constant Lanes = _,
     v: Vector(sign, width, lanes),
-) -> (result: MachineInteger(sign, width), same: pattern(result) == bits_lanes(.Xor, v, count(lanes)));
+) -> (result: FixedInteger(sign, width), same: pattern(result) == bits_lanes(.Xor, v, count(lanes)));
 
 public external reduce_minimum: function (
     sign: constant Sign = _,
     width: constant Width = _,
     lanes: constant Lanes = _,
     v: Vector(sign, width, lanes),
-) -> (least: MachineInteger(sign, width), same: least == least_lanes(v, count(lanes)));
+) -> (least: FixedInteger(sign, width), same: least == least_lanes(v, count(lanes)));
 
 public external reduce_maximum: function (
     sign: constant Sign = _,
     width: constant Width = _,
     lanes: constant Lanes = _,
     v: Vector(sign, width, lanes),
-) -> (greatest: MachineInteger(sign, width), same: greatest == greatest_lanes(v, count(lanes)));
+) -> (greatest: FixedInteger(sign, width), same: greatest == greatest_lanes(v, count(lanes)));
 
 // ---- Lanes in memory -------------------------------------------------------
 // A vector is read from `count(lanes)` cells of an array of integers of its
@@ -652,7 +652,7 @@ public external reduce_maximum: function (
 // arm64 where the address is aligned in fact.
 
 // The bits of the integer that a cell holds, and 0 where it is empty.
-public cell_bits = function (sign: Sign = _, width: Width = _, cell: Content(MachineInteger(sign, width))) -> Natural {
+public cell_bits = function (sign: Sign = _, width: Width = _, cell: Content(FixedInteger(sign, width))) -> Natural {
     match cell {
         .Uninitialized { 0 }
         .Initialized(x) { pattern(x) }
@@ -666,14 +666,14 @@ public external load_lanes: function (
     width: constant Width = _,
     lanes: constant Lanes,
     n: Natural = _,
-    at: Pointer(Array(MachineInteger(sign, width), n)),
-    cells: ghost Array(MachineInteger(sign, width), n) = _,
+    at: Pointer(Array(FixedInteger(sign, width), n)),
+    cells: ghost Array(FixedInteger(sign, width), n) = _,
     part: Part = _,
     i: u64,
     fits: i + count(lanes) <= n = _,
     full: Filled(
         take(count(lanes), drop(i, cells)),
-        T = Array(MachineInteger(sign, width), count(lanes)),
+        T = Array(FixedInteger(sign, width), count(lanes)),
     ) = _,
     access: Access(at, cells, part = part) = _,
 ) -> (
@@ -688,8 +688,8 @@ public external load_lanes_aligned: function (
     width: constant Width = _,
     lanes: constant Lanes,
     n: Natural = _,
-    at: Pointer(Array(MachineInteger(sign, width), n)),
-    cells: ghost Array(MachineInteger(sign, width), n) = _,
+    at: Pointer(Array(FixedInteger(sign, width), n)),
+    cells: ghost Array(FixedInteger(sign, width), n) = _,
     part: Part = _,
     i: u64,
     fits: i + count(lanes) <= n = _,
@@ -697,7 +697,7 @@ public external load_lanes_aligned: function (
     aligned: Aligned(Vector(sign, width, lanes), at) = _,
     full: Filled(
         take(count(lanes), drop(i, cells)),
-        T = Array(MachineInteger(sign, width), count(lanes)),
+        T = Array(FixedInteger(sign, width), count(lanes)),
     ) = _,
     access: Access(at, cells, part = part) = _,
 ) -> (
@@ -717,14 +717,14 @@ public external store_lanes: function (
     width: constant Width = _,
     lanes: constant Lanes = _,
     n: Natural = _,
-    at: Pointer(Array(MachineInteger(sign, width), n)),
-    cells: ghost Array(MachineInteger(sign, width), n) = _,
+    at: Pointer(Array(FixedInteger(sign, width), n)),
+    cells: ghost Array(FixedInteger(sign, width), n) = _,
     i: u64,
     fits: i + count(lanes) <= n = _,
     access: Access(at, cells) = _,
     v: Vector(sign, width, lanes),
 ) -> (
-    written: ghost Array(MachineInteger(sign, width), count(lanes)),
+    written: ghost Array(FixedInteger(sign, width), count(lanes)),
     filled: Filled(written),
     same: function (j: Natural, below: j < count(lanes))
         -> cell_bits(content_at(written, j)) == lane(v, j),
@@ -739,8 +739,8 @@ public external store_lanes_aligned: function (
     width: constant Width = _,
     lanes: constant Lanes = _,
     n: Natural = _,
-    at: Pointer(Array(MachineInteger(sign, width), n)),
-    cells: ghost Array(MachineInteger(sign, width), n) = _,
+    at: Pointer(Array(FixedInteger(sign, width), n)),
+    cells: ghost Array(FixedInteger(sign, width), n) = _,
     i: u64,
     fits: i + count(lanes) <= n = _,
     multiple: natural_total_remainder(i, count(lanes)) == 0 = _,
@@ -748,7 +748,7 @@ public external store_lanes_aligned: function (
     access: Access(at, cells) = _,
     v: Vector(sign, width, lanes),
 ) -> (
-    written: ghost Array(MachineInteger(sign, width), count(lanes)),
+    written: ghost Array(FixedInteger(sign, width), count(lanes)),
     filled: Filled(written),
     same: function (j: Natural, below: j < count(lanes))
         -> cell_bits(content_at(written, j)) == lane(v, j),

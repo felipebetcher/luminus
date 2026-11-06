@@ -18,7 +18,7 @@ atomic = std.atomic;
 (Phase, Write, Cell, Seen, Turn, At, view) = std.atomic;
 
 phase = function (value: u64) -> Phase {
-    match decide_machine_integer_equal(a = value, b = 0) {
+    match decide_fixed_integer_equal(a = value, b = 0) {
         .Yes { .Held }
         .No { .Final }
     }

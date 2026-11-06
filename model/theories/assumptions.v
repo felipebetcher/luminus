@@ -261,7 +261,7 @@ Print Assumptions types.valid_reads.
 Print Assumptions types.ty_to_bytes.
 Print Assumptions types.bytes_held_below.
 
-(** The integers of every width, and the operations of [machine.lus]. *)
+(** The integers of every width, and the operations of [fixed_integers.lus]. *)
 From luminus Require widths.
 Print Assumptions widths.int_nat.
 Print Assumptions widths.int_range_low.
@@ -356,7 +356,7 @@ Print Assumptions rounding.fused_outcome_spec.
 Print Assumptions rounding.root_outcome_spec.
 Print Assumptions rounding.converted_outcome_spec.
 
-(** The vectors of machine integers, of [std/simd.lus]. *)
+(** The vectors of fixed integers, of [std/simd.lus]. *)
 From luminus Require simd.
 Print Assumptions simd.lane_bound.
 Print Assumptions simd.vector_inj.

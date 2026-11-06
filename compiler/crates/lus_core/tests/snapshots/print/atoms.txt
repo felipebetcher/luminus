@@ -25,7 +25,7 @@ Type
 -- a natural number past 2^64
 18446744073709551616
 
--- a machine integer
+-- a fixed integer
 18446744073709551615
 
 -- a string with escapes

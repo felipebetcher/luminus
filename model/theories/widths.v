@@ -1,4 +1,4 @@
-(** The integers of every width: [Integer(sign, width)] of [machine.lus],
+(** The integers of every width: [Integer(sign, width)] of [fixed_integers.lus],
     and its operations, as programs over the pure operators of the machine.
 
     A word of the machine is an integer with no width. An integer of a sign

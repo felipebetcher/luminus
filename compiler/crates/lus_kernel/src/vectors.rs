@@ -77,7 +77,7 @@ impl<'a> VectorCall<'a> {
 /// no part of what runs.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Constant {
-    /// The lane type, `MachineInteger(sign, width)`.
+    /// The lane type, `FixedInteger(sign, width)`.
     pub ty: IntegerType,
     /// `count(lanes)`.
     pub count: u32,
@@ -249,7 +249,7 @@ pub fn is_value_term<S: Terms>(kernel: &Kernel<'_, S>, at: TermId) -> bool {
     }
 }
 
-/// `MachineInteger(sign, width)` of two constructors of `Sign` and `Width`.
+/// `FixedInteger(sign, width)` of two constructors of `Sign` and `Width`.
 fn lane_type(builtins: &Builtins, sign: CtorId, width: CtorId) -> Option<IntegerType> {
     let sign = if builtins.ctor(Known::MachineSignCtorUnsigned) == Some(sign) {
         Sign::Unsigned

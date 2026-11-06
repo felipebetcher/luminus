@@ -97,7 +97,7 @@ fn the_names_the_checker_knows_are_found_in_the_library() {
     lus_testkit::with_big_stack(|| {
         let root = lus_testkit::repo_root();
         let library = root.join("std").to_string_lossy().to_string();
-        let inputs: Vec<String> = ["prelude.lus", "machine.lus", "effects.lus", "memory.lus"]
+        let inputs: Vec<String> = ["prelude.lus", "fixed_integers.lus", "effects.lus", "memory.lus"]
             .iter()
             .map(|name| format!("{library}/{name}"))
             .collect();
@@ -162,7 +162,7 @@ fn the_names_the_checker_knows_are_found_in_the_library() {
 #[test]
 fn the_prelude_and_the_machine_module_elaborate_with_no_error() {
     lus_testkit::with_big_stack(|| {
-        let found = diagnostics_of(&["prelude.lus", "machine.lus"]);
+        let found = diagnostics_of(&["prelude.lus", "fixed_integers.lus"]);
         assert!(found.is_empty(), "{:#?}", shown(&found));
     });
 }

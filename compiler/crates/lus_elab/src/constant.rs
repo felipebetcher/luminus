@@ -540,7 +540,7 @@ fn describe<'r>(ctx: &Ctx<'_, 'r>, loc: Loc, stuck: Stuck) -> (String, String) {
     }
 }
 
-/// What an operation of `machine.lus` owes that did not hold of the literals
+/// What an operation of `fixed_integers.lus` owes that did not hold of the literals
 /// it was given, or a function of the checker's memory of its arguments, in
 /// words (`lang.md` 2.12, 2.15).
 fn owes<'r>(ctx: &Ctx<'_, 'r>, id: GlobalId) -> &'static str {

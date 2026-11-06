@@ -1,4 +1,4 @@
 (Natural, NaturalLessOrEqual, NaturalLess, depth) = std.prelude;
-(u64) = std.machine;
+(u64) = std.fixed_integers;
 (ThreadId, Token, Bound, Mask, Invariant, Wrap, Both, keep, make) = std.invariant;
 open = function (P: tracked Type) -> depth(P) <= 0 { _ };

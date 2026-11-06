@@ -2,6 +2,6 @@ memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
 (Event, Host, Text, puts) = std.effects;
 public f = function (k: u64, small: natural(k) < 10) -> Type {
-    Holder = type { Hold(cells: Array(u64, machine_integer_sum(a = k, b = 1).sum)) };
+    Holder = type { Hold(cells: Array(u64, fixed_integer_sum(a = k, b = 1).sum)) };
     Holder
 };

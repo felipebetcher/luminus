@@ -1,3 +1,3 @@
 (Natural, Unit, Empty) = std.prelude;
-(u64) = std.machine;
+(u64) = std.fixed_integers;
 pick = function (n: Natural) -> Natural { n };

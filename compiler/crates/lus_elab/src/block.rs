@@ -2448,7 +2448,7 @@ fn bound_by_its_operator<'r>(ctx: &Ctx<'_, 'r>, stmt: StmtId) -> bool {
 
 /// The value of a binding and the name it binds, when the whole value is one
 /// operator: `mid = lower + (upper - lower) / 2;` is bindings whose last one
-/// is `(mid, e3) = machine_integer_sum(lower, t2);` (`lang.md` 2.12), so the
+/// is `(mid, e3) = fixed_integer_sum(lower, t2);` (`lang.md` 2.12), so the
 /// operator's own binding is the binding of the source and the statement adds
 /// nothing.
 ///
@@ -2484,7 +2484,7 @@ fn operator_binding<'r>(ctx: &Ctx<'_, 'r>, stmt: StmtId) -> Option<(ExprId, Iden
         _ => return None,
     };
     // `m = minimum(a, b);` of an integer type is bound as an operator is, and
-    // its binding is `(m, e) = machine_integer_minimum(a, b);` (`lang.md` 2.12).
+    // its binding is `(m, e) = fixed_integer_minimum(a, b);` (`lang.md` 2.12).
     let whole = match ctx.expr(value) {
         Expr::Binary { op, .. } => !op.compares(),
         Expr::Call { .. } => crate::extremes::operands(ctx, value).is_some(),

@@ -1,2 +1,2 @@
-(u64) = std.machine;
+(u64) = std.fixed_integers;
 public external spawn: function (S: Type = _, state: S, plain: NoMask(S) = _) -> u64;

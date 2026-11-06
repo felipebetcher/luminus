@@ -1,5 +1,5 @@
 // dlist.lus
-// A doubly linked list of u64. prelude.lus and machine.lus are in scope.
+// A doubly linked list of u64. prelude.lus and fixed_integers.lus are in scope.
 //
 // At runtime a LinkedList is two words: the address of its first node and that of
 // its last, each zero when the list is empty, since Option(Pointer(Node)) is one

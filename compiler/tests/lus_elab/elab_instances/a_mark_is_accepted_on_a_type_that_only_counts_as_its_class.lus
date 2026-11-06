@@ -1,5 +1,5 @@
 (Unit, Natural) = std.prelude;
-(u64) = std.machine;
+(u64) = std.fixed_integers;
 (Token, Fact, Side, Pending, Released, Mask, fence, drop, bounded, fresh) = std.tokens;
 external keep: tracked function (Q: tracked Type, mine: tracked Q) -> (mine);
 external once: function (T: linear Type, x: linear T) -> T;

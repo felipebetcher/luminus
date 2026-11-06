@@ -704,8 +704,8 @@ public equal_unit = ghost function (a: Unit, b: Unit) -> Decision(a == b) {
 //
 // A type of keys gives a Key: a function into Positive and the proof that it
 // is injective, so that two keys that differ are two places of the map. Natural
-// goes in as n + 1, an Integer by its sign in the low bit, and a machine integer
-// through its value, `integer` of machine.lus. The number of an address, `address`
+// goes in as n + 1, an Integer by its sign in the low bit, and a fixed integer
+// through its value, `integer` of fixed_integers.lus. The number of an address, `address`
 // of memory.lus, is a u64, so it goes in as one.
 
 public Positive = ghost type {
@@ -942,7 +942,7 @@ equal_positives_give_equal_integers = function (
     }
 };
 
-// The keys of each type: Positive itself, Natural, and the eight machine integers.
+// The keys of each type: Positive itself, Natural, and the eight fixed integers.
 public positive_key: Key(Positive) = .Key(function (key) { key }, function (same) { same });
 
 public natural_key: Key(Natural) = .Key(
@@ -950,7 +950,7 @@ public natural_key: Key(Natural) = .Key(
     function (same) { equal_positives_give_equal_naturals(same) },
 );
 
-public machine_integer_key = function (sign: Sign = _, width: Width = _) -> Key(MachineInteger(sign, width)) {
+public fixed_integer_key = function (sign: Sign = _, width: Width = _) -> Key(FixedInteger(sign, width)) {
     .Key(
         function (key) { positive_of_integer(key) },
         function (same) { integer_injective(equal_positives_give_equal_integers(same)) },

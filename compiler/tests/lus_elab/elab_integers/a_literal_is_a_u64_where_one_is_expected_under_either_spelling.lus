@@ -1,3 +1,3 @@
 public five: u64 = 5;
-public six: MachineInteger(.Unsigned, .Bits64) = 6;
+public six: FixedInteger(.Unsigned, .Bits64) = 6;
 public most: u64 = 18446744073709551615;

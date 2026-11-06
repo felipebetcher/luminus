@@ -1,7 +1,7 @@
 //! Operators and string literals (`lang.md` 2.11 and 2.12).
 //!
 //! An operator of the machine is sugar for a call of an extern of
-//! `machine`, and that call leaves an equation behind, so it cannot stand
+//! `fixed_integers`, and that call leaves an equation behind, so it cannot stand
 //! inside an expression: `hoist.rs` binds it in front of the statement it is
 //! written in and writes down which local holds its value. What is left here
 //! is the use of that local; an operator with nothing bound in front of it

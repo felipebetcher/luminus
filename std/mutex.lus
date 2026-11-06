@@ -1,6 +1,6 @@
 // mutex.lus
 // A mutex: a flag, and an invariant that holds what the flag guards.
-// prelude.lus and machine.lus are in scope.
+// prelude.lus and fixed_integers.lus are in scope.
 //
 // The flag is an atomic cell of a u64 that the caller gives: it holds 0 where
 // the mutex is free. What the mutex protects is a token of some type `P`,

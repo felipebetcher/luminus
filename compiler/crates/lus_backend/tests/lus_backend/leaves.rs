@@ -21,7 +21,7 @@ use lus_core::value::{Env, Value};
 /// How many variables the scope has.
 const SCOPE: u32 = 1;
 
-/// The prelude with `u64` as `machine.lus` defines it, `MachineInteger(.Unsigned,
+/// The prelude with `u64` as `fixed_integers.lus` defines it, `FixedInteger(.Unsigned,
 /// .Bits64)`. The backend's table knows `Integer` by the builtins.
 struct Hand {
     p: Prelude,
@@ -44,7 +44,7 @@ impl Hand {
         ];
         let many = b.sort_of(SortClass::Many);
         let former_ty = b.pi(&params, many);
-        let integer = b.declare("MachineInteger", former_ty);
+        let integer = b.declare("FixedInteger", former_ty);
         let head = b.global(integer);
         let keys = [b.ctor(unsigned), b.ctor(w64)];
         let u64_ty = b.app(head, &keys);
@@ -52,7 +52,7 @@ impl Hand {
         // (`lang.md` 3.3), and the backend's table its layout.
         b.signature
             .builtins_mut()
-            .set(Known::MachineInteger, Found::Global(integer));
+            .set(Known::FixedInteger, Found::Global(integer));
         Hand { p, u64_ty }
     }
 

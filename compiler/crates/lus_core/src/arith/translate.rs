@@ -28,7 +28,7 @@
 //! function type, so it has to be seen before anything is unfolded, exactly as
 //! `lang.md` 3.1 lists it.
 //!
-//! **What an integer is.** `MachineIntegerLessOrEqual(x, y)` is `y - x >= 0` and `MachineIntegerLess(x, y)` is
+//! **What an integer is.** `FixedIntegerLessOrEqual(x, y)` is `y - x >= 0` and `FixedIntegerLess(x, y)` is
 //! `y - x - 1 >= 0`. `Equal(Integer, x, y)` is two facts. A term of type `Integer` is
 //! read as one of type `Natural` is, with no "at least zero". An unknown of the
 //! integer sort stands for a natural number, so a term of type `Integer` that no
@@ -575,9 +575,9 @@ enum Prop<'r> {
     Le(Value<'r>, Value<'r>),
     /// `Equal(Natural, a, b)`.
     Eq(Value<'r>, Value<'r>),
-    /// `MachineIntegerLessOrEqual(x, y)`, which is `x <= y` between two integers.
+    /// `FixedIntegerLessOrEqual(x, y)`, which is `x <= y` between two integers.
     IntLe(Value<'r>, Value<'r>),
-    /// `MachineIntegerLess(x, y)`, which is `x < y` between two integers.
+    /// `FixedIntegerLess(x, y)`, which is `x < y` between two integers.
     IntLt(Value<'r>, Value<'r>),
     /// `Equal(Integer, x, y)`.
     IntEq(Value<'r>, Value<'r>),
@@ -1082,7 +1082,7 @@ impl<'a, 'r> Translation<'a, 'r> {
     /// is `a - b >= 0` and `b - a >= 0`, and its `Not` is `a - b != 0`.
     ///
     /// Over `Integer` the orders are read the same way, on whole numbers of
-    /// either sign: `MachineIntegerLess(x, y)` is `y - x - 1 >= 0`.
+    /// either sign: `FixedIntegerLess(x, y)` is `y - x - 1 >= 0`.
     ///
     /// Over parts nothing is added to turn an order around: the `Not` of
     /// `PartLessOrEqual(p, q)` is `p - q > 0`, and `PartLess(p, q)` is `q - p > 0`.
@@ -1862,7 +1862,7 @@ impl<'a, 'r> Translation<'a, 'r> {
     }
 
     /// The width of the type of `x` when the value is `natural(x)` of
-    /// `machine.lus`, which is what carries the built-in bound of `lang.md`
+    /// `fixed_integers.lus`, which is what carries the built-in bound of `lang.md`
     /// 3.1, read off the width `natural` takes before `x`. `None` for any other
     /// value, and for a `natural` at a width that is not closed.
     ///
@@ -1903,7 +1903,7 @@ impl<'a, 'r> Translation<'a, 'r> {
     /// unknowns, in one pass.
     ///
     /// For an atom `natural(x)` of an `x` of `w` bits it is `NaturalLess(natural(x), power_of_two(w))`,
-    /// which `machine.lus` proves as `unsigned_value_is_below_power_of_two`: the fact is `natural(x) <=
+    /// which `fixed_integers.lus` proves as `unsigned_value_is_below_power_of_two`: the fact is `natural(x) <=
     /// 2^w - 1`. For an `integer(x)` of a signed `x` of `w` bits the unknown is
     /// `integer(x) + 2^(w - 1)`. That it is at least zero is `integer_range_low`,
     /// and the fact stated here, the same `u <= 2^w - 1`, is
@@ -1969,7 +1969,7 @@ impl<'a, 'r> Translation<'a, 'r> {
     }
 
     /// The sign and the width of the type of `x` where `value` is
-    /// `natural(x)` or `integer(x)` of `machine.lus`, read in normal form as
+    /// `natural(x)` or `integer(x)` of `fixed_integers.lus`, read in normal form as
     /// [`Translation::nat_width`] reads it, and the width is not closed. The
     /// sign of `integer(x)` has to be closed and signed: of an unsigned `x`
     /// it is read as `natural(x)` (`lang.md` 3.1).
@@ -2004,7 +2004,7 @@ impl<'a, 'r> Translation<'a, 'r> {
     /// One past the highest value of the type of `x` at a width that is not
     /// closed, as a value: `power_of_two(bits(width))` of an unsigned type, and
     /// `power_of_two(truncated_difference(bits(width), 1))` of a signed one,
-    /// the bounds `range_high` of `machine.lus` gives (`lang.md` 3.1). `None`
+    /// the bounds `range_high` of `fixed_integers.lus` gives (`lang.md` 3.1). `None`
     /// where the library does not name the functions.
     fn top_of_width(
         &self,
@@ -2324,7 +2324,7 @@ enum IntShape<'r> {
 
 /// A term as it was written, with no glued call unfolded, or the body of
 /// the call when its head is one the table reads through its body:
-/// `natural_operation` and `integer_operation` of `machine.lus`, a `match` on an `operation` written at
+/// `natural_operation` and `integer_operation` of `fixed_integers.lus`, a `match` on an `operation` written at
 /// each use, are the function that `operation` names, `natural_sum(a, b)` for `.Sum`, and
 /// `integer_difference` of the prelude is a sum (`lang.md` 2.11). A call whose body is
 /// no call of a global, at an `operation` that is not closed, stays as it was. A
@@ -2443,7 +2443,7 @@ fn named_in_the_table(builtins: &Builtins, id: GlobalId) -> bool {
 /// definitions, so unfolding them would leave a `match` on a variable and the
 /// rule would be lost. Only when no row fires is the term computed, one
 /// unfolding at a time, and each step read again: a name can hide a number,
-/// as `pow2_64` of `machine.lus` hides `2^64`, and a call of a function the
+/// as `pow2_64` of `fixed_integers.lus` hides `2^64`, and a call of a function the
 /// table names, as `pattern(x)` of a signed `x` is `modulo(integer(x),
 /// pow2(bits(width)))` (`lang.md` 2.11 and 3.1). A term that computes to
 /// neither is an atom, kept as it was written.
@@ -2657,7 +2657,7 @@ fn shape_by_head<'r>(
 /// the functions of `Integer` are definitions by cases, so unfolding one would
 /// leave a `match` on a variable. Only when no row fires is the term
 /// computed, one unfolding at a time, as [`shape_of`] computes a term of
-/// type `Natural`: a name can hide a number, as `integer_low(.Bits8)` of `machine.lus`
+/// type `Natural`: a name can hide a number, as `integer_low(.Bits8)` of `fixed_integers.lus`
 /// hides `-128`, or a call of a function the table names.
 fn int_shape<'r>(
     cx: &Cx<'r>,
@@ -2998,7 +2998,7 @@ fn is_nat<'r>(cx: &Cx<'r>, builtins: &Builtins, ty: &Value<'r>) -> Result<bool, 
 /// `NaturalLessOrEqual(.Successor(a), b)`, which is what one step of it gives: at two
 /// closed numbers that step computes the order itself, to `Unit` or
 /// `Empty`, and would leave no call to read (`lang.md` 2.11).
-/// `MachineIntegerLess(sign, width, x, y)` of `machine.lus` at an unsigned type reaches
+/// `FixedIntegerLess(sign, width, x, y)` of `fixed_integers.lus` at an unsigned type reaches
 /// one of the two in a few steps.
 ///
 /// # Cost
@@ -3032,20 +3032,20 @@ pub fn nat_order<'r>(
     Ok(Some((after, right)))
 }
 
-/// The two sides of `MachineIntegerLessOrEqual(x, y)` or `MachineIntegerLess(x, y)`, with true for the strict
+/// The two sides of `FixedIntegerLessOrEqual(x, y)` or `FixedIntegerLess(x, y)`, with true for the strict
 /// one, when the type is one of the two or is a call that unfolds to one.
 /// `None` for any other type.
 ///
 /// Both are definitions by cases on `x` and `y` (`lang.md` 2.11), so a
 /// forced one is a `match` on a variable and names neither. The type is
 /// unfolded one call at a time instead, until the call is one of the two:
-/// `MachineIntegerLess(sign, width, a, b)` of `machine.lus` at a signed type is
-/// `MachineIntegerLess(integer(a), integer(b))` after one step.
+/// `FixedIntegerLess(sign, width, a, b)` of `fixed_integers.lus` at a signed type is
+/// `FixedIntegerLess(integer(a), integer(b))` after one step.
 ///
 /// # Cost
 ///
 /// One [`force_at_with`] without unfolding. Then it unfolds one call at a time,
-/// one more [`force_at_with`] each, until the call is `MachineIntegerLessOrEqual` or `MachineIntegerLess` or the
+/// one more [`force_at_with`] each, until the call is `FixedIntegerLessOrEqual` or `FixedIntegerLess` or the
 /// type stops unfolding: at most `MAX_DEPTH` steps, past which it gives
 /// `TooDeep`.
 ///

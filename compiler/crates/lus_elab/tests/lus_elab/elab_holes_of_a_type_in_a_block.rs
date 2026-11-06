@@ -8,7 +8,7 @@ use std_lib::{Out, accepted, refused};
 
 const FILE: &str = "elab_holes_of_a_type_in_a_block";
 
-/// The proof that `machine_integer_sum` leaves out is decided from `small`, so the
+/// The proof that `fixed_integer_sum` leaves out is decided from `small`, so the
 /// former is over `k` and `small`, and the binding applies it to both.
 #[test]
 fn a_hole_that_reads_a_fact_of_the_scope_makes_that_fact_a_parameter() {

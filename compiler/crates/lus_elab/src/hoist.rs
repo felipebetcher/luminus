@@ -75,7 +75,7 @@ use crate::operator;
 /// `names` is the expression the point stands for and the name the source
 /// bound it to, when the whole value of a binding is one operator: `lang.md`
 /// 2.12 writes `mid = lower + (upper - lower) / 2;` as bindings whose last one
-/// is `(mid, e3) = machine_integer_sum(lower, t2);`, so the value of that operator is
+/// is `(mid, e3) = fixed_integer_sum(lower, t2);`, so the value of that operator is
 /// the binding of the source and there is no second one. Every other operator
 /// keeps the name its extern gives the field.
 pub fn point<'r>(
@@ -1028,7 +1028,7 @@ struct Binding {
 enum How {
     /// `t = less(a, b);`: one value, bound by the `Let` every binding has.
     One,
-    /// `(t, e) = machine_integer_sum(a, b);`: a tuple of the value and its equation,
+    /// `(t, e) = fixed_integer_sum(a, b);`: a tuple of the value and its equation,
     /// taken apart by a `match` with one branch.
     Tuple {
         /// The scrutinee, which is the variable the `Let` bound.
@@ -1298,7 +1298,7 @@ fn one_value<'r>(
     Ok(How::One)
 }
 
-/// `(t, e) = machine_integer_sum(a, b);`: the tuple is taken apart, so that the value
+/// `(t, e) = fixed_integer_sum(a, b);`: the tuple is taken apart, so that the value
 /// and the equation are both binders of the term.
 ///
 /// A binding is its value (`lang.md` 2.7). Where the call computes to a
@@ -1636,7 +1636,7 @@ fn float_entries<'r>(
 }
 
 /// The sign and the width of an integer type, each as the value form it
-/// computes to, as the two entries a call of an operation gives its keys by. A type that is no `MachineInteger(sign, width)`
+/// computes to, as the two entries a call of an operation gives its keys by. A type that is no `FixedInteger(sign, width)`
 /// gives none, and the call says what it expected of the operand.
 pub(crate) fn key_entries<'r>(
     ctx: &mut Ctx<'_, 'r>,
@@ -1655,7 +1655,7 @@ pub(crate) fn key_entries<'r>(
     };
     let none = lus_core::region::Thin::empty;
     // A key is given its value form: a type may name it by a call that
-    // computes to one, as `MachineInteger(.Unsigned, width_of(.Double))` of
+    // computes to one, as `FixedInteger(.Unsigned, width_of(.Double))` of
     // `floats.lus` does (`lang.md` 2.15).
     let (sign, width) = (ctx.force(&sign)?, ctx.force(&width)?);
     let sign = ctx.quote(&sign)?;
@@ -1765,7 +1765,7 @@ pub(crate) fn no_type_of_its_own<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> bool {
 }
 
 /// `m / n` of two literals, read where it stands (`lang.md` 2.11 and 2.12):
-/// the first field of the call of `machine_integer_quotient`, at the sign and the width of
+/// the first field of the call of `fixed_integer_quotient`, at the sign and the width of
 /// the type the place asks for. Both operands are literals, so its equation
 /// is no hypothesis that a hole would miss.
 pub fn literal_quotient<'r>(

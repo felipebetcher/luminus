@@ -3,7 +3,7 @@
 //!
 //! The rules are read in the order 3.3 writes them, on the forced type, by
 //! the walk of [`crate::walk`]. A declared type has a size when it is in the
-//! backend's table, `MachineInteger` and `Pointer`, and none otherwise; a tuple type has
+//! backend's table, `FixedInteger` and `Pointer`, and none otherwise; a tuple type has
 //! no size when every runtime field has none; a `type` has no size when every
 //! runtime field of every constructor has none and no two constructors have
 //! result types that unify; a function type has a size; an array `[T; n]`
@@ -265,7 +265,7 @@ impl<'r> Rules<'r> for Size<'_, 'r> {
         rec: u32,
     ) -> Result<NoSize, CoreError> {
         let builtins = *walk.cx.signature().builtins();
-        if builtins.global(Known::MachineInteger) == Some(id) {
+        if builtins.global(Known::FixedInteger) == Some(id) {
             return integer(walk.cx, &whole, id, rec);
         }
         // `Unaligned(T)` is the layout of `T` at alignment 1 (`lang.md`
@@ -1100,7 +1100,7 @@ impl<'r> Matcher<'r> {
 }
 
 /// Rule 1: a declared type has a size when it is in the backend's table,
-/// `MachineInteger`, `Float`, `Vector`, `Pointer` and `Thread`, and none otherwise (`lang.md` 2.2, 3.3). `Text` is not
+/// `FixedInteger`, `Float`, `Vector`, `Pointer` and `Thread`, and none otherwise (`lang.md` 2.2, 3.3). `Text` is not
 /// in it: it has no size of its own, and its bytes are held behind a `Pointer`.
 /// A definition that is stuck never unfolds, so nothing of it can be
 /// read.
@@ -1113,7 +1113,7 @@ fn declared<'r>(cx: &Cx<'r>, id: GlobalId) -> Result<NoSize, CoreError> {
     })
 }
 
-/// Rule 1 for an integer type: `MachineInteger(sign, width)` has as many bits as
+/// Rule 1 for an integer type: `FixedInteger(sign, width)` has as many bits as
 /// its width, whatever its sign (`lang.md` 3.3 and section 5), so at a closed
 /// width the backend's table gives it a layout. A width that is not closed
 /// names no row of the table: the type is not known, and counts as having a

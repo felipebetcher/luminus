@@ -516,7 +516,7 @@ enum Declared {
 fn declared(signature: &Signature, id: GlobalId) -> Option<Declared> {
     let builtins = signature.builtins();
     [
-        (builtins.global(Known::MachineInteger), Declared::Integer),
+        (builtins.global(Known::FixedInteger), Declared::Integer),
         (builtins.global(Known::FloatsFloat), Declared::Float),
         (builtins.global(Known::SimdVector), Declared::Vector),
         (builtins.global(Known::PreludeByte), Declared::Byte),
@@ -897,7 +897,7 @@ pub(crate) fn lane_count<S: Terms>(
 }
 
 /// A scalar seen through its layout (`lang.md` 2.10): an integer is
-/// `machine_integer_bytes` of it, a float `digits` of its bits, a `Byte` the list
+/// `fixed_integer_bytes` of it, a float `digits` of its bits, a `Byte` the list
 /// of that one byte, and an address
 /// `at: Pointer(T)` is `address_rep(T, at)`, its number, the size of a cell of
 /// `T` and its pieces. No rule gives the view of another scalar.
@@ -1969,7 +1969,7 @@ fn record_layout<S: Terms>(
     )))
 }
 
-/// Whether `ty` is an unsigned integer type, `MachineInteger(.Unsigned, width)`.
+/// Whether `ty` is an unsigned integer type, `FixedInteger(.Unsigned, width)`.
 fn unsigned<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
     let ty = whnf(kernel, ty)?;
     let ValueKind::Global(id, spine) = ty.kind() else {

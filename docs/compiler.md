@@ -169,8 +169,8 @@ of a root, where nothing of the file hides that name, reaches a file:
 scope of each, and holds its work in a `ArrayList`, so a file nested as deep as
 the parser allows is read. Each path is an edge. The walk is depth first: a
 file is read when it is first reached, and the modules it reaches are taken
-in source order. A module reaches `std.prelude` and `std.machine` without
-writing so, first; the prelude reaches nothing, and the machine module the
+in source order. A module reaches `std.prelude` and `std.fixed_integers` without
+writing so, first; the prelude reaches nothing, and the fixed integers module the
 prelude only. With the root `std` given, a file that writes a step of 2.10
 reaches `std.memory` too. A path that reaches no file is LUS1002, and a
 module reached again while it is on the stack closes a cycle, LUS1003. A
@@ -191,7 +191,7 @@ from other modules, and what is `public`. A definition whose value is a
 module, `array_list = std.array_list;`, and a name a pattern on a module takes, `(Pointer,
 read = rd) = std.memory;`, bind that module or that name and are no item.
 `Session::lookup` says what a top-level name reaches: a name of the file,
-then a `public` name of `std.prelude` and `std.machine`, so a name of the file
+then a `public` name of `std.prelude` and `std.fixed_integers`, so a name of the file
 hides one of the prelude. The result is the `Session`: every module in the
 order of `lang.md` 8, with its tree, the modules it reaches and its state.
 
@@ -859,9 +859,9 @@ block the call hands over, and a result `into v`, a new slot of the frame.
 
 | Library | Externs | What they become |
 |---|---|---|
-| `machine` | `machine_integer_sum`, `machine_integer_difference`, `machine_integer_product`, `machine_integer_quotient`, `machine_integer_remainder`; `wrapping_sum`, `wrapping_difference`, `wrapping_product`; their `checked_` forms and `checked_shift_left`, `checked_shift_right`; `and`, `or`, `xor`, `shift_left`, `shift_right`, `decide_machine_integer_less`, `decide_machine_integer_less_or_equal`, `decide_machine_integer_equal`, `decide_machine_integer_not_equal`; `machine_integer_minimum`, `machine_integer_maximum`, `rotate_left`, `rotate_right`; `convert`, `wrapping_convert`, `checked_convert` | One instruction on integers, `int`, `checked`, `compare` or `convert`. The sign and the width are keys, closed at every instance |
-| `machine` | `not`, `count_ones`, `count_leading_zeros`, `count_trailing_zeros`, `swap_bytes`, `reverse_bits` | `unary`: one instruction on one integer |
-| `machine` | `wide_product`, `sum_with_carry`, `difference_with_borrow` | `wide`: one instruction on unsigned integers that gives two, the low word and the high word. The width is the one key |
+| `fixed_integers` | `fixed_integer_sum`, `fixed_integer_difference`, `fixed_integer_product`, `fixed_integer_quotient`, `fixed_integer_remainder`; `wrapping_sum`, `wrapping_difference`, `wrapping_product`; their `checked_` forms and `checked_shift_left`, `checked_shift_right`; `and`, `or`, `xor`, `shift_left`, `shift_right`, `decide_fixed_integer_less`, `decide_fixed_integer_less_or_equal`, `decide_fixed_integer_equal`, `decide_fixed_integer_not_equal`; `fixed_integer_minimum`, `fixed_integer_maximum`, `rotate_left`, `rotate_right`; `convert`, `wrapping_convert`, `checked_convert` | One instruction on integers, `int`, `checked`, `compare` or `convert`. The sign and the width are keys, closed at every instance |
+| `fixed_integers` | `not`, `count_ones`, `count_leading_zeros`, `count_trailing_zeros`, `swap_bytes`, `reverse_bits` | `unary`: one instruction on one integer |
+| `fixed_integers` | `wide_product`, `sum_with_carry`, `difference_with_borrow` | `wide`: one instruction on unsigned integers that gives two, the low word and the high word. The width is the one key |
 | `floats` | `to_bits`, `from_bits`; `negation`, `absolute`, `copy_sign`; `is_negative`, `is_nan`, `is_infinite`, `is_zero`, `is_subnormal`; `decide_before`, `decide_before_or_same`, `decide_same`, `decide_not_same`; `to_integer`, `from_integer`; `float_sum`, `float_difference`, `float_product`, `float_quotient`, `square_root`, `fused_multiply_add`; `to_precision` | `bitcast`, `sign`, `ftest`, `fcompare`, `fptoint`, `inttofp`, `farith` or `fpconvert`: one instruction on floats, and `to_precision` to the precision of its operand none. The precision is a key, and so are the sign and the width of a conversion and the precision it goes to |
 | `simd` | `splat`, `extract`, `insert` | `splat`, `extract` or `insert`: the lane is the `u64` the call gives, an `i64` |
 | `simd` | `shuffle` | `shuffle`: its mask is the value form of the key `indices`, and its two counts are the keys `lanes` and `out` |
@@ -881,7 +881,7 @@ block the call hands over, and a result `into v`, a new slot of the frame.
 | `prophecy` | `resolve` | Nothing |
 | `effects` | `puts`, `exit` | The C functions |
 
-The table has 143 rows, 38 of them of `machine`, 22 of `floats` and 35 of
+The table has 143 rows, 38 of them of `fixed_integers`, 22 of `floats` and 35 of
 `simd`. An extern of `std/` that is
 no row is a proof, a token, of class `ghost` or a type former, and nothing of it
 runs; `memory.static` is lowered by the walk as a cell of static memory.
@@ -1206,7 +1206,7 @@ half: a value seen through its layout, as a scalar's bytes, and for an
 address its number and reach beside them, the list of the contents of an
 array, the chain of a record's fields, and which constructor a value is;
 `rep` is stuck at the address of code and at a `Thread`. The declared
-types of the backend's table are scalars: `MachineInteger`, `Float`, `Vector` of
+types of the backend's table are scalars: `FixedInteger`, `Float`, `Vector` of
 `simd.lus`, `Byte`, `Pointer` and `Thread`. A vector is one unsigned number of
 all its lanes, up to 512 bytes, and `rep` gives the digits of its
 `vector_bits`, which unfold to its lanes. `size`, `align`, `NoSize`, `whole`, `Filled`, `to_bytes`,
@@ -1265,7 +1265,7 @@ definition or a lemma of the library that it types, or an `external` of
 | The base theory: functions, inductive types, `match`, levels, positivity, recursion, conversion | `typing`, `eval`, `conv`, `value`, `matching`, `positivity`, `ending`, `level` |
 | Classes, kinds of function, counting, actions, what a term mentions where it runs | `class`, `marks`, `action`, `running` |
 | The judgments read off the formation of a type: `depth`, `Splits`, `Objective`, `NoMask`, and that no field stores a mask | `formation`, `depth`, `objective`, `forms` |
-| Native numbers: a closed `Natural` in binary, the functions of the prelude on it, and the externs of `machine.lus` and of `floats.lus` on literals | `eval`, `integers`, `floats` |
+| Native numbers: a closed `Natural` in binary, the functions of the prelude on it, and the externs of `fixed_integers.lus` and of `floats.lus` on literals | `eval`, `integers`, `floats` |
 | A repeat of a closed count: `replicate(n, e)` kept as the call, with its `length` and its cells read off it, and two compared by count and copy | `eval`, `conv` |
 | The arithmetic of 3.1: the translation of a goal and the checker of certificates | `arith`, `reading` |
 | A `decided` term is compared by its goal | `conv` |
@@ -1512,7 +1512,7 @@ neither target, `backend.rs` returns without building.
 | `elab/ladder` | `std/prelude.lus` cut into eight steps, each a prefix of the one after, each with its core. The last is the whole prelude | `lus_elab/tests/lus_elab/ladder.rs` | The prelude elaborates from its first line up |
 | `elab/fail` | Programs the elaborator refuses, each a folder with a `main.lus` marked with `//~`, over the real `std/`, with its output (`.expected`) where the text is what it tests | `elab_fail.rs` | Each error of the elaborator outside the holes: the errors found are exactly the ones marked, and each code of a fixed list, of names, types, recursion and LUS9002, has a case |
 | `holes/ok`, `holes/fail` | Programs whose holes are decided, with what `lus dump holes` writes, and programs whose holes fail, marked with `//~`, with their errors (`.expected`) where the goal, the hypotheses or the counterexample is what they test | `holes.rs` | Section 3 |
-| `check/fail`, `check/erased.txt` | One folder for each program the passes refuse, over the real `std/`, its errors marked on their lines; and, for every definition of `prelude.lus` and `machine.lus`, whether it is erased and what it is still refused with | `lus_cli/tests/check_fail.rs`, `lus_elab/tests/lus_elab/passes.rs` | The errors of the passes and of the checks at the end of a definition: usage, recursion, positivity, kinds, actions, what is chosen at compile time, closed computations, the orders; and that every lemma of the library is erased and every function that runs is not |
+| `check/fail`, `check/erased.txt` | One folder for each program the passes refuse, over the real `std/`, its errors marked on their lines; and, for every definition of `prelude.lus` and `fixed_integers.lus`, whether it is erased and what it is still refused with | `lus_cli/tests/check_fail.rs`, `lus_elab/tests/lus_elab/passes.rs` | The errors of the passes and of the checks at the end of a definition: usage, recursion, positivity, kinds, actions, what is chosen at compile time, closed computations, the orders; and that every lemma of the library is erased and every function that runs is not |
 | `build/` | Programs, each a folder with a `main.lus`, with what they print and their status (`.expected`) and their runtime IR (`.rir`). `NAME.example` names a file of `examples/`; a `NAME.c` beside a case is linked with it. `build/fail/` holds programs `check` accepts and `build` refuses, marked with `//~`, with the text of the errors of one program of each code | `build.rs`, and `kernel.rs` | Each is built with and without `--no-attributes` and run: the two agree with the expected output |
 | `rir/` | Programs written by hand in the text form of the runtime IR, with their output, and C files some link with | `lus_backend/tests/run.rs`, and `interp.rs`, `rir_programs.rs`, `facts.rs`, `llvm.rs`, `abi.rs` in `lus_backend/tests/lus_backend/` | The emitter through `clang`, and the interpreter, give the same transcript, with the facts and without them |
 | `parity/` | A program around `binary_search` of `examples/`, and the functions cut from the assembly of it and of the C file | `lus_cli/tests/lus_cli/parity.rs` | Parity with C, below |

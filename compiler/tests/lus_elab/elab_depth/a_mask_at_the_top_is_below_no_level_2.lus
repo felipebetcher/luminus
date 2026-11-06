@@ -1,5 +1,5 @@
 (Natural, NaturalLessOrEqual, NaturalLess, depth) = std.prelude;
-(u64) = std.machine;
+(u64) = std.fixed_integers;
 (ThreadId, Token, Bound, Mask, Invariant, Wrap, Both, keep, make) = std.invariant;
 any = tracked function (t: ThreadId, b: Bound, held: (m: Mask(t, b))) -> (held: (m: Mask(t, b))) {
     keep(level = 9, held)

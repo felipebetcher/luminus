@@ -1,10 +1,10 @@
-//! The integer types and the literals (`lang.md` 2.11): `MachineInteger` as the one
+//! The integer types and the literals (`lang.md` 2.11): `FixedInteger` as the one
 //! declared former of the eight types, a literal typed by its place, and the
 //! size of each type (`lang.md` 3.3).
 //!
 //! The library of a test is two small files written as the library writes
 //! them: `Natural`, `Integer`, `Unit` and `NoSize` in the prelude, and `Sign`,
-//! `Width`, `MachineInteger` and its eight definitions in `machine.lus`.
+//! `Width`, `FixedInteger` and its eight definitions in `fixed_integers.lus`.
 
 use crate::elab_lib;
 use elab_lib::{Out, as_written};
@@ -307,7 +307,7 @@ fn each_integer_type_has_the_size_of_its_width() {
         assert_eq!(codes(&out), vec!["LUS3003"], "{name}");
         assert_eq!(
             out.field("reason"),
-            vec!["`MachineInteger` is in the backend's table"],
+            vec!["`FixedInteger` is in the backend's table"],
             "{name}"
         );
     }
@@ -334,6 +334,6 @@ fn an_integer_type_at_a_width_that_is_not_closed_counts_as_having_a_size() {
     assert_eq!(codes(&sign), vec!["LUS3003"]);
     assert_eq!(
         sign.field("reason"),
-        vec!["`MachineInteger` is in the backend's table"]
+        vec!["`FixedInteger` is in the backend's table"]
     );
 }

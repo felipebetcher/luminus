@@ -142,7 +142,7 @@ struct World {
     result: TypeConId,
     ok: CtorId,
     error: CtorId,
-    /// `nat` of `machine.lus`, which reads a `u64` as a `Natural`.
+    /// `nat` of `fixed_integers.lus`, which reads a `u64` as a `Natural`.
     nat: GlobalId,
     /// `allocate_array` of `memory.lus`.
     alloc_array: GlobalId,
@@ -183,10 +183,10 @@ struct World {
     /// `.Unsigned` of `Sign` and `.Bits64` of `Width`, the keys of `u64`.
     unsigned: CtorId,
     w64: CtorId,
-    /// `lt` of `machine.lus`: `function (sign: const Sign, width: const
+    /// `lt` of `fixed_integers.lus`: `function (sign: const Sign, width: const
     /// Width, a: u64, b: u64) -> Dec`.
     lt: GlobalId,
-    /// `machine_integer_sum` of `machine.lus`: `function (sign: const Sign, width:
+    /// `fixed_integer_sum` of `fixed_integers.lus`: `function (sign: const Sign, width:
     /// const Width, a: u64, b: u64, fits) -> u64`.
     add: GlobalId,
     /// The qualified name of each definition a test writes.
@@ -197,8 +197,8 @@ impl World {
     fn new() -> World {
         let mut c = Cells::new();
         // `Sign`, `Width` and `Integer` of them are the keys of an operation
-        // on integers (`lang.md` 2.11), and `u64` is `MachineInteger(.Unsigned,
-        // .Bits64)`, as `machine.lus` defines it.
+        // on integers (`lang.md` 2.11), and `u64` is `FixedInteger(.Unsigned,
+        // .Bits64)`, as `fixed_integers.lus` defines it.
         let (sign, width) = (c.sign, c.width);
         let (unsigned, w64) = (c.signs[0], c.widths[3]);
         let (u64_ty, str_ty, part_ty, unit_ty) = (c.u64_ty, c.str_ty, c.part_ty, c.unit_ty);
@@ -359,7 +359,7 @@ impl World {
         let failed = c.b.written(Written::None, "error", under);
         let error = c.b.declare_ctor(result, "Error", &[failed], &[]);
 
-        // nat: function (width: Width, x: MachineInteger(.Unsigned, width)) -> Natural
+        // nat: function (width: Width, x: FixedInteger(.Unsigned, width)) -> Natural
         let nat_of = c.b.nat_of_integers(nat_ty);
 
         // `(name: Pointer(Array(T, natural(count))), access: Access(name, .Uninitialized),
@@ -678,7 +678,7 @@ impl World {
         binders.push(c.b.written(Written::None, "b", u64_ty));
         binders.push(c.b.written(Written::Ghost, "fits", unit_ty));
         let ty = c.b.pi(&binders, u64_ty);
-        let add = c.b.declare("machine_integer_sum", ty);
+        let add = c.b.declare("fixed_integer_sum", ty);
 
         let builtins = c.b.signature.builtins_mut();
         // With no `Equal` known to the checker a branch of a `match` states no
@@ -770,7 +770,7 @@ impl World {
         [self.c.b.ctor(self.unsigned), self.c.b.ctor(self.w64)]
     }
 
-    /// `a + b`: a call of `machine_integer_sum` at the keys of `u64`, whose proof is
+    /// `a + b`: a call of `fixed_integer_sum` at the keys of `u64`, whose proof is
     /// `fits`.
     fn sum(&mut self, a: TermId, b: TermId, fits: TermId) -> TermId {
         let [sign, width] = self.keys();
@@ -1069,7 +1069,7 @@ impl World {
 fn library_name(text: &str) -> String {
     match text {
         "puts" | "exit" | "Host" | "Text" => format!("effects.{text}"),
-        "natural" | "MachineInteger" | "lt" | "machine_integer_sum" => format!("machine.{text}"),
+        "natural" | "FixedInteger" | "lt" | "fixed_integer_sum" => format!("machine.{text}"),
         _ => format!("memory.{text}"),
     }
 }
@@ -3228,7 +3228,7 @@ fn a_constant_holds_the_address_of_a_function() {
     with_big_stack(|| {
         let mut w = World::new();
         let u64_ty = w.c.u64_ty;
-        // twice = function (x: u64) -> u64 { machine_integer_sum(x, x) }
+        // twice = function (x: u64) -> u64 { fixed_integer_sum(x, x) }
         let mut body = Body::default();
         w.param(&mut body, Written::None, "x", u64_ty);
         let (x, again, fits) = (w.v(&body, "x"), w.v(&body, "x"), w.fact());
@@ -3740,7 +3740,7 @@ fn tally(w: &mut World) -> GlobalId {
 
     // loop sum(i: u64 = 0, total: u64 = 0, access = filled.access) -> (total, access) {
     //     match lt(i, count) {
-    //         .Yes { got = read_at(at = block.at, i); sum(i + 1, machine_integer_sum(total, got.got), got.access) }
+    //         .Yes { got = read_at(at = block.at, i); sum(i + 1, fixed_integer_sum(total, got.got), got.access) }
     //         .No { (total, access) }
     //     }
     // }
@@ -3923,7 +3923,7 @@ fn the_address_of_a_block_in_the_frame_is_returned_and_not_used() {
 
 // ---- the `pub` definitions of the root module are C symbols ----------------------------
 
-/// `twice = function (x: u64) -> u64 { machine_integer_sum(x, x) }`.
+/// `twice = function (x: u64) -> u64 { fixed_integer_sum(x, x) }`.
 fn twice(w: &mut World) -> GlobalId {
     let u64_ty = w.c.u64_ty;
     let mut body = Body::default();
@@ -4230,7 +4230,7 @@ fn four_of(w: &mut World, of: CtorId, fields: [TermId; 4]) -> TermId {
 }
 
 /// `name = function (buffer: ty, x: u64) -> (buffer, n: u64) { (buffer, n =
-/// machine_integer_sum(buffer.b, x)) }`: the buffer is given back as it was taken.
+/// fixed_integer_sum(buffer.b, x)) }`: the buffer is given back as it was taken.
 fn count_in(w: &mut World, name: &str, ty: TermId) -> GlobalId {
     let u64_ty = w.c.u64_ty;
     let mut body = Body::default();
@@ -4283,7 +4283,7 @@ fn a_binder_the_result_names_is_the_address_of_its_cell_and_is_not_returned() {
         let (big, big_of) = four_fields(&mut w, "Big", None);
         let counted = count_in(&mut w, "count", big);
         // caller = function (x: u64) -> u64 { r = count(.Big(1, x, 3, 4),
-        // 5); machine_integer_sum(r.n, r.buffer.d) }
+        // 5); fixed_integer_sum(r.n, r.buffer.d) }
         let mut body = Body::default();
         w.param(&mut body, Written::None, "x", u64_ty);
         let fields = [
@@ -4336,7 +4336,7 @@ fn what_a_function_gives_back_in_place_is_stored_where_it_changed() {
         let (big, big_of) = four_fields(&mut w, "Big", None);
         let set = set_in(&mut w, big, big_of);
         // caller = function (x: u64) -> u64 { r = set(.Big(1, 2, 3, 4), x);
-        // machine_integer_sum(r.old, r.buffer.b) }
+        // fixed_integer_sum(r.old, r.buffer.b) }
         let mut body = Body::default();
         w.param(&mut body, Written::None, "x", u64_ty);
         let fields = [1, 2, 3, 4].map(|number| w.c.b.u64_lit(number));
@@ -4368,7 +4368,7 @@ fn a_binder_of_two_words_the_result_names_stays_in_registers() {
         let u64_ty = w.c.u64_ty;
         let point_ty = w.ty(w.point);
         // turn = function (p: Point, x: u64) -> (p, n: u64) { (p, n =
-        // machine_integer_sum(p.x, x)) }
+        // fixed_integer_sum(p.x, x)) }
         let mut body = Body::default();
         w.param(&mut body, Written::None, "p", point_ty);
         w.param(&mut body, Written::None, "x", u64_ty);
@@ -4529,7 +4529,7 @@ fn a_program_that_gives_buffers_back_in_place_runs_the_same_built_and_interprete
         //     r = count(.Big(1, 2, 3, 4), 5);   -- n = 7
         //     s = set(r.buffer, 9);             -- old = 2, b = 9
         //     t = count(s.buffer, s.old);       -- n = 11
-        //     exit(host, machine_integer_sum(r.n, t.n))     -- 18
+        //     exit(host, fixed_integer_sum(r.n, t.n))     -- 18
         // }
         let mut body = Body::default();
         w.param(&mut body, Written::None, "host", host_ty);

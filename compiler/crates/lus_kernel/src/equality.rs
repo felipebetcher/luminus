@@ -116,7 +116,7 @@ pub(crate) fn words_against_numbers<S: Terms>(
     };
     let builtins = kernel.signature.builtins();
     let (integer, nat, int) = (
-        builtins.global(Known::MachineInteger),
+        builtins.global(Known::FixedInteger),
         builtins.type_con(Known::PreludeNat),
         builtins.type_con(Known::PreludeInt),
     );
@@ -128,7 +128,7 @@ pub(crate) fn words_against_numbers<S: Terms>(
     Ok((word(&of) && number(&other_of)) || (number(&of) && word(&other_of)))
 }
 
-/// Two values of an integer type, `MachineInteger(sign, width)`, are equal when
+/// Two values of an integer type, `FixedInteger(sign, width)`, are equal when
 /// their numbers are: `natural` of each where the sign is `.Unsigned`, `integer` of
 /// each where it is `.Signed` or not known (`lang.md` 1.5).
 fn words<S: Terms>(
@@ -140,7 +140,7 @@ fn words<S: Terms>(
 ) -> Result<Option<Value>, Refusal> {
     let builtins = kernel.signature.builtins();
     let (Some(integer), Some(nat_of), Some(int_of), Some(nat), Some(int)) = (
-        builtins.global(Known::MachineInteger),
+        builtins.global(Known::FixedInteger),
         builtins.global(Known::MachineNat),
         builtins.global(Known::MachineInt),
         builtins.type_con(Known::PreludeNat),

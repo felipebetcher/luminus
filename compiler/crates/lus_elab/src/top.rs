@@ -1915,7 +1915,7 @@ pub fn note_builtin<'r>(ctx: &mut Ctx<'_, 'r>, what: Builtin) -> Option<Known> {
 /// # Cost
 ///
 /// One write to the table of builtins, and for a name of the library that says
-/// more, a constant number of writes to the signature. A name of the `machine`
+/// more, a constant number of writes to the signature. A name of the `fixed_integers`
 /// file also makes a few decided holes and terms for its equations
 /// (`lang.md` 2.15), as many as the extern has parts of its result.
 ///
@@ -1969,7 +1969,7 @@ pub fn note_known<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, found: Found) -> bool
 /// parameters over that part of its result type, so it is read off the
 /// declaration and never written twice.
 fn note_equations<'r>(ctx: &mut Ctx<'_, 'r>, known: Known, id: GlobalId) -> Elab<'r, ()> {
-    if known.module() != "machine" && known.module() != "floats" {
+    if known.module() != "fixed_integers" && known.module() != "floats" {
         return Ok(());
     }
     use lus_core::term::{DecidedData, Range, Term};

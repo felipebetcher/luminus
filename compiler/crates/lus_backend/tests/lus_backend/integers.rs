@@ -1,4 +1,4 @@
-//! The instructions on machine integers, at every width and both signs
+//! The instructions on fixed integers, at every width and both signs
 //! (`lang.md` 2.11, 2.12 and 5).
 //!
 //! Each program here is built with the builder of the runtime IR. For one
@@ -17,9 +17,9 @@
 //! a sum marked as one that does not wrap is not run on a pair that wraps,
 //! which LLVM gives no value for. The checked forms run on every pair.
 //!
-//! The rows of `machine.lus` in the backend's table are run the same way.
-//! The core of these tests declares `Sign`, `Width` and `MachineInteger(sign,
-//! width)` as `machine.lus` does; each row is planned with the keys and the
+//! The rows of `fixed_integers.lus` in the backend's table are run the same way.
+//! The core of these tests declares `Sign`, `Width` and `FixedInteger(sign,
+//! width)` as `fixed_integers.lus` does; each row is planned with the keys and the
 //! types a call gives it, and written into a function of two integers by
 //! hand. The program that calls those functions is held to the same oracle.
 
@@ -1439,7 +1439,7 @@ fn the_text_form_refuses_an_instruction_on_a_type_that_is_no_integer() {
     }
 }
 
-// ---- the rows of `machine.lus` ----------------------------------------------------------
+// ---- the rows of `fixed_integers.lus` ----------------------------------------------------------
 
 /// A sign and a width: one of the eight integer types of the language.
 type Kind = (bool, Ty);
@@ -1462,7 +1462,7 @@ fn kind_text((signed, ty): Kind) -> String {
 }
 
 /// The table of externs and the table of leaves over a core that declares
-/// the integers as `machine.lus` does: `Sign` and `Width`, `MachineInteger(sign,
+/// the integers as `fixed_integers.lus` does: `Sign` and `Width`, `FixedInteger(sign,
 /// width)`, and each extern of the file under its qualified name, which says
 /// which name of the table of the library it is. The table reads that name
 /// and the types of a call, so each extern is declared at a type of no
@@ -1505,7 +1505,7 @@ impl<'r> Rows<'r> {
         ];
         let many = b.sort_of(SortClass::Many);
         let former_ty = b.pi(&params, many);
-        let former = b.declare("MachineInteger", former_ty);
+        let former = b.declare("FixedInteger", former_ty);
         qualified.insert(former, "machine.Integer".to_string());
         let zero = b.sort_of(SortClass::Zero);
         let fact = b.declare("Fact", zero);
@@ -1541,7 +1541,7 @@ impl<'r> Rows<'r> {
         };
         for kind in kinds() {
             let name = kind_text(kind);
-            // `Integer` of its keys: `machine.lus` defines `u8` to `i64` as
+            // `Integer` of its keys: `fixed_integers.lus` defines `u8` to `i64` as
             // these, and a definition unfolds.
             let sign = b.ctor(ctor_of(if kind.0 { "Signed" } else { "Unsigned" }));
             let width = b.ctor(ctor_of(&format!("W{}", kind.1.bits().unwrap_or(64))));
@@ -1629,7 +1629,7 @@ impl<'r> Rows<'r> {
         // table: `Integer` at a closed width, and `Pointer`. `Unaligned(T)` has a
         // size when `T` has one (`lang.md` 3.3).
         let builtins = b.signature.builtins_mut();
-        builtins.set(Known::MachineInteger, Found::Global(former));
+        builtins.set(Known::FixedInteger, Found::Global(former));
         builtins.set(Known::MachineSign, Found::Type(sign));
         builtins.set(
             Known::MachineSignCtorUnsigned,
@@ -1677,7 +1677,7 @@ impl<'r> Rows<'r> {
             .unwrap_or_else(|| panic!("no value {name}"))
     }
 
-    /// `MachineInteger(sign, width)` of a type.
+    /// `FixedInteger(sign, width)` of a type.
     fn integer(&self, kind: Kind) -> CoreValue<'r> {
         self.value(&format!("Integer({})", kind_text(kind)))
     }

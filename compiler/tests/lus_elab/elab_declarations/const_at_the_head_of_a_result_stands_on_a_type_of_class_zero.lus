@@ -1,5 +1,5 @@
 (Natural, Unit, Empty) = std.prelude;
-(u64) = std.machine;
+(u64) = std.fixed_integers;
 external note: function (x: constant u64) -> constant Unit;
 quiet = function (x: constant u64) -> constant Unit { .Unit };
 silent = function (x: constant u64) -> constant Unit { };

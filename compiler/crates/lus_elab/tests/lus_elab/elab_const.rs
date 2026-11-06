@@ -191,7 +191,7 @@ fn const_inside_a_larger_type_is_an_error_that_prints_const() {
     );
 }
 
-// ---- the operations of `machine.lus` under `constant` (`lang.md` 2.11, 2.15) ----
+// ---- the operations of `fixed_integers.lus` under `constant` (`lang.md` 2.11, 2.15) ----
 
 #[test]
 fn const_computes_an_exact_operation_on_closed_operands() {
@@ -214,10 +214,10 @@ fn const_of_an_exact_operation_that_owes_what_fails_says_what() {
     assert_eq!(
         own_errors(text),
         vec![
-            "LUS2029: this `constant` is stuck at `machine_integer_sum`, whose result does not fit the type \
+            "LUS2029: this `constant` is stuck at `fixed_integer_sum`, whose result does not fit the type \
              of its operands"
                 .to_string(),
-            "LUS2029: this `constant` is stuck at `machine_integer_quotient`, whose divisor is zero, or whose \
+            "LUS2029: this `constant` is stuck at `fixed_integer_quotient`, whose divisor is zero, or whose \
              quotient does not fit the type of its operands"
                 .to_string(),
             "LUS2029: this `constant` is stuck at `shift_left`, whose count is not below the width"

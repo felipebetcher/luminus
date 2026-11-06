@@ -222,8 +222,8 @@ module std.prelude
   item pub update_same def after 216
   item pub update_update def after 217
   item pub array_eq def after 218
-module std.machine
-  path std/machine.lus
+module std.fixed_integers
+  path std/fixed_integers.lus
   state ok
   reaches std.prelude silent
   item pub Sign def after 0
@@ -315,7 +315,7 @@ module std.logical
   path std/logical.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   item pub Name extern after 0
   item pub Algebra def after 1
   item pub Own extern after 2
@@ -463,7 +463,7 @@ module std.memory
   path std/memory.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.logical
   bound Name = logical.Name
   item pub Ref extern after 1
@@ -586,7 +586,7 @@ module std.bytes
   path std/bytes.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.memory
   bound Ref = memory.Ref
   bound Part = memory.Part
@@ -752,7 +752,7 @@ module std.chain
   path std/chain.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.memory
   bound Ref = memory.Ref
   bound Access = memory.Access
@@ -770,7 +770,7 @@ module std.device
   path std/device.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.memory
   reaches std.bytes
   bound Ref = memory.Ref
@@ -792,7 +792,7 @@ module std.dlist
   path std/dlist.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.memory
   bound Ref = memory.Ref
   bound Access = memory.Access
@@ -828,7 +828,7 @@ module std.effects
   path std/effects.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.memory
   bound Ref = memory.Ref
   bound Part = memory.Part
@@ -853,7 +853,7 @@ module examples.bits
   path examples/bits.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.effects
   reaches std.memory silent
   bound Host = effects.Host
@@ -873,7 +873,7 @@ module examples.counter
   path examples/counter.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.effects
   reaches std.memory
   bound Host = effects.Host
@@ -887,7 +887,7 @@ module examples.exposed
   path examples/exposed.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.effects
   reaches std.memory
   bound Host = effects.Host
@@ -898,7 +898,7 @@ module examples.files
   path examples/files.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.effects
   reaches std.memory
   bound Event = effects.Event
@@ -916,7 +916,7 @@ module examples.hello
   path examples/hello.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.effects
   reaches std.memory silent
   bound Host = effects.Host
@@ -926,7 +926,7 @@ module examples.register
   path examples/register.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.effects
   reaches std.device
   reaches std.memory
@@ -940,7 +940,7 @@ module examples.same_cell
   path examples/same_cell.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.effects
   reaches std.memory
   bound Event = effects.Event
@@ -954,7 +954,7 @@ module examples.slots
   path examples/slots.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.logical
   reaches std.memory
   reaches std.effects
@@ -1008,7 +1008,7 @@ module examples.table
   path examples/table.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.effects
   reaches std.memory
   bound Host = effects.Host
@@ -1023,7 +1023,7 @@ module examples.tagged
   path examples/tagged.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.effects
   reaches std.memory
   bound Host = effects.Host
@@ -1034,7 +1034,7 @@ module examples.widths
   path examples/widths.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.effects
   reaches std.memory silent
   bound Host = effects.Host
@@ -1053,7 +1053,7 @@ module examples.words
   path examples/words.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.effects
   reaches std.bytes
   reaches std.memory silent
@@ -1065,7 +1065,7 @@ module std.invariant
   path std/invariant.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.logical
   reaches std.memory
   bound Name = logical.Name
@@ -1096,7 +1096,7 @@ module std.atomic
   path std/atomic.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.logical
   reaches std.memory
   reaches std.invariant
@@ -1209,7 +1209,7 @@ module examples.seq_cell
   path examples/seq_cell.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.effects
   reaches std.memory
   reaches std.logical
@@ -1234,7 +1234,7 @@ module std.arc
   path std/arc.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.logical
   reaches std.memory
   reaches std.invariant
@@ -1333,7 +1333,7 @@ module std.mutex
   path std/mutex.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.logical
   reaches std.memory
   reaches std.effects
@@ -1382,7 +1382,7 @@ module std.ord
   path std/ord.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   item pub Ord def after 0
   item pub of_u8 def after 1
   item pub of_u16 def after 2
@@ -1397,7 +1397,7 @@ module examples.binary_search
   path examples/binary_search.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.ord
   reaches std.memory
   reaches std.effects
@@ -1418,7 +1418,7 @@ module std.prophecy
   path std/prophecy.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.logical
   reaches std.bytes
   bound Name = logical.Name
@@ -1432,7 +1432,7 @@ module std.rationals
   path std/rationals.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.memory
   bound Part = memory.Part
   bound part_top = memory.part_top
@@ -1527,7 +1527,7 @@ module std.floats
   path std/floats.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.rationals
   bound Rational = rationals.Rational
   bound rat_fraction = rationals.rat_fraction
@@ -1619,7 +1619,7 @@ module examples.floating
   path examples/floating.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.effects
   reaches std.floats
   reaches std.memory silent
@@ -1671,7 +1671,7 @@ module std.rounding
   path std/rounding.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.memory
   reaches std.rationals
   reaches std.floats
@@ -2021,7 +2021,7 @@ module examples.error
   path examples/error.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.effects
   reaches std.floats
   reaches std.rationals
@@ -2064,7 +2064,7 @@ module std.simd
   path std/simd.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.memory
   bound Ref = memory.Ref
   bound Part = memory.Part
@@ -2145,7 +2145,7 @@ module examples.lanes
   path examples/lanes.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.effects
   reaches std.simd
   reaches std.memory
@@ -2213,14 +2213,14 @@ module std.target
   path std/target.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   item pub Target def after 0
   item pub target def after 1
 module std.system
   path std/system.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.effects
   reaches std.memory
   reaches std.target
@@ -2370,7 +2370,7 @@ module std.poller
   path std/poller.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.effects
   reaches std.memory
   reaches std.target
@@ -2479,7 +2479,7 @@ module std.stream
   path std/stream.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.effects
   reaches std.memory
   reaches std.system
@@ -2517,7 +2517,7 @@ module std.threads
   path std/threads.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.effects
   reaches std.invariant
   bound Event = effects.Event
@@ -2535,7 +2535,7 @@ module examples.arc_shared
   path examples/arc_shared.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.arc
   reaches std.threads
   reaches std.effects
@@ -2562,7 +2562,7 @@ module examples.flag
   path examples/flag.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.atomic
   reaches std.threads
   reaches std.invariant
@@ -2604,7 +2604,7 @@ module examples.halves
   path examples/halves.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.memory
   reaches std.threads
   reaches std.effects
@@ -2629,7 +2629,7 @@ module examples.mutex_counter
   path examples/mutex_counter.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.mutex
   reaches std.threads
   reaches std.logical
@@ -2662,7 +2662,7 @@ module std.driver
   path std/driver.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.memory
   reaches std.effects
   reaches std.invariant
@@ -3197,7 +3197,7 @@ module std.channel
   path std/channel.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.logical
   reaches std.memory
   reaches std.mutex
@@ -3370,7 +3370,7 @@ module std.evented
   path std/evented.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.memory
   reaches std.bytes
   reaches std.effects
@@ -3579,7 +3579,7 @@ module std.group
   path std/group.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.memory
   reaches std.driver
   reaches std.system
@@ -3608,7 +3608,7 @@ module std.inline
   path std/inline.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.memory
   reaches std.effects
   reaches std.invariant
@@ -3638,7 +3638,7 @@ module std.io
   path std/io.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.effects
   reaches std.memory
   reaches std.driver
@@ -3717,7 +3717,7 @@ module std.trade
   path std/trade.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   item pub Trade extern after 0
   item pub make extern after 1
   item pub use extern after 2
@@ -3726,7 +3726,7 @@ module std.uring
   path std/uring.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.effects
   reaches std.memory
   reaches std.device
@@ -3826,7 +3826,7 @@ module std.ring
   path std/ring.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.memory
   reaches std.bytes
   reaches std.effects
@@ -4062,7 +4062,7 @@ module std.vec
   path std/vec.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.memory
   reaches std.trade
   bound memory = std.memory
@@ -4095,7 +4095,7 @@ module examples.heap
   path examples/heap.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.effects
   reaches std.vec
   reaches std.memory silent
@@ -4109,7 +4109,7 @@ module examples.lend
   path examples/lend.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.effects
   reaches std.vec
   reaches std.trade
@@ -4125,7 +4125,7 @@ module std.workers
   path std/workers.lus
   state ok
   reaches std.prelude silent
-  reaches std.machine silent
+  reaches std.fixed_integers silent
   reaches std.memory
   reaches std.effects
   reaches std.invariant

@@ -209,10 +209,10 @@ enum Callee {
     Unknown,
     /// `function (T: free Type, x: T) -> T`, at `Array(Byte, 8)`.
     Generic,
-    /// `function (x: Array(Byte, 8), k: MachineInteger) -> Array(Byte, 8)`, given
+    /// `function (x: Array(Byte, 8), k: FixedInteger) -> Array(Byte, 8)`, given
     /// `k`, which is closed.
     Integer,
-    /// `function (x: Array(Byte, 8)) -> (a: Array(Byte, 8), k: MachineInteger)`,
+    /// `function (x: Array(Byte, 8)) -> (a: Array(Byte, 8), k: FixedInteger)`,
     /// read at its field `a`.
     Field,
     /// A local `f: ghost function (x: Array(Byte, 8)) -> Array(Byte, 8)`, whose
@@ -223,7 +223,7 @@ enum Callee {
 impl Fx {
     /// What the kernel says of `held(Array(Byte, 8), f(.., x))` as a proof of
     /// `Filled`, under `[f, x, k]`: `f` the local of [`Callee::Local`], `x`
-    /// in hand where `in_hand` holds and closed otherwise, and `k: MachineInteger`
+    /// in hand where `in_hand` holds and closed otherwise, and `k: FixedInteger`
     /// closed.
     fn call_filled(callee: Callee, in_hand: bool) -> Result<(), Why> {
         let mut fx = Fx::new();
@@ -231,7 +231,7 @@ impl Fx {
         let b = &mut fx.m.b;
         let many = b.sort_of(SortClass::Many);
         let integer = b.declare_global(
-            "MachineInteger",
+            "FixedInteger",
             many,
             None,
             Unfold::Transparent,
@@ -239,7 +239,7 @@ impl Fx {
         );
         b.signature
             .builtins_mut()
-            .set(Known::MachineInteger, Found::Global(integer));
+            .set(Known::FixedInteger, Found::Global(integer));
         let integer = b.global(integer);
         let x = b.binder(Mark::Many, "x", word);
         let erased = b.pi_of(&[x], word, PiClass::Zero);

@@ -1,5 +1,5 @@
 // bytes.lus
-// Raw memory. prelude.lus and machine.lus are in scope.
+// Raw memory. prelude.lus and fixed_integers.lus are in scope.
 //
 // A value in a cell is its bytes, and raw memory is cells of Byte: an
 // Array(Byte, n) is `n` bytes, and a Pointer(Array(Byte, n)) is their address. Raw
@@ -68,7 +68,7 @@ public digits = function (n: Natural, count: Natural) -> List(Byte) {
 
 // The bytes of an integer: those of its pattern, one for each 8 bits of its
 // width. It is what `rep` gives of an integer.
-public machine_integer_bytes = function (sign: Sign = _, width: Width = _, x: MachineInteger(sign, width)) -> List(Byte) {
+public fixed_integer_bytes = function (sign: Sign = _, width: Width = _, x: FixedInteger(sign, width)) -> List(Byte) {
     digits(pattern(x), natural_total_quotient(bits(width), 8))
 };
 
@@ -1968,14 +1968,14 @@ public length_of_numbers_is_length = function (values: List(u8)) -> length(numbe
 
 // The integer of a sign and a width whose bytes are `values`, the lowest
 // first (lang.md 3.5). It is erased: it names the value bytes are read as.
-public external from_numbers: ghost function (sign: Sign = _, width: Width = _, values: List(u8)) -> MachineInteger(sign, width);
+public external from_numbers: ghost function (sign: Sign = _, width: Width = _, values: List(u8)) -> FixedInteger(sign, width);
 
 public external bytes_from_numbers: function (
     sign: Sign,
     width: Width,
     values: List(u8),
     long: length(values) == natural_total_quotient(bits(width), 8),
-) -> machine_integer_bytes(from_numbers(values, sign = sign, width = width)) == numbers(values);
+) -> fixed_integer_bytes(from_numbers(values, sign = sign, width = width)) == numbers(values);
 
 // The address `of` at another type: the same word. It is erased: it names
 // the address bytes are read as, and owes no bound, which `Valid` asks.
@@ -2024,7 +2024,7 @@ public slice_commutes_with_numbers = function (values: List(u8), at: Natural, co
 
 // Numbers written out, read as an integer.
 public numbers_read_as_integer = function (sign: Sign, width: Width, values: List(u8), long: length(values) == natural_total_quotient(bits(width), 8))
-    -> contents(numbers(values)) == contents(machine_integer_bytes(from_numbers(values, sign = sign, width = width))) {
+    -> contents(numbers(values)) == contents(fixed_integer_bytes(from_numbers(values, sign = sign, width = width))) {
     congruence(function (bytes) { contents(bytes) }, symmetry(bytes_from_numbers(sign, width, values, long)))
 };
 
@@ -2035,7 +2035,7 @@ public numbers_at_read_as_integer = function (
     values: List(u8),
     at: Natural,
     inside: at + natural_total_quotient(bits(width), 8) <= length(numbers(values)),
-) -> take(natural_total_quotient(bits(width), 8), drop(at, contents(numbers(values)))) == contents(machine_integer_bytes(from_numbers(take(natural_total_quotient(bits(width), 8), drop(at, values)), sign = sign, width = width))) {
+) -> take(natural_total_quotient(bits(width), 8), drop(at, contents(numbers(values)))) == contents(fixed_integer_bytes(from_numbers(take(natural_total_quotient(bits(width), 8), drop(at, values)), sign = sign, width = width))) {
     count = natural_total_quotient(bits(width), 8);
     length_field_counts_items = length_of_numbers_is_length(values);
     left = length_of_drop_is_difference(values, at);

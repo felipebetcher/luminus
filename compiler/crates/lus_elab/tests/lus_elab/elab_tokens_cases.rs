@@ -64,7 +64,7 @@ fn a_read_whose_address_is_a_match_reads_the_content_each_case_has() {
     );
     assert!(
         out.dump
-            .contains("Initialized(MachineInteger(Unsigned, Bits64), match is_second"),
+            .contains("Initialized(FixedInteger(Unsigned, Bits64), match is_second"),
         "{}",
         out.dump
     );
@@ -143,12 +143,12 @@ fn a_scrutinee_that_is_a_call_is_split_on_its_binding() {
     );
     assert!(
         out.dump
-            .contains("Decision(MachineIntegerLess(Unsigned, Bits64, n, m)) = _'2; match"),
+            .contains("Decision(FixedIntegerLess(Unsigned, Bits64, n, m)) = _'2; match"),
         "{}",
         out.dump
     );
     assert!(
-        out.dump.contains("cast(Decision(MachineIntegerLess("),
+        out.dump.contains("cast(Decision(FixedIntegerLess("),
         "{}",
         out.dump
     );
@@ -183,12 +183,12 @@ fn an_address_an_equation_ties_to_a_match_on_a_call_is_answered_under_each_case(
         &[],
     );
     assert!(
-        out.dump.contains("cast(Pointer(MachineInteger("),
+        out.dump.contains("cast(Pointer(FixedInteger("),
         "{}",
         out.dump
     );
     assert!(
-        out.dump.contains("cast(Decision(MachineIntegerLess("),
+        out.dump.contains("cast(Decision(FixedIntegerLess("),
         "{}",
         out.dump
     );
@@ -260,7 +260,7 @@ fn a_scrutinee_that_calls_a_definition_is_split_on_its_binding() {
 
 /// The function the scrutinee holds binds the value of `v + 0` in its
 /// body. Written again from its value in front of the statement, the body
-/// would `match` on the call `machine_integer_sum(v, 0)`: the binding takes it apart
+/// would `match` on the call `fixed_integer_sum(v, 0)`: the binding takes it apart
 /// on a binding of that call, as the program writes one (`lang.md` 2.6).
 #[test]
 fn a_scrutinee_that_holds_a_function_whose_body_binds_a_value_is_split_on() {
@@ -271,7 +271,7 @@ fn a_scrutinee_that_holds_a_function_whose_body_binds_a_value_is_split_on() {
         ),
         &[],
     );
-    assert!(out.dump.contains("= machine_integer_sum("), "{}", out.dump);
+    assert!(out.dump.contains("= fixed_integer_sum("), "{}", out.dump);
 }
 
 /// The same with the function written in the statement that asks.

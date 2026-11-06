@@ -12,7 +12,7 @@ use crate::session::{Because, ModuleState, Session};
 
 /// The two modules every file has without saying so, empty, in the root
 /// `std`.
-const LIB: &[(&str, &str)] = &[("lib/prelude.lus", ""), ("lib/machine.lus", "")];
+const LIB: &[(&str, &str)] = &[("lib/prelude.lus", ""), ("lib/fixed_integers.lus", "")];
 
 /// A run over files in memory, with no root `std`, so with no prelude.
 fn bare(files: &[(&str, &str)], roots: &[(&str, &str)], inputs: &[&str]) -> Session {
@@ -21,7 +21,7 @@ fn bare(files: &[(&str, &str)], roots: &[(&str, &str)], inputs: &[&str]) -> Sess
 }
 
 /// A run over files in memory, with `lib` as the root `std` after the
-/// others, so that `std.prelude` and `std.machine` are found there.
+/// others, so that `std.prelude` and `std.fixed_integers` are found there.
 fn run(files: &[(&str, &str)], roots: &[(&str, &str)], inputs: &[&str]) -> Session {
     let mut memory = MemoryFiles::with(LIB);
     for (path, text) in files {
@@ -146,7 +146,7 @@ fn a_module_reached_twice_is_one_module() {
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
     assert_eq!(
         names(&session),
-        vec!["std.prelude", "std.machine", "src.b", "src.a"]
+        vec!["std.prelude", "std.fixed_integers", "src.b", "src.a"]
     );
 }
 
@@ -157,7 +157,7 @@ fn two_spellings_of_one_path_are_one_module() {
         &["src/a.lus", "./src/a.lus", "src/deep/../a.lus"],
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
-    assert_eq!(names(&session), vec!["std.prelude", "std.machine", "src.a"]);
+    assert_eq!(names(&session), vec!["std.prelude", "std.fixed_integers", "src.a"]);
 }
 
 #[test]
@@ -245,7 +245,7 @@ fn a_file_under_no_root_is_named_by_its_file_and_is_checked() {
     // Two files under no root may have one name: no path reaches either.
     assert_eq!(
         names(&session),
-        vec!["std.prelude", "std.machine", "x", "x"]
+        vec!["std.prelude", "std.fixed_integers", "x", "x"]
     );
     assert!(
         session
@@ -295,12 +295,12 @@ fn every_module_has_prelude_and_machine_without_saying_so() {
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
     assert_eq!(
         imports(&session, "src.a"),
-        vec!["std.prelude", "std.machine"]
+        vec!["std.prelude", "std.fixed_integers"]
     );
-    // The two exceptions: the prelude reaches nothing and the machine module
+    // The two exceptions: the prelude reaches nothing and the fixed integers module
     // reaches the prelude only.
     assert!(imports(&session, "std.prelude").is_empty());
-    assert_eq!(imports(&session, "std.machine"), vec!["std.prelude"]);
+    assert_eq!(imports(&session, "std.fixed_integers"), vec!["std.prelude"]);
     let a = session
         .module_by_name("src.a")
         .and_then(|id| session.module(id));
@@ -373,7 +373,7 @@ fn a_missing_prelude_is_reported_once_at_the_start_of_the_first_file() {
     let memory = MemoryFiles::with(&[("src/a.lus", "b = src.b;\n"), ("src/b.lus", "")]);
     let roots = named(&[("src", "src"), ("std", "lib")]);
     let session = load(&memory, &roots, &texts(&["src/a.lus"]));
-    // One for the prelude and one for the machine module, whatever the
+    // One for the prelude and one for the fixed integers module, whatever the
     // number of modules.
     assert_eq!(codes(&session), vec!["LUS1002", "LUS1002"]);
     let paths: Vec<String> = session
@@ -381,7 +381,7 @@ fn a_missing_prelude_is_reported_once_at_the_start_of_the_first_file() {
         .iter()
         .flat_map(|diag| field(diag, "path"))
         .collect();
-    assert_eq!(paths, vec!["std.prelude", "std.machine"]);
+    assert_eq!(paths, vec!["std.prelude", "std.fixed_integers"]);
     for diag in session.diagnostics() {
         assert_eq!(diag.loc.file, FileId::new(0));
         assert_eq!(diag.loc.span.start, 0);
@@ -403,7 +403,7 @@ fn a_cycle_of_one_is_reported_at_the_path() {
     assert_eq!(pointed(&session, diag), "src.a");
     assert_eq!(because(&session, "src.a"), "src.a");
     // A module on a cycle comes after the ones that are ordered.
-    assert_eq!(names(&session), vec!["std.prelude", "std.machine", "src.a"]);
+    assert_eq!(names(&session), vec!["std.prelude", "std.fixed_integers", "src.a"]);
 }
 
 #[test]
@@ -487,7 +487,7 @@ fn a_module_that_only_reaches_a_cycle_is_not_checked_and_comes_last() {
         names(&session),
         vec![
             "std.prelude",
-            "std.machine",
+            "std.fixed_integers",
             "src.safe",
             "src.a",
             "src.b",
@@ -514,7 +514,7 @@ fn a_diamond_comes_out_in_order() {
         names(&session),
         vec![
             "std.prelude",
-            "std.machine",
+            "std.fixed_integers",
             "src.d",
             "src.b",
             "src.c",
@@ -552,7 +552,7 @@ fn a_directory_stands_for_every_file_under_it() {
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
     assert_eq!(
         names(&session),
-        vec!["std.prelude", "std.machine", "src.a", "src.deep.b"]
+        vec!["std.prelude", "std.fixed_integers", "src.a", "src.deep.b"]
     );
 }
 
@@ -589,7 +589,7 @@ fn a_file_of_the_command_line_that_cannot_be_read_is_kept_aside() {
     };
     assert_eq!(error.path, "src/no.lus");
     assert_eq!(error.reason, "not found");
-    assert_eq!(names(&session), vec!["std.prelude", "std.machine", "src.a"]);
+    assert_eq!(names(&session), vec!["std.prelude", "std.fixed_integers", "src.a"]);
 }
 
 /// Files in memory where a second directory leads to the files of the first,
@@ -744,7 +744,7 @@ fn a_path_from_a_root_name_that_a_name_of_the_file_hides_is_no_edge() {
     assert_eq!(state(&session, "src.main"), ModuleState::Ok);
     assert_eq!(
         imports(&session, "src.main"),
-        vec!["std.prelude", "std.machine"]
+        vec!["std.prelude", "std.fixed_integers"]
     );
 }
 
@@ -772,7 +772,7 @@ fn a_path_from_a_root_name_that_reaches_a_file_is_an_edge() {
     assert!(codes(&session).is_empty(), "{:?}", codes(&session));
     assert_eq!(
         imports(&session, "src.main"),
-        vec!["std.prelude", "std.machine", "std.array_list"]
+        vec!["std.prelude", "std.fixed_integers", "std.array_list"]
     );
 }
 
@@ -800,7 +800,7 @@ fn a_name_that_is_a_file_and_a_folder_is_refused_at_the_path() {
         assert_eq!(because(&session, "src.main"), "src.array_list");
         assert_eq!(
             names(&session),
-            vec!["std.prelude", "std.machine", "src.main"]
+            vec!["std.prelude", "std.fixed_integers", "src.main"]
         );
     }
 }
@@ -821,7 +821,7 @@ fn a_folder_that_holds_no_module_is_no_folder_beside_a_file() {
     assert!(codes(&session).is_empty(), "{:?}", codes(&session));
     assert_eq!(
         imports(&session, "src.main"),
-        vec!["std.prelude", "std.machine", "src.array_list"]
+        vec!["std.prelude", "std.fixed_integers", "src.array_list"]
     );
 }
 
@@ -853,7 +853,7 @@ fn a_root_name_that_is_also_a_name_of_the_prelude_heads_a_path() {
     assert!(codes(&session).is_empty(), "{:?}", codes(&session));
     assert_eq!(
         imports(&session, "src.main"),
-        vec!["std.prelude", "std.machine", "src.m"]
+        vec!["std.prelude", "std.fixed_integers", "src.m"]
     );
 }
 
@@ -877,7 +877,7 @@ fn a_name_a_pattern_on_a_module_does_not_bind_hides_no_root() {
     assert!(codes(&session).is_empty(), "{:?}", codes(&session));
     assert_eq!(
         imports(&session, "src.main"),
-        vec!["std.prelude", "std.machine", "std.m", "src.m"]
+        vec!["std.prelude", "std.fixed_integers", "std.m", "src.m"]
     );
     crate::items::collect(&mut session);
     assert_eq!(codes(&session), vec!["LUS1004", "LUS0005"]);
@@ -895,7 +895,7 @@ fn a_name_a_pattern_on_a_module_binds_hides_a_root() {
     assert!(codes(&session).is_empty(), "{:?}", codes(&session));
     assert_eq!(
         imports(&session, "src.main"),
-        vec!["std.prelude", "std.machine", "std.m"]
+        vec!["std.prelude", "std.fixed_integers", "std.m"]
     );
 }
 
@@ -951,7 +951,7 @@ fn the_library_of_the_repository_is_read_from_the_disk() {
     );
     assert_eq!(session.modules().len(), 58, "{:?}", names(&session));
     assert_eq!(names(&session).first().copied(), Some("std.prelude"));
-    assert_eq!(names(&session).get(1).copied(), Some("std.machine"));
+    assert_eq!(names(&session).get(1).copied(), Some("std.fixed_integers"));
     assert!(
         session
             .modules()

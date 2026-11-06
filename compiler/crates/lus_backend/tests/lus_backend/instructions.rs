@@ -4,7 +4,7 @@
 //! of `threads.lus` (`lang.md` 4.2), the registers of `device.lus`
 //! (`lang.md` 4.2), `resolve` of `prophecy.lus` (`lang.md` 4.9), the numbers
 //! of addresses of `memory.lus`, the bytes of `bytes.lus` (`lang.md` 2.10)
-//! and the integers of `machine.lus` (`lang.md` 2.11).
+//! and the integers of `fixed_integers.lus` (`lang.md` 2.11).
 //!
 //! The programs are written in the core with no library under them. `u64`,
 //! `Pointer`, a token, a fact and `Decision` are declared here, and each extern of the
@@ -80,14 +80,14 @@ enum Is {
 struct Hand {
     b: Builder,
     names: BTreeMap<GlobalId, String>,
-    /// `Integer` of `machine.lus`, the former of the integer types, and
+    /// `Integer` of `fixed_integers.lus`, the former of the integer types, and
     /// the types of its keys, `Sign` and `Width`, with their constructors
     /// by name.
     integer: GlobalId,
     sign: TypeConId,
     width: TypeConId,
     keys: BTreeMap<&'static str, CtorId>,
-    /// `u64`, which is `MachineInteger(.Unsigned, .Bits64)`.
+    /// `u64`, which is `FixedInteger(.Unsigned, .Bits64)`.
     word: TermId,
     /// `Pointer`, the former.
     reference: GlobalId,
@@ -131,7 +131,7 @@ impl Hand {
         ];
         let many = b.sort_of(SortClass::Many);
         let former_ty = b.pi(&params, many);
-        let integer = b.declare("MachineInteger", former_ty);
+        let integer = b.declare("FixedInteger", former_ty);
         names.insert(integer, "machine.Integer".to_string());
         let head = b.global(integer);
         let word_keys = [b.ctor(keys["Unsigned"]), b.ctor(keys["Bits64"])];
@@ -182,7 +182,7 @@ impl Hand {
         // backend's table (`lang.md` 3.3): `Integer` at a closed width, and
         // `Pointer`.
         let builtins = b.signature.builtins_mut();
-        builtins.set(Known::MachineInteger, Found::Global(integer));
+        builtins.set(Known::FixedInteger, Found::Global(integer));
         builtins.set(Known::MachineSign, Found::Type(sign));
         builtins.set(
             Known::MachineSignCtorUnsigned,
@@ -2660,7 +2660,7 @@ fn each_access_of_a_register_is_kept_by_llvm_at_o2() {
 // ---- the numbers of addresses -------------------------------------------------------------
 
 /// The functions of `memory.lus` that go between an address and its number
-/// (`lang.md` 2.10), `decide_address_equal`, and the two operators of `machine.lus` the
+/// (`lang.md` 2.10), `decide_address_equal`, and the two operators of `fixed_integers.lus` the
 /// tests compute a number with.
 struct Numbers {
     address: GlobalId,
@@ -2675,7 +2675,7 @@ struct Numbers {
     /// `.Unsigned` and `.Bits64`, the keys of `u64`.
     unsigned: CtorId,
     w64: CtorId,
-    /// `machine_integer_sum` and `machine_integer_difference` of `machine.lus`.
+    /// `fixed_integer_sum` and `fixed_integer_difference` of `fixed_integers.lus`.
     add: GlobalId,
     sub: GlobalId,
     /// `(sum: u64, eq)`, what both give.
@@ -2770,7 +2770,7 @@ impl Numbers {
         let dec = hand.dec_ty();
         let eq_ref = hand.function_of("memory.eq_ref", &binders, dec);
 
-        // `machine_integer_sum` and `machine_integer_difference` of `machine.lus`, at their two keys:
+        // `fixed_integer_sum` and `fixed_integer_difference` of `fixed_integers.lus`, at their two keys:
         // `Sign = ghost type { Unsigned, Signed }` and `Width = ghost type { Bits64 }`.
         let sign = hand.b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
         let unsigned = hand.b.declare_ctor(sign, "Unsigned", &[], &[]);
@@ -2805,7 +2805,7 @@ impl Numbers {
         }
     }
 
-    /// The arguments of `machine_integer_sum` or `machine_integer_difference` on two words: the keys
+    /// The arguments of `fixed_integer_sum` or `fixed_integer_difference` on two words: the keys
     /// of `u64`, the operands, and the proof.
     fn operands(&self, hand: &mut Hand, a: TermId, b: TermId) -> [TermId; 5] {
         let (sign, width) = (hand.b.ctor(self.unsigned), hand.b.ctor(self.w64));
@@ -3327,7 +3327,7 @@ impl<'r> Rows<'r> {
         };
         let (byte_id, byte) = scalar(&mut b, "Byte", "prelude");
         // extern Integer: function (sign: Sign, width: Width) -> free Type; and
-        // `u64` and `u8` as `machine.lus` defines them.
+        // `u64` and `u8` as `fixed_integers.lus` defines them.
         let sign = b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
         let unsigned = b.declare_ctor(sign, "Unsigned", &[], &[]);
         let width = b.declare_type_of("Width", &[], &[], Some(Class::Zero));
@@ -3340,7 +3340,7 @@ impl<'r> Rows<'r> {
         ];
         let many = b.sort_of(SortClass::Many);
         let former_ty = b.pi(&params, many);
-        let integer = b.declare("MachineInteger", former_ty);
+        let integer = b.declare("FixedInteger", former_ty);
         qualified.insert(integer, "machine.Integer".to_string());
         let integer_of = |b: &mut Builder, width: CtorId| {
             let head = b.global(integer);
@@ -3379,7 +3379,7 @@ impl<'r> Rows<'r> {
         }
         // The keys it declares, and the types of the backend's table.
         let builtins = b.signature.builtins_mut();
-        builtins.set(Known::MachineInteger, Found::Global(integer));
+        builtins.set(Known::FixedInteger, Found::Global(integer));
         builtins.set(Known::MachineSign, Found::Type(sign));
         builtins.set(Known::MachineSignCtorUnsigned, Found::Ctor(unsigned));
         builtins.set(Known::MachineWidth, Found::Type(width));
@@ -3991,10 +3991,10 @@ fn a_c_symbol_takes_a_u8_as_a_number_of_eight_bits_and_a_byte_as_a_byte() {
     assert_eq!(params(&rows), vec![CType::Leaf(Ty::I8)]);
 }
 
-// ---- the integers of machine.lus, generic in their sign and width -----------------------------
+// ---- the integers of fixed_integers.lus, generic in their sign and width -----------------------------
 
-/// The integers as `machine.lus` declares them (`lang.md` 2.11): `Sign` and
-/// `Width`, `MachineInteger(sign, width)`, which the hand declares, and four of its
+/// The integers as `fixed_integers.lus` declares them (`lang.md` 2.11): `Sign` and
+/// `Width`, `FixedInteger(sign, width)`, which the hand declares, and four of its
 /// externs with the binders the file gives each, generic in their keys.
 struct Machine {
     /// `Integer`, the former.
@@ -4022,9 +4022,9 @@ impl Machine {
             convert_wrap: integer,
         };
         let fact = hand.fact_ty;
-        // machine_integer_sum(sign: const Sign, width: const Width, a: MachineInteger(sign,
-        // width), b: MachineInteger(sign, width), fits: ghost Fact, under: ghost Fact)
-        //     -> (sum: MachineInteger(sign, width), same: ghost Fact)
+        // fixed_integer_sum(sign: const Sign, width: const Width, a: FixedInteger(sign,
+        // width), b: FixedInteger(sign, width), fits: ghost Fact, under: ghost Fact)
+        //     -> (sum: FixedInteger(sign, width), same: ghost Fact)
         let mut binders = machine.keyed(hand, &["sign", "width"]);
         binders.push(machine.operand(hand, "a", 1, 0));
         binders.push(machine.operand(hand, "b", 2, 1));
@@ -4037,7 +4037,7 @@ impl Machine {
         // lt(sign, width, a, b) -> Dec
         let dec = hand.dec_ty();
         machine.lt = hand.function_of("machine.lt", &binders[..4], dec);
-        // div_checked(sign, width, a, b) -> Result(MachineInteger(sign, width), Fact)
+        // div_checked(sign, width, a, b) -> Result(FixedInteger(sign, width), Fact)
         let quotient = machine.of(hand, 3, 2);
         let result = hand.result_of(quotient, fact);
         machine.div_checked = hand.function_of("machine.checked_quotient", &binders[..4], result);
@@ -4069,14 +4069,14 @@ impl Machine {
         binders
     }
 
-    /// `MachineInteger(sign, width)` of two variables in scope, by their indices.
+    /// `FixedInteger(sign, width)` of two variables in scope, by their indices.
     fn of(&self, hand: &mut Hand, sign: u32, width: u32) -> TermId {
         let head = hand.b.global(self.integer);
         let args = [hand.b.var(sign), hand.b.var(width)];
         hand.b.app(head, &args)
     }
 
-    /// A binder of the type `MachineInteger(sign, width)` of two variables.
+    /// A binder of the type `FixedInteger(sign, width)` of two variables.
     fn operand(&self, hand: &mut Hand, name: &str, sign: u32, width: u32) -> Binder {
         let ty = self.of(hand, sign, width);
         hand.b.written(Written::None, name, ty)
@@ -4087,7 +4087,7 @@ impl Machine {
         hand.b.ctor(*self.keys.get(name).expect("a key"))
     }
 
-    /// `MachineInteger(sign, width)` of two closed keys.
+    /// `FixedInteger(sign, width)` of two closed keys.
     fn ty(&self, hand: &mut Hand, sign: &str, width: &str) -> TermId {
         let head = hand.b.global(self.integer);
         let args = [self.key(hand, sign), self.key(hand, width)];
@@ -4096,11 +4096,11 @@ impl Machine {
 }
 
 /// The roots `INTEGERS_START` calls, each one call of an extern of
-/// `machine.lus` at closed keys:
+/// `fixed_integers.lus` at closed keys:
 ///
 /// ```text
 /// sum = function (a: i16, b: i16) -> i16 {
-///     machine_integer_sum(a, b, sign = .Signed, width = .Bits16).sum
+///     fixed_integer_sum(a, b, sign = .Signed, width = .Bits16).sum
 /// }
 /// below = function (a: i16, b: i16) -> Dec { lt(a, b, sign = .Signed, width = .Bits16) }
 /// over = function (a: u8, b: u8) -> Result(u8, Fact) {

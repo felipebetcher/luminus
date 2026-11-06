@@ -309,7 +309,7 @@ fn vector_tuple(p: &mut Prelude, vect: &Vect, mark: Mark) -> TermId {
     p.b.tuple_ty(&[len, data])
 }
 
-/// `MachineInteger` and its keys, by which a literal of `u64` is typed, and `Text`
+/// `FixedInteger` and its keys, by which a literal of `u64` is typed, and `Text`
 /// and `Pointer`, known by name.
 fn literals(p: &mut Prelude) {
     p.b.integers();
@@ -1101,8 +1101,8 @@ fn refused_by_both(
     }
 }
 
-/// The runtime data of the programs below: `u64`, `MachineInteger(.Unsigned, .Bits64)`
-/// as `machine.lus` defines it, and
+/// The runtime data of the programs below: `u64`, `FixedInteger(.Unsigned, .Bits64)`
+/// as `fixed_integers.lus` defines it, and
 /// `plus: function (a: u64, b: u64) -> u64`, which uses each argument once.
 /// A `Natural` is of class `ghost` (`lang.md` 4.3) and is no runtime data.
 struct Words {

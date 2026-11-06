@@ -1,5 +1,5 @@
 (Natural, NaturalLessOrEqual, NaturalLess, depth) = std.prelude;
-(u64) = std.machine;
+(u64) = std.fixed_integers;
 (ThreadId, Token, Bound, Mask, Invariant, Wrap, Both, keep, make) = std.invariant;
 closed = tracked function (P: tracked Type, n: Natural, deep: depth(P) < n, held: P)
     -> (held: P) {

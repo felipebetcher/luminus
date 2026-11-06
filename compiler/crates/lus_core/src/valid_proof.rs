@@ -553,7 +553,7 @@ impl<'r> Build<'_, 'r> {
         let builtins = *self.cx.signature().builtins();
         match kind {
             Scalar::Number(_) => {
-                let Some(args) = self.declared_args(forced, builtins.global(Known::MachineInteger))
+                let Some(args) = self.declared_args(forced, builtins.global(Known::FixedInteger))
                 else {
                     return Ok(None);
                 };
@@ -1161,7 +1161,7 @@ impl<'r> Build<'_, 'r> {
         )?))
     }
 
-    /// The scalar whose bytes `word` is: `X` in `machine_integer_bytes(.., X)` and in
+    /// The scalar whose bytes `word` is: `X` in `fixed_integer_bytes(.., X)` and in
     /// the word of `address_rep(.., X)`, read through `scalar_word`.
     fn scalar_made(&mut self, word: &Value<'r>) -> Result<Option<Value<'r>>, CoreError> {
         let mut current = *word;

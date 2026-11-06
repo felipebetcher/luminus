@@ -7,7 +7,7 @@
 //! `array_list.lus` of the root `std`, and `std.collections.array_list` the file
 //! `collections/array_list.lus`. Each such path is an edge of the graph. The walk is
 //! depth first: a file is read when it is first reached, and the modules a
-//! file reaches are taken in source order, the prelude and the machine module
+//! file reaches are taken in source order, the prelude and the fixed integers module
 //! first. A module that is reached again while it is still on the stack
 //! closes a cycle.
 
@@ -24,14 +24,14 @@ use crate::files::{Files, ReadError};
 use crate::root_paths::{PatternName, root_paths};
 use crate::session::{Because, Import, InputError, Module, ModuleId, ModuleState, Session};
 
-/// The root whose `prelude` and `machine` every module has in scope.
+/// The root whose `prelude` and `fixed_integers` every module has in scope.
 const LIBRARY: &str = "std";
 /// The module whose `public` names are in scope bare in every other module, and
 /// that reaches nothing itself (`lang.md` 2.9).
 const PRELUDE: &str = "std.prelude";
 /// The module whose `public` names are in scope bare in every module but the
 /// prelude, and that reaches the prelude only.
-const MACHINE: &str = "std.machine";
+const FIXED_INTEGERS: &str = "std.fixed_integers";
 
 /// The module the steps of `lang.md` 2.10 are calls of: a file that writes
 /// one reaches it, though no path names it.
@@ -181,7 +181,7 @@ struct Frame {
     next: usize,
 }
 
-/// Where `prelude` or `machine` is, once it has been looked for.
+/// Where `prelude` or `fixed_integers` is, once it has been looked for.
 #[derive(Clone, Copy)]
 enum Silent {
     /// Not looked for yet.
@@ -259,7 +259,7 @@ struct Loader<'a> {
     /// give one module.
     by_identity: BTreeMap<String, ModuleId>,
     prelude: Silent,
-    machine: Silent,
+    fixed_integers: Silent,
     /// The names of patterns on modules that are known to bind nothing, by
     /// module, which hide no root.
     unbound: &'a BTreeSet<Unbound>,
@@ -280,7 +280,7 @@ impl<'a> Loader<'a> {
             on_cycle: Vec::new(),
             by_identity: BTreeMap::new(),
             prelude: Silent::NotYet,
-            machine: Silent::NotYet,
+            fixed_integers: Silent::NotYet,
             unbound,
             hiding: Vec::new(),
         }
@@ -658,7 +658,7 @@ impl<'a> Loader<'a> {
         }
     }
 
-    /// Where `prelude` or `machine` is. Every module has both without saying
+    /// Where `prelude` or `fixed_integers` is. Every module has both without saying
     /// so, so a missing one is reported once for the whole run, at the start
     /// of the first file that was read.
     fn silent_target(&mut self, parts: &[String]) -> Option<ModuleId> {
@@ -667,7 +667,7 @@ impl<'a> Loader<'a> {
         let cached = if is_prelude {
             self.prelude
         } else {
-            self.machine
+            self.fixed_integers
         };
         if let Silent::Found(found) = cached {
             return found;
@@ -698,7 +698,7 @@ impl<'a> Loader<'a> {
         if is_prelude {
             self.prelude = Silent::Found(found);
         } else {
-            self.machine = Silent::Found(found);
+            self.fixed_integers = Silent::Found(found);
         }
         found
     }
@@ -998,7 +998,7 @@ fn merge_imports(session: &mut Session) {
 /// The paths of a module: the two silent ones, when the run has the root
 /// `std`, and then every path of the file from a root that nothing hides,
 /// one for each written path, in source order. `std.prelude` reaches nothing
-/// and `std.machine` reaches `std.prelude` only. A file that writes a step of
+/// and `std.fixed_integers` reaches `std.prelude` only. A file that writes a step of
 /// `lang.md` 2.10, an index among them, reaches `std.memory` last, with none
 /// of its names in scope: the step is a call of it.
 fn specs_of(
@@ -1011,8 +1011,8 @@ fn specs_of(
     let mut specs = Vec::new();
     if roots.iter().any(|root| root == LIBRARY) && name != PRELUDE {
         specs.push(silent(PRELUDE));
-        if name != MACHINE {
-            specs.push(silent(MACHINE));
+        if name != FIXED_INTEGERS {
+            specs.push(silent(FIXED_INTEGERS));
         }
     }
     let symbols: Vec<Symbol> = roots.iter().map(|root| interner.intern(root)).collect();
@@ -1044,7 +1044,7 @@ fn specs_of(
         .collect();
     if walked.steps
         && roots.iter().any(|root| root == LIBRARY)
-        && ![PRELUDE, MACHINE, MEMORY].contains(&name)
+        && ![PRELUDE, FIXED_INTEGERS, MEMORY].contains(&name)
         && !index_of.contains_key(&memory)
     {
         specs.push(Spec {

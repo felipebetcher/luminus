@@ -11,7 +11,7 @@ use lus_kernel::eval::{eval, whnf};
 use lus_kernel::value::{Elim, Env, Value, ValueKind};
 use lus_kernel::{Kernel, Refusal};
 
-/// The pieces of `simd.lus` and `machine.lus` that the rule reads, over the
+/// The pieces of `simd.lus` and `fixed_integers.lus` that the rule reads, over the
 /// fixture's integer types.
 struct Simd {
     fx: Fx,
@@ -28,7 +28,7 @@ impl Simd {
         let mut fx = Fx::new();
         let known = *fx.b.signature.builtins();
         let missing = "the fixture declares the integer types";
-        let integer = known.global(Known::MachineInteger).expect(missing);
+        let integer = known.global(Known::FixedInteger).expect(missing);
         let sign_ty =
             fx.b.type_con(known.type_con(Known::MachineSign).expect(missing));
         let width_ty =
@@ -37,7 +37,7 @@ impl Simd {
         let w64 = known.ctors(Known::WIDTHS)[3].expect(missing);
         let nat = fx.nat_ty();
 
-        // extern nat: function (width: Width, x: MachineInteger(.Unsigned, width)) -> Natural;
+        // extern nat: function (width: Width, x: FixedInteger(.Unsigned, width)) -> Natural;
         let width = fx.erased("width", width_ty);
         let unsigned_key = fx.ctor(unsigned);
         let width_var = fx.var(0);
@@ -46,7 +46,7 @@ impl Simd {
         let nat_fn = fx.b.pi(&[width, x], nat);
         let nat_of = fx.declare("natural", nat_fn, None, GlobalKind::Extern, false);
 
-        // pattern = function (sign: Sign, width: Width, x: MachineInteger(sign, width))
+        // pattern = function (sign: Sign, width: Width, x: FixedInteger(sign, width))
         //     -> Natural { nat(width, x) };
         // On an unsigned type `pattern` is `natural` of the integer, and every
         // lane here is unsigned.

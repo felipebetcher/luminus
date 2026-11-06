@@ -34,8 +34,8 @@ use lus_kernel::{Kernel, Why};
 use num_bigint::BigUint;
 
 /// The fixture with the functions of `Natural` and of `Integer` of the prelude, its
-/// two orders of `Integer`, `Not`, and `Sign`, `Width`, `MachineInteger`, `natural`, `integer`,
-/// `Arithmetic`, `natural_operation` and `integer_operation` of `machine.lus`, known by name. `integer_difference`,
+/// two orders of `Integer`, `Not`, and `Sign`, `Width`, `FixedInteger`, `natural`, `integer`,
+/// `Arithmetic`, `natural_operation` and `integer_operation` of `fixed_integers.lus`, known by name. `integer_difference`,
 /// `natural_operation` and `integer_operation` have the bodies the library gives them, and are read
 /// through them.
 struct Ints {
@@ -77,7 +77,7 @@ fn function(fx: &mut Fx, params: &[TermId], result: TermId) -> TermId {
 }
 
 /// `function (operation: Arithmetic, a: T, b: T) -> T { match operation { .Sum { natural_sum(a, b) } ...
-/// } }`, the body `natural_operation` and `integer_operation` have in `machine.lus`, with the five
+/// } }`, the body `natural_operation` and `integer_operation` have in `fixed_integers.lus`, with the five
 /// functions `named` in the order of the operations.
 fn by_op(
     fx: &mut Fx,
@@ -164,8 +164,8 @@ fn ints() -> Ints {
     let not = fx.define("Not", not_ty, not_value, true);
 
     // Integer: function (sign: Sign, width: Width) -> free Type, with
-    // nat: function (width: Width, x: MachineInteger(.Unsigned, width)) -> Natural and
-    // int: function (sign: Sign, width: Width, x: MachineInteger(sign, width)) -> Integer.
+    // nat: function (width: Width, x: FixedInteger(.Unsigned, width)) -> Natural and
+    // int: function (sign: Sign, width: Width, x: FixedInteger(sign, width)) -> Integer.
     let sign = fx.b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
     let signs = ["Unsigned", "Signed"].map(|name| fx.b.declare_ctor(sign, name, &[], &[]));
     let width = fx.b.declare_type_of("Width", &[], &[], Some(Class::Zero));
@@ -177,7 +177,7 @@ fn ints() -> Ints {
     let width_key = fx.erased("width", width_ty);
     let many = fx.b.sort_of(SortClass::Many);
     let former = fx.b.pi(&[sign_key, width_key], many);
-    let integer = fx.declare("MachineInteger", former, None, GlobalKind::Extern, true);
+    let integer = fx.declare("FixedInteger", former, None, GlobalKind::Extern, true);
     let unsigned = fx.ctor(signs[0]);
     let width_var = fx.var(0);
     let word = fx.call(integer, &[unsigned, width_var]);
@@ -227,7 +227,7 @@ fn ints() -> Ints {
     builtins.set(Known::PreludeIntLt, Found::Global(int_lt));
     builtins.set(Known::PreludeNot, Found::Global(not));
     builtins.set(Known::PreludeEmpty, Found::Type(fx_empty));
-    builtins.set(Known::MachineInteger, Found::Global(integer));
+    builtins.set(Known::FixedInteger, Found::Global(integer));
     builtins.set(Known::MachineSign, Found::Type(sign));
     builtins.set(Known::MachineSignCtorUnsigned, Found::Ctor(signs[0]));
     builtins.set(Known::MachineSignCtorSigned, Found::Ctor(signs[1]));
@@ -346,7 +346,7 @@ impl Ints {
         self.fx.call(self.not, &[of])
     }
 
-    /// The type `MachineInteger(sign, width)` at the sign and the width of those
+    /// The type `FixedInteger(sign, width)` at the sign and the width of those
     /// numbers.
     fn machine(&mut self, sign: usize, width: usize) -> TermId {
         let sign = self.fx.ctor(self.signs[sign]);
@@ -479,7 +479,7 @@ fn using(guarded: u32, guard: FactRef, then: Certificate) -> Certificate {
 
 #[test]
 fn an_atom_of_type_int_is_the_difference_of_two_unknowns() {
-    // `function (x: Integer, y: Integer, h: MachineIntegerLessOrEqual(x, y)) -> MachineIntegerLessOrEqual(x, integer_sum(y, 1))`.
+    // `function (x: Integer, y: Integer, h: FixedIntegerLessOrEqual(x, y)) -> FixedIntegerLessOrEqual(x, integer_sum(y, 1))`.
     // `x` is `u0 - u1` and `y` is `u2 - u3`. Fact 0 is `y - x >= 0` and
     // fact 1 the negated goal, `x - y - 2 >= 0`.
     let chain = |ints: &mut Ints| {
@@ -494,7 +494,7 @@ fn an_atom_of_type_int_is_the_difference_of_two_unknowns() {
         (goal, vec![ints.var(0)])
     };
     holds(&chain, below_zero(&[p(0), p(1)]));
-    // `function (x: Integer) -> MachineIntegerLessOrEqual(0, x)`: the negated goal is
+    // `function (x: Integer) -> FixedIntegerLessOrEqual(0, x)`: the negated goal is
     // `-u0 + u1 - 1 >= 0`. Nothing says `x` is at least zero: with the
     // `u0 >= 0` of its first unknown the sum still names the second.
     let at_least_zero = |ints: &mut Ints| {
@@ -512,7 +512,7 @@ fn an_atom_of_type_int_is_the_difference_of_two_unknowns() {
 
 #[test]
 fn an_int_of_a_signed_type_is_one_unknown_less_half_its_range() {
-    // `function (x: MachineInteger(.Signed, width)) -> MachineIntegerLessOrEqual(low, integer(x))`: `integer(x)`
+    // `function (x: FixedInteger(.Signed, width)) -> FixedIntegerLessOrEqual(low, integer(x))`: `integer(x)`
     // is `u - 2^(w - 1)`, so at the lowest value the negated goal is
     // `-u - 1 >= 0`, which `u >= 0` ends: the low bound is the one the
     // unknown carries.
@@ -528,7 +528,7 @@ fn an_int_of_a_signed_type_is_one_unknown_less_half_its_range() {
             (ints.under(&[word], conclusion), Vec::new())
         }
     };
-    // `function (x: MachineInteger(.Signed, width)) -> MachineIntegerLess(integer(x), high)`: the
+    // `function (x: FixedInteger(.Signed, width)) -> FixedIntegerLess(integer(x), high)`: the
     // negated goal is `u - 2^(w - 1) - high >= 0`, and fact 1 is the bound
     // `2^w - 1 - u >= 0`, stated after it.
     let high = |width: usize, bits: u32, off: u32| {
@@ -554,7 +554,7 @@ fn an_int_of_a_signed_type_is_one_unknown_less_half_its_range() {
 
 #[test]
 fn an_int_of_an_unsigned_type_is_the_unknown_of_its_nat() {
-    // `function (x: MachineInteger(.Unsigned, .Bits8)) -> MachineIntegerLessOrEqual(integer(x), .NonNegative(natural(x)))`:
+    // `function (x: FixedInteger(.Unsigned, .Bits8)) -> FixedIntegerLessOrEqual(integer(x), .NonNegative(natural(x)))`:
     // the two sides are one unknown, so the negated goal is `-1 >= 0`.
     let same = |ints: &mut Ints| {
         let word = ints.machine(UNSIGNED, W8);
@@ -567,7 +567,7 @@ fn an_int_of_an_unsigned_type_is_the_unknown_of_its_nat() {
         (ints.under(&[word], conclusion), Vec::new())
     };
     holds(&same, end(p(0)));
-    // `MachineIntegerLess(integer(x), top)`: the negated goal is `u - top >= 0` and fact 1 the
+    // `FixedIntegerLess(integer(x), top)`: the negated goal is `u - top >= 0` and fact 1 the
     // bound of `natural(x)`, `255 - u >= 0`. The low bound is `u >= 0`.
     let below = |top: i64| {
         move |ints: &mut Ints| {
@@ -592,7 +592,7 @@ fn an_int_of_an_unsigned_type_is_the_unknown_of_its_nat() {
     holds(&at_least_zero, below_zero(&[p(0), u(0)]));
 }
 
-/// `function (width: Width, x: MachineInteger(.Signed, width), hypotheses) ->
+/// `function (width: Width, x: FixedInteger(.Signed, width), hypotheses) ->
 /// goal`, where `stated` gives the hypotheses and the goal from `integer(x)`.
 fn at_any_width(stated: &'static Open) -> impl Fn(&mut Ints) -> Stated {
     move |ints: &mut Ints| {
@@ -623,13 +623,13 @@ fn at_any_width(stated: &'static Open) -> impl Fn(&mut Ints) -> Stated {
 
 #[test]
 fn an_int_at_a_width_that_is_not_closed_is_an_atom_with_no_bound() {
-    // `MachineIntegerLessOrEqual(-128, integer(x))` has no proof: the atom is any integer.
+    // `FixedIntegerLessOrEqual(-128, integer(x))` has no proof: the atom is any integer.
     let lowest = at_any_width(&|ints, value| {
         let low = ints.int_lit(-128);
         (Vec::new(), ints.int_le(low, value))
     });
     refused(&lowest, below_zero(&[p(0), u(0)]));
-    // With `h: MachineIntegerLessOrEqual(0, integer(x))`, `MachineIntegerLessOrEqual(-1, integer(x))`: `integer(x)` is `u0 - u1`,
+    // With `h: FixedIntegerLessOrEqual(0, integer(x))`, `FixedIntegerLessOrEqual(-1, integer(x))`: `integer(x)` is `u0 - u1`,
     // fact 0 is `u0 - u1 >= 0` and fact 1 `-u0 + u1 - 2 >= 0`. There is no
     // fact 2: the atom has no bound.
     let above = at_any_width(&|ints, value| {
@@ -659,7 +659,7 @@ fn the_functions_of_int_are_read_and_none_is_truncated() {
         (ints.under(&[int], conclusion), Vec::new())
     };
     holds(&back, same_term());
-    // `function (a: Natural, b: Natural) -> MachineIntegerLessOrEqual(signed_difference(a, b), .NonNegative(a))`: the
+    // `function (a: Natural, b: Natural) -> FixedIntegerLessOrEqual(signed_difference(a, b), .NonNegative(a))`: the
     // difference is `a - b`, below zero where `b` is above `a`, and the
     // negated goal `-b - 1 >= 0` names no unknown for it.
     let difference = |ints: &mut Ints| {
@@ -672,7 +672,7 @@ fn the_functions_of_int_are_read_and_none_is_truncated() {
         (ints.under(&[nat, nat], conclusion), Vec::new())
     };
     holds(&difference, below_zero(&[p(0), u(1)]));
-    // `MachineIntegerLessOrEqual(0, signed_difference(a, b))` is not proved: the negated goal is
+    // `FixedIntegerLessOrEqual(0, signed_difference(a, b))` is not proved: the negated goal is
     // `b - a - 1 >= 0`.
     let truncated = |ints: &mut Ints| {
         let nat = ints.nat();
@@ -687,7 +687,7 @@ fn the_functions_of_int_are_read_and_none_is_truncated() {
 
 #[test]
 fn an_int_op_is_read_as_the_function_its_operation_names() {
-    // `function (x: Integer) -> MachineIntegerLessOrEqual(integer_operation(operation, x, 2), other)`: at `.Sum` the
+    // `function (x: Integer) -> FixedIntegerLessOrEqual(integer_operation(operation, x, 2), other)`: at `.Sum` the
     // other side is `integer_sum(x, 2)`, at `.Product` it is `integer_sum(x, x)`. Each
     // negated goal is `-1 >= 0`.
     let against = |op: usize, twice: bool| {
@@ -747,20 +747,20 @@ fn of_two(
 
 #[test]
 fn the_orders_of_int_and_their_negations_are_goals() {
-    // `h: MachineIntegerLess(x, y)` is `y - x - 1 >= 0`, and the negation of `MachineIntegerLessOrEqual(x, y)`
+    // `h: FixedIntegerLess(x, y)` is `y - x - 1 >= 0`, and the negation of `FixedIntegerLessOrEqual(x, y)`
     // is `x - y - 1 >= 0`: the two sum to `-2 >= 0`.
     let strict = of_two(&|ints, x, y| ints.int_lt(x, y), &|ints, x, y| {
         ints.int_le(x, y)
     });
     holds(&strict, below_zero(&[p(0), p(1)]));
-    // `h: MachineIntegerLessOrEqual(x, y)` does not give `MachineIntegerLess(x, y)`, whose negation is
+    // `h: FixedIntegerLessOrEqual(x, y)` does not give `FixedIntegerLess(x, y)`, whose negation is
     // `x - y >= 0`: the two sum to `0 >= 0`.
     let weak = of_two(&|ints, x, y| ints.int_le(x, y), &|ints, x, y| {
         ints.int_lt(x, y)
     });
     refused(&weak, below_zero(&[p(0), p(1)]));
-    // `h: Not(MachineIntegerLessOrEqual(x, y))` is `x - y - 1 >= 0`, and the negation of
-    // `MachineIntegerLess(y, x)` is `y - x >= 0`.
+    // `h: Not(FixedIntegerLessOrEqual(x, y))` is `x - y - 1 >= 0`, and the negation of
+    // `FixedIntegerLess(y, x)` is `y - x >= 0`.
     let not_le = of_two(
         &|ints, x, y| {
             let le = ints.int_le(x, y);
@@ -769,8 +769,8 @@ fn the_orders_of_int_and_their_negations_are_goals() {
         &|ints, x, y| ints.int_lt(y, x),
     );
     holds(&not_le, below_zero(&[p(0), p(1)]));
-    // `h: Not(MachineIntegerLess(x, y))` is `x - y >= 0`, and the negation of
-    // `MachineIntegerLessOrEqual(y, x)` is `y - x - 1 >= 0`.
+    // `h: Not(FixedIntegerLess(x, y))` is `x - y >= 0`, and the negation of
+    // `FixedIntegerLessOrEqual(y, x)` is `y - x - 1 >= 0`.
     let not_lt = of_two(
         &|ints, x, y| {
             let lt = ints.int_lt(x, y);
@@ -780,7 +780,7 @@ fn the_orders_of_int_and_their_negations_are_goals() {
     );
     holds(&not_lt, below_zero(&[p(0), p(1)]));
     // A goal that is a negation is negated to what it denies:
-    // `h: MachineIntegerLess(x, y)` and `MachineIntegerLessOrEqual(y, x)`, which is `x - y >= 0`.
+    // `h: FixedIntegerLess(x, y)` and `FixedIntegerLessOrEqual(y, x)`, which is `x - y >= 0`.
     let denied = of_two(&|ints, x, y| ints.int_lt(x, y), &|ints, x, y| {
         let le = ints.int_le(y, x);
         ints.not(le)
@@ -791,13 +791,13 @@ fn the_orders_of_int_and_their_negations_are_goals() {
 #[test]
 fn an_equation_of_two_int_is_two_facts_and_its_negation_a_difference() {
     // `h: Equal(Integer, x, y)` is `x - y >= 0`, then `y - x >= 0`. Fact 2 is the
-    // negation of `MachineIntegerLessOrEqual(x, y)`, `x - y - 1 >= 0`.
+    // negation of `FixedIntegerLessOrEqual(x, y)`, `x - y - 1 >= 0`.
     let equal = of_two(&|ints, x, y| ints.eq_int(x, y), &|ints, x, y| {
         ints.int_le(x, y)
     });
     holds(&equal, below_zero(&[p(1), p(2)]));
     refused(&equal, below_zero(&[p(0), p(2)]));
-    // `function (x: Integer, y: Integer, h: MachineIntegerLessOrEqual(x, y), k: MachineIntegerLessOrEqual(y, x)) ->
+    // `function (x: Integer, y: Integer, h: FixedIntegerLessOrEqual(x, y), k: FixedIntegerLessOrEqual(y, x)) ->
     // Eq(Integer, x, y)`: the negated goal is the difference `x - y`, which fact
     // 1, `x - y >= 0`, and fact 0, `y - x >= 0`, pin to zero, in that order.
     let pinned = |ints: &mut Ints| {
@@ -1120,7 +1120,7 @@ fn a_div_by_two_and_a_half_are_two_unknowns() {
 
 #[test]
 fn an_int_floor_by_a_literal_rounds_down_at_either_sign() {
-    // `MachineIntegerLessOrEqual(integer_product(2, floored_quotient(x, 2)), x)`: `x` is `u0 - u1` and `q` is
+    // `FixedIntegerLessOrEqual(integer_product(2, floored_quotient(x, 2)), x)`: `x` is `u0 - u1` and `q` is
     // `u2 - u3`. Facts 0 and 1 are `x - 2q >= 0` and `2q - x + 1 >= 0`, and
     // fact 2 the negated goal `2q - x - 1 >= 0`.
     let down = of_int(&|ints, x| {
@@ -1150,7 +1150,7 @@ fn an_int_floor_by_a_literal_rounds_down_at_either_sign() {
     });
     holds(&small, below_zero(&[p(1), p(2)]));
     refused(&small, below_zero(&[p(0), p(2)]));
-    // `MachineIntegerLessOrEqual(x, integer_sum(integer_product(2, floored_quotient(x, 2)), .NonNegative(modulo(x, 2))))`:
+    // `FixedIntegerLessOrEqual(x, integer_sum(integer_product(2, floored_quotient(x, 2)), .NonNegative(modulo(x, 2))))`:
     // the two share one `q`, so the negated goal is `-1 >= 0`.
     let whole = of_int(&|ints, x| {
         let of = x(ints);
@@ -1168,7 +1168,7 @@ fn an_int_floor_by_a_literal_rounds_down_at_either_sign() {
 
 #[test]
 fn an_int_floor_by_zero_is_an_atom() {
-    // `MachineIntegerLessOrEqual(integer_product(2, floored_quotient(x, 0)), x)`: no fact is stated of the
+    // `FixedIntegerLessOrEqual(integer_product(2, floored_quotient(x, 0)), x)`: no fact is stated of the
     // atom, and fact 0 is the negated goal.
     let by_zero = of_int(&|ints, x| {
         let of = x(ints);
@@ -1208,14 +1208,14 @@ fn of_int_under(
     }
 }
 
-/// `MachineIntegerLessOrEqual(0, x)`: the fact `x >= 0`, the guard of the first guarded fact of
+/// `FixedIntegerLessOrEqual(0, x)`: the fact `x >= 0`, the guard of the first guarded fact of
 /// an `integer_total_quotient` of `x`.
 fn at_least_zero(ints: &mut Ints, x: TermId) -> TermId {
     let zero = ints.int_lit(0);
     ints.int_le(zero, x)
 }
 
-/// `MachineIntegerLess(x, 0)`: the fact `-x - 1 >= 0`, the guard of the second.
+/// `FixedIntegerLess(x, 0)`: the fact `-x - 1 >= 0`, the guard of the second.
 fn below_zero_of(ints: &mut Ints, x: TermId) -> TermId {
     let zero = ints.int_lit(0);
     ints.int_lt(x, zero)
@@ -1223,7 +1223,7 @@ fn below_zero_of(ints: &mut Ints, x: TermId) -> TermId {
 
 #[test]
 fn an_int_div_by_a_literal_rounds_towards_zero() {
-    // With `h: MachineIntegerLessOrEqual(0, x)`, `MachineIntegerLessOrEqual(integer_product(2, integer_total_quotient(x, 2)), x)`. `x` is
+    // With `h: FixedIntegerLessOrEqual(0, x)`, `FixedIntegerLessOrEqual(integer_product(2, integer_total_quotient(x, 2)), x)`. `x` is
     // `u0 - u1`, fact 0 is `x >= 0`, and `q` is `u2 - u3` with two guarded
     // facts: under `x >= 0`, `x - 2q >= 0` and `2q - x + 1 >= 0`; under
     // `-x - 1 >= 0`, `2q - x >= 0` and `x - 2q + 1 >= 0`. Fact 1 is the
@@ -1245,7 +1245,7 @@ fn an_int_div_by_a_literal_rounds_towards_zero() {
         &down,
         using(1, p(0), sum(&[(d(0), 1), (p(1), 1)], end(d(2)))),
     );
-    // With `h: MachineIntegerLess(x, 0)`, `MachineIntegerLessOrEqual(x, integer_product(2, integer_total_quotient(x, 2)))`: below
+    // With `h: FixedIntegerLess(x, 0)`, `FixedIntegerLessOrEqual(x, integer_product(2, integer_total_quotient(x, 2)))`: below
     // zero the quotient is rounded up. Fact 0 is the guard `-x - 1 >= 0` of
     // the second guarded fact, and fact 1 the negated goal
     // `x - 2q - 1 >= 0`.
@@ -1264,7 +1264,7 @@ fn an_int_div_by_a_literal_rounds_towards_zero() {
 
 #[test]
 fn an_int_rem_has_the_sign_of_what_is_divided() {
-    // With `h: MachineIntegerLessOrEqual(0, x)`, `MachineIntegerLess(integer_total_remainder(x, 2), 2)`: the remainder is
+    // With `h: FixedIntegerLessOrEqual(0, x)`, `FixedIntegerLess(integer_total_remainder(x, 2), 2)`: the remainder is
     // `x - 2q`, and the negated goal `x - 2q - 2 >= 0` with the second fact
     // of the first guarded fact, `2q - x + 1 >= 0`, is `-1 >= 0`.
     let small = of_int_under(&at_least_zero, &|ints, x| {
@@ -1277,7 +1277,7 @@ fn an_int_rem_has_the_sign_of_what_is_divided() {
         &small,
         using(0, p(0), sum(&[(d(1), 1), (p(1), 1)], end(d(2)))),
     );
-    // With `h: MachineIntegerLess(x, 0)`, `MachineIntegerLessOrEqual(integer_total_remainder(x, 2), 0)`: the negated goal is
+    // With `h: FixedIntegerLess(x, 0)`, `FixedIntegerLessOrEqual(integer_total_remainder(x, 2), 0)`: the negated goal is
     // `x - 2q - 1 >= 0`, and the first fact of the second guarded fact is
     // `2q - x >= 0`.
     let not_above = of_int_under(&below_zero_of, &|ints, x| {
@@ -1346,7 +1346,7 @@ fn an_int_div_by_a_literal_below_zero_is_minus_the_shared_quotient() {
 
 #[test]
 fn an_int_div_by_zero_is_zero_and_reads_nothing() {
-    // `MachineIntegerLessOrEqual(integer_total_quotient(x, 0), 0)`: the negated goal is `-1 >= 0`, and `x` is
+    // `FixedIntegerLessOrEqual(integer_total_quotient(x, 0), 0)`: the negated goal is `-1 >= 0`, and `x` is
     // not read: the problem has no unknown.
     let nothing = of_int(&|ints, x| {
         let of = x(ints);
@@ -1356,7 +1356,7 @@ fn an_int_div_by_zero_is_zero_and_reads_nothing() {
     });
     holds(&nothing, end(p(0)));
     refused(&nothing, sum(&[(p(0), 1), (u(0), 0)], end(d(0))));
-    // `MachineIntegerLessOrEqual(integer_total_remainder(x, 0), x)`: the remainder is the term of `x`, two
+    // `FixedIntegerLessOrEqual(integer_total_remainder(x, 0), x)`: the remainder is the term of `x`, two
     // unknowns.
     let all = of_int(&|ints, x| {
         let of = x(ints);
@@ -1410,7 +1410,7 @@ fn a_quotient_of_literals_computes() {
 
 #[test]
 fn a_neg_of_what_is_not_closed_is_read_over_the_term_of_its_field() {
-    // `function (n: Natural) -> MachineIntegerLess(.Negative(n), 0)`: `.Negative(n)` is `-n - 1` over
+    // `function (n: Natural) -> FixedIntegerLess(.Negative(n), 0)`: `.Negative(n)` is `-n - 1` over
     // the one unknown of `n`, so the negated goal is `-n - 1 >= 0`.
     let below = |top: i64, strict: bool| {
         move |ints: &mut Ints| {
@@ -1432,7 +1432,7 @@ fn a_neg_of_what_is_not_closed_is_read_over_the_term_of_its_field() {
         &below(0, true),
         sum(&[(p(0), 1), (u(0), 1), (u(1), 0)], end(d(0))),
     );
-    // `MachineIntegerLessOrEqual(.Negative(n), -2)` fails at `n = 0`: the negated goal is `-n >= 0`.
+    // `FixedIntegerLessOrEqual(.Negative(n), -2)` fails at `n = 0`: the negated goal is `-n >= 0`.
     refused(&below(-2, false), below_zero(&[p(0), u(0)]));
     // `Equal(Integer, .Negative(natural_sum(n, 1)), integer_difference(.Negative(n), 1))`: both are `-n - 2`.
     let moved = |ints: &mut Ints| {
@@ -1452,7 +1452,7 @@ fn a_neg_of_what_is_not_closed_is_read_over_the_term_of_its_field() {
 
 // ---- `integer(x)` of an unsigned type at any width ------------------------------------------
 
-/// `function (width: Width, x: MachineInteger(.Unsigned, width)) -> conclusion`,
+/// `function (width: Width, x: FixedInteger(.Unsigned, width)) -> conclusion`,
 /// where the conclusion is made from `integer(x)` and `natural(x)`.
 fn unsigned_at_any_width(
     conclusion: &'static dyn Fn(&mut Ints, TermId, TermId) -> TermId,
@@ -1477,7 +1477,7 @@ fn unsigned_at_any_width(
 
 #[test]
 fn an_int_of_an_unsigned_type_at_a_width_that_is_not_closed_is_the_unknown_of_its_nat() {
-    // `MachineIntegerLessOrEqual(0, integer(x))`: `integer(x)` is one unknown `u`, at least zero, so the
+    // `FixedIntegerLessOrEqual(0, integer(x))`: `integer(x)` is one unknown `u`, at least zero, so the
     // negated goal is `-u - 1 >= 0`.
     let at_least_zero = unsigned_at_any_width(&|ints, value, _| {
         let zero = ints.int_lit(0);
@@ -1489,13 +1489,13 @@ fn an_int_of_an_unsigned_type_at_a_width_that_is_not_closed_is_the_unknown_of_it
         &at_least_zero,
         sum(&[(p(0), 1), (u(0), 1), (u(1), 0)], end(d(0))),
     );
-    // `MachineIntegerLessOrEqual(integer(x), .NonNegative(natural(x)))`: the two sides are the same unknown.
+    // `FixedIntegerLessOrEqual(integer(x), .NonNegative(natural(x)))`: the two sides are the same unknown.
     let same = unsigned_at_any_width(&|ints, value, number| {
         let number = ints.non_neg(number);
         ints.int_le(value, number)
     });
     holds(&same, end(p(0)));
-    // `MachineIntegerLess(integer(x), 256)`: the unknown has no bound, so the problem has
+    // `FixedIntegerLess(integer(x), 256)`: the unknown has no bound, so the problem has
     // the negated goal and no fact after it.
     let below = unsigned_at_any_width(&|ints, value, _| {
         let top = ints.int_lit(256);

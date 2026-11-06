@@ -2,7 +2,7 @@
 //! names an operator is the one spelling of.
 //!
 //! Where a type is expected a comparison is its claim: `a < b` is
-//! `MachineIntegerLess(a, b)` on two integers of one type, `NaturalLess(a, b)` on two `Natural`, and
+//! `FixedIntegerLess(a, b)` on two integers of one type, `NaturalLess(a, b)` on two `Natural`, and
 //! `a == b` is `Equal(a, b)`. Where a `Natural` or an `Integer` is expected, `+`, `-`,
 //! `*`, `/` and `%` are the functions of those numbers, with no width, and
 //! an operand of a machine type is read by `natural` or `integer`. Any other
@@ -700,7 +700,7 @@ fn read_typed<'r>(ctx: &mut Ctx<'_, 'r>, operands: &mut [Operand<'r>; 2]) -> Ela
 }
 
 /// The number an operand read so far is of, by its type: a `Natural` or an
-/// `Integer` alone, not a machine integer.
+/// `Integer` alone, not a fixed integer.
 fn strong_number<'r>(
     ctx: &mut Ctx<'_, 'r>,
     operands: &[Operand<'r>; 2],
@@ -1205,7 +1205,7 @@ pub(crate) fn type_here<'r>(ctx: &mut Ctx<'_, 'r>, term: TermId) -> Elab<'r, Val
 }
 
 /// A comparison of two numbers where a type is expected: `NaturalLess` and `NaturalLessOrEqual` of
-/// `Natural`, `MachineIntegerLess` and `MachineIntegerLessOrEqual` of `Integer`, and `Equal` of either.
+/// `Natural`, `FixedIntegerLess` and `FixedIntegerLessOrEqual` of `Integer`, and `Equal` of either.
 fn number_claim<'r>(
     ctx: &mut Ctx<'_, 'r>,
     expr: ExprId,
@@ -1598,7 +1598,7 @@ fn read_anyway_at<'r>(
 }
 
 /// The argument of `natural(x)` or `integer(x)` written as an operand, when it is
-/// one: a call of `natural` or `integer` of `machine.lus` by one entry, whose
+/// one: a call of `natural` or `integer` of `fixed_integers.lus` by one entry, whose
 /// argument is no operator, whose reading would change.
 fn reading<'r>(ctx: &Ctx<'_, 'r>, expr: ExprId) -> Option<(ExprId, Number)> {
     let Expr::Call { head, args } = ctx.expr(expr) else {
@@ -2319,7 +2319,7 @@ pub(crate) fn spelled_lambda<'r>(
     }
     Ok(())
 }
-/// The sign and the width of a machine integer, each `None` where it is not known.
+/// The sign and the width of a fixed integer, each `None` where it is not known.
 type Keys = (Option<Sign>, Option<lus_core::integer::Width>);
 
 /// The number two or more arguments meet in where they go to binders of one

@@ -1441,7 +1441,7 @@ fn a_token_held_at_a_part_comes_out_at_the_product_of_the_two_parts() {
 
 #[test]
 fn the_kernel_takes_the_fixture_where_u64_is_an_integer_as_machine_lus_defines_it() {
-    // `u64 = MachineInteger(.Unsigned, .Bits64)`, a definition over the one declared
+    // `u64 = FixedInteger(.Unsigned, .Bits64)`, a definition over the one declared
     // former of the integer types, which the table holds (`lang.md` 2.11,
     // section 5). A definition of a type is erased by its type (1.2).
     let fm = Fm::new();

@@ -2148,9 +2148,9 @@ fn an_equation_past_its_edge_is_no_value() {
 
 // ---- the equations of the machine externs ---------------------------------
 
-/// `machine.lus` as the checker knows it, apart from the prelude of the rest
+/// `fixed_integers.lus` as the checker knows it, apart from the prelude of the rest
 /// of this file: `u64`, `natural`, the keys `Sign` and `Width`, the operations
-/// `machine_integer_sum`, `machine_integer_difference`, `less` and `equal`, the checked form `checked_sum`,
+/// `fixed_integer_sum`, `fixed_integer_difference`, `less` and `equal`, the checked form `checked_sum`,
 /// and the decided holes of the proofs their equations give (`lang.md` 2.11,
 /// 2.12 and 2.15).
 mod machine {
@@ -2160,7 +2160,7 @@ mod machine {
     use lus_core::term::{Binder, SortClass, Term};
     use lus_core::testing::Prelude;
 
-    /// `Natural` in binary with `natural_sum` and `truncated_difference`, and the pieces of `machine.lus`
+    /// `Natural` in binary with `natural_sum` and `truncated_difference`, and the pieces of `fixed_integers.lus`
     /// the equations read: `u64`, `natural`, `NaturalLess`, `Equal`, `Decision`, `Result`, `Sign`,
     /// `Width`, the five externs that compute, and the decided holes of the
     /// proofs their equations give on literals. The operands are of `u64`:
@@ -2200,7 +2200,7 @@ mod machine {
             let two = b.pi(&[a, n], nat);
             let sub = b.declare("sub", two);
 
-            // `Sign`, `Width`, `MachineInteger`, `u64` and `natural` of `machine.lus`.
+            // `Sign`, `Width`, `FixedInteger`, `u64` and `natural` of `fixed_integers.lus`.
             let u64 = b.integers();
             let nat_of = b.nat_of_integers(nat);
             let builtins = *b.signature.builtins();
@@ -2395,12 +2395,12 @@ mod machine {
             let binders = self.integers_and_proof(lt);
             let ty = self.pair_type("sum", |fx| fx.on_two(add, 3, 2));
             let ty = self.p.b.pi(&binders, ty);
-            self.add_exact = self.p.b.declare("machine_integer_sum", ty);
+            self.add_exact = self.p.b.declare("fixed_integer_sum", ty);
 
             let binders = self.integers_and_proof(lt);
             let ty = self.pair_type("diff", |fx| fx.on_two(sub, 3, 2));
             let ty = self.p.b.pi(&binders, ty);
-            self.sub_exact = self.p.b.declare("machine_integer_difference", ty);
+            self.sub_exact = self.p.b.declare("fixed_integer_difference", ty);
 
             let binders = self.integers();
             let fact = self.on_two(lt, 1, 0);

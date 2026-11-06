@@ -1,5 +1,5 @@
 (Natural, Equal) = std.prelude;
-(u64, work) = std.machine;
+(u64, work) = std.fixed_integers;
 (ThreadId, Name, Token, Held, Bound, Mask, Invariant, Opened, open, close, step, wrap)
     = std.invariant;
 (load, store) = std.atomic;

@@ -128,9 +128,9 @@ fn a_number_against_nat_is_a_nat() {
 }
 
 #[test]
-fn a_number_against_u64_is_a_machine_integer() {
+fn a_number_against_u64_is_a_fixed_integer() {
     let out = main(&lus_testkit::program!(
-        "main/a_number_against_u64_is_a_machine_integer"
+        "main/a_number_against_u64_is_a_fixed_integer"
     ));
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(out.dump, "n : u64\nn = 3\n");
@@ -1085,7 +1085,7 @@ fn the_signature_of_a_test_is_read_from_the_parser() {
 // ---- an equation that waits on a call ---------------------------------------
 
 /// One file over the library of `with_nat_of_u64/`: a prelude with `Equal`,
-/// and a machine module whose `natural` reads a `u64` as a `Natural`, so
+/// and a fixed integers module whose `natural` reads a `u64` as a `Natural`, so
 /// that `natural(1)` is the number `1` (`lang.md` 2.11).
 fn with_nat_of_u64(text: &str) -> Out {
     let dir = lus_testkit::suite_dir!().join("with_nat_of_u64");
@@ -1138,7 +1138,7 @@ fn a_mismatch_never_shows_one_text_twice() {
 /// One file over the library of `with_arithmetic/`: a prelude where
 /// `natural_sum` and `half` are the functions of `lang.md` 2.11, each a
 /// `match` on its argument, so a call of one on `natural(?n)` is a `match`
-/// that is stuck until `?n` is known, and the machine module of
+/// that is stuck until `?n` is known, and the fixed integers module of
 /// `with_nat_of_u64/`. `Natural` is the inductive type the run puts behind
 /// the `external`, so `zero` and `successor` are its constructors.
 fn with_arithmetic(text: &str) -> Out {

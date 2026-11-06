@@ -4777,7 +4777,7 @@ impl<'r> Decide<'_, 'r> {
     /// differ has nothing to show that it ends. Between two values of a
     /// signed type it is `integer(a)` and `integer(b)` that differ.
     ///
-    /// `integer_injective` of `machine.lus` is the assumption behind it, so each fact
+    /// `integer_injective` of `fixed_integers.lus` is the assumption behind it, so each fact
     /// carries the term `function (p) { d(integer_injective(a, b, p)); }`, which proves
     /// what the fact states and names the assumption it rests on. On an
     /// unsigned type it cites `equal_naturals_give_equal_unsigned`, the lemma of `integer_injective` over `natural`.
@@ -4870,7 +4870,7 @@ impl<'r> Decide<'_, 'r> {
     /// `integer(a)` and `integer(b)` that are equal.
     ///
     /// Each fact carries the term `not_differing_unsigned_are_equal_naturals(a, b, proof)` of
-    /// `machine.lus`, which decides the two numbers equal, or
+    /// `fixed_integers.lus`, which decides the two numbers equal, or
     /// `not_differing_values_are_equal_integers` with the sign and the width before them.
     fn numbers_that_do_not_differ(
         &self,
@@ -7049,11 +7049,11 @@ pub(crate) fn unsigned<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Result<Option<Vec<Cto
 
 /// What reads a value of a signed integer type as an `Integer`.
 struct Signed {
-    /// `integer` of `machine.lus`.
+    /// `integer` of `fixed_integers.lus`.
     int_of: GlobalId,
     /// `Integer` of the prelude.
     int: TypeConId,
-    /// `integer_injective` of `machine.lus`.
+    /// `integer_injective` of `fixed_integers.lus`.
     int_inj: GlobalId,
     /// `.Signed`, the first key `integer` takes before the value.
     sign: CtorId,
@@ -7333,7 +7333,7 @@ fn number_sort<'r>(
 /// Whether the form of a value leaves its type open to be `Natural`, `Integer` or
 /// `Part`, each a type with no argument. A type, a function and a tuple
 /// are none, and neither is a value of a constructor of another type or a
-/// literal of a machine integer, whose type is `MachineInteger` at its keys.
+/// literal of a fixed integer, whose type is `FixedInteger` at its keys.
 fn may_be_a_number<'r>(cx: &Cx<'r>, value: &Value<'r>) -> bool {
     match value {
         Value::Sort(..)

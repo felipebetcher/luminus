@@ -1,5 +1,5 @@
 //! The program every test starts from: the pieces of the prelude, of
-//! `machine.lus` and of `memory.lus` that the rules of the kernel speak of,
+//! `fixed_integers.lus` and of `memory.lus` that the rules of the kernel speak of,
 //! each declared with its class, the builtins set, and the table of answers a
 //! test fills by hand.
 //!
@@ -84,7 +84,7 @@ pub struct Fx {
     /// `Token`, a `linear type` with no constructor: a value of it is used once,
     /// and it has no size.
     pub token: GlobalId,
-    /// `u64`, `MachineInteger(.Unsigned, .Bits64)`: a type of the backend's table,
+    /// `u64`, `FixedInteger(.Unsigned, .Bits64)`: a type of the backend's table,
     /// so it has a size.
     pub u64: GlobalId,
     /// `Accessible(T, less, x)`, the fuel of a `decreases` (`lang.md` 2.8).
@@ -337,13 +337,13 @@ impl Fx {
         erased.push(true);
 
         // extern Integer: function (sign: Sign, width: Width) -> free Type;
-        // u64 = MachineInteger(.Unsigned, .Bits64);
+        // u64 = FixedInteger(.Unsigned, .Bits64);
         let u64 = b.integers();
         let integer = b
             .signature
             .builtins()
-            .global(Known::MachineInteger)
-            .expect("`integers` sets `MachineInteger`");
+            .global(Known::FixedInteger)
+            .expect("`integers` sets `FixedInteger`");
         order.push(integer);
         // A function to `Type` is erased (`lang.md` 1.3, rule 3).
         erased.push(true);

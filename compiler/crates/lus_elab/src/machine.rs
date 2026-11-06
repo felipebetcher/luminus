@@ -8483,7 +8483,7 @@ impl<'r> Lowering<'_, '_, '_, '_, 'r> {
 
     /// Whether a type is a fact the checker decides where a stop leaves it
     /// out (`lang.md` 3.1): `Equal` over `Natural` or `Integer`, `NaturalLessOrEqual`, or a proposition
-    /// a function gives, `NaturalLess`, `Not`, or one of `machine.lus` on integers,
+    /// a function gives, `NaturalLess`, `Not`, or one of `fixed_integers.lus` on integers,
     /// which are those over numbers. Another proof, a fuel or the equation
     /// a branch leaves of a value that is no number, is no such fact.
     fn a_fact(&self, ty: TermId) -> bool {

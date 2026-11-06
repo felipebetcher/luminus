@@ -1,5 +1,5 @@
 (Objective) = std.prelude;
-(u64) = std.machine;
+(u64) = std.fixed_integers;
 (View, Token, In, ViewLe, At, Pair, Holds, share) = std.atomic;
 closed = tracked function (P: tracked Type, known: Objective(P), held: P) -> (held: P) {
     share(held)

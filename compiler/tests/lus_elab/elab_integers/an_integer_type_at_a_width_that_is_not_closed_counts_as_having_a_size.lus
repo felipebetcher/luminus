@@ -1,1 +1,1 @@
-public flat = function (width: Width = _) -> NoSize(MachineInteger(.Signed, width)) { _ };
+public flat = function (width: Width = _) -> NoSize(FixedInteger(.Signed, width)) { _ };

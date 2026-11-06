@@ -1,5 +1,5 @@
 (Natural, NaturalLessOrEqual, NaturalLess, depth) = std.prelude;
-(u64) = std.machine;
+(u64) = std.fixed_integers;
 (ThreadId, Token, Bound, Mask, Invariant, Wrap, Both, keep, make) = std.invariant;
 fact = tracked function (t: ThreadId, held: Invariant(Mask(t, .At(9)), 9))
     -> (held: Invariant(Mask(t, .At(9)), 9)) {

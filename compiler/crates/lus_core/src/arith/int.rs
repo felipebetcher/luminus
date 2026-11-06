@@ -1,7 +1,7 @@
 //! Whole numbers that are machine words while they fit.
 //!
 //! The coefficients a search over linear arithmetic (`lang.md` 3.1) meets are
-//! bounds of machine integers, lengths and indices. A `BigInt` allocates for
+//! bounds of fixed integers, lengths and indices. A `BigInt` allocates for
 //! every value, so an `Integer` keeps an `i128` and moves to a `BigInt` only when
 //! a result leaves its range. The numbers are unbounded either way: a result
 //! that overflows is the same number in the other form.

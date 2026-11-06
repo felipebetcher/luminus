@@ -18,7 +18,7 @@ use lus_kernel::value::{Elim, Env, Value, ValueKind};
 use lus_kernel::vectors;
 use lus_kernel::{Kernel, Refusal, Why};
 
-/// The pieces of `simd.lus` and `machine.lus` a vector constant is made
+/// The pieces of `simd.lus` and `fixed_integers.lus` a vector constant is made
 /// of, typed as the library types them, over the fixture's integer types.
 /// Every lane here is unsigned, so `pattern` is `natural` of the lane.
 struct Simd {
@@ -45,7 +45,7 @@ impl Simd {
         let mut fx = Fx::new();
         let known = *fx.b.signature.builtins();
         let missing = "the fixture declares the integer types";
-        let integer = known.global(Known::MachineInteger).expect(missing);
+        let integer = known.global(Known::FixedInteger).expect(missing);
         let sign_type = known.type_con(Known::MachineSign).expect(missing);
         let width_type = known.type_con(Known::MachineWidth).expect(missing);
         let unsigned = known.ctor(Known::MachineSignCtorUnsigned).expect(missing);
@@ -54,7 +54,7 @@ impl Simd {
             .map(|width| width.expect(missing));
         let nat = fx.nat_ty();
 
-        // extern nat: function (width: Width, x: MachineInteger(.Unsigned, width)) -> Natural;
+        // extern nat: function (width: Width, x: FixedInteger(.Unsigned, width)) -> Natural;
         let width_ty = fx.b.type_con(width_type);
         let width = fx.erased("width", width_ty);
         let unsigned_key = fx.ctor(unsigned);
@@ -65,7 +65,7 @@ impl Simd {
         let nat_of = fx.declare("natural", nat_fn, None, GlobalKind::Extern, true);
 
         // pattern = function (sign: Sign, width: Width,
-        //     x: MachineInteger(.Unsigned, width)) -> Natural { nat(width, x) };
+        //     x: FixedInteger(.Unsigned, width)) -> Natural { nat(width, x) };
         let binders = |fx: &mut Fx| {
             let sign_ty = fx.b.type_con(sign_type);
             let sign = fx.erased("sign", sign_ty);
@@ -127,7 +127,7 @@ impl Simd {
         let lane = fx.declare("lane", lane_ty, None, GlobalKind::Extern, true);
 
         // extern splat: function (sign: const Sign, width: const Width,
-        //     lanes: const Lanes, x: MachineInteger(sign, width))
+        //     lanes: const Lanes, x: FixedInteger(sign, width))
         //     -> (v: Vector(sign, width, lanes));
         let [sign, width, lanes] = keys(&mut fx, Mark::Many, true);
         let (sign_var, width_var) = (fx.var(2), fx.var(1));
@@ -141,7 +141,7 @@ impl Simd {
 
         // extern insert: function (sign: const Sign, width: const Width,
         //     lanes: const Lanes, v: Vector(sign, width, lanes), i: usize,
-        //     x: MachineInteger(sign, width), 0 inside: Natural)
+        //     x: FixedInteger(sign, width), 0 inside: Natural)
         //     -> (result: Vector(sign, width, lanes));
         // The proof `inside` is never read by the rule, so it is of any type.
         let [sign, width, lanes] = keys(&mut fx, Mark::Many, true);

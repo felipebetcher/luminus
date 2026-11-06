@@ -2,7 +2,7 @@
 //!
 //! A name is looked for among the names of the file that are in scope, its
 //! items and the names it binds from modules, then among the `public` names of
-//! `std.prelude` and `std.machine`. So a definition of the file, or a name
+//! `std.prelude` and `std.fixed_integers`. So a definition of the file, or a name
 //! bound from a module, hides a name of the prelude. The name of a root is
 //! outside every file too, and it is only ever the head of a path, which
 //! [`module_of_path`] reads.
@@ -60,7 +60,7 @@ pub(crate) enum Scoped {
 impl Session {
     /// What a name reaches at the top-level statement `at` of a module: a
     /// name of the file that is in scope, or else a `public` name of
-    /// `std.prelude` or of `std.machine`.
+    /// `std.prelude` or of `std.fixed_integers`.
     ///
     /// It needs no case for a module that was not checked: such a module has
     /// no name, and a module that reaches one is itself not checked, so
@@ -152,8 +152,8 @@ impl Session {
     }
 
     /// The last step of a lookup: the `public` names of `std.prelude` and then
-    /// of `std.machine`, as far as the module has them. The prelude has
-    /// neither and the machine module has the prelude only.
+    /// of `std.fixed_integers`, as far as the module has them. The prelude has
+    /// neither and the fixed integers module has the prelude only.
     fn silent(&self, module: ModuleId, name: Symbol) -> Option<Head> {
         let found = self.module(module)?;
         for import in &found.imports {
@@ -173,7 +173,7 @@ impl Session {
     }
 
     /// The two modules whose `public` names a module has bare, as far as it has
-    /// them: `std.prelude`, then `std.machine`.
+    /// them: `std.prelude`, then `std.fixed_integers`.
     pub fn silent_modules(&self, module: ModuleId) -> Vec<ModuleId> {
         self.module(module)
             .map(|found| {

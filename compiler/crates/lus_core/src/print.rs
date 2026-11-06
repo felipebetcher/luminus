@@ -1228,7 +1228,7 @@ impl<'a> Printer<'a> {
     }
 
     /// Writes the first field of the call `base` as the operator its extern
-    /// stands for, `a + b` for `machine_integer_sum(a, b, ..).sum` (`lang.md`
+    /// stands for, `a + b` for `fixed_integer_sum(a, b, ..).sum` (`lang.md`
     /// 2.12). False, and nothing written, for any other base.
     fn field_operator(&mut self, base: TermId, place: Place, depth: u32) -> bool {
         if !self.writes_operators(base) {
@@ -2560,7 +2560,7 @@ mod tests {
     fn the_first_field_of_the_call_of_an_operators_extern_is_the_operator() {
         let mut b = Builder::new();
         let (one, two, key) = (b.nat_lit(1), b.nat_lit(2), b.nat_lit(0));
-        let extern_sum = known(&mut b, "machine.machine_integer_sum");
+        let extern_sum = known(&mut b, "machine.fixed_integer_sum");
         let call = b.app(extern_sum, &[key, key, one, two, key, key]);
         let value = b.proj(call, 0, "sum");
         assert_eq!(with_operators(&b, value), "1 + 2");
@@ -2575,7 +2575,7 @@ mod tests {
         let (one, two, key) = (b.nat_lit(1), b.nat_lit(2), b.nat_lit(0));
         let ty = b.sort();
         let less = known(&mut b, "prelude.Less");
-        let order_of = known(&mut b, "machine.order_of_machine_integer");
+        let order_of = known(&mut b, "machine.order_of_fixed_integer");
         let order = b.app(order_of, &[key, key]);
         let claim = b.app(less, &[ty, order, one, two]);
         assert_eq!(with_operators(&b, claim), "1 < 2");

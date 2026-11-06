@@ -546,7 +546,7 @@ fn the_kernel_checks_that_a_sum_fits_at_every_width() {
     );
 }
 
-/// The order of a signed type is `MachineIntegerLess` of the two values (`lang.md`
+/// The order of a signed type is `FixedIntegerLess` of the two values (`lang.md`
 /// 2.12), and `integer(x)` has the bounds of its type (`lang.md` 3.1). The
 /// kernel reads the order where its call stands, and each `integer(x)` as one
 /// unknown, so the certificates of the two laws of an order check, and so

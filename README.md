@@ -1,7 +1,7 @@
 # Luminus
 
 A small dependently typed language with linear resources and zero-cost proofs.
-What you read is what runs: machine integers, addresses, moves, jumps, no GC,
+What you read is what runs: fixed integers, addresses, moves, jumps, no GC,
 no hidden calls, no implicit destructors. Proofs and linearity sit on top and
 are erased before codegen. The target writer is a language model.
 
@@ -20,13 +20,13 @@ are erased before codegen. The target writer is a language model.
 
 ## The library
 
-`prelude.lus` and `machine.lus` are in scope in every file. Every other file
+`prelude.lus` and `fixed_integers.lus` are in scope in every file. Every other file
 is reached by a path, `std.array_list`.
 
 | File | What it holds |
 |---|---|
 | `std/prelude.lus` | base types and lemmas that every other file assumes |
-| `std/machine.lus` | machine integers: one type for each sign and width, and their operations |
+| `std/fixed_integers.lus` | fixed integers: one type for each sign and width, and their operations |
 | `std/rationals.lus` | the rationals of either sign, with their laws proved: what a proof reads a float as |
 | `std/floats.lus` | `f32` and `f64` as data: their bits, the sign, the classes, the order, and the conversions to and from integers |
 | `std/rounding.lus` | the error of a rounding, proved: the relative error of each operation, the exact cases (a float rounds to itself, small integers, Sterbenz), that a fused multiply-add rounds once, and that a square root is the float nearest the exact root |

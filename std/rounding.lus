@@ -1,7 +1,7 @@
 // rounding.lus
 // The error of a rounding, proved over the definitions of floats.lus:
 // what IEEE-754 says of a result, as lemmas a program states of a float it
-// computed. prelude.lus and machine.lus are in scope.
+// computed. prelude.lus and fixed_integers.lus are in scope.
 //
 // u is the unit roundoff, 2^-(fraction_bits + 1). Of a finite rounding to
 // the nearest the error is at most |x| u + 2^-point, half the least

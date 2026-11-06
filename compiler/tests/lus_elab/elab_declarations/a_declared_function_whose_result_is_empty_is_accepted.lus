@@ -1,5 +1,5 @@
 (Natural, Unit, Empty) = std.prelude;
-(u64) = std.machine;
+(u64) = std.fixed_integers;
 external Red: tracked Type;
 external Green: tracked Type;
 external never_both: tracked function (red: Red = _, green: Green = _) -> Empty;

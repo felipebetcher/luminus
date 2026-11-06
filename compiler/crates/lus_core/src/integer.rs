@@ -1,8 +1,8 @@
 //! The integer types of the machine (`lang.md` 2.11): one for each sign and
-//! width, the eight instances of the declared former `MachineInteger` of
-//! `machine.lus` at closed keys.
+//! width, the eight instances of the declared former `FixedInteger` of
+//! `fixed_integers.lus` at closed keys.
 //!
-//! A type is read here from its forced value: `MachineInteger(sign, width)` whose
+//! A type is read here from its forced value: `FixedInteger(sign, width)` whose
 //! two arguments are constructors of `Sign` and of `Width`.
 
 use crate::error::CoreError;
@@ -39,7 +39,7 @@ impl Width {
     /// The four widths, in the order `Builtins` holds their constructors.
     pub const ALL: [Width; 4] = [Width::W8, Width::W16, Width::W32, Width::W64];
 
-    /// The number of bits, `bits(width)` of `machine.lus`.
+    /// The number of bits, `bits(width)` of `fixed_integers.lus`.
     ///
     /// # Cost
     ///
@@ -58,7 +58,7 @@ impl Width {
         self.bits() / 8
     }
 
-    /// The name of its constructor in `machine.lus`.
+    /// The name of its constructor in `fixed_integers.lus`.
     ///
     /// # Cost
     ///
@@ -73,7 +73,7 @@ impl Width {
     }
 }
 
-/// One integer type: `MachineInteger(sign, width)` at closed keys.
+/// One integer type: `FixedInteger(sign, width)` at closed keys.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct IntegerType {
     /// Its sign.
@@ -89,7 +89,7 @@ impl IntegerType {
         width: Width::W64,
     };
 
-    /// The name `machine.lus` defines the type under: `u8` to `i64`.
+    /// The name `fixed_integers.lus` defines the type under: `u8` to `i64`.
     ///
     /// # Cost
     ///
@@ -224,7 +224,7 @@ impl IntegerType {
 }
 
 /// One operation an operator stands for (`lang.md` 2.12): an extern of
-/// `machine.lus` declared once for the eight types, with the sign and the
+/// `fixed_integers.lus` declared once for the eight types, with the sign and the
 /// width of its operands as its first two binders.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Operation {
@@ -289,7 +289,7 @@ impl Operation {
         )
     }
 
-    /// Its extern in `machine.lus`, in the table of the library.
+    /// Its extern in `fixed_integers.lus`, in the table of the library.
     ///
     /// # Cost
     ///
@@ -339,7 +339,7 @@ impl Operation {
     }
 }
 
-/// An operation of `machine.lus` that a program calls by name and that is
+/// An operation of `fixed_integers.lus` that a program calls by name and that is
 /// none of the wrapping and checked forms (`lang.md` 2.11). Each owes
 /// nothing but the carry of `sum_with_carry` and the borrow of `difference_with_borrow`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -356,9 +356,9 @@ pub enum Named {
     Bswap,
     /// `reverse_bits(a)`: the bits in the other order.
     Bitreverse,
-    /// `machine_integer_minimum(a, b)`.
+    /// `fixed_integer_minimum(a, b)`.
     Min,
-    /// `machine_integer_maximum(a, b)`.
+    /// `fixed_integer_maximum(a, b)`.
     Max,
     /// `rotate_left(a, b)`: the bits turned left by `b` modulo the width.
     RotateLeft,
@@ -423,14 +423,14 @@ impl Named {
     }
 }
 
-/// The type of a literal of an integer type, as a value: `MachineInteger(sign,
+/// The type of a literal of an integer type, as a value: `FixedInteger(sign,
 /// width)` at the constructors of its keys. A library that declares no
-/// `MachineInteger` has no such type, which is `BadId`.
+/// `FixedInteger` has no such type, which is `BadId`.
 ///
 /// # Cost
 ///
 /// Copies the whole [`crate::signature::Builtins`] table, scans the four
-/// widths, and makes one [`apply_at`] of `MachineInteger` to the two keys.
+/// widths, and makes one [`apply_at`] of `FixedInteger` to the two keys.
 ///
 /// # Called by
 ///
@@ -442,7 +442,7 @@ pub fn integer_type_value<'r>(
 ) -> Result<Value<'r>, CoreError> {
     let builtins = *cx.signature().builtins();
     let former = builtins
-        .global(Known::MachineInteger)
+        .global(Known::FixedInteger)
         .ok_or(CoreError::BadId)?;
     let sign = match ty.sign {
         Sign::Unsigned => builtins.ctor(Known::MachineSignCtorUnsigned),
@@ -465,9 +465,9 @@ pub fn integer_type_value<'r>(
 /// What a type is to the integer types.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Integer {
-    /// `MachineInteger(sign, width)` with both keys closed.
+    /// `FixedInteger(sign, width)` with both keys closed.
     Closed(IntegerType),
-    /// `MachineInteger(sign, width)` where a key is not a constructor: a variable,
+    /// `FixedInteger(sign, width)` where a key is not a constructor: a variable,
     /// an unknown, a stuck call.
     Open,
     /// Any other type.
@@ -490,7 +490,7 @@ pub fn integer_at<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Integer, 
     let Value::Rigid(Head::Global(id), spine) = force_at(cx, *ty, rec)? else {
         return Ok(Integer::Other);
     };
-    if builtins.global(Known::MachineInteger) != Some(id) {
+    if builtins.global(Known::FixedInteger) != Some(id) {
         return Ok(Integer::Other);
     }
     let [Elim::App(keys)] = &spine[..] else {
@@ -507,7 +507,7 @@ pub fn integer_at<'r>(cx: &Cx<'r>, ty: &Value<'r>, rec: u32) -> Result<Integer, 
     })
 }
 
-/// The two keys of `MachineInteger(sign, width)`, closed or not: what an operation
+/// The two keys of `FixedInteger(sign, width)`, closed or not: what an operation
 /// on a value of the type takes as its sign and its width (`lang.md` 2.12).
 /// `None` for any other type.
 ///
@@ -524,7 +524,7 @@ pub fn keys_at<'r>(
     let Value::Rigid(Head::Global(id), spine) = force_at(cx, *ty, rec)? else {
         return Ok(None);
     };
-    if builtins.global(Known::MachineInteger) != Some(id) {
+    if builtins.global(Known::FixedInteger) != Some(id) {
         return Ok(None);
     }
     let [Elim::App(keys)] = &spine[..] else {
@@ -559,7 +559,7 @@ pub fn literal_of<'r>(value: &Value<'r>) -> Option<(IntegerType, u64)> {
     }
 }
 
-/// What `natural` of `machine.lus` takes before a value of this type: its width
+/// What `natural` of `fixed_integers.lus` takes before a value of this type: its width
 /// (`lang.md` 2.11). `None` for a signed type, whose value is no `Natural`, and
 /// where the library has no `natural`.
 ///
@@ -632,7 +632,7 @@ pub fn nat_at<'r>(
     )?))
 }
 
-/// The width of `MachineInteger(sign, width)` when it is closed, whatever the sign
+/// The width of `FixedInteger(sign, width)` when it is closed, whatever the sign
 /// is: what the size of the type rests on (`lang.md` 3.3 and section 5).
 /// `None` for an open width and for any other type.
 ///
@@ -653,7 +653,7 @@ pub fn closed_width_at<'r>(
     let Value::Rigid(Head::Global(id), spine) = force_at(cx, *ty, rec)? else {
         return Ok(None);
     };
-    if builtins.global(Known::MachineInteger) != Some(id) {
+    if builtins.global(Known::FixedInteger) != Some(id) {
         return Ok(None);
     }
     let [Elim::App(keys)] = &spine[..] else {
@@ -665,7 +665,7 @@ pub fn closed_width_at<'r>(
     Ok(width_of(&builtins, &force_at(cx, *width, rec)?))
 }
 
-/// A key of `MachineInteger` read as a sign: the value is forced, and `None` when
+/// A key of `FixedInteger` read as a sign: the value is forced, and `None` when
 /// it is not one of the two constructors of `Sign`.
 ///
 /// # Cost
@@ -686,7 +686,7 @@ pub fn sign_at<'r>(cx: &Cx<'r>, value: &Value<'r>, rec: u32) -> Result<Option<Si
     Ok(sign_of(&builtins, &force_at(cx, *value, rec)?))
 }
 
-/// A key of `MachineInteger` read as a width: the value is forced, and `None` when
+/// A key of `FixedInteger` read as a width: the value is forced, and `None` when
 /// it is not one of the four constructors of `Width`.
 ///
 /// # Cost

@@ -403,7 +403,7 @@ impl OnBits {
 
 /// Writes an intrinsic of one integer type and binds what it gives to
 /// `into`. A count of zeros is asked with `false`: at zero it is the width,
-/// as `count_leading_zeros` and `count_trailing_zeros` of `machine.lus` are.
+/// as `count_leading_zeros` and `count_trailing_zeros` of `fixed_integers.lus` are.
 pub fn on_bits(
     out: &mut String,
     used: &mut Used,

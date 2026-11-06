@@ -426,7 +426,7 @@ fn a_goal_of_arithmetic_is_proved_from_the_hypotheses_bound_before_it() {
     // The goal is closed over the binders it reads of the scope at line 7,
     // `low` among them, and the certificate rests on `low` alone.
     assert!(
-        decided.contains("low: MachineIntegerLess(Unsigned, Bits64, i, n)")
+        decided.contains("low: FixedIntegerLess(Unsigned, Bits64, i, n)")
             && decided.contains("hypotheses: #0"),
         "{decided}"
     );

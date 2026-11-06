@@ -4,7 +4,7 @@
 //! a value of its type at an address aligned for it.
 //!
 //! The library is the one of `std/` at the root of the repository:
-//! `std.prelude`, `std.machine`, `std.memory`, `std.effects` and
+//! `std.prelude`, `std.fixed_integers`, `std.memory`, `std.effects` and
 //! `std.bytes`.
 
 use crate::std_lib;

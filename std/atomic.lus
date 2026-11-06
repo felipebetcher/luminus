@@ -1,6 +1,6 @@
 // atomic.lus
 // Cells that several threads read and write at once, each with one
-// instruction. prelude.lus and machine.lus are in scope.
+// instruction. prelude.lus and fixed_integers.lus are in scope.
 //
 // An atomic cell is a cell of a u64. A thread reads and writes it with the
 // instructions below, each at a memory order, and with nothing else: the

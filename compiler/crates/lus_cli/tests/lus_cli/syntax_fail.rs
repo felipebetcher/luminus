@@ -11,7 +11,7 @@
 //! of the parser by `lus_syntax`'s own suite of these files.
 //!
 //! `check` finds the modules of a run, so every file needs a
-//! `prelude` and a `machine` and gets the modules it imports. These files are
+//! `prelude` and a `fixed_integers` and gets the modules it imports. These files are
 //! about the parser, so the run is given the root `std=tests/syntax_lib/`,
 //! which answers those imports with empty modules and leaves each file with
 //! the errors its own markers name.
@@ -99,7 +99,7 @@ fn every_snapshot_has_its_failing_file() {
 }
 
 /// The root that holds the modules the files of the suite import: `prelude`
-/// and `machine`, which every module imports, and the two an `import` of one
+/// and `fixed_integers`, which every module imports, and the two an `import` of one
 /// file names.
 fn syntax_lib() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/syntax_lib")

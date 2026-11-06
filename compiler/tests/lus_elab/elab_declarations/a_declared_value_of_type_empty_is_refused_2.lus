@@ -1,4 +1,4 @@
 (Natural, Unit, Empty) = std.prelude;
-(u64) = std.machine;
+(u64) = std.fixed_integers;
 Never = function (x: u64) -> Type { Empty };
 external hidden: Never(4);

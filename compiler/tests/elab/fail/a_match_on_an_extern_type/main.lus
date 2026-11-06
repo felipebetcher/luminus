@@ -1,4 +1,4 @@
-// `u64` is declared with `external` (machine.lus). A declared type is not an
+// `u64` is declared with `external` (fixed_integers.lus). A declared type is not an
 // inductive type with no constructors: the checker knows nothing of its
 // values, so a `match` on one is an error (lang.md 2.2). The marker is on the
 // `match`.

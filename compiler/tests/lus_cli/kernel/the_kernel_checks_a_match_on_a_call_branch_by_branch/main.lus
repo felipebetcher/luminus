@@ -1,4 +1,4 @@
-(u64) = std.machine;
+(u64) = std.fixed_integers;
 (Token, Fact, Side, side) = std.tokens;
 OnVariable = function (s: Side) -> tracked Type {
     match s { .Left { Fact } .Right { Token } }

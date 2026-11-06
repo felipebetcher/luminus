@@ -12,7 +12,7 @@ use lus_kernel::Why;
 use lus_testkit::memory_files::{self, MemoryFiles};
 
 const PRELUDE: &str = include_str!("../../../../../std/prelude.lus");
-const MACHINE: &str = include_str!("../../../../../std/machine.lus");
+const MACHINE: &str = include_str!("../../../../../std/fixed_integers.lus");
 const MEMORY: &str = include_str!("../../../../../std/memory.lus");
 const GHOST: &str = include_str!("../../../../../std/logical.lus");
 const BYTES: &str = include_str!("../../../../../std/bytes.lus");
@@ -61,7 +61,7 @@ impl Files for Memory {
 fn kernel_says(text: &str) -> Vec<(String, Why)> {
     let map = MemoryFiles::with(&[
         ("lib/prelude.lus", PRELUDE),
-        ("lib/machine.lus", MACHINE),
+        ("lib/fixed_integers.lus", MACHINE),
         ("lib/memory.lus", MEMORY),
         ("lib/logical.lus", GHOST),
         ("lib/bytes.lus", BYTES),

@@ -9,7 +9,7 @@ use crate::elab_lib;
 use elab_lib::{Out, as_written};
 
 /// One file of the caller's own over the library of this file's programs:
-/// the prelude of `machine_lib`, its machine module where what a sum of an
+/// the prelude of `machine_lib`, its fixed integers module where what a sum of an
 /// unsigned type owes is weakened to a bound that holds for every pair of
 /// numbers, the module a string literal takes its type from, `effects`, and
 /// the module of the address it is, `memory` (`lang.md` 2.11).
@@ -60,19 +60,19 @@ fn at(text: &str, needle: &str) -> usize {
 /// the statement it stands in, first of the three.
 const MID: &str = "\
     function (lower: u64, upper: u64, ok: NaturalLessOrEqual(natural(Bits64, lower), natural(Bits64, upper))) { \
-    { _: (diff: MachineInteger(Unsigned, Bits64), same: Is(Unsigned, Bits64, Sub, diff, upper, lower)) = \
-    machine_integer_difference(Unsigned, Bits64, upper, lower, _, Unit); match _ as _'1 return u64 { (diff, same) with \
-    (_'1: ghost Equal((diff'1: MachineInteger(Unsigned, Bits64), same'1: Is(Unsigned, Bits64, Sub, diff'1, upper, lower)), \
+    { _: (diff: FixedInteger(Unsigned, Bits64), same: Is(Unsigned, Bits64, Sub, diff, upper, lower)) = \
+    fixed_integer_difference(Unsigned, Bits64, upper, lower, _, Unit); match _ as _'1 return u64 { (diff, same) with \
+    (_'1: ghost Equal((diff'1: FixedInteger(Unsigned, Bits64), same'1: Is(Unsigned, Bits64, Sub, diff'1, upper, lower)), \
     _, (diff, same))) => \
-    { _'2: (quotient: MachineInteger(Unsigned, Bits64), same'1: Is(Unsigned, Bits64, Div, quotient, diff, 2)) = \
-    machine_integer_quotient(Unsigned, Bits64, diff, 2, _, Unit); \
+    { _'2: (quotient: FixedInteger(Unsigned, Bits64), same'1: Is(Unsigned, Bits64, Div, quotient, diff, 2)) = \
+    fixed_integer_quotient(Unsigned, Bits64, diff, 2, _, Unit); \
     match _'2 as _'3 return u64 { (quotient, same'1) with \
-    (_'3: ghost Equal((quotient'1: MachineInteger(Unsigned, Bits64), same'2: Is(Unsigned, Bits64, Div, quotient'1, diff, 2)), \
+    (_'3: ghost Equal((quotient'1: FixedInteger(Unsigned, Bits64), same'2: Is(Unsigned, Bits64, Div, quotient'1, diff, 2)), \
     _'2, (quotient, same'1))) => \
-    { _'4: (sum: MachineInteger(Unsigned, Bits64), same'2: Is(Unsigned, Bits64, Add, sum, lower, quotient)) = \
-    machine_integer_sum(Unsigned, Bits64, lower, quotient, _, Unit); \
+    { _'4: (sum: FixedInteger(Unsigned, Bits64), same'2: Is(Unsigned, Bits64, Add, sum, lower, quotient)) = \
+    fixed_integer_sum(Unsigned, Bits64, lower, quotient, _, Unit); \
     match _'4 as _'5 return u64 { (mid, same'2) with \
-    (_'5: ghost Equal((sum: MachineInteger(Unsigned, Bits64), same'3: Is(Unsigned, Bits64, Add, sum, lower, quotient)), \
+    (_'5: ghost Equal((sum: FixedInteger(Unsigned, Bits64), same'3: Is(Unsigned, Bits64, Add, sum, lower, quotient)), \
     _'4, (mid, same'2))) => \
     mid, }; }, }; }, }; }; }";
 
@@ -117,12 +117,12 @@ fn the_value_and_the_equation_of_a_sum_are_both_bound() {
     // The tuple is taken apart by a `match` with one branch, so the value and
     // the equation are both binders of the term (`lang.md` 2.12).
     assert!(
-        body.contains("machine_integer_sum(Unsigned, Bits64, a, b, _, Unit)"),
+        body.contains("fixed_integer_sum(Unsigned, Bits64, a, b, _, Unit)"),
         "{body}"
     );
     assert!(
         body.contains(concat!(
-            "(sum, same) with (_'1: ghost Equal((sum'1: MachineInteger(Unsigned, Bits64), ",
+            "(sum, same) with (_'1: ghost Equal((sum'1: FixedInteger(Unsigned, Bits64), ",
             "same'1: Is(Unsigned, Bits64, Add, sum'1, a, b)), _, (sum, same))) =>"
         )),
         "{body}"
@@ -147,7 +147,7 @@ fn an_operator_gives_its_keys_as_the_value_forms_its_operand_type_computes_to() 
 #[test]
 fn an_operator_that_is_the_whole_value_of_a_binding_takes_its_name() {
     // `lang.md` 2.12 writes `mid = lower + ...;` as bindings whose last one
-    // is `(sum = mid, same = e3) = machine_integer_sum(...);`, so the binding of the source
+    // is `(sum = mid, same = e3) = fixed_integer_sum(...);`, so the binding of the source
     // is the binding of the operator and the statement leaves none of its
     // own.
     let out = run(&lus_testkit::program!(
@@ -157,7 +157,7 @@ fn an_operator_that_is_the_whole_value_of_a_binding_takes_its_name() {
     let body = body(&out, "grow");
     assert!(
         body.contains(concat!(
-            "(total, same) with (_'1: ghost Equal((sum: MachineInteger(Unsigned, Bits64), ",
+            "(total, same) with (_'1: ghost Equal((sum: FixedInteger(Unsigned, Bits64), ",
             "same'1: Is(Unsigned, Bits64, Add, sum, a, b)), _, (total, same))) => total"
         )),
         "{body}"
@@ -185,7 +185,7 @@ fn an_operator_inside_a_larger_value_keeps_the_name_of_its_extern() {
     let body = body(&out, "use_it");
     assert!(
         body.contains(concat!(
-            "(sum, same) with (_'1: ghost Equal((sum'1: MachineInteger(Unsigned, Bits64), ",
+            "(sum, same) with (_'1: ghost Equal((sum'1: FixedInteger(Unsigned, Bits64), ",
             "same'1: Is(Unsigned, Bits64, Add, sum'1, a, b)), _, (sum, same))) =>"
         )),
         "{body}"
@@ -203,7 +203,7 @@ fn a_comparison_keeps_the_binding_the_source_wrote() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "compare");
     assert!(
-        body.contains("answer: Decision(MachineIntegerLess(Unsigned, Bits64, a, b)) ="),
+        body.contains("answer: Decision(FixedIntegerLess(Unsigned, Bits64, a, b)) ="),
         "{body}"
     );
 }
@@ -231,7 +231,7 @@ fn an_operator_in_a_call_argument_is_bound_in_front_of_the_statement() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "use_it");
     assert!(
-        body.contains("machine_integer_sum(Unsigned, Bits64, a, b, _, Unit)"),
+        body.contains("fixed_integer_sum(Unsigned, Bits64, a, b, _, Unit)"),
         "{body}"
     );
     assert!(body.contains("twice(sum)"), "{body}");
@@ -303,7 +303,7 @@ fn a_definition_with_no_declared_type_takes_the_type_of_its_value() {
     ));
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(
-        out.dump.contains("two : MachineInteger(Unsigned, Bits64)"),
+        out.dump.contains("two : FixedInteger(Unsigned, Bits64)"),
         "{}",
         out.dump
     );
@@ -318,7 +318,7 @@ fn an_operator_in_a_branch_body_is_bound_in_front_of_that_body() {
     let body = body(&out, "pick");
     // The binding stands inside the branch and not in front of the `match`.
     assert!(
-        at(&body, "Yes(") < at(&body, "machine_integer_sum"),
+        at(&body, "Yes(") < at(&body, "fixed_integer_sum"),
         "{body}"
     );
 }
@@ -331,7 +331,7 @@ fn an_operator_in_an_else_body_is_bound_in_front_of_that_body() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "pick");
     assert!(
-        body.contains("machine_integer_sum(Unsigned, Bits64, b, c, _, Unit)"),
+        body.contains("fixed_integer_sum(Unsigned, Bits64, b, c, _, Unit)"),
         "{body}"
     );
 }
@@ -347,11 +347,11 @@ fn an_operator_in_the_first_value_of_a_loop_state_belongs_to_the_statement() {
     assert_eq!(out.codes(), Vec::<String>::new());
     let made = body(&out, "walk");
     assert!(
-        made.contains("machine_integer_sum(Unsigned, Bits64, a, b, _, Unit)"),
+        made.contains("fixed_integer_sum(Unsigned, Bits64, a, b, _, Unit)"),
         "{made}"
     );
     assert!(
-        at(&made, "machine_integer_sum") < at(&made, "loop _"),
+        at(&made, "fixed_integer_sum") < at(&made, "loop _"),
         "{made}"
     );
     assert!(made.contains("upper: u64 = sum;"), "{made}");
@@ -373,7 +373,7 @@ fn an_operator_in_the_last_expression_is_bound_after_the_statements() {
         at(&body, "c: u64 = b")
             < at(
                 &body,
-                "machine_integer_sum(Unsigned, Bits64, a, c, _, Unit)"
+                "fixed_integer_sum(Unsigned, Bits64, a, c, _, Unit)"
             ),
         "{body}"
     );
@@ -392,13 +392,13 @@ fn a_block_with_no_statement_is_bound_in_front_of_the_statement_it_stands_in() {
     assert!(
         at(
             &body,
-            "machine_integer_sum(Unsigned, Bits64, a, b, _, Unit)"
+            "fixed_integer_sum(Unsigned, Bits64, a, b, _, Unit)"
         ) < at(&body, "total: u64 ="),
         "{body}"
     );
     assert!(body.contains("twice(sum)"), "{body}");
     // The sum is bound once.
-    assert_eq!(body.matches("machine_integer_sum").count(), 1, "{body}");
+    assert_eq!(body.matches("fixed_integer_sum").count(), 1, "{body}");
 }
 
 #[test]
@@ -414,7 +414,7 @@ fn a_block_with_a_statement_is_a_hoist_point_of_its_own() {
         at(&body, "c: u64 = b")
             < at(
                 &body,
-                "machine_integer_sum(Unsigned, Bits64, a, c, _, Unit)"
+                "fixed_integer_sum(Unsigned, Bits64, a, c, _, Unit)"
             ),
         "{body}"
     );
@@ -473,17 +473,17 @@ fn an_operator_in_a_block_of_an_erased_position_is_bound_in_front_of_its_stateme
 }
 
 #[test]
-fn an_operand_that_is_not_a_machine_integer_is_a_type_mismatch() {
+fn an_operand_that_is_not_a_fixed_integer_is_a_type_mismatch() {
     let out = run(&lus_testkit::program!(
-        "an_operand_that_is_not_a_machine_integer_is_a_type_mismatch"
+        "an_operand_that_is_not_a_fixed_integer_is_a_type_mismatch"
     ));
     assert_eq!(out.codes(), vec!["LUS2001"]);
 }
 
 #[test]
-fn a_comparison_where_a_machine_integer_is_expected_is_a_type_mismatch() {
+fn a_comparison_where_a_fixed_integer_is_expected_is_a_type_mismatch() {
     let out = run(&lus_testkit::program!(
-        "a_comparison_where_a_machine_integer_is_expected_is_a_type_mismatch"
+        "a_comparison_where_a_fixed_integer_is_expected_is_a_type_mismatch"
     ));
     assert_eq!(out.codes(), vec!["LUS2001"]);
     let found = out.field("found");
@@ -541,9 +541,9 @@ fn the_escapes_of_a_string_literal_are_resolved() {
 }
 
 #[test]
-fn a_string_literal_where_a_machine_integer_is_expected_is_a_type_mismatch() {
+fn a_string_literal_where_a_fixed_integer_is_expected_is_a_type_mismatch() {
     let out = run(&lus_testkit::program!(
-        "a_string_literal_where_a_machine_integer_is_expected_is_a_type_mismatch"
+        "a_string_literal_where_a_fixed_integer_is_expected_is_a_type_mismatch"
     ));
     assert_eq!(out.codes(), vec!["LUS2001"]);
 }

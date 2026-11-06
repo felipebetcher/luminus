@@ -1,5 +1,5 @@
 // threads.lus
-// Threads. prelude.lus and machine.lus are in scope.
+// Threads. prelude.lus and fixed_integers.lus are in scope.
 //
 // A thread is made by `spawn` and ended by `join`. Its handle, a Thread(R), is
 // a resource: it is joined, once, or held in a field that carries the

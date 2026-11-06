@@ -1,4 +1,4 @@
-(u64) = std.machine;
+(u64) = std.fixed_integers;
 (Token, Fact, give) = std.tokens;
 token = function (t: Token) -> (y: Token) {
     (y = out) = give(x = t);

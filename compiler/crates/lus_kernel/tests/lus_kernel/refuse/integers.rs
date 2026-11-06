@@ -1,4 +1,4 @@
-//! A literal of an integer type (`lang.md` 2.11): its type is `MachineInteger` at
+//! A literal of an integer type (`lang.md` 2.11): its type is `FixedInteger` at
 //! its sign and its width, and its bits are zero above the width.
 
 use lus_core::ids::{CtorId, GlobalId, TermId, TypeConId};
@@ -10,7 +10,7 @@ use lus_kernel::Why;
 
 use crate::fixture::{Case, Fx};
 
-/// `Sign`, `Width` and `MachineInteger` of `machine.lus`, as the signature names
+/// `Sign`, `Width` and `FixedInteger` of `fixed_integers.lus`, as the signature names
 /// them.
 pub struct Machine {
     pub fx: Fx,
@@ -24,12 +24,12 @@ pub struct Machine {
 impl Machine {
     pub fn new() -> Machine {
         let fx = Fx::new();
-        // The fixture declares them as `machine.lus` does.
+        // The fixture declares them as `fixed_integers.lus` does.
         let known = *fx.b.signature.builtins();
         let missing = "the fixture declares the integer types";
         let sign = known.type_con(Known::MachineSign).expect(missing);
         let width = known.type_con(Known::MachineWidth).expect(missing);
-        let integer = known.global(Known::MachineInteger).expect(missing);
+        let integer = known.global(Known::FixedInteger).expect(missing);
         let signs = [
             known.ctor(Known::MachineSignCtorUnsigned),
             known.ctor(Known::MachineSignCtorSigned),
@@ -46,7 +46,7 @@ impl Machine {
         }
     }
 
-    /// `MachineInteger(sign, width)` at the constructors of `ty`.
+    /// `FixedInteger(sign, width)` at the constructors of `ty`.
     pub fn ty(&mut self, ty: IntegerType) -> TermId {
         let sign = match ty.sign {
             Sign::Unsigned => self.signs[0],
@@ -149,11 +149,11 @@ fn a_literal_is_refused_where_the_signature_names_no_integer() {
         .b
         .signature
         .builtins_mut()
-        .clear(Known::MachineInteger);
+        .clear(Known::FixedInteger);
     machine.defined(U8, U8, 1).refused(Why::Malformed);
 }
 
-/// `Is: function (ghost n: MachineInteger(.Unsigned, .Bits8)) -> Type` an extern,
+/// `Is: function (ghost n: FixedInteger(.Unsigned, .Bits8)) -> Type` an extern,
 /// `given: Is(a)` an extern, and `x: Is(b) = given;`: the two literals
 /// are compared.
 fn compared(a: (IntegerType, u64), b: (IntegerType, u64)) -> Case {

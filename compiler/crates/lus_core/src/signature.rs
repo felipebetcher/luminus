@@ -322,7 +322,7 @@ impl Builtins {
         group.map(|known| self.ctor(known))
     }
 
-    /// The extern of `machine.lus` or of `floats.lus` that the checker
+    /// The extern of `fixed_integers.lus` or of `floats.lus` that the checker
     /// computes on literals, when `id` is one (`lang.md` 2.11 and 2.15). It is the one list of
     /// them that evaluation, strict evaluation and the table of what never
     /// reduces read.
@@ -375,7 +375,7 @@ impl Builtins {
     }
 }
 
-/// An extern of `machine.lus` or of `floats.lus` that the checker computes
+/// An extern of `fixed_integers.lus` or of `floats.lus` that the checker computes
 /// on literals (`lang.md` 2.11 and 2.15).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Computed {
@@ -1586,7 +1586,7 @@ impl Signature {
     }
 
     /// The names the checker treats specially, to set them as the prelude and
-    /// `machine.lus` are read. It empties every class formula: `Text`
+    /// `fixed_integers.lus` are read. It empties every class formula: `Text`
     /// decides a class.
     ///
     /// # Cost

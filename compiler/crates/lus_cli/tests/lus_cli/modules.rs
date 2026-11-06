@@ -24,7 +24,7 @@ use lus_testkit::{repo_root, snapshot};
 use support::{compare, errors_of_json, from_the_repository, markers_of};
 
 /// The shared root every case gets, which holds an empty `prelude.lus` and an
-/// empty `machine.lus`.
+/// empty `fixed_integers.lus`.
 const LIB: &str = "compiler/tests/modules/lib";
 
 /// Every module and name error code of `lang.md` section 8 that a file can
@@ -240,7 +240,7 @@ fn the_modules_of_the_library_are_the_corpus_snapshot() {
         .collect();
     assert_eq!(heads.len(), 58, "{heads:?}");
     assert_eq!(heads.first().copied(), Some("std.prelude"), "{heads:?}");
-    assert_eq!(heads.get(1).copied(), Some("std.machine"), "{heads:?}");
+    assert_eq!(heads.get(1).copied(), Some("std.fixed_integers"), "{heads:?}");
     // The roots come first, by name.
     let roots = out.lines().filter(|line| line.starts_with("root ")).count();
     assert_eq!(roots, 2, "{out}");
@@ -250,16 +250,16 @@ fn the_modules_of_the_library_are_the_corpus_snapshot() {
 
 #[test]
 fn check_on_the_prelude_and_machine_reports_only_the_counts_of_its_lemmas() {
-    // `check` also checks the types, and the prelude and `machine.lus` pass
+    // `check` also checks the types, and the prelude and `fixed_integers.lus` pass
     // every pass: `lus check --root std=std std/prelude.lus
-    // std/machine.lus` reports nothing, in either format.
+    // std/fixed_integers.lus` reports nothing, in either format.
     let root = repo_root();
     for format in [&[][..], &["--format", "json"][..]] {
         let mut args: Vec<String> = vec!["check".to_string()];
         args.extend(format.iter().map(|arg| (*arg).to_string()));
         args.push("--root".to_string());
         args.push(format!("std={}", root.join("std").to_string_lossy()));
-        for file in ["std/prelude.lus", "std/machine.lus"] {
+        for file in ["std/prelude.lus", "std/fixed_integers.lus"] {
             args.push(root.join(file).to_string_lossy().into_owned());
         }
         let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();

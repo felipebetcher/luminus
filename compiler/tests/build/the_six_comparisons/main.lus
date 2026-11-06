@@ -45,7 +45,7 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     words: Array(u64, 2) = [3, 5];
     ints: Array(i32, 2) = [-3, 5];
     floats: Array(f64, 2) = [1.5, 2.5];
-    match decide_machine_integer_less(a = words[0], b = words[1]) + decide_machine_integer_less_or_equal(a = words[1], b = words[1]) == 2 {
+    match decide_fixed_integer_less(a = words[0], b = words[1]) + decide_fixed_integer_less_or_equal(a = words[1], b = words[1]) == 2 {
         .Yes { }
         .No { puts(text = "< or <= is wrong"); }
     };
@@ -53,7 +53,7 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
         .Yes { }
         .No { puts(text = "> or >= is wrong"); }
     };
-    match decide_machine_integer_equal(a = words[0], b = words[1]) + decide_machine_integer_not_equal(a = words[0], b = words[1]) == 1 {
+    match decide_fixed_integer_equal(a = words[0], b = words[1]) + decide_fixed_integer_not_equal(a = words[0], b = words[1]) == 1 {
         .Yes { }
         .No { puts(text = "== or != is wrong"); }
     };

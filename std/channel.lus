@@ -1,6 +1,6 @@
 // channel.lus
 // A channel: a ring of messages from one sender to one receiver, with no lock.
-// prelude.lus and machine.lus are in scope.
+// prelude.lus and fixed_integers.lus are in scope.
 //
 // The program allocates a Channel(T, n) as any cell and makes it with
 // `make`, which gives a Sender and a Receiver, and the Listen of each bell:

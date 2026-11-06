@@ -159,7 +159,7 @@ pub fn main(text: &str) -> Out {
 }
 
 /// The same, with files of the caller's own. `main.lus` is the input and the
-/// file the dump is taken from; `lib/prelude.lus` and `lib/machine.lus` are
+/// file the dump is taken from; `lib/prelude.lus` and `lib/fixed_integers.lus` are
 /// the two silent modules, which the caller may give again.
 pub fn files<P: AsRef<str>, T: AsRef<str>>(files: &[(P, T)]) -> Out {
     run_files(files, true)

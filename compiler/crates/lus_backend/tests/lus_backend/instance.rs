@@ -200,7 +200,7 @@ fn value_in<'r>(cx: &Cx<'r>, scope: &Scope<'r>, term: TermId) -> Value<'r> {
 #[test]
 fn a_main_that_takes_no_host_is_refused() {
     with_run(
-        &["std/prelude.lus", "std/machine.lus"],
+        &["std/prelude.lus", "std/fixed_integers.lus"],
         Some(&lus_testkit::program!(
             "a_main_that_takes_no_host_is_refused"
         )),
@@ -349,7 +349,7 @@ fn a_definition_that_calls_itself_at_a_larger_type_is_refused() {
 #[test]
 fn a_recursion_at_a_larger_type_names_its_types_as_the_source_writes_them() {
     let region = Region::new();
-    // f(T) calls f(List(T)), first at `u8 = MachineInteger(.Unsigned, .Bits8)`. Both
+    // f(T) calls f(List(T)), first at `u8 = FixedInteger(.Unsigned, .Bits8)`. Both
     // instances are written with `u8`, not with the type it unfolds to, and
     // the call is still found to ask for a larger type.
     let mut r = Recursive::new();
@@ -359,7 +359,7 @@ fn a_recursion_at_a_larger_type_names_its_types_as_the_source_writes_them() {
     r.p.b.integers();
     let builtins = *r.p.b.signature.builtins();
     let (Some(integer), Some(unsigned), Some(w8)) = (
-        builtins.global(Known::MachineInteger),
+        builtins.global(Known::FixedInteger),
         builtins.ctor(Known::MachineSignCtorUnsigned),
         builtins.ctor(Known::MachineWidthCtorW8),
     ) else {

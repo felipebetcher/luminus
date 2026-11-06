@@ -1,5 +1,5 @@
 (Token, Stake, make, take, say, spend, keep, halt, decide, stake, claim, raise, Maybe, drop_maybe, Slot, fill, drain, full_of_zero, not_full) = std.tokens;
-(one, Count, Three) = std.machine;
+(one, Count, Three) = std.fixed_integers;
 Kept = tracked type { Kept(stake: Stake(.Zero) = _) };
 hold = function (n: Count, x: u64, token: Token, kept: Kept) -> (token = _, kept) {
     .Kept = kept;

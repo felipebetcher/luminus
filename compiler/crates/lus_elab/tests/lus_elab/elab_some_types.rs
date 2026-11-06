@@ -8,7 +8,7 @@
 //! address (`lang.md` 2.10).
 //!
 //! Every test runs over one small library, written here under the paths the
-//! checker knows its names by: `std.prelude`, `std.machine`, `std.memory`
+//! checker knows its names by: `std.prelude`, `std.fixed_integers`, `std.memory`
 //! and `std.shelf`, a module of types with parameters to leave out.
 //!
 //! A program that passes leaves the dump of its core beside this file, and

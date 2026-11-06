@@ -61,8 +61,8 @@
 //! **Declared types** (`lang.md` 2.2 and 5). A declared type of class `free` or
 //! `linear` has the layout the backend's table gives it. `Pointer`, `Array` and
 //! `Text` are the ones the checker knows by name. The table here has the
-//! others, each found by the builtins: `MachineInteger(sign, width)` of
-//! `machine.lus` has its width, and its two arguments are closed at an
+//! others, each found by the builtins: `FixedInteger(sign, width)` of
+//! `fixed_integers.lus` has its width, and its two arguments are closed at an
 //! instance (`lang.md` 2.11 and 2.15); `u8` to `i64` are definitions that
 //! unfold to it. `Byte` of `bytes.lus` is one byte of memory, `Unaligned(T)`
 //! of the same file the layout of `T` at alignment 1, with the leaves of
@@ -190,7 +190,7 @@ pub enum Declared {
     /// `Thread(R)` of `threads.lus`: one word, the address of the block that
     /// holds the state and the result of the thread.
     Thread,
-    /// `MachineInteger(sign, width)` of `machine.lus`, the former of the eight
+    /// `FixedInteger(sign, width)` of `fixed_integers.lus`, the former of the eight
     /// integer types: its arguments say which.
     Integer,
     /// `Float(precision)` of `floats.lus`, the former of `f32` and `f64`.
@@ -213,7 +213,7 @@ impl Declared {
         let builtins = cx.signature().builtins();
         [
             (Declared::Thread, builtins.global(Known::ThreadsThread)),
-            (Declared::Integer, builtins.global(Known::MachineInteger)),
+            (Declared::Integer, builtins.global(Known::FixedInteger)),
             (Declared::Float, builtins.global(Known::FloatsFloat)),
             (Declared::Vector, builtins.global(Known::SimdVector)),
             (Declared::Byte, builtins.global(Known::PreludeByte)),
@@ -406,7 +406,7 @@ impl<'r> Leaves<'r> {
     }
 
     /// The sign and the width of a type that is one of the integer types of
-    /// `machine.lus`: true for a signed one, and the runtime type of its
+    /// `fixed_integers.lus`: true for a signed one, and the runtime type of its
     /// width. `None` for any other type.
     pub fn integer_of(
         &self,
@@ -982,7 +982,7 @@ impl<'r> Leaves<'r> {
     }
 
     /// The runtime type of a forced type that is an unsigned integer type
-    /// of `machine.lus`, and `None` for any other type. Only a field of an
+    /// of `fixed_integers.lus`, and `None` for any other type. Only a field of an
     /// unsigned integer type is narrowed (`lang.md` 5): not a signed one,
     /// nor a record that holds one integer.
     fn unsigned_of(
@@ -2036,7 +2036,7 @@ fn past_the_bound(leaves: usize) -> bool {
     u64::try_from(leaves).map_or(true, |count| count > MOST_LEAVES)
 }
 
-/// What a closed value of `Sign` or of `Width` of `machine.lus` says: its
+/// What a closed value of `Sign` or of `Width` of `fixed_integers.lus` says: its
 /// constructor, read by its name.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum IntegerKey {
@@ -2082,7 +2082,7 @@ pub fn integer_key<'r>(
     })
 }
 
-/// The sign and the width `Integer` of `machine.lus` is applied to: one
+/// The sign and the width `Integer` of `fixed_integers.lus` is applied to: one
 /// `Sign` and one `Width`, each closed, since a layout is asked at an
 /// instance and both are keys there (`lang.md` 2.15 and 5).
 fn integer_of_keys<'r>(ask: &mut Ask<'_, 'r>, spine: &[Elim<'r>]) -> Result<(bool, Ty), LeafError> {

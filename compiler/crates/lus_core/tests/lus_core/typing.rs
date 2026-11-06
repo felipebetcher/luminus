@@ -652,8 +652,8 @@ fn a_function_of_no_parameter_has_a_function_type_and_its_call_the_result() {
 #[test]
 fn a_literal_has_the_type_it_carries_or_the_checker_knows() {
     let region = Region::new();
-    // `MachineInteger` of `machine.lus` and `external Text: Type;` of `effects.lus`:
-    // a literal of an integer type is of `MachineInteger` at its keys, and a string
+    // `FixedInteger` of `fixed_integers.lus` and `external Text: Type;` of `effects.lus`:
+    // a literal of an integer type is of `FixedInteger` at its keys, and a string
     // is of `Text` behind `Pointer` of `memory.lus`.
     let mut p = Prelude::new(true);
     p.b.integers();
@@ -681,7 +681,7 @@ fn a_literal_has_the_type_it_carries_or_the_checker_knows() {
     let text = p.b.str_lit("hello");
     let mut run = Run::of(p, &region);
     assert_eq!(run.type_text(three), "Natural");
-    assert_eq!(run.type_text(word), "MachineInteger(Unsigned, Bits64)");
+    assert_eq!(run.type_text(word), "FixedInteger(Unsigned, Bits64)");
     // A string literal is the address of its bytes (`lang.md` 2.11).
     assert_eq!(run.type_text(text), "Pointer(Text)");
 }

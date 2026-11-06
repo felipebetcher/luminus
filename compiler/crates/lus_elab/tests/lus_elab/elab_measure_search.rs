@@ -1,6 +1,6 @@
 //! The measure the checker finds for a recursion that is not structural
 //! (`lang.md` 2.14), over the real library, so that `Natural`, `List`, `length`,
-//! `truncated_difference` and `natural` are the ones the prelude and `machine` define.
+//! `truncated_difference` and `natural` are the ones the prelude and `fixed_integers` define.
 //!
 //! The list of candidates is read from LUS5005: a loop whose call passes its
 //! state on as it is rules out every candidate, and the error lists each one

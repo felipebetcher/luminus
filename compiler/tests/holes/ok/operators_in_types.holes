@@ -32,12 +32,12 @@ hole compiler/tests/holes/ok/operators_in_types/main.lus:54:19
   goal y < n
   hypothesis below: x < n
   hypothesis the `refutation` that `.No` leaves out at line 53: Not(x != y)
-  hypothesis the hypothesis of the branch `.No` at line 53: decide_machine_integer_not_equal(a = x, b = y) == No
+  hypothesis the hypothesis of the branch `.No` at line 53: decide_fixed_integer_not_equal(a = x, b = y) == No
   decided
 hole compiler/tests/holes/ok/operators_in_types/main.lus:60:38
   goal integer(x) == integer(y)
   hypothesis the `refutation` that `.No` leaves out at line 59: Not(x != y)
-  hypothesis the hypothesis of the branch `.No` at line 59: decide_machine_integer_not_equal(a = x, b = y) == No
+  hypothesis the hypothesis of the branch `.No` at line 59: decide_fixed_integer_not_equal(a = x, b = y) == No
   decided
 hole compiler/tests/holes/ok/operators_in_types/main.lus:64:87
   goal b < 5

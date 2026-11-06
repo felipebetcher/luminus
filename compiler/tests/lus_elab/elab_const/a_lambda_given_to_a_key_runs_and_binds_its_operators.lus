@@ -1,4 +1,4 @@
 ord = std.ord;
 public larger = function (x: u64, y: u64) -> u64 {
-    ord.machine_integer_maximum(a = x, b = y, ord = .Ord(less = function (a, b) { a < b }, equal = function (a, b) { a == b }))
+    ord.fixed_integer_maximum(a = x, b = y, ord = .Ord(less = function (a, b) { a < b }, equal = function (a, b) { a == b }))
 };

@@ -24,9 +24,9 @@ fn call(args: &[&str]) -> (u8, String, String) {
 }
 
 /// The roots of a directory of this test: the directory itself is `case`, and
-/// its folder `std` is `std`, which holds the prelude and `machine`
+/// its folder `std` is `std`, which holds the prelude and `fixed_integers`
 /// (`lang.md` 2.9). The deepest root names a file, so the files of `std` are
-/// `std.prelude` and `std.machine`, and the others are under `case`.
+/// `std.prelude` and `std.fixed_integers`, and the others are under `case`.
 fn roots(dir: &Path) -> Vec<String> {
     vec![
         "--root".to_string(),
@@ -378,14 +378,14 @@ fn library_root() -> String {
 
 #[test]
 fn a_run_of_the_real_prelude_and_machine_reports_no_error() {
-    // `lus check --root std=std std/prelude.lus std/machine.lus`
+    // `lus check --root std=std std/prelude.lus std/fixed_integers.lus`
     // reports nothing: the standard library the checker ships with is itself
     // well-typed, every recursion goes down, and every lemma comes out erased
     // (`lang.md` 1.2).
     let root = lus_testkit::repo_root();
     let library = library_root();
     let prelude = root.join("std/prelude.lus").to_string_lossy().into_owned();
-    let machine = root.join("std/machine.lus").to_string_lossy().into_owned();
+    let machine = root.join("std/fixed_integers.lus").to_string_lossy().into_owned();
     let (status, out, err) = call(&["check", "--root", &library, &prelude, &machine]);
     assert!(!out.lines().any(|line| line.starts_with("error[")), "{out}");
     assert_eq!(status, 0, "{err}");
@@ -412,7 +412,7 @@ fn dump_core_of_the_prelude_is_the_last_step_of_the_ladder() {
 
 /// Writes the library of `with_le/` under `std/`, and a file: a prelude
 /// that states `NaturalLessOrEqual`, so that a hole of it is one the checker
-/// owes (`lang.md` section 3), and an empty `machine`. `NaturalLessOrEqual`
+/// owes (`lang.md` section 3), and an empty `fixed_integers`. `NaturalLessOrEqual`
 /// has to be in the module `std.prelude` and nowhere else for the checker to
 /// know it by name (`lang.md` 2.11). `Natural` is a type of class `free`, so
 /// a `Natural` runs and a function over it is a runtime callee.
@@ -519,7 +519,7 @@ fn the_real_prelude_and_machine_leave_no_hole_open() {
     // `decided`, where an open one has its error.
     let root = lus_testkit::repo_root();
     let library = library_root();
-    for name in ["std/prelude.lus", "std/machine.lus"] {
+    for name in ["std/prelude.lus", "std/fixed_integers.lus"] {
         let file = root.join(name).to_string_lossy().into_owned();
         let (status, out, err) = call(&["dump", "holes", "--root", &library, &file]);
         assert_eq!(status, 0, "{name}: {err}");

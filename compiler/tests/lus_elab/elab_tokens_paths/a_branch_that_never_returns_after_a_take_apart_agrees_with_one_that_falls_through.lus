@@ -1,5 +1,5 @@
 (Token, Stake, make, take, say, spend, keep, halt, decide, stake, claim, raise, Maybe, drop_maybe, Slot, fill, drain, full_of_zero, not_full) = std.tokens;
-(one, Count, Three) = std.machine;
+(one, Count, Three) = std.fixed_integers;
 Held = tracked type { Held(inner: Token) };
 clash = function (left: Token, right: Token) -> Empty {
     match halt(token = left) { }

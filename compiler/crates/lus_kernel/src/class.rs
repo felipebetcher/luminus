@@ -2631,7 +2631,7 @@ mod rules {
     impl Fx {
         fn new() -> Fx {
             let mut b = Builder::new();
-            // u64 = MachineInteger(.Unsigned, .Bits64), as `machine.lus` has it;
+            // u64 = FixedInteger(.Unsigned, .Bits64), as `fixed_integers.lus` has it;
             // extern Token: linear Type;
             let u64 = b.integers();
             let sort = b.sort_of(SortClass::One);

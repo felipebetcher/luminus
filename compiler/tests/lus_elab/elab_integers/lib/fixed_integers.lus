@@ -1,0 +1,19 @@
+public Sign = ghost type { public Unsigned, public Signed };
+public Width = ghost type { public Bits8, public Bits16, public Bits32, public Bits64 };
+public external FixedInteger: function (sign: Sign, width: Width) -> free Type;
+public u8 = FixedInteger(.Unsigned, .Bits8);
+public u16 = FixedInteger(.Unsigned, .Bits16);
+public u32 = FixedInteger(.Unsigned, .Bits32);
+public u64 = FixedInteger(.Unsigned, .Bits64);
+public i8 = FixedInteger(.Signed, .Bits8);
+public i16 = FixedInteger(.Signed, .Bits16);
+public i32 = FixedInteger(.Signed, .Bits32);
+public i64 = FixedInteger(.Signed, .Bits64);
+public external keep: function (sign: Sign = _, width: Width = _, x: FixedInteger(sign, width))
+    -> FixedInteger(sign, width);
+public external pick: function (
+    sign: Sign = _,
+    width: Width = _,
+    a: FixedInteger(sign, width),
+    b: FixedInteger(sign, width),
+) -> FixedInteger(sign, width);

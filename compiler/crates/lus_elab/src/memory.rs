@@ -928,7 +928,7 @@ pub(crate) fn form_judged<'r>(
     )?)
 }
 
-/// `u64` of `machine.lus`, the type of an index: `MachineInteger(.Unsigned, .Bits64)`.
+/// `u64` of `fixed_integers.lus`, the type of an index: `FixedInteger(.Unsigned, .Bits64)`.
 fn index_type<'r>(ctx: &mut Ctx<'_, 'r>) -> Elab<'r, Value<'r>> {
     Ok(integer_type_value(ctx.cx(), IntegerType::U64, 0)?)
 }

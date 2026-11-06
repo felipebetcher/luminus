@@ -1,5 +1,5 @@
 (Unit, Natural) = std.prelude;
-(u64) = std.machine;
+(u64) = std.fixed_integers;
 (Token, Fact, Side, Pending, Released, Mask, fence, drop, bounded, fresh) = std.tokens;
 found = function (P: tracked Type, waiting: Pending(P)) -> (got: P) {
     (got = out) = fence(order = .Left);

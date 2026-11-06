@@ -1,1 +1,1 @@
-public same: machine_integer_difference(a = 7, b = 4, sign = .Unsigned, width = .Bits64).diff == 3 = .Reflexivity;
+public same: fixed_integer_difference(a = 7, b = 4, sign = .Unsigned, width = .Bits64).diff == 3 = .Reflexivity;

@@ -14,7 +14,7 @@ external spend: function (held: Held) -> u64;
 
 bad = function (done: List(Event), host: Host(done), held: Held, a: u64, b: u64) -> Result((done: List(Event), host: Host(done)), Exited) {
     closed = close(held);
-    .Yes = decide_machine_integer_less(a, b) else {
+    .Yes = decide_fixed_integer_less(a, b) else {
         .No { .Error(reason = exit(status = spend(held))) }   //~ ERROR LUS4001
     };
     .Ok(value = { })

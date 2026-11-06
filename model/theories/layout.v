@@ -34,7 +34,7 @@
     [.Record] and [.End], which are keywords. The constructor of [Valid] is
     [Valid'], and its fields take the prefix [valid_]: [whole] and [value]
     are names of their own here. The externs [number] and [low_byte] of
-    [bytes.lus], and [pattern] of [machine.lus], are read as [number_of],
+    [bytes.lus], and [pattern] of [fixed_integers.lus], are read as [number_of],
     [low_byte_of] and [pattern_of]: [std/bytes.v] names its lemma of
     [number] so. *)
 
@@ -246,7 +246,7 @@ Fixpoint digits (n count : nat) : list byte :=
   | S rest => number_of (low_byte_of n) :: digits (n / 256) rest
   end.
 
-(** [pattern(x)] of [machine.lus]: the bits of an integer [x] of [bits]
+(** [pattern(x)] of [fixed_integers.lus]: the bits of an integer [x] of [bits]
     bits, as a number. An integer of the model is a [Z] of its range. *)
 Definition pattern_of (bits : nat) (x : Z) : nat :=
   Z.to_nat (x `mod` 2 ^ Z.of_nat bits)%Z.

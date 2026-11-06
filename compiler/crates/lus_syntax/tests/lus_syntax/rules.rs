@@ -1533,7 +1533,7 @@ fn every_operator_is_read() {
 
 #[test]
 fn no_operator_of_bits_is_read() {
-    // The operations of bits are functions of `machine.lus` (`lang.md`
+    // The operations of bits are functions of `fixed_integers.lus` (`lang.md`
     // 2.12): `&`, `^`, `|` and `>` start no token, and `<<` is two `<`.
     for op in ["&", "^", "|", ">>"] {
         let only = only_error(&format!("x = a {op} b;"));

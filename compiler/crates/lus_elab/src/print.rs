@@ -3,7 +3,7 @@
 //! 2.9).
 //!
 //! A name of the file itself, and a name of the two modules every file has in
-//! scope, `std.prelude` and `std.machine`, is written bare. Any other one is
+//! scope, `std.prelude` and `std.fixed_integers`, is written bare. Any other one is
 //! written behind the last name of its module's path, `array_list.ArrayList`, and behind
 //! the whole path, `std.array_list.ArrayList`, when another module the file reaches has
 //! the same last name.

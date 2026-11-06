@@ -1,0 +1,15 @@
+public Sign = ghost type { public Unsigned, public Signed };
+public Width = ghost type { public Bits8, public Bits16, public Bits32, public Bits64 };
+public external FixedInteger: function (sign: Sign, width: Width) -> free Type;
+public u64 = FixedInteger(.Unsigned, .Bits64);
+public one: u64 = 1;
+public external Fam: function (n: u64) -> ghost Type;
+public Holder = type { public Held(content: u64, count: u64) };
+public Sized = type { public Made(count: u64, proof: Fam(count)) };
+public Same = type (n: Natural) { public Only(got: u64): Self(.Zero) };
+public Shut = type { Hidden(inside: u64) };
+public external fam: function (n: u64 = _) -> Fam(n);
+public holder: Holder = .Held(content = one, count = one);
+public sized: Sized = .Made(count = one, proof = fam());
+public same: Same(.Zero) = .Only(got = one);
+public shut: Shut = .Hidden(inside = one);

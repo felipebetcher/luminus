@@ -4,7 +4,7 @@
 // `memory.close_checker_heap` leaks it.
 // The marker is on the binding of the heap.
 
-(u64) = std.machine;
+(u64) = std.fixed_integers;
 memory = std.memory;
 
 leaks: u64 = constant {

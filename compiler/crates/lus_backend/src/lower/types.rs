@@ -59,7 +59,7 @@ pub const PLACEHOLDER: Lvl = Lvl(0);
 /// the placeholder, and the same as the caller wrote it.
 ///
 /// The term is quoted from the type unfolded at its head, so that `u8` and
-/// `MachineInteger(.Unsigned, .Bits8)` read alike to [`TypeKeys::larger`]. The written
+/// `FixedInteger(.Unsigned, .Bits8)` read alike to [`TypeKeys::larger`]. The written
 /// form keeps the call at the head as it is, `u8`: it is what a message
 /// shows, and what an instance binds its type parameter to, so that the
 /// types it asks for are written with it too.

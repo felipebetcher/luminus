@@ -1,1 +1,1 @@
-public f = function (sign: Sign, width: Width) -> MachineInteger(sign, width) { 5 };
+public f = function (sign: Sign, width: Width) -> FixedInteger(sign, width) { 5 };

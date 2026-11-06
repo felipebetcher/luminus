@@ -10,5 +10,5 @@ below = function (a: Natural, b: Natural, less: Less(a, b, order = order_of_natu
 };
 
 smaller = function (x: u64, y: u64) -> u64 {
-    minimum(a = x, b = y, decidable_order = decidable_order_of_machine_integer(.Unsigned, .Bits64))   //~ ERROR LUS2046
+    minimum(a = x, b = y, decidable_order = decidable_order_of_fixed_integer(.Unsigned, .Bits64))   //~ ERROR LUS2046
 };

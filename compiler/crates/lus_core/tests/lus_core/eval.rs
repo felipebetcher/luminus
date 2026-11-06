@@ -43,7 +43,7 @@ fn context(region: &Region, depth: u32) -> Env<'_> {
 
 // ---- the fixture -----------------------------------------------------------
 
-/// The pieces of `prelude.lus` and `machine.lus` the tests are written
+/// The pieces of `prelude.lus` and `fixed_integers.lus` the tests are written
 /// against. With `binary` the checker knows them by name, so the rules of
 /// `lang.md` 2.11 fire; without it they are ordinary definitions and the same
 /// programs compute on `zero` and `successor`.
@@ -76,7 +76,7 @@ impl Prelude {
         let sub = define_sub(&mut b, nat, zero, succ, nat_ty);
         let half = define_half(&mut b, nat, zero, succ, nat_ty);
 
-        // The integers of `machine.lus` and its `natural`.
+        // The integers of `fixed_integers.lus` and its `natural`.
         b.integers();
         let nat_of = b.nat_of_integers(nat_ty);
 
@@ -1008,7 +1008,7 @@ fn the_half_rule_agrees_with_the_unary_one() {
 }
 
 #[test]
-fn the_nat_of_u64_rule_reads_a_machine_integer_as_a_number() {
+fn the_nat_of_u64_rule_reads_a_fixed_integer_as_a_number() {
     let region = Region::new();
     let mut binary = Prelude::new(true);
     let mut terms = Vec::new();
@@ -1912,7 +1912,7 @@ fn all_forced<'r>(region: &'r Region, fx: &mut machine::Fx, terms: &[TermId]) ->
         .collect()
 }
 
-/// The machine integer a value is, if it is one.
+/// The fixed integer a value is, if it is one.
 fn word_of(value: &Value) -> Option<u64> {
     match value {
         Value::Integer(IntegerType::U64, number) => Some(*number),
@@ -2127,9 +2127,9 @@ fn nat_of_the_value_of_an_equation_is_a_closed_number() {
 
 // ---- the equations of the machine externs ---------------------------------
 
-/// `machine.lus` as the checker knows it, apart from the prelude of the rest
+/// `fixed_integers.lus` as the checker knows it, apart from the prelude of the rest
 /// of this file: `u64`, `natural`, the keys `Sign` and `Width`, the operations
-/// `machine_integer_sum`, `machine_integer_difference`, `less` and `equal`, the checked form `checked_sum`,
+/// `fixed_integer_sum`, `fixed_integer_difference`, `less` and `equal`, the checked form `checked_sum`,
 /// and the decided holes of the proofs their equations give (`lang.md` 2.11,
 /// 2.12 and 2.15).
 mod machine {
@@ -2139,7 +2139,7 @@ mod machine {
     use lus_core::term::{Binder, SortClass, Term};
     use lus_core::testing::Prelude;
 
-    /// `Natural` in binary with `natural_sum` and `truncated_difference`, and the pieces of `machine.lus`
+    /// `Natural` in binary with `natural_sum` and `truncated_difference`, and the pieces of `fixed_integers.lus`
     /// the equations read: `u64`, `natural`, `NaturalLess`, `Equal`, `Decision`, `Result`, `Sign`,
     /// `Width`, the five externs that compute, and the decided holes of the
     /// proofs their equations give on literals. The operands are of `u64`:
@@ -2181,7 +2181,7 @@ mod machine {
             let two = b.pi(&[a, n], nat);
             let sub = b.declare("sub", two);
 
-            // `Sign`, `Width`, `MachineInteger`, `u64` and `natural` of `machine.lus`.
+            // `Sign`, `Width`, `FixedInteger`, `u64` and `natural` of `fixed_integers.lus`.
             let u64 = b.integers();
             let nat_of = b.nat_of_integers(nat);
             let builtins = *b.signature.builtins();
@@ -2378,12 +2378,12 @@ mod machine {
             let binders = self.integers_and_proof(lt);
             let ty = self.pair_type("sum", |fx| fx.on_two(add, 3, 2));
             let ty = self.p.b.pi(&binders, ty);
-            self.add_exact = self.p.b.declare("machine_integer_sum", ty);
+            self.add_exact = self.p.b.declare("fixed_integer_sum", ty);
 
             let binders = self.integers_and_proof(lt);
             let ty = self.pair_type("diff", |fx| fx.on_two(sub, 3, 2));
             let ty = self.p.b.pi(&binders, ty);
-            self.sub_exact = self.p.b.declare("machine_integer_difference", ty);
+            self.sub_exact = self.p.b.declare("fixed_integer_difference", ty);
 
             let binders = self.integers();
             let fact = self.on_two(lt, 1, 0);

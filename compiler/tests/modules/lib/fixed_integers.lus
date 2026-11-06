@@ -1,0 +1,2 @@
+// The fixed integers module every case gets, as `std.fixed_integers`. It is empty: no
+// case here needs a machine name.

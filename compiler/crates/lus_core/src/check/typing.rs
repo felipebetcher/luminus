@@ -496,8 +496,8 @@ pub fn type_of_at<'r>(
                 .ok_or(CoreError::BadId)?;
             Ok(Value::TypeCon(id, cx.region().run(Vec::new())))
         }
-        // A literal of an integer type carries it: `MachineInteger` of
-        // `machine.lus` at the two constructors of its keys.
+        // A literal of an integer type carries it: `FixedInteger` of
+        // `fixed_integers.lus` at the two constructors of its keys.
         Term::Integer(ty, _) => integer_type_value(cx, ty, next),
         // A string literal is the address of its bytes, a `Pointer(Text)`
         // (`lang.md` 2.11).

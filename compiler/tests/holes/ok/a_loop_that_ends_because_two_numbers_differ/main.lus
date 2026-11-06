@@ -1,5 +1,5 @@
 // The `.No` branch of `==` gives `Not(Equal(a, b))`, which a hole reads as
-// "natural(a) and natural(b) differ" (lang.md 3.1). `equal_naturals_give_equal_unsigned` of machine.lus is the
+// "natural(a) and natural(b) differ" (lang.md 3.1). `equal_naturals_give_equal_unsigned` of fixed_integers.lus is the
 // assumption behind that reading, and without it this loop has nothing to show
 // that it ends.
 // The loop tests no `a < b`, so the measure the checker infers is `natural(n)`,

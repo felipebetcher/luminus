@@ -325,8 +325,8 @@ fn a_vector_const_takes_as_many_steps_in_the_kernel_as_in_the_checker() {
     let checker = checker_steps("vector-checker", text, &names);
     let kernel = kernel_steps("vector-kernel", text, &names);
     // `first`: `k` unfolded, then four calls and their fields. `computed`:
-    // `k` three times, and `machine_integer_sum` and `machine_integer_product` each a call and a
-    // field. `wide`: `b` twice, `machine_integer_sum` and its field, sixteen calls and
+    // `k` three times, and `fixed_integer_sum` and `fixed_integer_product` each a call and a
+    // field. `wide`: `b` twice, `fixed_integer_sum` and its field, sixteen calls and
     // their fields.
     assert_eq!(kernel, vec![9, 15, 36]);
     assert_eq!(kernel, checker);

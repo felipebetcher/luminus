@@ -16,7 +16,7 @@ use crate::session::{ModuleId, ModuleState, Session};
 /// The two modules every file has without saying so, empty, in the root
 /// `std`. A test that needs a name in one of them writes its own file over
 /// it.
-const LIB: &[(&str, &str)] = &[("lib/prelude.lus", ""), ("lib/machine.lus", "")];
+const LIB: &[(&str, &str)] = &[("lib/prelude.lus", ""), ("lib/fixed_integers.lus", "")];
 
 /// A run over files in memory with `src` as the root `src` and `lib` as the
 /// root `std`, with the items collected.
@@ -328,7 +328,7 @@ fn a_name_of_the_prelude_is_bare_in_every_module_but_the_prelude() {
                 "lib/prelude.lus",
                 "public size = Type;\npublic other = Type;\n",
             ),
-            ("lib/machine.lus", "public word = Type;\n"),
+            ("lib/fixed_integers.lus", "public word = Type;\n"),
             ("src/main.lus", "use = Type;\n"),
         ],
         &["src/main.lus"],
@@ -340,14 +340,14 @@ fn a_name_of_the_prelude_is_bare_in_every_module_but_the_prelude() {
     );
     assert_eq!(
         find(&mut session, "src.main", 0, "word"),
-        Some("std.machine.word".to_string())
+        Some("std.fixed_integers.word".to_string())
     );
     // The prelude reaches nothing, not even itself.
     assert_eq!(find(&mut session, "std.prelude", 0, "size"), None);
     assert_eq!(find(&mut session, "std.prelude", 2, "word"), None);
-    // The machine module reaches the prelude, and not the other way round.
+    // The fixed integers module reaches the prelude, and not the other way round.
     assert_eq!(
-        find(&mut session, "std.machine", 0, "size"),
+        find(&mut session, "std.fixed_integers", 0, "size"),
         Some("std.prelude.size".to_string())
     );
 }
@@ -406,26 +406,26 @@ fn a_pattern_on_a_module_takes_each_named_field_in_any_order() {
 #[test]
 fn a_pattern_of_one_entry_writes_it_by_name() {
     let mut session = with(
-        &[("src/ord.lus", "public machine_integer_maximum = Type;\n")],
-        "(machine_integer_maximum = machine_integer_maximum) = src.ord;\n",
+        &[("src/ord.lus", "public fixed_integer_maximum = Type;\n")],
+        "(fixed_integer_maximum = fixed_integer_maximum) = src.ord;\n",
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
     assert_eq!(
-        find(&mut session, "src.main", 1, "machine_integer_maximum"),
-        Some("src.ord.machine_integer_maximum".to_string())
+        find(&mut session, "src.main", 1, "fixed_integer_maximum"),
+        Some("src.ord.fixed_integer_maximum".to_string())
     );
 }
 
 #[test]
 fn a_pattern_of_one_entry_by_name_takes_one_field() {
     let mut session = with(
-        &[("src/ord.lus", "public machine_integer_maximum = Type;\n")],
-        "(machine_integer_maximum = biggest) = src.ord;\n",
+        &[("src/ord.lus", "public fixed_integer_maximum = Type;\n")],
+        "(fixed_integer_maximum = biggest) = src.ord;\n",
     );
     assert!(session.diagnostics().is_empty(), "{:?}", codes(&session));
     assert_eq!(
         find(&mut session, "src.main", 1, "biggest"),
-        Some("src.ord.machine_integer_maximum".to_string())
+        Some("src.ord.fixed_integer_maximum".to_string())
     );
 }
 

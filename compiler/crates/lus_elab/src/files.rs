@@ -56,7 +56,7 @@ pub trait Files {
 }
 
 /// The text of the module `std.target` of a run for the machine that the
-/// constructor `machine` of its `Target` names. The compiler writes this
+/// constructor `fixed_integers` of its `Target` names. The compiler writes this
 /// module and no directory holds it (`lang.md` 6).
 pub fn target_module(machine: &str) -> String {
     format!(

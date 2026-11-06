@@ -533,11 +533,11 @@ fn layouts(fx: &mut Fx) -> (GlobalId, GlobalId, GlobalId) {
 impl Machine {
     fn new() -> Machine {
         let mut fx = Fx::new();
-        // `Sign`, `Width` and `MachineInteger` are the fixture's, as `machine.lus`
+        // `Sign`, `Width` and `FixedInteger` are the fixture's, as `fixed_integers.lus`
         // declares them.
         let known = *fx.b.signature.builtins();
         let missing = "the fixture declares the integer types";
-        let integer = known.global(Known::MachineInteger).expect(missing);
+        let integer = known.global(Known::FixedInteger).expect(missing);
         let signs = [
             known.ctor(Known::MachineSignCtorUnsigned),
             known.ctor(Known::MachineSignCtorSigned),
@@ -579,7 +579,7 @@ impl Machine {
         }
     }
 
-    /// `MachineInteger(sign, width)`, with the sign and the width by their number.
+    /// `FixedInteger(sign, width)`, with the sign and the width by their number.
     fn int(&mut self, sign: usize, width: usize) -> TermId {
         let sign = self.fx.ctor(self.signs[sign]);
         let width = self.fx.ctor(self.widths[width]);
@@ -690,7 +690,7 @@ impl Machine {
 
 #[test]
 fn an_integer_has_the_bytes_of_its_width_whatever_its_sign() {
-    // `MachineInteger(sign, width)` has as many bits as its width (`lang.md`
+    // `FixedInteger(sign, width)` has as many bits as its width (`lang.md`
     // section 5), and its address is aligned as the C compiler of the
     // target aligns it.
     let mut m = Machine::new();
@@ -700,7 +700,7 @@ fn an_integer_has_the_bytes_of_its_width_whatever_its_sign() {
             assert_eq!(m.laid(ty), Some((bytes, bytes)), "{sign} {width}");
         }
     }
-    // `u64`, which `machine.lus` defines as `MachineInteger(.Unsigned, .Bits64)`.
+    // `u64`, which `fixed_integers.lus` defines as `FixedInteger(.Unsigned, .Bits64)`.
     let word = m.fx.u64_ty();
     assert_eq!(m.laid(word), Some((8, 8)));
 }
@@ -1639,12 +1639,12 @@ fn the_size_and_the_alignment_of_a_type_that_does_not_compute_are_atoms() {
 
 #[test]
 fn a_signature_with_no_entry_lays_out_an_address_alone() {
-    // The signature has no entry for `MachineInteger`, `Byte` or `Unaligned`: the
+    // The signature has no entry for `FixedInteger`, `Byte` or `Unaligned`: the
     // kernel reads of it the layout of an address alone, and `Byte`, a
     // declared `free Type` it does not know, has none.
     let mut m = Machine::new();
     let builtins = m.fx.b.signature.builtins_mut();
-    builtins.clear(Known::MachineInteger);
+    builtins.clear(Known::FixedInteger);
     for known in Known::WIDTHS {
         builtins.clear(known);
     }
@@ -1934,8 +1934,8 @@ fn a_field_of_a_type_variable_leaves_whether_it_is_built_stuck() {
 
 // ---- the niche a proof gives an integer (`lang.md` section 5) ----------------------
 
-/// `external natural: function (width: Width, x: MachineInteger(.Unsigned, width)) ->
-/// Natural;` of `machine.lus`.
+/// `external natural: function (width: Width, x: FixedInteger(.Unsigned, width)) ->
+/// Natural;` of `fixed_integers.lus`.
 fn with_nat() -> (Machine, GlobalId) {
     let mut m = Machine::new();
     let known = *m.fx.b.signature.builtins();

@@ -1,9 +1,9 @@
 sum = function (v: u8, w: u8, room: v + w < 256) -> Natural {
-    machine_integer_sum(a = v, b = w).sum
+    fixed_integer_sum(a = v, b = w).sum
 };
 seven: sum(3, 4, _) == 7 = .Reflexivity;
 product = function (v: u32, w: u32, room: v * w < pow2(32)) -> Natural {
-    machine_integer_product(a = v, b = w).product
+    fixed_integer_product(a = v, b = w).product
 };
 million: product(1000, 1000, _) == 1000000 = .Reflexivity;
 mixed = function (v: u8, w: u8) -> Natural { xor(a = v, b = w).result };

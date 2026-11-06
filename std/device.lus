@@ -1,5 +1,5 @@
 // device.lus
-// The registers of the hardware. prelude.lus and machine.lus are in scope.
+// The registers of the hardware. prelude.lus and fixed_integers.lus are in scope.
 //
 // A register is at an address that the linker gives: a declared value whose
 // type is a Pointer, `external UART0: Pointer(u64);`. The right to use it is a token,

@@ -1421,9 +1421,9 @@ enum Prop {
     Le(Value, Value),
     /// `Equal(Natural, a, b)`.
     Eq(Value, Value),
-    /// `MachineIntegerLessOrEqual(x, y)`: `y - x >= 0`.
+    /// `FixedIntegerLessOrEqual(x, y)`: `y - x >= 0`.
     IntLe(Value, Value),
-    /// `MachineIntegerLess(x, y)`: `y - x - 1 >= 0`.
+    /// `FixedIntegerLess(x, y)`: `y - x - 1 >= 0`.
     IntLt(Value, Value),
     /// `Equal(Integer, x, y)`.
     IntEq(Value, Value),
@@ -1633,7 +1633,7 @@ fn translate<S: Terms>(
 }
 
 /// Reads a type as a proposition of the fragment: `NaturalLessOrEqual`, `NaturalLess`, `Equal` at
-/// `Natural`, `MachineIntegerLessOrEqual`, `MachineIntegerLess`, `Equal` at `Integer`, `PartLessOrEqual`, `PartLess`, `Equal` at
+/// `Natural`, `FixedIntegerLessOrEqual`, `FixedIntegerLess`, `Equal` at `Integer`, `PartLessOrEqual`, `PartLess`, `Equal` at
 /// `Part`, and `Not` of one of those. The orders of `Integer` are functions
 /// with a body, so each is read where its call stands, before it unfolds. An
 /// `Equal` at another type, and its `Not`, state no fact. What they say of
@@ -1868,8 +1868,8 @@ impl Translation {
     /// read as they are written, `p` and then `q`, whichever is taken from
     /// the other.
     ///
-    /// Over `Integer` the facts are those of `Natural`: `MachineIntegerLessOrEqual(x, y)` is
-    /// `y - x >= 0`, `MachineIntegerLess(x, y)` is `y - x - 1 >= 0`, and their negations
+    /// Over `Integer` the facts are those of `Natural`: `FixedIntegerLessOrEqual(x, y)` is
+    /// `y - x >= 0`, `FixedIntegerLess(x, y)` is `y - x - 1 >= 0`, and their negations
     /// are `x - y - 1 >= 0` and `x - y >= 0`.
     fn state<S: Terms>(&mut self, kernel: &mut Kernel<'_, S>, prop: &Prop) -> Result<(), Refusal> {
         match prop {
@@ -2816,7 +2816,7 @@ impl Translation {
     }
 
     /// The highest value of the type of `x` when `value` computes to
-    /// `natural(x)` of `machine.lus`: `power_of_two` of the bits of its width, less
+    /// `natural(x)` of `fixed_integers.lus`: `power_of_two` of the bits of its width, less
     /// one. A width that is not closed gives no number, and no bound.
     ///
     /// The atom is computed as a term of 3.1 is, as far as a function the
@@ -2853,7 +2853,7 @@ impl Translation {
     /// `integer(x)` of a type whose sign is `sign`, signed, and the width of
     /// that type is not closed: `power_of_two(bits(width))` of an unsigned
     /// type and `power_of_two(truncated_difference(bits(width), 1))` of a
-    /// signed one, which `range_high` of `machine.lus` gives. The term is read
+    /// signed one, which `range_high` of `fixed_integers.lus` gives. The term is read
     /// as any term, so it is the unknown of an earlier atom it converts with,
     /// or a new one (`lang.md` 3.1, "Built in"). `None` for any other value.
     fn open_top<S: Terms>(

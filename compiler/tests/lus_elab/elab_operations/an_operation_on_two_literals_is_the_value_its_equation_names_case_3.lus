@@ -1,1 +1,1 @@
-public same: machine_integer_quotient(a = 7, b = 2, sign = .Unsigned, width = .Bits16).quotient == 3 = .Reflexivity;
+public same: fixed_integer_quotient(a = 7, b = 2, sign = .Unsigned, width = .Bits16).quotient == 3 = .Reflexivity;

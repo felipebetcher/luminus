@@ -932,7 +932,7 @@ fn a_no_size_decided_from_a_hypothesis_stores_that_hypothesis() {
 fn a_refutation_of_an_equality_of_two_u64_says_their_numbers_differ() {
     // The `.No` branch of `==` gives `Not(Equal(a, b))` over `u64`, which a hole
     // reads as "`natural(a)` and `natural(b)` differ" (`lang.md` 3.1). `equal_naturals_give_equal_unsigned` of
-    // `machine.lus` is the assumption behind that reading.
+    // `fixed_integers.lus` is the assumption behind that reading.
     let out = run(&lus_testkit::program!(
         "a_refutation_of_an_equality_of_two_u64_says_their_numbers_differ"
     ));

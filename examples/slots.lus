@@ -27,7 +27,7 @@ logical = std.logical;
 // ---- The state -------------------------------------------------------------
 
 // A slot is a u64, a key of the map by its value.
-keys: Key(u64) = logical.machine_integer_key();
+keys: Key(u64) = logical.fixed_integer_key();
 
 // Two holders of one slot clash.
 owned: Joins(Variable(u64)) = logical.variable_joins();

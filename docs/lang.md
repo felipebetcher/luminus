@@ -21,7 +21,7 @@ Two layers, and only the first is the language:
   `match`, blocks, definitions. Nothing here has runtime meaning beyond
   "call a function" and "build or take apart an inductive value".
 - **Assumed**: everything that touches the machine (memory, effects,
-  threads, machine integers) enters as a name with a type and no body,
+  threads, fixed integers) enters as a name with a type and no body,
   `external name: T;`. The type is what the checker assumes about it, and it
   also says what exists when the program runs (section 2.2). Memory is a
   library. An address is a value, a `Pointer(T)`. The right to use it is a
@@ -37,7 +37,7 @@ lists the pairs and says where a lemma states less than its `external`.
 
 The checker is trusted too, and it is more than the rules of section 1. Its
 trusted parts are named here: closed `Natural` values computed in binary
-and a repeat of a closed count read by its count (section 2.11), the equations of the externs of `machine.lus` on literals
+and a repeat of a closed count read by its count (section 2.11), the equations of the externs of `fixed_integers.lus` on literals
 (2.15), the backend's table of instructions (section 5), and five forms of
 memory and of proof that are built into it:
 
@@ -815,7 +815,7 @@ the checker computes from `T` once the head of `T` is known:
 | a function type `function (x: A) -> B` | `function (x: A) -> Equal(a(x), b(x))` |
 | `proposition Type`, or any sort where `a` and `b` are propositions | `(to: function (p: a) -> b, back: function (q: b) -> a)` |
 | a proposition | `Unit` |
-| an integer type `MachineInteger(sign, width)` | `Equal(natural(a), natural(b))` where `sign` is unsigned, and `Equal(integer(a), integer(b))` where it is signed or not known |
+| an integer type `FixedInteger(sign, width)` | `Equal(natural(a), natural(b))` where `sign` is unsigned, and `Equal(integer(a), integer(b))` where it is signed or not known |
 | a tuple type | the tuple of the equalities of the fields, each under the earlier ones |
 | a `type`, `a` and `b` written with one constructor | the tuple of the equalities of its fields, each under the earlier ones |
 | a `type` of one constructor and no index, `a` or `b` not written with it | the same tuple, the side not written with the constructor read through its projections (**Eta**) |
@@ -1290,7 +1290,7 @@ also says what exists when the program runs:
 section 1.2.
 
 One that runs exists at runtime. It is an instruction when the backend's
-table has it, as the externs of `machine.lus` that the operators stand for
+table has it, as the externs of `fixed_integers.lus` that the operators stand for
 are, and otherwise an external symbol with the C calling convention. Section
 5 states its C prototype, and that one symbol has one C type (LUS6006). When
 it neither takes nor gives a value used once, it is a function of its
@@ -1318,7 +1318,7 @@ class says what the type is:
 
 | Declared | What it is | Examples |
 |---|---|---|
-| `free Type` | a layout of the backend's table, copied | `MachineInteger(sign, width)`, `Pointer(T)`, `Byte` |
+| `free Type` | a layout of the backend's table, copied | `FixedInteger(sign, width)`, `Pointer(T)`, `Byte` |
 | `linear Type` | a layout of the backend's table, used once at most | `Array(T, n)`, which has the class of `T` (section 2.10): `Array(u64, 8)` is `free` |
 | `tracked Type` | a token: no bytes, used once | `Host`, `Access`, `Allocation` |
 | `ghost Type` | no bytes, and not counted | `Frozen`, `Exposed` |
@@ -2018,12 +2018,12 @@ the scope, with each name its type mentions. In
 
 ```lus
 f = function (k: u64, small: natural(k) < 10) -> Type {
-    Holder = type { Hold(cells: Array(u64, machine_integer_sum(a = k, b = 1).sum)) };
+    Holder = type { Hold(cells: Array(u64, fixed_integer_sum(a = k, b = 1).sum)) };
     Holder
 };
 ```
 
-the proof that `machine_integer_sum` leaves out is decided from `small`, so the former
+the proof that `fixed_integer_sum` leaves out is decided from `small`, so the former
 is over `k` and `small`. Inside the `type` a fact of a local that is a
 parameter is read through the parameter. A hole that fails there is the error
 of that hole.
@@ -3378,10 +3378,10 @@ a directory, two roots with one name and one directory under two names are
 errors at the command line, and so is a name under a root that is both a
 file and a folder, at the path (LUS1013).
 
-`std.prelude` and `std.machine` are always in scope: their `public` names are
+`std.prelude` and `std.fixed_integers` are always in scope: their `public` names are
 in scope bare in every file, below the file's own names. The checker knows
 `Natural`, `Equal` and `Accessible` by name, and the operators are sugar for
-`std.machine`.
+`std.fixed_integers`.
 
 **A module is a value.** A path that ends in a file is a value. Its fields
 are the `public` names of the file: `std.array_list.push`, and `array_list.push` after
@@ -3504,7 +3504,7 @@ patterns, which the checker does not enforce:
   its type, the trait, `point.of_decidable_order`. Two of one trait at one
   type add what tells them apart: `person.of_order_by_name`. An instance of
   the table is the trait, `of`, the number: `order_of_natural`,
-  `addition_of_machine_integer`.
+  `addition_of_fixed_integer`.
 - A lemma is named by a short sentence of what it states, five words and
   seven at most. A law of an operation is the subject, `is`, the law:
   `natural_product_is_commutative`. An equation is the left side, `is`, the
@@ -3630,7 +3630,7 @@ scope the error is LUS4018, and where part 1 is asked and less is held it is
 LUS4019; both say where the access went (section 4.6).
 
 A read and a write are calls of three functions of `memory.lus`, as an
-operator is a call of an extern of `machine.lus` (section 2.12). Each is one
+operator is a call of an extern of `fixed_integers.lus` (section 2.12). Each is one
 load or one store (section 5):
 
 ```
@@ -4542,7 +4542,7 @@ becomes data: no Luminus function reads the formers of a type (rule 3 of
 
 | `T` | `layout(T)` |
 |---|---|
-| `MachineInteger(sign, width)`, of a closed sign and width | `.Scalar(.Number(signed), w, w)`, `w` the bytes of the width and `signed` whether the sign is `.Signed` |
+| `FixedInteger(sign, width)`, of a closed sign and width | `.Scalar(.Number(signed), w, w)`, `w` the bytes of the width and `signed` whether the sign is `.Signed` |
 | `Byte` | `.Scalar(.Byte, 1, 1)` |
 | `Pointer(T)`, `Thread(R)`, whatever their argument | `.Scalar(.Address, 8, 8)` |
 | a function type that runs | `.Scalar(.Code, 8, 8)` |
@@ -4641,7 +4641,7 @@ for it. `rep` is declared with no body, and is the
 value half of `layout`: no Luminus function takes a value of any `T` apart.
 The checker computes it where `layout(T)` computes: at an array as
 `rep_cells` of its cells, at an `Unaligned` on `pack(x)` as `rep(x)`, at an
-integer `x` as `bytes.machine_integer_bytes(x)`, at a `Byte` `b` as `[b]`, at an
+integer `x` as `bytes.fixed_integer_bytes(x)`, at a `Byte` `b` as `[b]`, at an
 address `at: Pointer(U)` as `bytes.address_rep(at)`, whose word is
 `[bytes.piece(at, 0), .., bytes.piece(at, 7)]`, at a
 record whatever the value is, each field read by projection, and at a type
@@ -4857,7 +4857,7 @@ bounds of the digits `round_magnitude` keeps (`scaled_ratio_fits_in_digits`, `sc
 the value of the bits it gives (`rounded_magnitude_value_is_kept_digits_scaled`), and that one ratio is
 one rounding (`rounded_magnitude_reads_only_ratio`, `rounded_fraction_reads_only_ratio`).
 
-**Vectors.** A vector is a fixed count of lanes, each a machine integer of one
+**Vectors.** A vector is a fixed count of lanes, each a fixed integer of one
 sign and one width, acted on all at once. The vector types are one declared
 former of `simd.lus`, of class `free`, in the backend's table, which a program
 reaches by a path, `std.simd`:
@@ -4892,7 +4892,7 @@ v: u32x4 = [10, 20, 30, 40];
 ```
 
 It has exactly `count(lanes)` items, each a value of the lane type,
-`MachineInteger(sign, width)`, and its lane `i` is its item `i`. It is the vector
+`FixedInteger(sign, width)`, and its lane `i` is its item `i`. It is the vector
 that `splat` of item 0 builds, then `insert` of item `i` at lane `i` for each
 `i` from 1 up, in order: here `insert(v = insert(v = insert(v = splat(lanes =
 .X4, x = 10).v, i = 1, x = 20).result, i = 2, x = 30).result, i = 3, x =
@@ -4920,7 +4920,7 @@ Every operation is an extern of `simd.lus`, each one instruction or intrinsic
 count are keys, found from the type of a vector operand. Each states its result
 lane by lane, as a function of the form `function (i: Natural, below: NaturalLess(i,
 count(lanes))) -> P(i)`. Its `P(i)` is the statement of the scalar operation
-of `machine.lus` on lane `i`, over the same functions of `Natural` and `Integer`, so a
+of `fixed_integers.lus` on lane `i`, over the same functions of `Natural` and `Integer`, so a
 proof of a vector rests on one statement whatever the count. Below, `l(v)` is
 `lane(v, i)`, `w` is `bits(width)`, and `val(p)` is `value_of(sign, width, p)`,
 the value of the bits `p` at the sign: `p` on an unsigned type and `p` less
@@ -4933,7 +4933,7 @@ the value of the bits `p` at the sign: `p` on an unsigned type and `p` less
 | `insert(v, i, x, inside)` | `pattern(x)` at `natural(i)`, `l(v)` at every other lane |
 | `shuffle(a, b, indices, inside)` | `shuffled(a, b, content_at(indices, i))`: lane `p` of `a` where the index `p` at `i` is below the count, and lane `p` less the count of `b` where it is not |
 | `wrapping_sum`, `wrapping_difference`, `wrapping_product` | `natural_total_remainder(natural_sum(l(a), l(b)), power_of_two(w))`, and so of the difference and the product, as the scalar forms |
-| `machine_integer_minimum`, `machine_integer_maximum` | `val` of it is `integer_minimum(val(l(a)), val(l(b)))`, or `integer_maximum` |
+| `fixed_integer_minimum`, `fixed_integer_maximum` | `val` of it is `integer_minimum(val(l(a)), val(l(b)))`, or `integer_maximum` |
 | `and`, `or`, `xor` | `bitwise(.And, w, l(a), l(b))`, and so of `.Or` and `.Xor` |
 | `not(a)` | `truncated_difference(truncated_difference(power_of_two(w), 1), l(a))` |
 | `shift_left(a, b, shifts)`, `shift_right(a, b, shifts)` | `natural_total_remainder(natural_product(l(a), power_of_two(l(b))), power_of_two(w))`; `val` of it is `floored_quotient(val(l(a)), power_of_two(l(b)))`. Each owes `NaturalLess(l(b), w)` of every lane |
@@ -4975,7 +4975,7 @@ of the array, `n` its count and `c` the count of lanes:
 
 | Extern | What it owes and gives |
 |---|---|
-| `load_lanes(at, i)` | owes `NaturalLessOrEqual(natural_sum(natural(i), c), n)` and that the cells read are filled, `Filled(take(c, drop(natural(i), cells)))` at `Array(MachineInteger(sign, width), c)`; takes any part of the access and gives it back; lane `j` of `v` is `cell_bits(content_at(cells, natural_sum(natural(i), j)))` |
+| `load_lanes(at, i)` | owes `NaturalLessOrEqual(natural_sum(natural(i), c), n)` and that the cells read are filled, `Filled(take(c, drop(natural(i), cells)))` at `Array(FixedInteger(sign, width), c)`; takes any part of the access and gives it back; lane `j` of `v` is `cell_bits(content_at(cells, natural_sum(natural(i), j)))` |
 | `store_lanes(at, i, v)` | owes `NaturalLessOrEqual(natural_sum(natural(i), c), n)`; takes the whole access and gives `Access(at, append(take(natural(i), cells), append(written, drop(natural_sum(natural(i), c), cells))))`, with `written` the `c` cells written, erased: `Filled(written)`, and `cell_bits(content_at(written, j))` is lane `j` of `v` |
 | `load_lanes_aligned`, `store_lanes_aligned` | the same, and they owe `Equal(natural_total_remainder(natural(i), c), 0)` and `Aligned(Vector(sign, width, lanes), at)` |
 
@@ -5189,7 +5189,7 @@ a value in the program: it is read, written, copied and forgotten as any value
 of class `free` is. What it is differs from a `u8`: a `Byte` is a number, or one
 byte of an address.
 
-- `bytes.number(n)`, with `n: u8` of `machine.lus`, is the byte that is the
+- `bytes.number(n)`, with `n: u8` of `fixed_integers.lus`, is the byte that is the
   number `n`. It runs, and it is nothing at runtime (section 5).
 - `bytes.piece(of, k)` is byte `k` of the address `of`. It is erased: it names
   a byte in a content.
@@ -5331,8 +5331,8 @@ Where the sign or the width of the expected integer type is a key of the
 definition (section 2.15), the literal is one literal for each value of that
 key: it stands as a `match` on the key, which each copy decides, so each copy
 holds one immediate. It has to fit each integer type the keys can give, or it
-is LUS2015 at the first it does not fit: `0` fits `MachineInteger(sign, width)`, and
-`300` does not fit `MachineInteger(.Unsigned, width)`, since `width` can be `.Bits8`.
+is LUS2015 at the first it does not fit: `0` fits `FixedInteger(sign, width)`, and
+`300` does not fit `FixedInteger(.Unsigned, width)`, since `width` can be `.Bits8`.
 
 `-` right before a number, where an operand starts, is part of the literal:
 `-1`. A negative literal is an `Integer` or a value of a signed type. Where an
@@ -5341,16 +5341,16 @@ expected it is a value of another type (LUS2001). There is no unary minus: the n
 fits as any difference does (section 2.12).
 
 **Integers.** There is one integer type for each sign and width. The eight are
-one declared former of `machine.lus`, of class `free`, in the backend's table:
+one declared former of `fixed_integers.lus`, of class `free`, in the backend's table:
 
 ```
 public Sign = ghost type { public Unsigned, public Signed };
 public Width = ghost type { public Bits8, public Bits16, public Bits32, public Bits64 };
 
-public external MachineInteger: function (sign: Sign, width: Width) -> free Type;
+public external FixedInteger: function (sign: Sign, width: Width) -> free Type;
 
-public u8 = MachineInteger(.Unsigned, .Bits8);
-public i64 = MachineInteger(.Signed, .Bits64);
+public u8 = FixedInteger(.Unsigned, .Bits8);
+public i64 = FixedInteger(.Signed, .Bits64);
 ```
 
 `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64` are its eight
@@ -5360,7 +5360,7 @@ definitions. `u64` is the integer of a count of cells and of an index,
 The library takes and gives `u64` where it counts or indexes cells. There
 is no integer of 128 bits: `wide_product` gives a whole product in two words,
 and `sum_with_carry` and `difference_with_borrow` chain a sum or a difference across words.
-`MachineInteger` is injective, as `Pointer` is (section 3.4): two integer
+`FixedInteger` is injective, as `Pointer` is (section 3.4): two integer
 types are the same when their signs and their widths are, and unification finds
 a sign and a width from the type of a value. `bits(width)` is the number of bits
 of a width, a `Natural`.
@@ -5370,8 +5370,8 @@ the value of an integer of any type, an `Integer`. The sign and the width of eac
 are found from the type of `x`:
 
 ```
-public external natural: function (width: Width = _, x: MachineInteger(.Unsigned, width)) -> Natural;
-public external integer: function (sign: Sign = _, width: Width = _, x: MachineInteger(sign, width)) -> Integer;
+public external natural: function (width: Width = _, x: FixedInteger(.Unsigned, width)) -> Natural;
+public external integer: function (sign: Sign = _, width: Width = _, x: FixedInteger(sign, width)) -> Integer;
 ```
 
 So `natural(x)` of an `x` of a signed type is a type error. Of an unsigned `x` the
@@ -5385,46 +5385,46 @@ type with the same value are one. `unsigned_value_is_below_power_of_two`, `Natur
 on an unsigned type, and `equal_naturals_give_equal_unsigned`, the same as `integer_injective` over `natural`, are
 proved from them and `integer_natural`.
 
-**The operations.** Every operation on integers is an extern of `machine.lus`,
+**The operations.** Every operation on integers is an extern of `fixed_integers.lus`,
 and each is one instruction (section 5):
 
 | Externs | What each is |
 |---|---|
-| `machine_integer_sum`, `machine_integer_difference`, `machine_integer_product`, `machine_integer_quotient`, `machine_integer_remainder` | `+`, `-`, `*`, `/` and `%`. Each owes what section 2.12 says, and gives the result with the equation between its value and what it computes |
+| `fixed_integer_sum`, `fixed_integer_difference`, `fixed_integer_product`, `fixed_integer_quotient`, `fixed_integer_remainder` | `+`, `-`, `*`, `/` and `%`. Each owes what section 2.12 says, and gives the result with the equation between its value and what it computes |
 | `and`, `or`, `xor` | the and, the or and the exclusive or of the bits of two integers. They owe nothing, and no operator stands for one (section 2.12) |
 | `shift_left`, `shift_right` | the bits shifted by a count below the width (section 2.12). No operator stands for one |
-| `decide_machine_integer_less`, `decide_machine_integer_less_or_equal`, `decide_machine_integer_equal`, `decide_machine_integer_not_equal` | `<`, `<=`, `==` and `!=`, and `>` and `>=` with the operands the other way round. Each gives a `Decision`: of `MachineIntegerLess(a, b)` and `MachineIntegerLessOrEqual(a, b)`, the orders of the two values, of `Equal(a, b)`, and of `Not(Equal(a, b))` |
+| `decide_fixed_integer_less`, `decide_fixed_integer_less_or_equal`, `decide_fixed_integer_equal`, `decide_fixed_integer_not_equal` | `<`, `<=`, `==` and `!=`, and `>` and `>=` with the operands the other way round. Each gives a `Decision`: of `FixedIntegerLess(a, b)` and `FixedIntegerLessOrEqual(a, b)`, the orders of the two values, of `Equal(a, b)`, and of `Not(Equal(a, b))` |
 | `wrapping_sum`, `wrapping_difference`, `wrapping_product` | the wrapping forms. They owe nothing, and give the value modulo `power_of_two` of the width. No operator stands for one |
 | `checked_sum`, `checked_difference`, `checked_product`, `checked_quotient`, `checked_remainder`, `checked_shift_left`, `checked_shift_right` | the checked forms. Each decides when the program runs what its operator or its function owes, and gives a `Result` whose `.Error` carries the refutation |
 | `convert`, `checked_convert`, `wrapping_convert` | the conversions (below) |
 | `not`, `count_ones`, `count_leading_zeros`, `count_trailing_zeros`, `swap_bytes`, `reverse_bits` | on the bits of one integer: each bit flipped; how many are ones; how many zeros stand above the highest one, and below the lowest one, the width where there is no one; the bytes, and the bits, in the other order. A count has the type of the operand, so it is a count of a shift of it |
-| `machine_integer_minimum`, `machine_integer_maximum` | the lesser and the greater of two integers |
+| `fixed_integer_minimum`, `fixed_integer_maximum` | the lesser and the greater of two integers |
 | `rotate_left`, `rotate_right` | the bits turned by a count, modulo the width: the bits that leave at one end come back at the other |
 | `wide_product`, `sum_with_carry`, `difference_with_borrow` | on unsigned integers, a result in two words: the whole product, the sum with a carry and its carry out, the difference with a borrow and its borrow out |
 
 Each is declared once, for the eight types. Its sign and its width are keys
-(section 2.15), and `MachineInteger(sign, width)` is the type of its operands:
+(section 2.15), and `FixedInteger(sign, width)` is the type of its operands:
 
 ```
-public external machine_integer_sum: function (
+public external fixed_integer_sum: function (
     sign: constant Sign = _,
     width: constant Width = _,
-    a: MachineInteger(sign, width),
-    b: MachineInteger(sign, width),
+    a: FixedInteger(sign, width),
+    b: FixedInteger(sign, width),
     fits: Fits(.Sum, a, b),
     under: Under(.Sum, a, b),
-) -> (sum: MachineInteger(sign, width), same: Is(.Sum, sum, a, b));
+) -> (sum: FixedInteger(sign, width), same: Is(.Sum, sum, a, b));
 ```
 
 A call finds the two keys from the type of an operand, and writes neither:
 `checked_sum(a = total, b = item)`. Where both operands are literals nothing
 gives the keys, and the call writes them, `sign = .Signed, width = .Bits32`.
 `wide_product`, `sum_with_carry` and `difference_with_borrow` are on unsigned integers alone, and
-their one key is the width: `MachineInteger(.Unsigned, width)` is the type of their
+their one key is the width: `FixedInteger(.Unsigned, width)` is the type of their
 operands.
 
 What an operation owes and what it gives is a `match` on the sign, written once
-as a former of `machine.lus` that declares `-> ghost Type`. The sign is a key, so at
+as a former of `fixed_integers.lus` that declares `-> ghost Type`. The sign is a key, so at
 a call each is one branch: a fact about `Natural` on an unsigned type, and about
 `Integer` on a signed one. `natural` stands under the branch `.Unsigned` only, where the
 operands are of an unsigned type. A binder whose branch is `Unit` is left out
@@ -5436,8 +5436,8 @@ operands are of an unsigned type. A binder whose branch is `Unit` is left out
 | `Fits(operation, a, b)` | for `.Difference`, `NaturalLessOrEqual(natural(b), natural(a))`; for any other, `NaturalLess(natural_operation(operation, natural(a), natural(b)), power_of_two(bits(width)))` | `IntegerLessOrEqual(integer_low(width), integer_operation(operation, integer(a), integer(b)))` |
 | `Under(operation, a, b)` | `Unit` | `IntegerLess(integer_operation(operation, integer(a), integer(b)), integer_high(width))` |
 | `Misses(operation, a, b)` | `Not(Fits(operation, a, b))` | a function from `Fits(operation, a, b)` to `Not(Under(operation, a, b))` |
-| `MachineIntegerLess(a, b)` | `NaturalLess(natural(a), natural(b))` | `IntegerLess(integer(a), integer(b))` |
-| `MachineIntegerLessOrEqual(a, b)` | `NaturalLessOrEqual(natural(a), natural(b))` | `IntegerLessOrEqual(integer(a), integer(b))` |
+| `FixedIntegerLess(a, b)` | `NaturalLess(natural(a), natural(b))` | `IntegerLess(integer(a), integer(b))` |
+| `FixedIntegerLessOrEqual(a, b)` | `NaturalLessOrEqual(natural(a), natural(b))` | `IntegerLessOrEqual(integer(a), integer(b))` |
 | `NotZero(b)` | `Not(Equal(natural(b), 0))` | `Not(Equal(integer(b), 0))` |
 | `Divides(a, b)` | `Unit` | a function from `Equal(integer(a), integer_low(width))` to `Not(Equal(integer(b), -1))` |
 | `DivisionMisses(a, b)` | `Equal(natural(b), 0)` | a function from `Not(Equal(integer(b), 0))` to `Equal(integer(a), integer_low(width))` and `Equal(integer(b), -1)` |
@@ -5472,7 +5472,7 @@ this equation:
 | `count_trailing_zeros(a)` | `Equal(integer(count), .NonNegative(trailing_zeros(w, pattern(a))))` |
 | `swap_bytes(a)` | `Equal(pattern(result), reverse_digits(8, natural_total_quotient(w, 8), pattern(a)))` |
 | `reverse_bits(a)` | `Equal(pattern(result), reverse_digits(1, w, pattern(a)))` |
-| `machine_integer_minimum(a, b)`, `machine_integer_maximum(a, b)` | `Minimum(result, a, b)`, `Maximum(result, a, b)` |
+| `fixed_integer_minimum(a, b)`, `fixed_integer_maximum(a, b)` | `Minimum(result, a, b)`, `Maximum(result, a, b)` |
 | `rotate_left(a, b)` | `Equal(pattern(result), rotation(w, natural_total_remainder(pattern(b), w), pattern(a)))` |
 | `rotate_right(a, b)` | `Equal(pattern(result), rotation(w, truncated_difference(w, natural_total_remainder(pattern(b), w)), pattern(a)))` |
 | `wide_product(a, b)` | `(low, high)` and `Equal(natural_sum(natural(low), natural_product(natural(high), power_of_two(w))), natural_product(natural(a), natural(b)))` |
@@ -5493,26 +5493,26 @@ public external convert: function (
     from_width: constant Width = _,
     sign: constant Sign,
     width: constant Width,
-    x: MachineInteger(from_sign, from_width),
+    x: FixedInteger(from_sign, from_width),
     fits: range_low(sign, width) <= x = _,
     under: x < range_high(sign, width) = _,
-) -> (to: MachineInteger(sign, width), same: integer(to) == integer(x));
+) -> (to: FixedInteger(sign, width), same: integer(to) == integer(x));
 
 public external checked_convert: function (
     from_sign: constant Sign = _,
     from_width: constant Width = _,
     sign: constant Sign,
     width: constant Width,
-    x: MachineInteger(from_sign, from_width),
-) -> Option((to: MachineInteger(sign, width), same: integer(to) == integer(x)));
+    x: FixedInteger(from_sign, from_width),
+) -> Option((to: FixedInteger(sign, width), same: integer(to) == integer(x)));
 
 public external wrapping_convert: function (
     from_sign: constant Sign = _,
     from_width: constant Width = _,
     sign: constant Sign,
     width: constant Width,
-    x: MachineInteger(from_sign, from_width),
-) -> (to: MachineInteger(sign, width), same: pattern(to) == modulo(x, power_of_two(bits(width))));
+    x: FixedInteger(from_sign, from_width),
+) -> (to: FixedInteger(sign, width), same: pattern(to) == modulo(x, power_of_two(bits(width))));
 ```
 
 - `from_sign` and `from_width` are those of the source, found from the type of
@@ -5644,7 +5644,7 @@ reads it through its body: a rotation by a closed count is sums of
 quotients by literals.
 
 **`Integer`.** `Integer` is the integers of specification, in the prelude beside `Natural`:
-the value of a machine integer is one (above). It has two constructors,
+the value of a fixed integer is one (above). It has two constructors,
 `.NonNegative(value)` with `value: Natural`, and `.Negative(predecessor)`, the number `-(predecessor + 1)`,
 so every integer has one spelling. A literal where an `Integer` is expected is one
 of the two: `5` is `.NonNegative(5)` and `-1` is `.Negative(0)`. Its closed values are
@@ -5661,14 +5661,14 @@ kept in binary too. Its functions are definitions of the prelude:
 | `IntegerLessOrEqual(x, y)`, `IntegerLess(x, y)` | the orders, of class `ghost` |
 
 The names the checker treats specially are the definitions of `prelude.lus`,
-`machine.lus` and `memory.lus` themselves: `Natural`, `natural_sum`, `truncated_difference`, `half`, `power_of_two`,
+`fixed_integers.lus` and `memory.lus` themselves: `Natural`, `natural_sum`, `truncated_difference`, `half`, `power_of_two`,
 `natural_product`, `natural_total_quotient`, `natural_total_remainder`, `Integer` with its functions and orders, `natural`, `integer`, `Equal`,
 `NaturalLessOrEqual`, `NaturalLess`, `Not`, `List`, `length`, `replicate`, `update`, `contents`, `content_at`, `Accessible`, `every_natural_is_accessible`, `Full`, `Part` with its
-functions and orders, `size`, `align`, and the externs of `machine.lus` that
+functions and orders, `size`, `align`, and the externs of `fixed_integers.lus` that
 compute. A local definition with one of those names is just another function,
 and an atom.
 
-The checker knows three facts about `natural` and `integer` from `machine.lus`. On a
+The checker knows three facts about `natural` and `integer` from `fixed_integers.lus`. On a
 literal each reduces to the same literal as a `Natural` or an `Integer`, so `natural(1)`
 and `.Successor(.Zero)` are definitionally equal. Decided arithmetic (section 3.1)
 assumes the bound of its type for every `natural(x)` and `integer(x)` it meets:
@@ -5676,7 +5676,7 @@ assumes the bound of its type for every `natural(x)` and `integer(x)` it meets:
 `unsigned_value_is_below_power_of_two` the lemma it reads the bound of an unsigned `x` off. And it reads
 `integer(x)` of an unsigned `x` as `natural(x)`: `integer_natural`.
 
-The externs of `machine.lus` that compute, the ones the operators stand for,
+The externs of `fixed_integers.lus` that compute, the ones the operators stand for,
 their checked and wrapping forms, the conversions and the operations called
 by name, reduce on literals to the value their equation names. Every other declared function has no equation and
 never reduces (section 2.15). A checked form decides when the program runs what
@@ -5700,7 +5700,7 @@ position says whether it runs:
   expected and an operand is a `Natural`, an `Integer` or a constructor of one.
 - Anywhere else an operator is the machine's: on the numbers of the
   machine, the eight integer types and the two float types, and `==` and
-  `!=` on two addresses. Each is sugar for an extern of `machine.lus`, of
+  `!=` on two addresses. Each is sugar for an extern of `fixed_integers.lus`, of
   `floats.lus` or of `memory.lus`, and each of those is one instruction
   (section 5). In a position that runs it runs, and in an erased one it is
   erased.
@@ -5723,13 +5723,13 @@ their width:
 
 | Operator | Extern | Owes |
 |---|---|---|
-| `a + b` | `machine_integer_sum` | that the sum fits, `Fits(.Sum, a, b)` and `Under(.Sum, a, b)`: on an unsigned type `natural_sum(natural(a), natural(b)) < power_of_two(w)`, and on a signed type that `integer_sum(integer(a), integer(b))` is not below `integer_low` and is below `integer_high` |
-| `a - b` | `machine_integer_difference` | that the difference fits: on an unsigned type `b <= a`, and on a signed type the same two bounds of `integer_difference(integer(a), integer(b))` |
-| `a * b` | `machine_integer_product` | that the product fits, as the sum does. By a literal it is decided. A product of two variables is one atom of 3.1, so it takes a proof in scope that bounds it, or the program calls `checked_product` |
-| `a / b`, `a % b` | `machine_integer_quotient`, `machine_integer_remainder` | that the divisor is not zero, `NotZero(b)`. On a signed type also `Divides(a, b)`: the divisor is not `-1` where the dividend is the lowest value of the type, the one quotient that does not fit. By a literal both are decided |
-| `a < b`, `a <= b` | `decide_machine_integer_less`, `decide_machine_integer_less_or_equal` | nothing; the value is a `Decision(MachineIntegerLess(a, b))` or a `Decision(MachineIntegerLessOrEqual(a, b))`, the order of the two values |
-| `a > b`, `a >= b` | `decide_machine_integer_less`, `decide_machine_integer_less_or_equal` of `b` and `a` | nothing; the value is a `Decision(MachineIntegerLess(b, a))` or a `Decision(MachineIntegerLessOrEqual(b, a))` |
-| `a == b`, `a != b` | `decide_machine_integer_equal`, `decide_machine_integer_not_equal` | nothing; the value is a `Decision(Equal(a, b))` or a `Decision(Not(Equal(a, b)))` |
+| `a + b` | `fixed_integer_sum` | that the sum fits, `Fits(.Sum, a, b)` and `Under(.Sum, a, b)`: on an unsigned type `natural_sum(natural(a), natural(b)) < power_of_two(w)`, and on a signed type that `integer_sum(integer(a), integer(b))` is not below `integer_low` and is below `integer_high` |
+| `a - b` | `fixed_integer_difference` | that the difference fits: on an unsigned type `b <= a`, and on a signed type the same two bounds of `integer_difference(integer(a), integer(b))` |
+| `a * b` | `fixed_integer_product` | that the product fits, as the sum does. By a literal it is decided. A product of two variables is one atom of 3.1, so it takes a proof in scope that bounds it, or the program calls `checked_product` |
+| `a / b`, `a % b` | `fixed_integer_quotient`, `fixed_integer_remainder` | that the divisor is not zero, `NotZero(b)`. On a signed type also `Divides(a, b)`: the divisor is not `-1` where the dividend is the lowest value of the type, the one quotient that does not fit. By a literal both are decided |
+| `a < b`, `a <= b` | `decide_fixed_integer_less`, `decide_fixed_integer_less_or_equal` | nothing; the value is a `Decision(FixedIntegerLess(a, b))` or a `Decision(FixedIntegerLessOrEqual(a, b))`, the order of the two values |
+| `a > b`, `a >= b` | `decide_fixed_integer_less`, `decide_fixed_integer_less_or_equal` of `b` and `a` | nothing; the value is a `Decision(FixedIntegerLess(b, a))` or a `Decision(FixedIntegerLessOrEqual(b, a))` |
+| `a == b`, `a != b` | `decide_fixed_integer_equal`, `decide_fixed_integer_not_equal` | nothing; the value is a `Decision(Equal(a, b))` or a `Decision(Not(Equal(a, b)))` |
 
 Operands run left to right. Each operand that runs is bound in front of the
 operator in the order it is written (**Hoisting**, below), so `f() > g()`
@@ -5749,7 +5749,7 @@ signed type `/` rounds towards zero and `%` has the sign of its first operand:
 they compute `integer_total_quotient` and `integer_total_remainder`. There is no unary minus (section 2.11).
 
 **Bits.** No operator stands for an operation of bits. `and`, `or`, `xor`,
-`not`, `shift_left` and `shift_right` are functions of `machine.lus`, called
+`not`, `shift_left` and `shift_right` are functions of `fixed_integers.lus`, called
 by name as `rotate_left` and `count_ones` are: `and(a = x, b = mask).result`.
 Each finds its sign and its width from the type of an operand, as an
 operator does, and gives the tuple `(result, same)` of section 2.11:
@@ -5810,7 +5810,7 @@ comparisons are:
 
 | Operands | `a < b` | `a <= b` | `a == b` |
 |---|---|---|---|
-| two integers of one type | `MachineIntegerLess(a, b)` | `MachineIntegerLessOrEqual(a, b)` | `Equal(a, b)` |
+| two integers of one type | `FixedIntegerLess(a, b)` | `FixedIntegerLessOrEqual(a, b)` | `Equal(a, b)` |
 | two floats of one type | `Before(a, b)` | `BeforeOrSame(a, b)` | `Same(a, b)` |
 | two `Natural` | `NaturalLess(a, b)` | `NaturalLessOrEqual(a, b)` | `Equal(a, b)` |
 | two `Integer` | `IntegerLess(a, b)` | `IntegerLessOrEqual(a, b)` | `Equal(a, b)` |
@@ -5826,9 +5826,9 @@ prelude that read an instance, `Less`, `LessOrEqual`, `sum` and the others
 -0.0` holds where `Equal(0.0, -0.0)` does not, and `<=` is false at a NaN.
 
 At an integer type every proposition is the proposition about the numbers:
-`MachineIntegerLess(a, b)` is `natural(a) < natural(b)` on an unsigned type
+`FixedIntegerLess(a, b)` is `natural(a) < natural(b)` on an unsigned type
 and `integer(a) < integer(b)` on a signed one or one whose sign is not known,
-`MachineIntegerLessOrEqual` likewise, and `Equal(a, b)` computes to the
+`FixedIntegerLessOrEqual` likewise, and `Equal(a, b)` computes to the
 equality of the two numbers (section 1.5). So a proposition about two words is
 one proposition however it is reached, and the `.Yes` of `y == x` in a body
 proves the `y == x` of a signature.
@@ -5881,9 +5881,9 @@ that matches, in the order of the table:
 |---|---|
 | `Equal(address(at = a), address(at = b))` of two `Pointer(T)` | `decide_address_equal` of `memory.lus` |
 | `Not(Equal(address(at = a), address(at = b)))` | `decide_address_not_equal` of `memory.lus` |
-| `MachineIntegerLess(a, b)`, `MachineIntegerLessOrEqual(a, b)` of two integers of one type | `decide_machine_integer_less`, `decide_machine_integer_less_or_equal` of `machine.lus` |
-| `Equal(a, b)` of two integers of one type | `decide_machine_integer_equal` of `machine.lus` |
-| `Not(Equal(a, b))` of two integers of one type | `decide_machine_integer_not_equal` of `machine.lus` |
+| `FixedIntegerLess(a, b)`, `FixedIntegerLessOrEqual(a, b)` of two integers of one type | `decide_fixed_integer_less`, `decide_fixed_integer_less_or_equal` of `fixed_integers.lus` |
+| `Equal(a, b)` of two integers of one type | `decide_fixed_integer_equal` of `fixed_integers.lus` |
+| `Not(Equal(a, b))` of two integers of one type | `decide_fixed_integer_not_equal` of `fixed_integers.lus` |
 | `Before(a, b)`, `BeforeOrSame(a, b)`, `Same(a, b)` of two floats of one type | `decide_before`, `decide_before_or_same`, `decide_same` of `floats.lus` |
 | `Not(Same(a, b))` of two floats of one type | `decide_not_same` of `floats.lus` |
 | `NaturalLess(a, b)`, `NaturalLessOrEqual(a, b)`, `Equal(a, b)` of two `Natural` | `decide_natural_less`, `decide_natural_less_or_equal`, `decide_natural_equal` of the prelude |
@@ -5905,8 +5905,8 @@ The value is that call, and its type is `Decision(P)` with `P` as written:
 where `in_range(i, count)` unfolds to `i < count`, `decide(in_range(i,
 count))` gives what a binding of `in_range(i, count)` needs. The kernel sees
 only the call. A program writes the form where no operator serves: with `a`
-and `b` of `u64`, `decide(Not(a < b))` decides `Not(MachineIntegerLess(a,
-b))`, where `a >= b` gives `MachineIntegerLessOrEqual(b, a)`, and with `p`
+and `b` of `u64`, `decide(Not(a < b))` decides `Not(FixedIntegerLess(a,
+b))`, where `a >= b` gives `FixedIntegerLessOrEqual(b, a)`, and with `p`
 and `q` of `Pointer(T)`, `p == q` is the row of addresses. A proposition that
 reaches no entry is LUS2001: `decide(Equal(f, g))` of two functions. A
 definition named `decide` in scope is called as it is, and the form is not
@@ -5968,8 +5968,8 @@ and says what to write:
   `integer_product`, `integer_quotient` or `integer_remainder` called on two arguments by
   position, where a `Natural` or an `Integer` is expected or an argument has a type
   of its own: `natural_sum(a, b)` is `a + b`;
-- where a type is expected, `NaturalLess`, `NaturalLessOrEqual`, `IntegerLess`, `IntegerLessOrEqual`, `MachineIntegerLess`,
-  `MachineIntegerLessOrEqual`, `Before`, `BeforeOrSame`, `PartLess`, `PartLessOrEqual`, `Same` or `Equal`
+- where a type is expected, `NaturalLess`, `NaturalLessOrEqual`, `IntegerLess`, `IntegerLessOrEqual`, `FixedIntegerLess`,
+  `FixedIntegerLessOrEqual`, `Before`, `BeforeOrSame`, `PartLess`, `PartLessOrEqual`, `Same` or `Equal`
   called on two arguments by position, one of which has a type of its own,
   but `Equal` of two floats or of two addresses, whose `==` is another proposition;
   and `Not` of such a call of `Equal` or of `Same`, which is `!=`.
@@ -5998,7 +5998,7 @@ LUS2046 too:
   `remainder` of the prelude called with its operands, where an operator
   makes the same term: with `a` and `b` of `u64`, `Less(a, b)` is `a < b`,
   `sum(a, b)` is `a + b`. The table fills at a number whose keys are open
-  too, so at `MachineInteger(sign, width)` `Less(a, b)` is `a < b`. In a body
+  too, so at `FixedInteger(sign, width)` `Less(a, b)` is `a < b`. In a body
   generic over `T` the table fills nothing and nothing searches, so `Less(a,
   b)` there is no second spelling, but its instance is not found, LUS2002:
   the body reads the instance it holds by its field, `order.Less(a, b)`
@@ -6010,7 +6010,7 @@ LUS2046 too:
   At `Less` and the other functions of one operation the error names the
   operator: `Less(a, b, order = order_of_natural)` is `a < b`. At any other
   call it says to leave the instance out: `minimum(a = x, b = y,
-  decidable_order = decidable_order_of_machine_integer(sign = .Unsigned, width = .Bits64))`
+  decidable_order = decidable_order_of_fixed_integer(sign = .Unsigned, width = .Bits64))`
   is `minimum(a = x, b = y)`. Any other instance at a number is legal: with
   `items` of `u64`, `sort(items, decidable_order = decidable_orders.reversed())`
   sorts down;
@@ -6035,7 +6035,7 @@ binder on, `minimum(a = x, b = y, decidable_order = decidable_order)`,
 writes no instance of the table, whatever `T` becomes. The definition is checked as
 the name says, which is what the operator makes, so one run reports every
 such call. A definition of the library does not name the operator that
-stands for itself: the body of `MachineIntegerLess` writes `natural(a) <
+stands for itself: the body of `FixedIntegerLess` writes `natural(a) <
 natural(b)`.
 
 **A name standing unapplied.** Where a function is expected, a name of a
@@ -6062,7 +6062,7 @@ The result is named after the operation at every number: `sum`,
 `difference`, `product`, `quotient`, `remainder`. `minimum(a, b)` and
 `maximum(a, b)` of two integers of one type, where the table fills the
 instance, are one `min` or `max` instruction, the externs
-`machine_integer_minimum` and `machine_integer_maximum` of `machine.lus`, and
+`fixed_integer_minimum` and `fixed_integer_maximum` of `fixed_integers.lus`, and
 their tuple pattern names `(minimum, same)` and `(maximum, same)`: `(minimum
 = m, same = e) = minimum(a, b);`. 3.1 reads the value as `natural_minimum`
 or `natural_maximum` of the numbers, and `integer_minimum` or
@@ -6175,7 +6175,7 @@ function gives back several things, a value, a fact about it and a token:
   makes the type, and the loop is read again against it, which checks the
   ones left out. In a loop on `i` whose branch binds `pair: (n: u64, fits:
   Less(n, 10))`, the exit `(at = pair.n, below = pair.fits)` is left out,
-  `(at = i, below = small)` makes `(at: u64, below: MachineIntegerLess(at, 10))`, and the
+  `(at = i, below = small)` makes `(at: u64, below: FixedIntegerLess(at, 10))`, and the
   first exit meets it. When every exit is left out, the first one's error
   is given, LUS2002, with the type it makes written out, to declare where
   the loop is bound. A type written out checks as it is written: a later
@@ -6635,8 +6635,8 @@ to `table: constant Array(u32, n)` under `Equal(n, 2)` is its value form.
 Otherwise it is an error that names the head that stopped
 it (LUS2029): "stuck at `input`, a parameter", "stuck at `puts`, an extern with
 no equation", "stuck at `spin`, which may not end", and an operation whose
-operands do not meet what it owes, "stuck at `machine_integer_sum`, whose result does not
-fit", "stuck at `machine_integer_quotient`, whose divisor is zero". That is the one error: the
+operands do not meet what it owes, "stuck at `fixed_integer_sum`, whose result does not
+fit", "stuck at `fixed_integer_quotient`, whose divisor is zero". That is the one error: the
 hole of the operation, which would show the same fault with the same numbers,
 is not reported beside it. The evaluation has a limit
 of 10,000,000 steps, and a `constant` cut short there is a limit of the compiler,
@@ -6646,7 +6646,7 @@ again (LUS7001) count the same steps. One step is each of these:
 - a function or a loop called on its arguments, a global unfolded, a `match`
   that takes a branch, a projection;
 - a call of an `external` that has an equation there: an operation of
-  `machine.lus` or of `floats.lus` on its literals, `splat` and `insert` of
+  `fixed_integers.lus` or of `floats.lus` on its literals, `splat` and `insert` of
   `simd.lus` that give a value form, `checker_heap`,
   `close_checker_heap`, an
   allocator, `deallocate`, `index`, `slice`, `move_array`, and a read or a write
@@ -6934,7 +6934,7 @@ that the checker has memory of its own: cells, addresses and their tokens, with
 the layouts of the target (section 5). The allocators of `memory.lus`, `allocate`,
 `allocate_array`, `resize_array`, `deallocate` and `deallocate_array`, the functions of a
 read and a write, `move_array`, `index` and `slice` have equations there, as
-the externs of `machine.lus` have on literals, so `ArrayList`, and an allocator
+the externs of `fixed_integers.lus` have on literals, so `ArrayList`, and an allocator
 written in Luminus, run there unchanged. The cell of an `alloca` is the cell
 of a local there as in any code (section 4.2): as many empty cells as its
 count, written cell by cell, and ended at the `}` of its block. The address of a field,
@@ -7018,7 +7018,7 @@ section with no variable of the program in scope, and section 2.2 states them.
 
 **What the checker evaluates.**
 
-- An extern of `machine.lus` that an operator stands for, applied to literals,
+- An extern of `fixed_integers.lus` that an operator stands for, applied to literals,
   reduces to the value its equation names: `4000 + 96` is `4096` with the proof
   `.Reflexivity`, `3 < 4` is `.Yes`, and so for the others. A checked form reduces to
   `.Ok` of the value when it fits and to `.Error` when it does not, and the
@@ -7238,7 +7238,7 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   closed `operation` is read as the function `operation` names, as `natural_operation` is. `integer(x)` of
   an `x` of a signed type of `w` bits is one unknown less `power_of_two(w - 1)`
   (below). `integer(x)` of an `x` of an unsigned type of `w` bits is the term of
-  `natural(x)`, the same unknown with the same bound: `integer_natural` in `machine.lus`
+  `natural(x)`, the same unknown with the same bound: `integer_natural` in `fixed_integers.lus`
   is the assumption behind that reading. The first asks that the sign and the
   width are closed. The second asks that the sign is closed: where the width
   is not, it is still the term of `natural(x)`, one unknown, with the bound of
@@ -7352,14 +7352,14 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   scope between two values of an integer type, which is what the `.No` branch
   of `==` gives, `Not(Equal(natural(a), natural(b)))` on an unsigned type and
   `Not(Equal(integer(a), integer(b)))` on a signed one, in the order of the scope.
-  `integer_injective` in `machine.lus` is the assumption behind them, and `equal_naturals_give_equal_unsigned`,
+  `integer_injective` in `fixed_integers.lus` is the assumption behind them, and `equal_naturals_give_equal_unsigned`,
   proved from it, the lemma a fact on an unsigned type cites.
   The same group has the values that do not differ: for each
   `Not(Not(Equal(a, b)))` in scope between two values of an integer type, which
   is what the `.No` branch of `!=` gives, `Equal(natural(a), natural(b))` on an
   unsigned type and `Equal(integer(a), integer(b))` on a signed one, in the order of
   the scope. Its proof is `not_differing_unsigned_are_equal_naturals` or `not_differing_values_are_equal_integers` of
-  `machine.lus`, which decide the two numbers equal and rest on no
+  `fixed_integers.lus`, which decide the two numbers equal and rest on no
   assumption.
   The same group has the values that are literals: for each `Equal(a, b)` in
   scope between two values of an integer type where exactly one side is a
@@ -7431,7 +7431,7 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   `power_of_two(truncated_difference(bits(w), 1))`. Each of these terms is read as any term is,
   so it is the unknown of an atom it converts with, and a program that
   writes `power_of_two(bits(width))` reads that one.
-  `integer_range_low` and `integer_range_high` in `machine.lus` are the assumptions
+  `integer_range_low` and `integer_range_high` in `fixed_integers.lus` are the assumptions
   behind them, at every width, and `unsigned_value_is_below_power_of_two`, proved from them, the lemma of an unsigned
   type. That a part is above
   zero is a strict fact of the problem, stated for every `Part` atom and for
@@ -8002,7 +8002,7 @@ A lemma is no hypothesis: what it states is one only where the program calls
 it, and the closure instantiates no lemma on the terms of the goal.
 
 - Both sides and every hypothesis are first brought to normal form by
-  computation. Computation includes the externs of `machine.lus` on literals
+  computation. Computation includes the externs of `fixed_integers.lus` on literals
   (section 2.15), and the steps of the contents of 3.1. The closure itself does
   not compute. A value whose normal form is deeper than the checker goes is
   left out, a limit of 3.1: a goal not proved where one was left out is
@@ -8260,9 +8260,9 @@ family that reads one, whole. A value the scope knows to be one taken, by a
 `congruence` that a move of 4.6 writes, and each `congruence` and `cast` of a proof the
 checker writes for a hole or a request, is closed the same way, with
 `congruence_with`. Both are erased: nothing of them runs.
-`Pointer`, `Array` and `MachineInteger` are formers the checker knows, and each is
+`Pointer`, `Array` and `FixedInteger` are formers the checker knows, and each is
 injective: unification takes `Pointer(A)` against `Pointer(B)` apart into one equation,
-and `Array(T, m)` against `Array(U, n)` and `MachineInteger(s, w)` against `MachineInteger(t,
+and `Array(T, m)` against `Array(U, n)` and `FixedInteger(s, w)` against `FixedInteger(t,
 v)` into two, as it does a `type`.
 
 ```
@@ -8409,7 +8409,7 @@ public length_of_bytes_is_size = function (T: Type = _, item: T) -> length(to_by
 `serialize(layout, value, at)` gives each part of a size as many bytes as
 its size, cut by `fit(count, bytes)`, which takes the first `count` bytes and
 puts `.Uninitialized` past their end. So `length_of_bytes_is_size` is `length_of_fit_is_count`, by `fit` alone.
-A scalar gives its word: an integer `machine_integer_bytes(x)`, the bytes of its
+A scalar gives its word: an integer `fixed_integer_bytes(x)`, the bytes of its
 pattern, the lowest first, each `number(low_byte(..))`, where `low_byte(n)`
 is the `u8` whose number is `natural_total_remainder(n, 256)` (the law `natural_low_byte`); a `Byte`
 itself; an address its eight pieces. An array gives the bytes of each cell,
@@ -9678,7 +9678,7 @@ Unit`, where `const` says only that the checker runs it.
 
 ### 4.3 Copyable data
 
-Machine integers are plain data, and so is every type of class `free`: an
+Fixed integers are plain data, and so is every type of class `free`: an
 integer type, a function type that runs, a `Pointer(T)`, and a `type` whose
 fields in the program are all `free` and that holds no token. A `ArrayList` declares
 `count: u64, capacity: u64, buffer: Pointer(Array(T, natural(capacity)))`, so taking a `ArrayList` apart
@@ -10561,12 +10561,12 @@ the value alone, so generic code knows of a sum its type and nothing more.
 ```
 order_of_natural: Order(Natural) = .Order(NaturalLess, _, _, decide_order_of_natural, _, _, LessOrEqual = NaturalLessOrEqual);
 
-public decidable_order_of_machine_integer = function (sign: constant Sign, width: constant Width)
-    -> DecidableOrder(MachineInteger(sign, width))
+public decidable_order_of_fixed_integer = function (sign: constant Sign, width: constant Width)
+    -> DecidableOrder(FixedInteger(sign, width))
 {
     .DecidableOrder(
-        order = order_of_machine_integer(),
-        decide = function (a, b) { decide_order_of_machine_integer(a, b) },
+        order = order_of_fixed_integer(),
+        decide = function (a, b) { decide_order_of_fixed_integer(a, b) },
     )
 };
 ```
@@ -10585,7 +10585,7 @@ module of its type it is named for its trait, `point.of_decidable_order`.
 Two of one trait at one type add what tells them apart:
 `person.of_order_by_name`. The instances of the table (below) are named the
 trait, `of`, the number: `order_of_natural`, `addition_of_part`,
-`remainder_of_machine_integer`.
+`remainder_of_fixed_integer`.
 
 **The table.** For a number of the language the checker has a fixed table
 of instances, as it has a fixed table of operators (section 2.12):
@@ -10594,20 +10594,20 @@ of instances, as it has a fixed table of operators (section 2.12):
 |---|---|---|
 | `Natural`, `Integer` | `Order`, and the five traits of arithmetic | `order_of_natural`, `addition_of_natural`, …, `remainder_of_integer` of the prelude |
 | `Part` | `Order`, `Addition`, `Multiplication` | `order_of_part`, `addition_of_part`, `multiplication_of_part` of `memory.lus` |
-| the eight integer types | `DecidableOrder` and the `Order` inside it, `DecidableEquality`, and the five traits of arithmetic | `order_of_machine_integer`, `decidable_order_of_machine_integer`, `decidable_equality_of_machine_integer`, `addition_of_machine_integer`, `subtraction_of_machine_integer`, `multiplication_of_machine_integer`, `division_of_machine_integer`, `remainder_of_machine_integer` of `machine.lus` |
+| the eight integer types | `DecidableOrder` and the `Order` inside it, `DecidableEquality`, and the five traits of arithmetic | `order_of_fixed_integer`, `decidable_order_of_fixed_integer`, `decidable_equality_of_fixed_integer`, `addition_of_fixed_integer`, `subtraction_of_fixed_integer`, `multiplication_of_fixed_integer`, `division_of_fixed_integer`, `remainder_of_fixed_integer` of `fixed_integers.lus` |
 | `f32`, `f64` | `Addition`, `Subtraction`, `Multiplication`, `Division` | `addition_of_float`, `subtraction_of_float`, `multiplication_of_float`, `division_of_float` of `floats.lus` |
 | `Pointer(T)` | none: its `==` decides the equality of two numbers | |
 
 At `Natural`, `Integer` and `Part` an instance is a constant of the number's
 module. At the integer types it is a function of the keys of the type,
 `function (sign: constant Sign, width: constant Width) ->
-Trait(MachineInteger(sign, width))`, and at the floats a function of the
+Trait(FixedInteger(sign, width))`, and at the floats a function of the
 precision, `function (precision: constant Precision) ->
 Trait(Float(precision))`. The table applies the function to the keys of the
-type, closed or open, so it fills at `MachineInteger(sign, width)` with
-`sign` and `width` keys of the definition, as `machine.lus` writes its code.
+type, closed or open, so it fills at `FixedInteger(sign, width)` with
+`sign` and `width` keys of the definition, as `fixed_integers.lus` writes its code.
 Where the binder it fills is a key of a call that runs, the instance is
-computed, `constant { decidable_order_of_machine_integer(.Unsigned, .Bits64)
+computed, `constant { decidable_order_of_fixed_integer(.Unsigned, .Bits64)
 }`, a value form (section 2.15); where it is erased the call stands as it
 is. The instances are `public`; what each holds at its number, its `Less`,
 its `sum` and its `decide`, is private to the module.
@@ -11609,13 +11609,13 @@ public Key = ghost type (K: Type) {
   its laws. An entry that holds nothing is not stored, so it has no unit.
 - `Key(K)` is a type of keys: where each key goes, and that two keys that go
   to one place are one key. `K` is in the type of a map and nowhere in its
-  value. `positive_key`, `natural_key` and `machine_integer_key(sign, width)` are the
-  keys of `Positive`, of `Natural` and of the machine integers, by their value.
+  value. `positive_key`, `natural_key` and `fixed_integer_key(sign, width)` are the
+  keys of `Positive`, of `Natural` and of the fixed integers, by their value.
   `positive_of_natural(n)` is n + 1 in binary, a bit at each step, so a lookup
   at a closed key computes in as many steps as the key has bits.
   A `Pointer` is no key: two addresses of two allocations may have one number
   (section 2.10). Its number, `address(at)`, is a `u64`, and a key of
-  `machine_integer_key`.
+  `fixed_integer_key`.
 - `map_join(joins, a, b)` is the join of two maps, `map_singleton(keys, key,
   value)` the map of one entry, and `map_lookup(keys, map, key)` the entry at
   a key, an `Option(F)`. `option_join(joins, a, b)` joins two entries that
@@ -13943,7 +13943,7 @@ definition and every tracked function. After that:
   word whatever `T` is, the address of a cell, so a record may hold the
   address of its own type. An `Array(T, n)`
   is `n` times the layout of `T`, with the alignment of `T`. An
-  `MachineInteger(sign, width)` has as many bits as its width, whatever its sign,
+  `FixedInteger(sign, width)` has as many bits as its width, whatever its sign,
   and its alignment is its size. A `Float(precision)` is the layout of the
   unsigned integer of its width, `.Scalar(.Number(.No), 4, 4)` or
   `.Scalar(.Number(.No), 8, 8)`: its bytes are those of its bits, the lowest
@@ -14099,7 +14099,7 @@ definition and every tracked function. After that:
   build lays it out, behind a `Pointer` too: a field step into it needs the
   offsets of its layout, and `size_word` and `align_word` of it the
   numbers of its layout. A declared type of class `free` or `linear` has the layout
-  the backend's table gives it (section 2.2): `MachineInteger`, `Float`, `Vector`, `Byte`, `Pointer`,
+  the backend's table gives it (section 2.2): `FixedInteger`, `Float`, `Vector`, `Byte`, `Pointer`,
   `Array`, `Unaligned` and `Thread` are in it, and `Text` is in it with no
   size of its own. No other declared type is in it. This is also what lets
   `cast` compile to its argument: `Family(from)` and `Family(to)` have the
@@ -14357,7 +14357,7 @@ definition and every tracked function. After that:
   two things:
   - an **instruction**, when the backend has it in its table. It is lowered
     in place, after monomorphization, so it may use the size of `T`. The
-    table has the externs of `machine.lus` that the operators stand for,
+    table has the externs of `fixed_integers.lus` that the operators stand for,
     lowered per width and sign, with their checked and wrapping forms. It
     has the three conversions, lowered per pair of types: to a wider type a
     zero extension where the source is unsigned and a sign extension where
@@ -14369,7 +14369,7 @@ definition and every tracked function. After that:
     `llvm.ctlz` and `llvm.cttz` told that zero is no poison, so at zero
     they give the width; `swap_bytes` is `llvm.swap_bytes`, which LLVM has of whole
     pairs of bytes, so of a `u8` it is the operand; `reverse_bits` is
-    `llvm.reverse_bits`; `machine_integer_minimum` and `machine_integer_maximum` are `llvm.umin`, `llvm.smin`,
+    `llvm.reverse_bits`; `fixed_integer_minimum` and `fixed_integer_maximum` are `llvm.umin`, `llvm.smin`,
     `llvm.umax` and `llvm.smax`; `rotate_left` and `rotate_right` are
     `llvm.fshl` and `llvm.fshr` of the operand with itself, which read the
     count modulo the width; `wide_product` is a multiply at twice the width of
@@ -14634,7 +14634,7 @@ the compiler's.
 | File | Contents |
 |---|---|
 | `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Equal`, `symmetry`, `transitivity`, `congruence`, `cast`, and the forms of the two that the checker writes, `congruence_with` and `cast_with` (section 3.4); `Option`, `Result`, `Decision`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `Capturable`, `NoMask`, `depth`; `Natural`, `natural_sum`, `truncated_difference`, `half`, `power_of_two`, `natural_product`, `natural_total_quotient`, `natural_total_remainder`, `natural_difference`, `natural_quotient`, `natural_remainder`, `Bitwise`, `bitwise`, `natural_minimum`, `natural_maximum`, `ones`, `leading_zeros`, `trailing_zeros`, `reverse_digits`, `rotation`, `NaturalLessOrEqual`, `NaturalLess`, `decide_natural_equal`, and the lemmas of the order, `zero_is_at_most_every_natural`, `successor_keeps_less_or_equal`, `natural_less_or_equal_is_transitive`, `dropping_successor_keeps_less_or_equal`, `predecessor_keeps_less_or_equal`, `predecessor_keeps_less`, `less_chain_gives_successor_less`, `less_gives_successor_less_or_equal` and `difference_with_successor_is_one_less`, and of the counts of bits, `ones_are_at_most_width`, `leading_zeros_are_below_width` and `trailing_zeros_are_below_width`; `Integer`, `signed_difference`, `integer_negation`, `magnitude` and its law `magnitude_same`, `integer_sum`, `integer_difference`, `integer_product`, `integer_total_quotient`, `integer_total_remainder`, `integer_quotient`, `integer_remainder`, `floored_quotient`, `modulo`, `integer_minimum`, `integer_maximum`, `IntegerLessOrEqual`, `IntegerLess`, `decide_integer_equal`; `Comparison`, `Or`, the traits of operations `Order`, `DecidableOrder`, `PartialOrder`, `DecidableEquality`, `Addition`, `Subtraction`, `Multiplication`, `Division` and `Remainder`, the instances of the table at `Natural` and `Integer`, `order_of_natural` to `remainder_of_integer`, the entries of `decide` at `Natural` and `Integer`, `decide_natural_less`, `decide_natural_less_or_equal`, `decide_integer_less` and `decide_integer_less_or_equal` beside the two of equality, `decide_not`, `decided_is_double_negation`, `InPlaceDecider`, and `Less`, `LessOrEqual`, `sum`, `difference`, `product`, `quotient`, `remainder`, `minimum` and `maximum` (section 4.7); `Accessible`, `every_natural_below_is_accessible`, `every_natural_is_accessible`, `Lexicographic`, `lexicographic_accessible`, `lexicographic_pairs_are_accessible`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `with_last`, `set_nth`, `nth`, `element_ignores_bound_proof`, and the lemmas of lists, `prepend_same`, `append_with_empty_right_is_itself`, `append_is_associative`, `equal_tails_give_equal_appends`, `append_with_empty_left_is_itself`, `append_prepend_front`, `length_of_append_is_sum_of_lengths`, `appending_one_adds_one_to_length`, `length_of_replicate_is_count`, `length_of_take_is_count`, `length_of_take_is_minimum`, `length_of_drop_is_difference`, `setting_element_keeps_length`, `replicate_splits_at_any_point`, `taking_left_length_gives_left`, `dropping_left_length_gives_right`, `take_then_drop_rebuild_list`, `take_of_replicate_is_shorter_replicate`, `drop_of_replicate_is_shorter_replicate`, `take_past_end_is_whole_list` and `drop_past_end_is_empty`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `equal_initialized_give_equal_values`, `array_length`, `AllFull`, `OnSide`, `FilledRep`, `Full`, `full_content_is_initialized_filled_value` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `update_writes_its_index`, `update_keeps_other_indices`, `append_keeps_left_contents`, `append_shifts_right_contents`, `every_content_of_replicate_is_value`, `contents_hold_initialized_elements`, `take_keeps_contents_below_count`, `drop_shifts_contents_by_count`, `update_keeps_length`, `contents_keep_length`, `update_inside_items_sets_element`, `writing_next_cell_appends_item` and `writing_next_spare_cell_appends_item`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_of_longer_take_is_take`, `drop_of_take_is_take_of_drop`, `drop_twice_is_drop_of_sum`, `drop_one_more_is_drop_of_successor`, `drop_at_index_starts_with_its_content`, `one_cell_at_index_is_its_content`, `three_pieces_rebuild_list`, `pieces_around_cell_rebuild_list`, `pieces_around_new_value_are_update`, `update_after_cell_moves_into_pieces`, `writing_own_content_changes_nothing`, `second_update_overwrites_first` and `equal_contents_give_equal_arrays`; the steps of `Filled` (section 3.1), `either`, `either_no_gives_both_no`, `has_array`, `representation_without_array_is_filled`, `value_without_array_is_filled`, `type_without_array_is_solid`, `held`, `FilledCells`, `prepend_keeps_cells_filled`, `append_keeps_cells_filled`, `contents_of_solid_type_are_filled`, `replicate_of_filled_is_filled`, `take_keeps_cells_filled`, `drop_keeps_cells_filled`, `update_with_filled_keeps_cells_filled` and `content_of_filled_cells_is_full`. Every lemma has its proof. `std.prelude`, always in scope |
-| `machine.lus` | `Sign`, `Width`, `bits`, and `MachineInteger`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `natural` and `integer`, with `integer_natural`, `integer_low`, `integer_high`, `range_low`, `range_high`, the bounds `integer_range_low` and `integer_range_high`, and `integer_injective`; `unsigned_value_is_below_power_of_two`, `equal_naturals_give_equal_unsigned` and `equal_nonnegatives_give_equal_naturals`, proved; `pattern`; `Arithmetic`, `natural_operation`, `integer_operation`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `MachineIntegerLess`, `MachineIntegerLessOrEqual`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift`, `ShiftedRight`, `Complement`, `Minimum` and `Maximum`; the externs that the operators stand for, `machine_integer_sum`, `machine_integer_difference`, `machine_integer_product`, `machine_integer_quotient`, `machine_integer_remainder`, `and`, `or`, `xor`, `shift_left`, `shift_right`, `less`, `less_or_equal`, `equal` and `not_equal`; the wrapping forms `wrapping_sum`, `wrapping_difference` and `wrapping_product`; the checked forms `checked_sum`, `checked_difference`, `checked_product`, `checked_quotient`, `checked_remainder`, `checked_shift_left` and `checked_shift_right`; the conversions `convert`, `checked_convert` and `wrapping_convert`; the operations called by name, `not`, `count_ones`, `count_leading_zeros`, `count_trailing_zeros`, `swap_bytes`, `reverse_bits`, `machine_integer_minimum`, `machine_integer_maximum`, `rotate_left`, `rotate_right`, `wide_product`, `sum_with_carry` and `difference_with_borrow` (section 2.11). `std.machine`, always in scope; the instances of the table at the integer types, each a function of the sign and the width, `order_of_machine_integer`, `decidable_order_of_machine_integer`, `decidable_equality_of_machine_integer`, `addition_of_machine_integer`, `subtraction_of_machine_integer`, `multiplication_of_machine_integer`, `division_of_machine_integer` and `remainder_of_machine_integer` (section 4.7) |
+| `fixed_integers.lus` | `Sign`, `Width`, `bits`, and `FixedInteger`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `natural` and `integer`, with `integer_natural`, `integer_low`, `integer_high`, `range_low`, `range_high`, the bounds `integer_range_low` and `integer_range_high`, and `integer_injective`; `unsigned_value_is_below_power_of_two`, `equal_naturals_give_equal_unsigned` and `equal_nonnegatives_give_equal_naturals`, proved; `pattern`; `Arithmetic`, `natural_operation`, `integer_operation`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `FixedIntegerLess`, `FixedIntegerLessOrEqual`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift`, `ShiftedRight`, `Complement`, `Minimum` and `Maximum`; the externs that the operators stand for, `fixed_integer_sum`, `fixed_integer_difference`, `fixed_integer_product`, `fixed_integer_quotient`, `fixed_integer_remainder`, `and`, `or`, `xor`, `shift_left`, `shift_right`, `less`, `less_or_equal`, `equal` and `not_equal`; the wrapping forms `wrapping_sum`, `wrapping_difference` and `wrapping_product`; the checked forms `checked_sum`, `checked_difference`, `checked_product`, `checked_quotient`, `checked_remainder`, `checked_shift_left` and `checked_shift_right`; the conversions `convert`, `checked_convert` and `wrapping_convert`; the operations called by name, `not`, `count_ones`, `count_leading_zeros`, `count_trailing_zeros`, `swap_bytes`, `reverse_bits`, `fixed_integer_minimum`, `fixed_integer_maximum`, `rotate_left`, `rotate_right`, `wide_product`, `sum_with_carry` and `difference_with_borrow` (section 2.11). `std.fixed_integers`, always in scope; the instances of the table at the integer types, each a function of the sign and the width, `order_of_fixed_integer`, `decidable_order_of_fixed_integer`, `decidable_equality_of_fixed_integer`, `addition_of_fixed_integer`, `subtraction_of_fixed_integer`, `multiplication_of_fixed_integer`, `division_of_fixed_integer` and `remainder_of_fixed_integer` (section 4.7) |
 | `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `equal_bits_give_equal_naturals`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negation`, `absolute`, `copy_sign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `BeforeOrSame` and `Same`, with `decide_before`, `decide_before_or_same`, `decide_same` and `decide_not_same`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer`; the value and the rounding, the outcomes of the arithmetic, with its six externs, and `converted_outcome`, with `to_precision` (section 2.11). `std.floats`; the instances of the table at the floats, each a function of the precision, `addition_of_float`, `subtraction_of_float`, `multiplication_of_float` and `division_of_float` (section 4.7) |
 | `rounding.lus` | the error of a rounding, proved (section 2.11): `unit_roundoff`, `half_least`, `least_normal`, `point_of`; `rounding_error_is_bounded`, `normal_rounding_error_is_relative`, `representable_rational_rounds_to_itself`, `float_value_rounds_to_itself`, `small_integer_rounds_to_itself`, `rounded_fraction_is_rounded_rational`; of each of `sum`, `difference`, `product`, `quotient` and `fused`, the lemmas `_rounded`, `_error` and `_error_normal`, and `sum_error_is_always_relative` and `difference_error_is_always_relative`; `small_integer_sum_is_exact`, `small_integer_difference_is_exact`, `small_integer_product_is_exact`, `small_integer_fused_multiply_add_is_exact`; `sterbenz_difference_is_exact`; `half_unit_in_last_place`, `root_midpoint` and `square_root_midpoint`, with `integer_square_root_bounds_number`; and the lemmas they stand on, of `length_of`, `binary_logarithm`, the digits kept and their value. `std.rounding` |
 | `simd.lus` | `Lanes`, `count`, and `Vector`, the one former of the vector types, with its sixteen definitions of 128 and 256 bits, `u8x16` to `i64x2` and `u8x32` to `i64x4`; `lane`, with `lane_bound` and `vector_injective`; `value_of` and `vector_bits`; the values of a statement, `integer_before`, `natural_same`, `mask_lane`, `top_set` and `pick`; `splat`, `extract` and `insert`; `shuffled`, `indices_below` and `shuffle`; `wrapping_sum`, `wrapping_difference`, `wrapping_product`, `lanes_minimum` and `lanes_maximum`; `and`, `or`, `xor`, `not`, `shift_left`, `shift_right`, `rotate_left`, `rotate_right`, `count_ones`, `count_leading_zeros`, `count_trailing_zeros`, `swap_bytes` and `reverse_bits`; `lanes_less`, `lanes_equal` and `select`; `sum_lanes`, `bits_lanes`, `least_lanes` and `greatest_lanes`, with `reduce_sum`, `reduce_and`, `reduce_or`, `reduce_xor`, `reduce_minimum` and `reduce_maximum`; `cell_bits`, `load_lanes`, `load_lanes_aligned`, `store_lanes` and `store_lanes_aligned` (section 2.10). `std.simd` |
@@ -14658,11 +14658,11 @@ the compiler's.
 | `ring.lus` | the driver `ring`, which runs the tasks of one thread over io_uring, through `uring.lus`, Linux only (section 4.11) |
 | `uring.lus` | io_uring through `syscall` and `mmap`, Linux only, chosen by `match target`: `Ring`, `Mapped`, `Queue`, `pending`, `room`, `open_ring`, `close_ring`; `Entry`, `read_entry`, `write_entry`, `poll_entry` with `poll_in` and `poll_out`, `cancel_entry`, `submit`; `enter`; `Completion`, `reap`, `posted`, `error_of_result`; `landed`, what the kernel stored into the buffer of a read (section 4.11) |
 | `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `Bound`, `Below`, `Mask`, `Opened`; `Owed`, `Runs`, and `create`, `open`, `close`, `cancel`, `make_permanent`; the moves of the checker `split_stake`, `join_stake` and `open_permanent` (section 4.8) |
-| `logical.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Admits`, `algebra`, `Token`, `start`, `step`, `duplicate`; `Variable`, `variable_join`, `variable_join_is_associative`, `variable_join_is_commutative`; `counter_sum_is_associative`, `counter_sum_is_commutative`; `Agreed`, `agreed_join`, `agreed_join_is_associative`, `agreed_join_is_commutative`, `agreed_join_of_equal_is_known`, `agreed_join_of_different_is_clash`, `agreed_without_clash_gives_equal`, `agreed_join_with_itself_is_itself`; `AtLeast`, `at_least_join`, `at_least_join_is_associative`, `at_least_join_is_commutative`, `zero_is_unit_of_at_least_join`, `at_least_join_with_itself_is_itself`; `Joins`, `variable_joins`, `count_joins`, `agreed_joins`, `at_least_joins`, `equal_unit`; `Positive`, `equal_positive`, `Key`, `positive_successor`, `positive_of_natural`, `positive_of_integer`, `equal_positives_give_equal_naturals`, `positive_key`, `natural_key`, `machine_integer_key`; `Node`, `Map`, `option_join`, `option_join_is_associative`, `option_join_is_commutative`, `map_join`, `map_join_is_associative`, `map_join_is_commutative`, `nothing_is_unit_of_map_join`, `map_join_with_itself_is_itself`, `map_lookup`, `map_singleton`, `lookup_in_empty_map_is_none`, `lookup_in_join_is_join_of_lookups`, `lookup_in_singleton_at_key_is_value`, `lookup_in_singleton_elsewhere_is_none`, `map_insert`, `map_delete`, `map_find`, `lookup_after_insert_is_value`, `insert_leaves_other_keys`, `lookup_after_delete_is_none`, `delete_leaves_other_keys`, `maps_with_same_entries_are_equal`; `VariableMap`, `VariableSet`, `Multiset`, `AgreedMap`, `AgreedSet`, `agreed_map_join_with_itself_is_itself`, `agreed_set_join_with_itself_is_itself` (section 4.9) |
+| `logical.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Admits`, `algebra`, `Token`, `start`, `step`, `duplicate`; `Variable`, `variable_join`, `variable_join_is_associative`, `variable_join_is_commutative`; `counter_sum_is_associative`, `counter_sum_is_commutative`; `Agreed`, `agreed_join`, `agreed_join_is_associative`, `agreed_join_is_commutative`, `agreed_join_of_equal_is_known`, `agreed_join_of_different_is_clash`, `agreed_without_clash_gives_equal`, `agreed_join_with_itself_is_itself`; `AtLeast`, `at_least_join`, `at_least_join_is_associative`, `at_least_join_is_commutative`, `zero_is_unit_of_at_least_join`, `at_least_join_with_itself_is_itself`; `Joins`, `variable_joins`, `count_joins`, `agreed_joins`, `at_least_joins`, `equal_unit`; `Positive`, `equal_positive`, `Key`, `positive_successor`, `positive_of_natural`, `positive_of_integer`, `equal_positives_give_equal_naturals`, `positive_key`, `natural_key`, `fixed_integer_key`; `Node`, `Map`, `option_join`, `option_join_is_associative`, `option_join_is_commutative`, `map_join`, `map_join_is_associative`, `map_join_is_commutative`, `nothing_is_unit_of_map_join`, `map_join_with_itself_is_itself`, `map_lookup`, `map_singleton`, `lookup_in_empty_map_is_none`, `lookup_in_join_is_join_of_lookups`, `lookup_in_singleton_at_key_is_value`, `lookup_in_singleton_elsewhere_is_none`, `map_insert`, `map_delete`, `map_find`, `lookup_after_insert_is_value`, `insert_leaves_other_keys`, `lookup_after_delete_is_none`, `delete_leaves_other_keys`, `maps_with_same_entries_are_equal`; `VariableMap`, `VariableSet`, `Multiset`, `AgreedMap`, `AgreedSet`, `agreed_map_join_with_itself_is_itself`, `agreed_set_join_with_itself_is_itself` (section 4.9) |
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
 | `atomic.lus` | `MemoryOrder`, `Reads`, `Writes`; `Stamp`, `View`, `time_at`, `none`, `join`, `ViewLessOrEqual`, `In`, `Sees`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves, among them `sees_introduction`, `sees_elimination`, `sees_forget` and `acquires_none`; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `ReadModifyWrite`, `read_modify_write_value`, `ReadModifyWriteFits`, `read_modify_write`; `SequentialCell`, `sequential_share`, `sequential_unshare`, `swapped`, `sequential_load`, `sequential_store`, `sequential_compare_exchange`, `sequential_read_modify_write`; `RiseCell`, `rise_share`, `rise_unshare`, `rise_whole_seen`, `rise_turn_last`, `rise_below`, `risen`, `rise_load`, `rise_store` (section 4.10) |
-| `bytes.lus` | `number`, `piece`, `value`, `value_number`, `value_piece`, `low_byte`, `natural_low_byte`, `digits`, `machine_integer_bytes`, `pieces`, `address_rep`, `scalar_word`; `fit`, `length_of_fit_is_count`, `cells_bytes`, `choice`, `pick`, `Pick`, `is_held`, `niche_number`, `serialize`, `to_bytes`, `length_of_bytes_is_size`, `content_bytes`; `both`, `BoundedScalar`, `OnCells`, `BoundedRep`, `Bounded`, `held_bounded`, `whole`, `ReadCells`, `Reads`, `Valid`, `from_bytes`, `Kept`, `Alone`, `Exact`, `from_to_bytes`; the reading back of the bytes of a value, `at_most`, `at_most_yes_gives_at_most`, `equal`, `equal_yes_gives_equal`, `both_yes_gives_each_yes`, `all_cells`, `sized`, `apart_in`, `laid_apart`, `take_of_fit_is_shorter_fit`, `fit_of_fit_is_shorter_fit`, `drop_of_empty_fit_is_empty_fit`, `drop_of_fit_is_fit_of_drop`, `fit_within_left_ignores_right`, `fit_to_own_length_is_itself`, `fit_to_exact_length_is_itself`, `drop_of_left_length_is_right`, `length_of_digits_is_count`, `shorter_window_still_matches`, `window_of_fit_part_matches_part`, `window_matches_after_prefix`, `window_matches_first_part`, `window_matches_second_part`, `window_holds_at_equal_bounds`, `length_of_serialize_is_size`, `cells_read_from_their_window`, `niche_value_reads_from_window`, `value_reads_from_its_window`, `serialized_value_reads_back`, `layout_apart` and `to_bytes_reads_back`; the bytes that are those of a value, `Blank`, `PadCells`, `PadsIn`, `Pads`, `fit_of_nothing_is_uninitialized`, `fit_past_left_fits_right`, `take_of_sum_is_two_takes`, `exact_windows_join`, `exact_window_then_blank_is_exact`, `exact_window_holds_at_equal_bounds`, `part_and_blank_fill_room`, `cells_are_exact_window`, `niche_value_is_exact_window`, `value_is_exact_window`, `read_and_padded_bytes_are_serialize` and `read_and_padded_bytes_are_to_bytes`; `bytes_of`, `value_at`, `value_at_of_bytes_is_itself`, `bytes_of_value_at_is_itself`, `address_of_bytes_is_address`, `bytes_keep_alignment`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninitialized`; `copy_bytes`, `numbers`, `length_of_numbers_is_length`; the steps of a proof of `Valid`, `from_numbers`, `bytes_from_numbers`, `address_as`, `address_as_number`, `address_as_pieces`, `take_commutes_with_numbers`, `slice_commutes_with_numbers`, `numbers_read_as_integer`, `numbers_at_read_as_integer`, `number_at`, `number_at_reads_as_byte`, `pieces_of_retyped_address_are_same`, `retyped_address_is_bounded` and `retyped_smaller_address_keeps_bound`; `freeze_bytes`, `Plain`; an array of a `Plain` type, `same_bytes_hold_for_shorter_count`, `same_bytes_hold_past_prefix`, `same_bytes_hold_at_equal_bounds`, `cells_read_alike_from_same_bytes`, `room_splits_at_middle`, `start_plus_gap_is_end`, `part_fits_in_rest_of_room`, `rest_of_room_splits_at_part`, `part_ending_inside_starts_inside`, `end_is_start_plus_gap`, `offset_moves_past_sum`, `niche_value_reads_alike_from_same_bytes`, `value_reads_alike_from_same_bytes`, `rep_cells_keeps_length`, `first_window_fits_room`, `regrouped_windows_fit_room`, `window_fits_in_rest_of_list`, `equal_gives_at_most`, `numbers_read_as_cells`, `when_sized`, `when_sized_of_yes_is_yes`, `array_of_whole_is_whole`, `all_cells_fit_room`, `read_cells_make_valid_array` and `array_of_plain_is_plain`; `Unaligned`, `unaligned_size_is_size`, `unaligned_alignment_is_one`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `packing_keeps_bytes`, `every_address_is_aligned_for_unaligned` (sections 2.10, 3.5 and 4.6) |
+| `bytes.lus` | `number`, `piece`, `value`, `value_number`, `value_piece`, `low_byte`, `natural_low_byte`, `digits`, `fixed_integer_bytes`, `pieces`, `address_rep`, `scalar_word`; `fit`, `length_of_fit_is_count`, `cells_bytes`, `choice`, `pick`, `Pick`, `is_held`, `niche_number`, `serialize`, `to_bytes`, `length_of_bytes_is_size`, `content_bytes`; `both`, `BoundedScalar`, `OnCells`, `BoundedRep`, `Bounded`, `held_bounded`, `whole`, `ReadCells`, `Reads`, `Valid`, `from_bytes`, `Kept`, `Alone`, `Exact`, `from_to_bytes`; the reading back of the bytes of a value, `at_most`, `at_most_yes_gives_at_most`, `equal`, `equal_yes_gives_equal`, `both_yes_gives_each_yes`, `all_cells`, `sized`, `apart_in`, `laid_apart`, `take_of_fit_is_shorter_fit`, `fit_of_fit_is_shorter_fit`, `drop_of_empty_fit_is_empty_fit`, `drop_of_fit_is_fit_of_drop`, `fit_within_left_ignores_right`, `fit_to_own_length_is_itself`, `fit_to_exact_length_is_itself`, `drop_of_left_length_is_right`, `length_of_digits_is_count`, `shorter_window_still_matches`, `window_of_fit_part_matches_part`, `window_matches_after_prefix`, `window_matches_first_part`, `window_matches_second_part`, `window_holds_at_equal_bounds`, `length_of_serialize_is_size`, `cells_read_from_their_window`, `niche_value_reads_from_window`, `value_reads_from_its_window`, `serialized_value_reads_back`, `layout_apart` and `to_bytes_reads_back`; the bytes that are those of a value, `Blank`, `PadCells`, `PadsIn`, `Pads`, `fit_of_nothing_is_uninitialized`, `fit_past_left_fits_right`, `take_of_sum_is_two_takes`, `exact_windows_join`, `exact_window_then_blank_is_exact`, `exact_window_holds_at_equal_bounds`, `part_and_blank_fill_room`, `cells_are_exact_window`, `niche_value_is_exact_window`, `value_is_exact_window`, `read_and_padded_bytes_are_serialize` and `read_and_padded_bytes_are_to_bytes`; `bytes_of`, `value_at`, `value_at_of_bytes_is_itself`, `bytes_of_value_at_is_itself`, `address_of_bytes_is_address`, `bytes_keep_alignment`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninitialized`; `copy_bytes`, `numbers`, `length_of_numbers_is_length`; the steps of a proof of `Valid`, `from_numbers`, `bytes_from_numbers`, `address_as`, `address_as_number`, `address_as_pieces`, `take_commutes_with_numbers`, `slice_commutes_with_numbers`, `numbers_read_as_integer`, `numbers_at_read_as_integer`, `number_at`, `number_at_reads_as_byte`, `pieces_of_retyped_address_are_same`, `retyped_address_is_bounded` and `retyped_smaller_address_keeps_bound`; `freeze_bytes`, `Plain`; an array of a `Plain` type, `same_bytes_hold_for_shorter_count`, `same_bytes_hold_past_prefix`, `same_bytes_hold_at_equal_bounds`, `cells_read_alike_from_same_bytes`, `room_splits_at_middle`, `start_plus_gap_is_end`, `part_fits_in_rest_of_room`, `rest_of_room_splits_at_part`, `part_ending_inside_starts_inside`, `end_is_start_plus_gap`, `offset_moves_past_sum`, `niche_value_reads_alike_from_same_bytes`, `value_reads_alike_from_same_bytes`, `rep_cells_keeps_length`, `first_window_fits_room`, `regrouped_windows_fit_room`, `window_fits_in_rest_of_list`, `equal_gives_at_most`, `numbers_read_as_cells`, `when_sized`, `when_sized_of_yes_is_yes`, `array_of_whole_is_whole`, `all_cells_fit_room`, `read_cells_make_valid_array` and `array_of_plain_is_plain`; `Unaligned`, `unaligned_size_is_size`, `unaligned_alignment_is_one`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `packing_keeps_bytes`, `every_address_is_aligned_for_unaligned` (sections 2.10, 3.5 and 4.6) |
 | `device.lus` | `Device`, `read`, `write`; the moves of the checker `split_device`, `join_device`, `cut_device`, `mend_device`, `as_cell_device` and `as_array_device`, which are definitions (sections 4.2 and 4.6) |
 | `linked_list.lus` | a doubly linked list of `u64`: `LinkedList`, with its allocator and its instance in its type, and `empty`, `deallocate`, `push_front`, `pop_front`, `push_back` and `pop_back`. `previous` and `next` are plain addresses, an `Option(Pointer(Node))` each. The access and the token of the allocator of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
 | `mutex.lus` | a mutex over a flag and a cell. The flag is an atomic cell whose rule makes 0 `.Open` and every other value `.Held`. Its `Cell` is in an `.Atomic` invariant, with what the mutex protects, a token of some type `P`, under the view of the write of 0, while the mutex is free, and a ticket while it is taken. `issued(tickets)`, the `Law` of the tickets, a counter at or below `tickets`; `Tickets(book, tickets, count)`, a `Token` of `count` tickets; `rule`, the rule of the flag; `Guarded`, what a state of the flag guards; `Inside`, the content of the invariant; `Guard`, the `Turn` of the flag with the `In` of the write that took the mutex; `make`, which takes the number of tickets and gives them all; `lock`, a compare and exchange at `.Acquire` in a loop, which takes a ticket and the thread's `Blocking` and gives the `P`, the guard and the `Blocking`; `unlock`, which takes the guard and the `P`, gives the ticket back, and is a store at `.Release`; `cancel`, which takes the whole `Stake`, the whole `Seen` and every ticket, and gives the access to the flag back, with `Equal(state, 0)` and the `P` (section 4.10) |
@@ -14696,7 +14696,7 @@ The pattern for machine operations is always the same: a proof of "no
 overflow" as an erased argument, and a tuple result carrying the equality
 with the mathematical operation. Where the proof is not available, a checked
 variant returns a `Result`, whose `.Error` carries the refutation. The
-externs of `machine.lus` are generic in the sign and the width of their
+externs of `fixed_integers.lus` are generic in the sign and the width of their
 operands, which are keys (section 2.15): each is declared once, finds its
 keys from the type of an operand, and is lowered per sign and width
 (section 5).
@@ -15074,7 +15074,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS1001 | retired | Was "a binding takes the name of a module". A module is a value, and a binding may hide one (section 2.9). |
 | LUS1002 | a path from a root reaches no file | The path, the name that was not found, and the directory that was looked in: "`std` has no `array_list`". A path whose last name is a folder: "a path from a root ends in a file". A file that is there and cannot be read: the file and why. |
 | LUS1003 | modules form a cycle | The modules along the cycle. |
-| LUS1004 | unknown name | The name, where it was looked for, and up to three names that are close to it. `self` outside a function or a `loop`, and `Self` outside a `type`, are unknown there. So is a name of the library that a form of the language stands for, when the run does not have it: the extern of an operator and the fuel of a recursion (the prelude and `machine.lus`), `Pointer` of `memory.lus` for `.pointer` and a write through an index, `List` of the prelude for a list or array literal, and `cast` of the prelude for a token found by a proof of its argument (section 4.6). The error names the form in a note. |
+| LUS1004 | unknown name | The name, where it was looked for, and up to three names that are close to it. `self` outside a function or a `loop`, and `Self` outside a `type`, are unknown there. So is a name of the library that a form of the language stands for, when the run does not have it: the extern of an operator and the fuel of a recursion (the prelude and `fixed_integers.lus`), `Pointer` of `memory.lus` for `.pointer` and a write through an index, `List` of the prelude for a list or array literal, and `cast` of the prelude for a token found by a proof of its argument (section 4.6). The error names the form in a note. |
 | LUS1005 | a name is not pub | The name, its module, and where it is defined. A constructor that its type's module does not export, written where the type is expected: "`.ArrayList` is a constructor of `ArrayList` that `std.array_list` does not export: build it with a function of `std.array_list`". |
 | LUS1006 | a forward declaration has no definition | The name. |
 | LUS1007 | a name is defined twice | The name and the first definition. A name that one pattern binds twice: "give each variable its own name". |
@@ -15114,7 +15114,7 @@ A dump of the core, `lus dump core`, writes every call by its name.
 | LUS2026 | a catch-all that covers one constructor | The catch-all and the constructor: "`_` covers only `.None`; write `.None`", "`other` covers only `.Prepend`; write `.Prepend(_, _) as other`". |
 | LUS2027 | a block has a value, and none is expected here | The expression, and the function or the branch that expects none. The fix is a `;`, or a `-> T` on the function. A binding of a call that has no value: the call, which "has no value". |
 | LUS2028 | a closed computation without `constant` | The subterm: "`crc_step(crc = 255)` depends on nothing: write `constant crc_step(crc = 255)` for the checker to compute it, or give it an input". |
-| LUS2029 | a `constant` is stuck | The head that stopped it, and what it is: "stuck at `input`, a parameter", "stuck at `puts`, an extern with no equation", "stuck at `spin`, which may not end", "stuck at `machine_integer_quotient`, whose divisor is zero": an operation whose operands do not meet what it owes. It is the one error of such an operation: its hole is not reported (section 2.15). The value of a top-level definition is computed by the checker, and one that is stuck is this error: "call it from a function" (section 2.2). So is a call of `memory.static` that is not the value of a top-level definition: "stuck at `static`". |
+| LUS2029 | a `constant` is stuck | The head that stopped it, and what it is: "stuck at `input`, a parameter", "stuck at `puts`, an extern with no equation", "stuck at `spin`, which may not end", "stuck at `fixed_integer_quotient`, whose divisor is zero": an operation whose operands do not meet what it owes. It is the one error of such an operation: its hole is not reported (section 2.15). The value of a top-level definition is computed by the checker, and one that is stuck is this error: "call it from a function" (section 2.2). So is a call of `memory.static` that is not the value of a top-level definition: "stuck at `static`". |
 | LUS2030 | a key or a constant given a term that is not closed | The key and the variable of the program the term mentions: "`n` is a key: give it a constant". For an instance, the instances of that type in scope: "`ord` is a key: give it an instance, `ord = ord.of_u64`". For a binding of type `constant T`, the binding: "`k` is a constant: give it a closed value". |
 | LUS2031 | a declared value that nothing can give | The declaration or the definition, and its type. A declared or top-level value of class `linear` or `tracked`: each mention would be a fresh value used once, from nothing; a module that hands out a resource writes a function. A declared value of class `free` whose type is no `Pointer(T)`: each mention would be a load from a symbol; "declare its address". A declared value of type `Empty`: it would prove anything (section 2.2). |
 | LUS2032 | a binding takes a name already in scope | The name and where it was bound: "`x` already exists: write `mutable x = e`". There is no shadowing (section 2.7). |

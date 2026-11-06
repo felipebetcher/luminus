@@ -257,10 +257,10 @@ table! {
     /// a `Natural`.
     PreludeIntMod: "prelude" "modulo" Global;
     ///
-    /// `MachineIntegerLessOrEqual` of the prelude, the order of `Integer`.
+    /// `FixedIntegerLessOrEqual` of the prelude, the order of `Integer`.
     PreludeIntLe: "prelude" "IntegerLessOrEqual" Global;
     ///
-    /// `MachineIntegerLess` of the prelude, the strict order of `Integer`.
+    /// `FixedIntegerLess` of the prelude, the strict order of `Integer`.
     PreludeIntLt: "prelude" "IntegerLess" Global;
     ///
     /// `Unit` of the prelude, the type of what gives no value.
@@ -549,121 +549,121 @@ table! {
     ///
     /// `Lexicographic.LexicographicSecond`: the first measure stays and the second goes down.
     PreludeLexCtorSecond: "prelude" "LexicographicSecond" Ctor(PreludeLex);
-    // `machine.lus`
+    // `fixed_integers.lus`
     ///
-    /// `MachineInteger` of `machine.lus`, the one declared former of the integer
+    /// `FixedInteger` of `fixed_integers.lus`, the one declared former of the integer
     /// types: injective, as every declared former is (`lang.md` 2.11 and
     /// 3.4).
-    MachineInteger: "machine" "MachineInteger" Global;
+    FixedInteger: "fixed_integers" "FixedInteger" Global;
     ///
-    /// `Sign` of `machine.lus`, the type of the first key of `MachineInteger`.
-    MachineSign: "machine" "Sign" Type;
+    /// `Sign` of `fixed_integers.lus`, the type of the first key of `FixedInteger`.
+    MachineSign: "fixed_integers" "Sign" Type;
     ///
-    /// `Width` of `machine.lus`, the type of the second key of `MachineInteger`.
-    MachineWidth: "machine" "Width" Type;
+    /// `Width` of `fixed_integers.lus`, the type of the second key of `FixedInteger`.
+    MachineWidth: "fixed_integers" "Width" Type;
     ///
-    /// `bits` of `machine.lus`, the number of bits of a `Width`: at a width
+    /// `bits` of `fixed_integers.lus`, the number of bits of a `Width`: at a width
     /// that is not closed, `power_of_two(bits(width))` bounds `natural(x)`
     /// (`lang.md` 3.1).
-    MachineBits: "machine" "bits" Global;
+    MachineBits: "fixed_integers" "bits" Global;
     ///
-    /// `natural` of `machine.lus`, the value of an integer of an unsigned type
+    /// `natural` of `fixed_integers.lus`, the value of an integer of an unsigned type
     /// as a `Natural`. Where the library declares the integer types by their
     /// keys it takes the width first (`lang.md` 2.11).
-    MachineNat: "machine" "natural" Global;
+    MachineNat: "fixed_integers" "natural" Global;
     ///
-    /// `pattern` of `machine.lus`, the bits of an integer as a `Natural`: what
+    /// `pattern` of `fixed_integers.lus`, the bits of an integer as a `Natural`: what
     /// `lane` of a vector that `splat` or `insert` gives is (`lang.md`
     /// 2.10).
-    MachinePattern: "machine" "pattern" Global;
+    MachinePattern: "fixed_integers" "pattern" Global;
     ///
-    /// `equal_naturals_give_equal_unsigned` of `machine.lus`, a lemma that reads an equality of two
+    /// `equal_naturals_give_equal_unsigned` of `fixed_integers.lus`, a lemma that reads an equality of two
     /// `u64` from the equality of their numbers: what `Not(Equal(u64, a, b))`
     /// means to decided arithmetic (`lang.md` 3.1).
-    MachineNatInj: "machine" "equal_naturals_give_equal_unsigned" Global;
+    MachineNatInj: "fixed_integers" "equal_naturals_give_equal_unsigned" Global;
     ///
-    /// `integer_injective` of `machine.lus`, the same for two integers of one type of
+    /// `integer_injective` of `fixed_integers.lus`, the same for two integers of one type of
     /// either sign, from the equality of their values as `Integer`. It takes the
     /// sign and the width before them, and a signed type cites it.
-    MachineIntInj: "machine" "integer_injective" Global;
+    MachineIntInj: "fixed_integers" "integer_injective" Global;
     ///
-    /// `not_differing_unsigned_are_equal_naturals` of `machine.lus`, a lemma that reads `Not(Not(Equal(a,
+    /// `not_differing_unsigned_are_equal_naturals` of `fixed_integers.lus`, a lemma that reads `Not(Not(Equal(a,
     /// b)))` of two values of an unsigned type as the equality of their
     /// numbers: what the `.No` branch of `!=` means to decided arithmetic
     /// (`lang.md` 3.1).
-    MachineNatNotDiffer: "machine" "not_differing_unsigned_are_equal_naturals" Global;
+    MachineNatNotDiffer: "fixed_integers" "not_differing_unsigned_are_equal_naturals" Global;
     ///
-    /// `not_differing_values_are_equal_integers` of `machine.lus`, the same of either sign, as the
+    /// `not_differing_values_are_equal_integers` of `fixed_integers.lus`, the same of either sign, as the
     /// equality of their values as `Integer`. It takes the sign and the width
     /// before them, and a signed type cites it.
-    MachineIntNotDiffer: "machine" "not_differing_values_are_equal_integers" Global;
+    MachineIntNotDiffer: "fixed_integers" "not_differing_values_are_equal_integers" Global;
     ///
-    /// `integer` of `machine.lus`, the value of an integer of either sign as an
+    /// `integer` of `fixed_integers.lus`, the value of an integer of either sign as an
     /// `Integer` (`lang.md` 2.11).
-    MachineInt: "machine" "integer" Global;
+    MachineInt: "fixed_integers" "integer" Global;
     ///
-    /// `natural_operation` of `machine.lus`, what an operation of arithmetic computes
+    /// `natural_operation` of `fixed_integers.lus`, what an operation of arithmetic computes
     /// of two `Natural`: the function its `operation` names (`lang.md` 2.11).
-    MachineNatOp: "machine" "natural_operation" Global;
+    MachineNatOp: "fixed_integers" "natural_operation" Global;
     ///
-    /// `integer_operation` of `machine.lus`, what an operation of arithmetic computes
+    /// `integer_operation` of `fixed_integers.lus`, what an operation of arithmetic computes
     /// of two `Integer`: the function its `operation` names (`lang.md` 2.11).
-    MachineIntOp: "machine" "integer_operation" Global;
+    MachineIntOp: "fixed_integers" "integer_operation" Global;
     ///
-    /// `MachineIntegerLess` and `MachineIntegerLessOrEqual` of `machine.lus`, the claims of `a < b` and of
+    /// `FixedIntegerLess` and `FixedIntegerLessOrEqual` of `fixed_integers.lus`, the claims of `a < b` and of
     /// `a <= b` on two integers of one type (`lang.md` 2.12).
-    MachineLess: "machine" "MachineIntegerLess" Global;
-    MachineLessEqual: "machine" "MachineIntegerLessOrEqual" Global;
-    MachineAddWrap: "machine" "wrapping_sum" Global;
-    MachineSubWrap: "machine" "wrapping_difference" Global;
-    MachineMulWrap: "machine" "wrapping_product" Global;
-    MachineAddChecked: "machine" "checked_sum" Global;
-    MachineSubChecked: "machine" "checked_difference" Global;
-    MachineMulChecked: "machine" "checked_product" Global;
-    MachineDivChecked: "machine" "checked_quotient" Global;
-    MachineRemChecked: "machine" "checked_remainder" Global;
-    MachineShlChecked: "machine" "checked_shift_left" Global;
-    MachineShrChecked: "machine" "checked_shift_right" Global;
-    MachineConvert: "machine" "convert" Global;
-    MachineConvertChecked: "machine" "checked_convert" Global;
-    MachineConvertWrap: "machine" "wrapping_convert" Global;
-    MachineAddExact: "machine" "machine_integer_sum" Global;
-    MachineSubExact: "machine" "machine_integer_difference" Global;
-    MachineMulExact: "machine" "machine_integer_product" Global;
-    MachineDivExact: "machine" "machine_integer_quotient" Global;
-    MachineRemExact: "machine" "machine_integer_remainder" Global;
-    MachineAnd: "machine" "and" Global;
-    MachineOr: "machine" "or" Global;
-    MachineXor: "machine" "xor" Global;
-    MachineShl: "machine" "shift_left" Global;
-    MachineShr: "machine" "shift_right" Global;
-    MachineLt: "machine" "decide_machine_integer_less" Global;
-    MachineLe: "machine" "decide_machine_integer_less_or_equal" Global;
-    MachineEq: "machine" "decide_machine_integer_equal" Global;
-    MachineNe: "machine" "decide_machine_integer_not_equal" Global;
-    MachineNot: "machine" "not" Global;
-    MachinePopcount: "machine" "count_ones" Global;
-    MachineClz: "machine" "count_leading_zeros" Global;
-    MachineCtz: "machine" "count_trailing_zeros" Global;
-    MachineBswap: "machine" "swap_bytes" Global;
-    MachineBitreverse: "machine" "reverse_bits" Global;
-    MachineMin: "machine" "machine_integer_minimum" Global;
-    MachineMax: "machine" "machine_integer_maximum" Global;
-    MachineRotateLeft: "machine" "rotate_left" Global;
-    MachineRotateRight: "machine" "rotate_right" Global;
-    MachineMulWide: "machine" "wide_product" Global;
-    MachineAddCarry: "machine" "sum_with_carry" Global;
-    MachineSubBorrow: "machine" "difference_with_borrow" Global;
+    MachineLess: "fixed_integers" "FixedIntegerLess" Global;
+    MachineLessEqual: "fixed_integers" "FixedIntegerLessOrEqual" Global;
+    MachineAddWrap: "fixed_integers" "wrapping_sum" Global;
+    MachineSubWrap: "fixed_integers" "wrapping_difference" Global;
+    MachineMulWrap: "fixed_integers" "wrapping_product" Global;
+    MachineAddChecked: "fixed_integers" "checked_sum" Global;
+    MachineSubChecked: "fixed_integers" "checked_difference" Global;
+    MachineMulChecked: "fixed_integers" "checked_product" Global;
+    MachineDivChecked: "fixed_integers" "checked_quotient" Global;
+    MachineRemChecked: "fixed_integers" "checked_remainder" Global;
+    MachineShlChecked: "fixed_integers" "checked_shift_left" Global;
+    MachineShrChecked: "fixed_integers" "checked_shift_right" Global;
+    MachineConvert: "fixed_integers" "convert" Global;
+    MachineConvertChecked: "fixed_integers" "checked_convert" Global;
+    MachineConvertWrap: "fixed_integers" "wrapping_convert" Global;
+    MachineAddExact: "fixed_integers" "fixed_integer_sum" Global;
+    MachineSubExact: "fixed_integers" "fixed_integer_difference" Global;
+    MachineMulExact: "fixed_integers" "fixed_integer_product" Global;
+    MachineDivExact: "fixed_integers" "fixed_integer_quotient" Global;
+    MachineRemExact: "fixed_integers" "fixed_integer_remainder" Global;
+    MachineAnd: "fixed_integers" "and" Global;
+    MachineOr: "fixed_integers" "or" Global;
+    MachineXor: "fixed_integers" "xor" Global;
+    MachineShl: "fixed_integers" "shift_left" Global;
+    MachineShr: "fixed_integers" "shift_right" Global;
+    MachineLt: "fixed_integers" "decide_fixed_integer_less" Global;
+    MachineLe: "fixed_integers" "decide_fixed_integer_less_or_equal" Global;
+    MachineEq: "fixed_integers" "decide_fixed_integer_equal" Global;
+    MachineNe: "fixed_integers" "decide_fixed_integer_not_equal" Global;
+    MachineNot: "fixed_integers" "not" Global;
+    MachinePopcount: "fixed_integers" "count_ones" Global;
+    MachineClz: "fixed_integers" "count_leading_zeros" Global;
+    MachineCtz: "fixed_integers" "count_trailing_zeros" Global;
+    MachineBswap: "fixed_integers" "swap_bytes" Global;
+    MachineBitreverse: "fixed_integers" "reverse_bits" Global;
+    MachineMin: "fixed_integers" "fixed_integer_minimum" Global;
+    MachineMax: "fixed_integers" "fixed_integer_maximum" Global;
+    MachineRotateLeft: "fixed_integers" "rotate_left" Global;
+    MachineRotateRight: "fixed_integers" "rotate_right" Global;
+    MachineMulWide: "fixed_integers" "wide_product" Global;
+    MachineAddCarry: "fixed_integers" "sum_with_carry" Global;
+    MachineSubBorrow: "fixed_integers" "difference_with_borrow" Global;
     ///
     /// Its `.Unsigned` constructor.
-    MachineSignCtorUnsigned: "machine" "Unsigned" Ctor(MachineSign);
+    MachineSignCtorUnsigned: "fixed_integers" "Unsigned" Ctor(MachineSign);
     ///
     /// Its `.Signed` constructor.
-    MachineSignCtorSigned: "machine" "Signed" Ctor(MachineSign);
-    MachineWidthCtorW8: "machine" "Bits8" Ctor(MachineWidth);
-    MachineWidthCtorW16: "machine" "Bits16" Ctor(MachineWidth);
-    MachineWidthCtorW32: "machine" "Bits32" Ctor(MachineWidth);
-    MachineWidthCtorW64: "machine" "Bits64" Ctor(MachineWidth);
+    MachineSignCtorSigned: "fixed_integers" "Signed" Ctor(MachineSign);
+    MachineWidthCtorW8: "fixed_integers" "Bits8" Ctor(MachineWidth);
+    MachineWidthCtorW16: "fixed_integers" "Bits16" Ctor(MachineWidth);
+    MachineWidthCtorW32: "fixed_integers" "Bits32" Ctor(MachineWidth);
+    MachineWidthCtorW64: "fixed_integers" "Bits64" Ctor(MachineWidth);
     // `floats.lus`
     ///
     /// `Float` of `floats.lus`, the one declared former of the float types:
@@ -1114,9 +1114,9 @@ table! {
     BytesTagPast: "bytes" "tag_past" Global;
     BytesTagPastLast: "bytes" "tag_past_last" Global;
     ///
-    /// `machine_integer_bytes` of `bytes.lus`, the bytes of an integer: what `rep`
+    /// `fixed_integer_bytes` of `bytes.lus`, the bytes of an integer: what `rep`
     /// gives of one.
-    BytesIntegerBytes: "bytes" "machine_integer_bytes" Global;
+    BytesIntegerBytes: "bytes" "fixed_integer_bytes" Global;
     ///
     /// `digits` of `bytes.lus`, the first bytes of a number, the lowest
     /// first: what `rep` gives of a float, of its bits.
@@ -1373,14 +1373,14 @@ table! {
     /// The instances the table gives at the integer types: each a function
     /// of the sign and the width, so the table fills at open keys too
     /// (`lang.md` 4.7).
-    MachineOrder: "machine" "order_of_machine_integer" Global;
-    MachineDecidableOrder: "machine" "decidable_order_of_machine_integer" Global;
-    MachineDecidableEquality: "machine" "decidable_equality_of_machine_integer" Global;
-    MachineAddition: "machine" "addition_of_machine_integer" Global;
-    MachineSubtraction: "machine" "subtraction_of_machine_integer" Global;
-    MachineMultiplication: "machine" "multiplication_of_machine_integer" Global;
-    MachineDivision: "machine" "division_of_machine_integer" Global;
-    MachineRemainder: "machine" "remainder_of_machine_integer" Global;
+    MachineOrder: "fixed_integers" "order_of_fixed_integer" Global;
+    MachineDecidableOrder: "fixed_integers" "decidable_order_of_fixed_integer" Global;
+    MachineDecidableEquality: "fixed_integers" "decidable_equality_of_fixed_integer" Global;
+    MachineAddition: "fixed_integers" "addition_of_fixed_integer" Global;
+    MachineSubtraction: "fixed_integers" "subtraction_of_fixed_integer" Global;
+    MachineMultiplication: "fixed_integers" "multiplication_of_fixed_integer" Global;
+    MachineDivision: "fixed_integers" "division_of_fixed_integer" Global;
+    MachineRemainder: "fixed_integers" "remainder_of_fixed_integer" Global;
     ///
     /// The instances the table gives at the float types, each a function of
     /// the precision.
@@ -1414,8 +1414,8 @@ table! {
     PreludeMaximum: "prelude" "maximum" Global;
     ///
     /// `natural_minimum` and `natural_maximum` of the prelude, which 3.1
-    /// reads the value of `machine_integer_minimum` and
-    /// `machine_integer_maximum` as at an unsigned type.
+    /// reads the value of `fixed_integer_minimum` and
+    /// `fixed_integer_maximum` as at an unsigned type.
     PreludeNaturalMinimum: "prelude" "natural_minimum" Global;
     PreludeNaturalMaximum: "prelude" "natural_maximum" Global;
     ///
@@ -1430,7 +1430,7 @@ impl Known {
     /// How many names the table has.
     pub const COUNT: usize = Known::ALL.len();
 
-    /// The constructors of `Width` of `machine.lus`, in the order of
+    /// The constructors of `Width` of `fixed_integers.lus`, in the order of
     /// [`Width::ALL`](crate::integer::Width::ALL).
     pub const WIDTHS: [Known; 4] = [
         Known::MachineWidthCtorW8,

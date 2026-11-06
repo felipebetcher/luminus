@@ -25,12 +25,12 @@ const HERE: Origin = Origin(9);
 
 // ---- the fixture -----------------------------------------------------------------
 
-/// `Natural` of the prelude, and the pieces of `machine.lus` the equations
-/// read: `Sign`, `Width`, `MachineInteger`, `Equal`, `Decision`, `Result`, the operations
-/// `less`, `equal`, `machine_integer_sum` and `machine_integer_difference`, known by their slots, and the
+/// `Natural` of the prelude, and the pieces of `fixed_integers.lus` the equations
+/// read: `Sign`, `Width`, `FixedInteger`, `Equal`, `Decision`, `Result`, the operations
+/// `less`, `equal`, `fixed_integer_sum` and `fixed_integer_difference`, known by their slots, and the
 /// decided holes of the proofs the equations of `less` and `equal` give on
 /// literals. The operations take the two keys and the two operands only:
-/// the proofs the library adds to `machine_integer_sum` and `machine_integer_difference` are never
+/// the proofs the library adds to `fixed_integer_sum` and `fixed_integer_difference` are never
 /// read by an equation.
 struct Fx {
     b: Builder,
@@ -41,7 +41,7 @@ struct Fx {
     integer: GlobalId,
     unsigned: CtorId,
     w64: CtorId,
-    /// `external MachineIntegerLess: function (ghost sign, ghost width, a, b) -> Type`.
+    /// `external FixedIntegerLess: function (ghost sign, ghost width, a, b) -> Type`.
     less: GlobalId,
     eq: TypeConId,
     refl: CtorId,
@@ -57,7 +57,7 @@ struct Fx {
     sub: GlobalId,
     /// `external puts: function (x: u64) -> u64;`, which has no equation.
     puts: GlobalId,
-    /// `external lemma: function (x: u64) -> MachineIntegerLess(x, x);`, a proof.
+    /// `external lemma: function (x: u64) -> FixedIntegerLess(x, x);`, a proof.
     lemma: GlobalId,
     /// `external scan: function (input: u64, n: constant u64) -> u64;`.
     scan: GlobalId,
@@ -91,7 +91,7 @@ impl Fx {
         let width_key = b.erased("width", width_ty);
         let many = b.sort_of(SortClass::Many);
         let ty = b.pi(&[sign_key, width_key], many);
-        let integer = b.declare("MachineInteger", ty);
+        let integer = b.declare("FixedInteger", ty);
 
         // extern Not: function (P: Type) -> Type;
         let sort = b.sort();
@@ -138,7 +138,7 @@ impl Fx {
         let error = b.declare_ctor(result, "error", &[reason], &[]);
 
         let builtins = b.signature.builtins_mut();
-        builtins.set(Known::MachineInteger, Found::Global(integer));
+        builtins.set(Known::FixedInteger, Found::Global(integer));
         builtins.set(Known::MachineSign, Found::Type(sign));
         builtins.set(Known::MachineSignCtorUnsigned, Found::Ctor(signs[0]));
         builtins.set(Known::MachineSignCtorSigned, Found::Ctor(signs[1]));
@@ -181,14 +181,14 @@ impl Fx {
         fx
     }
 
-    /// `MachineInteger(sign, width)`.
+    /// `FixedInteger(sign, width)`.
     fn integer_of(&mut self, sign: TermId, width: TermId) -> TermId {
         let head = self.b.global(self.integer);
         self.b.app(head, &[sign, width])
     }
 
     /// The binders of an operation: `0 sign: Sign, 0 width: Width,
-    /// a: MachineInteger(sign, width), b: MachineInteger(sign, width)`.
+    /// a: FixedInteger(sign, width), b: FixedInteger(sign, width)`.
     fn operands(&mut self) -> [Binder; 4] {
         let sign_ty = self.b.type_con(self.sign);
         let sign = self.b.erased("sign", sign_ty);
@@ -203,14 +203,14 @@ impl Fx {
         [sign, width, a, b]
     }
 
-    /// `MachineIntegerLess(sign, width, a, b)` under the binders of an operation.
+    /// `FixedIntegerLess(sign, width, a, b)` under the binders of an operation.
     fn less_under_operands(&mut self) -> TermId {
         let vars = [3, 2, 1, 0].map(|ix| self.b.var(ix));
         let head = self.b.global(self.less);
         self.b.app(head, &vars)
     }
 
-    /// `Equal(MachineInteger(sign, width), a, b)` under the binders of an operation.
+    /// `Equal(FixedInteger(sign, width), a, b)` under the binders of an operation.
     fn equal_under_operands(&mut self) -> TermId {
         let (sign, width) = (self.b.var(3), self.b.var(2));
         let of = self.integer_of(sign, width);
@@ -218,7 +218,7 @@ impl Fx {
         self.eq_of(of, a, b)
     }
 
-    /// `MachineIntegerLess`, the four operations and the decided holes of the proofs of
+    /// `FixedIntegerLess`, the four operations and the decided holes of the proofs of
     /// `less` and `equal`, each of the goal `function (sign, width, a, b) -> G`,
     /// as the elaborator makes them. The kernel types an application of one
     /// by the equation, never by `G`.
@@ -227,7 +227,7 @@ impl Fx {
         let operands = self.operands();
         let sort = self.b.sort();
         let ty = self.b.pi(&operands, sort);
-        self.less = self.b.declare("MachineIntegerLess", ty);
+        self.less = self.b.declare("FixedIntegerLess", ty);
 
         // extern lt: function (ghost sign, ghost width, a, b) -> Dec(Less(sign, width, a, b));
         let operands = self.operands();
@@ -236,15 +236,15 @@ impl Fx {
         let ty = self.b.pi(&operands, decided);
         self.lt = self.b.declare("less", ty);
 
-        // extern eq: function (ghost sign, ghost width, a, b) -> Dec(Eq(MachineInteger(sign, width), a, b));
+        // extern eq: function (ghost sign, ghost width, a, b) -> Dec(Eq(FixedInteger(sign, width), a, b));
         let operands = self.operands();
         let equal = self.equal_under_operands();
         let decided = self.dec_of(equal);
         let ty = self.b.pi(&operands, decided);
         self.equal = self.b.declare("equal", ty);
 
-        // extern machine_integer_sum, machine_integer_difference: function (ghost sign, ghost width, a, b)
-        //     -> (value: MachineInteger(sign, width), 0 same: Eq(MachineInteger(sign, width), value, value));
+        // extern fixed_integer_sum, fixed_integer_difference: function (ghost sign, ghost width, a, b)
+        //     -> (value: FixedInteger(sign, width), 0 same: Eq(FixedInteger(sign, width), value, value));
         // The equation always holds: the kernel builds `.Reflexivity` of it.
         let pair = |fx: &mut Fx, name: &str| {
             let operands = fx.operands();
@@ -260,8 +260,8 @@ impl Fx {
             let ty = fx.b.pi(&operands, result);
             fx.b.declare(name, ty)
         };
-        self.add = pair(self, "machine_integer_sum");
-        self.sub = pair(self, "machine_integer_difference");
+        self.add = pair(self, "fixed_integer_sum");
+        self.sub = pair(self, "fixed_integer_difference");
 
         let lt_yes = self.hole(|fx| fx.less_under_operands());
         let lt_no = self.hole(|fx| {
@@ -345,7 +345,7 @@ impl Fx {
         [self.b.ctor(self.unsigned), self.b.ctor(self.w64)]
     }
 
-    /// `u64`, which is `MachineInteger(.Unsigned, .Bits64)`.
+    /// `u64`, which is `FixedInteger(.Unsigned, .Bits64)`.
     fn word(&mut self) -> TermId {
         let [sign, width] = self.keys();
         self.integer_of(sign, width)
@@ -361,7 +361,7 @@ impl Fx {
         ))
     }
 
-    /// `MachineIntegerLess(.Unsigned, .Bits64, a, b)`.
+    /// `FixedIntegerLess(.Unsigned, .Bits64, a, b)`.
     fn less_of(&mut self, a: TermId, b: TermId) -> TermId {
         let [sign, width] = self.keys();
         let head = self.b.global(self.less);
@@ -503,7 +503,7 @@ fn equality_changes_with_the_equations() {
     let more = fx.call2(fx.lt, 4, 3);
     let info = CheckInfo::default();
     let mut kernel = kernel(&fx.b, &info);
-    // `machine_integer_sum(a = 1, b = 2).value` and `3` are equal by computation.
+    // `fixed_integer_sum(a = 1, b = 2).value` and `3` are equal by computation.
     assert!(convertible(&mut kernel, sum, three));
     // Two calls with the same sum are the same pair.
     assert!(convertible(&mut kernel, one_two, two_one));
@@ -908,13 +908,13 @@ fn typed(fx: &mut Fx, term: TermId) -> Result<(), Refusal> {
     type_of(&mut kernel, &Context::new(), term).map(|_| ())
 }
 
-/// `machine_integer_sum(a = n, b = n).value`, which is `2 * n` on a literal.
+/// `fixed_integer_sum(a = n, b = n).value`, which is `2 * n` on a literal.
 fn twice(fx: &mut Fx, n: TermId) -> TermId {
     let call = fx.op(fx.add, n, n);
     fx.first(call)
 }
 
-/// `constant machine_integer_sum(a = 5, b = 5).value`, carrying the value form `form`.
+/// `constant fixed_integer_sum(a = 5, b = 5).value`, carrying the value form `form`.
 fn const_ten(fx: &mut Fx, form: u64) -> TermId {
     let five = fx.lit(5);
     let written = twice(fx, five);
@@ -1337,7 +1337,7 @@ fn a_match_on_a_proof_of_an_equality_takes_its_only_branch() {
 #[test]
 fn one_step_is_one_reduction() {
     // Each turn of the summing loop calls the loop, runs `less`, takes a
-    // branch, and runs `machine_integer_sum` twice with a projection each: seven steps.
+    // branch, and runs `fixed_integer_sum` twice with a projection each: seven steps.
     // The last turn stops after the first three.
     let turns = 10;
     let steps = 7 * turns + 3;
@@ -1695,7 +1695,7 @@ fn a_const_whose_value_form_is_wrong_is_refused() {
 
 #[test]
 fn a_const_whose_term_is_not_closed_or_is_stuck_is_refused() {
-    // Under [x, k, g]: `constant machine_integer_sum(x, x).value`, `constant machine_integer_sum(g,
+    // Under [x, k, g]: `constant fixed_integer_sum(x, x).value`, `constant fixed_integer_sum(g,
     // g).value`, and `const puts(3)`, each carrying a literal.
     let mut fx = Fx::new();
     for case in 0..3 {
@@ -1727,7 +1727,7 @@ fn a_const_whose_term_is_not_closed_or_is_stuck_is_refused() {
 
 #[test]
 fn a_const_that_carries_no_value_form_is_refused() {
-    // `constant machine_integer_sum(a = 5, b = 5).value` carrying itself.
+    // `constant fixed_integer_sum(a = 5, b = 5).value` carrying itself.
     let mut fx = Fx::new();
     let five = fx.lit(5);
     let written = twice(&mut fx, five);
@@ -1783,7 +1783,7 @@ fn max_through_a_key_of_an_order_is_accepted() {
     // `ghost Type`, and `Decision` asks for one (`lang.md` 4.7).
     let text = &lus_testkit::program!("max_through_a_key_of_an_order_is_accepted");
     assert_eq!(
-        through_the_checker("ord-machine_integer_maximum", text),
+        through_the_checker("ord-fixed_integer_maximum", text),
         Ok(())
     );
 }

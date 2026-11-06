@@ -2,7 +2,7 @@
 // What it shows: `compare ult` gives a Decision, and the `switch` that ends a block
 // takes it apart. Both arms are taken, one call each way.
 // What it stands for: `match a < b { .Yes { ... } .No { ... } }`, the `lt` of
-// machine.lus at `u64`. The proof each constructor holds is erased, so `yes`
+// fixed_integers.lus at `u64`. The proof each constructor holds is erased, so `yes`
 // and `no` take nothing.
 // What it prints: `less`, then `not less`. `puts` adds the line end.
 

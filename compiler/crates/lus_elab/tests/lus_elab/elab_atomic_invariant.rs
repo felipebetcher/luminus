@@ -382,11 +382,11 @@ fn a_tracked_function_takes_an_opened_and_gives_one() {
 /// The codes of one file over the library of `cells/`: the invariant, the
 /// instructions, and a `memory` as far as a local with an address needs it
 /// (the address, the access to its cell, and a function that takes them),
-/// beside the prelude and the machine module of `std/`.
+/// beside the prelude and the fixed integers module of `std/`.
 fn cells(text: &str) -> (Vec<String>, String) {
     let mut files = elab_lib::over(&lus_testkit::suite_dir!().join("cells"), text);
     let std = lus_testkit::repo_root().join("std");
-    for name in ["prelude.lus", "machine.lus"] {
+    for name in ["prelude.lus", "fixed_integers.lus"] {
         files.push((
             format!("lib/{name}"),
             lus_testkit::read_text(&std.join(name)),

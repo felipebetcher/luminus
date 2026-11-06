@@ -587,11 +587,11 @@ public flip = function (b: Bit) -> Bit {
 ";
 
     /// A directory of its own with `text` in `a.lus`, beside an empty
-    /// `prelude` and `machine`, so that it is the root `std`.
+    /// `prelude` and `fixed_integers`, so that it is the root `std`.
     fn written(name: &str, text: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("lus-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        for (file, text) in [("prelude.lus", ""), ("machine.lus", ""), ("a.lus", text)] {
+        for (file, text) in [("prelude.lus", ""), ("fixed_integers.lus", ""), ("a.lus", text)] {
             let path = dir.join(file);
             if let Some(parent) = path.parent() {
                 let _ = std::fs::create_dir_all(parent);

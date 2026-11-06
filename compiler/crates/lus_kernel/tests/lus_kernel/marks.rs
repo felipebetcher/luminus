@@ -55,7 +55,7 @@ struct Fx {
 impl Fx {
     fn new() -> Fx {
         let mut b = Builder::new();
-        // u64 = MachineInteger(.Unsigned, .Bits64), as `machine.lus` has it;
+        // u64 = FixedInteger(.Unsigned, .Bits64), as `fixed_integers.lus` has it;
         // Token = linear type { };
         let u64 = b.integers();
         let token_type = b.declare_type_of("Token", &[], &[], Some(Class::One));

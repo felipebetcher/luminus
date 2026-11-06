@@ -1,5 +1,5 @@
 (Natural, Equal, Objective) = std.prelude;
-(u64, natural_sum) = std.machine;
+(u64, natural_sum) = std.fixed_integers;
 (View, Token, Fact, In, ViewLe, At, at_elimination, at_step) = std.atomic;
 (Inside, family, apply, run, lemma, Sealed, Open) = std.atomic;
 erased = function (x: u64, y: u64) -> u64 {

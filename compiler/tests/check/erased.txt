@@ -218,7 +218,7 @@ std/prelude.lus
   update_same: erased
   update_update: erased
   array_eq: erased
-std/machine.lus
+std/fixed_integers.lus
   Sign: erased
   Width: erased
   bits: erased

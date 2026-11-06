@@ -6,7 +6,7 @@
 //! two values of an integer type, the three comparisons of floats, the order
 //! and the equality of two `Natural`, two `Integer` or two parts, the
 //! equality of two addresses, and `Not` of any of them. Each entry is an
-//! `external` of `machine.lus`, `floats.lus` or `memory.lus`, one
+//! `external` of `fixed_integers.lus`, `floats.lus` or `memory.lus`, one
 //! instruction, or a ghost function by recursion of the prelude or of
 //! `memory.lus`. `Not` of an equality of the machine is the inverse
 //! instruction; `Not` of any other entry takes the decision of what it

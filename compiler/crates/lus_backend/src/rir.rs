@@ -65,20 +65,20 @@ define_id! {
     DeclaredId,
 }
 
-/// A runtime type: a machine integer of one of four widths, a float of one
+/// A runtime type: a fixed integer of one of four widths, a float of one
 /// of two, a vector of integers, a byte of memory, an address, a code
 /// address, or a variant. An integer has a width and no sign: the sign is in
 /// the instruction that reads it (`lang.md` 2.11 and 5). So has a lane of a
 /// vector.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Ty {
-    /// A 64 bit machine integer.
+    /// A 64 bit fixed integer.
     I64,
-    /// A 32 bit machine integer.
+    /// A 32 bit fixed integer.
     I32,
-    /// A 16 bit machine integer.
+    /// A 16 bit fixed integer.
     I16,
-    /// An 8 bit machine integer: a number, and never a piece of an address.
+    /// An 8 bit fixed integer: a number, and never a piece of an address.
     I8,
     /// A binary32 float of IEEE-754, `f32`: its bits are those of an `I32`.
     F32,

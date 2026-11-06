@@ -1,6 +1,6 @@
 // invariant.lus
 // A content that several holders share, each of whom opens it for a moment.
-// prelude.lus and machine.lus are in scope.
+// prelude.lus and fixed_integers.lus are in scope.
 //
 // An invariant holds a content of some type P: tokens and facts, and no bytes.
 // The fact Invariant(name, P, kind, level) says so, and is copied to every

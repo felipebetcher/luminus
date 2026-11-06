@@ -53,7 +53,7 @@ fn wide(constant: BigInt, terms: &[(u32, i64)]) -> Linear {
     )
 }
 
-/// `2^64`, which is `pow2_64` of `machine.lus`.
+/// `2^64`, which is `pow2_64` of `fixed_integers.lus`.
 fn pow2_64() -> BigInt {
     BigInt::from(1u128 << 64)
 }

@@ -323,7 +323,7 @@ pub enum Declared {
 pub fn declared<'r>(cx: &Cx<'r>, id: GlobalId) -> Option<Declared> {
     let builtins = cx.signature().builtins();
     [
-        (builtins.global(Known::MachineInteger), Declared::Integer),
+        (builtins.global(Known::FixedInteger), Declared::Integer),
         (builtins.global(Known::FloatsFloat), Declared::Float),
         (builtins.global(Known::SimdVector), Declared::Vector),
         (builtins.global(Known::PreludeByte), Declared::Byte),
@@ -734,7 +734,7 @@ pub fn rep<'r>(
     }
 }
 
-/// A scalar seen through its layout (`lang.md` 2.10): `machine_integer_bytes` of an
+/// A scalar seen through its layout (`lang.md` 2.10): `fixed_integer_bytes` of an
 /// integer, `digits` of the bits of a float, `digits` of `vector_bits` of
 /// a vector, the one byte of a `Byte`, and `address_rep` of an address
 /// `Pointer(T)`. Any other scalar is stuck.

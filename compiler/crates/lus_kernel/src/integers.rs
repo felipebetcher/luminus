@@ -1,10 +1,10 @@
-//! Machine integers on literals (`lang.md` 2.11, 2.12, 2.15).
+//! Fixed integers on literals (`lang.md` 2.11, 2.12, 2.15).
 //!
 //! A literal of an integer type is its type and its bits. Its value is the
 //! number the bits spell: as they stand on an unsigned type, and in two's
 //! complement on a signed one. `natural` and `integer` of a literal are that value.
 //!
-//! An extern of `machine.lus` that computes, on literals, reduces to the
+//! An extern of `fixed_integers.lus` that computes, on literals, reduces to the
 //! value its equation names. An operation an operator stands for gives its
 //! result with `.Reflexivity`, or one side of a `Decision`. A wrapping form gives the
 //! result modulo `power_of_two` of the width. A checked form gives `.Ok` of what
@@ -61,7 +61,7 @@ pub fn literal_value(ty: IntegerType, bits: u64) -> Value {
     Value::new(ValueKind::Integer(ty, bits))
 }
 
-/// How many bits a width has: `bits(width)` of `machine.lus`.
+/// How many bits a width has: `bits(width)` of `fixed_integers.lus`.
 fn bits_of(width: Width) -> u32 {
     match width {
         Width::W8 => 8,
@@ -784,7 +784,7 @@ fn named_operands<S: Terms>(
 }
 
 /// What a named operation gives of values of `ty`, as the bits of each
-/// integer of its result, read off its statement in `machine.lus` over the
+/// integer of its result, read off its statement in `fixed_integers.lus` over the
 /// pattern of each value: the value modulo `power_of_two` of the width. `None`
 /// where a carry or a borrow is not 0 or 1.
 fn named_results(named: Named, ty: IntegerType, values: &[i128]) -> Option<Vec<u64>> {

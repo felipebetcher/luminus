@@ -1075,10 +1075,10 @@ fn given_values<S: Terms>(
     }))
 }
 
-/// True when `ty` is an integer type, `MachineInteger(sign, width)` (`lang.md`
+/// True when `ty` is an integer type, `FixedInteger(sign, width)` (`lang.md`
 /// 2.11).
 fn is_integer_type<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
-    let Some(integer) = kernel.signature.builtins().global(Known::MachineInteger) else {
+    let Some(integer) = kernel.signature.builtins().global(Known::FixedInteger) else {
         return Ok(false);
     };
     let normal = whnf(kernel, ty)?;

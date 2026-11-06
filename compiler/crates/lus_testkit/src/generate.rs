@@ -350,7 +350,7 @@ fn wrapping(rng: &mut Rng, ty: Int) -> Arith {
     Arith::ALL[rng.index(most)]
 }
 
-/// The three operations on bits, each a function of `machine.lus`.
+/// The three operations on bits, each a function of `fixed_integers.lus`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Bitwise {
     And,

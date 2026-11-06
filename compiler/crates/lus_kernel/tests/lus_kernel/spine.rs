@@ -39,7 +39,7 @@ impl Fixture {
         let n = p.b.binder(Mark::Many, "n", nat);
         let one = p.b.pi(&[n], nat);
         let half = p.b.declare("half", one);
-        // u64 = MachineInteger(.Unsigned, .Bits64), as `machine.lus` has it.
+        // u64 = FixedInteger(.Unsigned, .Bits64), as `fixed_integers.lus` has it.
         let machine = p.b.integers();
         let builtins = p.b.signature.builtins_mut();
         builtins.set(Known::PreludeSub, Found::Global(sub));

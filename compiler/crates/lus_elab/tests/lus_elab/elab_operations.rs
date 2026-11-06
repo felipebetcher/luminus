@@ -1,14 +1,14 @@
 //! The operators at the type of their operands (`lang.md` 2.12): each is
-//! the call of one operation of `machine.lus`, declared once for the eight
+//! the call of one operation of `fixed_integers.lus`, declared once for the eight
 //! integer types, with the sign and the width found from an operand and with
 //! what the operation owes left as holes.
 //!
 //! The library of a test is `compiler/tests/lus_elab/machine_lib/lib/`, two
 //! small files (`lang.md` 2.11 and 2.12). The prelude declares what the
-//! formers of `machine.lus` speak of, and the functions of `Natural` and of
+//! formers of `fixed_integers.lus` speak of, and the functions of `Natural` and of
 //! `Integer` that no test computes are declared with no body. A hole reads
-//! each by its name. The machine module writes the formers and the fourteen
-//! operations as `machine.lus` does.
+//! each by its name. The fixed integers module writes the formers and the fourteen
+//! operations as `fixed_integers.lus` does.
 
 use crate::elab_lib;
 use elab_lib::{Out, as_written};
@@ -142,7 +142,7 @@ fn two_operands_of_two_types_are_a_type_error() {
     assert_eq!(width.codes(), vec!["LUS2001"]);
     assert_eq!(
         width.field("expected"),
-        vec!["MachineInteger(Unsigned, Bits8)"]
+        vec!["FixedInteger(Unsigned, Bits8)"]
     );
     assert_eq!(width.field("found"), vec!["u16"]);
     let sign = run(&lus_testkit::program!(
@@ -169,7 +169,7 @@ fn a_sum_of_an_unsigned_type_owes_that_it_is_below_pow2_of_the_width() {
             "a_sum_of_an_unsigned_type_owes_that_it_is_below_pow2_of_the_width_{name}"
         )));
         assert_eq!(codes(&out), none(), "{name}");
-        let call = format!("machine_integer_sum(Unsigned, {width}, a, b, ");
+        let call = format!("fixed_integer_sum(Unsigned, {width}, a, b, ");
         assert!(out.dump.contains(&call), "{name}: {}", out.dump);
         // With no bound in scope the hole fails, and names what is owed.
         let bare = run(&lus_testkit::program!(&format!(
@@ -187,7 +187,7 @@ fn a_difference_of_an_unsigned_type_owes_that_it_is_not_below_zero() {
             "a_difference_of_an_unsigned_type_owes_that_it_is_not_below_zero_{name}"
         )));
         assert_eq!(codes(&out), none(), "{name}");
-        let call = format!("machine_integer_difference(Unsigned, {width}, a, b, ");
+        let call = format!("fixed_integer_difference(Unsigned, {width}, a, b, ");
         assert!(out.dump.contains(&call), "{name}: {}", out.dump);
         let bare = run(&lus_testkit::program!(&format!(
             "a_difference_of_an_unsigned_type_owes_that_it_is_not_below_zero_{name}_2"
@@ -204,7 +204,7 @@ fn a_product_of_an_unsigned_type_owes_that_it_fits() {
             "a_product_of_an_unsigned_type_owes_that_it_fits_{name}"
         )));
         assert_eq!(codes(&out), none(), "{name}");
-        let call = format!("machine_integer_product(Unsigned, {width}, a, b, ");
+        let call = format!("fixed_integer_product(Unsigned, {width}, a, b, ");
         assert!(out.dump.contains(&call), "{name}: {}", out.dump);
     }
 }
@@ -213,8 +213,8 @@ fn a_product_of_an_unsigned_type_owes_that_it_fits() {
 fn a_division_of_an_unsigned_type_owes_that_the_divisor_is_not_zero() {
     for (name, width, _) in unsigned() {
         for (op, operation) in [
-            ("/", "machine_integer_quotient"),
-            ("%", "machine_integer_remainder"),
+            ("/", "fixed_integer_quotient"),
+            ("%", "fixed_integer_remainder"),
         ] {
             // By a literal it is decided.
             let out = run(&lus_testkit::program!(&format!(
@@ -286,8 +286,8 @@ fn a_shift_of_an_unsigned_type_owes_that_the_count_is_below_the_width() {
 fn arithmetic_of_a_signed_type_owes_its_two_bounds_over_int() {
     for (name, width) in signed() {
         for (op, former, operation) in [
-            ("+", "Add", "machine_integer_sum"),
-            ("-", "Sub", "machine_integer_difference"),
+            ("+", "Add", "fixed_integer_sum"),
+            ("-", "Sub", "fixed_integer_difference"),
         ] {
             // With nothing in scope the lower bound, the first of the two,
             // is what fails.
@@ -356,7 +356,7 @@ fn a_division_of_a_signed_type_by_a_literal_is_decided_and_rounds_towards_zero()
     assert_eq!(codes(&out), none());
     assert!(
         out.dump
-            .contains("machine_integer_quotient(Signed, Bits16, a, 2, "),
+            .contains("fixed_integer_quotient(Signed, Bits16, a, 2, "),
         "{}",
         out.dump
     );
@@ -600,7 +600,7 @@ fn an_operation_on_two_literals_is_the_value_its_equation_names() {
     // The keys are written: two literals give none. What arithmetic owes on
     // a signed type is a fact of `Integer`, so the signed cases are the
     // operations that owe nothing.
-    // Each case is an operation of `machine.lus` on two literals, at keys
+    // Each case is an operation of `fixed_integers.lus` on two literals, at keys
     // written out, beside the value its equation names; its second program
     // names 5, which no case gives.
     for case in 1..=13 {
@@ -629,10 +629,10 @@ fn an_operation_whose_result_does_not_fit_has_no_value() {
 
 #[test]
 fn an_operator_whose_operation_the_library_lacks_names_it() {
-    // The library declares `MachineInteger` and no `machine_integer_product`.
+    // The library declares `FixedInteger` and no `fixed_integer_product`.
     let out = as_written(&lus_testkit::program_files!(
         "an_operator_whose_operation_the_library_lacks_names_it"
     ));
     assert_eq!(out.codes(), vec!["LUS1004"]);
-    assert_eq!(out.field("name"), vec!["machine_integer_product"]);
+    assert_eq!(out.field("name"), vec!["fixed_integer_product"]);
 }

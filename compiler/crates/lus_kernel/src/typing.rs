@@ -3959,7 +3959,7 @@ fn match_type<S: Terms>(
 /// the `Pi`. The `Fix` has that `Pi`, except a loop with no binder, which is
 /// its result where it is written (`lang.md` 2.14). An opaque `Fix` stands
 /// only in a definition that may not end (`lang.md` 2.8).
-/// The type of a literal of an integer type: `MachineInteger(sign, width)` at the
+/// The type of a literal of an integer type: `FixedInteger(sign, width)` at the
 /// constructors of its sign and of its width (`lang.md` 2.11). Its bits are
 /// zero above the width, since a literal fits its type (`lang.md` 2.12): one
 /// with a bit above is no literal of that type.
@@ -3983,7 +3983,7 @@ fn integer_type<S: Terms>(
         .position(|width| *width == ty.width)
         .and_then(|at| builtins.ctors(Known::WIDTHS).get(at).copied().flatten());
     let (Some(integer), Some(sign), Some(width)) =
-        (builtins.global(Known::MachineInteger), sign, width)
+        (builtins.global(Known::FixedInteger), sign, width)
     else {
         return Err(kernel.refuse(at, Why::Malformed));
     };

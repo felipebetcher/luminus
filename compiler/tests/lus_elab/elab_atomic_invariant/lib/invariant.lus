@@ -1,4 +1,4 @@
-(u64) = std.machine;
+(u64) = std.fixed_integers;
 public external ThreadId: ghost Type;
 public external Name: ghost Type;
 public Kind = ghost type {

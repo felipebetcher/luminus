@@ -1,5 +1,5 @@
 (Token, Other, Stake, make, make_other, take, both, spend, keep, pass, stake, claim, Pair, take_pair, Holds, take_holds, Sealed, seal, take_sealed, say, open, close, decide, known, claim_next, Deal, stash, settle, unpair, Seat, sit_next, with, swap, hold, Frozen, freeze, peek) = std.tokens;
-(one) = std.machine;
+(one) = std.fixed_integers;
 gone = tracked function (token: Token) {
     take();
     take();

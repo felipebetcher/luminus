@@ -2,10 +2,10 @@
 //! product and a division by a literal, as problems of linear arithmetic
 //! (`lang.md` 3.1), on values built by hand with `lus_core::testing`.
 //!
-//! The fixture declares the names of `prelude.lus` and `machine.lus` that the
+//! The fixture declares the names of `prelude.lus` and `fixed_integers.lus` that the
 //! reading knows. The functions are declared with no body: the reading names
 //! a call by its head and never computes one. `natural` and `integer` take the keys
-//! of the type before the value, as `machine.lus` declares them.
+//! of the type before the value, as `fixed_integers.lus` declares them.
 //!
 //! Every test checks the problem term by term. An unknown of the integer sort
 //! is never below zero, so what is checked first is how a term of type `Integer`
@@ -70,7 +70,7 @@ struct Fixture {
     /// The orders of `Integer`.
     int_le: GlobalId,
     int_lt: GlobalId,
-    /// `MachineIntegerLess(a, b)`, a definition whose body is `MachineIntegerLess(integer(.Signed, .Bits8, a),
+    /// `FixedIntegerLess(a, b)`, a definition whose body is `FixedIntegerLess(integer(.Signed, .Bits8, a),
     /// int(.Signed, .Bits8, b))`.
     less: GlobalId,
 }
@@ -180,7 +180,7 @@ impl Fixture {
         }
         let body = p.call(int_lt, &sides);
         let body = p.b.lam(&[a, b], body);
-        let less = p.b.define("MachineIntegerLess", ty, body);
+        let less = p.b.define("FixedIntegerLess", ty, body);
 
         let builtins = p.b.signature.builtins_mut();
         builtins.set(Known::PreludeInt, Found::Type(int));
@@ -302,12 +302,12 @@ impl Fixture {
         self.p.call(self.le, &[a, b])
     }
 
-    /// `MachineIntegerLessOrEqual(x, y)`.
+    /// `FixedIntegerLessOrEqual(x, y)`.
     fn int_le(&mut self, x: TermId, y: TermId) -> TermId {
         self.p.call(self.int_le, &[x, y])
     }
 
-    /// `MachineIntegerLess(x, y)`.
+    /// `FixedIntegerLess(x, y)`.
     fn int_lt(&mut self, x: TermId, y: TermId) -> TermId {
         self.p.call(self.int_lt, &[x, y])
     }
@@ -331,7 +331,7 @@ impl Fixture {
         self.p.call(self.not, &[prop])
     }
 
-    /// The goal `MachineIntegerLessOrEqual(term, 0)`, whose negation is the one fact
+    /// The goal `FixedIntegerLessOrEqual(term, 0)`, whose negation is the one fact
     /// `term - 1 >= 0`: how a test reads one term of type `Integer` with nothing
     /// else in the problem.
     fn reads_int(&mut self, term: TermId) -> TermId {
@@ -700,7 +700,7 @@ fn an_order_of_int_is_read_through_the_definition_that_gives_it() {
     let goal = f.call(f.less, &[a, b]);
     let (cx, _) = f.take_cx(&region);
     let goal = value(&cx, goal, 2);
-    // `MachineIntegerLess(a, b)` is `MachineIntegerLess(integer(a), integer(b))` after one step.
+    // `FixedIntegerLess(a, b)` is `FixedIntegerLess(integer(a), integer(b))` after one step.
     let Some((strict, _, _)) = ok(int_order(&cx, &goal)) else {
         panic!("the definition was not read as an order of `Integer`");
     };

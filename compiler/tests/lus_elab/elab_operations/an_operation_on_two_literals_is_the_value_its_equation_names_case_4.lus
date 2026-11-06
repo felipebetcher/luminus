@@ -1,1 +1,1 @@
-public same: machine_integer_remainder(a = 7, b = 2, sign = .Unsigned, width = .Bits64).remainder == 1 = .Reflexivity;
+public same: fixed_integer_remainder(a = 7, b = 2, sign = .Unsigned, width = .Bits64).remainder == 1 = .Reflexivity;

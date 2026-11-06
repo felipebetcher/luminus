@@ -454,13 +454,13 @@ later = function (b: Bit) -> Bit { b };
 ";
 
     /// A root `std` of its own: `a.lus`, then `b.lus` and `c.lus`, which
-    /// import it, beside an empty `prelude` and `machine`.
+    /// import it, beside an empty `prelude` and `fixed_integers`.
     fn session_of_two(name: &str) -> (std::path::PathBuf, Session) {
         let dir = std::env::temp_dir().join(format!("lus-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let files = [
             ("prelude.lus", ""),
-            ("machine.lus", ""),
+            ("fixed_integers.lus", ""),
             ("a.lus", BIT),
             ("b.lus", LATER),
             ("c.lus", CYCLE),

@@ -1,7 +1,7 @@
 // prelude.lus
 // Base types and lemmas that every other file assumes.
 //
-// This file and machine.lus are in scope in every file: their `public` names are
+// This file and fixed_integers.lus are in scope in every file: their `public` names are
 // bare, below the file's own names.
 //
 // Every type has a class (lang.md 1.1): `free` is in the program and copied, `linear`

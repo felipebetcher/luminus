@@ -143,10 +143,10 @@
 //! memory, made in a new slot.
 //!
 //! **Integers** (`lang.md` 2.11, 2.12 and 5). Each operation of
-//! `machine.lus` is declared once, generic in the sign and the width of its
+//! `fixed_integers.lus` is declared once, generic in the sign and the width of its
 //! operands, and is one row here, found by its name. Its two keys are
 //! nothing at the call, and their values, closed at every instance, choose
-//! the instruction: `machine_integer_sum` at `.Signed` and `.Bits16` is an add of two
+//! the instruction: `fixed_integer_sum` at `.Signed` and `.Bits16` is an add of two
 //! `i16` marked as one that does not wrap as signed numbers. Each operand is
 //! an integer. The exact forms carry the fact their erased argument proves; the wrapping
 //! forms carry none; a checked form gives the variant of its result type,
@@ -310,7 +310,7 @@ pub enum Row {
     /// `join(R, thread)` of `threads.lus`: `ThreadJoin`, a load of the
     /// result, and `free` of the block.
     ThreadJoin,
-    /// An operation of `machine.lus` on integers of any sign and width.
+    /// An operation of `fixed_integers.lus` on integers of any sign and width.
     Integer(IntegerRow),
     /// An operation of `floats.lus` on floats of either precision.
     Float(FloatOp),
@@ -484,20 +484,20 @@ enum VectorShape {
     },
 }
 
-/// The operations of `machine.lus` that are generic in the sign and the
+/// The operations of `fixed_integers.lus` that are generic in the sign and the
 /// width of their operands (`lang.md` 2.12): each is one instruction, which
 /// its keys choose.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum IntegerRow {
-    /// `machine_integer_sum(a, b)`: an add marked as one that does not wrap.
+    /// `fixed_integer_sum(a, b)`: an add marked as one that does not wrap.
     AddExact,
-    /// `machine_integer_difference(a, b)`: a subtract marked as one that does not wrap.
+    /// `fixed_integer_difference(a, b)`: a subtract marked as one that does not wrap.
     SubExact,
-    /// `machine_integer_product(a, b)`: a multiply marked as one that does not wrap.
+    /// `fixed_integer_product(a, b)`: a multiply marked as one that does not wrap.
     MulExact,
-    /// `machine_integer_quotient(a, b)`: a divide, unsigned or signed.
+    /// `fixed_integer_quotient(a, b)`: a divide, unsigned or signed.
     DivExact,
-    /// `machine_integer_remainder(a, b)`: a remainder, unsigned or signed.
+    /// `fixed_integer_remainder(a, b)`: a remainder, unsigned or signed.
     RemExact,
     /// `and(a, b)`.
     And,
@@ -2739,7 +2739,7 @@ impl<'r> Ask<'_, '_, 'r> {
         Ok(found)
     }
 
-    /// The keys of the call that are a sign or a width of `machine.lus`,
+    /// The keys of the call that are a sign or a width of `fixed_integers.lus`,
     /// each list in the order the call gives them. A key is closed at every
     /// instance (`lang.md` 2.15).
     fn integer_keys(&mut self) -> Result<(Vec<bool>, Vec<Ty>), LowerError> {

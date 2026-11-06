@@ -87,7 +87,7 @@ pub enum Stuck {
     Unbounded(FixId),
     /// An unknown the elaborator did not solve.
     Meta(MetaId),
-    /// An operation of `machine.lus` on literals that what it owes does not
+    /// An operation of `fixed_integers.lus` on literals that what it owes does not
     /// hold of: the result does not fit, the divisor is zero, the count is
     /// not below the width (`lang.md` 2.12). It has no value to compute. Or
     /// a function of the checker's memory whose arguments do not meet what
@@ -1055,7 +1055,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
         }
         let mut found = self.class_by_head_at(ty, &mut Vec::new(), 0)?;
         // A type that names no variable is the same value wherever it is
-        // read, and so is its class: `MachineInteger(Unsigned, Bits64)`, whose head
+        // read, and so is its class: `FixedInteger(Unsigned, Bits64)`, whose head
         // is a `match` on the width, is read once.
         // A meta names its scope, which no depth reaches here, so a type
         // with one is never read as closed.
@@ -1102,7 +1102,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                 Some(Term::TypeCon(id)) => former(id),
                 // A function that gives a type, `NaturalLess`, has the class of the
                 // type its body gives when that body's head says it, whatever
-                // the arguments. One that does not reduce, as `MachineInteger`, has
+                // the arguments. One that does not reduce, as `FixedInteger`, has
                 // the class of the sort its type ends in.
                 Some(Term::Global(id)) => {
                     let decl = signature.global(id).ok_or(CoreError::BadId)?;
@@ -1136,7 +1136,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
                 _ => Ok(None),
             },
             // A `match` has the class its branches share, whichever one it
-            // takes: `MachineInteger(sign, width)` is a word of some width.
+            // takes: `FixedInteger(sign, width)` is a word of some width.
             Term::Match(id) => {
                 let data = store.match_data(id).ok_or(CoreError::BadId)?;
                 let bodies: Vec<TermId> = store
@@ -1721,7 +1721,7 @@ impl<'c, 's, 'r> Run<'c, 's, 'r> {
         .contains(&Some(id))
     }
 
-    /// How many keys an extern of `machine.lus` that computes takes before
+    /// How many keys an extern of `fixed_integers.lus` that computes takes before
     /// its operands (`lang.md` 2.11): the sign and the width of an operation,
     /// of a wrapping form and of a checked form, and those of the source and
     /// of the target of a conversion. Zero for any other global.

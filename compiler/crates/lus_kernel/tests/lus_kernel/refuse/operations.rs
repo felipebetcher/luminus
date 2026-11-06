@@ -1,4 +1,4 @@
-//! Machine integers on literals (`lang.md` 2.11, 2.15): `natural` and `integer` of
+//! Fixed integers on literals (`lang.md` 2.11, 2.15): `natural` and `integer` of
 //! a literal are that literal as a `Natural` and as an `Integer`, the functions of
 //! `Natural` compute in binary on closed numbers, and an operation on two
 //! literals of one type reduces to the value its equation names where the
@@ -42,7 +42,7 @@ fn bits(ty: IntegerType, number: i128) -> u64 {
     (number as u64) & mask
 }
 
-/// The integers of `machine.lus` and the numbers of the prelude they speak
+/// The integers of `fixed_integers.lus` and the numbers of the prelude they speak
 /// of, declared as the library declares them. The functions of `Natural` have
 /// no body: the rules on closed numbers compute them, and nothing else
 /// does.
@@ -101,7 +101,7 @@ impl World {
         let four = fx.b.pi(&[op, w, a, b], nat);
         let bitwise = fx.declare("bitwise", four, None, GlobalKind::Extern, true);
 
-        // extern nat: function (width: Width, x: MachineInteger(.Unsigned, width)) -> Natural;
+        // extern nat: function (width: Width, x: FixedInteger(.Unsigned, width)) -> Natural;
         let width_ty = fx.b.type_con(m.width);
         let width = fx.erased("width", width_ty);
         let unsigned = fx.ctor(m.signs[0]);
@@ -111,7 +111,7 @@ impl World {
         let nat_ty = fx.b.pi(&[width, x], nat);
         let nat_of = fx.declare("natural", nat_ty, None, GlobalKind::Extern, true);
 
-        // extern int: function (sign: Sign, width: Width, x: MachineInteger(sign, width)) -> Integer;
+        // extern int: function (sign: Sign, width: Width, x: FixedInteger(sign, width)) -> Integer;
         let sign_ty = fx.b.type_con(m.sign);
         let sign = fx.erased("sign", sign_ty);
         let sign_var = fx.var(1);
@@ -246,7 +246,7 @@ impl World {
     }
 
     /// The binders of an operation: `0 sign: Sign, 0 width: Width,
-    /// a: MachineInteger(sign, width), b: MachineInteger(sign, width)`.
+    /// a: FixedInteger(sign, width), b: FixedInteger(sign, width)`.
     fn operands(&mut self) -> [Binder; 4] {
         let fx = &mut self.m.fx;
         let sign_ty = fx.b.type_con(self.m.sign);
@@ -262,7 +262,7 @@ impl World {
         [sign, width, a, b]
     }
 
-    /// `(result: MachineInteger(sign, width), same: Equal(result, other))` under
+    /// `(result: FixedInteger(sign, width), same: Equal(result, other))` under
     /// `depth` binders of which the first two are `sign` and `width`.
     /// `other` is the variable that many binders back from `same`: zero is
     /// `result` itself, an equation that always holds.
@@ -646,7 +646,7 @@ fn the_result_is_built_only_when_its_equation_holds() {
         let id = world
             .m
             .fx
-            .declare("machine_integer_sum", ty, None, GlobalKind::Extern, false);
+            .declare("fixed_integer_sum", ty, None, GlobalKind::Extern, false);
         world
             .m
             .fx
@@ -724,12 +724,12 @@ impl Decisions {
         let no = fx.b.declare_ctor(dec, "No", &[refuted], &[]);
 
         // extern Less: function (sign: Sign, width: Width,
-        //     a: MachineInteger(sign, width), b: MachineInteger(sign, width)) -> Type;
+        //     a: FixedInteger(sign, width), b: FixedInteger(sign, width)) -> Type;
         let operands = world.operands();
         let fx = &mut world.m.fx;
         let sort = fx.sort();
         let family = fx.b.pi(&operands, sort);
-        let less = fx.declare("MachineIntegerLess", family, None, GlobalKind::Extern, true);
+        let less = fx.declare("FixedIntegerLess", family, None, GlobalKind::Extern, true);
 
         // extern lt: function (...) -> Dec(Less(sign, width, a, b));
         let vars = [3, 2, 1, 0].map(|ix| fx.var(ix));
@@ -738,7 +738,7 @@ impl Decisions {
         let lt_ty = fx.b.pi(&operands, decided);
         let lt = fx.declare("less", lt_ty, None, GlobalKind::Extern, false);
 
-        // extern eq: function (...) -> Dec(Eq(MachineInteger(sign, width), a, b));
+        // extern eq: function (...) -> Dec(Eq(FixedInteger(sign, width), a, b));
         let (sign, width) = (fx.var(3), fx.var(2));
         let of = fx.call(world.m.integer, &[sign, width]);
         let (a, b) = (fx.var(1), fx.var(0));
@@ -828,7 +828,7 @@ impl Decisions {
         self.world.same(of, found, wanted)
     }
 
-    /// `Equal(MachineInteger(sign, width), a, b)` at `ty`, with the type of the two.
+    /// `Equal(FixedInteger(sign, width), a, b)` at `ty`, with the type of the two.
     fn equal(&mut self, ty: IntegerType, a: i128, b: i128) -> (TermId, TermId) {
         let of = self.world.m.ty(ty);
         let a = self.world.lit(ty, a);

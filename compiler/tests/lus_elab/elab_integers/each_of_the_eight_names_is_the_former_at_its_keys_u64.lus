@@ -1,2 +1,2 @@
-public there = function (x: u64) -> MachineInteger(.Unsigned, .Bits64) { x };
-public back = function (x: MachineInteger(.Unsigned, .Bits64)) -> u64 { x };
+public there = function (x: u64) -> FixedInteger(.Unsigned, .Bits64) { x };
+public back = function (x: FixedInteger(.Unsigned, .Bits64)) -> u64 { x };

@@ -174,7 +174,7 @@ pub fn facts_of(of: &FactsOf<'_>) -> (FunctionFacts, Vec<(usize, Lay)>) {
 
 /// The variable a type says is a power of two: `Equal(natural(x), power_of_two(k))`, either
 /// way round, with `x` a variable. `nat` is the value of an unsigned integer
-/// (`machine.lus`), so `x` has one bit set.
+/// (`fixed_integers.lus`), so `x` has one bit set.
 pub fn power_of_two<'r>(cx: &Cx<'r>, ty: &Value<'r>) -> Option<Lvl> {
     let builtins = cx.signature().builtins();
     let Value::TypeCon(former, args) = ty else {

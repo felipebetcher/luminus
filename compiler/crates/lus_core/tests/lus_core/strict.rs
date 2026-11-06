@@ -19,9 +19,9 @@ use lus_testkit::with_big_stack;
 
 // ---- the fixture -----------------------------------------------------------
 
-/// `Natural` in binary with `natural_sum` and `truncated_difference`, and the pieces of `machine.lus`
+/// `Natural` in binary with `natural_sum` and `truncated_difference`, and the pieces of `fixed_integers.lus`
 /// the equations read: `u64`, `natural`, `NaturalLess`, `Equal`, `Decision`, `Result`, the keys
-/// `Sign` and `Width`, the operations `machine_integer_sum`, `machine_integer_difference`, `less` and
+/// `Sign` and `Width`, the operations `fixed_integer_sum`, `fixed_integer_difference`, `less` and
 /// `equal` and the checked form `checked_sum` (`lang.md` 2.11 and 2.12), and the
 /// decided holes of the proofs their equations give on literals. The
 /// operands are of `u64`: the rules read the literals and never the type of
@@ -65,7 +65,7 @@ impl Fx {
         let two = b.pi(&[a, n], nat);
         let sub = b.declare("sub", two);
 
-        // `Sign`, `Width`, `MachineInteger`, `u64` and `natural` of `machine.lus`.
+        // `Sign`, `Width`, `FixedInteger`, `u64` and `natural` of `fixed_integers.lus`.
         let u64 = b.integers();
         let nat_of = b.nat_of_integers(nat);
         let builtins = *b.signature.builtins();
@@ -270,12 +270,12 @@ impl Fx {
         let binders = self.integers_and_proof(lt);
         let ty = self.pair_type("sum", |fx| fx.on_two(add, 3, 2));
         let ty = self.b.pi(&binders, ty);
-        self.add_exact = self.b.declare("machine_integer_sum", ty);
+        self.add_exact = self.b.declare("fixed_integer_sum", ty);
 
         let binders = self.integers_and_proof(lt);
         let ty = self.pair_type("diff", |fx| fx.on_two(sub, 3, 2));
         let ty = self.b.pi(&binders, ty);
-        self.sub_exact = self.b.declare("machine_integer_difference", ty);
+        self.sub_exact = self.b.declare("fixed_integer_difference", ty);
 
         let binders = self.integers();
         let fact = self.on_two(lt, 1, 0);
@@ -360,14 +360,14 @@ impl Fx {
         self.b.app(head, args)
     }
 
-    /// `left - right`: `machine_integer_difference(.Unsigned, .Bits64, left, right, proof).difference`.
+    /// `left - right`: `fixed_integer_difference(.Unsigned, .Bits64, left, right, proof).difference`.
     fn minus(&mut self, left: TermId, right: TermId) -> TermId {
         let proof = self.proof();
         let call = self.operation(self.sub_exact, left, right, &[proof]);
         self.b.proj(call, 0, "diff")
     }
 
-    /// `left + right`: `machine_integer_sum(.Unsigned, .Bits64, left, right, proof).sum`.
+    /// `left + right`: `fixed_integer_sum(.Unsigned, .Bits64, left, right, proof).sum`.
     fn plus(&mut self, left: TermId, right: TermId) -> TermId {
         let proof = self.proof();
         let call = self.operation(self.add_exact, left, right, &[proof]);
@@ -572,11 +572,11 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
     }
 }
 
-/// The machine integer a run gave, and its steps.
+/// The fixed integer a run gave, and its steps.
 fn number(result: Result<(Value, u64), Stop>) -> (u64, u64) {
     match result {
         Ok((Value::Integer(IntegerType::U64, number), steps)) => (number, steps),
-        Ok((other, _)) => panic!("no machine integer: {other:?}"),
+        Ok((other, _)) => panic!("no fixed integer: {other:?}"),
         Err(stop) => panic!("the run stopped: {stop:?}"),
     }
 }

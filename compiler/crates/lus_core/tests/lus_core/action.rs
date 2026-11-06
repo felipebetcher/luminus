@@ -2,7 +2,7 @@
 //! with `lus_core::testing`.
 //!
 //! The fixture is the one of the four classes: `Heap` is a token, `Thread` a
-//! resource, `u64` bytes and `Fact` a fact. On top of it stand `machine_integer_sum`,
+//! resource, `u64` bytes and `Fact` a fact. On top of it stand `fixed_integer_sum`,
 //! which computes on literals, `successor` and `twice` of `lang.md` 1.3, and a
 //! few functions that take or give a token.
 //!
@@ -41,13 +41,13 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
 /// The fixture of tokens with what the rule is about.
 struct World {
     t: Tokens,
-    /// `external machine_integer_sum: function (ghost sign: Sign, ghost width: Width, a: u64, b:
+    /// `external fixed_integer_sum: function (ghost sign: Sign, ghost width: Width, a: u64, b:
     /// u64) -> (sum: u64, same: Eq(u64, sum, sum))`, the operation of `+`,
     /// which computes on literals (`lang.md` 2.12 and 2.15).
     add_exact: GlobalId,
     /// `.Unsigned` and `.Bits64`, the keys of `u64`.
     keys: [CtorId; 2],
-    /// `successor = function (x: u64) -> u64 { pair = machine_integer_sum(.Unsigned, .Bits64,
+    /// `successor = function (x: u64) -> u64 { pair = fixed_integer_sum(.Unsigned, .Bits64,
     /// x, 1); pair.sum }`, no action.
     succ: GlobalId,
     /// `twice = function (f: function (x: u64) -> u64, n: u64) -> u64 {
@@ -103,14 +103,14 @@ impl World {
         let same = t.b.written(Written::None, "same", equation);
         let result = t.b.tuple_ty(&[sum, same]);
         let ty = t.b.pi(&[sign_binder, width_binder, a, b], result);
-        let add_exact = t.b.declare("machine_integer_sum", ty);
+        let add_exact = t.b.declare("fixed_integer_sum", ty);
         t.b.signature
             .builtins_mut()
             .set(Operation::Add.known(), Found::Global(add_exact));
 
         let x = t.b.written(Written::None, "x", t.u64_ty);
         let ty = t.b.pi(&[x], t.u64_ty);
-        // A field is read off a name: pair = machine_integer_sum(.Unsigned, .Bits64, x,
+        // A field is read off a name: pair = fixed_integer_sum(.Unsigned, .Bits64, x,
         // 1); pair.sum.
         let (sign_key, width_key) = (t.b.ctor(unsigned), t.b.ctor(w64));
         let arg = t.b.var(0);
@@ -749,7 +749,7 @@ fn twice_of_a_known_function_reduces_in_a_type() {
 }
 
 /// A lambda is a code address that is closed: `twice(function (x) {
-/// machine_integer_sum(.Unsigned, .Bits64, x, 1).sum }, 1)` is `3` too.
+/// fixed_integer_sum(.Unsigned, .Bits64, x, 1).sum }, 1)` is `3` too.
 #[test]
 fn twice_of_a_lambda_that_runs_no_action_reduces() {
     let region = Region::new();

@@ -4,7 +4,7 @@
 // The marker is on the scrutinee.
 
 (Host, puts) = std.effects;
-(u64) = std.machine;
+(u64) = std.fixed_integers;
 
 id = function (x: u64) -> u64 { x };
 

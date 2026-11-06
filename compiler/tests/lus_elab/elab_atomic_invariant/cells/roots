@@ -1,3 +1,3 @@
-# harness: lib/prelude.lus and lib/machine.lus are the files of std/, which the
+# harness: lib/prelude.lus and lib/fixed_integers.lus are the files of std/, which the
 # harness: puts beside the files of lib/.
 std=lib

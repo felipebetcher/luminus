@@ -2,7 +2,7 @@
 //! arithmetic (`lang.md` 3.1), on values built by hand with
 //! `lus_core::testing`.
 //!
-//! The fixture declares the pieces of `prelude.lus` and `machine.lus` that
+//! The fixture declares the pieces of `prelude.lus` and `fixed_integers.lus` that
 //! the reading is about, with the bodies the library really writes, so that a
 //! test sees what the checker sees: `NaturalLess` and `Not` are definitions, `NaturalLessOrEqual`,
 //! `truncated_difference` and `half` are recursive functions, and `natural` is an axiom.
@@ -28,7 +28,7 @@ use lus_core::value::{Elim, Env, Head, Spine, Value};
 
 // ---- the fixture ------------------------------------------------------------
 
-/// The names of `prelude.lus` and `machine.lus` that decided arithmetic reads,
+/// The names of `prelude.lus` and `fixed_integers.lus` that decided arithmetic reads,
 /// declared the way those files declare them.
 struct Fixture {
     /// What made them. A test writes its terms with it.
@@ -37,7 +37,7 @@ struct Fixture {
     sub: GlobalId,
     /// `half` of the prelude.
     half: GlobalId,
-    /// `natural` of `machine.lus`, an axiom from an unsigned integer to `Natural`.
+    /// `natural` of `fixed_integers.lus`, an axiom from an unsigned integer to `Natural`.
     nat_of: GlobalId,
     /// `pow2_64`, a definition whose body is the literal `2^64`.
     pow2_64: GlobalId,
@@ -76,14 +76,14 @@ impl Fixture {
         let mut p = Prelude::new(true);
         let nat_ty = p.nat_ty;
 
-        // The integers of `machine.lus`.
+        // The integers of `fixed_integers.lus`.
         let u64_global = p.b.integers();
         let u64_ty = p.b.global(u64_global);
 
         let sub = define_sub(&mut p);
         let half = define_half(&mut p);
 
-        // extern nat: function (width: Width, x: MachineInteger(.Unsigned, width)) -> Natural;
+        // extern nat: function (width: Width, x: FixedInteger(.Unsigned, width)) -> Natural;
         let nat_of = p.b.nat_of_integers(nat_ty);
 
         // pow2_64: Natural = 18446744073709551616;

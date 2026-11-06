@@ -67,7 +67,7 @@ pub struct Import {
     /// The first top-level statement a path to the module is written in, or
     /// `None` for one that no path names.
     pub stmt: Option<StmtId>,
-    /// True for `std.prelude` and `std.machine`, whose names are in scope in
+    /// True for `std.prelude` and `std.fixed_integers`, whose names are in scope in
     /// every file. `std.memory`, which a file reaches by an index or another
     /// step of `lang.md` 2.10, has none of its names in scope.
     pub silent: bool,

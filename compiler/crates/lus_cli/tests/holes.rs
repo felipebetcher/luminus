@@ -4,7 +4,7 @@
 //!
 //! A case is a folder with a `main.lus` and what else it needs. The real
 //! `std/` is the second root, so a case writes `Natural` and `NaturalLessOrEqual` and gets the
-//! prelude and `machine` that every program gets.
+//! prelude and `fixed_integers` that every program gets.
 //!
 //! `ok/` holds programs that are right. Each one has to check, and what
 //! `lus dump holes` writes for it - every hole with its goal, its hypotheses

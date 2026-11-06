@@ -1,7 +1,7 @@
 // prelude.lus
 // Base types and lemmas that every other file assumes.
 //
-// This file and machine.lus are in scope in every file: their `public` names are
+// This file and fixed_integers.lus are in scope in every file: their `public` names are
 // bare, below the file's own names.
 //
 // Every type has a class (lang.md 1.1): `free` is in the program and copied, `linear`
@@ -204,7 +204,7 @@ public external NoMask: function (S: Type) -> ghost Type;
 
 // ---- Natural numbers -------------------------------------------------------
 // Natural is the number the checker reasons with. It is of class `ghost`: it only ever
-// appears in erased positions. Machine integers live in machine.lus. It is
+// appears in erased positions. Fixed integers live in fixed_integers.lus. It is
 // declared unary and the checker keeps closed values in binary, so `3` and
 // .Successor(.Successor(.Successor(.Zero))) are the same value.
 //
@@ -301,7 +301,7 @@ remainder_count = function (a: Natural, d: Natural, u: Natural) -> Natural {
 
 // The quotient, rounded down, and the remainder. Both are total: div(a, 0) is
 // 0 and rem(a, 0) is `a`. What divides on the machine owes that the divisor is
-// not zero (machine.lus).
+// not zero (fixed_integers.lus).
 public natural_total_quotient = function (a: Natural, b: Natural) -> Natural {
     match b {
         .Zero { .Zero }
@@ -356,7 +356,7 @@ public bitwise = function (operation: Bitwise, w: Natural, a: Natural, b: Natura
     }
 };
 
-// The lesser and the greater of two numbers, the spec of `machine_integer_minimum` and `machine_integer_maximum` on an
+// The lesser and the greater of two numbers, the spec of `fixed_integer_minimum` and `fixed_integer_maximum` on an
 // unsigned type. Each is a truncated difference, which a hole reads.
 public natural_minimum = function (a: Natural, b: Natural) -> Natural {
     truncated_difference(a, truncated_difference(a, b))
@@ -886,7 +886,7 @@ public common_factor_keeps_quotient_scales_remainder = function (k: Natural, t: 
 
 // ---- Integers --------------------------------------------------------------
 // Integer is the integers of specification, as Natural is the natural numbers: the
-// value of a signed machine integer is an Integer (machine.lus). It is of class
+// value of a signed fixed integer is an Integer (fixed_integers.lus). It is of class
 // `ghost`. .Neg(pred) is the number below zero -(pred + 1), so every integer has
 // one spelling. A literal where an Integer is expected is one of the two: `5` is
 // .NonNeg(5) and `-1` is .Neg(0). The checker keeps closed values in binary.
@@ -1039,7 +1039,7 @@ public modulo = function (x: Integer, m: Natural) -> Natural {
     }
 };
 
-// The lesser and the greater of two integers, the spec of `machine_integer_minimum` and `machine_integer_maximum` on a
+// The lesser and the greater of two integers, the spec of `fixed_integer_minimum` and `fixed_integer_maximum` on a
 // signed type. Of two numbers below zero the lesser has the greater `predecessor`.
 public integer_minimum = function (x: Integer, y: Integer) -> Integer {
     match x {

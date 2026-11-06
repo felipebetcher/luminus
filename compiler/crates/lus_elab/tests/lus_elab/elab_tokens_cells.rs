@@ -4,7 +4,7 @@
 //! literal, and an access found by an address that is proved the one asked.
 //!
 //! Every test runs over one small library, written here under the paths the
-//! checker knows its names by: `std.prelude`, `std.machine`, `std.memory`
+//! checker knows its names by: `std.prelude`, `std.fixed_integers`, `std.memory`
 //! and `std.effects`, each with the declarations of the library that the
 //! programs need, as the library writes them.
 //!

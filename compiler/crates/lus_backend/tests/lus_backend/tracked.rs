@@ -7,7 +7,7 @@
 //! the program either: a value of it is held whole, as its bytes.
 //!
 //! The programs are written in the core with no library under them: `u64`,
-//! as `machine.lus` defines it, a token and `Option` are declared here, so
+//! as `fixed_integers.lus` defines it, a token and `Option` are declared here, so
 //! each test reads the lowering alone. Each root is lowered at its one instance and run by the
 //! interpreter of the runtime IR.
 
@@ -34,7 +34,7 @@ struct Hand {
     b: Builder,
     names: BTreeMap<GlobalId, String>,
     info: CheckInfo,
-    /// `Integer` of `machine.lus`, and the keys of `u64`: `.Unsigned` and
+    /// `Integer` of `fixed_integers.lus`, and the keys of `u64`: `.Unsigned` and
     /// `.Bits64`.
     integer: GlobalId,
     unsigned: CtorId,
@@ -47,7 +47,7 @@ struct Hand {
 
 impl Hand {
     /// `Integer: function (sign: Sign, width: Width) -> free Type`, whose
-    /// `MachineInteger(.Unsigned, .Bits64)` is `u64`, `Token: tracked Type` and
+    /// `FixedInteger(.Unsigned, .Bits64)` is `u64`, `Token: tracked Type` and
     /// `Option = type (T: Type) { None, Some(value: T) }`.
     fn new() -> Hand {
         let mut b = Builder::new();
@@ -62,7 +62,7 @@ impl Hand {
         ];
         let many = b.sort_of(SortClass::Many);
         let former_ty = b.pi(&params, many);
-        let integer = b.declare("MachineInteger", former_ty);
+        let integer = b.declare("FixedInteger", former_ty);
         let tracked = b.sort_of(SortClass::Tracked);
         let token = b.declare("Token", tracked);
         let sort = b.sort();
@@ -77,7 +77,7 @@ impl Hand {
         // qualified name (`lang.md` 5).
         b.signature
             .builtins_mut()
-            .set(Known::MachineInteger, Found::Global(integer));
+            .set(Known::FixedInteger, Found::Global(integer));
         let names = BTreeMap::from([(integer, "machine.Integer".to_string())]);
         Hand {
             b,
@@ -93,7 +93,7 @@ impl Hand {
         }
     }
 
-    /// `u64`, which is `MachineInteger(.Unsigned, .Bits64)`.
+    /// `u64`, which is `FixedInteger(.Unsigned, .Bits64)`.
     fn word(&mut self) -> TermId {
         let head = self.b.global(self.integer);
         let keys = [self.b.ctor(self.unsigned), self.b.ctor(self.w64)];

@@ -1,7 +1,7 @@
 memory = std.memory;
 (Pointer, Part, Access, Allocation, Frozen, Heap, at_cell, at_offset) = std.memory;
 (Event, Host, Text, puts) = std.effects;
-(less) = std.machine;
+(less) = std.fixed_integers;
 public f = function (i: u64, n: u64) -> u64 {
     match i < n {
         .Yes(proof = p) {

@@ -604,8 +604,8 @@ impl Builder {
 
     // ---- declarations ------------------------------------------------------
 
-    /// The integer types as `machine.lus` declares them, with the builtins
-    /// that name them set: `Sign`, `Width`, the former `MachineInteger`, and `u64`
+    /// The integer types as `fixed_integers.lus` declares them, with the builtins
+    /// that name them set: `Sign`, `Width`, the former `FixedInteger`, and `u64`
     /// its definition (`lang.md` 2.11). Gives `u64`.
     pub fn integers(&mut self) -> GlobalId {
         // Sign = ghost type { Unsigned, Signed };
@@ -623,15 +623,15 @@ impl Builder {
         let width_of = self.written(Written::None, "width", width_ty);
         let many = self.sort_of(SortClass::Many);
         let ty = self.pi(&[sign_of, width_of], many);
-        let integer = self.declare("MachineInteger", ty);
-        // u64 = MachineInteger(.Unsigned, .Bits64);
+        let integer = self.declare("FixedInteger", ty);
+        // u64 = FixedInteger(.Unsigned, .Bits64);
         let head = self.global(integer);
         let (key_sign, key_width) = (self.ctor(unsigned), self.ctor(widths[3]));
         let body = self.app(head, &[key_sign, key_width]);
         let many = self.sort_of(SortClass::Many);
         let u64_id = self.define("u64", many, body);
         let builtins = self.signature.builtins_mut();
-        builtins.set(Known::MachineInteger, Found::Global(integer));
+        builtins.set(Known::FixedInteger, Found::Global(integer));
         builtins.set(Known::MachineSign, Found::Type(sign));
         builtins.set(Known::MachineSignCtorUnsigned, Found::Ctor(unsigned));
         builtins.set(Known::MachineSignCtorSigned, Found::Ctor(signed));
@@ -640,14 +640,14 @@ impl Builder {
         u64_id
     }
 
-    /// `natural` as `machine.lus` declares it, after [`Builder::integers`]:
-    /// `external natural: function (width: Width, x: MachineInteger(.Unsigned, width))
+    /// `natural` as `fixed_integers.lus` declares it, after [`Builder::integers`]:
+    /// `external natural: function (width: Width, x: FixedInteger(.Unsigned, width))
     /// -> Natural;`, with `nat` the type of its result. The builtin that names
     /// it is left to the caller.
     pub fn nat_of_integers(&mut self, nat: TermId) -> GlobalId {
         let builtins = *self.signature.builtins();
         let (Some(integer), Some(unsigned), Some(width)) = (
-            builtins.global(Known::MachineInteger),
+            builtins.global(Known::FixedInteger),
             builtins.ctor(Known::MachineSignCtorUnsigned),
             builtins.type_con(Known::MachineWidth),
         ) else {
@@ -664,7 +664,7 @@ impl Builder {
         self.declare("natural", ty)
     }
 
-    /// `natural(.Bits64, x)`: the call of `natural` of `machine.lus` on a `u64`.
+    /// `natural(.Bits64, x)`: the call of `natural` of `fixed_integers.lus` on a `u64`.
     pub fn nat_of(&mut self, nat: GlobalId, x: TermId) -> TermId {
         let Some(w64) = self.signature.builtins().ctor(Known::MachineWidthCtorW64) else {
             panic!("`.Bits64` is declared with the integers");
@@ -1196,7 +1196,7 @@ impl Memory {
 pub struct Tokens {
     /// The builder the declarations live in.
     pub b: Builder,
-    /// `u64 = MachineInteger(.Unsigned, .Bits64)`, of class `free`, as `machine.lus`
+    /// `u64 = FixedInteger(.Unsigned, .Bits64)`, of class `free`, as `fixed_integers.lus`
     /// defines it.
     pub u64: GlobalId,
     /// `u64`, as a term.
@@ -1451,7 +1451,7 @@ impl Binders {
     }
 }
 
-/// The declarations of `prelude.lus`, `machine.lus` and `memory.lus` that
+/// The declarations of `prelude.lus`, `fixed_integers.lus` and `memory.lus` that
 /// the built-in forms of memory are read against (`lang.md` 2.10), each
 /// known to the checker by its name: an address is a `Pointer(T)`, and the right
 /// to use it an `Access(T, at, content, part)`. Every argument is written,
@@ -1459,12 +1459,12 @@ impl Binders {
 pub struct Cells {
     /// The builder the declarations live in.
     pub b: Builder,
-    /// `u64 = MachineInteger(.Unsigned, .Bits64)`, of class `free`, as `machine.lus`
+    /// `u64 = FixedInteger(.Unsigned, .Bits64)`, of class `free`, as `fixed_integers.lus`
     /// defines it over its one declared former.
     pub u64: GlobalId,
     /// `u64`, as a term.
     pub u64_ty: TermId,
-    /// `external MachineInteger: function (sign: Sign, width: Width) -> free Type`.
+    /// `external FixedInteger: function (sign: Sign, width: Width) -> free Type`.
     pub integer: GlobalId,
     /// `Sign = ghost type { Unsigned, Signed }`.
     pub sign: TypeConId,
@@ -1933,7 +1933,7 @@ impl Cells {
             b,
             u64: u64_id,
             u64_ty,
-            integer: known.global(Known::MachineInteger).expect(missing),
+            integer: known.global(Known::FixedInteger).expect(missing),
             sign: known.type_con(Known::MachineSign).expect(missing),
             signs: [
                 known.ctor(Known::MachineSignCtorUnsigned),
