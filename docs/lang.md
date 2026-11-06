@@ -2604,6 +2604,22 @@ T, token: P)`.
   task's state in the content of an invariant, so the state of every async
   function is at the lowest level of section 1.4 (section 4.11). A state
   that keeps one is LUS2006 at the async function.
+- **What a term names is no field.** A value whose type holds a type is no
+  field of a state where a term over the keys, the arguments and what the
+  state keeps names it:
+  - an erased local bound to such a term: the state keeps what the term
+    reads, and the step binds the local again to it where it resumes;
+  - a parameter whose type holds a type: where an async function has one,
+    its state is typed by its arguments, and the step reads that parameter,
+    and every erased one, through them, `arguments.p`;
+  - the arguments of a child where they hold a type and the state names
+    them by a term: the child's state is typed by that term, and the state
+    keeps no equation of them.
+
+  Any other value whose type holds a type, a value the program holds among
+  them, is kept as it is, and is LUS2006. A family is fixed where a
+  function that takes it is compiled (section 5), so a family a step passes
+  to a call is a key of the async function.
 - **The parts of the step.** The code after each `await` is written once,
   as a part of the step that takes what the state keeps and the value of
   the `await`. The step calls it in tail position where it resumes the
@@ -13016,7 +13032,10 @@ state keeps it as any local, at the value the turn passed, and the part
 after the `await` gives it to the loop's part where the turn goes on
 (section 2.5). Arguments that name a cell of the frame, or a value
 that no name and no binding reaches, have no such equation: the result is
-at the slot's arguments. A frame is laid out by
+at the slot's arguments. Arguments that hold a type are no field of the
+state where it names them: the child's state is typed by the term over
+what the state keeps, which is what the parent passed, so the state stays
+at the lowest level (section 2.5). A frame is laid out by
 `Slots`, which no driver reads and no program names, so the slots of
 different machines may share one area, whose size is that of the deepest
 path, with no change to any driver.
