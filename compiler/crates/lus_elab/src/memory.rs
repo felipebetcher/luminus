@@ -5803,6 +5803,11 @@ pub enum Along {
     /// so the token is cast along the equation between the two arrays
     /// (`lang.md` 2.10).
     Cells(TermId),
+    /// The equation between the count a range of an array is held at and
+    /// the count asked, at `Natural`. The content of the range owes its
+    /// length at the count it is read at, so the token is cast along the
+    /// tuple of the count and of that length (`lang.md` 3.2).
+    Count(TermId),
 }
 
 /// Compares one argument that a request fixes with the candidate's, by

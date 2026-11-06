@@ -8010,10 +8010,17 @@ names with the address of each candidate (section 4.6). Two addresses are **the
 same** when `Equal(p, q)` is decided here. Inside an array it is decided with 3.1:
 `at_cell(at, i)` and `at_cell(at, j)` are the same when 3.1 decides `Equal(i, j)`,
 and so for the `from` of an `at_offset`. Its count stands in the type of the
-address, `Pointer(Array(T, count))`, so two ranges are compared at one count: the
-two counts are the same by computation, and a program that names a range a cut
-left writes its count as the cut leaves it, `truncated_difference(truncated_difference(n, k), 1)` for the cells
-after the cell at `k`. An address inside a range of a
+address, `Pointer(Array(T, count))`, so two ranges are compared at one count.
+Where two ranges start at one place of one array, as their written addresses
+say, their counts are the same when 3.1 decides `Equal` of the two, as the
+lengths of two array types are (section 3.4). A range held at one count is then
+the range at the other: the token is cast along the tuple of the count and of
+the proof that the list of its content has that length, so the list stays as
+it is. The two addresses are compared at one of the two counts, with the range
+written by `at_offset` read at the other. So a program names the cells after
+the cell at `k` either `truncated_difference(n, k + 1)` or as the cut leaves
+them, `truncated_difference(truncated_difference(n, k), 1)`, and a mend takes such a range as a
+piece of its cut. An address inside a range of a
 range is brought to an address inside the array by the three laws of addresses
 of `memory.lus` (section 2.10), which the checker states where it cuts. Two
 addresses are **apart** when

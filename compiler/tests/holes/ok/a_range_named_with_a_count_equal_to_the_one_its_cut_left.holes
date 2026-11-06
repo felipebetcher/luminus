@@ -1,0 +1,275 @@
+hole compiler/tests/holes/ok/a_range_named_with_a_count_equal_to_the_one_its_cut_left/main.lus:19:5
+  goal k <= n
+  hypothesis inside: k < n
+  hypothesis the fact `look(at, k = k)` at line 19: length(cells) == n
+  decided
+hole compiler/tests/holes/ok/a_range_named_with_a_count_equal_to_the_one_its_cut_left/main.lus:19:5
+  goal 1 <= truncated_difference(n, k)
+  hypothesis inside: k < n
+  hypothesis the fact `look(at, k = k)` at line 19: length(cells) == n
+  hypothesis the fact `look(at, k = k)` at line 19: length(drop(k, cells)) == truncated_difference(n, k)
+  decided
+hole compiler/tests/holes/ok/a_range_named_with_a_count_equal_to_the_one_its_cut_left/main.lus:19:5
+  goal k < length(cells)
+  hypothesis inside: k < n
+  hypothesis the fact `look(at, k = k)` at line 19: length(cells) == n
+  hypothesis the fact `look(at, k = k)` at line 19: length(drop(k, cells)) == truncated_difference(n, k)
+  hypothesis the fact `look(at, k = k)` at line 19: at_offset(at_offset(at, k), 1) == at_offset(at, k + 1)
+  decided
+hole compiler/tests/holes/ok/a_range_named_with_a_count_equal_to_the_one_its_cut_left/main.lus:19:5
+  goal k < n
+  hypothesis inside: k < n
+  hypothesis the fact `look(at, k = k)` at line 19: length(cells) == n
+  hypothesis the fact `look(at, k = k)` at line 19: length(drop(k, cells)) == truncated_difference(n, k)
+  hypothesis the fact `look(at, k = k)` at line 19: at_offset(at_offset(at, k), 1) == at_offset(at, k + 1)
+  hypothesis the fact `look(at, k = k)` at line 19: at_cell(at_offset(at_offset(at, k), 0), 0) == at_cell(at, k + 0)
+  decided
+hole compiler/tests/holes/ok/a_range_named_with_a_count_equal_to_the_one_its_cut_left/main.lus:18:60
+  goal 1 <= truncated_difference(n, k)
+  hypothesis inside: k < n
+  hypothesis the fact `look(at, k = k)` at line 19: length(cells) == n
+  hypothesis the fact `look(at, k = k)` at line 19: length(drop(k, cells)) == truncated_difference(n, k)
+  hypothesis the fact `look(at, k = k)` at line 19: at_offset(at_offset(at, k), 1) == at_offset(at, k + 1)
+  hypothesis the fact `look(at, k = k)` at line 19: at_cell(at_offset(at_offset(at, k), 0), 0) == at_cell(at, k + 0)
+  hypothesis the fact of the statement at line 18: at_offset(at_offset(at, k), 0) == at_offset(at, k + 0)
+  hypothesis the fact of the statement at line 18: at_offset(at_offset(at, k), 1) == at_offset(at, k + 1)
+  decided
+hole compiler/tests/holes/ok/a_range_named_with_a_count_equal_to_the_one_its_cut_left/main.lus:18:60
+  goal k <= n
+  hypothesis inside: k < n
+  hypothesis the fact `look(at, k = k)` at line 19: length(cells) == n
+  hypothesis the fact `look(at, k = k)` at line 19: length(drop(k, cells)) == truncated_difference(n, k)
+  hypothesis the fact `look(at, k = k)` at line 19: at_offset(at_offset(at, k), 1) == at_offset(at, k + 1)
+  hypothesis the fact `look(at, k = k)` at line 19: at_cell(at_offset(at_offset(at, k), 0), 0) == at_cell(at, k + 0)
+  hypothesis the fact of the statement at line 18: at_offset(at_offset(at, k), 0) == at_offset(at, k + 0)
+  hypothesis the fact of the statement at line 18: at_offset(at_offset(at, k), 1) == at_offset(at, k + 1)
+  decided
+hole compiler/tests/holes/ok/a_range_named_with_a_count_equal_to_the_one_its_cut_left/main.lus:19:5
+  goal length(cells) == n
+  hypothesis inside: k < n
+  hypothesis the fact `look(at, k = k)` at line 19: length(cells) == n
+  hypothesis placed(access).aligned: std.memory.Aligned(Array(u64, n), at)
+  hypothesis placed(access).not_null: natural(std.memory.address(at)) != 0
+  hypothesis placed(access).inside: std.memory.address(at) + std.memory.size(Array(u64, n)) < 18446744073709551616
+  decided
+hole compiler/tests/holes/ok/a_range_named_with_a_count_equal_to_the_one_its_cut_left/main.lus:18:60
+  goal k < length(cells)
+  hypothesis inside: k < n
+  hypothesis the fact `look(at, k = k)` at line 19: length(cells) == n
+  hypothesis the fact `look(at, k = k)` at line 19: length(drop(k, cells)) == truncated_difference(n, k)
+  hypothesis the fact `look(at, k = k)` at line 19: at_offset(at_offset(at'1, k), 1) == at_offset(at'1, k + 1)
+  hypothesis the fact `look(at, k = k)` at line 19: at_cell(at_offset(at_offset(at'1, k), 0), 0) == at_cell(at'1, k + 0)
+  hypothesis the fact of the statement at line 18: at_offset(at_offset(at'1, k), 0) == at_offset(at'1, k + 0)
+  hypothesis the fact of the statement at line 18: at_offset(at_offset(at'1, k), 1) == at_offset(at'1, k + 1)
+  decided
+hole compiler/tests/holes/ok/a_range_named_with_a_count_equal_to_the_one_its_cut_left/main.lus:19:5
+  goal length(drop(k, cells)) == truncated_difference(n, k)
+  hypothesis inside: k < n
+  hypothesis the fact `look(at, k = k)` at line 19: length(cells) == n
+  hypothesis the fact `look(at, k = k)` at line 19: length(drop(k, cells)) == truncated_difference(n, k)
+  hypothesis placed(access).aligned: std.memory.Aligned(Array(u64, n), at)
+  hypothesis placed(access).not_null: natural(std.memory.address(at)) != 0
+  hypothesis placed(access).inside: std.memory.address(at) + std.memory.size(Array(u64, n)) < 18446744073709551616
+  hypothesis placed(at[..k]).aligned: std.memory.Aligned(Array(u64, k), at_offset(at, 0))
+  hypothesis placed(at[..k]).not_null: natural(std.memory.address(at = at_offset(at, 0))) != 0
+  hypothesis placed(at[..k]).inside: std.memory.address(at = at_offset(at, 0)) + std.memory.size(Array(u64, k)) < 18446744073709551616
+  hypothesis placed(at[k..]).aligned: std.memory.Aligned(Array(u64, truncated_difference(n, k)), at_offset(at, k))
+  hypothesis placed(at[k..]).not_null: natural(std.memory.address(at = at_offset(at, k))) != 0
+  hypothesis placed(at[k..]).inside: std.memory.address(at = at_offset(at, k)) + std.memory.size(Array(u64, truncated_difference(n, k))) < 18446744073709551616
+  decided
+hole compiler/tests/holes/ok/a_range_named_with_a_count_equal_to_the_one_its_cut_left/main.lus:19:5
+  goal length(drop(Successor(k), cells)) == truncated_difference(n, k + 1)
+  hypothesis inside: k < n
+  hypothesis the fact `look(at, k = k)` at line 19: length(cells) == n
+  hypothesis the fact `look(at, k = k)` at line 19: length(drop(k, cells)) == truncated_difference(n, k)
+  hypothesis the fact `look(at, k = k)` at line 19: at_offset(at_offset(at, k), 1) == at_offset(at, k + 1)
+  hypothesis the fact `look(at, k = k)` at line 19: at_cell(at_offset(at_offset(at, k), 0), 0) == at_cell(at, k + 0)
+  hypothesis placed(access).aligned: std.memory.Aligned(Array(u64, n), at)
+  hypothesis placed(access).not_null: natural(std.memory.address(at)) != 0
+  hypothesis placed(access).inside: std.memory.address(at) + std.memory.size(Array(u64, n)) < 18446744073709551616
+  hypothesis placed(at[..k]).aligned: std.memory.Aligned(Array(u64, k), at_offset(at, 0))
+  hypothesis placed(at[..k]).not_null: natural(std.memory.address(at = at_offset(at, 0))) != 0
+  hypothesis placed(at[..k]).inside: std.memory.address(at = at_offset(at, 0)) + std.memory.size(Array(u64, k)) < 18446744073709551616
+  hypothesis placed(at[k..]).aligned: std.memory.Aligned(Array(u64, truncated_difference(n, k)), at_offset(at, k))
+  hypothesis placed(at[k..]).not_null: natural(std.memory.address(at = at_offset(at, k))) != 0
+  hypothesis placed(at[k..]).inside: std.memory.address(at = at_offset(at, k)) + std.memory.size(Array(u64, truncated_difference(n, k))) < 18446744073709551616
+  hypothesis placed(at_offset(at, k)[..1]).aligned: std.memory.Aligned(Array(u64, 1), at_offset(at_offset(at, k), 0))
+  hypothesis placed(at_offset(at, k)[..1]).not_null: natural(std.memory.address(at = at_offset(at_offset(at, k), 0))) != 0
+  hypothesis placed(at_offset(at, k)[..1]).inside: std.memory.address(at = at_offset(at_offset(at, k), 0)) + std.memory.size(Array(u64, 1)) < 18446744073709551616
+  hypothesis placed(at_offset(at, k)[1..]).aligned: std.memory.Aligned(Array(u64, truncated_difference(truncated_difference(n, k), 1)), at_offset(at_offset(at, k), 1))
+  hypothesis placed(at_offset(at, k)[1..]).not_null: natural(std.memory.address(at = at_offset(at_offset(at, k), 1))) != 0
+  hypothesis placed(at_offset(at, k)[1..]).inside: std.memory.address(at = at_offset(at_offset(at, k), 1)) + std.memory.size(Array(u64, truncated_difference(truncated_difference(n, k), 1))) < 18446744073709551616
+  hypothesis placed(at[k]).aligned: std.memory.Aligned(u64, at_cell(at_offset(at_offset(at, k), 0), 0))
+  hypothesis placed(at[k]).not_null: natural(std.memory.address(at = at_cell(at_offset(at_offset(at, k), 0), 0))) != 0
+  hypothesis placed(at[k]).inside: std.memory.address(at = at_cell(at_offset(at_offset(at, k), 0), 0)) + std.memory.size(u64) < 18446744073709551616
+  decided
+hole compiler/tests/holes/ok/a_range_named_with_a_count_equal_to_the_one_its_cut_left/main.lus:18:60
+  goal length(Prepend(content_at(cells, k), Nil)) == 1
+  hypothesis inside: k < n
+  hypothesis the fact `look(at, k = k)` at line 19: length(cells) == n
+  hypothesis the fact `look(at, k = k)` at line 19: length(drop(k, cells)) == truncated_difference(n, k)
+  hypothesis the fact `look(at, k = k)` at line 19: at_offset(at_offset(at, k), 1) == at_offset(at, k + 1)
+  hypothesis the fact `look(at, k = k)` at line 19: at_cell(at_offset(at_offset(at, k), 0), 0) == at_cell(at, k + 0)
+  hypothesis the fact of the statement at line 18: at_offset(at_offset(at, k), 0) == at_offset(at, k + 0)
+  hypothesis the fact of the statement at line 18: at_offset(at_offset(at, k), 1) == at_offset(at, k + 1)
+  hypothesis placed(access).aligned: std.memory.Aligned(Array(u64, n), at)
+  hypothesis placed(access).not_null: natural(std.memory.address(at)) != 0
+  hypothesis placed(access).inside: std.memory.address(at) + std.memory.size(Array(u64, n)) < 18446744073709551616
+  hypothesis placed(at[..k]).aligned: std.memory.Aligned(Array(u64, k), at_offset(at, 0))
+  hypothesis placed(at[..k]).not_null: natural(std.memory.address(at = at_offset(at, 0))) != 0
+  hypothesis placed(at[..k]).inside: std.memory.address(at = at_offset(at, 0)) + std.memory.size(Array(u64, k)) < 18446744073709551616
+  hypothesis placed(at[k..]).aligned: std.memory.Aligned(Array(u64, truncated_difference(n, k)), at_offset(at, k))
+  hypothesis placed(at[k..]).not_null: natural(std.memory.address(at = at_offset(at, k))) != 0
+  hypothesis placed(at[k..]).inside: std.memory.address(at = at_offset(at, k)) + std.memory.size(Array(u64, truncated_difference(n, k))) < 18446744073709551616
+  hypothesis placed(at_offset(at, k)[..1]).aligned: std.memory.Aligned(Array(u64, 1), at_offset(at_offset(at, k), 0))
+  hypothesis placed(at_offset(at, k)[..1]).not_null: natural(std.memory.address(at = at_offset(at_offset(at, k), 0))) != 0
+  hypothesis placed(at_offset(at, k)[..1]).inside: std.memory.address(at = at_offset(at_offset(at, k), 0)) + std.memory.size(Array(u64, 1)) < 18446744073709551616
+  hypothesis placed(at_offset(at, k)[1..]).aligned: std.memory.Aligned(Array(u64, truncated_difference(truncated_difference(n, k), 1)), at_offset(at_offset(at, k), 1))
+  hypothesis placed(at_offset(at, k)[1..]).not_null: natural(std.memory.address(at = at_offset(at_offset(at, k), 1))) != 0
+  hypothesis placed(at_offset(at, k)[1..]).inside: std.memory.address(at = at_offset(at_offset(at, k), 1)) + std.memory.size(Array(u64, truncated_difference(truncated_difference(n, k), 1))) < 18446744073709551616
+  hypothesis placed(at[k]).aligned: std.memory.Aligned(u64, at_cell(at_offset(at_offset(at, k), 0), 0))
+  hypothesis placed(at[k]).not_null: natural(std.memory.address(at = at_cell(at_offset(at_offset(at, k), 0), 0))) != 0
+  hypothesis placed(at[k]).inside: std.memory.address(at = at_cell(at_offset(at_offset(at, k), 0), 0)) + std.memory.size(u64) < 18446744073709551616
+  hypothesis placed(look(at, k = k).cell).aligned: std.memory.Aligned(u64, at_cell(at, k))
+  hypothesis placed(look(at, k = k).cell).not_null: natural(std.memory.address(at = at_cell(at, k))) != 0
+  hypothesis placed(look(at, k = k).cell).inside: std.memory.address(at = at_cell(at, k)) + std.memory.size(u64) < 18446744073709551616
+  hypothesis placed(look(at, k = k).rest).aligned: std.memory.Aligned(Array(u64, truncated_difference(n, k + 1)), at_offset(at, k + 1))
+  hypothesis placed(look(at, k = k).rest).not_null: natural(std.memory.address(at = at_offset(at, k + 1))) != 0
+  hypothesis placed(look(at, k = k).rest).inside: std.memory.address(at = at_offset(at, k + 1)) + std.memory.size(Array(u64, truncated_difference(n, k + 1))) < 18446744073709551616
+  decided
+hole compiler/tests/holes/ok/a_range_named_with_a_count_equal_to_the_one_its_cut_left/main.lus:18:60
+  goal length(drop(Successor(k), cells)) == truncated_difference(truncated_difference(n, k), 1)
+  hypothesis inside: k < n
+  hypothesis the fact `look(at, k = k)` at line 19: length(cells) == n
+  hypothesis the fact `look(at, k = k)` at line 19: length(drop(k, cells)) == truncated_difference(n, k)
+  hypothesis the fact `look(at, k = k)` at line 19: at_offset(at_offset(at, k), 1) == at_offset(at, k + 1)
+  hypothesis the fact `look(at, k = k)` at line 19: at_cell(at_offset(at_offset(at, k), 0), 0) == at_cell(at, k + 0)
+  hypothesis the fact of the statement at line 18: at_offset(at_offset(at, k), 0) == at_offset(at, k + 0)
+  hypothesis the fact of the statement at line 18: at_offset(at_offset(at, k), 1) == at_offset(at, k + 1)
+  hypothesis placed(access).aligned: std.memory.Aligned(Array(u64, n), at)
+  hypothesis placed(access).not_null: natural(std.memory.address(at)) != 0
+  hypothesis placed(access).inside: std.memory.address(at) + std.memory.size(Array(u64, n)) < 18446744073709551616
+  hypothesis placed(at[..k]).aligned: std.memory.Aligned(Array(u64, k), at_offset(at, 0))
+  hypothesis placed(at[..k]).not_null: natural(std.memory.address(at = at_offset(at, 0))) != 0
+  hypothesis placed(at[..k]).inside: std.memory.address(at = at_offset(at, 0)) + std.memory.size(Array(u64, k)) < 18446744073709551616
+  hypothesis placed(at[k..]).aligned: std.memory.Aligned(Array(u64, truncated_difference(n, k)), at_offset(at, k))
+  hypothesis placed(at[k..]).not_null: natural(std.memory.address(at = at_offset(at, k))) != 0
+  hypothesis placed(at[k..]).inside: std.memory.address(at = at_offset(at, k)) + std.memory.size(Array(u64, truncated_difference(n, k))) < 18446744073709551616
+  hypothesis placed(at_offset(at, k)[..1]).aligned: std.memory.Aligned(Array(u64, 1), at_offset(at_offset(at, k), 0))
+  hypothesis placed(at_offset(at, k)[..1]).not_null: natural(std.memory.address(at = at_offset(at_offset(at, k), 0))) != 0
+  hypothesis placed(at_offset(at, k)[..1]).inside: std.memory.address(at = at_offset(at_offset(at, k), 0)) + std.memory.size(Array(u64, 1)) < 18446744073709551616
+  hypothesis placed(at_offset(at, k)[1..]).aligned: std.memory.Aligned(Array(u64, truncated_difference(truncated_difference(n, k), 1)), at_offset(at_offset(at, k), 1))
+  hypothesis placed(at_offset(at, k)[1..]).not_null: natural(std.memory.address(at = at_offset(at_offset(at, k), 1))) != 0
+  hypothesis placed(at_offset(at, k)[1..]).inside: std.memory.address(at = at_offset(at_offset(at, k), 1)) + std.memory.size(Array(u64, truncated_difference(truncated_difference(n, k), 1))) < 18446744073709551616
+  hypothesis placed(at[k]).aligned: std.memory.Aligned(u64, at_cell(at_offset(at_offset(at, k), 0), 0))
+  hypothesis placed(at[k]).not_null: natural(std.memory.address(at = at_cell(at_offset(at_offset(at, k), 0), 0))) != 0
+  hypothesis placed(at[k]).inside: std.memory.address(at = at_cell(at_offset(at_offset(at, k), 0), 0)) + std.memory.size(u64) < 18446744073709551616
+  hypothesis placed(look(at, k = k).cell).aligned: std.memory.Aligned(u64, at_cell(at, k))
+  hypothesis placed(look(at, k = k).cell).not_null: natural(std.memory.address(at = at_cell(at, k))) != 0
+  hypothesis placed(look(at, k = k).cell).inside: std.memory.address(at = at_cell(at, k)) + std.memory.size(u64) < 18446744073709551616
+  hypothesis placed(look(at, k = k).rest).aligned: std.memory.Aligned(Array(u64, truncated_difference(n, k + 1)), at_offset(at, k + 1))
+  hypothesis placed(look(at, k = k).rest).not_null: natural(std.memory.address(at = at_offset(at, k + 1))) != 0
+  hypothesis placed(look(at, k = k).rest).inside: std.memory.address(at = at_offset(at, k + 1)) + std.memory.size(Array(u64, truncated_difference(n, k + 1))) < 18446744073709551616
+  decided
+hole compiler/tests/holes/ok/a_range_named_with_a_count_equal_to_the_one_its_cut_left/main.lus:18:60
+  goal length(take(k, cells)) == k
+  hypothesis inside: k < n
+  hypothesis the fact `look(at, k = k)` at line 19: length(cells) == n
+  hypothesis the fact `look(at, k = k)` at line 19: length(drop(k, cells)) == truncated_difference(n, k)
+  hypothesis the fact `look(at, k = k)` at line 19: at_offset(at_offset(at, k), 1) == at_offset(at, k + 1)
+  hypothesis the fact `look(at, k = k)` at line 19: at_cell(at_offset(at_offset(at, k), 0), 0) == at_cell(at, k + 0)
+  hypothesis the fact of the statement at line 18: at_offset(at_offset(at, k), 0) == at_offset(at, k + 0)
+  hypothesis the fact of the statement at line 18: at_offset(at_offset(at, k), 1) == at_offset(at, k + 1)
+  hypothesis placed(access).aligned: std.memory.Aligned(Array(u64, n), at)
+  hypothesis placed(access).not_null: natural(std.memory.address(at)) != 0
+  hypothesis placed(access).inside: std.memory.address(at) + std.memory.size(Array(u64, n)) < 18446744073709551616
+  hypothesis placed(at[..k]).aligned: std.memory.Aligned(Array(u64, k), at_offset(at, 0))
+  hypothesis placed(at[..k]).not_null: natural(std.memory.address(at = at_offset(at, 0))) != 0
+  hypothesis placed(at[..k]).inside: std.memory.address(at = at_offset(at, 0)) + std.memory.size(Array(u64, k)) < 18446744073709551616
+  hypothesis placed(at[k..]).aligned: std.memory.Aligned(Array(u64, truncated_difference(n, k)), at_offset(at, k))
+  hypothesis placed(at[k..]).not_null: natural(std.memory.address(at = at_offset(at, k))) != 0
+  hypothesis placed(at[k..]).inside: std.memory.address(at = at_offset(at, k)) + std.memory.size(Array(u64, truncated_difference(n, k))) < 18446744073709551616
+  hypothesis placed(at_offset(at, k)[..1]).aligned: std.memory.Aligned(Array(u64, 1), at_offset(at_offset(at, k), 0))
+  hypothesis placed(at_offset(at, k)[..1]).not_null: natural(std.memory.address(at = at_offset(at_offset(at, k), 0))) != 0
+  hypothesis placed(at_offset(at, k)[..1]).inside: std.memory.address(at = at_offset(at_offset(at, k), 0)) + std.memory.size(Array(u64, 1)) < 18446744073709551616
+  hypothesis placed(at_offset(at, k)[1..]).aligned: std.memory.Aligned(Array(u64, truncated_difference(truncated_difference(n, k), 1)), at_offset(at_offset(at, k), 1))
+  hypothesis placed(at_offset(at, k)[1..]).not_null: natural(std.memory.address(at = at_offset(at_offset(at, k), 1))) != 0
+  hypothesis placed(at_offset(at, k)[1..]).inside: std.memory.address(at = at_offset(at_offset(at, k), 1)) + std.memory.size(Array(u64, truncated_difference(truncated_difference(n, k), 1))) < 18446744073709551616
+  hypothesis placed(at[k]).aligned: std.memory.Aligned(u64, at_cell(at_offset(at_offset(at, k), 0), 0))
+  hypothesis placed(at[k]).not_null: natural(std.memory.address(at = at_cell(at_offset(at_offset(at, k), 0), 0))) != 0
+  hypothesis placed(at[k]).inside: std.memory.address(at = at_cell(at_offset(at_offset(at, k), 0), 0)) + std.memory.size(u64) < 18446744073709551616
+  hypothesis placed(look(at, k = k).cell).aligned: std.memory.Aligned(u64, at_cell(at, k))
+  hypothesis placed(look(at, k = k).cell).not_null: natural(std.memory.address(at = at_cell(at, k))) != 0
+  hypothesis placed(look(at, k = k).cell).inside: std.memory.address(at = at_cell(at, k)) + std.memory.size(u64) < 18446744073709551616
+  hypothesis placed(look(at, k = k).rest).aligned: std.memory.Aligned(Array(u64, truncated_difference(n, k + 1)), at_offset(at, k + 1))
+  hypothesis placed(look(at, k = k).rest).not_null: natural(std.memory.address(at = at_offset(at, k + 1))) != 0
+  hypothesis placed(look(at, k = k).rest).inside: std.memory.address(at = at_offset(at, k + 1)) + std.memory.size(Array(u64, truncated_difference(n, k + 1))) < 18446744073709551616
+  decided
+hole compiler/tests/holes/ok/a_range_named_with_a_count_equal_to_the_one_its_cut_left/main.lus:18:60
+  goal length(append(Prepend(content_at(cells, k), Nil), drop(Successor(k), cells))) == truncated_difference(n, k)
+  hypothesis inside: k < n
+  hypothesis the fact `look(at, k = k)` at line 19: length(cells) == n
+  hypothesis the fact `look(at, k = k)` at line 19: length(drop(k, cells)) == truncated_difference(n, k)
+  hypothesis the fact `look(at, k = k)` at line 19: at_offset(at_offset(at, k), 1) == at_offset(at, k + 1)
+  hypothesis the fact `look(at, k = k)` at line 19: at_cell(at_offset(at_offset(at, k), 0), 0) == at_cell(at, k + 0)
+  hypothesis the fact of the statement at line 18: at_offset(at_offset(at, k), 0) == at_offset(at, k + 0)
+  hypothesis the fact of the statement at line 18: at_offset(at_offset(at, k), 1) == at_offset(at, k + 1)
+  hypothesis placed(access).aligned: std.memory.Aligned(Array(u64, n), at)
+  hypothesis placed(access).not_null: natural(std.memory.address(at)) != 0
+  hypothesis placed(access).inside: std.memory.address(at) + std.memory.size(Array(u64, n)) < 18446744073709551616
+  hypothesis placed(at[..k]).aligned: std.memory.Aligned(Array(u64, k), at_offset(at, 0))
+  hypothesis placed(at[..k]).not_null: natural(std.memory.address(at = at_offset(at, 0))) != 0
+  hypothesis placed(at[..k]).inside: std.memory.address(at = at_offset(at, 0)) + std.memory.size(Array(u64, k)) < 18446744073709551616
+  hypothesis placed(at[k..]).aligned: std.memory.Aligned(Array(u64, truncated_difference(n, k)), at_offset(at, k))
+  hypothesis placed(at[k..]).not_null: natural(std.memory.address(at = at_offset(at, k))) != 0
+  hypothesis placed(at[k..]).inside: std.memory.address(at = at_offset(at, k)) + std.memory.size(Array(u64, truncated_difference(n, k))) < 18446744073709551616
+  hypothesis placed(at_offset(at, k)[..1]).aligned: std.memory.Aligned(Array(u64, 1), at_offset(at_offset(at, k), 0))
+  hypothesis placed(at_offset(at, k)[..1]).not_null: natural(std.memory.address(at = at_offset(at_offset(at, k), 0))) != 0
+  hypothesis placed(at_offset(at, k)[..1]).inside: std.memory.address(at = at_offset(at_offset(at, k), 0)) + std.memory.size(Array(u64, 1)) < 18446744073709551616
+  hypothesis placed(at_offset(at, k)[1..]).aligned: std.memory.Aligned(Array(u64, truncated_difference(truncated_difference(n, k), 1)), at_offset(at_offset(at, k), 1))
+  hypothesis placed(at_offset(at, k)[1..]).not_null: natural(std.memory.address(at = at_offset(at_offset(at, k), 1))) != 0
+  hypothesis placed(at_offset(at, k)[1..]).inside: std.memory.address(at = at_offset(at_offset(at, k), 1)) + std.memory.size(Array(u64, truncated_difference(truncated_difference(n, k), 1))) < 18446744073709551616
+  hypothesis placed(at[k]).aligned: std.memory.Aligned(u64, at_cell(at_offset(at_offset(at, k), 0), 0))
+  hypothesis placed(at[k]).not_null: natural(std.memory.address(at = at_cell(at_offset(at_offset(at, k), 0), 0))) != 0
+  hypothesis placed(at[k]).inside: std.memory.address(at = at_cell(at_offset(at_offset(at, k), 0), 0)) + std.memory.size(u64) < 18446744073709551616
+  hypothesis placed(look(at, k = k).cell).aligned: std.memory.Aligned(u64, at_cell(at, k))
+  hypothesis placed(look(at, k = k).cell).not_null: natural(std.memory.address(at = at_cell(at, k))) != 0
+  hypothesis placed(look(at, k = k).cell).inside: std.memory.address(at = at_cell(at, k)) + std.memory.size(u64) < 18446744073709551616
+  hypothesis placed(look(at, k = k).rest).aligned: std.memory.Aligned(Array(u64, truncated_difference(n, k + 1)), at_offset(at, k + 1))
+  hypothesis placed(look(at, k = k).rest).not_null: natural(std.memory.address(at = at_offset(at, k + 1))) != 0
+  hypothesis placed(look(at, k = k).rest).inside: std.memory.address(at = at_offset(at, k + 1)) + std.memory.size(Array(u64, truncated_difference(n, k + 1))) < 18446744073709551616
+  decided
+hole compiler/tests/holes/ok/a_range_named_with_a_count_equal_to_the_one_its_cut_left/main.lus:18:60
+  goal length(cells) == n
+  hypothesis inside: k < n
+  hypothesis the fact `look(at, k = k)` at line 19: length(cells) == n
+  hypothesis the fact `look(at, k = k)` at line 19: length(drop(k, cells)) == truncated_difference(n, k)
+  hypothesis the fact `look(at, k = k)` at line 19: at_offset(at_offset(at'2, k), 1) == at_offset(at'2, k + 1)
+  hypothesis the fact `look(at, k = k)` at line 19: at_cell(at_offset(at_offset(at'2, k), 0), 0) == at_cell(at'2, k + 0)
+  hypothesis the fact of the statement at line 18: at_offset(at_offset(at'2, k), 0) == at_offset(at'2, k + 0)
+  hypothesis the fact of the statement at line 18: at_offset(at_offset(at'2, k), 1) == at_offset(at'2, k + 1)
+  hypothesis placed(access).aligned: std.memory.Aligned(Array(u64, n), at'2)
+  hypothesis placed(access).not_null: natural(std.memory.address(at = at'2)) != 0
+  hypothesis placed(access).inside: std.memory.address(at = at'2) + std.memory.size(Array(u64, n)) < 18446744073709551616
+  hypothesis placed(at[..k]).aligned: std.memory.Aligned(Array(u64, k), at_offset(at'2, 0))
+  hypothesis placed(at[..k]).not_null: natural(std.memory.address(at = at_offset(at'2, 0))) != 0
+  hypothesis placed(at[..k]).inside: std.memory.address(at = at_offset(at'2, 0)) + std.memory.size(Array(u64, k)) < 18446744073709551616
+  hypothesis placed(at[k..]).aligned: std.memory.Aligned(Array(u64, truncated_difference(n, k)), at_offset(at'2, k))
+  hypothesis placed(at[k..]).not_null: natural(std.memory.address(at = at_offset(at'2, k))) != 0
+  hypothesis placed(at[k..]).inside: std.memory.address(at = at_offset(at'2, k)) + std.memory.size(Array(u64, truncated_difference(n, k))) < 18446744073709551616
+  hypothesis placed(at_offset(at, k)[..1]).aligned: std.memory.Aligned(Array(u64, 1), at_offset(at_offset(at'2, k), 0))
+  hypothesis placed(at_offset(at, k)[..1]).not_null: natural(std.memory.address(at = at_offset(at_offset(at'2, k), 0))) != 0
+  hypothesis placed(at_offset(at, k)[..1]).inside: std.memory.address(at = at_offset(at_offset(at'2, k), 0)) + std.memory.size(Array(u64, 1)) < 18446744073709551616
+  hypothesis placed(at_offset(at, k)[1..]).aligned: std.memory.Aligned(Array(u64, truncated_difference(truncated_difference(n, k), 1)), at_offset(at_offset(at'2, k), 1))
+  hypothesis placed(at_offset(at, k)[1..]).not_null: natural(std.memory.address(at = at_offset(at_offset(at'2, k), 1))) != 0
+  hypothesis placed(at_offset(at, k)[1..]).inside: std.memory.address(at = at_offset(at_offset(at'2, k), 1)) + std.memory.size(Array(u64, truncated_difference(truncated_difference(n, k), 1))) < 18446744073709551616
+  hypothesis placed(at[k]).aligned: std.memory.Aligned(u64, at_cell(at_offset(at_offset(at'2, k), 0), 0))
+  hypothesis placed(at[k]).not_null: natural(std.memory.address(at = at_cell(at_offset(at_offset(at'2, k), 0), 0))) != 0
+  hypothesis placed(at[k]).inside: std.memory.address(at = at_cell(at_offset(at_offset(at'2, k), 0), 0)) + std.memory.size(u64) < 18446744073709551616
+  hypothesis placed(look(at, k = k).cell).aligned: std.memory.Aligned(u64, at_cell(at'2, k))
+  hypothesis placed(look(at, k = k).cell).not_null: natural(std.memory.address(at = at_cell(at'2, k))) != 0
+  hypothesis placed(look(at, k = k).cell).inside: std.memory.address(at = at_cell(at'2, k)) + std.memory.size(u64) < 18446744073709551616
+  hypothesis placed(look(at, k = k).rest).aligned: std.memory.Aligned(Array(u64, truncated_difference(n, k + 1)), at_offset(at'2, k + 1))
+  hypothesis placed(look(at, k = k).rest).not_null: natural(std.memory.address(at = at_offset(at'2, k + 1))) != 0
+  hypothesis placed(look(at, k = k).rest).inside: std.memory.address(at = at_offset(at'2, k + 1)) + std.memory.size(Array(u64, truncated_difference(n, k + 1))) < 18446744073709551616
+  decided
