@@ -60,7 +60,7 @@ parent = async function () -> u64 {
         }
     };
 
-    (run = counter_run, step = counter_step, sid = counter_sid, first = counter_first, begun = counter_begun, seen = counter_seen, n = counter_n, stake = counter_stake, fact = counter_fact, words = counter_words, ender = counter_ender, waiter = counter_waiter) =
+    (run = counter_run, step = counter_step, sid = counter_sid, first = counter_first, begun = counter_begun, seen = counter_seen, n = counter_n, stake = counter_stake, words = counter_words, fact = counter_fact, ender = counter_ender, waiter = counter_waiter) =
         driver.prepare(fut = counts(to = 4), at = counter, F = counts, arguments = (to = 4), cell = counter_cell);
     .Spawn(key = counter_key, held = counter_promised) = driver.spawn(
         at = counter,
@@ -78,7 +78,7 @@ parent = async function () -> u64 {
     ).await;
     (task = counting) = driver.spawned(at = counter, key = counter_key, held = counter_promised);
 
-    (run = listener_run, step = listener_step, sid = listener_sid, first = listener_first, begun = listener_begun, seen = listener_seen, n = listener_n, stake = listener_stake, fact = listener_fact, words = listener_words, ender = listener_ender, waiter = listener_waiter) =
+    (run = listener_run, step = listener_step, sid = listener_sid, first = listener_first, begun = listener_begun, seen = listener_seen, n = listener_n, stake = listener_stake, words = listener_words, fact = listener_fact, ender = listener_ender, waiter = listener_waiter) =
         driver.prepare(fut = listens(ev, listen = ear), at = listener, F = listens, arguments = (ev, listen = ear), cell = listener_cell);
     .Spawn(key = listener_key, held = listener_promised) = driver.spawn(
         at = listener,
@@ -99,14 +99,14 @@ parent = async function () -> u64 {
     (ring = rung) = ring_bell(ev, ring = bell);
 
     .Join(result = heard, held = listener_back) = driver.join(task = listening, bound = driver.forever).await;
-    driver.ended(at = listener, held = listener_back, joined = driver.join_forever_gives_joined(heard));
+    driver.ended(at = listener, fact = listener_fact, held = listener_back, joined = driver.join_forever_gives_joined(heard));
     (got = (heard = one, listen = ear_back)) = memory.move_out(at = listener.result.pointer);
     (state = after_first_free) = memory.deallocate(at = listener, state = after_listener);
     end_bell(ev, listen = ear_back, ring = rung);
     (state = after_bell_free) = memory.deallocate(at = ev, state = after_first_free);
 
     .Join(result = length_field_counts_items, held = counter_back) = driver.join(task = counting, bound = driver.forever).await;
-    driver.ended(at = counter, held = counter_back, joined = driver.join_forever_gives_joined(length_field_counts_items));
+    driver.ended(at = counter, fact = counter_fact, held = counter_back, joined = driver.join_forever_gives_joined(length_field_counts_items));
     (got = sum) = memory.move_out(at = counter.result.pointer);
     memory.deallocate(at = counter, state = after_bell_free);
     close_heap();

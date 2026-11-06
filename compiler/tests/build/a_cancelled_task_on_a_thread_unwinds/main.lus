@@ -50,7 +50,7 @@ parent = async function () -> u64 {
             0
         }
     };
-    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
+    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, fact = sealed, ender = ender, waiter = waiter) =
         driver.prepare(fut = ticks(), at = child, F = ticks, arguments = .Arguments, cell = cell);
     .Spawn(key, held = promised) =
         driver.spawn(at = child, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
@@ -60,7 +60,7 @@ parent = async function () -> u64 {
     .Cancel(key = again, held = stopping) = driver.cancel(task = running).await;
     (task = stopped) = driver.spawned(at = child, key = again, held = stopping);
     .Join(result = joined, held = back) = driver.join(task = stopped, bound = driver.forever).await;
-    driver.ended(at = child, held = back, joined = driver.join_forever_gives_joined(joined));
+    driver.ended(at = child, fact = sealed, held = back, joined = driver.join_forever_gives_joined(joined));
     (got = why) = memory.move_out(at = child.result.pointer);
     memory.deallocate(at = child, state = after);
     close_heap();

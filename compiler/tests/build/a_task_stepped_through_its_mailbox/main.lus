@@ -145,7 +145,7 @@ by_hand = function (
     .Some(value = (at = child, access = cell)) = memory.allocate(T = TaskCell(naps, times)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    (run, step, host = forked, sid = sid, first = w, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter) =
+    (run, step, host = forked, sid = sid, first = w, begun = begun, seen = seen, n = n, stake = whole, words = words, fact = record, ender = ender, waiter = waiter) =
         driver.prepare(fut = .Future(arguments = times, same = .Reflexivity), at = child, F = naps, arguments = times, cell = cell);
     head = child.header.pointer;
     (saw = saw) = atomic.whole_seen(at = head.link.pointer, cell = begun, seen = seen);
@@ -156,8 +156,10 @@ by_hand = function (
     // the caller's; the Host set aside is the one a spawn would use.
     (host = driving, child = spare) = fork_host(host = forked);
     (aside = mine) = set_aside(host = spare);
-    // The first wake: the task asks its first sleep.
-    .Ok(value = (stepped = one)) = step(at = word, woken = .First(saw = saw, stake = whole), same = .Reflexivity, thread = thread) else {
+    // The first wake: the task asks its first sleep, with the driver's half
+    // of the task's mirror, which the words carry.
+    .Words(fresh = fresh_half) = words;
+    .Ok(value = (stepped = one)) = step(at = word, woken = .First(saw = saw, stake = whole, fresh = fresh_half), same = .Reflexivity, thread = thread) else {
         .Error(reason) { .Error(reason) }
     };
     .WaitSleep(box, operation = operation, bound = bound, access = asked, parking = .Parking(s = s, wake = wake, fill = fill, answer = a1, half = h1, ticket = t1, m = m, parked = p1, stake = k1)) = one else {
@@ -198,11 +200,10 @@ by_hand = function (
     (host = spared) = take_back(aside = back2);
     (host = again) = join_host(host = performed2, child = spared);
     driver.finish(word = head.waiter.pointer, ender = ender, task = ended_task);
-    .Words = words;
     (link = laid) = driver.no_thread(head, link = link);
     (result = joined, held = back) = driver.join_ended(place = head, here = .Reflexivity, held = .Promised(link = laid, waiter = waiter));
     .Ok(value = met) = joined else { .Error { .Error(reason = exit(status = 1)) } };
-    driver.ended(at = child, held = back, joined = met, host = again);
+    driver.ended(at = child, fact = record, held = back, joined = met, host = again);
     (got) = memory.move_out(at = child.result.pointer);
     memory.deallocate(at = child);
     .Ok(value = (got))

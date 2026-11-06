@@ -47,25 +47,25 @@ root = async function () -> u64 {
         }
     };
     close_heap(heap = after_b);
-    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
+    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, fact = sealed, ender = ender, waiter = waiter) =
         driver.prepare(fut = busy(x = 3), at = a, F = busy, arguments = (x = 3), cell = a_access);
     .Spawn(key, held = promised) = driver.spawn(at = a, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
     (task = task_a) = driver.spawned(at = a, key, held = promised);
     .Room(space = full) = driver.room().await;
     say(space = full);
-    (run = run_b, step = step_b, sid = sid_b, first = first_b, begun = begun_b, seen = seen_b, n = n_b, stake = whole_b, fact = sealed_b, words = words_b, ender = ender_b, waiter = waiter_b) =
+    (run = run_b, step = step_b, sid = sid_b, first = first_b, begun = begun_b, seen = seen_b, n = n_b, stake = whole_b, words = words_b, fact = sealed_b, ender = ender_b, waiter = waiter_b) =
         driver.prepare(fut = busy(x = 5), at = b, F = busy, arguments = (x = 5), cell = b_access);
     .Spawn(key = key_b, held = promised_b) = driver.spawn(at = b, run = run_b, step = step_b, sid = sid_b, first = first_b, begun = begun_b, seen = seen_b, n = n_b, stake = whole_b, words = words_b, ender = ender_b, waiter = waiter_b).await;
     (task = task_b) = driver.spawned(at = b, key = key_b, held = promised_b);
     puts(text = "the second task has a seat");
     .Join(result = joined_a, held = back_a) = driver.join(task = task_a, bound = driver.forever).await;
-    driver.ended(at = a, held = back_a, joined = driver.join_forever_gives_joined(joined_a));
+    driver.ended(at = a, fact = sealed, held = back_a, joined = driver.join_forever_gives_joined(joined_a));
     (got = got_a) = memory.move_out(at = a.result.pointer);
     open_heap();
     memory.deallocate(at = a, allocation = a_owned);
     close_heap();
     .Join(result = joined_b, held = back_b) = driver.join(task = task_b, bound = driver.forever).await;
-    driver.ended(at = b, held = back_b, joined = driver.join_forever_gives_joined(joined_b));
+    driver.ended(at = b, fact = sealed_b, held = back_b, joined = driver.join_forever_gives_joined(joined_b));
     (got = got_b) = memory.move_out(at = b.result.pointer);
     open_heap();
     memory.deallocate(at = b, allocation = b_owned);

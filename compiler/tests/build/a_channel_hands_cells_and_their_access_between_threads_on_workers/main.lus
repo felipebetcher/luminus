@@ -176,13 +176,13 @@ start = async function () -> u64 {
             0
         }
         .Some(value = (at = child, access = cell, allocation = owned)) {
-            (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
+            (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, fact = sealed, ender = ender, waiter = waiter) =
                 driver.prepare(fut = produce(at = ch, names = names, sender = sender, space = space), at = child, F = produce, arguments = (at = ch, names = names, sender = sender, space = space), cell = cell);
             .Spawn(key, held = promised) = driver.spawn(at = child, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
             (task) = driver.spawned(at = child, key, held = promised);
             (sum = total, drained = drained, items = items_back) = receive(at = ch, names = names, receiver = receiver, items = items).await;
             .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
-            driver.ended(at = child, held = back, joined = driver.join_forever_gives_joined(joined));
+            driver.ended(at = child, fact = sealed, held = back, joined = driver.join_forever_gives_joined(joined));
             (got = (sent, closed = shut, space = space_back)) = memory.move_out(at = child.result.pointer);
             channel.end(at = ch, closed = shut, drained = drained, space = space_back, items = items_back);
             open_heap();

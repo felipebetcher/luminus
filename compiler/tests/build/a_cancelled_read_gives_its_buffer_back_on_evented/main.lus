@@ -118,7 +118,7 @@ both = async function (
         }
     };
     (access = whole, kept = kept) = place_of(at = cell, access = empty);
-    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = stake, fact = fact, words = words, ender = ender, waiter = waiter) =
+    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = stake, words = words, fact = fact, ender = ender, waiter = waiter) =
         driver.prepare(fut = reads(socket, buffer, cells = cells, lent = access, filled_before = full), at = cell, F = reads, arguments = (socket, buffer, cells = cells, lent = access, filled_before = full), cell = whole);
     .Spawn(key, held = held) = driver.spawn(at = cell, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = stake, words = words, ender = ender, waiter = waiter).await;
     (task = reading) = driver.spawned(at = cell, key, held = held);
@@ -128,7 +128,7 @@ both = async function (
     (task = stopped) = driver.spawned(at = cell, key = again, held = stopping);
     .Placed(aligned = lined) = kept;
     .Join(result = joined, held = back) = driver.join(task = stopped, bound = driver.forever).await;
-    driver.ended(at = cell, held = back, joined = driver.join_forever_gives_joined(joined));
+    driver.ended(at = cell, fact = fact, held = back, joined = driver.join_forever_gives_joined(joined));
     (got = (why = code, after = now, access = given, still = filled)) = memory.move_out(at = cell.result.pointer);
     memory.deallocate(at = cell, state = after_alloc);
     close_heap();
