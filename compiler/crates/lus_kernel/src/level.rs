@@ -760,7 +760,10 @@ pub fn pin_content<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) {
 /// Reads the scheme of the global `id` off its check, which recorded the
 /// constraints from `first` on and made the nodes from `made` on, where every
 /// mention of it stands at levels of its own (`lang.md` 1.4): an `external`,
-/// whose own levels are those its type names; or the name of a `type`, whose
+/// whose own levels are those its type names; a definition of the library
+/// that the checker knows, whose own levels are those its type and its body
+/// name but those its body names past the binders of the function it is; or
+/// the name of a `type`, whose
 /// own levels are those its type, its value, the parameters and the indices
 /// of its former and its sort name, but those that a field or the result of a
 /// constructor names, which are kept: one level at every mention. The
@@ -784,11 +787,23 @@ pub fn note_scheme<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId, first: us
         return;
     };
     let former = crate::bound_type_con(kernel, id);
-    if decl.kind != lus_core::signature::GlobalKind::Extern && former.is_none() {
+    // A definition the library names, which no copy stands for, is read at
+    // levels of its own but for those its body names past the binders of the
+    // function it is: no rule reads the type of one of those binders.
+    let known = decl.kind == lus_core::signature::GlobalKind::Def
+        && former.is_none()
+        && signature.builtins().known_of(id).is_some();
+    if decl.kind != lus_core::signature::GlobalKind::Extern && former.is_none() && !known {
         return;
     }
     let mut named: Vec<TermId> = [Some(decl.ty), decl.body].into_iter().flatten().collect();
     let mut fields: Vec<TermId> = Vec::new();
+    if let Some(body) = decl.body.filter(|_| known) {
+        fields.push(match store.term(body) {
+            Some(lus_core::term::Term::Lam(_, inner)) => inner,
+            _ => body,
+        });
+    }
     let mut sorts: Vec<LevelId> = Vec::new();
     if let Some(former) = former.and_then(|former| signature.type_con(former)) {
         sorts.push(former.level);
@@ -814,7 +829,7 @@ pub fn note_scheme<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId, first: us
     }
     let mut own = levels_named(kernel, &named);
     own.extend(sorts);
-    let kept = levels_named(kernel, &fields);
+    let kept = levels_read(kernel, &fields);
     let own: Vec<LevelId> = own
         .into_iter()
         .filter(|level| !kept.contains(level))
@@ -830,6 +845,54 @@ pub fn note_scheme<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId, first: us
             .insert(Declared::Former(former), scheme.clone());
     }
     kernel.levels.schemes.insert(Declared::Global(id), scheme);
+}
+
+/// The levels the sorts of `roots` stand at outside a proof, each node read
+/// once: a decided hole, an `ap` and the proof a cast is along are skipped,
+/// since no rule reads a proof (`lang.md` 1.4, 1.5).
+fn levels_read<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    roots: &[TermId],
+) -> std::collections::BTreeSet<LevelId> {
+    use lus_core::term::Term;
+    let mut found = std::collections::BTreeSet::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut todo: Vec<TermId> = roots.to_vec();
+    while let Some(at) = todo.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        let Some(term) = kernel.store.term(at) else {
+            continue;
+        };
+        match term {
+            Term::Sort(level, _) => {
+                found.insert(level);
+            }
+            Term::Decided(_) | Term::Ap(_) => {}
+            Term::Cast(range) => {
+                let parts = kernel.store.terms(range);
+                todo.extend(
+                    parts
+                        .iter()
+                        .enumerate()
+                        .filter(|(at, _)| *at != 2)
+                        .map(|(_, &part)| part),
+                );
+            }
+            _ => {
+                let _ = lus_core::children::each_child(
+                    kernel.store,
+                    kernel.signature,
+                    term,
+                    &mut |child| {
+                        todo.push(child.term);
+                    },
+                );
+            }
+        }
+    }
+    found
 }
 
 /// The levels the sorts of `roots` stand at, each node read once.
@@ -850,6 +913,14 @@ fn levels_named<S: Terms>(
         };
         if let Term::Sort(level, _) = term {
             found.insert(level);
+        }
+        // A level a decided hole names is renamed with the others: it is
+        // read only in a proof (`lang.md` 1.4).
+        if let Term::Decided(decided) = term
+            && let Some(data) = kernel.store.decided(decided)
+        {
+            todo.push(data.goal);
+            todo.extend(kernel.store.terms(data.hypotheses).iter().copied());
         }
         let _ =
             lus_core::children::each_child(kernel.store, kernel.signature, term, &mut |child| {

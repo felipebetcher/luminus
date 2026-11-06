@@ -106,10 +106,15 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, item: ItemRef, window: Window) -> Elab<'
         && (window.globals..count)
             .map(GlobalId::new)
             .all(|made| made == global || signature.instance(made).is_some());
+    let known = signature.builtins().known_of(global).is_some();
     let special = decl.kind != GlobalKind::Def
-        || signature.builtins().known_of(global).is_some()
+        || known
         || signature.static_cell(global).is_some()
         || signature.static_of_access(global).is_some();
+    if alone && known && decl.kind == GlobalKind::Def {
+        known_scheme(ctx, global, body, window)?;
+        return Ok(Closed::Kept);
+    }
     if !alone || special {
         return Ok(Closed::Kept);
     }
@@ -148,13 +153,77 @@ pub fn close<'r>(ctx: &mut Ctx<'_, 'r>, item: ItemRef, window: Window) -> Elab<'
     Ok(Closed::Kept)
 }
 
+/// The scheme of a name of the library the checker knows, whose every mention
+/// stands at levels of its own where its body names its own levels only in
+/// the types of the binders of the function it is (`lang.md` 1.4). The
+/// checker finds such a name by its name, so no copy may stand for it; and
+/// once the function is applied, no rule reads the type of one of its
+/// binders, so the function is the same at every level. A copy made in its
+/// statement keeps its levels. Any other such name keeps one level.
+///
+/// # Cost
+///
+/// Two walks of the type and the body of the global and one of the copies
+/// made here, and two searches from each own level over the constraints the
+/// statement added.
+fn known_scheme<'r>(
+    ctx: &mut Ctx<'_, 'r>,
+    global: GlobalId,
+    body: lus_core::ids::TermId,
+    window: Window,
+) -> Elab<'r, ()> {
+    let signature = ctx.cx().signature();
+    let store = ctx.cx().store();
+    let Some(decl) = signature.global(global).copied() else {
+        return Ok(());
+    };
+    let inner = match store.term(body) {
+        Some(lus_core::term::Term::Lam(_, inner)) => inner,
+        _ => body,
+    };
+    // A level a decided hole names is read only in a proof, as below.
+    let mut named = BTreeSet::new();
+    let mut proofs = BTreeSet::new();
+    lus_core::instance::levels_of(store, signature, &[decl.ty, body], &mut named, &mut proofs)?;
+    let read = lus_core::instance::levels_read(store, signature, &[inner])?;
+    let mut kept = BTreeSet::new();
+    let count = signature.global_count();
+    for made in (window.globals..count).map(GlobalId::new) {
+        if let Some(copy) = signature.global(made).filter(|_| made != global) {
+            let roots: Vec<_> = [Some(copy.ty), copy.body].into_iter().flatten().collect();
+            let mut theirs = BTreeSet::new();
+            lus_core::instance::levels_of(store, signature, &roots, &mut theirs, &mut kept)?;
+            kept.extend(theirs);
+        }
+    }
+    let own: Vec<_> = named
+        .into_iter()
+        .filter(|level| level.index() >= window.levels && !kept.contains(level))
+        .collect();
+    if own.is_empty() || own.iter().any(|level| read.contains(level)) {
+        return Ok(());
+    }
+    let scheme = lus_core::instance::scheme(
+        ctx.levels(),
+        own,
+        window.levels,
+        window.edges as usize,
+        &kept,
+        Vec::new(),
+    );
+    ctx.cx_mut()
+        .signature_mut()
+        .set_mention_scheme(global, scheme);
+    Ok(())
+}
+
 /// The scheme of the `external` or of the top-level `type` that the statement
 /// begun at `window` made, whose every mention stands at levels of its own
 /// (`lang.md` 1.4). The own levels of an `external` are those its type names.
 /// Those of a `type` are those its name, its parameters, its indices and its
 /// sort name, and a level that a field or the result of a constructor names
-/// is kept: it is one level at every mention, since the values of the type
-/// are read at it. So is a level a copy made here names. A `type` declared
+/// outside a proof is kept: it is one level at every mention, since the
+/// values of the type are read at it. So is a level a copy made here names. A `type` declared
 /// ahead, and a statement that made more than its one former or another
 /// global but copies, keep their levels.
 ///
@@ -187,22 +256,27 @@ fn mention_scheme<'r>(
     }
     let store = ctx.cx().store();
     let mut roots: Vec<_> = [Some(decl.ty), decl.body].into_iter().flatten().collect();
-    let mut kept_roots = Vec::new();
+    let mut fields = Vec::new();
     if let Some(id) = former {
         let (outer, inner) = lus_core::instance::former_parts(store, signature, id)?;
         roots.extend(outer);
-        kept_roots.extend(inner);
+        fields.extend(inner);
     }
+    let mut copies = Vec::new();
     for made in (window.globals..count).map(GlobalId::new) {
         if let Some(copy) = signature.global(made).filter(|_| made != global) {
-            kept_roots.extend([Some(copy.ty), copy.body].into_iter().flatten());
+            copies.extend([Some(copy.ty), copy.body].into_iter().flatten());
         }
     }
+    // A level a decided hole names is read only in a proof, which no rule
+    // reads, and nothing is copied: it is no reason to keep a level.
     let mut named = BTreeSet::new();
-    let mut kept = BTreeSet::new();
-    lus_core::instance::levels_of(store, signature, &roots, &mut named, &mut kept)?;
+    let mut proofs = BTreeSet::new();
+    lus_core::instance::levels_of(store, signature, &roots, &mut named, &mut proofs)?;
+    // A level a field names only in a proof is read by no value.
+    let mut kept = lus_core::instance::levels_read(store, signature, &fields)?;
     let mut fixed = BTreeSet::new();
-    lus_core::instance::levels_of(store, signature, &kept_roots, &mut fixed, &mut kept)?;
+    lus_core::instance::levels_of(store, signature, &copies, &mut fixed, &mut kept)?;
     kept.extend(fixed);
     let own: Vec<_> = named
         .into_iter()
