@@ -24,7 +24,9 @@
 use lus_core::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 
-use lus_core::ids::{CtorId, DecidedId, FixId, Ix, Lvl, MatchId, Origin, TermId, TypeConId};
+use lus_core::ids::{
+    CtorId, DecidedId, FixId, GlobalId, Ix, Lvl, MatchId, Origin, TermId, TypeConId,
+};
 use lus_core::library::Known;
 use lus_core::term::{Binder, PiClass, Term, Unfold};
 use num_bigint::BigUint;
@@ -490,9 +492,11 @@ fn compare_forms<S: Terms>(
             // A builtin that a literal rule computes, `natural` among them, does
             // not unfold, but two calls of it are still equal by their
             // arguments.
+            let signature = kernel.signature;
             let one_global = matches!(
                 (left.kind(), right.kind()),
-                (ValueKind::Global(one, _), ValueKind::Global(other, _)) if one == other
+                (ValueKind::Global(one, _), ValueKind::Global(other, _))
+                    if signature.base_of(*one) == signature.base_of(*other)
             );
             if one_call || one_global {
                 // The arguments differ, or could only be told apart by
@@ -723,13 +727,15 @@ fn unfold_repeat<S: Terms>(kernel: &mut Kernel<'_, S>, value: Value) -> Result<V
     Ok(value)
 }
 
-/// True when both values are calls of one transparent global, or of `Fix`es
-/// that unfold, so their arguments are worth comparing before either is
-/// unfolded.
+/// True when both values are calls of one transparent definition, or of
+/// copies of it (`lang.md` 1.4), or of `Fix`es that unfold, so their
+/// arguments are worth comparing before either is unfolded.
 fn same_call<S: Terms>(kernel: &Kernel<'_, S>, left: &Value, right: &Value) -> bool {
     match (left.kind(), right.kind()) {
         (ValueKind::Global(one, _), ValueKind::Global(other, _)) => {
-            one == other && eval::unfoldable(kernel, *one)
+            kernel.signature.base_of(*one) == kernel.signature.base_of(*other)
+                && eval::unfoldable(kernel, *one)
+                && eval::unfoldable(kernel, *other)
         }
         (ValueKind::Fix(one, ..), ValueKind::Fix(other, ..)) => {
             fix_unfolds(kernel, *one) && fix_unfolds(kernel, *other)
@@ -748,7 +754,10 @@ fn call_args<S: Terms>(
     mode: Mode,
 ) -> Result<Answer, Refusal> {
     match (left.kind(), right.kind()) {
-        (ValueKind::Global(id, s), ValueKind::Global(_, t)) => {
+        (ValueKind::Global(id, s), ValueKind::Global(other, t)) => {
+            if !one_definition(kernel, *id, *other) {
+                return Ok(Answer::Different);
+            }
             let head = Value::new(ValueKind::Global(*id, Few::new()));
             spines(kernel, depth, Some(&head), s, t, mode)
         }
@@ -762,6 +771,31 @@ fn call_args<S: Terms>(
         }
         _ => Ok(Answer::Unknown),
     }
+}
+
+/// Whether the globals `one` and `other` are one definition, or copies of
+/// it, with the levels that make them one term gathered as equalities
+/// (`lang.md` 1.4). A copy against its definition is compared by its
+/// arguments, as two calls of one definition are, so a recursion at a
+/// variable is never unfolded to tell them apart. Where levels are fixed,
+/// only mentions at one set of levels are one.
+fn one_definition<S: Terms>(kernel: &mut Kernel<'_, S>, one: GlobalId, other: GlobalId) -> bool {
+    let Some(levels) = crate::instance::one_definition(kernel.signature, one, other) else {
+        return false;
+    };
+    let levels: Vec<_> = levels
+        .into_iter()
+        .map(|(mine, theirs)| (kernel.levels.of_core(mine), kernel.levels.of_core(theirs)))
+        .filter(|(mine, theirs)| mine != theirs)
+        .collect();
+    if levels.is_empty() {
+        return true;
+    }
+    if kernel.cache.levels_fixed > 0 {
+        return false;
+    }
+    kernel.cache.levels.extend(levels);
+    true
 }
 
 /// True when `whnf` would unfold a call of this `Fix`.
@@ -990,7 +1024,7 @@ fn shapes<S: Terms>(
             spines(kernel, depth, Some(&Value::var(*one)), s, t, mode)
         }
         (V::Global(one, s), V::Global(other, t)) => {
-            if one != other {
+            if !one_definition(kernel, *one, *other) {
                 return Ok(Answer::Different);
             }
             let head = Value::new(ValueKind::Global(*one, Few::new()));
