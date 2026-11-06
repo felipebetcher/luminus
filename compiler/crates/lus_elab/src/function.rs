@@ -810,7 +810,12 @@ pub fn lift_checker_function<'r>(
     if let Some(ast) = ctx.ast() {
         let own: Vec<Symbol> = ast
             .function(id)
-            .map(|data| ast.binders(data.params).iter().map(|binder| binder.name.sym).collect())
+            .map(|data| {
+                ast.binders(data.params)
+                    .iter()
+                    .map(|binder| binder.name.sym)
+                    .collect()
+            })
             .unwrap_or_default();
         let named = ast
             .bare_names(vec![NodeId::Expr(value)])
@@ -847,16 +852,14 @@ pub fn lift_checker_function<'r>(
         let named = lus_core::strict::variables_named(ctx.cx(), part, depth)?;
         if !named.is_empty() {
             let at = ctx.expr_loc(value);
-            return Err(ElabError::of(
-                Diagnostic::new(
-                    codes::PREFIX_DOES_NOT_FIT,
-                    at,
-                    "a local function whose result is `constant U` holds a proof or a type \
+            return Err(ElabError::of(Diagnostic::new(
+                codes::PREFIX_DOES_NOT_FIT,
+                at,
+                "a local function whose result is `constant U` holds a proof or a type \
                      that reads a local of the scope: the checker runs it apart from the \
                      scope, so give what it reads to it as a binder"
-                        .to_string(),
-                ),
-            ));
+                    .to_string(),
+            )));
         }
     }
     let text = ctx.name(name.sym);
