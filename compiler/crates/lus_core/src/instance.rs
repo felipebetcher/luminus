@@ -309,8 +309,9 @@ fn rename_at<'r>(
 }
 
 /// True when the edges of `graph` from `first_edge` on close a cycle through
-/// a `<` (`lang.md` 1.4). Every level of such a cycle is reached from the end
-/// of one of those edges, so only what they reach is read.
+/// a `<` (`lang.md` 1.4), the lowest level among its levels. Every level of
+/// such a cycle that misses the lowest level is reached from the end of one
+/// of those edges, so only what they reach is read.
 ///
 /// # Cost
 ///
@@ -360,6 +361,9 @@ pub fn closes_cycle(graph: &LevelGraph, first_edge: usize) -> bool {
     let of = |level: LevelId| place.get(&level).and_then(|&at| component.get(at).copied());
     let touched: BTreeSet<usize> = window.iter().filter_map(|edge| of(edge.from)).collect();
     inside.iter().any(|edge| {
+    if graph.closes_through_bottom(first_edge) {
+        return true;
+    }
         edge.strict
             && of(edge.from)
                 .is_some_and(|from| of(edge.to) == Some(from) && touched.contains(&from))
