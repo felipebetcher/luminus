@@ -462,6 +462,8 @@ pub fn convert_at<'r>(
         found: Vec::new(),
         asked: 0,
         apart: IdMap::default(),
+        quiet: false,
+        quiet_apart: IdMap::default(),
     };
     let answer = run.values(At::of(at, rec), left, right)?;
     if answer.is_equal() {
@@ -564,6 +566,15 @@ struct Conversion<'a, 'r> {
     /// The pairs of shared calls this run found different, each with what it
     /// found (`Seen`).
     apart: IdMap<Pair, Seen<'r>>,
+    /// True where the handler solves nothing ([`NoSolving`]): an answer
+    /// then reads no handler, and a pair is kept whether or not it was
+    /// asked.
+    quiet: bool,
+    /// The pairs found different by the runs with nothing solved that this
+    /// run makes, to compare two atoms of linear arithmetic or two calls by
+    /// their arguments, kept for the next such run
+    /// ([`Conversion::take_quiet`]).
+    quiet_apart: IdMap<Pair, Seen<'r>>,
 }
 
 /// Two glued calls by their identity, and the depth they stand at.
@@ -686,6 +697,8 @@ impl<'r> Conversion<'_, 'r> {
             found: Vec::new(),
             asked: 0,
             apart: IdMap::default(),
+            quiet: true,
+            quiet_apart: IdMap::default(),
         };
         let full = At {
             mode: ConvMode::Full,
@@ -919,6 +932,8 @@ impl<'r> Conversion<'_, 'r> {
             found: Vec::new(),
             asked: 0,
             apart: IdMap::default(),
+            quiet: true,
+            quiet_apart: IdMap::default(),
         };
         Ok(run.values(at, start, bound)?.is_equal())
     }
@@ -1292,11 +1307,35 @@ impl<'r> Conversion<'_, 'r> {
         Ok(Some(pushed))
     }
 
+    /// The pairs found different with nothing solved, taken to hand to a
+    /// run with nothing solved that this run makes: its own where it solves
+    /// nothing itself, and otherwise the ones its runs found before. Such a
+    /// run is made at every level of a comparison, to compare two atoms or
+    /// two calls by their arguments, and each would compare again what one
+    /// below it found. Its answers read no handler, so they hold for the
+    /// next while no solution changes ([`Seen::changes`]).
+    fn take_quiet(&mut self) -> IdMap<Pair, Seen<'r>> {
+        match self.quiet {
+            true => std::mem::take(&mut self.apart),
+            false => std::mem::take(&mut self.quiet_apart),
+        }
+    }
+
+    /// Takes back what [`Conversion::take_quiet`] handed out, with what the
+    /// run added.
+    fn give_quiet(&mut self, apart: IdMap<Pair, Seen<'r>>) {
+        match self.quiet {
+            true => self.apart = apart,
+            false => self.quiet_apart = apart,
+        }
+    }
+
     /// Whether two values convert, as the premise of a rule: a comparison
     /// in full, which unfolds what stands in the way and reads the bindings
     /// of the scope, and solves no unknown. Its level equalities join this
     /// run only where it holds.
     fn converts(&mut self, at: At, left: &Value<'r>, right: &Value<'r>) -> Result<bool, CoreError> {
+        let apart = self.take_quiet();
         let mut run = Conversion {
             cx: &mut *self.cx,
             levels: &mut *self.levels,
@@ -1308,14 +1347,19 @@ impl<'r> Conversion<'_, 'r> {
             same: IdMap::default(),
             found: Vec::new(),
             asked: 0,
-            apart: IdMap::default(),
+            apart,
+            quiet: true,
+            quiet_apart: IdMap::default(),
         };
         let full = At {
             mode: ConvMode::Full,
             ..at
         };
-        let answer = run.values(full, left, right)?;
+        let answer = run.values(full, left, right);
+        let kept = std::mem::take(&mut run.apart);
         let pending = std::mem::take(&mut run.pending);
+        self.give_quiet(kept);
+        let answer = answer?;
         if !answer.is_equal() {
             return Ok(false);
         }
@@ -1456,8 +1500,9 @@ impl<'r> Conversion<'_, 'r> {
     /// every level, and that is `2^w` comparisons for `w` levels. So a pair
     /// of shared values found different is kept, and asked again it gives
     /// the same difference. It is kept only where the handler was not asked
-    /// on the way, and read only while no solution has changed since: then
-    /// the comparison reads nothing that could answer otherwise.
+    /// on the way, or solves nothing, and read only while no solution has
+    /// changed since: then the comparison reads nothing that could answer
+    /// otherwise.
     fn calls(
         &mut self,
         at: At,
@@ -1486,7 +1531,7 @@ impl<'r> Conversion<'_, 'r> {
         let (asked, steps, binders) = (self.asked, self.path.len(), self.under.len());
         let answer = self.unfolding(at, left, right)?;
         if let Some(pair) = pair
-            && self.asked == asked
+            && (self.quiet || self.asked == asked)
             && let Conv::Different {
                 left: found_left,
                 right: found_right,
@@ -1564,6 +1609,7 @@ impl<'r> Conversion<'_, 'r> {
             // kernel finds them, and arithmetic may make arguments equal
             // that unfold apart (`lang.md` 1.5).
             if unknown && matches!(unfolded, Conv::Different { .. }) {
+                let apart = self.take_quiet();
                 let mut run = Conversion {
                     cx: &mut *self.cx,
                     levels: &mut *self.levels,
@@ -1575,16 +1621,20 @@ impl<'r> Conversion<'_, 'r> {
                     same: IdMap::default(),
                     found: Vec::new(),
                     asked: 0,
-                    apart: IdMap::default(),
+                    apart,
+                    quiet: true,
+                    quiet_apart: IdMap::default(),
                 };
                 let args = run.glued(
                     at,
                     (left, right),
                     (left_head, left_spine),
                     (right_head, right_spine),
-                )?;
-                if args.is_equal() {
-                    let pending = std::mem::take(&mut run.pending);
+                );
+                let kept = std::mem::take(&mut run.apart);
+                let pending = std::mem::take(&mut run.pending);
+                self.give_quiet(kept);
+                if args?.is_equal() {
                     self.pending.extend(pending);
                     return Ok(Conv::Equal);
                 }
